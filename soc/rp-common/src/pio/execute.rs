@@ -226,7 +226,10 @@ impl PioFifo {
 
     /// Reject indices and depths that would make a later FIFO access panic.
     pub fn valid_saved_state(&self) -> bool {
-        matches!((self.tx_depth, self.rx_depth), (4, 4) | (8, 0) | (0, 8)) && self.valid_indices()
+        matches!(
+            (self.tx_depth, self.rx_depth),
+            (0, 0) | (4, 4) | (8, 0) | (0, 8)
+        ) && self.valid_indices()
     }
     pub(super) fn valid_indices(&self) -> bool {
         self.tx_read < self.tx_depth.max(1)
@@ -257,11 +260,13 @@ impl PioFifo {
     /// Configure FIFO join mode.
     /// join_tx: join both FIFOs for TX (8-entry TX, no RX).
     /// join_rx: join both FIFOs for RX (8-entry RX, no TX).
-    /// Both false: normal mode (4+4). Both true: implementation-defined (treat as normal).
+    /// Both false: normal mode (4+4). Both true: disable both FIFOs.
     pub fn set_join(&mut self, join_tx: bool, join_rx: bool) {
-        let (new_tx_depth, new_rx_depth) = if join_tx && !join_rx {
+        let (new_tx_depth, new_rx_depth) = if join_tx && join_rx {
+            (0, 0)
+        } else if join_tx {
             (8, 0)
-        } else if join_rx && !join_tx {
+        } else if join_rx {
             (0, 8)
         } else {
             (4, 4)

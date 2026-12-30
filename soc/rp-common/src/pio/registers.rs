@@ -417,7 +417,7 @@ impl<V: PioVersion> PioCore<V> {
         let tx_d = self.fifo[sm_idx].tx_depth_config();
         let rx_d = self.fifo[sm_idx].rx_depth_config();
         match (tx_d, rx_d) {
-            (0, 0) if V::Port::V1 => 3 << 30,
+            (0, 0) => 3 << 30,
             (8, _) => 1 << 30, // FJOIN_TX
             (_, 8) => 1 << 31, // FJOIN_RX
             _ => 0,
@@ -1390,6 +1390,20 @@ mod tests {
     // -----------------------------------------------------------------------
     // CR2-2: SHIFTCTRL write doesn't flush FIFOs when join mode unchanged
     // -----------------------------------------------------------------------
+
+    #[test]
+    fn shiftctrl_atomic_fifo_clear_preserves_join() {
+        let mut pio = PioBlock::new();
+        let offset = SM0_BASE + SM_SHIFTCTRL;
+        normal_write(&mut pio, offset, 1 << 30);
+        normal_write(&mut pio, TXF0, 123);
+        for expected in [3, 1] {
+            pio.write_reg(offset, 1 << 31, WriteKind::Xor, Tick::ZERO);
+            assert_eq!(pio.read_reg(offset) >> 30, expected);
+        }
+        assert_eq!(pio.fifo[0].tx_depth_config(), 8);
+        assert_eq!(pio.fifo[0].tx_level(), 0);
+    }
 
     #[test]
     fn shiftctrl_write_preserves_fifo_when_join_unchanged() {
