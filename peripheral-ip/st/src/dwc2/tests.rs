@@ -211,3 +211,39 @@ fn h7_instances() {
         assert!(d.write(0xa14, 0).is_err());
     }
 }
+
+#[test]
+fn h7_requires_the_embedded_phy() {
+    let mut d = Device::h7(Instance::H7Otg2);
+    d.set_link(true, true);
+    d.write(GCCFG, PWRDWN | VBDEN).unwrap();
+    assert!(!d.pull_up());
+    assert!(d.write(GUSBCFG, 0).unwrap_err().contains("ULPI"));
+    d.write(GUSBCFG, PHYSEL).unwrap();
+    assert!(d.pull_up());
+    d.set_link(true, false);
+    assert!(!d.pull_up());
+    d.write(GOTGCTL, BVALOEN | BVALOVAL).unwrap();
+    assert!(d.pull_up());
+}
+
+#[test]
+fn txfe_threshold_and_global_in_nak() {
+    let mut d = device();
+    for _ in 0..8 {
+        d.write(0x2000, 0).unwrap();
+    }
+    assert_eq!(d.read(0x928), Ok(TXFE));
+    d.write(GAHBCFG, TXFELVL).unwrap();
+    assert_eq!(d.read(0x928), Ok(0));
+    d.write(0x930, PKTCNT | 32).unwrap();
+    d.write(0x920, USBAEP | 64 | 1 << 22 | CNAK | EPENA)
+        .unwrap();
+    d.write(DCTL, SGINAK).unwrap();
+    assert_eq!(exchange(&mut d, 1, Kind::In), Answer::Nak);
+    assert_ne!(d.read(GINTSTS).unwrap() & GINAKEFF, 0);
+    d.write(DCTL, CGINAK).unwrap();
+    assert!(matches!(exchange(&mut d, 1, Kind::In), Answer::Data(..)));
+    d.handshake(1, true);
+    assert_eq!(d.read(0x928), Ok(XFRC | TXFE));
+}

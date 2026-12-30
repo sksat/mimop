@@ -51,6 +51,7 @@ impl<const N: usize> UsbDevicePort for Device<N> {
     fn pull_up(&self) -> bool {
         self.connected
             && self.session()
+            && self.gusbcfg & self.instance.caps().phy != 0
             && self.gccfg & PWRDWN != 0
             && self.dctl & SDIS == 0
             && self.pcgcctl & 3 == 0

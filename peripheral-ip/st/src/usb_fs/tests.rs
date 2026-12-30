@@ -96,3 +96,24 @@ fn setup_while_busy() {
     assert_eq!(d.read(PMA + 256), Ok(0x2a2a));
     assert_eq!(token(&mut d, setup), Answer::Silent);
 }
+
+proptest::proptest! {
+    #[test]
+    fn endpoint_writes_preserve_hardware_flags(old in 0u16..=u16::MAX, value in 0u16..=u16::MAX) {
+        let mut d=Device::default();
+        d.ep[3]=old;
+        let value=(value&!EP_TYPE)|CONTROL;
+        d.write(12,value).unwrap();
+        let after=d.read(12).unwrap();
+        for bit in 0..16 {
+            let mask=1<<bit;
+            let expected=match bit{
+                15|7=>old&value,
+                12..=14|4..=6=>old^value,
+                11=>old,
+                _=>value,
+            };
+            proptest::prop_assert_eq!(after&mask,expected&mask);
+        }
+    }
+}

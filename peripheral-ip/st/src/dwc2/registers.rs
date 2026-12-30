@@ -12,6 +12,7 @@ pub(super) const GRXFSIZ: u32 = 36;
 pub(super) const DIEPTXF0: u32 = 40;
 pub(super) const GCCFG: u32 = 56;
 pub(super) const CID: u32 = 60;
+pub(super) const GSNPSID: u32 = 0x40;
 pub(super) const GHWCFG4: u32 = 0x50;
 pub(super) const DCFG: u32 = 0x800;
 pub(super) const DCTL: u32 = 0x804;
@@ -70,12 +71,13 @@ pub(super) const XFRC: u32 = 1 << 0;
 pub(super) const EPDISD: u32 = 1 << 1;
 pub(super) const STUP: u32 = 1 << 3;
 pub(super) const TXFE: u32 = 1 << 7;
+pub(super) const TXFELVL: u32 = 1 << 7;
 pub(super) const B2BSTUP: u32 = 1 << 6;
 impl<const N: usize> Device<N> {
     fn txfe(&self, i: usize) -> u32 {
         let f = &self.tx[i];
         if f.free() != 0
-            && (f.data.is_empty() || self.gahbcfg & (1 << 7) == 0 && f.free() * 2 >= f.layout >> 16)
+            && (f.data.is_empty() || self.gahbcfg & TXFELVL == 0 && f.free() * 2 >= f.layout >> 16)
         {
             TXFE
         } else {
@@ -153,6 +155,7 @@ impl<const N: usize> Device<N> {
             DIEPTXF0 => self.tx[0].layout,
             GCCFG => self.gccfg,
             CID => self.instance.caps().cid,
+            GSNPSID => return Err("OTG_FS GSNPSID"),
             GHWCFG4 => 0, // Internal FS PHY has no wide UTMI interface.
             0x104..=0x13c => self.tx[self.index((a - 0x100) / 4)?].layout,
             DCFG => self.dcfg,

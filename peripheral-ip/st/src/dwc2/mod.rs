@@ -27,6 +27,7 @@ struct Caps {
     words: u32,
     sensing: Sensing,
     phy: u32,
+    gusbcfg_reset: u32,
 }
 impl Instance {
     fn caps(self) -> Caps {
@@ -37,6 +38,7 @@ impl Instance {
                 words: 1024,
                 sensing: Sensing::Vbden,
                 phy: PHYSEL,
+                gusbcfg_reset: 0x1410,
             },
             Self::F411Fs => Caps {
                 cid: 0x1200,
@@ -44,6 +46,7 @@ impl Instance {
                 words: 320,
                 sensing: Sensing::NoVbusSens,
                 phy: PHYSEL,
+                gusbcfg_reset: 0x1440,
             },
             Self::F446Fs | Self::L476Fs => Caps {
                 cid: 0x2000,
@@ -51,6 +54,7 @@ impl Instance {
                 words: 320,
                 sensing: Sensing::Vbden,
                 phy: PHYSEL,
+                gusbcfg_reset: 0x1440,
             },
         }
     }
@@ -136,7 +140,7 @@ impl<const N: usize> Device<N> {
             vbus: false,
             gotgctl: 0,
             gahbcfg: 0,
-            gusbcfg: if N == 9 { 0x1410 } else { 0x1440 },
+            gusbcfg: instance.caps().gusbcfg_reset,
             gccfg: 0,
             pcgcctl: 0,
             gintsts: 0,
