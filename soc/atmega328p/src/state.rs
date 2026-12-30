@@ -1,4 +1,4 @@
-//! Version 2 ATmega328P architectural state.
+//! Version 3 ATmega328P architectural state.
 use crate::{
     adc::AvrAdc,
     analog_comparator::AvrAnalogComparator,
@@ -15,7 +15,7 @@ use crate::{
 };
 use mimop::time::Tick;
 
-pub const ATMEGA328P_STATE_SCHEMA_VERSION: u32 = 2;
+pub const ATMEGA328P_STATE_SCHEMA_VERSION: u32 = 3;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Atmega328pState {

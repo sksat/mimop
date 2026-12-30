@@ -123,3 +123,41 @@ fn reset_during_page_write() {
     b.run_until(Tick(18000));
     assert_eq!(b.take_i2c_result().unwrap().bytes, [5]);
 }
+
+#[test]
+fn master_page_program_survives_restore_before_stop() {
+    let mut b = board();
+    b.attach_bus_component(&"24c02,scl=PC5,sda=PC4".parse().unwrap())
+        .unwrap();
+    assert!(
+        b.attach_bus_component(&"i2c-regs@0x50,scl=A5,sda=A4".parse().unwrap())
+            .is_err()
+    );
+    assert!(
+        b.attach_bus_component(&"24c02,scl=A4,sda=A5".parse().unwrap())
+            .is_err()
+    );
+    b.soc_mut().twi.io_write(0xbc, 0xa4);
+    b.run_until(Tick(16));
+    for (byte, end, status) in [(0xa0, 160, 0x18), (7, 304, 0x28), (42, 448, 0x28)] {
+        b.soc_mut().twi.io_write(0xbb, byte);
+        b.soc_mut().twi.io_write(0xbc, 0x84);
+        b.run_until(Tick(end - 2));
+        b = b.fork().unwrap();
+        b.run_until(Tick(end));
+        assert_eq!(b.soc().twi.status(), status);
+    }
+    b.soc_mut().twi.io_write(0xbc, 0x94);
+    b.run_until(Tick(462));
+    let mut b = b.fork().unwrap();
+    let read = I2cTransfer {
+        address: 0x50,
+        write: vec![7],
+        ..request()
+    };
+    assert!(b.i2c_transfer(read.clone()).is_err());
+    b.run_until(Tick(464));
+    b.i2c_transfer(read).unwrap();
+    b.run_until(Tick(6704));
+    assert_eq!(b.take_i2c_result().unwrap().bytes, [42]);
+}
