@@ -87,3 +87,7 @@
 	path = third_party/ch32-hal
 	url = https://github.com/ch32-rs/ch32-hal
 	shallow = true
+[submodule "third_party/monazite"]
+	path = third_party/monazite
+	url = https://github.com/arkedge/monazite.git
+	shallow = true

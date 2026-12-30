@@ -328,6 +328,15 @@ F Prime ground system (<https://github.com/fprime-community/fprime-gds>),
 Apache-2.0, which is installed from PyPI with its dependencies
 (`scripts/fprime-gds-requirements.txt`).
 
+## monazite and C2A (MPL-2.0; MIT)
+
+`scripts/c2a-devtools.sh` and `cli/tests/c2a.rs` build firmware from the git
+submodule `third_party/monazite/` (<https://github.com/arkedge/monazite.git>
+commit `fd0901381de950bad4c8acf4c28f73d472d43e7f`, MPL-2.0) and its nested
+submodule c2a-core (<https://github.com/arkedge/c2a-core.git> commit
+`c1a33f92928bedb4fc1d88c03d9ed5ea68924614`, MIT). Neither is distributed in mimop
+binaries or published crates.
+
 ## Hubris, Tock and libtock-rs (MPL-2.0; Apache-2.0 OR MIT)
 
 The Hubris and Tock test layers (`cli/tests/hubris.rs`, `cli/tests/tock.rs`)
