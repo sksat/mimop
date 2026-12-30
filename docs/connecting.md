@@ -1,5 +1,32 @@
 # Connect to the outside
 
+## Open a native workbench
+
+Use `mimop serve` to choose firmware, change boards and wire components
+in the browser while the emulator runs in the CLI process. Use
+[`mimop run --web`](#watch-a-native-run-in-the-browser) to follow a fixed
+run with a timeout or input recording.
+
+```sh
+mimop serve
+mimop serve fw.elf --board pico
+mimop serve ./my-project
+```
+
+Open the private URL printed on stderr. With no file the board is empty.
+A firmware file or project opens paused. Select **Run** to start. Pause
+before changing boot settings, saving state or restoring a snapshot.
+You can open the same URL in another tab and select **Take control**.
+Changing boards replaces the session for everyone.
+
+Projects can specify a board, firmware, components and MMIO policy.
+Scenarios, custom load addresses, silicon overrides and project ROM boot
+are unavailable here. Select a boot ROM in the workbench.
+
+Press Ctrl+C to stop the server. The default address is `127.0.0.1:0`.
+Use `--listen 127.0.0.1:8080` for a fixed port. The token precautions and
+development build options below apply to both commands.
+
 ## Watch a native run in the browser
 
 ```sh

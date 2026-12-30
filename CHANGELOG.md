@@ -13,6 +13,10 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- [Open a native workbench](docs/connecting.md#open-a-native-workbench) with
+  `mimop serve` to load firmware and projects, switch boards, wire components
+  and save or restore snapshots from the browser.
+
 - [Watch and control a native run](docs/connecting.md#watch-a-native-run-in-the-browser)
   with `mimop run --web`. Browser inputs are included in `--record-input`.
 

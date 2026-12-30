@@ -34,6 +34,7 @@ for the architecture and lists the remaining work per phase in §14.
 | `peripheral-ip/` | Peripherals used by several chips, and SPI/I2C devices |
 | `circuit/`, `wave/`, `coverage/`, `scenario/` | Connections between pins, waveforms, coverage and profiles, TypeScript scenarios |
 | `cli/` | The `mimop` command, and a library that re-exports the other crates |
+| `emulator/` | Board sessions shared by the browser and `mimop serve` |
 | `web/` | The browser version; `web/bindings/` is its WebAssembly crate |
 | `testkit/`, `perf/` | Test helpers, performance measurements |
 
