@@ -87,7 +87,7 @@ impl Live {
         } else {
             Speed::Max
         });
-        let links = Link::open(&args.uart, session)?;
+        let links = Link::open(&args.uart, args.web.is_some(), session)?;
         let tick = board.current_tick().0;
         let hz = board.sys_clk_hz();
         let pacer = match speed {

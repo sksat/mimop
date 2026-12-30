@@ -84,9 +84,10 @@ enum Socket {
 pub struct Link {
     port: u8,
     files: Vec<(PathBuf, File)>,
-    // Also the read position in the session's TX, which file-only ports leave
-    // there for check.
+    // Also the read position in the session's TX where it is kept.
     total: usize,
+    /// Leave the TX in the session, for check or a browser.
+    keep: bool,
     socket: Option<Socket>,
     wait: bool,
     connected: bool,
@@ -103,18 +104,20 @@ fn retry(e: &io::Error) -> bool {
 }
 
 impl Link {
-    pub fn open(specs: &[Spec], session: &Session<'_>) -> Result<Vec<Self>, String> {
+    pub fn open(specs: &[Spec], keep: bool, session: &Session<'_>) -> Result<Vec<Self>, String> {
         let mut links = Vec::<Self>::new();
         for spec in specs {
             let port = spec.port;
             if !links.iter().any(|l| l.port == port) {
                 links.push(Self {
                     port,
+                    keep: true,
                     ..Self::default()
                 });
             }
             let l = links.iter_mut().find(|l| l.port == port).unwrap();
             l.wait |= spec.interactive() && !spec.nowait;
+            l.keep &= keep || !spec.interactive();
             match &spec.kind {
                 Kind::File(path) => l.files.push((
                     path.clone(),
@@ -253,19 +256,15 @@ impl Link {
     }
 
     pub fn transmit(&mut self, session: &mut Session<'_>) -> Result<(), String> {
-        if self.socket.is_some() {
-            self.output(&session.take_uart_tx(self.port))
-        } else {
+        if self.keep {
             self.output(session.uart_tx(self.port))
+        } else {
+            self.output(&session.take_uart_tx(self.port))
         }
     }
 
     fn output(&mut self, all: &[u8]) -> Result<(), String> {
-        let bytes = if self.socket.is_some() {
-            all
-        } else {
-            &all[self.total..]
-        };
+        let bytes = if self.keep { &all[self.total..] } else { all };
         for (path, f) in &mut self.files {
             f.write_all(bytes)
                 .map_err(|e| format!("{}: {e}", path.display()))?;

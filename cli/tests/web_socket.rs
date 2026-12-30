@@ -3,9 +3,9 @@ use std::{
     io::{BufRead, BufReader},
     process::{Command, Stdio},
 };
-#[test]
-#[ignore = "requires TCP"]
-fn web_preserves_output_and_authenticates() {
+/// Runs with and without a browser and checks that stdout is the same.
+/// Returns stdout and what the browser got.
+fn run_in_browser(extra: &[&str]) -> [Vec<u8>; 2] {
     let elf =
         mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo").unwrap();
     let dir = mimop_testkit::scratch::ScratchDir::new("web-socket");
@@ -16,7 +16,10 @@ fn web_preserves_output_and_authenticates() {
     std::fs::write(&path, elf).unwrap();
     let command = || {
         let mut c = Command::new(env!("CARGO_BIN_EXE_mimop"));
-        c.arg("run").arg(&path).args(["--timeout", "500000tick"]);
+        c.arg("run")
+            .arg(&path)
+            .args(["--timeout", "500000tick"])
+            .args(extra);
         c
     };
     let plain = command().output().unwrap();
@@ -55,14 +58,38 @@ fn web_preserves_output_and_authenticates() {
             serde_json::json!({"type":"hello","token":token}).to_string(),
         ))
         .unwrap();
-    loop {
-        if let Message::Text(t) = socket.read().unwrap() {
-            assert!(t.contains("connect_snapshot"));
-            break;
+    let mut seen = Vec::new();
+    while seen.is_empty() {
+        match socket.read().unwrap() {
+            Message::Binary(b) => seen = b.to_vec(),
+            Message::Text(t) => assert!(t.contains("connect_snapshot"), "{t}"),
+            _ => {}
         }
     }
     drop(socket);
     let output = child.wait_with_output().unwrap();
     assert_eq!(plain.status, output.status);
     assert_eq!(plain.stdout, output.stdout);
+    [output.stdout, seen]
+}
+
+#[test]
+#[ignore = "requires TCP"]
+fn web_preserves_output_and_authenticates() {
+    let [stdout, seen] = run_in_browser(&[]);
+    assert!(contains(&seen, stdout.trim_ascii_end()));
+}
+
+#[test]
+#[ignore = "requires TCP"]
+fn a_browser_shows_the_output_of_a_uart_with_a_peer() {
+    let [printed, _] = run_in_browser(&[]);
+    let [stdout, seen] = run_in_browser(&["--uart", "0=tcp:0,nowait"]);
+    assert!(contains(&seen, printed.trim_ascii_end()));
+    assert!(!contains(&stdout, printed.trim_ascii_end()));
+}
+
+fn contains(all: &[u8], part: &[u8]) -> bool {
+    assert!(!part.is_empty());
+    all.windows(part.len()).any(|w| w == part)
 }

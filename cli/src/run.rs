@@ -2414,6 +2414,7 @@ fn execute_inner(
     }
     let uart_counts = uart_counts?;
     if interrupted {
+        clear_sent(args, &mut report.uart_tx);
         *failure = RunFailure {
             exit_code: crate::interrupt::EXIT_CODE,
             uart0_tx: std::mem::take(&mut report.uart_tx[0]),
@@ -2464,10 +2465,18 @@ fn execute_inner(
         };
         web.finish(sys.as_ref(), &report.uart_tx, &rtt, reason, &flag);
     }
+    clear_sent(args, &mut report.uart_tx);
     let mut result = sys.collect_result(circuit_devices, report.uart_tx);
     result.uart_counts = uart_counts;
 
     Ok((sys, result, None))
+}
+
+/// The output of a UART with a peer went there, not to stdout. A browser keeps it until now.
+fn clear_sent(args: &RunArgs, tx: &mut [Vec<u8>; 8]) {
+    for spec in args.uart.iter().filter(|s| s.interactive()) {
+        tx[spec.port as usize].clear();
+    }
 }
 
 fn print_applied_faults(args: &RunArgs, applied: &mimop_wave::replay::AppliedLog) {
