@@ -503,6 +503,9 @@ impl<M: Model> Mb1364<M> {
     }
 }
 impl<M: Model> EthernetHost for Mb1364<M> {
+    fn link(&self) -> Option<mimop_core::ethernet::Link> {
+        self.system.bus().ethernet_link()
+    }
     fn cable_plugged(&self) -> bool {
         self.system.bus().ethernet_plugged()
     }

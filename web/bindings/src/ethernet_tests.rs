@@ -58,6 +58,7 @@ fn free_run_matches_capture() {
             b.run_slice(slice);
             frames.extend(b.drain_ethernet_frames());
         }
+        assert_eq!(b.led_mask().unwrap() >> 8, 100);
         assert_eq!(packets(&frames), expected);
     }
     let state = b.save_state(false).unwrap();

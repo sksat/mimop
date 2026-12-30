@@ -111,6 +111,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   const [rttAvailable, setRttAvailable] = useState<boolean | null>(null);
   const [ledOn, setLedOn] = useState<boolean | undefined>(undefined);
   const [ledMask, setLedMask] = useState<number>();
+  const [linkMbps, setLinkMbps] = useState(0);
   const [ledRgb, setLedRgb] = useState<LedRgb | undefined>(undefined);
   /**
    * UI-6: latest GPIO output snapshot, updated on every `state` /
@@ -308,6 +309,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           project.current = null;
           break;
         case "ready":
+          setLinkMbps(0);
           clearCapture();
           clearPendingDrives();
           setRecordingBoard(board);
@@ -526,6 +528,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           setLedOn(event.ledOn);
           setLedRgb(event.ledRgb);
           setLedMask(event.ledMask);
+          if (event.linkMbps !== undefined) setLinkMbps(event.linkMbps);
           setHalted(event.halted);
           setHaltReason(event.haltReason);
           setRunning(event.running);
@@ -564,6 +567,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           setLedOn(event.ledOn);
           setLedRgb(event.ledRgb);
           setLedMask(event.ledMask);
+          if (event.linkMbps !== undefined) setLinkMbps(event.linkMbps);
           setHalted(event.halted);
           setHaltReason(event.haltReason);
           if (event.gpio !== undefined) setGpio(event.gpio);
@@ -914,6 +918,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     ledOn,
     ledRgb,
     ledMask,
+    linkMbps,
     gpio,
     error,
     dismissError,

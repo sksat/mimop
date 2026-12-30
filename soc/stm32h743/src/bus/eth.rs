@@ -177,6 +177,16 @@ impl Stm32h743Bus {
     pub fn ethernet_pads(&self) -> Option<Rmii> {
         self.eth.pads
     }
+    pub fn ethernet_link(&self) -> Option<mimop_core::ethernet::Link> {
+        if !self.ethernet_plugged() {
+            return None;
+        }
+        // Advance only a copy so observation cannot latch PHY events.
+        let mut phy = self.eth.phy.clone();
+        phy.link_up(self.now).then(|| mimop_core::ethernet::Link {
+            mbps: phy.speed_mbps(self.now),
+        })
+    }
     pub fn ethernet_plugged(&self) -> bool {
         self.eth.port.plugged()
     }

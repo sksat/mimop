@@ -965,9 +965,14 @@ describe("emulator worker message handler", () => {
     it("reports independent LED bits on H743 steps", () => {
       const handler = createTestHandler();
       handler({ type: "init", board: "nucleo-h743zi2" });
+      mockBridge.led_mask.mockReturnValue(6 | (100 << 8));
+      handler({ type: "step" });
+      expect(posted).toContainEqual(expect.objectContaining({ type: "step_done", ledMask: 6, linkMbps: 100 }));
+      handler({ type: "step" });
+      expect(posted.at(-1)).not.toHaveProperty("linkMbps");
       mockBridge.led_mask.mockReturnValue(6);
       handler({ type: "step" });
-      expect(posted).toContainEqual(expect.objectContaining({ type: "step_done", ledMask: 6 }));
+      expect(posted.at(-1)).toMatchObject({ linkMbps: 0 });
     });
 
     it("executes one step and posts step_done", () => {

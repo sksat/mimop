@@ -455,12 +455,23 @@ export function createHandler(
     }
   }
 
+  let lastMbps = 0;
+  function readIndicators() {
+    // Match EmulatorBridge::led_mask. Sample only when publishing state.
+    const packed = emu!.led_mask?.();
+    const ledMask = packed === undefined ? undefined : packed & 0xff;
+    const linkMbps = (packed ?? 0) >>> 8;
+    if (linkMbps === lastMbps) return { ledMask };
+    lastMbps = linkMbps;
+    return { ledMask, linkMbps };
+  }
+
   function readState() {
     return {
       tick: emu!.current_tick(),
       ledOn: emu!.led_on(),
       ledRgb: readLedRgb(),
-      ledMask: emu!.led_mask?.(),
+      ...readIndicators(),
       halted: emu!.is_halted(),
       haltReason: emu!.halt_reason(),
       gpio: readGpioSnapshot(),
@@ -566,7 +577,6 @@ export function createHandler(
     const sliceHalted = emu.is_halted();
     const sliceLedOn = emu.led_on();
     const sliceLedRgb = readLedRgb();
-    const sliceLedMask = emu.led_mask?.();
 
     const wallAfter = performance.now();
     const ticksExecuted = tickAfter - lastIterationTick;
@@ -595,7 +605,7 @@ export function createHandler(
         tick: tickAfter,
         ledOn: sliceLedOn,
         ledRgb: sliceLedRgb,
-        ledMask: sliceLedMask,
+        ...readIndicators(),
         halted: false,
         haltReason: undefined,
         running: false,
@@ -620,7 +630,7 @@ export function createHandler(
         tick: tickAfter,
         ledOn: sliceLedOn,
         ledRgb: sliceLedRgb,
-        ledMask: sliceLedMask,
+        ...readIndicators(),
         halted: true,
         haltReason: emu.halt_reason(),
         running: false,
@@ -644,7 +654,7 @@ export function createHandler(
         tick: tickAfter,
         ledOn: sliceLedOn,
         ledRgb: sliceLedRgb,
-        ledMask: sliceLedMask,
+        ...readIndicators(),
         halted: false,
         haltReason: undefined,
         running: true,

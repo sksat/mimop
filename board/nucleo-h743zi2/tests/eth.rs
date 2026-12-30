@@ -106,3 +106,21 @@ fn capture_before_link_up() {
     assert_eq!(report.applied.events.len(), 2);
     assert_eq!(pcap::parse(&bytes).unwrap(), [packet]);
 }
+
+#[test]
+fn observing_link_leaves_phy_deadlines_and_events_intact() {
+    let mut board = Board::new();
+    let bus = board.soc_mut().bus_mut();
+    bus.load_flash(0, &0x2000_5000u32.to_le_bytes());
+    bus.load_flash(4, &0x0800_0101u32.to_le_bytes());
+    bus.load_flash(0x100, &[0x30, 0xbf, 0xfe, 0xe7]); // WFI, then loop
+    board.soc_mut().reset().unwrap();
+    board.plug_ethernet();
+    assert_eq!(board.link(), None);
+    board.run_until(Tick(7_000_000));
+    let before = board.save_state().unwrap();
+    assert_eq!(board.link().unwrap().mbps, 100);
+    assert_eq!(board.save_state().unwrap(), before);
+    board.unplug_ethernet();
+    assert_eq!(board.link(), None);
+}

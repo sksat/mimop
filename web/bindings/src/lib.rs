@@ -671,9 +671,15 @@ impl EmulatorBridge {
         self.system.led_on()
     }
 
-    /// Independent indicators in board order, starting at bit zero.
-    pub fn led_mask(&self) -> Option<u8> {
-        self.system.led_mask()
+    /// Low byte: board LEDs. High byte: PHY speed in Mbps (0 for link down).
+    pub fn led_mask(&mut self) -> Option<u16> {
+        let mask = self.system.led_mask()?;
+        let mbps = self
+            .system
+            .ethernet()
+            .and_then(|host| host.link())
+            .map_or(0, |link| link.mbps);
+        Some(u16::from(mask) | (mbps << 8))
     }
 
     /// Query red LED state (XIAO RP2040, active-low GPIO17).

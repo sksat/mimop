@@ -801,6 +801,16 @@ describe("useEmulatorWorker", () => {
     }
   });
 
+  it("keeps the last PHY speed until a change or a new worker", () => {
+    const { result } = renderHook(() => useEmulatorWorker("nucleo-h743zi2"));
+    const step = { type: "step_done", tick: 1, ledOn: false, halted: false, haltReason: undefined } as const;
+    simulateEvent({ ...step, linkMbps: 100 });
+    simulateEvent(step);
+    expect(result.current.linkMbps).toBe(100);
+    simulateEvent({ type: "ready" });
+    expect(result.current.linkMbps).toBe(0);
+  });
+
   it("updates state on step_done", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     simulateEvent({ type: "ready" });

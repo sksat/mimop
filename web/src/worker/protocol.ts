@@ -167,6 +167,7 @@ export type WorkerEvent =
       ledOn: boolean | undefined;
       ledRgb?: LedRgb;
       ledMask?: number;
+      linkMbps?: number;
       halted: boolean;
       haltReason: string | undefined;
       running: boolean;
@@ -218,6 +219,7 @@ export type WorkerEvent =
       ledOn: boolean | undefined;
       ledRgb?: LedRgb;
       ledMask?: number;
+      linkMbps?: number;
       halted: boolean;
       haltReason: string | undefined;
       /** UI-6: GPIO output snapshot (addition-only; optional for backcompat). */

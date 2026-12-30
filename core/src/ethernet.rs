@@ -36,8 +36,17 @@ pub struct LostFrames {
     pub first: Tick,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub mbps: u16,
+}
+
 /// The far end of the board's Ethernet cable.
 pub trait EthernetHost {
+    /// Active PHY mode, if a link has been established.
+    fn link(&self) -> Option<Link> {
+        None
+    }
     fn cable_plugged(&self) -> bool;
     fn set_cable(&mut self, plugged: bool);
     /// Queue a frame for the wire. It is lost if the link is not up yet.
