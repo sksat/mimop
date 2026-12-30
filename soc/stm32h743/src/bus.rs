@@ -141,6 +141,8 @@ pub struct Stm32h743Bus {
     debug_hold: bool,
     #[serde(skip)]
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
+    #[serde(skip)]
+    pub(crate) reload_tick: Option<Tick>,
     pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
     pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
     pwr: Pwr,
@@ -282,6 +284,7 @@ impl Stm32h743Bus {
             ramecc_irq: false,
             debug_hold: false,
             last_watchdog_reset: None,
+            reload_tick: None,
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::H7),
             wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::H7),
             rcc,
@@ -688,8 +691,29 @@ impl Stm32h743Bus {
         }
         self.deadline.set(None);
     }
+    // RM0433 IWDG_KR, IWDG_WINR. After a real reload, another cannot
+    // cause early expiry when both counts fit the window and updates have settled.
+    pub(crate) fn repeatable_reload(&self, v: u32) -> bool {
+        use mimop_st_ip::iwdg::{RLR, SR, WINR};
+        let mut first = self.iwdg;
+        first.write(0, v, !0);
+        self.iwdg.inactive_reload(v)
+            || self.iwdg.running
+                && !first.expired
+                && v & 0xffff == 0xaaaa
+                && self.iwdg.read(SR) == 0
+                && self.iwdg.read(RLR) <= self.iwdg.read(WINR)
+    }
+    pub(crate) fn repeat_reload_at(&mut self, tick: u64) {
+        self.iwdg.sync(tick);
+        self.iwdg.write(0, 0xaaaa, !0);
+        self.deadline.set(None);
+    }
     fn write_iwdg(&mut self, off: u32, v: u32, lanes: u32) {
         self.iwdg.sync(self.now.0);
+        if off == 0 && v & lanes & 0xffff == 0xaaaa {
+            self.reload_tick = Some(self.now);
+        }
         self.iwdg.write(off, v, lanes);
         self.sync_watchdogs(self.now);
     }

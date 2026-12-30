@@ -170,6 +170,9 @@ impl Adc {
         }
         (mask != 0).then_some(mask)
     }
+    pub(crate) fn calibrating(&self) -> bool {
+        self.units.iter().any(|u| u.phase == Phase::Calibration)
+    }
     pub fn irq(&self, b: Block) -> bool {
         self.common[b as usize].clocks.bus
             && b.units().any(|i| {

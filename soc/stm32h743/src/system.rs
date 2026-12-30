@@ -3,6 +3,7 @@ mod access;
 pub mod bmp;
 mod debug;
 mod injection;
+mod lap;
 mod observe;
 mod save;
 use crate::usart::{TxFrame, UsartId};
@@ -441,13 +442,14 @@ impl Stm32h743System {
         } else {
             InsnFlags::EXIT
         };
-        let (pc, cold, paused) = {
+        let (pc, cold, paused, mmio) = {
             let mut wrapper = CpuView::<_, CHECK, _, FLASH, SYNC_FROM>::new(
                 &mut self.bus,
                 &mut self.scs,
                 context,
             );
-            wrapper.poll_hint_ends_batch = try_poll;
+            wrapper.poll_hint_ends_batch =
+                try_poll || CHECK && !FLASH && !polling && wrapper.bus.calibrating();
             let (pc, cold) = loop {
                 let pc = self.cpu.pc();
                 wrapper.tick = self.tick;
@@ -476,7 +478,7 @@ impl Stm32h743System {
                     break (pc, None);
                 }
             };
-            (pc, cold, wrapper.poll_paused)
+            (pc, cold, wrapper.poll_paused, wrapper.touched_mmio)
         };
         let ran = self.executed - before;
         if polling && cold.is_none() && paused && self.tick < batch_end {
@@ -488,6 +490,28 @@ impl Stm32h743System {
             }
         }
         self.path_counters.record_batch(ran);
+        if !DEBUG
+            && !FLASH
+            && mmio
+            && cold.is_none()
+            && (paused && !polling
+                || self
+                    .bus
+                    .reload_tick
+                    .take()
+                    .is_some_and(|t| t.0 + 1 == self.tick.0))
+        {
+            // A real feed may change the watchdog deadline. Recheck the
+            // bound and leave simultaneous events to boundary arbitration.
+            let end = if SYNC_FROM == u32::MAX {
+                None
+            } else {
+                self.bus.adc_batch_end(batch_end)
+            };
+            self.skip_laps(
+                end.unwrap_or_else(|| self.bus.next_event().unwrap_or(batch_end).min(batch_end)),
+            );
+        }
         if SYNC_FROM != u32::MAX {
             self.bus.drain_circular_before(self.tick);
         }

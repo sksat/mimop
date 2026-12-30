@@ -202,6 +202,9 @@ All crates in the workspace share one version and are released together.
 
 ### Changed
 
+- STM32H743 and H753 can batch continuous ADC scans into circular DMA
+  buffers in D2 SRAM and skip verified calibration and watchdog feed loops.
+
 - RP2040 can now run PIO alongside DMA while the cores sleep and copy consecutive SRAM transfers in batches.
 
 - The CLI now owns debug listeners. SoC crates expose Cortex-M debug operations

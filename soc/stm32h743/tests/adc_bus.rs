@@ -874,3 +874,49 @@ fn circular_dma_batches_match_single_steps() {
         }
     }
 }
+
+#[test]
+fn watchdog_laps_stop_before_systick_and_observe_dma_ram() {
+    for observe in [false, true] {
+        let mut s = powered();
+        s.run_until(Tick(640));
+        for (a, v) in [
+            (R + 0xd8, 33),
+            (R + 0xe0, 1 << 24),
+            (A + 12, 1 << 31 | 3 | 1 << 13),
+            (A + 8, ON | 1),
+            (0x40020800, 9),
+            (0x40020014, 3),
+            (0x40020018, A + 64),
+            (0x4002001c, 0x30000000),
+            (0x40020010, 0x2d01),
+            (0xe000ed94, 5),
+            (0x58004800, 0xcccc),
+        ] {
+            s.cpu_write32(a, v).unwrap();
+        }
+        s.run_until(Tick(660));
+        s.cpu_write32(A + 8, ON | 5).unwrap();
+        s.cpu_write32(0xe000e014, 3499).unwrap();
+        s.cpu_write32(0xe000e018, 0).unwrap();
+        s.cpu_write32(0xe000e010, 7).unwrap();
+        // NOP or LDRH r3,[r2], then a reload and a back edge.
+        let first = if observe { [0x13, 0x88] } else { [0, 0xbf] };
+        s.bus_mut()
+            .load_flash(0x110, &[first[0], first[1], 1, 0x60, 0xfc, 0xe7]);
+        s.cpu_mut().set_pc(0x08000110);
+        s.cpu_mut().r[0] = 0x58004800;
+        s.cpu_mut().r[1] = 0xaaaa;
+        s.cpu_mut().r[2] = 0x30000000;
+        let mut step = s.fork().unwrap();
+        for end in [3000, 4160, 4500] {
+            s.run_until(Tick(end));
+            while step.current_tick() < Tick(end) {
+                assert!(step.step_one());
+            }
+            assert_eq!(s.snapshot(), step.snapshot());
+            assert!(s.save_state().unwrap() == step.save_state().unwrap());
+        }
+        assert_eq!(s.poll_ff_ticks() > 0, !observe);
+    }
+}

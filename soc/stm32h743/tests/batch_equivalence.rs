@@ -276,3 +276,53 @@ fn calibration_poll_stops_when_adcal_clears() {
         check_poll(&s, due.0 - 640 + 10, 100);
     }
 }
+
+#[test]
+fn mpu_calibration_and_watchdog_laps() {
+    let mut s = program(&[0x6888, 0x2800, 0xd4fc, 0xe7fe]);
+    for (a, v) in [
+        (R + 0xd8, 32),
+        (0x40022308, 1 << 16),
+        (0x40022008, 0x10000300),
+        (0xe000_ed94, 5),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(640));
+    s.cpu_mut().set_pc(0x08000100);
+    s.cpu_mut().r[1] = 0x40022000;
+    s.cpu_write32(0x40022008, 0x90000300).unwrap();
+    check_poll(&s, 1001, 850);
+    check_poll(&s, 3000, 1800);
+    for changing in [false, true] {
+        // cpsid i, push {r2}, str r1,[r0], pop {r2}, cpsie i, nop/adds, branch
+        let mut s = program(&[
+            0xb672,
+            0xb404,
+            0x6001,
+            0xbc04,
+            0xb662,
+            if changing { 0x3201 } else { 0xbf00 },
+            0xe7f8,
+        ]);
+        s.cpu_mut().r[0] = 0x58004800;
+        s.cpu_mut().r[1] = 0xaaaa;
+        s.cpu_write32(0xe000_ed94, 5).unwrap();
+        check_poll(&s, 8000, if changing { 0 } else { 7000 });
+        s.cpu_write32(0x58004800, 0xcccc).unwrap();
+        check_poll(&s, 25000, if changing { 0 } else { 24000 });
+    }
+}
+
+#[test]
+fn reload_loop_with_a_ram_counter_cannot_skip_writes() {
+    // The registers repeat at the reload, but [r2] is incremented each lap.
+    let mut s = program(&[0x6001, 0x6813, 0x3301, 0x6013, 0x2300, 0xe7f9]);
+    s.cpu_mut().r[0] = 0x58004800;
+    s.cpu_mut().r[1] = 0xaaaa;
+    s.cpu_mut().r[2] = 0x24000000;
+    check_poll(&s, 1500, 0);
+    s.run_until(Tick(1500));
+    assert_eq!(s.poll_ff_ticks(), 0);
+    assert_eq!(s.peek(0x24000000, 4), Some(250));
+}
