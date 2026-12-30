@@ -1,8 +1,9 @@
-// Records a web page, driven with a visible mouse pointer: the web UI, or the F Prime ground system.
+// Records a web page, driven with a visible mouse pointer: the web UI, the F Prime ground system or C2A DevTools.
 //
 //   web/bindings/build-wasm.sh && (cd web && pnpm build:samples)
 //   node scripts/gifs/browser.mjs overview    # assets/demo/overview.gif
 //   node scripts/gifs/browser.mjs browser     # assets/demo/browser.gif, needs the optional DMA Pico sample
+//   PORT=8900 node scripts/gifs/browser.mjs c2a  # assets/demo/c2a.gif, needs the tools of scripts/c2a-devtools.sh
 //   node scripts/gifs/browser.mjs fprime      # assets/demo/fprime.gif, needs MIMOP_ZEPHYR_PYTHON of scripts/fprime-gds.sh
 //
 // Needs ffmpeg and the Chromium of Playwright. PORT picks the port of the server, and
@@ -149,6 +150,27 @@ const webUi = {
   server: ["pnpm", ["exec", "vite", "--host", "127.0.0.1", "--port", port, "--strictPort"], `${root}web`],
   ready: (page) => page.getByRole("button", { name: "Run Blink" }),
 };
+/** Sends commands from C2A DevTools to C2A on the emulated board and opens the telemetry. */
+async function c2a(page) {
+  await page.waitForTimeout(800);
+  await click(page, page.getByText("Command", { exact: true }));
+  const editor = page.locator(".monaco-editor").first();
+  await expect(editor).toBeVisible();
+  await page.waitForTimeout(700);
+  await click(page, editor);
+  for (const [i, command] of ["MOBC_RT.MOBC.NOP", "MOBC_RT.MOBC.TG_GENERATE_RT_TLM 0xf0"].entries()) {
+    if (i) await page.keyboard.press("Enter");
+    for (const key of command) { await page.keyboard.type(key); await page.waitForTimeout(45); }
+    await page.waitForTimeout(500);
+    // Shift+Enter sends the line.
+    await page.keyboard.press("Shift+Enter");
+    await page.waitForTimeout(2500);
+  }
+  await click(page, page.getByText("RT.MOBC.HK", { exact: true }));
+  await expect(page.getByText("GS_CMD", { exact: true })).toBeVisible();
+  await page.waitForTimeout(4000);
+}
+
 const scenes = {
   overview: { ...webUi, play: overview },
   browser: { ...webUi, play: game },
@@ -164,6 +186,22 @@ const scenes = {
       async prepare(page) {
         await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Running");
         await page.getByRole("button", { name: "Hex", exact: true }).click();
+      },
+    },
+  },
+  c2a: {
+    server: ["scripts/c2a-devtools.sh", ["--web"], root],
+    ready: (page) => page.getByText("RT.MOBC.HK", { exact: true }),
+    play: c2a,
+    title: "C2A DevTools",
+    size: { width: 760, height: 780 },
+    beside: {
+      title: "mimop",
+      size: { width: 1040, height: 780 },
+      async prepare(page) {
+        await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Running");
+        await page.getByRole("tab", { name: /^RTT/ }).or(page.getByRole("button", { name: /^RTT/ })).first().click();
+        await expect(page.locator(".xterm-rows:visible").first()).toContainText("CYCLE", { timeout: 60_000 });
       },
     },
   },

@@ -134,22 +134,22 @@ mimop run fw.elf --board pico2 --revision a2 --errata RP2350-E2=off
 
 動作確認済み OS・フレームワーク：
 
-| `--board` | Embassy | FreeRTOS | Zephyr 4.5 | Tock 2.3 | F Prime (Zephyr) | Hubris |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|
-| `pico` | ✅ | ✅ | ✅ | ✅ | ✅ | ❔ |
-| `xiao-rp2040` | ❔ | ❔ | ✅ | ❔ | ❔ | ❔ |
-| `pico2` | ✅ | ✅ | ✅ | ✅ | ✅ | ❔ |
-| `xiao-rp2350` | ❔ | ❔ | ✅ | ❔ | ❔ | ❔ |
-| `blue-pill` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
-| `nucleo-g071rb` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
-| `nucleo-f411re` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
-| `nucleo-f446re` | ✅ | ✅ | ✅ | ✅ | ❔ | ❔ |
-| `nucleo-l476rg` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
-| `nucleo-h743zi2` | ✅ | ✅ | ✅ | ❔ | ✅ | ✅ |
-| `nucleo-h753zi` | ✅ | ❔ | ✅ | ❔ | ❔ | ✅ |
-| `xiao-ch32x035` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ |
-| `nrf52840-dk` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ |
-| `xiao-nrf52840` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ |
+| `--board` | Embassy | FreeRTOS | Zephyr 4.5 | Tock 2.3 | F Prime (Zephyr) | Hubris | C2A |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| `pico` | ✅ | ✅ | ✅ | ✅ | ✅ | ❔ | ❔ |
+| `xiao-rp2040` | ❔ | ❔ | ✅ | ❔ | ❔ | ❔ | ❔ |
+| `pico2` | ✅ | ✅ | ✅ | ✅ | ✅ | ❔ | ❔ |
+| `xiao-rp2350` | ❔ | ❔ | ✅ | ❔ | ❔ | ❔ | ❔ |
+| `blue-pill` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ | ❔ |
+| `nucleo-g071rb` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ | ❔ |
+| `nucleo-f411re` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ | ❔ |
+| `nucleo-f446re` | ✅ | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
+| `nucleo-l476rg` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ | ❔ |
+| `nucleo-h743zi2` | ✅ | ✅ | ✅ | ❔ | ✅ | ✅ | ❔ |
+| `nucleo-h753zi` | ✅ | ❔ | ✅ | ❔ | ❔ | ✅ | ✅ |
+| `xiao-ch32x035` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ | ❔ |
+| `nrf52840-dk` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ | ❔ |
+| `xiao-nrf52840` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ | ❔ |
 
 ✅ 動作確認済み、❔ 未確認
 
@@ -159,7 +159,11 @@ Pico の Tock は、コンソールを USB から UART0 に変更して確認し
 
 ![F Prime GDS と mimop の画面。送信したコマンドが端末に表示され、GDS にはイベントとテレメトリーの値が表示される](assets/demo/fprime.gif)
 
-Zephyr、F Prime、Hubris のアプリケーションをビルドして実行する手順は [Running real-world applications](docs/running-applications.md) を参照してください。
+エミュレータ上の NUCLEO-H753ZI で動作する [C2A](https://github.com/arkedge/c2a-core) (人工衛星のフライトソフトウェアのフレームワーク) に、C2A DevTools からコマンドを送る様子。C2A が受信数 (`CMD: GS`) を数え、テレメトリーを返す：
+
+![C2A DevTools と mimop の画面。コマンドを 2 つ送ると端末に表示された C2A の受信数が増え、DevTools にテレメトリーの値が表示される](assets/demo/c2a.gif)
+
+Zephyr、F Prime、C2A、Hubris のアプリケーションをビルドして実行する手順は [Running real-world applications](docs/running-applications.md) を参照してください。
 
 ## 実行速度
 
@@ -350,7 +354,7 @@ RP2040 での指定方法、watchpoint、humility、カバレッジ、プロフ�
 | [Inspect and debug](docs/debugging.md) | トレース、GDB、probe-rs、カバレッジ、プロファイル、状態の保存、boot ROM |
 | [Test firmware](docs/testing.md) | assertion、`cargo test`、時刻を指定した入力、fault injection、TypeScript のシナリオ |
 | [Connect to the outside](docs/connecting.md) | UART、SPI / I2C デバイス、I2C ターゲット、USB シリアル、Ethernet |
-| [Running real-world applications](docs/running-applications.md) | Zephyr、F Prime と地上局ソフトウェア、Hubris とデバッガ |
+| [Running real-world applications](docs/running-applications.md) | Zephyr、F Prime と地上局ソフトウェア、C2A、Hubris とデバッガ |
 | [Boards](docs/boards.md) | ピン配置、LED、ボタン、シリアルポート |
 | [MCU support](docs/mcus.md) | MCU とペリフェラルごとの制限 |
 | [Contributing](CONTRIBUTING.md) | 開発方針、開発環境、CI と同じ検査の実行方法、pull request の出し方 |

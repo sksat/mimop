@@ -145,22 +145,22 @@ mimop run fw.elf --board pico2 --revision a2 --errata RP2350-E2=off
 
 Operating systems and frameworks tested on each board:
 
-| `--board` | Embassy | FreeRTOS | Zephyr 4.5 | Tock 2.3 | F Prime (Zephyr) | Hubris |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|
-| `pico` | ✅ | ✅ | ✅ | ✅ | ✅ | ❔ |
-| `xiao-rp2040` | ❔ | ❔ | ✅ | ❔ | ❔ | ❔ |
-| `pico2` | ✅ | ✅ | ✅ | ✅ | ✅ | ❔ |
-| `xiao-rp2350` | ❔ | ❔ | ✅ | ❔ | ❔ | ❔ |
-| `blue-pill` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
-| `nucleo-g071rb` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
-| `nucleo-f411re` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
-| `nucleo-f446re` | ✅ | ✅ | ✅ | ✅ | ❔ | ❔ |
-| `nucleo-l476rg` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
-| `nucleo-h743zi2` | ✅ | ✅ | ✅ | ❔ | ✅ | ✅ |
-| `nucleo-h753zi` | ✅ | ❔ | ✅ | ❔ | ❔ | ✅ |
-| `xiao-ch32x035` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ |
-| `nrf52840-dk` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ |
-| `xiao-nrf52840` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ |
+| `--board` | Embassy | FreeRTOS | Zephyr 4.5 | Tock 2.3 | F Prime (Zephyr) | Hubris | C2A |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| `pico` | ✅ | ✅ | ✅ | ✅ | ✅ | ❔ | ❔ |
+| `xiao-rp2040` | ❔ | ❔ | ✅ | ❔ | ❔ | ❔ | ❔ |
+| `pico2` | ✅ | ✅ | ✅ | ✅ | ✅ | ❔ | ❔ |
+| `xiao-rp2350` | ❔ | ❔ | ✅ | ❔ | ❔ | ❔ | ❔ |
+| `blue-pill` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ | ❔ |
+| `nucleo-g071rb` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ | ❔ |
+| `nucleo-f411re` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ | ❔ |
+| `nucleo-f446re` | ✅ | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ |
+| `nucleo-l476rg` | ✅ | ✅ | ✅ | ❔ | ❔ | ❔ | ❔ |
+| `nucleo-h743zi2` | ✅ | ✅ | ✅ | ❔ | ✅ | ✅ | ❔ |
+| `nucleo-h753zi` | ✅ | ❔ | ✅ | ❔ | ❔ | ✅ | ✅ |
+| `xiao-ch32x035` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ | ❔ |
+| `nrf52840-dk` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ | ❔ |
+| `xiao-nrf52840` | ✅ | ❔ | ❔ | ❔ | ❔ | ❔ | ❔ |
 
 ✅ tested, ❔ not tried yet
 
@@ -171,8 +171,13 @@ mimop shows the bytes on its UART:
 
 ![The GDS page beside mimop: a command is sent and appears in the terminal, then its events and the telemetry values appear in the GDS](assets/demo/fprime.gif)
 
+C2A DevTools sends commands to [C2A](https://github.com/arkedge/c2a-core), a framework for the flight
+software of satellites, on an emulated NUCLEO-H753ZI. C2A counts them (`CMD: GS`) and returns telemetry:
+
+![C2A DevTools beside mimop: two commands are sent, the counter of C2A in the terminal goes up, and the telemetry values appear in DevTools](assets/demo/c2a.gif)
+
 [Running real-world applications](https://github.com/sksat/mimop/blob/main/docs/running-applications.md) explains how to
-build and run applications for Zephyr, F Prime and Hubris.
+build and run applications for Zephyr, F Prime, C2A and Hubris.
 
 ## Speed
 
@@ -384,7 +389,7 @@ coverage and profiles.
 | [Inspect and debug](https://github.com/sksat/mimop/blob/main/docs/debugging.md) | Traces, GDB, probe-rs, coverage, profiles, saved states, boot ROMs |
 | [Test firmware](https://github.com/sksat/mimop/blob/main/docs/testing.md) | Assertions, `cargo test`, timed input, faults, TypeScript scenarios |
 | [Connect to the outside](https://github.com/sksat/mimop/blob/main/docs/connecting.md) | UART, SPI and I2C devices, I2C targets, USB serial, Ethernet |
-| [Running real-world applications](https://github.com/sksat/mimop/blob/main/docs/running-applications.md) | Zephyr, F Prime with its ground system, Hubris with its debugger |
+| [Running real-world applications](https://github.com/sksat/mimop/blob/main/docs/running-applications.md) | Zephyr, F Prime with its ground system, C2A, Hubris with its debugger |
 | [Boards](https://github.com/sksat/mimop/blob/main/docs/boards.md) | Pinouts, LEDs, buttons, serial ports |
 | [MCU support](https://github.com/sksat/mimop/blob/main/docs/mcus.md) | Limits of each MCU and peripheral |
 | [Contributing](https://github.com/sksat/mimop/blob/main/CONTRIBUTING.md) | Development principles, setup, the checks CI runs, pull requests |

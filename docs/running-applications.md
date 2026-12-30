@@ -1,6 +1,6 @@
 # Running real-world applications
 
-How to build and run applications for Zephyr, F Prime and Hubris. Embassy, FreeRTOS and
+How to build and run applications for Zephyr, F Prime, C2A and Hubris. Embassy, FreeRTOS and
 Tock applications run like any other ELF. The
 [table in the README](../README.md#running-real-world-applications) lists what has been
 tested on which board. Tock's console on the Pico uses USB; the test
@@ -55,6 +55,38 @@ mimop run fw.elf --board pico2 --uart 0=pty:/tmp/board
 fprime-gds -n --dictionary DICTIONARY.json --communication-selection uart \
     --uart-device /tmp/board --uart-skip-port-check
 ```
+
+## C2A
+
+[C2A](https://github.com/arkedge/c2a-core) is a framework for the flight software of
+satellites. [monazite](https://github.com/arkedge/monazite) runs it on the
+NUCLEO-H753ZI. mimop runs its example unchanged, and C2A DevTools can send commands
+to it and show its telemetry.
+
+The script needs `arm-none-eabi-gcc`, CMake and these tools:
+
+```sh
+cargo install tlmcmddb-cli@2.6.1 kble@0.4.2 kble-c2a@0.4.2 kble-tcp@0.4.2 --locked
+cargo install --git https://github.com/arkedge/gaia --tag v1.2.0 tmtc-c2a --locked
+```
+
+```sh
+git submodule update --init third_party/monazite
+git -C third_party/monazite submodule update --init
+scripts/c2a-devtools.sh
+```
+
+Open <http://127.0.0.1:8900/>. Under **Command**, write one command per line and press
+Shift+Enter to send the line of the cursor:
+
+```text
+MOBC_RT.MOBC.NOP
+MOBC_RT.MOBC.TG_GENERATE_RT_TLM 0xf0
+```
+
+The second one asks for the housekeeping telemetry, which appears under **RT.MOBC.HK**.
+C2A also prints its state on RTT. With `--web`, mimop prints the address of a page that
+shows it beside the board.
 
 ## Hubris
 

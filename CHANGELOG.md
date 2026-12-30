@@ -13,6 +13,9 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- [Run C2A](docs/running-applications.md#c2a) on the NUCLEO-H753ZI and send
+  commands to it from C2A DevTools with `scripts/c2a-devtools.sh`.
+
 - Connect a virtual USB cable on the board and use the USB terminal in
   the browser. Pico and Pico 2 include a **USB serial** echo sample.
 
