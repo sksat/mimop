@@ -192,6 +192,14 @@ Details per chip:
   external memory on FMC and memory-mapped QUADSPI.
   The caches hold no data of their own, so a missing cache flush before a DMA
   transfer goes unnoticed.
+- **DAC on the H743 and H753** supports immediate and software-triggered
+  output on both channels. The voltage is 3.3 V × DOR / 4096. A connected DAC
+  takes priority over an external input on the same pad. Settling time, loading
+  and buffer errors are omitted. Hardware triggers, DAC DMA, wave generation,
+  calibration and sample-and-hold halt execution.
+- **RAMECC on the H743 and H753** monitors three domains and shares IRQ 145.
+  RAM produces no spontaneous errors. Explicit reports latch flags and can
+  capture the address and data. ECC codes and bit correction are omitted.
 - **ADCs of the H743 and H753**: ADC1–3 convert regular and injected sequences at
   8 to 16 bits, started by software, timers or EXTI pins, with DMA, oversampling,
   offsets, analog watchdogs and differential inputs. Conversions take as long as

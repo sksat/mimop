@@ -1933,9 +1933,9 @@ mem_loop と mpu_loop の改善は、周辺の address の判定 `check_peripher
 | SRAM4 (D3) | 0x3800_0000 | 64 KiB |
 | backup SRAM | 0x3880_0000 | 4 KiB |
 
-D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 17 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレーム、schema 12 で package、QUADSPI と attach した flash、schema 13 で flash の書き込みと消去の状態を加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
+D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 20 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレーム、schema 12 で package、QUADSPI と attach した flash、schema 13 で flash の書き込みと消去の状態、schema 19 で RAMECC、schema 20 で DAC を加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
 
-ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC は再現せず、初期値を 0 とする。backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset (SYSRESETREQ と NRST) では全 RAM の内容を保持し、0 で埋めるのは電源投入に当たる ELF の読み込み時だけである。RM0433 には system reset で RAM が消えるという記述も、保持されるという記述もない (§2.1.7 が述べるのは、reset で多くの block の clock が止まり、SRAM と TCM は例外だということだけである)。保持する根拠は firmware の側にある。Hubris の measurement handoff は DTCM に置いた回数を reset をまたいで数えるので、消すと起動しない。D-cache は模擬しないため、実機なら write-back 前の line として失われる AXI SRAM などへの書き込みも残る。
+ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC 符号の計算は再現せず、初期値を 0 とする。backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset (SYSRESETREQ と NRST) では全 RAM の内容を保持し、0 で埋めるのは電源投入に当たる ELF の読み込み時だけである。RM0433 には system reset で RAM が消えるという記述も、保持されるという記述もない (§2.1.7 が述べるのは、reset で多くの block の clock が止まり、SRAM と TCM は例外だということだけである)。保持する根拠は firmware の側にある。Hubris の measurement handoff は DTCM に置いた回数を reset をまたいで数えるので、消すと起動しない。D-cache は模擬しないため、実機なら write-back 前の line として失われる AXI SRAM などへの書き込みも残る。
 
 **時間と cache**: 1 命令を 1 tick とし、tick の基準は D1CPRE を通った CPU clock (`sys_d1cpre_ck`) とする。SysTick はこの clock またはその 1/8 で進む (RM0433 Rev 9 §8.5.6 Figure 49 p.351)。PM0253 Rev 6 §4.4.4 Table 75 p.215 は TENMS を 10 ms 用と定義するが、H743 の SYST_CALIB は RM0433 Rev 9 §19.1.1 p.752 に従い 0x3E8 固定 (1 MHz で 1 ms、NOREF = SKEW = 0)。HPRE を通った HCLK は CPU clock と分ける。flash の wait state、cache の hit / miss、dual issue は実行時間に反映しない。
 
@@ -1994,6 +1994,20 @@ LSI と HSI48 は enable に ready が追従する。RCC_BDCR (§8.7) の書き�
 
 **USART の RTS / CTS** (RM0433 §48.5.20): nCTS が high の間は次の frame を始めず、送信中の frame は最後まで送る。nCTS の変化で CTSIF が立つ。nRTS は受信レジスタ (FIFO mode では FIFO) が満杯の間 high になり、AF に選んだ pad を駆動する。nCTS に pad が割り当てられていなければ low とみなす (実機の値を確かめていない仮定)。nCTS のレベルは pad から求め直せるので保存しない。`usart_v2` を共有するほかの SoC は RTSE / CTSE で従来どおり停止する。
 
+**RAMECC** (RM0433 Rev 9 §§3.2〜3.4、Table 11、Table 147)
+
+D1、D2、D3 にそれぞれ 5、5、2 個のモニタを置く。専用の RCC ゲートはなく、システムリセットでレジスタを初期化する。各モニタの割り込み許可と、GIE で有効にした全体の許可の論理和を MxSR に適用し、3 系統を IRQ 145 にまとめる。MxSR は 0 を書いたビットだけを消す。§3.4.6 に従い、上位データレジスタは AXI SRAM と ITCM に限る。両品種の SVD にこの IRQ はなく、M2〜M4 の FECR の位置にも誤りがある。照合試験では §3.4.7 の 0x20 間隔と Table 147 を採用した。
+
+基板の `report_ram_error` は RAM の内容を変えずに単一誤りまたは二重誤りを通知する。ECCELEN が有効なら、フラグが残っていないときに限り、ワード番号と現在のデータを記録する。AXI SRAM と ITCM は 8 バイト単位、DTCM は交互に並ぶ二つの 32 bit ポートごとに 8 バイト刻み、ほかは 4 バイト単位である。通常のメモリアクセスには処理を加えない。ETM RAM への注入、不完全書き込み時の二重誤り、訂正処理は扱わず、FECR は 0 とする。基板試験では復元後の NVIC の保留ビットとリセット後の状態を確認した。
+
+**DAC** (RM0433 Rev 9 §§25.4.4、26.4、26.7)
+
+各チャネルの DHR は 12 bit で、単独・同時書き込みの各形式から同じ値を参照する。TEN が 0 なら書き込み時、1 ならソフトウェアトリガー時に DOR を更新する。1 クロックの遅れと整定時間は省略する。EN はアナログ出力だけを制御する。MODE が 0、2 なら端子のみ、1 なら端子と内部、3 なら内部のみにつなぐ。PA4、PA5 では外部入力より DAC を優先し、負荷や出力の競合は計算しない。
+
+ADC のサンプリング時に 1/4096 mV 単位で電圧を求める。VREF+ を共有するため、12 bit で読み戻すときに mV への丸めで下位ビットを失わない。DAC 専用の周期処理はない。`adc_bus` の試験では monazite-rt の順に ADC2 の 16、17、3、9、10 を連続変換し、DMA1 のストリーム 7 で SRAM1 に転送する。先頭の 2 要素が 2047、4095 となり、循環後に DAC の変更を反映することを確認した。
+
+monazite-rt (fd090138) の SysTick 設定を H753 の単体試験で再現した。コアクロック 400 MHz、CALIB の下位 16 bit が 1000 のとき、LOAD は 400000 となる。400000 クロック後の VAL は 1 であり、次のクロックで COUNTFLAG が立つ。周期は 1.0000025 ms である。これはレジスタ操作の検証であり、C2A 本体の起動は未確認である。
+
 **ADC1〜3** (RM0433 Rev 9 §25、DS12110 Rev 11 §7.3.20、ES0392 Rev 16 §2.9。シリコンはリビジョン V): `soc/stm32h743/src/adc.rs` と `adc/` に置き、L476 や G071 の ADC とは共有しない。レジスタの配置、8 段の FIFO、最大 32 bit のデータ、clock の作り方、校正、オフセット、アナログウォッチドッグの意味がすべて違うためである。共有するのは timer のトリガーの表 (`mimop_st_ip::tim::trgo`) だけとする。
 
 - 時間: 内部の単位は ADC の半周期とする。リビジョン V では選んだ clock がさらに 2 で割られる。変換は、開始の遅延 2 周期、サンプリング、SAR の 0.5 + N/2 周期からなり、それぞれの終わりを 1 つの event にする。端数の clock 比では余りを次の段へ持ち越すので、長く動かしてもずれない。途中で clock が変わると残りの仕事量を換算し、止まると凍結する。電圧はサンプリングの終わりの値を使う。LDO の起動は 10 µs、ADCAL は 1280 周期、線形性の校正を含めると 165010 周期とする。
@@ -2002,7 +2016,7 @@ LSI と HSI48 は enable に ready が追従する。RCC_BDCR (§8.7) の書き�
 - DR の幅: RM §25.4.5 は word アクセスだけを挙げるが、ST HAL、Zephyr、Embassy、stm32h7xx-hal はどれも 16 bit 幅の DMA で DR を読むので、DR の読み出しに限って 8、16、32 bit を受け付ける。ほかのレジスタは word だけとする。
 - 差動入力では、正側と負側の両方のチャネルを PCSEL で選んでおく必要がある (§25.4.12)。ST HAL は ADC1 と ADC2 では両方を選ぶが、H743 の ADC3 では負側の対応表を持たず、代わりにチャネル 0 を選ぶ。Zephyr の `adc_stm32.c` は正側しか選ばない。選んでいない側は 0 V として変換し、動作条件の違反として報告する。
 - 書き込みの制限: RM が禁じる状態での設定の変更は無視し、値が変わるはずだったときだけ動作条件の違反として報告する (既定は警告、`--op-limits strict` で停止)。BOOST の上限を超える ADC clock も同じ扱いとする。ADRDY の前の ADSTART のような、順序を誤った指令では停止する。
-- 停止するもの: dual mode、DFSDM への転送、JAUTO、注入変換の queue、HRTIM / LPTIM / TRGO2 のトリガー、ADC2 の DAC 入力、予約値、RM が認めないオーバーサンプリングの組み合わせ。
+- 停止するもの: dual mode、DFSDM への転送、JAUTO、注入変換の queue、HRTIM / LPTIM / TRGO2 のトリガー、予約値、RM が認めないオーバーサンプリングの組み合わせ。
 - 入力: pad ごとに電圧を持ち、PA0_C などの直結 pad は SYSCFG_PMCR の switch で PA0 などとつながる。何もつながない pad は 0 V とする。VDDA と VREF+ は 3.3 V、VBAT / 4 は 825 mV、温度センサーは 620 mV (30 ℃)、VREFINT は 1216 mV とし、工場校正値 (0x1FF1_E820、E840、E860、線形性の 0x1FF1_EC00〜) も同じ定数から作る。したがって firmware の計算は 30 ℃、3300 mV になる。
 - 接続: IRQ 18 (ADC1 / 2) と 127 (ADC3)、DMAMUX1 の要求 9、10、115、DMAMUX2 の要求 17。ADC3 は D3 を動かしたままの Stop でも、D3AMR.ADC3AMEN と SRAM4AMEN を設定すれば BDMA とともに動き続ける。単発の DMA が終わると変換を打ち切り、ADSTP まで要求を出さない。
 - 基板の入力: Nucleo-H743ZI2 / H753ZI は、アナログ入力の 28 本のピンに ADC によらない通し番号を付ける。2〜19 は ADC1、22〜29 は ADC3 の 2〜9、30 と 31 は ADC2 だけが読める PF13 と PF14 である (対応表は `board/nucleo-h743zi2/README.md`)。
@@ -2080,7 +2094,7 @@ flash に書かない firmware を遅くしないために、flash の検査を�
 
 RNG は HAL の DMA テスト用に RNGEN、DRDY、DR のポーリングを扱う。値は再現可能な疑似乱数で、エントロピー、生成時間、クロックとシードの異常は再現しない。
 
-SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。LPTIM / HRTIM、DMA2D、SAI、FDCAN、SDMMC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の CRC unit や bank swap など) は lenient の対象外である。
+SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。LPTIM / HRTIM、DMA2D、SAI、FDCAN、SDMMC、RTC などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の CRC unit や bank swap など) は lenient の対象外である。
 
 **基板**: UM2407 Rev 6 §§1–2 Table 1 pp.7–8 の STM32H743ZIT6 は LQFP144。SYSCFG_PKGR は 2 (RM0433 Rev 9 §12.3.11 pp.561–562 の表記は TQFP144、DS12110 Rev 11 §8.4 p.324)。 `mimop-nucleo-h743zi2` (`board/nucleo-h743zi2`) は MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。`leds()` と `LedStates::Independent` は 3 個の点灯状態をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling または EXTI13 (IRQ 40) で検出する。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。LPUART1 (PA9 / PA10 の AF3 または PB6 / PB7 の AF8) は SoC API で送受信する。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。`with_st_link_mco(false)` または `--st-link-mco off` で HSE を切断できる。復元時は保存状態の設定を引き継ぐ。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB、SRAM1–3 288 KiB、SRAM4 64 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。
 

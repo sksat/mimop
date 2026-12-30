@@ -146,6 +146,11 @@ Nucleo-H743ZI2. The H753ZI has the same pinout:
 | USB | [Serial port of the firmware](connecting.md#usb-serial-port) on the user connector CN13 |
 | Ethernet | [Connected with `--ethernet`](connecting.md#ethernet) |
 
+DAC channels 1 and 2 can drive PA4 and PA5 (ADC1/2 inputs 18 and 19),
+ADC2 inputs 16 and 17 internally, or both. Select the route in `DAC_MCR`.
+In Rust tests, `report_ram_error` on either board reports a single or double
+error to RAMECC without changing RAM.
+
 The [board notes](../board/nucleo-h743zi2/README.md#analog-inputs) list the channel
 numbers of the analog inputs.
 
