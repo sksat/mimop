@@ -77,49 +77,35 @@ fn month_days(y: u32, m: u32) -> u32 {
     }
 }
 impl Calendar {
-    fn day(&mut self, back: bool) {
+    fn day(&mut self) {
         let mut y = dec(self.dr >> 16) % 100;
         let mut m = dec(self.dr >> 8 & 31).clamp(1, 12);
         let mut d = dec(self.dr & 63).max(1);
         let wd = (self.dr >> 13 & 7).max(1);
-        if back {
-            d -= 1;
-            if d == 0 {
-                if m == 1 {
-                    m = 12;
-                    y = (y + 99) % 100;
-                } else {
-                    m -= 1;
-                }
-                d = month_days(y, m);
-            }
-        } else {
-            d += 1;
-            if d > month_days(y, m) {
-                d = 1;
-                if m == 12 {
-                    m = 1;
-                    y = (y + 1) % 100;
-                } else {
-                    m += 1;
-                }
+        d += 1;
+        if d > month_days(y, m) {
+            d = 1;
+            if m == 12 {
+                m = 1;
+                y = (y + 1) % 100;
+            } else {
+                m += 1;
             }
         }
-        self.dr =
-            bcd(y) << 16 | ((wd + if back { 5 } else { 0 }) % 7 + 1) << 13 | bcd(m) << 8 | bcd(d);
+        self.dr = bcd(y) << 16 | (wd % 7 + 1) << 13 | bcd(m) << 8 | bcd(d);
     }
     fn seconds(self, fmt: bool) -> u32 {
         hour(self.tr, fmt) * 3600 + dec(self.tr >> 8 & 127) * 60 + dec(self.tr & 127)
     }
-    fn advance(&mut self, seconds: i64, fmt: bool) {
+    fn advance(&mut self, seconds: u64, fmt: bool) {
         if seconds == 0 {
             return;
         }
-        let t = self.seconds(fmt) as i64 + seconds;
+        let t = u64::from(self.seconds(fmt)) + seconds;
         let days = t.div_euclid(86400);
         // Seven centuries repeat both the two-digit date and the weekday.
-        for _ in 0..days.unsigned_abs() % (36525 * 7) {
-            self.day(days < 0);
+        for _ in 0..days % (36525 * 7) {
+            self.day();
         }
         let s = t.rem_euclid(86400) as u32;
         self.tr = encode_hour(s / 3600, fmt) | bcd(s / 60 % 60) << 8 | bcd(s % 60);
@@ -129,7 +115,7 @@ impl Calendar {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rtc {
     cal: Calendar,
-    locked: Option<Calendar>,
+    locked: Option<(Option<u32>, u32)>,
     stamp: Calendar,
     cr: u32,
     flags: u32,
@@ -225,7 +211,7 @@ impl Rtc {
     }
     fn resync(&mut self) {
         self.flags &= !RSF;
-        self.rsf_delay = if self.cr & BYPASS == 0 && self.flags & INIT == 0 {
+        self.rsf_delay = if self.cr & BYPASS == 0 && self.flags & (INIT | 8) == 0 {
             2
         } else {
             0
@@ -235,17 +221,23 @@ impl Rtc {
     pub fn read(&mut self, o: u32) -> u32 {
         match o {
             0 | 4 | 40 => {
-                let c = if self.cr & BYPASS != 0 {
-                    self.cal
-                } else if o == 4 {
-                    self.locked.take().unwrap_or(self.shadow)
+                // §46.3.9. SSR locks TR and DR, TR alone locks only DR.
+                if self.cr & BYPASS != 0 {
+                    return match o {
+                        0 => self.cal.tr,
+                        4 => self.cal.dr,
+                        _ => self.cal.ss,
+                    };
+                }
+                if o == 4 {
+                    return self.locked.take().map_or(self.shadow.dr, |(_, dr)| dr);
+                }
+                let (tr, _) = self.locked.get_or_insert((None, self.shadow.dr));
+                if o == 40 {
+                    tr.get_or_insert(self.shadow.tr);
+                    self.shadow.ss
                 } else {
-                    *self.locked.get_or_insert(self.shadow)
-                };
-                match o {
-                    0 => c.tr,
-                    4 => c.dr,
-                    _ => c.ss,
+                    tr.unwrap_or(self.shadow.tr)
                 }
             }
             8 => self.cr,
@@ -289,6 +281,7 @@ impl Rtc {
                     } else {
                         self.init_delay = 0;
                         self.flags &= !(INIT | INITF | 16);
+                        self.restore_alarm_writes();
                         if self.cal.dr >> 16 != 0 {
                             self.flags |= 16;
                         }
@@ -297,7 +290,7 @@ impl Rtc {
                         self.cal.ss = self.s() as u32 - 1;
                     }
                     self.resync();
-                } else if unlocked && v & RSF == 0 && self.flags & RSF != 0 {
+                } else if unlocked && v & RSF == 0 && self.rsf_delay == 0 {
                     self.resync();
                 }
             }
@@ -345,12 +338,14 @@ impl Rtc {
                     self.wake = self.period();
                 }
                 if self.flags & INIT == 0 {
-                    let delta = match v >> 16 & 3 {
-                        1 => 3600,
-                        2 if hour(self.cal.tr, self.fmt()) != 0 => -3600,
-                        _ => 0,
-                    };
-                    self.cal.advance(delta, self.fmt());
+                    match v >> 16 & 3 {
+                        1 => self.cal.advance(3600, self.fmt()),
+                        2 if hour(self.cal.tr, self.fmt()) != 0 => {
+                            self.cal.tr = (self.cal.tr & 65535)
+                                | encode_hour(hour(self.cal.tr, self.fmt()) - 1, self.fmt());
+                        }
+                        _ => (),
+                    }
                 }
             }
             16 if init => self.prer = v & 0x7f7fff,
@@ -381,6 +376,9 @@ impl Rtc {
         }
         Ok(())
     }
+    pub fn clear_events(&mut self, mask: u32) {
+        self.flags &= !(mask & 0xf00);
+    }
     pub fn watching_pins(&self) -> bool {
         self.cr & (1 << 11) != 0 || self.tamp & 0x29 != 0
     }
@@ -396,7 +394,15 @@ impl Rtc {
             && self.cal_phase < WINDOW
             && self.sample_phase < self.sample_period()
     }
+    fn restore_alarm_writes(&mut self) {
+        for i in 0..2 {
+            if self.cr & (256 << i) == 0 && self.writable[i] == 0 {
+                self.flags |= 1 << i;
+            }
+        }
+    }
     pub fn system_reset(&mut self) {
+        self.restore_alarm_writes();
         self.flags &= !(INIT | INITF);
         self.init_delay = 0;
         self.async_phase %= self.a();
@@ -479,7 +485,7 @@ impl Rtc {
                     }
                 }
             }
-            c.day(false);
+            c.day();
         }
         None
     }
@@ -503,7 +509,7 @@ impl Rtc {
             (start + n) / period - start / period
         };
         let mut out = n;
-        if self.active_cal & 0x8000 != 0 {
+        if self.active_cal & 0x8000 != 0 && self.a() >= 4 {
             out += crossings(2048, 0);
         }
         for bit in 0..9 {
@@ -575,7 +581,10 @@ impl Rtc {
             .min()
     }
 
-    pub fn advance(&mut self, mut cycles: u64) {
+    pub fn advance(&mut self, cycles: u64) {
+        self.advance_clock(cycles, true);
+    }
+    pub fn advance_clock(&mut self, mut cycles: u64, shadow_clock: bool) {
         while cycles != 0 {
             let n = cycles.min(self.next_cycles().unwrap_or(cycles));
             cycles -= n;
@@ -592,18 +601,20 @@ impl Rtc {
                 if ticks != 0 {
                     if let Some(v) = self.shift.take() {
                         self.cal.ss = (self.cal.ss + (v & 32767)) & 65535;
-                        self.cal.advance((v >> 31) as i64, self.fmt());
+                        self.cal.advance(u64::from(v >> 31), self.fmt());
                         self.flags &= !8;
                         self.resync();
-                        self.rsf_delay += n;
+                        if self.rsf_delay != 0 {
+                            self.rsf_delay += n;
+                        }
                     }
                     let left = u64::from(self.cal.ss);
                     if ticks > left {
                         let extra = ticks - left - 1;
                         seconds = 1 + extra / self.s();
                         self.cal.ss = (self.s() - 1 - extra % self.s()) as u32;
-                        self.cal.advance(seconds as i64, self.fmt());
-                        self.flags = (self.flags & !16) | u32::from(self.cal.dr >> 16 != 0) * 16;
+                        self.cal.advance(seconds, self.fmt());
+                        self.flags = (self.flags & !16) | (u32::from(self.cal.dr >> 16 != 0) * 16);
                     } else {
                         self.cal.ss -= ticks as u32;
                     }
@@ -632,19 +643,20 @@ impl Rtc {
             }
             if done(&mut self.init_delay) {
                 self.flags |= INITF;
+                self.flags &= !3;
             }
             done(&mut self.restart);
-            if done(&mut self.rsf_delay) && self.flags & 8 == 0 {
+            if done(&mut self.rsf_delay) && self.flags & 8 == 0 && shadow_clock {
                 self.flags |= RSF;
             }
-            if self.flags & RSF != 0 {
+            if shadow_clock && self.flags & RSF != 0 {
                 self.shadow = self.cal;
             }
             if done(&mut self.stamp_delay) {
                 self.flags |= TSF;
             }
             for i in 0..3 {
-                if done(&mut self.writable[i]) {
+                if done(&mut self.writable[i]) && (i == 2 || self.flags & INITF == 0) {
                     self.flags |= 1 << i;
                 }
                 if done(&mut self.tamper_delay[i]) {
