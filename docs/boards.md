@@ -25,7 +25,8 @@ instead; see [Inspect and debug](debugging.md#when-a-run-halts).
 
 UART 0 on a Nucleo is the ST-LINK virtual COM port.
 
-On `pico`, `pico2`, `xiao-rp2040` and `xiao-rp2350`, the Rust API
+On `pico`, `pico2`, `xiao-rp2040`, `xiao-rp2350`, `blue-pill`,
+`nucleo-h743zi2` and `nucleo-h753zi`, the Rust API
 `BoardInput::usb()` provides a full-speed host for the first CDC ACM serial
 port. The cable starts unplugged. Call `set_cable(true)` and run the board
 until `status()` returns `Ready` before exchanging bytes with `send` and
@@ -186,7 +187,19 @@ signal, but GPIO interrupt delivery is incomplete.
 
 ## STM32
 
-These limits are the same on all STM32 boards:
+The Blue Pill USB connector uses an external pull-up (R10). Driving PA12
+low disconnects the device. On the two Nucleo-144 boards, use the user
+connector CN13 (OTG2). On Nucleo-F411RE, F446RE and L476RG, call
+`board.wire_usb_pa11_pa12()` to attach an external connector to the Morpho
+headers. Until then, `board.usb()` returns `None`.
+
+Firmware must supply a 48 MHz USB clock. Use the embedded full-speed PHY,
+AF10 on PA11/PA12 for OTG_FS, and CPU transfers. High speed, ULPI,
+isochronous transfers, USB DMA and remote wakeup are unsupported.
+On F103, enabling CAN1 and USB together stops execution because they share
+the packet memory.
+
+Other STM32 limits are listed below.
 
 | | Works | Halts |
 |---|---|---|
@@ -196,7 +209,7 @@ These limits are the same on all STM32 boards:
 | I2C | 7-bit master, DMA, interrupts | slave, 10-bit addresses, SMBus, PEC |
 | Flash | reading, wait states | writing and erasing (works on the H743 and H753) |
 | Watchdogs | IWDG, WWDG, early warning on IRQ 0, reset flags and debug freeze. Enabling WWDG1 on the H743 or H753 before setting RCC_GCR.WW1RSC breaks an operating condition (`--op-limits`) | |
-| Other | | RTC, CRC unit, USB, CAN |
+| Other | | RTC, CRC unit, CAN |
 
 Use the `watchdog-reset` fault to inject an IWDG reset. With `--verbose`, the
 CLI reports the last watchdog source and tick. Firmware can read accumulated

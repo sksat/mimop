@@ -88,7 +88,7 @@ mimop also runs in a browser; see [Browser version](#browser-version).
 | Flash controller | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 |
-| USB device | · | 🟡 | 🟡 | · | ❌ | ❌ | ❌ | ❌ |
+| USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ |
 
 ✅ emulated, 🟡 partly emulated, ❌ not emulated yet, · not on this MCU

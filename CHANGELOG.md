@@ -13,6 +13,11 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- Full-speed USB CDC ACM device emulation on the Blue Pill and Nucleo-H743ZI2
+  and H753ZI user connectors. Nucleo-F411RE, F446RE and L476RG support an
+  external connector on PA11/PA12. Recreate saved states for these STM32
+  SoCs and boards.
+
 - The web UI shows a memory map: what the loaded ELF file puts in flash and in each RAM, with the program counter and the stack pointer.
 - STM32 independent and window watchdogs on every board, including early
   warning interrupts, debug freeze, reset flags and the `watchdog-reset` fault.

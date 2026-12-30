@@ -1708,7 +1708,7 @@ STM32F103C8 (Blue Pill) の最初の E2E は HSI 8 MHz のまま USART1 で送�
 - USART の event、host の RX 注入・予約、USART / DMA / RCC の書き込みの直後に周辺 request を調べ、転送可能なら `dma_channel::service` を 1 回呼ぶ。MEM2MEM の開始時と、転送後に MEM2MEM または再度立った TXE などの要求が残るときは次の HCLK tick にも期限を置く。1 回の service で PL の高い順、同じ PL なら channel 番号の小さい順に、MEM2MEM を含む各対象 channel につき最大 1 item を転送する。バス競合による遅延は再現しない。次の期限の cache には TIM の IRQ・DMA 要求・出力遷移・ADC 用 compare、USART、ADC の校正・サンプリング・変換、DMA を含め、同一 tick の期限は TIM と EXTI、USART、ADC、DMA の順で処理する。`run_until` の分割点や保存だけでは転送を進めない。SoC と board の保存形式は schema 11 (schema 9 で動作条件の policy と警告を加えた)。PWR_CR / PWR_CSR、TIM の位相と未処理の DMA 要求、DMA の転送位置と期限、USART の状態、ADC の入力電圧・変換段階・保持値・再開位置・校正を含む期限・未処理の DMA 要求を保存し、復元時に経路と期限の cache を再構築する。
 - PWR (RM0008 §5.4) は APB1ENR.PWREN でアクセスを許可し、APB1RSTR.PWRRST で初期化する。CR は LPDS、PDDS、PVDE、PLS、DBP を保持し、CWUF / CSBF に 1 を書くと CSR の WUF / SBF を消す。CSR は EWUP を保持する。VDD は全しきい値より高く PVDO は常に 0 とする。SLEEPDEEP でのスリープ移行は `unsupported: SLEEPDEEP (Stop/Standby)` で停止するため WUF / SBF は立たない。DBP によるバックアップドメインの書き込み保護は未実装である。
 - SPI1 / 2 と I2C1 / 2 は SPI v1 (I2S と CR2.FRF なし) と I2C v1 (FLTR なし) で、IRQ 31〜36 と DMA1 の固定表に接続する (§10.14 の「SPI と I2C」)。SPI の CS は同節の共通規則に従う。F1 の I2C errata (BUSY の固着など) は再現しない。
-- `silicon_map` に未実装の USB、CAN、BKP、RTC、CRC を登録した。strict では `Unmapped`、lenient では副作用のないレジスタとして扱う。同じ表にある system memory と option bytes は lenient でも `Unmapped` になる。
+- `silicon_map` に未実装の CAN、BKP、RTC、CRC を登録した。strict では `Unmapped`、lenient では副作用のないレジスタとして扱う。同じ表にある system memory と option bytes は lenient でも `Unmapped` になる。
 
 `board/blue-pill` (`mimop-blue-pill`) は PC13 に LED (active low)、USART1 (PA9 / PA10) に console を接続する。user button はない。BOOT0=0 の main flash boot のみを扱い、system memory / SRAM からの boot は未実装である。32.768 kHz の水晶を搭載し、LSE の LSERDY は LSEON に即時に追従する。RTC / BKP は未実装である。CLI は `--board blue-pill` (別名 `--board bluepill`)、Web bindings と scenario は `"blue-pill"`、Web UI は「Blue Pill (STM32F103C8)」で選ぶ。
 
@@ -2039,7 +2039,7 @@ flash に書かない firmware を遅くしないために、flash の検査を�
 
 RNG は HAL の DMA テスト用に RNGEN、DRDY、DR のポーリングを扱う。値は再現可能な疑似乱数で、エントロピー、生成時間、クロックとシードの異常は再現しない。
 
-SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。LPTIM / HRTIM、DMA2D、SAI、FDCAN、USB OTG、SDMMC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の CRC unit や bank swap など) は lenient の対象外である。
+SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。LPTIM / HRTIM、DMA2D、SAI、FDCAN、SDMMC、DAC、RTC、watchdog などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の CRC unit や bank swap など) は lenient の対象外である。
 
 **基板**: UM2407 Rev 6 §§1–2 Table 1 pp.7–8 の STM32H743ZIT6 は LQFP144。SYSCFG_PKGR は 2 (RM0433 Rev 9 §12.3.11 pp.561–562 の表記は TQFP144、DS12110 Rev 11 §8.4 p.324)。 `mimop-nucleo-h743zi2` (`board/nucleo-h743zi2`) は MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。`leds()` と `LedStates::Independent` は 3 個の点灯状態をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling または EXTI13 (IRQ 40) で検出する。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。LPUART1 (PA9 / PA10 の AF3 または PB6 / PB7 の AF8) は SoC API で送受信する。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。`with_st_link_mco(false)` または `--st-link-mco off` で HSE を切断できる。復元時は保存状態の設定を引き継ぐ。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB、SRAM1–3 288 KiB、SRAM4 64 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。
 
@@ -2113,6 +2113,52 @@ MPU 無効時の経路は、表示と例外の経路を MPU の状態で 1 度�
 - 版を固定した stm32h7xx-hal と embassy の例には MPU または BDMA を検証するものがない。stm32h7xx-hal で MPU を使う例は、未モデルの FMC の SDRAM か、別の基板 (STM32H747I-DISCO) の表示器を必要とする。Ethernet の例は MPU を使わない。BDMA の例 (`i2c4_bdma`) は I2C4 につないだ touch panel の応答を前提とし、まだ fixture にしていない。MPU は CMSIS の C と asm、BDMA は asm のみで検証する。
 - flash の書き込み・消去、option byte の書き換えと起動先への反映、RTC。
 - rev Y の別 silicon profile、性能の改善 (`fp64_loop` の倍精度演算の費用を下げること)。
+
+### 10.20 STM32 の USB フルスピードデバイス
+
+仮想ホストは RP 系と共通の `mimop_peripheral_ip::usb_host::Host` を使う。
+`UsbDevicePort` の token と handshake を別の時刻に処理する。IN はホストの ACK で
+送信を確定し、ACK がなければ同じ PID とデータで再送する。SET_ADDRESS の
+ステータス段階では、先に DCFG.DAD を書き換えるドライバでも旧アドレスに応答する。
+
+| コントローラ | CID | EP0 を含む双方向 EP 数 | FIFO (32 bit 語) | GCCFG bit 21 | IRQ | 根拠 |
+|---|---|---:|---:|---|---:|---|
+| F411 OTG_FS | 0x1200 | 4 | 320 | NOVBUSSENS | 67 | RM0383 §§22.5.3, 22.16.2, 22.16.4 |
+| F446 OTG_FS | 0x2000 | 6 | 320 | VBDEN | 67 | RM0390 §§31.2, 31.15.15–16 |
+| L476 OTG_FS | 0x2000 | 6 | 320 | VBDEN | 67 | RM0351 §§47.2, 47.15.15–16 |
+| H743 / H753 OTG1_HS | 0x2300 | 9 | 1024 | VBDEN | 77 | RM0433 §§57.2, 57.14.15–16 |
+| H743 / H753 OTG2_HS | 0x2300 | 9 | 1024 | VBDEN | 101 | RM0433 §§57.2, 57.14.15–16 |
+
+`peripheral-ip/st/src/dwc2` は内蔵 FS PHY と CPU による FIFO アクセスを扱う。
+H7 では GUSBCFG.PHYSEL が 0 でリセットされるため、内蔵 PHY を選ぶまで D+ をプルアップしない (RM0433 §57.14.4)。
+GRXSTSR で共有受信 FIFO の先頭を調べ、GRXSTSP で状態を取り出す。
+受信完了の状態を取り出した時点で DOEPINT に XFRC または STUP が立つ。
+送信は EP ごとに空き語数を計算し、TXFE の割り込みだけは DIEPEMPMSK を通す。
+バスリセット時に USBRST、リセット後最初の SOF で ENUMDNE を立てる。
+CID は各 RM のリセット値を使う。GSNPSID は未実装である。
+Embassy が読む GHWCFG4 の UTMI 幅は内蔵 FS PHY 用に 0 とした。
+
+F103 は `peripheral-ip/st/src/usb_fs` で別に扱う。RM0008 §§23.2, 23.5.1–3 に従い、
+512 byte の PMA を CPU には 4 byte 間隔の 16 bit 語として見せる。BTABLE のアドレスは
+PMA 内のバイト単位である。EPnR の STAT と DTOG は 1 を書くと反転し、CTR は
+0 を書いた方向だけ消える。制御 EP の受信側が NAK なら SETUP に応答せず、
+STALL なら受け付ける。単一バッファの割り込みは USB_LP_CAN_RX0 (20) に送る。
+CAN1 と USB の同時有効化は PMA の競合として停止する。
+
+SoC は RCC のゲート、リセット、48 MHz のクロック源とパッドを判定する。
+L476 は RCC_CCIPR.CLK48SEL と PWR_CR2.USV も必要である。Blue Pill は R10 で
+D+ が上がり、PA12 を Low に駆動するとホストが切断を検出する。Nucleo-64 は
+`wire_usb_pa11_pa12()` で外付け端子を接続する。Nucleo-144 の CN13 は OTG2 に接続する。
+ホストの 12 MHz 単位の次回時刻を CPU の tick に切り上げて既存の最小期限に加える。
+ケーブルを抜くと期限を外す。保存状態には FIFO または PMA、応答待ちの転送、
+ホストのキューと配線を含め、復元時に期限と割り込みを再計算する。
+
+`tests/firmware-usb` の CDC ACM 試験では Ready 到達後に 64 byte と複数パケットの
+送受信、保存復元と逐次実行の一致を検査する。F411 は stm32f4xx-hal 0.23.0 の
+usb-serial-poll を HSE 25 MHz で実行し、F411 / F446 の Nucleo では ST-LINK の
+8 MHz に合わせた版を使う。Blue Pill は stm32f1xx-hal 0.11.0 の usb_serial、
+L476 と H743 は embassy-usb 0.6.0 を使う。ホストモード、ULPI、高速通信、
+アイソクロナス転送、内部 DMA、リモートウェイクアップは対象外とする。
 
 ## 11. CLI ツール
 
@@ -3617,7 +3663,7 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - バスファブリックは trait (`BusAccessor`) で抽象化する。Phase B で `SimpleBus`、Phase F で `ArbitratedBus` を実装する。
 - SIO は段階的に実装する。Phase B で CPUID、ハードウェア除算器、GPIO 直接制御、Phase F でコア間 FIFO とスピンロックを追加する。
 - クロックシステムは初期段階では同一仮想クロック + PLL スタブとし、SDK の初期化コードが通ることを最低条件とする。
-- RP2040 と RP2350 では USB CDC ACM デバイスを扱う。HID や USB boot は対象外。
+- RP2040、RP2350 と §10.20 の STM32 では USB CDC ACM デバイスを扱う。HID や USB boot は対象外。
 - テスト fixture はハイブリッド方式とする。CPU 命令テストは外部データファイル、ペリフェラル以上は Rust マクロで記述する。
 - 決定性リプレイは `mimop-wave` が入力の適用 tick を記録し、同じ step 境界で再生する (§13.5)。
 - NVIC は Phase B でペンディング、優先度、PRIMASK、VTOR + RAM ベクタテーブルを実装する。テイルチェインは後回しにし、未実装によるスタック増加・遅延を既知の差異として扱う。
