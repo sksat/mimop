@@ -6,7 +6,7 @@ use mimop_rp2350::state::Rp2350State;
 use mimop_rp2350::system::Rp2350System;
 
 const BOARD_ID: &str = "rp-pico2";
-const SCHEMA_VERSION: u32 = 8;
+const SCHEMA_VERSION: u32 = 9;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BoardState {
@@ -127,7 +127,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 8);
+        assert_eq!(SCHEMA_VERSION, 9);
         let bytes = Pico2System::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -135,7 +135,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "2cfae01ff7e20ddcabb895677a5d81f23c074d0e4119362746577e33c617469e",
+            hash, "b817fd28840f6e360ba38380114de0ec9c39e34a30a5b894d22a7fcd9c4869c3",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

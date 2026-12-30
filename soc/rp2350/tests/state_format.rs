@@ -3,7 +3,7 @@ use mimop_rp2350::system::Rp2350System;
 
 #[test]
 fn default_payload_hash() {
-    assert_eq!(mimop_rp2350::state::RP2350_STATE_SCHEMA_VERSION, 8);
+    assert_eq!(mimop_rp2350::state::RP2350_STATE_SCHEMA_VERSION, 9);
     let bytes = Rp2350System::new().save_state().unwrap();
     let payload = state_payload_bytes(&bytes).unwrap();
     let hash = firmware_fingerprint(&payload)
@@ -11,14 +11,14 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "4e2aba7903b26965b89ee7ff5019108904578aec2aea3f5ad639210e72d3de60",
+        hash, "7f67a1a9aa619a87e1c3babaeedfe1c5c8e396e8b24f0d2b5804b84aa200f412",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump RP2350_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
 
 #[test]
 fn exercised_payload_hash() {
-    assert_eq!(mimop_rp2350::state::RP2350_STATE_SCHEMA_VERSION, 8);
+    assert_eq!(mimop_rp2350::state::RP2350_STATE_SCHEMA_VERSION, 9);
     let mut system = Rp2350System::new();
     let base = 0x2000_0100;
     system.bus.sram_mut().load(base, &[0x40, 0x1c, 0xfd, 0xe7]);
@@ -34,14 +34,14 @@ fn exercised_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "a936ce0c837259538d0913be1ce152d08bb847ca7583e56acaa26381882d2db5",
+        hash, "4254399e9132fe5c1da594cb88707e718a307968d3bc792cf7e91f83cf588de1",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump RP2350_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
 
 #[test]
 fn lenient_payload_hash() {
-    assert_eq!(mimop_rp2350::state::RP2350_STATE_SCHEMA_VERSION, 8);
+    assert_eq!(mimop_rp2350::state::RP2350_STATE_SCHEMA_VERSION, 9);
     let mut system = Rp2350System::new();
     system.set_mmio_policy(mimop_core::board::MmioPolicy::Lenient);
     system
@@ -82,7 +82,7 @@ fn lenient_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "4ba420994cffa871030a3dfc99464f8fb5a38cecf915425a3822c5554d6953df",
+        hash, "2c3a6dd1c2dd6067692eec5c8cc529de30113bab8e5091b01c9a255eeb897c6a",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump RP2350_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -124,6 +124,6 @@ fn hazard3_payload_hash() {
         .collect::<String>();
     assert_eq!(
         hash,
-        "3f957bd32fed3b446ec11d5fe620f5ce70171e5d28e697a82d695fe3673d0f1f"
+        "2d5db5a9936e370881dabc4638b5fc9017d773ff50a1963dbabf02ded9d04c44"
     );
 }

@@ -22,14 +22,13 @@ All crates in the workspace share one version and are released together.
   including clock stretching, ABORT, TX_CMD_BLOCK, interrupts and DMA.
   Connect I2C0 and I2C1 through GPIO pins or drive an external master
   from a script, replay or scenario. The board API returns ACKs and read data.
-  Board and SoC save states now require schema 6 for RP2040 and 8 for RP2350.
 
 - RP2040 and RP2350 DMA control blocks, simultaneous triggers, rings,
   byte swapping, checksum sniffing, pacing timers and priority scheduling.
   DMA shares peripheral decoding with the CPU and distinguishes bus errors
   from unsupported registers. RP2350 checks ACCESSCTRL and chains after
-  the final write. Board and SoC save states now require schema 7 for
-  RP2040 and schema 8 for RP2350.
+  the final write. Board and SoC save states now require schema 8 for
+  RP2040 and schema 9 for RP2350.
 - RP2040 and RP2350 IO_BANK0 overrides and live GPIO status, direct ELF
   flash operations, and optional dma-cpu UART end-to-end tests on Pico and Pico 2.
 - RP2040 direct ELF SDK ROM tables, core reset via AIRCR.SYSRESETREQ,
