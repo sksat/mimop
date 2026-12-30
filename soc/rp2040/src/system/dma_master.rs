@@ -67,10 +67,16 @@ impl Rp2040System {
             };
         }
         let local = dma_transfer_stays_local(&self.bus, &self.periph, &self.dma, ch, &t);
+        // RP2350 §12.6.1 contrasts RP2040 completion at the start of the
+        // data phase. Only writes to the controller can observe that order.
+        let own = matches!(decode_mmio(t.write_addr), MmioRegion::Dma { .. });
         let result = self
             .dma_access(t.read_addr, t.data_size, None)
             .map_err(|e| (DmaBusErrorKind::Read, e))
             .and_then(|v| {
+                if own {
+                    self.dma.commit_transfer(ch);
+                }
                 self.dma_access(t.write_addr, t.data_size, Some(v))
                     .map_err(|e| (DmaBusErrorKind::Write, e))
             });
@@ -87,7 +93,9 @@ impl Rp2040System {
             return Default::default();
         }
 
-        self.dma.commit_transfer(ch);
+        if !own {
+            self.dma.commit_transfer(ch);
+        }
         self.dma.settle();
         DmaStepOutcome {
             transferred: true,
@@ -111,6 +119,15 @@ mod tests {
             sys.dma.write_reg(offset, value, WriteKind::Normal);
         }
         sys.step_dma();
+    }
+    #[test]
+    fn last_write_retrigger() {
+        let mut sys = System::new();
+        sys.bus.write32(&MasterId::Dma, RAM, 2).unwrap();
+        beat(&mut sys, RAM, 0x5000_001c, 2);
+        assert_eq!(sys.dma.channel_snapshot(0).busy, true);
+        assert_eq!(sys.dma.read_reg(8), 2);
+        assert_eq!(sys.dma.read_reg(0x804), 2);
     }
     #[test]
     fn failed_read_never_writes() {

@@ -1404,7 +1404,7 @@ mod tests {
         let ch0 = snaps[0].dma.channels[0];
         assert_eq!(ch0.read_addr, 0x2000_0100);
         assert_eq!(ch0.write_addr, 0x2000_0200);
-        assert_eq!(ch0.trans_count, 42, "reload value visible while idle");
+        assert_eq!(ch0.trans_count, 0, "no transfers live before trigger");
         assert!(!ch0.busy);
         assert!(!ch0.en);
         assert_eq!(ch0.remaining, 0);
@@ -1597,7 +1597,7 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(v["channels"][0]["read_addr"].as_u64(), Some(0xDEAD_BEEF));
         assert_eq!(v["channels"][0]["write_addr"].as_u64(), Some(0x2000_0200));
-        assert_eq!(v["channels"][0]["trans_count"].as_u64(), Some(42));
+        assert_eq!(v["channels"][0]["trans_count"].as_u64(), Some(0));
     }
 
     #[test]

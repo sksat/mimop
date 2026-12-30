@@ -137,6 +137,15 @@ mod tests {
         sys.step_dma();
     }
     #[test]
+    fn last_write_retrigger() {
+        let mut sys = System::new();
+        sys.bus.write32(&(), RAM, 2).unwrap();
+        beat(&mut sys, RAM, 0x5000_001c, 2);
+        assert_eq!(sys.dma.channel_snapshot(0).busy, false);
+        assert_eq!(sys.dma.read_reg(8), 0);
+        assert_eq!(sys.dma.read_reg(0x804), 2);
+    }
+    #[test]
     fn failed_read_never_writes() {
         for bad in [0xd000_0000, 0xe000_e010, 0x6000_0000] {
             let mut sys = System::new();

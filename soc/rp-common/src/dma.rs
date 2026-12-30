@@ -311,11 +311,7 @@ impl DmaChannel {
 
     /// Keep RP2350 MODE readable and preserve the live COUNT after a bus-error halt.
     fn read_trans_count(&self, count_mask: u32) -> u32 {
-        if self.busy || self.remaining != 0 {
-            (self.trans_count_reload & !count_mask) | self.remaining
-        } else {
-            self.trans_count_reload
-        }
+        (self.trans_count_reload & !count_mask) | self.remaining
     }
 }
 
@@ -641,12 +637,17 @@ impl<const N: usize> DmaControllerN<N> {
         let ch = &mut self.channels[ch_idx];
         ch.busy = false;
         self.busy_mask &= !bit;
+        let repeat =
+            N == 16 && ch.trans_count_reload >> 28 == 1 && ch.trans_count_reload & 0xfff_ffff != 0;
         if !ch.irq_quiet() {
             self.intr |= bit;
         }
         let target = usize::from(ch.decoded.chain_to);
         if chain_allowed && target != ch_idx && target < N {
             self.start_channel(target);
+        }
+        if repeat {
+            self.start_channel(ch_idx);
         }
     }
 
@@ -909,9 +910,6 @@ impl<const N: usize> DmaControllerN<N> {
         DmaChannelSnapshot {
             read_addr: ch.read_addr,
             write_addr: ch.write_addr,
-            // TRANS_COUNT semantic: while busy, the live counter is the
-            // "remaining transfers" view (matches `read_trans_count()`);
-            // after an error halt it remains the live count; normal idle reads reload.
             trans_count: ch.read_trans_count(reg_map::<N>().count_mask),
             ctrl: ch.read_ctrl(reg_map::<N>()),
             busy: ch.busy,
@@ -935,6 +933,10 @@ impl<const N: usize> DmaControllerN<N> {
         }
 
         let map = reg_map::<N>();
+        // RP2040 §2.5.1.2 and RP2350 §12.6.2.2 expose the reload separately.
+        if offset >= 0x800 && offset < 0x800 + N as u32 * CH_STRIDE && offset % CH_STRIDE == 4 {
+            return self.channels[((offset - 0x800) / CH_STRIDE) as usize].trans_count_reload;
+        }
         match offset {
             INTR => self.intr & 0xFFFF,
             INTE0 => self.inte0 & 0xFFFF,
@@ -977,6 +979,14 @@ impl<const N: usize> DmaControllerN<N> {
         }
 
         let map = reg_map::<N>();
+        if offset == map.abort_offset - 0x14 {
+            for i in 0..N {
+                if value & (1 << i) != 0 {
+                    self.start_channel(i);
+                }
+            }
+            return;
+        }
         if offset == map.abort_offset {
             let bits = value & ((1u32 << N) - 1);
             self.abort_new |= bits;
@@ -1103,6 +1113,7 @@ impl<const N: usize> DmaControllerN<N> {
             // --- CTRL + TRIGGER ---
             CH_CTRL_TRIG => {
                 let ch = &mut self.channels[ch_idx];
+                let quiet = ch.irq_quiet();
                 let effective = apply_write(ch.read_ctrl(map), value, write_kind);
                 ch.write_ctrl(
                     (effective & !(CTRL_READ_ERROR | CTRL_WRITE_ERROR))
@@ -1110,7 +1121,7 @@ impl<const N: usize> DmaControllerN<N> {
                     map,
                 );
                 if value == 0 {
-                    if ch.irq_quiet() {
+                    if quiet {
                         self.intr |= 1 << ch_idx;
                     }
                 } else {
@@ -1203,7 +1214,7 @@ pub struct DmaChannelSnapshot {
     pub write_addr: u32,
     /// `TRANS_COUNT` value as the firmware would read it: while `busy`
     /// this is the remaining count; an error halt retains it until retrigger.
-    /// Normal idle reads return the last reload value.
+    /// The next reload is visible through DBG_TCR.
     pub trans_count: u32,
     /// `CTRL_TRIG` value (with BUSY bit reflected; W1C/RO bits visible).
     pub ctrl: u32,
@@ -1361,11 +1372,7 @@ mod tests {
                 dma.write_reg(CH_TRANS_COUNT, 2, WriteKind::Normal);
                 dma.write_reg(alias, 0, WriteKind::Normal);
                 assert!(!dma.channel_snapshot(0).busy, "N={N} alias={alias:#x}");
-                assert_eq!(
-                    dma.intr_raw() & 1 != 0,
-                    quiet && alias != CH_CTRL_TRIG,
-                    "N={N} alias={alias:#x}"
-                );
+                assert_eq!(dma.intr_raw() & 1 != 0, quiet, "N={N} alias={alias:#x}");
 
                 let mut dma = DmaControllerN::<N>::new();
                 dma.write_reg(CH_AL1_CTRL, ctrl, WriteKind::Normal);
@@ -1699,7 +1706,7 @@ mod tests {
     fn rp2350_transfer_count_mode_is_not_counted() {
         let mut dma = DmaControllerN::<16>::new();
         dma.write_reg(CH_TRANS_COUNT, 0x1000_0002, WriteKind::Normal);
-        assert_eq!(dma.read_reg(CH_TRANS_COUNT), 0x1000_0002);
+        assert_eq!(dma.read_reg(CH_TRANS_COUNT), 0x1000_0000);
         dma.write_reg(CH_CTRL_TRIG, 1 | (0x3f << 17), WriteKind::Normal);
         assert_eq!(dma.channel_snapshot(0).remaining, 2);
         assert_eq!(dma.read_reg(CH_TRANS_COUNT), 0x1000_0002);
@@ -1806,7 +1813,7 @@ mod tests {
         let mut dma = make_dma();
         // Write reload value
         dma.write_reg(CH_TRANS_COUNT, 100, WriteKind::Normal);
-        assert_eq!(dma.read_reg(CH_TRANS_COUNT), 100);
+        assert_eq!(dma.read_reg(CH_TRANS_COUNT), 0);
 
         // Start a transfer
         let ctrl = CTRL_EN
@@ -2783,3 +2790,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod sequence_tests;
