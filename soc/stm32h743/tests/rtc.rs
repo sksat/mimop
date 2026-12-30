@@ -21,7 +21,7 @@ fn setup(b: &mut Bus) {
     }
 }
 
-// RM0433 RTC calendar initialization, reading the calendar, RTC_ISR and RTC_WPR.
+// RM0433 §§46.3.8–9, 46.6.4 RTC calendar initialization, reading the calendar, RTC_ISR and RTC_WPR.
 #[test]
 fn leap_shadow_and_protection() {
     let mut b = bus();
@@ -39,15 +39,19 @@ fn leap_shadow_and_protection() {
     b.sync(Tick(4 * C));
     assert_ne!(r(&mut b, T + 12) & 32, 0);
     assert_eq!(r(&mut b, T), 0x235959);
-    b.sync(Tick(12 * C));
+    b.sync(Tick(14 * C));
     assert_eq!(r(&mut b, T + 4), 0x246228);
     assert_eq!(r(&mut b, T), 0);
     assert_eq!(r(&mut b, T + 4), 0x248229);
     w(&mut b, T + 12, 0);
+    assert_ne!(r(&mut b, T + 12) & 32, 0);
+    w(&mut b, T + 36, 202);
+    w(&mut b, T + 36, 83);
+    w(&mut b, T + 12, 0);
     assert_eq!(r(&mut b, T + 12) & 32, 0);
 }
 
-// RM0433 RTC alarm subsecond registers, periodic wakeup, §20 EXTI pending register.
+// RM0433 §§46.3.6–7, 46.6.17–18 RTC alarm subsecond registers, periodic wakeup, §20 EXTI pending register.
 #[test]
 fn alarms_and_wakeup() {
     let mut b = bus();
@@ -76,7 +80,7 @@ fn alarms_and_wakeup() {
     assert_eq!(r(&mut b, T + 12) & 0x700, 0x200);
 }
 
-// RM0433 RTC tamper detection and timestamp, backup SRAM.
+// RM0433 §§46.3.1, 46.3.14–15 RTC tamper detection and timestamp, backup SRAM.
 #[test]
 fn tamper_capture() {
     let mut b = bus();
@@ -86,11 +90,16 @@ fn tamper_capture() {
     w(&mut b, T + 80, 123);
     w(&mut b, BACKUP_SRAM_BASE, 456);
     b.gpio_mut(PortId::C).set_external(13, Some(true));
-    b.sync(Tick(1));
+    b.sync(Tick(384 * C));
     assert_eq!(r(&mut b, T + 12) & 0x2800, 0x2800);
     assert_eq!(r(&mut b, T + 52), 0x2101);
     assert_eq!(r(&mut b, T + 80), 0);
-    assert_eq!(r(&mut b, BACKUP_SRAM_BASE), 456);
+    assert_eq!(r(&mut b, BACKUP_SRAM_BASE), 0);
+    w(&mut b, BACKUP_SRAM_BASE, 789);
+    assert_eq!(r(&mut b, BACKUP_SRAM_BASE), 0);
+    w(&mut b, BACKUP_SRAM_BASE, 0);
+    w(&mut b, BACKUP_SRAM_BASE, 789);
+    assert_eq!(r(&mut b, BACKUP_SRAM_BASE), 789);
 }
 
 #[test]
