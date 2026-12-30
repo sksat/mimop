@@ -67,7 +67,7 @@ impl Timing {
 }
 impl<I: UsartV2Instance> UsartV2<I> {
     pub(super) fn driver_level(&self) -> bool {
-        self.timing.as_ref().is_some_and(|w| w.driver) ^ (self.regs[2] & (1 << 15) != 0)
+        self.timing.as_ref().is_some_and(|w| w.driver) ^ (self.regs[2] & bit::CR3_DEP != 0)
     }
     fn driver(&mut self, t: Tick, on: bool) {
         self.timing().driver = on;
@@ -135,6 +135,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             w.retry = Some(data);
         } else {
             w.retries = 0;
+            self.regs[7] |= bit::ISR_TCBGT;
         }
         let delay = self.bit_ticks((self.regs[4] >> 8) as u64, 1);
         if delay > 0 {
@@ -146,6 +147,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
     pub fn clock_reply(&mut self, data: u16) {
         self.timing().reply = Some(data);
     }
+    /// Called once per sampling edge. Reconnect after restoring a snapshot.
     pub fn clock_peer(&mut self, peer: fn(Tick, bool) -> bool) {
         self.timing().peer = Some(peer);
     }
@@ -154,15 +156,15 @@ impl<I: UsartV2Instance> UsartV2<I> {
             self.timing
                 .as_ref()
                 .and_then(|w| w.ck)
-                .unwrap_or(self.regs[1] & 1024 != 0)
+                .unwrap_or(self.regs[1] & bit::CR2_CPOL != 0)
         })
     }
     fn clock_edges(&mut self, t: Tick, word: u16) {
         let b = self.regs[1];
         let width = self.rx_word_mask().count_ones();
-        let count = width - u32::from(b & 256 == 0);
-        let idle = b & 1024 != 0;
-        let phase = b & 512 != 0;
+        let count = width - u32::from(b & bit::CR2_LBCL == 0);
+        let idle = b & bit::CR2_CPOL != 0;
+        let phase = b & bit::CR2_CPHA != 0;
         let w = self.timing();
         w.received = w.reply.take().or_else(|| w.peer.map(|_| 0));
         for i in 0..count * 2 {
@@ -191,7 +193,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         if !self.timing.as_ref().is_some_and(|w| w.trace.is_some()) {
             return;
         }
-        let start = self.regs[1] & (1 << 17) != 0;
+        let start = self.regs[1] & bit::CR2_TXINV != 0;
         self.tx_edge(at, start);
         let bits = self.rx_word_mask().count_ones();
         let mut previous = start;
@@ -214,7 +216,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
             self.clock_edges(at, word);
         }
         self.emit(WireEvent::Drive(at, word));
-        self.trace_word(at, word);
+        if self.regs[2] & bit::CR3_IREN == 0 {
+            self.trace_word(at, word);
+        }
         if self.single_wire()
             && let Some(r) = self.rx_shift.as_mut()
             && r.end > at
@@ -271,6 +275,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
     fn timing(&mut self) -> &mut Timing {
         self.timing.get_or_insert_with(Default::default)
     }
+    /// Enable slot deadlines and collect transitions until drained by the host.
     pub fn observe_wire(&mut self) {
         self.timing().trace.get_or_insert_with(Vec::new);
     }

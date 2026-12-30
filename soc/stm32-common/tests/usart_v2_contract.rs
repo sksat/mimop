@@ -526,3 +526,65 @@ fn break_requested_during_idle_waits_for_the_boundary() {
     );
     assert_eq!(u.config(reg::ISR).unwrap() & bit::ISR_SBKF, 0);
 }
+
+#[test]
+fn card_completion_precedes_guard_and_block_end() {
+    let mut u = uart(Id::Full, 16, 13 | 1 << 27);
+    u.write(reg::CR3, bit::CR3_SCEN | bit::CR3_TCBGTIE, !0, Tick(0));
+    u.write(reg::GTPR, 2 << 8, !0, Tick(0));
+    u.write(reg::RTOR, 2 << 24, !0, Tick(0));
+    u.write(reg::TDR, 1, !0, Tick(0));
+    u.sync(Tick(320));
+    assert!(u.irq_line());
+    assert_eq!(u.config(reg::ISR).unwrap() & bit::ISR_TC, 0);
+    u.write(reg::ICR, bit::ICR_TCBGTCF, !0, Tick(320));
+    assert!(!u.irq_line());
+    u.inject_rx(1, Tick(352));
+    u.read(reg::RDR, Tick(352));
+    u.inject_rx(2, Tick(353));
+    assert!(u.irq_line());
+    u.write(reg::ICR, bit::ISR_EOBF, !0, Tick(353));
+    assert!(!u.irq_line());
+}
+
+#[test]
+fn active_low_rs485_peer_only_accepts_enabled_words() {
+    let mut u = uart(Id::Full, 16, 9 | 1 << 21 | 1 << 16);
+    u.observe_wire();
+    u.write(reg::CR3, bit::CR3_DEM | bit::CR3_DEP, !0, Tick(0));
+    u.write(reg::TDR, 65, !0, Tick(0));
+    u.write(reg::TDR, 66, !0, Tick(200));
+    u.sync(Tick(500));
+    let mut enabled = false;
+    let mut words = vec![];
+    let mut edges = vec![];
+    for event in u.take_wire_events() {
+        match event {
+            WireEvent::De(t, level) => {
+                enabled = !level;
+                edges.push(t);
+            }
+            WireEvent::Drive(_, word) if enabled => words.push(word),
+            _ => {}
+        }
+    }
+    assert_eq!(words, [65, 66]);
+    assert_eq!(edges, [Tick(160), Tick(482)]);
+}
+
+#[test]
+fn clock_sample_loopback_and_inversion() {
+    for phase in [0, bit::CR2_CPHA] {
+        let mut u = uart(Id::Full, 16, 13);
+        u.write(
+            reg::CR2,
+            bit::CR2_CLKEN | phase | bit::CR2_CPOL | bit::CR2_LBCL | bit::CR2_MSBFIRST | 1 << 18,
+            !0,
+            Tick(0),
+        );
+        u.clock_peer(|_, tx| tx);
+        assert_eq!(u.encode_word(1), 0x7f);
+        u.write(reg::TDR, 1, !0, Tick(0));
+        assert_eq!(u.read(reg::RDR, Tick(320)), 1);
+    }
+}

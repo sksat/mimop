@@ -476,7 +476,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 }
                 if self.shift.is_none()
                     && self.tx_fifo.is_empty()
-                    && self.timing.as_ref().is_none_or(|w| w.guard)
+                    && self.timing.as_ref().is_none_or(|w| !w.guard)
                 {
                     self.regs[(reg::ISR / 4) as usize] |= bit::ISR_TC
                 }
@@ -571,7 +571,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
                     if self.tx_fifo.len() < self.depth() {
                         self.tx_fifo
                             .push_back((written & self.data_mask() as u32) as u16);
-                        self.regs[(reg::ISR / 4) as usize] &= !bit::ISR_TC;
+                        self.regs[7] &= !(bit::ISR_TC | bit::ISR_TCBGT);
                         self.start(now);
                     }
                     self.refresh();
@@ -588,6 +588,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
                         | bit::ICR_TCCF
                         | bit::ICR_WUCF);
                 self.regs[(reg::ISR / 4) as usize] &= !clear;
+                if written & bit::ICR_TCBGTCF != 0 {
+                    self.regs[7] &= !bit::ISR_TCBGT;
+                }
             }
             reg::RQR => {
                 if written & bit::RQR_RXFRQ != 0 {
@@ -596,13 +599,13 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 if written & bit::RQR_TXFRQ != 0 {
                     self.tx_fifo.clear()
                 }
-                if written & 4 != 0 && self.r(reg::CR1) & bit::CR1_MME != 0 {
+                if written & bit::RQR_MMRQ != 0 && self.r(reg::CR1) & bit::CR1_MME != 0 {
                     self.regs[7] |= bit::ISR_RWU;
                 }
-                if written & 1 != 0 {
+                if written & bit::RQR_ABRRQ != 0 {
                     self.regs[7] &= !(bit::ISR_ABRF | bit::ISR_ABRE);
                 }
-                if written & 2 != 0 && self.enabled_tx() {
+                if written & bit::RQR_SBKRQ != 0 && self.enabled_tx() {
                     self.regs[7] |= bit::ISR_SBKF;
                     self.regs[7] &= !bit::ISR_TC;
                     self.start(now);
@@ -682,13 +685,19 @@ impl<I: UsartV2Instance> UsartV2<I> {
             Some("OVER8 BRR bit 3")
         } else if a & (bit::CR1_M1 | bit::CR1_M0) == bit::CR1_M1 | bit::CR1_M0 {
             Some("reserved word length")
-        } else if b & !(0xffffcff0 | bit::CR2_STOP) != 0 {
-            Some("USART CR2 feature")
-        } else if c & !(0xe0036
-            | 3 << 14
+        } else if b & 9 != 0 {
+            Some("USART synchronous slave or NSS control")
+        } else if c & !(bit::CR3_SCARCNT
+            | bit::CR3_TCBGTIE
+            | bit::CR3_NACK
+            | bit::CR3_SCEN
+            | bit::CR3_IREN
+            | bit::CR3_IRLP
+            | bit::CR3_DEP
+            | bit::CR3_DEM
             | bit::CR3_HDSEL
             | bit::CR3_DDRE
-            | 1 << 11
+            | bit::CR3_ONEBIT
             | bit::CR3_EIE
             | bit::CR3_CTSE
             | bit::CR3_RTSE
@@ -849,7 +858,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.cts_irq()
             || (a & bit::CR1_TXEIE != 0 && s & bit::ISR_TXE != 0)
             || (a >> 15 & s & (bit::ISR_RTOF | bit::ISR_EOBF) != 0)
-            || (s & bit::ISR_LBDF != 0 && self.r(reg::CR2) & 64 != 0)
+            || (s & bit::ISR_LBDF != 0 && self.r(reg::CR2) & bit::CR2_LBDIE != 0)
+            || (c & bit::CR3_TCBGTIE != 0 && s & bit::ISR_TCBGT != 0)
             || (a & bit::CR1_CMIE != 0 && s & bit::ISR_CMF != 0)
             || (a & bit::CR1_TCIE != 0 && s & bit::ISR_TC != 0)
             || (a & bit::CR1_RXNEIE != 0 && s & (bit::ISR_RXNE | bit::ISR_ORE) != 0)

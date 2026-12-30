@@ -1,7 +1,7 @@
 use super::*;
 impl<I: UsartV2Instance> UsartV2<I> {
     pub fn swapped(&self) -> bool {
-        self.r(reg::CR2) & (1 << 15) != 0
+        self.r(reg::CR2) & bit::CR2_SWAP != 0
     }
     pub fn single_wire(&self) -> bool {
         self.r(reg::CR3) & (bit::CR3_HDSEL | bit::CR3_SCEN) != 0
@@ -14,7 +14,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
     fn transform(&self, mut data: u16, invert: u32) -> u16 {
         let mask = self.rx_word_mask();
         let b = self.r(reg::CR2);
-        if b & (1 << 19) != 0 {
+        if b & bit::CR2_MSBFIRST != 0 {
             data = data.reverse_bits() >> mask.leading_zeros();
         }
         if (b >> 18 ^ b >> invert) & 1 != 0 {
@@ -36,7 +36,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
     pub(super) fn accept_word(&mut self, data: u16) -> bool {
         let a = self.r(reg::CR1);
         let b = self.r(reg::CR2);
-        let mask = if b & 16 != 0 { 0x7f } else { 15 };
+        let mask = if b & bit::CR2_ADDM7 != 0 { 0x7f } else { 15 };
         let address = a & bit::CR1_MME != 0 && a & bit::CR1_WAKE != 0;
         let matched = if address {
             data & ((self.data_mask() + 1) >> 1) != 0 && (u32::from(data) ^ (b >> 24)) & mask == 0

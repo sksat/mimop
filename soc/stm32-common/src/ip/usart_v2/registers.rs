@@ -15,6 +15,26 @@ pub mod reg {
 }
 /// RM0444 USART/LPUART control and status bits.
 pub mod bit {
+    pub const CR3_TCBGTIE: u32 = 1 << 24;
+    pub const ISR_TCBGT: u32 = 1 << 25;
+    pub const ICR_TCBGTCF: u32 = 1 << 7;
+    pub const CR3_SCARCNT: u32 = 7 << 17;
+    pub const CR3_NACK: u32 = 1 << 4;
+    pub const CR3_DEP: u32 = 1 << 15;
+    pub const CR3_IRLP: u32 = 1 << 2;
+    pub const CR3_ONEBIT: u32 = 1 << 11;
+    pub const CR2_LBDIE: u32 = 1 << 6;
+    pub const CR2_CPOL: u32 = 1 << 10;
+    pub const CR2_CPHA: u32 = 1 << 9;
+    pub const CR2_LBCL: u32 = 1 << 8;
+    pub const CR2_TXINV: u32 = 1 << 17;
+    pub const CR2_SWAP: u32 = 1 << 15;
+    pub const CR2_MSBFIRST: u32 = 1 << 19;
+    pub const CR2_ADDM7: u32 = 1 << 4;
+    pub const RQR_MMRQ: u32 = 1 << 2;
+    pub const RQR_SBKRQ: u32 = 1 << 1;
+    pub const RQR_ABRRQ: u32 = 1;
+
     pub const ISR_SBKF: u32 = 1 << 18;
     pub const ISR_ABRF: u32 = 1 << 15;
     pub const ISR_ABRE: u32 = 1 << 14;
