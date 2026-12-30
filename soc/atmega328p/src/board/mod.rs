@@ -819,3 +819,28 @@ mod board_io_detail_tests {
         ));
     }
 }
+
+#[cfg(test)]
+#[test]
+fn external_wait_reaches_deadline_and_resumes() {
+    let mut board = ArduinoUno::new();
+    board.system.cpu.r[16] = 5;
+    board
+        .system
+        .load_flash(0, &[3, 0xbf, 0x88, 0x95, 0xff, 0xcf]);
+    board.system.gpio.portd.set_host_input(4, 4);
+    board.system.extint.io_write(0x3d, 1);
+    board.run_until(Tick(100000));
+    assert_eq!(board.current_tick(), Tick(100000));
+    assert!(!board.is_halted());
+    assert_eq!(
+        board.halt_reason(),
+        Some("DORMANT waiting for external input")
+    );
+    assert!(board.debug_summary().contains("PowerDown"));
+    board.system.gpio.portd.set_host_input(4, 0);
+    board.run_until(Tick(100001));
+    assert_eq!(board.halt_reason(), None);
+    assert_eq!(board.soc().wake_vector(), Some(1));
+    assert_eq!(board.soc().next_sleep_deadline(), Some(Tick(116388)));
+}

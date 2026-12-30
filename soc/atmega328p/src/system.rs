@@ -315,7 +315,10 @@ impl Atmega328pSystem {
     }
 
     pub fn halt_reason(&self) -> Option<&str> {
-        self.halt_reason.as_deref()
+        self.halt_reason.as_deref().or_else(|| {
+            self.waiting_external()
+                .then_some("DORMANT waiting for external input")
+        })
     }
 
     /// Fetch the (up to) two instruction words at word address `pc`, packed
@@ -1693,9 +1696,13 @@ impl Atmega328pSystem {
         self.flash[addr..end].copy_from_slice(&data[..end - addr]);
     }
 
+    pub fn waiting_external(&self) -> bool {
+        self.sleep_mode().is_some() && self.next_sleep_deadline().is_none()
+    }
+
     pub fn debug_summary(&self) -> String {
         format!(
-            "PC=0x{:04X} SP=0x{:04X} SREG={:08b} R0={:02X} R16={:02X} R24={:02X} R26={:02X} R30={:02X} tick={}",
+            "PC=0x{:04X} SP=0x{:04X} SREG={:08b} R0={:02X} R16={:02X} R24={:02X} R26={:02X} R30={:02X} tick={} sleep={:?} wake_vector={:?} next_sleep_tick={:?}",
             self.cpu.pc,
             self.cpu.sp,
             self.cpu.sreg,
@@ -1704,7 +1711,10 @@ impl Atmega328pSystem {
             self.cpu.r[24],
             self.cpu.r[26],
             self.cpu.r[30],
-            self.current_tick.0
+            self.current_tick.0,
+            self.sleep_mode(),
+            self.wake_vector(),
+            self.next_sleep_deadline()
         )
     }
 
