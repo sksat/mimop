@@ -41,7 +41,7 @@ impl Rp2040System {
             // write may have changed the source, destination or stride.
             loop {
                 let (src, dst, size) = (t.read_addr, t.write_addr, t.data_size);
-                let (kind, reg) = WriteKind::from_apb_address(dst);
+                let reg = dst & !0x3000;
                 let offset = reg.wrapping_sub(0x5000_0000);
                 let controller_write = offset < 0x300 || offset & !3 == 0x438;
                 if (src | dst) & (size - 1) != 0
@@ -49,10 +49,17 @@ impl Rp2040System {
                 {
                     break 'window;
                 }
-                // §2.5.2–3. No new request before the next PIO step.
-                // Leave the final grant for normal chaining and IRQ delivery.
+                // §2.5.2–3. Include the grant on the next PIO tick.
+                // Settle that tick before asking for another grant.
                 let mut copied = false;
-                if !controller_write && t.incr_read && t.incr_write && self.dma.can_burst() {
+                if controller_write && size == 4 {
+                    let limit = end.0.min(pio.saturating_add(1)) - self.current_tick.0;
+                    let n = self.sleeping_words(ch, src, dst, &mut blocked, limit);
+                    if n > 0 {
+                        self.current_tick.0 += n - 1;
+                        copied = true;
+                    }
+                } else if !controller_write && t.incr_read && t.incr_write && self.dma.can_burst() {
                     let limit = end.0.min(pio.saturating_add(1)) - self.current_tick.0;
                     let n = limit.min(u64::from(self.dma.channel_snapshot(ch).remaining)) as u32;
                     if n > 1 && self.bus.sleeping_dma_copy(src, dst, n * size) {
@@ -88,7 +95,6 @@ impl Rp2040System {
                     // A trigger, including a self-trigger, observes retirement.
                     self.dma.commit_transfer(ch);
                     if controller_write {
-                        blocked &= !(1 << (offset / 0x40));
                         // Match SystemBus's subword read-modify-write, including aliases.
                         let value = if size == 4 {
                             value
@@ -98,7 +104,7 @@ impl Rp2040System {
                             (self.dma.read_reg(offset & !3) & !mask) | ((value << shift) & mask)
                         };
                         self.dma
-                            .write_reg_at(offset & !3, value, kind, self.current_tick);
+                            .write_sleeping(dst & !3, value, &mut blocked, self.current_tick);
                     } else {
                         self.bus.sleeping_dma_write(dst, size, value);
                     }
@@ -145,6 +151,49 @@ impl Rp2040System {
         } else if self.current_tick < end {
             self.escape_sleeping_dma();
         }
+    }
+
+    // §2.5.2–3. Re-arbitrate after every write. A final SRAM word
+    // cannot begin a bulk copy, so it can stay in the register loop.
+    fn sleeping_words(
+        &mut self,
+        mut ch: usize,
+        mut src: u32,
+        mut dst: u32,
+        blocked: &mut u32,
+        limit: u64,
+    ) -> u64 {
+        let mut n = 0;
+        while n < limit {
+            let offset = (dst & !0x3000).wrapping_sub(0x5000_0000);
+            let controller = offset < 0x300 || offset == 0x438;
+            if (src | dst) & 3 != 0
+                || (!controller
+                    && (dst.wrapping_sub(0x2000_0000) >= 264 * 1024
+                        || self.dma.channel_snapshot(ch).remaining != 1))
+            {
+                break;
+            }
+            let Some(v) = self.bus.peek_read32(src) else {
+                break;
+            };
+            let v = self.dma.retire_sleeping(ch, v);
+            if controller {
+                self.dma
+                    .write_sleeping(dst, v, blocked, Tick(self.current_tick.0 + n));
+            } else {
+                self.bus.sleeping_dma_write(dst, 4, v);
+            }
+            n += 1;
+            if self.dma.has_pending_settle() || self.dma.ints0() | self.dma.ints1() != 0 {
+                break;
+            }
+            let Some(next) = self.dma.uncontested_word(*blocked) else {
+                break;
+            };
+            (ch, src, dst) = next;
+        }
+        n
     }
 
     // RP2040 §2.5.3. A read must leave DREQ and the next deadline intact.

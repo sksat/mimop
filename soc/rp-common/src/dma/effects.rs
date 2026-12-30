@@ -217,6 +217,11 @@ impl<const N: usize> DmaControllerN<N> {
     }
 
     pub(super) fn extended_commit(&mut self, i: usize) {
+        if self.advance_extended(i) {
+            self.finish_channel(i, true);
+        }
+    }
+    pub(super) fn advance_extended(&mut self, i: usize) -> bool {
         let ch = &mut self.channels[i];
         if ch.ctrl & 2 != 0 {
             self.effects.high_next = i as u8 + 1
@@ -230,10 +235,9 @@ impl<const N: usize> DmaControllerN<N> {
         self.last_writer = Some(i as u8);
         if ch.mode != 15 {
             ch.remaining -= 1;
-            if ch.remaining == 0 {
-                self.finish_channel(i, true)
-            }
+            return ch.remaining == 0;
         }
+        false
     }
     pub(super) fn valid_effects(&self) -> bool {
         usize::from(self.effects.high_next) <= N

@@ -7147,3 +7147,62 @@ fn dma_sleeping_peripheral_reads() {
         );
     }
 }
+
+#[test]
+fn dma_sleeping_retirement_order() {
+    // §2.5.2–3. Read the live count before decrement, then retrigger
+    // through an alias. A second contender exercises priority cursors.
+    for flags in [0, 2, 3 << 6, 1 << 22, 1 << 23] {
+        let mut s = control_blocks(&[], false, false);
+        s.dma = Default::default();
+        s.dma
+            .write_reg(0x434, 1 | (6 << 1) | (15 << 5), WriteKind::Normal);
+        dma_channel(
+            &mut s,
+            6,
+            0x5000_0188,
+            0x5000_019c,
+            3,
+            2,
+            63,
+            flags | (6 << 11),
+        );
+        let mut s = control_slices(s, &[1, 2, 5]);
+        dma_channel(&mut s, 8, 0x2001_0000, 0x2002_0000, 6, 2, 63, 8 << 11);
+        let mut s = control_slices(s, &[1, 1, 3, 7]);
+        s.dma.write_reg(0x444, 1 << 6, WriteKind::Normal);
+        control_slices(s, &[1, 2, 7]);
+    }
+}
+
+#[test]
+fn dma_sleeping_retrigger_from_memory() {
+    // §2.5.6.2. A chain and an alias trigger can target the same channel.
+    // A busy target keeps its live count even when the reload changes.
+    for alias in [0, 0x1000, 0x2000, 0x3000] {
+        let mut s = control_blocks(&[], false, false);
+        s.dma = Default::default();
+        s.bus.sram_mut().write32(0x2001_0000, 5);
+        for (off, v) in [
+            (0, 0x2001_0000),
+            (4, 0x2002_0000),
+            (8, 2),
+            (16, 1 | 8 | (63 << 15) | (7 << 11)),
+        ] {
+            s.dma.write_reg(7 * 64 + off, v, WriteKind::Normal);
+        }
+        dma_channel(
+            &mut s,
+            9,
+            0x2001_0000,
+            0x5000_01dc + alias,
+            1,
+            2,
+            63,
+            7 << 11,
+        );
+        let s = control_slices(s, &[2, 1, 7]);
+        assert!(!s.dma.has_active_channels());
+        assert_eq!(s.dma.last_writer(), Some(7));
+    }
+}

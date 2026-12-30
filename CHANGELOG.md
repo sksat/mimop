@@ -198,7 +198,7 @@ All crates in the workspace share one version and are released together.
   without pulling GDB or BMP into WASM. Use `mimop_gdb::GdbTarget` for GDB and
   `mimop_bmp::serve` for a BMP stream.
 
-- RP2040 DMA control blocks run faster while the cores sleep.
+- RP2040 DMA now batches consecutive register writes and timer reads while the cores sleep.
 
 - Released RP2040 and RP2350 Bank 0 inputs now follow the firmware's pull
   settings. A pulled-up button reads high when released and low when grounded.

@@ -422,6 +422,111 @@ pub struct DmaControllerN<const N: usize> {
 /// instantiate `DmaControllerN<16>` from the same module.
 pub type DmaController = DmaControllerN<NUM_CHANNELS>;
 
+impl DmaController {
+    /// §2.5.3. An enabled, unpaced word channel can continue alone.
+    #[inline]
+    pub fn uncontested_word(&self, waiting: u32) -> Option<(usize, u32, u32)> {
+        let mask = self.busy_mask & !waiting;
+        if !mask.is_power_of_two() {
+            return None;
+        }
+        let i = mask.trailing_zeros() as usize;
+        let ch = &self.channels[i];
+        let ready = CTRL_EN | (u32::from(TREQ_UNPACED) << reg_map::<NUM_CHANNELS>().treq_shift);
+        (ch.ctrl & ready == ready && ch.data_size() == 4).then_some((
+            i,
+            ch.read_addr,
+            ch.write_addr,
+        ))
+    }
+
+    /// §2.5.2–3. In a sleeping window the only new work is a trigger
+    /// or chain. Retire the old transfer before applying a register write.
+    #[inline]
+    pub fn retire_sleeping(&mut self, i: usize, mut value: u32) -> u32 {
+        let complete = if self.can_inline() {
+            let ch = &mut self.channels[i];
+            ch.read_addr = ch.read_addr.wrapping_add(ch.decoded.read_step.delta);
+            ch.write_addr = ch.write_addr.wrapping_add(ch.decoded.write_step.delta);
+            ch.remaining -= 1;
+            self.last_writer = Some(i as u8);
+            ch.remaining == 0
+        } else {
+            value = self.process_data(i, value);
+            self.advance_extended(i)
+        };
+        if complete {
+            let target = self.end_sequence(i);
+            if target != i && target < NUM_CHANNELS {
+                self.start_sleeping(target);
+            }
+        }
+        value
+    }
+
+    // §2.5.2. No abort can enter a sleeping window. A chain may
+    // already have started this channel in the same data phase.
+    fn start_sleeping(&mut self, i: usize) {
+        let ch = &mut self.channels[i];
+        if !ch.enabled() || ch.busy {
+            return;
+        }
+        if ch.trigger(u32::MAX) {
+            self.zero_new |= 1 << i;
+            self.settle_pending |= 1 << i;
+        } else {
+            self.busy_mask |= 1 << i;
+        }
+    }
+
+    /// RP2040 §2.5.6.2. Only CTRL can change a waiting channel's DREQ.
+    /// A trigger on a busy channel leaves it waiting. Preserve the normal
+    /// bus path for CTRL changes, null triggers and atomic channel writes.
+    #[inline]
+    pub fn write_sleeping(&mut self, addr: u32, value: u32, waiting: &mut u32, tick: Tick) {
+        debug_assert!((self.abort_new | self.abort_ready | self.abort_retiring) == 0);
+        let offset = addr.wrapping_sub(0x5000_0000);
+        if offset < NUM_CHANNELS as u32 * CH_STRIDE {
+            let i = (offset / CH_STRIDE) as usize;
+            let ch = &mut self.channels[i];
+            match offset % CH_STRIDE {
+                CH_READ_ADDR | CH_AL1_READ_ADDR | CH_AL2_READ_ADDR => ch.read_addr = value,
+                CH_WRITE_ADDR | CH_AL1_WRITE_ADDR | CH_AL3_WRITE_ADDR => ch.write_addr = value,
+                CH_TRANS_COUNT | CH_AL2_TRANS_COUNT | CH_AL3_TRANS_COUNT => {
+                    ch.trans_count_reload = value
+                }
+                CH_AL1_CTRL | CH_AL2_CTRL | CH_AL3_CTRL
+                    if value == ch.ctrl && ch.decoded.data_size != 0 => {}
+                CH_AL1_TRANS_COUNT_TRIG if value != 0 => {
+                    ch.trans_count_reload = value;
+                    self.start_sleeping(i);
+                }
+                CH_AL2_WRITE_ADDR_TRIG if value != 0 => {
+                    ch.write_addr = value;
+                    self.start_sleeping(i);
+                }
+                CH_AL3_READ_ADDR_TRIG if value != 0 => {
+                    ch.read_addr = value;
+                    self.start_sleeping(i);
+                }
+                _ => {
+                    *waiting &= !(1 << i);
+                    self.write_reg_at(offset, value, WriteKind::Normal, tick);
+                }
+            }
+        } else {
+            let (kind, reg) = WriteKind::from_apb_address(addr);
+            let offset = reg.wrapping_sub(0x5000_0000);
+            if offset == 0x438 {
+                self.effects.write(24, value, kind, tick);
+            } else {
+                *waiting &= !(1 << (offset / CH_STRIDE));
+                self.write_reg_at(offset, value, kind, tick);
+            }
+        }
+    }
+}
+
 impl<const N: usize> Default for DmaControllerN<N> {
     fn default() -> Self {
         Self::new()
@@ -686,21 +791,26 @@ impl<const N: usize> DmaControllerN<N> {
     #[cold]
     #[inline(never)]
     fn finish_channel(&mut self, ch_idx: usize, chain_allowed: bool) {
-        let bit = 1u32 << ch_idx;
-        let ch = &mut self.channels[ch_idx];
-        ch.busy = false;
-        self.busy_mask &= !bit;
+        let ch = &self.channels[ch_idx];
         let repeat = ch.mode == 1 && ch.trans_count_reload & 0xfff_ffff != 0;
-        if !ch.irq_quiet() {
-            self.intr |= bit;
-        }
-        let target = usize::from(ch.decoded.chain_to);
+        let target = self.end_sequence(ch_idx);
         if chain_allowed && target != ch_idx && target < N {
             self.start_channel(target);
         }
         if repeat {
             self.start_channel(ch_idx);
         }
+    }
+
+    fn end_sequence(&mut self, ch_idx: usize) -> usize {
+        let bit = 1u32 << ch_idx;
+        let ch = &mut self.channels[ch_idx];
+        ch.busy = false;
+        self.busy_mask &= !bit;
+        if !ch.irq_quiet() {
+            self.intr |= bit;
+        }
+        usize::from(ch.decoded.chain_to)
     }
 
     /// Called after the DMA bus slot on every active tick. Channel order is
