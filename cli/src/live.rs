@@ -162,9 +162,8 @@ impl Live {
             for l in &mut self.links {
                 l.transmit(session)?;
             }
-            if (self.interactive || self.web.is_some())
-                && session.usb_tx().len() > 2 * crate::web::TAIL
-            {
+            // A check has no peer and needs the whole output at the end.
+            if self.interactive && session.usb_tx().len() > 2 * crate::web::TAIL {
                 let n = session.usb_tx().len() - crate::web::TAIL;
                 if let Some(web) = &mut self.web {
                     web.pruned(crate::web::USB, n);
