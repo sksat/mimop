@@ -83,3 +83,7 @@
 [submodule "third_party/nrf-hal"]
 	path = third_party/nrf-hal
 	url = https://github.com/nrf-rs/nrf-hal
+[submodule "third_party/ch32-hal"]
+	path = third_party/ch32-hal
+	url = https://github.com/ch32-rs/ch32-hal
+	shallow = true
