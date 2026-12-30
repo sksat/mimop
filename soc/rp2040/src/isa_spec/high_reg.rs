@@ -1,7 +1,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 20 — Thumb-16 High register operations
+// — Thumb-16 High register operations
 // ---------------------------------------------------------------------------
 //
 // Three specs sharing the encoding `010001 op[1:0] D Rm[3:0] Rd_low[2:0]`,

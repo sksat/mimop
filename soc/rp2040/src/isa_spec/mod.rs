@@ -77,7 +77,7 @@ pub use system_hint::*;
 // Thumb-16 specs just call `execute_one(state, bus, &())`. A single
 // shared [`execute_thumb16`] fn pointer is reused by every spec.
 //
-// # Runner contract (enforced by the S-1 runner, not by these specs)
+// # Runner contract (enforced by the runner, not by these specs)
 //
 // Before calling these setup helpers, the runner has already:
 // 1. Set `state.reg.pc` to the RAM base address of the MockBus

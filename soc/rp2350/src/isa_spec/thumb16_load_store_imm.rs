@@ -1,13 +1,13 @@
 //! Thumb-16 immediate-offset load/store specs.
 //!
-//! Phase S-2 Steps 72-73: LDR/STR imm5 word + LDRB/STRB/LDRH/STRH imm5
+//! LDR/STR imm5 word + LDRB/STRB/LDRH/STRH imm5
 //! byte/halfword forms. Shared helpers live in the parent module
 //! (`use super::*`).
 
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 72 — Thumb-16 word load/store immediate (4 specs)
+// — Thumb-16 word load/store immediate (4 specs)
 // ---------------------------------------------------------------------------
 //
 // | Mnemonic    | Base   | Operation                                       |
@@ -443,7 +443,7 @@ thumb16_spec!(
     LDR_SP_IMM8_PROPERTIES
 );
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 73 — Thumb-16 byte/halfword load/store immediate (4 specs)
+// — Thumb-16 byte/halfword load/store immediate (4 specs)
 // ---------------------------------------------------------------------------
 //
 // | Mnemonic | Base   | Scaling | Width  |

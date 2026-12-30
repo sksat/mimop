@@ -1,7 +1,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 18 — Thumb-16 Extend / Reverse
+// — Thumb-16 Extend / Reverse
 // ---------------------------------------------------------------------------
 //
 // Seven encoding-similar specs in the misc-16 group `1011 ext_op[5:0]

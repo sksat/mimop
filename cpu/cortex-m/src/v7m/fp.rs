@@ -47,7 +47,7 @@
 //!
 //! Memory accesses are MemA like VLDR.32: word alignment is required
 //! (UsageFault UNALIGNED otherwise) and every word is preflighted before
-//! the first transfer (fault step F2).
+//! the first transfer.
 
 use super::profile::V7mProfile;
 use mimop_core::bus::{BusAccessKind, BusAccessor};
@@ -407,7 +407,7 @@ pub(super) fn decode_t1(hw1: u16, hw2: u16) -> DecodedInsn {
 /// VLDR / VSTR / VLDM / VSTM after the CPACR.CP10 gate and the
 /// new-FP-context step of `ExecuteFPCheck`. They are MemA (word alignment
 /// required whatever CCR.UNALIGN_TRP says) and every word is preflighted
-/// before the first transfer (fault step F2).
+/// before the first transfer.
 #[inline(never)]
 pub(super) fn execute_memory<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     state: &mut CpuState<P>,

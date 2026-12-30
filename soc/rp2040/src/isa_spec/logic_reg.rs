@@ -1,14 +1,14 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// ANDS Rd, Rm (Thumb-16, T1) — Phase S-2 Step 3
+// ANDS Rd, Rm (Thumb-16, T1) —
 // ---------------------------------------------------------------------------
 //
 // Encoding: `0100 0000 00mm mRdn` → 0x4000 base. Two-register form: Rdn
 // is both source and destination, Rm is the second source. Operation is
 // `Rdn = Rdn & Rm` (bit-wise AND). Flags: N and Z updated from the
 // result; **C and V are unchanged** (preserved from pre-state). This
-// is the first spec in the Phase S framework with "flag unchanged"
+// is the first spec in the framework with "flag unchanged"
 // properties, exercising a predicate shape that ADDS/SUBS/UXTB did not.
 //
 // Operand layout:
@@ -70,7 +70,7 @@ reg2_spec!(
 );
 
 // ---------------------------------------------------------------------------
-// EORS Rdn, Rm (Thumb-16, T1) — Phase S-2 Step 5
+// EORS Rdn, Rm (Thumb-16, T1) —
 // ---------------------------------------------------------------------------
 //
 // Encoding: `0100 0001 Rm Rdn` → 0x4040 base (data-processing register
@@ -131,7 +131,7 @@ reg2_spec!(
 );
 
 // ---------------------------------------------------------------------------
-// ORRS Rdn, Rm (Thumb-16, T1) — Phase S-2 Step 5
+// ORRS Rdn, Rm (Thumb-16, T1) —
 // ---------------------------------------------------------------------------
 //
 // Encoding: `0100 0011 00 Rm Rdn` → 0x4300 base (data-processing
@@ -191,7 +191,7 @@ reg2_spec!(
 );
 
 // ---------------------------------------------------------------------------
-// MVNS Rd, Rm (Thumb-16, T1) — Phase S-2 Step 6
+// MVNS Rd, Rm (Thumb-16, T1) —
 // ---------------------------------------------------------------------------
 //
 // Encoding: `0100 0011 11 Rm Rd` → 0x43C0 base (data-processing
@@ -250,7 +250,7 @@ reg2_dest_only_spec!(
     MVNS_PROPERTIES
 );
 // ---------------------------------------------------------------------------
-// BICS Rdn, Rm (Thumb-16, T1) — Phase S-2 Step 6
+// BICS Rdn, Rm (Thumb-16, T1) —
 // ---------------------------------------------------------------------------
 //
 // Encoding: `0100 0011 10 Rm Rdn` → 0x4380 base (data-processing

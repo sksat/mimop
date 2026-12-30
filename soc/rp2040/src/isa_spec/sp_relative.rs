@@ -1,7 +1,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 21 — Thumb-16 SP-relative / PC-relative ADR family
+// — Thumb-16 SP-relative / PC-relative ADR family
 // ---------------------------------------------------------------------------
 //
 // Five specs that compute or update SP/PC-relative values:

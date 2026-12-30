@@ -1,13 +1,13 @@
 //! Thumb-32 wide-immediate and bit-field specs.
 //!
-//! Phase S-2 Steps 79-83: ADDW/SUBW #imm12, MOVW/MOVT #imm16, SDIV/UDIV,
+//! ADDW/SUBW #imm12, MOVW/MOVT #imm16, SDIV/UDIV,
 //! UBFX/SBFX, BFI/BFC. Shared helpers live in the parent module
 //! (`use super::*`).
 
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 79 — ADDW / SUBW Rd, Rn, #imm12 (Thumb-32, M33-only)
+// — ADDW / SUBW Rd, Rn, #imm12 (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // M3+/M33-specific Thumb-32 plain-binary-immediate add/sub. No flags.
@@ -216,7 +216,7 @@ pub const SUBW: InstructionSpec<CpuState> = InstructionSpec {
     properties: SUBW_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 80 — MOVW / MOVT Rd, #imm16 (Thumb-32, M33-only)
+// — MOVW / MOVT Rd, #imm16 (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // M3+/M33-specific Thumb-32 16-bit immediate moves.
@@ -398,7 +398,7 @@ pub const MOVT: InstructionSpec<CpuState> = InstructionSpec {
     properties: MOVT_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 81 — SDIV / UDIV Rd, Rn, Rm (Thumb-32, M33-only)
+// — SDIV / UDIV Rd, Rn, Rm (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // M33-specific Thumb-32 integer divide. No flags.
@@ -639,7 +639,7 @@ pub const UDIV: InstructionSpec<CpuState> = InstructionSpec {
     properties: UDIV_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 82 — UBFX / SBFX (Thumb-32 bit field extract, M33-only)
+// — UBFX / SBFX (Thumb-32 bit field extract, M33-only)
 // ---------------------------------------------------------------------------
 //
 // M33-specific Thumb-32 bit-field extract.
@@ -662,7 +662,7 @@ pub const UDIV: InstructionSpec<CpuState> = InstructionSpec {
 //   UBFX: 0xF3C0 (bit 8 + 7 + 6 → 0x1C0)
 //   ⇒ u32 base SBFX = 0x0000_F340, UBFX = 0x0000_F3C0
 //
-// Operand domain (widened S-4 follow-up ②): lsb is 0..=31 and widthm1 is
+// Operand domain (widened ②): lsb is 0..=31 and widthm1 is
 // 0..=31 — the full architectural field domain. ARM ARM says
 // `lsb + widthm1 > 31` is UNPREDICTABLE; the matcher rejects those
 // encodings via [`ubfx_sbfx_guard`] so the spec only claims the
@@ -892,7 +892,7 @@ pub const SBFX: InstructionSpec<CpuState> = InstructionSpec {
     properties: SBFX_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 83 — BFI / BFC (Thumb-32 bit-field insert/clear, M33-only)
+// — BFI / BFC (Thumb-32 bit-field insert/clear, M33-only)
 // ---------------------------------------------------------------------------
 //
 // M33-specific Thumb-32 bit-field insert/clear.
@@ -914,7 +914,7 @@ pub const SBFX: InstructionSpec<CpuState> = InstructionSpec {
 //   BFI: 0x0000_F360
 //   BFC: 0x0000_F36F  (Rn = 15 baked in)
 //
-// Operand domain (widened S-4 follow-up ②):
+// Operand domain (widened ②):
 //   lsb in 0..=31, msb in 0..=31 — the full architectural field domain.
 //   ARM ARM requires `msb >= lsb` (msb<lsb is UNPREDICTABLE); the
 //   decoder enforces this by returning Undefined for msb<lsb (see
@@ -1264,7 +1264,7 @@ pub const THUMB32_WIDE_MISC_MATCH_ENTRIES: &[MatchEntry<CpuState>] = &[
     match_entry(&UDIV),
     // The lsb/widthm1 fields are widened to the full 0..=31 architectural
     // domain; the guard rejects the UNPREDICTABLE `lsb + widthm1 > 31`
-    // slice so the spec only claims the well-defined region (S-4
+    // slice so the spec only claims the well-defined region (
     // follow-up ②).
     match_entry_with_guard(&UBFX, ubfx_sbfx_guard),
     match_entry_with_guard(&SBFX, ubfx_sbfx_guard),

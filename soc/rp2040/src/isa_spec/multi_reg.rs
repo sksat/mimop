@@ -1,7 +1,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 25 — Thumb-16 Stack push (PUSH / PUSH_LR)
+// — Thumb-16 Stack push (PUSH / PUSH_LR)
 // ---------------------------------------------------------------------------
 //
 // PUSH / POP / LDM / STM all use an 8-bit `register_list` operand
@@ -393,7 +393,7 @@ pub const PUSH_LR: InstructionSpec<CpuState> = InstructionSpec {
 };
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 26 — Thumb-16 Stack pop (POP / POP_PC)
+// — Thumb-16 Stack pop (POP / POP_PC)
 // ---------------------------------------------------------------------------
 //
 // POP encoding: `1011 110 P reg_list[7:0]`. Two specs by `P` bit:
@@ -674,7 +674,7 @@ pub const POP_PC: InstructionSpec<CpuState> = InstructionSpec {
 };
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 27 — Thumb-16 LDM / STM (load/store multiple)
+// — Thumb-16 LDM / STM (load/store multiple)
 // ---------------------------------------------------------------------------
 //
 // | Mnemonic       | Base   | Direction | Writeback                |

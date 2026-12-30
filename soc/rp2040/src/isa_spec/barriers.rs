@@ -1,7 +1,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 22 — Thumb-2 (32-bit) memory / instruction barriers
+// — Thumb-2 (32-bit) memory / instruction barriers
 // ---------------------------------------------------------------------------
 //
 // Three Thumb-2 instructions sharing the encoding
@@ -27,7 +27,7 @@ use super::*;
 // teach the conformance suite that they are valid NOPs, which they
 // are not.
 //
-// All three are NOPs in single-core Phase B execution: every
+// All three are NOPs in single-core execution: every
 // architectural register, flag, and system field must be unchanged,
 // and PC advances by 4 (32-bit instruction).
 

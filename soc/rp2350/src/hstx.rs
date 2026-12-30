@@ -527,7 +527,7 @@ impl Hstx {
         let mut popped = false;
         // Whether the shifter asked for a word this cycle. The expander
         // cannot both deliver a word to the shifter and pop a command in
-        // the same cycle (§12.11.5), so look-ahead (step 3) is only allowed
+        // the same cycle (§12.11.5), so look-ahead is only allowed
         // on cycles where the shifter was busy for the whole cycle.
         let refill_cycle = !self.shreg_valid;
 

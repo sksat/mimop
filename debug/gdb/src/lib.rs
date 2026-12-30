@@ -1,3 +1,5 @@
+//! Cortex-M DebugTarget adapter for GDB and LLDB via gdbstub.
+
 //! Wrap a Cortex-M system in [`GdbTarget`] and pass it to gdbstub with [`EventLoop`].
 //! The system supplies [`DebugTarget`] operations and a
 //! [`CortexMDebug`](mimop_cortex_m::debug::CortexMDebug) profile and active cores.

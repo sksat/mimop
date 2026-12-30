@@ -28,7 +28,7 @@ pub struct CheckArgs {
     #[arg(long)]
     pub expect_usb_contains: Option<String>,
 
-    /// Phase S-3 assertion DSL expression. May be given multiple times;
+    /// Assertion DSL expression. May be given multiple times;
     /// every assertion must evaluate to `true` for the check to pass.
     /// See DESIGN.md §13.7 for the grammar.
     ///

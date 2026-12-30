@@ -451,7 +451,7 @@ impl fmt::Display for FaultCause {
 /// - `0x4000_0000..0x6000_0000` APB / AHB peripherals (partly modelled)
 /// - `0xD000_0000..0xE000_0000` SIO and its aliases (partly modelled)
 /// - `0xE000_0000..` PPB / vendor system space (never a bus error in the
-///   emulator; XN / MemManage is step F3)
+///   emulator; XN / MemManage handled separately)
 ///
 /// Everything else — ROM space above 32 KiB, SRAM space above 520 KiB,
 /// `0x3xxx_xxxx`, `0x6000_0000..0xD000_0000` — is unmapped on silicon.

@@ -1,4 +1,4 @@
-//! RP2350 GPIO coprocessor (GPIOC, CP0) — Phase R-4 coproc Step 1.
+//! RP2350 GPIO coprocessor (GPIOC, CP0).
 //!
 //! GPIOC is a per-core fast path onto the SIO GPIO registers (RP2350
 //! datasheet §3.6.1): every operation is defined by pico-sdk's

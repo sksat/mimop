@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/mimop-xiao-nrf52840"
-description = "This crate models the Seeed Studio XIAO nRF52840 board."
+description = "Board profile for the Seeed Studio XIAO nRF52840 board"
 categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 

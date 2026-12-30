@@ -1,7 +1,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 17 — Thumb-16 Load/Store register form (LDR/STR/LDRB/STRB/
+// — Thumb-16 Load/Store register form (LDR/STR/LDRB/STRB/
 // LDRH/STRH/LDRSB/LDRSH register-offset)
 // ---------------------------------------------------------------------------
 //

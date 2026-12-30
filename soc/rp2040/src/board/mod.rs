@@ -1,6 +1,6 @@
 //! Static board metadata vocabulary.
 //!
-//! UI-10: the definitions moved to [`mimop_core::board`] so RP2350 board
+//! The definitions moved to [`mimop_core::board`] so RP2350 board
 //! profiles (`board/xiao-rp2350`) can declare a `PIN_MAP` without depending on
 //! the RP2040 SoC crate — board profiles are a SoC-agnostic layer (DESIGN.md
 //! §7.1). This module keeps re-exporting them under the historical

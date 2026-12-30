@@ -1,4 +1,4 @@
-//! STM32L476RG (RM0351 Rev 9, DS10198). One instruction costs one HCLK tick.
+//! Emulator for the STM32L476RG (RM0351 Rev 9, DS10198). One instruction costs one HCLK tick.
 pub mod adc;
 pub mod af;
 pub mod bus;

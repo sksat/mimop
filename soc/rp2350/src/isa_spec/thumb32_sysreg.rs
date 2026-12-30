@@ -1,13 +1,13 @@
 //! Thumb-32 system-register access specs.
 //!
-//! Phase S-2 Steps 87-92 (MRS/MSR PRIMASK, CONTROL, MSP, PSP, APSR) and
-//! Steps 106-109 (MRS IPSR/EPSR/xPSR, MSR xPSR). Shared helpers live in
+//! (MRS/MSR PRIMASK, CONTROL, MSP, PSP, APSR) and
+//! (MRS IPSR/EPSR/xPSR, MSR xPSR). Shared helpers live in
 //! the parent module (`use super::*`).
 
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 87 — MRS Rd, PRIMASK (Thumb-32, M33-only)
+// — MRS Rd, PRIMASK (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // M33-specific Thumb-32 read of a special register. The full MRS
@@ -120,10 +120,10 @@ pub const MRS_PRIMASK: InstructionSpec<CpuState> = InstructionSpec {
     properties: MRS_PRIMASK_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 88 — MSR PRIMASK, Rn (Thumb-32, M33-only)
+// — MSR PRIMASK, Rn (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
-// Companion to MRS PRIMASK (Step 87): writes the low bit of Rn into
+// Companion to MRS PRIMASK: writes the low bit of Rn into
 // state.primask. Other Rn bits are ignored per ARMv8-M ARM (PRIMASK is
 // 1 bit wide).
 //
@@ -226,7 +226,7 @@ pub const MSR_PRIMASK: InstructionSpec<CpuState> = InstructionSpec {
     properties: MSR_PRIMASK_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 89 — MRS / MSR CONTROL (Thumb-32, M33-only)
+// — MRS / MSR CONTROL (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // Read/write the CONTROL special register (sysm = 20). Bits:
@@ -430,7 +430,7 @@ pub const MSR_CONTROL: InstructionSpec<CpuState> = InstructionSpec {
     properties: MSR_CONTROL_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 90 — MRS / MSR MSP (Thumb-32, M33-only)
+// — MRS / MSR MSP (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // Read/write the Main Stack Pointer (sysm = 8). MSP is the SP bank
@@ -632,14 +632,14 @@ pub const MSR_MSP: InstructionSpec<CpuState> = InstructionSpec {
     properties: MSR_MSP_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 91 — MRS / MSR PSP (Thumb-32, M33-only)
+// — MRS / MSR PSP (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // Read/write the Process Stack Pointer (sysm = 9). PSP is the SP bank
 // active when CONTROL.SPSEL = 1 in Thread mode. The runner starts in
 // Thread mode with SPSEL = 0 (MSP active) so PSP is the *inactive*
 // bank during the MRS/MSR test — this is the symmetric companion to
-// Step 90 (MSP).
+// (MSP).
 //
 // MRS PSP: Rd = state.sp_process.
 // MSR PSP: state.sp_process = pre.Rn & !0x3 (word-aligned).
@@ -835,7 +835,7 @@ pub const MSR_PSP: InstructionSpec<CpuState> = InstructionSpec {
     properties: MSR_PSP_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 92 — MRS / MSR APSR (Thumb-32, M33-only)
+// — MRS / MSR APSR (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // Read/write APSR (sysm = 0). Exercises the NZCV pack/unpack path
@@ -1043,7 +1043,7 @@ pub const MSR_APSR: InstructionSpec<CpuState> = InstructionSpec {
 };
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 106 — MRS IPSR (Thumb-32, M33-only)
+// — MRS IPSR (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // Read the IPSR (Interrupt Program Status Register, sysm = 5). IPSR
@@ -1124,7 +1124,7 @@ pub const MRS_IPSR: InstructionSpec<CpuState> = InstructionSpec {
     properties: MRS_IPSR_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 107 — MRS EPSR (Thumb-32, M33-only)
+// — MRS EPSR (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // Read the EPSR (Execution Program Status Register, sysm = 6). EPSR
@@ -1237,7 +1237,7 @@ pub const MRS_EPSR: InstructionSpec<CpuState> = InstructionSpec {
     properties: MRS_EPSR_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 108 — MRS xPSR (Thumb-32, M33-only)
+// — MRS xPSR (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // Read the full xPSR (sysm = 3). Combines APSR (NZCV/Q/GE) + EPSR
@@ -1374,7 +1374,7 @@ pub const MRS_XPSR: InstructionSpec<CpuState> = InstructionSpec {
     properties: MRS_XPSR_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 109 — MSR xPSR (Thumb-32, M33-only)
+// — MSR xPSR (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // Write APSR via the xPSR sysm encoding (sysm = 3). Per the
@@ -1477,7 +1477,7 @@ pub const MSR_XPSR: InstructionSpec<CpuState> = InstructionSpec {
 };
 
 // ---------------------------------------------------------------------------
-// S-4 follow-up ⑤ — MRS / MSR BASEPRI (Thumb-32, M33-only)
+// ⑤ — MRS / MSR BASEPRI (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // BASEPRI (sysm = 17) clamps the effective execution priority. Per
@@ -1850,7 +1850,7 @@ pub const MSR_BASEPRI_MAX: InstructionSpec<CpuState> = InstructionSpec {
 };
 
 // ---------------------------------------------------------------------------
-// S-4 follow-up ⑤ — MRS / MSR FAULTMASK (Thumb-32, M33-only)
+// ⑤ — MRS / MSR FAULTMASK (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // FAULTMASK (sysm = 19) is a 1-bit mask that blocks all programmable

@@ -1,6 +1,6 @@
 //! RP2040 DMA controller (12 channels).
 //!
-//! Phase R-4 PoC step 2: the implementation has been hoisted to
+//! The implementation has been hoisted to
 //! `mimop_rp_common::dma` so RP2350 (16 channels) can instantiate the
 //! same generic `DmaControllerN<N>` without duplicating ~1500 lines of
 //! channel-state, MMIO-decode, and IRQ logic. This file is now a thin

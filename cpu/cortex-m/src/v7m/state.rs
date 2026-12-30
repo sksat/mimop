@@ -162,7 +162,7 @@ pub struct Registers<P: V7mProfile> {
     /// Stored as raw `u32` bit-patterns (not `f32`) so bit-exact
     /// load/store/VMOV preserve NaN payloads and signed zero. Arithmetic
     /// converts via `f32::from_bits` / `f32::to_bits` only at the point of
-    /// computation (deferred to FPU step F1+). D0-D15 are not stored
+    /// computation. D0-D15 are not stored
     /// separately: each Dn is the little-endian view of the pair
     /// (`S[2n]`, `S[2n+1]`) (low word = even S). Helpers for the D view land
     /// with the first VFP double-handling instruction (F1+).

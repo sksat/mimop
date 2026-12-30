@@ -193,7 +193,7 @@ impl From<MmioPolicyArg> for MmioPolicy {
 }
 
 #[derive(Args, Clone)]
-pub struct RunArgs {
+pub(crate) struct RunArgs {
     /// Firmware (ELF, raw binary, UF2, or Intel HEX), project directory, or mimop.toml (default: ./mimop.toml)
     #[arg(conflicts_with = "load_state")]
     pub firmware: Option<PathBuf>,

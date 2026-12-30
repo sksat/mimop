@@ -1,4 +1,4 @@
-//! Cortex-M33 SysTick timer (fault step F3), one per core, at
+//! Cortex-M33 SysTick timer, one per core, at
 //! `0xE000_E010..0xE000_E01F` inside the SCS window (owned by [`crate::scs::Scs`]).
 //!
 //! 24-bit down counter (ARMv8-M B11.1, RP2350 datasheet §3.7.5 SYST_*):

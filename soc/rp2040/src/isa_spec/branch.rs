@@ -1,7 +1,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 23 — Thumb-16 Branch family (BX, BLX, B uncond)
+// — Thumb-16 Branch family (BX, BLX, B uncond)
 // ---------------------------------------------------------------------------
 //
 // Three direct-branch instructions sharing the property that they

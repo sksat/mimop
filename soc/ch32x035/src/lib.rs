@@ -1,4 +1,4 @@
-//! Direct ELF execution on the CH32X035.
+//! CH32X035 emulator with direct ELF loading.
 mod elf;
 mod pads;
 mod state;

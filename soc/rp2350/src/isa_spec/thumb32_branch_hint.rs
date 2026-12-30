@@ -1,13 +1,13 @@
 //! Thumb-32 wide branch and preload-hint specs.
 //!
-//! Phase S-2 Steps 84-86 (B.W T4 unconditional, B`<cond>`.W T3, PLD imm T3)
-//! and Step 115 (PLI imm T3). Shared helpers live in the parent module
+//! (B.W T4 unconditional, B`<cond>`.W T3, PLD imm T3)
+//! and (PLI imm T3). Shared helpers live in the parent module
 //! (`use super::*`).
 
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 84 — B.W label (Thumb-2, T4 unconditional, M33-only)
+// — B.W label (Thumb-2, T4 unconditional, M33-only)
 // ---------------------------------------------------------------------------
 //
 // 32-bit unconditional branch with the same 25-bit signed offset
@@ -111,7 +111,7 @@ pub const B_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: B_UNCOND_WIDE_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 85 — B<cond>.W T3 (wide conditional branch, M33-only)
+// — B<cond>.W T3 (wide conditional branch, M33-only)
 // ---------------------------------------------------------------------------
 //
 // Wider-range conditional branch than the 16-bit B<cond> T1 form:
@@ -286,7 +286,7 @@ pub const B_COND_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: B_COND_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 86 — PLD (immediate, T3) — Preload hint (M33-only)
+// — PLD (immediate, T3) — Preload hint (M33-only)
 // ---------------------------------------------------------------------------
 //
 // PLD/PLI are M33 cache-preload hint instructions. The emulator treats
@@ -393,10 +393,10 @@ pub const PLD_IMM: InstructionSpec<CpuState> = InstructionSpec {
     properties: PLD_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 115 — PLI imm T3 preload-instruction hint (M33-only)
+// — PLI imm T3 preload-instruction hint (M33-only)
 // ---------------------------------------------------------------------------
 //
-// Companion to Step 86's PLD imm T3. PLI is the "Preload Instruction"
+// Companion to PLD imm T3. PLI is the "Preload Instruction"
 // hint — like PLD but with S = 1 in the encoding. The decoder maps
 // both to DecodedInsn::PreloadHint, so the executor treats them
 // identically as no-ops. The spec confirms the runner can drive the
@@ -494,7 +494,7 @@ pub const PLI_IMM: InstructionSpec<CpuState> = InstructionSpec {
 };
 
 // ===========================================================================
-// PreloadHint: remaining real forms + permissive residual (S-2 closure)
+// PreloadHint: remaining real forms + permissive residual
 //
 // The decoder routes every `Rt=15, L=1, size=00` load/store-single word to
 // DecodedInsn::PreloadHint (executor: architectural no-op). Beyond the T3

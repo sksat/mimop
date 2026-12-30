@@ -239,7 +239,7 @@ pub trait BusAccessor<Ctx> {
     /// successful read. Existing buses have no global monitor or exclusive
     /// refusal region, so `true` preserves their local-monitor contract. An SoC
     /// bus with regions that refuse exclusives (for example RP2350 SystemBus
-    /// when Hazard3 is integrated in R-3) must override this method;
+    /// with Hazard3) must override this method;
     /// otherwise AMOs in those regions succeed instead of raising mcause 7.
     fn read_exclusive_status(
         &mut self,

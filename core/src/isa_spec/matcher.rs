@@ -438,7 +438,7 @@ pub struct PreparedEntry<'s, S: 'static> {
 /// Reads `entry.mask_pattern` directly — the const-fn `match_entry*`
 /// constructors filled it at compile time, so this function just
 /// builds the `(entry, mp)` pairing and copies the precomputed value
-/// instead of recomputing `from_encoding` per spec (S-4 (a) follow-up).
+/// instead of recomputing `from_encoding` per spec.
 pub fn prepare_matcher<S: 'static>(specs: &[MatchEntry<S>]) -> Vec<PreparedEntry<'_, S>> {
     specs
         .iter()

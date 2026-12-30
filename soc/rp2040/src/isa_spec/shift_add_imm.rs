@@ -1,11 +1,11 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 10 — Thumb-16 shift (immediate) + add/sub (imm3)
+// — Thumb-16 shift (immediate) + add/sub (imm3)
 // ---------------------------------------------------------------------------
 //
-// The register-form shifts were covered by Step 8 via the `shift_spec!`
-// macro. Step 10 adds the **immediate-form** Thumb-16 shift encodings
+// The register-form shifts were covered via the `shift_spec!`
+// macro. This adds the **immediate-form** Thumb-16 shift encodings
 // LSLS/LSRS/ASRS (T2/T1, top5 = 00000..00010) plus the 3-bit immediate
 // add/sub T1 encodings ADDS/SUBS (top6 = 000111_0x / 000111_1x).
 //
@@ -14,8 +14,8 @@ use super::*;
 // 1. **Encoded Immediate operand** — `imm5` (5 bits at lsb=6) and
 //    `imm3` (3 bits at lsb=6) are embedded in the instruction word.
 //    The runner's `assemble_instruction_word` already handles this
-//    uniformly with `OperandKind::Immediate { min, max }`; Phase S-2
-//    Steps 1-9 only used register operands inside encodings, so these
+// uniformly with `OperandKind::Immediate { min, max }`;
+// only used register operands inside encodings, so these
 //    specs are the first to exercise that code path.
 //
 // 2. **Shift-by-zero ambiguity in LSRS/ASRS imm5** — for LSRS and ASRS

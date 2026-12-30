@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/mimop-riscv"
-description = "This crate emulates the Hazard3 and QingKe V4C RISC-V cores."
+description = "Hazard3 and QingKe V4C RISC-V core emulators"
 keywords = ["riscv", "hazard3", "qingke", "emulator", "embedded"]
 categories = ["emulators", "embedded"]
 # Ship library sources only; tests and performance examples stay in the repository.

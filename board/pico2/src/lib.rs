@@ -203,7 +203,7 @@ impl BoardSystem for Pico2System {
     }
 
     fn gpio_output_state(&self) -> GpioSnapshot {
-        // R-2 slice resolves both lo (GPIO0-31) and hi (GPIO32-47) banks
+        // slice resolves both lo (GPIO0-31) and hi (GPIO32-47) banks
         // via FUNCSEL. Combine into a single 48-bit view: hi bank bit `i`
         // (== GPIO `32 + i`) is placed at bit `32 + i` of the u64 word.
         let lo_out = u64::from(self.system.resolved_gpio.out());

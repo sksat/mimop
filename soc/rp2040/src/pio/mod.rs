@@ -1,6 +1,6 @@
 //! RP2040 PIO — thin re-export over `mimop_rp_common::pio`.
 //!
-//! Phase R-4 / PIO P0: the PIO implementation (block / execute /
+//! the PIO implementation (block / execute /
 //! instruction / registers, ~7000 lines) has been hoisted to
 //! `mimop_rp_common::pio` so RP2350 can instantiate the same
 //! `PioBlock` for PIO0/PIO1/PIO2. RP2040 keeps the deep paths

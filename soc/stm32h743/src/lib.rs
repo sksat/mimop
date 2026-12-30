@@ -1,4 +1,4 @@
-//! STM32H743ZI and STM32H753ZI rev V. One instruction takes one sys_d1cpre_ck tick.
+//! Emulator for the STM32H743ZI and STM32H753ZI rev V. One instruction takes one sys_d1cpre_ck tick.
 //! Flash wait states, cache timing and dual issue do not affect virtual time.
 pub mod adc;
 pub mod af;

@@ -1,7 +1,7 @@
 //! Thumb-32 immediate-offset load/store specs.
 //!
-//! Phase S-2 Steps 100-105 (T3 positive imm12 word/byte/half/signed loads
-//! and stores + LDR.W literal T2) and Steps 122-125 (T4 negative-offset
+//! (T3 positive imm12 word/byte/half/signed loads
+//! and stores + LDR.W literal T2) and (T4 negative-offset
 //! imm8 families) plus the LDRT/STRT unprivileged family and its
 //! `ldrt_family_load_properties!` macro. Shared helpers live in the parent
 //! module (`use super::*`).
@@ -9,7 +9,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 100 — LDR.W (immediate, T3) — Thumb-32 word load (M33-only)
+// — LDR.W (immediate, T3) — Thumb-32 word load (M33-only)
 // ---------------------------------------------------------------------------
 //
 // Wide-form LDR with positive 12-bit unsigned offset, no writeback.
@@ -161,10 +161,10 @@ pub const LDR_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: LDR_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 101 — STR.W T3 wide-form word store (M33-only)
+// — STR.W T3 wide-form word store (M33-only)
 // ---------------------------------------------------------------------------
 //
-// Companion to Step 100's LDR.W. Same encoding shape (positive 12-bit
+// Companion to LDR.W. Same encoding shape (positive 12-bit
 // unsigned offset, no writeback) with L=0.
 //
 // Encoding (T3):
@@ -301,11 +301,11 @@ pub const STR_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: STR_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 102 — LDRB.W / STRB.W T3 byte load/store (M33-only)
+// — LDRB.W / STRB.W T3 byte load/store (M33-only)
 // ---------------------------------------------------------------------------
 //
 // Thumb-32 byte forms of the T3 load/store family. Same encoding
-// shape as LDR.W / STR.W (Steps 100/101) but with size = 00.
+// shape as LDR.W / STR.W but with size = 00.
 //
 // Encoding (T3):
 //   hw1 = 1111 1000 0 U 00 L Rn
@@ -553,12 +553,12 @@ pub const STRB_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: STRB_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 103 — LDRH.W / STRH.W T3 halfword load/store (M33-only)
+// — LDRH.W / STRH.W T3 halfword load/store (M33-only)
 // ---------------------------------------------------------------------------
 //
 // Thumb-32 halfword forms of the T3 load/store family. Same encoding
-// shape as LDR.W / STR.W (Steps 100/101) and LDRB.W / STRB.W
-// (Step 102) but with size = 01.
+// shape as LDR.W / STR.W and LDRB.W / STRB.W
+// but with size = 01.
 //
 // Encoding (T3, S=0, U=1):
 //   hw1 = 1111 1000 0 1 01 L Rn
@@ -806,11 +806,11 @@ pub const STRH_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: STRH_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 104 — LDRSB.W / LDRSH.W T3 signed byte/half load (M33-only)
+// — LDRSB.W / LDRSH.W T3 signed byte/half load (M33-only)
 // ---------------------------------------------------------------------------
 //
 // Thumb-32 sign-extending load forms of the T3 family. Same encoding
-// shape as LDR.W / LDRB.W / LDRH.W (Steps 100/102/103) but with S = 1
+// shape as LDR.W / LDRB.W / LDRH.W but with S = 1
 // (sign-extend on load). Rounds out the T3 load coverage: word, byte
 // (zero-extend), halfword (zero-extend), byte (sign-extend), halfword
 // (sign-extend).
@@ -1057,11 +1057,11 @@ pub const LDRSH_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: LDRSH_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 105 — LDR.W (literal, T2) — Thumb-32 PC-relative load (M33)
+// — LDR.W (literal, T2) — Thumb-32 PC-relative load (M33)
 // ---------------------------------------------------------------------------
 //
 // Thumb-32 wide-form PC-relative literal word load. Same group as the
-// Step 100 LDR.W (T3 immediate) but with Rn = PC = 15 (encoded into the
+// LDR.W (T3 immediate) but with Rn = PC = 15 (encoded into the
 // base) and the 12-bit offset interpreted as positive (U = 1) or
 // negative (U = 0). This spec covers the U = 1 form.
 //
@@ -1602,10 +1602,10 @@ pub const LDRSH_LITERAL_W: InstructionSpec<CpuState> = InstructionSpec {
 };
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 122 — LDR.W T4 negative-offset (M33-only)
+// — LDR.W T4 negative-offset (M33-only)
 // ---------------------------------------------------------------------------
 //
-// Companion to LDR.W T3 (Step 100), covering the T4 imm8+PUW encoding
+// Companion to LDR.W T3, covering the T4 imm8+PUW encoding
 // for the offset-addressing case with U=0 (negative offset). T3 only
 // expresses positive 12-bit unsigned offsets; T4 with P=1, W=0, U=0
 // gives access to subtractive offsets in [-255, 0]. Pre/post-indexed
@@ -1757,10 +1757,10 @@ pub const LDR_NEG_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: LDR_NEG_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 123 — LDRB.W / LDRH.W T4 negative-offset (2 specs)
+// — LDRB.W / LDRH.W T4 negative-offset (2 specs)
 // ---------------------------------------------------------------------------
 //
-// Companions to LDR_NEG_W (Step 122). Same T4 encoding shape with size
+// Companions to LDR_NEG_W. Same T4 encoding shape with size
 // dictating byte (00) or halfword (01) load. Negative offset (U=0)
 // without writeback (P=1, W=0).
 //
@@ -2043,10 +2043,10 @@ pub const LDRH_NEG_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: LDRH_NEG_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 124 — LDRSB.W / LDRSH.W T4 negative-offset (2 specs)
+// — LDRSB.W / LDRSH.W T4 negative-offset (2 specs)
 // ---------------------------------------------------------------------------
 //
-// Signed-load companions to LDRB_NEG_W / LDRH_NEG_W (Step 123). Same
+// Signed-load companions to LDRB_NEG_W / LDRH_NEG_W. Same
 // T4 encoding shape but with S=1 (sign-extend on load). Negative offset
 // (U=0) without writeback (P=1, W=0).
 //
@@ -2330,11 +2330,11 @@ pub const LDRSH_NEG_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: LDRSH_NEG_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 125 — STR.W / STRB.W / STRH.W T4 negative-offset (3 specs)
+// — STR.W / STRB.W / STRH.W T4 negative-offset (3 specs)
 // ---------------------------------------------------------------------------
 //
 // Store-side mirror of the T4 negative-offset load family
-// (LDR/LDRB/LDRH, Steps 122-123). Same hw1 shape with L=0 (store).
+// (LDR/LDRB/LDRH). Same hw1 shape with L=0 (store).
 //
 // Encoding (T4 store, S=0, U=0, P=1, W=0):
 //   hw1 = 1111 1000 0 0 size 0 Rn   (S=0, U=0, size, L=0)

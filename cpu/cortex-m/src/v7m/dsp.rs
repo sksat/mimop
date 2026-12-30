@@ -1,4 +1,4 @@
-//! Armv8-M DSP extension (Phase R-4): decode + execute of the Thumb-32
+//! Armv8-M DSP extension: decode + execute of the Thumb-32
 //! DSP instructions. Profiles with the DSP extension admit these
 //! encodings, including ACLE intrinsics and saturating arithmetic.
 //!

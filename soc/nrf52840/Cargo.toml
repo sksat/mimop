@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/mimop-nrf52840"
-description = "This crate emulates the Nordic nRF52840 microcontroller."
+description = "Emulator for the Nordic nRF52840 microcontroller"
 categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 

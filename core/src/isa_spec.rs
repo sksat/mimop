@@ -516,15 +516,15 @@ pub trait CpuSnapshot {
 /// ## Exclusion D: DSP / SIMD instructions
 ///
 /// Layer 1 verifies scalar Thumb-16 / Thumb-2 first. DSP / SIMD
-/// (`SSAT`, `SSUB8`, `SMLAD`, etc.) deferred to S-4.
+/// (`SSAT`, `SSUB8`, `SMLAD`, etc.) unimplemented.
 ///
 /// ## Exclusion E: Coprocessor (FPU / GPIOC / DCP / RCP)
 ///
-/// Not in S-0..S-4 scope. See DESIGN.md §10.9 / R-4 phase.
+/// Not in scope. See DESIGN.md §10.9.
 ///
 /// ## Exclusion F: TrustZone / MPU-sensitive instructions
 ///
-/// Deferred to R-5. Layer 1 runs in a single security state.
+/// Layer 1 runs in a single security state.
 ///
 /// ## Exclusion K: IT-block-sensitive instructions (RP2350)
 ///
@@ -572,8 +572,7 @@ pub trait CpuSnapshot {
 /// LPM reads from flash memory via the Z pointer. Layer 1 uses the
 /// small `AvrTestState.flash: [u8; 16]` buffer, which is sufficient for
 /// the instruction fetch itself but not for LPM semantics where Z
-/// points into a separate data-side flash window. Deferred to S-2 or
-/// covered by `cpu_pbt::lpm` manually.
+/// points into a separate data-side flash window. This is covered by `cpu_pbt::lpm` manually.
 ///
 /// ## Exclusion J: Interrupt-modifying instructions
 ///

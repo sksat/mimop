@@ -1,4 +1,4 @@
-//! Executors for the Thumb-32 integer ISA completion (Phase R-4); see
+//! Executors for the Thumb-32 integer ISA completion; see
 //! `decode_int.rs` for the decode side. Semantics follow the ARMv8-M ARM
 //! (DDI0553) pseudocode of each instruction.
 //!
@@ -119,7 +119,7 @@ pub(super) fn execute_hot<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     }
 }
 
-/// Execute one of the R-4 integer instructions. Returns `true` when the PC
+/// Execute one of the integer instructions. Returns `true` when the PC
 /// should advance by the instruction width (same contract as
 /// `execute_insn`).
 pub(super) fn execute<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(

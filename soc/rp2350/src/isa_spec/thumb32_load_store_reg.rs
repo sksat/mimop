@@ -1,13 +1,13 @@
 //! Thumb-32 register-offset load/store specs.
 //!
-//! Phase S-2 Steps 136-138: LDR/STR/LDRB/LDRH/STRB/STRH/LDRSB/LDRSH.W
+//! LDR/STR/LDRB/LDRH/STRB/STRH/LDRSB/LDRSH.W
 //! register form T2 (Rn + Rm << imm2). Shared helpers live in the parent
 //! module (`use super::*`).
 
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 136 — LDR.W register form T2 (M33-only)
+// — LDR.W register form T2 (M33-only)
 // ---------------------------------------------------------------------------
 //
 // Thumb-32 LDR.W with register-offset addressing (T2 form). Same hw1
@@ -172,10 +172,10 @@ pub const LDR_REG_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: LDR_REG_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 137 — STR/LDRB/LDRH/STRB/STRH.W register form T2 (5 specs)
+// — STR/LDRB/LDRH/STRB/STRH.W register form T2 (5 specs)
 // ---------------------------------------------------------------------------
 //
-// Companions to LDR_REG_W (Step 136): Thumb-32 register-offset T2 form
+// Companions to LDR_REG_W: Thumb-32 register-offset T2 form
 // for word-store and byte/halfword load/store. Same hw1 shape as the
 // imm forms but hw2[11]=0 selects the register form. hw2[11:6]=000000
 // is required by the decoder.
@@ -782,10 +782,10 @@ pub const STRH_REG_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: STRH_REG_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 138 — LDRSB.W / LDRSH.W register form T2 (2 specs)
+// — LDRSB.W / LDRSH.W register form T2 (2 specs)
 // ---------------------------------------------------------------------------
 //
-// Signed-load companions to LDRB_REG_W / LDRH_REG_W (Step 137). Same
+// Signed-load companions to LDRB_REG_W / LDRH_REG_W. Same
 // T2 register-form encoding shape, only the S bit (hw1[8]) is set.
 //
 // Bases (u32 = (hw2 << 16) | hw1):
@@ -796,7 +796,7 @@ pub const STRH_REG_W: InstructionSpec<CpuState> = InstructionSpec {
 //   LDRSB.W: Rt = sign_extend(memory_byte[addr])
 //   LDRSH.W: Rt = sign_extend(memory_halfword[addr])  (addr halfword-aligned)
 //
-// Same disjoint-domain trick as Step 136-137: Rt / Rn / Rm with
+// Same disjoint-domain trick as Rt / Rn / Rm with
 // non-overlapping ranges (5 / 9 / 12) to guarantee Rn != Rm.
 
 const LDRSB_REG_W_OPERANDS: &[OperandDef] = &[

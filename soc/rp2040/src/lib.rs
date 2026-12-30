@@ -1,3 +1,5 @@
+//! RP2040 SoC emulator (dual Cortex-M0+) for the mimop microcontroller emulator.
+
 pub mod adc;
 pub mod bmp_server;
 pub mod board;

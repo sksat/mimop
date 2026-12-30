@@ -364,7 +364,7 @@ pub struct DmaSettleState {
 
 /// DMA controller with `N` channels.
 ///
-/// Phase R-4 follow-up: parameterised over the channel count so the same
+/// Parameterised over the channel count so the same
 /// implementation backs both RP2040 (12 channels, public alias
 /// [`DmaController`]) and RP2350 (16 channels — wired separately). All
 /// per-channel state is held inline in `[DmaChannel; N]`; the global
@@ -1081,7 +1081,7 @@ impl<const N: usize> DmaControllerN<N> {
 
     /// Read-only point-in-time snapshot of a single DMA channel.
     ///
-    /// Built for debug / test code (e.g. RP2350 `SnapshotRecorder` in UI-2)
+    /// Built for debug / test code (e.g. RP2350 `SnapshotRecorder`)
     /// that needs the live channel state without making the underlying
     /// [`DmaChannel`] fields `pub`. The returned struct is `Copy + Eq` so
     /// callers can diff snapshots cheaply.

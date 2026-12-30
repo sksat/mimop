@@ -1014,7 +1014,7 @@ fn read_special_reg<P: V7mProfile>(state: &CpuState<P>, sysm: u8) -> u32 {
     // Mask each xPSR variant to only the bits the ARMv8-M ARM defines as readable.
     // APSR: N/Z/C/V (bits 31..28), Q (bit 27), GE (bits 19..16).
     // EPSR: T (bit 24), ITSTATE (bits 26..25, 15..10). Never contains NZCV.
-    // IPSR: exception number (bits 8..0) — not tracked yet in Step 5.
+    // IPSR: exception number (bits 8..0) — not tracked.
     let apsr_bits = state.apsr.to_xpsr_bits();
     let epsr_bits = {
         let x = state.xpsr();
@@ -1839,7 +1839,7 @@ pub(crate) fn execute_resolved<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     let debug_monitor = state.local_monitor;
 
     if should_execute {
-        // Commit-on-success (fault step F2): instructions that can fail after
+        // Commit-on-success: instructions that can fail after
         // a write retain the snapshot and SP-limit checks. Multiword integer
         // transfers may write SP, but check_sp_writeback/check_sp_limit in
         // their bodies tests the same new SP before any access or commit, so
@@ -2761,7 +2761,7 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
 
         // --- Supervisor / breakpoint ---
         DecodedInsn::Svc { imm8 } => {
-            // SVC triggers an exception; full handling lands in Step 12.
+            // SVC triggers an exception.
             Err(CpuError::SvcCall { imm8 })
         }
 
@@ -2943,7 +2943,7 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
             Ok(true)
         }
 
-        // --- Thumb-32 integer ISA completion (Phase R-4) ---
+        // --- Thumb-32 integer ISA completion ---
         DecodedInsn::ShiftRegW { .. }
         | DecodedInsn::ExtendW { .. }
         | DecodedInsn::ReverseW { .. }
@@ -2960,13 +2960,13 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
         | DecodedInsn::Ssat { .. }
         | DecodedInsn::Usat { .. } => super::execute_int::execute(state, bus, ctx, insn),
 
-        // --- DSP extension (Phase R-4) ---
+        // --- DSP extension ---
         DecodedInsn::Dsp(ref dsp) => Ok(super::dsp::execute(state, dsp)),
 
         DecodedInsn::Fp64(ref insn) => Ok(super::fp64::execute(state, insn)),
 
         // Non-FP coprocessor transfers / CDP: CPACR gate + dispatch by
-        // coprocessor number (Phase R-4 coproc Step 0, see the SoC coprocessor interface).
+        // coprocessor number (see the SoC coprocessor interface).
         DecodedInsn::Mcr { .. }
         | DecodedInsn::Mrc { .. }
         | DecodedInsn::Mcrr { .. }
@@ -3069,7 +3069,7 @@ pub(super) fn execute_load_store_imm<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
 // aligned-only contract and the split lives here in the executor.
 //
 // The bus preflights the transfer and every byte of a split access before the first is performed
-// (fault step F2), so a split access crossing into unmapped memory faults
+//, so a split access crossing into unmapped memory faults
 // without a partial store or a consumed read side effect.
 //
 // LDM/STM/PUSH/POP, LDRD/STRD, exclusives, VLDR/VSTR/VLDM/VSTM and

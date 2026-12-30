@@ -1,7 +1,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 12 — Thumb-16 LDR Rt, [Rn, #imm5] (T1)
+// — Thumb-16 LDR Rt, [Rn, #imm5] (T1)
 // ---------------------------------------------------------------------------
 //
 // First memory-touching Layer 1 spec. Encoding:
@@ -13,7 +13,7 @@ use super::*;
 //
 // # New shape: memory-seeding setup
 //
-// This is the first Phase S-2 spec whose setup writes to the
+// This is the first spec whose setup writes to the
 // `MockBus` via the environment operand `init_mem_value`. The
 // runner already passes `&mut MockBus` to `SetupFn<S>`, so the
 // spec can pre-populate the effective address before execute runs.
@@ -209,7 +209,7 @@ const LDR_IMM5_PROPERTIES: &[Property<CpuState>] = &[
 
 /// RP2040 Thumb-16 `LDR Rt, [Rn, #imm5]` (T1) specification.
 ///
-/// First memory-touching Phase S-2 spec. Setup pre-writes the
+/// First memory-touching spec. Setup pre-writes the
 /// expected value to the bus; the property asserts `Rt` received
 /// it. Flags and (when `Rt != Rn`) `Rn` are unchanged.
 pub const LDR_IMM5: InstructionSpec<CpuState> = InstructionSpec {
@@ -222,11 +222,11 @@ pub const LDR_IMM5: InstructionSpec<CpuState> = InstructionSpec {
 };
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 13 — LDR literal + LDR [SP, #imm8]
+// — LDR literal + LDR [SP, #imm8]
 // ---------------------------------------------------------------------------
 //
 // Two more load variants using the memory-seeding setup pattern from
-// Step 12. Both share the Rt + imm8 encoding field layout, and both
+// Both share the Rt + imm8 encoding field layout, and both
 // have no explicit base register in the encoding — the base is
 // implicit (PC for literal, SP for SP-relative).
 //
@@ -496,7 +496,7 @@ pub const LDR_SP_IMM8: InstructionSpec<CpuState> = InstructionSpec {
 };
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 15 — STR Rt, [Rn, #imm5] (T1, first store spec)
+// — STR Rt, [Rn, #imm5] (T1, first store spec)
 // ---------------------------------------------------------------------------
 //
 // Encoding: `01100 imm5[5] Rn[3] Rt[3]` → base 0x6000 (decode.rs
@@ -508,7 +508,7 @@ pub const LDR_SP_IMM8: InstructionSpec<CpuState> = InstructionSpec {
 //
 // Loads (LDR) surface their result in `Rt`, testable with the
 // existing state-only `PropertyCheckFn<S>`. Stores write to memory,
-// invisible to `fn(&S, &S, &[u64])`. Step 15 introduces
+// invisible to `fn(&S, &S, &[u64])`. This introduces
 // [`BusProperty<S>`] (sidecar to `InstructionSpec`, checked by
 // `testkit::properties::run_with_bus`) whose check function receives
 // the post-execute `&MockBus` and can `peek_u32` the stored value.
@@ -685,7 +685,7 @@ pub const STR_IMM5: InstructionSpec<CpuState> = InstructionSpec {
 };
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 16 — LDRB/STRB/LDRH/STRH Rt, [Rn, #imm5]
+// — LDRB/STRB/LDRH/STRH Rt, [Rn, #imm5]
 // ---------------------------------------------------------------------------
 //
 // Byte and halfword immediate-offset load/store variants. All four

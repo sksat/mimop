@@ -1,13 +1,13 @@
 //! Thumb-16 system hint family specs.
 //!
-//! Phase S-2 Step 65: NOP / WFE / WFI / SEV / YIELD / CPSIE / CPSID and
+//! NOP / WFE / WFI / SEV / YIELD / CPSIE / CPSID and
 //! the reserved-hint NOP catch-all. Shared helpers live in the parent
 //! module (`use super::*`).
 
 use super::*;
 
 // ===========================================================================
-// Phase S-2 Step 65 — RP2350 system hint family (6 specs)
+// — RP2350 system hint family (6 specs)
 // ===========================================================================
 //
 // No-operand 16-bit instructions; encoding is the entire word.

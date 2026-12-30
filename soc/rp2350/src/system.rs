@@ -1135,7 +1135,7 @@ const UART_SIZE: u32 = 0x1000;
 // values stay consistent between RP2040 and RP2350.
 
 // ---------------------------------------------------------------------------
-// RP2350 system DREQ indices (Phase R-4 PoC step 8).
+// RP2350 system DREQ indices.
 //
 // These are SoC-local constants — deliberately NOT the `rp-common`
 // `DREQ_ADC = 36` (an RP2040 number). A `DmaChannel`'s `TREQ_SEL` field
@@ -1174,7 +1174,7 @@ const DREQ_ADC: u8 = 48;
 const DREQ_XIP_QMITX: u8 = 50;
 const DREQ_XIP_QMIRX: u8 = 51;
 
-// PIO DREQ table (Phase R-4 PIO P2). RP2350 wires each PIO block's four
+// PIO DREQ table. RP2350 wires each PIO block's four
 // state-machine TX/RX FIFOs to dedicated DREQ indices. The mapping mirrors
 // the RP2040 PIO0/1 layout (0..15) and extends with PIO2 at 16..23.
 //
@@ -1299,7 +1299,7 @@ pub struct Peripherals {
     pub pio2: PioBlock,
     #[serde(skip)]
     pio_config: pio_v1::PioConfig,
-    /// HSTX (Phase R-4 HSTX step A, raw path). Control registers at
+    /// HSTX (raw path). Control registers at
     /// `HSTX_CTRL_BASE`, FIFO at `HSTX_FIFO_BASE` (CPU + DMA), DREQ 52,
     /// output on GPIO12..19 via FUNCSEL 0. Stepped once per tick
     /// (clk_hstx == clk_sys) — see `crate::hstx`.
@@ -1535,7 +1535,7 @@ impl Peripherals {
 
 /// RP2350 SoC system.
 ///
-/// Phase R-2: core0 (ARM) executes over the real bus fabric. core1 is
+/// core0 (ARM) executes over the real bus fabric. core1 is
 /// constructed but dormant until the multicore step.
 pub struct Rp2350System {
     /// Chip-level resets clear values but retain warnings. Per-block RESETS
@@ -1553,14 +1553,14 @@ pub struct Rp2350System {
     pub periph: Peripherals,
     /// DMA controller (16 channels on RP2350 — vs 12 on RP2040).
     ///
-    /// Phase R-4 PoC step 3: MMIO at 0x5000_0000..0x5000_1000 is wired
+    /// MMIO at 0x5000_0000..0x5000_1000 is wired
     /// through `decode_mmio` / `mmio_read` / `mmio_write` so the CPU
     /// can read `N_CHANNELS` (= 16) and stage transfers via CTRL_TRIG.
     /// Bus-mastering / DREQ pacing / IRQ_2 + IRQ_3 routing are still
     /// future-work; the current wiring is sufficient for register-
     /// level visibility tests.
     pub dma: DmaControllerN<16>,
-    /// Per-core NVIC (Cortex-M33 has one NVIC each). R-2 only steps core0;
+    /// Per-core NVIC (Cortex-M33 has one NVIC each). Only core0 runs here;
     /// `nvic1` is constructed but unused until the multicore step.
     pub nvic0: Nvic,
     pub nvic1: Nvic,
@@ -1601,8 +1601,7 @@ pub struct Rp2350System {
     boot_mode: bootrom::BootMode,
     image_loaded: bool,
     pub(crate) boot_target: Option<image_def::BootTarget>,
-    /// Redundancy coprocessor (CP7) instances of both cores (R-4 coproc
-    /// Step 2). Owned here rather than in each `CpuState` because core 0's
+    /// Redundancy coprocessor (CP7) instances of both cores. Owned here rather than in each `CpuState` because core 0's
     /// coprocessor port writes both cores' salts; the executing core gets
     /// an `RcpPort` through `CoprocPorts` (see `cpu::rcp`). System reset
     /// (= reconstruction) leaves both salts invalid.
@@ -3683,7 +3682,7 @@ impl Rp2350System {
     fn settle_tick(&mut self) {
         #[cfg(feature = "profile")]
         self.profile.end_lazy_pwm_resolves(self.current_tick.0 - 1);
-        // Subsystem order (Phase R-4 PIO P2): DMA → PIO. Reversed from P1
+        // Subsystem order: DMA → PIO. Reversed from P1
         // because PIO P2 wires DMA bus-master traffic to PIO TXF/RXF — a
         // mem→TXF push must happen *before* the consumer SM steps in the
         // same tick, otherwise a typical 1-deep-FIFO PIO program would
@@ -3697,7 +3696,7 @@ impl Rp2350System {
             self.step_dma();
         }
 
-        // HSTX (R-4 HSTX step A): CPU → DMA → HSTX → PIO → GPIO resolve.
+        // HSTX: CPU → DMA → HSTX → PIO → GPIO resolve.
         // After DMA so a DREQ-paced FIFO push is visible to the shifter in
         // the same tick. MVP clock model: clk_hstx == clk_sys, one HSTX
         // cycle per tick. `is_active()` is derived from HSTX state (EN,
@@ -3769,7 +3768,7 @@ impl Rp2350System {
             self.periph.uart1.commit_due_rt(self.current_tick.0);
         }
 
-        // SysTick (fault step F3): one compare per core per tick; the
+        // SysTick: one compare per core per tick; the
         // counter itself is evaluated lazily (`crate::systick`).
         let now = self.current_tick.0;
         if now >= self.scs0.systick.next_fire() {
@@ -4801,7 +4800,7 @@ impl Rp2350System {
 
     /// Assemble the DREQ bitmask from the peripheral FIFO states.
     ///
-    /// Phase R-4 PoC step 8 modelled the UART DREQ lines; PIO P2 extends
+    /// The UART model covers the UART DREQ lines; PIO extends
     /// the bitmask with the 24 PIO FIFO lines (PIO0/1/2 × {TX,RX} × 4 SMs).
     /// TX DREQ asserts while the TX FIFO has space; RX DREQ while the RX
     /// FIFO has data. This is intentionally NOT gated on `sm_enabled` — a
@@ -6506,7 +6505,7 @@ impl Rp2350System {
     }
 
     /// Read up to 8 bytes (little-endian) from the memory regions.
-    /// Used by the board observation API / Phase S-3 assertion DSL.
+    /// Used by the board observation API / assertion DSL.
     pub fn read_memory_u64(
         &self,
         addr: u64,
@@ -6591,7 +6590,7 @@ impl Default for Rp2350System {
 /// Phase-G `DebugTarget` surface requires halt/register/breakpoint/reset
 /// semantics that RP2350 has not implemented yet — exposing those as
 /// silent-stubs through a blanket would be misleading for any future
-/// `DebugTarget`-based caller (smart-friend review, UI-4).
+/// `DebugTarget`-based caller.
 ///
 /// Reads/writes are byte-granular and walk the [`SimpleBus`] memory regions
 /// (ROM / XIP / SRAM). Only memory-backed accesses succeed — MMIO is
@@ -6600,7 +6599,7 @@ impl Default for Rp2350System {
 /// breakpoints in flash would work later if needed, matching the RP2040
 /// `DebugTarget::write_memory` semantics.
 ///
-/// **RTT scan range (UI-4.5)**: RP2350 callers construct an
+/// **RTT scan range**: RP2350 callers construct an
 /// [`mimop_core::rtt_poller::RttPollerConfig`] with `sram_base = 0x2000_0000`
 /// and `sram_size = 520 * 1024` (the full 520 KB SRAM window the SoC
 /// exposes). Both the no-symbol SRAM scan and the symbol-driven
@@ -6608,7 +6607,7 @@ impl Default for Rp2350System {
 /// upper SRAM half (>= 0x2004_2000) are no longer silently dropped. The
 /// RP2350 board crates surface the range via
 /// [`mimop_core::board::BoardSystem::rtt_capability`], bundled with a
-/// `&mut Rp2350System` (UI-4.5 (c)); the SoC itself only provides the
+/// `&mut Rp2350System`; the SoC itself only provides the
 /// [`RttMemory`] read/write byte access.
 impl RttMemory for Rp2350System {
     // Host reads decode only ROM/XIP/SRAM. Should MMIO peeks be added here,
@@ -6677,7 +6676,7 @@ impl RttMemory for Rp2350System {
 // MMIO decode + CPU bus (mirrors the rp2040 decode_mmio pattern, X-B0)
 // ---------------------------------------------------------------------------
 
-/// Address-decode result for the RP2350 MMIO space (R-2 subset). Pure
+/// Address-decode result for the RP2350 MMIO space (subset). Pure
 /// address math; access policy lives in the [`SystemBus`] match arms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MmioRegion {
@@ -6808,7 +6807,7 @@ fn decode_mmio(address: u32) -> MmioRegion {
         };
     }
     // System Control Space (0xE000E000-0xE000EFFF): SCS — NVIC, SysTick,
-    // SCB. R-2 only stubs a few registers (notably CPACR @ 0xE000ED88
+    // SCB. Only stubs a few registers (notably CPACR @ 0xE000ED88
     // for FPU-enable writes); everything else inside this 4KB window
     // also lands here and is silent-stubbed (read=0, write accepted).
     if (0xE000_E000..0xE000_F000).contains(&address) {
@@ -10174,7 +10173,7 @@ mod tests {
         assert_eq!(armed1 & 0x0F, 0x00);
     }
 
-    /// Phase R-4 PoC step 3: the DMA controller is wired into the
+    /// the DMA controller is wired into the
     /// RP2350 system at MMIO 0x5000_0000-0x5000_0FFF. The N_CHANNELS
     /// global register — at offset **0x468** on RP2350 (vs 0x448 on the
     /// RP2040, where 0x448 is TIMER2) — should report 16, confirming both
@@ -10207,7 +10206,7 @@ mod tests {
         assert_eq!(timer2, 0, "0x448 is not N_CHANNELS on RP2350");
     }
 
-    /// Phase R-4 PoC step 4: confirm the four RP2350-only DMA channels
+    /// confirm the four RP2350-only DMA channels
     /// (12, 13, 14, 15 — present in `DmaControllerN<16>` but not in
     /// the RP2040's 12-channel build) are fully addressable through the
     /// SystemBus MMIO routing. Round-trips a unique value through each
@@ -10263,7 +10262,7 @@ mod tests {
         }
     }
 
-    /// Phase R-4 PoC step 5: the RP2350-only IRQ 2/3 enable + force
+    /// the RP2350-only IRQ 2/3 enable + force
     /// registers (INTE2/INTF2 @ 0x424/0x428, INTE3/INTF3 @ 0x434/0x438)
     /// must round-trip independently. INTS2 / INTS3 should equal
     /// `(INTR | INTF) & INTE` per IRQ. Wiring to the NVIC is future
@@ -10308,7 +10307,7 @@ mod tests {
         assert_eq!(sb.read32(&(), 0x5000_043C).unwrap(), 0x4000, "INTS3");
     }
 
-    /// Phase R-4 PoC step 6: `settle_dma_irqs` wires the four DMA IRQ lines
+    /// `settle_dma_irqs` wires the four DMA IRQ lines
     /// to per-core NVIC IRQs 10/11/12/13. Force each line independently
     /// (INTE | INTF on a distinct channel bit) and confirm the matching
     /// NVIC IRQ — and only that one — goes pending after the settle pass.
@@ -10442,7 +10441,7 @@ mod tests {
         );
     }
 
-    // -- Phase R-4 PoC step 7: autonomous memory-to-memory DMA engine -------
+    // -- autonomous memory-to-memory DMA engine -------
 
     const DMA_BASE: u32 = 0x5000_0000;
     const CH_READ_ADDR: u32 = 0x00;
@@ -10564,8 +10563,7 @@ mod tests {
 
     /// (b) End-to-end: a real DMA transfer's `INTR` latch must propagate
     /// through `settle_dma_irqs` to the NVIC and dispatch the DMA_IRQ_0
-    /// (NVIC IRQ 10) exception handler. This is step 7's headline result —
-    /// step 6 could only prove it with a forced INTF; here the interrupt is
+    /// (NVIC IRQ 10) exception handler. Without forcing INTF, the interrupt is
     /// raised by an actual memory-to-memory transfer completing.
     #[test]
     fn dma_m2m_completion_dispatches_irq10_handler() {
@@ -10811,7 +10809,7 @@ mod tests {
         );
     }
 
-    // -- Phase R-4 PoC step 8: peripheral DMA (UART) + DREQ pacing ----------
+    // -- peripheral DMA (UART) + DREQ pacing ----------
 
     /// Build a CTRL TREQ_SEL field (bits 17..22) for the given DREQ index.
     fn ctrl_treq(sel: u8) -> u32 {
@@ -11257,7 +11255,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------------
-    // R-2-B NVIC + exception integration smoke tests.
+    // NVIC + exception integration smoke tests.
     // ------------------------------------------------------------------------
 
     /// Drive a complete IRQ flow without involving the toolchain:
@@ -11630,7 +11628,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------------
-    // R-2-B P2 codex: TIMER → NVIC routing is INTS-based level-sensitive.
+    // TIMER → NVIC routing is INTS-based level-sensitive.
     //
     // The TIMER's IRQ line into the NVIC follows
     //     INTS = (INTR & INTE) | INTF
@@ -11712,7 +11710,7 @@ mod tests {
     /// what real firmware would do. Without the clear, the level-sensitive
     /// routing would correctly re-pend on every step after return.
     /// `SystemBus::probe` must predict every CPU access exactly (it is the
-    /// preflight behind fault step F2's no-partial-commit guarantee): same
+    /// preflight behind the no-partial-commit guarantee): same
     /// Ok / error for memory, MMIO, silent stubs and unmapped space, for
     /// every width and direction.
     #[test]
@@ -12375,7 +12373,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Phase R-4 PIO P1: state-machine execution from step_one + FUNCSEL
+    // PIO P1: state-machine execution from step_one + FUNCSEL
     // routing into resolved_gpio.
     //
     // These tests exercise the full integration path:
@@ -12705,7 +12703,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // Phase R-4 PIO P2: FIFO + IN/OUT/PUSH/PULL + DMA DREQ integration
+    // PIO P2: FIFO + IN/OUT/PUSH/PULL + DMA DREQ integration
     //
     // P2 wires three things end-to-end:
     //   (a) CPU MMIO write → TXFx → SM PULL+OUT → resolved_gpio
@@ -13163,11 +13161,11 @@ mod tests {
         );
     }
 
-    // ---- UI-4: impl RttMemory for Rp2350System ----
+    // ---- impl RttMemory for Rp2350System ----
 
     #[test]
     fn rtt_memory_round_trip_sram() {
-        // The RTT control block lives in SRAM. UI-4 requires the SoC's
+        // The RTT control block lives in SRAM. The test requires the SoC's
         // RttMemory impl to round-trip arbitrary byte sequences against the
         // canonical SRAM range (0x2000_0000..0x2008_2000 for RP2350's 520KB).
         use mimop_core::rtt_poller::RttMemory;
@@ -13245,13 +13243,13 @@ mod tests {
         assert_eq!(n, 0);
     }
 
-    // ---- UI-4.5: RttPoller honors the 520 KB SRAM range on RP2350 ----
+    // ---- RttPoller honors the 520 KB SRAM range on RP2350 ----
 
     #[test]
     fn rtt_poller_with_rp2350_range_polls_upper_sram() {
         // End-to-end check that the SoC-parametric RttPollerConfig path
         // accepts an RTT control block + ring buffer placed in the
-        // RP2350 upper SRAM half (>= 0x2004_2000). Before UI-4.5 the
+        // RP2350 upper SRAM half (>= 0x2004_2000). Before the
         // RP2040-default 264KB window would silently drop these.
         use mimop_core::rtt::RTT_ID;
         use mimop_core::rtt_poller::{RttMemory, RttPoller, RttPollerConfig};
@@ -13287,14 +13285,14 @@ mod tests {
         assert!(!is_defmt);
     }
 
-    // ---- UI-4: ProfileCounters subset on the step_one hot path ----
+    // ---- ProfileCounters subset on the step_one hot path ----
 
     #[test]
     fn profile_json_returns_full_schema_not_empty_dict() {
         let sys = Rp2350System::new();
         let json = sys.profile.to_json();
         // The schema must always include the full set of fields, even when
-        // the `profile` feature is off (UI-4 stops returning `"{}"`).
+        // the `profile` feature is off.
         for field in [
             "total_steps",
             "cpu_steps",
@@ -13311,7 +13309,7 @@ mod tests {
     }
 
     /// With the `profile` feature on, `step_one` increments the subset of
-    /// counters wired in UI-4. We park core0 in a tight `B .` loop so
+    /// counters wired. We park core0 in a tight `B .` loop so
     /// progress is deterministic and SoC-internal (no UART/PIO/Timer noise).
     #[cfg(feature = "profile")]
     #[test]
@@ -13497,7 +13495,7 @@ mod tests {
         assert!(sys.periph.uart1.has_pending_rx());
     }
 
-    // -- Phase R-4 HSTX step A: raw path ------------------------------------
+    // -- HSTX raw path ------------------------------------
 
     use crate::hstx::{DREQ_HSTX, FUNCSEL_HSTX, HSTX_CTRL_BASE, HSTX_FIFO_BASE, HstxSample};
 
@@ -13677,8 +13675,8 @@ mod tests {
     }
 
     /// Headline E2E: SRAM buffer → DMA (paced by DREQ 52) → HSTX FIFO →
-    /// output shifter → (P,N) samples. Phase 1 prefills with EN=0 and the
-    /// channel parks when the FIFO is full (DREQ drops); phase 2 enables the
+    /// output shifter → (P,N) samples. The test prefills with EN=0 and the
+    /// channel parks when the FIFO is full (DREQ drops); then it enables the
     /// HSTX via MMIO and the whole buffer streams out in order, no bubbles.
     #[test]
     fn dma_paced_by_dreq_hstx_streams_buffer_to_output_samples() {

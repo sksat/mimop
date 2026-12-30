@@ -1,6 +1,6 @@
-//! RP2350 double-precision coprocessor (DCP, CP4 / CP5) — Phase R-4 coproc
-//! Step 3 (DCP step A: dadd / dsub / dcmp / dclassify + state save/restore;
-//! DCP step B: dmul, int / float / double conversions and single-precision
+//! RP2350 double-precision coprocessor (DCP, CP4 / CP5) —
+//! (DCP dadd / dsub / dcmp / dclassify + state save/restore;
+//! DCP dmul, int / float / double conversions and single-precision
 //! fadd / fsub / fmul / fcmp / fclassify).
 //!
 //! Sources: RP2350 datasheet §3.6.2 (outline only: register widths, the
@@ -1878,7 +1878,7 @@ mod tests {
         assert_eq!(d, DcpState::default());
     }
 
-    // ----- step B: dmul ---------------------------------------------------
+    // ----- dmul ---------------------------------------------------
 
     /// The SDK `dcp_dmul_m` sequence on the model, the CPU part (RXMS /
     /// RYMS → 128-bit product split over WXMS / WXMO) done in Rust exactly
@@ -2003,7 +2003,7 @@ mod tests {
         }
     }
 
-    // ----- step B: conversions ------------------------------------------
+    // ----- conversions ------------------------------------------
 
     fn to_double(insn: DcpOp, v: u32) -> u64 {
         let mut d = DcpState::default();
@@ -2206,7 +2206,7 @@ mod tests {
         assert_eq!(d2f(f64::NAN), DEFAULT_NAN_F32);
     }
 
-    // ----- step B: single precision ---------------------------------------
+    // ----- single precision ---------------------------------------
 
     #[test]
     fn wxyu_unpacks_two_floats_onto_the_double_exponent_scale() {

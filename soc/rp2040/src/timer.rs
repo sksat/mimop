@@ -210,7 +210,7 @@ impl Timer {
         for i in 0..4 {
             if self.armed & (1 << i) != 0 {
                 // Alarm fires when TIMERAWL matches alarm value
-                // Simple comparison (no wrapping logic for Phase B)
+                // Simple comparison (no wrapping logic)
                 if current_low >= self.alarm[i] {
                     self.armed &= !(1 << i);
                     self.raw_ints |= 1 << i;

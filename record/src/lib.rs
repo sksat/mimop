@@ -1,3 +1,5 @@
+//! Recording and replay of timed inputs, VCD signals and pcap frames for mimop.
+
 mod ethernet;
 pub mod input;
 pub mod pcap;

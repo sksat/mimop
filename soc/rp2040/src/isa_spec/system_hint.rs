@@ -1,7 +1,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 19 — Thumb-16 System / Hint instructions
+// — Thumb-16 System / Hint instructions
 // ---------------------------------------------------------------------------
 //
 // Six specs across two small encoding groups:

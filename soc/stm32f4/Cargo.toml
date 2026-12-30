@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/mimop-stm32f4"
-description = "This crate emulates the STM32F411 and STM32F446 microcontrollers."
+description = "Emulator for the STM32F411 and STM32F446 microcontrollers"
 keywords = ["stm32", "stm32f4", "emulator", "embedded"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests stay in the repository: they read

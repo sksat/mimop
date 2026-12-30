@@ -834,7 +834,7 @@ fn execute_insn<P: V6mProfile, Ctx, B: BusAccessor<Ctx>>(
 
         // === Barriers (NOP on single core) ===
         DecodedInsn::Dmb | DecodedInsn::Dsb | DecodedInsn::Isb => {
-            // No operation in Phase B
+            // No effect in this model.
         }
 
         // === Undefined ===

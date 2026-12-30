@@ -1,13 +1,13 @@
 //! Thumb-16 register-offset load/store specs.
 //!
-//! Phase S-2 Step 74: LDR/STR/LDRB/STRB/LDRH/STRH/LDRSB/LDRSH (register
+//! LDR/STR/LDRB/STRB/LDRH/STRH/LDRSB/LDRSH (register
 //! form, Rn + Rm). Shared helpers live in the parent module
 //! (`use super::*`).
 
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 74 — Thumb-16 Load/Store register form (8 specs)
+// — Thumb-16 Load/Store register form (8 specs)
 // ---------------------------------------------------------------------------
 //
 // All eight share encoding `0101 op2[2:0] Rm[2:0] Rn[2:0] Rt[2:0]`:

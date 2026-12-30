@@ -1,13 +1,13 @@
 //! Thumb-32 immediate-shift specs.
 //!
-//! Phase S-2 Steps 147-149: LSL/LSR/ASR/ROR.W Rd, Rm, #imm5 register-form
+//! LSL/LSR/ASR/ROR.W Rd, Rm, #imm5 register-form
 //! shifts (DataProcReg with Rn=15 baked), S=0 and S=1 variants. Shared
 //! helpers live in the parent module (`use super::*`).
 
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 147 — LSL.W Rd, Rm, #imm5 register-form shift (1 spec)
+// — LSL.W Rd, Rm, #imm5 register-form shift (1 spec)
 // ---------------------------------------------------------------------------
 //
 // Thumb-32 LSL by immediate (DataProcReg op4=0010 with Rn=15, type=00,
@@ -155,12 +155,12 @@ pub const LSL_W_IMM: InstructionSpec<CpuState> = InstructionSpec {
     properties: LSL_W_IMM_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 148 — LSR/ASR/ROR.W Rd, Rm, #imm5 register-form shift (3 specs)
+// — LSR/ASR/ROR.W Rd, Rm, #imm5 register-form shift (3 specs)
 // ---------------------------------------------------------------------------
 //
-// Companions to LSL_W_IMM (Step 147). Same encoding shape with the
+// Companions to LSL_W_IMM. Same encoding shape with the
 // type field at u32[21:20] selecting the shift kind:
-//   00 LSL (Step 147)
+// 00 LSL
 //   01 LSR
 //   10 ASR
 //   11 ROR
@@ -417,10 +417,10 @@ pub const ROR_W_IMM: InstructionSpec<CpuState> = InstructionSpec {
     properties: ROR_W_IMM_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 149 — LSLS/LSRS/ASRS/RORS.W Rd, Rm, #imm5 S=1 (4 specs)
+// — LSLS/LSRS/ASRS/RORS.W Rd, Rm, #imm5 S=1 (4 specs)
 // ---------------------------------------------------------------------------
 //
-// Flag-setting companions to Step 147-148. Same encoding with hw1 bit 4
+// Flag-setting companions. Same encoding with hw1 bit 4
 // = 1 (S=1). NZ from result, C from shifter carry_out, V unchanged.
 //
 // Bases (u32 = 0x0000_EA5F | (type << 20)):

@@ -1,4 +1,4 @@
-//! RP2350 redundancy coprocessor (RCP, CP7) — Phase R-4 coproc Step 2.
+//! RP2350 redundancy coprocessor (RCP, CP7).
 //!
 //! Source of truth: RP2350 datasheet §3.6.3 (instruction validation
 //! §3.6.3.3, canary formula §3.6.3.5, PRNG §3.6.3.6, instruction listing
@@ -20,7 +20,7 @@
 //! would make it visible to loads/stores, which silicon does not do.
 //!
 //! A CPU harness without a system (`execute_one` on a bare bus) has no RCP
-//! attached; CP7 then keeps the Step 0 silent-stub behaviour (see
+//! attached; CP7 then keeps the silent-stub behaviour (see
 //! `coproc::dispatch`).
 //!
 //! # Execution order for every CP7 instruction
@@ -69,7 +69,7 @@
 //! Silicon asserts NMI on both cores and stalls further RCP instructions.
 //! The executor surfaces `CpuError::CoprocessorFault { kind }`; the faulting
 //! instruction does not retire (PC not advanced, no register writeback, no
-//! RCP state change). Under `FaultPolicy::Deliver` (fault step F3) the
+//! RCP state change). Under `FaultPolicy::Deliver` the
 //! system latches [`Rcp::fault`] and pends NMI on both cores; the NMI
 //! handler then runs (stacked PC = the faulting RCP instruction). Any RCP
 //! instruction executed after that — including the faulting one when the
@@ -159,7 +159,7 @@ pub struct RcpCoreState {
 pub struct Rcp {
     pub cores: [RcpCoreState; 2],
     /// First RCP fault, latched by the system when it delivers the fault
-    /// as NMI on both cores (fault step F3). While set, every RCP
+    /// as NMI on both cores. While set, every RCP
     /// instruction on either core returns [`RcpFaultKind::PortStalled`]
     /// (the two instances are linked; the stall lasts until reset).
     pub fault: Option<RcpFaultKind>,

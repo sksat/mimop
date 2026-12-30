@@ -1,13 +1,13 @@
 //! Thumb-16 high-register operation specs.
 //!
-//! Phase S-2 Step 70: ADD/CMP/MOV with high registers (r8-r14 access via
+//! ADD/CMP/MOV with high registers (r8-r14 access via
 //! the DN/N:Rm encodings). Shared helpers live in the parent module
 //! (`use super::*`).
 
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 70 — Thumb-16 high register operations (ADD/CMP/MOV high)
+// — Thumb-16 high register operations (ADD/CMP/MOV high)
 // ---------------------------------------------------------------------------
 //
 // `010001 op[1:0] D Rm[3:0] Rd_low[2:0]`. Encoding-identical between

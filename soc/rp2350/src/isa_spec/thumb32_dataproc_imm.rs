@@ -1,14 +1,14 @@
 //! Thumb-32 modified-immediate data-processing specs.
 //!
-//! Phase S-2 Steps 116-121 (MOV/MVN/AND/ORR/EOR/BIC/ADD/SUB/ADC/SBC/RSB/
-//! TST/TEQ/CMN/CMP.W imm12 modified-immediate, S=0) and Steps 126-133
+//! (MOV/MVN/AND/ORR/EOR/BIC/ADD/SUB/ADC/SBC/RSB/
+//! TST/TEQ/CMN/CMP.W imm12 modified-immediate, S=0) and
 //! (rotation-case + S=1 byte-rep / rotation variants). Shared helpers live
 //! in the parent module (`use super::*`).
 
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 116 — MOV (immediate) T2 wide-form (Thumb-32, M33-only)
+// — MOV (immediate) T2 wide-form (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // First Thumb-32 DataProcModImm spec — exercises the
@@ -142,10 +142,10 @@ pub const MOV_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: MOV_IMM_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 117 — MVN.W imm12 T1 modified-immediate (M33-only)
+// — MVN.W imm12 T1 modified-immediate (M33-only)
 // ---------------------------------------------------------------------------
 //
-// Companion to Step 116's MOV.W imm12. MVN (immediate) is encoded as
+// Companion to MOV.W imm12. MVN (immediate) is encoded as
 // ORN-immediate with Rn = 15 (the decoder's data_proc_op_from_op4
 // dispatches op4=0011 with rn=15 to MVN).
 //
@@ -255,12 +255,12 @@ pub const MVN_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: MVN_IMM_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 118 — AND.W / ORR.W / EOR.W imm12 modified-immediate (3 specs)
+// — AND.W / ORR.W / EOR.W imm12 modified-immediate (3 specs)
 // ---------------------------------------------------------------------------
 //
 // Logical Thumb-32 register-with-immediate forms — companions to the
-// AND/ORR/EOR.W register form (Step 95). All three follow the same
-// encoding pattern as MOV.W imm (Step 116) but with a variable Rn
+// AND/ORR/EOR.W register form. All three follow the same
+// encoding pattern as MOV.W imm but with a variable Rn
 // operand (Rn != 15 — Rn = 15 dispatches as MOV / MVN / no-such-EOR
 // per the decoder's data_proc_op_from_op4).
 //
@@ -538,7 +538,7 @@ pub const EOR_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: EOR_IMM_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 119 — BIC.W / ADD.W / SUB.W imm12 modified-immediate (3 specs)
+// — BIC.W / ADD.W / SUB.W imm12 modified-immediate (3 specs)
 // ---------------------------------------------------------------------------
 //
 // Three more Thumb-32 modified-immediate forms — completes the logic
@@ -823,7 +823,7 @@ pub const SUB_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: SUB_IMM_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 120 — ADC/SBC/RSB.W imm12 modified-immediate (3 specs)
+// — ADC/SBC/RSB.W imm12 modified-immediate (3 specs)
 // ---------------------------------------------------------------------------
 //
 // Carry-aware and reversed arithmetic Thumb-32 modified-immediate
@@ -1101,7 +1101,7 @@ pub const RSB_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: RSB_IMM_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 121 — TST/TEQ/CMN/CMP.W imm12 modified-immediate (4 specs)
+// — TST/TEQ/CMN/CMP.W imm12 modified-immediate (4 specs)
 // ---------------------------------------------------------------------------
 //
 // Flag-only compare Thumb-32 modified-immediate forms — Rd = 15
@@ -1410,10 +1410,10 @@ pub const CMP_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: CMP_IMM_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 126 — MOV.W imm12 rotation case (1 spec)
+// — MOV.W imm12 rotation case (1 spec)
 // ---------------------------------------------------------------------------
 //
-// Companion to MOV_IMM_W (Step 116) covering the second branch of
+// Companion to MOV_IMM_W covering the second branch of
 // ThumbExpandImm — imm12[11:10] != 00 — where the immediate is the
 // 8-bit value `1:imm12[6:0]` rotated right by `imm12[11:7]`.
 //
@@ -1523,10 +1523,10 @@ pub const MOV_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
     properties: MOV_IMM_W_ROT_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 127 — MVN/AND/ORR/EOR.W imm12 rotation case (4 specs)
+// — MVN/AND/ORR/EOR.W imm12 rotation case (4 specs)
 // ---------------------------------------------------------------------------
 //
-// Companions to the byte-replication forms (Steps 117-118) covering the
+// Companions to the byte-replication forms covering the
 // rotation branch of ThumbExpandImm — imm12[11:10] != 00 — for the
 // logic family.
 //
@@ -1890,11 +1890,11 @@ pub const EOR_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
     properties: EOR_IMM_W_ROT_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 128 — BIC/ADD/SUB/ADC/SBC/RSB.W imm12 rotation case (6 specs)
+// — BIC/ADD/SUB/ADC/SBC/RSB.W imm12 rotation case (6 specs)
 // ---------------------------------------------------------------------------
 //
 // Rotation-branch (imm12[11:10] != 00) companions to the byte-replication
-// forms (Steps 119-120) for the arithmetic / carry-aware family. Same
+// forms for the arithmetic / carry-aware family. Same
 // encoding bases; only the imm12 domain (0x400..=0xFFF) and the expected
 // computation differ.
 //
@@ -2415,10 +2415,10 @@ pub const RSB_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
     properties: RSB_IMM_W_ROT_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 129 — TST/TEQ/CMN/CMP.W imm12 rotation case (4 specs)
+// — TST/TEQ/CMN/CMP.W imm12 rotation case (4 specs)
 // ---------------------------------------------------------------------------
 //
-// Rotation-branch (imm12[11:10] != 00) companions to Step 121's
+// Rotation-branch (imm12[11:10] != 00) companions to
 // flag-only modified-immediate compares with Rd=15 and S=1 baked in.
 //
 //   value = ROR(0x80 | imm12[6:0], imm12[11:7])
@@ -2435,7 +2435,7 @@ pub const RSB_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
 //   CMN.W: 0x0F00_F110
 //   CMP.W: 0x0F00_F1B0
 //
-// Differences from the byte-replication forms (Step 121):
+// Differences from the byte-replication forms:
 //   - imm12 domain is 0x400..=0xFFF (rotation branch)
 //   - For TST/TEQ, C is no longer preserved: ThumbExpandImm in the
 //     rotation branch sets carry_out = result[31], which the S=1 flag
@@ -2735,11 +2735,11 @@ pub const CMP_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
     properties: CMP_IMM_W_ROT_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 130 — MOVS/MVNS/ANDS/ORRS/EORS/BICS.W imm12 S=1 byte-rep (6 specs)
+// — MOVS/MVNS/ANDS/ORRS/EORS/BICS.W imm12 S=1 byte-rep (6 specs)
 // ---------------------------------------------------------------------------
 //
 // Flag-updating (S=1) logic family modified-immediate. Same byte-
-// replication imm12 domain as Step 116-119 (imm12 in 0..=0x3FF), but
+// replication imm12 domain as (imm12 in 0..=0x3FF), but
 // hw1 bit 4 = 1 routes the result through APSR flag updates.
 //
 // op4 → mnemonic (S=1):
@@ -3332,12 +3332,12 @@ pub const BICS_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: BICS_IMM_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 131 — ADDS/SUBS/ADCS/SBCS/RSBS.W imm12 S=1 byte-rep (5 specs)
+// — ADDS/SUBS/ADCS/SBCS/RSBS.W imm12 S=1 byte-rep (5 specs)
 // ---------------------------------------------------------------------------
 //
 // S=1 (flag-updating) arithmetic / carry-aware modified-immediate
 // family with byte-replication imm12 domain (0..=0x3FF). Same encoding
-// shape as the S=0 forms (Steps 119-120) plus hw1 bit 4 = 1.
+// shape as the S=0 forms plus hw1 bit 4 = 1.
 //
 // Bases (S=1):
 //   ADDS.W: 0x0000_F110  (Rd = AddWithCarry(Rn, imm, false); CMN when Rd=15)
@@ -3655,10 +3655,10 @@ pub const RSBS_IMM_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: RSBS_IMM_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 132 — MOVS/MVNS/ANDS/ORRS/EORS/BICS.W imm12 S=1 rotation (6 specs)
+// — MOVS/MVNS/ANDS/ORRS/EORS/BICS.W imm12 S=1 rotation (6 specs)
 // ---------------------------------------------------------------------------
 //
-// Rotation-branch (imm12 in 0x400..=0xFFF) companions to Step 130's
+// Rotation-branch (imm12 in 0x400..=0xFFF) companions to
 // S=1 byte-rep specs. Same encoding bases; only the imm12 domain and
 // expected C-flag computation differ.
 //
@@ -4322,10 +4322,10 @@ pub const ORNS_IMM_W_ROT: InstructionSpec<CpuState> = InstructionSpec {
 };
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 133 — ADDS/SUBS/ADCS/SBCS/RSBS.W imm12 S=1 rotation (5 specs)
+// — ADDS/SUBS/ADCS/SBCS/RSBS.W imm12 S=1 rotation (5 specs)
 // ---------------------------------------------------------------------------
 //
-// Rotation-branch (imm12 in 0x400..=0xFFF) companions to Step 131's
+// Rotation-branch (imm12 in 0x400..=0xFFF) companions to
 // S=1 byte-rep arithmetic specs. Same encoding bases; only the imm12
 // domain and value computation differ.
 //

@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/mimop-stm32-common"
-description = "This crate models shared peripherals, bus, flash and debug behavior for STM32 microcontrollers."
+description = "Shared bus, peripheral, flash and debug models for STM32 microcontrollers"
 keywords = ["stm32", "cortex-m", "flash", "emulator", "embedded"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. The SoC-level contract tests that exercise

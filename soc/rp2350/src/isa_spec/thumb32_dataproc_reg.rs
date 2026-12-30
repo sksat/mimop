@@ -1,15 +1,15 @@
 //! Thumb-32 register-form data-processing specs.
 //!
-//! Phase S-2 Steps 93-99 (MOV/MVN/AND/ORR/EOR/BIC/ORN/ADD/SUB/ADC/SBC/RSB.W
-//! register form, S=0), Steps 110-114 (ANDS/ORRS/EORS/ADDS/SUBS/CMN/CMP/
-//! TST/TEQ.W register form, S=1), and Steps 134-135 (BICS/ADCS/SBCS/RSBS/
+//! (MOV/MVN/AND/ORR/EOR/BIC/ORN/ADD/SUB/ADC/SBC/RSB.W
+//! register form, S=0), (ANDS/ORRS/EORS/ADDS/SUBS/CMN/CMP/
+//! TST/TEQ.W register form, S=1), and (BICS/ADCS/SBCS/RSBS/
 //! MOVS/MVNS/ORNS.W register form S=1). Shared helpers live in the parent
 //! module (`use super::*`).
 
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 93 — MOV.W Rd, Rm (Thumb-32, M33-only)
+// — MOV.W Rd, Rm (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // Wide register-form move. Special case of the Thumb-32 data-processing
@@ -138,10 +138,10 @@ pub const MOV_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: MOV_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 94 — MVN.W Rd, Rm (Thumb-32, M33-only)
+// — MVN.W Rd, Rm (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
-// Wide register-form bitwise NOT — companion to Step 93's MOV.W.
+// Wide register-form bitwise NOT — companion to MOV.W.
 // Special case of the Thumb-32 DataProcReg family with op4 = 0011
 // (which dispatches as MVN when Rn = 15, otherwise ORN), Rn = 15,
 // shift type = LSL, imm5 = 0, S = 0 (no flag update).
@@ -264,12 +264,12 @@ pub const MVN_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: MVN_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 95 — AND.W / ORR.W / EOR.W register form (Thumb-32)
+// — AND.W / ORR.W / EOR.W register form (Thumb-32)
 // ---------------------------------------------------------------------------
 //
 // M33-specific Thumb-32 wide register-form bitwise logic. Members of
-// the DataProcReg family: same encoding shape as MOV.W (Step 93) and
-// MVN.W (Step 94) but with Rn != 15 (so op4 dispatches to AND/ORR/EOR
+// the DataProcReg family: same encoding shape as MOV.W and
+// MVN.W but with Rn != 15 (so op4 dispatches to AND/ORR/EOR
 // instead of TST/MOV/MVN, and Rn is the LHS operand).
 //
 // Encoding (T2, plain register form, S=0, type=LSL imm5=0):
@@ -565,11 +565,11 @@ pub const EOR_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: EOR_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 96 — BIC.W / ORN.W register form (Thumb-32, M33-only)
+// — BIC.W / ORN.W register form (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // M33-specific Thumb-32 wide register-form "AND-NOT" / "OR-NOT".
-// Companion logical ops to AND.W / ORR.W / EOR.W (Step 95).
+// Companion logical ops to AND.W / ORR.W / EOR.W.
 //
 // Encoding (T2, plain register form, S=0, type=LSL imm5=0):
 //   hw1 = 1110 1010 op4 0 0 Rn
@@ -798,7 +798,7 @@ pub const ORN_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: ORN_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 97 — ADD.W / SUB.W register form (Thumb-32, M33-only)
+// — ADD.W / SUB.W register form (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // M33-specific Thumb-32 wide register-form arithmetic. Members of the
@@ -1035,7 +1035,7 @@ pub const SUB_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: SUB_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 98 — ADC.W / SBC.W register form (Thumb-32, M33-only)
+// — ADC.W / SBC.W register form (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // Carry-aware arithmetic. The result depends on pre.APSR.C, so the
@@ -1278,11 +1278,11 @@ pub const SBC_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: SBC_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 99 — RSB.W register form (Thumb-32, M33-only)
+// — RSB.W register form (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // Reverse subtract — companion to SUB.W. The Thumb-16 RSBS spec
-// (Step 76) handled Rd = -Rn, which is RSB Rd, Rn, #0; this spec
+// handled Rd = -Rn, which is RSB Rd, Rn, #0; this spec
 // covers the wider Thumb-32 register form Rd = Rm - Rn.
 //
 // Encoding (T1, S=0, type=LSL imm5=0):
@@ -1441,10 +1441,10 @@ pub const RSB_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: RSB_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 110 — ANDS.W register form (Thumb-32, M33-only)
+// — ANDS.W register form (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
-// Flag-setting variant of AND.W (Step 95). First Thumb-32 DataProcReg
+// Flag-setting variant of AND.W. First Thumb-32 DataProcReg
 // spec with S = 1, exercising the setflags path:
 //   - N = bit31(result)
 //   - Z = (result == 0)
@@ -1657,10 +1657,10 @@ pub const ANDS_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: ANDS_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 111 — ORRS.W / EORS.W register form (Thumb-32, S=1)
+// — ORRS.W / EORS.W register form (Thumb-32, S=1)
 // ---------------------------------------------------------------------------
 //
-// Flag-setting siblings of ANDS.W (Step 110), ORR.W / EOR.W (Step 95).
+// Flag-setting siblings of ANDS.W, ORR.W / EOR.W.
 //
 // Encoding (T1 with S=1, type=LSL imm5=0):
 //   hw1 = 1110 1010 op4 1 Rn
@@ -1971,10 +1971,10 @@ pub const EORS_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: EORS_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 112 — ADDS.W / SUBS.W register form (Thumb-32, S=1)
+// — ADDS.W / SUBS.W register form (Thumb-32, S=1)
 // ---------------------------------------------------------------------------
 //
-// Flag-setting arithmetic siblings of ADD.W / SUB.W (Step 97). Full
+// Flag-setting arithmetic siblings of ADD.W / SUB.W. Full
 // NZCV updates from AddWithCarry — the first Thumb-32 specs that
 // exercise both C and V flag computation.
 //
@@ -2300,7 +2300,7 @@ pub const SUBS_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: SUBS_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 113 — CMN.W / CMP.W register form (Thumb-32, M33-only)
+// — CMN.W / CMP.W register form (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // Flag-only arithmetic compares — companions to the Thumb-16 CMN/CMP.
@@ -2548,7 +2548,7 @@ pub const CMP_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: CMP_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 114 — TST.W / TEQ.W register form (Thumb-32, M33-only)
+// — TST.W / TEQ.W register form (Thumb-32, M33-only)
 // ---------------------------------------------------------------------------
 //
 // Flag-only logical compares — Thumb-32 wide companions to Thumb-16
@@ -2772,7 +2772,7 @@ pub const TEQ_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: TEQ_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 134 — BICS/ADCS/SBCS/RSBS.W register form S=1 (4 specs)
+// — BICS/ADCS/SBCS/RSBS.W register form S=1 (4 specs)
 // ---------------------------------------------------------------------------
 //
 // Flag-setting register-form siblings to BIC/ADC/SBC/RSB.W (Steps
@@ -3054,7 +3054,7 @@ pub const RSBS_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: RSBS_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 135 — MOVS/MVNS/ORNS.W register form S=1 (3 specs)
+// — MOVS/MVNS/ORNS.W register form S=1 (3 specs)
 // ---------------------------------------------------------------------------
 //
 // Flag-setting register-form siblings to MOV/MVN/ORN.W. Same DataProcReg

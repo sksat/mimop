@@ -16,7 +16,7 @@ pub(crate) fn inside(root: &Path, path: &Path) -> Result<PathBuf, String> {
     Ok(resolved)
 }
 
-pub fn resolve(args: &mut RunArgs) -> Result<(), String> {
+pub(crate) fn resolve(args: &mut RunArgs) -> Result<(), String> {
     if args.load_state.is_some() {
         if Path::new("mimop.toml").exists() {
             return Err("--load-state cannot be combined with the project in ./mimop.toml".into());

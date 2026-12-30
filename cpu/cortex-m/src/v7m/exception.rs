@@ -137,7 +137,7 @@ pub fn exc_return_for<P: V7mProfile>(state: &GenericCpuState<P>) -> u32 {
 /// handler's first instruction then faults with INVSTATE, exactly like
 /// silicon.
 ///
-/// Atomic (fault step F2): the frame is checked against the stack limit
+/// Atomic: the frame is checked against the stack limit
 /// (MSPLIM / PSPLIM of the stack it goes on) and every word is preflighted
 /// with `BusAccessor::probe` before the first write. On failure nothing is
 /// written and the CPU state is untouched; the returned
@@ -362,7 +362,7 @@ pub fn enter_after_failed_stacking<P: V7mProfile>(
 }
 
 /// Tail-chain into `exception_number` from a failed exception return
-/// (UNSTKERR, fault step F2): no frame is pushed or popped — the frame the
+/// (UNSTKERR): no frame is pushed or popped — the frame the
 /// return could not read stays where it is and the handler's LR is the
 /// same `exc_return`, so a later return retries the same unstacking.
 /// A normal priority tail chain sets `return_committed`; failed unstacking
@@ -429,7 +429,7 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
         state.sp_main()
     };
 
-    // Atomic unstacking (fault step F2): preflight and read the whole
+    // Atomic unstacking: preflight and read the whole
     // frame before committing anything, so an UNSTKERR leaves every
     // register, SP and the local monitor as they were.
     let callee = P::SECURE && extended && lazy_fp.ts();
@@ -539,7 +539,7 @@ pub fn exception_return<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
     // which exception is returning (the active stack lives in the SoC
     // exception controller), so
     // it always clears; the SoC step loop restores FAULTMASK for
-    // an NMI return (fault step F3).
+    // an NMI return.
     state.faultmask = false;
 
     if let Some(observe) = state.observe.as_deref_mut() {

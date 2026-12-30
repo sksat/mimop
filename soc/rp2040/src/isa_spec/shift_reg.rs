@@ -1,7 +1,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Register-form shifts: LSLS / LSRS / ASRS / RORS (Phase S-2 Step 8)
+// Register-form shifts: LSLS / LSRS / ASRS / RORS
 // ---------------------------------------------------------------------------
 //
 // All four register-form shifts share the same 2-register layout as

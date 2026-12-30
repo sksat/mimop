@@ -6,7 +6,7 @@
 //! SCR, CCR, SHPR1-3 (system handler priorities), SHCSR, and CPACR (the
 //! coprocessor / FPU access-control fields the executor enforces).
 //!
-//! Fault step F1 adds the fault status registers CFSR / HFSR (W1C on the
+//! The SCB implements the fault status registers CFSR / HFSR (W1C on the
 //! architecturally defined bits), MMFAR / BFAR (plain R/W storage; nothing
 //! latches them yet — BusFault/MemManage land in F2), and reworks SHCSR:
 //! the enable and pended bits are software-writable storage, while the
@@ -14,7 +14,7 @@
 //! stack, which now lives here (`active`) so ICSR.VECTACTIVE and
 //! SHCSR.*ACT share one source of truth.
 //!
-//! Fault step F2 latches the BusFault causes (PRECISERR + BFAR/BFARVALID,
+//! The SCB latches the BusFault causes (PRECISERR + BFAR/BFARVALID,
 //! IBUSERR, STKERR, UNSTKERR) and the UsageFault UNALIGNED / DIVBYZERO /
 //! STKOF bits, and gives CCR its ARMv8-M shape: reset value 0x0000_0201
 //! (bit 0 and STKALIGN are RES1), software-writable USERSETMPEND /
@@ -22,7 +22,7 @@
 //! CCR over the bus (like CPACR) when it needs UNALIGN_TRP / DIV_0_TRP /
 //! STKOFHFNMIGN.
 //!
-//! Fault step F3 adds ICSR.PENDNMISET / PENDNMICLR (NMI pending state,
+//! The SCB implements ICSR.PENDNMISET / PENDNMICLR (NMI pending state,
 //! read back in bit 31), the per-core SysTick timer
 //! ([`crate::systick::SysTick`] at 0x010-0x01C; the CPU bus advances it to
 //! the access tick), the RP2350 EPPB NMI_MASK0/1 registers (0xE008_0000,
@@ -43,7 +43,7 @@
 //! and the executor's `PreserveFPState` consumes it; see [`fpccr`].
 //!
 //! Anything else inside the 0xE000E000-0xE000EFFF window reads as 0 and
-//! accepts writes silently — the upstream silent-stub policy R-2 used
+//! accepts writes silently — the upstream silent-stub policy used
 //! is preserved for unimplemented registers.
 //!
 //! See DESIGN.md §6.1 / §10.9 for the MVP scope. RomFlash adds per-core
@@ -101,7 +101,7 @@ pub struct Scs {
     /// SysTick timer's 1 -> 0 transition with TICKINT).
     pendst_set: bool,
     /// NMI pending (ICSR.PENDNMISET / PENDNMICLR, RCP fault, EPPB
-    /// NMI_MASK-routed IRQs). Fault step F3.
+    /// NMI_MASK-routed IRQs).
     nmi_pending: bool,
     /// See [`Self::has_pend_edge`].
     pend_edge: bool,
@@ -738,7 +738,7 @@ impl Scs {
             // routes software reads through `systick_read`.
             crate::systick::SYST_CSR..=crate::systick::SYST_CALIB => self.systick.peek(offset),
             // CPACR: implemented access-control fields are retained and read
-            // back; all other bits read as 0 (FPU PoC step F0).
+            // back; all other bits read as 0.
             OFFSET_CPACR => self.cpacr,
             OFFSET_FPCCR => self.fpccr,
             OFFSET_FPCAR => self.fpcar,

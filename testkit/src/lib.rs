@@ -1,3 +1,5 @@
+//! Shared test helpers and fixtures for the mimop microcontroller emulator.
+
 pub mod board_diff;
 pub mod bootrom;
 pub mod cli_bin;

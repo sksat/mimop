@@ -1,17 +1,17 @@
 //! Thumb-16 branch-family specs (+ BL wide spike).
 //!
-//! BL label (Thumb-2 T1, the Phase S-2 Step 2 spike, incl.
-//! `bl_offset_from_encoded` and its fixture tests), Step 68 (BX, BLX,
-//! B uncond, B`<cond>`) and Step 77 (CBZ / CBNZ). Shared helpers live in
+//! BL label (Thumb-2 T1, including BL, incl.
+//! `bl_offset_from_encoded` and its fixture tests), (BX, BLX,
+//! B uncond, B`<cond>`) and (CBZ / CBNZ). Shared helpers live in
 //! the parent module (`use super::*`).
 
 use super::*;
 
 // ---------------------------------------------------------------------------
-// BL label (Thumb-2, T1) — Phase S-2 Step 2 spike
+// BL label (Thumb-2, T1) — spike
 // ---------------------------------------------------------------------------
 //
-// BL is the Phase S-2 canonical 32-bit (4-byte) Thumb-2 instruction test
+// BL is the canonical 32-bit (4-byte) Thumb-2 instruction test
 // case (DESIGN.md §13.7 "3 命令紙上設計"). It stresses three aspects of
 // the IR that Thumb-16 cannot exercise:
 //
@@ -187,7 +187,7 @@ pub const BL: InstructionSpec<CpuState> = InstructionSpec {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 68 — Thumb-16 Branch family (BX, BLX, B uncond, B<cond>)
+// — Thumb-16 Branch family (BX, BLX, B uncond, B<cond>)
 // ---------------------------------------------------------------------------
 //
 // Direct branches that write PC unconditionally (or, for B<cond>, fall
@@ -550,7 +550,7 @@ thumb16_spec!(
     B_COND_PROPERTIES
 );
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 77 — Compare and Branch on Zero (CBZ / CBNZ)
+// — Compare and Branch on Zero (CBZ / CBNZ)
 // ---------------------------------------------------------------------------
 //
 // M3+/M33 only — not part of ARMv6-M (Cortex-M0+/RP2040).

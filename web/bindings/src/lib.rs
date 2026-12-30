@@ -1,3 +1,5 @@
+//! WebAssembly / browser bindings for the mimop microcontroller emulator.
+
 use mimop::web_json as bridge;
 #[cfg(test)]
 mod ethernet_tests;
@@ -150,13 +152,13 @@ impl EmulatorBridge {
             self.firmware = Some(data.to_vec());
         }
 
-        // Initialize RTT state if the ELF has RTT/defmt markers. UI-4.5: hand
+        // Initialize RTT state if the ELF has RTT/defmt markers. Hand
         // `from_elf` the board's SoC-specific SRAM window so the poller no
         // longer silently drops RTT buffers placed in the RP2350 upper SRAM
-        // half. UI-4.5 (b): the window is an `RttScanRange`, so the
+        // half. The window is an `RttScanRange`, so the
         // `_SEGGER_RTT` address stays `from_elf`'s business.
         //
-        // UI-4.5 (c): the window comes from the board's single RTT
+        // the window comes from the board's single RTT
         // capability, so "the board says it has RTT but we skipped the
         // poller anyway" is no longer reachable. `scan_range` is `Copy`,
         // so the capability's `&mut` borrow of `self.system` ends on this
@@ -531,7 +533,7 @@ impl EmulatorBridge {
     /// Inject a byte into UART0 RX (for terminal input).
     ///
     /// Kept as a back-compat wrapper on top of the general
-    /// [`Self::push_uart_rx`] added in UI-7 so existing callers keep
+    /// [`Self::push_uart_rx`] so existing callers keep
     /// working while new consumers can address UART1 (and future ports).
     pub fn push_uart0_rx(&mut self, byte: u8) {
         #[cfg(feature = "scenario")]
@@ -541,7 +543,7 @@ impl EmulatorBridge {
         self.system.push_uart_rx(0, byte);
     }
 
-    /// UI-7: inject a byte into the specified UART's RX FIFO.
+    /// Inject a byte into the specified UART's RX FIFO.
     ///
     /// `port` is a u8 (Rust) exposed as `u32` on the JS boundary because
     /// wasm-bindgen prefers 32-bit ints. Out-of-`u8`-range values from
@@ -760,7 +762,7 @@ impl EmulatorBridge {
         self.system.pio_snapshot_json()
     }
 
-    /// UI-5: integrated debug snapshot envelope as a JSON string. The
+    /// Integrated debug snapshot envelope as a JSON string. The
     /// envelope merges `profile` + `dma` + `pio` + `cpu` +
     /// `capabilities` under a `schema_version` gate, produced by
     /// `mimop_core::board::BoardSystem::snapshot_all_json`. Worker
@@ -770,7 +772,7 @@ impl EmulatorBridge {
         self.system.snapshot_all_json()
     }
 
-    /// UI-6: GPIO output snapshot as a JSON string. See
+    /// GPIO output snapshot as a JSON string. See
     /// `crate::bridge::Emulator::gpio_snapshot_json` for the schema.
     ///
     /// Split-word (`outputLo` / `outputHi`) because JS bitwise operators

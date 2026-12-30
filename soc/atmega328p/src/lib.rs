@@ -1,3 +1,5 @@
+//! ATmega328P (AVR) SoC emulator for the mimop microcontroller emulator.
+
 pub mod adc;
 pub mod analog_comparator;
 pub mod bus;

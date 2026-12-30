@@ -1,13 +1,13 @@
 //! Thumb-32 load/store writeback specs.
 //!
-//! Phase S-2 Steps 139-146: LDR/STR/LDRB/LDRH/STRB/STRH/LDRSB/LDRSH.W T4
+//! LDR/STR/LDRB/LDRH/STRB/STRH/LDRSB/LDRSH.W T4
 //! pre-index / post-index writeback forms, positive and negative offset.
 //! Shared helpers live in the parent module (`use super::*`).
 
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 139 — LDR.W T4 pre-index / post-index writeback (2 specs)
+// — LDR.W T4 pre-index / post-index writeback (2 specs)
 // ---------------------------------------------------------------------------
 //
 // Thumb-32 LDR.W with writeback addressing modes — first port of the
@@ -262,10 +262,10 @@ pub const LDR_POST_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: LDR_POST_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 140 — STR.W T4 pre-index / post-index writeback (2 specs)
+// — STR.W T4 pre-index / post-index writeback (2 specs)
 // ---------------------------------------------------------------------------
 //
-// Store companions to LDR_PRE_W / LDR_POST_W (Step 139). Same T4 shape
+// Store companions to LDR_PRE_W / LDR_POST_W. Same T4 shape
 // with L=0.
 //
 // Bases:
@@ -492,7 +492,7 @@ pub const STR_POST_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: STR_POST_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 141 — LDRB/LDRH/STRB/STRH.W T4 writeback (8 specs)
+// — LDRB/LDRH/STRB/STRH.W T4 writeback (8 specs)
 // ---------------------------------------------------------------------------
 //
 // Byte and halfword companions to LDR/STR pre/post writeback (Steps
@@ -1108,10 +1108,10 @@ pub const STRH_POST_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: STRH_WB_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 142 — LDRSB / LDRSH.W T4 writeback (4 specs)
+// — LDRSB / LDRSH.W T4 writeback (4 specs)
 // ---------------------------------------------------------------------------
 //
-// Signed-load writeback companions to LDRB/LDRH (Step 141). Same T4
+// Signed-load writeback companions to LDRB/LDRH. Same T4
 // shape with S=1 (sign-extend on load).
 //
 // Bases:
@@ -1398,10 +1398,10 @@ pub const LDRSH_POST_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: LDRSH_WB_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 143 — LDR.W T4 negative-offset writeback (2 specs)
+// — LDR.W T4 negative-offset writeback (2 specs)
 // ---------------------------------------------------------------------------
 //
-// Negative-offset companions to LDR_PRE_W / LDR_POST_W (Step 139).
+// Negative-offset companions to LDR_PRE_W / LDR_POST_W.
 // Same T4 shape with U=0 (subtract instead of add).
 //
 // hw2[11:8] dispatch:
@@ -1598,11 +1598,11 @@ pub const LDR_NEG_POST_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: LDR_NEG_POST_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 144 — STR.W T4 negative-offset writeback (2 specs)
+// — STR.W T4 negative-offset writeback (2 specs)
 // ---------------------------------------------------------------------------
 //
 // Negative-offset store companions to LDR_NEG_PRE_W / LDR_NEG_POST_W
-// (Step 143). Same T4 shape with L=0.
+// Same T4 shape with L=0.
 //
 // Bases:
 //   STR.W neg-pre  ([Rn, #-imm8]!): 0x0D00_F840 (P=1, U=0, W=1)
@@ -1799,10 +1799,10 @@ pub const STR_NEG_POST_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: STR_NEG_POST_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 145 — LDRB/LDRH/STRB/STRH.W T4 negative-offset writeback (8)
+// — LDRB/LDRH/STRB/STRH.W T4 negative-offset writeback (8)
 // ---------------------------------------------------------------------------
 //
-// Negative-offset companions to Step 141 (positive-offset byte/halfword
+// Negative-offset companions to (positive-offset byte/halfword
 // writeback). hw2[11:8] = 0xD (neg-pre) or 0x9 (neg-post).
 //
 // Bases:
@@ -2255,10 +2255,10 @@ pub const STRH_NEG_POST_W: InstructionSpec<CpuState> = InstructionSpec {
     properties: STRH_NEG_WB_W_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 146 — LDRSB / LDRSH.W T4 negative-offset writeback (4 specs)
+// — LDRSB / LDRSH.W T4 negative-offset writeback (4 specs)
 // ---------------------------------------------------------------------------
 //
-// Signed-load negative-offset writeback companions to Step 142.
+// Signed-load negative-offset writeback companions.
 // Same T4 shape with U=0, S=1.
 //
 // Bases:

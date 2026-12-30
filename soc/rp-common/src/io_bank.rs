@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-/// FUNCSEL values used by Phase C:
+/// FUNCSEL values used by the emulator:
 /// - 5 = SIO (default after reset)
 /// - 6 = PIO0
 /// - 7 = PIO1

@@ -1,3 +1,5 @@
+//! Emulator for the Nordic nRF52840 microcontroller.
+
 mod board;
 mod bus;
 mod clock;

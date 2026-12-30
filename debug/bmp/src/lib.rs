@@ -1,3 +1,5 @@
+//! Black Magic Probe remote protocol over Rust streams for ARM debug targets.
+
 //! [`serve`] reads Black Magic Probe commands from [`Read`], writes replies to
 //! [`Write`] and returns the target on disconnect. Use [`BmpServer`] to recover
 //! the target even after a write error.

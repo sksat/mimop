@@ -1,4 +1,4 @@
-//! Thumb-32 integer ISA completion (Phase R-4): decoders for the
+//! Thumb-32 integer ISA completion: decoders for the
 //! ARMv8-M Mainline integer encoding groups that `decode_32bit` did not
 //! cover before — register-controlled shifts and extends, the multiply
 //! groups, load/store multiple, the "load/store dual or exclusive, table
@@ -12,8 +12,8 @@
 //! UNDEFINED or UNPREDICTABLE (by register choice or register-list size; ARMv8-M ARM,
 //! DDI0553): the decoder's policy is to refuse UNPREDICTABLE forms rather
 //! than pick a behaviour. Should-be-one / should-be-zero bits are
-//! enforced too: every word these decoders accept was `Undefined` before
-//! R-4, and a word violating an SBO/SBZ bit is CONSTRAINED UNPREDICTABLE,
+//! enforced too: every word these decoders accept was `Undefined` previously,
+//! and a word violating an SBO/SBZ bit is CONSTRAINED UNPREDICTABLE,
 //! so THUMB32_COVERAGE.md's permissiveness policy (kind 2: keep the
 //! previous behaviour absent hardware evidence) keeps it `Undefined`. The
 //! decoder therefore accepts only canonical encodings of these families,
@@ -98,9 +98,9 @@ pub(super) fn decode_shift_extend_reg(hw1: u16, hw2: u16) -> DecodedInsn {
 /// REV/REV16/REVSH.W from the "miscellaneous operations" row
 /// (hw1 = 1111 1010 1001 Rm, hw2 = 1111 Rd 10 op2 Rm). Returns `None` for
 /// anything else so the caller keeps its CLZ/RBIT handling. Rm is encoded
-/// twice (`hw1[3:0]` and `hw2[3:0]`); unlike the pre-R-4 CLZ/RBIT decode
+/// twice (`hw1[3:0]` and `hw2[3:0]`); unlike the previous CLZ/RBIT decode
 /// (HIL-gated slice), a mismatching copy is refused (`!Consistent(Rm)` is
-/// UNPREDICTABLE and these words were `Undefined` before R-4).
+/// UNPREDICTABLE and these words were `Undefined` previously).
 pub(super) fn decode_reverse(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
     if (hw1 >> 4) & 0xF != 0b1001 {
         return None;

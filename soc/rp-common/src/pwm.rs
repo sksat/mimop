@@ -1569,7 +1569,7 @@ mod tests {
         pwm.write(TOP, 3); // counts 0,1,2,3 -> wrap (period 4)
         pwm.write(CSR, CSR_EN);
 
-        // Steps 1..3 advance 0->1->2->3, no wrap.
+        //Three advances 0->1->2->3, no wrap.
         for expected in 1..=3u16 {
             assert!(!pwm.step(), "no wrap mid-count");
             assert_eq!(pwm.counter(0), expected);

@@ -418,7 +418,7 @@ impl<V: PioVersion> PioCore<V> {
     /// Compact, read-only snapshot of one state machine.
     ///
     /// Captures the register-visible view of `SMx` that a debugger or the
-    /// system-level `SnapshotRecorder` (UI-2) needs without exposing the
+    /// system-level `SnapshotRecorder` needs without exposing the
     /// inner [`super::execute::SmState`] / [`super::execute::SmConfig`]
     /// fields beyond what `read_reg` already returns.
     ///
@@ -1184,7 +1184,7 @@ impl<V: PioVersion> PioCore<V> {
 /// Compact, read-only snapshot of one PIO state machine.
 ///
 /// Returned by [`PioBlock::sm_snapshot`]. Captures the register-visible
-/// view used by the system-level `SnapshotRecorder` (UI-2) — only fields
+/// view used by the system-level `SnapshotRecorder` — only fields
 /// that change during normal SM operation. The bulky `instr_mem` (32×u16
 /// per block) is **not** included so a per-tick recorder stays cheap;
 /// callers that need the program can read it through the regular MMIO

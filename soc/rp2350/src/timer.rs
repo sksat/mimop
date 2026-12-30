@@ -14,7 +14,7 @@
 //! - TIMERAWH (0x24) — Read high half without latching
 //! - TIMERAWL (0x28) — Read low half without latching
 //! - DBGPAUSE (0x2C) — Pause counter when CPU is in debug halt (stubbed)
-//! - PAUSE    (0x30) — Pause counter (stubbed: not modeled in R-2)
+//! - PAUSE (0x30) — Pause counter (stubbed: not modeled)
 //! - LOCKED   (0x34) — RP2350-only: latch lock (writing 1 latches)
 //! - SOURCE   (0x38) — RP2350-only: tick source select (0 = TICK reference)
 //! - INTR     (0x3C) — Raw interrupt status (write-1-to-clear)
@@ -29,7 +29,7 @@
 //! `pico-sdk/src/rp2350/hardware_regs/include/hardware/regs/timer.h`.
 //! See the `register_offsets_match_rp2350_datasheet` regression test below.
 //!
-//! IRQ wiring (NVIC) is deferred to phase R-2-B. For now the peripheral
+//! IRQ wiring (NVIC) is not implemented. For now the peripheral
 //! reports fired alarms as a bitmask and exposes INTS for inspection.
 
 use mimop_core::time::Tick;
@@ -228,7 +228,7 @@ impl Timer {
                 self.armed &= !(value as u8 & 0x0F);
             }
             REG_DBGPAUSE | REG_PAUSE => {
-                // DBGPAUSE / PAUSE: not modeled in R-2 (deterministic virtual
+                // DBGPAUSE / PAUSE: not modeled (deterministic virtual
                 // time has no debug halt yet, and PAUSE is mostly cosmetic).
             }
             REG_LOCKED => {
@@ -236,7 +236,7 @@ impl Timer {
                 // Per pico-sdk timer.h this register's stated effect is "disables
                 // write access to timer"; we currently gate TIMEHW/TIMELW only.
                 // Tightening to all writes is a known limitation (see DESIGN.md
-                // §10.9 / phase R-2-B).
+                // §10.9).
                 if value & 1 != 0 {
                     self.locked = true;
                 }
@@ -285,7 +285,7 @@ impl Timer {
 
     /// Advance the alarm machinery. Returns a bitmask of alarms that fired
     /// AND have INTE set — these are the IRQ lines that should be asserted
-    /// once NVIC routing is wired up in R-2-B.
+    /// once NVIC routing is wired up.
     pub fn step(&mut self, tick: Tick) -> u8 {
         let current_low = self.current_us(tick) as u32;
         let mut fired = 0u8;

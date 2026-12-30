@@ -1,12 +1,12 @@
 //! Thumb-2 (32-bit) barrier specs.
 //!
-//! Phase S-2 Step 69: DSB/DMB/ISB memory and instruction barriers.
+//! DSB/DMB/ISB memory and instruction barriers.
 //! Shared helpers live in the parent module (`use super::*`).
 
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 69 — Thumb-2 (32-bit) memory / instruction barriers
+// — Thumb-2 (32-bit) memory / instruction barriers
 // ---------------------------------------------------------------------------
 //
 // DSB / DMB / ISB share the encoding

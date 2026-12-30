@@ -1,13 +1,13 @@
 //! Thumb-16 stack and load/store-multiple specs.
 //!
-//! Phase S-2 Steps 66-67: PUSH / PUSH_LR / POP / POP_PC stack ops and
+//! PUSH / PUSH_LR / POP / POP_PC stack ops and
 //! LDM / STM load/store multiple. Shared helpers live in the parent
 //! module (`use super::*`).
 
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 66 — Thumb-16 Stack ops (PUSH / PUSH_LR / POP / POP_PC)
+// — Thumb-16 Stack ops (PUSH / PUSH_LR / POP / POP_PC)
 // ---------------------------------------------------------------------------
 //
 // Encodings are identical to ARMv6-M (Cortex-M0+). Ported from the
@@ -538,7 +538,7 @@ thumb16_spec!(
     POP_PC_PROPERTIES
 );
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 67 — Thumb-16 LDM / STM (load/store multiple)
+// — Thumb-16 LDM / STM (load/store multiple)
 // ---------------------------------------------------------------------------
 //
 // Encoding: `1100 op Rn[2:0] register_list[7:0]` (op=0 STM, op=1 LDM).

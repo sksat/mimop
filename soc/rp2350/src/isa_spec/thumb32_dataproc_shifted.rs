@@ -1,13 +1,13 @@
 //! Thumb-32 data-processing (shifted register) specs.
 //!
-//! Phase S-2 Steps 150-170: ADD/SUB/AND/ORR/EOR/BIC/ADC/SBC/RSB/MVN/ORN/
+//! ADD/SUB/AND/ORR/EOR/BIC/ADC/SBC/RSB/MVN/ORN/
 //! CMP/CMN/TST/TEQ .W with LSL/LSR/ASR/ROR #imm5 shifted-register forms,
 //! S=0 and S=1 variants. Shared helpers (`execute_thumb16`, `FLAG_*`,
 //! `T32_REG_NO_SP`) live in the parent module (`use super::*`).
 
 use super::*;
 
-// Phase S-2 Step 150 — ADD.W Rd, Rn, Rm, LSL #imm5 shifted-register (1 spec)
+// — ADD.W Rd, Rn, Rm, LSL #imm5 shifted-register (1 spec)
 // ---------------------------------------------------------------------------
 //
 // Companion to ADD_W (LSL #0, Step covering plain register form). Same
@@ -173,10 +173,10 @@ pub const ADD_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     properties: ADD_W_LSL_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 151 — SUB.W / AND.W with LSL #imm5 shifted register (2 specs)
+// — SUB.W / AND.W with LSL #imm5 shifted register (2 specs)
 // ---------------------------------------------------------------------------
 //
-// Companions to ADD_W_LSL (Step 150). Same DataProcReg shape with
+// Companions to ADD_W_LSL. Same DataProcReg shape with
 // op4 selecting the operation:
 //
 //   op4 = 1101 (SUB):  base 0x0000_EBA0
@@ -307,10 +307,10 @@ pub const AND_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     properties: AND_W_LSL_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 152 — ORR.W / EOR.W / BIC.W with LSL #imm5 (3 specs)
+// — ORR.W / EOR.W / BIC.W with LSL #imm5 (3 specs)
 // ---------------------------------------------------------------------------
 //
-// Companions to ADD/SUB/AND.W LSL (Steps 150-151). Same DataProcReg
+// Companions to ADD/SUB/AND.W LSL. Same DataProcReg
 // shape with op4 selecting the operation:
 //
 //   op4 = 0010 (ORR):  base 0x0000_EA40
@@ -493,10 +493,10 @@ pub const BIC_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     properties: BIC_W_LSL_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 153 — ADC/SBC/RSB.W with LSL #imm5 (3 specs)
+// — ADC/SBC/RSB.W with LSL #imm5 (3 specs)
 // ---------------------------------------------------------------------------
 //
-// Carry-aware companions to Step 150-152. Same DataProcReg shape with
+// Carry-aware companions. Same DataProcReg shape with
 // op4 selecting the operation:
 //
 //   op4 = 1010 (ADC):  base 0x0000_EB40
@@ -734,13 +734,13 @@ pub const RSB_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     properties: RSB_W_LSL_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 154 — MVN.W / ORN.W with LSL #imm5 (2 specs)
+// — MVN.W / ORN.W with LSL #imm5 (2 specs)
 // ---------------------------------------------------------------------------
 //
-// Companions to AND/ORR/EOR/BIC.W LSL (Step 151-152). Same DataProcReg
+// Companions to AND/ORR/EOR/BIC.W LSL. Same DataProcReg
 // shape with op4 = 0011 selecting MVN (Rn=15) or ORN (Rn variable).
 // Note: MOV.W with non-zero LSL imm5 is just LSL.W (already covered by
-// LSL_W_IMM at Step 147), so we skip it here.
+// LSL_W_IMM), so we skip it here.
 //
 // Bases:
 //   MVN.W: 0x0000_EA6F (op4=0011, Rn=15 baked)
@@ -929,10 +929,10 @@ pub const ORN_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     properties: ORN_W_LSL_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 155 — CMP.W / CMN.W with LSL #imm5 (2 specs)
+// — CMP.W / CMN.W with LSL #imm5 (2 specs)
 // ---------------------------------------------------------------------------
 //
-// Flag-only compare companions to ADD/SUB.W LSL (Step 150-151). Same
+// Flag-only compare companions to ADD/SUB.W LSL. Same
 // DataProcReg shape with S=1 and Rd=15 baked, dispatching the result
 // to APSR rather than a register.
 //
@@ -1102,10 +1102,10 @@ pub const CMN_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     properties: CMN_W_LSL_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 156 — TST.W / TEQ.W with LSL #imm5 (2 specs)
+// — TST.W / TEQ.W with LSL #imm5 (2 specs)
 // ---------------------------------------------------------------------------
 //
-// Flag-only logical compare companions to AND/EOR.W LSL (Steps 151-152).
+// Flag-only logical compare companions to AND/EOR.W LSL.
 // Same DataProcReg shape with S=1 and Rd=15 baked.
 //
 // Bases (S=1, Rd=15 in u32[27:24] = 0xF):
@@ -1229,10 +1229,10 @@ pub const TEQ_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     properties: TEQ_W_LSL_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 157 — ADDS.W / SUBS.W with LSL #imm5 (2 specs)
+// — ADDS.W / SUBS.W with LSL #imm5 (2 specs)
 // ---------------------------------------------------------------------------
 //
-// S=1 (flag-updating) companions to ADD/SUB.W LSL (Step 150-151). Same
+// S=1 (flag-updating) companions to ADD/SUB.W LSL. Same
 // DataProcReg shape with hw1 bit 4 = 1.
 //
 // Bases (S=1):
@@ -1343,11 +1343,11 @@ pub const SUBS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     properties: SUBS_W_LSL_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 158 — ANDS/ORRS/EORS/BICS.W with LSL #imm5 (4 specs)
+// — ANDS/ORRS/EORS/BICS.W with LSL #imm5 (4 specs)
 // ---------------------------------------------------------------------------
 //
 // S=1 logic family with LSL #imm5 shift applied to Rm. Same DataProcReg
-// shape as Step 152 (S=0 logic LSL) with hw1 bit 4 = 1.
+// shape as (S=0 logic LSL) with hw1 bit 4 = 1.
 //
 // Bases (S=1):
 //   ANDS.W: 0x0000_EA10 (op4=0000)
@@ -1566,11 +1566,11 @@ pub const BICS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     properties: BICS_W_LSL_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 159 — ADCS/SBCS/RSBS.W with LSL #imm5 (3 specs)
+// — ADCS/SBCS/RSBS.W with LSL #imm5 (3 specs)
 // ---------------------------------------------------------------------------
 //
 // S=1 carry-aware arithmetic family with LSL #imm5 shift applied to Rm.
-// Same DataProcReg shape as Step 153 (S=0) with hw1 bit 4 = 1.
+// Same DataProcReg shape as (S=0) with hw1 bit 4 = 1.
 //
 // Bases (S=1):
 //   ADCS.W: 0x0000_EB50 (op4=1010)
@@ -1728,11 +1728,11 @@ pub const RSBS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     properties: RSBS_W_LSL_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 160 — MVNS.W / ORNS.W with LSL #imm5 (2 specs)
+// — MVNS.W / ORNS.W with LSL #imm5 (2 specs)
 // ---------------------------------------------------------------------------
 //
-// S=1 companions to MVN/ORN.W LSL (Step 154). MOVS.W with non-zero LSL
-// imm5 is just LSLS.W (already covered by LSLS_W_IMM at Step 149).
+// S=1 companions to MVN/ORN.W LSL. MOVS.W with non-zero LSL
+// imm5 is just LSLS.W (already covered by LSLS_W_IMM).
 //
 // Bases (S=1):
 //   MVNS.W: 0x0000_EA7F (op4=0011, Rn=15 baked)
@@ -1850,13 +1850,13 @@ pub const ORNS_W_LSL: InstructionSpec<CpuState> = InstructionSpec {
     properties: ORNS_W_LSL_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 161 — ADD.W with LSR/ASR/ROR #imm5 shifts (3 specs)
+// — ADD.W with LSR/ASR/ROR #imm5 shifts (3 specs)
 // ---------------------------------------------------------------------------
 //
-// Companions to ADD_W_LSL (Step 150) covering the remaining shift types
+// Companions to ADD_W_LSL covering the remaining shift types
 // at u32[21:20]:
 //
-//   type=00 LSL (Step 150)
+// type=00 LSL
 //   type=01 LSR  → base 0x0010_EB00
 //   type=10 ASR  → base 0x0020_EB00
 //   type=11 ROR  → base 0x0030_EB00
@@ -2050,10 +2050,10 @@ pub const ADD_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
     properties: ADD_W_ROR_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 162 — SUB.W with LSR/ASR/ROR #imm5 shifts (3 specs)
+// — SUB.W with LSR/ASR/ROR #imm5 shifts (3 specs)
 // ---------------------------------------------------------------------------
 //
-// Companions to ADD.W LSR/ASR/ROR (Step 161). Same DataProcReg shape
+// Companions to ADD.W LSR/ASR/ROR. Same DataProcReg shape
 // with op4 = 1101 (SUB).
 //
 // Bases:
@@ -2250,10 +2250,10 @@ pub const SUB_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
     properties: SUB_W_ROR_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 163 — AND.W with LSR/ASR/ROR #imm5 shifts (3 specs)
+// — AND.W with LSR/ASR/ROR #imm5 shifts (3 specs)
 // ---------------------------------------------------------------------------
 //
-// Companions to AND_W_LSL (Step 151). Same DataProcReg shape with
+// Companions to AND_W_LSL. Same DataProcReg shape with
 // op4 = 0000 (AND).
 //
 // Bases:
@@ -2440,10 +2440,10 @@ pub const AND_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
     properties: AND_W_ROR_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 164 — ORR.W with LSR/ASR/ROR #imm5 shifts (3 specs)
+// — ORR.W with LSR/ASR/ROR #imm5 shifts (3 specs)
 // ---------------------------------------------------------------------------
 //
-// Companions to ORR_W_LSL (Step 152). Same DataProcReg shape with
+// Companions to ORR_W_LSL. Same DataProcReg shape with
 // op4 = 0010 (ORR).
 //
 // Bases:
@@ -2630,10 +2630,10 @@ pub const ORR_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
     properties: ORR_W_ROR_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 165 — EOR.W / BIC.W with LSR/ASR/ROR #imm5 (6 specs)
+// — EOR.W / BIC.W with LSR/ASR/ROR #imm5 (6 specs)
 // ---------------------------------------------------------------------------
 //
-// Companions to EOR/BIC.W LSL (Step 152). Same DataProcReg shape with
+// Companions to EOR/BIC.W LSL. Same DataProcReg shape with
 // op4 = 0100 (EOR) or op4 = 0001 (BIC).
 //
 // Bases:
@@ -3000,10 +3000,10 @@ pub const BIC_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
     properties: BIC_W_ROR_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 166 — ADC/SBC/RSB.W with LSR/ASR/ROR #imm5 (9 specs)
+// — ADC/SBC/RSB.W with LSR/ASR/ROR #imm5 (9 specs)
 // ---------------------------------------------------------------------------
 //
-// Companions to ADC/SBC/RSB.W LSL (Step 153). Same DataProcReg shape
+// Companions to ADC/SBC/RSB.W LSL. Same DataProcReg shape
 // with op4 selecting the operation and shift type at u32[21:20].
 //
 // Bases:
@@ -3354,10 +3354,10 @@ pub const RSB_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
     properties: RSB_W_ROR_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 167 — MVN.W / ORN.W with LSR/ASR/ROR #imm5 (6 specs)
+// — MVN.W / ORN.W with LSR/ASR/ROR #imm5 (6 specs)
 // ---------------------------------------------------------------------------
 //
-// Companions to MVN/ORN.W LSL (Step 154). Same DataProcReg shape with
+// Companions to MVN/ORN.W LSL. Same DataProcReg shape with
 // op4 = 0011, shift type at u32[21:20].
 //
 // Bases:
@@ -3626,10 +3626,10 @@ pub const ORN_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
     properties: ORN_W_ROR_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 168 — CMP/CMN/TST/TEQ.W with LSR/ASR/ROR #imm5 (12 specs)
+// — CMP/CMN/TST/TEQ.W with LSR/ASR/ROR #imm5 (12 specs)
 // ---------------------------------------------------------------------------
 //
-// Companions to Step 155-156 (LSL form). Same DataProcReg shape with
+// Companions to (LSL form). Same DataProcReg shape with
 // shift type at u32[21:20], S=1, Rd=15 baked.
 //
 // Bases (Rd=15 in u32[27:24] = 0xF):
@@ -4143,10 +4143,10 @@ pub const TEQ_W_ROR: InstructionSpec<CpuState> = InstructionSpec {
     properties: TEQ_W_ROR_PROPERTIES,
 };
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 169 — ADDS/SUBS/ADCS/SBCS/RSBS.W with LSR/ASR/ROR (15 specs)
+// — ADDS/SUBS/ADCS/SBCS/RSBS.W with LSR/ASR/ROR (15 specs)
 // ---------------------------------------------------------------------------
 //
-// S=1 companions to Steps 157 (ADDS/SUBS LSL) and 159 (ADCS/SBCS/RSBS LSL).
+// S=1 companions to (ADDS/SUBS LSL) and (ADCS/SBCS/RSBS LSL).
 // Shift type at u32[21:20].
 //
 // Bases:
@@ -4542,10 +4542,10 @@ arith_s1_w_shift_spec!(
     RSBS_W_ROR_PROPERTIES
 );
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 170 — S=1 logic family with LSR/ASR/ROR (18 specs)
+// — S=1 logic family with LSR/ASR/ROR (18 specs)
 // ---------------------------------------------------------------------------
 //
-// Companions to Step 158 (ANDS/ORRS/EORS/BICS LSL) and 160 (MVNS/ORNS LSL).
+// Companions to (ANDS/ORRS/EORS/BICS LSL) and (MVNS/ORNS LSL).
 // Shift type at u32[21:20]. For non-LSL shifts in S=1 logic ops:
 //   C = Rm[imm5-1] (shifter carry_out for LSR/ASR/ROR with imm5 in 1..=31)
 //

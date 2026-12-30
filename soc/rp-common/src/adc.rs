@@ -1111,8 +1111,8 @@ mod tests {
         // INT=200, FRAC=128 -> per-sample period averages
         // (200 + 128/256 + 1) = 201.5 ADC clock cycles.
         // Two consecutive samples sum to 403 ADC cycles exactly:
-        //   step 1: acc 0+128=128 -> no carry -> 201 cycles
-        //   step 2: acc 128+128=256 -> carry  -> 202 cycles
+        // acc 0+128=128 -> no carry -> 201 cycles
+        // acc 128+128=256 -> carry -> 202 cycles
         // The model converts that cumulatively to ticks with a sub-tick phase
         // accumulator, so the two-sample sum equals exactly
         // `403 * SYS_CLK_HZ / ADC_CLK_HZ` ticks (computed as one fraction).

@@ -1,3 +1,5 @@
+//! Board profile for the Seeed Studio XIAO nRF52840 board.
+
 use mimop_core::board::LedStates;
 use mimop_nrf52840::{Board, Wiring};
 pub struct XiaoWiring;

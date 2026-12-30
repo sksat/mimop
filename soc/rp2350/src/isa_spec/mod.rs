@@ -1,6 +1,6 @@
 //! RP2350 Thumb-16/32 instruction spec module (DESIGN.md §13.7 / §17 B).
 //!
-//! Split into family submodules (Phase S-2 spec authoring; see the
+//! Split into family submodules (spec authoring; see the
 //! `thumb16_*` / `thumb32_*` `mod` list below). Every spec is re-exported
 //! flat via `pub use family::*`, so the public paths
 //! (`mimop_rp2350::isa_spec::ADDS_REG3`, ...) are independent of the
@@ -14,7 +14,7 @@
 //! - reg2/reg3 encoding scaffolding (`REG2_*`/`REG3_*`, `setup_reg2/reg3`)
 //! - the `execute_thumb16` execute adapter (used by 16- and 32-bit specs)
 //!
-//! The `UXTB` spec below remains in this file as the original Phase S-0
+//! The `UXTB` spec below remains in this file as the original
 //! hand-coded sample (the simplest non-trivial Thumb-16 instruction:
 //! register-to-register zero extension, no flag update, no bus access).
 //! Encoding (Thumb-16 T1): `1011 0010 11 Rm Rd` = `0xB2C0 | (Rm << 3) | Rd`.
@@ -196,7 +196,7 @@ pub const UXTB: InstructionSpec<CpuState> = InstructionSpec {
 };
 
 // ===========================================================================
-// Phase S-2 Step 48 — RP2350 Thumb-16 base ALU specs (5 specs)
+// — RP2350 Thumb-16 base ALU specs (5 specs)
 // ===========================================================================
 //
 // Ports the RP2040 reg3/reg2 spec scaffolding plus the five canonical

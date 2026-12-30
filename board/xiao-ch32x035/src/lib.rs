@@ -1,4 +1,4 @@
-//! Seeed Studio XIAO CH32X035, schematic V1.00.
+//! Board profile for the Seeed Studio XIAO CH32X035, schematic V1.00.
 mod console;
 mod inputs;
 mod registers;

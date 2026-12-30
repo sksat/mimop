@@ -1,13 +1,13 @@
 //! Thumb-16 SP-relative / PC-relative specs.
 //!
-//! Phase S-2 Step 71: ADD/SUB SP imm7, ADD Rd, SP, imm8, LDR/STR
+//! ADD/SUB SP imm7, ADD Rd, SP, imm8, LDR/STR
 //! SP-relative, ADR. Shared helpers live in the parent module
 //! (`use super::*`).
 
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 71 — Thumb-16 SP-relative / PC-relative ADR family (5 specs)
+// — Thumb-16 SP-relative / PC-relative ADR family (5 specs)
 // ---------------------------------------------------------------------------
 //
 // | Mnemonic     | Base   | Operation                                   |

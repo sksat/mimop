@@ -1,4 +1,4 @@
-//! Point-in-time system state capture for test debugging (Phase R-2).
+//! Point-in-time system state capture for test debugging.
 //!
 //! Mirrors `mimop_rp2040::snapshot` but extends the CPU snapshot to
 //! ARMv8-M (Cortex-M33):
@@ -6,10 +6,10 @@
 //! - full xPSR encoding (APSR + IPSR + EPSR), including Q, GE, T, ITSTATE
 //! - exception-mask register set (PRIMASK, BASEPRI, FAULTMASK)
 //! - CONTROL with nPRIV / SPSEL / FPCA / SFPA
-//! - reserved FPSCR slot for the future Cortex-M33 FPU (R-3)
+//! - reserved FPSCR slot for the future Cortex-M33 FPU
 //!
 //! Secure-state shadow registers (PSP_S/PSP_NS, MSPLIM, …) belong to
-//! TrustZone-M (Phase R-5) and are intentionally **out of scope** here.
+//! TrustZone-M and are intentionally **out of scope** here.
 //!
 //! Each core carries registers for its selected architecture.
 
@@ -64,10 +64,10 @@ pub struct CpuSnapshot {
     /// Thread vs Handler mode.
     pub mode: ExecMode,
     /// FPv5-SP single-precision register file S0-S31 (raw bit-patterns).
-    /// All zero until FPU instructions write them (FPU step F1+).
+    /// All zero until FPU instructions write them.
     pub s: [u32; 32],
     /// FPSCR — floating-point status and control register. Reflects the
-    /// live `Registers.fpscr`; 0 at reset (FPU PoC step F0).
+    /// live `Registers.fpscr`; 0 at reset.
     pub fpscr: u32,
 }
 
@@ -201,7 +201,7 @@ impl BoardRegisters for RiscVSnapshot {
 ///
 /// `large_enum_variant` allowed: the ARM variant carries a `CpuSnapshot`
 /// that grew past clippy's threshold once the FPv5-SP S0-S31 register file
-/// (128 bytes) was added (FPU PoC step F0). Boxing is out of scope for the
+/// (128 bytes) was added. Boxing is out of scope for the
 /// FPU foundation step (mirrors the `CpuCore` decision in system.rs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::large_enum_variant)]
@@ -248,7 +248,7 @@ impl CoreSnapshot {
 
 /// Compact, read-only DMA controller snapshot for RP2350 (16 channels).
 ///
-/// UI-2 captures the per-channel state plus the four IRQ masked-status
+/// The snapshot captures the per-channel state plus the four IRQ masked-status
 /// registers (INTS0/1/2/3) and the raw INTR vector so a recorder can
 /// diff a tick-by-tick view of DMA activity. Bulky DMA TIMER0..3 / SNIFF
 /// registers are intentionally excluded — they live behind dedicated
@@ -330,7 +330,7 @@ impl PioBlockSnapshot {
 ///
 /// `instr_mem` (32×u16 per block) is **not** captured here to keep the
 /// per-tick Snapshot size bounded; firmware that needs the program can
-/// read it on demand via the regular MMIO path or a future UI-3+ probe.
+/// read it on demand via the regular MMIO path or a future probe.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PioSnapshot {
     pub blocks: [PioBlockSnapshot; 3],
@@ -348,7 +348,7 @@ impl PioSnapshot {
     }
 }
 
-/// HSTX state (R-4 HSTX step A): the MMIO-visible CSR and FIFO STAT, the
+/// HSTX state: the MMIO-visible CSR and FIFO STAT, the
 /// expander state, the current pad levels and the full internal datapath
 /// (BITx / EXPAND_*, FIFO contents, output shift register, clock
 /// generator phase, expander registers), so two systems whose HSTX
@@ -520,7 +520,7 @@ fn capture_dma(sys: &Rp2350System) -> DmaSnapshot {
 /// Capture the DMA controller state and serialise it to a compact JSON
 /// string for host-side consumers (Web UI, CLI inspector).
 ///
-/// UI-3 chose `serde_json::json!` over a hand-written formatter so the
+/// The formatter uses `serde_json::json!` over a hand-written formatter so the
 /// hierarchical schema (`channels[16] / intr / ints[4]`) stays free of
 /// escape/comma drift and bool-vs-number bugs. The shape follows
 /// `DmaSnapshot` field-for-field with snake_case keys — Web UIs are
@@ -1567,7 +1567,7 @@ mod tests {
 
     // ---- Time-series & equality ----
 
-    // ---- UI-3: JSON exporters ----
+    // ---- JSON exporters ----
 
     #[test]
     fn dma_snapshot_json_serialises_default_shape() {
@@ -1608,7 +1608,7 @@ mod tests {
         let blocks = v["blocks"].as_array().expect("blocks array");
         assert_eq!(blocks.len(), 3);
         for blk in blocks {
-            // INTR reset value is 0xF0 (TXNFULL bits[7:4] set per UI-2 test).
+            // INTR reset value is 0xF0 (TXNFULL bits[7:4] set per test).
             assert_eq!(blk["intr"].as_u64(), Some(0xF0));
             assert_eq!(blk["sms"].as_array().unwrap().len(), 4);
             // Default CLKDIV = 1<<16 (int=1.0).

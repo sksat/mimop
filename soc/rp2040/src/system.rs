@@ -2350,7 +2350,7 @@ pub struct Rp2040System {
     /// CPU step is skipped (the core is considered to have entered the
     /// exception-entry sequence on the original tick and must not run thread
     /// code) until `check_pending_irqs` retries — and either succeeds (clears
-    /// the flag) or defers again (keeps the flag set). Phase F-3 P2 fix.
+    /// the flag) or defers again (keeps the flag set).
     pub(crate) pending_exception_entry: [bool; 2],
     /// Software breakpoint address → ID mapping.
     // Host software breakpoint table must be re-applied after restore.
@@ -3521,7 +3521,7 @@ impl Rp2040System {
         // 3. Reset bank ownership for the settle phase. Exception entry
         //    stacking writes participate in contention against the *other*
         //    core's stacking (both cores can take IRQs the same tick).
-        //    Phase F-3: instead of bypassing contention, `enter_pending_exception`
+        // instead of bypassing contention, `enter_pending_exception`
         //    runs a stack-frame bank pre-check (8 words at new_sp..new_sp+28).
         //    If any bank is already owned by another master (typically core 0's
         //    just-completed stacking), core 1's exception entry is deferred to
@@ -5605,7 +5605,7 @@ impl Rp2040System {
                 if wakes {
                     cpu.pc = cpu.pc.wrapping_sub(2);
                 }
-                // Phase F-3 P2: model the Cortex-M0+ behavior where a core
+                // P2: model the Cortex-M0+ behavior where a core
                 // that has entered the exception-entry sequence stalls until
                 // stacking completes. Setting this flag causes `step_one` to
                 // skip this core's CPU step on the retry tick(s), preventing
@@ -5749,7 +5749,7 @@ impl Rp2040System {
     }
 
     /// Read `width.byte_count()` bytes from `addr` (little-endian) for
-    /// the Phase S-3 assertion DSL. Wraps `DebugTarget::read_memory`,
+    /// the assertion DSL. Wraps `DebugTarget::read_memory`,
     /// which goes through ROM / XIP / SRAM / peripheral debug path.
     /// Returns `None` if any byte is unmapped.
     pub fn read_memory_u64(
@@ -6818,7 +6818,7 @@ impl DebugTarget for Rp2040System {
     fn run_until_stop(&mut self, tick_limit: Tick) -> StopReason {
         // NOTE: Currently single-threaded — `halt()` cannot be called while
         // this loop is running. Async halt (e.g., GDB Ctrl+C) requires an
-        // atomic halt_requested flag, which will be added in Phase G-3
+        // atomic halt_requested flag, for a
         // (GDB RSP server with non-blocking I/O).
         while self.current_tick < tick_limit && !self.halted {
             // Check breakpoints before stepping (skip if resume just cleared

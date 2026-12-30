@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/mimop-components"
-description = "This crate models components connected to a microcontroller."
+description = "Models of components connected to a microcontroller"
 keywords = ["gpio", "i2c", "spi", "peripheral", "emulator"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests, benches and fixtures stay in the

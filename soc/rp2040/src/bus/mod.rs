@@ -156,7 +156,7 @@ impl CodeLineMap {
 ///
 /// Tracks per-tick bank ownership and contention. When multiple masters access
 /// the same bank in a single tick, contention is detected: the incoming master
-/// is marked as stalled and the contention counter is incremented. Phase F-2
+/// is marked as stalled and the contention counter is incremented.
 /// uses the stall flags and snapshot/restore to implement bus stalling and
 /// rollback for contending masters.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -301,7 +301,7 @@ impl BankTracker {
 ///
 /// Tracks per-tick bank ownership across masters. When contention is detected,
 /// the incoming master is marked as stalled. Provides snapshot/restore for
-/// bank state to support rollback of contending accesses (Phase F-2).
+/// bank state to support rollback of contending accesses.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ArbitratedBus {
     // Cache: the mapped flash contents define the lifetime of DMA constants.
@@ -322,7 +322,7 @@ pub struct ArbitratedBus {
     stale: StaleCode,
     /// When false, SRAM write suppression is bypassed (all writes proceed).
     /// Reserved for tooling that needs to force writes through (e.g. firmware
-    /// loaders that share the bus accessor). Phase F-3 stopped using this for
+    /// loaders that share the bus accessor). The emulator stopped using this for
     /// exception entry; stacking now participates in bank contention with a
     /// pre-check + defer policy (see `system.rs::enter_pending_exception`).
     contention_enabled: bool,
@@ -487,7 +487,7 @@ impl ArbitratedBus {
     /// Enable or disable SRAM write contention suppression.
     /// When disabled, all writes proceed without bank checking.
     /// Reserved for tooling/loaders that need to bypass the contention
-    /// model. Phase F-3 lifted the exception-entry workaround; stacking
+    /// model. The emulator lifted the exception-entry workaround; stacking
     /// writes now flow through contention with the pre-check + defer policy
     /// in `system.rs::enter_pending_exception`.
     pub fn set_contention_enabled(&mut self, enabled: bool) {
@@ -503,7 +503,7 @@ impl ArbitratedBus {
     ///
     /// Used by the post-step settle phase to defer one core's exception
     /// entry to the next tick when both cores would stack on conflicting
-    /// banks (Phase F-3).
+    /// banks.
     pub fn exception_stack_available(&self, new_sp: u32, master: &MasterId) -> bool {
         // Cortex-M0+ exception entry requires a word-aligned SP. A non-aligned
         // SP would silently pass this pre-check today but cause a HardFault
@@ -1146,7 +1146,7 @@ mod tests {
         assert_eq!(bus.contention_count(), 0);
     }
 
-    // === Phase F-2 Step 1: BankTracker enhancements ===
+    // === BankTracker enhancements ===
 
     #[test]
     fn is_available_free_bank() {

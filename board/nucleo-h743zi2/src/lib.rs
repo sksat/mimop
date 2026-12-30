@@ -1,4 +1,4 @@
-//! ST Nucleo-H743ZI2 (UM2407 §§6–7).
+//! Board profile for the ST Nucleo-H743ZI2 (UM2407 §§6–7).
 use mimop_stm32h743::{
     Part,
     mb1364::{Mb1364, Model},

@@ -1,13 +1,13 @@
 //! Thumb-16 extend / byte-reverse family specs.
 //!
-//! Phase S-2 Step 64: SXTB / SXTH / UXTH / REV / REV16 / REVSH.
-//! (UXTB itself lives in the parent module as the Phase S-0 sample.)
+//! SXTB / SXTH / UXTH / REV / REV16 / REVSH.
+//! (UXTB itself lives in the parent module as the sample.)
 //! Shared helpers live in the parent module (`use super::*`).
 
 use super::*;
 
 // ===========================================================================
-// Phase S-2 Step 64 — RP2350 extend / byte-reverse family (6 specs)
+// — RP2350 extend / byte-reverse family (6 specs)
 // ===========================================================================
 //
 // SXTH / SXTB / UXTH plus REV / REV16 / REVSH. All six share the

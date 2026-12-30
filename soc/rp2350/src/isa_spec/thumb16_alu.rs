@@ -1,7 +1,7 @@
 //! Thumb-16 base ALU specs.
 //!
-//! Phase S-2 Step 48 (ADDS/SUBS reg3, ANDS/EORS/ORRS reg2), Step 62
-//! (add/sub imm + CMP imm8 + TST) and Step 63 (ADCS/SBCS/BICS/MVNS/MULS).
+//! (ADDS/SUBS reg3, ANDS/EORS/ORRS reg2),
+//! (add/sub imm + CMP imm8 + TST) and (ADCS/SBCS/BICS/MVNS/MULS).
 //! The reg2/reg3 scaffolding (FIELDS/OPERANDS consts, setup fns) and
 //! `execute_thumb16` live in the parent module (`use super::*`).
 
@@ -343,7 +343,7 @@ thumb16_spec!(
     ORRS_PROPERTIES
 );
 // ===========================================================================
-// Phase S-2 Step 62 — RP2350 Thumb-16 add/sub imm + CMP imm8 + TST (6 specs)
+// — RP2350 Thumb-16 add/sub imm + CMP imm8 + TST (6 specs)
 // ===========================================================================
 
 // =============================== ADDS Rd, Rn, #imm3 ===============================
@@ -859,7 +859,7 @@ thumb16_spec!(
 );
 
 // ===========================================================================
-// Phase S-2 Step 63 — RP2350 ADCS / SBCS / BICS / MVNS / MULS (5 specs)
+// — RP2350 ADCS / SBCS / BICS / MVNS / MULS (5 specs)
 // ===========================================================================
 
 // =============================== ADCS Rdn, Rm ===============================

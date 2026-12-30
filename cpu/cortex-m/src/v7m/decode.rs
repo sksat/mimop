@@ -647,7 +647,7 @@ pub enum DecodedInsn {
     /// firmware that emits the hint encodings.
     PreloadHint,
 
-    // --- Thumb-32: integer ISA completion (Phase R-4) ---
+    // --- Thumb-32: integer ISA completion ---
     //
     // UNPREDICTABLE register choices (SP/PC where the ARMv8-M ARM says
     // UNPREDICTABLE, overlapping destinations, ...) decode as `Undefined`,
@@ -806,14 +806,13 @@ pub enum DecodedInsn {
     ///
     /// Register transfers / data processing on the *non-FP* coprocessors
     /// (MCR/MRC/MCRR/MRRC/CDP and their `2` forms) are decoded losslessly
-    /// into [`DecodedInsn::Mcr`] and friends instead (Phase R-4 coproc
-    /// Step 0). The profile supplies SoC-specific coprocessor wiring.
+    /// into [`DecodedInsn::Mcr`] and friends instead. The profile supplies SoC-specific coprocessor wiring.
     ///
     /// Execution is a silent no-op: any destination register listed in
     /// `rt` / `rt2` is overwritten with zero (the "no-op result" of the
     /// MRRC/MRC-shaped FP forms). Side-effect-only encodings leave both
     /// fields as `None`. The stub is **not** gated on CPACR (KNOWN
-    /// LIMITATION, unchanged from R-2): real Cortex-M33 raises NOCP for a
+    /// LIMITATION, unchanged): real Cortex-M33 raises NOCP for a
     /// disabled coprocessor and UNDEFINSTR for LDC/STC to a non-FP
     /// coprocessor (the M33 coprocessor interface has no LDC/STC).
     CoprocStub {
@@ -889,7 +888,7 @@ pub enum DecodedInsn {
         load: bool,
         rn: u8,
     },
-    // --- FPv5-SP single-precision VFP subset (FPU PoC step F1) ---
+    // --- FPv5-SP single-precision VFP subset ---
     //
     // The F1-F5 single-precision core. CP11 (double-precision) variants of
     // the same shapes decode as `Undefined` (FPv5-SP is single-only); the
@@ -1863,7 +1862,7 @@ pub fn decode(hw1: u16, hw2: Option<u16>) -> Result<DecodedInsn, DecodeError> {
 }
 
 /// Decode a 32-bit Thumb-2 instruction. Returns `Undefined` for unknown encodings;
-/// the full Thumb-2 encoding space is filled in over Steps 6+.
+/// the full Thumb-2 encoding space is filled in.
 fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
     if hw1 == 0xe97f && hw2 == 0xe97f {
         return DecodedInsn::Sg;
@@ -1919,7 +1918,7 @@ fn decode_32bit(hw1: u16, hw2: u16) -> DecodedInsn {
             0x8F50 => DecodedInsn::Dmb,
             0x8F60 => DecodedInsn::Isb,
             // CLREX: hw2 = 1000 1111 0010 (1)(1)(1)(1); the SBO nibble is
-            // enforced (the word was Undefined before R-4).
+            // enforced (the word was Undefined before).
             0x8F20 if hw2 == 0x8F2F => DecodedInsn::Clrex,
             _ => DecodedInsn::Undefined { halfword: hw1 },
         };
@@ -2548,7 +2547,7 @@ fn decode_coproc_insn(hw1: u16, hw2: u16) -> Option<DecodedInsn> {
 /// * **MCRR / MRRC** shape (`hw1 = 111x 1100 010L Rt2`, i.e. op1 =
 ///   `00010L`): `MRRC` (e.g. the CP11 64-bit `VMOV Rt,Rt2,Dm`) writes
 ///   both `Rt = hw2[15:12]` and `Rt2 = hw1[3:0]`. `MCRR` writes nothing.
-///   (Before Phase R-4 coproc Step 0 the P bit `hw1[8]` was not checked, so
+///   (Previously the P bit `hw1[8]` was not checked, so
 ///   the `P=1 U=0 D=1 W=0` LDC/STC rows were misread as MRRC and zeroed
 ///   two unrelated registers.)
 /// * **MCR / MRC / CDP / VMSR / VMRS** (top byte 0xEE / 0xFE,
@@ -3702,7 +3701,7 @@ mod tests {
         assert_eq!(insn, DecodedInsn::Revsh { rd: 0, rm: 1 });
     }
 
-    // --- Load/store single rejection paths (Step 9 defensive decoding) ---
+    // --- Load/store single rejection paths (defensive decoding) ---
 
     #[test]
     fn decode_ldr_literal_t2_positive() {
@@ -3834,7 +3833,7 @@ mod tests {
     #[test]
     fn decode_ldr_t4_p0_w0_rejected() {
         // P=0, W=0 in the T4 imm8 encoding is reserved for LDRT / PLI — not
-        // supported in Step 9.
+        // supported.
         // hw1 = 0xF851, hw2 = Rt=0 : 1 : P=0 : U=1 : W=0 : imm8=4
         //              = 0_0000_1_0_1_0_0000_0100 = 0x0A04
         let insn = decode(0xF851, Some(0x0A04)).unwrap();
@@ -4084,7 +4083,7 @@ mod tests {
         assert_eq!(insn, DecodedInsn::Blx { rm: 1 });
     }
 
-    // --- Wide branches (Step 10) ---
+    // --- Wide branches ---
 
     #[test]
     fn decode_beq_w_positive() {
@@ -4147,7 +4146,7 @@ mod tests {
         assert!(matches!(insn, DecodedInsn::Undefined { .. }));
     }
 
-    // --- CBZ / CBNZ (Step 10) ---
+    // --- CBZ / CBNZ ---
 
     #[test]
     fn decode_cbz_small() {
@@ -4191,7 +4190,7 @@ mod tests {
         );
     }
 
-    // --- Integer divide (Step 11) ---
+    // --- Integer divide ---
 
     #[test]
     fn decode_sdiv_basic() {
@@ -4698,7 +4697,7 @@ mod tests {
         );
     }
 
-    // ----- Lossless non-FP coprocessor decode (Phase R-4 coproc Step 0) ---
+    // ----- Lossless non-FP coprocessor decode ---
     //
     // Every halfword pair below was produced by
     // `arm-none-eabi-as -mcpu=cortex-m33 -mthumb` from the mnemonic in the
@@ -4706,7 +4705,7 @@ mod tests {
 
     #[test]
     fn coproc_cp0_mrc_decodes_losslessly() {
-        // mrc p0, #0, r3, c1, c0, #0 → EE11 3010. Before Step 0 this was a
+        // mrc p0, #0, r3, c1, c0, #0 → EE11 3010. Before this was a
         // field-dropping CoprocStub; CP0 (GPIOC) now keeps every field.
         let insn = decode_t32(0xEE11, 0x3010);
         assert_eq!(
@@ -5115,7 +5114,7 @@ mod tests {
 
     proptest::proptest! {
         /// encode → decode is the identity on every non-FP coprocessor
-        /// transfer / CDP (lossless decode, Phase R-4 coproc Step 0).
+        /// transfer / CDP (lossless decode).
         #[test]
         fn coproc_decode_round_trips(insn in arb_coproc_insn()) {
             let (hw1, hw2) = encode_coproc(&insn);

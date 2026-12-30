@@ -1,5 +1,5 @@
 //! Coprocessor access control and dispatch for the Cortex-M33 external
-//! coprocessor interface (Phase R-4 coproc Step 0).
+//! coprocessor interface.
 //!
 //! RP2350 attaches three coprocessors to each Cortex-M33 (RP2350 datasheet
 //! §3.6): CP0 = GPIO coprocessor (GPIOC), CP4 / CP5 = double-precision
@@ -28,11 +28,11 @@
 //!    form (`Rt == 15` transfers bits [31:28] into APSR.NZCV; a stubbed
 //!    coprocessor has no value to transfer and leaves APSR unchanged).
 //!
-//! Implemented coprocessors: CP0 = GPIOC ([`super::gpioc`], Step 1), which
+//! Implemented coprocessors: CP0 = GPIOC ([`super::gpioc`]), which
 //! maps onto the SIO GPIO registers through the bus, CP7 = RCP
-//! ([`super::rcp`], Step 2), whose system-owned state reaches the handler
+//! ([`super::rcp`]), whose system-owned state reaches the handler
 //! through the [`CoprocPorts`] side-band context, and CP4 / CP5 = DCP
-//! ([`super::dcp`], Step 3), whose per-core instances live in
+//! ([`super::dcp`]), whose per-core instances live in
 //! `CpuState::dcp`. A coprocessor that rejects an encoding
 //! ([`CoprocFault::Undefined`]) surfaces [`CpuError::UndefinedInstruction`]
 //! carrying the first halfword, delivered as an UNDEFINSTR UsageFault by
@@ -158,7 +158,7 @@ impl From<gpioc::GpiocFault> for CoprocFault {
 /// * CP0 — GPIOC, a fast path onto the SIO GPIO registers through `bus`
 ///   (joins the system GPIO resolve via `SioWriteEffect::GpioDirty`).
 /// * CP7 — RCP ([`super::rcp`]) through `ports.rcp`. Without an attached
-///   RCP (bare CPU harness, no `Rp2350System`) CP7 keeps the Step 0 silent
+///   RCP (bare CPU harness, no `Rp2350System`) CP7 keeps the silent
 ///   stub, since there is no RCP state to act on.
 /// * CP4 / CP5 — DCP ([`super::dcp`]) on the executing core's
 ///   `state.coproc.dcp[0]` (CP4: the instance of the current security state, always
@@ -595,8 +595,8 @@ mod tests {
         execute_one(&mut state, &mut bus, &()).unwrap();
     }
 
-    // ----- Stub contract behind an open gate (unchanged from R-2) ------
-    // (CP4/CP5 are the DCP since Step 3; the stub is exercised on CP7,
+    // ----- Stub contract behind an open gate (unchanged) ------
+    // (CP4/CP5 are the DCP; the stub is exercised on CP7,
     // which is the stub here only because `execute_one` attaches no RCP.)
 
     #[test]
@@ -629,8 +629,8 @@ mod tests {
 
     #[test]
     fn mcrr_and_cdp_touch_no_core_register() {
-        // (CP0 is GPIOC since Step 1 and needs SIO on the bus — see
-        // cpu::gpioc tests; CP4/CP5 are the DCP since Step 3.)
+        // (CP0 is GPIOC and needs SIO on the bus — see
+        // cpu::gpioc tests; CP4/CP5 are the DCP.)
         for (hw1, hw2) in [MCRR_P7_R1_R2, CDP_P7] {
             let (mut state, mut bus) = setup(hw1, hw2, CPACR_ALL_FULL);
             for (value, reg) in (0x1000..).zip(&mut state.r[..13]) {
@@ -819,7 +819,7 @@ mod tests {
         assert_eq!(state.pc(), BUS_BASE + 4);
     }
 
-    // ----- CP4 / CP5 routing (Step 3, DCP) -----------------------------
+    // ----- CP4 / CP5 routing (DCP) -----------------------------
 
     // arm-none-eabi-as -mcpu=cortex-m33 -mthumb.
     const WXUP_P4_R1_R2: (u16, u16) = (0xEC42, 0x1410); // mcrr p4, #1, r1, r2, c0
@@ -925,7 +925,7 @@ mod tests {
         );
     }
 
-    // ----- CP7 routing (Step 2) ----------------------------------------
+    // ----- CP7 routing ----------------------------------------
 
     use crate::cpu::execute::execute_one_with_coproc;
     use crate::cpu::rcp::{Rcp, RcpFaultKind, RcpPort};

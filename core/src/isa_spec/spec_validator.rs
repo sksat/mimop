@@ -1020,7 +1020,7 @@ mod tests {
         assert!(errors.is_empty(), "{:?}", errors);
     }
 
-    // -- new per-spec invariants (S-4 (a) follow-up) -----------------------
+    // -- new per-spec invariants -----------------------
 
     /// `encoding.base` setting bits above the declared width is flagged.
     #[test]

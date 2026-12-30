@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/mimop-nucleo-h743zi2"
-description = "This crate models the ST Nucleo-H743ZI2 board for mimop."
+description = "Board profile for the ST Nucleo-H743ZI2 board for mimop"
 keywords = ["stm32", "stm32h743", "nucleo", "emulator", "board"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests and firmware fixtures stay in the

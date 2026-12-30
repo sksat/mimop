@@ -1,14 +1,14 @@
 //! Thumb-16 shift-family specs.
 //!
-//! Phase S-2 Step 61 (register-form LSLS/LSRS/ASRS/RORS + CMP/MOVS imm8,
-//! incl. the `rp2350_shift_spec!` macro) and Steps 75-76 (immediate-form
+//! (register-form LSLS/LSRS/ASRS/RORS + CMP/MOVS imm8,
+//! incl. the `rp2350_shift_spec!` macro) and (immediate-form
 //! LSLS/LSRS/ASRS imm5 + RSBS/CMN). Shared helpers live in the parent
 //! module (`use super::*`).
 
 use super::*;
 
 // ===========================================================================
-// Phase S-2 Step 61 — RP2350 Thumb-16 shift family + CMP / MOVS imm8
+// — RP2350 Thumb-16 shift family + CMP / MOVS imm8
 // ===========================================================================
 //
 // Ports the four register-form shifts (LSLS / LSRS / ASRS / RORS),
@@ -400,7 +400,7 @@ thumb16_spec!(
 );
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 75 — Thumb-16 immediate-form shifts (LSLS/LSRS/ASRS imm5)
+// — Thumb-16 immediate-form shifts (LSLS/LSRS/ASRS imm5)
 // ---------------------------------------------------------------------------
 //
 // | Mnemonic   | Base   | Encoding `00xxx imm5[5] Rm[3] Rd[3]`        |
@@ -678,7 +678,7 @@ thumb16_spec!(
     ASRS_IMM5_PROPERTIES
 );
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 76 — RSBS / CMN (2 specs)
+// — RSBS / CMN (2 specs)
 // ---------------------------------------------------------------------------
 //
 // | Mnemonic | Base   | Operation                                     |

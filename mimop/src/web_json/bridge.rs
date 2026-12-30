@@ -956,7 +956,7 @@ impl Emulator {
 
     /// Inject a single byte into the specified UART's RX FIFO.
     ///
-    /// UI-7: generalised over `port` so the frontend can drive UART1 (and
+    /// Generalised over `port` so the frontend can drive UART1 (and
     /// future ports) as well as UART0. The port index matches
     /// [`BoardControl::push_uart_rx`] and the same board's
     /// [`BoardSystem::drain_uart_tx`]: RP2040 / RP2350 boards accept
@@ -971,7 +971,7 @@ impl Emulator {
     /// WF-E: hand a chunk of bytes to the UART's virtual RX wire, paced at
     /// the baud rate the firmware programmed.
     ///
-    /// This replaces UI-7's "one byte per `run_slice` iteration" throttle in
+    /// This replaces the previous "one byte per `run_slice` iteration" throttle in
     /// the worker: the whole chunk crosses the JS↔WASM boundary once, and
     /// the emulator spreads the arrivals over virtual time itself. Pacing is
     /// therefore a property of the emulated system (deterministic, replayable)
@@ -1054,13 +1054,13 @@ impl Emulator {
         self.board.pio_snapshot_json()
     }
 
-    /// Integrated debug snapshot envelope (UI-5). See
+    /// Integrated debug snapshot envelope. See
     /// [`BoardSystem::snapshot_all_json`] for the schema.
     pub fn snapshot_all_json(&self) -> String {
         self.board.snapshot_all_json()
     }
 
-    /// UI-6: GPIO output snapshot as a JSON object, so the frontend can
+    /// GPIO output snapshot as a JSON object, so the frontend can
     /// highlight active pins on the board renderer.
     ///
     /// The GPIO bitmask is a `u64` (RP2350: 48 pins), but JS bitwise
@@ -1070,7 +1070,7 @@ impl Emulator {
     /// the [`BoardSystem::snapshot_all_json`] envelope convention).
     ///
     /// Optional `inputLo` / `inputHi` are reserved for a future input
-    /// visualisation step; not populated in UI-6.
+    /// visualisation step; not populated.
     ///
     /// Not a hot path — the worker calls this only when it is about to
     /// post a `state` / `step_done` event (~20 Hz max), so the JSON
@@ -1121,7 +1121,7 @@ impl Emulator {
     }
 
     /// The board's RTT capability — scan window plus memory accessor —
-    /// or `None` if this board has no RTT (UI-4.5 (c)).
+    /// or `None` if this board has no RTT.
     ///
     /// Both hosts use the scan range when attaching firmware and borrow
     /// the memory again for each poll.
@@ -1163,13 +1163,13 @@ pub struct RttState {
 
 impl RttState {
     /// Create RTT state for an ELF, scanning the SoC-parametric SRAM
-    /// window the caller supplies (UI-4.5).
+    /// window the caller supplies.
     ///
     /// The caller passes only the window — typically
     /// `Emulator::rtt_capability()?.scan_range`. The
     /// `_SEGGER_RTT` address is resolved here from the same ELF, so
     /// callers neither parse the ELF twice nor get to supply a
-    /// `symbol_addr` that this function would then discard (UI-4.5 (b)).
+    /// `symbol_addr` that this function would then discard.
     ///
     /// Returns `None` if the ELF has neither a `_SEGGER_RTT` symbol nor
     /// defmt metadata — no point polling RTT (and scanning SRAM) for
@@ -1992,7 +1992,7 @@ mod tests {
         assert_eq!(sys.current_tick(), 0);
         assert_eq!(sys.led_on(), Some(false));
         assert_eq!(sys.sys_clk_hz(), 150_000_000);
-        // Phase UI-4: RP2350 boards wire `rtt_capability()` directly to the
+        // RP2350 boards wire `rtt_capability()` directly to the
         // SoC's `impl RttMemory`. Note: `has_defmt()` stays governed by ELF
         // metadata + a successful defmt-tagged poll, so it remains independent.
         assert!(sys.has_rtt(), "RTT wired for RP2350 (UI-4)");
@@ -2147,7 +2147,7 @@ mod tests {
         assert!(sys.drain_uart_tx(255).is_empty());
     }
 
-    // ---- UI-7: push_uart_rx port generalisation ----
+    // ---- push_uart_rx port generalisation ----
 
     #[test]
     fn push_uart_rx_pico_accepts_port0_and_port1() {
@@ -2164,7 +2164,7 @@ mod tests {
     #[test]
     fn push_uart_rx_arduino_uno_port1_is_noop() {
         // ATmega328P has USART0 only — port >= 1 is silently ignored at
-        // the board layer per BoardControl contract. UI-7 preserves that
+        // the board layer per BoardControl contract. The bridge preserves that
         // behaviour so the frontend can send blindly without probing
         // capability first.
         let mut sys = Emulator::new("arduino-uno").unwrap();
@@ -2250,7 +2250,7 @@ mod tests {
 
     /// Every "the firmware has not initialized the UART yet" rejection must
     /// tell the user what to do about it — the paste is dropped by design
-    /// (UI-7 buffered it; WF-E cannot, without reintroducing host-timing
+    /// (The old implementation buffered it. Buffering would reintroduce host-timing
     /// dependence), so a bare cause would read as a dead terminal.
     #[test]
     fn pre_init_rejections_carry_an_actionable_next_step() {
@@ -2674,7 +2674,7 @@ mod tests {
         );
     }
 
-    // ---- UI-6: gpio snapshot JSON ----
+    // ---- gpio snapshot JSON ----
 
     #[test]
     fn gpio_snapshot_json_pico_has_lo_only_keys() {
@@ -2728,7 +2728,7 @@ mod tests {
 
     #[test]
     fn gpio_snapshot_json_xiao_rp2350_has_hi_and_lo_keys() {
-        // xiao-rp2350: same 48-pin RP2350 shape (UI-6 also fixed the
+        // xiao-rp2350: same 48-pin RP2350 shape (also fixed the
         // hard-coded 0 return so it now mirrors the SoC).
         let sys = Emulator::new("xiao-rp2350").unwrap();
         let json = sys.gpio_snapshot_json();
@@ -2741,7 +2741,7 @@ mod tests {
     #[test]
     fn gpio_snapshot_json_is_valid_json_for_all_boards() {
         // Sanity: every board's JSON is parseable and carries alphabetical
-        // key ordering (matches the UI-5 envelope convention).
+        // key ordering (matches the envelope convention).
         for board in [
             "pico",
             "pico2",
@@ -2874,11 +2874,11 @@ mod tests {
         assert!(!summary.is_empty());
     }
 
-    // ---- UI-4.5 (b): RttState::from_elf takes an RttScanRange ----
+    // ---- RttState::from_elf takes an RttScanRange ----
 
     #[test]
     fn rtt_state_from_elf_without_markers_is_none() {
-        // Smoke test for the post-UI-4.5(b) signature: callers hand over
+        // Smoke test for the signature: callers hand over
         // only the SRAM window; `symbol_addr` is resolved inside
         // `from_elf`, so there is no field for a caller to supply (and
         // hence none for `from_elf` to silently overwrite).
@@ -2918,12 +2918,12 @@ mod tests {
         );
     }
 
-    // ---- UI-4.5 (c): capability is all-or-nothing ----
+    // ---- capability is all-or-nothing ----
 
     #[test]
     fn has_rtt_agrees_with_rtt_capability_for_every_board() {
         // The cached `&self` flag and the live `&mut` query must never
-        // disagree — that split is exactly what UI-4.5 (c) removes. A
+        // disagree. A
         // board either advertises both halves or neither; `arduino-uno`
         // is the canonical `None` case (Trap F).
         for board in [

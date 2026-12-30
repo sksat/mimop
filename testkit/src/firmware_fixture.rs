@@ -20,7 +20,7 @@ use mimop_core::time::Tick;
 use serde::Deserialize;
 
 /// TOML schema for a firmware fixture file. See DESIGN.md §17
-/// "S-3 D. Fixture ファイル形式".
+/// "Fixture ファイル形式".
 ///
 /// `#[serde(deny_unknown_fields)]` is set so typos (`run_untill_tick`,
 /// `assertions` instead of `assertion`) fail loudly at parse time with

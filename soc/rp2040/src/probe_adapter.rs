@@ -1,4 +1,4 @@
-//! probe-rs DebugProbe adapter for RP2040 emulator (Phase G-5).
+//! probe-rs DebugProbe adapter for RP2040 emulator.
 //!
 //! Implements a virtual ARM DAP over the emulator so probe-rs can talk to the
 //! emulated system through a normal `DebugProbe`.

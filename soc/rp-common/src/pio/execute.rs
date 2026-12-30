@@ -2478,7 +2478,7 @@ mod tests {
         fifo.tx_push(2);
         fifo.tx_push(2);
 
-        // Step 1: PULL BLOCK (0x80a0 = PULL block, not if_empty)
+        // PULL BLOCK (0x80a0 = PULL block, not if_empty)
         let instr = make_instr(Opcode::Pull {
             if_empty: false,
             block: true,
@@ -2487,7 +2487,7 @@ mod tests {
         assert_eq!(result, ExecResult::Ok);
         assert_eq!(sm.osr, 2);
 
-        // Step 2: OUT Y, 32
+        // OUT Y, 32
         let instr = make_instr(Opcode::Out {
             destination: OutDestination::Y,
             bit_count: 32,
@@ -2495,7 +2495,7 @@ mod tests {
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(sm.y, 2);
 
-        // Step 3: SET PINS, 1
+        // SET PINS, 1
         let instr = make_instr(Opcode::Set {
             destination: SetDestination::Pins,
             data: 1,
@@ -2503,7 +2503,7 @@ mod tests {
         exec(&mut sm, &config, &instr, &mut fifo, &mut irq, &mut gpio, 0);
         assert_eq!(gpio.pin_values & (1 << 25), 1 << 25); // pin 25 on
 
-        // Step 4-5: JMP Y-- (Y=2 → 1 → 0, two iterations)
+        // JMP Y-- (Y=2 → 1 → 0, two iterations)
         let instr = make_instr(Opcode::Jmp {
             condition: JmpCondition::YDec,
             address: 3,

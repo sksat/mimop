@@ -1,6 +1,8 @@
-//! # mimop
+//! mimop emulates microcontroller boards so Rust programs can run and test firmware.
 //!
-//! Test firmware in Rust with `default-features = false`. This Pico example
+//! # Example
+//!
+//! This Pico example
 //! waits for the firmware in [examples/library](https://github.com/sksat/mimop/tree/main/examples/library)
 //! to print `ready`, presses the switch on GP2 and checks the LED.
 //!
@@ -33,8 +35,17 @@
 //! [`Emulator::run_for`] advances virtual time, following firmware clock
 //! changes. [`Emulator::run_until`] takes an absolute [`Tick`]. Both stop
 //! at instruction boundaries. [`Emulator::run`] uses the same input queue
-//! and clock for async Rust scenarios. The default features add the
-//! command (`cli`) and TypeScript (`scenario`) independently.
+//! and clock for async Rust scenarios.
+//!
+//! # Features
+//!
+//! Both features are enabled by default. Set `default-features = false`
+//! to use the library with Rust scenarios alone.
+//!
+//! - `cli` builds the command-line runner and enables coverage reporting.
+//! - `scenario` enables TypeScript scenarios.
+//!
+//! # Modules
 //!
 //! | Module | Crate | Contents |
 //! |---|---|---|
@@ -98,7 +109,8 @@ pub mod project;
 pub mod web_json;
 
 mod emulator;
-pub use emulator::*;
+use emulator::BuiltinBoard;
+pub use emulator::{BuildError, Emulator, LoadError, RecordError, RunError, StateError};
 pub use mimop_core::{board_io::InputError, time::Tick};
 pub use mimop_record::signal::SignalKind as Signal;
 pub use mimop_scenario::report::ScenarioOutcome as RunReport;

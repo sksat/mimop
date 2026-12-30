@@ -1,3 +1,5 @@
+//! Architecture-agnostic emulation core (virtual-time scheduler, bus fabric, board observation API) for the mimop microcontroller emulator.
+
 pub mod arm;
 pub mod assert_dsl;
 pub mod board;

@@ -1,7 +1,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------------
-// Phase S-2 Step 11 — Thumb-16 MOV/CMP/ADD/SUB (imm8)
+// — Thumb-16 MOV/CMP/ADD/SUB (imm8)
 // ---------------------------------------------------------------------------
 //
 // Encoding family: `001 op[2] Rdn[3] imm8[8]` where
@@ -15,7 +15,7 @@ use super::*;
 //
 // * **MOVS imm8** has only 2 operands (`Rd`, `imm8`). `Rd` is
 //   destination-only — no init needed — so there is no environment
-//   operand at all. This is the first Phase S spec with an empty
+// operand at all. This is the first spec with an empty
 //   environment tail. Also: N is **structurally false** for MOVS
 //   imm8 (imm8 ≤ 0xFF → bit31 = 0), and C/V are unchanged.
 // * **CMP imm8** is flag-only. Operand layout `[Rn, imm8, init_Rn]`.
@@ -131,7 +131,7 @@ pub const MOVS_IMM8: InstructionSpec<CpuState> = InstructionSpec {
 // Encoding: `00101 Rn[3] imm8[8]` → base 0x2800. Operation:
 // `(result, C, V) = AddWithCarry(Rn, NOT(imm8), 1);
 // N, Z from result; Rn unchanged`. Same flag semantics as CMP reg
-// (Step 6) but with an 8-bit immediate instead of a register operand.
+// but with an 8-bit immediate instead of a register operand.
 
 const CMP_IMM8_ENCODING: Encoding = Encoding {
     base: 0x0000_2800,

@@ -1,4 +1,4 @@
-//! RP2350 SIO (single-cycle IO) — Phase R-2 vertical slice + multicore MVP.
+//! RP2350 SIO (single-cycle IO) — vertical slice + multicore MVP.
 //!
 //! Implements CPUID, the GPIO lo/hi banks, and the inter-core FIFO. The
 //! RP2350 register layout interleaves lo/hi pairs (datasheet §3.1.11), so
@@ -216,7 +216,7 @@ pub enum SioWriteEffect {
     },
 }
 
-/// RP2350 SIO block (R-2 subset + multicore MVP).
+/// RP2350 SIO block (subset + multicore MVP).
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Sio {
     /// GPIO0-31.
