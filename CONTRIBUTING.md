@@ -72,7 +72,7 @@ cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings -A clippy::too_many_arguments
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps
 cargo test --workspace
-cargo deny check                                 # cargo install cargo-deny
+cargo deny --all-features check                       # cargo install cargo-deny
 python3 -m unittest discover -s scripts/tests    # release tooling
 python3 scripts/release.py lint                  # crates.io metadata
 python3 scripts/release.py check-package         # packaged file allow-list

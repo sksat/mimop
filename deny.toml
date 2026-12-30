@@ -6,6 +6,8 @@
 [licenses]
 # Confidence required when inferring a license from a LICENSE file.
 confidence-threshold = 0.8
+# Build dependencies (cargo-about and its TLS stack) are not part of what mimop distributes.
+include-build = false
 # Licenses explicitly allowed in the dependency tree. Every entry is an
 # OSI-approved permissive license, or MPL-2.0 (mimop's own license).
 allow = [
