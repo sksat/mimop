@@ -428,7 +428,7 @@ body {
 
 .board-pin-badge {
   font-weight: bold;
-  pointer-events: none;
+  pointer-events: visiblePainted;
 }
 
 .board-reset {

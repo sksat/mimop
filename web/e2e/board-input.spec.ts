@@ -135,3 +135,23 @@ test("all Pico header GPIOs have keyboard and accessible panel controls", async 
   }
   expect(new Set(seen)).toEqual(new Set([...Array.from({ length: 23 }, (_, i) => "GP" + i), "GP26", "GP27", "GP28"]));
 });
+
+test("both Nucleo header views expose every enabled pin to the keyboard", async ({ page }) => {
+  await page.goto("/?board=nucleo-f411re");
+  await loadExample(page, "nucleo-uart-irq");
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+  for (const view of ["morpho", "Arduino"]) {
+    if (view === "Arduino") await page.getByRole("button", { name: "Show Arduino" }).click();
+    const pins = page.locator('[data-gpio][aria-disabled=false]');
+    expect(await pins.count()).toBeGreaterThan(10);
+    for (const pin of await pins.all()) {
+      const name = (await pin.getAttribute("data-pin-label"))!;
+      await expect(pin).toHaveAttribute("tabindex", "0");
+      await expect(pin).toHaveAccessibleName(name + ": released. Open inputs");
+      await pin.press("Enter");
+      await expect(page.getByRole("dialog", { name, exact: true })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(pin).toBeFocused();
+    }
+  }
+});

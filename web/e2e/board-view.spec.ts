@@ -28,7 +28,18 @@ for (const [board, sample, pinName, reset] of [
     await expect.poll(transform).not.toEqual(zoom);
     await expect(pin).toHaveAttribute("aria-label", /released/);
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    const pinSize = async () => (await pin.boundingBox())!.height;
+    const sizeBefore = await pinSize();
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect.poll(pinSize).toBeCloseTo(sizeBefore, 0);
+    await page.setViewportSize({ width: 1600, height: 950 });
     await pin.click();
+    const panel = page.getByRole("dialog");
+    await expect(panel).toBeInViewport({ ratio: 1 });
+    const before = (await panel.boundingBox())!.y;
+    await pin.hover();
+    await page.mouse.wheel(0, -24);
+    await expect.poll(async () => (await panel.boundingBox())!.y).toBeGreaterThan(before);
     await page.getByRole("button", { name: "High", exact: true }).click();
     await page.keyboard.press("Escape");
     await expect(pin).toHaveAttribute("aria-label", /driven high/);

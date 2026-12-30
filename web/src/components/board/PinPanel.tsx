@@ -59,6 +59,13 @@ export function PinPanel({ board, input, selection, close, specs, devices, gpio 
       el.style.setProperty("--pin-x", Math.max(8, Math.min(left, innerWidth - el.offsetWidth - 8)) + "px");
       el.style.setProperty("--pin-y", Math.max(8, Math.min(box.top, innerHeight - el.offsetHeight - 8)) + "px");
     }
+    let frame = 0;
+    function follow() {
+      if (!frame) frame = requestAnimationFrame(() => {
+        frame = 0;
+        position();
+      });
+    }
     function dismiss() {
       close();
       target.focus({ preventScroll: true });
@@ -74,14 +81,15 @@ export function PinPanel({ board, input, selection, close, specs, devices, gpio 
     el.focus({ preventScroll: true });
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(position);
     observer?.observe(el);
-    document.addEventListener("boardmove", position);
+    document.addEventListener("boardmove", follow);
     window.addEventListener("resize", position);
     window.addEventListener("scroll", position, true);
     document.addEventListener("click", outside);
     document.addEventListener("keydown", escape);
     return () => {
+      if (frame) cancelAnimationFrame(frame);
       observer?.disconnect();
-      document.removeEventListener("boardmove", position);
+      document.removeEventListener("boardmove", follow);
       window.removeEventListener("resize", position);
       window.removeEventListener("scroll", position, true);
       document.removeEventListener("click", outside);

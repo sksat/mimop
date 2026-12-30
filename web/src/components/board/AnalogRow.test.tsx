@@ -61,4 +61,3 @@ it("does not send zero when an untouched field loses focus", () => {
   fireEvent.blur(screen.getByRole("spinbutton", { name: "ADC0 (GP26) mV" }));
   expect(onAnalog).not.toHaveBeenCalled();
 });
-

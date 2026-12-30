@@ -46,4 +46,3 @@ export function AnalogRow({ board, channel, input }: { board: Board; channel: nu
     <span className="analog-applied">{applied === undefined ? "not set" : formatMillivolts(applied)}</span>
   </div>;
 }
-

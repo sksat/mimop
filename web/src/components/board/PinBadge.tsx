@@ -11,7 +11,7 @@ export function PinBadge({ level, millivolts, x, y, height, side }: PinBadgeProp
   const voltage = millivolts === undefined ? "" : `${millivolts / 1000} V`;
   const label = [level && (level === "high" ? "High" : "Low"), voltage].filter(Boolean).join(" ");
   if (!label) return null;
-  const font = height * Math.min(0.78, 7 / label.length);
+  const font = height * Math.min(0.84, 7 / label.length);
   const width = font * 0.62 * label.length + height * 0.42;
   const dir = side === "left" ? -1 : 1;
   const arrow = height * 0.35;

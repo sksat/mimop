@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { toBoard, toSurface, zoomAt, constrain } from "./boardView";
+import { toBoard, toSurface, zoomAt, constrain, fitDrawing } from "./boardView";
 
 const view = { x: 30, y: -18, scale: 1.5 };
 const point = { x: 90, y: 42 };
@@ -17,4 +17,13 @@ it("round trips drawing coordinates and keeps the zoom anchor still", () => {
 it("leaves a visible strip on both axes even after a long drag", () => {
   expect(constrain({ x: -1000, y: 1000, scale: 2 }, 400, 300, 100, 200))
     .toEqual({ x: -268, y: 318, scale: 2 });
+});
+
+it("keeps a manual scale in drawing units as responsive SVG sizes change", () => {
+  const large = fitDrawing(800, 1.2, 472, 482, 13, 13.3);
+  const small = fitDrawing(390, 0.8, 472, 482, 13, 13.3);
+  expect(large.correction * 1.2).toBeCloseTo(small.correction * 0.8);
+  expect(large.fit * large.width).toBeLessThan(800);
+  expect(small.fit * small.correction * 0.8 * 13).toBeCloseTo(10);
+  expect(small.fit).toBeLessThan(large.fit);
 });

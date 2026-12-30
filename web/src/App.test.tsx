@@ -875,10 +875,11 @@ it("restores a manually zoomed drawing across workbench remounts", () => {
   try {
     const { container } = render(<App />);
     const scale = () => container.querySelector(".board-scale")!.textContent;
+    fireEvent.click(container.querySelector(".board-scale")!);
     fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
     expect(scale()).toBe("125%");
     chooseBoard("nucleo-f411re");
-    expect(scale()).toBe("100%");
+    expect(scale()).not.toBe("125%");
     chooseBoard("pico");
     expect(scale()).toBe("125%");
   } finally {

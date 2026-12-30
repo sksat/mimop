@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { constrain, zoomAt, type Point, type View } from "./boardView";
+import { constrain, fitDrawing, zoomAt, type Point, type View } from "./boardView";
 
 const origin = { x: 0, y: 0 };
 const identity = { ...origin, scale: 1 };
@@ -15,9 +15,10 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
 
   useLayoutEffect(() => {
     const root = surface.current!;
-    const art = root.querySelector<HTMLElement>(".pico-board-svg-wrapper, .uno-board-art");
+    const drawingElement = root.querySelector<HTMLElement>(".pico-board-svg-wrapper, .uno-board-art");
     const buttons = controls.current;
-    if (!art || !buttons || inactive) return;
+    if (!drawingElement || !buttons || inactive) return;
+    const art = drawingElement;
     const percent = buttons.querySelector("button.board-scale")!;
     const controller = new AbortController();
     const { signal } = controller;
@@ -25,33 +26,38 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
     let width = 0, height = 0, artWidth = 0, artHeight = 0;
     let center = origin;
     let fit = identity;
+    let correction = 1;
 
     function draw(next: View, manual = true) {
       view = constrain(next, width, height, artWidth, artHeight);
-      if (manual && artWidth && artHeight) views.set(board, { x: view.x / artWidth, y: view.y / artHeight, scale: view.scale });
-      art!.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
-      percent.textContent = Math.round(view.scale * 100) + "%";
+      if (manual && artWidth && artHeight) views.set(board, view);
+      art.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale * correction})`;
+      const label = Math.round(view.scale * 100) + "%";
+      if (percent.textContent !== label) percent.textContent = label;
       root.dispatchEvent(new Event("boardmove", { bubbles: true }));
     }
 
     function measure() {
-      if (!root.clientWidth || !art!.offsetHeight) return;
-      const box = art!.getBoundingClientRect();
+      if (!root.clientWidth || !art.offsetHeight) return;
+      const box = art.getBoundingClientRect();
       const bounds = root.getBoundingClientRect();
       center = { x: box.left + box.width / 2 - view.x, y: box.top + box.height / 2 - view.y };
       width = root.clientWidth;
       height = 2 * (center.y - bounds.top);
-      const svg = art!.querySelector<SVGSVGElement>("svg[viewBox]")!;
+      const svg = art.querySelector<SVGSVGElement>("svg[viewBox]")!;
       const vb = svg.viewBox?.baseVal;
       const unit = vb ? Math.min(svg.clientWidth / vb.width, svg.clientHeight / vb.height) : 1;
-      artWidth = vb ? vb.width * unit : art!.offsetWidth;
-      artHeight = vb ? vb.height * unit : art!.offsetHeight;
-      if (!artWidth || !artHeight) return;
-      const fonts = Array.from(art!.querySelectorAll("[data-pin-name]"), el => Number(el.getAttribute("font-size"))).sort((a, b) => a - b);
-      const typical = fonts[Math.floor(fonts.length / 2)];
-      fit = { ...origin, scale: typical ? Math.min(4, Math.max(1, 10 / (unit * typical))) : 1 };
-      const last = views.get(board);
-      draw(last ? { x: last.x * artWidth, y: last.y * artHeight, scale: last.scale } : fit, false);
+      if (!unit || !Number.isFinite(unit)) return;
+      const labels = Array.from(art.querySelectorAll("[data-pin-name]"));
+      const fonts = labels.map(el => Number(el.getAttribute("font-size"))).sort((a, b) => a - b);
+      const tag = Number(labels[0]?.parentElement?.querySelector("rect")?.getAttribute("height") ?? 0);
+      const drawing = fitDrawing(width, unit, vb?.width ?? art.offsetWidth, vb?.height ?? art.offsetHeight,
+        fonts[Math.floor(fonts.length / 2)], tag);
+      artWidth = drawing.width;
+      artHeight = drawing.height;
+      correction = drawing.correction;
+      fit = { ...origin, scale: drawing.fit };
+      draw(views.get(board) ?? fit, false);
     }
     measure();
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : undefined;
