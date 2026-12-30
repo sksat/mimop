@@ -13,6 +13,9 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- With ELF firmware, `--gdb` and `--bmp` print a connection command with the
+  bound port and firmware path when the listener starts (#62).
+
 - Run or check a [project](docs/projects.md) with board settings, firmware,
   connected parts and a scenario in one directory.
 
@@ -178,6 +181,10 @@ All crates in the workspace share one version and are released together.
 - RP2350: SCR on the Cortex-M33. SEVONPEND signals an event for every new pending interrupt, enabled or not. SLEEPONEXIT sleeps when the outermost handler returns. SLEEPDEEP sleeps like a normal sleep, and `Rp2350System::leniencies()` reports it. The saved-state schemas of RP2350, Pico 2 and XIAO RP2350 change from 2 to 3, so earlier states are rejected.
 
 ### Changed
+
+- The CLI now owns debug listeners. SoC crates expose Cortex-M debug operations
+  without pulling GDB or BMP into WASM. Use `mimop_gdb::GdbTarget` for GDB and
+  `mimop_bmp::serve` for a BMP stream.
 
 - Released RP2040 and RP2350 Bank 0 inputs now follow the firmware's pull
   settings. A pulled-up button reads high when released and low when grounded.

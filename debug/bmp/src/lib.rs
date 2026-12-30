@@ -1,16 +1,15 @@
-//! Black Magic Probe (BMP) remote protocol server.
+//! [`serve`] reads Black Magic Probe commands from [`Read`], writes replies to
+//! [`Write`] and returns the target on disconnect. Use [`BmpServer`] to recover
+//! the target even after a write error.
 //!
-//! Implements the BMP remote wire protocol over TCP so that probe-rs can
-//! connect to the emulator as if it were a real BMP debug probe.
-//!
-//! Protocol: `!<cmd><params>#` → `&<response>#`
-//! Connection: TCP, specified as `--probe 1d50:6018:<host>:<port>` in probe-rs.
+//! Each session tracks SWD frames and DP/AP registers. [`DapTarget`] supplies
+//! the ports, memory routes and reset. [`DebugExecution`] advances the system
+//! when a nonblocking reader would block. The caller accepts connections.
+//! CoreDebug and FPB belong to the simulated hardware.
 //!
 //! References:
 //! - probe-rs: probe-rs/src/probe/blackmagic/mod.rs (RemoteCommand, send/recv)
 //! - BMP firmware: blackmagic-debug/blackmagic (src/remote.c)
-//!
-//! Phase G-7.
 
 use std::io::{BufReader, BufWriter, Read, Write};
 

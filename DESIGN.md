@@ -589,22 +589,16 @@ Phase G は「デバッグ体験」を実現するフェーズである。以下
 
 BoardSystem trait（§10.3）が外部からの**観測** API（UART、LED、GPIO、tick）を定義するのに対し、DebugTarget はデバッガからの**制御** API を定義する。両者は明確に責務を分離する。
 
+TCP の bind、accept、接続案内は `cli/src/run/debug.rs` に集約する。ELF の場合、bind 後の実ポートとファイル名から接続コマンドを組み立て、最初の accept の前に一度だけ表示する。
+
 ```
-DebugTarget（アーキ非依存の内部 API）
-  │
-  ├── 目標1: RTT/defmt 直接読み取り
-  │   ├── RTT control block 解釈（core/、アーキ非依存）
-  │   └── defmt-decoder によるデコード
-  │
-  ├── 目標2: GDB RSP server（汎用 transport）
-  │   ├── ARM arch description（register map, XML target description）
-  │   └── AVR arch description（将来）
-  │
-  └── 目標3: probe-rs エコシステム接続
-      ├── mimop-probe crate（probe-rs Plugin、ProbeFactory 実装）
-      └── BMP remote 互換 TCP server（probe-rs 無改造接続）
-          └── ARM debug fabric emulation（CoreDebug/FPB/DEMCR）
+CLI
+├── mimop-gdb → gdbstub、CortexMDebug + DebugTarget
+├── mimop-bmp → DapTarget + DebugExecution
+└── board → SoC → mimop-cortex-m → mimop-core
 ```
+
+`DebugTarget` は `mimop-core` に、Cortex-M 固有の契約は `mimop-cortex-m` に置く。SoC crate から両アダプターへの依存はテスト用に限る。WASM の通常依存には両アダプターも gdbstub も入らない。
 
 DebugTarget trait はアーキ非依存とし、以下の操作を定義する:
 
@@ -614,11 +608,13 @@ DebugTarget trait はアーキ非依存とし、以下の操作を定義する:
 - breakpoint set / clear
 - dual-core の thread/core モデル（RP2040 の 2 コアを表現）
 
-実行ドライバ層は**小バッチ分割実行**を採用する。continue 中は一定命令数（バッチ）を実行するごとに `halt_requested` フラグを確認し、デバッガからの halt 要求を反映する。tick 境界ではなく命令境界で確認することで、デバッガ体験を損なわない。halt 中は仮想時間を停止する。
+GDB の continue 中は、現在時刻から 10,000 tick 先を上限に `run_until_stop` を呼び、バッチの間で Ctrl+C などの入力を調べる。
 
 single-step の定義: CPU 1 命令を実行する。DMA/PIO/Timer は同 tick 内で連動して進む。
 
 load_elf はフルリセットを保証しないため（board.rs の制約）、debugger 向けの reset API を DebugTarget に含める。
+
+依存分離の前後で `perf/icount` の debug build を Callgrind 3.22.0 で比較した。RP2040 の arith_loop と STM32F103、F411、F446、G071、L476、H743 の busy_loop を各 2,000 tick 暖機し、step_one を 10,000 回、run_until を 10,000 tick 測定した。14 項目すべてでホスト命令数 (Ir) は一致した。実時間は比較していない。
 
 ### 9.2 GDB Remote Serial Protocol server（目標2）
 
@@ -638,7 +634,7 @@ dual-core は GDB の thread/inferior model で表現する。
 - **Tier 1: GDB** — 主対象。全機能をテストする。
 - **Tier 2: LLDB** — 互換確認ベース。version-specific workaround を許容する。
 
-**共通化と STM32 対応 (2026-12)**: gdbstub の Arch と target adapter は `debug/gdb` (`mimop-gdb`) に置き、SoC は `GdbDebuggee` (DebugTarget と稼働中の core) だけを実装する。register 配置・XML・LLDB 情報・triple は profile 型で表し、ArmV6M (RP2040、G071)、ArmV7M (F103: m-system に basepri / faultmask を加える)、ArmV7EMFpu (F411、F446、L476、H743: さらに `org.gnu.gdb.arm.vfp` の d0-d15 と fpscr) の 3 つを持つ。GDB の register 番号は XML の順で、DebugTarget の RegisterId とは表で対応させる。dN は S[2N] を下位、S[2N+1] を上位とする 64 bit 値として組み立て、書き込みでは分解する。DebugTarget の FP register の ID は DCRSR の REGSEL (FPSCR = 0x21、S0..S31 = 0x40..0x5F、DDI0403E C1.6.3) と同じ値にして、既存の 0..=22 は動かさない。STM32 の各 machine は `mimop-cortex-m` の `impl_cortex_m_debug!` で DebugTarget を得て、debug 用の memory patch、decode / fetch cache の破棄、debug 起床の hook だけを持つ。halting debug への移行は WFI / WFE の wakeup event なので (DDI0403E B1.5.19)、halt と step は眠っている core を起こす。電源を落とした Standby / Shutdown の core は起こさない。breakpoint が無い間の `run_until_stop` は `run_until` をそのまま呼び、breakpoint がある間だけ `step_one` で 1 命令ずつ PC を調べるので、debugger を付けない実行の hot path は変わらない。debug 状態 (halt、breakpoint) は host 側のもので保存状態に含めず、fork は breakpoint を引き継がない。CLI の `--gdb` は `CliBoard::gdb_session` を持つ board (RP2040 と全 STM32) で使え、session 中だけ SoC を借りて終了後に元の board へ戻すので、通常の run summary が出る。`--rtt` は board 名の一覧ではなく `rtt_capability()` の有無で判定する。
+**共通化と STM32 対応 (2026-12)**: gdbstub の Arch と target adapter は `debug/gdb` (`mimop-gdb`) に置き、SoC は `DebugTarget` と `CortexMDebug` (レジスタ構成の種別と稼働中の core) を実装する。`mimop-gdb` は対応する種別に対して `GdbDebuggee` を一括実装する。register 配置・XML・LLDB 情報・triple は profile 型で表し、ArmV6M (RP2040、G071)、ArmV7M (F103: m-system に basepri / faultmask を加える)、ArmV7EMFpu (F411、F446、L476、H743、H753: さらに `org.gnu.gdb.arm.vfp` の d0-d15 と fpscr) の 3 つを持つ。GDB の register 番号は XML の順で、DebugTarget の RegisterId とは表で対応させる。dN は S[2N] を下位、S[2N+1] を上位とする 64 bit 値として組み立て、書き込みでは分解する。DebugTarget の FP register の ID は DCRSR の REGSEL (FPSCR = 0x21、S0..S31 = 0x40..0x5F、DDI0403E C1.6.3) と同じ値にして、既存の 0..=22 は動かさない。STM32 の各 machine は `mimop-cortex-m` の `impl_cortex_m_debug!` で DebugTarget を得て、debug 用の memory patch、decode / fetch cache の破棄、debug 起床の hook だけを持つ。halting debug への移行は WFI / WFE の wakeup event なので (DDI0403E B1.5.19)、halt と step は眠っている core を起こす。電源を落とした Standby / Shutdown の core は起こさない。breakpoint が無い間の `run_until_stop` は `run_until` をそのまま呼び、breakpoint がある間だけ `step_one` で 1 命令ずつ PC を調べるので、debugger を付けない実行の hot path は変わらない。debug 状態 (halt、breakpoint) は host 側のもので保存状態に含めず、fork は breakpoint を引き継がない。CLI の `--gdb` は `CliBoard::gdb_session` を持つ board (RP2040 と全 STM32) で使え、session 中だけ SoC を借りて終了後に元の board へ戻すので、通常の run summary が出る。`--rtt` は board 名の一覧ではなく `rtt_capability()` の有無で判定する。
 
 **例外の entry と debug 境界**: 各 STM32 machine の `step_one` は、まず命令境界の処理 (期限の来た event と SysTick、IRQ の sample、例外の調停と entry) をしてから 1 命令を実行する。`step_one` の前に PC を比べると、例外を取った直後の handler 先頭の命令が同じ呼び出しで実行され、handler 先頭の breakpoint が当たらず、例外が pending の step は handler の先頭命令を飛ばす。そこで境界の処理を debug 用の hook (`debug_boundary`) として切り出し、DebugTarget は breakpoint 判定と step の前にこれを呼ぶ。hook は残りの実行を返すので同じ境界を 2 度処理しない (H743 だけは、下の性能の理由で、同じ tick では何もしない 2 度目の境界処理を含む `step_one` を呼ぶ)。breakpoint を置いた実行の最終状態は置かない実行と一致する (共有の contract test が繰り返す SysTick で確かめる)。step で例外を取ったときは命令を実行せず handler の先頭で止まる (DDI0403E C1.5.1)。例外の entry は PC と SP (frame の積み上げ) の変化で見分けるので、vector が中断した PC 自身を指していても判定できる。PRIMASK で mask された IRQ は取らない。
 
@@ -654,13 +650,9 @@ dual-core は GDB の thread/inferior model で表現する。
 
 `probe-rs run` / `cargo-embed` でエミュレータに繋がることを目指す。2つの独立した接続パスを持つ。
 
-#### 9.3.1 mimop-probe crate（probe-rs Plugin）
+#### 9.3.1 RP2040 の仮想プローブ
 
-probe-rs の Plugin API（`ProbeFactory` 登録）を使い、仮想プローブとしてエミュレータを認識させる。mimop CLI 等が probe-rs Session API 経由で接続し、defmt/RTT デコードや flash 検証等の probe-rs 機能を利用できる。
-
-- **別 crate**: `mimop-probe/` — probe-rs は std/重依存のため、core/ や SoC crate に持ち込まない
-- **前提**: probe-rs の Plugin API。v0.31.0 (2026-01-17) には存在しない。Plugin システムは 2026-01 に導入され、probe driver 登録は 2026-03 に追加された (git main のみ)。次期リリース (v0.32.0 以降) で利用可能になる見込み。probe-rs はプローブドライバの外部化を進めており（Espressif が先行して分離済み）、Plugin API の安定化が期待できる。
-- **ARM debug fabric**: CoreSight レジスタ（§9.4）を probe-rs の MemoryInterface 経由で公開
+`mimop-rp2040` の `probe-rs` feature は probe-rs を直接リンクする。`soc/rp2040/src/probe_adapter.rs` が仮想プローブを提供し、BMP の通信層は通らない。
 
 #### 9.3.2 BMP remote 互換 TCP server
 
@@ -671,7 +663,7 @@ probe-rs の Plugin API（`ProbeFactory` 登録）を使い、仮想プローブ
 - **前提**: ARM debug fabric emulation（§9.4）
 - **独立モジュール**: GDB RSP server とは別実装。ARM debug transport として SoC 非依存に設計
 
-BMP remote server は `debug/bmp` (`mimop-bmp`) にあり、wire protocol、SWD のビット処理、DP と AP ごとの MEM-AP 状態 (CSW / TAR を AP ごとに持ち、失敗した転送は STICKYERR を立てて client に返す) を SoC から切り離し、SoC は `DapTarget` (DP の識別子、AP の一覧と AP ごとの memory 経路、reset、上限付きの実行) を実装する。RP2040 は CoreDebug / FPB を自身の保存状態に持つ従来の形のまま実装する。
+`mimop-bmp` は Read / Write 上で BMP コマンドと応答を処理する。接続ごとに SWD のビット列と DP / AP の状態を初期化する。CSW と TAR は AP ごとに保持し、転送失敗時は STICKYERR を立てる。SoC 側の `DapTarget` が DP 識別子、AP 一覧、メモリ経路と reset を提供する。実行期限の判定は `DebugExecution::poll` の実装にあり、警告も同じ trait に分ける。再接続時は停止状態と FPB を保持する。
 
 **Nucleo-H743ZI2 と humility (2026-12)**: Hubris の debugger humility は probe-rs だけを通して target に触れるので、BMP server を H743 に広げて `humility -p 1d50:6018:127.0.0.1:PORT` で attach できるようにした。DP は SW-DP (DPIDR 0x6BA02477、RM0433 §60) で、AP0 と AP1 は core の system view への AHB-AP (AP1 は同じ view を共有し、D3 domain の分離は模擬しない)、AP2 は debug APB の APB-AP である。probe-rs の STM32H7 sequence は attach 時に AP2 から DBGMCU_CR (0xE00E1004) を設定するので、debug APB の DBGMCU は既存の DBGMCU model (0x5C001000) と同じ実体を指す。ROM table は実機の 2 段構成で、AP0 の BASE が ST の MCU ROM table (0xE00FE000、設計者 ST、part 0x450) を指し、そこから Cortex-M7 の PPB ROM table (0xE00FF000、part 0x4C7: SCS、DWT、FPB) をたどる。debug APB の ROM table と component (SWO、trace funnel、TPIU は識別情報だけ) は AP2 の 0xE00E0000 と AP0 の 0x5C000000 の両方から同じ内容に見える。humility は CPUID の後に 0xE00FE000 の設計者と part で chip を判定し、0x5C000000 の ROM table をたどるので、`humility probe` は "STM32H7, revision 0x2003" を表示する。probe-rs 0.31 の BMP driver は AP2 宛ての memory packet でも APSEL を 0 にして送るため、AP0 への debug APB の page の access は AP2 の view に回す。CoreDebug (DHCSR / DCRSR / DCRDR / DEMCR)、DFSR、FPB rev 2、AIRCR の SYSRESETREQ (DEMCR.VC_CORERESET なら reset vector で halt) は session 側に持ち、H743 の保存状態には入れない。FPB の有効な comparator は DebugTarget の breakpoint になり、実行中は 1000 tick ずつ `run_until_stop` を呼ぶ。
 
@@ -679,7 +671,7 @@ humility は command ごとに接続し直すので、`--bmp-keep-alive` で ser
 
 ### 9.4 ARM debug fabric emulation
 
-目標3（probe-rs 接続）の基盤として、ARM CoreSight debug レジスタを実装する。これらのレジスタは全 Cortex-M 共通であり、`core/src/arm/` に配置する。GDB RSP は DebugTarget に直接マッピングするため、この層は probe-rs 接続パス専用である。
+CoreDebug の共通レジスタは `core/src/arm/` にある。RP2040 と STM32 の各 SoC がコアへの接続と FPB の動作を定め、STM32 の共通処理は `soc/stm32-mainline/src/bmp.rs` に置く。GDB は DebugTarget を直接操作する。
 
 - CoreDebug: DHCSR（halt/run/step 制御、0xA05F キー検証）、DCRSR（レジスタ選択、ARMv6-M は 5bit REGSEL）、DCRDR（レジスタデータ）、DEMCR（debug event 制御）
 - FPB/BPU: 4 comparator（Cortex-M0+）、BP_MATCH による halfword 粒度ブレークポイント
@@ -702,7 +694,7 @@ RTT の本質は「メモリ上の ring buffer をポーリングする」だけ
 
 #### 副経路: probe-rs 経由
 
-mimop-probe Plugin 経由で probe-rs の RTT/defmt 機能を使用。ネイティブ CLI モードで利用。
+外部の probe-rs は BMP 接続を通じて RTT のメモリを読み取る。
 
 ### 9.6 将来の実機接続
 
@@ -713,13 +705,12 @@ mimop-probe Plugin 経由で probe-rs の RTT/defmt 機能を使用。ネイテ�
 - dual-core の RSP thread モデルは Phase G-1 で固定する。後から変更すると全層に影響する。
 - LLDB は Tier 2 対応。LLDB ≤22.1.1 では `thumb*` + M-profile sub-arch triple で DisassemblerLLVMC 初期化が失敗する問題を確認済み（`armv6m` triple で回避）。
 - Cortex-M0+ は HW breakpoint/watchpoint の数が限られている。機能制限を最初から定義する。
-- probe-rs の Plugin API (probe driver 登録) は v0.31.0 (2026-01-17) には存在しない。2026-03 に git main に追加済みだが未リリース。mimop-probe の実装時にはリリース状況に注意が必要。
-- BMP remote は独自 ASCII プロトコルであり、GDB RSP server の資産は再利用できない。BMP remote server と mimop-probe が CoreSight/DAP の実装を二重化しないよう、§9.4 の ARM debug fabric を共通基盤として使う。
+- BMP の SWD 転送と GDB のレジスタパケットは別々に検証する。
 - BMP remote の実態: probe-rs の BMP ドライバは ADIv5 高レベルコマンド（`Ad/Aa/AA/Am/AM`）と SWD wire-level ビット操作（`So/Si`）の両方を使う。SWD wire-level は接続初期化（line reset, DPIDR read）と debug_port_connect で必須。SWD フレーム解析（header parse, turnaround, ACK, DATA, parity）が正確に必要。
-- BMP remote の multidrop: RP2040 は SWD multidrop を使い、core0/core1/rescue の 3 つの DP を持つ。probe-rs の RP2040 vendor sequence は reset 時に core1 DP と rescue DP に Multidrop アドレスでアクセスする。`probe-rs info` と `probe-rs attach` は Default DP のみで動作するが、`probe-rs run` (flash) には multidrop TARGETSEL switching が必要。
+- BMP remote の multidrop: RP2040 は SWD multidrop を使い、core0/core1/rescue の 3 つの DP を持つ。probe-rs の RP2040 vendor sequence は reset 時に core1 DP と rescue DP に Multidrop アドレスでアクセスする。`probe-rs info` と `probe-rs attach` は Default DP のみで動作するが、`probe-rs run` (flash) には multidrop TARGETSEL switching が必要。エミュレータで選択できるのは core0 と core1 であり、rescue DP はモデル化していない。
 - BMP remote の flash 回避: custom chip definition (`mimop-bmp-chip.yaml`) で XIP/SRAM を RAM としてマップし、flash algorithm と RP2040 vendor sequence (multidrop reset) を回避。probe-rs は RAM download + AIRCR reset で firmware を書き込む。
 - BMP remote の DHCSR ステートマシン: probe-rs は step 後に `C_HALT=0, C_STEP=0` を書き込む。実ハードウェアでは一瞬 Debug state を抜けるが次の SWD トランザクションまでに再突入する。エミュレータでは step 後に内部的に `C_HALT=1` を設定し、明示的な `C_HALT 1→0` 遷移で resume する。`C_DEBUGEN` クリアも Debug state exit として処理。
-- BMP remote の SCS レジスタ: MEM-AP 経由の AIRCR (SYSRESETREQ)、VTOR 書き込みを BMP server でインターセプトする必要がある。`is_debug_reg` の範囲を `0xE000_ED00..=0xE000_EDFC` に拡張し、DRW read/write パスも統一。
+- RP2040 の MEM-AP 経由の AIRCR (SYSRESETREQ) と VTOR の書き込みは `soc/rp2040/src/bmp_server/fabric.rs` で扱う。
 - defmt-decoder は std 依存。ブラウザ WASM 統合の実現方法は別途検証が必要。
 
 ### 9.8 ARM semihosting と cargo runner

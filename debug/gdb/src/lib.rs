@@ -1,4 +1,8 @@
-//! Cortex-M GDB RSP and LLDB integration (DESIGN.md §9.2).
+//! Wrap a Cortex-M system in [`GdbTarget`] and pass it to gdbstub with [`EventLoop`].
+//! The system supplies [`DebugTarget`] operations and a
+//! [`CortexMDebug`](mimop_cortex_m::debug::CortexMDebug) profile and active cores.
+//! This crate translates GDB and LLDB requests, register packets, target XML
+//! and stop replies. The caller owns the connection and the SoC executes instructions.
 use core::{marker::PhantomData, num::NonZeroUsize};
 use gdbstub::arch::{Arch, BreakpointKind, RegId, Registers};
 use mimop_core::debug::{DebugTarget, arm_reg};
