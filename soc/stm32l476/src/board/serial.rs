@@ -1,5 +1,5 @@
 use super::*;
-impl NucleoL476rgSystem {
+impl<W: Wiring> Board<W> {
     pub(super) fn uart_config(&self) -> Option<UartLineConfig> {
         let id = UsartId::Usart2;
         let u = self.system.bus().usart(id);
@@ -52,7 +52,7 @@ impl NucleoL476rgSystem {
     }
 }
 
-impl NucleoL476rgSystem {
+impl<W: Wiring> Board<W> {
     pub(super) fn push_uart_rx_paced_with_error(
         &mut self,
         index: u8,

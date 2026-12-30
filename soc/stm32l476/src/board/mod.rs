@@ -31,9 +31,17 @@ const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
 
 const HSE_HZ: u32 = 8_000_000;
 
+pub trait Wiring: Sized {
+    const ID: &'static str;
+    const LED_PIN: u8;
+    const SCHEMA_VERSION: u32 = 10;
+    fn connect(_board: &mut Board<Self>) {}
+}
+
 /// X2 supplies the LSE.
 /// UM1724 §6.7.1: MB1136 C-02 and later route the 8 MHz ST-LINK MCO to OSC_IN.
-pub struct NucleoL476rgSystem {
+pub struct Board<W> {
+    wiring: std::marker::PhantomData<W>,
     components: Vec<(BusComponentSpec, u8)>,
     system: Stm32l476System,
     host_drive: GpioDrive,
@@ -42,7 +50,7 @@ pub struct NucleoL476rgSystem {
     next_rx_start: u64,
     firmware_fingerprint: Option<[u8; 32]>,
 }
-impl NucleoL476rgSystem {
+impl<W: Wiring> Board<W> {
     fn bonded(pin: u8) -> bool {
         pin < 64 && PADS & (1 << pin) != 0
     }
@@ -53,6 +61,7 @@ impl NucleoL476rgSystem {
     /// Connect the 8 MHz ST-LINK clock to OSC_IN. Restoring a state adopts its wiring.
     pub fn with_st_link_mco(enabled: bool) -> Self {
         let mut board = Self {
+            wiring: std::marker::PhantomData,
             components: Vec::new(),
             system: Stm32l476System::with_oscillators(true, enabled.then_some(HSE_HZ)),
             host_drive: GpioDrive::default(),
@@ -62,6 +71,7 @@ impl NucleoL476rgSystem {
             firmware_fingerprint: None,
         };
         board.apply_inputs();
+        W::connect(&mut board);
         board
     }
     pub fn wire_usb_pa11_pa12(&mut self) {
@@ -115,16 +125,16 @@ impl NucleoL476rgSystem {
     }
     pub fn led_on(&self) -> bool {
         let gpio = self.system.bus().gpio(PortId::A);
-        (gpio.config(gpio_reg::MODER) >> (u32::from(LED_PIN) * 2)) & 3 == 1
-            && gpio.pad_levels() & (1 << LED_PIN) != 0
+        (gpio.config(gpio_reg::MODER) >> (u32::from(W::LED_PIN) * 2)) & 3 == 1
+            && gpio.pad_levels() & (1 << W::LED_PIN) != 0
     }
 }
-impl Default for NucleoL476rgSystem {
+impl<W: Wiring> Default for Board<W> {
     fn default() -> Self {
         Self::new()
     }
 }
-impl mimop_core::board::BoardDebug for NucleoL476rgSystem {
+impl<W: Wiring> mimop_core::board::BoardDebug for Board<W> {
     fn profile(&self) -> mimop_core::board::Profile<'_> {
         mimop_core::board::Profile::Instructions(self.system.executed_instructions())
     }
@@ -137,7 +147,7 @@ impl mimop_core::board::BoardDebug for NucleoL476rgSystem {
             .map(u64::from)
     }
 }
-impl BoardSystem for NucleoL476rgSystem {
+impl<W: Wiring> BoardSystem for Board<W> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let result = self.system.load_elf(data);
         // A reset-vector error occurs after the new bus replaces the old one.
@@ -147,6 +157,7 @@ impl BoardSystem for NucleoL476rgSystem {
         let loaded = result.map_err(|e| e.to_string())?;
         self.next_rx_start = 0;
         self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
+        W::connect(self);
         self.apply_inputs();
         Ok(LoadResult {
             segments_loaded: loaded.segments_loaded,
@@ -204,7 +215,7 @@ impl BoardSystem for NucleoL476rgSystem {
     }
 
     fn board_name(&self) -> &'static str {
-        "nucleo-l476rg"
+        W::ID
     }
 
     fn fault_policy(&self) -> Option<FaultPolicy> {
@@ -239,7 +250,7 @@ impl BoardSystem for NucleoL476rgSystem {
     }
 }
 
-impl RttMemory for NucleoL476rgSystem {
+impl<W: Wiring> RttMemory for Board<W> {
     fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
         let range = SRAM;
         let Some(offset) = addr.checked_sub(range.sram_base) else {
@@ -270,7 +281,7 @@ impl RttMemory for NucleoL476rgSystem {
         count
     }
 }
-impl BoardInput for NucleoL476rgSystem {
+impl<W: Wiring> BoardInput for Board<W> {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if index == 0 {
             self.system
@@ -408,7 +419,7 @@ impl BoardInput for NucleoL476rgSystem {
         Ok(())
     }
 }
-impl BoardSignals for NucleoL476rgSystem {
+impl<W: Wiring> BoardSignals for Board<W> {
     fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
         if index != 0 {
             return Vec::new();
@@ -480,7 +491,7 @@ impl BoardSignals for NucleoL476rgSystem {
     fn pin_by_name(&self, name: &str) -> Option<u8> {
         let n = name.trim().to_ascii_uppercase();
         match n.as_str() {
-            "LD2" | "LED" => return Some(LED_PIN),
+            "LD2" | "LED" => return Some(W::LED_PIN),
             "B1" | "USER" => return Some(BUTTON_PIN),
             "TX" | "VCP_TX" => return Some(VCP_TX_PIN),
             "RX" | "VCP_RX" => return Some(VCP_RX_PIN),
@@ -520,7 +531,7 @@ use crate::{
     i2c::{I2cComponent, I2cId, I2cPort},
     spi::{SpiComponent, SpiId, SpiPort},
 };
-impl NucleoL476rgSystem {
+impl<W: Wiring> Board<W> {
     /// Instance connection bypasses the AF pads. Optional GPIO CS is active low.
     pub fn attach_spi_component(
         &mut self,

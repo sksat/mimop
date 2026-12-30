@@ -1,13 +1,10 @@
-use crate::board::NucleoL476rgSystem;
+use super::{Board, Wiring};
 use crate::{state::Stm32l476State, system::Stm32l476System};
 use mimop_components::bus_wiring::PinWiring;
 use mimop_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
-
-const BOARD_ID: &str = "nucleo-l476rg";
-const SCHEMA_VERSION: u32 = 10;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoL476rgState {
@@ -20,13 +17,13 @@ struct NucleoL476rgState {
     next_rx_start: u64,
 }
 
-impl SaveState for NucleoL476rgSystem {
+impl<W: Wiring> SaveState for Board<W> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         encode_state_with(
             mimop_core::state::StateMeta {
-                id: BOARD_ID,
+                id: W::ID,
                 variant: &[],
-                schema_version: SCHEMA_VERSION,
+                schema_version: W::SCHEMA_VERSION,
                 firmware_fingerprint: self.firmware_fingerprint,
             },
             &NucleoL476rgState {
@@ -43,7 +40,7 @@ impl SaveState for NucleoL476rgSystem {
     }
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
         let (header, state): (_, NucleoL476rgState) =
-            decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
+            decode_state(bytes, W::ID, W::SCHEMA_VERSION)?;
         if !header.variant.is_empty()
             || !state.soc.lse_present()
             || !matches!(state.soc.hse_hz(), None | Some(crate::board::HSE_HZ))
@@ -62,6 +59,7 @@ impl SaveState for NucleoL476rgSystem {
         }
         let system = Stm32l476System::from_state(state.soc)?;
         let restored = Self {
+            wiring: std::marker::PhantomData,
             components: state.components,
             system,
             host_adc: state.host_adc,
@@ -81,7 +79,7 @@ impl SaveState for NucleoL476rgSystem {
     }
 }
 
-impl NucleoL476rgSystem {
+impl<W: Wiring> Board<W> {
     pub fn fork(&self) -> Result<Self, StateError> {
         let mut copy = Self::new();
         copy.restore_state(&self.save_state()?)?;
