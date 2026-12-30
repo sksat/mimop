@@ -14,7 +14,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-scenario = ["dep:mimop-scenario", "dep:serde_json"]
+scenario = ["dep:mimop-scenario"]
 
 [dependencies]
 mimop-core = { path = "../../core", version = "0.1.0" }
@@ -44,16 +44,13 @@ wasm-bindgen = "0.2"
 console_error_panic_hook = "0.1"
 mimop-scenario = { path = "../../scenario", features = ["ts"], optional = true }
 mimop-wave = { path = "../../wave" }
-serde_json = { version = "1", optional = true }
+serde_json = "1"
+mimop-project = { path = "../../project", version = "0.1.0" }
 
 [dev-dependencies]
 crc32fast.workspace = true
 mimop-testkit = { path = "../../testkit" }
 wasm-bindgen-test = "0.3"
-# UI-6: gpio_snapshot_json shape tests parse the emitted JSON to guard
-# against key-order drift. Kept dev-only to avoid inflating the WASM
-# payload (the runtime uses a hand-rolled builder, no serde on the hot path).
-serde_json = "1"
 
 [package.metadata.wasm-pack.profile.release]
 # wasm-opt is disabled. Measured 2026-11-23 (Node/V8, binaryen 126, release

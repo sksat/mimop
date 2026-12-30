@@ -7,16 +7,17 @@ const COMPONENT: &str = "[[components]]\nid='key'\ntype='button'\nname='Key'\npi
 #[test]
 fn in_memory_files_and_wiring() {
     let text = format!(
-        "{BASE}{COMPONENT}[[components]]
+        "{BASE}position={{x=-50,y=0}}
+{COMPONENT}position={{x=1,y=2.5}}
+[[components]]
 id='mem'
 board='main'
 type='24c02'
 address=0x50
 bus=1
 pins={{sda='PB9',scl='PB8'}}
-[layout.key]
-x=1
-y=2.5
+[view]
+show='components'
 [scenario]
 file='test.ts'
 seed=9"
@@ -37,7 +38,9 @@ seed=9"
         p.components[1].1,
         "24c02@0x50,scl=PB8,sda=PB9,i2c=1".parse().unwrap()
     );
-    assert_eq!(p.layout["key"].y, 2.5);
+    assert!(p.components_only);
+    assert_eq!(p.positions["main"].x, -50.0);
+    assert_eq!(p.positions["key"].y, 2.5);
 }
 
 #[test]
@@ -61,6 +64,12 @@ fn diagnostics() {
             "key",
         ),
         (format!("{BASE}{COMPONENT}board='absent'"), "absent"),
+        (format!("{BASE}[view]\nshow='bad'"), "bad"),
+        (format!("{BASE}position={{x=nan,y=0}}"), "finite"),
+        (
+            format!("{BASE}{COMPONENT}{}", COMPONENT.replace("key", "other")),
+            "duplicate name",
+        ),
         (format!("{BASE}[layout.unknown]\nx=1\ny=2"), "unknown"),
     ] {
         let e = parse(&input, |_, _| Ok(())).unwrap_err();

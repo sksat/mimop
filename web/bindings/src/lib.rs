@@ -2,6 +2,7 @@ mod boot_config;
 mod bridge;
 #[cfg(test)]
 mod ethernet_tests;
+mod project;
 #[cfg(feature = "scenario")]
 mod scenario;
 

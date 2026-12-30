@@ -22,11 +22,12 @@ the directory or its `mimop.toml`. Passing a firmware file runs it directly.
 | `[[boards]]` | Exactly one. Give it an `id`, `type` (the `--board` value) and `firmware` path. |
 | Board options | Integer `load_addr` for raw binaries, `revision`, `errata` (e.g. `["RP2350-E2=off"]`), `boot` (`direct` or `rom-flash`), `mmio` (`strict` or `lenient`). |
 | `[[components]]` | Unique `id`, `type` and `pins` (e.g. `{ pin = "GP2" }`). Optional `board` selects the board by id. |
-| Component options | As supported by `--component`, use integers for `address`, `bus` (instance number), `width`, `height`. Controls require `name` and accept `active` (`low` or `high`). |
+| Component options | As supported by `--component`, use integers for `address`, `bus` (instance number), `width`, `height`. Controls require a unique `name` and accept `active` (`low` or `high`). |
 | `[scenario]` | Required `file` path and optional integer `seed`. |
-| `[layout.ID]` | Numeric `x`, `y` for drawing a component. Ignored during execution. |
+| Board and component positions | Optional `position = { x = 0, y = 0 }` gives the centre in CSS pixels at 100% zoom. Only differences matter. |
+| `[view]` | Set `show = "components"` to start with the board and wires hidden. |
 
-Use relative paths within the directory. Avoid `..` and links outside it.
+Execution ignores positions and the view. Use relative paths within the directory. Avoid `..` and links outside it.
 Supply the ROM separately with `--bootrom FILE` for `rom-flash`.
 
 Command-line values replace project settings, including the whole errata

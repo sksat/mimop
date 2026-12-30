@@ -2434,6 +2434,7 @@ dependencies = [
  "mimop-nucleo-g071rb",
  "mimop-nucleo-h743zi2",
  "mimop-nucleo-l476rg",
+ "mimop-project",
  "mimop-rp-common",
  "mimop-rp-pico",
  "mimop-rp-pico2",

@@ -14,7 +14,8 @@ pub struct Project<F> {
     pub firmware: F,
     pub components: Vec<(String, ComponentSpec)>,
     pub scenario: Option<(F, Option<u64>)>,
-    pub layout: BTreeMap<String, Position>,
+    pub components_only: bool,
+    pub positions: BTreeMap<String, Position>,
 }
 
 #[derive(Deserialize)]
@@ -30,8 +31,19 @@ struct Manifest {
     #[serde(default)]
     components: Vec<Component>,
     scenario: Option<Scenario>,
-    #[serde(default)]
-    layout: BTreeMap<String, Position>,
+    view: Option<View>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct View {
+    show: Show,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Show {
+    Components,
 }
 
 // Reject even an incomplete second board before decoding its options.
@@ -70,6 +82,7 @@ pub struct Board {
     #[serde(default)]
     pub errata: Vec<String>,
     pub boot: Option<String>,
+    pub position: Option<Position>,
     pub mmio: Option<String>,
 }
 
@@ -80,7 +93,7 @@ struct Scenario {
     seed: Option<u64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Position {
     pub x: f64,
@@ -90,6 +103,7 @@ pub struct Position {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Component {
+    position: Option<Position>,
     id: Spanned<String>,
     #[serde(rename = "type")]
     kind: String,
@@ -177,6 +191,18 @@ pub fn parse<F>(
     if board.id.trim().is_empty() || board.kind.trim().is_empty() || m.name.trim().is_empty() {
         return Err("mimop.toml: name, boards.id and boards.type must be nonempty".into());
     }
+    let mut positions = BTreeMap::new();
+    let mut place = |id: &str, position: Option<Position>| {
+        if let Some(at) = position {
+            if !at.x.is_finite() || !at.y.is_finite() {
+                return Err(format!("mimop.toml: {id}: expected finite position"));
+            }
+            positions.insert(id.to_owned(), at);
+        }
+        Ok(())
+    };
+    place(&board.id, board.position)?;
+    let mut names = HashSet::new();
     let mut ids = HashSet::new();
     let mut components = Vec::new();
     for component in m.components {
@@ -196,15 +222,16 @@ pub fn parse<F>(
         {
             return Err(format!("{context}: unknown board '{b}'"));
         }
+        place(id, component.position)?;
+        if let Some(name) = &component.name
+            && !names.insert(name.clone())
+        {
+            return Err(format!("{context}: duplicate name '{name}'"));
+        }
         components.push((
             id.clone(),
             component.spec().map_err(|e| format!("{context}: {e}"))?,
         ));
-    }
-    for id in m.layout.keys() {
-        if !ids.contains(id) {
-            return Err(format!("mimop.toml: layout.{id}: unknown component"));
-        }
     }
     let mut file = |asset, path: &str| {
         let key = match asset {
@@ -235,6 +262,12 @@ pub fn parse<F>(
         firmware,
         components,
         scenario,
-        layout: m.layout,
+        positions,
+        components_only: matches!(
+            m.view,
+            Some(View {
+                show: Show::Components
+            })
+        ),
     })
 }
