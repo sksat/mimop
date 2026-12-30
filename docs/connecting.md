@@ -106,30 +106,71 @@ picture is black while the display or its backlight is off.
 
 ### Components written in Rust
 
-The [Pico and Nucleo-F411RE example](../mimop/tests/external_components.rs)
-uses two components defined by the host. Load the firmware before attaching them.
+A Rust program that uses the [`mimop` crate](testing.md#test-from-rust) can connect SPI and
+I2C components of its own, on every RP and STM32 board. This one is an I2C temperature
+sensor that answers each read with the next two bytes of its reading:
 
-1. Implement `mimop::components::external::Component` and either
-   `spi_target::SpiTarget` or `i2c_target::I2cTarget` from the same crate.
-   The type needs `Debug`, `Send`, `Sync` and an independent `Clone`.
-   Give each instance a unique, stable ID (1–255 bytes).
-2. Return board pin names from `pins()`. For SPI, declare SCK, MOSI or MISO
-   (or both), and optional active-low CS. For I2C, declare SCL and SDA and
-   return the address (`0x08`–`0x77`) from `address()`.
-3. Pass the boxed target to `attach_spi_target` or `attach_i2c_target`.
-   On STM32, import `bus_wiring::PinWiring` and call the method on the board.
-   On RP, call it on `board.soc_mut().periph`.
-4. To support `SaveState::save_state`, implement `save` and `restore`.
-   Include any partial command or pending reply in the bytes (up to 2 MiB).
-   Validate the bytes in `restore` and change `version()` when the format changes.
-   The default `save` makes saving the board fail with the component ID.
-5. Register a factory for each ID with `external::Registry::register_spi` or
-   `register_i2c`. Each call to the factory must produce a fresh component
-   with the original settings. Use `registry.restore(&mut board, &bytes)`.
-   The running board changes only after all components and routes validate.
+```rust
+use mimop::boards::nucleo_f411re::NucleoF411reSystem;
+use mimop::components::{bus_wiring::PinWiring, external::Component, i2c_target::I2cTarget};
+use mimop::core::{board::BoardSystem, bus_component::BusSignal, time::Tick};
 
-This API is for Rust hosts. The CLI, project files and web UI can only select
-built-in models. GPIO-only extensions and custom displays are unsupported.
+#[derive(Clone, Debug)]
+struct Thermometer {
+    reading: [u8; 2],
+    next: usize,
+}
+
+impl Component for Thermometer {
+    fn id(&self) -> &str {
+        "thermometer"
+    }
+    fn version(&self) -> u32 {
+        1
+    }
+    fn pins(&self) -> Vec<(BusSignal, String)> {
+        vec![(BusSignal::Scl, "PB8".into()), (BusSignal::Sda, "PB9".into())]
+    }
+}
+
+impl I2cTarget for Thermometer {
+    fn address(&self) -> u8 {
+        0x48
+    }
+    fn start(&mut self) {
+        self.next = 0;
+    }
+    fn write(&mut self, _byte: u8) -> bool {
+        true // acknowledge
+    }
+    fn read(&mut self) -> u8 {
+        let byte = self.reading[self.next % 2];
+        self.next += 1;
+        byte
+    }
+    fn stop(&mut self) {}
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut board = NucleoF411reSystem::new();
+    board.load_firmware(&std::fs::read("fw.elf")?)?;
+    board.attach_i2c_target(Box::new(Thermometer { reading: [0x19, 0x80], next: 0 }))?;
+    board.run_until(Tick(16_000_000)); // 1 s at 16 MHz
+    print!("{}", String::from_utf8_lossy(&board.drain_uart_tx(0)));
+    Ok(())
+}
+```
+
+- Load the firmware first. Loading replaces the board together with its components.
+- An SPI component implements `spi_target::SpiTarget`. Its `pins()` are `Sck`, `Mosi`,
+  `Miso` or both, and optionally `Cs` (active low).
+- On the RP boards, call the method on `board.soc_mut().periph`. `PinWiring` is not needed.
+- To save the state of the board, also implement `save` and `restore` of `Component`. Then
+  load the state with an `external::Registry`, which creates the components again by `id`.
+
+[external_components.rs](../mimop/tests/external_components.rs) has an SPI component, a Pico
+and a state saved during a transfer. A component of your own cannot be selected in
+`--component`, `mimop.toml` or the browser client, and displays are limited to `st7789`.
 
 ## I2C targets on the RP boards
 

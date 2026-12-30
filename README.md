@@ -311,12 +311,6 @@ The same state always continues in the same way, so a state saved just before a 
 reproduces it. In the browser, Share saves a snapshot, Firmware opens it, and a link can
 carry one. [Save and restore](https://github.com/sksat/mimop/blob/main/docs/debugging.md#save-and-restore) has the details.
 
-## Rust library
-
-You can attach your own SPI or I2C component to an RP or STM32 board.
-The [Rust example](https://github.com/sksat/mimop/blob/main/mimop/tests/external_components.rs)
-shows how to declare the pins and resume a transfer from a saved board.
-
 ## Scenarios
 
 Test scenarios are written in TypeScript. They wait for UART output or a pin change,
@@ -395,6 +389,7 @@ assert_eq!(emu.led_on(), Some(true));
 
 [Test from Rust](https://github.com/sksat/mimop/blob/main/docs/testing.md#test-from-rust) has the
 setup and the other methods.
+You can also connect [SPI and I2C components written in Rust](https://github.com/sksat/mimop/blob/main/docs/connecting.md#components-written-in-rust).
 
 ## Projects
 
