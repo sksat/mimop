@@ -98,6 +98,7 @@ Web 版は Cloudflare Workers の静的ファイル配信で公開する。設�
 - [ ] 公開するときに `SITE_DEPLOY_ENABLED` を `true` にする。次に `main` の CI が成功すると deploy される。
 
 fork からの pull request には secret が渡らないため、preview を作らない。
+preview をやめるときは、`PREVIEW_DEPLOY_ENABLED` を消したうえで、残った preview を Worker `mimop-staging` ごと Cloudflare で削除する。variable を消した後は、pull request を閉じても自動では削除されない。
 
 ### 4. crates.io の設定 (初回 release 用の token)
 
