@@ -2,7 +2,7 @@
 
 Deterministic firmware coverage and virtual-time profiling for mimop.
 
-`Collector` implements `mimop_core::exec_observe::ExecObserver` and is fed by `BoardSystem::step_one_observed`. It counts every retired instruction per byte address (exact) and keeps a per-core shadow call stack built from decoded call instructions (Thumb `BL`/`BLX`, AVR `CALL`/`RCALL`/`ICALL`/`EICALL`), return addresses and exception entries (best effort).
+`Collector` implements `mimop::exec_observe::ExecObserver` and is fed by `Board::step_one_observed`. It counts every retired instruction per byte address (exact) and keeps a per-core shadow call stack built from decoded call instructions (Thumb `BL`/`BLX`, AVR `CALL`/`RCALL`/`ICALL`/`EICALL`), return addresses and exception entries (best effort).
 
 Exports:
 

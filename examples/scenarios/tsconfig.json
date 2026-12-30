@@ -5,7 +5,7 @@
     "target": "ES2020",
     "module": "ESNext",
     "baseUrl": ".",
-    "paths": { "mimop-scenario": ["../../scenario/mimop-scenario.d.ts"] }
+    "paths": { "mimop-scenario": ["../../scenario-ts/mimop-scenario.d.ts"] }
   },
-  "include": ["*.ts", "../../scenario/tests/types/*.ts"]
+  "include": ["*.ts", "../../scenario-ts/tests/types/*.ts"]
 }

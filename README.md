@@ -31,16 +31,16 @@ incompatibly.
 
 ## Quick start
 
-Once mimop is published on crates.io, you can use `cargo binstall mimop`
-to install the prebuilt CLI on supported platforms. Run `mimop --license-notice`
-to read its third-party licenses.
+Install the `mimop` command with `cargo install mimop-cli` or use
+`cargo binstall mimop-cli` for a prebuilt binary on supported platforms.
+Run `mimop --license-notice` on a prebuilt binary to read its third-party licenses.
 
 To build from this checkout and run the example, you need Rust 1.101 or later.
 
 ```sh
 git clone https://github.com/sksat/mimop
 cd mimop
-cargo install --path mimop --locked
+cargo install --path cli --locked
 
 # Build a small Raspberry Pi Pico firmware and run it
 rustup target add thumbv6m-none-eabi
@@ -374,13 +374,13 @@ then rise, and `pressed` follows.
 
 ## Using mimop as a Rust library
 
-The `mimop` crate runs an emulated board inside a Rust program, for example in a test:
+Add `mimop` and the crate for your board to your program. For a Raspberry Pi Pico, use `mimop-pico`.
 
 ```rust
 use mimop::{Emulator, scenario::uart};
 use std::time::Duration;
 
-let mut emu = Emulator::new("pico")?;
+let mut emu = Emulator::new(mimop_pico::Pico::new)?;
 emu.load_firmware(&std::fs::read("fw.elf")?)?;
 emu.run(|s| async move {
     s.wait(uart(0).line("ready")).within(Duration::from_millis(10)).await?;

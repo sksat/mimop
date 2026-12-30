@@ -41,7 +41,7 @@ export const MAX_UART_PORTS = 3;
  * provide a second console.
  *
  * `arduino-uno` is `[0]` because the ATmega328P genuinely has one USART;
- * `BoardSystem::drain_uart_tx` returns empty for every other index
+ * `Board::drain_uart_tx` returns empty for every other index
  * there, so listing more ports would only render dead panes.
  */
 export const BOARD_UART_PORTS: Record<Board, readonly number[]> = {

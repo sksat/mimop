@@ -28,12 +28,13 @@ for the architecture and lists the remaining work per phase in §14.
 
 | Directory | Crates |
 |---|---|
-| `core/` | Scheduler, bus and board interfaces that all chips share |
+| `mimop/src/` | Scheduler, bus and board interfaces that all chips share |
 | `soc/` | One emulator per chip, plus what the RP and STM32 families share |
 | `board/` | One crate per board: wiring, LEDs, buttons |
-| `components/` | External components and pin connections |
-| `record/`, `coverage/`, `scenario/` | Timed inputs and recordings, coverage and profiles, Rust and TypeScript scenarios |
-| `mimop/` | The Rust library, project loader and `mimop` command |
+| `mimop/src/components/` | External components and pin connections |
+| `mimop/src/record/`, `coverage/`, `mimop/src/scenario/`, `scenario-ts/` | Timed inputs and recordings, coverage and profiles, Rust and TypeScript scenarios |
+| `mimop/` | The Rust library and project loader |
+| `cli/` | The `mimop` command, board registry and web bridge |
 | `web/` | The browser version; `web/bindings/` is its WebAssembly crate |
 | `testkit/`, `perf/` | Test helpers, performance measurements |
 
@@ -47,9 +48,9 @@ need, without `--recursive`. The RP2040 and RP2350 firmware tests need
 |---|---|---|
 | CPU instruction tests | `soc/*/tests/fixtures/` | TOML fixtures |
 | Executable instruction specs | `soc/*/src/isa_spec/` | Rust (`InstructionSpec`), checked with proptest |
-| Peripheral contract tests | `soc/*/src/**`, `components/` | Rust unit tests / macros |
+| Peripheral contract tests | `soc/*/src/**`, `mimop/src/components/` | Rust unit tests / macros |
 | Firmware integration tests | `soc/*/tests/`, `board/*/tests/` | small assembly / C / Rust firmware built at test time |
-| Operating systems | [`mimop/tests/`](mimop/tests/README.md) | pinned Zephyr, F Prime, Tock and Hubris sources |
+| Operating systems | [`cli/tests/`](cli/tests/README.md) | pinned Zephyr, F Prime, Tock and Hubris sources |
 | Web UI | `web/src/**/*.test.ts(x)`, `web/e2e/` | vitest, Playwright |
 
 ## Required checks

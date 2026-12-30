@@ -75,12 +75,12 @@ jobs:
       - uses: actions/cache@v6.1.0
         with:
           path: target/zephyr
-          key: zephyr-elf-${{ inputs.smoke && 'smoke' || 'full' }}-${{ matrix.shard }}-${{ steps.pins.outputs.digest }}-${{ hashFiles('mimop/tests/zephyr/cases.toml', 'mimop/tests/zephyr/overlays/*', 'scripts/zephyr-sdk.sh', 'scripts/zephyr-requirements.txt', 'testkit/src/os_layer.rs', 'testkit/src/zephyr*.rs', 'testkit/src/zephyr/*.rs') }}
+          key: zephyr-elf-${{ inputs.smoke && 'smoke' || 'full' }}-${{ matrix.shard }}-${{ steps.pins.outputs.digest }}-${{ hashFiles('cli/tests/zephyr/cases.toml', 'cli/tests/zephyr/overlays/*', 'scripts/zephyr-sdk.sh', 'scripts/zephyr-requirements.txt', 'testkit/src/os_layer.rs', 'testkit/src/zephyr*.rs', 'testkit/src/zephyr/*.rs') }}
       - run: |
           if [[ "${{ inputs.smoke }}" == true ]]; then
             export MIMOP_ZEPHYR_SET=smoke
           fi
-          cargo test --release --locked -p mimop --test zephyr
+          cargo test --release --locked -p mimop-cli --test zephyr
         env:
           MIMOP_REQUIRE_ZEPHYR: "1"
           MIMOP_ZEPHYR_SHARD: ${{ matrix.shard }}

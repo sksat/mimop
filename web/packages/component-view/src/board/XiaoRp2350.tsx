@@ -37,7 +37,7 @@ function xiaoUserLedTransform(svg: string): string {
  *
  * UI-10: before this the board profile could not load or run firmware,
  * so it was hidden from the picker and `BoardArt` routed it to `null`.
- * With `XiaoRp2350System` delegating to `Rp2350System`, the board needs
+ * With `XiaoRp2350` delegating to `Rp2350System`, the board needs
  * a picture of its own.
  *
  * It is *not* a re-skin of the XIAO RP2040:
@@ -51,7 +51,7 @@ function xiaoUserLedTransform(svg: string): string {
  *   (hence its RGB channel readout); the RP2350 has one yellow user LED
  *   on GP25 (active-low) plus a serial WS2812 on GP22 that no on/off
  *   triple can describe. So this board takes the plain `ledOn` path and
- *   labels it accordingly, matching `XiaoRp2350System::led_states`
+ *   labels it accordingly, matching `XiaoRp2350::led_states`
  *   returning `LedStates::Single`.
  *
  * Note the RP2350 exposes 48 GPIOs but only GP0-GP28 reach the header,

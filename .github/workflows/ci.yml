@@ -325,7 +325,7 @@ jobs:
         with:
           tool: probe-rs-tools@0.31.0
       - name: Verify probe-rs flash downloads
-        run: cargo test --release --locked -p mimop --test cli_debug -- --exact mb1364_bmp_download stm32_bmp_download
+        run: cargo test --release --locked -p mimop-cli --test cli_debug -- --exact mb1364_bmp_download stm32_bmp_download
       - name: SoC equivalence suites + public-API differential (release, profile)
         run: >-
           cargo test --release --locked
@@ -343,10 +343,10 @@ jobs:
           --features mimop-rp2040/profile,mimop-rp2350/profile
           --test perf_regression -- --nocapture
       - name: PIO step vs step_reference unit tests (release)
-        # `mimop-core/profile` matches the SoC tests for mimop-core, but a
+        # `mimop/profile` matches the SoC tests for mimop, but a
         # one-package build still unifies dependency features differently,
         # so a few deps rebuild (~15 s locally); acceptable for this step.
-        run: cargo test --release --locked -p mimop-rp-common --features mimop-core/profile --lib pio
+        run: cargo test --release --locked -p mimop-rp-common --features mimop/profile --lib pio
       - name: STM32F103 and Blue Pill equivalence and E2E (release)
         run: cargo test --release --locked -p mimop-stm32f103 -p mimop-blue-pill --test cpu_slice --test batch_equivalence --test board_e2e --test hal_examples --test embassy_examples
       - name: STM32F411 and Nucleo-F411RE equivalence and E2E (release)
@@ -364,15 +364,15 @@ jobs:
           cargo test --release --locked -p mimop-stm32h743 --test batch_equivalence --test state_restore
           cargo test --release --locked -p mimop-nucleo-h743zi2 --test cube_adc --test board_e2e --test hal_examples --test embassy_examples --test fp64_loop --test freertos_e2e --test eth_firmware
           cargo test --release --locked -p mimop-nucleo-h753zi --test crypto_firmware
-          cargo test --release --locked -p mimop --test mb1364
-          cargo test --release --locked -p mimop --test cli_ethernet
+          cargo test --release --locked -p mimop-cli --test mb1364
+          cargo test --release --locked -p mimop-cli --test cli_ethernet
 
       - name: STM32L476 and Nucleo-L476RG equivalence and E2E (release)
         run: |
           cargo test --release --locked -p mimop-stm32l476 --test batch_equivalence --test low_power_contract --test dma_contract --test adc_contract
           cargo test --release --locked -p mimop-nucleo-l476rg --test board_e2e --test state_restore --test hal_examples --test embassy_examples --test freertos_e2e
 
-  # Zephyr samples and ztest suites on every Arm board (mimop/tests/zephyr.rs,
+  # Zephyr samples and ztest suites on every Arm board (cli/tests/zephyr.rs,
   # DESIGN.md "Zephyr test layer"). Zephyr and its modules are submodules
   # pinned to v4.5.1 and the revisions its west.yml names; the build uses
   # plain CMake with ZEPHYR_MODULES, so west is not installed. The ELFs are
@@ -518,7 +518,7 @@ jobs:
       # Each embassy-net run takes ~312 s in plain dev, ~23 s at opt-level 1
       # and ~13 s in release. The optimized dev build takes ~85 s and avoids thin LTO.
       - name: Build mimop CLI (dev) for scenario-equivalence
-        run: cargo build --locked -p mimop
+        run: cargo build --locked -p mimop-cli
         env:
           CARGO_PROFILE_DEV_OPT_LEVEL: "1"
       - run: pnpm test:scenario-equivalence
@@ -772,9 +772,9 @@ jobs:
       - name: CLI notices
         run: |
           # notalawyer reports license diagnostics without failing the build.
-          cargo about generate --locked --fail -c about.toml -m mimop/Cargo.toml --features license-notice --format json > /dev/null
-          python3 scripts/third_party_licenses.py cli mimop/web-ui/THIRD-PARTY-LICENSES.txt
-          cargo test --locked -p mimop --features license-notice --test license_notice
+          cargo about generate --locked --fail -c about.toml -m cli/Cargo.toml --features license-notice --format json > /dev/null
+          python3 scripts/third_party_licenses.py cli cli/web-ui/THIRD-PARTY-LICENSES.txt
+          cargo test --locked -p mimop-cli --features license-notice --test license_notice
           target/debug/mimop --license-notice > "$RUNNER_TEMP/cli.txt"
           test -s "$RUNNER_TEMP/cli.txt"
           grep '^  - clap ' "$RUNNER_TEMP/cli.txt"

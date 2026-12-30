@@ -29,8 +29,8 @@ versioned な dev-dependency (`version` を書いた dev-dependency) は package
 
 CLI バイナリと Web 版 (wasm + npm package) は第三者の Rust crate を静的に含む。MIT / Apache-2.0 / BSD は著作権表示と license 文の同梱を、MPL-2.0 は source の入手先の告知を求める。
 
-- `release.yml` の `web-ui` job で `scripts/third_party_licenses.py cli` を使い、ブラウザクライアントの npm package の表示だけを `mimop/web-ui/THIRD-PARTY-LICENSES.txt` に配置する。
-- 各 target のビルドで `license-notice` feature を有効にする。`mimop/build.rs` が notalawyer と `about.toml` で Rust crate の一覧と license 本文を生成し、npm の表示があれば末尾に加えてバイナリに埋め込む。`cargo binstall` でバイナリだけを入れても `mimop --license-notice` で全文を読める。archive の `THIRD-PARTY-LICENSES.txt` はこの出力から作り、`mimop serve` の "Licenses" link も同じ内容を返す。通常のビルドでは生成時間を省くため feature は無効で、オプションは表示されない。
+- `release.yml` の `web-ui` job で `scripts/third_party_licenses.py cli` を使い、ブラウザクライアントの npm package の表示だけを `cli/web-ui/THIRD-PARTY-LICENSES.txt` に配置する。
+- 各 target のビルドで `license-notice` feature を有効にする。`cli/build.rs` が notalawyer と `about.toml` で Rust crate の一覧と license 本文を生成し、npm の表示があれば末尾に加えてバイナリに埋め込む。`cargo binstall` でバイナリだけを入れても `mimop --license-notice` で全文を読める。archive の `THIRD-PARTY-LICENSES.txt` はこの出力から作り、`mimop serve` の "Licenses" link も同じ内容を返す。通常のビルドでは生成時間を省くため feature は無効で、オプションは表示されない。
 - Web 版は `scripts/third_party_licenses.py web` が cargo-about (`about.toml` と `about.hbs`)、npm、firmware の表示をまとめる。`ci.yml` が `web` 用を `dist/` に置き、画面の "Licenses" link から辿れる。link は build 時に `VITE_THIRD_PARTY_LICENSES=1` を与えたときだけ出る。手元の `pnpm build` は notice を作らないので link も出さない。
 - notalawyer は許可外 license でも生成を続けるため、cargo-deny と CI の `Web samples and third-party license notices` job の cargo-about で検査する。同じ job で npm package の license とファイルを検査し、CLI の出力に clap と react があることを確認する。許可する license は `deny.toml`、`about.toml`、`scripts/third_party_licenses.py` の 3 箇所で一致させる (unit test で検査)。
 
@@ -38,7 +38,7 @@ CLI バイナリと Web 版 (wasm + npm package) は第三者の Rust crate を�
 
 ## package の内容
 
-各 crate の package には `src/`、`README.md` (workspace の README)、`LICENSE` (各 crate の `LICENSE` は root の `LICENSE` への symlink) と manifest だけを入れる。テストと fixture は兄弟 crate のディレクトリにある firmware を参照し、pico-sdk 由来のファイル (BSD-3-Clause、`THIRD_PARTY_NOTICES.md`) も含むので、package には入れない。`mimop` にはさらに `build.rs`、`about.toml` (root のものの写し。Windows の checkout では symlink が使えないため)、`mimop serve` が使うブラウザクライアント (`web-ui/`) を含める。Cargo は Node.js を呼ばないので、`release.yml` の `web-ui` job がビルドし、`scripts/stage-web.py` で配置したものを package とバイナリの両方に使う。この allow-list は CI の `Publish dry-run (crates.io)` job が `scripts/release.py check-package` で検査する。
+各 crate の package には `src/`、`README.md` (workspace の README)、`LICENSE` (各 crate の `LICENSE` は root の `LICENSE` への symlink) と manifest だけを入れる。テストと fixture は兄弟 crate のディレクトリにある firmware を参照し、pico-sdk 由来のファイル (BSD-3-Clause、`THIRD_PARTY_NOTICES.md`) も含むので、package には入れない。`mimop-cli` にはさらに `build.rs`、`about.toml` (root のものの写し。Windows の checkout では symlink が使えないため)、`mimop serve` が使うブラウザクライアント (`web-ui/`) を含める。Cargo は Node.js を呼ばないので、`release.yml` の `web-ui` job がビルドし、`scripts/stage-web.py` で配置したものを package とバイナリの両方に使う。この allow-list は CI の `Publish dry-run (crates.io)` job が `scripts/release.py check-package` で検査する。
 
 ## Web 版の deploy
 
@@ -64,7 +64,7 @@ fork からの pull request には secret が渡らないため、preview を作
 
 - crates.io に同じ version がある crate は飛ばす。途中で止めても、同じコマンドで続きから進む。
 - `--before CRATE` を付けると、CRATE とそれより後の crate を出さずに終わる。
-- tag `vX.Y.Z` が付いた commit でなければ始めない。`mimop` に同梱するブラウザクライアントが `mimop/web-ui/` に無いときも始めない。
+- tag `vX.Y.Z` が付いた commit でなければ始めない。`mimop-cli` に同梱するブラウザクライアントが `cli/web-ui/` に無いときも始めない。
 - crates.io が拒否した crate は、約 10 分間隔で最大 9 回 retry する。
 
 crates.io は publish の回数を制限している。
@@ -74,7 +74,7 @@ crates.io は publish の回数を制限している。
 | 新しい名前の crate | 5 | 10 分に 1 個 |
 | 既にある crate の新しい version | 30 | 1 分に 1 個 |
 
-新しい crate を多く含むリリースは数時間かかる。`mimop` はほかの crate に依存するので最後になり、それまで `cargo install mimop` は新しい version にならない。
+新しい crate を多く含むリリースは数時間かかる。`mimop-cli` はほかの crate に依存するので最後になり、それまで `cargo install mimop-cli` は新しい version にならない。
 
 token は `cargo login` で登録する。必要な scope は `publish-update` で、crate を足すリリースでは `publish-new` も要る。
 
@@ -124,16 +124,16 @@ token は `cargo login` で登録する。必要な scope は `publish-update` �
   1. `verify`: tag が workspace version と一致すること、tag の commit が `main` 上にあること、CHANGELOG の該当節に日付があること、metadata・package 内容・`cargo publish --workspace --dry-run` を検査する。
   2. `build`: Linux x86_64 / aarch64、macOS aarch64、Windows x86_64 の `mimop` を `--locked --features license-notice` でビルドし、Linux では要求する glibc の symbol version が 2.35 以下であることを検査する。`mimop --version` で smoke test してから archive にする。
   3. `github-release`: archive と `SHA256SUMS` を添付し、CHANGELOG の該当節を本文にして GitHub Release を作る。`-` を含む tag (`v0.2.0-rc.1` 等) は prerelease になる。
-  4. `binstall` は Linux、macOS、Windows で checkout の `mimop/Cargo.toml` を `--manifest-path` に渡し、`--strategies crate-meta-data` で GitHub Release からインストールする。version と license 表示を確認する。
+  4. `binstall` は Linux、macOS、Windows で checkout の `cli/Cargo.toml` を `--manifest-path` に渡し、`--strategies crate-meta-data` で GitHub Release からインストールする。version と license 表示を確認する。
 
 ### 3. crates.io への publish
 
-- [ ] tag の commit で、`Release` workflow がビルドしたブラウザクライアントを `mimop/web-ui/` に置く。GitHub Release のバイナリに入っているものと同じになる。
+- [ ] tag の commit で、`Release` workflow がビルドしたブラウザクライアントを `cli/web-ui/` に置く。GitHub Release のバイナリに入っているものと同じになる。
 
   ```sh
   git switch --detach vX.Y.Z
-  rm -rf mimop/web-ui
-  gh run download RUN_ID -n web-ui -D mimop/web-ui   # RUN_ID は tag の Release workflow
+  rm -rf cli/web-ui
+  gh run download RUN_ID -n web-ui -D cli/web-ui   # RUN_ID は tag の Release workflow
   python3 scripts/release.py check-package --require-web-ui
   ```
 
@@ -144,7 +144,7 @@ token は `cargo login` で登録する。必要な scope は `publish-update` �
   python3 scripts/release.py publish --execute --no-verify
   ```
 
-  新しい crate が多いリリースでは、`--before mimop` を付けて先にほかの crate を出しておくと、公開日に `mimop` をすぐ出せる。先に出した crate も取り消せないので、tag を打った後に始める。
+  新しい crate が多いリリースでは、`--before mimop-cli` を付けて先にほかの crate を出しておくと、公開日に `mimop-cli` をすぐ出せる。先に出した crate も取り消せないので、tag を打った後に始める。
 
 ### 4. 失敗したとき
 
@@ -154,9 +154,9 @@ token は `cargo login` で登録する。必要な scope は `publish-update` �
 ### 5. リリース後の確認
 
 - [ ] crates.io ですべての crate が新しい version になっている (`python3 scripts/release.py publish` を `--execute` なしで実行すると、全 crate が `skip` と表示される)。
-- [ ] docs.rs で各 crate の document build が成功している (`https://docs.rs/crate/mimop-core/X.Y.Z/builds` など)。
-- [ ] 対応環境で `cargo binstall mimop` (cargo-binstall 1.21 以降) が GitHub Release からインストールし、`mimop --version` が `mimop X.Y.Z` を表示する。`mimop --license-notice` に clap と react の表示がある。
-- [ ] 素の環境で `cargo install mimop --locked` が通り、`mimop --version` が `mimop X.Y.Z` を表示する。
+- [ ] docs.rs で各 crate の document build が成功している (`https://docs.rs/crate/mimop/X.Y.Z/builds` など)。
+- [ ] 対応環境で `cargo binstall mimop-cli` (cargo-binstall 1.21 以降) が GitHub Release からインストールし、`mimop --version` が `mimop X.Y.Z` を表示する。`mimop --license-notice` に clap と react の表示がある。
+- [ ] 素の環境で `cargo install mimop-cli --locked` が通り、`mimop --version` が `mimop X.Y.Z` を表示する。
 - [ ] GitHub Release の archive を 1 つ download し、`sha256sum -c SHA256SUMS --ignore-missing` が通り、展開した `mimop --version` が動く。展開したディレクトリで `./mimop --license-notice | cmp THIRD-PARTY-LICENSES.txt -` が通る。
 - [ ] <https://mimop.dev> で board を選び、firmware (例: README の Quick start でビルドする `rp2040-rtt-hello`、または `soc/rp2040/tests/firmware/blink_simple.elf`) を load して動く。header の "Licenses" link が `THIRD-PARTY-LICENSES.txt` を開く。
 - [ ] README の badge が正しく表示される。

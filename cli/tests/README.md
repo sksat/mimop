@@ -20,7 +20,7 @@ everything.
 eval "$(scripts/zephyr-sdk.sh)"
 python3 -m venv /tmp/zv && /tmp/zv/bin/pip install -r scripts/zephyr-requirements.txt
 git submodule update --init third_party/zephyr third_party/zephyr-modules
-MIMOP_ZEPHYR_PYTHON=/tmp/zv/bin/python cargo test --release -p mimop --test zephyr
+MIMOP_ZEPHYR_PYTHON=/tmp/zv/bin/python cargo test --release -p mimop-cli --test zephyr
 ```
 
 `MIMOP_ZEPHYR_CASES=hello_world,blinky` selects cases.
@@ -49,7 +49,7 @@ eval "$(scripts/zephyr-sdk.sh)"
 eval "$(scripts/fprime.sh)"
 python3 -m venv /tmp/fp && /tmp/fp/bin/pip install -r scripts/fprime-requirements.txt
 git submodule update --init third_party/zephyr third_party/zephyr-modules
-MIMOP_ZEPHYR_PYTHON=/tmp/fp/bin/python cargo test --release -p mimop --test fprime
+MIMOP_ZEPHYR_PYTHON=/tmp/fp/bin/python cargo test --release -p mimop-cli --test fprime
 ```
 
 `MIMOP_FPRIME_CASES=boot,commands` selects cases. The `gds` case also needs
@@ -68,7 +68,7 @@ returns telemetry. Needs `arm-none-eabi-gcc` and CMake.
 ```sh
 git submodule update --init third_party/monazite
 git -C third_party/monazite submodule update --init
-cargo test --release --locked -p mimop --test c2a -- --ignored
+cargo test --release --locked -p mimop-cli --test c2a -- --ignored
 ```
 
 ## Tock and Hubris
@@ -79,8 +79,8 @@ needs `make` and elf2tab 0.13.0 (in `PATH` or `MIMOP_ELF2TAB`). A Hubris build t
 about 7 GB of scratch space.
 
 ```sh
-MIMOP_REQUIRE_TOCK=1 cargo test --release --locked -p mimop --test tock
-MIMOP_REQUIRE_HUBRIS=1 cargo test --release --locked -p mimop --test hubris
+MIMOP_REQUIRE_TOCK=1 cargo test --release --locked -p mimop-cli --test tock
+MIMOP_REQUIRE_HUBRIS=1 cargo test --release --locked -p mimop-cli --test hubris
 ```
 
 - The `MIMOP_REQUIRE_` variables turn a missing tool into a failure.

@@ -59,7 +59,7 @@ KEYWORD_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_+-]{0,19}$")
 ALLOWED_PACKAGE_FILE = re.compile(
     r"^(Cargo\.toml|Cargo\.toml\.orig|Cargo\.lock|\.cargo_vcs_info\.json"
     # src/**/*.js: JavaScript the embedded scenario engine loads with
-    # include_str! (mimop-scenario), so it is source, not a fixture.
+    # include_str! (mimop-scenario-ts), so it is source, not a fixture.
     r"|README\.md|LICENSE|src/.+\.(?:rs|js))$"
 )
 REQUIRED_PACKAGE_FILES = ("LICENSE", "README.md")
@@ -177,11 +177,11 @@ def check_package_files(name: str, files: list[str]) -> list[str]:
         f"{name}: unexpected file in package: {f}"
         for f in files
         if not ALLOWED_PACKAGE_FILE.match(f)
-        and not (name == "mimop" and re.fullmatch(
+        and not (name == "mimop-cli" and re.fullmatch(
             r"about\.toml|build\.rs|web-ui/(?:index\.html|THIRD-PARTY-LICENSES\.txt|firmware/manifest\.json|favicon\.(?:svg|ico)|apple-touch-icon\.png"
             r"|assets/[\w.-]+\.(?:js|css|svg|png|ttf|woff2))", f))
     ]
-    required_files = REQUIRED_PACKAGE_FILES + (("about.toml",) if name == "mimop" else ())
+    required_files = REQUIRED_PACKAGE_FILES + (("about.toml",) if name == "mimop-cli" else ())
     for required in required_files:
         if required not in files:
             problems.append(f"{name}: package is missing {required}")
@@ -225,7 +225,7 @@ def check_publishable_checkout(version: str, tags: set[str], web_ui: set[str]) -
     if f"v{version}" not in tags:
         raise ReleaseError(f"HEAD is not tagged v{version}")
     if web_ui != WEB_UI_FILES:
-        raise ReleaseError("mimop/web-ui has no browser client (see docs/RELEASING.md)")
+        raise ReleaseError("cli/web-ui has no browser client (see docs/RELEASING.md)")
 
 
 def crates_before(order: list[str], stop: str | None) -> list[str]:
@@ -320,8 +320,8 @@ def cmd_check_package(args) -> int:
             text=True,
         ).stdout.split()
         problems += check_package_files(name, files)
-        if name == "mimop" and args.require_web_ui and not WEB_UI_FILES.issubset(files):
-            problems.append("mimop: no browser client in web-ui/ (scripts/stage-web.py)")
+        if name == "mimop-cli" and args.require_web_ui and not WEB_UI_FILES.issubset(files):
+            problems.append("mimop-cli: no browser client in web-ui/ (scripts/stage-web.py)")
         print(f"{name}: {len(files)} files")
     for p in problems:
         print(p, file=sys.stderr)
@@ -342,7 +342,7 @@ def tags_at_head() -> set[str]:
 
 
 def staged_web_ui() -> set[str]:
-    return {f for f in WEB_UI_FILES if (ROOT / "mimop" / f).is_file()}
+    return {f for f in WEB_UI_FILES if (ROOT / "cli" / f).is_file()}
 
 
 def cmd_publish(args) -> int:

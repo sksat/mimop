@@ -54,6 +54,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.1
         with:
           key: fprime
-      - run: cargo test --release --locked -p mimop --test fprime
+      - run: cargo test --release --locked -p mimop-cli --test fprime
         env:
           MIMOP_REQUIRE_FPRIME: "1"

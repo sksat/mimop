@@ -108,12 +108,12 @@ picture is black while the display or its backlight is off.
 
 A Rust program that uses the [`mimop` crate](testing.md#test-from-rust) can connect SPI and
 I2C components of its own, on every RP and STM32 board. This one is an I2C temperature
-sensor that answers each read with the next two bytes of its reading:
+sensor that answers each read with the next two bytes of its reading. Add `mimop-nucleo-f411re` for the board in this example.
 
 ```rust
 use mimop::Emulator;
 use mimop::components::{external::Component, i2c_target::I2cTarget};
-use mimop::core::{bus_component::BusSignal, time::Tick};
+use mimop::{bus_component::BusSignal, time::Tick};
 
 #[derive(Clone, Debug)]
 struct Thermometer {
@@ -152,7 +152,7 @@ impl I2cTarget for Thermometer {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut board = Emulator::new("nucleo-f411re")?;
+    let mut board = Emulator::new(mimop_nucleo_f411re::NucleoF411re::new)?;
     board.load_firmware(&std::fs::read("fw.elf")?)?;
     board.attach_i2c_target(Box::new(Thermometer { reading: [0x19, 0x80], next: 0 }))?;
     board.run_until(Tick(16_000_000))?; // 1 s at 16 MHz
@@ -169,7 +169,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   call `restore_state` on an emulator with the same targets attached. It keeps a clone of each
   target as a factory, keyed by `id`. Give each target a distinct ID.
 
-[external_components.rs](../mimop/tests/external_components.rs) has an SPI component, a Pico
+[external_components.rs](../cli/tests/external_components.rs) has an SPI component, a Pico
 and a state saved during a transfer. A component of your own cannot be selected in
 `--component`, `mimop.toml` or the browser client, and displays are limited to `st7789`.
 

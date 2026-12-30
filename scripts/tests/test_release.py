@@ -41,18 +41,18 @@ def pkg(name, deps=(), dev_deps=(), publish=None, **meta):
 
 
 WORKSPACE = [
-    pkg("mimop", deps=["mimop-core", "mimop-pico", "mimop-arduino-uno"]),
-    pkg("mimop-pico", deps=["mimop-rp2040", "mimop-core", "mimop-components"],
+    pkg("mimop-cli", deps=["mimop", "mimop-pico", "mimop-arduino-uno"]),
+    pkg("mimop-pico", deps=["mimop-rp2040", "mimop"],
         dev_deps=["mimop-testkit"]),
-    pkg("mimop-rp2040", deps=["mimop-core", "mimop-rp-common", "mimop-components"],
+    pkg("mimop-rp2040", deps=["mimop", "mimop-rp-common"],
         dev_deps=["mimop-testkit"]),
-    pkg("mimop-rp-common", deps=["mimop-core", "mimop-components"]),
-    pkg("mimop-arduino-uno", deps=["mimop-core", "mimop-atmega328p"]),
-    pkg("mimop-atmega328p", deps=["mimop-core"]),
-    pkg("mimop-components", deps=["mimop-core"]),
-    pkg("mimop-core"),
-    pkg("mimop-testkit", deps=["mimop-core"], publish=[]),
-    pkg("mimop-wasm", deps=["mimop-core", "mimop-pico"], publish=[]),
+    pkg("mimop-rp-common", deps=["mimop"]),
+    pkg("mimop-arduino-uno", deps=["mimop", "mimop-atmega328p"]),
+    pkg("mimop-atmega328p", deps=["mimop"]),
+    pkg("mimop-scenario-ts", deps=["mimop"]),
+    pkg("mimop"),
+    pkg("mimop-testkit", deps=["mimop"], publish=[]),
+    pkg("mimop-wasm", deps=["mimop", "mimop-pico"], publish=[]),
 ]
 
 
@@ -78,10 +78,10 @@ class PublishOrderTest(unittest.TestCase):
         # Leaves first (alphabetical within a layer), then SoC-common, SoCs,
         # boards, and the CLI last; input order must not matter.
         expected = [
-            "mimop-core", "mimop-atmega328p", "mimop-components",
-            "mimop-arduino-uno", "mimop-rp-common", "mimop-rp2040",
+            "mimop", "mimop-atmega328p", "mimop-rp-common", "mimop-scenario-ts",
+            "mimop-arduino-uno", "mimop-rp2040",
             "mimop-pico",
-            "mimop",
+            "mimop-cli",
         ]
         self.assertEqual(release.publish_order(WORKSPACE), expected)
         self.assertEqual(release.publish_order(list(reversed(WORKSPACE))), expected)
@@ -150,7 +150,7 @@ class TagTest(unittest.TestCase):
 
 class MetadataLintTest(unittest.TestCase):
     def test_complete_metadata_passes(self):
-        self.assertEqual(release.lint_metadata(pkg("mimop-core")), [])
+        self.assertEqual(release.lint_metadata(pkg("mimop")), [])
 
     def test_missing_fields_are_reported(self):
         for field in ["description", "license", "repository", "readme", "documentation"]:
@@ -182,16 +182,16 @@ class PackageContentsTest(unittest.TestCase):
 
     def test_cli_requires_its_license_configuration(self):
         files = ["README.md", "LICENSE", "build.rs"]
-        self.assertEqual(release.check_package_files("mimop", files),
-                         ["mimop: package is missing about.toml"])
-        self.assertTrue(release.check_package_files("mimop-core", ["README.md", "LICENSE", "about.toml"]))
+        self.assertEqual(release.check_package_files("mimop-cli", files),
+                         ["mimop-cli: package is missing about.toml"])
+        self.assertTrue(release.check_package_files("mimop", ["README.md", "LICENSE", "about.toml"]))
 
     def test_native_web_assets_only_ship_with_cli(self):
         files = ["README.md", "LICENSE", "about.toml", "build.rs", "web-ui/index.html", "web-ui/firmware/manifest.json", "web-ui/assets/main.js"]
-        self.assertEqual(release.check_package_files("mimop", files), [])
+        self.assertEqual(release.check_package_files("mimop-cli", files), [])
         self.assertTrue(release.check_package_files("mimop-x", files))
-        self.assertTrue(release.check_package_files("mimop", files + ["web-ui/bad.wasm"]))
-        self.assertTrue(release.check_package_files("mimop", files + ["web-ui/firmware/blink.elf"]))
+        self.assertTrue(release.check_package_files("mimop-cli", files + ["web-ui/bad.wasm"]))
+        self.assertTrue(release.check_package_files("mimop-cli", files + ["web-ui/firmware/blink.elf"]))
 
     def test_tests_and_vendored_files_are_rejected(self):
         for bad in [
@@ -215,7 +215,7 @@ class PackageContentsTest(unittest.TestCase):
 
 class IndexPathTest(unittest.TestCase):
     def test_sparse_index_paths(self):
-        self.assertEqual(release.sparse_index_path("mimop-core"), "mi/mo/mimop-core")
+        self.assertEqual(release.sparse_index_path("mimop"), "mi/mo/mimop")
         self.assertEqual(release.sparse_index_path("Abc"), "3/a/abc")
         self.assertEqual(release.sparse_index_path("ab"), "2/ab")
         self.assertEqual(release.sparse_index_path("a"), "1/a")
@@ -260,9 +260,9 @@ class PublishableCheckoutTest(unittest.TestCase):
 
 class CratesBeforeTest(unittest.TestCase):
     def test_leaves_out_the_named_crate_and_what_follows(self):
-        order = ["core", "board", "mimop"]
+        order = ["mimop", "board", "mimop-cli"]
         self.assertEqual(release.crates_before(order, None), order)
-        self.assertEqual(release.crates_before(order, "mimop"), ["core", "board"])
+        self.assertEqual(release.crates_before(order, "mimop-cli"), ["mimop", "board"])
         with self.assertRaises(release.ReleaseError):
             release.crates_before(order, "typo")
 

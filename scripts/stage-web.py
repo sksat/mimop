@@ -1,10 +1,10 @@
-"""Stage an existing Vite build before packaging mimop. Never invoke Node from Cargo."""
+"""Stage an existing Vite build before packaging mimop-cli. Never invoke Node from Cargo."""
 from pathlib import Path
 import shutil
 
 root = Path(__file__).resolve().parents[1]
 dist = root / "web/dist"
-dest = root / "mimop/web-ui"
+dest = root / "cli/web-ui"
 if not (dist / "index.html").is_file():
     raise SystemExit("Build web/dist first (cd web && pnpm build)")
 if dest.exists():

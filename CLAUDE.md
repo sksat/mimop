@@ -22,13 +22,13 @@ mimop is a browser-based multi-architecture microcontroller emulator written in 
 
 1. **Emulation Core** — SoC emulators (RP2040, ATmega328P) compiled to WebAssembly, interpreter-based initially
 2. **Board Profile** — Static board definition (Pico, XIAO RP2040, Arduino UNO, etc.), fixed wiring baked in at build time
-3. **Components** — Displays, memories, buttons, joysticks and LEDs wired to pins with `--component`, `mimop.toml` or the browser client (`components/`)
+3. **Components** — Displays, memories, buttons, joysticks and LEDs wired to pins with `--component`, `mimop.toml` or the browser client (`mimop/src/components/`)
 4. **Frontend UI** — Browser client in `web/`: board, components, terminal, scenario editor
 5. **Hardware Backend** — probe-rs/DAP integration for real hardware (Phase G)
 
 ### Key Abstractions
 
-- **`BoardSystem` trait** — Board-level observation API shared by CLI, WASM bridge, and tests. SoC internals are not exposed. See DESIGN.md §10.3.
+- **`Board` trait** — Board-level observation API shared by CLI, WASM bridge, and tests. SoC internals are not exposed. See DESIGN.md §10.3.
 - **`BusAccessor` trait** — Bus fabric abstraction. Generic over context type (`Ctx`). RP2040: `SimpleBus`/`ArbitratedBus`. AVR: `Atmega328pBus`. Enables mock bus injection in tests.
 - **Global Scheduler** — Virtual-time event queue. `SubsystemKey(u8)` newtype for deterministic tie-breaking. Each subsystem owns its `next_due_time`.
 - **Local Scheduler** — Per-subsystem internal scheduling (e.g., PIO block's 4 state machines).
@@ -62,43 +62,45 @@ Deterministic replay: all external inputs are recorded with virtual timestamps a
 
 ## CLI Tool (mimop)
 
+The `mimop-cli` crate in `cli/` builds the `mimop` binary. Use `mimop/` for board-independent code and Rust scenarios and `scenario-ts/` for TypeScript.
+
 Use `mimop` CLI for firmware execution, debugging, and test automation. Prefer this over writing one-off test code when working with real firmware.
 
 ```bash
 # Run firmware and see UART output
-cargo run -p mimop -- run firmware.elf --verbose --timeout 40us
+cargo run -p mimop-cli -- run firmware.elf --verbose --timeout 40us
 
 # Step-by-step trace
-cargo run -p mimop -- run firmware.elf --trace --steps 100
+cargo run -p mimop-cli -- run firmware.elf --trace --steps 100
 
 # CI assertion check (Phase S-3 Layer 2 assert DSL; see DESIGN.md §13.7)
-cargo run -p mimop -- check firmware.elf --timeout 40us \
+cargo run -p mimop-cli -- check firmware.elf --timeout 40us \
     --assert 'r0 == 42' --expect-no-halt
 
 # Or drive a list of assertions from a TOML fixture file:
-cargo run -p mimop -- check firmware.elf --fixture path/to/fixture.toml
+cargo run -p mimop-cli -- check firmware.elf --fixture path/to/fixture.toml
 ```
 
 Supports ELF, raw binary (`--load-addr`), and UF2 input formats. Use `--board` to select the target board:
 
 ```bash
 # RP2040 (default)
-cargo run -p mimop -- run firmware.elf --board pico
+cargo run -p mimop-cli -- run firmware.elf --board pico
 
 # Run the RP2040 B2 ROM and flash boot path
-cargo run -p mimop -- run firmware.elf --board pico --boot rom-flash --bootrom path/to/bootrom-b2.bin
+cargo run -p mimop-cli -- run firmware.elf --board pico --boot rom-flash --bootrom path/to/bootrom-b2.bin
 
 # Run the RP2350 A4 ROM and flash boot path on Pico 2 or XIAO RP2350
-cargo run -p mimop -- run firmware.elf --board pico2 --boot rom-flash --bootrom path/to/rp2350-bootrom-a4.bin
+cargo run -p mimop-cli -- run firmware.elf --board pico2 --boot rom-flash --bootrom path/to/rp2350-bootrom-a4.bin
 
 # Reproduce a silicon variant and override one erratum
-cargo run -p mimop -- run firmware.elf --board pico2 --revision A2 --package qfn80 --errata RP2350-E2=off
+cargo run -p mimop-cli -- run firmware.elf --board pico2 --revision A2 --package qfn80 --errata RP2350-E2=off
 
 # AVR / Arduino UNO
-cargo run -p mimop -- run firmware.elf --board arduino-uno
+cargo run -p mimop-cli -- run firmware.elf --board arduino-uno
 
 # STM32F411RE / Nucleo-F411RE
-cargo run -p mimop -- run firmware.elf --board nucleo-f411re
+cargo run -p mimop-cli -- run firmware.elf --board nucleo-f411re
 ```
 
 ## Code Quality Checks

@@ -302,8 +302,7 @@ pub struct RunArgs {
     /// Without --timeout, a run with a pty or tcp ends on Ctrl-C.
     #[arg(long, value_name = "PORT=ENDPOINT")]
     pub uart: Vec<crate::serial_link::Spec>,
-    /// Plug in the first USB CDC ACM port. Use pty[:LINK], tcp:PORT or file:PATH, with the same waiting rules as --uart.
-    #[arg(long,value_name="ENDPOINT",value_parser=crate::serial_link::Spec::usb)]
+    #[arg(long, value_name = "ENDPOINT", value_parser = crate::serial_link::Spec::usb, help = "Plug in the first USB CDC ACM port. Use pty[:LINK], tcp:PORT or file:PATH, with the same waiting rules as --uart")]
     pub usb: Option<crate::serial_link::Spec>,
 
     /// Run a TypeScript scenario
@@ -422,10 +421,10 @@ pub struct RunArgs {
     #[arg(long)]
     pub semihosting: bool,
 
-    /// Start BMP remote server on the given port. probe-rs connects via:
-    ///   probe-rs run --probe 1d50:6018:127.0.0.1:<PORT> firmware.elf
-    /// Supported on pico, xiao-rp2040, blue-pill, nucleo-g071rb, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-h743zi2 and nucleo-h753zi.
-    #[arg(long)]
+    #[arg(
+        long,
+        help = "Start BMP remote server on the given port. probe-rs connects via: probe-rs run --probe 1d50:6018:127.0.0.1:<PORT> firmware.elf Supported on pico, xiao-rp2040, blue-pill, nucleo-g071rb, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-h743zi2 and nucleo-h753zi"
+    )]
     pub bmp: Option<u16>,
 
     /// Accept successive BMP clients and run between connections up to --timeout.

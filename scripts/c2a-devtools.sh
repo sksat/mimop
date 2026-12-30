@@ -27,7 +27,7 @@ if [[ ! -e "$example/src/src_core/c2a_core_main.h" ]]; then
     exit 1
 fi
 
-cargo build --release --locked -p mimop
+cargo build --release --locked -p mimop-cli
 target=$(realpath -m "${CARGO_TARGET_DIR:-target}")
 (cd "$example/monazite" && CARGO_TARGET_DIR="$target/c2a" cargo build --release --locked)
 firmware=$target/c2a/thumbv7em-none-eabihf/release/monazite

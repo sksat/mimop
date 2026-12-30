@@ -5,7 +5,7 @@ The prebuilt `mimop` CLI archives and the web version statically bundle
 third-party Rust crates and npm packages.
 Their licenses (MIT, Apache-2.0, BSD, MPL-2.0, ...) require the copyright and
 license text, and for MPL-2.0 where to get the source, to go with every copy.
-The CLI build adds Rust notices with notalawyer.
+The mimop-cli build adds Rust notices with notalawyer and cli/about.toml.
 
 Subcommands:
 

@@ -2,7 +2,7 @@
 
 How to build and run applications for Zephyr, F Prime, C2A and Hubris. The
 [table in the README](../README.md#running-real-world-applications) lists what has been
-tested on which board, and [mimop/tests/README.md](../mimop/tests/README.md) has the
+tested on which board, and [cli/tests/README.md](../cli/tests/README.md) has the
 tests and their results.
 
 Embassy, FreeRTOS and Tock need no special steps: build an ELF file for the board and pass it to
@@ -33,7 +33,7 @@ that is normal on the F411, the H7 boards and the Blue Pill.
 [F Prime](https://fprime.jpl.nasa.gov/) is NASA's flight software framework.
 mimop has a deployment for it that talks over a UART, and F Prime's own ground
 system can control the emulated board from a browser.
-[Set up the environment](../mimop/tests/README.md#f-prime), then:
+[Set up the environment](../cli/tests/README.md#f-prime), then:
 
 ```sh
 /tmp/fp/bin/pip install -r scripts/fprime-gds-requirements.txt

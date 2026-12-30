@@ -2,7 +2,7 @@
 # Run from the workspace root with the three Thumb targets installed.
 set -eu
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
-cargo build -j4 --locked --offline -p mimop
+cargo build -j4 --locked --offline -p mimop-cli
 for board in nucleo-g071rb nucleo-f411re nucleo-f446re blue-pill nucleo-l476rg; do
     case "$board" in
         nucleo-g071rb) target=thumbv6m-none-eabi ;;

@@ -96,7 +96,7 @@ fn gdb_background_pattern_matches_server_output() {
         .as_str()
         .unwrap();
 
-    // Must match the GDB server banner in mimop/src/run.rs `run_gdb_server`:
+    // Must match the GDB server banner in cli/src/run.rs `run_gdb_server`:
     //   eprintln!("Waiting for GDB connection on {}...", addr);
     let actual_output = "Waiting for GDB connection on 127.0.0.1:3333...";
     assert!(

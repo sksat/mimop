@@ -1,6 +1,6 @@
 // How fast mimop runs typical firmware, as virtual time per wall-clock time.
 //
-//   cargo build --release -p mimop && web/bindings/build-wasm.sh
+//   cargo build --release -p mimop-cli && web/bindings/build-wasm.sh
 //   cargo run --profile profiling -p mimop-icount -- build-firmware --out /tmp/fw
 //   node perf/speed.mjs /tmp/fw [only cases containing this text]
 //

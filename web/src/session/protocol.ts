@@ -165,7 +165,7 @@ export type EventPayload =
   /**
    * Successful load. `rtt` is true when the ELF contains an RTT control
    * block, false when it does not, and null when the board cannot read
-   * RTT at all (the bridge's `is_rp2040()`, i.e. `BoardSystem::has_rtt`),
+   * RTT at all (the bridge's `is_rp2040()`, i.e. `Board::has_rtt`),
    * so the UI never describes RTT for a board that has none.
    */
   | { type: "load_done"; rtt: boolean | null }
@@ -223,7 +223,7 @@ export type EventPayload =
     }
   /**
    * UI-5: integrated debug snapshot envelope. `data` is the JSON
-   * string produced by the Rust `BoardSystem::snapshot_all_json` — the
+   * string produced by the Rust `Board::snapshot_all_json` — the
    * frontend parses lazily so a bogus tick doesn't crash the worker
    * pipeline. See `DebugSnapshotEnvelope` for the schema.
    */
@@ -232,7 +232,7 @@ export type EventPayload =
 /**
  * UI-5: integrated debug snapshot envelope (schema_version = 1).
  *
- * Mirrors the JSON produced by `mimop_core::board::BoardSystem::snapshot_all_json`.
+ * Mirrors the JSON produced by `mimop::board::Board::snapshot_all_json`.
  * Optional sections use the trait's default `{}` payload; consumers must
  * treat every nested field as potentially missing so future SoCs (or a
  * board without DMA/PIO) can degrade gracefully.

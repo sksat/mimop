@@ -7,7 +7,7 @@ use mimop::scenario::{RunConfig, run};
 use std::time::Instant;
 /// Wall-clock comparison of a quiet scenario boundary against a raw
 /// `step_one` loop and a bare `Session::step` loop (100 ms of virtual time).
-/// Run in release: `cargo test --release -p mimop-scenario --test
+/// Run in release: `cargo test --release -p mimop-scenario-ts --test
 /// step_overhead -- --ignored --nocapture`.
 #[test]
 #[ignore]

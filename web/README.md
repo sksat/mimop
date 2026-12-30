@@ -101,7 +101,7 @@ pnpm -C web build:samples
 To run each of them with the CLI and check its output:
 
 ```sh
-cargo build --release --locked -p mimop
+cargo build --release --locked -p mimop-cli
 (cd web && node e2e/check-samples.mjs)
 ```
 

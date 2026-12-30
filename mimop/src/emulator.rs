@@ -375,6 +375,32 @@ impl<B: Board + BoardInput + ?Sized> Emulator<B> {
         result.map_err(RecordError::Session)
     }
     /// Run an async Rust scenario on the current board and session.
+    ///
+    /// ```rust
+    /// use mimop::{Emulator, scenario::uart};
+    /// use std::time::Duration;
+    ///
+    /// fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// #    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/library");
+    /// #    if !dir.is_dir() || std::process::Command::new("arm-none-eabi-gcc").arg("--version").output().is_err() { return Ok(()); }
+    /// #    assert!(std::process::Command::new("sh").arg(dir.join("build.sh")).status()?.success());
+    /// #    std::env::set_current_dir(dir)?;
+    ///     let mut emu = Emulator::new(mimop_pico::Pico::new)?;
+    ///     emu.load_firmware(&std::fs::read("s1.elf")?)?;
+    ///     emu.run(|s| async move {
+    ///         s.wait(uart(0).line("ready"))
+    ///             .within(Duration::from_millis(10))
+    ///             .await?;
+    ///         s.gpio(2)?.set(true)?;
+    ///         s.wait(uart(0).line("pressed"))
+    ///             .within(Duration::from_millis(10))
+    ///             .await?;
+    ///         Ok(())
+    ///     })?;
+    ///     assert!(emu.led_on().unwrap());
+    ///     Ok(())
+    /// }
+    /// ```
     pub fn run<F, Fut>(&mut self, script: F) -> Result<RunReport, RunError>
     where
         F: FnOnce(Scenario) -> Fut,

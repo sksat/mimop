@@ -159,7 +159,7 @@ source, build the client first ([requirements](../web/README.md#develop)):
 ./web/bindings/build-wasm.sh
 (cd web && pnpm install --frozen-lockfile && pnpm build)
 python3 scripts/stage-web.py
-cargo install --path mimop --locked
+cargo install --path cli --locked
 ```
 
 Alternatively, pass `--web-root web/dist` to an existing binary.

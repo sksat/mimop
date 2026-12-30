@@ -74,7 +74,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.0
         with:
           name: web-ui
-          path: mimop/web-ui
+          path: cli/web-ui
           if-no-files-found: error
           retention-days: 7
 
@@ -128,7 +128,7 @@ jobs:
       - uses: actions/download-artifact@v8.0.1
         with:
           name: web-ui
-          path: mimop/web-ui
+          path: cli/web-ui
       - name: Packaged files
         run: python3 scripts/release.py check-package --require-web-ui
       - name: Package and verify-build every crate
@@ -168,10 +168,10 @@ jobs:
       - uses: actions/download-artifact@v8.0.1
         with:
           name: web-ui
-          path: mimop/web-ui
+          path: cli/web-ui
       - name: Build mimop
         shell: bash
-        run: cargo build --release --locked -p mimop --features license-notice --target "${{ matrix.target }}"
+        run: cargo build --release --locked -p mimop-cli --features license-notice --target "${{ matrix.target }}"
       - name: Check glibc compatibility
         if: runner.os == 'Linux'
         shell: bash
@@ -275,7 +275,7 @@ jobs:
       - name: Verify prebuilt CLI
         shell: bash
         run: |
-          cargo binstall --no-confirm --manifest-path mimop/Cargo.toml --strategies crate-meta-data mimop
+          cargo binstall --no-confirm --manifest-path cli/Cargo.toml --strategies crate-meta-data mimop-cli
           test "$(mimop --version)" = "mimop ${GITHUB_REF_NAME#v}"
           mimop --license-notice > notice.txt
           grep '^  - clap ' notice.txt

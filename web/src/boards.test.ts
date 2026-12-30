@@ -209,7 +209,7 @@ describe("loadSavedBoard", () => {
 
   it("restores xiao-rp2350 now that the picker lists it", () => {
     // UI-10 inverts the UI-9 invariant: `xiao-rp2350` used to be hidden
-    // from the picker because `XiaoRp2350System` could not load or run
+    // from the picker because `XiaoRp2350` could not load or run
     // firmware. It now delegates to `Rp2350System` like the Pico 2, so
     // the board is selectable and must survive a reload. If the board is
     // ever pulled back out of BOARDS this fails loudly instead of

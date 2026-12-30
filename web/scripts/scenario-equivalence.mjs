@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const root = resolve(import.meta.dirname, '../..');
-const fixture = join(root, 'mimop/tests/fixtures/scenario');
+const fixture = join(root, 'cli/tests/fixtures/scenario');
 const examples = join(root, 'examples/scenarios');
 const temp = mkdtempSync(join(tmpdir(), 'mimop-scenario-equivalence-'));
 const wasm = require('../bindings/pkg-scenario-node/mimop_wasm_scenario.js');
@@ -130,7 +130,7 @@ function firmware(name) {
 }
 function cli(args) {
   if (process.env.MIMOP_BIN) return command(process.env.MIMOP_BIN, args, temp);
-  return command('cargo', ['run', '-q', '-j', '3', '--manifest-path', join(root, 'Cargo.toml'), '-p', 'mimop', '--release', '--', ...args], temp);
+  return command('cargo', ['run', '-q', '-j', '3', '--manifest-path', join(root, 'Cargo.toml'), '-p', 'mimop-cli', '--release', '--', ...args], temp);
 }
 function report(elf, board, seed, limit, source, verbose = false) {
   const path = join(temp, 'scenario.ts');

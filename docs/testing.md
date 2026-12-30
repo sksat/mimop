@@ -61,7 +61,8 @@ The `mimop` crate runs an emulated board inside a Rust test. Add it to `Cargo.to
 
 ```toml
 [dev-dependencies]
-mimop = { git = "https://github.com/sksat/mimop", default-features = false }
+mimop = "0.1"
+mimop-pico = "0.1"
 ```
 
 ```rust
@@ -70,7 +71,7 @@ use std::time::Duration;
 
 #[test]
 fn button_lights_the_led() -> Result<(), Box<dyn std::error::Error>> {
-    let mut emu = Emulator::new("pico")?;
+    let mut emu = Emulator::new(mimop_pico::Pico::new)?;
     emu.load_firmware(&std::fs::read("fw.elf")?)?;
     emu.run(|s| async move {
         s.wait(uart(0).line("ready")).within(Duration::from_millis(10)).await?;
@@ -85,11 +86,13 @@ fn button_lights_the_led() -> Result<(), Box<dyn std::error::Error>> {
 
 | Method | |
 |---|---|
-| `Emulator::new("pico")` | Creates a board. The names are those of `--board` |
-| `Emulator::from_project(path)` | Loads a [project](projects.md) with its firmware and components |
+| `Emulator::new(mimop_pico::Pico::new)` | Creates a Pico and keeps the constructor for reloads and state restoration |
+| `Emulator::from_project(path, &registry)` | Loads a [project](projects.md) with its firmware and components |
 | `run` | Runs an async block that waits for UART output or pin changes and drives inputs. No async runtime is needed |
 | `run_for` | Runs for a `Duration` of virtual time |
 | `run_until` | Runs to an absolute clock tick |
+
+Create a registry with `mimop::BoardRegistry::new()` and call `registry.register("pico", mimop_pico::Pico::new)` for each board you need. Use `mimop_cli::board_registry()` for all built-in boards. An unknown board ID returns `BuildError::UnknownBoard` inside `ProjectError::Build`.
 
 `from_project` accepts projects that set neither `boot`, `mmio`, `load_addr`, `revision` nor
 `errata`. For the others, `mimop::project::load` returns the settings and the paths of the files.

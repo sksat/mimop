@@ -27,7 +27,7 @@ description: |
 
 1. profiling プロファイルでビルド（`debug = true` + 最適化あり）:
    ```bash
-   cargo build --profile profiling -p mimop
+   cargo build --profile profiling -p mimop-cli
    ```
 
 2. perf record で計測データを取得（`--timeout` を十分大きくしてサンプル数を確保）:

@@ -24,14 +24,14 @@ CPU だけでなく、チップのペリフェラルと、ボード上の LED �
 
 ## Quick start
 
-crates.io への公開後は、対応環境で `cargo binstall mimop` を使ってビルド済みの CLI をインストールできます。第三者のライセンスは `mimop --license-notice` で読めます。
+`cargo install mimop-cli` でコマンド `mimop` をインストールします。対応環境では `cargo binstall mimop-cli` でビルド済みのバイナリを入手できます。配布バイナリの第三者ライセンスは `mimop --license-notice` で読めます。
 
 ソースからビルドして次のサンプルを実行するには Rust 1.101 以降が必要です。
 
 ```sh
 git clone https://github.com/sksat/mimop
 cd mimop
-cargo install --path mimop --locked
+cargo install --path cli --locked
 
 # Raspberry Pi Pico 用のサンプルをビルドして実行する
 rustup target add thumbv6m-none-eabi
@@ -337,14 +337,14 @@ gtkwave out.vcd
 
 ## Rust ライブラリとしての利用
 
-`mimop` crate を使うと、Rust のプログラムの中でボードをエミュレートできます。
+`mimop` と、使うボードの crate を依存関係に追加します。Raspberry Pi Pico の場合は `mimop-pico` です。
 テストに組み込む例を示します。
 
 ```rust
 use mimop::{Emulator, scenario::uart};
 use std::time::Duration;
 
-let mut emu = Emulator::new("pico")?;
+let mut emu = Emulator::new(mimop_pico::Pico::new)?;
 emu.load_firmware(&std::fs::read("fw.elf")?)?;
 emu.run(|s| async move {
     s.wait(uart(0).line("ready")).within(Duration::from_millis(10)).await?;

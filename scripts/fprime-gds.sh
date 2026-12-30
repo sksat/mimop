@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
     cat >&2 <<EOF
 usage: $0 [BOARD] [--web[=ADDR:PORT]] [GDS OPTION...]
-Run the F Prime deployment of mimop/tests/fprime in mimop with the F Prime ground
+Run the F Prime deployment of cli/tests/fprime in mimop with the F Prime ground
 system (GDS) on its UART. BOARD is pico2 (default), pico or nucleo-h743zi2.
 The GDS serves http://127.0.0.1:5000/ and opens a browser; --skip-browser-open
 and --gui-port PORT change that. With --web, mimop prints the address of a page that
@@ -23,7 +23,7 @@ if [[ -z "${MIMOP_ZEPHYR_PYTHON:-}" || ! -x "$bin/fprime-gds" ]]; then
     echo "set MIMOP_ZEPHYR_PYTHON to the python of a virtual environment with scripts/fprime-gds-requirements.txt installed (README, F Prime)" >&2
     exit 1
 fi
-cargo build --release --locked -p mimop
+cargo build --release --locked -p mimop-cli
 image=$(cargo run --release --locked -q -p mimop-testkit --example fprime_image -- "$board")
 
 run=$(mktemp -d "${TMPDIR:-/tmp}/mimop-gds.XXXXXX")
