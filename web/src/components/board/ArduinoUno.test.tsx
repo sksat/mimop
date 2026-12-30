@@ -7,7 +7,7 @@ it("shows an applied analog level at A0", () => {
   const input = { enabled: true, driven: new Map(), analogByPin: new Map([[8, 2500]]), onDrive: () => {},
     caps: { ...EMPTY_INPUT_CAPABILITIES, adcChannels: 1 } };
   const { container } = render(<ArduinoUnoBoard ledOn={false} input={input} />);
-  expect(container.querySelector(".board-adc-badge")?.textContent).toBe("2.500V");
+  expect(container.querySelector(".board-adc-badge")?.textContent).toBe("2.5 V");
 });
 
 describe("ArduinoUnoBoard — UI-6 GPIO overlay", () => {
@@ -87,7 +87,7 @@ it("drives the MCU pin represented by D2 and respects disabled input", async () 
   input.enabled = false;
   rerender(<ArduinoUnoBoard ledOn={false} input={input} />);
   const pin = getByRole("button", { name: "D2: driven high. Activate to drive low" });
-  expect(pin.querySelector(".board-pin-badge")?.textContent).toBe("H");
+  expect(pin.querySelector(".board-pin-badge")?.textContent).toBe("High");
   fireEvent.click(pin);
   expect(onDrive).toHaveBeenCalledTimes(1);
 });

@@ -99,7 +99,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
           >
             {(["left", "right"] as const).map(side =>
               config[side === "left" ? "leftPins" : "rightPins"].map((pin, i) =>
-                <HeaderPin key={side + i} pin={pin} gpio={gpio} input={input}
+                <HeaderPin side={side} key={side + i} pin={pin} gpio={gpio} input={input}
                   x={layout[side].x} width={layout[side].width}
                   y={(layout[side].startY ?? layout.startY) + i * layout.spacing}
                   height={layout.labelHeight} fontSize={layout.fontSize}
@@ -142,8 +142,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
                     {p.label}
                   </text>
                   {pinEnabled(input, p.gpio) && (
-                    <PinBadge level={input?.driven.get(p.gpio!)} x={x} y={y - 2}
-                      textAnchor="middle" fontSize={layout.bottom!.fontSize} />
+                    <PinBadge level={input?.driven.get(p.gpio!)} x={x} y={y - 2} side="left" height={width} />
                   )}
                 </g>
               );

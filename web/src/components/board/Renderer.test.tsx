@@ -140,7 +140,7 @@ describe("BoardRenderer input", () => {
     expect(onDrive).toHaveBeenLastCalledWith(2, "high");
     input.driven = new Map([[2, "high"]]);
     rerender(<BoardRenderer ledOn={false} config={config} input={input} />);
-    expect(pin.querySelector(".board-pin-badge")?.textContent).toBe("H");
+    expect(pin.querySelector(".board-pin-badge")?.textContent).toBe("High");
     fireEvent.keyDown(pin, { key: "Enter" });
     expect(onDrive).toHaveBeenLastCalledWith(2, "low");
     input.driven = new Map([[2, "low"]]);

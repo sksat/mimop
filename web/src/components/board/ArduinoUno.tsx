@@ -2,7 +2,6 @@ import { BoardButton } from "./BoardButton";
 import { D_PINS_LOW, D_PINS_HIGH, A_PINS } from "./pinTables";
 import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pinInput";
 import { PinBadge } from "./PinBadge";
-import { AdcBadge } from "./AdcBadge";
 import type { GpioSnapshot } from "../../worker/protocol";
 
 interface ArduinoUnoBoardProps {
@@ -79,10 +78,9 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
                   {pinEnabled(input, D_PINS_LOW[i]) && (
                     <PinBadge
                       level={input?.driven.get(D_PINS_LOW[i])}
-                      x={14}
-                      y={50 + i * 16 + 7}
-                      textAnchor="middle"
-                      fontSize={6}
+                      x={8} side="left"
+                      y={50 + i * 16 + 4.5}
+                      height={9}
                   />
                   )}
                 </g>
@@ -111,10 +109,9 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
                   {pinEnabled(input, D_PINS_HIGH[i]) && (
                     <PinBadge
                       level={input?.driven.get(D_PINS_HIGH[i])}
-                      x={14}
-                      y={190 + i * 14 + 7}
-                      textAnchor="middle"
-                      fontSize={6}
+                      x={8} side="left"
+                      y={190 + i * 14 + 4.5}
+                      height={9}
                   />
                   )}
                 </g>
@@ -141,16 +138,14 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
                   />
                   <text data-pin-name x="138" y={140 + i * 16 + 7} textAnchor="end" fill="#e8f4f6" fontSize={7}
                     fontFamily="monospace" fontWeight="600" pointerEvents="none">{`A${i}`}</text>
-                  {pinEnabled(input, A_PINS[i]) && (
+                  {(pinEnabled(input, A_PINS[i]) || input?.analogByPin?.has(A_PINS[i])) && (
                     <PinBadge
                       level={input?.driven.get(A_PINS[i])}
-                      x={146}
-                      y={140 + i * 16 + 7}
-                      textAnchor="middle"
-                      fontSize={6}
+                      x={152} side="right" millivolts={input?.analogByPin?.get(A_PINS[i])}
+                      y={140 + i * 16 + 4.5}
+                      height={9}
                   />
                   )}
-                  <AdcBadge millivolts={input?.analogByPin?.get(A_PINS[i])} x={127} y={140 + i * 16 + 5} textAnchor="end" fontSize={6} />
                 </g>
               );
             })}

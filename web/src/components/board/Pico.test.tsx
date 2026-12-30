@@ -14,9 +14,14 @@ describe("PicoBoard", () => {
     const onDrive = vi.fn();
     const input = { enabled: true, driven: new Map<number, "high" | "low">(), analogByPin: new Map([[26, 1650]]), onDrive,
       caps: { ...EMPTY_INPUT_CAPABILITIES, gpioDriveLo: 1 << 26, adcChannels: 1 } };
-    const { container } = render(<PicoBoard ledOn={false} input={input} />);
+    const { container, rerender } = render(<PicoBoard ledOn={false} input={input} />);
     const pin = container.querySelector('[data-pin-label="GP26"]')!;
-    expect(pin.querySelector(".board-adc-badge")?.textContent).toBe("1.650V");
+    expect(pin.querySelector(".board-adc-badge")?.textContent).toBe("1.65 V");
+    const before = pin.querySelector("[data-pin-name]")!.outerHTML;
+    rerender(<PicoBoard ledOn={false} input={{ ...input, analogByPin: undefined, driven: new Map([[26, "low"]]) }} />);
+    expect(pin.querySelector("[data-pin-name]")!.outerHTML).toBe(before);
+    expect(pin.querySelector(".board-pin-badge")?.textContent).toBe("Low");
+    rerender(<PicoBoard ledOn={false} input={input} />);
     fireEvent.click(pin);
     expect(onDrive).toHaveBeenCalledExactlyOnceWith(26, "high");
   });

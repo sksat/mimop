@@ -72,7 +72,7 @@ describe.each([
     const analogByPin = new Map([[0, 1000], [1, 1100], [4, 1200], [a3, 1300], [a4, 1400], [a5, 1500]]);
     const { container } = render(<Nucleo64Board board={board} ledOn={false} input={{ ...input(), analogByPin }} />);
     for (const [label, millivolts] of [["A0", 1000], ["A1", 1100], ["A2", 1200], ["A3", 1300], ["A4", 1400], ["A5", 1500]] as const) {
-      expect(container.querySelector(`[data-pin-label^="${label}/"] .board-adc-badge`)?.textContent).toBe(`${(millivolts / 1000).toFixed(3)}V`);
+      expect(container.querySelector(`[data-pin-label^="${label}/"] .board-adc-badge`)?.textContent).toBe(`${millivolts / 1000} V`);
     }
   });
   it("maps right labels to CN5 and CN9 physical pins", () => {

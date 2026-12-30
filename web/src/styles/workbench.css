@@ -435,10 +435,6 @@ body {
 }
 
 .board-pin-badge {
-  fill: #e8e8ec;
-  stroke: #1c1c22;
-  stroke-width: 2px;
-  paint-order: stroke;
   font-weight: bold;
   pointer-events: none;
 }
@@ -462,7 +458,6 @@ body {
 .analog-input-row input[type="number"] { width: 5.5em; max-width: 100%; }
 .analog-input-row label { min-width: 0; }
 .analog-applied { text-align: right; }
-.board-adc-badge { fill: #fff; font-family: monospace; font-weight: 700; }
 .boot-mmio-settings { min-width: 0; max-width: 100%; margin-bottom: 12px; }
 .boot-mmio-settings > summary { cursor: pointer; min-height: var(--ctl); padding: 7px 0; font: inherit; font-weight: 600; }
 .boot-summary-badges { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: middle; }
@@ -521,3 +516,4 @@ body {
   transform-origin: center;
   transform: translateY(6%) scale(.88);
 }
+.pico-board-svg svg, .uno-board-art svg { overflow: visible; }

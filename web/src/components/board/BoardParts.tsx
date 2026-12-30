@@ -5,7 +5,6 @@ import type { GpioSnapshot } from "../../worker/protocol";
 import { PIN_COLORS, PIN_NUMBER_COLORS, PIN_TEXT_COLORS, type PinColor } from "./pinColors";
 import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pinInput";
 import { PinBadge } from "./PinBadge";
-import { AdcBadge } from "./AdcBadge";
 
 export interface PinDef {
   pin: number;
@@ -58,9 +57,8 @@ function readPinState(
 
 interface HeaderPinProps {
   pin: PinDef;
-  /** The name to show when a voltage takes some of its room. */
-  shortName?: string;
   analogPin?: number;
+  side: "left" | "right";
   gpio?: GpioSnapshot;
   input?: BoardInputProps;
   x: number;
@@ -79,7 +77,7 @@ function fitFontSize(fontSize: number, chars: number, width: number) {
   return Math.min(fontSize, width / (chars * CHAR_WIDTH));
 }
 
-export function HeaderPin({ pin: p, analogPin = p.gpio, shortName = p.label, gpio, input, x, y, width, height, fontSize, numberSide, tooltip }: HeaderPinProps) {
+export function HeaderPin({ pin: p, analogPin = p.gpio, side, gpio, input, x, y, width, height, fontSize, numberSide, tooltip }: HeaderPinProps) {
   const mark = headerSignal(useContext(DevicePins), p.label, p.gpio);
   const state = readPinState(gpio, p.gpio);
   const active = state.out && state.oe;
@@ -97,14 +95,9 @@ export function HeaderPin({ pin: p, analogPin = p.gpio, shortName = p.label, gpi
   const box = { x, y: y - height / 2, width, height, rx: 4 };
   const millivolts = analogPin === undefined ? undefined : input?.analogByPin?.get(analogPin);
   const level = pinEnabled(input, p.gpio) ? input?.driven.get(p.gpio!) : undefined;
-  // The name takes what the voltage and level badges leave.
-  let start = x + pad;
-  let end = x + width - pad;
-  const voltageX = start;
-  if (millivolts !== undefined) start += slot(6);
-  const levelX = end;
-  if (level) end -= slot(1);
-  const name = millivolts === undefined ? p.label : shortName;
+  const start = x + pad;
+  const end = x + width - pad;
+  const name = p.label;
   const chars = name.length + (mark ? mark.signal.length + 1 : 0);
   return (
     <g data-pin-label={p.label} data-gpio-active={active || undefined}
@@ -119,8 +112,7 @@ export function HeaderPin({ pin: p, analogPin = p.gpio, shortName = p.label, gpi
         fill={PIN_TEXT_COLORS[p.color]} fontSize={fitFontSize(fontSize, chars, end - start)} fontFamily="monospace" fontWeight="600">
         {name}{mark && <tspan data-linked={String(mark.linked)} fontSize="0.85em"> {mark.signal}</tspan>}
       </text>
-      <PinBadge level={level} x={levelX} y={y + 1} textAnchor="end" dominantBaseline="middle" fontSize={small} />
-      <AdcBadge millivolts={millivolts} x={voltageX} y={y + 1} textAnchor="start" fontSize={small} />
+      <PinBadge level={level} millivolts={millivolts} side={side} x={side === "left" ? x : x + width} y={y} height={height} />
       {numberBox && <>
         <rect {...numberBox} x={numberX} fill={PIN_NUMBER_COLORS.box} />
         <text data-pin-number x={numberX! + numberBox.width / 2} y={y + 1} textAnchor="middle" dominantBaseline="middle"

@@ -54,7 +54,7 @@ export function NucleoPinNames({ name, pins, buttonGpio, columns, top, pitch, wi
         const text = pad && pad !== label ? `${label}/${pad}` : label;
         return <Fragment key={pin}>
           {line && <polyline points={`${line[0]},${pinY} ${line[1]},${y} ${line[2]},${y}`} fill="none" stroke="#5f86d6" strokeWidth={pitch * 0.08} />}
-          <HeaderPin input={input} gpio={gpio} shortName={label}
+          <HeaderPin input={input} gpio={gpio} side={(columns.length === 2 ? i % 2 === 0 : name === "CN5" || name === "CN9") ? "left" : "right"}
             analogPin={pad ? padIndex(pad) : index}
             pin={{ pin, gpio: disabled ? undefined : index, label: text, color: disabled ? "nc" : color ?? (pad ? "gpio" : defaultColor(label)) }}
             x={x} y={y} width={columnWidth} height={height} fontSize={fontSize}
