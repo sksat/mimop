@@ -48,13 +48,13 @@ for (const [board, width, height] of [["nucleo-h743zi2", 1024, 768], ["pico", 39
   test(`Connect stays outside the ${board} board and its controls`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.goto(`/?board=${board}`);
-    await expect(page.locator(".workbench:not([inert]) .board-reset")).toBeVisible();
+    await expect(page.locator('.workbench:not([inert]) :is(.board-reset, .board-switch[aria-label="RESET"])')).toBeVisible();
     const connect = await page.getByRole("button", { name: "Connect something" }).boundingBox();
     const scroll = page.locator(".board-scroll");
     const viewport = await scroll.boundingBox();
     expect(viewport!.y + viewport!.height).toBeLessThanOrEqual(connect!.y);
     await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
-    for (const selector of [".pico-board-svg-wrapper", ".board-reset", ".pico-label-toggle:last-child"]) {
+    for (const selector of [".pico-board-svg-wrapper", ':is(.board-reset, .board-switch[aria-label="RESET"])', ".pico-label-toggle:last-child"]) {
       const box = await page.locator(selector).boundingBox();
       expect(box!.y + box!.height).toBeLessThanOrEqual(connect!.y);
     }

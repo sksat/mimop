@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
+import { BoardButton } from "./BoardButton";
+import { NucleoInputs } from "./pinInput";
 
 // Parts shared by the Nucleo drawings. All coordinates are millimetres from the board's top left corner.
 
@@ -75,14 +77,17 @@ export function Soic({ x, y, w, h, leads, rotate = 0 }: { x: number; y: number; 
   );
 }
 
-export function TactButton({ x, y, cap }: { x: number; y: number; cap: string }) {
+export function TactButton({ x, y, cap, action }: { action: "B1" | "RESET"; x: number; y: number; cap: string }) {
+  const input = useContext(NucleoInputs);
   return (
     <g transform={`translate(${x} ${y})`}>
-      <path d="M-4.6 -2.2H4.6M-4.6 2.2H4.6" stroke="#b7bdc4" strokeWidth="1.2" />
-      <rect x="-3.1" y="-3.1" width="6.2" height="6.2" rx="0.5" fill="#2a2c30" stroke="#141518" strokeWidth="0.2" />
-      {[-2.3, 2.3].flatMap((cx) => [-2.3, 2.3].map((cy) => <circle key={`${cx},${cy}`} cx={cx} cy={cy} r="0.45" fill="#111214" />))}
-      <circle r="2.05" fill={cap} stroke="#0b0c0e" strokeOpacity="0.45" strokeWidth="0.35" />
-      <ellipse cx="-0.5" cy="-0.6" rx="0.9" ry="0.6" fill="#fff" opacity="0.18" />
+      <BoardButton action={action} input={input}>
+        <path d="M-4.6 -2.2H4.6M-4.6 2.2H4.6" stroke="#b7bdc4" strokeWidth="1.2" />
+        <rect x="-3.1" y="-3.1" width="6.2" height="6.2" rx="0.5" fill="#2a2c30" stroke="#141518" strokeWidth="0.2" />
+        {[-2.3, 2.3].flatMap((cx) => [-2.3, 2.3].map((cy) => <circle key={`${cx},${cy}`} cx={cx} cy={cy} r="0.45" fill="#111214" />))}
+        <circle r="2.05" fill={cap} stroke="#0b0c0e" strokeOpacity="0.45" strokeWidth="0.35" />
+        <ellipse cx="-0.5" cy="-0.6" rx="0.9" ry="0.6" fill="#fff" opacity="0.18" />
+      </BoardButton>
     </g>
   );
 }

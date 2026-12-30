@@ -94,7 +94,7 @@ export function Nucleo144Art({ mcuName, coreName, boardName, leds, on }: Nucleo1
 
       <Chips parts={CHIPS} />
       <Header x={3.4} y={123.3} cols={2} rows={1} kind="pads" /><Header x={64.2} y={123.3} cols={2} rows={1} kind="pads" />
-      <TactButton x={7.8} y={128.2} cap="#1f7fd6" /><TactButton x={62.6} y={128.2} cap="#17181a" />
+      <TactButton action="B1" x={7.8} y={128.2} cap="#1f7fd6" /><TactButton action="RESET" x={62.6} y={128.2} cap="#17181a" />
       <Silk x={7.8} y={132.8} bold>USER</Silk><Silk x={62.6} y={132.8} bold>RESET</Silk>
       <Soic x={21} y={121.8} w={2.6} h={2.6} leads={4} /><Soic x={28.6} y={122.6} w={2} h={2.4} leads={3} />
       <Usb x={21} top={128.9} w={7.8} h={6} up={false} /><Silk x={21} y={127.6} size={1.3}>USER USB</Silk>

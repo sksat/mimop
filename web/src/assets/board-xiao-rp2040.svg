@@ -46,7 +46,7 @@
   <use href="#marks" x="200" y="183"/>
 
   <!-- RESET, WS2812 (GPIO12), BOOT -->
-  <use href="#button" x="150" y="244"/>
+  <g class="reset-part"><use href="#button" x="150" y="244"/></g>
   <use href="#button" x="250" y="244"/>
   <rect x="185.5" y="229.5" width="29" height="29" rx="1.5" fill="#e9eae6" stroke="#9b9ea1"/>
   <circle cx="200" cy="244" r="10" fill="#d3d5cf" stroke="#fff" stroke-width="2"/><circle cx="200" cy="244" r="3" fill="#4a4d50"/>

@@ -30,8 +30,10 @@
     <circle cx="-39" cy="-39" r="4" fill="#536577"/>
   </g>
   <rect x="154" y="335" width="92" height="32" rx="16" fill="#c4d0da" stroke="#788691" stroke-width="3"/>
-  <rect x="145" y="390" width="46" height="46" rx="4" fill="#c3cdd2"/>
-  <circle cx="168" cy="413" r="17" fill="#202836"/>
+  <g class="reset-part">
+    <rect x="145" y="390" width="46" height="46" rx="4" fill="#c3cdd2"/>
+    <circle cx="168" cy="413" r="17" fill="#202836"/>
+  </g>
   <rect x="221" y="400" width="25" height="14" fill="#c4ccd0"/>
   <rect class="blue-pill-led" x="225" y="400" width="17" height="14" fill="#275932"/>
   <rect x="144" y="464" width="112" height="20" rx="2" fill="#142439"/>

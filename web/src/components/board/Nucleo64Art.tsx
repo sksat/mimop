@@ -72,7 +72,7 @@ function Mb1136({ profile, on }: { profile: Nucleo64Profile; on: boolean }) {
       <EsdMark x={65.8} y={11.6} />
       <Soic x={51.2} y={16.9} w={2.4} h={2.2} leads={3} /><Soic x={55.6} y={16.4} w={2} h={2.4} leads={2} /><Soic x={61.2} y={19.6} w={4.2} h={5} leads={4} />
       <Chips parts={MB1136_CHIPS} />
-      <TactButton x={26.6} y={29.6} cap="#1f49d8" /><TactButton x={43.2} y={29.6} cap="#17181a" />
+      <TactButton action="B1" x={26.6} y={29.6} cap="#1f49d8" /><TactButton action="RESET" x={43.2} y={29.6} cap="#17181a" />
       <Silk x={17.5} y={27.9} size={1.9} bold>USER</Silk><Silk className="pin-silk" x={18.2} y={31.4}>B1</Silk>
       <Silk x={51.3} y={27.9} size={1.9} bold>RESET</Silk><Silk className="pin-silk" x={50.6} y={31.4}>B2</Silk>
       <rect x={17.8} y={33.6} width={5.4} height={2.9} fill="#2a2c30" />
@@ -124,7 +124,7 @@ function Mb1360({ profile, on }: { profile: Nucleo64Profile; on: boolean }) {
       <Soic x={48} y={16.2} w={1.4} h={1.6} leads={1} /><Soic x={48} y={18.2} w={1.4} h={1.6} leads={1} /><Soic x={48} y={20.1} w={1.4} h={1.6} leads={1} />
       <Soic x={52.6} y={17.2} w={1.8} h={2.8} leads={3} /><Soic x={63.8} y={17.3} w={1.6} h={2.6} leads={3} rotate={90} />
       <Chips parts={MB1360_CHIPS} />
-      <TactButton x={26.7} y={29.3} cap="#1583d6" /><TactButton x={43.3} y={29.3} cap="#17181a" />
+      <TactButton action="B1" x={26.7} y={29.3} cap="#1583d6" /><TactButton action="RESET" x={43.3} y={29.3} cap="#17181a" />
       <Silk x={34} y={29.3} rotate={-90} size={1.9} bold>USER</Silk><Silk x={37.4} y={29.3} rotate={-90} size={1.9} bold>RESET</Silk>
       {/* LD3 and LD4 are 2 mm further right and 0.8 mm lower on the board, where the pin names would cover them. */}
       <Led x={50.3} y={28.1} on={false} color="#4dff5b" /><Silk x={50.3} y={26.9}>LD3</Silk>
@@ -151,7 +151,7 @@ const REVISIONS = {
 export function Nucleo64Art({ profile, on, children }: { profile: Nucleo64Profile; on: boolean; children?: ReactNode }) {
   const { Art, style } = REVISIONS[profile.pcb];
   return (
-    <svg viewBox={NUCLEO64_VIEW} role="img" aria-label={`${profile.boardName} board`} style={style as CSSProperties}>
+    <svg viewBox={NUCLEO64_VIEW} role="group" aria-label={`${profile.boardName} board`} style={style as CSSProperties}>
       <title>{profile.usbLabel}</title>
       <g transform={PLACE}><Art profile={profile} on={on} /></g>
       {children}

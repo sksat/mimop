@@ -1,9 +1,9 @@
 import { Fragment, useState, type ReactNode } from "react";
 import type { GpioSnapshot } from "../../worker/protocol";
-import { HeaderPin, NucleoButton } from "./BoardParts";
+import { HeaderPin } from "./BoardParts";
 import { padIndex, padName } from "./nucleoHeaders";
 import type { PinColor } from "./pinColors";
-import type { BoardInputProps } from "./pinInput";
+import { NucleoInputs, type BoardInputProps } from "./pinInput";
 
 function defaultColor(label: string): PinColor {
   if (/^[AD]?GND$/.test(label)) return "gnd";
@@ -85,14 +85,14 @@ export function NucleoFrame<View extends string>({ id, boardName, views, zoomabl
   return (
     <div className="pico-board-container" data-board-art={id}>
       <div className={zoom ? "pico-board-svg-wrapper nucleo-zoom" : "pico-board-svg-wrapper"} data-pinout={names || undefined}>
-        <div className="pico-board-svg">{children(names ? views[Number(second)] : undefined)}</div>
+        <NucleoInputs.Provider value={input}>
+          <div className="pico-board-svg">{children(names ? views[Number(second)] : undefined)}</div>
+        </NucleoInputs.Provider>
       </div>
       <div className="pico-board-footer">
         <div className="board-badge">{boardName}</div>
         <div className="pico-board-footer-actions">{leds}</div>
         <div className="pico-board-footer-actions">
-          <NucleoButton input={input} />
-          {input?.caps?.reset && <button type="button" className="btn board-reset" disabled={!input.enabled} onClick={input.onReset}>RESET</button>}
           <button type="button" className="btn pico-label-toggle" onClick={() => { setSecond(!second); setNames(true); }}>
             Show {views[Number(!second)]}
           </button>

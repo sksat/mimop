@@ -6,7 +6,6 @@ import { PIN_COLORS, PIN_NUMBER_COLORS, PIN_TEXT_COLORS, type PinColor } from ".
 import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pinInput";
 import { PinBadge } from "./PinBadge";
 import { AdcBadge } from "./AdcBadge";
-import { MomentaryButton } from "../MomentaryButton";
 
 export interface PinDef {
   pin: number;
@@ -140,10 +139,4 @@ export function LedStatus({ label, on, color = "var(--run)" }: { label: string; 
       <span>{on ? "ON" : "OFF"}</span>
     </div>
   );
-}
-
-export function NucleoButton({ input }: { input?: BoardInputProps }) {
-  return input?.caps?.buttons.includes("B1") && input.onButton
-    ? <MomentaryButton name="B1" label="B1 (user button)" className="btn" enabled={input.enabled} onButton={input.onButton} />
-    : null;
 }

@@ -8,7 +8,7 @@ const config: BoardConfig = {
   ...BLUE_PILL.pins,
   artId: "blue-pill",
   boardBadge: <div className="board-badge">{BLUE_PILL.boardName}</div>,
-  resetLabel: "RESET",
+  resetBox: [145, 390, 46, 46],
   ledLabel: "PC13",
   svgRaw,
   ledSvgTransform: (svg) => svg.replace('class="blue-pill-led"', 'class="blue-pill-led" style="fill:#a8ff78;filter:drop-shadow(0 0 8px #4dff5b)"'),

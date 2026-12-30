@@ -1,3 +1,4 @@
+import { BoardButton } from "./BoardButton";
 import { useState, useMemo, useCallback } from "react";
 import type { GpioSnapshot } from "../../worker/protocol";
 import { PIN_COLORS, PIN_TEXT_COLORS } from "./pinColors";
@@ -38,12 +39,12 @@ export interface BoardConfig {
    */
   artId?: string;
   resetLabel?: string;
+  resetBox?: [x: number, y: number, width: number, height: number];
   ledLabel: string;
   leftPins: PinDef[];
   rightPins: PinDef[];
   bottomPins: PinDef[];
   boardBadge?: React.ReactNode;
-  buttons?: React.ReactNode;
   pinLayout: PinLayout;
   /** Optional: transform SVG string when LED is on (board-specific glow effects) */
   ledSvgTransform?: (svg: string) => string;
@@ -65,6 +66,8 @@ interface BoardRendererProps {
 export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps) {
   const [showLabels, setShowLabels] = useState(true);
   const layout = config.pinLayout;
+  const box = config.resetBox;
+  const pendingReset = !input && config.artId === "rp-pico";
 
   const boardSvgHtml = useMemo(() => {
     const raw = config.svgRaw ?? "";
@@ -83,6 +86,13 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
           ? <div className="pico-board-svg">{config.art}</div>
           : <div className="pico-board-svg" dangerouslySetInnerHTML={{ __html: boardSvgHtml }} />}
 
+        {box && input?.caps?.reset && (
+          <svg className="reset-overlay" viewBox={layout.viewBox}>
+            <BoardButton action="RESET" input={input}>
+              <rect x={box[0]} y={box[1]} width={box[2]} height={box[3]} fill="transparent" />
+            </BoardButton>
+          </svg>
+        )}
         {showLabels && (
           <svg
             className="pico-board-labels"
@@ -147,10 +157,11 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
         {config.boardBadge}
         {ledOn !== undefined ? <LedStatus label={config.ledLabel} on={ledOn} /> : <span className="led-placeholder" />}
 
-        {/* One row, so the reset control does not add height to the bounded mobile board. */}
         <div className="pico-board-footer-actions">
-          {config.buttons}
-          {input?.caps?.reset && <button type="button" className="btn board-reset" disabled={!input.enabled} onClick={input.onReset}>{config.resetLabel ?? "Reset"}</button>}
+          {config.resetLabel && (input?.caps?.reset || pendingReset) && (
+            <button type="button" className="btn board-reset" style={{ visibility: pendingReset ? "hidden" : undefined }}
+              disabled={!input?.enabled} title={input?.disabledReason} onClick={input?.onReset}>{config.resetLabel}</button>
+          )}
           <button
             className="btn pico-label-toggle"
             onClick={toggleLabels}

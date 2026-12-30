@@ -58,7 +58,6 @@ function xiaoUserLedTransform(svg: string): string {
 const XIAO_RP2350_CONFIG: BoardConfig = {
   svgRaw: xiaoRp2350SvgRaw,
   artId: "xiao-rp2350",
-  resetLabel: "RESET",
   ledLabel: "User LED (GP25)",
   ledSvgTransform: xiaoUserLedTransform,
   pinLayout: {

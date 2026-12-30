@@ -1,4 +1,4 @@
-import { chooseBoard, firmwareMenu, connections } from "./app";
+import { loadExample, run, uartText, chooseBoard, firmwareMenu, connections } from "./app";
 import { expect, test } from "@playwright/test";
 import { expectMonaco } from "./monaco";
 
@@ -71,3 +71,23 @@ test.describe("phone viewport", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   });
 });
+
+for (const [board, sample, banner] of [
+  ["nucleo-f411re", "nucleo-uart-irq", "IRQ ready"],
+  ["nucleo-h743zi2", "h743-blink", "clock400"],
+  ["xiao-rp2040", "rp2040-uart-echo", "port0 ready"],
+  ["arduino-uno", "uno-uart-hello", "Hello"],
+]) {
+  test(`${board} restarts the firmware from its drawn reset switch`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/?board=${board}`);
+    await loadExample(page, sample);
+    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
+    await run(page);
+    await expect(uartText(page)).toHaveValue(new RegExp(banner), { timeout: 15000 });
+    const reset = page.locator(".workbench-sidebar svg").getByRole("button", { name: "RESET", exact: true });
+    await expect(reset).toBeInViewport({ ratio: 1 });
+    await reset.click();
+    await expect(uartText(page)).toHaveValue(new RegExp(`${banner}.*${banner}`, "s"), { timeout: 15000 });
+  });
+}

@@ -112,6 +112,7 @@ body {
   max-height: none;
 }
 
+.reset-overlay,
 .pico-board-labels {
   overflow: visible;
   position: absolute;
@@ -484,7 +485,7 @@ body {
 }
 
 .pico-board-labels [role="button"]:focus-visible > rect:first-of-type,
-.uno-board-art [role="button"]:focus-visible > rect {
+.uno-board-art [role="button"]:not(.board-switch):focus-visible > rect {
   stroke: var(--text);
   stroke-width: 3px;
 }
@@ -549,3 +550,24 @@ body {
 .ethernet-scroll table { white-space: nowrap; text-align: left; font-variant-numeric: tabular-nums; }
 .ethernet-scroll th { position: sticky; top: 0; background: var(--panel); }
 .ethernet-scroll :is(th, td) { padding: 2px 6px; }
+
+.board-switch { pointer-events: all; touch-action: none; cursor: pointer; }
+.board-switch[aria-disabled=true] { cursor: not-allowed; }
+.board-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+/* The external drawings keep their own switch artwork underneath the hit area. */
+.board-switch[aria-disabled=true],
+.pico-board-svg-wrapper:has(.reset-overlay [aria-disabled=true]) .reset-part {
+  opacity: .55;
+  filter: grayscale(1);
+}
+.board-switch[aria-disabled=false]:hover,
+.pico-board-svg-wrapper:has(.reset-overlay [aria-disabled=false]:hover) .reset-part {
+  filter: brightness(1.65);
+}
+.pico-board-svg .board-switch[data-pressed], .uno-board-art .board-switch[data-pressed],
+.pico-board-svg-wrapper:has(.reset-overlay [data-pressed]) .reset-part {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: translateY(6%) scale(.88);
+}

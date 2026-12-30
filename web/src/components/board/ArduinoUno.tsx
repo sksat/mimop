@@ -1,3 +1,4 @@
+import { BoardButton } from "./BoardButton";
 import { D_PINS_LOW, D_PINS_HIGH, A_PINS } from "./pinTables";
 import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pinInput";
 import { PinBadge } from "./PinBadge";
@@ -199,7 +200,9 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
             </text>
 
             {/* Reset button */}
-            <rect x="52" y="85" width="14" height="10" rx="2" fill="#333" stroke="#555" strokeWidth="0.5" />
+            <BoardButton action="RESET" input={input}>
+              <rect x="52" y="85" width="14" height="10" rx="2" fill="#333" stroke="#555" strokeWidth="0.5" />
+            </BoardButton>
             <text x="59" y="82" textAnchor="middle" fill="#b9d2d8" fontSize="6" fontFamily="monospace">
               RST
             </text>
@@ -262,7 +265,6 @@ export function ArduinoUnoBoard({ ledOn, gpio, input }: ArduinoUnoBoardProps) {
             </text>
           </svg>
         </div>
-        {input?.caps?.reset && <button type="button" className="btn board-reset" disabled={!input.enabled} onClick={input.onReset}>RESET</button>}
         <div
           style={{
             display: "flex",

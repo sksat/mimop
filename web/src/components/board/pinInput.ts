@@ -1,3 +1,4 @@
+import { createContext } from "react";
 import type { KeyboardEvent } from "react";
 import type { InputCapabilities } from "../../recording/types";
 import { canDriveGpio } from "../../recording/types";
@@ -17,6 +18,9 @@ export interface BoardInputProps {
   onReset?: () => void;
   onButton?: (name: string, pressed: boolean) => void;
 }
+
+export const NucleoInputs = createContext<BoardInputProps | undefined>(undefined);
+
 export function nextDrive(level: "high" | "low" | undefined): DriveLevel {
   return level === "high" ? "low" : level === "low" ? "release" : "high";
 }
