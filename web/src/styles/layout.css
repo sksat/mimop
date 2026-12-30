@@ -128,7 +128,7 @@ summary { cursor: pointer; }
   .terminal-toggle { flex: none; height: 40px; }
 }
 @media (max-width: 1199px) {
-  :root { --rail: 580px; --term-size: 11px; }
+  :root { --rail: min(580px, 100vw - 392px); --term-size: 11px; }
   .speed-field, .tick-display { display: none; }
   .workbench-toolbar { padding-inline: 8px; gap: 5px; }
   .theme-picker button { padding: 3px; font-size: 12px; }
@@ -240,7 +240,7 @@ summary { cursor: pointer; }
 .board-zoom button { padding-inline: 7px; font-variant-numeric: tabular-nums; }
 .board-view-options { display: flex; gap: 3px; margin-right: 8px; }
 .board-scale { min-width: 56px; }
-@container surface (max-width: 490px) {
+@container surface (max-width: 530px) {
   .board-view-options { margin: 0; }
   .zoom-step, .board-scale { display: none; }
 }

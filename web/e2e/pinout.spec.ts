@@ -68,3 +68,19 @@ for (const [board, sample, width, height] of [
     }
   });
 }
+
+test("board controls never cover Add part at any window width", async ({ page }) => {
+  for (const board of ["nucleo-h743zi2", "nucleo-f411re", "pico"]) {
+    await page.goto(`/?board=${board}`);
+    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("No firmware");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Fit", exact: true })).toBeVisible();
+    for (const width of [360, 390, 510, 540, 600, 899, 900, 950, 1024, 1100, 1140, 1200, 1440]) {
+      await page.setViewportSize({ width, height: 800 });
+      await expect.poll(() => page.evaluate(() => {
+        const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+        return Math.min(box(".board-zoom").left - box(".connect").right, box(".connect").left - box(".board-surface").left);
+      }), { message: `${board} at ${width}` }).toBeGreaterThanOrEqual(0);
+    }
+  }
+});
