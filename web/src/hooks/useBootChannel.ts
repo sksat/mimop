@@ -120,6 +120,19 @@ export function useBootChannel(send: (command: SessionCommand) => void, session:
   return { bootConfig, bootConfigReady, bootSettingBusy, liveBoot, mmioWarnings, bootNotice,
     busDevices: { ...bus, error: deviceError?.message ?? null, errorFor: deviceError?.specs ?? null }, acceptedDeviceSpecs,
     acceptDevices: ({ supported, devices }: Extract<EventPayload, { type: "bus_devices" }>) => setBus({ supported, devices }),
+    join(snapshot: import("../session/transport").ConnectSnapshot) {
+      awaitingInitial.current = false;
+      replayRemaining.current = 0;
+      queued.current = pendingChange.current = null;
+      pendingBytes.current = undefined;
+      syncRestored.current = false;
+      setAcceptedDeviceSpecs(null);
+      setBootSettingBusy(false);
+      setBootNotice(null);
+      clearWarnings();
+      acceptConfig({ ...snapshot, type: "boot_config" }, false);
+      setBus({ supported: snapshot.supported, devices: snapshot.devices });
+    },
     init, acceptConfig, acceptError, change,
     expectsReplayAck: () => awaitingInitial.current || replayRemaining.current > 0,
     clearReady,

@@ -19,7 +19,8 @@ export class TerminalPort {
   private following = true;
   private unread = 0;
   private timer?: ReturnType<typeof setTimeout>;
-  get truncated() { return this.end > this.limit; }
+  private cut = false;
+  get truncated() { return this.cut || this.end > this.limit; }
   get position() { return this.end; }
 
   constructor(limit = 100_000) {
@@ -49,10 +50,16 @@ export class TerminalPort {
 
   reset(epoch: number) {
     this.generation++;
+    this.cut = false;
     this.end = this.unread = 0;
     this.following = true;
     for (const write of this.writers) write(null);
     this.publish(empty(epoch));
+  }
+
+  restore(tail: import("../session/transport").TerminalTail) {
+    this.cut = tail.truncated;
+    this.append(tail.data);
   }
 
   follow(value: boolean) {

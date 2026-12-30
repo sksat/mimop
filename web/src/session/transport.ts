@@ -22,7 +22,26 @@ export const workerAccess: SessionStatus = {
 };
 
 // epoch is the session generation at emission, including for non-terminal events.
-export type SessionEvent = EventPayload & { epoch: number };
+type Fields<T extends EventPayload["type"]> = Omit<Extract<EventPayload, { type: T }>, "type" | "epoch">;
+export type DisplayFrame = Fields<"frame">;
+export interface TerminalTail { data: Uint8Array; truncated: boolean }
+
+// A transport delivers this cut before its subsequent deltas. Snapshot pixels
+// are owned by the client, since the display can mount after delivery.
+export type ConnectSnapshot = Fields<"state"> & Fields<"init_done"> & Fields<"boot_config"> &
+  Fields<"bus_devices"> & Fields<"host_drives"> & Fields<"load_done"> & {
+    type: "connect_snapshot";
+    sessionId: string;
+    epoch: number;
+    sequence: number;
+    board: import("../wasm").Board;
+    firmware: string | null;
+    loaded: boolean;
+    resetAvailable: boolean;
+    frame: DisplayFrame | null;
+    terminals: { uart: TerminalTail[]; rtt: TerminalTail; defmt: TerminalTail };
+  };
+export type SessionEvent = (EventPayload & { epoch: number }) | ConnectSnapshot;
 export interface Transport {
   readonly status: SessionStatus;
   send(command: SessionCommand): void;

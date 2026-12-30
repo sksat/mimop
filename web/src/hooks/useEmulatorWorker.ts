@@ -1,5 +1,6 @@
 import { elfParts, type Part } from "../memory/elf";
 import { TerminalSession } from "../terminal/session";
+import { useDisplay } from "./useDisplay";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Board } from "../wasm";
 import { initialRecording } from "../recording/log";
@@ -114,12 +115,14 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   const generationRef = useRef(0);
   const transportRef = useRef<Transport | null>(null);
 
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const { canvas, showFrame, joinDisplay } = useDisplay();
+  const [joinedBoard, setJoinedBoard] = useState<Board>();
+  const activeBoard = joinedBoard ?? board;
   const project = useRef<{data:Uint8Array;name:string;resolve:()=>void;reject:(error:Error)=>void} | null>(null);
   const send = useCallback((cmd: SessionCommand) => {
     transportRef.current?.send(cmd);
   }, []);
-  const { setInputCaps, setRecordingBoard, dispatchRecording, clearPendingDrives, clearCapture, acceptInput, controls } = useBoardInputs(board, send);
+  const { setInputCaps, setRecordingBoard, dispatchRecording, clearPendingDrives, clearCapture, acceptInput, controls } = useBoardInputs(activeBoard, send);
   const resetSessionOutput = useCallback(() => {
     clearCapture();
     terminals.reset(generationRef.current);
@@ -190,8 +193,29 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     const pendingSaves = pendingSavesRef.current;
     transportRef.current = transport;
     setStatus(transport.status);
+    setJoinedBoard(undefined);
+    let snapshot: { sessionId: string; sequence: number } | undefined;
     generationRef.current = 0;
     terminals.reset(0);
+
+    function applyState(event: Omit<Extract<EventPayload, { type: "state" }>, "type">) {
+      setTick(event.tick);
+      setLedOn(event.ledOn);
+      setLedRgb(event.ledRgb);
+      setLedMask(event.ledMask);
+      if (event.linkMbps !== undefined) setLinkMbps(event.linkMbps);
+      setHalted(event.halted);
+      setHaltReason(event.haltReason);
+      setRunning(event.running);
+      if (event.speed !== undefined) {
+        setSpeed(event.speed);
+      }
+      if (!event.running) {
+        setSpeed(undefined);
+      }
+      setTargetSpeedState(event.targetSpeed);
+      if (event.gpio !== undefined) setGpio(event.gpio);
+    }
 
     const unsubscribe = transport.subscribe(event => {
       if (transportRef.current !== transport || transport.status.connection.state === "closed") return;
@@ -201,15 +225,52 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
       const editor = event.type === "scenario_types" || event.type === "scenario_compiled";
       if (event.epoch < generationRef.current && !replayAck && !editor) return;
       switch (event.type) {
-        case "frame": {
-          const { buffer, width, height, flags } = event;
-          const target = canvas.current;
-          if (target && event.epoch === generationRef.current) {
-            if (target.width !== width) target.width = width;
-            if (target.height !== height) target.height = height;
-            target.title = ["ST7789", ...(flags & 1 ? [] : ["panel off"]), ...(flags & 2 ? [] : ["backlight off"])].join(" · ");
-            target.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(buffer), width, height),0,0);
-          }
+        case "frame":
+          if (event.epoch === generationRef.current) showFrame(event);
+          break;
+        case "connect_snapshot": {
+          if (snapshot?.sessionId === event.sessionId && event.sequence <= snapshot.sequence) return;
+          snapshot = { sessionId: event.sessionId, sequence: event.sequence };
+          generationRef.current = event.epoch;
+          rejectPending("Session replaced.");
+          setJoinedBoard(event.board);
+          setRecordingBoard(event.board);
+          setInputCaps(event.inputs);
+          clearPendingDrives();
+          dispatchRecording({ ...initialRecording(), driven: event.driven, analog: event.analog, ethernet: event.ethernet,
+            status: "invalid", reason: "Joined an existing session" });
+          resetSessionOutput();
+          event.terminals.uart.forEach((tail, port) => terminals.uart[port]?.restore(tail));
+          terminals.rtt.restore(event.terminals.rtt);
+          terminals.defmt.restore(event.terminals.defmt);
+          joinDisplay(event.frame);
+          boot.join(event);
+          dispatchScenario({ type: "init" });
+          lastLoadRef.current = lastGoodLoadRef.current = pendingRestoreFirmwareRef.current = null;
+          recoveringRef.current = loadingRef.current = false;
+          loadKindRef.current = null;
+          firmwareLoadedRef.current = event.loaded;
+          setLoaded(event.loaded);
+          setFileName(event.firmware);
+          setLoading(false);
+          setLoadBusy(false);
+          setLoadError(null);
+          setLoadErrorKind(null);
+          setSampleError(null);
+          setWarning(null);
+          setError(null);
+          setLoadId(id => id + 1);
+          setMemoryParts(null);
+          setDebugSnapshotRaw(null);
+          setResetAvailable(event.resetAvailable);
+          setSysClkHz(event.sysClkHz);
+          setRttAvailable(event.rtt);
+          setWasmReady(true);
+          selectedSpeed.current = event.targetSpeed;
+          setGpio(event.gpio);
+          setLinkMbps(event.linkMbps ?? 0);
+          setSpeed(event.speed);
+          applyState(event);
           break;
         }
         case "project_prepared":
@@ -408,22 +469,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           }
           break;
         case "state":
-          setTick(event.tick);
-          setLedOn(event.ledOn);
-          setLedRgb(event.ledRgb);
-          setLedMask(event.ledMask);
-          if (event.linkMbps !== undefined) setLinkMbps(event.linkMbps);
-          setHalted(event.halted);
-          setHaltReason(event.haltReason);
-          setRunning(event.running);
-          if (event.speed !== undefined) {
-            setSpeed(event.speed);
-          }
-          if (!event.running) {
-            setSpeed(undefined);
-          }
-          setTargetSpeedState(event.targetSpeed);
-          if (event.gpio !== undefined) setGpio(event.gpio);
+          applyState(event);
           break;
         case "uart":
           if (typeof event.epoch !== "number") break;
@@ -718,6 +764,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
 
   return {
     ...status,
+    board: activeBoard,
     ...controls,
     scenario: scenarioState,
     runScenario,

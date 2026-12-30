@@ -48,7 +48,7 @@ function watchPhone(notify: () => void) {
 
 function Workbench({
   boardViews,
-  board,
+  board: requestedBoard,
   onBoardChange, takePendingSnapshot,
   incomingShare,
   incomingError,
@@ -65,7 +65,8 @@ function Workbench({
   bootSession: BootSession;
   pendingLink: boolean;
 }) {
-  const emu = useEmulatorWorker(board, bootSession, pendingLink);
+  const emu = useEmulatorWorker(requestedBoard, bootSession, pendingLink);
+  const board = emu.board ?? requestedBoard;
   const [reserveNotice] = useState(Boolean(pendingLink || incomingShare || incomingError));
   const initializing = pendingLink || !emu.wasmReady;
   const [slow, setSlow] = useState(false);
