@@ -1,0 +1,143 @@
+//! A single set of SDA/SCL lines. Address and data include their ninth clock.
+//! ACK from the reader is delivered at that same boundary.
+use crate::i2c_device::I2cPort;
+use Event::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Event {
+    Start,
+    Restart,
+    Address(u8, bool),
+    Write(u8),
+    Read,
+    Ack(bool),
+    Stop,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reply {
+    Ack,
+    Nack,
+    Byte(u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Owner {
+    External,
+    Controller(u8),
+}
+
+#[derive(Default, Clone, Debug, Serialize, Deserialize)]
+pub struct Bus {
+    pub port: I2cPort,
+    owner: Option<Owner>,
+    phase: Option<Event>,
+    deadline: Option<u64>,
+    numerator: u64,
+    denominator: u64,
+    credit: u64,
+}
+
+impl Bus {
+    pub fn claim(&mut self, owner: Owner, ticks: u32, hz: u32) -> Result<(), &'static str> {
+        if self.owner.is_some() {
+            return Err("I2C multiple masters (arbitration unsupported)");
+        }
+        if ticks == 0 || hz == 0 {
+            return Err("I2C zero clock");
+        }
+        self.owner = Some(owner);
+        self.numerator = ticks.into();
+        self.denominator = hz.into();
+        self.credit = 0;
+        Ok(())
+    }
+    pub fn owner(&self) -> Option<Owner> {
+        self.owner
+    }
+    pub fn release(&mut self) {
+        self.owner = None;
+        self.deadline = None;
+        self.phase = None;
+    }
+    pub fn next_event(&self) -> Option<u64> {
+        self.deadline
+    }
+    pub fn held(&self) -> Option<Event> {
+        self.phase.filter(|_| self.deadline.is_none())
+    }
+    pub fn hold(&mut self, event: Event) {
+        self.phase = Some(event);
+        self.deadline = None;
+    }
+    pub fn resume(&mut self, now: u64) {
+        if let Some(event) = self.held() {
+            self.schedule(now, event)
+        }
+    }
+    pub fn schedule(&mut self, now: u64, event: Event) {
+        let clocks = match event {
+            Start | Restart | Stop => 1,
+            Address(..) | Write(_) | Read => 9,
+            Ack(_) => 0,
+        };
+        // Carry unused fractions of the last tick across phase and stretch boundaries.
+        let duration = clocks * self.numerator;
+        let delta = duration
+            .saturating_sub(self.credit)
+            .div_ceil(self.denominator);
+        self.credit += delta * self.denominator;
+        self.credit -= duration;
+        self.phase = Some(event);
+        self.deadline = Some(now.saturating_add(delta));
+    }
+    pub fn take_due(&mut self, now: u64) -> Option<Event> {
+        if self.deadline? > now {
+            return None;
+        }
+        self.deadline = None;
+        self.phase.take()
+    }
+    pub fn exchange(&mut self, event: Event) -> Reply {
+        match event {
+            Start | Restart => self.port.start(),
+            Address(addr, read) => {
+                if !self.port.address(addr, read) {
+                    return Reply::Nack;
+                }
+            }
+            Write(byte) => {
+                if !self.port.write(byte) {
+                    return Reply::Nack;
+                }
+            }
+            Read => return Reply::Byte(self.port.read()),
+            Ack(ack) => self.port.master_ack(ack),
+            Stop => self.port.stop(),
+        }
+        Reply::Ack
+    }
+}
+
+impl mimop_core::state::RestoreState for Bus {
+    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+        self.port.validate_restored()?;
+        if self.deadline.is_some() && self.phase.is_none()
+            || self.owner.is_none() && self.phase.is_some()
+            || self.owner.is_some()
+                && (self.numerator == 0
+                    || self.numerator > u32::MAX.into()
+                    || self.denominator > u32::MAX.into()
+                    || self.credit >= self.denominator
+                    || matches!(self.owner, Some(Owner::Controller(2..))))
+        {
+            return Err(mimop_core::state::StateError::InvalidState(
+                "I2C bus".into(),
+            ));
+        }
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {}
+}
+#[cfg(test)]
+mod tests;

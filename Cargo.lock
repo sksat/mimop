@@ -2092,6 +2092,7 @@ name = "mimop-peripheral-ip"
 version = "0.1.0"
 dependencies = [
  "mimop-core",
+ "postcard",
  "proptest",
  "serde",
 ]
