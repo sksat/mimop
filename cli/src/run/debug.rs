@@ -1,17 +1,23 @@
+use super::{Board, is_elf};
 use mimop_bmp::{BmpServer, DapTarget, DebugExecution, serve};
 use std::net::TcpListener;
+use std::path::Path;
+
 pub(super) fn run_gdb_server<T: mimop_gdb::GdbDebuggee>(
     soc: &mut T,
     fresh: impl FnOnce() -> T,
-    port: u16,
+    endpoint: Endpoint<'_>,
 ) -> Result<(), String> {
     use gdbstub::stub::{DisconnectReason, GdbStub};
     use mimop_gdb::{EventLoop, GdbTarget};
 
-    let addr = format!("127.0.0.1:{}", port);
+    let addr = format!("127.0.0.1:{}", endpoint.port);
     let listener = TcpListener::bind(&addr).map_err(|e| format!("bind failed: {}", e))?;
     let bound = listener.local_addr().map_err(|e| e.to_string())?;
     eprintln!("Waiting for GDB connection on {bound}...");
+    if let Some(command) = endpoint.gdb(bound.port()) {
+        eprintln!("Connect with:\n  {command}");
+    }
     let (stream, peer) = listener
         .accept()
         .map_err(|e| format!("accept failed: {}", e))?;
@@ -40,12 +46,16 @@ pub(super) fn run_gdb_server<T: mimop_gdb::GdbDebuggee>(
 
 pub(super) fn listen_bmp<T: DapTarget + DebugExecution>(
     mut sys: T,
-    port: u16,
+    endpoint: Endpoint<'_>,
     keep_alive: bool,
 ) -> Result<T, String> {
-    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("BMP bind: {e}"))?;
+    let listener =
+        TcpListener::bind(("127.0.0.1", endpoint.port)).map_err(|e| format!("BMP bind: {e}"))?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
     eprintln!("BMP: waiting for connection on {addr}...");
+    if let Some(command) = endpoint.bmp(addr.port()) {
+        eprintln!("Connect with:\n  {command}");
+    }
     listener
         .set_nonblocking(keep_alive)
         .map_err(|e| e.to_string())?;
@@ -73,5 +83,118 @@ pub(super) fn listen_bmp<T: DapTarget + DebugExecution>(
             eprintln!("BMP: {e}")
         }
         sys = server.into_target();
+    }
+}
+
+pub(crate) struct Endpoint<'a> {
+    port: u16,
+    board: Board,
+    elf: Option<&'a str>,
+}
+
+impl<'a> Endpoint<'a> {
+    pub(super) fn new(port: u16, board: Board, path: Option<&'a Path>, data: &[u8]) -> Self {
+        Self {
+            port,
+            board,
+            elf: path.filter(|_| is_elf(data)).and_then(Path::to_str),
+        }
+    }
+    fn gdb(&self, port: u16) -> Option<String> {
+        let path = shell_path(self.elf?);
+        Some(format!("gdb-multiarch {path} -ex 'target remote :{port}'"))
+    }
+    fn bmp(&self, port: u16) -> Option<String> {
+        let path = shell_path(self.elf?);
+        let mut command = format!("probe-rs run --probe 1d50:6018:127.0.0.1:{port} --protocol swd");
+        let chip = match self.board {
+            Board::NucleoF411re => "STM32F411RETx",
+            Board::NucleoF446re => "STM32F446RETx",
+            Board::BluePill => "STM32F103C8Tx",
+            Board::NucleoG071rb => "STM32G071RBTx",
+            Board::NucleoL476rg => "STM32L476RGTx",
+            Board::NucleoH743zi2 => "STM32H743ZITx",
+            Board::NucleoH753zi => "STM32H753ZITx",
+            Board::Pico | Board::XiaoRp2040 => {
+                command
+                    .push_str(" --chip-description-path mimop-bmp-chip.yaml --chip mimop-rp2040 ");
+                command.push_str(&path);
+                command.push_str("\n  https://github.com/sksat/mimop/blob/main/docs/debugging.md#probe-rs-and-humility");
+                return Some(command);
+            }
+            _ => return None,
+        };
+        Some(format!("{command} --chip {chip} {path}"))
+    }
+}
+
+fn shell_path(path: &str) -> String {
+    let prefix = if path.starts_with('-') { "./" } else { "" };
+    if path
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"./_-".contains(&b))
+    {
+        format!("{prefix}{path}")
+    } else {
+        format!("'{prefix}{}'", path.replace('\'', r"'\''"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn endpoint(board: Board) -> Endpoint<'static> {
+        Endpoint::new(0, board, Some(Path::new("fw.elf")), b"\x7fELF")
+    }
+    #[test]
+    fn bound_port_and_shell_arguments() {
+        let ep = endpoint(Board::Pico);
+        assert_eq!(
+            ep.gdb(1234).unwrap(),
+            "gdb-multiarch fw.elf -ex 'target remote :1234'"
+        );
+        let quoted = Endpoint::new(
+            0,
+            Board::BluePill,
+            Some(Path::new("a b'$(cmd).elf")),
+            b"\x7fELF",
+        );
+        assert_eq!(
+            quoted.gdb(1234).unwrap(),
+            r"gdb-multiarch 'a b'\''$(cmd).elf' -ex 'target remote :1234'"
+        );
+        assert!(quoted.bmp(2345).unwrap().ends_with(r" 'a b'\''$(cmd).elf'"));
+    }
+    #[test]
+    fn bmp_boards() {
+        for (board, chip) in [
+            (Board::NucleoF411re, "STM32F411RETx"),
+            (Board::NucleoF446re, "STM32F446RETx"),
+            (Board::BluePill, "STM32F103C8Tx"),
+            (Board::NucleoG071rb, "STM32G071RBTx"),
+            (Board::NucleoL476rg, "STM32L476RGTx"),
+            (Board::NucleoH743zi2, "STM32H743ZITx"),
+            (Board::NucleoH753zi, "STM32H753ZITx"),
+        ] {
+            assert_eq!(
+                endpoint(board).bmp(2345).unwrap(),
+                format!(
+                    "probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd --chip {chip} fw.elf"
+                )
+            );
+        }
+        for board in [Board::Pico, Board::XiaoRp2040] {
+            assert_eq!(
+                endpoint(board).bmp(2345).unwrap(),
+                "probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd --chip-description-path mimop-bmp-chip.yaml --chip mimop-rp2040 fw.elf\n  https://github.com/sksat/mimop/blob/main/docs/debugging.md#probe-rs-and-humility"
+            );
+        }
+    }
+    #[test]
+    fn no_commands_for_non_elf() {
+        for data in [b"UF2\n", b"raw!"] {
+            let ep = Endpoint::new(0, Board::Pico, Some(Path::new("fw.elf")), data);
+            assert!(ep.bmp(1).is_none() && ep.gdb(1).is_none());
+        }
     }
 }

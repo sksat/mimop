@@ -546,11 +546,16 @@ pub(crate) trait CliBoard:
         Vec::new()
     }
 
-    fn gdb_session(&mut self, _port: u16) -> Result<(), String> {
+    fn gdb_session(&mut self, _endpoint: debug::Endpoint<'_>) -> Result<(), String> {
         Err("--gdb is only supported on pico, xiao-rp2040, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi".into())
     }
 
-    fn bmp_session(&mut self, _port: u16, _keep_alive: bool, _until: Limit) -> Result<(), String> {
+    fn bmp_session(
+        &mut self,
+        _endpoint: debug::Endpoint<'_>,
+        _keep_alive: bool,
+        _until: Limit,
+    ) -> Result<(), String> {
         Err("--bmp is only supported on pico, xiao-rp2040, blue-pill, nucleo-g071rb, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-h743zi2 and nucleo-h753zi".into())
     }
 
@@ -660,10 +665,15 @@ impl CliBoard for PicoSystem {
         Some(self.soc())
     }
 
-    fn gdb_session(&mut self, port: u16) -> Result<(), String> {
-        run_gdb_server(self.soc_mut(), Rp2040System::new, port)
+    fn gdb_session(&mut self, endpoint: debug::Endpoint<'_>) -> Result<(), String> {
+        run_gdb_server(self.soc_mut(), Rp2040System::new, endpoint)
     }
-    fn bmp_session(&mut self, port: u16, keep_alive: bool, until: Limit) -> Result<(), String> {
+    fn bmp_session(
+        &mut self,
+        endpoint: debug::Endpoint<'_>,
+        keep_alive: bool,
+        until: Limit,
+    ) -> Result<(), String> {
         let loaded = std::mem::replace(self.soc_mut(), Rp2040System::new());
         *self.soc_mut() = debug::listen_bmp(
             mimop_rp2040::bmp_server::Target::new(
@@ -671,7 +681,7 @@ impl CliBoard for PicoSystem {
                 keep_alive,
                 until.due(&mimop_wave::time::Timeline::new(0, self.sys_clk_hz())),
             ),
-            port,
+            endpoint,
             keep_alive,
         )?
         .into_system();
@@ -765,10 +775,15 @@ impl CliBoard for XiaoRp2040System {
         Some(self.soc())
     }
 
-    fn gdb_session(&mut self, port: u16) -> Result<(), String> {
-        run_gdb_server(self.soc_mut(), Rp2040System::new, port)
+    fn gdb_session(&mut self, endpoint: debug::Endpoint<'_>) -> Result<(), String> {
+        run_gdb_server(self.soc_mut(), Rp2040System::new, endpoint)
     }
-    fn bmp_session(&mut self, port: u16, keep_alive: bool, until: Limit) -> Result<(), String> {
+    fn bmp_session(
+        &mut self,
+        endpoint: debug::Endpoint<'_>,
+        keep_alive: bool,
+        until: Limit,
+    ) -> Result<(), String> {
         let loaded = std::mem::replace(self.soc_mut(), Rp2040System::new());
         *self.soc_mut() = debug::listen_bmp(
             mimop_rp2040::bmp_server::Target::new(
@@ -776,7 +791,7 @@ impl CliBoard for XiaoRp2040System {
                 keep_alive,
                 until.due(&mimop_wave::time::Timeline::new(0, self.sys_clk_hz())),
             ),
-            port,
+            endpoint,
             keep_alive,
         )?
         .into_system();
@@ -941,11 +956,16 @@ impl CliBoard for XiaoCh32x035System {
         eprintln!("{}", self.debug_summary())
     }
 
-    fn gdb_session(&mut self, _port: u16) -> Result<(), String> {
+    fn gdb_session(&mut self, _endpoint: debug::Endpoint<'_>) -> Result<(), String> {
         Err("GDB debugging is unavailable for CH32X035".into())
     }
 
-    fn bmp_session(&mut self, _port: u16, _keep_alive: bool, _until: Limit) -> Result<(), String> {
+    fn bmp_session(
+        &mut self,
+        _endpoint: debug::Endpoint<'_>,
+        _keep_alive: bool,
+        _until: Limit,
+    ) -> Result<(), String> {
         Err("probe-rs debugging is unavailable for CH32X035".into())
     }
 }
@@ -1002,7 +1022,12 @@ impl CliBoard for ArduinoUnoSystem {
 
 macro_rules! stm32_bmp_session {
     ($fresh:expr, $bmp:path) => {
-        fn bmp_session(&mut self, port: u16, keep_alive: bool, until: Limit) -> Result<(), String> {
+        fn bmp_session(
+            &mut self,
+            endpoint: debug::Endpoint<'_>,
+            keep_alive: bool,
+            until: Limit,
+        ) -> Result<(), String> {
             let loaded = std::mem::replace(self.soc_mut(), ($fresh)());
             let mut clock = mimop_wave::time::Timeline::new(0, u64::from(loaded.sys_clk_hz()));
             let limit = until.due(&clock);
@@ -1014,7 +1039,8 @@ macro_rules! stm32_bmp_session {
                 }) as Box<dyn FnMut(u64, u64) -> u64>),
             };
             *self.soc_mut() =
-                debug::listen_bmp($bmp(loaded, limit, deadline), port, keep_alive)?.into_system();
+                debug::listen_bmp($bmp(loaded, limit, deadline), endpoint, keep_alive)?
+                    .into_system();
             Ok(())
         }
     };
@@ -1026,8 +1052,8 @@ macro_rules! stm32_cli_board {
             fn last_watchdog_reset(&self) -> Option<(&'static str, Tick)> {
                 self.soc().last_watchdog_reset()
             }
-            fn gdb_session(&mut self, port: u16) -> Result<(), String> {
-                run_gdb_server(self.soc_mut(), $fresh, port)
+            fn gdb_session(&mut self, endpoint: debug::Endpoint<'_>) -> Result<(), String> {
+                run_gdb_server(self.soc_mut(), $fresh, endpoint)
             }
             stm32_bmp_session!($fresh, $bmp);
 
@@ -1105,11 +1131,11 @@ impl CliBoard for NucleoG071rbSystem {
     fn last_watchdog_reset(&self) -> Option<(&'static str, Tick)> {
         self.soc().last_watchdog_reset()
     }
-    fn gdb_session(&mut self, port: u16) -> Result<(), String> {
+    fn gdb_session(&mut self, endpoint: debug::Endpoint<'_>) -> Result<(), String> {
         run_gdb_server(
             self.soc_mut(),
             || mimop_stm32g071::system::Stm32g071System::new(None),
-            port,
+            endpoint,
         )
     }
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
@@ -2023,7 +2049,12 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             return Err("--gdb and --bmp cannot be used together".to_string());
         }
         apply_startup_inputs(args, sys.as_mut())?;
-        let session = sys.gdb_session(gdb_port);
+        let session = sys.gdb_session(debug::Endpoint::new(
+            gdb_port,
+            board,
+            args.firmware.as_deref(),
+            &data,
+        ));
         warnings.print(sys.as_ref());
         session?;
         let result = sys.collect_result(Vec::new(), Default::default());
@@ -2042,7 +2073,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         }
         apply_startup_inputs(args, sys.as_mut())?;
         let session = sys.bmp_session(
-            bmp_port,
+            debug::Endpoint::new(bmp_port, board, args.firmware.as_deref(), &data),
             args.bmp_keep_alive,
             args.timeout.unwrap_or(Limit::Tick(u64::MAX)),
         );
