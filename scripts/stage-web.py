@@ -12,6 +12,13 @@ if dest.exists():
 dest.mkdir()
 for name in ("index.html", "favicon.ico", "favicon.svg", "apple-touch-icon.png"):
     shutil.copyfile(dist / name, dest / name)
+# Present when the page links to it (VITE_THIRD_PARTY_LICENSES).
+licenses = "THIRD-PARTY-LICENSES.txt"
+if (dist / licenses).is_file():
+    shutil.copyfile(dist / licenses, dest / licenses)
+# The sample firmware stays out because of its size.
+(dest / "firmware").mkdir()
+(dest / "firmware/manifest.json").write_text('{"version":1,"samples":[]}\n')
 (dest / "assets").mkdir()
 for asset in (dist / "assets").iterdir():
     if asset.suffix in {".js", ".css", ".svg", ".png", ".ttf", ".woff2"} and not asset.name.startswith("emulator.worker-"):

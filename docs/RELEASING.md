@@ -4,7 +4,7 @@ mimop をリリースする手順と、リリースと Web 版の deploy で動�
 
 | 仕組み | 契機 | 実行内容 |
 |---|---|---|
-| `.github/workflows/release.yml` | `v*` tag の push | tag と version の検査、CLI バイナリ 4 種のビルド、GitHub Release の作成、crates.io への publish |
+| `.github/workflows/release.yml` | `v*` tag の push | tag と version の検査、ブラウザクライアントと CLI バイナリ 4 種のビルド、GitHub Release の作成、crates.io への publish |
 | `.github/workflows/site.yml` | repository variable `SITE_DEPLOY_ENABLED=true` のときだけ、`main` への push で CI が成功した後 | CI がビルドした Web 版を <https://mimop.dev> へ deploy |
 | `ci.yml` の `preview` job | repository variable `PREVIEW_DEPLOY_ENABLED=true` のときだけ、同じ repository の branch からの pull request | 同じビルドを pull request ごとの URL へ deploy。閉じると `preview-cleanup.yml` が削除 |
 | `scripts/release.py` | 上記 workflow と手元 | publish 順序の計算、tag 検査、metadata lint、package 内容の検査、CHANGELOG 抽出、再開可能な publish |
@@ -24,7 +24,7 @@ versioned な dev-dependency (`version` を書いた dev-dependency) は package
 
 CLI バイナリと Web 版 (wasm + npm package) は第三者の Rust crate を静的に含む。MIT / Apache-2.0 / BSD は著作権表示と license 文の同梱を、MPL-2.0 は source の入手先の告知を求める。`scripts/third_party_licenses.py` が `about.toml` と `about.hbs` を使って cargo-about で全文入りの `THIRD-PARTY-LICENSES.txt` を作る。
 
-- `release.yml` の `verify` job が `cli` 用を生成し、各 archive に同梱する。
+- `release.yml` の `web-ui` job が `cli` 用を生成し、各 archive と `mimop serve` の画面に同梱する。`cli` 用は、バイナリに入るブラウザクライアントの npm package も含む。
 - `ci.yml` が `web` 用を `dist/` に置き、画面の "Licenses" link から辿れる。link は build 時に `VITE_THIRD_PARTY_LICENSES=1` を与えたときだけ出る。手元の `pnpm build` は notice を作らないので link も出さない。
 - CI の `Third-party license notices` job が両方を生成し、許可外 license や license file の無い npm package を release 前に検出する。許可する license は `deny.toml`、`about.toml`、`scripts/third_party_licenses.py` の 3 箇所で一致させる (unit test で検査)。
 
@@ -32,7 +32,7 @@ CLI バイナリと Web 版 (wasm + npm package) は第三者の Rust crate を�
 
 ## package の内容
 
-各 crate の package には `src/`、`README.md` (workspace の README)、`LICENSE` (各 crate の `LICENSE` は root の `LICENSE` への symlink) と manifest だけを入れる。テストと fixture は兄弟 crate のディレクトリにある firmware を参照し、pico-sdk 由来のファイル (BSD-3-Clause、`THIRD_PARTY_NOTICES.md`) も含むので、package には入れない。この allow-list は CI の `Publish dry-run (crates.io)` job が `scripts/release.py check-package` で検査する。
+各 crate の package には `src/`、`README.md` (workspace の README)、`LICENSE` (各 crate の `LICENSE` は root の `LICENSE` への symlink) と manifest だけを入れる。テストと fixture は兄弟 crate のディレクトリにある firmware を参照し、pico-sdk 由来のファイル (BSD-3-Clause、`THIRD_PARTY_NOTICES.md`) も含むので、package には入れない。例外は `mimop` で、`mimop serve` が使うブラウザクライアントを `web-ui/` に含む。Cargo は Node.js を呼ばないので、`release.yml` の `web-ui` job がビルドし、`scripts/stage-web.py` で配置したものを package とバイナリの両方に使う。この allow-list は CI の `Publish dry-run (crates.io)` job が `scripts/release.py check-package` で検査する。
 
 ## Web 版の deploy
 

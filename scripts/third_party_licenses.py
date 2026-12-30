@@ -9,7 +9,8 @@ This script writes that file.
 
 Subcommands:
 
-  cli OUT   Rust crates linked into the `mimop` binary (mimop/Cargo.toml).
+  cli OUT   Rust crates linked into the `mimop` binary (mimop/Cargo.toml) and the
+            npm packages of the browser client that `mimop serve` contains.
   web OUT   Rust crates linked into mimop-wasm (web/bindings/Cargo.toml),
             npm production dependencies and bundled firmware.
 
@@ -18,7 +19,7 @@ root). npm packages come from `pnpm licenses list --prod --json`; a package
 whose license is outside the allow-list, or that ships no license file, is an
 error, so a release never goes out without a notice it owes.
 
-Requires cargo-about (and pnpm for `web`). Python 3.11+ stdlib only.
+Requires cargo-about, and pnpm with the installed packages of web/. Python 3.11+ stdlib only.
 """
 
 from __future__ import annotations
@@ -163,7 +164,12 @@ def write(out: str, text: str) -> None:
 
 
 def cmd_cli(args) -> int:
-    text = cargo_about(REPO / "mimop" / "Cargo.toml")
+    text = (
+        cargo_about(REPO / "mimop" / "Cargo.toml").rstrip()
+        + "\n\n\nnpm packages bundled into the browser client\n"
+        + "===========================================\n\n"
+        + render_npm(npm_licenses(REPO / "web"))
+    )
     write(args.out, text)
     return 0
 

@@ -167,13 +167,16 @@ def lint_metadata(package: dict) -> list[str]:
     return problems
 
 
+WEB_UI_FILES = {"web-ui/index.html", "web-ui/THIRD-PARTY-LICENSES.txt"}
+
+
 def check_package_files(name: str, files: list[str]) -> list[str]:
     problems = [
         f"{name}: unexpected file in package: {f}"
         for f in files
         if not ALLOWED_PACKAGE_FILE.match(f)
         and not (name == "mimop" and re.fullmatch(
-            r"build\.rs|web-ui/(?:index\.html|favicon\.(?:svg|ico)|apple-touch-icon\.png"
+            r"build\.rs|web-ui/(?:index\.html|THIRD-PARTY-LICENSES\.txt|firmware/manifest\.json|favicon\.(?:svg|ico)|apple-touch-icon\.png"
             r"|assets/[\w.-]+\.(?:js|css|svg|png|ttf|woff2))", f))
     ]
     for required in REQUIRED_PACKAGE_FILES:
@@ -287,7 +290,7 @@ def cmd_lint(_args) -> int:
     return 1 if problems else 0
 
 
-def cmd_check_package(_args) -> int:
+def cmd_check_package(args) -> int:
     problems = []
     for name in publish_order(cargo_metadata()):
         files = subprocess.run(
@@ -297,6 +300,8 @@ def cmd_check_package(_args) -> int:
             text=True,
         ).stdout.split()
         problems += check_package_files(name, files)
+        if name == "mimop" and args.require_web_ui and not WEB_UI_FILES.issubset(files):
+            problems.append("mimop: no browser client in web-ui/ (scripts/stage-web.py)")
         print(f"{name}: {len(files)} files")
     for p in problems:
         print(p, file=sys.stderr)
@@ -347,7 +352,9 @@ def main(argv: list[str]) -> int:
     p.add_argument("tag")
     p.set_defaults(func=cmd_check_tag)
     sub.add_parser("lint").set_defaults(func=cmd_lint)
-    sub.add_parser("check-package").set_defaults(func=cmd_check_package)
+    p = sub.add_parser("check-package")
+    p.add_argument("--require-web-ui", action="store_true")
+    p.set_defaults(func=cmd_check_package)
     p = sub.add_parser("changelog")
     p.add_argument("version")
     p.add_argument("--file", default="CHANGELOG.md")

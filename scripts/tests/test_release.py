@@ -181,10 +181,11 @@ class PackageContentsTest(unittest.TestCase):
         self.assertEqual(release.check_package_files("mimop-x", files), [])
 
     def test_native_web_assets_only_ship_with_cli(self):
-        files = ["README.md", "LICENSE", "build.rs", "web-ui/index.html", "web-ui/assets/main.js"]
+        files = ["README.md", "LICENSE", "build.rs", "web-ui/index.html", "web-ui/firmware/manifest.json", "web-ui/assets/main.js"]
         self.assertEqual(release.check_package_files("mimop", files), [])
         self.assertTrue(release.check_package_files("mimop-x", files))
         self.assertTrue(release.check_package_files("mimop", files + ["web-ui/bad.wasm"]))
+        self.assertTrue(release.check_package_files("mimop", files + ["web-ui/firmware/blink.elf"]))
 
     def test_tests_and_vendored_files_are_rejected(self):
         for bad in [
