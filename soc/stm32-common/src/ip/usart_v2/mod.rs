@@ -279,6 +279,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
             return;
         }
         if let Some(data) = self.tx_fifo.pop_front() {
+            if self.timing.is_some() || self.single_wire() {
+                self.drive_word(at, data);
+            }
             self.shift = Some(Shift {
                 data: Some(data & self.data_mask()),
                 end: Tick(at.0.saturating_add(d)),
@@ -349,7 +352,17 @@ impl<I: UsartV2Instance> UsartV2<I> {
         let Some(d) = self.next_delay(true) else {
             return;
         };
-        let r = self.rx.pop_front().unwrap();
+        let mut r = self.rx.pop_front().unwrap();
+        if self.single_wire()
+            && let Some(data) = self.shift.and_then(|s| s.data)
+        {
+            let local = self.encode_word(data);
+            if r.data != local {
+                self.collision(at);
+                r.errors |= bit::ISR_NE as u8;
+            }
+            r.data &= local;
+        }
         if let Some(w) = self.timing.as_mut() {
             w.timeout = None;
         }
@@ -427,6 +440,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 self.regs[7] &= !bit::ISR_SBKF;
                 let completed = self.shift.take().unwrap();
                 if let Some(data) = completed.data {
+                    if self.timing.is_some() || self.single_wire() {
+                        self.release_word(t, data);
+                    }
                     self.tx.push(TxFrame { data, end: t });
                 }
                 self.start(t);
@@ -571,6 +587,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 }
                 if old & bit::CR1_TE != 0 && new & bit::CR1_TE == 0 {
                     if self.shift.take().is_some() {
+                        if self.timing.is_some() {
+                            self.abort_wire(now);
+                        }
                         self.regs[(reg::ISR / 4) as usize] &= !bit::ISR_TC
                     }
                     self.id.end_burst(false);
@@ -609,8 +628,6 @@ impl<I: UsartV2Instance> UsartV2<I> {
             Some("smartcard")
         } else if c & bit::CR3_IREN != 0 {
             Some("IrDA")
-        } else if c & bit::CR3_HDSEL != 0 {
-            Some("half duplex")
         } else if c & bit::CR3_DEM != 0 {
             Some("RS485 driver enable")
         } else if !self.cap().flow_control
@@ -649,7 +666,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
             Some("USART CR1 feature")
         } else if b & !(0xffffc0f0 | bit::CR2_STOP) != 0 {
             Some("USART CR2 feature")
-        } else if c & !(bit::CR3_DDRE
+        } else if c & !(bit::CR3_HDSEL
+            | bit::CR3_DDRE
             | 1 << 11
             | bit::CR3_EIE
             | bit::CR3_CTSE
@@ -857,7 +875,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
             .all(|off| self.r(off) & !self.cap().mask(off) == 0)
     }
     pub fn valid_saved_state(&self) -> bool {
-        self.apb != 0
+        self.timed_due().is_none_or(|t| t >= self.now)
+            && self.apb != 0
             && self.tx_fifo.len() <= 8
             && self.rx_fifo.len() <= 8
             && self.rx.iter().all(|r| r.errors & !7 == 0)

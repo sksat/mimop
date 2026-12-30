@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum WireEvent {
+    Drive(Tick, u16),
+    Release(Tick),
+    Collision(Tick),
     Break { at: Tick, low: u64 },
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -34,6 +37,30 @@ impl Timing {
     }
 }
 impl<I: UsartV2Instance> UsartV2<I> {
+    pub(super) fn drive_word(&mut self, at: Tick, data: u16) {
+        let word = self.encode_word(data);
+        self.emit(WireEvent::Drive(at, word));
+        if self.single_wire()
+            && let Some(r) = self.rx_shift.as_mut()
+            && r.end > at
+        {
+            r.data &= word;
+            r.errors |= bit::ISR_NE as u8;
+            self.emit(WireEvent::Collision(at));
+        }
+    }
+    pub(super) fn release_word(&mut self, t: Tick, data: u16) {
+        self.emit(WireEvent::Release(t));
+        if self.regs[2] & bit::CR3_HDSEL != 0 && self.enabled_rx() && self.rx_shift.is_none() {
+            self.deliver(self.encode_word(data), 0);
+        }
+    }
+    pub(super) fn abort_wire(&mut self, t: Tick) {
+        self.emit(WireEvent::Release(t));
+    }
+    pub(super) fn collision(&mut self, t: Tick) {
+        self.emit(WireEvent::Collision(t));
+    }
     fn timing(&mut self) -> &mut Timing {
         self.timing.get_or_insert_with(Default::default)
     }
