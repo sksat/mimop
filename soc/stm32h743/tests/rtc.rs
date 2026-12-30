@@ -77,6 +77,8 @@ fn alarms_and_wakeup() {
     assert_eq!(r(&mut b, T + 12) & 0x700, 0x700);
     assert_eq!(r(&mut b, E + 136), 0xa0000);
     w(&mut b, T + 12, 0x200);
+    assert_eq!(r(&mut b, T + 12) & 0x700, 0x700);
+    b.sync(Tick(256 * C + 2));
     assert_eq!(r(&mut b, T + 12) & 0x700, 0x200);
 }
 

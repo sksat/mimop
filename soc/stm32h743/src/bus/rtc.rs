@@ -8,6 +8,7 @@ pub(super) struct Domain {
     pub(super) at: u64,
     phase: u64,
     denominator: u64,
+    clear: [Option<Tick>; 4],
     pub(super) sram_locked: bool,
     #[serde(skip)]
     pub(super) next: Option<Tick>,
@@ -34,6 +35,7 @@ impl Stm32h743Bus {
     pub(super) fn valid_rtc(&self) -> bool {
         self.rtc.rtc.valid()
             && self.rtc.at <= self.now.0
+            && self.rtc.clear.iter().flatten().all(|t| *t > self.now)
             && self.rtc.phase < self.rtc.denominator.max(1)
     }
     pub(crate) fn rtc_wake(&self) -> bool {
@@ -67,7 +69,21 @@ impl Stm32h743Bus {
             self.sync_rtc(self.now);
         }
         let old = self.rtc.rtc.lines();
-        self.rtc.rtc.write(H7, o, v)?;
+        let value = if o == 12 {
+            // RM0433 §46.6.4. ALRAF through TSF take two APB cycles to clear.
+            let pending = self.rtc.rtc.read(12) & !v & 0xf00;
+            let clocks = self.rcc.clocks();
+            let delay = (2 * u64::from(clocks.cpu_hz)).div_ceil(u64::from(clocks.pclk4_hz.max(1)));
+            for (i, t) in self.rtc.clear.iter_mut().enumerate() {
+                if pending & (256 << i) != 0 {
+                    t.get_or_insert(Tick(self.now.0.saturating_add(delay)));
+                }
+            }
+            v | 0xf00
+        } else {
+            v
+        };
+        self.rtc.rtc.write(H7, o, value)?;
         self.update_rtc(old);
         Ok(())
     }
@@ -82,15 +98,25 @@ impl Stm32h743Bus {
         }
         self.rtc.at = at.0;
         let (hz, den) = self.rtc_rate();
-        if hz == 0 {
-            return;
+        let old = self.rtc.rtc.lines();
+        let mut changed = false;
+        if hz != 0 {
+            let total = u128::from(elapsed) * u128::from(hz) + u128::from(self.rtc.phase);
+            self.rtc.phase = (total % u128::from(den)) as u64;
+            let n = (total / u128::from(den)) as u64;
+            if n != 0 {
+                self.rtc.rtc.advance_clock(n, !self.power.deep());
+                changed = true;
+            }
         }
-        let total = u128::from(elapsed) * u128::from(hz) + u128::from(self.rtc.phase);
-        self.rtc.phase = (total % u128::from(den)) as u64;
-        let n = (total / u128::from(den)) as u64;
-        if n != 0 {
-            let old = self.rtc.rtc.lines();
-            self.rtc.rtc.advance(n);
+        for (i, t) in self.rtc.clear.iter_mut().enumerate() {
+            if t.is_some_and(|due| due <= at) {
+                self.rtc.rtc.clear_events(256 << i);
+                *t = None;
+                changed = true;
+            }
+        }
+        if changed {
             self.update_rtc(old);
         }
     }
@@ -109,7 +135,7 @@ impl Stm32h743Bus {
     pub(crate) fn schedule_rtc(&mut self) {
         let (hz, den) = self.rtc_rate();
         let d = &mut self.rtc;
-        d.next = None;
+        d.next = d.clear.into_iter().flatten().min();
         self.deadline.set(None);
         if hz == 0 {
             return;
@@ -122,10 +148,11 @@ impl Stm32h743Bus {
         if let Some(n) = d.rtc.next_cycles() {
             let delta =
                 (u128::from(n) * u128::from(den) - u128::from(d.phase)).div_ceil(u128::from(hz));
-            d.next = u64::try_from(delta)
+            let event = u64::try_from(delta)
                 .ok()
                 .and_then(|dt| d.at.checked_add(dt))
                 .map(Tick);
+            d.next = d.next.into_iter().chain(event).min();
         }
     }
 }
