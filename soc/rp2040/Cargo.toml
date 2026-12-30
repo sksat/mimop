@@ -35,6 +35,7 @@ postcard = { workspace = true }
 mimop-gdb = { path = "../../debug/gdb" }
 mimop-bmp = { path = "../../debug/bmp" }
 mimop-testkit = { path = "../../testkit" }
+serde_json.workspace = true
 gdbstub = "0.7.10"
 proptest = { workspace = true }
 crc32fast = { workspace = true }
