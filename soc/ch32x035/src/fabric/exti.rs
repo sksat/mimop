@@ -29,8 +29,8 @@ impl Exti {
 
     pub(super) fn edge(&mut self, bank: usize, pin: usize, high: bool) {
         if (self.sources[pin / 16] >> (2 * (pin % 16))) & 3 == bank as u32 {
-            self.pending |=
-                (1 << pin) & self.enabled & if high { self.rising } else { self.falling };
+            // Figure 7-1: INTFR sits in front of the INTENR gate.
+            self.pending |= (1 << pin) & if high { self.rising } else { self.falling };
         }
     }
 

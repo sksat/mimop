@@ -338,6 +338,29 @@ fn exti_wakes_and_clears() {
 }
 
 #[test]
+fn exti_latches_masked_edges() {
+    // RM Figure 7-1: INTFR precedes the INTENR gate.
+    const APB2PCENR: u32 = 0x4002_1018;
+    const INTENR: u32 = 0x4001_0400;
+    const RTENR: u32 = 0x4001_0408;
+    const INTFR: u32 = 0x4001_0414;
+    const LINE: u32 = 1 << 3;
+    const NOP: u32 = 0x13;
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&NOP.to_le_bytes());
+    s.bus.access(APB2PCENR, 4, Some(5)).unwrap();
+    s.bus.access(RTENR, 4, Some(LINE)).unwrap();
+    s.drive_pad(PortId::A, 3, Drive::Low).unwrap();
+    s.drive_pad(PortId::A, 3, Drive::High).unwrap();
+    assert_eq!(s.bus.access(INTFR, 4, None).unwrap(), LINE);
+    s.bus.access(INTENR, 4, Some(LINE)).unwrap();
+    s.step_one().unwrap();
+    const PFIC_IPR1: u32 = 0x20;
+    let pending = s.hart.pfic.access(PFIC_IPR1, 4, None).unwrap();
+    assert_ne!(pending & (1 << 20), 0);
+}
+
+#[test]
 fn usart_overrun_and_irq() {
     // RM §§14.3, 14.10.1–4
     let mut s = System::default();
