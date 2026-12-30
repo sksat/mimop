@@ -96,7 +96,7 @@ pub(super) fn listen_bmp<T: DapTarget + DebugExecution>(
 pub struct Endpoint<'a> {
     port: u16,
     board: Board,
-    glasgow: bool,
+    pub(super) glasgow: bool,
     elf: Option<&'a str>,
 }
 
@@ -134,6 +134,7 @@ impl<'a> Endpoint<'a> {
             Board::NucleoL476rg => "STM32L476RGTx",
             Board::NucleoH743zi2 => "STM32H743ZITx",
             Board::NucleoH753zi => "STM32H753ZITx",
+            Board::Pico2 | Board::XiaoRp2350 if self.glasgow => "RP235x",
             Board::Pico | Board::XiaoRp2040 if self.glasgow => "RP2040",
             Board::Pico | Board::XiaoRp2040 => {
                 command

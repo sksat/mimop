@@ -1,0 +1,404 @@
+//! Halting debug is session-local. Normal execution needs no breakpoint checks.
+use super::*;
+use mimop::arm::core_debug::*;
+use mimop::debug::{BreakpointId, DebugTarget, StopReason};
+use mimop_cortex_m::{
+    debug::{Ap, ArmV7EMFpu, CortexMDebug, DapTarget, DebugExecution},
+    v7m::debug_regs,
+};
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn threads() {
+        let mut t = Target::new(Rp2350System::new(), u64::MAX);
+        DebugTarget::write_memory(&mut t, 0x20000000, &[7, 32, 254, 231]);
+        for c in 0..2 {
+            t.write_register(c, 15, 0x20000000);
+            assert_eq!(t.single_step(c), StopReason::SingleStep);
+            assert_eq!(t.read_register(c, 0), Some(7));
+            let mut id = [0; 4];
+            assert!(t.read(c, 0xd0000000, &mut id));
+            assert_eq!(id[0], c);
+        }
+        t.set_breakpoint(0x20000002);
+        t.resume(0);
+        assert_eq!(
+            t.run_until_stop(Tick(8)),
+            StopReason::Breakpoint(0x20000002)
+        );
+    }
+    #[test]
+    fn rescue() {
+        let mut t = Target::new(Rp2350System::new(), u64::MAX);
+        t.root_access(0x80000, Some(1 << 31));
+        assert_ne!(t.sys.periph.sysctrl.rom.powman.read(0x2c) & 16, 0);
+        for (i, v) in [0xb007c0d3u32, 0xb007c0d3 ^ 0x4ff83f2d, 2, 0xb007c0d3]
+            .into_iter()
+            .enumerate()
+        {
+            assert!(t.write(0, 0x400d801c + i as u32 * 4, &v.to_le_bytes()));
+        }
+        t.write_word(0, 0xe000ed0c, 0x05fa0004);
+        assert_eq!(t.sys.periph.sysctrl.watchdog.scratch(4), 0);
+        assert!(!t.sys.halted);
+    }
+}
+
+#[derive(Default)]
+struct Core {
+    halted: bool,
+    regs: CoreDebugRegs,
+    dfsr: u32,
+    fp: bool,
+    comp: [u32; 8],
+    dscsr: u32,
+    skip: Option<u32>,
+}
+pub struct Target {
+    pub sys: Rp2350System,
+    cores: [Core; 2],
+    breaks: std::collections::BTreeSet<u32>,
+    rescue: u32,
+    limit: u64,
+}
+impl Target {
+    pub fn new(sys: Rp2350System, limit: u64) -> Self {
+        Self {
+            sys,
+            limit,
+            cores: Default::default(),
+            breaks: Default::default(),
+            rescue: 0,
+        }
+    }
+    fn stop(&mut self, i: usize, cause: u32) {
+        let c = &mut self.cores[i];
+        c.halted = true;
+        c.dfsr |= cause;
+        if c.regs.debug_enabled() {
+            c.regs.write_dhcsr(DHCSR_DBGKEY | 3);
+        }
+        self.sys.wfe_sleeping[i] = false;
+        self.sys.wfi_sleeping[i] = false;
+    }
+    fn execute(&mut self, i: usize, step: bool) -> Option<StopReason> {
+        let pc = self.read_register(i as u8, 15)?;
+        let c = &mut self.cores[i];
+        let mut insn = [0; 2];
+        let trap = self.sys.read_memory(pc, &mut insn) == 2
+            && insn[1] == 0xbe
+            && bootrom::unimplemented_function_at(pc).is_none();
+        let bp = self.breaks.contains(&pc) || (c.fp && c.comp.contains(&(pc | 1)));
+        if trap || (bp && !step && c.skip.take() != Some(pc)) {
+            c.skip = Some(pc);
+            self.stop(i, DFSR_BKPT);
+            return Some(StopReason::Breakpoint(pc));
+        }
+        c.skip = None;
+        let ok = if i == 0 {
+            self.sys.step_core::<0>()
+        } else {
+            self.sys.step_core::<1>()
+        };
+        (!ok).then(|| StopReason::Error(self.sys.halt_reason().unwrap_or("CPU stopped").into()))
+    }
+    fn restart(&mut self) {
+        let w = &mut self.sys.periph.sysctrl.watchdog;
+        let bootsel = w.scratch(4) == 0xb007c0d3
+            && w.scratch(5) == 0xfffffffe
+            && w.scratch(6) == 2
+            && w.scratch(7) == 0xb007c0d3;
+        if bootsel {
+            w.set_scratch(4, 0)
+        }
+        if let Some(target) = image_def::boot_target(self.sys.bus.xip().as_slice()) {
+            self.sys.boot_target = Some(target)
+        }
+        self.sys.apply_reset_domains(0x1ffffff, 0);
+        for c in &mut self.cores {
+            c.halted = false;
+            c.skip = None;
+            c.dfsr = 0;
+        }
+        if bootsel {
+            // Park in the ROM until the second SYSRESETREQ. USB enumeration is outside debug.
+            self.sys.halted = false;
+            self.sys.halt_reason = None;
+            self.cores[0].halted = true;
+        } else if self.cores[0].regs.read_demcr() & 1 != 0 {
+            self.stop(0, DFSR_VCATCH)
+        }
+    }
+}
+impl CortexMDebug for Target {
+    type Profile = ArmV7EMFpu;
+}
+impl DebugTarget for Target {
+    fn core_count(&self) -> u8 {
+        2
+    }
+    fn current_tick(&self) -> Tick {
+        self.sys.current_tick
+    }
+    fn halt(&mut self, c: u8) {
+        if c < 2 {
+            self.stop(c as usize, DFSR_HALTED)
+        }
+    }
+    fn resume(&mut self, c: u8) {
+        if let Some(c) = self.cores.get_mut(c as usize) {
+            c.halted = false;
+        }
+    }
+    fn is_halted(&self, c: u8) -> bool {
+        self.sys.halted || self.cores.get(c as usize).is_none_or(|c| c.halted)
+    }
+    fn reset(&mut self) {
+        self.restart()
+    }
+    fn single_step(&mut self, c: u8) -> StopReason {
+        if c > 1 {
+            return StopReason::Error("invalid core".into());
+        }
+        self.halt(c);
+        if let Some(reason) = self.execute(c as usize, true) {
+            return reason;
+        }
+        self.sys.finish_tick();
+        StopReason::SingleStep
+    }
+    fn register_count(&self) -> u16 {
+        96
+    }
+    fn read_register(&self, c: u8, r: u16) -> Option<u32> {
+        let CpuCore::Arm(cpu) = (match c {
+            0 => &self.sys.core0,
+            1 => &self.sys.core1,
+            _ => return None,
+        }) else {
+            return None;
+        };
+        debug_regs::read_debug_register(cpu, r)
+    }
+    fn write_register(&mut self, c: u8, r: u16, v: u32) -> bool {
+        let CpuCore::Arm(cpu) = (match c {
+            0 => &mut self.sys.core0,
+            1 => &mut self.sys.core1,
+            _ => return false,
+        }) else {
+            return false;
+        };
+        debug_regs::write_debug_register(cpu, r, v)
+    }
+    fn read_memory(&self, a: u32, b: &mut [u8]) -> usize {
+        self.sys.read_memory(a, b)
+    }
+    fn write_memory(&mut self, a: u32, b: &[u8]) -> usize {
+        self.sys.write_memory(a, b)
+    }
+    fn set_breakpoint(&mut self, a: u32) -> Option<BreakpointId> {
+        self.breaks.insert(a);
+        Some(BreakpointId(a))
+    }
+    fn clear_breakpoint(&mut self, id: BreakpointId) -> bool {
+        self.breaks.remove(&id.0)
+    }
+    fn run_until_stop(&mut self, end: Tick) -> StopReason {
+        while self.sys.current_tick < end && !self.sys.halted {
+            let mut active = false;
+            for i in 0..2 {
+                if self.cores[i].halted || (i == 1 && !self.sys.core1_running) {
+                    continue;
+                }
+                active = true;
+                if let Some(reason) = self.execute(i, false) {
+                    return reason;
+                }
+            }
+            if !active || !self.sys.finish_tick() {
+                break;
+            }
+        }
+        self.sys
+            .halt_reason()
+            .map_or(StopReason::HaltRequest, |s| StopReason::Error(s.into()))
+    }
+}
+impl DebugExecution for Target {
+    fn poll(&mut self) -> bool {
+        let start = self.current_tick();
+        self.run_until_stop(Tick((start.0 + 256).min(self.limit)));
+        self.current_tick() != start
+    }
+}
+
+fn component(offset: u32, arch: u32) -> u32 {
+    match offset {
+        0xfbc => 0x47700000 | arch,
+        0xfd0 => 4,
+        0xfe4 => 0xb0,
+        0xfe8 => 0xb,
+        0xff0 => 13,
+        0xff4 => 0x90,
+        0xff8 => 5,
+        0xffc => 0xb1,
+        _ => 0,
+    }
+}
+impl DapTarget for Target {
+    const DPIDR: u32 = 0x6ba03477;
+    const TARGETID: u32 = 0x01002927;
+    fn mem_ap(base: u64) -> Option<u8> {
+        match base {
+            0x2000 => Some(0),
+            0x4000 => Some(1),
+            _ => None,
+        }
+    }
+    fn ap(i: u8) -> Option<Ap> {
+        (i < 2).then_some(Ap {
+            idr: 0x04770005,
+            base: 0xe00ff003,
+            cfg: 0,
+        })
+    }
+    fn root_access(&mut self, a: u64, write: Option<u32>) -> u32 {
+        if a == 0x80000 {
+            if let Some(v) = write {
+                if v >> 31 != 0 && self.rescue == 0 {
+                    DapTarget::reset(self);
+                    self.sys.periph.sysctrl.rom.powman.rescue();
+                }
+                self.rescue = v & 0x80000000;
+            }
+            return self.rescue;
+        }
+        match a {
+            0 => 0x2003,
+            4 => 0x4003,
+            8 => 0x80003,
+            0xf00..=0xfff => component(a as u32, 0xaf7),
+            0x2000..=0x2fff | 0x4000..=0x4fff => component(a as u32 & 4095, 0xa17),
+            0x80000..=0x80fff => component(a as u32 & 4095, 0),
+            _ => 0,
+        }
+    }
+    fn reset(&mut self) {
+        self.cores = Default::default();
+        self.restart();
+        self.halt(0)
+    }
+    fn read(&mut self, i: u8, a: u32, b: &mut [u8]) -> bool {
+        if i >= 2 {
+            return false;
+        }
+        if b.len() == 4 && a >= 0x40000000 {
+            b.copy_from_slice(&self.word(i as usize, a).to_le_bytes());
+            true
+        } else {
+            self.sys.read_memory(a, b) == b.len()
+        }
+    }
+    fn write(&mut self, i: u8, a: u32, b: &[u8]) -> bool {
+        if i >= 2 {
+            return false;
+        }
+        if b.len() == 4 && a >= 0x40000000 {
+            self.write_word(i as usize, a, u32::from_le_bytes(b.try_into().unwrap()));
+            true
+        } else {
+            self.sys.write_memory(a, b) == b.len()
+        }
+    }
+}
+impl Target {
+    fn word(&self, i: usize, a: u32) -> u32 {
+        let c = &self.cores[i];
+        match a {
+            0xd0000000 => i as u32,
+            0x400d801c..=0x400d8028 => self
+                .sys
+                .periph
+                .sysctrl
+                .watchdog
+                .scratch(((a - 0x400d800c) / 4) as usize),
+            0xe000ed00 => 0x410fd213,
+            DHCSR_ADDR => c.regs.read_dhcsr(c.halted, self.sys.is_asleep(i)),
+            DFSR_ADDR => c.dfsr,
+            DEMCR_ADDR => c.regs.read_demcr(),
+            DCRDR_ADDR => c.regs.read_dcrdr(),
+            FP_CTRL_ADDR => 0x10000080 | c.fp as u32,
+            FP_COMP_BASE..=0xe0002024 => c.comp[((a - FP_COMP_BASE) / 4) as usize],
+            0xe000ee08 => c.dscsr | 1 << 16,
+            0xe0001000 => 1 << 25,
+            0xe000e000..=0xe000efff => (if i == 0 {
+                &self.sys.scs0
+            } else {
+                &self.sys.scs1
+            })
+            .read(a & 4095),
+            0xe00ff000 => 0xfff0f003,
+            0xe00ff004 => 0xfff01003,
+            0xe00ff008 => 0xfff02003,
+            0xe00fff00..=0xe00fffff => component(a & 4095, 0xaf7),
+            0xe0001f00..=0xe0001fff => component(a & 4095, 0x1a02),
+            0xe0002f00..=0xe0002fff => component(a & 4095, 0x1a03),
+            _ => 0,
+        }
+    }
+    fn write_word(&mut self, i: usize, a: u32, v: u32) {
+        let c = &mut self.cores[i];
+        match a {
+            0x400d801c..=0x400d8028 => self
+                .sys
+                .periph
+                .sysctrl
+                .watchdog
+                .set_scratch(((a - 0x400d800c) / 4) as usize, v),
+            0xe000ed0c if v & 0xffff0004 == 0x05fa0004 => self.restart(),
+            DFSR_ADDR => c.dfsr &= !v,
+            DEMCR_ADDR => c.regs.write_demcr(v),
+            DCRDR_ADDR => c.regs.write_dcrdr(v),
+            DHCSR_ADDR if v >> 16 == 0xa05f => {
+                let (changed, step) = c.regs.write_dhcsr(v);
+                if step {
+                    self.single_step(i as u8);
+                } else if c.regs.is_c_halt() {
+                    self.halt(i as u8)
+                } else if changed || !c.regs.debug_enabled() {
+                    self.resume(i as u8)
+                }
+            }
+            DCRSR_ADDR => {
+                c.regs.write_dcrsr(v);
+                let r = (v & dcrsr::REGSEL_FP_MASK) as u16;
+                let data = c.regs.read_dcrdr();
+                let mut result = 0;
+                for k in 0..if r == 20 { 4 } else { 1 } {
+                    let id = if r == 20 { 19 + k } else { r };
+                    if v & dcrsr::REGWNR != 0 {
+                        self.write_register(i as u8, id, data >> (8 * k));
+                    } else {
+                        result |= self.read_register(i as u8, id).unwrap_or_default() << (8 * k);
+                    }
+                }
+                if v & dcrsr::REGWNR == 0 {
+                    self.cores[i].regs.set_dcrdr(result);
+                }
+            }
+            FP_CTRL_ADDR if v & 2 != 0 => c.fp = v & 1 != 0,
+            FP_COMP_BASE..=0xe0002024 => c.comp[((a - FP_COMP_BASE) / 4) as usize] = v,
+            0xe000ee08 => c.dscsr = v & 3,
+            0xe000e000..=0xe000efff => {
+                (if i == 0 {
+                    &mut self.sys.scs0
+                } else {
+                    &mut self.sys.scs1
+                })
+                .write(a & 4095, v);
+            }
+            _ => {}
+        }
+    }
+}

@@ -285,7 +285,7 @@ fn unsupported_gdb_lists_boards() {
     let result = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .arg("run")
         .arg(path)
-        .args(["--board", "pico2", "--gdb", "0"])
+        .args(["--board", "nrf52840-dk", "--gdb", "0"])
         .output()
         .unwrap();
     let log = String::from_utf8_lossy(&result.stderr);

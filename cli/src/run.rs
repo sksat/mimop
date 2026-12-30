@@ -733,6 +733,36 @@ impl<W: mimop_rp2040::Wiring> CliBoard for mimop_rp2040::Board<W> {
 }
 
 impl<W: mimop_rp2350::Wiring> CliBoard for mimop_rp2350::Board<W> {
+    fn gdb_session(&mut self, endpoint: debug::Endpoint<'_>) -> Result<(), String> {
+        use mimop_rp2350::system::{CpuCore, Rp2350System, debug::Target};
+        if !matches!(self.soc().core0, CpuCore::Arm(_)) {
+            return Err("debug requires Arm cores".into());
+        }
+        let loaded = std::mem::take(self.soc_mut());
+        let mut t = Target::new(loaded, u64::MAX);
+        let result = run_gdb_server(
+            &mut t,
+            || Target::new(Rp2350System::new(), u64::MAX),
+            endpoint,
+        );
+        *self.soc_mut() = t.sys;
+        result
+    }
+    fn bmp_session(
+        &mut self,
+        endpoint: debug::Endpoint<'_>,
+        keep_alive: bool,
+        until: Limit,
+    ) -> Result<(), String> {
+        use mimop_rp2350::system::{CpuCore, debug::Target};
+        if !endpoint.glasgow || !matches!(self.soc().core0, CpuCore::Arm(_)) {
+            return Err("RP2350 requires --probe-port and Arm cores".into());
+        }
+        let loaded = std::mem::take(self.soc_mut());
+        let limit = until.due(&mimop::record::time::Timeline::new(0, self.sys_clk_hz()));
+        *self.soc_mut() = debug::listen_bmp(Target::new(loaded, limit), endpoint, keep_alive)?.sys;
+        Ok(())
+    }
     fn semihost_until(
         &mut self,
         host: &mut mimop::semihosting::Semihost,

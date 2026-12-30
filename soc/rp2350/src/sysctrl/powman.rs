@@ -24,6 +24,9 @@ impl Default for Powman {
     }
 }
 impl Powman {
+    pub(crate) fn rescue(&mut self) {
+        self.regs[0x2c / 4] |= 0x20_0010;
+    }
     pub fn reset_keep_scratch_boot(&mut self) {
         // Datasheet §7.3.3: watchdog chip resets retain POWMAN scratch and boot words.
         let retained = self.regs[0xb0 / 4..=0xdc / 4].to_vec();

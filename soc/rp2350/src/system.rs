@@ -67,6 +67,7 @@ use crate::uart::{UART0_BASE, UART1_BASE, Uart};
 
 #[path = "system/apb.rs"]
 mod apb;
+pub mod debug;
 mod direct_flash;
 mod dma_master;
 #[path = "system/reset.rs"]
