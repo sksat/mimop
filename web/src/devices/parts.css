@@ -158,7 +158,15 @@
   background: #087761;
   transform: translateY(2px);
 }
-.board-zoom .parts-toggle:not([hidden]) {
+.part strong {
+  border-radius: 3px;
+}
+.board-scroll:not([data-compact]) .part-body {
+  cursor: move;
+}
+.parts-commands {
+  display: flex;
+  gap: 3px;
   position: absolute;
   bottom: calc(100% + 6px);
   right: 0;

@@ -118,5 +118,5 @@ export function partsLayout(sample: Sample | undefined) {
   if (!sample?.layout) return undefined;
   const specs = [...(sample.devices ?? []), ...(sample.controls ?? [])];
   const at = Object.fromEntries(sample.layout.at.map(([x, y], index) => [specs[index], { x, y }]));
-  return { view: sample.layout.view, at };
+  return { id: sample.id, view: sample.layout.view, at };
 }

@@ -170,16 +170,35 @@ function rounded(points: readonly Point[]) {
   return `${path}L${last.x} ${last.y}`;
 }
 
-/** Draws a wire from a board pin to a part pin. Both leave their edge at a right angle. */
-export function wirePath(from: Anchor, to: Point, side: "left" | "right", boardBottom: number, lane: number) {
+/** The side of the board that faces a part which the user moved to `at`. */
+export function facingSide(at: Point, board: Point & Size): PartSide {
+  if (at.y < board.y - board.height / 2 - GAP / 2) return "above";
+  return at.x < board.x ? "left" : "right";
+}
+
+/** The smallest box around all given boxes, as its centre and its size. */
+export function around(boxes: readonly (Point & Size)[]): Point & Size {
+  const left = Math.min(...boxes.map(box => box.x - box.width / 2)), right = Math.max(...boxes.map(box => box.x + box.width / 2));
+  const top = Math.min(...boxes.map(box => box.y - box.height / 2)), bottom = Math.max(...boxes.map(box => box.y + box.height / 2));
+  return { x: (left + right) / 2, y: (top + bottom) / 2, width: right - left, height: bottom - top };
+}
+
+/**
+ * Draws a wire from a board pin to a part beside the board. Both leave their edge at a
+ * right angle. A wire from another edge goes round the bottom of the board, in its own lane.
+ */
+export function wirePath(from: Anchor, to: Point, side: "left" | "right", board: Point & Size, lane: number, lanes: number) {
   const inward = side === "left" ? 1 : -1;
   if (from.side === side) {
     const reach = Math.abs(to.x - from.x) * 0.55;
     return `M${from.x} ${from.y}C${from.x - inward * reach} ${from.y} ${to.x + inward * reach} ${to.y} ${to.x} ${to.y}`;
   }
-  // The pin is on another edge, so the wire goes round the bottom of the board.
   const step = 5 * lane;
-  const below = boardBottom + 14 + step;
+  const below = board.y + board.height / 2 + STATUS + step;
   const start = from.side === "bottom" ? "" : `H${from.x + (from.side === "left" ? -1 : 1) * (12 + step)}`;
-  return `M${from.x} ${from.y}${start}V${below}H${to.x + inward * (16 + step)}V${to.y}H${to.x}`;
+  // Beside the part, but not over the board.
+  const beside = to.x + inward * (16 + step);
+  const clear = board.x - inward * (board.width / 2 + 8 + 5 * (lanes - 1 - lane));
+  const rise = side === "left" ? Math.min(beside, clear) : Math.max(beside, clear);
+  return `M${from.x} ${from.y}${start}V${below}H${rise}V${to.y}H${to.x}`;
 }

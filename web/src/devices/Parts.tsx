@@ -13,6 +13,8 @@ const keys = [
 export interface PartsLayout {
   /** "parts" shows the parts without the board and its wires at first. */
   view?: "parts";
+  /** The sample that arranges the parts. What the user moved belongs to it. */
+  id?: string;
   /** Centres of the parts by their spec, in pixels at 100%. */
   at: Record<string, { x: number; y: number }>;
 }
@@ -120,7 +122,7 @@ export function Parts({ board, devices, config, canvas, input, running, layout }
       body = <canvas ref={canvas} width={240} height={240} aria-label="ST7789" />;
     }
     return (
-      <div key={spec} className="part" data-control={isControl(spec) || undefined} data-x={layout?.at[spec]?.x} data-y={layout?.at[spec]?.y}>
+      <div key={spec} className="part" data-part={spec} data-control={isControl(spec) || undefined} data-x={layout?.at[spec]?.x} data-y={layout?.at[spec]?.y}>
         <ul className="part-pins" aria-label={`${name} pins`}>
           {partPins(spec, live, board).map(({ signal, pin, linked, reason }) => (
             <li key={signal} data-pin={pin} data-linked={linked} title={reason ?? `${signal.toUpperCase()}: ${pin}`}>
@@ -129,7 +131,7 @@ export function Parts({ board, devices, config, canvas, input, running, layout }
           ))}
         </ul>
         <div className="part-body">
-          <strong>{name}</strong>
+          <strong tabIndex={0} title="Drag to move, or press Shift and an arrow key">{name}</strong>
           {body}
         </div>
       </div>
@@ -139,10 +141,11 @@ export function Parts({ board, devices, config, canvas, input, running, layout }
     <div
       className="parts"
       data-view={layout?.view}
+      data-layout={layout?.id}
       hidden={!parts.length}
       tabIndex={0}
       role="group"
-      aria-label="Connected parts"
+      aria-label="Connected components"
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) clear();
       }}
@@ -151,7 +154,8 @@ export function Parts({ board, devices, config, canvas, input, running, layout }
           (e.target as HTMLElement).closest("input,textarea,select,[contenteditable=true]") ||
           e.altKey ||
           e.ctrlKey ||
-          e.metaKey
+          e.metaKey ||
+          (e.shiftKey && e.key.startsWith("Arrow"))
         )
           return;
         const run = bindings.get(e.key.toLowerCase());

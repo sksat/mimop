@@ -1,5 +1,6 @@
 import {Parts} from "./devices/Parts";
 import type { View as BoardView } from "./workbench/boardView";
+import type { Moves } from "./workbench/partsView";
 import { BoardViewport } from "./workbench/BoardViewport";
 import { Icon } from "./components/Icon";
 import { SpeedPicker } from "./components/Controls";
@@ -49,6 +50,7 @@ function watchPhone(notify: () => void) {
 
 function Workbench({
   boardViews,
+  moves,
   board: requestedBoard,
   onBoardChange, takePendingSnapshot,
   incomingShare,
@@ -60,6 +62,7 @@ function Workbench({
   onBoardChange: (board: Board, snapshot?: Uint8Array) => void;
   takePendingSnapshot: () => Uint8Array | undefined;
   boardViews: Map<string, BoardView>;
+  moves: Map<string, Moves>;
   incomingShare?: SharedState;
   incomingError?: string;
   onDismissIncomingError: () => void;
@@ -367,7 +370,7 @@ function Workbench({
               requestAnimationFrame(() => document.getElementById("board-select")?.click());
             }}
           />}
-          <BoardViewport views={boardViews} board={board} inactive={showWelcome}>
+          <BoardViewport views={boardViews} moves={moves} board={board} inactive={showWelcome}>
             <BoardArea
               key={board}
               ethernet={ethernet ? {
@@ -442,6 +445,8 @@ function licensesUrl(): string | undefined {
 
 export default function App() {
   const [boardViews] = useState(() => new Map<string, BoardView>());
+  // Survives a reset of the emulator.
+  const [moves] = useState(() => new Map<string, Moves>());
   const [board, setBoard] = useState<Board>(initialBoard);
   useEffect(() => showBoardInUrl(board), [board]);
   const bootSession = useBootSettings(board);
@@ -468,6 +473,7 @@ export default function App() {
   return (
     <Workbench
       boardViews={boardViews}
+      moves={moves}
       key={incoming.gate ? "pending" : board}
       pendingLink={incoming.gate}
       board={board}

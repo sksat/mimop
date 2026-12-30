@@ -42,7 +42,7 @@ describe("samples", () => {
     }));
     const { getSamplesForBoard, partsLayout } = await import("./samples");
     expect(await getSamplesForBoard("pico")).toEqual([good]);
-    expect(partsLayout(good as Sample)).toEqual({ view: "parts", at: { "button,pin=GP2,name=A": { x: 0, y: 20 } } });
+    expect(partsLayout(good as Sample)).toEqual({ id: "blink", view: "parts", at: { "button,pin=GP2,name=A": { x: 0, y: 20 } } });
   });
   it("offers MB1364 samples on both registered boards", async () => {
     const blink = { ...sample, boards: ["nucleo-h743zi2", "nucleo-h753zi"], id: "h743-blink", file: "h743-blink.elf" };

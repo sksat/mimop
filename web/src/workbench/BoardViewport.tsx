@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ViewOptionsSlot } from "../components/board/viewOptionsSlot";
 import { constrain, fitDrawing, fitInto, toSurface, zoomAt, type Point, type Scene, type View } from "./boardView";
-import { placeParts } from "./partsView";
+import { movedId, placeParts, type Moves } from "./partsView";
 
 const origin = { x: 0, y: 0 };
 const identity = { ...origin, scale: 1 };
+const toCentre = (point: Point, scale: number): View => ({ x: -point.x * scale, y: -point.y * scale, scale });
 /** Below this scale the board and its parts together are too small to operate. */
 const MIN_JOINT_SCALE = 0.45;
 const TOGGLE_HEIGHT = 48;
@@ -15,7 +16,7 @@ function gesture(points: Map<number, Point>) {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
 }
 
-export function BoardViewport({ board, inactive, children, views }: { views: Map<string, View>; board: string; inactive: boolean; children: ReactNode }) {
+export function BoardViewport({ board, inactive, children, views, moves }: { views: Map<string, View>; moves: Map<string, Moves>; board: string; inactive: boolean; children: ReactNode }) {
   const surface = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -29,6 +30,7 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
     const status = art.nextElementSibling as HTMLElement | null;
     const parts = root.querySelector<HTMLElement>(".parts");
     const toggle = buttons.querySelector<HTMLElement>(".parts-toggle")!;
+    const restore = buttons.querySelector<HTMLElement>(".layout-reset")!;
     const percent = buttons.querySelector("button.board-scale")!;
     const controller = new AbortController();
     const { signal } = controller;
@@ -85,12 +87,14 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
       key = board;
       fit = { ...origin, scale: drawing.fit };
       toggle.hidden = true;
+      restore.hidden = true;
       if (parts && !parts.hidden) {
         parts.style.left = center.x - bounds.left + "px";
         parts.style.top = center.y - bounds.top + "px";
         root.removeAttribute("data-compact");
-        scene = placeParts(art, parts, drawing, false);
-        const joint = fitInto(scene, width, height);
+        const layout = `${board}+parts:${parts.dataset.layout ?? ""}`;
+        let placed = placeParts(art, parts, drawing, false, moves.get(`${layout}:all`));
+        const joint = fitInto(placed.content, width, height);
         const playable = parts.querySelector("[data-control]") !== null;
         const whole = joint >= MIN_JOINT_SCALE ? "all" : "board";
         if (project !== parts.dataset.view) partsOnly = undefined;
@@ -98,18 +102,21 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
         // Parts that cannot be operated say nothing without their wires.
         shown = whole === "all" && !playable || !(partsOnly ?? (whole === "board" || project === "parts")) ? whole : "parts";
         toggle.hidden = whole === "all" && !playable;
-        toggle.textContent = shown === "parts" ? (whole === "all" ? "Show wiring" : "Board") : "Parts only";
-        key = `${board}+parts:${shown}`;
-        fit = { ...origin, scale: Math.max(MIN_JOINT_SCALE, joint) };
-        if (shown === "board") {
-          fit = { x: -scene.board.x * drawing.fit, y: -scene.board.y * drawing.fit, scale: drawing.fit };
-        } else if (shown === "parts") {
+        toggle.textContent = shown === "parts" ? (whole === "all" ? "Show wiring" : "Board") : "Components only";
+        key = `${layout}:${shown}`;
+        if (shown === "all") fit = toCentre(placed.content, Math.max(MIN_JOINT_SCALE, joint));
+        else if (shown === "board") {
+          fit = toCentre(placed.board, drawing.fit);
+        } else {
           root.setAttribute("data-compact", "");
           // Leave room for the button that brings the board back.
           const room = { width, height: height - TOGGLE_HEIGHT };
-          scene = placeParts(art, parts, drawing, room);
-          fit = { x: 0, y: -TOGGLE_HEIGHT / 2, scale: Math.max(0.5, fitInto(scene, room.width, room.height)) };
+          placed = placeParts(art, parts, drawing, room, moves.get(key));
+          fit = toCentre(placed.content, Math.max(0.5, fitInto(placed.content, room.width, room.height)));
+          fit.y -= TOGGLE_HEIGHT / 2;
         }
+        scene = placed;
+        restore.hidden = !moves.get(key)?.size;
       }
       changes.takeRecords();
       draw(views.get(key) ?? fit, false);
@@ -123,7 +130,7 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : undefined;
     observer?.observe(root);
     observer?.observe(art);
-    changes.observe(root, { attributes: true, childList: true, subtree: true, attributeFilter: ["viewBox", "data-pinout", "data-wire", "data-linked", "data-view", "data-x", "data-y", "hidden"] });
+    changes.observe(root, { attributes: true, childList: true, subtree: true, attributeFilter: ["viewBox", "data-pinout", "data-wire", "data-linked", "data-view", "data-x", "data-y", "data-layout", "hidden"] });
 
     function command(name: string) {
       switch (name) {
@@ -131,6 +138,7 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
         case "-": draw(zoomAt(view, origin, 0.8)); break;
         case "0": views.delete(key); draw(fit, false); break;
         case "parts": partsOnly = shown !== "parts"; measure(); break;
+        case "layout": moves.delete(key); views.delete(key); measure(); break;
         case "reset": draw(identity); break;
         case "ArrowLeft": draw({ ...view, x: view.x - 32 }); break;
         case "ArrowRight": draw({ ...view, x: view.x + 32 }); break;
@@ -141,7 +149,32 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
       return true;
     }
     buttons.addEventListener("click", e => command((e.target as HTMLElement).dataset.command ?? ""), { signal });
+    /** The part or the board that a drag starting here moves. Undefined for the background. */
+    function movable(target: Element): HTMLElement | undefined {
+      if (!parts || parts.hidden || shown === "board") return undefined;
+      const part = target.closest<HTMLElement>(".part");
+      if (part || !art.contains(target)) return part ?? undefined;
+      // Without background around the board, a drag has to move the view.
+      const box = art.getBoundingClientRect();
+      return box.width < width || box.height < height ? art : undefined;
+    }
+    function move(element: HTMLElement, x: number, y: number) {
+      // Keep the view although the size of the scene changes.
+      views.set(key, view);
+      const moved: Moves = moves.get(key) ?? new Map();
+      const from = moved.get(movedId(element)) ?? origin;
+      moves.set(key, moved.set(movedId(element), { x: from.x + x / view.scale, y: from.y + y / view.scale }));
+      measure();
+    }
+
     root.addEventListener("keydown", e => {
+      const arrow = ({ ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] } as Record<string, [number, number]>)[e.key];
+      const thing = arrow && e.shiftKey && movable(e.target as Element);
+      if (thing) {
+        e.preventDefault();
+        move(thing, ...arrow);
+        return;
+      }
       // The arrow keys operate a joystick that has the focus.
       if (e.key.startsWith("Arrow") && (e.target as Element).closest(".parts")) return;
       if (!e.ctrlKey && !e.metaKey && command(e.key)) e.preventDefault();
@@ -156,6 +189,7 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
 
     const points = new Map<number, Point>();
     let dragging = false;
+    let held: HTMLElement | undefined;
     let start = origin;
     root.addEventListener("pointerdown", e => {
       if (e.button > 1 || (e.target as Element).closest(".pico-board-footer, .part-pad button")) return;
@@ -163,7 +197,11 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
       if (!points.size) {
         start = { x: e.clientX, y: e.clientY };
         dragging = false;
-      } else dragging = true;
+        held = e.button === 0 ? movable(e.target as Element) : undefined;
+      } else {
+        dragging = true;
+        held = undefined;
+      }
       points.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }, { signal });
     window.addEventListener("pointermove", e => {
@@ -174,6 +212,10 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
       const after = gesture(points);
       dragging = true;
       if (root.hasPointerCapture?.(e.pointerId) === false && e.buttons) root.setPointerCapture(e.pointerId);
+      if (held) {
+        move(held, after.x - before.x, after.y - before.y);
+        return;
+      }
       if (points.size === 1 && e.pointerType === "touch" && view.scale * scene.width <= width && view.scale * scene.height <= height) return;
       const next = before.distance ? zoomAt(view, { x: before.x - center.x, y: before.y - center.y }, after.distance / before.distance) : view;
       draw({ ...next, x: next.x + after.x - before.x, y: next.y + after.y - before.y });
@@ -206,7 +248,7 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
       root.removeAttribute("data-compact");
       if (parts) parts.style.transform = "";
     };
-  }, [board, inactive, views]);
+  }, [board, inactive, views, moves]);
 
   return <>
     <div ref={surface} className="board-scroll" inert={inactive} tabIndex={0} role="region" aria-label="Board drawing">
@@ -218,7 +260,10 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
       <button data-command="reset" className="board-scale" title="Reset to 100%">100%</button>
       <button data-command="+" className="zoom-step" aria-label="Zoom in">+</button>
       <button data-command="0">Fit</button>
-      <button data-command="parts" className="parts-toggle" hidden>Board</button>
+      <div className="parts-commands">
+        <button data-command="layout" className="layout-reset" hidden>Reset layout</button>
+        <button data-command="parts" className="parts-toggle" hidden>Board</button>
+      </div>
     </div>}
   </>;
 }

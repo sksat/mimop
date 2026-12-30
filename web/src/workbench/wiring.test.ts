@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { arrangedAbove, arrangedLayout, compactLayout, wiredLayout, wirePath, wiresAbove, type Anchor, type PartBox } from "./wiring";
+import { arrangedAbove, arrangedLayout, compactLayout, facingSide, wiredLayout, wirePath, wiresAbove, type Anchor, type PartBox } from "./wiring";
 
 const board = { width: 400, height: 600 };
 const anchors = new Map<string, Anchor>([
@@ -32,8 +32,18 @@ it("stacks devices above one row of controls when compact", () => {
 });
 
 it("leads wires to another edge below the board", () => {
-  expect(wirePath(anchors.get("GP2")!, { x: -300, y: 0 }, "left", 300, 0)).toMatch(/^M-200 -200C/);
-  expect(wirePath(anchors.get("GP2")!, { x: 300, y: 0 }, "right", 300, 1)).toContain("V319");
+  const at = { x: 0, y: 0, ...board };
+  expect(wirePath(anchors.get("GP2")!, { x: -300, y: 0 }, "left", at, 0, 1)).toMatch(/^M-200 -200C/);
+  expect(wirePath(anchors.get("GP2")!, { x: 300, y: 0 }, "right", at, 1, 2)).toMatch(/V341H279V0H300$/);
+  // A part close to the board does not draw the wires over its pin names.
+  expect(wirePath(anchors.get("GP2")!, { x: 210, y: 0 }, "right", at, 1, 2)).toMatch(/V341H208V0H210$/);
+});
+
+it("turns the pins of a part toward the board", () => {
+  const at = { x: 10, y: 0, ...board };
+  expect(facingSide({ x: 0, y: -400 }, at)).toBe("above");
+  expect(facingSide({ x: 0, y: 400 }, at)).toBe("left");
+  expect(facingSide({ x: 300, y: -300 }, at)).toBe("right");
 });
 
 describe("parts that the project arranges", () => {
