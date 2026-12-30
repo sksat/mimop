@@ -1,0 +1,92 @@
+use super::*;
+use mimop::components::i2c_bus::{Event::*, Reply};
+
+fn listener() -> AvrTwi {
+    let mut t = AvrTwi::new();
+    t.io_write(0xba, 0x21);
+    t.io_write(0xbd, 3);
+    assert_eq!(t.io_read(0xbd), Some(2));
+    t.io_write(0xbc, 0xc5);
+    t
+}
+fn check(t: &AvrTwi, status: u8) {
+    assert_eq!(t.io_read(0xb9), Some(status));
+    assert_ne!(t.io_read(0xbc).unwrap() & 0x80, 0);
+    assert!(t.pending_irq());
+}
+#[test]
+fn receiver() {
+    for (addr, sla, data) in [(17, 0x60, 0x80), (0, 0x70, 0x90)] {
+        for ack in [true, false] {
+            let mut t = listener();
+            assert_eq!(t.slave_event(Address(addr, false)), Reply::Ack);
+            check(&t, sla);
+            t.io_write(0xbc, if ack { 0xc5 } else { 0x85 });
+            assert!(!t.pending_irq());
+            assert_eq!(
+                t.slave_event(Write(42)),
+                if ack { Reply::Ack } else { Reply::Nack }
+            );
+            check(&t, data + if ack { 0 } else { 8 });
+            assert_eq!(t.io_read(0xbb), Some(42));
+            t.io_write(0xbc, 0xc5);
+            t.slave_event(Stop);
+            if ack {
+                check(&t, 0xa0)
+            } else {
+                assert!(!t.twint())
+            }
+        }
+    }
+}
+#[test]
+fn matching_and_collision() {
+    let mut t = listener();
+    t.io_write(0xba, 0);
+    t.io_write(0xbb, 3);
+    assert_eq!(t.io_read(0xbb), Some(255));
+    assert_eq!(t.io_read(0xbc), Some(0x4d));
+    assert_eq!(t.slave_event(Address(0, false)), Reply::Nack);
+    t.io_write(0xba, 0x21);
+    assert_eq!(t.slave_event(Address(18, false)), Reply::Nack);
+    t.io_write(0xbc, 0x85);
+    assert_eq!(t.slave_event(Address(16, true)), Reply::Nack);
+    t.io_write(0xbc, 0xc5);
+    assert_eq!(t.slave_event(Address(16, true)), Reply::Ack);
+    t.io_write(0xbb, 4);
+    assert_eq!(t.io_read(0xbc), Some(0xc5));
+}
+#[test]
+fn transmitter() {
+    for (more, ack, status) in [
+        (true, true, 0xb8),
+        (true, false, 0xc0),
+        (false, true, 0xc8),
+        (false, false, 0xc0),
+    ] {
+        let mut t = listener();
+        assert_eq!(t.slave_event(Address(16, true)), Reply::Ack);
+        check(&t, 0xa8);
+        t.io_write(0xbb, 42);
+        t.io_write(0xbc, if more { 0xc5 } else { 0x85 });
+        assert_eq!(t.slave_event(Read), Reply::Byte(42));
+        t.slave_event(Ack(ack));
+        check(&t, status);
+    }
+}
+#[test]
+fn exceptional_states() {
+    for (winner, status) in [(0x20, 0x68), (0, 0x78), (0x21, 0xb0), (0x24, 0x38)] {
+        let mut t = listener();
+        t.io_write(0xbc, 0xe5);
+        t.advance(16, &mut EmptyBus);
+        t.arbitration_lost(Some(winner));
+        check(&t, status);
+    }
+    let mut t = listener();
+    t.bus_error();
+    check(&t, 0);
+    t.io_write(0xbc, 0xd5);
+    assert_eq!(t.io_read(0xbc), Some(0x45));
+    assert_eq!(t.status(), 0xf8);
+}

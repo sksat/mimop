@@ -984,3 +984,6 @@ mod restore_validation_tests {
         assert!(twi.validate_restored().is_err());
     }
 }
+
+#[cfg(test)]
+mod slave_tests;
