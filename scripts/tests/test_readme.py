@@ -15,12 +15,15 @@ def commands(text):
 
 def table_values(text):
     """Cells of the board, feature, OS and speed tables, without header rows and translated labels."""
-    sections = "\n".join(text.split("\n## ")[2:6])
-    body = re.sub(r"^\|.*\|\n\|[-:| ]+\|$", "", sections, flags=re.M)
-    return [
-        [cell.strip() for cell in row.split("|")][1:]
-        for row in re.findall(r"^\|(.*)\|$", body, re.M)
-    ]
+    values = []
+    for section in text.split("\n## ")[2:6]:
+        # The speed table keeps its translated text in the second column.
+        label = 1 if re.search(r"^\|.* MHz\) \|", section, re.M) else 0
+        body = re.sub(r"^\|.*\|\n\|[-:| ]+\|$", "", section, flags=re.M)
+        for row in re.findall(r"^\|(.*)\|$", body, re.M):
+            cells = [cell.strip() for cell in row.split("|")]
+            values.append(cells[:label] + cells[label + 1 :])
+    return values
 
 
 def links(text):

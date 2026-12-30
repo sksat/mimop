@@ -166,18 +166,18 @@ build and run applications for Zephyr, F Prime and Hubris.
 
 ## Speed
 
-| What the firmware does | Board | Native | Browser |
+| Board | What the firmware does | Native | Browser |
 |---|---|--:|--:|
-| Blinks, sleeping in between | Nucleo-F411RE, 16 MHz | 360x | 190x |
-| Runs FreeRTOS tasks | Pico 2, 150 MHz | 680x | 370x |
-| Waits for Ethernet frames | Nucleo-H743ZI2, 64 MHz | 31x | 15x |
-| Blinks with a busy-wait delay | Arduino UNO, 16 MHz | 28x | 14x |
-| Drives WS2812 LEDs with PIO and DMA | Pico, 125 MHz | 1.5x | 0.9x |
-| Computes on one core, never sleeping | Pico, 125 MHz | 2.4x | 1.1x |
-| | Nucleo-H743ZI2, 64 MHz | 3.5x | 2.0x |
-| Computes on both cores, never sleeping | Pico, 125 MHz | 1.1x | 0.6x |
-| | Pico 2, 150 MHz | 0.7x | 0.5x |
-| Polls a UART in a loop | Pico, 125 MHz | 0.5x | 0.3x |
+| Arduino UNO (16 MHz) | Blinks with a busy-wait delay | 28x | 14x |
+| Pico (125 MHz) | Computes on one core, never sleeping | 2.4x | 1.1x |
+| | Computes on both cores, never sleeping | 1.1x | 0.6x |
+| | Drives WS2812 LEDs with PIO and DMA | 1.5x | 0.9x |
+| | Polls a UART in a loop | 0.5x | 0.3x |
+| Pico 2 (150 MHz) | Runs FreeRTOS tasks | 680x | 370x |
+| | Computes on both cores, never sleeping | 0.7x | 0.5x |
+| Nucleo-F411RE (16 MHz) | Blinks, sleeping in between | 360x | 190x |
+| Nucleo-H743ZI2 (64 MHz) | Waits for Ethernet frames | 31x | 15x |
+| | Computes on one core, never sleeping | 3.5x | 2.0x |
 
 1x is real time. Firmware that sleeps runs much faster than that, because mimop
 skips to the next event. For firmware that computes all the time, the number

@@ -154,18 +154,18 @@ Zephyr、F Prime、Hubris のアプリケーションをビルドして実行す
 
 ## 実行速度
 
-| ファームウェアの動作 | ボード | ネイティブ | ブラウザ |
+| ボード | ファームウェアの動作 | ネイティブ | ブラウザ |
 |---|---|--:|--:|
-| LED の点滅 (スリープで待機) | Nucleo-F411RE, 16 MHz | 360x | 190x |
-| FreeRTOS のタスク実行 | Pico 2, 150 MHz | 680x | 370x |
-| Ethernet フレームの受信待ち | Nucleo-H743ZI2, 64 MHz | 31x | 15x |
-| LED の点滅 (busy wait で待機) | Arduino UNO, 16 MHz | 28x | 14x |
-| PIO と DMA による WS2812 の駆動 | Pico, 125 MHz | 1.5x | 0.9x |
-| 1 コアでの連続計算 | Pico, 125 MHz | 2.4x | 1.1x |
-| | Nucleo-H743ZI2, 64 MHz | 3.5x | 2.0x |
-| 2 コアでの連続計算 | Pico, 125 MHz | 1.1x | 0.6x |
-| | Pico 2, 150 MHz | 0.7x | 0.5x |
-| UART のポーリング | Pico, 125 MHz | 0.5x | 0.3x |
+| Arduino UNO (16 MHz) | LED の点滅 (busy wait で待機) | 28x | 14x |
+| Pico (125 MHz) | 1 コアでの連続計算 | 2.4x | 1.1x |
+| | 2 コアでの連続計算 | 1.1x | 0.6x |
+| | PIO と DMA による WS2812 の駆動 | 1.5x | 0.9x |
+| | UART のポーリング | 0.5x | 0.3x |
+| Pico 2 (150 MHz) | FreeRTOS のタスク実行 | 680x | 370x |
+| | 2 コアでの連続計算 | 0.7x | 0.5x |
+| Nucleo-F411RE (16 MHz) | LED の点滅 (スリープで待機) | 360x | 190x |
+| Nucleo-H743ZI2 (64 MHz) | Ethernet フレームの受信待ち | 31x | 15x |
+| | 1 コアでの連続計算 | 3.5x | 2.0x |
 
 1x がリアルタイムです。
 スリープ中は次のイベントまで仮想時間を進めるため、待ち時間の長いファームウェアほど倍率が高くなります。
