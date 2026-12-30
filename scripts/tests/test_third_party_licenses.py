@@ -94,6 +94,14 @@ class RenderNpmTest(unittest.TestCase):
                     tpl.render_npm(listing)
 
 class AllowListTest(unittest.TestCase):
+    def test_the_packaged_configuration_is_a_copy_of_the_root_one(self):
+        # A symlink becomes a text file in a Windows checkout, and notalawyer
+        # then silently uses its own defaults.
+        repo = pathlib.Path(__file__).resolve().parents[2]
+        packaged = repo / "mimop/about.toml"
+        self.assertFalse(packaged.is_symlink())
+        self.assertEqual(packaged.read_text(), (repo / "about.toml").read_text())
+
     def test_matches_deny_toml_and_about_toml(self):
         # The npm check, cargo-deny and cargo-about must accept the same set.
         repo = pathlib.Path(__file__).resolve().parents[2]
