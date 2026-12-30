@@ -333,8 +333,14 @@ fn timed_uart_gpio_program(wait_us: u16) -> Rp2040System {
         .collect();
     bytes.extend(literals.iter().flat_map(|word| word.to_le_bytes()));
     sys.bus.sram_mut().load(0x2000_0000, &bytes);
-    sys.core0.cpu.pc = 0x2000_0000;
-    sys.set_boot_params(0x2000_0000, 0x2000_4000, 0);
+    // GPIO0_CTRL.FUNCSEL = SIO, then continue at 0x2000_0000.
+    let select_sio: [u16; 10] = [
+        0x4902, 0x2305, 0x600b, 0x4b02, 0x4718, 0xbf00, 0x4004, 0x4001, 0x0001, 0x2000,
+    ];
+    let select_sio: Vec<u8> = select_sio.iter().flat_map(|h| h.to_le_bytes()).collect();
+    sys.bus.sram_mut().load(0x2000_0100, &select_sio);
+    sys.core0.cpu.pc = 0x2000_0100;
+    sys.set_boot_params(0x2000_0100, 0x2000_4000, 0);
     sys.periph.psm.write(8, 0x1ffff, WriteKind::Normal);
     sys
 }

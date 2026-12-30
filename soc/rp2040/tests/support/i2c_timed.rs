@@ -3,7 +3,7 @@ use mimop_peripheral_ip::i2c_device::I2cDeviceModel;
 
 #[test]
 fn mid_transfer_restore_matches_steps() {
-    let mut s = System::new();
+    let mut s = spinning();
     s.periph
         .i2c_bus
         .port(0)
