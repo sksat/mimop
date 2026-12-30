@@ -7219,3 +7219,71 @@ fn dma_sleeping_pio_feedback() {
         assert!(s.batched_ticks() > 0);
     }
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(12))]
+    #[test]
+    fn dma_pio_clock_edges(
+        words in prop::collection::vec((0usize..7, 0u16..32), 6),
+        frac in any::<u8>(), slices in prop::collection::vec(1u64..64, 4),
+    ) {
+        let mut s = control_blocks(&[], false, false);
+        s.dma = Default::default();
+        s.write_io_bank0(0x4001_4004, 6);
+        let mut program = vec![0x6001, 0x4001];
+        for (op, field) in words {
+            program.push([0x6001,0x4001,0xc020,0xc040,0x8020,0x80a0,0x0040][op] | field << 8);
+        }
+        pio_program(&mut s, 0, &program, 5);
+        let p = &mut s.periph.pio0;
+        let now = s.current_tick;
+        for i in 0..3 {
+            let base = 0xc8 + 24*i;
+            p.write_reg(base, ((5-2*i)<<16) | (u32::from(frac)<<8), WriteKind::Normal, now);
+            p.write_reg(base+4,7<<12,WriteKind::Normal,now);
+            // §3.5.4. Two-bit thresholds and independent TX/RX joins.
+            p.write_reg(base+8,(i<<30)|(2<<25)|(2<<20)|(3<<16),WriteKind::Normal,now);
+            p.write_reg(base+20,(1<<29)|(1<<20),WriteKind::Normal,now);
+        }
+        p.set_ctrl(7,now);
+        dma_channel(&mut s,0,0x2001_0000,0x5020_0010,16,2,0,0);
+        dma_channel(&mut s,1,0x5020_0020,0x2002_0000,16,2,4,1<<11);
+        dma_channel(&mut s,2,0x2001_0000,0x2003_0000,1024,2,63,2<<11);
+        let mut r=s.fork().unwrap();
+        let mut s=s.fork().unwrap();
+        for (ctrl,len) in [7,5,0x27,0x707].into_iter().zip(slices) {
+            for sys in [&mut s,&mut r] {
+                sys.periph.pio0.set_ctrl(ctrl,sys.current_tick);
+            }
+            for n in [1,1,1,1,len] {
+                let end=Tick(s.current_tick.0+n);
+                s.run_until(end);
+                while r.current_tick<end {r.step_one().unwrap();}
+                assert_same(&r,&s,"PIO edge");
+                prop_assert!(postcard::to_allocvec(&r.periph.pio0).unwrap()==postcard::to_allocvec(&s.periph.pio0).unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn dma_empty_autopull_between_pin_edges() {
+    let mut s = control_blocks(&[(512, false)], false, false);
+    s.write_io_bank0(0x4001_4004, 6);
+    pio_program(&mut s, 0, &[0xe001, 0xe000, 0x7001], 13);
+    let now = s.current_tick;
+    let p = &mut s.periph.pio0;
+    for (reg, value) in [
+        (0xcc, 1 << 12),
+        (0xe0, 0x18000),
+        (0xe8, 1 << 17),
+        (0xf4, 1 << 29),
+        (0xf0, 2),
+        (0, 3),
+    ] {
+        p.write_reg(reg, value, WriteKind::Normal, now);
+    }
+    s.step_one();
+    let s = control_slices(s, &[1, 2, 3, 5, 8, 13, 21, 34, 55, 89]);
+    assert!(s.batched_ticks() > 0);
+}
