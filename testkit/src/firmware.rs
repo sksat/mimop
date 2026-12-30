@@ -2332,6 +2332,7 @@ pub struct H743HalElfs {
     pub blinky_timer: Vec<u8>,
     pub vos0: Vec<u8>,
     pub blinky: Vec<u8>,
+    pub half_duplex: Vec<u8>,
     pub serial: Vec<u8>,
     pub gpio_with_input: Vec<u8>,
     pub rcc: Vec<u8>,
@@ -2408,6 +2409,7 @@ pub struct H743EmbassyElfs {
     pub blinky: Vec<u8>,
     pub blinky480: Vec<u8>,
     pub button_exti: Vec<u8>,
+    pub half_duplex: Vec<u8>,
     pub usart: Vec<u8>,
     pub usart_dma: Vec<u8>,
 }
@@ -2419,6 +2421,7 @@ pub fn build_h743_embassy(manifest_dir: &str) -> Option<H743EmbassyElfs> {
         blinky: read_elf(&bin.join("blinky")),
         blinky480: read_elf(&bin.join("blinky480")),
         button_exti: read_elf(&bin.join("button_exti")),
+        half_duplex: read_elf(&bin.join("half_duplex")),
         usart: read_elf(&bin.join("usart")),
         usart_dma: read_elf(&bin.join("usart_dma")),
     })
@@ -2450,6 +2453,7 @@ pub fn build_h743_hal(manifest_dir: &str) -> Option<H743HalElfs> {
         blinky_timer: read_elf(&bin.join("blinky_timer")),
         vos0: read_elf(&bin.join("vos0")),
         blinky: read_elf(&bin.join("blinky")),
+        half_duplex: read_elf(&bin.join("half_duplex")),
         serial: read_elf(&bin.join("serial")),
         gpio_with_input: read_elf(&bin.join("gpio_with_input")),
         rcc: read_elf(&bin.join("rcc")),

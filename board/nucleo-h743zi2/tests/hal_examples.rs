@@ -723,3 +723,22 @@ fn adc_dma() {
 }
 
 use mimop::board::BoardSignals as _;
+
+#[test]
+fn half_duplex() {
+    let Some(f) = firmware() else { return };
+    let mut b = Board::new();
+    let s = b.soc_mut();
+    s.load_elf(&f.half_duplex).unwrap();
+    s.run_until(Tick(1_000_000));
+    assert_eq!(s.halt_reason(), None);
+    let id = mimop_stm32h743::usart::UsartId::Usart3;
+    assert!(s.bus().usart(id).single_wire());
+    assert_eq!(
+        s.take_tx(id)
+            .iter()
+            .map(|f| f.data as u8)
+            .collect::<Vec<_>>(),
+        b"H"
+    );
+}
