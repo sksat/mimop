@@ -197,3 +197,32 @@ fn usb_control_release() {
             .contains("\"dtr\":false")
     );
 }
+
+#[test]
+fn uno_restores_in_flight_host_access() {
+    let mut n = Native::new("arduino-uno").unwrap();
+    let _rx = n.join(1);
+    let hex = b":02000000FFCF30\n:00000001FF\n";
+    n.command(1, &begin("load_elf", hex.len(), 1)).unwrap();
+    n.chunk(1, hex);
+    n.command(1, &end(1)).unwrap();
+    n.command(
+        1,
+        &json!({"epoch":2,"type":"set_components","specs":["24c02,sda=A4,scl=A5"]}),
+    )
+    .unwrap();
+    let request = json!({"epoch":3,"type":"board_input","action":{"kind":"i2c","transfer":{"bus":0,"address":80,"write":[0,42],"hz":100000}}});
+    n.command(1, &request).unwrap();
+    n.emu.run_slice(4500);
+    let saved = n.emu.save_state(false).unwrap();
+    n.emu.restore_state(&saved).unwrap();
+    n.emu.run_slice(160);
+    let take = json!({"epoch":3,"type":"take_i2c_result"});
+    assert_eq!(
+        n.command(1, &take).unwrap()["acks"],
+        json!([true, true, true])
+    );
+    n.command(1,&json!({"epoch":3,"type":"board_input","action":{"kind":"i2c","transfer":{"bus":0,"address":80,"write":[0],"read":1,"restart":true,"hz":100000}}})).unwrap();
+    n.emu.run_slice(7000);
+    assert_eq!(n.command(1, &take).unwrap()["bytes"], json!([42]));
+}
