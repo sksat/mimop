@@ -10329,3 +10329,33 @@ fn reservation_program(ops: &[u16]) -> Vec<u16> {
     code.push(0xe7fe - code.len() as u16);
     code
 }
+
+#[test]
+fn rosc_dormant_replay_after_gpio() {
+    let mut s = parked_loop();
+    enable_pad(&mut s.periph, 2);
+    s.set_gpio_drive(4, 0);
+    s.periph.io_bank0.write(0x4002_82d8, 0x800);
+    // Load the keyword and ROSC_DORMANT, then park after the write.
+    let code = [
+        0x4801u16, 0x4902, 0x6008, 0xe7fe, 0x6d61, 0x636f, 0x8010, 0x400e,
+    ];
+    let bytes: Vec<_> = code.into_iter().flat_map(u16::to_le_bytes).collect();
+    s.bus.sram_mut().load(0x2000_0000, &bytes);
+    s.run_until(Tick(100));
+    assert!(s.is_dormant(), "{:?}", s.halt_reason());
+    let mut slow = s.fork().unwrap();
+    let mut fast = s.fork().unwrap();
+    for t in [1000, 1024, 1025, 1026, 1100] {
+        while slow.current_tick() < Tick(t) {
+            assert!(slow.step_one());
+        }
+        fast.run_until(Tick(t));
+        assert_same(&slow, &fast, "ROSC");
+        assert_eq!(fast.is_dormant(), t < 1025);
+        if t == 1000 {
+            slow.set_gpio_drive(4, 4);
+            fast.set_gpio_drive(4, 4);
+        }
+    }
+}

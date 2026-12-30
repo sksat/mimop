@@ -6794,7 +6794,7 @@ proptest! {
             code.extend([0x2101, 0x6241, 0xe7fe]);
             let mut sys = rtc_loop(6, &code);
             sys.periph.rtc.write(Tick::ZERO, 0x14, 1 << 28);
-sys.periph.rtc.write(Tick::ZERO,0x10,1<<28);
+            sys.periph.rtc.write(Tick::ZERO, 0x10, 1 << 28);
             sys.periph.rtc.write(Tick::ZERO, 0x24, enabled as u32);
             let vtor = 0x2000_1000;
             sys.bus.sram_mut().load(vtor + 4 * (16 + 25), &0x2000_0201u32.to_le_bytes());
@@ -7502,4 +7502,27 @@ fn bootsel_level_wakes_without_proc_irq() {
     s.run_until(Tick(110));
     assert!(!s.is_dormant());
     assert_eq!(s.core0.scs.nvic.pending() & (1 << 14), 0);
+}
+
+#[test]
+fn rtc_sleep_irq_preserves_timer_phase() {
+    let mut s = parked_loop();
+    deep_wait(&mut s, 0xbf30);
+    s.core0.cpu.primask = true;
+    s.write_ppb(0, 0xe000e100, 1 << 25);
+    s.periph.clocks.write(0x6c, 0x880, WriteKind::Normal);
+    s.set_gpin_hz(0, 125_000);
+    for (reg, v) in [(12, 1), (20, 0x10000001), (16, 1 << 28), (36, 1)] {
+        s.periph.rtc.write(Tick(0), reg, v);
+    }
+    s.run_until(Tick(1000));
+    assert!(s.in_deep_sleep());
+    assert_eq!(s.periph.timer.debug_read(s.current_tick, 0x28), 0);
+    s.step_one();
+    assert!(!s.in_deep_sleep());
+    assert_ne!(s.core0.scs.nvic.pending() & (1 << 25), 0);
+    s.run_until(Tick(1125));
+    assert_eq!(s.periph.timer.debug_read(s.current_tick, 0x28), 0);
+    s.step_one();
+    assert_eq!(s.periph.timer.debug_read(s.current_tick, 0x28), 1);
 }
