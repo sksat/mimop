@@ -44,6 +44,8 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
         m::USART1_BASE
             | 0x4000_2c00
             | 0x4000_3000
+            | 0x4000_5c00
+            | 0x4000_6000
             | m::USART2_BASE
             | m::USART3_BASE
             | m::PWR_BASE
@@ -66,12 +68,6 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
             | m::DBGMCU_BASE
     ) {
         return None;
-    }
-    if base == 0x40006000 {
-        return Some(PeripheralBlock {
-            base,
-            name: "USB SRAM",
-        });
     }
     PERIPHERAL_BASES
         .iter()

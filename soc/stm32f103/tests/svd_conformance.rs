@@ -100,6 +100,28 @@ fn register_contracts() {
                 }};
             }
             let actual = match block {
+                "USB" => {
+                    let device = mimop_st_ip::usb_fs::Device::default();
+                    let (off, fields) = match name {
+                        "CNTR" => (0x40, 0xff1f),
+                        "ISTR" => (0x44, 0xff1f),
+                        "FNR" => (0x48, 0),
+                        "DADDR" => (0x4c, 0xff),
+                        "BTABLE" => (0x50, 0xfff8),
+                        _ => (
+                            4 * name
+                                .strip_prefix("EP")
+                                .unwrap()
+                                .strip_suffix("R")
+                                .unwrap()
+                                .parse::<u32>()
+                                .unwrap(),
+                            0xffff,
+                        ),
+                    };
+                    // The SVD includes the read-only SETUP, CTR, DIR and EP_ID fields.
+                    (off, u32::from(device.read(off as u16).unwrap()), fields)
+                }
                 "IWDG" => {
                     use mimop_st_ip::iwdg::*;
                     let mut w = Iwdg::new(F1);
@@ -312,6 +334,6 @@ fn register_contracts() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 250);
+    assert_eq!(checked, 263);
     assert_eq!(resets.into_iter().collect::<Vec<_>>(), RESET_VALUES);
 }

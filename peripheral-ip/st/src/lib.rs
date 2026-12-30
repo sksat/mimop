@@ -29,6 +29,7 @@ pub mod spi_v3;
 pub mod tim;
 pub mod usart;
 pub mod usart_v2;
+pub mod usb_fs;
 pub mod usb_link;
 pub mod wwdg;
 

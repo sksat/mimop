@@ -1,0 +1,19 @@
+[workspace]
+
+[package]
+name = "usb-f103"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+cortex-m-rt = "0.7"
+panic-semihosting = "0.6"
+cortex-m = "0.7"
+stm32f1xx-hal = { version = "=0.11.0", features = ["stm32f103", "medium"] }
+usb-device = "0.3"
+usbd-serial = "=0.2.2"
+
+[profile.dev]
+opt-level = 1
+debug = 0

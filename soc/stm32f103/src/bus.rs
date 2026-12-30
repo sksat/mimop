@@ -3,6 +3,8 @@
 //! side effects. TX drives idle high and routes frames at completion, RX at enqueue.
 //! One tick is one HCLK cycle (§7.2). SCS and bit-band translation belong to the CPU.
 mod converters;
+mod usb;
+use mimop_st_ip::{usb_fs::Device, usb_link::Link};
 mod dma;
 mod spi_i2c;
 use crate::adc::{self, Adc};
@@ -64,6 +66,7 @@ enum Target {
     Usart(usize, u32),
     Iwdg(u32),
     Wwdg(u32),
+    Usb(u16),
     Dbg(u32),
     Afio(u32),
     Pwr(u32),
@@ -90,6 +93,9 @@ pub struct Stm32f103Bus {
     #[serde(skip)]
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
     pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
+    usb: Box<Link<Device>>,
+    #[serde(skip)]
+    sample_usb: bool,
     pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
     flash_if: FlashInterface,
     gpio: [GpioPort; 5],
@@ -214,6 +220,8 @@ impl Stm32f103Bus {
             debug_hold: false,
             last_watchdog_reset: None,
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::F1),
+            usb: Box::new(Link::new(Device::default(), true)),
+            sample_usb: false,
             wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::F1),
             rcc: Rcc::new(hse_hz),
             flash_if: FlashInterface::new(),
@@ -263,6 +271,7 @@ impl Stm32f103Bus {
     ) -> Self {
         let mut fresh = Self::new(hse_hz);
         fresh.analog = self.analog;
+        fresh.inherit_usb(self);
         fresh.rcc.inherit(&self.rcc, cause);
         std::mem::swap(&mut fresh.dbg, &mut self.dbg);
         fresh.sram = std::mem::take(&mut self.sram);
@@ -423,6 +432,7 @@ impl Stm32f103Bus {
             .chain(self.adc.iter().filter_map(Adc::next_event))
             .chain(self.dma_due)
             .chain(self.iwdg.deadline().map(Tick))
+            .chain(self.usb.due)
             .chain(self.wwdg.deadline().map(Tick))
             .chain(self.timer_requests.deadline(self.now))
             .min();
@@ -470,6 +480,10 @@ impl Stm32f103Bus {
         while let Some(due) = self.next_event().filter(|&t| t <= now) {
             self.sync_watchdogs(due);
             self.now = due;
+            if self.usb.due == Some(due) {
+                self.usb.step();
+                self.schedule_usb();
+            }
             self.events_dirty.set(true);
             // A frame ending on a PWM edge belongs to the old selection.
             let spi_i2c = self.service_serial();
@@ -742,6 +756,10 @@ impl Stm32f103Bus {
             self.sample_flash = false;
             nvic.set_line(4, self.flash_if.irq_line());
         }
+        if self.sample_usb {
+            self.sample_usb = false;
+            nvic.set_line(20, self.usb_irq());
+        }
         if self.sample_rcc {
             self.sample_rcc = false;
             nvic.set_line(5, self.rcc.irq_line());
@@ -909,6 +927,9 @@ impl Stm32f103Bus {
     }
 
     fn decode_peripheral(address: u32) -> Option<Target> {
+        if (0x40005c00..0x40006400).contains(&address) {
+            return Some(Target::Usb((address - 0x40005c00) as u16));
+        }
         const WWDG: u32 = 0x4000_2c00;
         if address.wrapping_sub(WWDG) < 12 {
             return Some(Target::Wwdg(address - WWDG));
@@ -1133,6 +1154,7 @@ impl Stm32f103Bus {
                 self.usart[i].read(o & !3, self.now)
             }
             Target::Iwdg(o) => self.iwdg.read(o & !3),
+            Target::Usb(o) => self.usb_access(o, lanes, None),
             Target::Wwdg(o) => self.read_wwdg(o & !3),
             Target::Dbg(o) => self.dbg.read(o & !3),
             Target::Pwr(o) => self.pwr.read(o & !3),
@@ -1168,6 +1190,7 @@ impl Stm32f103Bus {
                 self.rcc.write(o & !3, value, lanes);
                 self.sync_watchdogs(self.now);
                 self.refresh_rcc();
+                self.schedule_usb();
                 if matches!(o & !3, rcc::reg::CR | rcc::reg::CFGR) {
                     self.check_limits();
                 }
@@ -1222,8 +1245,16 @@ impl Stm32f103Bus {
                 let before = self.pad_snapshot(i);
                 self.gpio[i].write(o & !3, value, lanes);
                 self.sample_port(i, before, false);
+                if i == 0 {
+                    self.schedule_usb();
+                }
             }
-            Target::Gpio(i, o) => self.gpio_mut(PortId::ALL[i]).write(o & !3, value, lanes),
+            Target::Gpio(i, o) => {
+                self.gpio_mut(PortId::ALL[i]).write(o & !3, value, lanes);
+                if i == 0 {
+                    self.schedule_usb();
+                }
+            }
             Target::Serial(id, o) => {
                 self.write_serial(id, o, value, lanes);
                 self.service_dma(false);
@@ -1265,6 +1296,9 @@ impl Stm32f103Bus {
                 self.adc_exti_events();
             }
             Target::Iwdg(o) => self.write_iwdg(o & !3, value, lanes),
+            Target::Usb(o) => {
+                self.usb_access(o, lanes, Some(value));
+            }
             Target::Wwdg(o) => self.write_wwdg(o & !3, value, lanes),
             Target::Dbg(o) => self.dbg.write(o & !3, value, lanes),
             Target::Flash | Target::Sram(_) => unreachable!(),
@@ -1379,6 +1413,10 @@ impl mimop_core::state::RestoreState for Stm32f103Bus {
                 "Stm32f103Bus state".into(),
             ));
         }
+        self.usb.host.validate_restored()?;
+        if !self.usb.device.valid() {
+            return Err(mimop_core::state::StateError::InvalidState("USB FS".into()));
+        }
         self.devices.validate()?;
         for u in &self.usart {
             u.validate_restored()?;
@@ -1386,6 +1424,8 @@ impl mimop_core::state::RestoreState for Stm32f103Bus {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
+        self.usb.host.rebuild_caches();
+        self.schedule_usb();
         self.devices.rebuild_caches();
         self.refresh_links();
         self.invalidate_irq_lines();

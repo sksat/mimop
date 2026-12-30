@@ -230,12 +230,7 @@ impl Default for BluePillSystem {
 
 impl BoardSystem for BluePillSystem {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
-        let mut system = Stm32f103System::new(Some(HSE_HZ));
-        system.set_fault_policy(self.system.fault_policy());
-        system.set_mmio_policy(self.system.mmio_policy());
-        system.set_op_limit_policy(self.system.op_limit_policy());
-        let loaded = system.load_elf(data).map_err(|e| e.to_string())?;
-        self.system = system;
+        let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
         self.devices.clear();
         self.next_rx_start = [0; 3];
         self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
@@ -491,6 +486,9 @@ impl BluePillSystem {
     }
 }
 impl BoardInput for BluePillSystem {
+    fn usb(&mut self) -> Option<&mut dyn mimop_core::usb::UsbHost> {
+        Some(self.system.bus_mut())
+    }
     fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
         use mimop_core::fault::UartLineError::{Break, Framing, Noise, Parity};
         mimop_core::fault::FaultCapabilities {
