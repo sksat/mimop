@@ -1,0 +1,336 @@
+//! Asynchronous 8N1, RM §§14.2–14.3 and 14.10. Deadlines are absolute HCLK cycles.
+use super::*;
+const STATR: u32 = 0;
+const DATAR: u32 = 4;
+const BRR: u32 = 8;
+const CTLR1: u32 = 12;
+const CTLR2: u32 = 16;
+const CTLR3: u32 = 20;
+const FE: u32 = 2;
+const ORE: u32 = 8;
+const IDLE: u32 = 16;
+const RXNE: u32 = 32;
+const TC: u32 = 64;
+const TXE: u32 = 128;
+const RE: u32 = 4;
+const TE: u32 = 8;
+const UE: u32 = 1 << 13;
+const EIE: u32 = 1;
+const RXNEIE: u32 = 32;
+const IRQ_MASK: u32 = TXE | TC | RXNE | IDLE;
+const CONTROL: u32 = UE | TE | RE | IRQ_MASK;
+pub(super) const BASE: [u32; 4] = [0x40013800, 0x40004400, 0x40004800, 0x40004c00];
+const IRQ: [u8; 4] = [32, 39, 42, 43];
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Frame {
+    next: u64,
+    bit: u8,
+    data: u8,
+    period: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) struct Usart {
+    status: u32,
+    seen: u32,
+    ctl: u32,
+    ctl3: u32,
+    baud: u32,
+    tdr: Option<u8>,
+    rdr: u8,
+    tx: Option<Frame>,
+    rx: Option<Frame>,
+    preamble: Option<u64>,
+    idle: Option<u64>,
+    last_high: bool,
+}
+
+impl Default for Usart {
+    fn default() -> Self {
+        Self {
+            status: TXE | TC,
+            seen: 0,
+            ctl: 0,
+            ctl3: 0,
+            baud: 0,
+            tdr: None,
+            rdr: 0,
+            tx: None,
+            rx: None,
+            preamble: None,
+            idle: None,
+            last_high: false,
+        }
+    }
+}
+
+impl Usart {
+    pub(super) fn valid(&self, now: u64) -> bool {
+        self.ctl & !CONTROL == 0
+            && self.ctl3 & !EIE == 0
+            && self.baud <= 65535
+            && (self.status | self.seen) & !(IRQ_MASK | FE | ORE) == 0
+            && self.tdr.is_none() == (self.status & TXE != 0)
+            && self
+                .tx
+                .iter()
+                .chain(&self.rx)
+                .all(|f| f.bit <= 9 && (16..=65535).contains(&f.period) && f.next >= now)
+            && self.preamble.is_none_or(|t| t >= now)
+            && self.idle.is_none_or(|t| t >= now)
+    }
+
+    fn due(&self) -> u64 {
+        self.tx
+            .iter()
+            .chain(&self.rx)
+            .map(|f| f.next)
+            .chain(self.idle)
+            .chain(self.preamble)
+            .min()
+            .unwrap_or(u64::MAX)
+    }
+
+    fn irq(&self) -> bool {
+        self.ctl & UE != 0
+            && (self.status & self.ctl & IRQ_MASK != 0
+                || self.status & ORE != 0 && self.ctl & RXNEIE != 0
+                || self.status & (ORE | FE) != 0 && self.ctl3 & EIE != 0)
+    }
+
+    fn start(&mut self, now: u64) {
+        if self.tx.is_none()
+            && self.preamble.is_none()
+            && self.ctl & (UE | TE) == UE | TE
+            && self.baud >= 16
+            && let Some(data) = self.tdr.take()
+        {
+            self.status |= TXE;
+            self.status &= !TC;
+            self.tx = Some(Frame {
+                data,
+                bit: 0,
+                next: now + self.baud as u64,
+                period: self.baud as u64,
+            });
+        }
+    }
+
+    fn output(&self) -> Option<bool> {
+        if let Some(f) = &self.tx {
+            Some(((f.data as u16) << 1 | 1 << 9) & (1 << f.bit) != 0)
+        } else {
+            (self.ctl & (UE | TE) == UE | TE).then_some(true)
+        }
+    }
+
+    fn input(&mut self, now: u64, level: Option<bool>) {
+        if let Some(high) = level
+            && self.ctl & (UE | RE) == UE | RE
+            && self.baud >= 16
+        {
+            if self.last_high && !high && self.rx.is_none() {
+                let period = self.baud as u64;
+                self.idle = None;
+                self.rx = Some(Frame {
+                    data: 0,
+                    bit: 0,
+                    next: now + period / 2,
+                    period,
+                });
+            }
+            self.last_high = high;
+        } else {
+            self.rx = None;
+            self.idle = None;
+            self.last_high = false;
+        }
+    }
+
+    fn event(&mut self, now: u64) -> bool {
+        if self.preamble == Some(now) {
+            self.preamble = None;
+            self.start(now);
+            if self.tx.is_none() {
+                self.status |= TC
+            }
+            return true;
+        }
+        if self.idle == Some(now) {
+            self.status |= IDLE;
+            self.idle = None
+        }
+        if let Some(f) = &mut self.rx
+            && f.next == now
+        {
+            if f.bit == 0 && self.last_high {
+                self.rx = None
+            } else if f.bit == 9 {
+                if !self.last_high {
+                    self.status |= FE
+                }
+                if self.status & RXNE != 0 {
+                    self.status |= ORE
+                } else {
+                    self.rdr = f.data;
+                    self.status |= RXNE
+                }
+                self.idle = Some(now + 10 * f.period);
+                self.rx = None;
+            } else {
+                if f.bit > 0 && self.last_high {
+                    f.data |= 1 << (f.bit - 1)
+                }
+                f.next += f.period;
+                f.bit += 1;
+            }
+        }
+        if let Some(f) = &mut self.tx
+            && f.next == now
+        {
+            if f.bit == 9 {
+                self.tx = None;
+                self.start(now);
+                if self.tx.is_none() && self.tdr.is_none() {
+                    self.status |= TC
+                }
+            } else {
+                f.bit += 1;
+                f.next += f.period
+            }
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn access(&mut self, now: u64, a: u32, w: Option<u32>) -> Result<u32, String> {
+        let v = w.unwrap_or(0);
+        let enabled = self.ctl & (UE | TE) == UE | TE;
+        let reg = match a {
+            STATR if v <= 0xffff => {
+                if w.is_none() {
+                    self.seen = self.status
+                } else {
+                    self.status &= v | !(TC | RXNE)
+                }
+                return Ok(self.status);
+            }
+            DATAR if v <= 255 => {
+                if w.is_some() {
+                    self.tdr = Some(v as u8);
+                    self.status &= !(TXE | (self.seen & TC));
+                    self.start(now);
+                } else {
+                    self.status &= !(RXNE | (self.seen & (FE | ORE | IDLE)))
+                }
+                self.seen = 0;
+                return Ok(self.rdr as u32);
+            }
+            BRR if v == 0 || (16..=65535).contains(&v) => &mut self.baud,
+            CTLR1 if v & !CONTROL == 0 => &mut self.ctl,
+            CTLR2 if v == 0 => return Ok(0),
+            CTLR3 if v & !EIE == 0 => &mut self.ctl3,
+            _ => return Err(format!("unsupported USART +{a:#x} bits {v:#x}")),
+        };
+        if let Some(value) = w {
+            *reg = value
+        }
+        let result = *reg;
+        if !enabled && self.ctl & (UE | TE) == UE | TE && self.baud >= 16 && self.tx.is_none() {
+            self.preamble = Some(now + 10 * self.baud as u64);
+            self.status &= !TC;
+        }
+        if w.is_some() {
+            self.start(now)
+        }
+        Ok(result)
+    }
+}
+
+impl Fabric {
+    pub(super) fn clocked(&self, i: usize) -> bool {
+        if i == 0 {
+            self.apb2 & !self.rst2 & rcc_afio::USART1EN != 0
+        } else {
+            self.apb1 & !self.rst1 & (1 << (16 + i)) != 0
+        }
+    }
+
+    // RM §8.3.2.1, (TX bank, TX pin, RX bank, RX pin)
+    fn pins(&self, i: usize) -> (usize, usize, usize, usize) {
+        match i {
+            0 => match self.pcfr >> 5 & 3 {
+                1 => (0, 10, 0, 11),
+                3 => (0, 7, 1, 2),
+                _ => (1, 10, 1, 11),
+            },
+            1 => match self.pcfr >> 7 & 7 {
+                0 => (0, 2, 0, 3),
+                1 => (0, 20, 0, 19),
+                3 => (2, 0, 2, 1),
+                _ => (0, 15, 0, 16),
+            },
+            2 => match self.pcfr >> 10 & 3 {
+                0 => (1, 3, 1, 4),
+                1 => (2, 18, 2, 19),
+                2 => (0, 18, 1, 14),
+                _ => (1, 16, 1, 17),
+            },
+            _ => match self.pcfr >> 12 & 7 {
+                0 => (1, 0, 1, 1),
+                1 => (0, 5, 0, 9),
+                2 => (2, 16, 2, 17),
+                3 => (1, 9, 0, 10),
+                4 | 6 => (1, 13, 2, 19),
+                _ => (2, 17, 2, 16),
+            },
+        }
+    }
+
+    fn connected(&self, i: usize, bank: usize) -> bool {
+        let gates = AFIOEN | (IOPAEN << bank);
+        self.clocked(i) && self.apb2 & !self.rst2 & gates == gates
+    }
+
+    pub(super) fn serial_drives(&self) -> [[Option<bool>; 24]; 3] {
+        let mut drives = [[None; 24]; 3];
+        for i in 0..4 {
+            let (b, p, _, _) = self.pins(i);
+            if self.connected(i, b) && self.gpio[b].af_output(p) {
+                drives[b][p] = self.serial[i].output()
+            }
+        }
+        drives
+    }
+
+    pub(super) fn sample_inputs(&mut self) {
+        for i in 0..4 {
+            let (_, _, b, p) = self.pins(i);
+            let level =
+                (self.connected(i, b) && self.gpio[b].input(p)).then_some(self.pads[b][p].high);
+            self.serial[i].input(self.cycles, level);
+            self.due = self.due.min(self.serial[i].due());
+        }
+    }
+
+    pub(crate) fn serial_events(&mut self) -> Result<(), String> {
+        let mut changed = false;
+        for u in &mut self.serial {
+            changed |= u.event(self.cycles)
+        }
+        if changed {
+            self.resolve()?
+        }
+        Ok(())
+    }
+
+    pub(super) fn serial_schedule(&self, p: &mut Pfic) -> u64 {
+        let mut next = u64::MAX;
+        for (i, u) in self.serial.iter().enumerate() {
+            p.line(IRQ[i], self.clocked(i) && u.irq());
+            next = next.min(u.due())
+        }
+        next
+    }
+}

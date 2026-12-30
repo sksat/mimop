@@ -109,3 +109,64 @@ fn exti_firmware() {
         );
     }
 }
+
+fn decode_tx(s: &System) -> Vec<(u64, u8)> {
+    let edges: Vec<_> = s
+        .pad_edges()
+        .iter()
+        .filter(|e| e.port == PortId::C && e.pin == 17 && e.state.output_enabled)
+        .collect();
+    let mut data = vec![];
+    let mut next = 0;
+    for edge in &edges {
+        if edge.tick < next || edge.state.high {
+            continue;
+        }
+        let sample = |i: u64| {
+            edges
+                .iter()
+                .rev()
+                .find(|e| e.tick <= edge.tick + 417 * i + 208)
+                .unwrap()
+                .state
+                .high
+        };
+        let byte = (0..8).fold(0, |v, i| v | ((sample(i + 1) as u8) << i));
+        assert!(sample(9));
+        data.push((edge.tick, byte));
+        next = edge.tick + 4170;
+    }
+    data
+}
+
+#[test]
+fn uart_firmware() {
+    let Some(mut echo) = firmware("uart_echo") else {
+        return;
+    };
+    echo.drive_pad(PortId::C, 16, Drive::High).unwrap();
+    echo.run_until(1_000_000).unwrap();
+    let tx = |s: &System| decode_tx(s).iter().map(|e| e.1).collect::<Vec<_>>();
+    assert_eq!(tx(&echo), b"ready!\r\n");
+    for byte in b"azA1\r" {
+        let frame = (*byte as u16) << 1 | 1 << 9;
+        for bit in 0..10 {
+            echo.drive_pad(
+                PortId::C,
+                16,
+                if frame & (1 << bit) == 0 {
+                    Drive::Low
+                } else {
+                    Drive::High
+                },
+            )
+            .unwrap();
+            echo.run_until(echo.now + 417).unwrap();
+        }
+        echo.run_until(echo.now + 20000).unwrap();
+    }
+    assert_eq!(tx(&echo), b"ready!\r\nAZA1\r\n");
+    let mut uart = firmware("uart_tx").unwrap();
+    uart.run_until(148_000_000).unwrap();
+    assert_eq!(tx(&uart), b"Hello from ch32-hal\r\n".repeat(3));
+}

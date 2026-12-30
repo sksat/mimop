@@ -3,7 +3,7 @@ const DMA1EN: u32 = 1;
 pub(super) const AHB_RESET: u32 = 0x21004;
 const GPIO_GATES: u32 = 0b11100;
 const USART4EN: u32 = 1 << 19;
-const AFIOEN: u32 = 1;
+pub(super) const AFIOEN: u32 = 1;
 const IOPCEN: u32 = 16;
 const CTLR: u32 = 0;
 const CFGR0: u32 = 4;
@@ -22,7 +22,9 @@ pub(super) const EXTICR1: u32 = 0x40010008;
 pub(super) const EXTICR2: u32 = 0x4001000c;
 pub(super) const PCFR1: u32 = 0x40010004;
 pub(super) const AFIO_CTLR: u32 = 0x40010018;
-const USART4_REMAP: u32 = 7 << 12;
+const USART_REMAP: u32 = 0x7fe0;
+pub(super) const USART1EN: u32 = 1 << 14;
+const SERIAL_APB1: u32 = 7 << 17;
 const PC17_TX: u32 = 5 << 12;
 impl Fabric {
     pub fn div(&self) -> u64 {
@@ -43,7 +45,10 @@ impl Fabric {
         let reg = match a {
             CTLR if w.is_none() || v == CTLR_RESET => return Ok(CTLR_RESET),
             CFGR0 if v & !HPRE == 0 => &mut self.cfgr,
-            APB2PRSTR if v & !(GPIO_GATES | AFIOEN) == 0 => {
+            APB2PRSTR if v & !(GPIO_GATES | AFIOEN | USART1EN) == 0 => {
+                if v & USART1EN != 0 {
+                    self.serial[0] = Default::default()
+                }
                 if v & AFIOEN != 0 {
                     self.pcfr = 0;
                     self.exti.sources = [0; 2];
@@ -56,15 +61,20 @@ impl Fabric {
                 }
                 &mut self.rst2
             }
-            APB1PRSTR if v & !(TIM2EN | USART4EN) == 0 => {
+            APB1PRSTR if v & !(TIM2EN | SERIAL_APB1) == 0 => {
+                for (i, uart) in self.serial.iter_mut().enumerate().skip(1) {
+                    if v & (1 << (16 + i)) != 0 {
+                        *uart = Default::default()
+                    }
+                }
                 if v & TIM2EN != 0 {
                     self.tim = Timer::default()
                 }
                 &mut self.rst1
             }
             AHBPCENR if v & !(AHB_RESET | DMA1EN) == 0 => &mut self.ahb,
-            APB2PCENR if v & !(GPIO_GATES | AFIOEN) == 0 => &mut self.apb2,
-            APB1PCENR if v & !(TIM2EN | USART4EN) == 0 => &mut self.apb1,
+            APB2PCENR if v & !(GPIO_GATES | AFIOEN | USART1EN) == 0 => &mut self.apb2,
+            APB1PCENR if v & !(TIM2EN | SERIAL_APB1) == 0 => &mut self.apb1,
             _ => return Err(format!("unsupported RCC +{a:#x} bits {v:#x}")),
         };
         if w.is_some() {
@@ -84,7 +94,7 @@ impl Fabric {
             {
                 &mut self.exti.sources[((a - EXTICR1) / 4) as usize]
             }
-            PCFR1 if self.apb2 & !self.rst2 & AFIOEN != 0 && v & !USART4_REMAP == 0 => {
+            PCFR1 if self.apb2 & !self.rst2 & AFIOEN != 0 && v & !USART_REMAP == 0 => {
                 &mut self.pcfr
             }
             AFIO_CTLR if self.apb2 & !self.rst2 & AFIOEN != 0 && w.is_none() => &mut self.afio_ctl,
@@ -100,10 +110,10 @@ impl Fabric {
 impl Fabric {
     pub(super) fn valid_clocks(&self) -> bool {
         self.cfgr & !HPRE == 0
-            && self.pcfr & !USART4_REMAP == 0
+            && self.pcfr & !USART_REMAP == 0
             && self.afio_ctl == AFIO_RESET
             && self.ahb & !(AHB_RESET | DMA1EN) == 0
-            && (self.rst1 | self.apb1) & !(TIM2EN | USART4EN) == 0
-            && (self.rst2 | self.apb2) & !(GPIO_GATES | AFIOEN) == 0
+            && (self.rst1 | self.apb1) & !(TIM2EN | SERIAL_APB1) == 0
+            && (self.rst2 | self.apb2) & !(GPIO_GATES | AFIOEN | USART1EN) == 0
     }
 }

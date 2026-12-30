@@ -336,3 +336,68 @@ fn exti_wakes_and_clears() {
     s.bus.access(0x40010410, 4, Some(8)).unwrap();
     assert_eq!(s.bus.access(0x40010414, 4, None).unwrap(), 8);
 }
+
+#[test]
+fn usart_overrun_and_irq() {
+    // RM §§14.3, 14.10.1–4
+    let mut s = System::default();
+    s.drive_pad(PortId::C, 16, Drive::High).unwrap();
+    for (a, v) in [
+        (0x40021018, 17),
+        (0x4002101c, 1 << 19),
+        (0x40010004, 5 << 12),
+        (0x4001101c, 0x444444b4),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    let base = 0x40004c00;
+    assert_eq!(s.bus.access(base, 2, None).unwrap(), 0xc0);
+    s.bus.access(base + 8, 2, Some(32)).unwrap();
+    s.bus.access(base + 12, 2, Some(0x2024)).unwrap();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    for frame in [0x55u16, 0x36] {
+        for bit in 0..10 {
+            let high = (frame << 1 | 1 << 9) & (1 << bit) != 0;
+            s.drive_pad(PortId::C, 16, if high { Drive::High } else { Drive::Low })
+                .unwrap();
+            s.run_until(s.now + 32 * 6).unwrap();
+        }
+    }
+    assert_ne!(s.hart.pfic.access(0x24, 4, None).unwrap() & (1 << 11), 0);
+    assert_eq!(s.bus.access(base, 2, None).unwrap() & 0x28, 0x28);
+    assert_eq!(s.bus.access(base + 4, 2, None).unwrap(), 0x55);
+    assert_eq!(s.bus.access(base, 2, None).unwrap() & 0x28, 0);
+}
+
+#[test]
+fn usart4_wire_timing_and_disconnect() {
+    // RM §§8.3.2.1, 14.2 and 14.10
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    for (a, v) in [
+        (0x40021018, 17),
+        (0x4002101c, 1 << 19),
+        (0x40010004, 5 << 12),
+        (0x4001101c, 0x444444b4),
+        (0x40004c08, 32),
+        (0x40004c0c, 0x2008),
+        (0x40004c04, 0),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    s.run_until(320 * 6).unwrap();
+    assert!(s.pad(PortId::C, 17).unwrap().high);
+    s.step_one().unwrap();
+    assert!(!s.pad(PortId::C, 17).unwrap().high);
+    for (addr, value) in [
+        (0x40010004, 2 << 12),
+        (0x4001101c, 0x44444444),
+        (0x4002101c, 0),
+    ] {
+        let mut bad = s.clone();
+        bad.bus.access(addr, 4, Some(value)).unwrap();
+        assert!(!bad.pad(PortId::C, 17).unwrap().output_enabled);
+    }
+    s.run_until(640 * 6 + 1).unwrap();
+    assert_eq!(s.bus.access(0x40004c00, 4, None).unwrap(), 0xc0);
+}

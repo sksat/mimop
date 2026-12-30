@@ -59,6 +59,7 @@ impl System {
         self.bus.fallback.pc = self.hart.pc;
         if self.bus.cycles >= self.bus.due {
             self.bus.sync();
+            self.bus.serial_events()?;
             self.bus.schedule(&mut self.hart.pfic)
         }
         self.hart

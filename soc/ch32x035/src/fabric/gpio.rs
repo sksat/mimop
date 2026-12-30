@@ -97,6 +97,7 @@ impl Port {
 
 impl Fabric {
     pub(crate) fn resolve(&mut self) -> Result<(), String> {
+        let af = self.serial_drives();
         for port in [PortId::A, PortId::B, PortId::C] {
             let bank = port as usize;
             for pin in 0..24 {
@@ -104,11 +105,16 @@ impl Fabric {
                     (PortId::C, 10 | 11 | 16 | 17) => 27 - pin,
                     _ => pin,
                 };
-                let local = self.gpio[bank].drive(pin);
+                let drive = |n: usize| match af[bank][n] {
+                    Some(true) => Drive::High,
+                    Some(false) => Drive::Low,
+                    None => self.gpio[bank].drive(n),
+                };
+                let local = drive(pin);
                 let drives = [
                     local,
                     self.external[bank][pin],
-                    self.gpio[bank].drive(other),
+                    drive(other),
                     self.external[bank][other],
                 ];
                 if drives.contains(&Drive::High) && drives.contains(&Drive::Low) {
@@ -136,6 +142,7 @@ impl Fabric {
                 }
             }
         }
+        self.sample_inputs();
         Ok(())
     }
 }

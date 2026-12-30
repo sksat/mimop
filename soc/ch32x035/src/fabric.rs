@@ -1,6 +1,7 @@
 mod exti;
 mod gpio;
 mod rcc_afio;
+mod usart;
 use gpio::Port;
 use rcc_afio::*;
 const FLASH_ACTLR: u32 = 0x40022000;
@@ -36,6 +37,7 @@ pub struct Fabric {
     pub external: [[Drive; 24]; 3],
     gpio: [Port; 3],
     exti: exti::Exti,
+    serial: [usart::Usart; 4],
     pcfr: u32,
     afio_ctl: u32,
     apb1: u32,
@@ -67,6 +69,7 @@ impl Default for Fabric {
             external: Default::default(),
             gpio: Default::default(),
             exti: Default::default(),
+            serial: Default::default(),
             pcfr: 0,
             afio_ctl: AFIO_RESET,
             apb1: 0,
@@ -120,7 +123,10 @@ impl Fabric {
         p.line(12, self.stk.irq());
         p.line(14, self.stk.software());
         let next = if running { self.tim.next() } else { u64::MAX };
-        self.due = self.cycles.saturating_add(next.min(self.stk.next()));
+        self.due = self
+            .cycles
+            .saturating_add(next.min(self.stk.next()))
+            .min(self.serial_schedule(p));
         self.dirty = false;
     }
 
@@ -141,6 +147,15 @@ impl Fabric {
             if let Some(val) = identity {
                 return Ok(val);
             }
+        }
+        if let Some(i) = usart::BASE
+            .iter()
+            .position(|base| a.wrapping_sub(*base) < 0x400)
+        {
+            if !self.clocked(i) || !(matches!(n, 2 | 4) || n == 1 && a - usart::BASE[i] == 4) {
+                return Err(format!("USART{} clock or width {n}", i + 1));
+            }
+            return self.serial[i].access(self.cycles, a - usart::BASE[i], w);
         }
         let reg = match a {
             0xe0000380 | 0xe0000384 => &mut self.sdi[((a >> 2) & 1) as usize],
@@ -228,7 +243,9 @@ impl Bus for Fabric {
             let ret = self
                 .mmio(a, n, w)
                 .or_else(|e| self.fallback.access(a, n, w, self.now, e))?;
-            if w.is_some() && matches!(a, 0x40010800..=0x400113ff | 0x4002100c) {
+            if w.is_some()
+                && matches!(a, 0x40010004 | 0x40010800..=0x400113ff | 0x4002100c..=0x4002101c | 0x40004400..=0x40004c14 | 0x40013800..=0x40013814)
+            {
                 self.resolve()?;
             }
             return Ok(ret & mask);
@@ -249,6 +266,7 @@ impl Fabric {
             && self.now <= now
             && self.due >= self.cycles
             && self.valid_clocks()
+            && self.serial.iter().all(|u| u.valid(self.cycles))
             && self.exti.valid()
             && self.actlr <= LATENCY_MAX
             && self.stk.valid_state()
