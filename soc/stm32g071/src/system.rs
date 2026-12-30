@@ -1139,7 +1139,7 @@ impl Stm32g071System {
             && self.bus.next_event().is_none_or(|due| due > self.tick)
             && self.scs.highest_pending(self.cpu.primask).is_none()
         {
-            self.bus.set_tick(self.tick);
+            self.bus.set_quiet_tick(self.tick);
             return false;
         }
         self.boundary_dirty = false;

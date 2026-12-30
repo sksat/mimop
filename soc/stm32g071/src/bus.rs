@@ -610,17 +610,21 @@ impl Stm32g071Bus {
         }
     }
     fn service_due(&mut self, now: Tick) {
-        self.invalidate_event_cache();
         self.programmer.complete(now, &mut self.flash);
         self.sync_watchdogs(now);
         if let Some(src) = self.adc.trigger()
             && let Some((i, _)) = src.timer()
         {
+            self.invalidate_timer(i);
             let (_, edges) = self.tim[i].sync_edges(now);
             self.adc_edge(src.edges(i, edges));
         }
-        for (i, timer) in self.tim.iter_mut().enumerate() {
-            self.timer_requests.sync(i, timer, now);
+        for i in 0..self.tim.len() {
+            if self.timer_requests.sync(i, &mut self.tim[i], now)
+                || self.tim_events.at(i).is_some_and(|t| t <= now)
+            {
+                self.invalidate_timer(i);
+            }
         }
         // A frame ending on a PWM edge belongs to the old selection.
         self.serial.sync(now);
@@ -631,8 +635,12 @@ impl Stm32g071Bus {
         if self.adc.trigger() == Some(mimop_stm32_common::ip::tim::trgo::Source::Exti11) {
             self.sample_exti_edges();
         }
-        for u in &mut self.usart {
-            u.sync(now);
+        for i in 0..self.usart.len() {
+            if self.usart[i].sync_with_events(now)
+                || self.usart_events.at(i).is_some_and(|t| t <= now)
+            {
+                self.invalidate_usart(i);
+            }
         }
         if self.rcc.gate(rcc::reg::APBENR2, 20) {
             self.adc.sync(
@@ -799,9 +807,11 @@ impl Stm32g071Bus {
         self.rcc.pclk_hz()
     }
     pub fn next_event(&self) -> Option<Tick> {
-        if let Some(cached) = self.next_due.get() {
-            return cached;
-        }
+        self.next_due
+            .get()
+            .unwrap_or_else(|| self.refresh_event_cache())
+    }
+    fn refresh_event_cache(&self) -> Option<Tick> {
         let dma_due = self.rcc.gate(rcc::reg::AHBENR, 0) && (0..7).any(|i| self.ready(0, i));
         let dma_due = (dma_due || self.timer_requests.pending()).then_some(Tick(self.tick.0 + 1));
         self.tim_events.refresh(|i| {
@@ -1122,10 +1132,8 @@ impl Stm32g071Bus {
                 let u = UsartId::ALL[i];
                 let (gate, bit) = u.gate();
                 let v = if self.rcc.gate(gate, bit) {
-                    {
-                        self.invalidate_usart(i);
-                        self.usart[i].read(o & !3, self.tick)
-                    }
+                    self.invalidate_usart(i);
+                    self.usart[i].read(o & !3, self.tick)
                 } else {
                     0
                 };
