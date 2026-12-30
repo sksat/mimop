@@ -11,7 +11,11 @@ impl Peripherals {
                 .frequency_hz(sysctrl::Clock::Usb, &s.pll_sys, &s.pll_usb, &s.xosc, now)
                 == Some(48_000_000);
         s.usb.schedule(now, clock, s.xosc.stable_at());
-        self.irq_poll = if self.apb_active || s.usb.irq {
+        self.refresh_irq_poll();
+    }
+    pub(super) fn refresh_irq_poll(&mut self) {
+        let s = &self.sysctrl;
+        self.irq_poll = if self.apb_active || s.usb.irq || self.io_bank0.irq_enabled() {
             0
         } else {
             s.usb.due

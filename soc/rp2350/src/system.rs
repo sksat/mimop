@@ -1408,6 +1408,10 @@ impl mimop_core::state::RestoreState for Peripherals {
     }
 }
 
+fn qspi_inte(addr: u32) -> bool {
+    matches!(addr & !0x3000, 0x4003_021c | 0x4003_0228 | 0x4003_0234)
+}
+
 impl Peripherals {
     pub(crate) fn refresh_spi_due(&mut self) {
         let stable = self.sysctrl.xosc.stable_at();
@@ -1739,7 +1743,31 @@ fn apply_overrides(p: &Peripherals, lo: &mut GpioState, hi: &mut GpioState) {
     hi.set_oe((oe >> 32) as u32);
 }
 impl Peripherals {
+    fn gpio_ns_mask(&self) -> u64 {
+        let access = &self.sysctrl.rom.accessctrl;
+        banks(access.read(0xc), access.read(0x10))
+    }
+    fn write_io(&mut self, addr: u32, value: u32, kind: WriteKind, now: u64) {
+        // The SDK and Embassy acknowledge stale edges before arming INTE.
+        // When sampling was idle the W1C must also establish the pad baseline.
+        if (0x4002_8230..0x4002_8248).contains(&addr) && !self.io_bank0.irq_enabled() {
+            let external = banks(self.sio.gpio.input(), self.sio.gpio_hi.input());
+            let pads = raw_pad_levels(self);
+            self.io_bank0
+                .sample_with_uart(pads, external, now, [&self.uart0, &self.uart1]);
+        }
+        let effective = if kind == WriteKind::Normal {
+            value
+        } else {
+            kind.apply(self.io_bank0.read(addr), value)
+        };
+        self.io_bank0.write(addr, effective);
+    }
     fn read_io(&self, addr: u32) -> u32 {
+        let offset = addr - IO_BANK0_BASE;
+        if (0x200..0x230).contains(&offset) {
+            return self.io_bank0.summary(offset, self.gpio_ns_mask());
+        }
         self.io_bank0.read_with_status(addr, || {
             let mut lo = GpioState::default();
             let mut hi = GpioState::default();
@@ -1892,6 +1920,10 @@ fn sio_pad_input(periph: &Peripherals, offset: u32) -> Option<u32> {
 }
 
 fn pad_levels(periph: &Peripherals) -> u64 {
+    periph.io_bank0.inputs(raw_pad_levels(periph))
+}
+
+fn raw_pad_levels(periph: &Peripherals) -> u64 {
     // Readback observes the current pad drive; silicon's two-cycle input
     // synchronizer is outside this model's instruction-level timing.
     // Resolve into scratch state so the hot resolve path stays untouched;
@@ -1901,10 +1933,10 @@ fn pad_levels(periph: &Peripherals) -> u64 {
     resolve_gpio_with(periph, &mut lo, &mut hi, &mut ProfileCounters::default());
     lo.set_input(periph.sio.gpio.input());
     hi.set_input(periph.sio.gpio_hi.input());
-    periph.io_bank0.inputs(banks(
+    banks(
         gpio_pin_level_lo_of(&lo),
         gpio_pin_level_lo_of(&hi) & 0xffff,
-    ))
+    )
 }
 
 fn qspi_ss_high(periph: &Peripherals) -> bool {
@@ -2769,6 +2801,9 @@ impl Rp2350System {
         self.resolved_gpio_hi
             .set_input((levels >> 32) as u32 & 0xffff);
         self.periph.sio.set_host_input(levels);
+        if self.periph.io_bank0.irq_enabled() {
+            self.sample_gpio_irq();
+        }
         self.sync_spi_pads();
     }
     pub fn new() -> Self {
@@ -3793,6 +3828,32 @@ impl Rp2350System {
         self.settle_spi_i2c_irqs();
         self.settle_adc_irqs();
         self.settle_pwm_irqs();
+        if self.periph.io_bank0.irq_enabled() {
+            self.sample_gpio_irq();
+            let ns = self.periph.gpio_ns_mask();
+            for (id, nvic) in [&mut self.nvic0, &mut self.nvic1].into_iter().enumerate() {
+                let pins = self.periph.io_bank0.pending_pins(id);
+                for (irq, mask) in [(21, !ns), (22, ns)] {
+                    if pins & mask != 0 {
+                        self.irq_lines[id] |= 1u64 << irq;
+                        if (id == 0 || self.core1_running) && !nvic.is_active(irq) {
+                            nvic.set_pending(irq);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn sample_gpio_irq(&mut self) {
+        let pads = banks(
+            gpio_pin_level_lo_of(&self.resolved_gpio),
+            gpio_pin_level_lo_of(&self.resolved_gpio_hi),
+        );
+        let external = banks(self.resolved_gpio.input(), self.resolved_gpio_hi.input());
+        let p = &mut self.periph;
+        p.io_bank0
+            .sample_with_uart(pads, external, self.current_tick.0, [&p.uart0, &p.uart1]);
     }
 
     /// Step due PIO blocks using one pre-step pad snapshot, then resolve GPIO.
@@ -4407,6 +4468,13 @@ impl Rp2350System {
                 }
                 Err(retry_error) => e = retry_error,
             }
+        }
+        if let crate::cpu::execute::CpuError::BusError(BusError::Unmapped { address }) = &e
+            && qspi_inte(*address)
+        {
+            self.halted = true;
+            self.halt_reason = Some("unsupported: IO_QSPI INTE (QSPI GPIO interrupts)".into());
+            return false;
         }
         let cause = match self.fault_policy {
             FaultPolicy::Deliver => crate::sysexc::classify(&e),
@@ -6235,7 +6303,7 @@ impl Rp2350System {
     /// channel ready, only a due PIO step can assert DREQ in the window and
     /// DMA rechecks on the following tick.
     fn cpu_only_window(&mut self, limit: Tick) -> Option<(Tick, bool, bool)> {
-        if self.periph.io_bank0.has_overrides() {
+        if self.periph.io_bank0.needs_precise_gpio() {
             return None;
         }
         const FIFO_IRQ: u32 = 1 << SIO_IRQ_FIFO;
@@ -7453,15 +7521,13 @@ impl<'a, L> SystemBus<'a, L> {
                         return true;
                     }
                 }
+                if qspi_inte(addr) && value != 0 && write_kind != WriteKind::Clr {
+                    // Route through the standard lenient warning/retry path.
+                    return false;
+                }
                 if self.periph.io_bank0.contains(addr) {
-                    if write_kind == WriteKind::Normal {
-                        self.periph.io_bank0.write(addr, value);
-                    } else {
-                        self.periph.io_bank0.write(
-                            addr,
-                            write_kind.apply(self.periph.io_bank0.read(addr), value),
-                        );
-                    }
+                    self.periph.write_io(addr, value, write_kind, self.tick.0);
+                    self.periph.refresh_irq_poll();
                     if self.periph.i2c_bus.wired() {
                         self.periph.sync_i2c(self.tick.0);
                     }
@@ -8179,6 +8245,7 @@ mod spi_i2c_tests;
 
 #[cfg(test)]
 mod tests {
+    mod gpio_irq;
     mod gpio_overrides;
     mod pio_v1;
     #[test]

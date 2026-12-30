@@ -40,7 +40,17 @@ impl Accessctrl {
         self.regs[(off as usize) / 4]
     }
     pub fn write(&mut self, off: u32, value: u32, kind: WriteKind) {
-        if value >> 16 != 0xacce || self.regs[0] & 1 != 0 {
+        if self.regs[0] & 1 != 0 {
+            return;
+        }
+        // §10.6.3 GPIO_NSMASK0/1 use the upper halfword for GPIOs.
+        if matches!(off, 0x0c | 0x10) {
+            let mask = if off == 0x0c { u32::MAX } else { 0xff00_ffff };
+            let reg = &mut self.regs[off as usize / 4];
+            *reg = kind.apply(*reg, value) & mask;
+            return;
+        }
+        if value >> 16 != 0xacce {
             return;
         }
         let idx = (off / 4) as usize;
