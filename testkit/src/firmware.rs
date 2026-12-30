@@ -285,6 +285,7 @@ pub struct SdkElfs {
     pub sniff_crc: Vec<u8>,
     pub control_blocks: Vec<u8>,
     pub channel_irq: Vec<u8>,
+    pub pwm_dma_fade: Vec<u8>,
     pub pwm_led_fade: Vec<u8>,
 }
 
@@ -323,6 +324,7 @@ fn build_pico_sdk_examples(manifest_dir: &str, rp2040: bool) -> Option<SdkElfs> 
         sniff_crc: read_elf(&out.join("sniff_crc.elf")),
         control_blocks: read_elf(&out.join("control_blocks.elf")),
         channel_irq: read_elf(&out.join("channel_irq.elf")),
+        pwm_dma_fade: read_elf(&out.join("pwm_dma_fade.elf")),
         pwm_led_fade: read_elf(&out.join("pwm_led_fade.elf")),
     })
 }

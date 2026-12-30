@@ -69,3 +69,29 @@ fn channel_irq() {
 }
 
 use mimop::board::BoardSignals as _;
+
+// RP2040 §2.5.3.1 and RP2350 §12.6.4.1.
+#[test]
+fn pwm_dma_fade() {
+    let Some(fw) = firmware() else { return };
+    let mut b = Board::new();
+    b.load_elf(&fw.pwm_dma_fade).unwrap();
+    let mut changes = Vec::new();
+    let mut last = 0;
+    for t in (1000..=2_000_000).step_by(1000) {
+        b.run_until(Tick(t));
+        let ch = b.soc().dma.channel_snapshot(0);
+        if ch.read_addr != last && ch.busy {
+            changes.push((t, ch.remaining));
+            last = ch.read_addr;
+        }
+        if changes.len() == 4 {
+            break;
+        }
+    }
+    assert_eq!(changes.len(), 4, "{changes:?} {:?}", b.halt_reason());
+    for pair in changes.windows(2) {
+        assert_eq!(pair[0].1, pair[1].1 + 1);
+        assert!((15000..=17000).contains(&(pair[1].0 - pair[0].0)));
+    }
+}

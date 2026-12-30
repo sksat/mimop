@@ -108,3 +108,6 @@ if(PICO_RP2040)
     add_executable(rtc_alarm EXCLUDE_FROM_ALL "${PICO_EXAMPLES_PATH}/rtc/rtc_alarm/rtc_alarm.c")
     target_link_libraries(rtc_alarm pico_stdlib hardware_rtc)
 endif()
+
+add_executable(pwm_dma_fade pwm_dma_fade.c)
+target_link_libraries(pwm_dma_fade pico_stdlib hardware_pwm hardware_dma)
