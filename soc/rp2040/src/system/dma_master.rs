@@ -63,10 +63,12 @@ impl Rp2040System {
                     }
                 }
                 if !copied {
-                    let value = if src.wrapping_sub(0x5000_0000) < 0x1000 && size == 4 {
-                        self.dma.read_reg(src - 0x5000_0000)
-                    } else if size == 4 {
-                        let Some(v) = self.bus.peek_read32(src) else {
+                    let value = if size == 4 {
+                        let Some(v) = self
+                            .bus
+                            .peek_read32(src)
+                            .or_else(|| self.sleeping_dma_register(src))
+                        else {
                             break 'window;
                         };
                         v
@@ -142,6 +144,45 @@ impl Rp2040System {
             self.current_tick.advance_one();
         } else if self.current_tick < end {
             self.escape_sleeping_dma();
+        }
+    }
+
+    // RP2040 §2.5.3. A read must leave DREQ and the next deadline intact.
+    // FIFO pops, interrupt clears and unknown accesses go through step_one.
+    fn sleeping_dma_register(&mut self, address: u32) -> Option<u32> {
+        match decode_mmio(address) {
+            MmioRegion::Dma { offset, .. } => Some(self.dma.read_reg(offset)),
+            // §4.6.1. TIMELR captures TIMEHR at the granted tick.
+            MmioRegion::Timer { offset, .. } => {
+                Some(self.periph.timer.read(self.current_tick, offset))
+            }
+            MmioRegion::Adc { offset, .. } if offset != 0xc => Some(self.periph.adc.read(offset)),
+            MmioRegion::Pio { index, offset, .. } if !(0x20..=0x2c).contains(&offset) => {
+                let pio = if index == 0 {
+                    &self.periph.pio0
+                } else {
+                    &self.periph.pio1
+                };
+                Some(pio.read_reg(offset))
+            }
+            MmioRegion::I2c { offset, .. }
+                if offset != IC_DATA_CMD && !i2c_offset_has_read_side_effect(offset) =>
+            {
+                self.debug_read_peripheral(address)
+            }
+            MmioRegion::Uart { offset, .. } if offset != 0 => {
+                self.periph.refresh_uart_clock_if_due(self.current_tick.0);
+                self.debug_read_peripheral(address)
+            }
+            MmioRegion::Pwm { offset, .. } => {
+                self.periph.pwm.sync_lazy(self.current_tick.0);
+                Some(self.periph.pwm.read(offset))
+            }
+            MmioRegion::Other {
+                addr: 0x4000_0000..=0x4006_ffff,
+                ..
+            } if !self.periph.rom_flash => self.debug_read_peripheral(address),
+            _ => None,
         }
     }
 

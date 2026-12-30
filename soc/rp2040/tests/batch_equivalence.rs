@@ -7122,3 +7122,28 @@ fn dma_sleeping_copy_splits() {
         );
     }
 }
+
+#[test]
+fn dma_sleeping_peripheral_reads() {
+    for src in [
+        0x4005_4028,
+        0x4005_400c,
+        0x4005_4008,
+        0x4004_c004,
+        0x5020_0004,
+        0x4003_4018,
+        0x4004_4070,
+    ] {
+        let mut s = control_blocks(&[], false, false);
+        s.dma = Default::default();
+        s.periph.timer.write(s.current_tick, 0, 37);
+        s.periph.timer.set_latched_high(42);
+        pio_program(&mut s, 0, &[0xe021], 13);
+        dma_channel(&mut s, 5, src, 0x2002_0000, 256, 2, 63, 32 | (5 << 11));
+        let s = control_slices(s, &[1, 7, 124, 123, 1]);
+        assert_eq!(
+            s.periph.timer.latched_high(),
+            if src == 0x4005_400c { 37 } else { 42 }
+        );
+    }
+}
