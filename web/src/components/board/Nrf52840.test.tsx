@@ -1,6 +1,5 @@
 import { fireEvent, render } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { EMPTY_INPUT_CAPABILITIES } from "../../recording/types";
 import { NrfDk, XiaoNrf } from "./Nrf52840";
 import { headers, xiaoPins } from "./nrfPins";
 import { pinLabel } from "./pinLabel";
@@ -17,8 +16,8 @@ it("matches Zephyr nrf52840dk_nrf52840.dts arduino_header gpio-map in A0–5, D0
 
 it("routes the four momentary buttons, reset and upper GPIO bank", () => {
   const buttons = ["B1","B2","B3","B4"];
-  const input = {enabled:true, driven:new Map(), onDrive:vi.fn(), onOpen:vi.fn(), onButton:vi.fn(), onReset:vi.fn(),
-    caps:{...EMPTY_INPUT_CAPABILITIES, buttons, reset:true, gpioDriveHi:65535}};
+  const input = {enabled:true, driven:new Map(), onPin:vi.fn(), onButton:vi.fn(), onReset:vi.fn(),
+    buttons};
   const {container, rerender, getByRole} = render(<NrfDk input={input} ledMask={8} />);
   for (const name of buttons) {
     const button = getByRole("button",{name:new RegExp("^"+name)});
@@ -31,12 +30,11 @@ it("routes the four momentary buttons, reset and upper GPIO bank", () => {
   fireEvent.click(getByRole("button",{name:"RESET"}));
   expect(input.onReset).toHaveBeenCalledTimes(2);
   fireEvent.click(container.querySelector('[data-gpio="47"]')!);
-  expect(input.onOpen.mock.calls[0][0]).toBe(47);
+  expect(input.onPin.mock.calls[0][0]).toBe(47);
 });
 
 it("targets only the side socket on a USB-capable DK", () => {
-  const input = { enabled:true, driven:new Map(), onDrive:vi.fn(), onUsbCable:vi.fn(),
-    caps:{...EMPTY_INPUT_CAPABILITIES,usb:true} };
+  const input = { enabled:true, driven:new Map(), onUsbCable:vi.fn() };
   const { getByRole } = render(<NrfDk input={input} />);
   expect(getByRole("button", {name:"Connect USB"}).getAttribute("transform")).toContain("rotate(-90)");
 });

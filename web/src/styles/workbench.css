@@ -1,4 +1,5 @@
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Roboto:wght@400;500;600;700&display=swap');
+@import "@mimop/component-view/component-view.css";
 
 :root {
   --font-mono: 'JetBrains Mono', 'Menlo', monospace;
@@ -67,87 +68,6 @@ body {
   font-size: 12px;
 }
 
-/* ── Pico Board Visual (SVG-based) ── */
-.pico-board-container {
-  --status-height: 18px;
-  --board-gap: 4px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--board-gap);
-}
-
-.pico-board-svg-wrapper {
-  position: relative;
-  width: 100%;
-}
-
-.pico-board-svg {
-  width: 100%;
-}
-
-.pico-board-svg svg {
-  width: 100%;
-  height: auto;
-  display: block;
-  filter: drop-shadow(0 0 1px var(--line-strong)) var(--board-shadow);
-}
-
-/* The pin names drawn over the board would leave half of these showing. */
-[data-pinout] .pin-silk {
-  display: none;
-}
-
-.reset-overlay,
-.wire-ends,
-.pico-board-labels {
-  overflow: visible;
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
-.pico-board-footer {
-  display: grid;
-  grid-template-rows: var(--status-height) auto;
-  gap: var(--board-gap);
-}
-
-.board-status {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-}
-
-/* ── XIAO RGB LED Status ── */
-.xiao-led-status {
-  display: flex;
-  gap: 10px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 2px;
-}
-
-.xiao-led-indicator {
-  transition: color 0.1s, text-shadow 0.1s;
-}
-
-/* ── Board name badge (UI-10) ──
-   Boards that share a silhouette with a sibling (XIAO RP2040 vs
-   RP2350) name themselves in the footer, since the silkscreen is not
-   legible at sidebar size. */
-.board-badge {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  letter-spacing: 0.5px;
-  color: var(--muted);
-
-}
-
 /* ── Speed Select ── */
 .speed-select {
   font-family: var(--font-mono);
@@ -160,15 +80,6 @@ body {
   cursor: pointer;
 }
 
-
-/* ── LED Status Text ── */
-.led-status-text {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 1px;
-  text-align: center;
-}
 
 .debug-drawer-header {
   display: flex;
@@ -402,25 +313,6 @@ body {
 .scenario-result p { margin: 4px 0; }
 .scenario-report, .scenario-result pre { max-width: 100%; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); font: 12px/1.5 var(--font-mono); }
 .scenario-site { background: transparent; border: 0; padding: 0; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
-.pico-board-labels [role="button"] {
-  pointer-events: all;
-  cursor: pointer;
-}
-
-.pico-board-labels [role="button"][aria-disabled="true"] {
-  cursor: default;
-}
-
-.pico-board-labels [role="button"]:focus-visible > rect:first-of-type {
-  stroke: var(--text);
-  stroke-width: 3px;
-}
-
-.board-pin-badge {
-  font-weight: bold;
-  pointer-events: visiblePainted;
-}
-
 .analog-input-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
 .analog-input-row input[type="range"] { width: 100%; min-width: 0; }
 .analog-input-row input[type="number"] { width: 5.5em; max-width: 100%; }
@@ -440,7 +332,6 @@ body {
 .boot-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 
 @media (max-width: 719px) {
-  .board-reset { min-height: 44px; min-width: 44px; }
   .analog-input-row input { min-height: 44px; }
 }
 
@@ -457,54 +348,3 @@ body {
 .ethernet-scroll table { white-space: nowrap; text-align: left; font-variant-numeric: tabular-nums; }
 .ethernet-scroll th { position: sticky; top: 0; background: var(--panel); }
 .ethernet-scroll :is(th, td) { padding: 2px 6px; }
-
-.pico-board-svg svg > g:not(.pico-board-labels):has(.board-switch) { pointer-events: none; }
-/* The zoom scales the stroke; the touch space stays the same. */
-.switch-target { stroke-width: calc(6px / var(--drawing-scale, 1)); }
-@media (max-width: 899px) {
-  .switch-target { stroke-width: calc(30px / var(--drawing-scale, 1)); }
-}
-.board-switch { pointer-events: all; touch-action: none; cursor: pointer; }
-.board-switch[aria-disabled=true] { cursor: not-allowed; }
-.board-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-
-/* The external drawings keep their own switch artwork underneath the hit area. */
-.board-switch[aria-disabled=true],
-.pico-board-svg-wrapper:has(.reset-overlay [aria-disabled=true]) .reset-part {
-  opacity: .55;
-  filter: grayscale(1);
-}
-.board-switch[aria-disabled=false]:hover,
-.pico-board-svg-wrapper:has(.reset-overlay [aria-disabled=false]:hover) .reset-part {
-  filter: brightness(1.65);
-}
-.board-switch[data-pressed] > g,
-.pico-board-svg-wrapper:has(.reset-overlay [data-pressed]) .reset-part {
-  transform-box: fill-box;
-  transform-origin: center;
-  transform: translateY(6%) scale(.88);
-}
-.pico-board-svg svg { overflow: visible; }
-
-@keyframes ethernet-traffic {
-  0%, 45% { fill: #304738; }
-}
-.ethernet-activity { animation: ethernet-traffic 180ms; }
-@media (prefers-reduced-motion: reduce) {
-  @keyframes ethernet-color {
-    from, to { fill: #22c7a2; }
-  }
-  .ethernet-activity { animation: ethernet-color 400ms; }
-}
-
-.usb-hint {
-  position: fixed;
-  transform: translateX(-50%);
-  z-index: 100;
-  pointer-events: none;
-  background: var(--text);
-  color: var(--panel);
-  padding: 5px 9px;
-  border-radius: var(--r);
-  font-size: 13px;
-}

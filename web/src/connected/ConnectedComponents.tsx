@@ -1,14 +1,14 @@
+import { Display, Joystick, PushButton, Led } from "@mimop/component-view";
 import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
-import type { BoardInputProps } from "../components/board/pinInput";
+import type { BoardInputProps } from "../components/board/adapter";
 import type { GpioSnapshot } from "../session/protocol";
-import { readPinState } from "../components/board/pinState";
+import { readPinState } from "@mimop/component-view";
 import type { Board } from "../wasm";
 import { modulePins, type BusComponentInfo } from "./busComponents";
 import { isControl } from "./specs";
 import "./components.css";
 
 const directions = ["up", "down", "left", "right", "press"];
-const symbols: Record<string, string> = { up: "▲", down: "▼", left: "◀", right: "▶", press: "●" };
 const keys = [
   ["arrowup", "arrowdown", "arrowleft", "arrowright", "enter"],
   ["w", "s", "a", "d", "f"],
@@ -31,6 +31,7 @@ interface Props {
 }
 
 export function ConnectedComponents({ gpio, board, componentStatus, config, canvas, input, running, layout }: Props) {
+  const group = useRef<HTMLDivElement>(null);
   const held = useRef(new Map<string, number>());
   const drive = useRef(input.onDrive);
   useLayoutEffect(() => {
@@ -69,43 +70,23 @@ export function ConnectedComponents({ gpio, board, componentStatus, config, canv
   function control(kind: string, values: Record<string, string>) {
     const joystick = kind === "joystick";
     const mapping = joystick ? keys[stick++] : undefined;
-    return (
-      <div className="component-pad">
-        <div className={kind}>
-          {(joystick ? directions : ["pin"]).map((dir, i) => {
-            const pin = config.controlPins?.[values[dir]];
-            if (pin === undefined) return null;
-            const down = (id: string) => press(id, pin, values.active === "high");
-            const key = mapping?.[i];
-            if (key) bindings.set(key, () => down(key));
-            if (key === "enter") bindings.set(" ", () => down(" "));
-            return (
-              <button
-                type="button"
-                key={dir}
-                className={dir}
-                disabled={!input.enabled} aria-description={input.disabledReason}
-                aria-label={values.name + " " + dir}
-                aria-pressed={input.driven.has(pin)}
-                title={values[dir]}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  e.currentTarget.closest<HTMLElement>(".connected-components")?.focus({ preventScroll: true });
-                  e.currentTarget.setPointerCapture?.(e.pointerId);
-                  down("#" + e.pointerId);
-                }}
-                onPointerUp={(e) => release("#" + e.pointerId)}
-                onPointerCancel={(e) => release("#" + e.pointerId)}
-                onLostPointerCapture={(e) => release("#" + e.pointerId)}
-              >
-                {symbols[dir] ?? values.name}
-              </button>
-            );
-          })}
-        </div>
-        {mapping && <small>{mapping === keys[0] ? "Arrows · Enter / Space" : "WASD · F"}</small>}
-      </div>
-    );
+    const labels: Record<string, string> = {};
+    const pressed = new Set<string>();
+    (joystick ? directions : ["pin"]).forEach((dir, i) => {
+      const pin = config.controlPins?.[values[dir]];
+      if (pin === undefined) return;
+      labels[dir] = values[dir];
+      if (input.driven.has(pin)) pressed.add(dir);
+      const key = mapping?.[i];
+      if (key) bindings.set(key, () => press(key, pin, values.active === "high"));
+      if (key === "enter") bindings.set(" ", () => press(" ", pin, values.active === "high"));
+    });
+    const Control = joystick ? Joystick : PushButton;
+    return <Control name={values.name} labels={labels} pressed={pressed}
+      disabled={!input.enabled} disabledReason={input.disabledReason}
+      hint={mapping && (mapping === keys[0] ? "Arrows · Enter / Space" : "WASD · F")}
+      onFocusGroup={() => group.current?.focus({ preventScroll: true })}
+      onChange={(dir, down, id) => down ? press(id, config.controlPins![values[dir]], values.active === "high") : release(id)} />;
   }
   let bus = 0;
   let screen = false;
@@ -125,14 +106,14 @@ export function ConnectedComponents({ gpio, board, componentStatus, config, canv
         const known = gpio !== undefined && pin !== undefined && pin < gpio.pinCount && (pads !== undefined || oe);
         const high = pads === undefined || pin === undefined ? out : !!(pads & (1 << (pin % 32)));
         const on = known && high !== (values.active === "low");
-        body = <output aria-label={name + " LED"} data-on={on}>{on ? "on" : "off"}</output>;
+        body = <Led name={name} on={on} />;
       } else {
         body = control(kind, values);
       }
     } else if (kind === "st7789" && !screen) {
       // The emulator sends the frames of the first display only.
       screen = true;
-      body = <canvas ref={canvas} width={240} height={240} aria-label="ST7789" />;
+      body = <Display ref={canvas} />;
     }
     return (
       <div key={spec} className="component" data-component={spec} data-control={isControl(spec) || undefined} data-x={layout?.at[spec]?.x} data-y={layout?.at[spec]?.y}>
@@ -152,6 +133,7 @@ export function ConnectedComponents({ gpio, board, componentStatus, config, canv
   });
   return (
     <div
+      ref={group}
       className="connected-components"
       data-layout={layout?.id}
       hidden={!components.length}

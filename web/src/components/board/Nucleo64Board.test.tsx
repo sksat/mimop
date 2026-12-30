@@ -4,9 +4,8 @@ import { Nucleo64Board } from "./Nucleo64Board";
 import { NUCLEO64_HEADERS, NUCLEO64_PLACE } from "./nucleo64Layout";
 import { NUCLEO_MB1136_PINS, NUCLEO_MB1360_PINS } from "./pinTables";
 
-const caps = { buttons: ["B1"], ethernet: false, reset: true, gpioDriveLo: 0xffffffff, gpioDriveHi: 0xffffffff, adcChannels: 0, uartPorts: 1 };
 function input(onButton = vi.fn(), enabled = true) {
-  return { enabled, driven: new Map<number, "high" | "low">(), caps, onOpen: vi.fn(), onDrive: vi.fn(), onReset: vi.fn(), onButton };
+  return { enabled, driven: new Map<number, "high" | "low">(), buttons: ["B1"], onPin: vi.fn(), onReset: vi.fn(), onButton };
 }
 
 /** The boxes of the names of a connector, in millimetres on the board. */
@@ -91,11 +90,11 @@ describe.each([
     const { container } = render(<Nucleo64Board board={board} ledOn={false} input={props} />);
     fireEvent.click(container.querySelector('[data-pin-label^="A3/"]')!);
     fireEvent.click(container.querySelector('[data-pin-label^="D10/"]')!);
-    expect(props.onOpen.mock.calls.map(call => call[0])).toEqual([a3, d10]);
+    expect(props.onPin.mock.calls.map(call => call[0])).toEqual([a3, d10]);
   });
   it("opens the same header pin for all external levels", () => {
-    const onOpen = vi.fn();
-    const props = { ...input(), onOpen };
+    const onPin = vi.fn();
+    const props = { ...input(), onPin };
     const { container, rerender } = render(<Nucleo64Board board={board} ledOn={false} input={props} />);
     const d9 = container.querySelector('[data-pin-label="D9/PC7"]')!;
     fireEvent.click(d9);
@@ -103,7 +102,7 @@ describe.each([
     fireEvent.click(d9);
     rerender(<Nucleo64Board board={board} ledOn={false} input={{ ...props, driven: new Map([[39, "low" as const]]) }} />);
     fireEvent.click(d9);
-    expect(onOpen.mock.calls.map(call => call[0])).toEqual([39, 39, 39]);
+    expect(onPin.mock.calls.map(call => call[0])).toEqual([39, 39, 39]);
   });
   it("B1 is momentary and disappears without capability", () => {
     const onButton = vi.fn();
@@ -117,7 +116,7 @@ describe.each([
     fireEvent.pointerDown(button);
     rerender(<Nucleo64Board board={board} ledOn={false} input={{ ...props, enabled: false }} />);
     expect(onButton.mock.calls).toEqual([['B1', true], ['B1', false], ['B1', true], ['B1', false], ['B1', true], ['B1', false]]);
-    rerender(<Nucleo64Board board={board} ledOn={false} input={{ ...props, caps: { ...caps, buttons: [] } }} />);
+    rerender(<Nucleo64Board board={board} ledOn={false} input={{ ...props, buttons: [] }} />);
     expect(screen.queryByRole('button', { name: 'B1 (user button)' })).toBeNull();
   });
 });

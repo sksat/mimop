@@ -27,7 +27,7 @@ import {
   showBoardInUrl,
 } from "./boards";
 import { analogLevels, drivenPins, initialRecording } from "./recording/log";
-import type { BoardInputProps } from "./components/board/pinInput";
+import type { BoardInputProps } from "./components/board/adapter";
 import { analogByPin, analogPins } from "./components/board/adcInput";
 import { useScenarioDraft } from "./hooks/useScenarioDraft";
 import { useEmulatorWorker } from "./hooks/useEmulatorWorker";

@@ -1,19 +1,19 @@
 import { UsbSocket } from "./UsbSocket";
 import type { CSSProperties } from "react";
-import type { GpioSnapshot } from "../../session/protocol";
+import type { GpioState } from "./pinState";
 import { LedStatus } from "./BoardParts";
 import { Nucleo144Art, type JackProps } from "./Nucleo144Art";
 import { Header, Silk } from "./nucleoArt";
 import { NucleoFrame, NucleoPinNames } from "./NucleoPinout";
 import { connectors, MB1364 } from "./nucleo144";
-import type { BoardInputProps } from "./pinInput";
+import type { BoardInput } from "./pinInput";
 
 interface Props {
   jack?: JackProps;
   id?: keyof typeof MB1364;
   ledMask?: number;
-  gpio?: GpioSnapshot;
-  input?: BoardInputProps;
+  gpio?: GpioState;
+  input?: BoardInput;
 }
 
 const light = { green: "#74ef73", yellow: "#ffdd44", red: "#ff605b" };

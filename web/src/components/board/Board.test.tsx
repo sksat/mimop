@@ -1,0 +1,11 @@
+import { render, fireEvent } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { Board } from "./Board";
+
+it("only activates selected pins", () => {
+  const onPin = vi.fn();
+  const { container } = render(<Board id="pico" input={{ enabled: true, onPin, pins: new Set([2]) }} />);
+  expect(container.querySelector('[data-gpio="1"]')).toBeNull();
+  fireEvent.click(container.querySelector('[data-gpio="2"]')!);
+  expect(onPin).toHaveBeenCalledWith(2, expect.stringContaining("GP2"), expect.anything());
+});

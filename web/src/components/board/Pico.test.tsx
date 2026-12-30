@@ -1,19 +1,17 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { PicoBoard } from "./Pico";
-import { EMPTY_INPUT_CAPABILITIES } from "../../recording/types";
 
 // Mock the SVG raw import
-vi.mock("../../assets/board-rp-pico.svg?raw", () => ({
+vi.mock("./assets/board-rp-pico.svg?raw", () => ({
   default:
     '<svg viewBox="155 0 410 975"><circle class="cls-20" cx="252" cy="120" r="5" fill="#56b039"/></svg>',
 }));
 
 describe("PicoBoard", () => {
   it("shows an applied ADC level beside GP26 without changing its digital click", () => {
-    const onOpen = vi.fn();
-    const input = { enabled: true, driven: new Map<number, "high" | "low">(), analogByPin: new Map([[26, 1650]]), onOpen, onDrive: vi.fn(),
-      caps: { ...EMPTY_INPUT_CAPABILITIES, gpioDriveLo: 1 << 26, adcChannels: 1 } };
+    const onPin = vi.fn();
+    const input = { enabled: true, driven: new Map<number, "high" | "low">(), analogByPin: new Map([[26, 1650]]), onPin };
     const { container, rerender } = render(<PicoBoard ledOn={false} input={input} />);
     const pin = container.querySelector('[data-pin-label="GP26"]')!;
     expect(pin.querySelector(".board-adc-badge")?.textContent).toBe("1.65 V");
@@ -23,7 +21,7 @@ describe("PicoBoard", () => {
     expect(pin.querySelector(".board-pin-badge")?.textContent).toBe("Low");
     rerender(<PicoBoard ledOn={false} input={input} />);
     fireEvent.click(pin);
-    expect(onOpen).toHaveBeenCalledExactlyOnceWith(26, expect.any(String), expect.anything());
+    expect(onPin).toHaveBeenCalledExactlyOnceWith(26, expect.any(String), expect.anything());
   });
   it("renders the board SVG", () => {
     const { container } = render(<PicoBoard ledOn={false} />);
@@ -196,8 +194,7 @@ it("reserves RUN's place while board capabilities are pending", () => {
   const reset = container.querySelector(".board-reset");
   expect(reset).not.toBeVisible();
   rerender(<PicoBoard ledOn={false} input={{
-    enabled: false, driven: new Map(), onDrive: () => {},
-    caps: { ...EMPTY_INPUT_CAPABILITIES, reset: true },
+    enabled: false, driven: new Map(), onReset: () => {},
   }} />);
   expect(reset).toBeVisible();
   expect(reset).toBeDisabled();
@@ -205,8 +202,7 @@ it("reserves RUN's place while board capabilities are pending", () => {
 
 it("operates the MCU socket only with USB capability and control", () => {
   const onUsbCable = vi.fn();
-  const input = { enabled:true, driven:new Map(), onDrive:vi.fn(), onUsbCable,
-    caps:{...EMPTY_INPUT_CAPABILITIES, usb:true} };
+  const input = { enabled:true, driven:new Map(), onUsbCable };
   const { rerender } = render(<PicoBoard ledOn={false} input={input} />);
   const socket = screen.getByRole("button", { name:"Connect USB" });
   fireEvent.keyDown(socket, { key:" " });
@@ -217,6 +213,6 @@ it("operates the MCU socket only with USB capability and control", () => {
   rerender(<PicoBoard ledOn={false} input={{...input, enabled:false}} />);
   fireEvent.click(screen.getByRole("button", { name:"Connect USB" }));
   expect(onUsbCable).toHaveBeenCalledTimes(2);
-  rerender(<PicoBoard ledOn={false} input={{...input, caps:EMPTY_INPUT_CAPABILITIES}} />);
+  rerender(<PicoBoard ledOn={false} input={{...input, onUsbCable: undefined}} />);
   expect(screen.queryByRole("button", { name:"Connect USB" })).toBeNull();
 });

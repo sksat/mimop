@@ -1,11 +1,9 @@
 import { render, screen } from "@testing-library/react";
 import { describe, it, expect } from "vitest";
 import { XiaoBoard } from "./Xiao";
-import { EMPTY_INPUT_CAPABILITIES } from "../../recording/types";
 
 it("shows an applied analog level at D0/A0", () => {
-  const input = { enabled: true, driven: new Map(), analogByPin: new Map([[26, 750]]), onDrive: () => {},
-    caps: { ...EMPTY_INPUT_CAPABILITIES, adcChannels: 1 } };
+  const input = { enabled: true, driven: new Map(), analogByPin: new Map([[26, 750]]) };
   const { container } = render(<XiaoBoard ledOn={false} ledRgb={undefined} input={input} />);
   expect(container.querySelector('[data-pin-label="D0/A0"] .board-adc-badge')?.textContent).toBe("0.75 V");
 });

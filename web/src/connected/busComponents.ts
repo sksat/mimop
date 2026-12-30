@@ -1,7 +1,6 @@
 import { isControl, MAX_BUS_COMPONENTS } from "./specs";
-import { BLUE_PILL } from "../components/board/bluePill.ts";
-import { nucleo64Profile } from "../components/board/nucleo64.ts";
-import { connectors } from "../components/board/nucleo144.ts";
+import { pendingPad } from "@mimop/component-view";
+export { headerSignal } from "@mimop/component-view";
 import type { Board } from "../wasm";
 
 export interface BusComponentInfo {
@@ -45,22 +44,6 @@ function isSignal(value: unknown): value is ComponentSignal {
     typeof linked === "boolean" && (reason === null || typeof reason === "string");
 }
 
-function gpioPad(gpio: number) {
-  return `P${String.fromCharCode(65 + (gpio >>> 4))}${gpio & 15}`;
-}
-
-function pendingPad(board: Board, alias: string) {
-  if (board === "nucleo-h743zi2" || board === "nucleo-h753zi") {
-    return Object.values(connectors).flat().find(pin => pin.label === alias)?.pad ?? alias;
-  }
-  const pins = board === "blue-pill" ? BLUE_PILL.pins : nucleo64Profile(board)?.pins;
-  if (!pins) return alias;
-  const header = [...pins.leftPins, ...pins.rightPins];
-  if (board === "blue-pill") header.push(...BLUE_PILL.pins.bottomPins ?? []);
-  const gpio = header.find(pin => pin.label.split(/[ /]/)[0] === alias)?.gpio;
-  return gpio === undefined ? alias : gpioPad(gpio);
-}
-
 export function componentPins(specs: string[], componentStatus: BusComponentInfo[], board?: Board) {
   const pins = new Map<string, ComponentSignal>();
   let bus = 0;
@@ -85,12 +68,4 @@ const PIN_ORDER = ["SCL", "SCK", "SDA", "MOSI", "MISO", "RST", "DC", "CS", "BL"]
 export function modulePins(spec: string, live?: BusComponentInfo, board?: Board) {
   const bySignal = new Map(Array.from(componentPins([spec], live ? [live] : [], board).values(), pin => [pin.signal.toUpperCase(), pin]));
   return Array.from(bySignal.values()).sort((a, b) => PIN_ORDER.indexOf(a.signal.toUpperCase()) - PIN_ORDER.indexOf(b.signal.toUpperCase()));
-}
-
-export function headerSignal(pins: ReturnType<typeof componentPins>, label: string, gpio?: number) {
-  if (!pins.size) return undefined;
-  const [alias, padName] = label.split(/[ /]/);
-  // MB1364 also displays pads outside the PA–PD GPIO snapshot.
-  const pad = gpio === undefined ? padName ?? alias : gpioPad(gpio);
-  return pins.get(pad) ?? pins.get(alias) ?? pins.get(`GP${gpio}`);
 }

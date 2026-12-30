@@ -1,9 +1,9 @@
-import { padName } from "./nucleoHeaders";
+import { padName } from "@mimop/component-view";
 import type { Board } from "../../wasm";
 import type { InputCapabilities } from "../../recording/types";
-import { pinLabel } from "./pinLabel";
-import { A_PINS } from "./pinTables";
-import { STM32_PROFILES } from "./stm32";
+import { pinLabel } from "@mimop/component-view";
+import { A_PINS } from "@mimop/component-view";
+import { STM32_PROFILES } from "@mimop/component-view";
 
 export function adcChannels(caps: InputCapabilities): number[] {
   return Array.from({ length: 32 }, (_, channel) => channel)

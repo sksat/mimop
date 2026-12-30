@@ -1,8 +1,8 @@
 import { Arrangement } from "./workbench/arrangement";
 import { TerminalSession } from "./terminal/session";
-import { PicoBoard } from "./components/board/Pico";
+import { Board as BoardDrawing } from "@mimop/component-view";
 import { Controls } from "./components/Controls";
-vi.mock("./components/board/Pico", { spy: true });
+vi.mock("@mimop/component-view", { spy: true });
 vi.mock("./components/Controls", { spy: true });
 vi.mock("./terminal/mount", () => ({
   keyboardHelp: "Tab",
@@ -563,14 +563,14 @@ describe("WF-D: UART channels", () => {
   it("does not redraw the board or controls on UART traffic", async () => {
     openOn("pico");
     render(<App />);
-    expect(PicoBoard).toHaveBeenCalled();
+    expect(BoardDrawing).toHaveBeenCalled();
     expect(Controls).toHaveBeenCalled();
-    vi.mocked(PicoBoard).mockClear();
+    vi.mocked(BoardDrawing).mockClear();
     vi.mocked(Controls).mockClear();
     act(() => hookState.terminals.uart[0].append("first"));
     act(() => hookState.terminals.uart[0].append(" second"));
     await waitFor(() => expect(screen.getByLabelText("UART0 output")).toHaveValue("first second"));
-    expect(PicoBoard).not.toHaveBeenCalled();
+    expect(BoardDrawing).not.toHaveBeenCalled();
     expect(Controls).not.toHaveBeenCalled();
   });
 

@@ -1,4 +1,4 @@
-import type { Board } from "../../wasm";
+import type { BoardId as Board } from "./catalog";
 import type { Stm32Profile } from "./boardProfile";
 import { header, type HeaderPosition } from "./nucleoHeaders.ts";
 import { NUCLEO_MB1136_PINS, NUCLEO_MB1360_PINS } from "./pinTables.ts";
@@ -104,7 +104,7 @@ export const NUCLEO64_PROFILES = {
       return Number.isInteger(pin) && pin >= 0 && (pin < 55 || pin === 56 || pin === 57);
     },
   },
-} satisfies Partial<Record<Board, Nucleo64Profile>>;
+} satisfies Record<string, Nucleo64Profile>;
 
 /** The six headers. A morpho pin that is also on an Arduino header takes the Arduino name. */
 export function nucleo64Headers({ pins: { leftPins, rightPins }, morpho }: Nucleo64Profile) {

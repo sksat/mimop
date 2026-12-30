@@ -7,9 +7,9 @@ import type { Board } from "../../wasm";
 import type { GpioSnapshot } from "../../session/protocol";
 import { adcChannelGpio, adcChannelLabel, adcChannels } from "./adcInput";
 import { AnalogRow } from "./AnalogRow";
-import { readPinState } from "./pinState";
-import { pinEnabled, type BoardInputProps } from "./pinInput";
-import { pinLabel } from "./pinLabel";
+import { readPinState } from "@mimop/component-view";
+import { pinEnabled, type BoardInputProps } from "./adapter";
+import { pinLabel } from "@mimop/component-view";
 
 export interface Selection { pin: number; label: string; anchor: SVGGElement }
 

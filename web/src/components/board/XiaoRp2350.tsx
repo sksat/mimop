@@ -1,17 +1,17 @@
-import ch32Svg from "../../assets/board-xiao-ch32x035.svg?raw";
+import ch32Svg from "./assets/board-xiao-ch32x035.svg?raw";
 import { XIAO_CH32_PINS, XIAO_2350_PINS } from "./pinTables";
-import type { BoardInputProps } from "./pinInput";
+import type { BoardInput } from "./pinInput";
 import type { BoardConfig } from "./Renderer";
 import { BoardRenderer } from "./Renderer";
-import type { GpioSnapshot } from "../../session/protocol";
-import xiaoRp2350SvgRaw from "../../assets/board-xiao-rp2350.svg?raw";
+import type { GpioState } from "./pinState";
+import xiaoRp2350SvgRaw from "./assets/board-xiao-rp2350.svg?raw";
 
 interface XiaoRp2350BoardProps {
   ch32?: boolean;
   ledOn: boolean | undefined;
   /** UI-6: real-time GPIO output snapshot (optional; overlay disabled when undefined). */
-  gpio?: GpioSnapshot;
-  input?: BoardInputProps;
+  gpio?: GpioState;
+  input?: BoardInput;
 }
 
 /**

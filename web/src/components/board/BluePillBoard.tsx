@@ -1,8 +1,8 @@
-import type { GpioSnapshot } from "../../session/protocol";
-import type { BoardInputProps } from "./pinInput";
+import type { GpioState } from "./pinState";
+import type { BoardInput } from "./pinInput";
 import { BoardRenderer, type BoardConfig } from "./Renderer";
 import { BLUE_PILL } from "./bluePill";
-import svgRaw from "../../assets/board-blue-pill.svg?raw";
+import svgRaw from "./assets/board-blue-pill.svg?raw";
 
 const config: BoardConfig = {
   ...BLUE_PILL.pins,
@@ -26,6 +26,6 @@ const config: BoardConfig = {
   },
 };
 
-export function BluePillBoard(props: { ledOn: boolean | undefined; gpio?: GpioSnapshot; input?: BoardInputProps }) {
+export function BluePillBoard(props: { ledOn: boolean | undefined; gpio?: GpioState; input?: BoardInput }) {
   return <BoardRenderer {...props} config={config} />;
 }

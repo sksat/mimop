@@ -1,10 +1,10 @@
 import { ViewOptions } from "./ViewOptions";
 import { Fragment, useState, type ReactNode } from "react";
-import type { GpioSnapshot } from "../../session/protocol";
+import type { GpioState } from "./pinState";
 import { HeaderPin } from "./BoardParts";
 import { padIndex, padName } from "./nucleoHeaders";
 import type { PinColor } from "./pinColors";
-import { NucleoInputs, type BoardInputProps } from "./pinInput";
+import { NucleoInputs, type BoardInput } from "./pinInput";
 
 function defaultColor(label: string): PinColor {
   if (/^[AD]?GND$/.test(label)) return "gnd";
@@ -37,8 +37,8 @@ interface PinNamesProps {
   fontSize: number;
   /** Middle and baseline of the connector's own name. */
   caption: readonly [x: number, y: number];
-  gpio?: GpioSnapshot;
-  input?: BoardInputProps;
+  gpio?: GpioState;
+  input?: BoardInput;
 }
 
 /** The names of one header, each on the row of its pin. */
@@ -74,7 +74,7 @@ interface NucleoFrameProps<View extends string> {
   /** The header sets, the default one first. */
   views: readonly [View, View];
   leds: ReactNode;
-  input?: BoardInputProps;
+  input?: BoardInput;
   children: (view: View | undefined) => ReactNode;
 }
 

@@ -4,7 +4,7 @@ import type { Board } from "../wasm";
 import type { InputCapabilities } from "../recording/types";
 import { initialRecording, recordingReducer } from "../recording/log";
 import type { BoardInputAction } from "../session/protocol";
-import type { DriveLevel } from "../components/board/pinInput";
+import type { DriveLevel } from "../components/board/adapter";
 import type { SessionCommand, EventPayload } from "../session/protocol";
 
 export function useBoardInputs(board: Board, send: (command: SessionCommand) => void, allowed: (action: "input") => boolean) {

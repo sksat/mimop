@@ -1,7 +1,7 @@
-import type { GpioSnapshot } from "../../session/protocol";
+import type { GpioState } from "./pinState";
 import { ArduinoUnoArt } from "./ArduinoUnoArt";
 import { LEFT_ROWS, RIGHT_ROWS, UNO_HEIGHT, UNO_OVERHANG, UNO_WIDTH } from "./arduinoUno";
-import type { BoardInputProps } from "./pinInput";
+import type { BoardInput } from "./pinInput";
 import { UNO_PINS } from "./pinTables";
 import { BoardRenderer, type BoardConfig } from "./Renderer";
 
@@ -30,7 +30,7 @@ const CONFIG: Omit<BoardConfig, "art"> = {
   },
 };
 
-export function ArduinoUnoBoard(props: { ledOn: boolean | undefined; gpio?: GpioSnapshot; input?: BoardInputProps }) {
+export function ArduinoUnoBoard(props: { ledOn: boolean | undefined; gpio?: GpioState; input?: BoardInput }) {
   const art = (
     <svg viewBox={CONFIG.pinLayout.viewBox}>
       <g transform={`translate(${NAMES} 0) scale(${SCALE}) translate(0 ${UNO_OVERHANG})`}>

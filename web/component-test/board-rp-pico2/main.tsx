@@ -1,7 +1,7 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../../src/styles/workbench.css";
-import { Pico2Board } from "../../src/components/board/Pico2";
+import { Board } from "@mimop/component-view";
 
 export function Pico2BoardTest() {
   const [ledOn, setLedOn] = useState<boolean | undefined>(undefined);
@@ -36,7 +36,7 @@ export function Pico2BoardTest() {
         </button>
       </div>
 
-      <Pico2Board ledOn={ledOn} />
+      <Board id="pico2" state={{ ledOn }} />
     </div>
   );
 }

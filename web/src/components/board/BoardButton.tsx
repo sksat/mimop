@@ -1,17 +1,17 @@
 import type { ReactNode } from "react";
 import { useMomentaryButton } from "../useMomentaryButton";
-import type { BoardInputProps } from "./pinInput";
+import type { BoardInput } from "./pinInput";
 
 export type SwitchBox = [x: number, y: number, width: number, height: number];
 
 export function BoardButton({ action, input, box, children }: {
   action: "B1" | "B2" | "B3" | "B4" | "RESET" | "R" | "B";
-  input?: BoardInputProps;
+  input?: BoardInput;
   box: SwitchBox;
   children?: ReactNode;
 }) {
   const user = action !== "RESET";
-  const supported = user ? input?.caps?.buttons.includes(action) && input.onButton : input?.caps?.reset && input.onReset;
+  const supported = user ? input?.buttons?.includes(action) && input.onButton : input?.onReset;
   const enabled = !!supported && !!input?.enabled;
   const handlers = useMomentaryButton(action, enabled, user ? input?.onButton : undefined);
   if (!supported || !input) return <>{children}</>;

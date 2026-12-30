@@ -1,5 +1,5 @@
-import type { GpioSnapshot } from "../../session/protocol";
-import type { BoardInputProps } from "./pinInput";
+import type { GpioState } from "./pinState";
+import type { BoardInput } from "./pinInput";
 import { LedStatus } from "./BoardParts";
 import { NUCLEO64_PROFILES, nucleo64Headers } from "./nucleo64";
 import { Nucleo64Art } from "./Nucleo64Art";
@@ -44,8 +44,8 @@ const VIEWS: Record<"morpho" | "Arduino", HeaderNames> = {
 
 export interface Nucleo64BoardProps {
   ledOn: boolean | undefined;
-  gpio?: GpioSnapshot;
-  input?: BoardInputProps;
+  gpio?: GpioState;
+  input?: BoardInput;
 }
 
 export function Nucleo64Board({ board, ledOn, gpio, input }: Nucleo64BoardProps & { board: keyof typeof NUCLEO64_PROFILES }) {

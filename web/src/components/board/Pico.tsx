@@ -1,7 +1,7 @@
-import type { BoardInputProps } from "./pinInput";
+import type { BoardInput } from "./pinInput";
 import type { BoardConfig } from "./Renderer";
 import { BoardRenderer } from "./Renderer";
-import picoBoardSvgRaw from "../../assets/board-rp-pico.svg?raw";
+import picoBoardSvgRaw from "./assets/board-rp-pico.svg?raw";
 import {
   PICO_DEBUG_PINS,
   PICO_DEBUG_PIN_LAYOUT,
@@ -10,13 +10,13 @@ import {
   picoLedTransform,
 } from "./picoFamily";
 
-import type { GpioSnapshot } from "../../session/protocol";
+import type { GpioState } from "./pinState";
 
 interface PicoBoardProps {
   ledOn: boolean | undefined;
   /** UI-6: real-time GPIO output snapshot (optional; overlay disabled when undefined). */
-  gpio?: GpioSnapshot;
-  input?: BoardInputProps;
+  gpio?: GpioState;
+  input?: BoardInput;
 }
 
 // UI-9: the 40-pin header tables, the label geometry and the LED glow

@@ -1,18 +1,18 @@
 import { UsbSocket } from "./UsbSocket";
-import type { GpioSnapshot, LedRgb } from "../../session/protocol";
-import { BOARD_ART_BUTTONS } from "../../boards";
+import type { GpioState, LedRgb } from "./pinState";
+import { BOARD_ART_BUTTONS } from "./catalog";
 import { BoardRenderer } from "./Renderer";
 import { BoardButton } from "./BoardButton";
 import { HeaderPin, LedStatus } from "./BoardParts";
 import { NucleoFrame } from "./NucleoPinout";
 import { headers, xiaoPins } from "./nrfPins";
-import type { BoardInputProps } from "./pinInput";
-import dk from "../../assets/board-nrf52840-dk.svg?url";
-import xiao from "../../assets/board-xiao-nrf52840.svg?raw";
+import type { BoardInput } from "./pinInput";
+import dk from "./assets/board-nrf52840-dk.svg?url";
+import xiao from "./assets/board-xiao-nrf52840.svg?raw";
 
 interface Props {
-  gpio?: GpioSnapshot;
-  input?: BoardInputProps;
+  gpio?: GpioState;
+  input?: BoardInput;
 }
 
 export function XiaoNrf({ ledRgb, gpio, input }: Props & { ledRgb?: LedRgb }) {

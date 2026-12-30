@@ -2,12 +2,11 @@ import { UsbSocket } from "./UsbSocket";
 import { ViewOptions } from "./ViewOptions";
 import { BoardButton, type SwitchBox } from "./BoardButton";
 import { useContext, useState, useMemo, useCallback } from "react";
-import type { GpioSnapshot } from "../../session/protocol";
+import type { GpioState } from "./pinState";
 import { PIN_COLORS, PIN_TEXT_COLORS } from "./pinColors";
-import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pinInput";
+import { pinButtonProps, pinEnabled, pinTitle, type BoardInput } from "./pinInput";
 import { PinBadge } from "./PinBadge";
-import { ComponentPins } from "./ComponentPins";
-import { headerSignal } from "../../connected/busComponents";
+import { ComponentPins, headerSignal } from "./ComponentPins";
 import { HeaderPin, LedStatus, WireEnd, type PinDef } from "./BoardParts";
 
 interface PinColumn {
@@ -73,8 +72,8 @@ interface BoardRendererProps {
    * highlight overlay (thick yellow border for input mode, brighter
    * fill for output-high). Undefined preserves the pre-UI-6 look.
    */
-  gpio?: GpioSnapshot;
-  input?: BoardInputProps;
+  gpio?: GpioState;
+  input?: BoardInput;
 }
 
 export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps) {
@@ -83,7 +82,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
   const connected = useContext(ComponentPins);
   const rowY = (side: "left" | "right", i: number) => layout[side].rows?.[i] ?? (layout[side].startY ?? layout.startY) + i * layout.spacing;
   const box = config.resetBox;
-  const pendingReset = !input?.caps && config.artId === "rp-pico";
+  const pendingReset = (!input || input.pendingReset) && config.artId === "rp-pico";
 
   const boardSvgHtml = useMemo(() => {
     const raw = config.svgRaw ?? "";
@@ -102,7 +101,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
           ? <div className="pico-board-svg">{config.art}</div>
           : <div className="pico-board-svg" dangerouslySetInnerHTML={{ __html: boardSvgHtml }} />}
 
-        {config.usbBox && input?.caps?.usb && <svg className="reset-overlay" viewBox={layout.viewBox}>
+        {config.usbBox && input?.onUsbCable && <svg className="reset-overlay" viewBox={layout.viewBox}>
           <UsbSocket input={input} box={config.usbBox} />
         </svg>}
         {config.buttons && (
@@ -110,7 +109,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
             {config.buttons.map(button => <BoardButton key={button.action} {...button} input={input} />)}
           </svg>
         )}
-        {box && input?.caps?.reset && (
+        {box && input?.onReset && (
           <svg className="reset-overlay" viewBox={layout.viewBox}>
             <BoardButton action="RESET" input={input} box={box} />
           </svg>
@@ -181,7 +180,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
                   </text>
                   {pinEnabled(input, p.gpio) && (
                     <g transform={`translate(${x} ${y}) rotate(90)`}>
-                      <PinBadge level={input?.driven.get(p.gpio!)} x={0} y={0} side="left" height={width * 0.8} />
+                      <PinBadge level={input?.driven?.get(p.gpio!)} x={0} y={0} side="left" height={width * 0.8} />
                     </g>
                   )}
                 </g>
@@ -197,7 +196,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
         </div>
 
         <ViewOptions>
-          {config.resetLabel && (input?.caps?.reset || pendingReset) && (
+          {config.resetLabel && (input?.onReset || pendingReset) && (
             <button type="button" className="btn board-reset" style={{ visibility: pendingReset ? "hidden" : undefined }}
               disabled={!input?.enabled} title={input?.disabledReason} onClick={input?.onReset}>{config.resetLabel}</button>
           )}

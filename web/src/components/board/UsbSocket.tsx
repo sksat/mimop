@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import type { BoardInputProps } from "./pinInput";
+import type { BoardInput } from "./pinInput";
 import type { SwitchBox } from "./BoardButton";
 
 export function UsbSocket({ input, box, angle = 0 }: {
-  input?: BoardInputProps; box: SwitchBox; angle?: number;
+  input?: BoardInput; box: SwitchBox; angle?: number;
 }) {
   const [anchor, setAnchor] = useState<DOMRect>();
-  if (!input?.caps?.usb) return null;
+  if (!input?.onUsbCable) return null;
   const [x, y, width, height] = box;
   const label = input.usbCable ? "Disconnect USB" : "Connect USB";
   const toggle = () => {

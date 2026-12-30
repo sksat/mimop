@@ -1,7 +1,7 @@
-import type { BoardInputProps } from "./pinInput";
+import type { BoardInput } from "./pinInput";
 import type { BoardConfig } from "./Renderer";
 import { BoardRenderer } from "./Renderer";
-import picoWBoardSvgRaw from "../../assets/board-rp-pico-w.svg?raw";
+import picoWBoardSvgRaw from "./assets/board-rp-pico-w.svg?raw";
 import {
   PICO_LEFT_PINS,
   PICO_PIN_LAYOUT,
@@ -9,12 +9,12 @@ import {
   picoLedTransform,
 } from "./picoFamily";
 
-import type { GpioSnapshot } from "../../session/protocol";
+import type { GpioState } from "./pinState";
 
 interface PicoWBoardProps {
   ledOn: boolean | undefined;
-  gpio?: GpioSnapshot;
-  input?: BoardInputProps;
+  gpio?: GpioState;
+  input?: BoardInput;
 }
 
 // Pico W pin layout — the physical pinout is identical to the Pico, so

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BOARDS } from "../boards";
-import { headerPins } from "./boardPins";
+import { headerPins } from "@mimop/component-view";
 import { componentExamples } from "./specs";
 import { componentKinds, draftComponent, draftError, draftSpec, type ComponentId } from "./components";
 import type { Board } from "../wasm";

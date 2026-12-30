@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from "vitest";
 import { PicoWBoard } from "./PicoW";
 
 // Mock the SVG raw imports
-vi.mock("../../assets/board-rp-pico-w.svg?raw", () => ({
+vi.mock("./assets/board-rp-pico-w.svg?raw", () => ({
   default:
     '<svg viewBox="0 0 720 1000"><circle class="cls-20" cx="252" cy="120" r="5" fill="#56b039"/><text class="wifi-label">CYW43439</text></svg>',
 }));

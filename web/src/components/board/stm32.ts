@@ -1,4 +1,4 @@
-import type { Board } from "../../wasm";
+import type { BoardId as Board } from "./catalog";
 import { MB1364 } from "./nucleo144";
 import { BLUE_PILL } from "./bluePill";
 import type { Stm32Profile } from "./boardProfile";

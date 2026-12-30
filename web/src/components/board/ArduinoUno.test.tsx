@@ -1,11 +1,9 @@
 import { render } from "@testing-library/react";
 import { describe, it, expect } from "vitest";
 import { ArduinoUnoBoard } from "./ArduinoUno";
-import { EMPTY_INPUT_CAPABILITIES } from "../../recording/types";
 
 it("shows an applied analog level at A0", () => {
-  const input = { enabled: true, driven: new Map(), analogByPin: new Map([[8, 2500]]), onDrive: () => {},
-    caps: { ...EMPTY_INPUT_CAPABILITIES, adcChannels: 1 } };
+  const input = { enabled: true, driven: new Map(), analogByPin: new Map([[8, 2500]]) };
   const { container } = render(<ArduinoUnoBoard ledOn={false} input={input} />);
   expect(container.querySelector(".board-adc-badge")?.textContent).toBe("2.5 V");
 });
@@ -76,18 +74,18 @@ describe("ArduinoUnoBoard — UI-6 GPIO overlay", () => {
 it("drives the MCU pin represented by D2 and respects disabled input", async () => {
   const { fireEvent } = await import("@testing-library/react");
   const { vi } = await import("vitest");
-  const onOpen = vi.fn();
-  const input = { enabled: true, driven: new Map<number, "high" | "low">(), onOpen, onDrive: vi.fn(), caps: { gpioDriveLo: 1 << 17, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, ethernet: false, reset: true }, onReset: vi.fn() };
+  const onPin = vi.fn();
+  const input = { enabled: true, driven: new Map<number, "high" | "low">(), onPin, pins: new Set([17]), buttons: [], onReset: vi.fn() };
   const { getByRole, rerender } = render(<ArduinoUnoBoard ledOn={false} input={input} />);
   fireEvent.click(getByRole("button", { name: "D2: released. Open inputs" }));
   expect(getByRole("button", { name: "D2: released. Open inputs" }).querySelector("title")?.textContent).toContain("D2: released");
   expect(getByRole("button", { name: "RESET" }).closest(".pico-board-container svg")).not.toBeNull();
-  expect(onOpen).toHaveBeenLastCalledWith(17, expect.any(String), expect.anything());
+  expect(onPin).toHaveBeenLastCalledWith(17, expect.any(String), expect.anything());
   input.driven = new Map([[17, "high"]]);
   input.enabled = false;
   rerender(<ArduinoUnoBoard ledOn={false} input={input} />);
   const pin = getByRole("button", { name: "D2: driven high. Unavailable" });
   expect(pin.querySelector(".board-pin-badge")?.textContent).toBe("High");
   fireEvent.click(pin);
-  expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(onPin).toHaveBeenCalledTimes(1);
 });

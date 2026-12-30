@@ -1,7 +1,7 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../../src/styles/workbench.css";
-import { XiaoRp2350Board } from "../../src/components/board/XiaoRp2350";
+import { Board } from "@mimop/component-view";
 
 /** GPIO26 is D0 on the XIAO header — enough to exercise the overlay. */
 const D0_GPIO = 26;
@@ -47,15 +47,13 @@ export function XiaoRp2350BoardTest() {
         </button>
       </div>
 
-      <XiaoRp2350Board
-        ledOn={ledOn}
-        gpio={{
+      <Board id="xiao-rp2350" state={{ ledOn, gpio: {
           pinCount: 48,
           outputLo: d0High ? (1 << D0_GPIO) >>> 0 : 0,
           outputEnableLo: d0High ? (1 << D0_GPIO) >>> 0 : 0,
           outputHi: 0,
           outputEnableHi: 0,
-        }}
+        } }}
       />
     </div>
   );

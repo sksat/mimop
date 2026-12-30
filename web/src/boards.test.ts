@@ -1,3 +1,4 @@
+import { BOARD_MEMORY } from "./memory/regions";
 import { describe, it, expect, beforeEach } from "vitest";
 import type { Board } from "./wasm";
 import {
@@ -259,4 +260,8 @@ it("uses a project or a board address and strips both for sharing",()=>{
   expect(urlWithoutBoard(location.href)).toBe(location.origin+"/?x=1");
   showBoardInUrl("pico");
   expect(location.search).toBe("?x=1&board=pico");
+});
+
+it("maps the XIAO CH32X035 flash and RAM", () => {
+  expect(BOARD_MEMORY["xiao-ch32x035"].map(region => region.size)).toEqual([62 * 1024, 20 * 1024]);
 });

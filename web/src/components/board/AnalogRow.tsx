@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Board } from "../../wasm";
-import type { BoardInputProps } from "./pinInput";
+import type { BoardInputProps } from "./adapter";
 import { adcChannelLabel, adcFullScaleMillivolts, clampMillivolts, formatMillivolts, nextAnalogCommit } from "./adcInput";
 
 export function AnalogRow({ board, channel, input }: { board: Board; channel: number; input: BoardInputProps }) {

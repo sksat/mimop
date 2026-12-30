@@ -94,62 +94,6 @@
 .component-wires .wire[data-linked="false"] {
   stroke-dasharray: 5 6;
 }
-.connected-components canvas {
-  image-rendering: pixelated;
-  background: #000;
-  border-radius: 3px;
-}
-.component-pad {
-  display: grid;
-  gap: 4px;
-  justify-items: center;
-}
-.joystick {
-  display: grid;
-  grid-template-areas: ". up ." "left press right" ". down .";
-  gap: 2px;
-}
-.joystick .up {
-  grid-area: up;
-}
-.joystick .down {
-  grid-area: down;
-}
-.joystick .left {
-  grid-area: left;
-}
-.joystick .right {
-  grid-area: right;
-}
-.joystick .press {
-  grid-area: press;
-}
-.component-pad button {
-  touch-action: none;
-  user-select: none;
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  background: #283948;
-  color: white;
-  border: 1px solid #506274;
-  font-weight: 700;
-}
-.component-pad :is(.press, .pin) {
-  background: #ad3853;
-  border-radius: 50%;
-}
-.component-pad button:hover:enabled {
-  background: #3b5064;
-  color: white;
-}
-.component-pad :is(.press, .pin):hover:enabled {
-  background: #c74766;
-}
-.component-pad button:is(:active, [aria-pressed="true"]):enabled {
-  background: #087761;
-  transform: translateY(2px);
-}
 .component strong {
   border-radius: 3px;
 }
@@ -162,18 +106,4 @@
   position: absolute;
   bottom: calc(100% + 6px);
   right: 0;
-}
-
-.connected-components output[data-on]::before {
-  content: "";
-  display: inline-block;
-  width: .75em;
-  height: .75em;
-  margin-right: .4em;
-  border-radius: 50%;
-  background: #626870;
-}
-.connected-components output[data-on="true"]::before {
-  background: #50e48c;
-  box-shadow: 0 0 6px #50e48c;
 }

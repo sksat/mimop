@@ -1,10 +1,9 @@
 import { readPinState } from "./pinState";
 import { useContext } from "react";
-import { headerSignal } from "../../connected/busComponents";
-import { ComponentPins } from "./ComponentPins";
-import type { GpioSnapshot } from "../../session/protocol";
+import { ComponentPins, headerSignal } from "./ComponentPins";
+import type { GpioState } from "./pinState";
 import { PIN_COLORS, PIN_NUMBER_COLORS, PIN_TEXT_COLORS, type PinColor } from "./pinColors";
-import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pinInput";
+import { pinButtonProps, pinEnabled, pinTitle, type BoardInput } from "./pinInput";
 import { PinBadge } from "./PinBadge";
 
 export interface PinDef {
@@ -28,8 +27,8 @@ interface HeaderPinProps {
   /** The pin whose ADC channels measure this one, also where the GPIO cannot be driven. */
   analogPin?: number;
   side: "left" | "right";
-  gpio?: GpioSnapshot;
-  input?: BoardInputProps;
+  gpio?: GpioState;
+  input?: BoardInput;
   x: number;
   y: number;
   width: number;
@@ -70,7 +69,7 @@ export function HeaderPin({ pin: p, analogPin = p.gpio ?? p.adc?.gpio, side, gpi
   const box = { x, y: y - height / 2, width, height, rx: 4 };
   const measured = analogPin === undefined ? undefined : input?.analogByPin?.get(analogPin);
   const millivolts = p.adc && measured !== undefined ? Math.round(measured * p.adc.divider / 100) * 100 : measured;
-  const level = pinEnabled(input, p.gpio) ? input?.driven.get(p.gpio!) : undefined;
+  const level = pinEnabled(input, p.gpio) ? input?.driven?.get(p.gpio!) : undefined;
   const start = x + pad;
   const end = x + width - pad;
   const name = p.label;

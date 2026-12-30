@@ -4,7 +4,7 @@ import type { RecordingState } from "../recording/log";
 import { exportBlockReason } from "../recording/log";
 import { describeAction } from "../recording/describe";
 import { formatTick, toInputScriptToml, toScenarioTs } from "../recording/export";
-import { pinLabel } from "./board/pinLabel";
+import { pinLabel } from "@mimop/component-view";
 import { MomentaryButton } from "./MomentaryButton";
 import { BOARD_ART_BUTTONS } from "../boards";
 import type { LiveBoot } from "../boot/bootConfig";

@@ -4,8 +4,8 @@ import { Nucleo144Board } from "./Nucleo144Board";
 
 it("renders independent indicators, both header sets and momentary B1", () => {
   const input = {
-    enabled: true, driven: new Map(), onButton: vi.fn(), onReset: vi.fn(), onOpen: vi.fn(), onDrive: vi.fn(),
-    caps: { buttons: ["B1"], ethernet: false, reset: true, gpioDriveLo: -1, gpioDriveHi: -1, adcChannels: 0, uartPorts: 1 },
+    enabled: true, driven: new Map(), onButton: vi.fn(), onReset: vi.fn(), onPin: vi.fn(),
+    buttons: ["B1"],
   };
   const { container, rerender } = render(<Nucleo144Board ledMask={2} input={input} />);
   const labels = () => container.querySelectorAll("[data-pin-label]");
@@ -26,7 +26,7 @@ it("renders independent indicators, both header sets and momentary B1", () => {
   expect(container.querySelector('[data-pin-label="PE1"] title')?.textContent).toContain("CN11 pin 61");
   fireEvent.click(container.querySelector('[data-pin-label="PC13"]')!);
   fireEvent.click(screen.getByRole("button", { name: /PD9:/ }));
-  expect(input.onOpen.mock.calls.map(call => call[0])).toEqual([21, 63, 57]);
+  expect(input.onPin.mock.calls.map(call => call[0])).toEqual([21, 63, 57]);
   const b1 = screen.getByRole("button", { name: "B1 (user button)" });
   fireEvent.pointerDown(b1);
   fireEvent.pointerUp(b1);
@@ -55,7 +55,7 @@ it.each(["Zio", "morpho"])("keeps the %s names off the pins", (view) => {
 });
 
 it("shows analog voltages without exposing PF10 as digital GPIO", () => {
-  const input = { enabled: true, driven: new Map(), onDrive: vi.fn(), onButton: vi.fn(), onReset: vi.fn(),
+  const input = { enabled: true, driven: new Map(), onButton: vi.fn(), onReset: vi.fn(),
     analogByPin: new Map([[3, 825], [90, 1650]]) };
   const { container } = render(<Nucleo144Board input={input} />);
   const pf = container.querySelector('[data-pin-label="A5/PF10"]')!;
@@ -67,8 +67,7 @@ it("shows analog voltages without exposing PF10 as digital GPIO", () => {
 });
 
 it("targets USER USB at the lower edge and leaves ST-LINK inert", () => {
-  const input = { enabled:true, driven:new Map(), onDrive:vi.fn(), onUsbCable:vi.fn(),
-    caps:{usb:true,buttons:[],ethernet:true,reset:true,gpioDriveLo:0,gpioDriveHi:0,adcChannels:0,uartPorts:1} };
+  const input = { enabled:true, driven:new Map(), onUsbCable:vi.fn() };
   render(<Nucleo144Board input={input} />);
   expect(screen.getByRole("button", {name:"Connect USB"}).getAttribute("transform")).toContain("rotate(180)");
 });

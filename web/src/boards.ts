@@ -1,30 +1,11 @@
-import { NUCLEO64_PROFILES } from "./components/board/nucleo64";
-import { MB1364 } from "./components/board/nucleo144";
-import { BLUE_PILL } from "./components/board/bluePill";
+import { boards as BOARDS, BOARD_ART_BUTTONS } from "@mimop/component-view";
+export { BOARDS, BOARD_ART_BUTTONS };
 import type { Board } from "./wasm";
 
 export interface BoardInfo {
   id: Board;
   displayName: string;
 }
-
-export const BOARDS: BoardInfo[] = [
-  { id: "pico", displayName: "Raspberry Pi Pico" },
-  { id: "pico2", displayName: "Raspberry Pi Pico 2" },
-  { id: "xiao-rp2040", displayName: "Seeeduino XIAO RP2040" },
-  { id: "xiao-rp2350", displayName: "Seeeduino XIAO RP2350" },
-  { id: "xiao-ch32x035", displayName: "Seeed Studio XIAO CH32X035" },
-  { id: "nrf52840-dk", displayName: "Nordic nRF52840 DK" },
-  { id: "xiao-nrf52840", displayName: "Seeed Studio XIAO nRF52840" },
-  { id: "arduino-uno", displayName: "Arduino UNO" },
-  { id: "nucleo-f411re", displayName: NUCLEO64_PROFILES["nucleo-f411re"].boardName },
-  { id: "nucleo-l476rg", displayName: NUCLEO64_PROFILES["nucleo-l476rg"].boardName },
-  { id: "nucleo-f446re", displayName: NUCLEO64_PROFILES["nucleo-f446re"].boardName },
-  { id: "nucleo-g071rb", displayName: NUCLEO64_PROFILES["nucleo-g071rb"].boardName },
-  { id: "nucleo-h743zi2", displayName: MB1364["nucleo-h743zi2"].boardName },
-  { id: "nucleo-h753zi", displayName: MB1364["nucleo-h753zi"].boardName },
-  { id: "blue-pill", displayName: BLUE_PILL.boardName },
-];
 
 export function getBoardInfo(id: Board): BoardInfo {
   return BOARDS.find((b) => b.id === id)!;
@@ -41,19 +22,6 @@ export function getBoardInfo(id: Board): BoardInfo {
  * it.
  */
 export const MAX_UART_PORTS = 3;
-
-/**
- * Buttons the board drawing renders itself, with the GPIO each is wired to
- * (Nucleo B1: PC13, UM1724, UM2324 and UM2407). RecordedInputs and the drive-pin list leave
- * these out so each button has a single control: a second, latched control
- * (a held panel button or a GPIO drive on the same pin) would keep the pin
- * asserted after the drawing's button is released.
- */
-export const BOARD_ART_BUTTONS: Partial<Record<Board, Readonly<Record<string, number>>>> = Object.fromEntries(
-  Object.entries({ ...NUCLEO64_PROFILES, ...MB1364 }).map(([board, profile]) => [board, { B1: profile.buttonGpio }]),
-);
-BOARD_ART_BUTTONS["xiao-ch32x035"] = { R: 28, B: 49 };
-BOARD_ART_BUTTONS["nrf52840-dk"] = { B1: 11, B2: 12, B3: 24, B4: 25 };
 
 /**
  * WF-D: the UART ports the workbench surfaces for each board.
@@ -86,8 +54,8 @@ export const BOARD_UART_PORTS: Record<Board, readonly number[]> = {
   "nucleo-l476rg": [0],
   "nucleo-f446re": [0],
   "nucleo-g071rb": [0],
-  "nucleo-h743zi2": [MB1364["nucleo-h743zi2"].vcp.uart],
-  "nucleo-h753zi": [MB1364["nucleo-h753zi"].vcp.uart],
+  "nucleo-h743zi2": [0],
+  "nucleo-h753zi": [0],
   "blue-pill": [0, 1, 2],
 };
 

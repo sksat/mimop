@@ -1,7 +1,7 @@
 // @ts-expect-error The app tsconfig omits Node types; Vitest supplies this at runtime.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { PIN_COLORS, PIN_NUMBER_COLORS, PIN_TEXT_COLORS } from "../components/board/pinColors";
+import { PIN_COLORS, PIN_NUMBER_COLORS, PIN_TEXT_COLORS } from "@mimop/component-view";
 
 const css = readFileSync("src/styles/theme.css", "utf8");
 function luminance(hex: string): number {
