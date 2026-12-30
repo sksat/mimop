@@ -141,6 +141,8 @@ target cannot stretch the clock.
 | DMA sniffer, pacing timers, priority | ✅ | ✅ |
 | Reverse and double-stride addressing, self-trigger, endless mode | · | ✅ |
 | DMA requests from PWM wrap | ❌ | ❌ |
+| DMA requests from the XIP stream FIFO | ✅ | ❌ |
+| DMA requests from SHA-256 | · | ❌ |
 | DMA memory protection and security levels | · | ❌ |
 | **PIO**: all blocks | ✅ | ✅ |
 | PIO version 1: new instructions, interrupts between blocks, random FIFO access, `GPIOBASE` | · | ✅ |
@@ -151,7 +153,7 @@ access to SIO or the PPB is a DMA bus error. The timing is simplified: overlappi
 phases, delayed error addresses and contention for SRAM banks are missing, and so is the
 abort interrupt of RP2040-E13. On the RP2350, `UARTDMACR` does not gate the requests.
 
-A channel that waits for a PWM wrap request stalls without halting. DMA also serves the
+A channel that waits for a missing request stalls without halting. DMA also serves the
 XIP stream FIFO of the RP2040 (DREQ 37) and the FIFOs of the QMI direct mode on the
 RP2350.
 
