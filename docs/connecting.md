@@ -87,9 +87,15 @@ There are three ways to press a button:
 |---|:-:|:-:|:-:|
 | Pico, Pico 2, XIAO RP2040, XIAO RP2350 | ✅ | ✅ | ❌ |
 | Nucleo, Blue Pill | ❌ | ✅ | ✅ |
-| Arduino UNO, XIAO CH32X035, both nRF52840 boards | ❌ | ❌ | ❌ |
+| Arduino UNO | ❌ | ❌ | ✅ |
+| XIAO CH32X035, both nRF52840 boards | ❌ | ❌ | ❌ |
 
-A component answers only while the firmware has switched its pins to the matching
+On the UNO, use `--component 24c02@0x50,sda=A4,scl=A5` or
+`--component i2c-regs@0x08,sda=PC4,scl=PC5`. These are fixed connections.
+Host transfers can reach these components even while TWI is disabled.
+Pull-ups affect GPIO reads independently.
+
+On boards with a pin mux, a component answers only while the firmware has switched its pins to the matching
 peripheral. At the end of a run, mimop warns about pins that were never switched. If
 the pins belong to more than one controller, add `spi=1` or `i2c=1`.
 
@@ -173,9 +179,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 and a state saved during a transfer. A component of your own cannot be selected in
 `--component`, `mimop.toml` or the browser client, and displays are limited to `st7789`.
 
-## I2C targets on the RP boards
+## I2C targets
 
-On the Pico, Pico 2 and the two XIAO RP boards, an external master can talk to
+On the UNO, Pico, Pico 2 and the two XIAO RP boards, an external master can talk to
 firmware that acts as an I2C target. This [input file](testing.md#timed-input) writes
 register number 3 to address 0x17 on I2C0, then reads two bytes at 100 kHz:
 
@@ -193,7 +199,15 @@ final STOP, `BoardInput::take_i2c_result` returns the bus number, an ACK flag fo
 address and written byte, and the bytes read. The target can hold SCL low while the
 firmware prepares data.
 
-To connect the two I2C controllers of one chip in Rust, pass the pins of SDA0, SCL0,
+The UNO accepts bus 0. Use address 8 for the Arduino Wire slave examples.
+Address 0 sends a general call write when the firmware enables TWGCE.
+With `mimop serve`, send a `board_input` command with an action such as
+`{"kind":"i2c","transfer":{"bus":0,"address":8,"read":6,"hz":100000}}`.
+The `take_i2c_result` command returns the oldest completed result or `null`.
+The browser bindings accept the transfer as JSON in `i2c_transfer` and return
+JSON from `take_i2c_result`.
+
+On RP boards, to connect the two I2C controllers of one chip in Rust, pass the pins of SDA0, SCL0,
 SDA1 and SCL1 to `board.soc_mut().periph.i2c_bus.wire([4, 5, 6, 7])?`. The firmware has
 to select I2C on all four. `i2c_bus.port(0).attach(model)` attaches a component model to
 I2C0.

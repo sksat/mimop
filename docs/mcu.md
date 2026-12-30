@@ -136,7 +136,7 @@ UART flow control has no effect. A VCD shows when an SPI frame is sent, not its 
 The I2C clock follows the programmed SCL counts.
 
 To connect devices, see [SPI and I2C components](connecting.md#spi-and-i2c-components)
-and [I2C targets](connecting.md#i2c-targets-on-the-rp-boards). A
+and [I2C targets](connecting.md#i2c-targets). A
 [component written in Rust](connecting.md#components-written-in-rust) must be on
 GP0–GP29. The I2C master checks that both pins select I2C and read high, and a custom
 target cannot stretch the clock.
@@ -385,8 +385,8 @@ Arduino sketches built with PlatformIO run unmodified.
 | Timer0, Timer1, Timer2 | ✅ |
 | Timer2 from an external crystal (`ASSR`) | ❌ |
 | UART, SPI | ✅ |
-| TWI (I2C) master | ✅ |
-| TWI (I2C) slave | ❌ |
+| TWI (I2C) 7-bit master and slave transmit and receive, general call writes, address masking, interrupts and clock stretching | ✅ |
+| Electrical bus arbitration, wake from sleep on an address match | ❌ |
 | ADC: single conversions, free running mode | ✅ |
 | ADC: other automatic triggers | ❌ |
 | Analog comparator, external interrupts, watchdog | ✅ |
@@ -397,6 +397,16 @@ Arduino sketches built with PlatformIO run unmodified.
 
 `SLEEP` does nothing, and writing `ASSR` has no effect. An ADC trigger source other than
 free running never starts a conversion.
+
+### TWI
+
+[Host transfers and components](connecting.md#i2c-targets) use bus 0 on the UNO.
+The master clock follows `TWBR` and `TWPS`. Each address or data byte takes nine
+clocks including ACK. START, repeated START and STOP each take one clock.
+A pending `TWINT` pauses the next phase until firmware clears the flag.
+The model works at byte boundaries. It has no pin waveforms, rise times or
+shorts. A second host request on a busy bus returns an error. Rust callers
+can inject arbitration loss and illegal START/STOP conditions.
 
 ### Flash writing
 
