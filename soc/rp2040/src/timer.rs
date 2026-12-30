@@ -107,9 +107,15 @@ impl Timer {
         }
     }
 
+    /// Ticks for which the clock of the timer ran.
+    #[inline]
+    pub(crate) fn running(&self, tick: Tick) -> Tick {
+        Tick(tick.0.wrapping_sub(self.stopped))
+    }
+
     /// Get current time in microseconds, with offset applied.
     fn current_us(&self, tick: Tick) -> u64 {
-        (Self::tick_to_us(Tick(tick.0.saturating_sub(self.stopped))) as i64 + self.offset) as u64
+        (Self::tick_to_us(self.running(tick)) as i64 + self.offset) as u64
     }
 
     /// Non-destructive debug read. Returns register values without side effects
@@ -169,15 +175,13 @@ impl Timer {
                 // The offset is: new_time = (TIMEHW:TIMELW), so offset = new_time - tick_us
                 let current_low = self.current_us(tick) as u32;
                 let new_time = ((value as u64) << 32) | (current_low as u64);
-                self.offset = new_time as i64
-                    - Self::tick_to_us(Tick(tick.0.saturating_sub(self.stopped))) as i64;
+                self.offset = new_time as i64 - Self::tick_to_us(self.running(tick)) as i64;
             }
             0x04 => {
                 // TIMELW: write low part, uses last TIMEHW
                 let current_high = (self.current_us(tick) >> 32) as u32;
                 let new_time = ((current_high as u64) << 32) | (value as u64);
-                self.offset = new_time as i64
-                    - Self::tick_to_us(Tick(tick.0.saturating_sub(self.stopped))) as i64;
+                self.offset = new_time as i64 - Self::tick_to_us(self.running(tick)) as i64;
             }
             0x10..=0x1C if (offset & 3) == 0 => {
                 let idx = ((offset - 0x10) / 4) as usize;

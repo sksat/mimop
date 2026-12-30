@@ -433,9 +433,13 @@ impl Rtc {
 
     /// The next second boundary, if crossing it could raise the interrupt.
     /// Other boundaries can be replayed later by [`Self::advance_to`].
+    #[inline]
     pub(crate) fn irq_deadline(&self) -> Option<Tick> {
-        self.next_due()
-            .filter(|_| self.has_irq_enabled() && self.alarm_enabled())
+        if self.has_irq_enabled() && self.alarm_enabled() {
+            self.next_due()
+        } else {
+            None
+        }
     }
 
     /// Tick at which the RTC next needs servicing (next second boundary).

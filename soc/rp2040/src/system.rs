@@ -1777,7 +1777,7 @@ fn count_quiet_cpu_ticks(bus: &mut SystemBus<'_>, skipped: u64) {
     }
 }
 
-/// cpu_only_window excludes pending interrupts and stops before each event
+/// `window_with` excludes pending interrupts and stops before each event
 /// deadline. Inline PIO without DMA also excludes routed PIO IRQs. With core 1
 /// asleep or stopped, nothing can disturb the cached self-branch before end.
 #[inline(never)]
@@ -2016,12 +2016,9 @@ fn timer_fast_forward(
             let mut n = (end.0 - t) / period;
             for &offset in &lap.timer_phases[..lap.timer_reads] {
                 let read_tick = t.saturating_add(offset);
-                let boundary = Timer::next_value_change(Tick(
-                    lap_start
-                        .saturating_add(offset)
-                        .saturating_sub(bus.periph.timer.stopped),
-                ))
-                .saturating_add(bus.periph.timer.stopped);
+                let timer = &bus.periph.timer;
+                let first = timer.running(Tick(lap_start.saturating_add(offset)));
+                let boundary = Timer::next_value_change(first).saturating_add(timer.stopped);
                 if boundary <= read_tick {
                     n = 0;
                     break;
@@ -3552,10 +3549,15 @@ impl Rp2040System {
     /// `next_due == winner_tick` are stepped in SubsystemId priority order
     /// (CPU0 → DMA → PIO0 → PIO1 → Timer) before post-step settle and
     /// tick advancement.
+    #[inline]
     pub fn step_one(&mut self) -> Option<Tick> {
-        if self.halted || (self.is_dormant() && self.step_dormant()) {
-            return (!self.halted).then_some(self.current_tick);
+        if self.halted || self.is_dormant() {
+            return self.step_stopped();
         }
+        self.step_awake()
+    }
+    #[inline(always)]
+    fn step_awake(&mut self) -> Option<Tick> {
         self.profile.inc_total_steps();
         self.bus.reset_banks();
         self.tick_body::<true, true>();
@@ -3606,9 +3608,12 @@ impl Rp2040System {
     /// RTC, PWM, then the post-step settle and `tick + 1`.
     #[inline(never)]
     fn tick_tail(&mut self) {
-        let off = self.periph.clocks.off;
-        if off != 0 {
-            self.periph.defer(off, self.current_tick.0, 1);
+        // Each block asks for its gate only when it has work: the gates are
+        // normally open, and this function runs on every tick.
+        let gated = |sys: &Self, block: u64| sys.periph.clocks.off & block != 0;
+        if self.periph.clocks.off != 0 {
+            self.periph
+                .defer(self.periph.clocks.off, self.current_tick.0, 1);
         }
         // CPU is always due at current_tick — no need to search for earliest.
         // Step subsystems due at current_tick directly in SubsystemId order
@@ -3618,7 +3623,7 @@ impl Rp2040System {
         self.profile.end_lazy_pwm_resolves(current_tick.0);
 
         // DMA: due when active channels exist
-        if off & gate::DMA == 0 && self.dma.has_active_channels() {
+        if self.dma.has_active_channels() && !gated(self, gate::DMA) {
             self.step_dma();
             self.consume_step_effects();
             if self.core0.is_sleeping() && !self.dma.has_active_channels() {
@@ -3628,7 +3633,8 @@ impl Rp2040System {
         self.step_due_pio();
 
         // Timer
-        if off & gate::TIMER == 0 && self.periph.timer.next_due(current_tick) == Some(current_tick)
+        if self.periph.timer.next_due(current_tick) == Some(current_tick)
+            && !gated(self, gate::TIMER)
         {
             self.periph.timer.step(current_tick);
         }
@@ -3669,12 +3675,12 @@ impl Rp2040System {
         // clock; in BRising/BFalling modes the transition itself advances the
         // counter inside observe_b_pin (step is a no-op for those modes). A
         // counter edge may change a PWM-driven output pin, so mark GPIO dirty.
-        if off & gate::PWM == 0 && self.periph.pwm.has_any_enabled() {
+        if self.periph.pwm.has_any_enabled() && !gated(self, gate::PWM) {
             // This tail steps current_tick before incrementing it.
             self.periph.pwm.end_lazy(current_tick.0);
             self.observe_pwm_b_pins();
         }
-        if off & gate::PWM == 0 && self.periph.pwm.needs_stepping() {
+        if self.periph.pwm.needs_stepping() && !gated(self, gate::PWM) {
             self.periph.pwm.step();
             self.effects.gpio_dirty = true;
         }
@@ -3684,7 +3690,7 @@ impl Rp2040System {
         //
         // 1. Re-step timer to catch alarms armed by CPU this tick.
         //    Skipped when no alarm is armed (timer.step is a no-op anyway).
-        if off & gate::TIMER == 0 && self.periph.timer.has_armed_alarms() {
+        if self.periph.timer.has_armed_alarms() && !gated(self, gate::TIMER) {
             self.periph.timer.step(self.current_tick);
             self.profile.inc_timer_settles();
         }
@@ -3791,7 +3797,7 @@ impl Rp2040System {
     /// Run until `limit` tick or halt.
     ///
     /// Equivalent to calling [`Self::step_one`] until `limit`, but executes
-    /// runs of quiet CPU ticks (see `Self::cpu_only_window`) without the
+    /// runs of quiet CPU ticks (see `Self::window_with`) without the
     /// full per-tick tail. Active DMA, due PIO steps, and GPIO resolution
     /// run inline as needed. `step_one` stays
     /// the reference path; `tests/batch_equivalence.rs` checks both paths.
@@ -3819,14 +3825,21 @@ impl Rp2040System {
         };
         let mut short_streak = 0u32;
         while self.current_tick < limit && !self.halted {
-            if self.is_dormant() && self.wait_dormant(limit) {
+            // One test covers every stopped clock; the rest of the iteration
+            // relies on it because only the window or step changes the gates.
+            let stopped = self.is_dormant() | (self.periph.clocks.off != 0);
+            if stopped && self.is_dormant() && self.wait_dormant(limit) {
                 continue;
             }
             if self.current_tick.0 >= retry_at {
-                if let Some((end, inline_pio, inline_dma, spi_wired)) = self.cpu_only_window(limit)
-                {
+                let window = if stopped {
+                    self.gated_window(limit)
+                } else {
+                    self.window_with::<false>(limit)
+                };
+                if let Some((end, inline_pio, inline_dma, spi_wired)) = window {
                     let start = self.current_tick.0;
-                    if self.periph.clocks.off != 0 {
+                    if stopped && self.periph.clocks.off != 0 {
                         self.periph
                             .defer(self.periph.clocks.off, start, end.0 - start);
                     }
@@ -3871,7 +3884,8 @@ impl Rp2040System {
                 backoff = (backoff * 2).clamp(1, Self::MAX_WINDOW_BACKOFF);
                 retry_at = self.current_tick.0 + backoff;
             }
-            if self.step_one().is_none() {
+            // Dormancy was handled at the top of the loop.
+            if self.step_awake().is_none() {
                 break;
             }
         }
@@ -4784,6 +4798,11 @@ impl Rp2040System {
         self.profile.inc_irq_checks();
     }
 
+    #[cold]
+    #[inline(never)]
+    fn gated_window(&self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
+        self.window_with::<true>(limit)
+    }
     /// Maximum ticks per CPU-only batch. Correctness does not depend on it
     /// (the window already stops before every deadline); it only bounds
     /// how long the window's preconditions go unrechecked.
@@ -4829,15 +4848,13 @@ impl Rp2040System {
     /// or a routing-register change uses MMIO, ending the batch on that tick.
     /// Other conditions can likewise change only through MMIO / fault /
     /// exception return, which takes the full tail for that tick.
-    fn cpu_only_window(&self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
-        let off = self.periph.clocks.off;
-        if (off != 0
+    #[inline(always)]
+    fn window_with<const GATED: bool>(&self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
+        let off = if GATED { self.periph.clocks.off } else { 0 };
+        if off != 0
             && (!self.periph.clocks.asleep
                 || self.periph.pwm.has_any_enabled()
-                || pio_next_due(&self.periph) != u64::MAX))
-            || (self.core0.is_sleeping()
-                && self.core0.scs.scb.scr() & 4 != 0
-                && self.dma.has_active_channels())
+                || pio_next_due(&self.periph) != u64::MAX)
         {
             return None;
         }
@@ -4850,6 +4867,10 @@ impl Rp2040System {
             return None;
         }
         if sleeping_dma {
+            // The sleep clocks take over on the tick that ends the last transfer.
+            if self.core0.scs.scb.scr() & 4 != 0 {
+                return None;
+            }
             if self.periph.io_bank0.irq_enabled() || self.periph.pwm.has_any_enabled() {
                 return None;
             }
@@ -6593,8 +6614,14 @@ impl Rp2040System {
     }
     #[cold]
     #[inline(never)]
-    fn step_dormant(&mut self) -> bool {
-        self.wait_dormant(Tick(self.current_tick.0.saturating_add(1)))
+    fn step_stopped(&mut self) -> Option<Tick> {
+        if self.halted {
+            None
+        } else if self.wait_dormant(Tick(self.current_tick.0.saturating_add(1))) {
+            Some(self.current_tick)
+        } else {
+            self.step_awake()
+        }
     }
     #[cold]
     #[inline(never)]
@@ -10053,7 +10080,10 @@ mod tests {
         let mut sys = settled_fifo_irq15();
         sys.core0.scs.nvic.clear_pending(15);
         assert!(sys.any_irq_line_asserted());
-        assert!(sys.cpu_only_window(Tick(sys.current_tick.0 + 8)).is_none());
+        assert!(
+            sys.window_with::<false>(Tick(sys.current_tick.0 + 8))
+                .is_none()
+        );
         sys.run_until(Tick(sys.current_tick.0 + 1));
         assert_ne!(sys.core0.scs.nvic.pending() & (1 << 15), 0);
     }
