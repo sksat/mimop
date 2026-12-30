@@ -26,6 +26,13 @@ impl Rp2040System {
         let routed = self.dma.has_irq_enabled();
         let mut irq = false;
         let mut pio = pio_next_due(&self.periph);
+        // §2.19, §3.2. Local DMA writes leave the mux, pads and other
+        // GPIO drivers stable. Keep full settlement for overrides,
+        // retained levels and externally observed SPI transitions.
+        let mut quiet = (pio < end.0
+            && !self.periph.io_bank0.needs_precise_gpio()
+            && !self.periph.spi_bus.has_devices())
+        .then(|| QuietGpioResolve::new(&self.periph));
         'window: while self.current_tick < end && !self.dma.has_pending_settle() {
             let Some((mut ch, mut t)) = self
                 .dma
@@ -35,7 +42,7 @@ impl Rp2040System {
                 if self.current_tick == end {
                     break;
                 }
-                self.sleeping_pio(&mut pio, &mut blocked);
+                self.sleeping_pio(&mut pio, &mut blocked, quiet.as_mut());
                 self.current_tick.advance_one();
                 continue;
             };
@@ -123,7 +130,7 @@ impl Rp2040System {
                 }
 
                 if self.current_tick.0 == pio {
-                    self.sleeping_pio(&mut pio, &mut blocked);
+                    self.sleeping_pio(&mut pio, &mut blocked, quiet.as_mut());
                 }
                 if routed && self.dma.ints0() | self.dma.ints1() != 0 {
                     irq = true;
@@ -246,9 +253,19 @@ impl Rp2040System {
 
     // RP2040 §2.5.3, §3.2. FIFO changes affect the next grant.
     // Preserve pad overrides and both SM blocks' common input sample.
-    fn sleeping_pio(&mut self, next: &mut u64, blocked: &mut u32) {
+    fn sleeping_pio(
+        &mut self,
+        next: &mut u64,
+        blocked: &mut u32,
+        quiet: Option<&mut QuietGpioResolve>,
+    ) {
         self.step_due_pio();
-        self.settle_gpio();
+        if let Some(quiet) = quiet {
+            quiet.settle(&mut self.periph, &mut self.resolved_gpio, &mut self.profile);
+            self.effects.gpio_dirty = false;
+        } else {
+            self.settle_gpio();
+        }
         #[cfg(test)]
         shadow::compare(self, Tick(self.current_tick.0 + 1));
         *next = pio_next_due(&self.periph);

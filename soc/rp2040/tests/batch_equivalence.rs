@@ -7206,3 +7206,16 @@ fn dma_sleeping_retrigger_from_memory() {
         assert_eq!(s.dma.last_writer(), Some(7));
     }
 }
+
+#[test]
+fn dma_sleeping_pio_feedback() {
+    for override_bits in [0, 2 << 8] {
+        let mut s = control_blocks(&[(96, false)], false, false);
+        s.write_io_bank0(0x4001_4004, 6 | override_bits);
+        pio_program(&mut s, 0, &[0xe081, 0xe001, 0xe000, 0xe080], 1);
+        pio_program(&mut s, 1, &[0x20a0, 0x4001, 0x2020, 0x4001], 2);
+        s.step_one();
+        let s = control_slices(s, &[1, 7, 3, 51]);
+        assert!(s.batched_ticks() > 0);
+    }
+}
