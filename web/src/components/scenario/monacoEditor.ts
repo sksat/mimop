@@ -25,8 +25,17 @@ export function createMonacoEditor(host: HTMLElement, value: string): ScenarioEd
   const model = monaco.editor.createModel(value, "typescript", monaco.Uri.parse("file:///scenario.ts"));
   const editor = monaco.editor.create(host, {
     model,
+    ariaLabel: "Scenario source. Press Ctrl+M, or Ctrl+Shift+M on macOS, to move focus with Tab.",
     automaticLayout: true,
     minimap: { enabled: false },
+    fontSize: 12,
+    folding: false,
+    glyphMargin: false,
+    lineNumbersMinChars: 3,
+    lineDecorationsWidth: 8,
+    scrollBeyondLastLine: false,
+    overviewRulerLanes: 0,
+    wordWrap: "on",
     theme: themeName(),
   });
   const themeObserver = new MutationObserver(() => monaco.editor.setTheme(themeName()));

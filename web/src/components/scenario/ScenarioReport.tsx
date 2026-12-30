@@ -17,6 +17,7 @@ interface Props {
 export function ScenarioReport({ scenario, tick, sysClkHz, outcome, onJump }: Props) {
   const failure = outcome?.failure;
   const diagnostics = diagnosticsOf(scenario.diagnostics);
+  if (scenario.status === "idle" && !scenario.error && diagnostics.length === 0) return null;
   function siteButton(site: Site, key: string) {
     return <button key={key} type="button" className="scenario-site" onClick={() => onJump(site)}>
       scenario.ts:{site.line}:{site.column}

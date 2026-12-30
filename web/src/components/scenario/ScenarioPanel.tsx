@@ -59,8 +59,10 @@ export function ScenarioPanel(props: Props) {
   const seedValue = parseSeed(seed);
   const limitTicks = parseLimit(limit, props.sysClkHz);
   const busy = props.scenario.status === "running" || props.scenario.status === "loading-module";
+  // An editor nobody has typed in is not a mistake yet.
+  const diagnostics = useMemo(() => source.trim() ? props.scenario.diagnostics : [], [props.scenario.diagnostics, source]);
   const markers = useMemo(() => {
-    const items = diagnosticsOf(props.scenario.diagnostics);
+    const items = diagnosticsOf(diagnostics);
     if (source === runSourceRef.current && failure?.site) {
       items.push({
         line: failure.site.line,
@@ -69,7 +71,7 @@ export function ScenarioPanel(props: Props) {
       });
     }
     return items;
-  }, [props.scenario.diagnostics, failure, source]);
+  }, [diagnostics, failure, source]);
 
   useEffect(() => {
     sourceRef.current = source;
@@ -181,11 +183,6 @@ export function ScenarioPanel(props: Props) {
         {selected && !selected.sampleId && <span className="scenario-guidance">This example needs its own firmware ELF. See the comment at the top.</span>}
         {pairedSample && props.loadedSampleId !== pairedSample.id && <button type="button" className="btn" disabled={busy || props.running} onClick={() => void props.loadSample(pairedSample)}>Load firmware sample</button>}
       </div>
-      <details className="scenario-guidance"><summary>Editor help</summary>
-        <p>Type diagnostics guide editing; execution strips types.</p>
-        <p>Tab inserts a tab; press Ctrl+M (macOS: Ctrl+Shift+M) to move focus with Tab.</p>
-        <p>Runs from reset. The board stays at the end state.</p>
-      </details>
       {editorFailed && <p className="scenario-row" role="status">
         The code editor could not be loaded.
         <button type="button" className="btn" onClick={() => location.reload()}>Reload page</button>
@@ -197,13 +194,11 @@ export function ScenarioPanel(props: Props) {
         <input id="scenario-seed" inputMode="numeric" value={seed} onChange={(event) => setSeed(event.target.value)} aria-invalid={seedValue === null} />
         <label htmlFor="scenario-limit">Limit</label>
         <input id="scenario-limit" placeholder="10s default" value={limit} onChange={(event) => setLimit(event.target.value)} aria-invalid={limitTicks === null} />
+        {!busy && <button type="button" className="btn" title="Runs from reset and stops the board at the end" disabled={runDisabled} onClick={() => { runSourceRef.current = source; props.runScenario(source, { seed: seedValue!, limitTicks: limitTicks ?? undefined }); }}>Run scenario</button>}
       </div>
       {seedValue === null && <p role="alert">Seed must be a decimal u64.</p>}
       {limitTicks === null && <p role="alert">Limit must be a nonnegative time in ms or s.</p>}
-      <div className="scenario-row">
-        {!busy && <button type="button" className="btn" disabled={runDisabled} onClick={() => { runSourceRef.current = source; props.runScenario(source, { seed: seedValue!, limitTicks: limitTicks ?? undefined }); }}>Run scenario</button>}
-      </div>
-      <ScenarioReport scenario={props.scenario} tick={props.tick} sysClkHz={props.sysClkHz} outcome={outcome} onJump={jump} />
+      <ScenarioReport scenario={{ ...props.scenario, diagnostics }} tick={props.tick} sysClkHz={props.sysClkHz} outcome={outcome} onJump={jump} />
     </div>}
   </section>;
 }

@@ -3,7 +3,7 @@ import { boardButton, chooseBoard, loadExample, run, pause, uartText } from "./a
 
 test("Blink starts in one action with the open terminal", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("button", { name: "Run Blink" })).toBeEnabled();
+  await expect(page.locator(".workbench:not([inert])")).toBeVisible();
   await page.getByRole("button", { name: "Run Blink" }).press("Enter");
   await expect(page.getByRole("button", { name: "Pause" })).toBeFocused();
   await expect(page.getByRole("combobox", { name: "Speed" })).toHaveValue("1");
@@ -104,6 +104,7 @@ for (const width of [390, 899, 900, 1024, 1199, 1200, 1280, 1440]) {
   test(`tools and terminal at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/?board=pico");
+    await expect(page.locator(".workbench:not([inert])")).toBeVisible();
     if (width < 900) await page.getByRole("button", { name: "Terminal", exact: true }).click();
     await expect(page.getByRole("button", { name: /^UART0/ })).toBeVisible();
     const board = page.locator("[data-board-art]");

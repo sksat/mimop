@@ -124,7 +124,7 @@ test("shares a scenario without starting it on open", async ({ page, context, br
     await expect(opened.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
     await expectMonaco(opened);
     await expect(opened.locator(".monaco-editor .view-lines")).toContainText(source);
-    await expect(opened.locator(".scenario-result strong")).toHaveText("Idle");
+    await expect(opened.locator(".scenario-result")).toHaveCount(0);
     await expect(opened.locator(".tick-display .tick-value").first()).toHaveText("0");
     await opened.waitForTimeout(500);
     await expect(opened.locator(".tick-display .tick-value").first()).toHaveText("0");

@@ -8,11 +8,16 @@ const tabs: Record<string, DebugTab[]> = {
 };
 export type View = "Board" | "Terminal" | "CPU" | "Peripherals" | "Scenario" | "More";
 
-function savedHeight() {
+const initialHeights: Partial<Record<View, number>> = { Peripherals: 520, Scenario: 620 };
+const heightKey = (view: View) => `mimop-tool-height-${view}`;
+function savedHeight(view: View) {
+  const initial = initialHeights[view] ?? 320;
   try {
-    return Number(localStorage.getItem("mimop-tool-height")) || 320;
-  } catch { return 320; }
+    return Number(localStorage.getItem(heightKey(view))) || initial;
+  } catch { return initial; }
 }
+/** Leaves the terminal readable below the tool. */
+const maxHeight = () => Math.max(160, window.innerHeight - 270);
 
 export function Dock({ emu, view, select, children, terminal }: {
   emu: ReturnType<typeof useEmulatorWorker>;
@@ -21,7 +26,8 @@ export function Dock({ emu, view, select, children, terminal }: {
   children: ReactNode;
   terminal: ReactNode;
 }) {
-  const [height, setHeight] = useState(savedHeight);
+  const [heights, setHeights] = useState<Partial<Record<View, number>>>({});
+  const height = Math.min(heights[view] ?? savedHeight(view), maxHeight());
   const toolbar = useRef<HTMLElement>(null);
   const active = view !== "Board" && view !== "Terminal";
   const close = () => {
@@ -29,9 +35,9 @@ export function Dock({ emu, view, select, children, terminal }: {
     select("Board");
   };
   function resize(value: number) {
-    const next = Math.max(160, Math.min(value, window.innerHeight - 290));
-    setHeight(next);
-    try { localStorage.setItem("mimop-tool-height", String(next)); } catch { /* Optional preference. */ }
+    const next = Math.max(160, Math.min(value, maxHeight()));
+    setHeights(old => ({ ...old, [view]: next }));
+    try { localStorage.setItem(heightKey(view), String(next)); } catch { /* Optional preference. */ }
   }
   return <aside className="dock" data-active={active}>
     <nav ref={toolbar} aria-label="Tools">
@@ -51,7 +57,7 @@ export function Dock({ emu, view, select, children, terminal }: {
       {view === "Scenario" && <button autoFocus className="scenario-close" onClick={close} aria-label="Close scenario"><Icon name="close" /></button>}
       {children}
     </div>
-    {active && <div role="separator" tabIndex={0} aria-label="Tool height" aria-valuenow={height} aria-valuemin={160} aria-valuemax={Math.max(160, window.innerHeight - 290)}
+    {active && <div role="separator" tabIndex={0} aria-label="Tool height" aria-valuenow={height} aria-valuemin={160} aria-valuemax={maxHeight()}
       onKeyDown={e => {
         if (e.key === "ArrowDown" || e.key === "ArrowUp") {
           e.preventDefault();

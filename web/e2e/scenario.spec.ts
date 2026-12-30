@@ -138,3 +138,26 @@ test("offers a reload when the editor cannot be fetched", async ({ page }) => {
   await expectMonaco(page);
   await expect(page.locator(".monaco-editor .view-lines")).toContainText("// kept");
 });
+
+test("the editor fills the tool and follows its drag handle", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/?board=pico");
+  await page.getByRole("button", { name: "Scenario", exact: true }).click();
+  await expectMonaco(page);
+  const height = async () => (await page.locator(".monaco-editor").first().boundingBox())!.height;
+  await expect.poll(height).toBeGreaterThan(380);
+  const before = await height();
+  const handle = (await page.getByRole("separator", { name: "Tool height" }).boundingBox())!;
+  const x = handle.x + handle.width / 2;
+  const y = handle.y + handle.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 100, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(async () => Math.abs(before - 100 - await height())).toBeLessThan(5);
+  const smaller = await height();
+  await page.reload();
+  await page.getByRole("button", { name: "Scenario", exact: true }).click();
+  await expectMonaco(page);
+  await expect.poll(async () => Math.abs(smaller - await height())).toBeLessThan(3);
+});
