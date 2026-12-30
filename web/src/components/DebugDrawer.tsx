@@ -5,6 +5,8 @@ import { parseDebugSnapshot } from "./debugSnapshot";
 
 export type DebugTab = "profile" | "dma" | "pio" | "cpu";
 
+const tabLabels: Record<DebugTab, string> = { cpu: "Registers", profile: "Profile", dma: "DMA", pio: "PIO" };
+
 interface DebugDrawerProps {
   /** Raw envelope JSON string from the worker (null before first arrival). */
   debugSnapshotRaw: string | null;
@@ -100,15 +102,29 @@ export function DebugDrawer({
       aria-labelledby="debug-drawer-title"
     >
       <div className="debug-drawer-header">
-        <h2 className="debug-drawer-title" id="debug-drawer-title">
+        <h2 className="visually-hidden" id="debug-drawer-title">
           Debug snapshot
         </h2>
-        {envelope && (
-          <div className="debug-drawer-meta">
-            <span>board: {envelope.board}</span>
-            <span>tick: {envelope.tick}</span>
-          </div>
-        )}
+        <nav className="debug-drawer-tabs" role="tablist">
+          {tabs.map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              role="tab"
+              id={`debug-drawer-tab-${tab}`}
+              aria-selected={activeTab === tab}
+              aria-controls={`debug-drawer-tabpanel-${tab}`}
+              className={
+                activeTab === tab
+                  ? "debug-drawer-tab debug-drawer-tab-active"
+                  : "debug-drawer-tab"
+              }
+              onClick={() => setActiveTab(tab)}
+            >
+              {tabLabels[tab]}
+            </button>
+          ))}
+        </nav>
         <button
           ref={closeRef}
           type="button"
@@ -119,26 +135,6 @@ export function DebugDrawer({
           <Icon name="close" />
         </button>
       </div>
-      <nav className="debug-drawer-tabs" role="tablist">
-        {tabs.map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            role="tab"
-            id={`debug-drawer-tab-${tab}`}
-            aria-selected={activeTab === tab}
-            aria-controls={`debug-drawer-tabpanel-${tab}`}
-            className={
-              activeTab === tab
-                ? "debug-drawer-tab debug-drawer-tab-active"
-                : "debug-drawer-tab"
-            }
-            onClick={() => setActiveTab(tab)}
-          >
-            {tab.toUpperCase()}
-          </button>
-        ))}
-      </nav>
       <div
         className="debug-drawer-body"
         role="tabpanel"

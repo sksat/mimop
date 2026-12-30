@@ -99,8 +99,9 @@ test("firmware, settings, sharing, connections, timeline and inspection tools", 
   await click("Peripherals");
   await page.getByRole("tab", { name: "DMA" }).click();
   await page.getByRole("tab", { name: "PIO" }).click();
-  await click("More");
-  await expect(page.getByRole("tab", { name: "PROFILE" })).toBeVisible();
+  await click("CPU");
+  await expect(page.getByRole("tab", { name: "Registers" })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "Profile" }).click();
   await click("Scenario");
   await expect(page.getByRole("button", { name: "Run scenario" })).toBeVisible();
 });

@@ -4,9 +4,9 @@ import { DebugDrawer, type DebugTab } from "../components/DebugDrawer";
 import type { useEmulatorWorker } from "../hooks/useEmulatorWorker";
 
 const tabs: Record<string, DebugTab[]> = {
-  CPU: ["cpu"], Peripherals: ["dma", "pio"], More: ["profile"],
+  CPU: ["cpu", "profile"], Peripherals: ["dma", "pio"],
 };
-export type View = "Board" | "Terminal" | "CPU" | "Peripherals" | "Scenario" | "More";
+export type View = "Board" | "Terminal" | "CPU" | "Peripherals" | "Scenario";
 
 const initialHeights: Partial<Record<View, number>> = { Peripherals: 520, Scenario: 620 };
 const heightKey = (view: View) => `mimop-tool-height-${view}`;
@@ -41,7 +41,7 @@ export function Dock({ emu, view, select, children, terminal }: {
   }
   return <aside className="dock" data-active={active}>
     <nav ref={toolbar} aria-label="Tools">
-      {(["Board", "Terminal", "CPU", "Peripherals", "Scenario", "More"] as const).map(name =>
+      {(["Board", "Terminal", "CPU", "Peripherals", "Scenario"] as const).map(name =>
         <button key={name} className={name === "Board" || name === "Terminal" ? "mobile" : ""}
           aria-pressed={view === name}
           onClick={() => select(name === view ? "Board" : name)}>{name}</button>)}
