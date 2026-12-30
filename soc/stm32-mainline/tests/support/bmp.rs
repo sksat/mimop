@@ -1,6 +1,7 @@
 use mimop_cortex_m::debug::DebugExecution;
 use mimop_core::arm::core_debug::*;
-use mimop_stm32_mainline::bmp::{DapTarget, Target, serve};
+use mimop_stm32_mainline::bmp::{DapTarget, Target};
+use mimop_bmp::serve;
 #[test]
 fn discovery_locked_array_and_sram_bkpt() {
     let mut sys = System::new(INIT);

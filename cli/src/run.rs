@@ -1,3 +1,5 @@
+mod debug;
+use debug::run_gdb_server;
 use std::path::PathBuf;
 
 use crate::limit::{Limit, position};
@@ -663,12 +665,16 @@ impl CliBoard for PicoSystem {
     }
     fn bmp_session(&mut self, port: u16, keep_alive: bool, until: Limit) -> Result<(), String> {
         let loaded = std::mem::replace(self.soc_mut(), Rp2040System::new());
-        *self.soc_mut() = mimop_rp2040::bmp_server::listen_limited(
-            loaded,
+        *self.soc_mut() = debug::listen_bmp(
+            mimop_rp2040::bmp_server::Target::new(
+                loaded,
+                keep_alive,
+                until.due(&mimop_wave::time::Timeline::new(0, self.sys_clk_hz())),
+            ),
             port,
             keep_alive,
-            until.due(&mimop_wave::time::Timeline::new(0, self.sys_clk_hz())),
-        )?;
+        )?
+        .into_system();
         Ok(())
     }
 
@@ -764,12 +770,16 @@ impl CliBoard for XiaoRp2040System {
     }
     fn bmp_session(&mut self, port: u16, keep_alive: bool, until: Limit) -> Result<(), String> {
         let loaded = std::mem::replace(self.soc_mut(), Rp2040System::new());
-        *self.soc_mut() = mimop_rp2040::bmp_server::listen_limited(
-            loaded,
+        *self.soc_mut() = debug::listen_bmp(
+            mimop_rp2040::bmp_server::Target::new(
+                loaded,
+                keep_alive,
+                until.due(&mimop_wave::time::Timeline::new(0, self.sys_clk_hz())),
+            ),
             port,
             keep_alive,
-            until.due(&mimop_wave::time::Timeline::new(0, self.sys_clk_hz())),
-        )?;
+        )?
+        .into_system();
         Ok(())
     }
 
@@ -1003,7 +1013,8 @@ macro_rules! stm32_bmp_session {
                     until.due(&clock)
                 }) as Box<dyn FnMut(u64, u64) -> u64>),
             };
-            *self.soc_mut() = $bmp(loaded, port, keep_alive, limit, deadline)?;
+            *self.soc_mut() =
+                debug::listen_bmp($bmp(loaded, limit, deadline), port, keep_alive)?.into_system();
             Ok(())
         }
     };
@@ -1052,43 +1063,43 @@ stm32_cli_board!(
     NucleoF411reSystem,
     "Nucleo-F411RE",
     || { mimop_stm32f411::system::Stm32f411System::new(None) },
-    mimop_stm32f411::system::bmp::listen_limited
+    mimop_stm32f411::system::bmp::Target::with_limit
 );
 stm32_cli_board!(
     NucleoF446reSystem,
     "Nucleo-F446RE",
     || { mimop_stm32f446::system::Stm32f446System::new(None) },
-    mimop_stm32f411::system::bmp::listen_limited
+    mimop_stm32f411::system::bmp::Target::with_limit
 );
 stm32_cli_board!(
     NucleoH743zi2System,
     "Nucleo-H743ZI2",
     || { mimop_stm32h743::system::Stm32h743System::new(None) },
-    mimop_stm32h743::system::bmp::listen_limited
+    mimop_stm32h743::system::bmp::Target::with_limit
 );
 stm32_cli_board!(
     NucleoH753ziSystem,
     "Nucleo-H753ZI",
     || { mimop_stm32h743::system::Stm32h743System::with_part(mimop_stm32h743::Part::H753, None) },
-    mimop_stm32h743::system::bmp::listen_limited
+    mimop_stm32h743::system::bmp::Target::with_limit
 );
 stm32_cli_board!(
     BluePillSystem,
     "Blue Pill",
     || { mimop_stm32f103::system::Stm32f103System::new(None) },
-    mimop_stm32f103::system::bmp::listen_limited
+    mimop_stm32f103::system::bmp::Target::with_limit
 );
 stm32_cli_board!(
     NucleoL476rgSystem,
     "Nucleo-L476RG",
     || { mimop_stm32l476::system::Stm32l476System::new(true) },
-    mimop_stm32l476::system::bmp::listen_limited
+    mimop_stm32l476::system::bmp::Target::with_limit
 );
 
 impl CliBoard for NucleoG071rbSystem {
     stm32_bmp_session!(
         || mimop_stm32g071::system::Stm32g071System::new(None),
-        mimop_stm32g071::system::bmp::listen_limited
+        mimop_stm32g071::system::bmp::Target::with_limit
     );
 
     fn last_watchdog_reset(&self) -> Option<(&'static str, Tick)> {
@@ -2696,45 +2707,6 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
             }
             failure.exit_code
         }
-    }
-}
-
-fn run_gdb_server<T: mimop_gdb::GdbDebuggee>(
-    soc: &mut T,
-    fresh: impl FnOnce() -> T,
-    port: u16,
-) -> Result<(), String> {
-    use gdbstub::stub::{DisconnectReason, GdbStub};
-    use mimop_gdb::{EventLoop, GdbTarget};
-    use std::net::TcpListener;
-
-    let addr = format!("127.0.0.1:{}", port);
-    let listener = TcpListener::bind(&addr).map_err(|e| format!("bind failed: {}", e))?;
-    let bound = listener.local_addr().map_err(|e| e.to_string())?;
-    eprintln!("Waiting for GDB connection on {bound}...");
-    let (stream, peer) = listener
-        .accept()
-        .map_err(|e| format!("accept failed: {}", e))?;
-    eprintln!("GDB connected from {}", peer);
-
-    let mut target = GdbTarget::new(std::mem::replace(soc, fresh()));
-    let session = GdbStub::new(stream).run_blocking::<EventLoop<T, _>>(&mut target);
-    *soc = target.sys;
-    match session {
-        Ok(reason) => {
-            match reason {
-                DisconnectReason::Disconnect => eprintln!("GDB client disconnected."),
-                DisconnectReason::TargetExited(code) => {
-                    eprintln!("Target exited with code {}", code)
-                }
-                DisconnectReason::TargetTerminated(sig) => {
-                    eprintln!("Target terminated with signal {:?}", sig)
-                }
-                DisconnectReason::Kill => eprintln!("GDB kill command received."),
-            }
-            Ok(())
-        }
-        Err(e) => Err(format!("GDB server error: {e:?}")),
     }
 }
 

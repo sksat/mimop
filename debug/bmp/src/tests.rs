@@ -96,3 +96,12 @@ fn absent_ap_is_raz_wi() {
     assert_eq!(s.ap_read(5, 0xfc), 0);
     assert!(!s.dap.fault);
 }
+
+#[test]
+fn recover_target_after_write_error() {
+    let mut server = BmpServer::new(Mock, &b"!HC#"[..], &mut [][..]);
+    assert!(server.run().unwrap_err().starts_with("write error"));
+    let mut out = vec![];
+    serve(server.into_target(), &b"!HC#"[..], &mut out).unwrap();
+    assert_eq!(out, b"&K3#");
+}

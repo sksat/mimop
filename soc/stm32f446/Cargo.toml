@@ -22,6 +22,7 @@ mimop-stm32-mainline = { path = "../stm32-mainline", version = "0.1.0" }
 mimop-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
 
 [dev-dependencies]
+mimop-bmp = { path = "../../debug/bmp", version = "0.1.0" }
 mimop-core = { path = "../../core", version = "0.1.0" }
 roxmltree = "0.21.2"
 mimop-testkit = { path = "../../testkit" }

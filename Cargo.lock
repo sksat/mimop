@@ -1855,6 +1855,7 @@ dependencies = [
  "mimop-arduino-uno",
  "mimop-atmega328p",
  "mimop-blue-pill",
+ "mimop-bmp",
  "mimop-circuit",
  "mimop-core",
  "mimop-coverage",
@@ -2294,7 +2295,6 @@ dependencies = [
 name = "mimop-stm32-mainline"
 version = "0.1.0"
 dependencies = [
- "mimop-bmp",
  "mimop-core",
  "mimop-cortex-m",
  "object 0.38.1",
@@ -2306,6 +2306,7 @@ name = "mimop-stm32f103"
 version = "0.1.0"
 dependencies = [
  "gdbstub",
+ "mimop-bmp",
  "mimop-core",
  "mimop-cortex-m",
  "mimop-gdb",
@@ -2322,6 +2323,7 @@ dependencies = [
 name = "mimop-stm32f411"
 version = "0.1.0"
 dependencies = [
+ "mimop-bmp",
  "mimop-core",
  "mimop-cortex-m",
  "mimop-peripheral-ip",
@@ -2337,6 +2339,7 @@ dependencies = [
 name = "mimop-stm32f446"
 version = "0.1.0"
 dependencies = [
+ "mimop-bmp",
  "mimop-core",
  "mimop-cortex-m",
  "mimop-stm32-mainline",
@@ -2350,6 +2353,7 @@ name = "mimop-stm32g071"
 version = "0.1.0"
 dependencies = [
  "gdbstub",
+ "mimop-bmp",
  "mimop-core",
  "mimop-cortex-m",
  "mimop-gdb",
@@ -2386,6 +2390,7 @@ dependencies = [
 name = "mimop-stm32l476"
 version = "0.1.0"
 dependencies = [
+ "mimop-bmp",
  "mimop-core",
  "mimop-cortex-m",
  "mimop-peripheral-ip",

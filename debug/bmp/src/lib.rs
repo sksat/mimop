@@ -13,7 +13,7 @@
 //! Phase G-7.
 
 use std::io::{BufReader, BufWriter, Read, Write};
-use std::net::TcpListener;
+
 /// BMP remote protocol response start/end markers.
 const RESPONSE_START: u8 = b'&';
 const RESPONSE_END: u8 = b'#';
@@ -81,51 +81,6 @@ impl Default for DapState {
     }
 }
 
-/// Run a BMP remote server on the given port.
-///
-/// Blocks until the client disconnects or an error occurs.
-/// Returns the final system state.
-pub fn run_bmp_server<T: DapTarget + DebugExecution>(sys: T, port: u16) -> Result<T, String> {
-    listen(sys, port, false)
-}
-
-pub fn listen<T: DapTarget + DebugExecution>(
-    mut sys: T,
-    port: u16,
-    keep_alive: bool,
-) -> Result<T, String> {
-    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("BMP bind: {e}"))?;
-    let addr = listener.local_addr().map_err(|e| e.to_string())?;
-    eprintln!("BMP: waiting for connection on {addr}...");
-    listener
-        .set_nonblocking(keep_alive)
-        .map_err(|e| e.to_string())?;
-    loop {
-        let (stream, peer) = match listener.accept() {
-            Ok(pair) => pair,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                if !sys.poll() {
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                }
-                continue;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(format!("BMP accept: {e}")),
-        };
-        eprintln!("BMP: connected from {peer}");
-        stream.set_nonblocking(true).map_err(|e| e.to_string())?;
-        let reader = stream.try_clone().map_err(|e| e.to_string())?;
-        if !keep_alive {
-            return serve(sys, reader, stream);
-        }
-        // Transport faults belong to one probe session. Halt and FPB state belong to the target.
-        let mut server = BmpServer::new(sys, reader, stream);
-        if let Err(e) = server.run() {
-            eprintln!("BMP: {e}")
-        }
-        sys = server.sys;
-    }
-}
 pub fn serve<T: DapTarget + DebugExecution, R: Read, W: Write>(
     sys: T,
     reader: R,
@@ -157,7 +112,11 @@ impl<T: DapTarget + DebugExecution, R: Read, W: Write> BmpServer<T, R, W> {
     pub fn poll(&mut self) -> bool {
         self.sys.poll()
     }
-    fn run(&mut self) -> Result<(), String> {
+    /// Preserve target state across reconnects, even after a stream error.
+    pub fn into_target(self) -> T {
+        self.sys
+    }
+    pub fn run(&mut self) -> Result<(), String> {
         let mut rx_buf = Vec::new();
         let mut in_command = false;
 

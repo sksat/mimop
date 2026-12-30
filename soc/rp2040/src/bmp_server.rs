@@ -15,35 +15,7 @@ const MEM_AP_BASE: u32 = 1;
 const MEM_AP_CFG: u32 = 0;
 
 use mimop_cortex_m::debug::{Ap, DapTarget, DebugExecution};
-pub fn run_bmp_server(sys: Rp2040System, port: u16) -> Result<Rp2040System, String> {
-    listen(sys, port, None)
-}
-
-pub fn listen(sys: Rp2040System, port: u16, until: Option<u64>) -> Result<Rp2040System, String> {
-    listen_limited(sys, port, until.is_some(), until.unwrap_or(u64::MAX))
-}
-
-pub fn listen_limited(
-    sys: Rp2040System,
-    port: u16,
-    keep_alive: bool,
-    limit: u64,
-) -> Result<Rp2040System, String> {
-    mimop_bmp::listen(
-        Target {
-            sys,
-            dfsr: [0; 2],
-            core1_fpb: Rp2040FpbUnit::new(),
-            selected: 0,
-            running: keep_alive,
-            limit,
-        },
-        port,
-        keep_alive,
-    )
-    .map(|t| t.sys)
-}
-struct Target {
+pub struct Target {
     core1_fpb: Rp2040FpbUnit,
     limit: u64,
     sys: Rp2040System,
@@ -52,6 +24,20 @@ struct Target {
     selected: usize,
 }
 impl Target {
+    pub fn new(sys: Rp2040System, running: bool, limit: u64) -> Self {
+        Self {
+            sys,
+            dfsr: [0; 2],
+            core1_fpb: Rp2040FpbUnit::new(),
+            selected: 0,
+            running,
+            limit,
+        }
+    }
+    pub fn into_system(self) -> Rp2040System {
+        self.sys
+    }
+
     fn any_running(&self) -> bool {
         !DebugTarget::is_halted(&self.sys, 0)
             || (self.sys.core1.is_running() && !DebugTarget::is_halted(&self.sys, 1))

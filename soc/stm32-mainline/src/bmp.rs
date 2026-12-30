@@ -1,5 +1,5 @@
 //! STM32 SWD target. Debugger-local registers are outside guest snapshots.
-pub use mimop_bmp::serve;
+
 use mimop_core::{
     arm::core_debug::*,
     debug::{BreakpointId, DebugTarget, StopReason, arm_reg},
@@ -315,31 +315,23 @@ impl<S: Machine> DebugExecution for Target<S> {
     }
 }
 
-pub fn run_bmp_server<S: Machine>(sys: S, port: u16) -> Result<S, String> {
-    listen(sys, port, None)
+impl<S: Machine> Target<S> {
+    pub fn with_limit(
+        system: S,
+        limit: u64,
+        deadline: Option<Box<dyn FnMut(u64, u64) -> u64>>,
+    ) -> Self {
+        let mut target = Self::new(system);
+        target.limit = limit;
+        target.deadline = deadline;
+        target
+    }
+    pub fn into_system(mut self) -> S {
+        self.enabled = false;
+        self.sync();
+        self.system
+    }
 }
-
-pub fn listen<S: Machine>(sys: S, port: u16, until: Option<u64>) -> Result<S, String> {
-    listen_limited(sys, port, until.is_some(), until.unwrap_or(u64::MAX), None)
-}
-
-pub fn listen_limited<S: Machine>(
-    sys: S,
-    port: u16,
-    keep_alive: bool,
-    limit: u64,
-    deadline: Option<Box<dyn FnMut(u64, u64) -> u64>>,
-) -> Result<S, String> {
-    let mut target = Target::new(sys);
-    target.limit = limit;
-    target.deadline = deadline;
-    mimop_bmp::listen(target, port, keep_alive).map(|mut t| {
-        t.enabled = false;
-        t.sync();
-        t.system
-    })
-}
-
 // ADIv5 ROM table with SCS, DWT and FPB/BPU discovery only.
 pub fn component(core: u32, a: u32) -> Option<u32> {
     let page = a & !4095;
