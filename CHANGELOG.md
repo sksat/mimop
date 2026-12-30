@@ -32,9 +32,12 @@ All crates in the workspace share one version and are released together.
   Connect I2C0 and I2C1 through GPIO pins or drive an external master
   from a script, replay or scenario. The board API returns ACKs and read data.
 - QingKe V4C and CH32X035F7P6 emulator crates with direct ELF loading,
-  PFIC, hardware register stacking, SysTick, GPIO and TIM2. An integration
-  test runs the unmodified ch32-hal `blinky` example and checks PB12
-  transitions, virtual timing and deterministic replay.
+  PFIC, hardware register stacking, SysTick, GPIO, TIM2, EXTI, USART1–4
+  (8N1) and USART byte transfers through DMA1. Integration tests exercise
+  the unmodified ch32-hal `blinky`, `uart_tx`, `uart_echo` and `exti`
+  examples through timed pad changes. Versioned snapshots preserve nested
+  interrupts and in-flight serial transfers. The emulator skips idle cycles
+  and reuses the Hazard3 instruction decode cache.
 
 - RP2040 and RP2350 DMA control blocks, simultaneous triggers, rings,
   byte swapping, checksum sniffing, pacing timers and priority scheduling.
