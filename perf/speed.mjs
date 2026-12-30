@@ -2,7 +2,7 @@
 //
 //   cargo build --release -p mimop && web/bindings/build-wasm.sh
 //   cargo run --profile profiling -p mimop-icount -- build-firmware --out /tmp/fw
-//   node perf/speed.mjs /tmp/fw
+//   node perf/speed.mjs /tmp/fw [only cases containing this text]
 //
 // "native" is `mimop run`, "browser" the same firmware in headless Chromium. Takes about two minutes on an idle machine.
 import { spawnSync } from "node:child_process";
@@ -24,9 +24,8 @@ const CASES = [
   ["Blink, busy-wait delay", "pico", sample("rp2040-blink")],
   ["Blink, busy-wait delay", "pico2", sample("rp2350-blink")],
   ["Blink, busy-wait delay", "arduino-uno", sample("uno-blink")],
-  ["FreeRTOS tasks", "pico2", `${fw}/rp2350/freertos.elf`],
-  ["FreeRTOS tasks", "nucleo-f411re", `${fw}/stm32f411/freertos.elf`],
-  ["FreeRTOS tasks", "nucleo-h743zi2", `${fw}/stm32h743/freertos.elf`],
+  // The FreeRTOS test firmware goes idle after a few milliseconds, so it would only measure sleeping.
+  ["FreeRTOS tasks at 10% CPU load", "pico2", `${fw}/rp2350/freertos_load.elf`],
   ["Ethernet, waiting for frames", "nucleo-h743zi2", sample("h743-eth-ping")],
   ["WS2812 LEDs over PIO and DMA", "pico", `${fw}/rp2040/dma_ws2812.elf`],
   ["WS2812 LEDs over PIO and DMA", "pico2", `${fw}/rp2350/dma_ws2812.elf`],
@@ -43,7 +42,7 @@ const median = (values) => values.sort((a, b) => a - b)[values.length >> 1];
 
 function wall(board, elf, ticks) {
   const start = performance.now();
-  const run = spawnSync(`${root}target/release/mimop`, ["run", elf, "--board", board, "--timeout", `${ticks}tick`], { stdio: ["ignore", "ignore", "pipe"] });
+  const run = spawnSync(`${process.env.CARGO_TARGET_DIR ?? `${root}target`}/release/mimop`, ["run", elf, "--board", board, "--timeout", `${ticks}tick`], { stdio: ["ignore", "ignore", "pipe"] });
   if (run.status) throw new Error(run.stderr.toString());
   return performance.now() - start;
 }
@@ -89,10 +88,11 @@ await page.goto(`http://127.0.0.1:${server.address().port}/`);
 
 const show = (speed) => speed >= 1000 ? ">1000x" : `${speed >= 10 ? Number(speed.toPrecision(2)) : speed.toFixed(1)}x`;
 console.log(`${cpus()[0].model}, Chromium ${browser.version()}\n`);
-console.log("| Firmware | Board | Clock | Native | Browser |\n|---|---|---|---|---|");
-for (const [name, board, elf] of CASES) {
+console.log("| Board | Firmware | Native | Browser |\n|---|---|---|---|");
+const only = process.argv[3];
+for (const [name, board, elf] of CASES.filter(([name]) => !only || name.includes(only))) {
   const { hz, rate } = await page.evaluate(inBrowser, [board, readFileSync(elf).toString("base64")]);
-  console.log(`| ${name} | \`${board}\` | ${hz / 1e6} MHz | ${show(native(board, elf) / hz)} | ${show(rate / hz)} |`);
+  console.log(`| \`${board}\` (${hz / 1e6} MHz) | ${name} | ${show(native(board, elf) / hz)} | ${show(rate / hz)} |`);
 }
 await browser.close();
 server.close();

@@ -1020,6 +1020,10 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
         std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
         std::fs::write(path, elf).map_err(|e| e.to_string())?;
     }
+    // Only perf/speed.mjs runs this one.
+    let load = firmware::build_rp2350_freertos_load(env!("CARGO_MANIFEST_DIR"))
+        .ok_or("missing toolchain for rp2350/freertos_load")?;
+    std::fs::write(out.join("rp2350/freertos_load.elf"), load).map_err(|e| e.to_string())?;
     let versions: Vec<String> = ["arm-none-eabi-gcc", "arm-none-eabi-as", "clang", "avr-ld"]
         .into_iter()
         .filter_map(|tool| {

@@ -650,3 +650,28 @@ fn freertos_step_and_batch_agree() {
         ],
     );
 }
+
+/// README.md states the speed of this firmware "at 10% CPU load".
+#[test]
+fn speed_firmware_keeps_a_ten_percent_load() {
+    let Some(elf) = mimop_testkit::firmware::build_rp2350_freertos_load(env!("CARGO_MANIFEST_DIR"))
+    else {
+        return;
+    };
+    let mut sys = Rp2350System::new();
+    sys.load_elf(&elf).unwrap();
+    sys.run_until(Tick(60_000_000));
+    let log = String::from_utf8(sys.periph.uart0.drain_tx()).unwrap();
+    let loads: Vec<u32> = log
+        .lines()
+        .filter_map(|line| {
+            line.split_once(" load=")?
+                .1
+                .strip_suffix("/1000")?
+                .parse()
+                .ok()
+        })
+        .collect();
+    assert!(loads.len() >= 3, "{log}");
+    assert!(loads.iter().all(|load| (90..=110).contains(load)), "{log}");
+}

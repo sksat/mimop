@@ -1571,6 +1571,17 @@ pub fn build_g071_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
 
 /// Build the RP2350 FreeRTOS integration firmware for tests and perf workloads.
 pub fn build_rp2350_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
+    rp2350_freertos(manifest_dir, None)
+}
+
+/// Build FreeRTOS tasks that keep the RP2350 busy for a fixed share of the time.
+pub fn build_rp2350_freertos_load(manifest_dir: &str) -> Option<Vec<u8>> {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let main = workspace.join("perf/firmware/freertos-load/main.c");
+    rp2350_freertos(manifest_dir, Some(main))
+}
+
+fn rp2350_freertos(manifest_dir: &str, main: Option<PathBuf>) -> Option<Vec<u8>> {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let kernel = workspace.join("third_party/freertos-kernel");
     if !kernel.join("tasks.c").exists() {
@@ -1593,7 +1604,7 @@ pub fn build_rp2350_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
     let port = kernel.join("portable/GCC/ARM_CM33_NTZ/non_secure");
     let sources = [
         dir.join("startup.s"),
-        dir.join("main.c"),
+        main.unwrap_or_else(|| dir.join("main.c")),
         dir.join("board.c"),
         dir.join("libc_min.c"),
         kernel.join("tasks.c"),
@@ -1608,7 +1619,7 @@ pub fn build_rp2350_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
     build_m33_project(&M33Project {
         sources: &refs,
         includes: &[dir, &kernel.join("include"), &port],
-        defines: &[],
+        defines: &["INCLUDE_xTaskDelayUntil=1"],
         linker_script: &dir.join("minimal.ld"),
     })
 }
