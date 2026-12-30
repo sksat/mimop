@@ -19,6 +19,8 @@ fn words(c: &DmaChannel) -> [u32; 4] {
 #[derive(Default)]
 struct Trace {
     changes: [Change; 6],
+    controls: [(u32, u32); MAX_GRANTS as usize],
+    checks: u8,
     count: u8,
     grants: u8,
     busy: u32,
@@ -54,9 +56,8 @@ impl Trace {
             };
             let off = dst.wrapping_sub(0x50000000);
             if (src | dst) & 3 != 0
-                || !bus.xip().contains(src)
+                || !(bus.xip().contains(src) || bus.sram().contains(src))
                 || off >= 0x300
-                || off % 16 == 12
                 || next.channels[i].ctrl & (1 << 23) != 0
             {
                 break;
@@ -65,11 +66,20 @@ impl Trace {
             let Some(value) = bus.read32_memory(src) else {
                 break;
             };
+            // §2.5.2. A completing grant also observes the chain target,
+            // even when that channel is disabled or already running.
+            let ch = &next.channels[i];
+            let chain = usize::from(ch.decoded.chain_to);
+            if ch.remaining == 1 && chain < NUM_CHANNELS {
+                touched |= 1 << chain;
+            }
+            if bus.sram().contains(src) {
+                t.controls[t.checks as usize] = (src, value);
+                t.checks += 1;
+            }
             let v = next.retire_sleeping(i, value);
             let mut blocked = waiting;
-            if next.channels[i].remaining == 0 {
-                return None;
-            }
+
             next.write_sleeping(dst, v, &mut blocked, Tick(0));
             if blocked != waiting
                 || next.channels[target].ctrl != d.channels[target].ctrl
@@ -87,6 +97,14 @@ impl Trace {
         while touched != 0 {
             let i = touched.trailing_zeros() as usize;
             touched &= touched - 1;
+            let c = &d.channels[i];
+            if c.mode != 0
+                || c.credit != 0
+                || c.error_bits != 0
+                || c.busy != (d.busy_mask & (1 << i) != 0)
+            {
+                return None;
+            }
             *t.changes.get_mut(t.count as usize)? = Change {
                 channel: i as u8,
                 ctrl: d.channels[i].ctrl,
@@ -170,7 +188,7 @@ impl Cache {
         let Some((_, src, dst)) = d.uncontested_word(waiting) else {
             return 0;
         };
-        if limit < 2 || !bus.xip().contains(src) {
+        if limit < 2 || !(bus.xip().contains(src) || bus.sram().contains(src)) {
             return 0;
         }
         if self.0.is_empty() {
@@ -189,7 +207,13 @@ impl Cache {
                 .unwrap_or_default();
         }
         let t = &slot.trace;
-        if t.grants != 0 && u64::from(t.grants) <= limit && t.matches(d, waiting) {
+        if t.grants != 0
+            && u64::from(t.grants) <= limit
+            && t.matches(d, waiting)
+            && t.controls[..t.checks as usize]
+                .iter()
+                .all(|&(src, v)| bus.sram().read32(src) == Some(v))
+        {
             t.install(d);
             return t.grants.into();
         }
@@ -240,6 +264,44 @@ mod tests {
         assert_eq!(
             postcard::to_allocvec(&d).unwrap(),
             postcard::to_allocvec(&expected).unwrap()
+        );
+    }
+
+    #[test]
+    fn ram_control_guard() {
+        let mut bus = SimpleBus::with_map(&MemoryMap {
+            rom_base: 0,
+            rom_size: 0,
+            xip_base: 0x10000000,
+            xip_size: 32,
+            sram_base: 0x20000000,
+            sram_size: 64,
+        });
+        let mut initial = DmaController::new();
+        let flags = 9 | (63 << 15);
+        for (o, v) in [
+            (0, 0x20000000),
+            (4, 0x50000078),
+            (8, 2),
+            (12, flags | 48),
+            (80, flags | (1 << 11)),
+        ] {
+            initial.write_reg(o, v, WriteKind::Normal);
+        }
+        bus.sram_mut().write32(0x20000000, 3);
+        bus.sram_mut().write32(0x20000004, 0x20000020);
+        let mut cache = Cache::default();
+        let mut d = initial.clone();
+        assert_eq!(cache.replay(&mut d, &bus, 0, 2), 0);
+        assert_eq!(cache.replay(&mut d, &bus, 0, 2), 2);
+        assert_eq!(d.read_reg(72), 3);
+        assert!(d.channel_snapshot(1).busy);
+        bus.sram_mut().write32(0x20000004, 0x20000024);
+        let mut d = initial.clone();
+        assert_eq!(cache.replay(&mut d, &bus, 0, 2), 0);
+        assert_eq!(
+            postcard::to_allocvec(&d).unwrap(),
+            postcard::to_allocvec(&initial).unwrap()
         );
     }
 }
