@@ -1,6 +1,6 @@
 import { BOARDS } from "../boards";
 import type { Board } from "../wasm";
-import type { SpeedTarget } from "../worker/protocol";
+import type { SpeedTarget } from "../session/protocol";
 import { isAllowedSpeed, SPEED_VALUES } from "../speed";
 import { fromBase64Url, toBase64Url } from "./base64url";
 import { deflateRaw, inflateRaw } from "./compression";

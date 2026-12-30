@@ -1,6 +1,6 @@
 import { Icon } from "./Icon";
 import { formatTime } from "./time";
-import type { SpeedTarget } from "../worker/protocol";
+import type { SpeedTarget } from "../session/protocol";
 import { SPEED_VALUES } from "../speed";
 import type { RefObject } from "react";
 

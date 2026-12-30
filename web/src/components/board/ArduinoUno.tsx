@@ -1,4 +1,4 @@
-import type { GpioSnapshot } from "../../worker/protocol";
+import type { GpioSnapshot } from "../../session/protocol";
 import { ArduinoUnoArt } from "./ArduinoUnoArt";
 import { LEFT_ROWS, RIGHT_ROWS, UNO_HEIGHT, UNO_OVERHANG, UNO_WIDTH } from "./arduinoUno";
 import type { BoardInputProps } from "./pinInput";

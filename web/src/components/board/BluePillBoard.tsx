@@ -1,4 +1,4 @@
-import type { GpioSnapshot } from "../../worker/protocol";
+import type { GpioSnapshot } from "../../session/protocol";
 import type { BoardInputProps } from "./pinInput";
 import { BoardRenderer, type BoardConfig } from "./Renderer";
 import { BLUE_PILL } from "./bluePill";

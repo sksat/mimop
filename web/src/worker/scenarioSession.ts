@@ -1,7 +1,8 @@
 import { parseBootConfig } from "../boot/bootConfig";
 import { Pacer } from "./speed-control";
 import type { Scheduler } from "./scheduler";
-import type { SpeedTarget, WorkerCommand, WorkerEvent } from "./protocol";
+import type { SpeedTarget } from "../session/protocol";
+import type { WorkerCommand, WorkerEvent } from "./protocol";
 import type { EmulatorBridgeLike, ScenarioBridgeLike, ScenarioModule } from "./emulator.worker";
 
 const STATE_INTERVAL_MS = 50;
@@ -40,7 +41,7 @@ export interface ScenarioSessionContext {
     ledMask?: number;
     ledRgb: { r: boolean; g: boolean; b: boolean } | undefined;
     halted: boolean; haltReason: string | undefined;
-    gpio: import("./protocol").GpioSnapshot | undefined;
+    gpio: import("../session/protocol").GpioSnapshot | undefined;
   };
   emitDebugSnapshotNow(): void;
   maybeEmitDebugSnapshot(now: number): void;

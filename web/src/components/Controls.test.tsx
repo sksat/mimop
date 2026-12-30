@@ -1,7 +1,7 @@
 import { render, screen, fireEvent } from "@testing-library/react";
 import { describe, it, expect, vi } from "vitest";
 import { Controls } from "./Controls";
-import type { SpeedTarget } from "../worker/protocol";
+import type { SpeedTarget } from "../session/protocol";
 
 const defaultProps = {
   running: false,

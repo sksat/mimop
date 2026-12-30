@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import type { GpioSnapshot } from "../../worker/protocol";
+import type { GpioSnapshot } from "../../session/protocol";
 import { LedStatus } from "./BoardParts";
 import { Nucleo144Art, type JackProps } from "./Nucleo144Art";
 import { Header, Silk } from "./nucleoArt";

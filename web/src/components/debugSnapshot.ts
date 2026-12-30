@@ -1,4 +1,4 @@
-import type { DebugSnapshotEnvelope } from "../worker/protocol";
+import type { DebugSnapshotEnvelope } from "../session/protocol";
 
 /**
  * Defensive parser for the UI-5 debug snapshot envelope.

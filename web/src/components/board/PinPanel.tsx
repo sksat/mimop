@@ -3,7 +3,7 @@ import { BoardPanel } from "./BoardPanel";
 import { BOARD_ART_BUTTONS } from "../../boards";
 import { devicePins, headerSignal, type BusDeviceInfo } from "../../devices/busDevices";
 import type { Board } from "../../wasm";
-import type { GpioSnapshot } from "../../worker/protocol";
+import type { GpioSnapshot } from "../../session/protocol";
 import { adcChannelGpio, adcChannelLabel, adcChannels } from "./adcInput";
 import { AnalogRow } from "./AnalogRow";
 import { readPinState } from "./pinState";

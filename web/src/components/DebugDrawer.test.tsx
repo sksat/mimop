@@ -3,7 +3,7 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { useState } from "react";
 import { DebugDrawer } from "./DebugDrawer";
 import { parseDebugSnapshot } from "./debugSnapshot";
-import type { DebugSnapshotEnvelope } from "../worker/protocol";
+import type { DebugSnapshotEnvelope } from "../session/protocol";
 
 afterEach(() => {
   cleanup();

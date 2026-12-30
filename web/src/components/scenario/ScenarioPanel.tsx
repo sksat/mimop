@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Board } from "../../wasm";
 import type { Sample } from "../../samples";
-import type { WorkerEvent } from "../../worker/protocol";
+import type { EventPayload } from "../../session/protocol";
 import { examplesForBoard, type ScenarioExample } from "../../scenario/examples";
 import { parseLimit, parseSeed } from "../../scenario/options";
 import { bindEditor, focusFromTextarea, type EditorBinding, type ScenarioEditor } from "./editor";
@@ -24,7 +24,7 @@ interface Props {
   tick: number;
   scenario: {
     status: string;
-    result: Extract<WorkerEvent, { type: "scenario_done" }> | null;
+    result: Extract<EventPayload, { type: "scenario_done" }> | null;
     diagnostics: unknown[];
     types: string | null;
     error: string | null;

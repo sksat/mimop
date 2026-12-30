@@ -9,7 +9,7 @@ import {
   picoLedTransform,
 } from "./picoFamily";
 
-import type { GpioSnapshot } from "../../worker/protocol";
+import type { GpioSnapshot } from "../../session/protocol";
 
 interface PicoWBoardProps {
   ledOn: boolean | undefined;

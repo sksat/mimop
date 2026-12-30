@@ -1,6 +1,6 @@
 import { ViewOptions } from "./ViewOptions";
 import { Fragment, useState, type ReactNode } from "react";
-import type { GpioSnapshot } from "../../worker/protocol";
+import type { GpioSnapshot } from "../../session/protocol";
 import { HeaderPin } from "./BoardParts";
 import { padIndex, padName } from "./nucleoHeaders";
 import type { PinColor } from "./pinColors";

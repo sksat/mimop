@@ -2,13 +2,13 @@ import { useCallback, useRef, useState } from "react";
 import { boardSoc, type BootConfig, type LiveBoot, type MmioPolicy } from "../boot/bootConfig";
 import type { BusDeviceInfo } from "../devices/busDevices";
 import type { Board } from "../wasm";
-import type { WorkerCommand, WorkerEvent } from "../worker/protocol";
+import type { SessionCommand, EventPayload } from "../session/protocol";
 import type { BootSession } from "./useBootSettings";
 
-type BootEvent = Extract<WorkerEvent, { type: "boot_config" }>;
+type BootEvent = Extract<EventPayload, { type: "boot_config" }>;
 
 /** Worker boot settings, including the initial session replay and command acknowledgments. */
-export function useBootChannel(send: (command: WorkerCommand) => void, session: React.RefObject<BootSession | undefined>) {
+export function useBootChannel(send: (command: SessionCommand) => void, session: React.RefObject<BootSession | undefined>) {
   const [bootConfig, setBootConfig] = useState<BootConfig>({ mmio: "strict", bootRom: null, devices: [] });
   const [bus, setBus] = useState<{ supported: boolean; devices: BusDeviceInfo[] }>({ supported: false, devices: [] });
   // Keeps the rejected list with its message so a later request for other
@@ -25,11 +25,11 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
   const awaitingInitial = useRef(true);
   const replayRemaining = useRef(0);
   const pendingBytes = useRef<Uint8Array | null | undefined>(undefined);
-  const pendingChange = useRef<WorkerCommand | null>(null);
+  const pendingChange = useRef<SessionCommand | null>(null);
   const pendingForRestore = useRef(false);
   const syncRestored = useRef(false);
   // The worker refuses settings that arrive before its init command.
-  const queued = useRef<WorkerCommand | null>(null);
+  const queued = useRef<SessionCommand | null>(null);
 
   const clearReady = useCallback(() => setBootConfigReady(false), []);
   const clearWarnings = useCallback(() => setMmioWarnings([]), []);
@@ -105,7 +105,7 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
     }
   };
 
-  const change = useCallback((command: WorkerCommand, bytes: Uint8Array | null | undefined, allowed: boolean) => {
+  const change = useCallback((command: SessionCommand, bytes: Uint8Array | null | undefined, allowed: boolean) => {
     if (!allowed || pendingChange.current) return false;
     pendingChange.current = command;
     if (command.type === "set_bus_devices") setDeviceError(null);
@@ -119,13 +119,13 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
 
   return { bootConfig, bootConfigReady, bootSettingBusy, liveBoot, mmioWarnings, bootNotice,
     busDevices: { ...bus, error: deviceError?.message ?? null, errorFor: deviceError?.specs ?? null }, acceptedDeviceSpecs,
-    acceptDevices: ({ supported, devices }: Extract<WorkerEvent, { type: "bus_devices" }>) => setBus({ supported, devices }),
+    acceptDevices: ({ supported, devices }: Extract<EventPayload, { type: "bus_devices" }>) => setBus({ supported, devices }),
     init, acceptConfig, acceptError, change,
     expectsReplayAck: () => awaitingInitial.current || replayRemaining.current > 0,
     clearReady,
     clearWarnings,
     restoreAcknowledged: () => { syncRestored.current = true; setMmioWarnings([]); },
-    acceptWarnings: (event: Extract<WorkerEvent, { type: "mmio_warnings" }>) => setMmioWarnings((previous) => event.start === 0 ? event.warnings : [...previous, ...event.warnings]),
+    acceptWarnings: (event: Extract<EventPayload, { type: "mmio_warnings" }>) => setMmioWarnings((previous) => event.start === 0 ? event.warnings : [...previous, ...event.warnings]),
     setMmioPolicy: (policy: MmioPolicy, allowed: boolean) => change({ type: "set_mmio_policy", policy }, undefined, allowed),
     setBootRom: (data: Uint8Array, allowed: boolean) => change({ type: "set_boot_rom", data }, data, allowed),
     setBootRomForRestore: (data: Uint8Array, allowed: boolean) => change({ type: "set_boot_rom", data, forRestore: true }, data, allowed),

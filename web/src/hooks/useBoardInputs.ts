@@ -3,11 +3,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Board } from "../wasm";
 import type { InputCapabilities } from "../recording/types";
 import { initialRecording, recordingReducer } from "../recording/log";
-import type { BoardInputAction } from "../worker/protocol";
+import type { BoardInputAction } from "../session/protocol";
 import type { DriveLevel } from "../components/board/pinInput";
-import type { WorkerCommand, WorkerEvent } from "../worker/protocol";
+import type { SessionCommand, EventPayload } from "../session/protocol";
 
-export function useBoardInputs(board: Board, send: (command: WorkerCommand) => void) {
+export function useBoardInputs(board: Board, send: (command: SessionCommand) => void) {
   const [inputCaps, setInputCaps] = useState<InputCapabilities | undefined>();
   const [recording, dispatchRecording] = useState(initialRecording);
   const [pendingDrives, setPendingDrives] = useState<Map<number, DriveLevel>>(() => new Map());
@@ -38,7 +38,7 @@ export function useBoardInputs(board: Board, send: (command: WorkerCommand) => v
     pendingAnalogRef.current.clear();
   }, [board]);
 
-  function acceptInput(event: Extract<WorkerEvent, { type: "ethernet_frames" | "recording" | "input_applied" | "host_drives" }>) {
+  function acceptInput(event: Extract<EventPayload, { type: "ethernet_frames" | "recording" | "input_applied" | "host_drives" }>) {
     switch (event.type) {
       case "ethernet_frames":
         log.append(decodeFrames(event.bytes));

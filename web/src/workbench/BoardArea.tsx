@@ -16,7 +16,7 @@ import { Nucleo144Board } from "../components/board/Nucleo144Board";
 import { Nucleo64Board } from "../components/board/Nucleo64Board";
 import { BluePillBoard } from "../components/board/BluePillBoard";
 import { ArduinoUnoBoard } from "../components/board/ArduinoUno";
-import type { GpioSnapshot, LedRgb } from "../worker/protocol";
+import type { GpioSnapshot, LedRgb } from "../session/protocol";
 
 interface BoardArtProps {
   jack?: JackProps;

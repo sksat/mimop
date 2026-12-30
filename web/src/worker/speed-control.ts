@@ -1,4 +1,4 @@
-import type { SpeedTarget } from "./protocol";
+import type { SpeedTarget } from "../session/protocol";
 
 const MIN_BATCH = 1_000;
 const MAX_BATCH = 10_000_000;

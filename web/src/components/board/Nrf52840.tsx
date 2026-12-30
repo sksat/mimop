@@ -1,4 +1,4 @@
-import type { GpioSnapshot, LedRgb } from "../../worker/protocol";
+import type { GpioSnapshot, LedRgb } from "../../session/protocol";
 import { BOARD_ART_BUTTONS } from "../../boards";
 import { BoardRenderer } from "./Renderer";
 import { BoardButton } from "./BoardButton";

@@ -10,7 +10,7 @@ import {
   picoLedTransform,
 } from "./picoFamily";
 
-import type { GpioSnapshot } from "../../worker/protocol";
+import type { GpioSnapshot } from "../../session/protocol";
 
 interface Pico2BoardProps {
   ledOn: boolean | undefined;

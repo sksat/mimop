@@ -9,6 +9,8 @@ import type {
   GpioSnapshot,
   LedRgb,
   SpeedTarget,
+} from "../session/protocol";
+import type {
   WorkerCommand,
   WorkerEvent,
 } from "../worker/protocol";

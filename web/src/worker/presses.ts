@@ -1,4 +1,4 @@
-import type { BoardInputAction } from "./protocol";
+import type { BoardInputAction } from "../session/protocol";
 
 /**
  * A click lasts some wall-clock time. On a run slower than real time that is much

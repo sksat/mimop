@@ -1,4 +1,4 @@
-import type { GpioSnapshot } from "../../worker/protocol";
+import type { GpioSnapshot } from "../../session/protocol";
 import type { BoardInputProps } from "./pinInput";
 import { LedStatus } from "./BoardParts";
 import { NUCLEO64_PROFILES, nucleo64Headers } from "./nucleo64";

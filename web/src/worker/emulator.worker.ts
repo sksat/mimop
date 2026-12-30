@@ -1,5 +1,6 @@
 import { parseBusDevices } from "../devices/busDevices";
-import type { BoardInputAction, GpioSnapshot, WorkerCommand, WorkerEvent, SpeedTarget } from "./protocol";
+import type { BoardInputAction, GpioSnapshot, SpeedTarget } from "../session/protocol";
+import type { WorkerCommand, WorkerEvent } from "./protocol";
 import { createPressQueue, MIN_PRESS_SECONDS } from "./presses";
 import { uartPortsForBoard } from "../boards";
 import { createScenarioSession } from "./scenarioSession";

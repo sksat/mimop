@@ -1,4 +1,4 @@
-import type { SpeedTarget } from "../worker/protocol";
+import type { SpeedTarget } from "../session/protocol";
 import { useCallback, useState } from "react";
 import type { Board } from "../wasm";
 import type { BootConfig, MmioPolicy, RomInfo } from "../boot/bootConfig";

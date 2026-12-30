@@ -1,9 +1,9 @@
-import type { WorkerEvent } from "../worker/protocol";
+import type { EventPayload } from "../session/protocol";
 
 export type ScenarioStatus = "idle" | "loading-module" | "running" | "done" | "stopped" | "compile-error" | "error";
 export interface ScenarioClientState {
   status: ScenarioStatus;
-  result: Extract<WorkerEvent, { type: "scenario_done" }> | null;
+  result: Extract<EventPayload, { type: "scenario_done" }> | null;
   diagnostics: unknown[];
   types: string | null;
   error: string | null;
@@ -13,9 +13,9 @@ export const initialScenarioClientState: ScenarioClientState = {
 };
 export type ScenarioClientAction =
   | { type: "init" | "load" | "run" | "stop_loading" | "force_stop" }
-  | { type: "message"; event: WorkerEvent; epoch: number; compileRequestId: number };
+  | { type: "message"; event: EventPayload; epoch: number; compileRequestId: number };
 
-export function scenarioMessageAccepted(event: WorkerEvent, epoch: number): boolean {
+export function scenarioMessageAccepted(event: EventPayload, epoch: number): boolean {
   return event.type === "scenario_progress" && event.epoch >= epoch;
 }
 

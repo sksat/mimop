@@ -1,6 +1,6 @@
 import { Icon } from "./Icon";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { DebugSnapshotEnvelope } from "../worker/protocol";
+import type { DebugSnapshotEnvelope } from "../session/protocol";
 import { parseDebugSnapshot } from "./debugSnapshot";
 
 export type DebugTab = "profile" | "dma" | "pio" | "cpu";

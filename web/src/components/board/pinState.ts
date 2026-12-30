@@ -1,4 +1,4 @@
-import type { GpioSnapshot } from "../../worker/protocol";
+import type { GpioSnapshot } from "../../session/protocol";
 
 /**
  * UI-6: read a single pin's output-high / output-enable bits from a

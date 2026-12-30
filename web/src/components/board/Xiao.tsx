@@ -2,7 +2,7 @@ import { XIAO_2040_PINS } from "./pinTables";
 import type { BoardInputProps } from "./pinInput";
 import type { BoardConfig } from "./Renderer";
 import { BoardRenderer } from "./Renderer";
-import type { GpioSnapshot, LedRgb } from "../../worker/protocol";
+import type { GpioSnapshot, LedRgb } from "../../session/protocol";
 import xiaoSvgRaw from "../../assets/board-xiao-rp2040.svg?raw";
 
 interface XiaoBoardProps {

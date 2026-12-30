@@ -2,7 +2,7 @@ import { readPinState } from "./pinState";
 import { useContext } from "react";
 import { headerSignal } from "../../devices/busDevices";
 import { DevicePins } from "./DevicePins";
-import type { GpioSnapshot } from "../../worker/protocol";
+import type { GpioSnapshot } from "../../session/protocol";
 import { PIN_COLORS, PIN_NUMBER_COLORS, PIN_TEXT_COLORS, type PinColor } from "./pinColors";
 import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pinInput";
 import { PinBadge } from "./PinBadge";

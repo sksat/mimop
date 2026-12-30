@@ -1,10 +1,10 @@
-import type { WorkerEvent } from "../../worker/protocol";
+import type { EventPayload } from "../../session/protocol";
 import { diagnosticsOf, scenarioStatusLabel, type Failure, type Site } from "../../scenario/status";
 
 interface Props {
   scenario: {
     status: string;
-    result: Extract<WorkerEvent, { type: "scenario_done" }> | null;
+    result: Extract<EventPayload, { type: "scenario_done" }> | null;
     diagnostics: unknown[];
     error: string | null;
   };

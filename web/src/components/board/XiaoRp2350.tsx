@@ -3,7 +3,7 @@ import { XIAO_CH32_PINS, XIAO_2350_PINS } from "./pinTables";
 import type { BoardInputProps } from "./pinInput";
 import type { BoardConfig } from "./Renderer";
 import { BoardRenderer } from "./Renderer";
-import type { GpioSnapshot } from "../../worker/protocol";
+import type { GpioSnapshot } from "../../session/protocol";
 import xiaoRp2350SvgRaw from "../../assets/board-xiao-rp2350.svg?raw";
 
 interface XiaoRp2350BoardProps {

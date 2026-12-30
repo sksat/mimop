@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getBoardInfo, urlWithoutBoard } from "../boards";
 import { flushSync } from "react-dom";
 import type { Board } from "../wasm";
-import type { SpeedTarget } from "../worker/protocol";
+import type { SpeedTarget } from "../session/protocol";
 import type { Sample } from "../samples";
 import type { BootConfig, LiveBoot } from "../boot/bootConfig";
 import {
