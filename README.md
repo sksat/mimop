@@ -202,6 +202,59 @@ Measured with
 [`perf/speed.mjs`](https://github.com/sksat/mimop/blob/main/perf/speed.mjs) on a
 Ryzen 7 7840U laptop, with Chromium 145 as the browser.
 
+## Browser client
+
+In the browser client you run firmware while you operate the buttons and pins of
+the board and the components connected to it, and watch the terminal, the registers and
+the memory. It supports the same boards as the CLI. The emulator runs in the page
+as WebAssembly, and the firmware you open is not uploaded anywhere.
+
+![A Pico with a display and two joysticks wired to it runs a game picked from a menu](assets/demo/browser.gif)
+
+mimop runs this game much slower than a real Pico does, so the part where it runs is played at 8x.
+
+- **Project.** Choose a game console or another project under **Sample projects**.
+- **Firmware.** Open your own ELF, or pick a sample. The samples include Embassy,
+  FreeRTOS and a Zephyr shell that you can type into.
+- **Board.** The LEDs show their state. Click a button or a pin to change its
+  level, and set the voltage of an ADC input with a slider.
+- **Components.** Wire displays, buttons, joysticks, memories and others to the pins.
+  Which ones are available depends on the MCU; see
+  [the details](https://github.com/sksat/mimop/blob/main/docs/connecting.md#spi-and-i2c-components).
+- **Ethernet.** On boards with Ethernet, click the connector to plug or unplug the
+  cable, and save the frames as a pcap file.
+- **Scenarios.** Turn the inputs you made by hand into a scenario, which the CLI
+  can run too.
+- **Sharing.** A link can carry the board, the firmware, the scenario and the
+  paused state. An ELF of your own has to be small enough to fit in the link.
+
+GDB, probe-rs and waveform files are available only on the command line.
+
+`mimop serve` opens the same client with the emulator running natively, which is
+faster than in the page:
+
+```sh
+mimop serve fw.elf --board pico
+```
+
+The browser can also connect to a board started with
+[`mimop run --web`](https://github.com/sksat/mimop/blob/main/docs/connecting.md#watch-a-native-run-in-the-browser).
+
+There is no hosted version yet. To run it locally you need
+[wasm-pack](https://github.com/rustwasm/wasm-pack) 0.14, clang, Node.js 24 or later
+and pnpm 10:
+
+```sh
+./web/bindings/build-wasm.sh
+cd web
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Then open <http://localhost:5173>. The samples are built separately, because they
+need the cross toolchains; see
+[web/README.md](https://github.com/sksat/mimop/blob/main/web/README.md).
+
 ## CLI usage
 
 ```sh
@@ -271,59 +324,6 @@ mimop run --load-state booted.state --timeout 200ms
 The same state always continues in the same way, so a state saved just before a failure
 reproduces it. In the browser, Share saves a snapshot, Firmware opens it, and a link can
 carry one. [Save and restore](https://github.com/sksat/mimop/blob/main/docs/debugging.md#save-and-restore) has the details.
-
-## Browser client
-
-In the browser client you run firmware while you operate the buttons and pins of
-the board and the components connected to it, and watch the terminal, the registers and
-the memory. It supports the same boards as the CLI. The emulator runs in the page
-as WebAssembly, and the firmware you open is not uploaded anywhere.
-
-![A Pico with a display and two joysticks wired to it runs a game picked from a menu](assets/demo/browser.gif)
-
-mimop runs this game much slower than a real Pico does, so the part where it runs is played at 8x.
-
-- **Project.** Choose a game console or another project under **Sample projects**.
-- **Firmware.** Open your own ELF, or pick a sample. The samples include Embassy,
-  FreeRTOS and a Zephyr shell that you can type into.
-- **Board.** The LEDs show their state. Click a button or a pin to change its
-  level, and set the voltage of an ADC input with a slider.
-- **Components.** Wire displays, buttons, joysticks, memories and others to the pins.
-  Which ones are available depends on the MCU; see
-  [the details](https://github.com/sksat/mimop/blob/main/docs/connecting.md#spi-and-i2c-components).
-- **Ethernet.** On boards with Ethernet, click the connector to plug or unplug the
-  cable, and save the frames as a pcap file.
-- **Scenarios.** Turn the inputs you made by hand into a scenario, which the CLI
-  can run too.
-- **Sharing.** A link can carry the board, the firmware, the scenario and the
-  paused state. An ELF of your own has to be small enough to fit in the link.
-
-GDB, probe-rs and waveform files are available only on the command line.
-
-`mimop serve` opens the same client with the emulator running natively, which is
-faster than in the page:
-
-```sh
-mimop serve fw.elf --board pico
-```
-
-The browser can also connect to a board started with
-[`mimop run --web`](https://github.com/sksat/mimop/blob/main/docs/connecting.md#watch-a-native-run-in-the-browser).
-
-There is no hosted version yet. To run it locally you need
-[wasm-pack](https://github.com/rustwasm/wasm-pack) 0.14, clang, Node.js 24 or later
-and pnpm 10:
-
-```sh
-./web/bindings/build-wasm.sh
-cd web
-pnpm install --frozen-lockfile
-pnpm dev
-```
-
-Then open <http://localhost:5173>. The samples are built separately, because they
-need the cross toolchains; see
-[web/README.md](https://github.com/sksat/mimop/blob/main/web/README.md).
 
 ## Scenarios
 

@@ -186,6 +186,47 @@ Zephyr、F Prime、C2A、Hubris のアプリケーションをビルドして実
 
 測定には [`perf/speed.mjs`](perf/speed.mjs) を使用しました。環境は Ryzen 7 7840U のノート PC、ブラウザは Chromium 145 です。
 
+## ブラウザクライアント
+
+ブラウザクライアントでは、ボードのボタンやピン、外付け部品を操作しながらファームウェアを実行し、端末の出力、レジスタ、メモリを確認できます。
+対応ボードは CLI と同じです。
+エミュレータは WebAssembly としてページ内で動作し、開いたファームウェアを外部に送信しません。
+
+![ディスプレイとジョイスティックを配線した Pico で、メニューからゲームを選んで遊ぶ様子](assets/demo/browser.gif)
+
+このゲームのエミュレーションは実機より大幅に遅いため、実行中の部分は 8 倍速で再生しています。
+
+- **プロジェクト**：**Project → Sample projects** からゲーム機などのサンプルを選べます。
+- **ファームウェア**：手元の ELF を開くか、サンプルを選びます。サンプルには Embassy、FreeRTOS、文字を入力して操作できる Zephyr のシェルなどがあります。
+- **ボード**：LED の状態を表示します。ボタンやピンをクリックするとレベルが変わり、ADC の入力電圧はスライダーで設定できます。
+- **外付け部品**：ディスプレイ、ボタン、ジョイスティック、メモリなどをピンに配線できます。使用できる部品は MCU によって異なります ([詳細](docs/connecting.md#spi-and-i2c-components))。
+- **Ethernet**：Ethernet を搭載したボードでは、コネクタをクリックしてケーブルを抜き差しし、フレームを pcap で保存できます。
+- **シナリオ**：手動で行った入力をシナリオに変換し、CLI でも実行できます。
+- **共有**：ボード、ファームウェア、シナリオ、一時停止した時点の状態を 1 つのリンクに含められます。手元の ELF は、リンクに収まる大きさのものに限ります。
+
+GDB、probe-rs、波形ファイルは CLI でのみ使用できます。
+
+`mimop serve` を使用すると、同じ画面のまま、エミュレータをネイティブで動作させられます。ページ内での実行より高速です。
+
+```sh
+mimop serve fw.elf --board pico
+```
+
+[`mimop run --web`](docs/connecting.md#watch-a-native-run-in-the-browser) で実行中のボードにも、ブラウザから接続できます。
+
+公開しているサイトはまだないため、ローカルで起動します。
+[wasm-pack](https://github.com/rustwasm/wasm-pack) 0.14、clang、Node.js 24 以降、pnpm 10 が必要です。
+
+```sh
+./web/bindings/build-wasm.sh
+cd web
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+起動したら <http://localhost:5173> を開きます。
+サンプルのビルドにはクロスコンパイル用のツールチェーンが必要です。手順は [web/README.md](web/README.md) を参照してください。
+
 ## CLI usage
 
 ```sh
@@ -254,47 +295,6 @@ mimop run --load-state booted.state --timeout 200ms
 同じ状態から再開すると、必ず同じ動作になります。不具合が起きる直前の状態を保存しておけば、何度でも再現できます。
 ブラウザクライアントでは、Share から状態を保存し、Firmware から開けます。リンクに含めて共有することもできます。
 詳細は [Save and restore](docs/debugging.md#save-and-restore) を参照してください。
-
-## ブラウザクライアント
-
-ブラウザクライアントでは、ボードのボタンやピン、外付け部品を操作しながらファームウェアを実行し、端末の出力、レジスタ、メモリを確認できます。
-対応ボードは CLI と同じです。
-エミュレータは WebAssembly としてページ内で動作し、開いたファームウェアを外部に送信しません。
-
-![ディスプレイとジョイスティックを配線した Pico で、メニューからゲームを選んで遊ぶ様子](assets/demo/browser.gif)
-
-このゲームのエミュレーションは実機より大幅に遅いため、実行中の部分は 8 倍速で再生しています。
-
-- **プロジェクト**：**Project → Sample projects** からゲーム機などのサンプルを選べます。
-- **ファームウェア**：手元の ELF を開くか、サンプルを選びます。サンプルには Embassy、FreeRTOS、文字を入力して操作できる Zephyr のシェルなどがあります。
-- **ボード**：LED の状態を表示します。ボタンやピンをクリックするとレベルが変わり、ADC の入力電圧はスライダーで設定できます。
-- **外付け部品**：ディスプレイ、ボタン、ジョイスティック、メモリなどをピンに配線できます。使用できる部品は MCU によって異なります ([詳細](docs/connecting.md#spi-and-i2c-components))。
-- **Ethernet**：Ethernet を搭載したボードでは、コネクタをクリックしてケーブルを抜き差しし、フレームを pcap で保存できます。
-- **シナリオ**：手動で行った入力をシナリオに変換し、CLI でも実行できます。
-- **共有**：ボード、ファームウェア、シナリオ、一時停止した時点の状態を 1 つのリンクに含められます。手元の ELF は、リンクに収まる大きさのものに限ります。
-
-GDB、probe-rs、波形ファイルは CLI でのみ使用できます。
-
-`mimop serve` を使用すると、同じ画面のまま、エミュレータをネイティブで動作させられます。ページ内での実行より高速です。
-
-```sh
-mimop serve fw.elf --board pico
-```
-
-[`mimop run --web`](docs/connecting.md#watch-a-native-run-in-the-browser) で実行中のボードにも、ブラウザから接続できます。
-
-公開しているサイトはまだないため、ローカルで起動します。
-[wasm-pack](https://github.com/rustwasm/wasm-pack) 0.14、clang、Node.js 24 以降、pnpm 10 が必要です。
-
-```sh
-./web/bindings/build-wasm.sh
-cd web
-pnpm install --frozen-lockfile
-pnpm dev
-```
-
-起動したら <http://localhost:5173> を開きます。
-サンプルのビルドにはクロスコンパイル用のツールチェーンが必要です。手順は [web/README.md](web/README.md) を参照してください。
 
 ## シナリオ
 
