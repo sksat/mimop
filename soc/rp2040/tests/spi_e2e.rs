@@ -142,3 +142,36 @@ fn spi1_irq_uses_irq19() {
         "SPI1 combined interrupt must set NVIC IRQ 19 pending"
     );
 }
+
+#[test]
+fn routed_spi_pads_and_saved_response() {
+    use mimop_core::state::SaveState;
+    use mimop_rp2040::bus::WriteKind;
+    let mut sys = Rp2040System::new();
+    sys.periph
+        .spi_bus
+        .attach(
+            &"spi-loopback,sck=GP18,mosi=GP19,miso=GP16,cs=GP17"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+    sys.periph.clocks.write(0x48, 2048, WriteKind::Normal);
+    for n in 16..=19 {
+        sys.periph.io_bank0.write(0x40014004 + 8 * n, 1);
+    }
+    sys.periph.spi0.write(0, 0xc7);
+    sys.periph.spi0.write(4, 2);
+    sys.periph.spi0.write(16, 2);
+    load(&mut sys, 0x20000000, &[0x60a2, 0xe7fe]);
+    sys.core0.cpu.r[4] = SPI0_BASE;
+    sys.core0.cpu.r[2] = 0xab;
+    sys.step_one();
+    assert_eq!(sys.resolved_gpio.out() & 0xe0000, 0x80000);
+    step_n(&mut sys, 14);
+    let bytes = sys.save_state().unwrap();
+    sys.restore_state(&bytes).unwrap();
+    step_n(&mut sys, 2);
+    assert_eq!(sys.periph.spi0.read_dr(), 0xab);
+    assert_eq!(sys.resolved_gpio.out() & 0xe0000, 0x60000);
+}

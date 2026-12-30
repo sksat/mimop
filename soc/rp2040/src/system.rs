@@ -70,6 +70,7 @@ mod rom_flash_wiring_tests;
 /// disjointly from the `LocalDmaBus` view that borrows `&mut Peripherals`.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Peripherals {
+    pub spi_bus: mimop_rp_common::spi::Wiring,
     pub qspi: crate::qspi::Qspi,
     pub syscfg: crate::syscfg::Syscfg,
     pub tbman: crate::tbman::Tbman,
@@ -153,6 +154,7 @@ impl mimop_core::state::RestoreState for Peripherals {
             adc,
             uart0,
             uart1,
+            spi_bus,
             spi0,
             spi1,
             i2c0,
@@ -178,9 +180,9 @@ impl mimop_core::state::RestoreState for Peripherals {
         } = self;
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(
-            syscfg, tbman, sio, timer, adc, uart0, uart1, spi0, spi1, i2c0, i2c1, i2c_bus, pio0,
-            pio1, pwm, rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, usb, watchdog, leniency, psm,
-            resets, vreg
+            syscfg, tbman, sio, timer, adc, uart0, uart1, spi_bus, spi0, spi1, i2c0, i2c1, i2c_bus,
+            pio0, pio1, pwm, rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, usb, watchdog,
+            leniency, psm, resets, vreg
         );
         for stub in stubs {
             mimop_core::state::RestoreState::validate_restored(stub)?;
@@ -201,6 +203,7 @@ impl mimop_core::state::RestoreState for Peripherals {
             adc,
             uart0,
             uart1,
+            spi_bus,
             spi0,
             spi1,
             i2c0,
@@ -226,9 +229,9 @@ impl mimop_core::state::RestoreState for Peripherals {
         } = self;
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::rebuild_caches($item);)+ }; }
         rebuild!(
-            syscfg, tbman, sio, timer, adc, uart0, uart1, spi0, spi1, i2c0, i2c1, i2c_bus, pio0,
-            pio1, pwm, rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, usb, watchdog, leniency, psm,
-            resets, vreg
+            syscfg, tbman, sio, timer, adc, uart0, uart1, spi_bus, spi0, spi1, i2c0, i2c1, i2c_bus,
+            pio0, pio1, pwm, rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, usb, watchdog,
+            leniency, psm, resets, vreg
         );
         for stub in stubs {
             mimop_core::state::RestoreState::rebuild_caches(stub);
@@ -254,8 +257,22 @@ impl Peripherals {
                 .clk_peri_hz(&self.pll_sys, &self.pll_usb, &self.xosc, now)
                 .unwrap_or(0)
         };
-        for spi in [&mut self.spi0, &mut self.spi1] {
-            spi.sync(now, crate::timer::SYS_CLK_HZ, hz, |_, _| 0);
+        for (index, spi) in [&mut self.spi0, &mut self.spi1].into_iter().enumerate() {
+            spi.sync(now, crate::timer::SYS_CLK_HZ, hz, |tx, bits| {
+                self.spi_bus.exchange(
+                    index,
+                    &self.io_bank0,
+                    self.spi_bus.levels(),
+                    |p| {
+                        self.stubs
+                            .iter()
+                            .find(|s| s.contains(0x4001c000))
+                            .is_some_and(|s| s.read(0x4001c004 + 4 * p) & 8 != 0)
+                    },
+                    tx,
+                    bits,
+                )
+            });
         }
         self.refresh_spi_due();
     }
@@ -742,6 +759,9 @@ fn settle_gpio_with(
     if effects.gpio_dirty {
         resolve_gpio_with(periph, resolved_gpio, profile, gpio_input);
         periph.sio.gpio.set_input(gpio_pin_level_of(resolved_gpio));
+        periph
+            .spi_bus
+            .pads(&periph.io_bank0, periph.sio.gpio.input().into());
         effects.gpio_dirty = false;
     }
 }
@@ -771,7 +791,8 @@ fn gpio_sources(periph: &Peripherals) -> (u32, u32) {
         | (pio1_out & pio1_mask);
     let resolved_oe =
         (sio_oe & sio_mask) | (pwm_oe & pwm_mask) | (pio0_oe & pio0_mask) | (pio1_oe & pio1_mask);
-    (resolved_out, resolved_oe)
+    let (out, oe) = mimop_rp_common::spi::outputs(&periph.io_bank0, &periph.spi0, &periph.spi1);
+    (resolved_out | out as u32, resolved_oe | oe as u32)
 }
 impl Peripherals {
     fn read_io(&self, addr: u32) -> u32 {
@@ -825,9 +846,10 @@ impl QuietGpioResolve {
             (0, 0)
         };
         let sio_mask = periph.io_bank0.func_mask(5) as u32;
+        let spi = mimop_rp_common::spi::outputs(&periph.io_bank0, &periph.spi0, &periph.spi1);
         Self {
-            base_out: (periph.sio.gpio.out() & sio_mask) | (pwm_out & pwm_mask),
-            base_oe: (periph.sio.gpio.oe() & sio_mask) | (pwm_oe & pwm_mask),
+            base_out: (periph.sio.gpio.out() & sio_mask) | (pwm_out & pwm_mask) | spi.0 as u32,
+            base_oe: (periph.sio.gpio.oe() & sio_mask) | (pwm_oe & pwm_mask) | spi.1 as u32,
             pio0_mask,
             pio1_mask,
             input,
@@ -2770,6 +2792,7 @@ impl Rp2040System {
                 adc: Adc::new(),
                 uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
                 uart1: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
+                spi_bus: Default::default(),
                 spi0: Spi::new(),
                 spi1: Spi::new(),
                 i2c0: I2c::new(),
@@ -3483,6 +3506,8 @@ impl Rp2040System {
         self.settle_uart_irqs();
         if self.periph.i2c_bus.due() <= self.current_tick.0 {
             self.periph.sync_spi(self.current_tick.0);
+            self.effects.gpio_dirty = true;
+            self.settle_gpio();
             self.periph.sync_i2c(self.current_tick.0);
             if let Some(reason) = self
                 .periph
@@ -6986,6 +7011,7 @@ impl<'a> SystemBus<'a> {
                 spi.write(SPI_DR_OFFSET, value);
                 if !spi.shifting() {
                     self.periph.sync_spi(self.current_tick.0);
+                    self.effects.gpio_dirty = true;
                 }
                 true
             }
@@ -7302,6 +7328,7 @@ impl<'a> SystemBus<'a> {
                 spi.write(offset, effective);
                 if !spi.shifting() {
                     self.periph.sync_spi(self.current_tick.0);
+                    self.effects.gpio_dirty = true;
                 }
                 true
             }

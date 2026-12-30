@@ -233,13 +233,30 @@ impl SpiPort {
     }
 
     pub fn exchange(&mut self, mosi: u16, bits: u8) -> u16 {
+        self.exchange_routed(mosi, bits, |_, v| v, |_| {})
+    }
+
+    pub fn exchange_routed(
+        &mut self,
+        mosi: u16,
+        bits: u8,
+        map: impl Fn(SpiRoute, u16) -> u16,
+        mut drive: impl FnMut(u16),
+    ) -> u16 {
         let mut drivers = 0;
         let mut result = mask(bits);
         for d in &mut self.devices {
             if d.selected && d.links.sck {
-                let input = if d.links.mosi { mosi } else { u16::MAX };
+                let input = if d.links.mosi {
+                    d.route.map_or(mosi, |r| map(r, mosi))
+                } else {
+                    u16::MAX
+                };
                 let output = d.model.exchange(input, bits);
                 if d.links.miso {
+                    if let Some(pin) = d.route.and_then(|r| r.miso) {
+                        drive(pin);
+                    }
                     drivers += 1;
                     result &= output;
                 }

@@ -879,6 +879,22 @@ mod board_io_contract_tests {
 }
 
 impl mimop_core::board_io::BoardInput for XiaoRp2350System {
+    fn bus_device_support(&self) -> bool {
+        true
+    }
+    fn attach_bus_device(
+        &mut self,
+        spec: &mimop_core::bus_device::BusDeviceSpec,
+    ) -> Result<usize, mimop_core::board_io::InputError> {
+        self.system
+            .periph
+            .spi_bus
+            .attach(spec)
+            .map_err(mimop_core::board_io::InputError::InvalidArgument)
+    }
+    fn bus_devices(&self) -> Vec<mimop_core::bus_device::BusDeviceInfo> {
+        self.system.periph.spi_bus.info()
+    }
     fn i2c_transfer(
         &mut self,
         x: mimop_core::board_io::I2cTransfer,

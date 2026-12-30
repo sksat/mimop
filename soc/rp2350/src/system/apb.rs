@@ -99,6 +99,7 @@ impl Peripherals {
                 spi.write(offset, effective);
                 if !spi.shifting() {
                     self.sync_spi(tick.0);
+                    self.pwm_written = true;
                 }
                 true
             }
@@ -167,6 +168,7 @@ impl Peripherals {
                 self.spi_mut(index).write(SPI_DR_OFFSET, value);
                 if !self.spi_mut(index).shifting() {
                     self.sync_spi(tick.0);
+                    self.pwm_written = true;
                 }
                 true
             }

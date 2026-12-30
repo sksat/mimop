@@ -365,6 +365,11 @@ impl Spi {
         }
         self.due()
     }
+    pub fn tx_msb(&self) -> bool {
+        self.shift
+            .as_ref()
+            .is_some_and(|s| s.word & (1 << (s.bits - 1)) != 0)
+    }
     pub fn shifting(&self) -> bool {
         self.shift.is_some()
     }

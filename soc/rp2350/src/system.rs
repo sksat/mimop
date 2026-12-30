@@ -1285,6 +1285,7 @@ pub struct Peripherals {
     /// Kept here rather than in `DmaStepOutcome` so DMA memory transfers do
     /// not carry the hint (a third outcome flag cost ~4 insn per transfer).
     pwm_written: bool,
+    pub spi_bus: mimop_rp_common::spi::Wiring,
     pub sysctrl: SysCtrl,
     pub sio: Sio,
     pub io_bank0: IoBank0,
@@ -1346,6 +1347,7 @@ impl mimop_core::state::RestoreState for Peripherals {
             io_bank0,
             uart0,
             uart1,
+            spi_bus,
             spi0,
             spi1,
             i2c0,
@@ -1362,8 +1364,8 @@ impl mimop_core::state::RestoreState for Peripherals {
         } = self;
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(
-            sysctrl, sio, io_bank0, uart0, uart1, spi0, spi1, i2c0, i2c1, i2c_bus, adc, pwm,
-            timer0, timer1, pio0, pio1, pio2, hstx
+            sysctrl, sio, io_bank0, uart0, uart1, spi_bus, spi0, spi1, i2c0, i2c1, i2c_bus, adc,
+            pwm, timer0, timer1, pio0, pio1, pio2, hstx
         );
         if let Some(qmi) = qmi
             && qmi.flash.capacity != RP2350_MEMORY_MAP.xip_size
@@ -1387,6 +1389,7 @@ impl mimop_core::state::RestoreState for Peripherals {
             io_bank0,
             uart0,
             uart1,
+            spi_bus,
             spi0,
             spi1,
             i2c0,
@@ -1404,8 +1407,8 @@ impl mimop_core::state::RestoreState for Peripherals {
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::rebuild_caches($item);)+ }; }
         *quiet_pwm = (0, 0);
         rebuild!(
-            sysctrl, sio, io_bank0, uart0, uart1, spi0, spi1, i2c0, i2c1, i2c_bus, adc, pwm,
-            timer0, timer1, pio0, pio1, pio2, hstx
+            sysctrl, sio, io_bank0, uart0, uart1, spi_bus, spi0, spi1, i2c0, i2c1, i2c_bus, adc,
+            pwm, timer0, timer1, pio0, pio1, pio2, hstx
         );
         self.refresh_spi_due();
         self.refresh_pio_config();
@@ -1423,8 +1426,17 @@ impl Peripherals {
     }
     pub(crate) fn sync_spi(&mut self, now: u64) {
         let hz = self.sysctrl.clk_peri_hz(now).unwrap_or(0);
-        for spi in [&mut self.spi0, &mut self.spi1] {
-            spi.sync(now, crate::timer::SYS_CLK_HZ, hz, |_, _| 0);
+        for (index, spi) in [&mut self.spi0, &mut self.spi1].into_iter().enumerate() {
+            spi.sync(now, crate::timer::SYS_CLK_HZ, hz, |tx, bits| {
+                self.spi_bus.exchange(
+                    index,
+                    &self.io_bank0,
+                    self.spi_bus.levels(),
+                    |p| self.sysctrl.pads.bank0[p as usize + 1] & 8 != 0,
+                    tx,
+                    bits,
+                )
+            });
         }
         self.refresh_spi_due();
     }
@@ -1849,7 +1861,9 @@ fn resolve_gpio_inner<const PWM: bool>(
     } else {
         (0, 0)
     };
-    let pwm_lo = (pwm_mask & pwm_oe) as u32;
+    let spi = mimop_rp_common::spi::outputs(&periph.io_bank0, &periph.spi0, &periph.spi1);
+    let pwm_out = pwm_out | spi.0;
+    let pwm_lo = ((pwm_mask & pwm_oe) | spi.1) as u32;
     let lo_out = (sio_out & sio_mask)
         | (pio0_out & pio0_mask)
         | (pio1_out & pio1_mask)
@@ -1866,7 +1880,7 @@ fn resolve_gpio_inner<const PWM: bool>(
     resolved_gpio.set_oe(lo_oe);
 
     let hi_sio_mask = (periph.io_bank0.func_mask(FUNCSEL_SIO) >> 32) as u32 & 0xFFFF;
-    let pwm_hi = ((pwm_mask & pwm_oe) >> 32) as u32 & 0xffff;
+    let pwm_hi = (((pwm_mask & pwm_oe) | spi.1) >> 32) as u32 & 0xffff;
     resolved_gpio_hi
         .set_out((periph.sio.gpio_hi.out() & hi_sio_mask) | ((pwm_out >> 32) as u32 & pwm_hi));
     resolved_gpio_hi.set_oe((periph.sio.gpio_hi.oe() & hi_sio_mask) | pwm_hi);
@@ -2099,6 +2113,8 @@ impl QuietGpioResolve {
         Self::fixed(periph, if PWM { periph.quiet_pwm } else { (0, 0) })
     }
     fn fixed(periph: &Peripherals, (pwm_out, pwm_oe): (u64, u64)) -> Self {
+        let spi = mimop_rp_common::spi::outputs(&periph.io_bank0, &periph.spi0, &periph.spi1);
+        let (pwm_out, pwm_oe) = (pwm_out | spi.0, pwm_oe | spi.1);
         let hstx_pins = ((1u32 << HSTX_PIN_COUNT) - 1) << HSTX_FIRST_GPIO;
         let sio_mask = periph.io_bank0.func_mask(FUNCSEL_SIO) as u32;
         let hstx_mask = (periph.io_bank0.func_mask(FUNCSEL_HSTX) as u32) & hstx_pins;
@@ -2815,6 +2831,7 @@ impl Rp2350System {
                 io_bank0: IoBank0::new(IO_BANK0_BASE, GPIO_COUNT),
                 uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
                 uart1: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
+                spi_bus: Default::default(),
                 spi0: Spi::new(),
                 spi1: Spi::new(),
                 i2c0: I2c::new(),
@@ -3763,6 +3780,7 @@ impl Rp2350System {
         self.settle_usb();
         if self.periph.i2c_bus.due() <= self.current_tick.0 {
             self.periph.sync_spi(self.current_tick.0);
+            self.resolve_dirty_gpio();
             self.periph.sync_i2c(self.current_tick.0);
             if let Some(reason) = self
                 .periph
@@ -3804,6 +3822,13 @@ impl Rp2350System {
             &mut self.resolved_gpio,
             &mut self.resolved_gpio_hi,
             &mut self.profile,
+        );
+        self.periph.spi_bus.pads(
+            &self.periph.io_bank0,
+            banks(
+                gpio_pin_level_lo_of(&self.resolved_gpio),
+                gpio_pin_level_lo_of(&self.resolved_gpio_hi),
+            ),
         );
         self.gpio_dirty = false;
     }
@@ -15898,6 +15923,7 @@ impl Rp2350System {
             io_bank0,
             uart0,
             uart1,
+            spi_bus,
             spi0,
             spi1,
             i2c0,
@@ -15922,6 +15948,7 @@ impl Rp2350System {
             io_bank0,
             uart0,
             uart1,
+            spi_bus,
             spi0,
             spi1,
             i2c0,
