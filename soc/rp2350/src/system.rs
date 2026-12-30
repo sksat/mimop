@@ -3112,6 +3112,7 @@ impl Rp2350System {
         p.pio1.defer(n);
         p.pio2.defer(n);
         self.periph.sysctrl.watchdog.defer(n);
+        self.periph.sysctrl.ticks.defer(n);
         self.periph.spi0.defer(n);
         self.periph.spi1.defer(n);
         self.periph.i2c_bus.defer(n);
@@ -3128,9 +3129,10 @@ impl Rp2350System {
             && self.periph.sysctrl.io_qspi.pins.bank.pending_pins(2) == 0
     }
     pub fn halt_reason(&self) -> Option<&str> {
-        self.halt_reason.as_deref().or_else(||{
- self.waiting_external().then_some("DORMANT waiting for external input. Debugger power requests are unsupported, watchdog clock stopped")
- })
+        self.halt_reason.as_deref().or_else(|| {
+            self.waiting_external()
+                .then_some(mimop_rp_common::Dormant::EXTERNAL_WAIT)
+        })
     }
 
     /// Structured lockup reason, if the system halted because a core

@@ -57,6 +57,7 @@ pub enum Dormant {
     Starting(u64),
 }
 impl Dormant {
+    pub const EXTERNAL_WAIT: &'static str = "DORMANT waiting for external input. Debugger power requests are unsupported, watchdog clock stopped";
     pub fn waiting(self) -> bool {
         matches!(self, Self::Xosc | Self::Rosc)
     }

@@ -25,7 +25,7 @@ use mimop_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
 
 use crate::adc::{ADC_BASE, ADC_SIZE, Adc};
 use crate::bus::{ArbitratedBus, MasterId, WriteKind};
-use crate::clocks::Clocks;
+use crate::clocks::{Clocks, gate};
 use crate::core::Core;
 use crate::core::RpScs;
 use crate::cpu::decode::DecodedInsn;
@@ -276,7 +276,7 @@ impl mimop::state::RestoreState for Peripherals {
 impl Peripherals {
     fn external_rtc(&self) -> bool {
         let ctrl = self.clocks.read(0x6c);
-        self.clocks.off & (1 << 21) == 0
+        self.clocks.off & gate::RTC == 0
             && ctrl & 0xc00 == 0x800
             && matches!((ctrl >> 5) & 7, 4 | 5)
     }
@@ -306,25 +306,25 @@ impl Peripherals {
             .set_clock(Tick(now), hz, if div < 256 { (1 << 24) + div } else { div });
     }
     fn defer(&mut self, off: u64, ticks: u64) {
-        if off & 6 != 0 {
+        if off & gate::ADC != 0 {
             self.adc.defer(ticks);
         }
-        if off & 0x1000 != 0 {
+        if off & gate::PIO0 != 0 {
             self.pio0.defer(ticks);
         }
-        if off & 0x2000 != 0 {
+        if off & gate::PIO1 != 0 {
             self.pio1.defer(ticks);
         }
-        if off & (1 << 21) != 0 {
+        if off & gate::RTC != 0 {
             self.rtc.defer(ticks);
         }
-        if off & (1 << 37) != 0 {
+        if off & gate::TIMER != 0 {
             self.timer.stopped += ticks;
         }
-        if off & (3 << 38) != 0 {
+        if off & gate::UART0 != 0 {
             self.uart0.defer(ticks);
         }
-        if off & (3 << 40) != 0 {
+        if off & gate::UART1 != 0 {
             self.uart1.defer(ticks);
         }
     }
@@ -2568,14 +2568,7 @@ impl Rp2040System {
         let asleep = self.in_deep_sleep();
         if asleep != self.periph.clocks.asleep {
             self.periph.clocks.select(asleep);
-            for (i, core) in [&mut self.core0, &mut self.core1].into_iter().enumerate() {
-                if asleep {
-                    core.scs.systick.pause(self.current_tick.0);
-                } else if !self.debug_halted[i] {
-                    core.scs.systick.resume(self.current_tick.0);
-                }
-            }
-            self.refresh_system_deadline();
+            self.refresh_watchdog_debug_pause();
         }
     }
     pub fn inject_reg_xor(
@@ -3526,6 +3519,7 @@ impl Rp2040System {
         self.core1.wake();
         self.core1.invalidate_decode_cache();
         self.core1.set_running(true);
+        self.select_sleep();
         self.periph.sio.fifo.mark_settle_needed();
         self.refresh_system_deadline();
     }
@@ -3609,14 +3603,18 @@ impl Rp2040System {
         self.profile.end_lazy_pwm_resolves(current_tick.0);
 
         // DMA: due when active channels exist
-        if off & 32 == 0 && self.dma.has_active_channels() {
+        if off & gate::DMA == 0 && self.dma.has_active_channels() {
             self.step_dma();
             self.consume_step_effects();
+            if self.core0.is_sleeping() && !self.dma.has_active_channels() {
+                self.select_sleep();
+            }
         }
         self.step_due_pio();
 
         // Timer
-        if off & (1 << 37) == 0 && self.periph.timer.next_due(current_tick) == Some(current_tick) {
+        if off & gate::TIMER == 0 && self.periph.timer.next_due(current_tick) == Some(current_tick)
+        {
             self.periph.timer.step(current_tick);
         }
 
@@ -3656,12 +3654,12 @@ impl Rp2040System {
         // clock; in BRising/BFalling modes the transition itself advances the
         // counter inside observe_b_pin (step is a no-op for those modes). A
         // counter edge may change a PWM-driven output pin, so mark GPIO dirty.
-        if off & 0x20000 == 0 && self.periph.pwm.has_any_enabled() {
+        if off & gate::PWM == 0 && self.periph.pwm.has_any_enabled() {
             // This tail steps current_tick before incrementing it.
             self.periph.pwm.end_lazy(current_tick.0);
             self.observe_pwm_b_pins();
         }
-        if off & 0x20000 == 0 && self.periph.pwm.needs_stepping() {
+        if off & gate::PWM == 0 && self.periph.pwm.needs_stepping() {
             self.periph.pwm.step();
             self.effects.gpio_dirty = true;
         }
@@ -3671,7 +3669,7 @@ impl Rp2040System {
         //
         // 1. Re-step timer to catch alarms armed by CPU this tick.
         //    Skipped when no alarm is armed (timer.step is a no-op anyway).
-        if off & (1 << 37) == 0 && self.periph.timer.has_armed_alarms() {
+        if off & gate::TIMER == 0 && self.periph.timer.has_armed_alarms() {
             self.periph.timer.step(self.current_tick);
             self.profile.inc_timer_settles();
         }
@@ -3751,9 +3749,6 @@ impl Rp2040System {
 
         // Advance time by 1 tick (simplified cycle count)
         self.current_tick.advance_one();
-        if self.core0.is_sleeping() || self.periph.clocks.asleep {
-            self.select_sleep();
-        }
     }
 
     /// Step PIO0 then PIO1, sampling the current resolved pins separately
@@ -4900,22 +4895,22 @@ impl Rp2040System {
                 end = end.min(due.0);
             }
         }
-        if off & (3 << 38) == 0 {
+        if off & gate::UART0 == 0 {
             end = end.min(self.periph.uart0.next_wire_due());
         }
-        if off & (3 << 40) == 0 {
+        if off & gate::UART1 == 0 {
             end = end.min(self.periph.uart1.next_wire_due());
         }
         for due in [
             self.periph
                 .adc
                 .next_due()
-                .filter(|_| off & 6 == 0)
+                .filter(|_| off & gate::ADC == 0)
                 .map(|t| t.0),
             self.periph
                 .rtc
                 .irq_deadline()
-                .filter(|_| off & (1 << 21) == 0)
+                .filter(|_| off & gate::RTC == 0)
                 .map(|t| t.0),
         ]
         .into_iter()
@@ -4926,7 +4921,7 @@ impl Rp2040System {
         if end <= now.saturating_add(1) {
             return None;
         }
-        if off & (1 << 37) == 0
+        if off & gate::TIMER == 0
             && let Some(due) = self.periph.timer.next_due(self.current_tick)
         {
             // next_due measures from the current microsecond's start tick
@@ -5402,6 +5397,9 @@ impl Rp2040System {
             // SEV sets event register for ALL cores and wakes sleeping cores
             self.core0.signal_event();
             self.core1.signal_event();
+            if self.periph.clocks.asleep {
+                self.select_sleep();
+            }
         } else if wfi_requested {
             let core = if core_id == 0 {
                 &mut self.core0
@@ -5429,6 +5427,9 @@ impl Rp2040System {
         } else if requests & CpuState::PRIVILEGE_REQUEST != 0 {
             self.refresh_protection();
             self.effects.batch_break = true;
+        }
+        if wfi_requested || wfe_requested {
+            self.select_sleep();
         }
     }
 
@@ -5765,6 +5766,9 @@ impl Rp2040System {
         // Pending IRQs exist — delegate to cold path for exception entry.
         // Reborrow `self` so the compiler doesn't complain about the split borrow above.
         self.enter_pending_exception(core_id);
+        if self.periph.clocks.asleep {
+            self.select_sleep();
+        }
     }
 
     /// Handle pending IRQs: exception entry, WFE/WFI wake, event signaling.
@@ -6453,6 +6457,9 @@ impl Rp2040System {
                 &mut self.core1
             };
             target.signal_event();
+            if self.periph.clocks.asleep {
+                self.select_sleep();
+            }
         }
     }
 
@@ -6556,7 +6563,8 @@ impl Rp2040System {
     }
 
     pub(crate) fn uart_stopped(&self, index: u8) -> bool {
-        index < 2 && (self.is_dormant() || self.periph.clocks.off & (3 << (38 + index * 2)) != 0)
+        index < 2
+            && (self.is_dormant() || self.periph.clocks.off & (gate::UART0 << (index * 2)) != 0)
     }
     pub fn is_dormant(&self) -> bool {
         self.periph.xosc.power != mimop_rp_common::Dormant::Running
@@ -6568,7 +6576,7 @@ impl Rp2040System {
         let external = self.periph.external_rtc();
         if self.periph.xosc.power.waiting() {
             self.sample_gpio_irq();
-            if external && self.periph.rtc.debug_read(44) != 0
+            if external && self.periph.rtc.debug_read(0x2c) != 0
                 || self.periph.io_bank0.pending_pins(2) != 0
                 || self.periph.qspi.io.bank.pending_pins(2) != 0
             {
@@ -6597,7 +6605,7 @@ impl Rp2040System {
         }
         let n = end - now;
         self.periph
-            .defer(if external { !(1 << 21) } else { u64::MAX }, n);
+            .defer(if external { !gate::RTC } else { u64::MAX }, n);
         self.core0.scs.systick.defer(n);
         self.core1.scs.systick.defer(n);
         self.periph.watchdog.defer(n);
@@ -6618,9 +6626,10 @@ impl Rp2040System {
             && self.periph.qspi.io.bank.pending_pins(2) == 0
     }
     pub fn halt_reason(&self) -> Option<&str> {
-        self.halt_reason.as_deref().or_else(||{
- self.waiting_external().then_some("DORMANT waiting for external input. Debugger power requests are unsupported, watchdog clock stopped")
- })
+        self.halt_reason.as_deref().or_else(|| {
+            self.waiting_external()
+                .then_some(mimop_rp_common::Dormant::EXTERNAL_WAIT)
+        })
     }
 
     fn gdb_step(&mut self) -> Option<Tick> {
@@ -6803,6 +6812,7 @@ impl DebugTarget for Rp2040System {
         }
 
         // Clear halt on the selected core so step_cpu runs.
+        self.select_sleep();
         // Also temporarily disable breakpoints to allow stepping over
         // an active breakpoint at the current PC.
         self.debug_halted[core_idx] = false;

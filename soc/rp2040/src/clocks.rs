@@ -10,6 +10,20 @@ const CLK_USB_CTRL: u32 = 0x54;
 const CLK_USB_DIV: u32 = 0x58;
 const USB_DIV_INT: u32 = 3 << 8;
 
+// WAKE_EN1 and SLEEP_EN1 occupy the high word.
+pub(crate) mod gate {
+    pub const ADC: u64 = 3 << 1;
+    pub const DMA: u64 = 1 << 5;
+    pub const PIO0: u64 = 1 << 12;
+    pub const PIO1: u64 = 1 << 13;
+    pub const PWM: u64 = 1 << 17;
+    pub const RTC: u64 = 1 << 21;
+    pub const TIMER: u64 = 1 << 37;
+    pub const UART0: u64 = 3 << 38;
+    pub const UART1: u64 = 3 << 40;
+    pub const MODELLED: u64 = ADC | DMA | PIO0 | PIO1 | PWM | RTC | TIMER | UART0 | UART1;
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
     pub(crate) gpin: [u32; 2],
@@ -20,9 +34,18 @@ pub struct Clocks {
 }
 
 impl Clocks {
+    pub(crate) fn unsupported_gate(&self, offset: u32) -> bool {
+        let disabled = !self.read(offset);
+        match offset {
+            0xa0 | 0xa8 => disabled & !(gate::MODELLED as u32) != 0,
+            0xa4 | 0xac => disabled & 0x7fff & !((gate::MODELLED >> 32) as u32) != 0,
+            _ => false,
+        }
+    }
     pub(crate) fn select(&mut self, asleep: bool) {
         self.asleep = asleep;
-        self.off = (!self.read(0xb0)) as u64 | (((!self.read(0xb4) & 0x7fff) as u64) << 32);
+        self.off =
+            gate::MODELLED & !(u64::from(self.read(0xb0)) | u64::from(self.read(0xb4)) << 32);
     }
     pub fn new() -> Self {
         Self::default()
@@ -45,7 +68,7 @@ impl Clocks {
     pub fn write(&mut self, offset: u32, value: u32, kind: WriteKind) {
         if matches!(
             offset,
-            0x08 | 0x14 | 0x20 | 0x2c | 0x38 | 0x44 | 0x50 | 0x5c | 0x68 | 0x74
+            0x08 | 0x14 | 0x20 | 0x2c | 0x38 | 0x44 | 0x50 | 0x5c | 0x68 | 0x74 | 0xb0 | 0xb4
         ) {
             return;
         }

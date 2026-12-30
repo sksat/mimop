@@ -10,6 +10,11 @@ pub struct Ticks {
     rebased_at: [u64; 6],
 }
 impl Ticks {
+    pub(crate) fn defer(&mut self, n: u64) {
+        for t in &mut self.rebased_at {
+            *t = t.saturating_add(n);
+        }
+    }
     pub fn running(&self, index: usize) -> bool {
         self.ctrl[index] & 1 != 0
     }

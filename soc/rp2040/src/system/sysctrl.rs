@@ -275,9 +275,7 @@ pub(super) fn write(
             effects.sync_rtc(&mut periph.rtc, mimop::time::Tick(now));
             periph.refresh_rtc(now);
         }
-        if matches!(addr & 0xfff, 0xa0 | 0xa8) && !value & !0x223026 != 0
-            || matches!(addr & 0xfff, 0xa4 | 0xac) && !value & 0x7c1f != 0
-        {
+        if periph.clocks.unsupported_gate(addr & 0xfff) {
             periph.leniency.record(Leniency::ClockGate);
         }
         periph.update_uart_clock(now);
