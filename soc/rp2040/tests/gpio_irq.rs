@@ -79,16 +79,44 @@ fn sdk_dormant_pin() {
 }
 
 #[test]
-fn sdk_rtc_alarm(){
- let Some(elf)=firmware::build_sdk_fixture(env!("CARGO_MANIFEST_DIR"),"pico","rtc_alarm") else{return};
- let mut s=Rp2040System::new();
- s.load_elf(&elf).unwrap();
- s.run_until(Tick(3000000));
- assert_eq!(s.periph.rtc.next_due().unwrap().0/125000000,1);
- s.run_until(Tick(624000000));
- let before=s.periph.uart0.drain_tx();
- assert!(!String::from_utf8_lossy(&before).contains("Alarm Fired"));
- s.run_until(Tick(630000000));
- let after=s.periph.uart0.drain_tx();
- assert!(String::from_utf8_lossy(&after).contains("11:20:05"),"{:?} {}",s.halt_reason(),String::from_utf8_lossy(&after));
+#[cfg_attr(debug_assertions, ignore = "625 million ticks, run with --release")]
+fn sdk_rtc_alarm() {
+    let Some(elf) = firmware::build_sdk_fixture(env!("CARGO_MANIFEST_DIR"), "pico", "rtc_alarm")
+    else {
+        return;
+    };
+    let mut s = Rp2040System::new();
+    s.load_elf(&elf).unwrap();
+    s.run_until(Tick(3000000));
+    let first = s.periph.rtc.next_due().unwrap().0;
+    assert_eq!(first / 125_000_000, 1);
+    let alarm = first + 4 * 125_000_000;
+    s.run_until(Tick(alarm));
+    assert_eq!(s.periph.rtc.read(0x1c) & 63, 4);
+    s.step_one();
+    assert_eq!(s.periph.rtc.read(0x2c), 1);
+    assert_ne!(
+        s.core0.scs.nvic.pending() & (1 << 25) | s.core0.cpu.ipsr as u32,
+        0
+    );
+    let before = s.periph.uart0.drain_tx();
+    assert!(
+        !String::from_utf8_lossy(&before).contains("Alarm Fired"),
+        "{}",
+        String::from_utf8_lossy(&before)
+    );
+    s.run_until(Tick(630000000));
+    // The SDK exits main with a breakpoint while the final frames are still on the wire.
+    let mut now = s.current_tick.0;
+    while let Some(due) = s.periph.uart0.next_tx_due(now) {
+        now = due;
+        s.periph.uart0.commit_due_tx(now);
+    }
+    let after = s.periph.uart0.drain_tx();
+    assert!(
+        String::from_utf8_lossy(&after).contains("11:20:05"),
+        "{:?} {}",
+        s.halt_reason(),
+        String::from_utf8_lossy(&after)
+    );
 }

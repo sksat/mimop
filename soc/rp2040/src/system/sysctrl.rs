@@ -271,6 +271,10 @@ pub(super) fn write(
     }
     if Clocks::contains(addr) {
         periph.clocks.write(addr & 0xfff, value, kind);
+        if matches!(addr & 0xfff, 0x6c | 0x70) {
+            effects.sync_rtc(&mut periph.rtc, mimop::time::Tick(now));
+            periph.refresh_rtc(now);
+        }
         if matches!(addr & 0xfff, 0xa0 | 0xa8) && !value & !0x223026 != 0
             || matches!(addr & 0xfff, 0xa4 | 0xac) && !value & 0x7c1f != 0
         {
@@ -290,6 +294,9 @@ pub(super) fn write(
     }
     if periph.pll_sys.contains(addr) {
         periph.pll_sys.write(addr & 0xfff, value, kind);
+        if periph.clocks.read(0x6c) != 0 {
+            periph.refresh_rtc(now);
+        }
         periph.update_uart_clock(now);
         periph.schedule_usb(now);
         effects.batch_break = true;
@@ -297,6 +304,9 @@ pub(super) fn write(
     }
     if periph.pll_usb.contains(addr) {
         periph.pll_usb.write(addr & 0xfff, value, kind);
+        if periph.clocks.read(0x6c) != 0 {
+            periph.refresh_rtc(now);
+        }
         periph.update_uart_clock(now);
         periph.schedule_usb(now);
         effects.batch_break = true;

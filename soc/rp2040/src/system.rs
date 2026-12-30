@@ -274,6 +274,37 @@ impl mimop::state::RestoreState for Peripherals {
 }
 
 impl Peripherals {
+    fn external_rtc(&self) -> bool {
+        let ctrl = self.clocks.read(0x6c);
+        self.clocks.off & (1 << 21) == 0
+            && ctrl & 0xc00 == 0x800
+            && matches!((ctrl >> 5) & 7, 4 | 5)
+    }
+    fn refresh_rtc(&mut self, now: u64) {
+        let ctrl = self.clocks.read(0x6c);
+        let stable = self.xosc.stable(now);
+        let hz = if ctrl & 0xc00 != 0x800 {
+            0
+        } else {
+            match (ctrl >> 5) & 7 {
+                0 => self.pll_usb.output_hz(stable).unwrap_or(0),
+                1 => self.pll_sys.output_hz(stable).unwrap_or(0),
+                2 => 6_000_000,
+                3 if stable => crate::xosc::XOSC_HZ,
+                i @ (4 | 5) => {
+                    let hz = self.clocks.gpin[(i - 4) as usize];
+                    if hz == 0 {
+                        self.leniency.record(Leniency::MissingGpin);
+                    }
+                    u64::from(hz)
+                }
+                _ => 0,
+            }
+        };
+        let div = self.clocks.read(0x70);
+        self.rtc
+            .set_clock(Tick(now), hz, if div < 256 { (1 << 24) + div } else { div });
+    }
     fn defer(&mut self, off: u64, ticks: u64) {
         if off & 6 != 0 {
             self.adc.defer(ticks);
@@ -2522,6 +2553,10 @@ impl mimop::state::SaveState for Rp2040System {
 }
 
 impl Rp2040System {
+    pub fn set_gpin_hz(&mut self, index: usize, hz: u32) {
+        self.periph.clocks.gpin[index] = hz;
+        self.periph.refresh_rtc(self.current_tick.0);
+    }
     pub fn in_deep_sleep(&self) -> bool {
         self.core0.is_sleeping()
             && self.core0.scs.scb.scr() & 4 != 0
@@ -6530,9 +6565,11 @@ impl Rp2040System {
         use mimop_rp_common::Dormant;
         let now = self.current_tick.0;
         let mut end = limit.0;
+        let external = self.periph.external_rtc();
         if self.periph.xosc.power.waiting() {
             self.sample_gpio_irq();
-            if self.periph.io_bank0.pending_pins(2) != 0
+            if external && self.periph.rtc.debug_read(44) != 0
+                || self.periph.io_bank0.pending_pins(2) != 0
                 || self.periph.qspi.io.bank.pending_pins(2) != 0
             {
                 let ready = if self.periph.xosc.power == Dormant::Xosc {
@@ -6552,8 +6589,15 @@ impl Rp2040System {
         if let Dormant::Starting(ready) = self.periph.xosc.power {
             end = end.min(ready);
         }
+        if external {
+            if let Some(due) = self.periph.rtc.irq_deadline() {
+                end = end.min(due.0.max(now));
+            }
+            self.periph.rtc.advance_to(Tick(end));
+        }
         let n = end - now;
-        self.periph.defer(u64::MAX, n);
+        self.periph
+            .defer(if external { !(1 << 21) } else { u64::MAX }, n);
         self.core0.scs.systick.defer(n);
         self.core1.scs.systick.defer(n);
         self.periph.watchdog.defer(n);
@@ -6568,7 +6612,7 @@ impl Rp2040System {
         n != 0
     }
     pub fn halt_reason(&self) -> Option<&str> {
-        self.halt_reason.as_deref().or_else(||self.periph.xosc.power.waiting().then_some("DORMANT waiting for external input. Debugger power requests are unsupported, watchdog clock stopped"))
+        self.halt_reason.as_deref().or_else(||(self.periph.xosc.power.waiting() && !(self.periph.external_rtc() && self.periph.rtc.irq_deadline().is_some())).then_some("DORMANT waiting for external input. Debugger power requests are unsupported, watchdog clock stopped"))
     }
 
     fn gdb_step(&mut self) -> Option<Tick> {
@@ -7644,6 +7688,9 @@ impl<'a> SystemBus<'a> {
                 } else {
                     write_kind.apply(self.periph.rtc.debug_read(offset), value)
                 };
+                if offset == 12 && effective & 1 != 0 {
+                    self.periph.refresh_rtc(self.current_tick.0);
+                }
                 self.periph.rtc.write(self.current_tick, offset, effective);
                 true
             }
@@ -10655,6 +10702,7 @@ mod tests {
         sys.periph
             .rtc
             .write(sys.current_tick, 0x14, (1u32 << 28) | 2);
+        sys.periph.rtc.write(sys.current_tick, 0x10, 1 << 28);
         sys.periph.rtc.write(sys.current_tick, 0x20, 1);
         sys.periph.rtc.write(sys.current_tick, 0x24, 1);
         // Enable NVIC IRQ 25 (ISER bit 25).

@@ -12,6 +12,7 @@ const USB_DIV_INT: u32 = 3 << 8;
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
+    pub(crate) gpin: [u32; 2],
     pub(crate) asleep: bool,
     pub(crate) off: u64,
     #[serde(with = "mimop::state::sorted_u32_map")]
@@ -34,7 +35,7 @@ impl Clocks {
             0xb0 | 0xb4 => self.read(offset - if self.asleep { 8 } else { 16 }),
             0xa0 | 0xa8 => self.registers.get(&offset).copied().unwrap_or(u32::MAX),
             0xa4 | 0xac => self.registers.get(&offset).copied().unwrap_or(0x7fff) & 0x7fff,
-            CLK_USB_DIV => self.registers.get(&offset).copied().unwrap_or(1 << 8),
+            0x70 | CLK_USB_DIV => self.registers.get(&offset).copied().unwrap_or(1 << 8),
             0x38 => 1 << (self.read(0x30) & 3),
             0x44 => 1 << (self.read(0x3c) & 1),
             0x08 | 0x14 | 0x20 | 0x2c | 0x50 | 0x5c | 0x68 | 0x74 => 1,

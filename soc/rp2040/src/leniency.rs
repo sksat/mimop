@@ -3,6 +3,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum Leniency {
+    MissingGpin,
     ClockGate,
     UartFallbackClock,
     TimerWithoutWatchdogTick,
@@ -16,6 +17,9 @@ pub enum Leniency {
 impl Leniency {
     pub fn description(self) -> &'static str {
         match self {
+            Self::MissingGpin => {
+                "RTC stopped because CLK_GPIN has no host frequency. Use Rp2040System::set_gpin_hz"
+            }
             Self::ClockGate => {
                 "Only DMA, ADC, PIO, PWM, RTC, TIMER and UART execution gates are modelled. Register access remains available"
             }
@@ -55,6 +59,7 @@ impl LeniencyBits {
             Leniency::ResetsAccessUngated,
             Leniency::PwmDreqUnmodelled,
             Leniency::ClockGate,
+            Leniency::MissingGpin,
         ]
         .into_iter()
         .filter(|item| self.has(*item))

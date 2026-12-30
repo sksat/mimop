@@ -6794,6 +6794,7 @@ proptest! {
             code.extend([0x2101, 0x6241, 0xe7fe]);
             let mut sys = rtc_loop(6, &code);
             sys.periph.rtc.write(Tick::ZERO, 0x14, 1 << 28);
+sys.periph.rtc.write(Tick::ZERO,0x10,1<<28);
             sys.periph.rtc.write(Tick::ZERO, 0x24, enabled as u32);
             let vtor = 0x2000_1000;
             sys.bus.sram_mut().load(vtor + 4 * (16 + 25), &0x2000_0201u32.to_le_bytes());
@@ -7348,23 +7349,32 @@ fn dma_defers_sleep_mask() {
 }
 
 proptest! {
- #![proptest_config(ProptestConfig::with_cases(12))]
- #[test]
- fn sleep_restore_equivalence(n in 1usize..32,wfi in any::<bool>(),end in 300u64..1200){
- let mut s=parked_loop();
- deep_wait(&mut s,if wfi {0xbf30}else{0xbf20});
- let mut code=vec![0x3001;n];
- code.extend([if wfi{0xbf30}else{0xbf20},0xbf20,0xe7fe]);
- load(&code,0x2000_0000,&mut s);
- s.run_until(Tick(64));
- assert!(s.in_deep_sleep());
- let mut b=s.fork().unwrap();
- let mut s=s.fork().unwrap();
- b.run_until(Tick(end));
- while s.current_tick<Tick(end){s.step_one();}
- assert_same(&s,&b,"sleep");
- assert_eq!(s.periph.timer.debug_read(s.current_tick,0x28),0);
- }
+    #![proptest_config(ProptestConfig::with_cases(12))]
+    #[test]
+    fn sleep_restore_equivalence(
+        ops in prop::collection::vec(0x3000u16..0x4000, 1..32),
+        wfi in any::<bool>(),
+        end in 300u64..1200,
+    ) {
+        let mut s = parked_loop();
+        let wait = if wfi { 0xbf30 } else { 0xbf20 };
+        deep_wait(&mut s, wait);
+        let mut code = ops;
+        code.extend([wait, 0xbf20, 0xe7fe]);
+        load(&code, 0x2000_0000, &mut s);
+        let mut slow = s.fork().unwrap();
+        let mut fast = s.fork().unwrap();
+        for t in [64, end] {
+            fast.run_until(Tick(t));
+            while slow.current_tick < Tick(t) {
+                slow.step_one();
+            }
+            assert!(fast.in_deep_sleep());
+            assert_same(&slow, &fast, "sleep");
+            fast = fast.fork().unwrap();
+        }
+        assert_eq!(fast.periph.timer.debug_read(fast.current_tick, 0x28), 0);
+    }
 }
 
 #[test]
@@ -7390,21 +7400,102 @@ fn dormant_restore_pin_restart() {
 }
 
 #[test]
-fn gpin_alarm_restarts_rosc(){
- let mut s=parked_loop();
- s.periph.clocks.write(0x6c,0x880,WriteKind::Normal);
- s.periph.clocks.write(0x70,512,WriteKind::Normal);
- s.set_gpin_hz(0,2);
- let rtc=&mut s.periph.rtc;
- for (reg,v) in [(0,0),(12,1),(20,0x10000001),(16,1<<28),(36,1)]{rtc.write(Tick(0),reg,v);}
- assert_eq!(rtc.next_due(),Some(Tick(125000000)));
- load(&[0x6008,0xe7fe],0x20000000,&mut s);
- s.core0.cpu.r[0]=0x636f6d61;
- s.core0.cpu.r[1]=0x4006000c;
- s.run_until(Tick(124999999));
- assert!(s.is_dormant());
- assert_eq!(s.periph.rtc.debug_read(44),0);
- s.run_until(Tick(125000100));
- assert!(!s.is_dormant());
- assert_eq!(s.periph.rtc.debug_read(44),1);
+fn gpin_alarm_restarts_rosc() {
+    let mut s = parked_loop();
+    s.periph.clocks.write(0x6c, 0x880, WriteKind::Normal);
+    s.periph.clocks.write(0x70, 512, WriteKind::Normal);
+    s.set_gpin_hz(0, 2);
+    let rtc = &mut s.periph.rtc;
+    for (reg, v) in [(0, 0), (12, 1), (20, 0x10000001), (16, 1 << 28), (36, 1)] {
+        rtc.write(Tick(0), reg, v);
+    }
+    assert_eq!(rtc.next_due(), Some(Tick(125000000)));
+    load(&[0x6008, 0xe7fe], 0x20000000, &mut s);
+    s.core0.cpu.r[0] = 0x636f6d61;
+    s.core0.cpu.r[1] = 0x4006000c;
+    s.run_until(Tick(124999999));
+    assert!(s.is_dormant());
+    assert_eq!(s.periph.rtc.debug_read(44), 0);
+    s.run_until(Tick(125000100));
+    assert!(!s.is_dormant());
+    assert_eq!(s.periph.rtc.debug_read(44), 1);
+}
+
+#[test]
+fn wake_gates_preserve_inflight_work() {
+    let mut s = parked_loop();
+    pio_program(&mut s, 0, &[0xe001, 0xe000], 16);
+    s.periph.adc.write(Tick(0), 0, 9);
+    s.periph.pwm.write(0, 1);
+    let uart = &mut s.periph.uart0;
+    uart.write(0x24, 1);
+    uart.write(0x2c, 0x70);
+    uart.write(0x30, 0x301);
+    s.push_uart_rx_paced(0, 42);
+    s.run_until(Tick(7));
+    let p = &mut s.periph;
+    let frame = p.uart0.next_wire_due();
+    let adc = p.adc.next_due().unwrap().0;
+    let pio = p.pio0.next_due().unwrap().0;
+    let ctr = p.pwm.read(8);
+    p.clocks.write(0xa0, 0x21002, WriteKind::Clr);
+    p.clocks.write(0xa4, 0x60, WriteKind::Clr);
+    s.run_until(Tick(1007));
+    let p = &mut s.periph;
+    assert_eq!(p.uart0.next_wire_due(), frame + 1000);
+    assert_eq!(p.adc.next_due().unwrap().0, adc + 1000);
+    assert_eq!(p.pio0.next_due().unwrap().0, pio + 1000);
+    assert_eq!(p.pwm.read(8), ctr);
+    assert_eq!(p.timer.debug_read(s.current_tick, 0x28), 0);
+    p.clocks.write(0xa0, u32::MAX, WriteKind::Normal);
+    p.clocks.write(0xa4, 0x7fff, WriteKind::Normal);
+    s.run_until(Tick(frame + 1000));
+    assert!(!s.periph.uart0.rx_available());
+    s.step_one();
+    assert!(s.periph.uart0.rx_available());
+}
+
+#[test]
+fn sleep_requires_both_deep_and_ends_on_gpio() {
+    for deep in [0, 4] {
+        let mut s = parked_loop();
+        deep_wait(&mut s, 0xbf30);
+        s.launch_core1(0x20000001, 0x20030000, 0x20001000);
+        s.write_ppb(1, 0xe000ed10, deep);
+        s.core0.cpu.primask = true;
+        s.write_ppb(0, 0xe000e100, 1 << 13);
+        s.write_io_bank0(0x40014100, 2);
+        s.run_until(Tick(300));
+        assert_eq!(s.in_deep_sleep(), deep != 0);
+        assert_eq!(
+            s.periph.timer.debug_read(s.current_tick, 0x28),
+            if deep == 0 { 2 } else { 0 }
+        );
+        s.set_gpio_input(1);
+        s.run_until(Tick(310));
+        assert!(!s.in_deep_sleep());
+        assert_eq!(s.periph.clocks.read(0xb4), 0x7fff);
+    }
+}
+
+#[test]
+fn bootsel_level_wakes_without_proc_irq() {
+    let mut s = parked_loop();
+    s.set_bootsel(false);
+    s.periph
+        .qspi
+        .write(0x4001800c, 2 << 12, WriteKind::Normal, 0, &mut []);
+    s.periph
+        .qspi
+        .write(0x4001804c, 1 << 4, WriteKind::Normal, 0, &mut []);
+    s.set_bootsel(false);
+    s.refresh_system_deadline();
+    s.periph.xosc.write(8, 0x636f6d61, WriteKind::Normal, 0);
+    s.run_until(Tick(100));
+    assert!(s.is_dormant());
+    s.set_bootsel(true);
+    assert_eq!(s.periph.qspi.peek(0x40018054, true), 1 << 4);
+    s.run_until(Tick(110));
+    assert!(!s.is_dormant());
+    assert_eq!(s.core0.scs.nvic.pending() & (1 << 14), 0);
 }
