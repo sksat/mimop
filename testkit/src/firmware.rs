@@ -252,6 +252,10 @@ pub struct SdkElfs {
     pub uart_advanced: Vec<u8>,
     pub hello_adc: Vec<u8>,
     pub onboard_temperature: Vec<u8>,
+    pub hello_dma: Vec<u8>,
+    pub sniff_crc: Vec<u8>,
+    pub control_blocks: Vec<u8>,
+    pub channel_irq: Vec<u8>,
     pub pwm_led_fade: Vec<u8>,
 }
 
@@ -285,6 +289,10 @@ fn build_pico_sdk_examples(manifest_dir: &str, rp2040: bool) -> Option<SdkElfs> 
         uart_advanced: read_elf(&out.join("uart_advanced.elf")),
         hello_adc: read_elf(&out.join("hello_adc.elf")),
         onboard_temperature: read_elf(&out.join("onboard_temperature.elf")),
+        hello_dma: read_elf(&out.join("hello_dma.elf")),
+        sniff_crc: read_elf(&out.join("sniff_crc.elf")),
+        control_blocks: read_elf(&out.join("control_blocks.elf")),
+        channel_irq: read_elf(&out.join("channel_irq.elf")),
         pwm_led_fade: read_elf(&out.join("pwm_led_fade.elf")),
     })
 }
