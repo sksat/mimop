@@ -3295,12 +3295,7 @@ impl Rp2040System {
 
     pub fn leniencies(&self) -> Vec<Leniency> {
         let mut bits = self.periph.leniency;
-        if (0..12).any(|channel| {
-            let state = self.dma.channel_snapshot(channel);
-            state.busy && (24..=31).contains(&((state.ctrl >> 15) & 0x3f))
-        }) {
-            bits.record(Leniency::PwmDreqUnmodelled);
-        }
+
         if self
             .periph
             .clocks
@@ -3678,11 +3673,15 @@ impl Rp2040System {
         if self.periph.pwm.has_any_enabled() && !gated(self, gate::PWM) {
             // This tail steps current_tick before incrementing it.
             self.periph.pwm.end_lazy(current_tick.0);
+            self.periph.pwm.clear_wraps();
             self.observe_pwm_b_pins();
         }
         if self.periph.pwm.needs_stepping() && !gated(self, gate::PWM) {
             self.periph.pwm.step();
             self.effects.gpio_dirty = true;
+        }
+        if self.periph.pwm.has_any_enabled() {
+            self.dma.pwm_wrap(self.periph.pwm.wraps());
         }
 
         // Post-step settle: runs once after all same-tick subsystems
@@ -4909,7 +4908,7 @@ impl Rp2040System {
             && let Some(steps) = self
                 .periph
                 .pwm
-                .next_event(self.periph.io_bank0.func_mask(4))
+                .next_event_with_dma(self.dma.pwm_mask(), self.periph.io_bank0.func_mask(4))
         {
             // end is exclusive: the event's step belongs to tick now+steps-1.
             end = end.min(now.saturating_add(steps.saturating_sub(1)));
@@ -8222,6 +8221,46 @@ mod tests {
     const SRAM: u32 = 0x2000_0000;
     const FLASH: u32 = 0x1000_0000;
 
+    // RP2040 §2.5.3.2 and RP2350 §12.6.4.2. PWM advances after DMA.
+    #[test]
+    fn pwm_dma_random_windows() {
+        let mut a = Rp2040System::new();
+        load_instructions(&mut a, 0x20000000, &[0xe7fe]);
+        a.core0.cpu.pc = 0x20000000;
+        a.periph.pwm.write(16, 37);
+        a.periph.pwm.write(4, 41);
+        a.periph.pwm.write(0, 3);
+        for (off, v) in [
+            (0, 0x20000100),
+            (4, 0x20000200),
+            (8, 10000),
+            (12, 1 | (24 << 15)),
+        ] {
+            a.dma.write_reg(off, v, WriteKind::Normal);
+        }
+        let mut b = Rp2040System::from_state(a.to_state(), None).unwrap();
+        let mut seed = 42u32;
+        for i in 0..80 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            if i % 10 == 0 {
+                for sys in [&mut a, &mut b] {
+                    sys.periph.pwm.write(8, seed % 32);
+                    sys.periph.pwm.write(16, (seed >> 8) % 80);
+                }
+            }
+            for _ in 0..1 + seed % 300 {
+                a.step_one();
+            }
+            b.run_until(a.current_tick);
+            assert_eq!(a.dma.channel_snapshot(0), b.dma.channel_snapshot(0));
+            assert_eq!(a.dma.read_reg(0x800), b.dma.read_reg(0x800));
+            if i == 40 {
+                b = Rp2040System::from_state(b.to_state(), None).unwrap();
+            }
+        }
+        assert!(a.dma.channel_snapshot(0).remaining < 10000);
+        assert!(b.batched_ticks() > 1000);
+    }
     #[test]
     fn cold_loop_stays_resident() {
         // Period 31 distinguishes aliases at both 8 and 16 KiB.
@@ -11540,7 +11579,7 @@ mod tests {
         sys.dma.write_reg(4, 0x2000_0100, WriteKind::Normal);
         sys.dma.write_reg(8, 1, WriteKind::Normal);
         sys.dma.write_reg(12, 1 | (24 << 15), WriteKind::Normal);
-        assert!(sys.leniencies().contains(&Leniency::PwmDreqUnmodelled));
+        assert!(sys.leniencies().is_empty());
         sys.periph.uart0.write(0x030, 1);
         assert!(sys.leniencies().contains(&Leniency::UartFallbackClock));
         assert!(sys.make_dma_bus().write32(0x4000_c000, 0));

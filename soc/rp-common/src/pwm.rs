@@ -60,6 +60,8 @@ pub struct Pwm {
     b_pin_mask: u16,
     /// Raw wrap interrupt status, one bit per slice (write-1-to-clear).
     intr: u16,
+    #[serde(skip)]
+    wraps: u16,
     /// Interrupt enable, one bit per slice.
     inte: [u16; 2],
     /// Interrupt force, one bit per slice.
@@ -453,6 +455,7 @@ impl Pwm {
             stepping_mask: 0,
             b_pin_mask: 0,
             intr: 0,
+            wraps: 0,
             inte: [0; 2],
             intf: [0; 2],
             lazy_anchor: None,
@@ -641,6 +644,7 @@ impl Pwm {
             match s.div_mode() {
                 DivMode::FreeRunning => {
                     if s.tick_divided() {
+                        self.wraps |= 1 << i;
                         self.intr |= 1 << i;
                         if (self.inte[0] | self.inte[1]) & (1 << i) != 0 {
                             wrapped_enabled = true;
@@ -651,6 +655,7 @@ impl Pwm {
                     // Gated by B-pin level: divided clock only ticks while
                     // the most recent observed B-pin sample is high.
                     if s.b_pin_high && s.tick_divided() {
+                        self.wraps |= 1 << i;
                         self.intr |= 1 << i;
                         if (self.inte[0] | self.inte[1]) & (1 << i) != 0 {
                             wrapped_enabled = true;
@@ -754,11 +759,20 @@ impl Pwm {
     /// First future source tick that can raise an enabled wrap IRQ or change
     /// the level of a PWM-routed output. The tick is one-based.
     pub fn next_event(&self, pwm_pins: u64) -> Option<u64> {
+        self.next_event_with_dma(0, pwm_pins)
+    }
+    pub fn clear_wraps(&mut self) {
+        self.wraps = 0;
+    }
+    pub fn wraps(&self) -> u16 {
+        self.wraps
+    }
+    pub fn next_event_with_dma(&self, dma: u16, pwm_pins: u64) -> Option<u64> {
         if self.enabled_mask == 0 {
             return None;
         }
         let mut earliest = None;
-        let irq = self.inte[0] | self.inte[1];
+        let irq = dma | self.inte[0] | self.inte[1];
         for i in 0..self.layout.num_slices() {
             let s = &self.slices[i];
             if !s.enabled() {
@@ -855,6 +869,7 @@ impl Pwm {
         }
         if s.advance_counter() {
             let bit = 1 << slice;
+            self.wraps |= bit;
             self.intr |= bit;
         }
         true

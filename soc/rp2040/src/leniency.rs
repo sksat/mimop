@@ -11,7 +11,6 @@ pub enum Leniency {
     HostDrainBypassedWire,
     PsmProc0ResetIgnored,
     ResetsAccessUngated,
-    PwmDreqUnmodelled,
 }
 
 impl Leniency {
@@ -35,7 +34,6 @@ impl Leniency {
             }
             Self::PsmProc0ResetIgnored => "PSM DONE.PROC0 reset is ignored",
             Self::ResetsAccessUngated => "RESETS does not gate peripheral register access",
-            Self::PwmDreqUnmodelled => "DMA channel waits on an unmodelled PWM_WRAP DREQ",
         }
     }
 }
@@ -57,7 +55,6 @@ impl LeniencyBits {
             Leniency::HostDrainBypassedWire,
             Leniency::PsmProc0ResetIgnored,
             Leniency::ResetsAccessUngated,
-            Leniency::PwmDreqUnmodelled,
             Leniency::ClockGate,
             Leniency::MissingGpin,
         ]

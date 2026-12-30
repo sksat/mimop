@@ -13,6 +13,8 @@ pub(super) struct Effects {
     // Cache: recomputed on register writes and restore.
     #[serde(skip)]
     pub(super) special: u32,
+    #[serde(skip)]
+    pub(super) pwm: u32,
 }
 
 fn swap(v: u32, size: u32) -> u32 {
@@ -87,13 +89,50 @@ impl Effects {
 }
 
 impl<const N: usize> DmaControllerN<N> {
+    fn pwm_slice(n: u8) -> Option<u8> {
+        let slice = n.wrapping_sub(if N == 12 { 24 } else { 32 });
+        (slice < if N == 12 { 8 } else { 12 }).then_some(slice)
+    }
+    pub fn pwm_mask(&self) -> u16 {
+        let mut bits = self.effects.pwm;
+        let mut mask = 0;
+        while bits != 0 {
+            let ch = &self.channels[bits.trailing_zeros() as usize];
+            bits &= bits - 1;
+            if ch.credit < 63 {
+                mask |= 1 << Self::pwm_slice(ch.treq_sel()).unwrap();
+            }
+        }
+        mask
+    }
+    pub fn pwm_wrap(&mut self, wraps: u16) {
+        if wraps == 0 {
+            return;
+        }
+        let mut bits = self.effects.pwm & !(self.abort_ready | self.abort_new);
+        while bits != 0 {
+            let i = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let ch = &mut self.channels[i];
+            if wraps & (1 << Self::pwm_slice(ch.treq_sel()).unwrap()) != 0 {
+                ch.credit = (ch.credit + 1).min(63);
+                self.effects.special |= 1 << i;
+            }
+        }
+    }
     pub(super) fn classify(&mut self, i: usize) {
         let map = reg_map::<N>();
         let ch = &self.channels[i];
         let mask = (15 << (map.chain_shift - 5))
             | (6 * map.irq_quiet_bit)
             | if N == 16 { 0xa0 } else { 0 };
-        let special = ch.ctrl & (mask | 2) != 0 || matches!(ch.treq_sel(), 59..=62) || ch.mode != 0;
+        let pwm = Self::pwm_slice(ch.treq_sel()).is_some();
+        self.effects.pwm = (self.effects.pwm & !(1 << i)) | (u32::from(pwm) << i);
+        let special = (N == 16 && ch.treq_sel() == 54)
+            || (pwm && ch.credit != 0)
+            || ch.ctrl & (mask | 2) != 0
+            || matches!(ch.treq_sel(), 59..=62)
+            || ch.mode != 0;
         self.effects.special = (self.effects.special & !(1 << i)) | (u32::from(special) << i);
     }
 
@@ -110,7 +149,7 @@ impl<const N: usize> DmaControllerN<N> {
             let i = bits.trailing_zeros() as usize;
             bits &= bits - 1;
             let n = self.channels[i].treq_sel();
-            if n < 59 && !asserted(n) {
+            if n < 59 && self.channels[i].credit == 0 && !asserted(n) {
                 waiting |= 1 << i;
             }
         }
@@ -189,6 +228,7 @@ impl<const N: usize> DmaControllerN<N> {
             let ready = match ch.treq_sel() {
                 63 => true,
                 59..=62 => ch.credit != 0,
+                n if Self::pwm_slice(n).is_some() => ch.credit != 0,
                 n => asserted(n),
             };
             if ready {
@@ -217,7 +257,11 @@ impl<const N: usize> DmaControllerN<N> {
     }
 
     pub(super) fn extended_commit(&mut self, i: usize) {
-        if self.advance_extended(i) {
+        let done = self.advance_extended(i);
+        if self.effects.pwm & (1 << i) != 0 {
+            self.classify(i);
+        }
+        if done {
             self.finish_channel(i, true);
         }
     }

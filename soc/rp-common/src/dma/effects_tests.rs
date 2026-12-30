@@ -127,3 +127,30 @@ fn mode_is_classified_when_the_reload_is_triggered() {
     d.write_reg(CH_AL3_READ_ADDR_TRIG, 4, WriteKind::Normal);
     assert!(!d.can_inline());
 }
+
+// RP2040 §2.5.3.2, RP2350 §12.6.4.2 and DBG_CTDREQ.
+#[test]
+fn wrap_credits_survive_contention() {
+    fn check<const N: usize>(source: u32, shift: u32) {
+        let mut d = DmaControllerN::<N>::new();
+        let ctrl = 1 | (source << shift);
+        d.write_reg(16, ctrl, WriteKind::Normal);
+        d.pwm_wrap(1);
+        assert_eq!(d.read_reg(0x800), 1);
+        d.write_reg(8, 100, WriteKind::Normal);
+        d.write_reg(12, ctrl, WriteKind::Normal);
+        assert_eq!(d.read_reg(0x800), 0);
+        for _ in 0..80 {
+            d.pwm_wrap(1);
+        }
+        assert_eq!(d.read_reg(0x800), 63);
+        assert!(d.step(0).is_some());
+        assert_eq!(d.read_reg(0x800), 62);
+        d.write_reg(reg_map::<N>().abort_offset, 1, WriteKind::Normal);
+        d.settle();
+        d.settle();
+        assert_eq!(d.read_reg(0x800), 0);
+    }
+    check::<12>(24, 15);
+    check::<16>(32, 17);
+}

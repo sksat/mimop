@@ -757,6 +757,9 @@ impl<const N: usize> DmaControllerN<N> {
         {
             if !ch.busy {
                 ch.trigger(u32::MAX);
+                if self.effects.pwm & (1 << ch_idx) != 0 {
+                    self.classify(ch_idx);
+                }
                 self.busy_mask |= bit;
             }
             return;
@@ -773,7 +776,7 @@ impl<const N: usize> DmaControllerN<N> {
         // the whole reload is a count and never changes arbitration.
         let mode = ch.mode;
         let zero = ch.trigger(reg_map::<N>().count_mask);
-        if ch.mode != mode {
+        if ch.mode != mode || self.effects.pwm & (1 << ch_idx) != 0 {
             self.classify(ch_idx);
         }
         if zero {
@@ -845,6 +848,8 @@ impl<const N: usize> DmaControllerN<N> {
             aborts &= !bit;
             self.channels[ch_idx].busy = false;
             self.channels[ch_idx].remaining = 0;
+            self.channels[ch_idx].credit = 0;
+            self.classify(ch_idx);
             self.busy_mask &= !bit;
             self.zero_new &= !bit;
             self.zero_ready &= !bit;
@@ -1179,7 +1184,11 @@ impl<const N: usize> DmaControllerN<N> {
             {
                 return;
             }
+            let prior = self.channels[ch_idx].treq_sel();
             self.write_ch_reg(ch_idx, ch_offset, value, write_kind);
+            if prior != self.channels[ch_idx].treq_sel() {
+                self.channels[ch_idx].credit = 0;
+            }
             // RP2040 §2.5.2. Address writes in a control block leave CTRL intact.
             if matches!(
                 ch_offset,
@@ -1202,7 +1211,9 @@ impl<const N: usize> DmaControllerN<N> {
         if (0x800..0x800 + N as u32 * CH_STRIDE).contains(&offset)
             && offset.is_multiple_of(CH_STRIDE)
         {
-            self.channels[((offset - 0x800) / CH_STRIDE) as usize].credit = 0;
+            let i = ((offset - 0x800) / CH_STRIDE) as usize;
+            self.channels[i].credit = 0;
+            self.classify(i);
             return;
         }
         if offset == map.abort_offset - 0x14 {
