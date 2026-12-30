@@ -859,16 +859,20 @@ fn dma_transfer_stays_local(
 
 #[inline]
 fn dma_endpoints_stay_local(bus: &SimpleBus, periph: &Peripherals, transfer: &DmaTransfer) -> bool {
+    let size = transfer.data_size;
+    let read = transfer.read_addr;
+    let write = transfer.write_addr;
+    let in_sram = |addr: u32| addr.wrapping_sub(0x2000_0000) <= 520 * 1024 - size;
+    if (read | write) & (size - 1) == 0 && in_sram(read) && in_sram(write) {
+        return true;
+    }
     let memory = |address: u32, width: u32, is_write| {
-        (address.is_multiple_of(width) && address.wrapping_sub(0x2000_0000) <= 520 * 1024 - width)
+        (address & (width - 1) == 0 && address.wrapping_sub(0x2000_0000) <= 520 * 1024 - width)
             || bus.is_memory_access(address, width, is_write)
     };
     let access = |address, width, is_write| {
         memory(address, width, is_write) || dma_access_stays_local(periph, address, is_write)
     };
-    let read = transfer.read_addr;
-    let write = transfer.write_addr;
-    let size = transfer.data_size;
     let write_memory = memory(write, size, true);
     let native = size < 4
         && !write_memory
@@ -2251,14 +2255,13 @@ fn dma_sram_burst<L>(inner: &mut SystemBus<'_, L>, slots: u64) -> u64 {
     let k = slots.min(u64::from(remaining.saturating_sub(1))) as u32;
     let ram = inner.bus.sram_mut();
     let size = t.data_size;
-    if k < 2 || ram.is_read_only() || !ram.base().is_multiple_of(size) {
+    if k < 2 || ram.is_read_only() || (ram.base() | t.read_addr | t.write_addr) & (size - 1) != 0 {
         return 0;
     }
     let endpoint = |addr: u32, incr: bool| {
         let offset = addr.checked_sub(ram.base())?;
         let len = size.checked_mul(if incr { k } else { 1 })?;
         (addr >> 28 == 2
-            && addr.is_multiple_of(size)
             && len <= 0x3000_0000 - addr
             && u64::from(offset) + u64::from(len) <= ram.as_slice().len() as u64)
             .then_some((offset as usize, len))
