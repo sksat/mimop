@@ -59,6 +59,9 @@ fn tiny_native_runs() {
                 | "stm32g071/hal_blinky_timer/run_until"
                 | "stm32g071/embassy_blinky/run_until"
                 | "rp2040/dma_uart_tx_loop/run_until"
+                | "rp2040/dma_blocks2/run_until"
+                | "rp2040/dma_blocks4/run_until"
+                | "rp2040/dma_scatter/run_until"
                 | "rp2350/dma_uart_tx_loop/run_until"
                 | "rp2350/dma_memcpy_loop/run_until"
         ) {

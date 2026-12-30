@@ -7056,3 +7056,48 @@ fn dma_control_rearms_waiting_channel() {
     assert_eq!(s.bus.sram().read32(0x2002_0000), Some(ctrl));
     assert_eq!(s.dma.last_writer(), Some(1));
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(16))]
+    #[test]
+    fn dma_alias_slices(a in 0u32..12, distance in 1u32..12, alias in 0u32..4,
+        words in 1u32..=4, size in 0u32..3, count in 1u32..65,
+        quiet in any::<bool>(), ring in 0u32..9, divider in 1u32..24,
+        target in 0u32..12, rewrite in 0u32..6, abort in any::<bool>(),
+        slices in prop::collection::vec(1u64..18,2..10)) {
+        let mut s = control_blocks(&[],false,false);
+        s.dma = Default::default();
+        let b = (a+distance)%12;
+        let c = (0..12).find(|&i| i!=a && i!=b).unwrap();
+        pio_program(&mut s,0,&[0x4001,0x8020],divider);
+        dma_channel(&mut s,c,0x5020_0020,0x2003_0000,8,2,4,(c<<11)|32);
+        let src = 0x2001_1000;
+        let list = 0x2001_0000;
+        let dst = match rewrite {
+            0 => list+words*4,
+            1 => 0x5000_0010+a*64,
+            2 => 0x5000_0010+b*64,
+            3 => 0x5000_0000+a*64,
+            _ => 0x2002_0000,
+        };
+        let ctrl = 1 | (63<<15) | (size<<2) | (ring<<6) | (u32::from(quiet)<<21)
+            | (if rewrite<4 {a} else {target} <<11) | if rewrite<4 {0} else {48};
+        let n = if rewrite<4 {1} else {count};
+        s.bus.sram_mut().write32(src, if rewrite==3 {list+4*words} else {ctrl});
+        // §2.5.6.2. Preload the prefix and transfer the suffix through its trigger.
+        let block = [[src,dst,n,ctrl],[ctrl,src,dst,n],[ctrl,n,src,dst],[ctrl,dst,n,src]][alias as usize];
+        for (i,v) in [src,dst,n].into_iter().enumerate(){
+            s.dma.write_reg(b*64+i as u32*4,v,WriteKind::Normal);
+        }
+        s.dma.write_reg(b*64+16,ctrl,WriteKind::Normal);
+        for i in 0..words {
+            s.bus.sram_mut().write32(list+i*4,block[(4-words+i) as usize]);
+            s.bus.sram_mut().write32(list+(words+i)*4,0);
+        }
+        let wrap = if words.is_power_of_two(){(1<<10)|((words*4).ilog2()<<6)}else{0};
+        dma_channel(&mut s,a,list,0x5000_0000+b*64+alias*16+(4-words)*4,words,2,63,48|wrap|(a<<11));
+        let mut s=control_slices(s,&slices);
+        if abort {s.dma.write_reg(0x444,(1<<a)|(1<<b)|(1<<c),WriteKind::Normal);}
+        control_slices(s,&[1,2,91]);
+    }
+}
