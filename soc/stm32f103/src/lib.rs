@@ -35,3 +35,4 @@ pub mod usart;
 pub use mimop_stm32_common::ip::merge;
 
 pub mod board;
+pub use board::{Board, Wiring};

@@ -56,6 +56,7 @@ pub const PACKAGE_PINS: &[(&str, u8)] = &[
 ];
 
 const HSE_HZ: u32 = 8_000_000;
+#[cfg(test)]
 const LED_PIN: u8 = 32 + 13;
 const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
 const BONDED: u64 = (PortId::A.capabilities().pads as u64)
@@ -98,8 +99,26 @@ fn bonded(pin: u8) -> bool {
     pin < 64 && BONDED & (1 << pin) != 0
 }
 
+pub trait Wiring: Sized {
+    const ID: &'static str;
+    const LED_PIN: u8;
+    const SCHEMA_VERSION: u32 = 14;
+    fn connect(_board: &mut Board<Self>) {}
+}
+
+#[cfg(test)]
+struct TestWiring;
+#[cfg(test)]
+impl Wiring for TestWiring {
+    const ID: &'static str = "blue-pill";
+    const LED_PIN: u8 = LED_PIN;
+}
+#[cfg(test)]
+type BluePillSystem = Board<TestWiring>;
+
 /// STM32F103C8 with the Blue Pill crystal, LED and header connections.
-pub struct BluePillSystem {
+pub struct Board<W> {
+    wiring: std::marker::PhantomData<W>,
     components: Vec<(BusComponentSpec, u8)>,
     system: Stm32f103System,
     host_drive: GpioDrive,
@@ -108,7 +127,7 @@ pub struct BluePillSystem {
     firmware_fingerprint: Option<[u8; 32]>,
 }
 
-impl BluePillSystem {
+impl<W: Wiring> Board<W> {
     /// Instance connection bypasses AF checks. Optional GPIO CS is active low.
     pub fn attach_spi_component(
         &mut self,
@@ -141,14 +160,17 @@ impl BluePillSystem {
 
     /// Construct a reset board with all host inputs released.
     pub fn new() -> Self {
-        Self {
+        let mut board = Self {
+            wiring: std::marker::PhantomData,
             components: Vec::new(),
             system: Stm32f103System::new(Some(HSE_HZ)),
             host_drive: GpioDrive::default(),
             host_adc: [None; 10],
             next_rx_start: [0; 3],
             firmware_fingerprint: None,
-        }
+        };
+        W::connect(&mut board);
+        board
     }
     /// Inspect the underlying F103 machine.
     pub fn soc(&self) -> &Stm32f103System {
@@ -182,7 +204,11 @@ impl BluePillSystem {
     }
     /// Floating PC13 reads low at reset but cannot sink LED current.
     pub fn led_on(&self) -> bool {
-        self.system.bus().gpio(PortId::C).drive()[13] == PinDrive::Low
+        self.system
+            .bus()
+            .gpio(PORTS[usize::from(W::LED_PIN / 16)])
+            .drive()[usize::from(W::LED_PIN % 16)]
+            == PinDrive::Low
     }
     fn uart_config(&self, index: u8) -> Option<UartLineConfig> {
         let id = UARTS.get(index as usize)?.id;
@@ -222,13 +248,13 @@ impl BluePillSystem {
         })
     }
 }
-impl Default for BluePillSystem {
+impl<W: Wiring> Default for Board<W> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl mimop_core::board::BoardDebug for BluePillSystem {
+impl<W: Wiring> mimop_core::board::BoardDebug for Board<W> {
     fn profile(&self) -> mimop_core::board::Profile<'_> {
         mimop_core::board::Profile::Instructions(self.system.executed_instructions())
     }
@@ -241,12 +267,13 @@ impl mimop_core::board::BoardDebug for BluePillSystem {
             .map(u64::from)
     }
 }
-impl BoardSystem for BluePillSystem {
+impl<W: Wiring> BoardSystem for Board<W> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
         self.components.clear();
         self.next_rx_start = [0; 3];
         self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
+        W::connect(self);
         self.apply_inputs();
         Ok(LoadResult {
             segments_loaded: loaded.segments_loaded,
@@ -299,7 +326,7 @@ impl BoardSystem for BluePillSystem {
     }
 
     fn board_name(&self) -> &'static str {
-        "blue-pill"
+        W::ID
     }
 
     fn fault_policy(&self) -> Option<FaultPolicy> {
@@ -348,7 +375,7 @@ impl BoardSystem for BluePillSystem {
         })
     }
 }
-impl RttMemory for BluePillSystem {
+impl<W: Wiring> RttMemory for Board<W> {
     fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
         let range = SRAM;
         let Some(offset) = addr.checked_sub(range.sram_base) else {
@@ -379,7 +406,7 @@ impl RttMemory for BluePillSystem {
     }
 }
 
-impl BluePillSystem {
+impl<W: Wiring> Board<W> {
     fn push_uart_rx_paced_with_error(
         &mut self,
         index: u8,
@@ -430,7 +457,7 @@ impl BluePillSystem {
         }
     }
 }
-impl BoardInput for BluePillSystem {
+impl<W: Wiring> BoardInput for Board<W> {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if let Some(pins) = UARTS.get(index as usize) {
             self.system
@@ -562,7 +589,7 @@ impl BoardInput for BluePillSystem {
         Ok(())
     }
 }
-impl BoardSignals for BluePillSystem {
+impl<W: Wiring> BoardSignals for Board<W> {
     fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
         let Some(pins) = UARTS.get(index as usize) else {
             return Vec::new();
@@ -631,7 +658,7 @@ impl BoardSignals for BluePillSystem {
     fn pin_by_name(&self, name: &str) -> Option<u8> {
         let n = name.trim().to_ascii_uppercase();
         match n.as_str() {
-            "LED" => return Some(LED_PIN),
+            "LED" => return Some(W::LED_PIN),
             "TX" => return Some(9),
             "RX" => return Some(10),
             _ => {}

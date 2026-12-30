@@ -1,5 +1,7 @@
 //! Blue Pill board state.
-use crate::board::BluePillSystem;
+#[cfg(test)]
+use super::BluePillSystem;
+use super::{Board, Wiring};
 use crate::board::PinWiring;
 use crate::{state::Stm32f103State, system::Stm32f103System};
 use mimop_core::{
@@ -7,7 +9,7 @@ use mimop_core::{
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
 
-const BOARD_ID: &str = "blue-pill";
+#[cfg(test)]
 const SCHEMA_VERSION: u32 = 14;
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -20,9 +22,10 @@ struct BluePillState {
     next_rx_start: [u64; 3],
 }
 
-impl SaveState for BluePillSystem {
+impl<W: Wiring> SaveState for Board<W> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         let Self {
+            wiring: _,
             components,
             firmware_fingerprint,
             system,
@@ -32,9 +35,9 @@ impl SaveState for BluePillSystem {
         } = self;
         encode_state_with(
             mimop_core::state::StateMeta {
-                id: BOARD_ID,
+                id: W::ID,
                 variant: &[],
-                schema_version: SCHEMA_VERSION,
+                schema_version: W::SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
             },
             &BluePillState {
@@ -49,7 +52,7 @@ impl SaveState for BluePillSystem {
         )
     }
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
-        let (header, state): (_, BluePillState) = decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
+        let (header, state): (_, BluePillState) = decode_state(bytes, W::ID, W::SCHEMA_VERSION)?;
         if state.host_drive_mask & !crate::board::BONDED != 0
             || state.host_drive_level & !state.host_drive_mask != 0
         {
@@ -60,6 +63,7 @@ impl SaveState for BluePillSystem {
         }
         let system = Stm32f103System::from_state(state.soc)?;
         let restored = Self {
+            wiring: std::marker::PhantomData,
             components: state.components,
             firmware_fingerprint: header.firmware_fingerprint,
             system,
@@ -78,7 +82,7 @@ impl SaveState for BluePillSystem {
     }
 }
 
-impl BluePillSystem {
+impl<W: Wiring> Board<W> {
     /// Fork the board; host pad edge recording starts disabled in the copy.
     pub fn fork(&self) -> Result<Self, StateError> {
         let mut fork = Self::new();
