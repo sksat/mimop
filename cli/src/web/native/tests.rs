@@ -284,3 +284,27 @@ fn uno_sleep_accepts_workbench_input() {
     n.emu.run_slice(50000);
     assert_eq!(n.emu.halt_reason(), None);
 }
+
+#[test]
+fn nrf_server_echo() {
+    let Some(elf) =
+        mimop_testkit::firmware::build_nrf(env!("CARGO_MANIFEST_DIR"), "firmware-embassy", "echo")
+    else {
+        return;
+    };
+    let mut n = Native::new("xiao-nrf52840").unwrap();
+    let _rx = n.join(1);
+    n.command(1, &begin("load_elf", elf.len(), 1)).unwrap();
+    for part in elf.chunks(LIMIT) {
+        n.chunk(1, part)
+    }
+    n.command(1, &end(1)).unwrap();
+    n.emu.run_slice(50000);
+    n.command(
+        1,
+        &json!({"epoch":2,"type":"push_uart_rx","port":1,"data":[65,66,67]}),
+    )
+    .unwrap();
+    n.emu.run_slice(50000);
+    assert_eq!(n.emu.drain_uart_tx(1), b"ABC");
+}

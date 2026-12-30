@@ -101,3 +101,31 @@ fn uart_console() {
         "{out:?}"
     );
 }
+
+#[test]
+fn scenario_echo() {
+    let Some(elf) = build_nrf(env!("CARGO_MANIFEST_DIR"), "firmware-embassy", "echo") else {
+        return;
+    };
+    let dir = ScratchDir::new("nrf-echo");
+    let path = dir.join("echo.elf");
+    let script = dir.join("echo.ts");
+    std::fs::write(&path, elf).unwrap();
+    std::fs::write(
+        &script,
+        r#"export default async function (s) {
+await s.sleep("2ms");
+s.uart(1).send("ok\n", { baud: 115200 });
+await s.wait(s.uart(1).line("ok"), {within: "5ms"});
+}"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
+        .arg("run")
+        .arg(path)
+        .args(["--board", "xiao-nrf52840", "--scenario"])
+        .arg(script)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+}

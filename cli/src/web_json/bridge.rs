@@ -2477,6 +2477,24 @@ mod tests {
     }
 
     #[test]
+    fn nrf_uart_echo() {
+        let Some(elf) = mimop_testkit::firmware::build_nrf(
+            env!("CARGO_MANIFEST_DIR"),
+            "firmware-embassy",
+            "echo",
+        ) else {
+            return;
+        };
+        let mut sys = Emulator::new("xiao-nrf52840").unwrap();
+        sys.load_elf(&elf).unwrap();
+        sys.step_batch(50000);
+        sys.push_uart_rx_bytes(1, b"abc");
+        sys.step_batch(50000);
+        assert_eq!(sys.drain_uart_tx(1), b"abc");
+        assert!(sys.drain_uart_tx(0).is_empty());
+    }
+
+    #[test]
     fn load_elf_uart_output() {
         let elf = require_elf!(DMA_UART_ELF);
         let mut sys = Emulator::new("pico").unwrap();
