@@ -104,7 +104,7 @@ pub fn drive<'a>(
         board,
         session,
         RunConfig {
-            seed: args.seed,
+            seed: args.seed.unwrap_or_default(),
             limit_ticks: match args.timeout {
                 Some(crate::limit::Limit::Tick(t)) => Some(t),
                 _ => None,

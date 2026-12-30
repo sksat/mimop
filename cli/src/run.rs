@@ -192,8 +192,8 @@ impl From<MmioPolicyArg> for MmioPolicy {
 
 #[derive(Args, Clone)]
 pub struct RunArgs {
-    /// Firmware file (ELF, raw binary, UF2, or Intel HEX)
-    #[arg(required_unless_present = "load_state", conflicts_with = "load_state")]
+    /// Firmware (ELF, raw binary, UF2, or Intel HEX), project directory, or mimop.toml (default: ./mimop.toml)
+    #[arg(conflicts_with = "load_state")]
     pub firmware: Option<PathBuf>,
 
     /// Save board state to FILE when execution stops (RomFlash stores a ROM SHA-256, not ROM bytes)
@@ -223,6 +223,8 @@ pub struct RunArgs {
         value_parser = clap::value_parser!(mimop_core::part::PartSpec)
     )]
     pub device: Vec<mimop_core::part::PartSpec>,
+    #[arg(skip)]
+    pub project_ids: Vec<String>,
 
     /// Board to emulate
     #[arg(long, value_enum)]
@@ -249,8 +251,8 @@ pub struct RunArgs {
     pub st_link_mco: Option<StLinkMco>,
 
     /// Startup path (default: direct ELF load).
-    #[arg(long, value_enum, default_value_t = BootArg::Direct, conflicts_with = "load_state")]
-    pub boot: BootArg,
+    #[arg(long, value_enum, conflicts_with = "load_state")]
+    pub boot: Option<BootArg>,
 
     /// RP2040 or RP2350 mask ROM image; required to restore a matching RomFlash state.
     #[arg(long)]
@@ -287,8 +289,8 @@ pub struct RunArgs {
     pub scenario: Option<PathBuf>,
     /// Deterministic scenario seed
     #[cfg(feature = "scenario")]
-    #[arg(long, default_value_t = 0)]
-    pub seed: u64,
+    #[arg(long)]
+    pub seed: Option<u64>,
     /// Write the scenario outcome as JSON
     #[cfg(feature = "scenario")]
     #[arg(long)]
@@ -1172,7 +1174,7 @@ pub(crate) fn create_board(
 }
 
 fn resolve_boot_mode(args: &RunArgs, board: Board) -> Result<BootMode, String> {
-    if args.boot == BootArg::Direct {
+    if args.boot.unwrap_or_default() == BootArg::Direct {
         if args.bootrom.is_some() {
             return Err("--bootrom requires --boot rom-flash".into());
         }
@@ -1724,7 +1726,8 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         );
     }
     let boot_mode = if state_bytes.is_some()
-        || (matches!(board, Board::Pico2 | Board::XiaoRp2350) && args.boot == BootArg::RomFlash)
+        || (matches!(board, Board::Pico2 | Board::XiaoRp2350)
+            && args.boot == Some(BootArg::RomFlash))
     {
         BootMode::DirectElf
     } else {
@@ -1762,7 +1765,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         sys.set_rp2040_boot_mode(boot_mode)?;
     }
     if state_bytes.is_none() && matches!(board, Board::Pico2 | Board::XiaoRp2350) {
-        if args.boot == BootArg::RomFlash {
+        if args.boot == Some(BootArg::RomFlash) {
             let path = args
                 .bootrom
                 .clone()
@@ -1841,24 +1844,29 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         Vec::new()
     } else {
         let path = args.firmware.as_ref().ok_or("firmware file is required")?;
-        std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?
+        std::fs::read(path).map_err(|e| {
+            format!(
+                "failed to read {}: {e} (expected firmware or a project containing mimop.toml)",
+                path.display()
+            )
+        })?
     };
     if (sys.as_rp2040().is_some() || sys.as_rp2350().is_some())
         && devices
             .iter()
             .any(|d| matches!(d,mimop_core::part::PartSpec::Bus(bus) if !bus.is_spi()))
     {
-        return Err(format!(
+        return Err(args.device_error(format!(
             "{} does not support --device for I2C",
             board_id(board)
-        ));
+        )));
     }
     if devices
         .iter()
         .any(|d| matches!(d, mimop_core::part::PartSpec::Bus(_)))
         && !sys.bus_device_support()
     {
-        return Err(format!("{} does not support --device", board_id(board)));
+        return Err(args.device_error(format!("{} does not support --device", board_id(board))));
     }
     let mut collector = if observed_requested(args) {
         if !is_elf(&data) {
@@ -1952,7 +1960,8 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         sys.set_firmware_fingerprint(Some(mimop_core::state::firmware_fingerprint(&data)));
     }
 
-    mimop_core::part::attach_parts(sys.as_mut(), devices).map_err(|e| format!("--device {e}"))?;
+    mimop_core::part::attach_parts(sys.as_mut(), devices)
+        .map_err(|e| args.device_error(format!("--device {e}")))?;
     // Fault policy after loading (a reload must not reset it; RP2350
     // boards keep it across `load_elf` anyway). Boards without fault
     // delivery reject an explicit choice rather than silently ignoring it.

@@ -257,8 +257,12 @@ fn execute(
     ) {
         return Err("semihosting is not supported on this board".into());
     }
-    let data =
-        std::fs::read(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let data = std::fs::read(path).map_err(|e| {
+        format!(
+            "failed to read {}: {e} (expected ELF firmware, or a project containing mimop.toml for run and check)",
+            path.display()
+        )
+    })?;
     if !data.starts_with(b"\x7fELF") {
         return Err("semihosting requires an ELF firmware file".into());
     }
@@ -398,7 +402,7 @@ fn validate_run(args: &RunArgs) -> Result<(), String> {
         if args.scenario_report.is_some() {
             bad.push("--scenario-report");
         }
-        if args.seed != 0 {
+        if args.seed.unwrap_or_default() != 0 {
             bad.push("--seed");
         }
     }

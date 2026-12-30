@@ -584,3 +584,127 @@ fn h7_adc_input_help() {
     let out = run(&["run", "--help"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains("2–19 and 22–31"));
 }
+
+#[test]
+fn project_matches_explicit_run_and_check() {
+    let Some((dir, fw)) = build("s1") else { return };
+    let outside = scratch("outside");
+    let manifest = dir.join("mimop.toml");
+    let script = dir.join("press.ts");
+    for file in ["mimop.toml", "press.ts"] {
+        std::fs::copy(root().join("../examples/press").join(file), dir.join(file)).unwrap();
+    }
+    let invoke = |cmd: &str, cwd: &Path, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mimop"))
+            .current_dir(cwd)
+            .args([cmd, "--verbose"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for cmd in ["run", "check"] {
+        let expected = invoke(
+            cmd,
+            outside.path(),
+            &[
+                fw.to_str().unwrap(),
+                "--board",
+                "pico",
+                "--device",
+                "button,pin=GP2,name=Press,active=high",
+                "--scenario",
+                script.to_str().unwrap(),
+                "--seed",
+                "42",
+            ],
+        );
+        assert!(expected.status.success(), "{expected:?}");
+        assert!(String::from_utf8_lossy(&expected.stderr).contains("Tick: "));
+        for actual in [
+            invoke(cmd, dir.path(), &[]),
+            invoke(cmd, outside.path(), &[dir.path().to_str().unwrap()]),
+            invoke(cmd, outside.path(), &[manifest.to_str().unwrap()]),
+        ] {
+            assert_eq!(actual, expected);
+        }
+        for path in [".", "absent.elf"] {
+            let out = invoke(cmd, outside.path(), &[path]);
+            assert!(
+                !out.status.success()
+                    && String::from_utf8_lossy(&out.stderr).contains("mimop.toml"),
+                "{out:?}"
+            );
+        }
+    }
+    for (args, why) in [
+        (vec!["--board", "pico2"], "--board"),
+        (vec!["--device", "button,pin=GP2,name=B"], "already used"),
+        (vec![".", "--load-state", "foo"], "--load-state"),
+    ] {
+        let out = invoke("run", dir.path(), &args);
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains(why),
+            "{out:?}"
+        );
+    }
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(
+        &manifest,
+        text.replace("[[parts]]", "revision='A2'\nboot='rom-flash'\n[[parts]]")
+            .replace("press.ts", "bad.ts"),
+    )
+    .unwrap();
+    let boot = invoke("run", dir.path(), &["--scenario", "press.ts"]);
+    assert!(
+        String::from_utf8_lossy(&boot.stderr).contains("--bootrom"),
+        "{boot:?}"
+    );
+    let out = invoke(
+        "check",
+        dir.path(),
+        &[
+            "--scenario",
+            "press.ts",
+            "--revision",
+            "B2",
+            "--boot",
+            "direct",
+            "--seed",
+            "0",
+        ],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("seed 0"),
+        "{out:?}"
+    );
+    std::fs::write(&manifest, text.replace("GP2", "GP999")).unwrap();
+    let bad = invoke("check", dir.path(), &[]);
+    assert!(
+        !bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("switch"),
+        "{bad:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn project_rejects_external_symlinks() {
+    let dir = scratch("escape");
+    let other = scratch("target");
+    std::fs::write(other.join("fw"), "").unwrap();
+    std::os::unix::fs::symlink(other.join("fw"), dir.join("fw")).unwrap();
+    std::fs::write(
+        dir.join("mimop.toml"),
+        "format_version=1\nname='test'\n[[boards]]\nid='b'\ntype='pico'\nfirmware='fw'",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
+        .current_dir(dir.path())
+        .arg("run")
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("outside"),
+        "{out:?}"
+    );
+}

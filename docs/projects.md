@@ -1,0 +1,45 @@
+# Projects
+
+A project directory keeps firmware, board settings, wiring and an optional
+TypeScript scenario together. Put `mimop.toml` beside your firmware.
+
+```toml
+format_version = 1
+name = "Blink"
+
+[[boards]]
+id = "main"
+type = "pico"
+firmware = "blink.elf"
+```
+
+Run `mimop run` or `mimop check` in that directory. From elsewhere, pass
+the directory or its `mimop.toml`. Passing a firmware file runs it directly.
+
+| Location | Keys |
+| --- | --- |
+| Top level | Required `format_version = 1` and `name`. Optional text `description`, `source`, `license`. |
+| `[[boards]]` | Exactly one. Give it an `id`, `type` (the `--board` value) and `firmware` path. |
+| Board options | Integer `load_addr` for raw binaries, `revision`, `errata` (e.g. `["RP2350-E2=off"]`), `boot` (`direct` or `rom-flash`), `mmio` (`strict` or `lenient`). |
+| `[[parts]]` | Unique `id`, `type` and `pins` (e.g. `{ pin = "GP2" }`). Optional `board` selects the board by id. |
+| Part options | As supported by `--device`, use integers for `address`, `bus` (instance number), `width`, `height`. Controls require `name` and accept `active` (`low` or `high`). |
+| `[scenario]` | Required `file` path and optional integer `seed`. |
+| `[layout.ID]` | Numeric `x`, `y` for drawing a part. Ignored during execution. |
+
+Use relative paths within the directory. Avoid `..` and links outside it.
+Supply the ROM separately with `--bootrom FILE` for `rom-flash`.
+
+Command-line values replace project settings, including the whole errata
+list. CLI paths use the working directory. Each `--device` adds a part.
+An explicit `--board` must match. Use `--load-state` from outside a project directory.
+
+## Try the [button example](../examples/press/mimop.toml)
+
+From the repository root, build the Pico fixture and check the LED and UART.
+
+```sh
+arm-none-eabi-gcc -mcpu=cortex-m0plus -mthumb -nostdlib -ffreestanding -Os \
+  -T soc/rp2040/tests/firmware/minimal.ld cli/tests/fixtures/scenario/_startup.s \
+  cli/tests/fixtures/scenario/s1.c -o examples/press/s1.elf
+mimop check examples/press --verbose
+```

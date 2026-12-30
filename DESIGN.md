@@ -2516,6 +2516,18 @@ UART の pending error frame と DMA の error latch は状態保存に含まれ
 
 release の CLI で `--steps` の 100k と 300k の差から求めた Ir/step (Callgrind、Ryzen 7 3700X、icount gate の container) は次のとおりで、括弧内が `--coverage-json`、`--profile-folded`、`--profile-json` を付けた値である。RP2040 arith_loop 1105.9 (1734.1)、RP2040 timer_irq 1099.0 (1679.0)、RP2350 arith_loop 1243.0 (1898.3)、STM32F411 busy_loop 1113.0 (1544.1)、ATmega328P timer0_irq 1461.5 (2195.8)。plain の値は `--steps` が使う `Session::step` 自体の費用 (UART の drain と入力の確認だけで RP2040 で約 650 Ir/step) を含む。coverage や profile を指定すると通常の実行も `run_until` から single-step に変わるので、利用者が見る速度低下は `run_until` の Ir/tick との比になる。同じ firmware の `run_until` は RP2040 arith_loop 63.0、RP2350 arith_loop 112.1、STM32F411 busy_loop 103.3 Ir/tick (いずれも 1 step = 1 tick) で、observed 実行はそれぞれ約 28 倍、17 倍、15 倍遅い。observer が step ごとに観測記録 (約 120 byte) を丸ごと前後で複製していた版は RP2040 arith_loop で 2049 Ir/step まで増えたので、step の前には ring の cursor だけを控える。FNDA の進入判定は symbol 範囲の cache に関数番号を載せ、PC が関数の先頭のときだけ行い、最上位の例外 frame の位置は shadow stack の更新時に保持して retire ごとの走査をなくした。hit 数は ELF の実行可能 section ごとの密な配列で数え、section 外の PC だけを hash map に入れる。
 
+### 11.9 プロジェクト（第 1・第 2 段階）
+
+ボードの上位に、同じ初期条件から実行を再現する単位としてプロジェクトを置く。形式は `mimop.toml` と相対パスで参照するファイル群である。版 1 ではボードを 1 台に限る。複数台の仮想時刻の同期と配線の意味が未定義であるため、2 台目を検出した時点で拒否する。基板と部品の ID はプロジェクト内で一意とする。配置座標は部品 ID に対応させ、実行条件から除外する。実行中の状態、入力記録、保存状態、表示倍率、速度、ブート ROM は含めない。
+
+`mimop-project` は文字列から形式と参照関係を検査し、ファイルの取得を呼び出し側に委ねる。絶対パスと親への遡行は取得前に拒否する。CLI はディレクトリと各ファイルのシンボリックリンクを解決し、解決先がルート内にあることを確認する。部品は §8 の `PartSpec` に変換し、ボード固有のピン解決と競合検査は通常の接続処理で行う。
+
+`run` と `check` は起動時に同じ手順で引数を確定する。指定の有無を保持し、明示した `--seed 0` や `--boot direct` も優先する。ボードは一致を要求し、部品はプロジェクトの後に追加する。この処理は実行ループと保存形式に影響しない。`cli_scenario` では §11.7 の S1 を用い、引数省略、別ディレクトリからのディレクトリ指定とファイル指定について、終了コード、標準出力、最終 tick を含む標準エラー出力を明示指定時と比較する。
+
+#### Next stages
+
+現行のサンプルはビルド時に生成する一覧に対象ボード、出典、ライセンス、ファームウェアのサイズとハッシュ、部品、操作部、シナリオを持つ。次段階では各サンプルをプロジェクトとして配布し、ブラウザで編集できるようにする。さらに ZIP の入出力、共有リンク、ローカルのプロジェクトを開く `mimop serve` を順に扱う。
+
 ## 12. 性能戦略と fidelity モード
 
 本システムでは、性能と観測精度を段階的に切り替えられることを前提とする。特に UART、PWM、PIO、ロジアナは、常に最高精度で回すと性能コストが高い。

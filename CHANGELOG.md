@@ -13,6 +13,9 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- Run or check a [project](docs/projects.md) with board settings, firmware,
+  connected parts and a scenario in one directory.
+
 - Select the RJ45 connector on the Nucleo-H743ZI2 or H753ZI in the browser
   to connect a cable and inspect or save frames. Its LEDs show link speed
   and activity.

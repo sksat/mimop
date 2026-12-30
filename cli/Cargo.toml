@@ -46,6 +46,7 @@ profile = [
 [dependencies]
 mimop-gdb = { path = "../debug/gdb", version = "0.1.0" }
 mimop-core = { path = "../core", version = "0.1.0" }
+mimop-project = { path = "../project", version = "0.1.0" }
 mimop-wave = { path = "../wave", version = "0.1.0" }
 mimop-coverage = { path = "../coverage", version = "0.1.0" }
 mimop-scenario = { path = "../scenario", version = "0.1.0", optional = true }

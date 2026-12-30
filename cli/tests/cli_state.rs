@@ -849,3 +849,50 @@ fn rp_screenshot_after_restore() {
         assert_eq!(&data[16..24], &[0, 0, 0, 2, 0, 0, 0, 3]);
     }
 }
+
+#[test]
+fn project_raw_firmware_and_implicit_state_conflict() {
+    let dir = mimop_testkit::scratch::ScratchDir::new("project-raw");
+    firmware(&dir.join("loop.bin"));
+    std::fs::write(
+        dir.join("mimop.toml"),
+        r#"format_version = 1
+name = "Loop"
+[[boards]]
+id = "board"
+type = "pico"
+firmware = "loop.bin"
+load_addr = 0x20000100
+revision = "B2"
+errata = ["RP2040-E1=off"]
+mmio = "strict"
+"#,
+    )
+    .unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_mimop"))
+            .current_dir(dir.path())
+            .args(["run", "--verbose", "--steps", "5"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let direct = invoke(&[
+        "loop.bin",
+        "--load-addr",
+        "0x20000100",
+        "--revision",
+        "B2",
+        "--errata",
+        "RP2040-E1=off",
+        "--mmio",
+        "strict",
+    ]);
+    assert!(direct.status.success(), "{direct:?}");
+    assert_eq!(invoke(&[]), direct);
+    let state = invoke(&["--load-state", "missing.state"]);
+    assert!(
+        !state.status.success() && String::from_utf8_lossy(&state.stderr).contains("--load-state"),
+        "{state:?}"
+    );
+}

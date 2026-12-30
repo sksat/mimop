@@ -1,0 +1,19 @@
+format_version = 1
+name = "Press a button on GP2"
+description = "Drive GP2 after the firmware prints ready and check the LED and UART."
+
+[[boards]]
+id = "main"
+type = "pico"
+firmware = "s1.elf"
+
+[[parts]]
+id = "switch"
+type = "button"
+name = "Press"
+active = "high"
+pins = { pin = "GP2" }
+
+[scenario]
+file = "press.ts"
+seed = 42

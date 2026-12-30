@@ -9,6 +9,7 @@ mod live;
 mod output;
 mod pace;
 mod png;
+mod project;
 mod rtt_reader;
 mod run;
 #[cfg(feature = "scenario")]
@@ -49,7 +50,16 @@ enum Commands {
 }
 
 fn main() {
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    let resolved = match &mut cli.command {
+        Commands::Run(args) => project::resolve(args),
+        Commands::Check(args) => project::resolve(&mut args.run_args),
+        _ => Ok(()),
+    };
+    if let Err(error) = resolved {
+        eprintln!("error: {error}");
+        process::exit(2);
+    }
 
     let exit_code = match cli.command {
         Commands::Run(args) => run::cmd_run(&args),

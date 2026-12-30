@@ -1866,6 +1866,7 @@ dependencies = [
  "mimop-nucleo-h743zi2",
  "mimop-nucleo-l476rg",
  "mimop-peripheral-ip",
+ "mimop-project",
  "mimop-rp-common",
  "mimop-rp-pico",
  "mimop-rp-pico2",
