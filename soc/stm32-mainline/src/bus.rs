@@ -14,6 +14,11 @@ pub trait PollBus {
     /// MMIO and unmapped spans so a probe cannot bypass the deadline check.
     fn peek(&self, address: u32, width: usize) -> Option<u32>;
 
+    /// Repeated word write with no observable effect between identical laps.
+    fn repeatable_write(&self, _address: u32, _value: u32) -> bool {
+        false
+    }
+
     /// Cheap address/width hint only. Do not read the register or compute
     /// deadlines on the CPU path. The proof may still reject the read.
     fn is_poll_register(&self, address: u32, width: AccessWidth) -> bool;

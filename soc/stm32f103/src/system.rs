@@ -283,6 +283,23 @@ impl Stm32f103System {
         self.cpu.set_pc(vector & !1);
         Ok(())
     }
+    fn flash_wait(&self) -> bool {
+        self.bus.flash_interface().deadline().is_some() && self.probe_flash_read()
+    }
+    #[inline(never)]
+    fn probe_flash_read(&self) -> bool {
+        let mut probe = mimop_stm32_mainline::flash_wait::ReadProbe::new(|a, n| {
+            if a & !0x08000000 < crate::memory_map::FLASH_SIZE {
+                None
+            } else {
+                Some(self.peek(a, n).unwrap_or(0))
+            }
+        });
+        let _ =
+            mimop_cortex_m::mainline::execute::execute_one(&mut self.cpu.clone(), &mut probe, &());
+        probe.blocked
+    }
+
     /// Execute one instruction and service due peripheral events.
     pub fn step_one(&mut self) -> bool {
         self.step_one_impl::<false>()
@@ -305,10 +322,7 @@ impl Stm32f103System {
         if self.halt.is_some() {
             return false;
         }
-        if self.sleep.kind.is_some()
-            || (self.bus.flash_interface().deadline().is_some()
-                && self.cpu.pc() & !0x08000000 < 65536)
-        {
+        if self.sleep.kind.is_some() || self.flash_wait() {
             self.tick = Tick(self.tick.0 + 1);
             self.service_boundary();
             return self.halt.is_none();
@@ -408,10 +422,7 @@ impl Stm32f103System {
                     break;
                 }
             }
-            if self.sleep.kind.is_some()
-                || (self.bus.flash_interface().deadline().is_some()
-                    && self.cpu.pc() & !0x08000000 < 65536)
-            {
+            if self.sleep.kind.is_some() || self.flash_wait() {
                 let serial = self.bus.next_event().map_or(limit.0, |t| t.0);
                 let before = self.tick.0;
                 self.tick = Tick(limit.0.min(serial).min(self.scs.systick_deadline()));
@@ -423,6 +434,9 @@ impl Stm32f103System {
             let mut fused = FusedState::new();
             let serial_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
             let mut batch_end = Tick(serial_end.0.min(self.scs.systick_deadline()));
+            if self.bus.flash_interface().deadline().is_some() {
+                batch_end = Tick(self.tick.0 + 1);
+            }
             let try_poll = self.poll_ff_backoff.try_batch();
             if !try_poll {
                 batch_end = Tick(

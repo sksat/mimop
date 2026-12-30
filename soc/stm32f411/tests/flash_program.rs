@@ -50,3 +50,46 @@ fn busy_fetch_split_and_restore() {
     assert_eq!(s.executed_instructions(), 44);
     assert_eq!(s.save_state().unwrap(), t.save_state().unwrap());
 }
+
+#[test]
+fn sram_code_retries_a_busy_data_load_at_completion() {
+    let mut s = common::program(&[0xe7fe]);
+    s.cpu_write32(0x20000000, 0x68082007).unwrap(); // movs r0,#7; ldr r0,[r1]
+    s.cpu_write32(0x20000004, 0xe7fee7fe).unwrap();
+    s.cpu_mut().set_pc(0x20000000);
+    s.cpu_mut().r[1] = 64;
+    for k in [0x45670123, 0xcdef89ab] {
+        s.cpu_write32(F + 4, k).unwrap();
+    }
+    s.cpu_write32(F + 16, 0x201).unwrap();
+    s.cpu_write32(B + 64, 42).unwrap();
+    s.run_until(Tick(100));
+    assert_eq!(s.cpu().r[0], 7);
+    assert_eq!(s.executed_instructions(), 1);
+    s.run_until(Tick(257));
+    assert_eq!(s.cpu().r[0], 42);
+}
+
+#[test]
+fn sram_status_poll_with_inactive_watchdog_matches_steps() {
+    use mimop_core::state::SaveState;
+    let mut s = common::program(&[0xe7fe]);
+    // Reload key, read SR, shift BSY into N, branch back if still busy.
+    s.cpu_write32(0x20000000, 0x68cd6010).unwrap();
+    s.cpu_write32(0x20000004, 0xd4fb03ed).unwrap();
+    s.cpu_mut().set_pc(0x20000000);
+    s.cpu_mut().r[0] = 0xaaaa;
+    s.cpu_mut().r[1] = F;
+    s.cpu_mut().r[2] = 0x40003000;
+    for k in [0x45670123, 0xcdef89ab] {
+        s.cpu_write32(F + 4, k).unwrap();
+    }
+    s.cpu_write32(F + 16, 0x1000a).unwrap();
+    let mut t = s.fork().unwrap();
+    for _ in 0..1000 {
+        assert!(t.step_one());
+    }
+    s.run_until(Tick(1000));
+    assert!(s.poll_ff_ticks() > 900);
+    assert!(s.save_state().unwrap() == t.save_state().unwrap());
+}

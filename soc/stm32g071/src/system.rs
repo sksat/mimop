@@ -1424,6 +1424,22 @@ impl Stm32g071System {
             self.tick.0 += 1;
         }
     }
+    fn flash_wait(&self) -> bool {
+        self.bus.programmer.deadline().is_some() && self.probe_flash_read()
+    }
+    #[inline(never)]
+    fn probe_flash_read(&self) -> bool {
+        let mut probe = mimop_stm32_mainline::flash_wait::ReadProbe::new(|a, n| {
+            if self.bus.programmer.waits(a, crate::memory_map::FLASH_SIZE) {
+                None
+            } else {
+                Some(self.peek(a, n).unwrap_or(0))
+            }
+        });
+        let _ = mimop_cortex_m::v6m::execute::execute_one(&mut self.cpu.clone(), &mut probe, &());
+        probe.blocked
+    }
+
     pub fn step_one(&mut self) -> bool {
         if self.service_boundary() {
             return self.halt.is_none();
@@ -1435,7 +1451,7 @@ impl Stm32g071System {
         if self.halt.is_some() {
             return false;
         }
-        if self.sleeping.is_some() || self.bus.programmer.waits(self.cpu.pc, 131072) {
+        if self.sleeping.is_some() || self.flash_wait() {
             self.tick.0 += 1;
         } else {
             self.execute_cached();
@@ -1482,7 +1498,7 @@ impl Stm32g071System {
         if self.halt.is_some() {
             return false;
         }
-        if self.sleeping.is_some() || self.bus.programmer.waits(self.cpu.pc, 131072) {
+        if self.sleeping.is_some() || self.flash_wait() {
             self.tick.0 += 1;
         } else {
             let pc = self.cpu.pc;
@@ -1534,13 +1550,18 @@ impl Stm32g071System {
                 .min(self.bus.next_event().map_or(u64::MAX, |t| t.0))
                 .min(self.scs.systick.next_fire())
                 .max(self.tick.0 + 1);
-            if self.sleeping.is_some() || self.bus.programmer.waits(self.cpu.pc, 131072) {
+            if self.sleeping.is_some() || self.flash_wait() {
                 let before = self.tick.0;
                 self.tick.0 = end;
                 self.sleep_ff_ticks += end - before;
                 self.service_boundary();
                 continue;
             }
+            let end = if self.bus.programmer.deadline().is_some() {
+                self.tick.0 + 1
+            } else {
+                end
+            };
             let before = self.tick.0;
             if self.protected() {
                 self.execute_batch::<true>(end);

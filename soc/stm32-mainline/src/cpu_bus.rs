@@ -356,8 +356,7 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>, const
     }
     fn write_data(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
         self.check(address, width, Access::Write)?;
-        if FLASH
-            && B::TIMED_FLASH
+        if (B::FLASH_STORE_MMIO || FLASH && B::TIMED_FLASH)
             && address.wrapping_sub(B::FLASH_STORE_BASE) < B::FLASH_STORE_SIZE
         {
             self.bus.set_now(self.tick);

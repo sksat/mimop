@@ -152,6 +152,27 @@ impl Stm32l476System {
         self.cpu.set_pc(vector & !1);
         Ok(())
     }
+    fn flash_wait(&self) -> bool {
+        self.bus.programmer.deadline().is_some() && self.probe_flash_read()
+    }
+    #[inline(never)]
+    fn probe_flash_read(&self) -> bool {
+        let mut probe = mimop_stm32_mainline::flash_wait::ReadProbe::new(|a, n| {
+            if self
+                .bus
+                .programmer
+                .waits(a, crate::memory_map::FLASH_SIZE as usize)
+            {
+                None
+            } else {
+                Some(self.peek(a, n).unwrap_or(0))
+            }
+        });
+        let _ =
+            mimop_cortex_m::mainline::execute::execute_one(&mut self.cpu.clone(), &mut probe, &());
+        probe.blocked
+    }
+
     /// Execute one instruction and service due peripheral events.
     pub fn step_one(&mut self) -> bool {
         self.step_one_impl::<false>()
@@ -178,7 +199,7 @@ impl Stm32l476System {
         if self.halt.is_some() {
             return false;
         }
-        if self.sleep.kind.is_some() || self.bus.programmer.waits(self.cpu.pc(), 1048576) {
+        if self.sleep.kind.is_some() || self.flash_wait() {
             self.advance_sleep(Tick(self.tick.0 + 1));
             return self.halt.is_none();
         }
@@ -262,12 +283,12 @@ impl Stm32l476System {
     #[inline(never)]
     fn run_until_lenient<const DEBUG: bool>(&mut self, limit: Tick) {
         while self.tick < limit {
-            if self.sleep.kind.is_some() || self.bus.programmer.waits(self.cpu.pc(), 1048576) {
+            if self.sleep.kind.is_some() || self.flash_wait() {
                 self.service_boundary();
                 if self.halt.is_some() {
                     break;
                 }
-                if self.sleep.kind.is_some() || self.bus.programmer.waits(self.cpu.pc(), 1048576) {
+                if self.sleep.kind.is_some() || self.flash_wait() {
                     self.skip_sleep(limit);
                     continue;
                 }
@@ -315,7 +336,7 @@ impl Stm32l476System {
                     break;
                 }
             }
-            if self.sleep.kind.is_some() || self.bus.programmer.waits(self.cpu.pc(), 1048576) {
+            if self.sleep.kind.is_some() || self.flash_wait() {
                 self.skip_sleep(limit);
                 continue;
             }
@@ -347,6 +368,9 @@ impl Stm32l476System {
         let mut fused = FusedState::new();
         let peripheral_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
         let mut batch_end = Tick(peripheral_end.0.min(self.scs.systick_deadline()));
+        if self.bus.programmer.deadline().is_some() {
+            batch_end = Tick(self.tick.0 + 1);
+        }
         let try_poll = !CHECK && self.poll_ff_backoff.try_batch();
         if !CHECK && !try_poll {
             batch_end = Tick(

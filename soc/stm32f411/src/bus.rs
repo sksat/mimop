@@ -467,7 +467,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 impl<C: F4Chip> mimop_stm32_mainline::bus::PollBus for Stm32f4Bus<C> {
     type Chip = C;
     fn peek(&self, address: u32, width: usize) -> Option<u32> {
+        if self.flash_if.deadline().is_some() && address & !m::FLASH_BASE < C::FLASH_SIZE {
+            return None;
+        }
         self.peek(address, width)
+    }
+    fn repeatable_write(&self, a: u32, v: u32) -> bool {
+        self.flash_if.deadline().is_some() && a == 0x40003000 && self.iwdg.inactive_reload(v)
     }
     fn next_event(&self) -> Option<Tick> {
         self.next_event()

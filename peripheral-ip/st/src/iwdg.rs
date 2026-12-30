@@ -154,6 +154,10 @@ impl Iwdg {
             _ => 0,
         }
     }
+    /// RM0383 §20, KR reload cannot change a stopped, protected watchdog.
+    pub fn inactive_reload(&self, v: u32) -> bool {
+        !self.running && !self.open && self.pending == [0; 3] && v & 0xffff == FEED
+    }
     pub fn write(&mut self, off: u32, value: u32, lanes: u32) {
         if off == KR {
             let key = value & lanes & 0xffff;

@@ -136,6 +136,7 @@ struct Probe<'a, B: MainlineBus> {
     now: Tick,
     read: Option<(u32, AccessWidth, u32, Tick)>,
     violation: bool,
+    repeated_write: bool,
 }
 impl<B: MainlineBus> Probe<'_, B> {
     fn read(&mut self, a: u32, w: AccessWidth) -> Result<u32, BusError> {
@@ -181,8 +182,13 @@ impl<B: MainlineBus> BusAccessor<()> for Probe<'_, B> {
     fn write16(&mut self, _: &(), a: u32, _: u16) -> Result<(), BusError> {
         Err(self.reject(a))
     }
-    fn write32(&mut self, _: &(), a: u32, _: u32) -> Result<(), BusError> {
-        Err(self.reject(a))
+    fn write32(&mut self, _: &(), a: u32, value: u32) -> Result<(), BusError> {
+        if self.bus.repeatable_write(a, value) {
+            self.repeated_write = true;
+            Ok(())
+        } else {
+            Err(self.reject(a))
+        }
     }
     fn read_sysreg32(&mut self, _: &(), a: u32) -> Result<u32, BusError> {
         Err(self.reject(a))
@@ -272,6 +278,7 @@ where
         now,
         read: None,
         violation: false,
+        repeated_write: false,
     };
     let mut read_offset = 0;
     let mut lap = None;
@@ -329,7 +336,7 @@ where
     };
     let (address, width, value, valid) = probe.read.unwrap();
     let first = now.0 + read_offset;
-    // CPU writes are forbidden by Probe. DMA can change memory only at a bus
+    // Probe rejects writes that change state. DMA can change memory only at a bus
     // event, which caps this deadline along with SysTick and the batch end.
     let deadline = valid
         .0
@@ -344,7 +351,11 @@ where
     let by_read = (deadline - 1 - first) / period + 1;
     let by_end = (end.0 - now.0) / period;
     backoff.success(cpu.pc());
-    by_read.min(by_end) * period
+    // Execute the final lap to retain the last synchronization tick.
+    by_read
+        .min(by_end)
+        .saturating_sub(u64::from(probe.repeated_write))
+        * period
 }
 
 #[cfg(test)]

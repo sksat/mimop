@@ -42,3 +42,4 @@ pub trait MainlineChip: 'static {
     const MPU_RAZ_WI: bool;
 }
 pub mod bmp;
+pub mod flash_wait;
