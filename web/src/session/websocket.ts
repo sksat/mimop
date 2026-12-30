@@ -30,10 +30,21 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
   let retry: ReturnType<typeof setTimeout> | undefined;
   let generation = 0;
   let serial = 0;
+  const uploads = new Map<number, () => void>();
   const pending = new Map<number, Parameters<Transport["send"]>[0]>();
+  const received = new Set<number>();
+  function busy(value: boolean) {
+    if (status.busy === value) return;
+    status = { ...status, busy:value };
+    notify(status.connection);
+  }
+  function complete(id: number) {
+    if (received.delete(id)) busy(received.size !== 0);
+  }
   function fail(id: number, message: string) {
     const command = pending.get(id);
     pending.delete(id);
+    uploads.delete(id);
     const epoch = generation;
     switch (command?.type) {
       case "save_state": return emit({ type:"state_error", requestId:command.requestId, epoch, message });
@@ -68,7 +79,10 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
     };
     ws.onclose = () => {
       if (socket !== ws || status.connection.state === "closed") return;
+      received.clear();
+      status = { ...status, busy:false };
       pending.clear();
+      uploads.clear();
       socket = undefined;
       notify({ state: "connecting" }, "observe");
       retry = setTimeout(start, 500);
@@ -97,7 +111,23 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
         ws.close();
         return;
       }
-      if (v.type === "received") return;
+      if (v.type === "upload_ready") {
+        uploads.get(v.id)?.();
+        uploads.delete(v.id);
+        return;
+      }
+      if (v.type === "received") {
+        if (pending.has(v.id)) {
+          received.add(v.id);
+          busy(true);
+        }
+        return;
+      }
+      if (v.type === "progress") {
+        if (v.epoch === generation && !waiting) emit({...v,type:"state"});
+        return;
+      }
+      if (["end","ack","reject"].includes(v.type)) complete(v.id);
       if (v.type === "reject") return fail(v.id, v.message);
       if (v.type === "begin") {
         if (download || v.kind !== "state" || !Number.isSafeInteger(v.length) || v.length < 1 || v.length > 9 * 1048576) return ws.close();
@@ -168,6 +198,7 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
       changes.add(change);
       return () => { events.delete(event); changes.delete(change); };
     },
+    resync() { socket?.send(JSON.stringify({type:"resync"})); },
     takeControl() { if (status.connection.state === "open") socket?.send(JSON.stringify({ type: "take_control", epoch:generation, id:++serial })); },
     send(command) {
       if (!socket || status.role !== "control" || status.connection.state !== "open") return;
@@ -193,12 +224,15 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
         const attachment = command.type === "restore_state" ? command.firmware : undefined;
         const name = "name" in command ? command.name : attachment?.name;
         const length = data.length + (attachment?.bytes.length ?? 0);
-        if (!send({type:"begin", kind, name:name ?? kind, length, stateLength:data.length,
+        if (!send({type:"begin", kind, name:name?.split(/[\\/]/).pop() || kind, length, stateLength:data.length,
           forRestore:command.type === "set_boot_rom" && command.forRestore})) return;
-        for (const bytes of [data, attachment?.bytes]) {
-          if (bytes) for (let i=0; i<bytes.length; i+=16384) socket.send(bytes.subarray(i,i+16384));
-        }
-        send({type:"end"});
+        const ws = socket;
+        uploads.set(id, () => {
+          for (const bytes of [data, attachment?.bytes]) {
+            if (bytes) for (let i=0; i<bytes.length; i+=16384) ws.send(bytes.subarray(i,i+16384));
+          }
+          send({type:"end"});
+        });
       } else send(command);
     },
     close() {
@@ -208,6 +242,25 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
       old?.close();
       events.clear();
       changes.clear();
+    },
+  };
+}
+
+// Keep the authenticated connection and its role across a keyed workbench remount.
+let shared: Transport | undefined;
+let retiring: ReturnType<typeof setTimeout> | undefined;
+export function workbenchConnection(token: string): Transport {
+  clearTimeout(retiring);
+  if (shared?.status.connection.state === "open") shared.resync?.();
+  const session = shared ??= connect(token);
+  return {
+    ...session,
+    get status() { return session.status; },
+    close() {
+      retiring = setTimeout(() => {
+        session.close();
+        shared = undefined;
+      }, 0);
     },
   };
 }

@@ -1,4 +1,4 @@
-import { nativeToken, connect } from "../session/websocket";
+import { nativeToken, workbenchConnection } from "../session/websocket";
 import { elfParts, type Part } from "../memory/elf";
 import { TerminalSession } from "../terminal/session";
 import { useDisplay } from "./useDisplay";
@@ -15,7 +15,7 @@ import type {
   EventPayload,
 } from "../session/protocol";
 import { createWorkerTransport } from "../session/worker";
-import { blocked, type Action, workerAccess, type Transport, type SessionStatus } from "../session/transport";
+import { blocked, type Action, type ConnectSnapshot, workerAccess, type Transport, type SessionStatus } from "../session/transport";
 import { deriveEmulatorUiState } from "./emulatorUiState";
 import { initialScenarioClientState, scenarioClientReducer, scenarioIsBusy, scenarioMessageAccepted, type ScenarioClientAction } from "./scenarioClient";
 import { firmwareLoadError, type MmioPolicy } from "../boot/bootConfig";
@@ -23,7 +23,7 @@ import { useBootChannel } from "./useBootChannel";
 import { RequiredBootRomError } from "../boot/requiredRom";
 import type { BootSession } from "./useBootSettings";
 
-const createTransport = () => nativeToken ? connect(nativeToken) : createWorkerTransport();
+const createTransport = () => nativeToken ? workbenchConnection(nativeToken) : createWorkerTransport();
 export function useEmulatorWorker(board: Board, bootSession?: BootSession, deferInit = false, factory: () => Transport = createTransport) {
   const [status, setStatus] = useState<SessionStatus>(workerAccess);
   const bootSessionRef = useRef(bootSession);
@@ -118,8 +118,10 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   const transportRef = useRef<Transport | null>(null);
 
   const { canvas, showFrame, joinDisplay } = useDisplay();
+  const [remoteProject, setRemoteProject] = useState<ConnectSnapshot["project"]>();
   const [joinedBoard, setJoinedBoard] = useState<Board>();
   const activeBoard = joinedBoard ?? board;
+  const switchState = useRef<{ board:Board; bytes?:Uint8Array } | null>(null);
   const project = useRef<{data:Uint8Array;name:string;resolve:()=>void;reject:(error:Error)=>void} | null>(null);
   const allowed = useCallback((action: Action) => {
     const transport = transportRef.current;
@@ -239,15 +241,19 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           break;
         case "connect_snapshot": {
           if (snapshot?.sessionId === event.sessionId && event.sequence <= snapshot.sequence) return;
+          const previousEpoch = generationRef.current;
+          const replaced = joins && !!snapshot;
           snapshot = { sessionId: event.sessionId, sequence: event.sequence };
           generationRef.current = event.epoch;
-          rejectPending("Session replaced.");
+          if (replaced) rejectPending("Session replaced.");
           setJoinedBoard(event.board);
+          setRemoteProject(event.project);
           setRecordingBoard(event.board);
           setInputCaps(event.inputs);
           clearPendingDrives();
+          const fresh = event.loaded && event.tick === 0 && transport.status.capabilities.firmware && transport.status.role === "control" && !joins && event.epoch > previousEpoch;
           dispatchRecording({ ...initialRecording(), driven: event.driven, analog: event.analog, ethernet: event.ethernet,
-            status: "invalid", reason: "Joined an existing session" });
+            status: fresh ? "recording" : "invalid", reason: fresh ? undefined : "Joined an existing session" });
           resetSessionOutput();
           event.terminals.uart.forEach((tail, port) => terminals.uart[port]?.restore(tail));
           terminals.rtt.restore(event.terminals.rtt);
@@ -260,7 +266,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           loadKindRef.current = null;
           firmwareLoadedRef.current = event.loaded;
           setLoaded(event.loaded);
-          setFileName(event.firmware);
+          setFileName(event.firmware ?? (event.loaded ? `snapshot (tick ${event.tick})` : null));
           setLoading(false);
           setLoadBusy(false);
           setLoadError(null);
@@ -465,6 +471,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           acceptInput(event);
           break;
         case "error":
+          switchState.current = null;
           boot.acceptError(event.message);
           clearPendingDrives();
           if (loadingRef.current) {
@@ -511,7 +518,13 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     }, next => {
       if (transportRef.current !== transport) return;
       setStatus(next);
-      if (next.connection.state === "connecting") rejectPending("Session disconnected.");
+      if (next.connection.state === "connecting") {
+        rejectPending("Session disconnected.");
+        switchState.current = null;
+        setLoadBusy(false);
+        setLoading(false);
+        loadingRef.current = false;
+      }
       if (next.connection.state === "closed") {
         rejectPending(next.connection.reason);
         setError(next.connection.reason);
@@ -767,7 +780,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
 
   const uiState = deriveEmulatorUiState({
     loaded,
-    loading,
+    loading: loading || !!status.busy,
     loadError,
     running,
     scenarioRunning: scenarioState.status === "running",
@@ -778,6 +791,12 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
 
   return {
     ...status,
+    requestBoard: (next: Board, bytes?: Uint8Array) => {
+      if (!allowed("firmware")) return;
+      switchState.current = {board:next, bytes};
+      send({type:"init", board:next});
+    },
+    switchState,
     takeControl: () => transportRef.current?.takeControl?.(),
     restrictions: {
       run: blocked(status, "run"), input: blocked(status, "input"),
@@ -786,6 +805,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
       saveState: blocked(status, "saveState"), scenarios: blocked(status, "scenarios"),
     },
     board: activeBoard,
+    remoteProject,
     ...controls,
     scenario: scenarioState,
     runScenario,
@@ -824,7 +844,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     beginSampleLoad,
     beginFileRead,
     finishFileRead: () => setLoadBusy(false),
-    loadInProgress,
+    loadInProgress: loadInProgress || !!status.busy,
     wasmReady,
     loaded,
     running,

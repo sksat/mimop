@@ -11,6 +11,7 @@ export interface Capabilities {
   input: boolean;
 }
 export interface SessionStatus {
+  busy?: boolean;
   connection: Connection;
   capabilities: Capabilities;
   role: "control" | "observe";
@@ -46,6 +47,7 @@ export type SessionEvent = (EventPayload & { epoch: number }) | ConnectSnapshot;
 export interface Transport {
   readonly status: SessionStatus;
   takeControl?(): void;
+  resync?(): void;
   send(command: SessionCommand): void;
   // Frame bytes are borrowed for the duration of the callback.
   subscribe(event: (event: SessionEvent) => void, change: (status: SessionStatus) => void): () => void;

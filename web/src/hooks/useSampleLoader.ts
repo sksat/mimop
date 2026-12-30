@@ -13,6 +13,8 @@ interface LoaderCallbacks {
   retryLoad: () => void;
   loadError?: string | null;
   components?: string[];
+  capabilities?: { firmware:boolean };
+  remoteProject?: import("../session/transport").ConnectSnapshot["project"];
 }
 
 export function useSampleLoader(
@@ -23,6 +25,7 @@ export function useSampleLoader(
   opened?: OpenedProject,
 ) {
   const [arrangement,setArrangement] = useState(() => new Arrangement(shared ?? {at:opened?.project.at}));
+  useEffect(() => { if (callbacks.remoteProject) setArrangement(new Arrangement(callbacks.remoteProject)); }, [callbacks.remoteProject]);
   const [source, setSource] = useState<
     { kind: "sample"; sample: Sample; bytes?:Uint8Array } | { kind: "file"; name: string; bytes: Uint8Array } | null
   >(() => !opened ? null : opened.sample
@@ -39,7 +42,7 @@ export function useSampleLoader(
   const [projects,setProjects] = useState<Sample[]>([]);
 
   useEffect(() => {
-    if (nativeToken) return;
+    if (nativeToken && !callbacks.capabilities?.firmware) return;
     let active = true;
     void getSamplesForBoard()
       .then((items) => {
@@ -55,7 +58,7 @@ export function useSampleLoader(
     return () => {
       active = false;
     };
-  }, [board, retryCount]);
+  }, [board, retryCount, callbacks.capabilities?.firmware]);
   const retrySamples = useCallback(() => setRetryCount((count) => count + 1), []);
 
   const loadSelectedSample = useCallback(

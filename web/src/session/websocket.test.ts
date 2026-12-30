@@ -89,6 +89,7 @@ it("uses advertised access, frames uploads and correlates replies", () => {
   t.send({type:"load_elf", name:"demo", data:new Uint8Array(17000)});
   const begin = JSON.parse(s.sent[0]);
   expect(begin).toMatchObject({type:"begin",epoch:7,kind:"load_elf",length:17000});
+  s.emit({type:"upload_ready",id:begin.id});
   expect(s.sent[1]).toHaveLength(16384);
   expect(JSON.parse(s.sent[3])).toMatchObject({type:"end",id:begin.id,epoch:7});
   s.emit({type:"reject",id:begin.id,message:"bad image"});
@@ -99,5 +100,41 @@ it("uses advertised access, frames uploads and correlates replies", () => {
   s.emit(new Uint8Array([1,2]).buffer);
   s.emit({type:"end",id});
   expect(events.mock.lastCall?.[0]).toMatchObject({type:"state_saved",requestId:4,tick:45,bytes:new Uint8Array([1,2])});
+  t.close();
+});
+
+it("does not send upload bytes until accepted", () => {
+  const s = new Socket();
+  const t = connect("secret", () => s as unknown as WebSocket);
+  s.emit({type:"connect_snapshot",epoch:1,sequence:1,role:"control",truncated:[]});
+  t.send({type:"restore_state",data:new Uint8Array(2)});
+  expect(s.sent).toHaveLength(1);
+  t.close();
+});
+
+it("settles a rejected state request once", () => {
+  const s = new Socket();
+  const t = connect("secret", () => s as unknown as WebSocket);
+  const events = vi.fn();
+  t.subscribe(events,vi.fn());
+  s.emit({type:"connect_snapshot",epoch:1,sequence:1,role:"control",truncated:[]});
+  t.send({type:"save_state",requestId:13,compressed:false});
+  const {id}=JSON.parse(s.sent[0]);
+  for (let i=0;i<2;i++) s.emit({type:"reject",id,message:"stale generation"});
+  expect(events.mock.calls.filter(([e])=>e.type==="state_error")).toHaveLength(1);
+  expect(events.mock.lastCall?.[0].requestId).toBe(13);
+  t.close();
+});
+
+it("keeps the workbench busy until completion", () => {
+  const s = new Socket();
+  const t = connect("secret", () => s as unknown as WebSocket);
+  s.emit({type:"connect_snapshot",epoch:1,sequence:1,role:"control",truncated:[]});
+  t.send({type:"save_state",requestId:7,compressed:true});
+  const {id}=JSON.parse(s.sent[0]);
+  s.emit({type:"received",id});
+  expect(t.status.busy).toBe(true);
+  s.emit({type:"reject",id,message:"pause first"});
+  expect(t.status.busy).toBe(false);
   t.close();
 });

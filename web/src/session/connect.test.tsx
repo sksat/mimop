@@ -122,3 +122,12 @@ it("rejects a pending save on disconnect before reconnect", async () => {
   act(() => fake.update({...fake.status,connection:{state:"connecting"}}));
   await expect(saved).rejects.toThrow(/disconnect/i);
 });
+
+it("retains the server project's arrangement on join", () => {
+  const fake = new FakeTransport();
+  const factory = () => fake;
+  const {result} = renderHook(() => useEmulatorWorker("pico2", undefined, false, factory));
+  const project = {name:"switch", at:{board:{x:42,y:5}}};
+  act(() => fake.emit({...snapshot, project}));
+  expect(result.current.remoteProject).toEqual(project);
+});
