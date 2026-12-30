@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { BoardPanel } from "./BoardPanel";
 import { BOARD_ART_BUTTONS } from "../../boards";
-import { devicePins, headerSignal, type BusDeviceInfo } from "../../devices/busDevices";
+import { componentPins, headerSignal, type BusDeviceInfo } from "../../connected/busDevices";
 import type { Board } from "../../wasm";
 import type { GpioSnapshot } from "../../session/protocol";
 import { adcChannelGpio, adcChannelLabel, adcChannels } from "./adcInput";
@@ -46,7 +46,7 @@ export function PinPanel({ board, input, selection, close, specs, devices, gpio 
   const voltage = input.analogByPin?.get(pin);
   const output = state.oe ? (state.out ? "High" : "Low") : "";
   const wired = specs.flatMap((spec, index) => {
-    const mark = headerSignal(devicePins([spec], devices[index] ? [devices[index]] : [], board), label, pin);
+    const mark = headerSignal(componentPins([spec], devices[index] ? [devices[index]] : [], board), label, pin);
     return mark ? [`${spec.split(/[@,]/)[0].toUpperCase()} ${mark.signal}`] : [];
   });
 

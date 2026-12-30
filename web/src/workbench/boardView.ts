@@ -36,7 +36,7 @@ export function fitDrawing(surfaceWidth: number, unit: number, width: number, he
 }
 
 export interface Size { width: number; height: number }
-export interface Scene extends Size { board: Point; parts: Point }
+export interface Scene extends Size { board: Point; components: Point }
 
 export function fitInto(content: Size, width: number, height: number) {
   return Math.min(4, (width - 24) / content.width, (height - 24) / content.height);

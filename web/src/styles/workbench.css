@@ -444,10 +444,10 @@ body {
 .shared-rom-notice { flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; }
 .shared-rom-notice .btn { max-width: 100%; }
 
-.bus-device { overflow-wrap: anywhere; font-size: 12px; margin-bottom: 8px; }
-.bus-device-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
-.bus-device-row input { flex: 1; cursor: text; }
-.bus-device-row .btn { margin-left: auto; }
+.component-entry { overflow-wrap: anywhere; font-size: 12px; margin-bottom: 8px; }
+.component-entry-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
+.component-entry-row input { flex: 1; cursor: text; }
+.component-entry-row .btn { margin-left: auto; }
 
 .ethernet-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .ethernet-scroll { overflow: auto; max-height: 18rem; margin-bottom: 8px; }

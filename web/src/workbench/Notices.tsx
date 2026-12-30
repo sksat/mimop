@@ -20,7 +20,7 @@ type NoticesProps = Pick<ReturnType<typeof useEmulatorWorker>,
   onDismissIncomingError: () => void;
   shareRef: RefObject<HTMLButtonElement | null>;
   shared: ReturnType<typeof useApplySharedState>;
-  linkDevicesRejected: string | null;
+  linkComponentsRejected: string | null;
   requiredRom: string | undefined;
   linkRomMismatch: string | null;
   bootDirect: () => void;
@@ -30,7 +30,7 @@ type NoticesProps = Pick<ReturnType<typeof useEmulatorWorker>,
 
 export function Notices({
   board, loadBusy, linkRomMissing, incomingError,
-  onDismissIncomingError, shareRef, shared, linkDevicesRejected,
+  onDismissIncomingError, shareRef, shared, linkComponentsRejected,
   requiredRom, linkRomMismatch, bootDirect, romFileError,
   setRomFileError, setBootRomForRestore, bootSettingBusy, setBootRom,
   sampleError, dismissSampleError, retry,
@@ -49,7 +49,7 @@ export function Notices({
         <SharedLinkNotice {...shared.notice} onDismiss={shared.dismiss} returnFocusTo={shareRef} />
       )}
       {shared.needsRom && <div className="notice notice-info shared-rom-notice">Required boot ROM for shared snapshot <RomFilePicker label="Select boot ROM" inputLabel="Shared snapshot boot ROM file" expectedSize={boardSoc(board) === "rp2040" ? 16384 : 32768} onError={setRomFileError} onRom={(bytes) => { setRomFileError(null); setBootRomForRestore(bytes); }} /></div>}
-      {linkDevicesRejected && <div className="notice notice-info" role="status">The link&apos;s components were not connected: {linkDevicesRejected}</div>}
+      {linkComponentsRejected && <div className="notice notice-info" role="status">The link&apos;s components were not connected: {linkComponentsRejected}</div>}
       {linkRomMissing && <div className="notice notice-info shared-rom-notice" role="status">This link requires boot ROM {requiredRom?.slice(0, 12)}. Select that ROM to load the firmware. <RomFilePicker label="Select boot ROM" inputLabel="Link boot ROM file" expectedSize={boardSoc(board) === "rp2040" ? 16384 : 32768} disabled={bootSettingBusy || loadBusy} onError={setRomFileError} onRom={(bytes) => { setRomFileError(null); setBootRom(bytes); }} /> {linkRomMismatch && <span>Selected ROM {linkRomMismatch.slice(0, 12)} does not match the link&apos;s {requiredRom?.slice(0, 12)}.</span>} <button type="button" disabled={bootSettingBusy || loadBusy} onClick={bootDirect}>Boot direct instead</button></div>}
       {romFileError && <p role="alert">{romFileError}</p>}
       {sampleError && (

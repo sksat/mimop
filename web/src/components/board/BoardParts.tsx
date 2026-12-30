@@ -1,7 +1,7 @@
 import { readPinState } from "./pinState";
 import { useContext } from "react";
-import { headerSignal } from "../../devices/busDevices";
-import { DevicePins } from "./DevicePins";
+import { headerSignal } from "../../connected/busDevices";
+import { ComponentPins } from "./ComponentPins";
 import type { GpioSnapshot } from "../../session/protocol";
 import { PIN_COLORS, PIN_NUMBER_COLORS, PIN_TEXT_COLORS, type PinColor } from "./pinColors";
 import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pinInput";
@@ -52,7 +52,7 @@ function fitFontSize(fontSize: number, chars: number, width: number) {
 }
 
 export function HeaderPin({ pin: p, analogPin = p.gpio ?? p.adc?.gpio, side, gpio, input, x, y, width, height, fontSize, numberSide, tooltip }: HeaderPinProps) {
-  const mark = headerSignal(useContext(DevicePins), p.label, p.gpio);
+  const mark = headerSignal(useContext(ComponentPins), p.label, p.gpio);
   const state = readPinState(gpio, p.gpio);
   const active = state.out && state.oe;
   const title = [mark?.reason ?? mark?.signal, tooltip, pinTitle(input, p.gpio ?? analogPin, p.label, p.gpio === undefined)].filter(Boolean).join(" · ");

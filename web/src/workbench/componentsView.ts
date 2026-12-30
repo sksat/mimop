@@ -1,5 +1,5 @@
 import { fitInto, type Point, type Scene, type Size } from "./boardView";
-import { around, arrangedAbove, arrangedLayout, compactLayout, facingSide, wiredLayout, wirePath, wiresAbove, type Anchor, type PartBox, type Side } from "./wiring";
+import { around, arrangedAbove, arrangedLayout, compactLayout, facingSide, wiredLayout, wirePath, wiresAbove, type Anchor, type ComponentBox, type Side } from "./wiring";
 
 // Distinct on the light and the dark surface.
 const COLORS = ["#e0a100", "#2f7fe0", "#1f9d55", "#d6457f", "#8a5cd6", "#e06a1c", "#12a0a8", "#8b6b4a"];
@@ -22,8 +22,8 @@ function boardAnchors(art: HTMLElement, board: Size) {
   return anchors;
 }
 
-function measureParts(elements: readonly HTMLElement[], pins: readonly HTMLElement[][]) {
-  return elements.map((element, index): PartBox => ({
+function measureConnectedComponents(elements: readonly HTMLElement[], pins: readonly HTMLElement[][]) {
+  return elements.map((element, index): ComponentBox => ({
     width: element.offsetWidth,
     height: element.offsetHeight,
     control: element.dataset.control !== undefined,
@@ -36,32 +36,32 @@ function measureParts(elements: readonly HTMLElement[], pins: readonly HTMLEleme
   }));
 }
 
-/** How far the user moved the board and the parts from their places, by `movedId`. */
+/** How far the user moved the board and the components from their places, by `movedId`. */
 export type Moves = Map<string, Point>;
 export const BOARD = "board";
-export const movedId = (element: HTMLElement) => element.dataset.part ?? BOARD;
+export const movedId = (element: HTMLElement) => element.dataset.component ?? BOARD;
 
 export interface PlacedScene extends Scene {
   /** What to show at first: the scene, or all of its things where the user put them. */
   content: Point & Size;
 }
 
-/** Places the parts around the board and draws their wires, or places the parts alone. */
-export function placeParts(art: HTMLElement, parts: HTMLElement, board: Size, alone: false | Size, moves: Moves = new Map()): PlacedScene {
-  const elements = Array.from(parts.querySelectorAll<HTMLElement>(".part"));
+/** Places the components around the board and draws their wires, or places the components alone. */
+export function placeConnectedComponents(art: HTMLElement, components: HTMLElement, board: Size, alone: false | Size, moves: Moves = new Map()): PlacedScene {
+  const elements = Array.from(components.querySelectorAll<HTMLElement>(".component"));
   const anchors = boardAnchors(art, board);
   const pins = elements.map(element => Array.from(element.querySelectorAll<HTMLElement>("[data-pin]")));
   pins.flat().forEach(pin => pin.toggleAttribute("data-wired", !alone && anchors.has(pin.dataset.pin!)));
-  // The pins of a part above the board are along its lower edge, which changes its size.
+  // The pins of a component above the board are along its lower edge, which changes its size.
   function face(index: number, side: string) {
     elements[index].dataset.side = side;
     for (const pin of pins[index]) pin.style.order = side === "above" ? String(pinOrder(anchors.get(pin.dataset.pin!))) : "";
   }
   const arranged = !alone && elements.every(element => element.dataset.x !== undefined);
   elements.forEach((_, index) => face(index, arranged ? "above" : "right"));
-  let boxes = measureParts(elements, pins);
+  let boxes = measureConnectedComponents(elements, pins);
   const panel = arrangedLayout(boxes);
-  const { scene, parts: placed } =
+  const { scene, components: placed } =
     alone ? (panel && readable(panel.scene, alone) ? panel : compactLayout(boxes))
     : panel ? arrangedAbove(board, panel, anchors, boxes)
     : wiredLayout(board, anchors, boxes);
@@ -69,13 +69,13 @@ export function placeParts(art: HTMLElement, parts: HTMLElement, board: Size, al
   const boardMove = offset(BOARD);
   if (!alone) scene.board = { x: scene.board.x + boardMove.x, y: scene.board.y + boardMove.y };
   elements.forEach((element, index) => {
-    const part = placed[index], { x, y } = offset(movedId(element));
-    part.x += x;
-    part.y += y;
-    if (!alone && (moves.has(movedId(element)) || moves.has(BOARD))) part.side = facingSide(part, { ...scene.board, ...board });
-    face(index, part.side);
+    const component = placed[index], { x, y } = offset(movedId(element));
+    component.x += x;
+    component.y += y;
+    if (!alone && (moves.has(movedId(element)) || moves.has(BOARD))) component.side = facingSide(component, { ...scene.board, ...board });
+    face(index, component.side);
   });
-  boxes = measureParts(elements, pins);
+  boxes = measureConnectedComponents(elements, pins);
   const wires = document.createDocumentFragment();
   const ends: { from: Anchor; to: Point; pin: HTMLElement; path?: string; colour: string }[] = [];
   const lanes = placed.flatMap(({ side }, index) => side === "above" ? [] :
@@ -113,12 +113,12 @@ export function placeParts(art: HTMLElement, parts: HTMLElement, board: Size, al
       wires.append(line);
     }
   });
-  const drawing = parts.querySelector<SVGSVGElement>(".part-wires")!;
+  const drawing = components.querySelector<SVGSVGElement>(".component-wires")!;
   drawing.replaceChildren(wires);
   if (!moves.size) return { ...scene, content: { x: 0, y: 0, width: scene.width, height: scene.height } };
   const extent = alone ? undefined : drawing.getBBox?.();
   const content = around([
-    ...placed.map((part, index) => ({ x: part.x, y: part.y, width: boxes[index].width, height: boxes[index].height })),
+    ...placed.map((component, index) => ({ x: component.x, y: component.y, width: boxes[index].width, height: boxes[index].height })),
     ...(alone ? [] : [{ ...scene.board, ...board }]),
     ...(extent?.width ? [{ x: extent.x + extent.width / 2, y: extent.y + extent.height / 2, width: extent.width, height: extent.height }] : []),
   ]);

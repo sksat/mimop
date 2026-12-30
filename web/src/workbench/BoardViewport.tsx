@@ -1,15 +1,15 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ViewOptionsSlot } from "../components/board/viewOptionsSlot";
 import { constrain, fitDrawing, fitInto, toSurface, zoomAt, type Point, type Scene, type View } from "./boardView";
-import { movedId, placeParts, type Moves } from "./partsView";
+import { movedId, placeConnectedComponents, type Moves } from "./componentsView";
 
 const origin = { x: 0, y: 0 };
 const identity = { ...origin, scale: 1 };
 const toCentre = (point: Point, scale: number): View => ({ x: -point.x * scale, y: -point.y * scale, scale });
-/** Below this scale the board and its parts together are too small to operate. */
+/** Below this scale the board and its components together are too small to operate. */
 const MIN_JOINT_SCALE = 0.45;
 const TOGGLE_HEIGHT = 48;
-const LAYOUT = ".part, [data-wire]";
+const LAYOUT = ".component, [data-wire]";
 
 function gesture(points: Map<number, Point>) {
   const [a, b = a] = points.values();
@@ -28,19 +28,19 @@ export function BoardViewport({ board, inactive, children, views, moves }: { vie
     if (!drawingElement || !buttons || inactive) return;
     const art = drawingElement;
     const status = art.nextElementSibling as HTMLElement | null;
-    const parts = root.querySelector<HTMLElement>(".parts");
-    const toggle = buttons.querySelector<HTMLElement>(".parts-toggle")!;
+    const components = root.querySelector<HTMLElement>(".connected-components");
+    const toggle = buttons.querySelector<HTMLElement>(".connected-components-toggle")!;
     const restore = buttons.querySelector<HTMLElement>(".layout-reset")!;
     const percent = buttons.querySelector("button.board-scale")!;
     const controller = new AbortController();
     const { signal } = controller;
     let view = identity;
     let width = 0, height = 0;
-    let scene: Scene = { width: 0, height: 0, board: origin, parts: origin };
+    let scene: Scene = { width: 0, height: 0, board: origin, components: origin };
     let key = board;
-    let shown: "all" | "parts" | "board" = "all";
+    let shown: "all" | "components" | "board" = "all";
     // What the user chose. Undefined follows the project and the room.
-    let partsOnly: boolean | undefined;
+    let componentsOnly: boolean | undefined;
     let project: string | undefined;
     let center = origin;
     let fit = identity;
@@ -56,9 +56,9 @@ export function BoardViewport({ board, inactive, children, views, moves }: { vie
         const grown = (view.scale * correction - 1) * art.offsetHeight / 2;
         status.style.transform = `translate(${at.x}px, ${at.y + grown}px)`;
       }
-      if (parts) {
-        const p = toSurface(view, scene.parts);
-        parts.style.transform = `translate(${p.x}px, ${p.y}px) scale(${view.scale})`;
+      if (components) {
+        const p = toSurface(view, scene.components);
+        components.style.transform = `translate(${p.x}px, ${p.y}px) scale(${view.scale})`;
       }
       const label = Math.round(view.scale * 100) + "%";
       if (percent.textContent !== label) percent.textContent = label;
@@ -83,35 +83,35 @@ export function BoardViewport({ board, inactive, children, views, moves }: { vie
       const drawing = fitDrawing(width, unit, vb?.width ?? art.offsetWidth, vb?.height ?? art.offsetHeight,
         fonts[Math.floor(fonts.length / 2)], tag, svg.matches(".nucleo-144"));
       correction = drawing.correction;
-      scene = { ...drawing, board: origin, parts: origin };
+      scene = { ...drawing, board: origin, components: origin };
       key = board;
       fit = { ...origin, scale: drawing.fit };
       toggle.hidden = true;
       restore.hidden = true;
-      if (parts && !parts.hidden) {
-        parts.style.left = center.x - bounds.left + "px";
-        parts.style.top = center.y - bounds.top + "px";
+      if (components && !components.hidden) {
+        components.style.left = center.x - bounds.left + "px";
+        components.style.top = center.y - bounds.top + "px";
         root.removeAttribute("data-compact");
-        const layout = `${board}+parts:${parts.dataset.layout ?? ""}`;
-        let placed = placeParts(art, parts, drawing, false, moves.get(`${layout}:all`));
+        const layout = `${board}+components:${components.dataset.layout ?? ""}`;
+        let placed = placeConnectedComponents(art, components, drawing, false, moves.get(`${layout}:all`));
         const joint = fitInto(placed.content, width, height);
-        const playable = parts.querySelector("[data-control]") !== null;
+        const playable = components.querySelector("[data-control]") !== null;
         const whole = joint >= MIN_JOINT_SCALE ? "all" : "board";
-        if (project !== parts.dataset.view) partsOnly = undefined;
-        project = parts.dataset.view;
-        // Parts that cannot be operated say nothing without their wires.
-        shown = whole === "all" && !playable || !(partsOnly ?? (whole === "board" || project === "parts")) ? whole : "parts";
+        if (project !== components.dataset.view) componentsOnly = undefined;
+        project = components.dataset.view;
+        // Components that cannot be operated say nothing without their wires.
+        shown = whole === "all" && !playable || !(componentsOnly ?? (whole === "board" || project === "components")) ? whole : "components";
         toggle.hidden = whole === "all" && !playable;
-        toggle.textContent = shown === "parts" ? (whole === "all" ? "Show wiring" : "Board") : "Components only";
+        toggle.textContent = shown === "components" ? (whole === "all" ? "Show wiring" : "Board") : "Components only";
         key = `${layout}:${shown}`;
         if (shown === "all") fit = toCentre(placed.content, Math.max(MIN_JOINT_SCALE, joint));
-        else if (shown === "board") {
+        else if (shown !== "components") {
           fit = toCentre(placed.board, drawing.fit);
         } else {
           root.setAttribute("data-compact", "");
           // Leave room for the button that brings the board back.
           const room = { width, height: height - TOGGLE_HEIGHT };
-          placed = placeParts(art, parts, drawing, room, moves.get(key));
+          placed = placeConnectedComponents(art, components, drawing, room, moves.get(key));
           fit = toCentre(placed.content, Math.max(0.5, fitInto(placed.content, room.width, room.height)));
           fit.y -= TOGGLE_HEIGHT / 2;
         }
@@ -137,7 +137,7 @@ export function BoardViewport({ board, inactive, children, views, moves }: { vie
         case "+": case "=": draw(zoomAt(view, origin, 1.25)); break;
         case "-": draw(zoomAt(view, origin, 0.8)); break;
         case "0": views.delete(key); draw(fit, false); break;
-        case "parts": partsOnly = shown !== "parts"; measure(); break;
+        case "components": componentsOnly = shown !== "components"; measure(); break;
         case "layout": moves.delete(key); views.delete(key); measure(); break;
         case "reset": draw(identity); break;
         case "ArrowLeft": draw({ ...view, x: view.x - 32 }); break;
@@ -149,11 +149,11 @@ export function BoardViewport({ board, inactive, children, views, moves }: { vie
       return true;
     }
     buttons.addEventListener("click", e => command((e.target as HTMLElement).dataset.command ?? ""), { signal });
-    /** The part or the board that a drag starting here moves. Undefined for the background. */
+    /** The component or the board that a drag starting here moves. Undefined for the background. */
     function movable(target: Element): HTMLElement | undefined {
-      if (!parts || parts.hidden || shown === "board") return undefined;
-      const part = target.closest<HTMLElement>(".part");
-      if (part || !art.contains(target)) return part ?? undefined;
+      if (!components || components.hidden || shown === "board") return undefined;
+      const component = target.closest<HTMLElement>(".component");
+      if (component || !art.contains(target)) return component ?? undefined;
       // Without background around the board, a drag has to move the view.
       const box = art.getBoundingClientRect();
       return box.width < width || box.height < height ? art : undefined;
@@ -176,7 +176,7 @@ export function BoardViewport({ board, inactive, children, views, moves }: { vie
         return;
       }
       // The arrow keys operate a joystick that has the focus.
-      if (e.key.startsWith("Arrow") && (e.target as Element).closest(".parts")) return;
+      if (e.key.startsWith("Arrow") && (e.target as Element).closest(".connected-components")) return;
       if (!e.ctrlKey && !e.metaKey && command(e.key)) e.preventDefault();
     }, { signal });
     root.addEventListener("wheel", e => {
@@ -192,7 +192,7 @@ export function BoardViewport({ board, inactive, children, views, moves }: { vie
     let held: HTMLElement | undefined;
     let start = origin;
     root.addEventListener("pointerdown", e => {
-      if (e.button > 1 || (e.target as Element).closest(".pico-board-footer, .part-pad button")) return;
+      if (e.button > 1 || (e.target as Element).closest(".pico-board-footer, .component-pad button")) return;
       if (e.button === 1) e.preventDefault();
       if (!points.size) {
         start = { x: e.clientX, y: e.clientY };
@@ -232,7 +232,7 @@ export function BoardViewport({ board, inactive, children, views, moves }: { vie
     }, { capture: true, signal });
     root.addEventListener("focusin", e => {
       const target = e.target as Element;
-      if (!(art.contains(target) || target.matches(".parts button")) || !target.matches(":focus-visible")) return;
+      if (!(art.contains(target) || target.matches(".connected-components button")) || !target.matches(":focus-visible")) return;
       const box = target.getBoundingClientRect();
       if (Math.abs(box.x + box.width / 2 - center.x) + box.width / 2 > width / 2 ||
           Math.abs(box.y + box.height / 2 - center.y) + box.height / 2 > height / 2) {
@@ -246,7 +246,7 @@ export function BoardViewport({ board, inactive, children, views, moves }: { vie
       art.style.transform = "";
       if (status) status.style.transform = "";
       root.removeAttribute("data-compact");
-      if (parts) parts.style.transform = "";
+      if (components) components.style.transform = "";
     };
   }, [board, inactive, views, moves]);
 
@@ -260,9 +260,9 @@ export function BoardViewport({ board, inactive, children, views, moves }: { vie
       <button data-command="reset" className="board-scale" title="Reset to 100%">100%</button>
       <button data-command="+" className="zoom-step" aria-label="Zoom in">+</button>
       <button data-command="0">Fit</button>
-      <div className="parts-commands">
+      <div className="connected-components-commands">
         <button data-command="layout" className="layout-reset" hidden>Reset layout</button>
-        <button data-command="parts" className="parts-toggle" hidden>Board</button>
+        <button data-command="components" className="connected-components-toggle" hidden>Board</button>
       </div>
     </div>}
   </>;

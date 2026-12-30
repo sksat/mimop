@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
-import { addDevice, deviceLimitError, devicePins, isControl, MAX_CONTROLS, MAX_DEVICES, removeDevice, type BusDeviceInfo } from "../devices/busDevices";
-import { componentKinds, componentTitle, draftComponent, draftError, draftSpec, kindOf, type Draft } from "../devices/components";
+import { componentPins, type BusDeviceInfo } from "../connected/busDevices";
+import { addComponent, componentLimitError, isControl, MAX_CONTROLS, MAX_BUS_DEVICES, removeComponent } from "../connected/specs";
+import { componentKinds, componentTitle, draftComponent, draftError, draftSpec, kindOf, type Draft } from "../connected/components";
 import { canDriveGpio, type InputCapabilities } from "../recording/types";
 import type { Board } from "../wasm";
 import { ComponentIcon } from "./ComponentIcon";
@@ -23,11 +24,11 @@ function DraftForm({ draft, board, specs, disabled, onChange }: AddProps & { dra
   const [values, setValues] = useState(draft.values);
   const set = (id: string, value: string) => setValues({ ...values, [id]: value });
   const spec = draftSpec(draft, values, board);
-  const problem = draftError(draft, values) ?? deviceLimitError(specs, spec) ??
-    (addDevice(specs, spec) === specs ? "This component is already connected." : undefined);
+  const problem = draftError(draft, values) ?? componentLimitError(specs, spec) ??
+    (addComponent(specs, spec) === specs ? "This component is already connected." : undefined);
   return <form className="component-form" onSubmit={event => {
     event.preventDefault();
-    if (!disabled && !problem) onChange(addDevice(specs, spec));
+    if (!disabled && !problem) onChange(addComponent(specs, spec));
   }}>
     {draft.kind.options.map(({ id, label, choices }) => <label key={id}>{label}
       {choices ? <select value={values[id]} disabled={disabled} onChange={event => set(id, event.target.value)}>
@@ -48,12 +49,12 @@ function DraftForm({ draft, board, specs, disabled, onChange }: AddProps & { dra
 
 function SpecForm({ specs, disabled, onChange }: AddProps) {
   const [input, setInput] = useState("");
-  const next = addDevice(specs, input);
-  const limitError = input.trim() && deviceLimitError(specs, input.trim());
+  const next = addComponent(specs, input);
+  const limitError = input.trim() && componentLimitError(specs, input.trim());
   return <details className="component-spec">
     <summary>Add with a CLI spec</summary>
-    <p className="boot-hint">The value of the <code>--device</code> option of <code>mimop run</code>.</p>
-    <form className="bus-device-row" onSubmit={event => {
+    <p className="boot-hint">The value of the <code>--component</code> option of <code>mimop run</code>.</p>
+    <form className="component-entry-row" onSubmit={event => {
       event.preventDefault();
       if (!disabled && next !== specs) onChange(next);
     }}>
@@ -74,13 +75,13 @@ function AddComponent({ caps, ...props }: AddProps & Pick<Props, "caps">) {
     <h2 id={id}>Add a component</h2>
     {componentKinds(board).map(kind => {
       const control = kind.id === "button" || kind.id === "joystick";
-      const full = control ? controls >= MAX_CONTROLS : specs.length - controls >= MAX_DEVICES;
+      const full = control ? controls >= MAX_CONTROLS : specs.length - controls >= MAX_BUS_DEVICES;
       const open = selected === kind.id && !full;
       return <div className="component-kind" key={kind.id}>
         <button className="component-option" type="button" disabled={disabled || full} aria-expanded={open}
           onClick={() => select(open ? undefined : kind.id)}>
           <ComponentIcon id={kind.id} />
-          <span><strong>{kind.title}</strong><small>{full ? `At most ${control ? MAX_CONTROLS : MAX_DEVICES} fit on a board` : kind.detail}</small></span>
+          <span><strong>{kind.title}</strong><small>{full ? `At most ${control ? MAX_CONTROLS : MAX_BUS_DEVICES} fit on a board` : kind.detail}</small></span>
         </button>
         {open && <DraftForm {...props} draft={draftComponent(kind, board, specs, gpio => !caps || canDriveGpio(caps, gpio))} />}
       </div>;
@@ -98,16 +99,16 @@ export function Components({ board, caps, supported, specs, devices, running, bu
       const live = isControl(spec) ? undefined : devices[specs.slice(0, index).filter(s => !isControl(s)).length];
       const status = live && [live.instance, live.routed ? "connected" : "pins not set up by the firmware",
         ...live.selected === null ? [] : [live.selected ? "CS active" : "CS inactive"]].join(", ");
-      return <div key={spec} className="bus-device" data-spec={spec}>
+      return <div key={spec} className="component-entry" data-spec={spec}>
         <ComponentIcon id={kindOf(spec)?.id} />
         <div>
           <strong>{componentTitle(spec)}</strong>
-          <small>{[...devicePins([spec], live ? [live] : [], board).values()].map(({ signal, pin }) => signal === "PIN" ? pin : `${signal.toUpperCase()} ${pin}`).join(", ")}</small>
+          <small>{[...componentPins([spec], live ? [live] : [], board).values()].map(({ signal, pin }) => signal === "PIN" ? pin : `${signal.toUpperCase()} ${pin}`).join(", ")}</small>
           {(status || !isControl(spec)) && <small>{status || "Starts with the next firmware"}</small>}
           {live && !live.routed && live.signals?.filter(s => !s.linked).map(s =>
             <small key={s.signal}>{s.reason ?? `${s.signal} ${s.pin} disconnected`}</small>)}
         </div>
-        <button className="btn" type="button" disabled={!!reason} aria-label={`Remove ${componentTitle(spec)}`} onClick={() => onChange(removeDevice(specs, index))}>Remove</button>
+        <button className="btn" type="button" disabled={!!reason} aria-label={`Remove ${componentTitle(spec)}`} onClick={() => onChange(removeComponent(specs, index))}>Remove</button>
       </div>;
     })}
     {reason && <p className="boot-hint">{reason}</p>}

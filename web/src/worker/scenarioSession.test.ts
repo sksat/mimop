@@ -58,14 +58,14 @@ describe("scenario session", () => {
   });
   it("replays wiring before loading and blocks edits during execution", async () => {
     const f = fixture({ status: "running", tick: 0 });
-    const devices = ["24c02@0x50,scl=PB8,sda=PB9", "spi-echo,sck=PA5,mosi=PA7"];
-    f.ctx.emu!.config_json = () => JSON.stringify({ mmio: "strict", bootRom: null, devices });
-    f.bridge.set_bus_devices = vi.fn();
+    const components = ["24c02@0x50,scl=PB8,sda=PB9", "spi-echo,sck=PA5,mosi=PA7"];
+    f.ctx.emu!.config_json = () => JSON.stringify({ mmio: "strict", bootRom: null, components });
+    f.bridge.set_components = vi.fn();
     f.session.handle(run);
     await vi.waitFor(() => expect(f.scheduled).toHaveLength(1));
-    expect(f.bridge.set_bus_devices).toHaveBeenCalledWith(devices.join("\n"));
-    expect(f.bridge.set_bus_devices).toHaveBeenCalledBefore(vi.mocked(f.bridge.load_elf));
-    expect(f.session.gate({ type: "set_bus_devices", specs: [] })).toBe(true);
+    expect(f.bridge.set_components).toHaveBeenCalledWith(components.join("\n"));
+    expect(f.bridge.set_components).toHaveBeenCalledBefore(vi.mocked(f.bridge.load_elf));
+    expect(f.session.gate({ type: "set_components", specs: [] })).toBe(true);
     expect(f.events.at(-1)).toMatchObject({ type: "error", message: expect.stringMatching(/Stop the scenario/) });
   });
   it("stops and gates ordinary commands while running", async () => {

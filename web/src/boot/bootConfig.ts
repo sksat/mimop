@@ -1,10 +1,10 @@
-import { deviceFlags, MAX_DEVICES, MAX_SPEC_LENGTH, validDeviceSpecs } from "../devices/busDevices.ts";
+import { componentFlags, MAX_BUS_DEVICES, MAX_SPEC_LENGTH, validComponentSpecs } from "../connected/specs.ts";
 import type { Board } from "../wasm";
 
 export type MmioPolicy = "strict" | "lenient";
 export interface RomInfo { soc: "rp2040" | "rp2350"; sha256: string; known: string | null; version: number; stepping: string }
-export interface BootConfig { controlPins?: Record<string,number>; mmio: MmioPolicy; bootRom: RomInfo | null; devices: string[] }
-export type LiveBoot = ({ mode: "direct" } | ({ mode: "rom-flash" } & RomInfo)) & { mmio: MmioPolicy; devices?: string[] };
+export interface BootConfig { controlPins?: Record<string,number>; mmio: MmioPolicy; bootRom: RomInfo | null; components: string[] }
+export type LiveBoot = ({ mode: "direct" } | ({ mode: "rom-flash" } & RomInfo)) & { mmio: MmioPolicy; components?: string[] };
 export interface StateRequirements { board: string; bootRomSha256: string | null; bootRomKnown: string | null; variant: string | null }
 
 export function firmwareLoadError(name: string, reason: string, bootRomConfigured: boolean): string {
@@ -30,9 +30,9 @@ export function parseBootConfig(json: string): BootConfig {
   if (!value || typeof value !== "object") throw new Error("Invalid boot configuration.");
   const v = value as Record<string, unknown>;
   if (v.mmio !== "strict" && v.mmio !== "lenient") throw new Error("Invalid MMIO policy.");
-  const { devices = [] } = v;
-  if (!validDeviceSpecs(devices)) throw new Error("Invalid configured devices.");
-  return { ...(v.controlPins ? {controlPins:v.controlPins as Record<string,number>} : {}), devices, mmio: v.mmio, bootRom: v.bootRom === null ? null : parseRomInfo(v.bootRom) };
+  const { components = [] } = v;
+  if (!validComponentSpecs(components)) throw new Error("Invalid configured components.");
+  return { ...(v.controlPins ? {controlPins:v.controlPins as Record<string,number>} : {}), components, mmio: v.mmio, bootRom: v.bootRom === null ? null : parseRomInfo(v.bootRom) };
 }
 export function parseLiveBoot(json: string, mmio: string): LiveBoot {
   const value: unknown = JSON.parse(json);
@@ -50,21 +50,21 @@ export function parseStateRequirements(json: string): StateRequirements {
   return v as unknown as StateRequirements;
 }
 export function replayFlags(live?: LiveBoot | null): string {
-  return `${live?.mmio === "lenient" ? " --mmio lenient" : ""}${live?.mode === "rom-flash" ? ` --boot rom-flash --bootrom <bootrom.bin> --revision ${live.stepping}` : ""}${deviceFlags(live?.devices ?? [])}`;
+  return `${live?.mmio === "lenient" ? " --mmio lenient" : ""}${live?.mode === "rom-flash" ? ` --boot rom-flash --bootrom <bootrom.bin> --revision ${live.stepping}` : ""}${componentFlags(live?.components ?? [])}`;
 }
 
-export interface BootLinkSettings { devices?: string[]; mmio?: MmioPolicy; boot?: "rom"; rom?: string }
+export interface BootLinkSettings { components?: string[]; mmio?: MmioPolicy; boot?: "rom"; rom?: string }
 export function validateV3BootSettings(settings: BootLinkSettings): void {
-  const devices = settings.devices ?? [];
-  if (!validDeviceSpecs(devices)) throw new Error(`Invalid devices in shared link (up to ${MAX_DEVICES} specs of ${MAX_SPEC_LENGTH} characters each).`);
-  if (!devices.length && settings.mmio === undefined && settings.boot === undefined) throw new Error("A v3 link requires boot or MMIO settings or devices.");
+  const components = settings.components ?? [];
+  if (!validComponentSpecs(components)) throw new Error(`Invalid components in shared link (up to ${MAX_BUS_DEVICES} specs of ${MAX_SPEC_LENGTH} characters each).`);
+  if (!components.length && settings.mmio === undefined && settings.boot === undefined) throw new Error("A v3 link requires boot or MMIO settings or components.");
   if (settings.mmio !== undefined && settings.mmio !== "strict" && settings.mmio !== "lenient") throw new Error("Invalid MMIO policy in shared link.");
   if (settings.boot !== undefined && settings.boot !== "rom") throw new Error("Invalid boot mode in shared link.");
   if ((settings.boot === "rom") !== (settings.rom !== undefined) || (settings.rom !== undefined && !/^[0-9a-f]{64}$/.test(settings.rom))) throw new Error("Invalid boot ROM SHA-256 in shared link.");
 }
 export function decodeV3BootParams(params: URLSearchParams, board: Board): BootLinkSettings {
   const settings: BootLinkSettings = {};
-  if (params.has("dev")) settings.devices = params.getAll("dev");
+  if (params.has("component")) settings.components = params.getAll("component");
   const mmio = params.get("mmio");
   const boot = params.get("boot");
   const rom = params.get("rom");
@@ -77,7 +77,7 @@ export function decodeV3BootParams(params: URLSearchParams, board: Board): BootL
 }
 export function encodeV3BootParams(settings: BootLinkSettings, params: URLSearchParams): void {
   validateV3BootSettings(settings);
-  for (const spec of settings.devices ?? []) params.append("dev", spec);
+  for (const spec of settings.components ?? []) params.append("component", spec);
   if (settings.mmio) params.set("mmio", settings.mmio);
   if (settings.boot) { params.set("boot", settings.boot); params.set("rom", settings.rom!); }
 }

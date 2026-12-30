@@ -42,7 +42,7 @@ export function BootMmioSettings({ board, config, live, storedRom, running, busy
         </select></label>
         <RomFilePicker buttonRef={pickerButton} label="Select boot ROM" inputLabel="Boot ROM file" expectedSize={soc === "rp2040" ? 16384 : 32768} disabled={disabled} onError={setFileError} onRom={(bytes) => { setFileError(null); onRom(bytes); }} />
         <p className="boot-hint">Boot ROM images are not bundled; select your own copy (e.g. fetched with scripts/fetch-{soc}-bootrom.sh). It stays in this tab.</p>
-        <p className="boot-hint">{soc === "rp2040" ? "RP2040 ROM contains bootrom/mufplib.S and mufplib-double.S. Raspberry Pi licenses them only for use on an RP2040 device; Mark Owen also offers them under GPLv2. You are responsible for choosing a licence that permits emulator use of the image." : "RP2350 ROM (pico-bootrom-rp2350 and its submodules) is BSD-3-Clause licensed."}</p>
+        <p className="boot-hint">{soc === "rp2040" ? "RP2040 ROM contains bootrom/mufplib.S and mufplib-double.S. Raspberry Pi licenses them only for use on an RP2040 component; Mark Owen also offers them under GPLv2. You are responsible for choosing a licence that permits emulator use of the image." : "RP2350 ROM (pico-bootrom-rp2350 and its submodules) is BSD-3-Clause licensed."}</p>
         {info && <p className="boot-hint">{info.soc.toUpperCase()} {info.stepping} · SHA-256 {info.sha256.slice(0, 12)} · {info.known ?? "Unknown ROM: not one of the pinned official ROM images"}</p>}
       </>}
       {reason && <p className="boot-hint">{reason}</p>}

@@ -103,11 +103,11 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
     error: hookState.error,
     dismissError: vi.fn(),
     debugSnapshotRaw: undefined,
-    bootConfig: { mmio: "strict" as const, devices: [], bootRom: null },
+    bootConfig: { mmio: "strict" as const, components: [], bootRom: null },
     bootConfigReady: true,
-    busDevices: { supported: false, devices: [], error: null },
-    acceptedDeviceSpecs: [],
-    setBusDevices: vi.fn(),
+    busDevices: { supported: false, components: [], error: null },
+    acceptedComponentSpecs: [],
+    setComponents: vi.fn(),
     bootSettingBusy: false,
     liveBoot: { mode: "direct" as const, mmio: "strict" as const },
     mmioWarnings: [],
@@ -636,7 +636,7 @@ describe("WF-D: UART channels", () => {
   });
 
   it("keeps the RTT pane read-only alongside the UART panes", () => {
-    // RTT is host-side observation; the device has no symmetric receive
+    // RTT is host-side observation; the component has no symmetric receive
     // path, so it must not sprout a Send box just because its
     // neighbours have one.
     openOn("pico");

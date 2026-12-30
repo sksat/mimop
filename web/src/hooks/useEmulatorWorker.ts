@@ -805,9 +805,9 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     mmioWarnings,
     bootNotice,
     busDevices: boot.busDevices,
-    acceptedDeviceSpecs: boot.acceptedDeviceSpecs,
-    setBusDevices: (specs: string[]) => {
-      if (!boot.change({ type: "set_bus_devices", specs }, undefined, bootChangeAllowed(false, "wiring"))) bootChangeRejected();
+    acceptedComponentSpecs: boot.acceptedComponentSpecs,
+    setComponents: (specs: string[]) => {
+      if (!boot.change({ type: "set_components", specs }, undefined, bootChangeAllowed(false, "wiring"))) bootChangeRejected();
     },
     setMmioPolicy,
     setBootRom,

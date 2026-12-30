@@ -5,8 +5,8 @@ import type { GpioSnapshot } from "../../session/protocol";
 import { PIN_COLORS, PIN_TEXT_COLORS } from "./pinColors";
 import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pinInput";
 import { PinBadge } from "./PinBadge";
-import { DevicePins } from "./DevicePins";
-import { headerSignal } from "../../devices/busDevices";
+import { ComponentPins } from "./ComponentPins";
+import { headerSignal } from "../../connected/busDevices";
 import { HeaderPin, LedStatus, WireEnd, type PinDef } from "./BoardParts";
 
 interface PinColumn {
@@ -78,7 +78,7 @@ interface BoardRendererProps {
 export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps) {
   const [showLabels, setShowLabels] = useState(true);
   const layout = config.pinLayout;
-  const connected = useContext(DevicePins);
+  const connected = useContext(ComponentPins);
   const rowY = (side: "left" | "right", i: number) => layout[side].rows?.[i] ?? (layout[side].startY ?? layout.startY) + i * layout.spacing;
   const box = config.resetBox;
   const pendingReset = !input?.caps && config.artId === "rp-pico";

@@ -1,3 +1,4 @@
+import { isControl, MAX_BUS_DEVICES } from "./specs";
 import { BLUE_PILL } from "../components/board/bluePill.ts";
 import { nucleo64Profile } from "../components/board/nucleo64.ts";
 import { connectors } from "../components/board/nucleo144.ts";
@@ -13,14 +14,9 @@ export interface BusDeviceInfo {
   selected: boolean | null;
 }
 
-export const isControl = (spec: string) => /^(button|joystick),/.test(spec);
-export const MAX_CONTROLS = 8;
-export const MAX_DEVICES = 8;
-export const MAX_SPEC_LENGTH = 128;
-
 export function parseBusDevices(json: string): BusDeviceInfo[] {
   const value: unknown = JSON.parse(json);
-  if (!Array.isArray(value) || value.length > MAX_DEVICES) throw new Error("Invalid bus device list.");
+  if (!Array.isArray(value) || value.length > MAX_BUS_DEVICES) throw new Error("Invalid bus device list.");
   return value.map((item: unknown, index) => {
     if (!item || typeof item !== "object") throw new Error("Invalid bus device.");
     const { index: id, spec, instance, routed, everRouted, selected, signals } = item as Record<string, unknown>;
@@ -35,49 +31,6 @@ export function parseBusDevices(json: string): BusDeviceInfo[] {
   });
 }
 
-export function addDevice(specs: string[], input: string): string[] {
-  const spec = input.trim();
-  if (deviceLimitError(specs, spec)) return specs;
-  const key = comparisonKey(spec);
-  return specs.some(old => comparisonKey(old) === key) ? specs : [...specs, spec];
-}
-
-export function removeDevice(specs: string[], index: number): string[] {
-  return specs.filter((_, i) => i !== index);
-}
-
-export function deviceExamples(board: Board): string[] {
-  switch (board) {
-    case "pico":
-    case "pico2":
-    case "xiao-rp2040":
-    case "xiao-rp2350":
-      return [
-        "st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21",
-        "w25q16,sck=GP2,mosi=GP3,miso=GP4,cs=GP5",
-        "24c02@0x50,scl=GP7,sda=GP6",
-        "joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A",
-        "button,pin=GP7,name=B",
-      ];
-    case "nucleo-f411re":
-    case "nucleo-l476rg":
-    case "nucleo-f446re":
-    case "nucleo-g071rb":
-      return ["w25q16,sck=PA5,mosi=PA7,miso=PA6,cs=PB6", "24c02@0x50,scl=PB8,sda=PB9"];
-    case "nucleo-h743zi2":
-    case "nucleo-h753zi":
-      return ["w25q16,sck=PA5,mosi=PB5,miso=PA6,cs=PB6,spi=1", "24c02@0x50,scl=PB8,sda=PB9,i2c=1"];
-    case "blue-pill":
-      return ["w25q16,sck=PA5,mosi=PA7,miso=PA6,cs=PA4", "24c02@0x50,scl=PB6,sda=PB7"];
-    default:
-      return [];
-  }
-}
-
-export function deviceFlags(specs: string[]): string {
-  return specs.map(spec => ` --device '${spec.replaceAll("'", "'\\''")}'`).join("");
-}
-
 interface DeviceSignal {
   signal: string;
   pin: string;
@@ -90,27 +43,6 @@ function isSignal(value: unknown): value is DeviceSignal {
   const { signal, pin, linked, reason } = value as Record<string, unknown>;
   return typeof signal === "string" && !!signal && typeof pin === "string" && !!pin &&
     typeof linked === "boolean" && (reason === null || typeof reason === "string");
-}
-
-export function validDeviceSpecs(value: unknown): value is string[] {
-  return Array.isArray(value) && value.length <= MAX_DEVICES + MAX_CONTROLS && value.every(spec =>
-    typeof spec === "string" && !!spec.trim() && spec.length <= MAX_SPEC_LENGTH && !/[\r\n]/.test(spec)) && value.filter(isControl).length <= MAX_CONTROLS && value.filter(s => !isControl(s)).length <= MAX_DEVICES;
-}
-
-export function deviceLimitError(specs: string[], spec: string) {
-  if (isControl(spec) && specs.filter(isControl).length >= MAX_CONTROLS) return "Maximum of 8 controls.";
-  if (!isControl(spec) && specs.filter(s => !isControl(s)).length >= MAX_DEVICES) return `Maximum of ${MAX_DEVICES} devices.`;
-  if (!validDeviceSpecs([spec])) return `Enter one line of up to ${MAX_SPEC_LENGTH} characters.`;
-}
-
-// Preserve the original spec for the bridge, which resolves board-specific aliases.
-function comparisonKey(spec: string) {
-  const [head, ...fields] = spec.toLowerCase().split(",").map(part => part.trim());
-  const [model, address] = head.split("@");
-  const addr = address ?? (model.startsWith("24c") ? "0x50" : undefined);
-  const normalized = addr && /^(0x[0-9a-f]+|[0-9]+)$/.test(addr)
-    ? "@0x" + Number(addr).toString(16).padStart(2, "0") : addr ? "@" + addr : "";
-  return [model + normalized, ...fields.map(field => field.replace(/^(spi|i2c)=0+([1-8])$/, "$1=$2")).sort()].join(",");
 }
 
 function gpioPad(gpio: number) {
@@ -129,7 +61,7 @@ function pendingPad(board: Board, alias: string) {
   return gpio === undefined ? alias : gpioPad(gpio);
 }
 
-export function devicePins(specs: string[], devices: BusDeviceInfo[], board?: Board) {
+export function componentPins(specs: string[], devices: BusDeviceInfo[], board?: Board) {
   const pins = new Map<string, DeviceSignal>();
   let bus = 0;
   specs.forEach(spec => {
@@ -149,13 +81,13 @@ export function devicePins(specs: string[], devices: BusDeviceInfo[], board?: Bo
 /** Pin order printed on common modules. */
 const PIN_ORDER = ["SCL", "SCK", "SDA", "MOSI", "MISO", "RST", "DC", "CS", "BL"];
 
-/** The pins of one part, under the names that the board drawing uses. */
-export function partPins(spec: string, live?: BusDeviceInfo, board?: Board) {
-  const bySignal = new Map(Array.from(devicePins([spec], live ? [live] : [], board).values(), pin => [pin.signal.toUpperCase(), pin]));
+/** The pins of one component, under the names that the board drawing uses. */
+export function modulePins(spec: string, live?: BusDeviceInfo, board?: Board) {
+  const bySignal = new Map(Array.from(componentPins([spec], live ? [live] : [], board).values(), pin => [pin.signal.toUpperCase(), pin]));
   return Array.from(bySignal.values()).sort((a, b) => PIN_ORDER.indexOf(a.signal.toUpperCase()) - PIN_ORDER.indexOf(b.signal.toUpperCase()));
 }
 
-export function headerSignal(pins: ReturnType<typeof devicePins>, label: string, gpio?: number) {
+export function headerSignal(pins: ReturnType<typeof componentPins>, label: string, gpio?: number) {
   if (!pins.size) return undefined;
   const [alias, padName] = label.split(/[ /]/);
   // MB1364 also displays pads outside the PA–PD GPIO snapshot.

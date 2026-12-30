@@ -1,13 +1,13 @@
-.parts:not([hidden]) {
+.connected-components:not([hidden]) {
   position: absolute;
   width: 0;
   height: 0;
   transform-origin: 0 0;
 }
-.board-scroll[inert] .parts {
+.board-scroll[inert] .connected-components {
   display: none;
 }
-.part {
+.component {
   position: absolute;
   display: flex;
   align-items: center;
@@ -17,46 +17,46 @@
   border: 1px solid var(--line-strong);
   border-radius: 10px;
 }
-.part[data-side="left"] {
+.component[data-side="left"] {
   flex-direction: row-reverse;
 }
-.part[data-side="above"] {
+.component[data-side="above"] {
   flex-direction: column-reverse;
 }
-.part-pins {
+.component-pins {
   list-style: none;
   margin: 0;
   padding: 6px 0;
   font: 600 11px/18px var(--font-mono);
 }
-.part-pins li {
+.component-pins li {
   padding-inline: 10px 4px;
   box-shadow: inset 7px 0 0 -2px #c9a24a;
 }
-.part[data-side="left"] .part-pins li {
+.component[data-side="left"] .component-pins li {
   padding-inline: 4px 10px;
   box-shadow: inset -7px 0 0 -2px #c9a24a;
   text-align: right;
 }
-.part[data-side="above"] .part-pins {
+.component[data-side="above"] .component-pins {
   display: flex;
   justify-content: space-evenly;
   align-self: stretch;
   padding: 0 6px;
   font-size: 9px;
 }
-.part[data-side="above"] .part-pins li {
+.component[data-side="above"] .component-pins li {
   padding: 0 3px 6px;
   box-shadow: inset 0 -7px 0 -2px #c9a24a;
 }
 /* The wire already shows where a connected pin goes. */
-.part-pins li[data-wired] small {
+.component-pins li[data-wired] small {
   display: none;
 }
-.part-pins small {
+.component-pins small {
   color: var(--muted);
 }
-.part-body {
+.component-body {
   display: grid;
   justify-items: center;
   gap: 4px;
@@ -66,48 +66,48 @@
 .wire-ends {
   pointer-events: none;
 }
-.part-chip {
+.component-chip {
   width: 64px;
   height: 40px;
   border-radius: 4px;
   background: radial-gradient(circle at 9px 9px, #8a8f98 0 2.5px, transparent 3px) #24262b;
 }
-.part-wires {
+.component-wires {
   position: absolute;
   width: 1px;
   height: 1px;
   overflow: visible;
   pointer-events: none;
 }
-.part-wires path {
+.component-wires path {
   fill: none;
   stroke-linejoin: round;
   stroke-linecap: round;
 }
-.part-wires .casing {
+.component-wires .casing {
   stroke: var(--mat);
   stroke-width: 6;
 }
-.part-wires .wire {
+.component-wires .wire {
   stroke-width: 3;
 }
-.part-wires .wire[data-linked="false"] {
+.component-wires .wire[data-linked="false"] {
   stroke-dasharray: 5 6;
 }
-/* On a narrow surface the parts take the place of the board. */
+/* On a narrow surface the components take the place of the board. */
 .board-scroll[data-compact] :is(.pico-board-svg-wrapper, .board-status),
-.board-scroll[data-compact] .part-wires {
+.board-scroll[data-compact] .component-wires {
   visibility: hidden;
 }
-.board-scroll[data-compact] .part-pins {
+.board-scroll[data-compact] .component-pins {
   display: none;
 }
-.parts canvas {
+.connected-components canvas {
   image-rendering: pixelated;
   background: #000;
   border-radius: 3px;
 }
-.part-pad {
+.component-pad {
   display: grid;
   gap: 4px;
   justify-items: center;
@@ -132,7 +132,7 @@
 .joystick .press {
   grid-area: press;
 }
-.part-pad button {
+.component-pad button {
   touch-action: none;
   user-select: none;
   width: 44px;
@@ -143,28 +143,28 @@
   border: 1px solid #506274;
   font-weight: 700;
 }
-.part-pad :is(.press, .pin) {
+.component-pad :is(.press, .pin) {
   background: #ad3853;
   border-radius: 50%;
 }
-.part-pad button:hover:enabled {
+.component-pad button:hover:enabled {
   background: #3b5064;
   color: white;
 }
-.part-pad :is(.press, .pin):hover:enabled {
+.component-pad :is(.press, .pin):hover:enabled {
   background: #c74766;
 }
-.part-pad button:is(:active, [aria-pressed="true"]):enabled {
+.component-pad button:is(:active, [aria-pressed="true"]):enabled {
   background: #087761;
   transform: translateY(2px);
 }
-.part strong {
+.component strong {
   border-radius: 3px;
 }
-.board-scroll:not([data-compact]) .part-body {
+.board-scroll:not([data-compact]) .component-body {
   cursor: move;
 }
-.parts-commands {
+.connected-components-commands {
   display: flex;
   gap: 3px;
   position: absolute;

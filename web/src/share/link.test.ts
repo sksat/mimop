@@ -98,9 +98,9 @@ describe("share fragment", () => {
     expect((await decodeShareFragment(hash)).adc).toEqual([{ channel: 0, millivolts: 1650 }, { channel: 2, millivolts: 3300 }]);
     expect((await decodeShareFragment("#v=1&board=pico")).adc).toBeUndefined();
   });
-  it("round trips L476 devices and the highest external ADC channel", async () => {
+  it("round trips L476 components and the highest external ADC channel", async () => {
     const link = { v: 3 as const, board: "nucleo-l476rg" as const, sample: "l476-hello",
-      devices: ["24c02@0x50,scl=PB8,sda=PB9"], adc: [{ channel: 16, millivolts: 1234 }] };
+      components: ["24c02@0x50,scl=PB8,sda=PB9"], adc: [{ channel: 16, millivolts: 1234 }] };
     expect(await decodeShareFragment(await encodeShareFragment(link))).toMatchObject(link);
   });
   it("round trips high G071 ADC channels", async () => {
@@ -282,18 +282,18 @@ describe("share fragment", () => {
   });
 });
 
-describe("device links", () => {
-  const link = { v: 3, board: "nucleo-f411re", sample: "blink", devices: ["24c02,scl=PB8,sda=PB9", "spi-echo,sck=PA5,mosi=PA7"] } as const;
-  it("round trips ordered repeated dev parameters without other settings", async () => {
-    const fragment = await encodeShareFragment({ ...link, devices: [...link.devices] });
+describe("component links", () => {
+  const link = { v: 3, board: "nucleo-f411re", sample: "blink", components: ["24c02,scl=PB8,sda=PB9", "spi-echo,sck=PA5,mosi=PA7"] } as const;
+  it("round trips ordered repeated component parameters without other settings", async () => {
+    const fragment = await encodeShareFragment({ ...link, components: [...link.components] });
     expect(await decodeShareFragment(fragment)).toMatchObject({ ...link, ignored: [] });
   });
   it("bounds both encoding and decoding and prevents embedded extra lines", async () => {
-    for (const devices of [Array(9).fill("a"), ["a".repeat(129)], ["a\nb"], [""]]) {
-      await expect(encodeShareFragment({ ...link, devices })).rejects.toThrow(/device/i);
+    for (const components of [Array(9).fill("a"), ["a".repeat(129)], ["a\nb"], [""]]) {
+      await expect(encodeShareFragment({ ...link, components })).rejects.toThrow(/component/i);
       const params = new URLSearchParams({ v: "3", board: link.board, mmio: "strict" });
-      devices.forEach(spec => params.append("dev", spec));
-      await expect(decodeShareFragment(String(params))).rejects.toThrow(/device/i);
+      components.forEach(spec => params.append("component", spec));
+      await expect(decodeShareFragment(String(params))).rejects.toThrow(/component/i);
     }
   });
 });

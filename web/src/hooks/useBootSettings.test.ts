@@ -7,36 +7,36 @@ describe("useBootSettings", () => {
   it("keeps only validated ROM bytes in memory and applies pending MMIO", () => {
     const { result } = renderHook(useBootSettings);
     const bytes = new Uint8Array([1, 2, 3]);
-    act(() => result.current.apply({ mmio: "lenient", devices: [], bootRom: info }, bytes));
+    act(() => result.current.apply({ mmio: "lenient", components: [], bootRom: info }, bytes));
     expect(result.current.mmio).toBe("lenient");
     expect(result.current.rom).toEqual({ bytes, info });
-    act(() => result.current.apply({ mmio: "strict", devices: [], bootRom: null }, null));
+    act(() => result.current.apply({ mmio: "strict", components: [], bootRom: null }, null));
     expect(result.current.rom).toBeNull();
   });
 
   it("forgets the ROM when a restored state boots direct", () => {
     const { result } = renderHook(useBootSettings);
-    act(() => result.current.apply({ mmio: "strict", devices: [], bootRom: info }, new Uint8Array([1])));
-    act(() => result.current.apply({ mmio: "strict", devices: [], bootRom: null }));
+    act(() => result.current.apply({ mmio: "strict", components: [], bootRom: info }, new Uint8Array([1])));
+    act(() => result.current.apply({ mmio: "strict", components: [], bootRom: null }));
     expect(result.current.rom).toBeNull();
   });
 
   it("keeps the ROM bytes when a restored state booted from the same ROM", () => {
     const { result } = renderHook(useBootSettings);
     const bytes = new Uint8Array([1]);
-    act(() => result.current.apply({ mmio: "strict", devices: [], bootRom: info }, bytes));
-    act(() => result.current.apply({ mmio: "lenient", devices: [], bootRom: info }));
+    act(() => result.current.apply({ mmio: "strict", components: [], bootRom: info }, bytes));
+    act(() => result.current.apply({ mmio: "lenient", components: [], bootRom: info }));
     expect(result.current.rom).toEqual({ bytes, info });
   });
 });
 
-it("forgets device wiring when switching boards, including on return", () => {
+it("forgets component wiring when switching boards, including on return", () => {
   const { result, rerender } = renderHook((board: "blue-pill" | "pico") => useBootSettings(board), { initialProps: "blue-pill" as "blue-pill" | "pico" });
-  act(() => result.current.apply({ mmio: "strict", bootRom: null, devices: ["spec"] }));
+  act(() => result.current.apply({ mmio: "strict", bootRom: null, components: ["spec"] }));
   rerender("blue-pill");
-  expect(result.current.devices).toEqual(["spec"]);
+  expect(result.current.components).toEqual(["spec"]);
   rerender("pico");
-  expect(result.current.devices).toEqual([]);
+  expect(result.current.components).toEqual([]);
   rerender("blue-pill");
-  expect(result.current.devices).toEqual([]);
+  expect(result.current.components).toEqual([]);
 });

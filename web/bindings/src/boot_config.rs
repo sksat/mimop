@@ -11,7 +11,7 @@ pub(crate) enum WebBootRom {
 #[derive(Clone, Default)]
 pub(crate) struct SessionConfig {
     pub mmio: MmioPolicy,
-    pub devices: Vec<ComponentSpec>,
+    pub components: Vec<ComponentSpec>,
     pub boot_rom: Option<WebBootRom>,
 }
 

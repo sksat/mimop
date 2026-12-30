@@ -1,6 +1,6 @@
-import {Parts} from "./devices/Parts";
+import {ConnectedComponents} from "./connected/ConnectedComponents";
 import type { View as BoardView } from "./workbench/boardView";
-import type { Moves } from "./workbench/partsView";
+import type { Moves } from "./workbench/componentsView";
 import { BoardViewport } from "./workbench/BoardViewport";
 import { Icon } from "./components/Icon";
 import { SpeedPicker } from "./components/Controls";
@@ -28,7 +28,7 @@ import { analogByPin, analogPins } from "./components/board/adcInput";
 import { useScenarioDraft } from "./hooks/useScenarioDraft";
 import { useEmulatorWorker } from "./hooks/useEmulatorWorker";
 import { useSampleLoader } from "./hooks/useSampleLoader";
-import { partsLayout } from "./samples";
+import { componentsLayout } from "./samples";
 import { useShareLink } from "./hooks/useShareLink";
 import { useIncomingShare } from "./hooks/useIncomingShare";
 import { useApplySharedState } from "./hooks/useApplySharedState";
@@ -80,7 +80,7 @@ function Workbench({
     const timer = setTimeout(() => setSlow(true), 350);
     return () => clearTimeout(timer);
   }, [initializing]);
-  const { incomingToApply, romMissing: linkRomMissing, requiredRom, mismatch: linkRomMismatch, bootDirect, devicesRejected: linkDevicesRejected } = useSharedBootGate(incomingShare, emu, bootSession);
+  const { incomingToApply, romMissing: linkRomMissing, requiredRom, mismatch: linkRomMismatch, bootDirect, componentsRejected: linkComponentsRejected } = useSharedBootGate(incomingShare, emu, bootSession);
   const [romFileError, setRomFileError] = useState<string | null>(null);
   const [readingFile, setReadingFile] = useState(false);
   const [scenarioOpenRequest, setScenarioOpenRequest] = useState(0);
@@ -139,7 +139,7 @@ function Workbench({
   const emptyFileChooser = useRef(false);
   const draftRef = useRef(scenarioSource);
   useEffect(()=>{draftRef.current=scenarioSource;},[scenarioSource]);
-  const sampleLoader = useSampleLoader(board, {...emu, parts: emu.bootConfig.devices}, draft=>{
+  const sampleLoader = useSampleLoader(board, {...emu, components: emu.bootConfig.components}, draft=>{
     if (!draftRef.current || draftRef.current===draft || window.confirm("Replace the scenario draft with the sample scenario?")) showShared(draft);
   });
   const savedState = useSavedState(board, emu.saveState, emu.restoreState, emu.bootConfig.bootRom?.sha256, !denied.saveState && !loadBusy && !emu.running && !scenarioBusy, onBoardChange);
@@ -189,7 +189,7 @@ function Workbench({
   const licenses = licensesUrl();
   const { samples, samplesError, retrySamples, loadSelectedSample, source } = sampleLoader;
   const { uiState, running, bootConfig, liveBoot, mmioWarnings, bootNotice, setMmioPolicy,
-    setBootRom, clearBootRom, busDevices, setBusDevices, capture, clearCapture,
+    setBootRom, clearBootRom, busDevices, setComponents, capture, clearCapture,
     pendingEthernet, recording, sysClkHz, tick, scenario,
     loaded, resetAvailable, runScenario, compileScenario, requestScenarioTypes } = emu;
   const currentSample = source?.kind === "sample" && source.sample.file === emu.fileName
@@ -334,7 +334,7 @@ function Workbench({
               onDismissIncomingError={onDismissIncomingError}
               shareRef={shareRef}
               shared={shared}
-              linkDevicesRejected={linkDevicesRejected}
+              linkComponentsRejected={linkComponentsRejected}
               requiredRom={requiredRom}
               linkRomMismatch={linkRomMismatch}
               bootDirect={bootDirect}
@@ -356,7 +356,7 @@ function Workbench({
           </div>
           <button disabled={!!denied.wiring || !busDevices.supported} aria-description={denied.wiring} className="connect" popoverTarget="connections"><Icon name="connect" /> <span>Add component</span></button>
           <div id="connections" className="popup" popover="auto">
-            <Components board={board} caps={emu.inputCaps} {...settingsControls} disabledReason={denied.wiring ?? settingsControls.disabledReason} {...busDevices} specs={bootConfig.devices} onChange={setBusDevices} />
+            <Components board={board} caps={emu.inputCaps} {...settingsControls} disabledReason={denied.wiring ?? settingsControls.disabledReason} {...busDevices} specs={bootConfig.components} onChange={setComponents} />
           </div>
           {showWelcome && <Welcome initializing={initializing} failed={samplesError} samples={samples} busy={loadBusy}
             start={sample => {
@@ -381,15 +381,15 @@ function Workbench({
               } : undefined}
               board={board}
               input={boardInput}
-              specs={emu.bootConfig.devices}
+              specs={emu.bootConfig.components}
               devices={emu.busDevices.devices}
               ledOn={emu.ledOn}
               ledRgb={emu.ledRgb}
               ledMask={emu.ledMask}
               gpio={emu.gpio}
             />
-            <Parts board={board} devices={emu.busDevices.devices} config={emu.bootConfig} canvas={emu.canvas} input={boardInput} running={emu.running}
-              layout={partsLayout(sampleLoader.source?.kind === "sample" ? sampleLoader.source.sample : undefined)}/>
+            <ConnectedComponents board={board} devices={emu.busDevices.devices} config={emu.bootConfig} canvas={emu.canvas} input={boardInput} running={emu.running}
+              layout={componentsLayout(sampleLoader.source?.kind === "sample" ? sampleLoader.source.sample : undefined)}/>
           </BoardViewport>
         </section>
         <div style={{ display: "contents" }} inert={initializing}>

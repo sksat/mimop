@@ -3,7 +3,7 @@ import type { SharedState } from "../share/link";
 import type { BootSession } from "./useBootSettings";
 import type { useEmulatorWorker } from "./useEmulatorWorker";
 
-type EmulatorBoot = Pick<ReturnType<typeof useEmulatorWorker>, "wasmReady" | "bootConfigReady" | "bootConfig" | "acceptedDeviceSpecs" | "busDevices" | "setBusDevices" | "setMmioPolicy" | "setBootRom" | "clearBootRom">;
+type EmulatorBoot = Pick<ReturnType<typeof useEmulatorWorker>, "wasmReady" | "bootConfigReady" | "bootConfig" | "acceptedComponentSpecs" | "busDevices" | "setComponents" | "setMmioPolicy" | "setBootRom" | "clearBootRom">;
 
 /**
  * Bring the session to the settings a firmware link was made with before it
@@ -22,23 +22,23 @@ export function useSharedBootGate(incoming: SharedState | undefined, emu: Emulat
   const targetMmio = incoming?.v === 3 ? incoming.mmio ?? "strict" : "strict";
   const targetRom = requiredRom && !direct ? requiredRom : null;
   const { bootConfig } = emu;
-  const targetDevices = incoming?.v === 3 ? incoming.devices : undefined;
-  const [deviceFailure, setDeviceFailure] = useState<{ link: SharedState; message: string } | null>(null);
-  const devicesRejected = deviceFailure && deviceFailure.link === incoming ? deviceFailure.message : null;
-  const same = (specs: string[]) => specs.length === (targetDevices?.length ?? 0) && specs.every((spec, i) => spec === targetDevices?.[i]);
-  const accepted = emu.acceptedDeviceSpecs;
-  // A rejected list opens the link without devices instead of gating it
+  const targetComponents = incoming?.v === 3 ? incoming.components : undefined;
+  const [componentFailure, setComponentFailure] = useState<{ link: SharedState; message: string } | null>(null);
+  const componentsRejected = componentFailure && componentFailure.link === incoming ? componentFailure.message : null;
+  const same = (specs: string[]) => specs.length === (targetComponents?.length ?? 0) && specs.every((spec, i) => spec === targetComponents?.[i]);
+  const accepted = emu.acceptedComponentSpecs;
+  // A rejected list opens the link without components instead of gating it
   // forever. The bridge keeps the old wiring on rejection, so it is cleared first.
-  const devicesMatch = devicesRejected !== null ? bootConfig.devices.length === 0 : same(bootConfig.devices) ||
-    (!!accepted && same(accepted.requested) && accepted.canonical.every((spec, i) => spec === bootConfig.devices[i]) && accepted.canonical.length === bootConfig.devices.length);
-  const deviceError = emu.busDevices.error;
+  const componentsMatch = componentsRejected !== null ? bootConfig.components.length === 0 : same(bootConfig.components) ||
+    (!!accepted && same(accepted.requested) && accepted.canonical.every((spec, i) => spec === bootConfig.components[i]) && accepted.canonical.length === bootConfig.components.length);
+  const componentError = emu.busDevices.error;
   // Only an error for this very list is the link's rejection; one left over
   // from the user's own panel input must not stop the gate from trying.
   const rejectedHere = !!emu.busDevices.errorFor && same(emu.busDevices.errorFor);
-  if (!open && incoming && targetDevices?.length && deviceError && rejectedHere && !devicesRejected) {
-    setDeviceFailure({ link: incoming, message: deviceError });
+  if (!open && incoming && targetComponents?.length && componentError && rejectedHere && !componentsRejected) {
+    setComponentFailure({ link: incoming, message: componentError });
   }
-  if (!open && emu.wasmReady && emu.bootConfigReady && devicesMatch && bootConfig.mmio === targetMmio && (bootConfig.bootRom?.sha256 ?? null) === targetRom) {
+  if (!open && emu.wasmReady && emu.bootConfigReady && componentsMatch && bootConfig.mmio === targetMmio && (bootConfig.bootRom?.sha256 ?? null) === targetRom) {
     setOpenedFor(incoming);
   }
 
@@ -48,12 +48,12 @@ export function useSharedBootGate(incoming: SharedState | undefined, emu: Emulat
       if (sent.current !== key) { sent.current = key; command(); }
     };
     if (bootConfig.mmio !== targetMmio) return send(`mmio:${targetMmio}`, () => emu.setMmioPolicy(targetMmio));
-    if (!devicesMatch && devicesRejected !== null) return send("devices:rejected", () => emu.setBusDevices([]));
-    if (!devicesMatch) return send(`devices:${JSON.stringify(targetDevices)}`, () => emu.setBusDevices(targetDevices ?? []));
+    if (!componentsMatch && componentsRejected !== null) return send("components:rejected", () => emu.setComponents([]));
+    if (!componentsMatch) return send(`components:${JSON.stringify(targetComponents)}`, () => emu.setComponents(targetComponents ?? []));
     if (targetRom === null && bootConfig.bootRom !== null) return send("direct", () => emu.clearBootRom());
     const rom = session.rom;
     if (targetRom !== null && rom?.info.sha256 === targetRom) send(`rom:${targetRom}`, () => emu.setBootRom(rom.bytes));
-  }, [open, emu, bootConfig, session.rom, targetMmio, targetRom, devicesMatch, devicesRejected, targetDevices]);
+  }, [open, emu, bootConfig, session.rom, targetMmio, targetRom, componentsMatch, componentsRejected, targetComponents]);
 
   return {
     incomingToApply: open ? incoming : undefined,
@@ -61,6 +61,6 @@ export function useSharedBootGate(incoming: SharedState | undefined, emu: Emulat
     requiredRom,
     mismatch: !open && !!targetRom && !!session.rom && session.rom.info.sha256 !== targetRom ? session.rom.info.sha256 : null,
     bootDirect: () => setDirect(true),
-    devicesRejected,
+    componentsRejected,
   };
 }

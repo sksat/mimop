@@ -1,4 +1,4 @@
-import type { BusDeviceInfo } from "../devices/busDevices";
+import type { BusDeviceInfo } from "../connected/busDevices";
 /** Target emulation speed: a multiplier (e.g. 1.0 = realtime) or "unlimited". */
 import type { InputCapabilities, RecordedAction, RecordedInput } from "../recording/types";
 import type { BootConfig, LiveBoot, MmioPolicy } from "../boot/bootConfig";
@@ -15,7 +15,7 @@ export type SessionCommand =
   | { type: "restore_state"; data: Uint8Array; firmware?: { name: string; bytes: Uint8Array } }
   | { type: "set_boot_rom"; data: Uint8Array; forRestore?: boolean }
   | { type: "clear_boot_rom" }
-  | { type: "set_bus_devices"; specs: string[] }
+  | { type: "set_components"; specs: string[] }
   | { type: "set_mmio_policy"; policy: MmioPolicy }
   | { type: "reset" }
   | { type: "board_input"; action: BoardInputAction }

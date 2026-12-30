@@ -1,4 +1,4 @@
-import type { ComponentId } from "../devices/components";
+import type { ComponentId } from "../connected/components";
 
 const pins = (count: number, y: number) => Array.from({ length: count }, (_, i) =>
   <rect key={`${y}-${i}`} x={24 - count * 3 + i * 6 + 1.5} y={y} width="3" height="5" fill="#b9bdc4" />);

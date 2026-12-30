@@ -215,14 +215,14 @@ const loader = { loadSampleById: vi.fn(), loadFile: vi.fn() };
 describe("useApplySharedState ROM restore", () => {
   it("waits for the full matching SHA and retries the restore", async () => {
     const restoreState = vi.fn().mockRejectedValueOnce(new RequiredBootRomError("Select boot ROM", { sha256: sha, known: null })).mockResolvedValueOnce({ firmware: null, tick: 7 });
-    const emu = { wasmReady: true, loaded: false, fileName: null, loadError: null, sampleError: null, uiState: "no-firmware", setTargetSpeed: vi.fn(), restoreState, bootConfig: { mmio: "strict" as const, devices: [], bootRom: null as typeof rom | null } };
+    const emu = { wasmReady: true, loaded: false, fileName: null, loadError: null, sampleError: null, uiState: "no-firmware", setTargetSpeed: vi.fn(), restoreState, bootConfig: { mmio: "strict" as const, components: [], bootRom: null as typeof rom | null } };
     const { result, rerender } = renderHook(() => useApplySharedState(state, emu, loader));
     await waitFor(() => expect(result.current.needsRom).toBe(true));
-    emu.bootConfig = { mmio: "strict", devices: [], bootRom: { ...rom, sha256: "a".repeat(12) + "b".repeat(52) } };
+    emu.bootConfig = { mmio: "strict", components: [], bootRom: { ...rom, sha256: "a".repeat(12) + "b".repeat(52) } };
     rerender();
     expect(result.current.notice?.message).toMatch(/does not match/);
     expect(restoreState).toHaveBeenCalledTimes(1);
-    emu.bootConfig = { mmio: "strict", devices: [], bootRom: rom };
+    emu.bootConfig = { mmio: "strict", components: [], bootRom: rom };
     rerender();
     await waitFor(() => expect(restoreState).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(result.current.needsRom).toBe(false));

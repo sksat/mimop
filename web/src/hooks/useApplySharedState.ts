@@ -101,7 +101,7 @@ export function useApplySharedState(
         loadFile(state.elf.bytes, state.elf.name);
       } else if (state.sample) {
         const id = state.sample;
-        void (state.devices || state.scn !== undefined ? loadSampleById(id,state.devices,state.scn !== undefined) : loadSampleById(id)).then((found) => {
+        void (state.components || state.scn !== undefined ? loadSampleById(id,state.components,state.scn !== undefined) : loadSampleById(id)).then((found) => {
           if (!mounted.current) return;
           if (found) setSample(found);
           else setAsyncError(`The shared sample "${id}" is not available for ${getBoardInfo(state.board).displayName}.`);

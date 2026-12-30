@@ -1,12 +1,11 @@
-import { validDeviceSpecs, isControl } from "./devices/busDevices";
+import { validComponentSpecs, isControl } from "./connected/specs";
 import type { Board } from "./wasm";
 import { isKnownBoard } from "./boards";
 
 export interface Sample {
-  devices?: string[];
-  controls?: string[];
-  /** Where the project puts its parts: the centres of `devices` and then `controls`. */
-  layout?: { view?: "parts"; at: [number, number][] };
+  components?: string[];
+  /** Where the project puts its components: the centres in component order. */
+  layout?: { view?: "components"; at: [number, number][] };
   scenario?: string;
   id: string;
   boards: Board[];
@@ -28,13 +27,11 @@ function valid(value: unknown): value is Sample {
   if (!value || typeof value !== "object") return false;
   const sample = value as Partial<Sample>;
   return (
-    (sample.devices === undefined || (validDeviceSpecs(sample.devices) && !sample.devices.some(isControl))) &&
-    (sample.controls === undefined ||
-      (validDeviceSpecs(sample.controls) && sample.controls.every(isControl))) &&
+    (sample.components === undefined || validComponentSpecs(sample.components)) &&
     (sample.layout === undefined ||
-      (sample.layout !== null && (sample.layout.view === undefined || sample.layout.view === "parts") &&
+      (sample.layout !== null && (sample.layout.view === undefined || sample.layout.view === "components") &&
         Array.isArray(sample.layout.at) &&
-        sample.layout.at.length === (sample.devices?.length ?? 0) + (sample.controls?.length ?? 0) &&
+        sample.layout.at.length === (sample.components?.length ?? 0) &&
         sample.layout.at.every((at) => Array.isArray(at) && at.length === 2 && at.every(Number.isFinite)))) &&
     (sample.scenario === undefined ||
       (text(sample.scenario) && /^[A-Za-z0-9_-]+\.ts$/.test(sample.scenario))) &&
@@ -103,20 +100,20 @@ export async function loadSampleScenario(file: string) {
   return response.text();
 }
 
-export function sampleParts(sample: Sample) {
-  const labels = (sample.devices ?? []).map((spec) =>
+export function sampleComponents(sample: Sample) {
+  const labels = (sample.components ?? []).filter(s => !isControl(s)).map((spec) =>
     spec.startsWith("st7789,") ? "ST7789 display" : spec.split(",")[0],
   );
   for (const kind of ["joystick", "button"]) {
-    const count = sample.controls?.filter((s) => s.startsWith(kind + ",")).length;
+    const count = sample.components?.filter((s) => s.startsWith(kind + ",")).length;
     if (count) labels.push(`${count} ${kind}${count > 1 ? "s" : ""}`);
   }
   return labels.join(", ");
 }
 
-export function partsLayout(sample: Sample | undefined) {
+export function componentsLayout(sample: Sample | undefined) {
   if (!sample?.layout) return undefined;
-  const specs = [...(sample.devices ?? []), ...(sample.controls ?? [])];
+  const specs = sample.components ?? [];
   const at = Object.fromEntries(sample.layout.at.map(([x, y], index) => [specs[index], { x, y }]));
   return { id: sample.id, view: sample.layout.view, at };
 }

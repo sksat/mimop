@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import type { BoardInputProps } from "../components/board/pinInput";
 import type { Board } from "../wasm";
-import { isControl, partPins, type BusDeviceInfo } from "./busDevices";
-import "./parts.css";
+import { modulePins, type BusDeviceInfo } from "./busDevices";
+import { isControl } from "./specs";
+import "./components.css";
 
 const directions = ["up", "down", "left", "right", "press"];
 const symbols: Record<string, string> = { up: "▲", down: "▼", left: "◀", right: "▶", press: "●" };
@@ -10,25 +11,25 @@ const keys = [
   ["arrowup", "arrowdown", "arrowleft", "arrowright", "enter"],
   ["w", "s", "a", "d", "f"],
 ];
-export interface PartsLayout {
-  /** "parts" shows the parts without the board and its wires at first. */
-  view?: "parts";
-  /** The sample that arranges the parts. What the user moved belongs to it. */
+export interface ComponentsLayout {
+  /** "components" shows the components without the board and its wires at first. */
+  view?: "components";
+  /** The sample that arranges the components. What the user moved belongs to it. */
   id?: string;
-  /** Centres of the parts by their spec, in pixels at 100%. */
+  /** Centres of the components by their spec, in pixels at 100%. */
   at: Record<string, { x: number; y: number }>;
 }
 interface Props {
-  layout?: PartsLayout;
+  layout?: ComponentsLayout;
   board: Board;
   devices: BusDeviceInfo[];
-  config: { devices: string[]; controlPins?: Record<string, number> };
+  config: { components: string[]; controlPins?: Record<string, number> };
   canvas: RefObject<HTMLCanvasElement | null>;
   input: BoardInputProps;
   running: boolean;
 }
 
-export function Parts({ board, devices, config, canvas, input, running, layout }: Props) {
+export function ConnectedComponents({ board, devices, config, canvas, input, running, layout }: Props) {
   const held = useRef(new Map<string, number>());
   const drive = useRef(input.onDrive);
   useLayoutEffect(() => {
@@ -68,7 +69,7 @@ export function Parts({ board, devices, config, canvas, input, running, layout }
     const joystick = kind === "joystick";
     const mapping = joystick ? keys[stick++] : undefined;
     return (
-      <div className="part-pad">
+      <div className="component-pad">
         <div className={kind}>
           {(joystick ? directions : ["pin"]).map((dir, i) => {
             const pin = config.controlPins?.[values[dir]];
@@ -88,7 +89,7 @@ export function Parts({ board, devices, config, canvas, input, running, layout }
                 title={values[dir]}
                 onPointerDown={(e) => {
                   e.preventDefault();
-                  e.currentTarget.closest<HTMLElement>(".parts")?.focus({ preventScroll: true });
+                  e.currentTarget.closest<HTMLElement>(".connected-components")?.focus({ preventScroll: true });
                   e.currentTarget.setPointerCapture?.(e.pointerId);
                   down("#" + e.pointerId);
                 }}
@@ -107,11 +108,11 @@ export function Parts({ board, devices, config, canvas, input, running, layout }
   }
   let bus = 0;
   let screen = false;
-  const parts = config.devices.map((spec) => {
+  const components = config.components.map((spec) => {
     const [kind, ...fields] = spec.split(",");
     const live = isControl(spec) ? undefined : devices[bus++];
     let name = kind.toUpperCase();
-    let body: ReactNode = <span className="part-chip" />;
+    let body: ReactNode = <span className="component-chip" />;
     if (isControl(spec)) {
       const values = Object.fromEntries(fields.map((f) => f.split("=")));
       name = values.name;
@@ -122,15 +123,15 @@ export function Parts({ board, devices, config, canvas, input, running, layout }
       body = <canvas ref={canvas} width={240} height={240} aria-label="ST7789" />;
     }
     return (
-      <div key={spec} className="part" data-part={spec} data-control={isControl(spec) || undefined} data-x={layout?.at[spec]?.x} data-y={layout?.at[spec]?.y}>
-        <ul className="part-pins" aria-label={`${name} pins`}>
-          {partPins(spec, live, board).map(({ signal, pin, linked, reason }) => (
+      <div key={spec} className="component" data-component={spec} data-control={isControl(spec) || undefined} data-x={layout?.at[spec]?.x} data-y={layout?.at[spec]?.y}>
+        <ul className="component-pins" aria-label={`${name} pins`}>
+          {modulePins(spec, live, board).map(({ signal, pin, linked, reason }) => (
             <li key={signal} data-pin={pin} data-linked={linked} title={reason ?? `${signal.toUpperCase()}: ${pin}`}>
               {signal.toUpperCase()}<small> {pin}</small>
             </li>
           ))}
         </ul>
-        <div className="part-body">
+        <div className="component-body">
           <strong tabIndex={0} title="Drag to move, or press Shift and an arrow key">{name}</strong>
           {body}
         </div>
@@ -139,10 +140,10 @@ export function Parts({ board, devices, config, canvas, input, running, layout }
   });
   return (
     <div
-      className="parts"
+      className="connected-components"
       data-view={layout?.view}
       data-layout={layout?.id}
-      hidden={!parts.length}
+      hidden={!components.length}
       tabIndex={0}
       role="group"
       aria-label="Connected components"
@@ -166,8 +167,8 @@ export function Parts({ board, devices, config, canvas, input, running, layout }
         }
       }}
     >
-      <svg className="part-wires" aria-hidden="true" />
-      {parts}
+      <svg className="component-wires" aria-hidden="true" />
+      {components}
     </div>
   );
 }

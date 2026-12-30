@@ -4,8 +4,8 @@ import type { JackProps } from "../components/board/Nucleo144Art";
 import { NrfDk, XiaoNrf } from "../components/board/Nrf52840";
 import { useCallback, useState } from "react";
 import { PinPanel, type Selection } from "../components/board/PinPanel";
-import { DevicePins } from "../components/board/DevicePins";
-import { devicePins } from "../devices/busDevices";
+import { ComponentPins } from "../components/board/ComponentPins";
+import { componentPins } from "../connected/busDevices";
 import type { Board } from "../wasm";
 import type { BoardInputProps } from "../components/board/pinInput";
 import { PicoBoard } from "../components/board/Pico";
@@ -66,8 +66,8 @@ function BoardArt({ jack, board, ledOn, ledRgb, ledMask, gpio, input }: BoardArt
 
 interface BoardAreaProps extends Omit<BoardArtProps, "jack"> {
   ethernet?: EthernetProps & { linkMbps: number };
-  specs: Parameters<typeof devicePins>[0];
-  devices: Parameters<typeof devicePins>[1];
+  specs: Parameters<typeof componentPins>[0];
+  devices: Parameters<typeof componentPins>[1];
 }
 
 export function BoardArea({
@@ -78,7 +78,7 @@ export function BoardArea({
   const close = useCallback(() => setSelection(undefined), []);
   return (
     <div className="workbench-sidebar">
-      <DevicePins.Provider value={devicePins(specs, devices, board)}>
+      <ComponentPins.Provider value={componentPins(specs, devices, board)}>
         <BoardArt board={board} ledOn={ledOn} ledRgb={ledRgb} ledMask={ledMask} gpio={gpio}
           jack={ethernet && {
             plugged: ethernet.plugged, mbps: ethernet.linkMbps,
@@ -92,7 +92,7 @@ export function BoardArea({
           </BoardPanel>}
         {selection && "pin" in selection && input?.enabled && <PinPanel key={selection.pin} selection={selection} board={board}
           input={input} gpio={gpio} close={close} specs={specs} devices={devices} />}
-      </DevicePins.Provider>
+      </ComponentPins.Provider>
     </div>
   );
 }

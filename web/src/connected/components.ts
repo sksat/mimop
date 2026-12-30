@@ -1,7 +1,7 @@
 import { BOARD_ART_BUTTONS } from "../boards";
 import type { Board } from "../wasm";
 import { headerPins, isRp, type HeaderPin } from "./boardPins";
-import { deviceExamples, isControl } from "./busDevices";
+import { componentExamples, isControl } from "./specs";
 
 export type ComponentId = "button" | "joystick" | "st7789" | "w25q16" | "eeprom";
 interface Option { value: string; label: string }
@@ -40,7 +40,7 @@ export const kindOf = (spec: string): ComponentKind | undefined => {
 
 /** The components that work on this board. */
 export function componentKinds(board: Board): ComponentKind[] {
-  const chips = new Set(deviceExamples(board).map(spec => kindOf(spec)?.id));
+  const chips = new Set(componentExamples(board).map(spec => kindOf(spec)?.id));
   return KINDS.filter(({ id }) => id === "button" || id === "joystick" || (chips.has(id) && !(id === "eeprom" && isRp(board))));
 }
 
@@ -101,7 +101,7 @@ export function draftComponent(kind: ComponentKind, board: Board, specs: string[
     usedBy: free(signal, name) ? undefined : uses.get(name)!.by,
   }))]));
 
-  const example = fieldsOf(deviceExamples(board).find(spec => kindOf(spec) === kind) ?? "").fields;
+  const example = fieldsOf(componentExamples(board).find(spec => kindOf(spec) === kind) ?? "").fields;
   const values: Record<string, string> = {};
   const bus = kind.signals.filter(signal => BUS.has(signal));
   const has = (signal: string, name: string | undefined) => !!name && pins[signal].some(pin => pin.name === name && !pin.usedBy);
@@ -146,7 +146,7 @@ export function draftSpec({ kind }: Draft, values: Record<string, string>, board
   if (kind.options.includes(NAME)) fields.push(`name=${values.name}`);
   if (values.active === "high") fields.push("active=high");
   // Some pins of these boards reach two controllers.
-  const example = fieldsOf(deviceExamples(board).find(spec => kindOf(spec) === kind) ?? "").fields;
+  const example = fieldsOf(componentExamples(board).find(spec => kindOf(spec) === kind) ?? "").fields;
   for (const key of ["spi", "i2c"]) if (example.has(key)) fields.push(`${key}=${example.get(key)}`);
   return [head, ...fields].join(",");
 }

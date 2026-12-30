@@ -208,13 +208,13 @@ impl EmulatorBridge {
         self.system.bus_device_support()
     }
 
-    pub fn set_bus_devices(&mut self, specs: &str) -> Result<(), JsValue> {
+    pub fn set_components(&mut self, specs: &str) -> Result<(), JsValue> {
         #[cfg(feature = "scenario")]
         if self.scenario.active() {
             return Err(input_js_error("scenario is running"));
         }
         self.system
-            .set_bus_devices(specs)
+            .set_components(specs)
             .map_err(|e| input_js_error(&e))
     }
 

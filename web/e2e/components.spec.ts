@@ -49,7 +49,7 @@ function gpioElf() {
 const panelName = "Components";
 const eeprom = "24c02@0x50,scl=PB8,sda=PB9";
 
-async function openDevices(page: Page) {
+async function openComponents(page: Page) {
   await page.goto("/?board=pico");
   await chooseBoard(page, "nucleo-f411re");
   const panel = page.getByRole("group", { name: panelName });
@@ -57,15 +57,15 @@ async function openDevices(page: Page) {
   return panel;
 }
 
-async function addDevice(panel: Locator, spec: string) {
+async function addComponent(panel: Locator, spec: string) {
   await addSpec(panel, spec);
 }
 
 test("Nucleo firmware routes the I2C EEPROM and leaves SPI pins unmuxed", async ({ page }) => {
-  const panel = await openDevices(page);
+  const panel = await openComponents(page);
   const state = page.getByRole("status", { name: "Emulator state" });
-  await addDevice(panel, eeprom);
-  const i2c = panel.locator(".bus-device").and(page.locator(`[data-spec="${eeprom}"]`));
+  await addComponent(panel, eeprom);
+  const i2c = panel.locator(".component-entry").and(page.locator(`[data-spec="${eeprom}"]`));
   await expect(i2c).toContainText("Starts with the next firmware");
 
   await page.getByRole("group", { name: "Emulator controls" }).getByLabel("Firmware file").setInputFiles(gpioElf());
@@ -82,34 +82,34 @@ test("Nucleo firmware routes the I2C EEPROM and leaves SPI pins unmuxed", async 
   await expect(i2c).toContainText("connected");
 
   const spi = "spi-echo,sck=PA5,mosi=PA7";
-  await addDevice(panel, spi);
-  await expect(panel.locator(".bus-device").and(page.locator(`[data-spec="${spi}"]`))).toContainText("pins not set up by the firmware");
+  await addComponent(panel, spi);
+  await expect(panel.locator(".component-entry").and(page.locator(`[data-spec="${spi}"]`))).toContainText("pins not set up by the firmware");
 });
 
-test("invalid and ambiguous pin assignments preserve the device list", async ({ page }) => {
-  const panel = await openDevices(page);
-  await addDevice(panel, eeprom);
-  const specs = () => panel.locator(".bus-device").evaluateAll(items => items.map(item => (item as HTMLElement).dataset.spec));
+test("invalid and ambiguous pin assignments preserve the component list", async ({ page }) => {
+  const panel = await openComponents(page);
+  await addComponent(panel, eeprom);
+  const specs = () => panel.locator(".component-entry").evaluateAll(items => items.map(item => (item as HTMLElement).dataset.spec));
   await expect.poll(specs).toEqual([eeprom]);
 
-  await addDevice(panel, "24c02,scl=PB8,sda=PA0");
+  await addComponent(panel, "24c02,scl=PB8,sda=PA0");
   await expect(panel.getByRole("alert")).toContainText("no matching I2C");
   expect(await specs()).toEqual([eeprom]);
 
-  await addDevice(panel, "spi-regs,sck=PB3,miso=PB4,mosi=PB5");
+  await addComponent(panel, "spi-regs,sck=PB3,miso=PB4,mosi=PB5");
   await expect(panel.getByRole("alert")).toContainText("ambiguous");
   expect(await specs()).toEqual([eeprom]);
 });
 
 test("another board starts without the components of the last one", async ({ page }) => {
-  const panel = await openDevices(page);
-  await addDevice(panel, eeprom);
-  await expect(panel.locator(".bus-device")).toHaveCount(1);
+  const panel = await openComponents(page);
+  await addComponent(panel, eeprom);
+  await expect(panel.locator(".component-entry")).toHaveCount(1);
   await page.keyboard.press("Escape");
   await chooseBoard(page, "pico");
   await connections(page);
   await expect(panel).toBeVisible();
-  await expect(panel.locator(".bus-device")).toHaveCount(0);
+  await expect(panel.locator(".component-entry")).toHaveCount(0);
 });
 
 test("every board accepts the wiring that the form proposes", async ({ page }) => {
@@ -130,7 +130,7 @@ test("every board accepts the wiring that the form proposes", async ({ page }) =
       if (await add.isDisabled()) continue;
       await add.click();
       added += 1;
-      await expect(panel.locator(".bus-device"), `${board}: ${await kinds.nth(i % count).textContent()}`).toHaveCount(added);
+      await expect(panel.locator(".component-entry"), `${board}: ${await kinds.nth(i % count).textContent()}`).toHaveCount(added);
       await expect(panel.getByRole("alert")).toHaveCount(0);
     }
     expect(added, board).toBeGreaterThan(2);
@@ -141,16 +141,16 @@ test.describe("F411RE EEPROM sample", () => {
   test.skip(!existsSync("public/firmware/nucleo-eeprom.elf") && !process.env.CI, "Build samples with pnpm build:samples");
 
   test("shares an EEPROM through a clipboard round trip", async ({ page, context, browser }) => {
-    const panel = await openDevices(page);
+    const panel = await openComponents(page);
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
-    await addDevice(panel, eeprom);
-    await expect(panel.locator(".bus-device")).toHaveAttribute("data-spec", eeprom);
+    await addComponent(panel, eeprom);
+    await expect(panel.locator(".component-entry")).toHaveAttribute("data-spec", eeprom);
     await loadExample(page, "nucleo-eeprom");
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
     await shareMenu(page);
     await page.getByRole("button", { name: "Copy link", exact: true }).click();
     const url = await page.evaluate(() => navigator.clipboard.readText());
-    expect(new URLSearchParams(new URL(url).hash.slice(1)).get("dev")).toBe(eeprom);
+    expect(new URLSearchParams(new URL(url).hash.slice(1)).get("component")).toBe(eeprom);
 
     const openedContext = await browser.newContext();
     try {
@@ -159,7 +159,7 @@ test.describe("F411RE EEPROM sample", () => {
       await expect(opened.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
       const restored = opened.getByRole("group", { name: panelName });
       await connections(opened);
-      await expect(restored.locator(".bus-device")).toHaveAttribute("data-spec", eeprom);
+      await expect(restored.locator(".component-entry")).toHaveAttribute("data-spec", eeprom);
       await expect(opened.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
       await opened.getByRole("button", { name: "Run", exact: true }).click();
       await expect(uartText(opened))
@@ -171,28 +171,28 @@ test.describe("F411RE EEPROM sample", () => {
     }
   });
 
-  for (const source of ["panel", "share link", "no device"]) {
+  for (const source of ["panel", "share link", "no component"]) {
     test(`reads back the byte or reports NACK with ${source}`, async ({ page }) => {
       const panel = page.getByRole("group", { name: panelName });
       if (source === "share link") {
-        await page.goto(`/#v=3&board=nucleo-f411re&sample=nucleo-eeprom&dev=${encodeURIComponent(eeprom)}`);
+        await page.goto(`/#v=3&board=nucleo-f411re&sample=nucleo-eeprom&component=${encodeURIComponent(eeprom)}`);
         await expect(page.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
         await connections(page);
       } else {
-        await openDevices(page);
+        await openComponents(page);
         if (source === "panel") {
-          await addDevice(panel, eeprom);
-          await expect(panel.locator(".bus-device")).toHaveAttribute("data-spec", eeprom);
+          await addComponent(panel, eeprom);
+          await expect(panel.locator(".component-entry")).toHaveAttribute("data-spec", eeprom);
         }
         await loadExample(page, "nucleo-eeprom");
       }
       await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
       await page.getByRole("button", { name: "Run", exact: true }).click();
       await expect(uartText(page))
-        .toHaveValue(source === "no device" ? "!\n" : "*\n", { timeout: 15000 });
-      if (source !== "no device") {
+        .toHaveValue(source === "no component" ? "!\n" : "*\n", { timeout: 15000 });
+      if (source !== "no component") {
         await connections(page);
-        await expect(panel.locator(".bus-device")).toHaveAttribute("data-spec", eeprom);
+        await expect(panel.locator(".component-entry")).toHaveAttribute("data-spec", eeprom);
         await expect(panel.getByText(/, connected$/)).toBeVisible();
         await expect(page.locator('[data-pin-label="D15/PB8"] [data-linked="true"]')).toHaveText("SCL");
         await expect(page.locator('[data-pin-label="D14/PB9"] [data-linked="true"]')).toHaveText("SDA");

@@ -1,24 +1,24 @@
 import type { Point, Scene, Size } from "./boardView";
 
 export type Side = "left" | "right" | "bottom";
-export type PartSide = "left" | "right" | "above";
+export type ComponentSide = "left" | "right" | "above";
 /** The end of a wire at the board, relative to the centre of the board. */
 export interface Anchor extends Point { side: Side }
-export interface PartBox extends Size {
+export interface ComponentBox extends Size {
   pins: { pin: string; x?: number; y: number }[];
   control: boolean;
-  /** The centre that the project gives this part, relative to the other parts. */
+  /** The centre that the project gives this component, relative to the other components. */
   at?: Point;
 }
-/** The side of the board on which a part lies. */
-export interface PlacedPart extends Point { side: PartSide }
-export interface PartsLayout { scene: Scene; parts: PlacedPart[] }
+/** The side of the board on which a component lies. */
+export interface PlacedComponent extends Point { side: ComponentSide }
+export interface ComponentsLayout { scene: Scene; components: PlacedComponent[] }
 
 const GAP = 90;
 const STACK = 28;
 
-/** Puts every part on the side of the board that has most of its pins, in the order of those pins. */
-export function wiredLayout(board: Size, anchors: ReadonlyMap<string, Anchor>, boxes: readonly PartBox[]): PartsLayout {
+/** Puts every component on the side of the board that has most of its pins, in the order of those pins. */
+export function wiredLayout(board: Size, anchors: ReadonlyMap<string, Anchor>, boxes: readonly ComponentBox[]): ComponentsLayout {
   const columns = { left: [] as number[], right: [] as number[] };
   const height = (index: number) => {
     const ends = boxes[index].pins.flatMap(({ pin }) => anchors.get(pin)?.y ?? []);
@@ -37,23 +37,23 @@ export function wiredLayout(board: Size, anchors: ReadonlyMap<string, Anchor>, b
   const after = columns.right.length ? right.width + GAP : 0;
   const width = before + board.width + after;
   const boardX = (before - after) / 2;
-  const parts: PlacedPart[] = [];
+  const components: PlacedComponent[] = [];
   for (const side of ["left", "right"] as const) {
     const column = columns[side].sort((a, b) => height(a) - height(b));
     let y = -(side === "left" ? left : right).height / 2;
     for (const index of column) {
       const box = boxes[index];
       const offset = board.width / 2 + GAP + box.width / 2;
-      parts[index] = { side, x: boardX + (side === "left" ? -offset : offset), y: y + box.height / 2 };
+      components[index] = { side, x: boardX + (side === "left" ? -offset : offset), y: y + box.height / 2 };
       y += box.height + STACK;
     }
   }
   const centre = { x: 0, y: 0 };
-  return { scene: { width, height: Math.max(board.height, left.height, right.height), board: { x: boardX, y: 0 }, parts: centre }, parts };
+  return { scene: { width, height: Math.max(board.height, left.height, right.height), board: { x: boardX, y: 0 }, components: centre }, components };
 }
 
-/** Stacks the parts without the board, for surfaces too narrow for both. Buttons and joysticks share a row. */
-export function compactLayout(boxes: readonly PartBox[]): PartsLayout {
+/** Stacks the components without the board, for surfaces too narrow for both. Buttons and joysticks share a row. */
+export function compactLayout(boxes: readonly ComponentBox[]): ComponentsLayout {
   const rows: number[][] = [];
   boxes.forEach((box, index) => { if (!box.control) rows.push([index]); });
   const controls = boxes.flatMap((box, index) => box.control ? [index] : []);
@@ -62,38 +62,38 @@ export function compactLayout(boxes: readonly PartBox[]): PartsLayout {
   const rowHeight = (row: number[]) => Math.max(...row.map(i => boxes[i].height));
   const width = Math.max(...rows.map(rowWidth));
   const height = rows.reduce((sum, row) => sum + rowHeight(row) + STACK, -STACK);
-  const parts: PlacedPart[] = [];
+  const components: PlacedComponent[] = [];
   let y = -height / 2;
   for (const row of rows) {
     let x = -rowWidth(row) / 2;
     for (const index of row) {
-      parts[index] = { side: "above", x: x + boxes[index].width / 2, y: y + rowHeight(row) / 2 };
+      components[index] = { side: "above", x: x + boxes[index].width / 2, y: y + rowHeight(row) / 2 };
       x += boxes[index].width + STACK;
     }
     y += rowHeight(row) + STACK;
   }
   const centre = { x: 0, y: 0 };
-  return { scene: { width, height, board: centre, parts: centre }, parts };
+  return { scene: { width, height, board: centre, components: centre }, components };
 }
 
-/** The parts where the project puts them. Undefined unless it places all of them. */
-export function arrangedLayout(boxes: readonly PartBox[]): PartsLayout | undefined {
+/** The components where the project puts them. Undefined unless it places all of them. */
+export function arrangedLayout(boxes: readonly ComponentBox[]): ComponentsLayout | undefined {
   if (!boxes.length || boxes.some(({ at }) => !at)) return undefined;
-  const edge = (pick: (at: Point, box: PartBox) => number, most: typeof Math.min) => most(...boxes.map(box => pick(box.at!, box)));
+  const edge = (pick: (at: Point, box: ComponentBox) => number, most: typeof Math.min) => most(...boxes.map(box => pick(box.at!, box)));
   const left = edge((at, box) => at.x - box.width / 2, Math.min), right = edge((at, box) => at.x + box.width / 2, Math.max);
   const top = edge((at, box) => at.y - box.height / 2, Math.min), bottom = edge((at, box) => at.y + box.height / 2, Math.max);
   const centre = { x: 0, y: 0 };
   return {
-    scene: { width: right - left, height: bottom - top, board: centre, parts: centre },
-    parts: boxes.map(({ at }) => ({ side: "above", x: at!.x - (left + right) / 2, y: at!.y - (top + bottom) / 2 })),
+    scene: { width: right - left, height: bottom - top, board: centre, components: centre },
+    components: boxes.map(({ at }) => ({ side: "above", x: at!.x - (left + right) / 2, y: at!.y - (top + bottom) / 2 })),
   };
 }
 
-/** The arranged parts above the board, with just the room that their wires need around it. */
-export function arrangedAbove(board: Size, panel: PartsLayout, anchors: ReadonlyMap<string, Anchor>, boxes: readonly PartBox[]): PartsLayout {
+/** The arranged components above the board, with just the room that their wires need around it. */
+export function arrangedAbove(board: Size, panel: ComponentsLayout, anchors: ReadonlyMap<string, Anchor>, boxes: readonly ComponentBox[]): ComponentsLayout {
   const wires = boxes.flatMap(({ pins }, index) => pins.flatMap(({ pin, x = 0 }) => {
     const from = anchors.get(pin);
-    return from ? [{ from, to: { x: panel.parts[index].x + x, y: 0 } }] : [];
+    return from ? [{ from, to: { x: panel.components[index].x + x, y: 0 } }] : [];
   }));
   const count = (side: "left" | "right", across: boolean) =>
     wires.filter(wire => edgeOf(wire) === side && crosses(wire, board) === across).length;
@@ -103,8 +103,8 @@ export function arrangedAbove(board: Size, panel: PartsLayout, anchors: Readonly
   const width = Math.max(board.width + 2 * (MARGIN + beside * LANE), panel.scene.width);
   const height = panel.scene.height + above + board.height + below;
   return {
-    scene: { width, height, board: { x: 0, y: height / 2 - below - board.height / 2 }, parts: panel.scene.parts },
-    parts: panel.parts.map(part => ({ ...part, y: part.y + (panel.scene.height - height) / 2 })),
+    scene: { width, height, board: { x: 0, y: height / 2 - below - board.height / 2 }, components: panel.scene.components },
+    components: panel.components.map(component => ({ ...component, y: component.y + (panel.scene.height - height) / 2 })),
   };
 }
 
@@ -114,13 +114,13 @@ const MARGIN = 12;
 const STATUS = 36;
 interface Wire { from: Anchor; to: Point }
 const edgeOf = ({ from }: Wire) => from.side === "left" ? "left" : "right";
-/** Whether the part lies on the other side of the board than the pin. `board.x` is its centre. */
+/** Whether the component lies on the other side of the board than the pin. `board.x` is its centre. */
 const crosses = (wire: Wire, board: { x?: number; width: number }) =>
   (wire.to.x - (board.x ?? 0)) * (edgeOf(wire) === "left" ? -1 : 1) < -board.width / 4;
 
 /**
- * Leads wires from the edges of the board to parts above it. A wire goes up on its own
- * side, or below the board when its part lies on the other side, so that few of them cross.
+ * Leads wires from the edges of the board to components above it. A wire goes up on its own
+ * side, or below the board when its component lies on the other side, so that few of them cross.
  */
 export function wiresAbove(wires: readonly Wire[], board: Point & Size): string[] {
   const paths: string[] = [];
@@ -170,8 +170,8 @@ function rounded(points: readonly Point[]) {
   return `${path}L${last.x} ${last.y}`;
 }
 
-/** The side of the board that faces a part which the user moved to `at`. */
-export function facingSide(at: Point, board: Point & Size): PartSide {
+/** The side of the board that faces a component which the user moved to `at`. */
+export function facingSide(at: Point, board: Point & Size): ComponentSide {
   if (at.y < board.y - board.height / 2 - GAP / 2) return "above";
   return at.x < board.x ? "left" : "right";
 }
@@ -184,7 +184,7 @@ export function around(boxes: readonly (Point & Size)[]): Point & Size {
 }
 
 /**
- * Draws a wire from a board pin to a part beside the board. Both leave their edge at a
+ * Draws a wire from a board pin to a component beside the board. Both leave their edge at a
  * right angle. A wire from another edge goes round the bottom of the board, in its own lane.
  */
 export function wirePath(from: Anchor, to: Point, side: "left" | "right", board: Point & Size, lane: number, lanes: number) {
@@ -196,7 +196,7 @@ export function wirePath(from: Anchor, to: Point, side: "left" | "right", board:
   const step = 5 * lane;
   const below = board.y + board.height / 2 + STATUS + step;
   const start = from.side === "bottom" ? "" : `H${from.x + (from.side === "left" ? -1 : 1) * (12 + step)}`;
-  // Beside the part, but not over the board.
+  // Beside the component, but not over the board.
   const beside = to.x + inward * (16 + step);
   const clear = board.x - inward * (board.width / 2 + 8 + 5 * (lanes - 1 - lane));
   const rise = side === "left" ? Math.min(beside, clear) : Math.max(beside, clear);

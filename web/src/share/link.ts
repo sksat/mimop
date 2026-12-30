@@ -47,7 +47,7 @@ export class ShareTooLargeError extends ShareLinkError {
 export async function encodeShareFragment(state: SharedState): Promise<string> {
   if (state.v === 2 && !state.state) throw new ShareLinkError("A v2 link requires a snapshot.");
   if (state.v !== 2 && state.state) throw new ShareLinkError("Only a v2 link can contain a snapshot.");
-  if (state.v === 2 && (state.mmio || state.boot || state.rom || state.devices)) throw new ShareLinkError("Snapshot links carry their own boot settings.");
+  if (state.v === 2 && (state.mmio || state.boot || state.rom || state.components)) throw new ShareLinkError("Snapshot links carry their own boot settings.");
   if (state.v === 3) { try { validateV3BootSettings(state); } catch (error) { throw new ShareLinkError(error instanceof Error ? error.message : String(error)); } }
   if (state.sample && state.elf) {
     throw new ShareLinkError("A link cannot contain both a sample and firmware.");
@@ -108,9 +108,9 @@ export async function decodeShareFragment(hash: string): Promise<SharedState> {
   if (hash.length > MAX_SHARE_FRAGMENT_CHARS) throw new ShareLinkError("Share fragment is too large.");
   const params = new URLSearchParams(hash.replace(/^#/, ""));
   const version = params.get("v");
-  const known = new Set(["v", "board", "sample", "elf", "name", "speed", "scn", "adc", ...(version === "2" ? ["st"] : []), ...(version === "3" ? ["mmio", "boot", "rom", "dev"] : [])]);
+  const known = new Set(["v", "board", "sample", "elf", "name", "speed", "scn", "adc", ...(version === "2" ? ["st"] : []), ...(version === "3" ? ["mmio", "boot", "rom", "component"] : [])]);
   for (const key of known) {
-    if (key !== "dev" && params.getAll(key).length > 1) throw new ShareLinkError(`Duplicate ${key} in shared link.`);
+    if (key !== "component" && params.getAll(key).length > 1) throw new ShareLinkError(`Duplicate ${key} in shared link.`);
   }
   if (version !== "1" && version !== "2" && version !== "3") {
     if (version && /^\d+$/.test(version) && Number(version) > 3) {

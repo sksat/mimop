@@ -70,9 +70,9 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
     const state: SharedState = { v: 1, board, speed: targetSpeed };
     const mmio = loaded ? liveBoot?.mmio : bootConfig?.mmio;
     const rom = loaded ? (liveBoot?.mode === "rom-flash" ? liveBoot : null) : bootConfig?.bootRom;
-    const devices = bootConfig?.devices ?? liveBoot?.devices;
-    if (mmio === "lenient" || rom || devices?.length) {
-      if (devices?.length) state.devices = devices;
+    const components = bootConfig?.components ?? liveBoot?.components;
+    if (mmio === "lenient" || rom || components?.length) {
+      if (components?.length) state.components = components;
       state.v = 3;
       if (mmio === "lenient") state.mmio = "lenient";
       if (rom) { state.boot = "rom"; state.rom = rom.sha256; }
@@ -97,7 +97,7 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
         const saved = await saveState(false);
         state.v = 2;
         state.state = saved.bytes;
-        delete state.devices;
+        delete state.components;
         delete state.mmio;
         delete state.boot;
         delete state.rom;

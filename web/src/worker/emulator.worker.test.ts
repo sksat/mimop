@@ -689,7 +689,7 @@ describe("scenario worker", () => {
     const events: WorkerEvent[] = [];
     const sha256 = "a".repeat(64);
     const info = { soc: "rp2040", sha256, known: null, version: 3, stepping: "B2" };
-    const config = { mmio: "strict", devices: [], bootRom: null as typeof info | null };
+    const config = { mmio: "strict", components: [], bootRom: null as typeof info | null };
     const ordinary = createMockBridge({
       set_mmio_policy: vi.fn((policy: string) => { config.mmio = policy; }),
       set_boot_rom: vi.fn(() => { config.bootRom = info; return JSON.stringify(info); }),
@@ -718,7 +718,7 @@ describe("scenario worker", () => {
     expect(calls.slice(0, 3)).toEqual(["mmio", "rom", "load"]);
     expect(candidate.set_mmio_policy).toHaveBeenCalledWith("lenient");
     expect(candidate.set_boot_rom).toHaveBeenCalledWith(rom);
-    expect(events).toContainEqual(expect.objectContaining({ type: "boot_config", config: { mmio: "lenient", devices: [], bootRom: info } }));
+    expect(events).toContainEqual(expect.objectContaining({ type: "boot_config", config: { mmio: "lenient", components: [], bootRom: info } }));
     handle({ type: "reset" });
     expect(candidate.load_elf).toHaveBeenCalledTimes(2);
     expect(candidate.config_json).toHaveBeenCalled();
@@ -2082,17 +2082,17 @@ describe("bus devices with the wasm bridge", () => {
     const devices = [{ index: 0, spec, selected: null, instance: "I2C1", routed: false, everRouted: false, signals: [unrouted("SCL", "PB8"), unrouted("SDA", "PB9")] }];
     try {
       handle({ type: "init", board: "nucleo-f411re" });
-      handle({ type: "set_bus_devices", specs: [spec] });
+      handle({ type: "set_components", specs: [spec] });
       handle({ type: "load_elf", data: stm32Elf() });
       expect(events).toContainEqual({ type: "bus_devices", supported: true, devices, epoch: 1 });
       const data = bridge.save_state(false);
       handle({ type: "run" });
-      handle({ type: "set_bus_devices", specs: [] });
+      handle({ type: "set_components", specs: [] });
       expect(events.at(-1)).toMatchObject({ type: "error", message: expect.stringMatching(/Pause/) });
       handle({ type: "pause" });
-      handle({ type: "set_bus_devices", specs: ["bad"] });
+      handle({ type: "set_components", specs: ["bad"] });
       expect(events.at(-1)).toMatchObject({ type: "error", message: expect.stringContaining("line 1:") });
-      handle({ type: "set_bus_devices", specs: [] });
+      handle({ type: "set_components", specs: [] });
       expect(events).toContainEqual({ type: "bus_devices", supported: true, devices: [], epoch: 2 });
       handle({ type: "restore_state", data });
       expect(events).toContainEqual({ type: "bus_devices", supported: true, devices, epoch: 3 });
@@ -2110,7 +2110,7 @@ describe("bus devices with the wasm bridge", () => {
     const handle = createHandler(event => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
     handle({ type: "init", board: "nucleo-f411re" });
     handle({ type: "restore_state", data: new Uint8Array([1]) });
-    handle({ type: "set_bus_devices", specs: [] });
+    handle({ type: "set_components", specs: [] });
     expect(events.at(-1)).toMatchObject({ type: "error", message: expect.stringMatching(/Attach firmware/) });
   });
 
@@ -2168,13 +2168,13 @@ function bytes(text: string) { return new TextEncoder().encode(text); }
 
 it("stages wiring before ELF and keeps the current board after rejection",()=>{
  const old=createMockBridge();
- const next={...createMockBridge(),set_bus_devices:vi.fn()};
+ const next={...createMockBridge(),set_components:vi.fn()};
  const events:WorkerEvent[]=[];
  const handle=createHandler(e=>events.push(e),vi.fn().mockReturnValueOnce(old).mockReturnValue(next));
  handle({type:"init",board:"pico"});
  handle({type:"load_elf",data:new Uint8Array([1])});
  handle({type:"prepare_project",specs:["button,pin=GP6,name=A"]});
- expect(next.set_bus_devices).toHaveBeenCalledWith("button,pin=GP6,name=A");
+ expect(next.set_components).toHaveBeenCalledWith("button,pin=GP6,name=A");
  expect(events.at(-1)?.type).toBe("project_prepared");
  expect(next.load_elf).not.toHaveBeenCalled();
  next.load_elf.mockImplementationOnce(()=>{throw Error("bad elf")});
@@ -2185,7 +2185,7 @@ it("stages wiring before ELF and keeps the current board after rejection",()=>{
 });
 
 it("drops inputs made before a project replaces the wiring", () => {
-  const next = { ...createMockBridge(), set_bus_devices: vi.fn() };
+  const next = { ...createMockBridge(), set_components: vi.fn() };
   const handle = createHandler(() => {}, vi.fn().mockReturnValueOnce(createMockBridge()).mockReturnValue(next));
   handle({ type: "init", board: "pico" });
   handle({ type: "board_input", action: { kind: "gpio", pin: 1, level: "high" } });
@@ -2198,7 +2198,7 @@ it("drops inputs made before a project replaces the wiring", () => {
 it("waits for the returned frame and stamps new loads with their epoch",()=>{
  vi.useFakeTimers();
  try {
- const bridge={...createMockBridge(),config_json:()=>JSON.stringify({mmio:"strict",bootRom:null,devices:["st7789,sck=GP18"]}),changed_frame:vi.fn(()=>new Uint8Array([1,0,1,0,3,1,2,3,255]))};
+ const bridge={...createMockBridge(),config_json:()=>JSON.stringify({mmio:"strict",bootRom:null,components:["st7789,sck=GP18"]}),changed_frame:vi.fn(()=>new Uint8Array([1,0,1,0,3,1,2,3,255]))};
  const events:WorkerEvent[]=[];
  const handle=createHandler(e=>events.push(e),()=>bridge as unknown as ScenarioBridgeLike);
  handle({type:"init",board:"pico"});

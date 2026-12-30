@@ -27,7 +27,7 @@ test("GamePico draws its menu at phone width", async ({page}) => {
   }).toPass({ timeout: 40_000 });
 });
 
-test("parts are wired to the board and share its zoom", async ({ page }) => {
+test("components are wired to the board and share its zoom", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?board=pico");
   await connections(page);
@@ -36,14 +36,14 @@ test("parts are wired to the board and share its zoom", async ({ page }) => {
     await addSpec(panel, spec);
   }
   await page.keyboard.press("Escape");
-  const wires = page.locator(".part-wires .wire");
+  const wires = page.locator(".component-wires .wire");
   await expect(wires).toHaveCount(5);
 
   const box = async (selector: string) => (await page.locator(selector).first().boundingBox())!;
   const board = await box(".pico-board-svg-wrapper");
-  const button = await box(".part[data-control]");
+  const button = await box(".component[data-control]");
   expect(button.x + button.width).toBeLessThan(board.x + board.width / 2);
-  expect((await box(".part:not([data-control])")).x).toBeGreaterThan(board.x + board.width / 2);
+  expect((await box(".component:not([data-control])")).x).toBeGreaterThan(board.x + board.width / 2);
   // Both ends of the wire touch their pins.
   const wire = (await wires.first().boundingBox())!;
   const pin = await box('[data-pin-label="GP7"] > rect');
@@ -51,11 +51,11 @@ test("parts are wired to the board and share its zoom", async ({ page }) => {
   expect(Math.abs(wire.x - button.x - button.width)).toBeLessThan(5);
 
   await page.getByRole("button", { name: "Zoom in" }).click();
-  const grown = await box(".part[data-control]");
+  const grown = await box(".component[data-control]");
   const grownBoard = await box(".pico-board-svg-wrapper");
   expect(grown.width / button.width).toBeCloseTo(grownBoard.width / board.width, 1);
   await page.locator(".board-scroll").press("ArrowDown");
-  expect((await box(".part[data-control]")).y).toBeCloseTo(grown.y + 32, 0);
+  expect((await box(".component[data-control]")).y).toBeCloseTo(grown.y + 32, 0);
 });
 
 test("GamePico shows a stick on each side of its display, and its wiring on request", async ({ page }) => {
@@ -66,7 +66,7 @@ test("GamePico shows a stick on each side of its display, and its wiring on requ
   await loadExample(page, "dma-cpu-gamepico");
   const lcd = page.getByLabel("ST7789", { exact: true });
   const sides = async () => {
-    const [a, screen, b] = await Promise.all([page.getByLabel("A press"), lcd, page.getByLabel("B press")].map(async part => (await part.boundingBox())!));
+    const [a, screen, b] = await Promise.all([page.getByLabel("A press"), lcd, page.getByLabel("B press")].map(async component => (await component.boundingBox())!));
     expect(a.x + a.width).toBeLessThan(screen.x);
     expect(screen.x + screen.width).toBeLessThan(b.x);
     expect(Math.abs(a.y - b.y)).toBeLessThan(2);
@@ -80,13 +80,13 @@ test("GamePico shows a stick on each side of its display, and its wiring on requ
   const width = await sides();
   await page.getByRole("button", { name: "Show wiring" }).click();
   await expect(board).toBeVisible();
-  await expect(page.locator(".part-wires .wire")).toHaveCount(16);
+  await expect(page.locator(".component-wires .wire")).toHaveCount(16);
   expect(await sides()).toBeLessThan(width);
   await page.getByRole("button", { name: "Components only" }).click();
   await expect(board).toBeHidden();
 });
 
-test("the board and a part move on their own, and their wires follow", async ({ page }) => {
+test("the board and a component move on their own, and their wires follow", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?board=pico");
   await connections(page);
@@ -99,7 +99,7 @@ test("the board and a part move on their own, and their wires follow", async ({ 
   }
   await page.keyboard.press("Escape");
   const board = page.locator(".pico-board-svg-wrapper");
-  const [a, b] = ["A", "B"].map(name => page.locator(".part").filter({ has: page.locator("strong", { hasText: new RegExp(`^${name}$`) }) }));
+  const [a, b] = ["A", "B"].map(name => page.locator(".component").filter({ has: page.locator("strong", { hasText: new RegExp(`^${name}$`) }) }));
   const box = async (element: typeof a) => (await element.boundingBox())!;
   const drag = async (element: typeof a, x: number, y: number) => {
     const { x: left, y: top, width, height } = (await element.boundingBox())!;
@@ -117,9 +117,9 @@ test("the board and a part move on their own, and their wires follow", async ({ 
     expect(now.y).toBeCloseTo(then.y, 0);
   }
   const joined = async () => {
-    const wire = (await page.locator(".part-wires .wire").first().boundingBox())!;
-    const part = await box(a);
-    expect(Math.abs(wire.x - part.x - part.width)).toBeLessThan(5);
+    const wire = (await page.locator(".component-wires .wire").first().boundingBox())!;
+    const component = await box(a);
+    expect(Math.abs(wire.x - component.x - component.width)).toBeLessThan(5);
   };
   await joined();
 

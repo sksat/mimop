@@ -159,13 +159,12 @@ const catalog = [
     boards: ["pico"],
     title: "DMA Pico game console",
     description: "Run the dma-cpu game menu on SPI0 (mode 3). Focus the controls for arrows and WASD. WS2811 lights and I2S audio are unavailable.",
-    devices: ["st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21"],
-    controls: [
+    components: ["st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21",
       "joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A",
       "joystick,up=GP8,down=GP9,left=GP7,right=GP10,press=GP11,name=B",
     ],
     // Held in both hands: a stick on each side of the display.
-    layout: { view: "parts", at: [[0, 0], [-250, 20], [250, 20]] },
+    layout: { view: "components", at: [[0, 0], [-250, 20], [250, 20]] },
     source: [`https://github.com/puhitaku/dma-cpu/tree/${dmaCommit}`, "third_party/pico-sdk/"],
     license: "MIT AND BSD-3-Clause",
     recipe: "gamepico",
@@ -529,7 +528,7 @@ try {
     const { id, boards, title, description, source, recipe } = item;
     if (only.length && !only.includes(id)) {
       const kept = built.find((sample) => sample.id === id);
-      if (kept) samples.push({ ...kept, title, description, devices: item.devices, controls: item.controls, layout: item.layout });
+      if (kept) samples.push({ ...kept, title, description, components: item.components, layout: item.layout });
       continue;
     }
     const target = freertosTargets[recipe];
@@ -633,8 +632,7 @@ try {
     await copyFile(elf, published);
     if (item.scenario) await copyFile(path.join(root, scenario, item.scenario), path.join(output, item.scenario));
     samples.push({
-      devices: item.devices,
-      controls: item.controls,
+      components: item.components,
       layout: item.layout,
       scenario: item.scenario,
       id,

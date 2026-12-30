@@ -1,6 +1,6 @@
 import { render, fireEvent } from "@testing-library/react";
 import { it, expect, vi } from "vitest";
-import { Parts } from "./Parts";
+import { ConnectedComponents } from "./ConnectedComponents";
 it("releases keys and simultaneous pointers on cancel, blur and pause", () => {
   const onDrive = vi.fn();
   const props = {
@@ -9,11 +9,11 @@ it("releases keys and simultaneous pointers on cancel, blur and pause", () => {
     input: { onDrive, driven: new Map(), enabled: true },
     canvas: { current: null },
     config: {
-      devices: ["joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A"],
+      components: ["joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A"],
       controlPins: { GP3: 3, GP4: 4, GP2: 2, GP5: 5, GP6: 6 },
     },
   };
-  const v = render(<Parts {...props} running />);
+  const v = render(<ConnectedComponents {...props} running />);
   const area = v.getByRole("group", { name: "Connected components" });
   area.focus();
   fireEvent.keyDown(area, { key: "ArrowUp" });
@@ -24,7 +24,7 @@ it("releases keys and simultaneous pointers on cancel, blur and pause", () => {
   fireEvent.pointerCancel(button, { pointerId: 1 });
   fireEvent.blur(window);
   fireEvent.keyDown(area, { key: "ArrowDown" });
-  v.rerender(<Parts {...props} running={false} />);
+  v.rerender(<ConnectedComponents {...props} running={false} />);
   expect(onDrive.mock.calls).toEqual([
     [3, "low"],
     [3, "release"],
@@ -37,10 +37,10 @@ it("releases keys and simultaneous pointers on cancel, blur and pause", () => {
   ]);
 });
 
-it("shows every part with its pins and only one live display", () => {
+it("shows every component with its pins and only one live display", () => {
   const spec = "st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21";
-  const v = render(<Parts board="pico" devices={[]} running input={{ onDrive: vi.fn(), driven: new Map(), enabled: true }}
-    canvas={{ current: null }} config={{ devices: ["button,pin=GP7,name=B", spec, spec.replace("GP17", "GP22"), "24c02@0x50,scl=GP5,sda=GP4"], controlPins: { GP7: 7 } }} />);
+  const v = render(<ConnectedComponents board="pico" devices={[]} running input={{ onDrive: vi.fn(), driven: new Map(), enabled: true }}
+    canvas={{ current: null }} config={{ components: ["button,pin=GP7,name=B", spec, spec.replace("GP17", "GP22"), "24c02@0x50,scl=GP5,sda=GP4"], controlPins: { GP7: 7 } }} />);
   expect(v.getAllByLabelText("ST7789")).toHaveLength(1);
   expect(Array.from(v.getAllByRole("list", { name: "ST7789 pins" })[0].children, pin => pin.getAttribute("data-pin")))
     .toEqual(["GP18", "GP19", "GP20", "GP16", "GP17", "GP21"]);

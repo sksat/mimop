@@ -1,4 +1,4 @@
-import { parseBusDevices } from "../devices/busDevices";
+import { parseBusDevices } from "../connected/busDevices";
 import type { BoardInputAction, GpioSnapshot, SpeedTarget } from "../session/protocol";
 import type { WorkerCommand, WorkerEvent } from "./protocol";
 import { createPressQueue, MIN_PRESS_SECONDS } from "./presses";
@@ -19,7 +19,7 @@ export interface EmulatorBridgeLike {
   set_boot_rom?(data: Uint8Array): string;
   clear_boot_rom?(): void;
   bus_device_support?(): boolean;
-  set_bus_devices?(specs: string): void;
+  set_components?(specs: string): void;
   changed_frame?(): Uint8Array | undefined;
   bus_devices_json?(): string;
   set_mmio_policy?(policy: string): void;
@@ -193,9 +193,9 @@ export function createHandler(
     if (!emu?.config_json || !emu.boot_info_json) return;
     liveMmio = emu.mmio_policy?.() ?? "strict";
     const config = parseBootConfig(emu.config_json());
-    display = config.devices.some(s => s.startsWith("st7789,"));
-    interactive = display || config.devices.some(s => /^(joystick|button),/.test(s));
-    hasDevices = config.devices.some(s => !/^(joystick|button),/.test(s));
+    display = config.components.some(s => s.startsWith("st7789,"));
+    interactive = display || config.components.some(s => /^(joystick|button),/.test(s));
+    hasDevices = config.components.some(s => !/^(joystick|button),/.test(s));
     post({ type: "boot_config", epoch: generation, config, live: parseLiveBoot(emu.boot_info_json(), liveMmio) });
   }
   function pollMmioWarnings() {
@@ -845,7 +845,7 @@ export function createHandler(
             staged = createEmulator(board);
             staged.set_mmio_policy?.(parseBootConfig(emu.config_json!()).mmio);
             if (bootRomBytes) staged.set_boot_rom!(bootRomBytes);
-            staged.set_bus_devices!(cmd.specs.join("\n"));
+            staged.set_components!(cmd.specs.join("\n"));
             parseBootConfig(staged.config_json!());
             post({ type: "project_prepared" });
           } else {
@@ -867,17 +867,17 @@ export function createHandler(
       }
       case "set_boot_rom":
       case "clear_boot_rom":
-      case "set_bus_devices":
+      case "set_components":
       case "set_mmio_policy": {
         if (!emu || running || (firmwareLoaded && !lastGoodElf && !(cmd.type === "set_boot_rom" && cmd.forRestore))) {
-          const settings = cmd.type === "set_bus_devices" ? "components" : "Boot & MMIO settings";
+          const settings = cmd.type === "set_components" ? "components" : "Boot & MMIO settings";
           post({ type: "error", message: running ? `Pause before changing ${settings}.` : `Attach firmware before changing ${settings} after restoring a snapshot.` });
           break;
         }
         try {
           if (cmd.type === "set_boot_rom") { parseRomInfo(JSON.parse(emu.set_boot_rom!(cmd.data))); bootRomBytes = cmd.data.slice(); }
           if (cmd.type === "clear_boot_rom") { emu.clear_boot_rom?.(); bootRomBytes = null; }
-          if (cmd.type === "set_bus_devices") emu.set_bus_devices!(cmd.specs.join("\n"));
+          if (cmd.type === "set_components") emu.set_components!(cmd.specs.join("\n"));
           if (cmd.type === "set_mmio_policy") emu.set_mmio_policy?.(cmd.policy);
           postBootConfig();
           // A ROM for a pending restore is applied by that restore; reloading

@@ -23,7 +23,7 @@ describe("samples", () => {
       ok: true,
       json: async () => ({
         version: 1,
-        samples: [sample, {...sample, controls: ["bad"]}, {...sample, scenario:"../bad.ts"}, { ...sample, file: "../bad.elf" },
+        samples: [sample, {...sample, components: [""]}, {...sample, scenario:"../bad.ts"}, { ...sample, file: "../bad.elf" },
           ...["", "   ", null, 1, "Apache-2.0"].map(license => ({ ...sample, license }))],
       }),
     }));
@@ -32,17 +32,17 @@ describe("samples", () => {
     expect(await getSamplesForBoard("arduino-uno")).toEqual([]);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
-  it("rejects a layout that does not place each part", async () => {
-    const parts = { ...sample, controls: ["button,pin=GP2,name=A"] };
-    const good = { ...parts, layout: { view: "parts", at: [[0, 20]] } };
+  it("rejects a layout that does not place each component", async () => {
+    const components = { ...sample, components: ["button,pin=GP2,name=A"] };
+    const good = { ...components, layout: { view: "components", at: [[0, 20]] } };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ version: 1, samples: [good, ...[null, {}, { at: [] }, { at: [[0]] }, { at: [[0, "1"]] }, { view: "x", at: [[0, 0]] }]
-        .map(layout => ({ ...parts, layout }))] }),
+        .map(layout => ({ ...components, layout }))] }),
     }));
-    const { getSamplesForBoard, partsLayout } = await import("./samples");
+    const { getSamplesForBoard, componentsLayout } = await import("./samples");
     expect(await getSamplesForBoard("pico")).toEqual([good]);
-    expect(partsLayout(good as Sample)).toEqual({ id: "blink", view: "parts", at: { "button,pin=GP2,name=A": { x: 0, y: 20 } } });
+    expect(componentsLayout(good as Sample)).toEqual({ id: "blink", view: "components", at: { "button,pin=GP2,name=A": { x: 0, y: 20 } } });
   });
   it("offers MB1364 samples on both registered boards", async () => {
     const blink = { ...sample, boards: ["nucleo-h743zi2", "nucleo-h753zi"], id: "h743-blink", file: "h743-blink.elf" };

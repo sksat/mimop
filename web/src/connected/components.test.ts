@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BOARDS } from "../boards";
 import { headerPins } from "./boardPins";
-import { deviceExamples } from "./busDevices";
+import { componentExamples } from "./specs";
 import { componentKinds, draftComponent, draftError, draftSpec, type ComponentId } from "./components";
 import type { Board } from "../wasm";
 
@@ -13,7 +13,7 @@ function add(id: ComponentId, board: Board, specs: string[]) {
 it("offers the usual wiring first", () => {
   for (const { id: board } of BOARDS) {
     for (const kind of componentKinds(board)) {
-      const example = deviceExamples(board).find(spec => spec.startsWith(kind.id === "eeprom" ? "24c02" : kind.id));
+      const example = componentExamples(board).find(spec => spec.startsWith(kind.id === "eeprom" ? "24c02" : kind.id));
       const names = headerPins(board).map(({ name }) => name);
       const fits = kind.signals.every(signal => names.includes(example?.match(new RegExp(`,${signal}=(\\w+)`))?.[1] ?? ""));
       if (example && fits) expect(add(kind.id, board, []).spec).toBe(example.replace(/name=.*/, "name=A"));

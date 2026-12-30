@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { boardSoc, type BootConfig, type LiveBoot, type MmioPolicy } from "../boot/bootConfig";
-import type { BusDeviceInfo } from "../devices/busDevices";
+import type { BusDeviceInfo } from "../connected/busDevices";
 import type { Board } from "../wasm";
 import type { SessionCommand, EventPayload } from "../session/protocol";
 import type { BootSession } from "./useBootSettings";
@@ -9,14 +9,14 @@ type BootEvent = Extract<EventPayload, { type: "boot_config" }>;
 
 /** Worker boot settings, including the initial session replay and command acknowledgments. */
 export function useBootChannel(send: (command: SessionCommand) => void, session: React.RefObject<BootSession | undefined>) {
-  const [bootConfig, setBootConfig] = useState<BootConfig>({ mmio: "strict", bootRom: null, devices: [] });
+  const [bootConfig, setBootConfig] = useState<BootConfig>({ mmio: "strict", bootRom: null, components: [] });
   const [bus, setBus] = useState<{ supported: boolean; devices: BusDeviceInfo[] }>({ supported: false, devices: [] });
   // Keeps the rejected list with its message so a later request for other
-  // devices can tell a fresh rejection from a stale one.
-  const [deviceError, setDeviceError] = useState<{ message: string; specs: string[] } | null>(null);
+  // components can tell a fresh rejection from a stale one.
+  const [componentError, setComponentError] = useState<{ message: string; specs: string[] } | null>(null);
   // Pairs a request with its canonical form; later config events (the reload
   // that follows the change, a restore) must not erase what was asked for.
-  const [acceptedDeviceSpecs, setAcceptedDeviceSpecs] = useState<{ requested: string[]; canonical: string[] } | null>(null);
+  const [acceptedComponentSpecs, setAcceptedComponentSpecs] = useState<{ requested: string[]; canonical: string[] } | null>(null);
   const [bootConfigReady, setBootConfigReady] = useState(false);
   const [bootSettingBusy, setBootSettingBusy] = useState(false);
   const [liveBoot, setLiveBoot] = useState<LiveBoot>({ mode: "direct", mmio: "strict" });
@@ -37,12 +37,12 @@ export function useBootChannel(send: (command: SessionCommand) => void, session:
   const init = (board: Board) => {
     awaitingInitial.current = true;
     setBootConfigReady(false);
-    setDeviceError(null);
+    setComponentError(null);
     const saved = session.current;
     replayRemaining.current = (saved?.mmio === "lenient" ? 1 : 0) + (saved?.rom?.info.soc === boardSoc(board) ? 1 : 0);
-    if (saved?.devices.length) {
+    if (saved?.components.length) {
       replayRemaining.current++;
-      send({ type: "set_bus_devices", specs: saved.devices });
+      send({ type: "set_components", specs: saved.components });
     }
     if (saved?.mmio === "lenient") send({ type: "set_mmio_policy", policy: "lenient" });
     if (saved?.rom) {
@@ -65,14 +65,14 @@ export function useBootChannel(send: (command: SessionCommand) => void, session:
     if (!initial && replayRemaining.current > 0) replayRemaining.current -= 1;
     if (replayRemaining.current === 0) setBootConfigReady(true);
     setBootConfig(event.config);
-    setLiveBoot({ ...event.live, devices: event.config.devices });
+    setLiveBoot({ ...event.live, components: event.config.components });
     // The bridge may expand default addresses or normalize pin names from a link.
-    if (pendingChange.current?.type === "set_bus_devices") setAcceptedDeviceSpecs({ requested: pendingChange.current.specs, canonical: event.config.devices });
-    setDeviceError(null);
+    if (pendingChange.current?.type === "set_components") setAcceptedComponentSpecs({ requested: pendingChange.current.specs, canonical: event.config.components });
+    setComponentError(null);
     let reload = false;
     if (replayRemaining.current === 0 && sendQueued()) return false;
     if (pendingChange.current && !initial && replayRemaining.current === 0) {
-      if (pendingChange.current.type === "set_bus_devices") setBus(previous => ({ ...previous, devices: [] }));
+      if (pendingChange.current.type === "set_components") setBus(previous => ({ ...previous, devices: [] }));
       pendingChange.current = null;
       setBootSettingBusy(false);
       if (pendingBytes.current !== undefined) setBootNotice(null);
@@ -90,7 +90,7 @@ export function useBootChannel(send: (command: SessionCommand) => void, session:
   };
 
   const acceptError = (message?: string) => {
-    if (pendingChange.current?.type === "set_bus_devices" && message) setDeviceError({ message, specs: pendingChange.current.specs });
+    if (pendingChange.current?.type === "set_components" && message) setComponentError({ message, specs: pendingChange.current.specs });
     if (replayRemaining.current > 0 && (!pendingChange.current || queued.current)) {
       replayRemaining.current -= 1;
       if (replayRemaining.current > 0) return;
@@ -108,7 +108,7 @@ export function useBootChannel(send: (command: SessionCommand) => void, session:
   const change = useCallback((command: SessionCommand, bytes: Uint8Array | null | undefined, allowed: boolean) => {
     if (!allowed || pendingChange.current) return false;
     pendingChange.current = command;
-    if (command.type === "set_bus_devices") setDeviceError(null);
+    if (command.type === "set_components") setComponentError(null);
     pendingForRestore.current = command.type === "set_boot_rom" && !!command.forRestore;
     setBootSettingBusy(true);
     pendingBytes.current = bytes;
@@ -118,7 +118,7 @@ export function useBootChannel(send: (command: SessionCommand) => void, session:
   }, [send]);
 
   return { bootConfig, bootConfigReady, bootSettingBusy, liveBoot, mmioWarnings, bootNotice,
-    busDevices: { ...bus, error: deviceError?.message ?? null, errorFor: deviceError?.specs ?? null }, acceptedDeviceSpecs,
+    busDevices: { ...bus, error: componentError?.message ?? null, errorFor: componentError?.specs ?? null }, acceptedComponentSpecs,
     acceptDevices: ({ supported, devices }: Extract<EventPayload, { type: "bus_devices" }>) => setBus({ supported, devices }),
     join(snapshot: import("../session/transport").ConnectSnapshot) {
       awaitingInitial.current = false;
@@ -126,7 +126,7 @@ export function useBootChannel(send: (command: SessionCommand) => void, session:
       queued.current = pendingChange.current = null;
       pendingBytes.current = undefined;
       syncRestored.current = false;
-      setAcceptedDeviceSpecs(null);
+      setAcceptedComponentSpecs(null);
       setBootSettingBusy(false);
       setBootNotice(null);
       clearWarnings();

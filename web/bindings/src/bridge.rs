@@ -404,7 +404,7 @@ impl WebSystem {
             // A rejected image leaves the session at a clean reset point.
             target = Self::create(&self.name, &self.config)?;
         }
-        attach_components(target.as_mut(), &self.config.devices)?;
+        attach_components(target.as_mut(), &self.config.components)?;
         self.tap = FrameTap::new(target.as_mut());
         self.last_frame = None;
         self.board = target;
@@ -423,7 +423,7 @@ impl WebSystem {
             .map_err(|e| e.to_string())?;
         if self
             .config
-            .devices
+            .components
             .iter()
             .all(|d| matches!(d, ComponentSpec::Bus(_)))
         {
@@ -431,7 +431,7 @@ impl WebSystem {
         }
         let layout = self
             .config
-            .devices
+            .components
             .iter()
             .map(|d| match d {
                 ComponentSpec::Bus(_) => String::new(),
@@ -505,7 +505,7 @@ impl WebSystem {
             self.config.mmio = mmio;
         }
         self.config.boot_rom = target.web_boot_rom();
-        self.config.devices = components;
+        self.config.components = components;
         self.tap = FrameTap::new(target.as_mut());
         self.last_frame = None;
         self.board = target;
@@ -576,13 +576,13 @@ impl WebSystem {
     pub fn changed_frame(&mut self) -> Option<Vec<u8>> {
         changed_frame(&self.board.framebuffer()?, &mut self.last_frame)
     }
-    pub fn set_bus_devices(&mut self, specs: &str) -> Result<(), String> {
-        let mut devices = Vec::new();
+    pub fn set_components(&mut self, specs: &str) -> Result<(), String> {
+        let mut components = Vec::new();
         for (index, line) in specs.lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
             }
-            if devices
+            if components
                 .iter()
                 .filter(|d| matches!(d, ComponentSpec::Bus(_)))
                 .count()
@@ -592,18 +592,21 @@ impl WebSystem {
             {
                 return Err(format!("at most {MAX_BUS_DEVICES} bus devices allowed"));
             }
-            devices.push(
+            components.push(
                 line.parse::<ComponentSpec>()
                     .map_err(|e| format!("line {}: {e}", index + 1))?,
             );
         }
-        if devices.iter().any(|d| matches!(d, ComponentSpec::Bus(_))) && !self.bus_device_support()
+        if components
+            .iter()
+            .any(|d| matches!(d, ComponentSpec::Bus(_)))
+            && !self.bus_device_support()
         {
             return Err(format!("{} does not support bus devices", self.name));
         }
         let mut target = Self::create(&self.name, &self.config)?;
-        attach_components(target.as_mut(), &devices)?;
-        self.config.devices = devices;
+        attach_components(target.as_mut(), &components)?;
+        self.config.components = components;
         Ok(())
     }
 
@@ -641,15 +644,15 @@ impl WebSystem {
             .boot_rom
             .as_ref()
             .map_or_else(|| "null".to_owned(), WebBootRom::to_json);
-        let mut json = format!("{{\"mmio\":\"{mmio}\",\"bootRom\":{rom},\"devices\":[");
-        for (index, spec) in self.config.devices.iter().enumerate() {
+        let mut json = format!("{{\"mmio\":\"{mmio}\",\"bootRom\":{rom},\"components\":[");
+        for (index, spec) in self.config.components.iter().enumerate() {
             if index != 0 {
                 json.push(',');
             }
             push_json_string(&mut json, &spec.to_string());
         }
         let mut pins = Vec::new();
-        for component in &self.config.devices {
+        for component in &self.config.components {
             if let ComponentSpec::Button(c) | ComponentSpec::Joystick(c) = component {
                 for (_, label) in &c.pins {
                     if let Some(n) = self.board.pin_by_name(label) {
@@ -1302,8 +1305,8 @@ mod tests {
     fn bus_devices_require_board_support_unless_empty() {
         let mut web = WebSystem::new("arduino-uno").unwrap();
         assert!(!web.bus_device_support());
-        assert!(web.set_bus_devices(EEPROM).is_err());
-        web.set_bus_devices(" \n\t").unwrap();
+        assert!(web.set_components(EEPROM).is_err());
+        web.set_components(" \n\t").unwrap();
         assert_eq!(web.bus_devices_json(), "[]");
     }
 
@@ -1311,7 +1314,7 @@ mod tests {
     fn bus_devices_validate_before_replacing_config() {
         let mut web = WebSystem::new("nucleo-f411re").unwrap();
         assert!(web.bus_device_support());
-        web.set_bus_devices(SPI).unwrap();
+        web.set_components(SPI).unwrap();
         let before = web.config_json();
         for (input, expected) in [
             (
@@ -1326,7 +1329,7 @@ mod tests {
                 "at most",
             ),
         ] {
-            let error = web.set_bus_devices(&input).unwrap_err();
+            let error = web.set_components(&input).unwrap_err();
             assert!(error.contains(expected), "{error}");
             assert_eq!(web.config_json(), before);
         }
@@ -1335,11 +1338,11 @@ mod tests {
     #[test]
     fn bus_devices_apply_on_load_reload_and_rejected_image() {
         let mut web = WebSystem::new("nucleo-f411re").unwrap();
-        web.set_bus_devices(&format!("24c02,sda=pb9,scl=pb8\n\n{SPI}"))
+        web.set_components(&format!("24c02,sda=pb9,scl=pb8\n\n{SPI}"))
             .unwrap();
         assert_eq!(web.bus_devices_json(), "[]");
         let config: serde_json::Value = serde_json::from_str(&web.config_json()).unwrap();
-        assert_eq!(config["devices"], serde_json::json!([EEPROM, SPI]));
+        assert_eq!(config["components"], serde_json::json!([EEPROM, SPI]));
         let elf = stm32_elf();
         for image in [&elf[..], &elf[..], &[]] {
             assert_eq!(web.load_elf(image).is_ok(), !image.is_empty());
@@ -1356,7 +1359,7 @@ mod tests {
             assert_eq!(live[1]["instance"], "SPI1");
             assert!(live[1]["selected"].is_boolean());
         }
-        web.set_bus_devices("").unwrap();
+        web.set_components("").unwrap();
         assert_ne!(web.bus_devices_json(), "[]");
         web.load_elf(&elf).unwrap();
         assert_eq!(web.bus_devices_json(), "[]");
@@ -1366,11 +1369,11 @@ mod tests {
     fn bus_devices_restore_replaces_session_wiring() {
         let elf = stm32_elf();
         let mut source = WebSystem::new("nucleo-f411re").unwrap();
-        source.set_bus_devices(EEPROM).unwrap();
+        source.set_components(EEPROM).unwrap();
         source.load_elf(&elf).unwrap();
         let state = source.save_state(false).unwrap();
         let mut target = WebSystem::new("nucleo-f411re").unwrap();
-        target.set_bus_devices(SPI).unwrap();
+        target.set_components(SPI).unwrap();
         target.load_elf(&elf).unwrap();
         target.restore_state(&state).unwrap();
         assert_eq!(target.config_json(), source.config_json());
@@ -1383,9 +1386,9 @@ mod tests {
     fn bus_devices_config_escapes_spec_strings() {
         let mut web = WebSystem::new("nucleo-f411re").unwrap();
         let spec = r#"24c02@0x50,scl=P"\B8,sda=PB9"#;
-        web.config.devices.push(spec.parse().unwrap());
+        web.config.components.push(spec.parse().unwrap());
         let config: serde_json::Value = serde_json::from_str(&web.config_json()).unwrap();
-        assert_eq!(config["devices"], serde_json::json!([spec]));
+        assert_eq!(config["components"], serde_json::json!([spec]));
     }
 
     fn check_stm32_warning(board: &str, address: u32) {
@@ -2920,7 +2923,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod part_tests {
+mod component_tests {
     use super::*;
     #[test]
     fn display_changes() {
@@ -2951,12 +2954,12 @@ mod part_tests {
             "button,pin=GP5,name=A",
             "spi-echo,sck=GP6,mosi=GP7",
         ] {
-            assert!(web.set_bus_devices(&format!("{spec}\n{bad}")).is_err());
+            assert!(web.set_components(&format!("{spec}\n{bad}")).is_err());
         }
-        web.set_bus_devices(spec).unwrap();
+        web.set_components(spec).unwrap();
         web.drive_gpio(6, Some(false)).unwrap();
         let bytes = web.save_state(false).unwrap();
-        web.set_bus_devices("").unwrap();
+        web.set_components("").unwrap();
         web.restore_state(&bytes).unwrap();
         assert!(web.config_json().contains(spec));
         assert!(web.host_gpio_drives_json().contains("low"));
