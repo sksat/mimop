@@ -114,6 +114,7 @@ export function PinPanel({ board, input, selection, close, specs, devices, gpio 
     {(!wired.length || manual) && <section aria-label="Input">
       {pinEnabled(input, pin) && pinLabel(board, pin) && <div className="pin-levels">
         <button className="pin-switch" role="switch" aria-label="Drive high" data-level={level}
+          aria-description={level === "low" ? "Driven low" : level ? undefined : "Not driven"}
           aria-checked={level === "high"} disabled={locked}
           onClick={() => input.onDrive(pin, level === "high" ? "low" : "high")}>
           <i aria-hidden="true" />{level === "high" ? "High" : level === "low" ? "Low" : "Not driven"}

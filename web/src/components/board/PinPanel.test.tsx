@@ -49,6 +49,17 @@ it("puts wired controls behind Drive by hand and excludes B1", () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+it("tells a pin driven low from one that is not driven", () => {
+  for (const [driven, text] of [[new Map(), "Not driven"], [new Map([[16, "low"]]), "Driven low"], [new Map([[16, "high"]]), ""]] as const) {
+    const view = render(<BoardArea board="pico" {...props} input={{ ...input, driven: driven as typeof input.driven }} />);
+    fireEvent.click(screen.getAllByRole("button", { name: /GP16/ })[0]);
+    const level = screen.getByRole("switch", { name: "Drive high" });
+    if (text) expect(level).toHaveAccessibleDescription(text);
+    else expect(level).not.toHaveAccessibleDescription();
+    view.unmount();
+  }
+});
+
 it("opens the supply voltage input from VSYS", () => {
   render(<BoardArea board="pico" {...props} input={{ ...input, analogByPin: new Map([[29, 1667]]) }} />);
   expect(screen.getByText("5 V")).toBeVisible();
