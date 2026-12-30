@@ -47,7 +47,7 @@ Firmware that acts as a USB host, and USB boot, are unsupported.
 
 | Who writes | ATmega328P | RP2040 | RP2350 | Other STM32 | STM32 H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|
-| The firmware itself | ❌ | with the real boot ROM | with the real boot ROM | ❌ | ✅ |
+| The firmware itself | SPM in the boot section | with the real boot ROM | with the real boot ROM | ❌ | ✅ |
 | GDB `load` | ❌ | ✅ | ❌ | ✅ | ✅ |
 | probe-rs | · | ✅ | ❌ | ❌ | ✅ |
 
@@ -59,7 +59,7 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
 | | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411, F446, L476 | STM32 H743, H753 |
 |---|---|---|---|---|---|---|---|
 | Core | AVR | Cortex-M0+ | Cortex-M33 | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M7 |
-| Missing instructions | `SPM` | none | none | none | none | none | none |
+| Missing instructions | none | none | none | none | none | none | none |
 | FPU | · | · | single | · | · | single | single and double |
 | DWT cycle counter | · | · | ❌ | · | ✅ | ✅ | ✅ |
 
@@ -112,8 +112,22 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
 ## ATmega328P
 
 - Timer0–2, ADC, SPI, TWI, EEPROM, external interrupts, analog comparator and
-  watchdog. Arduino sketches built with PlatformIO run unmodified. `SPM` halts.
-- There is no bootloader; firmware is loaded straight into flash.
+  watchdog. Arduino sketches built with PlatformIO run unmodified.
+- The UNO profile starts sketches at address zero because mimop ships without
+  a bootloader. The default high fuse is `0xDF` (BOOTRST=1). A physical UNO
+  uses `0xDE` (BOOTRST=0), which starts execution in the 512-byte boot
+  section at byte address `0x7E00`. To use that setting, supply an image that
+  includes code there, for example
+  `mimop run combined.hex --board arduino-uno --hfuse 0xDE`.
+- The other defaults are `--lfuse 0xFF --efuse 0xFD --lock-bits 0xFF`.
+  Pass the actual bytes, with zero for a programmed bit. Software can read
+  the bytes with LPM. BOOTSZ, BOOTRST and the boot lock bits control execution
+  and access. The clock stays at 16 MHz. Restoring a state restores its fuses.
+- SPM erases and writes 128-byte pages and programs lock bits. Each operation
+  takes 4.5 ms. Unloaded flash bytes read as `0xFF`. Execution stops with a
+  reason for SPM outside the boot section, a duplicate word load, a reserved
+  signature address or a read or fetch from the blocked RWW section.
+  The oscillator calibration byte is a fixed `0x80`.
 - TWI (I2C) works as master only.
 - Timer2 does not run from an external crystal (`ASSR`).
 - `SLEEP` does nothing. The ADC triggers itself only in free running mode.

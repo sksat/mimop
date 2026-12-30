@@ -78,7 +78,7 @@ Hello from mimop!
 | DMA | · | 🟡 | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ |
 | PIO | · | ✅ | 🟡 | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ |
-| Flash controller | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ |
+| Flash controller | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Watchdog | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 |
 | USB device | · | 🟡 | 🟡 | · | ❌ | ❌ | ❌ | ❌ |

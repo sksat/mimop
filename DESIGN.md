@@ -395,9 +395,9 @@ ATmega328P の reset cause は power-on、RESET pin (外部リセット) と WAT
 | --- | --- | --- | --- |
 | 仮想 tick | 0 | 維持 | 維持 |
 | flash・EEPROM のセル・SRAM・r0〜r31 | 初期化 | 維持 | 維持 |
-| PC・SREG・SP | 0・0・0x08FF | 0・0・0x08FF | 0・0・0x08FF |
+| PC・SREG・SP | reset vector・0・0x08FF | reset vector・0・0x08FF | reset vector・0・0x08FF |
 | I/O register (GPIO の DDR/PORT、Timer0/1/2、USART0、ADC、AC、SPI、TWI、EEPROM 制御、外部割込、GPIOR・SMCR・MCUCR・PRR など) | 初期値 | 初期値 | 初期値 |
-| 進行中の EEPROM 書き込み | なし | 完了まで継続 | 完了まで継続 |
+| 進行中の EEPROM・Flash 書き込み | なし | 完了まで継続 | 完了まで継続 |
 | USART RX FIFO・受信途中のフレーム (paced RX) | 空 | 破棄 | 破棄 |
 | USART の完了済み TX 出力・RX baud override | 初期化 | 維持 | 維持 |
 | MCUSR | PORF | EXTRF を追加 | WDRF を追加 |
@@ -409,7 +409,7 @@ TWI master が転送中に reset しても、注入した `TwiBusModel` には S
 
 MCUSR の flag は power-on か firmware の書き込みでしか消えない。WDTCSR.WDE は WDRF が立っている間 1 に固定されるので、WDT reset の後に firmware が WDRF を消さなければ、RESET pin で reset しても WDT は 16 ms 周期 (WDP=0) で reset を繰り返す。データシートは「書き込み中に reset が起きても、電源電圧が十分なら書き込みは完了する」と定めるので、EEPROM の書き込みは仮想時間で完了まで進み、その間 EECR は EEPE と書き込み中の EEPM を返す。EERIE は 0 に戻るので、firmware が設定し直さない限り完了で EE_READY は立たない。EEAR の初期値はデータシートで不定であり、モデルは値を保持する。power-on の MCUSR は PORF を返す (以前は 0 だった)。
 
-リセットの間に経過する時間 tTOUT はモデル化しない。UNO の fuse (low 0xFF: 低消費電力 crystal、SUT=11) では 14CK + 65 ms だが、power-on も tick 0 を reset 解除の時点とするので、warm reset もリセットした tick を解除の時点とする。bootloader (BOOTRST) は読み込まないため reset vector は 0 である。UNO の DTR による auto-reset は扱わない。host の reset (`BoardInput::reset`、wave・scenario の `reset` event) は RESET pin の pulse で、入力の適用境界で即時に適用する。WATCHDOG reset は timeout した step の末尾で、ほかの割り込みより先に適用する。
+リセットの間に経過する時間 tTOUT はモデル化しない。UNO の fuse (low 0xFF: 低消費電力 crystal、SUT=11) では 14CK + 65 ms だが、power-on も tick 0 を reset 解除の時点とするので、warm reset もリセットした tick を解除の時点とする。reset vector は既定で 0、BOOTRST=0 では BOOTSZ が決めるブート先頭になる。UNO の DTR による auto-reset は扱わない。host の reset (`BoardInput::reset`、wave・scenario の `reset` event) は RESET pin の pulse で、入力の適用境界で即時に適用する。WATCHDOG reset は timeout した step の末尾で、ほかの割り込みより先に適用する。
 
 実装は `soc/atmega328p/src/reset.rs` にある。各ペリフェラルの `reset()` は `Self { 保持するフィールド, ..Self::new() }` と書き、残す状態 (物理入力と host・test の設定) だけを列挙する。新しい register のフィールドは自動的に初期値に戻る。テストは、warm reset 後の I/O 空間が同じ host 入力を持つ新しい system と MCUSR 以外一致すること、firmware の UART・GPIO の trace が reset tick だけずれて新しい board と一致すること (`board/arduino-uno/tests/reset_contract.rs`)、`run_until` と `step_one_reference` の差分 (`api_differential` の `Reset` と `ArmWatchdog`) を確かめる。リセットの本体は `#[cold]`・`#[inline(never)]` の関数で、step ごとの処理は増やしていない。icount gate (ubuntu:24.04 の container、Zen 2) の AVR の 6 workload は Callgrind の Ir が変更前と完全に一致した。実時間 (Zen 2、native の CLI、ユーザー CPU 時間、変更前と後を交互に 5 回の中央値) は `run_until` の blink (1e9 tick) が 3.74 → 3.60 s、timer0_irq が 26.38 → 25.94 s、adc_compute が 8.08 → 8.25 s (+2.2%)、`--steps 30000000` の blink が 2.94 → 3.07 s (+4.6%) だった。命令数が同じで符号が workload ごとに変わるので、コード配置の差と判断した。`finish_step` の変更を戻しても `--steps` の値は戻らなかった。
 
@@ -863,9 +863,9 @@ GPIO 数は `GpioConnectionTable::compile(gpio_count)` でパラメータ化し�
 RP2040 (ARM Cortex-M0+) は von Neumann アーキテクチャで、命令とデータが同一アドレス空間にある。AVR は Harvard アーキテクチャで、プログラムメモリ (Flash) とデータメモリ (SRAM) が独立したアドレス空間を持つ。
 
 - **BusAccessor trait**: データバスにのみ使用する。AVR でもデータメモリアクセス (SRAM, I/O レジスタ) に BusAccessor を使う。
-- **命令フェッチ**: AVR では Flash の FlatMemory から直接読み取る (BusAccessor 経由ではない)。ARM では BusAccessor 経由。
-- **LPM/ELPM**: Flash からのデータ読み取り命令。CPU エグゼキュータ内で Flash に直接アクセスする。
-- **SPM**: Flash 書き込み命令。初期フェーズではサポートしない。SPM と未定義の opcode は、理由と byte address を示して停止する。
+- **命令フェッチ**: AVR では Flash のバイト列から直接読み取る (BusAccessor 経由ではない)。ARM では BusAccessor 経由。
+- **LPM**: ATmega328P の system が Flash controller を介して読み出す。
+- **SPM**: ブート領域から Flash を書き換える (§10.7)。
 - **BusAccessor のアドレス型**: u32 のまま。AVR の 16-bit アドレスは u32 にゼロ拡張。
 
 ### 10.6 CPU trait を作らない判断
@@ -912,6 +912,14 @@ ARM Cortex-M0+ と AVR は根本的に異なる (命令フェッチ方式、例�
 
 GPIO、USART0 (TX/RX)、Timer0/1/2、割り込み、ADC、SPI、TWI は実装済み。ADC は `soc/atmega328p/src/adc.rs` に 10bit 変換 (注入されたチャネル電圧を変換完了時にラッチ)、プリスケーラ依存の変換時間、ADLAR、ADCL/ADCH の atomic read、ADC_vect 割り込みを実装する。ADATE 自動トリガはフリーランニング (ADTS=0、変換完了で次の変換を自動開始) のみ対応し、他のトリガ源 (タイマ、アナログコンパレータ、INT0) は未対応。SPI は `soc/atmega328p/src/spi.rs` にマスタ/スレーブの SPCR/SPSR/SPDR、SPR と SPI2X による転送時間 (8 * SCK 分周のシステムクロック)、SPIF/WCOL の「SPSR 読み→SPDR アクセス」クリア手順 (pre-execution SPSR スナップショットで駆動)、SPI_STC_vect 割り込みを実装する。CPOL/CPHA/DORD はラウンドトリップ可能だが受信値への効果はモデル化外で、転送はバイト/FIFO レベルで完了する。TWI は `soc/atmega328p/src/twi.rs` にマスタ送受信のステートマシン (START/repeated START、SLA+W/R、データ送受信、STOP、TWINT/TWSR ステータスコード、TWPS 分離、TWI_vect 割り込み) を実装する。バス上のスレーブ応答は注入可能な `TwiBusModel` で決定的にモデル化する。TWI スレーブ動作は未対応。USART0 RX は受信 FIFO 2 段、DOR0 オーバーラン、FE0/UPE0 フレーム/パリティエラー、UBRR0/U2X0 に基づく仮想時間受信タイミングを実装する。EEPROM は `soc/atmega328p/src/eeprom.rs` に 1 KiB の EECR/EEDR/EEARH/L、EEMPE の 4 サイクルアーミング窓と EEPE による書き込み開始 (実機どおり EEMPE+EEPE 同時書き込みは無視)、EEPM[5:4] による erase+write/erase/write の各モード、EERE の 4 サイクル CPU stall、EE_READY 割り込みを実装する。書き込み時間は決定性のため短い仮想時間 tick 数に設定可能。EEPROM 内容のディスク永続化は未対応。外部割込 INT0/1 は `soc/atmega328p/src/extint.rs` に EICRA の ISC モード (low-level/any-edge/falling/rising) と EIMSK/EIFR (w1c) を実装し、PD2/PD3 のレベル/エッジから INT0_vect/INT1_vect を発火させる。ピンチェンジ割込 PCINT0/1/2 は PCMSK[0..2] でマスクした PORTB/C/D の任意のエッジで PCIF をセットし PCINT0_vect..PCINT2_vect を発火させる。同一命令の OUT/STS による GPIO 書き込みも sync 直後に観測されて同 step で検出される。アナログコンパレータは `soc/atmega328p/src/analog_comparator.rs` に ACSR/DIDR1 を実装し、AIN0/AIN1 (もしくは ACBG=1 で 1.1V bandgap) の比較で ACO を導出する。ACME=1 のとき負入力は ADC ADMUX で選択したチャネルの注入電圧を参照し、ADMUX 切替に ACO が追従する。ACIS で toggle/rising/falling のエッジ条件を選択でき、ANALOG_COMP_vect を発火する。ウォッチドッグタイマは `soc/atmega328p/src/watchdog.rs` に WDTCSR/MCUSR を実装し、WDP[3:0] によるタイムアウト周期、WDIE/WDE による interrupt-only / system-reset / interrupt-then-reset の3モード、WDCE+WDE の 4 サイクル timed-sequence、WDR 命令によるカウンタリセット、WDT_vect 割り込みをカバーする。WDT system reset は §6.6 のリセット契約に従ってペリフェラルを初期化し、MCUSR.WDRF と WDE を保持してリセットループ動作を再現し、他の IRQ より先に処理されて preempt する。WDR は同一 step の WDT timeout より先に消費され、最終サイクルでのフィードが正しく動く。タイムアウト時間は決定性のため短い仮想時間 tick 数に設定可能。
 
+#### Flash controller
+
+DS40002061B §§27–28 と命令セット §6.112 に従う。32 KiB の Flash は system が所有し、消去値は `0xFF`。SPMCSR (data `0x57`、§27.9.1) の設定後、SPM は 4 cycle 以内、fuse・lock・signature 用の LPM は 3 cycle 以内に命令を開始する。AVRe の SPM は `0x95E8` のみ。ブート外 SPM、保護違反、予約 signature、同じ語の二重ロード、RWWSB 中の RWW フェッチと読み出しは理由付きで停止する。
+
+BOOTSZ が決めるブート先頭 (word `0x3800/0x3C00/0x3E00/0x3F00`) と NRWW の固定先頭 (word `0x3800`) は独立している。NRWW の消去・書き込みでは CPU を止めて周辺を進める。RWW では完了後も RWWSB が残り、RWWSRE または次のロードで解除する。64 語のバッファはページ消去をまたいで保持し、ページ書き込み、RWWSRE、reset、EEPROM 書き込み開始で空にする。EEPROM と Flash の書き込みは排他とする (§8.6、§27.8.8)。
+
+Table 27-6 の実機のページ消去・書き込み・lock bit 設定は各 3.7〜4.5 ms。決定的な再生と最大待ち時間の検証のため、各操作を上限の 4.5 ms (16 MHz で 72,000 cycle、SPM 開始から計測) に固定する。SPMIE=1 かつ SPMEN=0 の間は SPM_READY を要求し続ける。通常の実行 window は期限で区切り、SPM と LPM は window の外で処理する。SoC と UNO の保存 schema 2 はバッファ、ロード済みの印、fuse、lock、ベクタ設定、進行中の操作と絶対完了 tick を保存する。reset 中も電圧は十分と仮定し、開始済みの書き込みは完了させる (§27.8.11)。
+
 #### GPIO モデル
 
 AVR の GPIO は RP2040 の `resolved_gpio` とは異なるモデル:
@@ -924,7 +932,7 @@ FUNCSEL マルチプレクサは存在しない。各ピンの機能はペリフ
 
 #### 割り込みモデル
 
-- 固定ベクタテーブル: Flash の先頭から配置。ATmega328P は Flash 32KB (> 8KB) のため、各ベクタスロットは 2 ワード幅 (JMP 命令)。8KB 以下の AVR デバイスでは 1 ワード (RJMP) だが、ATmega328P には該当しない。
+- MCUCR.IVSEL が 0 なら Flash 先頭、1 ならブート先頭に配置する (§12)。IVCE を立ててから 4 cycle 以内に IVCE=0 と IVSEL を書く。変更中は割り込みを抑止し、変更の次の命令を実行後に受け付ける。ATmega328P は Flash 32KB (> 8KB) のため、各ベクタスロットは 2 ワード幅 (JMP 命令)。8KB 以下の AVR デバイスでは 1 ワード (RJMP) だが、ATmega328P には該当しない。
 - SREG.I: グローバル割り込みイネーブル。
 - 割り込みエントリ: PC を push (2バイト)、SREG.I をクリア、ベクタアドレスへジャンプ。レイテンシは最小 4 サイクル。
 - RETI: PC を pop、SREG.I をセット。
@@ -935,7 +943,7 @@ FUNCSEL マルチプレクサは存在しない。各ピンの機能はペリフ
 入力として解放したピンは PORT pull-up を sample し、`INPUT_PULLUP` は 1 を読む。
 
 - SoC: ATmega328P @ 16MHz
-- Flash: 32KB (うち bootloader 領域 0.5KB、optiboot)
+- Flash: 32KB (既定のブート領域は 512 byte、ブートローダは同梱しない)
 - SRAM: 2KB
 - EEPROM: 1KB
 - デジタルピン: D0-D13 (14本)
@@ -954,7 +962,7 @@ FUNCSEL マルチプレクサは存在しない。各ピンの機能はペリフ
 
 #### Bootloader 方針
 
-初期フェーズでは optiboot bootloader はエミュレーションしない。bare-metal AVR ELF を Flash に直接ロードし、RESET ベクタ (Flash 0x0000) から起動する。optiboot エミュレーションは将来の Phase で対応する。
+UNO は既定の hfuse=0xDF (BOOTRST=1) で sketch を 0 番地から直接起動する。実物の UNO と同じ hfuse=0xDE (BOOTRST=0) を選ぶ場合は、byte 0x7E00 にブートローダを含むイメージを渡す。ELF、HEX、raw binary のいずれも起動先は fuse で決まる。
 
 ### 10.9 RP2350 SoC 仕様
 
@@ -3179,7 +3187,7 @@ CPU 命令意味論については、Phase S で axiomatic property-based spec �
 
 エミュレータの状態を保存して後から再開できる。用途は、一度 boot した状態から複数のテストを fork して boot の時間を省くこと、CLI で保存した地点から再開すること、将来 Web UI で実行中の状態を URL で共有することである。§10.3 の `snapshot_all_json` や `soc/*/src/snapshot.rs` は等価性テストのための観測用で、復元はできない。
 
-保存形式は `mimop-core::state` の envelope v2 と、SoC と board ごとの DTO (`Rp2040State`、`Rp2350State`、`Atmega328pStateV1`、`Stm32f411State`、board 層は `PicoState` など。schema 1 のままの DTO は名前に `V1` を付けている) からなる。envelope は magic `MIMOPSAV`、envelope 版、codec ID (1 = 生 postcard、2 = postcard + zstd frame)、payload schema 版、SoC / board ID、chip variant、mimop-core の package version、firmware fingerprint、保存 payload 長、展開 payload 長、payload、末尾の CRC32 を little endian で並べる。文字列と variant は u16 長付きである。fingerprint は firmware loader に渡した ELF / UF2 / bin / hex ファイルのバイト列そのものの SHA-256 であり、由来の記録だけに使う。flash と RAM は payload に含まれるので復元時に fingerprint を照合しない。同じメモリをロードする異なるファイルは異なる fingerprint になる。package version も表示用で、復元時には照合しない。v1 envelope と異なる schema のファイルは拒否し、移行はしない。保存長と展開長はともに 256 MiB を上限とし、確保前に検査する。zstd の展開 window も展開長を基準に制限する。CRC32 は保存した envelope 全体を検査する。board ID が違うファイルも拒否する。`SaveState::restore_state` は decode と検証を別の instance に対して終えてから `self` と入れ替えるので、失敗しても元の状態は変わらない。
+保存形式は `mimop-core::state` の envelope v2 と、SoC と board ごとの DTO (`Rp2040State`、`Rp2350State`、`Atmega328pState`、`Stm32f411State`、board 層は `PicoState` など。schema 1 のままの DTO は名前に `V1` を付けている) からなる。envelope は magic `MIMOPSAV`、envelope 版、codec ID (1 = 生 postcard、2 = postcard + zstd frame)、payload schema 版、SoC / board ID、chip variant、mimop-core の package version、firmware fingerprint、保存 payload 長、展開 payload 長、payload、末尾の CRC32 を little endian で並べる。文字列と variant は u16 長付きである。fingerprint は firmware loader に渡した ELF / UF2 / bin / hex ファイルのバイト列そのものの SHA-256 であり、由来の記録だけに使う。flash と RAM は payload に含まれるので復元時に fingerprint を照合しない。同じメモリをロードする異なるファイルは異なる fingerprint になる。package version も表示用で、復元時には照合しない。v1 envelope と異なる schema のファイルは拒否し、移行はしない。保存長と展開長はともに 256 MiB を上限とし、確保前に検査する。zstd の展開 window も展開長を基準に制限する。CRC32 は保存した envelope 全体を検査する。board ID が違うファイルも拒否する。`SaveState::restore_state` は decode と検証を別の instance に対して終えてから `self` と入れ替えるので、失敗しても元の状態は変わらない。
 
 最上位 DTO と `to_state` の `..` を使わない分解は system レベルのフィールドだけを分類する。DTO に含まれる周辺回路などの runtime struct は serde derive を直接使うので、その中にフィールドを足すとコンパイルは通ったまま保存形式が変わる (postcard はフィールド順に依存し、自己記述的でない)。この drift は 2 つのテストで検出する。1 つは各 SoC と board の crate で、新しく作った system の payload の SHA-256 を schema の版と並べて固定するテスト、もう 1 つは board ごとに check in した状態ファイル (`tests/fixtures/state/exercised.state`) を読み、payload を書き直してバイト一致を求めるテストである。後者の fixture は小さな program (Pico と UNO は自分への分岐、Pico 2 は dualcore_idle、Nucleo は adc_demo を 3000 tick 走らせてから ADC と TIM2 PWM を設定し、ADC の変換中と TIM2 PWM 出力中に保存した状態) を使う。どちらも strict の system から作るので、lenient MMIO の store は payload の中で `None` の 1 byte にしかならない。そのため RP2040 / RP2350 / STM32F411 は、書き込み値と read / write 両方向の初回アクセス記録を持つ lenient の system の payload の SHA-256 も固定し、core は全方向の記録を含む `LenientMmioState` の postcard の byte 列を固定する。公開済み schema の layout を変えたときは SoC と、それを埋め込むすべての board の schema の版を上げる。未リリースの schema 2 は版を保ったまま拡張し、いずれも `MIMOP_BLESS_STATE=1` で fixture を作り直す。復元時の不変条件は core の `RestoreState` (`validate_restored` と `rebuild_caches`、既定実装なし) が守る。各 component が両方を明示的に実装し、各 SoC の `from_state` は周辺の集合体を `..` なしで分解して全フィールドに呼ぶので、集合体にフィールドを足すと分類するまでコンパイルが通らない。chip variant を header に持つのは RP2040 と RP2350 で、variant を 1 つしか模擬しない ATmega328P と STM32F411 は空にする。保存しないフィールドは次の 4 種に分ける。
 
