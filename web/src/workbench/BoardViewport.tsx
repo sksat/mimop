@@ -9,6 +9,8 @@ const identity = { ...origin, scale: 1 };
 const toCentre = (point: Point, scale: number): View => ({ x: -point.x * scale, y: -point.y * scale, scale });
 /** Below this scale the board and its components together are too small to operate. */
 const MIN_JOINT_SCALE = 0.45;
+/** On a phone the board and its components fit, but leave no room to press the buttons. */
+const TOUCH_WIDTH = 480;
 const TOGGLE_HEIGHT = 48;
 const LAYOUT = ".component, [data-wire]";
 
@@ -40,7 +42,7 @@ export function BoardViewport({ board, inactive, children, views, arrangement }:
     let scene: Scene = { width: 0, height: 0, board: origin, components: origin };
     let key = board;
     let shown: "all" | "components" | "board" = "all";
-    // What the user chose. Undefined follows the project and the room.
+    // What the user chose. Undefined follows the room.
     let componentsOnly: boolean | undefined;
     let project: string | undefined;
     let center = origin;
@@ -96,14 +98,14 @@ export function BoardViewport({ board, inactive, children, views, arrangement }:
         const layout = `${board}+components:${components.dataset.layout ?? ""}`;
         let placed = placeComponents(art, components, drawing, false, arrangement);
         const joint = fitInto(placed.content, width, height);
-        const playable = arrangement.only || components.querySelector("[data-control]") !== null;
+        const playable = components.querySelector("[data-control]") !== null;
         const whole = joint >= MIN_JOINT_SCALE ? "all" : "board";
-        if (project !== components.dataset.view) componentsOnly = undefined;
-        project = components.dataset.view;
+        if (project !== components.dataset.layout) componentsOnly = undefined;
+        project = components.dataset.layout;
         // Components that cannot be operated say nothing without their wires.
-        shown = whole === "all" && !playable || !(componentsOnly ?? (whole === "board" || project === "components")) ? whole : "components";
+        shown = whole === "all" && !playable || !(componentsOnly ?? (whole === "board" || width < TOUCH_WIDTH)) ? whole : "components";
         toggle.hidden = whole === "all" && !playable;
-        toggle.textContent = shown === "components" ? (whole === "all" ? "Show wiring" : "Board") : "Components only";
+        toggle.textContent = shown === "components" ? "Show board" : "Components only";
         key = `${layout}:${shown}`;
         if (shown === "all") fit = toCentre(placed.content, Math.max(MIN_JOINT_SCALE, joint));
         else if (shown !== "components") {
@@ -131,7 +133,7 @@ export function BoardViewport({ board, inactive, children, views, arrangement }:
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : undefined;
     observer?.observe(root);
     observer?.observe(art);
-    changes.observe(root, { attributes: true, childList: true, subtree: true, attributeFilter: ["viewBox", "data-pinout", "data-wire", "data-linked", "data-view", "data-x", "data-y", "data-layout", "hidden"] });
+    changes.observe(root, { attributes: true, childList: true, subtree: true, attributeFilter: ["viewBox", "data-pinout", "data-wire", "data-linked", "data-x", "data-y", "data-layout", "hidden"] });
 
     function command(name: string) {
       switch (name) {

@@ -69,7 +69,7 @@ export function useSampleLoader(
         sampleComponents.current = own;
         if (draft !== undefined) offerDraft?.(draft);
         failedSample.current = null;
-        setArrangement(new Arrangement(layout ?? {at:sample.at, only:sample.componentsOnly}));
+        setArrangement(new Arrangement(layout ?? {at:sample.at}));
         setSource({ kind: "sample", sample, bytes });
 
         return true;
@@ -103,7 +103,7 @@ export function useSampleLoader(
     await loadProject(bytes,project.file,project.components);
     failedSample.current = null;
     sampleComponents.current = project.components;
-    setArrangement(new Arrangement({at:project.at,only:project.componentsOnly}));
+    setArrangement(new Arrangement({at:project.at}));
     setSource({kind:"file",name:project.file,bytes,title:project.title});
     onScenario?.(draft ?? "",project.seed ?? "0");
   };

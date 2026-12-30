@@ -392,7 +392,7 @@ function Workbench({
               gpio={emu.gpio}
             />
             <ConnectedComponents board={board} devices={emu.busDevices.devices} config={emu.bootConfig} canvas={emu.canvas} input={boardInput} running={emu.running}
-              layout={{at:arrangement.at, view: arrangement.only ? "components" : undefined, id:sampleLoader.source?.kind === "sample" ? sampleLoader.source.sample.id : undefined}}/>
+              layout={{at:arrangement.at, id:sampleLoader.source?.kind === "sample" ? sampleLoader.source.sample.id : undefined}}/>
           </BoardViewport>
         </section>
         <div style={{ display: "contents" }} inert={initializing}>

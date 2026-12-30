@@ -25,9 +25,8 @@ the directory or its `mimop.toml`. Passing a firmware file runs it directly.
 | Component options | As supported by `--component`, use integers for `address`, `bus` (instance number), `width`, `height`. Controls require a unique `name` and accept `active` (`low` or `high`). |
 | `[scenario]` | Required `file` path and optional integer `seed`. |
 | Board and component positions | Optional `position = { x = 0, y = 0 }` gives the centre in CSS pixels at 100% zoom. Only differences matter. |
-| `[view]` | Set `show = "components"` to start with the board and wires hidden. |
 
-Execution ignores positions and the view. Use relative paths within the directory. Avoid `..` and links outside it.
+Execution ignores positions. Use relative paths within the directory. Avoid `..` and links outside it.
 Supply the ROM separately with `--bootrom FILE` for `rom-flash`.
 
 Command-line values replace project settings, including the whole errata

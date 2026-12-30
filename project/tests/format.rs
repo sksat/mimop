@@ -16,8 +16,6 @@ type='24c02'
 address=0x50
 bus=1
 pins={{sda='PB9',scl='PB8'}}
-[view]
-show='components'
 [scenario]
 file='test.ts'
 seed=9"
@@ -38,7 +36,6 @@ seed=9"
         p.components[1].1,
         "24c02@0x50,scl=PB8,sda=PB9,i2c=1".parse().unwrap()
     );
-    assert!(p.components_only);
     assert_eq!(p.positions["main"].x, -50.0);
     assert_eq!(p.positions["key"].y, 2.5);
 }
@@ -64,7 +61,6 @@ fn diagnostics() {
             "key",
         ),
         (format!("{BASE}{COMPONENT}board='absent'"), "absent"),
-        (format!("{BASE}[view]\nshow='bad'"), "bad"),
         (format!("{BASE}position={{x=nan,y=0}}"), "finite"),
         (
             format!("{BASE}{COMPONENT}{}", COMPONENT.replace("key", "other")),

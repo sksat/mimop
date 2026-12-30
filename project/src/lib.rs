@@ -14,7 +14,6 @@ pub struct Project<F> {
     pub firmware: F,
     pub components: Vec<(String, ComponentSpec)>,
     pub scenario: Option<(F, Option<u64>)>,
-    pub components_only: bool,
     pub positions: BTreeMap<String, Position>,
 }
 
@@ -31,19 +30,6 @@ struct Manifest {
     #[serde(default)]
     components: Vec<Component>,
     scenario: Option<Scenario>,
-    view: Option<View>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct View {
-    show: Show,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Show {
-    Components,
 }
 
 // Reject even an incomplete second board before decoding its options.
@@ -263,11 +249,5 @@ pub fn parse<F>(
         components,
         scenario,
         positions,
-        components_only: matches!(
-            m.view,
-            Some(View {
-                show: Show::Components
-            })
-        ),
     })
 }

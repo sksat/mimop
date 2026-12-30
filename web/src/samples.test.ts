@@ -32,7 +32,6 @@ describe("samples", () => {
     const { readProject } = await import("./samples");
     const {default:text} = await import("../samples/dma-cpu-gamepico/mimop.toml?raw");
     const project = await readProject(text);
-    expect(project.componentsOnly).toBe(true);
     expect(project.components.map(spec=>project.at[spec].x)).toEqual([0,-250,250]);
     await expect(readProject(text.replace("dma-cpu-gamepico.elf","../game.elf"))).rejects.toThrow();
   });

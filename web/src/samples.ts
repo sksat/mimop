@@ -5,7 +5,6 @@ import { isKnownBoard } from "./boards";
 export interface Sample {
   components?: string[];
   at?: Record<string, {x:number;y:number}>;
-  componentsOnly?: boolean;
   seed?: string;
   scenario?: string;
   id: string;
@@ -29,7 +28,7 @@ const projects = import.meta.glob<string>("../samples/**/mimop.toml", { query: "
 export async function readProject(source: string) {
   const {initWasm, parse_project} = await import("./wasm");
   await initWasm();
-  const project = JSON.parse(parse_project(source)) as Required<Pick<Sample, "title"|"description"|"boards"|"components"|"at"|"componentsOnly"|"file">> & {scenario:string|null;seed:string|null};
+  const project = JSON.parse(parse_project(source)) as Required<Pick<Sample, "title"|"description"|"boards"|"components"|"at"|"file">> & {scenario:string|null;seed:string|null};
   if (!isKnownBoard(project.boards[0]) || !validComponentSpecs(project.components)) throw Error("Unsupported board or components.");
   return {...project, scenario:project.scenario ?? undefined, seed:project.seed ?? undefined};
 }

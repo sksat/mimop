@@ -10,7 +10,7 @@ vi.mock("./wasm", async () => ({
 
 it("saves firmware, wiring, positions, seed and scenario for the same board", async () => {
   const specs = ["button,pin=GP1,name=A", "24c02@0x50,scl=GP7,sda=GP6,i2c=1"];
-  const layout = new Arrangement({ only: true, at: { [specs[0]]: { x: 7, y: 8 } } });
+  const layout = new Arrangement({ at: { [specs[0]]: { x: 7, y: 8 } } });
   const bytes = Uint8Array.of(1, 2);
   const zip = await projectArchive("pico", "Example", "app.elf", bytes, specs, layout, "hello", "42");
   const files = await readZip(zip);
@@ -18,7 +18,6 @@ it("saves firmware, wiring, positions, seed and scenario for the same board", as
   const opened = await openProject("pico", zip, "example.zip");
   expect(opened.project.components).toEqual(specs);
   expect(opened.project.at).toEqual(layout.at);
-  expect(opened.project.componentsOnly).toBe(true);
   expect(opened.project.seed).toBe("42");
   expect(opened.draft).toBe("hello");
   expect(Array.from(opened.bytes)).toEqual([1, 2]);

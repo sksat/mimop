@@ -41,7 +41,7 @@ fn project_json(text: &str) -> Result<serde_json::Value, String> {
     Ok(json!({
         "title":p.name, "description":p.description.unwrap_or_default(),
         "boards":[board.kind], "file":p.firmware,
-        "components":specs,"at":at,"componentsOnly":p.components_only,
+        "components":specs,"at":at,
         "scenario":p.scenario.as_ref().map(|(file,_)|file),
         "seed":p.scenario.and_then(|(_,seed)|seed).map(|n|n.to_string())
     }))

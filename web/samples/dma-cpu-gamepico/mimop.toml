@@ -7,9 +7,6 @@ id = "main"
 type = "pico"
 firmware = "dma-cpu-gamepico.elf"
 
-[view]
-show = "components"
-
 [[components]]
 id = "display"
 type = "st7789"

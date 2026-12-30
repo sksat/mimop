@@ -12,8 +12,6 @@ const keys = [
   ["w", "s", "a", "d", "f"],
 ];
 export interface ComponentsLayout {
-  /** "components" shows the components without the board and its wires at first. */
-  view?: "components";
   /** The sample that arranges the components. What the user moved belongs to it. */
   id?: string;
   /** Centres of the components by their spec, in pixels at 100%. */
@@ -141,7 +139,6 @@ export function ConnectedComponents({ board, devices, config, canvas, input, run
   return (
     <div
       className="connected-components"
-      data-view={layout?.view}
       data-layout={layout?.id}
       hidden={!components.length}
       tabIndex={0}

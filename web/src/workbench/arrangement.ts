@@ -3,7 +3,6 @@ import type { Point } from "./boardView";
 type Positions = Record<string, Point>;
 export interface Layout {
   at: Positions;
-  only: boolean;
   all: Positions;
   compact: Positions;
 }
@@ -21,14 +20,13 @@ export function decodeLayout(text: string): Layout {
       )
     );
   }
-  if (typeof value?.only !== "boolean" || !valid(value.at) || !valid(value.all) || !valid(value.compact))
+  if (!valid(value?.at) || !valid(value.all) || !valid(value.compact))
     throw Error("Invalid project layout.");
   return value;
 }
 
 export class Arrangement {
   readonly at: Positions;
-  readonly only: boolean;
   readonly all: Map<string, Point>;
   readonly compact: Map<string, Point>;
   // Measured centres are needed only when exporting an automatic arrangement.
@@ -37,7 +35,6 @@ export class Arrangement {
   lastCompact = false;
   constructor(layout?: Partial<Layout>) {
     this.at = layout?.at ?? {};
-    this.only = layout?.only ?? false;
     this.all = new Map(Object.entries(layout?.all ?? {}));
     this.compact = new Map(Object.entries(layout?.compact ?? {}));
   }
@@ -68,10 +65,9 @@ export class Arrangement {
   }
 
   save(): Layout | undefined {
-    if (!this.only && !Object.keys(this.at).length && !this.all.size && !this.compact.size) return;
+    if (!Object.keys(this.at).length && !this.all.size && !this.compact.size) return;
     return {
       at: this.at,
-      only: this.only,
       all: Object.fromEntries(this.all),
       compact: Object.fromEntries(this.compact),
     };

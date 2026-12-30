@@ -67,7 +67,6 @@ export async function projectArchive(
     if (at) lines.push(`position = { x = ${at.x}, y = ${at.y} }`);
   }
   place("board");
-  if (arrangement.only) lines.push("", "[view]", 'show = "components"');
   specs.forEach((spec, i) => {
     const [head, ...fields] = spec.split(",");
     const [kind, address] = head.split("@");
