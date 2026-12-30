@@ -44,12 +44,13 @@ Web 版は Cloudflare Workers の静的ファイル配信で公開する。設�
 | Worker | `mimop` | `mimop-staging` |
 | GitHub environment | `production` (`main` だけ) | `staging` |
 | 有効にする repository variable | `SITE_DEPLOY_ENABLED` | `PREVIEW_DEPLOY_ENABLED` |
-| API token の権限 | Worker `mimop` の更新、zone `mimop.dev` の Workers Routes の Write | `mimop-staging` だけの Editor |
+| API token の権限 | `mimop` だけの Editor | `mimop-staging` だけの Editor |
 
+2 つの Worker と custom domain は、このリポジトリの外の Terraform で管理する。deploy は Worker の中身だけを置き換える。
 `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` は、repository secret ではなくそれぞれの environment の secret に置く。
 pull request の URL は、知っていれば誰でも開ける。
 fork からの pull request には secret が渡らないため、preview を作らない。
-`PREVIEW_DEPLOY_ENABLED` を消した後は、pull request を閉じても preview が自動では削除されない。残った preview は Cloudflare で `mimop-staging` ごと削除する。
+`PREVIEW_DEPLOY_ENABLED` を消した後は、pull request を閉じても preview が自動では削除されない。残った preview は Cloudflare で削除する。
 
 ## crates.io への publish
 

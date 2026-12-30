@@ -32,6 +32,10 @@ class Site(unittest.TestCase):
                     self.assertRegex(job, rf"environment:\n      name: {name}\n")
                     self.assertRegex(job, r"vars\.(SITE|PREVIEW)_DEPLOY_ENABLED == 'true'")
 
+    def test_deploys_leave_the_domain_to_terraform(self):
+        for name in ("production", "staging"):
+            self.assertNotRegex(read(f"web/deploy/wrangler.{name}.jsonc"), r'(?m)^\s*"routes?"')
+
 
 if __name__ == "__main__":
     unittest.main()

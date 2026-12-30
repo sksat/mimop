@@ -6,7 +6,8 @@
   "send_metrics": false,
   // Missing files must stay errors: old asset names would otherwise return HTML.
   "assets": { "directory": "../dist", "not_found_handling": "none" },
-  "routes": [{ "pattern": "mimop.dev", "custom_domain": true }],
+  // No "routes": Terraform outside this repository manages the custom domain,
+  // so the deploy token needs access to this Worker only.
   "workers_dev": false,
   "preview_urls": false
 }
