@@ -17,6 +17,10 @@ All crates in the workspace share one version and are released together.
   and H753ZI user connectors. Nucleo-F411RE, F446RE and L476RG support an
   external connector on PA11/PA12. Recreate saved states for these STM32
   SoCs and boards.
+- `mimop run` and `check` support ELF firmware on the nRF52840 DK and
+  Seeed XIAO nRF52840. Both boards provide GPIO, GPIOTE, PPI, RTC, TIMER,
+  RTT and defmt, LED events, VCD recording and saved states.
+  `LedStates::Quad` exposes all four DK LEDs.
 
 - The web UI shows a memory map: what the loaded ELF file puts in flash and in each RAM, with the program counter and the stack pointer.
 - STM32 independent and window watchdogs on every board, including early

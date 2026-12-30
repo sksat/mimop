@@ -16,6 +16,8 @@ instead; see [Inspect and debug](debugging.md#when-a-run-halts).
 | `xiao-rp2040` | 125 MHz | red GPIO17, green GPIO16, blue GPIO25, active low; NeoPixel | | UART0 | UART1 |
 | `pico2` | 150 MHz | GPIO25 | | UART0 | UART1 |
 | `xiao-rp2350` | 150 MHz | GPIO25, active low; NeoPixel | | UART0 | UART1 |
+| `nrf52840-dk` | 64 MHz | LED1–LED4 on P0.13–P0.16, active low | B1–B4 on P0.11, P0.12, P0.24, P0.25, active low | | |
+| `xiao-nrf52840` | 64 MHz | red P0.26, green P0.30, blue P0.06, active low | | | |
 | `arduino-uno` | 16 MHz | D13 | | USART0 | |
 | `blue-pill` | 8 MHz | PC13, active low | | USART1 (PA9/PA10) | USART2, USART3 |
 | `nucleo-f411re`, `nucleo-f446re` | 16 MHz | LD2 (PA5) | B1 (PC13) | USART2 (PA2/PA3) | |
@@ -184,6 +186,43 @@ signal, but GPIO interrupt delivery is incomplete.
 - TWI (I2C) works as master only.
 - Timer2 does not run from an external crystal (`ASSR`).
 - `SLEEP` does nothing. The ADC triggers itself only in free running mode.
+
+## nRF52840
+
+Use an ARM ELF linked for 1 MiB of flash at address zero and 256 KiB of
+RAM at `0x20000000`. The CLI starts at the reset vector. The model is based
+on Nordic's SVD and headers and the firmware examples. Clock startup,
+simultaneous events and fixed PPI routes still need verification against
+the Product Specification.
+
+```sh
+mimop run dk-blinky --board nrf52840-dk --timeout 2s --rtt --verbose
+mimop check xiao-blinky --board xiao-nrf52840 --timeout 2s --expect-no-halt
+mimop run button --board nrf52840-dk --input press.toml --timeout 1s --vcd button.vcd --vcd-signals gpio11,gpio13
+```
+
+Use `--verbose` for LED changes with tick counts and `--rtt` for RTT text
+or defmt logs. To press the first DK button after half a second, put this
+in `press.toml`. The buttons have pull-ups. A press drives the pin low.
+
+```toml
+version = 1
+[[event]]
+tick = 32000000
+button = "B1"
+pressed = true
+```
+
+GPIO numbers 0–31 select P0.00–P0.31 and 32–47 select P1.00–P1.15.
+Use `--input` for either port. VCD aliases use underscores, as in `P1_15`.
+On XIAO, D0 through D10 map in order to GPIO 2, 3, 28, 29, 4, 5, 43, 44,
+45, 46 and 47.
+
+Both boards support saved states, GPIO sensing, GPIOTE, PPI, RTC and TIMER.
+The power and nonvolatile memory registers cover firmware startup only.
+UART, SPI, I²C, SAADC, PWM, watchdog, RNG, temperature measurements, USB
+and radio access stop execution. SoftDevice, UF2, GDB and the web UI are
+outside this model.
 
 ## STM32
 
