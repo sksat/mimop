@@ -711,3 +711,48 @@ fn project_rejects_external_symlinks() {
         "{out:?}"
     );
 }
+
+#[test]
+fn wire_slave_records_and_replays_host_write() {
+    let Some(hex) = mimop_testkit::firmware::build_pio_hex(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../soc/atmega328p"),
+        "slave_receiver",
+    ) else {
+        return;
+    };
+    let dir = scratch("wire");
+    let firmware = dir.join("uno.hex");
+    let scenario = dir.join("write.ts");
+    let recording = dir.join("input.toml");
+    std::fs::write(&firmware, hex).unwrap();
+    std::fs::write(
+        &scenario,
+        r#"export default async function (s) {
+        await s.sleep("2ms");
+        s.i2c({bus: 0, address: 8, write: [120, 42], hz: 100000});
+        await s.wait(s.uart(0).line("x42"), {within: "20ms"});
+    }"#,
+    )
+    .unwrap();
+    passed(&run_example(
+        &firmware,
+        &scenario,
+        &["--record-input", recording.to_str().unwrap()],
+    ));
+    let output = run(&[
+        "run",
+        firmware.to_str().unwrap(),
+        "--board",
+        "arduino-uno",
+        "--input",
+        recording.to_str().unwrap(),
+        "--timeout",
+        "20ms",
+    ]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(String::from_utf8_lossy(&output.stdout).contains("x42"));
+}
