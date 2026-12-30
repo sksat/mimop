@@ -285,6 +285,9 @@ pub(super) fn write(
     }
     if Xosc::contains(addr) {
         periph.xosc.write(addr & 0xfff, value, kind, now);
+        if matches!(addr & 0xfff, 0 | 12) && periph.clocks.read(0x6c) != 0 {
+            periph.refresh_rtc(now);
+        }
         periph.update_uart_clock(now);
         periph.schedule_usb(now);
         effects.batch_break = true;

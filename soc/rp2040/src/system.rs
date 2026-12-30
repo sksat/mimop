@@ -282,7 +282,8 @@ impl Peripherals {
     }
     fn refresh_rtc(&mut self, now: u64) {
         let ctrl = self.clocks.read(0x6c);
-        let stable = self.xosc.stable(now);
+        let startup = self.xosc.stable_at();
+        let stable = startup.is_some();
         let hz = if ctrl & 0xc00 != 0x800 {
             0
         } else {
@@ -302,10 +303,19 @@ impl Peripherals {
             }
         };
         let div = self.clocks.read(0x70);
-        self.rtc
-            .set_clock(Tick(now), hz, if div < 256 { (1 << 24) + div } else { div });
+        let start = if hz != 0 && matches!((ctrl >> 5) & 7, 0 | 1 | 3) {
+            startup.unwrap_or(now).max(now)
+        } else {
+            now
+        };
+        self.rtc.set_clock(
+            Tick(now),
+            Tick(start),
+            hz,
+            if div < 256 { (1 << 24) + div } else { div },
+        );
     }
-    fn defer(&mut self, off: u64, ticks: u64) {
+    fn defer(&mut self, off: u64, now: u64, ticks: u64) {
         if off & gate::ADC != 0 {
             self.adc.defer(ticks);
         }
@@ -316,7 +326,7 @@ impl Peripherals {
             self.pio1.defer(ticks);
         }
         if off & gate::RTC != 0 {
-            self.rtc.defer(ticks);
+            self.rtc.defer(now, ticks);
         }
         if off & gate::TIMER != 0 {
             self.timer.stopped += ticks;
@@ -3593,7 +3603,7 @@ impl Rp2040System {
     fn tick_tail(&mut self) {
         let off = self.periph.clocks.off;
         if off != 0 {
-            self.periph.defer(off, 1);
+            self.periph.defer(off, self.current_tick.0, 1);
         }
         // CPU is always due at current_tick — no need to search for earliest.
         // Step subsystems due at current_tick directly in SubsystemId order
@@ -3812,7 +3822,8 @@ impl Rp2040System {
                 {
                     let start = self.current_tick.0;
                     if self.periph.clocks.off != 0 {
-                        self.periph.defer(self.periph.clocks.off, end.0 - start);
+                        self.periph
+                            .defer(self.periph.clocks.off, start, end.0 - start);
                     }
                     #[cfg(feature = "profile")]
                     if self.periph.pwm.needs_stepping() {
@@ -6605,7 +6616,7 @@ impl Rp2040System {
         }
         let n = end - now;
         self.periph
-            .defer(if external { !gate::RTC } else { u64::MAX }, n);
+            .defer(if external { !gate::RTC } else { u64::MAX }, now, n);
         self.core0.scs.systick.defer(n);
         self.core1.scs.systick.defer(n);
         self.periph.watchdog.defer(n);

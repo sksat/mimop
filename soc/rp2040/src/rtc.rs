@@ -180,8 +180,11 @@ impl Default for Rtc {
 }
 
 impl Rtc {
-    pub(crate) fn set_clock(&mut self, now: Tick, hz: u64, divider: u32) {
+    pub(crate) fn set_clock(&mut self, now: Tick, start: Tick, hz: u64, divider: u32) {
         if (self.source, self.divider) == (hz, divider) {
+            if self.last_step_tick > now || start > now {
+                self.last_step_tick = start;
+            }
             return;
         }
         if self.enabled && self.source != 0 {
@@ -197,10 +200,15 @@ impl Rtc {
             self.source = 0;
             self.tick_accum = 0;
         }
-        self.last_step_tick = now;
+        self.last_step_tick = start;
     }
-    pub(crate) fn defer(&mut self, ticks: u64) {
-        self.last_step_tick.0 = self.last_step_tick.0.saturating_add(ticks);
+    pub(crate) fn defer(&mut self, now: u64, ticks: u64) {
+        // A gate overlapping crystal startup only delays the running portion.
+        let startup = self.last_step_tick.0.saturating_sub(now);
+        self.last_step_tick.0 = self
+            .last_step_tick
+            .0
+            .saturating_add(ticks.saturating_sub(startup));
     }
     /// Reset at the current absolute tick so later enable starts from this epoch.
     pub fn reset_at(&mut self, now: Tick) {
@@ -531,11 +539,8 @@ impl Rtc {
                 }
                 let want_enabled = value & CTRL_RTC_ENABLE != 0;
                 if want_enabled && !self.enabled {
-                    // Restart the per-second accumulator from `now` so the
-                    // first second boundary is exactly `ticks_per_second()`
-                    // ticks from here.
                     self.tick_accum = 0;
-                    self.last_step_tick = now;
+                    self.last_step_tick = now.max(self.last_step_tick);
                 }
                 self.enabled = want_enabled;
                 self.active = want_enabled;
