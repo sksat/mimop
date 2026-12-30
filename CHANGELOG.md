@@ -185,6 +185,8 @@ All crates in the workspace share one version and are released together.
 
 ### Changed
 
+- RP2040 can now run PIO alongside DMA while the cores sleep and copy consecutive SRAM transfers in batches.
+
 - The CLI now owns debug listeners. SoC crates expose Cortex-M debug operations
   without pulling GDB or BMP into WASM. Use `mimop_gdb::GdbTarget` for GDB and
   `mimop_bmp::serve` for a BMP stream.

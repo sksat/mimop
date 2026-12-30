@@ -137,7 +137,13 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
     ),
     // DMA-paced PIO feed (DREQ_PIO0_TX0) with CPU work between BUSY polls.
     ("rp2040", "dma_ws2812", "run_until", "c", Path::Fused(90.0)),
-    ("rp2040", "dma_blocks2", "run_until", "c", Path::Any),
+    (
+        "rp2040",
+        "dma_blocks2",
+        "run_until",
+        "c",
+        Path::Batched(90.0),
+    ),
     (
         "rp2040",
         "dma_blocks4",

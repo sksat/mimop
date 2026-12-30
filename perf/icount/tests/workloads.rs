@@ -415,3 +415,26 @@ fn cold_code() {
         assert!(result.path.violation().is_none(), "{id}: {:?}", result.path);
     }
 }
+
+#[test]
+fn rp2040_control_blocks() {
+    use mimop_icount::workloads::{WARMUP, run};
+    let out = mimop_testkit::scratch::ScratchDir::new("icount-blocks");
+    let dir = out.path().join("rp2040");
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["dma_blocks2", "dma_blocks4", "dma_scatter"] {
+        let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), name) else {
+            mimop_testkit::toolchain::require_toolchain_or_skip(name);
+            return;
+        };
+        std::fs::write(dir.join(format!("{name}.elf")), elf).unwrap();
+        let id = format!("rp2040/{name}/run_until");
+        let result = run(&id, out.path(), WARMUP, WARMUP).unwrap();
+        assert!(result.path.violation().is_none(), "{id}: {:?}", result.path);
+        assert!(
+            result.path.count > 0 && result.path.count < result.ticks,
+            "{id}: {:?}",
+            result.path
+        );
+    }
+}
