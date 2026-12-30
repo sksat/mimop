@@ -42,7 +42,6 @@ pub mod event;
 pub mod exec_observe;
 pub mod fault;
 pub mod hex;
-pub mod isa_spec;
 pub mod lenient_mmio;
 pub mod op_limits;
 pub mod profile;

@@ -10,17 +10,18 @@
 //!    and the hand-written decoder either both accept or both reject;
 //!    the explained (decoder-only) gap is snapshotted by `InsnKind`.
 
-use mimop::isa_spec::matcher::{
+use crate::CpuState;
+use crate::SecureM33;
+use crate::isa_spec::*;
+use mimop_cortex_m::v7m::CortexM3;
+use mimop_cortex_m::v7m::CortexM4F;
+use mimop_cortex_m::v7m::decode::{DecodedInsn, InsnKind, decode, is_32bit_prefix};
+use mimop_cortex_m::v7m::decode_cache::decode_for;
+use mimop_cortex_m::v7m::dsp::DspInsn;
+use mimop_testkit::isa_spec::matcher::{
     CoverageGapReason, GapClass, MatchEntry, classify_gap_word, match_word, matches_any_prepared,
     prepare_matcher, validate_match_set, verify_match_entry_annotations,
 };
-use mimop_cortex_m::v7m::CortexM3;
-use mimop_rp2350::cpu::decode::{DecodedInsn, InsnKind, decode, is_32bit_prefix};
-use mimop_rp2350::cpu::dsp::DspInsn;
-use mimop_rp2350::cpu::state::CpuState;
-use mimop_rp2350::cpu::v7m::decode_cache::decode_for;
-use mimop_rp2350::cpu::{CortexM4F, Rp2350M33};
-use mimop_rp2350::isa_spec::*;
 
 /// Encoding classes from DDI 0553B.g C2.2.1/C2.2.2/C2.3 (load
 /// acquire/store release, TT, SG, BXNS/BLXNS, special-register moves,
@@ -103,7 +104,7 @@ fn exhaustive_profile_admission_oracle() {
     let check = |hw1, hw2: Option<u16>, counts: &mut BTreeMap<&'static str, u64>| {
         let neutral = decode(hw1, hw2).unwrap();
         assert_eq!(
-            decode_for::<Rp2350M33>(hw1, hw2).unwrap(),
+            decode_for::<SecureM33>(hw1, hw2).unwrap(),
             neutral,
             "M33 {hw1:04x} {hw2:?}"
         );
@@ -173,7 +174,7 @@ fn exhaustive_profile_admission_oracle() {
 }
 
 /// The full RP2350 match set, flattened from the per-family
-/// `*_MATCH_ENTRIES` consts that live in `src/isa_spec/` next to their
+/// `*_MATCH_ENTRIES` consts that live in `cpu/cortex-m/tests/isa_m33/isa_spec/` next to their
 /// specs (S-D1) — a spec added without matcher wiring is now visible in
 /// the same file/diff as the spec itself.
 fn all_rp2350_specs() -> Vec<MatchEntry<CpuState>> {
@@ -197,7 +198,7 @@ fn all_rp2350_specs() -> Vec<MatchEntry<CpuState>> {
 #[test]
 #[ignore = "exhaustive sweep diagnostic; run with --release --ignored --nocapture"]
 fn thumb32_dataproc_gap_breakdown() {
-    use mimop_rp2350::cpu::decode::DataProcOp;
+    use mimop_cortex_m::v7m::decode::DataProcOp;
     let all = all_rp2350_specs();
     let prepared = prepare_matcher(&all);
     let prefixes: Vec<u16> = (0u16..=0xFFFF).filter(|&hw| is_32bit_prefix(hw)).collect();
@@ -263,7 +264,7 @@ fn thumb32_dataproc_gap_breakdown() {
 #[test]
 #[ignore = "exhaustive sweep diagnostic; run with --release --ignored --nocapture"]
 fn thumb32_dataproc_reg_shift_gap() {
-    use mimop_rp2350::cpu::decode::{DataProcOp, ImmShift};
+    use mimop_cortex_m::v7m::decode::{DataProcOp, ImmShift};
     let all = all_rp2350_specs();
     let prepared = prepare_matcher(&all);
     let prefixes: Vec<u16> = (0u16..=0xFFFF).filter(|&hw| is_32bit_prefix(hw)).collect();
@@ -466,7 +467,7 @@ fn thumb32_loadstore_offset_bisect() {
 ///
 /// Marked `#[ignore]`: the sweep takes ~1–2 min in release. Run it on
 /// demand or in nightly CI:
-///   `cargo test -p mimop-rp2350 --release --test decoder_match_full \
+///   `cargo test -p mimop-cortex-m --release --test isa_m33 \
 ///        match_word_agrees_with_decoder_on_thumb32 -- --ignored --nocapture`
 #[test]
 #[ignore = "exhaustive ~402M-word Thumb-32 sweep; run with --release --ignored"]
@@ -946,9 +947,9 @@ fn full_match_set_is_unambiguous() {
 #[test]
 fn all_spec_names_are_unique() {
     let entries = all_rp2350_specs();
-    let specs: Vec<&mimop::isa_spec::InstructionSpec<CpuState>> =
+    let specs: Vec<&mimop_testkit::isa_spec::InstructionSpec<CpuState>> =
         entries.iter().map(|e| e.spec).collect();
-    let errors = mimop::isa_spec::spec_validator::validate_unique_spec_names(&specs);
+    let errors = mimop_testkit::isa_spec::spec_validator::validate_unique_spec_names(&specs);
     if errors.is_empty() {
         return;
     }
@@ -965,7 +966,9 @@ fn all_spec_names_are_unique() {
 fn all_entries_have_consistent_mask_pattern() {
     let entries = all_rp2350_specs();
     let errors =
-        mimop::isa_spec::spec_validator::validate_match_entry_mask_pattern_consistency(&entries);
+        mimop_testkit::isa_spec::spec_validator::validate_match_entry_mask_pattern_consistency(
+            &entries,
+        );
     if errors.is_empty() {
         return;
     }

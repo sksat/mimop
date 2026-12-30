@@ -394,7 +394,7 @@ fn setup_b_cond(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
 
 /// Mirrors the truth table in `cpu::execute::eval_condition` so the
 /// spec stays honest about each condition's APSR predicate.
-fn eval_cond(cond: u8, apsr: &crate::cpu::state::Apsr) -> bool {
+fn eval_cond(cond: u8, apsr: &mimop_cortex_m::v6m::state::Apsr<crate::CortexM0Plus>) -> bool {
     match cond {
         0b0000 => apsr.z,
         0b0001 => !apsr.z,
@@ -483,7 +483,7 @@ pub const B_COND: InstructionSpec<CpuState> = InstructionSpec {
 
 // === BL label (Thumb-2, T1) ===
 //
-// Ported from soc/rp2350/src/isa_spec.rs. Encoding:
+// Encoding:
 //   hw1: 11110 S imm10        (bits [15:11]=11110, bit [10]=S, [9:0]=imm10)
 //   hw2: 11 J1 1 J2 imm11     (bits [15:14]=11, bit [13]=J1, bit [12]=1
 //                              (distinguishes BL from B.W T4),

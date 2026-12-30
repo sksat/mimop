@@ -1,8 +1,7 @@
 //! Phase S-2 Steps 12, 13, 15, 16, 17, 21 — Thumb-16 Load/Store
 //! immediate, register, literal, and SP/PC-relative forms.
 
-mod common;
-use common::*;
+use crate::common::*;
 
 // Phase S-2 Step 12 — Thumb-16 LDR Rt, [Rn, #imm5] (T1)
 // ---------------------------------------------------------------------------

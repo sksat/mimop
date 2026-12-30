@@ -11,7 +11,7 @@ use super::*;
 // ---------------------------------------------------------------------------
 //
 // Encodings are identical to ARMv6-M (Cortex-M0+). Ported from the
-// RP2040 spec ([soc/rp2040/src/isa_spec/multi_reg.rs]) — see that file
+// RP2040 spec ([cpu/cortex-m/tests/isa_m0plus/isa_spec/multi_reg.rs]) — see that file
 // for the full design rationale around register-list operands and the
 // stack mid-window placement.
 //

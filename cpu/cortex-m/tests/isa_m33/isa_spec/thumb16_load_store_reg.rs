@@ -24,7 +24,7 @@ use super::*;
 // | 111 | LDRSH_REG| 0x5E00 | 2 B   | sign     |
 //
 // Encoding-identical between Cortex-M0+ and M33; ported from
-// soc/rp2040/src/isa_spec/load_store_reg.rs. Effective address is
+// cpu/cortex-m/tests/isa_m0plus/isa_spec/load_store_reg.rs. Effective address is
 // Rn + Rm (no scaling). The setup_ldst_reg_address helper handles
 // the Rn == Rm aliasing case by placing the shared register at
 // (pc >> 1) + offset so 2 * value lands inside the runner window

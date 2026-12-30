@@ -9,7 +9,6 @@ pub mod extint;
 pub mod flash_controller;
 pub mod gpio;
 pub mod interrupt;
-pub mod isa_spec;
 pub mod reset;
 pub mod spi;
 pub mod state;

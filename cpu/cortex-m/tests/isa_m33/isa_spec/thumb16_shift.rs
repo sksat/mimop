@@ -15,10 +15,10 @@ use super::*;
 // CMP register-form, and MOVS immediate-8 from the RP2040 spec set.
 // All Thumb-16 base subset, encoding-identical between M0+ and M33.
 
-use mimop::isa_spec::bv::{asr_c_u32, lsl_c_u32, lsr_c_u32, ror_c_u32};
+use mimop_testkit::isa_spec::bv::{asr_c_u32, lsl_c_u32, lsr_c_u32, ror_c_u32};
 
 // Local shift_spec! macro — same shape as the RP2040 version
-// (soc/rp2040/src/isa_spec/shift_reg.rs). Keeps each shift's
+// (cpu/cortex-m/tests/isa_m0plus/isa_spec/shift_reg.rs). Keeps each shift's
 // per-spec functions / encoding / operand / property arrays
 // generated from a single declaration.
 macro_rules! rp2350_shift_spec {
@@ -410,7 +410,7 @@ thumb16_spec!(
 // | ASRS_IMM5  | 0x1000 | imm5==0 means shift by 32 (sign-extending)  |
 //
 // Encoding-identical between Cortex-M0+ and M33; ported from
-// soc/rp2040/src/isa_spec/shift_add_imm.rs.
+// cpu/cortex-m/tests/isa_m0plus/isa_spec/shift_add_imm.rs.
 
 fn setup_shift_imm5_src(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let src = ops[1] as usize;
@@ -687,7 +687,7 @@ thumb16_spec!(
 // | CMN      | 0x42C0 | Flag-only add: NZCV from AddWithCarry(Rn,Rm,0)|
 //
 // Encoding-identical between Cortex-M0+ and M33; ported from
-// soc/rp2040/src/isa_spec/{arith_reg,compare_reg}.rs.
+// cpu/cortex-m/tests/isa_m0plus/isa_spec/{arith_reg,compare_reg}.rs.
 
 // ===== Operand layouts =====
 

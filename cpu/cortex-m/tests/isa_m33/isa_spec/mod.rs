@@ -1,10 +1,4 @@
-//! RP2350 Thumb-16/32 instruction spec module (DESIGN.md §13.7 / §17 B).
-//!
-//! Split into family submodules (spec authoring; see the
-//! `thumb16_*` / `thumb32_*` `mod` list below). Every spec is re-exported
-//! flat via `pub use family::*`, so the public paths
-//! (`mimop_rp2350::isa_spec::ADDS_REG3`, ...) are independent of the
-//! module layout.
+//! Cortex-M33 Thumb-16/32 instruction specs.
 //!
 //! Shared scaffolding lives here in the parent module and is reached by
 //! submodules via `use super::*`:
@@ -20,19 +14,19 @@
 //! Encoding (Thumb-16 T1): `1011 0010 11 Rm Rd` = `0xB2C0 | (Rm << 3) | Rd`.
 
 use mimop::bus::{BusAccessor, MockBus};
-use mimop::isa_spec::matcher::{
+use mimop_testkit::isa_spec::matcher::{
     CoverageGapReason, MatchEntry, match_entry, match_entry_annotated, match_entry_with_guard,
 };
-use mimop::isa_spec::thumb::{
+use mimop_testkit::isa_spec::thumb::{
     FLAG_C, FLAG_N, FLAG_V, FLAG_Z, REG2_RDN_FIELDS, REG2_RDN_OPERANDS, REG3_FIELDS, REG3_OPERANDS,
 };
-use mimop::isa_spec::{
+use mimop_testkit::isa_spec::{
     BitRange, BusProperty, Encoding, InstructionSpec, OperandDef, OperandField, OperandKind,
     PropFailure, Property, PropertyCheck,
 };
 
-use crate::cpu::execute::execute_one;
-use crate::cpu::state::CpuState;
+use crate::CpuState;
+use mimop_cortex_m::v7m::execute::execute_one;
 
 mod thumb16_alu;
 mod thumb16_branch;
@@ -199,14 +193,7 @@ pub const UXTB: InstructionSpec<CpuState> = InstructionSpec {
 // — RP2350 Thumb-16 base ALU specs (5 specs)
 // ===========================================================================
 //
-// Ports the RP2040 reg3/reg2 spec scaffolding plus the five canonical
-// Thumb-16 base ALU instructions. Encoding is identical between
-// Cortex-M0+ and Cortex-M33's Thumb-16 base subset, so the
-// machine-readable layout matches RP2040 verbatim. The specs target
-// `crate::cpu::state::CpuState` (RP2350-side type with its own M33-
-// specific fields like BASEPRI, but matching shape for r/sp/pc/apsr).
-
-use mimop::isa_spec::bv::{add_with_carry_u32, nz_u32};
+use mimop_testkit::isa_spec::bv::{add_with_carry_u32, nz_u32};
 
 /// ARM T32 general-register domain: {R0..R12, LR}. SP (UNPREDICTABLE for
 /// SDIV/UDIV-style data ops) and PC (above max) excluded; LR is
@@ -274,7 +261,7 @@ fn prop_branch_sp_both_banks_unchanged(
     }
 }
 
-fn eval_cond_b(cond: u8, apsr: &crate::cpu::state::Apsr) -> bool {
+fn eval_cond_b(cond: u8, apsr: &mimop_cortex_m::v7m::state::Apsr<crate::SecureM33>) -> bool {
     match cond {
         0b0000 => apsr.z,
         0b0001 => !apsr.z,
@@ -307,8 +294,8 @@ fn prop_inactive_sp_unchanged(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let active_is_msp =
-        pre.reg.mode() == crate::cpu::state::ExecMode::Handler || pre.reg.control() & 0x02 == 0;
+    let active_is_msp = pre.reg.mode() == mimop_cortex_m::v7m::state::ExecMode::Handler
+        || pre.reg.control() & 0x02 == 0;
     if active_is_msp {
         if pre.reg.sp_process() != post.reg.sp_process() {
             return Err(PropFailure::new(

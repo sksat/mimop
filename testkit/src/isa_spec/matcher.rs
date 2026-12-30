@@ -1298,8 +1298,8 @@ mod tests {
     }
 
     type DummyState = u8;
-    fn dummy_setup(_: &mut DummyState, _: &mut crate::bus::MockBus, _: &[u64]) {}
-    fn dummy_execute(_: &mut DummyState, _: &mut crate::bus::MockBus) {}
+    fn dummy_setup(_: &mut DummyState, _: &mut mimop::bus::MockBus, _: &[u64]) {}
+    fn dummy_execute(_: &mut DummyState, _: &mut mimop::bus::MockBus) {}
 
     fn make_spec(
         name: &'static str,

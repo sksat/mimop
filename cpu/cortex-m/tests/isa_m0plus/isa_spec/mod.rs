@@ -17,17 +17,17 @@
 //! `use super::*`.
 
 pub(super) use mimop::bus::{BusAccessor, MockBus};
-pub(super) use mimop::isa_spec::{
+pub(super) use mimop_testkit::isa_spec::{
     BitRange, BusProperty, Encoding, InstructionSpec, OperandDef, OperandField, OperandKind,
     PropFailure, Property, PropertyCheck,
     bv::{add_with_carry_u32, asr_c_u32, lsl_c_u32, lsr_c_u32, nz_u32, ror_c_u32},
 };
 
-pub(super) use crate::cpu::execute::execute_one;
-pub(super) use crate::cpu::state::CpuState;
+pub(super) use crate::CpuState;
+pub(super) use mimop_cortex_m::v6m::execute::execute_one;
 
-pub use mimop::isa_spec::thumb::{FLAG_C, FLAG_N, FLAG_V, FLAG_Z};
-pub(super) use mimop::isa_spec::thumb::{
+pub use mimop_testkit::isa_spec::thumb::{FLAG_C, FLAG_N, FLAG_V, FLAG_Z};
+pub(super) use mimop_testkit::isa_spec::thumb::{
     REG2_RDN_FIELDS, REG2_RDN_OPERANDS, REG3_FIELDS, REG3_OPERANDS,
 };
 
@@ -106,7 +106,7 @@ pub use system_hint::*;
 /// up at `init_rm`. Properties see `expected = op(init_rm, init_rm)`
 /// which the impl also computes — well-defined under any alias pattern.
 ///
-/// Matches the [`SetupFn`](mimop::isa_spec::SetupFn) signature directly so specs can use
+/// Matches the [`SetupFn`](mimop_testkit::isa_spec::SetupFn) signature directly so specs can use
 /// `setup: setup_reg3` without a per-spec wrapper. The `bus` arg is
 /// unused (this helper only seeds register state).
 pub fn setup_reg3(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
@@ -124,7 +124,7 @@ pub fn setup_reg3(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
 /// - `[2]` initial Rdn value (env, u32)
 /// - `[3]` initial Rm  value (env, u32)
 ///
-/// Matches the [`SetupFn`](mimop::isa_spec::SetupFn) signature directly so specs can use
+/// Matches the [`SetupFn`](mimop_testkit::isa_spec::SetupFn) signature directly so specs can use
 /// `setup: setup_reg2` without a per-spec wrapper.
 pub fn setup_reg2(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let rdn = ops[0] as usize;
@@ -148,7 +148,7 @@ pub fn setup_dest_only_src(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]
 }
 
 /// Shared execute for every Thumb-16 spec: just call the real
-/// [`crate::cpu::execute::execute_one`] with unit context. MockBus's
+/// [`mimop_cortex_m::v6m::execute::execute_one`] with unit context. MockBus's
 /// blanket `impl<Ctx> BusAccessor<Ctx> for MockBus` absorbs the context
 /// type parameter.
 ///

@@ -18,7 +18,7 @@ use super::*;
 // | LDR_SP_IMM8 | 0x9800 | Rt = memory[SP + imm8*4]                        |
 //
 // Encoding-identical between Cortex-M0+ and M33; ported verbatim from
-// soc/rp2040/src/isa_spec/load_store_imm.rs.
+// cpu/cortex-m/tests/isa_m0plus/isa_spec/load_store_imm.rs.
 
 const LDR_IMM5_OP_RT: usize = 0;
 const LDR_IMM5_OP_RN: usize = 1;
@@ -454,7 +454,7 @@ thumb16_spec!(
 // | STRH     | 0x8000 | ×2     | 2 bytes|
 //
 // Encoding-identical between Cortex-M0+ and M33; ported from
-// soc/rp2040/src/isa_spec/load_store_imm.rs.
+// cpu/cortex-m/tests/isa_m0plus/isa_spec/load_store_imm.rs.
 
 const LDST_BH_IMM5_FIELDS: &[OperandField] = &[
     OperandField {

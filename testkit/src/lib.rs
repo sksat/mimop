@@ -11,6 +11,7 @@ pub mod firmware_fixture;
 pub mod firmware_pins;
 pub mod fprime;
 pub mod hubris;
+pub mod isa_spec;
 pub mod os_layer;
 pub mod peripheral;
 pub mod properties;

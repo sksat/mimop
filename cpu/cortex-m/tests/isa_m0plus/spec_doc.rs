@@ -8,7 +8,7 @@
 //! listed). The `--nocapture` runs print the actual Markdown so a human
 //! can sanity-check the rendering.
 
-use mimop_rp2040::isa_spec::{ADDS_REG3, B_COND, B_UNCOND, BL, REV, SUBS_REG3, SXTB, UXTH};
+use crate::isa_spec::{ADDS_REG3, B_COND, B_UNCOND, BL, REV, SUBS_REG3, SXTB, UXTH};
 use mimop_testkit::spec_doc::{format_spec_family_md, format_spec_md};
 
 #[test]

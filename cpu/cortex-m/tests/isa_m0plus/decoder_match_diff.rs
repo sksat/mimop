@@ -1,7 +1,7 @@
 //! Full Thumb-16 sweep: compare `match_word` against `decode_16bit`.
 //!
 //! Goal: prove that the spec-derived encoding matcher
-//! ([`mimop::isa_spec::matcher`]) agrees with the hand-written
+//! ([`mimop_testkit::isa_spec::matcher`]) agrees with the hand-written
 //! decoder over the entire 16-bit instruction space (65,536 words).
 //!
 //! If this test passes, the matcher can be used as:
@@ -11,15 +11,15 @@
 //! If it doesn't, the failures tell us exactly where the spec model
 //! and the decoder diverge — useful diagnostic data.
 
+use crate::CpuState;
+use crate::isa_spec::*;
+use mimop_cortex_m::v6m::decode::{DecodedInsn, InsnKind, decode};
 #[allow(unused_imports)]
-use mimop::isa_spec::matcher::match_entry_with_guard;
-use mimop::isa_spec::matcher::{
+use mimop_testkit::isa_spec::matcher::match_entry_with_guard;
+use mimop_testkit::isa_spec::matcher::{
     CoverageGapReason, MatchEntry, ThumbLookupTable, match_entry, match_entry_annotated,
     match_word, validate_match_set, verify_match_entry_annotations,
 };
-use mimop_rp2040::cpu::decode::{DecodedInsn, InsnKind, decode};
-use mimop_rp2040::cpu::state::CpuState;
-use mimop_rp2040::isa_spec::*;
 use std::time::Instant;
 
 /// Full RP2040 Thumb-16 spec set with guards added as needed for
@@ -156,7 +156,7 @@ const ALL_RP2040_SPECS: &[MatchEntry<CpuState>] = &[
     match_entry(&SEV),
     // The guard excludes the 5 named hints so each keeps its own spec.
     match_entry_with_guard(&NOP_RESERVED, |ops: &[u64]| {
-        ops[mimop_rp2040::isa_spec::NOP_RESERVED_OP_HINT] > 4
+        ops[crate::isa_spec::NOP_RESERVED_OP_HINT] > 4
     }),
     match_entry(&CPSID),
     match_entry(&CPSIE),
@@ -215,9 +215,9 @@ fn full_match_set_is_unambiguous() {
 #[test]
 fn all_spec_names_are_unique() {
     let entries = all_rp2040_specs();
-    let specs: Vec<&mimop::isa_spec::InstructionSpec<CpuState>> =
+    let specs: Vec<&mimop_testkit::isa_spec::InstructionSpec<CpuState>> =
         entries.iter().map(|e| e.spec).collect();
-    let errors = mimop::isa_spec::spec_validator::validate_unique_spec_names(&specs);
+    let errors = mimop_testkit::isa_spec::spec_validator::validate_unique_spec_names(&specs);
     if errors.is_empty() {
         return;
     }
@@ -237,7 +237,9 @@ fn all_spec_names_are_unique() {
 fn all_entries_have_consistent_mask_pattern() {
     let entries = all_rp2040_specs();
     let errors =
-        mimop::isa_spec::spec_validator::validate_match_entry_mask_pattern_consistency(entries);
+        mimop_testkit::isa_spec::spec_validator::validate_match_entry_mask_pattern_consistency(
+            entries,
+        );
     if errors.is_empty() {
         return;
     }
@@ -271,7 +273,7 @@ fn match_word_agrees_with_decoder_on_thumb16() {
 
     for hw in 0u16..=0xFFFF {
         // Skip 32-bit prefixes — those need a hw2 we don't have here.
-        if mimop_rp2040::cpu::decode::is_32bit_prefix(hw) {
+        if mimop_cortex_m::v6m::decode::is_32bit_prefix(hw) {
             continue;
         }
 

@@ -19,7 +19,7 @@ use super::*;
 // | STR_SP_IMM8  | 0x9000 | memory[SP + imm8 * 4] = Rt                  |
 //
 // Encoding-identical between Cortex-M0+ and M33; ported verbatim from
-// soc/rp2040/src/isa_spec/sp_relative.rs. Reuses the existing
+// cpu/cortex-m/tests/isa_m0plus/isa_spec/sp_relative.rs. Reuses the existing
 // prop_branch_sp_both_banks_unchanged / prop_branch_all_gpr_unchanged /
 // prop_inactive_sp_unchanged helpers introduced for branch and stack
 // ports earlier in this Phase.

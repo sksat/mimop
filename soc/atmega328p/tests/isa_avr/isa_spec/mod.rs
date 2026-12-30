@@ -28,16 +28,16 @@
 //! - Skip semantics. ADD never sets `skip_next`.
 
 pub(super) use mimop::bus::{BusAccessor, MockBus};
-pub(super) use mimop::isa_spec::{
+pub(super) use mimop_testkit::isa_spec::{
     BitRange, Encoding, InstructionSpec, OperandDef, OperandField, OperandKind, PropFailure,
     Property, PropertyCheck,
     bv::{add_with_carry_u8, half_borrow_sub_u8, half_carry_add_u8, nz_u8, sub_with_borrow_u8},
 };
 
-pub(super) use crate::bus::{Atmega328pBus, AvrBusCtx};
-pub(super) use crate::cpu::decode::{Decoded, decode};
-pub(super) use crate::cpu::execute::execute;
-pub(super) use crate::cpu::state::{
+pub(super) use mimop_atmega328p::bus::{Atmega328pBus, AvrBusCtx};
+pub(super) use mimop_atmega328p::cpu::decode::{Decoded, decode};
+pub(super) use mimop_atmega328p::cpu::execute::execute;
+pub(super) use mimop_atmega328p::cpu::state::{
     AvrCpuState, SREG_C, SREG_H, SREG_I, SREG_N, SREG_S, SREG_T, SREG_V, SREG_Z,
 };
 
@@ -154,7 +154,7 @@ impl Default for AvrTestState {
 
 // CpuSnapshot impl for PropertyCheck evaluation (runner-only)
 
-impl mimop::isa_spec::CpuSnapshot for AvrTestState {
+impl mimop_testkit::isa_spec::CpuSnapshot for AvrTestState {
     fn pc_byte_addr(&self) -> u64 {
         self.cpu.pc as u64 * 2
     }
@@ -232,7 +232,7 @@ pub(super) fn avr_setup_rd_rr_inner(state: &mut AvrTestState, ops: &[u64], base:
 /// Common execute for every AVR two-register instruction: fetch +
 /// decode the word at `state.cpu.pc`, advance PC per AVR's caller-side
 /// contract, build a fresh [`Atmega328pBus`] mirror of `state.cpu.r`,
-/// call the real [`crate::cpu::execute::execute`], then write back any
+/// call the real [`mimop_atmega328p::cpu::execute::execute`], then write back any
 /// bus-dirty registers into `state.cpu.r[]`.
 ///
 /// Safe to share across specs because none of the currently-covered

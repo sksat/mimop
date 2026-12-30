@@ -18,7 +18,6 @@ pub mod dma;
 pub mod elf;
 pub mod errata;
 pub mod i2c;
-pub mod isa_spec;
 pub mod leniency;
 #[doc(hidden)]
 pub mod lenient_reset_values;

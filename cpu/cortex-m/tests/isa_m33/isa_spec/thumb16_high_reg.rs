@@ -11,7 +11,7 @@ use super::*;
 // ---------------------------------------------------------------------------
 //
 // `010001 op[1:0] D Rm[3:0] Rd_low[2:0]`. Encoding-identical between
-// Cortex-M0+ and M33; ported from soc/rp2040/src/isa_spec/high_reg.rs.
+// Cortex-M0+ and M33; ported from cpu/cortex-m/tests/isa_m0plus/isa_spec/high_reg.rs.
 //
 // Operand fields restrict Rd / Rn / Rm to r0..=r12 to keep PC-write
 // (branch) and SP/LR-bank routing out of scope.

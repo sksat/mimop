@@ -101,7 +101,7 @@ avr_rd_rr_spec!(AVR_ADD, "AVR ADD (Rd, Rr)", 0x0C00, AVR_ADD_PROPERTIES);
 //   C = !Rd7·Rr7 + Rr7·R7 + R7·!Rd7                (unsigned borrow)
 // Critical contrast with RP2040 SUBS: AVR `C = 1` on subtract means
 // *borrow happened*, opposite of ARM's "no borrow" convention. See
-// `core/src/isa_spec/bv.rs::sub_with_borrow_u8` for the helper the
+// `testkit/src/isa_spec/bv.rs::sub_with_borrow_u8` for the helper the
 // properties call.
 
 const AVR_SUB_PROPERTIES: &[Property<AvrTestState>] = &[

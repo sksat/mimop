@@ -1,8 +1,7 @@
 //! Phase S-2 Steps 10-11 — Thumb-16 shift (immediate) and add/sub/mov/cmp
 //! immediate-form spec drivers.
 
-mod common;
-use common::*;
+use crate::common::*;
 
 // Phase S-2 Step 10 — Thumb-16 shift (immediate) and add/sub (imm3)
 // ---------------------------------------------------------------------------

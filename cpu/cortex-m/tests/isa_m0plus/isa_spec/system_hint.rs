@@ -10,8 +10,8 @@ use super::*;
 // |----------|----------|---------------------------------------|
 // | NOP      | 0xBF00   | no state change                       |
 // | YIELD    | 0xBF10   | no state change                       |
-// | WFE      | 0xBF20   | state.update_request(CpuState::WFE_REQUEST, true            |
-// | SEV      | 0xBF40   | state.update_request(CpuState::SEV_REQUEST, true            |
+// | WFE      | 0xBF20   | state.update_request(crate::CoreState::WFE_REQUEST, true            |
+// | SEV      | 0xBF40   | state.update_request(crate::CoreState::SEV_REQUEST, true            |
 // | CPSIE    | 0xB662   | state.primask = false                 |
 // | CPSID    | 0xB672   | state.primask = true                  |
 //
@@ -72,12 +72,16 @@ fn prop_no_system_state_change(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.has_request(CpuState::WFE_REQUEST) != post.has_request(CpuState::WFE_REQUEST) {
+    if pre.has_request(crate::CoreState::WFE_REQUEST)
+        != post.has_request(crate::CoreState::WFE_REQUEST)
+    {
         return Err(PropFailure::new(
             "no-effect spec must not change wfe_requested",
         ));
     }
-    if pre.has_request(CpuState::SEV_REQUEST) != post.has_request(CpuState::SEV_REQUEST) {
+    if pre.has_request(crate::CoreState::SEV_REQUEST)
+        != post.has_request(crate::CoreState::SEV_REQUEST)
+    {
         return Err(PropFailure::new(
             "no-effect spec must not change sev_requested",
         ));
@@ -100,7 +104,7 @@ fn prop_wfe_sets_wfe_requested(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if post.has_request(CpuState::WFE_REQUEST) {
+    if post.has_request(crate::CoreState::WFE_REQUEST) {
         Ok(())
     } else {
         Err(PropFailure::new("WFE must set wfe_requested = true"))
@@ -112,7 +116,9 @@ fn prop_wfe_preserves_others(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.has_request(CpuState::SEV_REQUEST) != post.has_request(CpuState::SEV_REQUEST) {
+    if pre.has_request(crate::CoreState::SEV_REQUEST)
+        != post.has_request(crate::CoreState::SEV_REQUEST)
+    {
         return Err(PropFailure::new("WFE must not change sev_requested"));
     }
     if pre.primask != post.primask {
@@ -126,7 +132,7 @@ fn prop_sev_sets_sev_requested(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if post.has_request(CpuState::SEV_REQUEST) {
+    if post.has_request(crate::CoreState::SEV_REQUEST) {
         Ok(())
     } else {
         Err(PropFailure::new("SEV must set sev_requested = true"))
@@ -138,7 +144,9 @@ fn prop_sev_preserves_others(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.has_request(CpuState::WFE_REQUEST) != post.has_request(CpuState::WFE_REQUEST) {
+    if pre.has_request(crate::CoreState::WFE_REQUEST)
+        != post.has_request(crate::CoreState::WFE_REQUEST)
+    {
         return Err(PropFailure::new("SEV must not change wfe_requested"));
     }
     if pre.primask != post.primask {
@@ -176,12 +184,16 @@ fn prop_cpsi_preserves_event_state(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    if pre.has_request(CpuState::WFE_REQUEST) != post.has_request(CpuState::WFE_REQUEST) {
+    if pre.has_request(crate::CoreState::WFE_REQUEST)
+        != post.has_request(crate::CoreState::WFE_REQUEST)
+    {
         return Err(PropFailure::new(
             "CPSIE/CPSID must not change wfe_requested",
         ));
     }
-    if pre.has_request(CpuState::SEV_REQUEST) != post.has_request(CpuState::SEV_REQUEST) {
+    if pre.has_request(crate::CoreState::SEV_REQUEST)
+        != post.has_request(crate::CoreState::SEV_REQUEST)
+    {
         return Err(PropFailure::new(
             "CPSIE/CPSID must not change sev_requested",
         ));
@@ -224,8 +236,8 @@ const SYS_OP_INIT_PRIMASK: usize = 2;
 /// Seed the three system flags from env operands. Used by all six
 /// no-operand system specs.
 fn seed_system_state(state: &mut CpuState, ops: &[u64]) {
-    state.update_request(CpuState::WFE_REQUEST, ops[SYS_OP_INIT_WFE] != 0);
-    state.update_request(CpuState::SEV_REQUEST, ops[SYS_OP_INIT_SEV] != 0);
+    state.update_request(crate::CoreState::WFE_REQUEST, ops[SYS_OP_INIT_WFE] != 0);
+    state.update_request(crate::CoreState::SEV_REQUEST, ops[SYS_OP_INIT_SEV] != 0);
     state.primask = ops[SYS_OP_INIT_PRIMASK] != 0;
 }
 
@@ -431,8 +443,8 @@ const CPS_OPERANDS: &[OperandDef] = &[
 /// declared next to `CPS_OPERANDS`.
 fn setup_cps(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
     let _aif_mask = ops[CPS_OP_AIF_MASK]; // unused: PRIMASK toggle ignores AIF on M0+
-    state.update_request(CpuState::WFE_REQUEST, ops[CPS_OP_INIT_WFE] != 0);
-    state.update_request(CpuState::SEV_REQUEST, ops[CPS_OP_INIT_SEV] != 0);
+    state.update_request(crate::CoreState::WFE_REQUEST, ops[CPS_OP_INIT_WFE] != 0);
+    state.update_request(crate::CoreState::SEV_REQUEST, ops[CPS_OP_INIT_SEV] != 0);
     state.primask = ops[CPS_OP_INIT_PRIMASK] != 0;
 }
 
@@ -504,8 +516,14 @@ const NOP_RESERVED_OPERANDS: &[OperandDef] = &[
 /// any pre-state (it's just an encoding bit pattern); env operands at
 /// indices 1..4 seed the system flags via `NOP_RESERVED_OP_*`.
 fn setup_nop_reserved(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    state.update_request(CpuState::WFE_REQUEST, ops[NOP_RESERVED_OP_INIT_WFE] != 0);
-    state.update_request(CpuState::SEV_REQUEST, ops[NOP_RESERVED_OP_INIT_SEV] != 0);
+    state.update_request(
+        crate::CoreState::WFE_REQUEST,
+        ops[NOP_RESERVED_OP_INIT_WFE] != 0,
+    );
+    state.update_request(
+        crate::CoreState::SEV_REQUEST,
+        ops[NOP_RESERVED_OP_INIT_SEV] != 0,
+    );
     state.primask = ops[NOP_RESERVED_OP_INIT_PRIMASK] != 0;
 }
 

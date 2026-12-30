@@ -301,8 +301,8 @@ fn prop_inactive_sp_unchanged(
     post: &CpuState,
     _ops: &[u64],
 ) -> Result<(), PropFailure> {
-    let active_is_msp =
-        pre.reg.mode == crate::cpu::state::ExecMode::Handler || pre.reg.control & 0x02 == 0;
+    let active_is_msp = pre.reg.mode == mimop_cortex_m::v6m::state::ExecMode::Handler
+        || pre.reg.control & 0x02 == 0;
     if active_is_msp {
         if pre.reg.sp_process != post.reg.sp_process {
             return Err(PropFailure::new(

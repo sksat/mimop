@@ -974,7 +974,7 @@ fn execute_thumb16_bfi_bfc(state: &mut CpuState, bus: &mut MockBus) {
     let pc_before = state.reg.pc();
     match execute_one(state, bus, &()) {
         Ok(()) => {}
-        Err(crate::cpu::execute::CpuError::UndefinedInstruction { .. }) => {
+        Err(mimop_cortex_m::v7m::execute::CpuError::UndefinedInstruction { .. }) => {
             state.reg.set_pc(pc_before.wrapping_add(4));
         }
         Err(e) => panic!("unexpected execute error for BFI/BFC runner: {e:?}"),

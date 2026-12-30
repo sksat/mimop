@@ -1,8 +1,7 @@
 //! Phase S-2 Steps 18-20, 22 — Thumb-16 extend/reverse, system/hint,
 //! high-register operations, and Thumb-2 memory/instruction barriers.
 
-mod common;
-use common::*;
+use crate::common::*;
 
 // Phase S-2 Step 18 — Thumb-16 Extend / Reverse
 // ---------------------------------------------------------------------------
@@ -406,8 +405,8 @@ fn barriers_preserve_all_flags_and_regs() {
         state.reg.apsr.z = true;
         state.reg.apsr.c = true;
         state.reg.apsr.v = true;
-        state.set_request(CpuState::WFE_REQUEST);
-        state.set_request(CpuState::SEV_REQUEST);
+        state.set_request(crate::CoreState::WFE_REQUEST);
+        state.set_request(crate::CoreState::SEV_REQUEST);
         state.primask = true;
         let pre_r = state.reg.r;
         execute_one(&mut state, &mut bus, &()).unwrap();
@@ -418,11 +417,11 @@ fn barriers_preserve_all_flags_and_regs() {
         assert!(state.reg.apsr.c, "{name} must preserve C=true");
         assert!(state.reg.apsr.v, "{name} must preserve V=true");
         assert!(
-            state.has_request(CpuState::WFE_REQUEST),
+            state.has_request(crate::CoreState::WFE_REQUEST),
             "{name} must preserve wfe_requested"
         );
         assert!(
-            state.has_request(CpuState::SEV_REQUEST),
+            state.has_request(crate::CoreState::SEV_REQUEST),
             "{name} must preserve sev_requested"
         );
         assert!(state.primask, "{name} must preserve PRIMASK");

@@ -97,7 +97,7 @@ reg3_spec!(
 // Key contrast vs ADDS: ARM's C flag on SUBS is the *carry-out* of the
 // AddWithCarry formulation, which equals "no borrow" (C=1 when the
 // subtraction did NOT underflow). This is the opposite semantic of
-// AVR's SUB C flag — see `core/src/isa_spec/bv.rs::sub_with_borrow_u8`.
+// AVR's SUB C flag — see `testkit/src/isa_spec/bv.rs::sub_with_borrow_u8`.
 
 const SUBS_REG3_PROPERTIES: &[Property<CpuState>] = &[
     Property {

@@ -2,7 +2,7 @@
 //! TOML fixtures, the Layer 1 [`InstructionSpec`], and the real
 //! [`execute_one`] implementation (DESIGN.md §13.7 "三方比較").
 //!
-//! For each ADDS reg3 fixture case in `tests/fixtures/cpu/add.toml`:
+//! For each ADDS reg3 fixture case in `../../soc/rp2040/tests/fixtures/cpu/add.toml`:
 //!
 //! 1. **`impl ↔ spec`**: run `execute_one` on the pre-state, then
 //!    evaluate every `ADDS_REG3.properties.check(&pre, &impl_post,
@@ -45,10 +45,10 @@
 //! other ADDS forms (imm3, imm8, SP-relative), so adding more
 //! ADDS_REG3 TOML cases in the future will automatically pick them up.
 
+use crate::CpuState;
+use crate::isa_spec::ADDS_REG3;
 use mimop::bus::MockBus;
-use mimop_rp2040::cpu::execute::execute_one;
-use mimop_rp2040::cpu::state::CpuState;
-use mimop_rp2040::isa_spec::ADDS_REG3;
+use mimop_cortex_m::v6m::execute::execute_one;
 use mimop_testkit::cpu_fixture::{self, CpuTestCase, load_cpu_tests};
 
 const BUS_BASE: u32 = 0x2000_0000;
@@ -62,7 +62,7 @@ const BUS_SIZE: usize = 0x4000;
 /// vector in the shape that `ADDS_REG3.properties` expects:
 ///
 ///   `[rd, rn, rm, init_rn, init_rm]` — matching
-///   `soc/rp2040/src/isa_spec.rs::ADDS_REG3_OPERANDS`.
+///   `mimop_testkit::isa_spec::thumb::REG3_OPERANDS`.
 ///
 /// Returns `None` for any other ADDS form (imm3, imm8, SP-relative)
 /// or any other instruction. Silent-skip so callers iterate every
@@ -108,13 +108,8 @@ fn fixture_reg(state: &cpu_fixture::CpuState, idx: usize) -> Option<u32> {
 /// Build a concrete `CpuState` from a TOML `initial` block. Sets PC,
 /// SP, registers, and flags. Unspecified fields keep their defaults.
 fn build_pre_state(tc: &CpuTestCase) -> (CpuState, MockBus) {
-    let mut state = CpuState {
-        reg: mimop_rp2040::cpu::state::Registers {
-            sp_main: 0x2004_0000,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let mut state = CpuState::default();
+    state.reg.sp_main = 0x2004_0000;
     let init = &tc.initial;
     // Low registers (ADDS reg3 uses r0-r7, higher registers are handled
     // for completeness so the same helper can serve future specs).
@@ -248,7 +243,7 @@ fn build_toml_post_state(pre: &CpuState, tc: &CpuTestCase) -> CpuState {
 
 /// `extract_adds_reg3_operands` hardcodes the operand vector order
 /// `[Rd, Rn, Rm, init_Rn, init_Rm]` by pushing values in that order. If
-/// someone reorders `ADDS_REG3_OPERANDS` in `soc/rp2040/src/isa_spec.rs`
+/// someone reorders `REG3_OPERANDS` in `testkit/src/isa_spec/thumb.rs`
 /// (or renames the encoded operands), the bridge test would silently
 /// produce wrong-but-compiling operand vectors. This guard pins the
 /// layout at test time so a rename surfaces as a clear failure in this
@@ -318,7 +313,8 @@ fn property_check_rejects_bad_toml_expected() {
 
 #[test]
 fn three_way_adds_reg3_from_add_toml() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cpu/add.toml");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../soc/rp2040/tests/fixtures/cpu/add.toml");
     let content = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("failed to read {}: {}", path.display(), e));
     let file = load_cpu_tests(&content)

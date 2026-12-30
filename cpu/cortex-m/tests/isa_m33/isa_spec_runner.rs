@@ -1,18 +1,8 @@
-//! Phase S-2 PoC: drive the RP2350 Thumb-16 `UXTB Rd, Rm`
-//! [`InstructionSpec`] through the proptest runner.
-//!
-//! Pair with [`soc/rp2040/tests/isa_spec_runner.rs`]: same runner, same
-//! `InstructionSpec<S>` shape, different ISA (Cortex-M33 vs M0+). The
-//! purpose is to prove that the Layer 1 runner built in S-1 transfers
-//! cleanly to a second ARM variant without any runner-side changes.
-//!
-//! UXTB is deliberately simple (no flag updates, no bus access) so the
-//! test isolates the IR + runner plumbing from instruction-specific
-//! edge cases.
+//! Cortex-M33 instruction properties with MockBus.
 //!
 //! # Why there is no drift guard here (unlike AVR ADD)
 //!
-//! The AVR sibling test (`soc/atmega328p/tests/isa_spec_runner.rs`) has
+//! The AVR sibling test (`soc/atmega328p/tests/isa_avr/isa_spec_runner.rs`) has
 //! a 1024-combination drift guard because `setup_avr_add` hand-assembles
 //! the instruction word into `state.flash[0..2]` in parallel with the
 //! runner's MockBus-side assembly, creating two independent sources of
@@ -21,9 +11,9 @@
 //! where the runner's `write_instruction_word` already put them. Single
 //! source of truth, no drift possible.
 
-use mimop::isa_spec::spec_validator;
-use mimop_rp2350::cpu::state::CpuState;
-use mimop_rp2350::isa_spec::*;
+use crate::CpuState;
+use crate::isa_spec::*;
+use mimop_testkit::isa_spec::spec_validator;
 use mimop_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
 /// Fresh CPU state with PC pointing into the runner's RAM window, SP at

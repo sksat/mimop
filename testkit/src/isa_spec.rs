@@ -20,7 +20,7 @@
 //!   Each SoC builds its own `InstructionSpec<S>` values; runners are
 //!   instantiated per SoC.
 //!
-//! # Example skeleton (see `soc/rp2040/src/isa_spec/` for live code)
+//! # Example skeleton (see `cpu/cortex-m/tests/isa_m0plus/isa_spec/` for live code)
 //!
 //! ```ignore
 //! use crate::isa_spec::{Encoding, InstructionSpec, OperandDef, Property};
@@ -127,7 +127,7 @@ pub enum OperandKind {
 /// **Discipline**: MUST be a `fn` pointer (top-level function or
 /// non-capturing closure coerced to `fn`). Capturing closures are rejected
 /// at the type level because `fn` pointer types forbid environment capture.
-pub type SetupFn<S> = fn(state: &mut S, bus: &mut crate::bus::MockBus, operands: &[u64]);
+pub type SetupFn<S> = fn(state: &mut S, bus: &mut mimop::bus::MockBus, operands: &[u64]);
 
 /// Execute callback: runs the real CPU execute function on `state`.
 ///
@@ -140,7 +140,7 @@ pub type SetupFn<S> = fn(state: &mut S, bus: &mut crate::bus::MockBus, operands:
 /// internally when calling into the real `execute_one` / `execute`.
 /// Bus-context-dependent instructions (SIO, ArbitratedBus-specific cases)
 /// are excluded from Layer 1 and validated elsewhere.
-pub type ExecuteFn<S> = fn(state: &mut S, bus: &mut crate::bus::MockBus);
+pub type ExecuteFn<S> = fn(state: &mut S, bus: &mut mimop::bus::MockBus);
 
 /// Property check callback: verifies a single semantic invariant of the
 /// instruction.
@@ -156,11 +156,11 @@ pub type PropertyCheckFn<S> = fn(pre: &S, post: &S, operands: &[u64]) -> Result<
 /// Bus-observing property check callback.
 ///
 /// Like [`PropertyCheckFn`], but additionally receives a reference to the
-/// post-execute [`MockBus`](crate::bus::MockBus) so the property can inspect memory state. Used
+/// post-execute [`MockBus`](mimop::bus::MockBus) so the property can inspect memory state. Used
 /// by store instruction specs (STR, STRB, STRH) to verify that the correct
 /// value was written at the correct address.
 ///
-/// The post-bus is the same [`MockBus`](crate::bus::MockBus) that `execute` wrote into — **not** a
+/// The post-bus is the same [`MockBus`](mimop::bus::MockBus) that `execute` wrote into — **not** a
 /// snapshot. It is passed as a shared reference so bus-observing properties
 /// cannot mutate it. Pre-bus is not provided because the pre-state is
 /// deterministic from the operand values and setup convention; if a future
@@ -171,14 +171,14 @@ pub type PropertyCheckFn<S> = fn(pre: &S, post: &S, operands: &[u64]) -> Result<
 pub type BusPropertyCheckFn<S> = fn(
     pre: &S,
     post: &S,
-    post_bus: &crate::bus::MockBus,
+    post_bus: &mimop::bus::MockBus,
     operands: &[u64],
 ) -> Result<(), PropFailure>;
 
 /// A bus-observing property of an instruction.
 ///
 /// Structurally identical to [`Property`] but with a wider check signature
-/// that includes the post-execute [`MockBus`](crate::bus::MockBus). This is a **sidecar** type:
+/// that includes the post-execute [`MockBus`](mimop::bus::MockBus). This is a **sidecar** type:
 /// it is NOT embedded in [`InstructionSpec`] (which would require updating
 /// all existing specs). Instead, the runner's `run_with_bus` function
 /// accepts an extra `&[BusProperty<S>]` slice alongside the spec.
@@ -452,7 +452,7 @@ pub trait CpuSnapshot {
 /// Instructions that are **excluded** from Layer 1 MockBus-fixed testing.
 ///
 /// The Layer 1 runner (DESIGN.md §13.7 / §17 B)
-/// uses [`MockBus`](crate::bus::MockBus) with the blanket
+/// uses [`MockBus`](mimop::bus::MockBus) with the blanket
 /// `impl<Ctx> BusAccessor<Ctx> for MockBus`. MockBus provides a flat
 /// byte-addressed RAM region `[base_address, base_address + size)`
 /// configured by the runner; accesses outside this window return

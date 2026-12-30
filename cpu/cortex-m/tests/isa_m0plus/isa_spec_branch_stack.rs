@@ -1,8 +1,7 @@
 //! Phase S-2 Steps 23-27 — Thumb-16 branch family (BX/BLX/B uncond/B<cond>/BL)
 //! and stack/multi-register PUSH/POP/LDM/STM.
 
-mod common;
-use common::*;
+use crate::common::*;
 
 // Phase S-2 Step 23 — Thumb-16 Branch family (BX, BLX, B uncond)
 // ---------------------------------------------------------------------------

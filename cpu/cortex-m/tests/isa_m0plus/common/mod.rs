@@ -1,19 +1,8 @@
-//! Shared helpers for `isa_spec_*` integration tests.
-//!
-//! Re-exports the spec consts, runner types, and `init_rp2040_state()`
-//! helper so each split test file can do `mod common; use common::*;`
-//! without duplicating imports.
-
-// Each split test file is its own integration-test binary and uses only
-// a subset of these re-exports; suppress the noise rather than duplicate
-// per-file selective `use` lists.
-#![allow(unused_imports)]
-
+pub use crate::CpuState;
+pub use crate::isa_spec::*;
 pub use mimop::bus::{BusAccessor, MockBus};
-pub use mimop::isa_spec::spec_validator;
-pub use mimop_rp2040::cpu::execute::execute_one;
-pub use mimop_rp2040::cpu::state::CpuState;
-pub use mimop_rp2040::isa_spec::*;
+pub use mimop_cortex_m::v6m::execute::execute_one;
+pub use mimop_testkit::isa_spec::spec_validator;
 pub use mimop_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};
 
 /// Fresh CPU state with PC pointing into the runner's RAM window and

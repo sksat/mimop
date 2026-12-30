@@ -192,7 +192,7 @@ pub const BL: InstructionSpec<CpuState> = InstructionSpec {
 //
 // Direct branches that write PC unconditionally (or, for B<cond>, fall
 // through to PC + 2 when the condition fails).  Encoding-identical
-// between Cortex-M0+ and M33 — ported from soc/rp2040/src/isa_spec/branch.rs.
+// between Cortex-M0+ and M33 — ported from cpu/cortex-m/tests/isa_m0plus/isa_spec/branch.rs.
 //
 // | Mnemonic | Base   | Operation                                       |
 // |----------|--------|-------------------------------------------------|

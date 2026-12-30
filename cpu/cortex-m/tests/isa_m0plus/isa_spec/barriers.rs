@@ -58,8 +58,8 @@ const BARRIER_OP_INIT_SEV: usize = 1;
 const BARRIER_OP_INIT_PRIMASK: usize = 2;
 
 fn setup_barrier(state: &mut CpuState, _bus: &mut MockBus, ops: &[u64]) {
-    state.update_request(CpuState::WFE_REQUEST, ops[BARRIER_OP_INIT_WFE] != 0);
-    state.update_request(CpuState::SEV_REQUEST, ops[BARRIER_OP_INIT_SEV] != 0);
+    state.update_request(crate::CoreState::WFE_REQUEST, ops[BARRIER_OP_INIT_WFE] != 0);
+    state.update_request(crate::CoreState::SEV_REQUEST, ops[BARRIER_OP_INIT_SEV] != 0);
     state.primask = ops[BARRIER_OP_INIT_PRIMASK] != 0;
 }
 
@@ -77,10 +77,14 @@ fn prop_barrier_no_state_change(
     if pre.reg.lr != post.reg.lr {
         return Err(PropFailure::new("barrier must not modify LR"));
     }
-    if pre.has_request(CpuState::WFE_REQUEST) != post.has_request(CpuState::WFE_REQUEST) {
+    if pre.has_request(crate::CoreState::WFE_REQUEST)
+        != post.has_request(crate::CoreState::WFE_REQUEST)
+    {
         return Err(PropFailure::new("barrier must not modify wfe_requested"));
     }
-    if pre.has_request(CpuState::SEV_REQUEST) != post.has_request(CpuState::SEV_REQUEST) {
+    if pre.has_request(crate::CoreState::SEV_REQUEST)
+        != post.has_request(crate::CoreState::SEV_REQUEST)
+    {
         return Err(PropFailure::new("barrier must not modify sev_requested"));
     }
     if pre.primask != post.primask {

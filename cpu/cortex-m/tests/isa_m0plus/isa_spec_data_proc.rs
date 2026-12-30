@@ -4,8 +4,7 @@
 //! original Phase S-1 PoC docstring; this file now hosts only the
 //! arith/logic/compare/shift register-form spec drivers.
 
-mod common;
-use common::*;
+use crate::common::*;
 
 #[test]
 fn adds_reg3_spec_validates() {

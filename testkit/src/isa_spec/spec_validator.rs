@@ -479,10 +479,10 @@ pub fn validate_match_entry_mask_pattern_consistency<S>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bus::MockBus;
     use crate::isa_spec::{
         BitRange, Encoding, InstructionSpec, OperandDef, OperandField, Property, PropertyCheck,
     };
+    use mimop::bus::MockBus;
 
     // A minimal well-formed spec over an opaque state type, used as the
     // baseline: each test tweaks one field to trigger one specific error.

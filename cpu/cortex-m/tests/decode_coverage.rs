@@ -4,15 +4,13 @@
 //! The words come from the GNU assembler, so they do not share a
 //! misreading of the manual with the decoder.
 
-use mimop::bus::BusAccessor;
+#[path = "support/secure_m33.rs"]
+mod secure_m33;
 use mimop_cortex_m::v6m;
-use mimop_cortex_m::v7m::cortex_m33::CortexM33CoprocFault;
 use mimop_cortex_m::v7m::decode::{DecodedInsn, is_32bit_prefix};
 use mimop_cortex_m::v7m::decode_cache::decode_for;
-use mimop_cortex_m::v7m::execute::CpuError;
-use mimop_cortex_m::v7m::profile::V7mProfile;
-use mimop_cortex_m::v7m::state::CpuState;
-use mimop_cortex_m::v7m::{CortexM3, CortexM4F, CortexM7, FpExtension, MainlineArch};
+use mimop_cortex_m::v7m::{CortexM3, CortexM4F, CortexM7};
+use secure_m33::SecureM33;
 use std::collections::{BTreeMap, HashMap};
 use std::process::Command;
 
@@ -120,30 +118,6 @@ fn mainline(insn: DecodedInsn, hw2: Option<u16>) -> Outcome {
             Outcome::Refused
         }
         insn => Outcome::Operation(format!("{insn:?}")),
-    }
-}
-
-/// The M33 of the RP2350 without its coprocessors. The `CortexM33` of the
-/// crate has no Security extension.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct SecureM33;
-
-impl V7mProfile for SecureM33 {
-    const SECURE: bool = true;
-    const ARCH: MainlineArch = MainlineArch::V8MMainline;
-    const FPU: FpExtension = FpExtension::FPv5Sp;
-    type CoprocState = ();
-    type CoprocFaultKind = CortexM33CoprocFault;
-    type Ports<'a> = ();
-
-    fn coproc_execute<Ctx, B: BusAccessor<Ctx>>(
-        _: &mut CpuState<Self>,
-        _: &mut B,
-        _: &Ctx,
-        _: &mut (),
-        _: &DecodedInsn,
-    ) -> Result<bool, CpuError<Self>> {
-        unreachable!("the test only decodes")
     }
 }
 
