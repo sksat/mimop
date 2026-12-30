@@ -72,6 +72,7 @@ fn sdk_dormant_pin() {
     s.load_elf(&elf).unwrap();
     s.run_until(Tick(3000000));
     assert!(s.is_dormant(), "{:?}", s.halt_reason());
+    let mut s = s.fork().unwrap();
     s.set_gpio_drive(4, 4);
     s.run_until(Tick(5000000));
     assert!(s.resolved_gpio.is_output_high(25), "{:?}", s.halt_reason());

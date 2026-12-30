@@ -35,6 +35,9 @@ pub struct CoreSnapshot {
 pub struct Snapshot {
     pub label: String,
     pub tick: Tick,
+    pub dormant: mimop_rp_common::Dormant,
+    pub sleep: bool,
+    pub enabled: [u32; 2],
     /// Snapshot records identity and peripheral state, not the ROM/flash arrays.
     pub boot_rom_sha256: Option<String>,
     /// Flash protocol state, including write enable and modification generation.
@@ -177,6 +180,9 @@ impl SnapshotRecorder {
         self.snapshots.push(Snapshot {
             label: label.to_string(),
             tick: sys.current_tick,
+            dormant: sys.periph.xosc.power,
+            sleep: sys.in_deep_sleep(),
+            enabled: [sys.periph.clocks.read(0xb0), sys.periph.clocks.read(0xb4)],
             boot_rom_sha256: match sys.boot_mode() {
                 crate::bootrom::BootMode::DirectElf => None,
                 crate::bootrom::BootMode::RomFlash(rom) => Some(rom.sha256_hex().to_owned()),

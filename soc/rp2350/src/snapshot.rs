@@ -445,6 +445,7 @@ impl SysTickSnapshot {
 pub struct Snapshot {
     pub label: String,
     pub tick: Tick,
+    pub dormant: mimop_rp_common::Dormant,
     /// Construction-time silicon selection affects SYSINFO and ROM reads.
     pub variant: crate::errata::ChipVariant,
     /// Resolved errata affect later peripheral behaviour.
@@ -629,6 +630,7 @@ impl SnapshotRecorder {
         self.snapshots.push(Snapshot {
             label: label.to_string(),
             tick: sys.current_tick(),
+            dormant: sys.periph.sysctrl.xosc.power,
             variant: sys.variant(),
             errata: *sys.errata(),
             sysctrl: sys.periph.sysctrl.clone(),

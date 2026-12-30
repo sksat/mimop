@@ -3063,7 +3063,7 @@ impl Rp2350System {
     }
 
     pub(crate) fn uart_stopped(&self, index: u8) -> bool {
-        index < 2 && (self.is_dormant())
+        index < 2 && self.is_dormant()
     }
     pub fn is_dormant(&self) -> bool {
         self.periph.sysctrl.xosc.power != mimop_rp_common::Dormant::Running
