@@ -922,15 +922,19 @@ impl Atmega328pSystem {
                 };
                 let entry = cache.get(pc, packed);
                 let Decoded { insn, words } = entry.decoded;
-                if !entry.always_eligible && !decode_cache::eligible(entry.class, insn, cpu) {
-                    break 'window WindowExit::NotEligible(entry.decoded);
+                if entry.class != Class::Pure {
+                    if entry.class == Class::CpuIo {
+                        cpu.pc += words as u32;
+                        tick += u64::from(Self::cpu_io(cpu, insn).unwrap().cycles);
+                        window_insns += 1;
+                        continue;
+                    }
+                    if !decode_cache::eligible(entry.class, insn, cpu) {
+                        break 'window WindowExit::NotEligible(entry.decoded);
+                    }
                 }
                 cpu.pc += words as u32;
-                let result = if entry.class == Class::CpuIo {
-                    Ok(Self::cpu_io(cpu, insn).unwrap())
-                } else {
-                    execute::execute_inline(cpu, bus, &AvrBusCtx, flash, insn)
-                };
+                let result = execute::execute_inline(cpu, bus, &AvrBusCtx, flash, insn);
                 let ExecResult { cycles, skip_next } = match result {
                     Ok(result) => result,
                     Err(e) => {
