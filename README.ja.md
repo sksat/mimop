@@ -63,7 +63,7 @@ Hello from mimop!
 
 | | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411 / F446 | STM32 L476 | STM32 H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 ❌ | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 |
+| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 🟡 | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 |
 | Instruction set | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DSP instructions | · | · | ✅ | · | · | ✅ | ✅ | ✅ |
 | FPU | · | · | ✅ | · | · | ✅ | ✅ | ✅ |

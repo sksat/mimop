@@ -87,9 +87,13 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
 
 ## RP2350
 
-- The Arm cores run in the Secure state, with DSP and single-precision FPU.
-  The RISC-V cores and Non-secure code are not emulated.
-- pico-sdk 2.3.1 firmware runs unmodified. Embassy has not been tried.
+- The Cortex-M33 cores run in the Secure state, with DSP and single-precision
+  FPU. Non-secure code is not emulated.
+- A RISC-V ELF runs on one Hazard3 core, started without the boot ROM. It halts
+  with the reason when it needs an interrupt, sleep, the machine timer, a boot
+  ROM function or the second core.
+- On the Cortex-M33, pico-sdk 2.3.1 firmware runs unmodified. Embassy has not
+  been tried.
 - PIO runs the RP2040 instruction set. The RP2350 additions (new instructions,
   `GPIOBASE` for GPIO 16–47, random access to the RX FIFO) are missing.
 - The double-precision coprocessor covers part of its operations. HSTX lacks
