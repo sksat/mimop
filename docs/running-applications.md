@@ -41,7 +41,9 @@ system can control the emulated board from a browser.
 MIMOP_ZEPHYR_PYTHON=/tmp/fp/bin/python scripts/fprime-gds.sh pico2
 ```
 
-The page opens at <http://127.0.0.1:5000/>. Commands, events and telemetry work.
+The page opens at <http://127.0.0.1:5000/>. With `--web` after the board name, mimop
+also prints the address of a page that shows the board and its UART.
+Commands, events and telemetry work.
 Files, sequences and parameters do not: the deployment has no components for
 them, although the ground system reports an upload as `FINISHED`. Events from the
 first second are missing, because the ground system is not ready for them yet.

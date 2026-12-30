@@ -163,9 +163,10 @@ Operating systems and frameworks tested on each board:
 
 On the Pico, Tock was tested with its console moved from USB to UART0.
 
-The F Prime ground system (GDS) sends a command to F Prime on an emulated Pico 2:
+The F Prime ground system (GDS) sends a command to F Prime on an emulated Pico 2.
+mimop shows the bytes on its UART:
 
-![The GDS page: a command is sent, the events of its receipt and completion appear, and the telemetry values update](assets/demo/fprime.gif)
+![The GDS page beside mimop: a command is sent and appears in the terminal, then its events and the telemetry values appear in the GDS](assets/demo/fprime.gif)
 
 [Running real-world applications](https://github.com/sksat/mimop/blob/main/docs/running-applications.md) explains how to
 build and run applications for Zephyr, F Prime and Hubris.

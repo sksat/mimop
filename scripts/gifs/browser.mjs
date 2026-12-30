@@ -6,7 +6,8 @@
 //   node scripts/gifs/browser.mjs fprime      # assets/demo/fprime.gif, needs MIMOP_ZEPHYR_PYTHON of scripts/fprime-gds.sh
 //
 // Needs ffmpeg and the Chromium of Playwright. PORT picks the port of the server, and
-// SERVING=1 records one that already runs there.
+// SERVING=1 records one that already runs there. BESIDE is then the address of the page
+// that a scene shows on the right.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -136,11 +137,11 @@ async function fprime(page) {
   await expect(page.getByRole("heading", { name: /CMD_NO_OP_STRING/ })).toBeVisible();
   await page.waitForTimeout(900);
   await click(page, page.getByRole("button", { name: "Send Command" }));
-  await page.waitForTimeout(1500);
-  await click(page, tab("Events"));
+  await page.waitForTimeout(2500);
+  await click(page, tab("Evn"));
   await expect(events.filter({ hasText: "CMD_NO_OP_STRING completed" })).toBeVisible();
   await page.waitForTimeout(3500);
-  await click(page, tab("Channels"));
+  await click(page, tab("Chn"));
   await page.waitForTimeout(4000);
 }
 
@@ -152,56 +153,107 @@ const scenes = {
   overview: { ...webUi, play: overview },
   browser: { ...webUi, play: game },
   fprime: {
-    server: ["scripts/fprime-gds.sh", ["pico2", "--skip-browser-open", "--gui-port", port], root],
-    ready: (page) => page.getByText("Commanding").first(),
+    server: ["scripts/fprime-gds.sh", ["pico2", "--web", "--skip-browser-open", "--gui-port", port], root],
+    ready: (page) => page.getByRole("textbox", { name: /^Command string/ }),
     play: fprime,
+    title: "F Prime GDS",
+    size: { width: 760, height: 780 },
+    beside: {
+      title: "mimop",
+      size: { width: 1040, height: 780 },
+      async prepare(page) {
+        await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Running");
+        await page.getByRole("button", { name: "Hex", exact: true }).click();
+      },
+    },
   },
 };
 const scene = scenes[name];
 if (!scene) throw new Error(`usage: browser.mjs ${Object.keys(scenes).join("|")}`);
 
-const [command, args, cwd] = scene.server;
-// A process group of its own, so that stopping it reaches the children too.
-const server = process.env.SERVING ? null : spawn(command, args, { cwd, stdio: "ignore", detached: true });
-let browser;
-try {
-  const url = `http://127.0.0.1:${port}/`;
-  for (let i = 0; ; i++) {
-    if (await fetch(url).then((r) => r.ok, () => false)) break;
-    if (i > 300 || (server && server.exitCode !== null)) throw new Error(`no dev server on port ${port}`);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-  }
-  browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: size, colorScheme: "light" });
-  await page.addInitScript(addPointer, POINTER);
-  await page.goto(url);
-  await expect(scene.ready(page)).toBeVisible();
-  await page.waitForTimeout(1000);
-
+/** Records the frames of a page as they change. */
+async function record(page, size, name) {
   const shots = [];
   const cdp = await page.context().newCDPSession(page);
   cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
-    const file = join(frames, `${String(shots.length).padStart(5, "0")}.png`);
+    const file = join(frames, `${name}${String(shots.length).padStart(5, "0")}.png`);
     writeFileSync(file, Buffer.from(data, "base64"));
     shots.push({ file, at: metadata.timestamp, playback });
     cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
   });
   await cdp.send("Page.startScreencast", { format: "png", maxWidth: size.width, maxHeight: size.height });
+  return {
+    shots,
+    stop: () => cdp.send("Page.stopScreencast"),
+    /** The input of ffmpeg from the time `start` to `end`. */
+    list(start, end) {
+      const lines = shots.map(({ file, at, playback }, i) => {
+        const from = i ? at : start, to = shots[i + 1]?.at ?? end;
+        return `file '${file}'\nduration ${((to - from) / playback).toFixed(4)}`;
+      });
+      const path = join(frames, `${name}.txt`);
+      writeFileSync(path, [...lines, `file '${shots.at(-1).file}'`].join("\n"));
+      return ["-f", "concat", "-safe", "0", "-i", path];
+    },
+  };
+}
+
+const [command, args, cwd] = scene.server;
+// A process group of its own, so that stopping it reaches the children too.
+const server = process.env.SERVING ? null : spawn(command, args, { cwd, stdio: ["ignore", "ignore", "pipe"], detached: true });
+let log = "";
+server?.stderr.on("data", (data) => { log += data; });
+let browser;
+try {
+  const url = `http://127.0.0.1:${port}/`;
+  for (let i = 0; ; i++) {
+    if (await fetch(url).then((r) => r.ok, () => false)) break;
+    if (i > 300 || (server && server.exitCode !== null)) throw new Error(`no server on port ${port}\n${log}`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  browser = await chromium.launch();
+  const open = async (url, viewport, pointer) => {
+    const page = await browser.newPage({ viewport, colorScheme: "light" });
+    if (pointer) await page.addInitScript(addPointer, POINTER);
+    await page.goto(url);
+    return page;
+  };
+  const main = scene.size ?? size;
+  const page = await open(url, main, true);
+  await expect(scene.ready(page)).toBeVisible();
+  const { beside } = scene;
+  let right;
+  if (beside) {
+    right = await open(process.env.BESIDE ?? log.match(/^Open (\S+)/m)[1], beside.size, false);
+    await beside.prepare(right);
+    await page.bringToFront();
+  }
+  await page.waitForTimeout(1000);
+
+  const left = await record(page, main, "left");
+  const other = right && await record(right, beside.size, "right");
   try {
     await scene.play(page);
   } catch (error) {
     await page.screenshot({ path: `${output}.failed.png` });
     throw error;
   }
-  await cdp.send("Page.stopScreencast");
+  await left.stop();
+  await other?.stop();
 
-  const last = shots.length - 1;
-  const list = shots.map(({ file, at, playback }, i) => `file '${file}'\nduration ${(i < last ? (shots[i + 1].at - at) / playback : 2.5).toFixed(4)}`);
-  writeFileSync(join(frames, "list.txt"), [...list, `file '${shots[last].file}'`].join("\n"));
-  const filter = "fps=12,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=160:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle";
-  const made = spawnSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(frames, "list.txt"), "-vf", filter, output], { stdio: "inherit" });
+  const all = [left, ...(other ? [other] : [])];
+  const start = Math.min(...all.map(({ shots }) => shots[0].at));
+  // Hold the last frame before the GIF starts again.
+  const end = Math.max(...all.map(({ shots }) => shots.at(-1).at)) + 2.5 * playback;
+  const colors = "split[a][b];[a]palettegen=max_colors=160:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle";
+  const titled = (title) => `fps=12,pad=iw:ih+36:0:36:0x2b3345,drawtext=text='${title}':x=14:y=9:fontsize=20:fontcolor=white`;
+  const filter = beside
+    ? `[0]${titled(scene.title)},pad=iw+10:ih:0:0:0xd5dae3[l];[1]${titled(beside.title)}[r];[l][r]hstack=shortest=1,scale=1400:-1:flags=lanczos,${colors}`
+    : `fps=12,scale=960:-1:flags=lanczos,${colors}`;
+  const inputs = all.flatMap(({ list }) => list(start, end));
+  const made = spawnSync("ffmpeg", ["-loglevel", "error", "-y", ...inputs, "-filter_complex", filter, output], { stdio: "inherit" });
   if (made.status !== 0) throw new Error("ffmpeg failed");
-  console.log(`${output}: ${shots.length} frames, ${(statSync(output).size / 1e6).toFixed(1)} MB`);
+  console.log(`${output}: ${left.shots.length} frames, ${(statSync(output).size / 1e6).toFixed(1)} MB`);
 } finally {
   await browser?.close();
   if (server?.exitCode === null) process.kill(-server.pid, "SIGINT");
