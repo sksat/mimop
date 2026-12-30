@@ -63,7 +63,19 @@ impl Rp2350System {
             return Err(None);
         }
         let result = result.ok();
-        self.gpio_dirty |= effects.gpio_dirty;
+        // A TX FIFO push cannot change the pads before the next PIO slot.
+        // Match the inline FIFO route even if other pad changes are pending.
+        if effects.gpio_dirty
+            && !matches!(
+                decode_mmio(address),
+                MmioRegion::Pio {
+                    offset: 0x10..=0x1f,
+                    ..
+                }
+            )
+        {
+            self.gpio_dirty = true;
+        }
         self.handle_deferred_side_effects(0, effects.deferred, false);
         result.map(Ok).unwrap_or_else(|| {
             mimop_rp_common::lenient_mmio::dma_miss(

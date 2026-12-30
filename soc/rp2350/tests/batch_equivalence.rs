@@ -9176,7 +9176,12 @@ fn dma_lag_sram_end() {
             s
         };
         let s = dma_windows(make, &[31, 32, 33, 34, 48]);
-        assert!((28..=32).contains(&s.block_ticks()));
+        // The first invalid beat halts the channel. CPU blocks may resume
+        // immediately, with no out-of-range DMA access left to escape.
+        assert!(s.block_ticks() >= 28);
+        assert_eq!(s.dma.read_reg(8), 32);
+        assert_ne!(s.dma.read_reg(12) & (1 << if read { 30 } else { 29 }), 0);
+        assert!(!s.dma.has_active_channels());
     }
 }
 
