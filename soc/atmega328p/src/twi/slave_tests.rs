@@ -90,3 +90,29 @@ fn exceptional_states() {
     assert_eq!(t.io_read(0xbc), Some(0x45));
     assert_eq!(t.status(), 0xf8);
 }
+
+#[test]
+fn bitrate_and_prescaler_set_phase_lengths() {
+    for (br, ps, period) in [
+        (0, 0, 16),
+        (72, 0, 160),
+        (18, 1, 160),
+        (10, 2, 336),
+        (255, 3, 32656),
+    ] {
+        let mut t = AvrTwi::new();
+        t.io_write(0xb8, br);
+        t.io_write(0xb9, ps);
+        for (ctrl, clocks, status) in [(0xa5, 1, 8), (0x85, 9, 0x20), (0x95, 1, 0xf8)] {
+            if clocks == 9 {
+                t.io_write(0xbb, 0x20);
+            }
+            t.io_write(0xbc, ctrl);
+            assert_eq!(t.next_event_in(), period * clocks);
+            assert!(!t.advance(period * clocks - 1, &mut EmptyBus));
+            assert_eq!(t.io_read(0xb9), Some(0xf8 | ps));
+            assert_eq!(t.tick(&mut EmptyBus), status != 0xf8);
+            assert_eq!(t.io_read(0xb9), Some(status | ps));
+        }
+    }
+}

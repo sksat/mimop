@@ -55,11 +55,13 @@ fn master_reader() {
     // Preload the register file while the CPU is still in startup code.
     b.i2c_transfer(I2cTransfer {
         hz: 1_000_000,
-        ..transfer(8, b"\xfahello ", 0)
+        ..transfer(8, b"\0hello ", 0)
     })
     .unwrap();
-    b.run_until(Tick(200_000));
+    b.run_until(Tick(1184));
     assert_eq!(b.take_i2c_result().unwrap().acks, [true; 8]);
+    b.i2c_transfer(transfer(8, &[0], 0)).unwrap();
+    b.run_until(Tick(200_000));
     assert_eq!(b.drain_uart_tx(0), b"hello ");
 }
 #[test]

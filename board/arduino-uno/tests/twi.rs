@@ -70,7 +70,7 @@ fn host_fraction_and_restore() {
     .unwrap();
     b.run_until(Tick(200));
     let mut slow = b.fork().unwrap();
-    for at in [480, 482, 900, 1332, 1334, 1382] {
+    for at in [480, 482, 900, 1330, 1332, 1380] {
         b.run_until(Tick(at));
         while slow.current_tick().0 < at {
             assert!(slow.step_one());
@@ -80,13 +80,13 @@ fn host_fraction_and_restore() {
             assert_eq!(
                 x.soc().twi.status(),
                 match at {
-                    480 | 1332 => 0xf8,
+                    480 | 1330 => 0xf8,
                     482 | 900 => 0x70,
-                    1334 => 0x90,
+                    1332 => 0x90,
                     _ => 0xa0,
                 }
             );
-            if at == 900 || at == 1334 {
+            if at == 900 || at == 1332 {
                 x.soc_mut().twi.io_write(0xbc, 0xc4);
             }
         }
