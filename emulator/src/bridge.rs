@@ -5,6 +5,24 @@ use mimop_arduino_uno::ArduinoUnoSystem;
 use mimop_blue_pill::BluePillSystem;
 use mimop_core::board::{BoardControl, BoardSystem, LedStates, MmioPolicy, UartRxAccept};
 use mimop_core::board_io::BoardInput;
+use mimop_wave::input::{Action, At, InputEvent, InputScript, UsbInput};
+
+pub fn usb_state_json(host: &dyn mimop_core::usb::UsbHost) -> String {
+    use mimop_core::usb::Status::*;
+    let status = match host.status() {
+        Detached => "detached",
+        Debounce | Reset | Enumerating => "enumerating",
+        Ready => "ready",
+        NoCdc => "no_serial",
+        Malformed => "malformed",
+        Stalled => "stalled",
+    };
+    format!(
+        r#"{{"cable":{},"status":"{status}"}}"#,
+        host.cable_plugged()
+    )
+}
+
 use mimop_core::board_io::BoardSignals;
 use mimop_core::defmt_bridge::DefmtDecoder;
 use mimop_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
@@ -307,6 +325,7 @@ pub struct Emulator {
     rtt_capable: bool,
     board: Box<dyn WebBoard>,
     pub tap: Option<FrameTap>,
+    usb_events: Vec<InputEvent>,
     last_frame: Option<FrameStamp>,
     config: SessionConfig,
 }
@@ -328,6 +347,7 @@ impl Emulator {
             board: created,
             last_frame: None,
             tap: None,
+            usb_events: Vec::new(),
             config,
         })
     }
@@ -405,6 +425,7 @@ impl Emulator {
         attach_components(target.as_mut(), &self.config.components)?;
         self.tap = FrameTap::new(target.as_mut());
         self.last_frame = None;
+        self.usb_events.clear();
         self.board = target;
         result
     }
@@ -506,6 +527,7 @@ impl Emulator {
         self.config.components = components;
         self.tap = FrameTap::new(target.as_mut());
         self.last_frame = None;
+        self.usb_events.clear();
         self.board = target;
         Ok(())
     }
@@ -767,16 +789,65 @@ impl Emulator {
             push_json_string(&mut json, button);
         }
         json.push_str(&format!(
-            "],\"ethernet\":{},\"gpioDriveHi\":{},\"gpioDriveLo\":{},\"reset\":{},\"uartPorts\":{}}}",
+            "],\"ethernet\":{},\"gpioDriveHi\":{},\"gpioDriveLo\":{},\"reset\":{},\"uartPorts\":{},\"usb\":{}}}",
             caps.ethernet,
             (caps.gpio_drive_mask >> 32) as u32,
             caps.gpio_drive_mask as u32,
             caps.reset,
-            caps.paced_uart_ports
+            caps.paced_uart_ports,
+            caps.usb
         ));
         json
     }
 
+    pub fn usb_state_json(&mut self) -> Option<String> {
+        self.board.usb().map(|host| usb_state_json(host))
+    }
+    pub fn drain_usb_tx(&mut self) -> Vec<u8> {
+        self.board
+            .usb()
+            .map_or_else(Vec::new, |host| host.receive())
+    }
+    pub fn usb_cable(&mut self, plugged: bool) -> Result<(), String> {
+        self.usb_input(UsbInput::Cable(plugged)).map(|_| ())
+    }
+    pub fn usb_dtr(&mut self, high: bool) -> Result<(), String> {
+        self.usb_input(UsbInput::Dtr(high)).map(|_| ())
+    }
+    pub fn usb_serial(&mut self, data: &[u8]) -> Result<usize, String> {
+        if !(1..=4096).contains(&data.len()) {
+            return Err("USB requires 1 to 4096 bytes".into());
+        }
+        self.usb_input(UsbInput::Serial(data.to_vec()))
+    }
+    pub fn usb_input(&mut self, mut input: UsbInput) -> Result<usize, String> {
+        let tick = self.current_tick();
+        let host = self.board.usb().ok_or("no USB connector")?;
+        let mut accepted = 0;
+        match &mut input {
+            UsbInput::Cable(v) => host.set_cable(*v),
+            UsbInput::Dtr(v) => host.set_dtr(*v),
+            UsbInput::Serial(bytes) => {
+                accepted = host.send(bytes);
+                if accepted == 0 {
+                    return Ok(0);
+                }
+                bytes.truncate(accepted);
+            }
+        }
+        self.usb_events.push(InputEvent {
+            at: At::Tick(tick),
+            action: Action::Usb(input),
+        });
+        Ok(accepted)
+    }
+    pub fn drain_usb_recording(&mut self) -> Result<String, String> {
+        InputScript {
+            version: 1,
+            events: std::mem::take(&mut self.usb_events),
+        }
+        .to_jsonl()
+    }
     pub fn ethernet(&mut self) -> Option<&mut dyn mimop_core::ethernet::EthernetHost> {
         self.board.ethernet()
     }
@@ -1646,6 +1717,24 @@ mod tests {
                 .contains("8 MiB")
         );
         assert_eq!(target.save_state(true).unwrap(), before);
+    }
+
+    #[test]
+    fn usb_restore_preserves_the_host_but_not_the_recording() {
+        let mut b = Emulator::new("pico").unwrap();
+        b.load_elf(&flash_elf()).unwrap();
+        b.usb_cable(true).unwrap();
+        b.usb_dtr(false).unwrap();
+        assert_eq!(b.usb_serial(&[42; 4096]).unwrap(), 4096);
+        let saved = b.save_state(false).unwrap();
+        b.usb_dtr(true).unwrap();
+        assert_ne!(saved, b.save_state(false).unwrap());
+        b.load_elf(&flash_elf()).unwrap();
+        assert!(b.usb_state_json().unwrap().contains("\"cable\":false"));
+        b.restore_state(&saved).unwrap();
+        assert_eq!(saved, b.save_state(false).unwrap());
+        assert!(b.drain_usb_recording().unwrap().is_empty());
+        assert_eq!(b.usb_serial(b"x").unwrap(), 0);
     }
 
     #[test]

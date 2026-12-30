@@ -36,6 +36,7 @@ struct Native {
     session: String,
     peers: BTreeMap<u64, Client>,
     owner: Option<u64>,
+    dtr: bool,
     upload: Option<Upload>,
     staged: Option<Emulator>,
     board: String,
@@ -49,7 +50,7 @@ struct Native {
     pace: Option<Pacer>,
     clock: Instant,
     rtt: Option<RttState>,
-    streams: [Vec<u8>; 10],
+    streams: [Vec<u8>; STREAMS],
     lost: u32,
     frame: Option<Vec<u8>>,
     stamp: u64,
@@ -72,6 +73,7 @@ impl Native {
             session: String::new(),
             peers: BTreeMap::new(),
             owner: None,
+            dtr: false,
             upload: None,
             staged: None,
             board: board.into(),
@@ -115,6 +117,11 @@ impl Native {
         }
     }
     fn control(&mut self, id: Option<u64>) {
+        if id != self.owner && std::mem::take(&mut self.dtr) {
+            self.emu
+                .usb_dtr(false)
+                .expect("controller set DTR on this board");
+        }
         self.owner = id;
         self.upload = None;
         self.staged = None;
@@ -130,6 +137,7 @@ impl Native {
         self.running = false;
         self.pace = None;
         self.loaded = loaded;
+        self.dtr = false;
         self.epoch += 1;
         self.streams = Default::default();
         self.frame = None;
@@ -288,7 +296,16 @@ impl Native {
         if self.running
             && !matches!(
                 kind,
-                "run" | "pause" | "reset" | "init" | "set_speed" | "board_input" | "push_uart_rx"
+                "run"
+                    | "pause"
+                    | "reset"
+                    | "init"
+                    | "set_speed"
+                    | "board_input"
+                    | "push_uart_rx"
+                    | "usb_cable"
+                    | "usb_dtr"
+                    | "usb_serial"
             )
         {
             return Err("pause first".into());
@@ -345,7 +362,9 @@ impl Native {
             "step" => {
                 self.emu.step_one();
             }
-            "board_input" | "push_uart_rx" => return self.input(v),
+            "board_input" | "push_uart_rx" | "usb_cable" | "usb_dtr" | "usb_serial" => {
+                return self.input(v);
+            }
             "save_state" => return Ok(json!({"tick":self.emu.current_tick()})),
             _ => return Err("unsupported command".into()),
         }
@@ -356,7 +375,26 @@ impl Native {
         let tick = self.emu.current_tick();
         let mut action = v["action"].clone();
         let mut result = json!({"tick":tick});
-        if v["type"] == "push_uart_rx" {
+        if v["type"].as_str().is_some_and(|k| k.starts_with("usb_")) {
+            let input = usb_command(v)?;
+            let accepted = self.emu.usb_input(input.clone())?;
+            action = match input {
+                UsbInput::Cable(plugged) => json!({"kind":"usb_cable","plugged":plugged}),
+                UsbInput::Dtr(high) => {
+                    self.dtr = high;
+                    json!({"kind":"usb_dtr","high":high})
+                }
+                UsbInput::Serial(bytes) => {
+                    result["accepted"] = json!(accepted);
+                    result["total"] = json!(bytes.len());
+                    result["queued"] = json!(false);
+                    if accepted == 0 {
+                        return Ok(result);
+                    }
+                    json!({"kind":"usb_serial","bytes":&bytes[..accepted]})
+                }
+            };
+        } else if v["type"] == "push_uart_rx" {
             let port: u8 = field(v, "port")?;
             let bytes: Vec<u8> = field(v, "data")?;
             if bytes.is_empty() || bytes.len() > 4096 || port >= 8 {

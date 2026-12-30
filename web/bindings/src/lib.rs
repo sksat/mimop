@@ -303,6 +303,40 @@ impl EmulatorBridge {
         true
     }
 
+    pub fn usb_cable(&mut self, plugged: bool) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        self.system
+            .usb_cable(plugged)
+            .map_err(|e| input_js_error(&e))
+    }
+    pub fn usb_dtr(&mut self, high: bool) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        self.system.usb_dtr(high).map_err(|e| input_js_error(&e))
+    }
+    pub fn usb_serial(&mut self, data: &[u8]) -> Result<usize, JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        self.system.usb_serial(data).map_err(|e| input_js_error(&e))
+    }
+    pub fn usb_state_json(&mut self) -> Option<String> {
+        self.system.usb_state_json()
+    }
+    pub fn drain_usb_tx_bytes(&mut self) -> Vec<u8> {
+        self.system.drain_usb_tx()
+    }
+    pub fn drain_usb_recording(&mut self) -> Result<String, JsValue> {
+        self.system
+            .drain_usb_recording()
+            .map_err(|e| input_js_error(&e))
+    }
     pub fn ethernet_cable(&mut self) -> Option<bool> {
         self.system.ethernet().map(|host| host.cable_plugged())
     }
@@ -964,5 +998,29 @@ mod tests {
         let mut bridge = EmulatorBridge::new("pico").unwrap();
         assert_eq!(bridge.drain_uart_tx_bytes(256), b"");
         assert_eq!(bridge.drain_uart_tx_string(u32::MAX), "");
+    }
+}
+
+#[test]
+fn usb_actions_and_recording() {
+    let mut b = EmulatorBridge::new("pico").unwrap();
+    assert!(b.input_capabilities_json().contains("\"usb\":true"));
+    assert!(b.usb_state_json().unwrap().contains("detached"));
+    b.usb_cable(true).unwrap();
+    b.usb_dtr(false).unwrap();
+    assert_eq!(b.usb_serial(&[1; 4095]).unwrap(), 4095);
+    assert_eq!(b.usb_serial(&[2, 3]).unwrap(), 1);
+    assert_eq!(b.usb_serial(&[3]).unwrap(), 0);
+    assert!(b.drain_usb_tx_bytes().is_empty());
+    let log =
+        mimop_wave::input::InputScript::from_jsonl(&b.drain_usb_recording().unwrap()).unwrap();
+    assert_eq!(log.events.len(), 4);
+    assert!(b.drain_usb_recording().unwrap().is_empty());
+    b.system.board_reset().unwrap();
+    assert!(b.usb_state_json().unwrap().contains("\"cable\":true"));
+    for name in ["nucleo-f411re", "nucleo-f446re", "nucleo-l476rg"] {
+        let mut other = EmulatorBridge::new(name).unwrap();
+        assert!(other.usb_state_json().is_none());
+        assert!(other.usb_cable(true).is_err());
     }
 }

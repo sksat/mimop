@@ -34,6 +34,9 @@ impl Native {
         "ethernet":b.ethernet().is_some_and(|h|h.cable_plugged()),
         "linkMbps":b.ethernet().and_then(|h|h.link()).map_or(0,|link|link.mbps)
         });
+        if let Some(usb) = b.usb_state_json() {
+            v["usb"] = decode(&usb);
+        }
         if let Some(on) = b.led_on() {
             v["ledOn"] = json!(on)
         }
@@ -55,6 +58,8 @@ impl Native {
             / elapsed.max(1e-6);
         self.last = now;
         self.tick = tick;
+        self.streams[USB].extend(self.emu.drain_usb_tx());
+        let recording = self.emu.drain_usb_recording().expect("valid USB actions");
         for i in 0..RTT {
             self.streams[i].extend(self.emu.drain_uart_tx(i as u8))
         }
@@ -82,8 +87,11 @@ impl Native {
             self.frame = Some(f);
             self.stamp += 1
         }
-        let base = self.state();
-        let streams: [&[u8]; 10] = std::array::from_fn(|i| self.streams[i].as_slice());
+        let mut base = self.state();
+        if !recording.is_empty() {
+            base["usbRecording"] = json!(recording);
+        }
+        let streams: [&[u8]; STREAMS] = std::array::from_fn(|i| self.streams[i].as_slice());
         for (&id, p) in &mut self.peers {
             let Ok(slot) = p.tx.try_reserve() else {
                 continue;
@@ -103,7 +111,7 @@ impl Native {
             {
                 c.frame = Some((self.stamp, true, true));
                 v["display"] = json!({"width":u16::from_le_bytes([f[0],f[1]]),"height":u16::from_le_bytes([f[2],f[3]]),"flags":f[4]});
-                packet.push(binary(10, self.epoch, c.sequence, &f[5..]));
+                packet.push(binary(IMAGE as u8, self.epoch, c.sequence, &f[5..]));
             }
             v["type"] = json!(if cut.snapshot {
                 "connect_snapshot"

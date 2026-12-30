@@ -154,3 +154,46 @@ fn project_starts_paused_and_download_has_one_end() {
             .all(|m| matches!(m,Message::Binary(b) if b.len()<=LIMIT))
     );
 }
+
+#[test]
+fn usb_tail_for_late_reader() {
+    let mut n = Native::new("pico").unwrap();
+    let _slow = n.join(1);
+    n.publish();
+    n.streams[11] = vec![42; 3 * TAIL];
+    n.publish();
+    let mut late = n.join(2);
+    n.publish();
+    let p = late.try_recv().unwrap();
+    assert!(matches!(&p[0],Message::Binary(b) if b[0]==11 && b.len()==TAIL+13));
+    assert!(
+        matches!(p.last(),Some(Message::Text(t)) if t.contains("connect_snapshot")&&t.contains("detached"))
+    );
+    assert_eq!(n.streams[11].len(), TAIL);
+}
+
+#[test]
+fn usb_control_release() {
+    let mut n = Native::new("pico").unwrap();
+    n.loaded = true;
+    let _first = n.join(1);
+    let _second = n.join(2);
+    for cmd in [
+        json!({"type":"usb_cable","plugged":true,"epoch":1}),
+        json!({"type":"usb_dtr","high":true,"epoch":1}),
+        json!({"type":"usb_serial","data":[42],"epoch":1}),
+    ] {
+        let result = n.command(1, &cmd).unwrap();
+        assert_eq!(result["event"]["entry"]["tick"], 0);
+    }
+    n.command(2, &json!({"type":"take_control","epoch":1}))
+        .unwrap();
+    assert_eq!(n.state()["usb"]["cable"], true);
+    assert!(!n.dtr);
+    assert!(
+        n.emu
+            .drain_usb_recording()
+            .unwrap()
+            .contains("\"dtr\":false")
+    );
+}

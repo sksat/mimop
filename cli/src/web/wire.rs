@@ -10,7 +10,28 @@ pub fn capabilities(editable: bool) -> Value {
 pub const LIMIT: usize = 16384;
 pub const TAIL: usize = 32768;
 /// The first RTT stream. The UART ports come before it.
-pub const RTT: usize = 8;
+pub const RTT: usize = mimop_wave::session::UART_PORTS;
+pub const IMAGE: usize = RTT + 2;
+pub const USB: usize = IMAGE + 1;
+pub const STREAMS: usize = USB + 1;
+
+pub fn usb_command(v: &Value) -> Result<UsbInput, String> {
+    match v["type"].as_str() {
+        Some("usb_cable") => Ok(UsbInput::Cable(
+            v["plugged"].as_bool().ok_or("missing plugged")?,
+        )),
+        Some("usb_dtr") => Ok(UsbInput::Dtr(v["high"].as_bool().ok_or("missing high")?)),
+        Some("usb_serial") => {
+            let bytes: Vec<u8> =
+                serde_json::from_value(v["data"].clone()).map_err(|_| "invalid USB bytes")?;
+            if !(1..=4096).contains(&bytes.len()) {
+                return Err("USB requires 1 to 4096 bytes".into());
+            }
+            Ok(UsbInput::Serial(bytes))
+        }
+        _ => Err("invalid USB command".into()),
+    }
+}
 
 pub fn parse(text: &str) -> Result<Value, String> {
     if text.len() > LIMIT {
@@ -275,7 +296,7 @@ pub fn state(
     v["driven"] = driven;
     v["analog"] = analog;
     v["ethernet"] = json!(false);
-    v["inputs"] = json!({"gpioDriveLo":c.gpio_drive_mask as u32,"gpioDriveHi":c.gpio_drive_mask>>32,"buttons":c.buttons.iter().filter(|n|!n.eq_ignore_ascii_case("bootsel")).collect::<Vec<_>>(),"adcChannels":c.adc_channels,"uartPorts":c.paced_uart_ports,"ethernet":false,"reset":c.reset});
+    v["inputs"] = json!({"gpioDriveLo":c.gpio_drive_mask as u32,"gpioDriveHi":c.gpio_drive_mask>>32,"buttons":c.buttons.iter().filter(|n|!n.eq_ignore_ascii_case("bootsel")).collect::<Vec<_>>(),"adcChannels":c.adc_channels,"uartPorts":c.paced_uart_ports,"ethernet":false,"usb":c.usb,"reset":c.reset});
     v["resetAvailable"] = json!(c.reset);
     v["devices"] = json!(
         b.bus_devices()
@@ -338,7 +359,7 @@ pub fn packet(
                 rgba.push(255);
             }
             state["display"] = json!({"width":f.width,"height":f.height,"flags":f.display_on as u8|((f.backlight as u8)<<1)});
-            out.push(binary(10, 1, seq, &rgba));
+            out.push(binary(IMAGE as u8, 1, seq, &rgba));
         }
     }
     state["type"] = json!(if cut.snapshot {
@@ -451,6 +472,36 @@ impl Hub {
                         }
                     }
                     _ => {}
+                }
+            }
+            "usb_cable" | "usb_dtr" | "usb_serial" => {
+                let input = usb_command(v)?;
+                let total = if let UsbInput::Serial(bytes) = &input {
+                    if s.usb_pending() {
+                        return Err("USB busy, accepted 0 bytes".into());
+                    }
+                    bytes.len()
+                } else {
+                    0
+                };
+                let before = s.applied_log().entries.len();
+                s.push_host_input(b, Action::Usb(input.clone()))?;
+                if let UsbInput::Dtr(high) = input {
+                    if high {
+                        self.held
+                            .insert("usb_dtr".into(), Action::Usb(UsbInput::Dtr(false)));
+                    } else {
+                        self.held.remove("usb_dtr");
+                    }
+                }
+                if total > 0 {
+                    let accepted = s.applied_log().entries[before..]
+                        .last()
+                        .filter(|e| matches!(e.action, Action::Usb(UsbInput::Serial(_))))
+                        .map_or(0, |e| e.delivered.len());
+                    return Ok(
+                        json!({"accepted":accepted,"total":total,"queued":accepted<total,"tick":b.current_tick().0}),
+                    );
                 }
             }
             "push_uart_rx" => {

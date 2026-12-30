@@ -2479,7 +2479,15 @@ fn execute_inner(
                 "timeout"
             })
         };
-        web.finish(sys.as_ref(), &report.uart_tx, &rtt, reason, &flag);
+        let reason = reason.to_owned();
+        web.finish(
+            sys.as_mut(),
+            &report.usb_tx,
+            &report.uart_tx,
+            &rtt,
+            &reason,
+            &flag,
+        );
     }
     clear_sent(args, &mut report.uart_tx);
     let mut result = sys.collect_result(circuit_devices, report.uart_tx);

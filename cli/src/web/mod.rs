@@ -8,7 +8,7 @@ use crate::{
     run::{CliBoard, RunArgs},
 };
 use mimop_wave::{
-    input::{Action, Level, PinRef},
+    input::{Action, Level, PinRef, UsbInput},
     session::{HOST_SOURCE, Session},
 };
 use serde_json::{Value, json};
@@ -20,6 +20,7 @@ use std::{
 };
 use tokio::sync::{mpsc, oneshot};
 use wire::*;
+pub use wire::{TAIL, USB};
 
 struct Peer {
     tx: mpsc::Sender<Packet>,
@@ -103,10 +104,13 @@ impl Web {
         if stream.len() > TAIL * 2 {
             let dropped = stream.len() - TAIL;
             stream.drain(..dropped);
-            self.hub.lost |= 1 << (RTT + channel);
-            for peer in self.hub.peers.values_mut() {
-                peer.cursor.pruned(RTT + channel, dropped);
-            }
+            self.pruned(RTT + channel, dropped);
+        }
+    }
+    pub fn pruned(&mut self, stream: usize, dropped: usize) {
+        self.hub.lost |= 1 << stream;
+        for peer in self.hub.peers.values_mut() {
+            peer.cursor.pruned(stream, dropped);
         }
     }
     pub fn start(
@@ -137,7 +141,7 @@ impl Web {
             shutdown: Some(shutdown),
         }))
     }
-    fn publish(&mut self, b: &dyn CliBoard, streams: &[&[u8]], end: Option<&str>) {
+    fn publish(&mut self, b: &mut dyn CliBoard, streams: &[&[u8]], end: Option<&str>) {
         let now = Instant::now();
         let dt = now.duration_since(self.last).as_secs_f64();
         let speed = b.current_tick().0.saturating_sub(self.tick) as f64
@@ -148,7 +152,10 @@ impl Web {
         if self.hub.peers.is_empty() {
             return;
         }
-        let state = state(b, &self.meta, self.hub.paused, self.target, speed, end);
+        let mut state = state(b, &self.meta, self.hub.paused, self.target, speed, end);
+        if let Some(h) = b.usb() {
+            state["usb"] = serde_json::from_str(&mimop_emulator::usb_state_json(h)).unwrap();
+        }
         for (&id, p) in &mut self.hub.peers {
             if !p.ended
                 && let Ok(slot) = p.tx.try_reserve()
@@ -198,8 +205,12 @@ impl Web {
                 restart = true
             }
             if dirty || self.last.elapsed() >= Duration::from_millis(33) {
-                let streams: [&[u8]; 10] = std::array::from_fn(|i| {
-                    if i < RTT {
+                let streams: [&[u8]; STREAMS] = std::array::from_fn(|i| {
+                    if i == USB {
+                        s.usb_tx()
+                    } else if i == IMAGE {
+                        &[]
+                    } else if i < RTT {
                         s.uart_tx(i as u8)
                     } else {
                         &rtt[i - RTT]
@@ -233,7 +244,8 @@ impl Web {
     }
     pub fn finish(
         &mut self,
-        b: &dyn CliBoard,
+        b: &mut dyn CliBoard,
+        usb: &[u8],
         uart: &[Vec<u8>; 8],
         rtt: &[Vec<u8>; 2],
         reason: &str,
@@ -253,8 +265,12 @@ impl Web {
                 "Waiting for a browser client"
             }
         );
-        let streams: [&[u8]; 10] = std::array::from_fn(|i| {
-            if i < RTT {
+        let streams: [&[u8]; STREAMS] = std::array::from_fn(|i| {
+            if i == USB {
+                usb
+            } else if i == IMAGE {
+                &[]
+            } else if i < RTT {
                 uart[i].as_slice()
             } else {
                 rtt[i - RTT].as_slice()

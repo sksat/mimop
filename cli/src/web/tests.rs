@@ -121,10 +121,10 @@ fn web(rx: mpsc::Receiver<Request>) -> Web {
 #[test]
 fn queued_snapshot_is_consistent_and_backpressure_skips_only_display_states() {
     let mut web = web(mpsc::channel(1).1);
-    let board = mimop_rp_pico::PicoSystem::new();
+    let mut board = mimop_rp_pico::PicoSystem::new();
     let mut rx = web.hub.join(1);
-    web.publish(&board, &[b"first"], None);
-    web.publish(&board, &[b"first2"], None);
+    web.publish(&mut board, &[b"first"], None);
+    web.publish(&mut board, &[b"first2"], None);
     let read = |packet: Packet, seq: u32, kind: &str, bytes: &[u8]| {
         let [
             axum::extract::ws::Message::Binary(data),
@@ -140,9 +140,9 @@ fn queued_snapshot_is_consistent_and_backpressure_skips_only_display_states() {
         assert_eq!(&data[13..], bytes);
     };
     read(rx.try_recv().unwrap(), 1, "connect_snapshot", b"first");
-    web.publish(&board, &[b"first23"], None);
+    web.publish(&mut board, &[b"first23"], None);
     read(rx.try_recv().unwrap(), 2, "state", b"23");
-    web.publish(&board, &[&vec![0; TAIL + 20]], None);
+    web.publish(&mut board, &[&vec![0; TAIL + 20]], None);
     read(
         rx.try_recv().unwrap(),
         3,
@@ -153,16 +153,16 @@ fn queued_snapshot_is_consistent_and_backpressure_skips_only_display_states() {
 #[test]
 fn a_pruned_stream_stays_truncated_for_every_client() {
     let mut web = web(mpsc::channel(1).1);
-    let board = mimop_rp_pico::PicoSystem::new();
+    let mut board = mimop_rp_pico::PicoSystem::new();
     let mut first = web.hub.join(1);
     let mut rtt = vec![7; TAIL * 2 + 1];
     web.bound(0, &mut rtt);
     assert_eq!(rtt.len(), TAIL);
     let mut late = web.hub.join(2);
-    let mut streams: [&[u8]; 10] = [b""; 10];
+    let mut streams: [&[u8]; STREAMS] = [b""; STREAMS];
     streams[0] = b"uart";
     streams[RTT] = &rtt;
-    web.publish(&board, &streams, None);
+    web.publish(&mut board, &streams, None);
     for rx in [&mut first, &mut late] {
         let packet = rx.try_recv().unwrap();
         let axum::extract::ws::Message::Text(text) = packet.last().unwrap() else {
@@ -212,13 +212,14 @@ fn a_project_brings_its_controls_and_positions() {
 fn a_client_can_join_a_run_that_has_ended() {
     let (tx, rx) = mpsc::channel(4);
     let mut web = web(rx);
-    let board = mimop_rp_pico::PicoSystem::new();
+    let mut board = mimop_rp_pico::PicoSystem::new();
     let waiting = web.hub.join(1);
     let interrupt = std::sync::atomic::AtomicBool::new(false);
     std::thread::scope(|s| {
         s.spawn(|| {
             web.finish(
-                &board,
+                &mut board,
+                &[],
                 &Default::default(),
                 &Default::default(),
                 "timeout",
@@ -353,4 +354,72 @@ fn usb_session_replay_and_restore() {
             assert_eq!(r.usb_tx, report.usb_tx);
         }
     }
+}
+#[test]
+fn usb_control_and_refusal() {
+    use mimop_wave::input::UsbInput;
+    let mut b = mimop_rp_pico::PicoSystem::new();
+    let mut s = Session::new(Default::default());
+    let mut h = Hub::default();
+    let _a = h.join(1);
+    let _b = h.join(2);
+    let plug = json!({"epoch":1,"type":"usb_cable","plugged":true});
+    assert!(
+        h.command(
+            1,
+            &plug,
+            &mut s,
+            &mut mimop_nucleo_f411re::NucleoF411reSystem::new()
+        )
+        .unwrap_err()
+        .contains("USB")
+    );
+    h.command(1, &plug, &mut s, &mut b).unwrap();
+    h.command(
+        1,
+        &json!({"epoch":1,"type":"usb_dtr","high":true}),
+        &mut s,
+        &mut b,
+    )
+    .unwrap();
+    h.command(2, &json!({"epoch":1,"type":"take_control"}), &mut s, &mut b)
+        .unwrap();
+    assert_eq!(
+        s.applied_log().events[2].action,
+        Action::Usb(UsbInput::Dtr(false))
+    );
+    assert!(b.usb_attached());
+}
+
+#[test]
+fn usb_stream_and_backpressure() {
+    let mut b = mimop_rp_pico::PicoSystem::new();
+    let mut s = Session::new(Default::default());
+    let mut w = web(mpsc::channel(1).1);
+    let _slow = w.hub.join(1);
+    let serial = json!({"type":"usb_serial","epoch":1,"data":vec![42;4096]});
+    let a = w.hub.command(1, &serial, &mut s, &mut b).unwrap();
+    assert_eq!(a["accepted"], 4096);
+    let a = w.hub.command(1, &serial, &mut s, &mut b).unwrap();
+    assert_eq!(a["accepted"], 0);
+    assert_eq!(a["queued"], true);
+    assert!(w.hub.command(1, &serial, &mut s, &mut b).is_err());
+    assert_eq!(s.applied_log().events.len(), 1);
+    let data = vec![33; TAIL + 1];
+    let mut streams: [&[u8]; STREAMS] = [&[]; STREAMS];
+    streams[USB] = &data;
+    w.publish(&mut b, &streams, None);
+    let mut late = w.hub.join(2);
+    w.publish(&mut b, &streams, None);
+    let packet = late.try_recv().unwrap();
+    assert!(
+        matches!(&packet[0],axum::extract::ws::Message::Binary(b) if b[0]==11 && b.len()==13+TAIL)
+    );
+    let axum::extract::ws::Message::Text(t) = packet.last().unwrap() else {
+        panic!()
+    };
+    let v: Value = serde_json::from_str(t).unwrap();
+    assert_eq!(v["usb"]["cable"], false);
+    assert_eq!(v["inputs"]["usb"], true);
+    assert_eq!(v["truncated"][11], true);
 }
