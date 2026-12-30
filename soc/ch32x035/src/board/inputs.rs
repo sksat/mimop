@@ -18,7 +18,7 @@ fn pad(n: u8) -> (PortId, usize) {
     }
 }
 
-impl XiaoCh32x035System {
+impl<W: Wiring> Board<W> {
     pub(super) fn pins(&self) -> GpioSnapshot {
         let mut s = GpioSnapshot {
             output: 0,
@@ -65,7 +65,7 @@ impl XiaoCh32x035System {
     }
 }
 
-impl BoardInput for XiaoCh32x035System {
+impl<W: Wiring> BoardInput for Board<W> {
     fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
         if index == 0 {
             self.io.console.baud = baud.and_then(std::num::NonZeroU32::new)
@@ -134,7 +134,7 @@ impl BoardInput for XiaoCh32x035System {
     }
 }
 
-impl BoardSignals for XiaoCh32x035System {
+impl<W: Wiring> BoardSignals for Board<W> {
     fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
         if index == 0 {
             std::mem::take(&mut self.io.console.output)
@@ -143,7 +143,7 @@ impl BoardSignals for XiaoCh32x035System {
         }
     }
     fn led_states(&self) -> LedStates {
-        let p = self.soc.pad(A, 4).unwrap();
+        let p = self.soc.pad(A, W::LED_PIN.into()).unwrap();
         LedStates::Single {
             on: p.output_enabled && !p.high,
         }

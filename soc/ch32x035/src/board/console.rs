@@ -57,7 +57,7 @@ impl Console {
     }
 }
 
-impl XiaoCh32x035System {
+impl<W: Wiring> Board<W> {
     pub(super) fn line(&self, i: u8, tx: bool) -> Option<UartLineConfig> {
         if i != 0 {
             return None;

@@ -7,10 +7,16 @@ use console::Console;
 use mimop_core::{assert_dsl::MemWidth, board::*, state::*, time::Tick};
 use serde::{Deserialize, Serialize};
 
-const ID: &str = "xiao-ch32x035";
+pub trait Wiring: Sized {
+    const ID: &'static str;
+    const LED_PIN: u8;
+    const SCHEMA_VERSION: u32 = 1;
+    fn connect(_board: &mut Board<Self>) {}
+}
 
 /// One G8U6 with its fixed wiring and UART adapter.
-pub struct XiaoCh32x035System {
+pub struct Board<W> {
+    wiring: std::marker::PhantomData<W>,
     soc: System,
     io: Io,
     fingerprint: Option<[u8; 32]>,
@@ -27,25 +33,30 @@ struct Io {
     limits: OpLimitPolicy,
 }
 
-impl Default for XiaoCh32x035System {
+impl<W: Wiring> Default for Board<W> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl XiaoCh32x035System {
+impl<W: Wiring> Board<W> {
     /// Construct a board with both switches released.
     pub fn new() -> Self {
         let mut board = Self {
+            wiring: std::marker::PhantomData,
             soc: System::g8u6(),
             io: Io::default(),
             fingerprint: None,
         };
         board.apply_inputs().unwrap();
+        W::connect(&mut board);
         board
     }
 
     /// SHA-256 of the loaded file.
+    pub fn soc_mut(&mut self) -> &mut System {
+        &mut self.soc
+    }
     pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
         self.fingerprint
     }
@@ -76,7 +87,7 @@ impl XiaoCh32x035System {
     }
 }
 
-impl mimop_core::board::BoardDebug for XiaoCh32x035System {
+impl<W: Wiring> mimop_core::board::BoardDebug for Board<W> {
     fn cpu_registers(&self) -> Box<dyn Registers> {
         Box::new(registers::Rv32(self.soc.hart.x, self.soc.hart.pc))
     }
@@ -85,9 +96,9 @@ impl mimop_core::board::BoardDebug for XiaoCh32x035System {
             .peek(addr.try_into().ok()?, width.byte_count() as usize)
     }
 }
-impl BoardSystem for XiaoCh32x035System {
+impl<W: Wiring> BoardSystem for Board<W> {
     fn board_name(&self) -> &'static str {
-        ID
+        W::ID
     }
 
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
@@ -100,6 +111,7 @@ impl BoardSystem for XiaoCh32x035System {
         self.io.console = Console::default();
         self.io.halt = None;
         self.fingerprint = Some(firmware_fingerprint(data));
+        W::connect(self);
         self.apply_inputs()?;
         Ok(result)
     }
@@ -174,13 +186,13 @@ impl BoardSystem for XiaoCh32x035System {
     }
 }
 
-impl SaveState for XiaoCh32x035System {
+impl<W: Wiring> SaveState for Board<W> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         encode_state_with(
             StateMeta {
-                id: ID,
+                id: W::ID,
                 variant: &[],
-                schema_version: 1,
+                schema_version: W::SCHEMA_VERSION,
                 firmware_fingerprint: self.fingerprint,
             },
             &(self.soc.save_state()?, &self.io),
@@ -189,7 +201,7 @@ impl SaveState for XiaoCh32x035System {
     }
 
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
-        let (h, (data, io)): (_, (Vec<u8>, Io)) = decode_state(bytes, ID, 1)?;
+        let (h, (data, io)): (_, (Vec<u8>, Io)) = decode_state(bytes, W::ID, W::SCHEMA_VERSION)?;
         let soc = System::from_state(&data)?;
         if !h.variant.is_empty()
             || !soc.is_g8u6()
@@ -197,9 +209,10 @@ impl SaveState for XiaoCh32x035System {
             || io.drive & !inputs::MASK != 0
             || !io.console.valid(soc.now)
         {
-            return Err(StateError::InvalidState(ID.into()));
+            return Err(StateError::InvalidState(W::ID.into()));
         }
         *self = Self {
+            wiring: std::marker::PhantomData,
             soc,
             io,
             fingerprint: h.firmware_fingerprint,
