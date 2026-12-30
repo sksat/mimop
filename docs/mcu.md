@@ -46,6 +46,11 @@ clocks or power depend on the MCU:
 pico-sdk and embassy-rp firmware runs unmodified on the RP2040 and on the Cortex-M33
 cores of the RP2350.
 
+[Glasgow and GDB](debugging.md#probe-rs-and-humility) expose both Arm cores.
+The RP2350 debugger uses the Secure register view and a subset of CoreSight.
+The debug reset sequence consumes the BOOTSEL scratch vector and waits for
+the next reset without starting USB. Hazard3 debug mode is unavailable.
+
 ### Cores and boot
 
 | | RP2040 | RP2350 |
@@ -60,7 +65,7 @@ cores of the RP2350.
 An ELF starts at its vector table with flash already set up, without running the boot
 ROM. The ROM functions available in this mode are:
 
-- **RP2040**: lookup, memory and bit operations. USB BOOTSEL and soft-float
+- **RP2040**: lookup, flash, memory and bit operations. USB BOOTSEL and soft-float
   routines halt.
 - **RP2350**: lookup, flash operations, `bootrom_state_reset` and
   `get_sys_info(CHIP_INFO)`, which reports a device ID of zero.

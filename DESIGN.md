@@ -678,7 +678,20 @@ dual-core は GDB の thread/inferior model で表現する。
 
 `mimop-rp2040` の `probe-rs` feature は probe-rs を直接リンクする。`soc/rp2040/src/probe_adapter.rs` が仮想プローブを提供し、BMP の通信層は通らない。
 
-#### 9.3.2 BMP remote 互換 TCP server
+#### 9.3.2 Glasgow と BMP の TCP server
+
+対応する Arm ボードでは `--probe-port` を標準経路とする。probe-rs の Glasgow ドライバは
+`20b7:9db1:tcp:127.0.0.1:2345` で接続し、COBS で区切った制御と SWD のストリームを送る。
+DP / AP の状態は BMP と共通の Dap が管理する。AP の読み出し結果は次の読み出しまたは RDBUFF に現れる。
+RP2040 では TARGETSEL で両コアと rescue DP を選択する。RP2350 では DPv3 の SELECT と SELECT1 で
+MEM-AP (0x2000 と 0x4000) および RP-AP (0x80000) を指定する。両機種とも probe-rs 標準の
+flash algorithm を SRAM で実行し、DirectElf の ROM 関数で消去と書き込みを行う。
+
+RP2350 のデバッグ状態は接続中だけ保持し、通常の実行経路と保存形式には加えない。
+GDB は M33 の両コアをスレッドとして扱い、浮動小数点レジスタを含む既存の M-profile レイアウトを使う。
+ウォッチポイントは GDB のソフトウェア方式。Secure 側のレジスタを扱い、Non-secure 実行と Hazard3 は対象外。
+RP-AP の rescue で両コアをリセットする。probe-rs 0.32 の BOOTSEL 指定では watchdog scratch を消費し、
+USB を起動せず次の SYSRESETREQ まで待機する。0.31 はこの段階を省略する。
 
 ユーザーの手元の probe-rs（無改造）が TCP 経由でエミュレータに接続できるよう、Black Magic Probe (BMP) remote 互換の TCP server を提供する。
 
@@ -718,7 +731,7 @@ RTT の本質は「メモリ上の ring buffer をポーリングする」だけ
 
 #### 副経路: probe-rs 経由
 
-外部の probe-rs は BMP 接続を通じて RTT のメモリを読み取る。
+外部の probe-rs は Glasgow または BMP 接続を通じて RTT のメモリを読み取る。
 
 ### 9.6 将来の実機接続
 
@@ -731,8 +744,7 @@ RTT の本質は「メモリ上の ring buffer をポーリングする」だけ
 - Cortex-M0+ は HW breakpoint/watchpoint の数が限られている。機能制限を最初から定義する。
 - BMP の SWD 転送と GDB のレジスタパケットは別々に検証する。
 - BMP remote の実態: probe-rs の BMP ドライバは ADIv5 高レベルコマンド（`Ad/Aa/AA/Am/AM`）と SWD wire-level ビット操作（`So/Si`）の両方を使う。SWD wire-level は接続初期化（line reset, DPIDR read）と debug_port_connect で必須。SWD フレーム解析（header parse, turnaround, ACK, DATA, parity）が正確に必要。
-- BMP remote の multidrop: RP2040 は SWD multidrop を使い、core0/core1/rescue の 3 つの DP を持つ。probe-rs の RP2040 vendor sequence は reset 時に core1 DP と rescue DP に Multidrop アドレスでアクセスする。`probe-rs info` と `probe-rs attach` は Default DP のみで動作するが、`probe-rs run` (flash) には multidrop TARGETSEL switching が必要。エミュレータで選択できるのは core0 と core1 であり、rescue DP はモデル化していない。
-- BMP remote の flash 回避: custom chip definition (`mimop-bmp-chip.yaml`) で XIP/SRAM を RAM としてマップし、flash algorithm と RP2040 vendor sequence (multidrop reset) を回避。probe-rs は RAM download + AIRCR reset で firmware を書き込む。
+- probe-rs の BMP ドライバは multidrop に未対応。RP2040 の旧 BMP テストだけが RAM として扱う専用定義を使う。
 - BMP remote の DHCSR ステートマシン: probe-rs は step 後に `C_HALT=0, C_STEP=0` を書き込む。実ハードウェアでは一瞬 Debug state を抜けるが次の SWD トランザクションまでに再突入する。エミュレータでは step 後に内部的に `C_HALT=1` を設定し、明示的な `C_HALT 1→0` 遷移で resume する。`C_DEBUGEN` クリアも Debug state exit として処理。
 - RP2040 の MEM-AP 経由の AIRCR (SYSRESETREQ) と VTOR の書き込みは `soc/rp2040/src/bmp_server/fabric.rs` で扱う。
 - defmt-decoder は std 依存。ブラウザ WASM 統合の実現方法は別途検証が必要。

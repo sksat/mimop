@@ -39,7 +39,8 @@ gdb-multiarch fw.elf -ex 'set can-use-hw-watchpoints 0' -ex 'target remote :1234
 ```
 
 There are no hardware watchpoints. The option above makes `watch` use software
-watchpoints instead.
+watchpoints instead. On RP2040 and RP2350 Arm boards, use `info threads`
+and `thread 2` to select core 1. The second core normally waits for firmware to launch it.
 
 When the firmware executes `BKPT`, GDB reports `SIGTRAP` with the PC on that
 instruction. To skip it, use `set $pc = $pc + 2` and then `continue`. Continuing
@@ -47,26 +48,25 @@ from the same address hits the instruction again.
 
 ## probe-rs and humility
 
-probe-rs can connect to the RP2040 and STM32 boards. No debug probe is
-needed: mimop speaks the network protocol of the Black Magic Probe, which probe-rs
-supports.
+Use Glasgow TCP on the RP2040, RP2350 Arm and supported STM32 boards.
+Start one server per command. Port zero picks an available localhost port
+and prints the matching probe-rs command.
 
 ```sh
-mimop run fw.elf --bmp 2345
-probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd \
-    --chip-description-path mimop-bmp-chip.yaml --chip mimop-rp2040 fw.elf    # in another terminal
+mimop run current.elf --board pico2 --probe-port 2345
+# In another terminal
+probe-rs run --probe 20b7:9db1:tcp:127.0.0.1:2345 --chip RP235x next.elf
 ```
 
-The RP2040 needs the chip description
-[mimop-bmp-chip.yaml](../examples/rp2040-rtt-hello/mimop-bmp-chip.yaml), because
-probe-rs cannot select an RP2040 core through a Black Magic Probe. For STM32,
-omit the chip description and select the part on the board. For example,
-start the server with the current image and download a replacement from
-another terminal.
+Use `--chip RP2040` on Pico and XIAO RP2040. The built-in flash algorithms
+execute on the simulated CPU and call the DirectElf ROM functions. No ROM
+image or chip description is needed. With the same selector and chip,
+use `download --verify next.elf` to check flash, `attach current.elf` to
+read RTT or defmt without downloading, or `reset` to restart.
 
 ```sh
-mimop run current.elf --board nucleo-f411re --bmp 2345
-probe-rs download --verify --protocol swd --probe 1d50:6018:127.0.0.1:2345 --chip STM32F411RETx next.elf
+mimop run current.elf --board nucleo-f411re --probe-port 2345
+probe-rs download --verify --probe 20b7:9db1:tcp:127.0.0.1:2345 --chip STM32F411RETx next.elf
 ```
 
 Other chip names are `STM32F446RETx`, `STM32F103C8Tx` (Blue Pill),
@@ -77,7 +77,8 @@ With halting debug enabled, a firmware `BKPT` sets `DFSR.BKPT` and stops the
 core at the instruction. On the RP2040 and STM32G071, a `BKPT` without halting
 debug raises HardFault. The semihosting runner handles `BKPT #0xAB` before execution.
 
-With `--bmp-keep-alive` the firmware keeps running between clients. Tools that
+Use `--bmp` for Black Magic Probe clients. The probe-rs BMP driver cannot
+select the RP2040 multidrop ports. With `--bmp-keep-alive` the firmware keeps running between clients. Tools that
 open a new connection for every command need this, such as humility, the debugger
 of Hubris:
 

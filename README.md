@@ -107,8 +107,8 @@ For pinouts, LEDs, buttons and serial ports, see
 | Deep sleep | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ | ❌ |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
-| GDB | ❌ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
-| probe-rs | · | [🟡](docs/debugging.md#probe-rs-and-humility) | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
+| GDB | ❌ | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
+| probe-rs | · | [🟡](docs/debugging.md#probe-rs-and-humility) | [🟡](docs/debugging.md#probe-rs-and-humility) | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
@@ -292,14 +292,16 @@ mimop run fw.elf --gdb 1234
 gdb-multiarch fw.elf -ex 'target remote :1234'
 ```
 
-For probe-rs, `--bmp` waits for a connection. `probe-rs run` then flashes the emulated
-board, runs the firmware and prints its defmt log.
+GDB sees both Arm cores on RP2040 and RP2350 as threads. Use software watchpoints.
+On supported Arm boards, `--probe-port` waits for a Glasgow TCP connection.
+Use the stock `RP2040`, `RP235x` or STM32 target to program flash and read RTT or defmt.
+Hazard3 debugging is unavailable. Use `--bmp` for humility.
 
 ```sh
-mimop run fw.elf --board nucleo-h743zi2 --bmp 2345
+mimop run fw.elf --board nucleo-h743zi2 --probe-port 2345
 
 # in another terminal
-probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd --chip STM32H743ZITx fw.elf
+probe-rs run --probe 20b7:9db1:tcp:127.0.0.1:2345 --protocol swd --chip STM32H743ZITx fw.elf
 ```
 
 ![probe-rs erases and programs the emulated board, then prints the defmt log of the firmware](assets/demo/probe-rs.gif)

@@ -97,8 +97,8 @@ Hello from mimop!
 | Deep sleep | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ | ❌ |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
-| GDB | ❌ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
-| probe-rs | · | [🟡](docs/debugging.md#probe-rs-and-humility) | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
+| GDB | ❌ | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
+| probe-rs | · | [🟡](docs/debugging.md#probe-rs-and-humility) | [🟡](docs/debugging.md#probe-rs-and-humility) | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
@@ -262,14 +262,16 @@ mimop run fw.elf --gdb 1234
 gdb-multiarch fw.elf -ex 'target remote :1234'
 ```
 
-probe-rs を使用する場合は、`--bmp` で接続を待ちます。
-`probe-rs run` で、エミュレータ上のフラッシュへの書き込み、実行、defmt のログの表示ができます。
+RP2040 と RP2350 の Arm コアは GDB から 2 スレッドとして見えます。ウォッチポイントはソフトウェア方式です。
+対応する Arm ボードでは `--probe-port` で Glasgow TCP 接続を待ちます。probe-rs 標準の
+`RP2040`、`RP235x`、STM32 の各チップ定義でフラッシュに書き込み、RTT / defmt を読めます。
+Hazard3 のデバッグには未対応です。humility には `--bmp` を使います。
 
 ```sh
-mimop run fw.elf --board nucleo-h743zi2 --bmp 2345
+mimop run fw.elf --board nucleo-h743zi2 --probe-port 2345
 
 # 別の端末で実行
-probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd --chip STM32H743ZITx fw.elf
+probe-rs run --probe 20b7:9db1:tcp:127.0.0.1:2345 --protocol swd --chip STM32H743ZITx fw.elf
 ```
 
 ![probe-rs がエミュレータ上のボードを消去して書き込み、ファームウェアの defmt のログを表示する](assets/demo/probe-rs.gif)
