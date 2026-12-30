@@ -1,0 +1,112 @@
+use super::*;
+use mimop::components::{i2c_target::*, spi_target::*, st7789::Display};
+const M: u32 = 0x40003000;
+fn program(b: &mut Bus, regs: &[(u32, u32)]) {
+    for &(o, v) in regs {
+        b.write32(&(), M + o, v).unwrap()
+    }
+}
+fn finish(b: &mut Bus) {
+    for _ in 0..32 {
+        let Some(t) = b.next_event() else { return };
+        b.advance(t.0);
+        assert_eq!(b.failure, None)
+    }
+    panic!("transfer did not stop")
+}
+#[test]
+fn jedec() {
+    let mut b = Bus::default();
+    b.master[0].spi.attach_routed(
+        SpiComponent::nor(),
+        None,
+        SpiRoute {
+            sck: 2,
+            mosi: Some(3),
+            miso: Some(4),
+        },
+    );
+    b.ram[0] = 0x9f;
+    program(
+        &mut b,
+        &[
+            (0x508, 2),
+            (0x50c, 3),
+            (0x510, 4),
+            (0x500, 7),
+            (0x544, RAM),
+            (0x548, 1),
+            (0x534, RAM + 4),
+            (0x538, 4),
+            (16, 1),
+        ],
+    );
+    b.advance(b.next_event().unwrap().0);
+    assert_eq!(b.read32(&(), M + 0x120).unwrap(), 1);
+    assert_eq!(b.read32(&(), M + 0x118).unwrap(), 0);
+    finish(&mut b);
+    assert_eq!(&b.ram[5..8], &[0xef, 0x40, 0x15]);
+}
+#[test]
+fn repeated_start() {
+    let mut b = Bus::default();
+    b.master[0].i2c.attach_routed(
+        I2cComponent::eeprom24(80, 256, 8, 1),
+        I2cRoute { scl: 2, sda: 3 },
+    );
+    b.ram[..2].copy_from_slice(&[17, 42]);
+    program(
+        &mut b,
+        &[
+            (0x508, 2),
+            (0x50c, 3),
+            (0x500, 6),
+            (0x588, 80),
+            (0x544, RAM),
+            (0x548, 2),
+            (0x200, 512),
+            (8, 1),
+        ],
+    );
+    finish(&mut b);
+    program(
+        &mut b,
+        &[
+            (0x548, 1),
+            (0x534, RAM + 5),
+            (0x538, 1),
+            (0x200, 128 | 4096),
+            (8, 1),
+        ],
+    );
+    finish(&mut b);
+    assert_eq!(b.ram[5], 42);
+    program(&mut b, &[(0x588, 81), (8, 1)]);
+    finish(&mut b);
+    assert_eq!(b.read32(&(), M + 0x4c4).unwrap(), 2);
+}
+#[test]
+fn panel() {
+    let mut b = Bus::default();
+    b.master[0].spi.attach_routed(
+        SpiComponent::St7789(Box::new(Display::new([4, 5, 6], 2, 2))),
+        None,
+        SpiRoute {
+            sck: 2,
+            mosi: Some(3),
+            miso: None,
+        },
+    );
+    b.drive = 96;
+    b.level = 96;
+    b.inputs();
+    program(&mut b, &[(0x508, 2), (0x50c, 3), (0x500, 1)]);
+    for cmd in [0x11, 0x29] {
+        program(&mut b, &[(0x51c, cmd)]);
+        finish(&mut b)
+    }
+    let SpiComponent::St7789(d) = &b.master[0].spi.components()[0].model else {
+        panic!()
+    };
+    assert!(d.frame().display_on)
+}
