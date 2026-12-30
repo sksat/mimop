@@ -737,6 +737,7 @@ jobs:
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     steps:
       - uses: actions/checkout@v6.0.2
+      - uses: ./.github/actions/free-disk
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |
@@ -768,6 +769,9 @@ jobs:
       - name: Unit tests
         run: python3 -m unittest discover -s scripts/tests
       - name: CLI notices
+        env:
+          CARGO_INCREMENTAL: "0"
+          CARGO_PROFILE_DEV_DEBUG: "0"
         run: |
           # notalawyer reports license diagnostics without failing the build.
           cargo about generate --locked --fail -c about.toml -m cli/Cargo.toml --features license-notice --format json > /dev/null

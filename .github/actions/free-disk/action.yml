@@ -1,7 +1,7 @@
 name: Free runner disk
 description: >-
-  Drop preinstalled SDKs that no job here uses. The builds of the workspace tests and of the
-  release suites do not fit in the disk a hosted runner has free: each Rust firmware fixture is
+  Drop preinstalled SDKs that no job here uses. The builds of the workspace tests, of the
+  release suites and of the web samples do not fit in the disk a hosted runner has free: each Rust firmware fixture is
   its own workspace with its own target/, so every new HAL or Embassy board adds a full build.
 runs:
   using: composite
