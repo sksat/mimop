@@ -75,9 +75,9 @@ Hello from mimop!
 | Cycle counter (DWT) | · | · | ❌ | · | ✅ | ✅ | ✅ | ✅ | · | ✅ |
 | MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · | ✅ |
 | TrustZone | · | · | 🟡 | · | · | · | · | · | · | · |
-| GPIO | ✅ | [🟡](docs/mcus.md#gpio-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#gpio-on-the-rp2040-and-rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| GPIO<br>[ブラウザの入力部品と CLI の `--device`](docs/connecting.md#sample-projects-and-gpio-controls) | ✅ | [🟡](docs/mcus.md#gpio-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#gpio-on-the-rp2040-and-rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | UART | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
-| SPI | ✅ | [🟡](docs/mcus.md#spi-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#spi-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
+| SPI<br>[ブラウザの ST7789 表示](docs/connecting.md#sample-projects-and-gpio-controls) | ✅ | [🟡](docs/mcus.md#spi-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#spi-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | I2C | 🟡 | [🟡](docs/mcus.md#i2c-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#i2c-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |

@@ -83,9 +83,9 @@ For pinouts, LEDs, buttons and serial ports, see
 | Cycle counter (DWT) | · | · | ❌ | · | ✅ | ✅ | ✅ | ✅ | · | ✅ |
 | MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · | ✅ |
 | TrustZone | · | · | 🟡 | · | · | · | · | · | · | · |
-| GPIO | ✅ | [🟡](docs/mcus.md#gpio-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#gpio-on-the-rp2040-and-rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| GPIO<br>[Browser controls and CLI `--device`](docs/connecting.md#sample-projects-and-gpio-controls) | ✅ | [🟡](docs/mcus.md#gpio-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#gpio-on-the-rp2040-and-rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | UART | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
-| SPI | ✅ | [🟡](docs/mcus.md#spi-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#spi-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
+| SPI<br>[ST7789 browser display](docs/connecting.md#sample-projects-and-gpio-controls) | ✅ | [🟡](docs/mcus.md#spi-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#spi-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | I2C | 🟡 | [🟡](docs/mcus.md#i2c-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#i2c-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |

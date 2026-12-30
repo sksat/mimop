@@ -212,7 +212,7 @@ pub struct RunArgs {
     #[arg(long, value_name = "FILE.png")]
     pub screenshot: Option<PathBuf>,
 
-    /// Connect a GPIO control (button,pin=GP6,name=A or joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A). Use board.drive in scenarios.
+    /// Connect a GPIO control (button,pin=GP6,name=A or joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A). Use s.gpio(6).set(false) and s.gpio(6).release() in scenarios.
     /// Attach a pin-routed SPI or I2C device (repeatable, RP boards SPI only, Blue Pill and Nucleo-F411RE/F446RE/G071RB/L476RG/H743ZI2/H753ZI).
     /// Use w25q16,sck=PA5,miso=PA6,mosi=PA7,cs=PB6 or 24c02@0x50,scl=PB8,sda=PB9.
     /// Add spi=N or i2c=N for ambiguous pins. Saved states include their devices.

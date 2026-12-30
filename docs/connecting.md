@@ -35,6 +35,42 @@ mimop run fw.elf --input rec.toml --timeout 250000tick    # use the value printe
   program that keeps retrying first: the old link can come to name another
   terminal.
 
+## Sample projects and GPIO controls
+
+Open **Firmware** and choose a sample to load its firmware, display and
+controls together. Opening your own ELF keeps the current wiring. A sample
+scenario opens as a draft. You can decline to replace an existing draft.
+
+On Pico, choose **DMA Pico game console** and press **Run** to see the
+240×240 ST7789 menu. Startup can take tens of seconds. The display stays
+black while the panel or backlight is off. On narrow screens, switch between
+**Board** and **Parts**.
+
+Touch the direction and center buttons, or focus the parts area and use
+the keyboard. The first joystick uses the arrow keys and Enter or Space.
+The second uses WASD and F. Pausing releases held controls. Share includes
+the wiring, and recorded GPIO inputs can be exported as a scenario.
+
+**RP2040 limitation.** A released pin can still read low because internal
+pull-ups are not modeled. GamePico cannot reliably distinguish presses from
+releases. WS2811 lights and I2S audio are unavailable.
+
+Use the same control descriptions with the CLI to check the wiring.
+
+```sh
+mimop run fw.elf --board pico --timeout 1s \
+    --device joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A \
+    --device button,pin=GP7,name=B
+```
+
+A press drives low by default. Append `,active=high` to drive high instead.
+Release stops driving the pin. In a TypeScript scenario, use
+`s.gpio(6).set(false)` to press A and `s.gpio(6).release()` to release it.
+The CLI checks connections only. Use up to eight controls in addition to
+eight bus devices. Give each control a unique name of 1–16 ASCII letters,
+digits, underscores or hyphens. Each control needs its own pins, separate
+from bus devices and onboard buttons.
+
 ## SPI and I2C devices
 
 On Pico, Pico 2 and both XIAO RP boards, use GPIO numbers to connect
