@@ -266,6 +266,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
             self.id.end_burst(false);
             return;
         }
+        if !self.idle_pending && self.regs[2] & bit::CR3_DEM != 0 && self.wait_driver(at) {
+            return;
+        }
         let Some(d) = self.next_delay(false) else {
             return;
         };
@@ -446,6 +449,12 @@ impl<I: UsartV2Instance> UsartV2<I> {
                     self.tx.push(TxFrame { data, end: t });
                 }
                 self.start(t);
+                if completed.data.is_some()
+                    && self.shift.is_none()
+                    && self.regs[2] & bit::CR3_DEM != 0
+                {
+                    self.stop_driver(t);
+                }
                 if self.shift.is_none() && self.tx_fifo.is_empty() {
                     self.regs[(reg::ISR / 4) as usize] |= bit::ISR_TC
                 }
@@ -628,8 +637,6 @@ impl<I: UsartV2Instance> UsartV2<I> {
             Some("smartcard")
         } else if c & bit::CR3_IREN != 0 {
             Some("IrDA")
-        } else if c & bit::CR3_DEM != 0 {
-            Some("RS485 driver enable")
         } else if !self.cap().flow_control
             && c & (bit::CR3_RTSE | bit::CR3_CTSE | bit::CR3_CTSIE) != 0
         {
@@ -656,7 +663,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             | bit::CR1_FIFOEN
             | bit::CR1_TXFEIE
             | bit::CR1_RXFFIE
-            | 3 << 26
+            | 0xfff << 16
             | bit::CR1_CMIE
             | bit::CR1_MME
             | bit::CR1_WAKE
@@ -666,7 +673,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
             Some("USART CR1 feature")
         } else if b & !(0xffffc0f0 | bit::CR2_STOP) != 0 {
             Some("USART CR2 feature")
-        } else if c & !(bit::CR3_HDSEL
+        } else if c & !(3 << 14
+            | bit::CR3_HDSEL
             | bit::CR3_DDRE
             | 1 << 11
             | bit::CR3_EIE
@@ -813,6 +821,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
     }
     // RM0433 §48.5.20 p.2060. FIFO thresholds do not affect RTS.
     pub fn rts_high(&self) -> Option<bool> {
+        if self.regs[2] & bit::CR3_DEM != 0 && self.tx_enabled() {
+            return Some(self.driver_level());
+        }
         (self.r(reg::CR3) & bit::CR3_RTSE != 0 && self.enabled_rx())
             .then(|| self.rx_fifo.len() == self.depth())
     }

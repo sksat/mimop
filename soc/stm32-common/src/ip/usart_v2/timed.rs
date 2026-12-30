@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum WireEvent {
+    De(Tick, bool),
     Drive(Tick, u16),
     Release(Tick),
     Collision(Tick),
@@ -13,9 +14,13 @@ enum Action {
     Start(u16, u64),
     Break(u64),
     Detect,
+    Ready,
+    Disable,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(super) struct Timing {
+    driver: bool,
+    waiting: bool,
     pending: VecDeque<(Tick, Action)>,
     pub timeout: Option<Tick>,
     #[serde(skip)]
@@ -37,6 +42,52 @@ impl Timing {
     }
 }
 impl<I: UsartV2Instance> UsartV2<I> {
+    pub(super) fn driver_level(&self) -> bool {
+        self.timing.as_ref().is_some_and(|w| w.driver) ^ (self.regs[2] & (1 << 15) != 0)
+    }
+    fn driver(&mut self, t: Tick, on: bool) {
+        self.timing().driver = on;
+        self.emit(WireEvent::De(t, self.driver_level()));
+    }
+    fn samples(&self, shift: u32) -> u64 {
+        self.bit_ticks(
+            ((self.regs[0] >> shift) & 31) as u64,
+            if self.regs[0] & bit::CR1_OVER8 != 0 {
+                8
+            } else {
+                16
+            },
+        )
+    }
+    pub(super) fn wait_driver(&mut self, t: Tick) -> bool {
+        if self.timing().driver {
+            self.timing()
+                .pending
+                .retain(|v| !matches!(v.1, Action::Disable));
+            return self.timing().waiting;
+        }
+        if self.duration().is_none() {
+            return true;
+        }
+        self.driver(t, true);
+        let n = self.samples(21);
+        if n == 0 {
+            return false;
+        }
+        self.timing().waiting = true;
+        self.timing()
+            .schedule(Tick(t.0.saturating_add(n)), Action::Ready);
+        true
+    }
+    pub(super) fn stop_driver(&mut self, t: Tick) {
+        let n = self.samples(16);
+        if n == 0 {
+            self.driver(t, false);
+        } else {
+            self.timing()
+                .schedule(Tick(t.0.saturating_add(n)), Action::Disable);
+        }
+    }
     pub(super) fn drive_word(&mut self, at: Tick, data: u16) {
         let word = self.encode_word(data);
         self.emit(WireEvent::Drive(at, word));
@@ -56,6 +107,13 @@ impl<I: UsartV2Instance> UsartV2<I> {
         }
     }
     pub(super) fn abort_wire(&mut self, t: Tick) {
+        self.timing()
+            .pending
+            .retain(|v| !matches!(v.1, Action::Ready | Action::Disable));
+        self.timing().waiting = false;
+        if self.timing().driver {
+            self.driver(t, false);
+        }
         self.emit(WireEvent::Release(t));
     }
     pub(super) fn collision(&mut self, t: Tick) {
@@ -147,6 +205,11 @@ impl<I: UsartV2Instance> UsartV2<I> {
         }
         while self.timing().pending.front().is_some_and(|v| v.0 == t) {
             match self.timing().pending.pop_front().unwrap().1 {
+                Action::Ready => {
+                    self.timing().waiting = false;
+                    self.start(t);
+                }
+                Action::Disable => self.driver(t, false),
                 Action::Break(low) if self.enabled_rx() && self.regs[1] & bit::CR2_LINEN != 0 => {
                     let threshold = self.bit_ticks(10 + ((self.regs[1] >> 5) & 1) as u64, 1);
                     if threshold != 0 && low >= threshold {
