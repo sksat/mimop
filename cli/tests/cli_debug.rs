@@ -144,6 +144,22 @@ fn rp2350_gdb() {
         check_gdb(board);
     }
 }
+fn decode_rsp(reply: &[u8]) -> String {
+    let mut decoded = String::new();
+    let mut bytes = reply.iter().copied();
+    while let Some(b) = bytes.next() {
+        if b == b'*' {
+            let count = bytes.next().unwrap() - 29;
+            decoded.extend(std::iter::repeat_n(
+                decoded.chars().next_back().unwrap(),
+                count as usize,
+            ));
+        } else {
+            decoded.push(b as char);
+        }
+    }
+    decoded
+}
 fn exercise_rsp(mut conn: std::net::TcpStream, board: &str) {
     use mimop_gdb::{ArmV6M, ArmV7EMFpu, ArmV7M, CortexMProfile};
     use std::io::{Read, Write};
@@ -170,20 +186,7 @@ fn exercise_rsp(mut conn: std::net::TcpStream, board: &str) {
         conn.read_exact(&mut sum).unwrap();
         assert_eq!(sum, format!("{:02x}", checksum(&reply)).as_bytes());
         conn.write_all(b"+").unwrap();
-        let mut decoded = String::new();
-        let mut bytes = reply.into_iter();
-        while let Some(b) = bytes.next() {
-            if b == b'*' {
-                let count = bytes.next().unwrap() - 29;
-                decoded.extend(std::iter::repeat_n(
-                    decoded.chars().next_back().unwrap(),
-                    count as usize,
-                ));
-            } else {
-                decoded.push(b as char);
-            }
-        }
-        decoded
+        decode_rsp(&reply)
     };
     // CPUID at SCS offset 0xd00 in cpu/cortex-m/src/v7m/scs.rs
     // and cpu/cortex-m/src/v6m/scs.rs (G071).
@@ -671,5 +674,84 @@ fn stock_rp_breakpoints() {
                 .any(|l| l.contains("R15/PC") && l.contains(&format!("{pc:#x}"))),
             "{board}: {log}"
         );
+    }
+}
+
+#[test]
+fn rp2350_gdb_in_memory() {
+    use gdbstub::{
+        conn::{Connection, ConnectionExt},
+        stub::GdbStub,
+    };
+    use mimop_rp2350::system::{Rp2350System, debug::Target};
+    struct Wire<'a> {
+        input: std::vec::IntoIter<u8>,
+        output: &'a mut Vec<u8>,
+    }
+    impl Connection for Wire<'_> {
+        type Error = std::io::Error;
+        fn write(&mut self, b: u8) -> std::io::Result<()> {
+            self.output.push(b);
+            Ok(())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl ConnectionExt for Wire<'_> {
+        fn read(&mut self) -> std::io::Result<u8> {
+            self.input
+                .next()
+                .ok_or(std::io::ErrorKind::UnexpectedEof.into())
+        }
+        fn peek(&mut self) -> std::io::Result<Option<u8>> {
+            Ok(self.input.as_slice().first().copied())
+        }
+    }
+    let mut sys = Rp2350System::new();
+    sys.load_elf(&debug_elf(0x10000000, &[])).unwrap();
+    let mut target = mimop_gdb::GdbTarget::new(Target::new(sys, u64::MAX));
+    let mut input = Vec::new();
+    for cmd in [
+        "qSupported:swbreak+",
+        "?",
+        "Hg2",
+        "P2=12345678",
+        "p2",
+        "md0000000,4",
+        "Hg1",
+        "M20000000,4:abcdef01",
+        "m20000000,4",
+        "Z0,10000044,2",
+        "Hc1",
+        "c",
+        "pf",
+        "z0,10000044,2",
+        "Pf=40000010",
+        "s",
+        "pf",
+        "D",
+    ] {
+        let sum = cmd.bytes().fold(0, u8::wrapping_add);
+        input.extend(format!("+${cmd}#{sum:02x}").bytes());
+    }
+    let mut output = vec![];
+    let wire = Wire {
+        input: input.into_iter(),
+        output: &mut output,
+    };
+    GdbStub::new(wire)
+        .run_blocking::<mimop_gdb::EventLoop<_, _>>(&mut target)
+        .unwrap();
+    let log = decode_rsp(&output);
+    for reply in [
+        "$12345678#",
+        "$01000000#",
+        "$abcdef01#",
+        "swbreak:;",
+        "$44000010#",
+        "$42000010#",
+    ] {
+        assert!(log.contains(reply), "missing {reply} in {log}");
     }
 }
