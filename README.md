@@ -168,6 +168,9 @@ Operating systems and frameworks tested on each board:
 
 ✅ tested, ❔ not tried yet
 
+On the Pico, [pico-boot](https://github.com/sksat/pico-boot) supports firmware updates over USB CDC,
+including A/B trial boots, confirmation and watchdog rollback.
+
 On the Pico, Tock was tested with its console moved from USB to UART0.
 
 C2A DevTools sends commands to [C2A](https://github.com/arkedge/c2a-core), a framework for the flight

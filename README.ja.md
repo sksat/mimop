@@ -155,6 +155,9 @@ mimop run fw.elf --board pico2 --revision a2 --errata RP2350-E2=off
 
 ✅ 動作確認済み、❔ 未確認
 
+Pico では [pico-boot](https://github.com/sksat/pico-boot) による USB CDC 経由のファームウェア更新と、
+A/B スロットの試行起動、確定、watchdog による切り戻しを確認しています。
+
 Pico の Tock は、コンソールを USB から UART0 に変更して確認しています。
 
 エミュレータ上の NUCLEO-H753ZI で動作する [C2A](https://github.com/arkedge/c2a-core) (人工衛星のフライトソフトウェアのフレームワーク) に、C2A DevTools からコマンドを送る様子。C2A が受信数 (`CMD: GS`) を数え、テレメトリーを返す：

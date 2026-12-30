@@ -8,6 +8,21 @@ tests and their results.
 Embassy, FreeRTOS and Tock need no special steps: build an ELF file for the board and pass it to
 `mimop run`. On the RP2040, FreeRTOS can use both cores.
 
+## pico-boot on Pico
+
+The USB-only [pico-boot](https://github.com/sksat/pico-boot) bootloader accepts firmware
+over USB CDC. The test uploads the heartbeat example to slot B and checks GP15,
+then installs an unresponsive image in slot A. After three watchdog resets,
+the bootloader returns to the confirmed heartbeat image.
+
+With ARM GNU binutils on PATH, run the complete update sequence from the repository root.
+
+```sh
+git submodule update --init third_party/pico-boot
+rustup target add thumbv6m-none-eabi
+MIMOP_REQUIRE_FIRMWARE=1 cargo test --locked -p mimop-rp2040 --test pico_boot
+```
+
 ## Zephyr
 
 Build for the Zephyr board that matches, and run the ELF:

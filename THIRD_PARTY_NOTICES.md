@@ -281,6 +281,13 @@ WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWIS
 THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## pico-boot (MIT)
+
+The RP2040 USB update test builds the bootloader, heartbeat example and guest
+library from the `third_party/pico-boot/` submodule of <https://github.com/sksat/pico-boot>
+at commit `e35e7f65feebd3c3c367a44c572197ad5dc67368`.
+Copyright (c) 2026 sksat. The MIT license is in `third_party/pico-boot/LICENSE`.
+
 ## Raspberry Pi pico-examples (BSD-3-Clause)
 
 `third_party/pico-examples/` is a git submodule of
