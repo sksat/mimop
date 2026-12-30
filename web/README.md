@@ -272,13 +272,15 @@ with `cargo build --release` in `soc/rp2040/tests/firmware-rtt` and
 
 ## Build
 
-To include the optional DMA Pico game console, set `DMA_CPU_REPO` to a local
-[dma-cpu](https://github.com/puhitaku/dma-cpu) repository containing commit
-`873148b9877ff22b748da2ac612b79099aa008f2`. Initialize the pico-sdk
-submodule and install Go 1.26 or later, Git, tar, CMake, Ninja and the Arm
-GNU toolchain. The sample builder reads the pinned sources with Git archive
-and generates the game image offline. It skips this sample if the checkout
-or tools are missing.
+The DMA Pico game console is built from
+[dma-cpu](https://github.com/puhitaku/dma-cpu). It needs Go 1.26 or later, CMake,
+Ninja, the Arm GNU toolchain and two submodules:
+
+```sh
+git submodule update --init third_party/dma-cpu third_party/pico-sdk
+```
+
+Without them, a local build skips this sample; CI fails.
 
 ```sh
 pnpm build:samples  # needs arm-none-eabi-gcc/as/ld, clang (AVR target) and avr-ld

@@ -4,6 +4,7 @@ Run: python3 -m unittest discover -s scripts/tests -v
 """
 
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -129,6 +130,12 @@ class FirmwareTest(unittest.TestCase):
                 self.assertIn("2024-2025 haoict", text)
                 self.assertIn("GCC Runtime Library Exception", text)
                 self.assertIn("Mozilla Public License", text)
+
+    def test_game_notice_names_the_built_commit(self):
+        commit = subprocess.run(["git", "rev-parse", ":third_party/dma-cpu"], cwd=tpl.REPO,
+                                capture_output=True, text=True, check=True).stdout.strip()
+        notices = (tpl.REPO / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8")
+        self.assertIn(f"dma-cpu/tree/{commit}", notices)
 
 
 if __name__ == "__main__":

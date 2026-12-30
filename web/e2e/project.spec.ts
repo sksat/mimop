@@ -6,7 +6,7 @@ test("GamePico opens from another board and draws its menu at phone width", asyn
   await page.setViewportSize({width:375,height:812});
   await page.goto("/?board=blue-pill");
   const manifest = await (await page.request.get("/firmware/manifest.json")).json();
-  test.skip(!manifest.samples.some((s:{id:string})=>s.id==="dma-cpu-gamepico"), "Build the optional GamePico sample first.");
+  test.skip(!process.env.CI && !manifest.samples.some((s:{id:string})=>s.id==="dma-cpu-gamepico"), "Build the GamePico sample first.");
   await loadExample(page, "dma-cpu-gamepico");
   await expect(page.locator("#board-select")).toHaveAttribute("data-board","pico");
   await expect(page.locator(".pico-board-svg-wrapper")).toBeInViewport();
@@ -65,7 +65,7 @@ test("GamePico shows a stick on each side of its display", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 720 });
   await page.goto("/?board=pico");
   const manifest = await (await page.request.get("/firmware/manifest.json")).json();
-  test.skip(!manifest.samples.some((s: { id: string }) => s.id === "dma-cpu-gamepico"), "Build the optional GamePico sample first.");
+  test.skip(!process.env.CI && !manifest.samples.some((s: { id: string }) => s.id === "dma-cpu-gamepico"), "Build the GamePico sample first.");
   await loadExample(page, "dma-cpu-gamepico");
   const lcd = page.getByLabel("ST7789", { exact: true });
   const sides = async () => {
@@ -139,7 +139,7 @@ test("console moves survive a reset and shared reload", async ({page,context}) =
   await page.setViewportSize({width:1500,height:900});
   await page.goto("/?board=pico");
   const manifest = await (await page.request.get("/firmware/manifest.json")).json();
-  test.skip(!manifest.samples.some((s:{id:string})=>s.id==="dma-cpu-gamepico"), "Build GamePico first.");
+  test.skip(!process.env.CI && !manifest.samples.some((s:{id:string})=>s.id==="dma-cpu-gamepico"), "Build the GamePico sample first.");
   await loadExample(page,"dma-cpu-gamepico");
   const stick = page.locator(".component").filter({has:page.getByLabel("A press")});
   const x = () => stick.evaluate(el=>parseFloat((el as HTMLElement).style.left));

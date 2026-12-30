@@ -6,7 +6,8 @@ runs:
     - name: Fetch firmware submodules
       shell: bash
       run: |
-        for p in third_party/ch32-hal third_party/freertos-kernel third_party/zephyr third_party/zephyr-modules/cmsis_6 third_party/zephyr-modules/hal_rpi_pico; do
+        # Not recursive: the submodules of dma-cpu are not needed.
+        for p in third_party/dma-cpu third_party/pico-sdk third_party/ch32-hal third_party/freertos-kernel third_party/zephyr third_party/zephyr-modules/cmsis_6 third_party/zephyr-modules/hal_rpi_pico; do
           git submodule update --init --depth 1 "$p"
         done
     - name: Fetch hal_stm32 (sparse)
@@ -23,7 +24,11 @@ runs:
         git -C "$p" checkout -q FETCH_HEAD
     - uses: ./.github/actions/apt-install
       with:
-        packages: cmake ninja-build gperf device-tree-compiler binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr llvm clang
+        packages: cmake ninja-build gperf device-tree-compiler binutils-arm-none-eabi gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib binutils-avr llvm clang
+    - uses: actions/setup-go@v7.1.0
+      with:
+        go-version: 1.27.4
+        cache: false
     - uses: actions/cache@v6.1.0
       with:
         path: ~/.cache/mimop/zephyr-sdk-1.0.1

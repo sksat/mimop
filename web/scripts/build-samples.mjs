@@ -5,7 +5,7 @@
  *
  * With IDs, builds only those samples and keeps the other files.
  */
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFile,
@@ -129,7 +129,7 @@ function zephyr(board, target, philosophers = false) {
   };
 }
 
-const dmaCommit = "873148b9877ff22b748da2ac612b79099aa008f2";
+const dmaCommit = execFileSync("git", ["rev-parse", ":third_party/dma-cpu"], { cwd: root, encoding: "utf8" }).trim();
 const catalog = [
   {
     id: "dma-cpu-gamepico",
@@ -314,12 +314,16 @@ function buildEmbassy({ id, dir, target, bin, rp235xa, profile = "release" }) {
 // Use the upstream committed LLVM IR to avoid a dependency on the host
 // clang version. Extract the exact commit without modifying the checkout.
 function buildGamePico() {
-  const repo = process.env.DMA_CPU_REPO || path.join(root, "third_party/dma-cpu");
+  const repo = path.join(root, "third_party/dma-cpu");
   const sdk = path.join(root, "third_party/pico-sdk");
   const tools = ["go", "git", "tar", "cmake", "ninja", "arm-none-eabi-g++"];
   const absent = tools.filter(tool => spawnSync(tool, [tool === "go" ? "version" : "--version"]).status !== 0);
-  if (absent.length || !existsSync(path.join(sdk, "pico_sdk_init.cmake")) || !existsSync(repo)) {
-    console.warn(`Skipping GamePico. Requires DMA_CPU_REPO, pico-sdk and ${tools.join(", ")}.`);
+  if (absent.length) {
+    missing(`dma-cpu-gamepico: install ${absent.join(", ")}`);
+    return;
+  }
+  if (!existsSync(path.join(sdk, "pico_sdk_init.cmake")) || !existsSync(path.join(repo, "go.mod"))) {
+    missing("dma-cpu-gamepico: run git submodule update --init third_party/dma-cpu third_party/pico-sdk");
     return;
   }
   const archive = path.join(temp, "dma-cpu.tar");

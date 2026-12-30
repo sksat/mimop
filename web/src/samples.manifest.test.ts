@@ -52,8 +52,8 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
   requireSamples("Apache-2.0 AND BSD-3-Clause AND LicenseRef-picolibc AND (GPL-3.0-or-later WITH GCC-exception-3.1)",
     "zephyr-pico-shell", "zephyr-pico2-shell", "zephyr-nucleo-f411re-shell",
     "zephyr-nucleo-h743zi2-shell", "zephyr-pico-philosophers", "zephyr-nucleo-f411re-philosophers");
-  // Built only where Go is installed.
-  if (manifest.samples.some(sample => sample.id === "dma-cpu-gamepico"))
+  // Skipped locally without Go.
+  if (process.env.CI || manifest.samples.some(sample => sample.id === "dma-cpu-gamepico"))
     requireSamples("MIT AND BSD-3-Clause", "dma-cpu-gamepico");
   if (process.env.CI) {
     const ids = manifest.samples.map(sample => sample.id);

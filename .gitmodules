@@ -91,3 +91,6 @@
 	path = third_party/monazite
 	url = https://github.com/arkedge/monazite.git
 	shallow = true
+[submodule "third_party/dma-cpu"]
+	path = third_party/dma-cpu
+	url = https://github.com/puhitaku/dma-cpu.git

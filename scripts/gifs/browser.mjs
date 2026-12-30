@@ -1,8 +1,8 @@
 // Records a web page, driven with a visible mouse pointer: the web UI, the F Prime ground system or C2A DevTools.
 //
 //   web/bindings/build-wasm.sh && (cd web && pnpm build:samples)
-//   node scripts/gifs/browser.mjs overview    # assets/demo/overview.gif, needs the optional DMA Pico sample
-//   node scripts/gifs/browser.mjs browser     # assets/demo/browser.gif, needs the optional DMA Pico sample
+//   node scripts/gifs/browser.mjs overview    # assets/demo/overview.gif, needs the DMA Pico sample
+//   node scripts/gifs/browser.mjs browser     # assets/demo/browser.gif, needs the DMA Pico sample
 //   PORT=8900 node scripts/gifs/browser.mjs c2a  # assets/demo/c2a.gif, needs the tools of scripts/c2a-devtools.sh
 //   node scripts/gifs/browser.mjs fprime      # assets/demo/fprime.gif, needs MIMOP_ZEPHYR_PYTHON of scripts/fprime-gds.sh
 //

@@ -185,7 +185,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## DMA Pico game console
 
-The optional [dma-cpu GamePico sample](https://github.com/puhitaku/dma-cpu/tree/873148b9877ff22b748da2ac612b79099aa008f2)
+The [dma-cpu GamePico sample](https://github.com/puhitaku/dma-cpu/tree/873148b9877ff22b748da2ac612b79099aa008f2)
 uses dma-cpu and the SimpleTerminal 8×8 font from
 `target/xv6/dma/kfbfont.h` (MIT/X Consortium). It links the Raspberry Pi
 pico-sdk (BSD-3-Clause, see below) and libgcc under the GCC Runtime Library
