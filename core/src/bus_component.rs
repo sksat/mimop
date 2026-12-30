@@ -50,6 +50,8 @@ pub enum BusComponentModel {
     I2cEeprom(EepromPart),
     I2cRegisterFile,
     St7789 { width: u16, height: u16 },
+    CustomSpi,
+    CustomI2c,
 }
 impl BusComponentModel {
     const NAMES: &'static [(&'static str, Self)] = &[
@@ -117,7 +119,9 @@ impl BusComponentSpec {
     pub fn is_spi(&self) -> bool {
         !matches!(
             self.model,
-            BusComponentModel::I2cEeprom(_) | BusComponentModel::I2cRegisterFile
+            BusComponentModel::I2cEeprom(_)
+                | BusComponentModel::I2cRegisterFile
+                | BusComponentModel::CustomI2c
         )
     }
     pub fn pin(&self, signal: BusSignal) -> Option<&str> {
@@ -125,6 +129,23 @@ impl BusComponentSpec {
             .iter()
             .find(|(s, _)| *s == signal)
             .map(|(_, pin)| pin.as_str())
+    }
+    fn validate_signals(&self) -> Result<(), String> {
+        use BusSignal::*;
+        let has = |s| self.pin(s).is_some();
+        if matches!(self.model, BusComponentModel::St7789 { .. })
+            && !self.signals().iter().all(|&s| has(s))
+        {
+            return Err("ST7789 requires sck, mosi, dc, cs, rst and bl".into());
+        }
+        if self.is_spi() {
+            if !has(Sck) || !(has(Mosi) || has(Miso)) {
+                return Err("SPI requires sck and at least one of mosi or miso".into());
+            }
+        } else if !has(Scl) || !has(Sda) {
+            return Err("I2C requires scl and sda".into());
+        }
+        Ok(())
     }
     fn bus(&self) -> &'static str {
         if self.is_spi() { "spi" } else { "i2c" }
@@ -155,7 +176,6 @@ fn parse_address(value: &str) -> Result<u8, String> {
 impl FromStr for BusComponentSpec {
     type Err = String;
     fn from_str(input: &str) -> Result<Self, String> {
-        use BusSignal::*;
         let input = input.trim();
         if input.contains(char::is_whitespace) {
             return Err("whitespace inside component spec".into());
@@ -235,19 +255,7 @@ impl FromStr for BusComponentSpec {
             }
             spec.pins.push((signal, pin));
         }
-        let has = |s| spec.pin(s).is_some();
-        if matches!(spec.model, BusComponentModel::St7789 { .. })
-            && !spec.signals().iter().all(|&s| has(s))
-        {
-            return Err("ST7789 requires sck, mosi, dc, cs, rst and bl".into());
-        }
-        if spec.is_spi() {
-            if !has(Sck) || !(has(Mosi) || has(Miso)) {
-                return Err("SPI requires sck and at least one of mosi or miso".into());
-            }
-        } else if !has(Scl) || !has(Sda) {
-            return Err("I2C requires scl and sda".into());
-        }
+        spec.validate_signals()?;
         spec.pins.sort_unstable_by_key(|(s, _)| *s);
         Ok(spec)
     }
@@ -257,6 +265,10 @@ impl fmt::Display for BusComponentSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if matches!(self.model, BusComponentModel::St7789 { .. }) {
             f.write_str("st7789")?;
+        } else if self.model == BusComponentModel::CustomSpi {
+            f.write_str("custom-spi")?;
+        } else if self.model == BusComponentModel::CustomI2c {
+            f.write_str("custom-i2c")?;
         } else {
             let (name, _) = BusComponentModel::NAMES
                 .iter()
@@ -360,7 +372,7 @@ impl<P: Copy> ResolvedComponent<P> {
     }
 }
 
-/// Resolve against one-based controllers for this bus. Prior devices must use
+/// Resolve against one-based controllers for this bus. Prior components must use
 /// canonical pin names so aliases cannot bypass conflict checks.
 pub fn resolve_component<P: Copy + Eq>(
     spec: &BusComponentSpec,
@@ -371,7 +383,16 @@ pub fn resolve_component<P: Copy + Eq>(
     exclusive_routes: bool,
 ) -> Result<ResolvedComponent<P>, String> {
     // Public fields and deserialized specs need the same checks as CLI input.
-    if spec.to_string().parse::<BusComponentSpec>()? != *spec {
+    spec.validate_signals()?;
+    if spec.pins.windows(2).any(|p| p[0].0 >= p[1].0)
+        || spec.pins.iter().any(|(s, p)| {
+            !spec.signals().contains(s) || p.is_empty() || *p != p.to_ascii_uppercase()
+        })
+        || spec.instance.is_some_and(|id| !(1..=8).contains(&id))
+        || (spec.is_spi() && spec.address.is_some())
+        || (!spec.is_spi() && !spec.address.is_some_and(|a| (0x08..=0x77).contains(&a)))
+        || matches!(spec.model,BusComponentModel::St7789{width,height} if !(1..=240).contains(&width)||!(1..=320).contains(&height))
+    {
         return Err("invalid component spec".into());
     }
     let mut spec = spec.clone();

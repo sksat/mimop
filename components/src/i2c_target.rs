@@ -3,7 +3,7 @@
 //! are unsupported, so a one-byte word address covers at most 256 bytes.
 use serde::{Deserialize, Serialize};
 
-pub trait I2cTarget {
+pub trait I2cTarget: crate::external::Component + crate::external::CloneI2c {
     fn address(&self) -> u8;
     fn start(&mut self);
     fn write(&mut self, byte: u8) -> bool;
@@ -32,6 +32,7 @@ pub enum I2cComponent {
         pointer: u8,
         selecting: bool,
     },
+    Custom(Box<dyn I2cTarget>),
 }
 mod registers {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -53,6 +54,29 @@ fn valid_geometry(size: usize, page_size: usize, address_bytes: u8) -> bool {
         && size <= 1 << (8 * address_bytes)
 }
 impl I2cComponent {
+    pub(crate) fn matches_wiring(
+        &self,
+        spec: &mimop_core::bus_component::BusComponentSpec,
+        matches: impl FnOnce(mimop_core::bus_component::BusComponentSpec) -> bool,
+    ) -> bool {
+        use mimop_core::bus_component::BusComponentModel::*;
+        if spec.address != Some(self.address()) {
+            return false;
+        }
+        match self {
+            Self::Custom(t) => matches(crate::bus_wiring::declaration(t.as_ref(), spec.address)),
+            Self::RegisterFile { .. } => spec.model == I2cRegisterFile,
+            Self::Eeprom24 {
+                memory,
+                page_size,
+                address_bytes,
+                ..
+            } => {
+                matches!(spec.model,I2cEeprom(part) if memory.len()==part.size() && *page_size==part.page_size() && *address_bytes==part.address_bytes())
+            }
+        }
+    }
+
     pub fn eeprom24(address: u8, size: usize, page_size: usize, address_bytes: u8) -> Self {
         assert!(address < 128 && valid_geometry(size, page_size, address_bytes));
         Self::Eeprom24 {
@@ -75,14 +99,16 @@ impl I2cComponent {
         }
     }
 }
-impl I2cTarget for I2cComponent {
-    fn address(&self) -> u8 {
+impl I2cComponent {
+    pub fn address(&self) -> u8 {
         match self {
+            Self::Custom(t) => t.address(),
             Self::Eeprom24 { address, .. } | Self::RegisterFile { address, .. } => *address,
         }
     }
-    fn start(&mut self) {
+    pub fn start(&mut self) {
         match self {
+            Self::Custom(t) => t.start(),
             Self::Eeprom24 {
                 address_bytes,
                 remaining,
@@ -95,8 +121,9 @@ impl I2cTarget for I2cComponent {
             Self::RegisterFile { selecting, .. } => *selecting = true,
         }
     }
-    fn write(&mut self, byte: u8) -> bool {
+    pub fn write(&mut self, byte: u8) -> bool {
         match self {
+            Self::Custom(t) => return t.write(byte),
             Self::RegisterFile {
                 regs,
                 pointer,
@@ -139,8 +166,9 @@ impl I2cTarget for I2cComponent {
         }
         true
     }
-    fn read(&mut self) -> u8 {
+    pub fn read(&mut self) -> u8 {
         match self {
+            Self::Custom(t) => t.read(),
             Self::RegisterFile { regs, pointer, .. } => {
                 let v = regs[*pointer as usize];
                 *pointer = pointer.wrapping_add(1);
@@ -155,7 +183,15 @@ impl I2cTarget for I2cComponent {
             }
         }
     }
-    fn stop(&mut self) {
+    pub fn read_ack(&mut self, ack: bool) {
+        if let Self::Custom(t) = self {
+            t.read_ack(ack)
+        }
+    }
+    pub fn stop(&mut self) {
+        if let Self::Custom(t) = self {
+            t.stop()
+        }
         if let Self::Eeprom24 {
             memory, pending, ..
         } = self
@@ -261,7 +297,7 @@ impl I2cPort {
         self.target().is_some_and(|d| d.write(b))
     }
     pub fn read(&mut self) -> u8 {
-        self.target().map_or(255, I2cTarget::read)
+        self.target().map_or(255, I2cComponent::read)
     }
     pub fn master_ack(&mut self, ack: bool) {
         if let Some(d) = self.target() {
@@ -300,7 +336,7 @@ impl mimop_core::state::RestoreState for I2cPort {
                                     && base.is_multiple_of(*page_size)
                             })
                     }
-                    I2cComponent::RegisterFile { .. } => true,
+                    I2cComponent::Custom(_) | I2cComponent::RegisterFile { .. } => true,
                 }
         });
         if valid

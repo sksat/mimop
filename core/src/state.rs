@@ -59,6 +59,11 @@ pub enum StateError {
     Codec(String),
     InvalidState(String),
     Unsupported(String),
+    UnknownComponent(String),
+    DuplicateComponent(String),
+    ComponentVersion(String, u32),
+    ComponentData(String, String),
+    ComponentTooLarge(String),
 }
 
 impl std::fmt::Display for StateError {
@@ -85,12 +90,75 @@ impl std::fmt::Display for StateError {
             Self::InvalidHeader => write!(f, "state file has an invalid header"),
             Self::Codec(reason) => write!(f, "state payload could not be decoded: {reason}"),
             Self::InvalidState(reason) => write!(f, "state data is invalid: {reason}"),
+            Self::UnknownComponent(id) => write!(f, "unknown component '{id}'"),
+            Self::DuplicateComponent(id) => write!(f, "duplicate component id '{id}'"),
+            Self::ComponentVersion(id, v) => {
+                write!(f, "unsupported state version {v} for component '{id}'")
+            }
+            Self::ComponentData(id, e) => write!(f, "invalid state for component '{id}': {e}"),
+            Self::ComponentTooLarge(id) => {
+                write!(f, "state of component '{id}' exceeds the size limit")
+            }
             Self::Unsupported(reason) => write!(f, "state save/restore is not supported: {reason}"),
         }
     }
 }
 
 impl std::error::Error for StateError {}
+
+// Postcard discards serde custom error messages. Retain the structured error
+// for the enclosing encode/decode only. Nested calls restore the outer slot.
+#[derive(Default)]
+struct CodecContext {
+    error: Option<StateError>,
+    ids: std::collections::BTreeSet<String>,
+}
+thread_local! {
+    static CODEC: std::cell::RefCell<Option<CodecContext>> = const {std::cell::RefCell::new(None)};
+}
+impl StateError {
+    #[doc(hidden)]
+    pub fn during_codec(self) -> Self {
+        CODEC.with_borrow_mut(|slot| {
+            if let Some(c) = slot {
+                c.error = Some(self.clone())
+            }
+        });
+        self
+    }
+}
+/// Claim an instance id once per board snapshot, across all controllers.
+#[doc(hidden)]
+pub fn claim_component(id: &str) -> Result<(), StateError> {
+    if id.is_empty() || id.len() > 255 {
+        return Err(StateError::InvalidState(
+            "component id must be 1..=255 bytes".into(),
+        ));
+    }
+    CODEC.with_borrow_mut(|slot| {
+        if let Some(c) = slot
+            && !c.ids.insert(id.into())
+        {
+            return Err(StateError::DuplicateComponent(id.into()));
+        }
+        Ok(())
+    })
+}
+fn with_codec<T>(f: impl FnOnce() -> postcard::Result<T>) -> Result<T, StateError> {
+    struct Guard(Option<CodecContext>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            CODEC.replace(self.0.take());
+        }
+    }
+    let _guard = Guard(CODEC.replace(Some(CodecContext::default())));
+    f().map_err(|e| {
+        CODEC
+            .take()
+            .and_then(|c| c.error)
+            .unwrap_or_else(|| StateError::Codec(e.to_string()))
+    })
+}
 
 /// Serde support for fixed arrays with const generic lengths.
 pub mod array {
@@ -176,7 +244,7 @@ pub fn encode_state_with<T: Serialize>(
     value: &T,
     codec: StateCodec,
 ) -> Result<Vec<u8>, StateError> {
-    let payload = postcard::to_allocvec(value).map_err(|e| StateError::Codec(e.to_string()))?;
+    let payload = with_codec(|| postcard::to_allocvec(value))?;
     let decompressed_len = payload.len();
     let stored = match codec {
         StateCodec::Postcard => payload,
@@ -347,8 +415,7 @@ pub fn decode_state<T: DeserializeOwned>(
     }
     let inflated = state_payload_bytes(bytes)?;
     let payload = inflated.as_slice();
-    let (value, unused) =
-        postcard::take_from_bytes(payload).map_err(|e| StateError::Codec(e.to_string()))?;
+    let (value, unused) = with_codec(|| postcard::take_from_bytes(payload))?;
     if !unused.is_empty() {
         return Err(StateError::TrailingBytes);
     }

@@ -3,7 +3,7 @@ use mimop_stm32l476::system::Stm32l476System;
 
 #[test]
 fn default_payload_hash() {
-    assert_eq!(mimop_stm32l476::state::STM32L476_STATE_SCHEMA_VERSION, 9);
+    assert_eq!(mimop_stm32l476::state::STM32L476_STATE_SCHEMA_VERSION, 10);
     let bytes = Stm32l476System::new(true).save_state().unwrap();
     let payload = state_payload_bytes(&bytes).unwrap();
     let hash = firmware_fingerprint(&payload)

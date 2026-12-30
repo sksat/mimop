@@ -7,7 +7,7 @@ use mimop_stm32f4::{
 mod stm32_glue;
 
 fn check(system: &System, expected: &str) {
-    assert_eq!(STM32F446_STATE_SCHEMA_VERSION, 9);
+    assert_eq!(STM32F446_STATE_SCHEMA_VERSION, 10);
     let bytes = system.save_state().unwrap();
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()

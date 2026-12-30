@@ -11,7 +11,7 @@ fn fixture_payload_round_trips_and_continues() {
         mimop_core::state::peek_state_header(FIXTURE)
             .unwrap()
             .schema_version,
-        15
+        16
     );
     let mut board = Pico2System::new();
     board.restore_state(FIXTURE).unwrap();

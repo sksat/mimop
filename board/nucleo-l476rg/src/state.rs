@@ -7,7 +7,7 @@ use mimop_core::{
 use mimop_stm32l476::{state::Stm32l476State, system::Stm32l476System};
 
 const BOARD_ID: &str = "nucleo-l476rg";
-const SCHEMA_VERSION: u32 = 9;
+const SCHEMA_VERSION: u32 = 10;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoL476rgState {

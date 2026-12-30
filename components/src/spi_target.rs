@@ -1,12 +1,12 @@
-//! Frame-level SPI peers. Values use wire order, most significant bit first.
+//! Frame-level SPI targets. Values use wire order, most significant bit first.
 use crate::spi_nor::{LineLevels, SpiNor};
 use mimop_core::state::{RestoreState, StateError};
 use serde::{Deserialize, Serialize};
 
-pub trait SpiTarget {
+pub trait SpiTarget: crate::external::Component + crate::external::CloneSpi {
     fn select(&mut self, selected: bool);
     /// Exchange the low 1..=16 bits, simultaneously in both directions.
-    /// A 17..=32-bit SPI frame reaches device models as two exchanges in
+    /// A 17..=32-bit SPI frame reaches components as two exchanges in
     /// wire order, first the leading 1..=16 bits, then the final 16 bits.
     fn exchange(&mut self, mosi: u16, bits: u8) -> u16;
 }
@@ -33,9 +33,32 @@ pub enum SpiComponent {
         storage: Vec<u8>,
     },
     St7789(Box<crate::st7789::Display>),
+    Custom(Box<dyn SpiTarget>),
 }
 
 impl SpiComponent {
+    pub(crate) fn matches_wiring(
+        &self,
+        spec: &mimop_core::bus_component::BusComponentSpec,
+        pin: impl Fn(mimop_core::bus_component::BusSignal) -> Option<u16>,
+        matches: impl FnOnce(mimop_core::bus_component::BusComponentSpec) -> bool,
+    ) -> bool {
+        use mimop_core::bus_component::{BusComponentModel::*, BusSignal::*};
+        let model = match self {
+            Self::Custom(t) => return matches(crate::bus_wiring::declaration(t.as_ref(), None)),
+            Self::Loopback => SpiLoopback,
+            Self::Echo { .. } => SpiEcho,
+            Self::RegisterFile { .. } => SpiRegisterFile,
+            Self::Nor { storage, .. } if storage.len() == 2 * 1024 * 1024 => SpiNorW25q16,
+            Self::St7789(d) if [Dc, Rst, Bl].map(pin) == d.pins.map(Some) => St7789 {
+                width: d.width,
+                height: d.height,
+            },
+            _ => return false,
+        };
+        spec.model == model
+    }
+
     pub fn echo() -> Self {
         Self::Echo { previous: 0 }
     }
@@ -60,9 +83,10 @@ fn mask(bits: u8) -> u16 {
     u16::MAX >> (16 - bits)
 }
 
-impl SpiTarget for SpiComponent {
-    fn select(&mut self, selected: bool) {
+impl SpiComponent {
+    pub fn select(&mut self, selected: bool) {
         match self {
+            Self::Custom(t) => t.select(selected),
             Self::Echo { previous } if !selected => *previous = 0,
             Self::RegisterFile { command, .. } => *command = None,
             Self::Nor { flash, storage } => flash.set_selected(selected, storage),
@@ -70,7 +94,7 @@ impl SpiTarget for SpiComponent {
         }
     }
 
-    fn exchange(&mut self, mosi: u16, bits: u8) -> u16 {
+    pub fn exchange(&mut self, mosi: u16, bits: u8) -> u16 {
         let mosi = mosi & mask(bits);
         let result = match self {
             Self::St7789(d) => {
@@ -78,6 +102,7 @@ impl SpiTarget for SpiComponent {
                 0
             }
             Self::Loopback => mosi,
+            Self::Custom(t) => t.exchange(mosi, bits),
             Self::Echo { previous } => std::mem::replace(previous, mosi),
             Self::RegisterFile { command, regs } => {
                 if bits != 8 {
@@ -318,7 +343,9 @@ impl RestoreState for SpiPort {
                     SpiComponent::Nor { flash, .. } => flash.selected() != d.selected,
                     SpiComponent::RegisterFile { command, .. } => !d.selected && command.is_some(),
                     SpiComponent::Echo { previous } => !d.selected && *previous != 0,
-                    SpiComponent::St7789(_) | SpiComponent::Loopback => false,
+                    SpiComponent::Custom(_) | SpiComponent::St7789(_) | SpiComponent::Loopback => {
+                        false
+                    }
                 }
             {
                 return Err(StateError::InvalidState("SPI selection".into()));

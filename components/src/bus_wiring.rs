@@ -1,6 +1,9 @@
-//! Pin-routed bus devices shared by boards with different packages and pin muxes.
+//! Pin-routed bus components shared by boards with different packages and pin muxes.
 use crate::{
+    external::Component,
+    i2c_target::I2cTarget,
     i2c_target::{I2cComponent, I2cLink, I2cPort, I2cRoute},
+    spi_target::SpiTarget,
     spi_target::{Attachment, SpiComponent, SpiPort, SpiRoute},
 };
 use mimop_core::bus_component::{
@@ -54,7 +57,7 @@ pub trait PinWiring {
     fn route_error(&self, pad: Self::Pad, signal: BusSignal, id: u8) -> Option<String>;
     fn route_label(&self, pad: Self::Pad, signal: BusSignal, instance: u8) -> Option<String>;
     /// Whether one route setting covers all pads of a controller, so a
-    /// device may not mix labels (F1 AFIO remap instead of per-pad AF).
+    /// component may not mix labels (F1 AFIO remap instead of per-pad AF).
     fn exclusive_routes(&self) -> bool {
         false
     }
@@ -78,7 +81,41 @@ pub trait PinWiring {
         sda: Self::Pad,
     );
 
+    /// Attach a host model after resolving its declaration against the board.
+    fn attach_spi_target(&mut self, target: Box<dyn SpiTarget>) -> Result<usize, String> {
+        let spec = declaration(target.as_ref(), None);
+        let r = resolve(self, &spec, self.wired())?;
+        let id = r.instance;
+        self.attach_spi_routed(
+            id,
+            SpiComponent::Custom(target),
+            r.pad(Cs),
+            r.pad(Sck).unwrap(),
+            r.pad(Mosi),
+            r.pad(Miso),
+        );
+        let index = self.wired().len();
+        self.wired_mut().push((r.spec, id));
+        Ok(index)
+    }
+    fn attach_i2c_target(&mut self, target: Box<dyn I2cTarget>) -> Result<usize, String> {
+        let spec = declaration(target.as_ref(), Some(target.address()));
+        let r = resolve(self, &spec, self.wired())?;
+        let id = r.instance;
+        self.attach_i2c_routed(
+            id,
+            I2cComponent::Custom(target),
+            r.pad(Scl).unwrap(),
+            r.pad(Sda).unwrap(),
+        );
+        let index = self.wired().len();
+        self.wired_mut().push((r.spec, id));
+        Ok(index)
+    }
     fn attach_wired(&mut self, spec: &BusComponentSpec) -> Result<usize, String> {
+        if matches!(spec.model, CustomSpi | CustomI2c) {
+            return Err("custom components require a target".into());
+        }
         let resolved = resolve(self, spec, self.wired())?;
         let id = resolved.instance;
         let pin = |s| resolved.pad(s);
@@ -192,22 +229,11 @@ pub trait PinWiring {
                     mosi: pin(Mosi),
                     miso: pin(Miso),
                 };
-                let model = match (&d.model, spec.model) {
-                    (SpiComponent::St7789(d), St7789 { width, height }) => {
-                        d.width == width
-                            && d.height == height
-                            && d.pins == [Dc, Rst, Bl].map(|s| pin(s).unwrap())
-                    }
-                    (SpiComponent::Loopback, SpiLoopback)
-                    | (SpiComponent::Echo { .. }, SpiEcho)
-                    | (SpiComponent::RegisterFile { .. }, SpiRegisterFile) => true,
-                    (SpiComponent::Nor { storage, .. }, SpiNorW25q16) => {
-                        storage.len() == 2 * 1024 * 1024
-                    }
-                    _ => false,
-                };
-
-                model && route == expected && d.cs == pin(Cs)
+                route == expected
+                    && d.cs == pin(Cs)
+                    && d.model.matches_wiring(spec, pin, |decl| {
+                        resolve(self, &decl, &wired[..index]).is_ok_and(|r| r.spec == *spec)
+                    })
             } else {
                 let (link, d) = i2c_peers(self.wired_i2c_port(resolved.instance))
                     .nth(n)
@@ -216,34 +242,35 @@ pub trait PinWiring {
                     scl: pin(Scl).unwrap(),
                     sda: pin(Sda).unwrap(),
                 };
-                let model = match (d, spec.model) {
-                    (I2cComponent::RegisterFile { address, .. }, I2cRegisterFile) => {
-                        Some(*address) == spec.address
-                    }
-                    (
-                        I2cComponent::Eeprom24 {
-                            address,
-                            memory,
-                            page_size,
-                            address_bytes,
-                            ..
-                        },
-                        I2cEeprom(part),
-                    ) => {
-                        Some(*address) == spec.address
-                            && memory.len() == part.size()
-                            && *page_size == part.page_size()
-                            && *address_bytes == part.address_bytes()
-                    }
-                    _ => false,
-                };
-                model && link.route == Some(expected)
+                link.route == Some(expected)
+                    && d.matches_wiring(spec, |decl| {
+                        resolve(self, &decl, &wired[..index]).is_ok_and(|r| r.spec == *spec)
+                    })
             };
             if !matches || resolved.spec != *spec || resolved.instance != *id {
                 return Err(invalid());
             }
         }
         Ok(())
+    }
+}
+
+/// Convert a target declaration to the same representation as built-in wiring.
+pub fn declaration(target: &dyn Component, address: Option<u8>) -> BusComponentSpec {
+    let mut pins = target.pins();
+    pins.sort_unstable_by_key(|p| p.0);
+    for (_, pin) in &mut pins {
+        pin.make_ascii_uppercase()
+    }
+    BusComponentSpec {
+        model: if address.is_some() {
+            CustomI2c
+        } else {
+            CustomSpi
+        },
+        pins,
+        address,
+        instance: None,
     }
 }
 

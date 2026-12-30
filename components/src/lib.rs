@@ -3,6 +3,7 @@
 pub mod bus_wiring;
 pub mod component;
 pub mod ethernet;
+pub mod external;
 pub mod gpio;
 pub mod i2c_bus;
 pub mod i2c_target;
