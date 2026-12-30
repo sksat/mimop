@@ -1883,6 +1883,9 @@ impl Atmega328pSystem {
         }
         let mut system = Self::new();
         system.cpu = state.cpu;
+        if !state.power.valid_at(state.current_tick.0) {
+            return Err(StateError::InvalidState("ATmega328P sleep state".into()));
+        }
         if !state.flash_controller.valid_at(state.current_tick.0) {
             return Err(StateError::InvalidState(
                 "ATmega328P flash operation".into(),

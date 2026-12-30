@@ -145,9 +145,24 @@ impl AvrWatchdog {
         if self.tick_idle() {
             return false;
         }
+        self.advance_armed(n)
+    }
+
+    // Only the timeout clock can change WDIF, rearm the timer or request reset.
+    #[cold]
+    fn advance_armed(&mut self, mut n: u64) -> bool {
         let mut event = false;
-        for _ in 0..n {
-            event |= self.tick();
+        while n > 0 {
+            let quiet = n.min(self.next_event_in() - 1);
+            self.wdce_remaining -= quiet.min(u64::from(self.wdce_remaining)) as u32;
+            if self.is_armed() && self.countdown != 0 {
+                self.countdown -= quiet as u32;
+            }
+            n -= quiet;
+            if n > 0 {
+                event |= self.tick();
+                n -= 1;
+            }
         }
         event
     }

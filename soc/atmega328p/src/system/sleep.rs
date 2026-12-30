@@ -23,6 +23,14 @@ pub(crate) struct Power {
 }
 
 impl Power {
+    pub(super) fn valid_at(&self, now: u64) -> bool {
+        self.smcr & !15 == 0
+            && self.prr & 0x10 == 0
+            && self
+                .ready
+                .is_none_or(|end| self.mode.is_some() && end > now && end - now <= 16384 + 960 + 4)
+    }
+
     #[cold]
     pub(crate) fn frozen(&self, addr: u32) -> bool {
         let mask = match addr {

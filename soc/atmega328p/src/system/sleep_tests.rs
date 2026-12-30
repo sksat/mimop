@@ -203,3 +203,21 @@ fn disabled_timer_cannot_be_reprogrammed_or_wake_power_save() {
     assert_eq!(s.timer2.tcnt, 2);
     assert!(s.waiting_external());
 }
+
+#[test]
+fn external_edges_require_the_io_clock() {
+    for mode in MODES {
+        for index in 0..2 {
+            let mut s = program(1 + mode * 2);
+            let pin = 4 << index;
+            s.gpio.portd.set_host_input(pin, 0);
+            s.extint.io_write(0x69, 3 << (index * 2));
+            s.extint.io_write(0x3d, 1 << index);
+            s.run_until(Tick(100));
+            s.gpio.portd.set_host_input(pin, pin);
+            s.run_until(Tick(104));
+            assert_eq!(s.sleep_mode().is_none(), mode == 0);
+            assert_eq!(s.wake_vector(), (mode == 0).then_some(index + 1));
+        }
+    }
+}
