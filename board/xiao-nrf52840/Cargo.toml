@@ -1,0 +1,10 @@
+[package]
+name = "mimop-xiao-nrf52840"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+mimop-core = { path = "../../core" }
+mimop-nrf52840 = { path = "../../soc/nrf52840" }

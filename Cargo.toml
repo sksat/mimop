@@ -1,6 +1,10 @@
 [workspace]
 resolver = "2"
 members = [
+    "board/xiao-nrf52840",
+    "board/nrf52840-dk",
+    "soc/nrf52840",
+    "peripheral-ip/nrf",
     "core",
     "cpu/hazard3",
     "cpu/cortex-m",

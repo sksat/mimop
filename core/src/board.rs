@@ -765,6 +765,8 @@ pub enum LedStates {
     Rgb { red: bool, green: bool, blue: bool },
     /// Three independent indicators in board order (e.g. LD1, LD2, LD3).
     Independent([bool; 3]),
+    /// Four independent indicators in board order.
+    Quad([bool; 4]),
 }
 
 #[cfg(test)]

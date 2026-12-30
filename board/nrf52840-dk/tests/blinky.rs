@@ -1,0 +1,59 @@
+fn logs(b: &mut dyn BoardSystem, elf: &[u8]) -> String {
+    let range = b.rtt_capability().unwrap().scan_range;
+    let mut poller = RttPoller::with_config(RttPollerConfig {
+        symbol_addr: None,
+        sram_base: range.sram_base,
+        sram_size: range.sram_size,
+    });
+    let (bytes, defmt) = poller
+        .poll(b.rtt_capability().unwrap().memory)
+        .expect("RTT output");
+    assert!(defmt);
+    DefmtDecoder::from_elf(elf)
+        .unwrap()
+        .decode(&bytes)
+        .join("\n")
+}
+use mimop_core::{
+    board::BoardSystem,
+    defmt_bridge::DefmtDecoder,
+    rtt_poller::{RttPoller, RttPollerConfig},
+    time::Tick,
+};
+use mimop_nrf52840_dk::Dk;
+use mimop_testkit::firmware::build_nrf;
+use mimop_xiao_nrf52840::Xiao;
+#[test]
+fn embassy_blinky() {
+    let mut dk = Dk::default();
+    let mut xiao = Xiao::default();
+    for (b, bin, pin) in [
+        (&mut dk as &mut dyn BoardSystem, "dk-blinky", 13),
+        (&mut xiao, "xiao-blinky", 26),
+    ] {
+        let Some(elf) = build_nrf(env!("CARGO_MANIFEST_DIR"), "firmware-embassy", bin) else {
+            return;
+        };
+        b.load_elf(&elf).unwrap();
+        for n in 0..4 {
+            for (tick, high) in [
+                (n * 32_000_000 + 100_000, n % 2 == 0),
+                ((n + 1) * 32_000_000 - 1000, n % 2 == 0),
+            ] {
+                b.run_until(Tick(tick));
+                assert!(!b.is_halted(), "{}", b.debug_summary());
+                let gpio = b.gpio_output_state();
+                assert_eq!(gpio.pin_count, 48);
+                assert_ne!(gpio.output_enable & (1 << pin), 0, "{}", b.debug_summary());
+                assert_eq!(
+                    gpio.output & (1 << pin) != 0,
+                    high,
+                    "{tick} {}",
+                    b.debug_summary()
+                );
+            }
+        }
+        assert!(logs(b, &elf).contains("led on!"));
+    }
+    assert!(dk.executed() < 100_000);
+}

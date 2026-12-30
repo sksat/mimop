@@ -2024,6 +2024,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "mimop-nrf-ip"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde",
+]
+
+[[package]]
+name = "mimop-nrf52840"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-cortex-m",
+ "mimop-nrf-ip",
+ "mimop-stm32-mainline",
+ "serde",
+]
+
+[[package]]
+name = "mimop-nrf52840-dk"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-nrf52840",
+ "mimop-testkit",
+ "mimop-xiao-nrf52840",
+]
+
+[[package]]
 name = "mimop-nucleo-f411re"
 version = "0.1.0"
 dependencies = [
@@ -2388,6 +2417,14 @@ dependencies = [
  "serde",
  "serde_json",
  "toml 1.0.6+spec-1.1.0",
+]
+
+[[package]]
+name = "mimop-xiao-nrf52840"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-nrf52840",
 ]
 
 [[package]]

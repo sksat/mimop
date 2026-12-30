@@ -2791,3 +2791,32 @@ mod tests {
         }
     }
 }
+
+/// Build the standalone nRF fixtures in the caller's target directory.
+pub fn build_nrf(manifest_dir: &str, fixture: &str, bin: &str) -> Option<Vec<u8>> {
+    if !thumbv7em_rust_std_installed() {
+        require_toolchain_or_skip("missing thumbv7em-none-eabihf for nRF52840 firmware");
+        return None;
+    }
+    let dir = cm4f_firmware_dir(manifest_dir, "nrf52840-dk", fixture);
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| dir.join("target"));
+    run_step(
+        Command::new("cargo")
+            .args([
+                "build",
+                "--locked",
+                "--offline",
+                "-j4",
+                "--bin",
+                bin,
+                "--target-dir",
+            ])
+            .arg(&target)
+            .current_dir(&dir),
+    );
+    Some(read_elf(
+        &target.join("thumbv7em-none-eabihf/debug").join(bin),
+    ))
+}

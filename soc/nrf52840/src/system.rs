@@ -1,0 +1,153 @@
+use crate::{Chip, bus::Bus};
+use mimop_core::time::Tick;
+use mimop_cortex_m::mainline::{
+    CortexM4F,
+    decode_cache::{DecodeCache, InsnFlags},
+    exc_return::is_exc_return,
+    execute::FusedState,
+    fetch_policy::DirectFetch,
+    fused::execute_one_cached_classified,
+    state::{CpuState, ExecMode},
+};
+use mimop_stm32_mainline::{
+    bus::{MainlineBus, PollBus},
+    cpu_bus::{AccessContext, CpuView},
+    exception,
+    scs::Scs,
+    sleep::SleepState,
+    system::{self, Exit},
+};
+
+pub struct System {
+    pub bus: Bus,
+    pub cpu: CpuState<CortexM4F>,
+    scs: Scs<Chip>,
+    sleep: SleepState<Chip>,
+    cache: DecodeCache<CortexM4F>,
+    pub tick: Tick,
+    pub executed: u64,
+    pub halt: Option<String>,
+}
+impl Default for System {
+    fn default() -> Self {
+        Self {
+            bus: Bus::default(),
+            cpu: fresh_cpu(),
+            scs: Scs::new(),
+            sleep: Default::default(),
+            cache: DecodeCache::new(),
+            tick: Tick(0),
+            executed: 0,
+            halt: None,
+        }
+    }
+}
+impl System {
+    pub fn boot(&mut self) {
+        self.cpu = fresh_cpu();
+        self.cpu.set_sp_main(self.bus.peek(0, 4).unwrap() & !3);
+        self.cpu.set_pc(self.bus.peek(4, 4).unwrap() & !1);
+        self.scs.reset_at(self.tick.0);
+        self.sleep = Default::default();
+        self.cache = DecodeCache::new();
+    }
+    fn sync(&mut self) {
+        self.bus.set_now(self.tick);
+        if self.scs.systick_deadline() <= self.tick.0 {
+            self.scs.consume_systick(self.tick.0)
+        }
+        self.bus.sample(&mut self.scs.nvic);
+        self.sleep.observe_pending(&self.scs);
+    }
+    pub fn run(&mut self, end: Tick) {
+        while self.tick < end && self.halt.is_none() {
+            if let Err(reason) = self.batch(end) {
+                self.halt = Some(reason)
+            }
+            self.sync();
+        }
+    }
+    fn batch(&mut self, end: Tick) -> Result<(), String> {
+        let until = self
+            .bus
+            .next_event()
+            .unwrap_or(end)
+            .min(end)
+            .min(Tick(self.scs.systick_deadline()));
+        if !self.sleep.wake(&self.cpu, &self.scs) {
+            self.tick = until;
+            return Ok(());
+        }
+        if let Some(n) = exception::choose(&self.cpu, &self.scs) {
+            exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n)?;
+            self.sleep.event = true;
+        }
+        let exits = if self.cpu.mode() == ExecMode::Handler {
+            InsnFlags::EXIT | InsnFlags::MAY_WRITE_PC
+        } else {
+            InsnFlags::EXIT
+        };
+        let context = AccessContext::current::<true, _>(&self.cpu, &self.scs);
+        let mut view = CpuView::<_, true, _>::new(&mut self.bus, &mut self.scs, context);
+        let mut fused = FusedState::new();
+        let pc = loop {
+            let pc = self.cpu.pc();
+            view.tick = self.tick;
+            let outcome = execute_one_cached_classified::<true, _, _, _>(
+                &mut self.cpu,
+                &mut view,
+                &(),
+                &mut (),
+                &mut self.cache,
+                &mut DirectFetch,
+                &mut fused,
+            );
+            self.tick.0 += 1;
+            self.executed += 1;
+            if outcome.is_fault() || outcome.flags().has(exits) || view.touched_scs {
+                fused
+                    .finish(outcome)
+                    .map_err(|e| system::cpu_halt(&e, pc))?;
+                break pc;
+            }
+            if view.needs_boundary || self.tick >= until {
+                return Ok(());
+            }
+        };
+        if self.cpu.mode() == ExecMode::Handler && is_exc_return(self.cpu.pc()) {
+            exception::return_from(&mut self.cpu, &mut self.bus, &mut self.scs, pc)?;
+            self.sleep.event = true;
+            if let Some(reason) =
+                system::sleep_on_exit(self.cpu.mode(), &self.scs, &mut self.sleep, pc)
+            {
+                return Err(reason);
+            }
+        }
+        match system::take_control(
+            &mut self.cpu,
+            &mut self.scs,
+            &mut self.sleep,
+            pc,
+            &mut Default::default(),
+        ) {
+            Some(Exit::Reset) => {
+                self.bus.reset();
+                self.boot()
+            }
+            Some(Exit::Halt(reason)) => return Err(reason),
+            None => {}
+        }
+        Ok(())
+    }
+}
+fn fresh_cpu() -> CpuState<CortexM4F> {
+    CpuState {
+        reg: Default::default(),
+        wfe_requested: false,
+        wfi_requested: false,
+        sev_requested: false,
+        coproc: (),
+        local_monitor: None,
+        observe: Default::default(),
+    }
+}
