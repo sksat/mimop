@@ -8,7 +8,7 @@ use mimop_rp2040::system::Rp2040System;
 
 use crate::PicoSystem;
 
-const SCHEMA_VERSION: u32 = 10;
+const SCHEMA_VERSION: u32 = 11;
 const BOARD_ID: &str = "rp-pico";
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -141,7 +141,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 10);
+        assert_eq!(SCHEMA_VERSION, 11);
         let bytes = PicoSystem::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -149,7 +149,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "22b880acbfbc35b86b0156e99d0711019b370cbb2e95d2109b2fc15002231800",
+            hash, "a02241b3f0c49d8167e4c189ac9d0bd5c01094f6075ba416a0efcd1ad2759f76",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

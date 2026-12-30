@@ -713,6 +713,40 @@ impl Uart {
         ))
     }
 
+    /// PL011 TXD for an observer sampling inside a frame. Work backwards
+    /// from the scheduled completion including the fractional tick carry.
+    pub fn tx_pad(&self, now: u64) -> bool {
+        if self.lcr_h & 1 != 0 {
+            return false;
+        }
+        let (Some((byte, due)), Some((num, den))) = (self.tx_shift, self.programmed_bit_ticks())
+        else {
+            return true;
+        };
+        let remaining = u128::from(due.saturating_sub(now)) * u128::from(den)
+            + u128::from(self.tx_frame_phase_acc);
+        let bit = self.rx_frame_bits().saturating_sub(
+            remaining
+                .saturating_sub(u128::from(den) - 1)
+                .div_ceil(u128::from(num)) as u64,
+        );
+        let width = 5 + ((self.lcr_h >> LCR_H_WLEN_SHIFT) & 3);
+        if bit == 0 {
+            false
+        } else if bit <= u64::from(width) {
+            byte & (1 << (bit - 1)) != 0
+        } else if bit == u64::from(width) + 1 && self.lcr_h & LCR_H_PEN != 0 {
+            let odd = self.lcr_h & 4 == 0;
+            if self.lcr_h & 0x80 != 0 {
+                odd
+            } else {
+                odd ^ (!(byte << (8 - width)).count_ones().is_multiple_of(2))
+            }
+        } else {
+            true
+        }
+    }
+
     /// Earliest TX transition; an idle transmitter with queued data starts at `now`.
     pub fn next_tx_due(&self, now: u64) -> Option<u64> {
         if !self.tx_wire_enabled {
@@ -1066,6 +1100,20 @@ mod tests {
         assert_eq!(uart.next_wire_due(), timeout);
         uart.read_dr();
         assert_eq!(uart.next_wire_due(), u64::MAX);
+    }
+
+    #[test]
+    fn tx_pad_samples_start_data_stop() {
+        let mut uart = uart_115200();
+        uart.write(0x02c, 3 << 5);
+        uart.write(0x030, 0x301);
+        assert!(uart.tx_pad(0));
+        uart.write(0, 1);
+        uart.commit_due_tx(0);
+        assert!(!uart.tx_pad(0));
+        assert!(uart.tx_pad(FRAME_TICKS_115200 * 15 / 100));
+        assert!(!uart.tx_pad(FRAME_TICKS_115200 / 4));
+        assert!(uart.tx_pad(FRAME_TICKS_115200 - 1));
     }
 
     #[test]

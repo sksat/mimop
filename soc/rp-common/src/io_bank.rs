@@ -35,6 +35,7 @@ pub struct IoBank0 {
     overrides: [Override; 4],
     #[serde(skip)]
     active: u64,
+    irq: GpioIrq,
     /// Generic readback for non-FUNCSEL registers.
     #[serde(with = "mimop_core::state::sorted_u32_map")]
     registers: HashMap<u32, u32>,
@@ -53,8 +54,126 @@ impl Override {
     }
 }
 
-// GPIOx_CTRL fields in OUTOVER, OEOVER, INOVER, IRQOVER order (RP2040 §2.19.6.1, RP2350 §9.11).
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+struct GpioIrq {
+    previous: u64,
+    edges: [u32; 6],
+    // INTE and INTF for PROC0, PROC1 and DORMANT_WAKE.
+    config: [[u32; 6]; 6],
+}
+
 impl IoBank0 {
+    // RP2040 §2.19.6.1, RP2350 §9.11.1. Each row has eight GPIOs per word.
+    fn irq_register(&self, offset: u32) -> Option<(usize, usize)> {
+        let (base, width) = if self.pin_count() == 30 {
+            (0xf0, 4)
+        } else {
+            (0x230, 6)
+        };
+        let word = offset.checked_sub(base)? as usize / 4;
+        (word < 10 * width).then_some((word / width, word % width))
+    }
+
+    /// Bit 63 shares the existing window guard with the override mask.
+    pub fn needs_precise_gpio(&self) -> bool {
+        self.active != 0
+    }
+    pub fn irq_enabled(&self) -> bool {
+        self.active >> 63 != 0
+    }
+    fn refresh_irq_guard(&mut self) {
+        self.active &= !(1 << 63);
+        if self.irq.config.iter().flatten().any(|&v| v != 0) {
+            self.active |= 1 << 63;
+        }
+    }
+
+    /// TXD is scheduled by frame. Sample its bits only when GPIO IRQs
+    /// observe the pads (FUNCSEL values from hardware/regs/io_bank0.h).
+    pub fn sample_with_uart(
+        &mut self,
+        mut pads: u64,
+        external: u64,
+        now: u64,
+        ports: [&mimop_peripheral_ip::pl011::Uart; 2],
+    ) {
+        let alt = if self.pin_count() == 48 {
+            self.func_mask(11) >> 2
+        } else {
+            0
+        };
+        for (uart, mask) in ports.into_iter().zip([0x1001_1001_1001, 0x0110_0110_0110]) {
+            let selected = (mask & self.func_mask(2)) | ((mask & alt) << 2);
+            if selected != 0 {
+                let (out, oe) = self.drive(if uart.tx_pad(now) { selected } else { 0 }, selected);
+                pads = (pads & !selected) | (((out & oe) | (external & !oe)) & selected);
+            }
+        }
+        self.sample_irq(pads);
+    }
+
+    /// Capture pad transitions after IRQOVER, independently of INOVER.
+    pub fn sample_irq(&mut self, pads: u64) {
+        let pins = self.overrides[3].apply(pads);
+        let mut changed = (pins ^ self.irq.previous) & 0xffff_ffff_ffff;
+        self.irq.previous = pins;
+        while changed != 0 {
+            let pin = changed.trailing_zeros() as usize;
+            let edge = if pins & (1 << pin) != 0 { 8 } else { 4 };
+            self.irq.edges[pin / 8] |= edge << (4 * (pin % 8));
+            changed &= changed - 1;
+        }
+    }
+    fn valid_bits(&self, word: usize) -> u32 {
+        if self.pin_count() == 30 && word == 3 {
+            0xffffff
+        } else {
+            u32::MAX
+        }
+    }
+    fn raw(&self, word: usize, pins: u64) -> u32 {
+        let mut bits = self.irq.edges[word];
+        for i in 0..8 {
+            bits |= (1 + ((pins >> (word * 8 + i)) & 1) as u32) << (4 * i);
+        }
+        bits & self.valid_bits(word)
+    }
+    fn masked(&self, target: usize, word: usize, pins: u64) -> u32 {
+        let enable = self.irq.config[2 * target][word];
+        let force = self.irq.config[2 * target + 1][word];
+        if enable == 0 {
+            force
+        } else {
+            force | (enable & self.raw(word, pins))
+        }
+    }
+    fn irq_read(&self, row: usize, word: usize, pins: u64) -> u32 {
+        match row {
+            0 => self.raw(word, pins),
+            3 | 6 | 9 => self.masked(row / 3 - 1, word, pins),
+            _ => self.irq.config[row - 1 - row / 3][word],
+        }
+    }
+    pub fn pending_pins(&self, target: usize) -> u64 {
+        let mut result = 0;
+        for word in 0..6 {
+            let mut status = self.masked(target, word, self.irq.previous);
+            while status != 0 {
+                let shift = status.trailing_zeros() & !3;
+                result |= 1u64 << (word * 8 + shift as usize / 4);
+                status &= !(15 << shift);
+            }
+        }
+        result
+    }
+    /// RP2350 §9.11.1 IRQSUMMARY, split by ACCESSCTRL.GPIO_NSMASK.
+    pub fn summary(&self, offset: u32, ns: u64) -> u32 {
+        let pins = self.pending_pins(((offset - 0x200) / 16) as usize);
+        let mask = if offset & 8 == 0 { !ns } else { ns };
+        ((pins & mask) >> ((offset & 4) * 8)) as u32
+    }
+
+    // GPIOx_CTRL fields in OUTOVER, OEOVER, INOVER, IRQOVER order (RP2040 §2.19.6.1, RP2350 §9.11).
     fn update_overrides(&mut self, pin: usize, value: u32) {
         let bit = 1u64 << pin;
         let shifts = if self.pin_count() == 30 {
@@ -74,7 +193,7 @@ impl IoBank0 {
     }
     #[inline]
     pub fn has_overrides(&self) -> bool {
-        self.active != 0
+        self.active << 1 != 0
     }
     #[inline]
     pub fn drive(&self, out: u64, oe: u64) -> (u64, u64) {
@@ -102,6 +221,12 @@ impl IoBank0 {
         if offset < self.pin_count() as u32 * 8 && offset.is_multiple_of(8) {
             let (out, oe, input) = source();
             self.status(offset / 8, out, oe, input)
+        } else if !self.irq_enabled()
+            && let Some((0, word)) = self.irq_register(offset)
+        {
+            let (out, oe, input) = source();
+            let (out, oe) = self.drive(out, oe);
+            self.raw(word, self.overrides[3].apply((out & oe) | (input & !oe)))
         } else {
             self.read(address)
         }
@@ -112,6 +237,7 @@ impl IoBank0 {
         if self.funcsel.iter().any(|&f| f > 31) || self.funcsel.len() > 64 {
             return false;
         }
+        self.refresh_irq_guard();
         self.func_mask = [0; 32];
         for (pin, &func) in self.funcsel.iter().enumerate() {
             self.func_mask[func as usize] |= 1u64 << pin;
@@ -155,6 +281,7 @@ impl IoBank0 {
             },
             overrides: Default::default(),
             active: 0,
+            irq: Default::default(),
             registers,
         }
     }
@@ -167,6 +294,12 @@ impl IoBank0 {
     #[inline]
     pub fn read(&self, address: u32) -> u32 {
         let offset = address - self.base;
+        if let Some((row, word)) = self.irq_register(offset) {
+            return self.irq_read(row, word, self.irq.previous);
+        }
+        if self.pin_count() == 48 && (0x200..0x230).contains(&offset) {
+            return self.summary(offset, 0);
+        }
         // GPIOx_STATUS registers: return 0 (read-only hardware status)
         if offset < (self.funcsel.len() as u32) * 8 && offset.is_multiple_of(8) {
             return 0;
@@ -177,6 +310,20 @@ impl IoBank0 {
 
     pub fn write(&mut self, address: u32, value: u32) {
         let offset = address - self.base;
+        if let Some((row, word)) = self.irq_register(offset) {
+            match row {
+                0 => self.irq.edges[word] &= !value,
+                3 | 6 | 9 => (),
+                _ => {
+                    self.irq.config[row - 1 - row / 3][word] = value & self.valid_bits(word);
+                    self.refresh_irq_guard();
+                }
+            }
+            return;
+        }
+        if self.pin_count() == 48 && (0x200..0x230).contains(&offset) {
+            return; // IRQSUMMARY is read-only.
+        }
         // GPIOx_CTRL registers: store full value, also extract FUNCSEL (bits[4:0])
         let ctrl_end = 0x004 + (self.funcsel.len() as u32) * 8;
         if (0x004..ctrl_end).contains(&offset) && (offset - 0x004).is_multiple_of(8) {
@@ -301,5 +448,63 @@ mod override_tests {
                 assert!(bank.restore_caches());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod irq_tests {
+    use super::*;
+    // pico-sdk src/{rp2040,rp2350}/hardware_regs/include/hardware/regs/io_bank0.h
+    // INTR0_GPIO0_{LEVEL_LOW,LEVEL_HIGH,EDGE_LOW,EDGE_HIGH} = bits 0..3.
+    #[test]
+    fn raw_levels_edges_and_ack() {
+        let mut b = IoBank0::new(0, 30);
+        assert_eq!(b.read(0xf0) & 15, 1);
+        b.sample_irq(1);
+        assert_eq!(b.read(0xf0) & 15, 10);
+        b.sample_irq(0);
+        assert_eq!(b.read(0xf0) & 15, 13);
+        b.write(0xf0, 9);
+        assert_eq!(b.read(0xf0) & 15, 5);
+        b.write(0xf0, 4);
+        b.write(4, 1 << 28);
+        b.sample_irq(0);
+        assert_eq!(b.read(0xf0) & 15, 10);
+        b.write(0xf0, 8);
+        b.sample_irq(0);
+        assert_eq!(b.read(0xf0) & 15, 2);
+        assert_eq!(b.read(0xfc), 0x111111);
+    }
+    #[test]
+    fn targets_and_force() {
+        let mut b = IoBank0::new(0, 30);
+        b.write(0x100, 8);
+        b.write(0x140, 2);
+        b.write(0x160, 1);
+        assert_eq!(b.read(0x180), 1);
+        b.sample_irq(1);
+        assert_eq!(b.read(0x120), 8);
+        assert_eq!(b.read(0x150), 2);
+        assert_eq!(b.read(0x180), 0);
+        b.write(0x150, 0);
+        assert_eq!(b.read(0x150), 2);
+        for a in [0x100, 0x140, 0x160] {
+            b.write(a, 0);
+        }
+        assert!(!b.irq_enabled());
+    }
+    #[test]
+    fn gpio47_summary() {
+        let mut b = IoBank0::new(0, 48);
+        b.write(0x214, u32::MAX);
+        assert!(!b.registers.contains_key(&0x214));
+        b.write(0x2a4, 1 << 31);
+        b.sample_irq(1 << 47);
+        assert_eq!(b.read(0x244) >> 28, 10);
+        assert_eq!(b.read(0x2d4), 1 << 31);
+        assert_eq!(b.summary(0x214, 0), 1 << 15);
+        assert_eq!(b.summary(0x21c, 0), 0);
+        assert_eq!(b.summary(0x21c, 1 << 47), 1 << 15);
+        assert_eq!(b.summary(0x214, 1 << 47), 0);
     }
 }

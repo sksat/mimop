@@ -272,6 +272,7 @@ pub fn build_m0plus_asm(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
 
 /// ELFs built from the unmodified pico-sdk RP2350 examples.
 pub struct SdkElfs {
+    pub hello_gpio_irq: Vec<u8>,
     pub hello_serial: Vec<u8>,
     pub blink: Vec<u8>,
     pub flash_program: Vec<u8>,
@@ -309,6 +310,7 @@ pub fn build_pico_sdk_rp2040(manifest_dir: &str) -> Option<SdkElfs> {
 fn build_pico_sdk_examples(manifest_dir: &str, rp2040: bool) -> Option<SdkElfs> {
     let board = if rp2040 { "pico" } else { "pico2" };
     build_sdk_targets(manifest_dir, "firmware-sdk", board, &[], |out| SdkElfs {
+        hello_gpio_irq: read_elf(&out.join("hello_gpio_irq.elf")),
         hello_serial: read_elf(&out.join("hello_serial.elf")),
         blink: read_elf(&out.join("blink.elf")),
         flash_program: read_elf(&out.join("flash_program.elf")),
@@ -1747,6 +1749,7 @@ pub fn build_pio_hex(manifest_dir: &str, env_name: &str) -> Option<Vec<u8>> {
 
 /// ELFs built from the standalone RP2040 Embassy workspace.
 pub struct EmbassyElfs {
+    pub gpio_async: Vec<u8>,
     pub usb_serial: Vec<u8>,
     pub hello: Vec<u8>,
     pub uart_irq: Vec<u8>,
@@ -1790,6 +1793,14 @@ fn rust_std_installed(target: &str) -> bool {
 
 /// The M33 target can be installed on a different toolchain from the host.
 pub fn build_rp2350_embassy_usb(manifest_dir: &str) -> Option<Vec<u8>> {
+    build_rp2350_embassy_bin(manifest_dir, "usb_serial")
+}
+
+pub fn build_rp2350_embassy_gpio(manifest_dir: &str) -> Option<Vec<u8>> {
+    build_rp2350_embassy_bin(manifest_dir, "gpio_async")
+}
+
+fn build_rp2350_embassy_bin(manifest_dir: &str, bin: &str) -> Option<Vec<u8>> {
     let target = "thumbv8m.main-none-eabihf";
     let mut cargo = Command::new("cargo");
     if !rust_std_installed(target) {
@@ -1850,7 +1861,7 @@ pub fn build_rp2350_embassy_usb(manifest_dir: &str) -> Option<Vec<u8>> {
                 "--locked",
                 "--offline",
                 "--bin",
-                "usb_serial",
+                bin,
                 "--target",
                 target,
                 "--no-default-features",
@@ -1862,7 +1873,7 @@ pub fn build_rp2350_embassy_usb(manifest_dir: &str) -> Option<Vec<u8>> {
             .env("RUSTFLAGS", "-C link-arg=--nmagic -C link-arg=-Tlink.x")
             .current_dir(dir),
     );
-    Some(read_elf(&out.join(target).join("release/usb_serial")))
+    Some(read_elf(&out.join(target).join("release").join(bin)))
 }
 
 /// Build the pinned Embassy firmware, skipping only when thumbv6m rust-std is absent.
@@ -1890,6 +1901,7 @@ pub fn build_embassy(manifest_dir: &str) -> Option<EmbassyElfs> {
     );
     let elf_dir = dir.join("target/thumbv6m-none-eabi/release");
     Some(EmbassyElfs {
+        gpio_async: read_elf(&elf_dir.join("gpio_async")),
         usb_serial: read_elf(&elf_dir.join("usb_serial")),
         hello: read_elf(&elf_dir.join("embassy_hello")),
         uart_irq: read_elf(&elf_dir.join("embassy_uart_irq")),
