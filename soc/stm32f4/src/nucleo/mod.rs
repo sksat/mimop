@@ -11,14 +11,14 @@
 mod devices;
 mod state;
 use mimop_components::bus_wiring::PinWiring;
-use mimop_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
+use mimop_core::bus_component::{BusComponentInfo, BusComponentSpec};
 
 use crate::chip::F4Chip;
 use crate::gpio::{PortId, reg as gpio_reg};
 use crate::usart::{UsartId, bit as usart_bit, reg as usart_reg};
 use crate::{
-    i2c::{I2cDeviceModel, I2cId, I2cPort},
-    spi::{SpiDeviceModel, SpiId, SpiPort},
+    i2c::{I2cComponent, I2cId, I2cPort},
+    spi::{SpiComponent, SpiId, SpiPort},
     system::Stm32f4System,
 };
 use mimop_core::assert_dsl::MemWidth;
@@ -48,7 +48,7 @@ const HSE_HZ: u32 = 8_000_000;
 /// UM1724 Rev 17 §7.9.1: MB1136 C-02 and later route the 8 MHz ST-LINK MCO to OSC_IN.
 pub struct Nucleo64F4<B: NucleoProfile> {
     system: Stm32f4System<B::Chip>,
-    devices: Vec<(BusDeviceSpec, u8)>,
+    devices: Vec<(BusComponentSpec, u8)>,
     host_drive: GpioDrive,
     host_adc: [Option<u32>; 16],
     button_pressed: bool,
@@ -58,20 +58,20 @@ pub struct Nucleo64F4<B: NucleoProfile> {
 
 impl<B: NucleoProfile> Nucleo64F4<B> {
     /// Instance connection without AF checks. GPIO chip select is active low.
-    pub fn attach_spi_device(
+    pub fn attach_spi_component(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<(PortId, usize)>,
     ) -> usize {
-        self.system.attach_spi_device(id, model, cs)
+        self.system.attach_spi_component(id, model, cs)
     }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         self.system.spi_port(id)
     }
     /// Instance connection without AF checks.
-    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
-        self.system.attach_i2c_device(id, model)
+    pub fn attach_i2c_component(&mut self, id: I2cId, model: I2cComponent) -> usize {
+        self.system.attach_i2c_component(id, model)
     }
     pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
         self.system.i2c_port(id)
@@ -455,13 +455,13 @@ impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
     fn usb(&mut self) -> Option<&mut dyn mimop_core::usb::UsbHost> {
         self.system.bus_mut().usb_connector()
     }
-    fn bus_device_support(&self) -> bool {
+    fn bus_component_support(&self) -> bool {
         true
     }
-    fn attach_bus_device(&mut self, spec: &BusDeviceSpec) -> Result<usize, InputError> {
+    fn attach_bus_component(&mut self, spec: &BusComponentSpec) -> Result<usize, InputError> {
         self.attach_wired(spec).map_err(InputError::InvalidArgument)
     }
-    fn bus_devices(&self) -> Vec<BusDeviceInfo> {
+    fn bus_components(&self) -> Vec<BusComponentInfo> {
         self.wired_info()
     }
     fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {

@@ -3,7 +3,7 @@ use crate::spi_nor::{LineLevels, SpiNor};
 use mimop_core::state::{RestoreState, StateError};
 use serde::{Deserialize, Serialize};
 
-pub trait SpiDevice {
+pub trait SpiTarget {
     fn select(&mut self, selected: bool);
     /// Exchange the low 1..=16 bits, simultaneously in both directions.
     /// A 17..=32-bit SPI frame reaches device models as two exchanges in
@@ -12,7 +12,7 @@ pub trait SpiDevice {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum SpiDeviceModel {
+pub enum SpiComponent {
     Loopback,
     /// Previous MOSI, initially zero and cleared on deselection.
     Echo {
@@ -35,7 +35,7 @@ pub enum SpiDeviceModel {
     St7789(Box<crate::st7789::Display>),
 }
 
-impl SpiDeviceModel {
+impl SpiComponent {
     pub fn echo() -> Self {
         Self::Echo { previous: 0 }
     }
@@ -60,7 +60,7 @@ fn mask(bits: u8) -> u16 {
     u16::MAX >> (16 - bits)
 }
 
-impl SpiDevice for SpiDeviceModel {
+impl SpiTarget for SpiComponent {
     fn select(&mut self, selected: bool) {
         match self {
             Self::Echo { previous } if !selected => *previous = 0,
@@ -130,7 +130,7 @@ impl SpiLinks {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Attachment {
-    pub model: SpiDeviceModel,
+    pub model: SpiComponent,
     pub cs: Option<u16>,
     pub selected: bool,
     pub route: Option<SpiRoute>,
@@ -140,7 +140,7 @@ pub struct Attachment {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SpiPort {
-    devices: Vec<Attachment>,
+    components: Vec<Attachment>,
     has_routes: bool,
     pub idle_miso: u16,
     /// Number of frames with multiple drivers. Contention resolves by wired AND.
@@ -150,7 +150,7 @@ pub struct SpiPort {
 impl Default for SpiPort {
     fn default() -> Self {
         Self {
-            devices: Vec::new(),
+            components: Vec::new(),
             has_routes: false,
             idle_miso: u16::MAX,
             conflicts: 0,
@@ -160,30 +160,25 @@ impl Default for SpiPort {
 
 impl SpiPort {
     /// An absent CS means permanently selected. Pin keys are local to the SoC.
-    pub fn attach(&mut self, model: SpiDeviceModel, cs: Option<u16>) -> usize {
+    pub fn attach(&mut self, model: SpiComponent, cs: Option<u16>) -> usize {
         self.add(model, cs, None)
     }
 
     pub fn attach_routed(
         &mut self,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<u16>,
         route: SpiRoute,
     ) -> usize {
         self.add(model, cs, Some(route))
     }
 
-    fn add(
-        &mut self,
-        mut model: SpiDeviceModel,
-        cs: Option<u16>,
-        route: Option<SpiRoute>,
-    ) -> usize {
+    fn add(&mut self, mut model: SpiComponent, cs: Option<u16>, route: Option<SpiRoute>) -> usize {
         self.has_routes |= route.is_some();
         let selected = cs.is_none();
         model.select(selected);
-        let i = self.devices.len();
-        self.devices.push(Attachment {
+        let i = self.components.len();
+        self.components.push(Attachment {
             model,
             cs,
             selected,
@@ -204,7 +199,7 @@ impl SpiPort {
 
     /// Sync through the route change tick before updating the links.
     pub fn refresh_links(&mut self, mut f: impl FnMut(&SpiRoute) -> SpiLinks) {
-        for d in &mut self.devices {
+        for d in &mut self.components {
             if let Some(route) = &d.route {
                 d.links = f(route);
                 d.links.mosi &= route.mosi.is_some();
@@ -216,20 +211,20 @@ impl SpiPort {
         }
     }
 
-    pub fn devices(&self) -> &[Attachment] {
-        &self.devices
+    pub fn components(&self) -> &[Attachment] {
+        &self.components
     }
 
-    pub fn device_mut(&mut self, i: usize) -> Option<&mut SpiDeviceModel> {
-        self.devices.get_mut(i).map(|a| &mut a.model)
+    pub fn component_mut(&mut self, i: usize) -> Option<&mut SpiComponent> {
+        self.components.get_mut(i).map(|a| &mut a.model)
     }
 
     pub fn is_empty(&self) -> bool {
-        self.devices.is_empty()
+        self.components.is_empty()
     }
 
     pub fn set_cs_level(&mut self, pin_key: u16, high: bool) {
-        for d in &mut self.devices {
+        for d in &mut self.components {
             if d.cs == Some(pin_key) && d.selected == high {
                 d.selected = !high;
                 d.model.select(!high);
@@ -250,7 +245,7 @@ impl SpiPort {
     ) -> u16 {
         let mut drivers = 0;
         let mut result = mask(bits);
-        for d in &mut self.devices {
+        for d in &mut self.components {
             if d.selected && d.links.sck {
                 let input = if d.links.mosi {
                     d.route.map_or(mosi, |r| map(r, mosi))
@@ -278,7 +273,7 @@ impl SpiPort {
     }
 }
 
-impl RestoreState for SpiDeviceModel {
+impl RestoreState for SpiComponent {
     fn validate_restored(&self) -> Result<(), StateError> {
         match self {
             Self::St7789(d) => d.validate_restored()?,
@@ -303,10 +298,10 @@ impl RestoreState for SpiDeviceModel {
 
 impl RestoreState for SpiPort {
     fn validate_restored(&self) -> Result<(), StateError> {
-        if self.has_routes != self.devices.iter().any(|d| d.route.is_some()) {
+        if self.has_routes != self.components.iter().any(|d| d.route.is_some()) {
             return Err(StateError::InvalidState("SPI route cache".into()));
         }
-        for d in &self.devices {
+        for d in &self.components {
             d.model.validate_restored()?;
             let valid_links = match d.route {
                 None => d.links == SpiLinks::ALL,
@@ -320,12 +315,10 @@ impl RestoreState for SpiPort {
             }
             if (d.cs.is_none() && !d.selected)
                 || match &d.model {
-                    SpiDeviceModel::Nor { flash, .. } => flash.selected() != d.selected,
-                    SpiDeviceModel::RegisterFile { command, .. } => {
-                        !d.selected && command.is_some()
-                    }
-                    SpiDeviceModel::Echo { previous } => !d.selected && *previous != 0,
-                    SpiDeviceModel::St7789(_) | SpiDeviceModel::Loopback => false,
+                    SpiComponent::Nor { flash, .. } => flash.selected() != d.selected,
+                    SpiComponent::RegisterFile { command, .. } => !d.selected && command.is_some(),
+                    SpiComponent::Echo { previous } => !d.selected && *previous != 0,
+                    SpiComponent::St7789(_) | SpiComponent::Loopback => false,
                 }
             {
                 return Err(StateError::InvalidState("SPI selection".into()));
@@ -351,7 +344,7 @@ mod tests {
             mosi: Some(2),
             miso: Some(3),
         };
-        p.attach_routed(SpiDeviceModel::echo(), None, route);
+        p.attach_routed(SpiComponent::echo(), None, route);
         assert!(p.has_routes());
         assert_eq!(p.exchange(42, 8), 0x55);
         p.refresh_links(|_| SpiLinks {
@@ -369,7 +362,7 @@ mod tests {
         assert_eq!(p.exchange(42, 8), 0x55);
         p.refresh_links(|_| SpiLinks::ALL);
         assert_eq!(p.exchange(12, 8), 42);
-        let i = p.attach(SpiDeviceModel::Loopback, None);
+        let i = p.attach(SpiComponent::Loopback, None);
         p.refresh_links(|_| SpiLinks {
             sck: true,
             mosi: true,
@@ -378,7 +371,7 @@ mod tests {
         assert_eq!(p.exchange(13, 8), 13);
         assert_eq!(p.conflicts, 0);
         p.validate_restored().unwrap();
-        p.devices[i].links.sck = false;
+        p.components[i].links.sck = false;
         assert!(p.validate_restored().is_err());
     }
 
@@ -387,27 +380,27 @@ mod tests {
         let mut port = SpiPort::default();
         assert!(port.is_empty());
         assert_eq!(port.exchange(0, 5), 31);
-        let i = port.attach(SpiDeviceModel::echo(), Some(1));
-        assert!(port.device_mut(i).is_some());
+        let i = port.attach(SpiComponent::echo(), Some(1));
+        assert!(port.component_mut(i).is_some());
         assert_eq!(port.exchange(0, 16), 65535);
         port.set_cs_level(1, false);
         assert_eq!(port.exchange(0x1a, 4), 0);
         port.set_cs_level(1, false);
         assert_eq!(port.exchange(12, 8), 10);
-        port.attach(SpiDeviceModel::Loopback, None);
+        port.attach(SpiComponent::Loopback, None);
         assert_eq!(port.exchange(10, 8), 8);
         assert_eq!(port.conflicts, 1);
         port.set_cs_level(1, true);
         assert_eq!(port.exchange(0x1234, 16), 0x1234);
         port.set_cs_level(1, false);
         assert_eq!(port.exchange(255, 8), 0);
-        assert_eq!(port.devices().len(), 2);
+        assert_eq!(port.components().len(), 2);
     }
 
     #[test]
     fn registers() {
         // Non-byte frames must leave the command boundary intact.
-        let mut d = SpiDeviceModel::register_file();
+        let mut d = SpiComponent::register_file();
         d.select(true);
         assert_eq!(d.exchange(1, 4), 0);
         for byte in [127, 42, 43] {
@@ -423,7 +416,7 @@ mod tests {
     #[test]
     fn jedec() {
         let mut p = SpiPort::default();
-        p.attach(SpiDeviceModel::nor(), None);
+        p.attach(SpiComponent::nor(), None);
         p.exchange(0x9f, 8);
         assert_eq!(p.exchange(0, 16), 0xef40);
     }
@@ -437,16 +430,16 @@ mod restore_tests {
     #[test]
     fn selection_and_storage_must_match() {
         let mut p = SpiPort::default();
-        p.attach(SpiDeviceModel::Loopback, None);
-        p.devices[0].selected = false;
+        p.attach(SpiComponent::Loopback, None);
+        p.components[0].selected = false;
         assert!(p.validate_restored().is_err());
-        p.devices[0].selected = true;
-        p.attach(SpiDeviceModel::nor(), Some(2));
+        p.components[0].selected = true;
+        p.attach(SpiComponent::nor(), Some(2));
         p.validate_restored().unwrap();
-        p.devices[1].selected = true;
+        p.components[1].selected = true;
         assert!(p.validate_restored().is_err());
-        p.devices[1].selected = false;
-        let SpiDeviceModel::Nor { storage, .. } = &mut p.devices[1].model else {
+        p.components[1].selected = false;
+        let SpiComponent::Nor { storage, .. } = &mut p.components[1].model else {
             unreachable!()
         };
         storage.pop();
@@ -455,15 +448,15 @@ mod restore_tests {
 
     #[test]
     fn deselection_clears_frame_state() {
-        for model in [SpiDeviceModel::echo(), SpiDeviceModel::register_file()] {
+        for model in [SpiComponent::echo(), SpiComponent::register_file()] {
             let mut p = SpiPort::default();
             p.attach(model, Some(0));
             p.set_cs_level(0, false);
             p.exchange(42, 8);
             p.validate_restored().unwrap();
-            p.devices[0].selected = false;
+            p.components[0].selected = false;
             assert!(p.validate_restored().is_err());
-            p.devices[0].selected = true;
+            p.components[0].selected = true;
             p.set_cs_level(0, true);
             p.validate_restored().unwrap();
         }
@@ -471,7 +464,7 @@ mod restore_tests {
 
     #[test]
     fn register_cursor_wraps_after_restore() {
-        let mut d = SpiDeviceModel::register_file();
+        let mut d = SpiComponent::register_file();
         d.exchange(127, 8);
         for _ in 127..255 {
             d.exchange(0, 8);
@@ -480,7 +473,7 @@ mod restore_tests {
         d.exchange(42, 8);
         assert!(matches!(
             d,
-            SpiDeviceModel::RegisterFile {
+            SpiComponent::RegisterFile {
                 command: Some((0, false)),
                 ..
             }

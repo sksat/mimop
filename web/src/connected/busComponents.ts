@@ -1,10 +1,10 @@
-import { isControl, MAX_BUS_DEVICES } from "./specs";
+import { isControl, MAX_BUS_COMPONENTS } from "./specs";
 import { BLUE_PILL } from "../components/board/bluePill.ts";
 import { nucleo64Profile } from "../components/board/nucleo64.ts";
 import { connectors } from "../components/board/nucleo144.ts";
 import type { Board } from "../wasm";
 
-export interface BusDeviceInfo {
+export interface BusComponentInfo {
   index: number;
   spec: string;
   instance: string;
@@ -14,9 +14,9 @@ export interface BusDeviceInfo {
   selected: boolean | null;
 }
 
-export function parseBusDevices(json: string): BusDeviceInfo[] {
+export function parseBusComponents(json: string): BusComponentInfo[] {
   const value: unknown = JSON.parse(json);
-  if (!Array.isArray(value) || value.length > MAX_BUS_DEVICES) throw new Error("Invalid bus status list.");
+  if (!Array.isArray(value) || value.length > MAX_BUS_COMPONENTS) throw new Error("Invalid bus status list.");
   return value.map((item: unknown, index) => {
     if (!item || typeof item !== "object") throw new Error("Invalid bus status.");
     const { index: id, spec, instance, routed, everRouted, selected, signals } = item as Record<string, unknown>;
@@ -61,7 +61,7 @@ function pendingPad(board: Board, alias: string) {
   return gpio === undefined ? alias : gpioPad(gpio);
 }
 
-export function componentPins(specs: string[], devices: BusDeviceInfo[], board?: Board) {
+export function componentPins(specs: string[], devices: BusComponentInfo[], board?: Board) {
   const pins = new Map<string, DeviceSignal>();
   let bus = 0;
   specs.forEach(spec => {
@@ -82,7 +82,7 @@ export function componentPins(specs: string[], devices: BusDeviceInfo[], board?:
 const PIN_ORDER = ["SCL", "SCK", "SDA", "MOSI", "MISO", "RST", "DC", "CS", "BL"];
 
 /** The pins of one component, under the names that the board drawing uses. */
-export function modulePins(spec: string, live?: BusDeviceInfo, board?: Board) {
+export function modulePins(spec: string, live?: BusComponentInfo, board?: Board) {
   const bySignal = new Map(Array.from(componentPins([spec], live ? [live] : [], board).values(), pin => [pin.signal.toUpperCase(), pin]));
   return Array.from(bySignal.values()).sort((a, b) => PIN_ORDER.indexOf(a.signal.toUpperCase()) - PIN_ORDER.indexOf(b.signal.toUpperCase()));
 }

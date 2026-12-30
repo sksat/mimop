@@ -4648,7 +4648,7 @@ impl Rp2040System {
     /// Other conditions can likewise change only through MMIO / fault /
     /// exception return, which takes the full tail for that tick.
     fn cpu_only_window(&self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
-        let spi_wired = self.periph.spi_bus.has_devices();
+        let spi_wired = self.periph.spi_bus.has_components();
         let inline_dma = self.dma.has_active_channels();
         let sleeping_dma = inline_dma && self.dma_alone();
         // Sleeping DMA resolves pads after each PIO step. PWM and GPIO IRQ

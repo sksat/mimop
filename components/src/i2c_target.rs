@@ -3,7 +3,7 @@
 //! are unsupported, so a one-byte word address covers at most 256 bytes.
 use serde::{Deserialize, Serialize};
 
-pub trait I2cDevice {
+pub trait I2cTarget {
     fn address(&self) -> u8;
     fn start(&mut self);
     fn write(&mut self, byte: u8) -> bool;
@@ -13,7 +13,7 @@ pub trait I2cDevice {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum I2cDeviceModel {
+pub enum I2cComponent {
     /// Big-endian word address. Only writes wrap within a page.
     Eeprom24 {
         address: u8,
@@ -52,7 +52,7 @@ fn valid_geometry(size: usize, page_size: usize, address_bytes: u8) -> bool {
         && size.is_multiple_of(page_size)
         && size <= 1 << (8 * address_bytes)
 }
-impl I2cDeviceModel {
+impl I2cComponent {
     pub fn eeprom24(address: u8, size: usize, page_size: usize, address_bytes: u8) -> Self {
         assert!(address < 128 && valid_geometry(size, page_size, address_bytes));
         Self::Eeprom24 {
@@ -75,7 +75,7 @@ impl I2cDeviceModel {
         }
     }
 }
-impl I2cDevice for I2cDeviceModel {
+impl I2cTarget for I2cComponent {
     fn address(&self) -> u8 {
         match self {
             Self::Eeprom24 { address, .. } | Self::RegisterFile { address, .. } => *address,
@@ -182,28 +182,28 @@ pub struct I2cLink {
 /// Attachment order breaks ties for duplicate addresses.
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct I2cPort {
-    devices: Vec<I2cDeviceModel>,
-    // Parallel to devices so callers can still borrow a slice of models.
+    components: Vec<I2cComponent>,
+    // Parallel to components so callers can still borrow a slice of models.
     routes: Vec<I2cLink>,
     has_routes: bool,
     active: Option<usize>,
 }
 impl I2cPort {
-    pub fn attach(&mut self, d: I2cDeviceModel) -> usize {
+    pub fn attach(&mut self, d: I2cComponent) -> usize {
         self.add(d, None)
     }
-    pub fn attach_routed(&mut self, d: I2cDeviceModel, route: I2cRoute) -> usize {
+    pub fn attach_routed(&mut self, d: I2cComponent, route: I2cRoute) -> usize {
         self.add(d, Some(route))
     }
-    fn add(&mut self, d: I2cDeviceModel, route: Option<I2cRoute>) -> usize {
+    fn add(&mut self, d: I2cComponent, route: Option<I2cRoute>) -> usize {
         self.has_routes |= route.is_some();
         self.routes.push(I2cLink {
             route,
             linked: route.is_none(),
             ever_routed: route.is_none(),
         });
-        self.devices.push(d);
-        self.devices.len() - 1
+        self.components.push(d);
+        self.components.len() - 1
     }
     pub fn routes(&self) -> &[I2cLink] {
         &self.routes
@@ -225,17 +225,17 @@ impl I2cPort {
         }
     }
 
-    pub fn devices(&self) -> &[I2cDeviceModel] {
-        &self.devices
+    pub fn components(&self) -> &[I2cComponent] {
+        &self.components
     }
-    pub fn device_mut(&mut self, i: usize) -> Option<&mut I2cDeviceModel> {
-        self.devices.get_mut(i)
+    pub fn component_mut(&mut self, i: usize) -> Option<&mut I2cComponent> {
+        self.components.get_mut(i)
     }
     pub fn is_empty(&self) -> bool {
-        self.devices.is_empty()
+        self.components.is_empty()
     }
-    fn target(&mut self) -> Option<&mut I2cDeviceModel> {
-        self.devices.get_mut(self.active?)
+    fn target(&mut self) -> Option<&mut I2cComponent> {
+        self.components.get_mut(self.active?)
     }
     #[inline]
     pub fn start(&mut self) {
@@ -246,7 +246,7 @@ impl I2cPort {
     }
     pub fn address(&mut self, addr7: u8, _read: bool) -> bool {
         self.active = self
-            .devices
+            .components
             .iter()
             .zip(&self.routes)
             .position(|(d, link)| link.linked && d.address() == addr7);
@@ -261,7 +261,7 @@ impl I2cPort {
         self.target().is_some_and(|d| d.write(b))
     }
     pub fn read(&mut self) -> u8 {
-        self.target().map_or(255, I2cDevice::read)
+        self.target().map_or(255, I2cTarget::read)
     }
     pub fn master_ack(&mut self, ack: bool) {
         if let Some(d) = self.target() {
@@ -278,10 +278,10 @@ impl I2cPort {
 
 impl mimop_core::state::RestoreState for I2cPort {
     fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
-        let valid = self.devices.iter().all(|d| {
+        let valid = self.components.iter().all(|d| {
             d.address() < 128
                 && match d {
-                    I2cDeviceModel::Eeprom24 {
+                    I2cComponent::Eeprom24 {
                         memory,
                         page_size,
                         address_bytes,
@@ -300,11 +300,11 @@ impl mimop_core::state::RestoreState for I2cPort {
                                     && base.is_multiple_of(*page_size)
                             })
                     }
-                    I2cDeviceModel::RegisterFile { .. } => true,
+                    I2cComponent::RegisterFile { .. } => true,
                 }
         });
         if valid
-            && self.routes.len() == self.devices.len()
+            && self.routes.len() == self.components.len()
             && self.has_routes == self.routes.iter().any(|l| l.route.is_some())
             && self.routes.iter().all(|l| l.route.is_some() || l.linked)
             && self
@@ -330,7 +330,7 @@ mod tests {
         use mimop_core::state::RestoreState;
         let mut p = I2cPort::default();
         p.attach_routed(
-            I2cDeviceModel::eeprom24(80, 256, 8, 1),
+            I2cComponent::eeprom24(80, 256, 8, 1),
             I2cRoute { scl: 1, sda: 2 },
         );
         assert!(p.has_routes());
@@ -352,7 +352,7 @@ mod tests {
         assert!(p.address(80, true));
         assert_eq!(p.read(), 255);
         p.stop();
-        let i = p.attach(I2cDeviceModel::register_file(80));
+        let i = p.attach(I2cComponent::register_file(80));
         p.refresh_links(|_| false);
         assert!(p.address(80, true));
         assert_eq!(p.read(), 0);
@@ -365,7 +365,7 @@ mod tests {
     fn routing_and_register_wrap() {
         let mut p = I2cPort::default();
         assert!(p.is_empty());
-        p.attach(I2cDeviceModel::register_file(3));
+        p.attach(I2cComponent::register_file(3));
         p.start();
         assert!(!p.address(4, false));
         assert!(!p.write(8));
@@ -389,11 +389,11 @@ mod tests {
     }
     #[test]
     fn eeprom_programs_only_on_stop() {
-        let mut d = I2cDeviceModel::eeprom24(80, 256, 8, 1);
+        let mut d = I2cComponent::eeprom24(80, 256, 8, 1);
         d.start();
         d.write(7);
         d.write(42);
-        let I2cDeviceModel::Eeprom24 { memory, .. } = &d else {
+        let I2cComponent::Eeprom24 { memory, .. } = &d else {
             unreachable!()
         };
         assert_eq!(memory[7], 255);
@@ -406,7 +406,7 @@ mod tests {
 
     #[test]
     fn eeprom_repeated_start_discards_page() {
-        let mut d = I2cDeviceModel::eeprom24(80, 256, 8, 1);
+        let mut d = I2cComponent::eeprom24(80, 256, 8, 1);
         d.start();
         for byte in [7, 42, 43] {
             d.write(byte);
@@ -423,7 +423,7 @@ mod tests {
 
     #[test]
     fn page_wrap_and_random_read() {
-        let mut d = I2cDeviceModel::eeprom24(80, 512, 8, 2);
+        let mut d = I2cComponent::eeprom24(80, 512, 8, 2);
         d.start();
         for b in [1, 7, 42, 43] {
             assert!(d.write(b));

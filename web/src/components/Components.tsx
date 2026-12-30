@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
-import { componentPins, type BusDeviceInfo } from "../connected/busDevices";
-import { addComponent, componentLimitError, isControl, MAX_CONTROLS, MAX_BUS_DEVICES, removeComponent } from "../connected/specs";
+import { componentPins, type BusComponentInfo } from "../connected/busComponents";
+import { addComponent, componentLimitError, isControl, MAX_CONTROLS, MAX_BUS_COMPONENTS, removeComponent } from "../connected/specs";
 import { componentKinds, componentTitle, draftComponent, draftError, draftSpec, kindOf, type Draft } from "../connected/components";
 import { canDriveGpio, type InputCapabilities } from "../recording/types";
 import type { Board } from "../wasm";
@@ -11,7 +11,7 @@ interface Props {
   caps?: InputCapabilities;
   supported: boolean;
   specs: string[];
-  devices: BusDeviceInfo[];
+  devices: BusComponentInfo[];
   running: boolean;
   busy: boolean;
   disabledReason?: string;
@@ -75,13 +75,13 @@ function AddComponent({ caps, ...props }: AddProps & Pick<Props, "caps">) {
     <h2 id={id}>Add a component</h2>
     {componentKinds(board).map(kind => {
       const control = kind.id === "led" || kind.id === "button" || kind.id === "joystick";
-      const full = control ? controls >= MAX_CONTROLS : specs.length - controls >= MAX_BUS_DEVICES;
+      const full = control ? controls >= MAX_CONTROLS : specs.length - controls >= MAX_BUS_COMPONENTS;
       const open = selected === kind.id && !full;
       return <div className="component-kind" key={kind.id}>
         <button className="component-option" type="button" disabled={disabled || full} aria-expanded={open}
           onClick={() => select(open ? undefined : kind.id)}>
           <ComponentIcon id={kind.id} />
-          <span><strong>{kind.title}</strong><small>{full ? `At most ${control ? MAX_CONTROLS : MAX_BUS_DEVICES} fit on a board` : kind.detail}</small></span>
+          <span><strong>{kind.title}</strong><small>{full ? `At most ${control ? MAX_CONTROLS : MAX_BUS_COMPONENTS} fit on a board` : kind.detail}</small></span>
         </button>
         {open && <DraftForm {...props} draft={draftComponent(kind, board, specs, gpio => !caps || canDriveGpio(caps, gpio))} />}
       </div>;

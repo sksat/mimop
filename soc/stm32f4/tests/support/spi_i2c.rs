@@ -76,13 +76,13 @@ fn gates_reset_and_irq() {
 #[test]
 fn chip_select_and_clock() {
     let mut b = Bus::new(None);
-    b.attach_spi_device(SpiId::One, SpiDeviceModel::Loopback, Some((PortId::A, 4)));
+    b.attach_spi_component(SpiId::One, SpiComponent::Loopback, Some((PortId::A, 4)));
     w(&mut b, RCC + 48, 1);
     w(&mut b, RCC + 68, 4096);
     w(&mut b, RCC + 8, 4 << 13);
     w(&mut b, PA + 20, 16);
     w(&mut b, PA, 256);
-    assert!(!b.spi_port(SpiId::One).devices()[0].selected);
+    assert!(!b.spi_port(SpiId::One).components()[0].selected);
     w(&mut b, PA + 24, 16 << 16);
     w(&mut b, SPI, 0xb54);
     b.write16(&(), SPI + 12, 0x4567).unwrap();
@@ -92,15 +92,15 @@ fn chip_select_and_clock() {
     w(&mut b, PA + 24, 16);
     assert_eq!(b.read16(&(), SPI + 12).unwrap(), 0x4567);
     w(&mut b, PA + 4, 16);
-    assert!(!b.spi_port(SpiId::One).devices()[0].selected);
+    assert!(!b.spi_port(SpiId::One).components()[0].selected);
     b.gpio_mut(PortId::A).set_external(4, Some(false));
-    assert!(b.spi_port(SpiId::One).devices()[0].selected);
+    assert!(b.spi_port(SpiId::One).components()[0].selected);
     b.gpio_mut(PortId::A).set_external(4, Some(true));
-    assert!(!b.spi_port(SpiId::One).devices()[0].selected);
+    assert!(!b.spi_port(SpiId::One).components()[0].selected);
     w(&mut b, PA + 4, 0);
     b.gpio_mut(PortId::A).set_external(4, None);
     w(&mut b, RCC + 16, 1);
-    assert!(!b.spi_port(SpiId::One).devices()[0].selected);
+    assert!(!b.spi_port(SpiId::One).components()[0].selected);
 }
 #[test]
 fn dma_routes() {
@@ -184,8 +184,8 @@ fn restore_during_frame_and_address() {
     sys.bus_mut()
         .load_flash(0, &[0, 0, 2, 32, 9, 0, 0, 8, 254, 231]);
     sys.reset().unwrap();
-    sys.attach_spi_device(SpiId::One, SpiDeviceModel::Loopback, None);
-    sys.attach_i2c_device(I2cId::One, I2cDeviceModel::register_file(0x50));
+    sys.attach_spi_component(SpiId::One, SpiComponent::Loopback, None);
+    sys.attach_i2c_component(I2cId::One, I2cComponent::register_file(0x50));
     let i = I2cId::One.base();
     let b = sys.bus_mut();
     w(b, RCC + 64, 1 << 21);
@@ -215,7 +215,7 @@ fn restore_during_frame_and_address() {
 #[test]
 fn tx_dma_waits_for_addr_clear_on_divided_apb1() {
     let mut bus = Bus::new(None);
-    bus.attach_i2c_device(I2cId::One, I2cDeviceModel::eeprom24(0x50, 256, 8, 1));
+    bus.attach_i2c_component(I2cId::One, I2cComponent::eeprom24(0x50, 256, 8, 1));
     let i = I2cId::One.base();
     w(&mut bus, RCC + 48, 1 << 21);
     w(&mut bus, RCC + 64, 1 << 21);
@@ -238,13 +238,13 @@ fn tx_dma_waits_for_addr_clear_on_divided_apb1() {
     r(&mut bus, i + 24);
     assert_eq!(r(&mut bus, s + 4), 0);
     bus.set_now(Tick(112));
-    let I2cDeviceModel::Eeprom24 { memory, .. } = &bus.i2c_port(I2cId::One).devices()[0] else {
+    let I2cComponent::Eeprom24 { memory, .. } = &bus.i2c_port(I2cId::One).components()[0] else {
         panic!()
     };
     assert_eq!(memory[2], 0xff);
     w(&mut bus, i, 1 | (1 << 9));
     bus.set_now(Tick(116));
-    let I2cDeviceModel::Eeprom24 { memory, .. } = &bus.i2c_port(I2cId::One).devices()[0] else {
+    let I2cComponent::Eeprom24 { memory, .. } = &bus.i2c_port(I2cId::One).components()[0] else {
         panic!()
     };
     assert_eq!(memory[2], 0x5a);
@@ -258,12 +258,12 @@ fn warm_reset_keeps_devices_and_resolves_cs_again() {
     sys.bus_mut()
         .load_flash(0, &[0, 0, 2, 32, 9, 0, 0, 8, 254, 231]);
     sys.reset().unwrap();
-    sys.attach_spi_device(
+    sys.attach_spi_component(
         SpiId::One,
-        SpiDeviceModel::register_file(),
+        SpiComponent::register_file(),
         Some((PortId::B, 6)),
     );
-    sys.attach_i2c_device(I2cId::Three, I2cDeviceModel::register_file(0x50));
+    sys.attach_i2c_component(I2cId::Three, I2cComponent::register_file(0x50));
     let pb = PA + 0x400;
     let b = sys.bus_mut();
     w(b, RCC + 48, 2);
@@ -274,23 +274,23 @@ fn warm_reset_keeps_devices_and_resolves_cs_again() {
     w(b, SPI + 12, 0xab);
     sys.run_until(Tick(128));
     w(sys.bus_mut(), pb + 20, 64);
-    assert!(!sys.spi_port(SpiId::One).devices()[0].selected);
+    assert!(!sys.spi_port(SpiId::One).components()[0].selected);
     sys.reset().unwrap();
-    let device = &sys.spi_port(SpiId::One).devices()[0];
+    let device = &sys.spi_port(SpiId::One).components()[0];
     assert_eq!(device.cs, Some(22));
     assert!(!device.selected);
-    let SpiDeviceModel::RegisterFile { regs, command } = &device.model else {
+    let SpiComponent::RegisterFile { regs, command } = &device.model else {
         panic!()
     };
     assert_eq!(regs[0][2], 0xab);
     assert!(command.is_none());
-    assert_eq!(sys.i2c_port(I2cId::Three).devices().len(), 1);
+    assert_eq!(sys.i2c_port(I2cId::Three).components().len(), 1);
 }
 
 #[test]
 fn gating_completes_only_the_active_spi_frame() {
     let mut bus = Bus::new(None);
-    bus.attach_spi_device(SpiId::One, SpiDeviceModel::Loopback, None);
+    bus.attach_spi_component(SpiId::One, SpiComponent::Loopback, None);
     w(&mut bus, RCC + 68, 1 << 12);
     w(&mut bus, SPI, 0x354);
     w(&mut bus, SPI + 12, 1);
@@ -347,12 +347,12 @@ fn memory_access_preserves_in_flight_deadline() {
 fn invalid_nor_capacity_leaves_target_unchanged() {
     use mimop_core::state::SaveState;
     let mut source = System::new(None);
-    let mut model = SpiDeviceModel::nor();
-    let SpiDeviceModel::Nor { flash, .. } = &mut model else {
+    let mut model = SpiComponent::nor();
+    let SpiComponent::Nor { flash, .. } = &mut model else {
         unreachable!()
     };
     flash.capacity = 0;
-    source.attach_spi_device(SpiId::One, model, None);
+    source.attach_spi_component(SpiId::One, model, None);
     let bytes = source.save_state().unwrap();
     let mut target = System::new(None);
     let before = target.save_state().unwrap();
@@ -368,8 +368,8 @@ fn floating_cs_is_released_until_driven_low() {
     let mut b = Bus::new(None);
     w(&mut b, RCC + 48, 1);
     w(&mut b, PA, 0);
-    b.attach_spi_device(SpiId::One, SpiDeviceModel::Loopback, Some((PortId::A, 4)));
-    assert!(!b.spi_port(SpiId::One).devices()[0].selected);
+    b.attach_spi_component(SpiId::One, SpiComponent::Loopback, Some((PortId::A, 4)));
+    assert!(!b.spi_port(SpiId::One).components()[0].selected);
     for (addr, value, selected) in [
         (PA, 1 << 8, true),
         (PA, 0, false),
@@ -378,14 +378,14 @@ fn floating_cs_is_released_until_driven_low() {
         (PA, 1 << 8, true),
     ] {
         w(&mut b, addr, value);
-        assert_eq!(b.spi_port(SpiId::One).devices()[0].selected, selected);
+        assert_eq!(b.spi_port(SpiId::One).components()[0].selected, selected);
     }
 }
 
 #[test]
 fn routed_spi_frame_boundary() {
     use PortId::{A, B};
-    use mimop_core::{bus_device::BusSignal::*, state::RestoreState};
+    use mimop_core::{bus_component::BusSignal::*, state::RestoreState};
     for (pin, signal) in [(3, Sck), (4, Miso), (5, Mosi)] {
         assert_eq!(Chip::bus_af(B, pin, signal, 1), Some(5));
         assert_eq!(Chip::bus_af(B, pin, signal, 3), Some(6));
@@ -395,13 +395,13 @@ fn routed_spi_frame_boundary() {
     w(&mut b, RCC + 68, 4096);
     w(&mut b, PA, 0xa800);
     w(&mut b, PA + 32, 0x66600000);
-    b.attach_spi_device_routed(
+    b.attach_spi_component_routed(
         SpiId::One,
-        SpiDeviceModel::Loopback,
+        SpiComponent::Loopback,
         None,
         ((A, 5), Some((A, 7)), Some((A, 6))),
     );
-    let linked = |b: &Bus| b.spi_port(SpiId::One).devices()[0].links.sck;
+    let linked = |b: &Bus| b.spi_port(SpiId::One).components()[0].links.sck;
     assert!(!linked(&b));
     w(&mut b, PA + 32, 0x55500000);
     assert!(linked(&b));
@@ -430,9 +430,9 @@ fn routed_i2c_restore_and_reset() {
     w(sys.bus_mut(), RCC + 48, 2);
     w(sys.bus_mut(), pb, 0xa0000);
     w(sys.bus_mut(), pb + 36, 0x44);
-    sys.attach_i2c_device_routed(
+    sys.attach_i2c_component_routed(
         I2cId::One,
-        I2cDeviceModel::register_file(0x50),
+        I2cComponent::register_file(0x50),
         ((PortId::B, 8), (PortId::B, 9)),
     );
     let linked = |s: &System| s.i2c_port(I2cId::One).routes()[0].linked;

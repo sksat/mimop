@@ -857,12 +857,12 @@ impl mimop_core::board_io::BoardInput for Pico2System {
     fn framebuffer(&self) -> Option<mimop_core::board_io::Framebuffer<'_>> {
         self.system.periph.spi_bus.framebuffer()
     }
-    fn bus_device_support(&self) -> bool {
+    fn bus_component_support(&self) -> bool {
         true
     }
-    fn attach_bus_device(
+    fn attach_bus_component(
         &mut self,
-        spec: &mimop_core::bus_device::BusDeviceSpec,
+        spec: &mimop_core::bus_component::BusComponentSpec,
     ) -> Result<usize, mimop_core::board_io::InputError> {
         self.system
             .periph
@@ -870,7 +870,7 @@ impl mimop_core::board_io::BoardInput for Pico2System {
             .attach(spec)
             .map_err(mimop_core::board_io::InputError::InvalidArgument)
     }
-    fn bus_devices(&self) -> Vec<mimop_core::bus_device::BusDeviceInfo> {
+    fn bus_components(&self) -> Vec<mimop_core::bus_component::BusComponentInfo> {
         self.system.periph.spi_bus.info()
     }
     fn i2c_transfer(

@@ -23,7 +23,7 @@ pub mod bit {
     pub const CR2_WRITABLE: u32 = 0x7fff;
 }
 use crate::ip::spi::{Controller, Generation};
-pub use crate::ip::spi::{SpiPeer, reg};
+pub use crate::ip::spi::{SpiBus, reg};
 use bit::*;
 use serde::{Deserialize, Serialize};
 

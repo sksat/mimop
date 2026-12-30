@@ -5,7 +5,7 @@ import { NrfDk, XiaoNrf } from "../components/board/Nrf52840";
 import { useCallback, useState } from "react";
 import { PinPanel, type Selection } from "../components/board/PinPanel";
 import { ComponentPins } from "../components/board/ComponentPins";
-import { componentPins } from "../connected/busDevices";
+import { componentPins } from "../connected/busComponents";
 import type { Board } from "../wasm";
 import type { BoardInputProps } from "../components/board/pinInput";
 import { PicoBoard } from "../components/board/Pico";

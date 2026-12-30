@@ -108,7 +108,7 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
     debugSnapshotRaw: undefined,
     bootConfig: { mmio: "strict" as const, components: [], bootRom: null },
     bootConfigReady: true,
-    busDevices: { supported: false, components: [], error: null },
+    busComponents: { supported: false, components: [], error: null },
     acceptedComponentSpecs: [],
     setComponents: vi.fn(),
     bootSettingBusy: false,

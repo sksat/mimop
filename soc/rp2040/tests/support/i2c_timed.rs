@@ -1,5 +1,5 @@
 use mimop_core::{board_io::I2cTransfer, state::SaveState, time::Tick};
-use mimop_components::i2c_device::I2cDeviceModel;
+use mimop_components::i2c_target::I2cComponent;
 
 #[test]
 fn mid_transfer_restore_matches_steps() {
@@ -7,7 +7,7 @@ fn mid_transfer_restore_matches_steps() {
     s.periph
         .i2c_bus
         .port(0)
-        .attach(I2cDeviceModel::eeprom24(80, 256, 8, 1));
+        .attach(I2cComponent::eeprom24(80, 256, 8, 1));
     s.periph
         .i2c_bus
         .input(
@@ -57,7 +57,7 @@ fn example(name: &str, expected: &str) {
         s.periph
             .i2c_bus
             .port(0)
-            .attach(I2cDeviceModel::eeprom24(80, 256, 8, 1));
+            .attach(I2cComponent::eeprom24(80, 256, 8, 1));
     }
     let mut output = Vec::new();
     for i in 1..=250 {

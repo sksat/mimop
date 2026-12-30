@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{fmt, str::FromStr};
 
 /// Bound saved state size (each W25Q16 carries 2 MiB of storage).
-pub const MAX_BUS_DEVICES: usize = 8;
+pub const MAX_BUS_COMPONENTS: usize = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EepromPart {
@@ -42,7 +42,7 @@ impl EepromPart {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum BusDeviceModel {
+pub enum BusComponentModel {
     SpiLoopback,
     SpiEcho,
     SpiRegisterFile,
@@ -51,7 +51,7 @@ pub enum BusDeviceModel {
     I2cRegisterFile,
     St7789 { width: u16, height: u16 },
 }
-impl BusDeviceModel {
+impl BusComponentModel {
     const NAMES: &'static [(&'static str, Self)] = &[
         (
             "st7789",
@@ -105,19 +105,19 @@ impl BusSignal {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BusDeviceSpec {
-    pub model: BusDeviceModel,
+pub struct BusComponentSpec {
+    pub model: BusComponentModel,
     pub address: Option<u8>,
     pub pins: Vec<(BusSignal, String)>,
     /// One-based controller hint. The board resolves the actual instance.
     pub instance: Option<u8>,
 }
 
-impl BusDeviceSpec {
+impl BusComponentSpec {
     pub fn is_spi(&self) -> bool {
         !matches!(
             self.model,
-            BusDeviceModel::I2cEeprom(_) | BusDeviceModel::I2cRegisterFile
+            BusComponentModel::I2cEeprom(_) | BusComponentModel::I2cRegisterFile
         )
     }
     pub fn pin(&self, signal: BusSignal) -> Option<&str> {
@@ -131,7 +131,7 @@ impl BusDeviceSpec {
     }
     fn signals(&self) -> &'static [BusSignal] {
         use BusSignal::*;
-        if matches!(self.model, BusDeviceModel::St7789 { .. }) {
+        if matches!(self.model, BusComponentModel::St7789 { .. }) {
             &[Sck, Mosi, Dc, Cs, Rst, Bl]
         } else if self.is_spi() {
             &[Sck, Mosi, Miso, Cs]
@@ -152,7 +152,7 @@ fn parse_address(value: &str) -> Result<u8, String> {
         .ok_or_else(|| format!("invalid I2C address '{value}', expected 0x08..=0x77"))
 }
 
-impl FromStr for BusDeviceSpec {
+impl FromStr for BusComponentSpec {
     type Err = String;
     fn from_str(input: &str) -> Result<Self, String> {
         use BusSignal::*;
@@ -165,15 +165,15 @@ impl FromStr for BusDeviceSpec {
         let (name, addr) = head
             .split_once('@')
             .map_or((head, None), |(n, a)| (n, Some(a)));
-        let &(_, model) = BusDeviceModel::NAMES
+        let &(_, model) = BusComponentModel::NAMES
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
             .ok_or_else(|| format!("unknown component model '{name}'"))?;
         let address = match model {
-            BusDeviceModel::I2cEeprom(_) => {
+            BusComponentModel::I2cEeprom(_) => {
                 Some(addr.map(parse_address).transpose()?.unwrap_or(0x50))
             }
-            BusDeviceModel::I2cRegisterFile => {
+            BusComponentModel::I2cRegisterFile => {
                 Some(parse_address(addr.ok_or("i2c-regs requires @address")?)?)
             }
             _ if addr.is_some() => return Err("SPI components cannot have an @address".into()),
@@ -191,7 +191,7 @@ impl FromStr for BusDeviceSpec {
                 .split_once('=')
                 .filter(|(_, v)| !v.is_empty() && !v.contains('='))
                 .ok_or_else(|| format!("expected key=value, got '{field}'"))?;
-            if let BusDeviceModel::St7789 { width, height } = &mut spec.model
+            if let BusComponentModel::St7789 { width, height } = &mut spec.model
                 && matches!(key, "width" | "height")
             {
                 let (index, slot, max) = if key == "width" {
@@ -236,7 +236,7 @@ impl FromStr for BusDeviceSpec {
             spec.pins.push((signal, pin));
         }
         let has = |s| spec.pin(s).is_some();
-        if matches!(spec.model, BusDeviceModel::St7789 { .. })
+        if matches!(spec.model, BusComponentModel::St7789 { .. })
             && !spec.signals().iter().all(|&s| has(s))
         {
             return Err("ST7789 requires sck, mosi, dc, cs, rst and bl".into());
@@ -253,12 +253,12 @@ impl FromStr for BusDeviceSpec {
     }
 }
 
-impl fmt::Display for BusDeviceSpec {
+impl fmt::Display for BusComponentSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if matches!(self.model, BusDeviceModel::St7789 { .. }) {
+        if matches!(self.model, BusComponentModel::St7789 { .. }) {
             f.write_str("st7789")?;
         } else {
-            let (name, _) = BusDeviceModel::NAMES
+            let (name, _) = BusComponentModel::NAMES
                 .iter()
                 .find(|(_, m)| *m == self.model)
                 .unwrap();
@@ -272,7 +272,7 @@ impl fmt::Display for BusDeviceSpec {
                 write!(f, ",{}={pin}", s.key())?;
             }
         }
-        if let BusDeviceModel::St7789 { width, height } = self.model
+        if let BusComponentModel::St7789 { width, height } = self.model
             && (width, height) != (240, 240)
         {
             write!(f, ",width={width},height={height}")?;
@@ -293,17 +293,17 @@ pub struct BusSignalRoute {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BusDeviceInfo {
+pub struct BusComponentInfo {
     pub signals: Vec<BusSignalRoute>,
     pub index: usize,
-    pub spec: BusDeviceSpec,
+    pub spec: BusComponentSpec,
     pub instance: String,
     pub routed: bool,
     /// All wired signals except CS were linked simultaneously at least once.
     pub ever_routed: bool,
     pub selected: Option<bool>,
 }
-impl BusDeviceInfo {
+impl BusComponentInfo {
     pub fn to_json(&self) -> String {
         use fmt::Write;
         let mut out = format!(r#"{{"index":{},"spec":""#, self.index);
@@ -345,13 +345,13 @@ impl BusDeviceInfo {
 }
 
 #[derive(Debug)]
-pub struct ResolvedDevice<P> {
-    pub spec: BusDeviceSpec,
+pub struct ResolvedComponent<P> {
+    pub spec: BusComponentSpec,
     pub instance: u8,
     pub pads: Vec<(BusSignal, P)>,
 }
 
-impl<P: Copy> ResolvedDevice<P> {
+impl<P: Copy> ResolvedComponent<P> {
     pub fn pad(&self, signal: BusSignal) -> Option<P> {
         self.pads
             .iter()
@@ -362,16 +362,16 @@ impl<P: Copy> ResolvedDevice<P> {
 
 /// Resolve against one-based controllers for this bus. Prior devices must use
 /// canonical pin names so aliases cannot bypass conflict checks.
-pub fn resolve_device<P: Copy + Eq>(
-    spec: &BusDeviceSpec,
-    prior: &[(BusDeviceSpec, u8)],
+pub fn resolve_component<P: Copy + Eq>(
+    spec: &BusComponentSpec,
+    prior: &[(BusComponentSpec, u8)],
     instances: &[u8],
     pad: impl Fn(&str) -> Option<(P, String)>,
     route: impl Fn(P, BusSignal, u8) -> Option<String>,
     exclusive_routes: bool,
-) -> Result<ResolvedDevice<P>, String> {
+) -> Result<ResolvedComponent<P>, String> {
     // Public fields and deserialized specs need the same checks as CLI input.
-    if spec.to_string().parse::<BusDeviceSpec>()? != *spec {
+    if spec.to_string().parse::<BusComponentSpec>()? != *spec {
         return Err("invalid component spec".into());
     }
     let mut spec = spec.clone();
@@ -433,7 +433,7 @@ pub fn resolve_device<P: Copy + Eq>(
         }
     };
     check_conflicts(prior, &spec, id)?;
-    Ok(ResolvedDevice {
+    Ok(ResolvedComponent {
         spec,
         instance: id,
         pads,
@@ -441,12 +441,14 @@ pub fn resolve_device<P: Copy + Eq>(
 }
 
 pub fn check_conflicts(
-    existing: &[(BusDeviceSpec, u8)],
-    new: &BusDeviceSpec,
+    existing: &[(BusComponentSpec, u8)],
+    new: &BusComponentSpec,
     new_instance: u8,
 ) -> Result<(), String> {
-    if existing.len() >= MAX_BUS_DEVICES {
-        return Err(format!("at most {MAX_BUS_DEVICES} bus components allowed"));
+    if existing.len() >= MAX_BUS_COMPONENTS {
+        return Err(format!(
+            "at most {MAX_BUS_COMPONENTS} bus components allowed"
+        ));
     }
     for (old, id) in existing {
         let same_bus = old.is_spi() == new.is_spi() && *id == new_instance;
@@ -475,7 +477,7 @@ pub fn check_conflicts(
 
 pub fn deserialize_specs<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<Vec<BusDeviceSpec>, D::Error> {
+) -> Result<Vec<BusComponentSpec>, D::Error> {
     Vec::<String>::deserialize(deserializer)?
         .iter()
         .map(|s| s.parse().map_err(serde::de::Error::custom))
@@ -486,7 +488,7 @@ pub fn deserialize_specs<'de, D: serde::Deserializer<'de>>(
 mod tests {
     use super::*;
 
-    fn spec(s: &str) -> BusDeviceSpec {
+    fn spec(s: &str) -> BusComponentSpec {
         s.parse().unwrap()
     }
 
@@ -511,7 +513,7 @@ mod tests {
             ("24c512", 65536, 128, 2),
         ] {
             let s = spec(&format!("{name},sda=pb9,scl=pb8"));
-            let BusDeviceModel::I2cEeprom(part) = s.model else {
+            let BusComponentModel::I2cEeprom(part) = s.model else {
                 panic!()
             };
             assert_eq!(
@@ -565,14 +567,14 @@ mod tests {
             "24c02,scl=a,sda=b,",
             "24c02,scl=a,sda=b=c",
         ] {
-            assert!(s.parse::<BusDeviceSpec>().is_err(), "{s}");
+            assert!(s.parse::<BusComponentSpec>().is_err(), "{s}");
         }
     }
 
     fn resolve(
-        device: &BusDeviceSpec,
-        prior: &[(BusDeviceSpec, u8)],
-    ) -> Result<ResolvedDevice<u8>, String> {
+        device: &BusComponentSpec,
+        prior: &[(BusComponentSpec, u8)],
+    ) -> Result<ResolvedComponent<u8>, String> {
         resolve_with(device, prior, false)
     }
 
@@ -591,12 +593,12 @@ mod tests {
     }
 
     fn resolve_with(
-        device: &BusDeviceSpec,
-        prior: &[(BusDeviceSpec, u8)],
+        device: &BusComponentSpec,
+        prior: &[(BusComponentSpec, u8)],
         exclusive: bool,
-    ) -> Result<ResolvedDevice<u8>, String> {
+    ) -> Result<ResolvedComponent<u8>, String> {
         use BusSignal::*;
-        resolve_device(
+        resolve_component(
             device,
             prior,
             &[1, 2, 3],
@@ -703,14 +705,14 @@ mod tests {
             );
         }
         let shared = spec("spi-loopback,sck=a,miso=b");
-        let full = vec![(shared.clone(), 1); MAX_BUS_DEVICES];
+        let full = vec![(shared.clone(), 1); MAX_BUS_COMPONENTS];
         assert!(check_conflicts(&full[..7], &shared, 1).is_ok());
         assert!(check_conflicts(&full, &shared, 1).is_err());
     }
 
     #[test]
     fn bridge_json() {
-        let info = BusDeviceInfo {
+        let info = BusComponentInfo {
             signals: vec![],
             index: 0,
             spec: spec("24c02,scl=a,sda=b"),
@@ -730,10 +732,10 @@ mod tests {
 fn display_spec_roundtrip() {
     let s = "st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21";
     for suffix in ["", ",width=240,height=240", ",height=320,width=200"] {
-        let spec: BusDeviceSpec = format!("{s}{suffix}").parse().unwrap();
-        assert_eq!(spec.to_string().parse::<BusDeviceSpec>().unwrap(), spec);
+        let spec: BusComponentSpec = format!("{s}{suffix}").parse().unwrap();
+        assert_eq!(spec.to_string().parse::<BusComponentSpec>().unwrap(), spec);
     }
     for suffix in [",width=241", ",height=0", ",width=1,width=2", ",miso=GP3"] {
-        assert!(format!("{s}{suffix}").parse::<BusDeviceSpec>().is_err());
+        assert!(format!("{s}{suffix}").parse::<BusComponentSpec>().is_err());
     }
 }

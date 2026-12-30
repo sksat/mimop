@@ -1,12 +1,12 @@
 import { expect, it } from "vitest";
-import { componentPins, headerSignal, parseBusDevices } from "./busDevices";
+import { componentPins, headerSignal, parseBusComponents } from "./busComponents";
 import { addComponent } from "./specs";
 
 const device = { index: 0, spec: "24c02@0x50,scl=PB8,sda=PB9", instance: "I2C1", routed: false, everRouted: false, selected: null };
 
 it("keeps validated signal diagnostics", () => {
   const signal = { signal: "SCL", pin: "PB8", linked: false, reason: "needs AF4" };
-  const parse = (signals: unknown) => parseBusDevices(JSON.stringify([{ ...device, signals }]));
+  const parse = (signals: unknown) => parseBusComponents(JSON.stringify([{ ...device, signals }]));
   expect(parse([signal])[0].signals).toEqual([signal]);
   expect(() => parse([{ ...signal, linked: 1 }])).toThrow();
 });

@@ -204,8 +204,8 @@ impl EmulatorBridge {
             .map_err(|e| input_js_error(&e))
     }
 
-    pub fn bus_device_support(&self) -> bool {
-        self.system.bus_device_support()
+    pub fn bus_component_support(&self) -> bool {
+        self.system.bus_component_support()
     }
 
     pub fn set_components(&mut self, specs: &str) -> Result<(), JsValue> {
@@ -221,8 +221,8 @@ impl EmulatorBridge {
     pub fn changed_frame(&mut self) -> Option<Vec<u8>> {
         self.system.changed_frame()
     }
-    pub fn bus_devices_json(&self) -> String {
-        self.system.bus_devices_json()
+    pub fn bus_components_json(&self) -> String {
+        self.system.bus_components_json()
     }
 
     pub fn boot_info_json(&self) -> String {

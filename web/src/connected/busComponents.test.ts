@@ -1,14 +1,14 @@
 import { expect, it } from "vitest";
 import { EmulatorBridge } from "../../bindings/pkg-node/mimop_wasm";
-import { parseBusDevices } from "./busDevices";
+import { parseBusComponents } from "./busComponents";
 import { addComponent, removeComponent, componentExamples, componentFlags } from "./specs";
 
 const device = { index: 0, spec: "24c02@0x50,scl=PB8,sda=PB9", instance: "I2C1", routed: false, everRouted: false, selected: null };
 
 it("validates the live device fields", () => {
-  expect(parseBusDevices(JSON.stringify([device]))).toEqual([device]);
+  expect(parseBusComponents(JSON.stringify([device]))).toEqual([device]);
   for (const invalid of [null, {}, [null], ...[{ index: -1 }, { index: 0.1 }, { spec: false }, { instance: "" }, { routed: 1 }, { everRouted: 1 }, { selected: "true" }].map(fields => [{ ...device, ...fields }])]) {
-    expect(() => parseBusDevices(JSON.stringify(invalid))).toThrow();
+    expect(() => parseBusComponents(JSON.stringify(invalid))).toThrow();
   }
 });
 

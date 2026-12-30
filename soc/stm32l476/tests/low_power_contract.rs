@@ -358,9 +358,9 @@ fn stop2_freezes_in_flight_spi_and_i2c() {
 
 #[test]
 fn stop2_restore_preserves_remaining_spi_ticks() {
-    use mimop_stm32l476::spi::{SpiDeviceModel, SpiId};
+    use mimop_stm32l476::spi::{SpiComponent, SpiId};
     let mut live = deep(0xbf30, 2);
-    live.attach_spi_device(SpiId::Spi1, SpiDeviceModel::Loopback, None);
+    live.attach_spi_component(SpiId::Spi1, SpiComponent::Loopback, None);
     live.cpu_write32(RCC_BASE + 0x60, 1 | (1 << 12)).unwrap();
     live.cpu_write32(SPI1_BASE, 0x344).unwrap();
     live.cpu_write32(SPI1_BASE + 12, 0xab03).unwrap();

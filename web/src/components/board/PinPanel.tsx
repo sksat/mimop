@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { BoardPanel } from "./BoardPanel";
 import { BOARD_ART_BUTTONS } from "../../boards";
-import { componentPins, headerSignal, type BusDeviceInfo } from "../../connected/busDevices";
+import { componentPins, headerSignal, type BusComponentInfo } from "../../connected/busComponents";
 import { componentTitle } from "../../connected/components";
 import type { Board } from "../../wasm";
 import type { GpioSnapshot } from "../../session/protocol";
@@ -29,7 +29,7 @@ function pinOptions(board: Board, input: BoardInputProps, channels: number[]) {
 
 export function PinPanel({ board, input, selection, close, specs, devices, gpio }: {
   board: Board; input: BoardInputProps; selection: Selection; close: () => void;
-  specs: string[]; devices: BusDeviceInfo[]; gpio?: GpioSnapshot;
+  specs: string[]; devices: BusComponentInfo[]; gpio?: GpioSnapshot;
 }) {
   const [pin, select] = useState(selection.pin);
   const [manual, setManual] = useState(false);

@@ -201,7 +201,7 @@ function Workbench({
   const licenses = licensesUrl();
   const { samples, samplesError, retrySamples, loadSelectedSample, source } = sampleLoader;
   const { uiState, running, bootConfig, liveBoot, mmioWarnings, bootNotice, setMmioPolicy,
-    setBootRom, clearBootRom, busDevices, setComponents, capture, clearCapture,
+    setBootRom, clearBootRom, busComponents, setComponents, capture, clearCapture,
     pendingEthernet, recording, sysClkHz, tick, scenario,
     loaded, resetAvailable, runScenario, compileScenario, requestScenarioTypes } = emu;
   const currentSample = source?.kind === "sample" && source.sample.file === emu.fileName
@@ -373,9 +373,9 @@ function Workbench({
               dismissWarning={emu.dismissWarning}
             />
           </div>
-          <button disabled={!!denied.wiring || !busDevices.supported} aria-description={denied.wiring} className="connect" popoverTarget="connections"><Icon name="connect" /> <span>Add component</span></button>
+          <button disabled={!!denied.wiring || !busComponents.supported} aria-description={denied.wiring} className="connect" popoverTarget="connections"><Icon name="connect" /> <span>Add component</span></button>
           <div id="connections" className="popup" popover="auto">
-            <Components board={board} caps={emu.inputCaps} {...settingsControls} disabledReason={denied.wiring ?? settingsControls.disabledReason} {...busDevices} specs={bootConfig.components} onChange={setComponents} />
+            <Components board={board} caps={emu.inputCaps} {...settingsControls} disabledReason={denied.wiring ?? settingsControls.disabledReason} {...busComponents} specs={bootConfig.components} onChange={setComponents} />
           </div>
           {showWelcome && <Welcome consoleProject={projects.find(item=>item.id==="dma-cpu-gamepico")} initializing={initializing} failed={samplesError} samples={samples} busy={loadBusy}
             start={sample => {
@@ -402,13 +402,13 @@ function Workbench({
               board={board}
               input={boardInput}
               specs={emu.bootConfig.components}
-              devices={emu.busDevices.devices}
+              devices={emu.busComponents.devices}
               ledOn={emu.ledOn}
               ledRgb={emu.ledRgb}
               ledMask={emu.ledMask}
               gpio={emu.gpio}
             />
-            <ConnectedComponents gpio={emu.gpio} board={board} devices={emu.busDevices.devices} config={emu.bootConfig} canvas={emu.canvas} input={boardInput} running={emu.running}
+            <ConnectedComponents gpio={emu.gpio} board={board} devices={emu.busComponents.devices} config={emu.bootConfig} canvas={emu.canvas} input={boardInput} running={emu.running}
               layout={{at:arrangement.at, id:opened?.sample?.id ?? incomingShare?.sample}}/>
           </BoardViewport>
         </section>

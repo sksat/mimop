@@ -25,7 +25,7 @@ pub fn usb_state_json(host: &dyn mimop_core::usb::UsbHost) -> String {
 
 use mimop_components::component::{ComponentSpec, attach_components};
 use mimop_core::board_io::BoardSignals;
-use mimop_core::bus_device::MAX_BUS_DEVICES;
+use mimop_core::bus_component::MAX_BUS_COMPONENTS;
 use mimop_core::defmt_bridge::DefmtDecoder;
 use mimop_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
 use mimop_core::state::{SaveState, StateCodec, firmware_fingerprint, peek_state_header};
@@ -534,8 +534,8 @@ impl Emulator {
         Ok(())
     }
 
-    pub fn bus_device_support(&self) -> bool {
-        self.board.bus_device_support()
+    pub fn bus_component_support(&self) -> bool {
+        self.board.bus_component_support()
     }
 
     pub fn changed_frame(&mut self) -> Option<Vec<u8>> {
@@ -551,12 +551,14 @@ impl Emulator {
                 .iter()
                 .filter(|d| matches!(d, ComponentSpec::Bus(_)))
                 .count()
-                == MAX_BUS_DEVICES
+                == MAX_BUS_COMPONENTS
                 && !line.starts_with("led,")
                 && !line.starts_with("button,")
                 && !line.starts_with("joystick,")
             {
-                return Err(format!("at most {MAX_BUS_DEVICES} bus components allowed"));
+                return Err(format!(
+                    "at most {MAX_BUS_COMPONENTS} bus components allowed"
+                ));
             }
             components.push(
                 line.parse::<ComponentSpec>()
@@ -566,7 +568,7 @@ impl Emulator {
         if components
             .iter()
             .any(|d| matches!(d, ComponentSpec::Bus(_)))
-            && !self.bus_device_support()
+            && !self.bus_component_support()
         {
             return Err(format!("{} does not support bus components", self.name));
         }
@@ -576,9 +578,9 @@ impl Emulator {
         Ok(())
     }
 
-    pub fn bus_devices_json(&self) -> String {
+    pub fn bus_components_json(&self) -> String {
         let mut json = String::from("[");
-        for (index, device) in self.board.bus_devices().iter().enumerate() {
+        for (index, device) in self.board.bus_components().iter().enumerate() {
             if index != 0 {
                 json.push(',');
             }
@@ -1328,18 +1330,18 @@ mod tests {
     const SPI: &str = "spi-loopback,sck=PA5,mosi=PA7,miso=PA6,cs=PA0";
 
     #[test]
-    fn bus_devices_require_board_support_unless_empty() {
+    fn bus_components_require_board_support_unless_empty() {
         let mut web = Emulator::new("arduino-uno").unwrap();
-        assert!(!web.bus_device_support());
+        assert!(!web.bus_component_support());
         assert!(web.set_components(EEPROM).is_err());
         web.set_components(" \n\t").unwrap();
-        assert_eq!(web.bus_devices_json(), "[]");
+        assert_eq!(web.bus_components_json(), "[]");
     }
 
     #[test]
-    fn bus_devices_validate_before_replacing_config() {
+    fn bus_components_validate_before_replacing_config() {
         let mut web = Emulator::new("nucleo-f411re").unwrap();
-        assert!(web.bus_device_support());
+        assert!(web.bus_component_support());
         web.set_components(SPI).unwrap();
         let before = web.config_json();
         for (input, expected) in [
@@ -1351,7 +1353,7 @@ mod tests {
             ("spi-regs,sck=PB3,miso=PB4,mosi=PB5".into(), "ambiguous"),
             ("24c02,scl=PB8,sda=PZ9".into(), "unknown or unbonded pin"),
             (
-                format!("{EEPROM}\n").repeat(mimop_core::bus_device::MAX_BUS_DEVICES + 1),
+                format!("{EEPROM}\n").repeat(mimop_core::bus_component::MAX_BUS_COMPONENTS + 1),
                 "bus components allowed",
             ),
         ] {
@@ -1362,17 +1364,17 @@ mod tests {
     }
 
     #[test]
-    fn bus_devices_apply_on_load_reload_and_rejected_image() {
+    fn bus_components_apply_on_load_reload_and_rejected_image() {
         let mut web = Emulator::new("nucleo-f411re").unwrap();
         web.set_components(&format!("24c02,sda=pb9,scl=pb8\n\n{SPI}"))
             .unwrap();
-        assert_eq!(web.bus_devices_json(), "[]");
+        assert_eq!(web.bus_components_json(), "[]");
         let config: serde_json::Value = serde_json::from_str(&web.config_json()).unwrap();
         assert_eq!(config["components"], serde_json::json!([EEPROM, SPI]));
         let elf = stm32_elf();
         for image in [&elf[..], &elf[..], &[]] {
             assert_eq!(web.load_elf(image).is_ok(), !image.is_empty());
-            let live: serde_json::Value = serde_json::from_str(&web.bus_devices_json()).unwrap();
+            let live: serde_json::Value = serde_json::from_str(&web.bus_components_json()).unwrap();
             assert_eq!(live.as_array().unwrap().len(), 2);
             assert_eq!(
                 live[0],
@@ -1386,13 +1388,13 @@ mod tests {
             assert!(live[1]["selected"].is_boolean());
         }
         web.set_components("").unwrap();
-        assert_ne!(web.bus_devices_json(), "[]");
+        assert_ne!(web.bus_components_json(), "[]");
         web.load_elf(&elf).unwrap();
-        assert_eq!(web.bus_devices_json(), "[]");
+        assert_eq!(web.bus_components_json(), "[]");
     }
 
     #[test]
-    fn bus_devices_restore_replaces_session_wiring() {
+    fn bus_components_restore_replaces_session_wiring() {
         let elf = stm32_elf();
         let mut source = Emulator::new("nucleo-f411re").unwrap();
         source.set_components(EEPROM).unwrap();
@@ -1403,13 +1405,13 @@ mod tests {
         target.load_elf(&elf).unwrap();
         target.restore_state(&state).unwrap();
         assert_eq!(target.config_json(), source.config_json());
-        assert_eq!(target.bus_devices_json(), source.bus_devices_json());
+        assert_eq!(target.bus_components_json(), source.bus_components_json());
         target.load_elf(&elf).unwrap();
-        assert_eq!(target.bus_devices_json(), source.bus_devices_json());
+        assert_eq!(target.bus_components_json(), source.bus_components_json());
     }
 
     #[test]
-    fn bus_devices_config_escapes_spec_strings() {
+    fn bus_components_config_escapes_spec_strings() {
         let mut web = Emulator::new("nucleo-f411re").unwrap();
         let spec = r#"24c02@0x50,scl=P"\B8,sda=PB9"#;
         web.config.components.push(spec.parse().unwrap());

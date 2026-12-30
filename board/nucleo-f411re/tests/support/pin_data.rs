@@ -31,7 +31,7 @@ fn pad<'a>(node: roxmltree::Node<'a, '_>) -> &'a str {
 
 #[test]
 fn alternate_functions_match_die_and_package() {
-    use mimop_core::bus_device::BusSignal::*;
+    use mimop_core::bus_component::BusSignal::*;
     let Some(package) = source(PACKAGE) else {
         return;
     };

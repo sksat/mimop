@@ -3,8 +3,8 @@ use mimop_core::{assert_dsl::MemWidth, board::BoardSystem, state::SaveState, tim
 use mimop_nucleo_g071rb::NucleoG071rbSystem as Board;
 use mimop_stm32g071::{
     gpio::PortId,
-    i2c::{I2cDeviceModel, I2cId::I2c1},
-    spi::{SpiDeviceModel, SpiId::Spi1},
+    i2c::{I2cComponent, I2cId::I2c1},
+    spi::{SpiComponent, SpiId::Spi1},
 };
 use mimop_testkit::firmware::build_m0plus_asm;
 
@@ -16,8 +16,8 @@ fn serial_firmware() {
     let make = || {
         let mut b = Board::new();
         b.load_elf(&elf).unwrap();
-        b.attach_spi_device(Spi1, SpiDeviceModel::register_file(), Some((PortId::A, 4)));
-        b.attach_i2c_device(I2c1, I2cDeviceModel::eeprom24(80, 256, 8, 1));
+        b.attach_spi_component(Spi1, SpiComponent::register_file(), Some((PortId::A, 4)));
+        b.attach_i2c_component(I2c1, I2cComponent::eeprom24(80, 256, 8, 1));
         b
     };
     let mut b = make();
@@ -34,7 +34,8 @@ fn serial_firmware() {
         if let Some(start) = frame
             && at < start + 8 * 2
         {
-            let SpiDeviceModel::RegisterFile { command, .. } = &b.spi_port(Spi1).devices()[0].model
+            let SpiComponent::RegisterFile { command, .. } =
+                &b.spi_port(Spi1).components()[0].model
             else {
                 panic!()
             };
@@ -52,8 +53,8 @@ fn serial_firmware() {
         }
         if irq_saved.is_none()
             && matches!(
-                b.i2c_port(I2c1).devices()[0],
-                I2cDeviceModel::Eeprom24 {
+                b.i2c_port(I2c1).components()[0],
+                I2cComponent::Eeprom24 {
                     pointer: 9,
                     pending: Some(_),
                     ..
@@ -82,11 +83,11 @@ fn serial_firmware() {
             "offset {offset}"
         );
     }
-    let SpiDeviceModel::RegisterFile { regs, .. } = &b.spi_port(Spi1).devices()[0].model else {
+    let SpiComponent::RegisterFile { regs, .. } = &b.spi_port(Spi1).components()[0].model else {
         panic!()
     };
     assert_eq!(regs[0][..3], [17, 34, 51]);
-    let I2cDeviceModel::Eeprom24 { memory, .. } = &b.i2c_port(I2c1).devices()[0] else {
+    let I2cComponent::Eeprom24 { memory, .. } = &b.i2c_port(I2c1).components()[0] else {
         panic!()
     };
     assert_eq!(memory[..4], [170, 187, 204, 221]);
@@ -109,7 +110,7 @@ fn serial_firmware() {
 #[test]
 fn device_resolution() {
     let mut b = Board::new();
-    assert!(b.bus_device_support());
+    assert!(b.bus_component_support());
     for spec in [
         "spi-regs,sck=PA5,mosi=PB15",
         "spi-regs,sck=PA5,mosi=PA7,spi=2",
@@ -118,42 +119,42 @@ fn device_resolution() {
         "24c02,scl=PB8,sda=UNKNOWN",
     ] {
         assert!(
-            b.attach_bus_device(&spec.parse().unwrap()).is_err(),
+            b.attach_bus_component(&spec.parse().unwrap()).is_err(),
             "{spec}"
         );
     }
     // DS12232 has no SCK or SCL shared between instances.
-    b.attach_bus_device(
+    b.attach_bus_component(
         &"spi-regs,sck=PB3,miso=PB4,mosi=PB5,spi=1,cs=PF2"
             .parse()
             .unwrap(),
     )
     .unwrap();
-    assert_eq!(b.bus_devices()[0].instance, "SPI1");
-    b.attach_bus_device(&"spi-echo,sck=LED,mosi=PA7,cs=GPIO0".parse().unwrap())
+    assert_eq!(b.bus_components()[0].instance, "SPI1");
+    b.attach_bus_component(&"spi-echo,sck=LED,mosi=PA7,cs=GPIO0".parse().unwrap())
         .unwrap();
     assert_eq!(
-        b.bus_devices()[1].spec.to_string(),
+        b.bus_components()[1].spec.to_string(),
         "spi-echo,sck=PA5,mosi=PA7,cs=PA0"
     );
     assert!(
-        b.attach_bus_device(&"spi-loopback,sck=PA5,miso=PA6,cs=PA0".parse().unwrap())
+        b.attach_bus_component(&"spi-loopback,sck=PA5,miso=PA6,cs=PA0".parse().unwrap())
             .is_err()
     );
-    b.attach_spi_device(Spi1, SpiDeviceModel::Loopback, None);
-    b.attach_bus_device(&"spi-loopback,sck=PA5,miso=PA6,cs=PD2".parse().unwrap())
+    b.attach_spi_component(Spi1, SpiComponent::Loopback, None);
+    b.attach_bus_component(&"spi-loopback,sck=PA5,miso=PA6,cs=PD2".parse().unwrap())
         .unwrap();
-    b.attach_bus_device(&"i2c-regs@0x3c,scl=PB8,sda=PB9".parse().unwrap())
+    b.attach_bus_component(&"i2c-regs@0x3c,scl=PB8,sda=PB9".parse().unwrap())
         .unwrap();
     assert!(
-        b.attach_bus_device(&"24c02@0x3c,scl=PB8,sda=PB9".parse().unwrap())
+        b.attach_bus_component(&"24c02@0x3c,scl=PB8,sda=PB9".parse().unwrap())
             .is_err()
     );
-    assert_eq!(b.fork().unwrap().bus_devices(), b.bus_devices());
+    assert_eq!(b.fork().unwrap().bus_components(), b.bus_components());
     // A routed port without a corresponding board spec must not survive restore.
-    b.soc_mut().attach_i2c_device_routed(
+    b.soc_mut().attach_i2c_component_routed(
         I2c1,
-        I2cDeviceModel::register_file(0x40),
+        I2cComponent::register_file(0x40),
         ((PortId::B, 8), (PortId::B, 9)),
     );
     assert!(b.fork().is_err());
@@ -172,7 +173,7 @@ fn pin_routed_firmware() {
             "spi-regs,sck=PA5,miso=PA6,mosi=PA7,cs=PA4",
             "24c02,scl=PB8,sda=PB9",
         ] {
-            b.attach_bus_device(&spec.parse().unwrap()).unwrap();
+            b.attach_bus_component(&spec.parse().unwrap()).unwrap();
         }
         b.soc_mut().cpu_write32(0x20000004, wrong).unwrap();
         b.run_until(Tick(500));
@@ -181,7 +182,7 @@ fn pin_routed_firmware() {
         }
         b.run_until(Tick(30000));
         assert!(!b.is_halted(), "{:?}", b.halt_reason());
-        let devices = b.bus_devices();
+        let devices = b.bus_components();
         assert_eq!(devices.len(), 2);
         assert_eq!(devices[0].selected, Some(false));
         assert!(devices.iter().all(|d| d.routed == (wrong == 0)));
@@ -197,17 +198,18 @@ fn pin_routed_firmware() {
         );
         let result = b.soc_mut().cpu_read32(0x20000000).unwrap();
         assert_eq!(result, if wrong != 0 { 0x01ff } else { 0x2a0b });
-        let SpiDeviceModel::RegisterFile { regs, .. } = &b.spi_port(Spi1).devices()[0].model else {
+        let SpiComponent::RegisterFile { regs, .. } = &b.spi_port(Spi1).components()[0].model
+        else {
             panic!()
         };
         assert_eq!(regs[0][0], if wrong != 0 { 0 } else { 11 });
         let state = b.save_state().unwrap();
         if restore {
             b.soc_mut().cpu_write32(0x40021024, 1).unwrap();
-            assert!(!b.bus_devices()[0].routed);
-            assert!(b.bus_devices()[1].routed);
+            assert!(!b.bus_components()[0].routed);
+            assert!(b.bus_components()[1].routed);
             b.reset().unwrap();
-            assert!(b.bus_devices().iter().all(|d| !d.routed));
+            assert!(b.bus_components().iter().all(|d| !d.routed));
         }
         state
     };
@@ -225,11 +227,11 @@ fn losing_sda_before_stop_discards_the_page() {
 
     let mut b = Board::new();
     b.load_elf(&elf).unwrap();
-    b.attach_bus_device(&"24c02,scl=PB8,sda=PB9".parse().unwrap())
+    b.attach_bus_component(&"24c02,scl=PB8,sda=PB9".parse().unwrap())
         .unwrap();
     while !matches!(
-        b.i2c_port(I2c1).devices()[0],
-        I2cDeviceModel::Eeprom24 {
+        b.i2c_port(I2c1).components()[0],
+        I2cComponent::Eeprom24 {
             pending: Some(_),
             ..
         }
@@ -238,9 +240,9 @@ fn losing_sda_before_stop_discards_the_page() {
     }
     let mut b = b.fork().unwrap();
     b.soc_mut().cpu_write32(0x50000424, 6).unwrap();
-    assert!(!b.bus_devices()[0].routed);
+    assert!(!b.bus_components()[0].routed);
     b.soc_mut().cpu_write32(0x50000424, 0x66).unwrap();
-    assert!(b.bus_devices()[0].routed);
+    assert!(b.bus_components()[0].routed);
     b.run_until(Tick(6000));
     assert_eq!(b.soc_mut().cpu_read32(0x20000000).unwrap(), 0xffff);
 }

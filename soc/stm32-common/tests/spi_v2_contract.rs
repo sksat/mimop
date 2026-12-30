@@ -1,5 +1,5 @@
 mod spi_common;
-use mimop_components::spi_device::{SpiDeviceModel, SpiPort};
+use mimop_components::spi_target::{SpiComponent, SpiPort};
 use mimop_core::time::Tick;
 use mimop_stm32_common::ip::spi_v2::{SpiV2, SpiV2Capabilities as Caps, bit::*, reg::*};
 use spi_common::MASTER;
@@ -68,7 +68,7 @@ proptest::proptest! {
 fn check_packing(bits: u32, words: [u16; 2], byte: bool) {
     let mut spi = SpiV2::new(Caps::BASIC);
     let mut port = SpiPort::default();
-    port.attach(SpiDeviceModel::Loopback, None);
+    port.attach(SpiComponent::Loopback, None);
     spi.write(CR2, (bits - 1) << CR2_DS_SHIFT, !0, Tick(0));
     spi.write(CR1, MASTER, !0, Tick(0));
     for word in words {
@@ -99,7 +99,7 @@ fn hal_register_transaction() {
 fn byte_lanes_and_dma() {
     let mut spi = SpiV2::new(Caps::BASIC);
     let mut port = SpiPort::default();
-    port.attach(SpiDeviceModel::Loopback, None);
+    port.attach(SpiComponent::Loopback, None);
     spi.write(CR2, CR2_DS_8BIT | CR2_TXDMAEN | CR2_RXDMAEN, !0, Tick(0));
     spi.write(DR, 0x4500, 0xff00, Tick(0));
     spi.write(DR, 0x1234, 0xffff, Tick(0));

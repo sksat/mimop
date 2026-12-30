@@ -12,7 +12,7 @@ const SCHEMA_VERSION: u32 = 13;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BluePillState {
-    devices: Vec<(crate::BusDeviceSpec, u8)>,
+    devices: Vec<(crate::BusComponentSpec, u8)>,
     soc: Stm32f103State,
     host_adc: [Option<u32>; 10],
     host_drive_mask: u64,

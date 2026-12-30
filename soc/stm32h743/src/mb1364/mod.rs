@@ -4,8 +4,8 @@ pub use adc::ADC_PADS;
 mod devices;
 use crate::{Package, Part, PinWiring};
 use crate::{
-    i2c::{I2cDeviceModel, I2cId, I2cPort},
-    spi::{SpiDeviceModel, SpiId, SpiPort},
+    i2c::{I2cComponent, I2cId, I2cPort},
+    spi::{SpiComponent, SpiId, SpiPort},
 };
 use mimop_core::assert_dsl::MemWidth;
 use mimop_core::board::{
@@ -14,7 +14,7 @@ use mimop_core::board::{
 use mimop_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
 };
-use mimop_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
+use mimop_core::bus_component::{BusComponentInfo, BusComponentSpec};
 use mimop_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use mimop_core::time::Tick;
 mod state;
@@ -58,7 +58,7 @@ pub trait Model: Send + Sync + 'static {
 }
 pub struct Mb1364<M: Model> {
     model: std::marker::PhantomData<M>,
-    devices: Vec<(BusDeviceSpec, u8)>,
+    devices: Vec<(BusComponentSpec, u8)>,
     system: Stm32h743System,
     host_drive: GpioDrive,
     host_adc: [Option<u32>; ADC_PADS.len()],
@@ -117,20 +117,20 @@ impl<M: Model> Mb1364<M> {
     pub fn take_ethernet_frames(&mut self) -> Vec<EthernetFrame> {
         self.system.bus_mut().take_ethernet_frames()
     }
-    pub fn attach_spi_device(
+    pub fn attach_spi_component(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<(PortId, usize)>,
     ) -> usize {
-        self.system.attach_spi_device(id, model, cs)
+        self.system.attach_spi_component(id, model, cs)
     }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         self.system.spi_port(id)
     }
     /// Instance connection bypasses the SCL and SDA pads.
-    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
-        self.system.attach_i2c_device(id, model)
+    pub fn attach_i2c_component(&mut self, id: I2cId, model: I2cComponent) -> usize {
+        self.system.attach_i2c_component(id, model)
     }
     pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
         self.system.i2c_port(id)
@@ -243,7 +243,7 @@ impl<M: Model> BoardSystem for Mb1364<M> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         // The SoC carries its ports over a load; the board drops them so a
         // reload starts unwired, as on the boards that rebuild their SoC.
-        self.system.detach_bus_devices();
+        self.system.detach_bus_components();
         self.devices.clear();
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
         self.system.bus_mut().observe_pd8();
@@ -614,13 +614,13 @@ impl<M: Model> BoardInput for Mb1364<M> {
         self.apply_inputs();
         Ok(())
     }
-    fn bus_device_support(&self) -> bool {
+    fn bus_component_support(&self) -> bool {
         true
     }
-    fn attach_bus_device(&mut self, spec: &BusDeviceSpec) -> Result<usize, InputError> {
+    fn attach_bus_component(&mut self, spec: &BusComponentSpec) -> Result<usize, InputError> {
         self.attach_wired(spec).map_err(InputError::InvalidArgument)
     }
-    fn bus_devices(&self) -> Vec<BusDeviceInfo> {
+    fn bus_components(&self) -> Vec<BusComponentInfo> {
         self.wired_info()
     }
 

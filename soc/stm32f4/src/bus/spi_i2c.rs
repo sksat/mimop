@@ -3,8 +3,8 @@ use super::*;
 use crate::{
     dma_map::SerialRequest,
     gpio::{Pad, pad_key},
-    i2c::{I2c, I2cDeviceModel, I2cId, I2cPort, I2cRoute},
-    spi::{Spi, SpiDeviceModel, SpiId, SpiLinks, SpiPads, SpiPort, SpiRoute},
+    i2c::{I2c, I2cComponent, I2cId, I2cPort, I2cRoute},
+    spi::{Spi, SpiComponent, SpiId, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
 use mimop_components::bus_wiring::RouteError;
 use mimop_core::state::{RestoreState, StateError};
@@ -91,12 +91,12 @@ impl RestoreState for SerialPorts {
         let invalid = |key: u16| usize::from(key) / 16 >= self.cs.len();
         for p in &self.spi_ports {
             p.validate_restored()?;
-            if p.devices().iter().filter_map(|d| d.route).any(|r| {
+            if p.components().iter().filter_map(|d| d.route).any(|r| {
                 invalid(r.sck) || r.mosi.is_some_and(invalid) || r.miso.is_some_and(invalid)
             }) {
                 return Err(StateError::InvalidState("SPI route".into()));
             }
-            if p.devices().iter().any(|d| d.cs.is_some_and(invalid)) {
+            if p.components().iter().any(|d| d.cs.is_some_and(invalid)) {
                 return Err(StateError::InvalidState("SPI CS pin".into()));
             }
         }
@@ -120,7 +120,7 @@ impl RestoreState for SerialPorts {
             || self.i2c_ports.iter().any(I2cPort::has_routes);
         self.cs.fill(0);
         for p in &self.spi_ports {
-            for key in p.devices().iter().filter_map(|d| d.cs) {
+            for key in p.components().iter().filter_map(|d| d.cs) {
                 self.cs[usize::from(key) / 16] |= 1 << (key % 16);
             }
         }
@@ -138,19 +138,19 @@ impl RestoreState for SerialPorts {
 }
 impl<C: F4Chip> Stm32f4Bus<C> {
     /// Instance connection without AF checks. None means permanently selected.
-    pub fn attach_spi_device(
+    pub fn attach_spi_component(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<(PortId, usize)>,
     ) -> usize {
         self.attach_spi(id, model, cs, None)
     }
 
-    pub fn attach_spi_device_routed(
+    pub fn attach_spi_component_routed(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<Pad>,
         (sck, mosi, miso): SpiPads,
     ) -> usize {
@@ -165,7 +165,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     fn attach_spi(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<Pad>,
         route: Option<SpiRoute>,
     ) -> usize {
@@ -197,17 +197,17 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         &self.ports.spi_ports[id.index()]
     }
     /// Instance connection without AF checks.
-    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
+    pub fn attach_i2c_component(&mut self, id: I2cId, model: I2cComponent) -> usize {
         self.ports.i2c_ports[id.index()].attach(model)
     }
     pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
         &self.ports.i2c_ports[id.index()]
     }
 
-    pub fn attach_i2c_device_routed(
+    pub fn attach_i2c_component_routed(
         &mut self,
         id: I2cId,
-        model: I2cDeviceModel,
+        model: I2cComponent,
         (scl, sda): (Pad, Pad),
     ) -> usize {
         let n = self.ports.i2c_ports[id.index()].attach_routed(
@@ -246,7 +246,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     fn bus_route(
         ports: &[GpioPort],
         key: u16,
-        signal: mimop_core::bus_device::BusSignal,
+        signal: mimop_core::bus_component::BusSignal,
         id: u8,
     ) -> Result<(), RouteError> {
         let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
@@ -263,7 +263,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub fn bus_route_error(
         &self,
         key: u16,
-        signal: mimop_core::bus_device::BusSignal,
+        signal: mimop_core::bus_component::BusSignal,
         id: u8,
     ) -> Option<String> {
         Self::bus_route(&self.gpio, key, signal, id)

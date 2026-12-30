@@ -3,8 +3,8 @@ use super::*;
 use crate::nvic::Nvic;
 use crate::{
     gpio::{Pad, pad_key},
-    i2c::{I2c, I2cDeviceModel, I2cPort, I2cRoute},
-    spi::{Spi, SpiDeviceModel, SpiLinks, SpiPads, SpiPort, SpiRoute},
+    i2c::{I2c, I2cComponent, I2cPort, I2cRoute},
+    spi::{Spi, SpiComponent, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
 use mimop_components::bus_wiring::RouteError;
 use mimop_core::state::{RestoreState, StateError};
@@ -86,7 +86,7 @@ impl Stm32h743Bus {
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         &self.links.spi_ports[id.index()]
     }
-    pub fn detach_bus_devices(&mut self) {
+    pub fn detach_bus_components(&mut self) {
         // Frames in flight finish against the devices that were wired when they started.
         self.sync_due_links();
         self.unplug_ethernet();
@@ -100,18 +100,18 @@ impl Stm32h743Bus {
         &self.links.i2c_ports[id.index()]
     }
     /// CS is active low. With no GPIO specified the device is always selected.
-    pub fn attach_spi_device(
+    pub fn attach_spi_component(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<(PortId, usize)>,
     ) -> usize {
         self.attach_spi(id, model, cs, None)
     }
-    pub fn attach_spi_device_routed(
+    pub fn attach_spi_component_routed(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<Pad>,
         (sck, mosi, miso): SpiPads,
     ) -> usize {
@@ -126,7 +126,7 @@ impl Stm32h743Bus {
     fn attach_spi(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<Pad>,
         route: Option<SpiRoute>,
     ) -> usize {
@@ -150,13 +150,13 @@ impl Stm32h743Bus {
         }
         i
     }
-    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
+    pub fn attach_i2c_component(&mut self, id: I2cId, model: I2cComponent) -> usize {
         self.links.i2c_ports[id.index()].attach(model)
     }
-    pub fn attach_i2c_device_routed(
+    pub fn attach_i2c_component_routed(
         &mut self,
         id: I2cId,
-        model: I2cDeviceModel,
+        model: I2cComponent,
         (scl, sda): (Pad, Pad),
     ) -> usize {
         let n = self.links.i2c_ports[id.index()].attach_routed(
@@ -183,7 +183,7 @@ impl Stm32h743Bus {
     fn bus_route(
         ports: &[GpioPort],
         key: u16,
-        signal: mimop_core::bus_device::BusSignal,
+        signal: mimop_core::bus_component::BusSignal,
         id: u8,
     ) -> Result<(), RouteError> {
         let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
@@ -200,7 +200,7 @@ impl Stm32h743Bus {
     pub fn bus_route_error(
         &self,
         key: u16,
-        signal: mimop_core::bus_device::BusSignal,
+        signal: mimop_core::bus_component::BusSignal,
         id: u8,
     ) -> Option<String> {
         Self::bus_route(&self.gpio, key, signal, id)
@@ -211,7 +211,7 @@ impl Stm32h743Bus {
         if !self.links.has_routes {
             return;
         }
-        use mimop_core::bus_device::BusSignal::*;
+        use mimop_core::bus_component::BusSignal::*;
         let linked = |id: usize, key: u16, signal| {
             Self::bus_route(&self.gpio, key, signal, id as u8 + 1).is_ok()
         };
@@ -434,7 +434,7 @@ impl Stm32h743Bus {
             self.links.spi_ports[i].validate_restored()?;
             if self.links.spi[i].instance() != id
                 || self.links.spi_ports[i]
-                    .devices()
+                    .components()
                     .iter()
                     .any(|d| match d.cs {
                         None => !d.selected,
@@ -478,7 +478,7 @@ fn reject_mismatched_links() {
     b.links.i2c[0].set_clock_enabled(true, Tick(0));
     assert!(b.validate_links().is_err());
     b.links.i2c[0].set_clock_enabled(false, Tick(0));
-    b.links.spi_ports[5].attach(SpiDeviceModel::Loopback, Some(176));
+    b.links.spi_ports[5].attach(SpiComponent::Loopback, Some(176));
     assert!(b.validate_links().is_err());
 }
 

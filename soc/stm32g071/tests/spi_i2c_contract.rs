@@ -3,8 +3,8 @@ use mimop_stm32g071::{
     bus::Stm32g071Bus,
     dma_map::*,
     gpio::PortId,
-    i2c::{I2cDeviceModel, I2cId},
-    spi::{SpiDeviceModel, SpiId},
+    i2c::{I2cComponent, I2cId},
+    spi::{SpiComponent, SpiId},
     system::Stm32g071System,
 };
 const RCC: u32 = 0x40021000;
@@ -90,8 +90,8 @@ fn kernel_clocks() {
 fn frame_before_cs_edge_and_concurrent_restore() {
     let mut s = machine();
     let id = SpiId::Spi1;
-    s.attach_spi_device(id, SpiDeviceModel::Loopback, Some((PortId::A, 4)));
-    s.attach_i2c_device(I2cId::I2c1, I2cDeviceModel::register_file(80));
+    s.attach_spi_component(id, SpiComponent::Loopback, Some((PortId::A, 4)));
+    s.attach_i2c_component(I2cId::I2c1, I2cComponent::register_file(80));
     for (a, v) in [
         (RCC + 52, 1),
         (PA, 256),
@@ -114,9 +114,9 @@ fn frame_before_cs_edge_and_concurrent_restore() {
         m.run_until(Tick(16));
         m.cpu_write32(PA + 24, 16).unwrap();
         assert_eq!(m.cpu_read32(SPI + 12).unwrap(), 0x55);
-        assert!(!m.spi_port(id).devices()[0].selected);
+        assert!(!m.spi_port(id).components()[0].selected);
         m.cpu_write32(PA + 40, 16).unwrap();
-        assert!(m.spi_port(id).devices()[0].selected);
+        assert!(m.spi_port(id).components()[0].selected);
         m.run_until(Tick(41));
         assert_ne!(m.cpu_read32(I2C + 24).unwrap() & 32, 0);
     }
@@ -153,10 +153,10 @@ fn cs_follows_mode_odr_and_reset_and_keeps_attachments() {
     let pb = PortId::B.base();
     s.cpu_write32(RCC + 52, 3).unwrap();
     s.cpu_write32(pb, 0).unwrap();
-    s.attach_spi_device(id, SpiDeviceModel::Loopback, Some((PortId::B, 4)));
-    assert!(!s.spi_port(id).devices()[0].selected);
-    s.attach_spi_device(id, SpiDeviceModel::Loopback, None);
-    s.attach_i2c_device(I2cId::I2c2, I2cDeviceModel::register_file(80));
+    s.attach_spi_component(id, SpiComponent::Loopback, Some((PortId::B, 4)));
+    assert!(!s.spi_port(id).components()[0].selected);
+    s.attach_spi_component(id, SpiComponent::Loopback, None);
+    s.attach_i2c_component(I2cId::I2c2, I2cComponent::register_file(80));
     for (addr, value, selected) in [
         (pb, 256, true),
         (pb, 0, false),
@@ -168,13 +168,13 @@ fn cs_follows_mode_odr_and_reset_and_keeps_attachments() {
         (RCC + 36, 2, false),
     ] {
         s.cpu_write32(addr, value).unwrap();
-        let devices = s.spi_port(id).devices();
+        let devices = s.spi_port(id).components();
         assert_eq!(devices[0].selected, selected);
         assert!(devices[1].selected);
     }
     s.reset().unwrap();
-    assert_eq!(s.spi_port(id).devices().len(), 2);
-    assert_eq!(s.i2c_port(I2cId::I2c2).devices().len(), 1);
+    assert_eq!(s.spi_port(id).components().len(), 2);
+    assert_eq!(s.i2c_port(I2cId::I2c2).components().len(), 1);
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn unsupported_i2c_modes_halt() {
 fn timer_output_can_change_cs_before_the_first_deadline() {
     let mut b = Stm32g071Bus::new(None);
     let id = SpiId::Spi1;
-    b.attach_spi_device(id, SpiDeviceModel::Loopback, Some((PortId::A, 6)));
+    b.attach_spi_component(id, SpiComponent::Loopback, Some((PortId::A, 6)));
     let tim3 = 0x4000_0400;
     for (addr, value) in [
         (RCC + 52, 1),
@@ -206,9 +206,9 @@ fn timer_output_can_change_cs_before_the_first_deadline() {
     ] {
         b.write32(&(), addr, value).unwrap();
     }
-    assert!(!b.spi_port(id).devices()[0].selected);
+    assert!(!b.spi_port(id).components()[0].selected);
     b.set_tick(Tick(2));
-    assert!(b.spi_port(id).devices()[0].selected);
+    assert!(b.spi_port(id).components()[0].selected);
 }
 
 #[test]
@@ -257,12 +257,12 @@ fn polling_tim6_preserves_spi_then_timer_deadlines() {
 #[test]
 fn invalid_nor_capacity_leaves_target_unchanged() {
     let mut source = machine();
-    let mut model = SpiDeviceModel::nor();
-    let SpiDeviceModel::Nor { flash, .. } = &mut model else {
+    let mut model = SpiComponent::nor();
+    let SpiComponent::Nor { flash, .. } = &mut model else {
         unreachable!()
     };
     flash.capacity = 0;
-    source.attach_spi_device(SpiId::Spi1, model, None);
+    source.attach_spi_component(SpiId::Spi1, model, None);
     let bytes = source.save_state().unwrap();
     let mut target = machine();
     let before = target.save_state().unwrap();
@@ -311,9 +311,9 @@ fn routed_spi_frame_boundary() {
         s.cpu_write32(RCC + 0x40, 4096).unwrap();
         s.cpu_write32(PA, 0xa800).unwrap();
         s.cpu_write32(PA + 32, 0).unwrap();
-        s.attach_spi_device_routed(
+        s.attach_spi_component_routed(
             SpiId::Spi1,
-            SpiDeviceModel::echo(),
+            SpiComponent::echo(),
             None,
             ((A, 5), Some((A, 7)), Some((A, 6))),
         );
@@ -324,7 +324,7 @@ fn routed_spi_frame_boundary() {
         s.cpu_write32(PA, 0xa800 & !(3 << (pin * 2))).unwrap();
         s.run_until(Tick(20));
         assert_eq!(s.bus_mut().read8(&(), SPI + 12), Ok(received));
-        let SpiDeviceModel::Echo { previous: actual } = s.spi_port(SpiId::Spi1).devices()[0].model
+        let SpiComponent::Echo { previous: actual } = s.spi_port(SpiId::Spi1).components()[0].model
         else {
             panic!()
         };

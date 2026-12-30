@@ -1,6 +1,6 @@
 use soc::{
-    i2c::{I2cDeviceModel, I2cId},
-    spi::{SpiDeviceModel, SpiId},
+    i2c::{I2cComponent, I2cId},
+    spi::{SpiComponent, SpiId},
 };
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -281,7 +281,7 @@ fn bus_spi_dma() {
     let Some(f) = firmware() else { return };
     let mut b = Board::new();
     b.load_elf(&f.spi_dma).unwrap();
-    b.attach_spi_device(SpiId::Two, SpiDeviceModel::register_file(), None);
+    b.attach_spi_component(SpiId::Two, SpiComponent::register_file(), None);
     const DMA1_STREAM4: u32 = 16 + 15;
     let mut irq = None;
     while b.current_tick().0 < 200_000 {
@@ -289,8 +289,8 @@ fn bus_spi_dma() {
         if b.soc().cpu().xpsr() & 0x1ff == DMA1_STREAM4 && irq.is_none() {
             irq = Some((b.current_tick().0, b.save_state().unwrap()));
         }
-        let SpiDeviceModel::RegisterFile { command, regs } =
-            &b.spi_port(SpiId::Two).devices()[0].model
+        let SpiComponent::RegisterFile { command, regs } =
+            &b.spi_port(SpiId::Two).components()[0].model
         else {
             panic!()
         };
@@ -325,8 +325,8 @@ fn bus_i2c_scanner() {
     let Some(f) = firmware() else { return };
     let mut b = Board::new();
     b.load_elf(&f.i2c_scanner).unwrap();
-    b.attach_i2c_device(I2cId::One, I2cDeviceModel::eeprom24(0x50, 256, 8, 1));
-    b.attach_i2c_device(I2cId::One, I2cDeviceModel::register_file(0x3c));
+    b.attach_i2c_component(I2cId::One, I2cComponent::eeprom24(0x50, 256, 8, 1));
+    b.attach_i2c_component(I2cId::One, I2cComponent::register_file(0x3c));
     let text = mimop_testkit::firmware::replay_rtt_text(&mut b, 500_000);
     check_pin(
         "scanner",

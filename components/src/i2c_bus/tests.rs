@@ -2,9 +2,9 @@ use super::*;
 
 #[test]
 fn repeated_start_discards_page_and_stop_commits() {
-    let mut bus = Bus::default();
+    let mut bus = I2cBus::default();
     bus.port
-        .attach(crate::i2c_device::I2cDeviceModel::eeprom24(80, 256, 8, 1));
+        .attach(crate::i2c_target::I2cComponent::eeprom24(80, 256, 8, 1));
     let mut transfer = |event| bus.exchange(event);
     for event in [
         Start,
@@ -42,7 +42,7 @@ fn repeated_start_discards_page_and_stop_commits() {
 
 #[test]
 fn owner_stretch_and_fraction_survive_split() {
-    let mut bus = Bus::default();
+    let mut bus = I2cBus::default();
     bus.claim(Owner::External, 125_000_000, 333_333).unwrap();
     assert!(bus.claim(Owner::Controller(0), 1, 1).is_err());
     let mut now = 0;

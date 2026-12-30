@@ -1,6 +1,6 @@
 //! RM0351 I2C instances and their dedicated NVIC lines.
 use crate::{memory_map::*, rcc::reg::*};
-pub use mimop_components::i2c_device::{I2cDeviceModel, I2cLink, I2cPort, I2cRoute};
+pub use mimop_components::i2c_target::{I2cComponent, I2cLink, I2cPort, I2cRoute};
 pub use mimop_stm32_common::ip::i2c_v2::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum I2cId {

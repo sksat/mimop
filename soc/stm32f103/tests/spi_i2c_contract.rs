@@ -3,9 +3,9 @@ use mimop_core::{bus::BusAccessor, state::SaveState, time::Tick};
 use mimop_stm32f103::{
     bus::Stm32f103Bus,
     gpio::PortId,
-    i2c::{I2cDeviceModel, I2cId},
+    i2c::{I2cComponent, I2cId},
     memory_map::*,
-    spi::{SpiDeviceModel, SpiId},
+    spi::{SpiComponent, SpiId},
 };
 const S: u32 = 0x40013000;
 const I: u32 = 0x40005400;
@@ -100,12 +100,12 @@ fn dma_table_78() {
 #[test]
 fn restore_during_both_transfers_and_cs_at_frame_end() {
     let mut s = common::program(&[0xe7fe]);
-    s.attach_spi_device(
+    s.attach_spi_component(
         SpiId::One,
-        SpiDeviceModel::register_file(),
+        SpiComponent::register_file(),
         Some((PortId::A, 4)),
     );
-    s.attach_i2c_device(I2cId::One, I2cDeviceModel::register_file(80));
+    s.attach_i2c_component(I2cId::One, I2cComponent::register_file(80));
     for (a, v) in [
         (RCC_BASE + 24, 4100),
         (RCC_BASE + 28, 1 << 21),
@@ -129,20 +129,20 @@ fn restore_during_both_transfers_and_cs_at_frame_end() {
     assert_eq!(s.bus().next_event(), copy.bus().next_event());
     for sys in [&mut s, &mut copy] {
         sys.run_until(Tick(63));
-        assert!(sys.spi_port(SpiId::One).devices()[0].selected);
+        assert!(sys.spi_port(SpiId::One).components()[0].selected);
         assert_eq!(sys.cpu_read32(I + 20).unwrap() & 2, 2);
         sys.run_until(Tick(64));
         sys.cpu_write32(GPIOA_BASE + 16, 16).unwrap();
-        let d = &sys.spi_port(SpiId::One).devices()[0];
+        let d = &sys.spi_port(SpiId::One).components()[0];
         assert!(!d.selected);
-        let SpiDeviceModel::RegisterFile { regs, .. } = &d.model else {
+        let SpiComponent::RegisterFile { regs, .. } = &d.model else {
             panic!()
         };
         assert_eq!(regs[0][0], 42);
         sys.cpu_write32(GPIOA_BASE + 20, 16).unwrap();
-        assert!(sys.spi_port(SpiId::One).devices()[0].selected);
+        assert!(sys.spi_port(SpiId::One).components()[0].selected);
         sys.cpu_write32(RCC_BASE + 12, 4).unwrap();
-        assert!(!sys.spi_port(SpiId::One).devices()[0].selected);
+        assert!(!sys.spi_port(SpiId::One).components()[0].selected);
     }
     assert_eq!(s.save_state().unwrap(), copy.save_state().unwrap());
 }
@@ -150,7 +150,7 @@ fn restore_during_both_transfers_and_cs_at_frame_end() {
 #[test]
 fn shared_channel_five_uses_cpar_and_ignores_gated_txe() {
     let mut b = Stm32f103Bus::new(None);
-    b.attach_i2c_device(I2cId::Two, I2cDeviceModel::eeprom24(80, 256, 8, 1));
+    b.attach_i2c_component(I2cId::Two, I2cComponent::eeprom24(80, 256, 8, 1));
     let c = DMA1_BASE + 8 + 4 * 20;
     for (a, v) in [
         (RCC_BASE + 20, 1),
@@ -205,18 +205,18 @@ fn cs_follows_the_pad_level_of_a_pulled_input() {
     s.cpu_write32(RCC_BASE + 24, 8).unwrap();
     // PB15 CNF=10 MODE=00: input with pull-up/pull-down chosen by ODR15.
     s.cpu_write32(GPIOB_BASE + 4, 0x84444444).unwrap();
-    s.attach_spi_device(SpiId::Two, SpiDeviceModel::Loopback, Some((PortId::B, 15)));
+    s.attach_spi_component(SpiId::Two, SpiComponent::Loopback, Some((PortId::B, 15)));
     for odr in [0, 1 << 15, 0] {
         s.cpu_write32(GPIOB_BASE + 12, odr).unwrap();
-        assert_eq!(s.spi_port(SpiId::Two).devices()[0].selected, odr == 0);
+        assert_eq!(s.spi_port(SpiId::Two).components()[0].selected, odr == 0);
     }
     // A floating CS counts as released until something drives it low.
     s.cpu_write32(GPIOB_BASE + 4, 0x44444444).unwrap();
-    assert!(!s.spi_port(SpiId::Two).devices()[0].selected);
+    assert!(!s.spi_port(SpiId::Two).components()[0].selected);
     for level in [Some(false), None] {
         s.bus_mut().gpio_mut(PortId::B).set_external(15, level);
         assert_eq!(
-            s.spi_port(SpiId::Two).devices()[0].selected,
+            s.spi_port(SpiId::Two).components()[0].selected,
             level == Some(false)
         );
     }
@@ -227,23 +227,23 @@ fn cs_on_another_port_and_external_devices_survive_reset() {
     let mut s = common::program(&[0xe7fe]);
     s.cpu_write32(RCC_BASE + 24, 8).unwrap();
     s.cpu_write32(GPIOB_BASE + 4, 0x14444444).unwrap();
-    s.attach_spi_device(SpiId::Two, SpiDeviceModel::Loopback, Some((PortId::B, 15)));
-    s.attach_i2c_device(I2cId::Two, I2cDeviceModel::register_file(42));
-    assert_eq!(s.spi_port(SpiId::Two).devices()[0].cs, Some(31));
+    s.attach_spi_component(SpiId::Two, SpiComponent::Loopback, Some((PortId::B, 15)));
+    s.attach_i2c_component(I2cId::Two, I2cComponent::register_file(42));
+    assert_eq!(s.spi_port(SpiId::Two).components()[0].cs, Some(31));
     for v in [0, 32768, 0] {
         s.cpu_write32(GPIOB_BASE + 12, v).unwrap();
-        assert_eq!(s.spi_port(SpiId::Two).devices()[0].selected, v == 0);
+        assert_eq!(s.spi_port(SpiId::Two).components()[0].selected, v == 0);
     }
     s.reset().unwrap();
-    assert!(!s.spi_port(SpiId::Two).devices()[0].selected);
-    assert_eq!(s.i2c_port(I2cId::Two).devices().len(), 1);
+    assert!(!s.spi_port(SpiId::Two).components()[0].selected);
+    assert_eq!(s.i2c_port(I2cId::Two).components().len(), 1);
 }
 
 #[test]
 fn shared_channel_four_accepts_i2c_txe_on_addr_clear() {
     let mut b = Stm32f103Bus::new(None);
-    b.attach_spi_device(SpiId::Two, SpiDeviceModel::Loopback, None);
-    b.attach_i2c_device(I2cId::Two, I2cDeviceModel::register_file(80));
+    b.attach_spi_component(SpiId::Two, SpiComponent::Loopback, None);
+    b.attach_i2c_component(I2cId::Two, I2cComponent::register_file(80));
     let c = DMA1_BASE + 8 + 3 * 20;
     for (a, v) in [
         (RCC_BASE + 20, 1),
@@ -322,12 +322,12 @@ fn serial_read_boundaries_include_bit_band_accesses() {
 #[test]
 fn invalid_nor_capacity_leaves_target_unchanged() {
     let mut source = common::program(&[0xe7fe]);
-    let mut model = SpiDeviceModel::nor();
-    let SpiDeviceModel::Nor { flash, .. } = &mut model else {
+    let mut model = SpiComponent::nor();
+    let SpiComponent::Nor { flash, .. } = &mut model else {
         unreachable!()
     };
     flash.capacity = 0;
-    source.attach_spi_device(SpiId::One, model, None);
+    source.attach_spi_component(SpiId::One, model, None);
     let bytes = source.save_state().unwrap();
     let mut target = common::program(&[0xe7fe]);
     let before = target.save_state().unwrap();
@@ -342,16 +342,16 @@ fn invalid_nor_capacity_leaves_target_unchanged() {
 fn floating_cs_is_released_until_driven_low() {
     let mut s = common::program(&[0xe7fe]);
     s.cpu_write32(RCC_BASE + 24, 8).unwrap();
-    s.attach_spi_device(SpiId::Two, SpiDeviceModel::Loopback, Some((PortId::B, 15)));
-    assert!(!s.spi_port(SpiId::Two).devices()[0].selected);
+    s.attach_spi_component(SpiId::Two, SpiComponent::Loopback, Some((PortId::B, 15)));
+    assert!(!s.spi_port(SpiId::Two).components()[0].selected);
     s.cpu_write32(GPIOB_BASE + 4, 0x1444_4444).unwrap();
-    assert!(s.spi_port(SpiId::Two).devices()[0].selected);
+    assert!(s.spi_port(SpiId::Two).components()[0].selected);
     s.cpu_write32(GPIOB_BASE + 4, 0x0444_4444).unwrap();
-    assert!(!s.spi_port(SpiId::Two).devices()[0].selected);
+    assert!(!s.spi_port(SpiId::Two).components()[0].selected);
     s.bus_mut()
         .gpio_mut(PortId::B)
         .set_external(15, Some(false));
-    assert!(s.spi_port(SpiId::Two).devices()[0].selected);
+    assert!(s.spi_port(SpiId::Two).components()[0].selected);
 }
 
 #[test]
@@ -366,9 +366,9 @@ fn routed_spi_frame_boundary() {
         let mut b = Stm32f103Bus::new(None);
         b.write32(&(), RCC_BASE + 24, 0x1004).unwrap();
         b.write32(&(), GPIOA_BASE, 0xa4a44444).unwrap();
-        b.attach_spi_device_routed(
+        b.attach_spi_component_routed(
             SpiId::One,
-            SpiDeviceModel::echo(),
+            SpiComponent::echo(),
             None,
             ((A, 5), Some((A, 7)), Some((A, 6))),
         );
@@ -381,7 +381,7 @@ fn routed_spi_frame_boundary() {
             .unwrap();
         b.set_now(Tick(20));
         assert_eq!(b.read8(&(), S + 12), Ok(received));
-        let SpiDeviceModel::Echo { previous: actual } = b.spi_port(SpiId::One).devices()[0].model
+        let SpiComponent::Echo { previous: actual } = b.spi_port(SpiId::One).components()[0].model
         else {
             panic!()
         };

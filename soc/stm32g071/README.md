@@ -12,4 +12,4 @@ ADC1 is modelled with calibration, oversampling, host analog inputs and DMA. RTC
 
 Timer DMA request bits are unsupported by the shared timer engine and halt; DMAMUX timer request IDs remain unsupported. Unsupported G0 timer features and kernel clock selections halt with a named diagnostic.
 
-SPI and I2C devices connect directly to an instance through `attach_spi_device` and `attach_i2c_device`. Signal pads and alternate functions are unchecked. Optional active-low SPI chip select follows a GPIO pad. Devices without CS stay selected. SPI1 exposes the I2S registers but enabling I2S halts. I2C1 accepts PCLK, SYSCLK or HSI16 and I2C2 uses PCLK. I2C timing omits filter delays, stretching and EEPROM write latency.
+SPI and I2C devices connect directly to an instance through `attach_spi_component` and `attach_i2c_component`. Signal pads and alternate functions are unchecked. Optional active-low SPI chip select follows a GPIO pad. Devices without CS stay selected. SPI1 exposes the I2S registers but enabling I2S halts. I2C1 accepts PCLK, SYSCLK or HSI16 and I2C2 uses PCLK. I2C timing omits filter delays, stretching and EEPROM write latency.

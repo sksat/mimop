@@ -1,6 +1,6 @@
 #[path = "i2c_support/trace.rs"]
 mod trace;
-use mimop_components::i2c_device::*;
+use mimop_components::i2c_target::*;
 use mimop_core::{state::RestoreState, time::Tick};
 use mimop_stm32_common::ip::i2c::{I2c, bit::*, reg::*};
 use trace::Trace;
@@ -13,7 +13,7 @@ struct Bus {
 impl Bus {
     fn new() -> Self {
         let mut peer = I2cPort::default();
-        let mut device = I2cDeviceModel::eeprom24(80, 256, 8, 1);
+        let mut device = I2cComponent::eeprom24(80, 256, 8, 1);
         device.start();
         for byte in [0, 10, 11, 12, 13, 14] {
             device.write(byte);

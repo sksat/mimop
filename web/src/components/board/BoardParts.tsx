@@ -1,6 +1,6 @@
 import { readPinState } from "./pinState";
 import { useContext } from "react";
-import { headerSignal } from "../../connected/busDevices";
+import { headerSignal } from "../../connected/busComponents";
 import { ComponentPins } from "./ComponentPins";
 import type { GpioSnapshot } from "../../session/protocol";
 import { PIN_COLORS, PIN_NUMBER_COLORS, PIN_TEXT_COLORS, type PinColor } from "./pinColors";

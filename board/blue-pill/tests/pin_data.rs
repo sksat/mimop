@@ -50,7 +50,7 @@ fn lqfp48_bonding_positions_and_default_signals() {
         assert!(positions.contains(&entry), "{entry:?}");
     }
 
-    use mimop_core::bus_device::BusSignal::*;
+    use mimop_core::bus_component::BusSignal::*;
     let mut bus = BTreeSet::new();
     for port in PortId::ALL {
         for pin in 0..16 {

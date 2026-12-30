@@ -2,7 +2,7 @@ import type { Board } from "../wasm";
 
 export const isControl = (spec: string) => /^(led|button|joystick),/.test(spec);
 export const MAX_CONTROLS = 8;
-export const MAX_BUS_DEVICES = 8;
+export const MAX_BUS_COMPONENTS = 8;
 export const MAX_SPEC_LENGTH = 128;
 
 export function addComponent(specs: string[], input: string): string[] {
@@ -50,13 +50,13 @@ export function componentFlags(specs: string[]): string {
 }
 
 export function validComponentSpecs(value: unknown): value is string[] {
-  return Array.isArray(value) && value.length <= MAX_BUS_DEVICES + MAX_CONTROLS && value.every(spec =>
-    typeof spec === "string" && !!spec.trim() && spec.length <= MAX_SPEC_LENGTH && !/[\r\n]/.test(spec)) && value.filter(isControl).length <= MAX_CONTROLS && value.filter(s => !isControl(s)).length <= MAX_BUS_DEVICES;
+  return Array.isArray(value) && value.length <= MAX_BUS_COMPONENTS + MAX_CONTROLS && value.every(spec =>
+    typeof spec === "string" && !!spec.trim() && spec.length <= MAX_SPEC_LENGTH && !/[\r\n]/.test(spec)) && value.filter(isControl).length <= MAX_CONTROLS && value.filter(s => !isControl(s)).length <= MAX_BUS_COMPONENTS;
 }
 
 export function componentLimitError(specs: string[], spec: string) {
   if (isControl(spec) && specs.filter(isControl).length >= MAX_CONTROLS) return "Maximum of 8 controls.";
-  if (!isControl(spec) && specs.filter(s => !isControl(s)).length >= MAX_BUS_DEVICES) return `Maximum of ${MAX_BUS_DEVICES} bus components.`;
+  if (!isControl(spec) && specs.filter(s => !isControl(s)).length >= MAX_BUS_COMPONENTS) return `Maximum of ${MAX_BUS_COMPONENTS} bus components.`;
   if (!validComponentSpecs([spec])) return `Enter one line of up to ${MAX_SPEC_LENGTH} characters.`;
 }
 

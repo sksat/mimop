@@ -3,7 +3,7 @@ pub mod assert_dsl;
 pub mod board;
 pub mod board_io;
 pub mod bus;
-pub mod bus_device;
+pub mod bus_component;
 pub mod debug;
 pub mod defmt_bridge;
 pub mod ethernet;

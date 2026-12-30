@@ -1416,11 +1416,11 @@ it("replays components, accepts live status and surfaces rejected edits", () => 
   expect(result.current.bootConfigReady).toBe(false);
   simulateEvent({ type: "boot_config", config: { mmio: "strict", bootRom: null, components }, live });
   expect(result.current.bootConfigReady).toBe(true);
-  simulateEvent({ type: "bus_devices", epoch: 0, supported: true, devices: [] });
-  expect(result.current.busDevices.supported).toBe(true);
+  simulateEvent({ type: "bus_components", epoch: 0, supported: true, devices: [] });
+  expect(result.current.busComponents.supported).toBe(true);
   act(() => result.current.setComponents(["bad"]));
   simulateEvent({ type: "error", message: "line 1: unknown model" });
-  expect(result.current.busDevices.error).toBe("line 1: unknown model");
+  expect(result.current.busComponents.error).toBe("line 1: unknown model");
   expect(result.current.bootSettingBusy).toBe(false);
 });
 

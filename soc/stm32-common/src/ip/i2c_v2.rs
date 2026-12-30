@@ -6,7 +6,7 @@
 //! delays and rounds each bus phase up to whole HCLK ticks. Gating finishes
 //! the current phase. Clearing PE aborts without synthesizing a peer STOP. TIMINGR=0
 //! is a valid setting (two kernel cycles per bit), not a stall.
-pub use crate::ip::i2c::I2cPeer;
+pub use crate::ip::i2c::I2cBus;
 use crate::ip::{i2c::Phase, merge};
 use Phase::*;
 use mimop_core::{
@@ -255,7 +255,7 @@ impl I2cV2 {
         self.isr &= !ISR_TXIS;
         self.phase = Some(Stop);
     }
-    pub fn sync(&mut self, now: Tick, peer: &mut impl I2cPeer) {
+    pub fn sync(&mut self, now: Tick, peer: &mut impl I2cBus) {
         while let Some(at) = self.due.filter(|t| *t <= now) {
             self.due = None;
             match self.phase.take().unwrap() {

@@ -1,8 +1,8 @@
 use mimop_core::{state::RestoreState, time::Tick};
-use mimop_stm32_common::ip::spi_v3::{SpiPeer, SpiV3, SpiV3Capabilities as Caps, bit::*, reg::*};
+use mimop_stm32_common::ip::spi_v3::{SpiBus, SpiV3, SpiV3Capabilities as Caps, bit::*, reg::*};
 #[derive(Default)]
 struct Trace(Vec<(u16, u8)>);
-impl SpiPeer for Trace {
+impl SpiBus for Trace {
     fn exchange(&mut self, w: u16, b: u8) -> u16 {
         self.0.push((w, b));
         w

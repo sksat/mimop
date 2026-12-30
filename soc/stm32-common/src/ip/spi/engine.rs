@@ -1,4 +1,4 @@
-use super::SpiPeer;
+use super::SpiBus;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser::SerializeSeq};
 use std::fmt;
 
@@ -14,13 +14,13 @@ fn wire_order(value: u32, bits: u8, lsb: bool) -> u32 {
     }
 }
 
-pub(crate) fn exchange(peer: &mut impl SpiPeer, word: u16, bits: u8, lsb: bool) -> u16 {
+pub(crate) fn exchange(peer: &mut impl SpiBus, word: u16, bits: u8, lsb: bool) -> u16 {
     exchange_word(peer, word.into(), bits, lsb) as u16
 }
 
 /// Device models see two exchanges for 17..=32 bits. Split in wire order
 /// after full-frame reversal so even a one-bit prefix goes out first.
-pub(crate) fn exchange_word(peer: &mut impl SpiPeer, word: u32, bits: u8, lsb: bool) -> u32 {
+pub(crate) fn exchange_word(peer: &mut impl SpiBus, word: u32, bits: u8, lsb: bool) -> u32 {
     let wire = wire_order(word, bits, lsb);
     let high = if bits > 16 {
         u32::from(peer.exchange((wire >> 16) as u16, bits - 16)) << 16

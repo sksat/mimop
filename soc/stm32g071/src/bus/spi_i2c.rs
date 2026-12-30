@@ -2,8 +2,8 @@ use super::{GpioPort, PortId, Rcc, Stm32g071Bus, Tick};
 use crate::{
     dma_map::{self, Serial},
     gpio::{Pad, pad_key},
-    i2c::{self, I2cDeviceModel, I2cId, I2cPort, I2cRoute},
-    spi::{self, SpiDeviceModel, SpiId, SpiLinks, SpiPads, SpiPort, SpiRoute},
+    i2c::{self, I2cComponent, I2cId, I2cPort, I2cRoute},
+    spi::{self, SpiComponent, SpiId, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
 use Serial::*;
 use mimop_components::bus_wiring::RouteError;
@@ -74,7 +74,7 @@ impl SerialBuses {
             && self.i2c_ports.iter().all(|p| p.validate_restored().is_ok())
             && self.spi_ports.iter().all(|p| {
                 p.validate_restored().is_ok()
-                    && p.devices()
+                    && p.components()
                         .iter()
                         .all(|d| d.cs.is_none_or(|k| usize::from(k) < 16 * PortId::ALL.len()))
             })
@@ -166,18 +166,18 @@ impl SerialBuses {
 
 impl Stm32g071Bus {
     /// Instance connection ignores AF routing. Only active-low CS samples a pad.
-    pub fn attach_spi_device(
+    pub fn attach_spi_component(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<(PortId, usize)>,
     ) -> usize {
         self.attach_spi(id, model, cs, None)
     }
-    pub fn attach_spi_device_routed(
+    pub fn attach_spi_component_routed(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<Pad>,
         (sck, mosi, miso): SpiPads,
     ) -> usize {
@@ -192,7 +192,7 @@ impl Stm32g071Bus {
     fn attach_spi(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<Pad>,
         route: Option<SpiRoute>,
     ) -> usize {
@@ -216,13 +216,13 @@ impl Stm32g071Bus {
         &self.serial.spi_ports[id.index()]
     }
     /// Instance connection ignores SCL and SDA pad configuration.
-    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
+    pub fn attach_i2c_component(&mut self, id: I2cId, model: I2cComponent) -> usize {
         self.serial.i2c_ports[id.index()].attach(model)
     }
-    pub fn attach_i2c_device_routed(
+    pub fn attach_i2c_component_routed(
         &mut self,
         id: I2cId,
-        model: I2cDeviceModel,
+        model: I2cComponent,
         (scl, sda): (Pad, Pad),
     ) -> usize {
         let n = self.serial.i2c_ports[id.index()].attach_routed(
@@ -262,7 +262,7 @@ impl Stm32g071Bus {
     fn bus_route(
         ports: &[GpioPort],
         key: u16,
-        signal: mimop_core::bus_device::BusSignal,
+        signal: mimop_core::bus_component::BusSignal,
         id: u8,
     ) -> Result<(), RouteError> {
         let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
@@ -279,7 +279,7 @@ impl Stm32g071Bus {
     pub fn bus_route_error(
         &self,
         key: u16,
-        signal: mimop_core::bus_device::BusSignal,
+        signal: mimop_core::bus_component::BusSignal,
         id: u8,
     ) -> Option<String> {
         Self::bus_route(&self.gpio, key, signal, id)
@@ -290,7 +290,7 @@ impl Stm32g071Bus {
         if !self.serial.has_routes {
             return;
         }
-        use mimop_core::bus_device::BusSignal::*;
+        use mimop_core::bus_component::BusSignal::*;
         let linked = |id: usize, key: u16, signal| {
             Self::bus_route(&self.gpio, key, signal, id as u8 + 1).is_ok()
         };

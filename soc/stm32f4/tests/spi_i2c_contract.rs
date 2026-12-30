@@ -4,8 +4,8 @@ use mimop_stm32f4::{
     chip::F4Chip,
     f411::Stm32f411 as Chip,
     gpio::PortId,
-    i2c::{I2cDeviceModel, I2cId},
-    spi::{SpiDeviceModel, SpiId},
+    i2c::{I2cComponent, I2cId},
+    spi::{SpiComponent, SpiId},
     system::Stm32f411System as System,
 };
 const SPI_COUNT: usize = 5;

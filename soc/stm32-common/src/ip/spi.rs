@@ -61,11 +61,11 @@ pub mod bit {
 }
 use bit::*;
 /// A frame in MSB-first wire order, independent of the controller bit order.
-pub trait SpiPeer {
+pub trait SpiBus {
     fn exchange(&mut self, mosi: u16, bits: u8) -> u16;
 }
 
-impl SpiPeer for mimop_components::spi_device::SpiPort {
+impl SpiBus for mimop_components::spi_target::SpiPort {
     fn exchange(&mut self, mosi: u16, bits: u8) -> u16 {
         self.exchange(mosi, bits)
     }
@@ -307,7 +307,7 @@ impl<I: Generation> Controller<I> {
         });
     }
 
-    pub fn sync(&mut self, now: Tick, peer: &mut impl SpiPeer) {
+    pub fn sync(&mut self, now: Tick, peer: &mut impl SpiBus) {
         while self.next_event().is_some_and(|end| end <= now) {
             let frame = self.active.take().unwrap();
             let response = engine::exchange(peer, frame.word, frame.bits, frame.lsb);

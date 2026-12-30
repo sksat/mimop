@@ -7,12 +7,12 @@ use mimop_core::board::{
 use mimop_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
 };
-use mimop_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
+use mimop_core::bus_component::{BusComponentInfo, BusComponentSpec};
 use mimop_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use mimop_core::time::Tick;
 use mimop_stm32g071::{
-    i2c::{I2cDeviceModel, I2cId, I2cPort},
-    spi::{SpiDeviceModel, SpiId, SpiPort},
+    i2c::{I2cComponent, I2cId, I2cPort},
+    spi::{SpiComponent, SpiId, SpiPort},
 };
 mod devices;
 mod state;
@@ -75,7 +75,7 @@ pub const FIXED_PINS: &[FixedPin] = &[
 
 /// UM2324 Rev 5 §6.7.2 (MB1360): HSE unused by default (SB17 OFF). MCO requires SB17 ON.
 pub struct NucleoG071rbSystem {
-    devices: Vec<(BusDeviceSpec, u8)>,
+    devices: Vec<(BusComponentSpec, u8)>,
     system: Stm32g071System,
     host_drive: GpioDrive,
     button_pressed: bool,
@@ -105,20 +105,20 @@ impl NucleoG071rbSystem {
     }
 
     /// Instance connection bypasses alternate-function pads. Optional GPIO CS is active low.
-    pub fn attach_spi_device(
+    pub fn attach_spi_component(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<(PortId, usize)>,
     ) -> usize {
-        self.system.attach_spi_device(id, model, cs)
+        self.system.attach_spi_component(id, model, cs)
     }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         self.system.spi_port(id)
     }
     /// Instance connection bypasses SCL and SDA pads.
-    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
-        self.system.attach_i2c_device(id, model)
+    pub fn attach_i2c_component(&mut self, id: I2cId, model: I2cComponent) -> usize {
+        self.system.attach_i2c_component(id, model)
     }
     pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
         self.system.i2c_port(id)
@@ -499,13 +499,13 @@ impl NucleoG071rbSystem {
     }
 }
 impl BoardInput for NucleoG071rbSystem {
-    fn bus_device_support(&self) -> bool {
+    fn bus_component_support(&self) -> bool {
         true
     }
-    fn attach_bus_device(&mut self, spec: &BusDeviceSpec) -> Result<usize, InputError> {
+    fn attach_bus_component(&mut self, spec: &BusComponentSpec) -> Result<usize, InputError> {
         self.attach_wired(spec).map_err(InputError::InvalidArgument)
     }
-    fn bus_devices(&self) -> Vec<BusDeviceInfo> {
+    fn bus_components(&self) -> Vec<BusComponentInfo> {
         self.wired_info()
     }
 

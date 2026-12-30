@@ -3,7 +3,7 @@ import type { SharedState } from "../share/link";
 import type { BootSession } from "./useBootSettings";
 import type { useEmulatorWorker } from "./useEmulatorWorker";
 
-type EmulatorBoot = Pick<ReturnType<typeof useEmulatorWorker>, "wasmReady" | "bootConfigReady" | "bootConfig" | "acceptedComponentSpecs" | "busDevices" | "setComponents" | "setMmioPolicy" | "setBootRom" | "clearBootRom">;
+type EmulatorBoot = Pick<ReturnType<typeof useEmulatorWorker>, "wasmReady" | "bootConfigReady" | "bootConfig" | "acceptedComponentSpecs" | "busComponents" | "setComponents" | "setMmioPolicy" | "setBootRom" | "clearBootRom">;
 
 /**
  * Bring the session to the settings a firmware link was made with before it
@@ -31,10 +31,10 @@ export function useSharedBootGate(incoming: SharedState | undefined, emu: Emulat
   // forever. The bridge keeps the old wiring on rejection, so it is cleared first.
   const componentsMatch = componentsRejected !== null ? bootConfig.components.length === 0 : same(bootConfig.components) ||
     (!!accepted && same(accepted.requested) && accepted.canonical.every((spec, i) => spec === bootConfig.components[i]) && accepted.canonical.length === bootConfig.components.length);
-  const componentError = emu.busDevices.error;
+  const componentError = emu.busComponents.error;
   // Only an error for this very list is the link's rejection; one left over
   // from the user's own panel input must not stop the gate from trying.
-  const rejectedHere = !!emu.busDevices.errorFor && same(emu.busDevices.errorFor);
+  const rejectedHere = !!emu.busComponents.errorFor && same(emu.busComponents.errorFor);
   if (!open && incoming && targetComponents?.length && componentError && rejectedHere && !componentsRejected) {
     setComponentFailure({ link: incoming, message: componentError });
   }

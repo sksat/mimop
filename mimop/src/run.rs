@@ -1599,7 +1599,7 @@ fn report_components(board: &dyn CliBoard, verbose: bool) {
     if verbose && let Some((source, tick)) = board.last_watchdog_reset() {
         eprintln!("{source} reset at tick {}", tick.0);
     }
-    for d in board.bus_devices() {
+    for d in board.bus_components() {
         if d.ever_routed {
             let suffix = if d.routed {
                 ""
@@ -1887,7 +1887,7 @@ fn execute_inner(
     if components
         .iter()
         .any(|d| matches!(d, ComponentSpec::Bus(_)))
-        && !sys.bus_device_support()
+        && !sys.bus_component_support()
     {
         return Err(
             args.component_error(format!("{} does not support --component", board_id(board)))

@@ -2,8 +2,8 @@
 use super::*;
 use crate::{
     gpio::{Pad, pad_key},
-    i2c::{self, I2c, I2cDeviceModel, I2cId, I2cPort, I2cRoute},
-    spi::{self, Spi, SpiDeviceModel, SpiId, SpiLinks, SpiPads, SpiPort, SpiRoute},
+    i2c::{self, I2c, I2cComponent, I2cId, I2cPort, I2cRoute},
+    spi::{self, Spi, SpiComponent, SpiId, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
 use mimop_components::bus_wiring::RouteError;
 use mimop_core::state::{RestoreState, StateError};
@@ -94,9 +94,14 @@ impl Devices {
         self.cs.rebuild(&self.spi_ports);
     }
     pub(super) fn validate(&self) -> Result<(), StateError> {
-        if self.spi_ports.iter().flat_map(SpiPort::devices).any(|d| {
-            d.cs.is_some_and(|k| usize::from(k / 16) >= PortId::ALL.len())
-        }) {
+        if self
+            .spi_ports
+            .iter()
+            .flat_map(SpiPort::components)
+            .any(|d| {
+                d.cs.is_some_and(|k| usize::from(k / 16) >= PortId::ALL.len())
+            })
+        {
             return Err(StateError::InvalidState("SPI CS pin".into()));
         }
         for s in &self.spi {
@@ -159,18 +164,18 @@ impl Stm32f103Bus {
         })
     }
     /// Instance connection bypasses AF checks. Optional GPIO CS is active low.
-    pub fn attach_spi_device(
+    pub fn attach_spi_component(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<(PortId, usize)>,
     ) -> usize {
         self.attach_spi(id, model, cs, None)
     }
-    pub fn attach_spi_device_routed(
+    pub fn attach_spi_component_routed(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<Pad>,
         (sck, mosi, miso): SpiPads,
     ) -> usize {
@@ -185,7 +190,7 @@ impl Stm32f103Bus {
     fn attach_spi(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<Pad>,
         route: Option<SpiRoute>,
     ) -> usize {
@@ -206,13 +211,13 @@ impl Stm32f103Bus {
         }
         i
     }
-    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
+    pub fn attach_i2c_component(&mut self, id: I2cId, model: I2cComponent) -> usize {
         self.devices.i2c_ports[id.index()].attach(model)
     }
-    pub fn attach_i2c_device_routed(
+    pub fn attach_i2c_component_routed(
         &mut self,
         id: I2cId,
-        model: I2cDeviceModel,
+        model: I2cComponent,
         (scl, sda): (Pad, Pad),
     ) -> usize {
         let n = self.devices.i2c_ports[id.index()].attach_routed(
@@ -249,7 +254,7 @@ impl Stm32f103Bus {
         ports: &[GpioPort],
         afio: &crate::afio::Afio,
         key: u16,
-        signal: mimop_core::bus_device::BusSignal,
+        signal: mimop_core::bus_component::BusSignal,
         id: u8,
     ) -> Result<(), RouteError> {
         let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
@@ -260,7 +265,7 @@ impl Stm32f103Bus {
     pub fn bus_route_error(
         &self,
         key: u16,
-        signal: mimop_core::bus_device::BusSignal,
+        signal: mimop_core::bus_component::BusSignal,
         id: u8,
     ) -> Option<String> {
         Self::bus_route(&self.gpio, &self.afio, key, signal, id)
@@ -271,7 +276,7 @@ impl Stm32f103Bus {
         if !self.devices.has_routes {
             return;
         }
-        use mimop_core::bus_device::BusSignal::*;
+        use mimop_core::bus_component::BusSignal::*;
         let linked = |id: usize, key: u16, signal| {
             Self::bus_route(&self.gpio, &self.afio, key, signal, id as u8 + 1).is_ok()
         };

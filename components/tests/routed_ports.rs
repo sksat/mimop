@@ -1,6 +1,6 @@
 use mimop_components::{
-    i2c_device::{I2cDeviceModel, I2cPort, I2cRoute},
-    spi_device::{SpiDeviceModel, SpiLinks, SpiPort, SpiRoute},
+    i2c_target::{I2cComponent, I2cPort, I2cRoute},
+    spi_target::{SpiComponent, SpiLinks, SpiPort, SpiRoute},
 };
 use mimop_core::state::{RestoreState, StateMeta, decode_state, encode_state};
 
@@ -12,15 +12,12 @@ fn resume_without_gpio_refresh() {
         mosi: None,
         miso: Some(6),
     };
-    spi.attach_routed(SpiDeviceModel::Loopback, Some(7), route);
+    spi.attach_routed(SpiComponent::Loopback, Some(7), route);
     spi.refresh_links(|_| SpiLinks::ALL);
     spi.set_cs_level(7, false);
 
     let mut i2c = I2cPort::default();
-    i2c.attach_routed(
-        I2cDeviceModel::register_file(8),
-        I2cRoute { scl: 8, sda: 9 },
-    );
+    i2c.attach_routed(I2cComponent::register_file(8), I2cRoute { scl: 8, sda: 9 });
     i2c.refresh_links(|_| true);
     assert!(i2c.address(8, false));
     assert!(i2c.write(1));
@@ -36,7 +33,7 @@ fn resume_without_gpio_refresh() {
     spi.validate_restored().unwrap();
     i2c.validate_restored().unwrap();
     assert!(spi.has_routes() && i2c.has_routes());
-    assert_eq!(spi.devices()[0].route, Some(route));
+    assert_eq!(spi.components()[0].route, Some(route));
     spi.idle_miso = 0;
     assert_eq!(spi.exchange(12, 8), 255);
     spi.set_cs_level(7, true);

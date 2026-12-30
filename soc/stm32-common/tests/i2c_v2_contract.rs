@@ -1,6 +1,6 @@
 #[path = "i2c_support/trace.rs"]
 mod trace;
-use mimop_components::i2c_device::*;
+use mimop_components::i2c_target::*;
 use mimop_core::{state::RestoreState, time::Tick};
 use mimop_stm32_common::ip::i2c_v2::{I2cV2, bit::*, reg::*};
 use trace::Trace;
@@ -14,7 +14,7 @@ struct Bus {
 impl Bus {
     fn new() -> Self {
         let mut peer = I2cPort::default();
-        peer.attach(I2cDeviceModel::register_file(80));
+        peer.attach(I2cComponent::register_file(80));
         let mut bus = Self {
             controller: I2cV2::default(),
             peer: Trace {
@@ -357,7 +357,7 @@ fn tx_preload_during_send_and_stretch_on_empty() {
     assert_eq!(bus.controller.next_event(), Some(Tick(78)));
     bus.advance(18);
     assert_eq!(bus.read(ISR), ISR_BUSY | ISR_TXE | ISR_TC);
-    let I2cDeviceModel::RegisterFile { regs, .. } = &bus.peer.port.devices()[0] else {
+    let I2cComponent::RegisterFile { regs, .. } = &bus.peer.port.components()[0] else {
         unreachable!()
     };
     assert_eq!(&regs[5..7], &[42, 43]);
@@ -366,7 +366,7 @@ fn tx_preload_during_send_and_stretch_on_empty() {
 #[test]
 fn drained_held_byte_is_not_reissued_at_ack() {
     let mut bus = Bus::new();
-    let I2cDeviceModel::RegisterFile { regs, .. } = bus.peer.port.device_mut(0).unwrap() else {
+    let I2cComponent::RegisterFile { regs, .. } = bus.peer.port.component_mut(0).unwrap() else {
         unreachable!()
     };
     regs[..2].copy_from_slice(&[42, 43]);

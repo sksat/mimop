@@ -21,7 +21,7 @@ export interface ScenarioSessionContext {
   get lastGoodElf(): Uint8Array | null;
   get bootRomBytes(): Uint8Array | null;
   postBootConfig(): void;
-  postBusDevices(): void;
+  postBusComponents(): void;
   resetWarningCursor(): void;
   pollMmioWarnings(): void;
   get running(): boolean;
@@ -93,7 +93,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
     ctx.drainRtt();
     ctx.pollMmioWarnings();
     postHostDrives();
-    ctx.postBusDevices();
+    ctx.postBusComponents();
     ctx.post({
       type: "scenario_done",
       epoch: ctx.generation,
@@ -139,7 +139,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
         ctx.drainUart();
         ctx.drainRtt();
         ctx.post({ type: "scenario_progress", epoch: ctx.generation, tick });
-        ctx.postBusDevices();
+        ctx.postBusComponents();
         ctx.post({
           type: "state",
           ...ctx.readState(),
@@ -248,7 +248,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
         pacer.reset();
         ctx.lastStateWallTime = ctx.now();
         ctx.post({ type: "scenario_started", epoch: ctx.generation });
-        ctx.postBusDevices();
+        ctx.postBusComponents();
         ctx.post({
           type: "state",
           ...ctx.readState(),

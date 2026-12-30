@@ -277,10 +277,10 @@ mod tests {
     // command and its data as separate transactions depend on it.
     #[test]
     fn a_command_continues_after_chip_select_is_released() {
-        use crate::spi_device::{SpiDevice, SpiDeviceModel};
-        let mut device = SpiDeviceModel::St7789(Box::new(Display::new([1, 2, 3], 2, 2)));
+        use crate::spi_target::{SpiComponent, SpiTarget};
+        let mut device = SpiComponent::St7789(Box::new(Display::new([1, 2, 3], 2, 2)));
         let mut transaction = |dc: bool, bytes: &[u8]| {
-            if let SpiDeviceModel::St7789(d) = &mut device {
+            if let SpiComponent::St7789(d) = &mut device {
                 d.pads(if dc { 14 } else { 12 });
             }
             device.select(true);
@@ -294,7 +294,7 @@ mod tests {
         transaction(false, &[0x2c]);
         transaction(true, &[0xf8]);
         transaction(true, &[0x00]);
-        let SpiDeviceModel::St7789(d) = &device else {
+        let SpiComponent::St7789(d) = &device else {
             unreachable!()
         };
         assert_eq!(&d.frame().rgb888[..3], &[255, 0, 0]);

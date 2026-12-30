@@ -1,8 +1,8 @@
 use mimop_nucleo_f411re::NucleoF411reSystem as Board;
 use mimop_stm32f4::{
     gpio::PortId,
-    i2c::{I2cDeviceModel, I2cId},
-    spi::{SpiDeviceModel, SpiId},
+    i2c::{I2cComponent, I2cId},
+    spi::{SpiComponent, SpiId},
 };
 include!("../../nucleo-f411re/tests/support/spi_i2c.rs");
 
@@ -29,7 +29,7 @@ fn fixture_devices() {
         board.soc_mut().bus_mut().read32(&(), 0x20000000).unwrap(),
         0x2a0b
     );
-    assert!(board.bus_devices()[0].ever_routed);
+    assert!(board.bus_components()[0].ever_routed);
     let err = run("'24c02,scl=PA0,sda=PA1'").err().unwrap();
     assert!(
         err.starts_with("component 24c02@0x50,scl=PA0,sda=PA1: "),

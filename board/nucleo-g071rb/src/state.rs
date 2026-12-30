@@ -11,7 +11,7 @@ const SCHEMA_VERSION: u32 = 10;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoG071rbState {
-    devices: Vec<(crate::BusDeviceSpec, u8)>,
+    devices: Vec<(crate::BusComponentSpec, u8)>,
     soc: Stm32g071State,
     host_drive_mask: u64,
     host_drive_level: u64,

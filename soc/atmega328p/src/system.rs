@@ -19,7 +19,7 @@ use crate::gpio::AvrGpio;
 use crate::interrupt;
 use crate::spi::AvrSpi;
 use crate::timer::{Timer8, Timer16, TimerBase, TimerIrq};
-use crate::twi::{AvrTwi, EmptyBus, TwiBusModel};
+use crate::twi::{AvrTwi, EmptyBus, I2cBus};
 use crate::usart::{AvrUsart, RxEnqueue, RxFrame};
 use crate::watchdog::AvrWatchdog;
 
@@ -182,7 +182,7 @@ pub struct Atmega328pSystem {
     pub wdt: AvrWatchdog,
     /// Device model on the TWI/I2C bus. Defaults to an empty bus (all NACKs);
     /// tests inject a slave model via [`Atmega328pSystem::set_twi_bus`].
-    twi_bus: Box<dyn TwiBusModel>,
+    twi_bus: Box<dyn I2cBus>,
     /// Host model state cannot be serialized. True after set_twi_bus.
     custom_twi_bus: bool,
     pub current_tick: Tick,
@@ -307,7 +307,7 @@ impl Atmega328pSystem {
 
     /// Inject the device model present on the TWI/I2C bus (replaces the default
     /// empty bus). Used to wire a simulated slave for firmware tests.
-    pub fn set_twi_bus(&mut self, bus: Box<dyn TwiBusModel>) {
+    pub fn set_twi_bus(&mut self, bus: Box<dyn I2cBus>) {
         self.twi_bus = bus;
         self.custom_twi_bus = true;
     }

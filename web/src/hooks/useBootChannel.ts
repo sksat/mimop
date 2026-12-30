@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from "react";
 import { boardSoc, type BootConfig, type LiveBoot, type MmioPolicy } from "../boot/bootConfig";
-import type { BusDeviceInfo } from "../connected/busDevices";
+import type { BusComponentInfo } from "../connected/busComponents";
 import type { Board } from "../wasm";
 import type { SessionCommand, EventPayload } from "../session/protocol";
 import type { BootSession } from "./useBootSettings";
@@ -10,7 +10,7 @@ type BootEvent = Extract<EventPayload, { type: "boot_config" }>;
 /** Worker boot settings, including the initial session replay and command acknowledgments. */
 export function useBootChannel(send: (command: SessionCommand) => void, session: React.RefObject<BootSession | undefined>) {
   const [bootConfig, setBootConfig] = useState<BootConfig>({ mmio: "strict", bootRom: null, components: [] });
-  const [bus, setBus] = useState<{ supported: boolean; devices: BusDeviceInfo[] }>({ supported: false, devices: [] });
+  const [bus, setBus] = useState<{ supported: boolean; devices: BusComponentInfo[] }>({ supported: false, devices: [] });
   // Keeps the rejected list with its message so a later request for other
   // components can tell a fresh rejection from a stale one.
   const [componentError, setComponentError] = useState<{ message: string; specs: string[] } | null>(null);
@@ -118,8 +118,8 @@ export function useBootChannel(send: (command: SessionCommand) => void, session:
   }, [send]);
 
   return { bootConfig, bootConfigReady, bootSettingBusy, liveBoot, mmioWarnings, bootNotice,
-    busDevices: { ...bus, error: componentError?.message ?? null, errorFor: componentError?.specs ?? null }, acceptedComponentSpecs,
-    acceptDevices: ({ supported, devices }: Extract<EventPayload, { type: "bus_devices" }>) => setBus({ supported, devices }),
+    busComponents: { ...bus, error: componentError?.message ?? null, errorFor: componentError?.specs ?? null }, acceptedComponentSpecs,
+    acceptDevices: ({ supported, devices }: Extract<EventPayload, { type: "bus_components" }>) => setBus({ supported, devices }),
     join(snapshot: import("../session/transport").ConnectSnapshot) {
       awaitingInitial.current = false;
       replayRemaining.current = 0;

@@ -3,7 +3,7 @@ use crate::gpio::runtime::DeviceState;
 use mimop_core::{
     board::BoardSystem,
     board_io::{BoardInput, BoardSignals},
-    bus_device::{BusDeviceSpec, MAX_BUS_DEVICES},
+    bus_component::{BusComponentSpec, MAX_BUS_COMPONENTS},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -14,7 +14,7 @@ use std::{
 pub const MAX_CONTROLS: usize = 8;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ComponentSpec {
-    Bus(BusDeviceSpec),
+    Bus(BusComponentSpec),
     Led(Control),
     Button(Control),
     Joystick(Control),
@@ -124,11 +124,13 @@ pub fn attach_components<B: BoardInput + BoardSignals + BoardSystem + ?Sized>(
     for component in components {
         if let ComponentSpec::Bus(spec) = component {
             buses += 1;
-            if buses > MAX_BUS_DEVICES {
-                return Err(format!("at most {MAX_BUS_DEVICES} bus components allowed"));
+            if buses > MAX_BUS_COMPONENTS {
+                return Err(format!(
+                    "at most {MAX_BUS_COMPONENTS} bus components allowed"
+                ));
             }
             board
-                .attach_bus_device(spec)
+                .attach_bus_component(spec)
                 .map_err(|e| format!("component {spec}: {e}"))?;
         }
     }
@@ -141,7 +143,7 @@ pub fn attach_components<B: BoardInput + BoardSignals + BoardSystem + ?Sized>(
     let caps = board.input_capabilities();
     let mut names = HashSet::new();
     let mut used = HashSet::new();
-    for dev in board.bus_devices() {
+    for dev in board.bus_components() {
         for (_, pin) in dev.spec.pins {
             if let Some(n) = board.pin_by_name(&pin) {
                 used.insert(n);

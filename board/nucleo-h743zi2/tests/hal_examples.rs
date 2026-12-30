@@ -2,9 +2,9 @@ use mimop_core::{board::BoardSystem, state::SaveState, time::Tick};
 use mimop_nucleo_h743zi2::NucleoH743zi2System as Board;
 use mimop_stm32h743::{
     gpio::{PortId, reg},
-    i2c::{I2cDeviceModel, I2cId::*},
+    i2c::{I2cComponent, I2cId::*},
     spi::{
-        SpiDeviceModel,
+        SpiComponent,
         SpiId::{self, *},
     },
     usart::UsartId,
@@ -349,7 +349,7 @@ fn same_run(b: &Board, mut copy: Board) {
 }
 
 fn spi_regs(b: &Board, id: SpiId) -> (&[u8], Option<(u8, bool)>) {
-    let SpiDeviceModel::RegisterFile { regs, command } = &b.spi_port(id).devices()[0].model else {
+    let SpiComponent::RegisterFile { regs, command } = &b.spi_port(id).components()[0].model else {
         panic!()
     };
     (regs.as_flattened(), *command)
@@ -365,7 +365,7 @@ fn bus_spi() {
     ] {
         let mut b = boot(elf);
         let cs = (id == Spi1).then_some((PortId::A, 4));
-        b.attach_spi_device(id, SpiDeviceModel::register_file(), cs);
+        b.attach_spi_component(id, SpiComponent::register_file(), cs);
         let mut ends = Vec::new();
         let mut copy = None;
         let mut selections = 0;
@@ -373,7 +373,7 @@ fn bus_spi() {
         while b.soc().current_tick().0 < 8000 {
             let due = b.soc().bus().next_event();
             assert!(b.step_one(), "{}", b.debug_summary());
-            let selected = b.spi_port(id).devices()[0].selected;
+            let selected = b.spi_port(id).components()[0].selected;
             if selected && !active && b.soc().bus().next_event().is_some() {
                 selections += 1;
             }
@@ -398,7 +398,7 @@ fn bus_spi() {
             }
             assert_eq!(&regs[..6], &[1, 2, 3, 4, 5, 6]);
             assert_eq!(command, None);
-            assert!(!b.spi_port(id).devices()[0].selected);
+            assert!(!b.spi_port(id).components()[0].selected);
         } else {
             assert!(ends.len() >= 6);
             assert_eq!(&regs[17..19], &[0x22, 0x33]);
@@ -419,7 +419,7 @@ fn bus_spi() {
 fn bus_spi_dma() {
     let Some(f) = firmware() else { return };
     let mut b = boot(&f.spi_dma);
-    b.attach_spi_device(Spi2, SpiDeviceModel::register_file(), None);
+    b.attach_spi_component(Spi2, SpiComponent::register_file(), None);
     let mut ends = Vec::new();
     let mut sent = Vec::new();
     while ends.len() < 10 && b.soc().current_tick().0 < 300_000 {
@@ -466,20 +466,20 @@ fn bus_spi_dma() {
 fn bus_i2c() {
     let Some(f) = firmware() else { return };
     let mut b = boot(&f.i2c);
-    let mut dev = I2cDeviceModel::register_file(0x76);
-    let I2cDeviceModel::RegisterFile { regs, .. } = &mut dev else {
+    let mut dev = I2cComponent::register_file(0x76);
+    let I2cComponent::RegisterFile { regs, .. } = &mut dev else {
         panic!()
     };
     regs[0x11] = 0xbe;
-    b.attach_i2c_device(I2c1, dev);
+    b.attach_i2c_component(I2c1, dev);
     run(&mut b, 20_000);
     assert_af(&b, PortId::B, &[8, 9], 4);
     let copy = replay_from(&b);
     for _ in 0..40000 {
         assert!(b.step_one(), "{}", b.debug_summary());
         if matches!(
-            b.i2c_port(I2c1).devices()[0],
-            I2cDeviceModel::RegisterFile { pointer: 18, .. }
+            b.i2c_port(I2c1).components()[0],
+            I2cComponent::RegisterFile { pointer: 18, .. }
         ) && b.soc().cpu().r[..13].contains(&0xbe)
         {
             same_run(&b, copy);
@@ -502,13 +502,13 @@ fn bus_i2c4_bdma() {
     const SRAM4: u32 = 0x3800_0000;
     let Some(f) = firmware() else { return };
     let mut b = boot(&f.i2c4_bdma);
-    let mut device = I2cDeviceModel::register_file(0x5d);
-    if let I2cDeviceModel::RegisterFile { regs, .. } = &mut device {
+    let mut device = I2cComponent::register_file(0x5d);
+    if let I2cComponent::RegisterFile { regs, .. } = &mut device {
         for (reg, value) in regs[0x42..0x4c].iter_mut().zip(0xbe..0xc8) {
             *reg = value;
         }
     }
-    b.attach_i2c_device(I2c4, device);
+    b.attach_i2c_component(I2c4, device);
     run(&mut b, 10_000);
     assert_af(&b, PortId::D, &[12, 13], 4);
     // STOPIE is already armed for the setup write. Its handler never returns.
@@ -544,7 +544,7 @@ fn bus_i2c4_bdma() {
         mimop_stm32h743::sleep::PowerState::StopRunD3
     );
     same_run(&b, copy);
-    let I2cDeviceModel::RegisterFile { regs, .. } = &b.i2c_port(I2c4).devices()[0] else {
+    let I2cComponent::RegisterFile { regs, .. } = &b.i2c_port(I2c4).components()[0] else {
         panic!()
     };
     assert_eq!(regs[0x41], 0xe4);

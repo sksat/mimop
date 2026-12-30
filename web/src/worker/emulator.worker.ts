@@ -1,5 +1,5 @@
 import { usbInputs } from "../recording/usb";
-import { parseBusDevices } from "../connected/busDevices";
+import { parseBusComponents } from "../connected/busComponents";
 import type { BoardInputAction, GpioSnapshot, SpeedTarget } from "../session/protocol";
 import type { WorkerCommand, WorkerEvent } from "./protocol";
 import { createPressQueue, MIN_PRESS_SECONDS } from "./presses";
@@ -19,10 +19,10 @@ function snapshotError(error: unknown) {
 export interface EmulatorBridgeLike {
   set_boot_rom?(data: Uint8Array): string;
   clear_boot_rom?(): void;
-  bus_device_support?(): boolean;
+  bus_component_support?(): boolean;
   set_components?(specs: string): void;
   changed_frame?(): Uint8Array | undefined;
-  bus_devices_json?(): string;
+  bus_components_json?(): string;
   set_mmio_policy?(policy: string): void;
   boot_info_json?(): string;
   mmio_policy?(): string | undefined;
@@ -189,12 +189,12 @@ export function createHandler(
     post({ type: "frame", width: header.getUint16(0,true), height: header.getUint16(2,true), flags: data[4], epoch: generation, buffer }, [buffer]);
   }
   let hasDevices = false;
-  function postBusDevices(force = false) {
+  function postBusComponents(force = false) {
     pollFrame();
     if (!emu || (!force && !hasDevices)) return;
-    const supported = emu.bus_device_support?.() ?? false;
-    const devices = supported && hasDevices ? parseBusDevices(emu.bus_devices_json!()) : [];
-    post({ type: "bus_devices", epoch: generation, supported, devices });
+    const supported = emu.bus_component_support?.() ?? false;
+    const devices = supported && hasDevices ? parseBusComponents(emu.bus_components_json!()) : [];
+    post({ type: "bus_components", epoch: generation, supported, devices });
   }
   function postBootConfig() {
     if (!emu?.config_json || !emu.boot_info_json) return;
@@ -280,7 +280,7 @@ export function createHandler(
     get generation() { return generation; }, set generation(value) { generation = value; },
     get lastGoodElf() { return lastGoodElf; },
     get bootRomBytes() { return bootRomBytes; },
-    postBootConfig, postBusDevices, pollMmioWarnings, resetWarningCursor: () => { warningCursor = 0; },
+    postBootConfig, postBusComponents, pollMmioWarnings, resetWarningCursor: () => { warningCursor = 0; },
     get running() { return running; },
     get timerId() { return timerId; }, set timerId(value) { timerId = value; },
     get targetSpeed() { return targetSpeed; },
@@ -598,7 +598,7 @@ export function createHandler(
     drainUart();
     drainRtt();
     pollMmioWarnings();
-    postBusDevices(forceDevices);
+    postBusComponents(forceDevices);
     post({
       type: "state",
       ...readState(),
@@ -655,7 +655,7 @@ export function createHandler(
       presses.flush();
       drainUart();
       drainRtt();
-      postBusDevices();
+      postBusComponents();
       post({
         type: "state",
         tick: tickAfter,
@@ -681,7 +681,7 @@ export function createHandler(
       presses.flush();
       drainUart();
       drainRtt();
-      postBusDevices();
+      postBusComponents();
       post({
         type: "state",
         tick: tickAfter,
@@ -705,7 +705,7 @@ export function createHandler(
     if (wallSinceLastState >= STATE_INTERVAL_MS || speed !== undefined) {
       drainUart();
       drainRtt();
-      postBusDevices();
+      postBusComponents();
       post({
         type: "state",
         tick: tickAfter,
@@ -817,7 +817,7 @@ export function createHandler(
         rtt: emu.is_rp2040() ? emu.has_rtt() : null,
       });
       postBootConfig();
-      postBusDevices(true);
+      postBusComponents(true);
       // Send initial state so UI can show tick=0, LED=OFF etc.
       post({
         type: "state",
@@ -873,7 +873,7 @@ export function createHandler(
           inputCapabilities = inputs;
           post({ type: "init_done", sysClkHz: cachedSysClkHz, inputs });
           postBootConfig();
-          postBusDevices(true);
+          postBusComponents(true);
         } catch (e) {
           post({ type: "error", message: String(e) });
         }

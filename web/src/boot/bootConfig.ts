@@ -1,4 +1,4 @@
-import { componentFlags, MAX_BUS_DEVICES, MAX_CONTROLS, MAX_SPEC_LENGTH, validComponentSpecs } from "../connected/specs.ts";
+import { componentFlags, MAX_BUS_COMPONENTS, MAX_CONTROLS, MAX_SPEC_LENGTH, validComponentSpecs } from "../connected/specs.ts";
 import type { Board } from "../wasm";
 
 export type MmioPolicy = "strict" | "lenient";
@@ -56,7 +56,7 @@ export function replayFlags(live?: LiveBoot | null): string {
 export interface BootLinkSettings { components?: string[]; mmio?: MmioPolicy; boot?: "rom"; rom?: string }
 export function validateV3BootSettings(settings: BootLinkSettings): void {
   const components = settings.components ?? [];
-  if (!validComponentSpecs(components)) throw new Error(`Invalid components in shared link (up to ${MAX_BUS_DEVICES} bus components and ${MAX_CONTROLS} controls of ${MAX_SPEC_LENGTH} characters each).`);
+  if (!validComponentSpecs(components)) throw new Error(`Invalid components in shared link (up to ${MAX_BUS_COMPONENTS} bus components and ${MAX_CONTROLS} controls of ${MAX_SPEC_LENGTH} characters each).`);
   if (!components.length && settings.mmio === undefined && settings.boot === undefined) throw new Error("A v3 link requires boot or MMIO settings or components.");
   if (settings.mmio !== undefined && settings.mmio !== "strict" && settings.mmio !== "lenient") throw new Error("Invalid MMIO policy in shared link.");
   if (settings.boot !== undefined && settings.boot !== "rom") throw new Error("Invalid boot mode in shared link.");

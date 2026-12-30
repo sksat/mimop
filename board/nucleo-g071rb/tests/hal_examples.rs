@@ -163,10 +163,10 @@ fn hal_pwm_registers_before_breakpoint() {
 #[test]
 fn bus_i2c() {
     use mimop_core::state::SaveState;
-    use mimop_stm32g071::i2c::{I2cDeviceModel, I2cId::I2c1, bit::*, reg};
+    use mimop_stm32g071::i2c::{I2cComponent, I2cId::I2c1, bit::*, reg};
     let Some(f) = firmware() else { return };
     let mut b = board(&f.i2c);
-    b.attach_i2c_device(I2c1, I2cDeviceModel::register_file(0x3c));
+    b.attach_i2c_component(I2c1, I2cComponent::register_file(0x3c));
     let mut saved = None;
     // The example reports each result with hprintln!. STM32 boards provide no
     // semihosting service, so stop at the first BKPT 0xAB, after the write.
@@ -192,8 +192,8 @@ fn bus_i2c() {
     let isr = b.soc().bus().peek(I2c1.base() + reg::ISR, 4).unwrap();
     assert_eq!(isr & ISR_NACKF, 0);
     assert!(matches!(
-        b.i2c_port(I2c1).devices()[0],
-        I2cDeviceModel::RegisterFile {
+        b.i2c_port(I2c1).components()[0],
+        I2cComponent::RegisterFile {
             pointer: 0,
             selecting: false,
             ..

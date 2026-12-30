@@ -1,4 +1,4 @@
-use mimop_components::spi_device::{SpiDeviceModel, SpiPort};
+use mimop_components::spi_target::{SpiComponent, SpiPort};
 use mimop_core::{state::RestoreState, time::Tick};
 use mimop_stm32_common::ip::spi::{Controller, Generation, bit::*, reg::*};
 
@@ -8,7 +8,7 @@ use mimop_stm32_common::ip::spi_v2::bit::{
 };
 pub fn loopback() -> SpiPort {
     let mut port = SpiPort::default();
-    port.attach(SpiDeviceModel::Loopback, None);
+    port.attach(SpiComponent::Loopback, None);
     port
 }
 
@@ -148,7 +148,7 @@ pub fn unsupported_modes<I: Generation>(mut spi: Controller<I>) {
 
 pub fn register_transaction<I: Generation>(mut spi: Controller<I>) {
     let mut port = SpiPort::default();
-    port.attach(SpiDeviceModel::register_file(), Some(7));
+    port.attach(SpiComponent::register_file(), Some(7));
     let mut now = Tick(0);
     // stm32g0xx-hal and stm32l4xx-hal select byte RXNE before SPE.
     // stm32f4xx-hal configures the master before enabling it separately.

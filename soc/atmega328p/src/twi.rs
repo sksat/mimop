@@ -29,7 +29,7 @@
 //! transmitter and master receiver modes.
 //!
 //! Bus partner model:
-//!   The device(s) on the bus are represented by an injected [`TwiBusModel`].
+//!   The device(s) on the bus are represented by an injected [`I2cBus`].
 //!   Tests provide a model that decides whether an addressed slave responds
 //!   (ACK) and what data it returns on master reads. This keeps the emulator
 //!   deterministic and lets tests drive the full transaction.
@@ -99,7 +99,7 @@ pub enum TwiResponse {
 ///
 /// The default implementation models an empty bus (every address NACKs and
 /// reads return 0xFF, mirroring an idle pulled-up SDA line).
-pub trait TwiBusModel {
+pub trait I2cBus {
     /// Called when the master transmits SLA+W (a write address). `addr` is the
     /// 7-bit slave address. Returns whether a slave acknowledges.
     fn on_address_write(&mut self, addr: u8) -> TwiResponse;
@@ -159,7 +159,7 @@ impl MemSlave {
     }
 }
 
-impl TwiBusModel for MemSlave {
+impl I2cBus for MemSlave {
     fn on_address_write(&mut self, addr: u8) -> TwiResponse {
         if addr == self.addr {
             self.written.clear();
@@ -209,7 +209,7 @@ impl TwiBusModel for MemSlave {
 #[derive(Debug, Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct EmptyBus;
 
-impl TwiBusModel for EmptyBus {
+impl I2cBus for EmptyBus {
     fn on_address_write(&mut self, _addr: u8) -> TwiResponse {
         TwiResponse::Nack
     }
@@ -300,7 +300,7 @@ impl AvrTwi {
     }
 
     /// Advance exactly `n` clocks, OR-ing completion events.
-    pub fn advance(&mut self, n: u64, model: &mut dyn TwiBusModel) -> bool {
+    pub fn advance(&mut self, n: u64, model: &mut dyn I2cBus) -> bool {
         if self.tick_idle() {
             return false;
         }
@@ -415,7 +415,7 @@ impl AvrTwi {
     ///
     /// `model` is the bus device model that decides ACK/NACK and read data.
     /// Returns true if an action completed on this tick (TWINT newly set).
-    pub fn tick(&mut self, model: &mut dyn TwiBusModel) -> bool {
+    pub fn tick(&mut self, model: &mut dyn I2cBus) -> bool {
         if !self.enabled() || self.action == PendingAction::None {
             return false;
         }
@@ -599,7 +599,7 @@ mod tests {
 
     /// Run `tick` until the in-flight action completes (TWINT set), with a
     /// bounded budget. Panics if it does not complete.
-    fn run_action(twi: &mut AvrTwi, model: &mut dyn TwiBusModel) {
+    fn run_action(twi: &mut AvrTwi, model: &mut dyn I2cBus) {
         for _ in 0..1000 {
             if twi.tick(model) {
                 return;
@@ -613,14 +613,14 @@ mod tests {
     }
 
     /// Issue a START and run it to completion.
-    fn do_start(twi: &mut AvrTwi, model: &mut dyn TwiBusModel) {
+    fn do_start(twi: &mut AvrTwi, model: &mut dyn I2cBus) {
         // TWCR = TWINT | TWSTA | TWEN.
         twi.io_write(TWCR_ADDR, (1 << TWINT) | (1 << TWSTA) | (1 << TWEN));
         run_action(twi, model);
     }
 
     /// Load TWDR with `byte` and clock it out (TWCR = TWINT | TWEN [+ TWEA]).
-    fn do_transfer(twi: &mut AvrTwi, model: &mut dyn TwiBusModel, byte: u8, twea: bool) {
+    fn do_transfer(twi: &mut AvrTwi, model: &mut dyn I2cBus, byte: u8, twea: bool) {
         twi.io_write(TWDR_ADDR, byte);
         let mut ctrl = (1 << TWINT) | (1 << TWEN);
         if twea {
@@ -631,7 +631,7 @@ mod tests {
     }
 
     /// Clock in a received byte in master-receiver mode (no TWDR load).
-    fn do_receive(twi: &mut AvrTwi, model: &mut dyn TwiBusModel, twea: bool) {
+    fn do_receive(twi: &mut AvrTwi, model: &mut dyn I2cBus, twea: bool) {
         let mut ctrl = (1 << TWINT) | (1 << TWEN);
         if twea {
             ctrl |= 1 << TWEA;

@@ -1,15 +1,15 @@
-use mimop_components::spi_device::{SpiDeviceModel, SpiPort};
+use mimop_components::spi_target::{SpiComponent, SpiPort};
 use mimop_stm32_common::ip::spi_cs::ChipSelects;
 
 #[test]
 fn only_changed_attached_pins_are_published() {
     let mut pins = ChipSelects::default();
     let mut port = SpiPort::default();
-    port.attach(SpiDeviceModel::Loopback, None);
+    port.attach(SpiComponent::Loopback, None);
     pins.rebuild(&[port.clone()]);
     assert_eq!(pins.ports(), 0);
-    port.attach(SpiDeviceModel::Loopback, Some(19));
-    port.attach(SpiDeviceModel::Loopback, Some(22));
+    port.attach(SpiComponent::Loopback, Some(19));
+    port.attach(SpiComponent::Loopback, Some(22));
     port.set_cs_level(22, false);
     pins.rebuild(&[port]);
     assert_eq!(pins.ports(), 2);

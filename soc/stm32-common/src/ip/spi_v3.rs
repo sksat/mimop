@@ -2,7 +2,7 @@
 //! changes and at next_event. Pin routing and hardware NSS belong to the SoC.
 //! Unlike V1/V2, clearing SPE aborts even the active frame and flushes both
 //! FIFOs. IFCR owns the latched status flags independently of that reset.
-pub use crate::ip::spi::SpiPeer;
+pub use crate::ip::spi::SpiBus;
 use crate::ip::{merge, spi::engine};
 use mimop_core::{
     state::{RestoreState, StateError},
@@ -609,7 +609,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         });
     }
 
-    pub fn sync(&mut self, now: Tick, peer: &mut impl SpiPeer) {
+    pub fn sync(&mut self, now: Tick, peer: &mut impl SpiBus) {
         while self.next_event().is_some_and(|end| end <= now) {
             let frame = self.active.take().unwrap();
             let reply =

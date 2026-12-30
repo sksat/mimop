@@ -111,8 +111,8 @@ describe("useBootChannel", () => {
     const specs = ["24c02,scl=PZ6,sda=PB7"];
     act(() => { expect(result.current.change({ type: "set_components", specs }, undefined, true)).toBe(true); });
     act(() => result.current.acceptError("unknown pin PZ6"));
-    expect(result.current.busDevices).toMatchObject({ error: "unknown pin PZ6", errorFor: specs });
+    expect(result.current.busComponents).toMatchObject({ error: "unknown pin PZ6", errorFor: specs });
     act(() => result.current.init("nucleo-f411re"));
-    expect(result.current.busDevices).toMatchObject({ error: null, errorFor: null });
+    expect(result.current.busComponents).toMatchObject({ error: null, errorFor: null });
   });
 });

@@ -5,8 +5,8 @@ use mimop_stm32f4::{
     f446::Stm32f446Bus as Bus,
     f446::Stm32f446System as System,
     gpio::PortId,
-    i2c::{I2cDeviceModel, I2cId},
-    spi::{SpiDeviceModel, SpiId},
+    i2c::{I2cComponent, I2cId},
+    spi::{SpiComponent, SpiId},
 };
 const SPI_COUNT: usize = 4;
 include!("support/spi_i2c.rs");

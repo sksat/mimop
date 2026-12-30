@@ -15,7 +15,7 @@ struct NucleoState<S> {
     host_adc: [Option<u32>; 16],
     button_pressed: bool,
     next_rx_start: u64,
-    devices: Vec<(mimop_core::bus_device::BusDeviceSpec, u8)>,
+    devices: Vec<(mimop_core::bus_component::BusComponentSpec, u8)>,
 }
 
 impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
@@ -100,7 +100,7 @@ mod format_tests {
         use mimop_core::board_io::BoardInput;
         let mut source = NucleoF411reSystem::new();
         source
-            .attach_bus_device(&"24c02,scl=PB8,sda=PB9".parse().unwrap())
+            .attach_bus_component(&"24c02,scl=PB8,sda=PB9".parse().unwrap())
             .unwrap();
         let mut target = source.fork().unwrap();
         let before = target.save_state().unwrap();

@@ -7,7 +7,7 @@ import { useSharedBootGate } from "./useSharedBootGate";
 const info = { soc: "rp2040" as const, sha256: "a".repeat(64), known: null, version: 3, stepping: "B2" };
 const romLink = { v: 3, board: "pico", boot: "rom", rom: info.sha256 } as SharedState;
 function setup(link: SharedState, config: BootConfig = { mmio: "strict", components: [], bootRom: null }, rom: { bytes: Uint8Array; info: typeof info } | null = null) {
-  const emu = { wasmReady: true, bootConfigReady: true, bootConfig: config, acceptedComponentSpecs: null as { requested: string[]; canonical: string[] } | null, busDevices: { supported: true, devices: [], error: null as string | null, errorFor: null as string[] | null }, setComponents: vi.fn(), setMmioPolicy: vi.fn(), setBootRom: vi.fn(), clearBootRom: vi.fn() };
+  const emu = { wasmReady: true, bootConfigReady: true, bootConfig: config, acceptedComponentSpecs: null as { requested: string[]; canonical: string[] } | null, busComponents: { supported: true, devices: [], error: null as string | null, errorFor: null as string[] | null }, setComponents: vi.fn(), setMmioPolicy: vi.fn(), setBootRom: vi.fn(), clearBootRom: vi.fn() };
   const session = { speed: 1, setSpeed: vi.fn(), components: [], mmio: "strict" as const, rom, apply: vi.fn() };
   const hook = renderHook(() => useSharedBootGate(link, emu, session));
   return { ...hook, emu, session };
@@ -111,7 +111,7 @@ it("opens a link whose components the bridge rejects, without them, and reports 
   const { emu, result, rerender } = setup(link);
   expect(emu.setComponents).toHaveBeenCalledWith(link.components);
   expect(result.current.incomingToApply).toBeUndefined();
-  emu.busDevices = { ...emu.busDevices, supported: false, error: "pico does not support bus components", errorFor: link.components! };
+  emu.busComponents = { ...emu.busComponents, supported: false, error: "pico does not support bus components", errorFor: link.components! };
   rerender();
   expect(result.current.incomingToApply).toBe(link);
   expect(result.current.componentsRejected).toBe("pico does not support bus components");
@@ -130,7 +130,7 @@ it("clears earlier wiring before a plain firmware link but leaves state links al
 it("asks for a link's components even when the panel shows an earlier error", () => {
   const link: SharedState = { v: 3, board: "blue-pill", components: ["24c02@0x50,scl=PB6,sda=PB7"] };
   const config: BootConfig = { mmio: "strict", bootRom: null, components: [] };
-  const emu = { wasmReady: true, bootConfigReady: true, bootConfig: config, acceptedComponentSpecs: null as { requested: string[]; canonical: string[] } | null, busDevices: { supported: true, devices: [], error: "unknown pin PZ9" as string | null, errorFor: ["24c02,scl=PZ9,sda=PB7"] as string[] | null }, setComponents: vi.fn(), setMmioPolicy: vi.fn(), setBootRom: vi.fn(), clearBootRom: vi.fn() };
+  const emu = { wasmReady: true, bootConfigReady: true, bootConfig: config, acceptedComponentSpecs: null as { requested: string[]; canonical: string[] } | null, busComponents: { supported: true, devices: [], error: "unknown pin PZ9" as string | null, errorFor: ["24c02,scl=PZ9,sda=PB7"] as string[] | null }, setComponents: vi.fn(), setMmioPolicy: vi.fn(), setBootRom: vi.fn(), clearBootRom: vi.fn() };
   const session = { speed: 1, setSpeed: vi.fn(), components: [], mmio: "strict" as const, rom: null, apply: vi.fn() };
   const { result, rerender } = renderHook(() => useSharedBootGate(link, emu, session));
   expect(emu.setComponents).toHaveBeenCalledWith(link.components);
@@ -147,7 +147,7 @@ it("clears the tab's earlier components before opening a link whose components a
   const config: BootConfig = { mmio: "strict", bootRom: null, components: ["24c02@0x50,scl=PB6,sda=PB7"] };
   const { emu, result, rerender } = setup(link, config);
   expect(emu.setComponents).toHaveBeenLastCalledWith(link.components);
-  emu.busDevices = { ...emu.busDevices, error: "unknown pin PZ6", errorFor: link.components! };
+  emu.busComponents = { ...emu.busComponents, error: "unknown pin PZ6", errorFor: link.components! };
   rerender();
   expect(result.current.componentsRejected).toBe("unknown pin PZ6");
   expect(emu.setComponents).toHaveBeenLastCalledWith([]);

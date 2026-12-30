@@ -4,7 +4,7 @@ import { Nucleo64Board } from "./Nucleo64Board";
 import { Nucleo144Board } from "./Nucleo144Board";
 import { BluePillBoard } from "./BluePillBoard";
 import { ComponentPins } from "./ComponentPins";
-import { componentPins, headerSignal } from "../../connected/busDevices";
+import { componentPins, headerSignal } from "../../connected/busComponents";
 
 it("names the pins only and marks pending aliases and live canonical pins on Arduino headers", () => {
   const specs = ["24c02,scl=D15,sda=PB9"];

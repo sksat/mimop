@@ -50,7 +50,7 @@ pub(crate) fn restore_controls<
     layout: &str,
 ) -> Result<Vec<ComponentSpec>, String> {
     let mut buses = target
-        .bus_devices()
+        .bus_components()
         .into_iter()
         .map(|d| ComponentSpec::Bus(d.spec));
     let mut components = Vec::new();

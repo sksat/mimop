@@ -1032,41 +1032,41 @@ impl<C: F4Chip> Stm32f4System<C> {
     }
 
     /// Instance connection without AF checks. GPIO chip select is active low.
-    pub fn attach_spi_device(
+    pub fn attach_spi_component(
         &mut self,
         id: crate::spi::SpiId,
-        model: crate::spi::SpiDeviceModel,
+        model: crate::spi::SpiComponent,
         cs: Option<(crate::gpio::PortId, usize)>,
     ) -> usize {
-        self.bus.attach_spi_device(id, model, cs)
+        self.bus.attach_spi_component(id, model, cs)
     }
-    pub fn attach_spi_device_routed(
+    pub fn attach_spi_component_routed(
         &mut self,
         id: crate::spi::SpiId,
-        model: crate::spi::SpiDeviceModel,
+        model: crate::spi::SpiComponent,
         cs: Option<crate::gpio::Pad>,
         pads: crate::spi::SpiPads,
     ) -> usize {
-        self.bus.attach_spi_device_routed(id, model, cs, pads)
+        self.bus.attach_spi_component_routed(id, model, cs, pads)
     }
-    pub fn attach_i2c_device_routed(
+    pub fn attach_i2c_component_routed(
         &mut self,
         id: crate::i2c::I2cId,
-        model: crate::i2c::I2cDeviceModel,
+        model: crate::i2c::I2cComponent,
         pads: (crate::gpio::Pad, crate::gpio::Pad),
     ) -> usize {
-        self.bus.attach_i2c_device_routed(id, model, pads)
+        self.bus.attach_i2c_component_routed(id, model, pads)
     }
     pub fn spi_port(&self, id: crate::spi::SpiId) -> &crate::spi::SpiPort {
         self.bus.spi_port(id)
     }
     /// Instance connection without AF checks.
-    pub fn attach_i2c_device(
+    pub fn attach_i2c_component(
         &mut self,
         id: crate::i2c::I2cId,
-        model: crate::i2c::I2cDeviceModel,
+        model: crate::i2c::I2cComponent,
     ) -> usize {
-        self.bus.attach_i2c_device(id, model)
+        self.bus.attach_i2c_component(id, model)
     }
     pub fn i2c_port(&self, id: crate::i2c::I2cId) -> &crate::i2c::I2cPort {
         self.bus.i2c_port(id)

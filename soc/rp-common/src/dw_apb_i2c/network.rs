@@ -1,9 +1,8 @@
 //! Two independent RP I2C buses, optionally joined through GPIO FUNCSEL=3.
 use super::*;
 use mimop_components::i2c_bus::{
-    Bus,
     Event::{self, *},
-    Owner, Reply,
+    I2cBus, Owner, Reply,
 };
 use mimop_core::board_io::{I2cResult, I2cTransfer, InputError};
 use serde::{Deserialize, Serialize};
@@ -21,7 +20,7 @@ pub struct Network {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Line {
-    bus: Bus,
+    bus: I2cBus,
     external: Option<External>,
     addressed: bool,
     reading: bool,
@@ -76,7 +75,7 @@ impl Network {
         self.wire
             .is_some_and(|pins| pins.iter().all(|p| mask & (1 << p) != 0))
     }
-    pub fn port(&mut self, index: usize) -> &mut mimop_components::i2c_device::I2cPort {
+    pub fn port(&mut self, index: usize) -> &mut mimop_components::i2c_target::I2cPort {
         &mut self.lines[index].bus.port
     }
     pub fn due(&self) -> u64 {

@@ -1,6 +1,6 @@
 //! A single set of SDA/SCL lines. Address and data include their ninth clock.
 //! ACK from the reader is delivered at that same boundary.
-use crate::i2c_device::I2cPort;
+use crate::i2c_target::I2cPort;
 use Event::*;
 use serde::{Deserialize, Serialize};
 
@@ -28,7 +28,7 @@ pub enum Owner {
 }
 
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
-pub struct Bus {
+pub struct I2cBus {
     pub port: I2cPort,
     owner: Option<Owner>,
     phase: Option<Event>,
@@ -38,7 +38,7 @@ pub struct Bus {
     credit: u64,
 }
 
-impl Bus {
+impl I2cBus {
     #[inline]
     pub fn claim(&mut self, owner: Owner, ticks: u32, hz: u32) -> Result<(), &'static str> {
         if self.owner.is_some() {
@@ -129,7 +129,7 @@ impl Bus {
     }
 }
 
-impl mimop_core::state::RestoreState for Bus {
+impl mimop_core::state::RestoreState for I2cBus {
     fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         self.port.validate_restored()?;
         if self.deadline.is_some() && self.phase.is_none()

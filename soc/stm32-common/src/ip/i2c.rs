@@ -7,14 +7,14 @@
 //! Call sync before each MMIO access and at next_event. CCR zero stalls
 //! new bus phases. Gating lets the current phase finish, PE clear aborts.
 use crate::ip::merge;
-use mimop_components::i2c_device::I2cPort;
+use mimop_components::i2c_target::I2cPort;
 use mimop_core::{
     state::{RestoreState, StateError},
     time::Tick,
 };
 use serde::{Deserialize, Serialize};
 
-pub trait I2cPeer {
+pub trait I2cBus {
     fn start(&mut self);
     fn address(&mut self, addr7: u8, read: bool) -> bool;
     fn write(&mut self, byte: u8) -> bool;
@@ -22,7 +22,7 @@ pub trait I2cPeer {
     fn master_ack(&mut self, ack: bool);
     fn stop(&mut self);
 }
-impl I2cPeer for I2cPort {
+impl I2cBus for I2cPort {
     fn start(&mut self) {
         self.start()
     }
@@ -254,7 +254,7 @@ impl I2c {
             }
         }
     }
-    pub fn sync(&mut self, now: Tick, peer: &mut impl I2cPeer) {
+    pub fn sync(&mut self, now: Tick, peer: &mut impl I2cBus) {
         while let Some(at) = self.due.filter(|t| *t <= now) {
             self.due = None;
             match self.phase.take().unwrap() {

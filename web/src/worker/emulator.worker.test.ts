@@ -2092,7 +2092,7 @@ describe("bus devices with the wasm bridge", () => {
       handle({ type: "init", board: "nucleo-f411re" });
       handle({ type: "set_components", specs: [spec] });
       handle({ type: "load_elf", data: stm32Elf() });
-      expect(events).toContainEqual({ type: "bus_devices", supported: true, devices, epoch: 1 });
+      expect(events).toContainEqual({ type: "bus_components", supported: true, devices, epoch: 1 });
       const data = bridge.save_state(false);
       handle({ type: "run" });
       handle({ type: "set_components", specs: [] });
@@ -2101,14 +2101,14 @@ describe("bus devices with the wasm bridge", () => {
       handle({ type: "set_components", specs: ["bad"] });
       expect(events.at(-1)).toMatchObject({ type: "error", message: expect.stringContaining("line 1:") });
       handle({ type: "set_components", specs: [] });
-      expect(events).toContainEqual({ type: "bus_devices", supported: true, devices: [], epoch: 2 });
+      expect(events).toContainEqual({ type: "bus_components", supported: true, devices: [], epoch: 2 });
       handle({ type: "restore_state", data });
-      expect(events).toContainEqual({ type: "bus_devices", supported: true, devices, epoch: 3 });
+      expect(events).toContainEqual({ type: "bus_components", supported: true, devices, epoch: 3 });
       events.length = 0;
       handle({ type: "pause" });
-      expect(events).toContainEqual({ type: "bus_devices", supported: true, devices, epoch: 3 });
+      expect(events).toContainEqual({ type: "bus_components", supported: true, devices, epoch: 3 });
       handle({ type: "reset" });
-      expect(events).toContainEqual({ type: "bus_devices", supported: true, devices, epoch: 4 });
+      expect(events).toContainEqual({ type: "bus_components", supported: true, devices, epoch: 4 });
     } finally { bridge.free(); }
   });
 
@@ -2127,7 +2127,7 @@ describe("bus devices with the wasm bridge", () => {
     const bridge = new EmulatorBridge("arduino-uno");
     try {
       createHandler(event => events.push(event), () => bridge)({ type: "init", board: "arduino-uno" });
-      expect(events).toContainEqual({ type: "bus_devices", supported: false, devices: [], epoch: 0 });
+      expect(events).toContainEqual({ type: "bus_components", supported: false, devices: [], epoch: 0 });
     } finally { bridge.free(); }
   });
 });

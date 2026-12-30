@@ -5,7 +5,7 @@ use mimop_core::{
     time::Tick,
 };
 use mimop_nucleo_l476rg::NucleoL476rgSystem as Board;
-use mimop_stm32l476::spi::{SpiDeviceModel, SpiId::Spi1};
+use mimop_stm32l476::spi::{SpiComponent, SpiId::Spi1};
 use mimop_stm32l476::{gpio::PortId, memory_map::*};
 use mimop_testkit::firmware::{L476HalElfs, build_l476_hal};
 use std::sync::OnceLock;
@@ -176,7 +176,7 @@ fn bus_spi_write() {
     let Some(mut b) = boot(|f| &f.spi_write) else {
         return;
     };
-    b.attach_spi_device(Spi1, SpiDeviceModel::register_file(), None);
+    b.attach_spi_component(Spi1, SpiComponent::register_file(), None);
     let saved = b.save_state().unwrap();
     breakpoint(&mut b, 50_000);
     let mut reference = Board::new();
@@ -185,7 +185,7 @@ fn bus_spi_write() {
         reference.step_one();
     }
     assert_eq!(reference.snapshot(), b.snapshot());
-    let SpiDeviceModel::RegisterFile { command, regs } = &b.spi_port(Spi1).devices()[0].model
+    let SpiComponent::RegisterFile { command, regs } = &b.spi_port(Spi1).components()[0].model
     else {
         panic!()
     };
@@ -198,7 +198,7 @@ fn bus_spi_dma_rxtx() {
     let Some(mut b) = boot(|f| &f.spi_dma_rxtx) else {
         return;
     };
-    b.attach_spi_device(Spi1, SpiDeviceModel::Loopback, None);
+    b.attach_spi_component(Spi1, SpiComponent::Loopback, None);
     let text = mimop_testkit::firmware::replay_rtt_text(&mut b, 100_000);
     assert!(
         text.contains("buf pre: 0x[f0, aa, 0, ff, f]\nbuf post: 0x[f0, aa, 0, ff, f]"),

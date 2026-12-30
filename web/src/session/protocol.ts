@@ -1,4 +1,4 @@
-import type { BusDeviceInfo } from "../connected/busDevices";
+import type { BusComponentInfo } from "../connected/busComponents";
 /** Target emulation speed: a multiplier (e.g. 1.0 = realtime) or "unlimited". */
 import type { InputCapabilities, RecordedAction, RecordedInput } from "../recording/types";
 import type { BootConfig, LiveBoot, MmioPolicy } from "../boot/bootConfig";
@@ -152,7 +152,7 @@ export type EventPayload =
   | { type: "scenario_error"; epoch: number; message: string }
   | { type: "scenario_fatal"; message: string }
   | { type: "init_done"; sysClkHz: number; inputs: InputCapabilities }
-  | { type: "bus_devices"; epoch: number; supported: boolean; devices: BusDeviceInfo[] }
+  | { type: "bus_components"; epoch: number; supported: boolean; devices: BusComponentInfo[] }
   | { type: "boot_config"; epoch?: number; config: BootConfig; live: LiveBoot }
   | { type: "mmio_warnings"; epoch: number; start: number; warnings: string[] }
   | { type: "input_applied"; epoch: number; entry: RecordedInput }

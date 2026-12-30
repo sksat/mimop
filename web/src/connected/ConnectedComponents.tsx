@@ -3,7 +3,7 @@ import type { BoardInputProps } from "../components/board/pinInput";
 import type { GpioSnapshot } from "../session/protocol";
 import { readPinState } from "../components/board/pinState";
 import type { Board } from "../wasm";
-import { modulePins, type BusDeviceInfo } from "./busDevices";
+import { modulePins, type BusComponentInfo } from "./busComponents";
 import { isControl } from "./specs";
 import "./components.css";
 
@@ -23,7 +23,7 @@ interface Props {
   gpio?: GpioSnapshot;
   layout?: ComponentsLayout;
   board: Board;
-  devices: BusDeviceInfo[];
+  devices: BusComponentInfo[];
   config: { components: string[]; controlPins?: Record<string, number> };
   canvas: RefObject<HTMLCanvasElement | null>;
   input: BoardInputProps;

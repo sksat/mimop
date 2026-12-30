@@ -30,7 +30,7 @@ export interface TerminalTail { data: Uint8Array; truncated: boolean }
 // A transport delivers this cut before its subsequent deltas. Snapshot pixels
 // are owned by the client, since the display can mount after delivery.
 export type ConnectSnapshot = Fields<"state"> & Fields<"init_done"> & Fields<"boot_config"> &
-  Fields<"bus_devices"> & Fields<"host_drives"> & Fields<"load_done"> & {
+  Fields<"bus_components"> & Fields<"host_drives"> & Fields<"load_done"> & {
     type: "connect_snapshot";
     sessionId: string;
     epoch: number;

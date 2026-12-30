@@ -244,7 +244,7 @@ fn bus_signals_and_af_numbers_match_xml() {
         }
     }
 
-    use mimop_core::bus_device::BusSignal::*;
+    use mimop_core::bus_component::BusSignal::*;
     let mut bus = BTreeSet::new();
     use mimop_stm32h743::usart::{CTS_PINS, RTS_PINS};
     for (signal, pins) in [("CTS", CTS_PINS), ("RTS", RTS_PINS)] {

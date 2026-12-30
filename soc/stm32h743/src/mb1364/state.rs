@@ -10,7 +10,7 @@ const SCHEMA_VERSION: u32 = 21;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Mb1364State {
-    devices: Vec<(super::BusDeviceSpec, u8)>,
+    devices: Vec<(super::BusComponentSpec, u8)>,
     soc: Stm32h743State,
     host_drive_mask: u64,
     host_adc: [Option<u32>; super::ADC_PADS.len()],

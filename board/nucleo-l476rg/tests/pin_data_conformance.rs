@@ -286,7 +286,7 @@ fn adc_inputs_match_package() {
 
 #[test]
 fn bus_alternate_functions_match_package() {
-    use mimop_core::bus_device::BusSignal::*;
+    use mimop_core::bus_component::BusSignal::*;
     let Some(package) = source("mcu/STM32L476R(C-E-G)Tx.xml") else {
         return;
     };

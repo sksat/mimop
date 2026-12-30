@@ -18,13 +18,13 @@ fn serial_firmware() {
     let run = |chunks: &[u64], restore: bool| {
         let mut b = Board::new();
         b.load_elf(&elf).unwrap();
-        b.attach_spi_device(
+        b.attach_spi_component(
             SpiId::One,
-            SpiDeviceModel::register_file(),
+            SpiComponent::register_file(),
             Some((PortId::A, 4)),
         );
-        b.attach_spi_device(SpiId::Two, SpiDeviceModel::Loopback, None);
-        b.attach_i2c_device(I2cId::One, I2cDeviceModel::eeprom24(80, 256, 8, 1));
+        b.attach_spi_component(SpiId::Two, SpiComponent::Loopback, None);
+        b.attach_i2c_component(I2cId::One, I2cComponent::eeprom24(80, 256, 8, 1));
         let mut n = 0;
         let mut phases = Vec::new();
         let mut due = None;
@@ -37,8 +37,8 @@ fn serial_firmware() {
                 if !dma_checked && b.soc_mut().bus_mut().read8(&(), 0x20000014).unwrap() == 99 {
                     assert!(
                         matches!(
-                            b.i2c_port(I2cId::One).devices()[0],
-                            I2cDeviceModel::Eeprom24 { pointer: 4, .. }
+                            b.i2c_port(I2cId::One).components()[0],
+                            I2cComponent::Eeprom24 { pointer: 4, .. }
                         ),
                         "DMA LAST must NACK byte four"
                     );
@@ -53,8 +53,8 @@ fn serial_firmware() {
                 if let Some(&(start, _)) = phases.first()
                     && now < start + FRAME
                 {
-                    let SpiDeviceModel::RegisterFile { command, .. } =
-                        &b.spi_port(SpiId::One).devices()[0].model
+                    let SpiComponent::RegisterFile { command, .. } =
+                        &b.spi_port(SpiId::One).components()[0].model
                     else {
                         panic!()
                     };
@@ -62,8 +62,8 @@ fn serial_firmware() {
                 }
                 // EEPROM programming waits for STOP after eight SPI frames and seven I2C phases.
                 if matches!(phases.len(), 15 | 16) {
-                    let I2cDeviceModel::Eeprom24 { memory, .. } =
-                        &b.i2c_port(I2cId::One).devices()[0]
+                    let I2cComponent::Eeprom24 { memory, .. } =
+                        &b.i2c_port(I2cId::One).components()[0]
                     else {
                         panic!()
                     };
@@ -86,8 +86,8 @@ fn serial_firmware() {
             let mid_write = restore
                 && !irq_saved
                 && matches!(
-                    b.i2c_port(I2cId::One).devices()[0],
-                    I2cDeviceModel::Eeprom24 {
+                    b.i2c_port(I2cId::One).components()[0],
+                    I2cComponent::Eeprom24 {
                         pointer: 9,
                         pending: Some(_),
                         ..
@@ -112,7 +112,7 @@ fn serial_firmware() {
                 11, 22, 33, 1, 1, 2, 1, 2, 3, 4, 77, 0, 0, 11, 22, 33, 1, 2, 3, 4, 99
             ]
         );
-        let SpiDeviceModel::RegisterFile { regs, .. } = &b.spi_port(SpiId::One).devices()[0].model
+        let SpiComponent::RegisterFile { regs, .. } = &b.spi_port(SpiId::One).components()[0].model
         else {
             panic!()
         };
@@ -123,9 +123,9 @@ fn serial_firmware() {
             b.soc_mut().bus_mut().read32(&(), 0x2000001c).unwrap(),
             0x00665501
         );
-        let I2cDeviceModel::Eeprom24 {
+        let I2cComponent::Eeprom24 {
             memory, pointer, ..
-        } = &b.i2c_port(I2cId::One).devices()[0]
+        } = &b.i2c_port(I2cId::One).components()[0]
         else {
             panic!()
         };
@@ -158,7 +158,7 @@ fn serial_firmware() {
 #[test]
 fn device_resolution() {
     let mut b = Board::new();
-    assert!(b.bus_device_support());
+    assert!(b.bus_component_support());
     for spec in [
         "spi-regs,sck=PA5,mosi=PB15",
         "spi-regs,sck=PA5,mosi=PA7,spi=3",
@@ -167,38 +167,38 @@ fn device_resolution() {
         "24c02,scl=PB8,sda=PD0",
     ] {
         assert!(
-            b.attach_bus_device(&spec.parse().unwrap()).is_err(),
+            b.attach_bus_component(&spec.parse().unwrap()).is_err(),
             "{spec}"
         );
     }
     let ambiguous = "spi-regs,sck=PB3,miso=PB4,mosi=PB5";
     let err = b
-        .attach_bus_device(&ambiguous.parse().unwrap())
+        .attach_bus_component(&ambiguous.parse().unwrap())
         .unwrap_err()
         .to_string();
     assert!(
         err.contains("SPI1 (AF5)") && err.contains("SPI3 (AF6)"),
         "{err}"
     );
-    b.attach_bus_device(&format!("{ambiguous},spi=3").parse().unwrap())
+    b.attach_bus_component(&format!("{ambiguous},spi=3").parse().unwrap())
         .unwrap();
-    assert_eq!(b.bus_devices()[0].instance, "SPI3");
-    b.attach_bus_device(&"spi-echo,sck=LD2,mosi=PA7,cs=A0".parse().unwrap())
+    assert_eq!(b.bus_components()[0].instance, "SPI3");
+    b.attach_bus_component(&"spi-echo,sck=LD2,mosi=PA7,cs=A0".parse().unwrap())
         .unwrap();
     assert_eq!(
-        b.bus_devices()[1].spec.to_string(),
+        b.bus_components()[1].spec.to_string(),
         "spi-echo,sck=PA5,mosi=PA7,cs=PA0"
     );
     assert!(
-        b.attach_bus_device(&"spi-loopback,sck=PA5,miso=PA6,cs=PA0".parse().unwrap())
+        b.attach_bus_component(&"spi-loopback,sck=PA5,miso=PA6,cs=PA0".parse().unwrap())
             .is_err()
     );
-    b.attach_spi_device(SpiId::One, SpiDeviceModel::Loopback, None);
-    b.attach_bus_device(&"spi-loopback,sck=PA5,miso=PA6,cs=PD2".parse().unwrap())
+    b.attach_spi_component(SpiId::One, SpiComponent::Loopback, None);
+    b.attach_bus_component(&"spi-loopback,sck=PA5,miso=PA6,cs=PD2".parse().unwrap())
         .unwrap();
-    b.attach_bus_device(&"i2c-regs@0x3c,scl=PB8,sda=PB9".parse().unwrap())
+    b.attach_bus_component(&"i2c-regs@0x3c,scl=PB8,sda=PB9".parse().unwrap())
         .unwrap();
-    assert_eq!(b.fork().unwrap().bus_devices(), b.bus_devices());
+    assert_eq!(b.fork().unwrap().bus_components(), b.bus_components());
 }
 
 #[test]
@@ -216,7 +216,7 @@ fn pin_routed_firmware() {
             "spi-regs,sck=PA5,miso=PA6,mosi=PA7,cs=PB6",
             "24c02,scl=PB8,sda=PB9",
         ] {
-            b.attach_bus_device(&spec.parse().unwrap()).unwrap();
+            b.attach_bus_component(&spec.parse().unwrap()).unwrap();
         }
         b.soc_mut().cpu_write32(0x20000004, wrong).unwrap();
         b.run_until(Tick(3500));
@@ -225,7 +225,7 @@ fn pin_routed_firmware() {
         }
         b.run_until(Tick(30000));
         assert!(!b.is_halted(), "{:?}", b.halt_reason());
-        let devices = b.bus_devices();
+        let devices = b.bus_components();
         assert_eq!(devices.len(), 2);
         assert_eq!(devices[0].selected, Some(false));
         assert!(devices.iter().all(|d| d.routed == (wrong == 0)));
@@ -239,16 +239,16 @@ fn pin_routed_firmware() {
         });
         let result = b.soc_mut().bus_mut().read32(&(), 0x20000000).unwrap();
         assert_eq!(result, if wrong != 0 { 0x01ff } else { 0x2a0b });
-        let SpiDeviceModel::RegisterFile { regs, .. } = &b.spi_port(SpiId::One).devices()[0].model
+        let SpiComponent::RegisterFile { regs, .. } = &b.spi_port(SpiId::One).components()[0].model
         else {
             panic!()
         };
         assert_eq!(regs[0][0], if wrong != 0 { 0 } else { 11 });
         b.soc_mut().cpu_write32(0x40020400, 0).unwrap();
-        let released = &b.bus_devices()[1];
+        let released = &b.bus_components()[1];
         assert!(!released.routed);
         assert_eq!(released.ever_routed, wrong == 0);
-        assert_eq!(b.fork().unwrap().bus_devices(), b.bus_devices());
+        assert_eq!(b.fork().unwrap().bus_components(), b.bus_components());
         b.save_state().unwrap()
     };
     run(1, false);

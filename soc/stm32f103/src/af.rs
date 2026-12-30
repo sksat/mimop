@@ -4,7 +4,7 @@ use crate::{
     gpio::PortId,
     usart::UsartId,
 };
-use mimop_core::bus_device::BusSignal;
+use mimop_core::bus_component::BusSignal;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Signal {

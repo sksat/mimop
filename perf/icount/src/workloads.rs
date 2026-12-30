@@ -1376,13 +1376,13 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
             let mut s = Stm32g071System::new(None);
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
             use mimop_stm32g071::{
-                i2c::{I2cDeviceModel, I2cId},
-                spi::{SpiDeviceModel, SpiId},
+                i2c::{I2cComponent, I2cId},
+                spi::{SpiComponent, SpiId},
             };
             if name == "spi_loop" {
-                s.attach_spi_device(SpiId::Spi1, SpiDeviceModel::Loopback, None);
+                s.attach_spi_component(SpiId::Spi1, SpiComponent::Loopback, None);
             } else if name == "i2c_loop" {
-                s.attach_i2c_device(I2cId::I2c1, I2cDeviceModel::eeprom24(0x50, 256, 8, 1));
+                s.attach_i2c_component(I2cId::I2c1, I2cComponent::eeprom24(0x50, 256, 8, 1));
             }
             System::Stm32g071(Box::new(s))
         }
@@ -1395,13 +1395,13 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
             let mut s = Stm32f411System::new(None);
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
             use mimop_stm32f4::{
-                i2c::{I2cDeviceModel, I2cId},
-                spi::{SpiDeviceModel, SpiId},
+                i2c::{I2cComponent, I2cId},
+                spi::{SpiComponent, SpiId},
             };
             if name == "spi_loop" {
-                s.attach_spi_device(SpiId::One, SpiDeviceModel::Loopback, None);
+                s.attach_spi_component(SpiId::One, SpiComponent::Loopback, None);
             } else if name == "i2c_loop" {
-                s.attach_i2c_device(I2cId::One, I2cDeviceModel::eeprom24(0x50, 256, 8, 1));
+                s.attach_i2c_component(I2cId::One, I2cComponent::eeprom24(0x50, 256, 8, 1));
             }
             if name == "adc_scan_trgo" {
                 s.bus_mut().set_analog_input(0, Some(825));
@@ -1419,13 +1419,13 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
             let mut s = Stm32h743System::with_oscillators(Some(8_000_000), true, 32_768);
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
             use mimop_stm32h743::{
-                i2c::{I2cDeviceModel, I2cId},
-                spi::{SpiDeviceModel, SpiId},
+                i2c::{I2cComponent, I2cId},
+                spi::{SpiComponent, SpiId},
             };
             if name == "spi_loop" {
-                s.attach_spi_device(SpiId::Spi4, SpiDeviceModel::Loopback, None);
+                s.attach_spi_component(SpiId::Spi4, SpiComponent::Loopback, None);
             } else if name == "i2c_loop" {
-                s.attach_i2c_device(I2cId::I2c1, I2cDeviceModel::eeprom24(0x50, 256, 8, 1));
+                s.attach_i2c_component(I2cId::I2c1, I2cComponent::eeprom24(0x50, 256, 8, 1));
             }
             System::Stm32h743(Box::new(s))
         }

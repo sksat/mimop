@@ -50,7 +50,7 @@ Cache maintenance validates set/way operands and adds no timing cost.
 The stm32h7xx-hal `serial` test uses USART3 on PC10/PC11, so its output is
 visible at the peripheral but does not reach the virtual COM port.
 
-Use `attach_spi_device` on SPI1–6 or `attach_i2c_device` on I2C1–4.
+Use `attach_spi_component` on SPI1–6 or `attach_i2c_component` on I2C1–4.
 Both connect directly to a controller instance and survive MCU reset.
 SPI CS follows an active-low GPIO pad, or stays selected with `None`.
 SPI1–6 drive hardware NSS on any configured NSS pad in the LQFP144 package

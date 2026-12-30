@@ -356,7 +356,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           if (boot.acceptConfig(event, firmwareLoadedRef.current && !!lastGoodLoadRef.current)) beginReload();
           break;
         }
-        case "bus_devices":
+        case "bus_components":
           boot.acceptDevices(event);
           break;
         case "mmio_warnings":
@@ -864,7 +864,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     liveBoot,
     mmioWarnings,
     bootNotice,
-    busDevices: boot.busDevices,
+    busComponents: boot.busComponents,
     acceptedComponentSpecs: boot.acceptedComponentSpecs,
     setComponents: (specs: string[]) => {
       if (!boot.change({ type: "set_components", specs }, undefined, bootChangeAllowed(false, "wiring"))) bootChangeRejected();

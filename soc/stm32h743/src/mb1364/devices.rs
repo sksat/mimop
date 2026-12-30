@@ -1,15 +1,15 @@
 use super::*;
 use crate::gpio::{Pad, pad_key};
-use mimop_core::bus_device::BusSignal;
+use mimop_core::bus_component::BusSignal;
 
 impl<M: Model> PinWiring for Mb1364<M> {
     type Pad = Pad;
 
-    fn wired(&self) -> &[(BusDeviceSpec, u8)] {
+    fn wired(&self) -> &[(BusComponentSpec, u8)] {
         &self.devices
     }
 
-    fn wired_mut(&mut self) -> &mut Vec<(BusDeviceSpec, u8)> {
+    fn wired_mut(&mut self) -> &mut Vec<(BusComponentSpec, u8)> {
         &mut self.devices
     }
 
@@ -62,13 +62,13 @@ impl<M: Model> PinWiring for Mb1364<M> {
     fn attach_spi_routed(
         &mut self,
         id: u8,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<Pad>,
         sck: Pad,
         mosi: Option<Pad>,
         miso: Option<Pad>,
     ) {
-        self.system.attach_spi_device_routed(
+        self.system.attach_spi_component_routed(
             SpiId::ALL[usize::from(id - 1)],
             model,
             cs,
@@ -76,8 +76,8 @@ impl<M: Model> PinWiring for Mb1364<M> {
         );
     }
 
-    fn attach_i2c_routed(&mut self, id: u8, model: I2cDeviceModel, scl: Pad, sda: Pad) {
+    fn attach_i2c_routed(&mut self, id: u8, model: I2cComponent, scl: Pad, sda: Pad) {
         self.system
-            .attach_i2c_device_routed(I2cId::ALL[usize::from(id - 1)], model, (scl, sda));
+            .attach_i2c_component_routed(I2cId::ALL[usize::from(id - 1)], model, (scl, sda));
     }
 }

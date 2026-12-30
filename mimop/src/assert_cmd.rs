@@ -127,9 +127,9 @@ pub struct FixtureFile {
     pub firmware: String,
     #[serde(
         default,
-        deserialize_with = "mimop_core::bus_device::deserialize_specs"
+        deserialize_with = "mimop_core::bus_component::deserialize_specs"
     )]
-    pub component: Vec<mimop_core::bus_device::BusDeviceSpec>,
+    pub component: Vec<mimop_core::bus_component::BusComponentSpec>,
 
     /// Board profile to use (maps to the `--board` CLI flag). Optional;
     /// defaults to "pico" when omitted.

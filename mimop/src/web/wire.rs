@@ -301,12 +301,12 @@ pub fn state(
     v["inputs"] = json!({"gpioDriveLo":c.gpio_drive_mask as u32,"gpioDriveHi":c.gpio_drive_mask>>32,"buttons":c.buttons.iter().filter(|n|!n.eq_ignore_ascii_case("bootsel")).collect::<Vec<_>>(),"adcChannels":c.adc_channels,"uartPorts":c.paced_uart_ports,"ethernet":false,"usb":c.usb,"reset":c.reset});
     v["resetAvailable"] = json!(c.reset);
     v["devices"] = json!(
-        b.bus_devices()
+        b.bus_components()
             .iter()
             .filter_map(|d| serde_json::from_str::<Value>(&d.to_json()).ok())
             .collect::<Vec<_>>()
     );
-    v["supported"] = json!(b.bus_device_support());
+    v["supported"] = json!(b.bus_component_support());
     v["gpio"] = json!({"pinCount":g.pin_count,"outputLo":g.output as u32,"outputHi":g.output>>32,"outputEnableLo":g.output_enable as u32,"outputEnableHi":g.output_enable>>32});
     if meta["config"]["components"]
         .as_array()

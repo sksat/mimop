@@ -163,14 +163,14 @@ fn attached_devices_round_trip() {
     use mimop_core::state::SaveState;
     use mimop_stm32h743::{
         gpio::PortId,
-        i2c::{I2cDeviceModel, I2cId},
-        spi::{SpiDeviceModel, SpiId},
+        i2c::{I2cComponent, I2cId},
+        spi::{SpiComponent, SpiId},
     };
     let mut b = NucleoH743zi2System::new();
-    b.attach_spi_device(SpiId::Spi6, SpiDeviceModel::Loopback, Some((PortId::B, 3)));
-    b.attach_i2c_device(I2cId::I2c4, I2cDeviceModel::eeprom24(80, 256, 8, 1));
+    b.attach_spi_component(SpiId::Spi6, SpiComponent::Loopback, Some((PortId::B, 3)));
+    b.attach_i2c_component(I2cId::I2c4, I2cComponent::eeprom24(80, 256, 8, 1));
     let mut copy = NucleoH743zi2System::new();
     copy.restore_state(&b.save_state().unwrap()).unwrap();
-    assert_eq!(copy.spi_port(SpiId::Spi6).devices()[0].cs, Some(19));
-    assert_eq!(copy.i2c_port(I2cId::I2c4).devices().len(), 1);
+    assert_eq!(copy.spi_port(SpiId::Spi6).components()[0].cs, Some(19));
+    assert_eq!(copy.i2c_port(I2cId::I2c4).components().len(), 1);
 }

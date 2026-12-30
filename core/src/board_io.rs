@@ -1,4 +1,4 @@
-use crate::bus_device::{BusDeviceInfo, BusDeviceSpec};
+use crate::bus_component::{BusComponentInfo, BusComponentSpec};
 use crate::fault::{Fault, FaultCapabilities};
 use std::fmt;
 
@@ -111,14 +111,14 @@ pub trait BoardInput {
     fn ethernet(&mut self) -> Option<&mut dyn crate::ethernet::EthernetHost> {
         None
     }
-    /// Whether `attach_bus_device` is supported.
-    fn bus_device_support(&self) -> bool {
+    /// Whether `attach_bus_component` is supported.
+    fn bus_component_support(&self) -> bool {
         false
     }
-    fn attach_bus_device(&mut self, _spec: &BusDeviceSpec) -> Result<usize, InputError> {
+    fn attach_bus_component(&mut self, _spec: &BusComponentSpec) -> Result<usize, InputError> {
         Err(InputError::Unsupported("SPI/I2C devices".into()))
     }
-    fn bus_devices(&self) -> Vec<BusDeviceInfo> {
+    fn bus_components(&self) -> Vec<BusComponentInfo> {
         Vec::new()
     }
     fn fault_capabilities(&self) -> FaultCapabilities {
@@ -216,11 +216,11 @@ mod tests {
     #[test]
     fn defaults_are_non_capable_and_names_are_mcu_numbers() {
         let mut board = Dummy;
-        assert!(!board.bus_device_support());
-        assert!(board.bus_devices().is_empty());
+        assert!(!board.bus_component_support());
+        assert!(board.bus_components().is_empty());
         let spec = "spi-echo,sck=A,miso=B".parse().unwrap();
         assert_eq!(
-            board.attach_bus_device(&spec),
+            board.attach_bus_component(&spec),
             Err(InputError::Unsupported("SPI/I2C devices".into()))
         );
         assert_eq!(board.input_capabilities(), InputCapabilities::default());

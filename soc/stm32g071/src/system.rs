@@ -5,8 +5,8 @@ use crate::gpio::PortId;
 use crate::state::SleepKind;
 use crate::{bus::Stm32g071Bus, snapshot::Snapshot};
 use crate::{
-    i2c::{I2cDeviceModel, I2cId, I2cPort},
-    spi::{SpiDeviceModel, SpiId, SpiPort},
+    i2c::{I2cComponent, I2cId, I2cPort},
+    spi::{SpiComponent, SpiId, SpiPort},
 };
 use mimop_core::lenient_mmio::{LenientMmio, LenientPolicy, MmioPolicy};
 use mimop_core::{
@@ -671,37 +671,37 @@ impl Stm32g071System {
     }
 
     /// Instance connection bypasses alternate-function pads. Optional GPIO CS is active low.
-    pub fn attach_spi_device(
+    pub fn attach_spi_component(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<(PortId, usize)>,
     ) -> usize {
-        self.bus.attach_spi_device(id, model, cs)
+        self.bus.attach_spi_component(id, model, cs)
     }
-    pub fn attach_spi_device_routed(
+    pub fn attach_spi_component_routed(
         &mut self,
         id: crate::spi::SpiId,
-        model: crate::spi::SpiDeviceModel,
+        model: crate::spi::SpiComponent,
         cs: Option<crate::gpio::Pad>,
         pads: crate::spi::SpiPads,
     ) -> usize {
-        self.bus.attach_spi_device_routed(id, model, cs, pads)
+        self.bus.attach_spi_component_routed(id, model, cs, pads)
     }
-    pub fn attach_i2c_device_routed(
+    pub fn attach_i2c_component_routed(
         &mut self,
         id: crate::i2c::I2cId,
-        model: crate::i2c::I2cDeviceModel,
+        model: crate::i2c::I2cComponent,
         pads: (crate::gpio::Pad, crate::gpio::Pad),
     ) -> usize {
-        self.bus.attach_i2c_device_routed(id, model, pads)
+        self.bus.attach_i2c_component_routed(id, model, pads)
     }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         self.bus.spi_port(id)
     }
     /// Instance connection bypasses SCL and SDA pads.
-    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
-        self.bus.attach_i2c_device(id, model)
+    pub fn attach_i2c_component(&mut self, id: I2cId, model: I2cComponent) -> usize {
+        self.bus.attach_i2c_component(id, model)
     }
     pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
         self.bus.i2c_port(id)

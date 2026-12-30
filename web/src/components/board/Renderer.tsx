@@ -7,7 +7,7 @@ import { PIN_COLORS, PIN_TEXT_COLORS } from "./pinColors";
 import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pinInput";
 import { PinBadge } from "./PinBadge";
 import { ComponentPins } from "./ComponentPins";
-import { headerSignal } from "../../connected/busDevices";
+import { headerSignal } from "../../connected/busComponents";
 import { HeaderPin, LedStatus, WireEnd, type PinDef } from "./BoardParts";
 
 interface PinColumn {

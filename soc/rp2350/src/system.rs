@@ -6342,7 +6342,7 @@ impl Rp2350System {
     /// channel ready, only a due PIO step can assert DREQ in the window and
     /// DMA rechecks on the following tick.
     fn cpu_only_window(&mut self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
-        let spi_wired = self.periph.spi_bus.has_devices();
+        let spi_wired = self.periph.spi_bus.has_components();
         if spi_wired
             && self
                 .periph

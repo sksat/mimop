@@ -2,8 +2,8 @@
 use super::*;
 use crate::{
     gpio::{Pad, pad_key},
-    i2c::{I2c, I2cDeviceModel, I2cPort, I2cRoute},
-    spi::{Spi, SpiDeviceModel, SpiLinks, SpiPads, SpiPort, SpiRoute},
+    i2c::{I2c, I2cComponent, I2cPort, I2cRoute},
+    spi::{Spi, SpiComponent, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
 use mimop_components::bus_wiring::RouteError;
 
@@ -72,18 +72,18 @@ impl Stm32l476Bus {
     pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
         &self.links.i2c_ports[id.index()]
     }
-    pub fn attach_spi_device(
+    pub fn attach_spi_component(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<(PortId, usize)>,
     ) -> usize {
         self.attach_spi(id, model, cs, None)
     }
-    pub fn attach_spi_device_routed(
+    pub fn attach_spi_component_routed(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<Pad>,
         (sck, mosi, miso): SpiPads,
     ) -> usize {
@@ -98,7 +98,7 @@ impl Stm32l476Bus {
     fn attach_spi(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<Pad>,
         route: Option<SpiRoute>,
     ) -> usize {
@@ -122,13 +122,13 @@ impl Stm32l476Bus {
         }
         i
     }
-    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
+    pub fn attach_i2c_component(&mut self, id: I2cId, model: I2cComponent) -> usize {
         self.links.i2c_ports[id.index()].attach(model)
     }
-    pub fn attach_i2c_device_routed(
+    pub fn attach_i2c_component_routed(
         &mut self,
         id: I2cId,
-        model: I2cDeviceModel,
+        model: I2cComponent,
         (scl, sda): (Pad, Pad),
     ) -> usize {
         let n = self.links.i2c_ports[id.index()].attach_routed(
@@ -169,7 +169,7 @@ impl Stm32l476Bus {
     fn bus_route(
         ports: &[GpioPort],
         key: u16,
-        signal: mimop_core::bus_device::BusSignal,
+        signal: mimop_core::bus_component::BusSignal,
         id: u8,
     ) -> Result<(), RouteError> {
         let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
@@ -186,7 +186,7 @@ impl Stm32l476Bus {
     pub fn bus_route_error(
         &self,
         key: u16,
-        signal: mimop_core::bus_device::BusSignal,
+        signal: mimop_core::bus_component::BusSignal,
         id: u8,
     ) -> Option<String> {
         Self::bus_route(&self.gpio, key, signal, id)
@@ -197,7 +197,7 @@ impl Stm32l476Bus {
         if !self.links.has_routes {
             return;
         }
-        use mimop_core::bus_device::BusSignal::*;
+        use mimop_core::bus_component::BusSignal::*;
         let linked = |id: usize, key: u16, signal| {
             Self::bus_route(&self.gpio, key, signal, id as u8 + 1).is_ok()
         };
@@ -354,7 +354,7 @@ impl Stm32l476Bus {
             self.links.i2c_ports[i].validate_restored()?;
             if self.links.spi[i].instance() != id
                 || self.links.spi_ports[i]
-                    .devices()
+                    .components()
                     .iter()
                     .any(|d| match d.cs {
                         None => !d.selected,

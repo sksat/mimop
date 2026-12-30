@@ -1,6 +1,6 @@
 mod spi_common;
 use mimop_core::time::Tick;
-use mimop_stm32_common::ip::spi::{Spi, SpiPeer, SpiV1Capabilities, bit::*, reg::*};
+use mimop_stm32_common::ip::spi::{Spi, SpiBus, SpiV1Capabilities, bit::*, reg::*};
 use spi_common::MASTER;
 #[test]
 fn frame_timing_and_irq_after_restore() {
@@ -30,7 +30,7 @@ fn unsupported_modes() {
 #[test]
 fn wire_order_and_pending_buffer() {
     struct Wire;
-    impl SpiPeer for Wire {
+    impl SpiBus for Wire {
         fn exchange(&mut self, mosi: u16, bits: u8) -> u16 {
             assert_eq!((mosi, bits), (0x8000, 16));
             2

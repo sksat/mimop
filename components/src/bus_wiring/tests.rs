@@ -1,9 +1,9 @@
 use super::*;
-use crate::spi_device::SpiLinks;
+use crate::spi_target::SpiLinks;
 
 #[derive(Default)]
 struct Board {
-    wired: Vec<(BusDeviceSpec, u8)>,
+    wired: Vec<(BusComponentSpec, u8)>,
     spi: [SpiPort; 2],
     i2c: I2cPort,
 }
@@ -11,11 +11,11 @@ struct Board {
 impl PinWiring for Board {
     type Pad = u16;
 
-    fn wired(&self) -> &[(BusDeviceSpec, u8)] {
+    fn wired(&self) -> &[(BusComponentSpec, u8)] {
         &self.wired
     }
 
-    fn wired_mut(&mut self) -> &mut Vec<(BusDeviceSpec, u8)> {
+    fn wired_mut(&mut self) -> &mut Vec<(BusComponentSpec, u8)> {
         &mut self.wired
     }
 
@@ -54,7 +54,7 @@ impl PinWiring for Board {
     fn attach_spi_routed(
         &mut self,
         id: u8,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<u16>,
         sck: u16,
         mosi: Option<u16>,
@@ -63,7 +63,7 @@ impl PinWiring for Board {
         self.spi[usize::from(id - 1)].attach_routed(model, cs, SpiRoute { sck, mosi, miso });
     }
 
-    fn attach_i2c_routed(&mut self, id: u8, model: I2cDeviceModel, scl: u16, sda: u16) {
+    fn attach_i2c_routed(&mut self, id: u8, model: I2cComponent, scl: u16, sda: u16) {
         assert_eq!(id, 1);
         self.i2c.attach_routed(model, I2cRoute { scl, sda });
     }
@@ -72,7 +72,7 @@ impl PinWiring for Board {
 #[test]
 fn routed_peers_are_numbered_per_bus_and_controller() {
     let mut board = Board::default();
-    board.i2c.attach(I2cDeviceModel::register_file(0x30));
+    board.i2c.attach(I2cComponent::register_file(0x30));
     for (index, spec) in [
         "spi-echo,sck=CLK,mosi=P2,cs=P3",
         "24c02,scl=P5,sda=P6",
@@ -84,7 +84,7 @@ fn routed_peers_are_numbered_per_bus_and_controller() {
     {
         assert_eq!(board.attach_wired(&spec.parse().unwrap()), Ok(index));
         if index == 0 {
-            board.spi[0].attach(SpiDeviceModel::Loopback, None);
+            board.spi[0].attach(SpiComponent::Loopback, None);
         }
     }
     board.spi[0].refresh_links(|_| SpiLinks {

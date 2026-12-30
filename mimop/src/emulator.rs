@@ -4,7 +4,7 @@ use mimop_components::component::{ComponentSpec, attach_components};
 use mimop_core::{
     board::{BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult},
     board_io::{BoardInput, BoardSignals},
-    bus_device::BusDeviceInfo,
+    bus_component::BusComponentInfo,
     state::{self, SaveState, firmware_fingerprint},
 };
 use mimop_record::{
@@ -236,8 +236,8 @@ impl<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Emulato
             _ => None,
         }
     }
-    pub fn bus_devices(&self) -> Vec<BusDeviceInfo> {
-        self.board.bus_devices()
+    pub fn bus_components(&self) -> Vec<BusComponentInfo> {
+        self.board.bus_components()
     }
     pub fn components(&self) -> &[ComponentSpec] {
         &self.components

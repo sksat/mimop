@@ -2,7 +2,7 @@
 use crate::{gpio::PortId, tim::TimId, usart::UsartId};
 use PortId::*;
 use UsartId::*;
-use mimop_core::bus_device::BusSignal;
+use mimop_core::bus_component::BusSignal;
 
 pub const SERIAL: [(UsartId, PortId, usize, usize, u32); 8] = [
     (Usart1, A, 9, 10, 7),

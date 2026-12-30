@@ -9,8 +9,8 @@ use mimop_core::{
 };
 use mimop_stm32f103::gpio::PortId;
 use mimop_stm32f103::{
-    i2c::{I2cDeviceModel, I2cId},
-    spi::{SpiDeviceModel, SpiId},
+    i2c::{I2cComponent, I2cId},
+    spi::{SpiComponent, SpiId},
 };
 use mimop_testkit::firmware::{F103HalElfs, build_f103_hal};
 use mimop_testkit::firmware_pins::{KnownBuild, check as check_pin};
@@ -278,14 +278,14 @@ fn bus_spi_setup() {
 fn bus_spi_dma() {
     let Some(f) = firmware() else { return };
     let mut b = load(&f.spi_dma);
-    b.attach_spi_device(SpiId::Two, SpiDeviceModel::register_file(), None);
+    b.attach_spi_component(SpiId::Two, SpiComponent::register_file(), None);
     let mut ticks = Vec::new();
     let mut last = None;
     let message = b"hello, world";
     while b.current_tick().0 < 20_000 {
         assert!(b.step_one(), "{:?}", b.halt_reason());
-        let SpiDeviceModel::RegisterFile { command, regs } =
-            &b.spi_port(SpiId::Two).devices()[0].model
+        let SpiComponent::RegisterFile { command, regs } =
+            &b.spi_port(SpiId::Two).components()[0].model
         else {
             panic!()
         };
@@ -313,7 +313,7 @@ fn bus_spi_dma() {
         &[("first", ticks[0])],
     );
     let mut fast = load(&f.spi_dma);
-    fast.attach_spi_device(SpiId::Two, SpiDeviceModel::register_file(), None);
+    fast.attach_spi_component(SpiId::Two, SpiComponent::register_file(), None);
     run(&mut fast, 20_000);
     assert!(fast.save_state().unwrap() == b.save_state().unwrap());
 }
@@ -322,8 +322,8 @@ fn bus_spi_dma() {
 fn bus_i2c_scanner() {
     let Some(f) = firmware() else { return };
     let mut b = load(&f.i2c_scanner);
-    b.attach_i2c_device(I2cId::One, I2cDeviceModel::eeprom24(0x50, 256, 8, 1));
-    b.attach_i2c_device(I2cId::One, I2cDeviceModel::register_file(0x3c));
+    b.attach_i2c_component(I2cId::One, I2cComponent::eeprom24(0x50, 256, 8, 1));
+    b.attach_i2c_component(I2cId::One, I2cComponent::register_file(0x3c));
     let text = mimop_testkit::firmware::replay_rtt_text(&mut b, 500_000);
     check_pin(
         "scanner",

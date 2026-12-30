@@ -23,7 +23,7 @@ use mimop_core::board::{
 use mimop_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
 };
-use mimop_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
+use mimop_core::bus_component::{BusComponentInfo, BusComponentSpec};
 use mimop_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use mimop_core::time::Tick;
 use mimop_stm32f103::PinWiring;
@@ -32,8 +32,8 @@ use mimop_stm32f103::system::Stm32f103System;
 use mimop_stm32f103::usart::{UsartId, bit as usart_bit, reg as usart_reg};
 use mimop_stm32f103::{af, memory_map};
 use mimop_stm32f103::{
-    i2c::{I2cDeviceModel, I2cId, I2cPort},
-    spi::{SpiDeviceModel, SpiId, SpiPort},
+    i2c::{I2cComponent, I2cId, I2cPort},
+    spi::{SpiComponent, SpiId, SpiPort},
 };
 
 /// LQFP48 positions of the LED, oscillators, reset, boot straps and serial
@@ -100,7 +100,7 @@ fn bonded(pin: u8) -> bool {
 
 /// STM32F103C8 with the Blue Pill crystal, LED and header connections.
 pub struct BluePillSystem {
-    devices: Vec<(BusDeviceSpec, u8)>,
+    devices: Vec<(BusComponentSpec, u8)>,
     system: Stm32f103System,
     host_drive: GpioDrive,
     host_adc: [Option<u32>; 10],
@@ -110,20 +110,20 @@ pub struct BluePillSystem {
 
 impl BluePillSystem {
     /// Instance connection bypasses AF checks. Optional GPIO CS is active low.
-    pub fn attach_spi_device(
+    pub fn attach_spi_component(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<(PortId, usize)>,
     ) -> usize {
-        self.soc_mut().attach_spi_device(id, model, cs)
+        self.soc_mut().attach_spi_component(id, model, cs)
     }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         self.soc().spi_port(id)
     }
     /// Instance connection bypasses SCL/SDA pad checks.
-    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
-        self.soc_mut().attach_i2c_device(id, model)
+    pub fn attach_i2c_component(&mut self, id: I2cId, model: I2cComponent) -> usize {
+        self.soc_mut().attach_i2c_component(id, model)
     }
     pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
         self.soc().i2c_port(id)
@@ -584,13 +584,13 @@ impl BoardInput for BluePillSystem {
         self.system.bus_mut().set_analog_input(channel, Some(mv));
         Ok(())
     }
-    fn bus_device_support(&self) -> bool {
+    fn bus_component_support(&self) -> bool {
         true
     }
-    fn attach_bus_device(&mut self, spec: &BusDeviceSpec) -> Result<usize, InputError> {
+    fn attach_bus_component(&mut self, spec: &BusComponentSpec) -> Result<usize, InputError> {
         self.attach_wired(spec).map_err(InputError::InvalidArgument)
     }
-    fn bus_devices(&self) -> Vec<BusDeviceInfo> {
+    fn bus_components(&self) -> Vec<BusComponentInfo> {
         self.wired_info()
     }
 

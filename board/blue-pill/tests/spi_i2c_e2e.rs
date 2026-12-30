@@ -3,20 +3,20 @@ use mimop_core::board_io::BoardInput;
 use mimop_core::{board::BoardSystem, state::SaveState, time::Tick};
 use mimop_stm32f103::{
     gpio::PortId,
-    i2c::{I2cDeviceModel, I2cId},
+    i2c::{I2cComponent, I2cId},
     memory_map::*,
-    spi::{SpiDeviceModel, SpiId},
+    spi::{SpiComponent, SpiId},
 };
 
 fn board(elf: &[u8]) -> BluePillSystem {
     let mut b = BluePillSystem::new();
     b.load_elf(elf).unwrap();
-    b.attach_spi_device(
+    b.attach_spi_component(
         SpiId::One,
-        SpiDeviceModel::register_file(),
+        SpiComponent::register_file(),
         Some((PortId::A, 4)),
     );
-    b.attach_i2c_device(I2cId::One, I2cDeviceModel::eeprom24(80, 256, 8, 1));
+    b.attach_i2c_component(I2cId::One, I2cComponent::eeprom24(80, 256, 8, 1));
     b
 }
 
@@ -53,14 +53,14 @@ fn polling_interrupt_and_dma_replay() {
         assert_eq!(word(16), 0x2211);
         assert_eq!(word(20), 0x44332211);
         assert_eq!(word(24), 0x44332211);
-        let SpiDeviceModel::RegisterFile { regs, .. } = &b.spi_port(SpiId::One).devices()[0].model
+        let SpiComponent::RegisterFile { regs, .. } = &b.spi_port(SpiId::One).components()[0].model
         else {
             panic!()
         };
         assert_eq!(&regs[0][..3], &[0x12, 0x34, 0x56]);
-        let I2cDeviceModel::Eeprom24 {
+        let I2cComponent::Eeprom24 {
             memory, pointer, ..
-        } = &b.i2c_port(I2cId::One).devices()[0]
+        } = &b.i2c_port(I2cId::One).components()[0]
         else {
             panic!()
         };
@@ -107,7 +107,7 @@ fn frame_and_eeprom_stop_ticks() {
 #[test]
 fn device_resolution() {
     let mut b = BluePillSystem::new();
-    assert!(b.bus_device_support());
+    assert!(b.bus_component_support());
     for spec in [
         "spi-regs,sck=PA5,mosi=PB15",
         "spi-regs,sck=PA5,mosi=PA7,spi=2",
@@ -119,45 +119,45 @@ fn device_resolution() {
         "24c02,scl=PB6,sda=PB9",
     ] {
         assert!(
-            b.attach_bus_device(&spec.parse().unwrap()).is_err(),
+            b.attach_bus_component(&spec.parse().unwrap()).is_err(),
             "{spec}"
         );
     }
-    b.attach_bus_device(
+    b.attach_bus_component(
         &"spi-echo,sck=GPIO5,mosi=PA7,cs=GPIO0,spi=1"
             .parse()
             .unwrap(),
     )
     .unwrap();
-    let devices = b.bus_devices();
+    let devices = b.bus_components();
     let spi = devices.last().unwrap();
     assert_eq!(spi.instance, "SPI1");
     assert_eq!(
-        spi.spec.pin(mimop_core::bus_device::BusSignal::Sck),
+        spi.spec.pin(mimop_core::bus_component::BusSignal::Sck),
         Some("PA5")
     );
     assert!(
-        b.attach_bus_device(
+        b.attach_bus_component(
             &"spi-loopback,sck=PA5,miso=PA6,cs=PA0,spi=1"
                 .parse()
                 .unwrap()
         )
         .is_err()
     );
-    b.attach_spi_device(SpiId::One, SpiDeviceModel::Loopback, None);
-    b.attach_bus_device(&"spi-loopback,sck=PA5,miso=PA6,cs=PA1".parse().unwrap())
+    b.attach_spi_component(SpiId::One, SpiComponent::Loopback, None);
+    b.attach_bus_component(&"spi-loopback,sck=PA5,miso=PA6,cs=PA1".parse().unwrap())
         .unwrap();
-    b.attach_bus_device(&"i2c-regs@0x3c,scl=PB8,sda=PB9,i2c=1".parse().unwrap())
+    b.attach_bus_component(&"i2c-regs@0x3c,scl=PB8,sda=PB9,i2c=1".parse().unwrap())
         .unwrap();
     assert!(
-        b.attach_bus_device(&"24c02@0x3c,scl=PB8,sda=PB9,i2c=1".parse().unwrap())
+        b.attach_bus_component(&"24c02@0x3c,scl=PB8,sda=PB9,i2c=1".parse().unwrap())
             .is_err()
     );
-    assert_eq!(b.fork().unwrap().bus_devices(), b.bus_devices());
+    assert_eq!(b.fork().unwrap().bus_components(), b.bus_components());
     // A routed port without a corresponding board spec must not survive restore.
-    b.soc_mut().attach_i2c_device_routed(
+    b.soc_mut().attach_i2c_component_routed(
         I2cId::One,
-        I2cDeviceModel::register_file(0x40),
+        I2cComponent::register_file(0x40),
         ((PortId::B, 8), (PortId::B, 9)),
     );
     assert!(b.fork().is_err());
@@ -176,7 +176,7 @@ fn pin_routed_firmware() {
             "spi-regs,sck=PA5,miso=PA6,mosi=PA7,cs=PA4,spi=1",
             "24c02,scl=PB8,sda=PB9,i2c=1",
         ] {
-            b.attach_bus_device(&spec.parse().unwrap()).unwrap();
+            b.attach_bus_component(&spec.parse().unwrap()).unwrap();
         }
         b.soc_mut().cpu_write32(0x20000004, wrong).unwrap();
         b.run_until(Tick(500));
@@ -185,14 +185,14 @@ fn pin_routed_firmware() {
         }
         b.run_until(Tick(30000));
         assert!(!b.is_halted(), "{:?}", b.halt_reason());
-        let devices = b.bus_devices();
+        let devices = b.bus_components();
         assert_eq!(devices.len(), 2);
         assert_eq!(devices[0].selected, Some(false));
         assert!(devices.iter().all(|d| d.routed == (wrong == 0)));
         assert!(devices.iter().all(|d| d.ever_routed == (wrong == 0)));
         let result = b.soc_mut().cpu_read32(0x20000000).unwrap();
         assert_eq!(result, if wrong != 0 { 0x01ff } else { 0x2a0b });
-        let SpiDeviceModel::RegisterFile { regs, .. } = &b.spi_port(SpiId::One).devices()[0].model
+        let SpiComponent::RegisterFile { regs, .. } = &b.spi_port(SpiId::One).components()[0].model
         else {
             panic!()
         };
@@ -200,11 +200,11 @@ fn pin_routed_firmware() {
         let state = b.save_state().unwrap();
         if restore {
             b.soc_mut().cpu_write32(0x4002100c, 4).unwrap();
-            assert!(!b.bus_devices()[0].routed);
-            assert!(b.bus_devices()[0].ever_routed);
-            assert!(b.bus_devices()[1].routed);
+            assert!(!b.bus_components()[0].routed);
+            assert!(b.bus_components()[0].ever_routed);
+            assert!(b.bus_components()[1].routed);
             b.reset().unwrap();
-            assert!(b.bus_devices().iter().all(|d| !d.routed));
+            assert!(b.bus_components().iter().all(|d| !d.routed));
         }
         state
     };
@@ -220,7 +220,7 @@ fn remap_requires_swj_release_and_matching_pad_modes() {
         "spi-echo,sck=PB3,miso=PB4,mosi=PB5",
         "24c02,scl=PB6,sda=PB7",
     ] {
-        b.attach_bus_device(&spec.parse().unwrap()).unwrap();
+        b.attach_bus_component(&spec.parse().unwrap()).unwrap();
     }
     b.soc_mut().cpu_write32(RCC_BASE + 24, 9).unwrap();
     b.soc_mut().cpu_write32(GPIOB_BASE, 0xeea4a444).unwrap();
@@ -233,7 +233,7 @@ fn remap_requires_swj_release_and_matching_pad_modes() {
         (0x04000001, true, true),
     ] {
         b.soc_mut().cpu_write32(AFIO_BASE + 4, map).unwrap();
-        let devices = b.bus_devices();
+        let devices = b.bus_components();
         assert_eq!((devices[0].routed, devices[1].routed), (spi, i2c));
         if map == 1 {
             assert_eq!(
@@ -258,7 +258,7 @@ fn remap_requires_swj_release_and_matching_pad_modes() {
         (0xee24a444, false, true),
     ] {
         b.soc_mut().cpu_write32(GPIOB_BASE, mode).unwrap();
-        let devices = b.bus_devices();
+        let devices = b.bus_components();
         assert_eq!((devices[0].routed, devices[1].routed), (spi, i2c));
         if mode == 0xe4a4a444 {
             assert_eq!(
@@ -297,11 +297,11 @@ fn losing_sda_before_stop_discards_the_page() {
 
     let mut b = BluePillSystem::new();
     b.load_elf(&elf).unwrap();
-    b.attach_bus_device(&"24c02,scl=PB8,sda=PB9,i2c=1".parse().unwrap())
+    b.attach_bus_component(&"24c02,scl=PB8,sda=PB9,i2c=1".parse().unwrap())
         .unwrap();
     while !matches!(
-        b.i2c_port(I2cId::One).devices()[0],
-        I2cDeviceModel::Eeprom24 {
+        b.i2c_port(I2cId::One).components()[0],
+        I2cComponent::Eeprom24 {
             pending: Some(_),
             ..
         }
@@ -310,9 +310,9 @@ fn losing_sda_before_stop_discards_the_page() {
     }
     let mut b = b.fork().unwrap();
     b.soc_mut().cpu_write32(0x40010c04, 0x4444444e).unwrap();
-    assert!(!b.bus_devices()[0].routed);
+    assert!(!b.bus_components()[0].routed);
     b.soc_mut().cpu_write32(0x40010c04, 0x444444ee).unwrap();
-    assert!(b.bus_devices()[0].routed);
+    assert!(b.bus_components()[0].routed);
     b.run_until(Tick(20000));
     assert_eq!(b.soc_mut().cpu_read32(0x20000000).unwrap(), 0xffff);
 }

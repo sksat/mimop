@@ -1,14 +1,14 @@
 //! Pin-routed bus devices shared by boards with different packages and pin muxes.
 use crate::{
-    i2c_device::{I2cDeviceModel, I2cLink, I2cPort, I2cRoute},
-    spi_device::{Attachment, SpiDeviceModel, SpiPort, SpiRoute},
+    i2c_target::{I2cComponent, I2cLink, I2cPort, I2cRoute},
+    spi_target::{Attachment, SpiComponent, SpiPort, SpiRoute},
 };
-use mimop_core::bus_device::{
-    BusDeviceInfo,
-    BusDeviceModel::*,
-    BusDeviceSpec,
+use mimop_core::bus_component::{
+    BusComponentInfo,
+    BusComponentModel::*,
+    BusComponentSpec,
     BusSignal::{self, *},
-    BusSignalRoute, ResolvedDevice, resolve_device,
+    BusSignalRoute, ResolvedComponent, resolve_component,
 };
 
 /// Keep mux refresh allocation-free even for disconnected pads.
@@ -47,8 +47,8 @@ impl RouteError {
 /// Controller numbers are one-based throughout, including in saved state.
 pub trait PinWiring {
     type Pad: Copy + Eq;
-    fn wired(&self) -> &[(BusDeviceSpec, u8)];
-    fn wired_mut(&mut self) -> &mut Vec<(BusDeviceSpec, u8)>;
+    fn wired(&self) -> &[(BusComponentSpec, u8)];
+    fn wired_mut(&mut self) -> &mut Vec<(BusComponentSpec, u8)>;
     fn instances(&self, spi: bool) -> Vec<u8>;
     fn pad(&self, name: &str) -> Option<(Self::Pad, String)>;
     fn route_error(&self, pad: Self::Pad, signal: BusSignal, id: u8) -> Option<String>;
@@ -64,7 +64,7 @@ pub trait PinWiring {
     fn attach_spi_routed(
         &mut self,
         instance: u8,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<Self::Pad>,
         sck: Self::Pad,
         mosi: Option<Self::Pad>,
@@ -73,28 +73,28 @@ pub trait PinWiring {
     fn attach_i2c_routed(
         &mut self,
         instance: u8,
-        model: I2cDeviceModel,
+        model: I2cComponent,
         scl: Self::Pad,
         sda: Self::Pad,
     );
 
-    fn attach_wired(&mut self, spec: &BusDeviceSpec) -> Result<usize, String> {
+    fn attach_wired(&mut self, spec: &BusComponentSpec) -> Result<usize, String> {
         let resolved = resolve(self, spec, self.wired())?;
         let id = resolved.instance;
         let pin = |s| resolved.pad(s);
         if spec.is_spi() {
             let model = match spec.model {
                 St7789 { width, height } => {
-                    SpiDeviceModel::St7789(Box::new(crate::st7789::Display::new(
+                    SpiComponent::St7789(Box::new(crate::st7789::Display::new(
                         [Dc, Rst, Bl].map(|s| Self::pad_key(pin(s).unwrap())),
                         width,
                         height,
                     )))
                 }
-                SpiLoopback => SpiDeviceModel::Loopback,
-                SpiEcho => SpiDeviceModel::echo(),
-                SpiRegisterFile => SpiDeviceModel::register_file(),
-                SpiNorW25q16 => SpiDeviceModel::nor(),
+                SpiLoopback => SpiComponent::Loopback,
+                SpiEcho => SpiComponent::echo(),
+                SpiRegisterFile => SpiComponent::register_file(),
+                SpiNorW25q16 => SpiComponent::nor(),
                 _ => unreachable!(),
             };
 
@@ -103,9 +103,9 @@ pub trait PinWiring {
             let addr = spec.address.unwrap();
             let model = match spec.model {
                 I2cEeprom(p) => {
-                    I2cDeviceModel::eeprom24(addr, p.size(), p.page_size(), p.address_bytes())
+                    I2cComponent::eeprom24(addr, p.size(), p.page_size(), p.address_bytes())
                 }
-                I2cRegisterFile => I2cDeviceModel::register_file(addr),
+                I2cRegisterFile => I2cComponent::register_file(addr),
                 _ => unreachable!(),
             };
 
@@ -117,7 +117,7 @@ pub trait PinWiring {
         Ok(index)
     }
 
-    fn wired_info(&self) -> Vec<BusDeviceInfo> {
+    fn wired_info(&self) -> Vec<BusComponentInfo> {
         let wired = self.wired();
         wired
             .iter()
@@ -150,7 +150,7 @@ pub trait PinWiring {
                     let (link, _) = i2c_peers(self.wired_i2c_port(*id)).nth(n).unwrap();
                     (link.ever_routed, None)
                 };
-                BusDeviceInfo {
+                BusComponentInfo {
                     ever_routed,
                     routed: signals.iter().all(|r| r.linked),
                     signals,
@@ -193,15 +193,15 @@ pub trait PinWiring {
                     miso: pin(Miso),
                 };
                 let model = match (&d.model, spec.model) {
-                    (SpiDeviceModel::St7789(d), St7789 { width, height }) => {
+                    (SpiComponent::St7789(d), St7789 { width, height }) => {
                         d.width == width
                             && d.height == height
                             && d.pins == [Dc, Rst, Bl].map(|s| pin(s).unwrap())
                     }
-                    (SpiDeviceModel::Loopback, SpiLoopback)
-                    | (SpiDeviceModel::Echo { .. }, SpiEcho)
-                    | (SpiDeviceModel::RegisterFile { .. }, SpiRegisterFile) => true,
-                    (SpiDeviceModel::Nor { storage, .. }, SpiNorW25q16) => {
+                    (SpiComponent::Loopback, SpiLoopback)
+                    | (SpiComponent::Echo { .. }, SpiEcho)
+                    | (SpiComponent::RegisterFile { .. }, SpiRegisterFile) => true,
+                    (SpiComponent::Nor { storage, .. }, SpiNorW25q16) => {
                         storage.len() == 2 * 1024 * 1024
                     }
                     _ => false,
@@ -217,11 +217,11 @@ pub trait PinWiring {
                     sda: pin(Sda).unwrap(),
                 };
                 let model = match (d, spec.model) {
-                    (I2cDeviceModel::RegisterFile { address, .. }, I2cRegisterFile) => {
+                    (I2cComponent::RegisterFile { address, .. }, I2cRegisterFile) => {
                         Some(*address) == spec.address
                     }
                     (
-                        I2cDeviceModel::Eeprom24 {
+                        I2cComponent::Eeprom24 {
                             address,
                             memory,
                             page_size,
@@ -249,10 +249,10 @@ pub trait PinWiring {
 
 fn resolve<W: PinWiring + ?Sized>(
     board: &W,
-    spec: &BusDeviceSpec,
-    prior: &[(BusDeviceSpec, u8)],
-) -> Result<ResolvedDevice<W::Pad>, String> {
-    resolve_device(
+    spec: &BusComponentSpec,
+    prior: &[(BusComponentSpec, u8)],
+) -> Result<ResolvedComponent<W::Pad>, String> {
+    resolve_component(
         spec,
         prior,
         &board.instances(spec.is_spi()),
@@ -264,17 +264,17 @@ fn resolve<W: PinWiring + ?Sized>(
 
 // Instance-mode peers can be interleaved with routed peers on each controller.
 fn spi_peers(port: &SpiPort) -> impl Iterator<Item = (&Attachment, SpiRoute)> {
-    port.devices().iter().filter_map(|d| Some((d, d.route?)))
+    port.components().iter().filter_map(|d| Some((d, d.route?)))
 }
 
-fn i2c_peers(p: &I2cPort) -> impl Iterator<Item = (&I2cLink, &I2cDeviceModel)> {
+fn i2c_peers(p: &I2cPort) -> impl Iterator<Item = (&I2cLink, &I2cComponent)> {
     p.routes()
         .iter()
-        .zip(p.devices())
+        .zip(p.components())
         .filter(|(link, _)| link.route.is_some())
 }
 
-fn ordinal(wired: &[(BusDeviceSpec, u8)], index: usize) -> usize {
+fn ordinal(wired: &[(BusComponentSpec, u8)], index: usize) -> usize {
     let (spec, id) = &wired[index];
     wired[..index]
         .iter()

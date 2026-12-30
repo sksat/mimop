@@ -12,7 +12,7 @@ use mimop_core::board::{
 use mimop_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
 };
-use mimop_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
+use mimop_core::bus_component::{BusComponentInfo, BusComponentSpec};
 use mimop_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use mimop_core::time::Tick;
 use mimop_stm32l476::gpio::{PortId, reg as gpio_reg};
@@ -34,7 +34,7 @@ const HSE_HZ: u32 = 8_000_000;
 /// X2 supplies the LSE.
 /// UM1724 §6.7.1: MB1136 C-02 and later route the 8 MHz ST-LINK MCO to OSC_IN.
 pub struct NucleoL476rgSystem {
-    devices: Vec<(BusDeviceSpec, u8)>,
+    devices: Vec<(BusComponentSpec, u8)>,
     system: Stm32l476System,
     host_drive: GpioDrive,
     host_adc: [Option<u32>; 16],
@@ -315,13 +315,13 @@ impl BoardInput for NucleoL476rgSystem {
     fn usb(&mut self) -> Option<&mut dyn mimop_core::usb::UsbHost> {
         self.system.bus_mut().usb_connector()
     }
-    fn bus_device_support(&self) -> bool {
+    fn bus_component_support(&self) -> bool {
         true
     }
-    fn attach_bus_device(&mut self, spec: &BusDeviceSpec) -> Result<usize, InputError> {
+    fn attach_bus_component(&mut self, spec: &BusComponentSpec) -> Result<usize, InputError> {
         self.attach_wired(spec).map_err(InputError::InvalidArgument)
     }
-    fn bus_devices(&self) -> Vec<BusDeviceInfo> {
+    fn bus_components(&self) -> Vec<BusComponentInfo> {
         self.wired_info()
     }
 
@@ -502,25 +502,25 @@ impl BoardSignals for NucleoL476rgSystem {
 }
 
 use mimop_stm32l476::{
-    i2c::{I2cDeviceModel, I2cId, I2cPort},
-    spi::{SpiDeviceModel, SpiId, SpiPort},
+    i2c::{I2cComponent, I2cId, I2cPort},
+    spi::{SpiComponent, SpiId, SpiPort},
 };
 impl NucleoL476rgSystem {
     /// Instance connection bypasses the AF pads. Optional GPIO CS is active low.
-    pub fn attach_spi_device(
+    pub fn attach_spi_component(
         &mut self,
         id: SpiId,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<(mimop_stm32l476::gpio::PortId, usize)>,
     ) -> usize {
-        self.system.attach_spi_device(id, model, cs)
+        self.system.attach_spi_component(id, model, cs)
     }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         self.system.spi_port(id)
     }
     /// Instance connection bypasses the SCL and SDA pads.
-    pub fn attach_i2c_device(&mut self, id: I2cId, model: I2cDeviceModel) -> usize {
-        self.system.attach_i2c_device(id, model)
+    pub fn attach_i2c_component(&mut self, id: I2cId, model: I2cComponent) -> usize {
+        self.system.attach_i2c_component(id, model)
     }
     pub fn i2c_port(&self, id: I2cId) -> &I2cPort {
         self.system.i2c_port(id)

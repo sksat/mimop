@@ -3,12 +3,12 @@ use crate::io_bank::IoBank0;
 use crate::pl022::Spi;
 use mimop_components::{
     bus_wiring::PinWiring,
-    i2c_device::{I2cDeviceModel, I2cPort},
-    spi_device::{SpiDeviceModel, SpiLinks, SpiPort, SpiRoute},
+    i2c_target::{I2cComponent, I2cPort},
+    spi_target::{SpiComponent, SpiLinks, SpiPort, SpiRoute},
 };
 use mimop_core::{
-    bus_device::{
-        BusDeviceInfo, BusDeviceSpec,
+    bus_component::{
+        BusComponentInfo, BusComponentSpec,
         BusSignal::{self, *},
     },
     state::{RestoreState, StateError},
@@ -18,14 +18,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub struct Wiring {
     ports: [SpiPort; 2],
-    devices: Vec<(BusDeviceSpec, u8)>,
+    components: Vec<(BusComponentSpec, u8)>,
 }
 
 impl RestoreState for Wiring {
     fn validate_restored(&self) -> Result<(), StateError> {
         for port in &self.ports {
             port.validate_restored()?;
-            if port.devices().iter().any(|d| d.route.is_none()) {
+            if port.components().iter().any(|d| d.route.is_none()) {
                 return Err(StateError::InvalidState("SPI route".into()));
             }
         }
@@ -36,11 +36,11 @@ impl RestoreState for Wiring {
 
 impl PinWiring for Wiring {
     type Pad = u16;
-    fn wired(&self) -> &[(BusDeviceSpec, u8)] {
-        &self.devices
+    fn wired(&self) -> &[(BusComponentSpec, u8)] {
+        &self.components
     }
-    fn wired_mut(&mut self) -> &mut Vec<(BusDeviceSpec, u8)> {
-        &mut self.devices
+    fn wired_mut(&mut self) -> &mut Vec<(BusComponentSpec, u8)> {
+        &mut self.components
     }
     fn instances(&self, spi: bool) -> Vec<u8> {
         if spi { vec![1, 2] } else { vec![] }
@@ -60,7 +60,7 @@ impl PinWiring for Wiring {
         (p % 4 == offset && ((p / 8) % 2 + 1) == u16::from(id)).then(|| "FUNCSEL 1".into())
     }
     fn route_error(&self, p: u16, s: BusSignal, id: u8) -> Option<String> {
-        let linked = self.wired_spi_port(id).devices().iter().any(|d| {
+        let linked = self.wired_spi_port(id).components().iter().any(|d| {
             let Some(r) = d.route else { return false };
             match s {
                 Sck => r.sck == p && d.links.sck,
@@ -80,7 +80,7 @@ impl PinWiring for Wiring {
     fn attach_spi_routed(
         &mut self,
         id: u8,
-        model: SpiDeviceModel,
+        model: SpiComponent,
         cs: Option<u16>,
         sck: u16,
         mosi: Option<u16>,
@@ -91,7 +91,7 @@ impl PinWiring for Wiring {
     fn wired_i2c_port(&self, _: u8) -> &I2cPort {
         unreachable!("no routed I2C instances")
     }
-    fn attach_i2c_routed(&mut self, _: u8, _: I2cDeviceModel, _: u16, _: u16) {
+    fn attach_i2c_routed(&mut self, _: u8, _: I2cComponent, _: u16, _: u16) {
         unreachable!("no routed I2C instances")
     }
 }
@@ -124,12 +124,12 @@ pub fn outputs(io: &IoBank0, a: &Spi, b: &Spi) -> (u64, u64) {
 }
 
 impl Wiring {
-    pub fn attach(&mut self, spec: &BusDeviceSpec) -> Result<usize, String> {
+    pub fn attach(&mut self, spec: &BusComponentSpec) -> Result<usize, String> {
         self.attach_wired(spec)
     }
-    pub fn info(&self) -> Vec<BusDeviceInfo> {
+    pub fn info(&self) -> Vec<BusComponentInfo> {
         let mut info = self.wired_info();
-        for (d, (_, id)) in info.iter_mut().zip(&self.devices) {
+        for (d, (_, id)) in info.iter_mut().zip(&self.components) {
             d.instance = format!("SPI{}", id - 1);
         }
         info
@@ -137,9 +137,9 @@ impl Wiring {
     fn displays(&self) -> impl Iterator<Item = &mimop_components::st7789::Display> {
         self.ports
             .iter()
-            .flat_map(|p| p.devices())
+            .flat_map(|p| p.components())
             .filter_map(|d| match &d.model {
-                SpiDeviceModel::St7789(lcd) => Some(lcd.as_ref()),
+                SpiComponent::St7789(lcd) => Some(lcd.as_ref()),
                 _ => None,
             })
     }
@@ -149,8 +149,8 @@ impl Wiring {
     pub fn unsupported(&self) -> Option<&String> {
         self.displays().find_map(|d| d.unsupported.as_ref())
     }
-    pub fn has_devices(&self) -> bool {
-        !self.devices.is_empty()
+    pub fn has_components(&self) -> bool {
+        !self.components.is_empty()
     }
     // RP2040 §2.19.2, RP2350 §9.4. PIO and PWM can change control
     // pins inside a window. Only the final BL level is observable.
@@ -161,10 +161,10 @@ impl Wiring {
             matches!(func, FUNCSEL_PWM | FUNCSEL_PIO0 | FUNCSEL_PIO1)
                 || (pio2 && func == FUNCSEL_PIO2)
         };
-        self.ports.iter().flat_map(|p| p.devices()).any(|d| {
+        self.ports.iter().flat_map(|p| p.components()).any(|d| {
             d.cs.is_some_and(dynamic)
                 || match &d.model {
-                    SpiDeviceModel::St7789(lcd) => {
+                    SpiComponent::St7789(lcd) => {
                         let [dc, rst, _] = lcd.pins;
                         dynamic(dc) || dynamic(rst)
                     }
@@ -173,7 +173,7 @@ impl Wiring {
         })
     }
     pub fn pads(&mut self, io: &IoBank0, levels: u64) {
-        if self.devices.is_empty() {
+        if self.components.is_empty() {
             return;
         }
         let (zero, oe) = io.drive(0, u64::MAX);
@@ -186,11 +186,11 @@ impl Wiring {
                 mosi: r.mosi.is_some_and(|p| driven & (1 << p) != 0),
                 miso: r.miso.is_some_and(|p| pins & io.pads.ie & (1 << p) != 0),
             });
-            for i in 0..port.devices().len() {
-                if let Some(SpiDeviceModel::St7789(d)) = port.device_mut(i) {
+            for i in 0..port.components().len() {
+                if let Some(SpiComponent::St7789(d)) = port.component_mut(i) {
                     d.pads(levels);
                 }
-                if let Some(p) = port.devices()[i].cs {
+                if let Some(p) = port.components()[i].cs {
                     port.set_cs_level(p, levels & (1 << p) != 0);
                 }
             }

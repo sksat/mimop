@@ -1,5 +1,5 @@
-use mimop_components::i2c_device::I2cPort;
-use mimop_stm32_common::ip::i2c::I2cPeer;
+use mimop_components::i2c_target::I2cPort;
+use mimop_stm32_common::ip::i2c::I2cBus;
 
 #[derive(Default)]
 pub struct Trace {
@@ -7,7 +7,7 @@ pub struct Trace {
     pub acks: Vec<bool>,
     pub reject_data: bool,
 }
-impl I2cPeer for Trace {
+impl I2cBus for Trace {
     fn start(&mut self) {
         self.port.start()
     }

@@ -10,7 +10,7 @@ use mimop_stm32h743::{
         PortId::{B, C, D, F, G},
         reg,
     },
-    spi::{SpiDeviceModel, SpiId::Spi2},
+    spi::{SpiComponent, SpiId::Spi2},
     system::Stm32h743System,
 };
 use object::{Object, ObjectSymbol};
@@ -119,9 +119,9 @@ pub fn run(dist: &Path, c: &Case) -> Result<(), Failed> {
     }
     // Count every byte, including reads, without driving MISO for the unmodelled FPGA.
     let mut attach =
-        |model| s.attach_spi_device_routed(Spi2, model, Some(ICE40_CS), (SCK, Some(MOSI), None));
-    let counter = attach(SpiDeviceModel::register_file());
-    let tap = attach(SpiDeviceModel::echo());
+        |model| s.attach_spi_component_routed(Spi2, model, Some(ICE40_CS), (SCK, Some(MOSI), None));
+    let counter = attach(SpiComponent::register_file());
+    let tap = attach(SpiComponent::echo());
 
     let limit = Tick(c.ticks);
     while s.sys_clk_hz() != 400_000_000 {
@@ -157,12 +157,12 @@ pub fn run(dist: &Path, c: &Case) -> Result<(), Failed> {
         }
         high = next;
         if falls == 1 && high {
-            let devices = s.spi_port(Spi2).devices();
-            let SpiDeviceModel::RegisterFile { command, .. } = devices[counter].model else {
+            let devices = s.spi_port(Spi2).components();
+            let SpiComponent::RegisterFile { command, .. } = devices[counter].model else {
                 unreachable!()
             };
             if command.is_some() && command != last {
-                let SpiDeviceModel::Echo { previous } = devices[tap].model else {
+                let SpiComponent::Echo { previous } = devices[tap].model else {
                     unreachable!()
                 };
                 bytes.push(previous as u8);
