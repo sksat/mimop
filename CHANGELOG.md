@@ -170,6 +170,9 @@ All crates in the workspace share one version and are released together.
 
 ### Changed
 
+- Released RP2040 and RP2350 Bank 0 inputs now follow the firmware's pull
+  settings. A pulled-up button reads high when released and low when grounded.
+  Recreate saved states for both SoCs and their boards.
 - `--stepping` is now `--revision` and `--erratum` is now `--errata`, which also takes a
   comma-separated list. The boot ROM download scripts take `--revision` too.
 - The web UI draws the Arduino UNO to scale, with its connectors, parts and all header pins.

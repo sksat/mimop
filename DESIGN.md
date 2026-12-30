@@ -359,13 +359,21 @@ RP2040 では各ペリフェラル (SIO, PIO0, PIO1 等) がそれぞれ独自�
 
 将来、PIO が本当にボトルネックになる場合に限り、PIO ブロック単位での worker 分離を検討する。ただし state machine 単位で分離するのは、共有状態の同期コストが高く不利である。
 
+#### PADS_BANK0 の入力
+
+RP2040 データシート §2.19.4、§2.19.6.3 と RP2350 データシート §9.6、§9.7、§9.11.3 に従い、GPIO の初期値をそれぞれ 0x56、0x116 とする。いずれも PDE=1、PUE=0 であり、RP2350 は IE=0、ISO=1 で始まる。従来の裸の RP2350 テスト用ファームウェアは FUNCSEL のみを設定していたため、実機で入出力に必要な ISO の解除と IE の設定を加えた。ISO を再び立てると出力値、出力許可、入力許可、プルの制御を保持する。外部からの入力信号自体は固定しない。
+
+OD 適用後の有効な出力、外部駆動、プルの順に物理レベルを決め、IE で入力を遮断してから INOVER を適用する。RP2040 のボード、回路、ホスト間で強い駆動が競合した場合は従来どおり high を優先する。両プル有効時は直前の物理レベルを保持する。両方無効の浮遊入力はノイズを扱わないため再現可能な low とした。RP2350 の D.5.1 (E9) は A2 の入力有効時に内部プルダウンだけでは漏れ電流に勝てない場合を扱う。電圧の遷移は計算せず、high からの解放を契機に high を保持し、外部の low 駆動または入力無効化で漏れの影響を解除する。
+
+設定書き込みと外部駆動の変化で入力を再計算する。PIO の入力取得より先に設定を反映し、履歴が必要な場合は実行区間を短縮する。I2C はバイト単位の配線モデルであり、両線が high に戻ることを接続判定に使う。外部駆動のマスクと値、実効制御、保持値を保存する。SoC と対応ボードの schema は RP2040 が 13、RP2350 が 14 である。
+
 #### IO_BANK0 の割り込み
 
 RP2040 §2.19.3、§2.19.6.1 と RP2350 §9.5、§9.11.1 に従い、外部入力と出力を合成したパッド値に IRQOVER を適用する。INOVER はこの経路に影響しない。INTR の下位 2 ビットはピンごとの現在のレベルを示し、上位 2 ビットは下降と上昇を別々に保持する。CPU の W1C の後に同じ tick の出力を確定するため、新たなエッジは残る。外部入力は注入時点で反映する。
 
 PROC0、PROC1、DORMANT_WAKE の各 INTS は `(INTR & INTE) | INTF` である。PROC の出力を対応するコアの NVIC に接続し、例外復帰時に条件が残っていれば再度 pending にする。RP2040 は IRQ 13、RP2350 は ACCESSCTRL の GPIO_NSMASK に従って IRQ 21 と 22 に振り分け、IRQSUMMARY にも同じ分類を用いる。DORMANT_WAKE はレジスタまでを扱う。IO_QSPI の INTE への有効化書き込みは strict で停止し、lenient で警告する。
 
-INTE と INTF がすべてゼロの区間はエッジを追跡しない。SDK と Embassy が有効化に先立って行う W1C で比較の起点を取り直す。有効な間は override 用の既存の判定で window を閉じ、RP2040 はシステム期限、RP2350 は周辺割り込みの期限を使って毎 tick の確定値を調べる。UART の TXD はフレームの完了時刻と端数からビットを求める。前回の IRQOVER 適用値、エッジ、マスク、強制値を保存し、復元時に期限と判定用のマスクを再構築する。SoC と対応ボードの schema は RP2040 が 11、RP2350 が 12 である。
+INTE と INTF がすべてゼロの区間はエッジを追跡しない。SDK と Embassy が有効化に先立って行う W1C で比較の起点を取り直す。有効な間は override 用の既存の判定で window を閉じ、RP2040 はシステム期限、RP2350 は周辺割り込みの期限を使って毎 tick の確定値を調べる。UART の TXD はフレームの完了時刻と端数からビットを求める。前回の IRQOVER 適用値、エッジ、マスク、強制値を保存し、復元時に期限と判定用のマスクを再構築する。
 
 両 SoC の `gpio_irq` テストは Thumb の WFI と例外復帰、優先度、PIO と PWM の出力、入力時刻を変えた保存状態のバイト比較を含む。firmware では pico-examples の `hello_gpio_irq` と embassy-rp の非同期入力を使う例で、GPIO2 の上昇と下降を UART から確認する。
 
@@ -880,7 +888,7 @@ pub enum LedStates {
 
 `core/src/board_io.rs` の `BoardInput` は host の GPIO drive、button、UART、ADC、reset 入力の受け口を、`BoardSignals` は実効 pad level、host drive、UART line config、pin 名を表す。`InputCapabilities` は実装できる入力だけを申告する。paced RX のない port は uart event を拒否し、`BoardControl` の既定の immediate fallback は使わない。
 
-RP2040 の入力は 3 層の OR merge であり、host の low では他層の high を上書きできず、release は low になる。RP2350 は新しい host input layer を持ち、この layer を使った場合だけ SIO GPIO_IN が pad level になる。ATmega328P は host drive mask と内部 pull-up を合成し、入力を release すると PORTx の設定を読む。AREF は 5 V として扱う。RP2350 の ADC は Pico 2 の ADC0〜3 (ADC3 は VSYS/3)、XIAO RP2350 の ADC0〜2 (A0〜A2) に host 電圧を注入できる。warm reset は board ごとの状態契約が未定のため review で defer し、全 board で未対応である。
+RP2040 と RP2350 は外部駆動の有無と値を別に保持し、解放時は PADS_BANK0 の設定に従う。ATmega328P は host drive mask と内部 pull-up を合成し、入力を release すると PORTx の設定を読む。AREF は 5 V として扱う。RP2350 の ADC は Pico 2 の ADC0〜3 (ADC3 は VSYS/3)、XIAO RP2350 の ADC0〜2 (A0〜A2) に host 電圧を注入できる。warm reset は board ごとの状態契約が未定のため review で defer し、全 board で未対応である。
 
 #### BoardControl: UART RX の入力経路 (即時 / ボーレート整合)
 

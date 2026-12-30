@@ -27,6 +27,21 @@ to let peripherals that are not emulated act as plain storage instead; see
 
 ## GPIO on the RP2040 and RP2350
 
+For a button wired to ground, enable the input and pull-up in `PADS_BANK0`.
+On RP2350, also clear `ISO`. Drive the pin low to press the button and
+release it to read high again.
+
+An enabled output takes priority over an external drive. With both absent,
+the pull-up reads high, the pull-down reads low, and enabling both holds
+the last level. A floating pin with neither pull reads low. Both chips
+reset with the pull-down selected. `OD` disables output and `IE=0` makes
+the input read zero. RP2350 starts isolated with input disabled. Setting
+`ISO` freezes the current pad controls.
+
+With RP2350-E9 enabled (A2), an input released from high can stay high
+even with the internal pull-down. The emulator approximates this by
+retaining high until a strong low drive or input disable clears the leakage.
+
 Both cores can receive rising-edge, falling-edge and level interrupts via
 `IO_IRQ_BANK0`. The bank covers GPIO0–29 on RP2040 and GPIO0–47 on RP2350.
 Each core has its own enable mask. An output can trigger its own interrupt.
