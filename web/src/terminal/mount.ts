@@ -18,7 +18,7 @@ export function mountTerminal(
     cols: 80,
     fontSize: parseFloat(property("--term-size")),
     fontFamily: property("--font-mono"),
-    theme: { background: property("--term-bg"), foreground: property("--term-fg"), cursor: property("--term-fg") },
+    theme: { background: property("--term-bg"), foreground: property("--term-fg"), cursor: property("--term-fg"), overviewRulerBorder: property("--term-bg") },
     overviewRuler: { width: 6 },
     cursorInactiveStyle: "outline",
     convertEol: true,

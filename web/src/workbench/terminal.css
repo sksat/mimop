@@ -71,10 +71,8 @@
   margin: 10px 2px 10px 10px;
   display: flex;
   flex-direction: column;
-  justify-content: end;
   overflow: hidden;
 }
-.terminal-screen:focus-within { outline: 1px solid var(--term-fg); outline-offset: 1px; }
 .uart-rx-row { background: var(--panel); padding: 2px 8px 6px; font-size: 12px; }
 .uart-send-field { flex: 1; min-width: 0; }
 .uart-rx-text { width: 100%; }
