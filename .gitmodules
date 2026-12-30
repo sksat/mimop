@@ -1,5 +1,5 @@
 [submodule "cpu/hazard3/tests/riscv-tests"]
-	path = cpu/hazard3/tests/riscv-tests
+	path = cpu/riscv/tests/riscv-tests
 	url = https://github.com/riscv-software-src/riscv-tests.git
 [submodule "third_party/freertos-kernel"]
 	path = third_party/freertos-kernel
@@ -11,7 +11,7 @@
 	path = third_party/pico-examples
 	url = https://github.com/raspberrypi/pico-examples.git
 [submodule "cpu/hazard3/tests/riscv-arch-test"]
-	path = cpu/hazard3/tests/riscv-arch-test
+	path = cpu/riscv/tests/riscv-arch-test
 	url = https://github.com/riscv-non-isa/riscv-arch-test.git
 	shallow = true
 [submodule "third_party/cmsis-svd-stm32"]
