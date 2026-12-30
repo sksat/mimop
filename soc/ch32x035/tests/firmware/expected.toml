@@ -1,0 +1,23 @@
+[blinky]
+pin = "PB12"
+levels = [true,false,true,false,true]
+interval_ticks = 48000000
+
+[uart_tx]
+pin = "PC17"
+output = "Hello from ch32-hal\r\n"
+repeat = 3
+interval_ticks = 48000000
+
+[uart_echo]
+rx = "PC16"
+tx = "PC17"
+ready = "ready!\r\n"
+input = "azA1\r"
+output = "AZA1\r\n"
+
+[exti]
+pin = "PC3"
+edges = ["rising","falling"]
+output = "PB12"
+levels = [false,true,false]
