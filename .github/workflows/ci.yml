@@ -360,7 +360,7 @@ jobs:
       - name: STM32H743 and STM32H753 MB1364 equivalence and E2E (release)
         run: |
           cargo test --release --locked -p mimop-stm32h743 --test batch_equivalence --test state_restore
-          cargo test --release --locked -p mimop-nucleo-h743zi2 --test cube_adc --test cube_rtc --test board_e2e --test hal_examples --test embassy_examples --test fp64_loop --test freertos_e2e --test eth_firmware
+          cargo test --release --locked -p mimop-nucleo-h743zi2 --test cube_adc --test cube_rtc --test cube_uart --test board_e2e --test hal_examples --test embassy_examples --test fp64_loop --test freertos_e2e --test eth_firmware
           cargo test --release --locked -p mimop-nucleo-h753zi --test crypto_firmware
           cargo test --release --locked -p mimop-cli --test mb1364
           cargo test --release --locked -p mimop-cli --test cli_ethernet
