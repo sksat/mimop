@@ -241,6 +241,10 @@ impl mimop_core::state::RestoreState for Peripherals {
     }
 }
 
+fn qspi_inte(addr: u32) -> bool {
+    matches!(addr & !0x3000, 0x4001_8034 | 0x4001_8040 | 0x4001_804c)
+}
+
 impl Peripherals {
     pub(crate) fn refresh_spi_due(&mut self) {
         let stable = self.xosc.stable_at();
@@ -794,6 +798,24 @@ fn gpio_sources(periph: &Peripherals) -> (u32, u32) {
     (resolved_out | out as u32, resolved_oe | oe as u32)
 }
 impl Peripherals {
+    fn write_io(&mut self, addr: u32, value: u32, kind: WriteKind, now: u64) {
+        // The SDK and Embassy acknowledge stale edges before arming INTE.
+        // When sampling was idle the W1C must also establish the pad baseline.
+        if (0x4001_40f0..0x4001_4100).contains(&addr) && !self.io_bank0.irq_enabled() {
+            let (out, oe) = gpio_sources(self);
+            let (out, oe) = self.io_bank0.drive(out.into(), oe.into());
+            let external = u64::from(self.sio.gpio.input());
+            let pads = (out & oe) | (external & !oe);
+            self.io_bank0
+                .sample_with_uart(pads, external, now, [&self.uart0, &self.uart1]);
+        }
+        let effective = if kind == WriteKind::Normal {
+            value
+        } else {
+            kind.apply(self.io_bank0.read(addr), value)
+        };
+        self.io_bank0.write(addr, effective);
+    }
     fn read_io(&self, addr: u32) -> u32 {
         self.io_bank0.read_with_status(addr, || {
             let (out, oe) = gpio_sources(self);
@@ -3015,8 +3037,15 @@ impl Rp2040System {
     }
     /// Recompute the shared deadline after host code directly changes public timer state.
     pub fn refresh_system_deadline(&mut self) {
-        self.next_system_deadline = self
-            .periph
+        self.next_system_deadline = self.system_deadline();
+    }
+    fn system_deadline(&self) -> u64 {
+        // Reuse the existing deadline check. Active GPIO needs one
+        // post-peripheral sample on each tick, including WFI and WFE.
+        if self.periph.io_bank0.irq_enabled() {
+            return 0;
+        }
+        self.periph
             .watchdog
             .deadline()
             .min(self.core0.scs.systick.next_fire())
@@ -3024,28 +3053,30 @@ impl Rp2040System {
                 self.core1.scs.systick.next_fire()
             } else {
                 u64::MAX
-            });
+            })
     }
 
     #[cfg(debug_assertions)]
     fn assert_system_deadline(&self) {
-        debug_assert_eq!(
-            self.next_system_deadline,
-            self.periph
-                .watchdog
-                .deadline()
-                .min(self.core0.scs.systick.next_fire())
-                .min(if self.core1.is_running() && !self.debug_halted[1] {
-                    self.core1.scs.systick.next_fire()
-                } else {
-                    u64::MAX
-                })
-        );
+        debug_assert_eq!(self.next_system_deadline, self.system_deadline());
     }
 
     #[cold]
     fn dispatch_system_deadline(&mut self) -> bool {
         let now = self.current_tick.0;
+        if self.periph.io_bank0.irq_enabled() {
+            self.sample_gpio_irq();
+            // RP2040 §2.19.3. A level still asserted on exception
+            // return is sampled again, independently on each processor.
+            for (id, core) in [&mut self.core0, &mut self.core1].into_iter().enumerate() {
+                if core.is_running()
+                    && !core.scs.nvic.is_active(13)
+                    && self.periph.io_bank0.pending_pins(id) != 0
+                {
+                    core.scs.nvic.set_pending(13);
+                }
+            }
+        }
         let watchdog_due = now >= self.periph.watchdog.deadline();
         if now >= self.core0.scs.systick.next_fire() {
             self.core0.scs.advance(now);
@@ -4616,7 +4647,7 @@ impl Rp2040System {
     /// Other conditions can likewise change only through MMIO / fault /
     /// exception return, which takes the full tail for that tick.
     fn cpu_only_window(&self, limit: Tick) -> Option<(Tick, bool, bool)> {
-        if self.periph.io_bank0.has_overrides() {
+        if self.periph.io_bank0.needs_precise_gpio() {
             return None;
         }
         #[cfg(debug_assertions)]
@@ -4986,6 +5017,14 @@ impl Rp2040System {
             Ok(()) => return,
             Err(e) => e,
         };
+        if let execute::CpuError::BusError(BusError::Unmapped { address }) = &e
+            && qspi_inte(*address)
+        {
+            self.halted = true;
+            self.halt_reason = Some("unsupported: IO_QSPI INTE (QSPI GPIO interrupts)".into());
+            self.effects.batch_break = true;
+            return;
+        }
         if let execute::CpuError::BusError(BusError::Unmapped { address }) = &e
             && matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_))
             && matches!(
@@ -6018,11 +6057,25 @@ impl Rp2040System {
         }
     }
 
+    fn sample_gpio_irq(&mut self) {
+        let pads = self.gpio_pin_level();
+        let p = &mut self.periph;
+        p.io_bank0.sample_with_uart(
+            pads.into(),
+            self.resolved_gpio.input().into(),
+            self.current_tick.0,
+            [&p.uart0, &p.uart1],
+        );
+    }
+
     /// Eagerly propagate merged GPIO input (board | circuit | external) so
     /// GPIO_IN reads see changes before the next step_one().
     fn refresh_gpio_input(&mut self) {
         let merged = self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input;
         self.resolved_gpio.set_input(merged);
+        if self.periph.io_bank0.irq_enabled() {
+            self.sample_gpio_irq();
+        }
         let pin_levels = self.gpio_pin_level();
         self.periph.sio.gpio.set_input(pin_levels);
         self.periph
@@ -6209,7 +6262,9 @@ impl Rp2040System {
     /// FUNCSEL changes affect GPIO resolution, so this ensures the dirty
     /// flag is set for the next `step_one()` call.
     pub fn write_io_bank0(&mut self, addr: u32, value: u32) {
-        self.periph.io_bank0.write(addr, value);
+        self.periph
+            .write_io(addr, value, WriteKind::Normal, self.current_tick.0);
+        self.refresh_system_deadline();
         self.effects.gpio_dirty = true;
     }
 
@@ -7362,15 +7417,14 @@ impl<'a> SystemBus<'a> {
                 true
             }
             MmioRegion::Other { addr, write_kind } => {
+                if qspi_inte(addr) && value != 0 && write_kind != WriteKind::Clr {
+                    // Route through the standard lenient warning/retry path.
+                    return false;
+                }
                 if self.periph.io_bank0.contains(addr) {
-                    if write_kind == WriteKind::Normal {
-                        self.periph.io_bank0.write(addr, value);
-                    } else {
-                        self.periph.io_bank0.write(
-                            addr,
-                            write_kind.apply(self.periph.io_bank0.read(addr), value),
-                        );
-                    }
+                    self.periph
+                        .write_io(addr, value, write_kind, self.current_tick.0);
+                    self.effects.cpu_flags |= CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
                     if self.periph.i2c_bus.wired() {
                         self.periph.sync_i2c(self.current_tick.0);
                     }
@@ -7728,6 +7782,7 @@ fn pio_decode_alias(address: u32, base: u32) -> (u32, WriteKind) {
 
 #[cfg(test)]
 mod tests {
+    mod gpio_irq;
     mod gpio_overrides;
     use super::{BusAccessor, DecodedInsn, MasterId, Rp2040System};
 

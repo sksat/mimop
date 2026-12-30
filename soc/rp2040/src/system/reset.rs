@@ -244,6 +244,7 @@ impl Rp2040System {
         }
         self.bus.reset_banks();
         self.resolve_gpio();
+        self.refresh_system_deadline();
         let pin_levels = self.gpio_pin_level();
         self.periph.sio.gpio.set_input(pin_levels);
         self.periph

@@ -1,0 +1,47 @@
+use mimop_core::time::Tick;
+use mimop_rp2040::system::Rp2040System;
+use mimop_testkit::firmware;
+
+fn check_edges(elf: &[u8], expected: &[u8]) {
+    let mut sys = Rp2040System::new();
+    sys.load_elf(elf).unwrap();
+
+    // Embassy and the SDK take different times to start the oscillator.
+    let mut end = 0;
+    while sys.periph.io_bank0.read(0x4001_4100) & 0x800 == 0 {
+        end += 50_000;
+        sys.run_until(Tick(end));
+        assert!(
+            !sys.is_halted() && end < 25_000_000,
+            "GPIO2 never armed {:?}",
+            sys.halt_reason()
+        );
+    }
+    for input in [4, 0] {
+        sys.set_gpio_input(input);
+        end += 400_000;
+        sys.run_until(Tick(end));
+        assert!(!sys.is_halted(), "{:?}", sys.halt_reason());
+    }
+    let bytes = sys.periph.uart0.drain_tx();
+    assert_eq!(
+        String::from_utf8_lossy(&bytes),
+        String::from_utf8_lossy(expected)
+    );
+}
+
+#[test]
+fn hello_gpio_irq() {
+    if let Some(fw) = firmware::build_pico_sdk_rp2040(env!("CARGO_MANIFEST_DIR")) {
+        check_edges(
+            &fw.hello_gpio_irq,
+            b"Hello GPIO IRQ\r\nGPIO 2 EDGE_RISE\r\nGPIO 2 EDGE_FALL\r\n",
+        );
+    }
+}
+#[test]
+fn embassy_gpio_async() {
+    if let Some(elf) = firmware::build_embassy(env!("CARGO_MANIFEST_DIR")).map(|fw| fw.gpio_async) {
+        check_edges(&elf, b"rise\nfall\n");
+    }
+}
