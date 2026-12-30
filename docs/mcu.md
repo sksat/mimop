@@ -346,7 +346,8 @@ in Stop and Standby, use the LSE or LSI. After a system reset, wait for `RSF` or
 
 - **Backup registers.** The 32 words survive a system reset, and `VSWRST` clears them.
   Enable `RTCAPBEN` for word accesses and set `DBP` for writes. The write protection
-  (`WPR`) does not cover them. The 4 KiB of backup SRAM work too.
+  (`WPR`) does not cover them. The 4 KiB of backup SRAM work too and keep their contents
+  through `VSWRST`.
 - **Tamper inputs** are PC13, PI8 (where the package has it) and PC1. A tamper clears the
   32 words and blocks the backup SRAM, unless `NOERASE` or a mask is set. Writing a zero
   word to that SRAM ends the block. Changes of supply, voltage and temperature do not
