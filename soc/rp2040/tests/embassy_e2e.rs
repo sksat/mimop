@@ -165,8 +165,7 @@ fn embassy_hello_e2e() {
     assert_eq!(first.bytes, HELLO);
     let frame = frame_ticks(&first);
     assert_eq!(frame, 10_850);
-    for i in 1..=5 {
-        let (line, tick, us) = &first.line_times[i];
+    for (i, (line, tick, us)) in first.line_times[..=5].iter().enumerate().skip(1) {
         assert!(line.starts_with(format!("tick {i} ").as_bytes()));
         let t = std::str::from_utf8(line)
             .unwrap()

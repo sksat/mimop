@@ -379,7 +379,7 @@ fn ordinary_fpv4_program_agrees() {
         0xEEBD, 0x0A60, // VCVTR.S32.F32 S0, S1
         0xEEB2, 0x0A60, // VCVTB.F32.F16 S0, S1
     ];
-    for chunk in words.chunks_exact(2) {
+    for chunk in words.as_chunks::<2>().0 {
         assert_ne!(
             decode_for::<CortexM4F>(chunk[0], Some(chunk[1])).unwrap(),
             DecodedInsn::Undefined { halfword: chunk[0] }

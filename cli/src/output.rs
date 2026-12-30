@@ -12,8 +12,8 @@ pub fn print_trace_line(sys: &Rp2040System, regs: bool) {
             "[{:>8}] PC=0x{:08X}  ",
             sys.current_tick.0, sys.core0.cpu.pc
         );
-        for i in 0..13 {
-            eprint!("r{}={:08X} ", i, sys.core0.cpu.r[i]);
+        for (i, r) in sys.core0.cpu.r[..13].iter().enumerate() {
+            eprint!("r{i}={r:08X} ");
         }
         eprintln!(
             "SP={:08X} LR={:08X}",
@@ -43,8 +43,8 @@ pub fn print_rp2350_trace_line(sys: &Rp2350System, regs: bool) {
     };
     if regs {
         eprint!("[{:>8}] PC=0x{:08X}  ", sys.current_tick().0, core.pc());
-        for i in 0..13 {
-            eprint!("r{}={:08X} ", i, core.reg.r[i]);
+        for (i, r) in core.reg.r[..13].iter().enumerate() {
+            eprint!("r{i}={r:08X} ");
         }
         eprintln!("SP={:08X} LR={:08X}", core.reg.sp_main(), core.reg.lr());
     } else {
@@ -70,8 +70,8 @@ pub fn print_g071_trace_line(sys: &Stm32g071System, regs: bool) {
     let cpu = sys.cpu();
     if regs {
         eprint!("[{:>8}] PC=0x{:08X}  ", sys.current_tick().0, cpu.pc);
-        for i in 0..13 {
-            eprint!("r{}={:08X} ", i, cpu.reg.r[i]);
+        for (i, r) in cpu.reg.r[..13].iter().enumerate() {
+            eprint!("r{i}={r:08X} ");
         }
         eprintln!("SP={:08X} LR={:08X}", cpu.reg.sp_main, cpu.reg.lr);
     } else {
@@ -87,8 +87,8 @@ pub fn print_avr_trace_line(sys: &Atmega328pSystem, regs: bool) {
             sys.current_tick.0,
             sys.cpu.pc * 2 // word → byte address
         );
-        for i in 0..32 {
-            eprint!("r{}={:02X} ", i, sys.cpu.r[i]);
+        for (i, r) in sys.cpu.r.iter().enumerate() {
+            eprint!("r{i}={r:02X} ");
             if (i + 1) % 8 == 0 && i < 31 {
                 eprint!(" ");
             }

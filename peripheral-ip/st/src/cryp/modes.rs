@@ -62,8 +62,8 @@ impl Cryp {
                 }
                 if cbc {
                     let next = if decrypt { x } else { y };
-                    for i in 0..n {
-                        self.iv[i] = (next >> (32 * (n - 1 - i))) as u32
+                    for (i, iv) in self.iv[..n].iter_mut().enumerate() {
+                        *iv = (next >> (32 * (n - 1 - i))) as u32
                     }
                 }
                 y

@@ -138,8 +138,7 @@ impl CircuitGraph {
             if !is_output_i {
                 continue;
             }
-            for j in (i + 1)..self.connections.len() {
-                let cj = &self.connections[j];
+            for cj in &self.connections[i + 1..] {
                 if cj.gpio != ci.gpio
                     || (cj.gpio as usize) >= gpio_count
                     || cj.device_index >= self.devices.len()
@@ -182,8 +181,7 @@ impl CircuitGraph {
             if dup_port_reported.contains(&key) {
                 continue;
             }
-            for j in (i + 1)..self.connections.len() {
-                let cj = &self.connections[j];
+            for cj in &self.connections[i + 1..] {
                 if cj.device_index == ci.device_index && cj.port == ci.port && cj.gpio != ci.gpio {
                     errors.push(ValidationError::DuplicatePortConnection {
                         device_index: ci.device_index,

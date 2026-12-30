@@ -108,9 +108,8 @@ impl<Ctx, B: WindowFetch<Ctx> + BusAccessor<Ctx>> FetchPolicy<Ctx, B> for Cached
         let len = max_len.min(self.window.len - (addr - self.window.lo)) as usize;
         let off = (addr - self.memory_base) as usize;
         let bytes = &bus.fetch_memory(self.window.memory).as_slice()[off..off + len];
-        debug_assert!(bytes.chunks_exact(2).enumerate().all(|(i, hw)| {
-            bus.fetch16_fast(ctx, addr + 2 * i as u32)
-                == Some(u16::from_le_bytes(hw.try_into().unwrap()))
+        debug_assert!(bytes.as_chunks().0.iter().enumerate().all(|(i, hw)| {
+            bus.fetch16_fast(ctx, addr + 2 * i as u32) == Some(u16::from_le_bytes(*hw))
         }));
         Some(bytes)
     }

@@ -511,7 +511,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         if sources != 0 {
             let mut rearm = 0;
             while sources != 0 {
-                let source = sources & sources.wrapping_neg();
+                let source = sources.isolate_lowest_one();
                 sources &= !source;
                 match source {
                     crate::bus::IRQ_EXTI => {

@@ -195,7 +195,12 @@ fn adc_dma_circ() {
             .read_memory(dma[5], &mut buf),
         32
     );
-    assert!(buf.chunks_exact(2).all(|v| v == 2048_u16.to_le_bytes()));
+    assert!(
+        buf.as_chunks()
+            .0
+            .iter()
+            .all(|&v| u16::from_le_bytes(v) == 2048)
+    );
     common::check_rust(
         "adc_dma_circ",
         elf,

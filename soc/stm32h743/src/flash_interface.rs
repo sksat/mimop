@@ -341,7 +341,7 @@ impl Controller {
             && self.opt == Key::Unlocked
             && self.banks.iter().all(|b| b.key == Key::Unlocked);
         let mut warning = None;
-        for (i, bytes) in flash.chunks_exact_mut(SIZE).enumerate() {
+        for (i, bytes) in flash.as_chunks_mut::<SIZE>().0.iter_mut().enumerate() {
             let mut ctx = Context {
                 bytes,
                 now,

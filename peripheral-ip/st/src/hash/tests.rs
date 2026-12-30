@@ -189,8 +189,8 @@ fn bit_padding() {
                 (bits as u64).to_be_bytes()
             });
             let mut state = crypto::initial(a);
-            for b in padded.chunks_exact(64) {
-                crypto::compress(a, &mut state, b.try_into().unwrap())
+            for b in padded.as_chunks().0 {
+                crypto::compress(a, &mut state, b)
             }
             let expected: Vec<_> = state[..[5, 4, 7, 8][a as usize]]
                 .iter()

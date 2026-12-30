@@ -1,6 +1,12 @@
 use super::*;
 const HEADER_BITS: usize = 8;
 const DATA_BITS: usize = u32::BITS as usize;
+
+fn lsb_first(bits: &[bool]) -> u32 {
+    bits.iter()
+        .rev()
+        .fold(0, |word, &bit| word << 1 | bit as u32)
+}
 const WRITE_BITS: usize = 1 + DATA_BITS + 1;
 impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
     // -- SWD wire-level emulation --
@@ -77,12 +83,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
             // Need turnaround(1) + data(32) + parity(1) = 34 bits
             if self.dap.swd_bits.len() >= WRITE_BITS {
                 self.dap.swd_bits.remove(0); // turnaround
-                let mut value: u32 = 0;
-                for i in 0..DATA_BITS {
-                    if self.dap.swd_bits[i] {
-                        value |= 1 << i;
-                    }
-                }
+                let value = lsb_first(&self.dap.swd_bits[..DATA_BITS]);
                 self.dap.swd_bits.drain(0..DATA_BITS);
                 if !self.dap.swd_bits.is_empty() {
                     self.dap.swd_bits.remove(0); // parity
@@ -145,12 +146,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
                 // No ACK for TARGETSEL. Consume turnaround + 32 data + parity.
                 if self.dap.swd_bits.len() >= WRITE_BITS {
                     self.dap.swd_bits.remove(0); // turnaround
-                    let mut targetsel: u32 = 0;
-                    for i in 0..DATA_BITS {
-                        if self.dap.swd_bits[i] {
-                            targetsel |= 1 << i;
-                        }
-                    }
+                    let targetsel = lsb_first(&self.dap.swd_bits[..DATA_BITS]);
                     self.dap.swd_bits.drain(0..DATA_BITS);
                     if !self.dap.swd_bits.is_empty() {
                         self.dap.swd_bits.remove(0); // parity
@@ -209,12 +205,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
                 if self.dap.swd_bits.len() >= WRITE_BITS {
                     // turnaround + 32 data + parity already buffered
                     self.dap.swd_bits.remove(0); // turnaround
-                    let mut value: u32 = 0;
-                    for i in 0..DATA_BITS {
-                        if self.dap.swd_bits[i] {
-                            value |= 1 << i;
-                        }
-                    }
+                    let value = lsb_first(&self.dap.swd_bits[..DATA_BITS]);
                     self.dap.swd_bits.drain(0..DATA_BITS);
                     if !self.dap.swd_bits.is_empty() {
                         self.dap.swd_bits.remove(0); // parity

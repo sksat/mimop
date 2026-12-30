@@ -470,8 +470,10 @@ fn primitive_oracles() {
             .map(|i| i.wrapping_mul(71))
             .collect();
         let words: Vec<_> = bytes
-            .chunks_exact(4)
-            .map(|b| u32::from_be_bytes(b.try_into().unwrap()))
+            .as_chunks()
+            .0
+            .iter()
+            .map(|&b| u32::from_be_bytes(b))
             .collect();
         let mut x = 0x5180abcdeffedcba123456789abcdef0;
         for _ in 0..32 {
@@ -602,11 +604,8 @@ fn keyed(key: &[u8]) -> Cryp {
     } else {
         IV - key.len() as u32
     };
-    for (i, w) in key.chunks_exact(4).enumerate() {
-        c.put(
-            base + 4 * i as u32,
-            u32::from_be_bytes(w.try_into().unwrap()),
-        );
+    for (i, w) in key.as_chunks().0.iter().enumerate() {
+        c.put(base + 4 * i as u32, u32::from_be_bytes(*w));
     }
     c
 }
@@ -628,11 +627,8 @@ fn check_cipher(mode: u32, dt: u32, key: &[u8], iv: u128, plain: &[u8], encrypte
         c.put(CR, EN | mode << 3 | direction | dt << 6 | size << 8);
         let mut out = Vec::new();
         for block in input.chunks_exact(width) {
-            for w in block.chunks_exact(4) {
-                c.put(
-                    DIN,
-                    format_word(dt, u32::from_be_bytes(w.try_into().unwrap())),
-                );
+            for w in block.as_chunks().0 {
+                c.put(DIN, format_word(dt, u32::from_be_bytes(*w)));
             }
             c.finish(c.deadline().unwrap());
             for _ in 0..width / 4 {

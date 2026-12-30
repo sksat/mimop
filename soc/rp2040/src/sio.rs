@@ -17,13 +17,9 @@ struct HwDivider {
 
 impl HwDivider {
     fn compute_unsigned(&mut self) {
-        if self.udivisor == 0 {
-            self.quotient = 0xFFFFFFFF;
-            self.remainder = self.udividend;
-        } else {
-            self.quotient = self.udividend / self.udivisor;
-            self.remainder = self.udividend % self.udivisor;
-        }
+        let (n, d) = (self.udividend, self.udivisor);
+        self.quotient = n.checked_div(d).unwrap_or(u32::MAX);
+        self.remainder = n.checked_rem(d).unwrap_or(n);
         self.dirty = false;
     }
 

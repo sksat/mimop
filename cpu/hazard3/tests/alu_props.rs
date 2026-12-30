@@ -43,13 +43,7 @@ fn reference(f: u32, sub: u32, a: u32, b: u32) -> u32 {
                     ((a as i32 as i64) / (b as i32 as i64)) as u32
                 }
             }
-            5 => {
-                if b == 0 {
-                    u32::MAX
-                } else {
-                    a / b
-                }
-            }
+            5 => a.checked_div(b).unwrap_or(u32::MAX),
             6 => {
                 if b == 0 {
                     a

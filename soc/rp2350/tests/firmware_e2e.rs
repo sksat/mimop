@@ -218,7 +218,9 @@ fn it_block_16bit_ops_do_not_set_flags_from_c_at_o2() {
     let text = elf_file.section_by_name(".text").expect(".text");
     let code = text.data().expect(".text data");
     let hws: Vec<u16> = code
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| u16::from_le_bytes([c[0], c[1]]))
         .collect();
     let it_then_dp = hws

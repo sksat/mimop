@@ -332,14 +332,14 @@ impl PioBlock {
             }
         }
         // bits[7:4] = SM3..SM0 TXNFULL (TX FIFO not full)
-        for i in 0..4 {
-            if !self.fifo[i].tx_full() {
+        for (i, fifo) in self.fifo.iter().enumerate() {
+            if !fifo.tx_full() {
                 val |= 1 << (4 + i);
             }
         }
         // bits[3:0] = SM3..SM0 RXNEMPTY (RX FIFO not empty)
-        for i in 0..4 {
-            if !self.fifo[i].rx_empty() {
+        for (i, fifo) in self.fifo.iter().enumerate() {
+            if !fifo.rx_empty() {
                 val |= 1 << i;
             }
         }

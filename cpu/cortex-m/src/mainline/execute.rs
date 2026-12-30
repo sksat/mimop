@@ -2895,8 +2895,7 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: MainlineProfile>(
             if m == 0 && read_ccr(bus, ctx) & CCR_DIV_0_TRP != 0 {
                 return Err(CpuError::DivideByZero);
             }
-            let result = if m == 0 { 0 } else { n / m };
-            state.write_reg(rd, result);
+            state.write_reg(rd, n.checked_div(m).unwrap_or(0));
             Ok(true)
         }
 

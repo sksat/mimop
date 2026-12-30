@@ -371,9 +371,7 @@ impl Block {
         let mut pending = 0;
         let mut it_start = 0;
         let mut it = 0;
-        let mut halfwords = live
-            .chunks_exact(2)
-            .map(|b| u16::from_le_bytes(b.try_into().unwrap()));
+        let mut halfwords = live.as_chunks().0.iter().map(|&b| u16::from_le_bytes(b));
         for entry in &mut block.entries {
             let Some(hw) = halfwords.next() else {
                 block.window_cut = true;

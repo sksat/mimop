@@ -220,7 +220,7 @@ fn hal_serial() {
         .collect::<Vec<_>>();
     assert_eq!(bytes, b"value: 00\r\nvalue: 01\r\n");
     let frame_ticks = 10 * u64::from(trace.snapshot.usart[1].brr);
-    for line in trace.frames.chunks_exact(11) {
+    for line in trace.frames.as_chunks::<11>().0 {
         for pair in line.windows(2) {
             assert_eq!(pair[1].end.0 - pair[0].end.0, frame_ticks);
         }

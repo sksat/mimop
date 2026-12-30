@@ -231,11 +231,7 @@ pub fn pkhtb(n: u32, m: u32, sh: u32) -> u32 {
 }
 
 fn ror(x: u32, r: u32) -> u32 {
-    if r == 0 {
-        x
-    } else {
-        (x >> r) | (x << (32 - r))
-    }
+    if r == 0 { x } else { x.rotate_right(r) }
 }
 
 /// SXTAB16 (`n = Some`) / SXTB16 (`n = None`) with ROR #rot.

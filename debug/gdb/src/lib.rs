@@ -112,8 +112,8 @@ impl<P: CortexMProfile> Registers for CortexMRegs<P> {
         if bytes.len() != Self::ids().count() * 4 {
             return Err(());
         }
-        for (id, b) in Self::ids().zip(bytes.chunks_exact(4)) {
-            *self.word_mut(id) = u32::from_le_bytes(b.try_into().unwrap());
+        for (id, b) in Self::ids().zip(bytes.as_chunks().0) {
+            *self.word_mut(id) = u32::from_le_bytes(*b);
         }
         Ok(())
     }

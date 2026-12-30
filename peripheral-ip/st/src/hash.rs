@@ -212,7 +212,7 @@ impl Hash {
     }
     fn block(&self) -> [u8; 64] {
         let mut b = [0; 64];
-        for (chunk, x) in b.chunks_exact_mut(4).zip(self.fifo) {
+        for (chunk, x) in b.as_chunks_mut::<4>().0.iter_mut().zip(self.fifo) {
             chunk.copy_from_slice(&x.to_be_bytes())
         }
         b
@@ -300,7 +300,7 @@ impl Hash {
             Phase::Key | Phase::Outer => {
                 if !self.short_key() {
                     b = [0; 64];
-                    for (c, x) in b.chunks_exact_mut(4).zip(self.digest()) {
+                    for (c, x) in b.as_chunks_mut::<4>().0.iter_mut().zip(self.digest()) {
                         c.copy_from_slice(&x.to_be_bytes())
                     }
                 }

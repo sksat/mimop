@@ -177,11 +177,9 @@ impl SpiNor {
                         self.modification_generation = self.modification_generation.wrapping_add(1);
                     }
                 }
-                0xc7 | 0x60 => {
-                    if storage.iter().any(|&byte| byte != 0xff) {
-                        storage.fill(0xff);
-                        self.modification_generation = self.modification_generation.wrapping_add(1);
-                    }
+                0xc7 | 0x60 if storage.iter().any(|&byte| byte != 0xff) => {
+                    storage.fill(0xff);
+                    self.modification_generation = self.modification_generation.wrapping_add(1);
                 }
                 _ => {}
             }

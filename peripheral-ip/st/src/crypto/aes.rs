@@ -66,7 +66,7 @@ pub(crate) fn prepare(key: &mut [u32]) {
     key.copy_from_slice(&w[end - key.len()..end])
 }
 fn mix(state: &mut [u8; 16], inverse: bool) {
-    for c in state.chunks_exact_mut(4) {
+    for c in state.as_chunks_mut::<4>().0 {
         if inverse {
             // MixColumns squared couples only opposite rows.
             for i in 0..2 {

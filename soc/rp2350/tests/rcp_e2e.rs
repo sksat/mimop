@@ -126,8 +126,7 @@ fn crt0_sequence_salts_both_cores_then_skips_on_reentry() {
     assert!(!sys.is_halted(), "{:?}", sys.halt_reason());
     // r0 = &CPACR is both salt halves.
     let salt = 0xE000_ED88_E000_ED88u64;
-    for core in 0..2 {
-        let c = sys.rcp.cores[core];
+    for (core, c) in sys.rcp.cores.iter().enumerate() {
         assert!(c.salt_valid, "core{core}");
         assert_eq!(c.salt, salt);
     }

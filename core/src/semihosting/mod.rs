@@ -204,8 +204,10 @@ impl Semihost {
         }
         Some(
             bytes
-                .chunks_exact(4)
-                .map(|x| u32::from_le_bytes(x.try_into().unwrap()))
+                .as_chunks()
+                .0
+                .iter()
+                .map(|&x| u32::from_le_bytes(x))
                 .collect(),
         )
     }
@@ -389,11 +391,11 @@ impl Semihost {
             } else {
                 ((now.0 as u128 * 100 / self.sys_clk_hz as u128) as u64) as u32
             }),
-            SYS_TIME => Action::Return(self.epoch.wrapping_add(if self.sys_clk_hz == 0 {
-                0
-            } else {
-                now.0 / self.sys_clk_hz
-            }) as u32),
+            SYS_TIME => Action::Return(
+                self.epoch
+                    .wrapping_add(now.0.checked_div(self.sys_clk_hz).unwrap_or(0))
+                    as u32,
+            ),
             SYS_ERRNO => Action::Return(self.errno),
             SYS_GET_CMDLINE => {
                 let Some(p) = Self::words(mem, param, 2) else {

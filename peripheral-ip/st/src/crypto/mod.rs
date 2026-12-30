@@ -25,12 +25,11 @@ pub fn initial(a: u32) -> State {
 }
 pub fn compress(algo: u32, s: &mut State, block: &[u8; 64]) {
     let mut w = [W(0u32); 80];
-    for (x, b) in w.iter_mut().zip(block.chunks_exact(4)) {
-        let bytes = b.try_into().unwrap();
+    for (x, b) in w.iter_mut().zip(block.as_chunks().0) {
         *x = W(if algo == 1 {
-            u32::from_le_bytes(bytes)
+            u32::from_le_bytes(*b)
         } else {
-            u32::from_be_bytes(bytes)
+            u32::from_be_bytes(*b)
         });
     }
     let mut v = s.map(W);
@@ -144,9 +143,9 @@ mod tests {
                 pad[0]=128;
                 pad[56..].copy_from_slice(&if algo==1 {n.to_le_bytes()} else {n.to_be_bytes()});
                 compress(algo,&mut state,&pad);
-                for (word,chunk) in state.into_iter().zip(expected.chunks_exact(4)) {
+                for (word,chunk) in state.into_iter().zip(expected.as_chunks::<4>().0) {
                     let actual=if algo==1 {word.to_le_bytes()} else {word.to_be_bytes()};
-                    prop_assert_eq!(actual.as_slice(),chunk);
+                    prop_assert_eq!(&actual,chunk);
                 }
             }
         }

@@ -1077,7 +1077,7 @@ fn load_rp2350_rom_flash(
                 data.len()
             ));
         }
-        for (i, block) in data.chunks_exact(UF2_BLOCK_SIZE).enumerate() {
+        for (i, block) in data.as_chunks::<UF2_BLOCK_SIZE>().0.iter().enumerate() {
             let word =
                 |offset: usize| u32::from_le_bytes(block[offset..offset + 4].try_into().unwrap());
             if word(0) != UF2_MAGIC_START0
@@ -1571,13 +1571,13 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     } else {
         resolve_boot_mode(args, board)?
     };
-    let restore_variant = if state_bytes.is_some()
+    let restore_variant = if let Some(state_bytes) = &state_bytes
         && matches!(
             board,
             Board::Pico | Board::XiaoRp2040 | Board::Pico2 | Board::XiaoRp2350
         ) {
-        let header = mimop_core::state::peek_state_header(state_bytes.as_ref().unwrap())
-            .map_err(|e| e.to_string())?;
+        let header =
+            mimop_core::state::peek_state_header(state_bytes).map_err(|e| e.to_string())?;
         let variant: mimop_rp_common::errata::ChipVariant =
             postcard::from_bytes(&header.variant)
                 .map_err(|e| format!("invalid RP2040 variant in state header: {e}"))?;

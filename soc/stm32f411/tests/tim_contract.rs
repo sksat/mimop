@@ -508,7 +508,7 @@ fn tim1_software_events_reach_nvic_lines_at_system_boundary() {
         let mut image = [0; 16];
         image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
         image[4..8].copy_from_slice(&0x0800_0009u32.to_le_bytes());
-        for instruction in image[8..].chunks_exact_mut(2) {
+        for instruction in image[8..].as_chunks_mut::<2>().0 {
             instruction.copy_from_slice(&0xbf00u16.to_le_bytes());
         }
         s.bus_mut().load_flash(0, &image);

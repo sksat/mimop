@@ -14,8 +14,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::task::{Context, Poll, Wake, Waker};
+use std::task::{Context, Poll, Waker};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RunConfig {
@@ -68,7 +67,6 @@ pub struct ScenarioRun<'a> {
     #[cfg(test)]
     force_observe: bool,
 }
-struct Noop;
 pub(crate) trait BoundaryDriver {
     fn quiesce(&mut self, shared: &Rc<RefCell<rust_api::Shared>>);
     fn settled(&self) -> bool;
@@ -84,12 +82,6 @@ impl BoundaryDriver for RustDriver {
     fn settled(&self) -> bool {
         self.main.is_none() && self.spawned.is_empty()
     }
-}
-impl Wake for Noop {
-    fn wake(self: Arc<Self>) {}
-}
-fn waker() -> Waker {
-    Waker::from(Arc::new(Noop))
 }
 fn assemble_line(
     lines: &mut [Vec<u8>; UART_PORTS],
@@ -517,8 +509,7 @@ impl<'a> ScenarioRun<'a> {
         main: &mut Option<Task>,
         spawned: &mut Vec<Task>,
     ) -> bool {
-        let waker = waker();
-        let mut cx = Context::from_waker(&waker);
+        let mut cx = Context::from_waker(Waker::noop());
         let mut progress = false;
         if let Some(task) = main.as_mut()
             && let Poll::Ready(result) = task.as_mut().poll(&mut cx)
@@ -782,9 +773,9 @@ mod tests {
     fn interrupted_run() {
         let mut board = pico();
         let mut runner = Runner::new(&mut board, RunConfig::default());
-        runner
-            .session_mut()
-            .set_interrupt(Arc::new(std::sync::atomic::AtomicBool::new(true)));
+        runner.session_mut().set_interrupt(std::sync::Arc::new(
+            std::sync::atomic::AtomicBool::new(true),
+        ));
         let failure = runner
             .run(|s| async move {
                 s.sleep(ticks(100)).await?;

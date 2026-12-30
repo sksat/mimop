@@ -177,10 +177,7 @@ impl Link {
 
     fn is_pty(&self) -> bool {
         #[cfg(unix)]
-        if matches!(self.socket, Some(Socket::Pty(_))) {
-            return true;
-        }
-        false
+        matches!(self.socket, Some(Socket::Pty(_)))
     }
 
     fn connection(&mut self, up: bool) {

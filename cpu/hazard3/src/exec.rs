@@ -106,13 +106,7 @@ pub(crate) fn op(kind: OpKind, sub: u8, a: u32, b: u32) -> u32 {
                 (a as i32).checked_div(b as i32).unwrap_or(i32::MIN) as u32
             }
         }
-        OpKind::Divu => {
-            if b == 0 {
-                u32::MAX
-            } else {
-                a / b
-            }
-        }
+        OpKind::Divu => a.checked_div(b).unwrap_or(u32::MAX),
         OpKind::Rem => {
             if b == 0 {
                 a

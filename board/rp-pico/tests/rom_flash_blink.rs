@@ -49,7 +49,7 @@ fn stock_sdk_blink_uf2_matches_direct_elf_with_real_rom() {
     let uf2 = elf_to_uf2(&fw.blink).unwrap();
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let mut flash = PicoSystem::with_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
-    for block in uf2.chunks_exact(512) {
+    for block in uf2.as_chunks::<512>().0 {
         assert_eq!(
             u32::from_le_bytes(block[28..32].try_into().unwrap()),
             0xe48b_ff56

@@ -405,7 +405,7 @@ impl<T: GdbDebuggee> SingleRegisterAccess<Tid> for GdbTarget<T> {
     ) -> TargetResult<usize, Self> {
         let core = tid_to_core(tid).map_err(TargetError::Fatal)?;
         let spec = T::Profile::layout()[id.0];
-        for (word, b) in spec.words().zip(buf.chunks_exact_mut(4)) {
+        for (word, b) in spec.words().zip(buf.as_chunks_mut::<4>().0) {
             b.copy_from_slice(
                 &self
                     .sys
@@ -427,11 +427,8 @@ impl<T: GdbDebuggee> SingleRegisterAccess<Tid> for GdbTarget<T> {
         if val.len() != spec.size() {
             return Err(TargetError::NonFatal);
         }
-        for (word, b) in spec.words().zip(val.chunks_exact(4)) {
-            if !self
-                .sys
-                .write_register(core, word, u32::from_le_bytes(b.try_into().unwrap()))
-            {
+        for (word, b) in spec.words().zip(val.as_chunks().0) {
+            if !self.sys.write_register(core, word, u32::from_le_bytes(*b)) {
                 return Err(TargetError::NonFatal);
             }
         }

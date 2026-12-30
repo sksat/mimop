@@ -661,8 +661,8 @@ fn exec_vstm_double_and_vpush_vpop_roundtrip() {
         ],
         |sys| {
             let st = state_mut(sys);
-            for i in 0..32 {
-                st.reg.s[i] = 0x4000_0000 | i as u32;
+            for (i, s) in st.reg.s.iter_mut().enumerate() {
+                *s = 0x4000_0000 | i as u32;
             }
             st.reg.s[16] = NEG_ZERO;
             st.reg.s[17] = SNAN;
@@ -1281,8 +1281,8 @@ fn new_fp_instructions_fault_with_fpu_disabled() {
         sys.set_fault_policy(FaultPolicy::HaltBeforeDelivery);
         let st = state_mut(&mut sys);
         st.reg.r[1] = DATA;
-        for i in 0..32 {
-            st.reg.s[i] = 0x1111_1111 * (i as u32 % 15 + 1);
+        for (i, s) in st.reg.s.iter_mut().enumerate() {
+            *s = 0x1111_1111 * (i as u32 % 15 + 1);
         }
         let before = state(&sys).clone();
         assert!(!sys.step_one(), "{insn:04X?} must fault");

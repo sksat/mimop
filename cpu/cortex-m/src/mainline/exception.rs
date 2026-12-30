@@ -831,8 +831,8 @@ mod tests {
         let (mut state, mut bus, _nvic, _scs) = setup_for_irq();
         state.set_control_bits(0x04); // FPCA
         // Distinct sentinel values in S0-S31 and FPSCR.
-        for i in 0..32 {
-            state.s[i] = 0x5000_0000 + i as u32;
+        for (i, s) in state.s.iter_mut().enumerate() {
+            *s = 0x5000_0000 + i as u32;
         }
         state.fpscr = 0xABCD_0000;
         let old_sp = state.sp();
@@ -875,8 +875,8 @@ mod tests {
     fn return_restores_s0_s15_and_fpscr_but_not_s16_s31() {
         let (mut state, mut bus, _nvic, mut scs) = setup_for_irq();
         state.set_control_bits(0x04); // FPCA
-        for i in 0..32 {
-            state.s[i] = 0x1000_0000 + i as u32;
+        for (i, s) in state.s.iter_mut().enumerate() {
+            *s = 0x1000_0000 + i as u32;
         }
         state.fpscr = 0x0000_BEEF;
         let pre_entry_sp = state.sp();
@@ -886,23 +886,23 @@ mod tests {
         assert_eq!(state.control() & 0x04, 0, "FPCA cleared on entry");
 
         // Handler scribbles over the entire FP register file + FPSCR.
-        for i in 0..32 {
-            state.s[i] = 0xDEAD_0000 + i as u32;
+        for (i, s) in state.s.iter_mut().enumerate() {
+            *s = 0xDEAD_0000 + i as u32;
         }
         state.fpscr = 0xFFFF_FFFF;
 
         let did = exception_return(&mut state, &mut bus, &(), &mut scs, exc_return, true).unwrap();
         assert!(did);
         // S0-S15 and FPSCR restored from the stacked frame.
-        for i in 0..16 {
-            assert_eq!(state.s[i], 0x1000_0000 + i as u32, "S{i} restored");
+        for (i, &s) in state.s[..16].iter().enumerate() {
+            assert_eq!(s, 0x1000_0000 + i as u32, "S{i} restored");
         }
         // The stacked word's reserved bits are RAZ/WI on the restore (as for
         // VMSR): 0xBEEF keeps only IDC and IXC/UFC/OFC/DZC/IOC.
         assert_eq!(state.fpscr, 0x0000_008F, "FPSCR restored (masked)");
         // S16-S31 keep the handler's clobbered values.
-        for i in 16..32 {
-            assert_eq!(state.s[i], 0xDEAD_0000 + i as u32, "S{i} NOT restored");
+        for (i, &s) in state.s.iter().enumerate().skip(16) {
+            assert_eq!(s, 0xDEAD_0000 + i as u32, "S{i} NOT restored");
         }
         // FPCA re-activated, SP fully unwound.
         assert_ne!(
@@ -959,8 +959,8 @@ mod tests {
 
         // Outer (Thread) context is FP-active with sentinel S registers.
         state.set_control_bits(0x04);
-        for i in 0..16 {
-            state.s[i] = 0x7000_0000 + i as u32;
+        for (i, s) in state.s[..16].iter_mut().enumerate() {
+            *s = 0x7000_0000 + i as u32;
         }
         let thread_fpscr = 0x0140_0000; // FZ + RMode = RP
         state.fpscr = thread_fpscr;
@@ -983,8 +983,8 @@ mod tests {
 
         // Inner handler clobbers S registers (it is allowed to — they belong
         // to the outer FP context which was already stacked).
-        for i in 0..32 {
-            state.s[i] = 0xBAD0_0000 + i as u32;
+        for (i, s) in state.s.iter_mut().enumerate() {
+            *s = 0xBAD0_0000 + i as u32;
         }
 
         // Return from inner: basic shape (LR.FType==1) even though the FP
@@ -996,8 +996,8 @@ mod tests {
         // Return from outer: extended shape (LR.FType==0) restores S0-S15.
         exception_return(&mut state, &mut bus, &(), &mut scs, outer_lr, true).unwrap();
         assert_ne!(state.control() & 0x04, 0, "extended return restores FPCA");
-        for i in 0..16 {
-            assert_eq!(state.s[i], 0x7000_0000 + i as u32, "outer S{i} restored");
+        for (i, &s) in state.s[..16].iter().enumerate() {
+            assert_eq!(s, 0x7000_0000 + i as u32, "outer S{i} restored");
         }
         assert_eq!(state.fpscr, thread_fpscr, "outer FPSCR restored");
         assert_eq!(state.mode(), ExecMode::Thread, "back to Thread");
@@ -1083,8 +1083,8 @@ mod tests {
     fn setup_fp_context() -> (GenericCpuState<CortexM33>, MockBus, TestFpContext) {
         let (mut state, mut bus, _, scs) = setup_for_irq();
         state.set_control_bits(0x04);
-        for i in 0..32 {
-            state.s[i] = 0x4000_0000 + i as u32;
+        for (i, s) in state.s.iter_mut().enumerate() {
+            *s = 0x4000_0000 + i as u32;
         }
         state.fpscr = 0x0040_0000;
         let frame = state.sp_main() - 104;

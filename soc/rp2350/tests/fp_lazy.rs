@@ -83,8 +83,8 @@ fn setup(code: &[u16], control: u8) -> Rp2350System {
     st.reg.set_pc(CODE_BASE);
     st.reg.set_sp_main(STACK_TOP);
     st.reg.set_lr(0xFFFF_FFFF);
-    for i in 0..32 {
-        st.reg.s[i] = 0x4000_0000 + i as u32;
+    for (i, s) in st.reg.s.iter_mut().enumerate() {
+        *s = 0x4000_0000 + i as u32;
     }
     st.reg.fpscr = 0x0040_0000;
     st.reg.set_control(control);

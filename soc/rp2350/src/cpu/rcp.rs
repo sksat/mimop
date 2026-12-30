@@ -560,14 +560,12 @@ mod tests {
 
     fn salted(salt: u64) -> Rcp {
         let mut rcp = Rcp::default();
-        for core in 0..2 {
-            rcp.cores[core] = RcpCoreState {
-                salt,
-                salt_valid: true,
-                count: 0,
-                prng: (salt >> 40) as u32,
-            };
-        }
+        rcp.cores.fill(RcpCoreState {
+            salt,
+            salt_valid: true,
+            count: 0,
+            prng: (salt >> 40) as u32,
+        });
         rcp
     }
 

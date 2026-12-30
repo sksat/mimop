@@ -89,8 +89,8 @@ mod tests {
         block[..3].copy_from_slice(b"abc");
         block[3] = 0x80;
         block[63] = 24;
-        for bytes in block.chunks_exact(4) {
-            sha.write(4, u32::from_le_bytes(bytes.try_into().unwrap()));
+        for bytes in block.as_chunks().0 {
+            sha.write(4, u32::from_le_bytes(*bytes));
         }
         assert_eq!(sha.read(0) & 6, 6);
         assert_eq!(sha.read(8), 0xba78_16bf);

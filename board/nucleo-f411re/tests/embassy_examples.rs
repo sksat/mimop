@@ -634,7 +634,9 @@ fn embassy_ws2812_pwm_encodes_grb_and_step_prefix_matches() {
     );
     let decode = |frame: &[u64]| -> [u8; 3] {
         frame
-            .chunks_exact(8)
+            .as_chunks::<8>()
+            .0
+            .iter()
             .map(|bits| {
                 bits.iter().enumerate().fold(0, |byte, (i, width)| {
                     byte | u8::from(*width == 12) << (7 - i)

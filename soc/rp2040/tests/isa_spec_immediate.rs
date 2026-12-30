@@ -372,8 +372,8 @@ fn cmp_imm8_never_writes_rn_deterministic() {
     bus.write16(&(), RUNNER_RAM_BASE, word).unwrap();
     let mut state = init_rp2040_state();
     // Sentinel in all low regs; r3 is the compared value.
-    for i in 0..8 {
-        state.reg.r[i] = 0xA5A5_0000 | (i as u32);
+    for (i, r) in state.reg.r[..8].iter_mut().enumerate() {
+        *r = 0xA5A5_0000 | (i as u32);
     }
     state.reg.r[3] = 100; // so 100 - 42 > 0 (no borrow, positive result)
     let before = state.reg.r;

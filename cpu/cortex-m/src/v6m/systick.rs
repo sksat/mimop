@@ -23,19 +23,6 @@ pub mod csr {
     pub const COUNTFLAG: u32 = 1 << 16;
 }
 
-#[cfg(test)]
-mod saved_state_tests {
-    use super::*;
-
-    #[test]
-    fn invalid_reference_period_is_rejected() {
-        let mut systick = SysTick::new(8);
-        assert!(systick.valid_saved_state(0));
-        systick.reference_ticks = 0;
-        assert!(!systick.valid_saved_state(0));
-    }
-}
-
 /// Default calibration for direct timer peeks; the SCS uses the SoC value.
 pub const SYST_CALIB_VALUE: u32 = 0x0000_0000;
 
@@ -279,5 +266,18 @@ impl SysTick {
             _ => {}
         }
         self.recompute_next_fire();
+    }
+}
+
+#[cfg(test)]
+mod saved_state_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_reference_period_is_rejected() {
+        let mut systick = SysTick::new(8);
+        assert!(systick.valid_saved_state(0));
+        systick.reference_ticks = 0;
+        assert!(!systick.valid_saved_state(0));
     }
 }

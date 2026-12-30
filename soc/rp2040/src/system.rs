@@ -545,26 +545,26 @@ fn assemble_dreq_from(periph: &Peripherals) -> u64 {
     let mut dreq: u64 = 0;
 
     // PIO0 TX not full (bits 0-3)
-    for sm in 0..4 {
-        if !periph.pio0.fifo[sm].tx_full() {
+    for (sm, fifo) in periph.pio0.fifo.iter().enumerate() {
+        if !fifo.tx_full() {
             dreq |= 1 << sm;
         }
     }
     // PIO0 RX not empty (bits 4-7)
-    for sm in 0..4 {
-        if !periph.pio0.fifo[sm].rx_empty() {
+    for (sm, fifo) in periph.pio0.fifo.iter().enumerate() {
+        if !fifo.rx_empty() {
             dreq |= 1 << (4 + sm);
         }
     }
     // PIO1 TX not full (bits 8-11)
-    for sm in 0..4 {
-        if !periph.pio1.fifo[sm].tx_full() {
+    for (sm, fifo) in periph.pio1.fifo.iter().enumerate() {
+        if !fifo.tx_full() {
             dreq |= 1 << (8 + sm);
         }
     }
     // PIO1 RX not empty (bits 12-15)
-    for sm in 0..4 {
-        if !periph.pio1.fifo[sm].rx_empty() {
+    for (sm, fifo) in periph.pio1.fifo.iter().enumerate() {
+        if !fifo.rx_empty() {
             dreq |= 1 << (12 + sm);
         }
     }

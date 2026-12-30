@@ -192,7 +192,7 @@ fn hal_blinky_and_serial() {
     let bytes = frames.iter().map(|f| f.data as u8).collect::<Vec<_>>();
     assert_eq!(bytes, b"value: 00\r\nvalue: 01\r\n");
     let frame_ticks = 10 * 4 * u64::from(snapshot.usart[1].brr);
-    for line in frames.chunks_exact(11) {
+    for line in frames.as_chunks::<11>().0 {
         for pair in line.windows(2) {
             assert_eq!(pair[1].end.0 - pair[0].end.0, frame_ticks);
         }

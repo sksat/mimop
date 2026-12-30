@@ -421,10 +421,10 @@ impl Hstx {
     pub fn write_fifo(&mut self, offset: u32, value: u32, kind: WriteKind) {
         match offset {
             FIFO_FIFO => self.push_fifo(value),
-            FIFO_STAT => {
-                if matches!(kind, WriteKind::Normal | WriteKind::Set) && value & STAT_WOF != 0 {
-                    self.wof = false;
-                }
+            FIFO_STAT
+                if matches!(kind, WriteKind::Normal | WriteKind::Set) && value & STAT_WOF != 0 =>
+            {
+                self.wof = false;
             }
             _ => {}
         }

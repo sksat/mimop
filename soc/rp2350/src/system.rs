@@ -3538,10 +3538,8 @@ impl Rp2350System {
     }
 
     fn wake_after_losses(&mut self, lost: u8) {
-        for core in 0..2 {
-            if lost & (1 << core) != 0 {
-                self.wfe_sleeping[core] = false;
-            }
+        for (core, sleeping) in self.wfe_sleeping.iter_mut().enumerate() {
+            *sleeping &= lost & (1 << core) == 0;
         }
     }
 
@@ -11002,7 +11000,7 @@ mod tests {
         install_idle_b_dot_loop(&mut sys);
 
         sys.periph.uart0.write(0x02C, 1 << 4); // LCR_H.FEN
-        let rx_bytes = [b'R', b'X', b'!'];
+        let rx_bytes = *b"RX!";
         for &b in &rx_bytes {
             sys.periph.uart0.inject_rx(b);
         }

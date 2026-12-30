@@ -1421,8 +1421,8 @@ fn fp_context_preserved_across_timer_irq() {
         let CpuCore::Arm(state) = &mut sys.core0 else {
             unreachable!()
         };
-        for i in 0..32 {
-            state.reg.s[i] = 0xA000_0000 + i as u32;
+        for (i, s) in state.reg.s.iter_mut().enumerate() {
+            *s = 0xA000_0000 + i as u32;
         }
     }
 

@@ -662,10 +662,9 @@ impl mimop_core::board_io::BoardSignals for ArduinoUnoSystem {
             (0, n)
         } else if let Some(n) = n.strip_prefix("pc") {
             (8, n)
-        } else if let Some(n) = n.strip_prefix("pd") {
-            (15, n)
         } else {
-            return None;
+            let n = n.strip_prefix("pd")?;
+            (15, n)
         };
         let bit = digits.parse::<u8>().ok()?;
         (bit < if base == 8 { 7 } else { 8 }).then_some(base + bit)

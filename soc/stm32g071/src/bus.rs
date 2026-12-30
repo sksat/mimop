@@ -1136,10 +1136,11 @@ impl Stm32g071Bus {
                                 self.tim_g0_ccmr[i] = [0; 2];
                             }
                         }
-                        for i in 1..3 {
-                            let (g, b) = UsartId::ALL[i].gate();
+                        for (id, usart) in UsartId::ALL.iter().zip(&mut self.usart).skip(1).take(2)
+                        {
+                            let (g, b) = id.gate();
                             if g == rcc::reg::APBENR1 && asserted & (1 << b) != 0 {
-                                self.usart[i].reset()
+                                usart.reset()
                             }
                         }
                     }

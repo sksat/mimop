@@ -499,7 +499,7 @@ fn prop_udiv_result(pre: &CpuState, post: &CpuState, ops: &[u64]) -> Result<(), 
     let rm = ops[2] as u8;
     let n = pre.reg.read_reg(rn);
     let m = pre.reg.read_reg(rm);
-    let expected = if m == 0 { 0 } else { n / m };
+    let expected = n.checked_div(m).unwrap_or(0);
     if post.reg.read_reg(rd) == expected {
         Ok(())
     } else {

@@ -26,7 +26,7 @@ impl Psm {
         if selected == 0 {
             0
         } else {
-            0x01ff_ffff & !((selected & selected.wrapping_neg()) - 1)
+            0x01ff_ffff & !(selected.isolate_lowest_one() - 1)
         }
     }
     pub fn read(&self, off: u32) -> u32 {

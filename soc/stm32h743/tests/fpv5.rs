@@ -38,7 +38,7 @@ fn vdiv_vsqrt_f64_then_vcvt_f32_f64() {
     let mut s = common::program(&[0xee80, 0x2b01, 0xeeb1, 0x3bc2, 0xeeb7, 0x4bc3]);
     s.cpu_write32(0xe000ed88, 0xf00000).unwrap();
     let (a, b) = (10.0_f64, 3.0_f64);
-    for (pair, value) in s.cpu_mut().s.chunks_exact_mut(2).zip([a, b]) {
+    for (pair, value) in s.cpu_mut().s.as_chunks_mut::<2>().0.iter_mut().zip([a, b]) {
         pair[0] = value.to_bits() as u32;
         pair[1] = (value.to_bits() >> 32) as u32;
     }

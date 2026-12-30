@@ -189,7 +189,7 @@ pub fn run(dist: &Path, c: &Case) -> Result<(), Failed> {
     assert!(epitaph.iter().all(|b| *b == 0), "{epitaph:?}");
     let table = s.bus().memory_slice(table, size).unwrap();
     let half = |t: &[u8], at: usize| u16::from_le_bytes([t[at], t[at + 1]]);
-    for (name, t) in tasks.iter().zip(table.chunks_exact(TASK_SIZE)) {
+    for (name, t) in tasks.iter().zip(table.as_chunks::<TASK_SIZE>().0) {
         assert_eq!(half(t, STATE), HEALTHY, "{name}");
         assert_eq!(t[GENERATION], 0, "{name}");
     }
