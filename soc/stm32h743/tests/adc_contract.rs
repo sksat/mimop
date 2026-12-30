@@ -730,15 +730,14 @@ write_halts!(
     "ADC channel without negative pad"
 );
 #[test]
-fn adc2_dac_input_halts() {
+fn adc2_disconnected_dac_reads_zero() {
     let mut a = clocked_adc();
     write_adc12(&mut a, ADC2 + CR, ADVREGEN, 0);
     write_adc12(&mut a, ADC2 + CR, ADVREGEN | ADEN, 100);
+    write_adc12(&mut a, ADC2 + PCSEL, 1 << 16, 120);
     write_adc12(&mut a, ADC2 + SQR1, 16 << SQ1_POS, 120);
-    assert_eq!(
-        a.write(Adc12, ADC2 + CR, ADVREGEN | ADEN | ADSTART, !0, Tick(120)),
-        Err("unsupported ADC DAC input")
-    );
+    write_adc12(&mut a, ADC2 + CR, ADVREGEN | ADEN | ADSTART, 120);
+    assert_eq!(read_adc12(&mut a, ADC2 + DR, 160), 0);
 }
 
 #[test]

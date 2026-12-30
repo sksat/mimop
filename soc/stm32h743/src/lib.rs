@@ -4,6 +4,7 @@ pub mod adc;
 pub mod af;
 mod axi;
 pub mod bus;
+mod dac;
 pub use mimop_peripheral_ip::bus_wiring::PinWiring;
 pub mod chip;
 pub mod cpu;

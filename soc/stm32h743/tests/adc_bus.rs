@@ -737,3 +737,69 @@ fn queued_eos_survives_batch_and_restore() {
     assert!(!copy.bus().irq_line(18));
     assert_eq!(copy.cpu_read32(A).unwrap() & 12, 8);
 }
+
+const DAC: u32 = 0x40007400;
+
+#[test]
+fn adc2_scans_both_dac_channels_in_circular_dma() {
+    let mut b = bus();
+    let a = A + 256;
+    ready(&mut b, a, 3 | (6 << 2) | (1 << 12) | (1 << 13));
+    w(&mut b, R + 0xe8, 1 << 29);
+    w(&mut b, DAC + 60, 0x30003);
+    w(&mut b, DAC, 0x10001);
+    w(&mut b, DAC + 8, 2047);
+    w(&mut b, DAC + 20, 4095);
+    // monazite-rt scans DAC1/2 followed by PA6, PB0 and PC0.
+    for (pad, mv) in [(Pad::Pa6, 825), (Pad::Pb0, 1650), (Pad::Pc0, 2475)] {
+        b.set_adc_pad(pad, Some(mv)).unwrap();
+    }
+    w(&mut b, a + 28, (3 << 16) | (1 << 3) | (3 << 9));
+    w(
+        &mut b,
+        a + 48,
+        4 | (16 << 6) | (17 << 12) | (3 << 18) | (9 << 24),
+    );
+    w(&mut b, a + 52, 10);
+    // DMA1 stream 7, halfword, MINC, circular. DMAMUX1 request 10.
+    let stream = 0x400200b8;
+    w(&mut b, 0x4002081c, 10);
+    w(&mut b, stream + 4, 5);
+    w(&mut b, stream + 8, a + 64);
+    w(&mut b, stream + 12, 0x30000000);
+    w(&mut b, stream, 0x2d01);
+    w(&mut b, a + 8, ON | 5);
+    b.sync(Tick(800));
+    assert_eq!(b.take_unsupported(), None);
+    assert_eq!(r(&mut b, 0x30000000), 0x0fff07ff);
+    assert_eq!(r(&mut b, 0x30000004), 0x08000400);
+    assert_eq!(b.read16(&(), 0x30000008), Ok(3072));
+    w(&mut b, DAC + 32, 0x1230456);
+    b.sync(Tick(1000));
+    assert_eq!(r(&mut b, 0x30000000), 0x01230456);
+    assert_eq!(b.take_unsupported(), None);
+}
+
+#[test]
+fn dac_normal_modes_route_internal_and_pad_voltages() {
+    for mode in 0..4 {
+        for (a, ch) in [(A, 18), (A + 256, 19), (A + 256, 16), (A + 256, 17)] {
+            let mut b = bus();
+            ready(&mut b, a, 0);
+            w(&mut b, R + 0xe8, 1 << 29);
+            w(&mut b, DAC + 60, mode * 0x10001);
+            w(&mut b, DAC, 0x10001);
+            w(&mut b, DAC + 32, 0x4000800);
+            w(&mut b, a + 28, 1 << ch);
+            w(&mut b, a + 48, ch << 6);
+            w(&mut b, a + 8, ON | 5);
+            b.sync(Tick(684));
+            let connected = if ch >= 18 { mode != 3 } else { mode & 1 != 0 };
+            assert_eq!(
+                r(&mut b, a + 64),
+                if connected { 32768 >> (ch & 1) } else { 0 },
+                "mode {mode}, channel {ch}"
+            );
+        }
+    }
+}

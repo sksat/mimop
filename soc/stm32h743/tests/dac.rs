@@ -1,0 +1,81 @@
+mod common;
+use common::*;
+use mimop_core::state::SaveState;
+const D: u32 = 0x40007400;
+const GATE: u32 = 1 << 29;
+
+#[test]
+fn clock_formats_and_reset() {
+    let mut b = bus();
+    w(&mut b, D + 8, 7);
+    w(&mut b, R + 0xe8, GATE);
+    assert_eq!(r(&mut b, D + 44), 0);
+    w(&mut b, D + 8, 0xfabc);
+    w(&mut b, D + 24, 0x123f);
+    assert_eq!(r(&mut b, D + 32), 0x01230abc);
+    assert_eq!(r(&mut b, D + 44), 0xabc);
+    assert_eq!(r(&mut b, D + 48), 0x123);
+    w(&mut b, D + 40, 0x5678);
+    assert_eq!(r(&mut b, D + 36), 0x56007800);
+    w(&mut b, D + 36, 0x3210fed0);
+    assert_eq!(r(&mut b, D + 16), 0xfe);
+    assert_eq!(r(&mut b, D + 28), 0x32);
+    w(&mut b, D + 16, 0x45);
+    w(&mut b, D + 28, 0x67);
+    w(&mut b, D + 44, 1);
+    assert_eq!(r(&mut b, D + 44), 0x450);
+    assert_eq!(r(&mut b, D + 48), 0x670);
+    w(&mut b, R + 0xe8, 0);
+    assert_eq!(r(&mut b, D + 44), 0);
+    w(&mut b, R + 0xe8, GATE);
+    assert_eq!(r(&mut b, D + 44), 0x450);
+    w(&mut b, R + 0x90, GATE);
+    w(&mut b, D + 8, 7);
+    w(&mut b, R + 0x90, 0);
+    assert_eq!(r(&mut b, D + 32), 0);
+    assert_eq!(r(&mut b, D + 44), 0);
+    assert_eq!(b.take_unsupported(), None);
+}
+
+#[test]
+fn independent_software_triggers_survive_restore() {
+    let mut s = program(&[0xe7fe]);
+    for (a, v) in [
+        (R + 0xe8, GATE),
+        (D + 60, 0x30001),
+        (D, 0x30003),
+        (D + 60, 0),
+        (D + 32, 0x1230456),
+        (D + 4, 2),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    let bytes = s.save_state().unwrap();
+    s.restore_state(&bytes).unwrap();
+    let b = s.bus_mut();
+    assert_eq!(r(b, D + 60), 0x30001);
+    assert_eq!(r(b, D + 4), 0);
+    assert_eq!(r(b, D + 44), 0);
+    assert_eq!(r(b, D + 48), 0x123);
+    w(b, D + 4, 1);
+    assert_eq!(r(b, D + 44), 0x456);
+}
+
+#[test]
+fn unsupported_features_are_named() {
+    let mut b = bus();
+    w(&mut b, R + 0xe8, GATE);
+    for (offset, v, reason) in [
+        (0, 6, "timer"),
+        (0, 54, "EXTI"),
+        (0, 1 << 28, "DMA"),
+        (0, 64, "wave"),
+        (0, 1 << 14, "calibration"),
+        (60, 4, "sample-and-hold"),
+        (56, 1, "calibration"),
+        (64, 1, "sample-and-hold"),
+    ] {
+        w(&mut b, D + offset, v);
+        halt(&mut b, reason);
+    }
+}

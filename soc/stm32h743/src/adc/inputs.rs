@@ -1,5 +1,6 @@
 //! DS12110 pin descriptions and RM0433 §25.4.4 connectivity.
 use super::*;
+use crate::dac::Dac;
 use Pad::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pad {
@@ -52,16 +53,25 @@ pub(super) struct Inputs {
     #[serde(with = "mimop_core::state::array")]
     pads: [Option<u32>; 36],
     closed: [bool; 4],
+    dac: Dac,
 }
 impl Default for Inputs {
     fn default() -> Self {
         Self {
             pads: [None; 36],
             closed: [true; 4],
+            dac: Default::default(),
         }
     }
 }
 impl Adc {
+    pub(crate) fn dac(&self) -> &Dac {
+        &self.inputs.dac
+    }
+    pub(crate) fn dac_mut(&mut self, now: Tick) -> &mut Dac {
+        self.sync(now);
+        &mut self.inputs.dac
+    }
     pub fn set_pad(&mut self, pad: Pad, mv: Option<u32>, now: Tick) {
         self.sync(now);
         self.inputs.pads[pad as usize] = mv
@@ -88,9 +98,6 @@ impl Unit {
         if ch >= 20 {
             return Err("ADC channel out of range");
         }
-        if i == 1 && matches!(ch, 16 | 17) {
-            return Err("unsupported ADC DAC input");
-        }
         if i == 2 && ch >= 17 && ccr & [VBATEN, TSEN, VREFEN][ch - 17] == 0 {
             return Err("ADC internal channel disabled");
         }
@@ -103,26 +110,35 @@ impl Unit {
         Ok(!(i == 2 && ch >= 17) && self.r[PCSEL] & needed != needed)
     }
     pub(super) fn sample(&self, i: usize, ch: usize, inputs: &Inputs) -> u32 {
-        let mv = |k: usize| {
+        // Use 1/4096 mV to avoid rounding a DAC code before conversion.
+        let voltage = |k: usize| {
             let p = match (i, k) {
-                (2, 17..=19) => return [825, TEMP_MV, VREF_MV][k - 17],
+                (2, 17..=19) => return [825, TEMP_MV, VREF_MV][k - 17] * 4096,
                 _ if self.r[PCSEL] & (1 << k) == 0 => return 0,
+                (1, 16 | 17) => return inputs.dac.output(k - 16, true).unwrap_or(0),
                 (2, _) => ADC3[k],
                 (1, 2) => Pf13,
                 (1, 6) => Pf14,
                 _ => ADC1[k],
-            } as usize;
+            };
+            if matches!(p, Pa4 | Pa5)
+                && let Some(v) = inputs.dac.output(usize::from(p == Pa5), false)
+            {
+                return v;
+            }
+            let p = p as usize;
             let joined = p < 8 && inputs.closed[p % 4];
             inputs.pads[p]
                 .or_else(|| if joined { inputs.pads[p ^ 4] } else { None })
                 .unwrap_or(0)
                 .min(3300)
+                * 4096
         };
-        let pos = mv(ch);
+        let pos = voltage(ch);
         let raw = if self.r[DIFSEL] & (1 << ch) != 0 {
-            (3300 + pos - negative(i, ch).map_or(0, mv)) * 32768 / 3300
+            (3300 * 4096 + pos - negative(i, ch).map_or(0, voltage)) * 8 / 3300
         } else {
-            code(pos)
+            pos * 16 / 3300
         };
         raw.min(65535) >> (16 - self.scan.bits)
     }
@@ -144,7 +160,8 @@ impl Adc {
         self.inputs.pads = old.inputs.pads
     }
     pub(crate) fn valid_inputs(&self, pmcr: u32, hz: u32) -> bool {
-        self.hz == hz
+        self.inputs.dac.valid()
+            && self.hz == hz
             && self.inputs.closed == switches(pmcr)
             && self.inputs.pads.iter().flatten().all(|&v| v <= 3300)
     }

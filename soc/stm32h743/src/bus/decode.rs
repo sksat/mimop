@@ -26,6 +26,7 @@ pub(super) enum Block {
     Fmc,
     QuadSpi,
     Rng,
+    Dac,
     Ramecc(usize),
     Hash,
     Cryp,
@@ -84,6 +85,7 @@ const fn page(start: u32) -> [Block; 256] {
             0x4001_4000 => Tim(TimId::Tim15),
             0x4001_4400 => Tim(TimId::Tim16),
             0x4001_4800 => Tim(TimId::Tim17),
+            0x4000_7400 => Dac,
             SPI1_BASE => Spi(SpiId::Spi1),
             SPI2_BASE => Spi(SpiId::Spi2),
             SPI3_BASE => Spi(SpiId::Spi3),
@@ -205,6 +207,7 @@ impl Stm32h743Bus {
             {
                 Target::Ramecc(i)
             }
+            Block::Dac if len == 4 && offset <= 0x4c => Target::Dac,
             Block::Rng if offset <= 8 => Target::Rng,
             Block::Rcc if self.rcc.read(offset).is_some() => Target::Rcc,
             Block::Pwr if self.pwr.read(offset).is_some() => Target::Pwr,
@@ -251,7 +254,7 @@ fn apb_decode_matches_only_instance_bases() {
 #[test]
 fn peripheral_decode_sweep() {
     // FNV-1a fingerprints from the original chained decoder, plus the
-    // ADCs, RAMECC, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
+    // ADCs, DAC, RAMECC, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
     // width and full target, so holes and aliases matter.
     let bus = Stm32h743Bus::new(None, false);
     let hashes = [0x1ff, 0x400, 0x480, 0x500, 0x510, 0x520, 0x580, 0x5c0].map(|window| {
@@ -280,7 +283,7 @@ fn peripheral_decode_sweep() {
         hashes,
         [
             11040956011032562894,
-            118961275176332887,
+            11084258162368871992,
             13738501290277570255,
             9166050843357416291,
             9822214828889278748,

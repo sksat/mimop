@@ -75,6 +75,9 @@ impl Stm32h743Bus {
     }
     pub(crate) fn refresh_adc(&mut self) {
         self.cache_adc_sleep();
+        if self.rcc.link_reset(crate::dac::GATE) {
+            *self.adc.model.dac_mut(self.now) = Default::default();
+        }
         self.adc
             .model
             .set_cpu_hz(self.rcc.clocks().cpu_hz, self.now);
@@ -90,6 +93,7 @@ impl Stm32h743Bus {
         self.adc_changed();
     }
     pub(super) fn reset_adc(&mut self) {
+        *self.adc.model.dac_mut(self.now) = Default::default();
         for b in BANKS {
             self.adc.model.reset(b, self.now)
         }

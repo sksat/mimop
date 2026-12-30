@@ -306,6 +306,11 @@ fn check_part(part: Part) {
             w(&mut b, a + CFR, WDGTB);
             assert_eq!(r(&mut b, a + CFR), WDGTB);
             continue;
+        } else if n.starts_with("RAMECC") || n == "DAC" {
+            assert_eq!(part.decode(a), None);
+            if n == "DAC" {
+                w(&mut b, R + 0xe8, 1 << 29);
+            }
         } else if n.starts_with("ADC") {
             assert_eq!(part.decode(a), None);
             w(&mut b, R + 0xd8, 32);
@@ -375,6 +380,29 @@ fn check_part(part: Part) {
         for reg in source.descendants().filter(|d| d.has_tag_name("register")) {
             let k = field(reg, "name").unwrap();
             let o = number(reg, "addressOffset");
+            if n == "DAC" && matches!(o, 0x38 | 0x40..=0x4c) {
+                r(&mut b, a + o);
+                halt(
+                    &mut b,
+                    if o == 0x38 {
+                        "calibration"
+                    } else {
+                        "sample-and-hold"
+                    },
+                );
+                continue;
+            }
+            // RM0433 §3.4.7 fixes the monitor stride, including M2–4FECR.
+            let o = if n.starts_with("RAMECC") {
+                match (k, o) {
+                    ("M2FECR", 0x58) => 0x54,
+                    ("M3FECR", 0x7c) => 0x74,
+                    ("M4FECR", 0x90) => 0x94,
+                    _ => o,
+                }
+            } else {
+                o
+            };
             if matches!((n, o), ("RCC", 8 | 0x64..=0x6c | 0xa0) | ("PWR", 32..))
                 || n == "SYSCFG" && !matches!(o, 4 | 8..=20 | 32 | 44 | 0x124 | 0x308)
                 || k == "ICSCR"
@@ -513,6 +541,8 @@ fn check_part(part: Part) {
         }
     }
     let mut system = mimop_stm32h743::system::Stm32h743System::with_part(part, None);
+    // RM0433 §19.1.2 Table 147. Both SVDs omit the shared RAMECC IRQ.
+    irq_words[145 / 32] |= 1 << (145 % 32);
     for (i, word) in irq_words.into_iter().enumerate() {
         let address = 0xe000e100 + i as u32 * 4;
         system.cpu_write32(address, !0).unwrap();
@@ -521,8 +551,10 @@ fn check_part(part: Part) {
     assert_eq!(reset.take_unsupported(), None);
     assert!(RESET_VALUES.windows(2).all(|pair| pair[0].0 < pair[1].0));
     let security_registers = if part == Part::H753 { 72 + 36 } else { 0 };
+    let ramecc_registers = 3 + 12 * 6;
+    let dac_registers = 15;
     assert_eq!(
-        count - security_registers,
+        count - security_registers - ramecc_registers - dac_registers,
         47 + 647 + 104 + 28 + 24 + 3 + 1 + 42 + 20 + 12 + 209 + 1 + 6 * 14 + 4 * 11 + 13 + 107
     );
 }

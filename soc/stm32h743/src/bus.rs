@@ -74,6 +74,7 @@ enum Target {
     Mux2,
     Fmc,
     Rng,
+    Dac,
     Ramecc(usize),
     QuadSpi,
     Security(u32),
@@ -749,6 +750,14 @@ impl Stm32h743Bus {
             }
             Target::Fmc if self.rcc.fmc_enabled() => self.fmc.read(offset).unwrap(),
             Target::Security(bit) if self.security_div(bit) != 0 => self.read_security(bit, offset),
+            Target::Dac if self.rcc.link_enabled(crate::dac::GATE) => {
+                self.adc.model.dac().read(offset).unwrap_or_else(|reason| {
+                    self.attention.set_unsupported_if_absent(|| {
+                        format!("unsupported: {reason} at {address:#010x}")
+                    });
+                    0
+                })
+            }
             Target::Ramecc(i) => self.ramecc[i].read(offset),
             Target::Rng if self.rcc.rng_enabled() => self.rng.read(offset),
             Target::Rcc => self.rcc.read(offset).unwrap(),
@@ -894,6 +903,9 @@ impl Stm32h743Bus {
                 self.write_security(bit, offset, shifted)
             }
             Target::Rng if self.rcc.rng_enabled() => self.rng.write(offset, shifted, lanes),
+            Target::Dac if self.rcc.link_enabled(crate::dac::GATE) => {
+                self.adc.model.dac_mut(self.now).write(offset, shifted)
+            }
             Target::Ramecc(i) => {
                 self.ramecc[i].write(offset, shifted);
                 self.refresh_ramecc();
