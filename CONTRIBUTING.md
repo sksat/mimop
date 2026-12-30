@@ -73,7 +73,8 @@ are blocking; `continue-on-error` applies only to the gate step.
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings -A clippy::too_many_arguments
 RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps
-cargo test --workspace
+cargo nextest run --workspace                    # cargo install cargo-nextest
+cargo test --workspace --doc                     # nextest does not run doctests
 cargo deny check                                 # cargo install cargo-deny
 python3 -m unittest discover -s scripts/tests    # release tooling
 python3 scripts/release.py lint                  # crates.io metadata
@@ -172,7 +173,7 @@ counts instructions. The dense AVR Timer0/Timer1 fixtures intentionally
 measure interrupt delivery through the one-step fallback. `millis_compute`
 uses sparse Arduino-style timer interrupts alongside SRAM compute. PlatformIO
 sketches are omitted so the gate needs only apt toolchains. The native debug
-test `perf/icount/tests/workloads.rs` runs with `cargo test --workspace` and
+test `perf/icount/tests/workloads.rs` runs with the workspace tests and
 takes about a second on a fast machine.
 
 While the baseline is being calibrated on hosted runners, `Ir` regressions
