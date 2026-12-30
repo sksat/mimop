@@ -145,3 +145,19 @@ fn target_runs_while_commands_keep_arriving() {
     server.run().unwrap();
     assert!(server.into_target().0 >= 100);
 }
+
+#[test]
+fn glasgow_stream() {
+    let mut wire = vec![];
+    for packet in [&[0, 0][..], &[1, 8, 0xf0], &[1, 0, 0, 0, 15, 14]] {
+        wire.extend(glasgow::encode(packet));
+    }
+    let mut out = vec![];
+    BmpServer::new(Mock, wire.as_slice(), &mut out)
+        .run_glasgow()
+        .unwrap();
+    let mut expected = glasgow::encode(b"\0probe-rs,v01");
+    expected.extend(glasgow::encode(&[1, 17, 1, 0, 0, 0, 0, 1, 10, 0, 0, 0]));
+    assert_eq!(out, expected);
+    assert!(glasgow::decode(&[3, 1]).is_err());
+}

@@ -21,6 +21,7 @@ const RESPONSE_END: u8 = b'#';
 
 mod commands;
 mod dap;
+mod glasgow;
 use dap::*;
 
 const CSW_DEVICE_EN: u32 = 1 << 6;
@@ -99,6 +100,7 @@ pub struct BmpServer<T, R: Read, W: Write> {
     reader: BufReader<R>,
     writer: BufWriter<W>,
     dap: DapState,
+    target_low: Option<u32>,
 }
 
 impl<T: DapTarget + DebugExecution, R: Read, W: Write> BmpServer<T, R, W> {
@@ -108,6 +110,7 @@ impl<T: DapTarget + DebugExecution, R: Read, W: Write> BmpServer<T, R, W> {
             reader: BufReader::new(reader),
             writer: BufWriter::new(writer),
             dap: DapState::default(),
+            target_low: None,
         }
     }
     pub fn poll(&mut self) -> bool {
