@@ -448,8 +448,12 @@ impl Stm32h743System {
                 &mut self.scs,
                 context,
             );
-            wrapper.poll_hint_ends_batch =
-                try_poll || CHECK && !FLASH && !polling && wrapper.bus.calibrating();
+            wrapper.poll_hint_ends_batch = try_poll
+                || CHECK
+                    && !FLASH
+                    && !polling
+                    && (wrapper.bus.calibrating()
+                        || wrapper.bus.iwdg.read(mimop_st_ip::iwdg::SR) != 0);
             let (pc, cold) = loop {
                 let pc = self.cpu.pc();
                 wrapper.tick = self.tick;

@@ -34,6 +34,14 @@ impl Lap<'_> {
                 }
                 return Ok(v);
             }
+            // RM0433 IWDG_SR. The first update edge bounds the batch.
+            if n == 4 && a == 0x5800_480c {
+                let sr = self.bus.iwdg.read(mimop_st_ip::iwdg::SR);
+                if sr != 0 {
+                    self.observed = true;
+                    return Ok(sr);
+                }
+            }
             if n == 4
                 && matches!(a, 0x4002_2008 | 0x4002_2108 | 0x5802_6008)
                 && let Some(v) = self.bus.peek_adc(a, 4, self.now)

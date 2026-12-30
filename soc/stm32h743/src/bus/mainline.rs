@@ -39,6 +39,8 @@ impl PollBus for Stm32h743Bus {
             Target::Adc(_) if width == AccessWidth::Word => {
                 (self.peek_adc(address, 4, now)?, self.next_event()?)
             }
+            // RM0433 IWDG_SR. Update flags clear on scheduled LSI edges.
+            Target::Iwdg => (self.iwdg.read(offset), Tick(self.iwdg.deadline()?)),
             Target::Dma(i) if self.rcc.dma_clocks() & (1 << i) != 0 => {
                 // Ready DMA1/2 requests drain synchronously. While the CPU only
                 // reads status, only a new peripheral event can change LISR/HISR.
@@ -97,6 +99,7 @@ impl MainlineBus for Stm32h743Bus {
                 0x4002_2008
                     | 0x4002_2108
                     | 0x5802_6008
+                    | 0x5800_480c
                     | m::RCC_BASE
                     | 0x5802_4410
                     | 0x5802_4804

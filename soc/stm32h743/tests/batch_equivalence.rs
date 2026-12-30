@@ -326,3 +326,19 @@ fn reload_loop_with_a_ram_counter_cannot_skip_writes() {
     assert_eq!(s.poll_ff_ticks(), 0);
     assert_eq!(s.peek(0x24000000, 4), Some(250));
 }
+
+#[test]
+fn mpu_iwdg_update_poll_ends_at_sync_edge() {
+    let mut s = program(&[0x68c8, 0x2800, 0xd1fc, 0xe7fe]);
+    s.cpu_mut().r[1] = 0x58004800;
+    for (a, v) in [
+        (0xe000_ed94, 5),
+        (0x58004800, 0xcccc),
+        (0x58004800, 0x5555),
+        (0x58004810, 2500),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    check_poll(&s, 4001, 3500);
+    check_poll(&s, 16000, 8000);
+}
