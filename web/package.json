@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "demo": "vite --open /packages/component-view/demo/",
     "build": "tsc -b && vite build",
     "build:samples": "node scripts/build-samples.mjs",
     "lint": "eslint .",

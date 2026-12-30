@@ -29,5 +29,5 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["src", "packages/component-view/src", "component-test"]
+  "include": ["src", "packages/component-view/src", "packages/component-view/demo", "component-test"]
 }

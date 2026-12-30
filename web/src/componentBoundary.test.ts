@@ -21,7 +21,7 @@ it("keeps the component library independent and its private modules local", () =
       const target = new URL(spec, file);
       const allowed = local ? inside === target.href.startsWith(root.href)
         : inside ? ["react", "react-dom"].includes(spec) || (path.includes(".test.") && ["vitest", "@testing-library/react"].includes(spec))
-        : !spec.startsWith(manifest.name + "/") || entries.includes(spec);
+        : !spec.startsWith(manifest.name + "/") || entries.includes(spec.split("?")[0]);
       if (!allowed) violations.push(path + " imports " + spec);
     }
   }
