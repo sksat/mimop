@@ -123,3 +123,47 @@ impl PinWiring for Line {
         self.bus.port.refresh_links(|_| true);
     }
 }
+
+impl mimop::state::RestoreState for Line {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
+        use mimop::state::StateError;
+        self.bus.validate_restored()?;
+        self.validate_wired().map_err(StateError::InvalidState)?;
+        if self.bus.owner() == Some(Owner::Controller(1))
+            || (self.bus.owner() == Some(Owner::External)) != self.host.is_some()
+            || self
+                .bus
+                .port
+                .routes()
+                .iter()
+                .any(|r| !r.linked || r.route.is_none())
+            || self.results.iter().any(|r| r.bus != 0)
+            || self.host.as_ref().is_some_and(|h| {
+                let x = &h.request;
+                x.validate().is_err()
+                    || x.bus != 0
+                    || h.output.bus != 0
+                    || h.written > x.write.len()
+                    || h.output.bytes.len() > x.read as usize
+                    || h.output.acks.len() > x.write.len() + 2
+                    || !self.bus.valid_relative_timing(16_000_000, x.hz)
+                    || !match self.bus.phase() {
+                        Some(Event::Address(addr, read)) => {
+                            addr == x.address && read == self.reading
+                        }
+                        Some(Event::Write(b)) => {
+                            !self.reading && h.written > 0 && x.write[h.written - 1] == b
+                        }
+                        Some(Event::Read) => self.reading && h.output.bytes.len() < x.read as usize,
+                        Some(Event::Restart) => self.reading && x.restart && x.read > 0,
+                        Some(Event::Start | Event::Stop) => true,
+                        _ => false,
+                    }
+            })
+        {
+            return Err(StateError::InvalidState("AVR I2C participant".into()));
+        }
+        Ok(())
+    }
+    fn rebuild_caches(&mut self) {}
+}

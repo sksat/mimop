@@ -6,7 +6,7 @@
 //!   TWAR  = 0xBA (slave address: `TWA[6:0]`, TWGCE bit 0)
 //!   TWDR  = 0xBB (data / address shift register)
 //!   TWCR  = 0xBC (control: TWINT, TWEA, TWSTA, TWSTO, TWWC, TWEN, -, TWIE)
-//!   TWAMR = 0xBD (slave address mask: `TWAM[6:1]`)
+//!   TWAMR = 0xBD (slave address mask: `TWAM[7:1]`)
 //!
 //! Master operation model (virtual time):
 //!   A TWI bus operation is started when firmware writes TWCR with TWINT=1
@@ -25,14 +25,8 @@
 //!   slave when TWEA=1) / 0x58 (data + NACK when TWEA=0). TWSTO transmits a
 //!   STOP condition and releases the bus (TWINT is NOT set after STOP).
 //!
-//! Slave operation is not modeled; this peripheral implements master
-//! transmitter and master receiver modes.
-//!
-//! Bus partner model:
-//!   The components on the bus are represented by an injected [`I2cBus`].
-//!   Tests provide a model that decides whether an addressed slave responds
-//!   (ACK) and what data it returns on master reads. This keeps the emulator
-//!   deterministic and lets tests drive the full transaction.
+//! Slave transfers stop at each TWINT boundary so that firmware can select
+//! the next ACK or supply TWDR before another clock is scheduled.
 
 /// TWI interrupt vector (0-indexed). ATmega328P TWI is at flash word address
 /// 0x0030, i.e. vector number 24 (`vector_num * 2 = 0x30`).
@@ -78,13 +72,6 @@ pub const TW_MR_SLA_NACK: u8 = 0x48;
 pub const TW_MR_DATA_ACK: u8 = 0x50;
 /// Data byte received, NACK returned to slave.
 pub const TW_MR_DATA_NACK: u8 = 0x58;
-
-/// Default number of system clocks an action (START/byte transfer) takes to
-/// complete before TWINT is set again. The exact figure depends on TWBR/TWPS;
-/// for determinism this peripheral uses a fixed, configurable delay rather
-/// than a cycle-accurate SCL model. A value of 9 approximates one address/data
-/// byte plus its ACK bit at the SCL period scale used in tests.
-const DEFAULT_ACTION_CYCLES: u32 = 9;
 
 /// Result of a bus partner responding to a master action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -224,268 +211,307 @@ impl I2cBus for EmptyBus {
     }
 }
 
-/// What action the master is currently executing (after TWINT was cleared).
+mod line;
+use mimop::components::i2c_bus::{Event, Owner, Reply};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-enum PendingAction {
-    None,
-    Start,
-    /// Transmitting the byte currently in TWDR (address or data).
-    Transmit,
-    /// Receiving a byte into TWDR.
-    Receive,
+enum Slave {
+    Idle,
+    Receiver,
+    General,
+    Transmitter,
 }
 
-/// ATmega328P TWI master peripheral.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AvrTwi {
-    /// TWBR: bit rate generator.
     twbr: u8,
-    /// TWSR: status code (TWS[7:3]) combined with prescaler bits (TWPS[1:0]).
     twps: u8,
     status: u8,
-    /// TWAR: slave address + TWGCE.
     twar: u8,
-    /// TWDR: data / address.
     twdr: u8,
-    /// TWAMR: address mask.
     twamr: u8,
-    /// TWCR control bits, *excluding* TWINT which is tracked separately.
-    /// Holds TWEA, TWSTA, TWSTO, TWEN, TWIE, TWWC.
     twcr_ctrl: u8,
-    /// TWINT flag (set = action complete / firmware attention required).
     twint: bool,
-    /// Whether the master currently owns the bus (issued START, no STOP yet).
-    bus_owned: bool,
-    /// Current in-flight action and its remaining countdown.
-    action: PendingAction,
-    countdown: u32,
-    /// Number of cycles each action takes (deterministic, configurable).
-    action_cycles: u32,
-    /// True when the byte being transmitted is an address (SLA+W / SLA+R)
-    /// loaded into TWDR right after a START, rather than a data byte.
-    addressing: bool,
-    /// True when the next non-START/STOP action is a master-receiver data read
-    /// (set when SLA+R is acknowledged; cleared on START / SLA+W).
-    expect_receive: bool,
+    slave: Slave,
+    countdown: u64,
+    action_cycles: Option<u32>,
+    pub(crate) line: Box<line::Line>,
 }
-
 impl Default for AvrTwi {
     fn default() -> Self {
         Self::new()
     }
 }
-
 impl AvrTwi {
-    pub(crate) fn valid_saved_state(&self) -> bool {
-        self.action_cycles > 0 && (self.action == PendingAction::None || self.countdown > 0)
-    }
-
-    pub fn reset(&mut self) {
-        *self = Self {
-            action_cycles: self.action_cycles,
-            ..Self::new()
-        };
-    }
-    /// An active action sets TWINT on its completion cycle.
-    pub fn next_event_in(&self) -> u64 {
-        if self.tick_idle() {
-            u64::MAX
-        } else {
-            u64::from(self.countdown.max(1))
-        }
-    }
-    /// True when clocking cannot change this peripheral.
-    pub fn tick_idle(&self) -> bool {
-        self.action == PendingAction::None
-    }
-
-    /// Advance exactly `n` clocks, OR-ing completion events.
-    pub fn advance(&mut self, n: u64, model: &mut dyn I2cBus) -> bool {
-        if self.tick_idle() {
-            return false;
-        }
-        let mut event = false;
-        for _ in 0..n {
-            event |= self.tick(model);
-        }
-        event
-    }
-
     pub fn new() -> Self {
         Self {
             twbr: 0,
             twps: 0,
-            // Reset status is TW_NO_INFO (0xF8).
             status: TW_NO_INFO,
-            twar: 0xFE, // reset value: TWA=0x7F, TWGCE=0
-            twdr: 0xFF, // reset value
+            twar: 0xfe,
+            twdr: 0xff,
             twamr: 0,
             twcr_ctrl: 0,
             twint: false,
-            bus_owned: false,
-            action: PendingAction::None,
-            countdown: 0,
-            action_cycles: DEFAULT_ACTION_CYCLES,
-            addressing: false,
-            expect_receive: false,
+            slave: Slave::Idle,
+            countdown: u64::MAX,
+            action_cycles: None,
+            line: Box::default(),
         }
     }
-
-    /// Override the per-action cycle count (for deterministic test timing).
-    pub fn set_action_cycles(&mut self, cycles: u32) {
-        self.action_cycles = cycles.max(1);
+    pub fn reset(&mut self) {
+        // Abort an uncommitted EEPROM page without generating STOP.
+        self.abort();
+        let mut fresh = Self::new();
+        fresh.action_cycles = self.action_cycles;
+        std::mem::swap(&mut fresh.line, &mut self.line);
+        *self = fresh;
     }
-
-    /// Whether TWEN (the TWI peripheral) is enabled.
+    fn abort(&mut self) {
+        self.line.bus.port.start();
+        self.line.bus.release();
+        self.line.host = None;
+        self.slave = Slave::Idle;
+        self.countdown = u64::MAX;
+    }
+    #[inline]
+    pub fn next_event_in(&self) -> u64 {
+        self.countdown
+    }
+    pub fn tick_idle(&self) -> bool {
+        self.countdown == u64::MAX
+    }
+    pub fn is_busy(&self) -> bool {
+        !self.tick_idle()
+    }
+    /// Override master phase timing for register fixtures.
+    pub fn set_action_cycles(&mut self, cycles: u32) {
+        self.action_cycles = Some(cycles.max(1))
+    }
     fn enabled(&self) -> bool {
         self.twcr_ctrl & (1 << TWEN) != 0
     }
-
-    /// Whether an action is currently in flight (TWINT not yet re-set).
-    pub fn is_busy(&self) -> bool {
-        self.action != PendingAction::None
+    fn ack(&self) -> bool {
+        self.twcr_ctrl & (1 << TWEA) != 0
     }
-
-    /// Current status code (`TWS[7:3]`).
     pub fn status(&self) -> u8 {
         self.status
     }
-
-    /// Current TWINT state.
     pub fn twint(&self) -> bool {
         self.twint
     }
-
-    /// Whether a TWI interrupt is requested: TWEN && TWIE && TWINT.
     pub fn pending_irq(&self) -> bool {
-        self.enabled() && self.twcr_ctrl & (1 << TWIE) != 0 && self.twint
+        self.twint && self.twcr_ctrl & (1 << TWIE) != 0
     }
-
-    /// Reconstruct the TWCR register value for reads.
     fn twcr_value(&self) -> u8 {
-        let mut v = self.twcr_ctrl;
-        if self.twint {
-            v |= 1 << TWINT;
-        } else {
-            v &= !(1 << TWINT);
-        }
-        // TWSTO self-clears once a STOP completes; we clear it on completion.
-        v
+        self.twcr_ctrl | ((self.twint as u8) << TWINT)
     }
-
-    /// Reconstruct the TWSR register value (status | prescaler).
     fn twsr_value(&self) -> u8 {
-        (self.status & TWS_MASK) | (self.twps & TWPS_MASK)
+        (self.status & TWS_MASK) | self.twps
+    }
+    fn signal(&mut self, status: u8) {
+        self.twint = true;
+        self.status = status;
     }
 
-    /// Begin an action in response to a TWINT-clearing TWCR write.
-    /// Decodes the requested action from the control bits.
-    fn dispatch_action(&mut self) {
-        // STOP takes priority and is handled synchronously (no TWINT afterwards).
-        if self.twcr_ctrl & (1 << TWSTO) != 0 {
-            self.bus_owned = false;
-            self.status = TW_NO_INFO;
-            self.action = PendingAction::None;
-            self.twint = false;
-            // TWSTO auto-clears once the STOP has been sent.
-            self.twcr_ctrl &= !(1 << TWSTO);
+    /// Inject an illegal START or STOP within a byte.
+    pub fn bus_error(&mut self) {
+        if self.enabled() {
+            self.abort();
+            self.signal(0);
+        }
+    }
+    /// Supply the winning SLA+R/W byte, or None for loss during data.
+    pub fn arbitration_lost(&mut self, winner: Option<u8>) {
+        if !self.enabled() {
             return;
         }
-
-        if self.twcr_ctrl & (1 << TWSTA) != 0 {
-            // START (or repeated START if the bus is already owned).
-            self.action = PendingAction::Start;
-            self.countdown = self.action_cycles;
-            return;
-        }
-
-        // No START / STOP: transmit or receive depending on bus phase.
-        // The decision (transmit vs receive) is captured at completion time
-        // based on the last addressing phase, tracked via `expect_receive`.
-        if self.expect_receive {
-            self.action = PendingAction::Receive;
+        self.abort();
+        self.twint = false;
+        if let Some(byte) = winner
+            && self.slave_event(Event::Address(byte >> 1, byte & 1 != 0)) == Reply::Ack
+        {
+            self.status += 8;
         } else {
-            self.action = PendingAction::Transmit;
+            self.signal(0x38)
         }
-        self.countdown = self.action_cycles;
     }
 
-    /// Advance one system clock. Drives any in-flight action toward completion
-    /// and provides the bus partner its turn to respond.
-    ///
-    /// `model` is the bus model that decides ACK/NACK and read data.
-    /// Returns true if an action completed on this tick (TWINT newly set).
-    pub fn tick(&mut self, model: &mut dyn I2cBus) -> bool {
-        if !self.enabled() || self.action == PendingAction::None {
-            return false;
+    fn slave_event(&mut self, event: Event) -> Reply {
+        use Event::*;
+        if !self.enabled() || self.twint {
+            return Reply::Nack;
         }
-        self.countdown -= 1;
-        if self.countdown > 0 {
-            return false;
-        }
-
-        match self.action {
-            PendingAction::Start => {
-                self.status = if self.bus_owned {
-                    TW_REP_START
+        match event {
+            Address(addr, read) => {
+                let general = addr == 0;
+                let matches = if general {
+                    !read && self.twar & 1 != 0
                 } else {
-                    TW_START
+                    (addr ^ (self.twar >> 1)) & !(self.twamr >> 1) == 0
                 };
-                self.bus_owned = true;
-                self.expect_receive = false;
-            }
-            PendingAction::Transmit => {
-                // TWDR holds either SLA+W/SLA+R (addressing) or a data byte.
-                // Addressing is distinguished by `addressing` being set when the
-                // firmware loaded an address right after a START.
-                if self.addressing {
-                    let addr = self.twdr >> 1;
-                    let read = self.twdr & 1 != 0;
-                    if read {
-                        match model.on_address_read(addr) {
-                            TwiResponse::Ack => {
-                                self.status = TW_MR_SLA_ACK;
-                                self.expect_receive = true;
-                            }
-                            TwiResponse::Nack => {
-                                self.status = TW_MR_SLA_NACK;
-                                self.expect_receive = false;
-                            }
-                        }
-                    } else {
-                        match model.on_address_write(addr) {
-                            TwiResponse::Ack => self.status = TW_MT_SLA_ACK,
-                            TwiResponse::Nack => self.status = TW_MT_SLA_NACK,
-                        }
-                        self.expect_receive = false;
-                    }
-                    self.addressing = false;
+                if !self.ack() || !matches {
+                    return Reply::Nack;
+                }
+                self.twdr = (addr << 1) | u8::from(read);
+                let (phase, status) = if read {
+                    (Slave::Transmitter, 0xa8)
+                } else if general {
+                    (Slave::General, 0x70)
                 } else {
-                    // Data byte in master-transmitter mode.
-                    match model.on_data_write(self.twdr) {
-                        TwiResponse::Ack => self.status = TW_MT_DATA_ACK,
-                        TwiResponse::Nack => self.status = TW_MT_DATA_NACK,
-                    }
+                    (Slave::Receiver, 0x60)
+                };
+                self.slave = phase;
+                self.signal(status);
+            }
+            Write(b) if matches!(self.slave, Slave::Receiver | Slave::General) => {
+                self.twdr = b;
+                let base = if self.slave == Slave::General {
+                    0x90
+                } else {
+                    0x80
+                };
+                if !self.ack() {
+                    self.slave = Slave::Idle;
+                    self.signal(base + 8);
+                    return Reply::Nack;
+                }
+                self.signal(base);
+            }
+            Read if self.slave == Slave::Transmitter => return Reply::Byte(self.twdr),
+            Ack(ack) if self.slave == Slave::Transmitter => {
+                if ack && self.ack() {
+                    self.signal(0xb8)
+                } else {
+                    self.slave = Slave::Idle;
+                    self.signal(if ack { 0xc8 } else { 0xc0 })
                 }
             }
-            PendingAction::Receive => {
-                let master_ack = self.twcr_ctrl & (1 << TWEA) != 0;
-                let byte = model.on_data_read(master_ack);
-                self.twdr = byte;
-                self.status = if master_ack {
-                    TW_MR_DATA_ACK
-                } else {
-                    TW_MR_DATA_NACK
-                };
+            Start | Restart | Stop => {
+                if self.slave != Slave::Idle {
+                    self.slave = Slave::Idle;
+                    self.signal(0xa0)
+                }
             }
-            PendingAction::None => unreachable!(),
+            _ => return Reply::Nack,
         }
-
-        self.action = PendingAction::None;
-        self.twint = true;
-        true
+        Reply::Ack
     }
 
+    fn schedule(&mut self, event: Event) {
+        // Deadlines are relative to the last phase boundary, including stretch release.
+        self.line.bus.schedule(0, event);
+        self.countdown = self.line.bus.next_event().unwrap();
+    }
+    fn master(&mut self, event: Event) {
+        let period = 16 + 2 * u32::from(self.twbr) * (1 << (2 * self.twps));
+        let bus = &mut self.line.bus;
+        bus.release();
+        bus.claim(Owner::Controller(0), period, 1).unwrap();
+        self.schedule(event);
+        if let Some(delay) = self.action_cycles {
+            self.countdown = delay.into()
+        }
+    }
+    #[inline]
+    pub fn tick(&mut self, model: &mut dyn I2cBus) -> bool {
+        self.advance(1, model)
+    }
+    #[inline]
+    pub fn advance(&mut self, n: u64, model: &mut dyn I2cBus) -> bool {
+        if self.tick_idle() {
+            return false;
+        }
+        self.advance_active(n, model)
+    }
+    fn advance_active(&mut self, mut n: u64, model: &mut dyn I2cBus) -> bool {
+        let mut raised = false;
+        while self.is_busy() && n >= self.countdown {
+            n -= self.countdown;
+            self.countdown = u64::MAX;
+            let bus = &mut self.line.bus;
+            let event = bus.take_due(bus.next_event().unwrap()).unwrap();
+            if bus.owner() == Some(Owner::External) {
+                self.host_event(event);
+                if self.line.host.is_none()
+                    && !self.twint
+                    && self.twcr_ctrl & (1 << TWSTA) != 0
+                    && self.enabled()
+                {
+                    self.master(Event::Start)
+                }
+            } else {
+                self.master_event(event, model)
+            }
+            raised |= self.twint;
+        }
+        if self.is_busy() {
+            self.countdown -= n
+        }
+        raised
+    }
+    fn master_event(&mut self, event: Event, model: &mut dyn I2cBus) {
+        use Event::*;
+        let ack = self.ack();
+        let bus = &mut self.line.bus;
+        let shared = !bus.port.is_empty();
+        let reply = if shared {
+            bus.exchange(event)
+        } else {
+            let response = match event {
+                Address(addr, true) => model.on_address_read(addr),
+                Address(addr, false) => model.on_address_write(addr),
+                Write(b) => model.on_data_write(b),
+                _ => TwiResponse::Nack,
+            };
+            if response == TwiResponse::Ack {
+                Reply::Ack
+            } else {
+                Reply::Nack
+            }
+        };
+        let status = match event {
+            Start => TW_START,
+            Restart => TW_REP_START,
+            Address(_, false) => {
+                if reply == Reply::Ack {
+                    TW_MT_SLA_ACK
+                } else {
+                    TW_MT_SLA_NACK
+                }
+            }
+            Address(_, true) => {
+                if reply == Reply::Ack {
+                    TW_MR_SLA_ACK
+                } else {
+                    TW_MR_SLA_NACK
+                }
+            }
+            Write(_) => {
+                if reply == Reply::Ack {
+                    TW_MT_DATA_ACK
+                } else {
+                    TW_MT_DATA_NACK
+                }
+            }
+            Read => {
+                self.twdr = if let Reply::Byte(b) = reply {
+                    bus.exchange(Ack(ack));
+                    b
+                } else {
+                    model.on_data_read(ack)
+                };
+                if ack { TW_MR_DATA_ACK } else { TW_MR_DATA_NACK }
+            }
+            Stop => {
+                bus.release();
+                self.twcr_ctrl &= !(1 << TWSTO);
+                return;
+            }
+            Ack(_) => unreachable!(),
+        };
+        self.signal(status)
+    }
     /// Handle an I/O register read. Returns None for unhandled addresses.
     pub fn io_read(&self, addr: u32) -> Option<u8> {
         match addr {
@@ -522,20 +548,11 @@ impl AvrTwi {
                 true
             }
             0xBB => {
-                // TWDR: writable only while TWINT is set (bus not busy).
-                // A write while busy sets TWWC and is ignored.
-                if self.is_busy() {
+                if !self.twint {
                     self.twcr_ctrl |= 1 << TWWC;
                 } else {
                     self.twdr = value;
                     self.twcr_ctrl &= !(1 << TWWC);
-                    // Loading TWDR after a START arms an addressing transmit.
-                    if self.bus_owned
-                        && matches!(self.status, TW_START | TW_REP_START)
-                        && self.twint
-                    {
-                        self.addressing = true;
-                    }
                 }
                 true
             }
@@ -544,41 +561,59 @@ impl AvrTwi {
                 true
             }
             0xBD => {
-                self.twamr = value;
+                self.twamr = value & 0xfe;
                 true
             }
             _ => false,
         }
     }
 
-    /// Apply a write to TWCR, handling TWINT write-1-to-clear and action dispatch.
     fn write_twcr(&mut self, value: u8) {
-        // Capture control bits (TWINT excluded; it is status-like here).
-        // TWWC is read-only from firmware's perspective; preserve our own.
-        let preserved_twwc = self.twcr_ctrl & (1 << TWWC);
-        self.twcr_ctrl = (value & !(1 << TWINT) & !(1 << TWWC)) | preserved_twwc;
-
-        if value & (1 << TWEN) == 0 {
-            // Disabling TWI aborts everything and releases the bus.
+        let previous = self.status;
+        let clear = value & (1 << TWINT) != 0;
+        self.twcr_ctrl = (value & 0x75) | (self.twcr_ctrl & (1 << TWWC));
+        let external = self.line.host.is_some();
+        if !self.enabled() {
+            if !external {
+                self.abort()
+            }
+            self.slave = Slave::Idle;
             self.twint = false;
-            self.action = PendingAction::None;
-            self.bus_owned = false;
-            self.addressing = false;
-            self.expect_receive = false;
             self.status = TW_NO_INFO;
+            self.twcr_ctrl &= !(1 << TWSTO);
+        } else if !clear || self.is_busy() && !external {
             return;
-        }
-
-        // Writing 1 to TWINT clears it and triggers the next action.
-        if value & (1 << TWINT) != 0
-            && (self.twint || self.bus_owned || self.action == PendingAction::None)
-        {
+        } else {
             self.twint = false;
-            self.dispatch_action();
+            self.status = TW_NO_INFO;
+            let owned = self.line.bus.owner() == Some(Owner::Controller(0));
+            if self.twcr_ctrl & (1 << TWSTO) != 0 {
+                if owned {
+                    self.master(Event::Stop);
+                    return;
+                }
+                self.twcr_ctrl &= !(1 << TWSTO);
+                self.slave = Slave::Idle;
+            }
+            if !external {
+                if self.twcr_ctrl & (1 << TWSTA) != 0 {
+                    self.master(if owned { Event::Restart } else { Event::Start });
+                } else if owned {
+                    self.master(match previous {
+                        TW_START | TW_REP_START => {
+                            Event::Address(self.twdr >> 1, self.twdr & 1 != 0)
+                        }
+                        TW_MR_SLA_ACK | TW_MR_DATA_ACK | TW_MR_DATA_NACK => Event::Read,
+                        _ => Event::Write(self.twdr),
+                    });
+                }
+            }
+        }
+        if let Some(next) = self.line.bus.held() {
+            self.schedule(next)
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -752,7 +787,7 @@ mod tests {
         do_transfer(&mut twi, &mut bus, 0x42 << 1, false);
         // STOP: TWCR = TWINT | TWSTO | TWEN.
         twi.io_write(TWCR_ADDR, (1 << TWINT) | (1 << TWSTO) | (1 << TWEN));
-        // STOP completes synchronously; TWINT is NOT set after a STOP.
+        run_action(&mut twi, &mut bus);
         assert!(!twi.twint(), "TWINT not set after STOP");
         assert!(!twi.is_busy());
         // TWSTO auto-clears.
@@ -960,7 +995,40 @@ mod tests {
 
 impl mimop::state::RestoreState for AvrTwi {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
-        if self.valid_saved_state() {
+        self.line.validate_restored()?;
+        let bus = &self.line.bus;
+        let active = bus.next_event().is_some();
+        if self.twps <= 3
+            && self.twamr & 1 == 0
+            && self.twcr_ctrl & 0x82 == 0
+            && self.status & 7 == 0
+            && (self.status <= 0xc8 || self.status == TW_NO_INFO)
+            && !matches!(bus.phase(), Some(Event::Ack(_) | Event::Address(128.., _)))
+            && self.twint == (self.status != TW_NO_INFO)
+            && (!self.twint || self.enabled())
+            && self.action_cycles != Some(0)
+            && active == self.is_busy()
+            && self.countdown > 0
+            && bus
+                .next_event()
+                .is_none_or(|d| self.countdown <= d.max(u64::from(self.action_cycles.unwrap_or(0))))
+            && (bus.held().is_none() || (self.twint && self.line.host.is_some()))
+            && (!self.twint || !active || bus.phase() == Some(Event::Start))
+            && match self.slave {
+                Slave::Idle => true,
+                Slave::Receiver => {
+                    self.enabled() && matches!(self.status, 0x60 | 0x68 | 0x80 | TW_NO_INFO)
+                }
+                Slave::General => {
+                    self.enabled() && matches!(self.status, 0x70 | 0x78 | 0x90 | TW_NO_INFO)
+                }
+                Slave::Transmitter => {
+                    self.enabled() && matches!(self.status, 0xa8 | 0xb0 | 0xb8 | TW_NO_INFO)
+                }
+            }
+            && (bus.owner() != Some(Owner::Controller(0))
+                || (self.enabled() && self.slave == Slave::Idle && (active != self.twint)))
+        {
             Ok(())
         } else {
             Err(mimop::state::StateError::InvalidState(
@@ -979,7 +1047,7 @@ mod restore_validation_tests {
     #[test]
     fn rejects_zero_action_countdown() {
         let mut twi = AvrTwi::new();
-        twi.action = PendingAction::Start;
+        twi.io_write(0xbc, 0xa4);
         twi.countdown = 0;
         assert!(twi.validate_restored().is_err());
     }

@@ -38,7 +38,7 @@ __start:
     ldi r16, 0x08
     sts 0x00C1, r16             ; UCSR0B
 
-    ; --- TWI bit-rate (any value — emu uses fixed action_cycles) ---
+    ; --- TWI bit-rate for 200 kHz at 16 MHz ---
     ldi r16, 32
     sts 0x00B8, r16             ; TWBR
 
