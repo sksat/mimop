@@ -404,7 +404,7 @@ fn gate_command(args: &[String]) -> Result<i32, String> {
             println!("Firmware toolchains:\n{}", firmware_toolchains.join("\n"));
         }
         println!(
-            "Inspect: callgrind_annotate --inclusive=yes <file> (files in {}). Compare with the base branch using the same runner/compiler. If intended, update from the CI icount-report artifact or run --update; see CONTRIBUTING.md, Performance gate.",
+            "Inspect: callgrind_annotate --inclusive=yes <file> (files in {}). Compare with the base branch using the same runner/compiler. If intended, update from the CI icount-report artifact or run --update; see perf/README.md.",
             out.display()
         );
         Ok(1)
