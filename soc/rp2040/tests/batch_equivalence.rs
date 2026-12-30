@@ -6994,3 +6994,26 @@ proptest! {
         prop_assert!(!s.dma.has_active_channels());
     }
 }
+
+#[test]
+fn dma_control_flash_with_pad_override() {
+    let mut s = control_blocks(&[(4, false)], false, false);
+    s.periph.io_bank0.write(0x4001_4004, 5 | (2 << 8));
+    assert!(s.periph.io_bank0.needs_precise_gpio());
+    let mut bytes = [0; 32];
+    for (i, word) in bytes.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        word.copy_from_slice(
+            &s.bus
+                .sram()
+                .read32(0x2001_0000 + 4 * i as u32)
+                .unwrap()
+                .to_le_bytes(),
+        );
+    }
+    s.bus.xip_mut().load(0x1000_0000, &bytes);
+    s.dma.write_reg(0, 0x1000_0000, WriteKind::Normal);
+    let s = control_slices(s, &[12]);
+    assert!(!s.dma.has_active_channels());
+    assert_eq!(s.bus.sram().read32(0x2002_0000), Some(0x1234_5678));
+    assert_eq!(s.batched_ticks(), 12);
+}

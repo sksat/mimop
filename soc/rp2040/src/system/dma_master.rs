@@ -1,6 +1,93 @@
 use super::*;
 
 impl Rp2040System {
+    pub(super) fn dma_alone(&self) -> bool {
+        self.core0.is_sleeping() && (!self.core1.is_running() || self.core1.is_sleeping())
+    }
+
+    // RP2040 §2.5.2–3. Each grant can rewrite the next one. Only memory
+    // and channel registers are local, so DREQ cannot change between a
+    // refused grant and the next peripheral deadline. Leave pacing timers
+    // to step_one: their pulses can arrive before that deadline.
+    pub(super) fn run_sleeping_dma(&mut self, end: Tick) {
+        self.bus.reset_banks();
+        let start = self.current_tick.0;
+        let timers = (0x420..=0x42c)
+            .step_by(4)
+            .any(|off| self.dma.read_reg(off) != 0);
+        let mut irq = false;
+        while !timers && self.current_tick < end && !self.dma.has_pending_settle() {
+            let Some((ch, t)) = self
+                .dma
+                .peek_transfer_with(|n| dreq_asserted(&self.periph, n))
+            else {
+                self.current_tick = end;
+                break;
+            };
+            let (src, dst) = (t.read_addr, t.write_addr);
+            let channel_write = dst.wrapping_sub(0x5000_0000) < 0x300;
+            if t.data_size != 4
+                || (src | dst) & 3 != 0
+                || !(channel_write || dst.wrapping_sub(0x2000_0000) < 264 * 1024)
+            {
+                break;
+            }
+            let value = if src.wrapping_sub(0x5000_0000) < 0x1000 {
+                self.dma.read_reg(src - 0x5000_0000)
+            } else if let Ok(value) = self.bus.read32(&MasterId::Dma, src) {
+                value
+            } else {
+                break;
+            };
+            let value = self.dma.process_data(ch, value);
+            // RP2350 §12.6.1 contrasts RP2040's early completion. A trigger
+            // must see the grant retired, even if it targets its own channel.
+            if channel_write {
+                self.dma.commit_transfer(ch);
+                self.dma.write_reg_at(
+                    dst - 0x5000_0000,
+                    value,
+                    WriteKind::Normal,
+                    self.current_tick,
+                );
+            } else {
+                self.bus
+                    .write32(&MasterId::Dma, dst, value)
+                    .expect("aligned SRAM");
+                self.dma.commit_transfer(ch);
+                self.bus.reset_banks();
+            }
+            self.dma.settle();
+            if self.dma.has_irq_enabled() && self.dma.ints0() | self.dma.ints1() != 0 {
+                irq = true;
+                break;
+            }
+            self.current_tick.advance_one();
+        }
+        let elapsed = self.current_tick.0 - start;
+        self.profile.add_total_steps(elapsed);
+        self.profile.add_irq_checks(elapsed);
+        if self.periph.timer.has_armed_alarms() {
+            self.profile.add_timer_settles(elapsed);
+        }
+        if irq {
+            // No other source is due. Latch the line before advancing,
+            // including exception stacking on the empty bus.
+            self.batch_exits += 1;
+            self.profile.inc_total_steps();
+            if self.periph.timer.has_armed_alarms() {
+                self.profile.inc_timer_settles();
+            }
+            self.settle_dma_irqs();
+            self.check_pending_irqs();
+            self.current_tick.advance_one();
+        } else if self.current_tick < end {
+            self.batch_exits += 1;
+            self.batch_dma_escaped = true;
+            self.step_one();
+        }
+    }
+
     fn dma_access(
         &mut self,
         address: u32,

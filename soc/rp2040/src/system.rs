@@ -3700,7 +3700,9 @@ impl Rp2040System {
         let start = self.current_tick.0;
         self.batch_dma_escaped = false;
         // Monomorphised so the CPU-only loop carries no inline-peripheral checks.
-        if inline_dma {
+        if inline_dma && self.dma_alone() {
+            self.run_sleeping_dma(end);
+        } else if inline_dma {
             self.run_cpu_only_ticks::<true, true>(end);
         } else if inline_pio {
             self.run_cpu_only_ticks::<true, false>(end);
@@ -4632,15 +4634,20 @@ impl Rp2040System {
     /// exception return, which takes the full tail for that tick.
     fn cpu_only_window(&self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
         let spi_wired = self.periph.spi_bus.has_devices();
-        if spi_wired
+        let inline_dma = self.dma.has_active_channels();
+        let sleeping_dma = inline_dma && self.dma_alone();
+        // With both cores asleep, stop before PIO and exclude PWM and GPIO
+        // IRQ sampling. A static pad override then needs no intermediate resolve.
+        if sleeping_dma {
+            if self.periph.io_bank0.irq_enabled() || self.periph.pwm.has_any_enabled() {
+                return None;
+            }
+        } else if (spi_wired
             && self
                 .periph
                 .spi_bus
-                .needs_precise_gpio(&self.periph.io_bank0, false)
-        {
-            return None;
-        }
-        if self.periph.io_bank0.needs_precise_gpio()
+                .needs_precise_gpio(&self.periph.io_bank0, false))
+            || self.periph.io_bank0.needs_precise_gpio()
             || self.periph.io_bank0.pads.ie != u64::MAX && pio_next_due(&self.periph) != u64::MAX
         {
             return None;
@@ -4683,13 +4690,12 @@ impl Rp2040System {
         let pio_irq_routed =
             self.periph.pio0.has_irq_enabled() || self.periph.pio1.has_irq_enabled();
         let pio_due = [self.periph.pio0.next_due(), self.periph.pio1.next_due()];
-        let inline_dma = self.dma.has_active_channels();
-        if inline_dma && !self.dma.can_inline() {
+        if inline_dma && !sleeping_dma && !self.dma.can_inline() {
             return None;
         }
         let inline_pio = inline_dma || (!pio_irq_routed && pio_due.iter().any(Option::is_some));
         // With PIO IRQ routing, retain both PIO deadlines as batch barriers.
-        if pio_irq_routed {
+        if pio_irq_routed || sleeping_dma {
             for due in pio_due.into_iter().flatten() {
                 end = end.min(due.0);
             }
