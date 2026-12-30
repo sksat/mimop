@@ -52,3 +52,44 @@ fn echo() {
     assert_eq!(a.drain_uart_tx(1), b"abc");
     assert!(a.save_state().unwrap() == b.save_state().unwrap());
 }
+
+#[test]
+fn controllers() {
+    use mimop::bus_component::{BusComponentModel::*, BusComponentSpec, BusSignal::*};
+    let Some(elf) = build_nrf(
+        env!("CARGO_MANIFEST_DIR"),
+        "firmware-embassy",
+        "controllers",
+    ) else {
+        return;
+    };
+    let mut b = Nrf52840Dk::default();
+    b.load_elf(&elf).unwrap();
+    b.attach_bus_component(&BusComponentSpec {
+        model: SpiNorW25q16,
+        address: None,
+        pins: vec![
+            (Sck, "P0.02".into()),
+            (Mosi, "P0.03".into()),
+            (Miso, "P0.04".into()),
+        ],
+        instance: Some(3),
+    })
+    .unwrap();
+    b.attach_bus_component(&BusComponentSpec {
+        model: I2cRegisterFile,
+        address: Some(80),
+        pins: vec![(Scl, "P0.26".into()), (Sda, "P0.27".into())],
+        instance: Some(1),
+    })
+    .unwrap();
+    b.run_until(Tick(500000));
+    assert_ne!(
+        b.gpio_output_state().output & (1 << 13),
+        0,
+        "{}",
+        b.debug_summary()
+    );
+    assert!(b.bus_components().iter().all(|r| r.ever_routed));
+    b.restore_state(&b.save_state().unwrap()).unwrap();
+}
