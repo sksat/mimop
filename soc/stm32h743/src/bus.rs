@@ -360,9 +360,6 @@ impl Stm32h743Bus {
     /// Side-effect-free bulk access for host memory scans.
     pub fn memory_slice(&self, addr: u32, len: usize) -> Option<&[u8]> {
         let (i, offset) = m::window(addr, u32::try_from(len).ok()?)?;
-        if i == 6 && self.rtc.sram_locked {
-            return None;
-        }
         Some(&self.memory[i][offset..offset + len])
     }
 
@@ -781,9 +778,6 @@ impl Stm32h743Bus {
         let Some((i, index)) = self.check_memory(address, width)? else {
             return self.read_peripheral(address, width);
         };
-        if i == 6 && self.rtc.sram_locked {
-            return Ok(0);
-        }
         if CHECK && i == 0 && !self.flash_if.access(index) {
             self.lines_dirty = true;
             return Err(BusError::Unmapped { address });
@@ -901,18 +895,17 @@ impl Stm32h743Bus {
             return self.write_peripheral::<CPU>(address, width, value);
         };
         let n = access_lanes(address, width).0;
-        if i == 0 {
-            return self.flash_write::<CPU>(
-                address,
-                FlashWrite::Memory(index, &value.to_le_bytes()[..n]),
-            );
-        }
-        if i == 6 && self.rtc.sram_locked {
-            if value == 0 && n == 4 {
-                self.memory[i].fill(0);
-                self.rtc.sram_locked = false;
+        if matches!(i, 0 | 6) {
+            if i == 0 {
+                return self.flash_write::<CPU>(
+                    address,
+                    FlashWrite::Memory(index, &value.to_le_bytes()[..n]),
+                );
             }
-            return Ok(());
+            if self.rtc.sram_locked {
+                self.rtc.sram_locked = value != 0 || n != 4;
+                return Ok(());
+            }
         }
         self.memory[i][index..index + n].copy_from_slice(&value.to_le_bytes()[..n]);
         Ok(())

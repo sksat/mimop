@@ -137,6 +137,8 @@ impl Stm32h743Bus {
     fn update_rtc(&mut self, old: u32) {
         if self.rtc.registers.take_sram_protection() {
             self.rtc.sram_locked = true;
+            // Reads return zero until the mass erase, so loads need no check of the lock.
+            self.memory[6].fill(0);
         }
         let lines = self.rtc_lines();
         if lines != old {
