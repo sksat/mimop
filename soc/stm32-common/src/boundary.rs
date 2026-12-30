@@ -68,6 +68,18 @@ impl<const N: usize> Deadlines<N> {
             .set(self.entries.iter().filter_map(Cell::get).min());
         true
     }
+    /// Ports report their new deadline as part of the access itself.
+    pub fn update(&self, index: usize, due: Option<Tick>) {
+        let old = self.entries[index].replace(due);
+        if old != due {
+            let min = self.next.get();
+            self.next.set(if old.is_some() && old == min {
+                self.entries.iter().filter_map(Cell::get).min()
+            } else {
+                earliest(min, due)
+            });
+        }
+    }
     pub fn next(&self) -> Option<Tick> {
         self.next.get()
     }

@@ -940,7 +940,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         let next = earliest(
             earliest(
-                earliest(self.usart_events.next(), self.ports.deadline),
+                earliest(self.usart_events.next(), self.ports.deadlines.next()),
                 earliest(self.tim_events.next(), self.request_event.get()),
             ),
             earliest(self.next_adc_event.get(), self.auxiliary.next),

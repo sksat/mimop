@@ -14,11 +14,9 @@ pub(super) struct SerialPorts {
     pub(super) spi: [Spi; 5],
     pub(super) i2c: [I2c; 3],
     #[serde(skip)]
-    pub(super) deadline: Option<Tick>,
-    #[serde(skip)]
     dma_enabled: u8,
     #[serde(skip)]
-    deadlines: [Option<Tick>; 8],
+    pub(super) deadlines: Deadlines<8>,
     #[serde(skip)]
     levels: u16,
     #[serde(skip)]
@@ -36,9 +34,8 @@ impl SerialPorts {
         Self {
             spi: SpiId::ALL.map(|id| Spi::with_instance(C::spi_capabilities(id))),
             i2c: I2cId::ALL.map(|_| I2c::new(true)),
-            deadline: None,
             dma_enabled: 0,
-            deadlines: [None; 8],
+            deadlines: Default::default(),
             levels: 0,
             changed: 0,
             has_routes: false,
@@ -81,22 +78,15 @@ impl SerialPorts {
         let next = (self.levels & !(mask << shift)) | (level << shift);
         self.changed |= self.levels ^ next;
         self.levels = next;
-        let old = std::mem::replace(&mut self.deadlines[index], due);
-        if old != due {
-            self.deadline = if old.is_some() && old == self.deadline {
-                self.deadlines.iter().copied().flatten().min()
-            } else {
-                earliest(self.deadline, due)
-            };
-        }
+        self.deadlines.update(index, due);
     }
 
     pub(super) fn sync(&mut self, now: Tick, gates: u32) -> bool {
-        if self.deadline.is_none_or(|d| d > now) {
+        if self.deadlines.next().is_none_or(|d| d > now) {
             return false;
         }
-        for i in 0..self.deadlines.len() {
-            if self.deadlines[i].is_some_and(|d| d <= now) {
+        for i in 0..self.spi.len() + self.i2c.len() {
+            if self.deadlines.at(i).is_some_and(|d| d <= now) {
                 if i < self.spi.len() {
                     self.spi[i].sync(now, &mut self.spi_ports[i]);
                 } else {
@@ -374,8 +364,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
     pub(super) fn rebuild_port_events(&mut self) {
         self.ports.changed = 0;
-        self.ports.deadline = None;
-        self.ports.deadlines.fill(None);
+        self.ports.deadlines = Default::default();
         self.ports.levels = 0;
         for &id in C::SPI {
             let i = id.index();
@@ -451,10 +440,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             self.attention
                 .set_unsupported(format!("unsupported: {reason}"));
         }
-        let old = self.ports.deadline;
+        let old = self.ports.deadlines.next();
         self.ports.update(index, true);
         self.bump_boundary_generation();
-        if old != self.ports.deadline || self.ports.changed != 0 {
+        if old != self.ports.deadlines.next() || self.ports.changed != 0 {
             self.invalidate_ports();
         }
         self.service_dma();
