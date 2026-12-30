@@ -311,6 +311,9 @@ pub fn read_mut(periph: &mut Peripherals, addr: u32, now: u64) -> Option<u32> {
         if (0x400f_0114..=0x400f_0128).contains(&addr) && addr & 3 == 0 {
             periph.sysctrl.leniency.record(Leniency::DeterministicTrng);
         }
+        if addr & !0xfff == 0x400f8000 {
+            periph.sysctrl.rom.sha.sync(now);
+        }
         return Some(periph.sysctrl.rom.read(addr));
     }
     if addr & !0xfff == USB_REGS {
@@ -355,7 +358,14 @@ impl Peripherals {
 }
 pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, now: u64) -> bool {
     if RomMmio::contains(addr) {
-        periph.sysctrl.rom.write(addr, value, kind);
+        if addr & !0xfff == 0x400f8000 {
+            let sha = &mut periph.sysctrl.rom.sha;
+            sha.sync(now);
+            let off = addr & 0xfff;
+            sha.write_at(now, off, kind.apply(sha.read(off), value));
+        } else {
+            periph.sysctrl.rom.write(addr, value, kind);
+        }
         if addr == 0x400e8010 && periph.sysctrl.rom.rosc.read(16) == 0x636f6d61 {
             periph.sysctrl.xosc.power = mimop_rp_common::Dormant::Rosc;
         }

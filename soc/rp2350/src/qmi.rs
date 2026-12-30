@@ -345,6 +345,9 @@ impl Qmi {
         }
     }
 
+    pub fn stream_ready(&self) -> bool {
+        self.stream_ctr != 0
+    }
     pub fn read_xip_ctrl(&mut self, offset: u32, storage: &mut [u8]) -> u32 {
         match offset {
             0 => self.xip_ctrl,

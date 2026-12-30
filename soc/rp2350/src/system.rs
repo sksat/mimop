@@ -734,12 +734,17 @@ fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
         DREQ_I2C0_RX => periph.apb_active && periph.i2c0.rx_request(),
         DREQ_I2C1_TX => periph.apb_active && periph.i2c1.tx_request(),
         DREQ_I2C1_RX => periph.apb_active && periph.i2c1.rx_request(),
-        DREQ_UART0_TX => periph.uart0.tx_space_available(),
-        DREQ_UART0_RX => periph.uart0.rx_available(),
-        DREQ_UART1_TX => periph.uart1.tx_space_available(),
-        DREQ_UART1_RX => periph.uart1.rx_available(),
+        DREQ_UART0_TX => periph.uart0.tx_dma_enabled() && periph.uart0.tx_space_available(),
+        DREQ_UART0_RX => periph.uart0.rx_dma_enabled() && periph.uart0.rx_available(),
+        DREQ_UART1_TX => periph.uart1.tx_dma_enabled() && periph.uart1.tx_space_available(),
+        DREQ_UART1_RX => periph.uart1.rx_dma_enabled() && periph.uart1.rx_available(),
         DREQ_HSTX => periph.hstx.dreq(),
         DREQ_ADC => periph.apb_active && periph.adc.dreq_asserted(),
+        49 => periph
+            .qmi
+            .as_ref()
+            .is_some_and(crate::qmi::Qmi::stream_ready),
+        54 => periph.sysctrl.rom.sha.dreq(),
         DREQ_XIP_QMITX => periph
             .qmi
             .as_ref()
@@ -3531,9 +3536,9 @@ impl Rp2350System {
         }
         if (0..16).any(|channel| {
             let state = self.dma.channel_snapshot(channel);
-            state.busy && (32..=43).contains(&((state.ctrl >> 17) & 0x3f))
+            state.busy && (state.ctrl >> 17) & 0x3f == 53
         }) {
-            bits.record(Leniency::PwmDreqUnmodelled);
+            bits.record(Leniency::CoreSightDreq);
         }
         if self
             .periph
@@ -3899,11 +3904,15 @@ impl Rp2350System {
         if self.periph.pwm.has_any_enabled() {
             // This tail steps the instruction tick after current_tick increments.
             self.periph.pwm.end_lazy(self.current_tick.0 - 1);
+            self.periph.pwm.clear_wraps();
             self.observe_pwm_b_pins();
         }
         if self.periph.pwm.needs_stepping() {
             self.periph.pwm.step();
             self.gpio_dirty = true;
+        }
+        if self.periph.pwm.has_any_enabled() {
+            self.dma.pwm_wrap(self.periph.pwm.wraps());
         }
     }
 
@@ -4894,20 +4903,6 @@ impl Rp2350System {
     /// common pattern (DMA-pre-fill, then enable the SM) requires the TX
     /// DREQ to assert before the consumer is running, matching silicon.
     ///
-    /// KNOWN LIMITATION (fidelity, deferred — acknowledged from external
-    /// review): on real silicon the PL011 only asserts its DMA request when
-    /// the corresponding `UARTDMACR` enable bit (TXDMAE / RXDMAE) is set, so
-    /// firmware that gates UART DMA via `UARTDMACR` is modelled too eagerly
-    /// here (the transfer runs as soon as the FIFO is ready). This matches
-    /// the existing RP2040 `assemble_dreq` exactly — the shared
-    /// `rp-common` PL011 model does not implement `UARTDMACR` at all, so
-    /// adding the gate is a cross-SoC peripheral-fidelity change (PL011 +
-    /// both RP2040/RP2350 `assemble_dreq`), out of scope for the RP2350 DMA
-    /// engine step. The PL022 SPI path *does* gate on `SSPDMACR`, which is
-    /// why SPI DREQ has `tx_dma_enabled()` and UART does not.
-    ///
-    /// Called only under `step_one`'s `next_due` guard (i.e. only when a
-    /// channel is active), so an idle DMA pays nothing for this.
     #[cfg(test)]
     fn assemble_dreq(&self) -> u64 {
         let mut dreq: u64 = 0;
@@ -4932,16 +4927,16 @@ impl Rp2350System {
                 dreq |= 1u64 << (DREQ_PIO2_RX_SM0 + sm);
             }
         }
-        if self.periph.uart0.tx_space_available() {
+        if self.periph.uart0.tx_dma_enabled() && self.periph.uart0.tx_space_available() {
             dreq |= 1u64 << DREQ_UART0_TX;
         }
-        if self.periph.uart0.rx_available() {
+        if self.periph.uart0.rx_dma_enabled() && self.periph.uart0.rx_available() {
             dreq |= 1u64 << DREQ_UART0_RX;
         }
-        if self.periph.uart1.tx_space_available() {
+        if self.periph.uart1.tx_dma_enabled() && self.periph.uart1.tx_space_available() {
             dreq |= 1u64 << DREQ_UART1_TX;
         }
-        if self.periph.uart1.rx_available() {
+        if self.periph.uart1.rx_dma_enabled() && self.periph.uart1.rx_available() {
             dreq |= 1u64 << DREQ_UART1_RX;
         }
         if self.periph.apb_active {
@@ -4961,7 +4956,7 @@ impl Rp2350System {
                 }
             }
         }
-        for treq in [DREQ_XIP_QMITX, DREQ_XIP_QMIRX] {
+        for treq in [49, 54, DREQ_XIP_QMITX, DREQ_XIP_QMIRX] {
             if dreq_asserted(&self.periph, treq) {
                 dreq |= 1u64 << treq;
             }
@@ -6508,10 +6503,10 @@ impl Rp2350System {
                 return None;
             }
             if self.periph.pwm.has_any_enabled()
-                && let Some(steps) = self
-                    .periph
-                    .pwm
-                    .next_event(self.periph.io_bank0.func_mask(FUNCSEL_PWM))
+                && let Some(steps) = self.periph.pwm.next_event_with_dma(
+                    self.dma.pwm_mask(),
+                    self.periph.io_bank0.func_mask(FUNCSEL_PWM),
+                )
             {
                 due = due.min(now.saturating_add(steps));
             }
@@ -7321,7 +7316,9 @@ impl<'a, L> SystemBus<'a, L> {
                     || sysctrl::contains(addr)
                     || sysctrl::RomMmio::contains(addr)
             }
-            MmioRegion::XipAux { offset } => self.periph.qmi.is_some() && matches!(offset, 4 | 8),
+            MmioRegion::XipAux { offset } => {
+                self.periph.qmi.is_some() && matches!(offset, 0 | 4 | 8)
+            }
             _ => true,
         }
     }
@@ -7443,6 +7440,11 @@ impl<'a, L> SystemBus<'a, L> {
             }
             MmioRegion::HstxCtrl { offset, .. } => Some(self.periph.hstx.read_ctrl(offset)),
             MmioRegion::HstxFifo { offset, .. } => Some(self.periph.hstx.read_fifo(offset)),
+            MmioRegion::XipAux { offset: 0 } => self
+                .periph
+                .qmi
+                .as_mut()
+                .map(|q| q.read_xip_ctrl_mapped(self.bus, 0x1c)),
             MmioRegion::XipAux { offset: 8 } => self.periph.qmi.as_mut().map(|qmi| qmi.read(8)),
             MmioRegion::XipAux { .. } => None,
             MmioRegion::Other { addr, .. } => {
@@ -7919,6 +7921,15 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if address == 0x400f_8004 {
+            self.periph
+                .sysctrl
+                .rom
+                .sha
+                .push(self.tick.0, &value.to_le_bytes());
+            self.effects.mmio_accessed = true;
+            return Ok(());
+        }
         if let Some(qmi) = self.periph.qmi.as_mut() {
             if qmi.write_cache_ram(address, [value]) {
                 return Ok(());
@@ -7992,6 +8003,15 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if address == 0x400f_8004 {
+            self.periph
+                .sysctrl
+                .rom
+                .sha
+                .push(self.tick.0, &value.to_le_bytes());
+            self.effects.mmio_accessed = true;
+            return Ok(());
+        }
         if let Some(qmi) = self.periph.qmi.as_mut() {
             if qmi.write_cache_ram(address, value.to_le_bytes()) {
                 return Ok(());
@@ -8406,6 +8426,47 @@ mod tests {
     mod gpio_irq;
     mod gpio_overrides;
     mod pio_v1;
+
+    // RP2040 §2.5.3.2 and RP2350 §12.6.4.2. PWM advances after DMA.
+    #[test]
+    fn pwm_dma_random_windows() {
+        let mut a = Rp2350System::new();
+        install_idle_b_dot_loop(&mut a);
+        a.periph.mark_apb_active();
+        a.periph.pwm.write(16, 37);
+        a.periph.pwm.write(4, 41);
+        a.periph.pwm.write(0, 3);
+        for (off, v) in [
+            (0, 0x20000100),
+            (4, 0x20000200),
+            (8, 10000),
+            (12, 1 | (32 << 17)),
+        ] {
+            a.dma.write_reg(off, v, WriteKind::Normal);
+        }
+        let mut b = Rp2350System::from_state(a.to_state().unwrap()).unwrap();
+        let mut seed = 42u32;
+        for i in 0..80 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            if i % 10 == 0 {
+                for sys in [&mut a, &mut b] {
+                    sys.periph.pwm.write(8, seed % 32);
+                    sys.periph.pwm.write(16, (seed >> 8) % 80);
+                }
+            }
+            for _ in 0..1 + seed % 300 {
+                a.step_one();
+            }
+            b.run_until(a.current_tick);
+            assert_eq!(a.dma.channel_snapshot(0), b.dma.channel_snapshot(0));
+            assert_eq!(a.dma.read_reg(0x800), b.dma.read_reg(0x800));
+            if i == 40 {
+                b = Rp2350System::from_state(b.to_state().unwrap()).unwrap();
+            }
+        }
+        assert!(a.dma.channel_snapshot(0).remaining < 10000);
+        assert!(b.batched_ticks() > 1000);
+    }
     #[test]
     fn qmi_aux_dma_tx_reaches_external_flash() {
         use super::*;
@@ -10926,6 +10987,7 @@ mod tests {
     #[test]
     fn dma_tx_paced_to_uart0_dr_completes_and_dispatches_irq10() {
         let mut sys = Rp2350System::new();
+        sys.periph.uart0.write(0x48, 3);
         install_idle_b_dot_loop(&mut sys);
 
         // DMA_IRQ_0 handler at 0x2000_1000 (`BX LR`); vector at VTOR + 0x68
@@ -10989,6 +11051,7 @@ mod tests {
     #[test]
     fn dma_tx_paced_stalls_when_fifo_full() {
         let mut sys = Rp2350System::new();
+        sys.periph.uart0.write(0x48, 3);
         install_idle_b_dot_loop(&mut sys);
 
         const TX_FIFO_SIZE: u32 = 32;
@@ -11041,6 +11104,7 @@ mod tests {
     #[test]
     fn dma_rx_paced_drains_uart0_rx_then_stalls() {
         let mut sys = Rp2350System::new();
+        sys.periph.uart0.write(0x48, 3);
         install_idle_b_dot_loop(&mut sys);
 
         sys.periph.uart0.write(0x02C, 1 << 4); // LCR_H.FEN
@@ -11160,6 +11224,7 @@ mod tests {
     #[test]
     fn dma_paced_channel_without_dreq_makes_no_progress() {
         let mut sys = Rp2350System::new();
+        sys.periph.uart0.write(0x48, 3);
         install_idle_b_dot_loop(&mut sys);
 
         let dst_addr = 0x2000_4000u32;
@@ -12958,9 +13023,9 @@ mod tests {
                 "PIO2_RX_SM{sm} must be clear at reset"
             );
         }
-        // UART bits did not move.
-        assert_ne!(dreq & (1u64 << DREQ_UART0_TX), 0);
-        assert_ne!(dreq & (1u64 << DREQ_UART1_TX), 0);
+        // UART DMA is disabled at reset.
+        assert_eq!(dreq & (1u64 << DREQ_UART0_TX), 0);
+        assert_eq!(dreq & (1u64 << DREQ_UART1_TX), 0);
         assert_eq!(
             dreq >> 32,
             (1u64 << (DREQ_HSTX - 32)) | (1u64 << (DREQ_XIP_QMITX - 32))

@@ -172,17 +172,11 @@ fn adc_atomic_alias_preserves_unrelated_sticky_status() {
 }
 
 #[test]
-fn adc_clock_and_pwm_dma_leniencies_are_reported() {
+fn adc_clock_leniency_is_reported() {
     let mut sys = parked();
     assert!(!sys.leniencies().contains(&Leniency::AdcFixedClock));
     sys.periph.adc.write(Tick(0), 0, 1);
     assert!(sys.leniencies().contains(&Leniency::AdcFixedClock));
-    assert!(!sys.leniencies().contains(&Leniency::PwmDreqUnmodelled));
-    sys.dma.write_reg(0, 0x2000_0000, WriteKind::Normal);
-    sys.dma.write_reg(4, 0x2000_0100, WriteKind::Normal);
-    sys.dma.write_reg(8, 1, WriteKind::Normal);
-    sys.dma.write_reg(12, 1 | (32 << 17), WriteKind::Normal);
-    assert!(sys.leniencies().contains(&Leniency::PwmDreqUnmodelled));
 }
 
 #[test]

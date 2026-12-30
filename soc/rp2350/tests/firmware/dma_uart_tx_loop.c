@@ -36,6 +36,7 @@ void reset_handler(void) {
     UART0_IBRD = 26;
     UART0_FBRD = 3;
     UART0_LCR_H = 3u << 5;
+    *(volatile uint32_t *)(UART0_BASE + 0x48) = 2;
     UART0_CR = 1u | (1u << 8);
     uint32_t s = 1;
     for (;;) {

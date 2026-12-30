@@ -13,7 +13,7 @@ pub enum Leniency {
     TickRateFixed,
     PsmNotModelled,
     AdcFixedClock,
-    PwmDreqUnmodelled,
+    CoreSightDreq,
     AccessctrlEnforcement,
     SauAccessEnforcement,
     XipCacheUnmodelled,
@@ -44,7 +44,7 @@ impl Leniency {
             Self::AdcFixedClock => {
                 "ADC converts at 48 MHz clk_adc timing regardless of CLOCKS configuration"
             }
-            Self::PwmDreqUnmodelled => "DMA channel waits on an unmodelled PWM_WRAP DREQ",
+            Self::CoreSightDreq => "DMA channel waits on unsupported CoreSight trace DREQ 53",
             Self::AccessctrlEnforcement => {
                 "ACCESSCTRL enforcement is incomplete on Arm and DMA, PIO links and PIO GPIO inputs"
             }
@@ -80,7 +80,7 @@ impl LeniencyBits {
             Leniency::TickRateFixed,
             Leniency::PsmNotModelled,
             Leniency::AdcFixedClock,
-            Leniency::PwmDreqUnmodelled,
+            Leniency::CoreSightDreq,
             Leniency::AccessctrlEnforcement,
             Leniency::SauAccessEnforcement,
             Leniency::XipCacheUnmodelled,

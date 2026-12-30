@@ -90,6 +90,7 @@ impl Rp2350System {
     }
     pub(super) fn step_dma(&mut self) -> DmaStepOutcome {
         use mimop::fault::DmaBusErrorKind;
+        self.periph.sysctrl.rom.sha.sync(self.current_tick.0);
         self.dma.sample_timers(self.current_tick);
         let Some((ch, t)) = self
             .dma
@@ -315,5 +316,44 @@ mod tests {
             .write(0x1c, 0xacce_00bf, WriteKind::Normal);
         beat(&mut sys, RAM, RAM + 4, 2);
         assert_ne!(sys.dma.read_reg(12) & (1 << 30), 0);
+    }
+}
+
+#[cfg(test)]
+mod requests {
+    use super::*;
+    // RP2350 §12.6.4.1, UARTDMACR and §10.7.3.
+    #[test]
+    fn uart_gate_and_trace_diagnostic() {
+        let mut s = Rp2350System::new();
+        assert!(!dreq_asserted(&s.periph, 28));
+        s.periph.uart0.write(0x48, 2);
+        assert!(dreq_asserted(&s.periph, 28));
+        s.dma.write_reg(8, 1, WriteKind::Normal);
+        s.dma.write_reg(12, 1 | (53 << 17), WriteKind::Normal);
+        assert!(s.leniencies().contains(&Leniency::CoreSightDreq));
+    }
+    // RP2350 §12.6.4.1, XIP_AUX.STREAM and §12.13.4.
+    #[test]
+    fn stream_and_sha_requests() {
+        let mut s = Rp2350System::new();
+        s.periph.sysctrl.rom.accessctrl.write(0xe0,0xacce_00fc,WriteKind::Normal);
+        assert!(!dreq_asserted(&s.periph, 49));
+        assert!(s.make_dma_bus().write32(0x400c8018, 1));
+        assert!(dreq_asserted(&s.periph, 49));
+        assert!(s.make_dma_bus().read32(0x50500000).is_some());
+        assert!(!dreq_asserted(&s.periph, 49));
+        let base = 0x400f8000;
+        assert!(s.make_dma_bus().write32(base, 0x1201));
+        for i in 0..16 {
+            assert!(dreq_asserted(&s.periph, 54));
+            assert!(
+                s.make_dma_bus()
+                    .write32(base + 4, if i == 0 { 128 } else { 0 })
+            );
+        }
+        assert!(!dreq_asserted(&s.periph, 54));
+        s.current_tick = Tick(57);
+        assert_eq!(s.make_dma_bus().read32(base + 8), Some(0xe3b0c442));
     }
 }

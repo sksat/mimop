@@ -18,6 +18,8 @@ pub struct Sha256 {
     csr: u32,
     digest: [u32; 8],
     block: Vec<u8>,
+    ready_at: u64,
+    requests: u8,
 }
 impl Default for Sha256 {
     fn default() -> Self {
@@ -25,6 +27,8 @@ impl Default for Sha256 {
             csr: 0x1206,
             digest: [0; 8],
             block: Vec::new(),
+            ready_at: 0,
+            requests: 0,
         }
     }
 }
@@ -36,38 +40,70 @@ impl Sha256 {
             _ => 0,
         }
     }
+
+    pub fn dreq(&self) -> bool {
+        self.requests != 0
+    }
+    fn request_block(&mut self) {
+        self.requests = match (self.csr >> 8) & 3 {
+            0 => 64,
+            1 => 32,
+            2 => 16,
+            _ => 0,
+        };
+    }
+    pub fn sync(&mut self, now: u64) {
+        if self.ready_at != 0 && now >= self.ready_at {
+            self.ready_at = 0;
+            self.csr |= 6;
+            self.request_block();
+        }
+    }
     pub fn write(&mut self, offset: u32, value: u32) {
-        match offset {
-            0 => {
-                self.csr = (self.csr & !0x1300) | (value & 0x1300) | 0x06;
-                if value & 0x10 != 0 {
-                    self.csr &= !0x10;
-                }
-                if value & 1 != 0 {
-                    self.digest = IV;
-                    self.block.clear();
+        self.write_at(0, offset, value)
+    }
+    pub fn write_at(&mut self, now: u64, offset: u32, value: u32) {
+        self.sync(now);
+        if offset == 4 {
+            self.push(now, &value.to_le_bytes());
+            return;
+        }
+        if offset != 0 {
+            return;
+        }
+        self.csr = (self.csr & !0x1300 & !(value & 16)) | (value & 0x1300);
+        if value & 1 != 0 {
+            self.digest = IV;
+            self.block.clear();
+            self.ready_at = 0;
+            self.csr |= 6;
+        }
+        if self.block.is_empty() && self.ready_at == 0 {
+            self.request_block();
+        }
+    }
+    // §12.13.4. Swap after assembling each word, including narrow writes.
+    pub fn push(&mut self, now: u64, bytes: &[u8]) {
+        self.sync(now);
+        if self.csr & 2 == 0 || self.block.len() + bytes.len() > 64 {
+            self.csr |= 16;
+            return;
+        }
+        self.requests = self.requests.saturating_sub(1);
+        self.block.extend_from_slice(bytes);
+        self.csr &= !4;
+        if self.block.len() == 64 {
+            if self.csr & 0x1000 == 0 {
+                for w in self.block.chunks_exact_mut(4) {
+                    w.reverse();
                 }
             }
-            4 => {
-                if self.csr & 2 == 0 {
-                    self.csr |= 0x10;
-                    return;
-                }
-                let word = if self.csr & 0x1000 != 0 {
-                    value.to_le_bytes()
-                } else {
-                    value.to_be_bytes()
-                };
-                self.block.extend_from_slice(&word);
-                self.csr &= !4;
-                if self.block.len() == 64 {
-                    let block: [u8; 64] = self.block.as_slice().try_into().expect("full SHA block");
-                    compress256(&mut self.digest, &[block]);
-                    self.block.clear();
-                    self.csr |= 4;
-                }
-            }
-            _ => {}
+            let block: [u8; 64] = self.block.as_slice().try_into().unwrap();
+            compress256(&mut self.digest, &[block]);
+            self.block.clear();
+            self.requests = 0;
+            self.csr &= !2;
+            self.ready_at = now.saturating_add(57);
         }
     }
 }
@@ -92,6 +128,8 @@ mod tests {
         for bytes in block.as_chunks().0 {
             sha.write(4, u32::from_le_bytes(*bytes));
         }
+        assert_eq!(sha.read(0) & 6, 0);
+        sha.sync(57);
         assert_eq!(sha.read(0) & 6, 6);
         assert_eq!(sha.read(8), 0xba78_16bf);
         assert_eq!(sha.read(0x24), 0xf200_15ad);
