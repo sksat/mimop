@@ -112,3 +112,12 @@ it("keeps xterm mounted and copies the entire dump beyond the rendered window", 
     localStorage.removeItem("mimop:terminal-mode");
   }
 });
+
+it.each(["nrf52840-dk", "xiao-nrf52840"] as const)("opens RTT then follows defmt without UART on %s", board => {
+  const terminals = new TerminalSession();
+  render(<TerminalPanel {...{ board, terminals, scenarioBusy: false, pushUartRx: vi.fn(), rttAvailable: null }} />);
+  expect(screen.queryByText(/UART/)).toBeNull();
+  expect(screen.getByLabelText("RTT output")).toBeDefined();
+  act(() => terminals.defmt.append("led on!"));
+  expect(screen.getByLabelText("defmt output")).toBeDefined();
+});

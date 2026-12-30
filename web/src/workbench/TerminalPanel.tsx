@@ -96,7 +96,7 @@ export function TerminalPanel({ board, scenarioBusy, pushUartRx, mobileOpen, ter
     name: "UART" + uart, port: terminals.uart[uart], uart,
     peer: board.startsWith("nucleo-") ? "ST-LINK" : board === "arduino-uno" ? "USB serial" : "Serial adapter",
   }));
-  if (raw || (rttAvailable && !decoded)) channels.push({ name: "RTT", port: terminals.rtt, peer: "Debug probe" });
+  if (raw || ((rttAvailable || channels.length === 0) && !decoded)) channels.push({ name: "RTT", port: terminals.rtt, peer: "Debug probe" });
   if (decoded) channels.push({ name: "defmt", port: terminals.defmt, peer: "RTT · Debug probe" });
   const requested = selected === "RTT" && decoded && !raw ? "defmt" : selected;
   const { name, port, uart } = channels.find(c => c.name === requested) ?? channels[0];

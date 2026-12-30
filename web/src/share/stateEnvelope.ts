@@ -22,6 +22,7 @@ const boardIds: Record<string, Board> = {
   "nucleo-h753zi": "nucleo-h753zi",
   "blue-pill": "blue-pill",
   "xiao-ch32x035": "xiao-ch32x035",
+  "nrf52840-dk": "nrf52840-dk", "xiao-nrf52840": "xiao-nrf52840",
 };
 
 const magic = new TextEncoder().encode("MIMOPSAV");

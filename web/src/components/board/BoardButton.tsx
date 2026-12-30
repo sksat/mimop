@@ -5,7 +5,7 @@ import type { BoardInputProps } from "./pinInput";
 export type SwitchBox = [x: number, y: number, width: number, height: number];
 
 export function BoardButton({ action, input, box, children }: {
-  action: "B1" | "RESET" | "R" | "B";
+  action: "B1" | "B2" | "B3" | "B4" | "RESET" | "R" | "B";
   input?: BoardInputProps;
   box: SwitchBox;
   children?: ReactNode;

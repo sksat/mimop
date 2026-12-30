@@ -1,9 +1,11 @@
+import { nrfPad } from "./nrfPins";
 import type { Board } from "../../wasm";
 import { PICO_LEFT_PINS, PICO_RIGHT_PINS } from "./picoFamily";
 import { D_PINS_LOW, D_PINS_HIGH, A_PINS, XIAO_2040_PINS, XIAO_2350_PINS, XIAO_CH32_PINS } from "./pinTables";
 import { STM32_PROFILES } from "./stm32";
 
 export function pinLabel(board: Board, pin: number): string | undefined {
+  if (board === "nrf52840-dk" || board === "xiao-nrf52840") return pin >= 0 && pin < 48 ? nrfPad(pin) : undefined;
   if (board === "arduino-uno") {
     const low = D_PINS_LOW.indexOf(pin);
     if (low >= 0) return `D${low}`;

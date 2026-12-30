@@ -7,6 +7,8 @@ export type Board =
   | "xiao-rp2040"
   | "xiao-rp2350"
   | "xiao-ch32x035"
+  | "nrf52840-dk"
+  | "xiao-nrf52840"
   | "arduino-uno"
   | "nucleo-f411re"
   | "nucleo-l476rg"

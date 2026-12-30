@@ -38,6 +38,8 @@ export const BOARD_MEMORY: Record<Board, Region[]> = {
   "arduino-uno": [flash(0, 32), { name: "SRAM", base: AVR_DATA + 0x100, size: 2 * KB }],
   "blue-pill": stm32(64, 20),
   "xiao-ch32x035": [{ ...flash(0, 62), alias: 0x0800_0000 }, sram(0x2000_0000, 20)],
+  "nrf52840-dk": [flash(0, 1024), sram(0x2000_0000, 256)],
+  "xiao-nrf52840": [flash(0, 1024), sram(0x2000_0000, 256)],
   "nucleo-f411re": stm32(512, 128),
   "nucleo-f446re": stm32(512, 128),
   "nucleo-g071rb": stm32(128, 36),

@@ -12,7 +12,7 @@ describe("BoardSelector", () => {
     const list = screen.getByRole("listbox", { name: "Boards" });
     expect(list.querySelectorAll("img")).toHaveLength(BOARDS.length);
     expect(list.querySelector("svg")).toBeNull();
-    expect(screen.getAllByRole("group").map(g => g.getAttribute("aria-label"))).toEqual(["RP2040 and RP2350", "STM32", "WCH", "AVR"]);
+    expect(screen.getAllByRole("group").map(g => g.getAttribute("aria-label"))).toEqual(["RP2040 and RP2350", "STM32", "WCH", "Nordic", "AVR"]);
     for (const board of BOARDS) {
       expect(screen.getByRole("option", { name: board.displayName, selected: board.id === "xiao-rp2040" })).toBeDefined();
     }

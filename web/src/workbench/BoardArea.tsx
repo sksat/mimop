@@ -1,3 +1,4 @@
+import { NrfDk, XiaoNrf } from "../components/board/Nrf52840";
 import { useCallback, useState } from "react";
 import { PinPanel, type Selection } from "../components/board/PinPanel";
 import { DevicePins } from "../components/board/DevicePins";
@@ -43,6 +44,10 @@ function BoardArt({ board, ledOn, ledRgb, ledMask, gpio, input }: BoardArtProps)
     case "nucleo-f446re":
     case "nucleo-g071rb":
       return <Nucleo64Board board={board} ledOn={ledOn} gpio={gpio} input={input} />;
+    case "nrf52840-dk":
+      return <NrfDk ledMask={ledMask} gpio={gpio} input={input} />;
+    case "xiao-nrf52840":
+      return <XiaoNrf ledRgb={ledRgb} gpio={gpio} input={input} />;
     case "xiao-ch32x035":
       return <XiaoRp2350Board ch32 ledOn={ledOn} gpio={gpio} input={input} />;
     case "xiao-rp2350":

@@ -14,6 +14,8 @@ export const BOARDS: BoardInfo[] = [
   { id: "xiao-rp2040", displayName: "Seeeduino XIAO RP2040" },
   { id: "xiao-rp2350", displayName: "Seeeduino XIAO RP2350" },
   { id: "xiao-ch32x035", displayName: "Seeed Studio XIAO CH32X035" },
+  { id: "nrf52840-dk", displayName: "Nordic nRF52840 DK" },
+  { id: "xiao-nrf52840", displayName: "Seeed Studio XIAO nRF52840" },
   { id: "arduino-uno", displayName: "Arduino UNO" },
   { id: "nucleo-f411re", displayName: NUCLEO64_PROFILES["nucleo-f411re"].boardName },
   { id: "nucleo-l476rg", displayName: NUCLEO64_PROFILES["nucleo-l476rg"].boardName },
@@ -51,6 +53,7 @@ export const BOARD_ART_BUTTONS: Partial<Record<Board, Readonly<Record<string, nu
   Object.entries({ ...NUCLEO64_PROFILES, ...MB1364 }).map(([board, profile]) => [board, { B1: profile.buttonGpio }]),
 );
 BOARD_ART_BUTTONS["xiao-ch32x035"] = { R: 28, B: 49 };
+BOARD_ART_BUTTONS["nrf52840-dk"] = { B1: 11, B2: 12, B3: 24, B4: 25 };
 
 /**
  * WF-D: the UART ports the workbench surfaces for each board.
@@ -77,6 +80,7 @@ export const BOARD_UART_PORTS: Record<Board, readonly number[]> = {
   "xiao-rp2040": [0, 1],
   "xiao-rp2350": [0, 1],
   "xiao-ch32x035": [0],
+  "nrf52840-dk": [], "xiao-nrf52840": [],
   "arduino-uno": [0],
   "nucleo-f411re": [0],
   "nucleo-l476rg": [0],
