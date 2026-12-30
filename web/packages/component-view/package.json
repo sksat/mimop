@@ -1,0 +1,16 @@
+{
+  "name": "@mimop/component-view",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./component-view.css": "./src/component-view.css"
+  },
+  "sideEffects": [
+    "*.css"
+  ],
+  "peerDependencies": {
+    "react": "^19.2.4"
+  }
+}
