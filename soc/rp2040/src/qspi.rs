@@ -1,7 +1,8 @@
 //! RP2040 QSPI pin, pad, SSI and XIP control registers.
-//! The XIP cache, cache-as-SRAM window and streaming engine are not modelled;
+//! The XIP cache and cache-as-SRAM window are not modelled;
 //! FLUSH completes immediately; after reset, STAT.FLUSH_READY reads set.
 
+mod stream;
 use crate::bus::WriteKind;
 use mimop_peripheral_ip::dw_apb_ssi::{DwApbSsi, XipReadiness};
 use mimop_peripheral_ip::spi_nor::{LineLevel, LineLevels, SpiNor};
@@ -9,6 +10,7 @@ use mimop_peripheral_ip::spi_nor::{LineLevel, LineLevels, SpiNor};
 /// QSPI register and flash protocol state shared by the XIP and SIO paths.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Qspi {
+    pub(crate) stream: stream::Stream,
     pub ssi: DwApbSsi,
     pub flash: SpiNor,
     ctrl: [u32; 6],
@@ -20,6 +22,7 @@ pub struct Qspi {
 impl Default for Qspi {
     fn default() -> Self {
         Self {
+            stream: Default::default(),
             ssi: DwApbSsi::default(),
             flash: SpiNor::default(),
             ctrl: [0x1f; 6],
@@ -37,6 +40,9 @@ impl Qspi {
         flash_size: usize,
     ) -> Result<(), mimop_core::state::StateError> {
         use mimop_core::state::StateError;
+        if !self.stream.valid() {
+            return Err(StateError::InvalidState("XIP stream".into()));
+        }
         if self.flash.capacity != flash_size {
             return Err(StateError::InvalidState(
                 "SPI NOR capacity differs from bus flash".into(),
@@ -65,6 +71,7 @@ impl Qspi {
     /// Restore the instant flush XIP controller state.
     pub fn reset_xip_ctrl(&mut self) {
         self.xip_ctrl = Self::default().xip_ctrl;
+        self.stream = Default::default();
     }
     /// Whether an address belongs to a QSPI related register bank.
     pub fn contains(addr: u32) -> bool {

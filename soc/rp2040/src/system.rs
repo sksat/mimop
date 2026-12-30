@@ -641,7 +641,7 @@ fn assemble_dreq_from(periph: &Peripherals) -> u64 {
         dreq |= 1 << crate::dma::DREQ_ADC;
     }
 
-    dreq
+    dreq | (u64::from(periph.qspi.stream.dreq()) << 37)
 }
 
 /// Evaluate just the selected RP2040 DREQ source. Keep in sync with
@@ -665,6 +665,7 @@ fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
         34 => periph.i2c1.tx_request(),
         35 => periph.i2c1.rx_request(),
         36 => periph.adc.dreq_asserted(),
+        37 => periph.qspi.stream.dreq(),
         _ => false,
     }
 }
@@ -2931,13 +2932,42 @@ impl Rp2040System {
 
     #[cold]
     fn consume_sysreset_request(&mut self) {
-        if self.core0.scs.scb.take_sysreset_request() || self.core1.scs.scb.take_sysreset_request()
-        {
-            self.halt_reason = Some("AIRCR.SYSRESETREQ is not modelled on RP2040".into());
-            self.halted = true;
+        // RP2040 §2.4.2.9 limits SYSRESETREQ to the requesting processor.
+        for id in 0..2 {
+            let core = if id == 0 {
+                &mut self.core0
+            } else {
+                &mut self.core1
+            };
+            if !core.scs.scb.take_sysreset_request() {
+                continue;
+            }
+            *core = Core::new(id == 0);
+            self.pending_exception_entry[id] = false;
+            self.skip_bp_once[id] = false;
+            self.debug_halted[id] = false;
+            if let Some(observe) = self.observe.as_deref_mut() {
+                observe.reset_commits[id] = observe.reset_commits[id].wrapping_add(1);
+            }
+            if id == 1 {
+                self.boot_protocol = Core1BootProtocol::new();
+                self.rom_send = None;
+                self.enter_core1_rom_wait();
+            } else if let crate::bootrom::BootMode::RomFlash(rom) = &self.boot_mode {
+                self.core0.cpu.sp_main = rom.initial_sp();
+                self.core0.cpu.pc = rom.reset_pc();
+            } else if let Some(params) = &self.boot_params {
+                self.core0.cpu.pc = params.entry_point;
+                self.core0.cpu.sp_main = params.initial_sp;
+                self.core0
+                    .scs
+                    .write(0xe000_ed08, params.vtor, self.current_tick.0);
+            }
+            self.refresh_protection();
+            self.refresh_system_deadline();
+            self.effects.batch_break = true;
         }
     }
-
     /// Recompute the shared deadline after host code directly changes public timer state.
     pub fn refresh_system_deadline(&mut self) {
         self.next_system_deadline = self
@@ -8342,18 +8372,75 @@ mod tests {
     }
 
     #[test]
-    fn sysresetreq_halts_with_explicit_reason() {
-        let mut sys = hardfault_system(&[0x6008], &[0xE7FE]);
-        sys.core0.cpu.r[0] = 0x05FA_0004;
-        sys.core0.cpu.r[1] = 0xE000_ED0C;
+    fn sysresetreq_restarts_only_requesting_processor() {
+        let mut sys = hardfault_system(&[0x6008], &[0xe7fe]);
+        sys.set_boot_params(0x2000_0800, 0x2004_0000, 0x2000_0400);
+        sys.core0.cpu.pc = 0x2000_0800;
+        sys.bus
+            .sram_mut()
+            .load(0x2000_0800, &0x6008u16.to_le_bytes());
+        sys.core0.cpu.r[0] = 0x05fa_0004;
+        sys.core0.cpu.r[1] = 0xe000_ed0c;
+        sys.core1.cpu.r[2] = 42;
+        sys.periph.sio.gpio.set_out(9);
         sys.step_one();
-        assert!(sys.is_halted());
-        assert_eq!(
-            sys.halt_reason(),
-            Some("AIRCR.SYSRESETREQ is not modelled on RP2040")
-        );
+        assert!(!sys.is_halted());
+        assert_eq!(sys.core0.cpu.pc, 0x2000_0800);
+        assert_eq!(sys.core0.cpu.r[1], 0);
+        assert_eq!(sys.core1.cpu.r[2], 42);
+        assert_eq!(sys.periph.sio.gpio.out(), 9);
     }
-
+    #[test]
+    fn stream_dma_resumes_across_tick_splits() {
+        use mimop_core::state::SaveState;
+        let mut sys = Rp2040System::new();
+        sys.bus.sram_mut().load(0x2000_0000, &[0xfe, 0xe7]);
+        sys.core0.cpu.pc = 0x2000_0000;
+        let bytes: Vec<u8> = (0..64).collect();
+        sys.bus.flash_mut().load(0x1000_0000, &bytes);
+        let mut dma = sys.make_dma_bus();
+        assert!(dma.write32(0x1400_0014, 0x1000_0000));
+        assert!(dma.write32(0x1400_0018, 16));
+        for (off, value) in [
+            (0, 0x5040_0000),
+            (4, 0x2000_0080),
+            (8, 16),
+            (12, 1 | 8 | 32 | (37 << 15)),
+        ] {
+            sys.dma.write_reg(off, value, crate::bus::WriteKind::Normal);
+        }
+        let mut batched = sys.fork().unwrap();
+        for tick in [1, 5, 8, 20] {
+            while sys.current_tick.0 < tick {
+                sys.step_one();
+            }
+            batched.run_until(Tick(tick));
+            assert_eq!(sys.save_state().unwrap(), batched.save_state().unwrap());
+            batched = batched.fork().unwrap();
+        }
+        assert_eq!(&sys.bus.sram().as_slice()[128..192], bytes.as_slice());
+    }
+    #[test]
+    fn stream_fifo_uses_both_ports_and_preserves_buffer_on_abort() {
+        let mut sys = Rp2040System::new();
+        sys.bus
+            .flash_mut()
+            .load(0x1000_0000, &[1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0]);
+        let mut dma = sys.make_dma_bus();
+        assert!(dma.write32(0x1400_0014, 0x1000_0003));
+        assert!(dma.write32(0x1400_0018, 4));
+        assert_eq!(dma.read32(0x1400_0008), Some(5));
+        assert_eq!(dma.read32(0x1400_0018), Some(2));
+        assert_eq!(dma.read32(0x5040_0000), Some(1));
+        assert_eq!(dma.read32(0x1400_0014), Some(0x1000_000c));
+        assert!(dma.write32(0x1400_0018, 0));
+        assert!(super::dreq_asserted(&sys.periph, 37));
+        let mut dma = sys.make_dma_bus();
+        assert_eq!(dma.read32(0x1400_001c), Some(2));
+        assert_eq!(dma.read32(0x5040_0000), Some(3));
+        assert_eq!(dma.read32(0x1400_0008), Some(3));
+        assert!(!super::dreq_asserted(&sys.periph, 37));
+    }
     #[test]
     fn wfi_ignores_event_register_and_sev() {
         let mut sys = systick_sleep_system(true);

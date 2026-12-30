@@ -18,6 +18,9 @@ pub(super) fn read_timed(
     addr: u32,
     now: u64,
 ) -> Option<u32> {
+    if let Some(v) = periph.qspi.stream.read(addr, bus.flash()) {
+        return Some(v);
+    }
     if periph.rom_flash
         && (crate::qspi::Qspi::contains(addr) || Syscfg::contains(addr) || Tbman::contains(addr))
     {
@@ -54,6 +57,9 @@ pub(super) fn read_timed(
 }
 
 pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
+    if let Some(v) = periph.qspi.stream.peek(addr) {
+        return Some(v);
+    }
     if periph.rom_flash
         && (crate::qspi::Qspi::contains(addr) || Syscfg::contains(addr) || Tbman::contains(addr))
     {
@@ -127,6 +133,9 @@ pub(super) fn write(
     kind: WriteKind,
     now: u64,
 ) -> bool {
+    if periph.qspi.stream.write(addr, value, bus.flash()) {
+        return true;
+    }
     if periph.rom_flash
         && (crate::qspi::Qspi::contains(addr) || Syscfg::contains(addr) || Tbman::contains(addr))
     {
