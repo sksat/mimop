@@ -490,7 +490,7 @@ fn startup(input: Option<&Path>, board: Option<&str>) -> Result<Native, String> 
         let root = dir.canonicalize().map_err(|e| e.to_string())?;
         let inside = |name: &str| crate::project::inside(&root, &root.join(name));
         let text = std::fs::read_to_string(inside("mimop.toml")?).map_err(|e| e.to_string())?;
-        Some(mimop::project::parse(&text, |_, name| inside(name))?)
+        Some(mimop::project::parse(&text, |_, name| inside(name)).map_err(|e| e.to_string())?)
     } else {
         None
     };

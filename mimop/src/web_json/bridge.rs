@@ -163,7 +163,8 @@ impl WebBootState for BluePillSystem {
 /// `BoardSignals` is needed by the scenario runner and, in every build, to
 /// report the host GPIO drives and ADC inputs a restored state carries.
 pub trait WebBoard:
-    BoardSystem
+    crate::BuiltinBoard
+    + BoardSystem
     + BoardControl
     + BoardInput
     + BoardSignals
@@ -299,18 +300,7 @@ fn changed_frame(
 }
 
 // Versioned web envelope. Empty lines preserve native bus device positions.
-fn split_controls(bytes: &[u8]) -> Result<(&str, &[u8]), String> {
-    let Some(data) = bytes.strip_prefix(b"MIMOPCT1") else {
-        return Ok(("", bytes));
-    };
-    let (len, data) = data.split_at_checked(2).ok_or("missing control length")?;
-    let n = u16::from_le_bytes([len[0], len[1]]) as usize;
-    let (text, state) = data.split_at_checked(n).ok_or("truncated controls")?;
-    Ok((
-        std::str::from_utf8(text).map_err(|_| "invalid controls")?,
-        state,
-    ))
-}
+use crate::controls::{restore_controls, save_controls, split_controls};
 
 /// Board-agnostic system wrapper.
 pub struct Emulator {
@@ -339,7 +329,7 @@ impl Emulator {
     }
     pub fn new(board: &str) -> Result<Self, String> {
         let config = SessionConfig::default();
-        let mut created = Self::create(board, &config)?;
+        let mut created = Self::create(board, &config).map_err(|e| e.to_string())?;
         let rtt_capable = created.rtt_capability().is_some();
         Ok(Self {
             name: board.to_owned(),
@@ -352,8 +342,11 @@ impl Emulator {
         })
     }
 
-    /// The single board-dispatch point in the web bridge.
-    fn create(name: &str, config: &SessionConfig) -> Result<Box<dyn WebBoard>, String> {
+    /// The single board-dispatch point for the library and web hosts.
+    pub(super) fn create(
+        name: &str,
+        config: &SessionConfig,
+    ) -> Result<Box<dyn WebBoard>, crate::BuildError> {
         macro_rules! rp_board {
             ($ty:ty, $variant:expr, $rom:pat => $boot:expr) => {{
                 let mut board = if let Some($rom) = &config.boot_rom {
@@ -361,18 +354,20 @@ impl Emulator {
                         config.boot_rom.as_ref().unwrap().stepping(),
                         $variant.package,
                     )
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| crate::BuildError::Configuration(e.to_string()))?;
                     let mut board = <$ty>::with_errata(ErrataConfig::new(variant))
-                        .map_err(|e| e.to_string())?;
+                        .map_err(|e| crate::BuildError::Configuration(e.to_string()))?;
                     board
                         .soc_mut()
                         .set_boot_mode($boot)
-                        .map_err(|e| e.to_string())?;
+                        .map_err(|e| crate::BuildError::Configuration(e.to_string()))?;
                     board
                 } else {
                     <$ty>::new()
                 };
-                board.set_mmio_policy(config.mmio)?;
+                board
+                    .set_mmio_policy(config.mmio)
+                    .map_err(crate::BuildError::Configuration)?;
                 Ok(Box::new(board) as Box<dyn WebBoard>)
             }};
         }
@@ -400,13 +395,11 @@ impl Emulator {
             "xiao-nrf52840" => Box::new(Xiao::default()),
             "xiao-ch32x035" => Box::new(XiaoCh32x035System::new()),
             "blue-pill" => Box::new(BluePillSystem::new()),
-            _ => {
-                return Err(format!(
-                    "unknown board: \"{name}\". supported boards: \"nrf52840-dk\", \"xiao-nrf52840\", \"xiao-ch32x035\", \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"nucleo-f446re\", \"nucleo-g071rb\", \"nucleo-l476rg\", \"nucleo-h743zi2\", \"nucleo-h753zi\", \"blue-pill\""
-                ));
-            }
+            _ => return Err(crate::BuildError::UnknownBoard(name.into())),
         };
-        board.set_mmio_policy(config.mmio)?;
+        board
+            .set_mmio_policy(config.mmio)
+            .map_err(crate::BuildError::Configuration)?;
         Ok(board)
     }
 
@@ -414,13 +407,13 @@ impl Emulator {
     /// board-side format auto-detection (ELF everywhere; Intel HEX on
     /// Arduino UNO).
     pub fn load_elf(&mut self, data: &[u8]) -> Result<(), String> {
-        let mut target = Self::create(&self.name, &self.config)?;
+        let mut target = Self::create(&self.name, &self.config).map_err(|e| e.to_string())?;
         let result = target.load_firmware(data).map(|_| ());
         if result.is_ok() {
             target.set_web_fingerprint(Some(firmware_fingerprint(data)));
         } else {
             // A rejected image leaves the session at a clean reset point.
-            target = Self::create(&self.name, &self.config)?;
+            target = Self::create(&self.name, &self.config).map_err(|e| e.to_string())?;
         }
         attach_components(target.as_mut(), &self.config.components)?;
         self.tap = FrameTap::new(target.as_mut());
@@ -440,33 +433,7 @@ impl Emulator {
             .board
             .save_state_with(codec)
             .map_err(|e| e.to_string())?;
-        if self
-            .config
-            .components
-            .iter()
-            .all(|d| matches!(d, ComponentSpec::Bus(_)))
-        {
-            return Ok(state);
-        }
-        let layout = self
-            .config
-            .components
-            .iter()
-            .map(|d| match d {
-                ComponentSpec::Bus(_) => String::new(),
-                _ => d.to_string(),
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let mut bytes = b"MIMOPCT1".to_vec();
-        bytes.extend(
-            u16::try_from(layout.len())
-                .map_err(|_| "controls too large")?
-                .to_le_bytes(),
-        );
-        bytes.extend(layout.as_bytes());
-        bytes.extend(state);
-        Ok(bytes)
+        save_controls(&self.config.components, state)
     }
 
     fn checked_state_header(&self, bytes: &[u8]) -> Result<mimop_core::state::StateHeader, String> {
@@ -494,30 +461,9 @@ impl Emulator {
     pub fn restore_state(&mut self, bytes: &[u8]) -> Result<(), String> {
         let (layout, bytes) = split_controls(bytes)?;
         self.checked_state_header(bytes)?;
-        let mut target = Self::create(&self.name, &self.config)?;
+        let mut target = Self::create(&self.name, &self.config).map_err(|e| e.to_string())?;
         target.restore_state(bytes).map_err(|e| e.to_string())?;
-        let mut buses = target
-            .bus_devices()
-            .into_iter()
-            .map(|d| ComponentSpec::Bus(d.spec));
-        let mut components = Vec::new();
-        let mut controls = Vec::new();
-        if !layout.is_empty() {
-            for line in layout.split('\n') {
-                if line.is_empty() {
-                    components.push(buses.next().ok_or("missing saved bus component")?);
-                } else {
-                    let component = line.parse::<ComponentSpec>()?;
-                    if matches!(component, ComponentSpec::Bus(_)) {
-                        return Err("invalid saved control".into());
-                    }
-                    controls.push(component.clone());
-                    components.push(component);
-                }
-            }
-            attach_components(target.as_mut(), &controls)?;
-        }
-        components.extend(buses);
+        let components = restore_controls(target.as_mut(), layout)?;
         // Reset and scenario reloads rebuild from the config, so it must
         // describe the restored session rather than an earlier selection.
         if let Some(mmio) = target.mmio_policy() {
@@ -584,7 +530,7 @@ impl Emulator {
     pub fn set_mmio_policy(&mut self, policy: MmioPolicy) -> Result<(), String> {
         let mut proposed = self.config.clone();
         proposed.mmio = policy;
-        Self::create(&self.name, &proposed)?;
+        Self::create(&self.name, &proposed).map_err(|e| e.to_string())?;
         self.config = proposed;
         Ok(())
     }
@@ -624,7 +570,7 @@ impl Emulator {
         {
             return Err(format!("{} does not support bus components", self.name));
         }
-        let mut target = Self::create(&self.name, &self.config)?;
+        let mut target = Self::create(&self.name, &self.config).map_err(|e| e.to_string())?;
         attach_components(target.as_mut(), &components)?;
         self.config.components = components;
         Ok(())

@@ -12,7 +12,8 @@ fn project_json_preserves_order_and_positions() {
 
 fn project_json(text: &str) -> Result<serde_json::Value, String> {
     use serde_json::json;
-    let p = mimop::project::parse(text, |_, path| Ok(path.to_owned()))?;
+    let p = mimop::project::parse(text, |_, path| Ok::<_, String>(path.to_owned()))
+        .map_err(|e| e.to_string())?;
     let board = &p.board;
     if board.load_addr.is_some()
         || board.revision.is_some()

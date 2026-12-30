@@ -1,17 +1,44 @@
 //! # mimop
 //!
-//! mimop is a deterministic microcontroller emulator for the RP2040, the
-//! RP2350 (Arm Cortex-M33 and RISC-V Hazard3), STM32F103 (Arm Cortex-M3), STM32F411, STM32F446 and STM32L476 (Arm Cortex-M4F),
-//! STM32G071 (Arm Cortex-M0+), STM32H743/H753 (Arm Cortex-M7), nRF52840, CH32X035 and the ATmega328P, built for testing firmware on a
-//! host and in the browser (WebAssembly).
+//! Test firmware in Rust with `default-features = false`. This Pico example
+//! waits for the firmware in [examples/library](https://github.com/sksat/mimop/tree/main/examples/library)
+//! to print `ready`, presses the switch on GP2 and checks the LED.
 //!
-//! This crate is the single entry point: it re-exports the SoC, board and
-//! circuit crates so that depending on `mimop` is enough, and it also
-//! ships the `mimop` command-line runner, debugger and test harness
-//! (`cargo install mimop`).
+//! ```rust
+//! use mimop::{Emulator, scenario::uart};
+//! use std::time::Duration;
+//!
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! #    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/library");
+//! #    if !dir.is_dir() || std::process::Command::new("arm-none-eabi-gcc").arg("--version").output().is_err() { return Ok(()); }
+//! #    assert!(std::process::Command::new("sh").arg(dir.join("build.sh")).status()?.success());
+//! #    std::env::set_current_dir(dir)?;
+//!     let mut emu = Emulator::new("pico")?;
+//!     emu.load_firmware(&std::fs::read("s1.elf")?)?;
+//!     emu.run(|s| async move {
+//!         s.wait(uart(0).line("ready"))
+//!             .within(Duration::from_millis(10))
+//!             .await?;
+//!         s.gpio(2)?.set(true)?;
+//!         s.wait(uart(0).line("pressed"))
+//!             .within(Duration::from_millis(10))
+//!             .await?;
+//!         Ok(())
+//!     })?;
+//!     assert!(emu.led_on().unwrap());
+//!     Ok(())
+//! }
+//! ```
+//!
+//! [`Emulator::run_for`] advances virtual time, following firmware clock
+//! changes. [`Emulator::run_until`] takes an absolute [`Tick`]. Both stop
+//! at instruction boundaries. [`Emulator::run`] uses the same input queue
+//! and clock for async Rust scenarios. The default features add the
+//! command (`cli`) and TypeScript (`scenario`) independently.
 //!
 //! | Module | Crate | Contents |
 //! |---|---|---|
+//! | [`project`] | `mimop` | project files and component wiring |
 //! | [`core`] | `mimop-core` | `BoardSystem`, virtual time, bus traits, assert DSL |
 //! | [`circuit`] | `mimop-circuit` | external circuit model (LEDs, buttons) |
 //! | [`rp2040`] | `mimop-rp2040` | RP2040 SoC (Cortex-M0+ ×2, PIO, DMA, peripherals) |
@@ -69,3 +96,11 @@ pub mod boards {
 pub mod project;
 #[doc(hidden)]
 pub mod web_json;
+
+mod emulator;
+pub use emulator::*;
+pub use mimop_core::{board_io::InputError, time::Tick};
+pub use mimop_record::signal::SignalKind as Signal;
+pub use mimop_scenario::report::ScenarioOutcome as RunReport;
+pub use project::ProjectError;
+mod controls;

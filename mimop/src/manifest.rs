@@ -172,34 +172,112 @@ pub enum Asset {
     Scenario,
 }
 
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, thiserror::Error)]
+pub enum ProjectError {
+    #[error("mimop.toml: {0}")]
+    Syntax(#[from] manifest_toml::de::Error),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("{label}: {source}")]
+    Lookup {
+        label: String,
+        #[source]
+        source: Box<dyn std::error::Error>,
+    },
+    #[error("{path}: {source}")]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("project board: {0}")]
+    Build(#[from] crate::BuildError),
+    #[error("project firmware: {0}")]
+    Load(#[from] crate::LoadError),
+    #[error("unsupported project option: {0}")]
+    Unsupported(&'static str),
+}
+
+impl From<String> for ProjectError {
+    fn from(message: String) -> Self {
+        Self::Invalid(message)
+    }
+}
+
+/// Resolve the manifest and assets within the project directory, following symlinks.
+pub fn load(path: impl AsRef<Path>) -> Result<Project<PathBuf>, ProjectError> {
+    let path = path.as_ref();
+    let root = if path.is_dir() {
+        path
+    } else if path.file_name().is_some_and(|s| s == "mimop.toml") {
+        path.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."))
+    } else {
+        return Err(ProjectError::Invalid(
+            "expected a project directory or mimop.toml".into(),
+        ));
+    };
+    let root = root.canonicalize().map_err(|source| ProjectError::Read {
+        path: root.to_owned(),
+        source,
+    })?;
+    let inside = |name: &str| -> io::Result<PathBuf> {
+        let file = root.join(name).canonicalize()?;
+        if !file.starts_with(&root) || !file.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected a file inside the project",
+            ));
+        }
+        Ok(file)
+    };
+    let text = inside("mimop.toml")
+        .and_then(fs::read_to_string)
+        .map_err(|source| ProjectError::Read {
+            path: root.join("mimop.toml"),
+            source,
+        })?;
+    parse(&text, |_, name| inside(name))
+}
+
 /// Parse a manifest and resolve its relative files. The host must check
 /// containment after following any links in its own file namespace.
-pub fn parse<F>(
+pub fn parse<F, E: Into<Box<dyn std::error::Error>>>(
     text: &str,
-    mut lookup: impl FnMut(Asset, &str) -> Result<F, String>,
-) -> Result<Project<F>, String> {
-    let m: Manifest = manifest_toml::from_str(text).map_err(|e| format!("mimop.toml: {e}"))?;
+    mut lookup: impl FnMut(Asset, &str) -> Result<F, E>,
+) -> Result<Project<F>, ProjectError> {
+    let m: Manifest = manifest_toml::from_str(text)?;
     let line = |offset| text[..offset].lines().count();
     if *m.format_version.get_ref() != 1 {
-        return Err(format!(
+        return Err(ProjectError::Invalid(format!(
             "mimop.toml line {}: unsupported format_version {}",
             line(m.format_version.span().start),
             m.format_version.get_ref()
-        ));
+        )));
     }
     let board = m.boards;
     if board.id.trim().is_empty() || board.kind.trim().is_empty() || m.name.trim().is_empty() {
-        return Err("mimop.toml: name, boards.id and boards.type must be nonempty".into());
+        return Err(ProjectError::Invalid(
+            "mimop.toml: name, boards.id and boards.type must be nonempty".into(),
+        ));
     }
     let mut positions = BTreeMap::new();
     let mut place = |id: &str, position: Option<Position>| {
         if let Some(at) = position {
             if !at.x.is_finite() || !at.y.is_finite() {
-                return Err(format!("mimop.toml: {id}: expected finite position"));
+                return Err(ProjectError::Invalid(format!(
+                    "mimop.toml: {id}: expected finite position"
+                )));
             }
             positions.insert(id.to_owned(), at);
         }
-        Ok(())
+        Ok::<(), ProjectError>(())
     };
     place(&board.id, board.position)?;
     let mut names = HashSet::new();
@@ -212,21 +290,25 @@ pub fn parse<F>(
             line(component.id.span().start)
         );
         if id.trim().is_empty() {
-            return Err(format!("{context}: empty id"));
+            return Err(ProjectError::Invalid(format!("{context}: empty id")));
         }
         if id == &board.id || !ids.insert(id.clone()) {
-            return Err(format!("{context}: duplicate id"));
+            return Err(ProjectError::Invalid(format!("{context}: duplicate id")));
         }
         if let Some(b) = &component.board
             && b != &board.id
         {
-            return Err(format!("{context}: unknown board '{b}'"));
+            return Err(ProjectError::Invalid(format!(
+                "{context}: unknown board '{b}'"
+            )));
         }
         place(id, component.position)?;
         if let Some(name) = &component.name
             && !names.insert(name.clone())
         {
-            return Err(format!("{context}: duplicate name '{name}'"));
+            return Err(ProjectError::Invalid(format!(
+                "{context}: duplicate name '{name}'"
+            )));
         }
         components.push((
             id.clone(),
@@ -244,9 +326,14 @@ pub fn parse<F>(
             || path.contains(['\\', ':', '\0'])
             || path.split('/').any(|s| s == "..")
         {
-            return Err(format!("{label}: expected a relative project path"));
+            return Err(ProjectError::Invalid(format!(
+                "{label}: expected a relative project path"
+            )));
         }
-        lookup(asset, path).map_err(|e| format!("{label}: {e}"))
+        lookup(asset, path).map_err(|e| ProjectError::Lookup {
+            label,
+            source: e.into(),
+        })
     };
     let firmware = file(Asset::Firmware, &board.firmware)?;
     let scenario = match m.scenario {

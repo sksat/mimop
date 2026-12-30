@@ -198,7 +198,7 @@ fn a_project_brings_its_controls_and_positions() {
     let text = std::fs::read_to_string(format!("{dir}/mimop.toml"))
         .unwrap()
         .replace("[scenario]", "position = { x = 9, y = -4 }\n[scenario]");
-    let p = mimop::project::parse(&text, |_, f| Ok(f.to_owned())).unwrap();
+    let p = mimop::project::parse(&text, |_, f| Ok::<_, String>(f.to_owned())).unwrap();
     args.project_view = Some((p.name.clone(), p.arrangement()));
     args.component = p.components.into_iter().map(|(_, c)| c).collect();
     let board = mimop_rp_pico::PicoSystem::new();

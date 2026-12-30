@@ -20,7 +20,7 @@ pins={{sda='PB9',scl='PB8'}}
 file='test.ts'
 seed=9"
     );
-    let p = parse(&text, |_, path| match path {
+    let p = parse::<_, String>(&text, |_, path| match path {
         "fw.elf" => Ok(1),
         "test.ts" => Ok(2),
         _ => Err(path.into()),
@@ -72,7 +72,9 @@ fn diagnostics() {
         ),
         (format!("{BASE}[layout.unknown]\nx=1\ny=2"), "unknown"),
     ] {
-        let e = parse(&input, |_, _| Ok(())).unwrap_err();
+        let e = parse::<_, String>(&input, |_, _| Ok(()))
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("mimop.toml") && e.contains(key), "{e}");
         if matches!(key, "typo" | "format_version" | "duplicate id") {
             assert!(e.contains("line"), "{e}");
@@ -82,7 +84,9 @@ fn diagnostics() {
 #[test]
 fn no_escape_before_lookup() {
     for path in ["/fw", "../fw", "sub/../fw", r"C:\fw", r"..\fw"] {
-        let e = parse::<()>(&BASE.replace("fw.elf", path), |_, _| panic!()).unwrap_err();
+        let e = parse::<(), String>(&BASE.replace("fw.elf", path), |_, _| panic!())
+            .unwrap_err()
+            .to_string();
         assert!(e.contains("firmware"), "{e}");
     }
 }
