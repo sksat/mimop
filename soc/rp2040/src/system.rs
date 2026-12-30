@@ -692,15 +692,17 @@ fn step_due_pio_at(
     current_tick: Tick,
 ) {
     if periph.pio0.is_due(current_tick) {
-        periph
-            .pio0
-            .step(current_tick, gpio_pin_level_of(resolved_gpio));
+        periph.pio0.step(
+            current_tick,
+            periph.peripheral_input(gpio_pin_level_of(resolved_gpio)),
+        );
         effects.gpio_dirty = true;
     }
     if periph.pio1.is_due(current_tick) {
-        periph
-            .pio1
-            .step(current_tick, gpio_pin_level_of(resolved_gpio));
+        periph.pio1.step(
+            current_tick,
+            periph.peripheral_input(gpio_pin_level_of(resolved_gpio)),
+        );
         effects.gpio_dirty = true;
     }
 }
@@ -721,13 +723,7 @@ fn settle_gpio_with(
 }
 
 #[inline(always)]
-fn resolve_gpio_with(
-    periph: &Peripherals,
-    resolved_gpio: &mut GpioState,
-    profile: &mut ProfileCounters,
-    gpio_input: u32,
-) {
-    profile.inc_gpio_resolves();
+fn gpio_sources(periph: &Peripherals) -> (u32, u32) {
     let sio_out = periph.sio.gpio.out();
     let sio_oe = periph.sio.gpio.oe();
     let pio0_out = periph.pio0.gpio_out();
@@ -737,8 +733,8 @@ fn resolve_gpio_with(
     let pwm_mask = periph.io_bank0.func_mask(4) as u32;
     let pio0_mask = periph.io_bank0.func_mask(6) as u32;
     let pio1_mask = periph.io_bank0.func_mask(7) as u32;
-    // All remaining functions, including reset FUNCSEL, use SIO.
-    let sio_mask = ((1u32 << 30) - 1) & !(pwm_mask | pio0_mask | pio1_mask);
+
+    let sio_mask = periph.io_bank0.func_mask(5) as u32;
     // PWM-driven levels are observed here, not produced as edge events.
     let (pwm_out, pwm_oe) = if pwm_mask != 0 {
         periph.pwm.gpio_outputs()
@@ -751,8 +747,32 @@ fn resolve_gpio_with(
         | (pio1_out & pio1_mask);
     let resolved_oe =
         (sio_oe & sio_mask) | (pwm_oe & pwm_mask) | (pio0_oe & pio0_mask) | (pio1_oe & pio1_mask);
-    resolved_gpio.set_out(resolved_out);
-    resolved_gpio.set_oe(resolved_oe);
+    (resolved_out, resolved_oe)
+}
+impl Peripherals {
+    fn read_io(&self, addr: u32) -> u32 {
+        self.io_bank0.read_with_status(addr, || {
+            let (out, oe) = gpio_sources(self);
+            (out.into(), oe.into(), self.sio.gpio.input().into())
+        })
+    }
+    fn peripheral_input(&self, pads: u32) -> u32 {
+        self.io_bank0.inputs(pads.into()) as u32
+    }
+}
+fn resolve_gpio_with(
+    periph: &Peripherals,
+    resolved_gpio: &mut GpioState,
+    profile: &mut ProfileCounters,
+    gpio_input: u32,
+) {
+    profile.inc_gpio_resolves();
+    let (resolved_out, resolved_oe) = gpio_sources(periph);
+    let (resolved_out, resolved_oe) = periph
+        .io_bank0
+        .drive(resolved_out.into(), resolved_oe.into());
+    resolved_gpio.set_out(resolved_out as u32);
+    resolved_gpio.set_oe(resolved_oe as u32);
     // `gpio_input` is the OR of all three GPIO input layers.
     resolved_gpio.set_input(gpio_input);
 }
@@ -780,7 +800,7 @@ impl QuietGpioResolve {
         } else {
             (0, 0)
         };
-        let sio_mask = ((1u32 << 30) - 1) & !(pwm_mask | pio0_mask | pio1_mask);
+        let sio_mask = periph.io_bank0.func_mask(5) as u32;
         Self {
             base_out: (periph.sio.gpio.out() & sio_mask) | (pwm_out & pwm_mask),
             base_oe: (periph.sio.gpio.oe() & sio_mask) | (pwm_oe & pwm_mask),
@@ -4512,6 +4532,9 @@ impl Rp2040System {
     /// Other conditions can likewise change only through MMIO / fault /
     /// exception return, which takes the full tail for that tick.
     fn cpu_only_window(&self, limit: Tick) -> Option<(Tick, bool, bool)> {
+        if self.periph.io_bank0.has_overrides() {
+            return None;
+        }
         #[cfg(debug_assertions)]
         self.assert_system_deadline();
         #[cfg(debug_assertions)]
@@ -5618,7 +5641,7 @@ impl Rp2040System {
     /// matching what SIO/PIO would see), independent of IO_BANK0 FUNCSEL —
     /// PWM samples the pad input regardless of which peripheral drives it.
     fn observe_pwm_b_pins(&mut self) {
-        let pin_levels = self.gpio_pin_level();
+        let pin_levels = self.periph.peripheral_input(self.gpio_pin_level());
         let mut counter_advanced = false;
         for slice in 0..crate::pwm::NUM_SLICES {
             if !self.periph.pwm.slice_enabled(slice) {
@@ -5648,7 +5671,6 @@ impl Rp2040System {
     ///
     /// On real RP2040, IO_BANK0 FUNCSEL selects which peripheral drives each pin:
     /// func 5 = SIO (default after gpio_init), func 6 = PIO0, func 7 = PIO1.
-    /// Reset default FUNCSEL is 0x1F (null) — treated as SIO for compatibility.
     fn resolve_gpio(&mut self) {
         resolve_gpio_with(
             &self.periph,
@@ -6181,6 +6203,9 @@ impl Rp2040System {
         match decode_mmio(address) {
             // TODO: use selected core_id when DebugTarget::read_memory
             // gains a core parameter (applies to Sio and Ppb arms).
+            MmioRegion::Sio { offset: 4 } => {
+                Some(self.periph.peripheral_input(self.periph.sio.gpio.input()))
+            }
             MmioRegion::Sio { offset } => Some(self.periph.sio.debug_read(0, offset)),
             MmioRegion::Ppb => self
                 .core0
@@ -6238,7 +6263,7 @@ impl Rp2040System {
             }
             MmioRegion::Other { addr, .. } => {
                 if self.periph.io_bank0.contains(addr) {
-                    return Some(self.periph.io_bank0.read(addr));
+                    return Some(self.periph.read_io(addr));
                 }
                 sysctrl::read(&self.periph, addr, self.current_tick.0)
             }
@@ -6962,6 +6987,9 @@ impl<'a> SystemBus<'a> {
             self.effects.poll_timer = true;
         }
         match region {
+            MmioRegion::Sio { offset: 4 } => {
+                Some(self.periph.peripheral_input(self.periph.sio.gpio.input()))
+            }
             MmioRegion::Sio { offset } => Some(self.periph.sio.read(self.core_id, offset)),
             MmioRegion::Ppb => {
                 self.effects.cpu_flags |= CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
@@ -7038,7 +7066,7 @@ impl<'a> SystemBus<'a> {
             }
             MmioRegion::Other { addr, .. } => {
                 if self.periph.io_bank0.contains(addr) {
-                    return Some(self.periph.io_bank0.read(addr));
+                    return Some(self.periph.read_io(addr));
                 }
                 sysctrl::read_timed(self.periph, self.bus, addr, self.current_tick.0)
             }
@@ -10149,15 +10177,22 @@ mod tests {
     }
 
     #[test]
+    fn null_function_overrides_separate_pad_and_input() {
+        let mut sys = Rp2040System::new();
+        sys.write_io_bank0(0x4001_4004, 31 | 3 << 8 | 3 << 12 | 1 << 16 | 1 << 28);
+        sys.settle_gpio();
+        assert_eq!(sys.pin_levels() & 1, 1);
+        assert_eq!(sys.periph.peripheral_input(sys.pin_levels()) & 1, 0);
+        assert_eq!(
+            sys.periph.read_io(0x4001_4000),
+            1 << 9 | 1 << 13 | 1 << 17 | 1 << 24
+        );
+    }
+    #[test]
     fn gpio_resolve_funcsel_pio0() {
         let mut sys = Rp2040System::new();
         // Set GPIO0 FUNCSEL to PIO0 (func 6)
         sys.write_io_bank0(0x40014004, 6);
-        // Set PIO0 GPIO output bit 0
-        // We'll manipulate PIO block directly for this test
-        // PIO0 doesn't have a direct set method, but we can write through registers
-        // For simplicity, access internal state
-        // Actually, let's just verify the resolve logic works with SIO default
         sys.write_sio(0x010, 0b01); // SIO drives pin 0 high
         sys.resolve_gpio();
         // Pin 0 FUNCSEL = PIO0, PIO0 output is 0 → resolved should be 0 for pin 0
@@ -10167,7 +10202,7 @@ mod tests {
             "pin 0 should follow PIO0 (0)"
         );
 
-        // Set pin 1 FUNCSEL to SIO (default 0x1F)
+        sys.write_io_bank0(0x4001_400c, 5);
         sys.write_sio(0x010, 0b10);
         sys.resolve_gpio();
         assert_eq!(

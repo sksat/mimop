@@ -62,6 +62,7 @@ impl Peripherals {
     #[inline(never)]
     fn step_shifted(&mut self, tick: Tick, lo: u32, hi: &GpioState, idle_dma: bool) -> bool {
         let pins = u64::from(lo) | (u64::from(gpio_pin_level_lo_of(hi)) << 32);
+        let pins = self.io_bank0.inputs(pins);
         let pins = self.blocks().map(|b| (pins >> b.gpiobase()) as u32);
         if idle_dma {
             link::step_due_linked_with_dreq(self.pio_blocks_mut(), tick, pins)

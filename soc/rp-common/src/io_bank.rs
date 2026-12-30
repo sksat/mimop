@@ -31,12 +31,82 @@ pub struct IoBank0 {
     // Cache: rebuilt from restored per-pin FUNCSEL values.
     #[serde(skip)]
     func_mask: [u64; 32],
+    #[serde(skip)]
+    overrides: [Override; 4],
+    #[serde(skip)]
+    active: u64,
     /// Generic readback for non-FUNCSEL registers.
     #[serde(with = "mimop_core::state::sorted_u32_map")]
     registers: HashMap<u32, u32>,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct Override {
+    force: u64,
+    xor: u64,
+}
+
+impl Override {
+    #[inline]
+    fn apply(self, pins: u64) -> u64 {
+        (pins & !self.force) ^ self.xor
+    }
+}
+
+// GPIOx_CTRL fields in OUTOVER, OEOVER, INOVER, IRQOVER order (RP2040 §2.19.6.1, RP2350 §9.11).
 impl IoBank0 {
+    fn update_overrides(&mut self, pin: usize, value: u32) {
+        let bit = 1u64 << pin;
+        let shifts = if self.pin_count() == 30 {
+            [8, 12, 16, 28]
+        } else {
+            [12, 14, 16, 28]
+        };
+        self.active &= !bit;
+        for (mask, shift) in self.overrides.iter_mut().zip(shifts) {
+            let mode = (value >> shift) & 3;
+            mask.force = (mask.force & !bit) | if mode >= 2 { bit } else { 0 };
+            mask.xor = (mask.xor & !bit) | if mode & 1 != 0 { bit } else { 0 };
+            if mode != 0 {
+                self.active |= bit;
+            }
+        }
+    }
+    #[inline]
+    pub fn has_overrides(&self) -> bool {
+        self.active != 0
+    }
+    #[inline]
+    pub fn drive(&self, out: u64, oe: u64) -> (u64, u64) {
+        (self.overrides[0].apply(out), self.overrides[1].apply(oe))
+    }
+    #[inline]
+    pub fn inputs(&self, pads: u64) -> u64 {
+        self.overrides[2].apply(pads)
+    }
+    pub fn status(&self, pin: u32, out: u64, oe: u64, input: u64) -> u32 {
+        let (drive, enable) = self.drive(out, oe);
+        let pads = (drive & enable) | (input & !enable);
+        let bit = |x: u64| ((x >> pin) & 1) as u32;
+        let mut value = bit(drive) << 9
+            | bit(enable) << 13
+            | bit(pads) << 17
+            | bit(self.overrides[3].apply(pads)) << 26;
+        if self.pin_count() == 30 {
+            value |= bit(out) << 8 | bit(oe) << 12 | bit(self.inputs(pads)) << 19 | bit(pads) << 24;
+        }
+        value
+    }
+    pub fn read_with_status(&self, address: u32, source: impl FnOnce() -> (u64, u64, u64)) -> u32 {
+        let offset = address - self.base;
+        if offset < self.pin_count() as u32 * 8 && offset.is_multiple_of(8) {
+            let (out, oe, input) = source();
+            self.status(offset / 8, out, oe, input)
+        } else {
+            self.read(address)
+        }
+    }
+
     /// Rebuild the lookup masks after restoring the architectural pin selectors.
     pub fn restore_caches(&mut self) -> bool {
         if self.funcsel.iter().any(|&f| f > 31) || self.funcsel.len() > 64 {
@@ -45,6 +115,9 @@ impl IoBank0 {
         self.func_mask = [0; 32];
         for (pin, &func) in self.funcsel.iter().enumerate() {
             self.func_mask[func as usize] |= 1u64 << pin;
+        }
+        for pin in 0..self.pin_count() {
+            self.update_overrides(pin, self.read(self.base + 4 + 8 * pin as u32));
         }
         true
     }
@@ -80,6 +153,8 @@ impl IoBank0 {
                 };
                 masks
             },
+            overrides: Default::default(),
+            active: 0,
             registers,
         }
     }
@@ -106,6 +181,7 @@ impl IoBank0 {
         let ctrl_end = 0x004 + (self.funcsel.len() as u32) * 8;
         if (0x004..ctrl_end).contains(&offset) && (offset - 0x004).is_multiple_of(8) {
             let pin = ((offset - 0x004) / 8) as usize;
+            self.update_overrides(pin, value);
             let new_funcsel = (value & 0x1F) as u8;
             let old_funcsel = self.funcsel[pin];
             if old_funcsel != new_funcsel {
@@ -178,6 +254,51 @@ mod tests {
                 bank.write(ctrl - 4, step); // STATUS
                 bank.write(base + 0x300 + step * 4, step); // other register
                 check(&bank);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod override_tests {
+    use super::*;
+    use proptest::prelude::*;
+    proptest! {
+    #[test]
+    fn overrides_match_independent_pins(ctrl in prop::collection::vec(any::<u32>(),48), out:u64, oe:u64, input:u64) {
+        check_pins(&ctrl,out,oe,input);
+    }
+    }
+    fn check_pins(ctrl: &[u32], out: u64, oe: u64, input: u64) {
+        for count in [30, 48] {
+            let mut bank = IoBank0::new(0, count);
+            for (pin, &value) in ctrl.iter().take(count).enumerate() {
+                bank.write(pin as u32 * 8 + 4, !value);
+                bank.write(pin as u32 * 8 + 4, value);
+            }
+            for _ in 0..2 {
+                let (o, e) = bank.drive(out, oe);
+                let pads = (o & e) | (input & !e);
+                for (pin, &v) in ctrl.iter().take(count).enumerate() {
+                    let bit = |x: u64| ((x >> pin) & 1) as u32;
+                    let apply = |x: u32, s: u32| match (v >> s) & 3 {
+                        0 => x,
+                        1 => x ^ 1,
+                        2 => 0,
+                        _ => 1,
+                    };
+                    let a = apply(bit(out), if count == 30 { 8 } else { 12 });
+                    let b = apply(bit(oe), if count == 30 { 12 } else { 14 });
+                    let p = if b == 1 { a } else { bit(input) };
+                    let i = apply(p, 16);
+                    assert_eq!((bit(o), bit(e), bit(bank.inputs(pads))), (a, b, i));
+                    let mut status = a << 9 | b << 13 | p << 17 | apply(p, 28) << 26;
+                    if count == 30 {
+                        status |= bit(out) << 8 | bit(oe) << 12 | i << 19 | p << 24;
+                    }
+                    assert_eq!(bank.status(pin as u32, out, oe, input), status);
+                }
+                assert!(bank.restore_caches());
             }
         }
     }

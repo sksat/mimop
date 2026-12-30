@@ -1697,6 +1697,36 @@ fn resolve_gpio_with(
     profile: &mut ProfileCounters,
 ) {
     resolve_gpio_inner::<true>(periph, resolved_gpio, resolved_gpio_hi, profile);
+    if periph.io_bank0.has_overrides() {
+        apply_overrides(periph, resolved_gpio, resolved_gpio_hi);
+    }
+}
+fn banks(lo: u32, hi: u32) -> u64 {
+    u64::from(lo) | (u64::from(hi) << 32)
+}
+#[cold]
+fn apply_overrides(p: &Peripherals, lo: &mut GpioState, hi: &mut GpioState) {
+    let (out, oe) = p
+        .io_bank0
+        .drive(banks(lo.out(), hi.out()), banks(lo.oe(), hi.oe()));
+    lo.set_out(out as u32);
+    lo.set_oe(oe as u32);
+    hi.set_out((out >> 32) as u32);
+    hi.set_oe((oe >> 32) as u32);
+}
+impl Peripherals {
+    fn read_io(&self, addr: u32) -> u32 {
+        self.io_bank0.read_with_status(addr, || {
+            let mut lo = GpioState::default();
+            let mut hi = GpioState::default();
+            resolve_gpio_inner::<true>(self, &mut lo, &mut hi, &mut ProfileCounters::default());
+            (
+                banks(lo.out(), hi.out()),
+                banks(lo.oe(), hi.oe()),
+                banks(self.sio.gpio.input(), self.sio.gpio_hi.input()),
+            )
+        })
+    }
 }
 
 /// CPU and DMA PWM/IO_BANK0 writes escape before the next quiet resolve.
@@ -1824,8 +1854,7 @@ fn resolve_gpio_inner<const PWM: bool>(
 }
 
 fn sio_pad_input(periph: &Peripherals, offset: u32) -> Option<u32> {
-    if !matches!(offset, 0x004 | 0x008) || (!periph.sio.host_input_active() && !periph.relocated())
-    {
+    if !matches!(offset, 0x004 | 0x008) {
         return None;
     }
     let levels = pad_levels(periph);
@@ -1846,7 +1875,10 @@ fn pad_levels(periph: &Peripherals) -> u64 {
     resolve_gpio_with(periph, &mut lo, &mut hi, &mut ProfileCounters::default());
     lo.set_input(periph.sio.gpio.input());
     hi.set_input(periph.sio.gpio_hi.input());
-    u64::from(gpio_pin_level_lo_of(&lo)) | (u64::from(gpio_pin_level_lo_of(&hi) & 0xffff) << 32)
+    periph.io_bank0.inputs(banks(
+        gpio_pin_level_lo_of(&lo),
+        gpio_pin_level_lo_of(&hi) & 0xffff,
+    ))
 }
 
 fn qspi_ss_high(periph: &Peripherals) -> bool {
@@ -3751,7 +3783,7 @@ impl Rp2350System {
         if self.gpio_dirty {
             self.resolve_dirty_gpio();
         }
-        let relocated = self.periph.relocated();
+        let relocated = self.periph.relocated() || self.periph.io_bank0.has_overrides();
         self.periph.step_pio(
             self.current_tick,
             &self.resolved_gpio,
@@ -3768,6 +3800,8 @@ impl Rp2350System {
         let lo = gpio_pin_level_lo_of(&self.resolved_gpio);
         let hi = (self.resolved_gpio_hi.out() & self.resolved_gpio_hi.oe())
             | (self.resolved_gpio_hi.input() & !self.resolved_gpio_hi.oe());
+        let pins = self.periph.io_bank0.inputs(banks(lo, hi));
+        let (lo, hi) = (pins as u32, (pins >> 32) as u32);
         for slice in 0..self.periph.pwm.num_slices() {
             if !self.periph.pwm.slice_enabled(slice)
                 || self.periph.pwm.slice_divmode_raw(slice) == 0
@@ -6135,6 +6169,9 @@ impl Rp2350System {
     /// channel ready, only a due PIO step can assert DREQ in the window and
     /// DMA rechecks on the following tick.
     fn cpu_only_window(&mut self, limit: Tick) -> Option<(Tick, bool, bool)> {
+        if self.periph.io_bank0.has_overrides() {
+            return None;
+        }
         const FIFO_IRQ: u32 = 1 << SIO_IRQ_FIFO;
         let nvic_busy = |nvic: &Nvic| {
             nvic.any_pending()
@@ -7140,7 +7177,7 @@ impl<'a, L> SystemBus<'a, L> {
                     }
                 }
                 if self.periph.io_bank0.contains(addr) {
-                    return Some(self.periph.io_bank0.read(addr));
+                    return Some(self.periph.read_io(addr));
                 }
                 self.check_usb_access(ctx, addr).ok()?;
                 sysctrl::read_mut(self.periph, addr, self.tick.0)
@@ -15018,6 +15055,19 @@ mod host_input_contract_tests {
         bus.read32(&(), SIO_BASE + offset).unwrap()
     }
 
+    #[test]
+    fn high_bank_overrides_after_null_function() {
+        let mut sys = Rp2350System::new();
+        let addr = IO_BANK0_BASE + 8 * 40;
+        sys.periph
+            .io_bank0
+            .write(addr + 4, 31 | 3 << 12 | 3 << 14 | 1 << 16);
+        assert_eq!(bus_read(&mut sys, 8) & 256, 0);
+        assert_eq!(
+            sys.periph.read_io(addr),
+            1 << 9 | 1 << 13 | 1 << 17 | 1 << 26
+        );
+    }
     #[test]
     fn sio_bus_reads_input_and_output_pad_levels() {
         let mut sys = Rp2350System::new();
