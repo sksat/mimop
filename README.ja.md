@@ -262,21 +262,19 @@ mimop run fw.elf --gdb 1234
 gdb-multiarch fw.elf -ex 'target remote :1234'
 ```
 
-RP2040 と RP2350 の Arm コアは GDB から 2 スレッドとして見えます。ウォッチポイントはソフトウェア方式です。
-対応する Arm ボードでは `--probe-port` で Glasgow TCP 接続を待ちます。probe-rs 標準の
-`RP2040`、`RP235x`、STM32 の各チップ定義でフラッシュに書き込み、RTT / defmt を読めます。
-Hazard3 のデバッグには未対応です。humility には `--bmp` を使います。
+`--probe-port` で probe-rs の接続を待ちます。`probe-rs run` を実行すると、エミュレータ上の
+ボードのフラッシュに書き込み、ファームウェアを実行して defmt のログを表示します。
 
 ```sh
 mimop run fw.elf --board nucleo-h743zi2 --probe-port 2345
 
 # 別の端末で実行
-probe-rs run --probe 20b7:9db1:tcp:127.0.0.1:2345 --protocol swd --chip STM32H743ZITx fw.elf
+probe-rs run --probe 20b7:9db1:tcp:127.0.0.1:2345 --chip STM32H743ZITx fw.elf
 ```
 
 ![probe-rs がエミュレータ上のボードを消去して書き込み、ファームウェアの defmt のログを表示する](assets/demo/probe-rs.gif)
 
-RP2040 での指定方法、watchpoint、humility、カバレッジ、プロファイルは [Inspect and debug](docs/debugging.md) を参照してください。
+各ボードのチップ名、watchpoint、humility、カバレッジ、プロファイルは [Inspect and debug](docs/debugging.md) を参照してください。
 
 ## 状態の保存と復元
 

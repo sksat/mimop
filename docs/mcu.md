@@ -46,10 +46,8 @@ clocks or power depend on the MCU:
 pico-sdk and embassy-rp firmware runs unmodified on the RP2040 and on the Cortex-M33
 cores of the RP2350.
 
-[Glasgow and GDB](debugging.md#probe-rs-and-humility) expose both Arm cores.
-The RP2350 debugger uses the Secure register view and a subset of CoreSight.
-The debug reset sequence consumes the BOOTSEL scratch vector and waits for
-the next reset without starting USB. Hazard3 debug mode is unavailable.
+GDB and [probe-rs](debugging.md#probe-rs-and-humility) can debug both Arm cores, but not
+the Hazard3 cores. On the RP2350 they see the Secure registers only.
 
 ### Cores and boot
 

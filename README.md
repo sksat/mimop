@@ -292,22 +292,20 @@ mimop run fw.elf --gdb 1234
 gdb-multiarch fw.elf -ex 'target remote :1234'
 ```
 
-GDB sees both Arm cores on RP2040 and RP2350 as threads. Use software watchpoints.
-On supported Arm boards, `--probe-port` waits for a Glasgow TCP connection.
-Use the stock `RP2040`, `RP235x` or STM32 target to program flash and read RTT or defmt.
-Hazard3 debugging is unavailable. Use `--bmp` for humility.
+`--probe-port` waits for probe-rs. `probe-rs run` then programs the flash of the
+emulated board, runs the firmware and prints its defmt log:
 
 ```sh
 mimop run fw.elf --board nucleo-h743zi2 --probe-port 2345
 
 # in another terminal
-probe-rs run --probe 20b7:9db1:tcp:127.0.0.1:2345 --protocol swd --chip STM32H743ZITx fw.elf
+probe-rs run --probe 20b7:9db1:tcp:127.0.0.1:2345 --chip STM32H743ZITx fw.elf
 ```
 
 ![probe-rs erases and programs the emulated board, then prints the defmt log of the firmware](assets/demo/probe-rs.gif)
 
-[Inspect and debug](https://github.com/sksat/mimop/blob/main/docs/debugging.md) covers the RP2040 options, watchpoints, humility,
-coverage and profiles.
+[Inspect and debug](https://github.com/sksat/mimop/blob/main/docs/debugging.md) covers the chip name of each board, watchpoints,
+humility, coverage and profiles.
 
 ## Saving and restoring state
 
