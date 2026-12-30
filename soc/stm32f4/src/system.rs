@@ -1296,6 +1296,126 @@ impl<C: F4Chip> mimop::state::SaveState for Stm32f4System<C> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn incremental_boundaries_match_full_sampling() {
+        use mimop::state::{RestoreState, SaveState};
+        let mut sys = Stm32f411System::new(None);
+        let mut full = Stm32f411System::new(None);
+        let mut seed = 0xa5ca_1137u32;
+        let mut random = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        let bases = [
+            0x4002_0000,
+            0x4002_0400,
+            0x4002_0800,
+            0x4002_0c00,
+            0x4002_1000,
+            0x4002_1c00,
+            0x4000_0000,
+            0x4000_0400,
+            0x4000_0800,
+            0x4000_0c00,
+            0x4001_0000,
+            0x4001_4000,
+            0x4001_4400,
+            0x4001_4800,
+            0x4001_3000,
+            0x4000_3800,
+            0x4000_3c00,
+            0x4001_3400,
+            0x4001_5000,
+            0x4000_5400,
+            0x4000_5800,
+            0x4000_5c00,
+            0x4001_1000,
+            0x4000_4400,
+            0x4001_1400,
+            0x4002_6000,
+            0x4002_6400,
+            0x4001_2000,
+            0x4001_2300,
+            0x4001_3800,
+            0x4001_3c00,
+            0x4000_7000,
+            0x4000_2c00,
+            0x4000_3000,
+            0x4002_3c00,
+            0x5000_0000,
+            0xe004_2000,
+        ];
+        for step in 0..2048 {
+            let mut write = |a, v| sys.bus.write32(&(), a, v).unwrap();
+            match step % 128 {
+                i @ 0..=3 => write(
+                    [0x4002_3830, 0x4002_3834, 0x4002_3840, 0x4002_3844][i as usize],
+                    u32::MAX,
+                ),
+                4 => write(0x4000_3000, 0xcccc),
+                5 => write(0x4000_2c00, 0xff),
+                6 => write(0xe004_2008, 0x1800),
+                7 | 12 => sys.bus.debug_watchdogs(sys.tick, step % 128 == 7),
+                8 => write(0x4000_440c, 0x2088),
+                9 => write(0x4000_4404, random()),
+                10 => write(0x4000_0000, 1),
+                11 => write(0x4000_000c, 1),
+                13 => sys.restore_state(&sys.save_state().unwrap()).unwrap(),
+                14 => write(0x4000_7000, 0),
+                15 if step == 15 => {
+                    sys.bus.load_sram(0, &0xbf30u16.to_le_bytes());
+                    sys.cpu.set_pc(0x2000_0000);
+                    sys.cpu_write32(0xe000_ed10, 4).unwrap();
+                    sys.run_until(Tick(2));
+                    assert!(sys.halt_reason().unwrap().contains("SLEEPDEEP"));
+                }
+                96..=99 => write(
+                    [0x4002_3830, 0x4002_3834, 0x4002_3840, 0x4002_3844][step as usize % 4],
+                    random(),
+                ),
+                100..=103 => write(
+                    [0x4002_3810, 0x4002_3814, 0x4002_3820, 0x4002_3824][step as usize % 4],
+                    random(),
+                ),
+                104..=107 => write(
+                    [0x4002_3810, 0x4002_3814, 0x4002_3820, 0x4002_3824][step as usize % 4],
+                    0,
+                ),
+                _ if random() % 4 == 0 => {
+                    sys.tick.0 += u64::from(random() % 500);
+                    sys.bus.set_now(sys.tick);
+                }
+                _ => {
+                    let a = bases[step as usize % bases.len()] + (random() % 6) * 4;
+                    if random() & 1 == 0 {
+                        let _ = sys.bus.write32(&(), a, random());
+                    } else {
+                        let _ = sys.bus.read32(&(), a);
+                    }
+                }
+            }
+            full.bus = sys.bus.clone();
+            full.tick = sys.tick;
+            full.bus.rebuild_caches();
+            assert_eq!(
+                sys.bus.next_event(),
+                full.bus.next_event(),
+                "deadline at {step}"
+            );
+            sys.sample_irq_lines();
+            full.sample_irq_lines();
+            for irq in 0..85 {
+                assert_eq!(
+                    sys.scs.nvic.line_level(irq),
+                    full.scs.nvic.line_level(irq),
+                    "IRQ {irq} at {step}"
+                );
+            }
+        }
+    }
+
     use super::*;
 
     #[test]
