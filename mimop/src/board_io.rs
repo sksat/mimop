@@ -62,7 +62,7 @@ impl I2cTransfer {
         if self.hz == 0 {
             return Err(InputError::InvalidArgument("I2C zero Hz".into()));
         }
-        if self.address == 0 {
+        if self.address == 0 && self.read != 0 {
             return Err(InputError::Unsupported("I2C general call".into()));
         }
         if self.address >= 128 {

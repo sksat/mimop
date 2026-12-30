@@ -11,6 +11,14 @@ use mimop::board::{
     Board as BoardTrait, GpioSnapshot, LedStates, LoadResult, MmioPolicy, UartRxAccept,
 };
 use mimop::time::Tick;
+use mimop::{
+    board_io::{I2cResult, I2cTransfer, InputError},
+    bus_component::{BusComponentInfo, BusComponentSpec},
+    components::{
+        bus_wiring::PinWiring,
+        i2c_target::{I2cHost, I2cTarget},
+    },
+};
 
 /// Arduino UNO D13 LED pin: PB5 = linear pin 5.
 #[cfg(test)]
@@ -451,7 +459,30 @@ mod board_io_contract_tests {
     }
 }
 
+impl<W: Wiring> I2cHost for Board<W> {
+    fn attach_i2c(&mut self, target: Box<dyn I2cTarget>) -> Result<usize, String> {
+        self.system.twi.line.attach_i2c_target(target)
+    }
+}
+
 impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
+    fn i2c_transfer(&mut self, x: I2cTransfer) -> Result<(), InputError> {
+        self.system.twi.i2c_transfer(x)
+    }
+    fn take_i2c_result(&mut self) -> Option<I2cResult> {
+        self.system.twi.take_i2c_result()
+    }
+    fn bus_component_support(&self) -> bool {
+        true
+    }
+    fn attach_bus_component(&mut self, spec: &BusComponentSpec) -> Result<usize, InputError> {
+        self.system
+            .twi
+            .line
+            .attach_wired(spec)
+            .map_err(InputError::InvalidArgument)
+    }
+
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if index == 0 {
             self.system.push_uart_rx(byte);
@@ -591,6 +622,14 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
 }
 
 impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
+    fn bus_components(&self) -> Vec<BusComponentInfo> {
+        let mut info = self.system.twi.line.wired_info();
+        for part in &mut info {
+            part.instance = "I2C0".into();
+        }
+        info
+    }
+
     fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
         match index {
             0 => self.system.usart0.drain_tx(),

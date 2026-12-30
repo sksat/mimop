@@ -92,6 +92,9 @@ impl Network {
     }
     pub fn input(&mut self, now: u64, hz: u32, x: I2cTransfer) -> Result<(), InputError> {
         x.validate()?;
+        if x.address == 0 {
+            return Err(InputError::Unsupported("I2C general call".into()));
+        }
         let line = self
             .lines
             .get_mut(x.bus as usize)
@@ -293,6 +296,7 @@ impl mimop::state::RestoreState for Network {
                 || matches!(l.bus.owner(),Some(Owner::Controller(n)) if n as usize!=i)
                 || l.external.as_ref().is_some_and(|e| {
                     e.request.bus as usize != i
+                        || e.request.address == 0
                         || e.request.validate().is_err()
                         || e.written > e.request.write.len()
                         || e.output.bus != e.request.bus
