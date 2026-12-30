@@ -784,7 +784,7 @@ it("wires acknowledged board drive state into the recorded inputs", () => {
   const { rerender } = render(<App />);
   fireEvent.click(screen.getAllByRole("button", { name: "GP3: released. Open inputs" })[0]);
   expect(screen.getByRole("dialog", { name: /GP3/ })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "High" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Drive high" }));
   expect(hookState.sendBoardInput).toHaveBeenCalledWith({ kind: "gpio", pin: 3, level: "high" });
   hookState.recording = { status: "recording", truncated: false, driven: { 3: "high" }, analog: {}, ethernet: false, entries: [{ tick: 1, action: { kind: "gpio", pin: 3, level: "high" } }] };
   rerender(<App />);

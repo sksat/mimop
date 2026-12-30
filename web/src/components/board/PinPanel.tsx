@@ -43,8 +43,9 @@ export function PinPanel({ board, input, selection, close, specs, devices, gpio 
   const number = anchor?.dataset.physical;
   const state = readPinState(gpio, pin);
   const level = input.driven.get(pin);
+  const locked = !input.enabled || input.pending?.has(pin);
   const voltage = input.analogByPin?.get(pin);
-  const digital = state.oe ? (state.out ? "High" : "Low") : level === "high" ? "High" : level === "low" ? "Low" : "";
+  const output = state.oe ? (state.out ? "High" : "Low") : "";
   const wired = specs.flatMap((spec, index) => {
     const mark = headerSignal(devicePins([spec], devices[index] ? [devices[index]] : [], board), label, pin);
     return mark ? [`${spec.split(/[@,]/)[0].toUpperCase()} ${mark.signal}`] : [];
@@ -103,7 +104,7 @@ export function PinPanel({ board, input, selection, close, specs, devices, gpio 
         {[...options].map(([id, text]) => <option key={id} value={id}>{id === pin ? label : text}</option>)}
       </select>
       {number && <small>{connector && connector + " "}pin {number}</small>}
-      <strong>{voltage !== undefined ? `${voltage / 1000} V` : digital}</strong>
+      <strong>{voltage !== undefined ? `${voltage / 1000} V` : output}</strong>
       <button aria-label="Close pin" onClick={() => { close(); (anchor ?? selection.anchor).focus({ preventScroll: true }); }}>×</button>
     </header>
     {!!wired.length && <div className="pin-wiring">
@@ -112,11 +113,12 @@ export function PinPanel({ board, input, selection, close, specs, devices, gpio 
     </div>}
     {(!wired.length || manual) && <section aria-label="Input">
       {pinEnabled(input, pin) && pinLabel(board, pin) && <div className="pin-levels">
-        {(["Release", "Low", "High"] as const).map(text => {
-          const value = text === "High" ? "high" : text === "Low" ? "low" : "release";
-          return <button key={text} data-level={value} disabled={!input.enabled || input.pending?.has(pin)}
-            aria-pressed={(level ?? "release") === value} onClick={() => input.onDrive(pin, value)}>{text}</button>;
-        })}
+        <button className="pin-switch" role="switch" aria-label="Drive high" data-level={level}
+          aria-checked={level === "high"} disabled={locked}
+          onClick={() => input.onDrive(pin, level === "high" ? "low" : "high")}>
+          <i aria-hidden="true" />{level === "high" ? "High" : level === "low" ? "Low" : "Not driven"}
+        </button>
+        {level && <button disabled={locked} onClick={() => input.onDrive(pin, "release")}>Release</button>}
       </div>}
       {channels.filter(channel => adcChannelGpio(board, channel) === pin).map(channel =>
         <AnalogRow key={channel} board={board} input={input} channel={channel} />)}

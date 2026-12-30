@@ -17,7 +17,7 @@ test("Pico drive, recorded reset, and replay as scenario", async ({ page }) => {
   await loadSample(page, "pico", "s6|GPIO.*mirror", "0.1");
   const gp3 = page.locator('.pico-board-labels [data-pin-label="GP3"]');
   await gp3.click();
-  await page.getByRole("button", { name: "High", exact: true }).click();
+  await page.getByRole("switch", { name: "Drive high" }).click();
   await page.keyboard.press("Escape");
   await expect(gp3).toHaveAttribute("aria-label", /driven high/);
   await expect(page.locator('.pico-board-labels [data-pin-label="GP4"]')).toHaveAttribute("data-gpio-active", "true");
@@ -49,13 +49,13 @@ test("UNO D2 drive and keyboard Space", async ({ page }) => {
   await loadSample(page, "arduino-uno", "scenario.*uno|uno.*button");
   const d2 = page.locator('.uno-board-art [role="button"][aria-label^="D2:"]');
   await d2.click();
-  await page.getByRole("button", { name: "High", exact: true }).click();
+  await page.getByRole("switch", { name: "Drive high" }).click();
   await page.keyboard.press("Escape");
   await expect(d2).toHaveAttribute("aria-label", /driven high/);
   await expect(page.getByText(/D13 LED ON/)).toBeVisible();
   await d2.focus();
   await page.keyboard.press("Space");
-  await page.getByRole("button", { name: "Low", exact: true }).click();
+  await page.getByRole("switch", { name: "Drive high" }).click();
   await page.keyboard.press("Escape");
   await expect(d2).toHaveAttribute("aria-label", /driven low/);
   await expect(page.getByText(/Recorded inputs \(2\)/)).toBeVisible();
@@ -67,11 +67,11 @@ test.describe("phone viewport", () => {
     await loadSample(page, "pico", "s6|GPIO.*mirror");
     const gp3 = page.locator('[data-pin-label="GP3"]');
     await gp3.click();
-    const high = page.getByRole("button", { name: "High", exact: true });
-    await high.click();
+    const level = page.getByRole("switch", { name: "Drive high" });
+    await level.click();
     await expect(gp3).toHaveAttribute("aria-label", /driven high/);
     await expect(page.locator('.pico-board-labels [data-pin-label="GP4"]')).toHaveAttribute("data-gpio-active", "true");
-    for (const button of [high, page.getByRole("button", { name: "RUN (reset)" })]) {
+    for (const button of [level, page.getByRole("button", { name: "RUN (reset)" })]) {
       const box = await button.boundingBox();
       expect(box).not.toBeNull();
       expect(box!.width).toBeGreaterThanOrEqual(44);

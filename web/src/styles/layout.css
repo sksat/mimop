@@ -266,10 +266,20 @@ summary { cursor: pointer; }
 .pin-panel header button { background: transparent; border: none; box-shadow: none; font-size: 20px; }
 .pin-wiring { flex-wrap: wrap; justify-content: space-between; }
 .pin-levels, .pin-wiring { margin-block: 12px 4px; }
-.pin-levels button { flex: 1; }
-.pin-levels button[aria-pressed=true] { background: var(--accent); color: var(--accent-fg); }
-.pin-levels button[data-level=high][aria-pressed=true] { background: var(--high); color: var(--high-fg); }
-.pin-levels button[data-level=low][aria-pressed=true] { background: var(--low); color: var(--low-fg); }
+.pin-levels { justify-content: space-between; }
+.pin-switch { display: flex; gap: 8px; align-items: center; padding-inline: 4px; background: none; border: none; box-shadow: none; font-weight: 700; }
+.pin-switch i {
+  position: relative; width: 44px; height: 24px; border-radius: 12px;
+  background: var(--muted); transition: background 0.12s;
+}
+.pin-switch i::after {
+  content: ""; position: absolute; inset: 3px auto auto 3px; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--panel); transform: translateX(10px); transition: transform 0.12s;
+}
+.pin-switch[data-level=high] i { background: var(--high); }
+.pin-switch[data-level=low] i { background: var(--low); }
+.pin-switch[data-level=high] i::after { transform: translateX(20px); }
+.pin-switch[data-level=low] i::after { transform: none; }
 .pin-panel input { accent-color: var(--drive); }
 @media (max-width: 599px) {
   .pin-panel { inset: auto 0 0; width: 100%; padding-bottom: max(12px, env(safe-area-inset-bottom)); }

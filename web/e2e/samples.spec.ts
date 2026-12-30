@@ -149,9 +149,9 @@ for (const board of [
         await expect(uartText(page)).toHaveValue(/^echo/);
         const a0 = page.locator('[data-pin-label="A0"]');
         await a0.click();
-        await page.getByRole("button", { name: "High", exact: true }).click();
+        await page.getByRole("switch", { name: "Drive high" }).click();
         await expect(a0).toHaveAttribute("aria-label", /driven high/);
-        await page.getByRole("button", { name: "Low", exact: true }).click();
+        await page.getByRole("switch", { name: "Drive high" }).click();
         await expect(led).toContainText("PC13: OFF");
       } else if (sample.id === "h743-eth-ping") {
         await expect(uartText(page)).toHaveValue(/ready/);

@@ -44,7 +44,7 @@ for (const [board, sample, pinName, reset] of [
     const before = (await panel.boundingBox())!.y;
     await page.locator(".board-scroll").press("ArrowUp");
     await expect.poll(async () => (await panel.boundingBox())!.y).toBeLessThan(before);
-    await page.getByRole("button", { name: "High", exact: true }).click();
+    await page.getByRole("switch", { name: "Drive high" }).click();
     await page.keyboard.press("Escape");
     await expect(pin).toHaveAttribute("aria-label", /driven high/);
     await page.getByRole("button", { name: reset, exact: true }).click();

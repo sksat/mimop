@@ -14,10 +14,10 @@ it("opens without driving and restores focus after switching pins", () => {
   expect(input.onDrive).not.toHaveBeenCalled();
   const gp = screen.getByRole("button", { name: /^GP26:/ });
   fireEvent.click(gp);
-  for (const level of ["High", "Low", "Release"]) {
-    fireEvent.click(screen.getByRole("button", { name: level }));
-    expect(input.onDrive).toHaveBeenLastCalledWith(26, level.toLowerCase());
-  }
+  expect(screen.getByRole("switch")).not.toBeChecked();
+  expect(screen.queryByRole("button", { name: "Release" })).toBeNull();
+  fireEvent.click(screen.getByRole("switch"));
+  expect(input.onDrive).toHaveBeenLastCalledWith(26, "high");
   expect(screen.getByRole("slider")).toHaveAccessibleName("ADC0 (GP26) voltage");
   fireEvent.change(screen.getByLabelText("Pin"), { target: { value: "29" } });
   expect(screen.getByRole("slider")).toHaveAccessibleName("ADC3 (VSYS/3) voltage");
@@ -26,13 +26,25 @@ it("opens without driving and restores focus after switching pins", () => {
   expect(screen.getByRole("button", { name: /^VSYS:/ })).toHaveFocus();
 });
 
+it("flips the driven level with one switch and releases it", () => {
+  for (const [level, next] of [["high", "low"], ["low", "high"]] as const) {
+    const view = render(<BoardArea board="pico" {...props} input={{ ...input, driven: new Map([[16, level]]) }} />);
+    fireEvent.click(screen.getByRole("button", { name: /^GP16:/ }));
+    fireEvent.click(screen.getByRole("switch"));
+    expect(input.onDrive).toHaveBeenLastCalledWith(16, next);
+    fireEvent.click(screen.getByRole("button", { name: "Release" }));
+    expect(input.onDrive).toHaveBeenLastCalledWith(16, "release");
+    view.unmount();
+  }
+});
+
 it("puts wired controls behind Drive by hand and excludes B1", () => {
   render(<BoardArea board="nucleo-f411re" {...props} specs={["24c02@0x50,scl=PB8,sda=PB9"]} />);
   fireEvent.click(screen.getAllByRole("button", { name: /PB8/ })[0]);
   expect(screen.getByText(/Wired to 24C02/)).toBeVisible();
   expect(screen.queryByRole("option", { name: /^(B1|PC13)$/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Drive by hand" }));
-  expect(screen.getByRole("button", { name: "Release" })).toBeVisible();
+  expect(screen.getByRole("switch", { name: "Drive high" })).toBeVisible();
   fireEvent.click(document.body);
   expect(screen.queryByRole("dialog")).toBeNull();
 });
@@ -43,7 +55,7 @@ it("opens the supply voltage input from VSYS", () => {
   fireEvent.click(screen.getByRole("button", { name: "VSYS: analog input. Open inputs" }));
   expect(screen.getByRole("dialog", { name: "VSYS" })).toBeVisible();
   expect(screen.getByRole("slider")).toHaveAccessibleName("ADC3 (VSYS/3) voltage");
-  expect(screen.queryByRole("button", { name: "High" })).toBeNull();
+  expect(screen.queryByRole("switch")).toBeNull();
 });
 
 it("sets an ADC pin of the H743 that cannot be driven", () => {
@@ -55,5 +67,5 @@ it("sets an ADC pin of the H743 that cannot be driven", () => {
   fireEvent.change(field, { target: { value: "1650" } });
   fireEvent.blur(field);
   expect(input.onAnalog).toHaveBeenCalledWith(26, 1650);
-  expect(screen.queryByRole("button", { name: "High" })).toBeNull();
+  expect(screen.queryByRole("switch")).toBeNull();
 });
