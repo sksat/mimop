@@ -302,6 +302,7 @@ impl Native {
                     | "init"
                     | "set_speed"
                     | "board_input"
+                    | "take_i2c_result"
                     | "push_uart_rx"
                     | "usb_cable"
                     | "usb_dtr"
@@ -365,6 +366,7 @@ impl Native {
             "board_input" | "push_uart_rx" | "usb_cable" | "usb_dtr" | "usb_serial" => {
                 return self.input(v);
             }
+            "take_i2c_result" => return Ok(json!(self.emu.take_i2c_result())),
             "save_state" => return Ok(json!({"tick":self.emu.current_tick()})),
             _ => return Err("unsupported command".into()),
         }
@@ -422,6 +424,7 @@ impl Native {
                     action["name"].as_str().ok_or("missing button")?,
                     field(&action, "pressed")?,
                 )?,
+                Some("i2c") => self.emu.i2c_transfer(field(&action, "transfer")?)?,
                 Some("adc") => {
                     let mv = field(&action, "millivolts")?;
                     if mv > 5000 {

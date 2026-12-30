@@ -18,6 +18,8 @@ export function removeComponent(specs: string[], index: number): string[] {
 
 export function componentExamples(board: Board): string[] {
   switch (board) {
+    case "arduino-uno":
+      return ["24c02@0x50,scl=PC5,sda=PC4", "i2c-regs@0x08,scl=PC5,sda=PC4"];
     case "pico":
     case "pico2":
     case "xiao-rp2040":

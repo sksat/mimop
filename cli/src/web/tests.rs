@@ -467,3 +467,26 @@ fn usb_script_bytes_cannot_overtake_a_retry() {
         .collect();
     assert_eq!(order, [1, 1, 2, 3]);
 }
+
+#[test]
+fn uno_host_transfer_is_recorded() {
+    let mut b = mimop_arduino_uno::ArduinoUno::new();
+    b.soc_mut().load_flash(0, &0xcfffu16.to_le_bytes());
+    let mut s = Session::new(SessionOptions::default());
+    let mut hub = Hub::default();
+    let _peer = hub.join(1);
+    let input = json!({"epoch":1,"type":"board_input","action":{"kind":"i2c","transfer":{"bus":0,"address":0,"write":[7],"hz":100000}}});
+    hub.command(1, &input, &mut s, &mut b).unwrap();
+    assert!(matches!(s.applied_log().events[0].action, Action::I2c(_)));
+    b.run_until(mimop::time::Tick(1760));
+    assert_eq!(
+        hub.command(
+            1,
+            &json!({"epoch":1,"type":"take_i2c_result"}),
+            &mut s,
+            &mut b
+        )
+        .unwrap(),
+        json!({"bus":0,"acks":[false],"bytes":[]})
+    );
+}

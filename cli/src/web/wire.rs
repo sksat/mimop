@@ -103,6 +103,11 @@ pub fn action(v: &Value, b: &dyn CliBoard) -> Result<Action, String> {
                 });
             }
         }
+        Some("i2c") => {
+            return serde_json::from_value(v["transfer"].clone())
+                .map(Action::I2c)
+                .map_err(|e| e.to_string());
+        }
         Some("adc") => {
             let channel = byte("channel")?;
             if channel < 32 && caps.adc_channels & (1 << channel) != 0 {
@@ -446,6 +451,7 @@ impl Hub {
                     )
                 })
             }
+            "take_i2c_result" => return Ok(json!(b.take_i2c_result())),
             "board_input" | "reset" => {
                 let a = if kind == "reset" {
                     action(&json!({"kind":"reset"}), b)?

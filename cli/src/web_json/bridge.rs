@@ -441,6 +441,13 @@ impl Emulator {
         Ok(())
     }
 
+    pub fn i2c_transfer(&mut self, transfer: mimop::board_io::I2cTransfer) -> Result<(), String> {
+        self.board.i2c_transfer(transfer).map_err(|e| e.to_string())
+    }
+    pub fn take_i2c_result(&mut self) -> Option<mimop::board_io::I2cResult> {
+        self.board.take_i2c_result()
+    }
+
     pub fn bus_component_support(&self) -> bool {
         self.board.bus_component_support()
     }
@@ -1235,9 +1242,10 @@ mod tests {
     const SPI: &str = "spi-loopback,sck=PA5,mosi=PA7,miso=PA6,cs=PA0";
 
     #[test]
-    fn bus_components_require_board_support_unless_empty() {
+    fn uno_requires_twi_pins() {
         let mut web = Emulator::new("arduino-uno").unwrap();
-        assert!(!web.bus_component_support());
+        assert!(web.bus_component_support());
+        web.set_components("24c02,scl=A5,sda=A4").unwrap();
         assert!(web.set_components(EEPROM).is_err());
         web.set_components(" \n\t").unwrap();
         assert_eq!(web.bus_components_json(), "[]");

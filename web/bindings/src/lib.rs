@@ -206,6 +206,18 @@ impl EmulatorBridge {
             .map_err(|e| input_js_error(&e))
     }
 
+    pub fn i2c_transfer(&mut self, transfer: &str) -> Result<(), JsValue> {
+        #[cfg(feature = "scenario")]
+        if self.scenario.active() {
+            return Err(input_js_error("scenario is running"));
+        }
+        let x = serde_json::from_str(transfer).map_err(|e| input_js_error(&e.to_string()))?;
+        self.system.i2c_transfer(x).map_err(|e| input_js_error(&e))
+    }
+    pub fn take_i2c_result(&mut self) -> String {
+        serde_json::to_string(&self.system.take_i2c_result()).unwrap()
+    }
+
     pub fn bus_component_support(&self) -> bool {
         self.system.bus_component_support()
     }
