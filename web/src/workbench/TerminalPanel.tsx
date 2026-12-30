@@ -3,6 +3,7 @@ import { BOARD_UART_PORTS } from "../boards";
 import { Icon } from "../components/Icon";
 import { UartRxInput } from "../components/UartRxInput";
 import type { useEmulatorWorker } from "../hooks/useEmulatorWorker";
+import { mountHex } from "../terminal/hexView";
 import { keyboardHelp, mountTerminal } from "../terminal/mount";
 import type { TerminalPort } from "../terminal/session";
 import type { Board } from "../wasm";
@@ -76,6 +77,12 @@ function Transcript({ channel: { port, name } }: { channel: Channel }) {
 }
 
 export function TerminalPanel({ board, scenarioBusy, pushUartRx, mobileOpen, terminals, rttAvailable }: Props) {
+  const [mode, setMode] = useState(() => {
+    try { return localStorage.getItem("mimop:terminal-mode") === "Hex" ? "Hex" : "Text"; }
+    catch { return "Text"; }
+  });
+  const hexHost = useRef<HTMLDivElement>(null);
+  const hexView = useRef<ReturnType<typeof mountHex> | null>(null);
   const [open, setOpen] = useState(true);
   const [line, setLine] = useState(false);
   const [selected, setSelected] = useState("UART0");
@@ -93,6 +100,7 @@ export function TerminalPanel({ board, scenarioBusy, pushUartRx, mobileOpen, ter
   if (decoded) channels.push({ name: "defmt", port: terminals.defmt, peer: "RTT · Debug probe" });
   const requested = selected === "RTT" && decoded && !raw ? "defmt" : selected;
   const { name, port, uart } = channels.find(c => c.name === requested) ?? channels[0];
+  const hex = mode === "Hex" && name !== "defmt";
   const visible = mobileOpen ?? open;
   // xterm.reset retains partial UTF-8 and escape sequences across resets.
   const revision = useSyncExternalStore(port.observe, port.revision);
@@ -116,6 +124,20 @@ export function TerminalPanel({ board, scenarioBusy, pushUartRx, mobileOpen, ter
     };
   }, [name, port, pushUartRx, revision, scenarioBusy, uart, visible]);
 
+  useLayoutEffect(() => {
+    if (!visible) return;
+    if (!hex) {
+      terminal.current?.follow();
+      return;
+    }
+    const view = mountHex(hexHost.current!, port);
+    hexView.current = view;
+    return () => {
+      view.dispose();
+      hexView.current = null;
+    };
+  }, [hex, port, revision, visible]);
+
   function label(channel: Channel) {
     return <PortLabel key={channel.name} channel={channel}
       active={visible && channel.name === name}
@@ -123,7 +145,7 @@ export function TerminalPanel({ board, scenarioBusy, pushUartRx, mobileOpen, ter
   }
 
   async function copy() {
-    const text = terminal.current?.selection() || port.text();
+    const text = hexView.current?.copy() ?? (terminal.current?.selection() || port.text());
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -158,11 +180,18 @@ export function TerminalPanel({ board, scenarioBusy, pushUartRx, mobileOpen, ter
           {extras.map(label)}
         </div>
       </details>}
-      <span className="terminal-size">{size}</span>
+      <span className="terminal-size">{!hex && size}</span>
+      {name !== "defmt" && <div className="terminal-mode" role="group" aria-label="Terminal display">
+        {["Text", "Hex"].map(value => <button key={value} aria-pressed={mode === value}
+          onClick={() => {
+            setMode(value);
+            try { localStorage.setItem("mimop:terminal-mode", value); } catch { /* Optional preference. */ }
+          }}>{value}</button>)}
+      </div>}
       {scenarioBusy ? <span title="Input disabled during scenario">Scenario</span> :
         uart !== undefined && <button aria-label="Send line" title="Send line" aria-expanded={line}
           onClick={() => { setOpen(true); setLine(!line); }}>↵</button>}
-      <details ref={actions} className="terminal-actions" onKeyDown={e => {
+      <details ref={actions} className="terminal-actions" onMouseDown={e => { if (hex) e.preventDefault(); }} onKeyDown={e => {
         if (e.key === "Escape") {
           actions.current!.open = false;
           actions.current!.querySelector("summary")!.focus();
@@ -182,10 +211,16 @@ export function TerminalPanel({ board, scenarioBusy, pushUartRx, mobileOpen, ter
     <div id="ports" className="uart-container">
       {channels.map(channel => <Transcript key={channel.name} channel={channel} />)}
       {BOARD_UART_PORTS[board].map(index => <div key={index} hidden={!line || uart !== index}>
-        <UartRxInput label={"UART" + index} disabled={scenarioBusy}
+        <UartRxInput hex={mode === "Hex"} label={"UART" + index} disabled={scenarioBusy}
           onSend={data => pushUartRx(index, data)} />
       </div>)}
-      <div className="terminal-screen" ref={screen} />
+      <div className="terminal-screen">
+        <div className="terminal-text" data-covered={hex} ref={screen} />
+        {hex && <div className="terminal-hex" role="region" aria-label={name + " hex output"}
+          ref={hexHost} onClick={() => {
+            if (window.getSelection()?.isCollapsed) terminal.current?.focus();
+          }} />}
+      </div>
     </div>
   </section>;
 }

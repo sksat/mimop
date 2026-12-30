@@ -31,6 +31,39 @@ test.describe("WF-D: per-port UART panes", () => {
     await expect(page.getByRole("heading", { name: "mimop" })).toBeVisible();
   });
 
+  test("switches live UART output and sends exact hex bytes", async ({ page }) => {
+    await loadDualUartFirmware(page);
+    await run(page);
+    await showTerminal(page);
+    await expect(uartText(page)).toHaveValue(/port0 ready/);
+    const hex = page.getByRole("button", { name: "Hex", exact: true });
+    await hex.click();
+    const output = page.getByRole("region", { name: "UART0 hex output" });
+    await expect(output).toContainText("00000000  70 6f 72 74 30");
+    await output.click();
+    await page.keyboard.type("q");
+    await expect(uartText(page)).toHaveValue(/q$/);
+    await page.getByRole("button", { name: "Send line" }).click();
+    const field = page.getByLabel("Send to UART0");
+    await field.fill("68 zz");
+    await field.press("Enter");
+    await expect(page.getByRole("alert")).toContainText(/hex/i);
+    await field.fill("68 65 0d");
+    await field.press("Enter");
+    await expect(uartText(page)).toHaveValue(/qhe\n$/);
+    await page.getByRole("button", { name: "Text", exact: true }).click();
+    await expect.poll(() => terminalScreen(page)).toContain("qhe");
+    await hex.click();
+    await page.getByRole("button", { name: "UART1" }).click();
+    await expect(page.getByRole("region", { name: "UART1 hex output" })).toContainText("70 6f 72 74 31");
+    await pause(page);
+    await page.getByRole("button", { name: "Reset", exact: true }).click();
+    await expect(hex).toHaveAttribute("aria-pressed", "true");
+    await page.reload();
+    await showTerminal(page);
+    await expect(hex).toHaveAttribute("aria-pressed", "true");
+  });
+
   test("shows a pane for each of the Pico's two UARTs", async ({ page }) => {
     await showTerminal(page);
     await expect(page.getByRole("button", { name: /^UART0\b/ })).toHaveAttribute("aria-pressed", "true");

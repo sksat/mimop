@@ -5,7 +5,7 @@ vi.mock("./components/board/Pico", { spy: true });
 vi.mock("./components/Controls", { spy: true });
 vi.mock("./terminal/mount", () => ({
   keyboardHelp: "Tab",
-  mountTerminal: () => ({ dispose: vi.fn() }),
+  mountTerminal: () => ({ dispose: vi.fn(), follow: vi.fn() }),
 }));
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, beforeEach, vi } from "vitest";

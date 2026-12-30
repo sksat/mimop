@@ -6,7 +6,7 @@ import { TerminalPanel } from "./TerminalPanel";
 const dispose = vi.fn();
 vi.mock("../terminal/mount", () => ({
   keyboardHelp: "Tab",
-  mountTerminal: vi.fn(() => ({ dispose, selection: () => "selected" })),
+  mountTerminal: vi.fn(() => ({ dispose, follow: vi.fn(), selection: () => "selected" })),
 }));
 
 it("mounts one empty screen and marks unread traffic even after an epoch change", () => {
@@ -76,6 +76,39 @@ it("marks the first decoded line unread and keeps defmt read-only", () => {
   expect(channel).toHaveAttribute("data-unread", "true");
   fireEvent.click(channel);
   expect(channel).toHaveAttribute("data-unread", "false");
+  expect(screen.queryByRole("button", { name: "Hex" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Send line" })).toBeNull();
   expect(screen.getByLabelText("defmt output")).toHaveValue("formatted\n");
+});
+
+it("keeps xterm mounted and copies the entire dump beyond the rendered window", () => {
+  const terminals = new TerminalSession();
+  terminals.uart[0].append("AB" + "x".repeat(99998));
+  const writeText = vi.fn();
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  try {
+    render(<TerminalPanel terminals={terminals} board="pico" scenarioBusy={false}
+      pushUartRx={vi.fn()} rttAvailable={false} />);
+    dispose.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Hex" }));
+    const output = screen.getByRole("region", { name: "UART0 hex output" });
+    expect(output.textContent!.length).toBeLessThan(5000);
+    expect(output).toHaveTextContent("00018698");
+    fireEvent.click(screen.getByRole("button", { name: "Terminal actions" }));
+    fireEvent.click(screen.getByText("Copy"));
+    expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/^00000000 {2}41 42/));
+    const range = document.createRange();
+    range.selectNodeContents(output.firstElementChild!.firstElementChild!.firstElementChild!);
+    window.getSelection()!.addRange(range);
+    fireEvent.click(screen.getByRole("button", { name: "Terminal actions" }));
+    fireEvent.click(screen.getByText("Copy"));
+    expect(writeText).toHaveBeenLastCalledWith("00018698  ");
+    window.getSelection()!.removeAllRanges();
+    fireEvent.click(screen.getByRole("button", { name: "Text" }));
+    expect(dispose).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    localStorage.removeItem("mimop:terminal-mode");
+  }
 });

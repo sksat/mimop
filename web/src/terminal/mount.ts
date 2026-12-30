@@ -33,10 +33,12 @@ export function mountTerminal(
   term.element!.classList.remove("terminal");
   term.textarea!.setAttribute("aria-label", label + " terminal");
   term.textarea!.setAttribute("aria-description", keyboardHelp);
-  term.onScroll(() => {
+  function follow() {
+    if (host.dataset.covered === "true") return;
     const buffer = term.buffer.active;
     port.follow(buffer.viewportY === buffer.baseY);
-  });
+  }
+  term.onScroll(follow);
   let disposed = false;
   function measure() {
     if (disposed || !host.clientWidth || !host.clientHeight) return;
@@ -61,6 +63,8 @@ export function mountTerminal(
   void document.fonts.ready.then(measure);
   const disconnect = connectOutput(port, term);
   return {
+    follow,
+    focus: () => term.focus(),
     selection: () => term.getSelection(),
     dispose() {
       disposed = true;

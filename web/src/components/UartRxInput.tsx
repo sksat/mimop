@@ -1,3 +1,4 @@
+import { parseHex } from "../terminal/hex";
 import { useRef, useState } from "react";
 
 type UartLineEnding = "lf" | "cr" | "crlf" | "none";
@@ -11,13 +12,18 @@ const LINE_ENDING_LITERAL: Record<UartLineEnding, string> = {
 
 interface UartRxInputProps {
   label: string;
+  hex?: boolean;
   defaultLineEnding?: UartLineEnding;
   onSend: (data: Uint8Array) => void;
   disabled?: boolean;
 }
 
-export function UartRxInput({ label, defaultLineEnding = "lf", onSend, disabled }: UartRxInputProps) {
-  const [text, setText] = useState("");
+export function UartRxInput({ label, hex, defaultLineEnding = "lf", onSend, disabled }: UartRxInputProps) {
+  const [draft, setDraft] = useState("");
+  const [bytes, setBytes] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  const text = hex ? bytes : draft;
+  const setText = hex ? setBytes : setDraft;
   const [ending, setEnding] = useState<UartLineEnding>(defaultLineEnding);
   const composingRef = useRef(false);
   const inputAriaLabel = `Send to ${label}`;
@@ -25,9 +31,13 @@ export function UartRxInput({ label, defaultLineEnding = "lf", onSend, disabled 
   const handleSend = () => {
     // A click during IME conversion must not send an unconfirmed candidate.
     if (disabled || composingRef.current) return;
-    const payload = text + LINE_ENDING_LITERAL[ending];
+    const payload = hex ? parseHex(text) : new TextEncoder().encode(text + LINE_ENDING_LITERAL[ending]);
+    if (!payload) {
+      setInvalid(true);
+      return;
+    }
     if (payload.length === 0) return;
-    onSend(new TextEncoder().encode(payload));
+    onSend(payload);
     setText("");
   };
 
@@ -39,9 +49,10 @@ export function UartRxInput({ label, defaultLineEnding = "lf", onSend, disabled 
           disabled={disabled}
           value={text}
           aria-label={inputAriaLabel}
-          placeholder={inputAriaLabel}
+          placeholder={hex ? "68 65 0d" : inputAriaLabel}
+          aria-invalid={hex && invalid}
           className="uart-rx-text"
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => { setText(e.target.value); setInvalid(false); }}
           onCompositionStart={() => {
             composingRef.current = true;
           }}
@@ -60,8 +71,9 @@ export function UartRxInput({ label, defaultLineEnding = "lf", onSend, disabled 
             }
           }}
         />
+        {hex && invalid && <span role="alert">Invalid hex bytes</span>}
       </label>
-      <select
+      {!hex && <select
         className="uart-rx-ending"
         disabled={disabled}
         aria-label="Line ending"
@@ -72,7 +84,7 @@ export function UartRxInput({ label, defaultLineEnding = "lf", onSend, disabled 
         <option value="cr">CR</option>
         <option value="crlf">CRLF</option>
         <option value="none">None</option>
-      </select>
+      </select>}
       <button
         className="uart-rx-send"
         disabled={disabled}

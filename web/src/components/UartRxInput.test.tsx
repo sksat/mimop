@@ -130,3 +130,17 @@ describe("UART line input", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 });
+
+it("rejects malformed bytes and sends corrected hex without a line ending", () => {
+  const onSend = vi.fn();
+  render(<UartRxInput label="UART0" hex onSend={onSend} />);
+  const field = screen.getByLabelText("Send to UART0");
+  fireEvent.change(field, { target: { value: "00 xy" } });
+  fireEvent.click(screen.getByText("Send"));
+  expect(onSend).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert")).toBeVisible();
+  fireEvent.change(field, { target: { value: "00 ff 0d" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(onSend).toHaveBeenCalledWith(Uint8Array.of(0, 255, 13));
+});
