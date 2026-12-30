@@ -93,3 +93,35 @@ fn controllers() {
     assert!(b.bus_components().iter().all(|r| r.ever_routed));
     b.restore_state(&b.save_state().unwrap()).unwrap();
 }
+
+#[test]
+fn hal_twim() {
+    use mimop::{
+        bus_component::{BusComponentModel::*, BusComponentSpec, BusSignal::*},
+        rtt_poller::{RttPoller, RttPollerConfig},
+    };
+    let Some(elf) = build_nrf(env!("CARGO_MANIFEST_DIR"), "firmware-hal", "twim-demo") else {
+        return;
+    };
+    let mut b = Nrf52840Dk::default();
+    b.load_elf(&elf).unwrap();
+    b.attach_bus_component(&BusComponentSpec {
+        model: I2cRegisterFile,
+        address: Some(0x1a),
+        pins: vec![(Scl, "P0.30".into()), (Sda, "P0.31".into())],
+        instance: Some(1),
+    })
+    .unwrap();
+    b.run_until(Tick(100000));
+    b.set_button("B2", true).unwrap();
+    b.run_until(Tick(4000000));
+    let range = b.rtt_capability().unwrap().scan_range;
+    let mut poller = RttPoller::with_config(RttPollerConfig {
+        symbol_addr: None,
+        sram_base: range.sram_base,
+        sram_size: range.sram_size,
+    });
+    let (data, _) = poller.poll(b.rtt_capability().unwrap().memory).unwrap();
+    let log = String::from_utf8_lossy(&data);
+    assert!(log.contains("Result: Ok"), "{} {log}", b.debug_summary());
+}
