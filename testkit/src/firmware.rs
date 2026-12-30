@@ -172,6 +172,29 @@ fn build_stm32_asm(
     script: &str,
     cpu: &str,
 ) -> Option<Vec<u8>> {
+    build_stm32_source(manifest_dir, name, board, script, cpu, "s")
+}
+
+/// Build freestanding C with the same memory map as the Nucleo assembly fixtures.
+pub fn build_m4_c(manifest_dir: &str, name: &str) -> Option<Vec<u8>> {
+    build_stm32_source(
+        manifest_dir,
+        name,
+        "nucleo-f411re",
+        "f411.ld",
+        "cortex-m4",
+        "c",
+    )
+}
+
+fn build_stm32_source(
+    manifest_dir: &str,
+    name: &str,
+    board: &str,
+    script: &str,
+    cpu: &str,
+    extension: &str,
+) -> Option<Vec<u8>> {
     if !require_tools(&["arm-none-eabi-gcc", "arm-none-eabi-as", "arm-none-eabi-ld"]) {
         return None;
     }
@@ -201,7 +224,12 @@ fn build_stm32_asm(
             .arg(format!("-Wa,-I,{}", dir.display()))
             .args(["-mthumb", "-nostdlib", "-Wl,--build-id=none"])
             .arg(format!("-Wl,-T,{}", dir.join(script).display()))
-            .arg(dir.join(format!("{name}.s")))
+            .args(if extension == "c" {
+                &["-ffreestanding", "-Os"][..]
+            } else {
+                &[]
+            })
+            .arg(dir.join(format!("{name}.{extension}")))
             .arg("-o")
             .arg(&elf),
     );
