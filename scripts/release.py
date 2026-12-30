@@ -228,6 +228,14 @@ def check_publishable_checkout(version: str, tags: set[str], web_ui: set[str]) -
         raise ReleaseError("mimop/web-ui has no browser client (see docs/RELEASING.md)")
 
 
+def crates_before(order: list[str], stop: str | None) -> list[str]:
+    if stop is None:
+        return order
+    if stop not in order:
+        raise ReleaseError(f"{stop} is not a published crate")
+    return order[: order.index(stop)]
+
+
 def publish_all(order, is_published, run, sleep, *, retries, retry_wait, delay):
     """Publish `order` one crate at a time.
 
@@ -340,7 +348,7 @@ def staged_web_ui() -> set[str]:
 def cmd_publish(args) -> int:
     packages = cargo_metadata()
     version = workspace_version(packages)
-    order = publish_order(packages)
+    order = crates_before(publish_order(packages), args.before)
     extra = ["--no-verify"] if args.no_verify else []
     if args.execute:
         check_publishable_checkout(version, tags_at_head(), staged_web_ui())
@@ -386,6 +394,7 @@ def main(argv: list[str]) -> int:
     p.set_defaults(func=cmd_changelog)
     p = sub.add_parser("publish")
     p.add_argument("--execute", action="store_true", help="actually run cargo publish")
+    p.add_argument("--before", metavar="CRATE", help="stop before this crate")
     p.add_argument("--delay", type=float, default=5.0, help="seconds between publishes")
     p.add_argument("--retries", type=int, default=9, help="retries per crate on failure")
     p.add_argument("--retry-wait", type=float, default=615.0, help="seconds between retries")

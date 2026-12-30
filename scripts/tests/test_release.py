@@ -258,6 +258,15 @@ class PublishableCheckoutTest(unittest.TestCase):
                 release.check_publishable_checkout("0.2.0", tags, files)
 
 
+class CratesBeforeTest(unittest.TestCase):
+    def test_leaves_out_the_named_crate_and_what_follows(self):
+        order = ["core", "board", "mimop"]
+        self.assertEqual(release.crates_before(order, None), order)
+        self.assertEqual(release.crates_before(order, "mimop"), ["core", "board"])
+        with self.assertRaises(release.ReleaseError):
+            release.crates_before(order, "typo")
+
+
 class PublishAllTest(unittest.TestCase):
     def publish(self, reg, order, **kw):
         kw.setdefault("retries", 0)

@@ -38,7 +38,7 @@ CLI バイナリと Web 版 (wasm + npm package) は第三者の Rust crate を�
 
 ## package の内容
 
-各 crate の package には `src/`、`README.md` (workspace の README)、`LICENSE` (各 crate の `LICENSE` は root の `LICENSE` への symlink) と manifest だけを入れる。テストと fixture は兄弟 crate のディレクトリにある firmware を参照し、pico-sdk 由来のファイル (BSD-3-Clause、`THIRD_PARTY_NOTICES.md`) も含むので、package には入れない。`mimop` にはさらに `build.rs`、`about.toml` (root への symlink)、`mimop serve` が使うブラウザクライアント (`web-ui/`) を含める。Cargo は Node.js を呼ばないので、`release.yml` の `web-ui` job がビルドし、`scripts/stage-web.py` で配置したものを package とバイナリの両方に使う。この allow-list は CI の `Publish dry-run (crates.io)` job が `scripts/release.py check-package` で検査する。
+各 crate の package には `src/`、`README.md` (workspace の README)、`LICENSE` (各 crate の `LICENSE` は root の `LICENSE` への symlink) と manifest だけを入れる。テストと fixture は兄弟 crate のディレクトリにある firmware を参照し、pico-sdk 由来のファイル (BSD-3-Clause、`THIRD_PARTY_NOTICES.md`) も含むので、package には入れない。`mimop` にはさらに `build.rs`、`about.toml` (root のものの写し。Windows の checkout では symlink が使えないため)、`mimop serve` が使うブラウザクライアント (`web-ui/`) を含める。Cargo は Node.js を呼ばないので、`release.yml` の `web-ui` job がビルドし、`scripts/stage-web.py` で配置したものを package とバイナリの両方に使う。この allow-list は CI の `Publish dry-run (crates.io)` job が `scripts/release.py check-package` で検査する。
 
 ## Web 版の deploy
 
@@ -63,6 +63,7 @@ fork からの pull request には secret が渡らないため、preview を作
 `python3 scripts/release.py publish` は、publish するコマンドを依存の順に表示する。`--execute` を付けると実際に publish する。
 
 - crates.io に同じ version がある crate は飛ばす。途中で止めても、同じコマンドで続きから進む。
+- `--before CRATE` を付けると、CRATE とそれより後の crate を出さずに終わる。
 - tag `vX.Y.Z` が付いた commit でなければ始めない。`mimop` に同梱するブラウザクライアントが `mimop/web-ui/` に無いときも始めない。
 - crates.io が拒否した crate は、約 10 分間隔で最大 9 回 retry する。
 
@@ -142,6 +143,8 @@ token は `cargo login` で登録する。必要な scope は `publish-update` �
   python3 scripts/release.py publish                         # 対象と順序の確認
   python3 scripts/release.py publish --execute --no-verify
   ```
+
+  新しい crate が多いリリースでは、`--before mimop` を付けて先にほかの crate を出しておくと、公開日に `mimop` をすぐ出せる。先に出した crate も取り消せないので、tag を打った後に始める。
 
 ### 4. 失敗したとき
 
