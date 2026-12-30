@@ -736,30 +736,10 @@ fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
         DREQ_SPI1_RX => {
             periph.apb_active && periph.spi1.rx_dma_enabled() && periph.spi1.rx_available()
         }
-        DREQ_I2C0_TX => {
-            periph.apb_active
-                && periph.i2c0.is_enabled()
-                && periph.i2c0.tx_dma_enabled()
-                && periph.i2c0.tx_space_available()
-        }
-        DREQ_I2C0_RX => {
-            periph.apb_active
-                && periph.i2c0.is_enabled()
-                && periph.i2c0.rx_dma_enabled()
-                && periph.i2c0.rx_available()
-        }
-        DREQ_I2C1_TX => {
-            periph.apb_active
-                && periph.i2c1.is_enabled()
-                && periph.i2c1.tx_dma_enabled()
-                && periph.i2c1.tx_space_available()
-        }
-        DREQ_I2C1_RX => {
-            periph.apb_active
-                && periph.i2c1.is_enabled()
-                && periph.i2c1.rx_dma_enabled()
-                && periph.i2c1.rx_available()
-        }
+        DREQ_I2C0_TX => periph.apb_active && periph.i2c0.tx_request(),
+        DREQ_I2C0_RX => periph.apb_active && periph.i2c0.rx_request(),
+        DREQ_I2C1_TX => periph.apb_active && periph.i2c1.tx_request(),
+        DREQ_I2C1_RX => periph.apb_active && periph.i2c1.rx_request(),
         DREQ_UART0_TX => periph.uart0.tx_space_available(),
         DREQ_UART0_RX => periph.uart0.rx_available(),
         DREQ_UART1_TX => periph.uart1.tx_space_available(),
@@ -1311,6 +1291,7 @@ pub struct Peripherals {
     pub(crate) spi1: Spi,
     pub(crate) i2c0: I2c,
     pub(crate) i2c1: I2c,
+    pub i2c_bus: mimop_peripheral_ip::dw_apb_i2c::network::Network,
     pub(crate) adc: Adc,
     pub(crate) pwm: Pwm,
     pub timer0: Timer,
@@ -1366,6 +1347,7 @@ impl mimop_core::state::RestoreState for Peripherals {
             spi1,
             i2c0,
             i2c1,
+            i2c_bus,
             adc,
             pwm,
             timer0,
@@ -1377,8 +1359,8 @@ impl mimop_core::state::RestoreState for Peripherals {
         } = self;
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(
-            sysctrl, sio, io_bank0, uart0, uart1, spi0, spi1, i2c0, i2c1, adc, pwm, timer0, timer1,
-            pio0, pio1, pio2, hstx
+            sysctrl, sio, io_bank0, uart0, uart1, spi0, spi1, i2c0, i2c1, i2c_bus, adc, pwm,
+            timer0, timer1, pio0, pio1, pio2, hstx
         );
         if let Some(qmi) = qmi
             && qmi.flash.capacity != RP2350_MEMORY_MAP.xip_size
@@ -1406,6 +1388,7 @@ impl mimop_core::state::RestoreState for Peripherals {
             spi1,
             i2c0,
             i2c1,
+            i2c_bus,
             adc,
             pwm,
             timer0,
@@ -1418,14 +1401,24 @@ impl mimop_core::state::RestoreState for Peripherals {
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::rebuild_caches($item);)+ }; }
         *quiet_pwm = (0, 0);
         rebuild!(
-            sysctrl, sio, io_bank0, uart0, uart1, spi0, spi1, i2c0, i2c1, adc, pwm, timer0, timer1,
-            pio0, pio1, pio2, hstx
+            sysctrl, sio, io_bank0, uart0, uart1, spi0, spi1, i2c0, i2c1, i2c_bus, adc, pwm,
+            timer0, timer1, pio0, pio1, pio2, hstx
         );
         self.refresh_pio_config();
     }
 }
 
 impl Peripherals {
+    fn sync_i2c(&mut self, now: u64) {
+        const FUNCSEL_I2C: u8 = 3;
+        self.i2c_bus.sync(
+            now,
+            self.io_bank0.func_mask(FUNCSEL_I2C),
+            &mut self.i2c0,
+            &mut self.i2c1,
+        );
+    }
+
     /// Declare direct SPI/I2C/ADC/PWM register mutation or I2C RX injection.
     pub(crate) fn mark_apb_active(&mut self) {
         self.apb_active = true;
@@ -2775,6 +2768,7 @@ impl Rp2350System {
                 spi1: Spi::new(),
                 i2c0: I2c::new(),
                 i2c1: I2c::new(),
+                i2c_bus: Default::default(),
                 adc: Adc::with_layout(match config.variant.package {
                     Package::Qfn80 => AdcLayout::RP2350B,
                     _ => AdcLayout::RP2350A,
@@ -3666,7 +3660,7 @@ impl Rp2350System {
         self.settle_timer_irqs();
         self.settle_sio_fifo_irqs();
         self.settle_uart_irqs();
-        if now >= self.periph.irq_poll {
+        if now >= self.periph.irq_poll.min(self.periph.i2c_bus.due()) {
             self.settle_peripheral_irqs();
         }
         // DMA IRQ settle runs alongside the other peripheral IRQ samplers
@@ -3711,6 +3705,13 @@ impl Rp2350System {
     #[inline(never)]
     fn settle_peripheral_irqs(&mut self) {
         self.settle_usb();
+        if self.periph.i2c_bus.due() <= self.current_tick.0 {
+            self.periph.sync_i2c(self.current_tick.0);
+            if let Some(reason) = &self.periph.i2c_bus.unsupported {
+                self.halted = true;
+                self.halt_reason = Some(reason.clone());
+            }
+        }
         self.settle_spi_i2c_irqs();
         self.settle_adc_irqs();
         self.settle_pwm_irqs();
@@ -6169,7 +6170,10 @@ impl Rp2350System {
         if self.periph.sysctrl.usb.irq {
             return None;
         }
-        let mut due = limit.0.min(self.periph.sysctrl.usb.due);
+        let mut due = limit
+            .0
+            .min(self.periph.sysctrl.usb.due)
+            .min(self.periph.i2c_bus.due());
         if self.periph.apb_active {
             // A host PWM write can leave the pads stale until the first full
             // settle. Lazy windows assume PIO can sample them before any edge.
@@ -6557,7 +6561,9 @@ const PWM_BASE: u32 = 0x400a_8000;
 const SPI_DR_OFFSET: u32 = 0x08;
 
 fn i2c_offset_has_read_side_effect(offset: u32) -> bool {
-    offset == IC_DATA_CMD || (0x40..=0x68).contains(&offset)
+    offset == IC_DATA_CMD
+        || offset == mimop_peripheral_ip::dw_apb_i2c::IC_CLR_RESTART_DET
+        || (0x40..=0x68).contains(&offset)
 }
 
 /// RP2350 EPPB base (datasheet §3.7.5, `EPPB_BASE` in the SDK).
@@ -7348,6 +7354,9 @@ impl<'a, L> SystemBus<'a, L> {
                             write_kind.apply(self.periph.io_bank0.read(addr), value),
                         );
                     }
+                    if self.periph.i2c_bus.wired() {
+                        self.periph.sync_i2c(self.tick.0);
+                    }
                     self.effects.gpio_dirty = true;
                     return true;
                 }
@@ -7386,7 +7395,7 @@ impl<'a, L> SystemBus<'a, L> {
         let local = self.local.core_mut(ctx);
         match region {
             region @ (MmioRegion::Spi { .. } | MmioRegion::I2c { .. })
-                if self.periph.apb_write_native(region, value) =>
+                if self.periph.apb_write_native(region, value, self.tick) =>
             {
                 true
             }
@@ -13339,7 +13348,8 @@ mod tests {
         assert_eq!(sysbus_read32(&mut restored, addr), 0x11);
         sysbus_write32(&mut restored, addr, 0x22);
         assert_eq!(sysbus_read32(&mut restored, addr), 0x22);
-        assert_eq!(restored.save_state().unwrap().len(), bytes.len());
+        sysbus_write32(&mut sys, addr, 0x22);
+        assert!(restored.save_state().unwrap() == sys.save_state().unwrap());
     }
 
     #[test]
@@ -15798,6 +15808,7 @@ impl Rp2350System {
             spi1,
             i2c0,
             i2c1,
+            i2c_bus,
             adc,
             pwm,
             timer0,
@@ -15821,6 +15832,7 @@ impl Rp2350System {
             spi1,
             i2c0,
             i2c1,
+            i2c_bus,
             adc,
             pwm,
             timer0,

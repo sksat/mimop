@@ -105,9 +105,11 @@ impl Rp2040System {
         }
         if peripherals & (1 << 3) != 0 {
             p.i2c0 = I2c::new();
+            p.i2c_bus.reset_controller(0, now.0);
         }
         if peripherals & (1 << 4) != 0 {
             p.i2c1 = I2c::new();
+            p.i2c_bus.reset_controller(1, now.0);
         }
         if peripherals & (1 << 5) != 0 {
             p.io_bank0 = IoBank0::new(0x4001_4000, 30);

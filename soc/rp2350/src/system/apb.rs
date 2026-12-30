@@ -53,13 +53,17 @@ impl Peripherals {
             }
             MmioRegion::I2c { index, offset, .. } => {
                 let i2c = self.i2c_mut(index);
-                Some(if offset == IC_DATA_CMD {
+                let value = if offset == IC_DATA_CMD {
                     i2c.read_data_cmd()
                 } else if i2c_offset_has_read_side_effect(offset) {
                     i2c.read_clear(offset)
                 } else {
                     i2c.read(offset)
-                })
+                };
+                if i2c_offset_has_read_side_effect(offset) {
+                    self.sync_i2c(tick.0)
+                }
+                Some(value)
             }
             MmioRegion::Adc { offset, .. } => Some(self.adc.read(offset)),
             MmioRegion::Pwm { offset, .. } => {
@@ -101,6 +105,7 @@ impl Peripherals {
                         write_kind.apply(i2c.read(offset), value)
                     };
                 i2c.write(offset, effective);
+                self.sync_i2c(tick.0);
                 true
             }
             MmioRegion::Adc { offset, write_kind } => {
@@ -140,7 +145,7 @@ impl Peripherals {
     }
 
     /// Native narrow FIFO writes bypass read-modify-write and ignore APB aliases.
-    pub(super) fn apb_write_native(&mut self, region: MmioRegion, value: u32) -> bool {
+    pub(super) fn apb_write_native(&mut self, region: MmioRegion, value: u32, tick: Tick) -> bool {
         match region {
             MmioRegion::Spi {
                 index,
@@ -158,6 +163,7 @@ impl Peripherals {
             } => {
                 self.mark_apb_active();
                 self.i2c_mut(index).write(IC_DATA_CMD, value);
+                self.sync_i2c(tick.0);
                 true
             }
             _ => false,

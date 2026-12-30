@@ -701,6 +701,20 @@ impl UsbHost for PicoSystem {
 /// override another high layer, and release samples low without a pull model.
 /// Duplicate circuit button labels resolve to the first device in graph order.
 impl mimop_core::board_io::BoardInput for PicoSystem {
+    fn i2c_transfer(
+        &mut self,
+        x: mimop_core::board_io::I2cTransfer,
+    ) -> Result<(), mimop_core::board_io::InputError> {
+        let hz = mimop_core::board::BoardSystem::sys_clk_hz(self) as u32;
+        self.system
+            .periph
+            .i2c_bus
+            .input(self.system.current_tick.0, hz, x)
+    }
+    fn take_i2c_result(&mut self) -> Option<mimop_core::board_io::I2cResult> {
+        self.system.periph.i2c_bus.result()
+    }
+
     fn usb(&mut self) -> Option<&mut dyn mimop_core::usb::UsbHost> {
         Some(self)
     }

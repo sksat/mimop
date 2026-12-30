@@ -344,6 +344,8 @@ fn dma_i2c0_tx_rx_uses_enable_and_dma_cr() {
         2,
         1 | (1 << 4) | ((DREQ_I2C0_TX as u32) << 17),
     );
+    const IC_DMA_TDLR: u32 = 0x8c;
+    sys.periph.i2c0.write(IC_DMA_TDLR, 1);
     sys.periph.i2c0.write(0x88, 3);
     sys.step_one();
     assert_eq!(sys.dma.read_reg(8), 2);

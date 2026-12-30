@@ -85,6 +85,7 @@ pub struct Peripherals {
     pub spi1: Spi,
     pub i2c0: I2c,
     pub i2c1: I2c,
+    pub i2c_bus: mimop_peripheral_ip::dw_apb_i2c::network::Network,
     pub pio0: PioBlock,
     pub pio1: PioBlock,
     pub pwm: Pwm,
@@ -156,6 +157,7 @@ impl mimop_core::state::RestoreState for Peripherals {
             spi1,
             i2c0,
             i2c1,
+            i2c_bus,
             pio0,
             pio1,
             pwm,
@@ -176,9 +178,9 @@ impl mimop_core::state::RestoreState for Peripherals {
         } = self;
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(
-            syscfg, tbman, sio, timer, adc, uart0, uart1, spi0, spi1, i2c0, i2c1, pio0, pio1, pwm,
-            rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, usb, watchdog, leniency, psm, resets,
-            vreg
+            syscfg, tbman, sio, timer, adc, uart0, uart1, spi0, spi1, i2c0, i2c1, i2c_bus, pio0,
+            pio1, pwm, rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, usb, watchdog, leniency, psm,
+            resets, vreg
         );
         for stub in stubs {
             mimop_core::state::RestoreState::validate_restored(stub)?;
@@ -203,6 +205,7 @@ impl mimop_core::state::RestoreState for Peripherals {
             spi1,
             i2c0,
             i2c1,
+            i2c_bus,
             pio0,
             pio1,
             pwm,
@@ -223,9 +226,9 @@ impl mimop_core::state::RestoreState for Peripherals {
         } = self;
         macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::rebuild_caches($item);)+ }; }
         rebuild!(
-            syscfg, tbman, sio, timer, adc, uart0, uart1, spi0, spi1, i2c0, i2c1, pio0, pio1, pwm,
-            rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, usb, watchdog, leniency, psm, resets,
-            vreg
+            syscfg, tbman, sio, timer, adc, uart0, uart1, spi0, spi1, i2c0, i2c1, i2c_bus, pio0,
+            pio1, pwm, rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, usb, watchdog, leniency, psm,
+            resets, vreg
         );
         for stub in stubs {
             mimop_core::state::RestoreState::rebuild_caches(stub);
@@ -234,6 +237,16 @@ impl mimop_core::state::RestoreState for Peripherals {
 }
 
 impl Peripherals {
+    fn sync_i2c(&mut self, now: u64) {
+        const FUNCSEL_I2C: u8 = 3;
+        self.i2c_bus.sync(
+            now,
+            self.io_bank0.func_mask(FUNCSEL_I2C),
+            &mut self.i2c0,
+            &mut self.i2c1,
+        );
+    }
+
     fn update_uart_clock(&mut self, now: u64) {
         let ctrl = self.clocks.read(0x48);
         self.uart_clock_refresh_at =
@@ -594,18 +607,16 @@ fn assemble_dreq_from(periph: &Peripherals) -> u64 {
     // TX DREQ and let DMA push IC_DATA_CMD writes that write_data_cmd() then
     // drops. (RP2040 Datasheet §2.5.3.1, DREQ table: I2C0_TX=32, I2C0_RX=33,
     // I2C1_TX=34, I2C1_RX=35.)
-    if periph.i2c0.is_enabled() && periph.i2c0.tx_dma_enabled() && periph.i2c0.tx_space_available()
-    {
+    if periph.i2c0.tx_request() {
         dreq |= 1 << 32;
     }
-    if periph.i2c0.is_enabled() && periph.i2c0.rx_dma_enabled() && periph.i2c0.rx_available() {
+    if periph.i2c0.rx_request() {
         dreq |= 1 << 33;
     }
-    if periph.i2c1.is_enabled() && periph.i2c1.tx_dma_enabled() && periph.i2c1.tx_space_available()
-    {
+    if periph.i2c1.tx_request() {
         dreq |= 1 << 34;
     }
-    if periph.i2c1.is_enabled() && periph.i2c1.rx_dma_enabled() && periph.i2c1.rx_available() {
+    if periph.i2c1.rx_request() {
         dreq |= 1 << 35;
     }
     // UART DREQs require UARTDMACR's direction enable as well as FIFO state.
@@ -649,22 +660,10 @@ fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
         21 => periph.uart0.rx_dma_enabled() && periph.uart0.rx_available(),
         22 => periph.uart1.tx_dma_enabled() && periph.uart1.tx_space_available(),
         23 => periph.uart1.rx_dma_enabled() && periph.uart1.rx_available(),
-        32 => {
-            periph.i2c0.is_enabled()
-                && periph.i2c0.tx_dma_enabled()
-                && periph.i2c0.tx_space_available()
-        }
-        33 => {
-            periph.i2c0.is_enabled() && periph.i2c0.rx_dma_enabled() && periph.i2c0.rx_available()
-        }
-        34 => {
-            periph.i2c1.is_enabled()
-                && periph.i2c1.tx_dma_enabled()
-                && periph.i2c1.tx_space_available()
-        }
-        35 => {
-            periph.i2c1.is_enabled() && periph.i2c1.rx_dma_enabled() && periph.i2c1.rx_available()
-        }
+        32 => periph.i2c0.tx_request(),
+        33 => periph.i2c0.rx_request(),
+        34 => periph.i2c1.tx_request(),
+        35 => periph.i2c1.rx_request(),
         36 => periph.adc.dreq_asserted(),
         _ => false,
     }
@@ -2731,6 +2730,7 @@ impl Rp2040System {
                 spi1: Spi::new(),
                 i2c0: I2c::new(),
                 i2c1: I2c::new(),
+                i2c_bus: Default::default(),
                 pio0: PioBlock::new(),
                 pio1: PioBlock::new(),
                 pwm: Pwm::new(),
@@ -3411,6 +3411,13 @@ impl Rp2040System {
         self.settle_pio_irqs();
         self.settle_spi_irqs();
         self.settle_uart_irqs();
+        if self.periph.i2c_bus.due() <= self.current_tick.0 {
+            self.periph.sync_i2c(self.current_tick.0);
+            if let Some(reason) = &self.periph.i2c_bus.unsupported {
+                self.halted = true;
+                self.halt_reason = Some(reason.clone());
+            }
+        }
         self.settle_i2c_irqs();
         self.settle_adc_irqs();
         if self.periph.usb.due <= current_tick.0 {
@@ -4536,7 +4543,10 @@ impl Rp2040System {
             end = end.min(now.saturating_add(steps.saturating_sub(1)));
         }
 
-        end = end.min(self.next_system_deadline).min(self.periph.usb.due);
+        end = end
+            .min(self.next_system_deadline)
+            .min(self.periph.usb.due)
+            .min(self.periph.i2c_bus.due());
         let pio_irq_routed =
             self.periph.pio0.has_irq_enabled() || self.periph.pio1.has_irq_enabled();
         let pio_due = [self.periph.pio0.next_due(), self.periph.pio1.next_due()];
@@ -6893,6 +6903,7 @@ impl<'a> SystemBus<'a> {
                     &mut self.periph.i2c1
                 };
                 i2c.write(IC_DATA_CMD, value);
+                self.periph.sync_i2c(self.current_tick.0);
                 true
             }
             // PIO TXF0-TXF3 (0x010..=0x01C)
@@ -7014,9 +7025,13 @@ impl<'a> SystemBus<'a> {
                     &mut self.periph.i2c1
                 };
                 if offset == IC_DATA_CMD {
-                    Some(i2c.read_data_cmd())
+                    let value = i2c.read_data_cmd();
+                    self.periph.sync_i2c(self.current_tick.0);
+                    Some(value)
                 } else if i2c_offset_has_read_side_effect(offset) {
-                    Some(i2c.read_clear(offset))
+                    let value = i2c.read_clear(offset);
+                    self.periph.sync_i2c(self.current_tick.0);
+                    Some(value)
                 } else {
                     Some(i2c.read(offset))
                 }
@@ -7196,6 +7211,7 @@ impl<'a> SystemBus<'a> {
                         write_kind.apply(i2c.read(offset), value)
                     };
                 i2c.write(offset, effective);
+                self.periph.sync_i2c(self.current_tick.0);
                 true
             }
             MmioRegion::Other { addr, write_kind } => {
@@ -7207,6 +7223,9 @@ impl<'a> SystemBus<'a> {
                             addr,
                             write_kind.apply(self.periph.io_bank0.read(addr), value),
                         );
+                    }
+                    if self.periph.i2c_bus.wired() {
+                        self.periph.sync_i2c(self.current_tick.0);
                     }
                     self.effects.gpio_dirty = true;
                     return true;
@@ -7426,7 +7445,9 @@ const SPI_DR_OFFSET: u32 = 0x008;
 fn i2c_offset_has_read_side_effect(offset: u32) -> bool {
     // IC_DATA_CMD (0x10): destructive RX FIFO pop.
     // IC_CLR_INTR (0x40) .. IC_CLR_GEN_CALL (0x68): clear-on-read.
-    offset == IC_DATA_CMD || (0x40..=0x68).contains(&offset)
+    offset == IC_DATA_CMD
+        || offset == mimop_peripheral_ip::dw_apb_i2c::IC_CLR_RESTART_DET
+        || (0x40..=0x68).contains(&offset)
 }
 
 /// Decode an MMIO address into its region + register offset + atomic-alias

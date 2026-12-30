@@ -1,40 +1,11 @@
 //! Synopsys DesignWare APB I2C (DW_apb_i2c, v2.01+).
 //!
-//! License IP used identically in RP2040 (I2C0/I2C1), RP2350, and many other
-//! SoCs (Intel SoCs, Rockchip, SiFive, StarFive). This module provides a pure
-//! register-level model of CPU-polled master operation: TX/RX FIFO state,
-//! IC_DATA_CMD command queueing, status flags, interrupt raw/mask/clear, and
-//! DMA DREQ signaling. SoC concerns (base address routing, APB alias RMW, host
-//! I/O wrappers, scheduler integration) belong in the SoC crate.
-//!
-//! The model is "master-only, immediate-transfer at the model layer": writing a
-//! WRITE command queues a byte into the TX FIFO; writing a READ command queues a
-//! read request that, when serviced, pulls a byte from an injectable response
-//! source into the RX FIFO. Bit-level SCL/SDA timing is handled at the SoC
-//! scheduler layer via [`I2c::transfer_cycles`]; the model itself does not gate
-//! on virtual time so that pure unit tests stay deterministic and timing-free.
-//!
-//! Implemented registers (offsets from the I2C base; DW_apb_i2c memory map):
-//! - IC_CON           (0x00): MASTER_MODE, SPEED, IC_RESTART_EN, IC_SLAVE_DISABLE, ...
-//! - IC_TAR           (0x04): target address (master)
-//! - IC_SAR           (0x08): slave address
-//! - IC_DATA_CMD      (0x10): `DAT[7:0]` + `CMD[8]` (1=read) + `STOP[9]` + `RESTART[10]`
-//! - IC_SS_SCL_HCNT   (0x14) / IC_SS_SCL_LCNT (0x18): standard-speed SCL counts
-//! - IC_FS_SCL_HCNT   (0x1c) / IC_FS_SCL_LCNT (0x20): fast-speed SCL counts
-//! - IC_INTR_STAT     (0x2c): masked interrupt status (RO)
-//! - IC_INTR_MASK     (0x30): interrupt mask
-//! - IC_RAW_INTR_STAT (0x34): raw interrupt status (RO)
-//! - IC_RX_TL         (0x38) / IC_TX_TL (0x3c): RX/TX FIFO thresholds
-//! - IC_CLR_INTR      (0x40): clear all software-clearable interrupts (RO read)
-//! - IC_CLR_* (0x44..0x68): per-source interrupt clears (RO read, clear on read)
-//! - IC_ENABLE        (0x6c): ENABLE
-//! - IC_STATUS        (0x70): ACTIVITY, TFE, TFNF, RFNE, RFF, MST_ACTIVITY (RO)
-//! - IC_TXFLR         (0x74) / IC_RXFLR (0x78): TX/RX FIFO levels (RO)
-//! - IC_SDA_HOLD      (0x7c): SDA hold time
-//! - IC_TX_ABRT_SOURCE(0x80): transmit abort source (RO)
-//! - IC_DMA_CR        (0x88): RDMAE / TDMAE
-//! - IC_ENABLE_STATUS (0x9c): IC_EN status (RO)
-//! - IC_COMP_PARAM_1 / VERSION / TYPE (0xf4/0xf8/0xfc): identification (RO)
+//! Timed operations use the SoC-owned [network::Network].
+//! Register semantics follow RP2040 §4.3.17 and RP2350 §12.2.17.
+pub mod network;
+mod target;
+#[cfg(test)]
+mod timed_tests;
 
 use std::collections::VecDeque;
 
@@ -98,15 +69,8 @@ const CMD_STOP: u32 = 1 << 9; // issue STOP after this byte
 const CMD_RESTART: u32 = 1 << 10; // issue RESTART before this byte
 
 const ENABLE_EN: u32 = 1 << 0;
-/// ABORT: software-issued bus abort request. On real hardware this stays set
-/// until the in-flight abort completes, then auto-clears. We model the abort
-/// as instantaneous (the model has no bit-level FSM): writing ABORT=1 flushes
-/// the TX command FIFO, latches IC_TX_ABRT_SOURCE.ABRT_USER_ABRT, raises the
-/// TX_ABRT interrupt, and the bit is immediately auto-cleared on read-back.
+// RP2040 §4.3.10.4 and RP2350 §12.2.10.4 keep ABORT asserted through STOP.
 const ENABLE_ABORT: u32 = 1 << 1;
-/// TX_CMD_BLOCK: prevents the master from issuing any new I2C commands.
-/// We model storage + read-back only; the gating effect on the master FSM is
-/// not modeled (see knownLimitations).
 const ENABLE_TX_CMD_BLOCK: u32 = 1 << 2;
 const ENABLE_MASK: u32 = ENABLE_EN | ENABLE_ABORT | ENABLE_TX_CMD_BLOCK;
 
@@ -141,15 +105,28 @@ pub const INT_STOP_DET: u32 = 1 << 9;
 pub const INT_START_DET: u32 = 1 << 10;
 /// General call received.
 pub const INT_GEN_CALL: u32 = 1 << 11;
-const INT_ALL_MASK: u32 = 0xFFF;
+pub const INT_RESTART_DET: u32 = 1 << 12;
+const INT_ALL_MASK: u32 = 0x1fff;
+pub const IC_CLR_RESTART_DET: u32 = 0xa8;
+const IC_SLV_DATA_NACK_ONLY: u32 = 0x84;
+const IC_DMA_TDLR: u32 = 0x8c;
+const IC_DMA_RDLR: u32 = 0x90;
+const STATUS_SLV_ACTIVITY: u32 = 1 << 6;
+const CON_STOP_DET_IFADDRESSED: u32 = 1 << 7;
+const CON_RX_FIFO_FULL_HLD_CTRL: u32 = 1 << 9;
+const CON_10BIT_MASTER: u32 = 1 << 4;
+const CON_10BIT_SLAVE: u32 = 1 << 3;
+const TAR_SPECIAL: u32 = 1 << 11;
+const TAR_GC_OR_START: u32 = 1 << 10;
+const ABRT_SLVFLUSH_TXFIFO: u32 = 1 << 13;
+const ABRT_SLVRD_INTX: u32 = 1 << 15;
+const ABRT_7B_ADDR_NOACK: u32 = 1;
+const ABRT_TXDATA_NOACK: u32 = 1 << 3;
+const TX_FLUSH_SHIFT: u32 = 23;
 
 /// ABRT_USER_ABRT (bit 16): master aborted by software writing IC_ENABLE.ABORT.
 pub const ABRT_USER_ABRT: u32 = 1 << 16;
 
-/// IC_INTR_MASK reset value: RX_FULL, RX_OVER, RX_UNDER, TX_OVER, TX_EMPTY,
-/// TX_ABRT, RD_REQ, RX_DONE, ACTIVITY, STOP/START_DET, GEN_CALL all enabled
-/// (DW_apb_i2c reset 0x8FF; RP2040 reset 0x8FF). We keep the upper bits we
-/// model: 0x8FF maps to our 12-bit space.
 const INTR_MASK_RESET: u32 = 0x8FF;
 
 const DMA_RDMAE: u32 = 1 << 0; // receive DMA enable
@@ -200,7 +177,7 @@ pub enum Cmd {
     Read(ReadRequest),
 }
 
-/// Synopsys DW_apb_i2c register-level model (master operation).
+/// Synopsys DW_apb_i2c register-level model.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct I2c {
     /// Ordered TX command FIFO: a single hardware FIFO mixing write and read
@@ -217,6 +194,9 @@ pub struct I2c {
     rx_tl: u32,
     tx_tl: u32,
     dma_cr: u32,
+    dma_tx: u32,
+    dma_rx: u32,
+    nack: bool,
     sda_hold: u32,
     ss_scl_hcnt: u32,
     ss_scl_lcnt: u32,
@@ -227,8 +207,6 @@ pub struct I2c {
     raw_latched: u32,
     /// IC_TX_ABRT_SOURCE latch (cleared by reading IC_CLR_TX_ABRT).
     tx_abrt_source: u32,
-    /// Sticky activity bit: set once a transfer is queued, cleared on
-    /// IC_CLR_ACTIVITY when idle.
     activity: bool,
 }
 
@@ -238,7 +216,7 @@ impl Default for I2c {
             tx_fifo: VecDeque::new(),
             rx_fifo: VecDeque::new(),
             con: CON_RESET,
-            tar: 0,
+            tar: 0x55,
             sar: 0x055, // DW_apb_i2c reset for IC_SAR
             enable: 0,
             intr_mask: INTR_MASK_RESET,
@@ -246,6 +224,9 @@ impl Default for I2c {
             rx_tl: 0,
             tx_tl: 0,
             dma_cr: 0,
+            dma_tx: 0,
+            dma_rx: 0,
+            nack: false,
             sda_hold: 1,
             // DW_apb_i2c reset SCL counts (RP2040 reset values).
             ss_scl_hcnt: 0x0028,
@@ -260,6 +241,34 @@ impl Default for I2c {
 }
 
 impl I2c {
+    fn abort_fifo(&mut self, source: u32) {
+        self.set_tx_abort(source | ((self.tx_level() as u32) << TX_FLUSH_SHIFT))
+    }
+    fn unsupported_mode(&self) -> Option<&'static str> {
+        if self.con & (CON_10BIT_MASTER | CON_10BIT_SLAVE) != 0 {
+            return Some("I2C 10-bit addressing");
+        }
+        if self.is_master() && self.tar & TAR_SPECIAL != 0 {
+            return Some(if self.tar & TAR_GC_OR_START != 0 {
+                "I2C START byte"
+            } else {
+                "I2C general call"
+            });
+        }
+        if self.is_master() && self.target_address() == 0 && self.peek_cmd().is_some() {
+            return Some("I2C general call");
+        }
+        None
+    }
+    pub fn tx_request(&self) -> bool {
+        self.is_enabled()
+            && self.tx_dma_enabled()
+            && self.tx_level() <= self.dma_tx as usize
+            && self.raw_latched & INT_TX_ABRT == 0
+    }
+    pub fn rx_request(&self) -> bool {
+        self.is_enabled() && self.rx_dma_enabled() && self.rx_level() > self.dma_rx as usize
+    }
     pub fn new() -> Self {
         Self::default()
     }
@@ -395,8 +404,12 @@ impl I2c {
             s |= STATUS_RFF;
         }
         // Master FSM active while there is outstanding work to transmit.
-        if self.tx_level() > 0 {
-            s |= STATUS_MST_ACTIVITY;
+        if self.activity {
+            s |= if self.is_master() {
+                STATUS_MST_ACTIVITY
+            } else {
+                STATUS_SLV_ACTIVITY
+            };
         }
         s
     }
@@ -431,6 +444,9 @@ impl I2c {
             IC_RXFLR => self.rx_fifo.len() as u32,
             IC_SDA_HOLD => self.sda_hold,
             IC_TX_ABRT_SOURCE => self.tx_abrt_source,
+            IC_DMA_TDLR => self.dma_tx,
+            IC_DMA_RDLR => self.dma_rx,
+            IC_SLV_DATA_NACK_ONLY => self.nack as u32,
             IC_DMA_CR => self.dma_cr,
             IC_ENABLE_STATUS => self.enable & ENABLE_EN,
             IC_COMP_PARAM_1 => COMP_PARAM_1,
@@ -483,6 +499,10 @@ impl I2c {
                 self.raw_latched &= !INT_TX_OVER;
                 pre
             }
+            IC_CLR_RESTART_DET => {
+                self.raw_latched &= !INT_RESTART_DET;
+                (raw & INT_RESTART_DET) >> 12
+            }
             IC_CLR_RD_REQ => {
                 let pre = (raw & INT_RD_REQ) >> 5;
                 self.raw_latched &= !INT_RD_REQ;
@@ -502,8 +522,7 @@ impl I2c {
             IC_CLR_ACTIVITY => {
                 let pre = (raw & INT_ACTIVITY) >> 8;
                 // ACTIVITY clears only when the bus is idle.
-                if self.tx_level() == 0 {
-                    self.activity = false;
+                if !self.activity {
                     self.raw_latched &= !INT_ACTIVITY;
                 }
                 pre
@@ -540,7 +559,7 @@ impl I2c {
             }
             IC_TAR => {
                 if !self.is_enabled() {
-                    self.tar = value & 0x3FF;
+                    self.tar = value & 0xfff;
                 }
             }
             IC_SAR => {
@@ -558,26 +577,27 @@ impl I2c {
             IC_INTR_MASK => self.intr_mask = value & INT_ALL_MASK,
             IC_RX_TL => self.rx_tl = value & 0xFF,
             IC_TX_TL => self.tx_tl = value & 0xFF,
+            IC_DMA_TDLR => self.dma_tx = value & 15,
+            IC_DMA_RDLR => self.dma_rx = value & 15,
+            IC_SLV_DATA_NACK_ONLY if !self.is_enabled() => self.nack = value & 1 != 0,
             IC_ENABLE => {
-                // Preserve ENABLE and TX_CMD_BLOCK so firmware can read them
-                // back; the TX_CMD_BLOCK gating effect on the master FSM is
-                // not modeled (see the module-level note).
-                self.enable = value & ENABLE_MASK;
-                // ABORT (bit 1): software-issued bus abort. We model the
-                // abort as instantaneous: flush the TX command FIFO, latch
-                // ABRT_USER_ABRT in IC_TX_ABRT_SOURCE, raise TX_ABRT, and
-                // auto-clear the ABORT bit (real hardware self-clears once
-                // the abort completes — for the model that is "now").
-                if value & ENABLE_ABORT != 0 {
-                    self.tx_fifo.clear();
-                    self.tx_abrt_source |= ABRT_USER_ABRT;
-                    self.raw_latched |= INT_TX_ABRT;
-                    self.enable &= !ENABLE_ABORT;
-                }
-                // Disabling aborts and flushes the FIFOs (DW_apb_i2c behavior).
+                let abort = if self.is_enabled() && self.is_master() {
+                    (self.enable | value) & ENABLE_ABORT
+                } else {
+                    0
+                };
+                let block = if self.is_master() && (self.activity || self.tx_level() != 0) {
+                    self.enable & value & ENABLE_TX_CMD_BLOCK
+                } else {
+                    value & ENABLE_TX_CMD_BLOCK
+                };
+                self.enable = (value & ENABLE_EN) | block | abort;
                 if !self.is_enabled() {
                     self.tx_fifo.clear();
                     self.rx_fifo.clear();
+                    self.activity = false;
+                    self.tx_abrt_source = 0;
+                    self.raw_latched &= !INT_ACTIVITY;
                 }
             }
             IC_SDA_HOLD => self.sda_hold = value & 0x00FF_FFFF,
@@ -592,14 +612,19 @@ impl I2c {
     /// latches TX_OVER.
     fn write_data_cmd(&mut self, value: u32) {
         // Writes to IC_DATA_CMD only take effect when enabled.
-        if !self.is_enabled() {
+        if !self.is_enabled() || self.raw_latched & INT_TX_ABRT != 0 {
             return;
         }
         if self.tx_level() >= FIFO_DEPTH {
             self.raw_latched |= INT_TX_OVER;
             return;
         }
-        self.activity = true;
+        if self.is_master() {
+            self.activity = self.enable & ENABLE_TX_CMD_BLOCK == 0
+        } else if value & CMD_READ != 0 {
+            self.abort_fifo(ABRT_SLVRD_INTX);
+            return;
+        }
         let restart = value & CMD_RESTART != 0;
         let stop = value & CMD_STOP != 0;
         // Push onto the single ordered command FIFO so write/read program order
@@ -656,6 +681,9 @@ impl I2c {
                 out.push(b);
             }
         }
+        if self.tx_fifo.is_empty() {
+            self.activity = false;
+        }
         out
     }
 
@@ -698,6 +726,7 @@ impl I2c {
     /// Latch a transmit-abort with the given IC_TX_ABRT_SOURCE bits. Flushes
     /// the TX FIFO (real hardware empties TX on abort) and asserts TX_ABRT.
     pub fn set_tx_abort(&mut self, source: u32) {
+        self.rx_fifo.clear();
         self.tx_abrt_source = source;
         self.raw_latched |= INT_TX_ABRT;
         self.tx_fifo.clear();
@@ -728,11 +757,11 @@ impl InterruptSource for I2c {
 
 impl DreqSource for I2c {
     fn tx_dreq(&self) -> bool {
-        self.tx_dma_enabled() && self.tx_space_available()
+        self.tx_request()
     }
 
     fn rx_dreq(&self) -> bool {
-        self.rx_dma_enabled() && self.rx_available()
+        self.rx_request()
     }
 }
 
@@ -1223,9 +1252,6 @@ mod tests {
 
     #[test]
     fn enable_register_preserves_tx_cmd_block() {
-        // ENABLE and TX_CMD_BLOCK are persistent control bits. (ABORT is
-        // self-clearing — see `enable_abort_auto_clears` below for its
-        // semantics, which differ from these two.)
         let mut i2c = I2c::new();
         i2c.write(IC_ENABLE, ENABLE_EN);
         assert!(i2c.is_enabled(), "ENABLE bit honored");
@@ -1259,81 +1285,13 @@ mod tests {
         assert_eq!(i2c.tx_level(), 0, "disable flushes TX FIFO");
     }
 
-    /// Writing IC_ENABLE.ABORT=1 aborts the in-flight transaction:
-    /// flushes the TX command FIFO, latches ABRT_USER_ABRT in
-    /// IC_TX_ABRT_SOURCE, raises the TX_ABRT interrupt, and the ABORT bit
-    /// auto-clears (it is read back as 0).
     #[test]
-    fn enable_abort_aborts_transaction() {
-        let mut i2c = I2c::new();
-        enable(&mut i2c);
-        // Queue some in-flight commands.
-        i2c.write(IC_DATA_CMD, 0xAA);
-        i2c.write(IC_DATA_CMD, 0xBB | CMD_STOP);
-        assert_eq!(i2c.tx_level(), 2, "transaction in flight");
-
-        // Software issues abort: must preserve ENABLE.
-        i2c.write(IC_ENABLE, ENABLE_EN | ENABLE_ABORT);
-        assert!(i2c.is_enabled(), "ENABLE preserved across abort");
-        assert_eq!(
-            i2c.read(IC_ENABLE) & ENABLE_ABORT,
-            0,
-            "ABORT auto-clears (self-clearing in hardware)"
-        );
-
-        // TX FIFO emptied by the abort.
-        assert_eq!(i2c.tx_level(), 0, "TX command queue flushed");
-
-        // ABRT_USER_ABRT latched in IC_TX_ABRT_SOURCE.
-        assert_eq!(
-            i2c.read(IC_TX_ABRT_SOURCE) & ABRT_USER_ABRT,
-            ABRT_USER_ABRT,
-            "ABRT_USER_ABRT latched on user abort"
-        );
-
-        // TX_ABRT raw interrupt asserted; surfaces in INTR_STAT through the
-        // default mask (TX_ABRT is enabled in INTR_MASK_RESET).
-        assert!(
-            i2c.raw_intr_stat() & INT_TX_ABRT != 0,
-            "TX_ABRT raw interrupt latched"
-        );
-        assert!(
-            i2c.intr_stat() & INT_TX_ABRT != 0,
-            "TX_ABRT masked interrupt asserted (default mask enables it)"
-        );
-
-        // Clearing TX_ABRT via IC_CLR_TX_ABRT also clears the source register.
-        i2c.read_clear(IC_CLR_TX_ABRT);
-        assert_eq!(i2c.raw_intr_stat() & INT_TX_ABRT, 0);
-        assert_eq!(i2c.read(IC_TX_ABRT_SOURCE), 0);
+    fn abort_requires_prior_enable() {
+        let mut i = I2c::new();
+        i.write(IC_ENABLE, ENABLE_ABORT | ENABLE_EN);
+        assert_eq!(i.read(IC_ENABLE), ENABLE_EN);
+        assert_eq!(i.read(IC_TX_ABRT_SOURCE), 0);
     }
-
-    /// Writing ABORT alone (without ENABLE) still triggers the abort effects;
-    /// the model treats ABORT as edge-triggered on write.
-    #[test]
-    fn enable_abort_without_en_still_aborts() {
-        let mut i2c = I2c::new();
-        enable(&mut i2c);
-        i2c.write(IC_DATA_CMD, 0x11);
-        // Write ABORT but clear ENABLE: the disable path also flushes the
-        // FIFO, but the ABORT-specific side effects (ABRT_USER_ABRT,
-        // TX_ABRT) must still fire.
-        i2c.write(IC_ENABLE, ENABLE_ABORT);
-        assert!(!i2c.is_enabled(), "EN cleared");
-        assert_eq!(
-            i2c.read(IC_ENABLE),
-            0,
-            "ABORT auto-cleared and EN cleared by the same write"
-        );
-        assert_eq!(i2c.tx_level(), 0, "TX flushed");
-        assert_eq!(
-            i2c.read(IC_TX_ABRT_SOURCE) & ABRT_USER_ABRT,
-            ABRT_USER_ABRT,
-            "ABRT_USER_ABRT latched even when EN was cleared in the same write"
-        );
-        assert!(i2c.raw_intr_stat() & INT_TX_ABRT != 0);
-    }
-
     #[test]
     fn mmio_trait_roundtrip() {
         let mut i2c = I2c::new();
@@ -1379,7 +1337,7 @@ mod irq_enabled_tests {
         }
         // Also reach the sticky sources through their public transitions.
         let mut i2c = I2c::new();
-        i2c.write(IC_ENABLE, ENABLE_ABORT);
+        i2c.set_tx_abort(ABRT_USER_ABRT);
         i2c.set_stop_det();
         assert!(!i2c.is_enabled());
         assert_ne!(i2c.intr_stat(), 0);

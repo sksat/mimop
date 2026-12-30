@@ -6,7 +6,7 @@ use mimop_rp2350::state::Rp2350State;
 use mimop_rp2350::system::Rp2350System;
 
 const BOARD_ID: &str = "xiao-rp2350";
-const SCHEMA_VERSION: u32 = 7;
+const SCHEMA_VERSION: u32 = 8;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BoardState {
@@ -105,7 +105,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 7);
+        assert_eq!(SCHEMA_VERSION, 8);
         let bytes = XiaoRp2350System::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -113,7 +113,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "62576144d7f98abb43b7f1dead404c2e392729fd5c2fb6180a6a2d3da0a3bd17",
+            hash, "d394eb577533a2dfa596d5b610334544e5c4d2a46d9abce5161597f4e0356ee0",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }
@@ -135,7 +135,7 @@ mod format_tests {
     }
     #[test]
     fn exercised_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 7);
+        assert_eq!(SCHEMA_VERSION, 8);
         let mut board = XiaoRp2350System::new();
         let base = 0x2000_0100;
         board
@@ -154,7 +154,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "ac1d396c2ab144ed5b298b334780b9af6a1f870e0730178eddc8b87ee5e67d72",
+            hash, "0471625e0735840509f950e522591bb72ab58f37e2d6260eeeee101b06cff68f",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump the SoC and board SCHEMA_VERSION; then update this hash."
         );
     }

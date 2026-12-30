@@ -154,9 +154,11 @@ impl Rp2350System {
         }
         if peripherals & (1 << 4) != 0 {
             p.i2c0 = I2c::new();
+            p.i2c_bus.reset_controller(0, now.0);
         }
         if peripherals & (1 << 5) != 0 {
             p.i2c1 = I2c::new();
+            p.i2c_bus.reset_controller(1, now.0);
         }
         if peripherals & (1 << 18) != 0 {
             p.spi0 = Spi::new();
