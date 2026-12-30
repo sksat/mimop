@@ -152,7 +152,7 @@ const catalog = [
     id: "dma-cpu-gamepico",
     boards: ["pico"],
     title: "DMA Pico game console",
-    description: "Run the dma-cpu game menu on SPI0 (mode 3). Focus the controls for arrows and WASD. RP2040 pull-ups, WS2811 lights and I2S audio are unavailable.",
+    description: "Run the dma-cpu game menu on SPI0 (mode 3). Focus the controls for arrows and WASD. WS2811 lights and I2S audio are unavailable.",
     devices: ["st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21"],
     controls: [
       "joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A",

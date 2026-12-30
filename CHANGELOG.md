@@ -18,7 +18,7 @@ All crates in the workspace share one version and are released together.
 - Open browser samples with their wiring, view an ST7789 and operate GPIO
   buttons and joysticks with touch or keyboard. The CLI accepts the same
   controls with `--device`. The optional DMA Pico sample shows the game
-  menu. RP2040 internal pull-ups, WS2811 and I2S audio remain unavailable.
+  menu. WS2811 and I2S audio remain unavailable.
 
 - The browser supports the nRF52840 DK and Seeed XIAO nRF52840 with
   interactive boards, RTT and defmt output, Embassy samples and saved states.

@@ -51,9 +51,7 @@ the keyboard. The first joystick uses the arrow keys and Enter or Space.
 The second uses WASD and F. Pausing releases held controls. Share includes
 the wiring, and recorded GPIO inputs can be exported as a scenario.
 
-**RP2040 limitation.** A released pin can still read low because internal
-pull-ups are not modeled. GamePico cannot reliably distinguish presses from
-releases. WS2811 lights and I2S audio are unavailable.
+WS2811 lights and I2S audio are unavailable.
 
 Use the same control descriptions with the CLI to check the wiring.
 
