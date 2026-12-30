@@ -109,6 +109,13 @@ impl Master {
             _ => None,
         }
     }
+    fn pending(&self) -> bool {
+        if self.reading {
+            self.rx.pending()
+        } else {
+            self.tx.pending()
+        }
+    }
     fn schedule(&mut self, c: &Context) -> Option<()> {
         self.due = Some(c.now + self.period()?);
         Some(())
@@ -163,7 +170,7 @@ impl Master {
         let byte = if self.mode == 1 {
             self.txd.take()?
         } else if self.tx.pending() {
-            let b = c.ram[self.tx.next()];
+            let b = c.ram[self.tx.next()?];
             if !self.tx.pending() {
                 self.emit(c, 0x120)
             }
@@ -184,7 +191,7 @@ impl Master {
             return Some(());
         }
         if self.rx.pending() {
-            c.ram[self.rx.next()] = self.rxd;
+            c.ram[self.rx.next()?] = self.rxd;
             if !self.rx.pending() {
                 self.emit(c, 0x110)
             }
@@ -219,19 +226,13 @@ impl Master {
             if self.mode == 5 && !read && self.txd.is_none() {
                 return Some(());
             }
-            if self.mode == 5
-                || if read {
-                    self.rx.pending()
-                } else {
-                    self.tx.pending()
-                }
-            {
+            if self.mode == 5 || self.pending() {
                 return self.schedule(c);
             }
         } else if read {
             self.rxd = self.i2c.read();
             if self.mode == 6 {
-                c.ram[self.rx.next()] = self.rxd
+                c.ram[self.rx.next()?] = self.rxd
             }
             self.i2c.master_ack(if self.mode == 5 {
                 self.shorts & 2 == 0
@@ -242,7 +243,7 @@ impl Master {
             let b = if self.mode == 5 {
                 self.txd.take()?
             } else {
-                c.ram[self.tx.next()]
+                c.ram[self.tx.next()?]
             };
             if !self.i2c.write(b) {
                 self.nack(c, 4);
@@ -259,11 +260,7 @@ impl Master {
             } else if read {
                 self.schedule(c)?
             }
-        } else if if read {
-            self.rx.pending()
-        } else {
-            self.tx.pending()
-        } {
+        } else if self.pending() {
             self.schedule(c)?
         } else {
             self.emit(c, if read { 0x15c } else { 0x160 });
@@ -289,7 +286,14 @@ impl Master {
                     32 => {
                         if self.suspended {
                             self.suspended = false;
-                            if self.active && (m != 5 || self.reading || self.txd.is_some()) {
+                            if self.active
+                                && (self.addressing
+                                    || match m {
+                                        5 => self.reading || self.txd.is_some(),
+                                        6 => self.pending(),
+                                        _ => true,
+                                    })
+                            {
                                 self.schedule(c)?
                             }
                         }

@@ -110,3 +110,30 @@ fn panel() {
     };
     assert!(d.frame().display_on)
 }
+
+#[test]
+fn legacy_twi() {
+    let mut b = Bus::default();
+    b.master[0].i2c.attach(I2cComponent::register_file(80));
+    program(&mut b, &[(0x500, 5), (0x588, 80), (8, 1), (0x51c, 1)]);
+    finish(&mut b);
+    program(&mut b, &[(0x51c, 42)]);
+    finish(&mut b);
+    program(&mut b, &[(20, 1), (8, 1), (0x51c, 1)]);
+    finish(&mut b);
+    program(&mut b, &[(0x200, 2), (0, 1)]);
+    finish(&mut b);
+    assert_eq!(b.read32(&(), M + 0x518).unwrap(), 42);
+}
+#[test]
+fn spim_suspend() {
+    let mut b = Bus::default();
+    program(
+        &mut b,
+        &[(0x500, 7), (0x544, RAM), (0x548, 2), (16, 1), (28, 1)],
+    );
+    assert_eq!(b.next_event(), None);
+    program(&mut b, &[(32, 1)]);
+    finish(&mut b);
+    assert_eq!(b.read32(&(), M + 0x54c).unwrap(), 2);
+}

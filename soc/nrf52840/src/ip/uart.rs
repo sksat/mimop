@@ -106,7 +106,7 @@ impl Uart {
         let mask = 1 << self.pins[0];
         (
             mask,
-            if self.receiving && self.fifo.len() < 4 {
+            if self.receiving && (self.mode == 4 || self.rx.pending()) && self.fifo.len() < 4 {
                 0
             } else {
                 mask
@@ -151,11 +151,12 @@ impl Uart {
                 self.rx_due = Some(c.now + 1)
             }
         }
+        self.timeout = None;
         self.receiving = true;
         Some(())
     }
     fn stop_rx(&mut self, c: &mut Context) {
-        if self.receiving && self.mode == 8 {
+        if self.receiving && self.mode == 8 && self.rx.pending() {
             self.emit(c, 0x110)
         }
         self.receiving = false;
@@ -179,6 +180,9 @@ impl Uart {
             4 => self.stop_rx(c),
             8 => {
                 if self.mode == 8 {
+                    if self.sending {
+                        return None;
+                    }
                     self.tx.latch()?;
                     self.emit(c, 0x150);
                     if self.tx.count == 0 {
@@ -200,10 +204,10 @@ impl Uart {
                 self.stop_rx(c);
                 self.stop_tx(c)
             }
-            0x2c => {
+            0x2c if !self.receiving => {
                 self.rx.latch()?;
                 while self.rx.pending() && !self.fifo.is_empty() {
-                    c.ram[self.rx.next()] = self.fifo.pop_front()?
+                    c.ram[self.rx.next()?] = self.fifo.pop_front()?
                 }
                 self.emit(c, 0x110)
             }
@@ -212,9 +216,7 @@ impl Uart {
         Some(())
     }
     pub fn accept(&self) -> bool {
-        self.mode != 0
-            && self.pins[3] < 48
-            && (self.receiving || self.mode == 8 && self.events.flags & 16 != 0)
+        self.mode != 0 && self.pins[3] < 48 && self.receiving
     }
     pub fn arrival(&mut self, c: &mut Context, b: u8) {
         if self.fifo.len() == 6 {
@@ -224,7 +226,7 @@ impl Uart {
         }
         self.fifo.push_back(b);
         self.emit(c, 0x108);
-        if self.mode == 8 && self.receiving {
+        if self.mode == 8 && self.receiving && self.rx.pending() {
             self.rx_due.get_or_insert(c.now + 1);
         }
     }
@@ -232,7 +234,7 @@ impl Uart {
         if self.tx_due == Some(c.now) {
             self.tx_due = None;
             let byte = if self.mode == 8 {
-                c.ram[self.tx.next()]
+                c.ram[self.tx.next()?]
             } else {
                 self.holding.take()?
             };
@@ -251,9 +253,8 @@ impl Uart {
         }
         if self.rx_due == Some(c.now) {
             self.rx_due = None;
-            c.ram[self.rx.next()] = self.fifo.pop_front()?;
+            c.ram[self.rx.next()?] = self.fifo.pop_front()?;
             if !self.rx.pending() {
-                self.receiving = false;
                 self.emit(c, 0x110);
                 if self.shorts & 32 != 0 {
                     self.start_rx(c)?
@@ -317,7 +318,13 @@ impl Uart {
             ),
             0x524 if w != Some(0) => reg(&mut self.baud, w),
             0x56c if v & !31 == 0 && matches!(v & 14, 0 | 14) => reg(&mut self.config, w),
-            0x200 if matches!(v, 0 | 8 | 16 | 24 | 32 | 64) => reg(&mut self.shorts, w),
+            0x200
+                if v == 0
+                    || self.mode != 8 && c.base == 0x40002000 && matches!(v, 8 | 16 | 24)
+                    || self.mode != 4 && matches!(v, 32 | 64) =>
+            {
+                reg(&mut self.shorts, w)
+            }
             0x300 if self.mode != 4 => reg(&mut self.events.enabled, w),
             0x304 | 0x308 => self.events.access(o, None, w),
             0x480 => {

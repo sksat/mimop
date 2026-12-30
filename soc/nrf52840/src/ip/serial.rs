@@ -32,10 +32,13 @@ impl Dma {
     pub fn pending(&self) -> bool {
         self.amount < self.count
     }
-    pub fn next(&mut self) -> usize {
+    pub fn next(&mut self) -> Option<usize> {
+        if !self.pending() {
+            return None;
+        }
         let i = self.start + self.amount;
         self.amount += 1;
-        i
+        Some(i)
     }
     pub fn valid(&self) -> bool {
         self.max <= 65535

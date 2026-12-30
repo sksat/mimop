@@ -106,3 +106,37 @@ fn rx_restart() {
     assert_eq!(b.ram[0], 42);
     assert_eq!(read(&mut b, 0x14c), 1);
 }
+
+#[test]
+fn stop_flush_and_overrun() {
+    let mut b = uart();
+    for (o, v) in [(0x534, RAM), (0x538, 2), (0, 1)] {
+        write(&mut b, o, v)
+    }
+    b.receive(0, 7, false);
+    b.advance(1);
+    write(&mut b, 4, 1);
+    assert_eq!(read(&mut b, 0x53c), 1);
+    assert_eq!(read(&mut b, 0x110), 1);
+    assert_eq!(read(&mut b, 0x144), 0);
+    b.advance(641);
+    assert_eq!(read(&mut b, 0x144), 1);
+    write(&mut b, 0x110, 0);
+    write(&mut b, 0x2c, 1);
+    assert_eq!(read(&mut b, 0x110), 1);
+    assert_eq!(read(&mut b, 0x53c), 0);
+    write(&mut b, 0x500, 0);
+    write(&mut b, 0x500, 4);
+    write(&mut b, 0, 1);
+    for byte in 1..=7 {
+        b.receive(0, byte, false);
+    }
+    assert_eq!(read(&mut b, 0x480), 1);
+    write(&mut b, 0x480, 1);
+    assert_eq!(read(&mut b, 0x480), 0);
+    assert_eq!(read(&mut b, 0x518), 1);
+    write(&mut b, 8, 1);
+    write(&mut b, 0x51c, 42);
+    b.advance(1281);
+    assert_eq!(b.uart[0].output, [42]);
+}
