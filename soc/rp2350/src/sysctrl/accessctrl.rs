@@ -85,6 +85,19 @@ impl mimop::state::RestoreState for Accessctrl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // §10.6.2. FORCE_CORE_NS reduces the bus level even for Secure code.
+    #[test]
+    fn forced_core1_dma_permissions() {
+        let mut a = Accessctrl::default();
+        assert_eq!(a.dma_cpu_level(1, Some(true)), Some(3));
+        a.write(4, 0xacce0002, WriteKind::Normal);
+        assert_eq!(a.dma_cpu_level(1, Some(true)), None);
+        a.write(0x44, 0xacce00ff, WriteKind::Normal);
+        assert_eq!(a.dma_cpu_level(1, Some(true)), Some(1));
+        assert_eq!(a.dma_cpu_level(1, Some(false)), Some(0));
+        assert_eq!(a.dma_cpu_level(0, Some(false)), Some(2));
+    }
+
     #[test]
     fn password_cfgreset_and_lock() {
         let mut a = Accessctrl::default();
