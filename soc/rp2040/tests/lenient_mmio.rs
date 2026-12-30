@@ -8,7 +8,7 @@ use mimop_rp2040::system::Rp2040System;
 const PC: u32 = 0x2000_0000;
 const TBMAN: u32 = 0x4006_c000;
 const USB_DPRAM: u32 = 0x5010_0000;
-const XIP_CTRL: u32 = 0x1400_0000;
+const XIP_RESERVED: u32 = 0x1400_0040;
 const STR: u16 = 0x6008;
 const LDR: u16 = 0x6808;
 const STRB: u16 = 0x7008;
@@ -387,15 +387,15 @@ fn usb_dpram_stays_on_the_modelled_path_in_both_policies() {
 #[test]
 fn non_aliased_register_window_keeps_alias_shaped_offsets_distinct() {
     let mut sys = system(MmioPolicy::Lenient);
-    write32(&mut sys, XIP_CTRL, 0x1122_3344);
-    write8(&mut sys, XIP_CTRL + 0x2001, 0xa5);
+    write32(&mut sys, XIP_RESERVED, 0x1122_3344);
+    write8(&mut sys, XIP_RESERVED + 0x2001, 0xa5);
 
-    assert_eq!(read32(&mut sys, XIP_CTRL), 0x1122_3344);
-    assert_eq!(read32(&mut sys, XIP_CTRL + 0x2000), 0x0000_a500);
+    assert_eq!(read32(&mut sys, XIP_RESERVED), 0x1122_3344);
+    assert_eq!(read32(&mut sys, XIP_RESERVED + 0x2000), 0x0000_a500);
     let warnings = sys.lenient_mmio_warnings();
     assert_eq!(warnings.len(), 2);
-    assert!(warnings[0].contains("register 0x14000000"));
-    assert!(warnings[1].contains("register 0x14002000"));
+    assert!(warnings[0].contains("register 0x14000040"));
+    assert!(warnings[1].contains("register 0x14002040"));
 }
 
 #[test]
@@ -574,7 +574,7 @@ fn lenient_equivalence_system() -> Rp2040System {
         0x1122_3344,
         TBMAN,
         TBMAN + 4,
-        XIP_CTRL,
+        XIP_RESERVED,
         0xaa,
         TBMAN + 0x2000,
         0xf0,
@@ -608,7 +608,7 @@ fn lenient_step_one_and_run_until_agree() {
     let expected_warnings = [
         "lenient MMIO: unmodelled register 0x4006c000 in TBMAN (0x4006c000) treated as a plain register; first access: write32 at 0x4006c000, tick 2, pc 0x20000004",
         "lenient MMIO: unmodelled register 0x4006c004 in TBMAN (0x4006c000) treated as a plain register; first access: write8 at 0x4006c004, tick 3, pc 0x20000006",
-        "lenient MMIO: unmodelled register 0x14000000 in XIP_CTRL (0x14000000) treated as a plain register; first access: write32 at 0x14000000, tick 6, pc 0x2000000c",
+        "lenient MMIO: unmodelled register 0x14000040 in XIP_CTRL (0x14000000) treated as a plain register; first access: write32 at 0x14000040, tick 6, pc 0x2000000c",
     ];
     assert_eq!(stepped.lenient_mmio_warnings(), expected_warnings);
     assert_eq!(batched.lenient_mmio_warnings(), expected_warnings);

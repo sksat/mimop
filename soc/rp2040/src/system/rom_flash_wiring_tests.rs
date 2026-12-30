@@ -27,16 +27,21 @@ fn write(sys: &mut Rp2040System, addr: u32, value: u32) {
 }
 
 #[test]
-fn direct_elf_keeps_qspi_banks_unmapped() {
+fn direct_elf_maps_flash_hardware_for_sdk_boot2() {
     let mut sys = Rp2040System::new();
     sys.set_boot_mode(BootMode::DirectElf).unwrap();
-    for addr in [
-        0x4001_8000,
-        0x4002_0000,
-        0x1400_0000,
-        0x4000_4000,
-        0x4006_c000,
+    for (addr, value) in [
+        (0x4001_800c, 31),
+        (0x4002_0004, 0x56),
+        (0x1400_0000, 3),
+        (0x1800_0058, 0x5153_5049),
     ] {
+        assert_eq!(
+            sysctrl::read_timed(&mut sys.periph, &mut sys.bus, addr, 0),
+            Some(value)
+        );
+    }
+    for addr in [0x4000_4000, 0x4006_c000] {
         assert_eq!(sysctrl::read(&sys.periph, addr, 0), None, "{addr:#x}");
         assert_eq!(
             sysctrl::read_timed(&mut sys.periph, &mut sys.bus, addr, 0),
@@ -302,16 +307,19 @@ fn rom_usb_reset_event_has_specific_halt_reason() {
 fn unrelated_qspi_writes_do_not_dirty_direct_elf_code() {
     let mut sys = Rp2040System::new();
     let flushes = sys.code_cache_flushes();
-    for addr in [0x4001_800c, 0x4000_4014] {
-        assert!(!sysctrl::write(
-            &mut sys.periph,
-            &mut sys.bus,
-            &mut sys.effects,
-            addr,
-            0x66,
-            WriteKind::Normal,
-            sys.current_tick.0
-        ));
+    for (addr, mapped) in [(0x4001_800c, true), (0x4000_4014, false)] {
+        assert_eq!(
+            sysctrl::write(
+                &mut sys.periph,
+                &mut sys.bus,
+                &mut sys.effects,
+                addr,
+                0x66,
+                WriteKind::Normal,
+                sys.current_tick.0
+            ),
+            mapped
+        );
     }
     assert!(!sys.bus.is_code_dirty());
     sys.step_one();

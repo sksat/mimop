@@ -12,6 +12,11 @@ use crate::watchdog::Watchdog;
 use crate::xosc::Xosc;
 use mimop_peripheral_ip::dw_apb_ssi::XipReadiness;
 
+fn flash_register(periph: &Peripherals, addr: u32) -> bool {
+    (crate::qspi::Qspi::contains(addr)
+        && (periph.rom_flash || !(0x1400_0020..0x1400_4000).contains(&addr)))
+        || (periph.rom_flash && (Syscfg::contains(addr) || Tbman::contains(addr)))
+}
 pub(super) fn read_timed(
     periph: &mut Peripherals,
     bus: &mut ArbitratedBus,
@@ -21,9 +26,7 @@ pub(super) fn read_timed(
     if let Some(v) = periph.qspi.stream.read(addr, bus.flash()) {
         return Some(v);
     }
-    if periph.rom_flash
-        && (crate::qspi::Qspi::contains(addr) || Syscfg::contains(addr) || Tbman::contains(addr))
-    {
+    if flash_register(periph, addr) {
         let ssi = (0x1800_0000..0x1800_1000).contains(&addr);
         let before = periph.qspi.flash.modification_generation();
         let value = if ssi {
@@ -60,9 +63,7 @@ pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
     if let Some(v) = periph.qspi.stream.peek(addr) {
         return Some(v);
     }
-    if periph.rom_flash
-        && (crate::qspi::Qspi::contains(addr) || Syscfg::contains(addr) || Tbman::contains(addr))
-    {
+    if flash_register(periph, addr) {
         return Some(if Syscfg::contains(addr) {
             periph.syscfg.read(addr)
         } else if Tbman::contains(addr) {
@@ -136,9 +137,7 @@ pub(super) fn write(
     if periph.qspi.stream.write(addr, value, bus.flash()) {
         return true;
     }
-    if periph.rom_flash
-        && (crate::qspi::Qspi::contains(addr) || Syscfg::contains(addr) || Tbman::contains(addr))
-    {
+    if flash_register(periph, addr) {
         let needs_storage = (0x1800_0000..0x1800_1000).contains(&addr)
             || addr & !0x3fff == 0x4001_8000 && addr & 0xfff == 0xc;
         let before = periph.qspi.flash.modification_generation();
@@ -203,12 +202,12 @@ pub(super) fn write(
             periph.schedule_usb(now);
         }
         effects.batch_break = true;
-        if periph.rom_flash && asserted & (1 << 6) != 0 {
+        if asserted & (1 << 6) != 0 {
             periph
                 .qspi
                 .reset_io(now, bus.flash_storage_mut().as_mut_slice());
         }
-        if periph.rom_flash && asserted & (1 << 9) != 0 {
+        if asserted & (1 << 9) != 0 {
             periph.qspi.reset_pads();
         }
         if periph.rom_flash && asserted & (1 << 18) != 0 {
