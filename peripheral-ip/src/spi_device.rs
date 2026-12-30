@@ -63,7 +63,6 @@ fn mask(bits: u8) -> u16 {
 impl SpiDevice for SpiDeviceModel {
     fn select(&mut self, selected: bool) {
         match self {
-            Self::St7789(d) if !selected => d.deselect(),
             Self::Echo { previous } if !selected => *previous = 0,
             Self::RegisterFile { command, .. } => *command = None,
             Self::Nor { flash, storage } => flash.set_selected(selected, storage),

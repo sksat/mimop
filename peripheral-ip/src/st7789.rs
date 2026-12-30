@@ -77,12 +77,9 @@ impl Display {
         self.light = bl;
         self.dc = dc;
     }
-    pub fn deselect(&mut self) {
+    fn reset_controls(&mut self) {
         self.cmd = 0;
         self.count = 0;
-    }
-    fn reset_controls(&mut self) {
-        self.deselect();
         self.awake = false;
         self.on = false;
         self.invert = false;
@@ -256,7 +253,7 @@ mod tests {
         assert!(!d.frame().display_on);
     }
     #[test]
-    fn window_rotation_bgr_and_cs() {
+    fn window_rotation_and_bgr() {
         let mut d = Display::new([1, 2, 3], 2, 2);
         for (cmd, data) in [
             (0x3a, &[0x55][..]),
@@ -274,9 +271,32 @@ mod tests {
         }
         d.write(0xf800, 16);
         assert_eq!(&d.frame().rgb888[9..], &[0, 0, 255]);
-        d.write(0xff, 8);
-        d.deselect();
-        d.write(0xff, 8);
         assert_eq!(d.frame().frame_counter, 1);
+    }
+    // §8.6: releasing CSX after a whole byte pauses the command. Drivers that send the
+    // command and its data as separate transactions depend on it.
+    #[test]
+    fn a_command_continues_after_chip_select_is_released() {
+        use crate::spi_device::{SpiDevice, SpiDeviceModel};
+        let mut device = SpiDeviceModel::St7789(Box::new(Display::new([1, 2, 3], 2, 2)));
+        let mut transaction = |dc: bool, bytes: &[u8]| {
+            if let SpiDeviceModel::St7789(d) = &mut device {
+                d.pads(if dc { 14 } else { 12 });
+            }
+            device.select(true);
+            for &b in bytes {
+                device.exchange(b.into(), 8);
+            }
+            device.select(false);
+        };
+        transaction(false, &[0x3a]);
+        transaction(true, &[0x55]);
+        transaction(false, &[0x2c]);
+        transaction(true, &[0xf8]);
+        transaction(true, &[0x00]);
+        let SpiDeviceModel::St7789(d) = &device else {
+            unreachable!()
+        };
+        assert_eq!(&d.frame().rgb888[..3], &[255, 0, 0]);
     }
 }
