@@ -10670,6 +10670,21 @@ mod tests {
     /// MMIO, run step_one() long enough to roll over one second, and observe
     /// RTC_0 reflect the advance.
     #[test]
+    fn rtc_waits_for_xosc_startup() {
+        let mut sys = Rp2040System::new();
+        let p = &mut sys.periph;
+        p.xosc.write(12, 1, WriteKind::Normal, 0);
+        p.xosc.write(0, 0xfab_aa0, WriteKind::Normal, 0);
+        p.clocks.write(0x6c, 0x860, WriteKind::Normal);
+        p.refresh_rtc(1);
+        p.rtc.write(Tick(1), 12, 1);
+        let ready = p.xosc.stable_at().unwrap();
+        assert_eq!(p.rtc.next_due(), Some(Tick(ready + 11)));
+        p.rtc.advance_to(Tick(ready + 11));
+        assert_eq!(p.rtc.debug_read(0x1c) & 63, 1);
+    }
+
+    #[test]
     fn rtc_advances_through_step_one() {
         let mut sys = Rp2040System::new();
         // CPU just spins so step_one() ticks the clock.
