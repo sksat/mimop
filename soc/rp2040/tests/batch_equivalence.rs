@@ -7388,3 +7388,23 @@ fn dormant_restore_pin_restart() {
     assert!(!s.is_dormant());
     assert_eq!(s.periph.timer.debug_read(s.current_tick, 0x28), 0);
 }
+
+#[test]
+fn gpin_alarm_restarts_rosc(){
+ let mut s=parked_loop();
+ s.periph.clocks.write(0x6c,0x880,WriteKind::Normal);
+ s.periph.clocks.write(0x70,512,WriteKind::Normal);
+ s.set_gpin_hz(0,2);
+ let rtc=&mut s.periph.rtc;
+ for (reg,v) in [(0,0),(12,1),(20,0x10000001),(16,1<<28),(36,1)]{rtc.write(Tick(0),reg,v);}
+ assert_eq!(rtc.next_due(),Some(Tick(125000000)));
+ load(&[0x6008,0xe7fe],0x20000000,&mut s);
+ s.core0.cpu.r[0]=0x636f6d61;
+ s.core0.cpu.r[1]=0x4006000c;
+ s.run_until(Tick(124999999));
+ assert!(s.is_dormant());
+ assert_eq!(s.periph.rtc.debug_read(44),0);
+ s.run_until(Tick(125000100));
+ assert!(!s.is_dormant());
+ assert_eq!(s.periph.rtc.debug_read(44),1);
+}

@@ -77,3 +77,18 @@ fn sdk_dormant_pin() {
     s.run_until(Tick(5000000));
     assert!(s.resolved_gpio.is_output_high(25), "{:?}", s.halt_reason());
 }
+
+#[test]
+fn sdk_rtc_alarm(){
+ let Some(elf)=firmware::build_sdk_fixture(env!("CARGO_MANIFEST_DIR"),"pico","rtc_alarm") else{return};
+ let mut s=Rp2040System::new();
+ s.load_elf(&elf).unwrap();
+ s.run_until(Tick(3000000));
+ assert_eq!(s.periph.rtc.next_due().unwrap().0/125000000,1);
+ s.run_until(Tick(624000000));
+ let before=s.periph.uart0.drain_tx();
+ assert!(!String::from_utf8_lossy(&before).contains("Alarm Fired"));
+ s.run_until(Tick(630000000));
+ let after=s.periph.uart0.drain_tx();
+ assert!(String::from_utf8_lossy(&after).contains("11:20:05"),"{:?} {}",s.halt_reason(),String::from_utf8_lossy(&after));
+}
