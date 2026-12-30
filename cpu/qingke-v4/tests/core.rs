@@ -160,3 +160,134 @@ fn riscv_tests() {
         assert!(count > 0, "empty {suite}");
     }
 }
+const MRET: u32 = 0x30200073;
+const WFI: u32 = 0x10500073;
+#[test]
+fn nesting_and_tail_chain() {
+    // RM §§7.5.2.11, 7.5.3.1 and V4 §3.4
+    let mut h = Hart::default();
+    h.status = 8;
+    h.intsyscr = 3;
+    h.vector = 0x101;
+    let mut b = program(&[]);
+    for id in 16..19 {
+        b.load(0x100 + 4 * id, &MRET.to_le_bytes());
+    }
+    h.pfic.access(0x100, 4, Some(7 << 16)).unwrap();
+    h.pfic.access(0x410, 1, Some(0x80)).unwrap();
+    h.x[1] = 1;
+    h.pfic.pend(16);
+    h.step(&mut b).unwrap();
+    assert_eq!(h.pc, 0x140);
+    h.x[1] = 2;
+    h.pfic.pend(17);
+    h.step(&mut b).unwrap();
+    assert_eq!(h.pc, 0x144);
+    h.x[1] = 3;
+    h.x[8] = 4;
+    h.pfic.pend(18);
+    assert_eq!(h.pfic.access(0x4c, 4, None).unwrap(), 0x303);
+    h.step(&mut b).unwrap();
+    assert_eq!((h.pc, h.x[1]), (0x148, 2));
+    h.step(&mut b).unwrap();
+    assert_eq!(h.pc, 0x140);
+    h.step(&mut b).unwrap();
+    assert_eq!((h.pc, h.x[1], h.x[8]), (0, 1, 4));
+}
+#[test]
+fn event_latch() {
+    // V4 §§6.1–6.2, RM §7.5.2.38
+    let mut b = program(&[WFI, WFI, WFI]);
+    let mut h = Hart::default();
+    h.pfic.access(0xd10, 4, Some(0x38)).unwrap();
+    h.step(&mut b).unwrap();
+    assert!(!h.sleeping());
+    h.step(&mut b).unwrap();
+    assert!(h.sleeping());
+    h.pfic.pend(20);
+    h.step(&mut b).unwrap();
+    assert_eq!(h.pc, 12);
+    assert!(h.sleeping());
+}
+#[test]
+fn vectors() {
+    // RM §§7.5.2.12–16, 7.5.3.2
+    for mode in 0..4 {
+        let mut b = program(&[0x73]);
+        let mut h = Hart::default();
+        h.vector = 0x100 | mode;
+        let slot = 0x100 + 20 * (mode & 1);
+        b.load(slot, &0x200u32.to_le_bytes());
+        h.step(&mut b).unwrap();
+        assert_eq!(h.cause, 11);
+        assert_eq!(h.pc, if mode < 2 { slot } else { 0x200 });
+    }
+    for i in 0..4 {
+        let mut h = Hart::default();
+        h.status = 8;
+        h.pfic.access(0x50 + i, 1, Some(20)).unwrap();
+        h.pfic.access(0x60 + 4 * i, 4, Some(0x101)).unwrap();
+        h.pfic.access(0x100, 4, Some(1 << 20)).unwrap();
+        h.pfic.pend(20);
+        h.step(&mut program(&[])).unwrap();
+        assert_eq!(h.pc, 0x100);
+    }
+}
+#[test]
+fn systick() {
+    // RM §7.5.5, V4 §5
+    let mut t = SysTick::default();
+    for offset in (0..24).step_by(4) {
+        assert_eq!(t.access(offset, None).unwrap(), 0)
+    }
+    t.access(16, Some(2)).unwrap();
+    t.access(0, Some(11)).unwrap();
+    assert_eq!(t.next(), 16);
+    t.advance(15);
+    assert_eq!(t.next(), 1);
+    t.advance(1);
+    assert!(t.irq());
+    assert_eq!(t.access(8, None).unwrap(), 0);
+    t.access(4, Some(0)).unwrap();
+    assert!(!t.irq());
+    t.access(0, Some(0x8000003f)).unwrap();
+    assert!(t.software());
+    t.advance(2);
+    assert!(t.irq());
+    assert_eq!(t.access(8, None).unwrap(), 2);
+}
+#[test]
+fn overflow_and_suppression() {
+    // RM §§7.5.2.11, 7.5.3.1
+    let mut h = Hart::default();
+    let mut b = program(&[0x73]);
+    h.intsyscr = 1;
+    h.step(&mut b).unwrap();
+    h.step(&mut b).unwrap();
+    assert!(h.step(&mut b).unwrap_err().contains("overflow"));
+    h.intsyscr |= 32;
+    h.x[1] = 9;
+    b.load(0, &MRET.to_le_bytes());
+    h.step(&mut b).unwrap();
+    assert_eq!((h.x[1], h.intsyscr), (9, 1));
+}
+#[test]
+fn wfi_and_sleep_on_exit() {
+    // V4 §6.2 and RM §7.5.2.38
+    let mut h = Hart::default();
+    h.status = 8;
+    h.vector = 8;
+    let mut b = program(&[WFI, 0, MRET]);
+    h.pfic.access(0xd10, 4, Some(2)).unwrap();
+    h.step(&mut b).unwrap();
+    assert!(h.sleeping());
+    h.pfic.pend(12);
+    h.step(&mut b).unwrap();
+    assert!(h.sleeping());
+    h.pfic.access(0x100, 4, Some(1 << 12)).unwrap();
+    h.step(&mut b).unwrap();
+    assert_eq!(h.pc, 8);
+    h.step(&mut b).unwrap();
+    assert!(h.sleeping());
+    assert_eq!(h.pc, 4);
+}

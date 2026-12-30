@@ -1,5 +1,9 @@
 //! QingKe V4C integer core.
+mod pfic;
+mod systick;
 use mimop_hazard3::{decode::*, exec};
+pub use pfic::Pfic;
+pub use systick::SysTick;
 
 pub trait Bus {
     fn access(&mut self, address: u32, bytes: usize, write: Option<u32>) -> Result<u32, String>;
@@ -7,6 +11,7 @@ pub trait Bus {
 
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct Hart {
+    pub pfic: Pfic,
     pub pc: u32,
     pub x: [u32; 32],
     pub status: u32,
@@ -59,10 +64,16 @@ impl Hart {
         if !a.is_multiple_of(n as u32) {
             return Err(format!("misaligned access {a:#x}"));
         }
+        if (0xe000e000..0xe000f000).contains(&a) {
+            return self.pfic.access(a - 0xe000e000, n, w);
+        }
         b.access(a, n, w)
     }
     pub fn step(&mut self, b: &mut impl Bus) -> Result<(), String> {
         use Insn::*;
+        if self.boundary(b)? {
+            return Ok(());
+        }
         let pc = self.pc;
         let mut raw = b.access(pc, 2, None)?;
         if raw & 3 == 3 {
@@ -163,12 +174,11 @@ impl Hart {
                 kind,
             } => (rd, self.csr(addr, kind, rs1)?),
             Fence | FenceI => (0, 0),
-            Mret => {
-                if self.status & MPP != MPP {
-                    return Err("unsupported mret to U mode".into());
-                }
-                next = self.epc;
-                self.status = (self.status & !MIE) | ((self.status & MPIE) >> 4) | MPIE;
+            Mret => return self.resume(b),
+            Ecall => return self.enter(b, 5, 11),
+            Ebreak => return self.enter(b, 9, 3),
+            Wfi => {
+                self.wait();
                 (0, 0)
             }
             _ => return Err(unsupported()),
