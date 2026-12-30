@@ -71,9 +71,9 @@ test.describe("Emulator Web UI", () => {
     await expect(page.getByRole("button", { name: "Run", exact: true })).toBeVisible();
 
     // Tick should be frozen — record it and verify it doesn't change
-    const tickText = await page.getByText(/ticks/).textContent();
+    const tickText = await page.locator(".tick-total").textContent();
     await page.waitForTimeout(500);
-    const tickTextAfter = await page.getByText(/ticks/).textContent();
+    const tickTextAfter = await page.locator(".tick-total").textContent();
     expect(tickText).toBe(tickTextAfter);
   });
 

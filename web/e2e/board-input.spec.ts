@@ -105,7 +105,7 @@ for (const board of ["nucleo-f411re", "nucleo-h743zi2", "xiao-rp2040", "blue-pil
   test(`${board} switches have touch space on a phone`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/?board=${board}`);
-    const switches = page.locator(".workbench-sidebar svg .board-switch");
+    const switches = page.locator(".workbench-sidebar svg .board-switch:not([data-jack])");
     await expect(switches).toHaveCount(board.startsWith("nucleo-") ? 2 : 1);
     for (const control of await switches.all()) {
       const hits = await control.evaluate(el => {

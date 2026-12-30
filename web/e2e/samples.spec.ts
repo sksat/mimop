@@ -86,8 +86,9 @@ for (const board of [
   "nucleo-h753zi",
   "blue-pill",
 ]) {
+  // project.spec.ts plays the game, which prints nothing on a UART.
   for (const sample of samples.filter((entry) =>
-    entry.boards.includes(board),
+    entry.boards.includes(board) && entry.id !== "dma-cpu-gamepico",
   )) {
     test(`${board}: ${sample.id}`, async ({ page }) => {
       await page.goto("/?board=pico");
