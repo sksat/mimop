@@ -1,0 +1,8 @@
+format_version = 1
+name = "B1 interrupt"
+description = "Press B1 to toggle LD1 and send B on UART0 through the ST-LINK VCP."
+
+[[boards]]
+id = "main"
+type = "nucleo-h753zi"
+firmware = "h743-uart-exti.elf"

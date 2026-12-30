@@ -1,0 +1,8 @@
+format_version = 1
+name = "L476 B1 interrupt"
+description = "Press B1 to print B1 on UART0 from the EXTI handler."
+
+[[boards]]
+id = "main"
+type = "nucleo-l476rg"
+firmware = "l476-uart-exti.elf"

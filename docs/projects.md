@@ -44,3 +44,7 @@ arm-none-eabi-gcc -mcpu=cortex-m0plus -mthumb -nostdlib -ffreestanding -Os \
   cli/tests/fixtures/scenario/s1.c -o examples/press/s1.elf
 mimop check examples/press --verbose
 ```
+
+## Browser samples
+
+After building the samples, run a project with `mimop run web/samples/dma-cpu-gamepico`. For firmware shared by several boards, use the board directory, e.g. `web/samples/rp2040-blink/pico`.

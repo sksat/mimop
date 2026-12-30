@@ -1,0 +1,8 @@
+format_version = 1
+name = "Zephyr philosophers"
+description = "Watch the philosophers report EATING on UART0."
+
+[[boards]]
+id = "main"
+type = "pico"
+firmware = "zephyr-pico-philosophers.elf"

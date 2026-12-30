@@ -1,0 +1,8 @@
+format_version = 1
+name = "Embassy button"
+description = "Hold Button 1 to light LED1."
+
+[[boards]]
+id = "main"
+type = "nrf52840-dk"
+firmware = "embassy-nrf52840-dk-button.elf"

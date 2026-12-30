@@ -1,0 +1,8 @@
+format_version = 1
+name = "XIAO green LED and UART echo"
+description = "Prints XIAO and echoes UART0. Press R to switch from blinking to button control."
+
+[[boards]]
+id = "main"
+type = "xiao-ch32x035"
+firmware = "xiao-ch32x035-blink-uart.elf"

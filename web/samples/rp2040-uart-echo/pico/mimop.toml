@@ -1,0 +1,8 @@
+format_version = 1
+name = "Dual UART echo"
+description = "Prints port0 ready and port1 ready on UART0 and UART1, then echoes bytes sent to each port."
+
+[[boards]]
+id = "main"
+type = "pico"
+firmware = "rp2040-uart-echo.elf"

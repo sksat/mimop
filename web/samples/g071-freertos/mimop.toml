@@ -1,0 +1,8 @@
+format_version = 1
+name = "G071 FreeRTOS demo"
+description = "A producer toggles LD4 and sends three values to a consumer. The tasks print A and B on the ST-LINK VCP, and a one-shot timer prints T before the last pair. No UART input is needed."
+
+[[boards]]
+id = "main"
+type = "nucleo-g071rb"
+firmware = "g071-freertos.elf"

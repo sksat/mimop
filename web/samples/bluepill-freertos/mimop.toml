@@ -1,0 +1,8 @@
+format_version = 1
+name = "Blue Pill FreeRTOS demo"
+description = "Prints task and queue events starting with A 1, Q 1 and B 1 on UART0. Send three bytes (for example, ok!) to see RX lines, counters and DONE."
+
+[[boards]]
+id = "main"
+type = "blue-pill"
+firmware = "bluepill-freertos.elf"

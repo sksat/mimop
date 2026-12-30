@@ -1,0 +1,8 @@
+format_version = 1
+name = "Embassy blink"
+description = "Watch LD2 (PA5) blink."
+
+[[boards]]
+id = "main"
+type = "nucleo-f411re"
+firmware = "embassy-nucleo-f411re-blink.elf"

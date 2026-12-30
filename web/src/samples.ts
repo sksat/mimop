@@ -4,8 +4,9 @@ import { isKnownBoard } from "./boards";
 
 export interface Sample {
   components?: string[];
-  /** Where the project puts its components: the centres in component order. */
-  layout?: { view?: "components"; at: [number, number][] };
+  at?: Record<string, {x:number;y:number}>;
+  componentsOnly?: boolean;
+  seed?: string;
   scenario?: string;
   id: string;
   boards: Board[];
@@ -23,25 +24,24 @@ let manifestPromise: Promise<Sample[]> | undefined;
 
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
-function valid(value: unknown): value is Sample {
+const projects = import.meta.glob<string>("../samples/**/mimop.toml", { query: "?raw", import: "default", eager: true });
+
+export async function readProject(source: string) {
+  const {initWasm, parse_project} = await import("./wasm");
+  await initWasm();
+  const project = JSON.parse(parse_project(source)) as Required<Pick<Sample, "title"|"description"|"boards"|"components"|"at"|"componentsOnly"|"file">> & {scenario:string|null;seed:string|null};
+  if (!isKnownBoard(project.boards[0]) || !validComponentSpecs(project.components)) throw Error("Unsupported board or components.");
+  return {...project, scenario:project.scenario ?? undefined, seed:project.seed ?? undefined};
+}
+
+type Distribution = Pick<Sample, "id"|"file"|"license"|"size"|"source"|"sha256"> & {projects:string[]};
+
+function valid(value: unknown): value is Distribution {
   if (!value || typeof value !== "object") return false;
-  const sample = value as Partial<Sample>;
+  const sample = value as Partial<Distribution>;
   return (
-    (sample.components === undefined || validComponentSpecs(sample.components)) &&
-    (sample.layout === undefined ||
-      (sample.layout !== null && (sample.layout.view === undefined || sample.layout.view === "components") &&
-        Array.isArray(sample.layout.at) &&
-        sample.layout.at.length === (sample.components?.length ?? 0) &&
-        sample.layout.at.every((at) => Array.isArray(at) && at.length === 2 && at.every(Number.isFinite)))) &&
-    (sample.scenario === undefined ||
-      (text(sample.scenario) && /^[A-Za-z0-9_-]+\.ts$/.test(sample.scenario))) &&
-    text(sample.id) &&
-    /^[a-z0-9-]+$/.test(sample.id) &&
-    Array.isArray(sample.boards) &&
-    sample.boards.length > 0 &&
-    sample.boards.every((board: unknown) => text(board) && isKnownBoard(board)) &&
-    text(sample.title) &&
-    text(sample.description) &&
+    Array.isArray(sample.projects) && sample.projects.every(text) &&
+    text(sample.id) && /^[a-z0-9-]+$/.test(sample.id) &&
     text(sample.file) &&
     /^[a-z0-9-]+\.elf$/.test(sample.file) &&
     typeof sample.size === "number" &&
@@ -69,7 +69,16 @@ async function manifest(): Promise<Sample[]> {
   if (data.version !== 1 || !Array.isArray(data.samples)) {
     throw Error("Invalid sample manifest");
   }
-  return data.samples.filter(valid);
+  const samples: Sample[] = [];
+  for (const {projects: paths, ...entry} of data.samples.filter(valid)) {
+    for (const path of paths) {
+      const source = projects["../samples/" + path];
+      if (!source) continue;
+      const project = await readProject(source);
+      if (project.file === entry.file) samples.push({...entry, ...project});
+    }
+  }
+  return samples;
 }
 
 export async function getSamplesForBoard(board: Board): Promise<Sample[]> {
@@ -112,8 +121,6 @@ export function sampleComponents(sample: Sample) {
 }
 
 export function componentsLayout(sample: Sample | undefined) {
-  if (!sample?.layout) return undefined;
-  const specs = sample.components ?? [];
-  const at = Object.fromEntries(sample.layout.at.map(([x, y], index) => [specs[index], { x, y }]));
-  return { id: sample.id, view: sample.layout.view, at };
+  if (!sample?.at) return undefined;
+  return { id: sample.id, view: sample.componentsOnly ? "components" as const : undefined, at: sample.at };
 }

@@ -1,0 +1,8 @@
+format_version = 1
+name = "Blue Pill PC13 blink and hello"
+description = "Prints hello, blue pill on UART0 (USART1), then toggles the active-low PC13 LED every 250 ms."
+
+[[boards]]
+id = "main"
+type = "blue-pill"
+firmware = "bluepill-blink.elf"

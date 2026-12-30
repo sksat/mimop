@@ -1,0 +1,11 @@
+import { readFileSync } from "node:fs";
+import { parse_project } from "../bindings/pkg-node/mimop_wasm";
+
+export function catalogue(file: string) {
+  const entries: {id:string;file:string;size:number;projects:string[]}[] = JSON.parse(readFileSync(file,"utf8")).samples;
+  return entries.flatMap(entry => entry.projects.map(path => {
+    const text = readFileSync(new URL("../samples/"+path,import.meta.url),"utf8");
+    const project: {boards:string[];title:string} = JSON.parse(parse_project(text));
+    return {...entry,...project};
+  }));
+}

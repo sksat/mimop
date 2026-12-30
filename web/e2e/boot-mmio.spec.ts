@@ -9,8 +9,8 @@ import { deflateRawSync } from "node:zlib";
 
 const firmwareDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../public/firmware");
 const manifestPath = path.join(firmwareDir, "manifest.json");
-const manifest = existsSync(manifestPath) ? JSON.parse(await readFile(manifestPath, "utf8")) as { samples: Array<{ id: string; boards: string[] }> } : null;
-const sample = manifest?.samples.find((entry) => entry.id === "rp2040-blink" && entry.boards.includes("pico"));
+const manifest = existsSync(manifestPath) ? JSON.parse(await readFile(manifestPath, "utf8")) as { samples: Array<{ id: string }> } : null;
+const sample = manifest?.samples.find((entry) => entry.id === "rp2040-blink");
 const sampleAvailable = !!sample && existsSync(path.join(firmwareDir, "rp2040-blink.elf"));
 
 function syntheticRom() {

@@ -1,0 +1,8 @@
+format_version = 1
+name = "Hello on USART3"
+description = "Prints hello and a single B1 reading (0 or 1) on UART0."
+
+[[boards]]
+id = "main"
+type = "nucleo-h743zi2"
+firmware = "h743-hello.elf"

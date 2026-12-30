@@ -18,52 +18,34 @@ describe("samples", () => {
     vi.restoreAllMocks();
     vi.resetModules();
   });
-  it("validates entries and filters by board", async () => {
+  it("loads only projects matching the board and distribution file", async () => {
+    const entry = { ...sample, file: "rp2040-blink.elf", projects: ["rp2040-blink/pico/mimop.toml"] };
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        version: 1,
-        samples: [sample, {...sample, components: [""]}, {...sample, scenario:"../bad.ts"}, { ...sample, file: "../bad.elf" },
-          ...["", "   ", null, 1, "Apache-2.0"].map(license => ({ ...sample, license }))],
-      }),
+      ok: true, json: async () => ({ version: 1, samples: [entry, {...entry,file:"other.elf"}, {...entry,license:" "}, {...entry,projects:["../bad"]}] }),
     }));
     const { getSamplesForBoard } = await import("./samples");
-    expect(await getSamplesForBoard("pico")).toEqual([sample, { ...sample, license: "Apache-2.0" }]);
+    expect(await getSamplesForBoard("pico")).toMatchObject([{title:"Blink GPIO25"}]);
     expect(await getSamplesForBoard("arduino-uno")).toEqual([]);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
-  it("rejects a layout that does not place each component", async () => {
-    const components = { ...sample, components: ["button,pin=GP2,name=A"] };
-    const good = { ...components, layout: { view: "components", at: [[0, 20]] } };
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ version: 1, samples: [good, ...[null, {}, { at: [] }, { at: [[0]] }, { at: [[0, "1"]] }, { view: "x", at: [[0, 0]] }]
-        .map(layout => ({ ...components, layout }))] }),
-    }));
-    const { getSamplesForBoard, componentsLayout } = await import("./samples");
-    expect(await getSamplesForBoard("pico")).toEqual([good]);
-    expect(componentsLayout(good as Sample)).toEqual({ id: "blink", view: "components", at: { "button,pin=GP2,name=A": { x: 0, y: 20 } } });
-  });
-  it("offers MB1364 samples on both registered boards", async () => {
-    const blink = { ...sample, boards: ["nucleo-h743zi2", "nucleo-h753zi"], id: "h743-blink", file: "h743-blink.elf" };
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
-      ok: true, json: async () => ({ version: 1, samples: [sample, blink] }),
-    }));
-    const { getSamplesForBoard } = await import("./samples");
-    expect(await getSamplesForBoard("nucleo-h743zi2")).toEqual([blink]);
-    expect(await getSamplesForBoard("nucleo-h753zi")).toEqual([blink]);
-    expect(await getSamplesForBoard("nucleo-g071rb")).toEqual([]);
+  it("reads the console arrangement and rejects escaping paths", async () => {
+    const { readProject } = await import("./samples");
+    const {default:text} = await import("../samples/dma-cpu-gamepico/mimop.toml?raw");
+    const project = await readProject(text);
+    expect(project.componentsOnly).toBe(true);
+    expect(project.components.map(spec=>project.at[spec].x)).toEqual([0,-250,250]);
+    await expect(readProject(text.replace("dma-cpu-gamepico.elf","../game.elf"))).rejects.toThrow();
   });
   it("exposes manifest failures and retries the next request", async () => {
     vi.stubGlobal("fetch", vi.fn()
       .mockRejectedValueOnce(Error("offline"))
       .mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ version: 1, samples: [sample] }),
+        json: async () => ({ version: 1, samples: [] }),
       }));
     const { getSamplesForBoard } = await import("./samples");
     await expect(getSamplesForBoard("pico")).rejects.toThrow("offline");
-    expect(await getSamplesForBoard("pico")).toEqual([sample]);
+    expect(await getSamplesForBoard("pico")).toEqual([]);
   });
   it("has the browser check the ELF digest", async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: true, arrayBuffer: async () => new Uint8Array([1, 2]).buffer });
@@ -77,3 +59,8 @@ describe("samples", () => {
     await expect(loadSample(sample)).rejects.toThrow(/differs from the sample list/);
   });
 });
+
+vi.mock("./wasm", async () => ({
+  initWasm: async () => {},
+  parse_project: (await import("../bindings/pkg-node/mimop_wasm")).parse_project,
+}));

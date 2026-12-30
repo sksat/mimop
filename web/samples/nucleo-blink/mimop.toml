@@ -1,0 +1,8 @@
+format_version = 1
+name = "Nucleo LD2 blink and hello"
+description = "Prints Hello, Nucleo! on the ST-LINK VCP, then toggles LD2 every 250 ms. Hold B1 to blink four times faster."
+
+[[boards]]
+id = "main"
+type = "nucleo-f411re"
+firmware = "nucleo-blink.elf"

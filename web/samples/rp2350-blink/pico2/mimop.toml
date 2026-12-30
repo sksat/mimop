@@ -1,0 +1,8 @@
+format_version = 1
+name = "Fast GPIO25 blink"
+description = "Toggles the GPIO25 LED in a tight loop; it changes too fast to see individual blinks."
+
+[[boards]]
+id = "main"
+type = "pico2"
+firmware = "rp2350-blink.elf"

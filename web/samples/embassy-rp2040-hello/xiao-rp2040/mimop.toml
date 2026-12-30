@@ -1,0 +1,8 @@
+format_version = 1
+name = "Embassy hello"
+description = "UART0 prints embassy up, timing messages and done."
+
+[[boards]]
+id = "main"
+type = "xiao-rp2040"
+firmware = "embassy-rp2040-hello.elf"

@@ -1,0 +1,8 @@
+format_version = 1
+name = "Nucleo interrupt UART echo"
+description = "Prints IRQ ready, echoes VCP input in a USART2 interrupt, toggles LD2 about every millisecond from SysTick while sleeping in WFI (too fast to see individual blinks), and prints B and speeds the blink on a B1 press."
+
+[[boards]]
+id = "main"
+type = "nucleo-f411re"
+firmware = "nucleo-uart-irq.elf"

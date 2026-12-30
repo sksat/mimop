@@ -1,0 +1,8 @@
+format_version = 1
+name = "L476 UART hello"
+description = "Prints Hello from L476 on UART0, then sleeps between SysTick interrupts."
+
+[[boards]]
+id = "main"
+type = "nucleo-l476rg"
+firmware = "l476-hello.elf"

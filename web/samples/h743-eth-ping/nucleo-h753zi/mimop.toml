@@ -1,0 +1,8 @@
+format_version = 1
+name = "Ethernet: ARP, ping and echo"
+description = "The board asks for 192.168.1.1 by ARP and a scenario can answer."
+
+[[boards]]
+id = "main"
+type = "nucleo-h753zi"
+firmware = "h743-eth-ping.elf"

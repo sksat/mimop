@@ -1,0 +1,8 @@
+format_version = 1
+name = "UNO blink"
+description = "Toggles the D13 LED with roughly 1,000 delay-loop iterations between changes."
+
+[[boards]]
+id = "main"
+type = "arduino-uno"
+firmware = "uno-blink.elf"

@@ -1,0 +1,8 @@
+format_version = 1
+name = "Nucleo FreeRTOS demo"
+description = "Prints A, B, Q, N, and T task events on the ST-LINK VCP, echoes three received bytes as RX lines, blinks LD2 four times, then prints COUNT, FPBAD, IRQ, IDLE, and DONE after all three VCP bytes arrive."
+
+[[boards]]
+id = "main"
+type = "nucleo-f411re"
+firmware = "nucleo-freertos.elf"

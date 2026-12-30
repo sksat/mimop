@@ -1,0 +1,8 @@
+format_version = 1
+name = "Embassy blink"
+description = "Watch the red LED blink and read defmt over RTT."
+
+[[boards]]
+id = "main"
+type = "xiao-nrf52840"
+firmware = "embassy-xiao-nrf52840-blink.elf"

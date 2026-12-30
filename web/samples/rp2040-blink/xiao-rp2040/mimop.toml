@@ -1,0 +1,8 @@
+format_version = 1
+name = "Blink GPIO25"
+description = "Toggles the GPIO25 LED every 0.5 s of emulated time."
+
+[[boards]]
+id = "main"
+type = "xiao-rp2040"
+firmware = "rp2040-blink.elf"

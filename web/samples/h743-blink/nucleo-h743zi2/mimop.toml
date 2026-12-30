@@ -1,0 +1,8 @@
+format_version = 1
+name = "LD1 blink at 400 MHz"
+description = "Toggles LD1 every 250 ms and prints 1 while B1 is held, 0 otherwise."
+
+[[boards]]
+id = "main"
+type = "nucleo-h743zi2"
+firmware = "h743-blink.elf"

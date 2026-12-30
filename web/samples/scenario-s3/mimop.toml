@@ -1,0 +1,8 @@
+format_version = 1
+name = "ADC and UART"
+description = "Reads ADC values on UART command."
+
+[[boards]]
+id = "main"
+type = "pico"
+firmware = "scenario-s3.elf"

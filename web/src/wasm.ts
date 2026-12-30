@@ -1,4 +1,4 @@
-import init, { EmulatorBridge } from "mimop-wasm";
+import init, { EmulatorBridge, parse_project } from "mimop-wasm";
 import wasmUrl from "mimop-wasm/mimop_wasm_bg.wasm?url";
 
 export type Board =
@@ -31,4 +31,4 @@ export function createEmulator(board: Board = "pico"): EmulatorBridge {
   return new EmulatorBridge(board);
 }
 
-export { EmulatorBridge };
+export { EmulatorBridge, parse_project };

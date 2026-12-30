@@ -27,7 +27,7 @@ All crates in the workspace share one version and are released together.
   zoom and move together with it.
 - Pins, analog inputs and buttons in the browser respond before firmware is
   loaded. Loading firmware keeps the levels and voltages set before it.
-- Open browser samples with their wiring, view an ST7789 and operate GPIO
+- Open sample projects with their wiring, view an ST7789 and operate GPIO
   buttons and joysticks with touch or keyboard. The CLI accepts the same
   controls with `--component`. The optional DMA Pico sample shows the game
   menu. WS2811 and I2S audio remain unavailable.

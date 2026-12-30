@@ -1,0 +1,8 @@
+format_version = 1
+name = "UART hi"
+description = "Writes hi to UART0."
+
+[[boards]]
+id = "main"
+type = "pico2"
+firmware = "rp2350-uart-hi.elf"

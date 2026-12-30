@@ -1,0 +1,8 @@
+format_version = 1
+name = "GPIO mirror"
+description = "Mirrors GPIO3 input to GPIO4."
+
+[[boards]]
+id = "main"
+type = "pico"
+firmware = "scenario-s6.elf"

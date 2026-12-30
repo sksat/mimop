@@ -1,0 +1,8 @@
+format_version = 1
+name = "Embassy USART"
+description = "UART0 prints Hello Embassy World! Type Hi to see it echoed."
+
+[[boards]]
+id = "main"
+type = "nucleo-g071rb"
+firmware = "embassy-nucleo-g071rb-usart.elf"

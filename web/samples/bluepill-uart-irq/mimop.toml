@@ -1,0 +1,8 @@
+format_version = 1
+name = "Blue Pill interrupt UART echo"
+description = "Starts silently. Send text on UART0 for a USART1 interrupt echo. Drive A0 (PA0) low to toggle the PC13 LED via EXTI0. Release A0 to let the pull-up restore it."
+
+[[boards]]
+id = "main"
+type = "blue-pill"
+firmware = "bluepill-uart-irq.elf"

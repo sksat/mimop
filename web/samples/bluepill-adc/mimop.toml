@@ -1,0 +1,8 @@
+format_version = 1
+name = "Blue Pill ADC monitor"
+description = "Move the A0 slider (ADC1_IN0 on PA0) in Analog inputs. UART0 prints the 12-bit reading every 250 ms. The PC13 LED lights at 0x800 and above."
+
+[[boards]]
+id = "main"
+type = "blue-pill"
+firmware = "bluepill-adc.elf"

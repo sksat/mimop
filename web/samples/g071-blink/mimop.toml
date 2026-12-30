@@ -1,0 +1,8 @@
+format_version = 1
+name = "G071 LD4 blink and hello"
+description = "Prints Hello from G071 on the ST-LINK VCP. SysTick toggles LD4 every 250 ms while the CPU sleeps between interrupts."
+
+[[boards]]
+id = "main"
+type = "nucleo-g071rb"
+firmware = "g071-blink.elf"

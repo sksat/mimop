@@ -1,0 +1,8 @@
+format_version = 1
+name = "Embassy blink"
+description = "Watch LD1 (PB0) blink."
+
+[[boards]]
+id = "main"
+type = "nucleo-h743zi2"
+firmware = "embassy-nucleo-h743zi2-blink.elf"

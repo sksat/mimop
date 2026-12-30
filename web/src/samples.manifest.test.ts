@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import { BOARDS } from "./boards";
+import { parse_project } from "../bindings/pkg-node/mimop_wasm";
 import type { Sample } from "./samples";
 
 const manifestPath = "public/firmware/manifest.json";
@@ -12,8 +13,16 @@ const available = existsSync(manifestPath);
 it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match", () => {
   expect(available).toBe(true);
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
-    samples: Sample[];
+    samples: (Sample & { projects:string[] })[];
   };
+  for (const sample of manifest.samples) {
+    expect(sample).not.toHaveProperty("boards");
+    sample.boards = sample.projects.flatMap(path => {
+      const project = JSON.parse(parse_project(readFileSync("samples/"+path,"utf8")));
+      expect(project.file).toBe(sample.file);
+      return project.boards;
+    });
+  }
   const families = [
     ["pico", "xiao-rp2040"],
     ["pico2", "xiao-rp2350"],

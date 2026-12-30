@@ -1,0 +1,8 @@
+format_version = 1
+name = "UNO UART hello"
+description = "Writes Hello to USART0 once."
+
+[[boards]]
+id = "main"
+type = "arduino-uno"
+firmware = "uno-uart-hello.elf"

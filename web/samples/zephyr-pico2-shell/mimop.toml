@@ -1,0 +1,8 @@
+format_version = 1
+name = "Zephyr shell"
+description = "Select CR on UART0, type kernel version and press Enter for Zephyr version 4.5.1."
+
+[[boards]]
+id = "main"
+type = "pico2"
+firmware = "zephyr-pico2-shell.elf"

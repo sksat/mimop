@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFile,
+  readdir,
   mkdtemp,
   mkdir,
   readFile,
@@ -42,34 +43,22 @@ function f4Samples(board, prefix, script) {
   return [
     {
       id: `${prefix}-blink`,
-      boards: [board],
-      title: "Nucleo LD2 blink and hello",
-      description: "Prints Hello, Nucleo! on the ST-LINK VCP, then toggles LD2 every 250 ms. Hold B1 to blink four times faster.",
       source: [firmware + "hello.s", firmware + script],
       recipe: "f4-asm",
       assemblerArgs: ["--defsym", "RELOAD=1000000"],
     },
     {
       id: `${prefix}-uart-irq`,
-      boards: [board],
-      title: "Nucleo interrupt UART echo",
-      description: "Prints IRQ ready, echoes VCP input in a USART2 interrupt, toggles LD2 about every millisecond from SysTick while sleeping in WFI (too fast to see individual blinks), and prints B and speeds the blink on a B1 press.",
       source: [firmware + "irq_demo.s", firmware + script],
       recipe: "f4-asm",
     },
     ...(board === "nucleo-f411re" ? [{
       id: "nucleo-eeprom",
-      boards: [board],
-      title: "I2C EEPROM readback",
-      description: "Add 24c02@0x50,scl=PB8,sda=PB9. Writes 42 over I2C1 and prints the byte (*) on UART0, or ! on NACK.",
       source: [firmware + "eeprom_uart.s", firmware + script],
       recipe: "f4-asm",
     }] : []),
     {
       id: `${prefix}-freertos`,
-      boards: [board],
-      title: "Nucleo FreeRTOS demo",
-      description: "Prints A, B, Q, N, and T task events on the ST-LINK VCP, echoes three received bytes as RX lines, blinks LD2 four times, then prints COUNT, FPBAD, IRQ, IDLE, and DONE after all three VCP bytes arrive.",
       source: [
         ...["startup.S", "main.c", "board.c", "libc_min.c", "minimal.ld", "FreeRTOSConfig.h", "markers.h"].map((name) => freertos + name),
         ...["tasks.c", "list.c", "queue.c", "timers.c", "portable/GCC/ARM_CM4F/port.c", "portable/MemMang/heap_4.c"].map((name) => kernel + name),
@@ -104,19 +93,13 @@ const freertosTargets = {
 const thumb6 = "thumbv6m-none-eabi";
 const thumb7f = "thumbv7em-none-eabihf";
 
-function embassy(board, target, bin, led) {
+function embassy(board, target, bin) {
   const rp = board === "rp2040";
   const dir = `${rp ? "soc" : "board"}/${board}/tests/firmware-embassy`;
   const helper = ["nucleo-f446re", "nucleo-l476rg", "nucleo-h743zi2"].includes(board);
-  const [name, title, description] = rp
-    ? ["hello", "Embassy hello", "UART0 prints embassy up, timing messages and done."]
-    : led
-      ? ["blink", "Embassy blink", `Watch ${led} blink.`]
-      : ["usart", "Embassy USART", "UART0 prints Hello Embassy World! Type Hi to see it echoed."];
+  const name = rp ? "hello" : bin === "blinky" ? "blink" : "usart";
   return {
     id: `embassy-${board}-${name}`,
-    boards: rp ? ["pico", "xiao-rp2040"] : [board],
-    title, description,
     source: [`${dir}/Cargo.toml`, `${dir}/src/bin/${bin}.rs`, ...(helper ? [`${dir}/src/lib.rs`] : [])],
     recipe: "embassy", dir, target, bin,
     // The ported examples use Embassy's MIT option. Board helpers are mimop code.
@@ -124,12 +107,11 @@ function embassy(board, target, bin, led) {
   };
 }
 
-function nrfSample(board, bin, description) {
+function nrfSample(board, bin) {
   const dir = "board/nrf52840-dk/tests/firmware-embassy";
   const button = bin === "button";
   return {
     id: `embassy-${board}-${button ? "button" : "blink"}`,
-    boards: [board], title: button ? "Embassy button" : "Embassy blink", description,
     source: [`${dir}/Cargo.toml`, `${dir}/src/bin/${bin}.rs`],
     recipe: "embassy", dir, target: thumb7f, bin, profile: "debug", defmt: true,
     license: "MPL-2.0 AND MIT AND BSD-3-Clause",
@@ -141,11 +123,6 @@ function zephyr(board, target, philosophers = false) {
   const name = philosophers ? "philosophers" : "shell";
   return {
     id: `zephyr-${board}-${name}`,
-    boards: [board],
-    title: `Zephyr ${name}`,
-    description: philosophers
-      ? "Watch the philosophers report EATING on UART0."
-      : "Select CR on UART0, type kernel version and press Enter for Zephyr version 4.5.1.",
     source: [`third_party/zephyr/${app}/src/main.c`],
     recipe: "zephyr", target, app,
     license: "Apache-2.0 AND BSD-3-Clause AND LicenseRef-picolibc AND (GPL-3.0-or-later WITH GCC-exception-3.1)",
@@ -156,43 +133,23 @@ const dmaCommit = "873148b9877ff22b748da2ac612b79099aa008f2";
 const catalog = [
   {
     id: "dma-cpu-gamepico",
-    boards: ["pico"],
-    title: "DMA Pico game console",
-    description: "Run the dma-cpu game menu on SPI0 (mode 3). Focus the controls for arrows and WASD. WS2811 lights and I2S audio are unavailable.",
-    components: ["st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21",
-      "joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A",
-      "joystick,up=GP8,down=GP9,left=GP7,right=GP10,press=GP11,name=B",
-    ],
-    // Held in both hands: a stick on each side of the display.
-    layout: { view: "components", at: [[0, 0], [-250, 20], [250, 20]] },
     source: [`https://github.com/puhitaku/dma-cpu/tree/${dmaCommit}`, "third_party/pico-sdk/"],
     license: "MIT AND BSD-3-Clause",
     recipe: "gamepico",
   },
   {
     id: "xiao-ch32x035-blink-uart",
-    boards: ["xiao-ch32x035"],
-    title: "XIAO green LED and UART echo",
-    description: "Prints XIAO and echoes UART0. Press R to switch from blinking to button control.",
     source: ["soc/ch32x035/tests/firmware/xiao.rs", "soc/ch32x035/tests/firmware/Cargo.toml"],
     license: "MPL-2.0 AND MIT",
     recipe: "ch32",
   },
   {
     id: "rp2040-blink",
-    boards: ["pico", "xiao-rp2040"],
-    title: "Blink GPIO25",
-    description: "Toggles the GPIO25 LED every 0.5 s of emulated time.",
     source: [rp0 + "blink_toggle.s", rp0 + "minimal.ld"],
     recipe: "rp2040-asm",
   },
   {
     id: "rp2040-uart-echo",
-    boards: ["pico", "xiao-rp2040"],
-    title: "Dual UART echo",
-    description:
-      "Prints port0 ready and port1 ready on UART0 and UART1, " +
-      "then echoes bytes sent to each port.",
     source: [
       rp0 + "uart_dual_echo.c",
       rp0 + "uart_dual_echo_startup.s",
@@ -202,35 +159,21 @@ const catalog = [
   },
   {
     id: "rp2350-blink",
-    boards: ["pico2", "xiao-rp2350"],
-    title: "Fast GPIO25 blink",
-    description:
-      "Toggles the GPIO25 LED in a tight loop; " +
-      "it changes too fast to see individual blinks.",
     source: [rp2 + "blink_sio.s", rp2 + "minimal.ld"],
     recipe: "rp2350-asm",
   },
   {
     id: "rp2350-uart-hi",
-    boards: ["pico2", "xiao-rp2350"],
-    title: "UART hi",
-    description: "Writes hi to UART0.",
     source: [rp2 + "uart_hi.s", rp2 + "minimal.ld"],
     recipe: "rp2350-asm",
   },
   {
     id: "uno-blink",
-    boards: ["arduino-uno"],
-    title: "UNO blink",
-    description: "Toggles the D13 LED with roughly 1,000 delay-loop iterations between changes.",
     source: [avr + "blink.S"],
     recipe: "avr",
   },
   {
     id: "uno-uart-hello",
-    boards: ["arduino-uno"],
-    title: "UNO UART hello",
-    description: "Writes Hello to USART0 once.",
     source: [avr + "uart_hello.S"],
     recipe: "avr",
   },
@@ -238,75 +181,48 @@ const catalog = [
   ...f4Samples("nucleo-f446re", "f446", "f446.ld"),
   {
     id: "l476-hello",
-    boards: ["nucleo-l476rg"],
-    title: "L476 UART hello",
-    description: "Prints Hello from L476 on UART0, then sleeps between SysTick interrupts.",
     source: ["hello.s", "l476.ld", "common.inc"].map(name => l476 + name),
     recipe: "l476-asm",
   },
   {
     id: "l476-uart-exti",
-    boards: ["nucleo-l476rg"],
-    title: "L476 B1 interrupt",
-    description: "Press B1 to print B1 on UART0 from the EXTI handler.",
     source: ["exti.s", "l476.ld", "common.inc"].map(name => l476 + name),
     recipe: "l476-asm",
   },
   {
     id: "h743-hello",
-    boards: ["nucleo-h743zi2", "nucleo-h753zi"],
-    title: "Hello on USART3",
-    description: "Prints hello and a single B1 reading (0 or 1) on UART0.",
     source: ["hello.s", "h743.ld", "common.inc"].map(name => h743 + name),
     recipe: "h743-asm",
   },
   {
     id: "h743-eth-ping",
-    boards: ["nucleo-h743zi2", "nucleo-h753zi"],
-    title: "Ethernet: ARP, ping and echo",
-    description: "The board asks for 192.168.1.1 by ARP and a scenario can answer.",
     source: ["eth_ping.c", "h743.ld"].map(name => h743 + name),
     recipe: "h743-c",
   },
   {
     id: "h743-blink",
-    boards: ["nucleo-h743zi2", "nucleo-h753zi"],
-    title: "LD1 blink at 400 MHz",
-    description: "Toggles LD1 every 250 ms and prints 1 while B1 is held, 0 otherwise.",
     source: ["clock400.s", "h743.ld", "clock.inc", "common.inc"].map(name => h743 + name),
     recipe: "h743-asm",
     assemblerArgs: ["--defsym", "BLINK_MS=250"],
   },
   {
     id: "h743-uart-exti",
-    boards: ["nucleo-h743zi2", "nucleo-h753zi"],
-    title: "B1 interrupt",
-    description: "Press B1 to toggle LD1 and send B on UART0 through the ST-LINK VCP.",
     source: ["exti.s", "h743.ld", "common.inc"].map(name => h743 + name),
     recipe: "h743-asm",
   },
   {
     id: "g071-blink",
-    boards: ["nucleo-g071rb"],
-    title: "G071 LD4 blink and hello",
-    description: "Prints Hello from G071 on the ST-LINK VCP. SysTick toggles LD4 every 250 ms while the CPU sleeps between interrupts.",
     source: [g071 + "hello.s", g071 + "g071.ld"],
     recipe: "g071-asm",
     assemblerArgs: ["--defsym", "RELOAD=4000000"],
   },
   {
     id: "g071-uart-exti",
-    boards: ["nucleo-g071rb"],
-    title: "G071 B1 interrupt and UART output",
-    description: "Press B1 to toggle LD4 and print the falling and rising edge flags (10) on the ST-LINK VCP.",
     source: [g071 + "exti.s", g071 + "g071.ld"],
     recipe: "g071-asm",
   },
   {
     id: "g071-freertos",
-    boards: ["nucleo-g071rb"],
-    title: "G071 FreeRTOS demo",
-    description: "A producer toggles LD4 and sends three values to a consumer. The tasks print A and B on the ST-LINK VCP, and a one-shot timer prints T before the last pair. No UART input is needed.",
     source: [
       ...["startup.s", "main.c", "board.c", "libc_min.c", "minimal.ld", "FreeRTOSConfig.h"].map((name) => g071Freertos + name),
       ...["tasks.c", "list.c", "queue.c", "timers.c", "portable/GCC/ARM_CM0/port.c", "portable/GCC/ARM_CM0/portasm.c", "portable/MemMang/heap_4.c"].map((name) => kernel + name),
@@ -316,34 +232,22 @@ const catalog = [
   },
   {
     id: "bluepill-blink",
-    boards: ["blue-pill"],
-    title: "Blue Pill PC13 blink and hello",
-    description: "Prints hello, blue pill on UART0 (USART1), then toggles the active-low PC13 LED every 250 ms.",
     source: [f103 + "hello.s", f103 + "f103.ld", f103 + "common.inc"],
     recipe: "f103-asm",
     assemblerArgs: ["--defsym", "RELOAD=1999999"],
   },
   {
     id: "bluepill-uart-irq",
-    boards: ["blue-pill"],
-    title: "Blue Pill interrupt UART echo",
-    description: "Starts silently. Send text on UART0 for a USART1 interrupt echo. Drive A0 (PA0) low to toggle the PC13 LED via EXTI0. Release A0 to let the pull-up restore it.",
     source: [f103 + "irq_demo.s", f103 + "f103.ld", f103 + "common.inc"],
     recipe: "f103-asm",
   },
   {
     id: "bluepill-adc",
-    boards: ["blue-pill"],
-    title: "Blue Pill ADC monitor",
-    description: "Move the A0 slider (ADC1_IN0 on PA0) in Analog inputs. UART0 prints the 12-bit reading every 250 ms. The PC13 LED lights at 0x800 and above.",
     source: [f103 + "adc_monitor.s", f103 + "f103.ld", f103 + "common.inc"],
     recipe: "f103-asm",
   },
   {
     id: "bluepill-freertos",
-    boards: ["blue-pill"],
-    title: "Blue Pill FreeRTOS demo",
-    description: "Prints task and queue events starting with A 1, Q 1 and B 1 on UART0. Send three bytes (for example, ok!) to see RX lines, counters and DONE.",
     source: [
       ...["startup.s", "main.c", "board.c", "libc_min.c", "minimal.ld", "FreeRTOSConfig.h", "markers.h"].map((name) => f103Freertos + name),
       ...["tasks.c", "list.c", "queue.c", "timers.c", "portable/GCC/ARM_CM3/port.c", "portable/MemMang/heap_4.c"].map((name) => kernel + name),
@@ -351,14 +255,14 @@ const catalog = [
     recipe: "f103-freertos",
     license: "MPL-2.0 AND MIT",
   },
-  nrfSample("nrf52840-dk", "dk-blinky", "Watch LED1 blink and read defmt over RTT."),
-  nrfSample("xiao-nrf52840", "xiao-blinky", "Watch the red LED blink and read defmt over RTT."),
-  nrfSample("nrf52840-dk", "button", "Hold Button 1 to light LED1."),
-  embassy("nucleo-f411re", thumb7f, "blinky", "LD2 (PA5)"),
-  embassy("nucleo-f446re", thumb7f, "blinky", "LD2 (PA5)"),
-  embassy("nucleo-l476rg", thumb7f, "blinky", "LD2 (PA5)"),
-  embassy("blue-pill", "thumbv7m-none-eabi", "blinky", "the PC13 LED"),
-  embassy("nucleo-h743zi2", thumb7f, "blinky", "LD1 (PB0)"),
+  nrfSample("nrf52840-dk", "dk-blinky"),
+  nrfSample("xiao-nrf52840", "xiao-blinky"),
+  nrfSample("nrf52840-dk", "button"),
+  embassy("nucleo-f411re", thumb7f, "blinky"),
+  embassy("nucleo-f446re", thumb7f, "blinky"),
+  embassy("nucleo-l476rg", thumb7f, "blinky"),
+  embassy("blue-pill", "thumbv7m-none-eabi", "blinky"),
+  embassy("nucleo-h743zi2", thumb7f, "blinky"),
   embassy("nucleo-f411re", thumb7f, "usart"),
   embassy("nucleo-g071rb", thumb6, "usart"),
   embassy("rp2040", thumb6, "embassy_hello"),
@@ -370,24 +274,13 @@ const catalog = [
   zephyr("nucleo-f411re", "nucleo_f411re", true),
   // Firmware paired with the scenario examples; listed last so the
   // general-purpose samples stay first in the picker.
-  ...[
-    ["s1", "Ready and press", "Announces ready and reports a GPIO2 press."],
-    ["s2", "Debounced press", "Debounces a bouncing GPIO2 input."],
-    ["s3", "ADC and UART", "Reads ADC values on UART command."],
-    ["s6", "GPIO mirror", "Mirrors GPIO3 input to GPIO4."],
-  ].map(([name, title, description]) => ({
+  ...["s1", "s2", "s3", "s6"].map(name => ({
     id: `scenario-${name}`,
-    boards: ["pico"],
-    title,
-    description,
     source: [scenario + `${name}.c`, scenario + "_startup.s", rp0 + "minimal.ld"],
     recipe: "rp2040-c",
   })),
   {
     id: "scenario-uno",
-    boards: ["arduino-uno"],
-    title: "UNO button and LED",
-    description: "Announces ready and lights D13 when D2 is pressed.",
     source: [scenario + "uno.S"],
     recipe: "avr",
   },
@@ -525,10 +418,13 @@ try {
     ? JSON.parse(await readFile(path.join(output, "manifest.json"), "utf8")).samples
     : [];
   for (const item of catalog) {
-    const { id, boards, title, description, source, recipe } = item;
+    const { id, source, recipe } = item;
     if (only.length && !only.includes(id)) {
       const kept = built.find((sample) => sample.id === id);
-      if (kept) samples.push({ ...kept, title, description, components: item.components, layout: item.layout });
+      if (kept) {
+        const { file, size, sha256 } = kept;
+        samples.push({ id, source, license: item.license ?? "MPL-2.0", file, size, sha256 });
+      }
       continue;
     }
     const target = freertosTargets[recipe];
@@ -630,21 +526,31 @@ try {
       throw Error(`${id}.elf has no nonempty PT_LOAD segment`);
     }
     await copyFile(elf, published);
-    if (item.scenario) await copyFile(path.join(root, scenario, item.scenario), path.join(output, item.scenario));
     samples.push({
-      components: item.components,
-      layout: item.layout,
-      scenario: item.scenario,
       id,
-      boards,
-      title,
-      description,
       file,
       size: bytes.length,
       sha256: createHash("sha256").update(bytes).digest("hex"),
       license: item.license ?? "MPL-2.0",
       source,
     });
+  }
+  // One project per board, including variants sharing the same firmware.
+  const projects = path.join(root, "web/samples");
+  for (const sample of samples) {
+    const dir = path.join(projects, sample.id);
+    const entries = await readdir(dir, { withFileTypes: true });
+    const variants = entries.some(entry => entry.name === "mimop.toml")
+      ? [sample.id]
+      : entries.filter(entry => entry.isDirectory()).map(entry => sample.id + "/" + entry.name).sort();
+    if (!variants.length) throw Error("Missing project for " + sample.id);
+    sample.projects = [];
+    for (const variant of variants) {
+      const manifest = variant + "/mimop.toml";
+      await readFile(path.join(projects, manifest));
+      await copyFile(path.join(output, sample.file), path.join(projects, variant, sample.file));
+      sample.projects.push(manifest);
+    }
   }
   await writeFile(
     path.join(output, "manifest.json"),

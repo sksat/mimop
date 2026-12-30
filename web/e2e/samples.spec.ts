@@ -1,7 +1,7 @@
 import { boardButton, chooseBoard, firmwareMenu, showTerminal, loadExample, uartText, showLine, terminalScreen } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { catalogue } from "./catalogue";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23,7 +23,7 @@ interface SampleEntry {
 }
 
 const samples: SampleEntry[] = available
-  ? (JSON.parse(await readFile(manifestPath, "utf8")).samples as SampleEntry[])
+  ? catalogue(manifestPath)
   : [];
 if (process.env.CI || available) {
   test("sample manifest exists", () => {

@@ -1,7 +1,7 @@
 import { boardButton, chooseBoard, firmwareMenu, shareMenu } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { catalogue } from "./catalogue";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expectMonaco } from "./monaco";
@@ -11,7 +11,7 @@ const manifestPath = path.join(firmwareDir, "manifest.json");
 const available = existsSync(manifestPath);
 test.skip(!available && !process.env.CI, "Build samples with pnpm build:samples to run this spec");
 interface SampleEntry { id: string; boards: string[]; title: string; file: string; size: number }
-const samples: SampleEntry[] = available ? (JSON.parse(await readFile(manifestPath, "utf8")).samples as SampleEntry[]) : [];
+const samples: SampleEntry[] = available ? catalogue(manifestPath) : [];
 const firstSample = samples.find((entry) => !entry.boards.includes("pico") && entry.boards.some((board) => board !== "pico"));
 const firstBoard = firstSample?.boards.find((entry) => entry !== "pico");
 

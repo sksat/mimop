@@ -1,0 +1,8 @@
+format_version = 1
+name = "UNO button and LED"
+description = "Announces ready and lights D13 when D2 is pressed."
+
+[[boards]]
+id = "main"
+type = "arduino-uno"
+firmware = "scenario-uno.elf"

@@ -1,0 +1,31 @@
+format_version = 1
+name = "DMA Pico game console"
+description = "Run the dma-cpu game menu on SPI0 (mode 3). Focus the controls for arrows and WASD. WS2811 lights and I2S audio are unavailable."
+
+[[boards]]
+id = "main"
+type = "pico"
+firmware = "dma-cpu-gamepico.elf"
+
+[view]
+show = "components"
+
+[[components]]
+id = "display"
+type = "st7789"
+pins = { sck = "GP18", mosi = "GP19", dc = "GP16", cs = "GP17", rst = "GP20", bl = "GP21" }
+position = { x = 0, y = 0 }
+
+[[components]]
+id = "A"
+type = "joystick"
+name = "A"
+pins = { up = "GP3", down = "GP4", left = "GP2", right = "GP5", press = "GP6" }
+position = { x = -250, y = 20 }
+
+[[components]]
+id = "B"
+type = "joystick"
+name = "B"
+pins = { up = "GP8", down = "GP9", left = "GP7", right = "GP10", press = "GP11" }
+position = { x = 250, y = 20 }

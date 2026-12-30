@@ -1,0 +1,8 @@
+format_version = 1
+name = "I2C EEPROM readback"
+description = "Add 24c02@0x50,scl=PB8,sda=PB9. Writes 42 over I2C1 and prints the byte (*) on UART0, or ! on NACK."
+
+[[boards]]
+id = "main"
+type = "nucleo-f411re"
+firmware = "nucleo-eeprom.elf"
