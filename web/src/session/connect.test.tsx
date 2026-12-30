@@ -52,6 +52,19 @@ it("continues the terminal tail and ignores older generations and duplicate snap
   expect(fake.send).not.toHaveBeenCalled();
 });
 
+it("joins a replacement session whose generations start again", () => {
+  const fake = new FakeTransport();
+  const factory = () => fake;
+  const { result } = renderHook(() => useEmulatorWorker("pico", undefined, false, factory));
+  act(() => {
+    fake.emit(snapshot);
+    fake.emit({ ...snapshot, sessionId: "next", epoch: 1, sequence: 0, tick: 5 });
+    fake.emit({ type: "uart", epoch: 1, port: 0, data: new Uint8Array([33]) });
+  });
+  expect(result.current.tick).toBe(5);
+  expect(result.current.terminals.uart[0].text()).toBe("ready!");
+});
+
 it("explains observer controls and enables them on transfer except denied capabilities", () => {
   render(<App />);
   act(() => {

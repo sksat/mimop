@@ -228,7 +228,9 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
       const replayAck = event.type === "boot_config" && boot.expectsReplayAck();
       // Editor replies belong to the board and compile request, across resets.
       const editor = event.type === "scenario_types" || event.type === "scenario_compiled";
-      if (event.epoch < generationRef.current && !replayAck && !editor) return;
+      // The generations of another session start again.
+      const joins = event.type === "connect_snapshot" && event.sessionId !== snapshot?.sessionId;
+      if (event.epoch < generationRef.current && !replayAck && !editor && !joins) return;
       switch (event.type) {
         case "frame":
           if (event.epoch === generationRef.current) showFrame(event);
