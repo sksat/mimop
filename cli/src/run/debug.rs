@@ -52,7 +52,8 @@ pub(super) fn listen_bmp<T: DapTarget + DebugExecution>(
     let listener =
         TcpListener::bind(("127.0.0.1", endpoint.port)).map_err(|e| format!("BMP bind: {e}"))?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
-    eprintln!("BMP: waiting for connection on {addr}...");
+    let name = if endpoint.glasgow { "Glasgow" } else { "BMP" };
+    eprintln!("{name}: waiting for connection on {addr}...");
     if let Some(command) = endpoint.bmp(addr.port()) {
         eprintln!("Connect with:\n  {command}");
     }
@@ -71,9 +72,15 @@ pub(super) fn listen_bmp<T: DapTarget + DebugExecution>(
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(format!("BMP accept: {e}")),
         };
-        eprintln!("BMP: connected from {peer}");
+        eprintln!("{name}: connected from {peer}");
         stream.set_nonblocking(true).map_err(|e| e.to_string())?;
         let reader = stream.try_clone().map_err(|e| e.to_string())?;
+        if endpoint.glasgow {
+            stream.set_nodelay(true).map_err(|e| e.to_string())?;
+            let mut server = BmpServer::new(sys, reader, stream);
+            server.run_glasgow()?;
+            return Ok(server.into_target());
+        }
         if !keep_alive {
             return serve(sys, reader, stream);
         }
@@ -89,16 +96,22 @@ pub(super) fn listen_bmp<T: DapTarget + DebugExecution>(
 pub struct Endpoint<'a> {
     port: u16,
     board: Board,
+    glasgow: bool,
     elf: Option<&'a str>,
 }
 
 impl<'a> Endpoint<'a> {
     pub(super) fn new(port: u16, board: Board, path: Option<&'a Path>, data: &[u8]) -> Self {
         Self {
+            glasgow: false,
             port,
             board,
             elf: path.filter(|_| is_elf(data)).and_then(Path::to_str),
         }
+    }
+    pub(super) fn glasgow(mut self, enabled: bool) -> Self {
+        self.glasgow = enabled;
+        self
     }
     fn gdb(&self, port: u16) -> Option<String> {
         let path = shell_path(self.elf?);
@@ -106,7 +119,13 @@ impl<'a> Endpoint<'a> {
     }
     fn bmp(&self, port: u16) -> Option<String> {
         let path = shell_path(self.elf?);
-        let mut command = format!("probe-rs run --probe 1d50:6018:127.0.0.1:{port} --protocol swd");
+        let selector = if self.glasgow {
+            "20b7:9db1:tcp"
+        } else {
+            "1d50:6018"
+        };
+        let mut command =
+            format!("probe-rs run --probe {selector}:127.0.0.1:{port} --protocol swd");
         let chip = match self.board {
             Board::NucleoF411re => "STM32F411RETx",
             Board::NucleoF446re => "STM32F446RETx",
@@ -115,6 +134,7 @@ impl<'a> Endpoint<'a> {
             Board::NucleoL476rg => "STM32L476RGTx",
             Board::NucleoH743zi2 => "STM32H743ZITx",
             Board::NucleoH753zi => "STM32H753ZITx",
+            Board::Pico | Board::XiaoRp2040 if self.glasgow => "RP2040",
             Board::Pico | Board::XiaoRp2040 => {
                 command
                     .push_str(" --chip-description-path mimop-bmp-chip.yaml --chip mimop-rp2040 ");

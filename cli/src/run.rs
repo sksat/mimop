@@ -426,6 +426,9 @@ pub struct RunArgs {
         help = "Start BMP remote server on the given port. probe-rs connects via: probe-rs run --probe 1d50:6018:127.0.0.1:<PORT> firmware.elf Supported on pico, xiao-rp2040, blue-pill, nucleo-g071rb, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-h743zi2 and nucleo-h753zi"
     )]
     pub bmp: Option<u16>,
+    /// Serve Glasgow SWD for stock probe-rs on localhost.
+    #[arg(long, conflicts_with_all=["bmp","gdb","rtt","semihosting"])]
+    pub probe_port: Option<u16>,
 
     /// Accept successive BMP clients and run between connections up to --timeout.
     /// The server stays available until killed, with no final summary.
@@ -1297,7 +1300,7 @@ pub(crate) fn validate_state_options(args: &RunArgs, check: bool) -> Result<(), 
         for (incompatible, present) in [
             ("--load-state", args.load_state.is_some()),
             ("--gdb", args.gdb.is_some()),
-            ("--bmp", args.bmp.is_some()),
+            ("--bmp", args.bmp.or(args.probe_port).is_some()),
             ("--semihosting", args.semihosting),
         ] {
             if present {
@@ -1359,7 +1362,7 @@ pub(crate) fn validate_state_options(args: &RunArgs, check: bool) -> Result<(), 
     if args.gdb.is_some() {
         incompatible.push("--gdb");
     }
-    if args.bmp.is_some() {
+    if args.bmp.or(args.probe_port).is_some() {
         incompatible.push("--bmp");
     }
     if args.rtt {
@@ -1578,7 +1581,7 @@ fn execute_inner(
     #[cfg(not(feature = "scenario"))]
     let components = &args.component;
     let components = components.as_slice();
-    if (args.gdb.is_some() || args.bmp.is_some())
+    if (args.gdb.is_some() || args.bmp.or(args.probe_port).is_some())
         && (args.vcd.is_some()
             || !args.input.is_empty()
             || !args.stimulus.is_empty()
@@ -1833,7 +1836,7 @@ fn execute_inner(
         if args.rtt {
             return Err("--gdb and --rtt cannot be used together (RTT polling is not supported in GDB server mode)".to_string());
         }
-        if args.bmp.is_some() {
+        if args.bmp.or(args.probe_port).is_some() {
             return Err("--gdb and --bmp cannot be used together".to_string());
         }
         apply_startup_inputs(args, sys.as_mut())?;
@@ -1849,7 +1852,7 @@ fn execute_inner(
         return Ok((sys, result, None));
     }
 
-    if let Some(bmp_port) = args.bmp {
+    if let Some(bmp_port) = args.bmp.or(args.probe_port) {
         if args.gdb.is_some() {
             return Err("--bmp and --gdb cannot be used together".to_string());
         }
@@ -1858,7 +1861,8 @@ fn execute_inner(
         }
         apply_startup_inputs(args, sys.as_mut())?;
         let session = sys.bmp_session(
-            debug::Endpoint::new(bmp_port, board, args.firmware.as_deref(), &data),
+            debug::Endpoint::new(bmp_port, board, args.firmware.as_deref(), &data)
+                .glasgow(args.probe_port.is_some()),
             args.bmp_keep_alive,
             args.timeout.unwrap_or(Limit::Tick(u64::MAX)),
         );

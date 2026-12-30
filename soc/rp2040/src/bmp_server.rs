@@ -72,7 +72,9 @@ impl DapTarget for Target {
         self.running = false;
     }
     fn read(&mut self, _: u8, a: u32, b: &mut [u8]) -> bool {
-        if b.len() == 4 && self.is_debug_reg(a) {
+        if a == 0xd0000000 && b.len() == 4 {
+            b.copy_from_slice(&(self.selected as u32).to_le_bytes())
+        } else if b.len() == 4 && self.is_debug_reg(a) {
             b.copy_from_slice(&self.read_debug_reg(a).to_le_bytes())
         } else {
             self.sys.read_memory(a, b);

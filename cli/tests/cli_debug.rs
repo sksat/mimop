@@ -477,7 +477,10 @@ fn stm32_bmp_download() {
 
 // Relink the portable Thumb-1 logger for the smallest STM32 memory map.
 fn stm32_logger() -> (mimop_testkit::scratch::ScratchDir, PathBuf) {
-    let dir = mimop_testkit::scratch::ScratchDir::new("stm32-defmt");
+    debug_logger(FLASH)
+}
+fn debug_logger(base: u32) -> (mimop_testkit::scratch::ScratchDir, PathBuf) {
+    let dir = mimop_testkit::scratch::ScratchDir::new("debug-defmt");
     let fixture =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../soc/rp2040/tests/firmware-defmt");
     for file in [
@@ -495,13 +498,14 @@ fn stm32_logger() -> (mimop_testkit::scratch::ScratchDir, PathBuf) {
         "MEMORY {
         FLASH : ORIGIN = 0x08000000, LENGTH = 64K
         RAM : ORIGIN = 0x20000000, LENGTH = 20K
-    }",
+    }"
+        .replace("0x08000000", &format!("{base:#x}")),
     )
     .unwrap();
     let status = Command::new(env!("CARGO"))
         .current_dir(dir.path())
         .env("CARGO_TARGET_DIR", dir.join("target"))
-        .args(["build", "-j4", "--locked", "--bin", "defmt_hello"])
+        .args(["build", "-j3", "--locked", "--bin", "defmt_hello"])
         .status()
         .unwrap();
     assert!(status.success());
@@ -549,5 +553,46 @@ fn stm32_bmp_defmt() {
         let _ = Command::new("kill").arg(run.id().to_string()).status();
         run.wait().unwrap();
         assert!(found, "{board}");
+    }
+}
+
+#[test]
+#[ignore = "requires localhost TCP, probe-rs 0.31 and cached thumbv6m defmt toolchain"]
+fn stock_rp_probes() {
+    let (_workspace, path) = debug_logger(0x10000000);
+    for (board, chip) in [("pico", "RP2040"), ("pico2", "RP235x")] {
+        let (_dir, boot) = write_elf(0x10000000);
+        for args in [
+            &["download", "--verify"][..],
+            &["reset"],
+            &["read", "--core", "0", "b32", "0xd0000000", "1"],
+            &["read", "--core", "1", "b32", "0xd0000000", "1"],
+            &["run"],
+            &["attach"],
+        ] {
+            let log = matches!(args[0], "run" | "attach");
+            let (_server, probe) =
+                bmp::start_transport(if args[0] == "attach" { &path } else { &boot }, board, true);
+            let mut cmd = Command::new("timeout");
+            cmd.args(["-k", "2", "15", "probe-rs"])
+                .args(args)
+                .args(["--chip", chip, "--probe", &probe]);
+            if log || args[0] == "download" {
+                cmd.arg(&path);
+            }
+            let out = cmd.output().unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                if log {
+                    stdout.contains("Hello defmt!")
+                } else {
+                    out.status.success()
+                },
+                "{board} {args:?} {out:?}"
+            );
+            if args[0] == "read" {
+                assert!(stdout.contains(&format!("0000000{}", args[2])), "{stdout}");
+            }
+        }
     }
 }

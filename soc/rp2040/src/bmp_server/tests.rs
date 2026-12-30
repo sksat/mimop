@@ -198,3 +198,14 @@ fn deadline_limits_debug_steps() {
     assert_eq!(target.sys.current_tick.0, 0);
     assert!(!target.poll());
 }
+
+#[test]
+fn sio_identifies_selected_core() {
+    let mut target = Target::new(Rp2040System::new(), false, u64::MAX);
+    for id in [1, 0] {
+        target.select_dp(id);
+        let mut data = [0; 4];
+        assert!(target.read(0, 0xd0000000, &mut data));
+        assert_eq!(u32::from_le_bytes(data), id as u32);
+    }
+}

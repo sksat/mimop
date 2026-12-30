@@ -62,7 +62,7 @@ pub fn validate(
             ("--load-state", uart && args.load_state.is_some()),
             ("--save-state", uart && args.save_state.is_some()),
             ("--gdb", args.gdb.is_some()),
-            ("--bmp", args.bmp.is_some()),
+            ("--bmp", args.bmp.or(args.probe_port).is_some()),
             ("--semihosting", args.semihosting),
             #[cfg(feature = "scenario")]
             ("--scenario", args.scenario.is_some()),

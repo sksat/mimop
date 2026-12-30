@@ -288,7 +288,7 @@ fn validate_run(args: &RunArgs) -> Result<(), String> {
     if args.gdb.is_some() {
         bad.push("--gdb");
     }
-    if args.bmp.is_some() {
+    if args.bmp.or(args.probe_port).is_some() {
         bad.push("--bmp");
     }
     if args.steps.is_some() {

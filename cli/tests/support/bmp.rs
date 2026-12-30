@@ -11,6 +11,9 @@ impl Drop for Server {
     }
 }
 pub fn start(path: &Path, board: &str) -> (Server, String) {
+    start_transport(path, board, false)
+}
+pub fn start_transport(path: &Path, board: &str, glasgow: bool) -> (Server, String) {
     let mut server = Server(
         Command::new(env!("CARGO_BIN_EXE_mimop"))
             .arg("run")
@@ -20,10 +23,11 @@ pub fn start(path: &Path, board: &str) -> (Server, String) {
                 board,
                 "--mmio",
                 "lenient",
-                "--bmp",
+                if glasgow { "--probe-port" } else { "--bmp" },
                 "0",
-                "--bmp-keep-alive",
             ])
+            .args((!glasgow).then_some("--bmp-keep-alive"))
+            .args(["--verbose"])
             .stderr(Stdio::piped())
             .spawn()
             .unwrap(),
@@ -33,8 +37,12 @@ pub fn start(path: &Path, board: &str) -> (Server, String) {
         .map_while(Result::ok);
     let addr = lines
         .find_map(|l| {
-            l.strip_prefix("BMP: waiting for connection on ")
-                .map(|s| s.trim_end_matches('.').to_owned())
+            l.strip_prefix(if glasgow {
+                "Glasgow: waiting for connection on "
+            } else {
+                "BMP: waiting for connection on "
+            })
+            .map(|s| s.trim_end_matches('.').to_owned())
         })
         .expect("BMP listener");
     std::thread::spawn(move || {
@@ -42,5 +50,12 @@ pub fn start(path: &Path, board: &str) -> (Server, String) {
             eprintln!("{l}")
         }
     });
-    (server, format!("1d50:6018:{addr}"))
+    (
+        server,
+        if glasgow {
+            format!("20b7:9db1:tcp:{addr}")
+        } else {
+            format!("1d50:6018:{addr}")
+        },
+    )
 }

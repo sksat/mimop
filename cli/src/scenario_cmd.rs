@@ -49,7 +49,7 @@ pub fn validate(args: &RunArgs) -> Result<(), String> {
         ("--trace", args.trace),
         ("--trace-regs", args.trace_regs),
         ("--gdb", args.gdb.is_some()),
-        ("--bmp", args.bmp.is_some()),
+        ("--bmp", args.bmp.or(args.probe_port).is_some()),
         ("--rtt", args.rtt),
     ] {
         if present {
