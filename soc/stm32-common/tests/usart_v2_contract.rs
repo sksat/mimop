@@ -494,3 +494,14 @@ fn card_retry() {
     );
     assert_ne!(u.read(reg::ISR, Tick(544)) & 64, 0);
 }
+
+#[test]
+fn irda_preserves_frame_rate_in_low_power_mode() {
+    let mut u = uart(Id::Full, 32, 13);
+    u.write(reg::GTPR, 7, !0, Tick(0));
+    u.write(reg::CR3, 6, !0, Tick(0));
+    u.write(reg::TDR, 0x5a, !0, Tick(0));
+    u.sync(Tick(640));
+    assert_eq!(u.take_tx()[0].data, 0x5a);
+    assert_eq!(u.unsupported(), None);
+}

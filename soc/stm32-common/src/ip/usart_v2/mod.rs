@@ -650,8 +650,6 @@ impl<I: UsartV2Instance> UsartV2<I> {
             && (a & bit::CR1_UESM != 0 || c & (bit::CR3_WUS | bit::CR3_WUFIE) != 0)
         {
             Some("Stop wakeup")
-        } else if c & bit::CR3_IREN != 0 {
-            Some("IrDA")
         } else if !self.cap().flow_control
             && c & (bit::CR3_RTSE | bit::CR3_CTSE | bit::CR3_CTSIE) != 0
         {
@@ -688,7 +686,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             Some("USART CR1 feature")
         } else if b & !(0xffffcff0 | bit::CR2_STOP) != 0 {
             Some("USART CR2 feature")
-        } else if c & !(0xe0030
+        } else if c & !(0xe0036
             | 3 << 14
             | bit::CR3_HDSEL
             | bit::CR3_DDRE
