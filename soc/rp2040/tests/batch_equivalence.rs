@@ -6880,3 +6880,117 @@ fn spi_full_fifo_sleeping_dma() {
     assert!(!sys.dma.has_active_channels());
     assert_eq!(sys.bus.sram().read32(0x2002_0000).unwrap(), 0x5a);
 }
+
+// RP2040 §2.5.2. CH0 wraps its destination over CH1's AL1 registers.
+// Each quiet data block chains back to CH0. A null trigger ends the list.
+fn control_blocks(blocks: &[(u32, bool)], spi: bool, wake: bool) -> Rp2040System {
+    let mut s = dual(&[0xbf20, 0xe7fe], &[0xbf20, 0x3401, 0xe7fe], |s| {
+        if wake {
+            s.core1.scs.nvic.write_reg(0xe000_e100, 1 << 11);
+        }
+    });
+    if wake {
+        load(
+            &[0x4801, 0x2102, 0x6001, 0x4770, 0x0400, 0x5000],
+            0x2000_0200,
+            &mut s,
+        );
+        s.bus
+            .sram_mut()
+            .load(0x2000_106c, &0x2000_0201u32.to_le_bytes());
+        s.dma.write_reg(0x404, 2, WriteKind::Normal);
+    }
+    s.step_one();
+    assert!(s.core0.is_sleeping() && s.core1.is_sleeping());
+    if spi {
+        s.periph.clocks.write(0x48, 2048, WriteKind::Normal);
+        let port = &mut s.periph.spi0;
+        port.write(0, 0xc7);
+        port.write(4, 3);
+        port.write(16, 2);
+        port.write(36, 3);
+    }
+    let mut addr = 0x2001_0000;
+    for &(count, swap) in blocks.iter().chain(&[(0, false)]) {
+        let (ctrl, dst) = if spi {
+            (1 | (16 << 15), 0x4003_c008)
+        } else {
+            (9 | (63 << 15) | (1 << 5), 0x2002_0000)
+        };
+        let ctrl = ctrl | (1 << 21) | (u32::from(swap) << 22);
+        for word in [ctrl, 0x2001_1000, dst, count] {
+            s.bus.sram_mut().write32(addr, word);
+            addr += 4;
+        }
+    }
+    s.bus.sram_mut().write32(0x2001_1000, 0x1234_5678);
+    dma_channel(
+        &mut s,
+        0,
+        0x2001_0000,
+        0x5000_0050,
+        4,
+        2,
+        63,
+        0x30 | (4 << 6) | (1 << 10) | (1 << 21),
+    );
+    s
+}
+
+fn control_slices(initial: Rp2040System, lengths: &[u64]) -> Rp2040System {
+    let mut reference = initial.fork().unwrap();
+    let mut candidate = initial.fork().unwrap();
+    for len in lengths {
+        let end = Tick(reference.current_tick.0 + len);
+        while reference.current_tick < end {
+            assert!(reference.step_one().is_some());
+        }
+        candidate.run_until(end);
+        assert_same(&reference, &candidate, "control block");
+        assert!(
+            postcard::to_allocvec(&reference.to_state()).unwrap()
+                == postcard::to_allocvec(&candidate.to_state()).unwrap(),
+            "{end:?}"
+        );
+    }
+    candidate
+}
+
+#[test]
+fn dma_control_chain() {
+    for spi in [false, true] {
+        let make = || control_blocks(&[(12, false), (3, true)], spi, true);
+        compare_every_tick(make, 30);
+        let s = control_slices(make(), &[3, 1, 9, 16, 128, 512]);
+        assert!(!s.dma.has_active_channels());
+        assert_eq!(s.core1.cpu.r[4], 1);
+        if !spi {
+            assert_eq!(s.bus.sram().read32(0x2002_0000), Some(0x7856_3412));
+        }
+    }
+}
+
+#[test]
+fn dma_control_self_trigger_and_abort() {
+    let mut s = control_blocks(&[], false, false);
+    // CH2 rewrites its own count on completion. CHAIN_TO=2 disables chaining.
+    s.bus.sram_mut().write32(0x2001_2000, 1);
+    dma_channel(&mut s, 2, 0x2001_2000, 0x5000_009c, 1, 2, 63, 2 << 11);
+    let mut s = control_slices(s, &[1, 2, 5, 17]);
+    assert!(s.dma.has_active_channels());
+    s.bus.sram_mut().write32(0x2001_2000, 4);
+    dma_channel(&mut s, 3, 0x2001_2000, 0x5000_0444, 1, 2, 63, 3 << 11);
+    let s = control_slices(s, &[1, 1, 1, 8]);
+    assert!(!s.dma.has_active_channels());
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(32))]
+    #[test]
+    fn dma_control_program(blocks in prop::collection::vec((1u32..12,any::<bool>()),1..8),
+        slices in prop::collection::vec(1u64..24,1..8), spi in any::<bool>(), wake in any::<bool>()) {
+        let s = control_slices(control_blocks(&blocks, spi, wake), &slices);
+        let s = control_slices(s, &[2048]);
+        prop_assert!(!s.dma.has_active_channels());
+    }
+}
