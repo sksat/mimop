@@ -341,7 +341,7 @@ seconds = 15.0
 ztest = true
 
 # STM32 EXTI supports edges only. Nucleo lacks open-source output
-# with pull-down. XIAO reads low during the active-low pull-up precheck.
+# with pull-down.
 [[case.skip_on]]
 boards = ["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb", "nucleo-l476rg", "nucleo-h743zi2", "nucleo-h753zi", "blue-pill"]
 tests = [
@@ -354,28 +354,12 @@ tests = [
 ]
 
 [[case.skip_on]]
-boards = ["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb", "nucleo-l476rg", "nucleo-h743zi2", "nucleo-h753zi", "xiao-rp2040", "xiao-rp2350"]
+boards = ["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb", "nucleo-l476rg", "nucleo-h743zi2", "nucleo-h753zi"]
 tests = ["gpio_api_1pin_conf.test_gpio_pin_configure_single_ended"]
 
 [case.known_failure.blue-pill]
 reason = "PC13 reads low after open-drain high with pull-up (STM32F1 ignores output pulls)"
 matches = '(?s)^1 failed: gpio_api_1pin_conf\.test_gpio_pin_configure_single_ended\n.*Test point 1: invalid pin get value.*FAIL - test_gpio_pin_configure_single_ended'
-
-[case.known_failure.pico]
-reason = "GPIO output transitions give wrong interrupt callback counts in all 11 edge and level tests"
-matches = '(?s)^11 failed: .*Pin interrupt triggered invalid number of times.*SUITE FAIL - +0\.00% \[gpio_api_1pin_int\]: pass = 0, fail = 11, skip = 0, total = 11'
-
-[case.known_failure.pico2]
-reason = "GPIO output transitions give wrong interrupt callback counts in all 11 edge and level tests"
-matches = '(?s)^11 failed: .*Pin interrupt triggered invalid number of times.*SUITE FAIL - +0\.00% \[gpio_api_1pin_int\]: pass = 0, fail = 11, skip = 0, total = 11'
-
-[case.known_failure.xiao-rp2040]
-reason = "GPIO output transitions give wrong interrupt callback counts in all 11 edge and level tests"
-matches = '(?s)^11 failed: .*Pin interrupt triggered invalid number of times.*SUITE FAIL - +0\.00% \[gpio_api_1pin_int\]: pass = 0, fail = 11, skip = 0, total = 11'
-
-[case.known_failure.xiao-rp2350]
-reason = "GPIO output transitions give wrong interrupt callback counts in all 11 edge and level tests"
-matches = '(?s)^11 failed: .*Pin interrupt triggered invalid number of times.*SUITE FAIL - +0\.00% \[gpio_api_1pin_int\]: pass = 0, fail = 11, skip = 0, total = 11'
 
 [[case]]
 name = "drivers.uart_basic_api"

@@ -30,7 +30,6 @@ adds crypto), these do not pass:
 
 | Board | Fails | Why |
 |---|---|---|
-| RP2040 and RP2350 boards | `gpio_api_1pin` | Different interrupt callback counts |
 | `blue-pill` | `gpio_api_1pin` | Reading back the open-drain pin PC13 |
 | `blue-pill` | `arm_interrupt` | IRQ 40 has the EXTI handler, also on the chip |
 | `blue-pill` | `common`, `mutex`, `workq` not run | They do not fit in 20 KiB of RAM |
