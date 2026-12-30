@@ -142,16 +142,23 @@ export function initialBoard(): Board {
   return isKnownBoard(linked) ? linked : loadSavedBoard();
 }
 
-export function showBoardInUrl(board: Board): void {
+export function showBoardInUrl(board: Board, project?: string): void {
   const url = new URL(location.href);
-  if (url.searchParams.get(URL_PARAM) === board) return;
-  url.searchParams.set(URL_PARAM, board);
+  if (project) {
+    url.searchParams.delete(URL_PARAM);
+    url.searchParams.set("project", project);
+  } else {
+    url.searchParams.delete("project");
+    url.searchParams.set(URL_PARAM, board);
+  }
+  if (url.href === location.href) return;
   history.replaceState(history.state, "", url);
 }
 
 export function urlWithoutBoard(href: string): string {
   const url = new URL(href);
   url.searchParams.delete(URL_PARAM);
+  url.searchParams.delete("project");
   return url.href;
 }
 

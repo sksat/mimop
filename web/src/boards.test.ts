@@ -251,3 +251,12 @@ describe("loadSavedBoard", () => {
     }
   });
 });
+
+it("uses a project or a board address and strips both for sharing",()=>{
+  history.replaceState(null,"","/?board=pico&x=1");
+  showBoardInUrl("blue-pill","test");
+  expect(location.search).toBe("?x=1&project=test");
+  expect(urlWithoutBoard(location.href)).toBe(location.origin+"/?x=1");
+  showBoardInUrl("pico");
+  expect(location.search).toBe("?x=1&board=pico");
+});

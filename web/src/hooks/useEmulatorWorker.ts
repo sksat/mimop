@@ -288,6 +288,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           project.current = null;
           break;
         case "project_loaded":
+          // load_done precedes the new wiring. Publish the project only with its boot_config.
+          clearReady();
           boot.restoreAcknowledged();
           project.current?.resolve();
           project.current = null;
