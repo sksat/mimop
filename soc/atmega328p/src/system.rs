@@ -4461,3 +4461,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod sleep_tests;
