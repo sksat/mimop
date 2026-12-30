@@ -6,8 +6,8 @@ use crate::limit::{Limit, position};
 use clap::{Args, ValueEnum};
 use mimop_arduino_uno::ArduinoUnoSystem;
 use mimop_blue_pill::BluePillSystem;
-use mimop_circuit::graph::CircuitGraph;
-use mimop_circuit::runtime::ExternalCircuit;
+use mimop_components::gpio::graph::CircuitGraph;
+use mimop_components::gpio::runtime::ExternalCircuit;
 use mimop_core::board::BoardControl as BoardControlTrait;
 use mimop_core::board::BoardSystem as BoardSystemTrait;
 use mimop_core::board::Registers;
@@ -222,9 +222,9 @@ pub struct RunArgs {
         long,
         value_name = "SPEC",
         conflicts_with = "load_state",
-        value_parser = clap::value_parser!(mimop_core::component::ComponentSpec)
+        value_parser = clap::value_parser!(mimop_components::component::ComponentSpec)
     )]
-    pub component: Vec<mimop_core::component::ComponentSpec>,
+    pub component: Vec<mimop_components::component::ComponentSpec>,
     #[arg(skip)]
     pub project_ids: Vec<String>,
     /// Name and drawing positions of the project, for browsers.
@@ -1913,9 +1913,9 @@ fn execute_inner(
         })?
     };
     if (sys.as_rp2040().is_some() || sys.as_rp2350().is_some())
-        && components
-            .iter()
-            .any(|d| matches!(d,mimop_core::component::ComponentSpec::Bus(bus) if !bus.is_spi()))
+        && components.iter().any(
+            |d| matches!(d,mimop_components::component::ComponentSpec::Bus(bus) if !bus.is_spi()),
+        )
     {
         return Err(args.component_error(format!(
             "{} does not support --component for I2C",
@@ -1924,7 +1924,7 @@ fn execute_inner(
     }
     if components
         .iter()
-        .any(|d| matches!(d, mimop_core::component::ComponentSpec::Bus(_)))
+        .any(|d| matches!(d, mimop_components::component::ComponentSpec::Bus(_)))
         && !sys.bus_device_support()
     {
         return Err(
@@ -2023,7 +2023,7 @@ fn execute_inner(
         sys.set_firmware_fingerprint(Some(mimop_core::state::firmware_fingerprint(&data)));
     }
 
-    mimop_core::component::attach_components(sys.as_mut(), components)
+    mimop_components::component::attach_components(sys.as_mut(), components)
         .map_err(|e| args.component_error(format!("--component {e}")))?;
     // Fault policy after loading (a reload must not reset it; RP2350
     // boards keep it across `load_elf` anyway). Boards without fault
@@ -2565,10 +2565,10 @@ fn collect_circuit_devices(
                 .get(i)
                 .map_or("?".to_string(), |d| d.label.clone());
             let snapshot = match state {
-                mimop_circuit::runtime::DeviceState::Led { on } => {
+                mimop_components::gpio::runtime::DeviceState::Led { on } => {
                     DeviceStateSnapshot::Led { on: *on }
                 }
-                mimop_circuit::runtime::DeviceState::PushButton { pressed } => {
+                mimop_components::gpio::runtime::DeviceState::PushButton { pressed } => {
                     DeviceStateSnapshot::PushButton { pressed: *pressed }
                 }
             };

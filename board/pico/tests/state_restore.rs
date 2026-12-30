@@ -240,7 +240,7 @@ fn board_identity_and_failure_are_atomic() {
 #[test]
 fn attached_circuit_is_rejected() {
     let mut pico = board();
-    pico.load_circuit(&mimop_pico::circuit::graph::CircuitGraph {
+    pico.load_circuit(&mimop_components::gpio::graph::CircuitGraph {
         devices: vec![],
         connections: vec![],
     })

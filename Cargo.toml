@@ -11,7 +11,6 @@ members = [
     "coverage",
     "scenario",
     "components",
-    "circuit",
     "soc/rp-common",
     "soc/ch32x035",
     "soc/rp2040",

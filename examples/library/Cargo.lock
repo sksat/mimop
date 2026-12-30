@@ -528,7 +528,7 @@ dependencies = [
  "mimop-atmega328p",
  "mimop-blue-pill",
  "mimop-ch32x035",
- "mimop-circuit",
+ "mimop-components",
  "mimop-core",
  "mimop-nrf52840",
  "mimop-nrf52840-dk",
@@ -597,13 +597,6 @@ dependencies = [
  "mimop-core",
  "mimop-riscv",
  "object 0.38.1",
- "serde",
-]
-
-[[package]]
-name = "mimop-circuit"
-version = "0.1.0"
-dependencies = [
  "serde",
 ]
 
@@ -712,7 +705,7 @@ dependencies = [
 name = "mimop-pico"
 version = "0.1.0"
 dependencies = [
- "mimop-circuit",
+ "mimop-components",
  "mimop-core",
  "mimop-rp-common",
  "mimop-rp2040",
@@ -885,7 +878,7 @@ dependencies = [
 name = "mimop-xiao-rp2040"
 version = "0.1.0"
 dependencies = [
- "mimop-circuit",
+ "mimop-components",
  "mimop-core",
  "mimop-rp-common",
  "mimop-rp2040",

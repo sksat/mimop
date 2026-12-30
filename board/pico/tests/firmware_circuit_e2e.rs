@@ -5,8 +5,8 @@
 
 use std::sync::LazyLock;
 
-use mimop_circuit::device::DeviceType;
-use mimop_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
+use mimop_components::gpio::device::DeviceType;
+use mimop_components::gpio::graph::{CircuitGraph, Connection, DeviceInstance};
 use mimop_core::time::Tick;
 use mimop_pico::PicoSystem;
 

@@ -2018,7 +2018,6 @@ dependencies = [
  "mimop-blue-pill",
  "mimop-bmp",
  "mimop-ch32x035",
- "mimop-circuit",
  "mimop-components",
  "mimop-core",
  "mimop-coverage",
@@ -2116,15 +2115,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mimop-circuit"
-version = "0.1.0"
-dependencies = [
- "proptest",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "mimop-components"
 version = "0.1.0"
 dependencies = [
@@ -2132,6 +2122,7 @@ dependencies = [
  "postcard",
  "proptest",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2298,7 +2289,7 @@ dependencies = [
 name = "mimop-pico"
 version = "0.1.0"
 dependencies = [
- "mimop-circuit",
+ "mimop-components",
  "mimop-core",
  "mimop-rp-common",
  "mimop-rp2040",
@@ -2581,7 +2572,7 @@ dependencies = [
 name = "mimop-xiao-rp2040"
 version = "0.1.0"
 dependencies = [
- "mimop-circuit",
+ "mimop-components",
  "mimop-core",
  "mimop-rp-common",
  "mimop-rp2040",

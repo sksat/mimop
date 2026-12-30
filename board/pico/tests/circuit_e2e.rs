@@ -1,8 +1,8 @@
 //! External circuit integration tests for PicoSystem.
 
-use mimop_circuit::device::DeviceType;
-use mimop_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
-use mimop_circuit::runtime::DeviceState;
+use mimop_components::gpio::device::DeviceType;
+use mimop_components::gpio::graph::{CircuitGraph, Connection, DeviceInstance};
+use mimop_components::gpio::runtime::DeviceState;
 use mimop_pico::{PicoCircuitError, PicoSystem};
 
 fn led(label: &str) -> DeviceInstance {

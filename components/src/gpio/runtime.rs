@@ -1,6 +1,6 @@
-use crate::compile::{CompileError, GpioConnectionTable};
-use crate::device::DeviceType;
-use crate::graph::CircuitGraph;
+use crate::gpio::compile::{CompileError, GpioConnectionTable};
+use crate::gpio::device::DeviceType;
+use crate::gpio::graph::CircuitGraph;
 
 /// Per-device dynamic state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,7 +150,7 @@ impl ExternalCircuit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::graph::{Connection, DeviceInstance};
+    use crate::gpio::graph::{Connection, DeviceInstance};
 
     fn led(label: &str) -> DeviceInstance {
         DeviceInstance {

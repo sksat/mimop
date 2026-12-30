@@ -1,8 +1,8 @@
 use super::*;
 use crate::run::RunArgs;
 use axum::extract::ws::Message;
+use mimop_components::component::ComponentSpec;
 use mimop_core::board::{LedStates, MmioPolicy};
-use mimop_core::component::ComponentSpec;
 
 pub fn capabilities(editable: bool) -> Value {
     json!({"input":true,"speed":true,"firmware":editable,"wiring":editable,"boot":editable,"scenarios":false,"saveState":editable})

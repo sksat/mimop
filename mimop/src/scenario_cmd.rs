@@ -61,7 +61,7 @@ pub fn validate(args: &RunArgs) -> Result<(), String> {
 
 pub fn source(
     args: &RunArgs,
-    components: &mut Vec<mimop_core::component::ComponentSpec>,
+    components: &mut Vec<mimop_components::component::ComponentSpec>,
 ) -> Result<Option<ts::CompiledScript>, String> {
     let Some(path) = &args.scenario else {
         return Ok(None);

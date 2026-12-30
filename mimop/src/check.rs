@@ -269,7 +269,7 @@ fn load_fixture_assertions(
             fixture
                 .component
                 .into_iter()
-                .map(mimop_core::component::ComponentSpec::Bus),
+                .map(mimop_components::component::ComponentSpec::Bus),
         );
         for a in fixture.assertions {
             let parsed = parse_assertion(&a.expr, a.name)

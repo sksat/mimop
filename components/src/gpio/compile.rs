@@ -1,9 +1,9 @@
-use crate::device::PortDirection;
-use crate::graph::{CircuitGraph, ValidationError};
+use crate::gpio::device::PortDirection;
+use crate::gpio::graph::{CircuitGraph, ValidationError};
 
-/// Default GPIO count for RP2040. Use `GpioConnectionTable::compile_with_gpio_count`
+/// Default GPIO count for a 30-pin bank. Use `GpioConnectionTable::compile_with_gpio_count`
 /// for SoCs with different pin counts.
-pub const RP2040_GPIO_COUNT: usize = 30;
+pub const DEFAULT_GPIO_COUNT: usize = 30;
 
 /// An observer entry: a device port that reads a GPIO pin's level.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,10 +45,10 @@ pub enum CompileError {
 impl GpioConnectionTable {
     /// Compile a validated [`CircuitGraph`] into a flat connection table.
     ///
-    /// Uses `RP2040_GPIO_COUNT` (30) as the GPIO count.
+    /// Uses `DEFAULT_GPIO_COUNT` (30) as the GPIO count.
     /// For other SoCs, use [`compile_with_gpio_count`](Self::compile_with_gpio_count).
     pub fn compile(graph: &CircuitGraph) -> Result<Self, CompileError> {
-        Self::compile_with_gpio_count(graph, RP2040_GPIO_COUNT)
+        Self::compile_with_gpio_count(graph, DEFAULT_GPIO_COUNT)
     }
 
     /// Compile with an explicit GPIO count.
@@ -144,8 +144,8 @@ impl GpioConnectionTable {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::device::DeviceType;
-    use crate::graph::{CircuitGraph, Connection, DeviceInstance};
+    use crate::gpio::device::DeviceType;
+    use crate::gpio::graph::{CircuitGraph, Connection, DeviceInstance};
 
     fn led(label: &str) -> DeviceInstance {
         DeviceInstance {
@@ -308,8 +308,8 @@ mod tests {
 #[cfg(test)]
 mod proptests {
     use super::*;
-    use crate::device::DeviceType;
-    use crate::graph::{CircuitGraph, Connection, DeviceInstance};
+    use crate::gpio::device::DeviceType;
+    use crate::gpio::graph::{CircuitGraph, Connection, DeviceInstance};
     use proptest::prelude::*;
 
     fn arb_device_type() -> impl Strategy<Value = DeviceType> {

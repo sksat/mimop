@@ -542,7 +542,7 @@ Pico のようなボードは、SoC の上に載る「固定配線済みプラ�
 
 ### 8.1 外部回路バックエンド
 
-回路グラフモデル、接続テーブルコンパイラ、デバイスランタイムを mimop-circuit クレートとして実装する。SoC 層に依存しない純粋な回路モデルであり、PicoSystem や CLI から Web UI なしで利用可能。
+回路グラフモデル、接続テーブルコンパイラ、デバイスランタイムを mimop-components クレートとして実装する。SoC 層に依存しない純粋な回路モデルであり、PicoSystem や CLI から Web UI なしで利用可能。
 
 - 回路はデバイスインスタンスと GPIO 接続のグラフとして定義する。
 - グラフは実行時に高速な接続テーブル (GpioConnectionTable) にコンパイルする。
@@ -801,7 +801,7 @@ mimop/
   nucleo-g071rb/  # ST Nucleo-G071RB ボードプロファイル
   stm32l476/      # STM32L476 SoC エミュレーション (Cortex-M4F、L4 周辺、Stop0〜2)
   nucleo-l476rg/  # ST Nucleo-L476RG ボードプロファイル
-  circuit/        # SoC 非依存の外部回路モデル
+  components/        # SoC 非依存の外部回路モデル
   record/         # 時刻つき入力、VCD と pcap の記録・再生
   scenario/       # 決定的なシナリオ実行 (mimop-scenario)
   coverage/       # firmware カバレッジと仮想時間プロファイラ (mimop-coverage、§11.8)
@@ -812,7 +812,7 @@ mimop/
   web/src/        # React フロントエンド
 ```
 
-依存方向: `core/ ← rp2040/ ← pico/`, `core/ ← atmega328p/ ← arduino-uno/`, `core/ ← cpu/cortex-m/ ← soc/stm32-common/ ← soc/stm32f4/ ← board/nucleo-f411re/, board/nucleo-f446re/`, `core/ ← stm32g071/ ← nucleo-g071rb/`, `core/ ← stm32l476/ ← nucleo-l476rg/`, `circuit/` は SoC 非依存。
+依存方向: `core/ ← rp2040/ ← pico/`, `core/ ← atmega328p/ ← arduino-uno/`, `core/ ← cpu/cortex-m/ ← soc/stm32-common/ ← soc/stm32f4/ ← board/nucleo-f411re/, board/nucleo-f446re/`, `core/ ← stm32g071/ ← nucleo-g071rb/`, `core/ ← stm32l476/ ← nucleo-l476rg/`, `components/` は SoC 非依存。
 
 ### 10.3 BoardSystem trait (観測 API) と DebugTarget trait (デバッグ制御 API)
 
@@ -963,7 +963,7 @@ UART MIS の判定は NVIC の enable を見ずに batch を打ち切る (`any_i
 | core/ BoardSystem trait | 観測 API 定義 | `led_states()`, `gpio_output_state()` |
 | SoC クレート | MCU レベルのエミュレーション | `Atmega328pSystem::step_one()` |
 | ボードクレート | ボード固有の配線・LED マッピング | `ArduinoUnoSystem::led_states()` → PB5 を参照 |
-| circuit/ | 外部回路モデル (MCU ピン番号ベース) | `GpioConnectionTable::compile(gpio_count: 23)` |
+| components/ | 外部回路モデル (MCU ピン番号ベース) | `GpioConnectionTable::compile(gpio_count: 23)` |
 | CLI / WASM bridge | ユーザーインターフェース | BoardSystem trait 経由でアクセス |
 | rp-common/ | ベンダ非依存の IP モデル | `pl011::Uart` (RP2040/RP2350 共通)、RX ペーシングもここに 1 箇所 |
 | soc/stm32-common/ (mimop-stm32-common) | 複数の STM32 で共有する ST の IP engine | `usart::Usart`、`usart_v2::UsartV2<I>`、`gpio::GpioPort<P>`、`tim::Tim<I>`、`dma::Dma`、`dma_channel::ChannelDma`、`dmamux::Dmamux` (instance の能力表と配線は SoC 側) |
@@ -978,7 +978,7 @@ embassy-rp 0.10.0 の Pico 用ファームウェアに必要な初期化経路�
 
 MCU 内部のピン番号とボード上のピン番号は別概念として扱う。
 
-- **circuit クレート内部**: MCU ピン番号を使用。RP2040 は GPIO0-29 (30本)、ATmega328P は PB0-7/PC0-6/PD0-7 を 0-22 に線形マッピング (23本)。
+- **components クレート内部**: MCU ピン番号を使用。RP2040 は GPIO0-29 (30本)、ATmega328P は PB0-7/PC0-6/PD0-7 を 0-22 に線形マッピング (23本)。
 - **ボードクレート**: ボードピン番号 (Arduino UNO: D0-D13, A0-A5) から MCU ピン番号への静的マッピングを提供。
 - **UI 表示**: ボードクレートのマッピングを使い、ユーザーにはボードピン番号で表示。
 
@@ -4164,7 +4164,7 @@ Phase S (axiomatic property-based spec、§13.7、S-0/S-1 は全系と並行可�
 - Phase B: 1スレッド 1コアの RP2040 コア、BusAccessor trait と SimpleBus、メモリマップ、NVIC、UART、タイマ、SIO、クロックスタブ、CLI ツール (mimop-cli)。
 - Phase C: PIO を同一 worker 内の独立スケジューラとして実装。DMA をグローバルスケジューラのサブシステムとして実装。DREQ 連携。
 - Phase D: Pico ボードプロファイル。LED、flash、BOOTSEL、USB attach。
-- Phase E: 外部回路バックエンド。回路グラフモデル、接続テーブルコンパイラ、デバイスランタイム (mimop-circuit クレート)、PicoSystem 統合。
+- Phase E: 外部回路バックエンド。回路グラフモデル、接続テーブルコンパイラ、デバイスランタイム (mimop-components クレート)、PicoSystem 統合。
 - Phase AVR-0 / AVR-1 / AVR-2 / AVR-3 / AVR-4: core/ リファクタリング、AVR CPU コア (~130命令)、ATmega328P SoC (Harvard メモリ、GPIO、USART0 TX、割り込み、Atmega328pSystem)、Arduino UNO ボード + CLI 統合、Timer0/1/2 (8/16/8-bit + 割り込み) すべて実装済み。CLI の `--board arduino-uno` で動作。
 - Phase AVR-5: ペリフェラル拡充。ADC、USART0 RX、SPI、TWI、EEPROM、Intel HEX サポート、INT0/1 + PCINT0/1/2 外部割込、アナログコンパレータ、ウォッチドッグまで実装済み。Arduino UNO の主要ペリフェラルを網羅。
 - Phase R-0: 基盤 (GpioSnapshot u64 化、rp-common クレート、rp2350/pico2 スケルトン)。

@@ -23,14 +23,12 @@ pub fn usb_state_json(host: &dyn mimop_core::usb::UsbHost) -> String {
     )
 }
 
+use mimop_components::component::{ComponentSpec, attach_components};
 use mimop_core::board_io::BoardSignals;
+use mimop_core::bus_device::MAX_BUS_DEVICES;
 use mimop_core::defmt_bridge::DefmtDecoder;
 use mimop_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
 use mimop_core::state::{SaveState, StateCodec, firmware_fingerprint, peek_state_header};
-use mimop_core::{
-    bus_device::MAX_BUS_DEVICES,
-    component::{ComponentSpec, attach_components},
-};
 use mimop_nrf52840_dk::Dk;
 use mimop_nucleo_f411re::NucleoF411reSystem;
 use mimop_nucleo_f446re::NucleoF446reSystem;

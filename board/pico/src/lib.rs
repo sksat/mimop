@@ -8,15 +8,14 @@
 //! NOT by the shared `BoardMeta` trait — different boards implement these
 //! differently (e.g., Pico W uses CYW43 for LED and VBUS sense).
 
-pub use mimop_circuit as circuit;
 pub use mimop_core::time::Tick;
 pub use mimop_rp2040 as rp2040;
 
 mod state;
 
-use mimop_circuit::compile::CompileError;
-use mimop_circuit::graph::CircuitGraph;
-use mimop_circuit::runtime::{ExternalCircuit, RuntimeError};
+use mimop_components::gpio::compile::CompileError;
+use mimop_components::gpio::graph::CircuitGraph;
+use mimop_components::gpio::runtime::{ExternalCircuit, RuntimeError};
 use mimop_core::usb::UsbHost;
 use mimop_rp2040::board::{BoardMeta, PinFunction, PinMapping};
 use mimop_rp2040::system::Rp2040System;
@@ -349,7 +348,9 @@ impl PicoSystem {
             .devices
             .iter()
             .enumerate()
-            .filter(|(_, d)| d.device_type == mimop_circuit::device::DeviceType::PushButton)
+            .filter(|(_, d)| {
+                d.device_type == mimop_components::gpio::device::DeviceType::PushButton
+            })
             .map(|(i, d)| (d.label.clone(), i))
             .collect();
         self.circuit = Some(circuit);
@@ -944,8 +945,8 @@ mod board_io_detail_tests {
 
     #[test]
     fn circuit_button_names_preserve_device_order_and_first_duplicate_wins() {
-        use mimop_circuit::device::DeviceType;
-        use mimop_circuit::graph::{CircuitGraph, DeviceInstance};
+        use mimop_components::gpio::device::DeviceType;
+        use mimop_components::gpio::graph::{CircuitGraph, DeviceInstance};
         let mut board = PicoSystem::new();
         let graph = CircuitGraph {
             devices: vec![
@@ -968,11 +969,11 @@ mod board_io_detail_tests {
         board.set_button("key", true).unwrap();
         assert!(matches!(
             board.circuit().unwrap().device_state(0),
-            Some(mimop_circuit::runtime::DeviceState::PushButton { pressed: true })
+            Some(mimop_components::gpio::runtime::DeviceState::PushButton { pressed: true })
         ));
         assert!(matches!(
             board.circuit().unwrap().device_state(1),
-            Some(mimop_circuit::runtime::DeviceState::PushButton { pressed: false })
+            Some(mimop_components::gpio::runtime::DeviceState::PushButton { pressed: false })
         ));
     }
 
@@ -991,8 +992,8 @@ mod board_io_detail_tests {
 
     #[test]
     fn run_pin_reset_restarts_execution_and_preserves_board_inputs() {
-        use mimop_circuit::device::DeviceType;
-        use mimop_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
+        use mimop_components::gpio::device::DeviceType;
+        use mimop_components::gpio::graph::{CircuitGraph, Connection, DeviceInstance};
         let mut board = PicoSystem::new();
         board
             .soc_mut()
@@ -1035,7 +1036,7 @@ mod board_io_detail_tests {
         assert_eq!(board.input_capabilities().buttons, vec!["bootsel", "key"]);
         assert!(matches!(
             board.circuit().unwrap().device_state(0),
-            Some(mimop_circuit::runtime::DeviceState::PushButton { pressed: true })
+            Some(mimop_components::gpio::runtime::DeviceState::PushButton { pressed: true })
         ));
         board.step_one();
         assert!(board.soc().current_tick > tick);
@@ -1043,9 +1044,9 @@ mod board_io_detail_tests {
 
     #[test]
     fn run_pin_reset_updates_circuit_outputs_at_the_boundary() {
-        use mimop_circuit::device::DeviceType;
-        use mimop_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
-        use mimop_circuit::runtime::DeviceState;
+        use mimop_components::gpio::device::DeviceType;
+        use mimop_components::gpio::graph::{CircuitGraph, Connection, DeviceInstance};
+        use mimop_components::gpio::runtime::DeviceState;
         let mut board = PicoSystem::new();
         board
             .soc_mut()

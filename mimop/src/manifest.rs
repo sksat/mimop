@@ -1,6 +1,6 @@
 //! Version 1 mimop projects. File handles are supplied by the host.
 use manifest_toml::Spanned;
-use mimop_core::component::ComponentSpec;
+use mimop_components::component::ComponentSpec;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
 

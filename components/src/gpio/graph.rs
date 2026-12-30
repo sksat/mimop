@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::device::{DeviceType, PortDirection};
+use crate::gpio::device::{DeviceType, PortDirection};
 
 /// A device instance placed in the circuit.
 ///
@@ -19,7 +19,7 @@ pub struct Connection {
     pub gpio: u8,
     /// Index into [`CircuitGraph::devices`].
     pub device_index: usize,
-    /// Port name on the device (must match a [`PortDef`](crate::device::PortDef) name).
+    /// Port name on the device (must match a [`PortDef`](crate::gpio::device::PortDef) name).
     pub port: String,
 }
 
@@ -27,7 +27,7 @@ pub struct Connection {
 ///
 /// The frontend/editor may use stable IDs for devices; this struct uses
 /// Vec indices as device identity.  It is validated and then compiled
-/// into a [`GpioConnectionTable`](crate::compile::GpioConnectionTable) for
+/// into a [`GpioConnectionTable`](crate::gpio::compile::GpioConnectionTable) for
 /// efficient runtime use.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CircuitGraph {
@@ -57,9 +57,9 @@ pub enum ValidationError {
 }
 
 impl CircuitGraph {
-    /// Validate the circuit graph with the default RP2040 GPIO count (30).
+    /// Validate the circuit graph with the default GPIO count (30).
     pub fn validate(&self) -> Result<(), Vec<ValidationError>> {
-        self.validate_with_gpio_count(crate::compile::RP2040_GPIO_COUNT)
+        self.validate_with_gpio_count(crate::gpio::compile::DEFAULT_GPIO_COUNT)
     }
 
     /// Validate the circuit graph with an explicit GPIO count.

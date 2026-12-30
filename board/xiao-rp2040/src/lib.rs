@@ -8,15 +8,14 @@
 //! NOT by the shared `BoardMeta` trait — different boards implement these
 //! differently (e.g., Pico has single LED on GPIO25, XIAO has 3 + NeoPixel).
 
-pub use mimop_circuit as circuit;
 pub use mimop_core::time::Tick;
 pub use mimop_rp2040 as rp2040;
 
 mod state;
 
-use mimop_circuit::compile::CompileError;
-use mimop_circuit::graph::CircuitGraph;
-use mimop_circuit::runtime::{ExternalCircuit, RuntimeError};
+use mimop_components::gpio::compile::CompileError;
+use mimop_components::gpio::graph::CircuitGraph;
+use mimop_components::gpio::runtime::{ExternalCircuit, RuntimeError};
 use mimop_rp2040::board::{BoardMeta, PinFunction, PinMapping};
 use mimop_rp2040::system::Rp2040System;
 
@@ -247,7 +246,9 @@ impl XiaoRp2040System {
             .devices
             .iter()
             .enumerate()
-            .filter(|(_, d)| d.device_type == mimop_circuit::device::DeviceType::PushButton)
+            .filter(|(_, d)| {
+                d.device_type == mimop_components::gpio::device::DeviceType::PushButton
+            })
             .map(|(i, d)| (d.label.clone(), i))
             .collect();
         self.circuit = Some(circuit);
@@ -856,8 +857,8 @@ mod board_io_detail_tests {
     }
     #[test]
     fn run_pin_reset_restarts_execution_and_preserves_host_drive() {
-        use mimop_circuit::device::DeviceType;
-        use mimop_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
+        use mimop_components::gpio::device::DeviceType;
+        use mimop_components::gpio::graph::{CircuitGraph, Connection, DeviceInstance};
         let mut board = XiaoRp2040System::new();
         board
             .soc_mut()

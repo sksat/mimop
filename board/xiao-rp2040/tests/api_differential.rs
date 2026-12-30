@@ -1,5 +1,5 @@
-use mimop_circuit::device::DeviceType;
-use mimop_circuit::graph::{CircuitGraph, Connection, DeviceInstance};
+use mimop_components::gpio::device::DeviceType;
+use mimop_components::gpio::graph::{CircuitGraph, Connection, DeviceInstance};
 use mimop_core::board_io::BoardInput;
 use mimop_core::debug::DebugTarget;
 use mimop_testkit::board_diff::{self, Config, Op};

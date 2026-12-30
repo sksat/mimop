@@ -1,10 +1,10 @@
 //! Typed board sessions for Rust hosts.
 use crate::{InputError, RunReport, Signal, Tick, web_json};
+use mimop_components::component::{ComponentSpec, attach_components};
 use mimop_core::{
     board::{BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult},
     board_io::{BoardInput, BoardSignals},
     bus_device::BusDeviceInfo,
-    component::{ComponentSpec, attach_components},
     state::{self, SaveState, firmware_fingerprint},
 };
 use mimop_record::{

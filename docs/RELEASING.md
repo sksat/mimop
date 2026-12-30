@@ -20,16 +20,16 @@ workspace の全 crate は同じ version を持ち、同時にリリースする
 
 publish 順は `python3 scripts/release.py order` が `cargo metadata` の依存関係から計算する (依存の深さ順、同じ深さの中では名前順)。0.1.0 時点の順序は次の通り。
 
-1. `mimop-circuit`, `mimop-core`, `mimop-atmega328p`, `mimop-components`
-2. `mimop-cortex-m`, `mimop-coverage`, `mimop-record`, `mimop-riscv`
-3. `mimop-arduino-uno`, `mimop-bmp`, `mimop-ch32x035`, `mimop-gdb`
-4. `mimop-nrf52840`, `mimop-rp-common`, `mimop-stm32-common`, `mimop-nrf52840-dk`
-5. `mimop-rp2040`, `mimop-rp2350`, `mimop-stm32f103`, `mimop-stm32f4`
-6. `mimop-stm32g071`, `mimop-stm32h743`, `mimop-stm32l476`, `mimop-xiao-ch32x035`
-7. `mimop-xiao-nrf52840`, `mimop-blue-pill`, `mimop-nucleo-f411re`, `mimop-nucleo-f446re`
-8. `mimop-nucleo-g071rb`, `mimop-nucleo-h743zi2`, `mimop-nucleo-h753zi`, `mimop-nucleo-l476rg`
-9. `mimop-pico`, `mimop-pico2`, `mimop-xiao-rp2040`, `mimop-xiao-rp2350`
-10. `mimop-scenario`, `mimop`
+1. `mimop-core`, `mimop-atmega328p`, `mimop-components`, `mimop-cortex-m`
+2. `mimop-coverage`, `mimop-record`, `mimop-riscv`, `mimop-arduino-uno`
+3. `mimop-bmp`, `mimop-ch32x035`, `mimop-gdb`, `mimop-nrf52840`
+4. `mimop-rp-common`, `mimop-stm32-common`, `mimop-nrf52840-dk`, `mimop-rp2040`
+5. `mimop-rp2350`, `mimop-stm32f103`, `mimop-stm32f4`, `mimop-stm32g071`
+6. `mimop-stm32h743`, `mimop-stm32l476`, `mimop-xiao-ch32x035`, `mimop-xiao-nrf52840`
+7. `mimop-blue-pill`, `mimop-nucleo-f411re`, `mimop-nucleo-f446re`, `mimop-nucleo-g071rb`
+8. `mimop-nucleo-h743zi2`, `mimop-nucleo-h753zi`, `mimop-nucleo-l476rg`, `mimop-pico`
+9. `mimop-pico2`, `mimop-xiao-rp2040`, `mimop-xiao-rp2350`, `mimop-scenario`
+10. `mimop`
 
 versioned な dev-dependency (`version` を書いた dev-dependency) は package の manifest に残り、crates.io は upload 時にその crate の存在を要求する。そのため `order` は versioned dev-dependency も依存として順序に含め、path だけの dev-dependency (cargo が package 時に削除する) は無視する。
 

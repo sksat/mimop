@@ -1,8 +1,6 @@
 //! Preserve the existing MIMOPCT1 envelope for host controls.
-use mimop_core::{
-    board_io::{BoardInput, BoardSignals},
-    component::{ComponentSpec, attach_components},
-};
+use mimop_components::component::{ComponentSpec, attach_components};
+use mimop_core::board_io::{BoardInput, BoardSignals};
 pub(crate) fn split_controls(bytes: &[u8]) -> Result<(&str, &[u8]), String> {
     let Some(data) = bytes.strip_prefix(b"MIMOPCT1") else {
         return Ok(("", bytes));

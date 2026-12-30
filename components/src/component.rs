@@ -1,5 +1,5 @@
 //! Host controls share the board's GPIO namespace with bus devices.
-use crate::{
+use mimop_core::{
     board_io::{BoardInput, BoardSignals},
     bus_device::{BusDeviceSpec, MAX_BUS_DEVICES},
 };

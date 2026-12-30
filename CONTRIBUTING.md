@@ -32,7 +32,7 @@ for the architecture and lists the remaining work per phase in §14.
 | `soc/` | One emulator per chip, plus what the RP and STM32 families share |
 | `board/` | One crate per board: wiring, LEDs, buttons |
 | `components/` | Peripherals used by several chips, and SPI/I2C devices |
-| `circuit/`, `record/`, `coverage/`, `scenario/` | Pin connections, timed inputs and recordings, coverage and profiles, Rust and TypeScript scenarios |
+| `components/`, `record/`, `coverage/`, `scenario/` | Pin connections, timed inputs and recordings, coverage and profiles, Rust and TypeScript scenarios |
 | `mimop/` | The Rust library, project loader and `mimop` command |
 | `web/` | The browser version; `web/bindings/` is its WebAssembly crate |
 | `testkit/`, `perf/` | Test helpers, performance measurements |
