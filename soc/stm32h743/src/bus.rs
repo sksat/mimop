@@ -610,9 +610,12 @@ impl Stm32h743Bus {
             && self.rcc.read(crate::rcc::registers::GCR).unwrap() & crate::rcc::registers::WW1RSC
                 == 0
         {
-            self.attention
-                .set_unsupported("WWDG1 enabled without RCC_GCR.WW1RSC".into());
-            return;
+            // RM0433 §8.7.37 does not guarantee the behaviour. Zephyr leaves the
+            // bit clear, so the permissive policy keeps the system reset scope.
+            self.attention.push_op_limit((
+                "WWDG1 enabled without RCC_GCR.WW1RSC".into(),
+                "reset scope not guaranteed".into(),
+            ));
         }
         self.sync_watchdogs(self.now);
         self.wwdg.write(off, v, lanes);

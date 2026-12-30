@@ -155,7 +155,7 @@ These limits are the same on all STM32 boards:
 | SPI | master, DMA, interrupts | slave, I2S, hardware CRC, half-duplex, receive-only |
 | I2C | 7-bit master, DMA, interrupts | slave, 10-bit addresses, SMBus, PEC |
 | Flash | reading, wait states | writing and erasing (works on the H743 and H753) |
-| Watchdogs | IWDG, WWDG, early warning on IRQ 0, reset flags and debug freeze | enabling WWDG1 on H743 or H753 before setting RCC_GCR.WW1RSC |
+| Watchdogs | IWDG, WWDG, early warning on IRQ 0, reset flags and debug freeze. Enabling WWDG1 on the H743 or H753 before setting RCC_GCR.WW1RSC breaks an operating condition (`--op-limits`) | |
 | Other | | RTC, CRC unit, USB, CAN |
 
 Use the `watchdog-reset` fault to inject an IWDG reset. With `--verbose`, the
