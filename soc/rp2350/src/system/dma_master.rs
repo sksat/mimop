@@ -136,9 +136,10 @@ impl Rp2350System {
         } else {
             self.periph.sysctrl.rom.sha.sync(self.current_tick.0);
             self.dma.sample_timers(self.current_tick);
-            self.dma.select_with_level(|n, level| {
-                level >= minimum(&self.periph, n) && dreq_asserted(&self.periph, n)
-            })
+            self.dma.select_with_level(
+                |n| minimum(&self.periph, n),
+                |n| dreq_asserted(&self.periph, n),
+            )
         };
         let Some((ch, t)) = next else {
             self.dma.settle();

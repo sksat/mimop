@@ -940,8 +940,7 @@ impl<const N: usize> DmaControllerN<N> {
         dreq_asserted: impl FnMut(u8) -> bool,
     ) -> Option<(usize, DmaTransfer)> {
         if !self.can_inline() {
-            let mut asserted = dreq_asserted;
-            return self.select_with_level(|n, _| asserted(n));
+            return self.select_with_level(|_| 0, dreq_asserted);
         }
         self.peek_inline(dreq_asserted)
     }

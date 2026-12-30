@@ -225,7 +225,8 @@ impl<const N: usize> DmaControllerN<N> {
 
     pub fn select_with_level(
         &self,
-        mut asserted: impl FnMut(u8, u8) -> bool,
+        minimum: impl Fn(u8) -> u8,
+        mut asserted: impl FnMut(u8) -> bool,
     ) -> Option<(usize, DmaTransfer)> {
         let mut high = 0u32;
         let mut low = 0u32;
@@ -245,8 +246,14 @@ impl<const N: usize> DmaControllerN<N> {
                             || u32::from(self.level(i))
                                 >= (self.protection.0.misc >> (2 + 2 * (ch.treq_sel() - 59)) & 3))
                 }
-                n if Self::pwm_slice(n).is_some() => ch.credit != 0,
-                n => asserted(n, self.level(i)),
+                n => {
+                    self.level(i) >= minimum(n)
+                        && if Self::pwm_slice(n).is_some() {
+                            ch.credit != 0
+                        } else {
+                            asserted(n)
+                        }
+                }
             };
             if ready {
                 if ch.ctrl & 2 != 0 {
