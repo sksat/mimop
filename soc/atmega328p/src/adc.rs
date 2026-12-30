@@ -289,7 +289,6 @@ impl AvrAdc {
         self.convert_countdown > 0
     }
 
-    /// Begin a conversion (used internally when ADSC is set).
     pub(crate) fn sleep_trigger(&mut self) {
         if self.aden() && !self.is_converting() {
             self.adcsra |= 1 << ADSC;

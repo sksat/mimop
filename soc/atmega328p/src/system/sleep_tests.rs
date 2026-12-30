@@ -190,3 +190,16 @@ fn watchdog_reset_preempts_startup() {
     assert_eq!(s.cpu.pc, 0);
     assert!(s.sleep_mode().is_none());
 }
+
+#[test]
+fn disabled_timer_cannot_be_reprogrammed_or_wake_power_save() {
+    let mut s = program(7);
+    s.cpu.r[17] = 0xff;
+    s.load_flash(2, &[0x10, 0x93, 0x64, 0, 0x10, 0x93, 0xb2, 0, 0x88, 0x95]);
+    s.timer2.timsk = 1;
+    s.timer2.tccrb = 1;
+    s.run_until(Tick(100000));
+    assert_eq!(s.io_view(0x64), 0xef);
+    assert_eq!(s.timer2.tcnt, 2);
+    assert!(s.waiting_external());
+}

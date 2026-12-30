@@ -67,6 +67,26 @@ pub struct Atmega328pBus {
 }
 
 impl Atmega328pBus {
+    #[cold]
+    pub(crate) fn discard_frozen_accesses(&mut self, power: &crate::system::Power) {
+        for (i, dirty) in self.io_dirty.iter_mut().enumerate() {
+            if *dirty && power.frozen(i as u32 + 0x20) {
+                *dirty = false;
+            }
+        }
+        if power.frozen(0x84) {
+            self.timer1_low_read = [false; 2];
+        }
+        if power.frozen(0x78) {
+            self.adc_result_read = [false; 2];
+        }
+        if power.frozen(0xc6) {
+            self.udr0_was_read = false;
+        }
+        if power.frozen(0x4d) {
+            self.spi_reg_read = [false; 2];
+        }
+    }
     pub const SRAM_FAULT_BASE: u64 = 0x100;
     pub const SRAM_FAULT_LEN: u64 = 0x800;
 

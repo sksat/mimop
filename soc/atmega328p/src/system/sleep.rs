@@ -23,6 +23,20 @@ pub(crate) struct Power {
 }
 
 impl Power {
+    #[cold]
+    pub(crate) fn frozen(&self, addr: u32) -> bool {
+        let mask = match addr {
+            0x35 | 0x44..=0x48 | 0x6e => TIMER0,
+            0x36 | 0x80..=0x8b | 0x6f => TIMER1,
+            0x37 | 0xb0..=0xb4 | 0x70 => TIMER2,
+            0x78..=0x7e => ADC,
+            0xc0..=0xc6 => USART,
+            0x4c..=0x4e => SPI,
+            0xb8..=0xbd => TWI,
+            _ => 0,
+        };
+        self.prr & mask != 0
+    }
     pub(super) fn write_bod(&mut self, v: u8, now: u64) {
         if v & 0x60 == 0x60 {
             self.bod_change = now + 4;

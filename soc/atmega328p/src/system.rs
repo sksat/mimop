@@ -583,34 +583,23 @@ impl Atmega328pSystem {
         // an ISR entry on a cycle where the WDT also fires reset, so
         // we must NOT push a return PC onto the stack nor clear any
         // peripheral's interrupt flag in this step.
-        let mut irq_cycles: u32;
-        if self.wdt.reset_pending() {
-            self.wdt.take_pending_reset();
+        if self.wdt.take_pending_reset() {
             self.wdt_system_reset();
-            irq_cycles = 0;
-        } else {
-            let tick_before_irq = self.current_tick.0;
-            if self.irq_inhibit {
-                self.irq_inhibit = false;
-            } else {
-                self.check_interrupts();
-            }
-
-            // Tick timers during interrupt entry latency (if IRQ was taken)
-            irq_cycles = (self.current_tick.0 - tick_before_irq) as u32;
-            self.advance_peripherals(irq_cycles as u64);
-
-            // The IRQ-entry ticks above can themselves latch a fresh
-            // watchdog reset (e.g. WDT timed out during the 4-cycle
-            // entry latency). Honor it now so we still reach the
-            // reset vector this step.
+            return;
+        }
+        if self.irq_inhibit {
+            self.irq_inhibit = false;
+            return;
+        }
+        let start = self.current_tick.0;
+        self.check_interrupts();
+        if self.current_tick.0 != start {
+            self.advance_peripherals(self.current_tick.0 - start);
             if self.wdt.take_pending_reset() {
                 self.wdt_system_reset();
-                irq_cycles = 0;
+            } else {
+                self.observe_extint_pins();
             }
-        }
-        if irq_cycles > 0 {
-            self.observe_extint_pins();
         }
     }
 
@@ -1051,6 +1040,9 @@ impl Atmega328pSystem {
         use IoRegister::*;
         self.flush_window_lag();
         let addr = io.addr;
+        if self.power.prr != 0 && self.power.frozen(addr) {
+            return self.window_budget();
+        }
         let byte = self.bus.io_read(addr);
         match io.register {
             Gpio => match addr {
@@ -1387,6 +1379,9 @@ impl Atmega328pSystem {
 
     /// Sync bus I/O register writes back to GPIO/USART after execution.
     fn sync_bus_to_peripherals(&mut self, bulk: bool) {
+        if self.power.prr != 0 {
+            self.bus.discard_frozen_accesses(&self.power);
+        }
         let io = *self.bus.io_regs();
 
         if self.bus.is_io_dirty(0x5D) {
