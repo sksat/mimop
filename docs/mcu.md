@@ -150,22 +150,23 @@ target cannot stretch the clock.
 | **DMA**: all channels, control blocks, rings, byte swapping | ✅ | ✅ |
 | DMA sniffer, pacing timers, priority | ✅ | ✅ |
 | Reverse and double-stride addressing, self-trigger, endless mode | · | ✅ |
-| DMA requests from PWM wrap | ❌ | ❌ |
-| DMA requests from the XIP stream FIFO | ✅ | ❌ |
-| DMA requests from SHA-256 | · | ❌ |
-| DMA memory protection and security levels | · | ❌ |
+| DMA requests from PWM wrap | ✅ | ✅ |
+| DMA requests from the XIP stream FIFO | ✅ | ✅ |
+| DMA requests from SHA-256 | · | ✅ |
+| DMA MPU, security levels of channels and interrupts | · | ✅ |
 | **PIO**: all blocks | ✅ | ✅ |
 | PIO version 1: new instructions, interrupts between blocks, random FIFO access, `GPIOBASE` | · | ✅ |
 | PIO sticky output and output-enable (`EXECCTRL`) | ❌ | ❌ |
 
 DMA reaches the same peripheral registers as the CPU, including the atomic aliases. An
 access to SIO or the PPB is a DMA bus error. The timing is simplified: overlapping bus
-phases, delayed error addresses and contention for SRAM banks are missing, and so is the
-abort interrupt of RP2040-E13. On the RP2350, `UARTDMACR` does not gate the requests.
+phases, delayed error addresses and contention for SRAM banks are missing, and so are the
+address corrections of RP2040-E12 and the late abort interrupt of RP2040-E13.
 
-A channel that waits for a missing request stalls without halting. DMA also serves the
-XIP stream FIFO of the RP2040 (DREQ 37) and the FIFOs of the QMI direct mode on the
-RP2350.
+A PWM wrap adds one request per period, whether or not its interrupt flag is set. A
+channel holds up to 63 requests and drops them when a new sequence or an abort starts.
+The XIP stream of the RP2350 refills its two-word FIFO at once. A channel that waits for
+CoreSight (DREQ 53) stalls and reports it.
 
 The sticky options of PIO have no effect.
 
@@ -177,10 +178,11 @@ The sticky options of PIO have no effect.
 | Non-secure code | ❌ |
 | `ACCESSCTRL` for the CPU and DMA | ✅ |
 | `ACCESSCTRL` between the PIO blocks | ❌ |
-| DMA MPU (`MPU_CTRL`, `MPU_BAR`, `MPU_LAR`) | ❌ |
-| `SECCFG_CHx`, `SECCFG_IRQx`, `SECCFG_MISC` | ❌ |
+| DMA MPU (`MPU_CTRL`, `MPU_BAR`, `MPU_LAR`) | ✅ |
+| `SECCFG_CHx`, `SECCFG_IRQx`, `SECCFG_MISC` | ✅ |
 
-DMA counts as a Secure privileged master.
+`ACCESSCTRL` and the DMA MPU check each transfer with the security level of its channel. A
+denied read or write is a DMA bus error.
 
 ### Deep sleep on the RP2040 and RP2350
 

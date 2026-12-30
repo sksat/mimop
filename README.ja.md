@@ -89,7 +89,7 @@ Hello from mimop!
 | RAMECC | · | · | · | · | · | · | · | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
 | RTC | · | ✅ | · | ❌ | ❌ | ❌ | ❌ | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
 | RTC backup registers | · | · | · | ❌ | ❌ | ❌ | ❌ | ✅ | · | · |
-| DMA | · | [🟡](docs/mcu.md#dma-and-pio) | [🟡](docs/mcu.md#dma-and-pio) | ✅ | ✅ | 🟡 | ✅ | 🟡 | 🟡 | ❌ |
+| DMA | · | [✅](docs/mcu.md#dma-and-pio) | [✅](docs/mcu.md#dma-and-pio) | ✅ | ✅ | 🟡 | ✅ | 🟡 | 🟡 | ❌ |
 | PIO | · | ✅ | ✅ | · | · | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ | · | · |
 | Flash controller | ✅ | 🟡 | 🟡 | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | ❌ | ❌ |
