@@ -21,13 +21,19 @@ impl Rp2040System {
             return;
         };
         let mut irq = false;
+        let mut pio = pio_next_due(&self.periph);
         while self.current_tick < end && !self.dma.has_pending_settle() {
             let Some((ch, t)) = self.dma.uncontested_transfer(blocked).or_else(|| {
                 self.dma
                     .peek_transfer_with(|n| dreq_asserted(&self.periph, n))
             }) else {
-                self.current_tick = end;
-                break;
+                self.current_tick = Tick(end.0.min(pio));
+                if self.current_tick == end {
+                    break;
+                }
+                self.sleeping_pio(&mut pio, &mut blocked);
+                self.current_tick.advance_one();
+                continue;
             };
             let (src, dst) = (t.read_addr, t.write_addr);
             // RP2040 §2.1.2, §2.5.5.2. Atomic aliases of SNIFF_DATA
@@ -65,6 +71,9 @@ impl Rp2040System {
                 self.bus.reset_banks();
             }
             self.dma.settle();
+            if self.current_tick.0 == pio {
+                self.sleeping_pio(&mut pio, &mut blocked);
+            }
             if self.dma.has_irq_enabled() && self.dma.ints0() | self.dma.ints1() != 0 {
                 irq = true;
                 break;
@@ -91,6 +100,18 @@ impl Rp2040System {
         } else if self.current_tick < end {
             self.escape_sleeping_dma();
         }
+    }
+
+    // RP2040 §2.5.3, §3.2. FIFO changes affect the next grant.
+    // Preserve pad overrides and both SM blocks' common input sample.
+    fn sleeping_pio(&mut self, next: &mut u64, blocked: &mut u32) {
+        self.step_due_pio();
+        self.settle_gpio();
+        *next = pio_next_due(&self.periph);
+        *blocked = self
+            .dma
+            .waiting_for_dreq(|n| dreq_asserted(&self.periph, n))
+            .expect("DMA timers excluded at window entry");
     }
 
     fn escape_sleeping_dma(&mut self) {

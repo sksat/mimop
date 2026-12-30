@@ -4636,8 +4636,8 @@ impl Rp2040System {
         let spi_wired = self.periph.spi_bus.has_devices();
         let inline_dma = self.dma.has_active_channels();
         let sleeping_dma = inline_dma && self.dma_alone();
-        // With both cores asleep, stop before PIO and exclude PWM and GPIO
-        // IRQ sampling. A static pad override then needs no intermediate resolve.
+        // Sleeping DMA resolves pads after each PIO step. PWM and GPIO IRQ
+        // sampling still require the full tick tail.
         if sleeping_dma {
             if self.periph.io_bank0.irq_enabled() || self.periph.pwm.has_any_enabled() {
                 return None;
@@ -4695,7 +4695,7 @@ impl Rp2040System {
         }
         let inline_pio = inline_dma || (!pio_irq_routed && pio_due.iter().any(Option::is_some));
         // With PIO IRQ routing, retain both PIO deadlines as batch barriers.
-        if pio_irq_routed || sleeping_dma {
+        if pio_irq_routed || (sleeping_dma && pio_next_due(&self.periph) < now) {
             for due in pio_due.into_iter().flatten() {
                 end = end.min(due.0);
             }
