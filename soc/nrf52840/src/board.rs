@@ -11,16 +11,23 @@ use mimop_core::{
 use mimop_stm32_mainline::{bus::PollBus, elf};
 use std::marker::PhantomData;
 pub trait Wiring {
+    const BUTTONS: &'static [u8] = &[];
+    const ALIASES: &'static [(&'static str, u8)] = &[];
+    const DIGITAL: &'static [u8] = &[];
+
     fn leds(low: u64) -> LedStates;
 }
 pub struct Board<W> {
     system: System,
     wiring: PhantomData<W>,
 }
-impl<W> Default for Board<W> {
+impl<W: Wiring> Default for Board<W> {
     fn default() -> Self {
+        let mut system = System::default();
+        system.bus.pullups = W::BUTTONS.iter().fold(0, |mask, p| mask | (1 << p));
+        system.bus.inputs();
         Self {
-            system: System::default(),
+            system,
             wiring: PhantomData,
         }
     }
@@ -34,6 +41,11 @@ impl<W: Wiring> BoardSystem for Board<W> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let mut system = System::default();
         let l = elf::load_elf(&mut system.bus, data).map_err(|e| e.to_string())?;
+        system.bus.pullups = self.system.bus.pullups;
+        system.bus.drive = self.system.bus.drive;
+        system.bus.level = self.system.bus.level;
+        system.bus.pressed = self.system.bus.pressed;
+        system.bus.inputs();
         system.boot();
         self.system = system;
         Ok(LoadResult {
@@ -74,10 +86,10 @@ impl<W: Wiring> BoardSystem for Board<W> {
             .map(u64::from)
     }
     fn gpio_output_state(&self) -> GpioSnapshot {
-        let [a, b] = &self.system.bus.ports;
+        let (output_enable, output) = self.system.bus.outputs();
         GpioSnapshot {
-            output: u64::from(a.out) | (u64::from(b.out) << 32),
-            output_enable: u64::from(a.dir) | (u64::from(b.dir) << 32),
+            output_enable,
+            output,
             pin_count: 48,
         }
     }
@@ -131,5 +143,91 @@ impl<W> RttMemory for Board<W> {
         let n = dst.len().min(data.len());
         dst[..n].copy_from_slice(&data[..n]);
         n
+    }
+}
+
+use mimop_core::board_io::{
+    BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, default_pin_by_name,
+};
+impl<W: Wiring> Board<W> {
+    fn apply(&mut self) {
+        self.system.bus.inputs();
+        self.system.sync();
+    }
+    fn button(name: &str) -> Option<u8> {
+        let n = name
+            .strip_prefix("BUTTON")
+            .or_else(|| name.strip_prefix('B'))?
+            .parse::<usize>()
+            .ok()?;
+        W::BUTTONS.get(n.checked_sub(1)?).copied()
+    }
+}
+impl<W: Wiring> BoardInput for Board<W> {
+    fn input_capabilities(&self) -> InputCapabilities {
+        InputCapabilities {
+            gpio_drive_mask: (1 << 48) - 1,
+            buttons: (1..=W::BUTTONS.len()).map(|i| format!("B{i}")).collect(),
+            reset: true,
+            ..Default::default()
+        }
+    }
+    fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), InputError> {
+        if pin >= 48 {
+            return Err(InputError::InvalidArgument(format!("GPIO {pin}")));
+        }
+        let bit = 1 << pin;
+        let bus = &mut self.system.bus;
+        bus.drive = (bus.drive & !bit) | (u64::from(level.is_some()) << pin);
+        bus.level = (bus.level & !bit) | (u64::from(level == Some(true)) << pin);
+        self.apply();
+        Ok(())
+    }
+    fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), InputError> {
+        let pin = Self::button(&name.to_ascii_uppercase())
+            .ok_or_else(|| InputError::InvalidArgument(format!("button {name}")))?;
+        let bus = &mut self.system.bus;
+        bus.pressed = (bus.pressed & !(1 << pin)) | (u64::from(pressed) << pin);
+        self.apply();
+        Ok(())
+    }
+    fn reset(&mut self) -> Result<(), InputError> {
+        self.system.bus.reset();
+        self.system.boot();
+        self.system.halt = None;
+        self.apply();
+        Ok(())
+    }
+}
+impl<W: Wiring> BoardSignals for Board<W> {
+    fn gpio_pad_levels(&self) -> Option<u64> {
+        Some(self.system.bus.pads)
+    }
+    fn external_gpio_drive(&self) -> GpioDrive {
+        GpioDrive {
+            drive: self.system.bus.drive,
+            level: self.system.bus.level,
+        }
+    }
+    fn pin_by_name(&self, name: &str) -> Option<u8> {
+        let s = name.trim().to_ascii_uppercase();
+        if let Some((_, pin)) = W::ALIASES.iter().find(|(label, _)| *label == s) {
+            return Some(*pin);
+        }
+        if let Some(idx) = s.strip_prefix('D') {
+            return W::DIGITAL.get(idx.parse::<usize>().ok()?).copied();
+        }
+        if let Some((port, pin)) = s.split_once('.') {
+            let n = pin.parse::<u8>().ok()?;
+            return match port {
+                "P0" if n < 32 => Some(n),
+                "P1" if n < 16 => Some(n + 32),
+                _ => None,
+            };
+        }
+        Self::button(&s).or_else(|| default_pin_by_name(&s).filter(|&p| p < 48))
+    }
+    fn pin_label(&self, pin: u8) -> String {
+        format!("P{}.{:02}", pin / 32, pin % 32)
     }
 }

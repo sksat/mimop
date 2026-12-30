@@ -1,19 +1,25 @@
+mod events;
+mod slots;
 use crate::{Chip, clock::Clock};
+use events::channels;
 use mimop_core::{
     bus::{AccessWidth, BusAccessor, BusError},
     time::Tick,
 };
-use mimop_nrf_ip::{Events, gpio::Port, rtc::Rtc};
+use mimop_nrf_ip::{gpio::Port, gpiote::Gpiote, ppi::Ppi, rtc::Rtc, timer::Timer};
 use mimop_stm32_mainline::{
     bus::{MainlineBus, PollBus},
     elf::ElfTarget,
     nvic::Nvic,
 };
 use serde::{Deserialize, Serialize};
+pub(crate) use slots::name;
 
 pub const RAM: u32 = 0x2000_0000;
 pub const SIZE: u32 = 256 * 1024;
 const CLOCK_POWER: u32 = 0x4000_0000;
+const TIMER: [u32; 5] = [0x40008000, 0x40009000, 0x4000a000, 0x4001a000, 0x4001b000];
+const PPI: u32 = 0x4001f000;
 const GPIOTE: u32 = 0x4000_6000;
 const RTC: [u32; 3] = [0x4000_b000, 0x4001_1000, 0x4002_4000];
 const P0: u32 = 0x5000_0000;
@@ -38,7 +44,17 @@ pub struct Bus {
     pub ports: [Port; 2],
     clock: Clock,
     rtc: [Rtc; 3],
-    gpiote: Events,
+    pub gpiote: Gpiote,
+    pub timers: [Timer; 5],
+    pub ppi: Ppi,
+    pub pads: u64,
+    pub pullups: u64,
+    pub pressed: u64,
+    pub drive: u64,
+    pub level: u64,
+    pub detect: bool,
+    pub events: Vec<u32>,
+    pub failure: Option<String>,
     now: u64,
 }
 impl Default for Bus {
@@ -51,7 +67,17 @@ impl Default for Bus {
             ports: Default::default(),
             clock: Clock::default(),
             rtc: Default::default(),
-            gpiote: Events::default(),
+            gpiote: Default::default(),
+            timers: Default::default(),
+            ppi: Default::default(),
+            pads: Default::default(),
+            pullups: Default::default(),
+            pressed: Default::default(),
+            drive: Default::default(),
+            level: Default::default(),
+            detect: Default::default(),
+            events: Default::default(),
+            failure: Default::default(),
             now: 0,
         }
     }
@@ -63,13 +89,21 @@ impl Bus {
         std::mem::swap(&mut fresh.ram, &mut self.ram);
         fresh.uicr = self.uicr;
         fresh.now = self.now;
+        fresh.pullups = self.pullups;
+        fresh.pressed = self.pressed;
+        fresh.drive = self.drive;
+        fresh.level = self.level;
+        fresh.resolve();
         *self = fresh;
     }
     pub fn sample(&self, nvic: &mut Nvic<Chip>) {
         nvic.set_line(0, self.clock.events.irq());
-        nvic.set_line(6, self.gpiote.irq());
+        nvic.set_line(6, self.gpiote.events.irq());
         for (i, irq) in [11, 17, 36].into_iter().enumerate() {
             nvic.set_line(irq, self.rtc[i].events.irq())
+        }
+        for (i, irq) in [8, 9, 10, 26, 27].into_iter().enumerate() {
+            nvic.set_line(irq, self.timers[i].events.irq())
         }
         nvic.repend_held();
     }
@@ -80,14 +114,47 @@ impl Bus {
         let base = a & !4095;
         let o = a - base;
         if let Some(i) = RTC.iter().position(|&b| b == base) {
-            return self.rtc[i].access(o, w, if i == 0 { 3 } else { 4 });
+            return self.rtc[i].access(o, w, 4);
+        }
+        if let Some(i) = TIMER.iter().position(|&b| b == base) {
+            let t = &mut self.timers[i];
+            if Timer::is_task(o, channels(i)) {
+                if w == Some(1) {
+                    let flags = t.task(o, channels(i));
+                    events::emit(&mut self.events, base + mimop_nrf_ip::EVENTS_COMPARE, flags)
+                }
+                return Some(0);
+            }
+            return t.access(o, w, channels(i));
         }
         match base {
+            PPI => {
+                if let (Some(addr), Some(task)) = (w, Ppi::endpoints(o))
+                    && !events::valid(addr, task)
+                {
+                    self.failure = Some(format!(
+                        "unsupported PPI endpoint {} {addr:#010x}",
+                        name(addr)
+                    ));
+                    return None;
+                }
+                return self.ppi.access(o, w);
+            }
             CLOCK_POWER => return self.clock.access(self.now, o, w),
-            GPIOTE => return self.gpiote.access(o, (o == 0x17c).then_some(31), w),
+            GPIOTE => {
+                let r = self.gpiote.access(o, w)?;
+                if w.is_some() {
+                    self.resolve()
+                }
+                return Some(r);
+            }
             P0 => {
                 let i = usize::from(a >= P1 + 0x504);
-                return self.ports[i].access(a - [P0, P1][i], w, 32 >> i);
+                let r = self.ports[i].access(a - [P0, P1][i], w, 32 >> i)?;
+                if w.is_some() {
+                    self.resolve()
+                }
+                return Some(r);
             }
             _ => {}
         }
@@ -160,7 +227,14 @@ impl PollBus for Bus {
             .filter(|_| self.clock.active[1])
             .filter_map(Rtc::deadline)
             .map(|d| self.now.saturating_add(d));
-        rtc.chain(self.clock.due.into_iter().flatten())
+        let timers = self
+            .timers
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| t.deadline(channels(i)))
+            .map(|d| self.now.saturating_add(d));
+        rtc.chain(timers)
+            .chain(self.clock.due.into_iter().flatten())
             .min()
             .map(Tick)
     }
@@ -173,13 +247,7 @@ impl MainlineBus for Bus {
     const FLASH_STORE_MMIO: bool = false;
     const BIT_BAND: bool = false;
     fn set_now(&mut self, t: Tick) {
-        if self.clock.active[1] {
-            for rtc in &mut self.rtc {
-                rtc.advance(t.0 - self.now);
-            }
-        }
-        self.now = t.0;
-        self.clock.advance(t.0);
+        self.advance(t.0);
     }
     type ReadMark = ();
     fn read_mark(&self) {}
@@ -224,9 +292,14 @@ impl BusAccessor<()> for Bus {
         if Self::sram_offset(address, 4).is_some() {
             return self.store(address, &v.to_le_bytes());
         }
-        self.access(address, Some(v))
-            .map(|_| ())
-            .ok_or(BusError::Unmapped { address })
+        if self.access(address, Some(v)).is_none() {
+            if let Some(mode) = slots::selected(address, v) {
+                self.failure = Some(format!("unsupported {mode} at {address:#010x}"))
+            }
+            return Err(BusError::Unmapped { address });
+        }
+        self.propagate();
+        Ok(())
     }
     fn fetch16_fast(&self, _: &(), a: u32) -> Option<u16> {
         self.peek(a, 2).map(|v| v as u16)

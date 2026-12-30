@@ -1,0 +1,46 @@
+[package]
+name = "nrf-firmware-hal"
+version = "0.0.0"
+edition = "2021"
+
+[workspace]
+
+[profile.dev]
+opt-level = "s"
+
+[dependencies]
+cortex-m = { version = "0.7.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7.7"
+embedded-hal = "1.0.0"
+rtt-target = "0.6.0"
+nrf52840-hal = { path = "../../../../third_party/nrf-hal/nrf52840-hal", features = ["rt", "rtic-monotonic"] }
+panic-halt = "0.2.0"
+cortex-m-rtic = "1.1.4"
+fugit = "0.3.7"
+systick-monotonic = "1.0.0"
+
+[features]
+default = ["52840"]
+52840 = []
+51 = []
+52805 = []
+52810 = []
+52811 = []
+52832 = []
+52833 = []
+
+[[bin]]
+name = "mono-rtc"
+path = "../../../../third_party/nrf-hal/examples/monotonic-blinky/src/rtc.rs"
+
+[[bin]]
+name = "mono-timer"
+path = "../../../../third_party/nrf-hal/examples/monotonic-blinky/src/timer.rs"
+
+[[bin]]
+name = "gpiote-demo"
+path = "../../../../third_party/nrf-hal/examples/gpiote-demo/src/main.rs"
+
+[[bin]]
+name = "ppi-demo"
+path = "../../../../third_party/nrf-hal/examples/ppi-demo/src/main.rs"

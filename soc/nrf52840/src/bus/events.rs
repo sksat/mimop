@@ -1,0 +1,155 @@
+use super::*;
+use mimop_nrf_ip::EVENTS_COMPARE;
+const RADIO: u32 = 0x40001000;
+const CCM_AAR: u32 = 0x4000f000;
+const COMPARE0: u32 = TIMER[0] + EVENTS_COMPARE;
+const RTC_COMPARE0: u32 = RTC[0] + EVENTS_COMPARE;
+const ADDRESS: u32 = RADIO + 0x104;
+// Provisional routes, see DESIGN.md.
+const FIXED: [[u32; 2]; 12] = [
+    [COMPARE0, RADIO],
+    [COMPARE0, RADIO + 4],
+    [COMPARE0 + 4, RADIO + 0x10],
+    [RADIO + 0x128, CCM_AAR],
+    [RADIO + 0x100, CCM_AAR],
+    [ADDRESS, CCM_AAR + 4],
+    [ADDRESS, TIMER[0] + 0x44],
+    [RADIO + 0x10c, TIMER[0] + 0x48],
+    [RTC_COMPARE0, RADIO],
+    [RTC_COMPARE0, RADIO + 4],
+    [RTC_COMPARE0, TIMER[0]],
+    [RTC_COMPARE0, TIMER[0] + 12],
+];
+pub(super) fn channels(i: usize) -> usize {
+    if i < 3 { 4 } else { 6 }
+}
+pub(super) fn valid(a: u32, task: bool) -> bool {
+    if a == 0 {
+        return true;
+    }
+    if !a.is_multiple_of(4) {
+        return false;
+    }
+    let base = a & !4095;
+    let o = a - base;
+    if let Some(i) = TIMER.iter().position(|&b| b == base) {
+        return if task {
+            Timer::is_task(o, channels(i))
+        } else {
+            mimop_nrf_ip::index(o, EVENTS_COMPARE, channels(i)).is_some()
+        };
+    }
+    if RTC.contains(&base) {
+        return if task {
+            o <= 12
+        } else {
+            matches!(o, 0x100 | 0x104 | 0x140..=0x14c)
+        };
+    }
+    match base {
+        CLOCK_POWER => {
+            if task {
+                o <= 12
+            } else {
+                matches!(o, 0x100 | 0x104)
+            }
+        }
+        GPIOTE => {
+            if task {
+                Gpiote::is_task(o)
+            } else {
+                matches!(o, 0x100..=0x11c | 0x17c)
+            }
+        }
+        PPI => task && o < 48,
+        _ => false,
+    }
+}
+pub(super) fn emit(events: &mut Vec<u32>, base: u32, mut flags: u32) {
+    while flags != 0 {
+        events.push(base + 4 * flags.trailing_zeros());
+        flags &= flags - 1
+    }
+}
+impl Bus {
+    pub fn outputs(&self) -> (u64, u64) {
+        let [a, b] = &self.ports;
+        let (mask, high) = self.gpiote.outputs();
+        let dir = u64::from(a.dir) | (u64::from(b.dir) << 32);
+        let out = u64::from(a.out) | (u64::from(b.out) << 32);
+        (dir | mask, (out & !mask) | high)
+    }
+    pub fn inputs(&mut self) {
+        self.resolve();
+        self.propagate()
+    }
+    pub(super) fn resolve(&mut self) {
+        let (dir, out) = self.outputs();
+        let mut pads = 0;
+        let mut detect = false;
+        for (i, port) in self.ports.iter_mut().enumerate() {
+            let word = |v: u64| (v >> (32 * i)) as u32;
+            let (levels, sense) = port.resolve(
+                word(dir),
+                word(out),
+                word(self.drive | self.pressed),
+                word(self.level & !self.pressed),
+                word(self.pullups),
+            );
+            pads |= u64::from(levels) << (32 * i);
+            detect |= sense;
+        }
+        let flags = self.gpiote.edges(self.pads, pads, detect && !self.detect);
+        emit(&mut self.events, GPIOTE + 0x100, flags);
+        self.pads = pads;
+        self.detect = detect;
+    }
+    pub(super) fn advance(&mut self, now: u64) {
+        let elapsed = now - self.now;
+        self.now = now;
+        if self.clock.active[1] {
+            for (i, r) in self.rtc.iter_mut().enumerate() {
+                emit(&mut self.events, RTC[i] + 0x100, r.advance(elapsed));
+            }
+        }
+        emit(
+            &mut self.events,
+            CLOCK_POWER + 0x100,
+            self.clock.advance(now),
+        );
+        for (i, timer) in self.timers.iter_mut().enumerate() {
+            let matches = timer.advance(elapsed, channels(i));
+            emit(&mut self.events, TIMER[i] + EVENTS_COMPARE, matches)
+        }
+        self.propagate()
+    }
+    pub(super) fn propagate(&mut self) {
+        let mut count = 0;
+        while !self.events.is_empty() {
+            let mut tasks = Vec::new();
+            for event in self.events.drain(..) {
+                let base = event & !4095;
+                if let Some(i) = TIMER.iter().position(|&b| b == base) {
+                    self.timers[i].shortcuts(1 << ((event - base - EVENTS_COMPARE) / 4));
+                }
+                self.ppi.route(event, &FIXED, &mut tasks);
+            }
+            for task in tasks {
+                count += 1;
+                if count > 4096 {
+                    self.failure = Some(format!(
+                        "PPI task/event loop at {} {task:#010x}",
+                        name(task)
+                    ));
+                    self.events.clear();
+                    return;
+                }
+                if self.access(task, Some(1)).is_none() {
+                    self.failure =
+                        Some(format!("unsupported PPI task {} {task:#010x}", name(task)));
+                    return;
+                }
+            }
+        }
+    }
+}

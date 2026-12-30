@@ -25,14 +25,17 @@ pub struct Clock {
     disable: u32,
 }
 impl Clock {
-    pub fn advance(&mut self, now: u64) {
+    pub fn advance(&mut self, now: u64) -> u32 {
+        let mut flags = 0;
         for i in 0..2 {
             if self.due[i].is_some_and(|t| t <= now) {
                 self.due[i] = None;
                 self.active[i] = true;
-                self.events.flags |= 1 << i;
+                flags |= 1 << i;
             }
         }
+        self.events.flags |= flags;
+        flags
     }
     pub fn access(&mut self, now: u64, o: u32, w: Option<u32>) -> Option<u32> {
         let reg = match o {

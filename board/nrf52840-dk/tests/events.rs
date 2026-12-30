@@ -1,0 +1,87 @@
+use mimop_core::{
+    board::{BoardSystem, LedStates},
+    board_io::{BoardInput, BoardSignals},
+    time::Tick,
+};
+use mimop_nrf52840_dk::Dk;
+use mimop_testkit::firmware::build_nrf;
+fn boot(fixture: &str, bin: &str) -> Option<Dk> {
+    let elf = build_nrf(env!("CARGO_MANIFEST_DIR"), fixture, bin)?;
+    let mut b = Dk::default();
+    b.load_elf(&elf).unwrap();
+    Some(b)
+}
+fn led(b: &mut Dk, t: u64, on: bool) {
+    b.run_until(Tick(t));
+    assert!(!b.is_halted(), "{}", b.debug_summary());
+    assert_eq!(
+        b.led_states(),
+        LedStates::Quad([on, false, false, false]),
+        "{}",
+        b.debug_summary()
+    );
+}
+#[test]
+fn monotonic() {
+    for bin in ["mono-rtc", "mono-timer"] {
+        let Some(mut b) = boot("firmware-hal", bin) else {
+            return;
+        };
+        for n in 0..3 {
+            led(&mut b, n * 64_000_000 + 50_000, n % 2 == 0);
+            led(&mut b, (n + 1) * 64_000_000 - 5000, n % 2 == 0);
+        }
+        assert!(b.executed() < 100_000);
+    }
+}
+#[test]
+fn button() {
+    let Some(mut b) = boot("firmware-embassy", "button") else {
+        return;
+    };
+    led(&mut b, 50_000, false);
+    b.set_button("B1", true).unwrap();
+    led(&mut b, 100_000, true);
+    b.set_button("B1", false).unwrap();
+    led(&mut b, 150_000, false);
+    b.drive_gpio(47, Some(true)).unwrap();
+    assert_ne!(b.gpio_pad_levels().unwrap() & (1 << 47), 0);
+}
+#[test]
+fn gpiote() {
+    let Some(mut b) = boot("firmware-hal", "gpiote-demo") else {
+        return;
+    };
+    led(&mut b, 50_000, false);
+    b.set_button("B2", true).unwrap();
+    led(&mut b, 50_001, true);
+    b.set_button("B1", true).unwrap();
+    led(&mut b, 3_500_000, false);
+    b.set_button("B1", false).unwrap();
+    b.set_button("B3", true).unwrap();
+    led(&mut b, 7_000_000, true);
+}
+#[test]
+fn radio_stop() {
+    let Some(mut b) = boot("firmware-hal", "ppi-demo") else {
+        return;
+    };
+    b.run_until(Tick(100_000));
+    assert!(
+        b.halt_reason().is_some_and(|s| s.contains("RADIO")),
+        "{}",
+        b.debug_summary()
+    );
+}
+#[test]
+fn polling() {
+    let Some(mut b) = boot("firmware-button", "blinky-button-demo") else {
+        return;
+    };
+    for (i, high) in [true, false, true].into_iter().enumerate() {
+        b.drive_gpio(13, Some(high)).unwrap();
+        b.run_until(Tick(20_000 + i as u64 * 1000));
+        assert!(!b.is_halted(), "{}", b.debug_summary());
+        assert_eq!(b.gpio_output_state().output & (1 << 17) != 0, high);
+    }
+}

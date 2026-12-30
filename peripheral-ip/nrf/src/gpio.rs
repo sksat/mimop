@@ -78,3 +78,49 @@ impl Port {
         }
     }
 }
+
+impl Port {
+    pub fn resolve(
+        &mut self,
+        dir: u32,
+        out: u32,
+        drive: u32,
+        levels: u32,
+        pullups: u32,
+    ) -> (u32, bool) {
+        let (mut pads, mut sense) = (0, 0);
+        self.input = 0;
+        for (i, &c) in self.cnf.iter().enumerate() {
+            let bit = 1 << i;
+            let high = out & bit != 0;
+            let open = matches!(((c >> 8) & 7, high), (4 | 5, false) | (6 | 7, true));
+            let level = if dir & bit != 0 && !open {
+                high
+            } else if drive & bit != 0 {
+                levels & bit != 0
+            } else {
+                pullups & bit != 0 || c & 12 == 12
+            };
+            if level {
+                pads |= bit
+            }
+            if c & INPUT_DISCONNECT == 0 {
+                if level {
+                    self.input |= bit
+                }
+                if (c >> 16) == if level { 2 } else { 3 } {
+                    sense |= bit
+                }
+            }
+        }
+        self.latch |= sense;
+        (
+            pads,
+            if self.latched {
+                self.latch != 0
+            } else {
+                sense != 0
+            },
+        )
+    }
+}

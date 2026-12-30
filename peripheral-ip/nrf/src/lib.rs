@@ -1,5 +1,8 @@
 pub mod gpio;
+pub mod gpiote;
+pub mod ppi;
 pub mod rtc;
+pub mod timer;
 
 use serde::{Deserialize, Serialize};
 pub const INTENSET: u32 = 0x304;

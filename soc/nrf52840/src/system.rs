@@ -51,8 +51,11 @@ impl System {
         self.sleep = Default::default();
         self.cache = DecodeCache::new();
     }
-    fn sync(&mut self) {
+    pub fn sync(&mut self) {
         self.bus.set_now(self.tick);
+        if let Some(reason) = self.bus.failure.take() {
+            self.halt = Some(reason)
+        }
         if self.scs.systick_deadline() <= self.tick.0 {
             self.scs.consume_systick(self.tick.0)
         }
@@ -105,9 +108,18 @@ impl System {
             self.tick.0 += 1;
             self.executed += 1;
             if outcome.is_fault() || outcome.flags().has(exits) || view.touched_scs {
-                fused
-                    .finish(outcome)
-                    .map_err(|e| system::cpu_halt(&e, pc))?;
+                fused.finish(outcome).map_err(|e| {
+                    use mimop_core::bus::BusError;
+                    use mimop_cortex_m::mainline::execute::CpuError;
+                    if let CpuError::BusError(BusError::Unmapped { address }) = e {
+                        format!(
+                            "unsupported {} at {address:#010x} PC {pc:#010x}",
+                            crate::bus::name(address)
+                        )
+                    } else {
+                        system::cpu_halt(&e, pc)
+                    }
+                })?;
                 break pc;
             }
             if view.needs_boundary || self.tick >= until {

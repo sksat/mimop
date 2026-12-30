@@ -24,3 +24,5 @@ impl NvicGeometry for Chip {
     const PRIORITY_BITS: u32 = 3;
     const IMPLEMENTED: &'static [u32] = &[0x3fff_ffff, 0xa7ff];
 }
+#[cfg(test)]
+mod contracts;
