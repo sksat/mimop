@@ -566,7 +566,6 @@ dependencies = [
 name = "mimop-arduino-uno"
 version = "0.1.0"
 dependencies = [
- "ihex",
  "mimop-atmega328p",
  "mimop-core",
  "serde",
@@ -576,6 +575,7 @@ dependencies = [
 name = "mimop-atmega328p"
 version = "0.1.0"
 dependencies = [
+ "ihex",
  "mimop-core",
  "object 0.38.1",
  "serde",

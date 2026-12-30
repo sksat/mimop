@@ -35,37 +35,16 @@ mod tests {
         assert_eq!(emu.bus_components().len(), 2);
         emu.run_until(Tick(100)).unwrap();
         let state = emu.save_state().unwrap();
-        emu.run_until(Tick(200)).unwrap();
+        emu.run_until(Tick(1000)).unwrap();
+        assert_eq!(emu.led_on(), Some(true));
         let expected = emu.save_state().unwrap();
         emu.restore_state(&state).unwrap();
         assert_eq!(emu.current_tick(), Tick(100));
-        emu.run_until(Tick(200)).unwrap();
-        assert_eq!(emu.save_state().unwrap(), expected);
+        emu.run_until(Tick(1000)).unwrap();
+        assert_eq!(emu.led_on(), Some(true));
+        assert!(emu.save_state().unwrap() == expected);
     }
-    fn firmware() -> Vec<u8> {
-        let mut elf = vec![0; 84];
-        elf[..7].copy_from_slice(b"\x7fELF\x01\x01\x01");
-        for (i, v) in [
-            (16, 0x00280002u32),
-            (20, 1),
-            (24, 0x08000009),
-            (28, 52),
-            (40, 0x00200034),
-            (44, 1),
-            (52, 1),
-            (56, 84),
-            (60, 0x08000000),
-            (64, 0x08000000),
-            (68, 12),
-            (72, 12),
-            (76, 5),
-            (80, 4),
-        ] {
-            elf[i..i + 4].copy_from_slice(&v.to_le_bytes());
-        }
-        elf.extend([0, 0, 2, 32, 9, 0, 0, 8, 1, 0x30, 0xfd, 0xe7]);
-        elf
-    }
+    use crate::fixture::firmware;
     #[derive(Clone, Debug)]
     enum Device {
         Spi(u8),
@@ -130,3 +109,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/support/firmware.rs"]
+mod fixture;
