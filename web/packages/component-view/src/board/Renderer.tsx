@@ -6,7 +6,8 @@ import type { GpioState } from "./pinState";
 import { PIN_COLORS, PIN_TEXT_COLORS } from "./pinColors";
 import { pinButtonProps, pinEnabled, pinTitle, type BoardInput } from "./pinInput";
 import { PinBadge } from "./PinBadge";
-import { ComponentPins, headerSignal } from "./ComponentPins";
+import { ComponentPins } from "./ComponentPins";
+import { headerSignal } from "./headerSignal";
 import { HeaderPin, LedStatus, WireEnd, type PinDef } from "./BoardParts";
 
 interface PinColumn {

@@ -1,6 +1,7 @@
 import { readPinState } from "./pinState";
 import { useContext } from "react";
-import { ComponentPins, headerSignal } from "./ComponentPins";
+import { ComponentPins } from "./ComponentPins";
+import { headerSignal } from "./headerSignal";
 import type { GpioState } from "./pinState";
 import { PIN_COLORS, PIN_NUMBER_COLORS, PIN_TEXT_COLORS, type PinColor } from "./pinColors";
 import { pinButtonProps, pinEnabled, pinTitle, type BoardInput } from "./pinInput";

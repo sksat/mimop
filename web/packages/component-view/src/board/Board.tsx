@@ -12,7 +12,7 @@ import { ArduinoUnoBoard } from "./ArduinoUno";
 import { PicoWBoard } from "./PicoW";
 import type { BoardId } from "./catalog.js";
 import type { BoardInput } from "./pinInput.js";
-import type { PinMark } from "./ComponentPins.js";
+import type { PinMark } from "./headerSignal.js";
 import type { GpioState, LedRgb } from "./pinState.js";
 
 export interface BoardState {

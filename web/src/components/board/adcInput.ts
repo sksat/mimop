@@ -1,5 +1,5 @@
-import { adcChannelGpio } from "@sksat/mimop-component-view";
-export { adcChannelGpio, adcChannelLabel } from "@sksat/mimop-component-view";
+import { adcChannelGpio } from "@sksat/mimop-component-view/data";
+export { adcChannelGpio, adcChannelLabel } from "@sksat/mimop-component-view/data";
 import type { Board } from "../../wasm";
 import type { InputCapabilities } from "../../recording/types";
 

@@ -27,3 +27,25 @@ it("keeps the component library independent and its private modules local", () =
   }
   expect(violations).toEqual([]);
 });
+
+// The development server adds code to React modules that fails in a worker, which has no window.
+it("keeps React out of the emulator worker", () => {
+  const data = "../packages/component-view/src/data.ts";
+  const files = new Set(["./worker/emulator.worker.ts"]);
+  const modules = new Set<string>();
+  for (const path of files) {
+    const runtime = ts.transpile(sources[path]!, { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ESNext, jsx: ts.JsxEmit.Preserve });
+    for (const { fileName: spec } of ts.preProcessFile(runtime, true, true).importedFiles) {
+      if (!spec.startsWith(".")) modules.add(spec);
+      const target = spec === manifest.name + "/data" ? new URL(data, import.meta.url) : new URL(spec, new URL(path, import.meta.url));
+      const file = Object.keys(sources).find((name) => {
+        const { href } = new URL(name, import.meta.url);
+        return [target.href, target.href + ".ts", target.href + ".tsx", target.href + "/index.ts"].includes(href);
+      });
+      if (file) files.add(file);
+    }
+  }
+  expect([...files]).toContain(data);
+  expect([...files].filter((path) => path.endsWith(".tsx"))).toEqual([]);
+  expect([...modules].filter((name) => name === manifest.name || name.startsWith("react"))).toEqual([]);
+});

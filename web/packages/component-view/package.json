@@ -18,6 +18,7 @@
   },
   "exports": {
     ".": "./src/workspace.ts",
+    "./data": "./src/data.ts",
     "./component-view.css": "./src/component-view.css"
   },
   "publishConfig": {

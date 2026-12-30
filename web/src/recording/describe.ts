@@ -1,6 +1,6 @@
 import type { Board } from "../wasm";
 import type { RecordedAction } from "./types";
-import { pinLabel } from "@sksat/mimop-component-view";
+import { pinLabel } from "@sksat/mimop-component-view/data";
 import { adcChannelLabel, formatMillivolts } from "../components/board/adcInput";
 
 export function describeAction(action: RecordedAction, board: Board): string {

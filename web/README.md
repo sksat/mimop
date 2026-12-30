@@ -44,7 +44,8 @@ run `node scripts/board-images.mjs http://localhost:5173 pico` while the server 
 
 The workspace resolves `@sksat/mimop-component-view` to `src/workspace.ts` inside
 `packages/component-view/`. Vite reads the sources directly during development.
-Keep app-only helpers in that module. The public API is defined in `src/index.ts`.
+Keep app-only helpers in that module. Code that the emulator worker loads imports
+`@sksat/mimop-component-view/data`, which has the board data without React. The public API is defined in `src/index.ts`.
 
 The app uses `headerPins`, `pinLabel`, `adcChannelGpio` and `adcChannelLabel` for pin lookup.
 It passes connection marks through `marks` and draws wires itself. `ViewOptionsSlot` lets
