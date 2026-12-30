@@ -680,6 +680,9 @@ impl UsbHost for PicoSystem {
     fn set_cable(&mut self, plugged: bool) {
         self.set_usb_attached(plugged);
     }
+    fn send_capacity(&self) -> usize {
+        self.system.send_capacity()
+    }
     fn send(&mut self, bytes: &[u8]) -> usize {
         self.system.send(bytes)
     }

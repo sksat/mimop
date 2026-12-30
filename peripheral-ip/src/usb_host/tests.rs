@@ -448,6 +448,7 @@ fn leave_in_capacity_for_terminating_zero_length_packets() {
 fn bounded_serial_before_enumeration() {
     let mut h = Host::default();
     assert_eq!(h.send(&[1; 4095]), 4095);
+    assert_eq!(h.send_capacity(), 1);
     assert_eq!(h.send(&[2, 3]), 1);
     assert_eq!(h.send(&[4]), 0);
     h.detach();

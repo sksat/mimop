@@ -68,6 +68,9 @@ impl<C: F4Chip> UsbHost for Stm32f4Bus<C> {
         self.usb.cable = plugged;
         self.schedule_usb();
     }
+    fn send_capacity(&self) -> usize {
+        self.usb.host.send_capacity()
+    }
     fn send(&mut self, b: &[u8]) -> usize {
         let accepted = self.usb.host.send(b);
         self.schedule_usb();

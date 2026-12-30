@@ -117,6 +117,9 @@ impl UsbHost for Stm32h743Bus {
         self.usb[1].cable = plugged;
         self.schedule_usb();
     }
+    fn send_capacity(&self) -> usize {
+        self.usb[1].host.send_capacity()
+    }
     fn send(&mut self, b: &[u8]) -> usize {
         let accepted = self.usb[1].host.send(b);
         self.schedule_usb();

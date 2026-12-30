@@ -56,6 +56,9 @@ impl UsbHost for Rp2040System {
         self.periph.usb.cable = plugged;
         self.periph.schedule_usb(self.current_tick.0);
     }
+    fn send_capacity(&self) -> usize {
+        self.periph.usb.host.send_capacity()
+    }
     fn send(&mut self, bytes: &[u8]) -> usize {
         let accepted = self.periph.usb.host.send(bytes);
         self.periph.schedule_usb(self.current_tick.0);

@@ -80,6 +80,7 @@ pub struct Live {
     pub rtt: [Vec<u8>; 2],
     pub single_step: bool,
     interactive: bool,
+    verbose: bool,
     links: Vec<Link>,
     start: Instant,
     pacer: Option<Pacer>,
@@ -130,6 +131,7 @@ impl Live {
             rtt: Default::default(),
             single_step: false,
             interactive,
+            verbose: args.verbose,
             links,
             start: Instant::now(),
             pacer,
@@ -166,6 +168,9 @@ impl Live {
                 let n = session.usb_tx().len() - crate::web::TAIL;
                 if let Some(web) = &mut self.web {
                     web.pruned(crate::web::USB, n);
+                }
+                if self.verbose {
+                    eprintln!("USB: {}", String::from_utf8_lossy(&session.usb_tx()[..n]));
                 }
                 session.prune_usb(n);
                 for l in &mut self.links {

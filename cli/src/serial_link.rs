@@ -246,6 +246,10 @@ impl Link {
                 Err(e) if !retry(&e) => self.connection(false),
                 _ => {}
             }
+            // Let the session record DTR low before accepting a replacement peer.
+            if self.port == USB && !self.connected {
+                return Ok(());
+            }
         }
         match &mut self.socket {
             None => {}
@@ -285,6 +289,7 @@ impl Link {
         board: &mut dyn CliBoard,
     ) -> Result<(), String> {
         if self.port == USB {
+            // CDC PSTN §6.3.12: DTR declares the terminal ready independently of VBUS.
             let high = if self.socket.is_some() {
                 self.connected
             } else {
@@ -377,10 +382,24 @@ impl Link {
             return Ok(());
         }
         let mut buf = [0; 4096];
+        // Leave excess input with the peer. Every byte read is then part of the board snapshot.
+        let limit = if port == USB {
+            board
+                .usb()
+                .ok_or("no USB connector")?
+                .send_capacity()
+                .min(buf.len())
+        } else {
+            buf.len()
+        };
+        if limit == 0 {
+            return Ok(());
+        }
+        let buf = &mut buf[..limit];
         let result = match &mut self.socket {
-            Some(Socket::Tcp(_, Some(s))) => s.read(&mut buf),
+            Some(Socket::Tcp(_, Some(s))) => s.read(buf),
             #[cfg(unix)]
-            Some(Socket::Pty(p)) => p.master.read(&mut buf),
+            Some(Socket::Pty(p)) => p.master.read(buf),
             _ => return Ok(()),
         };
         match result {
@@ -472,7 +491,14 @@ mod tests {
         assert!(link.pending.len() <= 1024 * 1024);
         let unread = link.dropped + link.pending.len() as u64;
         drop(peer);
-        link.observe().unwrap();
+        // HUP can arrive after close when other tests are spawning processes.
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while link.connected && Instant::now() < deadline {
+            link.observe().unwrap();
+            if link.connected {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
         assert!(link.pending.is_empty());
         assert_eq!(link.dropped, unread);
     }

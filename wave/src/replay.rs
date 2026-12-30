@@ -24,6 +24,8 @@ pub struct InputSchedule {
     ticks: VecDeque<ResolvedEvent>,
     times: VecDeque<(u128, ResolvedEvent)>,
     next_seq: u64,
+    usb_retry: Option<u64>,
+    usb_waiting: VecDeque<ResolvedEvent>,
 }
 impl InputSchedule {
     pub fn validate(
@@ -124,6 +126,8 @@ impl InputSchedule {
             ticks: ticks.into(),
             times: times.into(),
             next_seq,
+            usb_retry: None,
+            usb_waiting: VecDeque::new(),
         })
     }
     pub(crate) fn has_times(&self) -> bool {
@@ -142,10 +146,13 @@ impl InputSchedule {
             .min()
     }
     pub fn remaining(&self) -> usize {
-        self.ticks.len() + self.times.len()
+        self.ticks.len() + self.times.len() + self.usb_waiting.len()
     }
     pub fn pending(&self) -> impl Iterator<Item = &ResolvedEvent> {
-        self.ticks.iter().chain(self.times.iter().map(|(_, e)| e))
+        self.ticks
+            .iter()
+            .chain(self.times.iter().map(|(_, e)| e))
+            .chain(&self.usb_waiting)
     }
     pub fn pop_due(&mut self, now: u64, timeline: Option<&Timeline>) -> Vec<ResolvedEvent> {
         let mut due = Vec::new();
@@ -160,8 +167,28 @@ impl InputSchedule {
         due.sort_unstable_by_key(|e| (e.tick, e.seq));
         due
     }
+    pub(crate) fn usb_pending(&self) -> bool {
+        self.usb_retry.is_some()
+    }
+    // A later write must not overtake the suffix of a partially accepted one.
+    pub(crate) fn serial_turn(&mut self, event: ResolvedEvent) -> Option<ResolvedEvent> {
+        if let Some(seq) = self.usb_retry
+            && seq != event.seq
+        {
+            self.usb_waiting.push_back(event);
+            return None;
+        }
+        self.usb_retry = None;
+        Some(event)
+    }
+    pub(crate) fn next_serial(&mut self) -> Option<ResolvedEvent> {
+        self.usb_waiting.pop_front()
+    }
     pub fn push_continuation(&mut self, mut event: ResolvedEvent) {
         event.seq = self.next_seq;
+        if matches!(event.action, Action::Usb(UsbInput::Serial(_))) {
+            self.usb_retry = Some(event.seq);
+        }
         self.next_seq += 1;
         let offset = self.ticks.partition_point(|e| e.tick <= event.tick);
         self.ticks.insert(offset, event)

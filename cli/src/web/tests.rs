@@ -423,3 +423,44 @@ fn usb_stream_and_backpressure() {
     assert_eq!(v["inputs"]["usb"], true);
     assert_eq!(v["truncated"][11], true);
 }
+
+#[test]
+fn usb_host_backpressure_is_enforced_by_session() {
+    use mimop_wave::input::UsbInput;
+    let mut s = Session::new(Default::default());
+    let mut b = mimop_rp_pico::PicoSystem::new();
+    let data = Action::Usb(UsbInput::Serial(vec![1; 4096]));
+    s.push_host_input(&mut b, data.clone()).unwrap();
+    s.push_host_input(&mut b, data.clone()).unwrap();
+    assert!(s.push_host_input(&mut b, data).is_err());
+    assert_eq!(s.applied_log().events.len(), 1);
+    assert_eq!(mimop_core::usb::UsbHost::send_capacity(&b), 0);
+}
+
+#[test]
+fn usb_script_bytes_cannot_overtake_a_retry() {
+    use mimop_wave::input::{At, InputEvent};
+    let mut s = Session::new(Default::default());
+    let mut b = mimop_rp_pico::PicoSystem::new();
+    let inputs = [vec![1; 4097], vec![2], vec![3]]
+        .into_iter()
+        .map(|bytes| InputEvent {
+            at: At::Tick(0),
+            action: Action::Usb(UsbInput::Serial(bytes)),
+        })
+        .collect();
+    s.set_schedule(InputSchedule::new(vec![inputs], b.sys_clk_hz(), &|_| None).unwrap());
+    s.apply_due_now(&mut b).unwrap();
+    assert_eq!(s.applied_log().events.len(), 1);
+    // A fresh host makes room at the next deadline without requiring firmware.
+    let mut fresh = mimop_rp_pico::PicoSystem::new();
+    fresh.soc_mut().current_tick = mimop_core::time::Tick(125_000);
+    s.apply_due_now(&mut fresh).unwrap();
+    let order: Vec<_> = s
+        .applied_log()
+        .entries
+        .iter()
+        .map(|e| e.delivered[0].0)
+        .collect();
+    assert_eq!(order, [1, 1, 2, 3]);
+}

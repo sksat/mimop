@@ -86,8 +86,11 @@ impl Host {
     pub fn extra_functions(&self) -> u8 {
         self.cdc.map_or(0, |c| c.extra)
     }
+    pub fn send_capacity(&self) -> usize {
+        USB_PENDING - self.tx.len()
+    }
     pub fn send(&mut self, bytes: &[u8]) -> usize {
-        let n = bytes.len().min(USB_PENDING - self.tx.len());
+        let n = bytes.len().min(self.send_capacity());
         self.tx.extend(&bytes[..n]);
         n
     }

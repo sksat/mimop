@@ -10,7 +10,7 @@
 //! rather than observed pad edges.
 
 pub use crate::ethernet::{CableFrame, CaptureCounts, FrameSource, FrameTap};
-use crate::input::Action;
+use crate::input::{Action, UsbInput};
 use crate::record::{PinSample, Recorder};
 use crate::replay::{AppliedLog, InputSchedule};
 use crate::signal::SignalKind;
@@ -212,6 +212,18 @@ impl<'a> Session<'a> {
         source: usize,
     ) -> Result<usize, String> {
         self.apply_due_now(board)?;
+        if let Action::Usb(UsbInput::Serial(bytes)) = &action {
+            if self.usb_pending() {
+                return Err("USB busy, accepted 0 bytes".into());
+            }
+            let room = board.usb().ok_or("no USB connector")?.send_capacity();
+            if bytes.is_empty() || bytes.len() > room + mimop_core::usb::USB_PENDING {
+                return Err(format!(
+                    "USB accepts 1 to {} bytes including pending input",
+                    room + mimop_core::usb::USB_PENDING
+                ));
+            }
+        }
         let index = self.pushed_inputs;
         self.pushed_inputs += 1;
         let now = board.current_tick().0;
@@ -237,7 +249,7 @@ impl<'a> Session<'a> {
         }
         self.ethernet
             .input(board, now, &event.action, &result, self.timeline.as_mut())?;
-        if let Action::Usb(crate::input::UsbInput::Cable(v)) = event.action {
+        if let Action::Usb(UsbInput::Cable(v)) = event.action {
             self.usb_active = v;
         }
         self.applied.record(&event, now, &result);
@@ -350,40 +362,53 @@ impl<'a> Session<'a> {
         }
         let due = schedule.pop_due(now, self.timeline.as_ref().filter(|_| self.timed_schedule));
         let applied = !due.is_empty();
-        for event in due {
-            let result = self.ethernet.apply(board, &event, now).map_err(|e| {
-                format!(
-                    "{} at tick {}: {e}",
-                    crate::replay::source_label(event.source, event.index),
-                    event.tick
-                )
-            })?;
-            if let Action::Uart { port, .. } = event.action
-                && let Some(recorder) = self.recorder.as_mut()
-            {
-                for &(byte, due) in &result.delivered {
-                    if let Some(cfg) = board.uart_rx_line_config(port) {
-                        recorder.uart_rx(port, byte, now, due, cfg)?;
-                    } else {
-                        self.warnings
-                            .push(format!("UART {port} RX configuration unavailable"));
+        for mut event in due {
+            loop {
+                let serial = matches!(event.action, Action::Usb(UsbInput::Serial(_)));
+                if serial {
+                    let Some(next) = schedule.serial_turn(event) else {
+                        break;
+                    };
+                    event = next;
+                }
+                let result = self.ethernet.apply(board, &event, now).map_err(|e| {
+                    format!(
+                        "{} at tick {}: {e}",
+                        crate::replay::source_label(event.source, event.index),
+                        event.tick
+                    )
+                })?;
+                if let Action::Uart { port, .. } = event.action
+                    && let Some(recorder) = self.recorder.as_mut()
+                {
+                    for &(byte, due) in &result.delivered {
+                        if let Some(cfg) = board.uart_rx_line_config(port) {
+                            recorder.uart_rx(port, byte, now, due, cfg)?;
+                        } else {
+                            self.warnings
+                                .push(format!("UART {port} RX configuration unavailable"));
+                        }
                     }
                 }
-            }
-            if matches!(
-                event.action,
-                Action::Reset | Action::Fault(mimop_core::fault::Fault::WatchdogReset)
-            ) {
-                self.resets_applied += 1;
-            }
-            self.ethernet
-                .input(board, now, &event.action, &result, self.timeline.as_mut())?;
-            if let Action::Usb(crate::input::UsbInput::Cable(v)) = event.action {
-                self.usb_active = v;
-            }
-            self.applied.record(&event, now, &result);
-            if let Some(next) = result.continuation {
-                schedule.push_continuation(next);
+                if matches!(
+                    event.action,
+                    Action::Reset | Action::Fault(mimop_core::fault::Fault::WatchdogReset)
+                ) {
+                    self.resets_applied += 1;
+                }
+                self.ethernet
+                    .input(board, now, &event.action, &result, self.timeline.as_mut())?;
+                if let Action::Usb(UsbInput::Cable(v)) = event.action {
+                    self.usb_active = v;
+                }
+                self.applied.record(&event, now, &result);
+                if let Some(next) = result.continuation {
+                    schedule.push_continuation(next);
+                } else if serial && let Some(next) = schedule.next_serial() {
+                    event = next;
+                    continue;
+                }
+                break;
             }
         }
         Ok(self
@@ -401,12 +426,9 @@ impl<'a> Session<'a> {
         self.usb_tx.drain(..n);
     }
     pub fn usb_pending(&self) -> bool {
-        self.schedule.as_ref().is_some_and(|s| {
-            s.pending().any(|e| {
-                e.source == HOST_SOURCE
-                    && matches!(e.action, Action::Usb(crate::input::UsbInput::Serial(_)))
-            })
-        })
+        self.schedule
+            .as_ref()
+            .is_some_and(InputSchedule::usb_pending)
     }
     fn drain_uart<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
         &mut self,
