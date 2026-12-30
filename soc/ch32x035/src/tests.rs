@@ -182,3 +182,26 @@ fn snapshot_inside_handler() {
     assert_eq!(s.hart.x[1], 123);
     assert_eq!(s, other);
 }
+
+#[test]
+fn uid_boundary() {
+    // RM §19.2
+    let mut b = Fabric::default();
+    for width in [2, 4] {
+        let last = 0x1ffff7f4 - width as u32;
+        assert!(b.access(last, width, None).is_ok());
+        for addr in last + 1..0x1ffff7f4 {
+            assert!(b.access(addr, width, None).unwrap_err().contains("UID"));
+        }
+    }
+}
+
+#[test]
+fn hpre_store_changes_next_deadline() {
+    // RM §3.4, sw x2, 0(x1)
+    let mut s = System::default();
+    s.hart.x[1] = 0x40021004;
+    s.bus.flash[..4].copy_from_slice(&0x0020a023u32.to_le_bytes());
+    s.step_one().unwrap();
+    assert_eq!(s.now, 1);
+}

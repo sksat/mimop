@@ -48,7 +48,6 @@ impl System {
             self.bus.sync();
             self.bus.schedule(&mut self.hart.pfic)
         }
-        let div = self.bus.div();
         self.hart
             .step(&mut self.bus)
             .map_err(|e| format!("tick {} PC {:#x}: {e}", self.now, self.hart.pc))?;
@@ -61,7 +60,7 @@ impl System {
             self.bus.schedule(&mut self.hart.pfic)
         }
         self.bus.cycles += 1;
-        self.next_cpu += div;
+        self.next_cpu += self.bus.div();
         self.now = self.next_cpu;
         Ok(())
     }

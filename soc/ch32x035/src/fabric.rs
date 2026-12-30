@@ -218,7 +218,7 @@ impl Fabric {
                 0x1ffff7e8..=0x1ffff7f3 => {
                     let i = (a - 0x1ffff7e8) as usize;
                     let mut data = [0; 4];
-                    data[..n].copy_from_slice(&b"mimop-x03501"[i..i + n]);
+                    data[..n].copy_from_slice(b"mimop-x03501".get(i..i + n).ok_or("UID boundary")?);
                     Some(u32::from_le_bytes(data))
                 }
                 0x1ffff800..=0x1ffff803 => Some(0x00ff5aa5 >> ((a & 3) * 8)),
