@@ -206,11 +206,11 @@ fn freeze_configuration_storage() {
 }
 
 #[test]
-fn lse_security_and_rtc_are_outside_the_clock_model() {
+fn lse_security_is_outside_the_clock_model() {
     let mut b = bus().with_lse(32_768);
     w(&mut b, P, 1 << 8);
     w(&mut b, R + 0x70, 0x8101);
-    assert!(b.read32(&(), 0x5800_4000).is_err());
+    assert_eq!(r(&mut b, 0x5800_4000), 0);
     w(&mut b, R + 0x70, 0x8121);
     halt(&mut b, "RCC_BDCR.LSECSSON");
 }

@@ -106,11 +106,37 @@ fn rtc_backup_domain() {
 }
 
 #[test]
-fn rtc_only_backup_words() {
+fn rtc_word_access() {
     let mut b = bus();
     w(&mut b, R + 0xf4, 1 << 16);
     assert!(b.read16(&(), 0x58004050).is_err());
     assert!(b.write8(&(), 0x58004050, 1).is_err());
-    assert!(b.write32(&(), 0x58004024, 0xca).is_err());
-    assert!(b.read32(&(), 0x58004000).is_err());
+    assert!(b.write32(&(), 0x58004018, 0xca).is_err());
+    assert!(b.read32(&(), 0x580040d0).is_err());
+}
+
+#[test]
+fn rtc_domain_reset_scope() {
+    let mut s = program(&[0xe7fe]);
+    let rtc = 0x58004000;
+    for (a, v) in [
+        (P, 256),
+        (R + 0xf4, 65536),
+        (rtc + 36, 202),
+        (rtc + 36, 83),
+        (rtc + 8, 1 << 18),
+        (rtc + 80, 99),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.cpu_write32(0xe000_ed0c, 0x05fa_0004).unwrap();
+    assert!(s.step_one());
+    s.cpu_write32(R + 0xf4, 65536).unwrap();
+    assert_eq!(s.cpu_read32(rtc + 8), Ok(1 << 18));
+    assert_eq!(s.cpu_read32(rtc + 80), Ok(99));
+    s.cpu_write32(P, 256).unwrap();
+    s.cpu_write32(R + 0x70, 65536).unwrap();
+    s.cpu_write32(R + 0x70, 0).unwrap();
+    assert_eq!(s.cpu_read32(rtc + 8), Ok(0));
+    assert_eq!(s.cpu_read32(rtc + 80), Ok(0));
 }
