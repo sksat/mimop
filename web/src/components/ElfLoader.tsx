@@ -206,7 +206,7 @@ export function ElfLoader({
           Open file…
         </button>
       </div>
-      {onLoadSample && (
+      {onLoadSample && (samples.length > 0 || retrySamples) && (
         <section className="elf-samples" aria-labelledby="samples-title">
           <h2 id="samples-title">Samples</h2>
           {samples.map(sample => (

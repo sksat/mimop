@@ -55,14 +55,14 @@ export function ProjectPicker({title, current, dirty, projects, disabled, denied
         <button disabled={disabled} onClick={()=>{ close(); create(); }}>New</button>
       </div>
       {error && <p role="alert">{error}</p>}
-      <section className="elf-samples" aria-label="Sample projects">
+      {projects.length > 0 && <section className="elf-samples" aria-label="Sample projects">
         <h2>Sample projects</h2>
         {projects.map(sample=><button key={sample.id} className="elf-sample-row"
           data-sample-id={sample.id} aria-current={current===sample.id} aria-disabled={disabled}
           onClick={()=>{ if (!disabled) { close(); choose(sample); } }}>
           <ProjectDetails sample={sample}/>
         </button>)}
-      </section>
+      </section>}
     </div>
   </>;
 }
