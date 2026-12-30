@@ -365,6 +365,26 @@ impl Stream {
             self.m0ar
         }
     }
+    /// Byte span of a fixed-peripheral stream through the next circular reload.
+    /// Reject inconsistent restored cursors before using it to bound DMA writes.
+    pub fn circular_span(&self) -> Option<u32> {
+        let size = self.peripheral_size()? as u32;
+        let increment = self.cr & CR_MINC != 0;
+        let offset = if increment {
+            self.programmed.checked_sub(self.ndtr)? * size
+        } else {
+            0
+        };
+        (self.cr & (CR_CIRC | CR_DBM | CR_PINC) == CR_CIRC
+            && self.ndtr != 0
+            && self.memory_offset == offset
+            && self.peripheral_offset == 0)
+            .then_some(if increment {
+                self.programmed * size
+            } else {
+                size
+            })
+    }
     /// Capture the programmed count and reset address cursors (RM0383 §9.3.17).
     pub fn start(&mut self) {
         self.programmed = self.ndtr;

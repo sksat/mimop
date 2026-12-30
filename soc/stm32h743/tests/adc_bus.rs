@@ -803,3 +803,74 @@ fn dac_normal_modes_route_internal_and_pad_voltages() {
         }
     }
 }
+
+#[test]
+fn circular_dma_batches_match_single_steps() {
+    let mut seed = 0x934a_127bu32;
+    let mut random = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed
+    };
+    for case in 0..16 {
+        let mut s = powered();
+        s.run_until(Tick(640));
+        s.cpu_write32(R + 0xd8, 35).unwrap();
+        s.cpu_write32(R + 0xe0, 1 << 24).unwrap();
+        if case % 3 == 1 {
+            s.cpu_write32(0xe000_ed94, 5).unwrap();
+        }
+        for (a, d, mux, req, buf) in [
+            (A, 0x40020010, 0x40020800, 9, 0x30000000),
+            (C, 0x40020410, 0x40020820, 115, 0x30000080),
+        ] {
+            let n = random() % 8 + 1;
+            let smp = random() % 6;
+            let irq = if case % 5 == 0 { 16 } else { 0 };
+            for (addr, v) in [
+                (a + 12, 1 << 31 | 3 | 1 << 13),
+                (a + 20, smp),
+                (a + 48, random() % 4),
+                (a + 8, ON | 1),
+                (mux, req),
+                (d + 4, n),
+                (d + 8, a + 64),
+                (d + 12, buf),
+                (d, 0x2d01 | irq),
+            ] {
+                s.cpu_write32(addr, v).unwrap();
+            }
+        }
+        s.run_until(Tick(660));
+        for a in [A, C] {
+            s.cpu_write32(a + 8, ON | 5).unwrap();
+        }
+        if case % 2 == 0 {
+            // Interleave CPU reads and stores with the circular overwrite.
+            s.bus_mut()
+                .load_flash(0x100, &[1, 0x88, 2, 0x80, 0xfc, 0xe7]);
+            s.cpu_mut().r[0] = 0x30000000;
+            s.cpu_mut().r[2] = 0xace;
+        }
+        let mut step = s.fork().unwrap();
+        for _ in 0..3 {
+            let end = Tick(s.current_tick().0 + u64::from(random() % 5000 + 100));
+            let before = s.batch_exits();
+            s.run_until(end);
+            if case % 5 != 0 {
+                assert_eq!(s.batch_exits() - before, 1);
+            }
+            while step.current_tick() < end {
+                assert!(step.step_one());
+            }
+            assert_eq!(s.snapshot(), step.snapshot());
+            assert!(
+                s.save_state().unwrap() == step.save_state().unwrap(),
+                "case {case} at {end:?}"
+            );
+            let value = Some(random() % 3301);
+            for sys in [&mut s, &mut step] {
+                sys.bus_mut().set_adc_pad(Pad::Pa0C, value).unwrap();
+            }
+        }
+    }
+}

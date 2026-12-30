@@ -8,6 +8,9 @@ pub(super) struct Port {
     pub(super) model: Adc,
     #[serde(skip)]
     pub(super) next: Option<Tick>,
+    // Valid only alongside the bus deadline cache.
+    #[serde(skip)]
+    pub(super) batch_end: std::cell::Cell<Option<Tick>>,
     #[serde(skip)]
     pub(super) watched: u16,
     #[serde(skip)]

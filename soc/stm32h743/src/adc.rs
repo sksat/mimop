@@ -152,6 +152,24 @@ impl Adc {
         self.sync(now);
         self.hz = hz;
     }
+    // RM0433 §25.4. Only free-running regular scans with no ADC IRQ
+    // can advance independently of the CPU and other trigger sources.
+    pub(crate) fn circular_units(&self) -> Option<u8> {
+        let mut mask = 0;
+        for (i, u) in self.units.iter().enumerate() {
+            if u.phase == Phase::Idle {
+                continue;
+            }
+            if u.r[IER] != 0
+                || u.r[CR] & (ADSTART | JADSTART) != ADSTART
+                || u.r[CFGR] & (CONT | DMNGT | EXTEN) != CONT | DMA_CIRCULAR
+            {
+                return None;
+            }
+            mask |= 1 << i;
+        }
+        (mask != 0).then_some(mask)
+    }
     pub fn irq(&self, b: Block) -> bool {
         self.common[b as usize].clocks.bus
             && b.units().any(|i| {

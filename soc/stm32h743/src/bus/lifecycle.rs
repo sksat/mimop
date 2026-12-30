@@ -111,8 +111,19 @@ impl Stm32h743Bus {
         if self.power.deep() {
             return self.iwdg.deadline().map(Tick);
         }
-        let t = self
-            .usart
+        let other = self.non_adc_deadline();
+        if self.adc.next.is_some() {
+            self.adc
+                .batch_end
+                .set(self.circular_deadline(other.unwrap_or(Tick(u64::MAX))));
+        }
+        let t = other.into_iter().chain(self.adc_deadline()).min();
+        self.deadline.set(Some(t));
+        t
+    }
+
+    fn non_adc_deadline(&self) -> Option<Tick> {
+        self.usart
             .iter()
             .filter_map(Usart::next_event)
             .chain(
@@ -128,11 +139,8 @@ impl Stm32h743Bus {
             .chain(self.usb[1].due)
             .chain(self.eth.deadline())
             .chain(self.flash_if.next())
-            .chain(self.adc_deadline())
             .chain(self.output_due())
-            .min();
-        self.deadline.set(Some(t));
-        t
+            .min()
     }
 
     pub(crate) fn advance_to(&mut self, now: Tick) -> bool {

@@ -173,7 +173,18 @@ impl MainlineBus for Stm32h743Bus {
     }
 
     fn set_now(&mut self, now: Tick) {
-        self.advance_to(now);
+        // A timed RAM access observes every beat through the instruction start.
+        if self.next_event().is_none_or(|due| due > now) {
+            self.now = now;
+        } else if self
+            .adc_batch_end(Tick(u64::MAX))
+            .is_some_and(|end| now < end)
+        {
+            self.drain_circular_before(Tick(now.0 + 1));
+            self.now = now;
+        } else {
+            self.sync(now);
+        }
     }
     type ReadMark = ();
     fn read_mark(&self) {}

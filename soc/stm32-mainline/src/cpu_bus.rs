@@ -80,7 +80,14 @@ impl From<bool> for AccessContext {
 /// CPU memory view with PPB and bit-band mapping.
 pub type CpuBus<'a, B> = CpuView<'a, B, true>;
 /// CHECK=false is reserved for execution dispatched with the MPU disabled.
-pub struct CpuView<'a, B: MainlineBus, const CHECK: bool, P = bool, const FLASH: bool = CHECK> {
+pub struct CpuView<
+    'a,
+    B: MainlineBus,
+    const CHECK: bool,
+    P = bool,
+    const FLASH: bool = CHECK,
+    const SYNC_FROM: u32 = { u32::MAX },
+> {
     /// Memory and peripheral bus.
     pub bus: &'a mut B,
     /// System control register block.
@@ -104,8 +111,14 @@ pub struct CpuView<'a, B: MainlineBus, const CHECK: bool, P = bool, const FLASH:
     /// batch may resume after the proof without a full boundary.
     pub poll_paused: bool,
 }
-impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>, const FLASH: bool>
-    CpuView<'a, B, CHECK, P, FLASH>
+impl<
+    'a,
+    B: MainlineBus,
+    const CHECK: bool,
+    P: Copy + Into<AccessContext>,
+    const FLASH: bool,
+    const SYNC_FROM: u32,
+> CpuView<'a, B, CHECK, P, FLASH, SYNC_FROM>
 {
     /// Speculative word fetch must fall back to separate halfwords on denial.
     #[inline]
@@ -162,6 +175,10 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>, const
             return None;
         }
         let len = 4 * count as u32;
+        // Fall back to timed scalar accesses if the span can intersect DMA RAM.
+        if SYNC_FROM != u32::MAX && addr.saturating_add(len) > SYNC_FROM {
+            return None;
+        }
         let (bank, offset) = if CHECK {
             B::sram_span(addr, len)?
         } else {
@@ -190,9 +207,8 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>, const
     fn sync_peripheral_time(&mut self, address: u32) {
         if !B::ordinary_memory(address) {
             self.touched_mmio = true;
-            // Inside a run_until batch tick < batch_end <= next_event, so this
-            // only advances lazy counters and never services a due event; that
-            // is what lets a pure read continue the batch.
+            // Only lazy counters and DMA beats proven unable to signal an
+            // interrupt may be due before the batch boundary.
             self.bus.set_now(self.tick);
         }
     }
@@ -302,6 +318,9 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>, const
     }
     fn read_data(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         self.check(address, width, Access::Read)?;
+        if SYNC_FROM != u32::MAX && address >= SYNC_FROM && B::ordinary_memory(address) {
+            self.bus.set_now(self.tick);
+        }
         if B::ordinary_memory(address) {
             return self.read_inner(address, width);
         }
@@ -356,6 +375,9 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>, const
     }
     fn write_data(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
         self.check(address, width, Access::Write)?;
+        if SYNC_FROM != u32::MAX && address >= SYNC_FROM && B::ordinary_memory(address) {
+            self.bus.set_now(self.tick);
+        }
         if (B::FLASH_STORE_MMIO || FLASH && B::TIMED_FLASH)
             && address.wrapping_sub(B::FLASH_STORE_BASE) < B::FLASH_STORE_SIZE
         {
@@ -399,8 +421,13 @@ impl<'a, B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>, const
         self.bus.cpu_store(address, width, value)
     }
 }
-impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>, const FLASH: bool>
-    BusAccessor<()> for CpuView<'_, B, CHECK, P, FLASH>
+impl<
+    B: MainlineBus,
+    const CHECK: bool,
+    P: Copy + Into<AccessContext>,
+    const FLASH: bool,
+    const SYNC_FROM: u32,
+> BusAccessor<()> for CpuView<'_, B, CHECK, P, FLASH, SYNC_FROM>
 {
     fn read8(&mut self, _: &(), a: u32) -> Result<u8, BusError> {
         self.read(a, AccessWidth::Byte).map(|v| v as u8)
@@ -480,8 +507,13 @@ impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>, const FLA
         self.probe(ctx, a, w, kind)
     }
 }
-impl<B: MainlineBus, const CHECK: bool, P: Copy + Into<AccessContext>, const FLASH: bool>
-    CpuView<'_, B, CHECK, P, FLASH>
+impl<
+    B: MainlineBus,
+    const CHECK: bool,
+    P: Copy + Into<AccessContext>,
+    const FLASH: bool,
+    const SYNC_FROM: u32,
+> CpuView<'_, B, CHECK, P, FLASH, SYNC_FROM>
 {
     fn probe_data(&self, a: u32, w: AccessWidth, kind: BusAccessKind) -> Result<(), BusError> {
         self.check(

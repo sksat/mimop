@@ -362,13 +362,40 @@ impl Stm32h743System {
     #[inline(never)]
     fn run_unchecked_batch<const DEBUG: bool>(&mut self, limit: Tick) -> bool {
         let privileged = self.cpu.mode() == ExecMode::Handler || self.cpu.control() & 1 == 0;
-        self.run_batch::<DEBUG, false, false, _, _>(limit, crate::cpu_bus::FlashFetch, privileged)
+        if let Some(end) = self.bus.adc_batch_end(limit)
+            && self.cpu.pc() < crate::memory_map::SRAM1_BASE
+        {
+            return self.run_batch::<DEBUG, false, false, { crate::memory_map::SRAM1_BASE }, _, _>(
+                end,
+                crate::cpu_bus::FlashFetch,
+                privileged,
+            );
+        }
+        self.run_batch::<DEBUG, false, false, { u32::MAX }, _, _>(
+            limit,
+            crate::cpu_bus::FlashFetch,
+            privileged,
+        )
     }
 
     #[inline(never)]
     fn run_checked_batch<const FLASH: bool, const DEBUG: bool>(&mut self, limit: Tick) -> bool {
         let context = self.access_context::<true>();
-        self.run_batch::<DEBUG, true, FLASH, _, _>(limit, crate::cpu_bus::FlashFetch, context)
+        if !FLASH
+            && let Some(end) = self.bus.adc_batch_end(limit)
+            && self.cpu.pc() < crate::memory_map::SRAM1_BASE
+        {
+            return self.run_batch::<DEBUG, true, false, { crate::memory_map::SRAM1_BASE }, _, _>(
+                end,
+                crate::cpu_bus::FlashFetch,
+                context,
+            );
+        }
+        self.run_batch::<DEBUG, true, FLASH, { u32::MAX }, _, _>(
+            limit,
+            crate::cpu_bus::FlashFetch,
+            context,
+        )
     }
 
     /// Only a paused poll can resume without boundary arbitration.
@@ -376,6 +403,7 @@ impl Stm32h743System {
         const DEBUG: bool,
         const CHECK: bool,
         const FLASH: bool,
+        const SYNC_FROM: u32,
         F,
         P: Copy + Into<AccessContext>,
     >(
@@ -385,13 +413,17 @@ impl Stm32h743System {
         context: P,
     ) -> bool
     where
-        F: for<'a> FetchPolicy<(), CpuView<'a, Stm32h743Bus, CHECK, P, FLASH>>,
+        F: for<'a> FetchPolicy<(), CpuView<'a, Stm32h743Bus, CHECK, P, FLASH, SYNC_FROM>>,
     {
         let before = self.executed;
         let mut fused = FusedState::new();
-        let peripheral_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
+        let peripheral_end = if SYNC_FROM == u32::MAX {
+            self.bus.next_event().map_or(limit, |due| due.min(limit))
+        } else {
+            limit
+        };
         let mut batch_end = Tick(peripheral_end.0.min(self.scs.systick_deadline()));
-        let polling = !CHECK || !self.scs.mpu_enabled();
+        let polling = SYNC_FROM == u32::MAX && (!CHECK || !self.scs.mpu_enabled());
         let try_poll = polling && self.poll_ff_backoff.try_batch();
         if polling && !try_poll {
             batch_end = Tick(
@@ -410,8 +442,11 @@ impl Stm32h743System {
             InsnFlags::EXIT
         };
         let (pc, cold, paused) = {
-            let mut wrapper =
-                CpuView::<_, CHECK, _, FLASH>::new(&mut self.bus, &mut self.scs, context);
+            let mut wrapper = CpuView::<_, CHECK, _, FLASH, SYNC_FROM>::new(
+                &mut self.bus,
+                &mut self.scs,
+                context,
+            );
             wrapper.poll_hint_ends_batch = try_poll;
             let (pc, cold) = loop {
                 let pc = self.cpu.pc();
@@ -436,7 +471,8 @@ impl Stm32h743System {
                 if outcome.flags().has(InsnFlags::MEM) && wrapper.needs_boundary {
                     break (pc, None);
                 }
-                if self.tick >= batch_end {
+                // Never fetch executable DMA memory with deferred writes.
+                if SYNC_FROM != u32::MAX && self.cpu.pc() >= SYNC_FROM || self.tick >= batch_end {
                     break (pc, None);
                 }
             };
@@ -452,6 +488,9 @@ impl Stm32h743System {
             }
         }
         self.path_counters.record_batch(ran);
+        if SYNC_FROM != u32::MAX {
+            self.bus.drain_circular_before(self.tick);
+        }
         if let Some(result) = cold {
             self.handle_exit::<DEBUG>(result, pc);
         }

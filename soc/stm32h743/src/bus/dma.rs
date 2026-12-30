@@ -178,6 +178,7 @@ impl Stm32h743Bus {
     }
 
     pub(super) fn write_dma(&mut self, c: usize, offset: u32, value: u32, lanes: u32) {
+        self.deadline.set(None);
         self.lines_dirty = true;
         let cr = offset >= reg::STREAM_BASE
             && (offset - reg::STREAM_BASE).is_multiple_of(reg::STREAM_STRIDE);
@@ -212,6 +213,7 @@ impl Stm32h743Bus {
     }
 
     pub(super) fn mux_changed(&mut self, channel: usize) -> Result<(), &'static str> {
+        self.deadline.set(None);
         if let Some(request) = self.mux.selected_request(channel) {
             let s = &self.dma[channel / 8].streams[channel % 8];
             if s.enabled() && s.direction() != 2 && adc_unit(request).is_some() {
@@ -461,6 +463,84 @@ impl DmaPort for Stm32h743Bus {
                     .set_unsupported_if_absent(|| format!("unsupported: {reason}"))
             }
             self.security_changed()
+        }
+    }
+}
+
+impl Stm32h743Bus {
+    pub(crate) fn adc_batch_end(&self, limit: Tick) -> Option<Tick> {
+        let next = self.adc.next?;
+        if next >= limit || self.power != PowerState::Run {
+            return None;
+        }
+        self.next_event();
+        self.adc.batch_end.get().map(|end| end.min(limit))
+    }
+
+    // RM0433 §§2.3, 17.3, 25.4. A single direct circular stream per
+    // converter, writing only D2 SRAM. Keep all competing deadlines exact.
+    pub(super) fn circular_deadline(&self, limit: Tick) -> Option<Tick> {
+        let next = self.adc.next?;
+        if next >= limit
+            || self.power != PowerState::Run
+            || self.adc.watched != 0
+            || self.adc.pads
+            || self.rcc.bdma_enabled()
+            || self.timer_requests.pending()
+        {
+            return None;
+        }
+        let mut units = self.adc.model.circular_units()?;
+        for c in 0..2 {
+            if !self.controller_clocked(c) {
+                continue;
+            }
+            for (i, s) in self.dma[c].streams.iter().enumerate() {
+                if !s.enabled() || s.ndtr == 0 {
+                    continue;
+                }
+                let Some(unit) = self.mux.selected_request(c * 8 + i).and_then(adc_unit) else {
+                    // Other streams must be dormant until their peripheral event.
+                    if s.direction() == 2 || self.route(c, i, s.direction())?.1 {
+                        return None;
+                    }
+                    continue;
+                };
+                if units & (1 << unit) == 0
+                    || s.direction() != 0
+                    || self.route(c, i, 0)?.0 != s.par
+                    || s.cr & (bit::CR_TCIE | bit::CR_HTIE | bit::CR_PBURST | bit::CR_MBURST) != 0
+                    || s.peripheral_size() != s.memory_size()
+                    || !s
+                        .active_memory()
+                        .is_multiple_of(s.peripheral_size()? as u32)
+                    || !matches!(
+                        m::window(s.active_memory(), s.circular_span()?),
+                        Some((4, _))
+                    )
+                {
+                    return None;
+                }
+                units &= !(1 << unit);
+            }
+        }
+        if units != 0 {
+            return None;
+        }
+        Some(limit)
+    }
+
+    // Replay in tick order, leaving coincident events to normal arbitration.
+    // MMIO and D2 data accesses have already advanced through their own ticks.
+    pub(crate) fn drain_circular_before(&mut self, end: Tick) {
+        while let Some(at) = self.adc.next
+            && at < end
+        {
+            self.now = at;
+            self.advance_adc(at);
+            if (0..3).any(|i| self.adc.model.request(i)) {
+                self.service_dma();
+            }
         }
     }
 }
