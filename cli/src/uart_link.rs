@@ -175,9 +175,14 @@ impl Link {
         Ok(links)
     }
 
+    #[cfg(unix)]
     fn is_pty(&self) -> bool {
-        #[cfg(unix)]
         matches!(self.socket, Some(Socket::Pty(_)))
+    }
+
+    #[cfg(not(unix))]
+    fn is_pty(&self) -> bool {
+        false
     }
 
     fn connection(&mut self, up: bool) {
