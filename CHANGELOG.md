@@ -13,6 +13,13 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- RP2040 and RP2350 DMA control blocks, simultaneous triggers, rings,
+  byte swapping, checksum sniffing, pacing timers and priority scheduling.
+  DMA shares peripheral decoding with the CPU and distinguishes bus errors
+  from unsupported registers. RP2350 checks ACCESSCTRL and chains after
+  the final write. Board and SoC save states now require schema 5 for
+  RP2040 and schema 7 for RP2350.
+
 - STM32H743 and H753: ADC1, ADC2 and ADC3 with regular and injected sequences, hardware triggers, DMA and BDMA, oversampling, analog watchdogs, differential inputs, calibration and the internal temperature, reference and battery channels. Host voltages reach the 28 analog pins of the Nucleo boards through input files, scenarios and the web UI. Unmodified stm32h7xx-hal, STM32Cube HAL, Embassy and Zephyr firmware reads the expected values. Dual mode, the injected queue and DFSDM halt with a reason. The SoC and board state schemas move to version 14.
 - RP2040 and RP2350 boards now emulate a full-speed USB device with a virtual host for the first CDC ACM serial port. Firmware that uses pico-sdk stdio over USB, TinyUSB or Embassy can exchange bytes through `BoardInput::usb()`. Hazard3 supports polling only. The command line and the web UI do not offer the port yet.
 - ATmega328P boot firmware can erase and program flash pages with SPM, read fuses and signatures, set lock bits and move interrupt vectors. Arduino UNO accepts `--lfuse`, `--hfuse`, `--efuse` and `--lock-bits`. Unwritten flash defaults to `0xFF`. ATmega328P and UNO saved states use schema 2 and retain pending operations.

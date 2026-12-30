@@ -82,7 +82,7 @@ mimop also runs in a browser; see [Browser version](#browser-version).
 | I2C | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| DMA | · | 🟡 | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ |
+| DMA | · | [🟡](docs/boards.md#rp2040) | [🟡](docs/boards.md#rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | PIO | · | ✅ | ✅ | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ |
 | Flash controller | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ |

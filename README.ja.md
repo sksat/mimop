@@ -75,7 +75,7 @@ Hello from mimop!
 | I2C | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| DMA | · | 🟡 | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ |
+| DMA | · | [🟡](docs/boards.md#rp2040) | [🟡](docs/boards.md#rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | PIO | · | ✅ | ✅ | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ |
 | Flash controller | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ |

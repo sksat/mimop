@@ -84,10 +84,14 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
   halts instead of raising HardFault.
 - `SLEEPONEXIT` and `SEVONPEND` have no effect.
 - SPI and I2C work as master only. UART flow control (RTS and CTS) has no effect.
-- DMA reaches memory, the PIO FIFOs, UART, SPI, I2C, ADC and PWM. Accesses to
-  other registers, including its own, are ignored, so control blocks do not work.
-  Address rings, byte swap, the sniffer, the pacing timers and
-  priorities have no effect either.
+- The 12 DMA channels support control blocks, rings, byte swapping, the
+  checksum sniffer, four pacing timers and priority scheduling. DMA uses
+  the CPU's peripheral register map, including atomic aliases. SIO and PPB
+  accesses raise DMA bus errors. Unsupported registers follow the strict or
+  lenient MMIO policy.
+- DMA samples peripheral FIFO readiness. PWM wrap and XIP streaming requests
+  are missing. Transfers do not model overlapping bus phases, delayed error
+  addresses or the RP2040-E13 abort interrupt.
 
 ## RP2350
 
@@ -105,8 +109,14 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
 - The double-precision coprocessor covers part of its operations. HSTX lacks
   TMDS encoding.
 - SPI and I2C work as master only. UART flow control (RTS and CTS) has no effect.
-- DMA has the limits of the RP2040, except that it reports an access it cannot
-  make as a bus error.
+- The 16 DMA channels support the RP2040 features above, reverse and
+  double-stride addressing, self-trigger and endless mode. Completion follows
+  the final write. FIFO and bus timing have the same limits as on RP2040.
+  SRAM bank contention and UARTDMACR gating are missing.
+- DMA uses ACCESSCTRL as a Secure privileged master. The DMA MPU
+  (MPU_CTRL, MPU_BAR and MPU_LAR), channel and IRQ security levels
+  (SECCFG_CHx and SECCFG_IRQx) and SECCFG_MISC restrictions on timers
+  and the sniffer are missing.
 - Direct ELF supports ROM table lookup, `bootrom_state_reset` and
   `get_sys_info(CHIP_INFO)` with a zero device ID. Use the
   [real boot ROM](debugging.md#boot-roms) for other ROM functions.
