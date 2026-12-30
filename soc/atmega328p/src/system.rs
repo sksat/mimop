@@ -409,6 +409,25 @@ impl Atmega328pSystem {
             skip_next: false,
         })
     }
+    fn flash_blocks_fetch(&mut self) -> bool {
+        if self.flash_controller.stalled() || self.flash_controller.rww_blocked() {
+            if self.flash_controller.stalled() {
+                self.current_tick.0 += 1;
+                self.advance_peripherals(1);
+                self.finish_step(self.cpu.flag(crate::cpu::state::SREG_I));
+                return true;
+            }
+            if self.cpu.pc < crate::flash_controller::NRWW {
+                self.halted = true;
+                self.halt_reason = Some(format!(
+                    "fetch from RWW while RWWSB set at word {:#x}",
+                    self.cpu.pc
+                ));
+                return true;
+            }
+        }
+        false
+    }
     /// Execute one instruction.
     ///
     /// Fetch → decode → advance PC → execute → sync peripherals → advance tick.
@@ -418,6 +437,9 @@ impl Atmega328pSystem {
             return None;
         }
 
+        if self.flash_blocks_fetch() {
+            return (!self.halted).then_some(self.current_tick);
+        }
         let pc = self.cpu.pc as usize;
         let packed = match Self::fetch(&self.flash, pc) {
             Some(packed) => packed,
@@ -571,6 +593,9 @@ impl Atmega328pSystem {
             return None;
         }
 
+        if self.flash_blocks_fetch() {
+            return (!self.halted).then_some(self.current_tick);
+        }
         let pc = self.cpu.pc as usize;
         let byte_addr = pc * 2; // PC is word-addressed, flash is byte-addressed
 
@@ -767,7 +792,8 @@ impl Atmega328pSystem {
             || self.adc.pending_irq()
             || self.spi.pending_irq()
             || self.twi.pending_irq()
-            || self.eeprom.pending_irq()
+            || self.flash_controller.pending_irq()
+            || (self.eeprom.pending_irq() && !self.flash_controller.enabled())
             || self.ac.pending_irq()
             || self.wdt.pending_irq()
     }
@@ -1034,7 +1060,8 @@ impl Atmega328pSystem {
             self.usart0.tick();
             self.wdt.tick();
         }
-        self.flash_controller.advance(self.current_tick.0);
+        self.flash_controller
+            .advance(self.current_tick.0, &mut self.flash);
     }
 
     /// Bulk-advance every peripheral by `n` cycles. The peripherals are
@@ -1053,7 +1080,8 @@ impl Atmega328pSystem {
         self.eeprom.advance(n);
         self.usart0.advance(n);
         self.wdt.advance(n);
-        self.flash_controller.advance(self.current_tick.0);
+        self.flash_controller
+            .advance(self.current_tick.0, &mut self.flash);
     }
 
     /// Full state for differential tests, excluding bus I/O scratch and TWI bus model.
@@ -1091,7 +1119,7 @@ impl Atmega328pSystem {
         use crate::timer::{timer0_vector, timer1_vector, timer2_vector};
         use crate::usart::USART_RX_VECT;
 
-        if !self.cpu.flag(SREG_I) {
+        if !self.cpu.flag(SREG_I) || self.flash_controller.stalled() {
             return;
         }
 
@@ -1181,7 +1209,10 @@ impl Atmega328pSystem {
             best_source = 6;
             best_timer_irq = None;
         }
-        if self.eeprom.pending_irq() && crate::eeprom::EE_READY_VECT < best_vec {
+        if self.eeprom.pending_irq()
+            && !self.flash_controller.enabled()
+            && crate::eeprom::EE_READY_VECT < best_vec
+        {
             best_vec = crate::eeprom::EE_READY_VECT;
             best_source = 7;
             best_timer_irq = None;
@@ -1197,6 +1228,10 @@ impl Atmega328pSystem {
             best_timer_irq = None;
         }
 
+        if best_vec == u32::MAX && self.flash_controller.pending_irq() {
+            best_vec = 25;
+            best_source = 15;
+        }
         if best_vec == u32::MAX {
             return;
         }
@@ -1220,6 +1255,7 @@ impl Atmega328pSystem {
                     12 => self.extint.clear_pcif(1),
                     13 => self.extint.clear_pcif(2),
                     14 => self.wdt.clear_irq(),
+                    15 => {}
                     _ => unreachable!(),
                 }
                 self.current_tick = Tick(self.current_tick.0 + cycles as u64);

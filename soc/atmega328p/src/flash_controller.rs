@@ -1,5 +1,14 @@
 //! ATmega328P self-programming (DS40002061B §27).
 
+const PROGRAM_CYCLES: u64 = 72_000;
+
+#[derive(Clone, Debug)]
+enum Operation {
+    Erase(u16),
+    Write(u16, Box<[u8; 128]>),
+    Lock(u8),
+}
+
 pub const NRWW: u32 = 0x3800;
 pub fn page(z: u16) -> usize {
     usize::from(z & 0x7f80)
@@ -30,6 +39,8 @@ pub struct AvrFlashController {
     deadline: u64,
     buffer: [u8; 128],
     loaded: u64,
+    pending: Option<Operation>,
+    rww_blocked: bool,
 }
 impl Default for AvrFlashController {
     fn default() -> Self {
@@ -39,6 +50,8 @@ impl Default for AvrFlashController {
             deadline: u64::MAX,
             buffer: [255; 128],
             loaded: 0,
+            pending: None,
+            rww_blocked: false,
         }
     }
 }
@@ -63,6 +76,10 @@ impl AvrFlashController {
     }
     // §27.9.1. Tick denotes the boundary just before the next CPU cycle.
     pub fn arm(&mut self, value: u8, now: u64) {
+        if self.pending.is_some() {
+            self.command = (value & 128) | (self.command & 63);
+            return;
+        }
         self.command = value & if value & 1 != 0 { 0xbf } else { 0x80 };
         self.deadline = if value & 1 != 0 {
             now.saturating_add(4)
@@ -71,18 +88,42 @@ impl AvrFlashController {
         };
     }
     pub fn csr(&self) -> u8 {
-        self.command
+        self.command | if self.rww_blocked { 64 } else { 0 }
     }
     pub fn special_read(&self, now: u64) -> bool {
-        matches!(self.command & 0x3f, 9 | 33) && now.saturating_add(1) < self.deadline
+        self.pending.is_none()
+            && matches!(self.command & 0x3f, 9 | 33)
+            && now.saturating_add(1) < self.deadline
     }
-    pub fn advance(&mut self, now: u64) {
+    pub fn pending_irq(&self) -> bool {
+        self.command & 0x81 == 0x80
+    }
+    pub fn rww_blocked(&self) -> bool {
+        self.rww_blocked
+    }
+    pub fn stalled(&self) -> bool {
+        matches!(self.pending,Some(Operation::Erase(z)|Operation::Write(z,_)) if u32::from((z&0x7fff)/2)>=NRWW)
+    }
+    pub fn advance(&mut self, now: u64, flash: &mut [u8]) {
         if now >= self.deadline {
+            match self.pending.take() {
+                Some(Operation::Erase(z)) => flash[page(z)..page(z) + 128].fill(255),
+                Some(Operation::Write(z, data)) => {
+                    for (cell, byte) in flash[page(z)..page(z) + 128].iter_mut().zip(data.iter()) {
+                        *cell &= *byte;
+                    }
+                }
+                Some(Operation::Lock(value)) => self.fuses.lock &= value | 0xc0,
+                None => {}
+            }
             self.command &= 0x80;
             self.deadline = u64::MAX;
         }
     }
     pub fn next_event_in(&self, now: u64) -> u64 {
+        if self.rww_blocked || self.stalled() {
+            return 0;
+        }
         self.deadline.saturating_sub(now)
     }
     pub fn enabled(&self) -> bool {
@@ -112,6 +153,9 @@ impl AvrFlashController {
                 }
             };
         }
+        if self.rww_blocked && u32::from(z / 2) < NRWW {
+            return Err("LPM from RWW while RWWSB set");
+        }
         let target = u32::from(z / 2) >= self.boot_start();
         if target != (pc >= self.boot_start()) && self.fuses.lock & if target { 32 } else { 8 } == 0
         {
@@ -123,6 +167,9 @@ impl AvrFlashController {
     pub fn spm(&mut self, pc: u32, z: u16, data: u16, now: u64) -> Result<(), &'static str> {
         if pc < self.boot_start() {
             return Err("SPM outside boot section");
+        }
+        if self.pending.is_some() {
+            return Err("SPM while programming");
         }
         let cmd = self.command & 0x3f;
         if matches!(cmd, 3 | 5)
@@ -138,9 +185,30 @@ impl AvrFlashController {
         }
         match cmd {
             0 | 33 => return Ok(()),
-            1 => self.load(z, data)?,
-            17 => self.clear_buffer(),
-            3 | 5 | 9 => return Err("SPM programming not implemented"),
+            1 => {
+                self.load(z, data)?;
+                self.rww_blocked = false;
+            }
+            17 => {
+                self.clear_buffer();
+                self.rww_blocked = false;
+            }
+            3 | 5 | 9 => {
+                if cmd != 9 && u32::from((z & 0x7fff) / 2) < NRWW {
+                    self.rww_blocked = true;
+                }
+                self.pending = Some(match cmd {
+                    3 => Operation::Erase(z),
+                    5 => {
+                        let data = Box::new(self.buffer);
+                        self.clear_buffer();
+                        Operation::Write(z, data)
+                    }
+                    _ => Operation::Lock(data as u8),
+                });
+                self.deadline = now.saturating_add(PROGRAM_CYCLES);
+                return Ok(());
+            }
             _ => return Err("reserved SPMCSR command"),
         }
         self.arm(self.command & 128, now);
@@ -161,9 +229,9 @@ mod tests {
         c.arm(9, 10);
         assert!(c.special_read(12));
         assert!(!c.special_read(13));
-        c.advance(13);
+        c.advance(13, &mut []);
         assert_eq!(c.csr(), 9);
-        c.advance(14);
+        c.advance(14, &mut []);
         assert_eq!(c.csr(), 0);
     }
     #[test]

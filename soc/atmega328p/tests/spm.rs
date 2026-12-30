@@ -86,3 +86,100 @@ fn eeprom_blocks_special_read() {
     steps(&mut s, 2);
     assert_eq!(s.cpu.r[0], 42);
 }
+
+#[test]
+fn programming_boundaries() {
+    for z in [0, 0x7000] {
+        let setup = || {
+            let mut s = program(&[OUT, SPM, OUT, SPM, 0, 0xcfff], 1, z);
+            s.cpu.r[0] = 0x25;
+            steps(&mut s, 2);
+            s.cpu.r[16] = 3;
+            s.flash[z as usize] = 0;
+            steps(&mut s, 2);
+            s
+        };
+        let mut a = setup();
+        let mut b = setup();
+        let end = 72006;
+        for tick in [end - 1, end] {
+            while a.current_tick.0 < tick {
+                a.step_one().unwrap();
+            }
+            b.run_until(Tick(tick));
+            assert_eq!(a.current_tick, b.current_tick);
+            assert_eq!(a.cpu.pc, b.cpu.pc);
+            assert_eq!(a.flash, b.flash);
+            assert_eq!(b.flash[z as usize], if tick < end { 0 } else { 255 });
+            assert_eq!(
+                b.flash_controller.csr(),
+                if z == 0 { 64 } else { 0 } | if tick < end { 3 } else { 0 }
+            );
+        }
+        b.cpu.pc = BOOT;
+        b.cpu.r[16] = 5;
+        steps(&mut b, 2);
+        b.cpu.pc = BOOT + 4;
+        b.run_until(Tick(b.current_tick.0 + 71996));
+        assert_eq!(&b.flash[z as usize..][..3], &[0x25, 0, 255]);
+    }
+}
+#[test]
+fn blocked_rww_and_reenable() {
+    for op in [0, 1, 17, LPM] {
+        let mut s = program(&[OUT, SPM, 0xcfff, OUT, SPM, LPM], 3, 0);
+        s.run_until(Tick(72001));
+        match op {
+            0 => s.cpu.pc = 0,
+            LPM => s.cpu.pc = BOOT + 5,
+            _ => {
+                s.cpu.pc = BOOT + 3;
+                s.cpu.r[16] = op as u8;
+                steps(&mut s, 2);
+            }
+        }
+        s.step_one();
+        if matches!(op, 0 | LPM) {
+            assert!(s.halt_reason().unwrap().contains("RWWSB"))
+        } else {
+            assert_eq!(s.cpu.r[0], 255);
+            assert_eq!(s.flash_controller.csr(), 0)
+        }
+    }
+}
+#[test]
+fn lock_programming_and_level_irq() {
+    let mut s = program(&[OUT, SPM, 0, 0xcfff], 0x89, 0);
+    s.cpu.r[0] = 0xfc;
+    s.cpu.sreg = 128;
+    s.load_flash(100, &0x9518u16.to_le_bytes());
+    s.run_until(Tick(72000));
+    assert_eq!(s.flash_controller.fuses.lock, 255);
+    steps(&mut s, 1);
+    assert_eq!(s.flash_controller.fuses.lock, 252);
+    assert_eq!(s.cpu.pc, 50);
+    steps(&mut s, 2);
+    assert_eq!(s.cpu.pc, 50);
+}
+
+#[test]
+fn refetch_programmed_word_and_preserve_zero_bits() {
+    let mut s = program(&[OUT, SPM, OUT, SPM, 0xcfff, OUT, SPM], 1, 0);
+    s.load_flash(0, &0xe00fu16.to_le_bytes());
+    s.cpu.pc = 0;
+    steps(&mut s, 1);
+    assert_eq!(s.cpu.r[16], 15);
+    s.cpu.pc = BOOT;
+    s.cpu.r[0] = 0x35;
+    s.cpu.r[1] = 0xff;
+    s.cpu.r[16] = 1;
+    steps(&mut s, 2);
+    s.cpu.r[16] = 5;
+    s.run_until(Tick(72007));
+    s.cpu.r[16] = 17;
+    s.cpu.pc = BOOT + 5;
+    steps(&mut s, 2);
+    s.cpu.pc = 0;
+    steps(&mut s, 1);
+    assert_eq!(s.cpu.r[16], 5);
+}
