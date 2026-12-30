@@ -65,7 +65,7 @@ export async function shareMenu(page: Page) {
 
 export async function connections(page: Page) {
   if (!await page.locator("#connections").isVisible()) {
-    await page.getByRole("button", { name: "Connect something" }).click();
+    await page.getByRole("button", { name: "Add part" }).click();
   }
 }
 

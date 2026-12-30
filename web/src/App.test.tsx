@@ -840,7 +840,7 @@ it("waits for the Blink load before starting once and focusing Pause", () => {
 it("uses decorative SVGs alongside the named controls", () => {
   openOn("pico");
   render(<App />);
-  for (const name of ["Step", "Reset", "Share", "Settings", "Connect something", "Firmware"]) {
+  for (const name of ["Step", "Reset", "Share", "Settings", "Add part", "Firmware"]) {
     const button = screen.getByRole("button", { name });
     expect(button.querySelector('svg[aria-hidden="true"]'), name).toBeInTheDocument();
   }

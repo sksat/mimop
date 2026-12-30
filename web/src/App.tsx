@@ -338,7 +338,7 @@ function Workbench({
               dismissWarning={emu.dismissWarning}
             />
           </div>
-          <button className="connect" popoverTarget="connections"><Icon name="connect" /> Connect something</button>
+          <button className="connect" popoverTarget="connections"><Icon name="connect" /> Add part</button>
           <div id="connections" className="popup" popover="auto">
             <BusDevices board={board} {...settingsControls} {...busDevices} specs={bootConfig.devices} onChange={setBusDevices} />
             <PinInputList board={board} input={emu.inputCaps ? boardInput : undefined} />

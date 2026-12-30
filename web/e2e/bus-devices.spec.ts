@@ -54,11 +54,11 @@ async function openDevices(page: Page) {
   await chooseBoard(page, "nucleo-f411re");
   const panel = page.getByRole("group", { name: panelName });
   await connections(page);
-  await panel.getByText(panelName, { exact: true }).click();
   return panel;
 }
 
 async function addDevice(panel: Locator, spec: string) {
+  await panel.getByRole("button", { name: spec.startsWith("24") ? /24Cxx/ : /W25Q/ }).click();
   await panel.getByLabel("Device spec").fill(spec);
   await panel.getByRole("button", { name: "Add", exact: true }).click();
 }
@@ -131,7 +131,6 @@ test.describe("F411RE EEPROM sample", () => {
       await expect(opened.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
       const restored = opened.getByRole("group", { name: panelName });
       await connections(opened);
-      await restored.getByText(panelName, { exact: true }).click();
       await expect(restored.locator("code")).toHaveText(eeprom);
       await expect(opened.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
       await opened.getByRole("button", { name: "Run", exact: true }).click();
@@ -151,7 +150,6 @@ test.describe("F411RE EEPROM sample", () => {
         await page.goto(`/#v=3&board=nucleo-f411re&sample=nucleo-eeprom&dev=${encodeURIComponent(eeprom)}`);
         await expect(page.getByRole("status").filter({ hasText: "Opened from a shared link" })).toBeVisible();
         await connections(page);
-        await panel.getByText(panelName, { exact: true }).click();
       } else {
         await openDevices(page);
         if (source === "panel") {

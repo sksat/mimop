@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import { addDevice, deviceLimitError, deviceExamples, MAX_DEVICES, removeDevice, type BusDeviceInfo } from "../devices/busDevices";
 import type { Board } from "../wasm";
 
@@ -16,27 +16,36 @@ interface Props {
 
 function AddDevice({ board, specs, disabled, onChange }: Pick<Props, "board" | "specs" | "onChange"> & { disabled: boolean }) {
   const [input, setInput] = useState("");
-  const list = useId();
+  const [selected, select] = useState("");
   const next = addDevice(specs, input);
   const full = specs.length >= MAX_DEVICES;
   const limitError = (full || input.trim()) && deviceLimitError(specs, input.trim());
-  return <form className="bus-device-row" onSubmit={event => {
+  return <>
+    {deviceExamples(board).reverse().map(spec => {
+      const eeprom = spec.startsWith("24");
+      return <button className="part-option" type="button" key={spec} disabled={disabled || full}
+        aria-pressed={selected === spec} onClick={() => { select(spec); setInput(spec); }}>
+        <strong>{eeprom ? "24Cxx" : "W25Q"}</strong>
+        <span>{eeprom ? "I²C EEPROM" : "SPI flash memory"}</span>
+      </button>;
+    })}
+    {selected && <form className="bus-device-row" onSubmit={event => {
     event.preventDefault();
     if (!disabled && !full && next !== specs) onChange(next);
   }}>
-    <input className="speed-select" list={list} aria-label="Device spec" placeholder={full ? `${MAX_DEVICES} devices maximum` : "Model and pins"} disabled={disabled || full}
+    <input className="speed-select" aria-label="Device spec" placeholder={full ? `${MAX_DEVICES} devices maximum` : "Model and pins"} disabled={disabled || full}
       value={input} onChange={event => setInput(event.target.value)} />
-    <datalist id={list}>{deviceExamples(board).map(spec => <option key={spec} value={spec} />)}</datalist>
     <button className="btn" disabled={disabled || full || next === specs}>Add</button>
     {limitError && <span role="alert">{limitError}</span>}
-  </form>;
+  </form>}
+  </>;
 }
 
 export function BusDevices({ board, supported, specs, devices, running, busy, disabledReason, error, onChange }: Props) {
   if (!supported) return null;
   const reason = disabledReason ?? (running ? "Pause before changing SPI / I2C devices" : busy ? "Wait for loading to finish" : undefined);
-  return <details className="boot-mmio-settings" aria-label="SPI / I2C devices">
-    <summary>SPI / I2C devices</summary>
+  return <div role="group" aria-label="SPI / I2C devices">
+    {specs.length > 0 && <strong>Connected</strong>}
     <div className="boot-mmio-body">
       {specs.map((spec, index) => {
         const live = devices[index];
@@ -54,10 +63,10 @@ export function BusDevices({ board, supported, specs, devices, running, busy, di
           </div>
         </div>;
       })}
-      <AddDevice key={JSON.stringify(specs)} board={board} specs={specs} disabled={!!reason} onChange={onChange} />
+      <AddDevice key={board + JSON.stringify(specs)} board={board} specs={specs} disabled={!!reason} onChange={onChange} />
       <p className="boot-hint">Changing devices reloads the current firmware.</p>
       {reason && <p className="boot-hint">{reason}</p>}
       {error && <p role="alert" className="boot-hint">{error}</p>}
     </div>
-  </details>;
+  </div>;
 }

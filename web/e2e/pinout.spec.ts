@@ -48,7 +48,7 @@ for (const [board, width, height] of [["nucleo-h743zi2", 1024, 768], ["pico", 39
     await page.setViewportSize({ width, height });
     await page.goto(`/?board=${board}`);
     await expect(page.locator('.workbench:not([inert]) :is(.board-reset, .board-switch[aria-label="RESET"])')).toBeVisible();
-    const connect = await page.getByRole("button", { name: "Connect something" }).boundingBox();
+    const connect = await page.getByRole("button", { name: "Add part" }).boundingBox();
     const scroll = page.locator(".board-scroll");
     const viewport = await scroll.boundingBox();
     expect(viewport!.y + viewport!.height).toBeLessThanOrEqual(connect!.y);
@@ -72,7 +72,7 @@ for (const [board, sample, width, height] of [
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
     await run(page);
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Running");
-    const connect = (await page.getByRole("button", { name: "Connect something" }).boundingBox())!;
+    const connect = (await page.getByRole("button", { name: "Add part" }).boundingBox())!;
     const controls = page.locator(".pico-board-footer button");
     await expect(controls.last()).toBeVisible();
     for (const button of await controls.all()) {

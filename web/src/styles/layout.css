@@ -231,3 +231,7 @@ summary { cursor: pointer; }
   .toolbar-field { width: auto; padding-inline: 3px; column-gap: 2px; }
   .toolbar-field span { font-size: 12px; }
 }
+
+.part-option { display: flex; justify-content: space-between; gap: 20px; width: 100%; min-height: 44px; }
+.part-option span { color: var(--muted); }
+.part-option[aria-pressed=true] { border-color: var(--text); }

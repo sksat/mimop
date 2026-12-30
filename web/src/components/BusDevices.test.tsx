@@ -10,13 +10,14 @@ const props = { board: "blue-pill" as const, specs, supported: true, devices: [
 
 it("shows live routing and CS, edits configured specs even before load", () => {
   const { rerender } = render(<BusDevices {...props} />);
-  fireEvent.click(screen.getByText("SPI / I2C devices"));
   for (const label of [...specs, "SPI1", "I2C1", "routed", "pins not muxed", "CS inactive"]) expect(screen.getByText(label)).toBeVisible();
   fireEvent.click(screen.getAllByRole("button", { name: /Remove/ })[0]);
   expect(props.onChange).toHaveBeenCalledWith([specs[1]]);
   rerender(<BusDevices {...props} specs={[specs[1]]} devices={[]} />);
+  expect(screen.queryByLabelText("Device spec")).toBeNull();
+  fireEvent.click(screen.getByText("W25Q"));
   const input = screen.getByLabelText("Device spec");
-  expect(document.getElementById(input.getAttribute("list")!)?.children).toHaveLength(2);
+  expect(input).toHaveValue("w25q16,sck=PA5,mosi=PA7,miso=PA6,cs=PA4");
   fireEvent.change(input, { target: { value: specs[0] } });
   fireEvent.click(screen.getByText("Add"));
   expect(props.onChange).toHaveBeenLastCalledWith([specs[1], specs[0]]);
@@ -26,18 +27,16 @@ it("hides unsupported boards and explains disabled controls and errors", () => {
   const { rerender, container } = render(<BusDevices {...props} supported={false} />);
   expect(container).toBeEmptyDOMElement();
   rerender(<BusDevices {...props} running error="line 1: invalid pin" />);
-  fireEvent.click(screen.getByText("SPI / I2C devices"));
   expect(screen.getByRole("alert")).toHaveTextContent("line 1: invalid pin");
   expect(screen.getByText(/Pause before changing/)).toBeVisible();
-  expect(screen.getByLabelText("Device spec")).toBeDisabled();
+  expect(screen.getByText("24Cxx").closest("button")).toBeDisabled();
   for (const button of screen.getAllByRole("button")) expect(button).toBeDisabled();
   rerender(<BusDevices {...props} busy />);
-  expect(screen.getByLabelText("Device spec")).toBeDisabled();
+  expect(screen.getByText("24Cxx").closest("button")).toBeDisabled();
 });
 
 it("matches normalized pin aliases by device index", () => {
   render(<BusDevices {...props} specs={["24c02@0x50,scl=D15,sda=D14"]} devices={[{ ...props.devices[1], index: 0 }]} />);
-  fireEvent.click(screen.getByText("SPI / I2C devices"));
   expect(screen.getByText("I2C1")).toBeVisible();
 });
 
@@ -46,8 +45,8 @@ it("explains disconnected pads and oversized specs", () => {
   render(<BusDevices {...props} devices={[props.devices[0], { ...props.devices[1], signals: [
     { signal: "SCL", pin: "PB6", linked: false, reason },
   ] }]} />);
-  fireEvent.click(screen.getByText("SPI / I2C devices"));
   expect(screen.getByText(reason)).toBeVisible();
+  fireEvent.click(screen.getByText("24Cxx"));
   fireEvent.change(screen.getByLabelText("Device spec"), { target: { value: "x".repeat(129) } });
   expect(screen.getByRole("alert")).toHaveTextContent("128");
   expect(screen.getByText("Add")).toBeDisabled();
