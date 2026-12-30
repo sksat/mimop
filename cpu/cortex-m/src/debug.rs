@@ -222,3 +222,37 @@ pub trait CortexMDebug: mimop_core::debug::DebugTarget {
         core < self.core_count()
     }
 }
+
+pub struct Ap {
+    pub idr: u32,
+    pub base: u32,
+    pub cfg: u32,
+}
+/// ADIv5 (IHI 0031, MEM-AP). Report failed transfers to the port.
+/// A transfer stays within one aligned word.
+pub trait DapTarget: Sized {
+    const DPIDR: u32;
+    const TARGETID: u32;
+    fn ap(index: u8) -> Option<Ap>;
+    /// Route a transfer through the DP instance selected by SWD TARGETSEL.
+    fn select_dp(&mut self, _instance: u8) {}
+    fn memory(&mut self, _ap: u8) -> Option<&mut dyn mimop_core::debug::DebugTarget> {
+        None
+    }
+    fn read(&mut self, ap: u8, addr: u32, data: &mut [u8]) -> bool {
+        self.memory(ap)
+            .is_some_and(|core| core.read_memory(addr, data) == data.len())
+    }
+    fn write(&mut self, ap: u8, addr: u32, data: &[u8]) -> bool {
+        self.memory(ap)
+            .is_some_and(|core| core.write_memory(addr, data) == data.len())
+    }
+    fn reset(&mut self);
+}
+
+/// Host scheduling and diagnostics during a debug session.
+pub trait DebugExecution {
+    /// Advance a bounded batch. False allows the transport to sleep while halted.
+    fn poll(&mut self) -> bool;
+    fn warnings(&self) {}
+}

@@ -18,6 +18,8 @@ impl DapTarget for Mock {
         false
     }
     fn reset(&mut self) {}
+}
+impl DebugExecution for Mock {
     fn poll(&mut self) -> bool {
         false
     }

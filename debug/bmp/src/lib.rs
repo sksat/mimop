@@ -29,34 +29,7 @@ const CSW_RESET: u32 = CSW_DEVICE_EN | CSW_INCREMENT_SINGLE | CSW_WORD;
 mod swd;
 #[cfg(test)]
 mod tests;
-pub struct Ap {
-    pub idr: u32,
-    pub base: u32,
-    pub cfg: u32,
-}
-/// A transfer stays within one aligned word. Returning false latches STICKYERR.
-pub trait DapTarget: Sized {
-    const DPIDR: u32;
-    const TARGETID: u32;
-    fn ap(index: u8) -> Option<Ap>;
-    /// Route a transfer through the DP instance selected by SWD TARGETSEL.
-    fn select_dp(&mut self, _instance: u8) {}
-    fn memory(&mut self, _ap: u8) -> Option<&mut dyn mimop_core::debug::DebugTarget> {
-        None
-    }
-    fn read(&mut self, ap: u8, addr: u32, data: &mut [u8]) -> bool {
-        self.memory(ap)
-            .is_some_and(|core| core.read_memory(addr, data) == data.len())
-    }
-    fn write(&mut self, ap: u8, addr: u32, data: &[u8]) -> bool {
-        self.memory(ap)
-            .is_some_and(|core| core.write_memory(addr, data) == data.len())
-    }
-    fn reset(&mut self);
-    /// Advance a bounded batch. False allows the transport to sleep while halted.
-    fn poll(&mut self) -> bool;
-    fn warnings(&self) {}
-}
+pub use mimop_cortex_m::debug::{Ap, DapTarget, DebugExecution};
 #[derive(Clone, Copy, Debug)]
 struct Port {
     csw: u32,
@@ -112,11 +85,15 @@ impl Default for DapState {
 ///
 /// Blocks until the client disconnects or an error occurs.
 /// Returns the final system state.
-pub fn run_bmp_server<T: DapTarget>(sys: T, port: u16) -> Result<T, String> {
+pub fn run_bmp_server<T: DapTarget + DebugExecution>(sys: T, port: u16) -> Result<T, String> {
     listen(sys, port, false)
 }
 
-pub fn listen<T: DapTarget>(mut sys: T, port: u16, keep_alive: bool) -> Result<T, String> {
+pub fn listen<T: DapTarget + DebugExecution>(
+    mut sys: T,
+    port: u16,
+    keep_alive: bool,
+) -> Result<T, String> {
     let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("BMP bind: {e}"))?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
     eprintln!("BMP: waiting for connection on {addr}...");
@@ -149,7 +126,11 @@ pub fn listen<T: DapTarget>(mut sys: T, port: u16, keep_alive: bool) -> Result<T
         sys = server.sys;
     }
 }
-pub fn serve<T: DapTarget, R: Read, W: Write>(sys: T, reader: R, writer: W) -> Result<T, String> {
+pub fn serve<T: DapTarget + DebugExecution, R: Read, W: Write>(
+    sys: T,
+    reader: R,
+    writer: W,
+) -> Result<T, String> {
     let mut server = BmpServer::new(sys, reader, writer);
     if let Err(e) = server.run() {
         server.sys.warnings();
@@ -164,7 +145,7 @@ pub struct BmpServer<T, R: Read, W: Write> {
     dap: DapState,
 }
 
-impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
+impl<T: DapTarget + DebugExecution, R: Read, W: Write> BmpServer<T, R, W> {
     pub fn new(sys: T, reader: R, writer: W) -> Self {
         Self {
             sys,

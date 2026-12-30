@@ -1933,7 +1933,7 @@ dependencies = [
 name = "mimop-bmp"
 version = "0.1.0"
 dependencies = [
- "mimop-core",
+ "mimop-cortex-m",
 ]
 
 [[package]]

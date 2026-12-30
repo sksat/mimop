@@ -1,3 +1,4 @@
+use mimop_cortex_m::debug::DebugExecution;
 mod common;
 use mimop_bmp::{DapTarget, serve};
 use mimop_core::arm::core_debug::*;

@@ -14,7 +14,7 @@ const MEM_AP_IDR: u32 = 0x0477_0001;
 const MEM_AP_BASE: u32 = 1;
 const MEM_AP_CFG: u32 = 0;
 
-use mimop_bmp::{Ap, DapTarget};
+use mimop_cortex_m::debug::{Ap, DapTarget, DebugExecution};
 pub fn run_bmp_server(sys: Rp2040System, port: u16) -> Result<Rp2040System, String> {
     listen(sys, port, None)
 }
@@ -79,16 +79,35 @@ impl DapTarget for Target {
             cfg: MEM_AP_CFG,
         })
     }
-    fn warnings(&self) {
-        for w in self.sys.lenient_mmio_warnings() {
-            eprintln!("warning: {w}");
-        }
-    }
     fn reset(&mut self) {
         self.sys.halt(0);
         self.sys.reset();
         self.core1_fpb = Rp2040FpbUnit::new();
         self.running = false;
+    }
+    fn read(&mut self, _: u8, a: u32, b: &mut [u8]) -> bool {
+        if b.len() == 4 && self.is_debug_reg(a) {
+            b.copy_from_slice(&self.read_debug_reg(a).to_le_bytes())
+        } else {
+            self.sys.read_memory(a, b);
+        }
+        true
+    }
+    fn write(&mut self, _: u8, a: u32, b: &[u8]) -> bool {
+        if b.len() == 4 && self.is_debug_reg(a) {
+            self.write_debug_reg(a, u32::from_le_bytes(b.try_into().unwrap()))
+        } else {
+            self.sys.write_memory(a, b);
+        }
+        true
+    }
+}
+
+impl DebugExecution for Target {
+    fn warnings(&self) {
+        for w in self.sys.lenient_mmio_warnings() {
+            eprintln!("warning: {w}");
+        }
     }
     fn poll(&mut self) -> bool {
         for _ in 0..1000 {
@@ -128,21 +147,5 @@ impl DapTarget for Target {
             }
         }
         self.running
-    }
-    fn read(&mut self, _: u8, a: u32, b: &mut [u8]) -> bool {
-        if b.len() == 4 && self.is_debug_reg(a) {
-            b.copy_from_slice(&self.read_debug_reg(a).to_le_bytes())
-        } else {
-            self.sys.read_memory(a, b);
-        }
-        true
-    }
-    fn write(&mut self, _: u8, a: u32, b: &[u8]) -> bool {
-        if b.len() == 4 && self.is_debug_reg(a) {
-            self.write_debug_reg(a, u32::from_le_bytes(b.try_into().unwrap()))
-        } else {
-            self.sys.write_memory(a, b);
-        }
-        true
     }
 }

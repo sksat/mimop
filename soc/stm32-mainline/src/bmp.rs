@@ -1,10 +1,11 @@
 //! STM32 SWD target. Debugger-local registers are outside guest snapshots.
-pub use mimop_bmp::{Ap, DapTarget, serve};
+pub use mimop_bmp::serve;
 use mimop_core::{
     arm::core_debug::*,
     debug::{BreakpointId, DebugTarget, StopReason, arm_reg},
     time::Tick,
 };
+pub use mimop_cortex_m::debug::{Ap, DapTarget, DebugExecution};
 
 pub trait Machine: DebugTarget {
     const DEVICE: u32;
@@ -282,6 +283,8 @@ impl<S: Machine> DapTarget for Target<S> {
         DebugTarget::reset(&mut self.system);
         self.halt(DFSR_VCATCH)
     }
+}
+impl<S: Machine> DebugExecution for Target<S> {
     fn poll(&mut self) -> bool {
         let end = self.system.tick().saturating_add(POLL_TICKS);
         while self.system.tick() < end
