@@ -527,7 +527,6 @@ impl Stm32l476System {
     fn sample_irq_lines(&mut self) {
         self.scs.nvic.set_line(4, self.bus.programmer.irq());
         if std::mem::take(&mut self.bus.programmer.changed) {
-            self.cache = DecodeCache::new();
             self.poll_ff_backoff = Backoff::default();
         }
         if self.bus.iwdg.expired {

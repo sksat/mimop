@@ -587,7 +587,6 @@ impl<C: F4Chip> Stm32f4System<C> {
                         }
                     }
                     crate::bus::IRQ_FLASH => {
-                        self.cache = DecodeCache::new();
                         self.poll_ff_backoff = Backoff::default();
                         self.scs.nvic.set_line(4, self.bus.flash_interface().irq());
                     }

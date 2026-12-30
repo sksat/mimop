@@ -924,7 +924,7 @@ impl Stm32g071System {
             self.scs.nvic.set_pending(3);
         }
         if std::mem::take(&mut self.bus.programmer.changed) {
-            self.cache = DecodeCache::new();
+            self.cache.invalidate_all();
         }
         let mut levels = self.bus.serial_irq_levels();
         while levels != 0 {

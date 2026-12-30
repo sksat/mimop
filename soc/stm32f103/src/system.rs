@@ -559,7 +559,6 @@ impl Stm32f103System {
 
     fn sample_irq_lines(&mut self) {
         if self.bus.take_flash_change() {
-            self.cache = DecodeCache::new();
             self.poll_ff_backoff = Backoff::default();
         }
         if self.bus.iwdg.expired {
