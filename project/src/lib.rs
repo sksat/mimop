@@ -25,12 +25,37 @@ struct Manifest {
     description: Option<String>,
     source: Option<String>,
     license: Option<String>,
-    boards: Vec<Board>,
+    #[serde(deserialize_with = "one_board")]
+    boards: Board,
     #[serde(default)]
     parts: Vec<Part>,
     scenario: Option<Scenario>,
     #[serde(default)]
     layout: BTreeMap<String, Position>,
+}
+
+// Reject even an incomplete second board before decoding its options.
+fn one_board<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Board, D::Error> {
+    use serde::de::{Error, IgnoredAny, SeqAccess, Visitor};
+    struct OneBoard;
+    impl<'de> Visitor<'de> for OneBoard {
+        type Value = Board;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("one [[boards]] entry")
+        }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Board, A::Error> {
+            let board = seq
+                .next_element()?
+                .ok_or_else(|| A::Error::custom("boards requires one entry"))?;
+            if seq.next_element::<IgnoredAny>()?.is_some() {
+                return Err(A::Error::custom(
+                    "boards: connected boards are not supported yet",
+                ));
+            }
+            Ok(board)
+        }
+    }
+    d.deserialize_seq(OneBoard)
 }
 
 #[derive(Debug, Deserialize)]
@@ -69,6 +94,7 @@ struct Part {
     #[serde(rename = "type")]
     kind: String,
     board: Option<String>,
+    #[serde(default)]
     pins: BTreeMap<String, String>,
     address: Option<u8>,
     bus: Option<u8>,
@@ -125,11 +151,18 @@ impl Part {
     }
 }
 
+/// Identifies which input the host is resolving, including CLI overrides.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asset {
+    Firmware,
+    Scenario,
+}
+
 /// Parse a manifest and resolve its relative files. The host must check
 /// containment after following any links in its own file namespace.
 pub fn parse<F>(
     text: &str,
-    mut lookup: impl FnMut(&str) -> Result<F, String>,
+    mut lookup: impl FnMut(Asset, &str) -> Result<F, String>,
 ) -> Result<Project<F>, String> {
     let m: Manifest = toml::from_str(text).map_err(|e| format!("mimop.toml: {e}"))?;
     let line = |offset| text[..offset].lines().count();
@@ -140,13 +173,7 @@ pub fn parse<F>(
             m.format_version.get_ref()
         ));
     }
-    let mut boards = m.boards.into_iter();
-    let board = boards
-        .next()
-        .ok_or("mimop.toml: boards requires one entry")?;
-    if boards.next().is_some() {
-        return Err("mimop.toml: boards: connected boards are not supported yet".into());
-    }
+    let board = m.boards;
     if board.id.trim().is_empty() || board.kind.trim().is_empty() || m.name.trim().is_empty() {
         return Err("mimop.toml: name, boards.id and boards.type must be nonempty".into());
     }
@@ -179,7 +206,11 @@ pub fn parse<F>(
             return Err(format!("mimop.toml: layout.{id}: unknown part"));
         }
     }
-    let mut file = |key: &str, path: &str| {
+    let mut file = |asset, path: &str| {
+        let key = match asset {
+            Asset::Firmware => "boards.firmware",
+            Asset::Scenario => "scenario.file",
+        };
         let label = format!("mimop.toml: {key} '{path}'");
         if path.is_empty()
             || path.starts_with('/')
@@ -188,11 +219,11 @@ pub fn parse<F>(
         {
             return Err(format!("{label}: expected a relative project path"));
         }
-        lookup(path).map_err(|e| format!("{label}: {e}"))
+        lookup(asset, path).map_err(|e| format!("{label}: {e}"))
     };
-    let firmware = file("boards.firmware", &board.firmware)?;
+    let firmware = file(Asset::Firmware, &board.firmware)?;
     let scenario = match m.scenario {
-        Some(s) => Some((file("scenario.file", &s.file)?, s.seed)),
+        Some(s) => Some((file(Asset::Scenario, &s.file)?, s.seed)),
         None => None,
     };
     Ok(Project {

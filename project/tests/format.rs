@@ -21,7 +21,7 @@ y=2.5
 file='test.ts'
 seed=9"
     );
-    let p = parse(&text, |path| match path {
+    let p = parse(&text, |_, path| match path {
         "fw.elf" => Ok(1),
         "test.ts" => Ok(2),
         _ => Err(path.into()),
@@ -40,6 +40,11 @@ seed=9"
 #[test]
 fn diagnostics() {
     for (input, key) in [
+        (
+            format!("{BASE}{PART}").replace("pins={pin='GP2'}", ""),
+            "part 'key'",
+        ),
+        (format!("{BASE}[[boards]]\nid='other'"), "connected boards"),
         (BASE.replace("version=1", "version=2"), "format_version"),
         (format!("{BASE}typo=true"), "typo"),
         (format!("{BASE}{PART}{PART}"), "duplicate id"),
@@ -55,7 +60,7 @@ fn diagnostics() {
         (format!("{BASE}{PART}board='absent'"), "absent"),
         (format!("{BASE}[layout.unknown]\nx=1\ny=2"), "unknown"),
     ] {
-        let e = parse(&input, |_| Ok(())).unwrap_err();
+        let e = parse(&input, |_, _| Ok(())).unwrap_err();
         assert!(e.contains("mimop.toml") && e.contains(key), "{e}");
         if matches!(key, "typo" | "format_version" | "duplicate id") {
             assert!(e.contains("line"), "{e}");
@@ -65,7 +70,7 @@ fn diagnostics() {
 #[test]
 fn no_escape_before_lookup() {
     for path in ["/fw", "../fw", "sub/../fw", r"C:\fw", r"..\fw"] {
-        let e = parse::<()>(&BASE.replace("fw.elf", path), |_| panic!()).unwrap_err();
+        let e = parse::<()>(&BASE.replace("fw.elf", path), |_, _| panic!()).unwrap_err();
         assert!(e.contains("firmware"), "{e}");
     }
 }
