@@ -1,13 +1,16 @@
 import { expect, test } from "@playwright/test";
-import { addSpec, connections, loadExample, run, shareMenu, firmwareMenu, openFile } from "./app";
+import { addSpec, connections, loadExample, run, shareMenu, projectMenu, openFile } from "./app";
 
-test("GamePico draws its menu at phone width", async ({page}) => {
+test("GamePico opens from another board and draws its menu at phone width", async ({page}) => {
   test.setTimeout(200_000);
   await page.setViewportSize({width:375,height:812});
-  await page.goto("/?board=pico");
+  await page.goto("/?board=blue-pill");
   const manifest = await (await page.request.get("/firmware/manifest.json")).json();
   test.skip(!manifest.samples.some((s:{id:string})=>s.id==="dma-cpu-gamepico"), "Build the optional GamePico sample first.");
   await loadExample(page, "dma-cpu-gamepico");
+  await expect(page.locator("#board-select")).toHaveAttribute("data-board","pico");
+  await expect(page.locator(".pico-board-svg-wrapper")).toBeInViewport();
+  await expect(page.getByLabel("A press")).toBeInViewport();
   await run(page);
   const lcd = page.getByLabel("ST7789", {exact:true});
   await expect(lcd).toBeInViewport({ratio:1});
@@ -167,16 +170,70 @@ test("console moves survive a toggle, reset and shared reload", async ({page,con
 });
 
 test("opens a catalogue manifest and reopens a saved ZIP without fetching firmware",async({page},testInfo)=>{
-  await page.goto("/?board=pico");
+  await page.goto("/?board=blue-pill");
   await openFile(page,"samples/rp2040-blink/pico/mimop.toml");
   await expect(page.getByRole("button",{name:"Run",exact:true})).toBeEnabled();
-  await firmwareMenu(page);
+  await projectMenu(page);
   const download=page.waitForEvent("download");
-  await page.getByRole("button",{name:"Save project"}).click();
+  await page.getByRole("button",{name:"Save",exact:true}).click();
   const file=testInfo.outputPath("project.zip");
   await (await download).saveAs(file);
   await page.reload();
   await page.route("**/firmware/*.elf",route=>route.abort());
   await openFile(page,file);
   await expect(page.getByRole("button",{name:"Run",exact:true})).toBeEnabled();
+});
+
+test("project links, failed replacement, firmware edits and the unsaved dialog", async ({page})=>{
+  await page.goto("/?board=blue-pill&project=press");
+  const project = page.locator("#project-select");
+  await expect(project).toHaveText(/Press a button/);
+  await expect(page.locator("#board-select")).toHaveAttribute("data-board","pico");
+  await page.route("**/nucleo-eeprom.elf",route=>route.abort(),{times:1});
+  await loadExample(page,"nucleo-eeprom");
+  await expect(page.getByRole("button",{name:"Try again"})).toBeVisible();
+  await expect(project).toHaveText(/Press a button/);
+  await loadExample(page,"rp2040-blink");
+  await expect(page.locator(".component")).toHaveCount(1);
+  await expect(project).toHaveAccessibleName(/unsaved changes/i);
+  for (const action of ["Cancel","Save"]) {
+    await project.click();
+    await page.getByRole("button",{name:"New",exact:true}).click();
+    const download = action==="Save" ? page.waitForEvent("download") : undefined;
+    await page.getByRole("dialog").getByRole("button",{name:action}).click();
+    await download;
+    await expect(project).toHaveText(action==="Save"?/Untitled/:/Press a button/);
+  }
+  await expect(page).not.toHaveURL(/project=/);
+  await page.goto("/?project=press#v=1&board=blue-pill");
+  await expect(page.locator("#board-select")).toHaveAttribute("data-board","blue-pill");
+  await expect(project).toHaveText(/Untitled/);
+});
+
+test("a failed save keeps the dialog open until Discard",async({page})=>{
+  await page.goto("/?project=press");
+  await expect(page.locator("#project-select")).toHaveText(/Press a button/);
+  await page.getByRole("button",{name:"Scenario",exact:true}).click();
+  await page.locator("#scenario-seed").fill("bad");
+  await loadExample(page,"nucleo-eeprom");
+  const dialog=page.getByRole("dialog");
+  await dialog.getByRole("button",{name:"Save"}).click();
+  await expect(dialog.getByRole("alert")).toContainText("seed");
+  await dialog.getByRole("button",{name:"Discard"}).click();
+  await expect(page.locator("#project-select")).toHaveText(/EEPROM/);
+});
+
+test("Welcome opens the project catalogue and starts the console", async ({page})=>{
+  await page.goto("/");
+  await page.getByRole("button",{name:"Projects",exact:true}).click();
+  await expect(page.locator("#project-menu")).toBeVisible();
+  await expect(page.locator("#project-menu [data-sample-id=press]")).toBeVisible();
+  await expect(page.locator("#firmware-menu [data-sample-id=press]")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  const manifest = await (await page.request.get("/firmware/manifest.json")).json();
+  if (manifest.samples.some((s:{id:string})=>s.id==="dma-cpu-gamepico")) {
+    await page.getByRole("button",{name:"Open game console"}).click();
+    await expect(page.getByRole("button",{name:"Pause"})).toBeVisible();
+    await expect(page.locator(".component")).toHaveCount(3);
+  }
 });

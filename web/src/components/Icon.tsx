@@ -1,4 +1,5 @@
 const icons = {
+  folder: <path d="M1.5 4V3h5l2 2h6v8h-13z" />,
   run: <path d="M4 2.5v11L13 8z" fill="currentColor" stroke="none" />,
   pause: <path d="M5.5 3v10M10.5 3v10" strokeWidth="3" strokeLinecap="butt" />,
   step: <><path d="M3 3v10l7-5z" fill="currentColor" stroke="none" /><path d="M12.5 3v10" /></>,

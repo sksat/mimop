@@ -76,7 +76,7 @@ test("first run and persistent invalid file error", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: "Choose file" }),
   ).toBeEnabled();
-  await page.getByRole("button", { name: "Other samples" }).click();
+  await page.getByRole("button", { name: "Firmware", exact: true }).click();
   await expect(
     page.getByRole("group", { name: "Emulator controls" })
       .getByRole("button", { name: "Open file…" }),
@@ -136,7 +136,7 @@ test("empty-state file button opens chooser from the keyboard", async ({ page })
 test("sample first run keeps focus and produces UART output", async ({ page }) => {
   test.skip(!existsSync(sampleManifest) && !process.env.CI, "Build samples with pnpm build:samples");
   expect(existsSync(sampleManifest)).toBe(true);
-  await page.getByRole("button", { name: "Other samples" }).click();
+  await page.getByRole("button", { name: "Firmware", exact: true }).click();
   const sample = page.getByRole("button", { name: /Dual UART echo/ });
   await sample.click();
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");

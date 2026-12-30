@@ -1,11 +1,25 @@
 import type { Locator, Page } from "@playwright/test";
 
 export async function loadExample(page: Page, id: string) {
-  await firmwareMenu(page);
-  await page.locator(`#firmware-menu [data-sample-id="${id}"]`).click();
+  const item = page.locator(`[data-sample-id="${id}"]`);
+  await item.waitFor({state:"attached"});
+  if (await item.evaluate(el=>!!el.closest("#project-menu"))) await projectMenu(page);
+  else await firmwareMenu(page);
+  await item.click();
+}
+
+export async function projectMenu(page: Page) {
+  if (!await page.locator("#project-menu").isVisible()) await page.locator("#project-select").click();
 }
 
 export async function openFile(page: Page, file: string) {
+  if (/\.(toml|zip)$/i.test(file)) {
+    await projectMenu(page);
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button",{name:"Open…",exact:true}).click();
+    await (await chooser).setFiles(file);
+    return;
+  }
   await firmwareMenu(page);
   await page.locator("#firmware-menu .elf-choose[aria-disabled=false]").waitFor();
   const chooser = page.waitForEvent("filechooser");
@@ -85,7 +99,10 @@ export function boardButton(scope: Page | Locator) {
   return scope.getByRole("button", { name: /^Board: / });
 }
 
-export async function chooseBoard(page: Page, id: string) {
+export async function chooseBoard(page: Page, id: string, discard = false) {
+  if (await boardButton(page).getAttribute("data-board") === id) return;
   await boardButton(page).click();
   await page.getByRole("listbox", { name: "Boards" }).locator(`[data-board="${id}"]`).click();
+  if (discard) await page.getByRole("dialog").getByRole("button",{name:"Discard"}).click();
+  await page.locator(`#board-select[data-board="${id}"]`).waitFor();
 }

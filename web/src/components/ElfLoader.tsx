@@ -1,5 +1,4 @@
-import { MAX_ARCHIVE } from "../projectZip";
-import {sampleComponents} from "../samples";
+import { hasZipMagic } from "../projectZip";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { hasStateMagic } from "../share/stateEnvelope";
@@ -8,7 +7,7 @@ import type { Sample } from "../samples";
 import type { EmulatorUiState } from "../hooks/emulatorUiState";
 
 interface ElfLoaderProps {
-  onSaveProject?: ()=>Promise<void>;
+  onProject?: (file: File)=>void;
   popover?: boolean;
   onSnapshot?: (bytes: Uint8Array) => Promise<void>;
   inputRef?: RefObject<HTMLInputElement | null>;
@@ -33,7 +32,7 @@ interface ElfLoaderProps {
 }
 
 export function ElfLoader({
-  popover = false, onSaveProject,
+  popover = false, onProject,
   onSnapshot,
   inputRef: sharedInputRef,
   retryRef,
@@ -54,7 +53,7 @@ export function ElfLoader({
   onReadError,
   onRetry,
 }: ElfLoaderProps) {
-  const [saveError,setSaveError] = useState("");
+
   const localInputRef = useRef<HTMLInputElement>(null);
   const inputRef = sharedInputRef ?? localInputRef;
   const lastFileRef = useRef<File | null>(null);
@@ -95,10 +94,15 @@ export function ElfLoader({
       setReadingName(file.name);
       onReadingChange?.(true);
       try {
-        if (/\.(zip|toml)$/i.test(file.name) && file.size > MAX_ARCHIVE) throw Error("Project is too large.");
-        // Reject oversized snapshots without buffering the whole file.
-        if (onSnapshot && file.size > MAX_STATE_BYTES && hasStateMagic(new Uint8Array(await file.slice(0, 8).arrayBuffer()))) {
-          throw new Error("Snapshot exceeds the 8 MiB limit.");
+        // Inspect the header before buffering a large snapshot or project.
+        if (onProject || (onSnapshot && file.size > MAX_STATE_BYTES)) {
+          const header = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+          if (onSnapshot && hasStateMagic(header)) {
+            if (file.size > MAX_STATE_BYTES) throw Error("Snapshot exceeds the 8 MiB limit.");
+          } else if (onProject && (hasZipMagic(header) || /\.(zip|toml)$/i.test(file.name))) {
+            onProject(file);
+            return;
+          }
         }
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (onSnapshot && hasStateMagic(bytes)) await onSnapshot(bytes);
@@ -110,7 +114,7 @@ export function ElfLoader({
         onReadingChange?.(false);
       }
     },
-    [blocked, notifyBlocked, onBeginRead, onFileChosen, onLoad, onSnapshot, onReadError, onReadingChange],
+    [blocked, notifyBlocked, onProject, onBeginRead, onFileChosen, onLoad, onSnapshot, onReadError, onReadingChange],
   );
 
   useEffect(() => {
@@ -201,11 +205,6 @@ export function ElfLoader({
         >
           Open file…
         </button>
-        {onSaveProject && <button type="button" className="btn" disabled={blocked} onClick={()=>{
-          setSaveError("");
-          void onSaveProject().catch(error=>setSaveError(String(error)));
-        }}>Save project</button>}
-        {saveError && <p role="alert">{saveError}</p>}
       </div>
       {onLoadSample && (
         <section className="elf-samples" aria-labelledby="samples-title">
@@ -213,12 +212,11 @@ export function ElfLoader({
           {samples.map(sample => (
             <button type="button" key={sample.id} className="elf-sample-row"
               data-sample-id={sample.id} aria-current={currentSample === sample.id}
-              aria-label={`${sample.title}: ${sample.description} ${sampleComponents(sample)}`.trim()}
+              aria-label={`${sample.title}: ${sample.description}`}
               aria-disabled={blocked}
               onClick={() => { if (!blocked) void onLoadSample(sample); }}>
               <span className="elf-sample-title">{sample.title}</span>
               <span className="elf-sample-description">{sample.description}</span>
-              {sampleComponents(sample) && <strong>{sampleComponents(sample)}</strong>}
             </button>
           ))}
           {retrySamples && <p className="samples-note">
@@ -242,7 +240,7 @@ export function ElfLoader({
         ref={inputRef}
         className="elf-file-input"
         type="file"
-        accept=".elf,.bin,.state,.toml,.zip"
+        accept=".elf,.bin,.state"
         aria-label="Firmware file"
         disabled={blocked}
         onChange={(event) => {

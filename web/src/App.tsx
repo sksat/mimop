@@ -1,3 +1,7 @@
+import { ProjectPicker, Unsaved } from "./workbench/ProjectPicker";
+import { useProject, type Replace } from "./hooks/useProject";
+import type { OpenedProject } from "./projectState";
+import { isShareFragment } from "./share/link";
 import {ConnectedComponents} from "./connected/ConnectedComponents";
 import type { View as BoardView } from "./workbench/boardView";
 import { BoardViewport } from "./workbench/BoardViewport";
@@ -49,14 +53,18 @@ function watchPhone(notify: () => void) {
 function Workbench({
   boardViews,
   board: requestedBoard,
-  onBoardChange, takePendingSnapshot,
+  replace, opened, linked, fresh, emu, takePendingSnapshot,
   incomingShare,
   incomingError,
   onDismissIncomingError,
   bootSession, pendingLink,
 }: {
   board: Board;
-  onBoardChange: (board: Board, snapshot?: Uint8Array) => void;
+  replace: Replace;
+  opened?: OpenedProject;
+  linked: string|null;
+  fresh: boolean;
+  emu: ReturnType<typeof useEmulatorWorker>;
   takePendingSnapshot: () => Uint8Array | undefined;
   boardViews: Map<string, BoardView>;
   incomingShare?: SharedState;
@@ -65,7 +73,6 @@ function Workbench({
   bootSession: BootSession;
   pendingLink: boolean;
 }) {
-  const emu = useEmulatorWorker(requestedBoard, bootSession, pendingLink);
   const denied = emu.restrictions ?? {};
   const board = emu.board ?? requestedBoard;
   const [reserveNotice] = useState(Boolean(pendingLink || incomingShare || incomingError));
@@ -87,8 +94,18 @@ function Workbench({
     touched: scenarioTouched,
     markTouched,
     busy: scenarioBusy,
-  } = useScenarioDraft(board, emu.scenario?.status);
-  const loadBusy = emu.loadInProgress || readingFile;
+  } = useScenarioDraft(board, emu.scenario?.status, fresh || incomingShare ? opened?.draft ?? "" : undefined);
+  const [projectSeed,setProjectSeed] = useState(opened?.project.seed ?? "0");
+  const sampleLoader = useSampleLoader(board, {...emu, components: emu.bootConfig.components}, showShared, incomingShare?.layout, opened);
+  const { arrangement, projects } = sampleLoader;
+  const shared = useApplySharedState(incomingToApply, emu, sampleLoader, showShared);
+  const project = useProject({
+    board, opened, loader: sampleLoader, components: emu.bootConfig.components,
+    draft: scenarioSource, seed: projectSeed, replace, linked,
+    ready: !initializing && !denied.firmware, loaded: emu.loaded,
+    sharedReady: shared.notice?.kind === "info" && emu.bootConfigReady,
+  });
+  const loadBusy = emu.loadInProgress || readingFile || project.busy;
   const settingsControls = {
     running: emu.running,
     busy: loadBusy || scenarioBusy || !emu.bootConfigReady || emu.bootSettingBusy,
@@ -128,19 +145,13 @@ function Workbench({
   const runRef = useRef<HTMLButtonElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
   const shareRef = useRef<HTMLButtonElement>(null);
+  const [views] = useState(() => opened ? new Map<string, BoardView>() : boardViews);
   const [welcome, setWelcome] = useState(() =>
     board === "pico" && !location.search && !location.hash && !incomingShare && !incomingError);
-  const startBlink = useRef(false);
+  const startAfterLoad = useRef(!!opened?.run);
   const focusAfterEmptyLoad = useRef(false);
   const emptyFileChooser = useRef(false);
-  const draftRef = useRef(scenarioSource);
-  useEffect(()=>{draftRef.current=scenarioSource;},[scenarioSource]);
-  const [projectSeed,setProjectSeed] = useState("0");
-  const sampleLoader = useSampleLoader(board, {...emu, components: emu.bootConfig.components}, draft=>{
-    if (!draftRef.current || draftRef.current===draft || window.confirm("Replace the scenario draft with the sample scenario?")) showShared(draft);
-  }, incomingShare?.layout, (draft,seed)=>{showShared(draft);setProjectSeed(seed);});
-  const { arrangement } = sampleLoader;
-  const savedState = useSavedState(board, emu.saveState, emu.restoreState, emu.bootConfig.bootRom?.sha256, !denied.saveState && !loadBusy && !emu.running && !scenarioBusy, onBoardChange);
+  const savedState = useSavedState(board, emu.saveState, emu.restoreState, emu.bootConfig.bootRom?.sha256, !denied.saveState && !loadBusy && !emu.running && !scenarioBusy, project.create);
   const { load: loadSnapshot } = savedState;
   useEffect(() => {
     if (initializing) return;
@@ -163,16 +174,15 @@ function Workbench({
     liveBoot: emu.liveBoot,
     bootConfig: emu.bootConfig,
   });
-  const shared = useApplySharedState(incomingToApply, emu, sampleLoader, showShared);
   const run = emu.run;
   useEffect(() => {
-    if (startBlink.current) {
+    if (startAfterLoad.current) {
       if (emu.uiState === "ready") {
-        startBlink.current = false;
+        startAfterLoad.current = false;
         run();
         return;
       }
-      if (emu.uiState === "load-failed" || emu.sampleError) startBlink.current = false;
+      if (emu.uiState === "load-failed" || emu.sampleError) startAfterLoad.current = false;
     }
     if (!focusAfterEmptyLoad.current) return;
     if (emu.uiState === "ready" || emu.uiState === "running") {
@@ -205,6 +215,7 @@ function Workbench({
   };
   const onChooseSample = () => {
     savedState.dismissError();
+    project.dismiss();
     emptyFileChooser.current = false;
     focusAfterEmptyLoad.current = !loaded;
     setWelcome(false);
@@ -213,7 +224,7 @@ function Workbench({
 
   const showWelcome = !denied.firmware && welcome && uiState === "no-firmware";
   return (
-    <div className="workbench" inert={initializing && !showWelcome}>
+    <div className="workbench" inert={project.busy || (initializing && !showWelcome)}>
       <div style={{ display: "contents" }} inert={initializing}>
         <TopBar
           denied={denied}
@@ -233,7 +244,11 @@ function Workbench({
             emptyFileChooser.current = false;
           }}
           scenarioBusy={scenarioBusy}
-          onBoardChange={onBoardChange}
+          onBoardChange={project.create}
+          project={<ProjectPicker title={project.title} dirty={project.dirty} projects={projects} current={opened?.sample?.id}
+            denied={denied.firmware} disabled={!!denied.firmware || initializing || scenarioBusy || loadBusy || running || !!linkRomMissing}
+            choose={project.choose} create={()=>project.create(board)} open={project.open} save={project.save}/>}
+          openProject={file=>{emu.finishFileRead();project.open(file);}}
           stopScenario={emu.stopScenario}
           setReadingFile={setReadingFile}
           runRef={runRef}
@@ -278,16 +293,13 @@ function Workbench({
           setTargetSpeed={emu.setTargetSpeed}
           samples={sampleLoader.samples}
           loadSelectedSample={sampleLoader.loadSelectedSample}
-          loadFile={sampleLoader.openFile}
-          saveProject={source && loaded && !loadBusy && !running ? async () => {
-            const {downloadProject} = await import("./projectFiles");
-            await downloadProject(board,source,emu.bootConfig.components,arrangement,scenarioSource,projectSeed);
-          } : undefined}
+          loadFile={(data,name)=>{project.dismiss();sampleLoader.loadFile(data,name);}}
           retry={sampleLoader.retry}
           currentSample={sampleLoader.pendingSampleId ?? currentSample}
           retrySamples={samplesError ? retrySamples : undefined}
           onChooseSample={onChooseSample}
         />
+        {project.finish && <Unsaved save={project.save} finish={project.finish}/>}
         {savedState.error && <SnapshotError state={savedState} selectRom={emu.setBootRomForRestore} />}
         <dialog id="settings" aria-label="Settings">
           <form method="dialog"><button aria-label="Close settings"><Icon name="close" /></button></form>
@@ -346,9 +358,9 @@ function Workbench({
               setBootRomForRestore={emu.setBootRomForRestore}
               bootSettingBusy={emu.bootSettingBusy}
               setBootRom={emu.setBootRom}
-              sampleError={emu.sampleError}
-              dismissSampleError={emu.dismissSampleError}
-              retry={sampleLoader.retry}
+              sampleError={project.failure?.message ?? emu.sampleError}
+              dismissSampleError={project.failure ? project.dismiss : emu.dismissSampleError}
+              retry={project.failure?.retry ?? sampleLoader.retry}
             />
             <RuntimeNotices
               error={emu.error}
@@ -361,10 +373,11 @@ function Workbench({
           <div id="connections" className="popup" popover="auto">
             <Components board={board} caps={emu.inputCaps} {...settingsControls} disabledReason={denied.wiring ?? settingsControls.disabledReason} {...busDevices} specs={bootConfig.components} onChange={setComponents} />
           </div>
-          {showWelcome && <Welcome initializing={initializing} failed={samplesError} samples={samples} busy={loadBusy}
+          {showWelcome && <Welcome consoleProject={projects.find(item=>item.id==="dma-cpu-gamepico")} initializing={initializing} failed={samplesError} samples={samples} busy={loadBusy}
             start={sample => {
+              if (projects.includes(sample)) return project.choose(sample,true);
               onChooseSample();
-              startBlink.current = true;
+              startAfterLoad.current = true;
               void loadSelectedSample(sample);
             }}
             chooseFile={onChooseFile}
@@ -373,7 +386,7 @@ function Workbench({
               requestAnimationFrame(() => document.getElementById("board-select")?.click());
             }}
           />}
-          <BoardViewport views={boardViews} arrangement={arrangement} board={board} inactive={showWelcome}>
+          <BoardViewport views={views} arrangement={arrangement} board={board} inactive={showWelcome}>
             <BoardArea
               key={board}
               ethernet={ethernet ? {
@@ -392,7 +405,7 @@ function Workbench({
               gpio={emu.gpio}
             />
             <ConnectedComponents board={board} devices={emu.busDevices.devices} config={emu.bootConfig} canvas={emu.canvas} input={boardInput} running={emu.running}
-              layout={{at:arrangement.at, id:sampleLoader.source?.kind === "sample" ? sampleLoader.source.sample.id : undefined}}/>
+              layout={{at:arrangement.at, id:opened?.sample?.id ?? incomingShare?.sample}}/>
           </BoardViewport>
         </section>
         <div style={{ display: "contents" }} inert={initializing}>
@@ -447,43 +460,95 @@ function licensesUrl(): string | undefined {
     : undefined;
 }
 
+interface Session {
+  key: number;
+  board: Board;
+  opened?: OpenedProject;
+  settings?: Pick<BootSession, "mmio" | "rom" | "speed">;
+}
+
+type Pending = Session & {snapshot?: Uint8Array; resolve: () => void; reject: (error: Error) => void};
+
+// Prepare the destination in its own worker. Only the committed worker mounts a UI.
+function BoardSession({session, pending, settle, children, defer}: {
+  session: Session;
+  pending?: Pending;
+  settle: (next: Pending, error?: Error) => void;
+  children: (emu: ReturnType<typeof useEmulatorWorker>, boot: BootSession) => React.ReactNode;
+  defer: boolean;
+}) {
+  const boot = useBootSettings(session.board, session.settings);
+  const emu = useEmulatorWorker(session.board, boot, defer);
+  const started = useRef(false);
+  const { wasmReady, bootConfigReady, error, loadProject, loaded, loadError } = emu;
+  useEffect(() => {
+    if (!pending) return;
+    const reason = error || loadError;
+    if (reason) return settle(pending, Error(reason));
+    if (!wasmReady || !bootConfigReady) return;
+    if (!pending.opened || loaded) return settle(pending);
+    if (started.current) return;
+    started.current = true;
+    const {bytes, project} = pending.opened;
+    void loadProject(bytes, project.file, project.components ?? []).catch(e => settle(pending, e));
+  }, [pending, settle, wasmReady, bootConfigReady, error, loadProject, loaded, loadError]);
+  return pending ? null : children(emu, boot);
+}
+
 export default function App() {
   const [boardViews] = useState(() => new Map<string, BoardView>());
-  const [board, setBoard] = useState<Board>(initialBoard);
-  useEffect(() => showBoardInUrl(board), [board]);
-  const bootSession = useBootSettings(board);
-
-  const incoming = useIncomingShare(board, useCallback((linkedBoard: Board) => {
-    setBoard(linkedBoard);
+  const [active, setActive] = useState<Session>(() => ({key: 0, board: initialBoard()}));
+  const [pending, setPending] = useState<Pending>();
+  const [linked] = useState(() => isShareFragment(location.hash) ? null : new URLSearchParams(location.search).get("project"));
+  const incoming = useIncomingShare(active.board, useCallback((board: Board) => {
+    setActive({key: 0, board});
   }, []));
-
-  const { consume: consumeIncoming } = incoming;
-  // The destination workbench owns a new worker after a board change.
+  const { consume, dismissError } = incoming;
   const pendingSnapshot = useRef<Uint8Array | undefined>(undefined);
   const takePendingSnapshot = useCallback(() => {
     const bytes = pendingSnapshot.current;
     pendingSnapshot.current = undefined;
     return bytes;
   }, []);
-  const handleBoardChange = useCallback((newBoard: Board, snapshot?: Uint8Array) => {
-    pendingSnapshot.current = snapshot;
-    saveBoard(newBoard);
-    setBoard(newBoard);
-    consumeIncoming();
-  }, [consumeIncoming]);
+  useEffect(() => {
+    if (active.key || linked === null) showBoardInUrl(active.board, active.opened?.sample?.id);
+  }, [active, linked]);
 
-  return (
-    <Workbench
-      boardViews={boardViews}
-      key={incoming.gate ? "pending" : board}
-      pendingLink={incoming.gate}
-      board={board}
-      onBoardChange={handleBoardChange}
-      takePendingSnapshot={takePendingSnapshot}
-      incomingShare={incoming.stateToApply}
-      incomingError={incoming.error ? `Could not open the shared link: ${incoming.error}` : undefined}
-      onDismissIncomingError={incoming.dismissError}
-      bootSession={bootSession}
-    />
-  );
+  const settle = useCallback((next: Pending, error?: Error) => {
+    setPending(undefined);
+    if (error) {
+      next.reject(error);
+      return;
+    }
+    const {board, key, opened} = next;
+    pendingSnapshot.current = next.snapshot;
+    saveBoard(board);
+    consume();
+    dismissError();
+    setActive({board, key, opened});
+    next.resolve();
+  }, [consume, dismissError]);
+
+  return [active, ...(pending ? [pending] : [])].map(session =>
+    <BoardSession key={incoming.gate ? "pending" : session.key} session={session}
+      pending={session === pending ? pending : undefined} settle={settle} defer={incoming.gate}>
+      {(emu, bootSession) => <Workbench
+        boardViews={boardViews}
+        emu={emu}
+        linked={active.key ? null : linked}
+        fresh={active.key !== 0}
+        opened={active.opened}
+        pendingLink={incoming.gate}
+        board={active.board}
+        replace={(board, opened, snapshot) => new Promise<void>((resolve, reject) => {
+          const {speed, mmio, rom} = bootSession;
+          setPending({board, snapshot, key: active.key + 1, opened, settings: {speed, mmio, rom}, resolve, reject});
+        })}
+        takePendingSnapshot={takePendingSnapshot}
+        incomingShare={incoming.stateToApply}
+        incomingError={incoming.error ? `Could not open the shared link: ${incoming.error}` : undefined}
+        onDismissIncomingError={dismissError}
+        bootSession={bootSession}
+      />}
+    </BoardSession>);
 }

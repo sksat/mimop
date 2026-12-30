@@ -25,9 +25,13 @@ for (const board of ["pico", "nucleo-h743zi2"]) {
     await page.goto("/?board=pico");
     await chooseBoard(page, board);
     const check = async (state: string) => {
-      for (const width of [390, 720, 768, 820, 900, 1000, 1100, 1280, 1440, 1920]) {
-        await page.setViewportSize({ width, height: 900 });
-        expect(await toolbarCollisions(page), `${state} at ${width}px`).toEqual([]);
+      for (const colorScheme of ["light","dark"] as const) {
+        await page.emulateMedia({colorScheme});
+        for (const width of [390, 600, 720, 768, 820, 900, 1000, 1100, 1200, 1280, 1440, 1920]) {
+          await page.setViewportSize({ width, height: 900 });
+          expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+          expect(await toolbarCollisions(page), `${state} at ${width}px`).toEqual([]);
+        }
       }
     };
     await firmwareMenu(page);
@@ -35,7 +39,7 @@ for (const board of ["pico", "nucleo-h743zi2"]) {
     await page.keyboard.press("Escape");
     await check("no firmware");
     await firmwareMenu(page);
-    const sample = page.locator(".elf-sample-row").first();
+    const sample = page.locator("#firmware-menu .elf-sample-row").first();
     const title = await sample.getAttribute("aria-label");
     await sample.click();
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
@@ -47,7 +51,7 @@ for (const board of ["pico", "nucleo-h743zi2"]) {
     expect(await page.locator(".emulator-state span:last-child").evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     expect(await page.locator(".share").evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight < 44)).toBe(true);
     await firmwareMenu(page);
-    await expect(page.locator(".elf-sample-row[aria-current=true]")).toHaveAttribute("aria-label", title!);
+    await expect(page.locator("#firmware-menu .elf-sample-row[aria-current=true]")).toHaveAttribute("aria-label", title!);
     await expect(page.locator('.elf-sample-row:not([aria-disabled=true])')).toHaveCount(0);
     await shareMenu(page);
     await expect(page.getByRole("button", { name: "Save snapshot" })).toBeInViewport();
@@ -68,7 +72,7 @@ for (const width of [390, 820, 1440]) {
     await page.getByRole("button", { name: "Dismiss snapshot error" }).click();
 
     await firmwareMenu(page);
-    await page.locator(".elf-sample-row").first().click();
+    await page.locator("#firmware-menu .elf-sample-row").first().click();
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
     await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Running");

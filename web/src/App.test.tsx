@@ -52,6 +52,7 @@ const hookState = {
 vi.mock("./hooks/useSampleLoader", () => ({
   useSampleLoader: () => ({
     arrangement: new Arrangement(),
+    projects: [],
     samples: [{
       id: "rp2040-blink", boards: ["pico"], title: "Blink",
       description: "Toggles LED", file: "blink.elf", size: 1,
@@ -61,7 +62,6 @@ vi.mock("./hooks/useSampleLoader", () => ({
     retrySamples: hookState.retrySamples,
     loadSelectedSample: hookState.loadSelectedSample,
     loadSampleById: hookState.loadSampleById,
-    openFile: hookState.loadFile,
     loadFile: hookState.loadFile,
     source: null,
     retry: vi.fn(),
@@ -75,7 +75,7 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
   useEmulatorWorker: () => ({
     terminals: hookState.terminals,
     wasmReady: hookState.wasmReady,
-    loaded: hookState.loaded,
+    get loaded() { return hookState.loaded; },
     inputCaps: hookState.inputCaps,
     recording: hookState.recording,
     scenario: hookState.scenarioAvailable ? initialScenarioClientState : undefined,
@@ -86,7 +86,7 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
     compileScenario: vi.fn(),
     requestScenarioTypes: vi.fn(),
     uiState: hookState.uiState ?? (hookState.loaded ? "ready" : "no-firmware"),
-    fileName: hookState.loaded ? "blink.elf" : null,
+    get fileName() { return hookState.loaded ? "blink.elf" : null; },
     loadError: null,
     loadErrorKind: null,
     running: hookState.uiState === "running",

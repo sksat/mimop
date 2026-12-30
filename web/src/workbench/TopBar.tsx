@@ -39,8 +39,9 @@ type TopBarProps = Pick<ReturnType<typeof useEmulatorWorker>,
 > & Pick<ReturnType<typeof useSampleLoader>,
   "samples" | "loadSelectedSample" | "retry"
 > & {
-  loadFile: ReturnType<typeof useSampleLoader>["openFile"];
-  saveProject?: ()=>Promise<void>;
+  loadFile: (data:Uint8Array,name:string)=>void;
+  project: ReactNode;
+  openProject: (file: File)=>void;
   denied: ReturnType<typeof useEmulatorWorker>["restrictions"];
   board: Board;
   showLoading: boolean;
@@ -76,7 +77,7 @@ export function TopBar({
   haltReason, liveBoot, halted, tick,
   sysClkHz, speed, targetSpeed, run,
   pause, step, reset, resetAvailable,
-  setTargetSpeed, samples, loadSelectedSample, loadFile, saveProject,
+  setTargetSpeed, samples, loadSelectedSample, loadFile, project, openProject,
   retry,
 }: TopBarProps) {
   return (
@@ -88,17 +89,18 @@ export function TopBar({
       >
         <h1 aria-label="mimop"><Logo /></h1>
         <div className="toolbar-setup">
+          {project}
           <BoardSelector
             board={board}
             onChange={onBoardChange}
-            disabled={!!denied.firmware || !wasmReady || scenarioBusy}
+            disabled={!!denied.firmware || !wasmReady || scenarioBusy || loadBusy}
           />
           <div className="firmware-field">
             <button disabled={!!denied.firmware} aria-description={denied.firmware} className="firmware-picker" aria-label="Firmware" popoverTarget="firmware-menu">
               <Icon name="down" />
               <small>Firmware</small><span className="elf-file-name">{fileName ?? "None"}</span>
             </button>
-            <ElfLoader popover
+            <ElfLoader popover onProject={openProject}
               onSnapshot={onSnapshot}
               inputRef={firmwareInputRef}
               retryRef={retryRef}
@@ -119,7 +121,6 @@ export function TopBar({
               loadInProgress={loadBusy}
               onBeginRead={beginFileRead}
               onReadingChange={setReadingFile}
-              onSaveProject={saveProject}
               onLoad={loadFile}
               onReadError={failFileRead}
               onRetry={retry}

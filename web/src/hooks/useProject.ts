@@ -1,0 +1,113 @@
+import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { changed, type OpenedProject } from "../projectState";
+import { getSamplesForBoard, isSampleProject, loadSample, loadSampleScenario, type Sample } from "../samples";
+import { MAX_ARCHIVE } from "../projectZip";
+import type { Board } from "../wasm";
+import type { useSampleLoader } from "./useSampleLoader";
+
+export type Replace = (board: Board, project?: OpenedProject, snapshot?: Uint8Array) => Promise<void>;
+
+interface Options {
+  board: Board;
+  opened?: OpenedProject;
+  loader: ReturnType<typeof useSampleLoader>;
+  components: string[];
+  draft: string;
+  seed: string;
+  replace: Replace;
+  linked: string | null;
+  ready: boolean;
+  loaded: boolean;
+  sharedReady: boolean;
+}
+
+type Request =
+  | { board: Board; snapshot?: Uint8Array }
+  | { file: File }
+  | { sample: Sample; run: boolean }
+  | { id: string };
+
+export function useProject({
+  board, opened, loader, components, draft, seed, replace, linked, ready, loaded, sharedReady,
+}: Options) {
+  const { source, arrangement } = loader;
+  const title = opened?.project.title ?? "Untitled";
+  const moves = useSyncExternalStore(arrangement.subscribe, arrangement.moves);
+  const bytes = source?.bytes;
+  const contents = useMemo(() => ({ board, bytes, components, moves, draft, seed }),
+    [board, bytes, components, moves, draft, seed]);
+  const [saved, setSaved] = useState(() => opened ? contents :
+    { ...contents, components: [], moves: "", draft: "", seed: "0" });
+  const [shareApplied, setShareApplied] = useState(false);
+  if (sharedReady && !shareApplied) {
+    setShareApplied(true);
+    setSaved(contents);
+  }
+  const dirty = useMemo(() => changed(saved, contents, !opened), [saved, contents, opened]);
+  const [pending, setPending] = useState<Request>();
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<{ message: string; request: Request }>();
+
+  const save = source && loaded ? async () => {
+    const { downloadProject } = await import("../projectFiles");
+    await downloadProject(board, title, source, components, arrangement, draft, seed);
+    setSaved(contents);
+  } : undefined;
+
+  async function open(request: Request) {
+    if ("board" in request) return replace(request.board, undefined, request.snapshot);
+    if ("file" in request) {
+      const { file } = request;
+      if (file.size > MAX_ARCHIVE) throw Error("Project is too large.");
+      const { openProject } = await import("../projectFiles");
+      const data = await openProject(board, new Uint8Array(await file.arrayBuffer()), file.name);
+      return replace(data.project.boards[0], data);
+    }
+    const sample = "sample" in request ? request.sample :
+      (await getSamplesForBoard()).find(item => item.id === request.id && isSampleProject(item));
+    if (!sample) throw Error(`Unknown project "${linked}".`);
+    const [bytes, draft] = await Promise.all([
+      loadSample(sample), sample.scenario ? loadSampleScenario(sample.scenario) : undefined,
+    ]);
+    return replace(sample.boards[0], { sample, project: sample, bytes, draft, run: "run" in request && request.run });
+  }
+
+  function proceed(request: Request) {
+    if (!ready || busy) return;
+    setFailure(undefined);
+    setBusy(true);
+    void open(request).catch(error => {
+      const reason = error instanceof Error ? error.message : String(error);
+      const name = "sample" in request ? "sample " + request.sample.title :
+        "file" in request ? request.file.name : "project";
+      setFailure({ message: `Could not load ${name}: ${reason}`, request });
+    }).finally(() => setBusy(false));
+  }
+
+  function ask(request: Request) {
+    if (dirty) setPending(request);
+    else proceed(request);
+  }
+
+  const tried = useRef(false);
+  const followLink = useEffectEvent((id: string) => proceed({ id }));
+  useEffect(() => {
+    if (ready && linked !== null && !tried.current) {
+      tried.current = true;
+      followLink(linked);
+    }
+  }, [linked, ready]);
+
+  return {
+    title, dirty, save, busy,
+    failure: failure && { message: failure.message, retry: () => ask(failure.request) },
+    dismiss: () => setFailure(undefined),
+    open: (file: File) => ask({ file }),
+    choose: (sample: Sample, run = false) => ask({ sample, run }),
+    create: (board: Board, snapshot?: Uint8Array) => ask({ board, snapshot }),
+    finish: pending ? (confirmed: boolean) => {
+      setPending(undefined);
+      if (confirmed) proceed(pending);
+    } : undefined,
+  };
+}

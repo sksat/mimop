@@ -77,7 +77,7 @@ test("firmware, settings, sharing, connections, timeline and inspection tools", 
   await expect(boardButton(page)).toBeVisible();
   await click("Firmware");
   await expect(page.getByRole("heading", { name: "Samples" })).toBeVisible();
-  await expect(page.locator(".elf-sample-row").first()).toBeVisible();
+  await expect(page.locator("#firmware-menu .elf-sample-row").first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Open file…" })).toBeVisible();
   await expect(page.locator("#firmware-menu button:not(.elf-sample-row)")).toHaveCount(1);
   await page.keyboard.press("Escape");
@@ -111,7 +111,7 @@ test("firmware, settings, sharing, connections, timeline and inspection tools", 
 test("memory map follows the loaded firmware", async ({ page }) => {
   await page.goto("/?board=nucleo-f411re");
   await expect(page.locator(".workbench:not([inert])")).toBeVisible();
-  await page.locator('input[type="file"]').first().setInputFiles("public/firmware/zephyr-nucleo-f411re-philosophers.elf");
+  await page.getByLabel("Firmware file").setInputFiles("public/firmware/zephyr-nucleo-f411re-philosophers.elf");
   await page.getByRole("button", { name: "Memory", exact: true }).click();
   const map = page.getByRole("region", { name: "Memory map" });
   await expect(map.getByText("18.8 KB of 512 KB used")).toBeVisible();

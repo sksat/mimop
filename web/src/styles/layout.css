@@ -9,7 +9,7 @@
 .workbench-toolbar { display: flex; align-items: center; gap: 8px; min-height: 54px; padding: 4px 16px; border-radius: 0; }
 .workbench-toolbar h1 { margin: 0 6px 0 0; flex: none; }
 .workbench-toolbar h1 svg { display: block; width: 96px; }
-@media (max-width: 1199px) {
+@media (max-width: 1319px) {
   .workbench-toolbar h1 { margin: 0; width: 22px; overflow: hidden; }
   .workbench-toolbar h1 svg { height: 28px; width: 112px; }
   .wordmark { display: none; }
@@ -135,18 +135,18 @@ summary { cursor: pointer; }
 @media (max-width: 899px) {
   :root { --ctl: 44px; }
   .workbench :is(button,select,summary,input:not([type=checkbox])) { min-width: 44px; min-height: 44px; }
-  .workbench-toolbar { display: grid; grid-template-columns: 22px minmax(0, 1fr) minmax(0, 1fr) 44px 44px; gap: 4px; }
+  .workbench-toolbar { display: grid; grid-template-columns: 22px 44px minmax(0, 1fr) minmax(0, 1fr) 44px 44px; gap: 4px; }
   .share span, .toolbar-run .theme-picker { display: none; }
   .toolbar-field, .firmware-picker { width: auto; height: 48px; min-width: 0 !important; }
   .settings, .share { order: 0; grid-row: 1; padding-inline: 6px; }
-  .settings { grid-column: 4; }
-  .share { grid-column: 5; }
-  .control-buttons { grid-column: 1/4; }
+  .settings { grid-column: 5; }
+  .share { grid-column: 6; }
+  .control-buttons { grid-column: 1/5; }
   .control-buttons button { padding: 5px; font-size: 12px; }
-  .boot-status { grid-column: 4/6; font-size: 12px; flex-direction: column; gap: 0; }
+  .boot-status { grid-column: 5/7; font-size: 12px; flex-direction: column; gap: 0; }
   .emulator-state { max-width: 100%; }
   .boot-status .boot-badge { margin: 0; white-space: nowrap; }
-  .stop { grid-column: 1/4; grid-row: 2; z-index: 1; }
+  .stop { grid-column: 1/5; grid-row: 2; z-index: 1; }
   .toolbar-run:has(.stop) .control-buttons { visibility: hidden; }
   .timeline { min-height: 44px; gap: 4px; padding-inline: 6px; }
   .recorded-inputs summary { display: flex; align-items: center; }
@@ -300,4 +300,28 @@ summary { cursor: pointer; }
 @media (max-width: 599px) {
   .pin-panel { inset: auto 0 0; width: 100%; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
   .pin-panel :is(button,select,input) { min-width: 44px; min-height: 44px; }
+}
+
+#project-menu { left: min(7vw, 100vw - min(460px, 94vw) - 8px); }
+#project-select b { position: absolute; right: 6px; top: 0; color: var(--accent-text); }
+#project-select .icon:first-child { display: none; }
+.project-heading, .project-parts, .project-parts span { display: flex; align-items: center; gap: 6px; }
+.project-heading img { width: 42px; height: 42px; object-fit: contain; }
+.project-parts { flex-wrap: wrap; font-size: 12px; }
+.project-parts .component-icon { width: 26px; height: 20px; }
+@media (min-width: 900px) {
+  .toolbar-field, .firmware-picker { flex: 0 1 200px; grid-auto-columns: minmax(0, 1fr); }
+}
+@media (max-width: 899px) {
+  #project-select { display: grid; place-items: center; padding: 0; }
+  #project-select :is(small, span, .icon) { display: none; }
+  #project-select .icon:first-child { display: block; position: static; }
+}
+
+@media (min-width: 900px) and (max-width: 1319px) {
+  .workbench-toolbar { padding-inline: 8px; gap: 5px; }
+  .control-buttons button, .share { padding-inline: 6px; }
+  .toolbar-field { padding-inline: 4px; column-gap: 2px; }
+  .toolbar-field span, .firmware-picker span { font-size: 12px; }
+  .theme-picker button { width: 30px; }
 }

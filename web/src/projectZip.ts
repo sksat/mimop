@@ -1,5 +1,9 @@
 import { deflateRaw, inflateRaw } from "./share/compression";
 
+export function hasZipMagic(bytes: Uint8Array) {
+  return bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4;
+}
+
 const MiB = 1024 * 1024;
 export const MAX_ARCHIVE = 18 * MiB;
 const MAX_TOTAL = 16 * MiB,

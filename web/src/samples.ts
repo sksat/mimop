@@ -1,4 +1,4 @@
-import { validComponentSpecs, isControl } from "./connected/specs";
+import { validComponentSpecs } from "./connected/specs";
 import type { Board } from "./wasm";
 import { isKnownBoard } from "./boards";
 
@@ -12,6 +12,7 @@ export interface Sample {
   title: string;
   description: string;
   file: string;
+  manifestFile?: string;
   size: number;
   sha256: string;
   license: string;
@@ -77,7 +78,7 @@ async function manifest(): Promise<Sample[]> {
     // The CLI fixture builds s1.elf locally. Its catalogue build is scenario-s1.elf.
     if (entry.id === "scenario-s1") {
       const press = await readProject((await import("../../examples/press/mimop.toml?raw")).default);
-      samples.push({ ...entry, ...press, id: "press", file: entry.file });
+      samples.push({ ...entry, ...press, id: "press", manifestFile: press.file, file: entry.file });
     }
     for (const path of paths) {
       const source = projects["../samples/" + path];
@@ -117,15 +118,4 @@ export async function loadSampleScenario(file: string) {
   const response = await fetch(base + file);
   if (!response.ok) throw Error(`Could not fetch ${file} (${response.status}).`);
   return response.text();
-}
-
-export function sampleComponents(sample: Sample) {
-  const labels = (sample.components ?? []).filter(s => !isControl(s)).map((spec) =>
-    spec.startsWith("st7789,") ? "ST7789 display" : spec.split(",")[0],
-  );
-  for (const kind of ["joystick", "button"]) {
-    const count = sample.components?.filter((s) => s.startsWith(kind + ",")).length;
-    if (count) labels.push(`${count} ${kind}${count > 1 ? "s" : ""}`);
-  }
-  return labels.join(", ");
 }

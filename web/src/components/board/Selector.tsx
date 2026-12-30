@@ -14,8 +14,8 @@ import bluePill from "../../assets/board-blue-pill.svg?no-inline";
 const thumbnails = import.meta.glob<string>("../../assets/thumbnails/*.svg", { eager: true, query: "?url", import: "default" });
 const images: Partial<Record<Board, string>> = { "nrf52840-dk": dk, "xiao-nrf52840": ble, pico, pico2, "xiao-rp2040": xiao, "xiao-rp2350": xiao2, "xiao-ch32x035": ch32, "blue-pill": bluePill };
 
-function imageFor(id: Board) {
-  return images[id] ?? thumbnails[`../../assets/thumbnails/${id}.svg`];
+export function BoardPicture({id, decoding}: {id: Board; decoding?: "async"}) {
+  return <img alt="" decoding={decoding} src={images[id] ?? thumbnails[`../../assets/thumbnails/${id}.svg`]} />;
 }
 
 const groups: { name: string; boards: Board[] }[] = [
@@ -72,7 +72,7 @@ export function BoardSelector({ board, onChange, disabled }: BoardSelectorProps)
       <button id="board-select" className="toolbar-field" ref={button} disabled={disabled}
         aria-label={`Board: ${getBoardInfo(board).displayName}`} aria-haspopup="listbox"
         aria-expanded={open && !disabled} data-board={board} onClick={() => setOpen(!open)}>
-        <img alt="" src={imageFor(board)} decoding="async" />
+        <BoardPicture id={board} decoding="async" />
         <small>Board</small><span>{shortName(board)}</span><Icon name="down" />
       </button>
       {open && !disabled && (
@@ -101,7 +101,7 @@ export function BoardSelector({ board, onChange, disabled }: BoardSelectorProps)
                 <button key={id} role="option" aria-label={getBoardInfo(id).displayName}
                   data-board={id} aria-selected={board === id} tabIndex={-1}
                   onClick={() => { close(); if (id !== board) onChange(id); }}>
-                  <img alt="" src={imageFor(id)} />
+                  <BoardPicture id={id} />
                   {shortName(id)}
                 </button>
               ))}

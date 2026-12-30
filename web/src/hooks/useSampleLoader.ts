@@ -1,8 +1,8 @@
 import { Arrangement, type Layout } from "../workbench/arrangement";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Board } from "../wasm";
-import { getSamplesForBoard, loadSample, loadSampleScenario } from "../samples";
-import type { Sample } from "../samples";
+import { getSamplesForBoard, isSampleProject, loadSample, loadSampleScenario, type Sample } from "../samples";
+import type { OpenedProject } from "../projectState";
 
 interface LoaderCallbacks {
   beginSampleLoad: (name: string) => boolean;
@@ -19,12 +19,14 @@ export function useSampleLoader(
   callbacks: LoaderCallbacks,
   offerDraft?: (source: string) => void,
   shared?: Layout,
-  onScenario?: (draft:string,seed:string)=>void,
+  opened?: OpenedProject,
 ) {
-  const [arrangement,setArrangement] = useState(() => new Arrangement(shared));
+  const [arrangement,setArrangement] = useState(() => new Arrangement(shared ?? {at:opened?.project.at}));
   const [source, setSource] = useState<
-    { kind: "sample"; sample: Sample; bytes?:Uint8Array } | { kind: "file"; name: string; bytes: Uint8Array; title?:string } | null
-  >(null);
+    { kind: "sample"; sample: Sample; bytes?:Uint8Array } | { kind: "file"; name: string; bytes: Uint8Array } | null
+  >(() => !opened ? null : opened.sample
+    ? {kind:"sample", sample:opened.sample, bytes:opened.bytes}
+    : {kind:"file", name:opened.project.file, bytes:opened.bytes});
   const [pendingSampleId, setPendingSampleId] = useState<string>();
   const [samples, setSamples] = useState<Sample[]>([]);
   const [samplesError, setSamplesError] = useState(false);
@@ -33,14 +35,15 @@ export function useSampleLoader(
   const { beginSampleLoad, failSampleLoad, loadElf, loadProject, retryLoad, loadError } = callbacks;
   const components = useRef<string[]>([]);
   components.current = callbacks.components ?? [];
-  const sampleComponents = useRef<string[]>([]);
+  const [projects,setProjects] = useState<Sample[]>([]);
 
   useEffect(() => {
     let active = true;
-    void getSamplesForBoard(board)
+    void getSamplesForBoard()
       .then((items) => {
         if (active) {
-          setSamples(items);
+          setProjects(items.filter(isSampleProject));
+          setSamples(items.filter(item=>item.boards.includes(board) && !isSampleProject(item)));
           setSamplesError(false);
         }
       })
@@ -62,14 +65,11 @@ export function useSampleLoader(
           loadSample(sample),
           sample.scenario && !skipDraft ? loadSampleScenario(sample.scenario) : undefined,
         ]);
-        const own = sample.components ?? [];
-        // A sample without wiring keeps the components the user added, but not those of the sample before it.
-        const kept = own.length ? own : components.current.filter((spec) => !sampleComponents.current.includes(spec));
-        await loadProject(bytes, sample.file, wiring ?? kept);
-        sampleComponents.current = own;
+        const project = isSampleProject(sample);
+        await loadProject(bytes, sample.file, wiring ?? (project ? sample.components ?? [] : components.current));
         if (draft !== undefined) offerDraft?.(draft);
         failedSample.current = null;
-        setArrangement(new Arrangement(layout ?? {at:sample.at}));
+        if (project || layout) setArrangement(new Arrangement(layout ?? {at:sample.at}));
         setSource({ kind: "sample", sample, bytes });
 
         return true;
@@ -88,25 +88,13 @@ export function useSampleLoader(
 
   const loadFile = useCallback(
     (bytes: Uint8Array, name: string, layout?: Layout) => {
-      setArrangement(new Arrangement(layout));
+      if (layout) setArrangement(new Arrangement(layout));
       failedSample.current = null;
       setSource({ kind: "file", name, bytes });
       loadElf(bytes, name);
     },
     [loadElf],
   );
-
-  const openFile = async (data:Uint8Array,name:string) => {
-    if (!/\.(zip|toml)$/i.test(name)) return loadFile(data,name);
-    const {openProject} = await import("../projectFiles");
-    const {project,bytes,draft} = await openProject(board,data,name);
-    await loadProject(bytes,project.file,project.components);
-    failedSample.current = null;
-    sampleComponents.current = project.components;
-    setArrangement(new Arrangement({at:project.at}));
-    setSource({kind:"file",name:project.file,bytes,title:project.title});
-    onScenario?.(draft ?? "",project.seed ?? "0");
-  };
 
   const loadSampleById = useCallback(
     async (id: string, wiring?: string[], skipDraft = false): Promise<Sample | false> => {
@@ -142,7 +130,7 @@ export function useSampleLoader(
   }, [loadSelectedSample, retryLoad]);
 
   return {
-    samples,
+    samples, projects,
     arrangement, samplesError,
     pendingSampleId,
     retrySamples,
@@ -151,7 +139,7 @@ export function useSampleLoader(
     fetchSampleById,
     rememberAttachedSample,
     rememberAttachedFile,
-    openFile, loadFile,
+    loadFile,
     source: loadError ? null : source,
     retry,
   };

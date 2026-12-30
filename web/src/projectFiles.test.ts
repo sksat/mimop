@@ -21,7 +21,7 @@ it("saves firmware, wiring, positions, seed and scenario for the same board", as
   expect(opened.project.seed).toBe("42");
   expect(opened.draft).toBe("hello");
   expect(Array.from(opened.bytes)).toEqual([1, 2]);
-  await expect(openProject("blue-pill", zip, "example.zip")).rejects.toThrow(/pico/);
+  expect((await openProject("blue-pill", zip, "example.zip")).project.boards).toEqual(["pico"]);
 });
 
 it("resolves a bare catalogue project only through its listed ELF", async () => {

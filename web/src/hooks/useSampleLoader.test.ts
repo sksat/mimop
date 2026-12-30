@@ -4,7 +4,8 @@ import type { Sample } from "../samples";
 import { getSamplesForBoard, loadSample } from "../samples";
 import { useSampleLoader } from "./useSampleLoader";
 
-vi.mock("../samples", () => ({
+vi.mock("../samples", async (original) => ({
+  ...await original<typeof import("../samples")>(),
   getSamplesForBoard: vi.fn(),
   loadSample: vi.fn(),
 }));
@@ -75,7 +76,7 @@ describe("useSampleLoader", () => {
   });
 });
 
-it("keeps the user's components for a sample without wiring and replaces those of a sample", async () => {
+it("keeps sample and user wiring and positions when changing firmware", async () => {
   vi.mocked(loadSample).mockResolvedValue(new Uint8Array([1]));
   const { result, rerender } = renderHook(({ components }) => useSampleLoader("pico", { ...callbacks, components }), {
     initialProps: { components: ["24c02,scl=GP1,sda=GP0"] },
@@ -89,7 +90,11 @@ it("keeps the user's components for a sample without wiring and replaces those o
   const wired = { ...sample, components: ["st7789,sck=GP18"] };
   expect(await open(wired)).toEqual(wired.components);
   rerender({ components: [...wired.components, "w25q16,cs=GP5"] });
-  expect(await open(sample)).toEqual(["w25q16,cs=GP5"]);
+  const layout = result.current.arrangement;
+  expect(await open(sample)).toEqual([...wired.components, "w25q16,cs=GP5"]);
+  expect(result.current.arrangement).toBe(layout);
+  act(()=>result.current.loadFile(new Uint8Array(), "new.elf"));
+  expect(result.current.arrangement).toBe(layout);
 });
 
 describe("shared firmware source", () => {

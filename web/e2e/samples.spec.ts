@@ -55,7 +55,7 @@ if (samples.length > 0) {
     await firmwareMenu(page);
     await expect(page.getByRole("button", { name: "Open file…" }))
       .toHaveAttribute("aria-disabled", "true");
-    await expect(page.locator(".elf-sample-row").first()).toBeVisible();
+    await expect(page.locator("#firmware-menu .elf-sample-row").first()).toBeVisible();
     await expect(page.locator('.elf-sample-row:not([aria-disabled="true"])')).toHaveCount(0);
     await page.evaluate(() => {
       const transfer = new DataTransfer();
@@ -170,7 +170,7 @@ for (const board of [
         await page.locator(".pico-board-svg svg").getByRole("button", { name: "B1 (user button)" }).click();
         await expect(uartText(page)).toHaveValue("B1");
       } else if (sample.id === "nucleo-eeprom") {
-        await expect(uartText(page)).toHaveValue("!\n");
+        await expect(uartText(page)).toHaveValue("*\n");
       } else if (sample.id === "g071-uart-exti") {
         await expect(page.getByText("0 ticks", { exact: true })).toHaveCount(0);
         await page.locator(".pico-board-svg svg").getByRole("button", { name: "B1 (user button)" }).click();
@@ -228,7 +228,7 @@ test("samples load over plain HTTP", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(Crypto.prototype, "subtle", { value: undefined }));
   await page.goto("/?board=pico");
   await firmwareMenu(page);
-  await page.locator(".elf-sample-row").first().click();
+  await page.locator("#firmware-menu .elf-sample-row").first().click();
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
 });
 
@@ -241,6 +241,6 @@ test("a sample that differs from the manifest is refused", async ({ page }) => {
   });
   await page.goto("/?board=pico");
   await firmwareMenu(page);
-  await page.locator(".elf-sample-row").first().click();
+  await page.locator("#firmware-menu .elf-sample-row").first().click();
   await expect(page.getByRole("alert").first()).toContainText("Rebuild samples");
 });

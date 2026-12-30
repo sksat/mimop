@@ -111,7 +111,7 @@ describe("ElfLoader", () => {
     const button = screen.getByRole("button", { name: "Open file…" });
     fireEvent.click(button);
     expect(click).toHaveBeenCalledOnce();
-    expect(input).toHaveAttribute("accept", ".elf,.bin,.state,.toml,.zip");
+    expect(input).toHaveAttribute("accept", ".elf,.bin,.state");
   });
 
   it("keeps Open file focused when loading blocks it", () => {
@@ -271,4 +271,15 @@ describe("ElfLoader", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(onRetry).toHaveBeenCalledOnce();
   });
+});
+
+it("routes a renamed ZIP and a manifest to the project picker without loading firmware",async()=>{
+  const onProject = vi.fn();
+  const onLoad = vi.fn();
+  render(<ElfLoader {...base} onProject={onProject} onLoad={onLoad}/>);
+  for (const file of [new File(["PK\x03\x04"],"game.bin"), new File(["name"],"mimop.toml")]) {
+    fireEvent.drop(document.body,{dataTransfer:{types:["Files"],files:[file]}});
+    await vi.waitFor(()=>expect(onProject).toHaveBeenCalledWith(file));
+  }
+  expect(onLoad).not.toHaveBeenCalled();
 });

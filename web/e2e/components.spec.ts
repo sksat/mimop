@@ -106,7 +106,7 @@ test("another board starts without the components of the last one", async ({ pag
   await addComponent(panel, eeprom);
   await expect(panel.locator(".component-entry")).toHaveCount(1);
   await page.keyboard.press("Escape");
-  await chooseBoard(page, "pico");
+  await chooseBoard(page, "pico", true);
   await connections(page);
   await expect(panel).toBeVisible();
   await expect(panel.locator(".component-entry")).toHaveCount(0);
@@ -141,10 +141,8 @@ test.describe("F411RE EEPROM sample", () => {
   test.skip(!existsSync("public/firmware/nucleo-eeprom.elf") && !process.env.CI, "Build samples with pnpm build:samples");
 
   test("shares an EEPROM through a clipboard round trip", async ({ page, context, browser }) => {
-    const panel = await openComponents(page);
+    await page.goto("/?board=pico");
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
-    await addComponent(panel, eeprom);
-    await expect(panel.locator(".component-entry")).toHaveAttribute("data-spec", eeprom);
     await loadExample(page, "nucleo-eeprom");
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
     await shareMenu(page);
@@ -184,7 +182,7 @@ test.describe("F411RE EEPROM sample", () => {
           await addComponent(panel, eeprom);
           await expect(panel.locator(".component-entry")).toHaveAttribute("data-spec", eeprom);
         }
-        await loadExample(page, "nucleo-eeprom");
+        await page.getByLabel("Firmware file").setInputFiles("public/firmware/nucleo-eeprom.elf");
       }
       await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
       await page.getByRole("button", { name: "Run", exact: true }).click();

@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import type { Sample } from "../samples";
 
-export function Welcome({ samples, busy, initializing, failed, start, chooseFile, chooseBoard }: {
+export function Welcome({ samples, consoleProject, busy, initializing, failed, start, chooseFile, chooseBoard }: {
   samples: Sample[];
+  consoleProject?: Sample;
   busy: boolean;
   initializing: boolean;
   failed: boolean;
@@ -24,7 +25,8 @@ export function Welcome({ samples, busy, initializing, failed, start, chooseFile
     <h2>Run microcontroller firmware in the browser</h2>
     <button className="btn btn-run" disabled={queued || failed || (busy && !initializing)}
       onClick={() => setQueued(true)}><Icon name="run" /> Run Blink</button>
-    <button disabled={initializing} popoverTarget="firmware-menu">Other samples</button>
+    {consoleProject && <button disabled={busy || initializing || queued} onClick={()=>start(consoleProject)}>Open game console</button>}
+    <button disabled={initializing} popoverTarget="project-menu">Projects</button>
     <button disabled={busy || initializing} onClick={chooseFile}>Choose file</button>
     <button disabled={busy || initializing} onClick={chooseBoard}>Change board</button>
   </section>;
