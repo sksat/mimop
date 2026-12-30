@@ -49,6 +49,7 @@ impl InputSchedule {
                     *port >= 8 || caps.paced_uart_ports & (1u8 << port) == 0
                 }
                 Action::Ethernet(_) => !caps.ethernet,
+                Action::I2c(x) => x.validate().is_err(),
                 Action::Reset => !caps.reset,
                 Action::Fault(fault) => !fault_caps.supports(fault),
             };
@@ -198,6 +199,7 @@ pub fn apply<B: BoardInput + BoardControl + BoardSignals + ?Sized>(
         } => return Err(InputError::InvalidArgument("unresolved pin".into())),
         Action::Button { name, pressed } => board.set_button(name, *pressed)?,
         Action::Adc { channel, volts } => board.set_adc_voltage(*channel, *volts)?,
+        Action::I2c(x) => board.i2c_transfer(x.clone())?,
         Action::Reset => board.reset()?,
         Action::Ethernet(input) => {
             use mimop_core::ethernet::PushError;

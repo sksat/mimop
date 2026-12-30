@@ -43,8 +43,50 @@ impl fmt::Display for InputError {
 }
 impl std::error::Error for InputError {}
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct I2cTransfer {
+    pub bus: u8,
+    pub address: u8,
+    #[serde(default)]
+    pub write: Vec<u8>,
+    #[serde(default)]
+    pub read: u32,
+    #[serde(default)]
+    pub restart: bool,
+    pub hz: u32,
+}
+impl I2cTransfer {
+    pub fn validate(&self) -> Result<(), InputError> {
+        if self.hz == 0 {
+            return Err(InputError::InvalidArgument("I2C zero Hz".into()));
+        }
+        if self.address == 0 {
+            return Err(InputError::Unsupported("I2C general call".into()));
+        }
+        if self.address >= 128 {
+            return Err(InputError::Unsupported("I2C 10-bit addressing".into()));
+        }
+        Ok(())
+    }
+}
+#[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct I2cResult {
+    pub bus: u8,
+    /// Target responses in address and write order.
+    pub acks: Vec<bool>,
+    pub bytes: Vec<u8>,
+}
+
 /// Host stimuli applied at the current virtual tick and visible to the next instruction.
 pub trait BoardInput {
+    fn i2c_transfer(&mut self, _transfer: I2cTransfer) -> Result<(), InputError> {
+        Err(InputError::Unsupported("I2C master input".into()))
+    }
+    fn take_i2c_result(&mut self) -> Option<I2cResult> {
+        None
+    }
+
     fn usb(&mut self) -> Option<&mut dyn crate::usb::UsbHost> {
         None
     }

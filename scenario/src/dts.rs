@@ -375,6 +375,7 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
     fault: FaultMap[B];
     /** Drives RUN/RESET before the next instruction on boards with a reset contract. */
     reset(): void;
+    i2c(transfer: {bus: number, address: number, write?: number[], read?: number, restart?: boolean, hz: number}): void;
     gpio(pin: PinOf<B> | number): Gpio;
     uart(port: UartOf<B>): Uart;
     adc(channel: AdcOf<B>): Adc;

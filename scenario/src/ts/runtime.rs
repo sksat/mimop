@@ -324,6 +324,12 @@ impl Host {
         let caps = self.shared.borrow().caps.clone();
         let fault_caps = self.shared.borrow().fault_caps.clone();
         let action = match str_field(v, "kind")? {
+            "i2c" => {
+                let x = mimop_core::board_io::I2cTransfer::deserialize(field(v, "transfer")?)
+                    .map_err(|e| e.to_string())?;
+                x.validate().map_err(|e| e.to_string())?;
+                Action::I2c(x)
+            }
             "plug" | "unplug" | "frame" if !caps.ethernet => {
                 return Err("unsupported Ethernet".into());
             }

@@ -178,6 +178,15 @@ impl Scenario {
         })
     }
     #[track_caller]
+    pub fn i2c(&self, transfer: mimop_core::board_io::I2cTransfer) -> Result<(), Failure> {
+        transfer.validate().map_err(|e| self.error(e.to_string()))?;
+        self.shared
+            .borrow_mut()
+            .engine
+            .queue_input(Action::I2c(transfer));
+        Ok(())
+    }
+    #[track_caller]
     pub fn reset(&self) -> Result<(), Failure> {
         if !self.shared.borrow().caps.reset {
             return Err(self.error("unsupported reset"));

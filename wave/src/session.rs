@@ -1143,7 +1143,32 @@ mod tests {
         assert_eq!(other.rx, b.rx);
     }
 
+    #[test]
+    fn scenario_i2c_replays_at_original_tick() {
+        let mut b = board(100);
+        let mut s = Session::new(SessionOptions { step_mode: true });
+        s.run_until(&mut b, 7).unwrap();
+        let request = mimop_core::board_io::I2cTransfer {
+            bus: 0,
+            address: 80,
+            write: vec![8],
+            read: 2,
+            restart: true,
+            hz: 100000,
+        };
+        s.push_scenario_input(&mut b, Action::I2c(request.clone()))
+            .unwrap();
+        s.run_until(&mut b, 10).unwrap();
+        let mut replay = Session::new(SessionOptions { step_mode: true });
+        replay.set_schedule(
+            InputSchedule::new(vec![s.applied_log().to_script().events], b.hz, &|_| None).unwrap(),
+        );
+        let mut other = board(100);
+        replay.run_until(&mut other, 10).unwrap();
+        assert_eq!(other.i2c, [(8, request)]);
+    }
     struct Fake {
+        i2c: Vec<(u64, mimop_core::board_io::I2cTransfer)>,
         rx: Vec<(u64, u8, u8)>,
         stops: bool,
         polls: usize,
@@ -1164,6 +1189,10 @@ mod tests {
         tx: Vec<u8>,
     }
     impl BoardInput for Fake {
+        fn i2c_transfer(&mut self, x: mimop_core::board_io::I2cTransfer) -> Result<(), InputError> {
+            self.i2c.push((self.tick, x));
+            Ok(())
+        }
         fn ethernet(&mut self) -> Option<&mut dyn EthernetHost> {
             self.polls += 1;
             Some(self)
@@ -1327,6 +1356,7 @@ mod tests {
             halt,
             samples: Cell::new(0),
             tx: Vec::new(),
+            i2c: vec![],
         }
     }
     #[test]

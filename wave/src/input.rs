@@ -91,6 +91,7 @@ pub enum EthernetInput {
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
+    I2c(mimop_core::board_io::I2cTransfer),
     Ethernet(EthernetInput),
     Gpio {
         pin: PinRef,
@@ -156,6 +157,8 @@ struct RawEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     baud: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    i2c: Option<mimop_core::board_io::I2cTransfer>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     adc: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     volts: Option<f64>,
@@ -210,6 +213,7 @@ impl InputScript {
                     + usize::from(r.ethernet.is_some())
                     + usize::from(r.button.is_some())
                     + usize::from(r.uart.is_some() && r.fault.is_none())
+                    + usize::from(r.i2c.is_some())
                     + usize::from(r.adc.is_some())
                     + usize::from(r.reset.is_some())
                     + usize::from(r.fault.is_some());
@@ -226,7 +230,19 @@ impl InputScript {
                 if r.fault.is_none() && fault_fields {
                     return Err("unexpected fault fields".into());
                 }
-                let action = if let Some(kind) = r.ethernet {
+                let action = if let Some(x) = r.i2c {
+                    if r.level.is_some()
+                        || r.pressed.is_some()
+                        || r.text.is_some()
+                        || r.bytes.is_some()
+                        || r.baud.is_some()
+                        || r.volts.is_some()
+                    {
+                        return Err("unexpected fields for i2c".into());
+                    }
+                    x.validate().map_err(|e| e.to_string())?;
+                    Action::I2c(x)
+                } else if let Some(kind) = r.ethernet {
                     if r.level.is_some()
                         || r.pressed.is_some()
                         || r.baud.is_some()
@@ -490,6 +506,7 @@ impl InputScript {
                     text: None,
                     bytes: None,
                     baud: None,
+                    i2c: None,
                     adc: None,
                     volts: None,
                     reset: None,
@@ -557,6 +574,7 @@ impl InputScript {
                         r.adc = Some(*channel);
                         r.volts = Some(*volts)
                     }
+                    Action::I2c(x) => r.i2c = Some(x.clone()),
                     Action::Reset => r.reset = Some(true),
                     Action::Fault(fault) => match fault {
                         Fault::RegXor { core, reg, xor } => {
@@ -670,6 +688,21 @@ mod tests {
         assert!(InputScript::from_toml("version=1\n[[event]]\ntick=4\nfault='uart-rx-error'\nuart=0\nerror='break'\nbytes=[0]\n").is_err());
     }
     use proptest::prelude::*;
+    #[test]
+    fn i2c_script_roundtrip() {
+        let input = r#"version=1
+[[event]]
+tick=123
+i2c={bus=1,address=23,write=[1,2],read=3,restart=true,hz=333333}
+"#;
+        let script = InputScript::from_toml(input).unwrap();
+        assert_eq!(
+            InputScript::from_toml(&script.to_toml().unwrap()).unwrap(),
+            script
+        );
+        assert!(InputScript::from_toml(&input.replace("333333", "0")).is_err());
+        assert!(InputScript::from_toml(&input.replace("23,", "128,")).is_err());
+    }
     #[test]
     fn parse_actions_and_reject_ambiguous() {
         let s = "version = 1\n[[event]]\nt = '1ms'\ngpio = 'GP3'\nlevel = 'high'\n[[event]]\ntick = 5\nuart = 0\ntext = 'hi'\n";
