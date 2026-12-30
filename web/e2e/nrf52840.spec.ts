@@ -16,6 +16,7 @@ for (const board of ["nrf52840-dk", "xiao-nrf52840"]) {
     await expect(led).toContainText("ON");
     await expect(led).toContainText("OFF");
     await pause(page);
+    await expect(page.getByRole("button", { name: "Run", exact: true })).toBeVisible();
     const clock = page.locator(".tick-display .tick-value").first();
     const tick = (await clock.innerText()).trim();
     await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
