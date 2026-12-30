@@ -52,9 +52,10 @@ pub const FIXED_PINS: &[(&str, u8, &str, &str)] = &[
     ("PD9", 78, "USART3_RX", "STLINK_TX"),
 ];
 
-pub trait Model: Send + Sync + 'static {
+pub trait Model: Sized + Send + Sync + 'static {
     const PART: Part;
     const BOARD_ID: &'static str;
+    fn connect(_board: &mut Mb1364<Self>) {}
 }
 pub struct Mb1364<M: Model> {
     model: std::marker::PhantomData<M>,
@@ -100,10 +101,16 @@ impl<M: Model> Mb1364<M> {
             next_rx_start: 0,
             firmware_fingerprint: None,
         };
-        board.system.bus_mut().attach_ethernet(RMII, 0);
-        board.system.bus_mut().observe_pd8();
         board.apply_inputs();
+        M::connect(&mut board);
         board
+    }
+    /// The PHY survives a firmware reload, but the UART observer belongs to the new bus.
+    pub fn connect_mb1364(&mut self) {
+        if self.system.bus().ethernet_pads().is_none() {
+            self.system.bus_mut().attach_ethernet(RMII, 0);
+        }
+        self.system.bus_mut().observe_pd8();
     }
     pub fn plug_ethernet(&mut self) {
         self.system.bus_mut().plug_ethernet();
@@ -259,7 +266,7 @@ impl<M: Model> BoardSystem for Mb1364<M> {
         self.system.detach_bus_components();
         self.components.clear();
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
-        self.system.bus_mut().observe_pd8();
+        M::connect(self);
         self.next_rx_start = 0;
         self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
         self.apply_inputs();
@@ -494,6 +501,7 @@ impl<M: Model> BoardInput for Mb1364<M> {
         Some(self.system.bus_mut())
     }
     fn ethernet(&mut self) -> Option<&mut dyn EthernetHost> {
+        self.system.bus().ethernet_pads()?;
         Some(self)
     }
     fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
@@ -533,7 +541,7 @@ impl<M: Model> BoardInput for Mb1364<M> {
             buttons: vec!["B1".into()],
             adc_channels: ADC_PADS.iter().fold(0, |mask, &(ch, _)| mask | (1 << ch)),
             paced_uart_ports: 1,
-            ethernet: true,
+            ethernet: self.system.bus().ethernet_pads().is_some(),
             usb: true,
             reset: true,
         }

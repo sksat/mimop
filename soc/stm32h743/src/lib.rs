@@ -57,3 +57,4 @@ pub struct Config {
 }
 
 pub mod mb1364;
+pub use mb1364::{Mb1364 as Board, Model as Wiring};

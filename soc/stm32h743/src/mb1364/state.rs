@@ -62,7 +62,7 @@ impl<M: Model> SaveState for Mb1364<M> {
             ));
         }
         let system = Stm32h743System::from_state(state.soc)?;
-        if system.bus().ethernet_pads() != Some(super::RMII) {
+        if system.bus().ethernet_pads() != self.system.bus().ethernet_pads() {
             return Err(StateError::InvalidState("Nucleo RMII wiring".into()));
         }
         let restored = Self {
@@ -138,4 +138,18 @@ enum H753 {}
 impl Model for H753 {
     const PART: crate::Part = crate::Part::H753;
     const BOARD_ID: &'static str = "test";
+}
+
+#[test]
+fn custom_wiring_can_leave_the_phy_disconnected() {
+    use mimop_core::board::BoardInput;
+    struct Bare;
+    impl Model for Bare {
+        const PART: crate::Part = crate::Part::H743;
+        const BOARD_ID: &'static str = "bare";
+    }
+    let mut board = super::Mb1364::<Bare>::new();
+    assert!(!board.input_capabilities().ethernet);
+    assert!(board.ethernet().is_none());
+    assert!(board.fork().unwrap().ethernet().is_none());
 }
