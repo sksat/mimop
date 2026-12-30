@@ -25,6 +25,7 @@ interface Props {
 
 function statusText(recording: RecordingState): string {
   if (recording.truncated) return "Recording truncated";
+  if (recording.status === "joined") return exportBlockReason(recording)!;
   if (recording.status === "invalid") return recording.reason ?? "Recording invalid";
   if (recording.status === "recording") return "Recording since load";
   return "Load firmware to record inputs";
@@ -71,6 +72,7 @@ export function RecordedInputs({
     pinLabel: (pin) => pinLabel(board, pin),
   }));
 
+  if (recording.status === "joined" && !panelButtons.length) return null;
   return (
     <section className="recorded-inputs" aria-label="Recorded inputs">
       <details ref={list}>

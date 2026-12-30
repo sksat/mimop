@@ -12,11 +12,14 @@ function readToken() {
 }
 export const nativeToken = readToken();
 
+/** Until the server has told what this client may do. */
+export const unconnected: SessionStatus = {
+  connection: { state: "connecting" }, role: "observe",
+  capabilities: { input: false, speed: false, firmware: false, wiring: false, boot: false, scenarios: false, saveState: false },
+};
+
 export function connect(token: string, open = () => new WebSocket(`ws://${location.host}/ws`)): Transport {
-  let status: SessionStatus = {
-    connection: { state: "connecting" }, role: "observe",
-    capabilities: { input: false, speed: false, firmware: false, wiring: false, boot: false, scenarios: false, saveState: false },
-  };
+  let status = unconnected;
   const events = new Set<(event: SessionEvent) => void>();
   const changes = new Set<(next: SessionStatus) => void>();
   function notify(connection: SessionStatus["connection"], role = status.role) {

@@ -8,7 +8,8 @@ import type { RecordedInput } from "./types";
  */
 export interface RecordingState {
   entries: RecordedInput[];
-  status: "idle" | "recording" | "invalid";
+  /** "joined": the inputs before this client came are not known here. */
+  status: "idle" | "recording" | "invalid" | "joined";
   reason?: string;
   truncated: boolean;
   driven: Readonly<Record<number, "high" | "low">>;
@@ -49,6 +50,7 @@ export function recordingReducer(s: RecordingState, ev: RecordingEvent): Recordi
 }
 export function exportBlockReason(s: RecordingState): string | undefined {
   if (s.truncated) return `Recording exceeded ${RECORDING_MAX_ENTRIES} inputs`;
+  if (s.status === "joined") return "Joined an existing session";
   if (s.status === "invalid") return s.reason ?? "Recording is invalid";
   if (s.status !== "recording") return "Load firmware to start recording";
   return undefined;

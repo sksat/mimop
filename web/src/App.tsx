@@ -17,7 +17,7 @@ import { ScenarioPanel } from "./components/scenario/ScenarioPanel";
 import { Components } from "./components/Components";
 import { BootMmioSettings } from "./components/BootMmioSettings";
 
-import { useSyncExternalStore, useState, useCallback, useEffect, useMemo, useRef } from "react";
+import { useSyncExternalStore, useState, useCallback, useEffect, useMemo, useRef, useEffectEvent } from "react";
 import "./styles/workbench.css";
 import "./styles/layout.css";
 import type { Board } from "./wasm";
@@ -497,6 +497,46 @@ function BoardSession({session, pending, settle, children, defer}: {
   return pending ? null : children(emu, boot);
 }
 
+/** A native run has one emulator and one connection, which stay while the board and the project change. */
+function NativeSession({active, pending, settle, follow, children}: {
+  active: Session;
+  pending?: Pending;
+  settle: (next: Pending, error?: Error) => void;
+  follow: (board: Board, remount: boolean) => void;
+  children: (emu: ReturnType<typeof useEmulatorWorker>, boot: BootSession) => React.ReactNode;
+}) {
+  const [first] = useState(active.board);
+  const boot = useBootSettings(first);
+  const emu = useEmulatorWorker(first, boot, false);
+  const [ready, setReady] = useState<Pending>();
+  const asked = useRef<Pending>(undefined);
+  const loading = useRef<Pending>(undefined);
+  const { board, requestBoard, loadProject, loaded, loadError } = emu;
+  const fail = useEffectEvent((next: Pending, error: Error) => {
+    // The message belongs to the workbench that asked, so keep it.
+    if (board) follow(board, false);
+    settle(next, error);
+  });
+  useEffect(() => {
+    if (!pending || asked.current === pending) return;
+    asked.current = pending;
+    void requestBoard(pending.board).then(() => setReady(pending), e => fail(pending, e));
+  }, [pending, requestBoard]);
+  useEffect(() => {
+    if (!pending || ready !== pending) return;
+    if (!pending.opened || loaded) return settle(pending);
+    if (loadError) return fail(pending, Error(loadError));
+    if (loading.current === pending) return;
+    loading.current = pending;
+    const {bytes, project} = pending.opened;
+    void loadProject(bytes, project.file, project.components ?? []).catch(e => fail(pending, e));
+  }, [pending, ready, loaded, loadError, loadProject, settle]);
+  useEffect(() => {
+    if (!pending && board && board !== active.board) follow(board, true);
+  }, [pending, board, active.board, follow]);
+  return children(emu, boot);
+}
+
 export default function App() {
   const [boardViews] = useState(() => new Map<string, BoardView>());
   const [active, setActive] = useState<Session>(() => ({key: 0, board: initialBoard()}));
@@ -531,10 +571,11 @@ export default function App() {
     next.resolve();
   }, [consume, dismissError]);
 
-  return [active, ...(pending ? [pending] : [])].map(session =>
-    <BoardSession key={incoming.gate ? "pending" : session.key} session={session}
-      pending={session === pending ? pending : undefined} settle={settle} defer={incoming.gate}>
-      {(emu, bootSession) => <Workbench
+  const follow = useCallback((board: Board, remount: boolean) =>
+    setActive(now => remount ? {board, key: now.key + 1} : {...now, board}), []);
+
+  const workbench = (emu: ReturnType<typeof useEmulatorWorker>, bootSession: BootSession) => <Workbench
+        key={active.key}
         boardViews={boardViews}
         emu={emu}
         linked={active.key ? null : linked}
@@ -551,6 +592,11 @@ export default function App() {
         incomingError={incoming.error ? `Could not open the shared link: ${incoming.error}` : undefined}
         onDismissIncomingError={dismissError}
         bootSession={bootSession}
-      />}
+      />;
+  if (nativeToken) return <NativeSession active={active} pending={pending} settle={settle} follow={follow}>{workbench}</NativeSession>;
+  return [active, ...(pending ? [pending] : [])].map(session =>
+    <BoardSession key={incoming.gate ? "pending" : session.key} session={session}
+      pending={session === pending ? pending : undefined} settle={settle} defer={incoming.gate}>
+      {workbench}
     </BoardSession>);
 }
