@@ -1,1 +1,0 @@
-../../cli/src/assert_cmd.rs

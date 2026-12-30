@@ -43,7 +43,7 @@ fn ground_commands_are_executed_and_telemetry_returns() {
         .arg(&elf)
         .args(["--board", "nucleo-h753zi", "--timeout", "30s", "--rtt"])
         .arg("--input")
-        .arg(root.join("mimop/tests/fixtures/c2a_commands.toml"))
+        .arg(root.join("cli/tests/fixtures/c2a_commands.toml"))
         .arg("--uart")
         .arg(format!("0=file:{}", telemetry.display())));
     let text = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);

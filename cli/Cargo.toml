@@ -1,5 +1,5 @@
 [package]
-name = "mimop"
+name = "mimop-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,7 +7,7 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 readme.workspace = true
-documentation = "https://docs.rs/mimop"
+documentation = "https://docs.rs/mimop-cli"
 description = "Microcontroller emulator and command-line runner for testing firmware on virtual boards"
 keywords = ["emulator", "microcontroller", "rp2040", "rp2350", "avr"]
 categories = ["command-line-utilities", "emulators", "development-tools"]
@@ -18,8 +18,8 @@ categories = ["command-line-utilities", "emulators", "development-tools"]
 include = ["/about.toml", "/build.rs", "/web-ui/**", "/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [package.metadata.binstall]
-pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }{ archive-suffix }"
-bin-dir = "{ name }-v{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-url = "{ repo }/releases/download/v{ version }/mimop-v{ version }-{ target }{ archive-suffix }"
+bin-dir = "mimop-v{ version }-{ target }/{ bin }{ binary-ext }"
 pkg-fmt = "tgz"
 disabled-strategies = ["quick-install"]
 
@@ -42,9 +42,10 @@ doc = false
 # `profile` is opt-in: the hotpath counters cost ~4-5% of runtime and
 # distort perf profiles. Enable with `--features profile` when you need
 # the `--profile` flag to report real counts.
-default = ["cli", "scenario"]
+default = ["cli"]
 license-notice = ["cli", "dep:notalawyer", "dep:notalawyer-build", "dep:spdx"]
 cli = [
+    "scenario",
     "dep:mimop-coverage",
     "dep:mimop-gdb",
     "dep:mimop-bmp",

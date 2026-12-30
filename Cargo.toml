@@ -38,7 +38,7 @@ members = [
     "board/nucleo-h753zi",
     "board/blue-pill",
     "board/xiao-ch32x035",
-    "mimop",
+    "cli",
     "testkit",
     "perf/icount",
     "web/bindings",

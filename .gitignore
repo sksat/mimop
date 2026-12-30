@@ -45,4 +45,4 @@ web/test-results/
 web/public/firmware/
 
 # Staged by scripts/stage-web.py for release packaging
-/mimop/web-ui/
+/cli/web-ui/

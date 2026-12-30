@@ -19,7 +19,7 @@ fn locate_or_build() -> PathBuf {
         profile_dir(&test_exe).expect("test binary is not in a Cargo target directory");
     let mimop = target_dir.join(format!("mimop{}", std::env::consts::EXE_SUFFIX));
     if !mimop.exists() {
-        // A bare `cargo build -p mimop` writes target/debug/mimop, which
+        // A bare `cargo build -p mimop-cli` writes target/debug/mimop, which
         // misses tests built with --release or a custom --profile.
         let profile = target_dir
             .file_name()
@@ -72,7 +72,7 @@ fn mimop_build_args(profile_dir: &OsStr) -> Option<Vec<String>> {
         other => other,
     };
     Some(
-        ["build", "-p", "mimop", "--profile", profile]
+        ["build", "-p", "mimop-cli", "--profile", profile]
             .map(String::from)
             .to_vec(),
     )
@@ -102,7 +102,7 @@ mod tests {
         let args = |dir: &str| mimop_build_args(OsStr::new(dir));
         let expected = |profile: &str| {
             Some(
-                ["build", "-p", "mimop", "--profile", profile]
+                ["build", "-p", "mimop-cli", "--profile", profile]
                     .map(String::from)
                     .to_vec(),
             )

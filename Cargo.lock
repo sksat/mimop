@@ -2210,7 +2210,61 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
-name = "mimop"
+name = "mimop-arduino-uno"
+version = "0.1.0"
+dependencies = [
+ "mimop-atmega328p",
+ "mimop-core",
+ "mimop-testkit",
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "mimop-atmega328p"
+version = "0.1.0"
+dependencies = [
+ "ihex",
+ "mimop-core",
+ "mimop-testkit",
+ "object 0.38.1",
+ "proptest",
+ "serde",
+]
+
+[[package]]
+name = "mimop-blue-pill"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-stm32f103",
+ "mimop-testkit",
+ "roxmltree",
+ "serde",
+]
+
+[[package]]
+name = "mimop-bmp"
+version = "0.1.0"
+dependencies = [
+ "mimop-cortex-m",
+]
+
+[[package]]
+name = "mimop-ch32x035"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-riscv",
+ "mimop-testkit",
+ "object 0.38.1",
+ "serde",
+ "toml",
+]
+
+[[package]]
+name = "mimop-cli"
 version = "0.1.0"
 dependencies = [
  "axum",
@@ -2267,60 +2321,6 @@ dependencies = [
  "tokio",
  "toml",
  "tungstenite",
-]
-
-[[package]]
-name = "mimop-arduino-uno"
-version = "0.1.0"
-dependencies = [
- "mimop-atmega328p",
- "mimop-core",
- "mimop-testkit",
- "proptest",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "mimop-atmega328p"
-version = "0.1.0"
-dependencies = [
- "ihex",
- "mimop-core",
- "mimop-testkit",
- "object 0.38.1",
- "proptest",
- "serde",
-]
-
-[[package]]
-name = "mimop-blue-pill"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "mimop-stm32f103",
- "mimop-testkit",
- "roxmltree",
- "serde",
-]
-
-[[package]]
-name = "mimop-bmp"
-version = "0.1.0"
-dependencies = [
- "mimop-cortex-m",
-]
-
-[[package]]
-name = "mimop-ch32x035"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "mimop-riscv",
- "mimop-testkit",
- "object 0.38.1",
- "serde",
- "toml",
 ]
 
 [[package]]
@@ -2766,7 +2766,7 @@ name = "mimop-wasm"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
- "mimop",
+ "mimop-cli",
  "mimop-core",
  "mimop-nucleo-h743zi2",
  "mimop-record",
