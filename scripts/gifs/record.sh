@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Records the GIFs in assets/demo from the scenes in this directory.
+# Records the terminal GIFs in assets/demo from the scenes in this directory.
+# browser.mjs records the one of the web UI.
 #
 #   scripts/gifs/record.sh [SCENE...]
 #

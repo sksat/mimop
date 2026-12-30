@@ -193,6 +193,8 @@ The browser version runs the same emulator, compiled to WebAssembly, on a drawin
 of the board. It supports every board in the table above and runs
 entirely in the page: the firmware you open is not uploaded anywhere.
 
+![Blink runs on a Pico, then the board is switched to a Nucleo and a Zephyr shell answers commands](assets/demo/browser.gif)
+
 - **Firmware.** Open your own ELF, or pick a sample. The samples include Embassy,
   FreeRTOS and a Zephyr shell that you can type into.
 - **Board.** LEDs light up on the drawing. Click a button or a pin to change its
