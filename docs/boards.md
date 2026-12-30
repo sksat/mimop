@@ -27,7 +27,7 @@ scenarios. An LED or button described as active low is on when its pin is low.
 
 ## Arduino UNO
 
-<img src="../assets/boards/arduino-uno.png" alt="Arduino UNO with its pin names" width="260">
+<img src="../assets/boards/arduino-uno.png" alt="Pinout of the Arduino UNO" width="420">
 
 | | |
 |---|---|
@@ -76,6 +76,8 @@ LED, UARTs and USB are the same as on the Pico.
 
 ## Seeed Studio XIAO CH32X035
 
+<img src="../assets/boards/xiao-ch32x035.png" alt="Pinout of the XIAO CH32X035" width="420">
+
 | | |
 |---|---|
 | LED | PA4, active low; the data line of the WS2812 is PB8 (its colour is not decoded) |
@@ -90,6 +92,8 @@ PC0 is 32. The pads behind D0–D17 are:
 | PA0–PA3 | PC19, PC18 | PB10, PB11 | PA5–PA7 | PC3 | PB0, PB3, PB4 | PB1 and PB5 | PB6, PB7 |
 
 ## Seeed Studio XIAO nRF52840
+
+<img src="../assets/boards/xiao-nrf52840.png" alt="Pinout of the XIAO nRF52840" width="420">
 
 | | |
 |---|---|
@@ -146,6 +150,8 @@ The [board notes](../board/nucleo-h743zi2/README.md#analog-inputs) list the chan
 numbers of the analog inputs.
 
 ## Nordic nRF52840 DK
+
+<img src="../assets/boards/nrf52840-dk.png" alt="Pinout of the nRF52840 DK" width="420">
 
 | | |
 |---|---|

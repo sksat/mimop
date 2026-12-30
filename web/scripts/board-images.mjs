@@ -18,6 +18,8 @@ const page = await browser.newPage({
 for (const board of boards) {
   await page.goto(`${url}/?board=${board}`);
   await page.waitForSelector(".pico-board-svg-wrapper svg");
+  // ImageMagick cannot trim the shadow under the board.
+  await page.addStyleTag({ content: "* { filter: none !important }" });
   await page.evaluate(() => {
     const art = document.querySelector(".pico-board-svg-wrapper");
     const svg = art.querySelector("svg");
