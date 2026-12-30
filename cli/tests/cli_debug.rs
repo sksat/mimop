@@ -596,3 +596,49 @@ fn stock_rp_probes() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires localhost TCP, util-linux script, probe-rs 0.31 and cached thumbv6m defmt toolchain"]
+fn stock_rp_breakpoints() {
+    use object::{Object, ObjectSymbol};
+    use std::io::Write;
+    use std::process::Stdio;
+    let (_workspace, path) = debug_logger(0x10000000);
+    let bytes = std::fs::read(&path).unwrap();
+    let file = object::File::parse(bytes.as_slice()).unwrap();
+    let pc = file.symbol_by_name("main").unwrap().address() & !1;
+    for (board, chip) in [("pico", "RP2040"), ("pico2", "RP235x")] {
+        let (_server, probe) = bmp::start_transport(&path, board, true);
+        // The interactive debugger opens /dev/tty even with redirected stdin.
+        let mut client = Command::new("timeout")
+            .args([
+                "-k",
+                "2",
+                "15",
+                "script",
+                "-qec",
+                r#"probe-rs debug --chip "$CHIP" --probe "$PROBE" --exe "$ELF""#,
+                "/dev/null",
+            ])
+            .env("CHIP", chip)
+            .env("PROBE", probe)
+            .env("ELF", &path)
+            .env("TERM", "dumb")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        for cmd in ["reset", &format!("break *{pc:#x}"), "c", "info reg", "quit"] {
+            write!(client.stdin.as_mut().unwrap(), "{cmd}\r").unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        let out = client.wait_with_output().unwrap();
+        let log = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            log.lines()
+                .any(|l| l.contains("R15/PC") && l.contains(&format!("{pc:#x}"))),
+            "{board}: {log}"
+        );
+    }
+}
