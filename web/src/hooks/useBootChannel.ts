@@ -92,9 +92,10 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
   const acceptError = (message?: string) => {
     if (pendingChange.current?.type === "set_bus_devices" && message) setDeviceError({ message, specs: pendingChange.current.specs });
     if (replayRemaining.current > 0 && (!pendingChange.current || queued.current)) {
-      replayRemaining.current = 0;
+      replayRemaining.current -= 1;
+      if (replayRemaining.current > 0) return;
       setBootConfigReady(true);
-      if (sendQueued()) return;
+      if (!awaitingInitial.current && sendQueued()) return;
     }
     if (pendingChange.current) {
       queued.current = null;
