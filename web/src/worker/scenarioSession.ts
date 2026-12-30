@@ -1,5 +1,5 @@
 import { parseBootConfig } from "../boot/bootConfig";
-import { computeNextBatch } from "./speed-control";
+import { Pacer } from "./speed-control";
 import type { Scheduler } from "./scheduler";
 import type { SpeedTarget, WorkerCommand, WorkerEvent } from "./protocol";
 import type { EmulatorBridgeLike, ScenarioBridgeLike, ScenarioModule } from "./emulator.worker";
@@ -57,6 +57,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
   let scenarioLoadingGeneration: number | null = null;
   let scenarioGeneration = 0;
   let scenarioBatchSize = 10_000;
+  const pacer = new Pacer();
   const scenarioError = (message: string, epoch = ctx.uartEpoch) => {
     ctx.post({ type: "scenario_error", epoch, message });
   };
@@ -148,8 +149,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
         ctx.lastStateWallTime = after;
       }
       ctx.maybeEmitDebugSnapshot(after);
-      const next = computeNextBatch({
-        wallElapsedMs: after - before,
+      const next = pacer.next(before, after, {
         ticksExecuted: tick - previousTick,
         sysClkHz: ctx.cachedSysClkHz,
         targetSpeed: ctx.targetSpeed,
@@ -244,6 +244,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
       } else if (result.status === "running") {
         scenarioRunning = true;
         scenarioBatchSize = 10_000;
+        pacer.reset();
         ctx.lastStateWallTime = ctx.now();
         ctx.post({ type: "scenario_started", epoch: ctx.uartEpoch });
         ctx.postBusDevices();

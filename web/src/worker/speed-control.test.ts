@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { computeNextBatch } from "./speed-control";
+import { computeNextBatch, Pacer } from "./speed-control";
 
 describe("computeNextBatch", () => {
   const sysClkHz = 125_000_000;
@@ -164,5 +164,38 @@ describe("computeNextBatch", () => {
       expect(result.batchSize).toBe(currentBatchSize);
       expect(result.sleepMs).toBe(0);
     });
+  });
+});
+
+describe("paced slices", () => {
+  it("cover at most one frame when the CPU sleeps", () => {
+    const { batchSize } = computeNextBatch({
+      wallElapsedMs: 0.1, ticksExecuted: 10_000_000, sysClkHz: 16_000_000, targetSpeed: 1, currentBatchSize: 10_000_000,
+    });
+    expect(batchSize).toBe(256_000);
+  });
+
+  it("keep the average speed when timers fire late", () => {
+    const pacer = new Pacer();
+    let now = 0, ticks = 0, batch = 16_000;
+    for (let i = 0; i < 500; i++) {
+      const start = now;
+      now += 0.5;
+      ticks += batch;
+      const next = pacer.next(start, now, { ticksExecuted: batch, sysClkHz: 16_000_000, targetSpeed: 1, currentBatchSize: batch });
+      batch = next.batchSize;
+      now += next.sleepMs + 3;
+    }
+    expect(ticks / 16_000 / now).toBeGreaterThan(0.99);
+    expect(ticks / 16_000 / now).toBeLessThan(1.01);
+  });
+
+  it("catch up at most a tenth of a second after a stall", () => {
+    const pacer = new Pacer();
+    const params = { ticksExecuted: 160_000, sysClkHz: 16_000_000, targetSpeed: 1 as const, currentBatchSize: 160_000 };
+    pacer.next(0, 1, params);
+    let now = 5_000, burst = 0;
+    while (pacer.next(now, now + 1, params).sleepMs === 0) { now += 1; burst += 10; }
+    expect(burst).toBeLessThanOrEqual(120);
   });
 });

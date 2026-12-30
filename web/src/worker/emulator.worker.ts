@@ -2,7 +2,7 @@ import { parseBusDevices } from "../devices/busDevices";
 import type { GpioSnapshot, WorkerCommand, WorkerEvent, SpeedTarget } from "./protocol";
 import { uartPortsForBoard } from "../boards";
 import { createScenarioSession } from "./scenarioSession";
-import { computeNextBatch } from "./speed-control";
+import { Pacer } from "./speed-control";
 import type { Scheduler } from "./scheduler";
 import { createMessageChannelScheduler } from "./scheduler";
 import { EMPTY_INPUT_CAPABILITIES, parseInputCapabilities } from "../recording/types";
@@ -175,6 +175,7 @@ export function createHandler(
   let timerId: ReturnType<typeof setTimeout> | null = null;
   let targetSpeed: SpeedTarget = "unlimited";
   let batchSize = DEFAULT_BATCH_SIZE;
+  const pacer = new Pacer();
   // Zero-delay scheduler for unlimited mode (bypasses setTimeout ~4ms clamp)
   const zeroDelayScheduler: Scheduler = createMessageChannelScheduler();
 
@@ -246,10 +247,9 @@ export function createHandler(
   let lastDebugSnapshotWallTime = 0;
 
   /**
-   * UI-7 / WF-E: pending UART RX bytes, keyed by port. Stored as chunks
-   * (Uint8Array) with a per-port cursor pointing at the next byte to
-   * ship. `pendingUartRxSize` is the total buffered byte count per port,
-   * used to enforce `UART_RX_QUEUE_MAX_BYTES`.
+   * UI-7 / WF-E: pending UART RX bytes, keyed by port, at most
+   * `UART_RX_QUEUE_MAX_BYTES` each. Keystrokes queued between two slices
+   * reach the wire together.
    *
    * UI-7 drained this one byte per `run_slice` iteration, which made the
    * effective RX rate a function of the host's slice size (~4 ms/byte
@@ -257,57 +257,11 @@ export function createHandler(
    * emulator, so this queue is now only a staging buffer for whatever
    * exceeds the wire's own depth.
    */
-  const pendingUartRx: Map<
-    number,
-    { chunks: Uint8Array[]; head: number }
-  > = new Map();
-  const pendingUartRxSize: Map<number, number> = new Map();
+  const pendingUartRx: Map<number, Uint8Array> = new Map();
 
   /** UI-7: reset every port's pending RX queue (called on load_elf). */
   function clearPendingUartRx() {
     pendingUartRx.clear();
-    pendingUartRxSize.clear();
-  }
-
-  /**
-   * WF-E: view the next contiguous run of pending bytes for `port`,
-   * without consuming them (up to `max`). Contiguous because the queue
-   * stores the original command payloads verbatim — a view into the
-   * head chunk avoids copying on the common single-chunk path.
-   */
-  function peekPendingUartRx(port: number, max: number): Uint8Array | undefined {
-    const q = pendingUartRx.get(port);
-    if (!q || q.chunks.length === 0) return undefined;
-    const first = q.chunks[0];
-    return first.subarray(q.head, Math.min(first.length, q.head + max));
-  }
-
-  /**
-   * WF-E: consume `n` bytes from the head of `port`'s queue, dropping
-   * fully drained chunks and map entries so the queue does not
-   * accumulate indefinitely.
-   */
-  function consumePendingUartRx(port: number, n: number) {
-    const q = pendingUartRx.get(port);
-    if (!q || n <= 0) return;
-    q.head += n;
-    const remaining = (pendingUartRxSize.get(port) ?? n) - n;
-    if (q.chunks.length > 0 && q.head >= q.chunks[0].length) {
-      q.chunks.shift();
-      q.head = 0;
-    }
-    if (q.chunks.length === 0 || remaining <= 0) {
-      pendingUartRx.delete(port);
-      pendingUartRxSize.delete(port);
-    } else {
-      pendingUartRxSize.set(port, remaining);
-    }
-  }
-
-  /** Discard every pending RX byte for `port`. */
-  function dropPendingUartRx(port: number) {
-    pendingUartRx.delete(port);
-    pendingUartRxSize.delete(port);
   }
 
   /**
@@ -322,7 +276,7 @@ export function createHandler(
       // A `typeof === "number"` test is not enough, because the clamp that
       // was meant to contain a bad value does not survive contact with the
       // interesting ones: `Math.min(Math.max(NaN, 0), n)` is NaN, which
-      // poisons `head`/`pendingUartRxSize` in `consumePendingUartRx` and
+      // poisons the queue in `drainPendingUartRx` and
       // wedges the port for the rest of the session (every later
       // comparison against a NaN cursor is false); `Math.min(1.5, n)` is
       // 1.5, which slides the cursor off a byte boundary; and `Infinity`
@@ -386,19 +340,20 @@ export function createHandler(
    */
   function drainPendingUartRx() {
     if (!emu || pendingUartRx.size === 0) return;
-    for (const port of Array.from(pendingUartRx.keys())) {
-      const chunk = peekPendingUartRx(port, UART_RX_WIRE_CHUNK_BYTES);
-      if (!chunk || chunk.length === 0) continue;
+    for (const [port, pending] of Array.from(pendingUartRx)) {
+      const chunk = pending.subarray(0, UART_RX_WIRE_CHUNK_BYTES);
       const appliedTick = emu.current_tick();
       const summary = parseUartRxSummary(
         emu.push_uart_rx_bytes(port, chunk),
         chunk.length,
       );
-      consumePendingUartRx(port, summary.accepted);
+      const rest = pending.subarray(summary.accepted);
+      if (rest.length > 0) pendingUartRx.set(port, rest);
+      else pendingUartRx.delete(port);
       if (summary.accepted > 0) post({ type: "input_applied", epoch: uartEpoch, entry: { tick: appliedTick, action: { kind: "uart", port, bytes: Array.from(chunk.subarray(0, summary.accepted)) } } });
       if (summary.rejected > 0 && !summary.retryable) {
-        const dropped = pendingUartRxSize.get(port) ?? 0;
-        dropPendingUartRx(port);
+        const dropped = rest.length;
+        pendingUartRx.delete(port);
         post({
           type: "warning",
           epoch: uartEpoch,
@@ -531,6 +486,7 @@ export function createHandler(
 
   function stopScheduling() {
     running = false;
+    pacer.reset();
     if (timerId !== null) clearTimeout(timerId);
     timerId = null;
     zeroDelayScheduler.cancel();
@@ -575,7 +531,6 @@ export function createHandler(
     const sliceLedMask = emu.led_mask?.();
 
     const wallAfter = performance.now();
-    const wallElapsed = wallAfter - wallBefore;
     const ticksExecuted = tickAfter - lastIterationTick;
     lastIterationTick = tickAfter;
 
@@ -671,8 +626,7 @@ export function createHandler(
     maybeEmitDebugSnapshot(wallAfter);
 
     // Schedule next iteration with pacing
-    const next = computeNextBatch({
-      wallElapsedMs: wallElapsed,
+    const next = pacer.next(wallBefore, wallAfter, {
       ticksExecuted,
       sysClkHz: cachedSysClkHz,
       targetSpeed,
@@ -949,6 +903,9 @@ export function createHandler(
 
       case "set_speed": {
         targetSpeed = cmd.target;
+        // A slice sized for the old speed could stall the new one for seconds.
+        batchSize = Math.min(batchSize, DEFAULT_BATCH_SIZE);
+        pacer.reset();
         break;
       }
 
@@ -1030,8 +987,8 @@ export function createHandler(
           break;
         }
         const port = cmd.port;
-        const current = pendingUartRxSize.get(port) ?? 0;
-        const remaining = UART_RX_QUEUE_MAX_BYTES - current;
+        const queued = pendingUartRx.get(port) ?? new Uint8Array(0);
+        const remaining = UART_RX_QUEUE_MAX_BYTES - queued.length;
         if (remaining <= 0) {
           post({
             type: "warning",
@@ -1047,13 +1004,10 @@ export function createHandler(
           cmd.data.length <= remaining
             ? cmd.data
             : cmd.data.subarray(0, remaining);
-        let entry = pendingUartRx.get(port);
-        if (!entry) {
-          entry = { chunks: [], head: 0 };
-          pendingUartRx.set(port, entry);
-        }
-        entry.chunks.push(accepted);
-        pendingUartRxSize.set(port, current + accepted.length);
+        const merged = new Uint8Array(queued.length + accepted.length);
+        merged.set(queued);
+        merged.set(accepted, queued.length);
+        pendingUartRx.set(port, merged);
         if (accepted.length < cmd.data.length) {
           post({
             type: "warning",

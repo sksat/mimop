@@ -4,6 +4,8 @@ const MIN_BATCH = 1_000;
 const MAX_BATCH = 10_000_000;
 const MIN_BATCH_UNLIMITED = 10_000;
 const TARGET_WALL_MS = 16;
+// How far behind schedule a paced run may be and still catch up.
+const MAX_CATCH_UP_MS = 100;
 // Unlimited mode uses longer batches to minimize setTimeout(0) overhead (~4ms)
 const TARGET_WALL_MS_UNLIMITED = 50;
 
@@ -13,6 +15,8 @@ interface ComputeNextBatchParams {
   sysClkHz: number;
   targetSpeed: SpeedTarget;
   currentBatchSize: number;
+  /** How late this slice started, as Pacer measures it. */
+  lateMs?: number;
 }
 
 interface ComputeNextBatchResult {
@@ -26,6 +30,7 @@ export function computeNextBatch({
   sysClkHz,
   targetSpeed,
   currentBatchSize,
+  lateMs = 0,
 }: ComputeNextBatchParams): ComputeNextBatchResult {
   if (targetSpeed === "unlimited") {
     // Use adaptive batch based on actual execution speed when data available,
@@ -46,19 +51,38 @@ export function computeNextBatch({
     return { batchSize: currentBatchSize, sleepMs: 0 };
   }
 
-  const virtualSec = ticksExecuted / sysClkHz;
-  const targetWallMs = (virtualSec / targetSpeed) * 1000;
-  const sleepMs = Math.max(0, targetWallMs - wallElapsedMs);
+  const targetWallMs = (ticksExecuted / sysClkHz / targetSpeed) * 1000;
+  const sleepMs = Math.max(0, targetWallMs - wallElapsedMs - lateMs);
 
-  // Adaptive batch: target ~16ms of wall-clock execution time
+  // A sleeping CPU runs far faster than real time, so execution time alone
+  // would let one slice cover seconds in which no input or output passes.
   const stepsPerMs = ticksExecuted / wallElapsedMs;
+  const paced = (sysClkHz * targetSpeed) / 1000;
   const batchSize = clamp(
-    Math.round(stepsPerMs * TARGET_WALL_MS),
+    Math.round(Math.min(stepsPerMs, paced) * TARGET_WALL_MS),
     MIN_BATCH,
     MAX_BATCH,
   );
 
   return { batchSize, sleepMs };
+}
+
+/** Keeps the average speed when timers fire late. */
+export class Pacer {
+  private due?: number;
+
+  reset() {
+    this.due = undefined;
+  }
+
+  next(startMs: number, endMs: number, params: Omit<ComputeNextBatchParams, "wallElapsedMs" | "lateMs">): ComputeNextBatchResult {
+    const lateMs = clamp(startMs - (this.due ?? startMs), 0, MAX_CATCH_UP_MS);
+    const { ticksExecuted, sysClkHz, targetSpeed } = params;
+    this.due = targetSpeed === "unlimited"
+      ? undefined
+      : startMs - lateMs + (ticksExecuted / sysClkHz / targetSpeed) * 1000;
+    return computeNextBatch({ ...params, wallElapsedMs: endMs - startMs, lateMs });
+  }
 }
 
 function clamp(value: number, min: number, max: number): number {
