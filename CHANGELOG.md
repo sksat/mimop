@@ -18,7 +18,9 @@ All crates in the workspace share one version and are released together.
 
 - Run or check a [project](docs/projects.md) with board settings, firmware,
   connected components and a scenario in one directory.
-- Open sample projects and save firmware, wiring, layout and a scenario as a ZIP in the browser. Shared links keep board and component positions.
+- Choose a sample from **Project** or open it with `?project=press` in the browser.
+  Changing firmware keeps the wiring, layout and scenario. Save the project
+  as a ZIP or share a link with the board and component positions.
 
 - Select the RJ45 connector on the Nucleo-H743ZI2 or H753ZI in the browser
   to connect a cable and inspect or save frames. Its LEDs show link speed
