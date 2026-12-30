@@ -173,7 +173,24 @@ impl Live {
                 }
                 session.prune_usb(n);
                 for l in &mut self.links {
-                    l.pruned(n);
+                    l.pruned(crate::serial_link::USB, n);
+                }
+            }
+            // The browser needs only the tail, and such a run has no end.
+            if let Some(web) = &mut self.web {
+                for i in 0..self.links.len() {
+                    let Some(port) = self.links[i].kept_uart() else {
+                        continue;
+                    };
+                    let n = session.uart_tx(port).len();
+                    if n > 2 * crate::web::TAIL {
+                        let n = n - crate::web::TAIL;
+                        web.pruned(port as usize, n);
+                        session.prune_uart(port, n);
+                        for l in &mut self.links {
+                            l.pruned(port, n);
+                        }
+                    }
                 }
             }
             for l in &mut self.links {

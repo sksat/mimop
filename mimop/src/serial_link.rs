@@ -29,7 +29,7 @@ enum Kind {
     Pty(Option<PathBuf>),
 }
 
-const USB: u8 = mimop_record::session::UART_PORTS as u8;
+pub const USB: u8 = mimop_record::session::UART_PORTS as u8;
 fn label(port: u8) -> String {
     if port == USB {
         "usb".into()
@@ -103,8 +103,9 @@ pub struct Link {
     dtr: Option<bool>,
     usb_cursor: usize,
     files: Vec<(PathBuf, File)>,
-    // Also the read position in the session's TX where it is kept.
     total: usize,
+    /// How much of the total the session no longer has.
+    pruned: usize,
     /// Leave the TX in the session, for check or a browser.
     keep: bool,
     socket: Option<Socket>,
@@ -304,10 +305,20 @@ impl Link {
         }
         Ok(())
     }
-    pub fn pruned(&mut self, n: usize) {
-        if self.port == USB {
-            self.usb_cursor -= n;
+    /// The session dropped the first `n` bytes it kept for `port`.
+    pub fn pruned(&mut self, port: u8, n: usize) {
+        if self.port != port {
+            return;
         }
+        if port == USB {
+            self.usb_cursor -= n;
+        } else {
+            self.pruned += n;
+        }
+    }
+    /// The UART whose TX this link has passed on, but the session still holds.
+    pub fn kept_uart(&self) -> Option<u8> {
+        (self.keep && self.port != USB).then_some(self.port)
     }
     fn usb_output(&mut self, bytes: &[u8]) -> Result<(), String> {
         self.output(&bytes[self.usb_cursor..])?;
@@ -325,7 +336,11 @@ impl Link {
     }
 
     fn output(&mut self, all: &[u8]) -> Result<(), String> {
-        let bytes = if self.keep { &all[self.total..] } else { all };
+        let bytes = if self.keep {
+            &all[self.total - self.pruned..]
+        } else {
+            all
+        };
         for (path, f) in &mut self.files {
             f.write_all(bytes)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -501,6 +516,28 @@ mod tests {
         }
         assert!(link.pending.is_empty());
         assert_eq!(link.dropped, unread);
+    }
+
+    #[test]
+    fn output_continues_after_the_session_drops_its_beginning() {
+        let dir = mimop_testkit::scratch::ScratchDir::new("pruned");
+        let path = dir.join("log");
+        let mut link = Link {
+            keep: true,
+            files: vec![(path.clone(), File::create(&path).unwrap())],
+            ..Link::default()
+        };
+        assert_eq!(link.kept_uart(), Some(0));
+        link.output(b"abcd").unwrap();
+        link.pruned(USB, 2);
+        link.pruned(1, 2);
+        link.pruned(0, 3);
+        link.output(b"def").unwrap();
+        let mut tx: [Vec<u8>; 8] = Default::default();
+        tx[0] = b"defg".to_vec();
+        let totals = Link::finish(&mut [link], &tx, &[]).unwrap();
+        assert_eq!(totals[0], 7);
+        assert_eq!(std::fs::read(path).unwrap(), b"abcdefg");
     }
 
     #[cfg(unix)]

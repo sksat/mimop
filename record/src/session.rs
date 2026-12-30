@@ -468,6 +468,9 @@ impl<'a> Session<'a> {
     pub fn prune_usb(&mut self, n: usize) {
         self.usb_tx.drain(..n);
     }
+    pub fn prune_uart(&mut self, port: u8, n: usize) {
+        self.uart_tx[port as usize].drain(..n);
+    }
     pub fn usb_pending(&self) -> bool {
         self.schedule
             .as_ref()
