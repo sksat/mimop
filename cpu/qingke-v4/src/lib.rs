@@ -114,8 +114,9 @@ impl Hart {
             raw |= b.access(pc.wrapping_add(2), 2, None)? << 16;
         }
         let d = b.decode_instruction(pc, raw);
-        // FENCE operands reserved for future use have no effect on this single hart.
-        if raw & 0x707f == 0x0f {
+        // The reserved operands of FENCE and FENCE.I must be ignored, and neither
+        // affects this single hart without an instruction cache.
+        if raw & 0x607f == 0x0f {
             self.pc = pc.wrapping_add(4);
             return Ok(());
         }
