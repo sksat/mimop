@@ -1,4 +1,10 @@
-/** Firmware and manifest are build outputs; sources and toolchains are authoritative. */
+/**
+ * Firmware and manifest are build outputs; sources and toolchains are authoritative.
+ *
+ *   node scripts/build-samples.mjs [ID...]
+ *
+ * With IDs, builds only those samples and keeps the other files.
+ */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -511,8 +517,19 @@ const temp = await mkdtemp(path.join(tmpdir(), "mimop-samples-"));
 try {
   await mkdir(output, { recursive: true });
   const samples = [];
+  const only = process.argv.slice(2);
+  const unknown = only.filter((id) => !catalog.some((item) => item.id === id));
+  if (unknown.length) throw Error(`unknown sample: ${unknown.join(", ")}`);
+  const built = only.length
+    ? JSON.parse(await readFile(path.join(output, "manifest.json"), "utf8")).samples
+    : [];
   for (const item of catalog) {
     const { id, boards, title, description, source, recipe } = item;
+    if (only.length && !only.includes(id)) {
+      const kept = built.find((sample) => sample.id === id);
+      if (kept) samples.push({ ...kept, title, description, devices: item.devices, controls: item.controls });
+      continue;
+    }
     const target = freertosTargets[recipe];
     const elf = path.join(temp, `${id}.elf`);
     const src = source.map((file) => path.join(root, file));
