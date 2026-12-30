@@ -22,6 +22,7 @@ enum Target {
     Acr,
     Iwdg,
     Wwdg,
+    Usb(u32),
     Dbg(usize),
     Gpio(PortId),
     Syscfg,
@@ -43,6 +44,9 @@ impl Stm32l476Bus {
     }
 
     fn decode(a: u32) -> Option<Target> {
+        if a.wrapping_sub(m::OTG_FS_GLOBAL_BASE) < 65536 {
+            return Some(Target::Usb(a - m::OTG_FS_GLOBAL_BASE));
+        }
         let off = a & 0x3fc;
         Some(match a & !1023 {
             m::WWDG_BASE if off <= 8 => Target::Wwdg,
@@ -83,6 +87,7 @@ impl Stm32l476Bus {
     }
     fn enabled(&self, t: Target) -> bool {
         match t {
+            Target::Usb(_) => self.usb_enabled(),
             Target::Spi(id) => self.clocked(id.gate()),
             Target::I2c(id) => self.clocked(id.gate()),
             Target::Adc => self.adc_enabled(),
@@ -139,6 +144,7 @@ impl Stm32l476Bus {
         // The decoded target already resolves bit-band aliases. A second decode at
         // every CPU boundary would charge unrelated reads for every serial window.
         let side_effect = match target {
+            Target::Usb(_) => true,
             Target::Spi(_) => matches!(off, crate::spi::reg::SR | crate::spi::reg::DR),
             Target::I2c(_) => off == crate::i2c::reg::RXDR,
             Target::Adc => off & 255 == 0x40,
@@ -169,6 +175,7 @@ impl Stm32l476Bus {
             Target::I2c(id) => self.access_i2c(id, off, lanes, None),
             Target::Dma(d) => self.read_dma(d, off),
             Target::Iwdg => self.iwdg.read(off),
+            Target::Usb(a) => self.usb_access(a, lanes, None),
             Target::Wwdg => self.read_wwdg(off),
             Target::Rcc => self.rcc.read(off),
             Target::Acr => self.acr,
@@ -236,6 +243,9 @@ impl Stm32l476Bus {
             Target::Tim(id) => self.write_timer(id, off, v, lanes),
             Target::Dma(d) => self.write_dma(d, off, v, lanes),
             Target::Iwdg => self.write_iwdg(off, v, lanes),
+            Target::Usb(a) => {
+                self.usb_access(a, lanes, Some(v));
+            }
             Target::Wwdg => self.write_wwdg(off, v, lanes),
             Target::Rcc => self.write_rcc(off, v, lanes),
             Target::Dbg(0) => {}
@@ -293,6 +303,9 @@ impl Stm32l476Bus {
                         .set_unsupported(format!("unsupported STM32L476 {} {reason}", id.name()));
                 }
             }
+        }
+        if matches!(target, Target::Rcc | Target::Pwr | Target::Gpio(_)) {
+            self.schedule_usb();
         }
         self.deadline.set(None);
         Ok(())

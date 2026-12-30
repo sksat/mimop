@@ -4,6 +4,7 @@ use super::*;
 // every line before repend_held applies DDI 0403E B1.5.5.
 #[derive(Clone, Default)]
 pub(super) struct Dirty {
+    pub(super) usb: bool,
     pub(super) exti: bool,
     pub(super) rcc: bool,
     pub(super) adc: bool,
@@ -27,6 +28,7 @@ impl Dirty {
 
     pub(super) fn all() -> Self {
         Self {
+            usb: true,
             exti: true,
             rcc: true,
             adc: true,
@@ -42,6 +44,9 @@ impl Stm32l476Bus {
     }
     pub(crate) fn sample_io_lines(&mut self, nvic: &mut Nvic) {
         let dirty = std::mem::take(&mut self.dirty);
+        if dirty.usb {
+            nvic.set_line(67, self.usb_enabled() && self.usb.device.irq());
+        }
         if dirty.exti {
             for irq in crate::nvic::irq::EXTI_GPIO {
                 nvic.set_line(irq, self.exti_irq(irq));

@@ -3,7 +3,7 @@ use mimop_stm32l476::system::Stm32l476System;
 
 #[test]
 fn default_payload_hash() {
-    assert_eq!(mimop_stm32l476::state::STM32L476_STATE_SCHEMA_VERSION, 7);
+    assert_eq!(mimop_stm32l476::state::STM32L476_STATE_SCHEMA_VERSION, 8);
     let bytes = Stm32l476System::new(true).save_state().unwrap();
     let payload = state_payload_bytes(&bytes).unwrap();
     let hash = firmware_fingerprint(&payload)
@@ -11,7 +11,7 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "b282e8efd8f2823c97cc1e45c1ef393ba116d6037d6073200b8f4651f5a4acee",
+        hash, "f56e6da3fa2c15b31b5f208715683856e4c17f2e56881e7a320384662068eda3",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32L476_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }

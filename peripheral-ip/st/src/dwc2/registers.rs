@@ -12,6 +12,7 @@ pub(super) const GRXFSIZ: u32 = 36;
 pub(super) const DIEPTXF0: u32 = 40;
 pub(super) const GCCFG: u32 = 56;
 pub(super) const CID: u32 = 60;
+pub(super) const GHWCFG4: u32 = 0x50;
 pub(super) const DCFG: u32 = 0x800;
 pub(super) const DCTL: u32 = 0x804;
 pub(super) const DSTS: u32 = 0x808;
@@ -152,6 +153,7 @@ impl Device {
             DIEPTXF0 => self.tx[0].layout,
             GCCFG => self.gccfg,
             CID => self.instance.caps().cid,
+            GHWCFG4 => 0, // Internal FS PHY has no wide UTMI interface.
             0x104..=0x13c => self.tx[self.index((a - 0x100) / 4)?].layout,
             DCFG => self.dcfg,
             DCTL => self.dctl,
@@ -171,7 +173,11 @@ impl Device {
                     &self.output[i]
                 };
                 match a & 31 {
-                    0 => ep.ctl | if ep.pid == Pid::Data1 { 1 << 16 } else { 0 },
+                    0 => {
+                        ep.ctl
+                            | if i == 0 { USBAEP } else { 0 }
+                            | if ep.pid == Pid::Data1 { 1 << 16 } else { 0 }
+                    }
                     8 => ep.int | if input { self.txfe(i) } else { 0 },
                     16 => ep.size,
                     24 if input => self.tx[i].free(),
@@ -278,6 +284,9 @@ impl Device {
                         }
                         if v & CNAK != 0 {
                             ep.ctl &= !NAKSTS;
+                            if a >= 0xb00 && ep.size != 0 {
+                                ep.ctl |= EPENA;
+                            }
                         }
                         if v & EPDIS != 0 {
                             ep.disable();

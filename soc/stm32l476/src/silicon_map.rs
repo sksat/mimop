@@ -86,6 +86,7 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
         _ => 1024 - (base & 1023),
     };
     if address - base >= size
+        || address.wrapping_sub(m::OTG_FS_GLOBAL_BASE) < 65536
         || (m::GPIOA_BASE..=m::GPIOH_BASE).contains(&base)
         || crate::tim::TimId::decode(address).is_some()
         || matches!(

@@ -147,6 +147,11 @@ fn instance_and_unsupported() {
     ] {
         let mut d = Device::new(i);
         assert_eq!(d.read(CID), Ok(id));
+        for a in [0x900, 0xb00] {
+            d.write(a, 0).unwrap();
+            assert_eq!(d.read(a).unwrap() & USBAEP, USBAEP);
+        }
+        assert_eq!(d.read(GHWCFG4).unwrap() >> 14 & 3, 0);
         assert!(d.read(0x900 + n * 32).is_err());
         assert!(d.write(GRXFSIZ, 321).is_err());
         for (a, v) in [
@@ -180,4 +185,17 @@ fn set_address_status_uses_previous_address() {
         d.handshake(2, ack);
     }
     assert_eq!(exchange(&mut d, 0, Kind::In), Answer::Silent);
+}
+#[test]
+fn out_rearmed_by_cnak() {
+    let mut d = device();
+    for pid in [Pid::Data0, Pid::Data1] {
+        d.write(0xb30, PKTCNT | 64).unwrap();
+        d.write(0xb20, USBAEP | CNAK | 64).unwrap();
+        assert_eq!(
+            exchange(&mut d, 1, Kind::Out(pid, Packet::default())),
+            Answer::Ack
+        );
+        d.handshake(1, true);
+    }
 }

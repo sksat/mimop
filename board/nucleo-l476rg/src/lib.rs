@@ -64,6 +64,9 @@ impl NucleoL476rgSystem {
         board.apply_inputs();
         board
     }
+    pub fn wire_usb_pa11_pa12(&mut self) {
+        self.system.bus_mut().wire_usb_pa11_pa12();
+    }
     pub fn soc(&self) -> &Stm32l476System {
         &self.system
     }
@@ -309,6 +312,9 @@ impl RttMemory for NucleoL476rgSystem {
     }
 }
 impl BoardInput for NucleoL476rgSystem {
+    fn usb(&mut self) -> Option<&mut dyn mimop_core::usb::UsbHost> {
+        self.system.bus_mut().usb_connector()
+    }
     fn bus_device_support(&self) -> bool {
         true
     }

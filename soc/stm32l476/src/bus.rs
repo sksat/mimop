@@ -8,6 +8,7 @@ mod serial;
 mod spi_i2c;
 mod timers;
 mod transfers;
+mod usb;
 use crate::{
     exti::{Exti, Syscfg},
     gpio::{GpioPort, PortId},
@@ -26,6 +27,10 @@ use mimop_core::{
     time::Tick,
 };
 use mimop_st_ip::{dma_channel::ChannelDma, dma_cselr::DmaCselr, tim::TimDmaRequests};
+use mimop_st_ip::{
+    dwc2::{Device, Instance},
+    usb_link::Link,
+};
 use std::cell::Cell;
 
 // STM32L476.svd CR, APB1_FZR1/2, APB2_FZR. No debugger advances virtual time while halted.
@@ -42,6 +47,7 @@ pub struct Stm32l476Bus {
     #[serde(skip)]
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
     pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
+    usb: Box<Link<Device>>,
     pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
     adc: crate::adc::Adc,
     pub(crate) pwr: Pwr,
@@ -131,6 +137,7 @@ impl Stm32l476Bus {
             debug_hold: false,
             last_watchdog_reset: None,
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::L4),
+            usb: Box::new(Link::new(Device::new(Instance::L476Fs), false)),
             wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::L4),
             rcc,
             pwr: Pwr::default(),
@@ -171,6 +178,7 @@ impl Stm32l476Bus {
         bus.watchdog_options = self.watchdog_options;
         bus.adc.reset(now);
         bus.adc.inputs = self.adc.inputs;
+        bus.inherit_usb(self);
         bus.rcc.inherit(&self.rcc, cause);
         std::mem::swap(&mut bus.dbg, &mut self.dbg);
         bus.flash = std::mem::take(&mut self.flash);
@@ -260,6 +268,7 @@ impl Stm32l476Bus {
             .next_event()
             .into_iter()
             .chain(self.iwdg.deadline().map(Tick))
+            .chain(self.usb.due)
             .chain(self.wwdg.deadline().map(Tick))
             .chain(self.pwr.next_event())
             .chain(self.adc.next_event())
@@ -293,6 +302,10 @@ impl Stm32l476Bus {
         while let Some(t) = self.next_event().filter(|&t| t <= now) {
             let dma_due = self.dma_deadline() == Some(t);
             self.now = t;
+            if self.usb.due == Some(t) {
+                self.usb.step();
+                self.schedule_usb();
+            }
             self.sync_timers();
             self.deadline.set(None);
             // A frame ending on a PWM edge belongs to the old selection.
@@ -320,6 +333,7 @@ impl Stm32l476Bus {
                 self.service_dma();
             }
             if clock_event {
+                self.schedule_usb();
                 self.dirty.rcc = true;
                 self.refresh_serial();
                 if self.clocks() != clocks {
@@ -562,6 +576,10 @@ impl Stm32l476Bus {
 }
 impl RestoreState for Stm32l476Bus {
     fn validate_restored(&self) -> Result<(), StateError> {
+        self.usb.host.validate_restored()?;
+        if !self.usb.device.valid_for(Instance::L476Fs) {
+            return Err(StateError::InvalidState("OTG_FS".into()));
+        }
         self.validate_links()?;
         for c in &self.cselr {
             c.validate_restored()?;
@@ -611,6 +629,8 @@ impl RestoreState for Stm32l476Bus {
         for t in &mut self.tim {
             t.rebuild_caches();
         }
+        self.usb.host.rebuild_caches();
+        self.schedule_usb();
         self.links.rebuild_port_caches();
         self.refresh_links();
         self.rebuild_timer_cache();
