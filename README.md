@@ -89,19 +89,19 @@ For pinouts, LEDs, buttons and serial ports, see
 | Cycle counter (DWT) | · | · | ❌ | · | ✅ | ✅ | ✅ | ✅ | · | ✅ |
 | MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · | ✅ |
 | TrustZone | · | · | 🟡 | · | · | · | · | · | · | · |
-| GPIO | ✅ | [🟡](docs/mcu.md#gpio-on-the-rp2040-and-rp2350 "PADS_BANK0 pulls ✅ · IO_IRQ_BANK0 ✅ · IO_IRQ_QSPI ❌") | [🟡](docs/mcu.md#gpio-on-the-rp2040-and-rp2350 "PADS_BANK0 pulls ✅ · IO_IRQ_BANK0 ✅ · IO_IRQ_QSPI ❌") | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| GPIO | ✅ | [🟡](docs/mcu.md#gpio "PADS_BANK0 pulls ✅ · IO_IRQ_BANK0 ✅ · IO_IRQ_QSPI ❌") | [🟡](docs/mcu.md#gpio "PADS_BANK0 pulls ✅ · IO_IRQ_BANK0 ✅ · IO_IRQ_QSPI ❌") | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | UART | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
-| [SPI](docs/connecting.md#spi-and-i2c-components) | ✅ | [🟡](docs/mcu.md#spi-on-the-rp2040-and-rp2350) | [🟡](docs/mcu.md#spi-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
-| [I2C](docs/connecting.md#spi-and-i2c-components) | 🟡 | [🟡](docs/mcu.md#i2c-on-the-rp2040-and-rp2350) | [🟡](docs/mcu.md#i2c-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
+| [SPI](docs/connecting.md#spi-and-i2c-components) | ✅ | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
+| [I2C](docs/connecting.md#spi-and-i2c-components) | 🟡 | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
-| ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
-| DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡](docs/mcu.md#stm32) | · | · |
-| RAMECC | · | · | · | · | · | · | · | [🟡](docs/mcu.md#stm32) | · | · |
-| RTC backup registers | · | · | · | ❌ | ❌ | ❌ | ❌ | [🟡](docs/mcu.md#stm32) | · | · |
-| DMA | · | [🟡](docs/mcu.md#rp2040) | [🟡](docs/mcu.md#rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | ❌ |
+| ADC | [🟡](docs/mcu.md#atmega328p) | ✅ | ✅ | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | ❌ | ❌ |
+| DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡](docs/mcu.md#adc-and-dac) | · | · |
+| RAMECC | · | · | · | · | · | · | · | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
+| RTC backup registers | · | · | · | ❌ | ❌ | ❌ | ❌ | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
+| DMA | · | [🟡](docs/mcu.md#dma-and-pio) | [🟡](docs/mcu.md#dma-and-pio) | ✅ | ✅ | 🟡 | ✅ | 🟡 | 🟡 | ❌ |
 | PIO | · | ✅ | ✅ | · | · | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ | · | · |
-| Flash controller | ✅ | 🟡 | 🟡 | [🟡](docs/mcu.md#stm32) | [🟡](docs/mcu.md#stm32) | [🟡](docs/mcu.md#stm32) | [🟡](docs/mcu.md#stm32) | ✅ | ❌ | ❌ |
+| Flash controller | ✅ | 🟡 | 🟡 | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | ❌ | ❌ |
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
 | Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ | ❌ |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
