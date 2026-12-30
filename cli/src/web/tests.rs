@@ -155,6 +155,7 @@ fn a_pruned_stream_stays_truncated_for_every_client() {
     assert_eq!(rtt.len(), TAIL);
     let mut late = web.hub.join(2);
     let mut streams: [&[u8]; 10] = [b""; 10];
+    streams[0] = b"uart";
     streams[RTT] = &rtt;
     web.publish(&board, &streams, None);
     for rx in [&mut first, &mut late] {
@@ -166,6 +167,41 @@ fn a_pruned_stream_stays_truncated_for_every_client() {
         assert_eq!(v["truncated"][RTT], true);
         assert_eq!(v["truncated"][RTT + 1], false);
     }
+}
+#[test]
+fn pruning_does_not_interrupt_a_client_that_keeps_up() {
+    let mut cursor = Cursor::default();
+    assert!(cursor.cut(&[b"uart", &[7; 100]], false).snapshot);
+    cursor.pruned(1, 90);
+    let next = cursor.cut(&[b"uart1", &[7; 12]], false);
+    assert!(!next.snapshot);
+    assert_eq!(next.data, [&b"1"[..], &[7; 2]]);
+    cursor.pruned(1, 13);
+    assert!(cursor.cut(&[b"uart1", b""], false).snapshot);
+}
+#[test]
+fn a_project_brings_its_controls_and_positions() {
+    use crate::{Cli, Commands};
+    use clap::Parser;
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/press");
+    let Commands::Run(mut args) = Cli::try_parse_from(["mimop", "run", "--web", "x.elf"])
+        .unwrap()
+        .command
+    else {
+        unreachable!()
+    };
+    let text = std::fs::read_to_string(format!("{dir}/mimop.toml"))
+        .unwrap()
+        .replace("[scenario]", "position = { x = 9, y = -4 }\n[scenario]");
+    let p = mimop_project::parse(&text, |_, f| Ok(f.to_owned())).unwrap();
+    args.project_view = Some((p.name.clone(), p.arrangement()));
+    args.component = p.components.into_iter().map(|(_, c)| c).collect();
+    let board = mimop_rp_pico::PicoSystem::new();
+    let v = metadata(&board, "id", "rp-pico", None, &args);
+    let spec = "button,pin=GP2,name=Press,active=high";
+    assert_eq!(v["config"]["controlPins"], json!({"GP2":2}));
+    assert_eq!(v["project"]["name"], "Press a button on GP2");
+    assert_eq!(v["project"]["at"][spec], json!({"x":9.0,"y":-4.0}));
 }
 #[test]
 fn a_client_can_join_a_run_that_has_ended() {

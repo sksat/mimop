@@ -1,6 +1,8 @@
 use super::*;
+use crate::run::RunArgs;
 use axum::extract::ws::Message;
 use mimop_core::board::{LedStates, MmioPolicy};
+use mimop_core::component::ComponentSpec;
 
 pub const LIMIT: usize = 16384;
 pub const TAIL: usize = 32768;
@@ -118,10 +120,14 @@ impl Cursor {
     pub fn reset(&mut self) {
         self.offsets.clear()
     }
-    /// The run dropped the beginning of a stream, so the offsets are void.
-    pub fn pruned(&mut self, lost: u32) {
-        self.lost = lost;
-        self.reset()
+    /// The run dropped the beginning of a stream. Only a client that had not
+    /// read this far needs a new snapshot.
+    pub fn pruned(&mut self, stream: usize, dropped: usize) {
+        self.lost |= 1 << stream;
+        match self.offsets.get_mut(stream) {
+            Some(at) if *at >= dropped => *at -= dropped,
+            _ => self.reset(),
+        }
     }
     pub fn cut<'a>(&mut self, streams: &[&'a [u8]], force: bool) -> Cut<'a> {
         let snapshot = force
@@ -168,9 +174,26 @@ pub fn metadata(
     id: &str,
     name: &str,
     firmware: Option<&str>,
-    components: Vec<String>,
-    rtt: bool,
+    args: &RunArgs,
 ) -> Value {
+    let components: Vec<_> = args.component.iter().map(ToString::to_string).collect();
+    let mut control_pins = json!({});
+    for component in &args.component {
+        if let ComponentSpec::Button(c) | ComponentSpec::Joystick(c) = component {
+            for (_, label) in &c.pins {
+                if let Some(pin) = b.pin_by_name(label) {
+                    control_pins[label] = json!(pin);
+                }
+            }
+        }
+    }
+    let project = args.project_view.as_ref().map(|(name, at)| {
+        let at: serde_json::Map<_, _> = at
+            .iter()
+            .map(|(key, p)| (key.clone(), json!({"x":p.x,"y":p.y})))
+            .collect();
+        json!({"name":name,"at":at})
+    });
     let mut rom = Value::Null;
     if let Some(soc) = b.as_rp2040()
         && let mimop_rp2040::bootrom::BootMode::RomFlash(r) = soc.boot_mode()
@@ -203,8 +226,8 @@ pub fn metadata(
     live["components"] = json!(components);
     json!({
     "sessionId":id, "firmware":firmware, "loaded":true,
-    "board":name.trim_start_matches("rp-"), "rtt":rtt,
-    "config":{"components":components,"bootRom":rom}, "live":live
+    "board":name.trim_start_matches("rp-"), "rtt":args.rtt, "project":project,
+    "config":{"components":components,"controlPins":control_pins,"bootRom":rom}, "live":live
     })
 }
 pub fn state(

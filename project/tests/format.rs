@@ -38,6 +38,10 @@ seed=9"
     );
     assert_eq!(p.positions["main"].x, -50.0);
     assert_eq!(p.positions["key"].y, 2.5);
+    let at = p.arrangement();
+    assert_eq!(at.len(), 2);
+    assert_eq!(at["board"].x, -50.0);
+    assert_eq!(at[&p.components[0].1.to_string()].y, 2.5);
 }
 
 #[test]

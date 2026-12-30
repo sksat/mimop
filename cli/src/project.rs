@@ -53,6 +53,7 @@ pub fn resolve(args: &mut RunArgs) -> Result<(), String> {
         inside(&root, &root.join(name))
     })
     .map_err(|e| format!("{}: {e}", root.display()))?;
+    args.project_view = Some((project.name.clone(), project.arrangement()));
     let config = project.board;
     let board =
         Board::from_str(&config.kind, false).map_err(|e| format!("mimop.toml boards.type: {e}"))?;

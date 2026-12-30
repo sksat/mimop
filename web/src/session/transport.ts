@@ -36,6 +36,7 @@ export type ConnectSnapshot = Fields<"state"> & Fields<"init_done"> & Fields<"bo
     sequence: number;
     board: import("../wasm").Board;
     firmware: string | null;
+    project?: { name: string; at: Record<string, { x: number; y: number }> } | null;
     loaded: boolean;
     resetAvailable: boolean;
     frame: DisplayFrame | null;

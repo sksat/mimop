@@ -96,10 +96,11 @@ impl Web {
     /// Keep the history of an RTT channel at a bounded size.
     pub fn bound(&mut self, channel: usize, stream: &mut Vec<u8>) {
         if stream.len() > TAIL * 2 {
-            stream.drain(..stream.len() - TAIL);
+            let dropped = stream.len() - TAIL;
+            stream.drain(..dropped);
             self.hub.lost |= 1 << (RTT + channel);
             for peer in self.hub.peers.values_mut() {
-                peer.cursor.pruned(self.hub.lost);
+                peer.cursor.pruned(RTT + channel, dropped);
             }
         }
     }
@@ -120,12 +121,7 @@ impl Web {
             .as_ref()
             .and_then(|p| p.file_name())
             .and_then(|p| p.to_str());
-        let components = args
-            .component
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>();
-        let meta = metadata(b, &id, name, firmware, components, args.rtt);
+        let meta = metadata(b, &id, name, firmware, args);
         Ok(Some(Self {
             hub: Hub::default(),
             rx,

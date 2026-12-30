@@ -226,6 +226,12 @@ pub struct RunArgs {
     pub component: Vec<mimop_core::component::ComponentSpec>,
     #[arg(skip)]
     pub project_ids: Vec<String>,
+    /// Name and drawing positions of the project, for browsers.
+    #[arg(skip)]
+    pub project_view: Option<(
+        String,
+        std::collections::BTreeMap<String, mimop_project::Position>,
+    )>,
 
     /// Board to emulate
     #[arg(long, value_enum)]

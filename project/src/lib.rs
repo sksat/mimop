@@ -17,6 +17,20 @@ pub struct Project<F> {
     pub positions: BTreeMap<String, Position>,
 }
 
+impl<F> Project<F> {
+    /// Positions by what a drawing knows: "board", or the text of a component.
+    pub fn arrangement(&self) -> BTreeMap<String, Position> {
+        let components = self
+            .components
+            .iter()
+            .map(|(id, spec)| (id, spec.to_string()));
+        std::iter::once((&self.board.id, "board".to_owned()))
+            .chain(components)
+            .filter_map(|(id, key)| Some((key, *self.positions.get(id)?)))
+            .collect()
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {

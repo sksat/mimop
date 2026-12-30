@@ -13,7 +13,7 @@ fn project_json_preserves_order_and_positions() {
 fn project_json(text: &str) -> Result<serde_json::Value, String> {
     use serde_json::json;
     let p = mimop_project::parse(text, |_, path| Ok(path.to_owned()))?;
-    let board = p.board;
+    let board = &p.board;
     if board.load_addr.is_some()
         || board.revision.is_some()
         || !board.errata.is_empty()
@@ -22,22 +22,12 @@ fn project_json(text: &str) -> Result<serde_json::Value, String> {
     {
         return Err("This project needs board settings unavailable in the browser.".into());
     }
-    let mut at = serde_json::Map::new();
-    let mut place = |id: &str, key: &str| {
-        if let Some(pt) = p.positions.get(id) {
-            at.insert(key.into(), json!({"x":pt.x,"y":pt.y}));
-        }
-    };
-    place(&board.id, "board");
-    let specs: Vec<_> = p
-        .components
-        .iter()
-        .map(|(id, spec)| {
-            let spec = spec.to_string();
-            place(id, &spec);
-            spec
-        })
+    let at: serde_json::Map<_, _> = p
+        .arrangement()
+        .into_iter()
+        .map(|(key, pt)| (key, json!({"x":pt.x,"y":pt.y})))
         .collect();
+    let specs: Vec<_> = p.components.iter().map(|(_, s)| s.to_string()).collect();
     Ok(json!({
         "title":p.name, "description":p.description.unwrap_or_default(),
         "boards":[board.kind], "file":p.firmware,
