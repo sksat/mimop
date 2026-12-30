@@ -36,9 +36,9 @@
             "dependsOrder": "sequence"
         },
         {
-            "label": "mimop: Start BMP Server",
+            "label": "mimop: Start Glasgow Server",
             "type": "shell",
-            "command": "cargo run -p mimop-cli -- run ${workspaceFolder}/target/thumbv6m-none-eabi/release/rp2040-rtt-hello --bmp 4444",
+            "command": "cargo run -p mimop-cli -- run ${workspaceFolder}/target/thumbv6m-none-eabi/release/rp2040-rtt-hello --probe-port 4444",
             "options": {
                 "cwd": "${workspaceFolder}/../.."
             },
@@ -50,15 +50,15 @@
                 "background": {
                     "activeOnStart": true,
                     "beginsPattern": "^Compiling",
-                    "endsPattern": "BMP: connect with:"
+                    "endsPattern": "Glasgow: waiting for connection on"
                 }
             }
         },
         {
-            "label": "mimop: Build & Start BMP Server",
+            "label": "mimop: Build & Start Glasgow Server",
             "dependsOn": [
                 "mimop: Build Firmware",
-                "mimop: Start BMP Server"
+                "mimop: Start Glasgow Server"
             ],
             "dependsOrder": "sequence"
         }

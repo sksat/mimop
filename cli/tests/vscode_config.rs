@@ -108,9 +108,9 @@ fn gdb_background_pattern_matches_server_output() {
 }
 
 #[test]
-fn bmp_background_pattern_matches_server_output() {
+fn glasgow_background_pattern_matches_server_output() {
     let tasks = parse_json("tasks.json");
-    let bmp_task = tasks["tasks"]
+    let glasgow_task = tasks["tasks"]
         .as_array()
         .unwrap()
         .iter()
@@ -118,18 +118,15 @@ fn bmp_background_pattern_matches_server_output() {
             t["label"]
                 .as_str()
                 .unwrap_or("")
-                .contains("Start BMP Server")
+                .contains("Start Glasgow Server")
         })
-        .expect("missing BMP server task");
+        .expect("missing Glasgow server task");
 
-    let ends = bmp_task["problemMatcher"]["background"]["endsPattern"]
+    let ends = glasgow_task["problemMatcher"]["background"]["endsPattern"]
         .as_str()
         .unwrap();
 
-    // Must match the banner in soc/rp2040/src/bmp_server.rs:
-    //   eprintln!("BMP: connect with: probe-rs run --probe ...");
-    let actual_output =
-        "BMP: connect with: probe-rs run --probe 1d50:6018:127.0.0.1:4444 firmware.elf";
+    let actual_output = "Glasgow: waiting for connection on 127.0.0.1:4444...";
     assert!(
         actual_output.contains(ends),
         "endsPattern {:?} does not match actual output {:?}",
@@ -178,7 +175,7 @@ fn gdb_port_consistent_between_launch_and_tasks() {
 }
 
 #[test]
-fn bmp_port_consistent_between_launch_and_tasks() {
+fn glasgow_port_consistent_between_launch_and_tasks() {
     let launch = parse_json("launch.json");
     let tasks = parse_json("tasks.json");
 
@@ -195,7 +192,7 @@ fn bmp_port_consistent_between_launch_and_tasks() {
         .next_back()
         .unwrap();
 
-    let bmp_task = tasks["tasks"]
+    let glasgow_task = tasks["tasks"]
         .as_array()
         .unwrap()
         .iter()
@@ -203,23 +200,17 @@ fn bmp_port_consistent_between_launch_and_tasks() {
             t["label"]
                 .as_str()
                 .unwrap_or("")
-                .contains("Start BMP Server")
+                .contains("Start Glasgow Server")
         })
         .unwrap();
-    let cmd = bmp_task["command"].as_str().unwrap();
+    let cmd = glasgow_task["command"].as_str().unwrap();
 
     assert!(
-        cmd.contains(&format!("--bmp {}", port)),
-        "BMP task command {:?} should use port {} from launch.json",
+        cmd.contains(&format!("--probe-port {}", port)),
+        "Glasgow task command {:?} should use port {} from launch.json",
         cmd,
         port
     );
-}
-
-#[test]
-fn chip_yaml_exists_in_example() {
-    let chip = example_dir().join("mimop-bmp-chip.yaml");
-    assert!(chip.exists(), "missing {}", chip.display());
 }
 
 #[test]
@@ -234,32 +225,21 @@ fn example_firmware_builds() {
     assert!(memory_x.exists(), "missing memory.x");
 }
 
-/// memory.x FLASH origin must fall within a region defined in chip YAML.
-/// If they diverge, breakpoints won't resolve (DWARF addresses won't match
-/// what probe-rs expects from the memory map).
 #[test]
-fn memory_x_flash_origin_matches_chip_yaml() {
-    let memory_x = std::fs::read_to_string(example_dir().join("memory.x")).expect("read memory.x");
-    let chip_yaml =
-        std::fs::read_to_string(example_dir().join("mimop-bmp-chip.yaml")).expect("read chip yaml");
-
-    // Parse FLASH origin from memory.x: "FLASH : ORIGIN = 0x10000000"
-    let flash_origin = memory_x
-        .lines()
-        .find(|l| l.contains("FLASH") && l.contains("ORIGIN"))
-        .and_then(|l| {
-            l.split("0x")
-                .nth(1)
-                .and_then(|s| u32::from_str_radix(s.split(',').next().unwrap().trim(), 16).ok())
-        })
-        .expect("cannot parse FLASH ORIGIN from memory.x");
-
-    // chip YAML should have a Ram region that contains the flash origin
+fn stock_rp2040() {
+    let launch = parse_json("launch.json");
+    let config = launch["configurations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["type"] == "probe-rs-debug")
+        .unwrap();
+    assert_eq!(config["chip"], "RP2040");
+    assert!(config.get("chipDescriptionPath").is_none());
     assert!(
-        chip_yaml.contains(&format!("0x{:08X}", flash_origin))
-            || chip_yaml.contains(&format!("0x{:x}", flash_origin)),
-        "FLASH ORIGIN {:#010x} not found in chip YAML memory map. \
-         Breakpoints will fail because DWARF addresses won't match probe-rs memory map.",
-        flash_origin,
+        config["probe"]
+            .as_str()
+            .unwrap()
+            .starts_with("20b7:9db1:tcp:127.0.0.1:")
     );
 }

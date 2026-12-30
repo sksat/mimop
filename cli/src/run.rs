@@ -405,7 +405,7 @@ pub struct RunArgs {
 
     /// Start GDB RSP server on the given port (e.g. --gdb 1234).
     /// The emulator will wait for a GDB connection before executing.
-    /// Supported on pico, xiao-rp2040, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi.
+    /// Supported on pico, xiao-rp2040, pico2, xiao-rp2350, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi.
     #[arg(long)]
     pub gdb: Option<u16>,
 
@@ -423,7 +423,7 @@ pub struct RunArgs {
 
     #[arg(
         long,
-        help = "Start BMP remote server on the given port. probe-rs connects via: probe-rs run --probe 1d50:6018:127.0.0.1:<PORT> firmware.elf Supported on pico, xiao-rp2040, blue-pill, nucleo-g071rb, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-h743zi2 and nucleo-h753zi"
+        help = "Serve legacy Black Magic Probe clients on RP2040 and STM32 boards. Use --probe-port for probe-rs."
     )]
     pub bmp: Option<u16>,
     /// Serve Glasgow SWD for stock probe-rs on localhost.
@@ -549,7 +549,7 @@ pub trait CliBoard: BoardTrait + BoardInput + BoardSignals + SaveState {
     }
 
     fn gdb_session(&mut self, _endpoint: debug::Endpoint<'_>) -> Result<(), String> {
-        Err("--gdb is only supported on pico, xiao-rp2040, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi".into())
+        Err("--gdb is only supported on pico, xiao-rp2040, pico2, xiao-rp2350, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi".into())
     }
 
     fn bmp_session(

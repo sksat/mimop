@@ -124,8 +124,7 @@ impl<'a> Endpoint<'a> {
         } else {
             "1d50:6018"
         };
-        let mut command =
-            format!("probe-rs run --probe {selector}:127.0.0.1:{port} --protocol swd");
+        let command = format!("probe-rs run --probe {selector}:127.0.0.1:{port} --protocol swd");
         let chip = match self.board {
             Board::NucleoF411re => "STM32F411RETx",
             Board::NucleoF446re => "STM32F446RETx",
@@ -136,13 +135,6 @@ impl<'a> Endpoint<'a> {
             Board::NucleoH753zi => "STM32H753ZITx",
             Board::Pico2 | Board::XiaoRp2350 if self.glasgow => "RP235x",
             Board::Pico | Board::XiaoRp2040 if self.glasgow => "RP2040",
-            Board::Pico | Board::XiaoRp2040 => {
-                command
-                    .push_str(" --chip-description-path mimop-bmp-chip.yaml --chip mimop-rp2040 ");
-                command.push_str(&path);
-                command.push_str("\n  https://github.com/sksat/mimop/blob/main/docs/debugging.md#probe-rs-and-humility");
-                return Some(command);
-            }
             _ => return None,
         };
         Some(format!("{command} --chip {chip} {path}"))
@@ -204,10 +196,18 @@ mod tests {
                 )
             );
         }
-        for board in [Board::Pico, Board::XiaoRp2040] {
+        for (board, chip) in [
+            (Board::Pico, "RP2040"),
+            (Board::XiaoRp2040, "RP2040"),
+            (Board::Pico2, "RP235x"),
+            (Board::XiaoRp2350, "RP235x"),
+        ] {
+            assert!(endpoint(board).bmp(2345).is_none());
             assert_eq!(
-                endpoint(board).bmp(2345).unwrap(),
-                "probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd --chip-description-path mimop-bmp-chip.yaml --chip mimop-rp2040 fw.elf\n  https://github.com/sksat/mimop/blob/main/docs/debugging.md#probe-rs-and-humility"
+                endpoint(board).glasgow(true).bmp(2345).unwrap(),
+                format!(
+                    "probe-rs run --probe 20b7:9db1:tcp:127.0.0.1:2345 --protocol swd --chip {chip} fw.elf"
+                )
             );
         }
     }

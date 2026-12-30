@@ -2,15 +2,14 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "mimop: probe-rs (BMP)",
+            "name": "mimop: probe-rs (Glasgow)",
             "type": "probe-rs-debug",
             "request": "launch",
             "cwd": "${workspaceFolder}",
-            "chip": "mimop-rp2040",
-            "probe": "1d50:6018:127.0.0.1:4444",
+            "chip": "RP2040",
+            "probe": "20b7:9db1:tcp:127.0.0.1:4444",
             "wireProtocol": "Swd",
-            "chipDescriptionPath": "${workspaceFolder}/mimop-bmp-chip.yaml",
-            "preLaunchTask": "mimop: Build & Start BMP Server",
+            "preLaunchTask": "mimop: Build & Start Glasgow Server",
             "coreConfigs": [
                 {
                     "programBinary": "${workspaceFolder}/target/thumbv6m-none-eabi/release/rp2040-rtt-hello",
