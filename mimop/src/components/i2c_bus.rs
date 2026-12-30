@@ -149,3 +149,6 @@ impl crate::state::RestoreState for I2cBus {
 }
 #[cfg(test)]
 mod tests;
+
+mod external;
+pub use external::External;

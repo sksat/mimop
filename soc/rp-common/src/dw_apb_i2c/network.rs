@@ -3,7 +3,7 @@ use super::*;
 use mimop::board_io::{I2cResult, I2cTransfer, InputError};
 use mimop::components::i2c_bus::{
     Event::{self, *},
-    I2cBus, Owner, Reply,
+    External, I2cBus, Owner, Reply,
 };
 use serde::{Deserialize, Serialize};
 
@@ -26,13 +26,6 @@ struct Line {
     reading: bool,
     abort: u32,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct External {
-    request: I2cTransfer,
-    output: I2cResult,
-    written: usize,
-}
-
 impl Network {
     pub fn wire(&mut self, pins: [u8; 4]) -> Result<(), InputError> {
         if pins
@@ -274,7 +267,7 @@ impl Line {
         }
     }
 }
-mod external;
+
 mod master;
 mod wiring;
 impl mimop::state::RestoreState for Network {

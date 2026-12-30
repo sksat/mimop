@@ -1,11 +1,14 @@
 use super::*;
+use crate::board_io::{I2cResult, I2cTransfer};
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct External {
+    pub request: I2cTransfer,
+    pub output: I2cResult,
+    pub written: usize,
+}
+
 impl External {
-    pub(super) fn advance(
-        &mut self,
-        reading: &mut bool,
-        event: Event,
-        reply: Reply,
-    ) -> Option<Event> {
+    pub fn advance(&mut self, reading: &mut bool, event: Event, reply: Reply) -> Option<Event> {
         let x = &self.request;
         match event {
             Start | Restart => Some(Address(x.address, *reading)),
