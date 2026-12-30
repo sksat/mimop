@@ -71,6 +71,7 @@ impl Stm32l476Bus {
         (kernel, self.rcc.gate(en, b) && kernel != 0)
     }
     pub(super) fn bind_serial_clocks(&mut self, refresh: bool) {
+        self.usart_events.invalidate_all();
         for id in UsartId::ALL {
             let listening = self.listening(id);
             let (kernel, enabled) = self.serial_clock(id);
@@ -103,6 +104,7 @@ impl Stm32l476Bus {
         }
         self.links.stopped_ticks += now.0 - self.now.0;
         self.pwr.skip_stop(now.0 - self.now.0);
+        self.timer_cache.events.invalidate_all();
         for id in self.timer_cache.enabled {
             self.tim[id.index()].resume_clock(now);
         }

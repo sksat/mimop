@@ -168,6 +168,7 @@ impl Stm32l476Bus {
             Target::Tim(id) => {
                 let (value, changed) = self.tim[id.index()].read_with_change(off, self.now);
                 if changed {
+                    self.timer_cache.events.invalidate(1 << id.index());
                     self.dirty.tim.insert(id);
                     self.deadline.set(None);
                 }
@@ -222,6 +223,7 @@ impl Stm32l476Bus {
                 return Ok(());
             }
             if let Some(i) = Self::flash_offset(address) {
+                self.dirty.flash = true;
                 self.programmer.store(
                     i,
                     width_bytes(width) as usize,
@@ -270,6 +272,7 @@ impl Stm32l476Bus {
             Target::Dbg(0) => {}
             Target::Dbg(i) => self.dbg[i - 1] = merge(self.dbg[i - 1], v, lanes, DBG_MASKS[i - 1]),
             Target::FlashIf => {
+                self.dirty.flash = true;
                 if let Some(reason) = self.programmer.write(
                     off,
                     v,
@@ -326,6 +329,7 @@ impl Stm32l476Bus {
                 self.access_i2c(id, off, lanes, Some(v));
             }
             Target::Usart(id) => {
+                self.usart_events.invalidate(1 << id.index());
                 self.dirty.usart(id);
                 let u = &mut self.usart[id.index()];
                 u.write(off, v, lanes, self.now);

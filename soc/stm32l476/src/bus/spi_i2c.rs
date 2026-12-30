@@ -12,7 +12,7 @@ pub(super) struct Links {
     pub(super) spi: [Spi; 3],
     pub(super) i2c: [I2c; 3],
     #[serde(skip)]
-    deadline: Option<Tick>,
+    events: Deadlines<6>,
     #[serde(skip)]
     has_routes: bool,
     #[serde(skip)]
@@ -27,7 +27,7 @@ impl Links {
         Self {
             spi: SpiId::ALL.map(Spi::new),
             i2c: Default::default(),
-            deadline: None,
+            events: Default::default(),
             cs: Default::default(),
             has_routes: false,
             spi_ports: Default::default(),
@@ -41,7 +41,14 @@ impl Links {
         self.rebuild_port_caches();
     }
     fn refresh_deadline(&mut self) {
-        self.deadline = self.earliest_phase();
+        self.events.invalidate_all();
+        self.events.refresh(|i| {
+            if i < 3 {
+                self.spi[i].next_event()
+            } else {
+                self.i2c[i - 3].next_event()
+            }
+        });
     }
     fn earliest_phase(&self) -> Option<Tick> {
         self.spi
@@ -51,7 +58,11 @@ impl Links {
             .min()
     }
     pub(super) fn deadline(&self) -> Option<Tick> {
-        self.deadline?.0.checked_add(self.stopped_ticks).map(Tick)
+        self.events
+            .next()?
+            .0
+            .checked_add(self.stopped_ticks)
+            .map(Tick)
     }
     pub(super) fn rebuild_port_caches(&mut self) {
         self.has_routes = self.spi_ports.iter().any(SpiPort::has_routes)
@@ -231,20 +242,29 @@ impl Stm32l476Bus {
         self.links.i2c[i].sync(now, &mut self.links.i2c_ports[i]);
     }
     pub(super) fn sync_due_links(&mut self) {
-        if self.links.deadline.is_none_or(|t| t > self.link_time()) {
+        if self
+            .links
+            .events
+            .next()
+            .is_none_or(|t| t > self.link_time())
+        {
             return;
         }
         let now = self.link_time();
         for i in 0..3 {
             if self.links.spi[i].next_event().is_some_and(|t| t <= now) {
                 self.sync_spi(i);
+                self.links.events.update(i, self.links.spi[i].next_event());
+                self.dirty.links |= 1 << i;
             }
             if self.links.i2c[i].next_event().is_some_and(|t| t <= now) {
                 self.sync_i2c(i);
+                self.links
+                    .events
+                    .update(3 + i, self.links.i2c[i].next_event());
+                self.dirty.links |= 1 << (3 + i);
             }
         }
-        self.dirty.links();
-        self.links.refresh_deadline();
     }
     pub(super) fn reset_links(&mut self, off: u32, reset: u32) {
         let held =
@@ -279,14 +299,19 @@ impl Stm32l476Bus {
         }
         self.links.refresh_deadline();
     }
-    pub(super) fn sample_links(&self, nvic: &mut Nvic) {
-        for id in SpiId::ALL {
-            nvic.set_line(
-                id.irq(),
-                self.clocked(id.gate()) && self.links.spi[id.index()].irq_line(),
-            );
-        }
-        for id in I2cId::ALL {
+    pub(super) fn sample_links(&self, nvic: &mut Nvic, mut dirty: u8) {
+        while dirty != 0 {
+            let i = dirty.trailing_zeros() as usize;
+            dirty &= dirty - 1;
+            if i < 3 {
+                let id = SpiId::ALL[i];
+                nvic.set_line(
+                    id.irq(),
+                    self.clocked(id.gate()) && self.links.spi[id.index()].irq_line(),
+                );
+                continue;
+            }
+            let id = I2cId::ALL[i - 3];
             let i2c = &self.links.i2c[id.index()];
             let enabled = self.clocked(id.gate());
             nvic.set_line(id.ev_irq(), enabled && i2c.ev_irq_line());
@@ -302,7 +327,7 @@ impl Stm32l476Bus {
     ) -> u32 {
         let now = self.link_time();
         self.sync_spi(id.index());
-        self.dirty.links();
+        self.dirty.links |= 1 << id.index();
         self.deadline.set(None);
         let spi = &mut self.links.spi[id.index()];
         let result = if let Some(v) = value {
@@ -315,7 +340,7 @@ impl Stm32l476Bus {
         } else {
             spi.read_lanes(off, lanes, now)
         };
-        self.links.refresh_deadline();
+        self.links.events.update(id.index(), spi.next_event());
         result
     }
     pub(super) fn access_i2c(
@@ -328,7 +353,7 @@ impl Stm32l476Bus {
         let now = self.link_time();
         self.sync_i2c(id.index());
         if value.is_some() || off == crate::i2c::reg::RXDR {
-            self.dirty.links();
+            self.dirty.links |= 1 << (3 + id.index());
             self.deadline.set(None);
         }
         let i2c = &mut self.links.i2c[id.index()];
@@ -342,7 +367,7 @@ impl Stm32l476Bus {
         } else {
             i2c.read(off, now)
         };
-        self.links.refresh_deadline();
+        self.links.events.update(3 + id.index(), i2c.next_event());
         result
     }
     pub(super) fn validate_links(&self) -> Result<(), StateError> {

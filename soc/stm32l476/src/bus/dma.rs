@@ -29,7 +29,7 @@ impl Stm32l476Bus {
         }
     }
     pub(super) fn write_dma(&mut self, d: usize, off: u32, v: u32, lanes: u32) {
-        self.dirty.dma = true;
+        self.dirty.dma |= 1 << d;
         if off >= CHANNEL_BASE
             && (off - CHANNEL_BASE).is_multiple_of(CHANNEL_STRIDE)
             && lanes & EN != 0
@@ -97,8 +97,11 @@ impl Stm32l476Bus {
         }
         self.timer_requests.clear();
     }
-    pub(super) fn sample_dma(&self, nvic: &mut Nvic) {
+    pub(super) fn sample_dma(&self, nvic: &mut Nvic, dirty: u8) {
         for (d, irqs) in dma_map::IRQ.into_iter().enumerate() {
+            if dirty & (1 << d) == 0 {
+                continue;
+            }
             for (ch, irq) in irqs.into_iter().enumerate() {
                 nvic.set_line(irq, self.rcc.gate(AHB1ENR, d as u8) && self.dma[d].irq(ch));
             }
@@ -151,7 +154,7 @@ impl ChannelDmaPort<7> for Stm32l476Bus {
         self.write(address, width(n), v).map_err(|_| DmaPortError)
     }
     fn dma_irq_dirty(&mut self) {
-        self.dirty.dma = true;
+        self.dirty.dma = 3;
     }
     fn transfer_complete(&mut self, d: usize, ch: usize) {
         if self.dma[d].read(CHANNEL_BASE + ch as u32 * CHANNEL_STRIDE) & MEM2MEM == 0

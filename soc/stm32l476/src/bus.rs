@@ -2,6 +2,7 @@
 mod dma;
 mod irq;
 use irq::Dirty;
+use mimop_stm32_common::boundary::{Deadlines, earliest, sample_lines};
 use timers::{TimerCache, TimerSet};
 mod power;
 mod serial;
@@ -77,6 +78,8 @@ pub struct Stm32l476Bus {
     read_generation: u64,
     #[serde(skip)]
     deadline: Cell<Option<Option<Tick>>>,
+    #[serde(skip)]
+    usart_events: Deadlines<4>,
 }
 /// Each host mutation is a sampling boundary, even between CPU instructions.
 pub struct GpioMut<'a> {
@@ -164,6 +167,7 @@ impl Stm32l476Bus {
             dirty: Dirty::all(),
             read_generation: 0,
             deadline: Cell::new(None),
+            usart_events: Default::default(),
         };
         bus.adc.set_clock(false, bus.now);
         bus.refresh_serial();
@@ -245,6 +249,7 @@ impl Stm32l476Bus {
     }
     pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
         self.deadline.set(None);
+        self.usart_events.invalidate(1 << id.index());
         self.dirty.usart(id);
         let u = &mut self.usart[id.index()];
         u.sync(self.now);
@@ -265,6 +270,7 @@ impl Stm32l476Bus {
         if self.power.stopped() {
             return self.stop_deadline();
         }
+        self.usart_events.refresh(|i| self.usart[i].next_event());
         let deadline = self
             .rcc
             .next_event()
@@ -277,7 +283,7 @@ impl Stm32l476Bus {
             .chain(self.adc.next_event())
             .chain(self.dma_deadline())
             .chain(self.timer_deadline())
-            .chain(self.usart.iter().filter_map(Usart::next_event))
+            .chain(self.usart_events.next())
             .chain(self.links.deadline())
             .min();
         self.deadline.set(Some(deadline));
@@ -309,7 +315,10 @@ impl Stm32l476Bus {
                 self.usb.step();
                 self.schedule_usb();
             }
-            self.programmer.complete(t, &mut self.flash);
+            if self.programmer.deadline() == Some(t) {
+                self.programmer.complete(t, &mut self.flash);
+                self.dirty.flash = true;
+            }
             self.sync_timers();
             self.deadline.set(None);
             // A frame ending on a PWM edge belongs to the old selection.
@@ -327,7 +336,12 @@ impl Stm32l476Bus {
             self.sync_watchdogs(t);
             self.pwr.sync(t);
             for u in &mut self.usart {
-                if u.next_event().is_some_and(|due| due <= t) {
+                if self
+                    .usart_events
+                    .at(u.id().index())
+                    .is_some_and(|due| due <= t)
+                {
+                    self.usart_events.invalidate(1 << u.id().index());
                     self.dirty.usart(u.id());
                 }
                 u.sync(t);
@@ -499,7 +513,9 @@ impl Stm32l476Bus {
         self.rcc.sync(self.now);
         let clocks = self.clocks();
         self.dirty.rcc = true;
-        self.dirty.dma |= matches!(off, AHB1ENR | AHB1RSTR);
+        if matches!(off, AHB1ENR | AHB1RSTR) {
+            self.dirty.dma = 3;
+        }
         let adc_enabled = self.adc_enabled();
         self.rcc.write(off, v, lanes);
         self.sync_watchdogs(self.now);

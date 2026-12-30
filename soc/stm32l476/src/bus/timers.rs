@@ -26,6 +26,7 @@ impl Iterator for TimerSet {
 
 #[derive(Clone, Default)]
 pub(super) struct TimerCache {
+    pub(super) events: Deadlines<11>,
     pub(super) enabled: TimerSet,
     pub(super) has_outputs: bool,
     pads: Vec<(PortId, usize, TimId, usize)>,
@@ -42,23 +43,30 @@ impl Stm32l476Bus {
         &self.tim[id.index()]
     }
     pub(super) fn timer_deadline(&self) -> Option<Tick> {
-        self.timer_cache
-            .enabled
-            .flat_map(|id| {
-                let t = self.tim(id);
-                let route = &self.timer_cache.outputs[id.index()];
-                let due = t.next_event_with_dma();
-                let output = if route.contains(&true) {
-                    t.output_deadline(route)
-                } else {
-                    None
-                };
-                [due, output].into_iter().flatten()
-            })
-            .chain(self.adc.trigger_deadline(&self.tim))
-            .min()
+        self.timer_cache.events.refresh(|i| {
+            let id = TimId::ALL[i];
+            if !self.timer_cache.enabled.contains(id) {
+                return None;
+            }
+            let t = self.tim(id);
+            let route = &self.timer_cache.outputs[id.index()];
+            let due = t.next_event_with_dma();
+            let output = if route.contains(&true) {
+                t.output_deadline(route)
+            } else {
+                None
+            };
+            earliest(due, output)
+        });
+        earliest(
+            self.timer_cache.events.next(),
+            self.adc.trigger_deadline(&self.tim),
+        )
     }
     pub(super) fn sync_timers(&mut self) {
+        self.timer_cache
+            .events
+            .invalidate(self.timer_cache.enabled.0);
         for id in self.timer_cache.enabled {
             let i = id.index();
             let t = &mut self.tim[i];
@@ -70,6 +78,7 @@ impl Stm32l476Bus {
                 self.timer_requests.sync(i, t, self.now)
             };
             if changed && t.peek(DIER) & 0xff != 0 {
+                self.timer_cache.events.invalidate(1 << id.index());
                 self.dirty.tim.insert(id);
             }
         }
@@ -103,6 +112,7 @@ impl Stm32l476Bus {
         self.cache_timer_routes();
     }
     fn cache_timer_routes(&mut self) {
+        self.timer_cache.events.invalidate_all();
         self.timer_cache.pads.clear();
         self.timer_cache.has_outputs = false;
         self.timer_cache.outputs.fill([false; 4]);
@@ -117,6 +127,7 @@ impl Stm32l476Bus {
         }
     }
     pub(super) fn refresh_timers(&mut self) {
+        self.timer_cache.events.invalidate_all();
         let old = self.timer_cache.enabled;
         self.timer_cache.enabled = TimerSet::default();
         for id in TimId::ALL {
@@ -125,6 +136,7 @@ impl Stm32l476Bus {
                 self.timer_cache.enabled.insert(id);
             }
             if old.contains(id) != enabled {
+                self.timer_cache.events.invalidate(1 << id.index());
                 self.dirty.tim.insert(id);
             } else if !enabled {
                 continue;
@@ -143,6 +155,7 @@ impl Stm32l476Bus {
     pub(super) fn write_timer(&mut self, id: TimId, off: u32, v: u32, lanes: u32) {
         let i = id.index();
         let t = &mut self.tim[i];
+        self.timer_cache.events.invalidate(1 << id.index());
         self.dirty.tim.insert(id);
         let before = self.adc.watches(i).then(|| {
             t.sync(self.now);
@@ -192,6 +205,7 @@ impl Stm32l476Bus {
             let captured = self.timer_requests.capture(i, t, ch, high, self.now);
             if captured != 0 {
                 self.adc.timer_edges(i, t.capture_edges(captured), self.now);
+                self.timer_cache.events.invalidate(1 << id.index());
                 self.dirty.tim.insert(id);
             }
         }

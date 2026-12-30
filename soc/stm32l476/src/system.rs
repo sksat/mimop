@@ -543,7 +543,7 @@ impl Stm32l476System {
     }
 
     fn sample_irq_lines(&mut self) {
-        self.scs.nvic.set_line(4, self.bus.programmer.irq());
+        self.bus.sample_flash(&mut self.scs.nvic);
         if std::mem::take(&mut self.bus.programmer.changed) {
             self.poll_ff_backoff = Backoff::default();
         }

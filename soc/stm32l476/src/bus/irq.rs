@@ -8,13 +8,14 @@ pub(super) struct Dirty {
     pub(super) exti: bool,
     pub(super) rcc: bool,
     pub(super) adc: bool,
-    pub(super) dma: bool,
+    pub(super) dma: u8,
+    pub(super) flash: bool,
+    pub(super) links: u8,
     serial: u8,
     pub(super) tim: TimerSet,
 }
 impl Dirty {
-    const LINKS: u8 = 1 << UsartId::ALL.len();
-    const USARTS: u8 = Self::LINKS - 1;
+    const USARTS: u8 = (1 << UsartId::ALL.len()) - 1;
 
     pub(super) fn usart(&mut self, id: UsartId) {
         self.serial |= 1 << id.index();
@@ -23,7 +24,7 @@ impl Dirty {
         self.serial |= Self::USARTS;
     }
     pub(super) fn links(&mut self) {
-        self.serial |= Self::LINKS;
+        self.links = 63;
     }
 
     pub(super) fn all() -> Self {
@@ -32,13 +33,20 @@ impl Dirty {
             exti: true,
             rcc: true,
             adc: true,
-            dma: true,
-            serial: Self::USARTS | Self::LINKS,
+            dma: 3,
+            flash: true,
+            links: 63,
+            serial: Self::USARTS,
             tim: TimerSet::ALL,
         }
     }
 }
 impl Stm32l476Bus {
+    pub(crate) fn sample_flash(&mut self, nvic: &mut Nvic) {
+        if std::mem::take(&mut self.dirty.flash) {
+            nvic.set_line(4, self.programmer.irq());
+        }
+    }
     pub(crate) fn invalidate_lines(&mut self) {
         self.dirty = Dirty::all();
     }
@@ -96,23 +104,24 @@ impl Stm32l476Bus {
             );
             nvic.set_line(47, self.adc_enabled() && self.adc.irq(2));
         }
-        if dirty.dma {
-            self.sample_dma(nvic);
+        if dirty.dma != 0 {
+            self.sample_dma(nvic, dirty.dma);
         }
-        let mut usarts = dirty.serial & Dirty::USARTS;
-        while usarts != 0 {
-            let i = usarts.trailing_zeros() as usize;
-            usarts &= usarts - 1;
-            let u = &self.usart[i];
-            let irq = crate::nvic::irq::USART[i];
-            let unmasked = self.exti.read(crate::exti::reg::IMR1) & u.id().exti_mask() != 0;
-            nvic.set_line(
-                irq,
-                (!self.power.stopped() && u.irq_line()) || (unmasked && u.wake_irq()),
+        if dirty.serial != 0 {
+            sample_lines(
+                &crate::nvic::irq::USART,
+                dirty.serial.into(),
+                0,
+                |i| {
+                    let u = &self.usart[i];
+                    let unmasked = self.exti.read(crate::exti::reg::IMR1) & u.id().exti_mask() != 0;
+                    (!self.power.stopped() && u.irq_line()) || (unmasked && u.wake_irq())
+                },
+                |irq, high| nvic.set_line(irq, high),
             );
         }
-        if dirty.serial & Dirty::LINKS != 0 {
-            self.sample_links(nvic);
+        if dirty.links != 0 {
+            self.sample_links(nvic, dirty.links);
         }
         if dirty.rcc {
             nvic.set_line(
