@@ -7,7 +7,9 @@ React and TypeScript and built with Vite.
 | Path | Contents |
 |---|---|
 | `bindings/` | The `mimop-wasm` crate and `build-wasm.sh`, which compiles it |
-| `src/` | The React app and the workers |
+| `src/` | The React app and workers, including the board adapter, pin panels, viewport and wiring |
+| [`packages/component-view/`](packages/component-view/README.md) | Private React library for boards, pins, thumbnails and external components |
+| `packages/component-view/demo/` | Standalone gallery for all drawings and controls |
 | `samples/` | The sample projects, one `mimop.toml` each |
 | `scripts/` | Builds of the samples and the board pictures, comparison with the CLI |
 | `e2e/`, `component-test/` | Playwright tests, and pages that show a single board |
@@ -29,9 +31,14 @@ From the root of the repository:
 cd web
 pnpm install --frozen-lockfile
 pnpm dev                              # http://localhost:5173
+pnpm demo                             # component gallery, no WASM build required
 ```
 
 Run `build-wasm.sh` again after a change to a Rust crate. Vite then reloads the page.
+
+For drawing changes, open `/packages/component-view/demo/` on the Vite server. The production
+build has only the app entry. To regenerate a board picture with Chromium and ImageMagick,
+run `node scripts/board-images.mjs http://localhost:5173 pico` while the server is running.
 
 ## Samples
 

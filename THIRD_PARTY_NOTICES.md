@@ -367,8 +367,8 @@ courtesy.
 
 | File | Contents |
 |---|---|
-| `web/src/assets/board-rp-pico.svg` | Extracted from the poster artwork. |
-| `web/src/assets/board-rp-pico-w.svg`, `web/src/assets/board-rp-pico2.svg` | Derived from `board-rp-pico.svg`. |
+| `web/packages/component-view/src/board/assets/board-rp-pico.svg` | Extracted from the poster artwork. |
+| `web/packages/component-view/src/board/assets/board-rp-pico-w.svg`, `web/packages/component-view/src/board/assets/board-rp-pico2.svg` | Derived from `board-rp-pico.svg`. |
 
 ## RISC-V riscv-tests (BSD-3-Clause)
 
