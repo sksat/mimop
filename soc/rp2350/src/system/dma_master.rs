@@ -181,6 +181,33 @@ mod tests {
         sys.step_dma();
     }
     #[test]
+    fn direct_qmi_dma_roundtrip() {
+        let mut sys = System::new();
+        sys.periph
+            .sysctrl
+            .rom
+            .accessctrl
+            .write(0xe4, 0xacce_00fc, WriteKind::Normal);
+        sys.bus.write32(&(), RAM, 5).unwrap();
+        beat(&mut sys, RAM, crate::qmi::BASE, 2);
+        assert!(!sys.is_halted());
+        assert!(
+            sys.periph.qmi.as_ref().unwrap().cs0_asserted(),
+            "ctrl={:x} access={:x}",
+            sys.dma.read_reg(12),
+            sys.periph.sysctrl.rom.accessctrl.read(0xe4)
+        );
+        sys.bus.write32(&(), RAM, 0).unwrap();
+        beat(&mut sys, crate::qmi::BASE, RAM, 2);
+        assert_eq!(sys.bus.read32(&(), RAM).unwrap() & 5, 5);
+        let state = sys.to_state().unwrap();
+        let mut sys = System::from_state(state).unwrap();
+        assert!(sys.periph.qmi.as_ref().unwrap().cs0_asserted());
+        sys.bus.write32(&(), RAM, 0).unwrap();
+        beat(&mut sys, RAM, crate::qmi::BASE, 2);
+        assert!(!sys.periph.qmi.as_ref().unwrap().direct_enabled());
+    }
+    #[test]
     fn dma_split_execution() {
         use mimop_core::state::SaveState;
         let mut reference = System::new();

@@ -11,7 +11,7 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "40fedf527f0874464275e1750ba0a3d7f88ddd25b2278a28cf7002ef7f0155b0",
+        hash, "4e2aba7903b26965b89ee7ff5019108904578aec2aea3f5ad639210e72d3de60",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump RP2350_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -34,7 +34,7 @@ fn exercised_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "a68de9f0de58d0bdbd73cd3fff5eddefb8f162ffa56c638d64ae9ae4e09a085d",
+        hash, "a936ce0c837259538d0913be1ce152d08bb847ca7583e56acaa26381882d2db5",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump RP2350_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -82,7 +82,7 @@ fn lenient_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "3cbef24ea1c48657eadd7a6a43ea8c647364e72d31530167cc63b377983a11ae",
+        hash, "4ba420994cffa871030a3dfc99464f8fb5a38cecf915425a3822c5554d6953df",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump RP2350_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -124,6 +124,6 @@ fn hazard3_payload_hash() {
         .collect::<String>();
     assert_eq!(
         hash,
-        "0716f55f8fb1d09ee3516da2649e743679c64ef41a440676e2cd9a03e8328546"
+        "3f957bd32fed3b446ec11d5fe620f5ce70171e5d28e697a82d695fe3673d0f1f"
     );
 }

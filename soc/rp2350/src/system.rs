@@ -66,6 +66,7 @@ use crate::uart::{UART0_BASE, UART1_BASE, Uart};
 
 #[path = "system/apb.rs"]
 mod apb;
+mod direct_flash;
 mod dma_master;
 #[path = "system/reset.rs"]
 mod reset;
@@ -746,11 +747,11 @@ fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
         DREQ_UART1_RX => periph.uart1.rx_available(),
         DREQ_HSTX => periph.hstx.dreq(),
         DREQ_ADC => periph.apb_active && periph.adc.dreq_asserted(),
-        50 => periph
+        DREQ_XIP_QMITX => periph
             .qmi
             .as_ref()
             .is_some_and(crate::qmi::Qmi::direct_tx_ready),
-        51 => periph
+        DREQ_XIP_QMIRX => periph
             .qmi
             .as_ref()
             .is_some_and(crate::qmi::Qmi::direct_rx_available),
@@ -1177,6 +1178,8 @@ const DREQ_I2C0_RX: u8 = 45;
 const DREQ_I2C1_TX: u8 = 46;
 const DREQ_I2C1_RX: u8 = 47;
 const DREQ_ADC: u8 = 48;
+const DREQ_XIP_QMITX: u8 = 50;
+const DREQ_XIP_QMIRX: u8 = 51;
 
 // PIO DREQ table (Phase R-4 PIO P2). RP2350 wires each PIO block's four
 // state-machine TX/RX FIFOs to dedicated DREQ indices. The mapping mirrors
@@ -2791,7 +2794,7 @@ impl Rp2350System {
                 irq_poll: u64::MAX,
                 pwm_written: false,
                 sysctrl: periph_sysctrl,
-                qmi: None,
+                qmi: Some(crate::qmi::Qmi::with_capacity(RP2350_MEMORY_MAP.xip_size)),
                 sio: Sio::with_e2(errata.has(crate::errata::RP2350_E2)),
                 io_bank0: IoBank0::new(IO_BANK0_BASE, GPIO_COUNT),
                 uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
@@ -3091,6 +3094,11 @@ impl Rp2350System {
         let image_target = image_def::boot_target_in_elf(elf_data, self.bus.xip().size());
         let mut msplim = None;
         if let Some(target) = image_target {
+            // SDK flash helpers copy the XIP re-entry routine from BOOTRAM.
+            self.periph
+                .sysctrl
+                .bootram
+                .write(0, 0x4770, WriteKind::Normal); // bx lr
             self.periph
                 .sysctrl
                 .leniency
@@ -4396,6 +4404,11 @@ impl Rp2350System {
             if matches!(e, crate::cpu::execute::CpuError::Breakpoint { .. })
                 && let Some((code, name)) = crate::bootrom::unimplemented_function_at(pc_before)
             {
+                if matches!(self.boot_mode, bootrom::BootMode::DirectElf)
+                    && self.direct_flash_call(core_id, code).is_some()
+                {
+                    return true;
+                }
                 self.halted = true;
                 self.halt_reason = Some(format!(
                     "unimplemented RP2350 boot ROM function '{}' ({name})",
@@ -4709,6 +4722,11 @@ impl Rp2350System {
                 if dreq_asserted(&self.periph, treq) {
                     dreq |= 1u64 << treq;
                 }
+            }
+        }
+        for treq in [DREQ_XIP_QMITX, DREQ_XIP_QMIRX] {
+            if dreq_asserted(&self.periph, treq) {
+                dreq |= 1u64 << treq;
             }
         }
         // PWM_WRAP DREQs 32..43 require pulse credits; level assertion would over-transfer.
@@ -7110,7 +7128,8 @@ impl<'a, L> SystemBus<'a, L> {
                 Some(local.scs.read(crate::scs::OFFSET_ICTR))
             }
             MmioRegion::Ppb => {
-                if self.periph.qmi.is_some() && (0xe002_ed90..0xe002_edc9).contains(&address) {
+                if self.periph.sysctrl.rom.rom_boot && (0xe002_ed90..0xe002_edc9).contains(&address)
+                {
                     Some(local.scs.ns_mpu.read(address - 0xe002_ed90))
                 } else {
                     Some(0)
@@ -7229,7 +7248,8 @@ impl<'a, L> SystemBus<'a, L> {
                 true
             }
             MmioRegion::Ppb => {
-                if self.periph.qmi.is_some() && (0xe002_ed90..0xe002_edc9).contains(&address) {
+                if self.periph.sysctrl.rom.rom_boot && (0xe002_ed90..0xe002_edc9).contains(&address)
+                {
                     local.scs.ns_mpu.write(address - 0xe002_ed90, value);
                 }
                 true
@@ -7911,12 +7931,14 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         kind: BusAccessKind,
     ) -> Result<(), BusError> {
         if kind == BusAccessKind::Read
+            && !address.is_multiple_of(mimop_core::bus::width_bytes(width))
+        {
+            return Err(BusError::Alignment { address, width });
+        }
+        if kind == BusAccessKind::Read
             && let Some(qmi) = self.periph.qmi.as_ref()
             && ((0x13ff_c000..0x1400_0000).contains(&address)
-                || (!qmi.xip_blocked()
-                    && ((0x1000_0000..0x1200_0000).contains(&address)
-                        || (0x1400_0000..0x1600_0000).contains(&address)
-                        || (0x1c00_0000..0x1e00_0000).contains(&address))))
+                || qmi.alias_readable(self.bus, address, mimop_core::bus::width_bytes(width)))
         {
             return Ok(());
         }
@@ -12657,12 +12679,9 @@ mod tests {
         // UART bits did not move.
         assert_ne!(dreq & (1u64 << DREQ_UART0_TX), 0);
         assert_ne!(dreq & (1u64 << DREQ_UART1_TX), 0);
-        // No spurious upper bits: the only DREQ above 31 is HSTX (52), which
-        // is asserted at reset because its FIFO is empty (R-4 HSTX step A).
         assert_eq!(
             dreq >> 32,
-            1u64 << (DREQ_HSTX - 32),
-            "only DREQ_HSTX may be set above 31"
+            (1u64 << (DREQ_HSTX - 32)) | (1u64 << (DREQ_XIP_QMITX - 32))
         );
     }
 
@@ -15536,7 +15555,7 @@ mod host_input_contract_tests {
         assert!(
             test_bus(&mut direct, &mut effects)
                 .write32(&(), 0x1800_0010, 0x1234_5678)
-                .is_err()
+                .is_ok()
         );
     }
 
@@ -15986,13 +16005,13 @@ impl Rp2350System {
                 .load(RP2350_MEMORY_MAP.rom_base, rom.bytes());
             bootrom::BootMode::RomFlash(rom.clone())
         } else {
-            if state.periph.qmi.is_some()
+            if state.periph.qmi.is_none()
                 || state.periph.sysctrl.rom.rom_boot
                 || state.scs0.sau.is_some()
                 || state.scs1.sau.is_some()
             {
                 return Err(StateError::InvalidState(
-                    "RP2350 DirectElf state contains RomFlash components".into(),
+                    "RP2350 DirectElf state components".into(),
                 ));
             }
             bootrom::BootMode::DirectElf

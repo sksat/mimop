@@ -232,6 +232,22 @@ impl Qmi {
         out
     }
 
+    pub(crate) fn alias_readable(&self, bus: &SimpleBus, address: u32, width: u32) -> bool {
+        if self.xip_blocked() {
+            return false;
+        }
+        let offset = address & 0x00ff_ffff;
+        match address >> 24 {
+            0x11 | 0x15 | 0x1d => true,
+            0x10 | 0x14 | 0x1c => {
+                (offset + width) as usize <= self.flash_size(bus)
+                    && (address >> 24 == 0x1c
+                        || self.read_path() == ReadPath::Plain
+                        || self.translate_address(offset).is_some())
+            }
+            _ => false,
+        }
+    }
     pub(crate) fn read_alias<const N: usize>(
         &mut self,
         bus: &mut SimpleBus,

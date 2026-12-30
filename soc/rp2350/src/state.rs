@@ -172,7 +172,7 @@ mod tests {
     fn rejects_inconsistent_boot_components() {
         use crate::bootrom::{BootMode, BootRom, ROM_SIZE};
         let mut direct = Rp2350System::new().to_state().unwrap();
-        direct.periph.qmi = Some(crate::qmi::Qmi::with_capacity(4 * 1024 * 1024));
+        direct.periph.qmi = None;
         assert!(matches!(
             Rp2350System::from_state(direct),
             Err(StateError::InvalidState(_))

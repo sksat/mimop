@@ -157,7 +157,8 @@ pub fn unimplemented_function_at(pc: u32) -> Option<([u8; 2], &'static str)> {
         .iter()
         .enumerate()
         .find_map(|(index, &(code, name))| {
-            (index != 0 && pc == (STUB_OFFSET + index * 2) as u32).then_some((code, name))
+            (index != 0 && code != *b"FC" && pc == (STUB_OFFSET + index * 2) as u32)
+                .then_some((code, name))
         })
 }
 /// Thumb pointer stored at 0x16 for `rom_table_lookup_val`.
@@ -304,7 +305,13 @@ const fn build_rom() -> [u8; ROM_SIZE] {
         };
         put_u32(&mut rom, off + 4, ptr);
         if index != 0 {
-            put_u16(&mut rom, STUB_OFFSET + index * 2, 0xbe00 | index as u16);
+            // §5.4.8.8 FC only invalidates the cache. QMI exposes writes immediately.
+            let insn = if u16::from_le_bytes(code) == u16::from_le_bytes(*b"FC") {
+                0x4770
+            } else {
+                0xbe00 | index as u16
+            };
+            put_u16(&mut rom, STUB_OFFSET + index * 2, insn);
         }
         index += 1;
     }
@@ -531,6 +538,10 @@ mod tests {
         }
         asm.push_str(".org 0x400\n");
         for (index, (code, _)) in ARM_FUNCTIONS.iter().enumerate().skip(1) {
+            if code == b"FC" {
+                asm.push_str(&format!(".org {}\nbx lr\n", STUB_OFFSET + index * 2));
+                continue;
+            }
             if code == b"GS" {
                 asm.push_str(&format!(
                     ".org {}\nunsupported_gs:\n",
