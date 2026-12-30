@@ -93,12 +93,16 @@ pub fn serve<T: DapTarget + DebugExecution, R: Read, W: Write>(
         server.sys.warnings();
         return Err(e);
     }
-    Ok(server.sys)
+    Ok(server.link.sys)
 }
 pub struct BmpServer<T, R: Read, W: Write> {
-    sys: T,
+    link: Dap<T>,
     reader: BufReader<R>,
     writer: BufWriter<W>,
+}
+pub struct Dap<T> {
+    sys: T,
+    inactive: std::collections::BTreeMap<u32, DapState>,
     dap: DapState,
     target_low: Option<u32>,
 }
@@ -106,11 +110,14 @@ pub struct BmpServer<T, R: Read, W: Write> {
 impl<T: DapTarget + DebugExecution, R: Read, W: Write> BmpServer<T, R, W> {
     pub fn new(sys: T, reader: R, writer: W) -> Self {
         Self {
-            sys,
             reader: BufReader::new(reader),
             writer: BufWriter::new(writer),
-            dap: DapState::default(),
-            target_low: None,
+            link: Dap {
+                sys,
+                inactive: Default::default(),
+                dap: DapState::default(),
+                target_low: None,
+            },
         }
     }
     pub fn poll(&mut self) -> bool {
@@ -118,7 +125,7 @@ impl<T: DapTarget + DebugExecution, R: Read, W: Write> BmpServer<T, R, W> {
     }
     /// Preserve target state across reconnects, even after a stream error.
     pub fn into_target(self) -> T {
-        self.sys
+        self.link.sys
     }
     pub fn run(&mut self) -> Result<(), String> {
         let mut rx_buf = Vec::new();
@@ -195,4 +202,16 @@ fn parse_hex_u64(hex: &[u8]) -> Option<u64> {
 fn parse_hex_u8(hex: &[u8]) -> Option<u8> {
     let s = std::str::from_utf8(hex).ok()?;
     u8::from_str_radix(s, 16).ok()
+}
+
+impl<T, R: Read, W: Write> std::ops::Deref for BmpServer<T, R, W> {
+    type Target = Dap<T>;
+    fn deref(&self) -> &Dap<T> {
+        &self.link
+    }
+}
+impl<T, R: Read, W: Write> std::ops::DerefMut for BmpServer<T, R, W> {
+    fn deref_mut(&mut self) -> &mut Dap<T> {
+        &mut self.link
+    }
 }

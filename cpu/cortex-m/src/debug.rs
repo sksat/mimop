@@ -236,6 +236,10 @@ pub trait DapTarget: Sized {
     fn ap(index: u8) -> Option<Ap>;
     /// Route a transfer through the DP instance selected by SWD TARGETSEL.
     fn select_dp(&mut self, _instance: u8) {}
+    /// A busy target can request an SWD retry without latching STICKYERR.
+    fn wait(&mut self) -> bool {
+        false
+    }
     fn memory(&mut self, _ap: u8) -> Option<&mut dyn mimop::debug::DebugTarget> {
         None
     }

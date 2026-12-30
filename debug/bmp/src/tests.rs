@@ -161,3 +161,13 @@ fn glasgow_stream() {
     assert_eq!(out, expected);
     assert!(glasgow::decode(&[3, 1]).is_err());
 }
+
+#[test]
+fn multidrop_banks() {
+    let mut s = BmpServer::new(Mock, &[][..], vec![]);
+    for (dp, tar) in [(3, 0), (0x10000003, 0), (3, 4), (0x10000003, 0x10000004)] {
+        s.dp_write(12, dp);
+        assert_eq!(s.ap_read(0, 4), tar);
+        s.ap_write(0, 4, dp + 1);
+    }
+}

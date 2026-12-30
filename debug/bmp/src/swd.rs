@@ -151,7 +151,7 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
                     if !self.dap.swd_bits.is_empty() {
                         self.dap.swd_bits.remove(0); // parity
                     }
-                    self.dap.current_targetsel = targetsel;
+                    self.dp_write(12, targetsel);
                 } else {
                     // Save pending and wait for data
                     self.dap.pending_swd = PendingSwd::AwaitWriteData { ap_ndp, addr };

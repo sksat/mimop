@@ -24,7 +24,7 @@ const APSEL_SHIFT: u32 = 24;
 const APBANKSEL: u16 = 0xf0;
 pub(super) const REGISTER_MASK: u16 = 0xc;
 
-impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
+impl<T: DapTarget> Dap<T> {
     pub(super) fn fail(&mut self) {
         self.dap.ctrl |= STICKYERR;
         self.dap.fault = true;
@@ -148,10 +148,21 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
             DP_DPIDR_ABORT if v & STKERRCLR != 0 => self.dap.ctrl &= !STICKYERR,
             DP_CTRL_STAT => {
                 let req = v & POWER_REQUESTS;
+                if self.dap.current_targetsel >> 28 == 15 && req == 0 {
+                    self.sys.reset()
+                }
                 self.dap.ctrl = self.dap.ctrl & STICKYERR | req | (req << 1)
             }
             DP_SELECT => self.dap.select = v,
-            DP_RDBUFF_TARGETSEL => self.dap.current_targetsel = v,
+            DP_RDBUFF_TARGETSEL => {
+                let old = self.dap.current_targetsel;
+                if v != old {
+                    let mut next = self.inactive.remove(&v).unwrap_or_default();
+                    next.current_targetsel = v;
+                    self.inactive
+                        .insert(old, std::mem::replace(&mut self.dap, next));
+                }
+            }
             _ => {}
         }
     }

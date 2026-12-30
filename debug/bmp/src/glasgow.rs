@@ -122,10 +122,14 @@ impl<T: DapTarget + DebugExecution, R: Read, W: Write> BmpServer<T, R, W> {
     }
 }
 
-impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
+impl<T: DapTarget> Dap<T> {
     fn swd_transfer(&mut self, cmd: u8, value: u32, reply: &mut Vec<u8>) {
         let a = u16::from(cmd & 12);
         self.dap.fault = false;
+        if cmd & 1 != 0 && self.sys.wait() {
+            reply.push(0x12);
+            return;
+        }
         if cmd & 1 != 0 && self.dap.ctrl & STICKYERR != 0 {
             reply.push(0x14);
             return;
@@ -165,6 +169,9 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
             let sel = (frame >> 13) as u32;
             if (frame >> 45) & 1 != u64::from(sel.count_ones() & 1) {
                 return Err("TARGETSEL parity".into());
+            }
+            if sel & 0x0fff_ffff != T::TARGETID || !matches!(sel >> 28, 0 | 1 | 15) {
+                return Err("unknown TARGETSEL".into());
             }
             self.dp_write(12, sel);
         } else if len == 32 && value & 0x1fff == 0x1f99 {
