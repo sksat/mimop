@@ -1,15 +1,15 @@
 //! Decisions at instruction exits and state restoration.
-use crate::{
-    MainlineChip, exception,
-    scs::{OP_LIMITS_PENDING, Scs},
-    sleep::{SleepKind, SleepState},
-};
-use mimop_core::{bus::BusError, state::StateError};
-use mimop_cortex_m::mainline::{
+use crate::mainline::{
     MainlineProfile,
     execute::CpuError,
     state::{CpuState, ExecMode},
 };
+use crate::mainline::{
+    V7mChip, delivery as exception,
+    scs::{OP_LIMITS_PENDING, Scs},
+    sleep::{SleepKind, SleepState},
+};
+use mimop_core::{bus::BusError, state::StateError};
 
 /// Reject restored exclusive monitors with a size no LDREX/STREX can tag.
 pub fn validate_monitor<P: MainlineProfile>(cpu: &CpuState<P>) -> Result<(), StateError> {
@@ -26,7 +26,7 @@ pub fn validate_monitor<P: MainlineProfile>(cpu: &CpuState<P>) -> Result<(), Sta
 
 /// Reject restored interrupt state at positions this chip reserves, because
 /// NVIC reads rely on those bits being clear.
-pub fn validate_nvic<C: MainlineChip>(scs: &Scs<C>) -> Result<(), StateError> {
+pub fn validate_nvic<C: V7mChip>(scs: &Scs<C>) -> Result<(), StateError> {
     if scs.nvic.valid_geometry() {
         Ok(())
     } else {
@@ -82,7 +82,7 @@ pub enum Exit {
 /// are written in place, so the common WFI/WFE/SEV exits build no message.
 /// Only the selected request is consumed; a pending reset survives an
 /// unsupported operation.
-pub fn take_control<C: MainlineChip>(
+pub fn take_control<C: V7mChip>(
     cpu: &mut CpuState<C::Profile>,
     scs: &mut Scs<C>,
     sleep: &mut SleepState<C>,
@@ -118,7 +118,7 @@ pub fn take_control<C: MainlineChip>(
 /// operating-limit policy to both sources alike.
 #[cold]
 #[inline(never)]
-fn forward_op_limits<C: MainlineChip>(
+fn forward_op_limits<C: V7mChip>(
     scs: &mut Scs<C>,
     op_limits: &mut mimop_core::op_limits::BusAttention,
 ) {
@@ -126,7 +126,7 @@ fn forward_op_limits<C: MainlineChip>(
 }
 
 /// SLEEPONEXIT only applies on the final return to Thread mode.
-pub fn sleep_on_exit<C: MainlineChip>(
+pub fn sleep_on_exit<C: V7mChip>(
     mode: ExecMode,
     scs: &Scs<C>,
     sleep: &mut SleepState<C>,
@@ -139,7 +139,7 @@ pub fn sleep_on_exit<C: MainlineChip>(
     }
 }
 
-fn enter_wfi<C: MainlineChip>(scs: &Scs<C>, sleep: &mut SleepState<C>, pc: u32) -> Option<String> {
+fn enter_wfi<C: V7mChip>(scs: &Scs<C>, sleep: &mut SleepState<C>, pc: u32) -> Option<String> {
     if !C::SUPPORTS_DEEP_SLEEP && scs.scr() & (1 << 2) != 0 {
         return Some(format!(
             "unsupported: SLEEPDEEP (Stop/Standby) at PC {pc:#010x}"

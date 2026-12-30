@@ -4,8 +4,8 @@ use crate::{
     pwr::reg::SR2,
     tim::reg::{CNT, SR},
 };
+use mimop_cortex_m::mainline::bus::PollBus;
 use mimop_st_ip::dma_channel::reg as dma;
-use mimop_stm32_mainline::bus::PollBus;
 
 impl Stm32l476Bus {
     // RM0351. Exclude destructive reads (RDR, input capture, GPIO lock)

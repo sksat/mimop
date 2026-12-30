@@ -11,8 +11,8 @@ const ASCR: u32 = 0x2c;
 const DBGMCU_IDCODE: u32 = 0x1007_6415;
 
 use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, width_bytes};
+use mimop_cortex_m::mainline::bus::V7mBus;
 use mimop_st_ip::merge;
-use mimop_stm32_mainline::bus::MainlineBus;
 
 #[derive(Clone, Copy)]
 enum Target {
@@ -364,7 +364,12 @@ fn lane(a: u32, width: AccessWidth) -> (u32, u32) {
     let shift = (a & 3) * 8;
     (shift, (!0u32 >> (32 - width_bytes(width) * 8)) << shift)
 }
-impl MainlineBus for Stm32l476Bus {
+impl V7mBus for Stm32l476Bus {
+    const BOOT_ALIAS_SIZE: u32 = Self::FLASH_SIZE;
+    #[inline(always)]
+    fn peripheral_alias(a: u32) -> Option<(u32, u32)> {
+        mimop_stm32_common::bus::peripheral_alias(a)
+    }
     const FLASH_BASE: u32 = m::FLASH_BASE;
     const FLASH_SIZE: u32 = m::FLASH_SIZE;
     const SRAM_BASE: u32 = m::SRAM_BASE;

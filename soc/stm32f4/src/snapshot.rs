@@ -33,7 +33,7 @@ pub struct CpuSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct F4ScsSnapshot<G: mimop_stm32_mainline::nvic::NvicGeometry> {
+pub struct F4ScsSnapshot<G: mimop_cortex_m::mainline::nvic::NvicGeometry> {
     pub vtor: u32,
     pub aircr_prigroup: u32,
     pub scr: u32,

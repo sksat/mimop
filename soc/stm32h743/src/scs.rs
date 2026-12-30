@@ -1,4 +1,4 @@
-pub use mimop_stm32_mainline::scs::ScsFlags;
+pub use mimop_cortex_m::mainline::scs::ScsFlags;
 
 /// Implemented Cortex-M7 system control registers.
-pub type Scs = mimop_stm32_mainline::scs::Scs<crate::chip::Stm32h743>;
+pub type Scs = mimop_cortex_m::mainline::scs::Scs<crate::chip::Stm32h743>;

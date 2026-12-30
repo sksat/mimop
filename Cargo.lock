@@ -2141,6 +2141,7 @@ dependencies = [
  "mimop-core",
  "mimop-testkit",
  "num-bigint 0.5.1",
+ "object 0.38.1",
  "proptest",
  "serde",
  "toml 1.0.6+spec-1.1.0",
@@ -2247,7 +2248,6 @@ dependencies = [
  "mimop-core",
  "mimop-cortex-m",
  "mimop-nrf-ip",
- "mimop-stm32-mainline",
  "serde",
 ]
 
@@ -2482,13 +2482,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "mimop-stm32-mainline"
+name = "mimop-stm32-common"
 version = "0.1.0"
 dependencies = [
  "mimop-core",
  "mimop-cortex-m",
- "object 0.38.1",
- "serde",
 ]
 
 [[package]]
@@ -2502,7 +2500,7 @@ dependencies = [
  "mimop-gdb",
  "mimop-peripheral-ip",
  "mimop-st-ip",
- "mimop-stm32-mainline",
+ "mimop-stm32-common",
  "mimop-testkit",
  "proptest",
  "roxmltree",
@@ -2518,7 +2516,7 @@ dependencies = [
  "mimop-cortex-m",
  "mimop-peripheral-ip",
  "mimop-st-ip",
- "mimop-stm32-mainline",
+ "mimop-stm32-common",
  "mimop-testkit",
  "proptest",
  "roxmltree",
@@ -2536,7 +2534,7 @@ dependencies = [
  "mimop-gdb",
  "mimop-peripheral-ip",
  "mimop-st-ip",
- "mimop-stm32-mainline",
+ "mimop-stm32-common",
  "mimop-testkit",
  "object 0.38.1",
  "postcard",
@@ -2556,7 +2554,7 @@ dependencies = [
  "mimop-gdb",
  "mimop-peripheral-ip",
  "mimop-st-ip",
- "mimop-stm32-mainline",
+ "mimop-stm32-common",
  "proptest",
  "roxmltree",
  "serde",
@@ -2572,7 +2570,7 @@ dependencies = [
  "mimop-cortex-m",
  "mimop-peripheral-ip",
  "mimop-st-ip",
- "mimop-stm32-mainline",
+ "mimop-stm32-common",
  "roxmltree",
  "serde",
 ]

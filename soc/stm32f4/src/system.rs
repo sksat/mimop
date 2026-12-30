@@ -18,19 +18,19 @@ use mimop_core::{
     time::Tick,
 };
 use mimop_cortex_m::mainline::{
-    decode_cache::InsnFlags,
-    execute::{CpuError, FusedState},
-    fetch_policy::DirectFetch,
-    state::ExecMode,
-};
-use mimop_stm32_mainline::{
     cpu_bus::{AccessContext, CpuBus, CpuView},
-    lenient_policy::Stm32Policy,
     path_counters::PathCounters,
     scs::{MpuBank, Scs},
     sleep::SleepState,
     system::{self, Exit},
 };
+use mimop_cortex_m::mainline::{
+    decode_cache::InsnFlags,
+    execute::{CpuError, FusedState},
+    fetch_policy::DirectFetch,
+    state::ExecMode,
+};
+use mimop_stm32_common::lenient_policy::Stm32Policy;
 
 pub type Stm32f411System = Stm32f4System<Stm32f411>;
 
@@ -250,7 +250,7 @@ impl<C: F4Chip> Stm32f4System<C> {
     }
     #[inline(never)]
     fn probe_flash_read(&self) -> bool {
-        let mut probe = mimop_stm32_mainline::flash_wait::ReadProbe::new(|a, n| {
+        let mut probe = mimop_stm32_common::flash_wait::ReadProbe::new(|a, n| {
             if a & !0x08000000 < C::FLASH_SIZE {
                 None
             } else {
@@ -1362,8 +1362,8 @@ mod tests {
     }
 }
 
-pub use mimop_stm32_mainline::bmp;
-mimop_stm32_mainline::impl_bmp_machine! { [<C:F4Chip>] Stm32f4System<C>,4,C::DBGMCU_IDCODE&4095,
+pub use mimop_stm32_common::bmp;
+mimop_stm32_common::impl_bmp_machine! { [<C:F4Chip>] Stm32f4System<C>,4,C::DBGMCU_IDCODE&4095,
  fn mapped(&mut self,_ap:u8,a:u32)->Option<u32>{bmp::component(Self::CORE,a).or_else(||self.debug_read_mapped_word(a))}
  fn run(&mut self,end:mimop_core::time::Tick){self.run_until(end)}
 }

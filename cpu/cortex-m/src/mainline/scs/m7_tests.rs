@@ -1,6 +1,6 @@
 use super::{tests::TestChip, *};
+use crate::mainline::{CortexM7, execute::execute_one};
 use mimop_core::bus::MockBus;
-use mimop_cortex_m::mainline::{CortexM7, execute::execute_one};
 
 type M7 = Scs<TestChip<CortexM7r1p1Scs, 16>>;
 const CCR: u32 = BASE + 0xd14;

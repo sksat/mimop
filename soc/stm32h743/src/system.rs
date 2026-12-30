@@ -22,17 +22,17 @@ use mimop_core::{
     bus::{BusAccessor, BusError},
     time::Tick,
 };
+use mimop_cortex_m::mainline::bus::{PollBus, V7mBus};
+use mimop_cortex_m::mainline::{
+    cpu_bus::{AccessContext, CpuView, Execution},
+    path_counters::PathCounters,
+    system::{self, Exit},
+};
 use mimop_cortex_m::mainline::{
     decode_cache::InsnFlags,
     execute::{CpuError, FusedState},
     fetch_policy::{DirectFetch, FetchPolicy},
     state::ExecMode,
-};
-use mimop_stm32_mainline::bus::{MainlineBus, PollBus};
-use mimop_stm32_mainline::{
-    cpu_bus::{AccessContext, CpuView, Execution},
-    path_counters::PathCounters,
-    system::{self, Exit},
 };
 
 /// Single-core STM32H743 machine.
@@ -58,7 +58,7 @@ pub struct Stm32h743System {
     fault_policy: FaultPolicy,
     op_limit_policy: OpLimitPolicy,
     op_limit_warnings: mimop_core::op_limits::OpLimitRecorder,
-    debug: mimop_stm32_mainline::debug::DebugState,
+    debug: mimop_core::debug::DebugState,
     lenient_mmio: Option<Box<LenientMmio>>,
 }
 #[repr(align(64))]
@@ -202,7 +202,7 @@ impl Stm32h743System {
         Ok(())
     }
     fn negative_priority(&self) -> bool {
-        mimop_stm32_mainline::exception::negative_priority(&self.cpu, &self.scs)
+        mimop_cortex_m::mainline::delivery::negative_priority(&self.cpu, &self.scs)
     }
     fn access_context<const CHECK: bool>(&self) -> AccessContext {
         AccessContext::current::<CHECK, _>(&self.cpu, &self.scs)

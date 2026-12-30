@@ -74,3 +74,35 @@ impl FpExtension {
 mod test_profile {
     pub use super::CortexM33 as TestProfile;
 }
+
+pub mod bus;
+pub mod cpu_bus;
+mod debug;
+pub mod delivery;
+pub mod elf;
+pub mod nvic;
+pub mod observe;
+pub mod path_counters;
+pub mod poll_ff;
+pub mod scs;
+pub mod sleep;
+pub mod system;
+/// Core and integration choices for an Armv7-M system.
+pub trait V7mChip: 'static {
+    /// Instruction-set profile executed by the core.
+    type Profile: MainlineProfile;
+    /// External interrupt positions from the SoC vector table.
+    type Irqs: nvic::NvicGeometry + std::fmt::Debug + Clone;
+    /// Core-revision SCS registers, shared by every SoC with that core.
+    type Core: scs::CoreScs<Profile = Self::Profile>;
+    /// Divider from HCLK to the SysTick external reference when CLKSOURCE=0.
+    const SYSTICK_REFERENCE_DIVIDER: u32;
+    /// SYST_CALIB is independent of SYSTICK_REFERENCE_DIVIDER.
+    const SYSTICK_CALIB: u32;
+    /// SoC can handle SLEEPDEEP after architectural sleep arbitration.
+    const SUPPORTS_DEEP_SLEEP: bool = false;
+    /// Unified PMSAv7 regions, zero retains the legacy window policy.
+    const MPU_REGIONS: usize = 0;
+    /// Whether the MPU window reads as zero and ignores writes.
+    const MPU_RAZ_WI: bool;
+}

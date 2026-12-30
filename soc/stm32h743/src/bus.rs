@@ -43,7 +43,7 @@ use mimop_core::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
 };
-use mimop_stm32_mainline::bus::PollBus;
+use mimop_cortex_m::mainline::bus::PollBus;
 
 fn access_lanes(address: u32, width: AccessWidth) -> (usize, u32) {
     let byte_count = match width {

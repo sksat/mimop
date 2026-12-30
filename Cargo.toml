@@ -23,7 +23,7 @@ members = [
     "debug/bmp",
     "soc/rp2350",
     "soc/atmega328p",
-    "soc/stm32-mainline",
+    "soc/stm32-common",
     "soc/stm32f4",
     "soc/stm32g071",
     "soc/stm32f103",

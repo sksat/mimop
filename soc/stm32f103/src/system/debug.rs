@@ -1,5 +1,5 @@
 use super::*;
-mimop_stm32_mainline::impl_mainline_debug!([] Stm32f103System, mimop_core::debug::arm_reg::CONTROL + 1);
+mimop_cortex_m::impl_v7m_debug!([] Stm32f103System, mimop_core::debug::arm_reg::CONTROL + 1);
 impl Stm32f103System {
     fn debug_boundary(&mut self) -> impl FnOnce(&mut Self) -> bool + use<> {
         if self.boundary_dirty || self.sleep.kind.is_some() {

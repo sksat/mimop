@@ -9,5 +9,4 @@ rust-version.workspace = true
 mimop-core = { path = "../../core" }
 serde.workspace = true
 mimop-nrf-ip = { path = "../../peripheral-ip/nrf" }
-mimop-stm32-mainline = { path = "../stm32-mainline" }
 mimop-cortex-m = { path = "../../cpu/cortex-m" }

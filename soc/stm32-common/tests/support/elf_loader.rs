@@ -1,5 +1,5 @@
 //! Included via `#[path]` by `soc/stm32f4/tests/elf_loader.rs` and
-//! `soc/stm32f103/tests/elf_loader.rs`. `cargo test -p mimop-stm32-mainline`
+//! `soc/stm32f103/tests/elf_loader.rs`. `cargo test -p mimop-stm32-common`
 //! does not build this module. Each includer must provide `System`, `ElfError`, `INITIAL_SP` and `INVALID_SEGMENT` in `super`.
 
 use super::{ElfError, INITIAL_SP, INVALID_SEGMENT, System};

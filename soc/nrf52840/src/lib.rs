@@ -4,11 +4,11 @@ mod clock;
 mod system;
 pub use board::{Board, Wiring};
 
-use mimop_stm32_mainline::{MainlineChip, nvic::NvicGeometry, scs::CortexM4r0p1Scs};
+use mimop_cortex_m::mainline::{V7mChip, nvic::NvicGeometry, scs::CortexM4r0p1Scs};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Chip;
-impl MainlineChip for Chip {
+impl V7mChip for Chip {
     type Profile = mimop_cortex_m::mainline::CortexM4F;
     type Core = CortexM4r0p1Scs;
     type Irqs = Chip;

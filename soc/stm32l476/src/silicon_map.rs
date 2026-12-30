@@ -1,6 +1,6 @@
 //! RM0351 Rev 9 §2 and STM32L476.svd. Multiple slaves share some 1 KiB slots.
 use crate::memory_map as m;
-use mimop_stm32_mainline::lenient_policy::PeripheralBlock;
+use mimop_stm32_common::lenient_policy::PeripheralBlock;
 pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
     (m::TIM2_BASE, "TIM2"),
     (m::TIM3_BASE, "TIM3"),

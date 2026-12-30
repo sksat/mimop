@@ -1,5 +1,5 @@
 //! Bus capabilities required by Mainline execution and polling.
-use crate::MainlineChip;
+use crate::mainline::V7mChip;
 use mimop_core::{
     bus::{AccessWidth, BusAccessor},
     time::Tick,
@@ -8,7 +8,7 @@ use mimop_core::{
 /// Side-effect-free observations for speculative execution of one polling lap.
 pub trait PollBus {
     /// Determines the CPU profile and matching system registers.
-    type Chip: MainlineChip;
+    type Chip: V7mChip;
 
     /// Read up to four little-endian bytes of ordinary memory only. Reject
     /// MMIO and unmapped spans so a probe cannot bypass the deadline check.
@@ -37,7 +37,7 @@ pub trait PollBus {
 }
 
 /// Raw memory and peripheral transfers below PPB and bit-band translation.
-pub trait MainlineBus: BusAccessor<()> + PollBus {
+pub trait V7mBus: BusAccessor<()> + PollBus {
     /// A controller may need the checked CPU path independently of MPU state.
     const TIMED_FLASH: bool = false;
     /// Data driven by a slave despite a precise read error.
@@ -118,10 +118,13 @@ pub trait MainlineBus: BusAccessor<()> + PollBus {
     /// Boot vectors need not be visible at zero.
     const BOOT_VECTOR_BASE: u32 = 0;
 
+    /// Size of a second flash window at address zero, if present.
+    const BOOT_ALIAS_SIZE: u32 = 0;
+
     /// Accesses that can skip peripheral time synchronization.
     #[inline]
     fn ordinary_memory(address: u32) -> bool {
-        address < Self::FLASH_SIZE
+        address < Self::BOOT_ALIAS_SIZE
             || (Self::FLASH_BASE..Self::FLASH_BASE + Self::FLASH_SIZE).contains(&address)
             || Self::sram_offset(address, 1).is_some()
             || Self::BIT_BAND
@@ -132,7 +135,7 @@ pub trait MainlineBus: BusAccessor<()> + PollBus {
     #[inline(always)]
     fn normal_memory(address: u32, bytes: u32) -> bool {
         let end = address.saturating_add(bytes);
-        end <= Self::FLASH_SIZE
+        end <= Self::BOOT_ALIAS_SIZE
             || (Self::FLASH_BASE..Self::FLASH_BASE + Self::FLASH_SIZE).contains(&address)
                 && end <= Self::FLASH_BASE + Self::FLASH_SIZE
             || Self::sram_offset(address, bytes).is_some()
@@ -141,18 +144,10 @@ pub trait MainlineBus: BusAccessor<()> + PollBus {
                 && end <= 0x2200_0000 + Self::SRAM_SIZE * 32
     }
 
-    /// Install a validated PT_LOAD span, including any zero-filled RAM tail.
-    #[inline]
-    fn load_segment(
-        &mut self,
-        addr: u32,
-        end: u32,
-        content: &[u8],
-    ) -> Result<(), crate::elf::ElfError>
-    where
-        Self: crate::elf::ElfTarget + Sized,
-    {
-        crate::elf::load_default_segment(self, addr, end, content)
+    /// Device-specific peripheral bit-band target, if implemented.
+    #[inline(always)]
+    fn peripheral_alias(_address: u32) -> Option<(u32, u32)> {
+        None
     }
 
     /// Advance lazy counters to the instruction tick. Inside a batch
@@ -172,7 +167,7 @@ pub trait MainlineBus: BusAccessor<()> + PollBus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
+    use crate::mainline::{
         cpu_bus::CpuBus,
         scs::{CortexM4r0p1Scs, Scs, tests::TestChip},
     };
@@ -192,8 +187,13 @@ mod tests {
             }
         }
     }
-    impl<const BAND: bool> MainlineBus for Bus<BAND> {
+    impl<const BAND: bool> V7mBus for Bus<BAND> {
+        const BOOT_ALIAS_SIZE: u32 = Self::FLASH_SIZE;
         const BIT_BAND: bool = BAND;
+        fn peripheral_alias(a: u32) -> Option<(u32, u32)> {
+            let off = a.wrapping_sub(0x4200_0000);
+            (BAND && off < 0x0200_0000).then_some((0x4000_0000 + (off >> 5), (off >> 2) & 7))
+        }
         const FLASH_BASE: u32 = 0x0800_0000;
         const FLASH_SIZE: u32 = 64 * 1024;
         const SRAM_BASE: u32 = 0x2000_0000;
@@ -329,7 +329,7 @@ mod tests {
 
     #[test]
     fn m4f_register_transfers_match_with_and_without_sram_access() {
-        use mimop_cortex_m::mainline::{CortexM4F, execute::execute_one, state::CpuState};
+        use crate::mainline::{CortexM4F, execute::execute_one, state::CpuState};
         type B = Bus<true>;
         let run = |fast| {
             let mut bus = B::new(fast);
@@ -417,13 +417,19 @@ mod tests {
                 cpu.probe(&(), a, AccessWidth::Word, BusAccessKind::Read),
                 Err(BusError::Unmapped { address: a })
             );
-            assert!(!crate::poll_ff::is_poll_register(
+            assert!(!crate::mainline::poll_ff::is_poll_register(
                 cpu.bus,
                 a,
                 AccessWidth::Word
             ));
             assert_eq!(
-                crate::poll_ff::poll_value(cpu.bus, cpu.scs, a, AccessWidth::Word, Tick(1)),
+                crate::mainline::poll_ff::poll_value(
+                    cpu.bus,
+                    cpu.scs,
+                    a,
+                    AccessWidth::Word,
+                    Tick(1)
+                ),
                 Some((a, Tick(1)))
             );
         }

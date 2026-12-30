@@ -1,6 +1,6 @@
 //! Lenient MMIO for the STM32L476 peripheral map.
 use crate::{chip::Stm32l476, silicon_map};
-use mimop_stm32_mainline::lenient_policy::{PeripheralBlock, SiliconMap, Stm32Policy as Policy};
+use mimop_stm32_common::lenient_policy::{PeripheralBlock, SiliconMap, Stm32Policy as Policy};
 
 impl SiliconMap for Stm32l476 {
     fn unmodelled_block(target: u32) -> Option<PeripheralBlock> {

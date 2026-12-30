@@ -4,14 +4,14 @@ fn new() -> System {
     System::new(None)
 }
 
-#[path = "../../stm32-mainline/tests/support/m4_mpu.rs"]
+#[path = "../../stm32-common/tests/support/m4_mpu.rs"]
 mod contract;
 use mimop_stm32f4::memory_map::FLASH_SIZE;
 const UNMODELLED: u32 = 0x4000_3400;
 
 #[test]
 fn negative_execution_priority() {
-    use mimop_stm32_mainline::exception::{execution_priority, negative_priority};
+    use mimop_cortex_m::mainline::delivery::{execution_priority, negative_priority};
     let mut s = new();
     for group in 0..8 {
         s.scs_mut()

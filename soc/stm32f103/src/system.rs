@@ -27,7 +27,7 @@ use mimop_cortex_m::mainline::{
     fetch_policy::DirectFetch,
     state::ExecMode,
 };
-use mimop_stm32_mainline::{
+use mimop_cortex_m::mainline::{
     path_counters::PathCounters,
     system::{self, Exit},
 };
@@ -288,7 +288,7 @@ impl Stm32f103System {
     }
     #[inline(never)]
     fn probe_flash_read(&self) -> bool {
-        let mut probe = mimop_stm32_mainline::flash_wait::ReadProbe::new(|a, n| {
+        let mut probe = mimop_stm32_common::flash_wait::ReadProbe::new(|a, n| {
             if a & !0x08000000 < crate::memory_map::FLASH_SIZE {
                 None
             } else {
@@ -1092,8 +1092,8 @@ impl mimop_core::state::SaveState for Stm32f103System {
     }
 }
 
-pub use mimop_stm32_mainline::bmp;
-mimop_stm32_mainline::impl_bmp_machine! { [] Stm32f103System,3,0x410,
+pub use mimop_stm32_common::bmp;
+mimop_stm32_common::impl_bmp_machine! { [] Stm32f103System,3,0x410,
  fn mapped(&mut self,_ap:u8,a:u32)->Option<u32>{bmp::component(Self::CORE,a).or_else(||self.debug_read_mapped_word(a))}
  fn run(&mut self,end:mimop_core::time::Tick){self.run_until(end)}
 }

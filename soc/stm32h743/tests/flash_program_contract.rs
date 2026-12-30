@@ -1,7 +1,7 @@
 mod common;
 use common::*;
 use mimop_core::{board::MmioPolicy, state::SaveState, time::Tick};
-use mimop_stm32_mainline::bus::PollBus;
+use mimop_cortex_m::mainline::bus::PollBus;
 const A: u32 = 0x08040000;
 const B: u32 = A + 0x100000;
 const CR: u32 = F + 12;
@@ -604,7 +604,7 @@ fn h753_guest_store_time_and_clock_change() {
 
 #[test]
 fn ecc_first_address_and_loader_repair() {
-    use mimop_stm32_mainline::bus::MainlineBus;
+    use mimop_cortex_m::mainline::elf::ElfTarget;
     let mut b = bus();
     b.load_flash(0x40000, &[0xf0; 64]);
     unlock(&mut b, F);
@@ -633,7 +633,7 @@ const BFAR: u32 = 0xe000_ed38;
 #[test]
 fn bfhfnmign_records_only_completed_accesses() {
     use mimop_core::bus::{AccessWidth, BusAccessKind};
-    use mimop_stm32_mainline::cpu_bus::{AccessContext, CpuView};
+    use mimop_cortex_m::mainline::cpu_bus::{AccessContext, CpuView};
     use mimop_stm32h743::{cpu::CpuState, scs::Scs};
 
     let mut b = bus();

@@ -21,15 +21,15 @@ use mimop_core::{
     time::Tick,
 };
 use mimop_cortex_m::mainline::{
+    cpu_bus::{AccessContext, CpuView},
+    path_counters::PathCounters,
+    system::{self, Exit},
+};
+use mimop_cortex_m::mainline::{
     decode_cache::InsnFlags,
     execute::{CpuError, FusedState},
     fetch_policy::DirectFetch,
     state::ExecMode,
-};
-use mimop_stm32_mainline::{
-    cpu_bus::{AccessContext, CpuView},
-    path_counters::PathCounters,
-    system::{self, Exit},
 };
 
 /// Single-core STM32L476 machine.
@@ -157,7 +157,7 @@ impl Stm32l476System {
     }
     #[inline(never)]
     fn probe_flash_read(&self) -> bool {
-        let mut probe = mimop_stm32_mainline::flash_wait::ReadProbe::new(|a, n| {
+        let mut probe = mimop_stm32_common::flash_wait::ReadProbe::new(|a, n| {
             if self
                 .bus
                 .programmer
@@ -649,7 +649,7 @@ impl Stm32l476System {
             // As on F411, unimplemented PPB registers
             // are silicon gaps, never eligible for lenient peripheral storage.
             if let Some(reason) =
-                system::silicon_halt(&error, pc, mimop_stm32_mainline::scs::unmodelled_m4_ppb)
+                system::silicon_halt(&error, pc, mimop_cortex_m::mainline::scs::unmodelled_m4_ppb)
             {
                 self.halt = Some(reason);
                 return;
@@ -767,8 +767,8 @@ mod tests {
     }
 }
 
-pub use mimop_stm32_mainline::bmp;
-mimop_stm32_mainline::impl_bmp_machine! { [] Stm32l476System,4,0x415,
+pub use mimop_stm32_common::bmp;
+mimop_stm32_common::impl_bmp_machine! { [] Stm32l476System,4,0x415,
  fn mapped(&mut self,_ap:u8,a:u32)->Option<u32>{bmp::component(Self::CORE,a).or_else(||self.debug_read_mapped_word(a))}
  fn run(&mut self,end:mimop_core::time::Tick){self.run_until(end)}
 }

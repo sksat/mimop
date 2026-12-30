@@ -1,10 +1,8 @@
-pub use mimop_core::debug::DebugState;
-
-/// Mainline STM32s share the ELF loader's writable memory windows, including aliases.
+/// Debug writes use the ELF loader's writable memory windows, including aliases.
 #[macro_export]
-macro_rules! impl_mainline_debug {
+macro_rules! impl_v7m_debug {
     ([$($bounds:tt)*] $system:ty, $count:expr) => {
-        mimop_cortex_m::impl_cortex_m_debug!([$($bounds)*] $system, mainline, $count);
+        $crate::impl_cortex_m_debug!([$($bounds)*] $system, mainline, $count);
         impl $($bounds)* $system {
             pub(super) fn debug_read_mapped_word(&mut self, a: u32) -> Option<u32> {
                 match a {
@@ -32,7 +30,7 @@ macro_rules! impl_mainline_debug {
                 self.cpu.pc()
             }
             fn debug_patch(&mut self, a: u32, byte: u8) -> bool {
-                use $crate::bus::MainlineBus;
+                use $crate::mainline::elf::ElfTarget;
                 let Some(end) = a.checked_add(1) else {
                     return false;
                 };

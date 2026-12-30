@@ -9,10 +9,10 @@ use mimop_cortex_m::mainline::{
     fused::execute_one_cached_classified,
     state::{CpuState, ExecMode},
 };
-use mimop_stm32_mainline::{
-    bus::{MainlineBus, PollBus},
+use mimop_cortex_m::mainline::{
+    bus::{PollBus, V7mBus},
     cpu_bus::{AccessContext, CpuView},
-    exception,
+    delivery as exception,
     scs::Scs,
     sleep::SleepState,
     system::{self, Exit},

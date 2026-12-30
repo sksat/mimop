@@ -5,7 +5,7 @@ use mimop_core::{
     op_limits::{OpLimitPolicy, OpLimitState},
     time::Tick,
 };
-use mimop_stm32_mainline::{scs::Scs, sleep::SleepState};
+use mimop_cortex_m::mainline::{scs::Scs, sleep::SleepState};
 
 pub type Stm32f411State = Stm32f4State<Stm32f411>;
 

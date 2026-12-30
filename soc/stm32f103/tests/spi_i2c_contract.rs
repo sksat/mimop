@@ -186,7 +186,7 @@ fn shared_channel_five_uses_cpar_and_ignores_gated_txe() {
 #[test]
 fn unsupported_and_side_effecting_status() {
     use mimop_core::bus::AccessWidth;
-    use mimop_stm32_mainline::bus::PollBus;
+    use mimop_cortex_m::mainline::bus::PollBus;
     let mut b = Stm32f103Bus::new(None);
     for a in [S + 8, I + 20, I + 24] {
         assert!(!b.is_poll_register(a, AccessWidth::Word));
@@ -304,7 +304,7 @@ fn memory_access_preserves_in_flight_deadline() {
 
 #[test]
 fn serial_read_boundaries_include_bit_band_accesses() {
-    use mimop_stm32_mainline::bus::MainlineBus;
+    use mimop_cortex_m::mainline::bus::V7mBus;
     let mut sys = common::program(&[0xe7fe]);
     sys.cpu_write32(RCC_BASE + 24, 4096).unwrap();
     for (address, needs_boundary) in [

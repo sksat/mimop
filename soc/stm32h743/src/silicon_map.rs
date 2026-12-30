@@ -1,5 +1,5 @@
 //! RM0433 §2.3 device windows, ordered by STM32H743.svd base address.
-use mimop_stm32_mainline::lenient_policy::PeripheralBlock;
+use mimop_stm32_common::lenient_policy::PeripheralBlock;
 pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
     (0x4000_0000, "TIM2"),
     (0x4000_0400, "TIM3"),

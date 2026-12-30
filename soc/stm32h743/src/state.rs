@@ -56,7 +56,7 @@ impl mimop_core::state::RestoreState for Stm32h743State {
         }
         self.bus.validate_usb()?;
         self.bus.validate(self.tick)?;
-        mimop_stm32_mainline::system::validate_monitor(&self.cpu)
+        mimop_cortex_m::mainline::system::validate_monitor(&self.cpu)
     }
 
     fn rebuild_caches(&mut self) {

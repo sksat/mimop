@@ -1,15 +1,15 @@
-//! CPU view of STM32 memory, including PPB and ARMv7-M bit-band aliases.
+//! CPU view of system memory, including PPB and ARMv7-M bit-band aliases.
 //! Peripheral bit-band accesses use the alias transfer width, including
 //! register side effects. Unprivileged PPB accesses are BusFaults.
-use crate::{
-    MainlineChip,
-    bus::MainlineBus,
+use crate::mainline::pmsav7::Access;
+use crate::mainline::state::{CpuState, ExecMode};
+use crate::mainline::{
+    V7mChip,
+    bus::V7mBus,
     scs::{CoreScs, MpuBank, Scs},
 };
 use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode};
 use mimop_core::time::Tick;
-use mimop_cortex_m::mainline::pmsav7::Access;
-use mimop_cortex_m::mainline::state::{CpuState, ExecMode};
 
 /// Select once at a boundary so ordinary MPU checks need no flash hooks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,7 +21,7 @@ pub enum Execution {
 
 impl Execution {
     #[inline]
-    pub fn select<B: MainlineBus>(bus: &B, scs: &Scs<B::Chip>) -> Self {
+    pub fn select<B: V7mBus>(bus: &B, scs: &Scs<B::Chip>) -> Self {
         if B::TIMED_FLASH && bus.flash_attention() {
             Self::Flash
         } else if scs.mpu_enabled() || scs.bfhfnmign() {
@@ -43,11 +43,11 @@ pub struct AccessContext {
 }
 
 impl AccessContext {
-    pub fn current<const CHECK: bool, C: MainlineChip>(
+    pub fn current<const CHECK: bool, C: V7mChip>(
         cpu: &CpuState<C::Profile>,
         scs: &Scs<C>,
     ) -> Self {
-        let negative_priority = CHECK && crate::exception::negative_priority(cpu, scs);
+        let negative_priority = CHECK && crate::mainline::delivery::negative_priority(cpu, scs);
         Self {
             mode: cpu.mode(),
             control: cpu.control(),
@@ -82,7 +82,7 @@ pub type CpuBus<'a, B> = CpuView<'a, B, true>;
 /// CHECK=false is reserved for execution dispatched with the MPU disabled.
 pub struct CpuView<
     'a,
-    B: MainlineBus,
+    B: V7mBus,
     const CHECK: bool,
     P = bool,
     const FLASH: bool = CHECK,
@@ -113,7 +113,7 @@ pub struct CpuView<
 }
 impl<
     'a,
-    B: MainlineBus,
+    B: V7mBus,
     const CHECK: bool,
     P: Copy + Into<AccessContext>,
     const FLASH: bool,
@@ -213,7 +213,7 @@ impl<
         }
     }
     fn ppb(&self, address: u32, write: bool) -> Result<bool, BusError> {
-        if !(0xe000_0000..<B::Chip as MainlineChip>::Core::PRIVILEGED_PPB_END).contains(&address) {
+        if !(0xe000_0000..<B::Chip as V7mChip>::Core::PRIVILEGED_PPB_END).contains(&address) {
             return Ok(false);
         }
         let privileged = match self.mode {
@@ -221,9 +221,7 @@ impl<
             // Without an FPU the arm is dead; the guard removes it at compile
             // time, as a M4F-only arm on every Cortex-M3 access cost F103
             // ~3% Ir on interrupt-heavy workloads.
-            CpuAccessMode::LazyFp { privileged, .. }
-                if <B::Chip as MainlineChip>::Core::LAZY_FP =>
-            {
+            CpuAccessMode::LazyFp { privileged, .. } if <B::Chip as V7mChip>::Core::LAZY_FP => {
                 privileged
             }
             _ => self.privileged.into().privileged(),
@@ -241,15 +239,12 @@ impl<
         if !B::BIT_BAND {
             return None;
         }
-        let (base, target) = if (0x2200_0000..0x2400_0000).contains(&address) {
-            (0x2200_0000, 0x2000_0000)
-        } else if (0x4200_0000..0x4400_0000).contains(&address) {
-            (0x4200_0000, 0x4000_0000)
+        let offset = address.wrapping_sub(0x2200_0000);
+        if offset < 0x0200_0000 {
+            Some((0x2000_0000 + (offset >> 5), (offset >> 2) & 7))
         } else {
-            return None;
-        };
-        let offset = address - base;
-        Some((target + (offset >> 5), (offset >> 2) & 7))
+            B::peripheral_alias(address)
+        }
     }
     fn alias_lane(target: u32, bit: u32, width: AccessWidth) -> (u32, u32) {
         let bytes = mimop_core::bus::width_bytes(width);
@@ -289,7 +284,7 @@ impl<
     // their preflight probes. Exception frames and debugger views use fixed contexts.
     fn ignores(&self, error: &BusError) -> bool {
         CHECK
-            && <B::Chip as MainlineChip>::Core::SUPPORTS_BFHFNMIGN
+            && <B::Chip as V7mChip>::Core::SUPPORTS_BFHFNMIGN
             && self.privileged.into().ignore_data_faults
             && matches!(
                 self.mode,
@@ -331,7 +326,7 @@ impl<
             self.needs_boundary = true;
         } else if self.poll_hint_ends_batch
             && result.is_ok()
-            && crate::poll_ff::cpu_poll_hint::<FLASH, _>(self.bus, address, width)
+            && crate::mainline::poll_ff::cpu_poll_hint::<FLASH, _>(self.bus, address, width)
         {
             // Raised through needs_boundary so the hot loop keeps its single
             // MEM-path test.
@@ -422,7 +417,7 @@ impl<
     }
 }
 impl<
-    B: MainlineBus,
+    B: V7mBus,
     const CHECK: bool,
     P: Copy + Into<AccessContext>,
     const FLASH: bool,
@@ -466,7 +461,7 @@ impl<
         true
     }
     fn read_sysreg32(&mut self, _: &(), a: u32) -> Result<u32, BusError> {
-        if <B::Chip as MainlineChip>::Core::direct_sysreg(a) {
+        if <B::Chip as V7mChip>::Core::direct_sysreg(a) {
             self.scs.read(a)
         } else {
             self.read(a, AccessWidth::Word)
@@ -508,7 +503,7 @@ impl<
     }
 }
 impl<
-    B: MainlineBus,
+    B: V7mBus,
     const CHECK: bool,
     P: Copy + Into<AccessContext>,
     const FLASH: bool,

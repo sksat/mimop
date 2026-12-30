@@ -4,4 +4,4 @@ const FILE: &str = "f446.bin";
 const UNINIT: u32 = 79;
 const ENTRY: [u32; 4] = [29, 137, 213, 328];
 const INIT: Option<u32> = None;
-include!("../../stm32-mainline/tests/support/bmp.rs");
+include!("../../stm32-common/tests/support/bmp.rs");

@@ -1,6 +1,6 @@
 use super::*;
-use mimop_stm32_mainline::{
-    bus::MainlineBus,
+use mimop_cortex_m::mainline::{
+    bus::V7mBus,
     elf::{ElfError, ElfTarget},
 };
 
@@ -89,7 +89,7 @@ impl PollBus for Stm32h743Bus {
     }
 }
 
-impl MainlineBus for Stm32h743Bus {
+impl V7mBus for Stm32h743Bus {
     // Consuming data registers are never probed.
     fn poll_hint<const FLASH: bool>(&self, address: u32, _: AccessWidth) -> bool {
         let base = address & !0x3ff;
@@ -195,7 +195,9 @@ impl MainlineBus for Stm32h743Bus {
         // I2C RXDR and USART RDR share offset 0x24.
         self.lines_dirty || matches!(address & 0x3fc, usart::reg::RDR | crate::spi::reg::RXDR)
     }
+}
 
+impl ElfTarget for Stm32h743Bus {
     fn load_segment(&mut self, address: u32, end: u32, content: &[u8]) -> Result<(), ElfError> {
         let invalid = || ElfError::Segment(format!("H743 load span {address:#x}..{end:#x}"));
         let n = end.checked_sub(address).ok_or_else(invalid)?;
@@ -212,9 +214,6 @@ impl MainlineBus for Stm32h743Bus {
         data[content.len()..].fill(0);
         Ok(())
     }
-}
-
-impl ElfTarget for Stm32h743Bus {
     fn load_flash(&mut self, offset: usize, b: &[u8]) {
         self.load_flash(offset, b)
     }

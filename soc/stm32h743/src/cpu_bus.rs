@@ -1,16 +1,16 @@
 use crate::bus::Stm32h743Bus;
 
 /// CPU memory view with PPB and no bit-band aliases.
-pub type CpuBus<'a> = mimop_stm32_mainline::cpu_bus::CpuBus<'a, Stm32h743Bus>;
+pub type CpuBus<'a> = mimop_cortex_m::mainline::cpu_bus::CpuBus<'a, Stm32h743Bus>;
 
 // Busy or faulty words, the last halfword and executable RAM
 // use the normal split fetch so the second halfword can fault independently.
 type BatchBus<'a, const CHECK: bool, P, const FLASH: bool, const SYNC_FROM: u32> =
-    mimop_stm32_mainline::cpu_bus::CpuView<'a, Stm32h743Bus, CHECK, P, FLASH, SYNC_FROM>;
+    mimop_cortex_m::mainline::cpu_bus::CpuView<'a, Stm32h743Bus, CHECK, P, FLASH, SYNC_FROM>;
 pub(crate) struct FlashFetch;
 impl<
     const CHECK: bool,
-    P: Copy + Into<mimop_stm32_mainline::cpu_bus::AccessContext>,
+    P: Copy + Into<mimop_cortex_m::mainline::cpu_bus::AccessContext>,
     const FLASH: bool,
     const SYNC_FROM: u32,
 > mimop_cortex_m::mainline::fetch_policy::FetchPolicy<(), BatchBus<'_, CHECK, P, FLASH, SYNC_FROM>>
@@ -42,7 +42,7 @@ impl<
 }
 
 #[cfg(test)]
-#[path = "../../stm32-mainline/tests/support/sram.rs"]
+#[path = "../../stm32-common/tests/support/sram.rs"]
 mod sram;
 
 #[cfg(test)]
@@ -59,7 +59,7 @@ mod tests {
         sram::check(&mut cpu, m::DTCM_BASE, 128 * 1024);
         sram::check(&mut cpu, m::AXI_SRAM_BASE, 512 * 1024);
         use mimop_core::bus::BusAccessor;
-        use mimop_stm32_mainline::cpu_bus::CpuView;
+        use mimop_cortex_m::mainline::cpu_bus::CpuView;
         let mut cpu = CpuView::<_, false, _>::new(&mut bus, &mut scs, true);
         assert!(!cpu.write_words_fast(&(), m::AXI_SRAM_BASE, &[1, 2]));
         assert!(cpu.write_words_fast(&(), m::DTCM_BASE, &[1, 2]));

@@ -3,7 +3,7 @@ use mimop_stm32f4::{
     f446::Stm32f446System as System, f446::state::STM32F446_STATE_SCHEMA_VERSION, sleep::SleepKind,
 };
 
-#[path = "../../stm32-mainline/tests/support/glue_state.rs"]
+#[path = "../../stm32-common/tests/support/glue_state.rs"]
 mod stm32_glue;
 
 fn check(system: &System, expected: &str) {

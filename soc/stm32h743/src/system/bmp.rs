@@ -5,8 +5,8 @@ use mimop_core::arm::core_debug::*;
 use mimop_cortex_m::debug::Ap;
 
 use rom::{alias, component, view};
-pub type Target = mimop_stm32_mainline::bmp::Target<Stm32h743System>;
-mimop_stm32_mainline::impl_bmp_machine! { [] Stm32h743System,7,0x450,
+pub type Target = mimop_stm32_common::bmp::Target<Stm32h743System>;
+mimop_stm32_common::impl_bmp_machine! { [] Stm32h743System,7,0x450,
  fn mapped(&mut self,ap:u8,a:u32)->Option<u32>{self.debug_ap_word(ap,a)}
  fn view(ap:u8,a:u32)->(u8,u32){view(ap,a)}
  fn alias(a:u32)->Option<u32>{alias(a)}

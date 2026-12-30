@@ -1,7 +1,7 @@
 use super::*;
 use crate::memory_map as m;
 use mimop_core::board_io::InputError;
-use mimop_stm32_mainline::bus::MainlineBus;
+use mimop_cortex_m::mainline::bus::V7mBus;
 impl Stm32l476System {
     fn after_fault(&mut self) {
         self.boundary_dirty = true;

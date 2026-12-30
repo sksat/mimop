@@ -1,12 +1,22 @@
 //! ELF32 little-endian ARM loader; PT_LOAD physical addresses are load addresses.
-use crate::bus::MainlineBus;
+use crate::mainline::bus::V7mBus;
 use object::{
     LittleEndian,
     read::elf::{ElfFile32, FileHeader},
 };
 
 /// Image installation bypasses guest flash programming and bus side effects.
-pub trait ElfTarget: MainlineBus {
+pub trait ElfTarget: V7mBus {
+    fn load_segment(&mut self, addr: u32, end: u32, content: &[u8]) -> Result<(), ElfError>
+    where
+        Self: Sized,
+    {
+        load_default_segment(self, addr, end, content)
+    }
+    fn flash_offset(addr: u32, end: u32) -> Option<usize> {
+        (addr >= Self::FLASH_BASE && end <= Self::FLASH_BASE + Self::FLASH_SIZE)
+            .then(|| (addr - Self::FLASH_BASE) as usize)
+    }
     fn load_flash(&mut self, offset: usize, bytes: &[u8]);
     fn load_sram(&mut self, offset: usize, bytes: &[u8]);
 }
@@ -121,7 +131,7 @@ pub fn load_elf<B: ElfTarget>(bus: &mut B, data: &[u8]) -> Result<ElfLoadResult,
     })
 }
 
-pub(crate) fn load_default_segment<B: ElfTarget>(
+fn load_default_segment<B: ElfTarget>(
     bus: &mut B,
     addr: u32,
     end: u32,
@@ -129,22 +139,13 @@ pub(crate) fn load_default_segment<B: ElfTarget>(
 ) -> Result<(), ElfError> {
     let memsz = end - addr;
     let filesz = content.len() as u32;
-    if (B::FLASH_BASE..B::FLASH_BASE + B::FLASH_SIZE).contains(&addr)
-        && end <= B::FLASH_BASE + B::FLASH_SIZE
-    {
+    if let Some(offset) = B::flash_offset(addr, end) {
         if filesz != memsz {
             return Err(ElfError::Segment(format!(
                 "flash segment {addr:#010x}..{end:#010x} has uninitialized tail"
             )));
         }
-        bus.load_flash((addr - B::FLASH_BASE) as usize, content);
-    } else if addr < B::FLASH_SIZE && end <= B::FLASH_SIZE {
-        if filesz != memsz {
-            return Err(ElfError::Segment(format!(
-                "flash segment {addr:#010x}..{end:#010x} has uninitialized tail"
-            )));
-        }
-        bus.load_flash(addr as usize, content);
+        bus.load_flash(offset, content);
     } else if let Some(off) = B::sram_offset(addr, memsz) {
         bus.load_sram(off, content);
         if memsz > filesz {

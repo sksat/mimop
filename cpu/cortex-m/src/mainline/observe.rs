@@ -1,9 +1,9 @@
-//! Architectural observation outside the STM32 execution path.
-use mimop_core::{exec_observe::ExecObserver, time::Tick};
-use mimop_cortex_m::{
+//! Architectural observation outside the execution path.
+use crate::{
     mainline::{MainlineProfile, state::CpuState},
     observe_frame::{ObserveCursor, Transition},
 };
+use mimop_core::{exec_observe::ExecObserver, time::Tick};
 
 /// Owned cursor so the SoC can borrow the whole machine for its normal step.
 pub struct ObservedStep {

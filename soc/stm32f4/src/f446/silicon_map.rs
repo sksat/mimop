@@ -1,6 +1,6 @@
 //! RM0390 Table 1, with SVD names for lenient MMIO diagnostics.
 use crate::f446::{Stm32f446, Stm32f446Bus};
-use mimop_stm32_mainline::lenient_policy::{PeripheralBlock, SiliconMap};
+use mimop_stm32_common::lenient_policy::{PeripheralBlock, SiliconMap};
 
 pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
     (0x40000000, "TIM2"),
@@ -109,6 +109,6 @@ pub(crate) fn unmodelled_silicon(address: u32) -> bool {
     unmodelled_slave(address)
         || (0x1fff_0000..0x1fff_7a10).contains(&address)
         || (0x1fff_c000..0x1fff_c010).contains(&address)
-        || mimop_stm32_mainline::scs::unmodelled_m4_ppb(address)
+        || mimop_cortex_m::mainline::scs::unmodelled_m4_ppb(address)
         || (0xe004_2000..0xe004_2400).contains(&address)
 }

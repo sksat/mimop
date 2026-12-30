@@ -1,12 +1,5 @@
 //! ARMv7-M exception arbitration and delivery (DDI 0403E B1.5).
-use crate::{
-    MainlineChip,
-    bus::MainlineBus,
-    cpu_bus::{AccessContext, CpuView, Execution},
-    scs::{CoreScs, Scs},
-};
-use mimop_core::bus::{AccessWidth, BusError};
-use mimop_cortex_m::mainline::{
+use crate::mainline::{
     MainlineProfile,
     exc_return::{exc_return_integrity, is_exc_return},
     exception::{
@@ -15,21 +8,28 @@ use mimop_cortex_m::mainline::{
     execute::CpuError,
     state::{CpuState, ExecMode},
 };
+use crate::mainline::{
+    V7mChip,
+    bus::V7mBus,
+    cpu_bus::{AccessContext, CpuView, Execution},
+    scs::{CoreScs, Scs},
+};
+use mimop_core::bus::{AccessWidth, BusError};
 
 /// Compute the current preemption ceiling from active handlers and masks.
-pub fn execution_priority<C: MainlineChip>(cpu: &CpuState<C::Profile>, scs: &Scs<C>) -> i16 {
+pub fn execution_priority<C: V7mChip>(cpu: &CpuState<C::Profile>, scs: &Scs<C>) -> i16 {
     execution_priority_with(cpu, scs, true)
 }
 
 /// Only FAULTMASK and the two fixed-priority handlers can lower priority below zero.
 #[inline]
-pub fn negative_priority<C: MainlineChip>(cpu: &CpuState<C::Profile>, scs: &Scs<C>) -> bool {
+pub fn negative_priority<C: V7mChip>(cpu: &CpuState<C::Profile>, scs: &Scs<C>) -> bool {
     let negative = cpu.faultmask || scs.active(2) || scs.active(3);
     debug_assert_eq!(negative, execution_priority(cpu, scs) < 0);
     negative
 }
 
-fn execution_priority_with<C: MainlineChip>(
+fn execution_priority_with<C: V7mChip>(
     cpu: &CpuState<C::Profile>,
     scs: &Scs<C>,
     honour_primask: bool,
@@ -52,7 +52,7 @@ fn execution_priority_with<C: MainlineChip>(
 }
 
 /// Select the highest-priority exception eligible to preempt.
-pub fn choose<C: MainlineChip>(cpu: &CpuState<C::Profile>, scs: &Scs<C>) -> Option<u16> {
+pub fn choose<C: V7mChip>(cpu: &CpuState<C::Profile>, scs: &Scs<C>) -> Option<u16> {
     let execution = execution_priority(cpu, scs);
     scs.pending_exceptions()
         .filter(|&n| scs.group_priority(scs.priority(n)) < execution)
@@ -60,7 +60,7 @@ pub fn choose<C: MainlineChip>(cpu: &CpuState<C::Profile>, scs: &Scs<C>) -> Opti
 }
 
 /// WFI wake ignores PRIMASK but retains BASEPRI and FAULTMASK (DDI 0403E B1.5.19).
-pub fn choose_for_wake<C: MainlineChip>(cpu: &CpuState<C::Profile>, scs: &Scs<C>) -> Option<u16> {
+pub fn choose_for_wake<C: V7mChip>(cpu: &CpuState<C::Profile>, scs: &Scs<C>) -> Option<u16> {
     let priority = execution_priority_with(cpu, scs, false);
     scs.pending_exceptions()
         .filter(|&n| scs.group_priority(scs.priority(n)) < priority)
@@ -68,7 +68,7 @@ pub fn choose_for_wake<C: MainlineChip>(cpu: &CpuState<C::Profile>, scs: &Scs<C>
 }
 
 // DDI 0403E B3.5.1: vector reads always use the default map.
-fn vector<C: MainlineChip, B: MainlineBus<Chip = C>>(
+fn vector<C: V7mChip, B: V7mBus<Chip = C>>(
     bus: &mut B,
     scs: &mut Scs<C>,
     n: u16,
@@ -91,7 +91,7 @@ fn vector<C: MainlineChip, B: MainlineBus<Chip = C>>(
     }
 }
 
-fn activate<C: MainlineChip>(scs: &mut Scs<C>, n: u16) {
+fn activate<C: V7mChip>(scs: &mut Scs<C>, n: u16) {
     scs.clear_pending(n);
     scs.set_system_active(n, true);
     if n >= 16 {
@@ -101,7 +101,7 @@ fn activate<C: MainlineChip>(scs: &mut Scs<C>, n: u16) {
 }
 
 /// Enter a pending exception at an instruction boundary.
-pub fn take<C: MainlineChip, B: MainlineBus<Chip = C>>(
+pub fn take<C: V7mChip, B: V7mBus<Chip = C>>(
     cpu: &mut CpuState<C::Profile>,
     bus: &mut B,
     scs: &mut Scs<C>,
@@ -144,9 +144,7 @@ pub fn take<C: MainlineChip, B: MainlineBus<Chip = C>>(
         Err(failure) => {
             let (primary, status) = if matches!(
                 failure.fault,
-                mimop_cortex_m::mainline::exception::StackingFault::Bus(
-                    BusError::AccessViolation { .. }
-                )
+                crate::mainline::exception::StackingFault::Bus(BusError::AccessViolation { .. })
             ) {
                 (4, 1 << 4)
             } else {
@@ -178,7 +176,7 @@ pub fn take<C: MainlineChip, B: MainlineBus<Chip = C>>(
 }
 
 /// Validate and complete an exception return or tail chain.
-pub fn return_from<C: MainlineChip, B: MainlineBus<Chip = C>>(
+pub fn return_from<C: V7mChip, B: V7mBus<Chip = C>>(
     cpu: &mut CpuState<C::Profile>,
     bus: &mut B,
     scs: &mut Scs<C>,
@@ -307,7 +305,7 @@ pub fn return_from<C: MainlineChip, B: MainlineBus<Chip = C>>(
 }
 
 /// Route a synchronous CPU fault through ARMv7-M escalation.
-pub fn fault<C: MainlineChip, B: MainlineBus<Chip = C>>(
+pub fn fault<C: V7mChip, B: V7mBus<Chip = C>>(
     cpu: &mut CpuState<C::Profile>,
     bus: &mut B,
     scs: &mut Scs<C>,
@@ -345,7 +343,7 @@ pub fn classify_after_access_check<P: MainlineProfile>(
     error: &CpuError<P>,
 ) -> Option<(u16, u32, Option<u32>)> {
     match error {
-        CpuError::LazyFpSave(mimop_cortex_m::mainline::execute::LazyFpFault::Bus(
+        CpuError::LazyFpSave(crate::mainline::execute::LazyFpFault::Bus(
             BusError::AccessViolation { .. },
         )) => Some((4, 1 << 5, None)),
         CpuError::BusError(BusError::AccessViolation { address }) => {
@@ -371,5 +369,5 @@ pub fn classify_after_access_check<P: MainlineProfile>(
 /// memory map (DDI 0403E B3.1 Table B3-1), so fetches there are MemManage
 /// IACCVIOL whether or not a slave decodes the address.
 pub fn default_map_xn(address: u32) -> bool {
-    mimop_cortex_m::mainline::pmsav7::default_map_xn(address)
+    crate::mainline::pmsav7::default_map_xn(address)
 }

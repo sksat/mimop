@@ -1,7 +1,7 @@
 //! Lenient MMIO for the STM32H743 and STM32H753 peripheral maps.
 use crate::{Part, chip::Stm32h743, silicon_map};
 use mimop_core::lenient_mmio::{LenientMmio, LenientPolicy};
-use mimop_stm32_mainline::lenient_policy::{PeripheralBlock, SiliconMap, Stm32Policy as Policy};
+use mimop_stm32_common::lenient_policy::{PeripheralBlock, SiliconMap, Stm32Policy as Policy};
 
 impl SiliconMap for Stm32h743 {
     const BIT_BAND: bool = false;

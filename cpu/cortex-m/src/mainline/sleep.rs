@@ -1,10 +1,10 @@
 //! ARMv7-M event register and sleep state (DDI 0403E B1.5.17-B1.5.19).
-use crate::{
-    MainlineChip, exception,
+use crate::mainline::state::CpuState;
+use crate::mainline::{
+    V7mChip, delivery as exception,
     nvic::{NvicGeometry, NvicWords},
     scs::Scs,
 };
-use mimop_cortex_m::mainline::state::CpuState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SleepKind {
@@ -16,14 +16,14 @@ pub enum SleepKind {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(bound = "")]
-pub struct SleepState<C: MainlineChip> {
+pub struct SleepState<C: V7mChip> {
     pub kind: Option<SleepKind>,
     pub event: bool,
     last_pending: <C::Irqs as NvicGeometry>::Words,
     last_system: [bool; 7],
 }
 
-impl<C: MainlineChip> Default for SleepState<C> {
+impl<C: V7mChip> Default for SleepState<C> {
     fn default() -> Self {
         Self {
             kind: None,
@@ -34,7 +34,7 @@ impl<C: MainlineChip> Default for SleepState<C> {
     }
 }
 
-impl<C: MainlineChip> SleepState<C> {
+impl<C: V7mChip> SleepState<C> {
     /// Halting debug entry completes WFI/WFE without consuming an event (DDI0403E B1.5.19).
     pub fn wake_for_debug(&mut self) -> bool {
         self.kind.take().is_some()

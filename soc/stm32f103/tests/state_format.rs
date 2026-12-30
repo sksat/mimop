@@ -38,7 +38,7 @@ fn exercised_payload_hash() {
     );
 }
 
-#[path = "../../stm32-mainline/tests/support/glue_state.rs"]
+#[path = "../../stm32-common/tests/support/glue_state.rs"]
 mod stm32_glue;
 use mimop_stm32f103::sleep::SleepKind;
 type System = Stm32f103System;

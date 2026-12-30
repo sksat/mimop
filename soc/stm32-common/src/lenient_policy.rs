@@ -51,8 +51,7 @@ impl<M: SiliconMap> Stm32Policy<M> {
         if !M::BIT_BAND {
             return None;
         }
-        let offset = address.checked_sub(0x4200_0000)?;
-        (offset < 0x0200_0000).then_some((0x4000_0000 + (offset >> 5), (offset >> 2) & 7))
+        crate::bus::peripheral_alias(address)
     }
     fn target(address: u32) -> u32 {
         Self::alias(address).map_or(address, |(target, _)| target)

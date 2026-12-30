@@ -1,5 +1,5 @@
 use super::*;
-mimop_stm32_mainline::impl_mainline_debug!([] Stm32l476System, mimop_core::debug::arm_reg::S31 + 1);
+mimop_cortex_m::impl_v7m_debug!([] Stm32l476System, mimop_core::debug::arm_reg::S31 + 1);
 impl Stm32l476System {
     fn debug_boundary(&mut self) -> impl FnOnce(&mut Self) -> bool + use<> {
         let check = self.scs.mpu_enabled();

@@ -6,12 +6,12 @@ use mimop_core::{
     bus::{AccessWidth, BusAccessor, BusError},
     time::Tick,
 };
-use mimop_nrf_ip::{gpio::Port, gpiote::Gpiote, ppi::Ppi, rtc::Rtc, timer::Timer};
-use mimop_stm32_mainline::{
-    bus::{MainlineBus, PollBus},
+use mimop_cortex_m::mainline::{
+    bus::{PollBus, V7mBus},
     elf::ElfTarget,
     nvic::Nvic,
 };
+use mimop_nrf_ip::{gpio::Port, gpiote::Gpiote, ppi::Ppi, rtc::Rtc, timer::Timer};
 use serde::{Deserialize, Serialize};
 pub(crate) use slots::name;
 
@@ -239,7 +239,7 @@ impl PollBus for Bus {
             .map(Tick)
     }
 }
-impl MainlineBus for Bus {
+impl V7mBus for Bus {
     const FLASH_BASE: u32 = 0;
     const FLASH_SIZE: u32 = 1024 * 1024;
     const SRAM_BASE: u32 = RAM;

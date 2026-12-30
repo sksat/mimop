@@ -4,4 +4,4 @@ const FILE: &str = "g071.bin";
 const UNINIT: u32 = 127;
 const ENTRY: [u32; 4] = [1, 225, 351, 480];
 const INIT: Option<u32> = None;
-include!("../../stm32-mainline/tests/support/bmp.rs");
+include!("../../stm32-common/tests/support/bmp.rs");

@@ -21,7 +21,7 @@ mimop-peripheral-ip = { path = "../../peripheral-ip", version = "0.1.0" }
 serde = { workspace = true }
 mimop-core = { path = "../../core", version = "0.1.0" }
 mimop-st-ip = { path = "../../peripheral-ip/st", version = "0.1.0" }
-mimop-stm32-mainline = { path = "../stm32-mainline", version = "0.1.0" }
+mimop-stm32-common = { path = "../stm32-common", version = "0.1.0" }
 mimop-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
 
 [dev-dependencies]

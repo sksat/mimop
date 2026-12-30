@@ -1,19 +1,19 @@
 //! Conservative single-core polling-lap proof for run_until.
-use crate::{MainlineChip, bus::MainlineBus, scs::Scs};
-use mimop_core::{
-    bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
-    time::Tick,
-};
-use mimop_cortex_m::mainline::{
+use crate::mainline::{
     MainlineProfile,
     decode_cache::{DecodeCache, InsnFlags},
     execute::FusedState,
     fetch_policy::FetchPolicy,
     state::{CpuState, ExecMode},
 };
+use crate::mainline::{V7mChip, bus::V7mBus, scs::Scs};
+use mimop_core::{
+    bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
+    time::Tick,
+};
 
 /// Exclusive deadline: a real read at any earlier tick returns this value.
-pub fn poll_value<B: MainlineBus>(
+pub fn poll_value<B: V7mBus>(
     bus: &B,
     scs: &Scs<B::Chip>,
     address: u32,
@@ -29,12 +29,10 @@ pub fn poll_value<B: MainlineBus>(
         }
         return Some((value, Tick(view.next_fire())));
     }
-    if B::BIT_BAND && (0x4200_0000..0x4400_0000).contains(&address) {
-        let alias = address - 0x4200_0000;
-        let target = 0x4000_0000 + (alias >> 5);
+    if let Some((target, lane)) = B::peripheral_alias(address) {
         let bytes = mimop_core::bus::width_bytes(width);
         let aligned = target & !(bytes - 1);
-        let bit = (target - aligned) * 8 + ((alias >> 2) & 7);
+        let bit = (target - aligned) * 8 + lane;
         let (word, valid) = bus.poll_value(aligned, width, now)?;
         return Some((u32::from(word & (1 << bit) != 0), valid));
     }
@@ -42,11 +40,11 @@ pub fn poll_value<B: MainlineBus>(
 }
 
 /// Address-only hint. COUNTFLAG and peripheral deadlines are checked during the proof.
-pub fn is_poll_register<B: MainlineBus>(bus: &B, address: u32, width: AccessWidth) -> bool {
+pub fn is_poll_register<B: V7mBus>(bus: &B, address: u32, width: AccessWidth) -> bool {
     cpu_poll_hint::<true, _>(bus, address, width)
 }
 
-pub(crate) fn cpu_poll_hint<const FLASH: bool, B: MainlineBus>(
+pub(crate) fn cpu_poll_hint<const FLASH: bool, B: V7mBus>(
     bus: &B,
     address: u32,
     width: AccessWidth,
@@ -54,9 +52,7 @@ pub(crate) fn cpu_poll_hint<const FLASH: bool, B: MainlineBus>(
     if address == 0xe000_e010 && width == AccessWidth::Word {
         return true;
     }
-    if B::BIT_BAND && (0x4200_0000..0x4400_0000).contains(&address) {
-        let alias = address - 0x4200_0000;
-        let target = 0x4000_0000 + (alias >> 5);
+    if let Some((target, _)) = B::peripheral_alias(address) {
         let bytes = mimop_core::bus::width_bytes(width);
         return bus.is_poll_register(target & !(bytes - 1), width);
     }
@@ -130,7 +126,7 @@ impl Backoff {
     }
 }
 
-struct Probe<'a, B: MainlineBus> {
+struct Probe<'a, B: V7mBus> {
     bus: &'a B,
     scs: &'a Scs<B::Chip>,
     now: Tick,
@@ -138,7 +134,7 @@ struct Probe<'a, B: MainlineBus> {
     violation: bool,
     repeated_write: bool,
 }
-impl<B: MainlineBus> Probe<'_, B> {
+impl<B: V7mBus> Probe<'_, B> {
     fn read(&mut self, a: u32, w: AccessWidth) -> Result<u32, BusError> {
         let size = mimop_core::bus::width_bytes(w) as usize;
         if let Some(value) = self.bus.peek(a, size) {
@@ -166,7 +162,7 @@ impl<B: MainlineBus> Probe<'_, B> {
         BusError::Unmapped { address: a }
     }
 }
-impl<B: MainlineBus> BusAccessor<()> for Probe<'_, B> {
+impl<B: V7mBus> BusAccessor<()> for Probe<'_, B> {
     fn read8(&mut self, _: &(), a: u32) -> Result<u8, BusError> {
         self.read(a, AccessWidth::Byte).map(|v| v as u8)
     }
@@ -236,7 +232,7 @@ impl<B: MainlineBus> BusAccessor<()> for Probe<'_, B> {
 // Execute exactly the bytes that matched the warmed cache entry.
 struct LapFetch(u32);
 
-impl<B: MainlineBus> FetchPolicy<(), Probe<'_, B>> for LapFetch {
+impl<B: V7mBus> FetchPolicy<(), Probe<'_, B>> for LapFetch {
     fn word(&mut self, _: &Probe<'_, B>, _: &(), _: u32) -> Option<u32> {
         Some(self.0)
     }
@@ -248,7 +244,7 @@ impl<B: MainlineBus> FetchPolicy<(), Probe<'_, B>> for LapFetch {
 /// Return the number of instruction ticks that can be skipped.
 #[cold]
 #[inline(never)]
-pub fn fast_forward<C: MainlineChip, B: MainlineBus<Chip = C>>(
+pub fn fast_forward<C: V7mChip, B: V7mBus<Chip = C>>(
     cpu: &CpuState<C::Profile>,
     cache: &mut DecodeCache<C::Profile>,
     bus: &B,
@@ -299,16 +295,15 @@ where
         }
         probe.now = Tick(now.0 + i);
         let had_read = probe.read.is_some();
-        let outcome =
-            mimop_cortex_m::mainline::fused::execute_one_cached_classified::<false, _, _, _>(
-                &mut sim,
-                &mut probe,
-                &(),
-                &mut (),
-                cache,
-                &mut LapFetch(u32::from(hw1) | u32::from(hw2.unwrap_or(0)) << 16),
-                &mut FusedState::new(),
-            );
+        let outcome = crate::mainline::fused::execute_one_cached_classified::<false, _, _, _>(
+            &mut sim,
+            &mut probe,
+            &(),
+            &mut (),
+            cache,
+            &mut LapFetch(u32::from(hw1) | u32::from(hw2.unwrap_or(0)) << 16),
+            &mut FusedState::new(),
+        );
         if outcome.is_fault()
             || outcome.flags().has(InsnFlags::EXIT | InsnFlags::IT)
             || probe.violation
@@ -316,7 +311,7 @@ where
             || sim.wfe_requested
             || sim.wfi_requested
             || sim.sev_requested
-            || mimop_cortex_m::mainline::exc_return::is_exc_return(sim.pc())
+            || crate::mainline::exc_return::is_exc_return(sim.pc())
         {
             break;
         }

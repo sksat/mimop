@@ -27,8 +27,8 @@ pub struct Stm32f103State {
 impl mimop_core::state::RestoreState for Stm32f103State {
     fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
         self.bus.validate_restored()?;
-        mimop_stm32_mainline::system::validate_nvic(&self.scs)?;
-        mimop_stm32_mainline::system::validate_monitor(&self.cpu)
+        mimop_cortex_m::mainline::system::validate_nvic(&self.scs)?;
+        mimop_cortex_m::mainline::system::validate_monitor(&self.cpu)
     }
 
     fn rebuild_caches(&mut self) {

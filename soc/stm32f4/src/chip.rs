@@ -1,12 +1,13 @@
 //! STM32F4 integration.
 use crate::{af, dma_map, gpio::PortId, rcc, tim::TimId, usart::UsartId};
+use mimop_cortex_m::mainline::V7mChip;
 pub use mimop_st_ip::dwc2::Instance;
-use mimop_stm32_mainline::{MainlineChip, lenient_policy::SiliconMap};
+use mimop_stm32_common::lenient_policy::SiliconMap;
 
 /// Static integration of the shared Cortex-M4F machine with one STM32F4 die.
 /// The register bank and interrupt geometry are part of the save-state format.
 pub trait F4Chip:
-    MainlineChip<Profile = mimop_cortex_m::mainline::CortexM4F> + SiliconMap + Clone + std::fmt::Debug
+    V7mChip<Profile = mimop_cortex_m::mainline::CortexM4F> + SiliconMap + Clone + std::fmt::Debug
 {
     /// Chip type name used in state diagnostics.
     const OTG_FS: mimop_st_ip::dwc2::Instance = mimop_st_ip::dwc2::Instance::F411Fs;

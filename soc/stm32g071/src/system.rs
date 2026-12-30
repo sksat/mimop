@@ -1429,7 +1429,7 @@ impl Stm32g071System {
     }
     #[inline(never)]
     fn probe_flash_read(&self) -> bool {
-        let mut probe = mimop_stm32_mainline::flash_wait::ReadProbe::new(|a, n| {
+        let mut probe = mimop_stm32_common::flash_wait::ReadProbe::new(|a, n| {
             if self.bus.programmer.waits(a, crate::memory_map::FLASH_SIZE) {
                 None
             } else {
@@ -1619,8 +1619,8 @@ impl Stm32g071System {
     }
 }
 
-pub use mimop_stm32_mainline::bmp;
-mimop_stm32_mainline::impl_bmp_machine! { [] Stm32g071System,0,0x460,
+pub use mimop_stm32_common::bmp;
+mimop_stm32_common::impl_bmp_machine! { [] Stm32g071System,0,0x460,
  fn mapped(&mut self,_ap:u8,a:u32)->Option<u32>{bmp::component(Self::CORE,a).or_else(||self.peek(a,4).or_else(||self.cpu_read32(a).ok()))}
  fn run(&mut self,end:mimop_core::time::Tick){self.run_until(end)}
 }

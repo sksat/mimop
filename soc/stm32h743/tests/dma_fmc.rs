@@ -248,7 +248,7 @@ fn dmamux1_id_widths() {
 #[test]
 fn lisr_poll_ends_at_usart_tx_dma_completion() {
     use mimop_core::bus::AccessWidth::Word;
-    use mimop_stm32_mainline::bus::PollBus;
+    use mimop_cortex_m::mainline::bus::PollBus;
     let mut b = bus();
     w(&mut b, R + 0xe8, 1 << 18);
     w(&mut b, U + 12, 100);

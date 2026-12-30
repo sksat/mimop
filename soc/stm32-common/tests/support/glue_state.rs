@@ -1,5 +1,5 @@
 //! Included via `#[path]` by `soc/stm32f4/tests/state_format.rs` and
-//! `soc/stm32f103/tests/state_format.rs`. `cargo test -p mimop-stm32-mainline`
+//! `soc/stm32f103/tests/state_format.rs`. `cargo test -p mimop-stm32-common`
 //! does not build this module. Each includer must provide `System` and `SleepKind` in `super`.
 
 use super::System;

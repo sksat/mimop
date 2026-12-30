@@ -1,15 +1,15 @@
 //! ARMv7-M system control registers (DDI 0403E B3.2, PM0056, PM0214, PM0253).
 //! Most debug registers remain absent; the RTIC monotonic uses DEMCR and DWT CYCCNT.
-use crate::{
-    MainlineChip,
+use crate::mainline::exception::LazyFpContext;
+use crate::mainline::pmsav7::{Access, Pmsa};
+use crate::mainline::state::{CpuState, ExecMode};
+use crate::mainline::{CortexM3, CortexM4F, MainlineProfile};
+use crate::mainline::{
+    V7mChip,
     nvic::{Nvic, NvicGeometry},
 };
+use crate::v6m::systick::{self, SysTick};
 use mimop_core::bus::BusError;
-use mimop_cortex_m::mainline::exception::LazyFpContext;
-use mimop_cortex_m::mainline::pmsav7::{Access, Pmsa};
-use mimop_cortex_m::mainline::state::{CpuState, ExecMode};
-use mimop_cortex_m::mainline::{CortexM3, CortexM4F, MainlineProfile};
-use mimop_cortex_m::v6m::systick::{self, SysTick};
 use serde::{Deserialize, Serialize};
 
 const BASE: u32 = 0xe000_e000;
@@ -114,12 +114,12 @@ pub trait CoreScs:
     /// FP state sampled before stacking and committed only on success.
     type Capture;
     /// Whether to reserve a lazy frame and what to record if one is reserved.
-    fn prepare_entry<C: MainlineChip<Core = Self>>(
+    fn prepare_entry<C: V7mChip<Core = Self>>(
         cpu: &CpuState<C::Profile>,
         scs: &Scs<C>,
         exec: i16,
     ) -> (bool, Self::Capture);
-    fn finish_entry<C: MainlineChip<Core = Self>>(
+    fn finish_entry<C: V7mChip<Core = Self>>(
         scs: &mut Scs<C>,
         capture: Self::Capture,
         fpcar: Option<u32>,
@@ -127,9 +127,9 @@ pub trait CoreScs:
 
     /// Detached because the CPU bus borrows the SCS during unstacking.
     type Pop: LazyFpContext + Copy;
-    fn begin_pop<C: MainlineChip<Core = Self>>(scs: &Scs<C>) -> Self::Pop;
+    fn begin_pop<C: V7mChip<Core = Self>>(scs: &Scs<C>) -> Self::Pop;
     /// Commit the updated context or restore the original on INVPC.
-    fn finish_pop<C: MainlineChip<Core = Self>>(scs: &mut Scs<C>, context: Self::Pop);
+    fn finish_pop<C: V7mChip<Core = Self>>(scs: &mut Scs<C>, context: Self::Pop);
     fn read(&self, offset: u32) -> Option<u32>;
     /// Return false for offsets without writable storage.
     fn write(&mut self, offset: u32, value: u32) -> bool;
@@ -177,19 +177,19 @@ impl CoreScs for CortexM3r1p1Scs {
     }
 
     type Capture = ();
-    fn prepare_entry<C: MainlineChip<Core = Self>>(
+    fn prepare_entry<C: V7mChip<Core = Self>>(
         _: &CpuState<C::Profile>,
         _: &Scs<C>,
         _: i16,
     ) -> (bool, ()) {
         (false, ())
     }
-    fn finish_entry<C: MainlineChip<Core = Self>>(_: &mut Scs<C>, _: (), _: Option<u32>) {}
+    fn finish_entry<C: V7mChip<Core = Self>>(_: &mut Scs<C>, _: (), _: Option<u32>) {}
     type Pop = NoFp;
-    fn begin_pop<C: MainlineChip<Core = Self>>(_: &Scs<C>) -> NoFp {
+    fn begin_pop<C: V7mChip<Core = Self>>(_: &Scs<C>) -> NoFp {
         NoFp
     }
-    fn finish_pop<C: MainlineChip<Core = Self>>(_: &mut Scs<C>, _: NoFp) {}
+    fn finish_pop<C: V7mChip<Core = Self>>(_: &mut Scs<C>, _: NoFp) {}
 
     fn read(&self, offset: u32) -> Option<u32> {
         Some(match offset {
@@ -278,7 +278,7 @@ macro_rules! fp_context {
         }
 
         type Capture = Option<u32>;
-        fn prepare_entry<C: MainlineChip<Core = Self>>(
+        fn prepare_entry<C: V7mChip<Core = Self>>(
             cpu: &CpuState<C::Profile>,
             scs: &Scs<C>,
             exec: i16,
@@ -304,7 +304,7 @@ macro_rules! fp_context {
 
             (lazy, (lazy && fp_active).then_some(capture))
         }
-        fn finish_entry<C: MainlineChip<Core = Self>>(
+        fn finish_entry<C: V7mChip<Core = Self>>(
             scs: &mut Scs<C>,
             capture: Self::Capture,
             fpcar: Option<u32>,
@@ -314,10 +314,10 @@ macro_rules! fp_context {
             }
         }
         type Pop = LazyFlag;
-        fn begin_pop<C: MainlineChip<Core = Self>>(scs: &Scs<C>) -> LazyFlag {
+        fn begin_pop<C: V7mChip<Core = Self>>(scs: &Scs<C>) -> LazyFlag {
             LazyFlag(scs.fpccr() & 1 != 0)
         }
-        fn finish_pop<C: MainlineChip<Core = Self>>(scs: &mut Scs<C>, context: LazyFlag) {
+        fn finish_pop<C: V7mChip<Core = Self>>(scs: &mut Scs<C>, context: LazyFlag) {
             scs.set_lspact_local(context.0);
         }
     };
@@ -383,7 +383,7 @@ pub(crate) const OP_LIMITS_PENDING: &str = "op-limits pending";
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound = "")]
 /// Implemented Mainline system control registers.
-pub struct Scs<C: MainlineChip> {
+pub struct Scs<C: V7mChip> {
     vtor: u32,
     prigroup: u32,
     scr: u32,
@@ -437,7 +437,7 @@ pub struct ScsFlags {
     /// Unsupported access requiring a deterministic halt.
     pub unsupported_request: Option<&'static str>,
 }
-impl<C: MainlineChip> Scs<C> {
+impl<C: V7mChip> Scs<C> {
     const PRIORITY_MASK: u32 = Nvic::<C::Irqs>::PRIORITY_MASK as u32;
     const LAST_EXCEPTION: u16 = 15 + C::Irqs::IRQ_COUNT as u16;
 
@@ -1045,20 +1045,20 @@ impl<C: MainlineChip> Scs<C> {
         }
     }
 }
-impl<C: MainlineChip> Default for Scs<C> {
+impl<C: V7mChip> Default for Scs<C> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<C: MainlineChip> Scs<C> {
+impl<C: V7mChip> Scs<C> {
     #[doc(hidden)]
     pub fn stkalign(&self) -> bool {
         C::Core::REQUIRES_STKALIGN || self.ccr & (1 << 9) != 0
     }
 }
 
-impl<C: MainlineChip<Core: FpCore>> Scs<C> {
+impl<C: V7mChip<Core: FpCore>> Scs<C> {
     /// Supply lazy FP stacking configuration to the core.
     #[doc(hidden)]
     pub fn fpccr(&self) -> u32 {
@@ -1077,7 +1077,7 @@ impl<C: MainlineChip<Core: FpCore>> Scs<C> {
     }
 }
 
-impl<C: MainlineChip<Core: FpCore>> LazyFpContext for Scs<C> {
+impl<C: V7mChip<Core: FpCore>> LazyFpContext for Scs<C> {
     fn lspact(&self) -> bool {
         self.core.fp().fpccr & 1 != 0
     }
@@ -1093,12 +1093,12 @@ pub(crate) mod tests {
     pub(crate) struct TestChip<T, const REGIONS: usize = 0, const RAZ: bool = false>(
         std::marker::PhantomData<T>,
     );
-    impl<T: CoreScs + 'static, const REGIONS: usize, const RAZ: bool> MainlineChip
+    impl<T: CoreScs + 'static, const REGIONS: usize, const RAZ: bool> V7mChip
         for TestChip<T, REGIONS, RAZ>
     {
         type Profile = T::Profile;
         type Core = T;
-        type Irqs = crate::nvic::FourWords;
+        type Irqs = crate::mainline::nvic::FourWords;
         const SYSTICK_REFERENCE_DIVIDER: u32 = 8;
         const SYSTICK_CALIB: u32 = 0;
         const MPU_REGIONS: usize = REGIONS;
@@ -1145,7 +1145,7 @@ pub(crate) mod tests {
     #[test]
     fn sevonpend_observes_the_fourth_word_once_per_pending_edge() {
         let mut scs = M4::new();
-        let mut sleep = crate::sleep::SleepState::default();
+        let mut sleep = crate::mainline::sleep::SleepState::default();
         scs.write(BASE + 0xd10, 1 << 4).unwrap();
         scs.nvic.set_pending(96);
         sleep.observe_pending(&scs);
@@ -1201,7 +1201,7 @@ pub(crate) mod tests {
     fn cyccnt_runs_at_virtual_hclk_only_when_trace_and_counter_enabled() {
         check(M3::new());
         check(M4::new());
-        fn check<C: MainlineChip>(mut scs: Scs<C>) {
+        fn check<C: V7mChip>(mut scs: Scs<C>) {
             assert_eq!(scs.read(0xe000_edfc), Ok(0));
             scs.write_at(0xe000_edfc, 1 << 24, 0).unwrap();
             scs.write_at(0xe000_1004, 0, 10).unwrap();
@@ -1216,7 +1216,7 @@ pub(crate) mod tests {
     fn pending_gate_requires_enabled_irq_or_deliverable_system_exception() {
         check(M3::new());
         check(M4::new());
-        fn check<C: MainlineChip>(mut scs: Scs<C>) {
+        fn check<C: V7mChip>(mut scs: Scs<C>) {
             assert!(!scs.any_pending());
             scs.nvic.set_pending(0);
             assert!(!scs.any_pending());
@@ -1237,7 +1237,7 @@ pub(crate) mod tests {
         const BFARVALID: u32 = 1 << 15;
         check(M3::new());
         check(M4::new());
-        fn check<C: MainlineChip>(mut scs: Scs<C>) {
+        fn check<C: V7mChip>(mut scs: Scs<C>) {
             scs.write(BFAR, 0x2000_0010).unwrap();
             assert_eq!(scs.read(MMFAR), Ok(0x2000_0010));
             scs.write(MMFAR, 0x2000_0020).unwrap();
@@ -1255,7 +1255,7 @@ pub(crate) mod tests {
     fn shcsr_active_bits_support_context_restore_writes() {
         check(M3::new());
         check(M4::new());
-        fn check<C: MainlineChip>(mut scs: Scs<C>) {
+        fn check<C: V7mChip>(mut scs: Scs<C>) {
             scs.write(0xe000_ed24, 0x0000_0d8b).unwrap();
             assert_eq!(scs.read(0xe000_ed24), Ok(0x0000_0d8b));
             scs.write(0xe000_ed24, 0).unwrap();
@@ -1266,7 +1266,7 @@ pub(crate) mod tests {
     fn cfsr_lanes_are_independent_w1c() {
         check(M3::new());
         check(M4::new());
-        fn check<C: MainlineChip>(mut scs: Scs<C>) {
+        fn check<C: V7mChip>(mut scs: Scs<C>) {
             scs.cfsr = 0x1234_5678;
             assert_eq!(scs.read_lane(0xe000_ed28, 1), Ok(0x78));
             assert_eq!(scs.read_lane(0xe000_ed29, 1), Ok(0x56));

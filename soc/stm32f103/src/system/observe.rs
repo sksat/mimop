@@ -1,7 +1,7 @@
 //! Architectural observation outside the STM32 execution path.
 use super::Stm32f103System;
 use mimop_core::exec_observe::ExecObserver;
-use mimop_stm32_mainline::observe::ObservedStep;
+use mimop_cortex_m::mainline::observe::ObservedStep;
 
 impl Stm32f103System {
     /// Execute one step and derive boundary entry and instruction retirement.

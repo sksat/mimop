@@ -1,6 +1,6 @@
 use mimop_cortex_m::debug::DebugExecution;
 use mimop_core::arm::core_debug::*;
-use mimop_stm32_mainline::bmp::{DapTarget, Target};
+use mimop_stm32_common::bmp::{DapTarget, Target};
 use mimop_bmp::serve;
 #[test]
 fn discovery_locked_array_and_sram_bkpt() {
@@ -114,7 +114,7 @@ fn cmsis_loader() {
 
 #[test]
 fn framed_memory_stores_require_pg_and_complete_in_virtual_time() {
-    use mimop_stm32_mainline::bmp::Machine;
+    use mimop_stm32_common::bmp::Machine;
     let mut sys = System::new(INIT);
     sys.bus_mut()
         .load_flash(0, &[0, 16, 0, 32, 9, 0, 0, 8, 254, 231]);

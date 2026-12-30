@@ -1,1 +1,1 @@
-pub(crate) use mimop_stm32_mainline::poll_ff::{Backoff, fast_forward};
+pub(crate) use mimop_cortex_m::mainline::poll_ff::{Backoff, fast_forward};

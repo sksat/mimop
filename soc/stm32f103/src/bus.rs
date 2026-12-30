@@ -324,7 +324,7 @@ impl Stm32f103Bus {
     }
 }
 
-impl mimop_stm32_mainline::bus::PollBus for Stm32f103Bus {
+impl mimop_cortex_m::mainline::bus::PollBus for Stm32f103Bus {
     type Chip = crate::chip::Stm32f103;
     fn peek(&self, address: u32, width: usize) -> Option<u32> {
         self.peek(address, width)
@@ -1326,7 +1326,12 @@ impl Stm32f103Bus {
     }
 }
 
-impl mimop_stm32_mainline::bus::MainlineBus for Stm32f103Bus {
+impl mimop_cortex_m::mainline::bus::V7mBus for Stm32f103Bus {
+    const BOOT_ALIAS_SIZE: u32 = Self::FLASH_SIZE;
+    #[inline(always)]
+    fn peripheral_alias(a: u32) -> Option<(u32, u32)> {
+        mimop_stm32_common::bus::peripheral_alias(a)
+    }
     const FLASH_BASE: u32 = m::FLASH_BASE;
     const FLASH_SIZE: u32 = m::FLASH_SIZE;
     const SRAM_BASE: u32 = m::SRAM_BASE;
