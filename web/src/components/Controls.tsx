@@ -31,11 +31,13 @@ const SPEED_OPTIONS = SPEED_VALUES.map((value) => ({
   value: String(value), label: value === "unlimited" ? "Max" : `${value}x`,
 }));
 
+/** In the unit of the selectable speeds, for a direct comparison. */
 function formatSpeed(speed: number): string {
+  if (speed >= 10) return `${speed.toFixed(0)}x`;
   if (speed >= 1) return `${speed.toFixed(1)}x`;
-  if (speed >= 0.01) return `${(speed * 100).toFixed(1)}%`;
-  if (speed >= 0.0001) return `${(speed * 100).toFixed(3)}%`;
-  return `${speed.toExponential(1)}x`;
+  if (speed >= 0.1) return `${speed.toFixed(2)}x`;
+  if (speed >= 0.0001) return `${Number(speed.toPrecision(2))}x`;
+  return `${speed.toExponential(0)}x`;
 }
 
 function controlHint(halted: boolean, haltReason?: string): string {
@@ -106,7 +108,7 @@ export function Controls({
           <Icon name="reset" /> Reset
         </button>
       </div>
-      <SpeedPicker speedReason={speedReason} targetSpeed={targetSpeed} onSetTargetSpeed={onSetTargetSpeed} />
+      <SpeedPicker speed={speed} speedReason={speedReason} targetSpeed={targetSpeed} onSetTargetSpeed={onSetTargetSpeed} />
       {showHint && (!loaded || halted) && (
         <p id="run-step-hint" className="control-hint">
           {controlHint(halted, haltReason)}
@@ -116,19 +118,16 @@ export function Controls({
         <span className="tick-count">
           <span className="tick-total"><span className="tick-value">{tick.toLocaleString()}</span> ticks</span><span className="tick-total"> (</span>
           <span className="tick-value">{formatTime(tick, sysClkHz)}</span><span className="tick-total">)</span>
-        </span>{" "}
-        {speed !== undefined && (
-          <span className="tick-speed">
-            <span className="tick-value">{formatSpeed(speed)}</span> realtime
-          </span>
-        )}
+        </span>
       </div>
     </div>
   );
 }
 
-export function SpeedPicker({ speedReason, targetSpeed, onSetTargetSpeed }: Pick<ControlsProps, "speedReason" | "targetSpeed" | "onSetTargetSpeed">) {
+export function SpeedPicker({ speed, speedReason, targetSpeed, onSetTargetSpeed }: Pick<ControlsProps, "speed" | "speedReason" | "targetSpeed" | "onSetTargetSpeed">) {
+  const slow = speed !== undefined && targetSpeed !== "unlimited" && speed < targetSpeed * 0.95;
   return (
+    <div className="speed-group">
       <label className="speed-field">
         <span className="visually-hidden">Speed</span>
         <select
@@ -146,5 +145,10 @@ export function SpeedPicker({ speedReason, targetSpeed, onSetTargetSpeed }: Pick
           ))}
         </select>
       </label>
+      <span className="speed-actual" data-slow={slow}
+        title={slow ? "Actual speed. This computer cannot reach the selected speed." : "Actual speed"}>
+        {speed !== undefined && <><span className="visually-hidden">Actual speed </span>{formatSpeed(speed)}</>}
+      </span>
+    </div>
   );
 }

@@ -130,7 +130,7 @@ test.describe("Emulator Web UI", () => {
     await run(page);
 
     // Speed indicator should appear after ~500ms measurement interval
-    await expect(page.getByText(/realtime/)).toBeVisible({ timeout: 3000 });
+    await expect(page.locator(".toolbar-run .speed-actual")).toContainText(/\dx/, { timeout: 3000 });
   });
 
   test("speed selector is visible with default 1x", async ({ page }) => {

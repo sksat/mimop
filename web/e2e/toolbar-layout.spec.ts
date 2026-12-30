@@ -5,7 +5,7 @@ import { expect, test, type Page } from "@playwright/test";
 function toolbarCollisions(page: Page) {
   return page.getByRole("group", { name: "Emulator controls" }).evaluate((toolbar) => {
     const items = [...toolbar.querySelectorAll<HTMLElement>(
-      "button, select, h1, .elf-drop-message, .tick-display, .emulator-state, .boot-badge",
+      "button, select, h1, .elf-drop-message, .tick-display, .speed-actual, .emulator-state, .boot-badge",
     )].filter(element => !element.closest("[popover]")).map((element) => ({ name: element.getAttribute("aria-label") ?? element.textContent!.trim().slice(0, 24), box: element.getBoundingClientRect() }))
       .filter(({ box }) => box.width > 1 && box.height > 1);
     const bounds = toolbar.getBoundingClientRect();

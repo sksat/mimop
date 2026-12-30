@@ -127,7 +127,7 @@ summary { cursor: pointer; }
 }
 @media (max-width: 1199px) {
   :root { --rail: 580px; --term-size: 11px; }
-  .speed-field, .tick-display { display: none; }
+  .speed-group, .tick-display { display: none; }
   .workbench-toolbar { padding-inline: 8px; gap: 5px; }
   .theme-picker button { padding: 3px; font-size: 12px; }
   .control-buttons button, .share { padding-inline: 8px; }
@@ -188,13 +188,14 @@ summary { cursor: pointer; }
   .recorded-inputs summary { font-size: 11px; }
 }
 
-#settings .speed-field { display: none; }
+#settings .speed-group { display: none; }
 #settings .theme-picker { margin-block: 12px; }
 .share-control label { display: flex; align-items: center; gap: 6px; }
 .share-control .notice { width: 100%; flex-wrap: wrap; }
 .share-control input[readonly] { width: 100%; }
 .debug-drawer-close { min-width: 34px; }
 @media (max-width: 1199px) {
+  #settings .speed-group { display: flex; }
   #settings .speed-field { display: flex; align-items: center; gap: 12px; }
   #settings .speed-field span { position: static; width: auto; height: auto; clip: auto; }
 }

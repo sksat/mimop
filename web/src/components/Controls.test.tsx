@@ -124,14 +124,22 @@ describe("Controls", () => {
     expect(screen.getByText(/1\.00 ms/)).toBeInTheDocument();
   });
 
-  it("shows speed when provided", () => {
-    const { container } = render(<Controls {...defaultProps} tick={1000} speed={0.05} />);
-    expect(container.querySelector(".tick-speed")).toHaveTextContent("5.0% realtime");
+  it.each([[0.052, "0.052x"], [0.208, "0.21x"], [1.02, "1.0x"], [23.4, "23x"], [0.00002, "2e-5x"]])(
+    "shows a speed of %d beside the selected one", (speed, text) => {
+      const { container } = render(<Controls {...defaultProps} speed={speed} targetSpeed={1} />);
+      const actual = container.querySelector<HTMLElement>(".speed-group .speed-actual")!;
+      expect(actual).toHaveTextContent(`Actual speed ${text}`);
+      expect(actual.dataset.slow).toBe(String(speed < 0.95));
+    });
+
+  it("does not call the speed slow without a target", () => {
+    const { container } = render(<Controls {...defaultProps} speed={0.2} targetSpeed="unlimited" />);
+    expect(container.querySelector<HTMLElement>(".speed-actual")!.dataset.slow).toBe("false");
   });
 
-  it("hides speed when undefined", () => {
-    render(<Controls {...defaultProps} speed={undefined} />);
-    expect(screen.queryByText(/realtime/)).not.toBeInTheDocument();
+  it("shows no speed before it is measured", () => {
+    const { container } = render(<Controls {...defaultProps} speed={undefined} />);
+    expect(container.querySelector(".speed-actual")).toBeEmptyDOMElement();
   });
 
   it("calls onRun when Run clicked", () => {
@@ -189,11 +197,6 @@ describe("Controls", () => {
       const select = screen.getByRole("combobox", { name: /speed/i });
       fireEvent.change(select, { target: { value: "unlimited" } });
       expect(onSetTargetSpeed).toHaveBeenCalledWith("unlimited");
-    });
-
-    it("shows target speed label when not unlimited", () => {
-      render(<Controls {...defaultProps} targetSpeed={1} speed={0.8} tick={1000} />);
-      expect(screen.getByText(/realtime/)).toBeInTheDocument();
     });
   });
 

@@ -293,7 +293,7 @@ function Workbench({
           <form method="dialog"><button aria-label="Close settings"><Icon name="close" /></button></form>
           <h2>Settings</h2>
           {isPhone && <ThemePicker />}
-          <SpeedPicker speedReason={denied.speed} targetSpeed={emu.targetSpeed} onSetTargetSpeed={emu.setTargetSpeed} />
+          <SpeedPicker speed={emu.speed} speedReason={denied.speed} targetSpeed={emu.targetSpeed} onSetTargetSpeed={emu.setTargetSpeed} />
           <BootMmioSettings
             board={board} config={bootConfig} live={liveBoot} storedRom={storedRom}
             {...settingsControls} disabledReason={denied.boot ?? settingsControls.disabledReason} warnings={mmioWarnings} notice={bootNotice}

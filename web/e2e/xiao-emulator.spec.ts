@@ -100,7 +100,7 @@ test.describe("XIAO RP2040 Emulator", () => {
 
     await page.getByRole("button", { name: "Run", exact: true }).click();
 
-    await expect(page.getByText(/realtime/)).toBeVisible({ timeout: 3000 });
+    await expect(page.locator(".toolbar-run .speed-actual")).toContainText(/\dx/, { timeout: 3000 });
   });
 });
 

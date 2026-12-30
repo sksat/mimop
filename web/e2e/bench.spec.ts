@@ -21,18 +21,11 @@ test.describe("Browser benchmark", () => {
     await page.getByRole("button", { name: "Run", exact: true }).click();
 
     // Wait for speed indicator to stabilize (3 measurement intervals)
-    await expect(page.getByText(/realtime/)).toBeVisible({ timeout: 5000 });
+    const speed = page.locator(".toolbar-run .speed-actual");
+    await expect(speed).toContainText(/\dx/, { timeout: 5000 });
     await page.waitForTimeout(2000);
 
-    // Read the realtime% value
-    const speedText = await page.getByText(/realtime/).textContent();
-    // formatSpeed shows "NN.N% realtime" below 1x and "N.Nx realtime"
-    // at or above 1x (the emulator now runs blink_simple faster than a
-    // real Pico).
-    const match = speedText?.match(/([\d.]+)(%|x)\s*realtime/);
-    expect(match).toBeTruthy();
-    const pctRealtime =
-      match![2] === "x" ? parseFloat(match![1]) * 100 : parseFloat(match![1]);
+    const pctRealtime = Number((await speed.textContent())!.match(/([\d.e-]+)x/)![1]) * 100;
 
     // Pause to get stable tick count
     await page.getByRole("button", { name: "Pause" }).click();

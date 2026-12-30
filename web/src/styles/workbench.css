@@ -357,7 +357,7 @@ body {
 }
 .tick-value { color: var(--muted); font-family: var(--font-mono); }
 .tick-count { margin-right: 12px; }
-.tick-count, .tick-speed { display: inline-block; white-space: nowrap; }
+.tick-count { display: inline-block; white-space: nowrap; }
 .btn { font-family: var(--font-ui); font-size: 14px; font-weight: 600; letter-spacing: 0; min-height: var(--ctl); }
 .btn:disabled, .btn[aria-disabled="true"] {
   opacity: 1;
@@ -377,6 +377,9 @@ body {
   border-color: var(--hold-edge);
 }
 .speed-select { font-family: var(--font-ui); font-size: 14px; min-height: var(--ctl); }
+.speed-group { display: flex; align-items: center; gap: 6px; flex: none; }
+.speed-actual { min-width: 5ch; font: 12px var(--font-mono); font-variant-numeric: tabular-nums; }
+.speed-actual[data-slow=true] { color: var(--hold-text); }
 .elf-samples { width: 100%; }
 .elf-sample-row { width: 100%; min-height: 64px; padding: 12px 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; background: var(--sub); border: 1px solid var(--line-strong); border-radius: var(--r); color: var(--text); font-family: var(--font-ui); cursor: pointer; }
 .elf-sample-row:hover:not([aria-disabled=true]) { background: var(--ctl-hover); border-color: var(--muted); }
