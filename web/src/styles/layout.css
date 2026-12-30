@@ -75,15 +75,14 @@ summary { cursor: pointer; }
 .recorded-inputs td { padding: 4px; }
 .workbench-main { display: grid; grid-template-columns: minmax(0, 1fr) var(--rail); grid-template-rows: 100%; gap: 8px; margin: 0 8px 8px; flex: 1; min-height: 0; }
 .board-surface { position: relative; min-width: 0; overflow: hidden; background: var(--mat); }
-.board-scroll { height: calc(100% - var(--ctl) - 16px); display: flex; overflow: auto; padding-top: 4px; container-type: size; }
+.board-scroll { height: calc(100% - var(--ctl) - 16px); display: flex; overflow: clip; touch-action: none; user-select: none; padding-top: 4px; container-type: size; }
 .workbench-sidebar { margin: auto; width: min(100%, 440px, max(300px, 61cqh)); min-width: 300px; }
 .workbench-sidebar:has([data-board-art*="nucleo"]) { width: min(100%, 816px, 88cqh); min-width: min(100%, 478px); }
 /* Keep the drawing and its overlaid pin labels in the same viewport. */
 .workbench-sidebar .pico-board-container {
   --art-height: calc(100cqh - var(--ctl) - var(--status-height) - 2 * var(--board-gap));
 }
-.workbench-sidebar .pico-board-svg-wrapper:not(.nucleo-zoom) .pico-board-svg svg,
-.workbench-sidebar .nucleo-zoom { max-height: var(--art-height); }
+.workbench-sidebar .pico-board-svg svg { max-height: var(--art-height); }
 .workbench-sidebar .uno-board-art svg { max-height: calc(100cqh - 88px); }
 .welcome + .board-scroll .pico-board-container { --art-height: 100cqh; }
 .connect, .ethernet, .notices { position: absolute; z-index: 1; }
@@ -235,3 +234,9 @@ summary { cursor: pointer; }
 .part-option { display: flex; justify-content: space-between; gap: 20px; width: 100%; min-height: 44px; }
 .part-option span { color: var(--muted); }
 .part-option[aria-pressed=true] { border-color: var(--text); }
+
+.board-zoom { position: absolute; right: 10px; bottom: 8px; display: flex; gap: 3px; }
+.board-zoom button { padding-inline: 7px; font-variant-numeric: tabular-nums; }
+.board-scale { min-width: 56px; }
+.pico-board-footer, .uno-board-art + div { position: relative; background: var(--mat); }
+.board-scroll:not([inert]) .workbench-sidebar { min-width: 0; }

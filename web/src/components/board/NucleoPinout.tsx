@@ -71,20 +71,18 @@ interface NucleoFrameProps<View extends string> {
   boardName: string;
   /** The header sets, the default one first. */
   views: readonly [View, View];
-  zoomable?: boolean;
   leds: ReactNode;
   input?: BoardInputProps;
   children: (view: View | undefined) => ReactNode;
 }
 
 /** The drawing of a Nucleo with the controls below it. */
-export function NucleoFrame<View extends string>({ id, boardName, views, zoomable, leds, input, children }: NucleoFrameProps<View>) {
+export function NucleoFrame<View extends string>({ id, boardName, views, leds, input, children }: NucleoFrameProps<View>) {
   const [second, setSecond] = useState(false);
-  const [zoom, setZoom] = useState(false);
   const [names, setNames] = useState(true);
   return (
     <div className="pico-board-container" data-board-art={id}>
-      <div className={zoom ? "pico-board-svg-wrapper nucleo-zoom" : "pico-board-svg-wrapper"} data-pinout={names || undefined}>
+      <div className="pico-board-svg-wrapper" data-pinout={names || undefined}>
         <NucleoInputs.Provider value={input}>
           <div className="pico-board-svg">{children(names ? views[Number(second)] : undefined)}</div>
         </NucleoInputs.Provider>
@@ -98,9 +96,6 @@ export function NucleoFrame<View extends string>({ id, boardName, views, zoomabl
           <button type="button" className="btn pico-label-toggle" onClick={() => { setSecond(!second); setNames(true); }}>
             Show {views[Number(!second)]}
           </button>
-          {zoomable && <button type="button" className="btn pico-label-toggle" onClick={() => setZoom(!zoom)}>
-            {zoom ? "Zoom out" : "Zoom in"}
-          </button>}
           <button type="button" className="btn pico-label-toggle" onClick={() => setNames(!names)}>
             {names ? "Hide" : "Show"} Pinout
           </button>

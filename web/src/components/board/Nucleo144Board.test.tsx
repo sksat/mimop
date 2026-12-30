@@ -11,8 +11,6 @@ it("renders independent indicators, both header sets and momentary B1", () => {
   const labels = () => container.querySelectorAll("[data-pin-label]");
   expect(labels()).toHaveLength(100);
   expect(container.querySelector('[data-pin-label="D11/PB5"] title')?.textContent).toContain("CN7 pin 14");
-  fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
-  expect(container.querySelector(".pico-board-svg-wrapper")).toHaveClass("nucleo-zoom");
   expect(container.textContent).toContain("STM32H743ZI");
   expect(container.textContent).toContain("LD2: ON");
   expect(container.textContent).toContain("LD1: OFF");

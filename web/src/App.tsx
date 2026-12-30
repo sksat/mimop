@@ -1,3 +1,4 @@
+import { BoardViewport } from "./workbench/BoardViewport";
 import { Icon } from "./components/Icon";
 import { SpeedPicker } from "./components/Controls";
 import { ThemePicker } from "./components/ThemePicker";
@@ -362,7 +363,7 @@ function Workbench({
               requestAnimationFrame(() => document.getElementById("board-select")?.click());
             }}
           />}
-          <div className="board-scroll" inert={welcome && uiState === "no-firmware"}>
+          <BoardViewport board={board} inactive={welcome && uiState === "no-firmware"}>
             <BoardArea
               board={board}
               input={emu.inputCaps ? boardInput : undefined}
@@ -373,7 +374,7 @@ function Workbench({
               ledMask={emu.ledMask}
               gpio={emu.gpio}
             />
-          </div>
+          </BoardViewport>
         </section>
         <Dock view={view} select={setView} emu={emu} terminal={
           <TerminalPanel key={emu.loadId}

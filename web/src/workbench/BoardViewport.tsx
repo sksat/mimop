@@ -1,0 +1,155 @@
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { constrain, zoomAt, type Point, type View } from "./boardView";
+
+const origin = { x: 0, y: 0 };
+const identity = { ...origin, scale: 1 };
+
+function gesture(points: Map<number, Point>) {
+  const [a, b = a] = points.values();
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
+}
+
+export function BoardViewport({ board, inactive, children }: { board: string; inactive: boolean; children: ReactNode }) {
+  const surface = useRef<HTMLDivElement>(null);
+  const controls = useRef<HTMLDivElement>(null);
+  const saved = useRef(new Map<string, View>());
+
+  useLayoutEffect(() => {
+    const root = surface.current!;
+    const art = root.querySelector<HTMLElement>(".pico-board-svg-wrapper, .uno-board-art");
+    const buttons = controls.current;
+    if (!art || !buttons || inactive) return;
+    const percent = buttons.querySelector("button.board-scale")!;
+    const views = saved.current;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let view = identity;
+    let width = 0, height = 0, artWidth = 0, artHeight = 0;
+    let center = origin;
+    let fit = identity;
+
+    function draw(next: View, manual = true) {
+      view = constrain(next, width, height, artWidth, artHeight);
+      if (manual) views.set(board, { x: view.x / artWidth, y: view.y / artHeight, scale: view.scale });
+      art!.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+      percent.textContent = Math.round(view.scale * 100) + "%";
+      root.dispatchEvent(new Event("boardmove", { bubbles: true }));
+    }
+
+    function measure() {
+      if (!root.clientWidth || !art!.offsetHeight) return;
+      const box = art!.getBoundingClientRect();
+      const bounds = root.getBoundingClientRect();
+      center = { x: box.left + box.width / 2 - view.x, y: box.top + box.height / 2 - view.y };
+      width = root.clientWidth;
+      height = 2 * (center.y - bounds.top);
+      const svg = art!.querySelector<SVGSVGElement>("svg[viewBox]")!;
+      const vb = svg.viewBox?.baseVal;
+      const unit = vb ? Math.min(svg.clientWidth / vb.width, svg.clientHeight / vb.height) : 1;
+      artWidth = vb ? vb.width * unit : art!.offsetWidth;
+      artHeight = vb ? vb.height * unit : art!.offsetHeight;
+      if (!artWidth || !artHeight) return;
+      const fonts = Array.from(art!.querySelectorAll("[data-pin-name]"), el => Number(el.getAttribute("font-size"))).sort((a,b) => a-b);
+      const typical = fonts[Math.floor(fonts.length / 2)];
+      fit = { ...origin, scale: typical ? Math.min(4, Math.max(1, 10 / (unit * typical))) : 1 };
+      const last = views.get(board);
+      draw(last ? { x: last.x * artWidth, y: last.y * artHeight, scale: last.scale } : fit, false);
+    }
+    measure();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : undefined;
+    observer?.observe(root);
+    observer?.observe(art);
+    const changes = new MutationObserver(measure);
+    changes.observe(art, { attributes: true, subtree: true, attributeFilter: ["viewBox", "data-pinout"] });
+
+    function command(key: string) {
+      switch (key) {
+        case "+": case "=": draw(zoomAt(view, origin, 1.25)); break;
+        case "-": draw(zoomAt(view, origin, 0.8)); break;
+        case "0": views.delete(board); draw(fit, false); break;
+        case "reset": draw(identity); break;
+        case "ArrowLeft": draw({ ...view, x: view.x - 32 }); break;
+        case "ArrowRight": draw({ ...view, x: view.x + 32 }); break;
+        case "ArrowUp": draw({ ...view, y: view.y - 32 }); break;
+        case "ArrowDown": draw({ ...view, y: view.y + 32 }); break;
+        default: return false;
+      }
+      return true;
+    }
+    buttons.addEventListener("click", e => command((e.target as HTMLElement).dataset.command ?? ""), { signal });
+    root.addEventListener("keydown", e => {
+      if (!e.ctrlKey && !e.metaKey && command(e.key)) e.preventDefault();
+    }, { signal });
+    root.addEventListener("wheel", e => {
+      e.preventDefault();
+      const delta = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? height : 1;
+      if (e.ctrlKey || e.metaKey) {
+        draw(zoomAt(view, { x: e.clientX - center.x, y: e.clientY - center.y }, Math.exp(-e.deltaY * delta / 400)));
+      } else {
+        draw({ ...view, x: view.x - delta * (e.deltaX + (e.shiftKey ? e.deltaY : 0)), y: view.y - delta * (e.shiftKey ? 0 : e.deltaY) });
+      }
+    }, { signal, passive: false });
+
+    const points = new Map<number, Point>();
+    let dragging = false;
+    let start = origin;
+    root.addEventListener("pointerdown", e => {
+      if (e.button > 1 || (e.target as Element).closest(".pico-board-footer")) return;
+      if (e.button === 1) e.preventDefault();
+      if (!points.size) {
+        start = { x: e.clientX, y: e.clientY };
+        dragging = false;
+      } else dragging = true;
+      points.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }, { signal });
+    window.addEventListener("pointermove", e => {
+      if (!points.has(e.pointerId)) return;
+      if (!dragging && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 5) return;
+      const before = gesture(points);
+      points.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const after = gesture(points);
+      dragging = true;
+      if (root.hasPointerCapture?.(e.pointerId) === false && e.buttons) root.setPointerCapture(e.pointerId);
+      if (points.size === 1 && e.pointerType === "touch" && view.scale * artWidth <= width && view.scale * artHeight <= height) return;
+      const next = before.distance ? zoomAt(view, { x: before.x - center.x, y: before.y - center.y }, after.distance / before.distance) : view;
+      draw({ ...next, x: next.x + after.x - before.x, y: next.y + after.y - before.y });
+    }, { signal });
+    for (const event of ["pointerup", "pointercancel"] as const) {
+      window.addEventListener(event, e => points.delete(e.pointerId), { signal });
+    }
+    window.addEventListener("blur", () => points.clear(), { signal });
+    root.addEventListener("click", e => {
+      if (dragging && e.detail && !(e.target as Element).closest(".pico-board-footer")) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, { capture: true, signal });
+    root.addEventListener("focusin", e => {
+      const target = e.target as Element;
+      if (!art.contains(target) || !target.matches(":focus-visible")) return;
+      const box = target.getBoundingClientRect();
+      if (Math.abs(box.x + box.width / 2 - center.x) + box.width / 2 > width / 2 ||
+          Math.abs(box.y + box.height / 2 - center.y) + box.height / 2 > height / 2) {
+        draw({ ...view, x: view.x + center.x - box.x - box.width / 2, y: view.y + center.y - box.y - box.height / 2 });
+      }
+    }, { signal });
+    return () => {
+      controller.abort();
+      observer?.disconnect();
+      changes.disconnect();
+      art.style.transform = "";
+    };
+  }, [board, inactive]);
+
+  return <>
+    <div ref={surface} className="board-scroll" inert={inactive} tabIndex={0} role="region" aria-label="Board drawing">
+      {children}
+    </div>
+    {!inactive && <div ref={controls} className="board-zoom">
+      <button data-command="-" aria-label="Zoom out">−</button>
+      <button data-command="reset" className="board-scale" title="Reset to 100%">100%</button>
+      <button data-command="+" aria-label="Zoom in">+</button>
+      <button data-command="0">Fit</button>
+    </div>}
+  </>;
+}

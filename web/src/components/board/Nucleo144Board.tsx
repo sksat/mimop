@@ -35,7 +35,7 @@ export function Nucleo144Board({ id = "nucleo-h743zi2", ledMask = 0, gpio, input
   const board = MB1364[id];
   const on = (i: number) => Boolean(ledMask & (1 << i));
   return (
-    <NucleoFrame id={id} boardName={board.boardName} views={["Zio", "morpho"]} zoomable input={input}
+    <NucleoFrame id={id} boardName={board.boardName} views={["Zio", "morpho"]} input={input}
       leds={board.leds.map(({ label, color }, i) => <LedStatus key={label} label={label} on={on(i)} color={light[color]} />)}>
       {(view) => (
         <svg viewBox={view === "morpho" ? "-70 0 700 1098" : "-12 0 584 1098"} className="nucleo-144"

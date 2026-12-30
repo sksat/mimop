@@ -98,14 +98,6 @@ body {
   display: none;
 }
 
-/* Keep dense double-row headers readable within the mobile sidebar. */
-.nucleo-zoom {
-  overflow: auto;
-}
-.nucleo-zoom .pico-board-svg svg.nucleo-144 {
-  width: 700px;
-}
-
 .reset-overlay,
 .pico-board-labels {
   overflow: visible;
