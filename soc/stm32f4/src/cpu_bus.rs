@@ -5,7 +5,7 @@ pub type CpuBus<'a> = mimop_stm32_mainline::cpu_bus::CpuBus<'a, Stm32f411Bus>;
 
 #[cfg(test)]
 #[path = "../../stm32-mainline/tests/support/sram.rs"]
-mod sram;
+pub(crate) mod sram;
 
 #[cfg(test)]
 mod tests {

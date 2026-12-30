@@ -6,7 +6,9 @@ use mimop_core::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
 };
-use mimop_stm32f411::{memory_map as m, rcc::reg as rcc_reg, silicon_map, system::Stm32f411System};
+use mimop_stm32f4::{
+    f411::silicon_map, memory_map as m, rcc::reg as rcc_reg, system::Stm32f411System,
+};
 
 const PC: u32 = m::FLASH_BASE + 0x40;
 /// A real APB1 peripheral with no register model in `Stm32f411Bus`.

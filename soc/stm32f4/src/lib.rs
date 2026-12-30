@@ -1,4 +1,4 @@
-//! STM32F4 SoC implementation and concrete STM32F411 aliases.
+//! STM32F4 SoC implementation for STM32F411 and STM32F446.
 //! Implement [`chip::F4Chip`] to select the silicon tables for [`system::Stm32f4System`].
 //! One executed instruction is one HCLK tick.
 pub mod adc;
@@ -13,19 +13,17 @@ pub mod dma_map;
 pub mod elf;
 pub(crate) mod exception;
 pub mod exti;
+pub mod f411;
+pub mod f446;
 pub mod flash_interface;
 pub mod gpio;
 pub mod i2c;
-mod lenient_policy;
-#[doc(hidden)]
-pub mod lenient_reset_values;
 pub mod memory_map;
-pub mod nvic;
+pub mod nucleo;
 mod poll_ff;
 pub mod pwr;
 pub mod rcc;
 pub mod scs;
-pub mod silicon_map;
 pub mod sleep;
 pub mod snapshot;
 pub mod spi;

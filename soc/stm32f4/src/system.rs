@@ -3,10 +3,11 @@ mod debug;
 mod observe;
 use crate::{
     bus::Stm32f4Bus,
-    chip::{F4Chip, Stm32f411},
+    chip::F4Chip,
     cpu::{CpuState, DecodeCache},
     elf::{ElfError, ElfLoadResult},
     exception,
+    f411::Stm32f411,
     poll_ff::{self, Backoff},
     sleep::SleepKind,
 };

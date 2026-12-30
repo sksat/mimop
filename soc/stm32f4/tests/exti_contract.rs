@@ -1,4 +1,4 @@
-use mimop_stm32f411::{gpio::PortId, memory_map as m, system::Stm32f411System};
+use mimop_stm32f4::{gpio::PortId, memory_map as m, system::Stm32f411System};
 
 fn machine() -> Stm32f411System {
     let mut s = Stm32f411System::new(None);
@@ -177,7 +177,7 @@ fn fixed_tick_host_pad_changes_match_chunked_execution() {
         s.cpu_write32(m::EXTI_BASE + 0x0c, 1).unwrap();
         s
     }
-    fn run(chunk: Option<u64>) -> mimop_stm32f411::snapshot::Stm32f411Snapshot {
+    fn run(chunk: Option<u64>) -> mimop_stm32f4::snapshot::Stm32f411Snapshot {
         let mut s = setup();
         let mut seed = 0x1234_5678u32;
         for at in (5..105).step_by(5) {

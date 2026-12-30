@@ -16,8 +16,7 @@
 //! | [`circuit`] | `mimop-circuit` | external circuit model (LEDs, buttons) |
 //! | [`rp2040`] | `mimop-rp2040` | RP2040 SoC (Cortex-M0+ ×2, PIO, DMA, peripherals) |
 //! | [`rp2350`] | `mimop-rp2350` | RP2350 SoC (Cortex-M33 ×2 with FPU/DSP and MPU, or Hazard3; PIO, DMA) |
-//! | [`stm32f411`] | `mimop-stm32f411` | STM32F411 SoC (Cortex-M4F) |
-//! | [`stm32f446`] | `mimop-stm32f446` | STM32F446 SoC (Cortex-M4F) |
+//! | [`stm32f4`] | `mimop-stm32f4` | STM32F411 and STM32F446 SoCs (Cortex-M4F) |
 //! | [`stm32h743`] | `mimop-stm32h743` | STM32H743/H753 SoC (Cortex-M7) |
 //! | [`stm32g071`] | `mimop-stm32g071` | STM32G071 SoC (Cortex-M0+) |
 //! | [`stm32l476`] | `mimop-stm32l476` | STM32L476 SoC (Cortex-M4F) |
@@ -33,9 +32,8 @@ pub use mimop_core as core;
 pub use mimop_coverage as coverage;
 pub use mimop_rp2040 as rp2040;
 pub use mimop_rp2350 as rp2350;
+pub use mimop_stm32f4 as stm32f4;
 pub use mimop_stm32f103 as stm32f103;
-pub use mimop_stm32f411 as stm32f411;
-pub use mimop_stm32f446 as stm32f446;
 pub use mimop_stm32g071 as stm32g071;
 pub use mimop_stm32h743 as stm32h743;
 pub use mimop_stm32l476 as stm32l476;

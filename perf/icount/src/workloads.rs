@@ -5,9 +5,9 @@ use mimop_atmega328p::system::Atmega328pSystem;
 use mimop_core::time::Tick;
 use mimop_rp2040::system::Rp2040System;
 use mimop_rp2350::system::Rp2350System;
+use mimop_stm32f4::f446::Stm32f446System;
+use mimop_stm32f4::system::Stm32f411System;
 use mimop_stm32f103::system::Stm32f103System;
-use mimop_stm32f411::system::Stm32f411System;
-use mimop_stm32f446::system::Stm32f446System;
 use mimop_stm32g071::system::Stm32g071System;
 use mimop_stm32h743::system::Stm32h743System;
 use mimop_stm32l476::gpio::PortId;
@@ -1394,7 +1394,7 @@ pub fn run(id: &str, fw_dir: &FilePath, amount: u64, warmup: u64) -> Result<RunR
         "stm32f411" => {
             let mut s = Stm32f411System::new(None);
             s.load_elf(&elf).map_err(|e| format!("{e:?}"))?;
-            use mimop_stm32f411::{
+            use mimop_stm32f4::{
                 i2c::{I2cDeviceModel, I2cId},
                 spi::{SpiDeviceModel, SpiId},
             };

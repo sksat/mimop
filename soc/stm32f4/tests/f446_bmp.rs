@@ -1,4 +1,4 @@
-use mimop_stm32f446::system::Stm32f446System as System;
+use mimop_stm32f4::f446::Stm32f446System as System;
 const COUNT: u32 = 6;
 const FILE: &str = "f446.bin";
 const UNINIT: u32 = 79;

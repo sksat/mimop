@@ -2,10 +2,10 @@ use mimop_core::board::{BoardControl, BoardSystem};
 use mimop_core::state::SaveState;
 use mimop_core::time::Tick;
 use mimop_nucleo_f446re::NucleoF446reSystem as Board;
-use mimop_stm32f446 as soc;
+use mimop_stm32f4 as soc;
 use mimop_testkit::firmware::build_f446_freertos as build_freertos;
 use mimop_testkit::firmware_pins::{KnownBuild, check};
-use soc::{gpio::PortId, snapshot::Stm32f446Snapshot as Snapshot};
+use soc::{f446::Stm32f446Snapshot as Snapshot, gpio::PortId};
 use std::sync::OnceLock;
 
 const TEST_NAME: &str = "f446 freertos_e2e";

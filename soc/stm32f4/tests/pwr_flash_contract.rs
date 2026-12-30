@@ -1,5 +1,5 @@
 use mimop_core::bus::BusAccessor;
-use mimop_stm32f411::{bus::Stm32f411Bus, pwr::Pwr};
+use mimop_stm32f4::{bus::Stm32f411Bus, pwr::Pwr};
 
 const RCC_CR: u32 = 0x4002_3800;
 const RCC_PLLCFGR: u32 = 0x4002_3804;
@@ -70,7 +70,7 @@ fn scale_three_rejects_84_mhz_pll() {
 #[test]
 fn zephyr_nucleo_f411re_reset_vos() {
     use mimop_core::board::OpLimitPolicy;
-    use mimop_stm32f411::system::Stm32f411System;
+    use mimop_stm32f4::system::Stm32f411System;
     let kinds = [
         "FLASH latency below HCLK requirement",
         "HCLK exceeds voltage scale limit",

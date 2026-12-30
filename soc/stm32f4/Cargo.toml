@@ -1,5 +1,5 @@
 [package]
-name = "mimop-stm32f411"
+name = "mimop-stm32f4"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,9 +7,9 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 readme.workspace = true
-documentation = "https://docs.rs/mimop-stm32f411"
-description = "STM32F411 SoC emulator (Cortex-M4F) for the mimop microcontroller emulator"
-keywords = ["stm32", "stm32f411", "emulator", "embedded"]
+documentation = "https://docs.rs/mimop-stm32f4"
+description = "This crate emulates the STM32F411 and STM32F446 microcontrollers."
+keywords = ["stm32", "stm32f4", "emulator", "embedded"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests stay in the repository: they read
 # the ST SVD from the third_party/cmsis-svd-stm32 submodule.

@@ -1,5 +1,5 @@
 use mimop_core::bus::{BusAccessor, BusError};
-use mimop_stm32f411::{bus::Stm32f411Bus, cpu_bus::CpuBus, scs::Scs};
+use mimop_stm32f4::{bus::Stm32f411Bus, cpu_bus::CpuBus, scs::Scs};
 
 #[test]
 fn implemented_and_reserved_irq_registers() {
@@ -67,8 +67,8 @@ fn scb_status_latches_and_unsupported_requests() {
     assert!(scs.take_unsupported().is_some());
 }
 
-fn store_program(address: u32, value: u32) -> mimop_stm32f411::system::Stm32f411System {
-    use mimop_stm32f411::system::Stm32f411System;
+fn store_program(address: u32, value: u32) -> mimop_stm32f4::system::Stm32f411System {
+    use mimop_stm32f4::system::Stm32f411System;
     let mut sys = Stm32f411System::new(None);
     let mut image = [0xff; 10];
     image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
@@ -125,7 +125,7 @@ fn shcsr_and_icsr_active_bookkeeping() {
 
 #[test]
 fn reserved_irq_cannot_pend() {
-    let mut nvic = mimop_stm32f411::nvic::Nvic::new();
+    let mut nvic = mimop_stm32f4::f411::nvic::Nvic::new();
     nvic.set_pending(19);
     assert!(!nvic.is_pending(19));
 }
@@ -162,7 +162,7 @@ fn nmi_and_systick_software_pends_latch() {
 
 #[test]
 fn fpu_position_81_has_nvic_register_bits() {
-    let mut nvic = mimop_stm32f411::nvic::Nvic::new();
+    let mut nvic = mimop_stm32f4::f411::nvic::Nvic::new();
     let bit = 1 << (81 - 64);
     nvic.write(0xe000_e108, bit).unwrap();
     nvic.write(0xe000_e208, bit).unwrap();

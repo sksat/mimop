@@ -1,12 +1,12 @@
 use mimop_core::{bus::BusAccessor, time::Tick};
-use mimop_stm32f411::{
+use mimop_stm32f4::{
     bus::Stm32f411Bus,
     memory_map as m,
     usart::{UsartId, bit, reg},
 };
 use proptest::prelude::*;
 
-fn run(ops: &[(u8, u8)], fine: bool) -> (Vec<mimop_stm32f411::usart::TxFrame>, [u32; 5]) {
+fn run(ops: &[(u8, u8)], fine: bool) -> (Vec<mimop_stm32f4::usart::TxFrame>, [u32; 5]) {
     let mut bus = Stm32f411Bus::new(None);
     bus.write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
     bus.write32(&(), m::GPIOA_BASE, 0xa800_0020).unwrap();
@@ -74,7 +74,7 @@ fn run(ops: &[(u8, u8)], fine: bool) -> (Vec<mimop_stm32f411::usart::TxFrame>, [
         bus.read32(&(), m::RCC_BASE + 8).unwrap(),
     ];
     (
-        bus.take_tx_on_pin(mimop_stm32f411::gpio::PortId::A, 2),
+        bus.take_tx_on_pin(mimop_stm32f4::gpio::PortId::A, 2),
         values,
     )
 }

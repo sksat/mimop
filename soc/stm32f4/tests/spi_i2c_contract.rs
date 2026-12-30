@@ -1,7 +1,8 @@
 use mimop_core::{bus::BusAccessor, time::Tick};
-use mimop_stm32f411::{
+use mimop_stm32f4::{
     bus::Stm32f411Bus as Bus,
-    chip::{F4Chip, Stm32f411 as Chip},
+    chip::F4Chip,
+    f411::Stm32f411 as Chip,
     gpio::PortId,
     i2c::{I2cDeviceModel, I2cId},
     spi::{SpiDeviceModel, SpiId},

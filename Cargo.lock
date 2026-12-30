@@ -2036,8 +2036,7 @@ dependencies = [
  "mimop-rp2350",
  "mimop-scenario",
  "mimop-stm32f103",
- "mimop-stm32f411",
- "mimop-stm32f446",
+ "mimop-stm32f4",
  "mimop-stm32g071",
  "mimop-stm32h743",
  "mimop-stm32l476",
@@ -2223,8 +2222,7 @@ dependencies = [
  "mimop-rp2040",
  "mimop-rp2350",
  "mimop-stm32f103",
- "mimop-stm32f411",
- "mimop-stm32f446",
+ "mimop-stm32f4",
  "mimop-stm32g071",
  "mimop-stm32h743",
  "mimop-stm32l476",
@@ -2270,7 +2268,7 @@ dependencies = [
  "mimop-core",
  "mimop-cortex-m",
  "mimop-peripheral-ip",
- "mimop-stm32f411",
+ "mimop-stm32f4",
  "mimop-testkit",
  "proptest",
  "roxmltree",
@@ -2282,8 +2280,7 @@ name = "mimop-nucleo-f446re"
 version = "0.1.0"
 dependencies = [
  "mimop-core",
- "mimop-nucleo-f411re",
- "mimop-stm32f446",
+ "mimop-stm32f4",
  "mimop-testkit",
  "roxmltree",
 ]
@@ -2513,7 +2510,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "mimop-stm32f411"
+name = "mimop-stm32f4"
 version = "0.1.0"
 dependencies = [
  "mimop-bmp",
@@ -2526,19 +2523,6 @@ dependencies = [
  "proptest",
  "roxmltree",
  "serde",
-]
-
-[[package]]
-name = "mimop-stm32f446"
-version = "0.1.0"
-dependencies = [
- "mimop-bmp",
- "mimop-core",
- "mimop-cortex-m",
- "mimop-stm32-mainline",
- "mimop-stm32f411",
- "mimop-testkit",
- "roxmltree",
 ]
 
 [[package]]

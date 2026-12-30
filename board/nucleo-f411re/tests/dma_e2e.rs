@@ -1,6 +1,6 @@
 use mimop_core::{board::BoardSystem, bus::BusAccessor, time::Tick};
 use mimop_nucleo_f411re::NucleoF411reSystem;
-use mimop_stm32f411::{gpio::PortId, memory_map as m, snapshot::Stm32f411Snapshot, usart::TxFrame};
+use mimop_stm32f4::{gpio::PortId, memory_map as m, snapshot::Stm32f411Snapshot, usart::TxFrame};
 
 const END: u64 = 5_000;
 const EXPECTED_COPY: [u32; 4] = [0x1122_3344, 0x5566_7788, 0xaabb_ccdd, 0xdead_beef];

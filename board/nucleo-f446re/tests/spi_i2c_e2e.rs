@@ -1,5 +1,5 @@
 use mimop_nucleo_f446re::NucleoF446reSystem as Board;
-use mimop_stm32f446::{
+use mimop_stm32f4::{
     gpio::PortId,
     i2c::{I2cDeviceModel, I2cId},
     spi::{SpiDeviceModel, SpiId},

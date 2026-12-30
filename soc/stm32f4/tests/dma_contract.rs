@@ -1,7 +1,7 @@
 use mimop_core::bus::BusAccessor;
 use mimop_core::time::Tick;
-use mimop_stm32f411::system::Stm32f411System;
-use mimop_stm32f411::{bus::Stm32f411Bus, gpio::PortId, memory_map as m, rcc::reg};
+use mimop_stm32f4::system::Stm32f411System;
+use mimop_stm32f4::{bus::Stm32f411Bus, gpio::PortId, memory_map as m, rcc::reg};
 use proptest::prelude::*;
 
 fn write(bus: &mut Stm32f411Bus, address: u32, value: u32) {
@@ -37,7 +37,7 @@ fn tx_stale_tc_requires_software_clear_and_last_stop_bit_restores_it() {
     // RM0383 §19.3.13: software writes zero to TC before enabling TX DMA.
     let (mut bus, stream) = tx_setup(2);
     assert_ne!(
-        bus.usart(mimop_stm32f411::usart::UsartId::Two)
+        bus.usart(mimop_stm32f4::usart::UsartId::Two)
             .config(0)
             .unwrap()
             & (1 << 6),
@@ -45,7 +45,7 @@ fn tx_stale_tc_requires_software_clear_and_last_stop_bit_restores_it() {
     );
     write(&mut bus, stream, 4 << 25 | 1 << 6 | 1 << 10 | 1);
     assert_ne!(
-        bus.usart(mimop_stm32f411::usart::UsartId::Two)
+        bus.usart(mimop_stm32f4::usart::UsartId::Two)
             .config(0)
             .unwrap()
             & (1 << 6),
@@ -54,7 +54,7 @@ fn tx_stale_tc_requires_software_clear_and_last_stop_bit_restores_it() {
     write(&mut bus, m::USART2_BASE, !(1 << 6));
     bus.set_now(Tick(299));
     assert_eq!(
-        bus.usart(mimop_stm32f411::usart::UsartId::Two)
+        bus.usart(mimop_stm32f4::usart::UsartId::Two)
             .config(0)
             .unwrap()
             & (1 << 6),
@@ -62,7 +62,7 @@ fn tx_stale_tc_requires_software_clear_and_last_stop_bit_restores_it() {
     );
     bus.set_now(Tick(300));
     assert_ne!(
-        bus.usart(mimop_stm32f411::usart::UsartId::Two)
+        bus.usart(mimop_stm32f4::usart::UsartId::Two)
             .config(0)
             .unwrap()
             & (1 << 6),
@@ -78,7 +78,7 @@ fn tx_tc_cleared_before_enable_rises_at_last_frame_end() {
     for tick in [100, 199, 200, 299] {
         bus.set_now(Tick(tick));
         assert_eq!(
-            bus.usart(mimop_stm32f411::usart::UsartId::Two)
+            bus.usart(mimop_stm32f4::usart::UsartId::Two)
                 .config(0)
                 .unwrap()
                 & (1 << 6),
@@ -88,7 +88,7 @@ fn tx_tc_cleared_before_enable_rises_at_last_frame_end() {
     }
     bus.set_now(Tick(300));
     assert_ne!(
-        bus.usart(mimop_stm32f411::usart::UsartId::Two)
+        bus.usart(mimop_stm32f4::usart::UsartId::Two)
             .config(0)
             .unwrap()
             & (1 << 6),
@@ -102,11 +102,11 @@ fn tx_dma_does_not_arm_usart_sr_read_latch() {
     let (mut bus, stream) = tx_setup(1);
     write(&mut bus, m::USART2_BASE + 12, 0x200c);
     write(&mut bus, stream, 4 << 25 | 1 << 6 | 1);
-    bus.usart_mut(mimop_stm32f411::usart::UsartId::Two)
+    bus.usart_mut(mimop_stm32f4::usart::UsartId::Two)
         .inject_rx(b'A' as u16, Tick(100));
-    bus.usart_mut(mimop_stm32f411::usart::UsartId::Two)
+    bus.usart_mut(mimop_stm32f4::usart::UsartId::Two)
         .inject_rx(b'B' as u16, Tick(100));
-    let usart = mimop_stm32f411::usart::UsartId::Two;
+    let usart = mimop_stm32f4::usart::UsartId::Two;
     assert_ne!(bus.usart(usart).config(0).unwrap() & (1 << 3), 0);
     let _ = read(&mut bus, m::USART2_BASE + 4);
     assert_ne!(bus.usart(usart).config(0).unwrap() & (1 << 3), 0);
@@ -205,7 +205,7 @@ fn active_double_buffer_address_write_sets_teif_and_disables() {
 
 #[test]
 fn software_disable_completes_normal_circular_and_double_buffer_streams() {
-    use mimop_stm32f411::dma::Dma;
+    use mimop_stm32f4::dma::Dma;
     for mode in [0, 1 << 8, 1 << 18] {
         let mut dma = Dma::new();
         dma.write(0x14, 5, u32::MAX);
@@ -808,7 +808,7 @@ proptest! {
     fn random_dma_register_writes_keep_reserved_status_clear(
         writes in prop::collection::vec((0u32..0xd0, any::<u32>(), any::<u32>()), 0..100)
     ) {
-        let mut dma = mimop_stm32f411::dma::Dma::new();
+        let mut dma = mimop_stm32f4::dma::Dma::new();
         for (offset, value, lanes) in writes {
             dma.write(offset & !3, value, lanes);
             prop_assert_eq!(dma.read(0) & !0x0f7d_0f7d, 0);

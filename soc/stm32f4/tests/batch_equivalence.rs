@@ -3,7 +3,7 @@ use mimop_core::{
     state::{SaveState, StateCodec},
     time::Tick,
 };
-use mimop_stm32f411::{memory_map as m, system::Stm32f411System};
+use mimop_stm32f4::{memory_map as m, system::Stm32f411System};
 use proptest::prelude::*;
 
 fn poll(address: u32) -> Stm32f411System {
@@ -285,7 +285,7 @@ fn dma_m2m_rewrites_sram_poll_code_between_slices() {
 
 #[test]
 fn dma_tx_status_poll_matches_frames_and_skips() {
-    use mimop_stm32f411::gpio::PortId;
+    use mimop_stm32f4::gpio::PortId;
     // RM0383 §§9.3.16, 19.6: DMA stream EN and TCIF change only when a
     // USART TX request is serviced; the pending serial event bounds each lap.
     let stream = m::DMA1_BASE + 0x10 + 6 * 0x18;
@@ -349,7 +349,7 @@ fn dma_tx_status_poll_matches_frames_and_skips() {
 
 #[test]
 fn usart_sr_poll_during_tx_matches_frames_and_skips() {
-    use mimop_stm32f411::gpio::PortId;
+    use mimop_stm32f4::gpio::PortId;
     // RM0383 §19.6.1: TXE/TC change at the queued byte's start and end;
     // the serial event deadline bounds a proof of the status-read lap.
     let make = || {
@@ -515,7 +515,7 @@ fn tim_uie_handler_interrupts_proven_poll_laps() {
 
 #[test]
 fn gpio_input_changes_between_slices_match_steps() {
-    use mimop_stm32f411::gpio::PortId;
+    use mimop_stm32f4::gpio::PortId;
     let mut a = poll(m::GPIOA_BASE + 0x10);
     let mut b = poll(m::GPIOA_BASE + 0x10);
     for sys in [&mut a, &mut b] {
@@ -539,7 +539,7 @@ fn gpio_input_changes_between_slices_match_steps() {
 
 #[test]
 fn usart_status_poll_and_rx_data_clear_match_steps() {
-    use mimop_stm32f411::usart::{UsartId, bit, reg};
+    use mimop_stm32f4::usart::{UsartId, bit, reg};
     // RM0383 §19.6.1–2: reading DR clears RXNE; RXNEIE exposes that
     // change to the USART IRQ line at the instruction boundary.
     // STM32F411 SVD USART2: SR reset 0x00c0_0000 (documented bit-position
@@ -618,7 +618,7 @@ fn tim_sr_poll_clear_and_gpio_toggle_match_edges() {
 
 #[test]
 fn usart_txe_poll_sends_string_with_identical_frames() {
-    use mimop_stm32f411::{gpio::PortId, usart::bit};
+    use mimop_stm32f4::{gpio::PortId, usart::bit};
     // RM0383 §19.6.1–2: TXE permits the next DR write while a frame is active.
     let make = || {
         let mut sys = poll(m::USART2_BASE);

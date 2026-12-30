@@ -1,4 +1,4 @@
-use mimop_stm32f411::system::Stm32f411System as System;
+use mimop_stm32f4::system::Stm32f411System as System;
 
 fn new() -> System {
     System::new(None)
@@ -6,7 +6,7 @@ fn new() -> System {
 
 #[path = "../../stm32-mainline/tests/support/m4_mpu.rs"]
 mod contract;
-use mimop_stm32f411::memory_map::FLASH_SIZE;
+use mimop_stm32f4::memory_map::FLASH_SIZE;
 const UNMODELLED: u32 = 0x4000_3400;
 
 #[test]

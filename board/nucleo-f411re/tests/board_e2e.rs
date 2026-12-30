@@ -2,7 +2,7 @@ use mimop_core::board::{BoardSystem, FaultPolicy};
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::time::Tick;
 use mimop_nucleo_f411re::NucleoF411reSystem;
-use mimop_stm32f411::gpio::PortId;
+use mimop_stm32f4::gpio::PortId;
 use proptest::prelude::*;
 
 #[test]
@@ -202,9 +202,9 @@ const END: u64 = 180_000;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Trace {
-    frames: Vec<mimop_stm32f411::usart::TxFrame>,
-    edges: Vec<mimop_stm32f411::bus::PadEdge>,
-    snapshot: mimop_stm32f411::snapshot::Stm32f411Snapshot,
+    frames: Vec<mimop_stm32f4::usart::TxFrame>,
+    edges: Vec<mimop_stm32f4::bus::PadEdge>,
+    snapshot: mimop_stm32f4::snapshot::Stm32f411Snapshot,
     te_tick: u64,
     systick_tick: u64,
 }

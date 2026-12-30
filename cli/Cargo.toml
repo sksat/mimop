@@ -68,8 +68,7 @@ mimop-nucleo-g071rb = { path = "../board/nucleo-g071rb", version = "0.1.0" }
 mimop-nrf52840-dk = { path = "../board/nrf52840-dk", version = "0.1.0" }
 mimop-xiao-nrf52840 = { path = "../board/xiao-nrf52840", version = "0.1.0" }
 mimop-nucleo-l476rg = { path = "../board/nucleo-l476rg", version = "0.1.0" }
-mimop-stm32f411 = { path = "../soc/stm32f411", version = "0.1.0" }
-mimop-stm32f446 = { path = "../soc/stm32f446", version = "0.1.0" }
+mimop-stm32f4 = { path = "../soc/stm32f4", version = "0.1.0" }
 mimop-stm32f103 = { path = "../soc/stm32f103", version = "0.1.0" }
 mimop-nucleo-f411re = { path = "../board/nucleo-f411re", version = "0.1.0" }
 mimop-nucleo-f446re = { path = "../board/nucleo-f446re", version = "0.1.0" }

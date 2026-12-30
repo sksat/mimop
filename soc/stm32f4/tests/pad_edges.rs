@@ -1,5 +1,5 @@
 use mimop_core::{bus::BusAccessor, time::Tick};
-use mimop_stm32f411::{
+use mimop_stm32f4::{
     bus::Stm32f411Bus,
     gpio::{PortId, reg},
     memory_map as m,
@@ -38,7 +38,7 @@ fn records_only_pad_level_changes() {
 
 #[test]
 fn cpu_stores_have_identical_edge_ticks_in_both_loops() {
-    use mimop_stm32f411::system::Stm32f411System;
+    use mimop_stm32f4::system::Stm32f411System;
     let machine = || {
         let mut s = Stm32f411System::new(None);
         let mut image = [0xff; 16];
@@ -67,7 +67,7 @@ fn cpu_stores_have_identical_edge_ticks_in_both_loops() {
 
 #[test]
 fn recording_and_undrained_edges_survive_system_reset() {
-    use mimop_stm32f411::system::Stm32f411System;
+    use mimop_stm32f4::system::Stm32f411System;
     let mut s = Stm32f411System::new(None);
     let mut image = [0xff; 16];
     image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());

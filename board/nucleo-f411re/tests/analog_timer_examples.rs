@@ -7,7 +7,7 @@ use mimop_core::defmt_bridge::DefmtDecoder;
 use mimop_core::rtt_poller::{RttPoller, RttPollerConfig};
 use mimop_core::time::Tick;
 use mimop_nucleo_f411re::NucleoF411reSystem;
-use mimop_stm32f411::gpio::PortId;
+use mimop_stm32f4::gpio::PortId;
 use mimop_testkit::firmware::{
     F411EmbassyElfs, build_f411_embassy, build_f411_hal_rtic1, build_f411_hal_rtic2,
 };
@@ -21,7 +21,7 @@ fn logs(
     end: u64,
     wire: Option<(PortId, u8, u8)>,
     analog: Option<(u8, f64)>,
-) -> (Vec<String>, Vec<mimop_stm32f411::bus::PadEdge>) {
+) -> (Vec<String>, Vec<mimop_stm32f4::bus::PadEdge>) {
     let started = Instant::now();
     let wire_edges = if let Some((port, pin, _)) = wire {
         logs(elf, end, None, analog)

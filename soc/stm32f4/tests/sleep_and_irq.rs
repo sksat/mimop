@@ -1,6 +1,6 @@
 use mimop_core::time::Tick;
-use mimop_stm32f411::gpio::PortId;
-use mimop_stm32f411::system::Stm32f411System;
+use mimop_stm32f4::gpio::PortId;
+use mimop_stm32f4::system::Stm32f411System;
 
 fn machine(program: &[u16]) -> Stm32f411System {
     let mut s = Stm32f411System::new(None);
@@ -225,7 +225,7 @@ fn usart2_rxne_line_drops_after_handler_reads_dr_at_same_tick_across_chunks() {
         assert!(s.push_rx_on_pin(PortId::A, 3, b'Z' as u16, Tick(2)));
         let due = s
             .bus()
-            .usart(mimop_stm32f411::usart::UsartId::Two)
+            .usart(mimop_stm32f4::usart::UsartId::Two)
             .frame_ticks()
             .unwrap()
             + 2;
@@ -247,7 +247,7 @@ fn usart2_rxne_line_drops_after_handler_reads_dr_at_same_tick_across_chunks() {
     assert!(stepped.push_rx_on_pin(PortId::A, 3, b'Z' as u16, Tick(2)));
     let due = stepped
         .bus()
-        .usart(mimop_stm32f411::usart::UsartId::Two)
+        .usart(mimop_stm32f4::usart::UsartId::Two)
         .frame_ticks()
         .unwrap()
         + 2;
@@ -331,7 +331,7 @@ fn usart2_tcie_wakes_at_completed_frame_tick() {
     let mut s = tcie_machine();
     let duration = s
         .bus()
-        .usart(mimop_stm32f411::usart::UsartId::Two)
+        .usart(mimop_stm32f4::usart::UsartId::Two)
         .frame_ticks()
         .unwrap();
     assert!(s.step_one());

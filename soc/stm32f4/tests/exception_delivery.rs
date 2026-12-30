@@ -1,5 +1,5 @@
 use mimop_core::time::Tick;
-use mimop_stm32f411::system::Stm32f411System;
+use mimop_stm32f4::system::Stm32f411System;
 
 fn machine() -> Stm32f411System {
     let mut s = Stm32f411System::new(None);
@@ -613,7 +613,7 @@ fn pendsv_is_taken_at_next_boundary_and_returns() {
 
 #[test]
 fn systick_matches_every_chunk_size() {
-    fn run(chunk: u64) -> (mimop_stm32f411::snapshot::Stm32f411Snapshot, u32) {
+    fn run(chunk: u64) -> (mimop_stm32f4::snapshot::Stm32f411Snapshot, u32) {
         let mut s = machine();
         s.cpu_write32(0xe000_e014, 7).unwrap();
         s.cpu_write32(0xe000_e010, 7).unwrap();

@@ -1,5 +1,5 @@
 //! RM0390 Table 1, with SVD names for lenient MMIO diagnostics.
-use crate::{Stm32f446, Stm32f446Bus};
+use crate::f446::{Stm32f446, Stm32f446Bus};
 use mimop_stm32_mainline::lenient_policy::{PeripheralBlock, SiliconMap};
 
 pub const PERIPHERAL_BASES: &[(u32, &str)] = &[

@@ -1,18 +1,19 @@
 //! STM32F446 silicon tables.
-use crate::{af::Signal, gpio::PortId, rcc, tim::TimId, usart::UsartId};
-use mimop_stm32_mainline::MainlineChip;
-pub use mimop_stm32f411::chip::F4Chip;
-use mimop_stm32f411::{
+use super::rcc;
+use crate::chip::F4Chip;
+use crate::{
     af, dma_map,
     rcc::{AuxPll, Registers},
 };
+use crate::{af::Signal, gpio::PortId, tim::TimId, usart::UsartId};
+use mimop_stm32_mainline::MainlineChip;
 
 /// STM32F446RE silicon profile for the shared STM32F4 machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stm32f446;
 impl MainlineChip for Stm32f446 {
     type Profile = mimop_cortex_m::mainline::CortexM4F;
-    type Irqs = crate::nvic::Stm32f446Irqs;
+    type Irqs = crate::f446::nvic::Stm32f446Irqs;
     type Core = mimop_stm32_mainline::scs::CortexM4r0p1Scs;
     const SYSTICK_REFERENCE_DIVIDER: u32 = 8;
     // RM0390 §10.1.2 specifies a fixed calibration independent of SYSCLK.
@@ -26,17 +27,17 @@ const ODSWEN: u32 = 1 << 17;
 const OD: u32 = ODEN | ODSWEN;
 
 impl F4Chip for Stm32f446 {
-    const OTG_FS: mimop_stm32f411::chip::Instance = mimop_stm32f411::chip::Instance::F446Fs;
+    const OTG_FS: crate::chip::Instance = crate::chip::Instance::F446Fs;
     const NAME: &'static str = "Stm32f446";
     const STATE_ID: &'static str = "mimop-stm32f446";
-    const STATE_SCHEMA_VERSION: u32 = crate::state::STM32F446_STATE_SCHEMA_VERSION;
+    const STATE_SCHEMA_VERSION: u32 = crate::f446::state::STM32F446_STATE_SCHEMA_VERSION;
     // RM0390 §2.3, F446RE memory map. SRAM2 immediately follows SRAM1.
     const FLASH_SIZE: u32 = 512 * 1024;
     const SRAM_SIZE: u32 = (112 + 16) * 1024;
     const ADC1_SIZE: u32 = 0x100;
-    const RESET_VALUES: &'static [(u32, u32)] = crate::lenient_reset_values::RESET_VALUES;
+    const RESET_VALUES: &'static [(u32, u32)] = crate::f446::lenient_reset_values::RESET_VALUES;
     fn unmodelled_silicon(address: u32) -> bool {
-        crate::silicon_map::unmodelled_silicon(address)
+        crate::f446::silicon_map::unmodelled_silicon(address)
     }
 
     type RccRegisters = Registers<38>;

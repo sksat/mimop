@@ -390,7 +390,7 @@ fn cold_code() {
                     .bytes_loaded
             }
             "stm32f411" => {
-                mimop_stm32f411::system::Stm32f411System::new(None)
+                mimop_stm32f4::system::Stm32f411System::new(None)
                     .load_elf(&elf)
                     .unwrap()
                     .bytes_loaded

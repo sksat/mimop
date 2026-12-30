@@ -1,8 +1,5 @@
 //! Debug MCU registers (RM0383 §23.6).
-use crate::{
-    chip::{F4Chip, Stm32f411},
-    merge,
-};
+use crate::{chip::F4Chip, f411::Stm32f411, merge};
 pub type Dbgmcu = F4Dbgmcu<Stm32f411>;
 
 /// Register offsets (RM0383).

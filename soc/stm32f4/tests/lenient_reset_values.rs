@@ -1,4 +1,5 @@
-use mimop_stm32f411::lenient_reset_values::RESET_VALUES;
+use mimop_stm32f4::{chip::F4Chip, f411::Stm32f411};
+const RESET_VALUES: &[(u32, u32)] = Stm32f411::RESET_VALUES;
 
 fn reset_value(address: u32) -> Option<u32> {
     RESET_VALUES

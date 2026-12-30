@@ -1,6 +1,6 @@
 use mimop_core::{board::BoardSystem, board_io::BoardInput, time::Tick};
 use mimop_nucleo_f411re::NucleoF411reSystem;
-use mimop_stm32f411::{gpio::PortId, snapshot::Stm32f411Snapshot, usart::TxFrame};
+use mimop_stm32f4::{gpio::PortId, snapshot::Stm32f411Snapshot, usart::TxFrame};
 
 fn run(elf: &[u8], chunk: Option<u64>) -> (Stm32f411Snapshot, Vec<TxFrame>, [u32; 4], u64, u64) {
     let mut board = NucleoF411reSystem::new();

@@ -3,7 +3,7 @@ use mimop_core::{
     state::{SaveState, StateError},
     time::Tick,
 };
-use mimop_stm32f411::{memory_map as m, system::Stm32f411System};
+use mimop_stm32f4::{memory_map as m, system::Stm32f411System};
 use proptest::prelude::*;
 
 fn machine(program: &[u16]) -> Stm32f411System {

@@ -1,8 +1,5 @@
 //! Reset and clock control (RM0383 §6.3). Ready and PLL lock are instantaneous.
-use crate::{
-    chip::{F4Chip, Stm32f411},
-    merge,
-};
+use crate::{chip::F4Chip, f411::Stm32f411, merge};
 pub type Rcc = F4Rcc<Stm32f411>;
 
 /// Register offsets (RM0383).

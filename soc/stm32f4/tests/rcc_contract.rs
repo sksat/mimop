@@ -1,5 +1,5 @@
-use mimop_stm32f411::rcc::reg;
-use mimop_stm32f411::rcc::{PeripheralId, Rcc, bit};
+use mimop_stm32f4::rcc::reg;
+use mimop_stm32f4::rcc::{PeripheralId, Rcc, bit};
 #[test]
 fn hpre_ppre_and_pll_frequencies() {
     let mut r = Rcc::new(Some(8_000_000));
@@ -133,7 +133,7 @@ fn invalid_plli2s_does_not_lock() {
 
 #[test]
 fn spi4_spi5_fields_missing_from_svd_are_writable() {
-    use mimop_stm32f411::rcc::bit;
+    use mimop_stm32f4::rcc::bit;
 
     let mut rcc = Rcc::new(None);
     for (offset, field) in [

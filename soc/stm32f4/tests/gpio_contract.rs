@@ -1,5 +1,5 @@
-use mimop_stm32f411::gpio::reg;
-use mimop_stm32f411::gpio::{GpioPort, PinDrive, PortId};
+use mimop_stm32f4::gpio::reg;
+use mimop_stm32f4::gpio::{GpioPort, PinDrive, PortId};
 #[test]
 fn resolution_and_open_drain() {
     let mut g = GpioPort::new(PortId::C);

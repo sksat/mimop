@@ -1,5 +1,5 @@
 use mimop_core::time::Tick;
-use mimop_stm32f411::tim::{Tim, TimId, reg};
+use mimop_stm32f4::tim::{Tim, TimId, reg};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseResult;
 

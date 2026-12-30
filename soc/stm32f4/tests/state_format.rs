@@ -1,10 +1,10 @@
 use mimop_core::board::OpLimitPolicy;
 use mimop_core::state::{SaveState, firmware_fingerprint, state_payload_bytes};
-use mimop_stm32f411::system::Stm32f411System;
+use mimop_stm32f4::system::Stm32f411System;
 
 #[test]
 fn default_payload_hash() {
-    assert_eq!(mimop_stm32f411::state::STM32F411_STATE_SCHEMA_VERSION, 10);
+    assert_eq!(mimop_stm32f4::state::STM32F411_STATE_SCHEMA_VERSION, 10);
     let bytes = Stm32f411System::new(None).save_state().unwrap();
     let payload = state_payload_bytes(&bytes).unwrap();
     let hash = firmware_fingerprint(&payload)
@@ -19,7 +19,7 @@ fn default_payload_hash() {
 
 #[test]
 fn exercised_payload_hash() {
-    assert_eq!(mimop_stm32f411::state::STM32F411_STATE_SCHEMA_VERSION, 10);
+    assert_eq!(mimop_stm32f4::state::STM32F411_STATE_SCHEMA_VERSION, 10);
     let mut system = Stm32f411System::new(None);
     let mut flash = [0xff; 0x100];
     flash[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
@@ -41,7 +41,7 @@ fn exercised_payload_hash() {
 
 #[test]
 fn lenient_payload_hash() {
-    assert_eq!(mimop_stm32f411::state::STM32F411_STATE_SCHEMA_VERSION, 10);
+    assert_eq!(mimop_stm32f4::state::STM32F411_STATE_SCHEMA_VERSION, 10);
     let mut system = Stm32f411System::new(None);
     let mut flash = [0xff; 0x80];
     flash[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
@@ -82,12 +82,12 @@ fn lenient_payload_hash() {
 
 #[path = "../../stm32-mainline/tests/support/glue_state.rs"]
 mod stm32_glue;
-use mimop_stm32f411::sleep::SleepKind;
+use mimop_stm32f4::sleep::SleepKind;
 type System = Stm32f411System;
 
 #[test]
 fn glue_payload_hash() {
-    assert_eq!(mimop_stm32f411::state::STM32F411_STATE_SCHEMA_VERSION, 10);
+    assert_eq!(mimop_stm32f4::state::STM32F411_STATE_SCHEMA_VERSION, 10);
     let mut system = Stm32f411System::new(None);
     stm32_glue::enter_hardfault(&mut system);
     for (address, value) in [

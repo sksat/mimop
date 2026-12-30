@@ -3,7 +3,7 @@
 pub use mimop_stm32_mainline::scs::ScsFlags;
 
 /// Implemented Cortex-M4 system control registers.
-pub type Scs = mimop_stm32_mainline::scs::Scs<crate::chip::Stm32f411>;
+pub type Scs = mimop_stm32_mainline::scs::Scs<crate::f411::Stm32f411>;
 
 #[cfg(test)]
 mod tests {

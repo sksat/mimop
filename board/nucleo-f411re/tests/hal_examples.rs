@@ -9,8 +9,8 @@ use mimop_core::board::BoardSystem;
 use mimop_core::state::SaveState;
 use mimop_core::time::Tick;
 use mimop_nucleo_f411re::NucleoF411reSystem as Board;
-use mimop_stm32f411 as soc;
-use mimop_stm32f411::gpio::PortId;
+use mimop_stm32f4 as soc;
+use mimop_stm32f4::gpio::PortId;
 use mimop_testkit::firmware::{F411HalElfs, build_f411_hal};
 use mimop_testkit::firmware_pins::{KnownBuild, check as check_pin};
 use soc::snapshot::Stm32f411Snapshot as Snapshot;
@@ -191,12 +191,9 @@ fn hal_delay_timer_blinky() {
     assert_eq!(trace.snapshot.rcc.pclk1_hz, 48_000_000);
     assert!(trace.snapshot.flash_acr & 0xf >= 1);
     assert_eq!(trace.snapshot.pwr.read(0, true) >> 14 & 3, 2);
+    assert_eq!(trace.snapshot.tim[4].peek(mimop_stm32f4::tim::reg::PSC), 47);
     assert_eq!(
-        trace.snapshot.tim[4].peek(mimop_stm32f411::tim::reg::PSC),
-        47
-    );
-    assert_eq!(
-        trace.snapshot.tim[4].peek(mimop_stm32f411::tim::reg::ARR),
+        trace.snapshot.tim[4].peek(mimop_stm32f4::tim::reg::ARR),
         2_999_999
     );
     pin(

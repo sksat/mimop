@@ -1,5 +1,5 @@
 use mimop_core::{bus::BusAccessor, time::Tick};
-use mimop_stm32f411::{
+use mimop_stm32f4::{
     bus::Stm32f411Bus,
     gpio::reg as gpio,
     memory_map as m,
@@ -26,7 +26,7 @@ fn pwm_bus() -> Stm32f411Bus {
 #[test]
 fn pb11_has_no_timer_af_pad() {
     assert_eq!(
-        mimop_stm32f411::af::timer_route(mimop_stm32f411::gpio::PortId::B, 11, 1),
+        mimop_stm32f4::af::timer_route(mimop_stm32f4::gpio::PortId::B, 11, 1),
         None
     );
 }
@@ -66,7 +66,7 @@ fn output_enable_is_supported_and_pwm_deadline_is_eager() {
     assert_eq!(b.take_unsupported(), None);
     assert_eq!(b.next_event(), Some(Tick(4)));
     assert_ne!(
-        b.gpio(mimop_stm32f411::gpio::PortId::A).pad_levels() & (1 << 5),
+        b.gpio(mimop_stm32f4::gpio::PortId::A).pad_levels() & (1 << 5),
         0
     );
 }
@@ -125,7 +125,7 @@ fn tim1_output_control_rows_and_unsupported_features() {
 
 #[test]
 fn pwm_falling_edge_latches_exti_at_the_same_boundary() {
-    use mimop_stm32f411::system::Stm32f411System;
+    use mimop_stm32f4::system::Stm32f411System;
     let setup = || {
         let mut s = Stm32f411System::new(None);
         let mut image = [0xff; 16];
@@ -218,20 +218,20 @@ fn routing_after_unobserved_timer_cycles_uses_current_counter_phase() {
     b.write32(&(), m::GPIOA_BASE + gpio::MODER, 2 << 10)
         .unwrap();
     assert_eq!(
-        b.gpio(mimop_stm32f411::gpio::PortId::A).pad_levels() & (1 << 5),
+        b.gpio(mimop_stm32f4::gpio::PortId::A).pad_levels() & (1 << 5),
         0
     );
     assert_eq!(b.next_event(), Some(Tick(30)));
     b.set_now(Tick(30));
     assert_ne!(
-        b.gpio(mimop_stm32f411::gpio::PortId::A).pad_levels() & (1 << 5),
+        b.gpio(mimop_stm32f4::gpio::PortId::A).pad_levels() & (1 << 5),
         0
     );
 }
 
 #[test]
 fn firmware_polling_idr_tracks_pwm_in_step_and_batch_modes() {
-    use mimop_stm32f411::system::Stm32f411System;
+    use mimop_stm32f4::system::Stm32f411System;
     let setup = || {
         let mut s = Stm32f411System::new(None);
         let mut image = [0xff; 16];
@@ -269,13 +269,13 @@ fn rcc_timer_reset_releases_af_drive_at_reset_tick() {
     let mut b = pwm_bus();
     b.set_now(Tick(2));
     assert_eq!(
-        b.gpio(mimop_stm32f411::gpio::PortId::A).drive()[5],
-        mimop_stm32f411::gpio::PinDrive::High
+        b.gpio(mimop_stm32f4::gpio::PortId::A).drive()[5],
+        mimop_stm32f4::gpio::PinDrive::High
     );
     b.write32(&(), m::RCC_BASE + 0x20, 1).unwrap();
     assert_eq!(
-        b.gpio(mimop_stm32f411::gpio::PortId::A).drive()[5],
-        mimop_stm32f411::gpio::PinDrive::Undriven
+        b.gpio(mimop_stm32f4::gpio::PortId::A).drive()[5],
+        mimop_stm32f4::gpio::PinDrive::Undriven
     );
     assert_eq!(b.next_event(), None);
 }
@@ -362,7 +362,7 @@ fn unrouted_update_interrupts_have_only_update_deadlines() {
 
 #[test]
 fn host_gpio_input_changes_preserve_unrouted_timer_deadline() {
-    use mimop_stm32f411::gpio::PortId;
+    use mimop_stm32f4::gpio::PortId;
     let mut bus = Stm32f411Bus::new(None);
     bus.write32(&(), m::RCC_BASE + 0x40, 1).unwrap();
     bus.write32(&(), m::TIM2_BASE + tim::ARR, 9).unwrap();
@@ -377,7 +377,7 @@ fn host_gpio_input_changes_preserve_unrouted_timer_deadline() {
 
 #[test]
 fn gpio_mut_route_uses_current_timer_phase() {
-    use mimop_stm32f411::gpio::PortId;
+    use mimop_stm32f4::gpio::PortId;
     let mut bus = Stm32f411Bus::new(None);
     bus.write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
     bus.write32(&(), m::RCC_BASE + 0x40, 1).unwrap();

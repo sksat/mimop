@@ -1,8 +1,5 @@
 //! Power control registers (RM0383 §5.4).
-use crate::{
-    chip::{F4Chip, Stm32f411},
-    merge,
-};
+use crate::{chip::F4Chip, f411::Stm32f411, merge};
 pub type Pwr = F4Pwr<Stm32f411>;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

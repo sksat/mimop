@@ -1,4 +1,4 @@
-//! ST Nucleo-F411RE board profile for the mimop STM32F411 emulator.
+//! Shared Nucleo-64 wiring for STM32F4 boards.
 //!
 //! Fixed wiring (UM1724): LD2 on PA5 (active high), B1 on PC13 (active low,
 //! external pull-up), and the ST-LINK VCP on USART2 PA2 (TX) / PA3 (RX)
@@ -9,10 +9,18 @@
 //! PC = 32–47, PD = 48–63. Ports E and H do not fit the `u64` snapshot and
 //! are left out of the board input and signal APIs.
 mod devices;
-pub mod state;
+mod state;
 use mimop_core::bus_device::{BusDeviceInfo, BusDeviceSpec};
 use mimop_peripheral_ip::bus_wiring::PinWiring;
 
+use crate::chip::F4Chip;
+use crate::gpio::{PortId, reg as gpio_reg};
+use crate::usart::{UsartId, bit as usart_bit, reg as usart_reg};
+use crate::{
+    i2c::{I2cDeviceModel, I2cId, I2cPort},
+    spi::{SpiDeviceModel, SpiId, SpiPort},
+    system::Stm32f4System,
+};
 use mimop_core::assert_dsl::MemWidth;
 use mimop_core::board::{
     BoardControl, BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
@@ -22,14 +30,6 @@ use mimop_core::board_io::{
 };
 use mimop_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use mimop_core::time::Tick;
-use mimop_stm32f411::chip::{F4Chip, Stm32f411};
-use mimop_stm32f411::gpio::{PortId, reg as gpio_reg};
-use mimop_stm32f411::usart::{UsartId, bit as usart_bit, reg as usart_reg};
-use mimop_stm32f411::{
-    i2c::{I2cDeviceModel, I2cId, I2cPort},
-    spi::{SpiDeviceModel, SpiId, SpiPort},
-    system::Stm32f4System,
-};
 
 const LED_PIN: u8 = 5;
 const BUTTON_PIN: u8 = 32 + 13;
@@ -41,16 +41,6 @@ pub trait NucleoProfile {
     const ID: &'static str;
     const SCHEMA_VERSION: u32;
 }
-
-/// Nucleo-F411RE identity and saved-state schema.
-pub struct NucleoF411re;
-impl NucleoProfile for NucleoF411re {
-    type Chip = Stm32f411;
-    const ID: &'static str = "nucleo-f411re";
-    const SCHEMA_VERSION: u32 = 10;
-}
-
-pub type NucleoF411reSystem = Nucleo64F4<NucleoF411re>;
 
 const HSE_HZ: u32 = 8_000_000;
 
@@ -88,7 +78,7 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
     }
 
     const RTT_RANGE: RttScanRange = RttScanRange {
-        sram_base: mimop_stm32f411::memory_map::SRAM_BASE,
+        sram_base: crate::memory_map::SRAM_BASE,
         sram_size: B::Chip::SRAM_SIZE,
     };
 
@@ -160,7 +150,7 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
         }
     }
     /// Capture a side-effect-free SoC state view.
-    pub fn snapshot(&self) -> mimop_stm32f411::snapshot::Stm32f4Snapshot<B::Chip> {
+    pub fn snapshot(&self) -> crate::snapshot::Stm32f4Snapshot<B::Chip> {
         self.system.snapshot()
     }
     /// LD2 is active high on PA5 (UM1724).
@@ -652,53 +642,19 @@ impl<B: NucleoProfile> BoardSignals for Nucleo64F4<B> {
     }
 }
 
-#[cfg(test)]
-mod rtt_tests {
-    use super::*;
-
-    #[test]
-    fn rtt_capability_round_trips_entire_f411_sram_window() {
-        let mut board = NucleoF411reSystem::new();
-        let cap = board.rtt_capability().unwrap();
-        assert_eq!(cap.scan_range, RttScanRange::stm32f411re());
-        for addr in [0x2000_0000, 0x2001_fff8] {
-            assert_eq!(cap.memory.write_memory(addr, b"defmt-cb"), 8);
-            let mut out = [0; 8];
-            assert_eq!(cap.memory.read_memory(addr, &mut out), 8);
-            assert_eq!(&out, b"defmt-cb");
-        }
-        let mut out = [0; 8];
-        assert_eq!(cap.memory.read_memory(0x1fff_ffff, &mut out), 0);
-        assert_eq!(cap.memory.write_memory(0x2002_0000, b"x"), 0);
-    }
-
-    #[test]
-    fn rtt_capability_is_available_via_board_trait_object() {
-        let mut board: Box<dyn BoardSystem> = Box::new(NucleoF411reSystem::new());
-        assert_eq!(
-            board.rtt_capability().unwrap().scan_range,
-            RttScanRange::stm32f411re()
-        );
-    }
+/// Nucleo-F411RE identity and saved-state schema.
+pub struct NucleoF411re;
+impl NucleoProfile for NucleoF411re {
+    type Chip = crate::f411::Stm32f411;
+    const ID: &'static str = "nucleo-f411re";
+    const SCHEMA_VERSION: u32 = 10;
 }
 
-#[cfg(test)]
-mod mmio_tests {
-    use super::*;
-    use mimop_core::board::MmioPolicy;
+/// Nucleo-F446RE identity and saved-state schema.
+pub struct NucleoF446re;
 
-    #[test]
-    fn board_forwards_mmio_policy_and_warning_records() {
-        let mut board = NucleoF411reSystem::new();
-        assert_eq!(board.mmio_policy(), Some(MmioPolicy::Strict));
-        board.set_mmio_policy(MmioPolicy::Lenient).unwrap();
-        assert_eq!(board.mmio_policy(), Some(MmioPolicy::Lenient));
-
-        board
-            .soc_mut()
-            .cpu_write32(0x4000_2800, 0xcafe_babe)
-            .unwrap();
-        assert_eq!(board.soc_mut().cpu_read32(0x4000_2800), Ok(0xcafe_babe));
-        assert!(board.lenient_mmio_warnings().is_empty());
-    }
+impl NucleoProfile for NucleoF446re {
+    type Chip = crate::f446::Stm32f446;
+    const ID: &'static str = "nucleo-f446re";
+    const SCHEMA_VERSION: u32 = 9;
 }

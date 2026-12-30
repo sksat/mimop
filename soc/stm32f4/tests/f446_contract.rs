@@ -3,14 +3,15 @@ use mimop_core::{
     state::{SaveState, StateError},
     time::Tick,
 };
-use mimop_stm32f411::system::Stm32f411System;
-use mimop_stm32f446::{
+use mimop_stm32f4::system::Stm32f411System;
+use mimop_stm32f4::{
     af::Signal::{Rx, Tx},
-    chip::{F4Chip, Stm32f446 as Chip},
+    chip::F4Chip,
+    f446::Stm32f446 as Chip,
+    f446::Stm32f446System as System,
+    f446::rcc::Rcc,
     gpio::PortId::{A, B},
     memory_map::{FLASH_INTERFACE_BASE as FLASH, PWR_BASE as PWR, RCC_BASE as RCC},
-    rcc::Rcc,
-    system::Stm32f446System as System,
     tim::TimId,
     usart::UsartId,
 };

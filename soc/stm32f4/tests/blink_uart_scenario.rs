@@ -1,5 +1,5 @@
 use mimop_core::{bus::BusAccessor, time::Tick};
-use mimop_stm32f411::{
+use mimop_stm32f4::{
     bus::Stm32f411Bus,
     gpio::{PinDrive, PortId},
     memory_map as m,

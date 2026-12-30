@@ -1,68 +1,36 @@
 //! STM32F446RE integration of the shared STM32F4 machine.
-pub mod chip;
+mod chip;
 mod lenient_reset_values;
 pub mod nvic;
 pub mod rcc;
 pub mod silicon_map;
 
-pub use mimop_stm32f411::{
-    adc, cpu, dma, elf, exti, flash_interface, gpio, i2c, memory_map, sleep, spi, syscfg, tim,
-    usart,
-};
-pub use {
-    bus::Stm32f446Bus, chip::Stm32f446, snapshot::Stm32f446Snapshot, state::Stm32f446State,
-    system::Stm32f446System,
-};
+pub use chip::Stm32f446;
+pub type Stm32f446System = crate::system::Stm32f4System<Stm32f446>;
+pub type Stm32f446Bus = crate::bus::Stm32f4Bus<Stm32f446>;
+pub type Stm32f446Snapshot = crate::snapshot::Stm32f4Snapshot<Stm32f446>;
 
-/// Executable STM32F446 machine.
-pub mod system {
-    pub type Stm32f446System = mimop_stm32f411::system::Stm32f4System<crate::Stm32f446>;
-}
-/// Memory bus and GPIO edge events.
-pub mod bus {
-    pub use mimop_stm32f411::bus::PadEdge;
-    pub type Stm32f446Bus = mimop_stm32f411::bus::Stm32f4Bus<crate::Stm32f446>;
-}
-/// Observable CPU and peripheral state.
-pub mod snapshot {
-    pub use mimop_stm32f411::snapshot::{CpuSnapshot, GpioSnapshot, RccSnapshot, UsartSnapshot};
-    pub type Stm32f446Snapshot = mimop_stm32f411::snapshot::Stm32f4Snapshot<crate::Stm32f446>;
-    pub type ScsSnapshot = mimop_stm32f411::snapshot::F4ScsSnapshot<crate::nvic::Stm32f446Irqs>;
-}
-/// Cortex-M4 system control space.
-pub mod scs {
-    pub type Scs = mimop_stm32_mainline::scs::Scs<crate::Stm32f446>;
-}
 /// Versioned STM32F446 saved state.
 pub mod state {
     pub const STM32F446_STATE_SCHEMA_VERSION: u32 = 9;
-    pub type Stm32f446State = mimop_stm32f411::state::Stm32f4State<crate::Stm32f446>;
+    pub type Stm32f446State = crate::state::Stm32f4State<crate::f446::Stm32f446>;
 }
 /// Debug identification and freeze registers.
 pub mod dbgmcu {
-    pub use mimop_stm32f411::dbgmcu::reg;
-    pub type Dbgmcu = mimop_stm32f411::dbgmcu::F4Dbgmcu<crate::Stm32f446>;
+    pub use crate::dbgmcu::reg;
+    pub type Dbgmcu = crate::dbgmcu::F4Dbgmcu<crate::f446::Stm32f446>;
 }
 /// Power control and over-drive status.
 pub mod pwr {
-    pub type Pwr = mimop_stm32f411::pwr::F4Pwr<crate::Stm32f446>;
+    pub type Pwr = crate::pwr::F4Pwr<crate::f446::Stm32f446>;
 }
-/// GPIO alternate-function signals.
-pub mod af {
-    pub use mimop_stm32f411::af::Signal;
-}
-
-#[cfg(test)]
-#[path = "../../stm32-mainline/tests/support/sram.rs"]
-mod sram;
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chip::F4Chip;
     use crate::memory_map as m;
-    use crate::scs::Scs;
+    use crate::{chip::F4Chip, cpu_bus::sram};
     use mimop_stm32_mainline::cpu_bus::CpuBus;
+    use mimop_stm32_mainline::scs::Scs;
 
     #[test]
     fn multiword_sram_matches_scalar_transfers() {

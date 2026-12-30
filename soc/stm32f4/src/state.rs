@@ -1,9 +1,5 @@
 //! STM32F4 architectural state; the payload schema version is tracked separately.
-use crate::{
-    bus::Stm32f4Bus,
-    chip::{F4Chip, Stm32f411},
-    cpu::CpuState,
-};
+use crate::{bus::Stm32f4Bus, chip::F4Chip, cpu::CpuState, f411::Stm32f411};
 use mimop_core::{
     board::FaultPolicy,
     op_limits::{OpLimitPolicy, OpLimitState},

@@ -53,7 +53,7 @@ fn load_and_reset_preserve_mco() {
 #[test]
 fn reject_non_mco_frequency() {
     let mut source = Board::new();
-    *source.soc_mut() = mimop_stm32f411::system::Stm32f411System::new(Some(12_000_000));
+    *source.soc_mut() = mimop_stm32f4::system::Stm32f411System::new(Some(12_000_000));
     let mut board = Board::new();
     assert!(board.restore_state(&source.save_state().unwrap()).is_err());
     check_clock(&mut board, true);

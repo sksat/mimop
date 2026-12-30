@@ -1,6 +1,6 @@
 use mimop_core::bus::{BusAccessor, BusError};
 use mimop_core::time::Tick;
-use mimop_stm32f411::{bus::Stm32f411Bus, memory_map as m, system::Stm32f411System};
+use mimop_stm32f4::{bus::Stm32f411Bus, memory_map as m, system::Stm32f411System};
 
 #[test]
 fn fast_fetch_matches_memory_edges() {
@@ -86,7 +86,7 @@ fn sram_and_peripheral_bitband() {
 
 #[test]
 fn usart_frames_follow_af_routing_at_completion() {
-    use mimop_stm32f411::gpio::PortId;
+    use mimop_stm32f4::gpio::PortId;
     let mut bus = Stm32f411Bus::new(None);
     bus.write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
     bus.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
@@ -213,7 +213,7 @@ fn repeated_sysresetreq_reaches_run_limit_and_matches_steps() {
 
 #[test]
 fn sysresetreq_keeps_undrained_pin_output_and_wire_input() {
-    use mimop_stm32f411::{
+    use mimop_stm32f4::{
         gpio::PortId,
         usart::{UsartId, bit, reg},
     };
@@ -270,14 +270,14 @@ fn halted_run_until_does_not_advance_future_frames() {
     assert_eq!(sys.bus().next_event(), Some(Tick(11)));
     assert!(
         sys.bus_mut()
-            .take_tx_on_pin(mimop_stm32f411::gpio::PortId::A, 2)
+            .take_tx_on_pin(mimop_stm32f4::gpio::PortId::A, 2)
             .is_empty()
     );
 }
 
 #[test]
 fn cpu_firmware_enables_gpio_and_toggles_pa5() {
-    use mimop_stm32f411::gpio::{PinDrive, PortId};
+    use mimop_stm32f4::gpio::{PinDrive, PortId};
     let mut sys = Stm32f411System::new(None);
     let mut image = vec![0xff; 0x60];
     image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
@@ -335,7 +335,7 @@ fn cpu_firmware_enables_gpio_and_toggles_pa5() {
 
 #[test]
 fn unprivileged_ppb_and_shpr_byte_lanes() {
-    use mimop_stm32f411::{cpu_bus::CpuBus, scs::Scs};
+    use mimop_stm32f4::{cpu_bus::CpuBus, scs::Scs};
     let mut bus = Stm32f411Bus::new(None);
     let mut scs = Scs::new();
     let mut cpu_bus = CpuBus::new(&mut bus, &mut scs, true);
@@ -355,7 +355,7 @@ fn unprivileged_ppb_and_shpr_byte_lanes() {
 
 #[test]
 fn firmware_sends_hi_on_usart2_pa2_with_exact_ticks() {
-    use mimop_stm32f411::gpio::PortId;
+    use mimop_stm32f4::gpio::PortId;
     let mut image = vec![0xff; 0x140];
     image[..4].copy_from_slice(&0x2002_0000u32.to_le_bytes());
     image[4..8].copy_from_slice(&0x0800_0009u32.to_le_bytes());
@@ -449,7 +449,7 @@ fn firmware_sends_hi_on_usart2_pa2_with_exact_ticks() {
 
 #[test]
 fn wrong_pin_mode_blocks_tx_and_rx_routing() {
-    use mimop_stm32f411::gpio::PortId;
+    use mimop_stm32f4::gpio::PortId;
     let mut bus = Stm32f411Bus::new(None);
     bus.write32(&(), m::RCC_BASE + 0x30, 1).unwrap();
     bus.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
@@ -469,7 +469,7 @@ fn wrong_pin_mode_blocks_tx_and_rx_routing() {
 
 #[test]
 fn frame_due_at_halt_tick_is_kept_when_run_until_is_called_again() {
-    use mimop_stm32f411::gpio::PortId;
+    use mimop_stm32f4::gpio::PortId;
     let mut insns = vec![0xbf00; 19];
     insns.push(0xbf30);
     let mut sys = program(&insns);
@@ -503,7 +503,7 @@ fn configured_usart_program(words: &[u16]) -> Stm32f411System {
 
 #[test]
 fn txe_and_tc_polling_match_step_one_with_queued_frames() {
-    use mimop_stm32f411::gpio::PortId;
+    use mimop_stm32f4::gpio::PortId;
     // r2 = USART2; poll TXE before each DR write, then poll TC.
     let words = [
         0x6810, 0x0600, 0xd5fc, 0x6051, // first byte
@@ -537,7 +537,7 @@ fn txe_and_tc_polling_match_step_one_with_queued_frames() {
 
 #[test]
 fn serial_frame_due_exactly_at_batch_limit_is_routed() {
-    use mimop_stm32f411::gpio::PortId;
+    use mimop_stm32f4::gpio::PortId;
     let make = || {
         let mut sys = configured_usart_program(&[0xbf00; 20]);
         sys.cpu_write32(m::USART2_BASE + 4, u32::from(b'Q'))
@@ -618,7 +618,7 @@ fn reset_masks_initial_stack_pointer_low_bits() {
 
 #[test]
 fn architectural_sysreg_reads_bypass_ppb_privilege() {
-    use mimop_stm32f411::{cpu_bus::CpuBus, scs::Scs};
+    use mimop_stm32f4::{cpu_bus::CpuBus, scs::Scs};
     let mut bus = Stm32f411Bus::new(None);
     let mut scs = Scs::new();
     scs.write(0xe000_ed88, 0x00f0_0000).unwrap();
@@ -713,7 +713,7 @@ fn unprivileged_unaligned_sram_traps_but_explicit_ppb_read_is_denied() {
 
 #[test]
 fn device_unaligned_loads_and_stores_fault_before_side_effects() {
-    use mimop_stm32f411::{cpu_bus::CpuBus, scs::Scs};
+    use mimop_stm32f4::{cpu_bus::CpuBus, scs::Scs};
     let mut bus = Stm32f411Bus::new(None);
     bus.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
     let mut scs = Scs::new();
@@ -736,7 +736,7 @@ fn device_unaligned_loads_and_stores_fault_before_side_effects() {
 
 #[test]
 fn unaligned_device_instructions_fault_in_both_loops() {
-    use mimop_stm32f411::usart::{UsartId, bit, reg};
+    use mimop_stm32f4::usart::{UsartId, bit, reg};
     for fused in [false, true] {
         for (insn, address) in [
             (0x6808, m::USART2_BASE + 5),
@@ -881,7 +881,7 @@ fn sysresetreq_clears_fp_batch_fact_before_reboot() {
 
 #[test]
 fn byte_bitband_write_does_not_write_neighboring_usart_dr_lane() {
-    use mimop_stm32f411::{
+    use mimop_stm32f4::{
         cpu_bus::CpuBus,
         scs::Scs,
         usart::{UsartId, bit, reg},
@@ -926,7 +926,7 @@ fn reset_keeps_flash_and_clears_cpu_scs_and_peripherals() {
 
 #[test]
 fn bitband_subword_aliases_select_one_bit() {
-    use mimop_stm32f411::{cpu_bus::CpuBus, scs::Scs};
+    use mimop_stm32f4::{cpu_bus::CpuBus, scs::Scs};
     let mut bus = Stm32f411Bus::new(None);
     let mut scs = Scs::new();
     let mut cpu_bus = CpuBus::new(&mut bus, &mut scs, true);

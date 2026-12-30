@@ -7,7 +7,7 @@ use mimop_core::defmt_bridge::DefmtDecoder;
 use mimop_core::rtt_poller::{RttPoller, RttScanRange};
 use mimop_core::time::Tick;
 use mimop_nucleo_f411re::NucleoF411reSystem;
-use mimop_stm32f411::gpio::PortId;
+use mimop_stm32f4::gpio::PortId;
 use mimop_testkit::firmware::{F411EmbassyElfs, build_f411_embassy};
 use mimop_testkit::firmware_pins::{KnownBuild, check as check_pin};
 
@@ -213,9 +213,9 @@ fn firmware() -> Option<&'static F411EmbassyElfs> {
 
 #[derive(Debug, PartialEq, Eq)]
 struct Trace {
-    snapshot: mimop_stm32f411::snapshot::Stm32f411Snapshot,
-    edges: Vec<mimop_stm32f411::bus::PadEdge>,
-    frames: Vec<mimop_stm32f411::usart::TxFrame>,
+    snapshot: mimop_stm32f4::snapshot::Stm32f411Snapshot,
+    edges: Vec<mimop_stm32f4::bus::PadEdge>,
+    frames: Vec<mimop_stm32f4::usart::TxFrame>,
     lines: Vec<String>,
     sleep_ticks: u64,
 }
@@ -365,7 +365,7 @@ fn embassy_blinky() {
         .filter(|e| e.port == PortId::A && e.pin == 5)
         .collect();
     assert!(led.len() >= 14, "{led:?}");
-    let psc = u64::from(t.snapshot.tim[3].peek(mimop_stm32f411::tim::reg::PSC));
+    let psc = u64::from(t.snapshot.tim[3].peek(mimop_stm32f4::tim::reg::PSC));
     assert_eq!(psc, 16_000_000 / 32_768 - 1);
     // The timer's PSC converts Embassy's ceiling-rounded 300 ms (9,831 ticks)
     // to HCLK ticks. Alarm IRQ, executor wake and GPIO store cost under 4,096.
@@ -410,10 +410,7 @@ fn embassy_button_exti() {
         t.lines
     );
     assert!(t.sleep_ticks > 0);
-    assert_eq!(
-        t.snapshot.sleep,
-        Some(mimop_stm32f411::sleep::SleepKind::Wfe)
-    );
+    assert_eq!(t.snapshot.sleep, Some(mimop_stm32f4::sleep::SleepKind::Wfe));
     let pressed = t.lines.iter().position(|s| s.contains("Pressed!")).unwrap();
     let released = t
         .lines
@@ -582,8 +579,8 @@ fn ws2812_trace(
     elf: &[u8],
     stepped_prefix: usize,
 ) -> (
-    Vec<mimop_stm32f411::bus::PadEdge>,
-    mimop_stm32f411::snapshot::Stm32f411Snapshot,
+    Vec<mimop_stm32f4::bus::PadEdge>,
+    mimop_stm32f4::snapshot::Stm32f411Snapshot,
 ) {
     let mut board = NucleoF411reSystem::new();
     board.load_elf(elf).unwrap();

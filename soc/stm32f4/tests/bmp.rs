@@ -1,4 +1,4 @@
-use mimop_stm32f411::system::Stm32f411System as System;
+use mimop_stm32f4::system::Stm32f411System as System;
 const COUNT: u32 = 6;
 const FILE: &str = "f411.bin";
 const UNINIT: u32 = 79;

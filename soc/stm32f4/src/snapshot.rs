@@ -1,6 +1,7 @@
 //! Side-effect-free STM32F4 point-in-time state capture.
 use crate::{
-    chip::{F4Chip, Stm32f411},
+    chip::F4Chip,
+    f411::Stm32f411,
     gpio::{PortId, reg as gpio_reg},
     system::Stm32f4System,
     usart::UsartId,
@@ -11,7 +12,7 @@ use mimop_cortex_m::mainline::state::ExecMode;
 use mimop_cortex_m::v6m::systick;
 
 pub type Stm32f411Snapshot = Stm32f4Snapshot<Stm32f411>;
-pub type ScsSnapshot = F4ScsSnapshot<crate::nvic::Stm32f411Irqs>;
+pub type ScsSnapshot = F4ScsSnapshot<crate::f411::nvic::Stm32f411Irqs>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CpuSnapshot {

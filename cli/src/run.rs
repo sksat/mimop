@@ -1102,14 +1102,14 @@ macro_rules! stm32_cli_board {
 stm32_cli_board!(
     NucleoF411reSystem,
     "Nucleo-F411RE",
-    || { mimop_stm32f411::system::Stm32f411System::new(None) },
-    mimop_stm32f411::system::bmp::Target::with_limit
+    || { mimop_stm32f4::system::Stm32f411System::new(None) },
+    mimop_stm32f4::system::bmp::Target::with_limit
 );
 stm32_cli_board!(
     NucleoF446reSystem,
     "Nucleo-F446RE",
-    || { mimop_stm32f446::system::Stm32f446System::new(None) },
-    mimop_stm32f411::system::bmp::Target::with_limit
+    || { mimop_stm32f4::f446::Stm32f446System::new(None) },
+    mimop_stm32f4::system::bmp::Target::with_limit
 );
 stm32_cli_board!(
     NucleoH743zi2System,

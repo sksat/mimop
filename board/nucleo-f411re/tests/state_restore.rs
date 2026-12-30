@@ -31,11 +31,11 @@ fn firmware_continuity(
     name: &str,
     checkpoint: Option<u64>,
 ) -> (
-    mimop_stm32f411::snapshot::Stm32f411Snapshot,
-    Vec<mimop_stm32f411::bus::PadEdge>,
-    Vec<mimop_stm32f411::usart::TxFrame>,
+    mimop_stm32f4::snapshot::Stm32f411Snapshot,
+    Vec<mimop_stm32f4::bus::PadEdge>,
+    Vec<mimop_stm32f4::usart::TxFrame>,
 ) {
-    use mimop_stm32f411::gpio::PortId;
+    use mimop_stm32f4::gpio::PortId;
     let end = if name == "capture_demo" {
         58_000
     } else if name == "adc_demo" {

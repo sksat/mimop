@@ -1,4 +1,4 @@
-use mimop_stm32f411::system::Stm32f411System;
+use mimop_stm32f4::system::Stm32f411System;
 pub fn program(words: &[u16]) -> Stm32f411System {
     let mut sys = Stm32f411System::new(None);
     let mut image = vec![0xff; 8 + words.len() * 2];

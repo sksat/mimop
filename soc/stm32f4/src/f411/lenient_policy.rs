@@ -1,5 +1,5 @@
 //! Lenient MMIO for the STM32F411 peripheral map.
-use crate::{chip::Stm32f411, silicon_map};
+use super::{Stm32f411, silicon_map};
 use mimop_stm32_mainline::lenient_policy::{PeripheralBlock, SiliconMap};
 
 impl SiliconMap for Stm32f411 {

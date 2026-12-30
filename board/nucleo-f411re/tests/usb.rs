@@ -40,7 +40,7 @@ fn hal_echo() {
         .unwrap();
     assert!(status.success());
     let dir = target.join(triple).join("debug");
-    let mut original = mimop_stm32f411::system::Stm32f411System::new(Some(25_000_000));
+    let mut original = mimop_stm32f4::system::Stm32f411System::new(Some(25_000_000));
     original
         .load_elf(&std::fs::read(dir.join("usb-serial-poll")).unwrap())
         .unwrap();

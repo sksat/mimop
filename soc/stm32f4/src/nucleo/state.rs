@@ -1,11 +1,11 @@
 //! Nucleo-64 STM32F4 board state.
-use crate::{Nucleo64F4, NucleoProfile};
+use crate::nucleo::{Nucleo64F4, NucleoProfile};
+use crate::{state::Stm32f4State, system::Stm32f4System};
 use mimop_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
 use mimop_peripheral_ip::bus_wiring::PinWiring;
-use mimop_stm32f411::{state::Stm32f4State, system::Stm32f4System};
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct NucleoState<S> {
@@ -54,7 +54,7 @@ impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
         if state.host_adc.iter().flatten().any(|mv| *mv > 3300) {
             return Err(StateError::InvalidState("Nucleo ADC host input".into()));
         }
-        if !matches!(state.soc.hse_hz(), None | Some(crate::HSE_HZ)) {
+        if !matches!(state.soc.hse_hz(), None | Some(crate::nucleo::HSE_HZ)) {
             return Err(StateError::InvalidState("Nucleo HSE frequency".into()));
         }
         let system = Stm32f4System::<B::Chip>::from_state(state.soc)?;
@@ -90,7 +90,9 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
 #[cfg(test)]
 mod format_tests {
     use super::*;
-    use crate::{NucleoF411re, NucleoF411reSystem};
+    use crate::nucleo::NucleoF411re;
+    pub type NucleoF411reSystem = Nucleo64F4<NucleoF411re>;
+
     use mimop_core::state::{firmware_fingerprint, state_payload_bytes};
 
     #[test]

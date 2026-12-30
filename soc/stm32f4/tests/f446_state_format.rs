@@ -1,6 +1,6 @@
 use mimop_core::state::{SaveState, firmware_fingerprint, state_payload_bytes};
-use mimop_stm32f446::{
-    Stm32f446System as System, sleep::SleepKind, state::STM32F446_STATE_SCHEMA_VERSION,
+use mimop_stm32f4::{
+    f446::Stm32f446System as System, f446::state::STM32F446_STATE_SCHEMA_VERSION, sleep::SleepKind,
 };
 
 #[path = "../../stm32-mainline/tests/support/glue_state.rs"]

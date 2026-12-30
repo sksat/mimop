@@ -13,10 +13,11 @@
 //! (§8.4) are accepted as a permissive bridge choice.
 use crate::{
     adc::Adc,
-    chip::{F4Chip, Stm32f411},
+    chip::F4Chip,
     dbgmcu::F4Dbgmcu,
     dma::{self, Dma, DmaPort, DmaPortError, bit as dma_bit},
     exti::Exti,
+    f411::Stm32f411,
     flash_interface::FlashInterface,
     gpio::{GpioPort, PinDrive, PortId},
     memory_map as m,

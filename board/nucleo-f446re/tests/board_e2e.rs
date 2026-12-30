@@ -5,7 +5,7 @@ use mimop_core::{
     time::Tick,
 };
 use mimop_nucleo_f446re::NucleoF446reSystem as Board;
-use mimop_stm32f446::gpio::PortId;
+use mimop_stm32f4::gpio::PortId;
 use mimop_testkit::firmware;
 
 const DIR: &str = env!("CARGO_MANIFEST_DIR");
@@ -48,7 +48,7 @@ fn board_identity_and_sram() {
     assert_eq!(header.id, board.board_name());
     assert_eq!(header.schema_version, 9);
     assert_eq!(board.fork().unwrap().save_state().unwrap(), bytes);
-    let mut other = mimop_nucleo_f411re::NucleoF411reSystem::new();
+    let mut other = mimop_stm32f4::nucleo::Nucleo64F4::<mimop_stm32f4::nucleo::NucleoF411re>::new();
     assert!(other.restore_state(&bytes).is_err());
     assert!(board.restore_state(&other.save_state().unwrap()).is_err());
 }

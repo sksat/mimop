@@ -4,7 +4,7 @@ use mimop_core::{
     time::Tick,
 };
 use mimop_nucleo_f411re::NucleoF411reSystem;
-use mimop_stm32f411::{bus::PadEdge, gpio::PortId, snapshot::Stm32f411Snapshot, usart::TxFrame};
+use mimop_stm32f4::{bus::PadEdge, gpio::PortId, snapshot::Stm32f411Snapshot, usart::TxFrame};
 
 const RVR_PLUS_ONE: u64 = 4096;
 const K_SLOW: u64 = 4;

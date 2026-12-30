@@ -1,4 +1,5 @@
 #[allow(dead_code)]
+#[path = "f446_support/mod.rs"]
 mod support;
 use support::machine as program;
 const PC: u32 = 0x08000200;

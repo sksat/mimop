@@ -1,4 +1,4 @@
-use mimop_stm32f446::{Stm32f446, chip::F4Chip};
+use mimop_stm32f4::{chip::F4Chip, f446::Stm32f446};
 use std::{path::Path, process::Command};
 
 #[test]
@@ -27,6 +27,6 @@ fn reset_table_matches_pinned_svd() {
     );
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        include_str!("../src/lenient_reset_values.rs")
+        include_str!("../src/f446/lenient_reset_values.rs")
     );
 }

@@ -1,18 +1,18 @@
 #[path = "support/spi_i2c_svd.rs"]
 mod spi_i2c_svd;
 use mimop_core::time::Tick;
-use mimop_stm32f411::{
+use mimop_stm32f4::{
     adc::Adc,
     dbgmcu::Dbgmcu,
     dma::Dma,
     exti::Exti,
+    f411::silicon_map,
     flash_interface::FlashInterface,
     gpio::{GpioPort, PortId},
     memory_map as map,
     pwr::Pwr,
     rcc::Rcc,
     rcc::bit as rcc_bit,
-    silicon_map,
     syscfg::Syscfg,
     tim::{Tim, TimId},
     usart::Usart,
@@ -56,10 +56,7 @@ fn silicon_slave_table_matches_svd() {
             )
         })
         .collect();
-    use mimop_stm32f411::{
-        chip::{F4Chip, Stm32f411},
-        i2c::I2cId,
-    };
+    use mimop_stm32f4::{chip::F4Chip, f411::Stm32f411, i2c::I2cId};
     spi_i2c_svd::check(
         &doc,
         &mut expected,
@@ -514,7 +511,7 @@ fn offsets_resets_and_writable_field_masks() {
 
 #[test]
 fn nvic_implemented_positions_match_svd_interrupts() {
-    use mimop_stm32f411::nvic::{IMPLEMENTED, IRQ_COUNT};
+    use mimop_stm32f4::f411::nvic::{IMPLEMENTED, IRQ_COUNT};
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../third_party/cmsis-svd-stm32/stm32f4/STM32F411.svd"

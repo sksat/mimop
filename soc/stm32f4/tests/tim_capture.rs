@@ -1,7 +1,7 @@
 use mimop_core::state::SaveState;
 use mimop_core::{bus::BusAccessor, time::Tick};
-use mimop_stm32f411::system::Stm32f411System;
-use mimop_stm32f411::{
+use mimop_stm32f4::system::Stm32f411System;
+use mimop_stm32f4::{
     bus::Stm32f411Bus,
     gpio::{PortId, reg as gpio},
     memory_map as m,

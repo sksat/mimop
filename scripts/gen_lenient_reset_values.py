@@ -252,10 +252,16 @@ def direct_text(node, tag):
     return None if child is None or child.text is None else child.text.strip()
 
 
+def stm32_source_dir(repo, soc):
+    if soc in ("stm32f411", "stm32f446"):
+        return repo / "soc" / "stm32f4" / "src" / soc[5:]
+    return repo / "soc" / soc / "src"
+
+
 def generate_stm32(repo, cmsis_root, soc="stm32f411"):
     family = soc[:7]
     crate = "stm32h743" if soc == "stm32h753" else soc
-    map_path = repo / "soc" / crate / "src" / ("memory_map.rs" if soc == "stm32g071" else "silicon_map.rs")
+    map_path = stm32_source_dir(repo, crate) / ("memory_map.rs" if soc == "stm32g071" else "silicon_map.rs")
     map_text = map_path.read_text(encoding="utf-8")
     if soc != "stm32g071":
         table = "H753_BASES" if soc == "stm32h753" else "PERIPHERAL_BASES"
@@ -399,7 +405,7 @@ def generate_stm32_file(repo, cmsis_root, soc, stdout):
     if stdout:
         sys.stdout.write(generated)
     else:
-        write_generated(repo / "soc" / soc / "src" / "lenient_reset_values.rs", generated)
+        write_generated(stm32_source_dir(repo, soc) / "lenient_reset_values.rs", generated)
         print(f"{soc}: {len(values)} nonzero reset values")
 
 

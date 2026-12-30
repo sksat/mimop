@@ -1,6 +1,6 @@
 use mimop_core::{board::BoardSystem, board_io::BoardInput, state::SaveState, time::Tick};
 use mimop_nucleo_f411re::NucleoF411reSystem as Board;
-use mimop_stm32f411::gpio::PortId;
+use mimop_stm32f4::gpio::PortId;
 use mimop_testkit::firmware::build_m4_asm;
 
 const PWM_PERIOD: u64 = 20;

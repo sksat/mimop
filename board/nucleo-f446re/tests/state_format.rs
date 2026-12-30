@@ -4,8 +4,8 @@ use mimop_core::{
     state::{SaveState, firmware_fingerprint, state_payload_bytes},
     time::Tick,
 };
-use mimop_nucleo_f411re::NucleoProfile;
-use mimop_nucleo_f446re::{NucleoF446re, NucleoF446reSystem as Board};
+use mimop_nucleo_f446re::NucleoF446reSystem as Board;
+use mimop_stm32f4::nucleo::{NucleoF446re, NucleoProfile};
 
 fn check(board: &Board, expected: &str) {
     assert_eq!(NucleoF446re::SCHEMA_VERSION, 9);
