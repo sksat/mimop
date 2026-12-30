@@ -80,3 +80,6 @@
 	path = third_party/libtock-rs
 	url = https://github.com/tock/libtock-rs.git
 	shallow = true
+[submodule "third_party/nrf-hal"]
+	path = third_party/nrf-hal
+	url = https://github.com/nrf-rs/nrf-hal
