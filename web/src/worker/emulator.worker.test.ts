@@ -291,7 +291,7 @@ describe("saved state worker transaction", () => {
     handle({ type: "load_elf", data: new Uint8Array([1]) });
     handle({ type: "push_uart_rx", port: 0, data: new Uint8Array([8]) });
     handle({ type: "restore_state", data: new Uint8Array([9]) });
-    expect(events.at(-1)).toMatchObject({ type: "state_error", message: expect.stringContaining("bad state") });
+    expect(events.at(-1)).toMatchObject({ type: "state_error", message: expect.stringContaining("bad snapshot") });
     expect(events.filter((event) => event.type === "recording")).toHaveLength(1);
     handle({ type: "step" });
     expect(bridge.push_uart_rx_bytes).toHaveBeenCalled();
@@ -305,7 +305,7 @@ describe("saved state worker transaction", () => {
     handle({ type: "init", board: "pico" });
     handle({ type: "load_elf", data: new Uint8Array([1]) });
     handle({ type: "restore_state", data: new Uint8Array([9]) });
-    expect(events).toContainEqual({ type: "recording", epoch: 2, state: "invalid", reason: "restored from a saved state" });
+    expect(events).toContainEqual({ type: "recording", epoch: 2, state: "invalid", reason: "restored from a snapshot" });
     expect(events).toContainEqual({ type: "host_drives", ethernet: false, epoch: 2, driven: {}, analog: {} });
     expect(events).toContainEqual({ type: "state_restored", epoch: 2, tick: 123, firmware: null, rtt: null });
     handle({ type: "reset" });
@@ -339,7 +339,7 @@ describe("saved state worker transaction", () => {
     handle({ type: "init", board: "pico" });
     handle({ type: "load_elf", data: new Uint8Array([1]) });
     handle({ type: "restore_state", data: new Uint8Array([9]) });
-    expect(events).toContainEqual({ type: "recording", epoch: 2, state: "invalid", reason: "restored from a saved state" });
+    expect(events).toContainEqual({ type: "recording", epoch: 2, state: "invalid", reason: "restored from a snapshot" });
     handle({ type: "reset" });
     handle({ type: "board_input", action: { kind: "gpio", pin: 1, level: "high" } });
     expect(events).toContainEqual({ type: "recording", epoch: 3, state: "fresh" });

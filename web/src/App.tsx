@@ -87,7 +87,7 @@ function Workbench({
   const settingsControls = {
     running: emu.running,
     busy: loadBusy || scenarioBusy || !emu.bootConfigReady || emu.bootSettingBusy,
-    disabledReason: emu.loaded && !emu.resetAvailable ? "Attach firmware before changing settings after a state restore" : undefined,
+    disabledReason: emu.loaded && !emu.resetAvailable ? "Attach firmware before changing settings after a snapshot restore" : undefined,
   };
   const recordingAnalog = emu.recording?.analog;
   const analog = useMemo(() => analogLevels({ analog: recordingAnalog ?? {} }), [recordingAnalog]);
@@ -140,7 +140,7 @@ function Workbench({
     analog: boardInput.analog,
     running: emu.running,
     scenarioRunning: scenarioBusy,
-    saveState: emu.saveState,
+    saveState: emu.wasmReady && !loadBusy ? emu.saveState : undefined,
     liveBoot: emu.liveBoot,
     bootConfig: emu.bootConfig,
   });

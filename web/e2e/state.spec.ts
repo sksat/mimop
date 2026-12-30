@@ -28,7 +28,7 @@ test("shared state resumes at the saved tick with sample firmware", async ({ pag
   const tick = await pauseWithState(page);
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
   await shareMenu(page);
-  await page.getByRole("checkbox", { name: "Include current state" }).check();
+  await page.getByRole("checkbox", { name: "Include snapshot" }).check();
   await shareMenu(page);
   await page.getByRole("button", { name: "Copy link", exact: true }).click();
   // Saving and compressing the state is asynchronous, unlike a plain link.
@@ -39,7 +39,7 @@ test("shared state resumes at the saved tick with sample firmware", async ({ pag
   try {
     const opened = await other.newPage();
     await opened.goto(url);
-    await expect(opened.getByRole("status").filter({ hasText: "saved state at tick" })).toBeVisible();
+    await expect(opened.getByRole("status").filter({ hasText: "snapshot at tick" })).toBeVisible();
     await expect(opened.locator(".tick-display .tick-value").first()).toHaveText(tick);
     await expect(uartText(opened)).toHaveValue("");
     await expect(opened.getByRole("button", { name: "Reset", exact: true })).toHaveAttribute("aria-disabled", "false");
@@ -54,8 +54,8 @@ test("shared state resumes at the saved tick with sample firmware", async ({ pag
 test("state file restores after reload and rejects a different board", async ({ page }) => {
   const tick = await pauseWithState(page);
   const downloadPromise = page.waitForEvent("download");
-  await firmwareMenu(page);
-  await page.getByRole("button", { name: "Save state" }).click();
+  await shareMenu(page);
+  await page.getByRole("button", { name: "Save snapshot" }).click();
   const download = await downloadPromise;
   expect(download.suggestedFilename()).toMatch(/^pico-tick\d+\.state$/);
   const file = await download.path();
@@ -69,7 +69,7 @@ test("state file restores after reload and rejects a different board", async ({ 
   await firmwareMenu(page);
   await expect(page.getByRole("button", { name: "Load state" })).toHaveAttribute("aria-disabled", "false");
   await page.getByLabel("State file").setInputFiles(file!);
-  await expect(page.getByRole("alert")).toContainText("This state was saved on Raspberry Pi Pico");
+  await expect(page.getByRole("alert")).toContainText("This snapshot was saved on Raspberry Pi Pico");
   await expect(page.getByRole("alert")).toContainText("Raspberry Pi Pico 2");
 });
 
@@ -87,15 +87,15 @@ test("v2 state link resumes deterministically through the worker", async ({ page
   }
   async function savedBytes(p: import("@playwright/test").Page) {
     const downloadPromise = p.waitForEvent("download");
-    await firmwareMenu(p);
-    await p.getByRole("button", { name: "Save state" }).click();
+    await shareMenu(p);
+    await p.getByRole("button", { name: "Save snapshot" }).click();
     const download = await downloadPromise;
     return readFile(await download.path());
   }
 
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
   await shareMenu(page);
-  await page.getByRole("checkbox", { name: "Include current state" }).check();
+  await page.getByRole("checkbox", { name: "Include snapshot" }).check();
   await shareMenu(page);
   await page.getByRole("button", { name: "Copy link", exact: true }).click();
   await expect(page.getByRole("status", { name: "Share status" })).toContainText("Link copied");
@@ -118,7 +118,7 @@ test("v2 state link resumes deterministically through the worker", async ({ page
   try {
     const opened = await other.newPage();
     await opened.goto(url);
-    await expect(opened.getByRole("status").filter({ hasText: "saved state at tick" })).toBeVisible();
+    await expect(opened.getByRole("status").filter({ hasText: "snapshot at tick" })).toBeVisible();
     await advance(opened);
     expect((await tickDisplay(opened).textContent())?.trim()).toBe(expected.tick);
     expect(await uartText(opened).inputValue()).toBe(expected.uart);

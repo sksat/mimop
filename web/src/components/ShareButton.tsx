@@ -45,13 +45,20 @@ export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario,
           aria-describedby={!stateEnabled ? "include-state-hint" : undefined}
           onChange={(event) => { if (stateEnabled) setIncludeState?.(event.target.checked); }}
         />
-        Include current state
+        Include snapshot
       </label>
-      {!stateEnabled && <span id="include-state-hint" className="visually-hidden">Pause a loaded emulator to include its state</span>}
+      {!stateEnabled && <span id="include-state-hint" className="visually-hidden">Pause a loaded emulator to include a snapshot</span>}
       {hasScenario && <label><input type="checkbox" checked={includeScenario} onChange={(event) => setIncludeScenario(event.target.checked)} /> Include scenario</label>}
       <button ref={shareButton} type="button" className="btn" onClick={() => void share()}>
         Copy link
       </button>
+      {downloadState && (
+        <button type="button" className="btn" aria-disabled={!stateEnabled}
+          title={stateEnabled ? "The firmware, memory, registers and time at this moment, as a file" : "Load firmware or a snapshot and pause the emulator first"}
+          onClick={() => { if (stateEnabled) void downloadState(); }}>
+          Save snapshot
+        </button>
+      )}
       <div
         role="status"
         aria-live="polite"
@@ -63,14 +70,14 @@ export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario,
         {status.kind === "copied" && <span>Link copied: {status.description}.</span>}
         {status.kind === "too-large" && (
           <span>
-            {`This ${status.field} does not fit in a link: ${status.limit === "raw" ? "raw" : "encoded"} it needs ${Math.ceil(status.sizeBytes / 1024)} KiB, the limit is ${sizeLimit}. `}
+            {`This ${status.field === "state" ? "snapshot" : status.field} does not fit in a link: ${status.limit === "raw" ? "raw" : "encoded"} it needs ${Math.ceil(status.sizeBytes / 1024)} KiB, the limit is ${sizeLimit}. `}
             {status.drop !== undefined && shareWithoutDropped ? status.drop && (
               <button
                 type="button"
                 className="btn"
                 onClick={() => { void shareWithoutDropped(); shareButton.current?.focus(); }}
               >
-                Copy link without {status.drop}
+                Copy link without {status.drop === "state" ? "snapshot" : status.drop}
               </button>
             ) : (
               <button
@@ -78,12 +85,7 @@ export function ShareButton({ share, shareWithoutFirmware, shareWithoutScenario,
                 className="btn"
                 onClick={() => { void (status.field === "scenario" ? shareWithoutScenario() : status.field === "state" ? shareWithoutState?.() : shareWithoutFirmware()); shareButton.current?.focus(); }}
               >
-                Copy link without {status.field === "scenario" ? "scenario" : status.field === "state" ? "state" : "firmware"}
-              </button>
-            )}
-            {(status.field === "state" || status.drop === "state") && downloadState && (
-              <button type="button" className="btn" onClick={() => void downloadState()}>
-                Save state file instead
+                Copy link without {status.field === "scenario" ? "scenario" : status.field === "state" ? "snapshot" : "firmware"}
               </button>
             )}
           </span>

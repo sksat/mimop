@@ -71,7 +71,7 @@ test("only state links restore the cable and neither link restores frames", asyn
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
   for (const state of [false, true]) {
     await shareMenu(page);
-    await page.getByRole("checkbox", { name: "Include current state" }).setChecked(state);
+    await page.getByRole("checkbox", { name: "Include snapshot" }).setChecked(state);
     await shareMenu(page);
     await page.getByRole("button", { name: "Copy link", exact: true }).click();
     await expect(page.getByRole("status", { name: "Share status" })).toContainText("Link copied");
@@ -82,7 +82,7 @@ test("only state links restore the cable and neither link restores frames", asyn
     try {
       const opened = await other.newPage();
       await opened.goto(url);
-      if (state) await expect(opened.getByRole("status").filter({ hasText: "saved state at tick" })).toBeVisible();
+      if (state) await expect(opened.getByRole("status").filter({ hasText: "snapshot at tick" })).toBeVisible();
       await opened.getByText("Ethernet", { exact: true }).click();
       await expect(opened.getByRole("button", { name: state ? "Unplug cable" : "Plug in cable" })).toBeEnabled();
       await expect(opened.getByText("0 frames · 0 dropped", { exact: true })).toBeVisible();

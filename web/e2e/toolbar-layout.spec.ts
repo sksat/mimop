@@ -1,4 +1,4 @@
-import { chooseBoard, firmwareMenu } from "./app";
+import { chooseBoard, shareMenu, firmwareMenu } from "./app";
 import { expect, test, type Page } from "@playwright/test";
 
 /** Pairs of toolbar items that share screen area, and items that leave the toolbar. */
@@ -49,7 +49,8 @@ for (const board of ["pico", "nucleo-h743zi2"]) {
     await firmwareMenu(page);
     await expect(page.locator(".elf-sample-row[aria-current=true]")).toHaveAttribute("aria-label", title!);
     await expect(page.locator('.elf-sample-row:not([aria-disabled=true])')).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Save state" })).toBeInViewport();
+    await shareMenu(page);
+    await expect(page.getByRole("button", { name: "Save snapshot" })).toBeInViewport();
   });
 }
 

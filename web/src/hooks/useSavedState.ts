@@ -11,12 +11,12 @@ export function stateFileName(board: Board, tick: number): string {
 }
 
 export function validateStateFile(bytes: Uint8Array, board: Board): void {
-  if (bytes.length > MAX_STATE_BYTES) throw new Error("State file exceeds the 8 MiB limit.");
+  if (bytes.length > MAX_STATE_BYTES) throw new Error("Snapshot exceeds the 8 MiB limit.");
   const header = peekStateEnvelope(bytes);
-  if (header.decompressedLen > MAX_STATE_BYTES) throw new Error("State decompressed length exceeds the 8 MiB limit.");
+  if (header.decompressedLen > MAX_STATE_BYTES) throw new Error("Snapshot decompressed length exceeds the 8 MiB limit.");
   if (header.board !== board) {
     const savedBoard = header.board ? getBoardInfo(header.board).displayName : header.stateId;
-    throw new Error(`This state was saved on ${savedBoard}; switch the board to ${savedBoard} to load it. Current board: ${getBoardInfo(board).displayName}.`);
+    throw new Error(`This snapshot was saved on ${savedBoard}; switch the board to ${savedBoard} to load it. Current board: ${getBoardInfo(board).displayName}.`);
   }
 }
 
@@ -46,7 +46,7 @@ export function useSavedState(board: Board, saveState: (compressed: boolean) => 
     try {
       setError(null);
       setPending(null);
-      if (file.size > MAX_STATE_BYTES) throw new Error("State file exceeds the 8 MiB limit.");
+      if (file.size > MAX_STATE_BYTES) throw new Error("Snapshot exceeds the 8 MiB limit.");
       const bytes = new Uint8Array(await file.arrayBuffer());
       validateStateFile(bytes, board);
       try { await restoreState(bytes); }

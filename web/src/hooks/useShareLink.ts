@@ -92,7 +92,7 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
     }
     if (!withState && (state.sample || state.elf) && analog?.size) state.adc = [...analog].map(([channel, millivolts]) => ({ channel, millivolts }));
     try {
-      if (withState && !stateEnabled) throw new Error("Pause a loaded emulator before sharing its state.");
+      if (withState && !stateEnabled) throw new Error("Pause a loaded emulator before sharing a snapshot.");
       if (withState && stateEnabled && saveState) {
         const saved = await saveState(false);
         state.v = 2;
@@ -107,7 +107,7 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
       try {
         if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
         await navigator.clipboard.writeText(url);
-        setStatus({ kind: "copied", url, description: `${getBoardInfo(board).displayName}, ${firmware}${savedTick !== undefined ? `, state at tick ${savedTick.toLocaleString("en-US")}` : ""}${state.scn ? ", scenario" : ""}${state.adc ? ", analog inputs" : ""}, speed ${targetSpeed === "unlimited" ? "Max" : `${targetSpeed}x`}` });
+        setStatus({ kind: "copied", url, description: `${getBoardInfo(board).displayName}, ${firmware}${savedTick !== undefined ? `, snapshot at tick ${savedTick.toLocaleString("en-US")}` : ""}${state.scn ? ", scenario" : ""}${state.adc ? ", analog inputs" : ""}, speed ${targetSpeed === "unlimited" ? "Max" : `${targetSpeed}x`}` });
       } catch {
         setStatus({ kind: "copy-failed", url });
       }

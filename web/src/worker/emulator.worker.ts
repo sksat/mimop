@@ -8,6 +8,10 @@ import { createMessageChannelScheduler } from "./scheduler";
 import { EMPTY_INPUT_CAPABILITIES, parseInputCapabilities } from "../recording/types";
 import { parseBootConfig, parseLiveBoot, parseRomInfo, parseStateRequirements } from "../boot/bootConfig";
 
+function snapshotError(error: unknown) {
+  return String(error).replace(/\bState\b/g, "Snapshot").replace(/\bstate\b/g, "snapshot");
+}
+
 /** Minimal interface for the EmulatorBridge (for testability). */
 export interface EmulatorBridgeLike {
   set_boot_rom?(data: Uint8Array): string;
@@ -748,7 +752,7 @@ export function createHandler(
       case "set_mmio_policy": {
         if (!emu || running || (firmwareLoaded && !lastGoodElf && !(cmd.type === "set_boot_rom" && cmd.forRestore))) {
           const settings = cmd.type === "set_bus_devices" ? "SPI / I2C devices" : "Boot & MMIO settings";
-          post({ type: "error", message: running ? `Pause before changing ${settings}.` : `Attach firmware before changing ${settings} after restoring a state.` });
+          post({ type: "error", message: running ? `Pause before changing ${settings}.` : `Attach firmware before changing ${settings} after restoring a snapshot.` });
           break;
         }
         try {
@@ -766,13 +770,13 @@ export function createHandler(
       }
       case "save_state": {
         if (!emu || !firmwareLoaded || running) {
-          post({ type: "state_error", requestId: cmd.requestId, message: "Pause a loaded emulator before saving state." });
+          post({ type: "state_error", requestId: cmd.requestId, message: "Pause a loaded emulator before saving a snapshot." });
           break;
         }
         try {
           post({ type: "state_saved", requestId: cmd.requestId, bytes: emu.save_state(cmd.compressed), tick: emu.current_tick() });
         } catch (error) {
-          post({ type: "state_error", requestId: cmd.requestId, message: String(error) });
+          post({ type: "state_error", requestId: cmd.requestId, message: snapshotError(error) });
         }
         break;
       }
@@ -785,7 +789,7 @@ export function createHandler(
         // A failed restore must leave a running session running, so refuse
         // instead of stopping first (the UI's paused check can be stale).
         if (running) {
-          post({ type: "state_error", message: "Pause the emulator before loading state." });
+          post({ type: "state_error", message: "Pause the emulator before loading a snapshot." });
           break;
         }
         // Flush the old session's output under its own epoch first: it stays
@@ -797,7 +801,7 @@ export function createHandler(
             const requirements = parseStateRequirements(emu.state_requirements_json(cmd.data));
             const config = parseBootConfig(emu.config_json());
             if (requirements.bootRomSha256 && config.bootRom?.sha256 !== requirements.bootRomSha256) {
-              post({ type: "state_error", message: `This state was saved with boot ROM ${requirements.bootRomSha256.slice(0, 12)} (${requirements.bootRomKnown ?? "unknown"}). Select that ROM to load it.`, requiredBootRom: { sha256: requirements.bootRomSha256, known: requirements.bootRomKnown } });
+              post({ type: "state_error", message: `This snapshot was saved with boot ROM ${requirements.bootRomSha256.slice(0, 12)} (${requirements.bootRomKnown ?? "unknown"}). Select that ROM to load it.`, requiredBootRom: { sha256: requirements.bootRomSha256, known: requirements.bootRomKnown } });
               break;
             }
           }
@@ -813,13 +817,13 @@ export function createHandler(
           const attached = !!candidate && emu.attach_firmware(candidate.bytes);
           lastGoodElf = attached ? new Uint8Array(candidate.bytes) : null;
           lastGoodElfName = attached ? candidate.name : null;
-          post({ type: "recording", epoch: uartEpoch, state: "invalid", reason: "restored from a saved state" });
+          post({ type: "recording", epoch: uartEpoch, state: "invalid", reason: "restored from a snapshot" });
           post({ type: "host_drives", ethernet: emu.ethernet_cable?.() ?? false, epoch: uartEpoch, driven: JSON.parse(emu.host_gpio_drives_json()), analog: JSON.parse(emu.host_adc_inputs_json?.() ?? "{}") });
           post({ type: "state_restored", epoch: uartEpoch, tick: emu.current_tick(), firmware: lastGoodElfName, rtt: emu.is_rp2040() ? emu.has_rtt() : null });
           postBootConfig();
           postPausedState(true);
         } catch (error) {
-          post({ type: "state_error", message: String(error) });
+          post({ type: "state_error", message: snapshotError(error) });
         }
         break;
       }

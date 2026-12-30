@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { ShareButton } from "./ShareButton";
 import { StateControls } from "./StateControls";
 import { useSavedState } from "../hooks/useSavedState";
 import type { Board } from "../wasm";
@@ -11,16 +12,21 @@ function TestControls({ board, saveState, restoreState, ...props }: Omit<Compone
   restoreState: (data: Uint8Array) => Promise<unknown>;
 }) {
   const state = useSavedState(board, saveState, restoreState);
-  return <StateControls {...props} state={state} />;
+  return <>
+    <ShareButton share={vi.fn()} shareWithoutFirmware={vi.fn()} shareWithoutScenario={vi.fn()}
+      hasScenario={false} includeScenario={false} setIncludeScenario={vi.fn()} dismiss={vi.fn()}
+      status={{ kind: "idle" }} stateEnabled={props.loaded} downloadState={state.save} />
+    <StateControls {...props} state={state} />
+  </>;
 }
 
 describe("StateControls", () => {
   it("explains why state controls are disabled", () => {
     const saveState = vi.fn();
     render(<TestControls board="pico" loaded={false} running={false} scenarioRunning={false} saveState={saveState} restoreState={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Save state" })).toHaveAttribute("aria-disabled", "true");
-    expect(screen.getByRole("button", { name: "Save state" }).getAttribute("title")).toMatch(/Load firmware/i);
-    fireEvent.click(screen.getByRole("button", { name: "Save state" }));
+    expect(screen.getByRole("button", { name: "Save snapshot" })).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("button", { name: "Save snapshot" }).getAttribute("title")).toMatch(/Load firmware/i);
+    fireEvent.click(screen.getByRole("button", { name: "Save snapshot" }));
     expect(saveState).not.toHaveBeenCalled();
   });
   it("blocks loading a state while firmware is still loading", () => {
@@ -46,7 +52,7 @@ describe("StateControls", () => {
     });
     const saveState = vi.fn().mockResolvedValue({ bytes: new Uint8Array([1]), tick: 123 });
     render(<TestControls board="pico" loaded running={false} scenarioRunning={false} saveState={saveState} restoreState={vi.fn()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Save state" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save snapshot" }));
     await waitFor(() => expect(click).toHaveBeenCalledOnce());
     expect(saveState).toHaveBeenCalledWith(true);
     expect(timeout).toHaveBeenCalledWith(expect.any(Function), 30_000);

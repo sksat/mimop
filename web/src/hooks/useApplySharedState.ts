@@ -157,7 +157,7 @@ export function useApplySharedState(
         ? `${restored.sampleTitle ? `sample "${restored.sampleTitle}"` : `firmware ${restored.firmware}`} attached`
         : "firmware was not attached; Reset and scenario runs need loading firmware";
       const fetchNotice = restored.fetchError ? ` ${restored.fetchError}` : "";
-      notice = { kind: "info", message: `Opened from a shared link: ${board}, saved state at tick ${restored.tick.toLocaleString("en-US")}, ${attachment}. Press Run to continue.${fetchNotice}${scenario}${ignored}` };
+      notice = { kind: "info", message: `Opened from a shared link: ${board}, snapshot at tick ${restored.tick.toLocaleString("en-US")}, ${attachment}. Press Run to continue.${fetchNotice}${scenario}${ignored}` };
     } else if (state.elf || state.sample) {
       if (expectedName && emu.loaded && emu.fileName === expectedName) {
         const content = state.elf

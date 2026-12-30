@@ -11,23 +11,12 @@ interface Props {
   state: ReturnType<typeof useSavedState>;
 }
 
-export function StateControls({ loaded, wasmReady = true, running, scenarioRunning, loadInProgress = false, state }: Props) {
+export function StateControls({ wasmReady = true, running, scenarioRunning, loadInProgress = false, state }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [romFileError, setRomFileError] = useState<string | null>(null);
   const commonReason = !wasmReady ? "Wait for the emulator to load" : loadInProgress ? "Wait for the firmware to load" : running ? "Pause the emulator first" : scenarioRunning ? "Stop the scenario first" : undefined;
-  const saveReason = commonReason ?? (!loaded ? "Load firmware or a state first" : undefined);
   return (
     <div className="state-controls" role="group" aria-label="Saved state controls">
-      <button
-        type="button"
-        className="btn"
-        aria-disabled={!!saveReason}
-        aria-describedby={saveReason ? "save-state-hint" : undefined}
-        title={saveReason}
-        onClick={() => { if (!saveReason) void state.save(); }}
-      >
-        Save state
-      </button>
       <button
         type="button"
         className="btn"
@@ -38,7 +27,6 @@ export function StateControls({ loaded, wasmReady = true, running, scenarioRunni
       >
         Load state
       </button>
-      {saveReason && <span id="save-state-hint" className="visually-hidden">{saveReason}</span>}
       {commonReason && <span id="load-state-hint" className="visually-hidden">{commonReason}</span>}
       <input
         ref={input}

@@ -42,7 +42,7 @@ describe("useShareLink", () => {
     await act(async () => hook.result.current.share());
     expect(saveState).toHaveBeenCalledExactlyOnceWith(false);
     expect(await copiedState()).toMatchObject({ v: 2, state: bytes });
-    expect(hook.result.current.status).toMatchObject({ description: expect.stringContaining("state at tick 2,000,000") });
+    expect(hook.result.current.status).toMatchObject({ description: expect.stringContaining("snapshot at tick 2,000,000") });
   });
   it("drops the state choice while sharing state is unavailable", async () => {
     const saveState = vi.fn();

@@ -76,7 +76,7 @@ test("firmware, settings, sharing, connections, timeline and inspection tools", 
   await click("Firmware");
   await expect(page.getByRole("heading", { name: "Samples" })).toBeVisible();
   await expect(page.locator(".elf-sample-row").first()).toBeVisible();
-  for (const name of ["Open ELF…", "Save state", "Load state"]) {
+  for (const name of ["Open ELF…", "Load state"]) {
     await expect(page.getByRole("button", { name })).toBeVisible();
   }
   await page.keyboard.press("Escape");
@@ -86,7 +86,8 @@ test("firmware, settings, sharing, connections, timeline and inspection tools", 
   await page.keyboard.press("Escape");
   await expect(page.getByRole("button", { name: "Settings" })).toBeFocused();
   await click("Share");
-  await expect(page.getByLabel("Include current state")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save snapshot" })).toBeVisible();
+  await expect(page.getByLabel("Include snapshot")).toBeVisible();
   await page.keyboard.press("Escape");
   await click("Connect something");
   await expect(page.getByText("Analog inputs", { exact: true })).toBeVisible();

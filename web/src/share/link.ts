@@ -37,7 +37,7 @@ export class ShareTooLargeError extends ShareLinkError {
   readonly limit: "raw" | "encoded";
   readonly field: "firmware" | "scenario" | "fragment" | "state";
   constructor(sizeBytes: number, limit: "raw" | "encoded", field: "firmware" | "scenario" | "fragment" | "state" = "firmware") {
-    super(`${field === "fragment" ? "Share fragment" : field === "scenario" ? "Scenario" : field === "state" ? "State" : "Firmware"} is too large to embed in a link.`);
+    super(`${field === "fragment" ? "Share fragment" : field === "scenario" ? "Scenario" : field === "state" ? "Snapshot" : "Firmware"} is too large to embed in a link.`);
     this.sizeBytes = sizeBytes;
     this.limit = limit;
     this.field = field;
@@ -45,9 +45,9 @@ export class ShareTooLargeError extends ShareLinkError {
 }
 
 export async function encodeShareFragment(state: SharedState): Promise<string> {
-  if (state.v === 2 && !state.state) throw new ShareLinkError("A v2 link requires a saved state.");
-  if (state.v !== 2 && state.state) throw new ShareLinkError("Only a v2 link can contain a saved state.");
-  if (state.v === 2 && (state.mmio || state.boot || state.rom || state.devices)) throw new ShareLinkError("State links carry their own boot settings.");
+  if (state.v === 2 && !state.state) throw new ShareLinkError("A v2 link requires a snapshot.");
+  if (state.v !== 2 && state.state) throw new ShareLinkError("Only a v2 link can contain a snapshot.");
+  if (state.v === 2 && (state.mmio || state.boot || state.rom || state.devices)) throw new ShareLinkError("Snapshot links carry their own boot settings.");
   if (state.v === 3) { try { validateV3BootSettings(state); } catch (error) { throw new ShareLinkError(error instanceof Error ? error.message : String(error)); } }
   if (state.sample && state.elf) {
     throw new ShareLinkError("A link cannot contain both a sample and firmware.");
@@ -61,8 +61,8 @@ export async function encodeShareFragment(state: SharedState): Promise<string> {
   if (state.state) {
     if (state.state.length > MAX_STATE_BYTES) throw new ShareTooLargeError(state.state.length, "raw", "state");
     const header = peekStateEnvelope(state.state);
-    if (header.codec !== 1) throw new ShareLinkError("State links require codec 1.");
-    if (header.board !== state.board) throw new ShareLinkError("Saved state board does not match the link board.");
+    if (header.codec !== 1) throw new ShareLinkError("Snapshot links require codec 1.");
+    if (header.board !== state.board) throw new ShareLinkError("Snapshot board does not match the link board.");
     if (header.decompressedLen > MAX_STATE_BYTES) throw new ShareTooLargeError(header.decompressedLen, "raw", "state");
     const encoded = toBase64Url(await deflateRaw(state.state));
     if (encoded.length > MAX_STATE_PARAM_CHARS) throw new ShareTooLargeError(encoded.length, "encoded", "state");
@@ -137,23 +137,23 @@ export async function decodeShareFragment(hash: string): Promise<SharedState> {
   // (such as a scenario) keep v1 links openable on older builds.
   const state: SharedState = { v: version === "2" ? 2 : version === "3" ? 3 : 1, board, ignored: [...new Set([...params.keys()].filter((key) => !known.has(key) || (version === "2" && key === "adc")))] };
   if (version === "3") {
-    if (params.has("st")) throw new ShareLinkError("State links must use v2.");
+    if (params.has("st")) throw new ShareLinkError("Snapshot links must use v2.");
     try { Object.assign(state, decodeV3BootParams(params, board)); }
     catch (error) { throw new ShareLinkError(error instanceof Error ? error.message : String(error)); }
   }
   if (version === "2") {
     const encoded = params.get("st");
-    if (!encoded) throw new ShareLinkError("A v2 link requires a saved state.");
-    if (encoded.length > MAX_STATE_PARAM_CHARS) throw new ShareLinkError("Embedded state is too large.");
+    if (!encoded) throw new ShareLinkError("A v2 link requires a snapshot.");
+    if (encoded.length > MAX_STATE_PARAM_CHARS) throw new ShareLinkError("Embedded snapshot is too large.");
     try {
       const bytes = await inflateRaw(fromBase64Url(encoded), MAX_STATE_BYTES, "state");
       const header = peekStateEnvelope(bytes);
-      if (header.codec !== 1) throw new ShareLinkError("State links require codec 1.");
-      if (header.board !== board) throw new ShareLinkError("Saved state board does not match the link board.");
-      if (header.decompressedLen > MAX_STATE_BYTES) throw new ShareLinkError("Embedded state is too large.");
+      if (header.codec !== 1) throw new ShareLinkError("Snapshot links require codec 1.");
+      if (header.board !== board) throw new ShareLinkError("Snapshot board does not match the link board.");
+      if (header.decompressedLen > MAX_STATE_BYTES) throw new ShareLinkError("Embedded snapshot is too large.");
       state.state = bytes;
     } catch (error) {
-      throw new ShareLinkError(error instanceof Error ? error.message : "Invalid embedded state.");
+      throw new ShareLinkError(error instanceof Error ? error.message : "Invalid embedded snapshot.");
     }
   }
   const adcText = params.get("adc");

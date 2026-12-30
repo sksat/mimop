@@ -35,7 +35,7 @@ describe("v2 state links", () => {
     expect(await decodeShareFragment(link)).toMatchObject({ v: 2, board: "pico", state: bytes, speed: 0.5 });
   });
   it("requires st in v2, ignores st in v1, and ignores adc with state", async () => {
-    await expect(decodeShareFragment("#v=2&board=pico")).rejects.toThrow(/state/i);
+    await expect(decodeShareFragment("#v=2&board=pico")).rejects.toThrow(/snapshot/i);
     expect((await decodeShareFragment("#v=1&board=pico&st=xyz")).ignored).toContain("st");
     const link = await encodeShareFragment({ v: 2, board: "pico", state: stateEnvelope(), adc: [{ channel: 0, millivolts: 1000 }] });
     expect(link).not.toContain("adc=");
@@ -45,7 +45,7 @@ describe("v2 state links", () => {
     const encoded = toBase64Url(await deflateRaw(stateEnvelope("rp-pico2")));
     await expect(decodeShareFragment(`#v=2&board=pico&st=${encoded}`)).rejects.toThrow(/board/i);
     const corrupt = toBase64Url(await deflateRaw(new Uint8Array([1, 2, 3])));
-    await expect(decodeShareFragment(`#v=2&board=pico&st=${corrupt}`)).rejects.toThrow(/magic|state/i);
+    await expect(decodeShareFragment(`#v=2&board=pico&st=${corrupt}`)).rejects.toThrow(/magic|snapshot/i);
     await expect(decodeShareFragment("#v=4&board=pico")).rejects.toThrow(/newer version/);
   });
   it("enforces raw and encoded state limits", async () => {

@@ -1,4 +1,4 @@
-import { chooseBoard, firmwareMenu, loadExample } from "./app";
+import { chooseBoard, shareMenu, firmwareMenu, loadExample } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -178,8 +178,8 @@ test("synthetic RP2040 ROM reloads firmware and gates saved state restore", asyn
   await expect(tickDisplay).not.toHaveText("0");
   const tick = (await tickDisplay.textContent())?.trim();
   const downloadPromise = page.waitForEvent("download");
-  await firmwareMenu(page);
-  await page.getByRole("button", { name: "Save state" }).click();
+  await shareMenu(page);
+  await page.getByRole("button", { name: "Save snapshot" }).click();
   const download = await downloadPromise;
   const stateFile = await download.path();
   expect(stateFile).not.toBeNull();

@@ -380,7 +380,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           setSampleError(null);
           setResetAvailable(event.firmware !== null);
           setLoadId(id => id + 1);
-          setFileName(event.firmware ?? `saved state (tick ${event.tick})`);
+          setFileName(event.firmware ?? `snapshot (tick ${event.tick})`);
           setRunning(false);
           setTick(event.tick);
           setError(null);
@@ -604,15 +604,15 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   }, [loaded, resetAvailable, beginReload]);
 
   const saveState = useCallback((compressed: boolean) => new Promise<{ bytes: Uint8Array; tick: number }>((resolve, reject) => {
-    if (!workerRef.current || !loaded || running || loadInProgressRef.current || scenarioBusy()) { reject(new Error("Pause a loaded emulator before saving state.")); return; }
+    if (!workerRef.current || !loaded || running || loadInProgressRef.current || scenarioBusy()) { reject(new Error("Pause a loaded emulator before saving a snapshot.")); return; }
     const requestId = ++saveRequestRef.current;
     pendingSavesRef.current.set(requestId, { resolve, reject });
     send({ type: "save_state", requestId, compressed });
   }), [loaded, running]);
 
   const restoreState = useCallback((data: Uint8Array, firmware?: { name: string; bytes: Uint8Array }) => new Promise<{ firmware: string | null; tick: number }>((resolve, reject) => {
-    if (pendingRestoreRef.current) { reject(new Error("A state restore is already in progress.")); return; }
-    if (!workerRef.current || running || loadInProgressRef.current || scenarioBusy()) { reject(new Error("Pause the emulator before loading state.")); return; }
+    if (pendingRestoreRef.current) { reject(new Error("A snapshot restore is already in progress.")); return; }
+    if (!workerRef.current || running || loadInProgressRef.current || scenarioBusy()) { reject(new Error("Pause the emulator before loading a snapshot.")); return; }
     pendingRestoreRef.current = { resolve, reject };
     pendingRestoreFirmwareRef.current = firmware ? { data: firmware.bytes, name: firmware.name } : lastGoodLoadRef.current;
     send({ type: "restore_state", data, firmware });

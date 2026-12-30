@@ -577,7 +577,7 @@ describe("useEmulatorWorker", () => {
     act(() => result.current.dismissError());
     let first!: Promise<unknown>;
     act(() => { first = result.current.restoreState(new Uint8Array([1])); });
-    await expect(result.current.restoreState(new Uint8Array([2]))).rejects.toThrow("A state restore is already in progress.");
+    await expect(result.current.restoreState(new Uint8Array([2]))).rejects.toThrow("A snapshot restore is already in progress.");
     simulateEvent({ type: "state_error", message: "bad state" });
     await expect(first).rejects.toThrow("bad state");
     expect(result.current.error).toBeNull();
@@ -587,7 +587,7 @@ describe("useEmulatorWorker", () => {
 
   it("allows recording export after a fresh load following restore", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
-    simulateEvent({ type: "recording", epoch: 1, state: "invalid", reason: "restored from a saved state" });
+    simulateEvent({ type: "recording", epoch: 1, state: "invalid", reason: "restored from a snapshot" });
     expect(exportBlockReason(result.current.recording)).toMatch(/restored/);
     simulateEvent({ type: "recording", epoch: 2, state: "fresh" });
     expect(exportBlockReason(result.current.recording)).toBeUndefined();

@@ -42,7 +42,7 @@ describe("useApplySharedState", () => {
     await waitFor(() => expect(restoreState).toHaveBeenCalledWith(shared.state, { name: "blink.elf", bytes }));
     expect(loadFile).not.toHaveBeenCalled();
     expect(loadSampleById).not.toHaveBeenCalled();
-    await waitFor(() => expect(hook.result.current.notice?.message).toContain("saved state at tick 2,000,000"));
+    await waitFor(() => expect(hook.result.current.notice?.message).toContain("snapshot at tick 2,000,000"));
     expect(hook.result.current.notice?.message).toContain('sample "Blink" attached');
   });
   it("restores state when sample fetching fails and explains missing attachment", async () => {
