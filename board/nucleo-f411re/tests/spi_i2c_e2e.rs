@@ -32,7 +32,7 @@ fn fixture_devices() {
     assert!(board.bus_devices()[0].ever_routed);
     let err = run("'24c02,scl=PA0,sda=PA1'").err().unwrap();
     assert!(
-        err.starts_with("device 24c02@0x50,scl=PA0,sda=PA1: "),
+        err.starts_with("component 24c02@0x50,scl=PA0,sda=PA1: "),
         "{err}"
     );
 }
