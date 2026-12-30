@@ -21,6 +21,7 @@ pub mod i2c;
 pub mod i2c_v2;
 pub mod iwdg;
 pub mod quadspi;
+pub mod rtc_v2;
 pub mod serial;
 pub mod spi;
 pub mod spi_cs;
