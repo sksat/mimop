@@ -482,6 +482,16 @@ impl Stm32l476System {
             }
             return;
         }
+        if self.bus.wwdg.expired {
+            if let Err(e) = self.system_reset(mimop_st_ip::ResetCause::Wwdg) {
+                self.halt = Some(e);
+            }
+            return;
+        }
+        const WWDG_IRQ: usize = 0;
+        if self.bus.wwdg.read(mimop_st_ip::wwdg::CR) & mimop_st_ip::wwdg::WDGA != 0 {
+            self.scs.nvic.set_line(WWDG_IRQ, self.bus.wwdg.irq());
+        }
         self.sleep.event |= self.bus.take_exti_event();
         self.bus.sample_io_lines(&mut self.scs.nvic);
         self.scs.nvic.repend_held();

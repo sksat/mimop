@@ -76,6 +76,7 @@ enum Target {
     Pwr,
     Flash,
     Iwdg,
+    Wwdg,
     Dbg,
     Axi(crate::axi::Register),
     Signature(&'static [u8]),
@@ -128,6 +129,7 @@ pub struct Stm32h743Bus {
     pub(crate) rng: rng::Rng,
     rcc: Rcc,
     pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
+    pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
     pwr: Pwr,
     pub(crate) power: PowerState,
     cccsr: u32,
@@ -262,6 +264,7 @@ impl Stm32h743Bus {
             security: (config.part == crate::Part::H753).then(Box::default),
             rng: Default::default(),
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::H7),
+            wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::H7),
             rcc,
             pwr: Pwr::default(),
             power: PowerState::Run,
@@ -580,7 +583,42 @@ impl Stm32h743Bus {
     pub(crate) fn push_op_limits(&mut self, violations: Vec<(String, String)>) {
         self.attention.extend_op_limits(violations);
     }
+    fn wwdg_enabled(&self) -> bool {
+        const WWDGEN: u32 = 1 << 6;
+        self.rcc.read(crate::rcc::registers::APB3ENR).unwrap() & WWDGEN != 0
+    }
+    fn read_wwdg(&self, off: u32) -> u32 {
+        if !self.wwdg_enabled() {
+            return 0;
+        }
+        let mut w = self.wwdg;
+        w.sync(self.now.0);
+        w.read(off)
+    }
+    fn write_wwdg(&mut self, off: u32, v: u32, lanes: u32) {
+        if !self.wwdg_enabled() {
+            return;
+        }
+        if off == mimop_st_ip::wwdg::CR
+            && v & lanes & mimop_st_ip::wwdg::WDGA != 0
+            && self.rcc.read(crate::rcc::registers::GCR).unwrap() & crate::rcc::registers::WW1RSC
+                == 0
+        {
+            self.attention
+                .set_unsupported("WWDG1 enabled without RCC_GCR.WW1RSC".into());
+            return;
+        }
+        self.sync_watchdogs(self.now);
+        self.wwdg.write(off, v, lanes);
+    }
     fn sync_watchdogs(&mut self, at: Tick) {
+        let pclk = if self.wwdg_enabled() {
+            self.rcc.clocks().pclk3_hz
+        } else {
+            0
+        };
+        self.wwdg.clock(at.0, self.rcc.clocks().cpu_hz, pclk);
+
         self.iwdg.clock(at.0, self.rcc.clocks().cpu_hz);
         if self.iwdg.running {
             self.rcc.force_lsi();
@@ -673,6 +711,7 @@ impl Stm32h743Bus {
             Target::Eth(off) if self.eth.enabled() => self.read_eth(off, lanes),
             Target::Axi(r) => self.axi.read(r),
             Target::Iwdg => self.iwdg.read(offset),
+            Target::Wwdg => self.read_wwdg(offset),
             Target::Dbg => self.dbg.read(offset).unwrap(),
             Target::Syscfg if self.rcc.syscfg_enabled() => syscfg::read(
                 offset,
@@ -820,6 +859,10 @@ impl Stm32h743Bus {
             Target::Eth(off) if self.eth.enabled() => self.write_eth(off, shifted, lanes),
             Target::Axi(r) => {
                 self.axi.write(r, shifted, lanes);
+                Ok(())
+            }
+            Target::Wwdg => {
+                self.write_wwdg(offset, shifted, lanes);
                 Ok(())
             }
             Target::Iwdg => {

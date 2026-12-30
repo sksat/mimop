@@ -62,6 +62,7 @@ enum Target {
     Pwr(u32),
     Syscfg(u32),
     Iwdg(u32),
+    Wwdg(u32),
     Dbg(u32),
     Adc(u32),
     Factory(u32),
@@ -75,6 +76,7 @@ pub struct Stm32g071Bus {
     sram: Vec<u8>,
     pub rcc: Rcc,
     pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
+    pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
     pub gpio: [GpioPort; 5],
     serial: SerialBuses,
     pub usart: [Usart; 3],
@@ -290,6 +292,7 @@ impl Stm32g071Bus {
             flash: vec![0xff; m::FLASH_SIZE],
             sram: vec![0; m::SRAM_SIZE],
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::G0),
+            wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::G0),
             rcc: Rcc::new(hse_hz),
             gpio: PortId::ALL.map(GpioPort::new),
             serial: SerialBuses::new(),
@@ -463,7 +466,34 @@ impl Stm32g071Bus {
         self.next_due.set(None);
         self.usart[i].push_rx_error(data, error, at)
     }
+    fn wwdg_enabled(&self) -> bool {
+        const WWDGEN: u32 = 1 << 11;
+        self.rcc.read(crate::rcc::reg::APBENR1) & WWDGEN != 0
+    }
+    fn read_wwdg(&self, off: u32) -> u32 {
+        if !self.wwdg_enabled() {
+            return 0;
+        }
+        let mut w = self.wwdg;
+        w.sync(self.tick.0);
+        w.read(off)
+    }
+    fn write_wwdg(&mut self, off: u32, v: u32, lanes: u32) {
+        if !self.wwdg_enabled() {
+            return;
+        }
+
+        self.sync_watchdogs(self.tick);
+        self.wwdg.write(off, v, lanes);
+    }
     fn sync_watchdogs(&mut self, at: Tick) {
+        let pclk = if self.wwdg_enabled() {
+            self.rcc.pclk_hz()
+        } else {
+            0
+        };
+        self.wwdg.clock(at.0, self.rcc.hclk_hz(), pclk);
+
         self.iwdg.clock(at.0, self.rcc.hclk_hz());
         if self.iwdg.running {
             self.rcc.force_lsi();
@@ -740,6 +770,7 @@ impl Stm32g071Bus {
             .iter()
             .filter_map(Usart::next_event)
             .chain(self.iwdg.deadline().map(Tick))
+            .chain(self.wwdg.deadline().map(Tick))
             .chain(self.serial.deadline)
             .chain(dma_due)
             .chain(
@@ -862,6 +893,10 @@ impl Stm32g071Bus {
         }
     }
     fn decode(address: u32, size: usize) -> Option<Target> {
+        const WWDG: u32 = 0x4000_2c00;
+        if address.wrapping_sub(WWDG) < 12 {
+            return Some(Target::Wwdg(address - WWDG));
+        }
         const IWDG: u32 = 0x4000_3000;
         if address.wrapping_sub(IWDG) < 20 {
             return Some(Target::Iwdg(address - IWDG));
@@ -1065,6 +1100,7 @@ impl Stm32g071Bus {
                 (o & 3) * 8,
             ),
             Target::Iwdg(o) => (self.iwdg.read(o & !3), (o & 3) * 8),
+            Target::Wwdg(o) => (self.read_wwdg(o & !3), (o & 3) * 8),
             Target::Dbg(o) => (self.dbgmcu[(o / 4) as usize], (o & 3) * 8),
             Target::Unimplemented(name) => {
                 self.attention
@@ -1511,6 +1547,7 @@ impl Stm32g071Bus {
                 }
             }
             Target::Iwdg(o) => self.write_iwdg(o & !3, shifted, lanes),
+            Target::Wwdg(o) => self.write_wwdg(o & !3, shifted, lanes),
             Target::Dbg(o) => {
                 let i = (o / 4) as usize;
                 self.dbgmcu[i] = mimop_st_ip::merge(
@@ -1626,6 +1663,7 @@ impl Stm32g071Bus {
                 }
             }
             Target::Iwdg(o) => self.iwdg.read(o & !3),
+            Target::Wwdg(o) => self.read_wwdg(o & !3),
             Target::Dbg(o) => self.dbgmcu[(o / 4) as usize],
             Target::Unimplemented(_) => 0,
         };

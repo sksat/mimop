@@ -104,6 +104,7 @@ enum Target {
     I2c(usize, u32),
     Usart(usize, u32),
     Iwdg(u32),
+    Wwdg(u32),
     Dbg(u32),
     Syscfg(u32),
     Exti(u32),
@@ -198,6 +199,7 @@ pub struct Stm32f4Bus<C: F4Chip> {
     sram: Vec<u8>,
     rcc: F4Rcc<C>,
     pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
+    pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
     flash_if: FlashInterface,
     gpio: [GpioPort; 6],
     #[serde(skip)]
@@ -565,7 +567,34 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub(crate) fn push_op_limits(&mut self, violations: Vec<(String, String)>) {
         self.attention.extend_op_limits(violations);
     }
+    fn wwdg_enabled(&self) -> bool {
+        const WWDGEN: u32 = 1 << 11;
+        self.rcc.read(crate::rcc::reg::APB1ENR) & WWDGEN != 0
+    }
+    fn read_wwdg(&self, off: u32) -> u32 {
+        if !self.wwdg_enabled() {
+            return 0;
+        }
+        let mut w = self.wwdg;
+        w.sync(self.now.0);
+        w.read(off)
+    }
+    fn write_wwdg(&mut self, off: u32, v: u32, lanes: u32) {
+        if !self.wwdg_enabled() {
+            return;
+        }
+
+        self.sync_watchdogs(self.now);
+        self.wwdg.write(off, v, lanes);
+    }
     fn sync_watchdogs(&mut self, at: Tick) {
+        let pclk = if self.wwdg_enabled() {
+            self.rcc.clocks().pclk1_hz
+        } else {
+            0
+        };
+        self.wwdg.clock(at.0, self.rcc.clocks().hclk_hz, pclk);
+
         self.iwdg.clock(at.0, self.rcc.clocks().hclk_hz);
         if self.iwdg.running {
             self.rcc.force_lsi();
@@ -594,6 +623,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             flash: vec![0xff; C::FLASH_SIZE as usize],
             sram: vec![0; C::SRAM_SIZE as usize],
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::F4),
+            wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::F4),
             rcc: F4Rcc::new(hse_hz),
             flash_if: FlashInterface::new(),
             gpio: [
@@ -866,6 +896,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let next = next
             .into_iter()
             .chain(self.iwdg.deadline().map(Tick))
+            .chain(self.wwdg.deadline().map(Tick))
             .chain(self.timer_requests.deadline(self.now))
             .min();
         self.next_event.set(next);
@@ -1592,6 +1623,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn decode_peripheral(address: u32) -> Option<Target> {
+        const WWDG: u32 = 0x4000_2c00;
+        if address.wrapping_sub(WWDG) < 12 {
+            return Some(Target::Wwdg(address - WWDG));
+        }
         const IWDG: u32 = 0x4000_3000;
         if address.wrapping_sub(IWDG) < 16 {
             return Some(Target::Iwdg(address - IWDG));
@@ -1870,6 +1905,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 value
             }
             Target::Iwdg(o) => self.iwdg.read(o & !3),
+            Target::Wwdg(o) => self.read_wwdg(o & !3),
             Target::Dbg(offset) => self.dbg.read(offset & !3),
             Target::Syscfg(offset) => self.syscfg.read(offset & !3),
             Target::Exti(offset) => self.exti.read(offset & !3),
@@ -2044,6 +2080,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.service_dma();
             }
             Target::Iwdg(o) => self.write_iwdg(o & !3, value, lanes),
+            Target::Wwdg(o) => self.write_wwdg(o & !3, value, lanes),
             Target::Dbg(offset) => self.dbg.write(offset & !3, value, lanes),
             Target::Syscfg(offset) => {
                 self.exti_sample_dirty = true;
@@ -2314,6 +2351,7 @@ impl<C: F4Chip> mimop_core::state::RestoreState for Stm32f4Bus<C> {
             sram: _,
             rcc,
             iwdg: _,
+            wwdg: _,
             flash_if,
             gpio,
             usart,
@@ -2382,6 +2420,7 @@ impl<C: F4Chip> mimop_core::state::RestoreState for Stm32f4Bus<C> {
             sram: _,
             rcc,
             iwdg: _,
+            wwdg: _,
             flash_if,
             gpio,
             usart,

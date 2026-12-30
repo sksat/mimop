@@ -38,6 +38,7 @@ pub struct Stm32l476Bus {
     now: Tick,
     rcc: Rcc,
     pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
+    pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
     adc: crate::adc::Adc,
     pub(crate) pwr: Pwr,
     pub(crate) acr: u32,
@@ -123,6 +124,7 @@ impl Stm32l476Bus {
             sram: vec![0; m::SRAM_SIZE as usize],
             now: Tick(0),
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::L4),
+            wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::L4),
             rcc,
             pwr: Pwr::default(),
             acr: 0x600,
@@ -249,6 +251,7 @@ impl Stm32l476Bus {
             .next_event()
             .into_iter()
             .chain(self.iwdg.deadline().map(Tick))
+            .chain(self.wwdg.deadline().map(Tick))
             .chain(self.pwr.next_event())
             .chain(self.adc.next_event())
             .chain(self.dma_deadline())
@@ -386,7 +389,34 @@ impl Stm32l476Bus {
     pub(crate) fn push_op_limits(&mut self, violations: Vec<(String, String)>) {
         self.attention.extend_op_limits(violations);
     }
+    fn wwdg_enabled(&self) -> bool {
+        const WWDGEN: u32 = 1 << 11;
+        self.rcc.read(crate::rcc::reg::APB1ENR1) & WWDGEN != 0
+    }
+    fn read_wwdg(&self, off: u32) -> u32 {
+        if !self.wwdg_enabled() {
+            return 0;
+        }
+        let mut w = self.wwdg;
+        w.sync(self.now.0);
+        w.read(off)
+    }
+    fn write_wwdg(&mut self, off: u32, v: u32, lanes: u32) {
+        if !self.wwdg_enabled() {
+            return;
+        }
+
+        self.sync_watchdogs(self.now);
+        self.wwdg.write(off, v, lanes);
+    }
     fn sync_watchdogs(&mut self, at: Tick) {
+        let pclk = if self.wwdg_enabled() {
+            self.rcc.pclk1_hz()
+        } else {
+            0
+        };
+        self.wwdg.clock(at.0, self.rcc.hclk_hz(), pclk);
+
         self.iwdg.clock(at.0, self.rcc.hclk_hz());
         if self.iwdg.running {
             self.rcc.force_lsi();

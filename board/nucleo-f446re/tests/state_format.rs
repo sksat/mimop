@@ -8,7 +8,7 @@ use mimop_nucleo_f411re::NucleoProfile;
 use mimop_nucleo_f446re::{NucleoF446re, NucleoF446reSystem as Board};
 
 fn check(board: &Board, expected: &str) {
-    assert_eq!(NucleoF446re::SCHEMA_VERSION, 6);
+    assert_eq!(NucleoF446re::SCHEMA_VERSION, 7);
     let bytes = board.save_state().unwrap();
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
@@ -24,7 +24,7 @@ fn check(board: &Board, expected: &str) {
 fn default_payload_hash() {
     check(
         &Board::new(),
-        "363f611714395993eed0a875c6cc5d689dfc07702d7572e861a9d6922013bebb",
+        "027667a96aa616efced310c7f49554f2bdfd1112f21c6d765082be77cf20a2b3",
     );
 }
 
@@ -65,7 +65,7 @@ fn exercised_payload_round_trips_and_continues() {
     assert!(board.snapshot().tim[1].output(0).is_some());
     check(
         &board,
-        "1b371ceaf95f14bc4c62088df0190b7772716419792c06799ae1cbc096b704b8",
+        "25434d0654a6085192043c23ca01fce48bcf2769cf670392653b76f71edb791e",
     );
     let bytes = board.save_state().unwrap();
     let mut restored = Board::new();

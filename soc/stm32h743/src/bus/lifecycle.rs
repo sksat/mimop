@@ -26,6 +26,7 @@ impl Stm32h743Bus {
         self.sync(now);
         self.rcc.system_reset(cause);
         self.iwdg = mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::H7);
+        self.wwdg = mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::H7);
         self.qspi.reset();
         self.eth.reset(now, self.rcc.clocks().cpu_hz.into());
         self.flash_if.reset();
@@ -118,6 +119,7 @@ impl Stm32h743Bus {
             .chain(self.timer_requests.deadline(self.now))
             .chain(self.links.deadline())
             .chain(self.iwdg.deadline().map(Tick))
+            .chain(self.wwdg.deadline().map(Tick))
             .chain(self.eth.deadline())
             .chain(self.flash_if.next())
             .chain(self.adc_deadline())

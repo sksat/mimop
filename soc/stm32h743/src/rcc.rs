@@ -160,6 +160,9 @@ impl Rcc {
             }
             value = self.backup_control(value)?;
         }
+        if offset == GCR {
+            value |= self.reg(GCR)
+        }
         if offset == CSR {
             value = (value & 1) * 3;
         }

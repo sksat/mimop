@@ -28,3 +28,26 @@ fn independent_reset_survives_restore() {
         );
     }
 }
+
+fn enable(s:&mut System){
+ let b=s.bus_mut();
+ if let Some(gcr)=RCC_GCR{const WW1RSC:u32=1;b.write32(&(),gcr,WW1RSC).unwrap();}
+ b.write32(&(),APB_ENR,WWDGEN).unwrap();
+}
+const WDGA:u32=1<<7;
+const T6:u32=1<<6;
+#[test]fn window_reset_and_apb_gate(){
+ let mut s=system();enable(&mut s);
+ let b=s.bus_mut();
+ b.write32(&(),WWDG,WDGA|T6|1).unwrap();
+ b.write32(&(),APB_ENR,0).unwrap();
+ s.run_until(Tick(9000));
+ let b=s.bus_mut();
+ b.write32(&(),APB_ENR,WWDGEN).unwrap();
+ assert_eq!(b.read32(&(),WWDG).unwrap(),WDGA|T6|1);
+ s.run_until(Tick(13100));
+ assert_eq!(s.bus_mut().read32(&(),WWDG).unwrap(),WDGA|T6);
+ assert_eq!(s.bus_mut().read32(&(),WWDG+8).unwrap(),1);
+ s.run_until(Tick(18000));
+ assert_ne!(s.bus_mut().read32(&(),RESET_FLAGS).unwrap()&WWDGRSTF,0);
+}

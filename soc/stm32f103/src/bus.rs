@@ -63,6 +63,7 @@ enum Target {
     Serial(Instance, u32),
     Usart(usize, u32),
     Iwdg(u32),
+    Wwdg(u32),
     Dbg(u32),
     Afio(u32),
     Pwr(u32),
@@ -85,6 +86,7 @@ pub struct Stm32f103Bus {
     sram: Vec<u8>,
     rcc: Rcc,
     pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
+    pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
     flash_if: FlashInterface,
     gpio: [GpioPort; 5],
     tim: [Tim; 4],
@@ -206,6 +208,7 @@ impl Stm32f103Bus {
             flash: vec![0xff; m::FLASH_SIZE as usize],
             sram: vec![0; m::SRAM_SIZE as usize],
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::F1),
+            wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::F1),
             rcc: Rcc::new(hse_hz),
             flash_if: FlashInterface::new(),
             gpio: PortId::ALL.map(GpioPort::new),
@@ -414,6 +417,7 @@ impl Stm32f103Bus {
             .chain(self.adc.iter().filter_map(Adc::next_event))
             .chain(self.dma_due)
             .chain(self.iwdg.deadline().map(Tick))
+            .chain(self.wwdg.deadline().map(Tick))
             .chain(self.timer_requests.deadline(self.now))
             .min();
         self.next_event.set(next);
@@ -788,7 +792,34 @@ impl Stm32f103Bus {
     pub fn has_op_limits(&self) -> bool {
         self.attention.has_op_limits()
     }
+    fn wwdg_enabled(&self) -> bool {
+        const WWDGEN: u32 = 1 << 11;
+        self.rcc.read(crate::rcc::reg::APB1ENR) & WWDGEN != 0
+    }
+    fn read_wwdg(&self, off: u32) -> u32 {
+        if !self.wwdg_enabled() {
+            return 0;
+        }
+        let mut w = self.wwdg;
+        w.sync(self.now.0);
+        w.read(off)
+    }
+    fn write_wwdg(&mut self, off: u32, v: u32, lanes: u32) {
+        if !self.wwdg_enabled() {
+            return;
+        }
+
+        self.sync_watchdogs(self.now);
+        self.wwdg.write(off, v, lanes);
+    }
     fn sync_watchdogs(&mut self, at: Tick) {
+        let pclk = if self.wwdg_enabled() {
+            self.rcc.clocks().pclk1_hz
+        } else {
+            0
+        };
+        self.wwdg.clock(at.0, self.rcc.clocks().hclk_hz, pclk);
+
         self.iwdg.clock(at.0, self.rcc.clocks().hclk_hz);
         if self.iwdg.running {
             self.rcc.force_lsi();
@@ -854,6 +885,10 @@ impl Stm32f103Bus {
     }
 
     fn decode_peripheral(address: u32) -> Option<Target> {
+        const WWDG: u32 = 0x4000_2c00;
+        if address.wrapping_sub(WWDG) < 12 {
+            return Some(Target::Wwdg(address - WWDG));
+        }
         const IWDG: u32 = 0x4000_3000;
         if address.wrapping_sub(IWDG) < 16 {
             return Some(Target::Iwdg(address - IWDG));
@@ -1074,6 +1109,7 @@ impl Stm32f103Bus {
                 self.usart[i].read(o & !3, self.now)
             }
             Target::Iwdg(o) => self.iwdg.read(o & !3),
+            Target::Wwdg(o) => self.read_wwdg(o & !3),
             Target::Dbg(o) => self.dbg.read(o & !3),
             Target::Pwr(o) => self.pwr.read(o & !3),
             Target::Afio(o) => self.afio.read(o & !3),
@@ -1205,6 +1241,7 @@ impl Stm32f103Bus {
                 self.adc_exti_events();
             }
             Target::Iwdg(o) => self.write_iwdg(o & !3, value, lanes),
+            Target::Wwdg(o) => self.write_wwdg(o & !3, value, lanes),
             Target::Dbg(o) => self.dbg.write(o & !3, value, lanes),
             Target::Flash | Target::Sram(_) => unreachable!(),
         }

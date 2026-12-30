@@ -7,3 +7,25 @@ fn system() -> System {
     boot(System::new(None))
 }
 include!("../../tests/stm32_watchdog.rs");
+
+const APB_ENR: u32 = 0x5802_44e4;
+const WWDGEN: u32 = 1 << 6;
+const WWDG: u32 = 0x5000_3000;
+const WWDGRSTF: u32 = 1 << 28;
+const RCC_GCR: Option<u32> = Some(0x5802_44a0);
+#[test]
+fn ww1rsc_required() {
+    let mut s = system();
+    s.bus_mut().write32(&(), APB_ENR, WWDGEN).unwrap();
+    s.bus_mut().write32(&(), WWDG, WDGA | T6).unwrap();
+    s.step_one();
+    assert!(s.halt_reason().unwrap().contains("WW1RSC"));
+}
+#[test]
+fn h753_window_reset() {
+    let mut s = boot(System::with_part(mimop_stm32h743::Part::H753, None));
+    enable(&mut s);
+    s.bus_mut().write32(&(), WWDG, WDGA).unwrap();
+    s.step_one();
+    assert_ne!(s.bus_mut().read32(&(), RESET_FLAGS).unwrap() & WWDGRSTF, 0);
+}

@@ -613,6 +613,16 @@ impl Stm32h743System {
             }
             return;
         }
+        if self.bus.wwdg.expired {
+            if let Err(e) = self.system_reset(mimop_st_ip::ResetCause::Wwdg) {
+                self.halt = Some(e);
+            }
+            return;
+        }
+        const WWDG_IRQ: usize = 0;
+        if self.bus.wwdg.read(mimop_st_ip::wwdg::CR) & mimop_st_ip::wwdg::WDGA != 0 {
+            self.scs.nvic.set_line(WWDG_IRQ, self.bus.wwdg.irq());
+        }
         let changed = self.bus.take_line_change();
         if self.bus.take_usart_line_change() {
             for id in UsartId::ALL {

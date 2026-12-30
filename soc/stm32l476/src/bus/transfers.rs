@@ -21,6 +21,7 @@ enum Target {
     Pwr,
     Acr,
     Iwdg,
+    Wwdg,
     Dbg(usize),
     Gpio(PortId),
     Syscfg,
@@ -44,7 +45,8 @@ impl Stm32l476Bus {
     fn decode(a: u32) -> Option<Target> {
         let off = a & 0x3fc;
         Some(match a & !1023 {
-            0x4000_3000 if off <= 16 => Target::Iwdg,
+            m::WWDG_BASE if off <= 8 => Target::Wwdg,
+            m::IWDG_BASE if off <= 16 => Target::Iwdg,
             m::ADC1_BASE => Target::Adc,
             m::DMA1_BASE => Target::Dma(0),
             m::DMA2_BASE => Target::Dma(1),
@@ -167,6 +169,7 @@ impl Stm32l476Bus {
             Target::I2c(id) => self.access_i2c(id, off, lanes, None),
             Target::Dma(d) => self.read_dma(d, off),
             Target::Iwdg => self.iwdg.read(off),
+            Target::Wwdg => self.read_wwdg(off),
             Target::Rcc => self.rcc.read(off),
             Target::Acr => self.acr,
             Target::Dbg(0) => DBGMCU_IDCODE,
@@ -233,6 +236,7 @@ impl Stm32l476Bus {
             Target::Tim(id) => self.write_timer(id, off, v, lanes),
             Target::Dma(d) => self.write_dma(d, off, v, lanes),
             Target::Iwdg => self.write_iwdg(off, v, lanes),
+            Target::Wwdg => self.write_wwdg(off, v, lanes),
             Target::Rcc => self.write_rcc(off, v, lanes),
             Target::Dbg(0) => {}
             Target::Dbg(i) => self.dbg[i - 1] = merge(self.dbg[i - 1], v, lanes, DBG_MASKS[i - 1]),

@@ -1159,6 +1159,16 @@ impl Stm32g071System {
             }
             return true;
         }
+        if self.bus.wwdg.expired {
+            if let Err(e) = self.system_reset(mimop_st_ip::ResetCause::Wwdg) {
+                self.halt = Some(e);
+            }
+            return true;
+        }
+        const WWDG_IRQ: u8 = 0;
+        if self.bus.wwdg.irq() && !self.scs.nvic.is_active(WWDG_IRQ) {
+            self.scs.nvic.set_pending(WWDG_IRQ);
+        }
         self.bus.sample_exti_edges();
         if self.bus.take_exti_event() {
             self.event = true;
