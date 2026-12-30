@@ -15,6 +15,11 @@ fn monitor_banks_and_reserved_words() {
         for i in 1..=n {
             let cr = base + 32 * i;
             for j in (0..=20).step_by(4) {
+                if j == 16 && (base != D1 || i > 2) {
+                    assert!(b.read32(&(), cr + j).is_err());
+                    assert!(b.write32(&(), cr + j, 0).is_err());
+                    continue;
+                }
                 assert_eq!(r(&mut b, cr + j), 0);
                 w(&mut b, cr + j, !0);
                 assert_eq!(r(&mut b, cr + j), if j == 0 { 60 } else { 0 });

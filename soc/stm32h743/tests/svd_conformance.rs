@@ -392,6 +392,14 @@ fn check_part(part: Part) {
                 );
                 continue;
             }
+            // RM0433 §§3.2, 3.4.6 reserve FDRH on 32-bit RAM.
+            if n.starts_with("RAMECC")
+                && k.ends_with("FDRH")
+                && !(n == "RAMECC1" && matches!(o, 0x30 | 0x50))
+            {
+                assert!(b.read32(&(), a + o).is_err());
+                continue;
+            }
             // RM0433 §3.4.7 fixes the monitor stride, including M2–4FECR.
             let o = if n.starts_with("RAMECC") {
                 match (k, o) {
@@ -551,7 +559,7 @@ fn check_part(part: Part) {
     assert_eq!(reset.take_unsupported(), None);
     assert!(RESET_VALUES.windows(2).all(|pair| pair[0].0 < pair[1].0));
     let security_registers = if part == Part::H753 { 72 + 36 } else { 0 };
-    let ramecc_registers = 3 + 12 * 6;
+    let ramecc_registers = 3 + 12 * 5 + 2;
     let dac_registers = 15;
     assert_eq!(
         count - security_registers - ramecc_registers - dac_registers,

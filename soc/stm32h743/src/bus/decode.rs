@@ -203,7 +203,9 @@ impl Stm32h743Bus {
                 Target::Adc(b)
             }
             Block::Ramecc(i)
-                if len == 4 && ramecc::Ramecc::implemented(offset, ramecc::COUNTS[i]) =>
+                if len == 4 && ramecc::Ramecc::implemented(offset, ramecc::COUNTS[i])
+                // RM0433 §§3.2, 3.4.6. Only AXI SRAM and ITCM have a high word.
+                && (offset % 32 != 16 || (i == 0 && matches!(offset,0x30|0x50))) =>
             {
                 Target::Ramecc(i)
             }
@@ -284,11 +286,11 @@ fn peripheral_decode_sweep() {
         [
             11040956011032562894,
             11084258162368871992,
-            13738501290277570255,
+            12326479890756095719,
             9166050843357416291,
             9822214828889278748,
-            16269795566466676021,
-            14703628718690045397,
+            15560633511522575131,
+            17314504931363347267,
             5475700978508926192
         ]
     );
