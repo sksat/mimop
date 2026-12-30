@@ -24,6 +24,9 @@ All crates in the workspace share one version and are released together.
 - Seeed Studio XIAO CH32X035 in the CLI and web UI, with a green LED,
   R and B inputs, USART1 console, GPIO waveforms and an ELF blink and echo sample.
   CH32X035 snapshots now include package wiring and UART timing (schema 6).
+- RP2040 and RP2350 SPI master transfers now run at the programmed serial
+  rate, including DMA and loopback. Connect SPI devices with `--device`
+  and save an ST7789 screen with `--screenshot`. Recreate RP saved states.
 
 - The web UI shows a memory map: what the loaded ELF file puts in flash and in each RAM, with the program counter and the stack pointer.
 - STM32 independent and window watchdogs on every board, including early

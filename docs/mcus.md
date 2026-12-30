@@ -32,6 +32,14 @@ for example with `wait_for_rising_edge` in Embassy or `gpio_set_irq_enabled` in 
 Pico SDK, waits forever. Reading pins, function selection and the output, enable and
 input overrides work.
 
+## SPI on the RP2040 and RP2350
+
+SPI0 and SPI1 work as a master in Motorola format, with 4 to 16 bits per frame,
+timed loopback, FIFO interrupts and DMA. Slave mode, Microwire, external TI devices
+and receive timeout interrupts are not emulated. A VCD shows when a frame is sent,
+not its bits. To connect a flash or a display, see
+[SPI and I2C devices](connecting.md#spi-and-i2c-devices).
+
 ## I2C on the RP2040 and RP2350
 
 Both controllers work as a master and as a target with 7-bit addresses. The
@@ -49,7 +57,7 @@ firmware that acts as a target, see
 - `AIRCR.SYSRESETREQ` resets the requesting core. A bus error on an address
   without a peripheral halts instead of raising HardFault.
 - `SLEEPONEXIT` and `SEVONPEND` have no effect.
-- SPI works as master only. [I2C](#i2c-on-the-rp2040-and-rp2350) supports 7-bit master and target modes.
+- [I2C](#i2c-on-the-rp2040-and-rp2350) supports 7-bit master and target modes.
   UART flow control (RTS and CTS) has no effect.
 - The 12 DMA channels support control blocks, rings, byte swapping, the
   checksum sniffer, four pacing timers and priority scheduling. DMA uses
@@ -77,7 +85,7 @@ firmware that acts as a target, see
   output-enable options of `EXECCTRL` have no effect, on the RP2040 either.
 - The double-precision coprocessor covers part of its operations. HSTX lacks
   TMDS encoding.
-- SPI works as master only. [I2C](#i2c-on-the-rp2040-and-rp2350) supports 7-bit master and target modes.
+- [I2C](#i2c-on-the-rp2040-and-rp2350) supports 7-bit master and target modes.
   UART flow control (RTS and CTS) has no effect.
 - The 16 DMA channels support the RP2040 features above, reverse and
   double-stride addressing, self-trigger and endless mode. Completion follows

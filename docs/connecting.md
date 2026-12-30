@@ -37,6 +37,20 @@ mimop run fw.elf --input rec.toml --timeout 250000tick    # use the value printe
 
 ## SPI and I2C devices
 
+On Pico, Pico 2 and both XIAO RP boards, use GPIO numbers to connect
+`spi-loopback`, `spi-echo`, `spi-regs`, `w25q16` or a four-wire ST7789.
+For example, save the screen at the end of a run with
+
+```sh
+mimop run fw.elf --board pico --timeout 2s \
+    --device st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21 \
+    --screenshot menu.png
+```
+
+The ST7789 accepts RGB565. The default is 240×240. Append
+`,width=240,height=320` for a taller panel. The PNG is black when the
+display or backlight is off.
+
 On the STM32 boards, `--device` wires a W25Q flash or a 24Cxx EEPROM to pins:
 
 ```sh
