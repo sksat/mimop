@@ -65,20 +65,21 @@ fn gpio_irq_qspi_policy() {
 proptest::proptest! {
     #![proptest_config(proptest::test_runner::Config::with_cases(12))]
     #[test]
-    fn gpio_irq_batch(events in proptest::collection::vec((1u64..30, proptest::bool::ANY, 0u32..4), 1..12)) {
+    fn gpio_irq_batch(events in proptest::collection::vec((1u64..30, proptest::bool::ANY, 0u32..4, 0u32..512), 1..12)) {
         use mimop_core::state::SaveState;
         let mut slow = gpio_sleep();
         slow.write_io_bank0(GPIO_INTE, 12);
         let mut fast = slow.fork().unwrap();
         let mut end = 0;
-        for (delta, high, ack) in events {
+        for (delta, high, ack, cfg) in events {
             end += delta;
             for _ in 0..delta {
                 slow.step_one();
             }
             fast.run_until(Tick(end));
             for s in [&mut slow, &mut fast] {
-                s.set_gpio_input(high.into());
+                sysctrl::write(&mut s.periph,&mut s.bus,&mut s.effects,0x4001_c004,cfg,WriteKind::Normal,s.current_tick.0);
+                s.set_gpio_drive(high.into(),high.into());
                 s.periph.io_bank0.write(0x4001_40f0, ack << 2);
             }
         }
@@ -161,4 +162,26 @@ fn gpio_irq_wfe_restores_latch_and_previous_level() {
     assert!(s.save_state().unwrap() == restored.save_state().unwrap());
     restored.set_gpio_input(0);
     assert_eq!(restored.periph.io_bank0.read(GPIO_INTE + 32), 12);
+}
+
+#[test]
+fn thumb_pull_up_button_and_gpio_irq() {
+    let mut s = Rp2040System::new();
+    // STR r0,[r1] sets GPIO2 IE + PUE, then LDR r3,[r2] three times.
+    load_instructions(&mut s, 0x20000100, &[0x6008, 0x6813, 0x6813, 0x6813]);
+    s.core0.cpu.r[0] = 0x48;
+    s.core0.cpu.r[1] = 0x4001_c00c;
+    s.core0.cpu.r[2] = 0xd000_0004;
+    s.write_io_bank0(GPIO_INTE, 0xc00);
+    s.step_one();
+    assert_eq!(s.periph.io_bank0.read(GPIO_INTE + 32), 0x800);
+    s.step_one();
+    assert_eq!(s.core0.cpu.r[3], 4);
+    s.set_gpio_drive(4, 0);
+    let mut s = s.fork().unwrap();
+    s.step_one();
+    assert_eq!(s.core0.cpu.r[3], 0);
+    s.set_gpio_drive(0, 0);
+    s.step_one();
+    assert_eq!(s.core0.cpu.r[3], 4);
 }

@@ -245,6 +245,12 @@ fn qspi_inte(addr: u32) -> bool {
     matches!(addr & !0x3000, 0x4001_8034 | 0x4001_8040 | 0x4001_804c)
 }
 
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Drive {
+    mask: u32,
+    level: u32,
+}
+
 impl Peripherals {
     pub(crate) fn refresh_spi_due(&mut self) {
         let stable = self.xosc.stable_at();
@@ -268,12 +274,7 @@ impl Peripherals {
                     index,
                     &self.io_bank0,
                     self.spi_bus.levels(),
-                    |p| {
-                        self.stubs
-                            .iter()
-                            .find(|s| s.contains(0x4001c000))
-                            .is_some_and(|s| s.read(0x4001c004 + 4 * p) & 8 != 0)
-                    },
+                    |_| false,
                     tx,
                     bits,
                 )
@@ -285,7 +286,9 @@ impl Peripherals {
         const FUNCSEL_I2C: u8 = 3;
         self.i2c_bus.sync(
             now,
-            self.io_bank0.func_mask(FUNCSEL_I2C),
+            self.io_bank0.func_mask(FUNCSEL_I2C)
+                & self.io_bank0.inputs(self.sio.gpio.input().into())
+                & !self.io_bank0.pads.od,
             &mut self.i2c0,
             &mut self.i2c1,
         );
@@ -315,6 +318,7 @@ impl Peripherals {
     }
 }
 
+const CPU_EFFECT_PAD_WRITE: u32 = 1 << 12;
 /// SIO FIFO write event targeting core 0 (boot protocol / inter-core
 /// signaling).
 const CPU_EFFECT_FIFO_CORE0: u32 = 1 << 1;
@@ -757,10 +761,9 @@ fn settle_gpio_with(
     resolved_gpio: &mut GpioState,
     effects: &mut StepEffects,
     profile: &mut ProfileCounters,
-    gpio_input: u32,
 ) {
     if effects.gpio_dirty {
-        resolve_gpio_with(periph, resolved_gpio, profile, gpio_input);
+        resolve_gpio_with(periph, resolved_gpio, profile);
         periph.sio.gpio.set_input(gpio_pin_level_of(resolved_gpio));
         periph
             .spi_bus
@@ -805,7 +808,7 @@ impl Peripherals {
             let (out, oe) = gpio_sources(self);
             let (out, oe) = self.io_bank0.drive(out.into(), oe.into());
             let external = u64::from(self.sio.gpio.input());
-            let pads = (out & oe) | (external & !oe);
+            let pads = self.io_bank0.pads.levels(out, oe, external);
             self.io_bank0
                 .sample_with_uart(pads, external, now, [&self.uart0, &self.uart1]);
         }
@@ -830,17 +833,17 @@ fn resolve_gpio_with(
     periph: &Peripherals,
     resolved_gpio: &mut GpioState,
     profile: &mut ProfileCounters,
-    gpio_input: u32,
 ) {
     profile.inc_gpio_resolves();
     let (resolved_out, resolved_oe) = gpio_sources(periph);
     let (resolved_out, resolved_oe) = periph
         .io_bank0
         .drive(resolved_out.into(), resolved_oe.into());
+    let (resolved_out, resolved_oe) = periph.io_bank0.pads.drive(resolved_out, resolved_oe);
+    let previous = gpio_pin_level_of(resolved_gpio);
+    resolved_gpio.set_input(periph.io_bank0.pads.floating(previous.into()) as u32);
     resolved_gpio.set_out(resolved_out as u32);
     resolved_gpio.set_oe(resolved_oe as u32);
-    // `gpio_input` is the OR of all three GPIO input layers.
-    resolved_gpio.set_input(gpio_input);
 }
 
 /// Inputs to GPIO resolution that cannot change during a quiet core-0 window.
@@ -857,7 +860,8 @@ struct QuietGpioResolve {
 }
 
 impl QuietGpioResolve {
-    fn new(periph: &Peripherals, input: u32) -> Self {
+    fn new(periph: &Peripherals) -> Self {
+        let input = periph.io_bank0.pads.floating(0) as u32;
         let pwm_mask = periph.io_bank0.func_mask(4) as u32;
         let pio0_mask = periph.io_bank0.func_mask(6) as u32;
         let pio1_mask = periph.io_bank0.func_mask(7) as u32;
@@ -2292,18 +2296,15 @@ pub struct Rp2040System {
     /// Resolved physical GPIO pin state after merging all output sources
     /// (SIO, PIO0, PIO1) based on IO_BANK0 FUNCSEL per pin.
     pub resolved_gpio: GpioState,
-    /// External GPIO input (injected by tests or manual CLI injection).
-    /// Separate from sio.gpio.input which holds the resolved pin level view.
-    external_gpio_input: u32,
+    /// Host drive, independent of the fixed wiring and circuit buttons.
+    external_gpio_input: Drive,
     /// Board-level GPIO input (injected by board profile, e.g. VBUS sense).
-    /// Kept separate from external_gpio_input to avoid collision between
-    /// board fixed wiring and external circuit / test injection layers.
-    board_gpio_input: u32,
+    board_gpio_input: Drive,
     /// Profiling counters for hotpath instrumentation.
     // Diagnostic counters have no effect on emulated execution.
     pub profile: ProfileCounters,
     /// Circuit-level GPIO input (injected by external circuit runtime).
-    /// Separate from external_gpio_input (test/CLI) and board_gpio_input (fixed wiring).
+    /// Push buttons drive high while pressed and release otherwise.
     /// All three layers are OR-merged in resolve_gpio().
     circuit_gpio_input: u32,
     /// Per-step bus side effects (GPIO dirty, FIFO events).
@@ -2840,8 +2841,8 @@ impl Rp2040System {
             dma: DmaController::new(),
             current_tick: Tick::ZERO,
             resolved_gpio: GpioState::new(),
-            external_gpio_input: 0,
-            board_gpio_input: 0,
+            external_gpio_input: Drive::default(),
+            board_gpio_input: Drive::default(),
             profile: ProfileCounters::new(),
             circuit_gpio_input: 0,
             effects: StepEffects {
@@ -3601,7 +3602,6 @@ impl Rp2040System {
             &mut self.resolved_gpio,
             &mut self.effects,
             &mut self.profile,
-            self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input,
         );
     }
 
@@ -4003,12 +4003,7 @@ impl Rp2040System {
             if INLINE_DMA {
                 next_pio = next_pio.min(batch_dma_next);
             }
-            let mut quiet_gpio = INLINE_PIO.then(|| {
-                QuietGpioResolve::new(
-                    sys_bus.periph,
-                    self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input,
-                )
-            });
+            let mut quiet_gpio = INLINE_PIO.then(|| QuietGpioResolve::new(sys_bus.periph));
             // A cache miss may fetch from MMIO. Spins first reached mid-window
             // can wait for the next window to avoid a per-instruction check.
             // Keep short poll windows cheap. A later spin after polling arms
@@ -4181,12 +4176,7 @@ impl Rp2040System {
                     let quiet = if INLINE_PIO {
                         quiet_gpio.unwrap()
                     } else {
-                        QuietGpioResolve::new(
-                            sys_bus.periph,
-                            self.board_gpio_input
-                                | self.circuit_gpio_input
-                                | self.external_gpio_input,
-                        )
+                        QuietGpioResolve::new(sys_bus.periph)
                     };
                     let ff = if INLINE_DMA {
                         poll_fast_forward::<true>(
@@ -4348,12 +4338,7 @@ impl Rp2040System {
             if inline_dma {
                 next_pio = next_pio.min(batch_dma_next);
             }
-            let mut quiet_gpio = inline_pio.then(|| {
-                QuietGpioResolve::new(
-                    sys_bus.periph,
-                    self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input,
-                )
-            });
+            let mut quiet_gpio = inline_pio.then(|| QuietGpioResolve::new(sys_bus.periph));
 
             // Quiet instructions cannot set batch_break; a full instruction or
             // fetch that sets it exits below, including on CPU1 rollback.
@@ -4647,7 +4632,9 @@ impl Rp2040System {
     /// Other conditions can likewise change only through MMIO / fault /
     /// exception return, which takes the full tail for that tick.
     fn cpu_only_window(&self, limit: Tick) -> Option<(Tick, bool, bool)> {
-        if self.periph.io_bank0.needs_precise_gpio() {
+        if self.periph.io_bank0.needs_precise_gpio()
+            || self.periph.io_bank0.pads.ie != u64::MAX && pio_next_due(&self.periph) != u64::MAX
+        {
             return None;
         }
         #[cfg(debug_assertions)]
@@ -5376,6 +5363,10 @@ impl Rp2040System {
     #[cold]
     #[inline(never)]
     fn handle_step_effects(&mut self, flags: u32) {
+        if flags & CPU_EFFECT_PAD_WRITE != 0 {
+            // A pad write precedes this tick's PIO snapshot.
+            self.settle_gpio();
+        }
         if flags & CPU_EFFECT_PSM_PROC0_RESET != 0
             && let crate::bootrom::BootMode::RomFlash(rom) = &self.boot_mode
         {
@@ -5806,12 +5797,7 @@ impl Rp2040System {
     /// On real RP2040, IO_BANK0 FUNCSEL selects which peripheral drives each pin:
     /// func 5 = SIO (default after gpio_init), func 6 = PIO0, func 7 = PIO1.
     fn resolve_gpio(&mut self) {
-        resolve_gpio_with(
-            &self.periph,
-            &mut self.resolved_gpio,
-            &mut self.profile,
-            self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input,
-        );
+        resolve_gpio_with(&self.periph, &mut self.resolved_gpio, &mut self.profile);
     }
 
     #[inline]
@@ -6068,11 +6054,23 @@ impl Rp2040System {
         );
     }
 
+    fn merge_gpio_drives(&mut self) {
+        // Preserve the board API's wired-OR convention for conflicting sources.
+        let a = self.board_gpio_input;
+        let b = self.external_gpio_input;
+        self.periph.io_bank0.pads.external(
+            (a.mask | b.mask | self.circuit_gpio_input).into(),
+            (a.level | b.level | self.circuit_gpio_input).into(),
+        );
+    }
+
     /// Eagerly propagate merged GPIO input (board | circuit | external) so
     /// GPIO_IN reads see changes before the next step_one().
     fn refresh_gpio_input(&mut self) {
-        let merged = self.board_gpio_input | self.circuit_gpio_input | self.external_gpio_input;
-        self.resolved_gpio.set_input(merged);
+        self.merge_gpio_drives();
+        let previous = self.gpio_pin_level();
+        self.resolved_gpio
+            .set_input(self.periph.io_bank0.pads.floating(previous.into()) as u32);
         if self.periph.io_bank0.irq_enabled() {
             self.sample_gpio_irq();
         }
@@ -6132,7 +6130,14 @@ impl Rp2040System {
     /// tests and CLI tools. External circuit runtime uses
     /// `set_circuit_gpio_input()` instead. Both layers are OR-merged.
     pub fn set_gpio_input(&mut self, value: u32) {
-        self.external_gpio_input = value;
+        self.set_gpio_drive(0x3fff_ffff, value);
+    }
+
+    pub fn set_gpio_drive(&mut self, mask: u32, level: u32) {
+        self.external_gpio_input = Drive {
+            mask,
+            level: level & mask,
+        };
         self.refresh_gpio_input();
     }
 
@@ -6147,7 +6152,8 @@ impl Rp2040System {
     /// Clear bit 24:
     ///   `system.update_board_gpio_input(1 << 24, 0);`
     pub fn update_board_gpio_input(&mut self, mask: u32, value: u32) {
-        self.board_gpio_input = (self.board_gpio_input & !mask) | (value & mask);
+        self.board_gpio_input.mask |= mask;
+        self.board_gpio_input.level = (self.board_gpio_input.level & !mask) | (value & mask);
         self.refresh_gpio_input();
     }
 
@@ -6577,6 +6583,7 @@ impl DebugTarget for Rp2040System {
         self.external_gpio_input = ext_gpio;
         self.board_gpio_input = board_gpio;
         self.circuit_gpio_input = circuit_gpio;
+        self.merge_gpio_drives();
 
         // Restore boot parameters (entry point, SP, VTOR)
         if let Some(params) = &boot_params {
@@ -10136,7 +10143,7 @@ mod tests {
         sys.periph.pwm.write(0x00, 0x1 | (2 << 4));
         // GPIO1 is an input pin (no FUNCSEL change needed: PWM samples the
         // pad regardless of which peripheral drives it; here nothing drives
-        // it from the SoC side, so external_gpio_input controls the level).
+        // it from the SoC side, so host drive controls the level).
         // Establish baseline LOW.
         sys.set_gpio_input(0);
         sys.step_one();

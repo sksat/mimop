@@ -837,7 +837,7 @@ impl mimop_core::board_io::BoardInput for PicoSystem {
             }
         }
         self.system
-            .set_gpio_input((self.host_drive.drive & self.host_drive.level) as u32);
+            .set_gpio_drive(self.host_drive.drive as u32, self.host_drive.level as u32);
         Ok(())
     }
     fn set_button(

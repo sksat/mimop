@@ -169,7 +169,18 @@ pub(super) fn write(
     if (0x4001_c000..0x4001_d000).contains(&addr)
         && let Some(stub) = periph.stubs.iter_mut().find(|s| s.contains(addr))
     {
-        stub.write(addr, kind.apply(stub.read(addr), value));
+        let mut cfg = kind.apply(stub.read(addr), value);
+        if (0x4001_c004..=0x4001_c078).contains(&addr) {
+            cfg &= 0xff;
+            periph
+                .io_bank0
+                .pads
+                .configure((addr - 0x4001_c004) / 4, cfg, 0, 0, 0);
+            effects.gpio_dirty = true;
+            effects.cpu_flags |= super::CPU_EFFECT_PAD_WRITE;
+            effects.batch_break = true;
+        }
+        stub.write(addr, cfg);
         return true;
     }
     if super::usb::REGS.contains(&addr) || super::usb::DPRAM.contains(&addr) {

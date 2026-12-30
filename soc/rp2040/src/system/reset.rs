@@ -112,7 +112,9 @@ impl Rp2040System {
             p.i2c_bus.reset_controller(1, now.0);
         }
         if peripherals & (1 << 5) != 0 {
+            let pads = p.io_bank0.pads.clone();
             p.io_bank0 = IoBank0::new(0x4001_4000, 30);
+            p.io_bank0.pads = pads;
             self.effects.gpio_dirty = true;
         }
         if peripherals & (1 << 6) != 0 {
@@ -124,6 +126,10 @@ impl Rp2040System {
         }
         if peripherals & (1 << 8) != 0 {
             Self::reset_stub(p, 0x4001_c000);
+            for pin in 0..30 {
+                p.io_bank0.pads.configure(pin, 0x56, 0, 0, 0);
+            }
+            self.effects.gpio_dirty = true;
         }
         if peripherals & (1 << 10) != 0 {
             p.pio0 = PioBlock::new();

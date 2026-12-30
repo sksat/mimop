@@ -96,7 +96,12 @@ pub use mimop_rp_common::io_bank::IoBank0;
 /// Create the PADS_BANK0 stub (0x4001C000).
 /// Pad config registers accept writes and read back.
 pub fn pads_bank0_stub() -> StubPeripheral {
-    StubPeripheral::new(0x4001C000, 0x1000)
+    let mut bank = StubPeripheral::new(0x4001C000, 0x1000);
+    // RP2040 §2.19.6.3: IE, 4 mA, PDE and Schmitt trigger.
+    for pin in 0..30 {
+        bank.write(0x4001_c004 + 4 * pin, 0x56);
+    }
+    bank
 }
 
 /// Create the ROSC stub (0x40060000).

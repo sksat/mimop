@@ -12,7 +12,7 @@ use crate::sio::GpioState;
 use crate::system::{BootParams, Peripherals, RomSend, StepEffects};
 
 /// Version of the RP2040 payload schema.
-pub const RP2040_STATE_SCHEMA_VERSION: u32 = 12;
+pub const RP2040_STATE_SCHEMA_VERSION: u32 = 13;
 
 /// Architectural fields retained across an RP2040 restore.
 /// Debugger clients must reapply host software breakpoints. Debug halt is
@@ -30,8 +30,8 @@ pub struct Rp2040State {
     pub(crate) dma: DmaController,
     pub(crate) current_tick: Tick,
     pub(crate) resolved_gpio: GpioState,
-    pub(crate) external_gpio_input: u32,
-    pub(crate) board_gpio_input: u32,
+    pub(crate) external_gpio_input: crate::system::Drive,
+    pub(crate) board_gpio_input: crate::system::Drive,
     pub(crate) circuit_gpio_input: u32,
     pub(crate) effects: StepEffects,
     pub(crate) halted: bool,
