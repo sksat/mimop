@@ -232,6 +232,32 @@ The Zephyr shell in a serial terminal:
 
 ![picocom connects to the emulated UART, and the Zephyr shell answers commands](assets/demo/zephyr-shell.gif)
 
+## GDB and probe-rs
+
+`--gdb` waits for GDB:
+
+```sh
+mimop run fw.elf --gdb 1234
+
+# in another terminal
+gdb-multiarch fw.elf -ex 'target remote :1234'
+```
+
+For probe-rs, `--bmp` waits for a connection. `probe-rs run` then flashes the emulated
+board, runs the firmware and prints its defmt log.
+
+```sh
+mimop run fw.elf --board nucleo-h743zi2 --bmp 2345
+
+# in another terminal
+probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd --chip STM32H743ZITx fw.elf
+```
+
+![probe-rs erases and programs the emulated board, then prints the defmt log of the firmware](assets/demo/probe-rs.gif)
+
+[Inspect and debug](https://github.com/sksat/mimop/blob/main/docs/debugging.md) covers the RP2040 options, watchpoints, humility,
+coverage and profiles.
+
 ## Browser client
 
 In the browser client you run firmware while you operate the buttons and pins of
@@ -355,32 +381,6 @@ mimop run --load-state booted.state --timeout 200ms
 The same state always continues in the same way, so a state saved just before a failure
 reproduces it. In the browser, Share saves a snapshot, Firmware opens it, and a link can
 carry one. [Save and restore](https://github.com/sksat/mimop/blob/main/docs/debugging.md#save-and-restore) has the details.
-
-## GDB and probe-rs
-
-`--gdb` waits for GDB:
-
-```sh
-mimop run fw.elf --gdb 1234
-
-# in another terminal
-gdb-multiarch fw.elf -ex 'target remote :1234'
-```
-
-For probe-rs, `--bmp` waits for a connection. `probe-rs run` then flashes the emulated
-board, runs the firmware and prints its defmt log.
-
-```sh
-mimop run fw.elf --board nucleo-h743zi2 --bmp 2345
-
-# in another terminal
-probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd --chip STM32H743ZITx fw.elf
-```
-
-![probe-rs erases and programs the emulated board, then prints the defmt log of the firmware](assets/demo/probe-rs.gif)
-
-[Inspect and debug](https://github.com/sksat/mimop/blob/main/docs/debugging.md) covers the RP2040 options, watchpoints, humility,
-coverage and profiles.
 
 ## Documentation
 

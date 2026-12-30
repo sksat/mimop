@@ -216,6 +216,31 @@ mimop run fw.elf --board pico --web
 
 ![picocom でエミュレータの UART に接続し、Zephyr のシェルでコマンドを実行する](assets/demo/zephyr-shell.gif)
 
+## GDB と probe-rs
+
+`--gdb` で GDB の接続を待ちます。
+
+```sh
+mimop run fw.elf --gdb 1234
+
+# 別の端末で実行
+gdb-multiarch fw.elf -ex 'target remote :1234'
+```
+
+probe-rs を使用する場合は、`--bmp` で接続を待ちます。
+`probe-rs run` で、エミュレータ上のフラッシュへの書き込み、実行、defmt のログの表示ができます。
+
+```sh
+mimop run fw.elf --board nucleo-h743zi2 --bmp 2345
+
+# 別の端末で実行
+probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd --chip STM32H743ZITx fw.elf
+```
+
+![probe-rs がエミュレータ上のボードを消去して書き込み、ファームウェアの defmt のログを表示する](assets/demo/probe-rs.gif)
+
+RP2040 での指定方法、watchpoint、humility、カバレッジ、プロファイルは [Inspect and debug](docs/debugging.md) を参照してください。
+
 ## ブラウザクライアント
 
 ブラウザクライアントでは、ボードのボタンやピン、外付け部品を操作しながらファームウェアを実行し、端末の出力、レジスタ、メモリを確認できます。
@@ -321,31 +346,6 @@ mimop run --load-state booted.state --timeout 200ms
 同じ状態から再開すると、必ず同じ動作になります。不具合が起きる直前の状態を保存しておけば、何度でも再現できます。
 ブラウザクライアントでは、Share から状態を保存し、Firmware から開けます。リンクに含めて共有することもできます。
 詳細は [Save and restore](docs/debugging.md#save-and-restore) を参照してください。
-
-## GDB と probe-rs
-
-`--gdb` で GDB の接続を待ちます。
-
-```sh
-mimop run fw.elf --gdb 1234
-
-# 別の端末で実行
-gdb-multiarch fw.elf -ex 'target remote :1234'
-```
-
-probe-rs を使用する場合は、`--bmp` で接続を待ちます。
-`probe-rs run` で、エミュレータ上のフラッシュへの書き込み、実行、defmt のログの表示ができます。
-
-```sh
-mimop run fw.elf --board nucleo-h743zi2 --bmp 2345
-
-# 別の端末で実行
-probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd --chip STM32H743ZITx fw.elf
-```
-
-![probe-rs がエミュレータ上のボードを消去して書き込み、ファームウェアの defmt のログを表示する](assets/demo/probe-rs.gif)
-
-RP2040 での指定方法、watchpoint、humility、カバレッジ、プロファイルは [Inspect and debug](docs/debugging.md) を参照してください。
 
 ## ドキュメント
 
