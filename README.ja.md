@@ -80,7 +80,7 @@ Hello from mimop!
 | MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · | ✅ |
 | TrustZone | · | · | 🟡 | · | · | · | · | · | · | · |
 | GPIO | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| UART | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
+| UART | ✅ | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | 🟡 | ❌ |
 | [SPI](docs/connecting.md#spi-and-i2c-components) | ✅ | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | [I2C](docs/connecting.md#spi-and-i2c-components) | [🟡](docs/mcu.md#atmega328p) | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
@@ -109,8 +109,6 @@ probe-rs 自体が AVR に対応していません。
 Deep sleep は、クロックや電源を止める省電力モードです (STM32 の Stop や Standby など)。
 
 MCU ごとの制限の詳細は [MCU support](docs/mcu.md) を参照してください。
-
-STM32G071、L476、H743/H753 の [USART モデル](docs/mcu.md#serial-interfaces) は半二重通信と RS-485 のドライバー制御に対応しています。Rust API から信号の変化を時刻付きで取得できます。
 
 ### Chip revision と errata
 

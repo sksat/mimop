@@ -235,7 +235,7 @@ reports a broken operating condition.
 
 | | G071 | F103 | F411 / F446 | L476 | H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|
-| **UART**: asynchronous mode, DMA, interrupts | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
+| **UART**: asynchronous mode, DMA, interrupts | ✅ | ✅ | ✅ | ✅ | ✅ |
 | UART flow control (RTS and CTS) | 🟡 | ❌ | ❌ | 🟡 | ✅ |
 | UART synchronous mode, half-duplex | 🟡 | ❌ | ❌ | 🟡 | 🟡 |
 | UART LIN, IrDA, smartcard | 🟡 | ❌ | ❌ | 🟡 | 🟡 |
@@ -256,24 +256,34 @@ reports a broken operating condition.
 | Ethernet | · | · | · | · | ✅ |
 
 The F103, F411 and F446 ignore the UART modes marked ❌. USART3 and USART4 of
-the G071 are not emulated. G071, L476 and H743/H753 share the USART v2 frame
-model. It supports 7–9 bit words, parity, fractional stops, match and mute,
-RTS/CTS, half-duplex and RS-485 DE. LPUART lacks receiver timeout, auto baud,
-LIN, synchronous transfers, IrDA and smartcard. H7 UART4/5/7/8 lack CK and
-smartcard. Synchronous slave mode and NSS control halt on instances that expose them.
-Reserved word lengths, invalid PRESC and OVER8 with BRR bit 3 set also halt.
+the G071 are not emulated.
 
-Use the Rust USART interface for timed input and observation. `push_timed_rx`
-supplies the sender period for auto baud and `push_break` supplies the LIN low
-interval. `observe_wire` and `take_wire_events` expose drive, release, collisions,
-DE, CK and transmitted breaks. A terminal carries payload bytes. UART VCD traces
-synthesized from those bytes cannot verify these events. On H7, enabling the
-observer also drives the mapped TX pad at each transition. Use
-`push_rx_on_pin` to inject on the selected RX pad or the shared TX pad.
-Single-wire collisions use a low-dominant word approximation. Smartcard supports
-timed NACK, retries and guard time. The continuous card clock is not generated.
-IrDA exchanges frames without optical pulses. ONEBIT and majority sampling
-give the same result on a frame input.
+The G071, L476, H743 and H753 model each UART frame as one event, not as separate bits:
+
+| Mode | Support |
+|---|---|
+| 7 to 9 data bits, parity, fractional stop bits, character match, mute mode | ✅ |
+| RS-485 driver enable, receiver timeout, auto baud rate | ✅ |
+| Half-duplex | 🟡 when two devices send at once, the result is a bitwise AND of the words |
+| Synchronous mode | 🟡 master only. Slave mode and NSS control halt |
+| Smartcard | 🟡 NACK, retries and guard time. The card clock is not generated |
+| IrDA | 🟡 frames only, without optical pulses |
+| `ONEBIT` sampling | 🟡 gives the same result as majority sampling |
+
+Some instances lack modes, as on the chip: LPUART has no receiver timeout, auto baud
+rate, LIN, synchronous mode, IrDA or smartcard mode, and UART4, UART5, UART7 and UART8 of
+the H743 and H753 have no clock output or smartcard mode. Reserved word lengths, an
+invalid `PRESC`, and `BRR` bit 3 with `OVER8` set halt the emulator.
+
+A terminal and the UART track of a VCD show only the bytes. To test the other signals,
+use the USART type in Rust:
+
+| Method | Purpose |
+|---|---|
+| `push_timed_rx` | Send a byte with a given bit time, for auto baud rate |
+| `push_break` | Hold the line low, for LIN |
+| `push_rx_on_pin` | Send a byte to the selected RX pin, or to the TX pin in half-duplex mode |
+| `observe_wire`, `take_wire_events` | Record drive, release, collisions, driver enable, clock and breaks |
 
 USB needs a 48 MHz clock from the firmware and uses the embedded full-speed PHY. OTG_FS
 is on PA11 and PA12 with AF10. On the F103, enabling CAN1 and USB together halts because
