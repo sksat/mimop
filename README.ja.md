@@ -241,6 +241,20 @@ probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd --chip STM32H743ZIT
 
 RP2040 での指定方法、watchpoint、humility、カバレッジ、プロファイルは [Inspect and debug](docs/debugging.md) を参照してください。
 
+## 状態の保存と復元
+
+フラッシュ、RAM、ペリフェラルを含むボード全体の状態を保存し、後でその時点から再開できます。
+起動に時間がかかるファームウェアも、起動直後の状態を保存しておけば、毎回そこから実行できます。
+
+```sh
+mimop run fw.elf --timeout 2s --save-state booted.state
+mimop run --load-state booted.state --timeout 200ms
+```
+
+同じ状態から再開すると、必ず同じ動作になります。不具合が起きる直前の状態を保存しておけば、何度でも再現できます。
+ブラウザクライアントでは、Share から状態を保存し、Firmware から開けます。リンクに含めて共有することもできます。
+詳細は [Save and restore](docs/debugging.md#save-and-restore) を参照してください。
+
 ## ブラウザクライアント
 
 ブラウザクライアントでは、ボードのボタンやピン、外付け部品を操作しながらファームウェアを実行し、端末の出力、レジスタ、メモリを確認できます。
@@ -332,20 +346,6 @@ gtkwave out.vcd
 ![GTKWave の画面。UART の 1 行目のあとに gpio2 と gpio25 が立ち上がり、2 行目が続く](assets/demo/waveform.png)
 
 `uart0_tx` の `ready` が約 0.5 ms で終わるとボタン (`gpio2`) が押され、LED (`gpio25`) が点灯し、`pressed` が続きます。
-
-## 状態の保存と復元
-
-フラッシュ、RAM、ペリフェラルを含むボード全体の状態を保存し、後でその時点から再開できます。
-起動に時間がかかるファームウェアも、起動直後の状態を保存しておけば、毎回そこから実行できます。
-
-```sh
-mimop run fw.elf --timeout 2s --save-state booted.state
-mimop run --load-state booted.state --timeout 200ms
-```
-
-同じ状態から再開すると、必ず同じ動作になります。不具合が起きる直前の状態を保存しておけば、何度でも再現できます。
-ブラウザクライアントでは、Share から状態を保存し、Firmware から開けます。リンクに含めて共有することもできます。
-詳細は [Save and restore](docs/debugging.md#save-and-restore) を参照してください。
 
 ## ドキュメント
 

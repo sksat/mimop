@@ -258,6 +258,20 @@ probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd --chip STM32H743ZIT
 [Inspect and debug](https://github.com/sksat/mimop/blob/main/docs/debugging.md) covers the RP2040 options, watchpoints, humility,
 coverage and profiles.
 
+## Saving and restoring state
+
+mimop can save the whole board, including flash, RAM and peripherals, and continue from
+there later. Save once after a slow boot, and start every experiment from that point:
+
+```sh
+mimop run fw.elf --timeout 2s --save-state booted.state
+mimop run --load-state booted.state --timeout 200ms
+```
+
+The same state always continues in the same way, so a state saved just before a failure
+reproduces it. In the browser, Share saves a snapshot, Firmware opens it, and a link can
+carry one. [Save and restore](https://github.com/sksat/mimop/blob/main/docs/debugging.md#save-and-restore) has the details.
+
 ## Browser client
 
 In the browser client you run firmware while you operate the buttons and pins of
@@ -367,20 +381,6 @@ gtkwave out.vcd
 
 `ready` ends at about 0.5 ms on `uart0_tx`. The button on `gpio2` and the LED on `gpio25`
 then rise, and `pressed` follows.
-
-## Saving and restoring state
-
-mimop can save the whole board, including flash, RAM and peripherals, and continue from
-there later. Save once after a slow boot, and start every experiment from that point:
-
-```sh
-mimop run fw.elf --timeout 2s --save-state booted.state
-mimop run --load-state booted.state --timeout 200ms
-```
-
-The same state always continues in the same way, so a state saved just before a failure
-reproduces it. In the browser, Share saves a snapshot, Firmware opens it, and a link can
-carry one. [Save and restore](https://github.com/sksat/mimop/blob/main/docs/debugging.md#save-and-restore) has the details.
 
 ## Documentation
 
