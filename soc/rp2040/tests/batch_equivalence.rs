@@ -7354,11 +7354,12 @@ proptest! {
  let mut s=parked_loop();
  deep_wait(&mut s,if wfi {0xbf30}else{0xbf20});
  let mut code=vec![0x3001;n];
- code.extend([if wfi{0xbf30}else{0xbf20},0xe7fe]);
+ code.extend([if wfi{0xbf30}else{0xbf20},0xbf20,0xe7fe]);
  load(&code,0x2000_0000,&mut s);
  s.run_until(Tick(64));
  assert!(s.in_deep_sleep());
  let mut b=s.fork().unwrap();
+ let mut s=s.fork().unwrap();
  b.run_until(Tick(end));
  while s.current_tick<Tick(end){s.step_one();}
  assert_same(&s,&b,"sleep");

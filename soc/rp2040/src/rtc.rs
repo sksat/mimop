@@ -188,6 +188,9 @@ impl Default for Rtc {
 }
 
 impl Rtc {
+    pub(crate) fn defer(&mut self, ticks: u64) {
+        self.last_step_tick.0 = self.last_step_tick.0.saturating_add(ticks);
+    }
     /// Reset at the current absolute tick so later enable starts from this epoch.
     pub fn reset_at(&mut self, now: Tick) {
         *self = Self::new();

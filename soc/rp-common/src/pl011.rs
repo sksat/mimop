@@ -190,6 +190,18 @@ const TX_FIFO_SIZE: usize = 32;
 const RX_FIFO_SIZE: usize = 32;
 
 impl Uart {
+    pub fn defer(&mut self, ticks: u64) {
+        if let Some((_, due)) = &mut self.tx_shift {
+            *due = due.saturating_add(ticks);
+        }
+        if let Some(due) = &mut self.rt_due {
+            *due = due.saturating_add(ticks);
+        }
+        for frame in &mut self.rx_pending {
+            frame.due = frame.due.saturating_add(ticks);
+        }
+        self.refresh_wire_state();
+    }
     /// Rebuild wire scheduling caches from restored registers and queues.
     pub fn restore_caches(&mut self) {
         self.refresh_wire_state();

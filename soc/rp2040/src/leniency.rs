@@ -3,6 +3,7 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum Leniency {
+    ClockGate,
     UartFallbackClock,
     TimerWithoutWatchdogTick,
     SysTickWithoutWatchdogTick,
@@ -15,6 +16,9 @@ pub enum Leniency {
 impl Leniency {
     pub fn description(self) -> &'static str {
         match self {
+            Self::ClockGate => {
+                "Only DMA, ADC, PIO, PWM, RTC, TIMER and UART execution gates are modelled. Register access remains available"
+            }
             Self::UartFallbackClock => "UART uses 48 MHz fallback because clk_peri is unavailable",
             Self::TimerWithoutWatchdogTick => {
                 "TIMER and WATCHDOG count at 1 MHz without a configured watchdog tick"
@@ -50,6 +54,7 @@ impl LeniencyBits {
             Leniency::PsmProc0ResetIgnored,
             Leniency::ResetsAccessUngated,
             Leniency::PwmDreqUnmodelled,
+            Leniency::ClockGate,
         ]
         .into_iter()
         .filter(|item| self.has(*item))

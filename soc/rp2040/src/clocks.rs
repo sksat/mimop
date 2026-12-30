@@ -12,11 +12,17 @@ const USB_DIV_INT: u32 = 3 << 8;
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
+    pub(crate) asleep: bool,
+    pub(crate) off: u64,
     #[serde(with = "mimop::state::sorted_u32_map")]
     registers: HashMap<u32, u32>,
 }
 
 impl Clocks {
+    pub(crate) fn select(&mut self, asleep: bool) {
+        self.asleep = asleep;
+        self.off = (!self.read(0xb0)) as u64 | (((!self.read(0xb4) & 0x7fff) as u64) << 32);
+    }
     pub fn new() -> Self {
         Self::default()
     }
@@ -25,6 +31,9 @@ impl Clocks {
     }
     pub fn read(&self, offset: u32) -> u32 {
         match offset {
+            0xb0 | 0xb4 => self.read(offset - if self.asleep { 8 } else { 16 }),
+            0xa0 | 0xa8 => self.registers.get(&offset).copied().unwrap_or(u32::MAX),
+            0xa4 | 0xac => self.registers.get(&offset).copied().unwrap_or(0x7fff) & 0x7fff,
             CLK_USB_DIV => self.registers.get(&offset).copied().unwrap_or(1 << 8),
             0x38 => 1 << (self.read(0x30) & 3),
             0x44 => 1 << (self.read(0x3c) & 1),
@@ -46,6 +55,9 @@ impl Clocks {
         };
         self.registers
             .insert(offset, kind.apply(self.read(offset), value) & mask);
+        if (0xa0..=0xac).contains(&offset) {
+            self.select(self.asleep);
+        }
     }
     pub(crate) fn usb_48mhz(&self, sys: &Pll, usb: &Pll, stable: bool) -> bool {
         const ENABLE: u32 = 1 << 11;

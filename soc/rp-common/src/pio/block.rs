@@ -226,6 +226,12 @@ impl<V: PioVersion> Default for PioCore<V> {
 }
 
 impl<V: PioVersion> PioCore<V> {
+    pub fn defer(&mut self, ticks: u64) {
+        for d in &mut self.sm_next_due {
+            *d = d.saturating_add(ticks);
+        }
+        self.next_due_cached = self.next_due_cached.saturating_add(ticks);
+    }
     /// Rebuild all scheduler and decode caches after loading architectural state.
     pub fn restore_caches(&mut self) {
         self.decoded_cache = cold_decoded_cache();

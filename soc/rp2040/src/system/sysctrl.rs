@@ -257,6 +257,11 @@ pub(super) fn write(
     }
     if Clocks::contains(addr) {
         periph.clocks.write(addr & 0xfff, value, kind);
+        if matches!(addr & 0xfff, 0xa0 | 0xa8) && !value & !0x223026 != 0
+            || matches!(addr & 0xfff, 0xa4 | 0xac) && !value & 0x7c1f != 0
+        {
+            periph.leniency.record(Leniency::ClockGate);
+        }
         periph.update_uart_clock(now);
         periph.schedule_usb(now);
         effects.batch_break = true;

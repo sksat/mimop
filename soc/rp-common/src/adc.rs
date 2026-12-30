@@ -225,6 +225,11 @@ impl Default for Adc {
 }
 
 impl Adc {
+    pub fn defer(&mut self, ticks: u64) {
+        if let Some(t) = &mut self.conv_due {
+            t.0 = t.0.saturating_add(ticks);
+        }
+    }
     /// Package and clock geometry selected at construction.
     pub fn layout(&self) -> AdcLayout {
         self.layout
