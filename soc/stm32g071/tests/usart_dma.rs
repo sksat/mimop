@@ -41,3 +41,24 @@ fn unsupported_request_selected_for_enabled_channel_halts() {
     b.write32(&(), 0x4002_0800, 99).unwrap();
     assert!(b.halt_reason().unwrap().contains("DMAMUX request 99"));
 }
+
+#[test]
+fn usart2_pa0_pa1_flow() {
+    let mut b = Stm32g071Bus::new(None);
+    b.write32(&(), 0x4002103c, 1 << 17).unwrap();
+    {
+        let mut p = b.gpio_mut(PortId::A);
+        p.write(0, 10, !0);
+        p.write(32, 0x11, !0);
+    }
+    b.write32(&(), 0x4000440c, 16).unwrap();
+    b.write32(&(), 0x40004408, 0x700).unwrap();
+    b.write32(&(), 0x40004400, 13).unwrap();
+    b.set_external(PortId::A, 0, Some(true));
+    assert!(b.usart[1].cts_irq());
+    b.usart[1].push_rx(1, Tick(0));
+    b.set_tick(Tick(160));
+    assert_ne!(b.gpio_mut(PortId::A).pad_levels() & 2, 0);
+    b.read32(&(), 0x40004424).unwrap();
+    assert_eq!(b.gpio_mut(PortId::A).pad_levels() & 2, 0);
+}

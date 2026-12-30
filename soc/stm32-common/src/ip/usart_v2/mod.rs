@@ -545,7 +545,11 @@ impl<I: UsartV2Instance> UsartV2<I> {
             return None;
         }
         let mut value = self.r(offset);
-        if offset == reg::ISR && self.cap().flow_control && !self.cts_high {
+        if offset == reg::ISR
+            && self.cap().flow_control
+            && self.r(reg::CR3) & bit::CR3_CTSE != 0
+            && !self.cts_high
+        {
             value |= bit::ISR_CTS;
         }
         Some(value)

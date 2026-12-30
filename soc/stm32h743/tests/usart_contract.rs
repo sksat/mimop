@@ -73,13 +73,55 @@ fn apb2_and_rdr_side_effect() {
     assert_eq!(b.take_unsupported(), None);
 }
 #[test]
-fn unsupported_usart_features() {
-    for (o, v, msg) in [(44, 12, "PRESC")] {
-        let mut b = bus();
-        w(&mut b, R + 0xe8, 1 << 18);
-        w(&mut b, U + o, v);
-        halt(&mut b, msg);
+fn reserved_prescaler_halts() {
+    let mut b = bus();
+    w(&mut b, R + 0xe8, 1 << 18);
+    w(&mut b, U + 44, 12);
+    halt(&mut b, "PRESC");
+}
+
+#[test]
+fn instance_modes() {
+    use mimop_stm32h743::usart::{UsartId::*, bit::*, reg};
+    let b = bus();
+    for id in mimop_stm32h743::usart::UsartId::ALL {
+        let u = b.usart(id);
+        let full = matches!(id, Usart1 | Usart2 | Usart3 | Usart6);
+        assert_eq!(u.writable_mask(reg::CR2) & CR2_CLKEN != 0, full);
+        assert_eq!(u.writable_mask(reg::CR3) & CR3_SCEN != 0, full);
+        assert_eq!(u.writable_mask(reg::RTOR) != 0, id != Lpuart1);
+        assert_ne!(u.writable_mask(reg::CR3) & CR3_HDSEL, 0);
+        assert_ne!(u.writable_mask(reg::CR3) & CR3_DEM, 0);
     }
+}
+
+#[test]
+fn de_releases_after_stop_and_ck_reaches_pd10() {
+    use mimop_stm32h743::gpio::{PinDrive, PortId::D, reg};
+    let mut b = bus();
+    {
+        let mut p = b.gpio_mut(D);
+        p.write(reg::AFRH, 7 << 8 | 7 << 16, !0);
+        p.write(reg::MODER, 2 << 20 | 2 << 24, !0);
+    }
+    w(&mut b, R + 0xe8, 1 << 18);
+    w(&mut b, U + 12, 16);
+    w(&mut b, U + 8, 1 << 14);
+    w(&mut b, U, 9 | 3 << 16);
+    w(&mut b, U + 40, 1);
+    b.sync(Tick(320));
+    assert_eq!(b.gpio(D).drive()[12], PinDrive::High);
+    b.sync(Tick(323));
+    assert_eq!(b.gpio(D).drive()[12], PinDrive::Low);
+    w(&mut b, U, 0);
+    w(&mut b, U + 8, 0);
+    w(&mut b, U + 4, 1 << 11);
+    w(&mut b, U, 9);
+    w(&mut b, U + 40, 1);
+    b.sync(Tick(507));
+    assert_eq!(b.gpio(D).drive()[10], PinDrive::High);
+    b.sync(Tick(515));
+    assert_eq!(b.gpio(D).drive()[10], PinDrive::Low);
 }
 
 #[test]

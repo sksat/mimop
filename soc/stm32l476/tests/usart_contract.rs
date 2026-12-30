@@ -51,3 +51,25 @@ fn lse_frame_and_queued_rx_survive_restore() {
     }
     assert!(b.save_state().unwrap() == s.save_state().unwrap());
 }
+
+#[test]
+fn usart2_pa0_pa1_flow() {
+    use mimop_stm32l476::gpio::PortId::A;
+    let mut s = common::program(&[0xe7fe]);
+    s.cpu_write32(RCC_BASE + 0x58, 1 << 17).unwrap();
+    {
+        let mut p = s.bus_mut().gpio_mut(A);
+        p.write(0, 10, !0);
+        p.write(32, 0x77, !0);
+    }
+    s.cpu_write32(USART2_BASE + 12, 16).unwrap();
+    s.cpu_write32(USART2_BASE + 8, 0x700).unwrap();
+    s.cpu_write32(USART2_BASE, 13).unwrap();
+    s.bus_mut().gpio_mut(A).set_external(0, Some(true));
+    assert!(s.bus().usart(Usart2).cts_irq());
+    s.bus_mut().usart_mut(Usart2).push_rx(1, Tick(0));
+    s.run_until(Tick(161));
+    assert_ne!(s.bus().gpio(A).pad_levels() & 2, 0);
+    s.cpu_read32(USART2_BASE + 36).unwrap();
+    assert_eq!(s.bus().gpio(A).pad_levels() & 2, 0);
+}

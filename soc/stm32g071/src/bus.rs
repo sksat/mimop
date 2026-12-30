@@ -666,15 +666,17 @@ impl Stm32g071Bus {
         self.route_timer_outputs();
         self.pad_dirty = true;
         self.serial.select(&self.gpio);
-        self.sample_pad_inputs();
+        self.sample_timer_inputs();
         if self.adc.trigger() == Some(mimop_stm32_common::ip::tim::trgo::Source::Exti11) {
             self.sample_exti_edges();
         }
+        let mut serial_changed = false;
         for i in 0..self.usart.len() {
             if self.usart[i].sync_with_events(now)
                 || self.usart_events.at(i).is_some_and(|t| t <= now)
             {
                 self.invalidate_usart(i);
+                serial_changed = true;
             }
         }
         if self.rcc.gate(rcc::reg::APBENR2, 20) {
@@ -692,7 +694,9 @@ impl Stm32g071Bus {
             dma_channel::service(self, 0);
             self.timer_requests.clear();
         }
-        self.serial_flow(false);
+        if serial_changed {
+            self.serial_flow(false);
+        }
         self.next_due.set(None);
     }
     fn route_tx(&mut self) {
@@ -793,6 +797,9 @@ impl Stm32g071Bus {
     }
     fn sample_pad_inputs(&mut self) {
         self.serial_flow(false);
+        self.sample_timer_inputs();
+    }
+    fn sample_timer_inputs(&mut self) {
         if !self.timer_pads_configured {
             return;
         }
