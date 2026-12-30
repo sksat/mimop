@@ -14,21 +14,17 @@ pub fn mimop_cli() -> PathBuf {
 }
 
 fn locate_or_build() -> PathBuf {
-    // The test binary lives in target/<profile>/deps/; the CLI is its sibling.
     let test_exe = std::env::current_exe().expect("cannot locate running test binary");
-    let target_dir = test_exe
-        .parent()
-        .and_then(Path::parent)
-        .expect("test binary is not in target/<profile>/deps/");
+    let target_dir =
+        profile_dir(&test_exe).expect("test binary is not in a Cargo target directory");
     let mimop = target_dir.join(format!("mimop{}", std::env::consts::EXE_SUFFIX));
     if !mimop.exists() {
         // A bare `cargo build -p mimop` writes target/debug/mimop, which
         // misses tests built with --release or a custom --profile.
-        let profile_dir = target_dir
+        let profile = target_dir
             .file_name()
             .expect("target profile directory has no name");
-        let args =
-            mimop_build_args(profile_dir).expect("target profile directory name is not UTF-8");
+        let args = mimop_build_args(profile).expect("target profile directory name is not UTF-8");
         // Derive the workspace root from testkit itself, independent of the
         // calling crate and the test harness's current working directory.
         let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -53,6 +49,15 @@ fn locate_or_build() -> PathBuf {
     mimop
 }
 
+/// `target/<profile>/` of a test binary: Cargo puts it below `deps/`, or in
+/// its newer layout below `build/<package>/<hash>/`.
+fn profile_dir(test_exe: &Path) -> Option<&Path> {
+    test_exe
+        .ancestors()
+        .find(|dir| dir.ends_with("deps") || dir.ends_with("build"))?
+        .parent()
+}
+
 /// `cargo` arguments that build `mimop` into `target/<profile_dir>/`,
 /// where `profile_dir` is the directory this test binary was built into.
 ///
@@ -75,8 +80,20 @@ fn mimop_build_args(profile_dir: &OsStr) -> Option<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::mimop_build_args;
+    use super::{mimop_build_args, profile_dir};
     use std::ffi::OsStr;
+    use std::path::Path;
+
+    #[test]
+    fn profile_dir_covers_both_cargo_layouts() {
+        for exe in [
+            "/w/target/ci/deps/e2e-0123",
+            "/w/target/ci/build/mimop/0123/out/e2e-0123",
+        ] {
+            assert_eq!(profile_dir(Path::new(exe)), Some(Path::new("/w/target/ci")));
+        }
+        assert_eq!(profile_dir(Path::new("/usr/bin/e2e")), None);
+    }
 
     /// WF-H: the fallback `mimop` build targets the profile this test binary
     /// was built with, so the binary lands in the directory we look in.

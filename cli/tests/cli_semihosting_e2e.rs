@@ -1,4 +1,4 @@
-use std::{path::PathBuf, process::Command};
+use std::{collections::BTreeMap, path::PathBuf, process::Command};
 
 fn target_installed_for(target: &str) -> bool {
     let output = Command::new("rustc")
@@ -26,6 +26,19 @@ fn output(out: &std::process::Output) -> String {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     )
+}
+
+/// Test name to ELF path, from the `--message-format=json` output of
+/// `cargo test --no-run`. Where Cargo keeps these files is not stable.
+fn test_executables(messages: &[u8]) -> BTreeMap<String, PathBuf> {
+    messages
+        .split(|&byte| byte == b'\n')
+        .filter_map(|line| serde_json::from_slice::<serde_json::Value>(line).ok())
+        .filter_map(|message| {
+            let name = message["target"]["name"].as_str()?;
+            Some((name.into(), message["executable"].as_str()?.into()))
+        })
+        .collect()
 }
 
 fn example(name: &str, board: &str, args: &[&str]) -> std::process::Output {
@@ -122,29 +135,20 @@ fn semihosting_hello_cargo_runner() {
         output(&out)
     );
 
-    let built = example("semihosting-hello", "pico", &["--no-run"]);
+    let built = example(
+        "semihosting-hello",
+        "pico",
+        &["--no-run", "--message-format=json"],
+    );
     assert!(built.status.success(), "{}", output(&built));
-    let deps = example_target("semihosting-hello").join("thumbv6m-none-eabi/debug/deps");
-    let find_elf = |prefix: &str| {
-        std::fs::read_dir(&deps)
-            .unwrap()
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .find(|path| {
-                path.file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with(prefix)
-                    && path.extension().is_none()
-            })
-            .unwrap()
-    };
-    let elf = find_elf("hello-");
-    let fail_elf = find_elf("fail-");
+    let elves = test_executables(&built.stdout);
+    let find_elf = |name: &str| elves[name].clone();
+    let elf = find_elf("hello");
+    let fail_elf = find_elf("fail");
     let bin = env!("CARGO_BIN_EXE_mimop");
-    let exit42_elf = find_elf("exit42-");
-    let halt_elf = find_elf("halt-");
-    let exception_elf = find_elf("exception-");
+    let exit42_elf = find_elf("exit42");
+    let halt_elf = find_elf("halt");
+    let exception_elf = find_elf("exception");
     for board in ["pico", "pico2"] {
         for (elf, code, marker) in [
             (&fail_elf, 1, "intentional failure"),
@@ -348,6 +352,7 @@ fn thumbv8m_cargo_runner() {
     let build = Command::new("cargo")
         .current_dir(&dir)
         .args(["test", "--locked", "--no-run", "--target", target])
+        .arg("--message-format=json")
         .env("CARGO_TARGET_DIR", &target_dir)
         .env(
             "CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUNNER",
@@ -360,25 +365,16 @@ fn thumbv8m_cargo_runner() {
         .output()
         .unwrap();
     assert!(build.status.success(), "{}", output(&build));
-    let deps = target_dir.join(target).join("debug/deps");
+    let elves = test_executables(&build.stdout);
     for board in ["pico2", "xiao-rp2350"] {
-        for (prefix, code) in [("hello-", 0), ("fail-", 1), ("exception-", 0)] {
-            let elf = std::fs::read_dir(&deps)
-                .unwrap()
-                .filter_map(Result::ok)
-                .map(|e| e.path())
-                .find(|p| {
-                    p.file_name().unwrap().to_string_lossy().starts_with(prefix)
-                        && p.extension().is_none()
-                })
-                .unwrap();
+        for (name, code) in [("hello", 0), ("fail", 1), ("exception", 0)] {
             let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
                 .args(["test-runner", "--board", board])
-                .arg(elf)
+                .arg(&elves[name])
                 .output()
                 .unwrap();
             assert_eq!(out.status.code(), Some(code), "{board}: {}", output(&out));
-            if prefix == "exception-" {
+            if name == "exception" {
                 assert!(
                     output(&out).contains("exception handler ran"),
                     "{}",
