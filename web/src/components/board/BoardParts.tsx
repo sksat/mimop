@@ -11,6 +11,8 @@ export interface PinDef {
   pin: number;
   label: string;
   color: PinColor;
+  /** The ADC input that measures this pin through a voltage divider. */
+  adc?: { gpio: number; divider: number };
   /**
    * UI-6: linear MCU pin number for GPIO state lookup, distinct from
    * `pin` (which is the physical header pin number like 1..40 on Pico).
@@ -23,6 +25,7 @@ export interface PinDef {
 
 interface HeaderPinProps {
   pin: PinDef;
+  /** The pin whose ADC channels measure this one, also where the GPIO cannot be driven. */
   analogPin?: number;
   side: "left" | "right";
   gpio?: GpioSnapshot;
@@ -43,11 +46,11 @@ function fitFontSize(fontSize: number, chars: number, width: number) {
   return Math.min(fontSize, width / (chars * CHAR_WIDTH));
 }
 
-export function HeaderPin({ pin: p, analogPin = p.gpio, side, gpio, input, x, y, width, height, fontSize, numberSide, tooltip }: HeaderPinProps) {
+export function HeaderPin({ pin: p, analogPin = p.gpio ?? p.adc?.gpio, side, gpio, input, x, y, width, height, fontSize, numberSide, tooltip }: HeaderPinProps) {
   const mark = headerSignal(useContext(DevicePins), p.label, p.gpio);
   const state = readPinState(gpio, p.gpio);
   const active = state.out && state.oe;
-  const title = [mark?.reason ?? mark?.signal, tooltip, pinTitle(input, p.gpio, p.label)].filter(Boolean).join(" · ");
+  const title = [mark?.reason ?? mark?.signal, tooltip, pinTitle(input, p.gpio ?? analogPin, p.label, p.gpio === undefined)].filter(Boolean).join(" · ");
   const pad = 2;
   const small = fontSize * 0.7;
   const slot = (chars: number) => chars * CHAR_WIDTH * small + pad;
@@ -59,7 +62,8 @@ export function HeaderPin({ pin: p, analogPin = p.gpio, side, gpio, input, x, y,
     if (numberSide === "right") x += numberBox.width + pad;
   }
   const box = { x, y: y - height / 2, width, height, rx: 4 };
-  const millivolts = analogPin === undefined ? undefined : input?.analogByPin?.get(analogPin);
+  const measured = analogPin === undefined ? undefined : input?.analogByPin?.get(analogPin);
+  const millivolts = p.adc && measured !== undefined ? Math.round(measured * p.adc.divider / 100) * 100 : measured;
   const level = pinEnabled(input, p.gpio) ? input?.driven.get(p.gpio!) : undefined;
   const start = x + pad;
   const end = x + width - pad;
@@ -68,7 +72,7 @@ export function HeaderPin({ pin: p, analogPin = p.gpio, side, gpio, input, x, y,
   return (
     <g data-physical={p.pin || undefined} data-pin-label={p.label} data-gpio-active={active || undefined}
       pointerEvents={tooltip ? "all" : undefined}
-      {...pinButtonProps(input, p.gpio, p.label)}>
+      {...pinButtonProps(input, p.gpio ?? analogPin, p.label, p.gpio === undefined)}>
       {title && <title>{title}</title>}
       <rect {...box} fill={PIN_COLORS[p.color]} opacity="1" />
       {active && <rect {...box} className="pico-board-gpio-active" fill="rgba(255, 220, 60, 0.55)"

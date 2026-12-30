@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 import { BoardArea } from "../../workbench/BoardArea";
 import { EMPTY_INPUT_CAPABILITIES } from "../../recording/types";
 
-const input = { enabled: true, driven: new Map(), onDrive: vi.fn(), onAnalog: vi.fn(),
+const input = { enabled: true, driven: new Map(), onDrive: vi.fn(), onAnalog: vi.fn(), analogPins: new Set([26, 27, 28, 29]),
   caps: { ...EMPTY_INPUT_CAPABILITIES, gpioDriveLo: -1, gpioDriveHi: -1, adcChannels: 15 } };
 const props = { input, specs: [], devices: [], gpio: undefined, ledOn: false, ledRgb: undefined };
 
@@ -23,7 +23,7 @@ it("opens without driving and restores focus after switching pins", () => {
   expect(screen.getByRole("slider")).toHaveAccessibleName("ADC3 (VSYS/3) voltage");
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(gp).toHaveFocus();
+  expect(screen.getByRole("button", { name: /^VSYS:/ })).toHaveFocus();
 });
 
 it("puts wired controls behind Drive by hand and excludes B1", () => {
@@ -35,4 +35,25 @@ it("puts wired controls behind Drive by hand and excludes B1", () => {
   expect(screen.getByRole("button", { name: "Release" })).toBeVisible();
   fireEvent.click(document.body);
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("opens the supply voltage input from VSYS", () => {
+  render(<BoardArea board="pico" {...props} input={{ ...input, analogByPin: new Map([[29, 1667]]) }} />);
+  expect(screen.getByText("5 V")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "VSYS: analog input. Open inputs" }));
+  expect(screen.getByRole("dialog", { name: "VSYS" })).toBeVisible();
+  expect(screen.getByRole("slider")).toHaveAccessibleName("ADC3 (VSYS/3) voltage");
+  expect(screen.queryByRole("button", { name: "High" })).toBeNull();
+});
+
+it("sets an ADC pin of the H743 that cannot be driven", () => {
+  const caps = { ...input.caps, gpioDriveLo: 1, gpioDriveHi: 0, adcChannels: 0xffcffffc };
+  const analogPins = new Set([90, 91]);
+  render(<BoardArea board="nucleo-h743zi2" {...props} input={{ ...input, caps, analogPins }} />);
+  fireEvent.click(screen.getByRole("button", { name: /PF10: analog input/ }));
+  const field = screen.getByRole("spinbutton", { name: "A5 (PF10) mV" });
+  fireEvent.change(field, { target: { value: "1650" } });
+  fireEvent.blur(field);
+  expect(input.onAnalog).toHaveBeenCalledWith(26, 1650);
+  expect(screen.queryByRole("button", { name: "High" })).toBeNull();
 });

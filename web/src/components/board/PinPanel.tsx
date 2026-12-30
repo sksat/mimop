@@ -44,7 +44,7 @@ export function PinPanel({ board, input, selection, close, specs, devices, gpio 
   const state = readPinState(gpio, pin);
   const level = input.driven.get(pin);
   const voltage = input.analogByPin?.get(pin);
-  const digital = state.oe ? (state.out ? "High" : "Low") : level === "high" ? "High" : level === "low" ? "Low" : "—";
+  const digital = state.oe ? (state.out ? "High" : "Low") : level === "high" ? "High" : level === "low" ? "Low" : "";
   const wired = specs.flatMap((spec, index) => {
     const mark = headerSignal(devicePins([spec], devices[index] ? [devices[index]] : [], board), label, pin);
     return mark ? [`${spec.split(/[@,]/)[0].toUpperCase()} ${mark.signal}`] : [];
@@ -114,7 +114,7 @@ export function PinPanel({ board, input, selection, close, specs, devices, gpio 
       {pinEnabled(input, pin) && pinLabel(board, pin) && <div className="pin-levels">
         {(["Release", "Low", "High"] as const).map(text => {
           const value = text === "High" ? "high" : text === "Low" ? "low" : "release";
-          return <button key={text} disabled={!input.enabled || input.pending?.has(pin)}
+          return <button key={text} data-level={value} disabled={!input.enabled || input.pending?.has(pin)}
             aria-pressed={(level ?? "release") === value} onClick={() => input.onDrive(pin, value)}>{text}</button>;
         })}
       </div>}

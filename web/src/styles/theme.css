@@ -21,7 +21,10 @@
   --halt-fg:#ffffff;
   --drive:#9c5400;
   --drive-fg:#ffffff;
-  --drive-weak:#f8e4c4;
+  --high:#c2410c;
+  --high-fg:#ffffff;
+  --low:#1d5fa8;
+  --low-fg:#ffffff;
   --dbg:#0c6c7a;
   --dbg-fg:#ffffff;
   --ctl-bg:#e9eaec;
@@ -69,7 +72,10 @@
   --halt-fg:#2b0609;
   --drive:#f2b05e;
   --drive-fg:#2b1802;
-  --drive-weak:#4d3616;
+  --high:#ff9a5c;
+  --high-fg:#331200;
+  --low:#7db7f0;
+  --low-fg:#06203a;
   --dbg:#62cfe0;
   --dbg-fg:#04252b;
   --ctl-bg:#373a3f;

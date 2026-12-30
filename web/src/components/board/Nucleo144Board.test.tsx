@@ -60,8 +60,8 @@ it("shows analog voltages without exposing PF10 as digital GPIO", () => {
   const { container } = render(<Nucleo144Board input={input} />);
   const pf = container.querySelector('[data-pin-label="A5/PF10"]')!;
   expect(pf).not.toHaveAttribute("role");
-  expect(pf.querySelector(".board-adc-badge")).toHaveTextContent("1.650V");
-  expect(container.querySelector('[data-pin-label="A0/PA3"] .board-adc-badge')).toHaveTextContent("0.825V");
+  expect(pf.querySelector(".board-adc-badge")).toHaveTextContent("1.65 V");
+  expect(container.querySelector('[data-pin-label="A0/PA3"] .board-adc-badge')).toHaveTextContent("0.825 V");
   fireEvent.click(screen.getByRole("button", { name: /Show morpho/i }));
-  expect(container.querySelector('[data-pin-label="PF10"] .board-adc-badge')).toHaveTextContent("1.650V");
+  expect(container.querySelector('[data-pin-label="PF10"] .board-adc-badge')).toHaveTextContent("1.65 V");
 });

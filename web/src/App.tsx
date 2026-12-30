@@ -23,7 +23,7 @@ import {
 } from "./boards";
 import { analogLevels, drivenPins, initialRecording } from "./recording/log";
 import type { BoardInputProps } from "./components/board/pinInput";
-import { analogByPin } from "./components/board/adcInput";
+import { analogByPin, analogPins } from "./components/board/adcInput";
 import { useScenarioDraft } from "./hooks/useScenarioDraft";
 import { useEmulatorWorker } from "./hooks/useEmulatorWorker";
 import { useSampleLoader } from "./hooks/useSampleLoader";
@@ -105,6 +105,7 @@ function Workbench({
     driven: drivenPins(emu.recording ?? initialRecording()),
     analog,
     analogByPin: appliedAnalogByPin,
+    analogPins: analogPins(board, emu.inputCaps),
     pending: emu.pendingDrives,
     pendingAnalog: emu.pendingAnalog,
     caps: emu.inputCaps,

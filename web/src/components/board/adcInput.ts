@@ -17,6 +17,11 @@ export function adcChannelGpio(board: Board, channel: number): number | undefine
   return STM32_PROFILES[board]?.adcChannelGpio[channel];
 }
 
+export function analogPins(board: Board, caps: InputCapabilities | undefined): Set<number> {
+  const pins = caps ? adcChannels(caps).map(channel => adcChannelGpio(board, channel)) : [];
+  return new Set(pins.filter(pin => pin !== undefined));
+}
+
 export function analogByPin(board: Board, caps: InputCapabilities | undefined, analog: Map<number, number>): Map<number, number> {
   const byPin = new Map<number, number>();
   if (!caps) return byPin;

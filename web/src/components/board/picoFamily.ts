@@ -100,7 +100,7 @@ export const PICO_LEFT_PINS: BoardConfig["leftPins"] = [
 
 export const PICO_RIGHT_PINS: BoardConfig["rightPins"] = [
   { pin: 40, label: "VBUS", color: "pwr" },
-  { pin: 39, label: "VSYS", color: "pwr" },
+  { pin: 39, label: "VSYS", color: "pwr", adc: { gpio: 29, divider: 3 } },
   { pin: 38, label: "GND", color: "gnd" },
   { pin: 37, label: "3V3_EN", color: "sys" },
   { pin: 36, label: "3V3", color: "pwr" },
