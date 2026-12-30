@@ -12,6 +12,9 @@ pub use crate::ip::serial::TxFrame;
 use mimop::time::Tick;
 use std::collections::VecDeque;
 
+mod timed;
+use timed::Timing;
+pub use timed::WireEvent;
 mod frame;
 pub use frame::route_flow;
 mod registers;
@@ -88,6 +91,7 @@ pub struct UsartV2<I> {
     rx: VecDeque<PendingRx>,
     rx_shift: Option<RxShift>,
     idle_due: Option<Tick>,
+    timing: Option<Box<Timing>>,
     #[serde(skip)]
     unsupported: Option<&'static str>,
 }
@@ -110,6 +114,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             rx: VecDeque::new(),
             rx_shift: None,
             idle_due: None,
+            timing: None,
             unsupported: None,
         }
     }
@@ -252,6 +257,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
         if self.shift.is_some() || !self.clock_enabled || !self.enabled_tx() {
             return;
         }
+        if !self.idle_pending && self.start_break(at) {
+            return;
+        }
         if !self.idle_pending
             && (self.tx_fifo.is_empty() || (self.cts_high && self.r(reg::CR3) & bit::CR3_CTSE != 0))
         {
@@ -315,6 +323,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
         {
             end.0 = end.0.saturating_add(dt);
         }
+        if let Some(w) = self.timing.as_mut() {
+            w.delay(dt);
+        }
         self.discard_missed_starts(now);
         self.now = now;
     }
@@ -339,6 +350,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
             return;
         };
         let r = self.rx.pop_front().unwrap();
+        if let Some(w) = self.timing.as_mut() {
+            w.timeout = None;
+        }
         self.wake_on(bit::WUS_START);
         self.rx_shift = Some(RxShift {
             data: r.data & self.rx_word_mask(),
@@ -349,6 +363,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.refresh();
     }
     fn deliver(&mut self, data: u16, errors: u8) {
+        self.arm_timeout();
         let (data, errors) = self.decode_word(data, errors);
         if !self.accept_word(data) {
             return;
@@ -373,7 +388,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
         if now < self.now {
             return false;
         }
-        if self.rx.is_empty()
+        if self.timing.is_none()
+            && self.rx.is_empty()
             && self.rx_shift.is_none()
             && self.idle_due.is_none()
             && self
@@ -396,7 +412,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 } else {
                     None
                 };
-            let due = [tx, rx, rx_start, self.idle_due]
+            let due = [tx, rx, rx_start, self.idle_due, self.timed_due()]
                 .into_iter()
                 .flatten()
                 .min();
@@ -406,7 +422,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
             }
             serviced = true;
             self.now = t;
+            self.service_timing(t);
             if tx == Some(t) {
+                self.regs[7] &= !bit::ISR_SBKF;
                 let completed = self.shift.take().unwrap();
                 if let Some(data) = completed.data {
                     self.tx.push(TxFrame { data, end: t });
@@ -454,6 +472,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 None
             },
             self.idle_due,
+            self.timed_due(),
         ]
         .into_iter()
         .flatten()
@@ -509,7 +528,14 @@ impl<I: UsartV2Instance> UsartV2<I> {
             }
             reg::ICR => {
                 let clear = written
-                    & (bit::ISR_CMF | 0x1f | bit::ICR_CTSCF | bit::ICR_TCCF | bit::ICR_WUCF);
+                    & (bit::ISR_CMF
+                        | bit::ISR_LBDF
+                        | bit::ISR_RTOF
+                        | bit::ISR_EOBF
+                        | 0x1f
+                        | bit::ICR_CTSCF
+                        | bit::ICR_TCCF
+                        | bit::ICR_WUCF);
                 self.regs[(reg::ISR / 4) as usize] &= !clear;
             }
             reg::RQR => {
@@ -522,8 +548,13 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 if written & 4 != 0 && self.r(reg::CR1) & bit::CR1_MME != 0 {
                     self.regs[7] |= bit::ISR_RWU;
                 }
-                if written & !(4 | bit::RQR_RXFRQ | bit::RQR_TXFRQ) != 0 {
-                    self.unsupported = Some("USART request")
+                if written & 1 != 0 {
+                    self.regs[7] &= !(bit::ISR_ABRF | bit::ISR_ABRE);
+                }
+                if written & 2 != 0 && self.enabled_tx() {
+                    self.regs[7] |= bit::ISR_SBKF;
+                    self.regs[7] &= !bit::ISR_TC;
+                    self.start(now);
                 }
                 self.refresh();
             }
@@ -578,16 +609,10 @@ impl<I: UsartV2Instance> UsartV2<I> {
             Some("smartcard")
         } else if c & bit::CR3_IREN != 0 {
             Some("IrDA")
-        } else if b & bit::CR2_LINEN != 0 {
-            Some("LIN")
         } else if c & bit::CR3_HDSEL != 0 {
             Some("half duplex")
         } else if c & bit::CR3_DEM != 0 {
             Some("RS485 driver enable")
-        } else if b & bit::CR2_ABREN != 0 {
-            Some("auto baud")
-        } else if b & bit::CR2_RTOEN != 0 {
-            Some("receiver timeout")
         } else if !self.cap().flow_control
             && c & (bit::CR3_RTSE | bit::CR3_CTSE | bit::CR3_CTSIE) != 0
         {
@@ -614,6 +639,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             | bit::CR1_FIFOEN
             | bit::CR1_TXFEIE
             | bit::CR1_RXFFIE
+            | 3 << 26
             | bit::CR1_CMIE
             | bit::CR1_MME
             | bit::CR1_WAKE
@@ -621,7 +647,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             != 0
         {
             Some("USART CR1 feature")
-        } else if b & !(0xff0f8010 | bit::CR2_STOP) != 0 {
+        } else if b & !(0xffffc0f0 | bit::CR2_STOP) != 0 {
             Some("USART CR2 feature")
         } else if c & !(bit::CR3_DDRE
             | 1 << 11
@@ -781,6 +807,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
         let s = self.r(reg::ISR);
         self.cts_irq()
             || (a & bit::CR1_TXEIE != 0 && s & bit::ISR_TXE != 0)
+            || (a >> 15 & s & (bit::ISR_RTOF | bit::ISR_EOBF) != 0)
+            || (s & bit::ISR_LBDF != 0 && self.r(reg::CR2) & 64 != 0)
             || (a & bit::CR1_CMIE != 0 && s & bit::ISR_CMF != 0)
             || (a & bit::CR1_TCIE != 0 && s & bit::ISR_TC != 0)
             || (a & bit::CR1_RXNEIE != 0 && s & (bit::ISR_RXNE | bit::ISR_ORE) != 0)

@@ -1,0 +1,183 @@
+use super::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum WireEvent {
+    Break { at: Tick, low: u64 },
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+enum Action {
+    Start(u16, u64),
+    Break(u64),
+    Detect,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(super) struct Timing {
+    pending: VecDeque<(Tick, Action)>,
+    pub timeout: Option<Tick>,
+    #[serde(skip)]
+    trace: Option<Vec<WireEvent>>,
+}
+impl Timing {
+    fn schedule(&mut self, t: Tick, event: Action) {
+        let i = self.pending.partition_point(|(at, _)| *at <= t);
+        self.pending.insert(i, (t, event));
+    }
+    pub fn delay(&mut self, dt: u64) {
+        for t in self
+            .timeout
+            .iter_mut()
+            .chain(self.pending.iter_mut().map(|v| &mut v.0))
+        {
+            t.0 = t.0.saturating_add(dt);
+        }
+    }
+}
+impl<I: UsartV2Instance> UsartV2<I> {
+    fn timing(&mut self) -> &mut Timing {
+        self.timing.get_or_insert_with(Default::default)
+    }
+    pub fn observe_wire(&mut self) {
+        self.timing().trace.get_or_insert_with(Vec::new);
+    }
+    pub fn take_wire_events(&mut self) -> Vec<WireEvent> {
+        self.timing
+            .as_mut()
+            .and_then(|w| w.trace.as_mut())
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+    fn emit(&mut self, event: WireEvent) {
+        if let Some(v) = self.timing.as_mut().and_then(|w| w.trace.as_mut()) {
+            v.push(event);
+        }
+    }
+    pub(super) fn timed_due(&self) -> Option<Tick> {
+        let w = self.timing.as_ref()?;
+        w.pending
+            .front()
+            .map(|v| v.0)
+            .into_iter()
+            .chain(w.timeout)
+            .min()
+    }
+    pub fn push_break(&mut self, at: Tick, low: u64) {
+        let t = at.max(self.now);
+        self.timing().schedule(t, Action::Break(low));
+    }
+    /// Sender period in host ticks, independent of BRR.
+    pub fn push_timed_rx(&mut self, data: u16, period: u64, at: Tick) {
+        let t = at.max(self.now);
+        self.timing().schedule(t, Action::Start(data, period));
+    }
+    fn bit_ticks(&self, n: u64, d: u64) -> u64 {
+        let Some((num, den)) = self.frame_ratio() else {
+            return 0;
+        };
+        let slots = 2 * (1 + self.rx_word_mask().count_ones() as u64)
+            + [2, 1, 4, 3][(self.r(reg::CR2) >> 12 & 3) as usize];
+        let mut id = self.id;
+        id.end_burst(false);
+        id.frame_delay((num / slots).saturating_mul(n), den / 2 * d, false)
+    }
+    pub(super) fn start_break(&mut self, at: Tick) -> bool {
+        if self.regs[7] & bit::ISR_SBKF == 0 {
+            return false;
+        }
+        let low = self.bit_ticks(
+            if self.regs[1] & bit::CR2_LINEN != 0 {
+                13
+            } else {
+                self.rx_word_mask().count_ones() as u64 + 2
+            },
+            1,
+        );
+        if low == 0 {
+            return false;
+        }
+        self.emit(WireEvent::Break { at, low });
+        self.shift = Some(Shift {
+            data: None,
+            end: Tick(at.0.saturating_add(low)),
+        });
+        true
+    }
+    pub(super) fn arm_timeout(&mut self) {
+        if self.regs[1] & bit::CR2_RTOEN != 0 {
+            let duration = self.bit_ticks((self.regs[5] & 0xffffff) as u64, 1);
+            self.timing().timeout = Some(Tick(self.now.0.saturating_add(duration)));
+        }
+    }
+    pub(super) fn service_timing(&mut self, t: Tick) {
+        let Some(w) = self.timing.as_mut() else {
+            return;
+        };
+        if w.timeout == Some(t) {
+            w.timeout = None;
+            if self.enabled_rx() && self.regs[1] & bit::CR2_RTOEN != 0 {
+                self.regs[7] |= bit::ISR_RTOF;
+            }
+        }
+        while self.timing().pending.front().is_some_and(|v| v.0 == t) {
+            match self.timing().pending.pop_front().unwrap().1 {
+                Action::Break(low) if self.enabled_rx() && self.regs[1] & bit::CR2_LINEN != 0 => {
+                    let threshold = self.bit_ticks(10 + ((self.regs[1] >> 5) & 1) as u64, 1);
+                    if threshold != 0 && low >= threshold {
+                        self.timing()
+                            .schedule(Tick(t.0.saturating_add(threshold)), Action::Detect);
+                    }
+                }
+                Action::Detect if self.enabled_rx() => self.regs[7] |= bit::ISR_LBDF,
+                Action::Start(data, period) if self.enabled_rx() => {
+                    if self.regs[1] & bit::CR2_ABREN != 0
+                        && self.regs[7] & bit::ISR_ABRF == 0
+                        && !self.learn_rate(data, period)
+                    {
+                        self.regs[7] |= bit::ISR_ABRE;
+                        continue;
+                    }
+                    self.push_rx(data, t);
+                }
+                _ => {}
+            }
+        }
+    }
+    fn learn_rate(&mut self, data: u16, period: u64) -> bool {
+        let valid = match self.regs[1] >> 21 & 3 {
+            0 => data & 1 != 0,
+            1 => data & 3 == 1,
+            2 => data == 0x7f,
+            _ => data == 0x55,
+        };
+        let over = self.regs[0] & bit::CR1_OVER8 != 0;
+        if !valid || period == 0 {
+            return false;
+        }
+        let mut lo = if over { 8 } else { 16 };
+        let mut hi = if over { 32767 } else { 65535 };
+        let encode = |v| if over { (v & !7) * 2 + (v & 7) } else { v };
+        let old = self.regs[3];
+        self.regs[3] = encode(hi);
+        if self.bit_ticks(1, 1) < period {
+            self.regs[3] = old;
+            return false;
+        }
+        self.regs[3] = encode(lo);
+        if self.bit_ticks(1, 1) > period {
+            self.regs[3] = old;
+            return false;
+        }
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            self.regs[3] = encode(mid);
+            if self.bit_ticks(1, 1) < period {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        self.regs[3] = encode(lo);
+        self.regs[7] = (self.regs[7] & !bit::ISR_ABRE) | bit::ISR_ABRF;
+        true
+    }
+}

@@ -367,11 +367,11 @@ fn hardware_flow_control_requires_opt_in() {
 }
 
 #[test]
-fn cts_edge_has_a_separate_interrupt_source() {
+fn cts_edge_drives_interrupt() {
     let mut u = uart(Id::Flow, 16, 0);
     u.write(reg::CR3, bit::CR3_CTSE | bit::CR3_CTSIE, !0, Tick(0));
     assert!(u.sample_cts(true, Tick(0)));
-    assert!(!u.irq_line());
+    assert!(u.irq_line());
     assert!(u.cts_irq());
     u.write(reg::ICR, bit::ISR_CTSIF, !0, Tick(0));
     assert!(!u.cts_irq());
