@@ -240,7 +240,6 @@ export function ElfLoader({
         ref={inputRef}
         className="elf-file-input"
         type="file"
-        accept=".elf,.bin,.state"
         aria-label="Firmware file"
         disabled={blocked}
         onChange={(event) => {

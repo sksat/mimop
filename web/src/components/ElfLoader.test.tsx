@@ -111,7 +111,6 @@ describe("ElfLoader", () => {
     const button = screen.getByRole("button", { name: "Open file…" });
     fireEvent.click(button);
     expect(click).toHaveBeenCalledOnce();
-    expect(input).toHaveAttribute("accept", ".elf,.bin,.state");
   });
 
   it("keeps Open file focused when loading blocks it", () => {
