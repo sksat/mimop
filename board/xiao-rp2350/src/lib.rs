@@ -16,8 +16,8 @@ pub use mimop_core::time::Tick;
 pub use mimop_rp2350 as rp2350;
 
 use mimop_core::board::{
-    BoardControl, BoardMeta, BoardSystem, GpioSnapshot, LedStates, LoadResult, PinFunction,
-    PinMapping, UartRxAccept,
+    BoardMeta, BoardSystem, GpioSnapshot, LedStates, LoadResult, PinFunction, PinMapping,
+    UartRxAccept,
 };
 use mimop_rp2350::system::{ArchSel, Rp2350System};
 
@@ -206,6 +206,17 @@ impl Default for XiaoRp2350System {
     }
 }
 
+impl mimop_core::board::BoardDebug for XiaoRp2350System {
+    fn profile(&self) -> mimop_core::board::Profile<'_> {
+        mimop_core::board::Profile::Counters(&self.system.profile)
+    }
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
+        self.system.cpu_registers()
+    }
+    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
+        self.system.read_memory_u64(addr, width)
+    }
+}
 impl BoardSystem for XiaoRp2350System {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         self.system.reset_for_load()?;
@@ -290,73 +301,13 @@ impl BoardSystem for XiaoRp2350System {
         150_000_000
     }
 
-    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
-        match index {
-            0 => self.system.periph.uart0.drain_tx(),
-            1 => self.system.periph.uart1.drain_tx(),
-            _ => Vec::new(),
-        }
-    }
-
-    fn led_states(&self) -> LedStates {
-        // Only the yellow user LED on GP25 (active-low) is directly observable.
-        // The onboard WS2812 is a serial pixel on GP22, not three on/off
-        // channels; it is exposed via `neopixel_power_on` / `neopixel_data_high`.
-        LedStates::Single {
-            on: self.led_user_on(),
-        }
-    }
-
-    fn gpio_output_state(&self) -> GpioSnapshot {
-        // Route through the SoC's resolved lo/hi GPIO banks — same wiring as
-        // Pico 2 (both wrap `Rp2350System`). Hi bank bit `i` is placed at u64
-        // bit `32 + i` so consumers can slice `output & (1 << gpio)` uniformly.
-        let lo_out = u64::from(self.system.resolved_gpio.out());
-        let lo_oe = u64::from(self.system.resolved_gpio.oe());
-        let hi_out = u64::from(self.system.resolved_gpio_hi.out() & 0xFFFF) << 32;
-        let hi_oe = u64::from(self.system.resolved_gpio_hi.oe() & 0xFFFF) << 32;
-        GpioSnapshot::<u64> {
-            output: lo_out | hi_out,
-            output_enable: lo_oe | hi_oe,
-            pin_count: 48,
-        }
-    }
-
     fn debug_summary(&self) -> String {
         self.system.debug_summary()
-    }
-
-    fn profile_json(&self) -> String {
-        // Without the `mimop-rp2350/profile` feature all fields are zero;
-        // with it they reflect live activity on the step_one hot path.
-        self.system.profile.to_json()
-    }
-
-    fn dma_snapshot_json(&self) -> String {
-        mimop_rp2350::snapshot::dma_snapshot_json(&self.system)
-    }
-
-    fn pio_snapshot_json(&self) -> String {
-        mimop_rp2350::snapshot::pio_snapshot_json(&self.system)
     }
 
     fn board_name(&self) -> &'static str {
         // Must match the selector string in WebSystem::create.
         "xiao-rp2350"
-    }
-
-    fn snapshot_capabilities_json(&self) -> String {
-        // Same RP2350 peripheral shape as Pico 2; the Web UI sizes its DMA
-        // and PIO tabs from these counts without hard-coding board names.
-        r#"{"dma_channels":16,"pio_blocks":3,"pio_sms_per_block":4}"#.to_string()
-    }
-
-    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
-        self.system.cpu_registers()
-    }
-
-    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
-        self.system.read_memory_u64(addr, width)
     }
 
     fn rtt_capability(&mut self) -> Option<mimop_core::rtt_poller::RttCapability<'_>> {
@@ -369,35 +320,10 @@ impl BoardSystem for XiaoRp2350System {
     }
 }
 
-impl BoardControl for XiaoRp2350System {
-    fn push_uart_rx(&mut self, index: u8, byte: u8) {
-        match index {
-            0 => self.system.periph.uart0.inject_rx(byte),
-            1 => self.system.periph.uart1.inject_rx(byte),
-            _ => {}
-        }
-    }
-
-    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
-        self.system.push_uart_rx_paced(index, byte)
-    }
-    fn push_uart_rx_paced_error(
-        &mut self,
-        index: u8,
-        byte: u8,
-        error: mimop_core::fault::UartLineError,
-    ) -> mimop_core::board::UartRxAccept {
-        self.system.push_uart_rx_paced_error(index, byte, error)
-    }
-
-    fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
-        self.system.set_uart_rx_baud_override(index, baud);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mimop_core::board::{BoardDebug, BoardInput, BoardSignals};
 
     #[test]
     fn load_reset_preserves_variant_and_override() {
@@ -454,7 +380,7 @@ mod tests {
 
     #[test]
     fn cpu_registers_exposes_real_arm_schema() {
-        use mimop_core::board::{BoardSystem, RegValue};
+        use mimop_core::board::{BoardDebug, RegValue};
         let mut sys = XiaoRp2350System::new();
         if let mimop_rp2350::system::CpuCore::Arm(state) = &mut sys.system.core0 {
             state.reg.r[3] = 0xAABB_CCDD;
@@ -491,31 +417,6 @@ mod tests {
         let mut buf = [0u8; 4];
         assert_eq!(cap.memory.read_memory(addr, &mut buf), 4);
         assert_eq!(&buf, b"xiao");
-    }
-
-    #[test]
-    fn profile_json_includes_total_steps_field() {
-        use mimop_core::board::BoardSystem;
-        let sys = XiaoRp2350System::new();
-        let json = sys.profile_json();
-        assert_ne!(json, "{}", "UI-4: stop returning empty dict");
-        assert!(json.contains("total_steps"));
-    }
-
-    #[test]
-    fn snapshot_all_json_reports_xiao_rp2350_board() {
-        use mimop_core::board::BoardSystem;
-        let sys = XiaoRp2350System::new();
-        let json = sys.snapshot_all_json();
-        let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
-
-        assert_eq!(v["board"].as_str(), Some("xiao-rp2350"));
-        assert_eq!(v["schema_version"].as_u64(), Some(1));
-        assert_eq!(v["capabilities"]["dma_channels"].as_u64(), Some(16));
-        assert_eq!(v["capabilities"]["pio_blocks"].as_u64(), Some(3));
-        assert_eq!(v["cpu"]["arch_name"].as_str(), Some("ARMv8-M"));
-        assert_eq!(v["dma"]["channels"].as_array().unwrap().len(), 16);
-        assert_eq!(v["pio"]["blocks"].as_array().unwrap().len(), 3);
     }
 
     /// GPIO count of the RP2350A (QFN-60) — the package the XIAO RP2350
@@ -879,9 +780,30 @@ mod board_io_contract_tests {
 }
 
 impl mimop_core::board_io::BoardInput for XiaoRp2350System {
-    fn framebuffer(&self) -> Option<mimop_core::board_io::Framebuffer<'_>> {
-        self.system.periph.spi_bus.framebuffer()
+    fn push_uart_rx(&mut self, index: u8, byte: u8) {
+        match index {
+            0 => self.system.periph.uart0.inject_rx(byte),
+            1 => self.system.periph.uart1.inject_rx(byte),
+            _ => {}
+        }
     }
+
+    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
+        self.system.push_uart_rx_paced(index, byte)
+    }
+    fn push_uart_rx_paced_error(
+        &mut self,
+        index: u8,
+        byte: u8,
+        error: mimop_core::fault::UartLineError,
+    ) -> mimop_core::board::UartRxAccept {
+        self.system.push_uart_rx_paced_error(index, byte, error)
+    }
+
+    fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
+        self.system.set_uart_rx_baud_override(index, baud);
+    }
+
     fn bus_component_support(&self) -> bool {
         true
     }
@@ -894,9 +816,7 @@ impl mimop_core::board_io::BoardInput for XiaoRp2350System {
             .attach_bus_component(spec)
             .map_err(mimop_core::board_io::InputError::InvalidArgument)
     }
-    fn bus_components(&self) -> Vec<mimop_core::bus_component::BusComponentInfo> {
-        self.system.periph.spi_bus.info()
-    }
+
     fn i2c_transfer(
         &mut self,
         x: mimop_core::board_io::I2cTransfer,
@@ -1021,6 +941,45 @@ impl mimop_core::board_io::BoardInput for XiaoRp2350System {
 }
 
 impl mimop_core::board_io::BoardSignals for XiaoRp2350System {
+    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
+        match index {
+            0 => self.system.periph.uart0.drain_tx(),
+            1 => self.system.periph.uart1.drain_tx(),
+            _ => Vec::new(),
+        }
+    }
+    fn led_states(&self) -> LedStates {
+        // Only the yellow user LED on GP25 (active-low) is directly observable.
+        // The onboard WS2812 is a serial pixel on GP22, not three on/off
+        // channels; it is exposed via `neopixel_power_on` / `neopixel_data_high`.
+        LedStates::Single {
+            on: self.led_user_on(),
+        }
+    }
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        // Route through the SoC's resolved lo/hi GPIO banks — same wiring as
+        // Pico 2 (both wrap `Rp2350System`). Hi bank bit `i` is placed at u64
+        // bit `32 + i` so consumers can slice `output & (1 << gpio)` uniformly.
+        let lo_out = u64::from(self.system.resolved_gpio.out());
+        let lo_oe = u64::from(self.system.resolved_gpio.oe());
+        let hi_out = u64::from(self.system.resolved_gpio_hi.out() & 0xFFFF) << 32;
+        let hi_oe = u64::from(self.system.resolved_gpio_hi.oe() & 0xFFFF) << 32;
+        GpioSnapshot::<u64> {
+            output: lo_out | hi_out,
+            output_enable: lo_oe | hi_oe,
+            pin_count: 48,
+        }
+    }
+    fn framebuffer(&self) -> Option<mimop_core::board_io::Framebuffer<'_>> {
+        self.system.periph.spi_bus.framebuffer()
+    }
+    fn bus_components(&self) -> Vec<mimop_core::bus_component::BusComponentInfo> {
+        self.system
+            .periph
+            .i2c_bus
+            .component_info(&self.system.periph.spi_bus)
+    }
+
     fn gpio_pad_levels(&self) -> Option<u64> {
         let lo = &self.system.resolved_gpio;
         let hi = &self.system.resolved_gpio_hi;
@@ -1073,7 +1032,7 @@ impl mimop_core::board_io::BoardSignals for XiaoRp2350System {
 #[cfg(test)]
 mod board_io_detail_tests {
     use super::*;
-    use mimop_core::board::{BoardControl, BoardSystem};
+    use mimop_core::board::BoardSystem;
     use mimop_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
 
     #[test]
@@ -1097,7 +1056,7 @@ mod board_io_detail_tests {
             (tx.data_bits, tx.parity, tx.stop_bits),
             (8, UartParity::None, 1)
         );
-        BoardControl::set_uart_rx_baud_override(&mut board, 0, Some(9600));
+        BoardInput::set_uart_rx_baud_override(&mut board, 0, Some(9600));
         let rx = board.uart_rx_line_config(0).unwrap();
         assert_eq!(rx.bit_ticks_den, 9600);
         assert_eq!(rx.bit_ticks_num, BoardSystem::sys_clk_hz(&board));

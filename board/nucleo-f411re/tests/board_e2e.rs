@@ -453,7 +453,7 @@ fn firmware_sysresetreq_keeps_external_button_and_host_pin_levels() {
 
 #[test]
 fn routed_rx_immediate_and_paced_and_host_drive_survives_load() {
-    use mimop_core::board::{BoardControl, UartRxAccept};
+    use mimop_core::board::UartRxAccept;
     let Some(elf) = firmware("hello") else {
         return;
     };
@@ -491,7 +491,7 @@ fn routed_rx_immediate_and_paced_and_host_drive_survives_load() {
 
 #[test]
 fn paced_host_rx_between_run_chunks_matches_step_one() {
-    use mimop_core::board::{BoardControl, UartRxAccept};
+    use mimop_core::board::UartRxAccept;
     let Some(elf) = firmware("hello") else {
         return;
     };
@@ -545,7 +545,7 @@ fn paced_host_rx_between_run_chunks_matches_step_one() {
 
 #[test]
 fn paced_rx_keeps_wire_order_across_board_reset() {
-    use mimop_core::board::{BoardControl, UartRxAccept};
+    use mimop_core::board::UartRxAccept;
     let Some(elf) = firmware("hello") else {
         return;
     };

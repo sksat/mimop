@@ -55,3 +55,5 @@ fn firmware_adc_scan_step_run_and_restore_are_equivalent() {
     assert!(!stepped.is_halted(), "{:?}", stepped.halt_reason());
     assert_eq!(buf(&stepped), [1024, 2048, 3072]);
 }
+
+use mimop_core::board::BoardDebug as _;

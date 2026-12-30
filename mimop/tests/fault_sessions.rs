@@ -1,6 +1,6 @@
 use mimop_arduino_uno::ArduinoUnoSystem;
 use mimop_core::{
-    board::{BoardControl, BoardSystem, UartRxAccept},
+    board::{BoardSystem, UartRxAccept},
     board_io::BoardInput,
     fault::UartLineError,
     state::SaveState,

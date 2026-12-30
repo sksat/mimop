@@ -201,36 +201,6 @@ fn run_until_no_circuit_matches_manual_stepping() {
     assert_eq!(fast.led_on(), manual.led_on(), "LED state must match");
 }
 
-/// Pico (RP2040) uses the trait's default `snapshot_all_json`. Because
-/// there's no DMA/PIO exporter on RP2040 today, both sections must stay
-/// at the default `{}` while `board`/`cpu`/`profile` are populated.
-#[test]
-fn snapshot_all_json_reports_pico_board_with_default_dma_pio() {
-    let sys = PicoSystem::new();
-    let json = sys.snapshot_all_json();
-    let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
-
-    assert_eq!(v["board"].as_str(), Some("pico"));
-    assert_eq!(v["schema_version"].as_u64(), Some(1));
-    assert_eq!(v["tick"].as_u64(), Some(0));
-    // RP2040 board profile advertises no DMA/PIO capabilities today.
-    assert_eq!(v["capabilities"], serde_json::json!({}));
-    assert_eq!(v["dma"], serde_json::json!({}));
-    assert_eq!(v["pio"], serde_json::json!({}));
-    // CPU section still fills with the SoC's ARM register schema.
-    let arch = v["cpu"]["arch_name"].as_str().unwrap();
-    assert!(
-        arch.contains("ARM"),
-        "RP2040 CPU arch_name expected to name ARM, got {arch:?}"
-    );
-    let regs = v["cpu"]["registers"].as_array().unwrap();
-    assert!(
-        !regs.is_empty(),
-        "Pico CPU register schema must not be empty"
-    );
-    assert!(v["profile"]["total_steps"].is_number());
-}
-
 #[test]
 fn rtt_capability_advertises_rp2040_window_and_working_memory() {
     use mimop_core::rtt_poller::RttScanRange;
@@ -253,3 +223,5 @@ fn rtt_capability_advertises_rp2040_window_and_working_memory() {
     assert_eq!(cap.memory.read_memory(addr, &mut buf), 4);
     assert_eq!(&buf, b"pico");
 }
+
+use mimop_core::board::BoardSignals as _;

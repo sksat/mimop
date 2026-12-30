@@ -1,5 +1,5 @@
 use mimop_core::{
-    board::{BoardControl, BoardSystem},
+    board::{BoardInput, BoardSystem},
     state::SaveState,
     time::Tick,
 };
@@ -103,3 +103,5 @@ fn freertos_step_prefix_matches_batch() {
         stepped.current_tick()
     );
 }
+
+use mimop_core::board::BoardSignals as _;

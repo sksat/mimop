@@ -150,3 +150,5 @@ fn eth_ping() {
     exercise::<H743zi2>(&elf);
     exercise::<H753zi>(&elf);
 }
+
+use mimop_core::board::BoardSignals as _;

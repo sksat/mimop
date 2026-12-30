@@ -90,3 +90,5 @@ fn firmware_stop_wake_matches_step_one_and_run_until() {
     assert_eq!(count(&stepped), 2);
     assert_eq!(stepped.save_state().unwrap(), batched.save_state().unwrap());
 }
+
+use mimop_core::board::BoardDebug as _;

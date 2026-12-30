@@ -1,12 +1,7 @@
 mod common;
 
 use mimop_blue_pill::BluePillSystem;
-use mimop_core::{
-    board::{BoardControl, BoardSystem},
-    board_io::BoardInput,
-    state::SaveState,
-    time::Tick,
-};
+use mimop_core::{board::BoardSystem, board_io::BoardInput, state::SaveState, time::Tick};
 use mimop_stm32f103::gpio::PortId;
 use mimop_stm32f103::{
     i2c::{I2cComponent, I2cId},

@@ -1,4 +1,4 @@
-use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::board::BoardSystem;
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::state::SaveState;
 use mimop_xiao_rp2350::XiaoRp2350System;

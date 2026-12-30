@@ -1,5 +1,5 @@
 use mimop_core::{
-    board::{BoardControl, BoardSystem},
+    board::BoardSystem,
     board_io::{BoardInput, BoardSignals},
     state::SaveState,
     time::Tick,
@@ -12,7 +12,7 @@ fn host_inputs_round_trip() {
     board.drive_gpio(2, Some(true)).unwrap();
     board.set_button("B1", true).unwrap();
     board.set_adc_voltage(4, 1.234).unwrap();
-    BoardControl::push_uart_rx_paced(&mut board, 0, b'A');
+    BoardInput::push_uart_rx_paced(&mut board, 0, b'A');
     let bytes = board.save_state().unwrap();
     println!("Nucleo-F411RE saved bytes: {}", bytes.len());
     let mut restored = NucleoF411reSystem::new();

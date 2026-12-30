@@ -29,6 +29,33 @@ struct RawRp2040(Rp2040System);
 
 impl mimop_core::board_io::BoardInput for RawRp2040 {}
 
+impl mimop_core::board::BoardDebug for RawRp2040 {
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
+        self.0.cpu_registers()
+    }
+    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
+        self.0.read_memory_u64(addr, width)
+    }
+}
+impl mimop_core::board_io::BoardSignals for RawRp2040 {
+    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
+        match index {
+            0 => self.0.periph.uart0.drain_tx(),
+            1 => self.0.periph.uart1.drain_tx(),
+            _ => Vec::new(),
+        }
+    }
+    fn led_states(&self) -> mimop_core::board::LedStates {
+        mimop_core::board::LedStates::None
+    }
+    fn gpio_output_state(&self) -> mimop_core::board::GpioSnapshot {
+        mimop_core::board::GpioSnapshot {
+            output: u64::from(self.0.resolved_gpio.out()),
+            output_enable: u64::from(self.0.resolved_gpio.oe()),
+            pin_count: 30,
+        }
+    }
+}
 impl BoardSystem for RawRp2040 {
     fn load_elf(&mut self, data: &[u8]) -> Result<mimop_core::board::LoadResult, String> {
         let r = self.0.load_elf(data).map_err(|e| e.to_string())?;
@@ -56,34 +83,9 @@ impl BoardSystem for RawRp2040 {
     fn sys_clk_hz(&self) -> u64 {
         125_000_000
     }
-    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
-        match index {
-            0 => self.0.periph.uart0.drain_tx(),
-            1 => self.0.periph.uart1.drain_tx(),
-            _ => Vec::new(),
-        }
-    }
-    fn led_states(&self) -> mimop_core::board::LedStates {
-        mimop_core::board::LedStates::None
-    }
-    fn gpio_output_state(&self) -> mimop_core::board::GpioSnapshot {
-        mimop_core::board::GpioSnapshot {
-            output: u64::from(self.0.resolved_gpio.out()),
-            output_enable: u64::from(self.0.resolved_gpio.oe()),
-            pin_count: 30,
-        }
-    }
+
     fn debug_summary(&self) -> String {
         String::new()
-    }
-    fn profile_json(&self) -> String {
-        "{}".to_string()
-    }
-    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
-        self.0.cpu_registers()
-    }
-    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
-        self.0.read_memory_u64(addr, width)
     }
 }
 

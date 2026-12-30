@@ -18,7 +18,7 @@ pub mod state;
 mod components;
 use mimop_core::assert_dsl::MemWidth;
 use mimop_core::board::{
-    BoardControl, BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
+    BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
 };
 use mimop_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
@@ -228,6 +228,19 @@ impl Default for BluePillSystem {
     }
 }
 
+impl mimop_core::board::BoardDebug for BluePillSystem {
+    fn profile(&self) -> mimop_core::board::Profile<'_> {
+        mimop_core::board::Profile::Instructions(self.system.executed_instructions())
+    }
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
+        Box::new(self.system.cpu().reg.clone())
+    }
+    fn read_memory(&self, addr: u64, width: MemWidth) -> Option<u64> {
+        self.system
+            .peek(u32::try_from(addr).ok()?, width.byte_count() as usize)
+            .map(u64::from)
+    }
+}
 impl BoardSystem for BluePillSystem {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
@@ -274,45 +287,7 @@ impl BoardSystem for BluePillSystem {
     fn sys_clk_hz(&self) -> u64 {
         u64::from(self.system.sys_clk_hz())
     }
-    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
-        let Some(pins) = UARTS.get(index as usize) else {
-            return Vec::new();
-        };
-        self.system
-            .bus_mut()
-            .take_tx_on_pin(pins.port, pins.tx)
-            .into_iter()
-            .filter_map(|frame| u8::try_from(frame.data).ok())
-            .collect()
-    }
-    fn led_states(&self) -> LedStates {
-        LedStates::Single { on: self.led_on() }
-    }
-    fn gpio_output_state(&self) -> GpioSnapshot {
-        let mut output = 0u64;
-        let mut output_enable = 0u64;
-        for (index, port) in PORTS.into_iter().enumerate() {
-            let gpio = self.system.bus().gpio(port);
-            let odr = gpio.config(gpio_reg::ODR);
-            for pin in 0..16 {
-                if port.capabilities().pads & (1 << pin) != 0
-                    && matches!(gpio.pin_mode(pin), PinMode::OutputGp { .. })
-                {
-                    let bit = 1u64 << (index * 16 + pin);
-                    output_enable |= bit;
-                    if odr & (1 << pin) != 0 {
-                        output |= bit;
-                    }
-                }
-            }
-        }
-        GpioSnapshot {
-            output,
-            output_enable,
-            // The snapshot spans the holes between PB15 and PC13.
-            pin_count: BONDED.ilog2() as u8 + 1,
-        }
-    }
+
     fn debug_summary(&self) -> String {
         format!(
             "{:?} PC={:#010x} tick={} halt={:?}",
@@ -322,23 +297,11 @@ impl BoardSystem for BluePillSystem {
             self.system.halt_reason()
         )
     }
-    fn profile_json(&self) -> String {
-        format!(
-            "{{\"instructions\":{}}}",
-            self.system.executed_instructions()
-        )
-    }
+
     fn board_name(&self) -> &'static str {
         "blue-pill"
     }
-    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
-        Box::new(self.system.cpu().reg.clone())
-    }
-    fn read_memory(&self, addr: u64, width: MemWidth) -> Option<u64> {
-        self.system
-            .peek(u32::try_from(addr).ok()?, width.byte_count() as usize)
-            .map(u64::from)
-    }
+
     fn fault_policy(&self) -> Option<FaultPolicy> {
         Some(self.system.fault_policy())
     }
@@ -415,25 +378,7 @@ impl RttMemory for BluePillSystem {
         count
     }
 }
-impl BoardControl for BluePillSystem {
-    fn push_uart_rx(&mut self, index: u8, byte: u8) {
-        if let Some(pins) = UARTS.get(index as usize) {
-            self.system
-                .inject_rx_on_pin(pins.port, pins.rx, u16::from(byte));
-        }
-    }
-    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
-        self.push_uart_rx_paced_with_error(index, byte, None)
-    }
-    fn push_uart_rx_paced_error(
-        &mut self,
-        index: u8,
-        byte: u8,
-        error: mimop_core::fault::UartLineError,
-    ) -> UartRxAccept {
-        self.push_uart_rx_paced_with_error(index, byte, Some(error))
-    }
-}
+
 impl BluePillSystem {
     fn push_uart_rx_paced_with_error(
         &mut self,
@@ -486,6 +431,24 @@ impl BluePillSystem {
     }
 }
 impl BoardInput for BluePillSystem {
+    fn push_uart_rx(&mut self, index: u8, byte: u8) {
+        if let Some(pins) = UARTS.get(index as usize) {
+            self.system
+                .inject_rx_on_pin(pins.port, pins.rx, u16::from(byte));
+        }
+    }
+    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
+        self.push_uart_rx_paced_with_error(index, byte, None)
+    }
+    fn push_uart_rx_paced_error(
+        &mut self,
+        index: u8,
+        byte: u8,
+        error: mimop_core::fault::UartLineError,
+    ) -> UartRxAccept {
+        self.push_uart_rx_paced_with_error(index, byte, Some(error))
+    }
+
     fn usb(&mut self) -> Option<&mut dyn mimop_core::usb::UsbHost> {
         Some(self.system.bus_mut())
     }
@@ -590,9 +553,6 @@ impl BoardInput for BluePillSystem {
     fn attach_bus_component(&mut self, spec: &BusComponentSpec) -> Result<usize, InputError> {
         self.attach_wired(spec).map_err(InputError::InvalidArgument)
     }
-    fn bus_components(&self) -> Vec<BusComponentInfo> {
-        self.wired_info()
-    }
 
     fn reset(&mut self) -> Result<(), InputError> {
         // The SoC keeps the queued wire input and virtual time across a
@@ -603,6 +563,49 @@ impl BoardInput for BluePillSystem {
     }
 }
 impl BoardSignals for BluePillSystem {
+    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
+        let Some(pins) = UARTS.get(index as usize) else {
+            return Vec::new();
+        };
+        self.system
+            .bus_mut()
+            .take_tx_on_pin(pins.port, pins.tx)
+            .into_iter()
+            .filter_map(|frame| u8::try_from(frame.data).ok())
+            .collect()
+    }
+    fn led_states(&self) -> LedStates {
+        LedStates::Single { on: self.led_on() }
+    }
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        let mut output = 0u64;
+        let mut output_enable = 0u64;
+        for (index, port) in PORTS.into_iter().enumerate() {
+            let gpio = self.system.bus().gpio(port);
+            let odr = gpio.config(gpio_reg::ODR);
+            for pin in 0..16 {
+                if port.capabilities().pads & (1 << pin) != 0
+                    && matches!(gpio.pin_mode(pin), PinMode::OutputGp { .. })
+                {
+                    let bit = 1u64 << (index * 16 + pin);
+                    output_enable |= bit;
+                    if odr & (1 << pin) != 0 {
+                        output |= bit;
+                    }
+                }
+            }
+        }
+        GpioSnapshot {
+            output,
+            output_enable,
+            // The snapshot spans the holes between PB15 and PC13.
+            pin_count: BONDED.ilog2() as u8 + 1,
+        }
+    }
+    fn bus_components(&self) -> Vec<BusComponentInfo> {
+        self.wired_info()
+    }
+
     fn gpio_pad_levels(&self) -> Option<u64> {
         Some(
             PORTS

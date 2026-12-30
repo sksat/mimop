@@ -1,5 +1,4 @@
 use mimop_core::assert_dsl::MemWidth;
-use mimop_core::board::BoardSystem;
 use mimop_core::board_io::BoardInput;
 use mimop_core::debug::{BreakpointId, DebugTarget};
 use mimop_core::state::SaveState;
@@ -617,3 +616,5 @@ fn every_firmware_starts_from_reset() {
         board_diff::replay(&cfg, start, &[Op::Run(1_000)]);
     }
 }
+
+use mimop_core::board::BoardDebug as _;

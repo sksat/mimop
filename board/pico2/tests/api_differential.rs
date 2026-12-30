@@ -229,7 +229,7 @@ fn dma_active_paths() {
         (0, 0, 0, 0)
     );
     let dma: serde_json::Value =
-        serde_json::from_str(&mimop_core::board::BoardSystem::dma_snapshot_json(&r.fast)).unwrap();
+        serde_json::from_str(&mimop_rp2350::snapshot::dma_snapshot_json(r.fast.soc())).unwrap();
     assert_eq!(dma["channels"][0]["busy"], true);
     // UART DR writes escape the inline-DMA window; there is no escape counter.
     let uart = board_diff::replay(

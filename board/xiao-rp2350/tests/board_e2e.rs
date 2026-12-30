@@ -162,3 +162,7 @@ fn load_elf_fully_resets_board_state() {
         "GPIO state must reset on reload"
     );
 }
+
+use mimop_core::board::BoardDebug as _;
+
+use mimop_core::board::BoardSignals as _;

@@ -721,3 +721,5 @@ fn adc_dma() {
         );
     }
 }
+
+use mimop_core::board::BoardSignals as _;

@@ -35,7 +35,7 @@ fn resume_mid_frame_and_mid_blink() {
 #[test]
 fn three_independent_uart_wires_survive_restore() {
     use mimop_core::{
-        board::{BoardControl, UartRxAccept},
+        board::UartRxAccept,
         board_io::{BoardInput, BoardSignals},
     };
     use mimop_stm32f103::memory_map::{USART1_BASE, USART2_BASE, USART3_BASE};

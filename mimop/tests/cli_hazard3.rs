@@ -31,3 +31,5 @@ fn pico2_uart_and_trace() {
         "{out:?}"
     );
 }
+
+use mimop_core::board::BoardSignals as _;

@@ -91,12 +91,58 @@ pub struct Framebuffer<'a> {
 
 /// Host stimuli applied at the current virtual tick and visible to the next instruction.
 pub trait BoardInput {
+    /// Inject a byte into UART RX. `index` selects the port (same as `drain_uart_tx`).
+    ///
+    /// The byte lands in the RX FIFO immediately and is visible to the very
+    /// next firmware read. This is the deterministic, timing-free path used
+    /// by fixtures and unit tests. Interactive hosts (web worker, CLI
+    /// terminal) should prefer [`Self::push_uart_rx_paced`].
+    fn push_uart_rx(&mut self, _index: u8, _byte: u8) {}
+
+    /// Inject a byte into UART RX *at the configured line rate* (WF-E).
+    ///
+    /// The byte is placed on the peripheral's virtual RX wire and arrives in
+    /// the RX FIFO one frame time later, computed from the baud registers the
+    /// firmware programmed. Bytes pushed back-to-back are spaced one frame
+    /// apart, so a bulk paste is delivered at the emulated line rate instead
+    /// of all at once — all in virtual time, with no wall-clock involvement.
+    ///
+    /// The default implementation falls back to the immediate
+    /// [`Self::push_uart_rx`], so boards without a paced model keep working.
+    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
+        self.push_uart_rx(index, byte);
+        UartRxAccept::Accepted { due_tick: None }
+    }
+
+    fn push_uart_rx_paced_error(
+        &mut self,
+        _index: u8,
+        _byte: u8,
+        _error: crate::fault::UartLineError,
+    ) -> UartRxAccept {
+        UartRxAccept::UnsupportedError
+    }
+
+    /// Pin UART `index`'s paced RX arrival rate to `baud`, ignoring whatever
+    /// the firmware programmed (`None` restores register-derived pacing).
+    ///
+    /// Intended for fixtures and deterministic replay, where the arrival
+    /// cadence belongs to the scenario rather than to the firmware. Boards
+    /// without a paced UART model ignore it (the default implementation).
+    ///
+    /// The override lives in peripheral state, and whether it survives
+    /// [`crate::board::Board::load_elf`] is **board-dependent**: the RP2350 boards
+    /// and Arduino UNO replace the whole SoC there (so the override is
+    /// lost), while the RP2040 boards load into the existing one (so it
+    /// persists). The web bridge reconstructs for every board. Rather than
+    /// rely on which side a board falls on, **set the override after
+    /// loading firmware, not before.**
+    fn set_uart_rx_baud_override(&mut self, _index: u8, _baud: Option<u32>) {}
+
     fn button_gpio_mask(&self) -> u64 {
         0
     }
-    fn framebuffer(&self) -> Option<Framebuffer<'_>> {
-        None
-    }
+
     fn i2c_transfer(&mut self, _transfer: I2cTransfer) -> Result<(), InputError> {
         Err(InputError::Unsupported("I2C master input".into()))
     }
@@ -118,9 +164,7 @@ pub trait BoardInput {
     fn attach_bus_component(&mut self, _spec: &BusComponentSpec) -> Result<usize, InputError> {
         Err(InputError::Unsupported("SPI/I2C components".into()))
     }
-    fn bus_components(&self) -> Vec<BusComponentInfo> {
-        Vec::new()
-    }
+
     fn fault_capabilities(&self) -> FaultCapabilities {
         FaultCapabilities::default()
     }
@@ -180,7 +224,36 @@ pub fn default_pin_by_name(name: &str) -> Option<u8> {
 }
 
 /// Sampled board signals; the GPIO drive is only the host stimulus layer.
+use crate::board::{GpioSnapshot, LedStates, UartRxAccept};
 pub trait BoardSignals {
+    /// Drain UART TX buffer. `index` selects the port.
+    /// RP2040: 0=UART0, 1=UART1. ATmega328P: 0=USART0.
+    /// Out-of-range index returns an empty Vec.
+    fn drain_uart_tx(&mut self, _index: u8) -> Vec<u8> {
+        Vec::new()
+    }
+
+    /// Query LED states. Board-dependent LED configuration.
+    fn led_states(&self) -> LedStates {
+        LedStates::None
+    }
+
+    /// GPIO output state snapshot (MCU pin number basis).
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        GpioSnapshot {
+            output: 0,
+            output_enable: 0,
+            pin_count: 0,
+        }
+    }
+
+    fn framebuffer(&self) -> Option<Framebuffer<'_>> {
+        None
+    }
+    fn bus_components(&self) -> Vec<BusComponentInfo> {
+        Vec::new()
+    }
+
     /// Effective pad levels after output enable and external input resolution.
     fn gpio_pad_levels(&self) -> Option<u64> {
         None

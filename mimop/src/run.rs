@@ -7,7 +7,6 @@ use clap::{Args, ValueEnum};
 use mimop_arduino_uno::ArduinoUnoSystem;
 use mimop_blue_pill::BluePillSystem;
 use mimop_components::component::ComponentSpec;
-use mimop_core::board::BoardControl as BoardControlTrait;
 use mimop_core::board::BoardSystem as BoardSystemTrait;
 use mimop_core::board::Registers;
 use mimop_core::board::{FaultPolicy, LockupReport, MmioPolicy, OpLimitPolicy};
@@ -498,7 +497,7 @@ pub struct RunResult {
     pub lockup: Option<LockupReport>,
 }
 
-/// CLI-local board abstraction. Extends core BoardSystem + BoardControl
+/// CLI-local board abstraction. Extends core BoardSystem + BoardInput
 /// with CLI-specific capabilities. Default implementations handle the
 /// common case (no GPIO components, no RP2040 SoC access).
 ///
@@ -509,9 +508,7 @@ fn describe_leniencies(items: impl IntoIterator<Item = &'static str>) -> Vec<&'s
     items.into_iter().collect()
 }
 
-pub(crate) trait CliBoard:
-    BoardSystemTrait + BoardControlTrait + BoardInput + BoardSignals + SaveState
-{
+pub(crate) trait CliBoard: BoardSystemTrait + BoardInput + BoardSignals + SaveState {
     fn enable_led_events(&mut self) {}
     fn idle_deadline(&self) -> Option<u64> {
         None
@@ -585,7 +582,7 @@ pub(crate) trait CliBoard:
         components: Vec<ComponentInfo>,
         uart_tx: [Vec<u8>; 8],
     ) -> RunResult {
-        let gpio = BoardSystemTrait::gpio_output_state(self);
+        let gpio = BoardSignals::gpio_output_state(self);
         RunResult {
             uart0_tx: uart_tx[0].clone(),
             uart_counts: [uart_tx[0].len(), uart_tx[1].len()],
@@ -594,7 +591,7 @@ pub(crate) trait CliBoard:
             halted: BoardSystemTrait::is_halted(self),
             halt_reason: BoardSystemTrait::halt_reason(self).map(|s| s.to_string()),
             final_tick: BoardSystemTrait::current_tick(self),
-            registers: BoardSystemTrait::cpu_registers(self),
+            registers: mimop_core::board::BoardDebug::cpu_registers(self),
             components,
             profile: self.profile_counters(),
             lockup: BoardSystemTrait::lockup_report(self),

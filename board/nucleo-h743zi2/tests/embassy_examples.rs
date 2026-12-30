@@ -1,5 +1,5 @@
 use mimop_core::{
-    board::{BoardControl, BoardSystem},
+    board::BoardSystem,
     board_io::BoardInput,
     defmt_bridge::DefmtDecoder,
     rtt_poller::{RttPoller, RttPollerConfig},

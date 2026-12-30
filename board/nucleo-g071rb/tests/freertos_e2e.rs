@@ -86,3 +86,5 @@ fn freertos_step_prefix_matches_batch() {
     batch.run_until(Tick(200_000));
     assert_eq!(stepped.snapshot(), batch.snapshot());
 }
+
+use mimop_core::board::BoardSignals as _;

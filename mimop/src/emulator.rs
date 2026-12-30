@@ -2,7 +2,7 @@
 use crate::{InputError, RunReport, Signal, Tick, web_json};
 use mimop_components::component::{ComponentSpec, attach_components};
 use mimop_core::{
-    board::{BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult},
+    board::{BoardSystem, GpioSnapshot, LedStates, LoadResult},
     board_io::{BoardInput, BoardSignals},
     bus_component::BusComponentInfo,
     state::{self, SaveState, firmware_fingerprint},
@@ -109,23 +109,12 @@ impl From<Failure> for RunError {
 /// Built-in boards support state snapshots and firmware provenance.
 #[doc(hidden)]
 pub trait BuiltinBoard:
-    BoardSystem
-    + BoardControl
-    + BoardInput
-    + BoardSignals
-    + SaveState
-    + web_json::WebFirmwareFingerprint
+    BoardSystem + BoardInput + BoardSignals + SaveState + web_json::WebFirmwareFingerprint
 {
     fn fingerprint(&mut self, bytes: &[u8]);
 }
-impl<
-    T: BoardSystem
-        + BoardControl
-        + BoardInput
-        + BoardSignals
-        + SaveState
-        + web_json::WebFirmwareFingerprint,
-> BuiltinBoard for T
+impl<T: BoardSystem + BoardInput + BoardSignals + SaveState + web_json::WebFirmwareFingerprint>
+    BuiltinBoard for T
 {
     fn fingerprint(&mut self, bytes: &[u8]) {
         self.set_web_fingerprint(Some(firmware_fingerprint(bytes)))
@@ -222,7 +211,7 @@ impl Emulator {
         make: F,
     ) -> Result<Emulator<B>, BuildError>
     where
-        B: BoardSystem + BoardControl + BoardInput + BoardSignals + 'static,
+        B: BoardSystem + BoardInput + BoardSignals + 'static,
         F: Fn() -> Result<B, BuildError> + 'static,
     {
         Emulator::build(
@@ -233,7 +222,7 @@ impl Emulator {
     }
 }
 
-impl<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Emulator<B> {
+impl<B: BoardSystem + BoardInput + BoardSignals + ?Sized> Emulator<B> {
     fn build(
         name: String,
         make: Factory<B>,

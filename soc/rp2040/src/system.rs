@@ -6142,9 +6142,9 @@ impl Rp2040System {
     }
 
     /// Queue a byte on UART `index`'s RX wire, paced at the firmware-
-    /// programmed baud rate (WF-E). See [`BoardControl::push_uart_rx_paced`].
+    /// programmed baud rate (WF-E). See [`BoardInput::push_uart_rx_paced`].
     ///
-    /// [`BoardControl::push_uart_rx_paced`]: mimop_core::board::BoardControl::push_uart_rx_paced
+    /// [`BoardInput::push_uart_rx_paced`]: mimop_core::board::BoardInput::push_uart_rx_paced
     pub fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
         let now = self.current_tick.0;
         self.periph.refresh_uart_clock_if_due(now);

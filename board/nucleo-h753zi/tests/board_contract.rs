@@ -1,4 +1,4 @@
-use mimop_core::board::BoardControl;
+use mimop_core::board::BoardInput;
 use mimop_core::board::BoardSystem;
 #[test]
 fn uart0_double_buffer_idle_and_dma_reply() {
@@ -54,3 +54,5 @@ fn uart0_double_buffer_idle_and_dma_reply() {
     b.run_until(Tick(14000));
     assert_eq!(b.drain_uart_tx(0), b"abcdef");
 }
+
+use mimop_core::board::BoardSignals as _;

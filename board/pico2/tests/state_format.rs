@@ -112,3 +112,5 @@ fn hazard3_fixture_continues() {
         Some(mimop_core::board::RegValue::U32(42))
     );
 }
+
+use mimop_core::board::BoardDebug as _;

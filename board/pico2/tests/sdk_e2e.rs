@@ -160,3 +160,5 @@ fn sdk_hello_timer_full() {
     let elapsed_us = board.current_tick().0 / TICKS_PER_US;
     assert!(elapsed_us.abs_diff(STARTUP_US + 12_000_000) < 5_000);
 }
+
+use mimop_core::board::BoardSignals as _;

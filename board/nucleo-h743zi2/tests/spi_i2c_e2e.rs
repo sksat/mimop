@@ -293,3 +293,5 @@ fn reload_drops_wired_components() {
         .unwrap();
     assert_eq!(b.bus_components().len(), 1);
 }
+
+use mimop_core::board::BoardSignals as _;

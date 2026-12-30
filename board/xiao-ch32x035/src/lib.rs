@@ -76,6 +76,15 @@ impl XiaoCh32x035System {
     }
 }
 
+impl mimop_core::board::BoardDebug for XiaoCh32x035System {
+    fn cpu_registers(&self) -> Box<dyn Registers> {
+        Box::new(registers::Rv32(self.soc.hart.x, self.soc.hart.pc))
+    }
+    fn read_memory(&self, addr: u64, width: MemWidth) -> Option<u64> {
+        self.soc
+            .peek(addr.try_into().ok()?, width.byte_count() as usize)
+    }
+}
 impl BoardSystem for XiaoCh32x035System {
     fn board_name(&self) -> &'static str {
         ID
@@ -124,43 +133,11 @@ impl BoardSystem for XiaoCh32x035System {
         48_000_000
     }
 
-    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
-        if index == 0 {
-            std::mem::take(&mut self.io.console.output)
-        } else {
-            vec![]
-        }
-    }
-
-    fn led_states(&self) -> LedStates {
-        let p = self.soc.pad(A, 4).unwrap();
-        LedStates::Single {
-            on: p.output_enabled && !p.high,
-        }
-    }
-
-    fn gpio_output_state(&self) -> GpioSnapshot {
-        self.pins()
-    }
-
     fn debug_summary(&self) -> String {
         format!(
             "CH32X035 PC={:#010x} tick={}",
             self.soc.hart.pc, self.soc.now
         )
-    }
-
-    fn profile_json(&self) -> String {
-        "{}".into()
-    }
-
-    fn cpu_registers(&self) -> Box<dyn Registers> {
-        Box::new(registers::Rv32(self.soc.hart.x, self.soc.hart.pc))
-    }
-
-    fn read_memory(&self, addr: u64, width: MemWidth) -> Option<u64> {
-        self.soc
-            .peek(addr.try_into().ok()?, width.byte_count() as usize)
     }
 
     fn set_mmio_policy(&mut self, p: MmioPolicy) -> Result<(), String> {

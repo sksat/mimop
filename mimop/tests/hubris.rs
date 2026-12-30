@@ -506,3 +506,5 @@ fn kernel_tests<M: Model>(elf: &[u8], zip: &std::path::Path) -> Result<(), Faile
         Err(failures.join("\n").into())
     }
 }
+
+use mimop_core::board::BoardDebug as _;

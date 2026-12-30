@@ -23,7 +23,7 @@ use crate::{
 };
 use mimop_core::assert_dsl::MemWidth;
 use mimop_core::board::{
-    BoardControl, BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
+    BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
 };
 use mimop_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
@@ -203,6 +203,19 @@ impl<B: NucleoProfile> Default for Nucleo64F4<B> {
     }
 }
 
+impl<B: NucleoProfile> mimop_core::board::BoardDebug for Nucleo64F4<B> {
+    fn profile(&self) -> mimop_core::board::Profile<'_> {
+        mimop_core::board::Profile::Instructions(self.system.executed_instructions())
+    }
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
+        Box::new(self.system.cpu().reg.clone())
+    }
+    fn read_memory(&self, addr: u64, width: MemWidth) -> Option<u64> {
+        self.system
+            .peek(u32::try_from(addr).ok()?, width.byte_count() as usize)
+            .map(u64::from)
+    }
+}
 impl<B: NucleoProfile> BoardSystem for Nucleo64F4<B> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let policy = self.system.fault_policy();
@@ -256,43 +269,7 @@ impl<B: NucleoProfile> BoardSystem for Nucleo64F4<B> {
     fn sys_clk_hz(&self) -> u64 {
         u64::from(self.system.sys_clk_hz())
     }
-    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
-        if index != 0 {
-            return Vec::new();
-        }
-        self.system
-            .bus_mut()
-            .take_tx_on_pin(PortId::A, 2)
-            .into_iter()
-            .filter_map(|frame| u8::try_from(frame.data).ok())
-            .collect()
-    }
-    fn led_states(&self) -> LedStates {
-        LedStates::Single { on: self.led_on() }
-    }
-    fn gpio_output_state(&self) -> GpioSnapshot {
-        let mut output = 0u64;
-        let mut output_enable = 0u64;
-        for (index, port) in PORTS.into_iter().enumerate() {
-            let gpio = self.system.bus().gpio(port);
-            let moder = gpio.config(gpio_reg::MODER);
-            let odr = gpio.config(gpio_reg::ODR);
-            for pin in 0..16 {
-                if (moder >> (pin * 2)) & 3 == 1 {
-                    let bit = 1u64 << (index * 16 + pin);
-                    output_enable |= bit;
-                    if odr & (1 << pin) != 0 {
-                        output |= bit;
-                    }
-                }
-            }
-        }
-        GpioSnapshot {
-            output,
-            output_enable,
-            pin_count: 64,
-        }
-    }
+
     fn debug_summary(&self) -> String {
         format!(
             "{:?} PC={:#010x} tick={} halt={:?}",
@@ -302,23 +279,11 @@ impl<B: NucleoProfile> BoardSystem for Nucleo64F4<B> {
             self.system.halt_reason()
         )
     }
-    fn profile_json(&self) -> String {
-        format!(
-            "{{\"instructions\":{}}}",
-            self.system.executed_instructions()
-        )
-    }
+
     fn board_name(&self) -> &'static str {
         B::ID
     }
-    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
-        Box::new(self.system.cpu().reg.clone())
-    }
-    fn read_memory(&self, addr: u64, width: MemWidth) -> Option<u64> {
-        self.system
-            .peek(u32::try_from(addr).ok()?, width.byte_count() as usize)
-            .map(u64::from)
-    }
+
     fn fault_policy(&self) -> Option<FaultPolicy> {
         Some(self.system.fault_policy())
     }
@@ -394,24 +359,7 @@ impl<B: NucleoProfile> RttMemory for Nucleo64F4<B> {
         count
     }
 }
-impl<B: NucleoProfile> BoardControl for Nucleo64F4<B> {
-    fn push_uart_rx(&mut self, index: u8, byte: u8) {
-        if index == 0 {
-            self.system.inject_rx_on_pin(PortId::A, 3, u16::from(byte));
-        }
-    }
-    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
-        self.push_uart_rx_paced_with_error(index, byte, None)
-    }
-    fn push_uart_rx_paced_error(
-        &mut self,
-        index: u8,
-        byte: u8,
-        error: mimop_core::fault::UartLineError,
-    ) -> UartRxAccept {
-        self.push_uart_rx_paced_with_error(index, byte, Some(error))
-    }
-}
+
 impl<B: NucleoProfile> Nucleo64F4<B> {
     fn push_uart_rx_paced_with_error(
         &mut self,
@@ -455,6 +403,23 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
     }
 }
 impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
+    fn push_uart_rx(&mut self, index: u8, byte: u8) {
+        if index == 0 {
+            self.system.inject_rx_on_pin(PortId::A, 3, u16::from(byte));
+        }
+    }
+    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
+        self.push_uart_rx_paced_with_error(index, byte, None)
+    }
+    fn push_uart_rx_paced_error(
+        &mut self,
+        index: u8,
+        byte: u8,
+        error: mimop_core::fault::UartLineError,
+    ) -> UartRxAccept {
+        self.push_uart_rx_paced_with_error(index, byte, Some(error))
+    }
+
     fn usb(&mut self) -> Option<&mut dyn mimop_core::usb::UsbHost> {
         self.system.bus_mut().usb_connector()
     }
@@ -464,9 +429,7 @@ impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
     fn attach_bus_component(&mut self, spec: &BusComponentSpec) -> Result<usize, InputError> {
         self.attach_wired(spec).map_err(InputError::InvalidArgument)
     }
-    fn bus_components(&self) -> Vec<BusComponentInfo> {
-        self.wired_info()
-    }
+
     fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
         use mimop_core::fault::UartLineError::{Break, Framing, Noise, Parity};
         mimop_core::fault::FaultCapabilities {
@@ -577,6 +540,47 @@ impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
     }
 }
 impl<B: NucleoProfile> BoardSignals for Nucleo64F4<B> {
+    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
+        if index != 0 {
+            return Vec::new();
+        }
+        self.system
+            .bus_mut()
+            .take_tx_on_pin(PortId::A, 2)
+            .into_iter()
+            .filter_map(|frame| u8::try_from(frame.data).ok())
+            .collect()
+    }
+    fn led_states(&self) -> LedStates {
+        LedStates::Single { on: self.led_on() }
+    }
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        let mut output = 0u64;
+        let mut output_enable = 0u64;
+        for (index, port) in PORTS.into_iter().enumerate() {
+            let gpio = self.system.bus().gpio(port);
+            let moder = gpio.config(gpio_reg::MODER);
+            let odr = gpio.config(gpio_reg::ODR);
+            for pin in 0..16 {
+                if (moder >> (pin * 2)) & 3 == 1 {
+                    let bit = 1u64 << (index * 16 + pin);
+                    output_enable |= bit;
+                    if odr & (1 << pin) != 0 {
+                        output |= bit;
+                    }
+                }
+            }
+        }
+        GpioSnapshot {
+            output,
+            output_enable,
+            pin_count: 64,
+        }
+    }
+    fn bus_components(&self) -> Vec<BusComponentInfo> {
+        self.wired_info()
+    }
+
     fn gpio_pad_levels(&self) -> Option<u64> {
         Some(
             PORTS

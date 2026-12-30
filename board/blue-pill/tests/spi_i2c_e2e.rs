@@ -316,3 +316,5 @@ fn losing_sda_before_stop_discards_the_page() {
     b.run_until(Tick(20000));
     assert_eq!(b.soc_mut().cpu_read32(0x20000000).unwrap(), 0xffff);
 }
+
+use mimop_core::board::BoardSignals as _;

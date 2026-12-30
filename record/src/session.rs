@@ -16,7 +16,7 @@ use crate::replay::{AppliedLog, InputSchedule};
 use crate::signal::SignalKind;
 use crate::time::Timeline;
 use crate::vcd::writer::VcdWriter;
-use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::board::BoardSystem;
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use std::io::Write;
 use std::sync::Arc;
@@ -177,7 +177,7 @@ impl<'a> Session<'a> {
         })
     }
     /// Apply inputs already due at the current boundary.
-    pub fn apply_due_now<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    pub fn apply_due_now<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
     ) -> Result<(), String> {
@@ -187,9 +187,7 @@ impl<'a> Session<'a> {
     }
 
     /// Apply one scenario request after scheduled inputs at this boundary.
-    pub fn push_scenario_input<
-        B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized,
-    >(
+    pub fn push_scenario_input<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         action: Action,
@@ -205,7 +203,7 @@ impl<'a> Session<'a> {
     }
 
     /// Apply input from an attached program at this boundary.
-    pub fn push_host_input<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    pub fn push_host_input<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         action: Action,
@@ -231,7 +229,7 @@ impl<'a> Session<'a> {
     }
 
     /// Host input with the board's original rejection reason.
-    pub fn input<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    pub fn input<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         action: Action,
@@ -247,7 +245,7 @@ impl<'a> Session<'a> {
         )
     }
 
-    fn push_input<E, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    fn push_input<E, B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         action: Action,
@@ -329,10 +327,7 @@ impl<'a> Session<'a> {
         self.uart_tx_total
     }
     /// Apply tick-zero inputs before writing the VCD initial values.
-    pub fn start_recording<
-        B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized,
-        W: Write + 'a,
-    >(
+    pub fn start_recording<B: BoardSystem + BoardInput + BoardSignals + ?Sized, W: Write + 'a>(
         &mut self,
         board: &mut B,
         writer: W,
@@ -388,7 +383,7 @@ impl<'a> Session<'a> {
             drive: board.external_gpio_drive(),
         }
     }
-    fn apply_due<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    fn apply_due<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
     ) -> Result<bool, String> {
@@ -519,14 +514,14 @@ impl<'a> Session<'a> {
         Ok(())
     }
     /// Execute one board step, including both surrounding input boundaries.
-    pub fn step<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    pub fn step<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
     ) -> Result<bool, String> {
         self.step_inner(board, true, |board, _| Ok(board.step_one()))
     }
     /// Execute one board step while collecting architectural execution events.
-    pub fn step_observed<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    pub fn step_observed<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         obs: &mut dyn mimop_core::exec_observe::ExecObserver,
@@ -540,7 +535,7 @@ impl<'a> Session<'a> {
     }
     /// Step without applying inputs at the new boundary, so an observer can
     /// sample that boundary before applying scheduled and scenario inputs.
-    pub fn step_boundary<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    pub fn step_boundary<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
     ) -> Result<bool, String> {
@@ -553,7 +548,7 @@ impl<'a> Session<'a> {
         step: F,
     ) -> Result<bool, String>
     where
-        B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized,
+        B: BoardSystem + BoardInput + BoardSignals + ?Sized,
         F: FnOnce(&mut B, bool) -> Result<bool, String>,
     {
         let applied = if !board.is_halted() {
@@ -587,7 +582,7 @@ impl<'a> Session<'a> {
         Ok(true)
     }
     /// Advance to a virtual tick limit, stopping early on halt or interruption.
-    pub fn run_until<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    pub fn run_until<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         limit: u64,
@@ -599,7 +594,7 @@ impl<'a> Session<'a> {
     }
 
     /// Like run_until, with a distinct false result for a stalled board.
-    pub fn advance<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    pub fn advance<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         limit: u64,
@@ -658,7 +653,7 @@ impl<'a> Session<'a> {
         Ok(())
     }
     /// Flush synthetic frames and return the applied log and TX tee.
-    pub fn finish<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    pub fn finish<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
         mut self,
         board: &mut B,
     ) -> Result<SessionReport, String> {
@@ -692,9 +687,7 @@ mod tests {
     use super::*;
     use crate::input::{Action, At, EthernetInput, InputEvent, Level, PinRef};
     use crate::pcap::{self, Packet};
-    use mimop_core::board::{
-        BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers,
-    };
+    use mimop_core::board::{BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers};
     use mimop_core::board_io::{
         BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError,
     };
@@ -1311,6 +1304,22 @@ mod tests {
         tx: Vec<u8>,
     }
     impl BoardInput for Fake {
+        fn push_uart_rx(&mut self, _: u8, _: u8) {}
+        fn push_uart_rx_paced(&mut self, port: u8, byte: u8) -> mimop_core::board::UartRxAccept {
+            use mimop_core::board::UartRxAccept;
+            if self
+                .rx
+                .iter()
+                .any(|&(tick, p, _)| tick == self.tick && p == port)
+            {
+                return UartRxAccept::QueueFull {
+                    retry_tick: self.tick + 1,
+                };
+            }
+            self.rx.push((self.tick, port, byte));
+            UartRxAccept::Accepted { due_tick: None }
+        }
+
         fn i2c_transfer(&mut self, x: mimop_core::board_io::I2cTransfer) -> Result<(), InputError> {
             self.i2c.push((self.tick, x));
             Ok(())
@@ -1340,26 +1349,32 @@ mod tests {
         }
     }
     impl BoardSignals for Fake {
+        fn drain_uart_tx(&mut self, _: u8) -> Vec<u8> {
+            std::mem::take(&mut self.tx)
+        }
+        fn led_states(&self) -> LedStates {
+            unimplemented!()
+        }
+        fn gpio_output_state(&self) -> GpioSnapshot {
+            GpioSnapshot {
+                output: 0,
+                output_enable: 0,
+                pin_count: 1,
+            }
+        }
+
         fn external_gpio_drive(&self) -> GpioDrive {
             self.samples.set(self.samples.get() + 1);
             self.drive
         }
     }
-    impl BoardControl for Fake {
-        fn push_uart_rx(&mut self, _: u8, _: u8) {}
-        fn push_uart_rx_paced(&mut self, port: u8, byte: u8) -> mimop_core::board::UartRxAccept {
-            use mimop_core::board::UartRxAccept;
-            if self
-                .rx
-                .iter()
-                .any(|&(tick, p, _)| tick == self.tick && p == port)
-            {
-                return UartRxAccept::QueueFull {
-                    retry_tick: self.tick + 1,
-                };
-            }
-            self.rx.push((self.tick, port, byte));
-            UartRxAccept::Accepted { due_tick: None }
+
+    impl mimop_core::board::BoardDebug for Fake {
+        fn cpu_registers(&self) -> Box<dyn Registers> {
+            unimplemented!()
+        }
+        fn read_memory(&self, _: u64, _: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
+            None
         }
     }
     impl BoardSystem for Fake {
@@ -1432,30 +1447,9 @@ mod tests {
         fn sys_clk_hz(&self) -> u64 {
             self.hz
         }
-        fn drain_uart_tx(&mut self, _: u8) -> Vec<u8> {
-            std::mem::take(&mut self.tx)
-        }
-        fn led_states(&self) -> LedStates {
-            unimplemented!()
-        }
-        fn gpio_output_state(&self) -> GpioSnapshot {
-            GpioSnapshot {
-                output: 0,
-                output_enable: 0,
-                pin_count: 1,
-            }
-        }
+
         fn debug_summary(&self) -> String {
             String::new()
-        }
-        fn profile_json(&self) -> String {
-            String::new()
-        }
-        fn cpu_registers(&self) -> Box<dyn Registers> {
-            unimplemented!()
-        }
-        fn read_memory(&self, _: u64, _: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
-            None
         }
     }
     fn board(halt: u64) -> Fake {

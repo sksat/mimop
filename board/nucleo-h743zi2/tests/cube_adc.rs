@@ -63,3 +63,5 @@ fn cube_adc() {
         b.debug_summary()
     );
 }
+
+use mimop_core::board::BoardSignals as _;

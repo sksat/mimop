@@ -1,5 +1,5 @@
 use mimop_core::assert_dsl::MemWidth;
-use mimop_core::board::{BoardControl, BoardSystem, UartRxAccept};
+use mimop_core::board::{BoardInput, BoardSystem, UartRxAccept};
 use mimop_core::time::Tick;
 use mimop_nucleo_g071rb::NucleoG071rbSystem;
 use mimop_testkit::firmware::build_m0plus_asm;
@@ -37,3 +37,7 @@ fn firmware_dma_tx_irq_and_rx_echo() {
         [(2808, b'D'), (4198, b'M'), (5588, b'O'), (6978, b'K')]
     );
 }
+
+use mimop_core::board::BoardDebug as _;
+
+use mimop_core::board::BoardSignals as _;

@@ -4,7 +4,7 @@ use crate::report::{Failure, FailureKind, ScenarioOutcome, SourceSite};
 use crate::rng::Rng;
 use crate::runner::{BoundaryDriver, Progress, RunConfig, Runner, ScenarioRun};
 use crate::rust_api::Shared;
-use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::board::BoardSystem;
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::ethernet::{FRAME_LENGTH, PushError};
 use mimop_core::fault::{DmaBusErrorKind, Fault, UartLineError};
@@ -797,7 +797,7 @@ impl<'a> TsRun<'a> {
         hook: H,
     ) -> Self
     where
-        B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized,
+        B: BoardSystem + BoardInput + BoardSignals + ?Sized,
         H: FnOnce(&mut Session<'a>, &mut B) -> Result<(), String>,
     {
         Self(ScenarioRun::start_driver(
@@ -808,7 +808,7 @@ impl<'a> TsRun<'a> {
             hook,
         ))
     }
-    pub fn resume<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    pub fn resume<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         max_ticks: u64,
@@ -827,7 +827,7 @@ impl<'a> TsRun<'a> {
     pub fn config(&self) -> RunConfig {
         self.0.config()
     }
-    pub fn finish<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    pub fn finish<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
         self,
         board: &mut B,
     ) -> Result<mimop_record::session::SessionReport, String> {
@@ -835,7 +835,7 @@ impl<'a> TsRun<'a> {
     }
 }
 
-pub fn run_ts<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+pub fn run_ts<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
     board: &mut B,
     config: RunConfig,
     source: &str,
@@ -855,7 +855,7 @@ pub fn run_ts_with_runner<'a, B, H>(
     hook: H,
 ) -> Result<ScenarioOutcome, CompileError>
 where
-    B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized,
+    B: BoardSystem + BoardInput + BoardSignals + ?Sized,
     H: FnOnce(&mut Session<'a>, &mut B) -> Result<(), String>,
 {
     let compiled = compile(source, file_name)?;
@@ -867,7 +867,7 @@ pub fn run_compiled_with_runner<'a, B, H>(
     hook: H,
 ) -> ScenarioOutcome
 where
-    B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized,
+    B: BoardSystem + BoardInput + BoardSignals + ?Sized,
     H: FnOnce(&mut Session<'a>, &mut B) -> Result<(), String>,
 {
     runner.run_driver_with_initial_hook(|shared| JsDriver::new(shared, compiled), hook)

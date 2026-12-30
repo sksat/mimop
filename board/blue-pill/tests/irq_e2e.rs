@@ -1,6 +1,6 @@
 use mimop_blue_pill::BluePillSystem;
 use mimop_core::{
-    board::{BoardControl, BoardSystem, UartRxAccept},
+    board::{BoardSystem, UartRxAccept},
     board_io::{BoardInput, BoardSignals},
     time::Tick,
 };

@@ -1,4 +1,4 @@
-use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::board::BoardSystem;
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::state::{SaveState, StateError};
 use mimop_core::time::Tick;
@@ -10,7 +10,7 @@ fn xiao_host_inputs_survive_restore() {
     board.drive_gpio(3, Some(true)).unwrap();
     board.set_adc_voltage(1, 1.8).unwrap();
     board.set_button("bootsel", true).unwrap();
-    BoardControl::push_uart_rx_paced(&mut board, 0, b'Z');
+    BoardInput::push_uart_rx_paced(&mut board, 0, b'Z');
     let bytes = board.save_state().unwrap();
     let mut restored = XiaoRp2040System::new();
     restored.restore_state(&bytes).unwrap();

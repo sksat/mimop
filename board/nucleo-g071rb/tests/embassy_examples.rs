@@ -1,4 +1,4 @@
-use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::board::BoardSystem;
 use mimop_core::board_io::BoardInput;
 use mimop_core::defmt_bridge::DefmtDecoder;
 use mimop_core::rtt_poller::RttPoller;
@@ -358,3 +358,5 @@ fn embassy_pwm_input_decodes_loopback() {
         &[("decoded_us", uptime_us(decoded))],
     );
 }
+
+use mimop_core::board::BoardSignals as _;

@@ -1,4 +1,4 @@
-use mimop_core::{board::*, board_io::*, state::SaveState, time::Tick};
+use mimop_core::{board::*, state::SaveState, time::Tick};
 use mimop_xiao_ch32x035::XiaoCh32x035System as Board;
 
 fn boot() -> Option<Board> {

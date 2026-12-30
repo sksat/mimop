@@ -478,6 +478,17 @@ impl Default for PicoSystem {
     }
 }
 
+impl mimop_core::board::BoardDebug for PicoSystem {
+    fn profile(&self) -> mimop_core::board::Profile<'_> {
+        mimop_core::board::Profile::Counters(&self.system.profile)
+    }
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
+        self.system.cpu_registers()
+    }
+    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
+        self.system.read_memory_u64(addr, width)
+    }
+}
 impl mimop_core::board::BoardSystem for PicoSystem {
     fn load_elf(&mut self, data: &[u8]) -> Result<mimop_core::board::LoadResult, String> {
         let result = self.system.load_elf(data).map_err(|e| format!("{e:?}"))?;
@@ -558,46 +569,13 @@ impl mimop_core::board::BoardSystem for PicoSystem {
         125_000_000
     }
 
-    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
-        match index {
-            0 => self.system.periph.uart0.drain_tx(),
-            1 => self.system.periph.uart1.drain_tx(),
-            _ => Vec::new(),
-        }
-    }
-
-    fn led_states(&self) -> mimop_core::board::LedStates {
-        mimop_core::board::LedStates::Single { on: self.led_on() }
-    }
-
-    fn gpio_output_state(&self) -> mimop_core::board::GpioSnapshot {
-        mimop_core::board::GpioSnapshot::<u32> {
-            output: self.system.resolved_gpio.out(),
-            output_enable: self.system.resolved_gpio.oe(),
-            pin_count: 30,
-        }
-        .into()
-    }
-
     fn debug_summary(&self) -> String {
         self.system.debug_summary()
-    }
-
-    fn profile_json(&self) -> String {
-        self.system.profile.to_json()
     }
 
     fn board_name(&self) -> &'static str {
         // Must match the selector string in WebSystem::create.
         "pico"
-    }
-
-    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
-        self.system.cpu_registers()
-    }
-
-    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
-        self.system.read_memory_u64(addr, width)
     }
 
     fn rtt_capability(&mut self) -> Option<mimop_core::rtt_poller::RttCapability<'_>> {
@@ -608,32 +586,6 @@ impl mimop_core::board::BoardSystem for PicoSystem {
             scan_range: mimop_core::rtt_poller::RttScanRange::rp2040(),
             memory: &mut self.system,
         })
-    }
-}
-
-impl mimop_core::board::BoardControl for PicoSystem {
-    fn push_uart_rx(&mut self, index: u8, byte: u8) {
-        match index {
-            0 => self.system.periph.uart0.inject_rx(byte),
-            1 => self.system.periph.uart1.inject_rx(byte),
-            _ => {}
-        }
-    }
-
-    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> mimop_core::board::UartRxAccept {
-        self.system.push_uart_rx_paced(index, byte)
-    }
-    fn push_uart_rx_paced_error(
-        &mut self,
-        index: u8,
-        byte: u8,
-        error: mimop_core::fault::UartLineError,
-    ) -> mimop_core::board::UartRxAccept {
-        self.system.push_uart_rx_paced_error(index, byte, error)
-    }
-
-    fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
-        self.system.set_uart_rx_baud_override(index, baud);
     }
 }
 
@@ -705,9 +657,30 @@ impl UsbHost for PicoSystem {
 /// override another high layer, and release samples low without a pull model.
 /// Duplicate circuit button labels resolve to the first component in graph order.
 impl mimop_core::board_io::BoardInput for PicoSystem {
-    fn framebuffer(&self) -> Option<mimop_core::board_io::Framebuffer<'_>> {
-        self.system.periph.spi_bus.framebuffer()
+    fn push_uart_rx(&mut self, index: u8, byte: u8) {
+        match index {
+            0 => self.system.periph.uart0.inject_rx(byte),
+            1 => self.system.periph.uart1.inject_rx(byte),
+            _ => {}
+        }
     }
+
+    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> mimop_core::board::UartRxAccept {
+        self.system.push_uart_rx_paced(index, byte)
+    }
+    fn push_uart_rx_paced_error(
+        &mut self,
+        index: u8,
+        byte: u8,
+        error: mimop_core::fault::UartLineError,
+    ) -> mimop_core::board::UartRxAccept {
+        self.system.push_uart_rx_paced_error(index, byte, error)
+    }
+
+    fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
+        self.system.set_uart_rx_baud_override(index, baud);
+    }
+
     fn bus_component_support(&self) -> bool {
         true
     }
@@ -720,9 +693,7 @@ impl mimop_core::board_io::BoardInput for PicoSystem {
             .attach_bus_component(spec)
             .map_err(mimop_core::board_io::InputError::InvalidArgument)
     }
-    fn bus_components(&self) -> Vec<mimop_core::bus_component::BusComponentInfo> {
-        self.system.periph.spi_bus.info()
-    }
+
     fn i2c_transfer(
         &mut self,
         x: mimop_core::board_io::I2cTransfer,
@@ -884,6 +855,34 @@ impl mimop_core::board_io::BoardInput for PicoSystem {
 }
 
 impl mimop_core::board_io::BoardSignals for PicoSystem {
+    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
+        match index {
+            0 => self.system.periph.uart0.drain_tx(),
+            1 => self.system.periph.uart1.drain_tx(),
+            _ => Vec::new(),
+        }
+    }
+    fn led_states(&self) -> mimop_core::board::LedStates {
+        mimop_core::board::LedStates::Single { on: self.led_on() }
+    }
+    fn gpio_output_state(&self) -> mimop_core::board::GpioSnapshot {
+        mimop_core::board::GpioSnapshot::<u32> {
+            output: self.system.resolved_gpio.out(),
+            output_enable: self.system.resolved_gpio.oe(),
+            pin_count: 30,
+        }
+        .into()
+    }
+    fn framebuffer(&self) -> Option<mimop_core::board_io::Framebuffer<'_>> {
+        self.system.periph.spi_bus.framebuffer()
+    }
+    fn bus_components(&self) -> Vec<mimop_core::bus_component::BusComponentInfo> {
+        self.system
+            .periph
+            .i2c_bus
+            .component_info(&self.system.periph.spi_bus)
+    }
+
     fn gpio_pad_levels(&self) -> Option<u64> {
         Some(u64::from(self.system.pin_levels()))
     }
@@ -915,7 +914,7 @@ impl mimop_core::board_io::BoardSignals for PicoSystem {
 #[cfg(test)]
 mod board_io_detail_tests {
     use super::*;
-    use mimop_core::board::{BoardControl, BoardSystem};
+    use mimop_core::board::BoardSystem;
     use mimop_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
 
     #[test]
@@ -1106,7 +1105,7 @@ mod board_io_detail_tests {
             (tx.data_bits, tx.parity, tx.stop_bits),
             (8, UartParity::None, 1)
         );
-        BoardControl::set_uart_rx_baud_override(&mut board, 0, Some(9600));
+        BoardInput::set_uart_rx_baud_override(&mut board, 0, Some(9600));
         let rx = board.uart_rx_line_config(0).unwrap();
         assert_eq!(rx.bit_ticks_den, 9600);
         assert_eq!(rx.bit_ticks_num, BoardSystem::sys_clk_hz(&board));

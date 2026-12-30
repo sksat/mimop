@@ -84,3 +84,5 @@ fn mpu_loop_stays_unprivileged_in_batches() {
     assert_ne!(soc.peek(0x2000_1000, 4), Some(0));
     assert!(soc.batched_ticks() > 1_900);
 }
+
+use mimop_core::board::BoardSignals as _;

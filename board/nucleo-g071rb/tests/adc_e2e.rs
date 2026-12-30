@@ -44,3 +44,5 @@ fn firmware_continuous_adc_circular_dma_tracks_changed_voltage() {
     assert_eq!(board.read_memory(0x2000_0020, MemWidth::U16), Some(1024));
     assert_eq!(board.read_memory(0x2000_0022, MemWidth::U16), Some(1024));
 }
+
+use mimop_core::board::BoardDebug as _;

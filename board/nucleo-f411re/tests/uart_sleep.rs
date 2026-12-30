@@ -1,5 +1,5 @@
 use mimop_core::{
-    board::{BoardControl, BoardSystem, UartRxAccept},
+    board::{BoardInput, BoardSystem, UartRxAccept},
     fault::UartLineError,
     state::SaveState,
     time::Tick,

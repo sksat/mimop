@@ -1,4 +1,4 @@
-use mimop_core::board::{BoardControl, BoardSystem, LedStates};
+use mimop_core::board::{BoardSystem, LedStates};
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::bus::BusAccessor;
 use mimop_nucleo_h743zi2::NucleoH743zi2System;

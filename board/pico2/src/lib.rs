@@ -10,9 +10,7 @@ pub mod state;
 pub use mimop_core::time::Tick;
 pub use mimop_rp2350 as rp2350;
 
-use mimop_core::board::{
-    BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
-};
+use mimop_core::board::{BoardSystem, GpioSnapshot, LedStates, LoadResult, UartRxAccept};
 use mimop_rp2350::system::{ArchSel, Rp2350System};
 
 /// GPIO25 — onboard LED (same pin as Pico 1).
@@ -106,6 +104,17 @@ impl Default for Pico2System {
     }
 }
 
+impl mimop_core::board::BoardDebug for Pico2System {
+    fn profile(&self) -> mimop_core::board::Profile<'_> {
+        mimop_core::board::Profile::Counters(&self.system.profile)
+    }
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
+        self.system.cpu_registers()
+    }
+    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
+        self.system.read_memory_u64(addr, width)
+    }
+}
 impl BoardSystem for Pico2System {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         self.system.reset_for_load()?;
@@ -190,69 +199,13 @@ impl BoardSystem for Pico2System {
         150_000_000 // 150 MHz
     }
 
-    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
-        match index {
-            0 => self.system.periph.uart0.drain_tx(),
-            1 => self.system.periph.uart1.drain_tx(),
-            _ => Vec::new(),
-        }
-    }
-
-    fn led_states(&self) -> LedStates {
-        LedStates::Single { on: self.led_on() }
-    }
-
-    fn gpio_output_state(&self) -> GpioSnapshot {
-        // slice resolves both lo (GPIO0-31) and hi (GPIO32-47) banks
-        // via FUNCSEL. Combine into a single 48-bit view: hi bank bit `i`
-        // (== GPIO `32 + i`) is placed at bit `32 + i` of the u64 word.
-        let lo_out = u64::from(self.system.resolved_gpio.out());
-        let lo_oe = u64::from(self.system.resolved_gpio.oe());
-        let hi_out = u64::from(self.system.resolved_gpio_hi.out() & 0xFFFF) << 32;
-        let hi_oe = u64::from(self.system.resolved_gpio_hi.oe() & 0xFFFF) << 32;
-        GpioSnapshot::<u64> {
-            output: lo_out | hi_out,
-            output_enable: lo_oe | hi_oe,
-            pin_count: 48,
-        }
-    }
-
     fn debug_summary(&self) -> String {
         self.system.debug_summary()
-    }
-
-    fn profile_json(&self) -> String {
-        // Without the `mimop-rp2350/profile` feature the increments compile
-        // to no-ops, so the JSON is the all-zero baseline; with the feature on
-        // it carries live counts.
-        self.system.profile.to_json()
-    }
-
-    fn dma_snapshot_json(&self) -> String {
-        mimop_rp2350::snapshot::dma_snapshot_json(&self.system)
-    }
-
-    fn pio_snapshot_json(&self) -> String {
-        mimop_rp2350::snapshot::pio_snapshot_json(&self.system)
     }
 
     fn board_name(&self) -> &'static str {
         // Must match the selector string in WebSystem::create.
         "pico2"
-    }
-
-    fn snapshot_capabilities_json(&self) -> String {
-        // Lets the Web UI size its tabs without hard-coding board names.
-        // Keys alphabetical to match the envelope.
-        r#"{"dma_channels":16,"pio_blocks":3,"pio_sms_per_block":4}"#.to_string()
-    }
-
-    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
-        self.system.cpu_registers()
-    }
-
-    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
-        self.system.read_memory_u64(addr, width)
     }
 
     fn rtt_capability(&mut self) -> Option<mimop_core::rtt_poller::RttCapability<'_>> {
@@ -270,35 +223,10 @@ impl BoardSystem for Pico2System {
     }
 }
 
-impl BoardControl for Pico2System {
-    fn push_uart_rx(&mut self, index: u8, byte: u8) {
-        match index {
-            0 => self.system.periph.uart0.inject_rx(byte),
-            1 => self.system.periph.uart1.inject_rx(byte),
-            _ => {}
-        }
-    }
-
-    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
-        self.system.push_uart_rx_paced(index, byte)
-    }
-    fn push_uart_rx_paced_error(
-        &mut self,
-        index: u8,
-        byte: u8,
-        error: mimop_core::fault::UartLineError,
-    ) -> mimop_core::board::UartRxAccept {
-        self.system.push_uart_rx_paced_error(index, byte, error)
-    }
-
-    fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
-        self.system.set_uart_rx_baud_override(index, baud);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mimop_core::board::{BoardDebug, BoardInput, BoardSignals};
 
     #[test]
     fn load_reset_preserves_variant_and_override() {
@@ -371,7 +299,7 @@ mod tests {
 
     #[test]
     fn pico2_cpu_registers_exposes_real_arm_schema() {
-        use mimop_core::board::{BoardSystem, RegValue};
+        use mimop_core::board::{BoardDebug, RegValue};
         let mut sys = Pico2System::new();
         // Seed a few core/FPU registers so we can verify bit-exact pass-through.
         if let mimop_rp2350::system::CpuCore::Arm(state) = &mut sys.system.core0 {
@@ -413,7 +341,6 @@ mod tests {
 
     #[test]
     fn pico2_cpu_registers_riscv_core0() {
-        use mimop_core::board::BoardSystem;
         use mimop_rp2350::system::{Arch, ArchSel};
         let sys = Pico2System::with_arch(ArchSel {
             core0: Arch::RiscV,
@@ -423,125 +350,6 @@ mod tests {
         assert_eq!(regs.arch_name(), "RISC-V Hazard3");
         assert!(regs.get("r0").is_none());
         assert!(regs.get("a0").is_some());
-    }
-
-    #[test]
-    fn dma_snapshot_json_parses_with_expected_shape() {
-        let sys = Pico2System::new();
-        let json = sys.dma_snapshot_json();
-        let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
-        let channels = parsed["channels"].as_array().expect("channels is array");
-        assert_eq!(channels.len(), 16, "RP2350 has 16 DMA channels");
-        for (idx, ch) in channels.iter().enumerate() {
-            assert!(ch["read_addr"].is_number(), "ch{idx}.read_addr");
-            assert!(ch["write_addr"].is_number(), "ch{idx}.write_addr");
-            assert!(ch["trans_count"].is_number(), "ch{idx}.trans_count");
-            assert!(ch["ctrl"].is_number(), "ch{idx}.ctrl");
-            assert!(ch["busy"].is_boolean(), "ch{idx}.busy");
-            assert!(ch["en"].is_boolean(), "ch{idx}.en");
-            assert!(ch["remaining"].is_number(), "ch{idx}.remaining");
-        }
-        assert!(parsed["intr"].is_number(), "intr");
-        let ints = parsed["ints"].as_array().expect("ints is array");
-        assert_eq!(ints.len(), 4, "INTS0..3 (4 IRQ lines)");
-    }
-
-    #[test]
-    fn dma_snapshot_json_reflects_register_writes() {
-        use mimop_rp_common::write_kind::WriteKind;
-        let mut sys = Pico2System::new();
-        // Channel 0 READ_ADDR = 0xDEAD_BEEF — must surface through the
-        // BoardSystem JSON path.
-        sys.system
-            .dma
-            .write_reg(0x00, 0xDEAD_BEEF, WriteKind::Normal);
-        // Channel 12 (RP2350-only) WRITE_ADDR for stride coverage.
-        sys.system
-            .dma
-            .write_reg(12 * 0x40 + 0x04, 0xCAFE_BABE, WriteKind::Normal);
-
-        let json = sys.dma_snapshot_json();
-        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(
-            parsed["channels"][0]["read_addr"].as_u64(),
-            Some(0xDEAD_BEEF)
-        );
-        assert_eq!(
-            parsed["channels"][12]["write_addr"].as_u64(),
-            Some(0xCAFE_BABE)
-        );
-    }
-
-    #[test]
-    fn pio_snapshot_json_parses_with_expected_shape() {
-        let sys = Pico2System::new();
-        let json = sys.pio_snapshot_json();
-        let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
-        let blocks = parsed["blocks"].as_array().expect("blocks is array");
-        assert_eq!(blocks.len(), 3, "PIO0/1/2");
-        for (b_idx, blk) in blocks.iter().enumerate() {
-            for field in [
-                "ctrl", "fstat", "flevel", "intr", "ints0", "ints1", "gpio_out", "gpio_oe",
-            ] {
-                assert!(blk[field].is_number(), "block{b_idx}.{field}");
-            }
-            let sms = blk["sms"].as_array().expect("sms is array");
-            assert_eq!(sms.len(), 4, "block{b_idx} has 4 state machines");
-            for (s_idx, sm) in sms.iter().enumerate() {
-                assert!(sm["pc"].is_number(), "block{b_idx}.sm{s_idx}.pc");
-                assert!(sm["clkdiv"].is_number(), "block{b_idx}.sm{s_idx}.clkdiv");
-                assert!(
-                    sm["execctrl"].is_number(),
-                    "block{b_idx}.sm{s_idx}.execctrl"
-                );
-                assert!(sm["shiftctrl"].is_number());
-                assert!(sm["pinctrl"].is_number());
-                assert!(sm["enabled"].is_boolean());
-                assert!(sm["tx_level"].is_number());
-                assert!(sm["rx_level"].is_number());
-            }
-        }
-    }
-
-    #[test]
-    fn pio_snapshot_json_reflects_sm_enable_and_pc() {
-        use mimop_core::time::Tick;
-        let mut sys = Pico2System::new();
-        sys.system.periph.pio0.sm[2].pc = 19;
-        sys.system.periph.pio0.set_ctrl(0b0100, Tick(0)); // enable SM2
-        sys.system.periph.pio1.set_ctrl(0b1000, Tick(0)); // enable SM3
-
-        let json = sys.pio_snapshot_json();
-        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed["blocks"][0]["sms"][2]["pc"].as_u64(), Some(19));
-        assert_eq!(
-            parsed["blocks"][0]["sms"][2]["enabled"].as_bool(),
-            Some(true)
-        );
-        assert_eq!(
-            parsed["blocks"][0]["sms"][0]["enabled"].as_bool(),
-            Some(false)
-        );
-        assert_eq!(
-            parsed["blocks"][1]["sms"][3]["enabled"].as_bool(),
-            Some(true)
-        );
-    }
-
-    #[test]
-    fn snapshot_json_callable_through_board_system_trait() {
-        // Bind to the trait object so the trait method (not an inherent
-        // shadow) is the call site — protects against accidental future
-        // shadowing in `impl Pico2System`.
-        use mimop_core::board::BoardSystem;
-        let sys = Pico2System::new();
-        let board: &dyn BoardSystem = &sys;
-        let dma: serde_json::Value =
-            serde_json::from_str(&board.dma_snapshot_json()).expect("dma JSON");
-        let pio: serde_json::Value =
-            serde_json::from_str(&board.pio_snapshot_json()).expect("pio JSON");
-        assert_eq!(dma["channels"].as_array().unwrap().len(), 16);
-        assert_eq!(pio["blocks"].as_array().unwrap().len(), 3);
     }
 
     #[test]
@@ -581,27 +389,6 @@ mod tests {
     }
 
     #[test]
-    fn profile_json_is_no_longer_empty_dict() {
-        use mimop_core::board::BoardSystem;
-        let sys = Pico2System::new();
-        let json = sys.profile_json();
-        assert_ne!(
-            json, "{}",
-            "UI-4: profile_json must surface the full schema, not a placeholder"
-        );
-        let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
-        assert!(
-            parsed["total_steps"].is_number(),
-            "schema must include total_steps"
-        );
-        assert!(parsed["cpu_steps"].is_number());
-        assert!(parsed["gpio_resolves"].is_number());
-        assert!(parsed["irq_checks"].is_number());
-        assert!(parsed["irq_entries"].is_number());
-        assert!(parsed["timer_settles"].is_number());
-    }
-
-    #[test]
     fn rtt_capability_callable_through_board_system_trait_object() {
         // The web bridge / CLI hold a `&mut dyn BoardSystem`; protect
         // against any future inherent shadowing that would hide the trait
@@ -610,87 +397,6 @@ mod tests {
         let mut sys = Pico2System::new();
         let board: &mut dyn BoardSystem = &mut sys;
         assert!(board.rtt_capability().is_some());
-    }
-
-    #[test]
-    fn snapshot_all_json_envelope_shape_for_pico2() {
-        use mimop_core::board::BoardSystem;
-        let sys = Pico2System::new();
-        let json = sys.snapshot_all_json();
-        let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
-
-        // Top-level key set + alphabetical order (BTreeMap-backed).
-        let top: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
-        assert_eq!(
-            top,
-            [
-                "board",
-                "capabilities",
-                "cpu",
-                "dma",
-                "pio",
-                "profile",
-                "schema_version",
-                "tick",
-            ]
-        );
-
-        assert_eq!(v["schema_version"].as_u64(), Some(1));
-        assert_eq!(v["board"].as_str(), Some("pico2"));
-        assert_eq!(v["tick"].as_u64(), Some(0));
-
-        assert_eq!(v["capabilities"]["dma_channels"].as_u64(), Some(16));
-        assert_eq!(v["capabilities"]["pio_blocks"].as_u64(), Some(3));
-        assert_eq!(v["capabilities"]["pio_sms_per_block"].as_u64(), Some(4));
-
-        assert_eq!(v["dma"]["channels"].as_array().unwrap().len(), 16);
-        assert_eq!(v["pio"]["blocks"].as_array().unwrap().len(), 3);
-        for blk in v["pio"]["blocks"].as_array().unwrap() {
-            assert_eq!(blk["sms"].as_array().unwrap().len(), 4);
-        }
-
-        assert_eq!(v["cpu"]["arch_name"].as_str(), Some("ARMv8-M"));
-        assert!(v["cpu"]["pc_byte_addr"].is_number());
-        let regs = v["cpu"]["registers"].as_array().unwrap();
-        assert_eq!(regs.len(), 55, "UI-1 pins ARMv8-M schema at 55 entries");
-        // Every entry carries all three fields with the expected shape.
-        for entry in regs {
-            assert!(entry["bit_width"].is_number());
-            assert!(entry["name"].is_string());
-            assert!(entry["value"].is_number());
-        }
-
-        // Profile section: the full RP2350 counters schema, not "{}".
-        assert!(v["profile"]["total_steps"].is_number());
-    }
-
-    #[test]
-    fn snapshot_all_json_envelope_byte_prefix_pinned() {
-        // Byte-prefix golden so a preserve_order flip surfaces here
-        // instead of silently drifting the wire schema. Pico2 at reset:
-        // tick=0, all DMA/PIO/CPU sections identity-shaped.
-        use mimop_core::board::BoardSystem;
-        let sys = Pico2System::new();
-        let json = sys.snapshot_all_json();
-        assert!(
-            json.starts_with(
-                r#"{"board":"pico2","capabilities":{"dma_channels":16,"pio_blocks":3,"pio_sms_per_block":4},"cpu":{"arch_name":"ARMv8-M","#
-            ),
-            "envelope prefix drifted: {json}"
-        );
-    }
-
-    #[test]
-    fn snapshot_all_json_callable_via_trait_object() {
-        // Web bridge stores boards behind `Box<dyn WebBoard>` — protect
-        // against future inherent shadowing that would hide the trait
-        // impl from trait-object callers.
-        use mimop_core::board::BoardSystem;
-        let sys = Pico2System::new();
-        let board: &dyn BoardSystem = &sys;
-        let v: serde_json::Value =
-            serde_json::from_str(&board.snapshot_all_json()).expect("envelope");
-        assert_eq!(v["board"].as_str(), Some("pico2"));
     }
 
     #[test]
@@ -854,9 +560,30 @@ mod board_io_contract_tests {
 }
 
 impl mimop_core::board_io::BoardInput for Pico2System {
-    fn framebuffer(&self) -> Option<mimop_core::board_io::Framebuffer<'_>> {
-        self.system.periph.spi_bus.framebuffer()
+    fn push_uart_rx(&mut self, index: u8, byte: u8) {
+        match index {
+            0 => self.system.periph.uart0.inject_rx(byte),
+            1 => self.system.periph.uart1.inject_rx(byte),
+            _ => {}
+        }
     }
+
+    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
+        self.system.push_uart_rx_paced(index, byte)
+    }
+    fn push_uart_rx_paced_error(
+        &mut self,
+        index: u8,
+        byte: u8,
+        error: mimop_core::fault::UartLineError,
+    ) -> mimop_core::board::UartRxAccept {
+        self.system.push_uart_rx_paced_error(index, byte, error)
+    }
+
+    fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
+        self.system.set_uart_rx_baud_override(index, baud);
+    }
+
     fn bus_component_support(&self) -> bool {
         true
     }
@@ -869,9 +596,7 @@ impl mimop_core::board_io::BoardInput for Pico2System {
             .attach_bus_component(spec)
             .map_err(mimop_core::board_io::InputError::InvalidArgument)
     }
-    fn bus_components(&self) -> Vec<mimop_core::bus_component::BusComponentInfo> {
-        self.system.periph.spi_bus.info()
-    }
+
     fn i2c_transfer(
         &mut self,
         x: mimop_core::board_io::I2cTransfer,
@@ -996,6 +721,40 @@ impl mimop_core::board_io::BoardInput for Pico2System {
 }
 
 impl mimop_core::board_io::BoardSignals for Pico2System {
+    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
+        match index {
+            0 => self.system.periph.uart0.drain_tx(),
+            1 => self.system.periph.uart1.drain_tx(),
+            _ => Vec::new(),
+        }
+    }
+    fn led_states(&self) -> LedStates {
+        LedStates::Single { on: self.led_on() }
+    }
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        // slice resolves both lo (GPIO0-31) and hi (GPIO32-47) banks
+        // via FUNCSEL. Combine into a single 48-bit view: hi bank bit `i`
+        // (== GPIO `32 + i`) is placed at bit `32 + i` of the u64 word.
+        let lo_out = u64::from(self.system.resolved_gpio.out());
+        let lo_oe = u64::from(self.system.resolved_gpio.oe());
+        let hi_out = u64::from(self.system.resolved_gpio_hi.out() & 0xFFFF) << 32;
+        let hi_oe = u64::from(self.system.resolved_gpio_hi.oe() & 0xFFFF) << 32;
+        GpioSnapshot::<u64> {
+            output: lo_out | hi_out,
+            output_enable: lo_oe | hi_oe,
+            pin_count: 48,
+        }
+    }
+    fn framebuffer(&self) -> Option<mimop_core::board_io::Framebuffer<'_>> {
+        self.system.periph.spi_bus.framebuffer()
+    }
+    fn bus_components(&self) -> Vec<mimop_core::bus_component::BusComponentInfo> {
+        self.system
+            .periph
+            .i2c_bus
+            .component_info(&self.system.periph.spi_bus)
+    }
+
     fn gpio_pad_levels(&self) -> Option<u64> {
         let lo = &self.system.resolved_gpio;
         let hi = &self.system.resolved_gpio_hi;
@@ -1032,7 +791,7 @@ impl mimop_core::board_io::BoardSignals for Pico2System {
 #[cfg(test)]
 mod board_io_detail_tests {
     use super::*;
-    use mimop_core::board::{BoardControl, BoardSystem};
+    use mimop_core::board::BoardSystem;
     use mimop_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
 
     #[test]
@@ -1091,7 +850,7 @@ mod board_io_detail_tests {
             (tx.data_bits, tx.parity, tx.stop_bits),
             (8, UartParity::None, 1)
         );
-        BoardControl::set_uart_rx_baud_override(&mut board, 0, Some(9600));
+        BoardInput::set_uart_rx_baud_override(&mut board, 0, Some(9600));
         let rx = board.uart_rx_line_config(0).unwrap();
         assert_eq!(rx.bit_ticks_den, 9600);
         assert_eq!(rx.bit_ticks_num, BoardSystem::sys_clk_hz(&board));

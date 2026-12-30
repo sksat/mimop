@@ -9,7 +9,7 @@ use crate::{
 };
 use mimop_core::assert_dsl::MemWidth;
 use mimop_core::board::{
-    BoardControl, BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
+    BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
 };
 use mimop_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
@@ -239,6 +239,19 @@ impl<M: Model> Default for Mb1364<M> {
         Self::new()
     }
 }
+impl<M: Model> mimop_core::board::BoardDebug for Mb1364<M> {
+    fn profile(&self) -> mimop_core::board::Profile<'_> {
+        mimop_core::board::Profile::Instructions(self.system.executed_instructions())
+    }
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
+        Box::new(self.system.cpu().reg.clone())
+    }
+    fn read_memory(&self, addr: u64, width: MemWidth) -> Option<u64> {
+        self.system
+            .peek(u32::try_from(addr).ok()?, width.byte_count() as usize)
+            .map(u64::from)
+    }
+}
 impl<M: Model> BoardSystem for Mb1364<M> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         // The SoC carries its ports over a load; the board drops them so a
@@ -286,47 +299,14 @@ impl<M: Model> BoardSystem for Mb1364<M> {
     fn sys_clk_hz(&self) -> u64 {
         u64::from(self.system.sys_clk_hz())
     }
-    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
-        if index != 0 {
-            return Vec::new();
-        }
-        self.take_vcp_tx()
-            .into_iter()
-            .filter_map(|f| u8::try_from(f.data).ok())
-            .collect()
-    }
+
     fn rtt_capability(&mut self) -> Option<RttCapability<'_>> {
         Some(RttCapability {
             scan_range: RttScanRange::stm32h743zi(),
             memory: self,
         })
     }
-    fn led_states(&self) -> LedStates {
-        LedStates::Independent(self.leds())
-    }
-    fn gpio_output_state(&self) -> GpioSnapshot {
-        let mut output = 0;
-        let mut output_enable = 0;
-        for (index, port) in PORTS.into_iter().enumerate() {
-            let gpio = &self.system.bus().gpio(port);
-            let moder = gpio.config(gpio_reg::MODER);
-            let odr = gpio.config(gpio_reg::ODR);
-            for pin in 0..16 {
-                if (moder >> (pin * 2)) & 3 == 1 {
-                    let bit = 1u64 << (index * 16 + pin);
-                    output_enable |= bit;
-                    if odr & (1 << pin) != 0 {
-                        output |= bit;
-                    }
-                }
-            }
-        }
-        GpioSnapshot {
-            output,
-            output_enable,
-            pin_count: 64,
-        }
-    }
+
     fn debug_summary(&self) -> String {
         format!(
             "{:?} PC={:#010x} tick={} halt={:?}",
@@ -336,23 +316,11 @@ impl<M: Model> BoardSystem for Mb1364<M> {
             self.system.halt_reason()
         )
     }
-    fn profile_json(&self) -> String {
-        format!(
-            "{{\"instructions\":{}}}",
-            self.system.executed_instructions()
-        )
-    }
+
     fn board_name(&self) -> &'static str {
         M::BOARD_ID
     }
-    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
-        Box::new(self.system.cpu().reg.clone())
-    }
-    fn read_memory(&self, addr: u64, width: MemWidth) -> Option<u64> {
-        self.system
-            .peek(u32::try_from(addr).ok()?, width.byte_count() as usize)
-            .map(u64::from)
-    }
+
     fn fault_policy(&self) -> Option<FaultPolicy> {
         Some(self.system.fault_policy())
     }
@@ -439,24 +407,7 @@ impl<M: Model> RttMemory for Mb1364<M> {
         count
     }
 }
-impl<M: Model> BoardControl for Mb1364<M> {
-    fn push_uart_rx(&mut self, index: u8, byte: u8) {
-        if index == 0 && self.system.bus().usart3_routed(9) {
-            self.system.inject_rx(UsartId::Usart3, byte.into());
-        }
-    }
-    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
-        self.push_uart_rx_paced_with_error(index, byte, None)
-    }
-    fn push_uart_rx_paced_error(
-        &mut self,
-        index: u8,
-        byte: u8,
-        error: mimop_core::fault::UartLineError,
-    ) -> UartRxAccept {
-        self.push_uart_rx_paced_with_error(index, byte, Some(error))
-    }
-}
+
 impl<M: Model> Mb1364<M> {
     fn push_uart_rx_paced_with_error(
         &mut self,
@@ -522,6 +473,23 @@ impl<M: Model> EthernetHost for Mb1364<M> {
 }
 
 impl<M: Model> BoardInput for Mb1364<M> {
+    fn push_uart_rx(&mut self, index: u8, byte: u8) {
+        if index == 0 && self.system.bus().usart3_routed(9) {
+            self.system.inject_rx(UsartId::Usart3, byte.into());
+        }
+    }
+    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
+        self.push_uart_rx_paced_with_error(index, byte, None)
+    }
+    fn push_uart_rx_paced_error(
+        &mut self,
+        index: u8,
+        byte: u8,
+        error: mimop_core::fault::UartLineError,
+    ) -> UartRxAccept {
+        self.push_uart_rx_paced_with_error(index, byte, Some(error))
+    }
+
     fn usb(&mut self) -> Option<&mut dyn mimop_core::usb::UsbHost> {
         Some(self.system.bus_mut())
     }
@@ -620,9 +588,6 @@ impl<M: Model> BoardInput for Mb1364<M> {
     fn attach_bus_component(&mut self, spec: &BusComponentSpec) -> Result<usize, InputError> {
         self.attach_wired(spec).map_err(InputError::InvalidArgument)
     }
-    fn bus_components(&self) -> Vec<BusComponentInfo> {
-        self.wired_info()
-    }
 
     fn reset(&mut self) -> Result<(), InputError> {
         self.system.reset().map_err(InputError::InvalidArgument)?;
@@ -631,6 +596,45 @@ impl<M: Model> BoardInput for Mb1364<M> {
     }
 }
 impl<M: Model> BoardSignals for Mb1364<M> {
+    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
+        if index != 0 {
+            return Vec::new();
+        }
+        self.take_vcp_tx()
+            .into_iter()
+            .filter_map(|f| u8::try_from(f.data).ok())
+            .collect()
+    }
+    fn led_states(&self) -> LedStates {
+        LedStates::Independent(self.leds())
+    }
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        let mut output = 0;
+        let mut output_enable = 0;
+        for (index, port) in PORTS.into_iter().enumerate() {
+            let gpio = &self.system.bus().gpio(port);
+            let moder = gpio.config(gpio_reg::MODER);
+            let odr = gpio.config(gpio_reg::ODR);
+            for pin in 0..16 {
+                if (moder >> (pin * 2)) & 3 == 1 {
+                    let bit = 1u64 << (index * 16 + pin);
+                    output_enable |= bit;
+                    if odr & (1 << pin) != 0 {
+                        output |= bit;
+                    }
+                }
+            }
+        }
+        GpioSnapshot {
+            output,
+            output_enable,
+            pin_count: 64,
+        }
+    }
+    fn bus_components(&self) -> Vec<BusComponentInfo> {
+        self.wired_info()
+    }
+
     fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
         self.host_adc[adc::index(channel)?]
     }

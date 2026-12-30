@@ -255,3 +255,5 @@ fn pin_routed_firmware() {
     run(2, false);
     assert!(run(0, false) == run(0, true));
 }
+
+use mimop_core::board::BoardSignals as _;

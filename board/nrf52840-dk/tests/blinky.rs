@@ -86,3 +86,5 @@ fn replay_sleep() {
     assert!(save(&a) == save(&b));
     assert_eq!(a.gpio_output_state().output & (1 << 13), 0);
 }
+
+use mimop_core::board::BoardSignals as _;

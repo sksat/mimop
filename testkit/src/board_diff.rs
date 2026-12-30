@@ -6,7 +6,7 @@
 //! For longer or alternate local runs: `PROPTEST_CASES=N PROPTEST_RNG_SEED=<n>`.
 
 use mimop_core::assert_dsl::MemWidth;
-use mimop_core::board::{BoardControl, BoardSystem, UartRxAccept};
+use mimop_core::board::{BoardInput, BoardSystem, UartRxAccept};
 use mimop_core::debug::BreakpointId;
 use mimop_core::debug::DebugTarget;
 use mimop_core::rtt_poller::{RttPoller, RttPollerConfig};
@@ -204,8 +204,6 @@ fn observe<B: BoardSystem>(
             )
         })
         .collect();
-    let snapshot: serde_json::Value =
-        serde_json::from_str(&b.snapshot_all_json()).expect("valid snapshot JSON");
     format!(
         "{:?}",
         (
@@ -217,18 +215,12 @@ fn observe<B: BoardSystem>(
             b.gpio_output_state(),
             entries,
             memory,
-            snapshot,
-            (
-                b.dma_snapshot_json(),
-                b.pio_snapshot_json(),
-                b.snapshot_capabilities_json()
-            ),
-            (b.profile_json(), b.debug_summary(), extra(b))
+            (b.profile(), b.debug_summary(), extra(b))
         )
     )
 }
 
-pub fn replay<B: BoardSystem + BoardControl, E: Debug>(
+pub fn replay<B: BoardSystem + BoardInput, E: Debug>(
     cfg: &Config<B, E>,
     start_fw: usize,
     ops: &[Op<E>],

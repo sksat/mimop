@@ -4,7 +4,7 @@ use crate::{
 };
 use mimop_core::{
     assert_dsl::MemWidth,
-    board::{BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers},
+    board::{BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers},
     rtt_poller::{RttCapability, RttMemory, RttScanRange},
     time::Tick,
 };
@@ -52,6 +52,20 @@ impl<W> Board<W> {
     }
     pub fn executed(&self) -> u64 {
         self.system.executed
+    }
+}
+impl<W: Wiring> mimop_core::board::BoardDebug for Board<W> {
+    fn cpu_registers(&self) -> Box<dyn Registers> {
+        Box::new(self.system.cpu.reg.clone())
+    }
+    fn read_memory(&self, a: u64, w: MemWidth) -> Option<u64> {
+        self.system
+            .bus
+            .peek(a.try_into().ok()?, w.byte_count() as usize)
+            .map(u64::from)
+    }
+    fn profile(&self) -> mimop_core::board::Profile<'_> {
+        mimop_core::board::Profile::Instructions(self.executed())
     }
 }
 impl<W: Wiring> BoardSystem for Board<W> {
@@ -103,30 +117,7 @@ impl<W: Wiring> BoardSystem for Board<W> {
     fn halt_reason(&self) -> Option<&str> {
         self.system.halt.as_deref()
     }
-    fn drain_uart_tx(&mut self, _: u8) -> Vec<u8> {
-        vec![]
-    }
-    fn cpu_registers(&self) -> Box<dyn Registers> {
-        Box::new(self.system.cpu.reg.clone())
-    }
-    fn read_memory(&self, a: u64, w: MemWidth) -> Option<u64> {
-        self.system
-            .bus
-            .peek(a.try_into().ok()?, w.byte_count() as usize)
-            .map(u64::from)
-    }
-    fn gpio_output_state(&self) -> GpioSnapshot {
-        let (output_enable, output) = self.system.bus.outputs();
-        GpioSnapshot {
-            output_enable,
-            output,
-            pin_count: 48,
-        }
-    }
-    fn led_states(&self) -> LedStates {
-        let g = self.gpio_output_state();
-        W::leds(!g.output & g.output_enable)
-    }
+
     fn rtt_capability(&mut self) -> Option<RttCapability<'_>> {
         Some(RttCapability {
             scan_range: RttScanRange {
@@ -145,13 +136,8 @@ impl<W: Wiring> BoardSystem for Board<W> {
             self.halt_reason().unwrap_or("")
         )
     }
-    fn profile_json(&self) -> String {
-        format!("{{\"instructions\":{}}}", self.executed())
-    }
 }
-impl<W> BoardControl for Board<W> {
-    fn push_uart_rx(&mut self, _: u8, _: u8) {}
-}
+
 impl<W> RttMemory for Board<W> {
     fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
         let Some(src) = self.system.bus.ram.get(addr.wrapping_sub(RAM) as usize..) else {
@@ -198,6 +184,8 @@ impl<W: Wiring> Board<W> {
     }
 }
 impl<W: Wiring> BoardInput for Board<W> {
+    fn push_uart_rx(&mut self, _: u8, _: u8) {}
+
     fn input_capabilities(&self) -> InputCapabilities {
         InputCapabilities {
             gpio_drive_mask: (1 << 48) - 1,
@@ -237,6 +225,22 @@ impl<W: Wiring> BoardInput for Board<W> {
     }
 }
 impl<W: Wiring> BoardSignals for Board<W> {
+    fn drain_uart_tx(&mut self, _: u8) -> Vec<u8> {
+        vec![]
+    }
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        let (output_enable, output) = self.system.bus.outputs();
+        GpioSnapshot {
+            output_enable,
+            output,
+            pin_count: 48,
+        }
+    }
+    fn led_states(&self) -> LedStates {
+        let g = self.gpio_output_state();
+        W::leds(!g.output & g.output_enable)
+    }
+
     fn gpio_pad_levels(&self) -> Option<u64> {
         Some(self.system.bus.pads)
     }

@@ -8,7 +8,7 @@ pub mod state;
 
 use mimop_atmega328p::system::Atmega328pSystem;
 use mimop_core::board::{
-    BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, MmioPolicy, UartRxAccept,
+    BoardSystem, GpioSnapshot, LedStates, LoadResult, MmioPolicy, UartRxAccept,
 };
 use mimop_core::time::Tick;
 
@@ -91,6 +91,14 @@ impl Default for ArduinoUnoSystem {
     }
 }
 
+impl mimop_core::board::BoardDebug for ArduinoUnoSystem {
+    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
+        Box::new(self.system.cpu.clone())
+    }
+    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
+        self.system.read_memory_u64(addr, width)
+    }
+}
 impl BoardSystem for ArduinoUnoSystem {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         self.fresh_system();
@@ -136,45 +144,13 @@ impl BoardSystem for ArduinoUnoSystem {
         16_000_000 // 16 MHz
     }
 
-    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
-        match index {
-            0 => self.system.usart0.drain_tx(),
-            _ => Vec::new(),
-        }
-    }
-
-    fn led_states(&self) -> LedStates {
-        LedStates::Single { on: self.led_on() }
-    }
-
-    fn gpio_output_state(&self) -> GpioSnapshot {
-        GpioSnapshot::<u32> {
-            output: self.system.gpio.output_bitmask(),
-            output_enable: self.system.gpio.output_enable_bitmask(),
-            pin_count: 23,
-        }
-        .into()
-    }
-
     fn debug_summary(&self) -> String {
         self.system.debug_summary()
-    }
-
-    fn profile_json(&self) -> String {
-        "{}".to_string()
     }
 
     fn board_name(&self) -> &'static str {
         // Must match the selector string in WebSystem::create.
         "arduino-uno"
-    }
-
-    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
-        Box::new(self.system.cpu.clone())
-    }
-
-    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
-        self.system.read_memory_u64(addr, width)
     }
 
     /// Arduino UNO firmware ships as Intel HEX at least as often as ELF
@@ -234,43 +210,6 @@ fn load_ihex(sys: &mut Atmega328pSystem, data: &[u8]) -> Result<usize, String> {
     }
     sys.cpu.pc = sys.flash_controller.reset_pc();
     Ok(bytes_loaded)
-}
-
-impl BoardControl for ArduinoUnoSystem {
-    fn push_uart_rx(&mut self, index: u8, byte: u8) {
-        if index == 0 {
-            self.system.push_uart_rx(byte);
-        }
-    }
-
-    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
-        if index == 0 {
-            self.system.push_uart_rx_timed(byte)
-        } else {
-            UartRxAccept::UnknownPort
-        }
-    }
-    fn push_uart_rx_paced_error(
-        &mut self,
-        index: u8,
-        byte: u8,
-        error: mimop_core::fault::UartLineError,
-    ) -> UartRxAccept {
-        if index == 0 {
-            self.system.push_uart_rx_error_timed(byte, error)
-        } else {
-            UartRxAccept::UnknownPort
-        }
-    }
-
-    /// ATmega328P has a single USART, so only port 0 is addressable; a
-    /// request for any other index is a no-op rather than a silent
-    /// mis-application to USART0.
-    fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
-        if index == 0 {
-            self.system.set_uart_rx_baud_override(baud);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -434,44 +373,6 @@ mod tests {
 
     // BoardSystem default impls of dma_snapshot_json / pio_snapshot_json
     // return "{}" for non-RP2350 boards (AVR has no DMA / PIO surface).
-    #[test]
-    fn dma_pio_snapshot_json_defaults_to_empty_object_on_avr() {
-        let sys = ArduinoUnoSystem::new();
-        assert_eq!(sys.dma_snapshot_json(), "{}");
-        assert_eq!(sys.pio_snapshot_json(), "{}");
-    }
-
-    #[test]
-    fn snapshot_all_json_reports_arduino_uno_board_with_avr_cpu() {
-        let sys = ArduinoUnoSystem::new();
-        let json = sys.snapshot_all_json();
-        let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
-
-        assert_eq!(v["board"].as_str(), Some("arduino-uno"));
-        assert_eq!(v["schema_version"].as_u64(), Some(1));
-        assert_eq!(v["tick"].as_u64(), Some(0));
-        // AVR has no DMA / PIO — sections stay at the trait default `{}`.
-        assert_eq!(v["dma"], serde_json::json!({}));
-        assert_eq!(v["pio"], serde_json::json!({}));
-        // Capabilities also default to `{}` (no advertised counts).
-        assert_eq!(v["capabilities"], serde_json::json!({}));
-        // CPU section: AVR arch_name + at least the r0..r31 GPR set.
-        let arch = v["cpu"]["arch_name"].as_str().unwrap();
-        assert!(arch.contains("AVR"), "expected AVR arch_name, got {arch:?}");
-        let regs = v["cpu"]["registers"].as_array().unwrap();
-        assert!(
-            !regs.is_empty(),
-            "AVR must expose at least r0..r31 through snapshot_all_json"
-        );
-        let names: Vec<&str> = regs.iter().map(|e| e["name"].as_str().unwrap()).collect();
-        assert!(names.iter().any(|n| n.eq_ignore_ascii_case("r0")));
-        // AVR GPRs are 8-bit; the envelope must preserve the width.
-        let r0 = regs
-            .iter()
-            .find(|e| e["name"].as_str().unwrap().eq_ignore_ascii_case("r0"))
-            .expect("r0 entry");
-        assert_eq!(r0["bit_width"].as_u64(), Some(8));
-    }
 }
 
 #[cfg(test)]
@@ -522,6 +423,41 @@ mod board_io_contract_tests {
 }
 
 impl mimop_core::board_io::BoardInput for ArduinoUnoSystem {
+    fn push_uart_rx(&mut self, index: u8, byte: u8) {
+        if index == 0 {
+            self.system.push_uart_rx(byte);
+        }
+    }
+
+    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
+        if index == 0 {
+            self.system.push_uart_rx_timed(byte)
+        } else {
+            UartRxAccept::UnknownPort
+        }
+    }
+    fn push_uart_rx_paced_error(
+        &mut self,
+        index: u8,
+        byte: u8,
+        error: mimop_core::fault::UartLineError,
+    ) -> UartRxAccept {
+        if index == 0 {
+            self.system.push_uart_rx_error_timed(byte, error)
+        } else {
+            UartRxAccept::UnknownPort
+        }
+    }
+
+    /// ATmega328P has a single USART, so only port 0 is addressable; a
+    /// request for any other index is a no-op rather than a silent
+    /// mis-application to USART0.
+    fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
+        if index == 0 {
+            self.system.set_uart_rx_baud_override(baud);
+        }
+    }
+
     fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
         use mimop_core::fault::UartLineError::{Break, Framing, Parity};
         mimop_core::fault::FaultCapabilities {
@@ -626,6 +562,24 @@ impl mimop_core::board_io::BoardInput for ArduinoUnoSystem {
 }
 
 impl mimop_core::board_io::BoardSignals for ArduinoUnoSystem {
+    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
+        match index {
+            0 => self.system.usart0.drain_tx(),
+            _ => Vec::new(),
+        }
+    }
+    fn led_states(&self) -> LedStates {
+        LedStates::Single { on: self.led_on() }
+    }
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        GpioSnapshot::<u32> {
+            output: self.system.gpio.output_bitmask(),
+            output_enable: self.system.gpio.output_enable_bitmask(),
+            pin_count: 23,
+        }
+        .into()
+    }
+
     fn gpio_pad_levels(&self) -> Option<u64> {
         let gpio = &self.system.gpio;
         Some(
@@ -689,7 +643,7 @@ impl mimop_core::board_io::BoardSignals for ArduinoUnoSystem {
 #[cfg(test)]
 mod board_io_detail_tests {
     use super::*;
-    use mimop_core::board::{BoardControl, BoardSystem};
+    use mimop_core::board::BoardSystem;
     use mimop_core::board_io::{BoardInput, BoardSignals, UartParity};
 
     #[test]
@@ -745,7 +699,7 @@ mod board_io_detail_tests {
             ),
             (1664, 1, 8, UartParity::None, 1)
         );
-        BoardControl::set_uart_rx_baud_override(&mut board, 0, Some(9600));
+        BoardInput::set_uart_rx_baud_override(&mut board, 0, Some(9600));
         let rx = board.uart_rx_line_config(0).unwrap();
         assert_eq!(rx.bit_ticks_den, 9600);
         assert_eq!(rx.bit_ticks_num, BoardSystem::sys_clk_hz(&board));

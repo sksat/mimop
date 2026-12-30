@@ -89,3 +89,5 @@ fn firmware_adc_scan_step_run_and_restore_are_equivalent() {
     assert_eq!(buf(&stepped), buf(&batched));
     assert_eq!(stepped.current_tick(), batched.current_tick());
 }
+
+use mimop_core::board::BoardDebug as _;

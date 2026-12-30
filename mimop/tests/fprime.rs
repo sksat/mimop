@@ -1,6 +1,6 @@
 //! F Prime command and telemetry over the board's binary console UART.
 use libtest_mimic::{Arguments, Failed, Trial};
-use mimop_core::{assert_dsl::MemWidth, board::*, board_io::*};
+use mimop_core::{assert_dsl::MemWidth, board::*};
 use mimop_record::{
     input::InputScript,
     replay::InputSchedule,
@@ -29,7 +29,7 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
-    fn drive<B: BoardSystem + BoardControl + BoardInput + BoardSignals>(
+    fn drive<B: BoardSystem + BoardInput + BoardSignals>(
         &self,
         mut board: B,
         hz: u64,

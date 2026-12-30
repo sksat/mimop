@@ -422,3 +422,5 @@ fn measure_first_blink_edge_offset() {
         via_rom - via_direct
     );
 }
+
+use mimop_core::board::BoardSignals as _;

@@ -98,7 +98,10 @@ fn browser_replays_same_uart_and_pins() {
             .unwrap();
         }
         s.run_until(&mut b, 400000).unwrap();
-        (b.snapshot_all_json(), s.finish(&mut b).unwrap())
+        (
+            crate::web_json::snapshot_all_json(&b),
+            s.finish(&mut b).unwrap(),
+        )
     };
     let (state, a) = run(None);
     assert!(a.uart_tx[0].ends_with(b"Q"));

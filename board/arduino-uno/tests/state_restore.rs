@@ -1,6 +1,6 @@
 use mimop_arduino_uno::ArduinoUnoSystem;
 use mimop_core::{
-    board::{BoardControl, BoardSystem},
+    board::BoardSystem,
     board_io::{BoardInput, BoardSignals},
     state::SaveState,
     time::Tick,
@@ -12,7 +12,7 @@ fn board_inputs_and_continuation() {
     board.soc_mut().load_flash(0, &0xcfffu16.to_le_bytes());
     board.drive_gpio(2, Some(true)).unwrap();
     board.set_adc_voltage(0, 1.25).unwrap();
-    BoardControl::push_uart_rx_paced(&mut board, 0, b'A');
+    BoardInput::push_uart_rx_paced(&mut board, 0, b'A');
     BoardSystem::run_until(&mut board, Tick(20));
     let bytes = board.save_state().unwrap();
     println!("Arduino UNO saved bytes: {}", bytes.len());

@@ -8,7 +8,7 @@ use crate::pcap::{Packet, Writer};
 use crate::replay::{AppliedLog, ApplyOutcome, ResolvedEvent, apply};
 use crate::session::{PACKET_SOURCE, Session};
 use crate::time::Timeline;
-use mimop_core::board::{BoardControl, BoardSystem};
+use mimop_core::board::BoardSystem;
 use mimop_core::board_io::{BoardInput, BoardSignals, InputError};
 use mimop_core::ethernet::EthernetHost;
 use mimop_core::time::Tick;
@@ -305,7 +305,7 @@ impl Ethernet<'_> {
         }
         Ok(())
     }
-    pub fn apply<B: BoardControl + BoardInput + BoardSignals + ?Sized>(
+    pub fn apply<B: BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         event: &ResolvedEvent,
@@ -342,7 +342,7 @@ impl Ethernet<'_> {
         }
         Ok(())
     }
-    pub fn deliver<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    pub fn deliver<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         now: u64,

@@ -229,24 +229,6 @@ fn xiao_external_gpio_input() {
 }
 
 #[test]
-fn snapshot_all_json_reports_xiao_rp2040_board_with_default_dma_pio() {
-    use mimop_core::board::BoardSystem;
-    let sys = mimop_xiao_rp2040::XiaoRp2040System::new();
-    let json = sys.snapshot_all_json();
-    let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
-
-    assert_eq!(v["board"].as_str(), Some("xiao-rp2040"));
-    assert_eq!(v["schema_version"].as_u64(), Some(1));
-    assert_eq!(v["capabilities"], serde_json::json!({}));
-    assert_eq!(v["dma"], serde_json::json!({}));
-    assert_eq!(v["pio"], serde_json::json!({}));
-    let arch = v["cpu"]["arch_name"].as_str().unwrap();
-    assert!(arch.contains("ARM"), "xiao-rp2040 arch_name = {arch:?}");
-    let regs = v["cpu"]["registers"].as_array().unwrap();
-    assert!(!regs.is_empty(), "cpu register list must not be empty");
-}
-
-#[test]
 fn rtt_capability_advertises_rp2040_window_and_working_memory() {
     use mimop_core::board::BoardSystem;
     use mimop_core::rtt_poller::RttScanRange;

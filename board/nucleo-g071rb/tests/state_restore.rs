@@ -1,5 +1,5 @@
 use mimop_core::{
-    board::{BoardControl, BoardSystem},
+    board::BoardSystem,
     board_io::{BoardInput, BoardSignals},
     state::{SaveState, StateError},
     time::Tick,
@@ -21,7 +21,7 @@ fn host_inputs_and_failed_restore() {
         .soc_mut()
         .cpu_write32(0x4000_4800, 0x1234_5678)
         .unwrap();
-    BoardControl::push_uart_rx_paced(&mut board, 0, b'A');
+    BoardInput::push_uart_rx_paced(&mut board, 0, b'A');
     board.set_firmware_fingerprint(Some([7; 32]));
     let bytes = board.save_state().unwrap();
     let mut restored = NucleoG071rbSystem::new();

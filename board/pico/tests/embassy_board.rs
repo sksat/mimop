@@ -20,3 +20,5 @@ fn embassy_hello_starts_at_application_table_and_prints() {
     board.run_until(Tick(16_500_000));
     assert_eq!(board.drain_uart_tx(0), b"embassy up\r\n");
 }
+
+use mimop_core::board::BoardSignals as _;

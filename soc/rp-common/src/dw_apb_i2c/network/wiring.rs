@@ -42,6 +42,41 @@ fn resolve(
 }
 
 impl Network {
+    pub fn component_info(&self, spi: &SpiBus) -> Vec<mimop_core::bus_component::BusComponentInfo> {
+        use mimop_core::bus_component::{BusComponentInfo, BusSignalRoute};
+        let mut info = spi.info();
+        for (id, line) in self.lines.iter().enumerate() {
+            let port = &line.bus.port;
+            for (link, model) in port.routes().iter().zip(port.components()) {
+                let (Some(_), I2cComponent::Custom(t)) = (link.route, model) else {
+                    continue;
+                };
+                let spec = declaration(t.as_ref(), Some(t.address()));
+                let signals = spec
+                    .pins
+                    .iter()
+                    .map(|(signal, pin)| BusSignalRoute {
+                        signal: signal.key().to_ascii_uppercase(),
+                        pin: pin.clone(),
+                        linked: link.linked,
+                        reason: (!link.linked)
+                            .then(|| "I2C requires FUNCSEL 3 on both pads".into()),
+                    })
+                    .collect();
+                info.push(BusComponentInfo {
+                    index: info.len(),
+                    instance: format!("I2C{id}"),
+                    signals,
+                    spec,
+                    routed: link.linked,
+                    ever_routed: link.ever_routed,
+                    selected: None,
+                });
+            }
+        }
+        info
+    }
+
     fn connections(&self, spi: &SpiBus) -> Result<Connections, String> {
         let mut prior = spi.wired().to_vec();
         for (index, line) in self.lines.iter().enumerate() {

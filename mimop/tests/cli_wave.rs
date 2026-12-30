@@ -1020,13 +1020,13 @@ fn steps_without_vcd_applies_tick_zero_before_first_step() {
 
 #[test]
 fn session_split_limits_match_step_mode_with_real_firmware() {
-    use mimop_core::board::{BoardControl, BoardSystem};
+    use mimop_core::board::BoardSystem;
     use mimop_core::board_io::{BoardInput, BoardSignals};
     use mimop_record::input::{Action, At, InputEvent, Level, PinRef};
     use mimop_record::replay::InputSchedule;
     use mimop_record::session::{Session, SessionOptions};
 
-    fn check<B: BoardSystem + BoardControl + BoardInput + BoardSignals>(
+    fn check<B: BoardSystem + BoardInput + BoardSignals>(
         make: impl Fn() -> B,
         elf: &[u8],
         pin: u8,

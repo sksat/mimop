@@ -9,7 +9,7 @@ pub(super) struct Console {
     pub output: Vec<u8>,
     frame: Option<Frame>,
     high: bool,
-    baud: Option<std::num::NonZeroU32>,
+    pub(super) baud: Option<std::num::NonZeroU32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -117,37 +117,5 @@ impl XiaoCh32x035System {
             }
         }
         Ok(())
-    }
-}
-
-impl BoardControl for XiaoCh32x035System {
-    fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
-        if index == 0 {
-            self.io.console.baud = baud.and_then(std::num::NonZeroU32::new)
-        }
-    }
-
-    fn push_uart_rx(&mut self, index: u8, byte: u8) {
-        self.push_uart_rx_paced(index, byte);
-    }
-
-    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
-        if index != 0 {
-            return UartRxAccept::UnknownPort;
-        }
-        let Some(cfg) = self.line(index, false) else {
-            return UartRxAccept::ReceiverDisabled;
-        };
-        let q = &mut self.io.console.rx;
-        let start = q.back().map_or(self.soc.now, |e| e.0);
-        let bits = (u16::from(byte) << 1) | (1 << 9);
-        for i in 0..10 {
-            q.push_back((start + i * cfg.bit_ticks_num, Some(bits >> i & 1 != 0)))
-        }
-        let end = start + 10 * cfg.bit_ticks_num;
-        q.push_back((end, None));
-        UartRxAccept::Accepted {
-            due_tick: Some(end),
-        }
     }
 }

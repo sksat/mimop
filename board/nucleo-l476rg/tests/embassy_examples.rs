@@ -137,3 +137,5 @@ fn adc_dma_interleaves_pa0_and_pa1_across_ring_wrap() {
     assert!(batches >= 3, "{log}");
     assert_eq!(log.matches(expected).count(), batches, "{log}");
 }
+
+use mimop_core::board::BoardSignals as _;

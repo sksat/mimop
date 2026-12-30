@@ -1,4 +1,4 @@
-use mimop_core::board::{BoardControl, BoardSystem, UartRxAccept};
+use mimop_core::board::{BoardSystem, UartRxAccept};
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::debug::DebugTarget;
 use mimop_core::fault::Fault;
@@ -178,8 +178,8 @@ fn board_inputs_and_paced_rx_continue_after_restore() {
     original.set_adc_voltage(0, 1.25).unwrap();
     original.set_button("bootsel", true).unwrap();
     original.set_usb_attached(true);
-    BoardControl::set_uart_rx_baud_override(&mut original, 0, Some(9600));
-    BoardControl::push_uart_rx_paced(&mut original, 0, b'A');
+    BoardInput::set_uart_rx_baud_override(&mut original, 0, Some(9600));
+    BoardInput::push_uart_rx_paced(&mut original, 0, b'A');
     BoardSystem::run_until(&mut original, Tick(37));
     let bytes = original.save_state().unwrap();
     let mut restored = PicoSystem::new();
@@ -199,12 +199,15 @@ fn board_inputs_and_paced_rx_continue_after_restore() {
         BoardSystem::current_tick(&original)
     );
     assert_eq!(
-        BoardSystem::gpio_output_state(&restored),
-        BoardSystem::gpio_output_state(&original)
+        mimop_core::board_io::BoardSignals::gpio_output_state(&restored),
+        mimop_core::board_io::BoardSignals::gpio_output_state(&original)
     );
-    let uart = BoardSystem::drain_uart_tx(&mut restored, 0);
+    let uart = mimop_core::board_io::BoardSignals::drain_uart_tx(&mut restored, 0);
     assert!(!uart.is_empty());
-    assert_eq!(uart, BoardSystem::drain_uart_tx(&mut original, 0));
+    assert_eq!(
+        uart,
+        mimop_core::board_io::BoardSignals::drain_uart_tx(&mut original, 0)
+    );
     assert_eq!(
         restored.save_state().unwrap(),
         original.save_state().unwrap()

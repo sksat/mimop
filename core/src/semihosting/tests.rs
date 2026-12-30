@@ -289,6 +289,29 @@ fn run_accepts_dyn_semihost_board() {
             self.result = Some(r0);
         }
     }
+    impl crate::board::BoardDebug for Stub {
+        fn cpu_registers(&self) -> Box<dyn Registers> {
+            Box::new(UnimplementedRegisters::default())
+        }
+        fn read_memory(&self, _: u64, _: MemWidth) -> Option<u64> {
+            None
+        }
+    }
+    impl crate::board_io::BoardSignals for Stub {
+        fn drain_uart_tx(&mut self, _: u8) -> Vec<u8> {
+            vec![]
+        }
+        fn led_states(&self) -> LedStates {
+            LedStates::None
+        }
+        fn gpio_output_state(&self) -> GpioSnapshot {
+            GpioSnapshot {
+                output: 0,
+                output_enable: 0,
+                pin_count: 0,
+            }
+        }
+    }
     impl BoardSystem for Stub {
         fn load_elf(&mut self, _: &[u8]) -> Result<LoadResult, String> {
             Err("stub".into())
@@ -309,30 +332,9 @@ fn run_accepts_dyn_semihost_board() {
         fn sys_clk_hz(&self) -> u64 {
             125_000_000
         }
-        fn drain_uart_tx(&mut self, _: u8) -> Vec<u8> {
-            vec![]
-        }
-        fn led_states(&self) -> LedStates {
-            LedStates::None
-        }
-        fn gpio_output_state(&self) -> GpioSnapshot {
-            GpioSnapshot {
-                output: 0,
-                output_enable: 0,
-                pin_count: 0,
-            }
-        }
+
         fn debug_summary(&self) -> String {
             String::new()
-        }
-        fn profile_json(&self) -> String {
-            "{}".into()
-        }
-        fn cpu_registers(&self) -> Box<dyn Registers> {
-            Box::new(UnimplementedRegisters::default())
-        }
-        fn read_memory(&self, _: u64, _: MemWidth) -> Option<u64> {
-            None
         }
     }
     let mut board = Stub {

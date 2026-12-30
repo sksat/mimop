@@ -1,6 +1,6 @@
 use mimop_core::assert_dsl::MemWidth;
 use mimop_core::board::{
-    BoardControl, BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers, UartRxAccept,
+    BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers, UartRxAccept,
 };
 use mimop_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError};
 use mimop_core::ethernet::{EthernetFrame, EthernetHost, LostFrames, PushError};
@@ -66,6 +66,21 @@ impl EthernetHost for Fake {
 }
 
 impl BoardInput for Fake {
+    fn push_uart_rx(&mut self, _: u8, _: u8) {}
+    fn push_uart_rx_paced(&mut self, _: u8, _: u8) -> UartRxAccept {
+        self.uart_attempts += 1;
+        match self.uart_mode {
+            1 => UartRxAccept::BaudUnconfigured,
+            2..=4 if self.uart_attempts == 1 => UartRxAccept::QueueFull {
+                retry_tick: self.tick + 2,
+            },
+            4 => UartRxAccept::BaudUnconfigured,
+            _ => UartRxAccept::Accepted {
+                due_tick: Some(self.tick + 3),
+            },
+        }
+    }
+
     fn ethernet(&mut self) -> Option<&mut dyn EthernetHost> {
         Some(self)
     }
@@ -91,24 +106,31 @@ impl BoardInput for Fake {
     }
 }
 impl BoardSignals for Fake {
+    fn drain_uart_tx(&mut self, _: u8) -> Vec<u8> {
+        std::mem::take(&mut self.tx)
+    }
+    fn led_states(&self) -> LedStates {
+        unimplemented!()
+    }
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        GpioSnapshot {
+            output: 0,
+            output_enable: 0,
+            pin_count: 26,
+        }
+    }
+
     fn gpio_pad_levels(&self) -> Option<u64> {
         Some(self.pads)
     }
 }
-impl BoardControl for Fake {
-    fn push_uart_rx(&mut self, _: u8, _: u8) {}
-    fn push_uart_rx_paced(&mut self, _: u8, _: u8) -> UartRxAccept {
-        self.uart_attempts += 1;
-        match self.uart_mode {
-            1 => UartRxAccept::BaudUnconfigured,
-            2..=4 if self.uart_attempts == 1 => UartRxAccept::QueueFull {
-                retry_tick: self.tick + 2,
-            },
-            4 => UartRxAccept::BaudUnconfigured,
-            _ => UartRxAccept::Accepted {
-                due_tick: Some(self.tick + 3),
-            },
-        }
+
+impl mimop_core::board::BoardDebug for Fake {
+    fn cpu_registers(&self) -> Box<dyn Registers> {
+        unimplemented!()
+    }
+    fn read_memory(&self, _: u64, _: MemWidth) -> Option<u64> {
+        None
     }
 }
 impl BoardSystem for Fake {
@@ -162,29 +184,8 @@ impl BoardSystem for Fake {
             1_000_000
         }
     }
-    fn drain_uart_tx(&mut self, _: u8) -> Vec<u8> {
-        std::mem::take(&mut self.tx)
-    }
-    fn led_states(&self) -> LedStates {
-        unimplemented!()
-    }
-    fn gpio_output_state(&self) -> GpioSnapshot {
-        GpioSnapshot {
-            output: 0,
-            output_enable: 0,
-            pin_count: 26,
-        }
-    }
+
     fn debug_summary(&self) -> String {
         String::new()
-    }
-    fn profile_json(&self) -> String {
-        String::new()
-    }
-    fn cpu_registers(&self) -> Box<dyn Registers> {
-        unimplemented!()
-    }
-    fn read_memory(&self, _: u64, _: MemWidth) -> Option<u64> {
-        None
     }
 }

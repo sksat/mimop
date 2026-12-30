@@ -153,3 +153,7 @@ fn gpioc_firmware_output_matches_sio_twin_through_board_api() {
     assert_eq!(via_gpioc.pin_count, 48);
     assert!(led_gpioc && led_sio, "GPIO25 (LED) driven high by both");
 }
+
+use mimop_core::board::BoardDebug as _;
+
+use mimop_core::board::BoardSignals as _;

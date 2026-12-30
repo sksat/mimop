@@ -61,9 +61,11 @@ fn channel_irq() {
     );
     // Only the completion handler advances the source to the next table word.
     b.run_until(Tick(4_700_000));
-    assert!(!b.is_halted(), "{:?}", b.halt_reason());
+    assert!(!BoardSystem::is_halted(&b), "{:?}", b.halt_reason());
     let second = b.soc().dma.channel_snapshot(0);
     assert!(second.busy && second.remaining < 10000, "{second:?}");
     assert_eq!(second.read_addr, first.read_addr + 4);
     assert_eq!(b.soc().dma.intr_raw() & 1, 0);
 }
+
+use mimop_core::board::BoardSignals as _;

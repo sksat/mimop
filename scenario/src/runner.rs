@@ -4,8 +4,8 @@ use crate::engine::{Engine, Event, EventKind};
 use crate::frames::{FrameHistory, frame_head};
 use crate::report::{Failure, FailureKind, InputRecord, RecentGpioEdge, ScenarioOutcome};
 use crate::rust_api::{self, Scenario, Task};
-use mimop_core::board::{BoardControl, BoardSystem};
-use mimop_core::board_io::{BoardInput, BoardSignals};
+use mimop_core::board::BoardSystem;
+use mimop_core::board_io::BoardInput;
 use mimop_record::input::{Action, EthernetInput};
 use mimop_record::session::{
     CableFrame, SCENARIO_SOURCE, Session, SessionOptions, SessionReport, UART_PORTS,
@@ -21,7 +21,7 @@ pub struct RunConfig {
     pub seed: u64,
     pub limit_ticks: Option<u64>,
 }
-pub struct Runner<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> {
+pub struct Runner<'a, B: BoardSystem + BoardInput + ?Sized> {
     board: &'a mut B,
     session: Option<Session<'a>>,
     config: RunConfig,
@@ -104,7 +104,7 @@ fn assemble_line(
         kind: EventKind::UartLine(port as u8, String::from_utf8_lossy(&line).into_owned()),
     })
 }
-impl<'a, B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Runner<'a, B> {
+impl<'a, B: BoardSystem + BoardInput + ?Sized> Runner<'a, B> {
     pub fn new(board: &'a mut B, config: RunConfig) -> Self {
         Self::with_session(
             board,
@@ -196,7 +196,7 @@ impl<'a> ScenarioRun<'a> {
         hook: H,
     ) -> Self
     where
-        B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized,
+        B: BoardSystem + BoardInput + ?Sized,
         F: FnOnce(Scenario) -> Fut,
         Fut: Future<Output = Result<(), Failure>> + 'static,
         H: FnOnce(&mut Session<'a>, &mut B) -> Result<(), String>,
@@ -211,7 +211,7 @@ impl<'a> ScenarioRun<'a> {
         hook: H,
     ) -> Self
     where
-        B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized,
+        B: BoardSystem + BoardInput + ?Sized,
         F: FnOnce(Scenario) -> Fut,
         Fut: Future<Output = Result<(), Failure>> + 'static,
         H: FnOnce(&mut Session<'a>, &mut B) -> Result<(), String>,
@@ -235,7 +235,7 @@ impl<'a> ScenarioRun<'a> {
         hook: H,
     ) -> Self
     where
-        B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized,
+        B: BoardSystem + BoardInput + ?Sized,
         D: BoundaryDriver + 'static,
         F: FnOnce(Rc<RefCell<rust_api::Shared>>) -> D,
         H: FnOnce(&mut Session<'a>, &mut B) -> Result<(), String>,
@@ -337,17 +337,14 @@ impl<'a> ScenarioRun<'a> {
     }
     pub fn finish(
         self,
-        board: &mut (impl BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized),
+        board: &mut (impl BoardSystem + BoardInput + ?Sized),
     ) -> Result<SessionReport, String> {
         self.session.finish(board)
     }
     pub fn into_session(self) -> Session<'a> {
         self.session
     }
-    fn sample<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
-        &self,
-        board: &B,
-    ) -> u64 {
+    fn sample<B: BoardSystem + BoardInput + ?Sized>(&self, board: &B) -> u64 {
         board.gpio_pad_levels().unwrap_or_else(|| {
             let gpio = board.gpio_output_state();
             gpio.output & gpio.output_enable
@@ -465,7 +462,7 @@ impl<'a> ScenarioRun<'a> {
         self.recorded_entries = self.session.applied_log().entries.len();
         first_drop
     }
-    fn apply_inputs<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    fn apply_inputs<B: BoardSystem + BoardInput + ?Sized>(
         &mut self,
         board: &mut B,
         shared: &Rc<RefCell<rust_api::Shared>>,
@@ -580,7 +577,7 @@ impl<'a> ScenarioRun<'a> {
         }
     }
     /// Runs complete boundary iterations until termination or the entry tick budget is reached.
-    pub fn resume<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
+    pub fn resume<B: BoardSystem + BoardInput + ?Sized>(
         &mut self,
         board: &mut B,
         max_ticks: u64,

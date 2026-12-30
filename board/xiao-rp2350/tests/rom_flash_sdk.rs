@@ -143,3 +143,5 @@ fn stock_sdk_blink_edges_match_direct_elf_after_real_rom() {
         );
     }
 }
+
+use mimop_core::board::BoardSignals as _;

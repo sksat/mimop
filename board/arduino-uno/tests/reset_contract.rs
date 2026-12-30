@@ -70,3 +70,5 @@ fn reset_translates_firmware_uart_and_gpio_traces() {
         }
     }
 }
+
+use mimop_core::board::BoardSignals as _;

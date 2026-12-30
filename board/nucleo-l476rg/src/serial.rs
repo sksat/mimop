@@ -51,27 +51,9 @@ impl NucleoL476rgSystem {
         })
     }
 }
-impl BoardControl for NucleoL476rgSystem {
-    fn push_uart_rx(&mut self, index: u8, byte: u8) {
-        if index == 0 {
-            self.system
-                .inject_rx_on_pin(PortId::A, VCP_RX_PIN as usize, u16::from(byte));
-        }
-    }
-    fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
-        self.push_uart_rx_paced_with_error(index, byte, None)
-    }
-    fn push_uart_rx_paced_error(
-        &mut self,
-        index: u8,
-        byte: u8,
-        error: mimop_core::fault::UartLineError,
-    ) -> UartRxAccept {
-        self.push_uart_rx_paced_with_error(index, byte, Some(error))
-    }
-}
+
 impl NucleoL476rgSystem {
-    fn push_uart_rx_paced_with_error(
+    pub(super) fn push_uart_rx_paced_with_error(
         &mut self,
         index: u8,
         byte: u8,

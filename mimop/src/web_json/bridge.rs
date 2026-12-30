@@ -3,7 +3,7 @@
 use super::boot_config::{BootRomInfo, SessionConfig, WebBootRom, stepping_name};
 use mimop_arduino_uno::ArduinoUnoSystem;
 use mimop_blue_pill::BluePillSystem;
-use mimop_core::board::{BoardControl, BoardSystem, LedStates, MmioPolicy, UartRxAccept};
+use mimop_core::board::{BoardSystem, LedStates, MmioPolicy, UartRxAccept};
 use mimop_core::board_io::BoardInput;
 use mimop_record::input::{Action, At, InputEvent, InputScript, UsbInput};
 
@@ -48,6 +48,10 @@ use mimop_xiao_rp2350::XiaoRp2350System;
 /// Board fingerprint accessors are inherent methods; the bridge needs them
 /// through `dyn WebBoard`.
 pub trait WebFirmwareFingerprint {
+    fn rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
+        None
+    }
+
     fn set_web_fingerprint(&mut self, fingerprint: Option<[u8; 32]>);
     fn web_fingerprint(&self) -> Option<[u8; 32]>;
     fn attach_spi(
@@ -93,6 +97,9 @@ impl WebFirmwareFingerprint for PicoSystem {
     targets!(rp);
 }
 impl WebFirmwareFingerprint for Pico2System {
+    fn rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
+        Some(self.soc())
+    }
     fingerprint!();
     targets!(rp);
 }
@@ -101,6 +108,9 @@ impl WebFirmwareFingerprint for XiaoRp2040System {
     targets!(rp);
 }
 impl WebFirmwareFingerprint for XiaoRp2350System {
+    fn rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
+        Some(self.soc())
+    }
     fingerprint!();
     targets!(rp);
 }
@@ -204,7 +214,6 @@ impl WebBootState for BluePillSystem {
 pub trait WebBoard:
     crate::BuiltinBoard
     + BoardSystem
-    + BoardControl
     + BoardInput
     + BoardSignals
     + SaveState
@@ -212,15 +221,8 @@ pub trait WebBoard:
     + WebBootState
 {
 }
-impl<
-    T: BoardSystem
-        + BoardControl
-        + BoardInput
-        + BoardSignals
-        + SaveState
-        + WebFirmwareFingerprint
-        + WebBootState,
-> WebBoard for T
+impl<T: BoardSystem + BoardInput + BoardSignals + SaveState + WebFirmwareFingerprint + WebBootState>
+    WebBoard for T
 {
 }
 
@@ -987,8 +989,8 @@ impl Emulator {
     /// WF-D: generalised over `port` — the mirror image of
     /// [`Self::push_uart_rx`], so a host that can send on a port can
     /// also receive from it. The port index is the same one both
-    /// directions use ([`BoardSystem::drain_uart_tx`] /
-    /// [`BoardControl::push_uart_rx`]): RP2040 / RP2350 boards expose
+    /// directions use ([`BoardSignals::drain_uart_tx`] /
+    /// [`BoardInput::push_uart_rx`]): RP2040 / RP2350 boards expose
     /// `0` (UART0) and `1` (UART1); Arduino UNO exposes only `0`
     /// (USART0). Unknown ports yield an empty buffer at the board level
     /// rather than panicking, so a host may drain blindly.
@@ -1000,8 +1002,8 @@ impl Emulator {
     ///
     /// Generalised over `port` so the frontend can drive UART1 (and
     /// future ports) as well as UART0. The port index matches
-    /// [`BoardControl::push_uart_rx`] and the same board's
-    /// [`BoardSystem::drain_uart_tx`]: RP2040 / RP2350 boards accept
+    /// [`BoardInput::push_uart_rx`] and the same board's
+    /// [`BoardSignals::drain_uart_tx`]: RP2040 / RP2350 boards accept
     /// `0` (UART0) and `1` (UART1); Arduino UNO accepts only `0`
     /// (USART0). Unknown ports are silently ignored at the board level —
     /// callers that need visibility (e.g. the worker) validate before
@@ -1085,21 +1087,21 @@ impl Emulator {
     }
 
     pub fn profile_json(&self) -> String {
-        self.board.profile_json()
+        profile_json(self.board.as_ref())
     }
 
     pub fn dma_snapshot_json(&self) -> String {
-        self.board.dma_snapshot_json()
+        dma_snapshot_json(self.board.as_ref())
     }
 
     pub fn pio_snapshot_json(&self) -> String {
-        self.board.pio_snapshot_json()
+        pio_snapshot_json(self.board.as_ref())
     }
 
     /// Integrated debug snapshot envelope. See
-    /// [`BoardSystem::snapshot_all_json`] for the schema.
+    /// [`Self::snapshot_all_json`] for the schema.
     pub fn snapshot_all_json(&self) -> String {
-        self.board.snapshot_all_json()
+        snapshot_all_json(self.board.as_ref())
     }
 
     /// GPIO output snapshot as a JSON object, so the frontend can
@@ -1109,7 +1111,7 @@ impl Emulator {
     /// operators are 32-bit — send the mask as `outputLo` (bits 0..32)
     /// and, when `pin_count > 32`, `outputHi` (bits 32..64). Same for
     /// `output_enable`. Keys are emitted in alphabetical order (matches
-    /// the [`BoardSystem::snapshot_all_json`] envelope convention).
+    /// the [`Self::snapshot_all_json`] envelope convention).
     ///
     /// Optional `inputLo` / `inputHi` are reserved for a future input
     /// visualisation step; not populated.
@@ -2206,7 +2208,7 @@ mod tests {
     #[test]
     fn push_uart_rx_arduino_uno_port1_is_noop() {
         // ATmega328P has USART0 only — port >= 1 is silently ignored at
-        // the board layer per BoardControl contract. The bridge preserves that
+        // the board layer per BoardInput contract. The bridge preserves that
         // behaviour so the frontend can send blindly without probing
         // capability first.
         let mut sys = Emulator::new("arduino-uno").unwrap();
@@ -3067,5 +3069,356 @@ mod component_tests {
         assert!(web.host_gpio_drives_json().contains("low"));
         web.drive_gpio(6, None).unwrap();
         assert!(!web.host_gpio_drives_json().contains("low"));
+    }
+}
+
+fn profile_json(b: &dyn WebBoard) -> String {
+    use mimop_core::board::Profile;
+    match b.profile() {
+        Profile::Empty => "{}".into(),
+        Profile::Instructions(n) => serde_json::json!({"instructions":n}).to_string(),
+        Profile::Counters(c) => c.to_json(),
+    }
+}
+fn dma_snapshot_json(b: &dyn WebBoard) -> String {
+    b.rp2350()
+        .map_or_else(|| "{}".into(), mimop_rp2350::snapshot::dma_snapshot_json)
+}
+fn pio_snapshot_json(b: &dyn WebBoard) -> String {
+    b.rp2350()
+        .map_or_else(|| "{}".into(), mimop_rp2350::snapshot::pio_snapshot_json)
+}
+pub(crate) fn snapshot_all_json(b: &dyn WebBoard) -> String {
+    use serde_json::json;
+    let regs = b.cpu_registers();
+    let entries: Vec<_> = regs
+        .iter_entries()
+        .into_iter()
+        .map(|e| json!({"bit_width":e.value.bit_width(),"name":e.name,"value":e.value.as_u64()}))
+        .collect();
+    let caps = if b.rp2350().is_some() {
+        json!({"dma_channels":16,"pio_blocks":3,"pio_sms_per_block":4})
+    } else {
+        json!({})
+    };
+    let decode = |s: String| serde_json::from_str::<serde_json::Value>(&s).unwrap();
+    json!({"board":b.board_name(),"capabilities":caps,"cpu":{"arch_name":regs.arch_name(),"pc_byte_addr":regs.pc_byte_addr(),"registers":entries},"dma":decode(dma_snapshot_json(b)),"pio":decode(pio_snapshot_json(b)),"profile":decode(profile_json(b)),"schema_version":1,"tick":b.current_tick().0}).to_string()
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    #[test]
+    fn dma_pio_snapshot_json_defaults_to_empty_object_on_avr() {
+        let sys = ArduinoUnoSystem::new();
+        assert_eq!(dma_snapshot_json(&sys), "{}");
+        assert_eq!(pio_snapshot_json(&sys), "{}");
+    }
+    #[test]
+    fn snapshot_all_json_reports_arduino_uno_board_with_avr_cpu() {
+        let sys = ArduinoUnoSystem::new();
+        let json = snapshot_all_json(&sys);
+        let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
+
+        assert_eq!(v["board"].as_str(), Some("arduino-uno"));
+        assert_eq!(v["schema_version"].as_u64(), Some(1));
+        assert_eq!(v["tick"].as_u64(), Some(0));
+        // AVR has no DMA / PIO — sections stay at the trait default `{}`.
+        assert_eq!(v["dma"], serde_json::json!({}));
+        assert_eq!(v["pio"], serde_json::json!({}));
+        // Capabilities also default to `{}` (no advertised counts).
+        assert_eq!(v["capabilities"], serde_json::json!({}));
+        // CPU section: AVR arch_name + at least the r0..r31 GPR set.
+        let arch = v["cpu"]["arch_name"].as_str().unwrap();
+        assert!(arch.contains("AVR"), "expected AVR arch_name, got {arch:?}");
+        let regs = v["cpu"]["registers"].as_array().unwrap();
+        assert!(
+            !regs.is_empty(),
+            "AVR must expose at least r0..r31 through snapshot_all_json"
+        );
+        let names: Vec<&str> = regs.iter().map(|e| e["name"].as_str().unwrap()).collect();
+        assert!(names.iter().any(|n| n.eq_ignore_ascii_case("r0")));
+        // AVR GPRs are 8-bit; the envelope must preserve the width.
+        let r0 = regs
+            .iter()
+            .find(|e| e["name"].as_str().unwrap().eq_ignore_ascii_case("r0"))
+            .expect("r0 entry");
+        assert_eq!(r0["bit_width"].as_u64(), Some(8));
+    }
+    #[test]
+    fn profile_json_includes_total_steps_field() {
+        let sys = XiaoRp2350System::new();
+        let json = profile_json(&sys);
+        assert_ne!(json, "{}", "UI-4: stop returning empty dict");
+        assert!(json.contains("total_steps"));
+    }
+    #[test]
+    fn snapshot_all_json_reports_xiao_rp2350_board() {
+        let sys = XiaoRp2350System::new();
+        let json = snapshot_all_json(&sys);
+        let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
+
+        assert_eq!(v["board"].as_str(), Some("xiao-rp2350"));
+        assert_eq!(v["schema_version"].as_u64(), Some(1));
+        assert_eq!(v["capabilities"]["dma_channels"].as_u64(), Some(16));
+        assert_eq!(v["capabilities"]["pio_blocks"].as_u64(), Some(3));
+        assert_eq!(v["cpu"]["arch_name"].as_str(), Some("ARMv8-M"));
+        assert_eq!(v["dma"]["channels"].as_array().unwrap().len(), 16);
+        assert_eq!(v["pio"]["blocks"].as_array().unwrap().len(), 3);
+    }
+    #[test]
+    fn dma_snapshot_json_parses_with_expected_shape() {
+        let sys = Pico2System::new();
+        let json = dma_snapshot_json(&sys);
+        let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        let channels = parsed["channels"].as_array().expect("channels is array");
+        assert_eq!(channels.len(), 16, "RP2350 has 16 DMA channels");
+        for (idx, ch) in channels.iter().enumerate() {
+            assert!(ch["read_addr"].is_number(), "ch{idx}.read_addr");
+            assert!(ch["write_addr"].is_number(), "ch{idx}.write_addr");
+            assert!(ch["trans_count"].is_number(), "ch{idx}.trans_count");
+            assert!(ch["ctrl"].is_number(), "ch{idx}.ctrl");
+            assert!(ch["busy"].is_boolean(), "ch{idx}.busy");
+            assert!(ch["en"].is_boolean(), "ch{idx}.en");
+            assert!(ch["remaining"].is_number(), "ch{idx}.remaining");
+        }
+        assert!(parsed["intr"].is_number(), "intr");
+        let ints = parsed["ints"].as_array().expect("ints is array");
+        assert_eq!(ints.len(), 4, "INTS0..3 (4 IRQ lines)");
+    }
+    #[test]
+    fn dma_snapshot_json_reflects_register_writes() {
+        use mimop_rp_common::write_kind::WriteKind;
+        let mut sys = Pico2System::new();
+        // Channel 0 READ_ADDR = 0xDEAD_BEEF — must surface through the
+        // BoardSystem JSON path.
+        sys.soc_mut()
+            .dma
+            .write_reg(0x00, 0xDEAD_BEEF, WriteKind::Normal);
+        // Channel 12 (RP2350-only) WRITE_ADDR for stride coverage.
+        sys.soc_mut()
+            .dma
+            .write_reg(12 * 0x40 + 0x04, 0xCAFE_BABE, WriteKind::Normal);
+
+        let json = dma_snapshot_json(&sys);
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            parsed["channels"][0]["read_addr"].as_u64(),
+            Some(0xDEAD_BEEF)
+        );
+        assert_eq!(
+            parsed["channels"][12]["write_addr"].as_u64(),
+            Some(0xCAFE_BABE)
+        );
+    }
+    #[test]
+    fn pio_snapshot_json_parses_with_expected_shape() {
+        let sys = Pico2System::new();
+        let json = pio_snapshot_json(&sys);
+        let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        let blocks = parsed["blocks"].as_array().expect("blocks is array");
+        assert_eq!(blocks.len(), 3, "PIO0/1/2");
+        for (b_idx, blk) in blocks.iter().enumerate() {
+            for field in [
+                "ctrl", "fstat", "flevel", "intr", "ints0", "ints1", "gpio_out", "gpio_oe",
+            ] {
+                assert!(blk[field].is_number(), "block{b_idx}.{field}");
+            }
+            let sms = blk["sms"].as_array().expect("sms is array");
+            assert_eq!(sms.len(), 4, "block{b_idx} has 4 state machines");
+            for (s_idx, sm) in sms.iter().enumerate() {
+                assert!(sm["pc"].is_number(), "block{b_idx}.sm{s_idx}.pc");
+                assert!(sm["clkdiv"].is_number(), "block{b_idx}.sm{s_idx}.clkdiv");
+                assert!(
+                    sm["execctrl"].is_number(),
+                    "block{b_idx}.sm{s_idx}.execctrl"
+                );
+                assert!(sm["shiftctrl"].is_number());
+                assert!(sm["pinctrl"].is_number());
+                assert!(sm["enabled"].is_boolean());
+                assert!(sm["tx_level"].is_number());
+                assert!(sm["rx_level"].is_number());
+            }
+        }
+    }
+    #[test]
+    fn pio_snapshot_json_reflects_sm_enable_and_pc() {
+        use mimop_core::time::Tick;
+        let mut sys = Pico2System::new();
+        sys.soc_mut().periph.pio0.sm[2].pc = 19;
+        sys.soc_mut().periph.pio0.set_ctrl(0b0100, Tick(0)); // enable SM2
+        sys.soc_mut().periph.pio1.set_ctrl(0b1000, Tick(0)); // enable SM3
+
+        let json = pio_snapshot_json(&sys);
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["blocks"][0]["sms"][2]["pc"].as_u64(), Some(19));
+        assert_eq!(
+            parsed["blocks"][0]["sms"][2]["enabled"].as_bool(),
+            Some(true)
+        );
+        assert_eq!(
+            parsed["blocks"][0]["sms"][0]["enabled"].as_bool(),
+            Some(false)
+        );
+        assert_eq!(
+            parsed["blocks"][1]["sms"][3]["enabled"].as_bool(),
+            Some(true)
+        );
+    }
+    #[test]
+    fn snapshot_json_callable_through_board_system_trait() {
+        // Bind to the trait object so the trait method (not an inherent
+        // shadow) is the call site — protects against accidental future
+        // shadowing in `impl Pico2System`.
+
+        let sys = Pico2System::new();
+        let board: &dyn WebBoard = &sys;
+        let dma: serde_json::Value =
+            serde_json::from_str(&dma_snapshot_json(board)).expect("dma JSON");
+        let pio: serde_json::Value =
+            serde_json::from_str(&pio_snapshot_json(board)).expect("pio JSON");
+        assert_eq!(dma["channels"].as_array().unwrap().len(), 16);
+        assert_eq!(pio["blocks"].as_array().unwrap().len(), 3);
+    }
+    #[test]
+    fn profile_json_is_no_longer_empty_dict() {
+        let sys = Pico2System::new();
+        let json = profile_json(&sys);
+        assert_ne!(
+            json, "{}",
+            "UI-4: profile_json must surface the full schema, not a placeholder"
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
+        assert!(
+            parsed["total_steps"].is_number(),
+            "schema must include total_steps"
+        );
+        assert!(parsed["cpu_steps"].is_number());
+        assert!(parsed["gpio_resolves"].is_number());
+        assert!(parsed["irq_checks"].is_number());
+        assert!(parsed["irq_entries"].is_number());
+        assert!(parsed["timer_settles"].is_number());
+    }
+    #[test]
+    fn snapshot_all_json_envelope_shape_for_pico2() {
+        let sys = Pico2System::new();
+        let json = snapshot_all_json(&sys);
+        let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
+
+        // Top-level key set + alphabetical order (BTreeMap-backed).
+        let top: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(
+            top,
+            [
+                "board",
+                "capabilities",
+                "cpu",
+                "dma",
+                "pio",
+                "profile",
+                "schema_version",
+                "tick",
+            ]
+        );
+
+        assert_eq!(v["schema_version"].as_u64(), Some(1));
+        assert_eq!(v["board"].as_str(), Some("pico2"));
+        assert_eq!(v["tick"].as_u64(), Some(0));
+
+        assert_eq!(v["capabilities"]["dma_channels"].as_u64(), Some(16));
+        assert_eq!(v["capabilities"]["pio_blocks"].as_u64(), Some(3));
+        assert_eq!(v["capabilities"]["pio_sms_per_block"].as_u64(), Some(4));
+
+        assert_eq!(v["dma"]["channels"].as_array().unwrap().len(), 16);
+        assert_eq!(v["pio"]["blocks"].as_array().unwrap().len(), 3);
+        for blk in v["pio"]["blocks"].as_array().unwrap() {
+            assert_eq!(blk["sms"].as_array().unwrap().len(), 4);
+        }
+
+        assert_eq!(v["cpu"]["arch_name"].as_str(), Some("ARMv8-M"));
+        assert!(v["cpu"]["pc_byte_addr"].is_number());
+        let regs = v["cpu"]["registers"].as_array().unwrap();
+        assert_eq!(regs.len(), 55, "UI-1 pins ARMv8-M schema at 55 entries");
+        // Every entry carries all three fields with the expected shape.
+        for entry in regs {
+            assert!(entry["bit_width"].is_number());
+            assert!(entry["name"].is_string());
+            assert!(entry["value"].is_number());
+        }
+
+        // Profile section: the full RP2350 counters schema, not "{}".
+        assert!(v["profile"]["total_steps"].is_number());
+    }
+    #[test]
+    fn snapshot_all_json_envelope_byte_prefix_pinned() {
+        // Byte-prefix golden so a preserve_order flip surfaces here
+        // instead of silently drifting the wire schema. Pico2 at reset:
+        // tick=0, all DMA/PIO/CPU sections identity-shaped.
+
+        let sys = Pico2System::new();
+        let json = snapshot_all_json(&sys);
+        assert!(
+            json.starts_with(
+                r#"{"board":"pico2","capabilities":{"dma_channels":16,"pio_blocks":3,"pio_sms_per_block":4},"cpu":{"arch_name":"ARMv8-M","#
+            ),
+            "envelope prefix drifted: {json}"
+        );
+    }
+    #[test]
+    fn snapshot_all_json_callable_via_trait_object() {
+        // Web bridge stores boards behind `Box<dyn WebBoard>` — protect
+        // against future inherent shadowing that would hide the trait
+        // impl from trait-object callers.
+
+        let sys = Pico2System::new();
+        let board: &dyn WebBoard = &sys;
+        let v: serde_json::Value =
+            serde_json::from_str(&snapshot_all_json(board)).expect("envelope");
+        assert_eq!(v["board"].as_str(), Some("pico2"));
+    }
+    #[test]
+    fn snapshot_all_json_reports_xiao_rp2040_board_with_default_dma_pio() {
+        let sys = mimop_xiao_rp2040::XiaoRp2040System::new();
+        let json = snapshot_all_json(&sys);
+        let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
+
+        assert_eq!(v["board"].as_str(), Some("xiao-rp2040"));
+        assert_eq!(v["schema_version"].as_u64(), Some(1));
+        assert_eq!(v["capabilities"], serde_json::json!({}));
+        assert_eq!(v["dma"], serde_json::json!({}));
+        assert_eq!(v["pio"], serde_json::json!({}));
+        let arch = v["cpu"]["arch_name"].as_str().unwrap();
+        assert!(arch.contains("ARM"), "xiao-rp2040 arch_name = {arch:?}");
+        let regs = v["cpu"]["registers"].as_array().unwrap();
+        assert!(!regs.is_empty(), "cpu register list must not be empty");
+    }
+    /// Pico (RP2040) uses the trait's default `snapshot_all_json`. Because
+    /// there's no DMA/PIO exporter on RP2040 today, both sections must stay
+    /// at the default `{}` while `board`/`cpu`/`profile` are populated.
+    #[test]
+    fn snapshot_all_json_reports_pico_board_with_default_dma_pio() {
+        let sys = PicoSystem::new();
+        let json = snapshot_all_json(&sys);
+        let v: serde_json::Value = serde_json::from_str(&json).expect("valid envelope JSON");
+
+        assert_eq!(v["board"].as_str(), Some("pico"));
+        assert_eq!(v["schema_version"].as_u64(), Some(1));
+        assert_eq!(v["tick"].as_u64(), Some(0));
+        // RP2040 board profile advertises no DMA/PIO capabilities today.
+        assert_eq!(v["capabilities"], serde_json::json!({}));
+        assert_eq!(v["dma"], serde_json::json!({}));
+        assert_eq!(v["pio"], serde_json::json!({}));
+        // CPU section still fills with the SoC's ARM register schema.
+        let arch = v["cpu"]["arch_name"].as_str().unwrap();
+        assert!(
+            arch.contains("ARM"),
+            "RP2040 CPU arch_name expected to name ARM, got {arch:?}"
+        );
+        let regs = v["cpu"]["registers"].as_array().unwrap();
+        assert!(
+            !regs.is_empty(),
+            "Pico CPU register schema must not be empty"
+        );
+        assert!(v["profile"]["total_steps"].is_number());
     }
 }

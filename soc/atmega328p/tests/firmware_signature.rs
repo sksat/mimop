@@ -36,6 +36,33 @@ struct RawAtmega328p(Atmega328pSystem);
 
 impl mimop_core::board_io::BoardInput for RawAtmega328p {}
 
+impl mimop_core::board::BoardDebug for RawAtmega328p {
+    fn cpu_registers(&self) -> Box<dyn Registers> {
+        Box::new(self.0.cpu.clone())
+    }
+    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
+        self.0.read_memory_u64(addr, width)
+    }
+}
+impl mimop_core::board_io::BoardSignals for RawAtmega328p {
+    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
+        match index {
+            0 => self.0.usart0.drain_tx(),
+            _ => Vec::new(),
+        }
+    }
+    fn led_states(&self) -> LedStates {
+        LedStates::None
+    }
+    fn gpio_output_state(&self) -> GpioSnapshot {
+        GpioSnapshot::<u32> {
+            output: self.0.gpio.output_bitmask(),
+            output_enable: self.0.gpio.output_enable_bitmask(),
+            pin_count: 23,
+        }
+        .into()
+    }
+}
 impl BoardSystem for RawAtmega328p {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         self.0 = Atmega328pSystem::new();
@@ -75,40 +102,8 @@ impl BoardSystem for RawAtmega328p {
         16_000_000
     }
 
-    fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
-        match index {
-            0 => self.0.usart0.drain_tx(),
-            _ => Vec::new(),
-        }
-    }
-
-    fn led_states(&self) -> LedStates {
-        LedStates::None
-    }
-
-    fn gpio_output_state(&self) -> GpioSnapshot {
-        GpioSnapshot::<u32> {
-            output: self.0.gpio.output_bitmask(),
-            output_enable: self.0.gpio.output_enable_bitmask(),
-            pin_count: 23,
-        }
-        .into()
-    }
-
     fn debug_summary(&self) -> String {
         String::new()
-    }
-
-    fn profile_json(&self) -> String {
-        "{}".to_string()
-    }
-
-    fn cpu_registers(&self) -> Box<dyn Registers> {
-        Box::new(self.0.cpu.clone())
-    }
-
-    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
-        self.0.read_memory_u64(addr, width)
     }
 }
 

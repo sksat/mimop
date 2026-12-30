@@ -37,3 +37,5 @@ fn system_init_cache_and_fp64() {
     b.soc_mut().cpu_write32(0x580244d4, 4096).unwrap();
     assert_eq!(b.soc_mut().cpu_read32(0x52004000), Ok(0x30d2));
 }
+
+use mimop_core::board::BoardSignals as _;

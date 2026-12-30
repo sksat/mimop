@@ -549,7 +549,7 @@ impl EmulatorBridge {
     /// wasm-bindgen prefers 32-bit ints. Out-of-`u8`-range values from
     /// JS are silently ignored so the worker layer stays authoritative
     /// about validation/warning surfacing. Board-level dispatch (see
-    /// `BoardControl::push_uart_rx`) also silently drops unknown ports
+    /// `BoardInput::push_uart_rx`) also silently drops unknown ports
     /// — matches the "no-panic, no-crash" contract for external input.
     pub fn push_uart_rx(&mut self, port: u32, byte: u8) {
         #[cfg(feature = "scenario")]

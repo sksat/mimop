@@ -1,5 +1,5 @@
 use mimop_arduino_uno::ArduinoUnoSystem;
-use mimop_core::board::{BoardControl, UartRxAccept};
+use mimop_core::board::{BoardInput, UartRxAccept};
 use mimop_core::fault::UartLineError;
 use mimop_core::state::SaveState;
 

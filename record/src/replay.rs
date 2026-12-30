@@ -1,6 +1,6 @@
 use crate::input::{Action, At, EthernetInput, InputEvent, InputScript, Level, PinRef, UsbInput};
 use crate::time::{Timeline, fs_to_tick_ceil};
-use mimop_core::board::{BoardControl, UartRxAccept};
+use mimop_core::board::UartRxAccept;
 use mimop_core::board_io::{BoardInput, BoardSignals, InputCapabilities, InputError};
 use mimop_core::fault::Fault;
 use std::collections::VecDeque;
@@ -200,7 +200,7 @@ pub struct ApplyOutcome {
     pub continuation: Option<ResolvedEvent>,
     pub warnings: Vec<String>,
 }
-pub fn apply<B: BoardInput + BoardControl + BoardSignals + ?Sized>(
+pub fn apply<B: BoardInput + BoardSignals + ?Sized>(
     board: &mut B,
     ev: &ResolvedEvent,
     now: u64,
@@ -280,7 +280,7 @@ pub fn apply<B: BoardInput + BoardControl + BoardSignals + ?Sized>(
     Ok(out)
 }
 
-fn apply_paced<B: BoardInput + BoardControl + BoardSignals + ?Sized>(
+fn apply_paced<B: BoardInput + BoardSignals + ?Sized>(
     board: &mut B,
     ev: &ResolvedEvent,
     now: u64,
@@ -646,6 +646,11 @@ mod tests {
         calls: Vec<String>,
     }
     impl BoardInput for Fake {
+        fn push_uart_rx(&mut self, _: u8, _: u8) {}
+        fn push_uart_rx_paced(&mut self, _: u8, _: u8) -> UartRxAccept {
+            UartRxAccept::Accepted { due_tick: Some(10) }
+        }
+
         fn input_capabilities(&self) -> InputCapabilities {
             InputCapabilities {
                 gpio_drive_mask: u64::MAX,
@@ -659,12 +664,7 @@ mod tests {
         }
     }
     impl BoardSignals for Fake {}
-    impl BoardControl for Fake {
-        fn push_uart_rx(&mut self, _: u8, _: u8) {}
-        fn push_uart_rx_paced(&mut self, _: u8, _: u8) -> UartRxAccept {
-            UartRxAccept::Accepted { due_tick: Some(10) }
-        }
-    }
+
     #[test]
     fn stable_source_order_and_record() {
         let events = vec![
@@ -727,6 +727,8 @@ mod recording_tests {
         gpio: GpioDrive,
     }
     impl BoardInput for Fake {
+        fn push_uart_rx(&mut self, _: u8, _: u8) {}
+
         fn input_capabilities(&self) -> InputCapabilities {
             InputCapabilities {
                 gpio_drive_mask: 1,
@@ -742,9 +744,7 @@ mod recording_tests {
             Ok(())
         }
     }
-    impl BoardControl for Fake {
-        fn push_uart_rx(&mut self, _: u8, _: u8) {}
-    }
+
     impl BoardSignals for Fake {
         fn external_gpio_drive(&self) -> GpioDrive {
             self.gpio
@@ -806,23 +806,6 @@ mod paced_uart_tests {
         pushes: usize,
     }
     impl BoardInput for Full {
-        fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
-            mimop_core::fault::FaultCapabilities {
-                registers: vec![],
-                flash: vec![],
-                uart_rx_errors: vec![(0, vec![UartLineError::Framing])],
-                ..Default::default()
-            }
-        }
-        fn input_capabilities(&self) -> InputCapabilities {
-            InputCapabilities {
-                paced_uart_ports: 1,
-                ..Default::default()
-            }
-        }
-    }
-    impl BoardSignals for Full {}
-    impl BoardControl for Full {
         fn push_uart_rx(&mut self, _: u8, _: u8) {
             panic!("immediate path must not be used")
         }
@@ -842,7 +825,24 @@ mod paced_uart_tests {
         ) -> UartRxAccept {
             self.push_uart_rx_paced(port, byte)
         }
+
+        fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
+            mimop_core::fault::FaultCapabilities {
+                registers: vec![],
+                flash: vec![],
+                uart_rx_errors: vec![(0, vec![UartLineError::Framing])],
+                ..Default::default()
+            }
+        }
+        fn input_capabilities(&self) -> InputCapabilities {
+            InputCapabilities {
+                paced_uart_ports: 1,
+                ..Default::default()
+            }
+        }
     }
+    impl BoardSignals for Full {}
+
     #[test]
     fn queue_full_keeps_only_remaining_bytes() {
         let mut board = Full { pushes: 0 };
