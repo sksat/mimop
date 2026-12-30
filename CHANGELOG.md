@@ -205,6 +205,11 @@ All crates in the workspace share one version and are released together.
 
 ### Changed
 
+- RP2040 batches PIO clocks during sleeping-core DMA when a state machine
+  repeats an unchanged TX stall or jumps to itself without driving pins.
+  DMA replay checks only SRAM stores for overlap with fetched code.
+- RP2040 and RP2350 use a shorter path for a cached PIO OUT when only
+  one state machine is due in the block and no FIFO read is needed.
 - STM32H743 and H753 can batch continuous ADC scans into circular DMA
   buffers in D2 SRAM and skip verified calibration and watchdog feed loops.
 - RP2040 reuses recurring DMA transfers while the cores sleep and resolves
