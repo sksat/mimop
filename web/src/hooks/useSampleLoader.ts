@@ -10,6 +10,7 @@ interface LoaderCallbacks {
   loadProject: (bytes: Uint8Array, name: string, specs: string[]) => Promise<void>;
   retryLoad: () => void;
   loadError?: string | null;
+  parts?: string[];
 }
 
 export function useSampleLoader(
@@ -26,6 +27,9 @@ export function useSampleLoader(
   const [retryCount, setRetryCount] = useState(0);
   const failedSample = useRef<Sample | null>(null);
   const { beginSampleLoad, failSampleLoad, loadElf, loadProject, retryLoad, loadError } = callbacks;
+  const parts = useRef<string[]>([]);
+  parts.current = callbacks.parts ?? [];
+  const sampleParts = useRef<string[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -54,11 +58,11 @@ export function useSampleLoader(
           loadSample(sample),
           sample.scenario && !skipDraft ? loadSampleScenario(sample.scenario) : undefined,
         ]);
-        await loadProject(
-          bytes,
-          sample.file,
-          wiring ?? [...(sample.devices ?? []), ...(sample.controls ?? [])],
-        );
+        const own = [...(sample.devices ?? []), ...(sample.controls ?? [])];
+        // A sample without wiring keeps the parts the user added, but not those of the sample before it.
+        const kept = own.length ? own : parts.current.filter((spec) => !sampleParts.current.includes(spec));
+        await loadProject(bytes, sample.file, wiring ?? kept);
+        sampleParts.current = own;
         if (draft !== undefined) offerDraft?.(draft);
         failedSample.current = null;
         setSource({ kind: "sample", sample });

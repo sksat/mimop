@@ -662,7 +662,7 @@ describe("useEmulatorWorker", () => {
     expect(result.current.loaded).toBe(false);
     expect(result.current.fileName).toBe("blink.elf");
     expect(result.current.uiState).toBe("load-failed");
-    expect(result.current.loadError).toBe("checksum mismatch.");
+    expect(result.current.loadError).toBe("Could not load blink.elf: checksum mismatch.");
     expect(result.current.sampleError).toBeNull();
   });
 

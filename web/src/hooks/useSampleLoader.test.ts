@@ -75,6 +75,23 @@ describe("useSampleLoader", () => {
   });
 });
 
+it("keeps the user's parts for a sample without wiring and replaces those of a sample", async () => {
+  vi.mocked(loadSample).mockResolvedValue(new Uint8Array([1]));
+  const { result, rerender } = renderHook(({ parts }) => useSampleLoader("pico", { ...callbacks, parts }), {
+    initialProps: { parts: ["24c02,scl=GP1,sda=GP0"] },
+  });
+  const open = async (next: Sample) => {
+    callbacks.loadProject.mockClear();
+    await act(async () => { await result.current.loadSelectedSample(next); });
+    return callbacks.loadProject.mock.calls[0][2];
+  };
+  expect(await open(sample)).toEqual(["24c02,scl=GP1,sda=GP0"]);
+  const wired = { ...sample, devices: ["st7789,sck=GP18"] };
+  expect(await open(wired)).toEqual(wired.devices);
+  rerender({ parts: [...wired.devices, "w25q16,cs=GP5"] });
+  expect(await open(sample)).toEqual(["w25q16,cs=GP5"]);
+});
+
 describe("shared firmware source", () => {
   it("loads an id from the manifest even before samples state updates", async () => {
     vi.mocked(getSamplesForBoard).mockResolvedValue([sample]);

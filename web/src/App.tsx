@@ -133,7 +133,7 @@ function Workbench({
   const emptyFileChooser = useRef(false);
   const draftRef = useRef(scenarioSource);
   useEffect(()=>{draftRef.current=scenarioSource;},[scenarioSource]);
-  const sampleLoader = useSampleLoader(board, emu, draft=>{
+  const sampleLoader = useSampleLoader(board, {...emu, parts: emu.bootConfig.devices}, draft=>{
     if (!draftRef.current || draftRef.current===draft || window.confirm("Replace the scenario draft with the sample scenario?")) showShared(draft);
   });
   const savedState = useSavedState(board, emu.saveState, emu.restoreState, emu.bootConfig.bootRom?.sha256, !loadBusy && !emu.running && !scenarioBusy, onBoardChange);

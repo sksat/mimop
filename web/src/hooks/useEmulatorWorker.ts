@@ -719,7 +719,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     setLoaded(false);
     setLoading(false);
     setLoadErrorKind("load");
-    setLoadError(`${reason}.`);
+    setLoadError(firmwareLoadError(name, reason, bootRomConfiguredRef.current));
   }, [setLoadBusy]);
 
   const dismissSampleError = useCallback(() => setSampleError(null), []);
