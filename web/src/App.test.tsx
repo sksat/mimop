@@ -1,3 +1,4 @@
+import { Arrangement } from "./workbench/arrangement";
 import { TerminalSession } from "./terminal/session";
 import { PicoBoard } from "./components/board/Pico";
 import { Controls } from "./components/Controls";
@@ -50,6 +51,7 @@ const hookState = {
 
 vi.mock("./hooks/useSampleLoader", () => ({
   useSampleLoader: () => ({
+    arrangement: new Arrangement(),
     samples: [{
       id: "rp2040-blink", boards: ["pico"], title: "Blink",
       description: "Toggles LED", file: "blink.elf", size: 1,

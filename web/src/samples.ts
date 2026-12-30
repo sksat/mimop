@@ -119,8 +119,3 @@ export function sampleComponents(sample: Sample) {
   }
   return labels.join(", ");
 }
-
-export function componentsLayout(sample: Sample | undefined) {
-  if (!sample?.at) return undefined;
-  return { id: sample.id, view: sample.componentsOnly ? "components" as const : undefined, at: sample.at };
-}

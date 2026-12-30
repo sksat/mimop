@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ViewOptionsSlot } from "../components/board/viewOptionsSlot";
 import { constrain, fitDrawing, fitInto, toSurface, zoomAt, type Point, type Scene, type View } from "./boardView";
-import { movedId, placeConnectedComponents, type Moves } from "./componentsView";
+import type { Arrangement } from "./arrangement";
+import { placeComponents, movedId } from "./componentsView";
 
 const origin = { x: 0, y: 0 };
 const identity = { ...origin, scale: 1 };
@@ -16,7 +17,7 @@ function gesture(points: Map<number, Point>) {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
 }
 
-export function BoardViewport({ board, inactive, children, views, moves }: { views: Map<string, View>; moves: Map<string, Moves>; board: string; inactive: boolean; children: ReactNode }) {
+export function BoardViewport({ board, inactive, children, views, arrangement }: { views: Map<string, View>; arrangement: Arrangement; board: string; inactive: boolean; children: ReactNode }) {
   const surface = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -93,9 +94,9 @@ export function BoardViewport({ board, inactive, children, views, moves }: { vie
         components.style.top = center.y - bounds.top + "px";
         root.removeAttribute("data-compact");
         const layout = `${board}+components:${components.dataset.layout ?? ""}`;
-        let placed = placeConnectedComponents(art, components, drawing, false, moves.get(`${layout}:all`));
+        let placed = placeComponents(art, components, drawing, false, arrangement);
         const joint = fitInto(placed.content, width, height);
-        const playable = components.querySelector("[data-control]") !== null;
+        const playable = arrangement.only || components.querySelector("[data-control]") !== null;
         const whole = joint >= MIN_JOINT_SCALE ? "all" : "board";
         if (project !== components.dataset.view) componentsOnly = undefined;
         project = components.dataset.view;
@@ -111,12 +112,12 @@ export function BoardViewport({ board, inactive, children, views, moves }: { vie
           root.setAttribute("data-compact", "");
           // Leave room for the button that brings the board back.
           const room = { width, height: height - TOGGLE_HEIGHT };
-          placed = placeConnectedComponents(art, components, drawing, room, moves.get(key));
+          placed = placeComponents(art, components, drawing, room, arrangement);
           fit = toCentre(placed.content, Math.max(0.5, fitInto(placed.content, room.width, room.height)));
           fit.y -= TOGGLE_HEIGHT / 2;
         }
         scene = placed;
-        restore.hidden = !moves.get(key)?.size;
+        restore.hidden = !arrangement.all.size && !arrangement.compact.size;
       }
       changes.takeRecords();
       draw(views.get(key) ?? fit, false);
@@ -138,7 +139,7 @@ export function BoardViewport({ board, inactive, children, views, moves }: { vie
         case "-": draw(zoomAt(view, origin, 0.8)); break;
         case "0": views.delete(key); draw(fit, false); break;
         case "components": componentsOnly = shown !== "components"; measure(); break;
-        case "layout": moves.delete(key); views.delete(key); measure(); break;
+        case "layout": arrangement.reset(); views.clear(); measure(); break;
         case "reset": draw(identity); break;
         case "ArrowLeft": draw({ ...view, x: view.x - 32 }); break;
         case "ArrowRight": draw({ ...view, x: view.x + 32 }); break;
@@ -161,9 +162,7 @@ export function BoardViewport({ board, inactive, children, views, moves }: { vie
     function move(element: HTMLElement, x: number, y: number) {
       // Keep the view although the size of the scene changes.
       views.set(key, view);
-      const moved: Moves = moves.get(key) ?? new Map();
-      const from = moved.get(movedId(element)) ?? origin;
-      moves.set(key, moved.set(movedId(element), { x: from.x + x / view.scale, y: from.y + y / view.scale }));
+      arrangement.move(movedId(element), shown === "components", {x:x/view.scale,y:y/view.scale});
       measure();
     }
 
@@ -248,7 +247,7 @@ export function BoardViewport({ board, inactive, children, views, moves }: { vie
       root.removeAttribute("data-compact");
       if (components) components.style.transform = "";
     };
-  }, [board, inactive, views, moves]);
+  }, [board, inactive, views, arrangement]);
 
   return <>
     <div ref={surface} className="board-scroll" inert={inactive} tabIndex={0} role="region" aria-label="Board drawing">

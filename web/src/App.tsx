@@ -1,6 +1,5 @@
 import {ConnectedComponents} from "./connected/ConnectedComponents";
 import type { View as BoardView } from "./workbench/boardView";
-import type { Moves } from "./workbench/componentsView";
 import { BoardViewport } from "./workbench/BoardViewport";
 import { Icon } from "./components/Icon";
 import { SpeedPicker } from "./components/Controls";
@@ -28,7 +27,6 @@ import { analogByPin, analogPins } from "./components/board/adcInput";
 import { useScenarioDraft } from "./hooks/useScenarioDraft";
 import { useEmulatorWorker } from "./hooks/useEmulatorWorker";
 import { useSampleLoader } from "./hooks/useSampleLoader";
-import { componentsLayout } from "./samples";
 import { useShareLink } from "./hooks/useShareLink";
 import { useIncomingShare } from "./hooks/useIncomingShare";
 import { useApplySharedState } from "./hooks/useApplySharedState";
@@ -50,7 +48,6 @@ function watchPhone(notify: () => void) {
 
 function Workbench({
   boardViews,
-  moves,
   board: requestedBoard,
   onBoardChange, takePendingSnapshot,
   incomingShare,
@@ -62,7 +59,6 @@ function Workbench({
   onBoardChange: (board: Board, snapshot?: Uint8Array) => void;
   takePendingSnapshot: () => Uint8Array | undefined;
   boardViews: Map<string, BoardView>;
-  moves: Map<string, Moves>;
   incomingShare?: SharedState;
   incomingError?: string;
   onDismissIncomingError: () => void;
@@ -141,7 +137,8 @@ function Workbench({
   useEffect(()=>{draftRef.current=scenarioSource;},[scenarioSource]);
   const sampleLoader = useSampleLoader(board, {...emu, components: emu.bootConfig.components}, draft=>{
     if (!draftRef.current || draftRef.current===draft || window.confirm("Replace the scenario draft with the sample scenario?")) showShared(draft);
-  });
+  }, incomingShare?.layout);
+  const { arrangement } = sampleLoader;
   const savedState = useSavedState(board, emu.saveState, emu.restoreState, emu.bootConfig.bootRom?.sha256, !denied.saveState && !loadBusy && !emu.running && !scenarioBusy, onBoardChange);
   const { load: loadSnapshot } = savedState;
   useEffect(() => {
@@ -150,6 +147,7 @@ function Workbench({
     if (bytes) void loadSnapshot(bytes);
   }, [initializing, takePendingSnapshot, loadSnapshot]);
   const shareLink = useShareLink({
+    arrangement,
     board,
     source: sampleLoader.source,
     loaded: emu.loaded,
@@ -370,7 +368,7 @@ function Workbench({
               requestAnimationFrame(() => document.getElementById("board-select")?.click());
             }}
           />}
-          <BoardViewport views={boardViews} moves={moves} board={board} inactive={showWelcome}>
+          <BoardViewport views={boardViews} arrangement={arrangement} board={board} inactive={showWelcome}>
             <BoardArea
               key={board}
               ethernet={ethernet ? {
@@ -389,7 +387,7 @@ function Workbench({
               gpio={emu.gpio}
             />
             <ConnectedComponents board={board} devices={emu.busDevices.devices} config={emu.bootConfig} canvas={emu.canvas} input={boardInput} running={emu.running}
-              layout={componentsLayout(sampleLoader.source?.kind === "sample" ? sampleLoader.source.sample : undefined)}/>
+              layout={{at:arrangement.at, view: arrangement.only ? "components" : undefined, id:sampleLoader.source?.kind === "sample" ? sampleLoader.source.sample.id : undefined}}/>
           </BoardViewport>
         </section>
         <div style={{ display: "contents" }} inert={initializing}>
@@ -445,8 +443,6 @@ function licensesUrl(): string | undefined {
 
 export default function App() {
   const [boardViews] = useState(() => new Map<string, BoardView>());
-  // Survives a reset of the emulator.
-  const [moves] = useState(() => new Map<string, Moves>());
   const [board, setBoard] = useState<Board>(initialBoard);
   useEffect(() => showBoardInUrl(board), [board]);
   const bootSession = useBootSettings(board);
@@ -473,7 +469,6 @@ export default function App() {
   return (
     <Workbench
       boardViews={boardViews}
-      moves={moves}
       key={incoming.gate ? "pending" : board}
       pendingLink={incoming.gate}
       board={board}

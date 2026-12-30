@@ -1,3 +1,4 @@
+import { decodeLayout, type Layout } from "../workbench/arrangement";
 import { BOARDS } from "../boards";
 import type { Board } from "../wasm";
 import type { SpeedTarget } from "../session/protocol";
@@ -18,6 +19,7 @@ export const MAX_STATE_BYTES = 8 * 1024 * 1024;
 export interface SharedState extends BootLinkSettings {
   v: 1 | 2 | 3;
   board: Board;
+  layout?: Layout;
   state?: Uint8Array;
   sample?: string;
   elf?: { name: string; bytes: Uint8Array };
@@ -55,6 +57,7 @@ export async function encodeShareFragment(state: SharedState): Promise<string> {
   const speed = state.speed ?? "unlimited";
   if (!isAllowedSpeed(speed)) throw new ShareLinkError("Invalid speed in shared link.");
   const params = new URLSearchParams({ v: String(state.v), board: state.board });
+  if (state.layout) params.set("layout", JSON.stringify(state.layout));
   if (state.v === 3) {
     encodeV3BootParams(state, params);
   }
@@ -108,7 +111,7 @@ export async function decodeShareFragment(hash: string): Promise<SharedState> {
   if (hash.length > MAX_SHARE_FRAGMENT_CHARS) throw new ShareLinkError("Share fragment is too large.");
   const params = new URLSearchParams(hash.replace(/^#/, ""));
   const version = params.get("v");
-  const known = new Set(["v", "board", "sample", "elf", "name", "speed", "scn", "adc", ...(version === "2" ? ["st"] : []), ...(version === "3" ? ["mmio", "boot", "rom", "component"] : [])]);
+  const known = new Set(["v", "layout", "board", "sample", "elf", "name", "speed", "scn", "adc", ...(version === "2" ? ["st"] : []), ...(version === "3" ? ["mmio", "boot", "rom", "component"] : [])]);
   for (const key of known) {
     if (key !== "component" && params.getAll(key).length > 1) throw new ShareLinkError(`Duplicate ${key} in shared link.`);
   }
@@ -136,6 +139,7 @@ export async function decodeShareFragment(hash: string): Promise<SharedState> {
   // Unknown fields are reported rather than rejected so that later fields
   // (such as a scenario) keep v1 links openable on older builds.
   const state: SharedState = { v: version === "2" ? 2 : version === "3" ? 3 : 1, board, ignored: [...new Set([...params.keys()].filter((key) => !known.has(key) || (version === "2" && key === "adc")))] };
+  if (params.has("layout")) state.layout = decodeLayout(params.get("layout")!);
   if (version === "3") {
     if (params.has("st")) throw new ShareLinkError("Snapshot links must use v2.");
     try { Object.assign(state, decodeV3BootParams(params, board)); }

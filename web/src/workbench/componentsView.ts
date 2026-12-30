@@ -1,4 +1,5 @@
-import { fitInto, type Point, type Scene, type Size } from "./boardView";
+import type { Arrangement } from "./arrangement";
+import { type Point, type Scene, type Size } from "./boardView";
 import { around, arrangedAbove, arrangedLayout, compactLayout, facingSide, wiredLayout, wirePath, wiresAbove, type Anchor, type ComponentBox, type Side } from "./wiring";
 
 // Distinct on the light and the dark surface.
@@ -22,7 +23,7 @@ function boardAnchors(art: HTMLElement, board: Size) {
   return anchors;
 }
 
-function measureConnectedComponents(elements: readonly HTMLElement[], pins: readonly HTMLElement[][]) {
+function measureComponents(elements: readonly HTMLElement[], pins: readonly HTMLElement[][]) {
   return elements.map((element, index): ComponentBox => ({
     width: element.offsetWidth,
     height: element.offsetHeight,
@@ -36,8 +37,6 @@ function measureConnectedComponents(elements: readonly HTMLElement[], pins: read
   }));
 }
 
-/** How far the user moved the board and the components from their places, by `movedId`. */
-export type Moves = Map<string, Point>;
 export const BOARD = "board";
 export const movedId = (element: HTMLElement) => element.dataset.component ?? BOARD;
 
@@ -47,7 +46,8 @@ export interface PlacedScene extends Scene {
 }
 
 /** Places the components around the board and draws their wires, or places the components alone. */
-export function placeConnectedComponents(art: HTMLElement, components: HTMLElement, board: Size, alone: false | Size, moves: Moves = new Map()): PlacedScene {
+export function placeComponents(art: HTMLElement, components: HTMLElement, board: Size, alone: false | Size, arrangement: Arrangement): PlacedScene {
+  const moves = alone ? arrangement.compact : arrangement.all;
   const elements = Array.from(components.querySelectorAll<HTMLElement>(".component"));
   const anchors = boardAnchors(art, board);
   const pins = elements.map(element => Array.from(element.querySelectorAll<HTMLElement>("[data-pin]")));
@@ -59,12 +59,25 @@ export function placeConnectedComponents(art: HTMLElement, components: HTMLEleme
   }
   const arranged = !alone && elements.every(element => element.dataset.x !== undefined);
   elements.forEach((_, index) => face(index, arranged ? "above" : "right"));
-  let boxes = measureConnectedComponents(elements, pins);
+  let boxes = measureComponents(elements, pins);
   const panel = arrangedLayout(boxes);
   const { scene, components: placed } =
-    alone ? (panel && readable(panel.scene, alone) ? panel : compactLayout(boxes))
+    alone ? (panel ?? compactLayout(boxes))
     : panel ? arrangedAbove(board, panel, anchors, boxes)
     : wiredLayout(board, anchors, boxes);
+  // Anchor a partial arrangement to its first placed centre. Automatic
+  // components keep their view-specific places in the remaining layout.
+  const boardAt = !alone && arrangement.at.board;
+  const anchor = boxes.findIndex(box => box.at);
+  const custom = !!boardAt || (!panel && anchor >= 0);
+  if (custom && anchor >= 0) {
+    const at = boardAt || boxes[anchor].at!;
+    const origin = boardAt ? scene.board : placed[anchor];
+    const dx = origin.x - at.x, dy = origin.y - at.y;
+    boxes.forEach((box,i) => {
+      if (box.at) Object.assign(placed[i], {x:box.at.x+dx,y:box.at.y+dy});
+    });
+  }
   const offset = (id: string) => moves.get(id) ?? { x: 0, y: 0 };
   const boardMove = offset(BOARD);
   if (!alone) scene.board = { x: scene.board.x + boardMove.x, y: scene.board.y + boardMove.y };
@@ -72,10 +85,10 @@ export function placeConnectedComponents(art: HTMLElement, components: HTMLEleme
     const component = placed[index], { x, y } = offset(movedId(element));
     component.x += x;
     component.y += y;
-    if (!alone && (moves.has(movedId(element)) || moves.has(BOARD))) component.side = facingSide(component, { ...scene.board, ...board });
+    if (!alone && (custom || moves.has(movedId(element)) || moves.has(BOARD))) component.side = facingSide(component, { ...scene.board, ...board });
     face(index, component.side);
   });
-  boxes = measureConnectedComponents(elements, pins);
+  boxes = measureComponents(elements, pins);
   const wires = document.createDocumentFragment();
   const ends: { from: Anchor; to: Point; pin: HTMLElement; path?: string; colour: string }[] = [];
   const lanes = placed.flatMap(({ side }, index) => side === "above" ? [] :
@@ -115,7 +128,14 @@ export function placeConnectedComponents(art: HTMLElement, components: HTMLEleme
   });
   const drawing = components.querySelector<SVGSVGElement>(".component-wires")!;
   drawing.replaceChildren(wires);
-  if (!moves.size) return { ...scene, content: { x: 0, y: 0, width: scene.width, height: scene.height } };
+  if (!alone) {
+    arrangement.centres = { board:scene.board };
+    elements.forEach((element,i) => {
+      const {x,y} = placed[i];
+      arrangement.centres[movedId(element)] = {x,y};
+    });
+  }
+  if (!moves.size && !custom) return { ...scene, content: { x: 0, y: 0, width: scene.width, height: scene.height } };
   const extent = alone ? undefined : drawing.getBBox?.();
   const content = around([
     ...placed.map((component, index) => ({ x: component.x, y: component.y, width: boxes[index].width, height: boxes[index].height })),
@@ -130,8 +150,4 @@ export function placeConnectedComponents(art: HTMLElement, components: HTMLEleme
 /** Wires cross least when the lowest pin on the left side and the highest on the right come first. */
 function pinOrder(end: Anchor | undefined) {
   return Math.round(end ? (end.side === "left" ? -end.y : end.y) : 0);
-}
-
-function readable(scene: Size, surface: Size) {
-  return fitInto(scene, surface.width, surface.height) >= 0.75;
 }

@@ -32,6 +32,7 @@ export type ShareStatus =
 export type ShareablePart = "firmware" | "scenario" | "state";
 
 interface Options {
+  arrangement?: import("../workbench/arrangement").Arrangement;
   board: Board;
   source: FirmwareSource;
   loaded: boolean;
@@ -47,7 +48,7 @@ interface Options {
   bootConfig?: BootConfig;
 }
 
-export function useShareLink({ board, source, loaded, fileName, targetSpeed, scenarioSource, scenarioTouched, analog, running = false, scenarioRunning = false, saveState, liveBoot, bootConfig }: Options) {
+export function useShareLink({ arrangement, board, source, loaded, fileName, targetSpeed, scenarioSource, scenarioTouched, analog, running = false, scenarioRunning = false, saveState, liveBoot, bootConfig }: Options) {
   const [status, setStatus] = useState<ShareStatus>({ kind: "idle" });
   const [scenarioChoice, setScenarioChoice] = useState<{ board: Board; value: boolean } | null>(null);
   const includeScenario = scenarioChoice?.board === board ? scenarioChoice.value : scenarioTouched;
@@ -68,6 +69,8 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
   const create = useCallback(async (includeFirmware: boolean, withScenario = includeScenario, withState = includeState) => {
     flushSync(() => setStatus({ kind: "idle" }));
     const state: SharedState = { v: 1, board, speed: targetSpeed };
+    const layout = arrangement?.save();
+    if (layout) state.layout = layout;
     const mmio = loaded ? liveBoot?.mmio : bootConfig?.mmio;
     const rom = loaded ? (liveBoot?.mode === "rom-flash" ? liveBoot : null) : bootConfig?.bootRom;
     const components = bootConfig?.components ?? liveBoot?.components;
@@ -126,7 +129,7 @@ export function useShareLink({ board, source, loaded, fileName, targetSpeed, sce
         });
       }
     }
-  }, [board, source, loaded, fileName, targetSpeed, scenarioSource, includeScenario, analog, includeState, stateEnabled, saveState, liveBoot, bootConfig]);
+  }, [arrangement, board, source, loaded, fileName, targetSpeed, scenarioSource, includeScenario, analog, includeState, stateEnabled, saveState, liveBoot, bootConfig]);
 
   return {
     status,

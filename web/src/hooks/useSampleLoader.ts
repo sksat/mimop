@@ -1,3 +1,4 @@
+import { Arrangement, type Layout } from "../workbench/arrangement";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Board } from "../wasm";
 import { getSamplesForBoard, loadSample, loadSampleScenario } from "../samples";
@@ -17,7 +18,9 @@ export function useSampleLoader(
   board: Board,
   callbacks: LoaderCallbacks,
   offerDraft?: (source: string) => void,
+  shared?: Layout,
 ) {
+  const [arrangement,setArrangement] = useState(() => new Arrangement(shared));
   const [source, setSource] = useState<
     { kind: "sample"; sample: Sample } | { kind: "file"; name: string; bytes: Uint8Array } | null
   >(null);
@@ -50,7 +53,7 @@ export function useSampleLoader(
   const retrySamples = useCallback(() => setRetryCount((count) => count + 1), []);
 
   const loadSelectedSample = useCallback(
-    async (sample: Sample, wiring?: string[], skipDraft = false) => {
+    async (sample: Sample, wiring?: string[], skipDraft = false, layout?: Layout) => {
       if (!beginSampleLoad(sample.file)) return false;
       setPendingSampleId(sample.id);
       try {
@@ -65,6 +68,7 @@ export function useSampleLoader(
         sampleComponents.current = own;
         if (draft !== undefined) offerDraft?.(draft);
         failedSample.current = null;
+        setArrangement(new Arrangement(layout ?? {at:sample.at, only:sample.componentsOnly}));
         setSource({ kind: "sample", sample });
 
         return true;
@@ -82,7 +86,8 @@ export function useSampleLoader(
   );
 
   const loadFile = useCallback(
-    (bytes: Uint8Array, name: string) => {
+    (bytes: Uint8Array, name: string, layout?: Layout) => {
+      setArrangement(new Arrangement(layout));
       failedSample.current = null;
       setSource({ kind: "file", name, bytes });
       loadElf(bytes, name);
@@ -94,12 +99,12 @@ export function useSampleLoader(
     async (id: string, wiring?: string[], skipDraft = false): Promise<Sample | false> => {
       const sample = (await getSamplesForBoard(board)).find((item) => item.id === id);
       if (!sample) return false;
-      if (!(await loadSelectedSample(sample, wiring, skipDraft))) {
+      if (!(await loadSelectedSample(sample, wiring, skipDraft, shared))) {
         throw new Error(`Could not load the shared sample "${id}".`);
       }
       return sample;
     },
-    [board, loadSelectedSample],
+    [board, loadSelectedSample, shared],
   );
 
   const fetchSampleById = useCallback(
@@ -125,7 +130,7 @@ export function useSampleLoader(
 
   return {
     samples,
-    samplesError,
+    arrangement, samplesError,
     pendingSampleId,
     retrySamples,
     loadSelectedSample,

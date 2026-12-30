@@ -52,7 +52,7 @@ describe("useEmulatorWorker", () => {
     const bytes = new Uint8Array([1]);
     const { result, rerender } = renderHook(({ board, share }: { board: Board; share?: SharedState }) => {
       const emu = useEmulatorWorker(board);
-      useApplySharedState(share, emu, { loadFile: emu.loadElf, loadSampleById: async () => false });
+      useApplySharedState(share, emu, { loadFile: (data,name) => emu.loadElf(data,name), loadSampleById: async () => false });
       return emu;
     }, { initialProps: { board: "pico" } as { board: Board; share?: SharedState } });
     simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });

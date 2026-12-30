@@ -310,3 +310,10 @@ it("round trips MB1364 analog inputs through bit 31", async () => {
   const hash = await encodeShareFragment({ v: 1, board: "nucleo-h743zi2", adc });
   expect((await decodeShareFragment(hash)).adc).toEqual(adc);
 });
+
+it("shares the original layout and moves separately for reset", async () => {
+  const layout = { at: {board:{x:0,y:0}}, all: {board:{x:12,y:-2}}, compact:{}, only:true };
+  const fragment = await encodeShareFragment({v:1,board:"pico",layout});
+  expect((await decodeShareFragment(fragment)).layout).toEqual(layout);
+  await expect(decodeShareFragment("v=1&board=pico&layout=%7B%7D")).rejects.toThrow();
+});

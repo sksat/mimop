@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { addSpec, connections, loadExample, run } from "./app";
+import { addSpec, connections, loadExample, run, shareMenu } from "./app";
 
 test("GamePico draws its menu at phone width", async ({page}) => {
   test.setTimeout(200_000);
@@ -136,4 +136,32 @@ test("the board and a component move on their own, and their wires follow", asyn
   await page.getByRole("button", { name: "Reset layout" }).click();
   await expect.poll(async () => Math.round((await box(a)).y - before.a.y)).toBe(0);
   await expect(page.getByRole("button", { name: "Reset layout" })).toBeHidden();
+});
+
+test("console moves survive a toggle, reset and shared reload", async ({page,context}) => {
+  await page.setViewportSize({width:1500,height:900});
+  await page.goto("/?board=pico");
+  const manifest = await (await page.request.get("/firmware/manifest.json")).json();
+  test.skip(!manifest.samples.some((s:{id:string})=>s.id==="dma-cpu-gamepico"), "Build GamePico first.");
+  await loadExample(page,"dma-cpu-gamepico");
+  const stick = page.locator(".component").filter({has:page.getByLabel("A press")});
+  const x = () => stick.evaluate(el=>parseFloat((el as HTMLElement).style.left));
+  await expect(stick).toBeVisible();
+  const before = await x();
+  await stick.locator("strong").press("Shift+ArrowRight");
+  const moved = await x();
+  expect(moved).toBeGreaterThan(before);
+  await page.getByRole("button",{name:"Show wiring"}).click();
+  await page.getByRole("button",{name:"Components only"}).click();
+  await page.getByRole("button",{name:"Reset",exact:true}).click();
+  await expect.poll(x).toBe(moved);
+  await context.grantPermissions(["clipboard-read","clipboard-write"],{origin:new URL(page.url()).origin});
+  await shareMenu(page);
+  await page.getByRole("button",{name:"Copy link",exact:true}).click();
+  const url = await page.evaluate(()=>navigator.clipboard.readText());
+  await page.goto("about:blank");
+  await page.goto(url);
+  await expect.poll(x).toBe(moved);
+  await page.getByRole("button",{name:"Reset layout"}).click();
+  await expect.poll(x).toBe(before);
 });
