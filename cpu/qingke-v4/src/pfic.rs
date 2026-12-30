@@ -2,10 +2,13 @@ use super::*;
 const HWSTKEN: u32 = 1;
 const INESTEN: u32 = 2;
 const GIHWSTKNEN: u32 = 32;
+pub(super) const INTSYSCR_MASK: u32 = HWSTKEN | INESTEN | GIHWSTKNEN;
 const SLEEPONEXIT: u32 = 2;
 const WFITOWFE: u32 = 8;
 const SEVONPEND: u32 = 16;
 const SETEVENT: u32 = 32;
+const MTVEC_MODE: u32 = 1;
+const MTVEC_ABS: u32 = 2;
 const SAVED: [usize; 16] = [1, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 28, 29, 30, 31];
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 struct Frame {
@@ -16,8 +19,11 @@ struct Frame {
     status: u32,
     hpe: Option<[u32; 16]>,
 }
+
 #[derive(Debug, Clone, PartialEq, Eq)]
+/// Programmable fast interrupt controller and hardware stack.
 pub struct Pfic {
+    /// Set by a keyed system reset request.
     pub reset_requested: bool,
     enabled: u128,
     pending: u128,
@@ -32,6 +38,7 @@ pub struct Pfic {
     sleep: Option<bool>,
     stack: Vec<Frame>,
 }
+
 impl Default for Pfic {
     fn default() -> Self {
         Self {
@@ -51,6 +58,7 @@ impl Default for Pfic {
         }
     }
 }
+
 impl Pfic {
     fn latch(&mut self, bits: u128) {
         if bits & !self.pending != 0 && self.control & SEVONPEND != 0 {
@@ -58,9 +66,13 @@ impl Pfic {
         }
         self.pending |= bits;
     }
+
+    /// Latch an interrupt request.
     pub fn pend(&mut self, id: u8) {
         self.latch(1 << id)
     }
+
+    /// Update a peripheral interrupt line.
     pub fn line(&mut self, id: u8, high: bool) {
         let bit = 1 << id;
         if high {
@@ -70,6 +82,8 @@ impl Pfic {
             self.level &= !bit
         }
     }
+
+    /// Read or write a register or memory location in little-endian order.
     pub fn access(&mut self, a: u32, n: usize, w: Option<u32>) -> Result<u32, String> {
         if !matches!(n, 1 | 2 | 4) || !a.is_multiple_of(n as u32) {
             return Err(format!("PFIC access +{a:#x} width {n}"));
@@ -149,6 +163,7 @@ impl Pfic {
         };
         Ok((value & mask) >> shift)
     }
+
     fn choose(&self, status: u32, config: u32) -> Option<u8> {
         let mut bits = self.pending & self.enabled & !self.active;
         if bits & 4 != 0 {
@@ -177,16 +192,20 @@ impl Pfic {
         best.map(|(_, id)| id)
     }
 }
+
 impl Hart {
+    /// Whether the hart is waiting for an interrupt or event.
     pub fn sleeping(&self) -> bool {
         self.pfic.sleep.is_some()
     }
+
     pub(super) fn wait(&mut self) {
         let event = self.pfic.control & WFITOWFE != 0;
         if !event || !std::mem::take(&mut self.pfic.event) {
             self.pfic.sleep = Some(event)
         }
     }
+
     pub(super) fn boundary(&mut self, b: &mut impl Bus) -> Result<bool, String> {
         if self.pfic.pending & self.pfic.enabled != 0
             && let Some(id) = self.pfic.choose(self.status, self.intsyscr)
@@ -199,15 +218,17 @@ impl Hart {
         }
         Ok(self.sleeping())
     }
+
     pub(super) fn enter(&mut self, b: &mut impl Bus, id: u8, cause: u32) -> Result<(), String> {
         let p = &mut self.pfic;
         if p.stack.len() == 2 {
             return Err(format!("V4C HPE/nesting overflow on vector {id}"));
         }
-        let slot = (self.vector & !3).wrapping_add((self.vector & 1) * 4 * id as u32);
+        let slot = (self.vector & !(MTVEC_MODE | MTVEC_ABS))
+            .wrapping_add((self.vector & MTVEC_MODE) * 4 * id as u32);
         let target = if let Some(i) = (0..4).find(|&i| p.ids[i] == id && p.addresses[i] & 1 != 0) {
             p.addresses[i] & !1
-        } else if self.vector & 2 != 0 {
+        } else if self.vector & MTVEC_ABS != 0 {
             b.access(slot, 4, None)?
         } else {
             slot
@@ -238,6 +259,7 @@ impl Hart {
         }
         Ok(())
     }
+
     pub(super) fn resume(&mut self, b: &mut impl Bus) -> Result<(), String> {
         if self.status & MPP != MPP {
             return Err("unsupported mret to U mode".into());

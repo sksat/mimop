@@ -6,6 +6,7 @@ const MODE: u32 = 16;
 const INIT: u32 = 32;
 const SWIE: u32 = 1 << 31;
 #[derive(Default, Clone, Debug, PartialEq, Eq)]
+/// QingKe system counter and compare unit.
 pub struct SysTick {
     ctl: u32,
     flag: bool,
@@ -13,22 +14,31 @@ pub struct SysTick {
     cmp: u64,
     phase: u64,
 }
+
 impl SysTick {
+    /// Whether the counter interrupt is asserted.
     pub fn irq(&self) -> bool {
         self.flag && self.ctl & STIE != 0
     }
+
+    /// Whether the software interrupt is asserted.
     pub fn software(&self) -> bool {
         self.ctl & SWIE != 0
     }
+
     fn div(&self) -> u64 {
         if self.ctl & STCLK == 0 { 8 } else { 1 }
     }
+
     fn down(&self) -> bool {
         self.ctl & MODE != 0
     }
+
     fn initial(&self) -> u64 {
         if self.down() { self.cmp } else { 0 }
     }
+
+    /// HCLK cycles until the next counter event, or u64::MAX if idle.
     pub fn next(&self) -> u64 {
         if self.ctl & STE == 0 {
             return u64::MAX;
@@ -43,6 +53,8 @@ impl SysTick {
         }
         n.saturating_mul(self.div()) - self.phase
     }
+
+    /// Apply elapsed HCLK cycles.
     pub fn advance(&mut self, mut cycles: u64) {
         if self.ctl & STE == 0 {
             return;
@@ -66,6 +78,8 @@ impl SysTick {
             }
         }
     }
+
+    /// Read or write a register or memory location in little-endian order.
     pub fn access(&mut self, a: u32, w: Option<u32>) -> Result<u32, String> {
         Ok(match a {
             0 => {

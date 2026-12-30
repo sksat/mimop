@@ -5,7 +5,9 @@ pub fn flash_offset(a: u32) -> Option<usize> {
     let offset = a & !0x08000000;
     (offset < 62 * 1024).then_some(offset as usize)
 }
+
 impl System {
+    /// Load a little-endian RV32 ELF at its physical addresses.
     pub fn load(bytes: &[u8]) -> Result<Self, String> {
         let h = elf::FileHeader32::<LE>::parse(bytes).map_err(|e| e.to_string())?;
         if h.e_machine.get(LE) != elf::EM_RISCV || !h.is_little_endian() || !h.is_class_32() {

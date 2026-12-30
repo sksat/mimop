@@ -43,6 +43,7 @@ fn resets() {
         )
     }
 }
+
 #[test]
 fn uart_route() {
     // RM §8.3.2.1
@@ -59,6 +60,7 @@ fn uart_route() {
     b.access(0x4002101c, 4, Some(0)).unwrap();
     assert_eq!(b.uart4_route(), (false, false));
 }
+
 #[test]
 fn wrap() {
     // RM §12.4
@@ -84,6 +86,7 @@ fn wrap() {
     t.advance(32768 * 8);
     assert_eq!(t.irqs(), (true, true));
 }
+
 #[test]
 fn strict_and_lenient() {
     let mut s = System::default();
@@ -99,6 +102,7 @@ fn strict_and_lenient() {
     assert_eq!(s.warnings().len(), 1);
     assert!(s.bus.access(0x50000000, 4, None).is_err());
 }
+
 #[test]
 fn sleep_until_systick() {
     // RM §7.5.5
@@ -118,6 +122,7 @@ fn sleep_until_systick() {
     restored.step_one().unwrap();
     assert_eq!(s, restored);
 }
+
 #[test]
 fn clock_and_gpio_reset() {
     let mut b = Fabric::default();
@@ -135,6 +140,7 @@ fn clock_and_gpio_reset() {
     b.access(0x4002100c, 4, Some(8)).unwrap();
     assert_eq!(b.edges, [(0, true), (0, false)]);
 }
+
 #[test]
 fn keyed_reset() {
     // RM §§7.5.2.10, 7.5.2.38
@@ -151,6 +157,7 @@ fn keyed_reset() {
     s.step_one().unwrap();
     assert_eq!(s.hart.pc, 4);
 }
+
 #[test]
 fn signature_and_option_defaults() {
     // RM §§19.2, 20.5 and ch32-data memory/CH32X0
@@ -164,6 +171,7 @@ fn signature_and_option_defaults() {
         u32::from_le_bytes(*b"mimo")
     );
 }
+
 #[test]
 fn snapshot_inside_handler() {
     let mut s = System::default();

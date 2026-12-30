@@ -1,4 +1,10 @@
 //! TIM2 upcounter with buffered prescaler and independent update/CC lines.
+pub(super) const CH1CVR: u32 = 52;
+pub(super) const CH2CVR: u32 = 56;
+pub(super) const CH3CVR: u32 = 60;
+pub(super) const CH4CVR: u32 = 64;
+const CC1IF: u32 = 2;
+const CC_FLAGS: u32 = 0x1e;
 const CEN: u32 = 1;
 const URS: u32 = 4;
 const UIF: u32 = 1;
@@ -23,6 +29,7 @@ pub struct Timer {
     flags: u32,
     enable: u32,
 }
+
 impl Default for Timer {
     fn default() -> Self {
         Self {
@@ -38,7 +45,9 @@ impl Default for Timer {
         }
     }
 }
+
 impl Timer {
+    /// HCLK cycles until the next counter event, or u64::MAX if idle.
     pub fn next(&self) -> u64 {
         if self.ctl & CEN == 0 {
             return u64::MAX;
@@ -51,6 +60,8 @@ impl Timer {
         }
         ticks as u64 * self.div - self.phase
     }
+
+    /// Apply elapsed HCLK cycles.
     pub fn advance(&mut self, mut cycles: u64) {
         if self.ctl & CEN == 0 {
             return;
@@ -70,21 +81,24 @@ impl Timer {
                 }
                 for (i, &v) in self.compare.iter().enumerate() {
                     if self.count == v {
-                        self.flags |= 2 << i
+                        self.flags |= CC1IF << i
                     }
                 }
             }
         }
     }
+
     pub fn irqs(&self) -> (bool, bool) {
         let pending = self.flags & self.enable;
-        (pending & UIF != 0, pending & 30 != 0)
+        (pending & UIF != 0, pending & CC_FLAGS != 0)
     }
+
+    /// Read or write a register or memory location in little-endian order.
     pub fn access(&mut self, a: u32, w: Option<u32>) -> Result<u32, String> {
         let v = w.unwrap_or(0);
         let reg = match a {
             CTLR1 if v & !(CEN | URS | OE_MODE) == 0 => &mut self.ctl,
-            DMAINTENR if v & !31 == 0 => &mut self.enable,
+            DMAINTENR if v & !(UIF | CC_FLAGS) == 0 => &mut self.enable,
             INTFR => {
                 if w.is_some() {
                     self.flags &= v
@@ -103,7 +117,9 @@ impl Timer {
             CNT if v <= self.arr => &mut self.count,
             PSC => &mut self.psc,
             ATRLR if w.is_none() || v >= self.count => &mut self.arr,
-            52 | 56 | 60 | 64 if v <= 65535 => &mut self.compare[((a - 52) / 4) as usize],
+            CH1CVR | CH2CVR | CH3CVR | CH4CVR if v <= 65535 => {
+                &mut self.compare[((a - CH1CVR) / 4) as usize]
+            }
             _ => return Err(format!("unsupported TIM2 +{a:#x} value {v:#x}")),
         };
         if let Some(val) = w {

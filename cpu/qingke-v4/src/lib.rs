@@ -5,24 +5,48 @@ use mimop_hazard3::{decode::*, exec};
 pub use pfic::Pfic;
 pub use systick::SysTick;
 
+/// Memory interface for instruction fetches and data transfers.
 pub trait Bus {
+    /// Read or write a register or memory location in little-endian order.
     fn access(&mut self, address: u32, bytes: usize, write: Option<u32>) -> Result<u32, String>;
 }
 
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
+/// Integer registers and machine-mode interrupt state.
 pub struct Hart {
+    /// Integrated interrupt controller.
     pub pfic: Pfic,
+    /// Address of the next instruction.
     pub pc: u32,
+    /// Integer register file indexed by architectural register number.
     pub x: [u32; 32],
+    /// Machine status (mstatus).
     pub status: u32,
+    /// Exception return address (mepc).
     pub epc: u32,
+    /// Trap cause (mcause).
     pub cause: u32,
+    /// Trap value (mtval).
     pub tval: u32,
+    /// Trap vector base and mode (mtvec).
     pub vector: u32,
+    /// Interrupt nesting and hardware stack configuration.
     pub intsyscr: u32,
     scratch: u32,
     corecfg: u32,
 }
+const MSTATUS: u16 = 0x300;
+const GINTENR: u16 = 0x800;
+const MTVEC: u16 = 0x305;
+const MSCRATCH: u16 = 0x340;
+const MEPC: u16 = 0x341;
+const MCAUSE: u16 = 0x342;
+const MTVAL: u16 = 0x343;
+const INTSYSCR: u16 = 0x804;
+const CORECFGR: u16 = 0xbc0;
+const MISA: u16 = 0x301;
+const CORECFGR_MASK: u32 = 31;
+const MISA_V4C: u32 = 0x40901105;
 const MIE: u32 = 8;
 const MPIE: u32 = 128;
 const MPP: u32 = 0x1800;
@@ -36,16 +60,16 @@ impl Hart {
             self.x[rs as usize]
         };
         let (reg, mask) = match addr {
-            0x300 => (&mut self.status, MIE | MPIE | MPP),
-            0x800 => (&mut self.status, MIE | MPIE),
-            0x305 => (&mut self.vector, u32::MAX),
-            0x340 => (&mut self.scratch, u32::MAX),
-            0x341 => (&mut self.epc, !1),
-            0x342 => (&mut self.cause, u32::MAX),
-            0x343 => (&mut self.tval, u32::MAX),
-            0x804 => (&mut self.intsyscr, 0x23),
-            0xbc0 => (&mut self.corecfg, 31),
-            0x301 if rs == 0 && !matches!(kind, Write | WriteImmediate) => return Ok(0x40901105),
+            MSTATUS => (&mut self.status, MIE | MPIE | MPP),
+            GINTENR => (&mut self.status, MIE | MPIE),
+            MTVEC => (&mut self.vector, u32::MAX),
+            MSCRATCH => (&mut self.scratch, u32::MAX),
+            MEPC => (&mut self.epc, !1),
+            MCAUSE => (&mut self.cause, u32::MAX),
+            MTVAL => (&mut self.tval, u32::MAX),
+            INTSYSCR => (&mut self.intsyscr, pfic::INTSYSCR_MASK),
+            CORECFGR => (&mut self.corecfg, CORECFGR_MASK),
+            MISA if rs == 0 && !matches!(kind, Write | WriteImmediate) => return Ok(MISA_V4C),
             _ => return Err(format!("unsupported CSR {addr:#x}")),
         };
         let old = *reg & mask;
@@ -54,12 +78,13 @@ impl Hart {
             Set | SetImmediate => old | v,
             Clear | ClearImmediate => old & !v,
         };
-        if new & !mask != 0 && addr != 0x341 {
+        if new & !mask != 0 && addr != MEPC {
             return Err(format!("unsupported CSR {addr:#x} bits {new:#x}"));
         }
         *reg = (*reg & !mask) | (new & mask);
         Ok(old)
     }
+
     fn data(&mut self, b: &mut impl Bus, a: u32, n: usize, w: Option<u32>) -> Result<u32, String> {
         if !a.is_multiple_of(n as u32) {
             return Err(format!("misaligned access {a:#x}"));
@@ -69,6 +94,8 @@ impl Hart {
         }
         b.access(a, n, w)
     }
+
+    /// Execute one instruction or handle a pending interrupt or sleep boundary.
     pub fn step(&mut self, b: &mut impl Bus) -> Result<(), String> {
         use Insn::*;
         if self.boundary(b)? {

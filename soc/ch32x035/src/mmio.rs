@@ -3,8 +3,10 @@ use mimop_core::lenient_mmio::*;
 pub struct Fallback {
     pub policy: MmioPolicy,
     pub store: LenientMmio,
+    /// Address of the next instruction.
     pub pc: u32,
 }
+
 impl PartialEq for Fallback {
     fn eq(&self, o: &Self) -> bool {
         self.policy == o.policy
@@ -13,8 +15,10 @@ impl PartialEq for Fallback {
             && self.store.to_state().values == o.store.to_state().values
     }
 }
+
 impl Eq for Fallback {}
 impl Fallback {
+    /// Read or write a register or memory location in little-endian order.
     pub fn access(
         &mut self,
         a: u32,

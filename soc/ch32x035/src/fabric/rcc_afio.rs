@@ -1,0 +1,86 @@
+use super::*;
+const DMA1EN: u32 = 1;
+pub(super) const AHB_RESET: u32 = 0x21004;
+const GPIO_GATES: u32 = 0b11100;
+const USART4EN: u32 = 1 << 19;
+const AFIOEN: u32 = 1;
+const IOPCEN: u32 = 16;
+const CTLR: u32 = 0;
+const CFGR0: u32 = 4;
+const APB2PRSTR: u32 = 12;
+const APB1PRSTR: u32 = 16;
+const AHBPCENR: u32 = 20;
+const APB2PCENR: u32 = 24;
+const APB1PCENR: u32 = 28;
+const CTLR_RESET: u32 = 0x83;
+const HPRE: u32 = 0xf0;
+const HPRE_SHIFT: u32 = 4;
+pub(super) const CFGR_RESET: u32 = 0x50;
+pub(super) const IOPAEN: u32 = 4;
+pub(super) const AFIO_RESET: u32 = 0x45;
+pub(super) const PCFR1: u32 = 0x40010004;
+pub(super) const AFIO_CTLR: u32 = 0x40010018;
+const USART4_REMAP: u32 = 7 << 12;
+const PC17_TX: u32 = 5 << 12;
+impl Fabric {
+    pub fn div(&self) -> u64 {
+        let h = self.cfgr >> HPRE_SHIFT;
+        if h < 8 { h as u64 + 1 } else { 2 << (h - 8) }
+    }
+
+    pub fn uart4_route(&self) -> (bool, bool) {
+        let enabled = self.apb1 & !self.rst1 & USART4EN != 0
+            && self.apb2 & !self.rst2 & (IOPCEN | AFIOEN) == IOPCEN | AFIOEN
+            && self.pcfr & PC17_TX == PC17_TX;
+        let c = &self.gpio[2];
+        (enabled && c.af_output(17), enabled && c.input(16))
+    }
+
+    pub(super) fn rcc(&mut self, a: u32, w: Option<u32>) -> Result<u32, String> {
+        let v = w.unwrap_or(0);
+        let reg = match a {
+            CTLR if w.is_none() || v == CTLR_RESET => return Ok(CTLR_RESET),
+            CFGR0 if v & !HPRE == 0 => &mut self.cfgr,
+            APB2PRSTR if v & !(GPIO_GATES | AFIOEN) == 0 => {
+                if v & AFIOEN != 0 {
+                    self.pcfr = 0;
+                    self.afio_ctl = AFIO_RESET
+                }
+                for (i, port) in self.gpio.iter_mut().enumerate() {
+                    if v & (IOPAEN << i) != 0 {
+                        *port = Port::default()
+                    }
+                }
+                &mut self.rst2
+            }
+            APB1PRSTR if v & !(TIM2EN | USART4EN) == 0 => {
+                if v & TIM2EN != 0 {
+                    self.tim = Timer::default()
+                }
+                &mut self.rst1
+            }
+            AHBPCENR if v & !(AHB_RESET | DMA1EN) == 0 => &mut self.ahb,
+            APB2PCENR if v & !(GPIO_GATES | AFIOEN) == 0 => &mut self.apb2,
+            APB1PCENR if v & !(TIM2EN | USART4EN) == 0 => &mut self.apb1,
+            _ => return Err(format!("unsupported RCC +{a:#x} bits {v:#x}")),
+        };
+        if w.is_some() {
+            *reg = v
+        }
+        Ok(*reg)
+    }
+    pub(super) fn afio(&mut self, a: u32, n: usize, w: Option<u32>) -> Result<u32, String> {
+        let v = w.unwrap_or(0);
+        let reg = match a {
+            PCFR1 if self.apb2 & !self.rst2 & AFIOEN != 0 && v & !USART4_REMAP == 0 => {
+                &mut self.pcfr
+            }
+            AFIO_CTLR if self.apb2 & !self.rst2 & AFIOEN != 0 && w.is_none() => &mut self.afio_ctl,
+            _ => return Err(format!("unsupported MMIO {a:#x}/{n} {w:x?}")),
+        };
+        if let Some(val) = w {
+            *reg = val
+        }
+        Ok(*reg)
+    }
+}
