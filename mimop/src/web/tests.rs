@@ -186,7 +186,7 @@ fn pruning_does_not_interrupt_a_client_that_keeps_up() {
 }
 #[test]
 fn a_project_brings_its_controls_and_positions() {
-    use crate::{Cli, Commands};
+    use crate::cli::{Arguments as Cli, Commands};
     use clap::Parser;
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/press");
     let Commands::Run(mut args) = Cli::try_parse_from(["mimop", "run", "--web", "x.elf"])
@@ -271,7 +271,7 @@ fn partial_uart_and_run_controls() {
 
 #[test]
 fn web_defaults_and_conflicts() {
-    use crate::{Cli, Commands};
+    use crate::cli::{Arguments as Cli, Commands};
     use clap::Parser;
     let Commands::Run(args) = Cli::try_parse_from(["mimop", "run", "--web", "fw.elf"])
         .unwrap()

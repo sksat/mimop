@@ -1,5 +1,5 @@
 //! Resolve projects once, before run and check validate the effective options.
-use crate::run::{Board, BootArg, MmioPolicyArg, RunArgs};
+use crate::run::{BootArg, MmioPolicyArg, RunArgs};
 use clap::ValueEnum;
 use std::path::{Path, PathBuf};
 
@@ -55,8 +55,8 @@ pub(crate) fn resolve(args: &mut RunArgs) -> Result<(), String> {
     .map_err(|e| format!("{}: {e}", root.display()))?;
     args.project_view = Some((project.name.clone(), project.arrangement()));
     let config = project.board;
-    let board =
-        Board::from_str(&config.kind, false).map_err(|e| format!("mimop.toml boards.type: {e}"))?;
+    let board = crate::run::parse_board(&config.kind)
+        .map_err(|e| format!("mimop.toml boards.type: {e}"))?;
     if args.board.is_some_and(|b| b != board) {
         return Err(format!(
             "--board conflicts with mimop.toml boards.type '{}'",

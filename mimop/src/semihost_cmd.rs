@@ -300,6 +300,7 @@ fn execute(
         | Board::XiaoNrf52840
         | Board::NucleoL476rg
         | Board::XiaoCh32x035
+        | Board::Custom(_)
         | Board::BluePill => {
             unreachable!()
         }

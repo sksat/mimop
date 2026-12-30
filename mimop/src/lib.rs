@@ -116,3 +116,46 @@ pub use mimop_record::signal::SignalKind as Signal;
 pub use mimop_scenario::report::ScenarioOutcome as RunReport;
 pub use project::ProjectError;
 mod controls;
+
+#[cfg(feature = "cli")]
+extern crate self as mimop;
+#[cfg(feature = "cli")]
+mod assert_cmd;
+#[cfg(feature = "cli")]
+mod check;
+#[cfg(feature = "cli")]
+pub mod cli;
+#[cfg(feature = "cli")]
+mod errata_cmd;
+#[cfg(feature = "cli")]
+mod ethernet_cmd;
+#[cfg(feature = "cli")]
+mod faults_cmd;
+#[cfg(feature = "cli")]
+mod interrupt;
+#[cfg(feature = "cli")]
+mod limit;
+#[cfg(feature = "cli")]
+mod live;
+#[cfg(feature = "cli")]
+mod output;
+#[cfg(feature = "cli")]
+mod pace;
+#[cfg(feature = "cli")]
+mod png;
+#[cfg(feature = "cli")]
+#[path = "project.rs"]
+mod resolve_project;
+#[cfg(feature = "cli")]
+mod rtt_reader;
+#[cfg(feature = "cli")]
+mod run;
+#[cfg(feature = "scenario")]
+#[cfg(feature = "cli")]
+mod scenario_cmd;
+#[cfg(feature = "cli")]
+mod semihost_cmd;
+#[cfg(feature = "cli")]
+mod serial_link;
+#[cfg(feature = "cli")]
+mod web;

@@ -383,3 +383,21 @@ fn pico_checks_route_conflicts_and_factory_address() {
     assert!(wrong.restore(&mut board, &bytes).is_err());
     assert!(bytes == board.save_state().unwrap());
 }
+
+#[test]
+fn emulator_routes_targets_by_pin_on_both_families() {
+    for (name, pico) in [("pico", true), ("nucleo-f411re", false)] {
+        let mut emu = mimop::Emulator::new(name).unwrap();
+        emu.attach_spi_target(Box::new(Shift {
+            pico,
+            ..Default::default()
+        }))
+        .unwrap();
+        emu.attach_i2c_target(Box::new(Counter {
+            pico,
+            ..Default::default()
+        }))
+        .unwrap();
+        assert_eq!(emu.bus_components().len(), 2);
+    }
+}

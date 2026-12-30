@@ -108,7 +108,14 @@ impl From<Failure> for RunError {
 
 /// Built-in boards support state snapshots and firmware provenance.
 #[doc(hidden)]
-pub trait BuiltinBoard: BoardSystem + BoardControl + BoardInput + BoardSignals + SaveState {
+pub trait BuiltinBoard:
+    BoardSystem
+    + BoardControl
+    + BoardInput
+    + BoardSignals
+    + SaveState
+    + web_json::WebFirmwareFingerprint
+{
     fn fingerprint(&mut self, bytes: &[u8]);
 }
 impl<
@@ -156,10 +163,50 @@ pub struct Emulator<B: ?Sized = dyn BuiltinBoard> {
     fingerprint: fn(&mut B, &[u8]),
     session: Session<'static>,
     components: Vec<ComponentSpec>,
+    targets: mimop_components::external::Registry,
     write_failure: WriteFailure,
 }
 
 impl Emulator {
+    #[cfg(feature = "cli")]
+    pub(crate) fn registered(
+        name: &str,
+        make: impl Fn() -> Box<dyn BuiltinBoard> + 'static,
+    ) -> Result<Self, BuildError> {
+        Self::build(
+            name.into(),
+            Box::new(move |_| Ok(make())),
+            BuiltinBoard::fingerprint,
+        )
+    }
+    pub fn attach_spi_target(
+        &mut self,
+        target: Box<dyn mimop_components::spi_target::SpiTarget>,
+    ) -> Result<usize, String> {
+        let mut registry = self.targets.clone();
+        let id = target.id().to_owned();
+        let prototype = target.clone();
+        registry
+            .register_spi(&id, move || prototype.clone())
+            .map_err(|e| e.to_string())?;
+        let index = self.board.attach_spi(target)?;
+        self.targets = registry;
+        Ok(index)
+    }
+    pub fn attach_i2c_target(
+        &mut self,
+        target: Box<dyn mimop_components::i2c_target::I2cTarget>,
+    ) -> Result<usize, String> {
+        let mut registry = self.targets.clone();
+        let id = target.id().to_owned();
+        let prototype = target.clone();
+        registry
+            .register_i2c(&id, move || prototype.clone())
+            .map_err(|e| e.to_string())?;
+        let index = self.board.attach_i2c(target)?;
+        self.targets = registry;
+        Ok(index)
+    }
     /// Select a built-in board by its command-line name.
     pub fn new(name: &str) -> Result<Self, BuildError> {
         Self::build(
@@ -199,6 +246,7 @@ impl<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Emulato
             fingerprint,
             session: Session::new(Default::default()),
             components: vec![],
+            targets: Default::default(),
             write_failure: Default::default(),
         })
     }
@@ -212,6 +260,7 @@ impl<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Emulato
         (self.fingerprint)(&mut target, data);
         attach_components(target.as_mut(), &self.components).map_err(LoadError::Component)?;
         self.board = target;
+        self.targets = Default::default();
         self.session = Session::new(Default::default());
         Ok(loaded)
     }
@@ -373,7 +422,7 @@ impl<B: SaveState + BoardSystem + BoardInput + BoardSignals + ?Sized> Emulator<B
         let mut target = (self.make)(&self.name)?;
         let (layout, bytes) =
             crate::controls::split_controls(data).map_err(StateError::Controls)?;
-        target.restore_state(bytes)?;
+        self.targets.restore(target.as_mut(), bytes)?;
         self.components = crate::controls::restore_controls(target.as_mut(), layout)
             .map_err(StateError::Controls)?;
         self.board = target;

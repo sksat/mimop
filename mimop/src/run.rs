@@ -71,6 +71,8 @@ impl Board {
 /// Board selection for the emulator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Board {
+    #[value(skip)]
+    Custom(&'static str),
     #[value(name = "nrf52840-dk")]
     Nrf52840Dk,
     #[value(name = "xiao-nrf52840")]
@@ -114,8 +116,14 @@ pub enum Board {
     XiaoCh32x035,
 }
 
+pub(crate) fn parse_board(name: &str) -> Result<Board, String> {
+    crate::cli::registered(name)
+        .map(Board::Custom)
+        .map_or_else(|| Board::from_str(name, false), Ok)
+}
 fn board_id(board: Board) -> &'static str {
     match board {
+        Board::Custom(name) => name,
         Board::Pico => "rp-pico",
         Board::XiaoRp2040 => "xiao-rp2040",
         Board::Pico2 => "rp-pico2",
@@ -234,7 +242,7 @@ pub(crate) struct RunArgs {
     )>,
 
     /// Board to emulate
-    #[arg(long, value_enum)]
+    #[arg(long, value_parser=parse_board)]
     pub board: Option<Board>,
 
     /// Arduino UNO low fuse byte (0xNN, active low)
@@ -596,7 +604,7 @@ pub(crate) trait CliBoard:
 
 macro_rules! nrf_cli_board {
     ($board:ty) => {
-        impl CliBoard for $board {
+        impl<W: mimop_nrf52840::Wiring> CliBoard for $board {
             fn idle_deadline(&self) -> Option<u64> {
                 <$board>::idle_deadline(self)
             }
@@ -618,8 +626,7 @@ macro_rules! nrf_cli_board {
         }
     };
 }
-nrf_cli_board!(mimop_nrf52840_dk::Dk);
-nrf_cli_board!(mimop_xiao_nrf52840::Xiao);
+nrf_cli_board!(mimop_nrf52840::Board<W>);
 
 impl CliBoard for PicoSystem {
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
@@ -1011,8 +1018,8 @@ macro_rules! stm32_bmp_session {
 }
 
 macro_rules! stm32_cli_board {
-    ($board:ty, $name:literal, $fresh:expr, $bmp:path) => {
-        impl CliBoard for $board {
+    ($( @ <$w:ident:$bound:path>)? $board:ty, $name:expr, $fresh:expr, $bmp:path) => {
+        impl$(<$w:$bound>)? CliBoard for $board {
             fn last_watchdog_reset(&self) -> Option<(&'static str, Tick)> {
                 self.soc().last_watchdog_reset()
             }
@@ -1049,18 +1056,7 @@ macro_rules! stm32_cli_board {
         }
     };
 }
-stm32_cli_board!(
-    NucleoF411reSystem,
-    "Nucleo-F411RE",
-    || { mimop_stm32f4::system::Stm32f411System::new(None) },
-    mimop_stm32f4::system::bmp::Target::with_limit
-);
-stm32_cli_board!(
-    NucleoF446reSystem,
-    "Nucleo-F446RE",
-    || { mimop_stm32f4::f446::Stm32f446System::new(None) },
-    mimop_stm32f4::system::bmp::Target::with_limit
-);
+stm32_cli_board!(@ <W:mimop_stm32f4::Wiring> mimop_stm32f4::Board<W>, W::ID, ||mimop_stm32f4::system::Stm32f4System::<W::Chip>::new(None), mimop_stm32f4::system::bmp::Target::with_limit);
 stm32_cli_board!(
     NucleoH743zi2System,
     "Nucleo-H743ZI2",
@@ -1152,12 +1148,14 @@ pub(crate) fn create_board(
             | Board::XiaoNrf52840
             | Board::NucleoL476rg
             | Board::XiaoCh32x035
+            | Board::Custom(_)
             | Board::BluePill => {
                 unreachable!()
             }
         })
     } else {
         Ok(match board {
+            Board::Custom(name) => crate::cli::create(name),
             Board::ArduinoUno => Box::new(ArduinoUnoSystem::new()),
             Board::NucleoF411re => Box::new(NucleoF411reSystem::with_st_link_mco(mco)),
             Board::NucleoF446re => Box::new(NucleoF446reSystem::with_st_link_mco(mco)),
@@ -1706,6 +1704,7 @@ fn execute_inner(
             .iter()
             .copied()
             .find(|board| board_id(*board) == header.id)
+            .or_else(|| crate::cli::registered(&header.id).map(Board::Custom))
             .ok_or_else(|| format!("state file has unknown board '{}'", header.id))?;
         if let Some(explicit) = args.board
             && explicit != from_file

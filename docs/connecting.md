@@ -111,9 +111,9 @@ I2C components of its own, on every RP and STM32 board. This one is an I2C tempe
 sensor that answers each read with the next two bytes of its reading:
 
 ```rust
-use mimop::boards::nucleo_f411re::NucleoF411reSystem;
-use mimop::components::{bus_wiring::PinWiring, external::Component, i2c_target::I2cTarget};
-use mimop::core::{board::BoardSystem, bus_component::BusSignal, time::Tick};
+use mimop::Emulator;
+use mimop::components::{external::Component, i2c_target::I2cTarget};
+use mimop::core::{bus_component::BusSignal, time::Tick};
 
 #[derive(Clone, Debug)]
 struct Thermometer {
@@ -152,11 +152,11 @@ impl I2cTarget for Thermometer {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut board = NucleoF411reSystem::new();
+    let mut board = Emulator::new("nucleo-f411re")?;
     board.load_firmware(&std::fs::read("fw.elf")?)?;
     board.attach_i2c_target(Box::new(Thermometer { reading: [0x19, 0x80], next: 0 }))?;
-    board.run_until(Tick(16_000_000)); // 1 s at 16 MHz
-    print!("{}", String::from_utf8_lossy(&board.drain_uart_tx(0)));
+    board.run_until(Tick(16_000_000))?; // 1 s at 16 MHz
+    print!("{}", String::from_utf8_lossy(board.uart_tx(0)));
     Ok(())
 }
 ```
@@ -164,9 +164,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - Load the firmware first. Loading replaces the board together with its components.
 - An SPI component implements `spi_target::SpiTarget`. Its `pins()` are `Sck`, `Mosi`,
   `Miso` or both, and optionally `Cs` (active low).
-- On the RP boards, call the method on `board.soc_mut().periph`. `PinWiring` is not needed.
+- Use the same methods on RP boards with RP pin names such as `GP5` and `GP4`.
 - To save the state of the board, also implement `save` and `restore` of `Component`. Then
-  load the state with an `external::Registry`, which creates the components again by `id`.
+  call `restore_state` on an emulator with the same targets attached. It keeps a clone of each
+  target as a factory, keyed by `id`. Give each target a distinct ID.
 
 [external_components.rs](../mimop/tests/external_components.rs) has an SPI component, a Pico
 and a state saved during a transfer. A component of your own cannot be selected in

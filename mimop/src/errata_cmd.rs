@@ -40,6 +40,7 @@ fn board_name(board: Board) -> &'static str {
         Board::Nrf52840Dk => "nRF52840 DK",
         Board::XiaoNrf52840 => "XIAO nRF52840",
         Board::XiaoCh32x035 => "XIAO CH32X035",
+        Board::Custom(name) => name,
         Board::BluePill => "Blue Pill",
         _ => unreachable!(),
     }
@@ -59,6 +60,7 @@ pub fn table(board: Board) -> Option<&'static [ErratumInfo]> {
         | Board::XiaoNrf52840
         | Board::NucleoL476rg
         | Board::XiaoCh32x035
+        | Board::Custom(_)
         | Board::BluePill => None,
     }
 }
@@ -92,6 +94,7 @@ pub fn resolve(
         | Board::XiaoNrf52840
         | Board::NucleoL476rg
         | Board::XiaoCh32x035
+        | Board::Custom(_)
         | Board::BluePill => {
             unreachable!()
         }

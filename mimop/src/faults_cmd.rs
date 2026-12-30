@@ -5,7 +5,7 @@ use crate::run::Board;
 
 #[derive(Args)]
 pub struct FaultsArgs {
-    #[arg(long, value_enum, default_value_t = Board::Pico)]
+    #[arg(long, value_parser=crate::run::parse_board, default_value="pico")]
     pub board: Board,
     #[arg(long)]
     pub json: bool,
@@ -13,6 +13,7 @@ pub struct FaultsArgs {
 
 pub fn cmd_faults(args: &FaultsArgs) -> i32 {
     let caps = match args.board {
+        Board::Custom(name) => crate::cli::create(name).fault_capabilities(),
         Board::Pico => mimop_pico::PicoSystem::new().fault_capabilities(),
         Board::XiaoRp2040 => mimop_xiao_rp2040::XiaoRp2040System::new().fault_capabilities(),
         Board::Pico2 => mimop_pico2::Pico2System::new().fault_capabilities(),

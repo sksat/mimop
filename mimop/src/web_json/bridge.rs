@@ -50,38 +50,86 @@ use mimop_xiao_rp2350::XiaoRp2350System;
 pub trait WebFirmwareFingerprint {
     fn set_web_fingerprint(&mut self, fingerprint: Option<[u8; 32]>);
     fn web_fingerprint(&self) -> Option<[u8; 32]>;
+    fn attach_spi(
+        &mut self,
+        _target: Box<dyn mimop_components::spi_target::SpiTarget>,
+    ) -> Result<usize, String> {
+        Err("spi targets unsupported".into())
+    }
+    fn attach_i2c(
+        &mut self,
+        _target: Box<dyn mimop_components::i2c_target::I2cTarget>,
+    ) -> Result<usize, String> {
+        Err("i2c targets unsupported".into())
+    }
 }
-
-macro_rules! web_fingerprint {
-    ($($board:ty),* $(,)?) => {$ (
-        impl WebFirmwareFingerprint for $board {
-            fn set_web_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
-                self.set_firmware_fingerprint(fingerprint);
-            }
-            fn web_fingerprint(&self) -> Option<[u8; 32]> {
-                self.firmware_fingerprint()
-            }
+macro_rules! targets {
+ ($route:ident) => {
+fn attach_spi(&mut self,target:Box<dyn mimop_components::spi_target::SpiTarget>)->Result<usize,String>{targets!(@route $route,self,attach_spi_target,target)}
+fn attach_i2c(&mut self,target:Box<dyn mimop_components::i2c_target::I2cTarget>)->Result<usize,String>{targets!(@route $route,self,attach_i2c_target,target)}
+};
+ (@route rp,$board:ident,$method:ident,$target:ident)=>{$board.soc_mut().periph.$method($target)};
+ (@route stm,$board:ident,$method:ident,$target:ident)=>{mimop_components::bus_wiring::PinWiring::$method($board,$target)};
+}
+macro_rules! fingerprint {
+    () => {
+        fn set_web_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
+            self.set_firmware_fingerprint(fingerprint);
         }
-    )* };
+        fn web_fingerprint(&self) -> Option<[u8; 32]> {
+            self.firmware_fingerprint()
+        }
+    };
 }
-web_fingerprint!(
-    PicoSystem,
-    Pico2System,
-    XiaoRp2040System,
-    XiaoRp2350System,
-    ArduinoUnoSystem,
-    NucleoF411reSystem,
-    NucleoF446reSystem,
-    NucleoG071rbSystem,
-    NucleoH743zi2System,
-    NucleoH753ziSystem,
-    NucleoL476rgSystem,
-    XiaoCh32x035System,
-    Dk,
-    Xiao,
-    BluePillSystem
-);
-
+impl<W: mimop_stm32f4::Wiring> WebFirmwareFingerprint for mimop_stm32f4::Board<W> {
+    fingerprint!();
+    targets!(stm);
+}
+impl<W: mimop_nrf52840::Wiring> WebFirmwareFingerprint for mimop_nrf52840::Board<W> {
+    fingerprint!();
+}
+impl WebFirmwareFingerprint for PicoSystem {
+    fingerprint!();
+    targets!(rp);
+}
+impl WebFirmwareFingerprint for Pico2System {
+    fingerprint!();
+    targets!(rp);
+}
+impl WebFirmwareFingerprint for XiaoRp2040System {
+    fingerprint!();
+    targets!(rp);
+}
+impl WebFirmwareFingerprint for XiaoRp2350System {
+    fingerprint!();
+    targets!(rp);
+}
+impl WebFirmwareFingerprint for NucleoG071rbSystem {
+    fingerprint!();
+    targets!(stm);
+}
+impl WebFirmwareFingerprint for NucleoH743zi2System {
+    fingerprint!();
+    targets!(stm);
+}
+impl WebFirmwareFingerprint for NucleoH753ziSystem {
+    fingerprint!();
+    targets!(stm);
+}
+impl WebFirmwareFingerprint for NucleoL476rgSystem {
+    fingerprint!();
+    targets!(stm);
+}
+impl WebFirmwareFingerprint for BluePillSystem {
+    fingerprint!();
+    targets!(stm);
+}
+impl WebFirmwareFingerprint for ArduinoUnoSystem {
+    fingerprint!();
+}
+impl WebFirmwareFingerprint for XiaoCh32x035System {
+    fingerprint!();
+}
 pub trait WebBootState {
     fn web_boot_rom(&self) -> Option<WebBootRom>;
 }
@@ -108,16 +156,12 @@ impl WebBootState for ArduinoUnoSystem {
         None
     }
 }
-impl WebBootState for NucleoF411reSystem {
+impl<W: mimop_stm32f4::Wiring> WebBootState for mimop_stm32f4::Board<W> {
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         None
     }
 }
-impl WebBootState for NucleoF446reSystem {
-    fn web_boot_rom(&self) -> Option<WebBootRom> {
-        None
-    }
-}
+
 impl WebBootState for NucleoG071rbSystem {
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         None
@@ -138,16 +182,12 @@ impl WebBootState for NucleoL476rgSystem {
         None
     }
 }
-impl WebBootState for Dk {
+impl<W: mimop_nrf52840::Wiring> WebBootState for mimop_nrf52840::Board<W> {
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         None
     }
 }
-impl WebBootState for Xiao {
-    fn web_boot_rom(&self) -> Option<WebBootRom> {
-        None
-    }
-}
+
 impl WebBootState for XiaoCh32x035System {
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         None
@@ -371,6 +411,8 @@ impl Emulator {
             }};
         }
         let mut board: Box<dyn WebBoard> = match name {
+            #[cfg(feature = "cli")]
+            name if crate::cli::registered(name).is_some() => crate::cli::web_board(name).unwrap(),
             "pico" => {
                 return rp_board!(PicoSystem, mimop_pico::DEFAULT_VARIANT, WebBootRom::Rp2040(rom) => mimop_rp2040::bootrom::BootMode::RomFlash(rom.clone()));
             }

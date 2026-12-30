@@ -199,6 +199,9 @@ jobs:
           git -C lib/tinyusb sparse-checkout set src hw/bsp/rp2040 examples/device/cdc_dual_ports
           git -C lib/tinyusb fetch -q --depth 1 --filter=blob:none origin "$sha"
           git -C lib/tinyusb checkout -q FETCH_HEAD
+      - name: Test the custom board CLI
+        working-directory: examples/custom-board
+        run: cargo test --locked
       - name: Run the Rust library example without the CLI
         working-directory: examples/library
         run: |
