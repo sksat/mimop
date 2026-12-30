@@ -15,7 +15,7 @@ fn fixture_devices() {
     };
     let run = |devices: &str| {
         let fixture = FixtureFile::from_toml_str(&format!(
-            "firmware='routed'\nboard='nucleo-f411re'\nrun_until_tick=30000\ndevice=[{devices}]"
+            "firmware='routed'\nboard='nucleo-f411re'\nrun_until_tick=30000\ncomponent=[{devices}]"
         ))
         .unwrap();
         let mut board = Board::new();
