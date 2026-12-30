@@ -1275,14 +1275,20 @@ pub fn build_f103_freertos(manifest_dir: &str) -> Option<Vec<u8>> {
 
 /// ST's GCC reset vector and SystemInit with the Cortex-M7 hard-float newlib.
 pub fn build_h743_cmsis(manifest_dir: &str) -> Option<Vec<u8>> {
-    h743_cmsis(manifest_dir, false)
+    h743_cmsis(manifest_dir, None)
 }
 
 pub fn build_h743_cube_adc(manifest_dir: &str) -> Option<Vec<u8>> {
-    h743_cmsis(manifest_dir, true)
+    let suffixes = ["", "_adc", "_adc_ex", "_dma", "_dma_ex", "_rcc", "_rcc_ex"];
+    h743_cmsis(manifest_dir, Some(("adc.c", &suffixes)))
 }
 
-fn h743_cmsis(manifest_dir: &str, cube: bool) -> Option<Vec<u8>> {
+pub fn build_h743_cube_rtc(manifest_dir: &str) -> Option<Vec<u8>> {
+    h743_cmsis(manifest_dir, Some(("rtc.c", &["_rtc", "_rtc_ex"])))
+}
+
+/// `cube` names the application and the STM32CubeH7 driver files it needs.
+fn h743_cmsis(manifest_dir: &str, cube: Option<(&str, &[&str])>) -> Option<Vec<u8>> {
     let gcc = "arm-none-eabi-gcc";
     if !require_tools(&[gcc]) {
         return None;
@@ -1321,14 +1327,14 @@ fn h743_cmsis(manifest_dir: &str, cube: bool) -> Option<Vec<u8>> {
     let out = build_scratch_dir();
     let elf = out.join("cmsis.elf");
     let mut cmd = Command::new(gcc);
-    if cube {
+    if let Some((_, suffixes)) = cube {
         let drivers = vendor.join("zephyr-modules/hal_stm32/stm32cube/stm32h7xx/drivers");
         if !drivers.join("src/stm32h7xx_hal_adc.c").exists() {
             require_toolchain_or_skip("missing STM32CubeH7 drivers in hal_stm32");
             return None;
         }
         cmd.arg("-I").arg(drivers.join("include"));
-        for suffix in ["", "_adc", "_adc_ex", "_dma", "_dma_ex", "_rcc", "_rcc_ex"] {
+        for suffix in suffixes {
             cmd.arg(drivers.join(format!("src/stm32h7xx_hal{suffix}.c")));
         }
     }
@@ -1353,7 +1359,7 @@ fn h743_cmsis(manifest_dir: &str, cube: bool) -> Option<Vec<u8>> {
             .arg(fixture.join("h743.ld"))
             .arg(templates.join("gcc/startup_stm32h743xx.s"))
             .arg(templates.join("system_stm32h7xx.c"))
-            .arg(fixture.join(if cube { "adc.c" } else { "main.c" }))
+            .arg(fixture.join(cube.map_or("main.c", |(app, _)| app)))
             .arg("-lm")
             .arg("-o")
             .arg(&elf),

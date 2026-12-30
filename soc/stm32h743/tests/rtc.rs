@@ -155,22 +155,6 @@ fn batch_and_restore() {
     }
 }
 
-#[test]
-#[ignore = "build with sh soc/stm32h743/tests/rtc-hal/build.sh /tmp/rtc.elf"]
-fn hal_stop_alarm_reset() {
-    use mimop_stm32h743::{Part, system::Stm32h743System};
-    let elf =
-        std::fs::read(std::env::var("RTC_ELF").unwrap_or_else(|_| "/tmp/rtc.elf".into())).unwrap();
-    for part in [Part::H743, Part::H753] {
-        let mut s = Stm32h743System::with_part(part, None);
-        s.load_elf(&elf).unwrap();
-        s.run_until(Tick(65_000_000));
-        assert_eq!(s.halt_reason(), None);
-        assert_eq!(s.cpu_read32(T + 80), Ok(0x743));
-        assert_eq!(s.cpu_read32(T + 84), Ok(0x120001));
-    }
-}
-
 // RM0433 §§8.7, 46.3.4. The APB gate does not stop the calendar.
 #[test]
 fn source_selection_and_freeze() {

@@ -1,16 +1,18 @@
 #include "stm32h7xx_hal.h"
 
+void _init(void) {}
+
 static RTC_HandleTypeDef handle;
 
 uint32_t HAL_GetTick(void) { return 0; }
 
-static void alarm(void) {
+void RTC_Alarm_IRQHandler(void) {
     HAL_RTC_AlarmIRQHandler(&handle);
     if (PWR->CPUCR & PWR_CPUCR_STOPF)
         HAL_RTCEx_BKUPWrite(&handle, RTC_BKP_DR0, 0x743);
 }
 
-void boot(void) {
+int main(void) {
     PWR->CR1 |= PWR_CR1_DBP;
     RCC->APB4ENR |= RCC_APB4ENR_RTCAPBEN;
     handle = (RTC_HandleTypeDef){.Instance = RTC,
@@ -36,7 +38,3 @@ void boot(void) {
     __WFI();
     NVIC_SystemReset();
 }
-
-__attribute__((section(".vectors"))) const uintptr_t vectors[] = {
-    0x20010000, (uintptr_t)boot, [16 + RTC_Alarm_IRQn] = (uintptr_t)alarm
-};
