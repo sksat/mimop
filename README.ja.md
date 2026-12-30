@@ -79,8 +79,8 @@ Hello from mimop!
 | TrustZone | · | · | 🟡 | · | · | · | · | · | · | · |
 | GPIO | ✅ | [🟡](docs/mcus.md#gpio-on-the-rp2040-and-rp2350 "PADS_BANK0 pulls ✅ · IO_IRQ_BANK0 ✅ · IO_IRQ_QSPI ❌") | [🟡](docs/mcus.md#gpio-on-the-rp2040-and-rp2350 "PADS_BANK0 pulls ✅ · IO_IRQ_BANK0 ✅ · IO_IRQ_QSPI ❌") | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | UART | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
-| SPI | ✅ | [🟡](docs/mcus.md#spi-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#spi-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
-| I2C | 🟡 | [🟡](docs/mcus.md#i2c-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#i2c-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
+| [SPI](docs/connecting.md#spi-and-i2c-components) | ✅ | [🟡](docs/mcus.md#spi-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#spi-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
+| [I2C](docs/connecting.md#spi-and-i2c-components) | 🟡 | [🟡](docs/mcus.md#i2c-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#i2c-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
 | DMA | · | [🟡](docs/mcus.md#rp2040) | [🟡](docs/mcus.md#rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | ❌ |

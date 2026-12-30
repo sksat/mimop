@@ -23,7 +23,7 @@ it("keeps the board centred when there are no components", () => {
   expect(wiredLayout(board, anchors, []).scene).toMatchObject({ ...board, board: { x: 0, y: 0 } });
 });
 
-it("stacks devices above one row of controls when compact", () => {
+it("stacks bus components above one row of controls when compact", () => {
   const { scene, components } = compactLayout([box("GP2"), box("GP18", false, 280), box("GP7")]);
   expect(components[1].y).toBeLessThan(components[0].y);
   expect(components[0].y).toBe(components[2].y);

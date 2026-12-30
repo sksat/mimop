@@ -112,7 +112,7 @@ pub fn attach_components<B: BoardInput + BoardSignals + ?Sized>(
         if let ComponentSpec::Bus(spec) = component {
             buses += 1;
             if buses > MAX_BUS_DEVICES {
-                return Err(format!("at most {MAX_BUS_DEVICES} bus devices allowed"));
+                return Err(format!("at most {MAX_BUS_DEVICES} bus components allowed"));
             }
             board
                 .attach_bus_device(spec)
@@ -151,7 +151,7 @@ pub fn attach_components<B: BoardInput + BoardSignals + ?Sized>(
                 return Err(format!("{pin} used by board button"));
             }
             if !used.insert(n) {
-                return Err(format!("{pin} already used by a bus device or control"));
+                return Err(format!("{pin} already used by another component"));
             }
         }
     }

@@ -441,3 +441,25 @@ export default async function (s: Scenario<"nucleo-f411re">) {
         );
     }
 }
+
+#[test]
+fn component_help_covers_controls_and_buses() {
+    for command in ["run", "check"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
+            .args([command, "--help"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        let option = text
+            .split_once("--component <SPEC>")
+            .unwrap()
+            .1
+            .split("\n\n")
+            .next()
+            .unwrap();
+        for term in ["button", "joystick", "SPI", "I2C"] {
+            assert!(option.contains(term), "{option}");
+        }
+    }
+}

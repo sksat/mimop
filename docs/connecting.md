@@ -65,11 +65,13 @@ A press drives low by default. Append `,active=high` to drive high instead.
 Release stops driving the pin. In a TypeScript scenario, use
 `s.gpio(6).set(false)` to press A and `s.gpio(6).release()` to release it.
 The CLI checks connections only. Use up to eight controls in addition to
-eight bus devices. Give each control a unique name of 1–16 ASCII letters,
+eight bus components. Give each control a unique name of 1–16 ASCII letters,
 digits, underscores or hyphens. Each control needs its own pins, separate
-from bus devices and onboard buttons.
+from bus components and onboard buttons.
 
-## SPI and I2C devices
+<a id="spi-and-i2c-devices"></a>
+
+## SPI and I2C components
 
 On Pico, Pico 2 and both XIAO RP boards, use GPIO numbers to connect
 `spi-loopback`, `spi-echo`, `spi-regs`, `w25q16` or a four-wire ST7789.
@@ -93,7 +95,7 @@ mimop run fw.elf --board nucleo-f411re \
     --component 24c02@0x50,scl=PB8,sda=PB9
 ```
 
-A device answers only while the firmware has switched those pins to the matching
+A component answers only while the firmware has switched those pins to the matching
 peripheral. The run ends with a warning for each pin that never was.
 
 ## I2C targets on the RP boards
@@ -118,7 +120,7 @@ firmware prepares data.
 
 To connect the two I2C controllers of one chip in Rust, pass the pins of SDA0, SCL0,
 SDA1 and SCL1 to `board.soc_mut().periph.i2c_bus.wire([4, 5, 6, 7])?`. The firmware has
-to select I2C on all four. `i2c_bus.port(0).attach(model)` attaches a device model to
+to select I2C on all four. `i2c_bus.port(0).attach(model)` attaches a component model to
 I2C0.
 
 ## USB serial port

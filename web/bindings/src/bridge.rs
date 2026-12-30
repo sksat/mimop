@@ -486,7 +486,7 @@ impl WebSystem {
         if !layout.is_empty() {
             for line in layout.split('\n') {
                 if line.is_empty() {
-                    components.push(buses.next().ok_or("missing saved bus device")?);
+                    components.push(buses.next().ok_or("missing saved bus component")?);
                 } else {
                     let component = line.parse::<ComponentSpec>()?;
                     if matches!(component, ComponentSpec::Bus(_)) {
@@ -590,7 +590,7 @@ impl WebSystem {
                 && !line.starts_with("button,")
                 && !line.starts_with("joystick,")
             {
-                return Err(format!("at most {MAX_BUS_DEVICES} bus devices allowed"));
+                return Err(format!("at most {MAX_BUS_DEVICES} bus components allowed"));
             }
             components.push(
                 line.parse::<ComponentSpec>()
@@ -602,7 +602,7 @@ impl WebSystem {
             .any(|d| matches!(d, ComponentSpec::Bus(_)))
             && !self.bus_device_support()
         {
-            return Err(format!("{} does not support bus devices", self.name));
+            return Err(format!("{} does not support bus components", self.name));
         }
         let mut target = Self::create(&self.name, &self.config)?;
         attach_components(target.as_mut(), &components)?;
@@ -1326,7 +1326,7 @@ mod tests {
             ("24c02,scl=PB8,sda=PZ9".into(), "unknown or unbonded pin"),
             (
                 format!("{EEPROM}\n").repeat(mimop_core::bus_device::MAX_BUS_DEVICES + 1),
-                "at most",
+                "bus components allowed",
             ),
         ] {
             let error = web.set_components(&input).unwrap_err();

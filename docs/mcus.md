@@ -61,7 +61,7 @@ SPI0 and SPI1 work as a master in Motorola format, with 4 to 16 bits per frame,
 timed loopback, FIFO interrupts and DMA. Slave mode, Microwire, external TI devices
 and receive timeout interrupts are not emulated. A VCD shows when a frame is sent,
 not its bits. To connect a flash or a display, see
-[SPI and I2C devices](connecting.md#spi-and-i2c-devices).
+[SPI and I2C components](connecting.md#spi-and-i2c-components).
 
 ## I2C on the RP2040 and RP2350
 

@@ -11,7 +11,7 @@ it("keeps validated signal diagnostics", () => {
   expect(() => parse([{ ...signal, linked: 1 }])).toThrow();
 });
 
-it("ignores equivalent devices and rejects unshareable additions", () => {
+it("ignores equivalent components and rejects unshareable additions", () => {
   const list = [device.spec];
   expect(addComponent(list, "24C02@80,SDA=pb9,SCL=pb8")).toBe(list);
   expect(addComponent(list, "24c02,sda=PB9,scl=PB8")).toBe(list);

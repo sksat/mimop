@@ -2072,7 +2072,7 @@ describe("bus devices with the wasm bridge", () => {
     return bytes;
   }
 
-  it("attaches on load, replaces on reload, and restores saved devices", () => {
+  it("attaches on load, replaces on reload, and restores saved components", () => {
     const events: WorkerEvent[] = [];
     const bridge = new EmulatorBridge("nucleo-f411re");
     const handle = createHandler(event => events.push(event), () => bridge);
@@ -2104,7 +2104,7 @@ describe("bus devices with the wasm bridge", () => {
     } finally { bridge.free(); }
   });
 
-  it("requires attached firmware to change devices after restore", () => {
+  it("requires attached firmware to change components after restore", () => {
     const events: WorkerEvent[] = [];
     const bridge = createMockBridge();
     const handle = createHandler(event => events.push(event), () => bridge as unknown as ScenarioBridgeLike);

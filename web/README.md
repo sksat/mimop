@@ -24,17 +24,17 @@ run **Embassy button** and hold **Button 1** to light LED1. Select
 On Nucleo-L476RG (STM32L476RG, Cortex-M4F), try **L476 UART hello**
 for a UART0 banner or **L476 B1 interrupt** to print `B1` on each press.
 
-On Nucleo boards and Blue Pill, open **SPI / I2C devices** while paused.
+On Nucleo boards and Blue Pill, open **Add component** while paused.
 Enter a model and its pin assignments, then click **Add**. Adding or removing
-a device reloads the current firmware. The board highlights header labels
+a component reloads the current firmware. The board highlights header labels
 with signal names such as SCL and SDA. Orange means pending or disconnected,
 green means linked. The panel shows **routed** when the firmware connects
-the device. Under **pins not muxed**, each disconnected signal explains
-which pad setting is missing. SPI devices also show chip-select status.
+the component. Under **pins not muxed**, each disconnected signal explains
+which pad setting is missing. SPI components also show chip-select status.
 
 On Nucleo-F411RE, add `24c02@0x50,scl=PB8,sda=PB9`, load **I2C EEPROM
 readback**, and click **Run**. UART0 prints `*` (the byte 42 read back
-from the EEPROM) or `!` if the device does not acknowledge.
+from the EEPROM) or `!` if the component does not acknowledge.
 
 Choose a board, load an ELF file, or try a bundled sample. Use Run to execute
 it, Step to advance it, and Reset to restart the loaded firmware. The Output
@@ -163,7 +163,7 @@ same `.state` file as **Save state**; **Copy link without state** remains availa
 After **Load state** or opening a v2 link, recording and scenario export are
 disabled because recordings start from reset. **Reset** reloads the attached
 firmware and makes recording and scenario export available again.
-Firmware links use v3 for nondefault MMIO or boot settings or attached devices. A v3 ROM link
+Firmware links use v3 for nondefault MMIO or boot settings or attached components. A v3 ROM link
 contains the ROM's SHA-256, never its bytes, and waits for a matching ROM or a
 Direct ELF choice before loading firmware. State links remain v2 because the
 state records these settings. Opening a v1 link resets this tab to Strict and
@@ -185,8 +185,9 @@ The state is stored in URL fragment parameters, for example:
 
 | Parameter | Meaning |
 |---|---|
-| `v` | Format version: `1` for default firmware settings, `2` with state, `3` for nondefault firmware boot or MMIO settings or attached devices |
-| `dev` | v3 only, repeat once per SPI or I2C device in attachment order (up to 8 specs of 128 characters each). URL-encode each spec, e.g. `dev=24c02%400x50%2Cscl%3DPB8%2Csda%3DPB9` |
+| `v` | Format version: `1` for default firmware settings, `2` with state, `3` for nondefault firmware boot or MMIO settings or attached components |
+| `component` | v3 only. Repeat for each component in attachment order (up to eight bus components and eight controls, 128 characters each). |
+| `layout` | Initial positions and moves in the wiring and components views. |
 | `mmio` | v3 only: `lenient` (omitted means Strict) |
 | `boot`, `rom` | v3 only: `boot=rom&rom=<SHA-256>` requires an RP board and the matching user-supplied ROM; omitted means Direct ELF. v2 state links never carry these fields or `mmio` |
 | `board` | Board identifier |

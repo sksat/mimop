@@ -158,7 +158,7 @@ impl FromStr for BusDeviceSpec {
         use BusSignal::*;
         let input = input.trim();
         if input.contains(char::is_whitespace) {
-            return Err("whitespace inside device spec".into());
+            return Err("whitespace inside component spec".into());
         }
         let mut fields = input.split(',');
         let head = fields.next().unwrap();
@@ -176,7 +176,7 @@ impl FromStr for BusDeviceSpec {
             BusDeviceModel::I2cRegisterFile => {
                 Some(parse_address(addr.ok_or("i2c-regs requires @address")?)?)
             }
-            _ if addr.is_some() => return Err("SPI devices cannot have an @address".into()),
+            _ if addr.is_some() => return Err("SPI components cannot have an @address".into()),
             _ => None,
         };
         let mut spec = Self {
@@ -372,7 +372,7 @@ pub fn resolve_device<P: Copy + Eq>(
 ) -> Result<ResolvedDevice<P>, String> {
     // Public fields and deserialized specs need the same checks as CLI input.
     if spec.to_string().parse::<BusDeviceSpec>()? != *spec {
-        return Err("invalid device spec".into());
+        return Err("invalid component spec".into());
     }
     let mut spec = spec.clone();
     let mut pads = Vec::new();
@@ -446,7 +446,7 @@ pub fn check_conflicts(
     new_instance: u8,
 ) -> Result<(), String> {
     if existing.len() >= MAX_BUS_DEVICES {
-        return Err(format!("at most {MAX_BUS_DEVICES} bus devices allowed"));
+        return Err(format!("at most {MAX_BUS_DEVICES} bus components allowed"));
     }
     for (old, id) in existing {
         let same_bus = old.is_spi() == new.is_spi() && *id == new_instance;
@@ -653,7 +653,10 @@ mod tests {
         );
         let mut invalid = spec("24c02,scl=A,sda=B");
         invalid.pins.reverse();
-        assert_eq!(resolve(&invalid, &[]).unwrap_err(), "invalid device spec");
+        assert_eq!(
+            resolve(&invalid, &[]).unwrap_err(),
+            "invalid component spec"
+        );
     }
 
     #[test]

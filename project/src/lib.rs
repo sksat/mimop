@@ -155,10 +155,10 @@ impl Component {
         }
         let parsed = spec.parse()?;
         if let Some(n) = self.bus {
-            let ComponentSpec::Bus(device) = parsed else {
+            let ComponentSpec::Bus(bus_spec) = parsed else {
                 return Err("unexpected bus".into());
             };
-            let key = if device.is_spi() { "spi" } else { "i2c" };
+            let key = if bus_spec.is_spi() { "spi" } else { "i2c" };
             return format!("{spec},{key}={n}").parse();
         }
         Ok(parsed)

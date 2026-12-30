@@ -16,17 +16,17 @@ export interface BusDeviceInfo {
 
 export function parseBusDevices(json: string): BusDeviceInfo[] {
   const value: unknown = JSON.parse(json);
-  if (!Array.isArray(value) || value.length > MAX_BUS_DEVICES) throw new Error("Invalid bus device list.");
+  if (!Array.isArray(value) || value.length > MAX_BUS_DEVICES) throw new Error("Invalid bus status list.");
   return value.map((item: unknown, index) => {
-    if (!item || typeof item !== "object") throw new Error("Invalid bus device.");
+    if (!item || typeof item !== "object") throw new Error("Invalid bus status.");
     const { index: id, spec, instance, routed, everRouted, selected, signals } = item as Record<string, unknown>;
     if (id !== index || typeof spec !== "string" || !spec || typeof instance !== "string" || !instance ||
         typeof routed !== "boolean" || typeof everRouted !== "boolean" || (selected !== null && typeof selected !== "boolean")) {
-      throw new Error("Invalid bus device.");
+      throw new Error("Invalid bus status.");
     }
     const device = { index, spec, instance, routed, everRouted, selected };
     if (signals === undefined) return device;
-    if (!Array.isArray(signals) || !signals.every(isSignal)) throw new Error("Invalid device signals.");
+    if (!Array.isArray(signals) || !signals.every(isSignal)) throw new Error("Invalid bus signals.");
     return { ...device, signals };
   });
 }
