@@ -7287,3 +7287,12 @@ fn dma_empty_autopull_between_pin_edges() {
     let s = control_slices(s, &[1, 2, 3, 5, 8, 13, 21, 34, 55, 89]);
     assert!(s.batched_ticks() > 0);
 }
+
+#[test]
+fn dma_irq_on_idle_pio_clock() {
+    let mut s = control_blocks(&[(32, false)], false, true);
+    pio_program(&mut s, 0, &[0], 1);
+    s.step_one();
+    let s = control_slices(s, &[60]);
+    assert!(!s.dma.has_active_channels());
+}

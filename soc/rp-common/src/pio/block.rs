@@ -459,6 +459,96 @@ impl<V: PioVersion> PioCore<V> {
         self.next_due_cached
     }
 
+    /// RP2040 §3.2, §3.5.4. With no PIO writes, a retry can only
+    /// reassert TXSTALL and side-set. Stop before any other SM runs,
+    /// including a tie where pin priority could change the result.
+    pub fn next_before_pio_write(&self) -> u64 {
+        let due = self.next_due_cached;
+        let i = self.sm_next_due.iter().position(|&t| t == due).unwrap();
+        let sm = &self.sm[i];
+        let cfg = &self.sm_config[i];
+        let pc = usize::from(sm.pc & 31);
+        let raw = self.instr_mem[pc];
+        // §3.4.2. JMP to self without a condition, delay or side-set.
+        let idle_jump = sm.stall.is_none()
+            && sm.delay_remaining == 0
+            && cfg.side_set.count == 0
+            && raw == u16::from(sm.pc);
+        if !idle_jump && !self.stable_tx_retry(i, pc, raw) {
+            return due;
+        }
+        let mut others = self.sm_next_due;
+        others[i] = u64::MAX;
+        others.into_iter().min().unwrap()
+    }
+
+    fn stable_tx_retry(&self, i: usize, pc: usize, raw: u16) -> bool {
+        let sm = &self.sm[i];
+        let cfg = &self.sm_config[i];
+        if sm.stall != Some(StallReason::PullEmpty)
+            || sm.delay_remaining != 0
+            || self.fdebug & (1 << (24 + i)) == 0
+            || !self.fifo[i].tx_empty()
+        {
+            return false;
+        }
+        let entry = self.decoded_cache[pc];
+        if entry.key != decode_key(raw, cfg.side_set) {
+            return false;
+        }
+        match entry.fast {
+            FastOp::PullBlockRetry => !cfg.autopull,
+            FastOp::OutRetry
+                if cfg.autopull && sm.osr_shift_count >= cfg.effective_pull_threshold() =>
+            {
+                let Some(value) = entry.decoded.and_then(|d| d.side_set) else {
+                    return true;
+                };
+                let pins = if cfg.side_set_pindirs {
+                    self.gpio_oe
+                } else {
+                    self.gpio_out
+                };
+                let mask = super::execute::pin_mask(cfg.sideset_base, cfg.side_set.count);
+                (pins ^ u32::from(value).rotate_left(cfg.sideset_base.into())) & mask == 0
+            }
+            _ => false,
+        }
+    }
+
+    /// Advance one unchanged SM strictly before next_before_pio_write()
+    /// or an earlier window exit, with constant pin levels.
+    pub fn advance_idle_clock(&mut self, end: Tick, pins: u32) -> u64 {
+        let i = self.sm_next_due.iter().position(|&t| t < end.0).unwrap();
+        debug_assert!(end.0 <= self.next_before_pio_write());
+        self.last_gpio_in = pins;
+        let div = &mut self.clkdiv[i];
+        let due = self.sm_next_due[i];
+        // §3.5.2. Find the first enable at or after end in 16.8 units.
+        let int = if div.int == 0 {
+            65536
+        } else {
+            u64::from(div.int)
+        };
+        let period = (int << 8) + u64::from(div.frac);
+        let mut left = end.0 - due;
+        let mut cycles = 0;
+        let mut next = due;
+        while left != 0 {
+            let span = left.min(1 << 54);
+            let phase = u64::from(div.accum);
+            let n = ((span << 8) - phase).div_ceil(period);
+            let elapsed = n * period + phase;
+            div.accum = (elapsed & 255) as u16;
+            cycles += n;
+            next = next.checked_add(elapsed >> 8).expect("Tick overflow");
+            left = end.0.saturating_sub(next);
+        }
+        self.sm_next_due[i] = next;
+        self.refresh_next_due();
+        cycles
+    }
+
     /// A single instruction attempt at the scheduler deadline prevents
     /// crossing it, even if another SM due there is in a delay cycle.
     pub fn next_is_instruction_at(&self, due: u64) -> bool {

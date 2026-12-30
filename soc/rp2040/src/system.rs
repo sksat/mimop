@@ -827,8 +827,17 @@ fn resolve_gpio_with(
     resolved_gpio: &mut GpioState,
     profile: &mut ProfileCounters,
 ) {
+    resolve_sources(periph, resolved_gpio, profile, gpio_sources(periph));
+}
+
+#[inline(always)]
+fn resolve_sources(
+    periph: &Peripherals,
+    resolved_gpio: &mut GpioState,
+    profile: &mut ProfileCounters,
+    (resolved_out, resolved_oe): (u32, u32),
+) {
     profile.inc_gpio_resolves();
-    let (resolved_out, resolved_oe) = gpio_sources(periph);
     let (resolved_out, resolved_oe) = periph
         .io_bank0
         .drive(resolved_out.into(), resolved_oe.into());
@@ -876,6 +885,17 @@ impl QuietGpioResolve {
     }
 
     #[inline(always)]
+    fn sources(&self, periph: &Peripherals) -> (u32, u32) {
+        let out = self.base_out
+            | (periph.pio0.gpio_out() & self.pio0_mask)
+            | (periph.pio1.gpio_out() & self.pio1_mask);
+        let oe = self.base_oe
+            | (periph.pio0.gpio_oe() & self.pio0_mask)
+            | (periph.pio1.gpio_oe() & self.pio1_mask);
+        (out, oe)
+    }
+
+    #[inline(always)]
     fn settle(
         &mut self,
         periph: &mut Peripherals,
@@ -886,12 +906,7 @@ impl QuietGpioResolve {
         // it, and the input layers are not modified here. Only PIO outputs
         // can vary between successive resolutions.
         profile.inc_gpio_resolves();
-        let out = self.base_out
-            | (periph.pio0.gpio_out() & self.pio0_mask)
-            | (periph.pio1.gpio_out() & self.pio1_mask);
-        let oe = self.base_oe
-            | (periph.pio0.gpio_oe() & self.pio0_mask)
-            | (periph.pio1.gpio_oe() & self.pio1_mask);
+        let (out, oe) = self.sources(periph);
         // After the first resolve here, `gpio` holds exactly this function of
         // the fixed inputs, so equal out/oe means an identical resolve.
         if self.primed && out == gpio.out() && oe == gpio.oe() {

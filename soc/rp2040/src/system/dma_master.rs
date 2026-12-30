@@ -29,10 +29,8 @@ impl Rp2040System {
         // §2.19, §3.2. Local DMA writes leave the mux, pads and other
         // GPIO drivers stable. Keep full settlement for overrides,
         // retained levels and externally observed SPI transitions.
-        let mut quiet = (pio < end.0
-            && !self.periph.io_bank0.needs_precise_gpio()
-            && !self.periph.spi_bus.has_devices())
-        .then(|| QuietGpioResolve::new(&self.periph));
+        let quiet = (pio < end.0 && !self.periph.spi_bus.has_devices())
+            .then(|| QuietGpioResolve::new(&self.periph));
         'window: while self.current_tick < end && !self.dma.has_pending_settle() {
             let Some((mut ch, mut t)) = self
                 .dma
@@ -42,7 +40,7 @@ impl Rp2040System {
                 if self.current_tick == end {
                     break;
                 }
-                self.sleeping_pio(&mut pio, &mut blocked, quiet.as_mut());
+                self.sleeping_pio(&mut pio, &mut blocked, quiet.as_ref());
                 self.current_tick.advance_one();
                 continue;
             };
@@ -66,7 +64,19 @@ impl Rp2040System {
                     let mut n = self.bus.replay_dma(&mut self.dma, blocked, limit, ch);
                     #[cfg(test)]
                     if n > 0 && self.current_tick.0 + n - 1 != pio {
+                        self.finish_idle_pio(Tick(self.current_tick.0 + n));
                         shadow::compare(self, Tick(self.current_tick.0 + n));
+                    }
+                    // §2.5.2–3. Replay guards already exclude pending
+                    // settlement and routed IRQs. Re-arbitrate directly
+                    // if neither deadline has been reached.
+                    if n != 0 && n < limit {
+                        self.current_tick.0 += n;
+                        let Some(next) = self.dma.uncontested_transfer(blocked) else {
+                            break;
+                        };
+                        (ch, t) = next;
+                        continue;
                     }
                     if n == 0 {
                         n = self.sleeping_words(ch, src, dst, &mut blocked, limit);
@@ -130,7 +140,7 @@ impl Rp2040System {
                 }
 
                 if self.current_tick.0 == pio {
-                    self.sleeping_pio(&mut pio, &mut blocked, quiet.as_mut());
+                    self.sleeping_pio(&mut pio, &mut blocked, quiet.as_ref());
                 }
                 if routed && self.dma.ints0() | self.dma.ints1() != 0 {
                     irq = true;
@@ -147,6 +157,8 @@ impl Rp2040System {
                 (ch, t) = next;
             }
         }
+        // An IRQ exit retires the current grant before advancing time.
+        self.finish_idle_pio(Tick(self.current_tick.0 + u64::from(irq)));
         let elapsed = self.current_tick.0 - start;
         self.profile.add_total_steps(elapsed);
         self.profile.add_irq_checks(elapsed);
@@ -257,22 +269,72 @@ impl Rp2040System {
         &mut self,
         next: &mut u64,
         blocked: &mut u32,
-        quiet: Option<&mut QuietGpioResolve>,
+        quiet: Option<&QuietGpioResolve>,
     ) {
+        self.finish_idle_pio(self.current_tick);
         self.step_due_pio();
         if let Some(quiet) = quiet {
-            quiet.settle(&mut self.periph, &mut self.resolved_gpio, &mut self.profile);
+            let p = &mut self.periph;
+            resolve_sources(
+                p,
+                &mut self.resolved_gpio,
+                &mut self.profile,
+                quiet.sources(p),
+            );
+            p.sio.gpio.set_input(gpio_pin_level_of(&self.resolved_gpio));
             self.effects.gpio_dirty = false;
         } else {
             self.settle_gpio();
         }
         #[cfg(test)]
         shadow::compare(self, Tick(self.current_tick.0 + 1));
-        *next = pio_next_due(&self.periph);
+        let p = &self.periph;
+        let a = p.pio0.next_due_or_max();
+        let b = p.pio1.next_due_or_max();
+        *next = if quiet.is_none() || a == b {
+            a.min(b)
+        } else if a < b {
+            p.pio0.next_before_pio_write().min(b)
+        } else {
+            p.pio1.next_before_pio_write().min(a)
+        };
+
+        // §2.5.3. The SM can only consume TX or produce RX. Both
+        // changes assert requests. With no blocked channel, arbitration
+        // already checks every paced contender.
+        if *blocked == 0 {
+            return;
+        }
         *blocked = self
             .dma
             .waiting_for_dreq(|n| dreq_asserted(&self.periph, n))
             .expect("DMA timers excluded at window entry");
+    }
+
+    // §2.5.3. Local grants cannot write a FIFO or PIO configuration.
+    // Catch up before a different SM samples, or before leaving the window.
+    #[inline]
+    fn finish_idle_pio(&mut self, end: Tick) {
+        if pio_next_due(&self.periph) < end.0 {
+            self.advance_idle_pio(end);
+        }
+    }
+
+    fn advance_idle_pio(&mut self, end: Tick) {
+        let p = &mut self.periph;
+        let levels = gpio_pin_level_of(&self.resolved_gpio);
+        let pins = p.peripheral_input(levels);
+        let block = if p.pio0.next_due_or_max() < end.0 {
+            &mut p.pio0
+        } else {
+            &mut p.pio1
+        };
+        let cycles = block.advance_idle_clock(end, pins);
+        self.profile.add_gpio_resolves(cycles);
+        // The driven levels stay fixed. Retained input bits under driven
+        // pins can still reflect the preceding edge until the first idle cycle.
+        self.resolved_gpio
+            .set_input(p.io_bank0.pads.floating(levels.into()) as u32);
     }
 
     fn escape_sleeping_dma(&mut self) {
