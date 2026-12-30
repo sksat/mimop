@@ -2154,6 +2154,17 @@ it("stages wiring before ELF and keeps the current board after rejection",()=>{
  expect(old.load_elf).toHaveBeenCalledTimes(2);
 });
 
+it("drops inputs made before a project replaces the wiring", () => {
+  const next = { ...createMockBridge(), set_bus_devices: vi.fn() };
+  const handle = createHandler(() => {}, vi.fn().mockReturnValueOnce(createMockBridge()).mockReturnValue(next));
+  handle({ type: "init", board: "pico" });
+  handle({ type: "board_input", action: { kind: "gpio", pin: 1, level: "high" } });
+  handle({ type: "prepare_project", specs: ["button,pin=GP1,name=A"] });
+  handle({ type: "load_project", data: new Uint8Array([1]), name: "game" });
+  expect(next.load_elf).toHaveBeenCalledOnce();
+  expect(next.drive_gpio).not.toHaveBeenCalled();
+});
+
 it("waits for the returned frame and stamps new loads with their epoch",()=>{
  vi.useFakeTimers();
  try {

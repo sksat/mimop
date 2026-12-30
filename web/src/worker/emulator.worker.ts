@@ -731,6 +731,8 @@ export function createHandler(
         emu.free();
         emu = candidate;
         post({type:"project_loaded"});
+        // A project brings its own wiring, which may use the same pins.
+        idleInputs.clear();
       } else emu.load_elf(data);
       firmwareLoaded = true;
       lastGoodElf = new Uint8Array(data);
