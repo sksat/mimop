@@ -64,12 +64,24 @@ impl System {
         self.bus.sample(&mut self.scs.nvic);
         self.sleep.observe_pending(&self.scs);
     }
-    pub fn run(&mut self, end: Tick) {
+    pub fn idle_deadline(&self) -> Option<u64> {
+        if self.sleep.clone().wake(&self.cpu, &self.scs) {
+            return None;
+        }
+        Some(
+            self.bus
+                .next_event()
+                .map_or(u64::MAX, |t| t.0)
+                .min(self.scs.systick_deadline()),
+        )
+    }
+    pub fn run(&mut self, end: Tick, mut observe: impl FnMut(&Self)) {
         while self.tick < end && self.halt.is_none() {
             if let Err(reason) = self.batch(end) {
                 self.halt = Some(reason)
             }
             self.sync();
+            observe(self);
         }
     }
     fn batch(&mut self, end: Tick) -> Result<(), String> {

@@ -19,6 +19,7 @@ pub trait Wiring {
     fn leds(low: u64) -> LedStates;
 }
 pub struct Board<W> {
+    led_observer: Option<fn(u64, &str, bool)>,
     pub firmware_fingerprint: Option<[u8; 32]>,
     system: System,
     wiring: PhantomData<W>,
@@ -32,10 +33,17 @@ impl<W: Wiring> Default for Board<W> {
             system,
             wiring: PhantomData,
             firmware_fingerprint: None,
+            led_observer: None,
         }
     }
 }
 impl<W> Board<W> {
+    pub fn observe_leds(&mut self, observer: fn(u64, &str, bool)) {
+        self.led_observer = Some(observer)
+    }
+    pub fn idle_deadline(&self) -> Option<u64> {
+        self.system.idle_deadline()
+    }
     pub fn executed(&self) -> u64 {
         self.system.executed
     }
@@ -59,14 +67,26 @@ impl<W: Wiring> BoardSystem for Board<W> {
         })
     }
     fn run_until(&mut self, end: Tick) {
-        self.system.run(end)
+        if let Some(observer) = self.led_observer {
+            let mut last = active_low(&self.system);
+            self.system.run(end, |s| {
+                let current = active_low(s);
+                report::<W>(observer, s.tick.0, last, current);
+                last = current
+            });
+        } else {
+            self.system.run(end, |_| {})
+        }
     }
     fn step_one(&mut self) -> bool {
-        self.system.run(Tick(self.system.tick.0 + 1));
+        self.run_until(Tick(self.system.tick.0.saturating_add(1)));
         !self.is_halted()
     }
     fn current_tick(&self) -> Tick {
         self.system.tick
+    }
+    fn board_name(&self) -> &'static str {
+        W::ID
     }
     fn sys_clk_hz(&self) -> u64 {
         64_000_000
@@ -155,8 +175,12 @@ use mimop_core::board_io::{
 };
 impl<W: Wiring> Board<W> {
     fn apply(&mut self) {
+        let old = active_low(&self.system);
         self.system.bus.inputs();
         self.system.sync();
+        if let Some(observer) = self.led_observer {
+            report::<W>(observer, self.system.tick.0, old, active_low(&self.system))
+        }
     }
     fn button(name: &str) -> Option<u8> {
         let n = name
@@ -221,7 +245,9 @@ impl<W: Wiring> BoardSignals for Board<W> {
         if let Some(idx) = s.strip_prefix('D') {
             return W::DIGITAL.get(idx.parse::<usize>().ok()?).copied();
         }
-        if let Some((port, pin)) = s.split_once('.') {
+        if s.starts_with('P')
+            && let Some((port, pin)) = s.split_once(['.', '_'])
+        {
             let n = pin.parse::<u8>().ok()?;
             return match port {
                 "P0" if n < 32 => Some(n),
@@ -232,7 +258,7 @@ impl<W: Wiring> BoardSignals for Board<W> {
         Self::button(&s).or_else(|| default_pin_by_name(&s).filter(|&p| p < 48))
     }
     fn pin_label(&self, pin: u8) -> String {
-        format!("P{}.{:02}", pin / 32, pin % 32)
+        format!("P{}_{:02}", pin / 32, pin % 32)
     }
 }
 
@@ -262,5 +288,19 @@ impl<W: Wiring> SaveState for Board<W> {
         self.system = system;
         self.firmware_fingerprint = header.firmware_fingerprint;
         Ok(())
+    }
+}
+
+fn active_low(s: &System) -> u64 {
+    let (dir, out) = s.bus.outputs();
+    dir & !out
+}
+fn report<W: Wiring>(observer: fn(u64, &str, bool), tick: u64, old: u64, new: u64) {
+    if old != new {
+        for &(name, pin) in W::ALIASES {
+            if (old ^ new) & (1 << pin) != 0 {
+                observer(tick, name, new & (1 << pin) != 0)
+            }
+        }
     }
 }

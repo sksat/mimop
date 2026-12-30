@@ -68,6 +68,10 @@ impl Board {
 /// Board selection for the emulator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Board {
+    #[value(name = "nrf52840-dk")]
+    Nrf52840Dk,
+    #[value(name = "xiao-nrf52840")]
+    XiaoNrf52840,
     /// Raspberry Pi Pico (RP2040)
     Pico,
     /// Seeeduino XIAO RP2040
@@ -117,6 +121,8 @@ fn board_id(board: Board) -> &'static str {
         Board::NucleoH753zi => "nucleo-h753zi",
         Board::NucleoG071rb => "nucleo-g071rb",
         Board::NucleoL476rg => "nucleo-l476rg",
+        Board::Nrf52840Dk => "nrf52840-dk",
+        Board::XiaoNrf52840 => "xiao-nrf52840",
         Board::BluePill => "blue-pill",
     }
 }
@@ -480,6 +486,10 @@ fn describe_leniencies(items: impl IntoIterator<Item = &'static str>) -> Vec<&'s
 pub(crate) trait CliBoard:
     BoardSystemTrait + BoardControlTrait + BoardInput + BoardSignals + SaveState
 {
+    fn enable_led_events(&mut self) {}
+    fn idle_deadline(&self) -> Option<u64> {
+        None
+    }
     fn last_watchdog_reset(&self) -> Option<(&'static str, Tick)> {
         None
     }
@@ -575,6 +585,33 @@ pub(crate) trait CliBoard:
         }
     }
 }
+
+macro_rules! nrf_cli_board {
+    ($board:ty) => {
+        impl CliBoard for $board {
+            fn idle_deadline(&self) -> Option<u64> {
+                <$board>::idle_deadline(self)
+            }
+            fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
+                self.firmware_fingerprint = fingerprint
+            }
+            fn enable_led_events(&mut self) {
+                self.observe_leds(|tick, name, on| {
+                    eprintln!("tick {tick} {name} {}", if on { "on" } else { "off" })
+                })
+            }
+            fn load_firmware(&mut self, data: &[u8], _: &RunArgs) -> Result<(), String> {
+                if !is_elf(data) {
+                    return Err("nRF52840 currently accepts ELF firmware only".into());
+                }
+                BoardSystemTrait::load_elf(self, data)?;
+                Ok(())
+            }
+        }
+    };
+}
+nrf_cli_board!(mimop_nrf52840_dk::Dk);
+nrf_cli_board!(mimop_xiao_nrf52840::Xiao);
 
 impl CliBoard for PicoSystem {
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
@@ -1046,6 +1083,8 @@ pub(crate) fn create_board(
             | Board::NucleoH743zi2
             | Board::NucleoH753zi
             | Board::NucleoG071rb
+            | Board::Nrf52840Dk
+            | Board::XiaoNrf52840
             | Board::NucleoL476rg
             | Board::BluePill => {
                 unreachable!()
@@ -1060,6 +1099,8 @@ pub(crate) fn create_board(
             Board::NucleoH753zi => Box::new(NucleoH753ziSystem::with_st_link_mco(mco)),
             Board::NucleoG071rb => Box::new(NucleoG071rbSystem::new()),
             Board::NucleoL476rg => Box::new(NucleoL476rgSystem::with_st_link_mco(mco)),
+            Board::Nrf52840Dk => Box::new(mimop_nrf52840_dk::Dk::default()),
+            Board::XiaoNrf52840 => Box::new(mimop_xiao_nrf52840::Xiao::default()),
             Board::BluePill => Box::new(BluePillSystem::new()),
             _ => unreachable!(),
         })
@@ -1648,6 +1689,9 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         args.st_link_mco,
         restore_variant.as_ref().unwrap_or(&args.variant),
     )?;
+    if args.verbose {
+        sys.enable_led_events();
+    }
     crate::live::validate(args, false, Some((sys.as_ref(), board_id(board))))?;
     args.ethernet.validate(sys.as_ref(), board_id(board))?;
     if let BootMode::RomFlash(_) = &boot_mode {
@@ -2081,10 +2125,32 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
             }
         }
     } else if trace || args.vcd.is_some() || collector.is_some() {
+        let mut input_boundary = false;
         let mut last_rtt_tick = sys.current_tick().0;
         while sys.current_tick().0 < limit.min(session.deadline()) && !sys.is_halted() {
             if !live.service(&mut session, sys.as_mut()) {
                 break;
+            }
+            // Leave the edge itself to Session so it records inputs and outputs in order.
+            let input_due = session.next_stop().unwrap_or(limit);
+            if !input_boundary
+                && !trace
+                && collector.is_none()
+                && let Some(due) = sys.idle_deadline()
+            {
+                let stop = due
+                    .min(limit)
+                    .min(session.deadline())
+                    .min(input_due)
+                    .min(live.next_stop())
+                    .min(if rtt_reader.is_some() {
+                        last_rtt_tick.saturating_add(RTT_POLL_TICKS)
+                    } else {
+                        limit
+                    });
+                if stop.saturating_sub(1) > sys.current_tick().0 {
+                    sys.run_until(Tick(stop - 1))
+                }
             }
             let stepped = if let Some(collector) = collector.as_mut() {
                 session.step_observed(sys.as_mut(), collector)
@@ -2098,6 +2164,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
                 sys.print_trace_line(args.trace_regs);
             }
             let now = sys.current_tick().0;
+            input_boundary = input_due <= now;
             if let Some(ref mut reader) = rtt_reader
                 && now - last_rtt_tick >= RTT_POLL_TICKS
             {

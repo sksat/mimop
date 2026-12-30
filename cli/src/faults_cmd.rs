@@ -26,6 +26,7 @@ pub fn cmd_faults(args: &FaultsArgs) -> i32 {
         Board::NucleoH753zi => mimop_nucleo_h743zi2::NucleoH753ziSystem::new().fault_capabilities(),
         Board::NucleoG071rb => mimop_nucleo_g071rb::NucleoG071rbSystem::new().fault_capabilities(),
         Board::NucleoL476rg => mimop_nucleo_l476rg::NucleoL476rgSystem::new().fault_capabilities(),
+        Board::Nrf52840Dk | Board::XiaoNrf52840 => Default::default(),
         Board::BluePill => mimop_blue_pill::BluePillSystem::new().fault_capabilities(),
     };
     if args.json {

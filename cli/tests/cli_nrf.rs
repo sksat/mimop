@@ -1,0 +1,83 @@
+use mimop_testkit::{firmware::build_nrf, scratch::ScratchDir};
+use std::process::Command;
+#[test]
+fn run_and_check() {
+    let dir = ScratchDir::new("nrf-cli");
+    let path = dir.join("blink.elf");
+    for (board, bin, led) in [
+        ("nrf52840-dk", "dk-blinky", "LED1"),
+        ("xiao-nrf52840", "xiao-blinky", "RED"),
+    ] {
+        let Some(elf) = build_nrf(env!("CARGO_MANIFEST_DIR"), "firmware-embassy", bin) else {
+            return;
+        };
+        std::fs::write(&path, elf).unwrap();
+        for command in ["run", "check"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
+                .arg(command)
+                .arg(&path)
+                .args([
+                    "--board",
+                    board,
+                    "--rtt",
+                    "--verbose",
+                    "--timeout",
+                    "1510ms",
+                ])
+                .output()
+                .unwrap();
+            let log = String::from_utf8_lossy(&output.stderr);
+            let edges: Vec<u64> = log
+                .lines()
+                .filter(|l| l.starts_with("tick ") && l.contains(led))
+                .filter_map(|l| l.split_whitespace().nth(1)?.parse().ok())
+                .filter(|&t| t > 1_000_000)
+                .collect();
+            assert_eq!(edges.len(), 3, "{log}");
+            assert!(edges.windows(2).all(|w| w[1] - w[0] == 32_000_000), "{log}");
+            assert!(
+                output.status.success()
+                    && log.contains("led off!")
+                    && log.contains(&format!("{led} on")),
+                "{log}"
+            );
+        }
+    }
+}
+#[test]
+fn button_vcd() {
+    let Some(elf) = build_nrf(env!("CARGO_MANIFEST_DIR"), "firmware-embassy", "button") else {
+        return;
+    };
+    let dir = ScratchDir::new("nrf-vcd");
+    let path = dir.join("button.elf");
+    let input = dir.join("button.toml");
+    let vcd = dir.join("button.vcd");
+    std::fs::write(&path, elf).unwrap();
+    std::fs::write(&input,"version = 1\n[[event]]\ntick = 10000\nbutton = 'B1'\n[[event]]\ntick = 13000\ngpio = 47\nlevel = 'high'\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
+        .arg("check")
+        .arg(path)
+        .args([
+            "--board",
+            "nrf52840-dk",
+            "--verbose",
+            "--timeout",
+            "15000tick",
+            "--input",
+        ])
+        .arg(input)
+        .args(["--vcd-signals", "gpio13,gpio47.in", "--vcd"])
+        .arg(&vcd)
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success() && log.contains("LED1 on"), "{log}");
+    let text = std::fs::read_to_string(vcd).unwrap();
+    assert!(
+        text.contains("gpio47") && text.contains("P0_13") && text.contains("nrf52840_dk"),
+        "{text}"
+    );
+    // At 64 MHz tick 13000 falls exactly at 203125000 ps.
+    assert!(text.contains("#203125000\n1\""), "{text}");
+}

@@ -249,6 +249,8 @@ fn execute(
             | Board::NucleoH743zi2
             | Board::NucleoH753zi
             | Board::NucleoG071rb
+            | Board::Nrf52840Dk
+            | Board::XiaoNrf52840
             | Board::NucleoL476rg
             | Board::BluePill
     ) {
@@ -296,6 +298,8 @@ fn execute(
         | Board::NucleoH743zi2
         | Board::NucleoH753zi
         | Board::NucleoG071rb
+        | Board::Nrf52840Dk
+        | Board::XiaoNrf52840
         | Board::NucleoL476rg
         | Board::BluePill => {
             unreachable!()
