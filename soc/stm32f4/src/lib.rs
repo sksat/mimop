@@ -34,3 +34,4 @@ pub mod tim;
 pub mod usart;
 
 pub use mimop_stm32_common::ip::merge;
+pub use nucleo::{Nucleo64F4 as Board, NucleoProfile as Wiring};

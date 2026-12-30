@@ -31,12 +31,13 @@ use mimop_core::board_io::{
 use mimop_core::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use mimop_core::time::Tick;
 
-const LED_PIN: u8 = 5;
-const BUTTON_PIN: u8 = 32 + 13;
 const PORTS: [PortId; 4] = [PortId::A, PortId::B, PortId::C, PortId::D];
 
 /// Board identity and state schema are independent of the bare SoC.
-pub trait NucleoProfile {
+pub trait NucleoProfile: Sized {
+    const LED_PIN: u8 = 5;
+    const BUTTON_PIN: u8 = 45;
+    fn connect(_board: &mut Nucleo64F4<Self>) {}
     type Chip: F4Chip;
     const ID: &'static str;
     const SCHEMA_VERSION: u32;
@@ -109,6 +110,7 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
             firmware_fingerprint: None,
         };
         board.apply_inputs();
+        B::connect(&mut board);
         board
     }
     /// Connect an external full-speed receptacle to the Morpho headers.
@@ -133,11 +135,11 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
             for pin in 0..16 {
                 let linear = port_index * 16 + pin;
                 let bit = 1u64 << linear;
-                let level = if linear == usize::from(BUTTON_PIN) && self.button_pressed {
+                let level = if linear == usize::from(B::BUTTON_PIN) && self.button_pressed {
                     Some(false)
                 } else if self.host_drive.drive & bit != 0 {
                     Some(self.host_drive.level & bit != 0)
-                } else if linear == usize::from(BUTTON_PIN) {
+                } else if linear == usize::from(B::BUTTON_PIN) {
                     Some(true)
                 } else {
                     None
@@ -155,9 +157,9 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
     }
     /// LD2 is active high on PA5 (UM1724).
     pub fn led_on(&self) -> bool {
-        let gpio = self.system.bus().gpio(PortId::A);
-        (gpio.config(gpio_reg::MODER) >> (LED_PIN * 2)) & 3 == 1
-            && gpio.pad_levels() & (1 << LED_PIN) != 0
+        let gpio = self.system.bus().gpio(PORTS[usize::from(B::LED_PIN / 16)]);
+        (gpio.config(gpio_reg::MODER) >> ((B::LED_PIN % 16) * 2)) & 3 == 1
+            && gpio.pad_levels() & (1 << (B::LED_PIN % 16)) != 0
     }
     fn uart_config(&self) -> Option<UartLineConfig> {
         let u = self.system.bus().usart(UsartId::Two);
@@ -212,6 +214,7 @@ impl<B: NucleoProfile> BoardSystem for Nucleo64F4<B> {
         self.system.set_op_limit_policy(op_limit_policy);
         self.next_rx_start = 0;
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
+        B::connect(self);
         self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
         self.apply_inputs();
         Ok(LoadResult {
@@ -544,7 +547,7 @@ impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
         Ok(())
     }
     fn button_gpio_mask(&self) -> u64 {
-        1 << BUTTON_PIN
+        1 << B::BUTTON_PIN
     }
     fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), InputError> {
         if !name.eq_ignore_ascii_case("B1") && !name.eq_ignore_ascii_case("user") {
@@ -599,14 +602,14 @@ impl<B: NucleoProfile> BoardSignals for Nucleo64F4<B> {
     fn pin_by_name(&self, name: &str) -> Option<u8> {
         let n = name.trim().to_ascii_uppercase();
         match n.as_str() {
-            "LD2" | "LED" => return Some(LED_PIN),
+            "LD2" | "LED" => return Some(B::LED_PIN),
             "A0" => return Some(0),
             "A1" => return Some(1),
             "A2" => return Some(4),
             "A3" => return Some(16),
             "A4" => return Some(33),
             "A5" => return Some(32),
-            "B1" | "USER" => return Some(BUTTON_PIN),
+            "B1" | "USER" => return Some(B::BUTTON_PIN),
             "TX" | "VCP_TX" => return Some(2),
             "RX" | "VCP_RX" => return Some(3),
             _ => {}
