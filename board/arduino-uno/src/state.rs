@@ -1,17 +1,17 @@
-//! Version 1 Arduino UNO board state.
+//! Version 2 Arduino UNO board state.
 use crate::ArduinoUnoSystem;
-use mimop_atmega328p::{state::Atmega328pStateV1, system::Atmega328pSystem};
+use mimop_atmega328p::{state::Atmega328pState, system::Atmega328pSystem};
 use mimop_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
 
 const BOARD_ID: &str = "arduino-uno";
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-struct ArduinoUnoStateV1 {
-    soc: Atmega328pStateV1,
+struct ArduinoUnoState {
+    soc: Atmega328pState,
     host_drive_mask: u64,
     host_drive_level: u64,
     host_adc: [Option<u32>; 6],
@@ -33,7 +33,7 @@ impl SaveState for ArduinoUnoSystem {
                 schema_version: SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
             },
-            &ArduinoUnoStateV1 {
+            &ArduinoUnoState {
                 soc: system.to_state()?,
                 host_drive_mask: host_drive.drive,
                 host_drive_level: host_drive.level,
@@ -44,8 +44,7 @@ impl SaveState for ArduinoUnoSystem {
     }
 
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
-        let (header, state): (_, ArduinoUnoStateV1) =
-            decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
+        let (header, state): (_, ArduinoUnoState) = decode_state(bytes, BOARD_ID, SCHEMA_VERSION)?;
         let system = Atmega328pSystem::from_state(state.soc)?;
         *self = Self {
             firmware_fingerprint: header.firmware_fingerprint,
@@ -98,7 +97,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 1);
+        assert_eq!(SCHEMA_VERSION, 2);
         let bytes = ArduinoUnoSystem::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -106,7 +105,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "2d103d6923c06e5dd799065f8a8ca3dde7601ae794755ca1242ea1c069699557",
+            hash, "4acc56d823d2bbb50fface81c4b42692e529cd5c84afb80612ddadf8f2b25aaa",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

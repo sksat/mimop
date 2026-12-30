@@ -1815,14 +1815,12 @@ impl Default for Atmega328pSystem {
 
 impl Atmega328pSystem {
     /// Capture architectural state at a public execution boundary.
-    pub fn to_state(
-        &self,
-    ) -> Result<crate::state::Atmega328pStateV1, mimop_core::state::StateError> {
+    pub fn to_state(&self) -> Result<crate::state::Atmega328pState, mimop_core::state::StateError> {
         use mimop_core::state::StateError;
         let Self {
             cpu,
             flash,
-            flash_controller: _,
+            flash_controller,
             bus,
             decode_cache: _, // cache: cold DecodeCache::new() is safe
             gpio,
@@ -1866,9 +1864,10 @@ impl Atmega328pSystem {
         // the public boundary; the next instruction refreshes it again.
         bus.reg_shadow = cpu.r;
         bus.clear_dirty();
-        let mut state = crate::state::Atmega328pStateV1 {
+        let mut state = crate::state::Atmega328pState {
             cpu: cpu.clone(),
             flash: flash.clone(),
+            flash_controller: flash_controller.clone(),
             bus,
             gpio: gpio.clone(),
             usart0: usart0.clone(),
@@ -1904,12 +1903,13 @@ impl Atmega328pSystem {
 
     /// Validate and rebuild an ATmega328P system.
     pub fn from_state(
-        state: crate::state::Atmega328pStateV1,
+        state: crate::state::Atmega328pState,
     ) -> Result<Self, mimop_core::state::StateError> {
         use mimop_core::state::StateError;
-        let crate::state::Atmega328pStateV1 {
+        let crate::state::Atmega328pState {
             cpu: _,
             flash: _,
+            flash_controller: _,
             bus,
             gpio,
             usart0,
@@ -1941,6 +1941,12 @@ impl Atmega328pSystem {
         }
         let mut system = Self::new();
         system.cpu = state.cpu;
+        if !state.flash_controller.valid_at(state.current_tick.0) {
+            return Err(StateError::InvalidState(
+                "ATmega328P flash operation".into(),
+            ));
+        }
+        system.flash_controller = state.flash_controller;
         system.flash = state.flash;
         system.bus = state.bus;
         system.gpio = state.gpio;

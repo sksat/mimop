@@ -221,3 +221,34 @@ fn ivce_masks_pending_irq() {
     steps(&mut s, 1);
     assert_eq!(s.cpu.pc, BOOT + 50);
 }
+
+#[test]
+fn resume_page_write() {
+    use mimop_core::state::SaveState;
+    for z in [0, 0x7000] {
+        let mut s = program(&[OUT, SPM, OUT, SPM, 0xcfff], 1, z);
+        s.flash[z as usize] = 255;
+        s.cpu.r[0] = 0x41;
+        s.flash_controller.fuses.low = 0x62;
+        steps(&mut s, 2);
+        s.cpu.r[16] = 5;
+        let mut restored = System::new();
+        restored.restore_state(&s.save_state().unwrap()).unwrap();
+        restored.run_until(Tick(250));
+        s.run_until(Tick(250));
+        restored
+            .restore_state(&restored.save_state().unwrap())
+            .unwrap();
+        for tick in [72004, 72006] {
+            while s.current_tick.0 < tick {
+                s.step_one().unwrap();
+            }
+            restored.run_until(Tick(tick));
+            assert_eq!(
+                restored.flash[z as usize],
+                if tick < 72006 { 255 } else { 0x41 }
+            );
+            assert_eq!(s.save_state().unwrap(), restored.save_state().unwrap());
+        }
+    }
+}

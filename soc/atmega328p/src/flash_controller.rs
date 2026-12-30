@@ -2,10 +2,12 @@
 
 const PROGRAM_CYCLES: u64 = 72_000;
 
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
+struct Page(#[serde(with = "mimop_core::state::array")] [u8; 128]);
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 enum Operation {
     Erase(u16),
-    Write(u16, Box<[u8; 128]>),
+    Write(u16, Box<Page>),
     Lock(u8),
 }
 
@@ -14,7 +16,7 @@ pub fn page(z: u16) -> usize {
     usize::from(z & 0x7f80)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fuses {
     pub low: u8,
     pub high: u8,
@@ -32,13 +34,14 @@ impl Default for Fuses {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 pub struct AvrFlashController {
     pub fuses: Fuses,
     command: u8,
     mcucr: u8,
     iv_deadline: u64,
     deadline: u64,
+    #[serde(with = "mimop_core::state::array")]
     buffer: [u8; 128],
     loaded: u64,
     pending: Option<Operation>,
@@ -60,6 +63,21 @@ impl Default for AvrFlashController {
     }
 }
 impl AvrFlashController {
+    pub(crate) fn valid_at(&self, now: u64) -> bool {
+        let cmd = self.command & 63;
+        let valid_command = match self.pending {
+            Some(Operation::Erase(_)) => cmd == 3,
+            Some(Operation::Write(..)) => cmd == 5,
+            Some(Operation::Lock(_)) => cmd == 9,
+            None => !self.enabled() || self.deadline.saturating_sub(now) <= 4,
+        };
+        valid_command
+            && if self.enabled() {
+                self.deadline > now && self.deadline - now <= PROGRAM_CYCLES
+            } else {
+                self.deadline == u64::MAX
+            }
+    }
     pub fn reset_pc(&self) -> u32 {
         if self.fuses.high & 1 == 0 {
             self.boot_start()
@@ -161,7 +179,8 @@ impl AvrFlashController {
             match self.pending.take() {
                 Some(Operation::Erase(z)) => flash[page(z)..page(z) + 128].fill(255),
                 Some(Operation::Write(z, data)) => {
-                    for (cell, byte) in flash[page(z)..page(z) + 128].iter_mut().zip(data.iter()) {
+                    for (cell, byte) in flash[page(z)..page(z) + 128].iter_mut().zip(data.0.iter())
+                    {
                         *cell &= *byte;
                     }
                 }
@@ -255,7 +274,7 @@ impl AvrFlashController {
                 self.pending = Some(match cmd {
                     3 => Operation::Erase(z),
                     5 => {
-                        let data = Box::new(self.buffer);
+                        let data = Box::new(Page(self.buffer));
                         self.clear_buffer();
                         Operation::Write(z, data)
                     }
