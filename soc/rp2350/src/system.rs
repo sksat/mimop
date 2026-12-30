@@ -14,6 +14,7 @@ use mimop_core::lenient_mmio::{LenientBus, LenientMmio, MmioPolicy};
 use mimop_core::profile::ProfileCounters;
 use mimop_core::rtt_poller::RttMemory;
 use mimop_core::time::Tick;
+use mimop_peripheral_ip::DreqSource;
 use mimop_peripheral_ip::dw_apb_i2c::{I2c, IC_DATA_CMD};
 use mimop_peripheral_ip::pl022::Spi;
 use mimop_rp_common::adc::{Adc, AdcLayout};
@@ -725,18 +726,10 @@ fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
         0..=7 => fifo(&periph.pio0, 0),
         8..=15 => fifo(&periph.pio1, 8),
         16..=23 => fifo(&periph.pio2, 16),
-        DREQ_SPI0_TX => {
-            periph.apb_active && periph.spi0.tx_dma_enabled() && periph.spi0.tx_space_available()
-        }
-        DREQ_SPI0_RX => {
-            periph.apb_active && periph.spi0.rx_dma_enabled() && periph.spi0.rx_available()
-        }
-        DREQ_SPI1_TX => {
-            periph.apb_active && periph.spi1.tx_dma_enabled() && periph.spi1.tx_space_available()
-        }
-        DREQ_SPI1_RX => {
-            periph.apb_active && periph.spi1.rx_dma_enabled() && periph.spi1.rx_available()
-        }
+        DREQ_SPI0_TX => periph.apb_active && periph.spi0.tx_dreq(),
+        DREQ_SPI0_RX => periph.apb_active && periph.spi0.rx_dreq(),
+        DREQ_SPI1_TX => periph.apb_active && periph.spi1.tx_dreq(),
+        DREQ_SPI1_RX => periph.apb_active && periph.spi1.rx_dreq(),
         DREQ_I2C0_TX => periph.apb_active && periph.i2c0.tx_request(),
         DREQ_I2C0_RX => periph.apb_active && periph.i2c0.rx_request(),
         DREQ_I2C1_TX => periph.apb_active && periph.i2c1.tx_request(),

@@ -18,6 +18,7 @@ use mimop_cortex_m::v6m::protection::{
     TransferRollback, execute_checked, in_scs_fallback, ppb_fallback,
 };
 use mimop_cortex_m::v6m::scs::Exception;
+use mimop_peripheral_ip::DreqSource;
 use mimop_peripheral_ip::pl011::UART_REF_CLK_HZ;
 use mimop_rp_common::lenient_mmio::RpPolicy;
 use mimop_rp_common::uart::rx_enqueue_to_accept as uart_enqueue_to_accept;
@@ -625,19 +626,19 @@ fn assemble_dreq_from(periph: &Peripherals) -> u64 {
     // drives the DREQ when the corresponding DMA enable bit is set, even
     // if the FIFO condition holds (RP2040 Datasheet §4.4.3.7).
     // SPI0 TX (bit 16) — ready when FIFO has space and TXDMAE set
-    if periph.spi0.tx_dma_enabled() && periph.spi0.tx_space_available() {
+    if periph.spi0.tx_dreq() {
         dreq |= 1 << 16;
     }
     // SPI0 RX (bit 17) — data available and RXDMAE set
-    if periph.spi0.rx_dma_enabled() && periph.spi0.rx_available() {
+    if periph.spi0.rx_dreq() {
         dreq |= 1 << 17;
     }
     // SPI1 TX (bit 18)
-    if periph.spi1.tx_dma_enabled() && periph.spi1.tx_space_available() {
+    if periph.spi1.tx_dreq() {
         dreq |= 1 << 18;
     }
     // SPI1 RX (bit 19)
-    if periph.spi1.rx_dma_enabled() && periph.spi1.rx_available() {
+    if periph.spi1.rx_dreq() {
         dreq |= 1 << 19;
     }
     // I2C DREQ lines are gated by IC_DMA_CR (TDMAE/RDMAE) AND IC_ENABLE:
@@ -692,10 +693,10 @@ fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
         4..=7 => !periph.pio0.fifo[(treq - 4) as usize].rx_empty(),
         8..=11 => !periph.pio1.fifo[(treq - 8) as usize].tx_full(),
         12..=15 => !periph.pio1.fifo[(treq - 12) as usize].rx_empty(),
-        16 => periph.spi0.tx_dma_enabled() && periph.spi0.tx_space_available(),
-        17 => periph.spi0.rx_dma_enabled() && periph.spi0.rx_available(),
-        18 => periph.spi1.tx_dma_enabled() && periph.spi1.tx_space_available(),
-        19 => periph.spi1.rx_dma_enabled() && periph.spi1.rx_available(),
+        16 => periph.spi0.tx_dreq(),
+        17 => periph.spi0.rx_dreq(),
+        18 => periph.spi1.tx_dreq(),
+        19 => periph.spi1.rx_dreq(),
         20 => periph.uart0.tx_dma_enabled() && periph.uart0.tx_space_available(),
         21 => periph.uart0.rx_dma_enabled() && periph.uart0.rx_available(),
         22 => periph.uart1.tx_dma_enabled() && periph.uart1.tx_space_available(),
@@ -11265,6 +11266,9 @@ mod tests {
 
         // Enable only SPI0 TXDMAE + RXDMAE: SPI0 TX/RX assert, SPI1 stays off.
         sys.periph.spi0.write(SSPDMACR, TXDMAE | RXDMAE);
+        assert_eq!(sys.assemble_dreq() & SPI_DREQ_MASK, 0);
+        sys.periph.spi0.write(4, 2);
+        sys.periph.spi1.write(4, 2);
         let dreq = sys.assemble_dreq();
         assert_eq!(dreq & SPI0_TX, SPI0_TX, "SPI0 TX DREQ should assert");
         assert_eq!(dreq & SPI0_RX, SPI0_RX, "SPI0 RX DREQ should assert");

@@ -470,13 +470,14 @@ impl InterruptSource for Spi {
     }
 }
 
+// RP2040 §4.4.3.16: disabling the SSP drops both requests without flushing either FIFO.
 impl DreqSource for Spi {
     fn tx_dreq(&self) -> bool {
-        self.tx_space_available()
+        self.is_enabled() && self.tx_dma_enabled() && self.tx_space_available()
     }
 
     fn rx_dreq(&self) -> bool {
-        self.rx_available()
+        self.is_enabled() && self.rx_dma_enabled() && self.rx_available()
     }
 }
 
@@ -524,6 +525,7 @@ mod tests {
         let mut s = Spi::new();
         enable_loopback_8bit(&mut s);
         s.write(16, 2);
+        s.write(0x24, 3);
         s.write(8, 42);
         s.sync(0, 100, 100, |_, _| 0);
         assert_eq!(s.read(12), SR_BSY | SR_TFE | SR_TNF);
@@ -544,9 +546,46 @@ mod tests {
         assert_eq!(s.due(), 80);
         s.write(4, 0);
         s.sync(80, 100, 50, |_, _| 0);
-        assert!(s.rx_dreq());
+        assert!(!s.rx_dreq() && !s.tx_dreq());
+        assert!(s.rx_available());
         assert_eq!(s.due(), u64::MAX);
         assert_ne!(s.read(12) & SR_BSY, 0);
+    }
+
+    #[test]
+    fn format_intervals_and_unsupported_modes() {
+        for (cr0, first, second) in [(7, 16, 34), (0x87, 16, 32), (0xc7, 16, 32), (0x17, 18, 34)] {
+            let mut s = Spi::new();
+            s.write(0, cr0);
+            s.write(4, 3);
+            s.write(16, 2);
+            s.write(8, 11);
+            s.write(8, 22);
+            s.sync(0, 1, 1, |_, _| unreachable!());
+            assert_eq!(s.due(), first);
+            s.sync(first, 1, 1, |_, _| unreachable!());
+            assert_eq!(s.read_dr(), 11);
+            assert_eq!(s.due(), second);
+            s.sync(second, 1, 1, |_, _| unreachable!());
+            assert_eq!(s.read_dr(), 22);
+            assert_eq!(s.due(), u64::MAX);
+        }
+        for (cr0, cr1, reason) in [
+            (7, 6, "slave"),
+            (0x27, 2, "Microwire"),
+            (0x17, 2, "TI"),
+            (0, 2, "DSS"),
+        ] {
+            let mut s = Spi::new();
+            s.write(0, cr0);
+            s.write(4, cr1);
+            s.write(16, 2);
+            s.sync(0, 1, 1, |_, _| 0);
+            assert!(s.unsupported.is_none());
+            s.write(8, 0);
+            s.sync(1, 1, 1, |_, _| 0);
+            assert!(s.unsupported.unwrap().contains(reason));
+        }
     }
 
     #[test]
@@ -834,6 +873,10 @@ mod tests {
     #[test]
     fn dreq_source_trait() {
         let mut spi = Spi::new();
+        assert!(!spi.tx_dreq());
+        spi.write(0x24, 3);
+        assert!(!spi.tx_dreq());
+        spi.write(4, 2);
         assert!(spi.tx_dreq(), "TX empty -> space available");
         assert!(!spi.rx_dreq(), "RX empty -> no data");
         spi.write(0x00, 0x07);

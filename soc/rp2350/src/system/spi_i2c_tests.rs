@@ -266,6 +266,8 @@ fn spi_i2c_dreq_gates_and_watchdog_domain_reset() {
     let mut sys = parked_system();
     assert!(!dreq_asserted(&sys.periph, DREQ_SPI0_TX));
     sys.periph.spi0.write(0x24, 3);
+    assert!(!dreq_asserted(&sys.periph, DREQ_SPI0_TX));
+    sys.periph.spi0.write(4, 2);
     assert!(dreq_asserted(&sys.periph, DREQ_SPI0_TX));
     sys.periph.spi0.inject_rx(0x55);
     assert!(dreq_asserted(&sys.periph, DREQ_SPI0_RX));
