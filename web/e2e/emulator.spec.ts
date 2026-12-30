@@ -115,12 +115,13 @@ test.describe("Emulator Web UI", () => {
     // LED should turn ON first (GPIO init sets it high)
     await expect(ledStatus.getByText("ON")).toBeVisible({ timeout: 5000 });
 
-    // LED should toggle OFF after ~500ms virtual delay
-    // At ~500K steps/frame, this takes a few seconds of real time
-    await expect(ledStatus.getByText("OFF")).toBeVisible({ timeout: 15000 });
-
-    // LED should toggle back ON
-    await expect(ledStatus.getByText("ON")).toBeVisible({ timeout: 15000 });
+    // The LED blinks once a second. The default retry of toBeVisible settles at
+    // the same period and can keep meeting the LED in the same state.
+    // Playwright empties the array of intervals, so each call needs its own.
+    const shows = (level: string) =>
+      expect.poll(() => ledStatus.textContent(), { timeout: 15000, intervals: [130] }).toContain(level);
+    await shows("OFF");
+    await shows("ON");
   });
 
   test("shows emulation speed while running", async ({ page }) => {
