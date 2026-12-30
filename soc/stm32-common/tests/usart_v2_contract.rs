@@ -588,3 +588,50 @@ fn clock_sample_loopback_and_inversion() {
         assert_eq!(u.read(reg::RDR, Tick(320)), 1);
     }
 }
+
+#[test]
+fn auto_baud_rejects_bad_patterns_and_rearms() {
+    for (mode, pattern) in [(0, 1), (1, 0xfd), (2, 0x7f), (3, 0x55)] {
+        let mut u = uart(Id::Full, 0, 5 | bit::CR1_OVER8);
+        u.write(reg::CR2, bit::CR2_ABREN | mode << 21, !0, Tick(0));
+        u.push_timed_rx(0, 19, Tick(1));
+        u.sync(Tick(200));
+        assert_eq!(
+            u.config(reg::ISR).unwrap() & (bit::ISR_ABRE | bit::ISR_ABRF),
+            bit::ISR_ABRE
+        );
+        u.write(reg::RQR, bit::RQR_ABRRQ, !0, Tick(200));
+        u.push_timed_rx(pattern, 19, Tick(201));
+        u.sync(Tick(391));
+        assert_eq!(u.config(reg::BRR), Some(0x23));
+        assert_eq!(
+            u.config(reg::ISR).unwrap() & (bit::ISR_ABRE | bit::ISR_ABRF),
+            bit::ISR_ABRF
+        );
+        assert_eq!(u.read(reg::RDR, Tick(391)), u32::from(pattern));
+    }
+}
+
+#[test]
+fn mute_until_idle_then_match_and_restart_timeout() {
+    let mut u = uart(Id::Full, 16, 5 | bit::CR1_MME | bit::CR1_CMIE);
+    u.write(reg::RTOR, 6, !0, Tick(0));
+    u.write(reg::CR2, 0x42000000 | bit::CR2_RTOEN, !0, Tick(0));
+    u.write(reg::RQR, bit::RQR_MMRQ, !0, Tick(0));
+    u.push_rx(1, Tick(1));
+    u.sync(Tick(321));
+    assert_eq!(
+        u.config(reg::ISR).unwrap() & (bit::ISR_RXNE | bit::ISR_RWU),
+        0
+    );
+    u.write(reg::ICR, bit::ISR_RTOF, !0, Tick(321));
+    u.push_rx(0x42, Tick(322));
+    u.push_rx(0x43, Tick(500));
+    u.sync(Tick(482));
+    assert!(u.irq_line());
+    u.read(reg::RDR, Tick(482));
+    u.write(reg::ICR, bit::ISR_CMF, !0, Tick(482));
+    assert!(!u.irq_line());
+    assert_eq!(u.read(reg::ISR, Tick(755)) & bit::ISR_RTOF, 0);
+    assert_ne!(u.read(reg::ISR, Tick(756)) & bit::ISR_RTOF, 0);
+}
