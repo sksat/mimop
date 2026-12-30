@@ -2029,6 +2029,7 @@ dependencies = [
  "mimop-nucleo-f446re",
  "mimop-nucleo-g071rb",
  "mimop-nucleo-h743zi2",
+ "mimop-nucleo-h753zi",
  "mimop-nucleo-l476rg",
  "mimop-pico",
  "mimop-pico2",
@@ -2269,8 +2270,15 @@ dependencies = [
  "mimop-record",
  "mimop-stm32h743",
  "mimop-testkit",
- "roxmltree",
- "serde",
+]
+
+[[package]]
+name = "mimop-nucleo-h753zi"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-stm32h743",
+ "mimop-testkit",
 ]
 
 [[package]]

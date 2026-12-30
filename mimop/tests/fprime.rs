@@ -130,7 +130,7 @@ impl Run<'_> {
             ),
             "pico" => self.drive(mimop_pico::PicoSystem::new(), 125_000_000, slice, baseline),
             "nucleo-h743zi2" => self.drive(
-                mimop_nucleo_h743zi2::Mb1364::<mimop_nucleo_h743zi2::H743zi2>::new(),
+                mimop_stm32h743::mb1364::Mb1364::<mimop_nucleo_h743zi2::H743zi2>::new(),
                 480_000_000,
                 slice,
                 baseline,

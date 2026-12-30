@@ -256,8 +256,8 @@ fn all_boards_register_and_flash_contract() {
         mimop_nucleo_h743zi2::NucleoH743zi2System::new(),
     );
     board_register_flash_contract(
-        mimop_nucleo_h743zi2::NucleoH753ziSystem::new(),
-        mimop_nucleo_h743zi2::NucleoH753ziSystem::new(),
+        mimop_nucleo_h753zi::NucleoH753ziSystem::new(),
+        mimop_nucleo_h753zi::NucleoH753ziSystem::new(),
     );
 }
 
@@ -336,8 +336,8 @@ fn all_boards_accept_only_declared_sram() {
         &[0x10000, 0x0800_0000, 0x4000_0000, 0x2002_0000],
     );
     board_sram_contract(
-        mimop_nucleo_h743zi2::NucleoH753ziSystem::new(),
-        mimop_nucleo_h743zi2::NucleoH753ziSystem::new(),
+        mimop_nucleo_h753zi::NucleoH753ziSystem::new(),
+        mimop_nucleo_h753zi::NucleoH753ziSystem::new(),
         0x2000_0000,
         0x20000,
         &[0x10000, 0x0800_0000, 0x4000_0000, 0x2002_0000],

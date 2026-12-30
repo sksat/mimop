@@ -1,4 +1,4 @@
-use mimop_nucleo_h743zi2::{FIXED_PINS, HSE_HZ};
+use mimop_stm32h743::mb1364::{FIXED_PINS, HSE_HZ};
 use mimop_stm32h743::{Package, gpio::PortId};
 use roxmltree::Document;
 use std::{
@@ -211,7 +211,7 @@ fn bus_signals_and_af_numbers_match_xml() {
             }
         }
     }
-    let pads = mimop_nucleo_h743zi2::RMII;
+    let pads = mimop_stm32h743::mb1364::RMII;
     for ((port, n), name) in [
         (pads.ref_clk, "ETH_REF_CLK"),
         (pads.mdio[0], "ETH_MDIO"),
@@ -331,7 +331,7 @@ fn analog_package_pins_match_positive_inputs() {
                 assert!(expected.insert(channel, name.to_owned()).is_none());
             }
         }
-        let actual: BTreeMap<_, _> = mimop_nucleo_h743zi2::ADC_PADS
+        let actual: BTreeMap<_, _> = mimop_stm32h743::mb1364::ADC_PADS
             .iter()
             .map(|&(ch, pad)| {
                 let name = match pad {

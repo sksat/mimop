@@ -88,7 +88,7 @@ The `firmware-embassy` workspace uses embassy-stm32 0.6.0 and AXI SRAM.
 DMA1 streams 0 (TX) and 1 (RX). Tests check defmt timestamps over RTT,
 VCP frame times, LD1 transitions and WFE fast-forwarding.
 
-The H753 `crypto_firmware` test compares USART3 output from
+The H753 [`crypto_firmware`](../nucleo-h753zi/tests/crypto_firmware.rs) test compares USART3 output from
 `firmware-embassy-crypto` against fixed SHA-256, HMAC-SHA-256, AES-CBC
 decryption, CTR and GCM vectors in blocking and DMA modes. GCM includes
 15 bytes of AAD and a 23-byte payload. The blocking HASH test interleaves

@@ -23,7 +23,7 @@ pub fn cmd_faults(args: &FaultsArgs) -> i32 {
         Board::NucleoH743zi2 => {
             mimop_nucleo_h743zi2::NucleoH743zi2System::new().fault_capabilities()
         }
-        Board::NucleoH753zi => mimop_nucleo_h743zi2::NucleoH753ziSystem::new().fault_capabilities(),
+        Board::NucleoH753zi => mimop_nucleo_h753zi::NucleoH753ziSystem::new().fault_capabilities(),
         Board::NucleoG071rb => mimop_nucleo_g071rb::NucleoG071rbSystem::new().fault_capabilities(),
         Board::NucleoL476rg => mimop_nucleo_l476rg::NucleoL476rgSystem::new().fault_capabilities(),
         Board::Nrf52840Dk | Board::XiaoNrf52840 => Default::default(),

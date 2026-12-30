@@ -1,4 +1,4 @@
-use mimop_stm32h743::adc::Pad::{self, *};
+use crate::adc::Pad::{self, *};
 
 /// One host channel per LQFP144 pad, shared by both MB1364 variants.
 /// Channels 2–19 follow ADC1_INPn. PC2_C and PC3_C feed ADC3_INP0/1

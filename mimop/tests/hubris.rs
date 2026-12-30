@@ -1,5 +1,7 @@
 use libtest_mimic::{Arguments, Failed, Trial};
-use mimop_nucleo_h743zi2::{H743zi2, H753zi, Mb1364, Model};
+use mimop_nucleo_h743zi2::H743zi2;
+use mimop_nucleo_h753zi::H753zi;
+use mimop_stm32h743::mb1364::{Mb1364, Model};
 use mimop_testkit::{hubris::*, os_layer::*};
 use serde::Deserialize;
 use std::{process::Command, sync::Arc};

@@ -38,22 +38,3 @@ fn rejects_schema_thirteen_before_decoding_payload() {
         })
     ));
 }
-
-#[test]
-fn rejects_other_part_atomically() {
-    let mut a = NucleoH743zi2System::new();
-    let mut b = mimop_nucleo_h743zi2::NucleoH753ziSystem::new();
-    let first = a.save_state().unwrap();
-    let second = b.save_state().unwrap();
-    let header = peek_state_header(&second).unwrap();
-    assert_eq!(header.id, "nucleo-h753zi");
-    assert_eq!(header.schema_version, 21);
-    assert!(matches!(
-        a.restore_state(&second),
-        Err(mimop_core::state::StateError::IdMismatch { .. })
-    ));
-    assert!(b.restore_state(&first).is_err());
-    assert_eq!(a.save_state().unwrap(), first);
-    assert_eq!(b.save_state().unwrap(), second);
-    b.restore_state(&second).unwrap();
-}

@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/mimop-nucleo-h743zi2"
-description = "ST Nucleo-H743ZI2 and Nucleo-H753ZI board profiles for mimop"
+description = "This crate models the ST Nucleo-H743ZI2 board for mimop."
 keywords = ["stm32", "stm32h743", "nucleo", "emulator", "board"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests and firmware fixtures stay in the
@@ -16,11 +16,9 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
-serde = { workspace = true }
 mimop-core = { path = "../../core", version = "0.1.0" }
 mimop-stm32h743 = { path = "../../soc/stm32h743", version = "0.1.0" }
 
 [dev-dependencies]
-roxmltree = "0.21.2"
 mimop-testkit = { path = "../../testkit" }
 mimop-record = { path = "../../record" }

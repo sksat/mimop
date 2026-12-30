@@ -1,6 +1,6 @@
 use super::*;
+use crate::gpio::{Pad, pad_key};
 use mimop_core::bus_device::BusSignal;
-use mimop_stm32h743::gpio::{Pad, pad_key};
 
 impl<M: Model> PinWiring for Mb1364<M> {
     type Pad = Pad;
@@ -44,7 +44,7 @@ impl<M: Model> PinWiring for Mb1364<M> {
             .bus_route_error(Self::pad_key(pad), signal, id)
     }
     fn route_label(&self, (port, pin): Pad, signal: BusSignal, n: u8) -> Option<String> {
-        mimop_stm32h743::af::bus_af(port, pin, signal, n).map(|af| format!("AF{af}"))
+        crate::af::bus_af(port, pin, signal, n).map(|af| format!("AF{af}"))
     }
 
     fn pad_key(pad: Pad) -> u16 {

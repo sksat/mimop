@@ -794,6 +794,9 @@ mimop/
   soc/stm32f4/    # STM32F411 / STM32F446 SoC エミュレーション (Cortex-M4F、周辺、MMIO バス)
   board/nucleo-f446re/ # ST Nucleo-F446RE ボードプロファイル
   board/nucleo-f411re/ # ST Nucleo-F411RE ボードプロファイル
+  soc/stm32h743/  # STM32H743 / H753、独立した mb1364 モジュールで配線を共有
+  board/nucleo-h743zi2/ # ST Nucleo-H743ZI2
+  board/nucleo-h753zi/  # ST Nucleo-H753ZI
   stm32g071/      # STM32G071 SoC エミュレーション (Cortex-M0+、G0 周辺)
   nucleo-g071rb/  # ST Nucleo-G071RB ボードプロファイル
   stm32l476/      # STM32L476 SoC エミュレーション (Cortex-M4F、L4 周辺、Stop0〜2)
@@ -2136,7 +2139,7 @@ RNG は HAL の DMA テスト用に RNGEN、DRDY、DR のポーリングを扱�
 
 SPI1〜6 と I2C1〜4 は CS の扱いも含めて §10.14 の「SPI と I2C」に従う。LPTIM / HRTIM、DMA2D、SAI、FDCAN、SDMMC、RTC などは未モデルである。全窓は `soc/stm32h743/src/silicon_map.rs` に置く。strict では未モデルの周辺へのアクセスで停止し、lenient では対象の窓を SVD 由来の reset 値を持つ副作用のない register とする。system memory、OTP、option byte、未モデルの PPB や、実装済みの周辺で明示的に停止する操作 (flash の CRC unit や bank swap など) は lenient の対象外である。
 
-**基板**: UM2407 Rev 6 §§1–2 Table 1 pp.7–8 の STM32H743ZIT6 は LQFP144。SYSCFG_PKGR は 2 (RM0433 Rev 9 §12.3.11 pp.561–562 の表記は TQFP144、DS12110 Rev 11 §8.4 p.324)。 `mimop-nucleo-h743zi2` (`board/nucleo-h743zi2`) は MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。`leds()` と `LedStates::Independent` は 3 個の点灯状態をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling または EXTI13 (IRQ 40) で検出する。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。LPUART1 (PA9 / PA10 の AF3 または PB6 / PB7 の AF8) は SoC API で送受信する。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。`with_st_link_mco(false)` または `--st-link-mco off` で HSE を切断できる。復元時は保存状態の設定を引き継ぐ。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB、SRAM1–3 288 KiB、SRAM4 64 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。
+**基板**: UM2407 Rev 6 §§1–2 Table 1 pp.7–8 の STM32H743ZIT6 は LQFP144。SYSCFG_PKGR は 2 (RM0433 Rev 9 §12.3.11 pp.561–562 の表記は TQFP144、DS12110 Rev 11 §8.4 p.324)。 `mimop-nucleo-h743zi2` と `mimop-nucleo-h753zi` は `mimop_stm32h743::mb1364` で共有する MB1364 の既定配線 (UM2407 §§6〜7) を使う。LD1 (緑、PB0)、LD2 (黄、PE1)、LD3 (赤、PB14) はいずれも High で点灯する。`leds()` と `LedStates::Independent` は 3 個の点灯状態をこの順に返す。共通 GPIO API の 64 pin は PA〜PD である。B1 は押下時に PC13 を High にし、polling または EXTI13 (IRQ 40) で検出する。UART 0 は ST-LINK VCP (USART3、PD8 TX / PD9 RX、AF7) である。LPUART1 (PA9 / PA10 の AF3 または PB6 / PB7 の AF8) は SoC API で送受信する。HSE は ST-LINK の MCO 8 MHz を PH0 に入れる bypass (SB45 ON、SB3 / SB4 OFF)、LSE は 32.768 kHz 水晶とする。`with_st_link_mco(false)` または `--st-link-mco off` で HSE を切断できる。復元時は保存状態の設定を引き継ぐ。CLI は `--board nucleo-h743zi2` で選び、RTT は DTCM 128 KiB、AXI SRAM 512 KiB、SRAM1–3 288 KiB、SRAM4 64 KiB の順に走査する。ring buffer はどちらか 1 窓に収める。
 
 **Web UI (2026-12-15)**: 「ST Nucleo-H743ZI2」を選択して ELF を読み込める。WASM ブリッジ (`WebSystem::create`) は `"nucleo-h743zi2"` で `NucleoH743zi2System` を作り、基板の契約 (ボタンは B1 のみ、UART 0 は USART3 の ST-LINK VCP、RTT、保存状態の id は基板 id) をそのまま使う。`nucleo144.ts` に Zio (CN7〜10) と morpho (CN11、12) の端子表 (UM2407 Rev 6 Tables 18–22) を置き、同じ端子に Zio の番号が 2 つある場合は小さい方を表示する (D11 / D22 は D11、D27 / D72 は D27)。`Nucleo144Board` は Zio と morpho の表示を切り替える。端子、LED の状態と B1 の描画は `BoardParts` に切り出し、Nucleo-64 と共有する。外部から駆動できる GPIO は共通 API の 64 bit に収まる PA〜PD に限り、PC13 は B1 で操作する。PE1 の LD2 も表示できるよう、ブリッジは `LedStates::Independent` の LD1〜LD3 を `led_mask` の bit 0〜2 で返す。同梱 sample は `hello.s` (VCP に挨拶と B1 の値を出力)、`clock400.s` (400 MHz、250 ms ごとに LD1 を反転して B1 の値を出力)、`exti.s` (B1 割り込みで LD1 を反転して B を出力) である。`scenario-equivalence` では `hello.s` で 1 µs 待つシナリオの結果 JSON と UART 0 の出力を CLI と WASM で照合する。
 

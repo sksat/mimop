@@ -1,0 +1,23 @@
+[package]
+name = "mimop-nucleo-h753zi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/mimop-nucleo-h753zi"
+description = "This crate models the ST Nucleo-H753ZI board for mimop."
+keywords = ["stm32", "stm32h753", "nucleo", "emulator", "board"]
+categories = ["emulators", "embedded"]
+# Ship the library sources only. Tests and firmware fixtures stay in the
+# repository. `scripts/release.py check-package` enforces this allow-list.
+include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
+
+[dependencies]
+mimop-core = { path = "../../core", version = "0.1.0" }
+mimop-stm32h743 = { path = "../../soc/stm32h743", version = "0.1.0" }
+
+[dev-dependencies]
+mimop-testkit = { path = "../../testkit" }

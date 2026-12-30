@@ -536,6 +536,7 @@ dependencies = [
  "mimop-nucleo-f446re",
  "mimop-nucleo-g071rb",
  "mimop-nucleo-h743zi2",
+ "mimop-nucleo-h753zi",
  "mimop-nucleo-l476rg",
  "mimop-pico",
  "mimop-pico2",
@@ -687,7 +688,14 @@ version = "0.1.0"
 dependencies = [
  "mimop-core",
  "mimop-stm32h743",
- "serde",
+]
+
+[[package]]
+name = "mimop-nucleo-h753zi"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "mimop-stm32h743",
 ]
 
 [[package]]

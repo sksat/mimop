@@ -55,3 +55,5 @@ pub struct Config {
     pub hse_bypass: bool,
     pub lse_hz: Option<u32>,
 }
+
+pub mod mb1364;

@@ -1,19 +1,19 @@
-use crate::PinWiring;
-use crate::{Mb1364, Model};
+use super::PinWiring;
+use super::{Mb1364, Model};
+use crate::{state::Stm32h743State, system::Stm32h743System};
 use mimop_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
-use mimop_stm32h743::{state::Stm32h743State, system::Stm32h743System};
 
 const SCHEMA_VERSION: u32 = 21;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Mb1364State {
-    devices: Vec<(crate::BusDeviceSpec, u8)>,
+    devices: Vec<(super::BusDeviceSpec, u8)>,
     soc: Stm32h743State,
     host_drive_mask: u64,
-    host_adc: [Option<u32>; crate::ADC_PADS.len()],
+    host_adc: [Option<u32>; super::ADC_PADS.len()],
     host_drive_level: u64,
     button_pressed: bool,
     next_rx_start: u64,
@@ -50,10 +50,10 @@ impl<M: Model> SaveState for Mb1364<M> {
                 M::BOARD_ID
             )));
         }
-        if state.soc.package() != mimop_stm32h743::Package::Lqfp144 {
+        if state.soc.package() != crate::Package::Lqfp144 {
             return Err(StateError::InvalidState("Nucleo package mismatch".into()));
         }
-        if !matches!(state.soc.hse_hz(), None | Some(crate::HSE_HZ)) {
+        if !matches!(state.soc.hse_hz(), None | Some(super::HSE_HZ)) {
             return Err(StateError::InvalidState("Nucleo HSE frequency".into()));
         }
         if state.host_adc.iter().flatten().any(|&mv| mv > 3300) {
@@ -62,7 +62,7 @@ impl<M: Model> SaveState for Mb1364<M> {
             ));
         }
         let system = Stm32h743System::from_state(state.soc)?;
-        if system.bus().ethernet_pads() != Some(crate::RMII) {
+        if system.bus().ethernet_pads() != Some(super::RMII) {
             return Err(StateError::InvalidState("Nucleo RMII wiring".into()));
         }
         let restored = Self {
@@ -96,16 +96,16 @@ impl<M: Model> Mb1364<M> {
 
 #[test]
 fn rejects_tfbga240() {
-    use mimop_stm32h743::{Config, Package, Part};
-    let mut board = crate::NucleoH753ziSystem::new();
+    use crate::{Config, Package, Part};
+    let mut board = super::Mb1364::<H753>::new();
     board.system = Stm32h743System::with_config(Config {
         part: Part::H753,
         package: Package::Tfbga240,
-        hse_hz: Some(crate::HSE_HZ),
+        hse_hz: Some(super::HSE_HZ),
         hse_bypass: true,
-        lse_hz: Some(crate::LSE_HZ),
+        lse_hz: Some(super::LSE_HZ),
     });
-    board.system.bus_mut().attach_ethernet(crate::RMII, 0);
+    board.system.bus_mut().attach_ethernet(super::RMII, 0);
     let bytes = board.save_state().unwrap();
     assert!(
         matches!(board.restore_state(&bytes), Err(StateError::InvalidState(msg)) if msg.contains("package"))
@@ -114,7 +114,7 @@ fn rejects_tfbga240() {
 
 #[test]
 fn rejects_invalid_host_voltage() {
-    let mut b = crate::NucleoH743zi2System::new();
+    let mut b = super::Mb1364::<H743>::new();
     b.host_adc[0] = Some(3301);
     let invalid = b.save_state().unwrap();
     b.host_adc[0] = None;
@@ -122,4 +122,20 @@ fn rejects_invalid_host_voltage() {
         matches!(b.restore_state(&invalid),Err(StateError::InvalidState(msg)) if msg.contains("3300"))
     );
     assert_eq!(b.host_adc[0], None);
+}
+
+#[cfg(test)]
+enum H743 {}
+#[cfg(test)]
+impl Model for H743 {
+    const PART: crate::Part = crate::Part::H743;
+    const BOARD_ID: &'static str = "test";
+}
+
+#[cfg(test)]
+enum H753 {}
+#[cfg(test)]
+impl Model for H753 {
+    const PART: crate::Part = crate::Part::H753;
+    const BOARD_ID: &'static str = "test";
 }

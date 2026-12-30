@@ -1,6 +1,6 @@
 use mimop_core::board_io::BoardInput;
 use mimop_core::state::SaveState;
-use mimop_nucleo_h743zi2::NucleoH753ziSystem;
+use mimop_nucleo_h753zi::NucleoH753ziSystem;
 use mimop_stm32h743::bus::RamError;
 
 #[test]

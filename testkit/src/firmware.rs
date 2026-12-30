@@ -2334,14 +2334,18 @@ fn build_h743_bins(manifest_dir: &str, fixture: &str) -> Option<PathBuf> {
         return None;
     }
     let manifest = Path::new(manifest_dir);
-    let board = "board/nucleo-h743zi2";
+    let board = if fixture == "firmware-embassy-crypto" {
+        "board/nucleo-h753zi"
+    } else {
+        "board/nucleo-h743zi2"
+    };
     let dir = [
         manifest.to_path_buf(),
         manifest.join("../..").join(board),
         manifest.join("..").join(board),
     ]
     .into_iter()
-    .filter(|p| p.ends_with("nucleo-h743zi2"))
+    .filter(|p| p.ends_with(board))
     .map(|p| p.join("tests").join(fixture))
     .find(|p| p.join("Cargo.toml").exists())
     .expect("missing H743 fixture");
