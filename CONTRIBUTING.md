@@ -47,7 +47,7 @@ need, without `--recursive`. The RP2040 and RP2350 firmware tests need
 | Layer | Where | Format |
 |---|---|---|
 | CPU instruction tests | `soc/*/tests/fixtures/` | TOML fixtures |
-| Executable instruction specs | `soc/*/src/isa_spec/` | Rust (`InstructionSpec`), checked with proptest |
+| Executable instruction specs | `cpu/cortex-m/tests/isa_m0plus/isa_spec/`, `cpu/cortex-m/tests/isa_m33/isa_spec/`, `soc/atmega328p/tests/isa_avr/isa_spec/` | Rust (`InstructionSpec`), checked with proptest |
 | Peripheral contract tests | `soc/*/src/**`, `mimop/src/components/` | Rust unit tests / macros |
 | Firmware integration tests | `soc/*/tests/`, `board/*/tests/` | small assembly / C / Rust firmware built at test time |
 | Operating systems | [`cli/tests/`](cli/tests/README.md) | pinned Zephyr, F Prime, Tock and Hubris sources |
@@ -111,7 +111,7 @@ Some exhaustive or slow tests are `#[ignore]`d and run explicitly, e.g. the
 RP2350 Thumb-32 decoder sweep:
 
 ```sh
-cargo test --release -p mimop-rp2350 --test decoder_match_full -- --ignored
+cargo test --release -p mimop-cortex-m --test isa_m33 -- --ignored
 ```
 
 If you change instruction decoding, please run it. If you touch the step

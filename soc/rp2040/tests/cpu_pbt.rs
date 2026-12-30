@@ -1,16 +1,5 @@
-//! Property-based tests for RP2040 CPU subsystem.
-//!
-//! Covers areas NOT handled by Phase S Layer 1 (`isa_spec_runner.rs`):
-//!
-//! - **Decoder robustness**: any `u16` / 32-bit prefix must decode without panic
-//! - **HW divider (SIO)**: quotient/remainder identity, div-by-zero, CSR ready
-//!
-//! ALU/shift instruction semantics are fully covered by Phase S specs in
-//! `soc/rp2040/src/isa_spec/` and exercised via `isa_spec_runner.rs`. The
-//! earlier `cpu_alu` module (14 ALU/shift proptests) was removed once typed
-//! `PropertyCheck` variants reached parity with broader coverage (random
-//! register selection, aliasing cases, polarity sweeps for `_unchanged`
-//! flags, shift-by-zero / shift-by-32 edge cases).
+//! Decoder robustness and SIO hardware divider properties.
+//! ALU and shift properties live in `cpu/cortex-m/tests/isa_m0plus/`.
 
 use proptest::prelude::*;
 

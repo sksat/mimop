@@ -7,7 +7,7 @@ remaining work safely across parallel agents.
 ## Status & framing
 
 - **Gate**: `match_word_agrees_with_decoder_on_thumb32` (in
-  `tests/decoder_match_full.rs`, `#[ignore]`, ~100s release) sweeps every
+  `cpu/cortex-m/tests/isa_m33/decoder_match_full.rs`, `#[ignore]`, ~100s release) sweeps every
   structurally-valid 32-bit word (6,144 prefixes × 65,536 ≈ 402M) and
   compares the spec matcher against the hand-written decoder.
 - This is an **acceptance parity gate against the current decoder**, not
@@ -448,7 +448,7 @@ Decision state under this policy:
 
 Where things live now (S-A/S-D refactor):
 
-- Specs live in **family modules** under `src/isa_spec/` (e.g.
+- Specs live in **family modules** under `cpu/cortex-m/tests/isa_m33/isa_spec/` (e.g.
   `thumb32_dataproc_imm.rs`); `mod.rs` holds shared scaffolding
   (`FLAG_*`, `T32_REG_NO_SP`, branch/LR/SP prop helpers, reg2/reg3
   consts, `execute_thumb16`) reachable via `use super::*`.
@@ -456,7 +456,7 @@ Where things live now (S-A/S-D refactor):
   `pub const <FAMILY>_MATCH_ENTRIES: &[MatchEntry<CpuState>]`;
   `mod.rs` aggregates them as `RP2350_MATCH_ENTRY_FAMILIES`.
 - Runner tests are macro-generated: one line per spec in
-  `tests/isa_spec_runner.rs`'s `spec_runner_tests!` list.
+  `cpu/cortex-m/tests/isa_m33/isa_spec_runner.rs`'s `spec_runner_tests!` list.
 
 New-spec checklist (everything lands in two files):
 
@@ -465,9 +465,9 @@ New-spec checklist (everything lands in two files):
    **same file's** `*_MATCH_ENTRIES` — wiring is visible in the same diff.
 3. Add one line to `spec_runner_tests! { new_spec: NEW_SPEC, cases: 512; }`
    (store specs: `, bus: NEW_SPEC_BUS_PROPERTIES`).
-4. Gates: `cargo test -p mimop-rp2350` (validate + runner + Thumb-16
+4. Gates: `cargo test -p mimop-cortex-m --test isa_m33` (validate + runner + Thumb-16
    sweep + non-ambiguity), then the Thumb-32 sweep:
-   `cargo test -p mimop-rp2350 --release --test decoder_match_full -- --ignored`
+   `cargo test -p mimop-cortex-m --release --test isa_m33 -- --ignored`
 
 Snapshot update recipe: when a gap closes, the sweep fails and prints a
 per-kind delta plus a **paste-ready actual table** — copy the rows into
