@@ -438,7 +438,8 @@ mod real_debugger {
     }
 
     /// Build the store42 firmware ELF. Returns the path to the ELF file.
-    /// Uses OnceLock to avoid parallel builds racing on the same files.
+    /// nextest runs every test in its own process, so the finished file is
+    /// moved into place: a server of another test never reads half of it.
     fn build_store42_elf() -> Option<PathBuf> {
         use std::sync::OnceLock;
         static ELF_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
@@ -450,8 +451,11 @@ mod real_debugger {
                 }
                 let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/firmware");
                 let src = dir.join("store42.s");
-                let obj = dir.join("store42.o");
-                let elf = dir.join("store42.elf");
+                let out = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+                let pid = std::process::id();
+                let obj = out.join(format!("store42-{pid}.o"));
+                let linked = out.join(format!("store42-{pid}.elf"));
+                let elf = out.join("store42.elf");
                 let ld = dir.join("minimal.ld");
 
                 let ok = Command::new("arm-none-eabi-as")
@@ -471,11 +475,12 @@ mod real_debugger {
                     .arg(&ld)
                     .arg(&obj)
                     .arg("-o")
-                    .arg(&elf)
+                    .arg(&linked)
                     .status()
                     .ok()
                     .is_some_and(|s| s.success());
-                if ok { Some(elf) } else { None }
+                let _ = std::fs::remove_file(&obj);
+                (ok && std::fs::rename(&linked, &elf).is_ok()).then_some(elf)
             })
             .clone()
     }
