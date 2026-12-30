@@ -62,6 +62,7 @@ pub struct ScenarioRun<'a> {
     shared: Rc<RefCell<rust_api::Shared>>,
     driver: Option<Box<dyn BoundaryDriver>>,
     earliest: u64,
+    hz: u64,
     pending: bool,
     done: Option<ScenarioOutcome>,
     #[cfg(test)]
@@ -242,13 +243,14 @@ impl<'a> ScenarioRun<'a> {
         if config.limit_ticks.is_none() && !session.has_duration() {
             session.set_duration(board, 10_000_000_000_000_000_000);
         }
+        session.track_time(board);
         let hz = board.sys_clk_hz();
         let caps = board.input_capabilities();
         let ethernet = caps.ethernet;
         let info = BoardTypeInfo::from_board(board.board_name(), board);
         let pins = info.pins.into_iter().collect::<BTreeMap<_, _>>();
         let shared = rust_api::shared(
-            Engine::new(config.seed, tick, hz),
+            Engine::with_clock(config.seed, tick, session.timeline().unwrap().clone()),
             caps,
             board.fault_capabilities(),
             info.gpio_count,
@@ -272,6 +274,7 @@ impl<'a> ScenarioRun<'a> {
             shared: shared.clone(),
             driver: None,
             earliest: 0,
+            hz,
             pending: false,
             done: None,
             #[cfg(test)]
@@ -336,7 +339,7 @@ impl<'a> ScenarioRun<'a> {
     ) -> Result<SessionReport, String> {
         self.session.finish(board)
     }
-    pub(crate) fn into_session(self) -> Session<'a> {
+    pub fn into_session(self) -> Session<'a> {
         self.session
     }
     fn sample<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized>(
@@ -640,9 +643,13 @@ impl<'a> ScenarioRun<'a> {
                 Ok(true) => {}
                 Ok(false) => {
                     self.shared.borrow_mut().engine.fail(Failure::new(
-                        FailureKind::BoardHalted,
+                        if board.is_halted() {
+                            FailureKind::BoardHalted
+                        } else {
+                            FailureKind::Stalled
+                        },
                         board.current_tick().0,
-                        "board made no progress",
+                        board.halt_reason().unwrap_or("board made no progress"),
                     ));
                     break;
                 }
@@ -664,6 +671,13 @@ impl<'a> ScenarioRun<'a> {
                     "run limit reached",
                 ));
                 break;
+            }
+            let clock = self.session.timeline().unwrap();
+            if self.hz != clock.hz() {
+                self.hz = clock.hz();
+                let mut state = self.shared.borrow_mut();
+                state.engine.clock_changed(tick, clock.clone());
+                self.earliest = state.engine.earliest_interest();
             }
             let pads = self.sample(board);
             let total = self.session.uart_tx_total();

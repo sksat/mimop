@@ -14,6 +14,7 @@ pub struct Fake {
     pub sent: Vec<u64>,
     pub lost: Option<LostFrames>,
     pub tick: u64,
+    pub double_clock: bool,
     pub pads: u64,
     pub drive: GpioDrive,
     pub tx: Vec<u8>,
@@ -155,7 +156,11 @@ impl BoardSystem for Fake {
         Tick(self.tick)
     }
     fn sys_clk_hz(&self) -> u64 {
-        1_000_000
+        if self.double_clock && self.tick >= 4 {
+            2_000_000
+        } else {
+            1_000_000
+        }
     }
     fn drain_uart_tx(&mut self, _: u8) -> Vec<u8> {
         std::mem::take(&mut self.tx)

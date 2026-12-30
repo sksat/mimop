@@ -819,3 +819,24 @@ fn ethernet_input_record_is_bounded() {
     );
     assert!(serde_json::to_vec(record).unwrap().len() < 400);
 }
+
+#[test]
+fn virtual_deadlines_follow_clock_switches() {
+    use std::time::Duration;
+    let mut board = Fake {
+        double_clock: true,
+        ..Default::default()
+    };
+    let result = run(&mut board, RunConfig::default(), |s| async move {
+        s.sleep(Duration::from_micros(8)).await?;
+        assert_eq!(s.now(), 12);
+        s.wait(gpio(2).rise())
+            .within(Duration::from_micros(3))
+            .await?;
+        Ok(())
+    });
+    let failure = result.failure.unwrap();
+    assert_eq!(failure.kind, FailureKind::WaitTimeout);
+    assert_eq!(failure.deadline, Some(18));
+    assert_eq!(failure.tick, 20);
+}

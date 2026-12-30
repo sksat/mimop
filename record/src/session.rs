@@ -109,6 +109,17 @@ impl<'a> Session<'a> {
         self.timeline.as_mut().unwrap().cap_deadline(end);
     }
 
+    /// Keep the clock and pending inputs when a relative run ends.
+    pub fn clear_duration(&mut self) {
+        if let Some(clock) = &mut self.timeline {
+            clock.clear_deadline();
+        }
+    }
+
+    pub fn timeline(&self) -> Option<&Timeline> {
+        self.timeline.as_ref()
+    }
+
     pub fn has_duration(&self) -> bool {
         self.timeline.as_ref().is_some_and(Timeline::has_deadline)
     }

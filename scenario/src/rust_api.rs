@@ -35,6 +35,11 @@ pub enum DurationTicks {
     Ticks(u64),
     Femtoseconds(u128),
 }
+impl From<std::time::Duration> for DurationTicks {
+    fn from(value: std::time::Duration) -> Self {
+        Self::Femtoseconds(value.as_nanos() * 1_000_000)
+    }
+}
 impl DurationTicks {
     fn resolve(self, hz: u64) -> Result<u64, String> {
         match self {
@@ -250,17 +255,17 @@ impl Scenario {
         }
     }
     #[track_caller]
-    pub fn sleep(&self, duration: DurationTicks) -> WaitFuture {
+    pub fn sleep(&self, duration: impl Into<DurationTicks>) -> WaitFuture {
         let caller = std::panic::Location::caller();
         let site = Some(SourceSite {
             file: caller.file().into(),
             line: caller.line(),
             column: caller.column(),
         });
-        let duration = duration
-            .resolve(self.shared.borrow().engine.outcome.sys_clk_hz)
-            .unwrap_or(u64::MAX);
-        let id = self.shared.borrow_mut().engine.sleep(duration, site);
+        let mut state = self.shared.borrow_mut();
+        let (ticks, end) = state.engine.duration(state.engine.now, duration.into());
+        let id = state.engine.sleep(ticks, site);
+        state.engine.set_virtual_end(id, end);
         WaitFuture {
             scenario: self.clone(),
             id,
@@ -368,17 +373,13 @@ pub struct WaitBuilder {
     scenario: Scenario,
     condition: Condition,
     invalid: Option<Failure>,
-    within: Option<u64>,
+    within: Option<DurationTicks>,
     from: Option<u64>,
     site: Option<SourceSite>,
 }
 impl WaitBuilder {
-    pub fn within(mut self, duration: DurationTicks) -> Self {
-        self.within = Some(
-            duration
-                .resolve(self.scenario.shared.borrow().engine.outcome.sys_clk_hz)
-                .unwrap_or(u64::MAX),
-        );
+    pub fn within(mut self, duration: impl Into<DurationTicks>) -> Self {
+        self.within = Some(duration.into());
         self
     }
     pub fn from(mut self, event: &Event) -> Self {
@@ -396,12 +397,17 @@ impl IntoFuture for WaitBuilder {
                 failure: Some(failure),
             };
         }
-        let id = self.scenario.shared.borrow_mut().engine.wait(
-            self.condition,
-            self.within,
-            self.from,
-            self.site,
-        );
+        let mut state = self.scenario.shared.borrow_mut();
+        let duration = self.within.map(|d| {
+            state
+                .engine
+                .duration(self.from.unwrap_or(state.engine.now), d)
+        });
+        let id = state
+            .engine
+            .wait(self.condition, duration.map(|x| x.0), self.from, self.site);
+        state.engine.set_virtual_end(id, duration.and_then(|x| x.1));
+        drop(state);
         WaitEventFuture {
             inner: Some(WaitFuture {
                 scenario: self.scenario,
@@ -678,7 +684,7 @@ impl MonitorBuilder {
         self,
         trigger: Condition,
         response: Condition,
-        within: DurationTicks,
+        within: impl Into<DurationTicks>,
     ) -> MonitorHandle {
         for condition in [&trigger, &response] {
             if let Err(mut failure) = self.scenario.validate_condition(condition) {
@@ -686,6 +692,7 @@ impl MonitorBuilder {
                 self.scenario.shared.borrow_mut().engine.fail(failure);
             }
         }
+        let within = within.into();
         let duration = within
             .resolve(self.scenario.shared.borrow().engine.outcome.sys_clk_hz)
             .unwrap_or(u64::MAX);
@@ -695,6 +702,13 @@ impl MonitorBuilder {
             duration,
             self.description,
         );
+        if let DurationTicks::Femtoseconds(fs) = within {
+            self.scenario
+                .shared
+                .borrow_mut()
+                .engine
+                .monitor_duration(id, fs.saturating_mul(1000));
+        }
         self.scenario
             .shared
             .borrow_mut()

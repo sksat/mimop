@@ -4,6 +4,7 @@ pub use crate::frames::FramePattern;
 use crate::report::{Failure, FailureKind, PendingWait, ScenarioOutcome, SourceSite};
 use crate::rng::{Rng, Streams};
 use mimop_record::input::Action;
+use mimop_record::time::Timeline;
 use regex::Regex;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -112,6 +113,7 @@ struct Waiter {
     id: u64,
     condition: Option<Condition>,
     deadline: u64,
+    virtual_end: Option<u128>,
     unbounded: bool,
     from: Option<u64>,
     registered: u64,
@@ -131,6 +133,7 @@ enum MonitorKind {
         trigger: Condition,
         response: Condition,
         within: u64,
+        duration: Option<u128>,
         obligations: Vec<(u64, u64)>,
     },
 }
@@ -142,6 +145,8 @@ struct Monitor {
     site: Option<SourceSite>,
 }
 pub struct Engine {
+    clock: Timeline,
+    history: Vec<(u64, Timeline)>,
     pub now: u64,
     pub pads: u64,
     pub outcome: ScenarioOutcome,
@@ -159,7 +164,13 @@ pub struct Engine {
 
 impl Engine {
     pub fn new(seed: u64, tick: u64, hz: u64) -> Self {
+        Self::with_clock(seed, tick, Timeline::new(tick, hz))
+    }
+    pub(crate) fn with_clock(seed: u64, tick: u64, clock: Timeline) -> Self {
+        let hz = clock.hz();
         Self {
+            clock,
+            history: vec![],
             now: tick,
             pads: 0,
             outcome: ScenarioOutcome::new(seed, tick, hz),
@@ -174,6 +185,75 @@ impl Engine {
             earliest: u64::MAX,
             obligation_count: 0,
         }
+    }
+    // A wait can be relative to an event in an earlier clock segment.
+    fn at(&self, tick: u64) -> u128 {
+        let index = self.history.partition_point(|(end, _)| *end <= tick);
+        self.history
+            .get(index)
+            .map_or(&self.clock, |(_, clock)| clock)
+            .time_at(tick)
+    }
+    pub(crate) fn duration(
+        &self,
+        from: u64,
+        d: crate::rust_api::DurationTicks,
+    ) -> (u64, Option<u128>) {
+        use crate::rust_api::DurationTicks::*;
+        match d {
+            Ticks(n) => (n, None),
+            Femtoseconds(fs) => {
+                let end = self.at(from).saturating_add(fs.saturating_mul(1000));
+                let clock = self
+                    .history
+                    .iter()
+                    .find(|(tick, clock)| clock.time_at(*tick) >= end)
+                    .map_or(&self.clock, |(_, c)| c);
+                (clock.due_tick(end).saturating_sub(from), Some(end))
+            }
+        }
+    }
+    pub(crate) fn set_virtual_end(&mut self, id: u64, end: Option<u128>) {
+        if let Some(w) = self.waiters.last_mut().filter(|w| w.id == id) {
+            w.virtual_end = end;
+        }
+    }
+    pub(crate) fn monitor_duration(&mut self, id: usize, d: u128) {
+        if let MonitorKind::Implies { duration, .. } = &mut self.monitors[id].kind {
+            *duration = Some(d);
+        }
+    }
+    pub(crate) fn clock_changed(&mut self, tick: u64, clock: Timeline) {
+        self.history
+            .push((tick, std::mem::replace(&mut self.clock, clock)));
+        for w in &mut self.waiters {
+            if let Some(end) = w.virtual_end
+                && w.deadline > tick
+            {
+                w.deadline = self.clock.due_tick(end);
+            }
+        }
+        for m in &mut self.monitors {
+            if let MonitorKind::Implies {
+                duration: Some(d),
+                obligations,
+                ..
+            } = &mut m.kind
+            {
+                for (start, end) in obligations {
+                    if *end > tick {
+                        let old = &self
+                            .history
+                            .iter()
+                            .find(|(until, _)| *until > *start)
+                            .unwrap()
+                            .1;
+                        *end = self.clock.due_tick(old.time_at(*start).saturating_add(*d));
+                    }
+                }
+            }
+        }
+        self.refresh_deadline();
     }
     fn enqueue(&mut self, ready: Ready) {
         let at = self
@@ -220,6 +300,7 @@ impl Engine {
                 });
             } else {
                 self.waiters.push(Waiter {
+                    virtual_end: None,
                     id,
                     condition: Some(Condition::Level(pin, level)),
                     deadline,
@@ -233,6 +314,7 @@ impl Engine {
             }
         } else {
             self.waiters.push(Waiter {
+                virtual_end: None,
                 id,
                 condition: Some(condition),
                 deadline,
@@ -257,6 +339,7 @@ impl Engine {
             });
         } else {
             self.waiters.push(Waiter {
+                virtual_end: None,
                 id,
                 condition: None,
                 deadline: target,
@@ -372,6 +455,7 @@ impl Engine {
                 trigger,
                 response,
                 within,
+                duration: None,
                 obligations: vec![],
             },
             description,
@@ -487,11 +571,19 @@ impl Engine {
                     trigger,
                     response,
                     within,
+                    duration,
                     obligations,
                 } => {
                     if monitor.registered < tick {
                         for e in events.iter().filter(|e| trigger.matches(e)) {
-                            obligations.push((e.tick, e.tick.saturating_add(*within)));
+                            let deadline = duration.map_or_else(
+                                || e.tick.saturating_add(*within),
+                                |d| {
+                                    self.clock
+                                        .due_tick(self.clock.time_at(e.tick).saturating_add(d))
+                                },
+                            );
+                            obligations.push((e.tick, deadline));
                         }
                     }
                     if events.iter().any(|e| response.matches(e)) {

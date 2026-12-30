@@ -29,4 +29,4 @@ pub mod time;
 #[cfg(feature = "ts")]
 pub mod ts;
 pub use runner::{Progress, RunConfig, Runner, ScenarioRun};
-pub use rust_api::{Scenario, run};
+pub use rust_api::{Scenario, gpio, run, uart};

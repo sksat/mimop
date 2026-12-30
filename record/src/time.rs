@@ -22,7 +22,7 @@ impl Timeline {
             deadline_tick: u64::MAX,
         }
     }
-    pub(crate) fn hz(&self) -> u64 {
+    pub fn hz(&self) -> u64 {
         self.hz
     }
     fn elapsed(&self, tick: u64) -> u128 {
@@ -41,6 +41,10 @@ impl Timeline {
     pub(crate) fn cap_deadline(&mut self, atto: u128) {
         self.deadline = self.deadline.min(atto);
         self.deadline_tick = self.due_tick(self.deadline);
+    }
+    pub(crate) fn clear_deadline(&mut self) {
+        self.deadline = u128::MAX;
+        self.deadline_tick = u64::MAX;
     }
     /// Whether a deadline was set, even one past the last representable tick.
     pub(crate) fn has_deadline(&self) -> bool {
