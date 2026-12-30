@@ -1911,6 +1911,8 @@ fn pwm_wrap_handler_rewrites_cc_across_windows() {
         }
         assert!(sys.periph.pwm.slice_enabled(4));
         sys.periph.pwm.write(4 * 0x14 + 0x10, 31);
+        // Let the old period wrap and latch the buffered TOP.
+        sys.periph.pwm.write(4 * 0x14 + 0x08, 0xfffe);
         sys
     };
     let mut reference = make();

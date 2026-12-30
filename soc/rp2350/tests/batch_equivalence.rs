@@ -631,6 +631,8 @@ fn pwm_wrap_handler_rewrites_cc_from_both_irq_banks() {
             }
             assert!(sys.periph.pwm().slice_enabled(4));
             sys.periph.pwm_mut().write(4 * 0x14 + 0x10, 31);
+            // Let the old period wrap and latch the buffered TOP.
+            sys.periph.pwm_mut().write(4 * 0x14 + 0x08, 0xfffe);
             if bank == 1 {
                 sys.periph.pwm_mut().write(0xf8, 0);
                 sys.periph.pwm_mut().write(0x104, 1 << 4);
