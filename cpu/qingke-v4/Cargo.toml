@@ -5,9 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+serde.workspace = true
+mimop-core = { path = "../../core" }
 mimop-hazard3 = { path = "../hazard3" }
 
 [dev-dependencies]
-mimop-core = { path = "../../core" }
 mimop-testkit = { path = "../../testkit" }
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }

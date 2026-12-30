@@ -1,6 +1,7 @@
 //! Direct ELF execution on the CH32X035F7P6.
 mod elf;
 mod pads;
+mod state;
 pub use pads::*;
 mod mmio;
 pub use mimop_core::lenient_mmio::{LenientMmioWarning, MmioPolicy};
@@ -10,7 +11,7 @@ mod tests;
 mod timer;
 use fabric::Fabric;
 use mimop_qingke_v4::Hart;
-#[derive(Clone, Default, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Default, Debug, PartialEq, Eq)]
 /// CH32X035F7P6 with a single V4C hart.
 pub struct System {
     /// Processor and interrupt controller.
@@ -22,7 +23,7 @@ pub struct System {
     next_cpu: u64,
 }
 
-#[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize, Clone)]
 /// In-memory checkpoint including peripheral deadlines.
 pub struct Snapshot(System);
 impl System {

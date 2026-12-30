@@ -2,7 +2,7 @@
 use crate::System;
 
 /// GPIO bank in bus order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PortId {
     /// GPIOA
     A,
@@ -13,7 +13,7 @@ pub enum PortId {
 }
 
 /// External connection to one pin.
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Drive {
     /// No external connection.
     #[default]
@@ -29,7 +29,7 @@ pub enum Drive {
 }
 
 /// Resolved input and local output driver.
-#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pad {
     /// Sampled level, low for an undriven net.
     pub high: bool,
@@ -38,7 +38,7 @@ pub struct Pad {
 }
 
 /// A change in either pad signal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PadEdge {
     /// Time in 48 MHz ticks.
     pub tick: u64,

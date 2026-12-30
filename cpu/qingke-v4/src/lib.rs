@@ -11,7 +11,7 @@ pub trait Bus {
     fn access(&mut self, address: u32, bytes: usize, write: Option<u32>) -> Result<u32, String>;
 }
 
-#[derive(Default, Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Debug, Clone, PartialEq, Eq)]
 /// Integer registers and machine-mode interrupt state.
 pub struct Hart {
     /// Integrated interrupt controller.

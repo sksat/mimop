@@ -10,7 +10,7 @@ const SETEVENT: u32 = 32;
 const MTVEC_MODE: u32 = 1;
 const MTVEC_ABS: u32 = 2;
 const SAVED: [usize; 16] = [1, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 28, 29, 30, 31];
-#[derive(Default, Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Debug, Clone, PartialEq, Eq)]
 struct Frame {
     id: u8,
     epc: u32,
@@ -20,7 +20,7 @@ struct Frame {
     hpe: Option<[u32; 16]>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq)]
 /// Programmable fast interrupt controller and hardware stack.
 pub struct Pfic {
     /// Set by a keyed system reset request.
@@ -29,6 +29,7 @@ pub struct Pfic {
     pending: u128,
     active: u128,
     level: u128,
+    #[serde(with = "mimop_core::state::array")]
     priority: [u8; 256],
     threshold: u8,
     ids: [u8; 4],
@@ -289,5 +290,30 @@ impl Hart {
         self.intsyscr &= !GIHWSTKNEN;
         self.boundary(b)?;
         Ok(())
+    }
+}
+
+impl Hart {
+    /// Check register masks and the correspondence between active vectors and stack frames.
+    pub fn valid_state(&self) -> bool {
+        let p = &self.pfic;
+        let mut active = 0u128;
+        for f in &p.stack {
+            if f.id >= 128 || active & (1 << f.id) != 0 || f.status & !(MIE | MPIE | MPP) != 0 {
+                return false;
+            }
+            active |= 1 << f.id;
+        }
+        active == p.active
+            && p.stack.len() <= 2
+            && p.enabled & 12 == 12
+            && p.control & !(SLEEPONEXIT | WFITOWFE | SEVONPEND) == 0
+            && p.priority.iter().all(|v| v & 31 == 0)
+            && p.threshold & 31 == 0
+            && self.pc & 1 == 0
+            && self.x[0] == 0
+            && self.intsyscr & !INTSYSCR_MASK == 0
+            && self.corecfg & !CORECFGR_MASK == 0
+            && self.status & !(MIE | MPIE | MPP) == 0
     }
 }

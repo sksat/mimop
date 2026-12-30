@@ -16,7 +16,7 @@ const TIM2EN: u32 = 1;
 const RCC: u32 = 0x40021000;
 const GPIOA: u32 = 0x40010800;
 const TIM2: u32 = 0x40000000;
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Fabric {
     pub fallback: crate::mmio::Fallback,
     pub flash: Vec<u8>,
@@ -201,5 +201,26 @@ impl Bus for Fabric {
         let mut data = [0; 4];
         data[..n].copy_from_slice(bytes.ok_or("memory boundary")?);
         Ok(u32::from_le_bytes(data))
+    }
+}
+
+impl Fabric {
+    pub(crate) fn valid_state(&mut self, now: u64) -> bool {
+        let count = self.edges.len();
+        self.flash.len() == 62 * 1024
+            && self.ram.len() == 20 * 1024
+            && self.last <= self.cycles
+            && self.cycles <= now
+            && self.now <= now
+            && self.due >= self.cycles
+            && self.valid_clocks()
+            && self.actlr <= LATENCY_MAX
+            && self.stk.valid_state()
+            && self.tim.valid_state()
+            && self.gpio.iter().all(|p| p.out < 1 << 24)
+            && self.edges.iter().all(|e| e.pin < 24 && e.tick <= now)
+            && self.edges.is_sorted_by_key(|e| e.tick)
+            && self.resolve().is_ok()
+            && self.edges.len() == count
     }
 }

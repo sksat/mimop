@@ -17,7 +17,7 @@ const CNT: u32 = 0x24;
 const PSC: u32 = 0x28;
 const ATRLR: u32 = 0x2c;
 const UG: u32 = 1;
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Timer {
     ctl: u32,
     psc: u32,
@@ -126,5 +126,18 @@ impl Timer {
             *reg = val & 65535
         }
         Ok(*reg)
+    }
+}
+
+impl Timer {
+    pub(crate) fn valid_state(&self) -> bool {
+        self.ctl & !(CEN | URS | OE_MODE) == 0
+            && (self.flags | self.enable) & !(UIF | CC_FLAGS) == 0
+            && self.count <= self.arr
+            && self.arr <= 65535
+            && self.psc <= 65535
+            && self.compare.iter().all(|&v| v <= 65535)
+            && (1..=65536).contains(&self.div)
+            && self.phase < self.div
     }
 }

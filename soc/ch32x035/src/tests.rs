@@ -245,3 +245,37 @@ fn pad_input_and_output() {
     assert!(s.take_pad_edges()[0].state.output_enabled);
     assert!(s.drive_pad(PortId::A, 24, Drive::High).is_err());
 }
+
+#[test]
+fn nested_hpe_bytes() {
+    // RM §7.5.2.11, V4 §§2–3
+    let mut s = System::default();
+    s.hart.intsyscr = 3;
+    s.hart.status = 8;
+    s.hart.vector = 4;
+    s.bus.flash[4..8].copy_from_slice(&0x30200073u32.to_le_bytes());
+    s.hart
+        .pfic
+        .access(0x100, 4, Some(1 << 12 | 1 << 14))
+        .unwrap();
+    s.hart.pfic.access(0x40c, 1, Some(0x80)).unwrap();
+    for (id, value) in [(12, 123), (14, 456)] {
+        s.hart.x[1] = value;
+        s.hart.pfic.pend(id);
+        s.step_one().unwrap();
+    }
+    s.hart.x[1] = 789;
+    let mut bytes = s.save_state().unwrap();
+    let mut replay = System::from_state(&bytes).unwrap();
+    assert_eq!(replay, s);
+    for value in [456, 123] {
+        replay.step_one().unwrap();
+        s.step_one().unwrap();
+        assert_eq!(replay.hart.x[1], value);
+        assert_eq!(replay, s);
+    }
+    bytes.pop();
+    assert!(System::from_state(&bytes).is_err());
+    s.bus.ram.pop();
+    assert!(System::from_state(&s.save_state().unwrap()).is_err());
+}

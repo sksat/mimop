@@ -1942,6 +1942,7 @@ dependencies = [
  "mimop-qingke-v4",
  "mimop-testkit",
  "object 0.38.1",
+ "serde",
  "toml 1.0.6+spec-1.1.0",
 ]
 
@@ -2147,6 +2148,7 @@ dependencies = [
  "mimop-hazard3",
  "mimop-testkit",
  "object 0.38.1",
+ "serde",
 ]
 
 [[package]]

@@ -5,7 +5,7 @@ const STRE: u32 = 8;
 const MODE: u32 = 16;
 const INIT: u32 = 32;
 const SWIE: u32 = 1 << 31;
-#[derive(Default, Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Default, Clone, Debug, PartialEq, Eq)]
 /// QingKe system counter and compare unit.
 pub struct SysTick {
     ctl: u32,
@@ -116,5 +116,12 @@ impl SysTick {
             }
             _ => return Err(format!("unsupported SysTick +{a:#x}")),
         })
+    }
+}
+
+impl SysTick {
+    /// Check the prescaler remainder and writable control bits.
+    pub fn valid_state(&self) -> bool {
+        self.phase < self.div() && self.ctl & !(STE | STIE | STCLK | STRE | MODE | SWIE) == 0
     }
 }

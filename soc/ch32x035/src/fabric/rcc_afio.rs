@@ -84,3 +84,14 @@ impl Fabric {
         Ok(*reg)
     }
 }
+
+impl Fabric {
+    pub(super) fn valid_clocks(&self) -> bool {
+        self.cfgr & !HPRE == 0
+            && self.pcfr & !USART4_REMAP == 0
+            && self.afio_ctl == AFIO_RESET
+            && self.ahb & !(AHB_RESET | DMA1EN) == 0
+            && (self.rst1 | self.apb1) & !(TIM2EN | USART4EN) == 0
+            && (self.rst2 | self.apb2) & !(GPIO_GATES | AFIOEN) == 0
+    }
+}

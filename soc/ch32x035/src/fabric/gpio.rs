@@ -13,10 +13,10 @@ const INPUT_FLOATING: u32 = 4;
 const INPUT_PULL: u32 = 8;
 const PAD_MASK: u32 = 0xffffff;
 const FLOATING_RESET: u32 = 0x44444444;
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub(super) struct Port {
     cfg: [u32; 3],
-    out: u32,
+    pub(super) out: u32,
 }
 
 impl Default for Port {
