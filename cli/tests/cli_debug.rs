@@ -1,3 +1,4 @@
+use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -445,7 +446,10 @@ const STM32_FLASH: [(&str, &str); 5] = [
 ];
 
 #[test]
-#[ignore = "requires TCP and probe-rs 0.31"]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "flash operations can exceed the probe-rs timeout in debug builds"
+)]
 fn stm32_bmp_download() {
     let dir = mimop_testkit::scratch::ScratchDir::new("stm32-download");
     let image = dir.join("image.bin");
@@ -453,13 +457,6 @@ fn stm32_bmp_download() {
     let mut bytes: Vec<u8> = (0..3000u32).map(|i| (i * 7) as u8).collect();
     bytes[..10].copy_from_slice(&[0, 16, 0, 32, 9, 0, 0, 8, 254, 231]);
     std::fs::write(&image, bytes).unwrap();
-    assert!(
-        Command::new("probe-rs")
-            .arg("--version")
-            .status()
-            .unwrap()
-            .success()
-    );
     for (board, chip) in STM32_FLASH {
         check_bmp(
             board,
@@ -544,28 +541,20 @@ fn stm32_bmp_defmt() {
     for (board, chip) in STM32_FLASH {
         let (_dir, boot) = write_elf(FLASH);
         let (_server, probe) = bmp::start(&boot, board);
-        let result = Command::new("timeout")
-            .args([
-                "-k",
-                "3",
-                "30",
-                "probe-rs",
-                "run",
-                "--chip",
-                chip,
-                "--protocol",
-                "swd",
-                "--probe",
-                &probe,
-            ])
+        let mut run = Command::new("timeout")
+            .args(["-k", "3", "30", "probe-rs", "run", "--chip", chip])
+            .args(["--protocol", "swd", "--probe", &probe])
             .arg(&path)
-            .output()
+            .stdout(std::process::Stdio::piped())
+            .spawn()
             .unwrap();
-        let output = format!(
-            "{}{}",
-            String::from_utf8_lossy(&result.stdout),
-            String::from_utf8_lossy(&result.stderr)
-        );
-        assert!(output.contains("Hello defmt!"), "{board}: {output}");
+        let found = BufReader::new(run.stdout.take().unwrap())
+            .lines()
+            .map_while(Result::ok)
+            .any(|line| line.contains("Hello defmt!"));
+        // `probe-rs run` does not exit by itself; `timeout` forwards SIGTERM to it.
+        let _ = Command::new("kill").arg(run.id().to_string()).status();
+        run.wait().unwrap();
+        assert!(found, "{board}");
     }
 }
