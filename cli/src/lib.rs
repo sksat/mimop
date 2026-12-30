@@ -1,7 +1,7 @@
 //! # mimop
 //!
 //! mimop is a deterministic microcontroller emulator for the RP2040, the
-//! RP2350 (Arm cores), STM32F103 (Arm Cortex-M3), STM32F411, STM32F446 and STM32L476 (Arm Cortex-M4F),
+//! RP2350 (Arm Cortex-M33 and RISC-V Hazard3), STM32F103 (Arm Cortex-M3), STM32F411, STM32F446 and STM32L476 (Arm Cortex-M4F),
 //! STM32G071 (Arm Cortex-M0+), STM32H743/H753 (Arm Cortex-M7), and the ATmega328P, built for testing firmware on a
 //! host and in the browser (WebAssembly).
 //!
@@ -15,7 +15,7 @@
 //! | [`core`] | `mimop-core` | `BoardSystem`, virtual time, bus traits, assert DSL |
 //! | [`circuit`] | `mimop-circuit` | external circuit model (LEDs, buttons) |
 //! | [`rp2040`] | `mimop-rp2040` | RP2040 SoC (Cortex-M0+ ×2, PIO, DMA, peripherals) |
-//! | [`rp2350`] | `mimop-rp2350` | RP2350 SoC (Cortex-M33 ×2, FPU/DSP, MPU, PIO, DMA) |
+//! | [`rp2350`] | `mimop-rp2350` | RP2350 SoC (Cortex-M33 ×2 with FPU/DSP and MPU, or Hazard3; PIO, DMA) |
 //! | [`stm32f411`] | `mimop-stm32f411` | STM32F411 SoC (Cortex-M4F) |
 //! | [`stm32f446`] | `mimop-stm32f446` | STM32F446 SoC (Cortex-M4F) |
 //! | [`stm32h743`] | `mimop-stm32h743` | STM32H743/H753 SoC (Cortex-M7) |
