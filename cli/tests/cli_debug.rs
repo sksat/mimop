@@ -435,3 +435,137 @@ fn h743_bmp_reconnect() {
     let first = read();
     assert!(first > 0 && read() > first);
 }
+
+const STM32_FLASH: [(&str, &str); 5] = [
+    ("nucleo-f411re", "STM32F411RETx"),
+    ("nucleo-f446re", "STM32F446RETx"),
+    ("blue-pill", "STM32F103C8Tx"),
+    ("nucleo-g071rb", "STM32G071RBTx"),
+    ("nucleo-l476rg", "STM32L476RGTx"),
+];
+
+#[test]
+#[ignore = "requires TCP and probe-rs 0.31"]
+fn stm32_bmp_download() {
+    let dir = mimop_testkit::scratch::ScratchDir::new("stm32-download");
+    let image = dir.join("image.bin");
+    // Force erase of the existing vectors and span multiple F1/G0/L4 pages.
+    let mut bytes: Vec<u8> = (0..3000u32).map(|i| (i * 7) as u8).collect();
+    bytes[..10].copy_from_slice(&[0, 16, 0, 32, 9, 0, 0, 8, 254, 231]);
+    std::fs::write(&image, bytes).unwrap();
+    assert!(
+        Command::new("probe-rs")
+            .arg("--version")
+            .status()
+            .unwrap()
+            .success()
+    );
+    for (board, chip) in STM32_FLASH {
+        check_bmp(
+            board,
+            &[&[
+                "download",
+                "--chip",
+                chip,
+                "--verify",
+                "--binary-format",
+                "bin",
+                "--base-address",
+                "0x08000000",
+                image.to_str().unwrap(),
+            ]],
+        );
+    }
+}
+
+// Relink the portable Thumb-1 logger for the smallest STM32 memory map.
+fn stm32_logger() -> (mimop_testkit::scratch::ScratchDir, PathBuf) {
+    let dir = mimop_testkit::scratch::ScratchDir::new("stm32-defmt");
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../soc/rp2040/tests/firmware-defmt");
+    for file in [
+        "Cargo.lock",
+        "Cargo.toml",
+        ".cargo/config.toml",
+        "src/defmt_hello.rs",
+    ] {
+        let dest = dir.join(file);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::copy(fixture.join(file), dest).unwrap();
+    }
+    std::fs::write(
+        dir.join("memory.x"),
+        "MEMORY {
+        FLASH : ORIGIN = 0x08000000, LENGTH = 64K
+        RAM : ORIGIN = 0x20000000, LENGTH = 20K
+    }",
+    )
+    .unwrap();
+    let status = Command::new(env!("CARGO"))
+        .current_dir(dir.path())
+        .env("CARGO_TARGET_DIR", dir.join("target"))
+        .args([
+            "build",
+            "-j4",
+            "--locked",
+            "--offline",
+            "--bin",
+            "defmt_hello",
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let path = dir.join("target/thumbv6m-none-eabi/debug/defmt_hello");
+    (dir, path)
+}
+
+#[test]
+#[ignore = "requires the thumbv6m firmware toolchain and cached defmt dependencies"]
+fn stm32_logger_boot() {
+    let (_workspace, path) = stm32_logger();
+    for (board, _) in STM32_FLASH {
+        let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
+            .arg("run")
+            .arg(&path)
+            .args(["--board", board, "--rtt", "--timeout", "100000tick"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success() && String::from_utf8_lossy(&out.stderr).contains("Hello defmt!"),
+            "{board} {out:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires TCP, probe-rs 0.31 and the thumbv6m firmware toolchain"]
+fn stm32_bmp_defmt() {
+    let (_workspace, path) = stm32_logger();
+    for (board, chip) in STM32_FLASH {
+        let (_dir, boot) = write_elf(FLASH);
+        let (_server, probe) = bmp::start(&boot, board);
+        let result = Command::new("timeout")
+            .args([
+                "-k",
+                "3",
+                "30",
+                "probe-rs",
+                "run",
+                "--chip",
+                chip,
+                "--protocol",
+                "swd",
+                "--probe",
+                &probe,
+            ])
+            .arg(&path)
+            .output()
+            .unwrap();
+        let output = format!(
+            "{}{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(output.contains("Hello defmt!"), "{board}: {output}");
+    }
+}

@@ -81,7 +81,17 @@ fn run_help_marks_board_support_for_debug_options() {
                 "nucleo-h743zi2",
                 "nucleo-h753zi",
             ],
-            "--bmp" => &["pico", "xiao-rp2040", "nucleo-h743zi2", "nucleo-h753zi"],
+            "--bmp" => &[
+                "pico",
+                "xiao-rp2040",
+                "blue-pill",
+                "nucleo-f411re",
+                "nucleo-f446re",
+                "nucleo-g071rb",
+                "nucleo-l476rg",
+                "nucleo-h743zi2",
+                "nucleo-h753zi",
+            ],
             _ => &["every board except arduino-uno"],
         };
         for board in support {

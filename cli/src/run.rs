@@ -402,7 +402,7 @@ pub struct RunArgs {
 
     /// Start BMP remote server on the given port. probe-rs connects via:
     ///   probe-rs run --probe 1d50:6018:127.0.0.1:<PORT> firmware.elf
-    /// Supported on pico, xiao-rp2040, nucleo-h743zi2 and nucleo-h753zi.
+    /// Supported on pico, xiao-rp2040, blue-pill, nucleo-g071rb, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-h743zi2 and nucleo-h753zi.
     #[arg(long)]
     pub bmp: Option<u16>,
 
@@ -546,7 +546,7 @@ pub(crate) trait CliBoard:
     }
 
     fn bmp_session(&mut self, _port: u16, _keep_alive: bool, _until: Limit) -> Result<(), String> {
-        Err("--bmp is only supported on pico, xiao-rp2040, nucleo-h743zi2 and nucleo-h753zi".into())
+        Err("--bmp is only supported on pico, xiao-rp2040, blue-pill, nucleo-g071rb, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-h743zi2 and nucleo-h753zi".into())
     }
 
     /// Print a trace line after each step. Default is a no-op (trace not supported).
@@ -987,28 +987,36 @@ impl CliBoard for ArduinoUnoSystem {
     }
 }
 
+macro_rules! stm32_bmp_session {
+    ($fresh:expr, $bmp:path) => {
+        fn bmp_session(&mut self, port: u16, keep_alive: bool, until: Limit) -> Result<(), String> {
+            let loaded = std::mem::replace(self.soc_mut(), ($fresh)());
+            let mut clock = mimop_wave::time::Timeline::new(0, u64::from(loaded.sys_clk_hz()));
+            let limit = until.due(&clock);
+            let deadline = match until {
+                Limit::Tick(_) => None,
+                Limit::Duration(_) => Some(Box::new(move |tick, hz| {
+                    clock.note(tick, hz);
+                    until.due(&clock)
+                }) as Box<dyn FnMut(u64, u64) -> u64>),
+            };
+            *self.soc_mut() = $bmp(loaded, port, keep_alive, limit, deadline)?;
+            Ok(())
+        }
+    };
+}
+
 macro_rules! stm32_cli_board {
-    ($board:ty, $name:literal, $fresh:expr $(, $bmp:path)?) => {
-        impl CliBoard for $board {fn last_watchdog_reset(&self)->Option<(&'static str,Tick)>{self.soc().last_watchdog_reset()}
+    ($board:ty, $name:literal, $fresh:expr, $bmp:path) => {
+        impl CliBoard for $board {
+            fn last_watchdog_reset(&self) -> Option<(&'static str, Tick)> {
+                self.soc().last_watchdog_reset()
+            }
             fn gdb_session(&mut self, port: u16) -> Result<(), String> {
                 run_gdb_server(self.soc_mut(), $fresh, port)
             }
-            $(
-                fn bmp_session(&mut self, port: u16, keep_alive: bool, until: Limit) -> Result<(), String> {
-                    let loaded = std::mem::replace(self.soc_mut(), ($fresh)());
-                    let mut clock = mimop_wave::time::Timeline::new(0, u64::from(loaded.sys_clk_hz()));
-                    let limit = until.due(&clock);
-                    let deadline = match until {
-                        Limit::Tick(_) => None,
-                        Limit::Duration(_) => Some(Box::new(move |tick, hz| {
-                            clock.note(tick, hz);
-                            until.due(&clock)
-                        }) as Box<dyn FnMut(u64, u64) -> u64>),
-                    };
-                    *self.soc_mut() = $bmp(loaded, port, keep_alive, limit, deadline)?;
-                    Ok(())
-                }
-            )?
+            stm32_bmp_session!($fresh, $bmp);
+
             fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
                 <$board>::set_firmware_fingerprint(self, fingerprint);
             }
@@ -1037,12 +1045,18 @@ macro_rules! stm32_cli_board {
         }
     };
 }
-stm32_cli_board!(NucleoF411reSystem, "Nucleo-F411RE", || {
-    mimop_stm32f411::system::Stm32f411System::new(None)
-});
-stm32_cli_board!(NucleoF446reSystem, "Nucleo-F446RE", || {
-    mimop_stm32f446::system::Stm32f446System::new(None)
-});
+stm32_cli_board!(
+    NucleoF411reSystem,
+    "Nucleo-F411RE",
+    || { mimop_stm32f411::system::Stm32f411System::new(None) },
+    mimop_stm32f411::system::bmp::listen_limited
+);
+stm32_cli_board!(
+    NucleoF446reSystem,
+    "Nucleo-F446RE",
+    || { mimop_stm32f446::system::Stm32f446System::new(None) },
+    mimop_stm32f411::system::bmp::listen_limited
+);
 stm32_cli_board!(
     NucleoH743zi2System,
     "Nucleo-H743ZI2",
@@ -1055,14 +1069,25 @@ stm32_cli_board!(
     || { mimop_stm32h743::system::Stm32h743System::with_part(mimop_stm32h743::Part::H753, None) },
     mimop_stm32h743::system::bmp::listen_limited
 );
-stm32_cli_board!(BluePillSystem, "Blue Pill", || {
-    mimop_stm32f103::system::Stm32f103System::new(None)
-});
-stm32_cli_board!(NucleoL476rgSystem, "Nucleo-L476RG", || {
-    mimop_stm32l476::system::Stm32l476System::new(true)
-});
+stm32_cli_board!(
+    BluePillSystem,
+    "Blue Pill",
+    || { mimop_stm32f103::system::Stm32f103System::new(None) },
+    mimop_stm32f103::system::bmp::listen_limited
+);
+stm32_cli_board!(
+    NucleoL476rgSystem,
+    "Nucleo-L476RG",
+    || { mimop_stm32l476::system::Stm32l476System::new(true) },
+    mimop_stm32l476::system::bmp::listen_limited
+);
 
 impl CliBoard for NucleoG071rbSystem {
+    stm32_bmp_session!(
+        || mimop_stm32g071::system::Stm32g071System::new(None),
+        mimop_stm32g071::system::bmp::listen_limited
+    );
+
     fn last_watchdog_reset(&self) -> Option<(&'static str, Tick)> {
         self.soc().last_watchdog_reset()
     }
