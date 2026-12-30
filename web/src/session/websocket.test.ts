@@ -192,10 +192,13 @@ it("sends a large USB paste in order and repeats what serve is too busy to take"
       vi.advanceTimersByTime(20);
       continue;
     }
-    got.push(...data);
-    s.emit({ type:"ack", id, result:{ accepted:data.length, total:data.length, queued:false, tick:1 } });
+    // The USB host is nearly full once, then full once.
+    const accepted = i === 0 ? 100 : i === 2 ? 0 : data.length;
+    got.push(...data.slice(0, accepted));
+    s.emit({ type:"ack", id, result:{ accepted, total:data.length, queued:false, tick:1 } });
+    vi.advanceTimersByTime(20);
   }
-  expect(s.sent.length).toBe(4);
+  expect(s.sent.length).toBe(6);
   expect(got).toEqual([...paste]);
   expect(events.mock.calls.flat().filter(e => e.type === "warning")).toEqual([]);
   t.close();

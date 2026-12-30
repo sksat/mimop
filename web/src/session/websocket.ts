@@ -80,11 +80,16 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
     pending.set(id, { type:"usb_serial", data });
     socket.send(JSON.stringify({ type:"usb_serial", data:Array.from(data), epoch:generation, id }));
   }
-  /** Whether the answer was for USB input and needs no further handling. */
-  function usbAnswered(id: number, refused?: string) {
+  /**
+   * Whether the answer was for USB input and needs no further handling.
+   * `taken` is what the USB host accepted when nobody else keeps the rest.
+   */
+  function usbAnswered(id: number, refused?: string, taken?: number) {
     if (id !== usbSent) return false;
     usbSent = undefined;
-    if (refused?.startsWith("USB busy")) {
+    const rest = taken === undefined ? undefined : usbQueue[0]?.subarray(taken);
+    if (rest?.length) usbQueue[0] = rest;
+    if (refused?.startsWith("USB busy") || rest?.length) {
       pending.delete(id);
       usbRetry = setTimeout(() => { usbRetry = undefined; sendUsb(); }, 20);
       return true;
@@ -188,7 +193,7 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
         const usb = pending.get(v.id)?.type.startsWith("usb_");
         // serve also sends the applied USB inputs in usbRecording.
         if (pending.delete(v.id) && r?.event && !usb) emit({ epoch:generation, ...r.event });
-        usbAnswered(v.id);
+        if (usbAnswered(v.id, undefined, r?.queued ? undefined : r?.accepted)) return;
         if (r && r.accepted < r.total && !(usb && r.queued)) warn(`${usb ? "USB" : "UART"} accepted ${r.accepted} of ${r.total} bytes at tick ${r.tick}. Remaining bytes ${r.queued ? "queued" : "dropped"}.`);
         return;
       }
