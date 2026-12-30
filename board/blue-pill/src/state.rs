@@ -8,7 +8,7 @@ use mimop_core::{
 use mimop_stm32f103::{state::Stm32f103State, system::Stm32f103System};
 
 const BOARD_ID: &str = "blue-pill";
-const SCHEMA_VERSION: u32 = 12;
+const SCHEMA_VERSION: u32 = 13;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BluePillState {
@@ -94,7 +94,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 12);
+        assert_eq!(SCHEMA_VERSION, 13);
         let bytes = BluePillSystem::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -102,7 +102,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "3143fe749cd0d1265248478328506d18beb46db7d4e341f5e835e96ffd588d35",
+            hash, "2c9861c14ec0296dd837c4df2a99328494146799cad4cc61ca1cfcc8aeb7d97a",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

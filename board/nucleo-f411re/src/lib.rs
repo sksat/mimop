@@ -47,7 +47,7 @@ pub struct NucleoF411re;
 impl NucleoProfile for NucleoF411re {
     type Chip = Stm32f411;
     const ID: &'static str = "nucleo-f411re";
-    const SCHEMA_VERSION: u32 = 9;
+    const SCHEMA_VERSION: u32 = 10;
 }
 
 pub type NucleoF411reSystem = Nucleo64F4<NucleoF411re>;
