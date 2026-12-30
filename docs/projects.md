@@ -71,7 +71,7 @@ A project has one board.
 | `id` | A unique name |
 | `type` | One of the [components](connecting.md#components) |
 | `pins` | The pin of each signal, for example `{ scl = "PB8", sda = "PB9" }` |
-| `name` | Required for buttons, joysticks and LEDs |
+| `name` | Required for buttons, joysticks and LEDs: up to 16 letters, digits, `_` or `-` |
 | `active` | `"low"` or `"high"`, for buttons, joysticks and LEDs |
 | `address` | I2C address, such as `0x50` |
 | `bus` | Number of the SPI or I2C controller, if the pins allow more than one |
@@ -100,7 +100,8 @@ command line take precedence over `mimop.toml`: `--errata` replaces the whole li
 
 ## In the browser
 
-**Project → Sample projects** opens a sample with its board, wiring and scenario.
+**Project → Sample projects** opens a sample with its board, wiring and scenario. If you have
+edited a scenario, you can keep it.
 **Project → Save** downloads your current board, firmware, wiring, layout and scenario as a ZIP
 file. **Project → Open…** opens it again, and after unpacking, `mimop run` accepts it too.
 

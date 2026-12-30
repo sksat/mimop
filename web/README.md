@@ -108,8 +108,8 @@ npm run check
 
 If you redistribute a build, include the licenses of its dependencies: build with
 `VITE_THIRD_PARTY_LICENSES=1`, which adds the "Licenses" link, and write the file with
-`python3 ../scripts/third_party_licenses.py web dist/THIRD-PARTY-LICENSES.txt`. This needs
-`cargo-about` and the sources of all samples.
+`python3 scripts/third_party_licenses.py web web/dist/THIRD-PARTY-LICENSES.txt` in the root of the
+repository. This needs `cargo-about` and the sources of all samples.
 
 ## WebAssembly packages
 

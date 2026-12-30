@@ -65,7 +65,8 @@ connected. In a [project](projects.md), the same components are listed in `mimop
 
 ### Buttons, joysticks and LEDs
 
-These work on every board. Each needs a `name`. A button or joystick connects its pin to ground while it is pressed.
+These work on every board. Each needs a `name` of up to 16
+letters, digits, `_` or `-`. A button or joystick connects its pin to ground while it is pressed.
 With `active=high` it connects the pin to the supply instead. It does not drive the pin when
 released, so the firmware has to enable a pull resistor. An LED lights when its pin
 is high, or low with `active=low`.
@@ -75,7 +76,8 @@ There are three ways to press a button:
 - in the browser client, with the mouse or the keyboard
 - in a [scenario](testing.md#scenarios), by driving its pin: `s.gpio(6).set(false)`
   presses it and `s.gpio(6).release()` releases it
-- with `--press-button 0`, which holds the first component down from the start
+- with `--press-button N`, which holds a button down from the start. `N` is its position
+  among all components, counted from 0. In the example above, the button is number 2
 
 `--verbose` prints the state of the LEDs and buttons at the end of a run.
 

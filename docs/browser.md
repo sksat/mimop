@@ -7,8 +7,8 @@ uploaded. To run the emulator natively behind the same client, see
 
 ## Run firmware
 
-Choose a board under **Board**. Then open an ELF file or a raw binary under
-**Firmware**, or drop the file on the page. The same menu lists the samples for
+Choose a board under **Board**. Then open an ELF file under **Firmware**,
+or drop the file on the page. The Arduino UNO also takes Intel HEX. The same menu lists the samples for
 the board. **Project** has [sample projects](projects.md#in-the-browser), which bring
 their own board, components and wiring.
 
@@ -19,7 +19,8 @@ their own board, components and wiring.
 | **Reset** | Restart the firmware from the beginning |
 | Speed | The target, from `0.1x` to `Max`. While running, the speed actually reached appears beside it |
 
-Other firmware can be loaded only while the emulator is paused.
+Other firmware can be loaded only while the emulator is paused. The components and their
+wiring stay as they are.
 
 ## Board
 
@@ -97,10 +98,12 @@ data. If it does not fit, send the project file instead.
 
 Under **Boot & MMIO**:
 
-- **MMIO policy: Lenient** lets firmware use peripherals that are not emulated. Their
-  registers then act as plain storage. By default, the emulator stops at the first access.
-- **Boot mode: Boot ROM → flash** starts RP2040 and RP2350 firmware through a boot ROM
-  image that you supply. See [Boot ROMs](debugging.md#boot-roms).
+- **MMIO policy** decides what happens when the firmware accesses the registers of a
+  peripheral that is not emulated. With **Strict**, the default, the emulator stops. With
+  **Lenient**, the registers act as plain storage.
+- **Boot mode** decides how RP2040 and RP2350 firmware starts. **Direct ELF** starts the
+  firmware itself. **Boot ROM → flash** first runs the code that is built into the chip, from
+  an image that you supply. See [Boot ROMs](debugging.md#boot-roms).
 
 GDB, probe-rs and waveform files need the command line.
 
@@ -115,7 +118,7 @@ mimop serve fw.elf --board pico
 mimop serve ./my-project
 ```
 
-Open the URL printed on stderr and press **Run**. Ctrl-C stops the server. Projects
+Open the URL printed on stderr, load firmware if the board is empty, and press **Run**. Ctrl-C stops the server. Projects
 with a scenario, a load address, a chip revision, errata or a boot ROM are not
 supported here.
 
