@@ -38,6 +38,16 @@ pub struct I2cBus {
     credit: u64,
 }
 
+impl Event {
+    fn clocks(self) -> u64 {
+        match self {
+            Start | Restart | Stop => 1,
+            Address(..) | Write(_) | Read => 9,
+            Ack(_) => 0,
+        }
+    }
+}
+
 impl I2cBus {
     #[inline]
     pub fn claim(&mut self, owner: Owner, ticks: u32, hz: u32) -> Result<(), &'static str> {
@@ -63,6 +73,25 @@ impl I2cBus {
         self.deadline = None;
         self.phase = None;
     }
+    pub fn phase(&self) -> Option<Event> {
+        self.phase
+    }
+
+    /// Check a participant's saved clock and deadline relative to its phase origin.
+    pub fn valid_relative_timing(&self, ticks: u32, hz: u32) -> bool {
+        if self.numerator != u64::from(ticks) || self.denominator != u64::from(hz) || hz == 0 {
+            return false;
+        }
+        let (Some(event), Some(delta)) = (self.phase, self.deadline) else {
+            return true;
+        };
+        // Recover the credit at the start of the phase, which must be less than one tick.
+        let duration = event.clocks() * self.numerator;
+        (duration + self.credit)
+            .checked_sub(delta.saturating_mul(self.denominator))
+            .is_some_and(|credit| credit < self.denominator)
+    }
+
     #[inline]
     pub fn next_event(&self) -> Option<u64> {
         self.deadline
@@ -84,11 +113,7 @@ impl I2cBus {
     }
     #[inline]
     pub fn schedule(&mut self, now: u64, event: Event) {
-        let clocks = match event {
-            Start | Restart | Stop => 1,
-            Address(..) | Write(_) | Read => 9,
-            Ack(_) => 0,
-        };
+        let clocks = event.clocks();
         // Carry unused fractions of the last tick across phase and stretch boundaries.
         let duration = clocks * self.numerator;
         let delta = duration

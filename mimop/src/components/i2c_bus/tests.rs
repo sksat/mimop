@@ -67,3 +67,15 @@ fn owner_stretch_and_fraction_survive_split() {
         Some(100 + (10001 * 9 * 125_000_000u64).div_ceil(333_333))
     );
 }
+
+#[test]
+fn relative_deadline_must_preserve_fractional_credit() {
+    let mut bus = I2cBus::default();
+    bus.claim(Owner::External, 16_000_000, 333_333).unwrap();
+    bus.schedule(0, Start);
+    assert!(bus.valid_relative_timing(16_000_000, 333_333));
+    bus.deadline = Some(48);
+    assert!(!bus.valid_relative_timing(16_000_000, 333_333));
+    bus.deadline = Some(u64::MAX);
+    assert!(!bus.valid_relative_timing(16_000_000, 333_333));
+}
