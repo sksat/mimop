@@ -2408,6 +2408,14 @@ SoC の change log hook は採用しなかった。RP2040 の fused / quiet 経�
 
 VCD stimulus は board の `pin_by_name` で信号名を自動対応する。mimop 記録に `gpioN` と `gpioN.in` が共存するときは release (`z`) を保持する host drive 側を優先する。sigrok の `D<n>` は解析器の channel 番号なので、board の D ラベルとして解釈した場合は警告する。`--stimulus-map sig=PIN` と `--stimulus-map sig=uartK@baud[:8N1]` で明示対応できる。GPIO の `x` / `z` は release、vector は無視する。sigrok には `z` がないため、export された `gpioN.in` の `z` は 0 と読まれる。UART は bit 中央を sample して decode し、framing / parity error の byte は警告して捨てる。連続する frame は 1 つの paced event に再構成し、PL011 の baud 位相を保持する。元の event 境界や受信器内部の位相が VCD から判別できない場合、離れた frame や queue-full 後の再生は完全一致を保証しない。PL011 の stick parity (`LCR_H.SPS`) は合成しない。同一 tick に複数の pulse が着地すると最後の値だけが残る。入力の着地規則は §13.5 を参照。RP2350 には IO_BANK0 edge IRQ model がないため、host GPIO edge は firmware に割り込みを発生させない。
 
+#### USB シリアルの接続
+
+`BoardInput::usb()` は基板の MCU 用端子に接続した仮想ホストを返す。対象は最初の CDC ACM ポートである。ケーブルの抜き差し、DTR、送信データを `Action::Usb` として扱う。JSONL は 1 行に 1 件を置く。例えば `{"tick":0,"usb":"plug"}`、`{"tick":0,"usb":"dtr","dtr":true}`、`{"tick":5,"usb":"serial","text":"abc"}`、`{"tick":8,"usb":"unplug"}` である。記録時は任意のバイト列を保つため `bytes` を使う。同じ tick では適用順を保つ。
+
+列挙中も仮想ホストの送信キューに 4096 バイトまで受け付ける。入力スクリプトで入りきらない分は Session が 125,000 tick 後に再試行し、後続の送信はその完了を待つ。PTY と TCP ではキューの空きに合わせて読み取る。記録するのは受理した部分とその tick だけである。PTY と TCP は相手の接続に従い、ファイルは Ready 到達時に DTR を上げる。チップのリセットでは接続を保ち、基板の再生成時は未接続から始める。保存状態には既存のホストのキューと DTR が含まれる。表示履歴や相手の読み取り位置は保存しない。
+
+デバイスからの出力は UART と同じ実行境界で Session が一度だけ取り出す。端末とブラウザは各自の読み取り位置を持つ。USB 未使用時は出力を取り出すために基板の端子を照会しない。RP2040 の Embassy `usb_serial` を使い、列挙前の入力、抜き差し、再生、送信待ちでの保存と復元について適用 tick と出力の一致を検査した。CLI では PTY の往復とファイルへの出力を検査した。
+
 #### Ethernet の接続
 
 `--ethernet` は起動時にケーブルをつなぎ、`--pcap FILE` は両方向の frame を記録し、`--pcap-in FILE --pcap-in-at TIME` は pcap の frame を基板に送る。基板は `BoardInput::ethernet()` で port (`EthernetHost`) を渡し、`Session` が時刻と順序を管理する。CLI は基板の型を知らない。
@@ -2542,7 +2550,9 @@ release の CLI で `--steps` の 100k と 300k の差から求めた Ir/step (C
 
 別スレッドの Tokio ランタイムが axum で静的ファイルと `/ws` を提供する。待ち受け先の IP アドレスとポートから Host を固定し、WebSocket では同一オリジンも要求する。乱数源は `/dev/urandom` である。URL のフラグメントに含めた 256 ビットのトークンを最初の JSON メッセージ `hello` で照合する。認証の期限は 5 秒である。TCP 接続は 32、WebSocket は 8、受信フレームとメッセージは各 16 KiB、JSON の深さは 6、実行スレッドへの要求は 64 件を上限とする。接続ごとに操作結果を待ってから次の要求を渡す。
 
-観測の単位は、同じ実行境界で取得した端末、画面、ボード状態の組である。バイナリの先頭は種別 1 バイト（UART 0〜7、RTT 8、defmt 9、RGBA 画像 10）、世代、連番、ペイロード長（各 32 ビット、リトルエンディアン）とする。最後の JSON に同じ世代と連番を付け、受信側で一括して反映する。最初の `connect_snapshot` に続き `state` を送る。実行中のファームウェアは固定であり、接続を張り直すと連番は 1 に戻る。連番が飛んだ場合は `resync` で再取得する。
+観測の単位は、同じ実行境界で取得した端末、画面、ボード状態の組である。バイナリの先頭は種別 1 バイト（UART 0〜7、RTT 8、defmt 9、RGBA 画像 10、USB 11）、世代、連番、ペイロード長（各 32 ビット、リトルエンディアン）とする。最後の JSON に同じ世代と連番を付け、受信側で一括して反映する。最初の `connect_snapshot` に続き `state` を送る。実行中のファームウェアは固定であり、接続を張り直すと連番は 1 に戻る。連番が飛んだ場合は `resync` で再取得する。
+
+両方のネイティブ実行で `inputs.usb` が端子の有無を示す。端子があるときだけ状態に `usb` を含め、`cable` と `status`（detached、enumerating、ready、no_serial、malformed、stalled）を返す。`usb_cable` の引数は `plugged`、`usb_dtr` は `high`、`usb_serial` は `data`（1〜4096 バイト）である。応答の `accepted` は受理した長さ、`total` は要求した長さであり、`queued` が真なら残りは Session が再試行する。操作権を失った利用者が上げていた DTR は下げる。ケーブルは抜かない。serve では入力の応答に `input_applied` を付け、状態の `usbRecording` に前回の配信処理以降の記録を JSONL で渡す。WASM は上記 3 操作に加え、`usb_state_json`、`drain_usb_tx_bytes`、`drain_usb_recording` を公開する。
 
 接続ごとに送信待ちを 1 組に限り、空きがないときは端末の送信位置を進めずに次の観測を待つ。通常は約 33 ms ごとに更新し、画面は変更時だけ送る。未送信の端末出力がいずれかのストリームで 32 KiB を超えた場合は、末尾 32 KiB と切り詰めの印を含むスナップショットを送り直す。終了時には理由を添えた最後の状態を送り、接続が残っている間だけ待つ。
 
@@ -3588,11 +3598,11 @@ ztest の導入で見つけた emulator の不具合 (ARMv6-M の CCR 書き込�
 
 Zephyr は既に pin している v4.5.1 をそのまま使う。合わなかったのは 1 か所で、4.5 で戻り値が void になった `uart_irq_update()` の結果を fprime-zephyr の UART driver が調べている。上流は変更せず、deployment の `compat/zephyr/drivers/uart.h` をこの driver の target だけに見せて 1 を返す式に置き換える。`uart_irq_update()` が void でなくなれば static_assert で build が止まる。Nucleo-H753ZI は対象にしない。ST の HAL と F Prime が `HASH_DIGEST_LENGTH` という同名の macro を定義していて build できないためである。
 
-deployment (`cli/tests/fprime/deployment`) は上流の subtopology の CdhCore と ComFprime に、10 Hz と 1 Hz の rate group、UART driver、timer をつないだもので、独自の component は持たない。fprime-zephyr-reference の deployment はそのままでは動かない。command と telemetry を USB CDC ACM で送受信するが、mimop に USB device が無いからである。違いは次のとおり。
+deployment (`cli/tests/fprime/deployment`) は上流の subtopology の CdhCore と ComFprime に、10 Hz と 1 Hz の rate group、UART driver、timer をつないだもので、独自の component は持たない。試験用イメージは command と telemetry の通信路を UART に設定してビルドした。違いは次のとおり。
 
 | 項目 | fprime-zephyr-reference | この deployment | 理由 |
 |---|---|---|---|
-| 通信路 | USB CDC ACM (`cdc_acm_uart0`) | `zephyr,console` の UART | mimop に USB device が無い |
+| 通信路 | USB CDC ACM (`cdc_acm_uart0`) | `zephyr,console` の UART | 試験用イメージのビルド設定 |
 | USB 専用の処理 | `ZephyrTouchReset`、起動時の 3 秒の sleep | 無し | どちらも USB CDC を使うためのもの |
 | Zephyr の console | F Prime と同じ CDC ACM | RAM | 下に述べる frame への混入を避ける |
 | frame | ComCcsds (CCSDS の frame と aggregator) | ComFprime (F Prime 独自の frame) | 1 packet が 1 frame になり、復号と検査が簡単になる |
@@ -3646,7 +3656,7 @@ GDS で使えるのは command、event、telemetry である。deployment は `C
 
 gds を除く 3 board の 30 trial は、build 込みで約 90 秒 (Ryzen 7 7840U の 6 thread)、1 trial の実行は 0.2〜0.8 秒である。gds の 3 trial は実時間で動き、1 trial が約 5.3 秒、順に走らせて 16 秒かかる。firmware は他の trial と共有するので build は増えない。並列に走る 33 trial 全体では、build 済みの状態で 6.3 秒になる。Python 環境の準備は `fprime-gds-requirements.txt` で 11 秒から 14 秒に、131 MB から 194 MB に増える。`.github/workflows/fprime.yml` が夜間と手動で走らせ、push・PR の CI には入れない。
 
-**Tock / Hubris test layer (2026-12)**: `third_party/{tock,libtock-rs,hubris}` をそれぞれ release-2.3.0 (`0fcb31d7`)、`b7f17591`、`cf1c0502` に pin する。各 tree の `rust-toolchain.toml` から channel を読み、親の Cargo が設定した toolchain、wrapper、flags、target directory、jobserver などを子 process に引き継がせない。Tock kernel、libtock-rs、Hubris は staging 内に `git clone --shared` し、submodule の HEAD を detach して build する。Pico は USB CDC を使えないので board のコメントに従い UART0 に切り替える patch を当てる。Hubris の xtask は git の履歴を参照し、tree 内の target に書き込むので、`cargo xtask dist --dangerously-skip-path-check app/demo-stm32h7-nucleo/app-h743.toml` で得た dist/default の final.elf とシンボル付きの kernel、idle をそれぞれ final.elf、kernel.elf、idle.elf として取り出して作業用 tree を消す。home directory が埋め込まれるため path の検査を外す。
+**Tock / Hubris test layer (2026-12)**: `third_party/{tock,libtock-rs,hubris}` をそれぞれ release-2.3.0 (`0fcb31d7`)、`b7f17591`、`cf1c0502` に pin する。各 tree の `rust-toolchain.toml` から channel を読み、親の Cargo が設定した toolchain、wrapper、flags、target directory、jobserver などを子 process に引き継がせない。Tock kernel、libtock-rs、Hubris は staging 内に `git clone --shared` し、submodule の HEAD を detach して build する。Pico では board のコメントに従い UART0 に切り替える patch を当てる。Hubris の xtask は git の履歴を参照し、tree 内の target に書き込むので、`cargo xtask dist --dangerously-skip-path-check app/demo-stm32h7-nucleo/app-h743.toml` で得た dist/default の final.elf とシンボル付きの kernel、idle をそれぞれ final.elf、kernel.elf、idle.elf として取り出して作業用 tree を消す。home directory が埋め込まれるため path の検査を外す。
 
 | board | kernel / app | tick (MHz) | app flash / RAM | LED |
 |---|---|---:|---|---|

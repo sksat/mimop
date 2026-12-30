@@ -181,21 +181,37 @@ I2C0.
 
 ## USB serial port
 
-Rust tests can talk to firmware that acts as a USB serial port (CDC ACM).
-`BoardInput::usb()` is a full-speed host for the first such port:
+Use `--usb` to connect another program to the first CDC ACM serial port
+provided by your firmware. This command plugs in a virtual full-speed USB
+cable, prints the terminal path on stderr and waits for you to open it.
 
-1. Plug in the cable with `set_cable(true)`. It starts unplugged.
-2. Run the board until `status()` returns `Ready`.
-3. Exchange bytes with `send` and `receive`.
+```sh
+mimop run usb_serial.elf --board pico --usb pty
+# usb: pty /dev/pts/5
+```
 
-It works on the Pico, Pico 2, the two XIAO RP boards, the Blue Pill and the two
-Nucleo-144 boards. The Nucleo-F411RE, F446RE and L476RG have no USB connector for the
-MCU: call `board.wire_usb_pa11_pa12()` first to wire one to the Morpho headers. Until
-then `board.usb()` returns `None`.
+Open the printed path in a serial terminal. DTR follows the connection.
+Close the terminal to disconnect and press Ctrl+C to stop mimop.
+As with [UART](#uart), you can use `pty:LINK`, `tcp:PORT` or append
+`,nowait` to start before a client connects. A slow client can lose output.
 
-Hazard3 firmware on the RP2350 has to poll the USB registers, because its interrupts are
-not emulated. The command line and the browser version cannot use USB yet. Firmware
-that acts as a USB host is not supported.
+For an output file, mimop raises DTR when the port is ready.
+
+```sh
+mimop check hello_usb.elf --usb file:hello.txt --timeout 2s --expect-usb-contains 'Hello'
+```
+
+Use `--expect-usb` for an exact match. Record cable changes, DTR and input
+bytes with `--record-input usb.jsonl`. Replay with `--input usb.jsonl`
+and the printed `--timeout` value, omitting `--usb`. The host queues up to
+4096 bytes, even before the port is ready.
+When full, mimop waits for space before reading more from the terminal.
+
+Supported boards are Pico, Pico 2, both XIAO RP boards, Blue Pill and both
+Nucleo-144 boards. The F411RE, F446RE and L476RG Nucleo boards have no MCU
+USB connector. Rust tests can wire one with `board.wire_usb_pa11_pa12()`.
+Hazard3 firmware must poll the USB registers. HID and firmware acting as a
+USB host are unsupported.
 
 ## Ethernet
 

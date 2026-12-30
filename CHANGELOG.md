@@ -13,6 +13,10 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- [USB serial](docs/connecting.md#usb-serial-port) for `run` and `check` via
+  `--usb`, including input recording, replay and text assertions. The native
+  web protocol and WASM bindings expose the cable, DTR and serial bytes.
+
 - [Open a native workbench](docs/connecting.md#open-a-native-workbench) with
   `mimop serve` to load firmware and projects, switch boards, wire components
   and save or restore snapshots from the browser.
@@ -95,7 +99,7 @@ All crates in the workspace share one version and are released together.
 - RP2350 QMI direct-mode DMA access and FIFO requests in direct ELF boot.
 
 - STM32H743 and H753: ADC1, ADC2 and ADC3 with regular and injected sequences, hardware triggers, DMA and BDMA, oversampling, analog watchdogs, differential inputs, calibration and the internal temperature, reference and battery channels. Host voltages reach the 28 analog pins of the Nucleo boards through input files, scenarios and the web UI. Unmodified stm32h7xx-hal, STM32Cube HAL, Embassy and Zephyr firmware reads the expected values. Dual mode, the injected queue and DFSDM halt with a reason. The SoC and board state schemas move to version 14.
-- RP2040 and RP2350 boards now emulate a full-speed USB device with a virtual host for the first CDC ACM serial port. Firmware that uses pico-sdk stdio over USB, TinyUSB or Embassy can exchange bytes through `BoardInput::usb()`. Hazard3 supports polling only. The command line and the web UI do not offer the port yet.
+- RP2040 and RP2350 boards now emulate a full-speed USB device with a virtual host for the first CDC ACM serial port. Firmware that uses pico-sdk stdio over USB, TinyUSB or Embassy can exchange bytes through `BoardInput::usb()`. Hazard3 supports polling only.
 - ATmega328P boot firmware can erase and program flash pages with SPM, read fuses and signatures, set lock bits and move interrupt vectors. Arduino UNO accepts `--lfuse`, `--hfuse`, `--efuse` and `--lock-bits`. Unwritten flash defaults to `0xFF`. ATmega328P and UNO saved states use schema 2 and retain pending operations.
 - RP2350: the three PIO blocks are version 1, so pico-sdk programs that use the new features run. This adds `mov` to and from the RX FIFO storage, `mov pindirs`, `wait jmppin`, interrupts to the previous and next block, the synchronized enable and clock restart, `IN_COUNT`, `GPIOBASE` for GPIO 16–47 on the QFN80 package, all eight flags in the interrupt registers, and delivery of the PIO interrupts to both cores, which was missing. The state schema of RP2350, Pico 2 and XIAO RP2350 is now 6, so earlier states are rejected. In the library, `mimop_rp_common::pio` gains `PioBlockV1`, and `PioBlock` no longer has `with_regmap`.
 - RP2350 Cortex-M33 executes Secure VLSTM and VLLDM, tracks CONTROL.SFPA across exceptions, and saves S16–S31 when FPCCR.TS is set.

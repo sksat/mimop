@@ -46,7 +46,7 @@ A sketch starts at address 0, because mimop has no bootloader. See
 |---|---|
 | LED | GPIO25 |
 | UART 0, UART 1 | UART0 and UART1, on the pins that the firmware selects |
-| USB | [Serial port of the firmware](connecting.md#usb-serial-port), from Rust tests |
+| USB | [Serial port of the firmware](connecting.md#usb-serial-port) |
 
 ## Raspberry Pi Pico 2
 
@@ -62,7 +62,7 @@ LED, UARTs and USB are the same as on the Pico.
 |---|---|
 | LEDs | red GPIO17, green GPIO16, blue GPIO25, all active low; a NeoPixel on GPIO12 |
 | UART 0, UART 1 | UART0 and UART1, on the pins that the firmware selects |
-| USB | [Serial port of the firmware](connecting.md#usb-serial-port), from Rust tests |
+| USB | [Serial port of the firmware](connecting.md#usb-serial-port) |
 
 ## Seeed Studio XIAO RP2350
 
@@ -72,7 +72,7 @@ LED, UARTs and USB are the same as on the Pico.
 |---|---|
 | LEDs | yellow GPIO25, active low; a NeoPixel on GPIO22 |
 | UART 0, UART 1 | UART0 and UART1, on the pins that the firmware selects |
-| USB | [Serial port of the firmware](connecting.md#usb-serial-port), from Rust tests |
+| USB | [Serial port of the firmware](connecting.md#usb-serial-port) |
 
 ## Seeed Studio XIAO CH32X035
 
@@ -113,7 +113,7 @@ also named `P1_15`.
 | LED | PC13, active low |
 | UART 0 | USART1 on PA9 and PA10 |
 | UART 1, UART 2 | USART2 on PA2 and PA3, USART3 on PB10 and PB11 |
-| USB | [Serial port of the firmware](connecting.md#usb-serial-port), from Rust tests. The pull-up is fixed (R10): firmware disconnects by driving PA12 low |
+| USB | [Serial port of the firmware](connecting.md#usb-serial-port). The pull-up is fixed (R10): firmware disconnects by driving PA12 low |
 
 ## Nucleo-64
 
@@ -130,7 +130,7 @@ Nucleo-G071RB:
 | LED | PA5 (LD2, on the G071RB LD4) |
 | Button | B1 on PC13 |
 | UART 0 | USART2 on PA2 and PA3, connected to the ST-LINK virtual COM port |
-| USB | Only on the F411RE, F446RE and L476RG, for a [connector wired to PA11 and PA12](connecting.md#usb-serial-port) |
+| USB | No MCU connector. Rust tests can [wire PA11 and PA12](connecting.md#usb-serial-port) on F411RE, F446RE and L476RG |
 
 ## Nucleo-144
 
@@ -143,7 +143,7 @@ Nucleo-H743ZI2. The H753ZI has the same pinout:
 | LEDs | LD1 on PB0, LD2 on PE1, LD3 on PB14 |
 | Button | B1 on PC13 |
 | UART 0 | USART3 on PD8 and PD9, connected to the ST-LINK virtual COM port |
-| USB | [Serial port of the firmware](connecting.md#usb-serial-port) on the user connector CN13, from Rust tests |
+| USB | [Serial port of the firmware](connecting.md#usb-serial-port) on the user connector CN13 |
 | Ethernet | [Connected with `--ethernet`](connecting.md#ethernet) |
 
 The [board notes](../board/nucleo-h743zi2/README.md#analog-inputs) list the channel
