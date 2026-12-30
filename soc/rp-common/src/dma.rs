@@ -1,5 +1,6 @@
 //! RP2040 §2.5 and RP2350 §12.6 DMA register bank and functional transfer engine.
 mod effects;
+pub mod trace;
 use crate::write_kind::WriteKind;
 use mimop_core::board_io::InputError;
 use mimop_core::fault::DmaBusErrorKind;

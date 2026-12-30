@@ -8,11 +8,11 @@ pub(super) struct Effects {
     epoch: [u64; 4],
     sniff: u32,
     data: u32,
-    high_next: u8,
-    low_next: u8,
+    pub(super) high_next: u8,
+    pub(super) low_next: u8,
     // Cache: recomputed on register writes and restore.
     #[serde(skip)]
-    special: u32,
+    pub(super) special: u32,
 }
 
 fn swap(v: u32, size: u32) -> u32 {
