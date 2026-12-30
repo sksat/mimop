@@ -723,8 +723,9 @@ impl I2c {
         }
     }
 
-    /// Latch a transmit-abort with the given IC_TX_ABRT_SOURCE bits. Flushes
-    /// the TX FIFO (real hardware empties TX on abort) and asserts TX_ABRT.
+    /// Latch a transmit-abort with the given IC_TX_ABRT_SOURCE bits.
+    /// Received bytes are lost too: RP2040 §4.3.17, IC_RAW_INTR_STAT.TX_ABRT
+    /// empties both FIFOs.
     pub fn set_tx_abort(&mut self, source: u32) {
         self.rx_fifo.clear();
         self.tx_abrt_source = source;
