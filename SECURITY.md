@@ -27,7 +27,7 @@ mimop runs untrusted firmware by design, so these are in scope:
   `127.0.0.1` only and expect a trusted local debugger; a way to reach them
   from another host, or to do more through them than debug the emulated
   target, is in scope.
-- The web version at <https://sksat.github.io/mimop/>.
+- The web version at <https://mimop.dev>.
 
 Inaccurate emulation of the target hardware, and panics or halts on
 firmware the emulator does not model yet, are bugs rather than

@@ -7,7 +7,8 @@ mimop の公開とリリースの手順をまとめる。前半は公開前に 1
 | 仕組み | 契機 | 実行内容 |
 |---|---|---|
 | `.github/workflows/release.yml` | `v*` tag の push | tag と version の検査、CLI バイナリ 4 種のビルド、GitHub Release の作成、crates.io への publish |
-| `.github/workflows/pages.yml` | repository variable `PAGES_DEPLOY_ENABLED=true` のときだけ、`main` への push で CI が成功した後 (`workflow_run`) または手動実行 | WASM と Web UI をビルドし GitHub Pages (<https://sksat.github.io/mimop/>) へ deploy |
+| `.github/workflows/site.yml` | repository variable `SITE_DEPLOY_ENABLED=true` のときだけ、`main` への push で CI が成功した後 | CI がビルドした Web 版を <https://mimop.dev> へ deploy |
+| `ci.yml` の `preview` job | repository variable `PREVIEW_DEPLOY_ENABLED=true` のときだけ、同じ repository の branch からの pull request | 同じビルドを pull request ごとの URL へ deploy。閉じると `preview-cleanup.yml` が削除 |
 | `scripts/release.py` | 上記 workflow と手元 | publish 順序の計算、tag 検査、metadata lint、package 内容の検査、CHANGELOG 抽出、再開可能な publish |
 | `scripts/third_party_licenses.py` | 上記 workflow と CI | バイナリと Web 版に同梱する第三者 license 文書 `THIRD-PARTY-LICENSES.txt` の生成 (cargo-about) |
 
@@ -32,7 +33,7 @@ versioned な dev-dependency (`version` を書いた dev-dependency) は package
 CLI バイナリと Web 版 (wasm + npm package) は第三者の Rust crate を静的に含む。MIT / Apache-2.0 / BSD は著作権表示と license 文の同梱を、MPL-2.0 は source の入手先の告知を求める。`scripts/third_party_licenses.py` が `about.toml` と `about.hbs` を使って cargo-about で全文入りの `THIRD-PARTY-LICENSES.txt` を作る。
 
 - `release.yml` の `verify` job が `cli` 用を生成し、各 archive に同梱する。
-- `pages.yml` が `web` 用を `dist/` に置き、Web UI header の "Licenses" link から辿れる。link は build 時に `VITE_THIRD_PARTY_LICENSES=1` を与えたときだけ出る (`pages.yml` が設定)。素の `pnpm build` は notice を作らないので link も出さない。
+- `ci.yml` が `web` 用を `dist/` に置き、画面の "Licenses" link から辿れる。link は build 時に `VITE_THIRD_PARTY_LICENSES=1` を与えたときだけ出る。手元の `pnpm build` は notice を作らないので link も出さない。
 - CI の `Third-party license notices` job が両方を生成し、許可外 license や license file の無い npm package を release 前に検出する。許可する license は `deny.toml`、`about.toml`、`scripts/third_party_licenses.py` の 3 箇所で一致させる (unit test で検査)。
 
 手元での生成には `cargo install cargo-about --locked` (CI は 0.9.0) が要る。
@@ -53,7 +54,7 @@ CLI バイナリと Web 版 (wasm + npm package) は第三者の Rust crate を�
 ### 2. GitHub repository の設定
 
 - [ ] Settings → General → Danger Zone → Change visibility → **Public**
-- [ ] Settings → Pages → Build and deployment → Source = **GitHub Actions**。続けて Settings → Secrets and variables → Actions → Variables で `PAGES_DEPLOY_ENABLED` を `true` にする (これが無い間は `pages.yml` は何も build / deploy しない)。その後 `Pages` workflow を手動実行するか `main` へ push し、<https://sksat.github.io/mimop/> が表示されることを確認する。custom domain を使う場合は `web/package.json` の `build:pages` の `--base=/mimop/` を `/` に変える。
+- [ ] Web 版の deploy を設定する (次の節)。
 - [ ] Settings → Advanced Security (または Code security) → **Private vulnerability reporting** を Enable。`SECURITY.md` はこの経路を案内している。併せて Dependabot alerts も有効にする。
 - [ ] Settings → Rules → Rulesets で `main` 用の branch ruleset を作る。
   - Restrict deletions、Block force pushes
@@ -65,7 +66,40 @@ CLI バイナリと Web 版 (wasm + npm package) は第三者の Rust crate を�
   - Deployment branches and tags: tag `v*` のみ
   - Required reviewers: maintainer 自身 (publish 前に手動承認を挟む)
 
-### 3. crates.io の設定 (初回 release 用の token)
+### 3. mimop.dev の設定
+
+Web 版は Cloudflare Workers の静的ファイル配信で公開する。設定は `web/deploy/` にあり、GitHub Actions から [`cloudflare/wrangler-action`](https://github.com/cloudflare/wrangler-action) で deploy する。本番と pull request の確認用は Worker、API token、GitHub environment を分け、pull request 側の token では本番を変更できないようにする。
+
+| | 本番 | pull request |
+|---|---|---|
+| URL | <https://mimop.dev> | `workers.dev` の下の pull request ごとの URL |
+| Worker | `mimop` | `mimop-staging` |
+| GitHub environment | `production` (`main` だけ) | `staging` |
+| 有効にする variable | `SITE_DEPLOY_ENABLED` | `PREVIEW_DEPLOY_ENABLED` |
+
+- [ ] 手元で `mimop-staging` を作る。token の権限を Worker 単位に絞るには、その Worker が先に必要である。
+
+  ```sh
+  pnpm -C web build
+  cd web/deploy
+  npm ci
+  cp _headers ../dist/_headers
+  npx wrangler login
+  npx wrangler deploy --config wrangler.staging.jsonc
+  ```
+
+- [ ] pull request の URL は、知っていれば誰でも開ける。repository が private の間は、Cloudflare Access で `mimop-staging` の閲覧者を制限してから有効にする。
+- [ ] Cloudflare の API token を 2 つ作る。
+  - `staging`：`mimop-staging` だけに対する Editor。Worker 単位の token で preview の作成と削除ができることを、最初の pull request で確認する。
+  - `production`：Worker `mimop` の作成と更新、zone `mimop.dev` の Workers Routes の Write。
+- [ ] GitHub の Settings → Environments に `production` と `staging` を作り、それぞれに secret `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` を登録する。repository secret にはしない。
+  - `production` の Deployment branches は `main` だけにする。必要なら Required reviewers に maintainer を加え、deploy の前に承認を挟む。
+- [ ] `PREVIEW_DEPLOY_ENABLED` を `true` にし、pull request で確認する。
+- [ ] 公開するときに `SITE_DEPLOY_ENABLED` を `true` にする。次に `main` の CI が成功すると deploy される。
+
+fork からの pull request には secret が渡らないため、preview を作らない。
+
+### 4. crates.io の設定 (初回 release 用の token)
 
 crates.io の Trusted Publishing は、crate が crates.io に既に存在しないと設定できない。そのため 0.1.0 は API token で publish し、以後を Trusted Publishing に切り替える。
 
@@ -135,7 +169,7 @@ crates.io の Trusted Publishing は、crate が crates.io に既に存在しな
 - [ ] docs.rs で各 crate の document build が成功している (`https://docs.rs/crate/mimop-core/X.Y.Z/builds` など)。
 - [ ] 素の環境で `cargo install mimop --locked` が通り、`mimop --version` が `mimop X.Y.Z` を表示する。
 - [ ] GitHub Release の archive を 1 つ download し、`sha256sum -c SHA256SUMS --ignore-missing` が通り、展開した `mimop --version` が動く。archive に `THIRD-PARTY-LICENSES.txt` が入っている。
-- [ ] <https://sksat.github.io/mimop/> で board を選び、firmware (例: README の Quick start でビルドする `rp2040-rtt-hello`、または `soc/rp2040/tests/firmware/blink_simple.elf`) を load して動く。header の "Licenses" link が `THIRD-PARTY-LICENSES.txt` を開く。
+- [ ] <https://mimop.dev> で board を選び、firmware (例: README の Quick start でビルドする `rp2040-rtt-hello`、または `soc/rp2040/tests/firmware/blink_simple.elf`) を load して動く。header の "Licenses" link が `THIRD-PARTY-LICENSES.txt` を開く。
 - [ ] README の badge が正しく表示される。
 - [ ] 0.1.0 の公開後だけ: 公開前の README は存在しない配布先を案内しないので、crates.io と docs.rs の badge、`cargo install mimop --locked`、GitHub Releases のバイナリ、Web 版の URL を Quick start に足す。
 

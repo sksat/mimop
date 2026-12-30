@@ -283,21 +283,30 @@ or tools are missing.
 ```sh
 pnpm build:samples  # needs arm-none-eabi-gcc/as/ld, clang (AVR target) and avr-ld
 pnpm build          # production build into dist/, served from /
-pnpm build:pages    # same, with base path /mimop/ for GitHub Pages
 pnpm preview        # serve a `pnpm build` dist/ at http://localhost:4173/
-pnpm preview:pages  # serve a `pnpm build:pages` dist/ at http://localhost:4173/mimop/
 ```
 
-`.github/workflows/pages.yml` runs after CI passes on a push to `main`: it
-runs `build-wasm.sh`, `pnpm build:samples` and `pnpm build:pages`, writes the
-third-party license notices of the bundled Rust crates and npm packages to
-`dist/THIRD-PARTY-LICENSES.txt` (`python3 ../scripts/third_party_licenses.py
-web dist/THIRD-PARTY-LICENSES.txt`, needs `cargo-about`), and deploys `dist/`
-to GitHub Pages. It builds with `VITE_THIRD_PARTY_LICENSES=1`, which adds the
-"Licenses" link to that file in the header; a build without the variable has
-no such link, so set it whenever you also generate the notices into `dist/`
-(and do generate them when you redistribute a build). The app is fully
-static; it needs no special response headers (no `SharedArrayBuffer`).
+CI builds the site once, tests it and stores it as the artifact `site`.
+`.github/workflows/site.yml` deploys this artifact to <https://mimop.dev>
+after CI passes on `main`, and the `preview` job of `ci.yml` deploys it to a
+separate URL for each pull request. Both use the
+[wrangler-action](https://github.com/cloudflare/wrangler-action) with the
+configuration files and the response headers (`_headers`) in `deploy/`.
+[docs/RELEASING.md](../docs/RELEASING.md) describes the setup. Check the
+configuration locally, without an account, after `pnpm build`:
+
+```sh
+cd deploy
+npm ci
+npm run check
+```
+
+The build in CI sets `VITE_THIRD_PARTY_LICENSES=1`, which adds the "Licenses"
+link to `THIRD-PARTY-LICENSES.txt`. If you redistribute a build of your own,
+set the variable and write the file with `python3
+../scripts/third_party_licenses.py web dist/THIRD-PARTY-LICENSES.txt` (needs
+`cargo-about`). The app is fully static and needs no special response headers
+(no `SharedArrayBuffer`).
 
 For the complete sample list, run these commands at the repository root
 with the ARM and AVR tools above, llvm-strip, CMake, Ninja, gperf and dtc installed.
@@ -323,7 +332,7 @@ UART0 with a carriage return to see the version.
 
 Sample ELFs and `public/firmware/manifest.json` are build outputs from
 repository sources and installed toolchains. They are ignored by Git to
-prevent binaries drifting from sources. CI builds them before Pages and
+prevent binaries drifting from sources. CI builds them before the site and
 Playwright; without them, local development simply hides the sample picker,
 and `e2e/samples.spec.ts` is skipped (its manifest check fails when `CI` is set).
 

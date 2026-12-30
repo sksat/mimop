@@ -1,0 +1,13 @@
+// One preview per pull request. A Worker of its own, so that the token which
+// deploys pull requests has no access to the public site.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "mimop-staging",
+  "compatibility_date": "2026-12-30",
+  "send_metrics": false,
+  // Missing files must stay errors: old asset names would otherwise return HTML.
+  "assets": { "directory": "../dist", "not_found_handling": "none" },
+  "workers_dev": true,
+  "preview_urls": true,
+  "previews": {}
+}

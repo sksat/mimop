@@ -1,0 +1,13 @@
+{
+  "name": "mimop-deploy",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "check": "wrangler deploy --dry-run --config wrangler.production.jsonc && wrangler deploy --dry-run --config wrangler.staging.jsonc"
+  },
+  "devDependencies": {
+    "wrangler": "4.177.0"
+  }
+}

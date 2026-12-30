@@ -1,0 +1,12 @@
+// https://mimop.dev
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "mimop",
+  "compatibility_date": "2026-12-30",
+  "send_metrics": false,
+  // Missing files must stay errors: old asset names would otherwise return HTML.
+  "assets": { "directory": "../dist", "not_found_handling": "none" },
+  "routes": [{ "pattern": "mimop.dev", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

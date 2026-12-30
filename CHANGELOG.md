@@ -308,7 +308,7 @@ Initial public release.
   protocol server, SEGGER RTT and defmt log decoding, and a Black Magic
   Probe–compatible remote server for `probe-rs`.
 - **Web version**: React + Vite UI on top of the `mimop-wasm` bindings,
-  deployed to <https://sksat.github.io/mimop/>, with links to the source
+  deployed to <https://mimop.dev>, with links to the source
   and to the third-party license notices.
 - Prebuilt `mimop` binaries on GitHub Releases, each shipping
   `THIRD-PARTY-LICENSES.txt` for the Rust crates linked into it.
