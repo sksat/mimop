@@ -135,10 +135,8 @@ impl Devices {
 
 impl Stm32f103Bus {
     pub(super) fn sample_devices(&mut self, nvic: &mut crate::nvic::Nvic) {
-        let mut dirty = std::mem::take(&mut self.devices.irq_dirty);
-        while dirty != 0 {
-            let i = dirty.trailing_zeros() as usize;
-            dirty &= dirty - 1;
+        let dirty = std::mem::take(&mut self.devices.irq_dirty);
+        for i in mimop_stm32_common::boundary::indices(dirty.into()) {
             let id = Instance::ALL[i];
             let enabled = self.clocked(id.gate());
             match id {

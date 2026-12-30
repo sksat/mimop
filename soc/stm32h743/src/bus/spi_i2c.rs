@@ -372,10 +372,8 @@ impl Stm32h743Bus {
         if std::mem::take(&mut self.qspi.lines_dirty) {
             nvic.set_line(92, self.qspi.line());
         }
-        let mut dirty = std::mem::take(&mut self.links.dirty);
-        while dirty != 0 {
-            let i = dirty.trailing_zeros() as usize;
-            dirty &= dirty - 1;
+        let dirty = std::mem::take(&mut self.links.dirty);
+        for i in mimop_stm32_common::boundary::indices(dirty.into()) {
             if i < 6 {
                 let id = SpiId::ALL[i];
                 nvic.set_line(

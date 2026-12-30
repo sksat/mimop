@@ -10,6 +10,18 @@ pub fn earliest(a: Option<Tick>, b: Option<Tick>) -> Option<Tick> {
     }
 }
 
+/// Visit changed instances in hardware table order.
+pub fn indices(mut bits: u32) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        if bits == 0 {
+            return None;
+        }
+        let i = bits.trailing_zeros() as usize;
+        bits &= bits - 1;
+        Some(i)
+    })
+}
+
 /// Reassert held lines without consulting peripherals that have not changed.
 pub fn sample_lines(
     irqs: &[usize],
@@ -18,11 +30,8 @@ pub fn sample_lines(
     read: impl Fn(usize) -> bool,
     mut set: impl FnMut(usize, bool),
 ) -> u16 {
-    let mut pending = dirty | active;
-    while pending != 0 {
-        let i = pending.trailing_zeros() as usize;
+    for i in indices((dirty | active).into()) {
         let bit = 1 << i;
-        pending &= pending - 1;
         let high = dirty & bit == 0 || read(i);
         set(irqs[i], high);
         active = (active & !bit) | ((high as u16) << i);
@@ -55,17 +64,13 @@ impl<const N: usize> Deadlines<N> {
         self.dirty.set(Self::ALL);
     }
     pub fn refresh(&self, read: impl Fn(usize) -> Option<Tick>) -> bool {
-        let mut dirty = self.dirty.replace(0);
+        let dirty = self.dirty.replace(0);
         if dirty == 0 {
             return false;
         }
-        while dirty != 0 {
-            let i = dirty.trailing_zeros() as usize;
-            dirty &= dirty - 1;
-            self.entries[i].set(read(i));
+        for i in indices(dirty.into()) {
+            self.update(i, read(i));
         }
-        self.next
-            .set(self.entries.iter().filter_map(Cell::get).min());
         true
     }
     /// Ports report their new deadline as part of the access itself.

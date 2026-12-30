@@ -299,10 +299,8 @@ impl Stm32l476Bus {
         }
         self.links.refresh_deadline();
     }
-    pub(super) fn sample_links(&self, nvic: &mut Nvic, mut dirty: u8) {
-        while dirty != 0 {
-            let i = dirty.trailing_zeros() as usize;
-            dirty &= dirty - 1;
+    pub(super) fn sample_links(&self, nvic: &mut Nvic, dirty: u8) {
+        for i in mimop_stm32_common::boundary::indices(dirty.into()) {
             if i < 3 {
                 let id = SpiId::ALL[i];
                 nvic.set_line(

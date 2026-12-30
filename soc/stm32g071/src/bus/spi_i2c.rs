@@ -320,10 +320,8 @@ impl Stm32g071Bus {
     }
     // ARMv6-M NVIC stores pending bits but does not retain input levels.
     pub(crate) fn serial_irq_levels(&mut self) -> u32 {
-        let mut dirty = std::mem::take(&mut self.serial.dirty);
-        while dirty != 0 {
-            let i = dirty.trailing_zeros() as usize;
-            dirty &= dirty - 1;
+        let dirty = std::mem::take(&mut self.serial.dirty);
+        for i in mimop_stm32_common::boundary::indices(dirty.into()) {
             let (irq, high) = if i < 2 {
                 let id = SpiId::ALL[i];
                 (
