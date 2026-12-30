@@ -178,11 +178,10 @@ fn input_capture() {
     };
     let first = count(captures[0]);
     let second = count(captures[1]);
-    // TIM2 at 1 MHz wraps several times between rising edges.
-    assert_eq!(
-        second.wrapping_sub(first),
-        ((events[2].0 - events[0].0) / 8) as u16
-    );
+    // TIM2 at 1 MHz wraps several times between rising edges. Where the edges
+    // fall within its 8-tick period depends on the firmware build.
+    let gap = events[2].0 - events[0].0;
+    assert!((0..8).any(|phase| second.wrapping_sub(first) == ((gap + phase) / 8) as u16));
     common::check_rust(
         "embassy_input_capture",
         elf,

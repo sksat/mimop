@@ -240,9 +240,13 @@ fn embassy_input_capture_replays_pb2_trace_on_pb10() {
         .iter()
         .filter(|e| e.port == PortId::B && e.pin == 2 && e.level)
         .collect();
-    for (index, pair) in captures.windows(2).enumerate() {
-        let edge_gap = rising[index + 1].tick.0 - rising[index].tick.0;
-        assert_eq!(u64::from(pair[1] - pair[0]), edge_gap / 16);
-    }
+    // Where the edges fall within the timer's 16-tick period depends on the
+    // firmware build, but one phase has to explain every capture.
+    let counts = |phase| {
+        captures.iter().zip(&rising).all(|(capture, edge)| {
+            u64::from(capture - captures[0]) == (edge.tick.0 - rising[0].tick.0 + phase) / 16
+        })
+    };
+    assert!((0..16).any(counts), "captures={captures:?}");
     assert!(edges.iter().any(|e| e.port == PortId::B && e.pin == 2));
 }
