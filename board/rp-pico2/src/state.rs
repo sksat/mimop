@@ -6,7 +6,7 @@ use mimop_rp2350::state::Rp2350State;
 use mimop_rp2350::system::Rp2350System;
 
 const BOARD_ID: &str = "rp-pico2";
-const SCHEMA_VERSION: u32 = 4;
+const SCHEMA_VERSION: u32 = 5;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BoardState {
@@ -117,8 +117,17 @@ mod format_tests {
     }
 
     #[test]
+    fn usb_cable_survives_fork() {
+        use mimop_core::board_io::BoardInput;
+        let mut board = Pico2System::new();
+        assert!(!board.usb().unwrap().cable_plugged());
+        board.usb().unwrap().set_cable(true);
+        assert!(board.fork().unwrap().usb().unwrap().cable_plugged());
+    }
+
+    #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 4);
+        assert_eq!(SCHEMA_VERSION, 5);
         let bytes = Pico2System::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -126,7 +135,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "556c91c4494ad0e6803b58b865b46bda82da132d46ed75d655269a50bed83185",
+            hash, "4c493052a578510ea311af418a47332e1091a5dba360a8c48a471fa12f4e2b33",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

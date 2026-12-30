@@ -108,19 +108,7 @@ impl Default for Pico2System {
 
 impl BoardSystem for Pico2System {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
-        // Full reset (tick, peripherals, halt state) before loading, per
-        // the BoardSystem contract — preserving the configured ArchSel
-        // (a `with_arch` board must not silently revert to ARM/ARM).
-        // These are host configuration, not SoC state: keep them.
-        let fault_policy = self.system.fault_policy();
-        let mmio_policy = self.system.mmio_policy();
-        let boot_mode = self.system.boot_mode().clone();
-        self.system =
-            Rp2350System::with_arch_and_errata(self.system.arch_sel(), self.system.errata_config())
-                .expect("preserved RP2350 errata");
-        self.system.set_boot_mode(boot_mode)?;
-        self.system.set_fault_policy(fault_policy);
-        self.system.set_mmio_policy(mmio_policy);
+        self.system.reset_for_load()?;
         self.system
             .set_external_gpio_input(self.host_drive.drive & self.host_drive.level);
         for (channel, millivolts) in self.host_adc.iter().enumerate() {
@@ -866,6 +854,9 @@ mod board_io_contract_tests {
 }
 
 impl mimop_core::board_io::BoardInput for Pico2System {
+    fn usb(&mut self) -> Option<&mut dyn mimop_core::usb::UsbHost> {
+        Some(&mut self.system)
+    }
     fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
         use mimop_core::fault::UartLineError::{Break, Framing, Parity};
         mimop_core::fault::FaultCapabilities {

@@ -18,7 +18,7 @@ fn fixture_payload_round_trips_and_continues() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "2d782bf1299e82b21dee0ba7fe95247d1f0b20926d7194ce8cf043724bf13af7",
+        hash, "83ae575a310c60e6b6a3749f5d2eba84957e549c6edd8eefe57334811a86b582",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump the SoC and board SCHEMA_VERSION; then update this hash."
     );
     let limit = Tick(BoardSystem::current_tick(&board).0 + 100);

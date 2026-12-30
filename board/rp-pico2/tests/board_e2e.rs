@@ -70,10 +70,12 @@ fn uart_firmware_outputs_through_board_api() {
 
 #[test]
 fn load_elf_fully_resets_board_state() {
+    use mimop_core::board_io::BoardInput;
     let blink = require_elf!("blink_sio");
     let uart = require_elf!("uart_hi");
     let mut sys = Pico2System::new();
 
+    sys.usb().unwrap().set_cable(true);
     sys.load_elf(&blink).unwrap();
     for _ in 0..200 {
         sys.step_one();
@@ -82,6 +84,7 @@ fn load_elf_fully_resets_board_state() {
 
     // Reload different firmware: tick, LED and UART buffers must reset.
     sys.load_elf(&uart).unwrap();
+    assert!(sys.usb().unwrap().cable_plugged());
     assert_eq!(sys.current_tick().0, 0);
     assert!(!led_on(&sys), "LED state must reset on reload");
     assert!(sys.drain_uart_tx(0).is_empty());
