@@ -6,7 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/mimop-core"
 description = "Architecture-agnostic emulation core (virtual-time scheduler, bus fabric, board observation API) for the mimop microcontroller emulator"

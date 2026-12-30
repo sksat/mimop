@@ -6,7 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/mimop-blue-pill"
 description = "Blue Pill board profile for the mimop STM32F103 emulator"

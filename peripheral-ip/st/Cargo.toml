@@ -6,7 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/mimop-st-ip"
 description = "STMicroelectronics peripheral IP models (USART v1, MODER-type GPIO, general-purpose/advanced timers, stream DMA) for the mimop emulator"

@@ -6,7 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 readme = "README.md"
 documentation = "https://docs.rs/mimop-nucleo-l476rg"
 description = "ST Nucleo-L476RG board profile for the mimop STM32L476 emulator"

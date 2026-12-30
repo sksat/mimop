@@ -6,7 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 readme = "README.md"
 description = "Deterministic firmware coverage (lcov) and virtual-time profiler (folded stacks) for mimop"
 documentation = "https://docs.rs/mimop-coverage"

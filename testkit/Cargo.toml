@@ -6,7 +6,6 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
-homepage.workspace = true
 readme.workspace = true
 description = "Shared test helpers and fixtures for the mimop microcontroller emulator"
 keywords = ["emulator", "testing", "fixtures", "microcontroller", "embedded"]

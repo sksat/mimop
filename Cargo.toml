@@ -47,7 +47,6 @@ rust-version = "1.101"
 license = "MPL-2.0"
 authors = ["sksat <sksat@sksat.net>"]
 repository = "https://github.com/sksat/mimop"
-homepage = "https://github.com/sksat/mimop"
 readme = "README.md"
 
 [workspace.dependencies]
