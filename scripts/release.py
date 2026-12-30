@@ -219,7 +219,7 @@ def publish_all(order, is_published, run, sleep, *, retries, retry_wait, delay):
     Crates whose version is already on the registry are skipped, so a release
     can be resumed by re-running. A failed `cargo publish` is retried up to
     `retries` times, `retry_wait` seconds apart: crates.io rate-limits the
-    creation of new crate names, which the first release (13 new names) hits.
+    creation of new crate names, which can affect the first release.
     """
     for name in order:
         if is_published(name):

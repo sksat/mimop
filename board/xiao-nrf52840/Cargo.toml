@@ -4,7 +4,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/mimop-xiao-nrf52840"
+description = "This crate models the Seeed Studio XIAO nRF52840 board."
+categories = ["emulators", "embedded"]
+include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
-mimop-core = { path = "../../core" }
-mimop-nrf52840 = { path = "../../soc/nrf52840" }
+mimop-core = { path = "../../core", version = "0.1.0" }
+mimop-nrf52840 = { path = "../../soc/nrf52840", version = "0.1.0" }
