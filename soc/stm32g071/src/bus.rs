@@ -117,6 +117,14 @@ pub struct Stm32g071Bus {
     next_due: std::cell::Cell<Option<Option<Tick>>>,
     #[serde(skip)]
     pad_dirty: bool,
+    #[serde(skip)]
+    tim_events: mimop_stm32_common::boundary::Deadlines<9>,
+    #[serde(skip)]
+    usart_events: mimop_stm32_common::boundary::Deadlines<3>,
+    #[serde(skip)]
+    irq_dirty: u16,
+    #[serde(skip)]
+    irq_levels: u32,
 }
 
 pub struct GpioMut<'a> {
@@ -178,6 +186,7 @@ impl Stm32g071Bus {
             && self.adc.valid_saved_state()
     }
     pub(crate) fn restore_caches(&mut self) {
+        self.invalidate_event_cache();
         self.serial.rebuild_caches();
         self.refresh_links();
         for tim in &mut self.tim {
@@ -335,6 +344,10 @@ impl Stm32g071Bus {
             sram_writes: None,
             next_due: std::cell::Cell::new(None),
             pad_dirty: true,
+            tim_events: Default::default(),
+            usart_events: Default::default(),
+            irq_dirty: u16::MAX,
+            irq_levels: 0,
         };
         bus.tim[6].write(crate::tim::reg::ARR, 0xffff, u32::MAX, Tick(0));
         bus
@@ -353,7 +366,10 @@ impl Stm32g071Bus {
     pub(crate) fn take_sram_writes(&mut self) -> Option<(u32, u32)> {
         self.sram_writes.take()
     }
-    pub(crate) fn invalidate_event_cache(&self) {
+    pub(crate) fn invalidate_event_cache(&mut self) {
+        self.tim_events.invalidate_all();
+        self.usart_events.invalidate_all();
+        self.irq_dirty = u16::MAX;
         self.next_due.set(None);
     }
     /// SRAM and externally driven wires survive SYSRESETREQ (RM0444 reset domain).
@@ -449,6 +465,7 @@ impl Stm32g071Bus {
         let Some(i) = self.routed_rx(port, pin) else {
             return false;
         };
+        self.invalidate_usart(i);
         self.usart[i].inject_rx(data, now);
         self.next_due.set(None);
         true
@@ -458,6 +475,7 @@ impl Stm32g071Bus {
             return false;
         };
         self.next_due.set(None);
+        self.invalidate_usart(i);
         self.usart[i].push_rx(data, at)
     }
     pub fn push_rx_error_on_pin(
@@ -472,6 +490,7 @@ impl Stm32g071Bus {
             return false;
         };
         self.next_due.set(None);
+        self.invalidate_usart(i);
         self.usart[i].push_rx_error(data, error, at)
     }
     fn wwdg_enabled(&self) -> bool {
@@ -591,6 +610,7 @@ impl Stm32g071Bus {
         }
     }
     fn service_due(&mut self, now: Tick) {
+        self.invalidate_event_cache();
         self.programmer.complete(now, &mut self.flash);
         self.sync_watchdogs(now);
         if let Some(src) = self.adc.trigger()
@@ -737,6 +757,7 @@ impl Stm32g071Bus {
                     && self.gpio[i].config(0) >> (pin * 2) & 3 == 2
                     && self.tim[timer].uses_input(source)
                 {
+                    self.invalidate_timer(timer);
                     let high = levels & (1 << pin) != 0;
                     if let Some(src) = self.adc.trigger()
                         && src.timer().is_some_and(|(t, _)| t == timer)
@@ -783,14 +804,26 @@ impl Stm32g071Bus {
         }
         let dma_due = self.rcc.gate(rcc::reg::AHBENR, 0) && (0..7).any(|i| self.ready(0, i));
         let dma_due = (dma_due || self.timer_requests.pending()).then_some(Tick(self.tick.0 + 1));
+        self.tim_events.refresh(|i| {
+            let t = &self.tim[i];
+            if !t.counting() {
+                return None;
+            }
+            mimop_stm32_common::boundary::earliest(
+                t.next_event_with_dma(),
+                t.output_deadline(&[true; 4]),
+            )
+        });
+        self.usart_events.refresh(|i| self.usart[i].next_event());
         let next = self
-            .usart
-            .iter()
-            .filter_map(Usart::next_event)
+            .usart_events
+            .next()
+            .into_iter()
+            .chain(self.tim_events.next())
             .chain(self.programmer.deadline())
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.wwdg.deadline().map(Tick))
-            .chain(self.serial.deadline)
+            .chain(self.serial.events.next())
             .chain(dma_due)
             .chain(
                 self.adc_timer()
@@ -803,12 +836,6 @@ impl Stm32g071Bus {
                     .flatten()
                     .map(Tick),
             )
-            .chain(self.tim.iter().filter(|t| t.counting()).filter_map(|t| {
-                [t.next_event_with_dma(), t.output_deadline(&[true; 4])]
-                    .into_iter()
-                    .flatten()
-                    .min()
-            }))
             .min();
         self.next_due.set(Some(next));
         next
@@ -856,21 +883,51 @@ impl Stm32g071Bus {
     pub fn irq_lines(&self) -> [bool; 3] {
         self.usart.each_ref().map(Usart::irq_line)
     }
+    fn invalidate_timer(&mut self, i: usize) {
+        self.tim_events.invalidate(1 << i);
+        self.irq_dirty |= if i == 0 { 3 } else { 2 << i };
+    }
+    fn invalidate_usart(&mut self, i: usize) {
+        self.usart_events.invalidate(1 << i);
+        self.irq_dirty |= 1 << (10 + i);
+    }
+    fn timer_irq(&self, i: usize) -> bool {
+        match i {
+            0 => {
+                self.tim[0].break_irq()
+                    || self.tim[0].update_irq()
+                    || self.tim[0].trigger_commutation_irq()
+            }
+            1 => self.tim[0].compare_irq(),
+            _ => self.tim[i - 1].irq(),
+        }
+    }
     pub fn timer_irq_lines(&self) -> [bool; 10] {
-        [
-            self.tim[0].break_irq()
-                || self.tim[0].update_irq()
-                || self.tim[0].trigger_commutation_irq(),
-            self.tim[0].compare_irq(),
-            self.tim[1].irq(),
-            self.tim[2].irq(),
-            self.tim[3].irq(),
-            self.tim[4].irq(),
-            self.tim[5].irq(),
-            self.tim[6].irq(),
-            self.tim[7].irq(),
-            self.tim[8].irq(),
-        ]
+        std::array::from_fn(|i| self.timer_irq(i))
+    }
+    // ARMv6-M needs all asserted levels again after a pending bit is cleared.
+    pub(crate) fn interrupt_levels(&mut self) -> u32 {
+        let dirty = std::mem::take(&mut self.irq_dirty);
+        if dirty != 0 {
+            let mut levels = self.irq_levels;
+            mimop_stm32_common::boundary::sample_lines(
+                &[
+                    13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 9, 10, 11,
+                ],
+                dirty,
+                0,
+                |i| match i {
+                    0..=9 => self.timer_irq(i),
+                    10..=12 => self.usart[i - 10].irq_line(),
+                    13 => self.dma.irq(0),
+                    14 => self.dma.irq(1) || self.dma.irq(2),
+                    _ => (3..7).any(|ch| self.dma.irq(ch)),
+                },
+                |irq, high| levels = (levels & !(1 << irq)) | (u32::from(high) << irq),
+            );
+            self.irq_levels = levels;
+        }
+        self.irq_levels | self.serial_irq_levels()
     }
     fn tim_read(&mut self, i: usize, off: u32) -> u32 {
         if off >= 0x50 {
@@ -879,6 +936,7 @@ impl Stm32g071Bus {
             // Counter polling preserves absolute deadlines until a phase or flag changes.
             let (value, changed) = self.tim[i].read_with_change(off, self.tick);
             if changed {
+                self.invalidate_timer(i);
                 self.next_due.set(None);
             }
             value | self.tim_g0_bits(i, off)
@@ -1064,7 +1122,10 @@ impl Stm32g071Bus {
                 let u = UsartId::ALL[i];
                 let (gate, bit) = u.gate();
                 let v = if self.rcc.gate(gate, bit) {
-                    self.usart[i].read(o & !3, self.tick)
+                    {
+                        self.invalidate_usart(i);
+                        self.usart[i].read(o & !3, self.tick)
+                    }
                 } else {
                     0
                 };
@@ -1196,6 +1257,7 @@ impl Stm32g071Bus {
                     if let Some((i, ch)) = self.adc_timer()
                         && old != Some((i, ch))
                     {
+                        self.invalidate_timer(i);
                         self.tim[i].sync(self.tick);
                     }
                     if let Some(reason) = self.adc.unsupported() {
@@ -1205,6 +1267,7 @@ impl Stm32g071Bus {
                 }
             }
             Target::Rcc(o) => {
+                self.invalidate_event_cache();
                 self.serial.sync(self.tick);
                 let old = self.rcc.read(o & !3);
                 self.rcc.write(o & !3, shifted, lanes);
@@ -1362,6 +1425,7 @@ impl Stm32g071Bus {
                 let u = UsartId::ALL[i];
                 let (g, b) = u.gate();
                 if self.rcc.gate(g, b) {
+                    self.invalidate_usart(i);
                     self.usart[i].write(o & !3, shifted, lanes, self.tick);
                     if let Some(s) = self.usart[i].unsupported() {
                         self.attention
@@ -1370,6 +1434,7 @@ impl Stm32g071Bus {
                 }
             }
             Target::Tim(i, o) => {
+                self.invalidate_timer(i);
                 let id = TimId::ALL[i];
                 let (g, b) = id.gate();
                 if self.rcc.gate(g, b) {
@@ -1464,6 +1529,7 @@ impl Stm32g071Bus {
                 self.serial.select(&self.gpio);
             }
             Target::Dma(o) => {
+                self.dma_irq_dirty();
                 if self.rcc.gate(rcc::reg::AHBENR, 0)
                     && let Some(ch) = self.dma.write(o & !3, shifted, lanes)
                 {
@@ -1828,7 +1894,9 @@ impl ChannelDmaPort<7> for Stm32g071Bus {
         self.write_access(address, width, value)
             .map_err(|_| DmaPortError)
     }
-    fn dma_irq_dirty(&mut self) {}
+    fn dma_irq_dirty(&mut self) {
+        self.irq_dirty |= 7 << 13;
+    }
     fn transfer_complete(&mut self, _: usize, _: usize) {}
 }
 

@@ -14,9 +14,11 @@ pub(super) struct SerialBuses {
     spi: [spi::Spi; 2],
     i2c: [i2c::I2c; 2],
     #[serde(skip)]
-    pub(super) deadline: Option<Tick>,
+    pub(super) events: mimop_stm32_common::boundary::Deadlines<4>,
     #[serde(skip)]
-    irq_levels: Option<u32>,
+    irq_levels: u32,
+    #[serde(skip)]
+    dirty: u8,
     #[serde(skip)]
     pub(super) has_routes: bool,
     #[serde(skip)]
@@ -57,8 +59,9 @@ impl SerialBuses {
         Self {
             spi: SpiId::ALL.map(spi::Spi::new),
             i2c: Default::default(),
-            deadline: None,
-            irq_levels: None,
+            events: Default::default(),
+            irq_levels: 0,
+            dirty: 15,
             cs: Default::default(),
             has_routes: false,
             spi_ports: Default::default(),
@@ -87,16 +90,18 @@ impl SerialBuses {
             .or_else(|| I2cId::ALL.into_iter().find(|id| id.base() == base).map(I2c))
     }
     fn refresh_deadline(&mut self) {
-        self.deadline = self
-            .spi
-            .iter()
-            .filter_map(spi::Spi::next_event)
-            .chain(self.i2c.iter().filter_map(i2c::I2c::next_event))
-            .min();
-        self.irq_levels = None;
+        self.events.invalidate_all();
+        self.events.refresh(|i| {
+            if i < 2 {
+                self.spi[i].next_event()
+            } else {
+                self.i2c[i - 2].next_event()
+            }
+        });
+        self.dirty = 15;
     }
     pub(super) fn sync(&mut self, now: Tick) {
-        if self.deadline.is_none_or(|t| t > now) {
+        if self.events.next().is_none_or(|t| t > now) {
             return;
         }
         for (s, p) in self.spi.iter_mut().zip(&mut self.spi_ports) {
@@ -315,30 +320,27 @@ impl Stm32g071Bus {
     }
     // ARMv6-M NVIC stores pending bits but does not retain input levels.
     pub(crate) fn serial_irq_levels(&mut self) -> u32 {
-        if let Some(levels) = self.serial.irq_levels {
-            return levels;
+        let mut dirty = std::mem::take(&mut self.serial.dirty);
+        while dirty != 0 {
+            let i = dirty.trailing_zeros() as usize;
+            dirty &= dirty - 1;
+            let (irq, high) = if i < 2 {
+                let id = SpiId::ALL[i];
+                (
+                    id.irq(),
+                    Spi(id).enabled(&self.rcc) && self.serial.spi[i].irq_line(),
+                )
+            } else {
+                let id = I2cId::ALL[i - 2];
+                (
+                    id.irq(),
+                    I2c(id).enabled(&self.rcc) && self.serial.i2c[i - 2].irq_line(),
+                )
+            };
+            self.serial.irq_levels =
+                (self.serial.irq_levels & !(1 << irq)) | (u32::from(high) << irq);
         }
-        let levels = self
-            .serial_irqs()
-            .fold(0, |bits, (irq, high)| bits | (u32::from(high) << irq));
-        self.serial.irq_levels = Some(levels);
-        levels
-    }
-    fn serial_irqs(&self) -> impl Iterator<Item = (u8, bool)> + '_ {
-        I2cId::ALL
-            .into_iter()
-            .map(|id| {
-                (
-                    id.irq(),
-                    I2c(id).enabled(&self.rcc) && self.serial.i2c[id.index()].irq_line(),
-                )
-            })
-            .chain(SpiId::ALL.into_iter().map(|id| {
-                (
-                    id.irq(),
-                    Spi(id).enabled(&self.rcc) && self.serial.spi[id.index()].irq_line(),
-                )
-            }))
+        self.serial.irq_levels
     }
     pub(super) fn serial_access(
         &mut self,
@@ -348,7 +350,12 @@ impl Stm32g071Bus {
         value: Option<u32>,
     ) -> u32 {
         let result = self.access_register(id, o, lanes, value);
-        self.serial.refresh_deadline();
+        let (i, due) = match id {
+            Spi(id) => (id.index(), self.serial.spi[id.index()].next_event()),
+            I2c(id) => (2 + id.index(), self.serial.i2c[id.index()].next_event()),
+        };
+        self.serial.events.update(i, due);
+        self.serial.dirty |= 1 << i;
         result
     }
     fn access_register(&mut self, id: Serial, o: u32, lanes: u32, value: Option<u32>) -> u32 {

@@ -926,7 +926,7 @@ impl Stm32g071System {
         if std::mem::take(&mut self.bus.programmer.changed) {
             self.cache.invalidate_all();
         }
-        let mut levels = self.bus.serial_irq_levels();
+        let mut levels = self.bus.interrupt_levels();
         while levels != 0 {
             let irq = levels.trailing_zeros() as u8;
             levels &= levels - 1;
@@ -941,30 +941,6 @@ impl Stm32g071System {
             let irq = [5, 6, 7][i];
             if line && !self.scs.nvic.is_active(irq) {
                 self.scs.nvic.set_pending(irq);
-            }
-        }
-        for (i, line) in self.bus.irq_lines().into_iter().enumerate() {
-            let irq = [27, 28, 29][i];
-            if line && !self.scs.nvic.is_active(irq) {
-                self.scs.nvic.set_pending(irq);
-            }
-        }
-        for (i, line) in self.bus.timer_irq_lines().into_iter().enumerate() {
-            let irq = (13 + i) as u8;
-            if line && !self.scs.nvic.is_active(irq) {
-                self.scs.nvic.set_pending(irq);
-            }
-        }
-        for i in 0..7 {
-            let irq = if i == 0 {
-                9
-            } else if i < 3 {
-                10
-            } else {
-                11
-            };
-            if self.bus.dma.irq(i) && !self.scs.nvic.is_active(irq) {
-                self.scs.nvic.set_pending(irq)
             }
         }
         self.scs.nvic.clear_latch_dropped();
