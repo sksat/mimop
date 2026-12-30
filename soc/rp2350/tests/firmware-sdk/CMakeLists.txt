@@ -101,3 +101,10 @@ endforeach()
 
 add_executable(bootsel_irq EXCLUDE_FROM_ALL bootsel_irq.c)
 target_link_libraries(bootsel_irq pico_stdlib hardware_irq)
+
+add_executable(dormant_pin EXCLUDE_FROM_ALL dormant_pin.c)
+target_link_libraries(dormant_pin pico_stdlib hardware_clocks hardware_pll hardware_xosc)
+if(PICO_RP2040)
+    add_executable(rtc_alarm EXCLUDE_FROM_ALL "${PICO_EXAMPLES_PATH}/rtc/rtc_alarm/rtc_alarm.c")
+    target_link_libraries(rtc_alarm pico_stdlib hardware_rtc)
+endif()

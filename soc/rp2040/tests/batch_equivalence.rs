@@ -7366,3 +7366,25 @@ proptest! {
  assert_eq!(s.periph.timer.debug_read(s.current_tick,0x28),0);
  }
 }
+
+#[test]
+fn dormant_restore_pin_restart(){
+ let mut s=parked_loop();
+ s.write_io_bank0(0x40014160,0x800);
+ s.set_gpio_input(0);
+ let x=&mut s.periph.xosc;
+ x.write(12,1,WriteKind::Normal,0);
+ x.write(0,0xfabaa0,WriteKind::Normal,0);
+ x.write(8,0x636f6d61,WriteKind::Normal,0);
+ s.run_until(Tick(5000));
+ assert!(s.is_dormant());
+ assert_eq!(s.current_tick,Tick(5000));
+ let mut s=s.fork().unwrap();
+ s.set_gpio_input(4);
+ s.run_until(Tick(7666));
+ assert!(!s.periph.xosc.stable(7666));
+ s.run_until(Tick(7668));
+ assert!(s.periph.xosc.stable(7668));
+ assert!(!s.is_dormant());
+ assert_eq!(s.periph.timer.debug_read(s.current_tick,0x28),0);
+}
