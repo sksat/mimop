@@ -20,12 +20,14 @@ impl Stm32l476Bus {
             1 => StopMode::Stop1,
             2 if cr & LPR != 0 => return Err("unsupported STM32L476 Stop2 while LPR is set"),
             2 => StopMode::Stop2,
+            3 if self.iwdg.running => StopMode::Standby,
             3 => return Err("unsupported STM32L476 low-power mode Standby"),
             _ => return Err("unsupported STM32L476 low-power mode Shutdown"),
         };
         self.sync(self.now);
         self.rcc.stop_sai();
         self.power = PowerState::Stop { mode };
+        self.sync_watchdogs(self.now);
         self.refresh_serial();
         self.deadline.set(None);
         Ok(())
@@ -35,6 +37,7 @@ impl Stm32l476Bus {
         self.power = PowerState::Run;
         if stopped {
             self.rcc.wake();
+            self.sync_watchdogs(self.now);
             self.dirty.rcc = true;
             self.refresh_serial();
             self.deadline.set(None);
@@ -45,6 +48,9 @@ impl Stm32l476Bus {
         let PowerState::Stop { mode } = self.power else {
             return false;
         };
+        if mode == StopMode::Standby {
+            return false;
+        }
         let (en, b) = id.gate();
         (id == UsartId::Lpuart1 || mode != StopMode::Stop2)
             && self.rcc.gate(en, b)
@@ -81,6 +87,7 @@ impl Stm32l476Bus {
             .iter()
             .filter(|u| self.listening(u.id()))
             .filter_map(Usart::next_event)
+            .chain(self.iwdg.deadline().map(Tick))
             .chain(self.rcc.stop_deadline())
             .min()
     }
@@ -108,6 +115,7 @@ impl Stm32l476Bus {
         }
         self.now = now;
         self.rcc.skip_stop(now);
+        self.sync_watchdogs(now);
         if crystal_ready {
             self.refresh_serial();
         }

@@ -4,7 +4,7 @@ use mimop_stm32h743::system::Stm32h743System;
 
 #[test]
 fn default_payload_hash() {
-    assert_eq!(mimop_stm32h743::state::STM32H743_STATE_SCHEMA_VERSION, 16);
+    assert_eq!(mimop_stm32h743::state::STM32H743_STATE_SCHEMA_VERSION, 17);
     let bytes = Stm32h743System::new(None).save_state().unwrap();
     let payload = state_payload_bytes(&bytes).unwrap();
     let hash = firmware_fingerprint(&payload)
@@ -12,14 +12,14 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "594f489c193707ce3571658a99d217f22335043193a34d3074b3344ee9a1eef7",
+        hash, "2796dd0fcb2bc68898b2cec4b90a68460ab8b6b6507bd58a55aa22241bfb1e09",
         "Review schema compatibility and bump STM32H743_STATE_SCHEMA_VERSION for layout changes."
     );
 }
 
 #[test]
 fn exercised_payload_hash() {
-    assert_eq!(mimop_stm32h743::state::STM32H743_STATE_SCHEMA_VERSION, 16);
+    assert_eq!(mimop_stm32h743::state::STM32H743_STATE_SCHEMA_VERSION, 17);
     let mut system = Stm32h743System::new(None);
     let mut flash = [0xff; 0x100];
     flash[..4].copy_from_slice(&0x2000_5000u32.to_le_bytes());
@@ -34,7 +34,7 @@ fn exercised_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "c397dd163701dc0457cbab8cb8a4ec2deb4853d6c9b218a684c6f09c1edbb89a",
+        hash, "eeaf80656370999dbd9412460faea59f0dc5a9ddb3f64d00e74a71646b713c49",
         "Review schema compatibility and bump STM32H743_STATE_SCHEMA_VERSION for layout changes."
     );
 }
@@ -55,7 +55,7 @@ fn rejects_schema_thirteen_before_decoding_payload() {
     assert!(matches!(
         Stm32h743System::new(None).restore_state(&bytes),
         Err(StateError::SchemaMismatch {
-            expected: 16,
+            expected: 17,
             actual: 13
         })
     ));

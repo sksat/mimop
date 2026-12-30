@@ -274,6 +274,18 @@ impl Stm32h743System {
     /// Execute through the limit or a halt. A flash stall retires atomically
     /// and may advance past the requested tick.
     pub fn run_until(&mut self, limit: Tick) {
+        if self.debug.halted() {
+            while self.tick < limit && self.halt.is_none() {
+                self.bus.debug_watchdogs(self.tick, true);
+                let end = self.bus.next_event().unwrap_or(limit).min(limit);
+                self.tick = end;
+                self.bus.advance_to(end);
+                self.sample_irq_lines(self.cpu.pc());
+            }
+            self.bus.debug_watchdogs(self.tick, false);
+            return;
+        }
+
         self.run_until_mode::<false>(limit);
     }
     fn run_until_mode<const DEBUG: bool>(&mut self, limit: Tick) {

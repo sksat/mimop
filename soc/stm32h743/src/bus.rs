@@ -128,6 +128,8 @@ pub struct Stm32h743Bus {
     pub(crate) fmc: fmc::Fmc,
     pub(crate) rng: rng::Rng,
     rcc: Rcc,
+    #[serde(skip)]
+    debug_hold: bool,
     pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
     pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
     pwr: Pwr,
@@ -263,6 +265,7 @@ impl Stm32h743Bus {
             qspi: Box::default(),
             security: (config.part == crate::Part::H753).then(Box::default),
             rng: Default::default(),
+            debug_hold: false,
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::H7),
             wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::H7),
             rcc,
@@ -611,26 +614,53 @@ impl Stm32h743Bus {
         self.sync_watchdogs(self.now);
         self.wwdg.write(off, v, lanes);
     }
+    pub(crate) fn debug_watchdogs(&mut self, at: Tick, hold: bool) {
+        self.debug_hold = hold;
+        self.sync_watchdogs(at);
+    }
     fn sync_watchdogs(&mut self, at: Tick) {
-        let pclk = if self.wwdg_enabled() {
+        const DBG_IWDG_STOP: u32 = 1 << 18;
+        const DBG_WWDG_STOP: u32 = 1 << 6;
+        let mut freeze_i = self.debug_hold && self.dbg.read(0x54).unwrap() & DBG_IWDG_STOP != 0;
+        let freeze_w = self.debug_hold && self.dbg.read(0x34).unwrap() & DBG_WWDG_STOP != 0
+            || self.power.deep();
+        if self.power.deep() {
+            const IWDG_STOP: u32 = 1 << 17;
+            const IWDG_STDBY: u32 = 1 << 18;
+            let bit = if self.power == PowerState::Standby {
+                IWDG_STDBY
+            } else {
+                IWDG_STOP
+            };
+            freeze_i |= self.flash_if.watchdog_options() & bit == 0;
+        }
+
+        let pclk = if !freeze_w && self.wwdg_enabled() {
             self.rcc.clocks().pclk3_hz
         } else {
             0
         };
         self.wwdg.clock(at.0, self.rcc.clocks().cpu_hz, pclk);
 
-        self.iwdg.clock(at.0, self.rcc.clocks().cpu_hz);
+        if self.iwdg.running || self.iwdg.read(mimop_st_ip::iwdg::SR) != 0 {
+            self.iwdg.clock(
+                at.0,
+                if freeze_i {
+                    0
+                } else {
+                    self.rcc.clocks().cpu_hz
+                },
+            );
+        }
         if self.iwdg.running {
             self.rcc.force_lsi();
         }
         self.deadline.set(None);
     }
     fn write_iwdg(&mut self, off: u32, v: u32, lanes: u32) {
-        self.sync_watchdogs(self.now);
+        self.iwdg.sync(self.now.0);
         self.iwdg.write(off, v, lanes);
-        if self.iwdg.running {
-            self.rcc.force_lsi();
-        }
+        self.sync_watchdogs(self.now);
     }
     #[inline]
     pub(crate) fn attention_pending(&self) -> bool {

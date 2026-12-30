@@ -312,6 +312,18 @@ impl<C: F4Chip> Stm32f4System<C> {
     }
     /// Execute instructions through a shared CPU bus until the limit or a halt.
     pub fn run_until(&mut self, limit: Tick) {
+        if self.debug.halted() {
+            while self.tick < limit && self.halt.is_none() {
+                self.bus.debug_watchdogs(self.tick, true);
+                let end = self.bus.next_event().unwrap_or(limit).min(limit);
+                self.tick = end;
+                self.bus.set_now(end);
+                self.sample_irq_lines();
+            }
+            self.bus.debug_watchdogs(self.tick, false);
+            return;
+        }
+
         self.run_until_mode::<false>(limit);
     }
     fn run_until_mode<const DEBUG: bool>(&mut self, limit: Tick) {
@@ -1124,6 +1136,8 @@ impl<C: F4Chip> Stm32f4System<C> {
         }
         let mut bus = bus.clone();
         bus.canonicalize_state();
+        bus.iwdg.sync(self.tick.0);
+        bus.wwdg.sync(self.tick.0);
         Ok(crate::state::Stm32f4State {
             cpu: cpu.clone(),
             bus,

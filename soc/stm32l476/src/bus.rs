@@ -37,11 +37,14 @@ pub struct Stm32l476Bus {
     pub(crate) sram: Vec<u8>,
     now: Tick,
     rcc: Rcc,
+    #[serde(skip)]
+    debug_hold: bool,
     pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
     pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
     adc: crate::adc::Adc,
     pub(crate) pwr: Pwr,
     pub(crate) acr: u32,
+    watchdog_options: u32,
     dbg: [u32; 4],
     gpio: [GpioPort; 8],
     pub(crate) ascr: [u16; 8],
@@ -123,11 +126,13 @@ impl Stm32l476Bus {
             flash: vec![255; m::FLASH_SIZE as usize],
             sram: vec![0; m::SRAM_SIZE as usize],
             now: Tick(0),
+            debug_hold: false,
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::L4),
             wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::L4),
             rcc,
             pwr: Pwr::default(),
             acr: 0x600,
+            watchdog_options: 3 << 17,
             dbg: [0; 4],
             gpio: PortId::ALL.map(GpioPort::new),
             ascr: [0; 8],
@@ -160,6 +165,7 @@ impl Stm32l476Bus {
         cause: mimop_st_ip::ResetCause,
     ) -> Self {
         let mut bus = Self::with_oscillators(lse_present, self.rcc.hse_hz);
+        bus.watchdog_options = self.watchdog_options;
         bus.adc.reset(now);
         bus.adc.inputs = self.adc.inputs;
         bus.rcc.inherit(&self.rcc, cause);
@@ -389,6 +395,10 @@ impl Stm32l476Bus {
     pub(crate) fn push_op_limits(&mut self, violations: Vec<(String, String)>) {
         self.attention.extend_op_limits(violations);
     }
+    /// Configure FLASH_OPTR.IWDG_STOP and IWDG_STDBY before entering deep sleep.
+    pub fn set_watchdog_options(&mut self, stop: bool, standby: bool) {
+        self.watchdog_options = (u32::from(stop) << 17) | (u32::from(standby) << 18);
+    }
     fn wwdg_enabled(&self) -> bool {
         const WWDGEN: u32 = 1 << 11;
         self.rcc.read(crate::rcc::reg::APB1ENR1) & WWDGEN != 0
@@ -409,26 +419,51 @@ impl Stm32l476Bus {
         self.sync_watchdogs(self.now);
         self.wwdg.write(off, v, lanes);
     }
+    pub(crate) fn debug_watchdogs(&mut self, at: Tick, hold: bool) {
+        self.debug_hold = hold;
+        self.sync_watchdogs(at);
+    }
     fn sync_watchdogs(&mut self, at: Tick) {
-        let pclk = if self.wwdg_enabled() {
+        const DBG_IWDG_STOP: u32 = 1 << 12;
+        const DBG_WWDG_STOP: u32 = 1 << 11;
+        let mut freeze_i = self.debug_hold && self.dbg[1] & DBG_IWDG_STOP != 0;
+        let freeze_w = self.debug_hold && self.dbg[1] & DBG_WWDG_STOP != 0 || self.power.stopped();
+        if self.power.stopped() {
+            const IWDG_STOP: u32 = 1 << 17;
+            const IWDG_STDBY: u32 = 1 << 18;
+            let bit = if matches!(
+                self.power,
+                PowerState::Stop {
+                    mode: crate::sleep::StopMode::Standby
+                }
+            ) {
+                IWDG_STDBY
+            } else {
+                IWDG_STOP
+            };
+            freeze_i |= self.watchdog_options & bit == 0;
+        }
+
+        let pclk = if !freeze_w && self.wwdg_enabled() {
             self.rcc.pclk1_hz()
         } else {
             0
         };
         self.wwdg.clock(at.0, self.rcc.hclk_hz(), pclk);
 
-        self.iwdg.clock(at.0, self.rcc.hclk_hz());
+        if self.iwdg.running || self.iwdg.read(mimop_st_ip::iwdg::SR) != 0 {
+            self.iwdg
+                .clock(at.0, if freeze_i { 0 } else { self.rcc.hclk_hz() });
+        }
         if self.iwdg.running {
             self.rcc.force_lsi();
         }
         self.deadline.set(None);
     }
     fn write_iwdg(&mut self, off: u32, v: u32, lanes: u32) {
-        self.sync_watchdogs(self.now);
+        self.iwdg.sync(self.now.0);
         self.iwdg.write(off, v, lanes);
-        if self.iwdg.running {
-            self.rcc.force_lsi();
-        }
+        self.sync_watchdogs(self.now);
     }
     #[inline]
     pub(crate) fn attention_pending(&self) -> bool {

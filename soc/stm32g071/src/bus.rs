@@ -75,6 +75,8 @@ pub struct Stm32g071Bus {
     flash: Vec<u8>,
     sram: Vec<u8>,
     pub rcc: Rcc,
+    #[serde(skip)]
+    debug_hold: bool,
     pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
     pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
     pub gpio: [GpioPort; 5],
@@ -291,6 +293,7 @@ impl Stm32g071Bus {
         let mut bus = Self {
             flash: vec![0xff; m::FLASH_SIZE],
             sram: vec![0; m::SRAM_SIZE],
+            debug_hold: false,
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::G0),
             wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::G0),
             rcc: Rcc::new(hse_hz),
@@ -486,26 +489,36 @@ impl Stm32g071Bus {
         self.sync_watchdogs(self.tick);
         self.wwdg.write(off, v, lanes);
     }
+    pub(crate) fn debug_watchdogs(&mut self, at: Tick, hold: bool) {
+        self.debug_hold = hold;
+        self.sync_watchdogs(at);
+    }
     fn sync_watchdogs(&mut self, at: Tick) {
-        let pclk = if self.wwdg_enabled() {
+        const DBG_IWDG_STOP: u32 = 1 << 12;
+        const DBG_WWDG_STOP: u32 = 1 << 11;
+        let freeze_i = self.debug_hold && self.dbgmcu[2] & DBG_IWDG_STOP != 0;
+        let freeze_w = self.debug_hold && self.dbgmcu[2] & DBG_WWDG_STOP != 0;
+
+        let pclk = if !freeze_w && self.wwdg_enabled() {
             self.rcc.pclk_hz()
         } else {
             0
         };
         self.wwdg.clock(at.0, self.rcc.hclk_hz(), pclk);
 
-        self.iwdg.clock(at.0, self.rcc.hclk_hz());
+        if self.iwdg.running || self.iwdg.read(mimop_st_ip::iwdg::SR) != 0 {
+            self.iwdg
+                .clock(at.0, if freeze_i { 0 } else { self.rcc.hclk_hz() });
+        }
         if self.iwdg.running {
             self.rcc.force_lsi();
         }
         self.next_due.set(None);
     }
     fn write_iwdg(&mut self, off: u32, v: u32, lanes: u32) {
-        self.sync_watchdogs(self.tick);
+        self.iwdg.sync(self.tick.0);
         self.iwdg.write(off, v, lanes);
-        if self.iwdg.running {
-            self.rcc.force_lsi();
-        }
+        self.sync_watchdogs(self.tick);
     }
     #[inline]
     pub(crate) fn attention_pending(&self) -> bool {

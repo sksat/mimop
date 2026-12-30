@@ -96,6 +96,7 @@ impl Stm32h743Bus {
                 .iter()
                 .filter(|u| u.stop_mode())
                 .filter_map(Usart::next_event)
+                .chain(self.iwdg.deadline().map(Tick))
                 .min();
             if self.power == PowerState::StopRunD3 {
                 t = t.into_iter().chain(self.d3_peripheral_deadline()).min();
@@ -104,7 +105,7 @@ impl Stm32h743Bus {
             return t;
         }
         if self.power.deep() {
-            return None;
+            return self.iwdg.deadline().map(Tick);
         }
         let t = self
             .usart

@@ -30,6 +30,7 @@ const CR: u32 = 0x0c;
 const SR: u32 = 0x10;
 const CCR: u32 = 0x14;
 const OPTCR: u32 = 0x18;
+const IWDG_FZ: u32 = 3 << 17;
 const OPTSR_CUR: u32 = 0x1c;
 const OPTSR_PRG: u32 = 0x20;
 const OPTCCR: u32 = 0x24;
@@ -121,6 +122,7 @@ struct Controller {
     banks: [Bank; 2],
     opt: Key,
     pending: Option<(Tick, [u32; 2])>,
+    watchdog_options: u32,
     opts: [u32; 2],
     protection: [[u32; 2]; 2],
     #[serde(skip)]
@@ -133,6 +135,7 @@ impl Default for Controller {
             banks: Default::default(),
             opt: Key::Locked,
             pending: None,
+            watchdog_options: IWDG_FZ,
             opts: [0x6aad0, 0x1ff00800],
             protection: [[0xfff; 2]; 2],
             stall: 0,
@@ -155,7 +158,11 @@ impl Controller {
                     0
                 }
             }
-            OPTSR_CUR => 0x6aad0 | if self.pending.is_some() { OPT_BUSY } else { 0 },
+            OPTSR_CUR => {
+                (0x6aad0 & !IWDG_FZ)
+                    | self.watchdog_options
+                    | if self.pending.is_some() { OPT_BUSY } else { 0 }
+            }
             OPTSR_PRG => self.opts[0],
             PRAR_CUR | SCAR_CUR => 0xfff,
             PRAR_PRG => self.protection[i][0],
@@ -208,6 +215,7 @@ impl Controller {
             for (b, v) in self.banks.iter_mut().zip(w) {
                 b.wpsn = v;
             }
+            self.watchdog_options = self.opts[0] & IWDG_FZ;
             self.pending = None;
         }
     }
@@ -223,6 +231,8 @@ impl Controller {
         }
         *self = Self {
             banks: std::mem::take(&mut self.banks),
+            watchdog_options: self.watchdog_options,
+            opts: [(0x6aad0 & !IWDG_FZ) | self.watchdog_options, 0x1ff00800],
             ..Self::default()
         };
     }
@@ -284,7 +294,7 @@ impl Controller {
                     return Err(Error::Unsupported("FLASH_OPTCR SWAP_BANK"));
                 }
                 if v & OPTSTART != 0 {
-                    if self.opts[0] != 0x6aad0 {
+                    if (self.opts[0] ^ 0x6aad0) & !IWDG_FZ != 0 {
                         return Err(Error::Unsupported("FLASH_OPTSR_PRG"));
                     }
                     if self.opts[1] != 0x1ff00800 {
@@ -298,7 +308,9 @@ impl Controller {
                             return Err(Error::Unsupported("FLASH_SCAR_PRG"));
                         }
                     }
-                    if self.banks.iter().all(|b| b.prg == b.wpsn) {
+                    if self.opts[0] & IWDG_FZ == self.watchdog_options
+                        && self.banks.iter().all(|b| b.prg == b.wpsn)
+                    {
                         return Ok(());
                     }
                     // RM0433 §4.4 supplies no duration. Assume 100 ms for option programming.
@@ -422,6 +434,9 @@ impl FlashInterface {
     }
     pub(crate) fn check(&self, vos: usize, hclk: u32) -> Result<(), &'static str> {
         self.state.check(vos, hclk)
+    }
+    pub(crate) fn watchdog_options(&self) -> u32 {
+        self.state.watchdog_options
     }
     pub fn read(&self, offset: u32) -> Option<u32> {
         self.state.read(offset)

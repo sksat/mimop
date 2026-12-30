@@ -412,3 +412,25 @@ fn exception_entry_and_return_set_wfe_event_register() {
     assert!(s.step_one());
     assert!(s.is_sleeping());
 }
+
+#[test]
+fn iwdg_in_standby_resets() {
+    let mut s = deep(0xbf30, 3);
+    const KR: u32 = 0x4000_3000;
+    for (off, v) in [(0, 0xcccc), (0, 0x5555), (8, 3), (0, 0xaaaa)] {
+        s.cpu_write32(KR + off, v).unwrap();
+    }
+    s.run_until(Tick(50000));
+    assert_ne!(s.cpu_read32(RCC_BASE + 0x94).unwrap() & (1 << 29), 0);
+}
+
+#[test]
+fn option_byte_freezes_independent_watchdog_in_stop() {
+    let mut s = deep(0xbf30, 2);
+    s.bus_mut().set_watchdog_options(false, true);
+    for (off, v) in [(0, 0xcccc), (0, 0x5555), (8, 3), (0, 0xaaaa)] {
+        s.cpu_write32(IWDG_BASE + off, v).unwrap();
+    }
+    s.run_until(Tick(50000));
+    assert_eq!(s.cpu_read32(RCC_BASE + 0x94).unwrap() & (1 << 29), 0);
+}

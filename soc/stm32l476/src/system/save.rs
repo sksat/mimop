@@ -30,6 +30,8 @@ impl Stm32l476System {
         }
         let mut bus = bus.clone();
         bus.sync(*tick);
+        bus.iwdg.sync(self.tick.0);
+        bus.wwdg.sync(self.tick.0);
         // Poll proofs skip lazy SysTick reads. Canonicalize through the last retired
         // tick without clearing COUNTFLAG or consuming the next CPU write's edge.
         let mut scs = scs.clone();

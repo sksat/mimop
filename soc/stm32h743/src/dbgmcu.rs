@@ -1,4 +1,4 @@
-//! Freeze selections are inert until debug halt and the frozen peripherals exist.
+//! Debug freeze selections apply while virtual time advances under halting debug.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Default, Clone)]
 pub struct Dbgmcu([u32; 5]);
 impl Dbgmcu {

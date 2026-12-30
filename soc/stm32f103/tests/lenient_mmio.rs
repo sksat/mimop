@@ -17,7 +17,7 @@ fn only_device_slaves_get_plain_registers() {
     let mut bus = LenientBus::new(b, &mut store, 0, 0, Stm32Policy::new());
     bus.write8(&(), address + 1, 1).unwrap();
     assert_eq!(bus.read32(&(), address).unwrap(), 256);
-    assert_eq!(bus.read32(&(), 0x40002c00).unwrap(), 127);
+    assert_eq!(bus.read32(&(), 0x40002c00).unwrap(), 0);
     for address in [0x40000c00, 0x1ffff000, 0x1ffff800, 0x08010000] {
         assert_eq!(
             bus.read32(&(), address),

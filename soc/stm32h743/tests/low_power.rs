@@ -664,3 +664,14 @@ fn bdma_changes_clock_during_wfi() {
         assert!(run.save_state().unwrap() == step.save_state().unwrap());
     }
 }
+
+#[test]
+fn iwdg_in_standby_resets() {
+    let mut s = standby(0);
+    const KR: u32 = 0x5800_4800;
+    for (off, v) in [(0, 0xcccc), (0, 0x5555), (8, 3), (0, 0xaaaa)] {
+        s.cpu_write32(KR + off, v).unwrap();
+    }
+    s.run_until(Tick(50000));
+    assert_ne!(s.cpu_read32(R + 0xd0).unwrap() & (1 << 26), 0);
+}

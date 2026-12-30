@@ -13,3 +13,5 @@ const WWDGEN: u32 = 1 << 11;
 const WWDG: u32 = 0x4000_2c00;
 const WWDGRSTF: u32 = 1 << 30;
 const RCC_GCR: Option<u32> = None;
+const DBG_FREEZE: u32 = 0xe004_2004;
+const DBG_WWDG: u32 = 1 << 9;

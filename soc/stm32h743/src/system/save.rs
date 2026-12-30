@@ -30,6 +30,8 @@ impl Stm32h743System {
         }
         let mut bus = bus.clone();
         bus.canonicalize_state(*tick);
+        bus.iwdg.sync(self.tick.0);
+        bus.wwdg.sync(self.tick.0);
         Ok(crate::state::Stm32h743State {
             cpu: cpu.clone(),
             bus,

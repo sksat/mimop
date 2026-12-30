@@ -7,6 +7,7 @@ pub enum StopMode {
     Stop0,
     Stop1,
     Stop2,
+    Standby,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PowerState {

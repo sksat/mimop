@@ -29,3 +29,5 @@ fn h753_window_reset() {
     s.step_one();
     assert_ne!(s.bus_mut().read32(&(), RESET_FLAGS).unwrap() & WWDGRSTF, 0);
 }
+const DBG_FREEZE: u32 = 0x5c00_1034;
+const DBG_WWDG: u32 = 1 << 6;

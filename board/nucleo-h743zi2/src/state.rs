@@ -6,7 +6,7 @@ use mimop_core::{
 };
 use mimop_stm32h743::{state::Stm32h743State, system::Stm32h743System};
 
-const SCHEMA_VERSION: u32 = 16;
+const SCHEMA_VERSION: u32 = 17;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Mb1364State {
