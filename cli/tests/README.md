@@ -10,6 +10,7 @@ everything.
 | `zephyr` | [cases.toml](zephyr/cases.toml) | [zephyr-full.yml](../../.github/workflows/zephyr-full.yml) |
 | `fprime` | [cases.toml](fprime/cases.toml) | [fprime.yml](../../.github/workflows/fprime.yml) |
 | `tock`, `hubris` | [Tock](tock/cases.toml), [Hubris](hubris/cases.toml) | [tock-hubris.yml](../../.github/workflows/tock-hubris.yml) |
+| `c2a` | [c2a.rs](c2a.rs) | none, run it by hand |
 
 [DESIGN.md](../../DESIGN.md) (Japanese) explains what each suite checks and why.
 
@@ -58,6 +59,17 @@ The deployment in [fprime/deployment](fprime/deployment/) uses about 180 KB of f
 and 168 KB of RAM, which is 62% of the Pico's RAM. It has not run on a real board
 yet. It does not build for the H753, because ST's HAL and F Prime both define
 `HASH_DIGEST_LENGTH`.
+
+## C2A
+
+Replays two commands recorded from C2A DevTools and checks that C2A counts them and
+returns telemetry. Needs `arm-none-eabi-gcc` and CMake.
+
+```sh
+git submodule update --init third_party/monazite
+git -C third_party/monazite submodule update --init
+cargo test --release --locked -p mimop --test c2a -- --ignored
+```
 
 ## Tock and Hubris
 
