@@ -201,6 +201,9 @@ All crates in the workspace share one version and are released together.
 
 ### Fixed
 
+- On RP2040 and RP2350, writing an IO_BANK0 INTR alias clears only the
+  requested GPIO edges.
+
 - RP2040 and RP2350 now deliver PIO and PWM pin changes to SPI devices
   during batched runs. Recreate saved states for these chips and their boards
   with schema 14 for RP2040 and 15 for RP2350.

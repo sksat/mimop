@@ -138,6 +138,25 @@ fn gpio_irq_nonsecure_summary_and_line() {
 }
 
 #[test]
+fn intr_w1c_ignores_atomic_alias() {
+    for alias in [0x2000, 0x3000, 0x1000] {
+        // SET, CLR, XOR
+        const INTR: u32 = 0x4002_8230;
+        let mut s = f3_boot();
+        enable_pads(&mut s, &[0, 1]);
+        sysbus_write32(&mut s, GPIO_INTE, 0x88);
+        s.set_external_gpio_input(3);
+        assert_eq!(s.periph.io_bank0.read(INTR) & 0xcc, 0x88);
+        sysbus_write32(&mut s, INTR + alias, 8);
+        assert_eq!(
+            s.periph.io_bank0.read(INTR) & 0xcc,
+            0x80,
+            "alias {alias:#x}"
+        );
+    }
+}
+
+#[test]
 fn gpio_irq_same_tick_ack_and_output() {
     let mut s = gpio_sleep();
     sysbus_write32(&mut s, GPIO_INTE, 8);

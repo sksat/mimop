@@ -795,7 +795,8 @@ impl Peripherals {
     fn write_io(&mut self, addr: u32, value: u32, kind: WriteKind, now: u64) {
         // The SDK and Embassy acknowledge stale edges before arming INTE.
         // When sampling was idle the W1C must also establish the pad baseline.
-        if (0x4001_40f0..0x4001_4100).contains(&addr) && !self.io_bank0.irq_enabled() {
+        let intr = (0x4001_40f0..0x4001_4100).contains(&addr);
+        if intr && !self.io_bank0.irq_enabled() {
             let (out, oe) = gpio_sources(self);
             let (out, oe) = self.io_bank0.drive(out.into(), oe.into());
             let external = u64::from(self.sio.gpio.input());
@@ -803,7 +804,8 @@ impl Peripherals {
             self.io_bank0
                 .sample_with_uart(pads, external, now, [&self.uart0, &self.uart1]);
         }
-        let effective = if kind == WriteKind::Normal {
+        // RP2040 §2.19.6.1. INTR edges are W1C. As for DMA, aliases pass the mask through.
+        let effective = if intr || kind == WriteKind::Normal {
             value
         } else {
             kind.apply(self.io_bank0.read(addr), value)

@@ -121,6 +121,27 @@ fn gpio_irq_sleeping_output_edges() {
 }
 
 #[test]
+fn intr_w1c_ignores_atomic_alias() {
+    for alias in [0x2000, 0x3000, 0x1000] {
+        // SET, CLR, XOR
+        const INTR: u32 = 0x4001_40f0;
+        let mut s = Rp2040System::new();
+        s.write_io_bank0(GPIO_INTE, 0x88);
+        s.set_gpio_input(3);
+        assert_eq!(s.periph.io_bank0.read(INTR) & 0xcc, 0x88);
+        load_instructions(&mut s, 0x20000100, &[0x6008]); // STR r0,[r1]
+        s.core0.cpu.r[0] = 8;
+        s.core0.cpu.r[1] = INTR + alias;
+        s.step_one();
+        assert_eq!(
+            s.periph.io_bank0.read(INTR) & 0xcc,
+            0x80,
+            "alias {alias:#x}"
+        );
+    }
+}
+
+#[test]
 fn gpio_irq_same_tick_ack_and_output() {
     let mut s = gpio_sleep();
     s.write_io_bank0(GPIO_INTE, 8);
