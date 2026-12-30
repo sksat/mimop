@@ -32,7 +32,7 @@ pub struct TestRunnerArgs {
 
     #[command(flatten)]
     variant: VariantArgs,
-    /// Virtual duration (200ms, 1.5s) or absolute position (100tick). Default: 10s
+    /// When to end the run: virtual time, for example 200ms or 1.5s, or clock cycles since reset, for example 100000tick. Default: 10s
     #[arg(long, value_name = "TIME|Ntick")]
     timeout: Option<Limit>,
     /// RTT output mode (default: auto, when _SEGGER_RTT exists)

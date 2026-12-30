@@ -263,7 +263,8 @@ pub struct RunArgs {
     #[arg(long)]
     pub steps: Option<u64>,
 
-    /// Virtual duration from reset or restore (200ms, 1.5s) or absolute clock position (100tick).
+    /// When to end the run: virtual time since the start or the restore, for example 200ms or 1.5s,
+    /// or clock cycles since reset, for example 100000tick.
     /// Default: 100000 cycles, 10s with semihosting or a scenario.
     #[arg(long, value_name = "TIME|Ntick", conflicts_with = "gdb")]
     pub timeout: Option<Limit>,
