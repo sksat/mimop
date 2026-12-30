@@ -21,9 +21,10 @@ use mimop_st_ip::{
 };
 use spi_i2c::SerialBuses;
 
-// Only the three factory halfwords are decoded; intervening system memory stays unmapped.
-const FACTORY_CAL_BYTES: [u8; 36] = {
-    let mut bytes = [0; 36];
+// Only calibration and flash-size halfwords are decoded; intervening system memory stays unmapped.
+const FACTORY_CAL_BYTES: [u8; 58] = {
+    let mut bytes = [0; 58];
+    bytes[56] = 128;
     bytes[0] = 0xbf;
     bytes[1] = 0x03;
     bytes[2] = 0xe0;
@@ -932,6 +933,10 @@ impl Stm32g071Bus {
         }
         if let Some(o) = range(0x1fff_75a8, 4) {
             return Some(Target::Factory(o));
+        }
+        // RM0444, device electronic signature (KiB).
+        if let Some(o) = range(0x1fff_75e0, 2) {
+            return Some(Target::Factory(o + 56));
         }
         if let Some(o) = range(0x1fff_75ca, 2) {
             return Some(Target::Factory(o + 0x22));

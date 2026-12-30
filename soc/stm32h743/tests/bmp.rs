@@ -268,3 +268,11 @@ fn a_failed_system_returns_from_poll() {
         t.poll();
     }
 }
+#[test]
+fn locked_array_is_not_a_debug_patch() {
+    let mut t = target();
+    let a = 0x08004000;
+    let before = read(&mut t, 0, a);
+    let _ = t.write(0, a, &[0; 4]);
+    assert_eq!(read(&mut t, 0, a), before);
+}

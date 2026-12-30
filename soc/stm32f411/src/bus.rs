@@ -121,6 +121,7 @@ enum Target {
 
 #[derive(Clone, Copy)]
 enum PollRegister {
+    FlashStatus,
     TimSr(usize),
     TimCnt(usize),
     TimCr1(usize),
@@ -169,6 +170,9 @@ fn poll_register(target: Target) -> Option<PollRegister> {
             Some(PollRegister::Static)
         }
         Target::Pwr(o) if o & !3 == 4 => Some(PollRegister::Static),
+        Target::FlashIf(o) if o & !3 == crate::flash_interface::reg::SR => {
+            Some(PollRegister::FlashStatus)
+        }
         Target::FlashIf(o) if o & !3 == crate::flash_interface::reg::ACR => {
             Some(PollRegister::Static)
         }
@@ -494,6 +498,7 @@ impl<C: F4Chip> mimop_stm32_mainline::bus::PollBus for Stm32f4Bus<C> {
             PollRegister::Usart(i) => self.usart[i].next_event(),
             PollRegister::Dma => self.next_event(),
             PollRegister::AdcSr => self.adc.next_event(),
+            PollRegister::FlashStatus => self.flash_if.deadline(),
             PollRegister::GpioIdr(i) => self.timer_output_deadline_for_port(i),
             PollRegister::Static => None,
         };

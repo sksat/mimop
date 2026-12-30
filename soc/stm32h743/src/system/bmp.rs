@@ -1,11 +1,16 @@
 //! Target-local ARMv7-M debug fabric. Only CPU-visible SCS state belongs in snapshots.
 use super::Stm32h743System;
 mod rom;
+use mimop_bmp::Ap;
+use mimop_core::arm::core_debug::*;
+pub use mimop_stm32_mainline::bmp::{listen, listen_limited, run_bmp_server};
 use rom::{alias, component, view};
-mimop_stm32_mainline::stm32_bmp_target! { Stm32h743System,
-    const DPIDR: u32 = 0x6ba02477;
-    // Synthetic TARGETID using ST's JEP106 code and DBGMCU device 0x450. Revision unverified.
-    const TARGETID: u32 = 0x04500041;
+pub type Target = mimop_stm32_mainline::bmp::Target<Stm32h743System>;
+mimop_stm32_mainline::impl_bmp_machine! { [] Stm32h743System,7,0x450,
+ fn mapped(&mut self,ap:u8,a:u32)->Option<u32>{self.debug_ap_word(ap,a)}
+ fn view(ap:u8,a:u32)->(u8,u32){view(ap,a)}
+ fn alias(a:u32)->Option<u32>{alias(a)}
+ fn run(&mut self,end:mimop_core::time::Tick){self.run_until_clock_change(end)}
     fn ap(i: u8) -> Option<Ap> {
         // D3 reuses the system view without modelling domain isolation or a separate ROM.
         let (idr, base) = match i {
@@ -16,6 +21,8 @@ mimop_stm32_mainline::stm32_bmp_target! { Stm32h743System,
         Some(Ap { idr, base, cfg: 0 })
     }
 }
+const FP_COMP_LAST: u32 = FP_COMP_BASE + 28;
+const FP_CTRL_FIXED: u32 = 0x10000080;
 impl Stm32h743System {
     pub(super) fn debug_read_word(&mut self, a: u32) -> Option<u32> {
         let (ap, a) = view(0, a);

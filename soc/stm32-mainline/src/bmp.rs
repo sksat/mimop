@@ -1,34 +1,70 @@
-/// Define the STM32 debug target next to its private system state.
-#[macro_export]
-macro_rules! stm32_bmp_target {
-    ($system:ty, $($identity:tt)*) => {
-use mimop_bmp::{Ap, DapTarget};
+//! STM32 SWD target. Debugger-local registers are outside guest snapshots.
+pub use mimop_bmp::{Ap, DapTarget, serve};
 use mimop_core::{
     arm::core_debug::*,
     debug::{BreakpointId, DebugTarget, StopReason, arm_reg},
     time::Tick,
 };
 
+pub trait Machine: DebugTarget {
+    const DEVICE: u32;
+    const CORE: u32;
+    fn tick(&self) -> u64;
+    fn hz(&self) -> u32;
+    fn failed(&self) -> bool;
+    fn software_reset(&mut self) -> bool;
+    fn run(&mut self, end: Tick);
+    fn warnings(&self) -> Vec<String>;
+    fn mapped(&mut self, ap: u8, a: u32) -> Option<u32>;
+    fn bus_write(&mut self, a: u32, b: &[u8]) -> bool;
+    fn view(ap: u8, a: u32) -> (u8, u32) {
+        (ap, a)
+    }
+    fn alias(_: u32) -> Option<u32> {
+        None
+    }
+    fn ap(i: u8) -> Option<Ap> {
+        (i == 0).then_some(Ap {
+            idr: if Self::CORE == 0 {
+                0x04770031
+            } else {
+                0x24770011
+            },
+            base: 0xe00ff003,
+            cfg: 0,
+        })
+    }
+}
 const FP_COUNT: usize = 8;
 const FP_COMP_LAST: u32 = FP_COMP_BASE + 4 * (FP_COUNT as u32 - 1);
-const FP_REV2: u32 = 1 << 28;
-const FP_CTRL_FIXED: u32 = FP_REV2 | (FP_COUNT as u32) << 4;
+
 /// Ticks to run between checks of the debugger connection.
 const POLL_TICKS: u64 = 1000;
 const DEBUG_HALT: u32 = dhcsr::C_DEBUGEN | dhcsr::C_HALT;
 
-pub struct Target {
+pub struct Target<S> {
     limit: u64,
     deadline: Option<Box<dyn FnMut(u64, u64) -> u64>>,
-    system: $system,
+    system: S,
     regs: CoreDebugRegs,
     enabled: bool,
     comp: [u32; FP_COUNT],
     installed: Vec<BreakpointId>,
     dfsr: u32,
 }
-impl Target {
-    pub fn new(system: $system) -> Self {
+impl<S: Machine> Target<S> {
+    pub fn system(&self) -> &S {
+        &self.system
+    }
+    const COUNT: usize = match S::CORE {
+        0 => 4,
+        7 => 8,
+        _ => 6,
+    };
+    fn ctrl() -> u32 {
+        (Self::COUNT as u32) << 4 | if S::CORE == 7 { 1 << 28 } else { 0 }
+    }
+    pub fn new(system: S) -> Self {
         Self {
             system,
             limit: u64::MAX,
@@ -47,9 +83,9 @@ impl Target {
 
     fn reached_limit(&mut self) -> bool {
         if let Some(deadline) = &mut self.deadline {
-            self.limit = deadline(self.system.tick.0, u64::from(self.system.sys_clk_hz()));
+            self.limit = deadline(self.system.tick(), u64::from(self.system.hz()));
         }
-        self.system.tick.0 >= self.limit
+        self.system.tick() >= self.limit
     }
 
     fn sync(&mut self) {
@@ -58,11 +94,26 @@ impl Target {
             self.system.clear_breakpoint(id);
         }
         if self.enabled {
-            for c in self.comp {
-                if c & FP_COMP_ENABLE != 0
-                    && let Some(id) = self.system.set_breakpoint(c & !FP_COMP_ENABLE)
-                {
-                    self.installed.push(id)
+            // DDI0403 C1.11 and DDI0419 debug extension. Rev 1 selects halfwords.
+            for &c in &self.comp[..Self::COUNT] {
+                if c & 1 == 0 {
+                    continue;
+                }
+                for half in 0..2 {
+                    let addr = if S::CORE == 7 {
+                        if half != 0 {
+                            continue;
+                        }
+                        c & !1
+                    } else {
+                        if c & (1 << (30 + half)) == 0 {
+                            continue;
+                        }
+                        (c & 0x1ffffffc) | (half << 1)
+                    };
+                    if let Some(id) = self.system.set_breakpoint(addr) {
+                        self.installed.push(id)
+                    }
                 }
             }
         }
@@ -75,6 +126,9 @@ impl Target {
     fn transfer(&mut self, v: u32) {
         // ARMv7-M with FP uses seven REGSEL bits. Selector 20 packs four special registers.
         let reg = (v & dcrsr::REGSEL_FP_MASK) as u16;
+        if matches!(S::CORE, 0 | 3) && reg > 20 {
+            return;
+        }
         let write = matches!(self.regs.write_dcrsr(v), DcrsrAction::WriteReg { .. });
         let data = self.regs.read_dcrdr();
         let mut result = 0;
@@ -95,26 +149,35 @@ impl Target {
         }
     }
     fn word(&mut self, ap: u8, a: u32) -> Option<u32> {
-        let (ap, a) = view(ap, a);
+        let (ap, a) = S::view(ap, a);
         if ap == 2 {
-            return self.system.debug_ap_word(ap, a);
+            return self.system.mapped(ap, a);
         }
         Some(match a {
             DHCSR_ADDR => self
                 .regs
                 .read_dhcsr(DebugTarget::is_halted(&self.system, 0), false),
             DCRDR_ADDR => self.regs.read_dcrdr(),
-            DEMCR_ADDR => self.regs.read_demcr() & !DEMCR_TRCENA | self.system.scs.read(a).ok()?,
+            DEMCR_ADDR => {
+                self.regs.read_demcr() & !DEMCR_TRCENA
+                    | if S::CORE == 0 {
+                        0
+                    } else {
+                        self.system.mapped(ap, a).unwrap_or(0) & DEMCR_TRCENA
+                    }
+            }
             DFSR_ADDR => self.dfsr,
-            FP_CTRL_ADDR => FP_CTRL_FIXED | self.enabled as u32,
-            FP_COMP_BASE..=FP_COMP_LAST => self.comp[((a - FP_COMP_BASE) / 4) as usize],
-            _ => return self.system.debug_ap_word(ap, a),
+            FP_CTRL_ADDR => Self::ctrl() | self.enabled as u32,
+            FP_COMP_BASE..=FP_COMP_LAST if (a - FP_COMP_BASE) / 4 < Self::COUNT as u32 => {
+                self.comp[((a - FP_COMP_BASE) / 4) as usize]
+            }
+            _ => return self.system.mapped(ap, a),
         })
     }
     fn store(&mut self, ap: u8, a: u32, v: u32) -> bool {
-        let (ap, a) = view(ap, a);
+        let (ap, a) = S::view(ap, a);
         if ap == 2 {
-            return alias(a).is_some_and(|addr| self.system.cpu_write32(addr, v).is_ok());
+            return S::alias(a).is_some_and(|addr| self.system.bus_write(addr, &v.to_le_bytes()));
         }
         match a {
             DHCSR_ADDR if v & DHCSR_DBGKEY_MASK == DHCSR_DBGKEY => {
@@ -135,16 +198,17 @@ impl Target {
             DCRDR_ADDR => self.regs.write_dcrdr(v),
             DEMCR_ADDR => {
                 self.regs.write_demcr(v);
-                return self.system.scs.write_at(a, v, self.system.tick.0).is_ok();
+                return S::CORE == 0 || self.system.bus_write(a, &v.to_le_bytes());
             }
             DFSR_ADDR => self.dfsr &= !v,
             AIRCR_ADDR if v & 0xffff_0000 == AIRCR_VECTKEY && v & AIRCR_SYSRESETREQ != 0 => {
-                if let Err(reason) = self.system.system_reset(mimop_st_ip::ResetCause::Software) {
-                    self.system.halt = Some(reason);
+                if !self.system.software_reset() {
                     return false;
                 }
                 let demcr = self.regs.read_demcr();
-                self.system.scs.write(DEMCR_ADDR, demcr).unwrap();
+                if S::CORE != 0 {
+                    self.system.bus_write(DEMCR_ADDR, &demcr.to_le_bytes());
+                }
                 if demcr & DEMCR_VC_CORERESET != 0 {
                     self.halt(DFSR_VCATCH)
                 } else {
@@ -153,10 +217,10 @@ impl Target {
                 }
             }
             AIRCR_ADDR => {
-                return self
-                    .system
-                    .cpu_write32(a, v & !(AIRCR_VECTRESET | AIRCR_VECTCLRACTIVE))
-                    .is_ok();
+                return self.system.bus_write(
+                    a,
+                    &(v & !(AIRCR_VECTRESET | AIRCR_VECTCLRACTIVE)).to_le_bytes(),
+                );
             }
             FP_CTRL_ADDR => {
                 if v & FP_CTRL_KEY != 0 {
@@ -164,17 +228,26 @@ impl Target {
                     self.sync()
                 }
             }
-            FP_COMP_BASE..=FP_COMP_LAST => {
+            FP_COMP_BASE..=FP_COMP_LAST if (a - FP_COMP_BASE) / 4 < Self::COUNT as u32 => {
                 self.comp[((a - FP_COMP_BASE) / 4) as usize] = v;
                 self.sync()
             }
-            _ => return self.system.cpu_write32(a, v).is_ok(),
+            _ => return self.system.bus_write(a, &v.to_le_bytes()),
         }
         true
     }
 }
-impl DapTarget for Target {
-    $($identity)*
+impl<S: Machine> DapTarget for Target<S> {
+    const DPIDR: u32 = match S::CORE {
+        0 => 0x0bc11477,
+        3 => 0x1ba01477,
+        7 => 0x6ba02477,
+        _ => 0x2ba01477,
+    };
+    const TARGETID: u32 = (S::DEVICE << 16) | 0x41;
+    fn ap(i: u8) -> Option<Ap> {
+        S::ap(i)
+    }
     fn memory(&mut self, ap: u8) -> Option<&mut dyn DebugTarget> {
         (ap != 2).then_some(&mut self.system)
     }
@@ -193,8 +266,12 @@ impl DapTarget for Target {
         true
     }
     fn write(&mut self, i: u8, a: u32, b: &[u8]) -> bool {
-        if i != 2 && self.system.peek(a, 1).is_some() {
+        // Only SRAM uses the bulk debugger patch path. Flash stores need PG.
+        if i != 2 && (0x20000000..0x40000000).contains(&a) {
             return self.system.write_memory(a, b) == b.len();
+        }
+        if i != 2 && a < 0x20000000 {
+            return self.system.bus_write(a, b);
         }
         if let Ok(bytes) = b.try_into() {
             return self.store(i, a, u32::from_le_bytes(bytes));
@@ -206,20 +283,20 @@ impl DapTarget for Target {
         self.halt(DFSR_VCATCH)
     }
     fn poll(&mut self) -> bool {
-        let end = self.system.tick.0.saturating_add(POLL_TICKS);
-        while self.system.tick.0 < end
+        let end = self.system.tick().saturating_add(POLL_TICKS);
+        while self.system.tick() < end
             && !self.reached_limit()
             && !DebugTarget::is_halted(&self.system, 0)
-            && self.system.halt.is_none()
+            && !self.system.failed()
         {
             let limit = end.min(self.limit);
             if !self.regs.debug_enabled() {
-                self.system.run_until_clock_change(Tick(limit));
+                self.system.run(Tick(limit));
                 continue;
             }
             // A clock change moves the deadline, so re-evaluate it at every step boundary.
             let limit = match self.deadline {
-                Some(_) => self.system.tick.0 + 1,
+                Some(_) => self.system.tick() + 1,
                 None => limit,
             };
             if let StopReason::Breakpoint(_) = self.system.run_until_stop(Tick(limit)) {
@@ -229,31 +306,27 @@ impl DapTarget for Target {
         !self.reached_limit() && !DebugTarget::is_halted(&self.system, 0)
     }
     fn warnings(&self) {
-        for w in self.system.lenient_mmio_warnings() {
+        for w in self.system.warnings() {
             eprintln!("warning: {w}")
         }
     }
 }
 
-pub fn run_bmp_server(sys: $system, port: u16) -> Result<$system, String> {
+pub fn run_bmp_server<S: Machine>(sys: S, port: u16) -> Result<S, String> {
     listen(sys, port, None)
 }
 
-pub fn listen(
-    sys: $system,
-    port: u16,
-    until: Option<u64>,
-) -> Result<$system, String> {
+pub fn listen<S: Machine>(sys: S, port: u16, until: Option<u64>) -> Result<S, String> {
     listen_limited(sys, port, until.is_some(), until.unwrap_or(u64::MAX), None)
 }
 
-pub fn listen_limited(
-    sys: $system,
+pub fn listen_limited<S: Machine>(
+    sys: S,
     port: u16,
     keep_alive: bool,
     limit: u64,
     deadline: Option<Box<dyn FnMut(u64, u64) -> u64>>,
-) -> Result<$system, String> {
+) -> Result<S, String> {
     let mut target = Target::new(sys);
     target.limit = limit;
     target.deadline = deadline;
@@ -264,5 +337,63 @@ pub fn listen_limited(
     })
 }
 
+// ADIv5 ROM table with SCS, DWT and FPB/BPU discovery only.
+pub fn component(core: u32, a: u32) -> Option<u32> {
+    let page = a & !4095;
+    let (class, part) = match page {
+        0xe00ff000 => (
+            1,
+            match core {
+                0 => 0x4c0,
+                3 => 0x4c3,
+                _ => 0x4c4,
+            },
+        ),
+        0xe000e000 => (14, if core == 0 { 8 } else { 12 }),
+        0xe0001000 => (14, if core == 0 { 10 } else { 2 }),
+        0xe0002000 => (14, if core == 0 { 11 } else { 14 }),
+        _ => return None,
+    };
+    Some(match a & 4095 {
+        0..0xf00 if class == 1 => [0xe000e000u32, 0xe0001000, 0xe0002000]
+            .get(((a & 4095) / 4) as usize)
+            .map_or(0, |p| p.wrapping_sub(page) | 3),
+        0xfd0 => 4,
+        0xfe0 => part & 255,
+        0xfe4 => 0xb0 | (part >> 8),
+        0xfe8 => 11,
+        0xff0 => 13,
+        0xff4 => class << 4,
+        0xff8 => 5,
+        0xffc => 0xb1,
+        0xfbc | 0xfcc | 0xfd4..=0xfdc | 0xfec => 0,
+        _ => return None,
+    })
+}
+
+#[macro_export]
+macro_rules! impl_bmp_machine {
+    ([$($bounds:tt)*] $sys:ty, $core:expr, $device:expr, $($extra:tt)*) => {
+        impl $($bounds)* $crate::bmp::Machine for $sys {
+            const DEVICE: u32 = $device;
+            const CORE: u32 = $core;
+
+            fn tick(&self) -> u64 { self.current_tick().0 }
+            fn hz(&self) -> u32 { self.sys_clk_hz() }
+            fn failed(&self) -> bool { self.halt_reason().is_some() }
+            fn warnings(&self) -> Vec<String> { self.lenient_mmio_warnings() }
+            fn software_reset(&mut self) -> bool {
+                if let Err(e) = self.system_reset(mimop_st_ip::ResetCause::Software) {
+                    self.halt = Some(e);
+                    false
+                } else {
+                    true
+                }
+            }
+            fn bus_write(&mut self, a: u32, b: &[u8]) -> bool {
+                self.cpu_write_sized(a, b).is_ok()
+            }
+            $($extra)*
+        }
     };
 }

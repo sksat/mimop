@@ -1078,3 +1078,9 @@ impl mimop_core::state::SaveState for Stm32f103System {
         Ok(())
     }
 }
+
+pub use mimop_stm32_mainline::bmp;
+mimop_stm32_mainline::impl_bmp_machine! { [] Stm32f103System,3,0x410,
+ fn mapped(&mut self,_ap:u8,a:u32)->Option<u32>{bmp::component(Self::CORE,a).or_else(||self.debug_read_mapped_word(a))}
+ fn run(&mut self,end:mimop_core::time::Tick){self.run_until(end)}
+}

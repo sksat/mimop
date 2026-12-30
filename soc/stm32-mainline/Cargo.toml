@@ -17,6 +17,7 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
+mimop-bmp = { path = "../../debug/bmp", version = "0.1.0" }
 mimop-core = { path = "../../core", version = "0.1.0" }
 mimop-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
 serde = { workspace = true }

@@ -2283,6 +2283,7 @@ dependencies = [
 name = "mimop-stm32-mainline"
 version = "0.1.0"
 dependencies = [
+ "mimop-bmp",
  "mimop-core",
  "mimop-cortex-m",
  "object 0.38.1",
@@ -2344,6 +2345,7 @@ dependencies = [
  "mimop-gdb",
  "mimop-peripheral-ip",
  "mimop-st-ip",
+ "mimop-stm32-mainline",
  "mimop-testkit",
  "object 0.38.1",
  "postcard",
