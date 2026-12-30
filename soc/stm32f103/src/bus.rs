@@ -431,6 +431,7 @@ impl Stm32f103Bus {
             .chain(self.timer_due.get())
             .chain(self.adc.iter().filter_map(Adc::next_event))
             .chain(self.dma_due)
+            .chain(self.flash_if.deadline())
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.usb.due)
             .chain(self.wwdg.deadline().map(Tick))
@@ -483,6 +484,10 @@ impl Stm32f103Bus {
             if self.usb.due == Some(due) {
                 self.usb.step();
                 self.schedule_usb();
+            }
+            if self.flash_if.deadline() == Some(due) {
+                self.flash_if.complete(&mut self.flash);
+                self.sample_flash = true;
             }
             self.events_dirty.set(true);
             // A frame ending on a PWM edge belongs to the old selection.
@@ -909,6 +914,9 @@ impl Stm32f103Bus {
     }
 
     /// Inspect flash control state.
+    pub(crate) fn take_flash_change(&mut self) -> bool {
+        std::mem::take(&mut self.flash_if.changed)
+    }
     pub fn flash_interface(&self) -> &FlashInterface {
         &self.flash_if
     }
@@ -1170,7 +1178,15 @@ impl Stm32f103Bus {
         match target {
             Target::Flash => {
                 self.sample_flash = true;
-                self.flash_if.set_pgerr();
+                self.flash_if.program(
+                    self.now,
+                    self.rcc.clocks().hclk_hz,
+                    (address & !m::FLASH_BASE) as usize,
+                    byte_count,
+                    value,
+                    &self.flash,
+                );
+                self.events_dirty.set(true);
                 return Ok(());
             }
             Target::Sram(index) => {
@@ -1200,6 +1216,8 @@ impl Stm32f103Bus {
                 if let Some(reason) = self.flash_if.write(o & !3, value, lanes) {
                     self.attention.set_unsupported(reason.into());
                 }
+                self.flash_if.start(self.now, self.rcc.clocks().hclk_hz);
+                self.events_dirty.set(true);
                 if o & !3 == crate::flash_interface::reg::ACR {
                     self.check_limits();
                 }

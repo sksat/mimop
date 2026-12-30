@@ -53,6 +53,9 @@ pub struct FlashInterface {
     ar: u32,
     key: Key,
     optkey: Key,
+    pending: Option<Operation>,
+    #[serde(skip)]
+    pub(crate) changed: bool,
 }
 
 impl Default for FlashInterface {
@@ -70,6 +73,8 @@ impl FlashInterface {
             ar: 0,
             key: Key::Locked,
             optkey: Key::Locked,
+            pending: None,
+            changed: false,
         }
     }
     pub fn writable_mask(offset: u32) -> u32 {
@@ -105,15 +110,18 @@ impl FlashInterface {
             _ => 0,
         }
     }
-    // PGERR is the only modelled error source (PM0075 §3).
     pub(crate) fn irq_line(&self) -> bool {
-        self.cr & CR_ERRIE != 0 && self.sr & SR_PGERR != 0
+        self.cr & 4096 != 0 && self.sr & 32 != 0
+            || self.cr & CR_ERRIE != 0 && self.sr & SR_PGERR != 0
     }
     pub fn set_pgerr(&mut self) {
         self.sr |= SR_PGERR;
     }
     /// A programming request is reported only when the control bank accepts it.
     pub fn write(&mut self, offset: u32, value: u32, lanes: u32) -> Option<&'static str> {
+        if self.pending.is_some() {
+            return None;
+        }
         let mask = Self::writable_mask(offset);
         match offset {
             ACR => {
@@ -132,12 +140,55 @@ impl FlashInterface {
                 if lanes & value & CR_LOCK != 0 {
                     self.key.lock();
                 }
-                if lanes & value & 0x77 != 0 {
-                    return Some("FLASH: flash programming not modelled");
+                if lanes & value & 0x30 != 0 {
+                    return Some("FLASH: option programming");
                 }
             }
             _ => {}
         }
         None
+    }
+}
+use mimop_core::time::Tick;
+use mimop_st_ip::flash::Operation;
+impl FlashInterface {
+    pub(crate) fn deadline(&self) -> Option<Tick> {
+        self.pending.as_ref().map(|op| op.due)
+    }
+    pub(crate) fn complete(&mut self, flash: &mut [u8]) {
+        self.pending.take().unwrap().apply(flash);
+        self.sr = (self.sr & !1) | 32;
+        self.changed = true;
+    }
+    // PM0075 §2.3.2. Zero may be programmed over an existing halfword.
+    pub(crate) fn program(&mut self, now: Tick, hz: u32, i: usize, n: usize, v: u32, array: &[u8]) {
+        if self.read(CR) & (CR_LOCK | 7) != 1
+            || self.pending.is_some()
+            || n != 2
+            || (v != 0 && array[i..i + 2] != [255; 2])
+        {
+            self.set_pgerr();
+            return;
+        }
+        self.pending = Some(Operation::new(now, hz, 40, i, 2, Some(v.into())));
+        self.sr |= 1;
+    }
+    // PM0075 §2.3.3. Medium-density C8 has 64 pages.
+    pub(crate) fn start(&mut self, now: Tick, hz: u32) {
+        if self.cr & 64 == 0 {
+            return;
+        }
+        self.cr &= !64;
+        let i = self.ar.wrapping_sub(0x08000000) as usize;
+        let (start, len, us) = match self.cr & 7 {
+            4 => (0, 65536, 20_000),
+            2 if i < 65536 => (i & !1023, 1024, 20_000),
+            _ => {
+                self.set_pgerr();
+                return;
+            }
+        };
+        self.pending = Some(Operation::new(now, hz, us, start, len, None));
+        self.sr |= 1;
     }
 }

@@ -305,7 +305,10 @@ impl Stm32f103System {
         if self.halt.is_some() {
             return false;
         }
-        if self.sleep.kind.is_some() {
+        if self.sleep.kind.is_some()
+            || (self.bus.flash_interface().deadline().is_some()
+                && self.cpu.pc() & !0x08000000 < 65536)
+        {
             self.tick = Tick(self.tick.0 + 1);
             self.service_boundary();
             return self.halt.is_none();
@@ -405,7 +408,10 @@ impl Stm32f103System {
                     break;
                 }
             }
-            if self.sleep.kind.is_some() {
+            if self.sleep.kind.is_some()
+                || (self.bus.flash_interface().deadline().is_some()
+                    && self.cpu.pc() & !0x08000000 < 65536)
+            {
                 let serial = self.bus.next_event().map_or(limit.0, |t| t.0);
                 let before = self.tick.0;
                 self.tick = Tick(limit.0.min(serial).min(self.scs.systick_deadline()));
@@ -538,6 +544,10 @@ impl Stm32f103System {
     }
 
     fn sample_irq_lines(&mut self) {
+        if self.bus.take_flash_change() {
+            self.cache = DecodeCache::new();
+            self.poll_ff_backoff = Backoff::default();
+        }
         if self.bus.iwdg.expired {
             if let Err(e) = self.system_reset(mimop_st_ip::ResetCause::Iwdg) {
                 self.halt = Some(e);

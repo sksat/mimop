@@ -25,17 +25,13 @@ fn keys_and_prefetch() {
 }
 
 #[test]
-fn programming_halts() {
-    for bit in [0, 1, 2, 4, 5, 6] {
+fn option_programming_halts() {
+    for bit in [4, 5] {
         let mut b = Stm32f103Bus::new(None);
         for (reg, v) in [(KEYR, KEY1), (KEYR, KEY2), (CR, 1 << bit)] {
             b.write32(&(), FLASH_INTERFACE_BASE + reg, v).unwrap();
         }
-        assert!(
-            b.take_unsupported()
-                .unwrap()
-                .contains("flash programming not modelled")
-        );
+        assert!(b.take_unsupported().unwrap().contains("option programming"));
     }
 }
 
@@ -56,4 +52,31 @@ fn latency_at_clock_switch_and_acr_write() {
             assert!(b.take_op_limits()[0].0.contains("FLASH"));
         }
     }
+}
+#[test]
+fn halfword_and_page() {
+    use mimop_core::time::Tick;
+    let mut b = Stm32f103Bus::new(None);
+    let f = FLASH_INTERFACE_BASE;
+    for k in [KEY1, KEY2] {
+        b.write32(&(), f + KEYR, k).unwrap();
+    }
+    b.write32(&(), f + CR, 1).unwrap();
+    b.write16(&(), FLASH_BASE, 42).unwrap();
+    assert_eq!(b.read32(&(), f + SR), Ok(1));
+    b.set_now(Tick(1000));
+    assert_eq!(b.read16(&(), 0), Ok(42));
+    b.write16(&(), FLASH_BASE, 2).unwrap();
+    assert_eq!(b.read32(&(), f + SR), Ok(0x24));
+    b.write32(&(), f + SR, 0x24).unwrap();
+    b.write16(&(), FLASH_BASE, 0).unwrap();
+    b.set_now(Tick(2000));
+    assert_eq!(b.read16(&(), 0), Ok(0));
+    b.load_flash(1024, &[0]);
+    b.write32(&(), f + CR, 2).unwrap();
+    b.write32(&(), f + AR, FLASH_BASE).unwrap();
+    b.write32(&(), f + CR, 66).unwrap();
+    b.set_now(Tick(500000));
+    assert_eq!(b.read16(&(), 0), Ok(65535));
+    assert_eq!(b.read8(&(), 1024), Ok(0));
 }
