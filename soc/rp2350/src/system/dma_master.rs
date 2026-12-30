@@ -7,28 +7,64 @@ impl Rp2350System {
         width: u32,
         write: Option<u32>,
     ) -> Result<u32, Option<String>> {
-        let mut bus = Rp2350DmaBus {
-            bus: &mut self.bus,
-            periph: &mut self.periph,
-            tick: self.current_tick,
-            dma_escape: false,
-        };
-        let result = match write {
-            None => match width {
-                1 => bus.read8(address).map(u32::from),
-                2 => bus.read16(address).map(u32::from),
-                _ => bus.read32(address),
-            },
-            Some(v) => match width {
-                1 => bus.write8(address, v as u8),
-                2 => bus.write16(address, v as u16),
-                _ => bus.write32(address, v),
-            }
-            .then_some(0),
-        };
-        if result.is_none() && sysctrl::usb_address(address) {
+        if address >= 0xd000_0000 {
             return Err(None);
         }
+        let access = &self.periph.sysctrl.rom.accessctrl;
+        // RP2350 §§10.6, 12.6.6. Channels reset to Secure Privileged.
+        let permission = if address < 0x8000 {
+            Some(0x14)
+        } else {
+            riscv::permission_register(address)
+        };
+        if permission.is_some_and(|off| access.read(off) & 0x48 != 0x48)
+            || (0x4006_0000..0x4006_4000).contains(&address)
+                && write.is_some()
+                && access.read(0) & 4 != 0
+        {
+            return Err(None);
+        }
+        let mut effects = BusEffects::default();
+        // Only the DMA master may clear reservations for this write.
+        let mut bus = SystemBus {
+            bus: &mut self.bus,
+            periph: &mut self.periph,
+            dma: &mut self.dma,
+            monitor: &mut GlobalMonitor::new(),
+            tick: if matches!(decode_mmio(address), MmioRegion::Pwm { .. }) {
+                Tick(self.current_tick.0.saturating_sub(1))
+            } else {
+                self.current_tick
+            },
+            local: CoreBusBinding {
+                nvic: &mut self.nvic0,
+                scs: &mut self.scs0,
+                irq_mask: Default::default(),
+                core_id: 0,
+                arm_privileged: None,
+            },
+            effects: &mut effects,
+        };
+        let ctx = &();
+        let result = match write {
+            None => match width {
+                1 => bus.read8(ctx, address).map(u32::from),
+                2 => bus.read16(ctx, address).map(u32::from),
+                _ => bus.read32(ctx, address),
+            },
+            Some(v) => match width {
+                1 => bus.write8(ctx, address, v as u8),
+                2 => bus.write16(ctx, address, v as u16),
+                _ => bus.write32(ctx, address, v),
+            }
+            .map(|_| 0),
+        };
+        if matches!(result, Err(BusError::AccessViolation { .. })) {
+            return Err(None);
+        }
+        let result = result.ok();
+        self.gpio_dirty |= effects.gpio_dirty;
+        self.handle_deferred_side_effects(0, effects.deferred, false);
         result.map(Ok).unwrap_or_else(|| {
             mimop_rp_common::lenient_mmio::dma_miss(
                 crate::silicon_map::slave_for_address,
@@ -123,5 +159,61 @@ mod tests {
         beat(&mut sys, 0x4016_0000, RAM, 2);
         assert!(!sys.is_halted());
         assert_eq!(sys.lenient_mmio_warning_count(), 1);
+    }
+
+    #[test]
+    fn dma_register_aliases_and_lanes() {
+        let mut sys = System::new();
+        for (alias, val, want) in [(0, 3, 3), (0x1000, 5, 6), (0x2000, 1, 7), (0x3000, 4, 3)] {
+            sys.bus.write32(&(), RAM, val).unwrap();
+            beat(&mut sys, RAM, 0x5000_0040 + alias, 2);
+            assert_eq!(sys.dma.read_reg(0x40), want);
+        }
+        beat(&mut sys, RAM, 0x5000_0041, 0);
+        assert_eq!(sys.dma.read_reg(0x40), 0x403);
+        beat(&mut sys, 0x5000_1040, RAM, 2);
+        assert_eq!(sys.bus.read32(&(), RAM).unwrap(), 0x403);
+    }
+
+    #[test]
+    fn denied_sram_is_a_bus_error() {
+        let mut sys = System::new();
+        sys.periph
+            .sysctrl
+            .rom
+            .accessctrl
+            .write(0x1c, 0xacce_00bf, WriteKind::Normal);
+        beat(&mut sys, RAM, RAM + 4, 2);
+        assert_ne!(sys.dma.read_reg(12) & (1 << 30), 0);
+    }
+}
+
+#[cfg(test)]
+pub(super) struct Port<'a>(pub(super) &'a mut Rp2350System);
+#[cfg(test)]
+impl Rp2350System {
+    pub(super) fn make_dma_bus(&mut self) -> Port<'_> {
+        Port(self)
+    }
+}
+#[cfg(test)]
+impl Port<'_> {
+    pub(super) fn read8(&mut self, a: u32) -> Option<u8> {
+        self.0.dma_access(a, 1, None).ok().map(|v| v as u8)
+    }
+    pub(super) fn read16(&mut self, a: u32) -> Option<u16> {
+        self.0.dma_access(a, 2, None).ok().map(|v| v as u16)
+    }
+    pub(super) fn read32(&mut self, a: u32) -> Option<u32> {
+        self.0.dma_access(a, 4, None).ok()
+    }
+    pub(super) fn write32(&mut self, a: u32, v: u32) -> bool {
+        self.0.dma_access(a, 4, Some(v)).is_ok()
+    }
+    pub(super) fn write16(&mut self, a: u32, v: u16) -> bool {
+        self.0.dma_access(a, 2, Some(v.into())).is_ok()
+    }
+    pub(super) fn write8(&mut self, a: u32, v: u8) -> bool {
+        self.0.dma_access(a, 1, Some(v.into())).is_ok()
     }
 }

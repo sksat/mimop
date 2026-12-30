@@ -977,29 +977,16 @@ fn dma_horizon<L>(
 /// Advance the DMA engine by one transfer unit at `tick` (the incremented
 /// reference tick), over explicit borrows so the fused loops can call it.
 ///
-/// Two-phase like RP2040's `step_dma_with`: `peek_transfer_with` picks the
-/// lowest-numbered busy, enabled channel whose DREQ is asserted (TREQ
-/// unpaced is always ready) without mutating it, the unit moves over
-/// local memory / PIO FIFO routes (inline slots) or [`Rp2350DmaBus`], and
-/// `commit_transfer` advances the channel and latches INTR on completion. A
-/// paced channel whose DREQ is deasserted stays busy and is re-checked on a
-/// later slot.
-///
-/// RP2040's bank-contention pre-check is absent: `SimpleBus` has no
-/// per-bank ownership, so a peeked transfer always commits. DMA is not a
-/// reserving PE, but its writes are monitored against both cores'
-/// exclusive sequences (datasheet §2.1.6).
-///
 /// Inline slots must escape before even a FIFO read if the write could
 /// signal a reservation loss. Only full settle can deliver that event.
-fn step_dma_with<const INLINE: bool>(
+fn step_dma_with(
     bus: &mut SimpleBus,
     periph: &mut Peripherals,
     dma: &mut DmaControllerN<16>,
     monitor: &mut GlobalMonitor,
     tick: Tick,
 ) -> DmaStepOutcome {
-    if INLINE && dma.has_pending_settle() {
+    if dma.has_pending_settle() {
         return DmaStepOutcome {
             escape: true,
             ..DmaStepOutcome::default()
@@ -1010,9 +997,8 @@ fn step_dma_with<const INLINE: bool>(
         dma.settle();
         return DmaStepOutcome::default();
     };
-    if INLINE
-        && (!dma_transfer_stays_local(bus, periph, dma, channel, &transfer)
-            || monitor.dma_would_clear(transfer.write_addr, transfer.data_size))
+    if !dma_transfer_stays_local(bus, periph, dma, channel, &transfer)
+        || monitor.dma_would_clear(transfer.write_addr, transfer.data_size)
     {
         return DmaStepOutcome {
             escape: true,
@@ -1037,25 +1023,19 @@ fn step_dma_with<const INLINE: bool>(
         }
     };
     assert!(written, "validated local DMA write");
-    let dma_escape = false;
+
     dma.commit_transfer(channel);
     dma.settle();
-    let escape = if INLINE {
-        debug_assert_eq!(dma.ints0() | dma.ints1() | dma.ints2() | dma.ints3(), 0);
-        false
-    } else {
-        dma_escape
-            || dma.has_irq_enabled() && (dma.ints0() | dma.ints1() | dma.ints2() | dma.ints3()) != 0
-    };
+
     DmaStepOutcome {
         transferred: true,
-        escape,
+        escape: false,
     }
 }
 
 #[inline(never)]
 fn step_quiet_dma_slot<L>(inner: &mut SystemBus<'_, L>, tick: Tick) -> (u64, bool) {
-    let outcome = step_dma_with::<true>(inner.bus, inner.periph, inner.dma, inner.monitor, tick);
+    let outcome = step_dma_with(inner.bus, inner.periph, inner.dma, inner.monitor, tick);
     // An inline slot never leaves settle work behind (pending work escapes
     // before the slot runs), so an idle outcome means nothing is ready.
     debug_assert!(outcome.escape || !inner.dma.has_pending_settle());
@@ -1256,9 +1236,7 @@ const DREQ_PIO2_TX_SM0: u8 = 16;
 #[cfg(test)]
 const DREQ_PIO2_RX_SM0: u8 = 20;
 
-// PIO TXFx / RXFx offsets inside the 4 KB PIO MMIO window. Kept private to
-// `Rp2350DmaBus`'s route policy: DMA may push TXF and pop RXF, nothing else
-// inside the PIO window is bus-master-visible.
+// FIFO offsets eligible for inline DMA.
 const PIO_TXF0: u32 = 0x010;
 const PIO_TXF3: u32 = 0x01C;
 const PIO_RXF0: u32 = 0x020;
@@ -1301,14 +1279,12 @@ pub enum CpuCore {
 
 /// Peripheral instances reached through the per-instruction bus view.
 ///
-/// Grouped behind a single `&mut` in `SystemBus` / `Rp2350DmaBus`
+/// Grouped behind a single `&mut` in `SystemBus`
 /// because `step_core` rebuilds the bus view for every instruction and
 /// each separate `&mut` field costs a store on that hot path (same
 /// reasoning as `mimop_rp2040::system::Peripherals`).
 ///
-/// `dma` deliberately stays OUT of this struct: DMA is both a peripheral
-/// and a bus master, so `step_dma` borrows `&mut dma` disjointly from the
-/// `Rp2350DmaBus` view that borrows `&mut Peripherals`. Per-core state
+/// Per-core state
 /// (NVIC / SCS / MPU), the exclusive monitor and the RCP also stay in
 /// [`Rp2350System`]: they are selected by core id or borrowed by other
 /// views (MPU decorator, coprocessor ports).
@@ -4608,7 +4584,7 @@ impl Rp2350System {
 
     /// Advance one DMA slot at the incremented reference tick.
     fn step_inline_dma(&mut self) -> DmaStepOutcome {
-        step_dma_with::<true>(
+        step_dma_with(
             &mut self.bus,
             &mut self.periph,
             &mut self.dma,
@@ -6222,6 +6198,9 @@ impl Rp2350System {
         }
         // Active DMA runs in the inline-PIO loops (see `quiet_tick_tail`).
         let inline_dma = self.dma.has_active_channels();
+        if inline_dma && !self.periph.sysctrl.rom.accessctrl.dma_local_allowed() {
+            return None;
+        }
         let next_pio = pio_next_due(&self.periph);
         let mut inline_pio = inline_dma || next_pio != u64::MAX;
         // Every window, including sleeping and dual-core runs, ends before
@@ -6838,368 +6817,6 @@ impl<'a> BusAccessor<()> for SimpleBusOnly<'a> {
 }
 
 // ---------------------------------------------------------------------------
-// Rp2350DmaBus — bus-master view used by the DMA engine (Phase R-4 PoC step 8)
-// ---------------------------------------------------------------------------
-
-/// The DMA controller's view of the bus fabric when it acts as a bus master.
-///
-/// Modelled on the RP2040 `DmaBus`, but factoring is deliberately deferred:
-/// this is a small standalone struct over `SimpleBus` memory plus the shared
-/// [`Peripherals`] group. It does **not** borrow the DMA controller itself (a
-/// master cannot access its own MMIO) nor the per-core SCS / PPB / NVIC.
-/// `Peripherals` also holds SIO, IO_BANK0 and the timers, which DMA must not
-/// reach; since the type no longer excludes them, `route_read32` /
-/// `route_write32` are the only gate (anything outside UART0/1, SPI0/1, I2C0/1, the PIO FIFOs
-/// and the HSTX FIFO → `None` / `false`), as with the RP2040 `DmaBus`.
-///
-/// Each access tries `SimpleBus` memory first and falls back to the restricted
-/// peripheral route, so memory-to-memory transfers still resolve entirely on
-/// the memory fabric.
-struct Rp2350DmaBus<'a> {
-    bus: &'a mut SimpleBus,
-    /// USBCTRL, UART0/1, SPI0/1, I2C0/1, PIO0-2 and HSTX are reachable. PIO exposes
-    /// FIFO data and random RX storage to DMA. HSTX: DMA may only push the FIFO
-    /// register (HSTX_FIFO + 4).
-    periph: &'a mut Peripherals,
-    /// Current tick — PIO `write_reg` needs it for the CTRL path; for the
-    /// TXF window it is unused but the API requires a value.
-    tick: Tick,
-    dma_escape: bool,
-}
-
-/// Read a parked XIP alias without borrowing the DMA bus view.
-#[cold]
-#[inline(never)]
-fn dma_parked_flash_read<const N: usize>(
-    bus: &mut SimpleBus,
-    periph: &mut Peripherals,
-    address: u32,
-) -> Option<[u8; N]> {
-    periph
-        .qmi
-        .as_mut()
-        .and_then(|qmi| qmi.read_alias::<N>(bus, address))
-}
-
-impl Rp2350DmaBus<'_> {
-    #[inline]
-    fn apb_tick(&self, region: MmioRegion) -> Tick {
-        if matches!(region, MmioRegion::Pwm { .. }) {
-            Tick(self.tick.0.saturating_sub(1))
-        } else {
-            self.tick
-        }
-    }
-
-    fn mark_escape(&mut self, address: u32, is_write: bool) {
-        self.dma_escape |= !dma_access_stays_local(self.periph, address, is_write);
-    }
-
-    fn read32(&mut self, address: u32) -> Option<u32> {
-        if let Ok(v) = self.bus.read32(&(), address) {
-            return Some(v);
-        }
-        if address.is_multiple_of(4)
-            && let Some(bytes) = dma_parked_flash_read::<4>(self.bus, self.periph, address)
-        {
-            return Some(u32::from_le_bytes(bytes));
-        }
-        self.route_read32(address)
-    }
-
-    fn read16(&mut self, address: u32) -> Option<u16> {
-        if let Ok(v) = self.bus.read16(&(), address) {
-            return Some(v);
-        }
-        if address.is_multiple_of(2)
-            && let Some(bytes) = dma_parked_flash_read::<2>(self.bus, self.periph, address)
-        {
-            return Some(u16::from_le_bytes(bytes));
-        }
-        if let Some(word) = self.route_read32(address & !3) {
-            let hw_idx = (address >> 1) & 1;
-            return Some((word >> (hw_idx * 16)) as u16);
-        }
-        None
-    }
-
-    fn read8(&mut self, address: u32) -> Option<u8> {
-        if let Ok(v) = self.bus.read8(&(), address) {
-            return Some(v);
-        }
-        if let Some([value]) = dma_parked_flash_read::<1>(self.bus, self.periph, address) {
-            return Some(value);
-        }
-        if let Some(word) = self.route_read32(address & !3) {
-            let byte_idx = address & 3;
-            return Some((word >> (byte_idx * 8)) as u8);
-        }
-        None
-    }
-
-    fn write32(&mut self, address: u32, value: u32) -> bool {
-        if self.bus.write32(&(), address, value).is_ok() {
-            return true;
-        }
-        self.route_write32(address, value)
-    }
-
-    fn write16(&mut self, address: u32, value: u16) -> bool {
-        if self.bus.write16(&(), address, value).is_ok() {
-            return true;
-        }
-        // Native sub-word write for side-effect registers (UART DR) — must
-        // not RMW, since a DR read pops the RX FIFO.
-        if self.route_write_native(address, value as u32) {
-            return true;
-        }
-        let word_addr = address & !3;
-        let region = decode_mmio(word_addr);
-        if self
-            .periph
-            .apb_write_narrow(region, address, value as u32, 2, self.apb_tick(region))
-        {
-            return true;
-        }
-        if let Some(current) = self.route_read32(word_addr) {
-            let hw_idx = (address >> 1) & 1;
-            let mask = 0xFFFFu32 << (hw_idx * 16);
-            let new_val = (current & !mask) | ((value as u32) << (hw_idx * 16));
-            return self.route_write32(word_addr, new_val);
-        }
-        false
-    }
-
-    fn write8(&mut self, address: u32, value: u8) -> bool {
-        if self.bus.write8(&(), address, value).is_ok() {
-            return true;
-        }
-        if self.route_write_native(address, value as u32) {
-            return true;
-        }
-        let word_addr = address & !3;
-        let region = decode_mmio(word_addr);
-        if self
-            .periph
-            .apb_write_narrow(region, address, value as u32, 1, self.apb_tick(region))
-        {
-            return true;
-        }
-        if let Some(current) = self.route_read32(word_addr) {
-            let byte_idx = address & 3;
-            let mask = 0xFFu32 << (byte_idx * 8);
-            let new_val = (current & !mask) | ((value as u32) << (byte_idx * 8));
-            return self.route_write32(word_addr, new_val);
-        }
-        false
-    }
-
-    /// DMA read policy: USBCTRL, UART0/1, SPI0/1, I2C0/1, ADC/PWM and PIO RXF and PUTGET are reachable.
-    ///
-    /// - UART DR (offset 0x000): destructive `read_dr` (pops RX FIFO).
-    /// - RXF pops a word. PUTGET reads storage without consuming it.
-    /// - Everything else (SIO / SCS / PPB / DMA / TIMER / unmapped) is
-    ///   invisible → `None`.
-    fn route_read32(&mut self, address: u32) -> Option<u32> {
-        self.mark_escape(address, false);
-        match decode_mmio(address) {
-            MmioRegion::Other { addr, .. }
-                if sysctrl::usb_address(addr)
-                    && self.periph.sysctrl.rom.accessctrl.usb_dma_allowed() =>
-            {
-                sysctrl::read_mut(self.periph, addr, self.tick.0)
-            }
-            MmioRegion::XipAux { offset: 8 } => self.periph.qmi.as_mut().map(|qmi| qmi.read(8)),
-            region @ (MmioRegion::Spi { .. }
-            | MmioRegion::I2c { .. }
-            | MmioRegion::Adc { .. }
-            | MmioRegion::Pwm { .. }) => self.periph.apb_read(region, self.apb_tick(region)),
-            MmioRegion::Uart { index, offset, .. } => {
-                self.periph.refresh_uart_clock_if_due(self.tick.0);
-                let uart = if index == 0 {
-                    &mut self.periph.uart0
-                } else {
-                    &mut self.periph.uart1
-                };
-                if offset == 0x000 {
-                    Some(uart.read_dr())
-                } else {
-                    Some(uart.read(offset))
-                }
-            }
-            MmioRegion::Pio { index, offset, .. } => {
-                if !(pio_v1::PUTGET.contains(&offset) || (PIO_RXF0..=PIO_RXF3).contains(&offset))
-                    || !offset.is_multiple_of(4)
-                {
-                    return None;
-                }
-                let pio = match index {
-                    0 => &mut self.periph.pio0,
-                    1 => &mut self.periph.pio1,
-                    _ => &mut self.periph.pio2,
-                };
-                Some(pio.read_reg_mut(offset))
-            }
-            _ => None,
-        }
-    }
-
-    /// DMA write policy (emulator model limitation, not hardware): only
-    /// USBCTRL, UART0/1, SPI0/1, I2C0/1, ADC/PWM (all registers), PIO TXF and PUTGET and the HSTX FIFO
-    /// data register are reachable. On silicon the DMA is a full bus master
-    /// and could also write e.g. HSTX_CTRL; here such writes are a DMA bus
-    /// error.
-    ///
-    /// - DR (offset 0..3): the byte is pushed into the TX FIFO natively — no
-    ///   RMW, and the APB atomic-alias `WriteKind` does not apply (the DR is
-    ///   FIFO data, not a bit-field register; SET/CLEAR/XOR on a FIFO push is
-    ///   meaningless).
-    /// - Any other UART register: honor the atomic-alias `WriteKind`
-    ///   (SET/CLEAR/XOR) read-modify-write, matching the CPU `SystemBus` path
-    ///   and RP2040's DMA bus. A DMA SET write to e.g. UARTCR must OR the mask
-    ///   into the current value, not replace it (`uart.read` is the
-    ///   non-destructive peek, so reading the base value is side-effect-free).
-    fn route_write32(&mut self, address: u32, value: u32) -> bool {
-        self.mark_escape(address, true);
-        match decode_mmio(address) {
-            MmioRegion::Other { addr, write_kind }
-                if sysctrl::usb_address(addr)
-                    && self.periph.sysctrl.rom.accessctrl.usb_dma_allowed() =>
-            {
-                sysctrl::write(self.periph, addr, value, write_kind, self.tick.0)
-            }
-            MmioRegion::XipAux { offset: 4 } => {
-                if let Some(qmi) = &mut self.periph.qmi {
-                    qmi.write_mapped(
-                        self.bus,
-                        4,
-                        value,
-                        mimop_peripheral_ip::spi_nor::LineLevels::default(),
-                    );
-                    true
-                } else {
-                    false
-                }
-            }
-            region @ (MmioRegion::Spi { .. }
-            | MmioRegion::I2c { .. }
-            | MmioRegion::Adc { .. }
-            | MmioRegion::Pwm { .. }) => {
-                self.periph.apb_write(region, value, self.apb_tick(region))
-            }
-            MmioRegion::Uart {
-                index,
-                offset,
-                write_kind,
-            } => {
-                self.periph.refresh_uart_clock_if_due(self.tick.0);
-                let uart = if index == 0 {
-                    &mut self.periph.uart0
-                } else {
-                    &mut self.periph.uart1
-                };
-                if offset < 4 {
-                    uart.write(0x000, value);
-                } else {
-                    let effective = if write_kind == WriteKind::Normal {
-                        value
-                    } else {
-                        write_kind.apply(uart.read(offset), value)
-                    };
-                    uart.write(offset, effective);
-                }
-                true
-            }
-            MmioRegion::Pio {
-                index,
-                offset,
-                write_kind,
-            } => {
-                if !(pio_v1::PUTGET.contains(&offset) || (PIO_TXF0..=PIO_TXF3).contains(&offset))
-                    || !offset.is_multiple_of(4)
-                {
-                    return false;
-                }
-                let kind = if pio_v1::PUTGET.contains(&offset) {
-                    write_kind
-                } else {
-                    WriteKind::Normal
-                };
-                let pio = match index {
-                    0 => &mut self.periph.pio0,
-                    1 => &mut self.periph.pio1,
-                    _ => &mut self.periph.pio2,
-                };
-                pio.write_reg(offset, value, kind, self.tick);
-                true
-            }
-            // HSTX FIFO data register: FIFO data, alias kind ignored.
-            MmioRegion::HstxFifo { offset: 4, .. } => {
-                self.periph.hstx.push_fifo(value);
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// Native sub-word write for the UART DR: byte/halfword DMA writes to the
-    /// DR must push the TX FIFO directly. Routing them through the
-    /// `route_read32` then `route_write32` RMW fallback would call `read_dr`,
-    /// destructively popping the RX FIFO — so the DR is special-cased here
-    /// (smart-friend P).
-    ///
-    /// Matched by *region*, not by an exact offset==0: any sub-word hit
-    /// anywhere inside the DR word (offset 0..3) is still a TX push, never an
-    /// RX pop. A misaligned `write_addr` (e.g. UART_BASE+1) would otherwise
-    /// decode to `offset != 0`, miss this native path, and fall back to the
-    /// RMW read of the DR — the exact destructive-pop the design forbids.
-    fn route_write_native(&mut self, address: u32, value: u32) -> bool {
-        self.mark_escape(address, true);
-        match decode_mmio(address) {
-            region @ (MmioRegion::Spi { .. } | MmioRegion::I2c { .. })
-                if self.periph.apb_write_native(region, value) =>
-            {
-                true
-            }
-            MmioRegion::Uart { index, offset, .. } if offset < 4 => {
-                let uart = if index == 0 {
-                    &mut self.periph.uart0
-                } else {
-                    &mut self.periph.uart1
-                };
-                uart.write(0x000, value);
-                true
-            }
-            // PIO TXF (each is one 32-bit FIFO slot): same shape as the UART
-            // DR — FIFO data, atomic-alias `WriteKind` is meaningless. A
-            // byte/halfword DMA write anywhere inside a TXF word must push
-            // the value natively rather than fall back to the RMW path
-            // (which would route through a non-existent peripheral read).
-            MmioRegion::Pio { index, offset, .. } if (PIO_TXF0..PIO_TXF3 + 4).contains(&offset) => {
-                let pio = match index {
-                    0 => &mut self.periph.pio0,
-                    1 => &mut self.periph.pio1,
-                    _ => &mut self.periph.pio2,
-                };
-                // Round down to the word base so byte/halfword writes still
-                // target the correct TXF slot.
-                let txf_word = offset & !0x3;
-                pio.write_reg(txf_word, value, WriteKind::Normal, self.tick);
-                true
-            }
-            // HSTX FIFO: a byte/halfword DMA write anywhere in the FIFO word
-            // pushes the transferred value as one entry (no RMW), like PIO
-            // TXF. (Silicon replicates narrow data across AHB byte lanes;
-            // not modelled — document in DESIGN.md.)
-            MmioRegion::HstxFifo { offset: 4..=7, .. } => {
-                self.periph.hstx.push_fifo(value);
-                true
-            }
-            _ => false,
-        }
-    }
-}
-
 impl<Ctx, B: WindowFetch<Ctx>, P> WindowFetch<Ctx> for LenientBus<'_, B, P> {
     fn fetch_window(&self, ctx: &Ctx, pc: u32) -> FetchWindow {
         self.inner.fetch_window(ctx, pc)
@@ -7477,6 +7094,11 @@ impl<'a, L> SystemBus<'a, L> {
                 };
                 Some(timer.read(self.tick, offset))
             }
+            // RP2350 §12.6.6. Security configuration requires a model of the DMA MPU.
+            MmioRegion::Dma {
+                offset: 0x480..=0x4d0 | 0x500..=0x540,
+                ..
+            } => None,
             MmioRegion::Dma { offset, .. } => Some(self.dma.read_reg(offset)),
             MmioRegion::Pio { index, offset, .. } => {
                 // CPU-side reads use `read_reg_mut` so RXFx pops drain
@@ -7606,6 +7228,11 @@ impl<'a, L> SystemBus<'a, L> {
                 }
                 true
             }
+            // RP2350 §12.6.6. Security configuration requires a model of the DMA MPU.
+            MmioRegion::Dma {
+                offset: 0x480..=0x4d0 | 0x500..=0x540,
+                ..
+            } => false,
             MmioRegion::Dma { offset, write_kind } => {
                 self.dma.write_reg(offset, value, write_kind);
                 true
@@ -7751,6 +7378,19 @@ impl<'a, L> SystemBus<'a, L> {
             region @ (MmioRegion::Spi { .. } | MmioRegion::I2c { .. })
                 if self.periph.apb_write_native(region, value) =>
             {
+                true
+            }
+            MmioRegion::Pio {
+                index,
+                offset: offset @ 0x10..=0x1f,
+                write_kind,
+            } => {
+                let pio = match index {
+                    0 => &mut self.periph.pio0,
+                    1 => &mut self.periph.pio1,
+                    _ => &mut self.periph.pio2,
+                };
+                pio.write_reg(offset & !3, value, write_kind, self.tick);
                 true
             }
             MmioRegion::Uart {
@@ -8423,12 +8063,7 @@ mod tests {
             mimop_peripheral_ip::spi_nor::LineLevels::default(),
         );
         assert!(dreq_asserted(&sys.periph, 50));
-        let mut dma_bus = Rp2350DmaBus {
-            bus: &mut sys.bus,
-            periph: &mut sys.periph,
-            tick: Tick(0),
-            dma_escape: false,
-        };
+        let mut dma_bus = sys.make_dma_bus();
         assert!(dma_bus.write32(0x5050_0004, 0x0010_0006));
         sys.periph.qmi.as_mut().unwrap().write_mapped(
             &mut sys.bus,
@@ -11201,12 +10836,7 @@ mod tests {
         // Seed UART0 IMSC = 0x01.
         sys.periph.uart0.write(0x038, 0x01);
         {
-            let mut dbus = Rp2350DmaBus {
-                bus: &mut sys.bus,
-                periph: &mut sys.periph,
-                tick: sys.current_tick,
-                dma_escape: false,
-            };
+            let mut dbus = sys.make_dma_bus();
             let set_alias = UART0_BASE + 0x2000 + 0x038;
             assert!(dbus.write32(set_alias, 0x04), "UART register write routed");
         }
@@ -13226,59 +12856,22 @@ mod tests {
         assert_eq!(sys.bus.read8(&(), dst_addr).unwrap(), 0xAB);
     }
 
-    /// `Rp2350DmaBus` allows TXF push but rejects CTRL / INSTR_MEM /
-    /// SMx_* writes. Catches accidental MMIO-wide DMA exposure.
     #[test]
-    fn dma_bus_to_pio_allows_txf_push_and_rejects_control() {
+    fn dma_bus_reaches_pio_registers() {
         let mut sys = Rp2350System::new();
-        let tick = sys.current_tick;
-        {
-            let mut dbus = Rp2350DmaBus {
-                bus: &mut sys.bus,
-                periph: &mut sys.periph,
-                tick,
-                dma_escape: false,
-            };
-            // TXF push allowed.
-            assert!(
-                dbus.write32(PIO0_BASE + PIO_TXF0, 0xDEAD_BEEF),
-                "TXF0 write must succeed"
-            );
-            // CTRL write disallowed.
-            assert!(
-                !dbus.write32(PIO0_BASE, 0x1),
-                "CTRL write from DMA must be rejected"
-            );
-            // INSTR_MEM write disallowed.
-            assert!(
-                !dbus.write32(PIO0_BASE + 0x048, 0xE001),
-                "INSTR_MEM write from DMA must be rejected"
-            );
-            // FSTAT read returns None (CTRL/FSTAT not in the DMA route).
-            assert!(
-                dbus.read32(PIO0_BASE + 0x004).is_none(),
-                "FSTAT read from DMA must be rejected"
-            );
-        }
-        // Confirm the TXF push really landed in PIO0 SM0 FIFO.
-        assert_eq!(sys.periph.pio0.fifo[0].tx_pop(), Some(0xDEAD_BEEF));
+        let mut dbus = sys.make_dma_bus();
+        assert!(dbus.write32(PIO0_BASE + PIO_TXF0, 0xdead_beef));
+        assert!(dbus.write32(PIO0_BASE + 0x048, 0xe001));
+        assert!(dbus.write32(PIO0_BASE, 1));
+        assert!(dbus.read32(PIO0_BASE + 4).is_some());
+        assert_eq!(sys.periph.pio0.fifo[0].tx_pop(), Some(0xdead_beef));
     }
-
-    /// `Rp2350DmaBus` allows RXF pop but rejects control registers
-    /// (e.g. CTRL/FSTAT/SMx_*). Pushes a value into RXF via the block API
-    /// and confirms the DMA bus pops it destructively.
     #[test]
     fn dma_bus_from_pio_pops_rxf() {
         let mut sys = Rp2350System::new();
         sys.periph.pio0.fifo[1].rx_push(0xC0FFEE00);
-        let tick = sys.current_tick;
         {
-            let mut dbus = Rp2350DmaBus {
-                bus: &mut sys.bus,
-                periph: &mut sys.periph,
-                tick,
-                dma_escape: false,
-            };
+            let mut dbus = sys.make_dma_bus();
             let got = dbus.read32(PIO0_BASE + PIO_RXF0 + 4).expect("RXF1 read OK");
             assert_eq!(got, 0xC0FFEE00, "DMA RXF pop must return pushed value");
         }
@@ -13780,27 +13373,16 @@ mod tests {
     }
 
     #[test]
-    fn dma_bus_hstx_fifo_write_only_and_subword_pushes_one_entry() {
+    fn dma_bus_hstx_registers_and_subword_pushes_one_entry() {
         let mut sys = Rp2350System::new();
-        let tick = sys.current_tick;
         {
-            let mut dbus = Rp2350DmaBus {
-                bus: &mut sys.bus,
-                periph: &mut sys.periph,
-                tick,
-                dma_escape: false,
-            };
+            let mut dbus = sys.make_dma_bus();
             assert!(dbus.write32(HSTX_FIFO_WR, 0xDEAD_BEEF));
             assert!(dbus.write8(HSTX_FIFO_WR, 0xA5), "byte → one push");
             assert!(dbus.write16(HSTX_FIFO_WR + 2, 0x1234), "half → one push");
-            // Emulator DMA-bus policy (model limitation — silicon DMA is a
-            // full bus master): only the FIFO data register is reachable.
-            assert!(!dbus.write32(HSTX_CSR, 1), "CTRL not DMA-writable");
-            assert!(
-                !dbus.write32(HSTX_FIFO_STAT, 1 << 10),
-                "STAT not DMA-writable"
-            );
-            assert!(dbus.read32(HSTX_FIFO_STAT).is_none(), "no DMA reads");
+            assert!(dbus.write32(HSTX_CSR, 0x1005_0600));
+            assert!(dbus.write32(HSTX_FIFO_STAT, 1 << 10));
+            assert!(dbus.read32(HSTX_FIFO_STAT).is_some());
         }
         assert_eq!(sys.periph.hstx.fifo_level(), 3);
         assert_eq!(sys.periph.hstx.read_ctrl(0), 0x1005_0600, "CSR untouched");
@@ -15524,17 +15106,27 @@ mod host_input_contract_tests {
     }
 
     #[test]
+    fn usb_dma_obeys_reset_without_losing_dpram() {
+        let mut sys = Rp2350System::new();
+        let mut dma = sys.make_dma_bus();
+        let force = sysctrl::USB_REGS + 0x94;
+        assert!(dma.write32(sysctrl::USB_DPRAM, 123));
+        assert!(dma.write32(0x4002_2000, sysctrl::RESET_USBCTRL));
+        assert!(dma.write32(force, 32));
+        assert_eq!(dma.read32(force), Some(0));
+        assert!(dma.write32(0x4002_3000, sysctrl::RESET_USBCTRL));
+        assert!(dma.write32(force, 32));
+        assert_eq!(dma.read32(force), Some(32));
+        assert_eq!(dma.read32(sysctrl::USB_DPRAM), Some(123));
+    }
+
+    #[test]
     fn usb_dma_lanes_permissions_and_level_irq() {
         let mut sys = Rp2350System::new();
         sys.core1_running = true;
         let ram = sysctrl::USB_DPRAM;
         let regs = sysctrl::USB_REGS;
-        let mut dma = Rp2350DmaBus {
-            bus: &mut sys.bus,
-            periph: &mut sys.periph,
-            tick: Tick(0),
-            dma_escape: false,
-        };
+        let mut dma = sys.make_dma_bus();
         assert!(dma.write32(ram, 0x1234_5678));
         assert!(dma.write16(ram + 2, 0xabcd));
         assert!(dma.write8(ram + 1, 0xef));
@@ -15542,7 +15134,8 @@ mod host_input_contract_tests {
         assert_eq!(dma.read16(ram + 2), Some(0xabcd));
         assert_eq!(dma.read8(ram + 1), Some(0xef));
         assert!(dma.write32(regs + 0x2094, 32));
-        dma.periph
+        dma.0
+            .periph
             .sysctrl
             .rom
             .accessctrl

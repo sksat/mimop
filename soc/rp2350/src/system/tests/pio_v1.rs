@@ -63,17 +63,11 @@ fn dma_storage_is_directional_and_escapes() {
         (0x8000, 321, 123),
     ] {
         sysbus_write32(&mut s, PIO2_BASE + 0xd0, mode);
-        let mut bus = Rp2350DmaBus {
-            bus: &mut s.bus,
-            periph: &mut s.periph,
-            tick: Tick(0),
-            dma_escape: false,
-        };
+        assert!(!dma_access_stays_local(&s.periph, addr, true));
+        assert!(!dma_access_stays_local(&s.periph, addr, false));
+        let mut bus = s.make_dma_bus();
         assert!(bus.write32(addr, value));
-        assert!(bus.dma_escape);
-        bus.dma_escape = false;
         assert_eq!(bus.read32(addr), Some(expected));
-        assert!(bus.dma_escape);
     }
 }
 

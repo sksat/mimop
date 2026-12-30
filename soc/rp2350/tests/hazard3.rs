@@ -118,6 +118,31 @@ fn all_amos_clear_lr() {
     }
 }
 #[test]
+fn step_one_moves_dma_data_through_usb_dpram() {
+    use mimop_rp_common::write_kind::WriteKind;
+    let Some(mut s) = load(RAM, "nop\nnop") else {
+        return;
+    };
+    let src = RAM + 0x100;
+    let dst = RAM + 0x104;
+    let usb = 0x5010_0000;
+    s.bus.sram_mut().write32(src, 0x1234_abcd);
+    for (read, write) in [(src, usb), (usb, dst)] {
+        for (offset, value) in [
+            (0, read),
+            (4, write),
+            (8, 1),
+            (12, 1 | (2 << 2) | (63 << 17)),
+        ] {
+            s.dma.write_reg(offset, value, WriteKind::Normal);
+        }
+        assert!(s.step_one());
+        assert_eq!(s.dma.read_reg(12) >> 29, 0);
+    }
+    assert_eq!(s.bus.sram().read32(dst), Some(0x1234_abcd));
+}
+
+#[test]
 fn dma_and_arm_stores_break_reservation() {
     for (off, sc) in [(4, 1), (16, 0)] {
         let Some(mut s) = load(

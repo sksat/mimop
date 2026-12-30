@@ -61,13 +61,13 @@ pub(crate) struct BootParams {
 mod rom_flash_wiring_tests;
 
 /// MMIO peripherals grouped behind a single struct so the per-step bus
-/// views (`SystemBus`, `DmaBus`) borrow ONE `&mut Peripherals` instead of
+/// views (`SystemBus`, `LocalDmaBus`) borrow ONE `&mut Peripherals` instead of
 /// ~10 individual references. This halves the pointer stores when the view
 /// is materialized in `step_cpu` (hot path; see perf notes in git history).
 ///
 /// `DmaController` deliberately stays OUT of this struct: DMA is both a
 /// peripheral and a bus master, so `step_dma` must borrow `&mut dma`
-/// disjointly from the `DmaBus` view that borrows `&mut Peripherals`.
+/// disjointly from the `LocalDmaBus` view that borrows `&mut Peripherals`.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Peripherals {
     pub qspi: crate::qspi::Qspi,
@@ -437,16 +437,16 @@ fn dma_transfer_stays_local(
     read_local && write_local && !dma.completion_escapes_inline(channel)
 }
 
-/// Execute the reference DMA step with borrows also available inside the fused loops.
-fn step_dma_with<const INLINE: bool>(
+/// Escape before either endpoint can affect global scheduling.
+fn step_dma_with(
     bus: &mut ArbitratedBus,
     periph: &mut Peripherals,
     dma: &mut DmaController,
-    effects: &mut StepEffects,
+    _effects: &mut StepEffects,
     profile: &mut ProfileCounters,
     current_tick: Tick,
 ) -> DmaStepOutcome {
-    if INLINE && dma.has_pending_settle() {
+    if dma.has_pending_settle() {
         return DmaStepOutcome {
             escape: true,
             ..DmaStepOutcome::default()
@@ -467,18 +467,16 @@ fn step_dma_with<const INLINE: bool>(
             ..DmaStepOutcome::default()
         };
     }
-    if INLINE && !dma_transfer_stays_local(bus, periph, dma, channel, &transfer) {
+    if !dma_transfer_stays_local(bus, periph, dma, channel, &transfer) {
         return DmaStepOutcome {
             escape: true,
             ..DmaStepOutcome::default()
         };
     }
-    let mut dma_bus = DmaBus::<INLINE> {
+    let mut dma_bus = LocalDmaBus {
         bus,
         periph,
         current_tick,
-        effects,
-        dma_escape: false,
     };
     let data = match transfer.data_size {
         1 => dma_bus.read8(transfer.read_addr).map(u32::from),
@@ -492,20 +490,12 @@ fn step_dma_with<const INLINE: bool>(
         _ => dma_bus.write32(transfer.write_addr, data),
     };
     assert!(written, "validated local DMA write");
-    let dma_escape = dma_bus.dma_escape;
-    debug_assert!(!INLINE || !dma_escape);
+
     dma.commit_transfer(channel);
     dma.settle();
-    let escape = if INLINE {
-        debug_assert_eq!(dma.ints0() | dma.ints1(), 0);
-        false
-    } else {
-        dma_escape
-            || bus.is_code_dirty()
-            || (dma.has_irq_enabled() && (dma.ints0() | dma.ints1()) != 0)
-    };
+
     DmaStepOutcome {
-        escape,
+        escape: false,
         transferred: true,
         stalled: false,
     }
@@ -523,7 +513,7 @@ fn step_dual_dma_slot(
     tick: Tick,
     batch_dma_next: &mut u64,
 ) -> bool {
-    let outcome = step_dma_with::<true>(bus, periph, dma, effects, profile, tick);
+    let outcome = step_dma_with(bus, periph, dma, effects, profile, tick);
     if outcome.escape {
         return true;
     }
@@ -1870,7 +1860,7 @@ fn timer_fast_forward(
 enum FfEventKind {
     /// The tick was processed; continue fast-forwarding.
     Ok,
-    /// `step_dma_with::<true>` escaped before mutating anything: stop at this
+    /// `step_dma_with` escaped before mutating anything: stop at this
     /// tick with none of its events processed and let the real loop replay it.
     Escape,
     /// A transfer dirtied cached code. The tick was fully processed; stop at
@@ -1904,7 +1894,7 @@ fn ff_event_tick(
     bus.bus.reset_banks();
     let mut transferred = false;
     if batch_dma_next == tick {
-        let outcome = step_dma_with::<true>(
+        let outcome = step_dma_with(
             bus.bus,
             bus.periph,
             bus.dma,
@@ -3960,7 +3950,7 @@ impl Rp2040System {
                 }
                 if INLINE_PIO && next_pio == tick.0 {
                     if INLINE_DMA && batch_dma_next == tick.0 {
-                        let outcome = step_dma_with::<true>(
+                        let outcome = step_dma_with(
                             sys_bus.bus,
                             sys_bus.periph,
                             sys_bus.dma,
@@ -5299,7 +5289,7 @@ impl Rp2040System {
     }
 
     fn step_inline_dma(&mut self) -> DmaStepOutcome {
-        step_dma_with::<true>(
+        step_dma_with(
             &mut self.bus,
             &mut self.periph,
             &mut self.dma,
@@ -5328,17 +5318,6 @@ impl Rp2040System {
     #[cfg(test)]
     fn assemble_dreq(&self) -> u64 {
         assemble_dreq_from(&self.periph)
-    }
-
-    /// Create a DmaBus that borrows everything except the DMA controller.
-    fn make_dma_bus(&mut self) -> DmaBus<'_> {
-        DmaBus {
-            bus: &mut self.bus,
-            periph: &mut self.periph,
-            current_tick: self.current_tick,
-            effects: &mut self.effects,
-            dma_escape: false,
-        }
     }
 
     /// Check for pending IRQs and enter exception if one is actionable.
@@ -6634,24 +6613,13 @@ impl DebugTarget for Rp2040System {
 }
 
 // ---------------------------------------------------------------------------
-// DMA bus accessor
-// ---------------------------------------------------------------------------
-
-/// DMA bus accessor — borrows all system peripherals EXCEPT the DMA controller.
-///
-/// DMA is both a peripheral (CPU accesses its MMIO via SystemBus) and a bus master.
-/// DmaBus excludes DMA's own MMIO and CPU-only regions (SIO, PPB/NVIC).
-pub struct DmaBus<'a, const INLINE: bool = false> {
+// Only validated memory and PIO FIFO slots enter this path.
+struct LocalDmaBus<'a> {
     bus: &'a mut ArbitratedBus,
     periph: &'a mut Peripherals,
     current_tick: Tick,
-    effects: &'a mut StepEffects,
-    dma_escape: bool,
-    // NOTE: No DmaController or Nvic — DMA cannot access its own MMIO or CPU-only
-    // regions (`Peripherals` deliberately excludes the DMA controller).
 }
-
-impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
+impl LocalDmaBus<'_> {
     fn read32(&mut self, address: u32) -> Option<u32> {
         // Memory (ROM, SRAM)
         if let Ok(v) = self.bus.read32(&MasterId::Dma, address) {
@@ -6726,326 +6694,45 @@ impl<'a, const INLINE: bool> DmaBus<'a, INLINE> {
         false
     }
 
-    /// DMA read policy over [`decode_mmio`]: SIO, PPB and the DMA
-    /// controller's own MMIO are CPU-only — invisible to DMA.
-    fn mark_escape(&mut self, address: u32, is_write: bool) {
-        if !INLINE || cfg!(debug_assertions) {
-            self.dma_escape |= !dma_access_stays_local(self.periph, address, is_write);
-        }
-    }
-
     fn route_read32(&mut self, address: u32) -> Option<u32> {
-        self.mark_escape(address, false);
-        match decode_mmio(address) {
-            MmioRegion::Sio { .. } | MmioRegion::Ppb | MmioRegion::Dma { .. } => None,
-            MmioRegion::Pio { index, offset, .. } => {
-                let pio = if index == 0 {
-                    &mut self.periph.pio0
-                } else {
-                    &mut self.periph.pio1
-                };
-                Some(pio.read_reg_mut(offset))
-            }
-            MmioRegion::Timer { offset, .. } => {
-                Some(self.periph.timer.read(self.current_tick, offset))
-            }
-            MmioRegion::Adc { offset, .. } => Some(self.periph.adc.read(offset)),
-            MmioRegion::Pwm { offset, .. } => {
-                self.periph.pwm.sync_lazy(self.current_tick.0);
-                Some(self.periph.pwm.read(offset))
-            }
-            MmioRegion::Rtc { offset, .. } => {
-                self.effects
-                    .sync_rtc(&mut self.periph.rtc, self.current_tick);
-                Some(self.periph.rtc.read(offset))
-            }
-            MmioRegion::Uart { index, offset, .. } => {
-                self.periph.refresh_uart_clock_if_due(self.current_tick.0);
-                let uart = if index == 0 {
-                    &mut self.periph.uart0
-                } else {
-                    &mut self.periph.uart1
-                };
-                if offset == 0x000 {
-                    Some(uart.read_dr())
-                } else {
-                    Some(uart.read(offset))
-                }
-            }
-            MmioRegion::Spi { index, offset, .. } => {
-                let spi = if index == 0 {
-                    &mut self.periph.spi0
-                } else {
-                    &mut self.periph.spi1
-                };
-                if offset == SPI_DR_OFFSET {
-                    Some(spi.read_dr())
-                } else {
-                    Some(spi.read(offset))
-                }
-            }
-            MmioRegion::I2c { index, offset, .. } => {
-                let i2c = if index == 0 {
-                    &mut self.periph.i2c0
-                } else {
-                    &mut self.periph.i2c1
-                };
-                if offset == IC_DATA_CMD {
-                    Some(i2c.read_data_cmd())
-                } else if i2c_offset_has_read_side_effect(offset) {
-                    Some(i2c.read_clear(offset))
-                } else {
-                    Some(i2c.read(offset))
-                }
-            }
-            MmioRegion::Other { addr, .. } => {
-                if self.periph.io_bank0.contains(addr) {
-                    return Some(self.periph.io_bank0.read(addr));
-                }
-                sysctrl::read_timed(self.periph, self.bus, addr, self.current_tick.0)
-            }
-        }
+        let MmioRegion::Pio { index, offset, .. } = decode_mmio(address) else {
+            return None;
+        };
+        let pio = if index == 0 {
+            &mut self.periph.pio0
+        } else {
+            &mut self.periph.pio1
+        };
+        Some(pio.cpu_read(offset))
     }
-
-    /// DMA write policy over [`decode_mmio`]: SIO, PPB and the DMA
-    /// controller's own MMIO are CPU-only — writes fail.
     fn route_write32(&mut self, address: u32, value: u32) -> bool {
-        self.mark_escape(address, true);
-        match decode_mmio(address) {
-            MmioRegion::Sio { .. } | MmioRegion::Ppb | MmioRegion::Dma { .. } => false,
-            MmioRegion::Pio {
-                index,
-                offset,
-                write_kind,
-            } => {
-                let pio = if index == 0 {
-                    &mut self.periph.pio0
-                } else {
-                    &mut self.periph.pio1
-                };
-                pio.write_reg(offset, value, write_kind, self.current_tick);
-                true
-            }
-            MmioRegion::Timer { offset, write_kind } => {
-                let effective = if write_kind == WriteKind::Normal {
-                    value
-                } else {
-                    write_kind.apply(self.periph.timer.read(self.current_tick, offset), value)
-                };
-                self.periph
-                    .timer
-                    .write(self.current_tick, offset, effective);
-                true
-            }
-            MmioRegion::Adc { offset, write_kind } => {
-                let effective = if write_kind == WriteKind::Normal {
-                    value
-                } else {
-                    write_kind.apply(
-                        self.periph.adc.debug_read(offset)
-                            & !mimop_rp_common::adc::w1c_mask(offset),
-                        value,
-                    )
-                };
-                self.periph.adc.write(self.current_tick, offset, effective);
-                true
-            }
-            MmioRegion::Pwm { offset, write_kind } => {
-                self.periph.pwm.sync_lazy(self.current_tick.0);
-                let effective = if write_kind == WriteKind::Normal {
-                    value
-                } else {
-                    write_kind.apply(
-                        if offset == 0xa4 {
-                            0
-                        } else {
-                            self.periph.pwm.read(offset)
-                        },
-                        value,
-                    )
-                };
-                self.periph.pwm.write(offset, effective);
-                self.effects.gpio_dirty = true;
-                true
-            }
-            MmioRegion::Rtc { offset, write_kind } => {
-                self.effects
-                    .sync_rtc(&mut self.periph.rtc, self.current_tick);
-                let effective = if write_kind == WriteKind::Normal {
-                    value
-                } else {
-                    write_kind.apply(self.periph.rtc.read(offset), value)
-                };
-                self.periph.rtc.write(self.current_tick, offset, effective);
-                true
-            }
-            MmioRegion::Uart {
-                index,
-                offset,
-                write_kind,
-            } => {
-                self.periph.refresh_uart_clock_if_due(self.current_tick.0);
-                let uart = if index == 0 {
-                    &mut self.periph.uart0
-                } else {
-                    &mut self.periph.uart1
-                };
-                let effective = if write_kind == WriteKind::Normal {
-                    value
-                } else {
-                    write_kind.apply(uart.read(offset), value)
-                };
-                uart.write(offset, effective);
-                true
-            }
-            MmioRegion::Spi {
-                index,
-                offset,
-                write_kind,
-            } => {
-                let spi = if index == 0 {
-                    &mut self.periph.spi0
-                } else {
-                    &mut self.periph.spi1
-                };
-                // DR has read side effects -> never RMW; write raw.
-                let effective = if write_kind == WriteKind::Normal || offset == SPI_DR_OFFSET {
-                    value
-                } else {
-                    write_kind.apply(spi.read(offset), value)
-                };
-                spi.write(offset, effective);
-                true
-            }
-            MmioRegion::I2c {
-                index,
-                offset,
-                write_kind,
-            } => {
-                let i2c = if index == 0 {
-                    &mut self.periph.i2c0
-                } else {
-                    &mut self.periph.i2c1
-                };
-                // IC_DATA_CMD has read side effects -> never RMW; write raw.
-                let effective =
-                    if write_kind == WriteKind::Normal || i2c_offset_has_read_side_effect(offset) {
-                        value
-                    } else {
-                        write_kind.apply(i2c.read(offset), value)
-                    };
-                i2c.write(offset, effective);
-                true
-            }
-            MmioRegion::Other { addr, write_kind } => {
-                // IO_BANK0 (FUNCSEL changes affect GPIO resolution)
-                if self.periph.io_bank0.contains(addr) {
-                    if write_kind == WriteKind::Normal {
-                        self.periph.io_bank0.write(addr, value);
-                    } else {
-                        self.periph.io_bank0.write(
-                            addr,
-                            write_kind.apply(self.periph.io_bank0.read(addr), value),
-                        );
-                    }
-                    self.effects.gpio_dirty = true;
-                    return true;
-                }
-                {
-                    if Watchdog::contains(addr) {
-                        self.effects.cpu_flags |= CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
-                    }
-                    sysctrl::write(
-                        self.periph,
-                        self.bus,
-                        self.effects,
-                        addr,
-                        value,
-                        write_kind,
-                        self.current_tick.0,
-                    )
-                }
-            }
-        }
+        let MmioRegion::Pio {
+            index,
+            offset,
+            write_kind,
+        } = decode_mmio(address)
+        else {
+            return false;
+        };
+        let pio = if index == 0 {
+            &mut self.periph.pio0
+        } else {
+            &mut self.periph.pio1
+        };
+        pio.write_reg(offset, value, write_kind, self.current_tick);
+        true
     }
-
     fn route_write_native(&mut self, address: u32, value: u32) -> bool {
-        match decode_mmio(address) {
-            MmioRegion::Uart { offset: 0, .. }
-            | MmioRegion::Spi {
-                offset: SPI_DR_OFFSET,
-                ..
-            }
-            | MmioRegion::I2c {
-                offset: IC_DATA_CMD,
-                ..
-            } => self.mark_escape(address, true),
-            MmioRegion::Pio { offset, .. }
-                if (0x010..=0x01C).contains(&offset) && (offset - 0x010) % 4 == 0 =>
-            {
-                self.mark_escape(address, true);
-            }
-            _ => {}
-        }
-        match decode_mmio(address) {
-            MmioRegion::Uart {
-                index, offset: 0, ..
-            } => {
-                self.periph.refresh_uart_clock_if_due(self.current_tick.0);
-                let uart = if index == 0 {
-                    &mut self.periph.uart0
-                } else {
-                    &mut self.periph.uart1
-                };
-                uart.write(0x000, value);
-                true
-            }
-            MmioRegion::Spi {
-                index,
-                offset: SPI_DR_OFFSET,
-                ..
-            } => {
-                let spi = if index == 0 {
-                    &mut self.periph.spi0
-                } else {
-                    &mut self.periph.spi1
-                };
-                spi.write(SPI_DR_OFFSET, value);
-                true
-            }
-            // IC_DATA_CMD: side-effect FIFO/command write (raw, no RMW).
-            MmioRegion::I2c {
-                index,
-                offset: IC_DATA_CMD,
-                ..
-            } => {
-                let i2c = if index == 0 {
-                    &mut self.periph.i2c0
-                } else {
-                    &mut self.periph.i2c1
-                };
-                i2c.write(IC_DATA_CMD, value);
-                true
-            }
+        matches!(
+            decode_mmio(address),
             MmioRegion::Pio {
-                index,
-                offset,
-                write_kind,
-            } if (0x010..=0x01C).contains(&offset) && (offset - 0x010) % 4 == 0 => {
-                let pio = if index == 0 {
-                    &mut self.periph.pio0
-                } else {
-                    &mut self.periph.pio1
-                };
-                pio.write_reg(offset, value, write_kind, self.current_tick);
-                true
+                offset: 0x10..=0x1c,
+                ..
             }
-            _ => false,
-        }
+        ) && address.is_multiple_of(4)
+            && self.route_write32(address, value)
     }
 }
-
-// ---------------------------------------------------------------------------
 // SystemBus — CPU's view of the bus fabric
 // ---------------------------------------------------------------------------
 
@@ -7659,7 +7346,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
 /// `ArbitratedBus` memory regions don't claim).
 ///
 /// The decode is shared by the three bus masters' routing paths — CPU
-/// (`SystemBus`), DMA (`DmaBus`) and the debugger
+/// (`SystemBus`), DMA (`LocalDmaBus`) and the debugger
 /// (`debug_read_peripheral`) — so the address map has a single source of
 /// truth. Which regions a master may access, and whether its reads are
 /// destructive, deliberately stays in each path's `match` arms: the three
@@ -7679,7 +7366,7 @@ enum MmioRegion {
         offset: u32,
         write_kind: WriteKind,
     },
-    /// DMA controller registers (0x50000000, 4KB). CPU/debug-only.
+    /// DMA controller registers (0x50000000, 4KB).
     Dma { offset: u32, write_kind: WriteKind },
     /// TIMER registers (0x40054000, 4KB).
     Timer { offset: u32, write_kind: WriteKind },
@@ -11015,9 +10702,8 @@ mod tests {
     // --- X-B0 MMIO dispatch regression tests (added before the decode
     // --- unification; these pin the per-master access policies) ---
 
-    /// DMA must not see SIO, PPB/NVIC, or the DMA controller's own MMIO.
     #[test]
-    fn dma_bus_cannot_access_sio_ppb_or_dma_regs() {
+    fn dma_bus_isolated_from_core_local_registers() {
         let mut sys = Rp2040System::new();
         let mut dma_bus = sys.make_dma_bus();
         // SIO CPUID (CPU-only)
@@ -11027,8 +10713,8 @@ mod tests {
         assert_eq!(dma_bus.read32(0xE000_E100), None);
         assert!(!dma_bus.write32(0xE000_E100, 1));
         // DMA's own register block
-        assert_eq!(dma_bus.read32(0x5000_0000), None);
-        assert!(!dma_bus.write32(0x5000_0000, 0xDEAD_BEEF));
+        assert_eq!(dma_bus.read32(0x5000_0000), Some(0));
+        assert!(dma_bus.write32(0x5000_0000, 0xDEAD_BEEF));
     }
 
     #[test]

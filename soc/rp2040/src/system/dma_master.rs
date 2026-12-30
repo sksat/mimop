@@ -7,20 +7,35 @@ impl Rp2040System {
         width: u32,
         write: Option<u32>,
     ) -> Result<u32, Option<String>> {
-        let mut bus = self.make_dma_bus();
+        if address >= 0xd000_0000 {
+            return Err(None);
+        }
+        let mut bus = SystemBus {
+            bus: &mut self.bus,
+            nvic: self.core0.as_parts_mut().1,
+            ipsr: [0; 2],
+            core_id: 0,
+            periph: &mut self.periph,
+            dma: &mut self.dma,
+            current_tick: self.current_tick,
+            profile: &mut self.profile,
+            effects: &mut self.effects,
+        };
+        let ctx = &MasterId::Dma;
         let result = match write {
             None => match width {
-                1 => bus.read8(address).map(u32::from),
-                2 => bus.read16(address).map(u32::from),
-                _ => bus.read32(address),
+                1 => bus.read8(ctx, address).map(u32::from),
+                2 => bus.read16(ctx, address).map(u32::from),
+                _ => bus.read32(ctx, address),
             },
             Some(v) => match width {
-                1 => bus.write8(address, v as u8),
-                2 => bus.write16(address, v as u16),
-                _ => bus.write32(address, v),
+                1 => bus.write8(ctx, address, v as u8),
+                2 => bus.write16(ctx, address, v as u16),
+                _ => bus.write32(ctx, address, v),
             }
-            .then_some(0),
-        };
+            .map(|_| 0),
+        }
+        .ok();
         result.map(Ok).unwrap_or_else(|| {
             mimop_rp_common::lenient_mmio::dma_miss(
                 crate::silicon_map::slave_for_address,
@@ -120,5 +135,43 @@ mod tests {
         beat(&mut sys, 0x4006_c000, RAM, 2);
         assert!(!sys.is_halted());
         assert_eq!(sys.lenient_mmio_warning_count(), 1);
+    }
+
+    #[test]
+    fn dma_register_aliases_and_lanes() {
+        let mut sys = System::new();
+        for (alias, val, want) in [(0, 3, 3), (0x1000, 5, 6), (0x2000, 1, 7), (0x3000, 4, 3)] {
+            sys.bus.write32(&MasterId::Dma, RAM, val).unwrap();
+            beat(&mut sys, RAM, 0x5000_0040 + alias, 2);
+            assert_eq!(sys.dma.read_reg(0x40), want);
+        }
+        beat(&mut sys, RAM, 0x5000_0041, 0);
+        assert_eq!(sys.dma.read_reg(0x40), 0x403);
+        beat(&mut sys, 0x5000_1040, RAM, 2);
+        assert_eq!(sys.bus.read32(&MasterId::Dma, RAM).unwrap(), 0x403);
+    }
+}
+
+#[cfg(test)]
+pub(super) struct Port<'a>(&'a mut Rp2040System);
+#[cfg(test)]
+impl Rp2040System {
+    pub(super) fn make_dma_bus(&mut self) -> Port<'_> {
+        Port(self)
+    }
+}
+#[cfg(test)]
+impl Port<'_> {
+    pub(super) fn read32(&mut self, a: u32) -> Option<u32> {
+        self.0.dma_access(a, 4, None).ok()
+    }
+    pub(super) fn write32(&mut self, a: u32, v: u32) -> bool {
+        self.0.dma_access(a, 4, Some(v)).is_ok()
+    }
+    pub(super) fn write16(&mut self, a: u32, v: u16) -> bool {
+        self.0.dma_access(a, 2, Some(v.into())).is_ok()
+    }
+    pub(super) fn write8(&mut self, a: u32, v: u8) -> bool {
+        self.0.dma_access(a, 1, Some(v.into())).is_ok()
     }
 }

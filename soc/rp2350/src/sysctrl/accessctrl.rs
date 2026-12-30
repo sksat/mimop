@@ -1,6 +1,6 @@
 //! ACCESSCTRL configuration, RP2350 datasheet §10.6. Chip reset clears it;
 //! the CFGRESET command clears configuration without clearing LOCK.
-//! Hazard3 checks bus permissions in system::riscv. Arm and DMA check USBCTRL.
+//! Hazard3 and DMA check fabric permissions. Arm checks USBCTRL.
 use mimop_rp_common::write_kind::WriteKind;
 const RESET: [u32; 64] = [
     0x04, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
@@ -27,12 +27,14 @@ impl Accessctrl {
         let permission = if privileged { 8 } else { 12 };
         self.usb_allowed((1 << (4 + core)) | if secure { permission } else { permission >> 2 })
     }
-    pub(crate) fn usb_dma_allowed(&self) -> bool {
-        // DMA channels use their Secure Privileged reset level (§10.6.2).
-        self.usb_allowed((1 << 6) | (1 << 3))
-    }
     fn usb_allowed(&self, required: u32) -> bool {
         self.read(0x48) & required == required
+    }
+    pub fn dma_local_allowed(&self) -> bool {
+        self.regs[5..=16]
+            .iter()
+            .chain(&self.regs[19..=21])
+            .all(|v| v & 0x48 == 0x48)
     }
     pub fn read(&self, off: u32) -> u32 {
         self.regs[(off as usize) / 4]

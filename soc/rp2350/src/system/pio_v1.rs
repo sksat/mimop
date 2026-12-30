@@ -1,8 +1,6 @@
 use super::*;
 use mimop_rp_common::pio::link;
 
-pub(super) const PUTGET: std::ops::Range<u32> = 0x128..0x168;
-
 /// Properties of the three blocks that change only on register writes, resets
 /// and restores, kept together so that an unused PIO costs one test.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

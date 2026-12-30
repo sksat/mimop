@@ -2,6 +2,7 @@
 mod bus;
 use super::*;
 use bus::HartBus;
+pub(super) use bus::permission_register;
 use mimop_hazard3::{DecodeCache, Hart, Hazard3Config, Priv, SleepMode, StepOutcome};
 use object::LittleEndian;
 use object::read::elf::FileHeader;

@@ -10,7 +10,7 @@ pub(super) struct HartBus<'a> {
 }
 
 // ACCESSCTRL offsets, §10.6.3. SRAM0–7 are striped on bits 3:2.
-fn permission_register(address: u32) -> Option<u32> {
+pub(in crate::system) fn permission_register(address: u32) -> Option<u32> {
     Some(match address {
         0x1000_0000..=0x1fff_ffff => 0x18,
         0x2000_0000..=0x2007_ffff => 0x1c + ((address >> 14) & 16) + (address & 12),
