@@ -180,8 +180,14 @@ class PackageContentsTest(unittest.TestCase):
         ]
         self.assertEqual(release.check_package_files("mimop-x", files), [])
 
+    def test_cli_requires_its_license_configuration(self):
+        files = ["README.md", "LICENSE", "build.rs"]
+        self.assertEqual(release.check_package_files("mimop", files),
+                         ["mimop: package is missing about.toml"])
+        self.assertTrue(release.check_package_files("mimop-core", ["README.md", "LICENSE", "about.toml"]))
+
     def test_native_web_assets_only_ship_with_cli(self):
-        files = ["README.md", "LICENSE", "build.rs", "web-ui/index.html", "web-ui/firmware/manifest.json", "web-ui/assets/main.js"]
+        files = ["README.md", "LICENSE", "about.toml", "build.rs", "web-ui/index.html", "web-ui/firmware/manifest.json", "web-ui/assets/main.js"]
         self.assertEqual(release.check_package_files("mimop", files), [])
         self.assertTrue(release.check_package_files("mimop-x", files))
         self.assertTrue(release.check_package_files("mimop", files + ["web-ui/bad.wasm"]))

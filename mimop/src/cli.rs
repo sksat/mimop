@@ -72,15 +72,32 @@ impl Cli {
 
 use clap::{Parser, Subcommand};
 
+#[cfg(feature = "license-notice")]
+#[allow(
+    semicolon_in_expressions_from_non_local_macros,
+    reason = "notalawyer 0.3.0 ends include_notice! with a semicolon"
+)]
+pub(crate) const LICENSE_NOTICE: &str = notalawyer::include_notice!();
+
 #[derive(Parser)]
+#[cfg_attr(
+    feature = "license-notice",
+    command(args_conflicts_with_subcommands = true)
+)]
+#[cfg_attr(not(feature = "license-notice"), command(subcommand_required = true))]
 #[command(
     name = "mimop",
+    arg_required_else_help = true,
     version,
     about = "Deterministic microcontroller emulator CLI (RP2040, RP2350, ATmega328P, STM32F103, STM32F411, STM32F446, STM32G071, STM32L476, STM32H743, STM32H753, xiao-ch32x035)"
 )]
 pub(crate) struct Arguments {
     #[command(subcommand)]
-    pub(crate) command: Commands,
+    pub(crate) command: Option<Commands>,
+    /// Print third-party licenses
+    #[cfg(feature = "license-notice")]
+    #[arg(long)]
+    license_notice: bool,
 }
 
 #[derive(Subcommand)]
@@ -103,8 +120,20 @@ pub(crate) enum Commands {
 }
 
 fn dispatch() -> ! {
-    let mut cli = Arguments::parse();
-    let resolved = match &mut cli.command {
+    let cli = Arguments::parse();
+    #[cfg(feature = "license-notice")]
+    if cli.license_notice {
+        use std::io::{self, Write};
+        if let Err(error) = io::stdout().lock().write_all(LICENSE_NOTICE.as_bytes())
+            && error.kind() != io::ErrorKind::BrokenPipe
+        {
+            eprintln!("error: {error}");
+            process::exit(1);
+        }
+        process::exit(0);
+    }
+    let mut command = cli.command.expect("clap requires a subcommand");
+    let resolved = match &mut command {
         Commands::Run(args) => project::resolve(args),
         Commands::Check(args) => project::resolve(&mut args.run_args),
         _ => Ok(()),
@@ -114,7 +143,7 @@ fn dispatch() -> ! {
         process::exit(2);
     }
 
-    let exit_code = match cli.command {
+    let exit_code = match command {
         Commands::Serve(args) => match web::native::serve(args) {
             Ok(()) => 0,
             Err(e) => {

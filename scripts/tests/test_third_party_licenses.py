@@ -138,5 +138,19 @@ class FirmwareTest(unittest.TestCase):
         self.assertIn(f"dma-cpu/tree/{commit}", notices)
 
 
+class CliNoticeTest(unittest.TestCase):
+    def test_cli_only_stages_npm(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            react = npm_pkg(root, "react", {"LICENSE": "React license"})
+            listing = {"MIT": [{"name": "react", "versions": ["19"], "paths": [react]}]}
+            out = root / "notice"
+            with patch.object(tpl, "npm_licenses", return_value=listing), \
+                    patch.object(tpl, "cargo_about", side_effect=AssertionError):
+                self.assertEqual(tpl.main(["cli", str(out)]), 0)
+            self.assertIn("React license", out.read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

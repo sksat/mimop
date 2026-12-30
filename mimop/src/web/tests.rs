@@ -192,7 +192,7 @@ fn a_project_brings_its_controls_and_positions() {
     use crate::cli::{Arguments as Cli, Commands};
     use clap::Parser;
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/press");
-    let Commands::Run(mut args) = Cli::try_parse_from(["mimop", "run", "--web", "x.elf"])
+    let Some(Commands::Run(mut args)) = Cli::try_parse_from(["mimop", "run", "--web", "x.elf"])
         .unwrap()
         .command
     else {
@@ -276,7 +276,7 @@ fn partial_uart_and_run_controls() {
 fn web_defaults_and_conflicts() {
     use crate::cli::{Arguments as Cli, Commands};
     use clap::Parser;
-    let Commands::Run(args) = Cli::try_parse_from(["mimop", "run", "--web", "fw.elf"])
+    let Some(Commands::Run(args)) = Cli::try_parse_from(["mimop", "run", "--web", "fw.elf"])
         .unwrap()
         .command
     else {

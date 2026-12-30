@@ -15,7 +15,7 @@ categories = ["command-line-utilities", "emulators", "development-tools"]
 # repository: they build firmware from sibling crates' directories and
 # contain third-party pico-sdk excerpts (see THIRD_PARTY_NOTICES.md).
 # `scripts/release.py check-package` enforces this allow-list in CI.
-include = ["/build.rs", "/web-ui/**", "/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
+include = ["/about.toml", "/build.rs", "/web-ui/**", "/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [lib]
 name = "mimop"
@@ -34,6 +34,7 @@ doc = false
 # distort perf profiles. Enable with `--features profile` when you need
 # the `--profile` flag to report real counts.
 default = ["cli", "scenario"]
+license-notice = ["cli", "dep:notalawyer", "dep:notalawyer-build", "dep:spdx"]
 cli = [
     "dep:mimop-coverage",
     "dep:mimop-gdb",
@@ -57,6 +58,7 @@ profile = [
 ]
 
 [dependencies]
+notalawyer = { version = "=0.3.0", optional = true }
 thiserror = "2.0.18"
 mimop-nrf52840 = { path = "../soc/nrf52840", version = "0.1.0" }
 mimop-ch32x035 = { path = "../soc/ch32x035", version = "0.1.0" }
@@ -105,6 +107,10 @@ tokio = { version = "1.55.1", default-features = false, features = ["rt", "net",
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.7", features = ["event", "fs", "pty", "termios"], optional = true }
+
+[build-dependencies]
+spdx = { version = "0.13", features = ["text"], optional = true }
+notalawyer-build = { version = "0.3.0", optional = true, default-features = false }
 
 [dev-dependencies]
 crc32fast.workspace = true

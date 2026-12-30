@@ -54,7 +54,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: taiki-e/install-action@v2.52.5
         with:
-          tool: wasm-pack@0.14.0,cargo-about@0.9.0
+          tool: wasm-pack@0.14.0
       - uses: pnpm/action-setup@v4.4.0
         with:
           version: 10.34.5
@@ -171,7 +171,7 @@ jobs:
           path: mimop/web-ui
       - name: Build mimop
         shell: bash
-        run: cargo build --release --locked -p mimop --target "${{ matrix.target }}"
+        run: cargo build --release --locked -p mimop --features license-notice --target "${{ matrix.target }}"
       - name: Smoke test
         shell: bash
         env:
@@ -189,6 +189,8 @@ jobs:
           trap 'kill $!' EXIT
           curl --silent --show-error --fail --retry 20 --retry-connrefused --retry-delay 1 \
             http://127.0.0.1:18080/ | grep '<div id="root">'
+          "$MIMOP" --license-notice > notice.txt
+          curl -fsS http://127.0.0.1:18080/THIRD-PARTY-LICENSES.txt | cmp notice.txt -
       - name: Archive
         shell: bash
         env:
@@ -197,7 +199,8 @@ jobs:
           set -euo pipefail
           name="mimop-v${VERSION}-${{ matrix.target }}"
           mkdir -p "dist/$name"
-          cp README.md LICENSE CHANGELOG.md mimop/web-ui/THIRD-PARTY-LICENSES.txt "dist/$name/"
+          cp README.md LICENSE CHANGELOG.md "dist/$name/"
+          "target/${{ matrix.target }}/release/mimop" --license-notice > "dist/$name/THIRD-PARTY-LICENSES.txt"
           if [[ "${{ matrix.target }}" == *windows* ]]; then
             cp "target/${{ matrix.target }}/release/mimop.exe" "dist/$name/"
             (cd dist && 7z a -tzip "$name.zip" "$name" > /dev/null)

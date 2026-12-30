@@ -61,6 +61,11 @@ pub(super) fn start(
             files.insert(name.into(), Bytes::from_static(data));
         }
     }
+    #[cfg(feature = "license-notice")]
+    files.insert(
+        "THIRD-PARTY-LICENSES.txt".into(),
+        Bytes::from_static(crate::cli::LICENSE_NOTICE.as_bytes()),
+    );
     if !files.contains_key("index.html") {
         return Err(
             "this build of mimop has no web client. Build it (docs/browser.md, \"Build the client\") or pass --web-root".into(),

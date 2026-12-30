@@ -178,10 +178,11 @@ def check_package_files(name: str, files: list[str]) -> list[str]:
         for f in files
         if not ALLOWED_PACKAGE_FILE.match(f)
         and not (name == "mimop" and re.fullmatch(
-            r"build\.rs|web-ui/(?:index\.html|THIRD-PARTY-LICENSES\.txt|firmware/manifest\.json|favicon\.(?:svg|ico)|apple-touch-icon\.png"
+            r"about\.toml|build\.rs|web-ui/(?:index\.html|THIRD-PARTY-LICENSES\.txt|firmware/manifest\.json|favicon\.(?:svg|ico)|apple-touch-icon\.png"
             r"|assets/[\w.-]+\.(?:js|css|svg|png|ttf|woff2))", f))
     ]
-    for required in REQUIRED_PACKAGE_FILES:
+    required_files = REQUIRED_PACKAGE_FILES + (("about.toml",) if name == "mimop" else ())
+    for required in required_files:
         if required not in files:
             problems.append(f"{name}: package is missing {required}")
     return problems

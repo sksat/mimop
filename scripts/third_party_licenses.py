@@ -2,24 +2,23 @@
 """Generate the third-party license notices shipped with mimop binaries.
 
 The prebuilt `mimop` CLI archives and the web version statically bundle
-third-party code (Rust crates, and for the web version also npm packages).
+third-party Rust crates and npm packages.
 Their licenses (MIT, Apache-2.0, BSD, MPL-2.0, ...) require the copyright and
 license text, and for MPL-2.0 where to get the source, to go with every copy.
-This script writes that file.
+The CLI build adds Rust notices with notalawyer.
 
 Subcommands:
 
-  cli OUT   Rust crates linked into the `mimop` binary (mimop/Cargo.toml) and the
-            npm packages of the browser client that `mimop serve` contains.
+  cli OUT   The npm packages of the browser client that `mimop serve` contains.
   web OUT   Rust crates linked into mimop-wasm (web/bindings/Cargo.toml),
             npm production dependencies and bundled firmware.
 
-Rust crates go through cargo-about (about.toml + about.hbs at the repository
+Web and firmware Rust crates go through cargo-about (about.toml + about.hbs at the repository
 root). npm packages come from `pnpm licenses list --prod --json`; a package
 whose license is outside the allow-list, or that ships no license file, is an
 error, so a release never goes out without a notice it owes.
 
-Requires cargo-about, and pnpm with the installed packages of web/. Python 3.11+ stdlib only.
+Requires pnpm with web/ dependencies, plus cargo-about for web. Python 3.11+ stdlib only.
 """
 
 from __future__ import annotations
@@ -165,8 +164,7 @@ def write(out: str, text: str) -> None:
 
 def cmd_cli(args) -> int:
     text = (
-        cargo_about(REPO / "mimop" / "Cargo.toml").rstrip()
-        + "\n\n\nnpm packages bundled into the browser client\n"
+        "npm packages bundled into the browser client\n"
         + "===========================================\n\n"
         + render_npm(npm_licenses(REPO / "web"))
     )
