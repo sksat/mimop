@@ -343,7 +343,7 @@ function Workbench({
               dismissWarning={emu.dismissWarning}
             />
           </div>
-          <button disabled={!busDevices.supported} className="connect" popoverTarget="connections"><Icon name="connect" /> Add part</button>
+          <button disabled={!busDevices.supported} className="connect" popoverTarget="connections"><Icon name="connect" /> <span>Add part</span></button>
           <div id="connections" className="popup" popover="auto">
             <BusDevices board={board} {...settingsControls} {...busDevices} specs={bootConfig.devices} onChange={setBusDevices} />
           </div>
