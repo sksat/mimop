@@ -25,6 +25,7 @@ const callbacks = {
   beginSampleLoad: vi.fn(() => true),
   failSampleLoad: vi.fn(),
   loadElf: vi.fn(),
+  loadProject: vi.fn(),
   retryLoad: vi.fn(),
 };
 
@@ -63,9 +64,9 @@ describe("useSampleLoader", () => {
       "network error",
     );
     await act(async () => result.current.retry());
-    expect(callbacks.loadElf).toHaveBeenCalledWith(
+    expect(callbacks.loadProject).toHaveBeenCalledWith(
       new Uint8Array([1, 2]),
-      "blink.elf",
+      "blink.elf", [],
     );
 
     act(() => result.current.loadFile(new Uint8Array([3]), "manual.elf"));

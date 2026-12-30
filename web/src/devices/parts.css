@@ -1,0 +1,112 @@
+.parts:not([hidden]) {
+  position: absolute;
+  inset: var(--notice-height, 0px) 0 calc(var(--ctl) + 18px) auto;
+  width: min(100%, 310px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  background: var(--mat);
+}
+.parts canvas {
+  image-rendering: pixelated;
+  background: #000;
+  box-shadow: 0 0 0 5px #22313b;
+  margin-top: auto;
+  flex: none;
+}
+.part-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: auto;
+}
+.part-pad {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  font-size: 13px;
+}
+.joystick {
+  display: grid;
+  grid-template-areas: ". up ." "left press right" ". down .";
+  gap: 2px;
+}
+.joystick .up {
+  grid-area: up;
+}
+.joystick .down {
+  grid-area: down;
+}
+.joystick .left {
+  grid-area: left;
+}
+.joystick .right {
+  grid-area: right;
+}
+.joystick .press {
+  grid-area: press;
+}
+.part-pad button {
+  touch-action: none;
+  user-select: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: #283948;
+  color: white;
+  border: 1px solid #506274;
+  font-weight: 700;
+}
+.part-pad :is(.press, .pin) {
+  background: #ad3853;
+  border-radius: 50%;
+}
+.part-pad button:is(:active, [aria-pressed="true"]) {
+  background: #087761;
+  transform: translateY(2px);
+}
+.parts-toggle,
+.display-zoom {
+  display: none;
+}
+.board-scroll:has(~ .parts:not([hidden])) {
+  margin-right: 310px;
+}
+@container surface (min-width:880px) {
+  .parts:not([hidden]) {
+    width: 510px;
+  }
+  .board-scroll:has(~ .parts:not([hidden])) {
+    margin-right: 510px;
+  }
+  .display-zoom {
+    display: block;
+  }
+}
+@container surface (max-width:620px) {
+  .parts:not([hidden]) {
+    width: 100%;
+  }
+  .parts[data-board="true"]:not([hidden]) {
+    display: none;
+  }
+  .board-scroll:has(~ .parts:not([hidden])) {
+    margin: 0;
+  }
+  .board-scroll:has(~ .parts[data-board="false"]:not([hidden])) {
+    visibility: hidden;
+  }
+  .parts-toggle {
+    display: block;
+    position: absolute;
+    bottom: 50px;
+    right: 6px;
+  }
+}
+@container surface (max-width: 879px) {
+  .parts canvas { zoom: 1 !important; }
+}

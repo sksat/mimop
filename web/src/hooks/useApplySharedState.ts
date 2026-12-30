@@ -10,7 +10,7 @@ import type { BootConfig } from "../boot/bootConfig";
 import { RequiredBootRomError, requiredRomMismatch } from "../boot/requiredRom";
 
 interface Loader {
-  loadSampleById: (id: string) => Promise<Sample | false>;
+  loadSampleById: (id: string,wiring?:string[],skipDraft?:boolean) => Promise<Sample | false>;
   fetchSampleById?: (id: string) => Promise<{ sample: Sample; bytes: Uint8Array } | false>;
   rememberAttachedSample?: (sample: Sample) => void;
   rememberAttachedFile?: (name: string, bytes: Uint8Array) => void;
@@ -101,7 +101,7 @@ export function useApplySharedState(
         loadFile(state.elf.bytes, state.elf.name);
       } else if (state.sample) {
         const id = state.sample;
-        void loadSampleById(id).then((found) => {
+        void (state.devices || state.scn !== undefined ? loadSampleById(id,state.devices,state.scn !== undefined) : loadSampleById(id)).then((found) => {
           if (!mounted.current) return;
           if (found) setSample(found);
           else setAsyncError(`The shared sample "${id}" is not available for ${getBoardInfo(state.board).displayName}.`);

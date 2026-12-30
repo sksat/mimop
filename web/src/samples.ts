@@ -1,7 +1,11 @@
+import { validDeviceSpecs, isControl } from "./devices/busDevices";
 import type { Board } from "./wasm";
 import { isKnownBoard } from "./boards";
 
 export interface Sample {
+  devices?: string[];
+  controls?: string[];
+  scenario?: string;
   id: string;
   boards: Board[];
   title: string;
@@ -16,21 +20,22 @@ export interface Sample {
 const base = `${import.meta.env.BASE_URL}firmware/`;
 let manifestPromise: Promise<Sample[]> | undefined;
 
-const text = (value: unknown): value is string =>
-  typeof value === "string" && value.length > 0;
+const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
 function valid(value: unknown): value is Sample {
   if (!value || typeof value !== "object") return false;
   const sample = value as Partial<Sample>;
   return (
+    (sample.devices === undefined || (validDeviceSpecs(sample.devices) && !sample.devices.some(isControl))) &&
+    (sample.controls === undefined ||
+      (validDeviceSpecs(sample.controls) && sample.controls.every(isControl))) &&
+    (sample.scenario === undefined ||
+      (text(sample.scenario) && /^[A-Za-z0-9_-]+\.ts$/.test(sample.scenario))) &&
     text(sample.id) &&
     /^[a-z0-9-]+$/.test(sample.id) &&
     Array.isArray(sample.boards) &&
     sample.boards.length > 0 &&
-    sample.boards.every(
-      (board: unknown) =>
-        text(board) && isKnownBoard(board),
-    ) &&
+    sample.boards.every((board: unknown) => text(board) && isKnownBoard(board)) &&
     text(sample.title) &&
     text(sample.description) &&
     text(sample.file) &&
@@ -40,7 +45,8 @@ function valid(value: unknown): value is Sample {
     sample.size > 0 &&
     text(sample.sha256) &&
     /^[a-f0-9]{64}$/.test(sample.sha256) &&
-    text(sample.license) && sample.license.trim().length > 0 &&
+    text(sample.license) &&
+    sample.license.trim().length > 0 &&
     Array.isArray(sample.source) &&
     sample.source.every(text)
   );
@@ -67,19 +73,36 @@ export async function getSamplesForBoard(board: Board): Promise<Sample[]> {
     manifestPromise = undefined;
     throw error;
   });
-  return (await manifestPromise).filter((sample) =>
-    sample.boards.includes(board),
-  );
+  return (await manifestPromise).filter((sample) => sample.boards.includes(board));
 }
 
 export async function loadSample(sample: Sample): Promise<Uint8Array> {
   // The browser checks the digest itself: SubtleCrypto is missing on plain HTTP.
   const digest = btoa(String.fromCharCode(...sample.sha256.match(/../g)!.map((byte) => parseInt(byte, 16))));
   const response = await fetch(`${base}${sample.file}`, { integrity: `sha256-${digest}` }).catch(() => {
-    throw Error(`Could not fetch ${sample.file}, or it differs from the sample list. Rebuild samples and reload the page.`);
+    throw Error(
+      `Could not fetch ${sample.file}, or it differs from the sample list. Rebuild samples and reload the page.`,
+    );
   });
   if (!response.ok) {
     throw Error(`Could not fetch ${sample.file} (${response.status}).`);
   }
   return new Uint8Array(await response.arrayBuffer());
+}
+
+export async function loadSampleScenario(file: string) {
+  const response = await fetch(base + file);
+  if (!response.ok) throw Error(`Could not fetch ${file} (${response.status}).`);
+  return response.text();
+}
+
+export function sampleParts(sample: Sample) {
+  const labels = (sample.devices ?? []).map((spec) =>
+    spec.startsWith("st7789,") ? "ST7789 display" : spec.split(",")[0],
+  );
+  for (const kind of ["joystick", "button"]) {
+    const count = sample.controls?.filter((s) => s.startsWith(kind + ",")).length;
+    if (count) labels.push(`${count} ${kind}${count > 1 ? "s" : ""}`);
+  }
+  return labels.join(", ");
 }

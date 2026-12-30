@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { addDevice, deviceLimitError, deviceExamples, MAX_DEVICES, removeDevice, type BusDeviceInfo } from "../devices/busDevices";
+import { addDevice, deviceLimitError, deviceExamples, MAX_DEVICES, MAX_CONTROLS, isControl, removeDevice, type BusDeviceInfo } from "../devices/busDevices";
 import type { Board } from "../wasm";
 
 interface Props {
@@ -18,15 +18,17 @@ function AddDevice({ board, specs, disabled, onChange }: Pick<Props, "board" | "
   const [input, setInput] = useState("");
   const [selected, select] = useState("");
   const next = addDevice(specs, input);
-  const full = specs.length >= MAX_DEVICES;
+  const full = specs.length >= MAX_DEVICES + MAX_CONTROLS;
   const limitError = (full || input.trim()) && deviceLimitError(specs, input.trim());
   return <>
     {deviceExamples(board).reverse().map(spec => {
       const eeprom = spec.startsWith("24");
+      const flash = spec.startsWith("w25");
+      const rp = board.startsWith("pico") || board.includes("-rp");
       return <button className="part-option" type="button" key={spec} disabled={disabled || full}
         aria-pressed={selected === spec} onClick={() => { select(spec); setInput(spec); }}>
-        <strong>{eeprom ? "24Cxx" : "W25Q"}</strong>
-        <span>{eeprom ? "I²C EEPROM" : "SPI flash memory"}</span>
+        <strong>{eeprom ? "24Cxx" : flash ? "W25Q" : spec.split(",")[0]}</strong>
+        <span>{eeprom ? (rp ? "I²C EEPROM (unsupported on RP)" : "I²C EEPROM") : flash ? "SPI flash memory" : isControl(spec) ? "GPIO input" : "SPI display"}</span>
       </button>;
     })}
     {selected && <form className="bus-device-row" onSubmit={event => {
@@ -48,7 +50,7 @@ export function BusDevices({ board, supported, specs, devices, running, busy, di
     {specs.length > 0 && <strong>Connected</strong>}
     <div className="boot-mmio-body">
       {specs.map((spec, index) => {
-        const live = devices[index];
+        const live = isControl(spec) ? undefined : devices[specs.slice(0,index).filter(s=>!isControl(s)).length];
         return <div key={spec} className="bus-device">
           <code>{spec}</code>
           {live && !live.routed && live.signals?.filter(s => !s.linked).map(s =>
@@ -58,7 +60,7 @@ export function BusDevices({ board, supported, specs, devices, running, busy, di
               <span>{live.instance}</span>
               <span className="boot-badge">{live.routed ? "routed" : "pins not muxed"}</span>
               {live.selected !== null && <span>{live.selected ? "CS active" : "CS inactive"}</span>}
-            </> : <span>Pending firmware load</span>}
+            </> : <span>{isControl(spec)?"GPIO":"Pending firmware load"}</span>}
             <button className="btn" type="button" disabled={!!reason} aria-label={`Remove ${spec}`} onClick={() => onChange(removeDevice(specs, index))}>Remove</button>
           </div>
         </div>;

@@ -23,7 +23,7 @@ describe("samples", () => {
       ok: true,
       json: async () => ({
         version: 1,
-        samples: [sample, { ...sample, file: "../bad.elf" },
+        samples: [sample, {...sample, controls: ["bad"]}, {...sample, scenario:"../bad.ts"}, { ...sample, file: "../bad.elf" },
           ...["", "   ", null, 1, "Apache-2.0"].map(license => ({ ...sample, license }))],
       }),
     }));

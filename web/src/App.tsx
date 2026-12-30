@@ -1,3 +1,4 @@
+import {Parts} from "./devices/Parts";
 import type { View as BoardView } from "./workbench/boardView";
 import { BoardViewport } from "./workbench/BoardViewport";
 import { Icon } from "./components/Icon";
@@ -131,7 +132,11 @@ function Workbench({
   const startBlink = useRef(false);
   const focusAfterEmptyLoad = useRef(false);
   const emptyFileChooser = useRef(false);
-  const sampleLoader = useSampleLoader(board, emu);
+  const draftRef = useRef(scenarioSource);
+  useEffect(()=>{draftRef.current=scenarioSource;},[scenarioSource]);
+  const sampleLoader = useSampleLoader(board, emu, draft=>{
+    if (!draftRef.current || draftRef.current===draft || window.confirm("Replace the scenario draft with the sample scenario?")) showShared(draft);
+  });
   const savedState = useSavedState(board, emu.saveState, emu.restoreState, emu.bootConfig.bootRom?.sha256, !loadBusy && !emu.running && !scenarioBusy, onBoardChange);
   const { load: loadSnapshot } = savedState;
   useEffect(() => {
@@ -377,6 +382,7 @@ function Workbench({
               gpio={emu.gpio}
             />
           </BoardViewport>
+          <Parts config={emu.bootConfig} canvas={emu.canvas} input={boardInput} running={emu.running}/>
         </section>
         <div style={{ display: "contents" }} inert={initializing}>
           <Dock board={board} view={view} select={setView} emu={emu} terminal={

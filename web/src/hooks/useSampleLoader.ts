@@ -1,28 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Board } from "../wasm";
-import { getSamplesForBoard, loadSample } from "../samples";
+import { getSamplesForBoard, loadSample, loadSampleScenario } from "../samples";
 import type { Sample } from "../samples";
 
 interface LoaderCallbacks {
   beginSampleLoad: (name: string) => boolean;
   failSampleLoad: (name: string, title: string, message: string) => void;
   loadElf: (bytes: Uint8Array, name: string) => void;
+  loadProject: (bytes: Uint8Array, name: string, specs: string[]) => Promise<void>;
   retryLoad: () => void;
   loadError?: string | null;
 }
 
-export function useSampleLoader(board: Board, callbacks: LoaderCallbacks) {
+export function useSampleLoader(
+  board: Board,
+  callbacks: LoaderCallbacks,
+  offerDraft?: (source: string) => void,
+) {
   const [source, setSource] = useState<
-    | { kind: "sample"; sample: Sample }
-    | { kind: "file"; name: string; bytes: Uint8Array }
-    | null
+    { kind: "sample"; sample: Sample } | { kind: "file"; name: string; bytes: Uint8Array } | null
   >(null);
   const [pendingSampleId, setPendingSampleId] = useState<string>();
   const [samples, setSamples] = useState<Sample[]>([]);
   const [samplesError, setSamplesError] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
   const failedSample = useRef<Sample | null>(null);
-  const { beginSampleLoad, failSampleLoad, loadElf, retryLoad, loadError } = callbacks;
+  const { beginSampleLoad, failSampleLoad, loadElf, loadProject, retryLoad, loadError } = callbacks;
 
   useEffect(() => {
     let active = true;
@@ -42,47 +45,71 @@ export function useSampleLoader(board: Board, callbacks: LoaderCallbacks) {
   }, [board, retryCount]);
   const retrySamples = useCallback(() => setRetryCount((count) => count + 1), []);
 
-  const loadSelectedSample = useCallback(async (sample: Sample) => {
-    if (!beginSampleLoad(sample.file)) return false;
-    setPendingSampleId(sample.id);
-    try {
-      const bytes = await loadSample(sample);
+  const loadSelectedSample = useCallback(
+    async (sample: Sample, wiring?: string[], skipDraft = false) => {
+      if (!beginSampleLoad(sample.file)) return false;
+      setPendingSampleId(sample.id);
+      try {
+        const [bytes, draft] = await Promise.all([
+          loadSample(sample),
+          sample.scenario && !skipDraft ? loadSampleScenario(sample.scenario) : undefined,
+        ]);
+        await loadProject(
+          bytes,
+          sample.file,
+          wiring ?? [...(sample.devices ?? []), ...(sample.controls ?? [])],
+        );
+        if (draft !== undefined) offerDraft?.(draft);
+        failedSample.current = null;
+        setSource({ kind: "sample", sample });
+
+        return true;
+      } catch (error) {
+        // failSampleLoad restores the previously loaded firmware, so its
+        // source stays shareable.
+        failedSample.current = sample;
+        failSampleLoad(sample.file, sample.title, error instanceof Error ? error.message : String(error));
+        return false;
+      } finally {
+        setPendingSampleId(undefined);
+      }
+    },
+    [beginSampleLoad, failSampleLoad, loadProject, offerDraft],
+  );
+
+  const loadFile = useCallback(
+    (bytes: Uint8Array, name: string) => {
       failedSample.current = null;
-      setSource({ kind: "sample", sample });
-      loadElf(bytes, sample.file);
-      return true;
-    } catch (error) {
-      // failSampleLoad restores the previously loaded firmware, so its
-      // source stays shareable.
-      failedSample.current = sample;
-      failSampleLoad(sample.file, sample.title, error instanceof Error ? error.message : String(error));
-      return false;
-    } finally {
-      setPendingSampleId(undefined);
-    }
-  }, [beginSampleLoad, failSampleLoad, loadElf]);
+      setSource({ kind: "file", name, bytes });
+      loadElf(bytes, name);
+    },
+    [loadElf],
+  );
 
-  const loadFile = useCallback((bytes: Uint8Array, name: string) => {
-    failedSample.current = null;
-    setSource({ kind: "file", name, bytes });
-    loadElf(bytes, name);
-  }, [loadElf]);
+  const loadSampleById = useCallback(
+    async (id: string, wiring?: string[], skipDraft = false): Promise<Sample | false> => {
+      const sample = (await getSamplesForBoard(board)).find((item) => item.id === id);
+      if (!sample) return false;
+      if (!(await loadSelectedSample(sample, wiring, skipDraft))) {
+        throw new Error(`Could not load the shared sample "${id}".`);
+      }
+      return sample;
+    },
+    [board, loadSelectedSample],
+  );
 
-  const loadSampleById = useCallback(async (id: string): Promise<Sample | false> => {
-    const sample = (await getSamplesForBoard(board)).find((item) => item.id === id);
-    if (!sample) return false;
-    if (!await loadSelectedSample(sample)) {
-      throw new Error(`Could not load the shared sample "${id}".`);
-    }
-    return sample;
-  }, [board, loadSelectedSample]);
-
-  const fetchSampleById = useCallback(async (id: string): Promise<{ sample: Sample; bytes: Uint8Array } | false> => {
-    const sample = (await getSamplesForBoard(board)).find((item) => item.id === id);
-    return sample ? { sample, bytes: await loadSample(sample) } : false;
-  }, [board]);
+  const fetchSampleById = useCallback(
+    async (id: string): Promise<{ sample: Sample; bytes: Uint8Array } | false> => {
+      const sample = (await getSamplesForBoard(board)).find((item) => item.id === id);
+      return sample ? { sample, bytes: await loadSample(sample) } : false;
+    },
+    [board],
+  );
   const rememberAttachedSample = useCallback((sample: Sample) => setSource({ kind: "sample", sample }), []);
-  const rememberAttachedFile = useCallback((name: string, bytes: Uint8Array) => setSource({ kind: "file", name, bytes }), []);
+  const rememberAttachedFile = useCallback(
+    (name: string, bytes: Uint8Array) => setSource({ kind: "file", name, bytes }),
+    [],
+  );
 
   const retry = useCallback(() => {
     if (failedSample.current) {

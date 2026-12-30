@@ -1,3 +1,4 @@
+import {sampleParts} from "../samples";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { hasStateMagic } from "../share/stateEnvelope";
@@ -203,11 +204,12 @@ export function ElfLoader({
           {samples.map(sample => (
             <button type="button" key={sample.id} className="elf-sample-row"
               data-sample-id={sample.id} aria-current={currentSample === sample.id}
-              aria-label={`${sample.title}: ${sample.description}`}
+              aria-label={`${sample.title}: ${sample.description} ${sampleParts(sample)}`.trim()}
               aria-disabled={blocked}
               onClick={() => { if (!blocked) void onLoadSample(sample); }}>
               <span className="elf-sample-title">{sample.title}</span>
               <span className="elf-sample-description">{sample.description}</span>
+              {sampleParts(sample) && <strong>{sampleParts(sample)}</strong>}
             </button>
           ))}
           {retrySamples && <p className="samples-note">

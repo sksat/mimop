@@ -559,7 +559,7 @@ export function createHandler(
 
     const wallBefore = performance.now();
     // Bound the first slice and adapt to ~8 ms even in unlimited mode.
-    const ticks = interactive ? Math.min(batchSize, 50_000) : batchSize;
+    const ticks = interactive ? Math.min(batchSize, 8_000) : batchSize;
     const tickAfter = emu.run_slice(ticks);
     if (display) pollFrame();
     pollMmioWarnings();
@@ -675,7 +675,7 @@ export function createHandler(
       : next.batchSize;
     // Use MessageChannel for unlimited mode zero-delay scheduling
     // to bypass the browser's ~4ms setTimeout(0) clamp.
-    if (next.sleepMs === 0 && targetSpeed === "unlimited") {
+    if (next.sleepMs === 0 && (targetSpeed === "unlimited" || interactive)) {
       zeroDelayScheduler.schedule(runIteration);
     } else {
       timerId = setTimeout(runIteration, next.sleepMs);

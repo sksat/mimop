@@ -1464,3 +1464,32 @@ it.each([false, true])("keeps Ethernet on NRST and clears it on board switch (pe
 });
 
 function encoded(text: string) { return new TextEncoder().encode(text); }
+
+it("returns stale frame buffers without painting them",()=>{
+ const {result}=renderHook(()=>useEmulatorWorker("pico"));
+ act(()=>result.current.loadElf(new Uint8Array([1])));
+ const getContext=vi.fn();
+ result.current.canvas.current=Object.assign(document.createElement("canvas"),{getContext});
+ const buffer=new ArrayBuffer(4);
+ simulateEvent({type:"frame",width:1,height:1,flags:3,epoch:0,buffer});
+ expect(getContext).not.toHaveBeenCalled();
+ expect(mockWorker.postMessage).toHaveBeenCalledWith({type:"frame_return",buffer},[buffer]);
+});
+
+it("waits for the wiring acknowledgment and rolls back a rejected project",async()=>{
+ const {result}=renderHook(()=>useEmulatorWorker("pico"));
+ act(()=>result.current.loadElf(new Uint8Array([1]),"old.elf"));
+ simulateEvent({type:"load_done",rtt:false});
+ act(()=>{result.current.beginSampleLoad("new.elf");});
+ const data=new Uint8Array([2]);
+ const specs=["button,pin=GP6,name=A"];
+ const pending=result.current.loadProject(data,"new.elf",specs);
+ expect(mockWorker.postMessage).toHaveBeenLastCalledWith({type:"prepare_project",specs});
+ simulateEvent({type:"project_prepared"});
+ expect(mockWorker.postMessage).toHaveBeenLastCalledWith({type:"load_project",name:"new.elf",data});
+ simulateEvent({type:"project_failed",message:"bad image"});
+ await expect(pending).rejects.toThrow("bad image");
+ act(()=>result.current.failSampleLoad("new.elf","new","bad image"));
+ expect(result.current.loaded).toBe(true);
+ expect(result.current.fileName).toBe("old.elf");
+});

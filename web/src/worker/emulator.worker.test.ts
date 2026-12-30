@@ -2171,3 +2171,17 @@ it("waits for the returned frame and stamps new loads with their epoch",()=>{
  expect(events.filter(e=>e.type==="frame").map(e=>e.epoch)).toEqual([1,2]);
  } finally {vi.useRealTimers();}
 });
+
+it("records press and release at their applied GPIO ticks",()=>{
+ const events:WorkerEvent[]=[];
+ const bridge=createMockBridge();
+ const handle=createHandler(e=>events.push(e),()=>bridge as unknown as ScenarioBridgeLike);
+ handle({type:"init",board:"pico"});
+ handle({type:"load_elf",data:new Uint8Array([1])});
+ for (const level of ["low","release"] as const){
+ const action={kind:"gpio" as const,pin:2,level};
+ handle({type:"board_input",action});
+ expect(events).toContainEqual({type:"input_applied",epoch:1,entry:{tick:0,action}});
+ }
+ expect(bridge.drive_gpio.mock.calls).toEqual([[2,0],[2,-1]]);
+});

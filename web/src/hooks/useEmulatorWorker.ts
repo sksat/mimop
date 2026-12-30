@@ -194,6 +194,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
 
   const workerRef = useRef<InstanceType<typeof EmulatorWorker> | null>(null);
 
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const project = useRef<{data:Uint8Array;name:string;resolve:()=>void;reject:(error:Error)=>void} | null>(null);
   function send(cmd: WorkerCommand) {
     workerRef.current?.postMessage(cmd);
   }
@@ -278,6 +280,33 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
       if (workerRef.current !== worker) return;
       const event = e.data;
       switch (event.type) {
+        case "frame": {
+          const {buffer,width,height,flags} = event;
+          try {
+            const target = canvas.current;
+            if (target && event.epoch === uartEpochRef.current) {
+              if (target.width !== width) target.width = width;
+              if (target.height !== height) target.height = height;
+              target.title = ["ST7789", ...(flags & 1 ? [] : ["panel off"]), ...(flags & 2 ? [] : ["backlight off"])].join(" · ");
+              target.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(buffer), width, height),0,0);
+            }
+          } finally {
+            worker.postMessage({type:"frame_return",buffer},[buffer]);
+          }
+          break;
+        }
+        case "project_prepared":
+          if (project.current) send({type:"load_project",data:project.current.data,name:project.current.name});
+          break;
+        case "project_failed":
+          project.current?.reject(new Error(event.message));
+          project.current = null;
+          break;
+        case "project_loaded":
+          boot.restoreAcknowledged();
+          project.current?.resolve();
+          project.current = null;
+          break;
         case "ready":
           clearCapture();
           clearPendingDrives();
@@ -549,6 +578,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     return () => {
       for (const request of pendingSaves.values()) request.reject(new Error("Emulator worker stopped."));
       pendingSaves.clear();
+      project.current?.reject(new Error("Emulator worker stopped."));
+      project.current = null;
       pendingRestoreRef.current?.reject(new Error("Emulator worker stopped."));
       pendingRestoreRef.current = null;
       clearScenarioStopTimer();
@@ -566,7 +597,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     return true;
   }, [running, setLoadBusy]);
 
-  const loadElf = useCallback((data: Uint8Array, name = "firmware") => {
+  const loadElf = useCallback((data: Uint8Array, name = "firmware", staged = false) => {
     if (loadingRef.current || scenarioBusy()) return;
     setLoadBusy(true);
     samplePreviousRef.current = null;
@@ -603,8 +634,15 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     // A fresh snapshot arrives with the initial `state` event that the
     // worker posts right after `load_done`.
     setGpio(undefined);
-    send({ type: "load_elf", data, name });
+    if (!staged) send({ type: "load_elf", data, name });
   }, [setWarning, resetSessionOutput, setLoadBusy]);
+
+  const loadProject = useCallback((data:Uint8Array,name:string,specs:string[]) =>
+    new Promise<void>((resolve,reject) => {
+      if (!workerRef.current || project.current) return reject(new Error("Emulator unavailable."));
+      project.current = {data,name,reject,resolve:()=>{ loadElf(data,name,true); resolve(); }};
+      send({type:"prepare_project",specs});
+    }),[loadElf]);
 
   const reset = useCallback(() => {
     if (!loaded || !resetAvailable || loadInProgressRef.current || scenarioBusy()) return;
@@ -756,7 +794,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
 
   const sendBoardInput = useCallback((action: BoardInputAction) => {
     if (action.kind === "gpio") {
-      if (pendingDrivesRef.current.has(action.pin)) return;
+      if (pendingDrivesRef.current.get(action.pin) === action.level) return;
       pendingDrivesRef.current.set(action.pin, action.level);
       setPendingDrives(new Map(pendingDrivesRef.current));
     }
@@ -856,7 +894,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     setBootRomForRestore,
     clearBootRom,
     failFileRead,
-    failSampleLoad,
+    canvas, loadProject, failSampleLoad,
     beginSampleLoad,
     beginFileRead,
     finishFileRead: () => setLoadBusy(false),

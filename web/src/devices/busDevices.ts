@@ -48,6 +48,17 @@ export function removeDevice(specs: string[], index: number): string[] {
 
 export function deviceExamples(board: Board): string[] {
   switch (board) {
+    case "pico":
+    case "pico2":
+    case "xiao-rp2040":
+    case "xiao-rp2350":
+      return [
+        "st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21",
+        "w25q16,sck=GP2,mosi=GP3,miso=GP4,cs=GP1",
+        "24c02@0x50,scl=GP7,sda=GP6",
+        "joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A",
+        "button,pin=GP7,name=B",
+      ];
     case "nucleo-f411re":
     case "nucleo-l476rg":
     case "nucleo-f446re":
@@ -120,13 +131,14 @@ function pendingPad(board: Board, alias: string) {
 
 export function devicePins(specs: string[], devices: BusDeviceInfo[], board?: Board) {
   const pins = new Map<string, DeviceSignal>();
-  specs.forEach((spec, index) => {
-    const live = devices[index];
+  let bus = 0;
+  specs.forEach(spec => {
+    const live = isControl(spec) ? undefined : devices[bus++];
     for (const field of (live?.spec ?? spec).split(",").slice(1)) {
       const [signal, token] = field.toUpperCase().split("=").map(part => part.trim());
-      if (token && /^(SCL|SDA|SCK|MOSI|MISO|CS)$/.test(signal)) {
+      if (token && /^(SCL|SDA|SCK|MOSI|MISO|CS|BL|DC|RST|UP|DOWN|LEFT|RIGHT|PRESS|PIN)$/.test(signal)) {
         const pin = !live && board ? pendingPad(board, token) : token;
-        pins.set(pin, { pin, signal, linked: live?.routed ?? false, reason: null });
+        pins.set(pin, { pin, signal, linked: live?.routed ?? isControl(spec), reason: null });
       }
     }
     for (const status of live?.signals ?? []) pins.set(status.pin, status);
@@ -139,5 +151,5 @@ export function headerSignal(pins: ReturnType<typeof devicePins>, label: string,
   const [alias, padName] = label.split(/[ /]/);
   // MB1364 also displays pads outside the PA–PD GPIO snapshot.
   const pad = gpio === undefined ? padName ?? alias : gpioPad(gpio);
-  return pins.get(pad) ?? pins.get(alias);
+  return pins.get(pad) ?? pins.get(alias) ?? pins.get(`GP${gpio}`);
 }
