@@ -233,6 +233,17 @@ impl<P: GpioPortInstance> GpioPort<P> {
                 }
             }
         }
+        if matches!(offset, reg::AFRL | reg::AFRH) {
+            // The mux disconnects the previous function; the new one drives
+            // the pad when the SoC routes its outputs.
+            let changed = self.regs[register_index] ^ next_value;
+            let first = if offset == reg::AFRH { 8 } else { 0 };
+            for nibble in 0..8 {
+                if changed & (15 << (nibble * 4)) != 0 {
+                    self.af[first + nibble] = None;
+                }
+            }
+        }
         self.regs[register_index] = next_value;
     }
 

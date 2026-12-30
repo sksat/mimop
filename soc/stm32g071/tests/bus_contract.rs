@@ -160,3 +160,22 @@ fn peek_does_not_consume_usart_rx_data() {
     assert_eq!(b.read32(&(), 0x4000_4424).unwrap(), 0x41);
     assert_eq!(b.read32(&(), 0x4000_4424).unwrap(), 0);
 }
+
+#[test]
+fn rts_pad_is_released_when_its_alternate_function_changes() {
+    use mimop_stm32g071::gpio::PinDrive;
+    let mut b = Stm32g071Bus::new(None);
+    let mut write = |a: u32, v: u32| {
+        b.write32(&(), a, v).unwrap();
+        b.gpio[0].drive()[12]
+    };
+    write(0x4002_1034, 1); // IOPENR: GPIOA
+    write(0x4002_1040, 1 << 14); // APBENR2: USART1
+    write(0x4001_3808, 1 << 8); // CR3: RTSE
+    write(0x4001_3800, 0xd); // CR1: UE, RE, TE
+    write(0x5000_0024, 1 << 16); // PA12 AF1: USART1_RTS_DE
+    let rts = write(0x5000_0000, !(1 << 24)); // PA12: alternate function
+    assert_eq!(rts, PinDrive::Low);
+    let released = write(0x5000_0024, 6 << 16); // PA12 AF6: I2C2_SDA
+    assert_eq!(released, PinDrive::Undriven);
+}
