@@ -60,7 +60,7 @@ impl System {
         if self.bus.cycles >= self.bus.due {
             self.bus.sync();
             self.bus.serial_events()?;
-            self.bus.schedule(&mut self.hart.pfic)
+            self.bus.schedule(&mut self.hart.pfic)?
         }
         self.hart
             .step(&mut self.bus)
@@ -71,7 +71,7 @@ impl System {
             self.bus.reset()?;
         }
         if self.bus.dirty {
-            self.bus.schedule(&mut self.hart.pfic)
+            self.bus.schedule(&mut self.hart.pfic)?
         }
         self.bus.cycles += 1;
         self.next_cpu += self.bus.div();

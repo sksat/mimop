@@ -1,3 +1,4 @@
+mod dma;
 mod exti;
 mod gpio;
 mod rcc_afio;
@@ -38,6 +39,8 @@ pub struct Fabric {
     gpio: [Port; 3],
     exti: exti::Exti,
     serial: [usart::Usart; 4],
+    dma: [dma::Channel; 8],
+    dma_ready: u64,
     pcfr: u32,
     afio_ctl: u32,
     apb1: u32,
@@ -70,6 +73,8 @@ impl Default for Fabric {
             gpio: Default::default(),
             exti: Default::default(),
             serial: Default::default(),
+            dma: Default::default(),
+            dma_ready: 0,
             pcfr: 0,
             afio_ctl: AFIO_RESET,
             apb1: 0,
@@ -114,7 +119,8 @@ impl Fabric {
         }
     }
 
-    pub fn schedule(&mut self, p: &mut Pfic) {
+    pub fn schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
+        let dma_due = self.dma_schedule(p)?;
         let running = self.running();
         self.exti.lines(p);
         let (update, cc) = self.tim.irqs();
@@ -126,8 +132,10 @@ impl Fabric {
         self.due = self
             .cycles
             .saturating_add(next.min(self.stk.next()))
-            .min(self.serial_schedule(p));
+            .min(self.serial_schedule(p))
+            .min(dma_due);
         self.dirty = false;
+        Ok(())
     }
 
     fn mmio(&mut self, a: u32, n: usize, w: Option<u32>) -> Result<u32, String> {
@@ -160,6 +168,9 @@ impl Fabric {
         let reg = match a {
             0xe0000380 | 0xe0000384 => &mut self.sdi[((a >> 2) & 1) as usize],
             0xe000f000..=0xe000f014 if n == 4 => return self.stk.access(a & 255, w),
+            0x40020000..=0x400203ff if n == 4 && self.ahb & DMA1EN != 0 => {
+                return self.dma_access(a - 0x40020000, w);
+            }
             0x40021000..=0x400210ff if n == 4 => return self.rcc(a - RCC, w),
             FLASH_ACTLR if v <= LATENCY_MAX => &mut self.actlr,
             0x40000000..=0x400000ff
@@ -266,6 +277,8 @@ impl Fabric {
             && self.now <= now
             && self.due >= self.cycles
             && self.valid_clocks()
+            && self.valid_dma()
+            && self.dma_ready <= self.cycles.saturating_add(1)
             && self.serial.iter().all(|u| u.valid(self.cycles))
             && self.exti.valid()
             && self.actlr <= LATENCY_MAX

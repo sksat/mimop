@@ -1,7 +1,7 @@
 //! Asynchronous 8N1, RM §§14.2–14.3 and 14.10. Deadlines are absolute HCLK cycles.
 use super::*;
 const STATR: u32 = 0;
-const DATAR: u32 = 4;
+pub(super) const DATAR: u32 = 4;
 const BRR: u32 = 8;
 const CTLR1: u32 = 12;
 const CTLR2: u32 = 16;
@@ -15,6 +15,8 @@ const TXE: u32 = 128;
 const RE: u32 = 4;
 const TE: u32 = 8;
 const UE: u32 = 1 << 13;
+const DMAT: u32 = 128;
+const DMAR: u32 = 64;
 const EIE: u32 = 1;
 const RXNEIE: u32 = 32;
 const IRQ_MASK: u32 = TXE | TC | RXNE | IDLE;
@@ -66,9 +68,18 @@ impl Default for Usart {
 }
 
 impl Usart {
+    pub(super) fn request(&self, tx: bool) -> bool {
+        self.ctl & UE != 0
+            && if tx {
+                self.ctl & TE != 0 && self.ctl3 & DMAT != 0 && self.status & TXE != 0
+            } else {
+                self.ctl & RE != 0 && self.ctl3 & DMAR != 0 && self.status & RXNE != 0
+            }
+    }
+
     pub(super) fn valid(&self, now: u64) -> bool {
         self.ctl & !CONTROL == 0
-            && self.ctl3 & !EIE == 0
+            && self.ctl3 & !(EIE | DMAT | DMAR) == 0
             && self.baud <= 65535
             && (self.status | self.seen) & !(IRQ_MASK | FE | ORE) == 0
             && self.tdr.is_none() == (self.status & TXE != 0)
@@ -230,7 +241,7 @@ impl Usart {
             BRR if v == 0 || (16..=65535).contains(&v) => &mut self.baud,
             CTLR1 if v & !CONTROL == 0 => &mut self.ctl,
             CTLR2 if v == 0 => return Ok(0),
-            CTLR3 if v & !EIE == 0 => &mut self.ctl3,
+            CTLR3 if v & !(EIE | DMAT | DMAR) == 0 => &mut self.ctl3,
             _ => return Err(format!("unsupported USART +{a:#x} bits {v:#x}")),
         };
         if let Some(value) = w {

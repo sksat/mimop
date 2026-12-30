@@ -401,3 +401,93 @@ fn usart4_wire_timing_and_disconnect() {
     s.run_until(640 * 6 + 1).unwrap();
     assert_eq!(s.bus.access(0x40004c00, 4, None).unwrap(), 0xc0);
 }
+
+#[test]
+fn dma_usart4_channels() {
+    // RM §§9.2.3, 9.3 and 14.10.6. USART4 TX is channel 1, RX is channel 8.
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.bus.ram[..2].copy_from_slice(b"AB");
+    s.drive_pad(PortId::C, 16, Drive::High).unwrap();
+    for (a, v) in [
+        (0x40021014, 0x21005),
+        (0x40021018, 17),
+        (0x4002101c, 1 << 19),
+        (0x40010004, 5 << 12),
+        (0x4001101c, 0x444444b4),
+        (0x40004c08, 32),
+        (0x40004c0c, 0x200c),
+        (0x40004c14, 0xc0),
+        (0x40020010, 0x40004c04),
+        (0x40020014, elf::SRAM),
+        (0x4002000c, 2),
+        (0x40020008, 0x9f),
+        (0x4002009c, 0x40004c04),
+        (0x400200a0, elf::SRAM + 2),
+        (0x40020098, 1),
+        (0x40020094, 0x8b),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    s.run_until(6 * 1000).unwrap();
+    assert_eq!(s.bus.access(0x4002000c, 4, None).unwrap(), 0);
+    assert_eq!(s.bus.access(0x40020000, 4, None).unwrap(), 7);
+    assert_ne!(s.hart.pfic.access(0x20, 4, None).unwrap() & (1 << 22), 0);
+    let tx: Vec<_> = s
+        .pad_edges()
+        .iter()
+        .filter(|e| e.port == PortId::C && e.pin == 17)
+        .map(|e| e.tick)
+        .collect();
+    assert!(tx.contains(&(6 * 320)) && tx.contains(&(6 * 640)));
+    s.bus.access(0x40020004, 4, Some(1)).unwrap();
+    for bit in 0..10 {
+        s.drive_pad(
+            PortId::C,
+            16,
+            if (0x5a << 1 | 1 << 9) & (1 << bit) != 0 {
+                Drive::High
+            } else {
+                Drive::Low
+            },
+        )
+        .unwrap();
+        s.run_until(s.now + 6 * 32).unwrap();
+    }
+    assert_eq!(s.bus.ram[2], 0x5a);
+    assert_ne!(s.hart.pfic.access(0x24, 4, None).unwrap() & (1 << 12), 0);
+    assert_eq!(
+        s.bus.access(0x40020000, 4, None).unwrap() & 0x3fff_ffff,
+        0x3000_0000
+    );
+}
+
+#[test]
+fn dma_priority_gate_and_error() {
+    // RM §§9.2.1, 9.2.3. Channel 2 (USART3) wins over channel 1 at higher PL.
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.bus.access(0x40021014, 4, Some(0x21005)).unwrap();
+    s.bus.access(0x4002101c, 4, Some(3 << 18)).unwrap();
+    for (i, base) in [0x40004c00, 0x40004800].into_iter().enumerate() {
+        let ch = 0x40020008 + (i as u32) * 20;
+        for (a, v) in [
+            (base + 8, 32),
+            (base + 12, 0x2008),
+            (base + 20, 128),
+            (ch + 8, base + 4),
+            (ch + 12, if i == 0 { 0x30000000 } else { elf::SRAM }),
+            (ch + 4, 1),
+            (ch, if i == 0 { 0x19 } else { 0x3013 }),
+        ] {
+            s.bus.access(a, 4, Some(v)).unwrap();
+        }
+    }
+    s.bus.access(0x40021014, 4, Some(0x21004)).unwrap();
+    s.step_one().unwrap();
+    s.bus.access(0x40021014, 4, Some(0x21005)).unwrap();
+    s.bus.schedule(&mut s.hart.pfic).unwrap();
+    assert_eq!(s.bus.access(0x40020000, 4, None).unwrap() & 0x3f, 0x30);
+    s.run_until(18).unwrap();
+    assert_eq!(s.bus.access(0x40020000, 4, None).unwrap() & 15, 9);
+}

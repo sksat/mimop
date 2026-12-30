@@ -1,5 +1,5 @@
 use super::*;
-const DMA1EN: u32 = 1;
+pub(super) const DMA1EN: u32 = 1;
 pub(super) const AHB_RESET: u32 = 0x21004;
 const GPIO_GATES: u32 = 0b11100;
 const USART4EN: u32 = 1 << 19;
