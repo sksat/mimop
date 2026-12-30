@@ -1,0 +1,108 @@
+use super::*;
+const U: u32 = 0x40002000;
+fn write(b: &mut Bus, o: u32, v: u32) {
+    b.write32(&(), U + o, v).unwrap()
+}
+fn read(b: &mut Bus, o: u32) -> u32 {
+    b.read32(&(), U + o).unwrap()
+}
+fn uart() -> Bus {
+    let mut b = Bus::default();
+    for (o, v) in [
+        (0x50c, 6),
+        (0x514, 8),
+        (0x510, 7),
+        (0x508, 5),
+        (0x524, 0x10000000),
+        (0x500, 8),
+    ] {
+        write(&mut b, o, v)
+    }
+    b
+}
+#[test]
+fn shared_slot() {
+    let mut b = uart();
+    assert!(b.write32(&(), U + 0x500, 4).is_err());
+    b.reset();
+    assert_eq!(read(&mut b, 0x500), 0);
+    assert!(b.write32(&(), 0x40028500, 4).is_err());
+    write(&mut b, 0x500, 4);
+    assert!(b.read32(&(), U + 0x544).is_err());
+}
+#[test]
+fn dma_and_cts() {
+    let mut b = uart();
+    b.drive = 128;
+    b.level = 128;
+    b.inputs();
+    for (o, v) in [
+        (0x56c, 1),
+        (0x544, RAM),
+        (0x548, 2),
+        (0x304, 256),
+        (8, 1),
+        (0x544, RAM + 4),
+        (0x548, 1),
+    ] {
+        write(&mut b, o, v)
+    }
+    assert_eq!(read(&mut b, 0x150), 1);
+    assert_eq!(b.next_event(), None);
+    b.level = 0;
+    b.inputs();
+    assert_eq!(b.next_event(), Some(Tick(640)));
+    b.advance(640);
+    assert_eq!(read(&mut b, 0x54c), 1);
+    b.advance(1280);
+    assert_eq!(read(&mut b, 0x54c), 2);
+    assert!(b.uart[0].events.irq());
+    write(&mut b, 0x120, 0);
+    assert!(!b.uart[0].events.irq());
+    write(&mut b, 0x544, RAM + SIZE);
+    assert!(b.write32(&(), U + 8, 1).is_err());
+}
+#[test]
+fn ppi_start_and_capture() {
+    let mut b = uart();
+    for (o, v) in [(0x544, RAM), (0x548, 1)] {
+        write(&mut b, o, v)
+    }
+    for (a, v) in [
+        (PPI + 0x510, TIMER[0] + 0x140),
+        (PPI + 0x514, U + 8),
+        (PPI + 0x518, U + 0x120),
+        (PPI + 0x51c, TIMER[0] + 0x44),
+        (PPI + 0x504, 3),
+        (TIMER[0] + 0x540, 1),
+        (TIMER[0], 1),
+    ] {
+        b.write32(&(), a, v).unwrap()
+    }
+    let t = b.next_event().unwrap().0;
+    b.advance(t);
+    assert_eq!(read(&mut b, 0x150), 1);
+    b.advance(t + 640);
+    assert!(b.read32(&(), TIMER[0] + 0x544).unwrap() > 1);
+}
+#[test]
+fn rx_restart() {
+    let mut b = uart();
+    for (o, v) in [
+        (0x534, RAM),
+        (0x538, 1),
+        (0x200, 32),
+        (0, 1),
+        (0x534, RAM + 1),
+        (0x14c, 0),
+    ] {
+        write(&mut b, o, v)
+    }
+    b.receive(0, 42, true);
+    b.advance(640);
+    assert_eq!(read(&mut b, 0x108), 1);
+    assert_eq!(b.ram[0], 0);
+    b.advance(641);
+    assert_eq!(b.ram[0], 42);
+    assert_eq!(read(&mut b, 0x14c), 1);
+}
