@@ -161,3 +161,23 @@ fn instance_and_unsupported() {
         }
     }
 }
+#[test]
+fn set_address_status_uses_previous_address() {
+    let mut d = device();
+    assert_eq!(
+        exchange(&mut d, 0, Kind::Setup(Pid::Data0, [0, 5, 1, 0, 0, 0, 0, 0])),
+        Answer::Ack
+    );
+    d.handshake(1, true);
+    d.write(DCFG, 19).unwrap();
+    d.write(0x910, PKTCNT).unwrap();
+    d.write(0x900, CNAK | EPENA).unwrap();
+    for ack in [false, true] {
+        assert_eq!(
+            exchange(&mut d, 0, Kind::In),
+            Answer::Data(Pid::Data1, Packet::default())
+        );
+        d.handshake(2, ack);
+    }
+    assert_eq!(exchange(&mut d, 0, Kind::In), Answer::Silent);
+}

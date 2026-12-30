@@ -85,11 +85,8 @@ fn unmodelled_blocks_and_common_adc() {
         (0x4002_4000, "BKPSRAM", 0),
         (0xa000_1000, "QUADSPI", 0),
         (0x4004_0e00, "OTG_HS_PWRCLK", 0),
-        (0x5000_0e00, "OTG_FS_PWRCLK", 0),
         (0x4004_1000, "OTG_HS_DFIFO", 0),
-        (0x5000_1000, "OTG_FS_DFIFO", 0),
         (0x4004_0010, "OTG_HS_GLOBAL", 0x8000_0000),
-        (0x5000_0010, "OTG_FS_GLOBAL", 0x8000_0000),
     ] {
         for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
             let mut s = boot(None, 0x6808); // ldr r0, [r1]
@@ -402,4 +399,15 @@ fn exception_entry_and_return_set_wfe_event_register() {
     assert!(!s.event_register());
     assert!(s.step_one());
     assert!(s.is_sleeping());
+}
+
+#[test]
+fn fs_core_and_fifo_gate() {
+    let mut s = boot(None, 0xe7fe);
+    assert_eq!(s.cpu_read32(0x5000_003c), Ok(0));
+    s.cpu_write32(RCC + 0x34, 128).unwrap();
+    assert_eq!(s.cpu_read32(0x5000_003c), Ok(0x2000));
+    s.cpu_write32(0x5000_0114, 16 << 16 | 256).unwrap();
+    s.cpu_write32(0x5000_6000, 42).unwrap();
+    assert_eq!(s.cpu_read32(0x5000_09b8), Ok(15));
 }

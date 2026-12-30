@@ -26,6 +26,7 @@ const ODSWEN: u32 = 1 << 17;
 const OD: u32 = ODEN | ODSWEN;
 
 impl F4Chip for Stm32f446 {
+    const OTG_FS: mimop_stm32f411::chip::Instance = mimop_stm32f411::chip::Instance::F446Fs;
     const NAME: &'static str = "Stm32f446";
     const STATE_ID: &'static str = "mimop-stm32f446";
     const STATE_SCHEMA_VERSION: u32 = crate::state::STM32F446_STATE_SCHEMA_VERSION;

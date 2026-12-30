@@ -100,6 +100,7 @@ pub struct Device {
     tx: [Fifo; 6],
     input: [Endpoint; 6],
     output: [Endpoint; 6],
+    status_address: Option<u8>,
     pending: Option<(usize, Kind, Packet)>,
     enumerating: bool,
 }
@@ -129,6 +130,7 @@ impl Device {
             tx: Default::default(),
             input: Default::default(),
             output: Default::default(),
+            status_address: None,
             pending: None,
             enumerating: false,
         }
@@ -138,6 +140,7 @@ impl Device {
         self.vbus = vbus;
         if !self.pull_up() {
             self.pending = None;
+            self.status_address = None;
         }
     }
     fn session(&self) -> bool {
@@ -166,6 +169,7 @@ impl Device {
         self.input = Default::default();
         self.output = Default::default();
         self.pending = None;
+        self.status_address = None;
         self.dcfg &= !DAD;
         self.dctl &= SDIS;
     }

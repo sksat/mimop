@@ -81,7 +81,10 @@ impl UsbDevicePort for Device {
         let i = usize::from(t.ep);
         if !self.pull_up()
             || i >= self.instance.caps().endpoints
-            || u32::from(t.address) != (self.dcfg & DAD) >> 4
+            || t.address
+                != self
+                    .status_address
+                    .unwrap_or(((self.dcfg & DAD) >> 4) as u8)
         {
             return Answer::Silent;
         }
@@ -147,6 +150,9 @@ impl UsbDevicePort for Device {
         };
         if kind == Kind::In {
             if ack {
+                if i == 0 {
+                    self.status_address = None;
+                }
                 let f = &mut self.tx[i];
                 for _ in 0..p.bytes().len().div_ceil(4) {
                     f.data.pop_front();
@@ -157,6 +163,10 @@ impl UsbDevicePort for Device {
                 }
             }
         } else {
+            if let Kind::Setup(_, b) = kind {
+                self.status_address =
+                    matches!(b, [0, 5, _, 0, 0, 0, 0, 0]).then_some(((self.dcfg & DAD) >> 4) as u8);
+            }
             self.receive(i, p, matches!(kind, Kind::Setup(..)));
         }
     }

@@ -177,6 +177,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         let op_limit_policy = self.op_limit_policy;
         let mut staged = Stm32f4Bus::new(self.hse_hz);
         let result = crate::elf::load_elf(&mut staged, bytes)?;
+        staged.inherit_usb(&mut self.bus);
         self.bus = staged;
         self.set_mmio_policy(mmio_policy);
         self.op_limit_policy = op_limit_policy;
@@ -557,6 +558,13 @@ impl<C: F4Chip> Stm32f4System<C> {
                 let source = sources.isolate_lowest_one();
                 sources &= !source;
                 match source {
+                    crate::bus::IRQ_USB => {
+                        let level = self.bus.usb_irq();
+                        self.scs.nvic.set_line(67, level);
+                        if level {
+                            rearm |= source;
+                        }
+                    }
                     crate::bus::IRQ_EXTI => {
                         // An asserted EXTI line re-pends after an ICPR clear.
                         self.bus.take_exti_irq_dirty();

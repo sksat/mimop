@@ -1,5 +1,6 @@
 //! STM32F4 integration and the STM32F411 silicon tables.
 use crate::{af, dma_map, gpio::PortId, rcc, tim::TimId, usart::UsartId};
+pub use mimop_st_ip::dwc2::Instance;
 use mimop_stm32_mainline::{MainlineChip, lenient_policy::SiliconMap};
 
 /// Static integration of the shared Cortex-M4F machine with one STM32F4 die.
@@ -8,6 +9,7 @@ pub trait F4Chip:
     MainlineChip<Profile = mimop_cortex_m::mainline::CortexM4F> + SiliconMap + Clone + std::fmt::Debug
 {
     /// Chip type name used in state diagnostics.
+    const OTG_FS: mimop_st_ip::dwc2::Instance = mimop_st_ip::dwc2::Instance::F411Fs;
     const NAME: &'static str;
     const STATE_ID: &'static str;
     const STATE_SCHEMA_VERSION: u32;

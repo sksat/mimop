@@ -47,7 +47,7 @@ pub struct NucleoF411re;
 impl NucleoProfile for NucleoF411re {
     type Chip = Stm32f411;
     const ID: &'static str = "nucleo-f411re";
-    const SCHEMA_VERSION: u32 = 8;
+    const SCHEMA_VERSION: u32 = 9;
 }
 
 pub type NucleoF411reSystem = Nucleo64F4<NucleoF411re>;
@@ -120,6 +120,10 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
         };
         board.apply_inputs();
         board
+    }
+    /// Connect an external full-speed receptacle to the Morpho headers.
+    pub fn wire_usb_pa11_pa12(&mut self) {
+        self.system.bus_mut().wire_usb_pa11_pa12();
     }
     /// Inspect the underlying STM32F4 machine.
     pub fn soc(&self) -> &Stm32f4System<B::Chip> {
@@ -212,7 +216,6 @@ impl<B: NucleoProfile> BoardSystem for Nucleo64F4<B> {
         let policy = self.system.fault_policy();
         let mmio_policy = self.system.mmio_policy();
         let op_limit_policy = self.system.op_limit_policy();
-        self.system = Stm32f4System::new(self.system.bus().rcc().hse_hz());
         self.devices.clear();
         self.system.set_fault_policy(policy);
         self.system.set_mmio_policy(mmio_policy);
@@ -459,6 +462,9 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
     }
 }
 impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
+    fn usb(&mut self) -> Option<&mut dyn mimop_core::usb::UsbHost> {
+        self.system.bus_mut().usb_connector()
+    }
     fn bus_device_support(&self) -> bool {
         true
     }

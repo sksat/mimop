@@ -506,6 +506,21 @@ impl<C: F4Chip> F4Rcc<C> {
         }
     }
 
+    pub(crate) fn usb_clock(&self) -> bool {
+        let (cfg, ready, div) = if self.read(0x94) & (1 << 27) != 0 {
+            let cfg = self.read(0x88);
+            (cfg, 1 << 29, 2 * ((cfg >> 16 & 3) + 1))
+        } else {
+            let cfg = self.read(reg::PLLCFGR);
+            (cfg, bit::CR_PLLRDY, cfg >> 24 & 15)
+        };
+        let m = cfg & 63;
+        let n = cfg >> 6 & 511;
+        self.read(reg::CR) & ready != 0
+            && div >= 2
+            && m >= 2
+            && u64::from(self.source_hz()) * u64::from(n) == 48_000_000 * u64::from(m * div)
+    }
     fn source_hz(&self) -> u32 {
         if self.regs[reg::PLLCFGR as usize / 4] & bit::PLLCFGR_PLLSRC != 0 {
             self.hse.unwrap_or(0)
