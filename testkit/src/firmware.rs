@@ -1283,6 +1283,10 @@ pub fn build_h743_cube_adc(manifest_dir: &str) -> Option<Vec<u8>> {
     h743_cmsis(manifest_dir, Some(("adc.c", &suffixes)))
 }
 
+pub fn build_h743_cube_uart(manifest_dir: &str) -> Option<Vec<u8>> {
+    h743_cmsis(manifest_dir, Some(("uart.c", &[])))
+}
+
 pub fn build_h743_cube_rtc(manifest_dir: &str) -> Option<Vec<u8>> {
     h743_cmsis(manifest_dir, Some(("rtc.c", &["_rtc", "_rtc_ex"])))
 }
