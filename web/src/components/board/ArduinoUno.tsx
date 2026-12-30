@@ -33,10 +33,9 @@ const CONFIG: Omit<BoardConfig, "art"> = {
 export function ArduinoUnoBoard(props: { ledOn: boolean | undefined; gpio?: GpioSnapshot; input?: BoardInputProps }) {
   const art = (
     <svg viewBox={CONFIG.pinLayout.viewBox}>
-      <svg x={NAMES} y="0" width={400 - 2 * NAMES} height={HEIGHT} overflow="visible"
-        viewBox={`0 0 ${UNO_WIDTH} ${UNO_HEIGHT + UNO_OVERHANG}`}>
-        <g transform={`translate(0 ${UNO_OVERHANG})`}><ArduinoUnoArt ledOn={props.ledOn} /></g>
-      </svg>
+      <g transform={`translate(${NAMES} 0) scale(${SCALE}) translate(0 ${UNO_OVERHANG})`}>
+        <ArduinoUnoArt ledOn={props.ledOn} />
+      </g>
     </svg>
   );
   return <BoardRenderer {...props} config={{ ...CONFIG, art }} />;
