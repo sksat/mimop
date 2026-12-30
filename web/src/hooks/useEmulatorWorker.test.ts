@@ -14,6 +14,7 @@ let mockWorker: {
   onmessage: ((e: MessageEvent<WorkerEvent>) => void) | null;
 };
 
+vi.mock("../wasmModule", () => ({ wasmModule: () => new Promise(() => {}) }));
 vi.mock("../worker/emulator.worker?worker", () => {
   return {
     default: class FakeWorker {

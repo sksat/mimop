@@ -1235,10 +1235,12 @@ export function createHandler(
 // --- Worker entry point ---
 // Only runs in a real Worker context (not during tests).
 if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefined") {
+  const compiled = new Promise<WebAssembly.Module>(resolve => {
+    self.onmessage = ({ data }: MessageEvent<WebAssembly.Module>) => resolve(data);
+  });
   (async () => {
     const { default: init, EmulatorBridge } = await import("mimop-wasm");
-    const wasmUrl = (await import("mimop-wasm/mimop_wasm_bg.wasm?url")).default;
-    await init({ module_or_path: wasmUrl });
+    await init({ module_or_path: await compiled });
 
     const handle = createHandler(
       (event, transfer, epoch) => self.postMessage({ ...event, epoch }, { transfer }),
@@ -1260,5 +1262,8 @@ if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefi
 
     self.postMessage({ type: "ready", epoch: 0 });
     self.onmessage = (e: MessageEvent<WorkerCommand>) => handle(e.data);
-  })();
+  })().catch(error => {
+    // Only an uncaught error reaches the page's Worker.onerror.
+    setTimeout(() => { throw error; });
+  });
 }

@@ -1,4 +1,5 @@
 import EmulatorWorker from "../worker/emulator.worker?worker";
+import { wasmModule } from "../wasmModule";
 import { workerAccess, type SessionEvent, type Transport } from "./transport";
 
 export function createWorkerTransport(): Transport {
@@ -14,6 +15,10 @@ export function createWorkerTransport(): Transport {
     listeners.clear();
     changes.clear();
   }
+  wasmModule().then(
+    module => { if (status.connection.state === "open") worker.postMessage(module); },
+    error => close(`Could not load the emulator: ${error instanceof Error ? error.message : error}`),
+  );
   worker.onerror = event => close(event.message || "Emulator worker failed.");
   worker.onmessage = ({ data }: MessageEvent<SessionEvent>) => {
     try {

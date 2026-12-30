@@ -1,5 +1,5 @@
 import init, { EmulatorBridge, parse_project } from "mimop-wasm";
-import wasmUrl from "mimop-wasm/mimop_wasm_bg.wasm?url";
+import { wasmModule } from "./wasmModule";
 
 export type Board =
   | "pico"
@@ -22,7 +22,7 @@ let initialized = false;
 
 export async function initWasm(): Promise<void> {
   if (!initialized) {
-    await init({ module_or_path: wasmUrl });
+    await init({ module_or_path: await wasmModule() });
     initialized = true;
   }
 }

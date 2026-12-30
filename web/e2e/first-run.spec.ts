@@ -187,3 +187,13 @@ test("rejects a drop while running", async ({ page }) => {
   await expect(page.getByText("blink_simple.elf", { exact: true })).toBeVisible();
   await expect(page.getByText("replacement.elf", { exact: true })).toHaveCount(0);
 });
+
+test("the page and its worker share one download of the emulator", async ({ page }) => {
+  const downloads: string[] = [];
+  page.context().on("request", request => {
+    if (/mimop_wasm_bg.*\.wasm/.test(request.url())) downloads.push(request.url());
+  });
+  await page.goto("/");
+  await expect(page.getByText("No firmware").first()).toBeVisible();
+  expect(downloads).toHaveLength(1);
+});
