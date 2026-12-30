@@ -324,7 +324,7 @@ fn port_rejects_malformed_saved_geometry() {
     bus.random_read();
     bus.peer.port.validate_restored().unwrap();
     let mut s = serde_json::to_value(&bus.peer.port).unwrap();
-    s["devices"][0]["Eeprom24"]["page_size"] = 0.into();
+    s["components"][0]["Eeprom24"]["page_size"] = 0.into();
     assert!(
         serde_json::from_value::<I2cPort>(s)
             .unwrap()
