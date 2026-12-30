@@ -20,6 +20,6 @@ mimop-stm32f4 = { path = "../../soc/stm32f4", version = "0.1.0" }
 
 [dev-dependencies]
 mimop = { path = "../../mimop" }
-roxmltree = "0.21.2"
-mimop-testkit = { path = "../../testkit" }
 mimop-nucleo-f411re = { path = "../nucleo-f411re" }
+mimop-testkit = { path = "../../testkit" }
+roxmltree = "0.21.2"

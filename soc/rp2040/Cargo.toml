@@ -32,10 +32,10 @@ serde = { workspace = true }
 postcard = { workspace = true }
 
 [dev-dependencies]
-mimop-bmp = { path = "../../debug/bmp" }
 mimop-gdb = { path = "../../debug/gdb" }
-gdbstub = "0.7.10"
+mimop-bmp = { path = "../../debug/bmp" }
 mimop-testkit = { path = "../../testkit" }
+gdbstub = "0.7.10"
 proptest = { workspace = true }
 crc32fast = { workspace = true }
 criterion = { version = "0.8", features = ["html_reports"] }

@@ -16,8 +16,8 @@ categories = ["emulators", "development-tools"]
 publish = false
 
 [dependencies]
-crc32fast.workspace = true
 mimop = { path = "../mimop", version = "0.1.0" }
+crc32fast.workspace = true
 proptest = { workspace = true }
 serde_json = { workspace = true }
 serde = { workspace = true }

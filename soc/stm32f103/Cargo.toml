@@ -17,15 +17,15 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
-serde = { workspace = true }
 mimop = { path = "../../mimop", version = "0.1.0" }
-mimop-stm32-common = { path = "../stm32-common", version = "0.1.0" }
 mimop-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
+mimop-stm32-common = { path = "../stm32-common", version = "0.1.0" }
+serde = { workspace = true }
 
 [dev-dependencies]
-mimop-bmp = { path = "../../debug/bmp" }
 mimop-gdb = { path = "../../debug/gdb" }
+mimop-bmp = { path = "../../debug/bmp" }
+mimop-testkit = { path = "../../testkit" }
 gdbstub = "0.7.10"
 proptest = { workspace = true }
 roxmltree = "0.21.2"
-mimop-testkit = { path = "../../testkit" }

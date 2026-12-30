@@ -16,11 +16,11 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
-serde = { workspace = true }
 mimop = { path = "../../mimop", version = "0.1.0" }
 mimop-stm32l476 = { path = "../../soc/stm32l476", version = "0.1.0" }
+serde = { workspace = true }
 
 [dev-dependencies]
-roxmltree = "0.21.2"
 mimop-testkit = { path = "../../testkit" }
+roxmltree = "0.21.2"
 proptest = { workspace = true }

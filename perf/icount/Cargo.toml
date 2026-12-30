@@ -12,14 +12,14 @@ publish = false
 
 [dependencies]
 mimop = { path = "../../mimop" }
+mimop-atmega328p = { path = "../../soc/atmega328p" }
 mimop-rp2040 = { path = "../../soc/rp2040" }
 mimop-rp2350 = { path = "../../soc/rp2350" }
 mimop-stm32g071 = { path = "../../soc/stm32g071" }
-mimop-stm32l476 = { path = "../../soc/stm32l476" }
 mimop-stm32f103 = { path = "../../soc/stm32f103" }
 mimop-stm32f4 = { path = "../../soc/stm32f4" }
+mimop-stm32l476 = { path = "../../soc/stm32l476" }
 mimop-stm32h743 = { path = "../../soc/stm32h743" }
-mimop-atmega328p = { path = "../../soc/atmega328p" }
 mimop-testkit = { path = "../../testkit" }
 serde = { workspace = true }
 serde_json = { workspace = true }

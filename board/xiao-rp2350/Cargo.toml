@@ -22,10 +22,10 @@ include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 profile = ["mimop-rp2350/profile"]
 
 [dependencies]
-serde = { workspace = true }
-mimop-rp-common = { path = "../../soc/rp-common", version = "0.1.0" }
 mimop = { path = "../../mimop", version = "0.1.0" }
+mimop-rp-common = { path = "../../soc/rp-common", version = "0.1.0" }
 mimop-rp2350 = { path = "../../soc/rp2350", version = "0.1.0" }
+serde = { workspace = true }
 
 [dev-dependencies]
 mimop-testkit = { path = "../../testkit" }

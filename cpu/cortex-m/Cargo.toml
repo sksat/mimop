@@ -21,12 +21,12 @@ name = "mimop_cortex_m"
 test-support = []
 
 [dependencies]
-object = { version = "0.38", default-features = false, features = ["read", "elf", "std"] }
 mimop = { path = "../../mimop", version = "0.1.0" }
+object = { version = "0.38", default-features = false, features = ["read", "elf", "std"] }
 serde = { workspace = true }
 
 [dev-dependencies]
-num-bigint = "0.5"
 mimop-testkit = { path = "../../testkit" }
+num-bigint = "0.5"
 proptest = { workspace = true }
 toml = { workspace = true }

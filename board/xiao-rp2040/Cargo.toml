@@ -21,9 +21,9 @@ include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 profile = ["mimop-rp2040/profile"]
 
 [dependencies]
+mimop = { path = "../../mimop", version = "0.1.0" }
 mimop-rp-common = { path = "../../soc/rp-common", version = "0.1.0" }
 mimop-rp2040 = { path = "../../soc/rp2040", version = "0.1.0" }
-mimop = { path = "../../mimop", version = "0.1.0" }
 serde = { workspace = true }
 
 [dev-dependencies]

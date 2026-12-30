@@ -28,9 +28,9 @@ rquickjs = { version = "=0.15.0", features = ["loader"] }
 libm = { version = "=0.2.16", default-features = false }
 
 [dev-dependencies]
-proptest = { workspace = true }
-mimop-pico = { path = "../board/pico" }
-mimop-arduino-uno = { path = "../board/arduino-uno" }
-mimop-pico2 = { path = "../board/pico2" }
 mimop-rp-common = { path = "../soc/rp-common" }
+mimop-arduino-uno = { path = "../board/arduino-uno" }
+mimop-pico = { path = "../board/pico" }
+mimop-pico2 = { path = "../board/pico2" }
 mimop-nucleo-f411re = { path = "../board/nucleo-f411re" }
+proptest = { workspace = true }

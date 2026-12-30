@@ -33,9 +33,9 @@ toml.workspace = true
 regex = "1"
 
 [dev-dependencies]
-proptest.workspace = true
-mimop-testkit = { path = "../testkit" }
-mimop-pico = { path = "../board/pico" }
-mimop-arduino-uno = { path = "../board/arduino-uno" }
-mimop-pico2 = { path = "../board/pico2" }
 mimop-rp-common = { path = "../soc/rp-common" }
+mimop-arduino-uno = { path = "../board/arduino-uno" }
+mimop-pico = { path = "../board/pico" }
+mimop-pico2 = { path = "../board/pico2" }
+mimop-testkit = { path = "../testkit" }
+proptest.workspace = true
