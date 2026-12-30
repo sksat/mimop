@@ -2,7 +2,7 @@
 
 Pins, LEDs, buttons and serial ports of the emulated boards. The pictures are the
 ones of the browser version. What each chip supports is listed in
-[MCU support](mcus.md).
+[MCU support](mcu.md).
 
 | Board | `--board` | MCU | Clock after reset |
 |---|---|---|---|
@@ -36,7 +36,7 @@ scenarios. An LED or button described as active low is on when its pin is low.
 | UART 0 | USART0 on D0 (RX) and D1 (TX) |
 
 A sketch starts at address 0, because mimop has no bootloader. See
-[ATmega328P](mcus.md#atmega328p) for the fuse options.
+[ATmega328P](mcu.md#atmega328p) for the fuse options.
 
 ## Raspberry Pi Pico
 

@@ -126,7 +126,7 @@ A state holds the whole board, including flash, RAM and components.
 |---|---|
 | An access to a peripheral that is not emulated | Try `--mmio lenient`. The registers of such peripherals then store what is written, starting at their reset value. They never change by themselves, so firmware that waits for a ready bit still hangs. |
 | A CPU fault | By default it goes to the firmware's fault handler, and only a lockup halts. `--fault-policy halt` stops at the fault itself (RP2040 and RP2350). |
-| `unsupported: ...` | The firmware uses a mode that mimop does not emulate. See [MCU support](mcus.md). |
+| `unsupported: ...` | The firmware uses a mode that mimop does not emulate. See [MCU support](mcu.md). |
 
 `--verbose` also lists where the emulation was more tolerant than the chip.
 

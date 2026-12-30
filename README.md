@@ -89,19 +89,19 @@ For pinouts, LEDs, buttons and serial ports, see
 | Cycle counter (DWT) | · | · | ❌ | · | ✅ | ✅ | ✅ | ✅ | · | ✅ |
 | MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · | ✅ |
 | TrustZone | · | · | 🟡 | · | · | · | · | · | · | · |
-| GPIO | ✅ | [🟡](docs/mcus.md#gpio-on-the-rp2040-and-rp2350 "PADS_BANK0 pulls ✅ · IO_IRQ_BANK0 ✅ · IO_IRQ_QSPI ❌") | [🟡](docs/mcus.md#gpio-on-the-rp2040-and-rp2350 "PADS_BANK0 pulls ✅ · IO_IRQ_BANK0 ✅ · IO_IRQ_QSPI ❌") | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| GPIO | ✅ | [🟡](docs/mcu.md#gpio-on-the-rp2040-and-rp2350 "PADS_BANK0 pulls ✅ · IO_IRQ_BANK0 ✅ · IO_IRQ_QSPI ❌") | [🟡](docs/mcu.md#gpio-on-the-rp2040-and-rp2350 "PADS_BANK0 pulls ✅ · IO_IRQ_BANK0 ✅ · IO_IRQ_QSPI ❌") | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | UART | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
-| [SPI](docs/connecting.md#spi-and-i2c-components) | ✅ | [🟡](docs/mcus.md#spi-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#spi-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
-| [I2C](docs/connecting.md#spi-and-i2c-components) | 🟡 | [🟡](docs/mcus.md#i2c-on-the-rp2040-and-rp2350) | [🟡](docs/mcus.md#i2c-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
+| [SPI](docs/connecting.md#spi-and-i2c-components) | ✅ | [🟡](docs/mcu.md#spi-on-the-rp2040-and-rp2350) | [🟡](docs/mcu.md#spi-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
+| [I2C](docs/connecting.md#spi-and-i2c-components) | 🟡 | [🟡](docs/mcu.md#i2c-on-the-rp2040-and-rp2350) | [🟡](docs/mcu.md#i2c-on-the-rp2040-and-rp2350) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
-| DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡](docs/mcus.md#stm32) | · | · |
-| RAMECC | · | · | · | · | · | · | · | [🟡](docs/mcus.md#stm32) | · | · |
-| RTC backup registers | · | · | · | ❌ | ❌ | ❌ | ❌ | [🟡](docs/mcus.md#stm32) | · | · |
-| DMA | · | [🟡](docs/mcus.md#rp2040) | [🟡](docs/mcus.md#rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | ❌ |
+| DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡](docs/mcu.md#stm32) | · | · |
+| RAMECC | · | · | · | · | · | · | · | [🟡](docs/mcu.md#stm32) | · | · |
+| RTC backup registers | · | · | · | ❌ | ❌ | ❌ | ❌ | [🟡](docs/mcu.md#stm32) | · | · |
+| DMA | · | [🟡](docs/mcu.md#rp2040) | [🟡](docs/mcu.md#rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | ❌ |
 | PIO | · | ✅ | ✅ | · | · | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ | · | · |
-| Flash controller | ✅ | 🟡 | 🟡 | [🟡](docs/mcus.md#stm32) | [🟡](docs/mcus.md#stm32) | [🟡](docs/mcus.md#stm32) | [🟡](docs/mcus.md#stm32) | ✅ | ❌ | ❌ |
+| Flash controller | ✅ | 🟡 | 🟡 | [🟡](docs/mcu.md#stm32) | [🟡](docs/mcu.md#stm32) | [🟡](docs/mcu.md#stm32) | [🟡](docs/mcu.md#stm32) | ✅ | ❌ | ❌ |
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
 | Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ | ❌ |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
@@ -117,7 +117,7 @@ Deep sleep means the modes that stop clocks or power, such as Stop and Standby o
 the STM32.
 
 For what exactly is missing in each MCU, see
-[MCU support](https://github.com/sksat/mimop/blob/main/docs/mcus.md).
+[MCU support](https://github.com/sksat/mimop/blob/main/docs/mcu.md).
 
 ### Chip revisions and errata
 
@@ -441,7 +441,7 @@ The browser client saves and opens projects too. See
 | [Projects](https://github.com/sksat/mimop/blob/main/docs/projects.md) | The keys of `mimop.toml` |
 | [Running real-world applications](https://github.com/sksat/mimop/blob/main/docs/running-applications.md) | Zephyr, F Prime with its ground system, C2A, Hubris with its debugger |
 | [Boards](https://github.com/sksat/mimop/blob/main/docs/boards.md) | Pinouts, LEDs, buttons, serial ports |
-| [MCU support](https://github.com/sksat/mimop/blob/main/docs/mcus.md) | Limits of each MCU and peripheral |
+| [MCU support](https://github.com/sksat/mimop/blob/main/docs/mcu.md) | Limits of each MCU and peripheral |
 | [Contributing](https://github.com/sksat/mimop/blob/main/CONTRIBUTING.md) | Development principles, setup, the checks CI runs, pull requests |
 | [DESIGN.md](https://github.com/sksat/mimop/blob/main/DESIGN.md) | Architecture and specifications, in Japanese |
 
