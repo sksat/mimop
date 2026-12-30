@@ -1,16 +1,11 @@
+#[path = "../../../stm32-common/tests/support/boundary.rs"]
+mod support;
 use super::*;
 use crate::{gpio::PortId, i2c::I2cId, memory_map as m, spi::SpiId, tim::TimId, usart::UsartId};
 #[test]
 fn boundary_caches_match_full_rebuild() {
     let mut sys = Stm32l476System::new(true);
     let mut full = Stm32l476System::new(true);
-    let mut seed = 0x91bc_002du32;
-    let mut random = || {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        seed
-    };
     let mut bases = vec![
         m::DMA1_BASE,
         m::DMA2_BASE,
@@ -18,7 +13,7 @@ fn boundary_caches_match_full_rebuild() {
         m::ADC_COMMON_BASE,
         m::SYSCFG_BASE,
         m::FLASH_INTERFACE_BASE,
-        0x50000000,
+        0x5000_0000,
         m::EXTI_BASE,
         0x4000_2c00,
         0x4000_3000,
@@ -47,34 +42,12 @@ fn boundary_caches_match_full_rebuild() {
     for a in gates {
         sys.bus.write32(&(), a, u32::MAX).unwrap();
     }
+    let mut operation = support::operations(bases, &gates, &resets);
     for step in 0..2048 {
-        match random() % 64 {
-            0 => {
-                let a = gates[random() as usize % gates.len()];
-                let _ = sys.bus.write32(&(), a, random() | random());
-            }
-            1 => {
-                let a = resets[random() as usize % resets.len()];
-                let _ = sys.bus.write32(&(), a, random() & random());
-                let _ = sys.bus.write32(&(), a, 0);
-            }
-            2..=16 => {
-                sys.tick.0 += u64::from(random() % 512);
-                sys.bus.set_now(sys.tick);
-            }
-            _ => {
-                let a = bases[random() as usize % bases.len()] + (random() % 16) * 4;
-                if random() & 3 == 0 {
-                    let _ = sys.bus.read32(&(), a);
-                } else {
-                    let v = if random() & 1 == 0 {
-                        random() & 255
-                    } else {
-                        random()
-                    };
-                    let _ = sys.bus.write32(&(), a, v);
-                }
-            }
+        let dt = operation(&mut sys.bus);
+        if dt != 0 {
+            sys.tick.0 += dt;
+            sys.bus.set_now(sys.tick);
         }
         full.tick = sys.tick;
         full.bus = sys.bus.clone();
