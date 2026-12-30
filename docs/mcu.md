@@ -260,16 +260,20 @@ the G071 are not emulated. G071, L476 and H743/H753 share the USART v2 frame
 model. It supports 7–9 bit words, parity, fractional stops, match and mute,
 RTS/CTS, half-duplex and RS-485 DE. LPUART lacks receiver timeout, auto baud,
 LIN, synchronous transfers, IrDA and smartcard. H7 UART4/5/7/8 lack CK and
-smartcard. Reserved word lengths, invalid PRESC and OVER8 with BRR bit 3 set halt.
+smartcard. Synchronous slave mode and NSS control halt on instances that expose them.
+Reserved word lengths, invalid PRESC and OVER8 with BRR bit 3 set also halt.
 
 Use the Rust USART interface for timed input and observation. `push_timed_rx`
 supplies the sender period for auto baud and `push_break` supplies the LIN low
 interval. `observe_wire` and `take_wire_events` expose drive, release, collisions,
 DE, CK and transmitted breaks. A terminal carries payload bytes. UART VCD traces
-synthesized from those bytes cannot verify these events. Single-wire collisions
-use a low-dominant word approximation. Smartcard supports timed NACK, retries
-and guard time. IrDA exchanges frames without optical pulses. ONEBIT and
-majority sampling give the same result on a frame input.
+synthesized from those bytes cannot verify these events. On H7, enabling the
+observer also drives the mapped TX pad at each transition. Use
+`push_rx_on_pin` to inject on the selected RX pad or the shared TX pad.
+Single-wire collisions use a low-dominant word approximation. Smartcard supports
+timed NACK, retries and guard time. The continuous card clock is not generated.
+IrDA exchanges frames without optical pulses. ONEBIT and majority sampling
+give the same result on a frame input.
 
 USB needs a 48 MHz clock from the firmware and uses the embedded full-speed PHY. OTG_FS
 is on PA11 and PA12 with AF10. On the F103, enabling CAN1 and USB together halts because
