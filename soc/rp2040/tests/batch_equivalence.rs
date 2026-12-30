@@ -2287,9 +2287,23 @@ fn clock_divided_pio_sm() {
     check(make, 400);
 }
 
+fn check_spi_rx_window(make: impl Fn() -> Rp2040System) {
+    // RP2040 §4.4.3.6.1, §§4.4.3.8–13. Four 8-bit frames at
+    // clk_sys / 2, with a one-bit FSS gap between frames (SPH=0).
+    const RX_TICK: u64 = (4 * 8 + 3) * 2;
+    let mut probe = make();
+    probe.run_until(Tick(RX_TICK));
+    assert!(!probe.periph.spi0.has_pending_interrupt());
+    assert_eq!(probe.periph.spi0.due(), RX_TICK);
+    // run_until excludes its limit. The next tick settles RXIM.
+    probe.run_until(Tick(RX_TICK + 1));
+    assert!(probe.periph.spi0.has_pending_interrupt());
+    check(make, RX_TICK + 2);
+}
+
 /// Sub-word MMIO writes (the native path: UART DR, SSPDR, IC_DATA_CMD,
 /// PIO TXF) must end a batch like 32-bit ones. Loopback SPI0 with RXIM:
-/// the 4th `strb` to SSPDR raises the RX interrupt on that very tick.
+/// the fourth received word raises the interrupt at frame completion.
 #[test]
 fn subword_mmio_write_ends_batch() {
     let make = || {
@@ -2306,15 +2320,14 @@ fn subword_mmio_write_ends_batch() {
         sys.core0.cpu.sp_main = 0x2004_0000;
         sys.core0.cpu.r[0] = 0x4003_C008; // SPI0 SSPDR
         sys.core0.cpu.r[1] = 0x55;
+        sys.periph.clocks.write(0x48, 1 << 11, WriteKind::Normal); // clk_peri = clk_sys
+        sys.periph.spi0.write(0x10, 2); // CPSR
         sys.periph.spi0.write(0x00, 7); // CR0: 8-bit
         sys.periph.spi0.write(0x14, 0x4); // IMSC: RXIM
         sys.periph.spi0.write(0x04, 0x3); // CR1: LBM | SSE
         settled(sys)
     };
-    let mut probe = make();
-    probe.run_until(Tick(100));
-    assert!(probe.periph.spi0.has_pending_interrupt(), "RXIM raised");
-    check(make, 64);
+    check_spi_rx_window(make);
 }
 
 /// A host debug halt of core 0 between `run_until` calls: the batch must
@@ -2739,7 +2752,7 @@ fn both_cores_sleep_woken_by_irq_and_sev() {
 
 /// An MMIO write by either core ends the batch on that tick, which still
 /// runs core 1 (after a core 0 break) and the full settle tail. Loopback
-/// SPI0 with RXIM: the 4th `strb` to SSPDR raises the RX interrupt.
+/// SPI0 raises RXIM when the fourth transfer completes.
 #[test]
 fn mmio_write_by_either_core_ends_batch() {
     // 4 x (strb r1,[r0]; 6 x nop); b .
@@ -2767,16 +2780,15 @@ fn mmio_write_by_either_core_ends_batch() {
                 };
                 w.r[0] = 0x4003_C008; // SPI0 SSPDR
                 w.r[1] = 0x55;
+                s.periph.clocks.write(0x48, 1 << 11, WriteKind::Normal); // clk_peri = clk_sys
+                s.periph.spi0.write(0x10, 2); // CPSR
                 s.periph.spi0.write(0x00, 7); // CR0: 8-bit
                 s.periph.spi0.write(0x14, 0x4); // IMSC: RXIM
                 s.periph.spi0.write(0x04, 0x3); // CR1: LBM | SSE
             });
             settled(sys)
         };
-        let mut probe = make();
-        probe.run_until(Tick(100));
-        assert!(probe.periph.spi0.has_pending_interrupt(), "RXIM raised");
-        check(make, 64);
+        check_spi_rx_window(make);
     }
 }
 
