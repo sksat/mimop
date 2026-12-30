@@ -26,18 +26,42 @@ pub const F446: Capabilities = F411;
 impl Capabilities {
     pub fn implemented(self, offset: u32) -> bool {
         offset.is_multiple_of(4)
-            && offset < 0x50 + self.backup_words * 4
+            && offset < BKP0R + self.backup_words * 4
             && offset != 0x18
-            && (offset != 0x4c || self.option_mask != 0)
+            && (offset != OR || self.option_mask != 0)
     }
 }
+
+pub const TR: u32 = 0x00;
+pub const DR: u32 = 0x04;
+pub const CR: u32 = 0x08;
+pub const ISR: u32 = 0x0c;
+pub const PRER: u32 = 0x10;
+pub const WUTR: u32 = 0x14;
+pub const ALRMAR: u32 = 0x1c;
+pub const ALRMBR: u32 = 0x20;
+pub const WPR: u32 = 0x24;
+pub const SSR: u32 = 0x28;
+pub const SHIFTR: u32 = 0x2c;
+pub const TSTR: u32 = 0x30;
+pub const TSDR: u32 = 0x34;
+pub const TSSSR: u32 = 0x38;
+pub const CALR: u32 = 0x3c;
+pub const TAMPCR: u32 = 0x40;
+pub const ALRMASSR: u32 = 0x44;
+pub const ALRMBSSR: u32 = 0x48;
+pub const OR: u32 = 0x4c;
+pub const BKP0R: u32 = 0x50;
+const BKP31R: u32 = 0xcc;
 
 const INIT: u32 = 128;
 const INITF: u32 = 64;
 const RSF: u32 = 32;
 const BYPASS: u32 = 32;
 const FMT: u32 = 64;
+const WUTF: u32 = 1 << 10;
 const WUTE: u32 = 1024;
+const TSE: u32 = 1 << 11;
 const TSF: u32 = 2048;
 const RECALPF: u32 = 65536;
 const WINDOW: u64 = 1 << 20;
@@ -220,39 +244,39 @@ impl Rtc {
     }
     pub fn read(&mut self, o: u32) -> u32 {
         match o {
-            0 | 4 | 40 => {
+            TR | DR | SSR => {
                 // §46.3.9. SSR locks TR and DR, TR alone locks only DR.
                 if self.cr & BYPASS != 0 {
                     return match o {
-                        0 => self.cal.tr,
-                        4 => self.cal.dr,
+                        TR => self.cal.tr,
+                        DR => self.cal.dr,
                         _ => self.cal.ss,
                     };
                 }
-                if o == 4 {
+                if o == DR {
                     return self.locked.take().map_or(self.shadow.dr, |(_, dr)| dr);
                 }
                 let (tr, _) = self.locked.get_or_insert((None, self.shadow.dr));
-                if o == 40 {
+                if o == SSR {
                     tr.get_or_insert(self.shadow.tr);
                     self.shadow.ss
                 } else {
                     tr.unwrap_or(self.shadow.tr)
                 }
             }
-            8 => self.cr,
-            12 => self.flags,
-            16 => self.prer,
-            20 => self.wutr,
-            28 | 32 => self.alarm[(o as usize - 28) / 4],
-            48 => self.stamp.tr,
-            52 => self.stamp.dr,
-            56 => self.stamp.ss,
-            60 => self.calr,
-            64 => self.tamp,
-            68 | 72 => self.sub[(o as usize - 68) / 4],
-            76 => self.option,
-            80..=204 => self.backup[(o as usize - 80) / 4],
+            CR => self.cr,
+            ISR => self.flags,
+            PRER => self.prer,
+            WUTR => self.wutr,
+            ALRMAR | ALRMBR => self.alarm[((o - ALRMAR) as usize) / 4],
+            TSTR => self.stamp.tr,
+            TSDR => self.stamp.dr,
+            TSSSR => self.stamp.ss,
+            CALR => self.calr,
+            TAMPCR => self.tamp,
+            ALRMASSR | ALRMBSSR => self.sub[((o - ALRMASSR) as usize) / 4],
+            OR => self.option,
+            BKP0R..=BKP31R => self.backup[((o - BKP0R) as usize) / 4],
             _ => 0,
         }
     }
@@ -260,14 +284,14 @@ impl Rtc {
         let unlocked = self.key == 0x53;
         let init = self.flags & INITF != 0;
         match o {
-            36 => {
+            WPR => {
                 self.key = match (self.key, v as u8) {
                     (_, 0xca) => 0xca,
                     (0xca, 0x53) => 0x53,
                     _ => 0,
                 }
             }
-            12 => {
+            ISR => {
                 self.flags &= v | !0x2ff00;
                 for i in 0..3 {
                     if self.tamper_delay[i] == 0 && self.flags & (8192 << i) == 0 {
@@ -294,7 +318,7 @@ impl Rtc {
                     self.resync();
                 }
             }
-            64 => {
+            TAMPCR => {
                 self.tamp = v & if caps.extended_tamper {
                     0x1ffffff
                 } else {
@@ -305,14 +329,14 @@ impl Rtc {
                 self.sample_phase = 0;
                 self.inputs(caps, self.pins);
             }
-            80..=204 if caps.implemented(o) && self.erase == 0 => {
-                self.backup[(o as usize - 80) / 4] = v
+            BKP0R..=BKP31R if caps.implemented(o) && self.erase == 0 => {
+                self.backup[((o - BKP0R) as usize) / 4] = v
             }
-            76 => self.option = v & caps.option_mask,
+            OR => self.option = v & caps.option_mask,
             _ if !unlocked => (),
-            0 if init => self.cal.tr = v & 0x7f7f7f,
-            4 if init => self.cal.dr = v & 0xffff3f,
-            8 => {
+            TR if init => self.cal.tr = v & 0x7f7f7f,
+            DR if init => self.cal.dr = v & 0xffff3f,
+            CR => {
                 if v & 0xe00000 != 0 {
                     return Err("RTC_OUT or RTC calibration output");
                 }
@@ -348,25 +372,25 @@ impl Rtc {
                     }
                 }
             }
-            16 if init => self.prer = v & 0x7f7fff,
-            20 if self.flags & 4 != 0 => self.wutr = v & 65535,
-            28 | 32 | 68 | 72 => {
-                let i = usize::from(o == 32 || o == 72);
+            PRER if init => self.prer = v & 0x7f7fff,
+            WUTR if self.flags & 4 != 0 => self.wutr = v & 65535,
+            ALRMAR | ALRMBR | ALRMASSR | ALRMBSSR => {
+                let i = usize::from(o == ALRMBR || o == ALRMBSSR);
                 if self.flags & (1 << i) != 0 {
-                    if o < 40 {
+                    if o < ALRMASSR {
                         self.alarm[i] = v;
                     } else {
                         self.sub[i] = v & 0xf007fff;
                     }
                 }
             }
-            44 if self.shift.is_none() && !init && u64::from(v & 32767) < self.s() => {
+            SHIFTR if self.shift.is_none() && !init && u64::from(v & 32767) < self.s() => {
                 self.shift = Some(v & 0x80007fff);
                 self.flags |= 8;
                 self.resync();
                 self.rsf_delay = 0;
             }
-            60 if !init && self.flags & RECALPF == 0 => {
+            CALR if !init && self.flags & RECALPF == 0 => {
                 self.calr = v & 0xe1ff & !(Self::scale(v) - 1);
                 self.cal_delay = self.a() * 3;
                 self.flags |= RECALPF;
@@ -380,7 +404,7 @@ impl Rtc {
         self.flags &= !(mask & 0xf00);
     }
     pub fn watching_pins(&self) -> bool {
-        self.cr & (1 << 11) != 0 || self.tamp & 0x29 != 0
+        self.cr & TSE != 0 || self.tamp & 0x29 != 0
     }
     pub fn valid(&self) -> bool {
         self.prer & !0x7f7fff == 0
@@ -545,7 +569,7 @@ impl Rtc {
         self.alarm_ticks(i).map(|n| self.raw(n))
     }
     fn wake_due(&self) -> Option<u64> {
-        if self.cr & WUTE == 0 || self.flags & WUTE != 0 {
+        if self.cr & WUTE == 0 || self.flags & WUTF != 0 {
             return None;
         }
         if self.cr & 4 == 0 {
@@ -623,7 +647,7 @@ impl Rtc {
             if self.cr & WUTE != 0 {
                 let elapsed = if self.cr & 4 == 0 { n } else { seconds };
                 if elapsed >= self.wake {
-                    self.flags |= WUTE;
+                    self.flags |= WUTF;
                     self.wake = self.period() - (elapsed - self.wake) % self.period();
                 } else {
                     self.wake -= elapsed;
@@ -709,7 +733,7 @@ impl Rtc {
     pub fn inputs(&mut self, caps: Capabilities, pins: u8) {
         let changed = self.pins ^ pins;
         self.pins = pins;
-        if self.cr & TSF != 0 && changed & 1 != 0 && (pins & 1 != 0) != (self.cr & 8 != 0) {
+        if self.cr & TSE != 0 && changed & 1 != 0 && (pins & 1 != 0) != (self.cr & 8 != 0) {
             self.capture(2 * self.a());
         }
         let filter = self.tamp >> 11 & 3;
@@ -738,6 +762,6 @@ impl Rtc {
         let irq = self.flags & (self.cr >> 4);
         let tamp = (0..3)
             .any(|i| self.flags & (8192 << i) != 0 && self.tamp & (4 | (65536 << (3 * i))) != 0);
-        [irq & 0x300 != 0, tamp || irq & TSF != 0, irq & WUTE != 0]
+        [irq & 0x300 != 0, tamp || irq & TSF != 0, irq & WUTF != 0]
     }
 }

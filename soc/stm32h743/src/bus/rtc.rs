@@ -1,6 +1,6 @@
 //! RM0433 §§8.7, 46.3. Keep fractional RTCCLK cycles across changes of CPU clock.
 use super::*;
-use mimop_stm32_common::ip::rtc_v2::{H7, Rtc};
+use mimop_stm32_common::ip::rtc_v2::{self, H7, Rtc};
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Domain {
@@ -77,15 +77,15 @@ impl Stm32h743Bus {
         self.schedule_rtc();
     }
     pub(super) fn write_rtc(&mut self, o: u32, v: u32) -> Result<(), &'static str> {
-        if matches!(o, 8 | 64) {
+        if matches!(o, rtc_v2::CR | rtc_v2::TAMPCR) {
             self.sample_rtc();
         } else {
             self.sync_rtc(self.now);
         }
         let old = self.rtc_lines();
-        let value = if o == 12 {
+        let value = if o == rtc_v2::ISR {
             // RM0433 §46.6.4. ALRAF through TSF take two APB cycles to clear.
-            let pending = self.rtc.registers.read(12) & !v & 0xf00;
+            let pending = self.rtc.registers.read(rtc_v2::ISR) & !v & 0xf00;
             let clocks = self.rcc.clocks();
             let delay = (2 * u64::from(clocks.cpu_hz)).div_ceil(u64::from(clocks.pclk4_hz.max(1)));
             for (i, t) in self.rtc.clear.iter_mut().enumerate() {
