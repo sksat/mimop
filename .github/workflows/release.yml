@@ -145,9 +145,9 @@ jobs:
       matrix:
         include:
           - target: x86_64-unknown-linux-gnu
-            os: ubuntu-24.04
+            os: ubuntu-22.04
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-24.04-arm
+            os: ubuntu-22.04-arm
           - target: aarch64-apple-darwin
             os: macos-15
           - target: x86_64-pc-windows-msvc
@@ -172,6 +172,15 @@ jobs:
       - name: Build mimop
         shell: bash
         run: cargo build --release --locked -p mimop --features license-notice --target "${{ matrix.target }}"
+      - name: Check glibc compatibility
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          required=$(readelf --version-info "target/${{ matrix.target }}/release/mimop" |
+            grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -1)
+          echo "Highest required version is $required"
+          test -n "$required"
+          printf '%s\n' "$required" GLIBC_2.35 | sort -V -C
       - name: Smoke test
         shell: bash
         env:
@@ -249,3 +258,25 @@ jobs:
             --title "mimop ${GITHUB_REF_NAME}" \
             --notes-file "$RUNNER_TEMP/notes.md" \
             "${prerelease[@]}"
+
+  binstall:
+    name: Install from GitHub Release (${{ matrix.os }})
+    needs: github-release
+    if: github.repository == 'sksat/mimop' && github.ref_type == 'tag'
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: taiki-e/install-action@v2.52.5
+        with:
+          tool: cargo-binstall@1.21.0
+      - name: Verify prebuilt CLI
+        shell: bash
+        run: |
+          cargo binstall --no-confirm --manifest-path mimop/Cargo.toml --strategies crate-meta-data mimop
+          test "$(mimop --version)" = "mimop ${GITHUB_REF_NAME#v}"
+          mimop --license-notice > notice.txt
+          grep '^  - clap ' notice.txt
+          grep '^react ' notice.txt

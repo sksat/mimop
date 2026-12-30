@@ -17,6 +17,15 @@ categories = ["command-line-utilities", "emulators", "development-tools"]
 # `scripts/release.py check-package` enforces this allow-list in CI.
 include = ["/about.toml", "/build.rs", "/web-ui/**", "/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }{ archive-suffix }"
+bin-dir = "{ name }-v{ version }-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+disabled-strategies = ["quick-install"]
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
+
 [lib]
 name = "mimop"
 path = "src/lib.rs"
