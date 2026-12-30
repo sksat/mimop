@@ -235,11 +235,11 @@ reports a broken operating condition.
 
 | | G071 | F103 | F411 / F446 | L476 | H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|
-| **UART**: asynchronous mode, DMA, interrupts | ✅ | ✅ | ✅ | ✅ | ✅ |
-| UART flow control (RTS and CTS) | ❌ | ❌ | ❌ | ❌ | ✅ |
-| UART synchronous mode, half-duplex | ❌ | ❌ | ❌ | ❌ | ❌ |
-| UART LIN, IrDA, smartcard | ❌ | ❌ | ❌ | ❌ | ❌ |
-| UART RS-485 driver enable, auto baud rate | ❌ | · | · | ❌ | ❌ |
+| **UART**: asynchronous mode, DMA, interrupts | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
+| UART flow control (RTS and CTS) | 🟡 | ❌ | ❌ | 🟡 | ✅ |
+| UART synchronous mode, half-duplex | 🟡 | ❌ | ❌ | 🟡 | 🟡 |
+| UART LIN, IrDA, smartcard | 🟡 | ❌ | ❌ | 🟡 | 🟡 |
+| UART RS-485 driver enable, auto baud rate | 🟡 | · | · | 🟡 | 🟡 |
 | **SPI**: master, DMA, interrupts | ✅ | ✅ | ✅ | ✅ | ✅ |
 | SPI slave | ❌ | ❌ | ❌ | ❌ | ❌ |
 | SPI half-duplex, receive-only | ❌ | ❌ | ❌ | ❌ | ❌ |
@@ -255,8 +255,21 @@ reports a broken operating condition.
 | CAN | · | ❌ | · / ❌ | ❌ | ❌ |
 | Ethernet | · | · | · | · | ✅ |
 
-The UART modes marked ❌ have no effect on the F103, F411 and F446, and halt on the
-others. USART3 and USART4 of the G071 are not emulated.
+The F103, F411 and F446 ignore the UART modes marked ❌. USART3 and USART4 of
+the G071 are not emulated. G071, L476 and H743/H753 share the USART v2 frame
+model. It supports 7–9 bit words, parity, fractional stops, match and mute,
+RTS/CTS, half-duplex and RS-485 DE. LPUART lacks receiver timeout, auto baud,
+LIN, synchronous transfers, IrDA and smartcard. H7 UART4/5/7/8 lack CK and
+smartcard. Reserved word lengths, invalid PRESC and OVER8 with BRR bit 3 set halt.
+
+Use the Rust USART interface for timed input and observation. `push_timed_rx`
+supplies the sender period for auto baud and `push_break` supplies the LIN low
+interval. `observe_wire` and `take_wire_events` expose drive, release, collisions,
+DE, CK and transmitted breaks. A terminal carries payload bytes. UART VCD traces
+synthesized from those bytes cannot verify these events. Single-wire collisions
+use a low-dominant word approximation. Smartcard supports timed NACK, retries
+and guard time. IrDA exchanges frames without optical pulses. ONEBIT and
+majority sampling give the same result on a frame input.
 
 USB needs a 48 MHz clock from the firmware and uses the embedded full-speed PHY. OTG_FS
 is on PA11 and PA12 with AF10. On the F103, enabling CAN1 and USB together halts because

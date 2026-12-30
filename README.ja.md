@@ -110,6 +110,8 @@ Deep sleep は、クロックや電源を止める省電力モードです (STM3
 
 MCU ごとの制限の詳細は [MCU support](docs/mcu.md) を参照してください。
 
+STM32G071、L476、H743/H753 の [USART モデル](docs/mcu.md#serial-interfaces) は半二重通信と RS-485 のドライバー制御に対応しています。Rust API から信号の変化を時刻付きで取得できます。
+
 ### Chip revision と errata
 
 | MCU | `--revision` | 既定 |
