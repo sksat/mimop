@@ -45,8 +45,8 @@ fn arm_mut(sys: &mut Rp2350System) -> &mut mimop_rp2350::cpu::CpuState {
 /// Pad inputs presented to both firmwares (distinct from any OUT value).
 const IN_LO: u32 = 0xCAFE_F00D;
 const IN_HI: u32 = 0x0000_BEEF;
-// GPIOC samples the released BOOTSEL net alongside GPIO32–47 (§§3.1.11, 9.9).
-const QSPI_CSN: u32 = 1 << 27;
+// pico-sdk hardware/regs/{pads_qspi,sio}.h: SS, SD2 and SD3 have pull-ups after boot.
+const QSPI_IDLE: u32 = (1 << 27) | (1 << 30) | (1 << 31);
 
 /// Load `name`, present the pad inputs, run to the `done` sentinel.
 fn run_firmware(elf: &[u8]) -> Rp2350System {
@@ -124,7 +124,7 @@ fn gpioc_firmware_matches_its_sio_mmio_twin() {
     );
     let (driven_lo, driven_hi) = (oe_lo & 0x0200_00FF, oe_hi & 0xF);
     let in_lo = (out_lo & driven_lo) | (IN_LO & !driven_lo);
-    let in_hi = (out_hi & driven_hi) | (IN_HI & !driven_hi) | QSPI_CSN;
+    let in_hi = (out_hi & driven_hi) | (IN_HI & !driven_hi) | QSPI_IDLE;
     assert_eq!(
         readbacks(&via_gpioc),
         [
@@ -235,7 +235,7 @@ fn in_reads_sample_the_pad_input() {
     }
     let r = arm(&sys).reg.r;
     assert_eq!(r[3], 0xA5A5_5A5A);
-    assert_eq!((r[4], r[5]), (0xA5A5_5A5A, 0x0000_C3C3 | QSPI_CSN));
+    assert_eq!((r[4], r[5]), (0xA5A5_5A5A, 0x0000_C3C3 | QSPI_IDLE));
     assert_eq!(r[6], 0x1111_1111, "OUT read returns the latch");
 }
 
