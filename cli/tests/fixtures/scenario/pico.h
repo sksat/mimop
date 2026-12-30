@@ -12,6 +12,12 @@
 #define UART_FBRD REG(0x40034028)
 #define UART_LCR_H REG(0x4003402C)
 #define UART_CR REG(0x40034030)
+#define GPIO_CTRL(pin) REG(0x40014004 + 8 * (pin))
+// A pad follows SIO only after FUNCSEL selects it (RP2040 datasheet 2.19.2).
+static void gpio_output(unsigned pin) {
+    GPIO_OE_SET = 1u << pin;
+    GPIO_CTRL(pin) = 5;
+}
 static void uart_init(void) {
     UART_IBRD = 26;
     UART_FBRD = 3;

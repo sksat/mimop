@@ -1,6 +1,6 @@
 #include "pico.h"
 void reset_handler(void) {
-    GPIO_OE_SET = 1u << 4;
+    gpio_output(4);
     uint32_t previous = 0, rise_at = 0, pending = 0;
     for (;;) {
         uint32_t high = GPIO_IN & (1u << 3);

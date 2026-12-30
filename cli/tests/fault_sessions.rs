@@ -43,17 +43,22 @@ fn run(script: &str, limit: u64, steps: bool) -> (Vec<u8>, String) {
     (board.save_state().unwrap(), applied)
 }
 
+fn spinning_pico() -> PicoSystem {
+    let mut board = PicoSystem::new();
+    let pc = 0x2000_0100;
+    board.soc_mut().bus.sram_mut().load(pc, &[0xfe, 0xe7]);
+    board.soc_mut().set_boot_params(pc, 0x2004_1000, pc);
+    board.soc_mut().core0.cpu.pc = pc;
+    board
+}
+
 fn run_pico(
     script: &str,
     limit: u64,
     steps: bool,
     watchdog_domains: bool,
 ) -> (Vec<u8>, String, u32) {
-    let mut board = PicoSystem::new();
-    let pc = 0x2000_0100;
-    board.soc_mut().bus.sram_mut().load(pc, &[0xfe, 0xe7]);
-    board.soc_mut().set_boot_params(pc, 0x2004_1000, pc);
-    board.soc_mut().core0.cpu.pc = pc;
+    let mut board = spinning_pico();
     board.soc_mut().core0.cpu.r[0] = 0x1234_5678;
     if watchdog_domains {
         board
@@ -179,7 +184,7 @@ fn uart_error_script_matches_step_and_batch() {
 
 #[test]
 fn pending_error_frame_survives_save_restore() {
-    let mut board = PicoSystem::new();
+    let mut board = spinning_pico();
     board.soc_mut().periph.uart0.write(0x030, 0x301);
     board
         .soc_mut()
