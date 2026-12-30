@@ -6,52 +6,6 @@ use mimop_cortex_m::{
     debug::{Ap, ArmV7EMFpu, CortexMDebug, DapTarget, DebugExecution},
     v7m::debug_regs,
 };
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn threads() {
-        let mut t = Target::new(Rp2350System::new(), u64::MAX);
-        DebugTarget::write_memory(&mut t, 0x20000000, &[7, 32, 254, 231]);
-        for c in 0..2 {
-            t.write_register(c, 15, 0x20000000);
-            assert_eq!(t.single_step(c), StopReason::SingleStep);
-            assert_eq!(t.read_register(c, 0), Some(7));
-            let mut id = [0; 4];
-            assert!(t.read(c, 0xd0000000, &mut id));
-            assert_eq!(id[0], c);
-        }
-        t.set_breakpoint(0x20000002);
-        t.resume(0);
-        assert_eq!(
-            t.run_until_stop(Tick(8)),
-            StopReason::Breakpoint(0x20000002)
-        );
-    }
-    #[test]
-    fn rescue() {
-        let mut t = Target::new(Rp2350System::new(), u64::MAX);
-        t.root_access(0x80000, Some(1 << 31));
-        assert_ne!(t.sys.periph.sysctrl.rom.powman.read(0x2c) & 16, 0);
-        for (i, v) in [0xb007c0d3u32, 0xb007c0d3 ^ 0x4ff83f2d, 2, 0xb007c0d3]
-            .into_iter()
-            .enumerate()
-        {
-            assert!(t.write(0, 0x400d801c + i as u32 * 4, &v.to_le_bytes()));
-        }
-        t.write_word(0, 0xe000ed0c, 0x05fa0004);
-        assert_eq!(t.sys.periph.sysctrl.watchdog.scratch(4), 0);
-        assert!(!t.sys.halted);
-        t.sys
-            .load_flash_bytes(0x10000000, &[0, 64, 0, 32, 65, 0, 0, 16])
-            .unwrap();
-        t.write_word(0, DEMCR_ADDR, 1);
-        t.write_word(0, 0xe000ed0c, 0x05fa0004);
-        assert_eq!(t.read_register(0, 15), Some(0x10000040));
-        assert!(t.is_halted(0));
-    }
-}
-
 #[derive(Default)]
 struct Core {
     halted: bool,
@@ -419,5 +373,51 @@ impl Target {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn threads() {
+        let mut t = Target::new(Rp2350System::new(), u64::MAX);
+        DebugTarget::write_memory(&mut t, 0x20000000, &[7, 32, 254, 231]);
+        for c in 0..2 {
+            t.write_register(c, 15, 0x20000000);
+            assert_eq!(t.single_step(c), StopReason::SingleStep);
+            assert_eq!(t.read_register(c, 0), Some(7));
+            let mut id = [0; 4];
+            assert!(t.read(c, 0xd0000000, &mut id));
+            assert_eq!(id[0], c);
+        }
+        t.set_breakpoint(0x20000002);
+        t.resume(0);
+        assert_eq!(
+            t.run_until_stop(Tick(8)),
+            StopReason::Breakpoint(0x20000002)
+        );
+    }
+    #[test]
+    fn rescue() {
+        let mut t = Target::new(Rp2350System::new(), u64::MAX);
+        t.root_access(0x80000, Some(1 << 31));
+        assert_ne!(t.sys.periph.sysctrl.rom.powman.read(0x2c) & 16, 0);
+        for (i, v) in [0xb007c0d3u32, 0xb007c0d3 ^ 0x4ff83f2d, 2, 0xb007c0d3]
+            .into_iter()
+            .enumerate()
+        {
+            assert!(t.write(0, 0x400d801c + i as u32 * 4, &v.to_le_bytes()));
+        }
+        t.write_word(0, 0xe000ed0c, 0x05fa0004);
+        assert_eq!(t.sys.periph.sysctrl.watchdog.scratch(4), 0);
+        assert!(!t.sys.halted);
+        t.sys
+            .load_flash_bytes(0x10000000, &[0, 64, 0, 32, 65, 0, 0, 16])
+            .unwrap();
+        t.write_word(0, DEMCR_ADDR, 1);
+        t.write_word(0, 0xe000ed0c, 0x05fa0004);
+        assert_eq!(t.read_register(0, 15), Some(0x10000040));
+        assert!(t.is_halted(0));
     }
 }
