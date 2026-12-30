@@ -268,10 +268,11 @@ impl Peripherals {
                 .clk_peri_hz(&self.pll_sys, &self.pll_usb, &self.xosc, now)
                 .unwrap_or(0)
         };
+        let levels = self.sio.gpio.input().into();
         for (index, spi) in [&mut self.spi0, &mut self.spi1].into_iter().enumerate() {
             spi.sync(now, crate::timer::SYS_CLK_HZ, hz, |tx, bits| {
                 self.spi_bus
-                    .exchange(index, &self.io_bank0, self.spi_bus.levels(), tx, bits)
+                    .exchange(index, &self.io_bank0, levels, tx, bits)
             });
         }
         self.refresh_spi_due();
@@ -3627,7 +3628,8 @@ impl Rp2040System {
         let mut short_streak = 0u32;
         while self.current_tick < limit && !self.halted {
             if self.current_tick.0 >= retry_at {
-                if let Some((end, inline_pio, inline_dma)) = self.cpu_only_window(limit) {
+                if let Some((end, inline_pio, inline_dma, spi_wired)) = self.cpu_only_window(limit)
+                {
                     let start = self.current_tick.0;
                     #[cfg(feature = "profile")]
                     if self.periph.pwm.needs_stepping() {
@@ -3643,6 +3645,11 @@ impl Rp2040System {
                     self.periph.pwm.end_lazy(self.current_tick.0);
                     self.effects
                         .sync_rtc(&mut self.periph.rtc, self.current_tick);
+                    if spi_wired {
+                        self.periph
+                            .spi_bus
+                            .pads(&self.periph.io_bank0, self.periph.sio.gpio.input().into());
+                    }
                     debug_assert!(!self.periph.pwm.is_lazy());
                     debug_assert!(!self.effects.rtc_lazy);
                     if dma_escape
@@ -4621,7 +4628,16 @@ impl Rp2040System {
     /// or a routing-register change uses MMIO, ending the batch on that tick.
     /// Other conditions can likewise change only through MMIO / fault /
     /// exception return, which takes the full tail for that tick.
-    fn cpu_only_window(&self, limit: Tick) -> Option<(Tick, bool, bool)> {
+    fn cpu_only_window(&self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
+        let spi_wired = self.periph.spi_bus.has_devices();
+        if spi_wired
+            && self
+                .periph
+                .spi_bus
+                .needs_precise_gpio(&self.periph.io_bank0, false)
+        {
+            return None;
+        }
         if self.periph.io_bank0.needs_precise_gpio()
             || self.periph.io_bank0.pads.ie != u64::MAX && pio_next_due(&self.periph) != u64::MAX
         {
@@ -4704,7 +4720,7 @@ impl Rp2040System {
         if end <= now.saturating_add(1) || self.any_irq_line_asserted() {
             return None;
         }
-        Some((Tick(end), inline_pio, inline_dma))
+        Some((Tick(end), inline_pio, inline_dma, spi_wired))
     }
 
     /// Whether a line needs a full tick before a CPU-only window.

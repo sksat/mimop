@@ -189,6 +189,14 @@ fn thumb_pull_up_button_and_gpio_irq() {
 #[test]
 fn pad_store_reaches_pio_spi_and_debugger_in_the_writing_tick() {
     let mut s = Rp2040System::new();
+    s.periph
+        .spi_bus
+        .attach(
+            &"st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP0,width=2,height=2"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
     load_instructions(&mut s, 0x20000100, &[0xbf00, 0x6008, 0xe7fe]);
     s.core0.cpu.r[0] = 0x48;
     s.core0.cpu.r[1] = 0x4001_c004;
@@ -198,7 +206,7 @@ fn pad_store_reaches_pio_spi_and_debugger_in_the_writing_tick() {
     s.step_one(); // First PIO instruction is due at tick 1.
     s.step_one();
     assert_eq!(s.periph.pio0.sm[0].pc, 1);
-    assert_eq!(s.periph.spi_bus.levels() & 1, 1);
+    assert!(s.periph.spi_bus.framebuffer().unwrap().backlight);
     assert_eq!(s.periph.i2c_pins() & 1, 1);
     assert_eq!(s.debug_read_peripheral(0xd000_0004), Some(1));
 }
@@ -236,4 +244,63 @@ fn pad_reset_restores_pull_down_without_releasing_external_drive() {
     s.step_one();
     assert_eq!(s.debug_read_peripheral(0x4001_c004), Some(0x56));
     assert_eq!(s.debug_read_peripheral(0xd000_0004), Some(2));
+}
+
+fn display_window(pwm: bool) {
+    use mimop_core::state::SaveState;
+    let make = || {
+        let func = if pwm { 4 } else { 6 };
+        let mut s = Rp2040System::new();
+        s.core0.cpu.pc = 0x20000100;
+        s.bus.sram_mut().load(0x20000100, &[0xfe, 0xe7]);
+        s.write_io_bank0(0x40014004, func);
+        let pins = if pwm {
+            "cs=GP1,bl=GP0"
+        } else {
+            "cs=GP0,bl=GP1"
+        };
+        let spec = format!("st7789,sck=GP18,mosi=GP19,dc=GP16,rst=GP20,{pins},width=2,height=2");
+        s.periph.spi_bus.attach(&spec.parse().unwrap()).unwrap();
+        if pwm {
+            let pwm = &mut s.periph.pwm;
+            pwm.write(4, 16);
+            pwm.write(0xc, 3);
+            pwm.write(0x10, 7);
+            pwm.write(0, 1);
+            s.periph.pio0.set_ctrl(1, Tick::ZERO);
+        } else {
+            let pio = &mut s.periph.pio0;
+            // SET PINDIRS,1 / SET PINS,1 / SET PINS,0 / JMP 1
+            pio.instr_mem[..4].copy_from_slice(&[0xe081, 0xe001, 0xe000, 1]);
+            pio.sm_config[0].set_count = 1;
+            pio.set_ctrl(1, Tick::ZERO);
+        }
+        s
+    };
+    let mut slow = make();
+    let mut fast = make();
+    for end in [9, 17, 23, 32] {
+        for _ in slow.current_tick.0..end {
+            slow.step_one();
+        }
+        fast.run_until(Tick(end));
+        assert!(
+            slow.save_state().unwrap() == fast.save_state().unwrap(),
+            "tick {end}"
+        );
+    }
+    if pwm {
+        assert!(fast.batched_ticks() > 0);
+    } else {
+        assert_eq!(fast.batched_ticks(), 0);
+    }
+}
+
+#[test]
+fn spi_display_pio_cs() {
+    display_window(false);
+}
+#[test]
+fn spi_display_pwm_bl() {
+    display_window(true);
 }

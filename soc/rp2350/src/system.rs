@@ -1423,10 +1423,11 @@ impl Peripherals {
     }
     pub(crate) fn sync_spi(&mut self, now: u64) {
         let hz = self.sysctrl.clk_peri_hz(now).unwrap_or(0);
+        let levels = raw_pad_levels(self);
         for (index, spi) in [&mut self.spi0, &mut self.spi1].into_iter().enumerate() {
             spi.sync(now, crate::timer::SYS_CLK_HZ, hz, |tx, bits| {
                 self.spi_bus
-                    .exchange(index, &self.io_bank0, self.spi_bus.levels(), tx, bits)
+                    .exchange(index, &self.io_bank0, levels, tx, bits)
             });
         }
         self.refresh_spi_due();
@@ -5272,7 +5273,8 @@ impl Rp2350System {
         let mut short_streak = 0u32;
         while self.current_tick < limit && !self.halted {
             if self.current_tick.0 >= retry_at {
-                if let Some((end, inline_pio, inline_dma)) = self.cpu_only_window(limit) {
+                if let Some((end, inline_pio, inline_dma, spi_wired)) = self.cpu_only_window(limit)
+                {
                     self.batch_windows += 1;
                     let start = self.current_tick.0;
                     #[cfg(feature = "profile")]
@@ -5303,6 +5305,9 @@ impl Rp2350System {
                     self.profile.end_lazy_pwm_resolves(self.current_tick.0);
                     self.periph.pwm.end_lazy(self.current_tick.0);
                     self.periph.quiet_pwm = (0, 0);
+                    if spi_wired {
+                        self.sync_spi_pads();
+                    }
                     debug_assert!(!self.periph.pwm.is_lazy());
                     let ran = self.current_tick.0 - start;
                     self.batched_ticks += ran;
@@ -6334,7 +6339,16 @@ impl Rp2350System {
     /// After a DMA transfer, readiness is checked on the next tick: with no
     /// channel ready, only a due PIO step can assert DREQ in the window and
     /// DMA rechecks on the following tick.
-    fn cpu_only_window(&mut self, limit: Tick) -> Option<(Tick, bool, bool)> {
+    fn cpu_only_window(&mut self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
+        let spi_wired = self.periph.spi_bus.has_devices();
+        if spi_wired
+            && self
+                .periph
+                .spi_bus
+                .needs_precise_gpio(&self.periph.io_bank0, true)
+        {
+            return None;
+        }
         if self.periph.io_bank0.needs_precise_gpio()
             || (pio_next_due(&self.periph) != u64::MAX
                 && !self.periph.io_bank0.pads.ie
@@ -6450,7 +6464,7 @@ impl Rp2350System {
         }
         // A tick at `due` must execute the normal settle phase. The
         // CPU-only path may advance only to the tick immediately before it.
-        (now.saturating_add(1) < due).then(|| (Tick(due - 1), inline_pio, inline_dma))
+        (now.saturating_add(1) < due).then(|| (Tick(due - 1), inline_pio, inline_dma, spi_wired))
     }
 
     fn rom_flash_window_busy(&self, core1: bool) -> bool {

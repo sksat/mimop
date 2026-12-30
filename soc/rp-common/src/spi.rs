@@ -17,7 +17,6 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub struct Wiring {
-    levels: u64,
     ports: [SpiPort; 2],
     devices: Vec<(BusDeviceSpec, u8)>,
 }
@@ -150,11 +149,30 @@ impl Wiring {
     pub fn unsupported(&self) -> Option<&String> {
         self.displays().find_map(|d| d.unsupported.as_ref())
     }
-    pub fn levels(&self) -> u64 {
-        self.levels
+    pub fn has_devices(&self) -> bool {
+        !self.devices.is_empty()
+    }
+    // RP2040 §2.19.2, RP2350 §9.4. PIO and PWM can change control
+    // pins inside a window. Only the final BL level is observable.
+    pub fn needs_precise_gpio(&self, io: &IoBank0, pio2: bool) -> bool {
+        use crate::io_bank::{FUNCSEL_PIO0, FUNCSEL_PIO1, FUNCSEL_PIO2, FUNCSEL_PWM};
+        let dynamic = |pin: u16| {
+            let func = io.funcsel(pin.into());
+            matches!(func, FUNCSEL_PWM | FUNCSEL_PIO0 | FUNCSEL_PIO1)
+                || (pio2 && func == FUNCSEL_PIO2)
+        };
+        self.ports.iter().flat_map(|p| p.devices()).any(|d| {
+            d.cs.is_some_and(dynamic)
+                || match &d.model {
+                    SpiDeviceModel::St7789(lcd) => {
+                        let [dc, rst, _] = lcd.pins;
+                        dynamic(dc) || dynamic(rst)
+                    }
+                    _ => false,
+                }
+        })
     }
     pub fn pads(&mut self, io: &IoBank0, levels: u64) {
-        self.levels = levels;
         if self.devices.is_empty() {
             return;
         }
@@ -234,6 +252,26 @@ impl Wiring {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_dynamic_control_pins_prevent_windows() {
+        let mut w = Wiring::default();
+        w.attach(
+            &"st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21,width=2,height=2"
+                .parse()
+                .unwrap(),
+        )
+        .unwrap();
+        let mut io = IoBank0::new(0x40028000, 48);
+        for pin in [16, 17, 20, 21] {
+            let ctrl = 0x40028004 + 8 * pin;
+            for func in [4, 5, 6, 7, 8] {
+                io.write(ctrl, func);
+                assert_eq!(w.needs_precise_gpio(&io, true), pin != 21 && func != 5);
+            }
+            io.write(ctrl, 5);
+        }
+    }
+
     #[test]
     fn routes_overrides_and_cs_edges() {
         let mut w = Wiring::default();
