@@ -1409,10 +1409,6 @@ impl mimop::state::RestoreState for Peripherals {
     }
 }
 
-fn qspi_inte(addr: u32) -> bool {
-    matches!(addr & !0x3000, 0x4003_021c | 0x4003_0228 | 0x4003_0234)
-}
-
 impl Peripherals {
     /// Attach to the SPI controller selected by the declared GPIOs.
     pub fn attach_spi_target(
@@ -1989,27 +1985,6 @@ fn raw_pad_levels(periph: &Peripherals) -> u64 {
     )
 }
 
-fn qspi_ss_high(periph: &Peripherals) -> bool {
-    if periph.sysctrl.rom.bootsel {
-        return false;
-    }
-    let output = periph.qmi.as_ref().is_none_or(|q| !q.cs0_asserted());
-    let ctrl = periph.sysctrl.io_qspi.read(0x1c);
-    let output = match ctrl >> 12 & 3 {
-        0 => output,
-        1 => !output,
-        2 => false,
-        _ => true,
-    };
-    let enabled = matches!(ctrl >> 14 & 3, 0 | 3);
-    if enabled {
-        output
-    } else {
-        // Pico 2's external flash/BOOTSEL net is pulled high when released.
-        true
-    }
-}
-
 #[cfg(test)]
 mod qspi_ss_tests {
     use super::*;
@@ -2018,20 +1993,14 @@ mod qspi_ss_tests {
     fn bootsel_samples_qspi_ss_with_output_overrides() {
         let mut sys = Rp2350System::new();
         sys.periph.qmi = Some(crate::qmi::Qmi::default());
-        assert!(qspi_ss_high(&sys.periph));
+        assert!(sys.periph.sio_debug_read(0, 8) & (1 << 27) != 0);
         sys.periph.sysctrl.rom.bootsel = true;
-        assert!(!qspi_ss_high(&sys.periph));
+        assert!(sys.periph.sio_debug_read(0, 8) & (1 << 27) == 0);
         sys.periph.sysctrl.rom.bootsel = false;
-        sys.periph
-            .sysctrl
-            .io_qspi
-            .write(0x1c, 2 << 12, WriteKind::Normal);
-        assert!(!qspi_ss_high(&sys.periph));
-        sys.periph
-            .sysctrl
-            .io_qspi
-            .write(0x1c, 3 << 12, WriteKind::Normal);
-        assert!(qspi_ss_high(&sys.periph));
+        sysctrl::write(&mut sys.periph, 0x4003_001c, 2 << 12, WriteKind::Normal, 0);
+        assert!(sys.periph.sio_debug_read(0, 8) & (1 << 27) == 0);
+        sysctrl::write(&mut sys.periph, 0x4003_001c, 3 << 12, WriteKind::Normal, 0);
+        assert!(sys.periph.sio_debug_read(0, 8) & (1 << 27) != 0);
     }
 
     #[test]
@@ -2119,7 +2088,7 @@ impl Peripherals {
             sio_pad_input(self, offset).unwrap_or_else(|| self.sio.debug_read(core_id, offset));
         // §3.1.11: GPIO_HI_IN samples CSn even without QMI activity.
         if offset == 0x008 {
-            (value & !(1 << 27)) | (u32::from(qspi_ss_high(self)) << 27)
+            (value & 0xffff) | (self.sysctrl.io_qspi.pins.inputs(self.qspi_source()) << 24)
         } else {
             value
         }
@@ -3267,6 +3236,7 @@ impl Rp2350System {
     /// Set the external BOOTSEL button before stepping the ROM.
     pub fn set_bootsel(&mut self, pressed: bool) {
         self.periph.sysctrl.rom.bootsel = pressed;
+        self.periph.settle_qspi();
     }
 
     pub fn set_boot_mode(&mut self, mode: bootrom::BootMode) -> Result<(), String> {
@@ -3880,10 +3850,16 @@ impl Rp2350System {
         self.settle_pwm_irqs();
         if self.periph.io_bank0.irq_enabled() {
             self.sample_gpio_irq();
-            let ns = self.periph.gpio_ns_mask();
+        }
+        let p = &self.periph;
+        for (bank, first, shift) in [(&p.io_bank0, 21, 0), (&p.sysctrl.io_qspi.pins.bank, 23, 56)] {
+            if !bank.irq_enabled() {
+                continue;
+            }
+            let ns = p.gpio_ns_mask() >> shift;
             for (id, nvic) in [&mut self.nvic0, &mut self.nvic1].into_iter().enumerate() {
-                let pins = self.periph.io_bank0.pending_pins(id);
-                for (irq, mask) in [(21, !ns), (22, ns)] {
+                let pins = bank.pending_pins(id);
+                for (irq, mask) in [(first, !ns), (first + 1, ns)] {
                     if pins & mask != 0 {
                         self.irq_lines[id] |= 1u64 << irq;
                         if (id == 0 || self.core1_running) && !nvic.is_active(irq) {
@@ -4532,10 +4508,11 @@ impl Rp2350System {
             }
         }
         if let crate::cpu::execute::CpuError::BusError(BusError::Unmapped { address }) = &e
-            && qspi_inte(*address)
+            && *address & !0x3fff == 0x4003_0000
         {
             self.halted = true;
-            self.halt_reason = Some("unsupported: IO_QSPI INTE (QSPI GPIO interrupts)".into());
+            self.halt_reason =
+                Some("unsupported: IO_QSPI interrupt requires bit-level QMI traffic".into());
             return false;
         }
         let cause = match self.fault_policy {
@@ -6378,7 +6355,8 @@ impl Rp2350System {
         {
             return None;
         }
-        if self.periph.io_bank0.needs_precise_gpio()
+        if self.periph.sysctrl.io_qspi.pins.bank.irq_enabled()
+            || self.periph.io_bank0.needs_precise_gpio()
             || (pio_next_due(&self.periph) != u64::MAX
                 && !self.periph.io_bank0.pads.ie
                     & (banks(
@@ -7407,7 +7385,11 @@ impl<'a, L> SystemBus<'a, L> {
         self.effects.mmio_accessed = true;
         match region {
             MmioRegion::Sio { offset } => {
-                match self.periph.sio.write(local.core_id, offset, value) {
+                let effect = self.periph.sio.write(local.core_id, offset, value);
+                if (0x14..=0x4c).contains(&offset) && offset & 7 == 4 {
+                    self.periph.settle_qspi();
+                }
+                match effect {
                     SioWriteEffect::GpioDirty => self.effects.gpio_dirty = true,
                     SioWriteEffect::FifoEvent { target_core } => {
                         self.effects.deferred = Some(Deferred::FifoPush {
@@ -7595,7 +7577,14 @@ impl<'a, L> SystemBus<'a, L> {
                         return true;
                     }
                 }
-                if qspi_inte(addr) && value != 0 && write_kind != WriteKind::Clr {
+                if addr & !0xfff == 0x4003_0000
+                    && self
+                        .periph
+                        .sysctrl
+                        .io_qspi
+                        .pins
+                        .needs_flash(addr & 0xfff, value, write_kind)
+                {
                     // Route through the standard lenient warning/retry path.
                     return false;
                 }

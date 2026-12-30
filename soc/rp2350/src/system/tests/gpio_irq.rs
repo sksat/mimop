@@ -358,3 +358,37 @@ proptest::proptest! {
         }
     }
 }
+
+// third_party/pico-sdk/src/rp2350/hardware_regs/RP2350.svd and
+// include/hardware/regs/{intctrl,io_qspi,pads_qspi,sio,accessctrl,resets}.h
+#[test]
+fn qspi_dma_aliases_usb_and_security() {
+    let mut s = gpio_sleep();
+    sysbus_write32(&mut s, 0x4006_0010, 1 << 24);
+    let mut dma = s.make_dma_bus();
+    assert_eq!(dma.read32(0x4003_0004), Some(31));
+    assert!(dma.write32(0x4003_0004, 5));
+    assert!(dma.write32(0x4003_0218, u32::MAX));
+    assert!(dma.write32(0x4003_221c, 8));
+    assert!(dma.write32(0x4003_222c, 0x10));
+    assert!(dma.write32(0x4003_2238, 0x11));
+    sysbus_write32(&mut s, 0xd000_003c, 1 << 24);
+    sysbus_write32(&mut s, 0xd000_001c, 1 << 24);
+    assert_ne!(sysbus_read32(&mut s, 0xd000_0008) & (1 << 24), 0);
+    s.step_one();
+    assert!(s.nvic0.is_pending(24));
+    assert!(!s.nvic0.is_pending(23));
+    assert!(s.nvic1.is_pending(23));
+    assert!(!s.nvic1.is_pending(24));
+    let mut dma = s.make_dma_bus();
+    for (i, v) in [0, 1, 2, 0, 2, 1].into_iter().enumerate() {
+        assert_eq!(dma.read32(0x4003_0200 + i as u32 * 4), Some(v));
+    }
+    assert!(dma.write32(0x4003_1218, 8));
+    assert_eq!(dma.read32(0x4003_0224), Some(0));
+    assert!(dma.write32(0x4002_2000, (1 << 7) | (1 << 10)));
+    assert_eq!(dma.read32(0x4003_001c), Some(31));
+    assert_eq!(dma.read32(0x4003_022c), Some(0));
+    assert_eq!(dma.read32(0x4004_0008), Some(0x156));
+    assert_eq!(dma.read32(0x4004_0018), Some(0x15a));
+}

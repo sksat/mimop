@@ -2,6 +2,7 @@
 
 use mimop_rp_common::write_kind::WriteKind;
 
+pub const QSPI_BOOT: [u32; 7] = [0, 0x56, 0x56, 0x56, 0x5a, 0x5a, 0x5a];
 pub const BANK0_BASE: u32 = 0x4003_8000;
 pub const QSPI_BASE: u32 = 0x4004_0000;
 
@@ -21,7 +22,7 @@ impl Default for Pads {
         Self {
             bank0,
             // §5.2.2 removes QSPI pad isolation before image boot.
-            qspi: [0, 0x56, 0x56, 0x56, 0x5a, 0x5a, 0x5a],
+            qspi: QSPI_BOOT,
         }
     }
 }
@@ -34,6 +35,9 @@ impl Pads {
         }
         if qspi {
             self.qspi = reset.qspi;
+            for pad in &mut self.qspi[1..] {
+                *pad |= 0x100;
+            }
         }
     }
 }

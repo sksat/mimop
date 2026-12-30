@@ -135,23 +135,15 @@ impl Rp2350System {
             p.io_bank0 = IoBank0::new(IO_BANK0_BASE, GPIO_COUNT);
             p.io_bank0.pads = pads;
         }
-        if peripherals & (1 << 7) != 0 {
-            s.io_qspi = Default::default();
-        }
-        if peripherals & ((1 << 9) | (1 << 10)) != 0 {
-            if peripherals & (1 << 9) != 0 {
-                // §9.7: reasserting isolation retains the previous drive.
-                let out = banks(self.resolved_gpio.out(), self.resolved_gpio_hi.out());
-                let oe = banks(self.resolved_gpio.oe(), self.resolved_gpio_hi.oe());
-                let previous =
-                    (out & oe) | (banks(p.sio.gpio.input(), p.sio.gpio_hi.input()) & !oe);
-                for pin in 0..48 {
-                    p.io_bank0.pads.configure(pin, 0x116, out, oe, previous);
-                }
+        if peripherals & (1 << 9) != 0 {
+            // §9.7: reasserting isolation retains the previous drive.
+            let out = banks(self.resolved_gpio.out(), self.resolved_gpio_hi.out());
+            let oe = banks(self.resolved_gpio.oe(), self.resolved_gpio_hi.oe());
+            let previous = (out & oe) | (banks(p.sio.gpio.input(), p.sio.gpio_hi.input()) & !oe);
+            for pin in 0..48 {
+                p.io_bank0.pads.configure(pin, 0x116, out, oe, previous);
             }
-            // PADS is one register model; preserve the unselected bank.
-            s.pads
-                .reset_selected(peripherals & (1 << 9) != 0, peripherals & (1 << 10) != 0);
+            s.pads.reset_selected(true, false);
         }
         if peripherals & (1 << 11) != 0 {
             p.pio0 = PioBlock::new();
@@ -228,6 +220,8 @@ impl Rp2350System {
             p.refresh_pio_config();
         }
         p.sync_spi(now.0);
+        p.reset_qspi(peripherals);
+        p.settle_qspi();
         p.schedule_usb(now.0);
         if proc0 && let CpuCore::Arm(core) = &mut self.core0 {
             *core = CpuState::default();

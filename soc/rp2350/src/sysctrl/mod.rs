@@ -9,7 +9,6 @@ mod pads;
 mod pll;
 mod powman;
 mod psm;
-mod reg_spec;
 mod resets;
 mod rom;
 mod rosc;
@@ -93,7 +92,6 @@ restore_noop!(
     Pll,
     Ticks,
     Pads,
-    IoQspi,
     Bootram,
     Sysinfo,
     Syscfg,
@@ -270,7 +268,11 @@ pub fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
     Some(match base {
         pads::BANK0_BASE => s.pads.read_bank0(off),
         pads::QSPI_BASE => s.pads.read_qspi(off),
-        io_qspi::BASE => s.io_qspi.read(off),
+        io_qspi::BASE => {
+            s.io_qspi
+                .pins
+                .read(off, periph.qspi_source(), s.rom.accessctrl.read(0x10) >> 24)
+        }
         bootram::BASE => s.bootram.read(off),
         sysinfo::BASE => s.sysinfo.read(off),
         syscfg::BASE => s.syscfg.read(off),
@@ -321,6 +323,36 @@ pub fn read_mut(periph: &mut Peripherals, addr: u32, now: u64) -> Option<u32> {
     }
     read(periph, addr, now)
 }
+impl Peripherals {
+    pub(crate) fn qspi_source(&self) -> mimop_rp_common::io_bank::QspiSource {
+        mimop_rp_common::io_bank::QspiSource {
+            out: self.sio.gpio_hi.out() >> 24,
+            oe: self.sio.gpio_hi.oe() >> 24,
+            bootsel: self.sysctrl.rom.bootsel,
+            cs_low: self.qmi.as_ref().is_some_and(|q| q.cs0_asserted()),
+        }
+    }
+    pub(crate) fn settle_qspi(&mut self) {
+        let source = self.qspi_source();
+        self.sysctrl.io_qspi.pins.settle(source);
+    }
+    pub(crate) fn reset_qspi(&mut self, mask: u32) {
+        if mask & (1 << 7) != 0 {
+            self.sysctrl.io_qspi.pins.reset_io();
+        }
+        if mask & (1 << 10) != 0 {
+            self.sysctrl.pads.reset_selected(false, true);
+            let source = self.qspi_source();
+            for i in 1..7 {
+                self.sysctrl.io_qspi.pins.configure(
+                    i * 4,
+                    self.sysctrl.pads.read_qspi(i * 4),
+                    source,
+                );
+            }
+        }
+    }
+}
 pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, now: u64) -> bool {
     if RomMmio::contains(addr) {
         periph.sysctrl.rom.write(addr, value, kind);
@@ -365,8 +397,19 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
                 periph.configure_pad(off, cfg);
                 return true;
             }
-            pads::QSPI_BASE => s.pads.write_qspi(off, value, kind),
-            io_qspi::BASE => s.io_qspi.write(off, value, kind),
+            pads::QSPI_BASE => {
+                s.pads.write_qspi(off, value, kind);
+                let cfg = s.pads.read_qspi(off);
+                let source = periph.qspi_source();
+                periph.sysctrl.io_qspi.pins.configure(off, cfg, source);
+                return true;
+            }
+            io_qspi::BASE => {
+                let source = periph.qspi_source();
+                periph.sysctrl.io_qspi.pins.write(off, value, kind, source);
+                periph.refresh_irq_poll();
+                return true;
+            }
             bootram::BASE => s.bootram.write(off, value, kind),
             sysinfo::BASE => {}
             syscfg::BASE => s.syscfg.write(off, value, kind),
@@ -392,6 +435,7 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
         return true;
     }
     let s = &mut periph.sysctrl;
+    let mut reset_mask = 0;
     let refresh = match base {
         clocks::BASE => {
             let fc0_src = (off == 0xa0).then(|| s.clocks.fc0_source_after(value, kind));
@@ -428,6 +472,7 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             }
             s.rom.reset_peripherals(s.resets.reset & !old);
             let asserted = s.resets.reset & !old;
+            reset_mask = asserted;
             if asserted & (1 << 18) != 0 {
                 periph.spi0 = Default::default();
             }
@@ -498,6 +543,7 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
         periph.sync_spi(now);
     }
     if base == resets::BASE {
+        periph.reset_qspi(reset_mask);
         periph.refresh_spi_due();
     }
     periph.schedule_usb(now);
@@ -725,8 +771,15 @@ mod tests {
     fn io_qspi_interrupts_and_syscfg_masks() {
         let mut sys = Rp2350System::new();
         let p = &mut sys.periph;
-        for off in (0x10..0x40).step_by(8) {
-            assert_eq!(read(p, 0x4003_0000 + off, 0), Some(0));
+        for (off, status) in [
+            (0x10, 0x2000),
+            (0x18, 0x0402_2200),
+            (0x20, 0),
+            (0x28, 0),
+            (0x30, 0x0402_0000),
+            (0x38, 0x0402_0000),
+        ] {
+            assert_eq!(read(p, 0x4003_0000 + off, 0), Some(status));
             assert_eq!(read(p, 0x4003_0000 + off + 4, 0), Some(0));
             write(p, 0x4003_0000 + off + 4, u32::MAX, WriteKind::Normal, 0);
             assert_eq!(read(p, 0x4003_0000 + off + 4, 0), Some(0x3003_f01f));
@@ -742,7 +795,7 @@ mod tests {
         write(p, 0x4003_0220, 0x40, WriteKind::Set, 0);
         assert_eq!(read(p, 0x4003_0224, 0), Some(0x40));
         write(p, 0x4003_0218, u32::MAX, WriteKind::Normal, 0);
-        assert_eq!(read(p, 0x4003_0218, 0), Some(0));
+        assert_eq!(read(p, 0x4003_0218, 0), Some(0x2222_2211));
         write(p, 0x4000_8000, u32::MAX, WriteKind::Set, 0);
         assert_eq!(read(p, 0x4000_8000, 0), Some(0));
         write(p, 0x4000_8008, u32::MAX, WriteKind::Normal, 0);
