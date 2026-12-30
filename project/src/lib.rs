@@ -1,0 +1,209 @@
+//! Version 1 mimop projects. File handles are supplied by the host.
+use mimop_core::part::PartSpec;
+use serde::Deserialize;
+use std::collections::{BTreeMap, HashSet};
+use toml::Spanned;
+
+#[derive(Debug)]
+pub struct Project<F> {
+    pub name: String,
+    pub description: Option<String>,
+    pub source: Option<String>,
+    pub license: Option<String>,
+    pub board: Board,
+    pub firmware: F,
+    pub parts: Vec<(String, PartSpec)>,
+    pub scenario: Option<(F, Option<u64>)>,
+    pub layout: BTreeMap<String, Position>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    format_version: Spanned<i64>,
+    name: String,
+    description: Option<String>,
+    source: Option<String>,
+    license: Option<String>,
+    boards: Vec<Board>,
+    #[serde(default)]
+    parts: Vec<Part>,
+    scenario: Option<Scenario>,
+    #[serde(default)]
+    layout: BTreeMap<String, Position>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Board {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub firmware: String,
+    pub load_addr: Option<u32>,
+    pub revision: Option<String>,
+    #[serde(default)]
+    pub errata: Vec<String>,
+    pub boot: Option<String>,
+    pub mmio: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Scenario {
+    file: String,
+    seed: Option<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Position {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Part {
+    id: Spanned<String>,
+    #[serde(rename = "type")]
+    kind: String,
+    board: Option<String>,
+    pins: BTreeMap<String, String>,
+    address: Option<u8>,
+    bus: Option<u8>,
+    active: Option<String>,
+    width: Option<u16>,
+    height: Option<u16>,
+    name: Option<String>,
+}
+
+impl Part {
+    fn spec(&self) -> Result<PartSpec, String> {
+        // Keep TOML values in their own fields when adapting to --device.
+        if self.kind.contains([',', '@', '=']) {
+            return Err("invalid type".into());
+        }
+        let mut spec = self.kind.clone();
+        if let Some(addr) = self.address {
+            spec.push_str(&format!("@{addr}"));
+        }
+        for (key, value) in &self.pins {
+            if key.contains([',', '='])
+                || value.contains(',')
+                || matches!(
+                    key.as_str(),
+                    "name" | "active" | "width" | "height" | "spi" | "i2c"
+                )
+            {
+                return Err(format!("invalid pins.{key}"));
+            }
+            spec.push_str(&format!(",{key}={value}"));
+        }
+        for (key, value) in [
+            ("active", self.active.clone()),
+            ("name", self.name.clone()),
+            ("width", self.width.map(|n| n.to_string())),
+            ("height", self.height.map(|n| n.to_string())),
+        ] {
+            if let Some(value) = value {
+                if value.contains(',') {
+                    return Err(format!("invalid {key}"));
+                }
+                spec.push_str(&format!(",{key}={value}"));
+            }
+        }
+        let parsed = spec.parse()?;
+        if let Some(n) = self.bus {
+            let PartSpec::Bus(device) = parsed else {
+                return Err("unexpected bus".into());
+            };
+            let key = if device.is_spi() { "spi" } else { "i2c" };
+            return format!("{spec},{key}={n}").parse();
+        }
+        Ok(parsed)
+    }
+}
+
+/// Parse a manifest and resolve its relative files. The host must check
+/// containment after following any links in its own file namespace.
+pub fn parse<F>(
+    text: &str,
+    mut lookup: impl FnMut(&str) -> Result<F, String>,
+) -> Result<Project<F>, String> {
+    let m: Manifest = toml::from_str(text).map_err(|e| format!("mimop.toml: {e}"))?;
+    let line = |offset| text[..offset].lines().count();
+    if *m.format_version.get_ref() != 1 {
+        return Err(format!(
+            "mimop.toml line {}: unsupported format_version {}",
+            line(m.format_version.span().start),
+            m.format_version.get_ref()
+        ));
+    }
+    let mut boards = m.boards.into_iter();
+    let board = boards
+        .next()
+        .ok_or("mimop.toml: boards requires one entry")?;
+    if boards.next().is_some() {
+        return Err("mimop.toml: boards: connected boards are not supported yet".into());
+    }
+    if board.id.trim().is_empty() || board.kind.trim().is_empty() || m.name.trim().is_empty() {
+        return Err("mimop.toml: name, boards.id and boards.type must be nonempty".into());
+    }
+    let mut ids = HashSet::new();
+    let mut parts = Vec::new();
+    for part in m.parts {
+        let id = part.id.get_ref();
+        let context = format!(
+            "mimop.toml line {}: part '{id}'",
+            line(part.id.span().start)
+        );
+        if id.trim().is_empty() {
+            return Err(format!("{context}: empty id"));
+        }
+        if id == &board.id || !ids.insert(id.clone()) {
+            return Err(format!("{context}: duplicate id"));
+        }
+        if let Some(b) = &part.board
+            && b != &board.id
+        {
+            return Err(format!("{context}: unknown board '{b}'"));
+        }
+        parts.push((
+            id.clone(),
+            part.spec().map_err(|e| format!("{context}: {e}"))?,
+        ));
+    }
+    for id in m.layout.keys() {
+        if !ids.contains(id) {
+            return Err(format!("mimop.toml: layout.{id}: unknown part"));
+        }
+    }
+    let mut file = |key: &str, path: &str| {
+        let label = format!("mimop.toml: {key} '{path}'");
+        if path.is_empty()
+            || path.starts_with('/')
+            || path.contains(['\\', ':', '\0'])
+            || path.split('/').any(|s| s == "..")
+        {
+            return Err(format!("{label}: expected a relative project path"));
+        }
+        lookup(path).map_err(|e| format!("{label}: {e}"))
+    };
+    let firmware = file("boards.firmware", &board.firmware)?;
+    let scenario = match m.scenario {
+        Some(s) => Some((file("scenario.file", &s.file)?, s.seed)),
+        None => None,
+    };
+    Ok(Project {
+        name: m.name,
+        description: m.description,
+        source: m.source,
+        license: m.license,
+        board,
+        firmware,
+        parts,
+        scenario,
+        layout: m.layout,
+    })
+}

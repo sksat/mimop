@@ -1,0 +1,71 @@
+use mimop_project::parse;
+
+const BASE: &str =
+    "format_version=1\nname='demo'\n[[boards]]\nid='main'\ntype='pico'\nfirmware='fw.elf'\n";
+const PART: &str = "[[parts]]\nid='key'\ntype='button'\nname='Key'\npins={pin='GP2'}\n";
+
+#[test]
+fn in_memory_files_and_wiring() {
+    let text = format!(
+        "{BASE}{PART}[[parts]]
+id='mem'
+board='main'
+type='24c02'
+address=0x50
+bus=1
+pins={{sda='PB9',scl='PB8'}}
+[layout.key]
+x=1
+y=2.5
+[scenario]
+file='test.ts'
+seed=9"
+    );
+    let p = parse(&text, |path| match path {
+        "fw.elf" => Ok(1),
+        "test.ts" => Ok(2),
+        _ => Err(path.into()),
+    })
+    .unwrap();
+    assert_eq!(p.firmware, 1);
+    assert_eq!(p.scenario.unwrap(), (2, Some(9)));
+    assert_eq!(p.parts[0].1, "button,pin=GP2,name=Key".parse().unwrap());
+    assert_eq!(
+        p.parts[1].1,
+        "24c02@0x50,scl=PB8,sda=PB9,i2c=1".parse().unwrap()
+    );
+    assert_eq!(p.layout["key"].y, 2.5);
+}
+
+#[test]
+fn diagnostics() {
+    for (input, key) in [
+        (BASE.replace("version=1", "version=2"), "format_version"),
+        (format!("{BASE}typo=true"), "typo"),
+        (format!("{BASE}{PART}{PART}"), "duplicate id"),
+        (
+            format!("{BASE}[[boards]]\nid='two'\ntype='pico'\nfirmware='b'"),
+            "connected boards",
+        ),
+        (format!("{BASE}{PART}").replace("pin=", "bad="), "key"),
+        (
+            format!("{BASE}{PART}").replace("GP2", "GP2,active=high"),
+            "key",
+        ),
+        (format!("{BASE}{PART}board='absent'"), "absent"),
+        (format!("{BASE}[layout.unknown]\nx=1\ny=2"), "unknown"),
+    ] {
+        let e = parse(&input, |_| Ok(())).unwrap_err();
+        assert!(e.contains("mimop.toml") && e.contains(key), "{e}");
+        if matches!(key, "typo" | "format_version" | "duplicate id") {
+            assert!(e.contains("line"), "{e}");
+        }
+    }
+}
+#[test]
+fn no_escape_before_lookup() {
+    for path in ["/fw", "../fw", "sub/../fw", r"C:\fw", r"..\fw"] {
+        let e = parse::<()>(&BASE.replace("fw.elf", path), |_| panic!()).unwrap_err();
+        assert!(e.contains("firmware"), "{e}");
+    }
+}

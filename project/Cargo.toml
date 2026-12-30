@@ -1,0 +1,19 @@
+[package]
+name = "mimop-project"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/mimop-project"
+description = "Project manifest reader for the mimop microcontroller emulator"
+keywords = ["emulator", "microcontroller", "embedded"]
+categories = ["emulators", "embedded"]
+include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
+
+[dependencies]
+mimop-core = { path = "../core", version = "0.1.0" }
+serde.workspace = true
+toml.workspace = true

@@ -12,6 +12,7 @@ members = [
     "wave",
     "coverage",
     "scenario",
+    "project",
     "peripheral-ip",
     "peripheral-ip/st",
     "circuit",

@@ -20,7 +20,7 @@ workspace の全 crate は同じ version を持ち、同時にリリースする
 publish 順は `python3 scripts/release.py order` が `cargo metadata` の依存関係から計算する (依存の深さ順、同じ深さの中では名前順)。0.1.0 時点の順序は次の通り。
 
 1. `mimop-circuit`, `mimop-core`, `mimop-peripheral-ip`
-2. `mimop-atmega328p`, `mimop-rp-common`
+2. `mimop-project`, `mimop-atmega328p`, `mimop-rp-common`
 3. `mimop-arduino-uno`, `mimop-rp2040`, `mimop-rp2350`
 4. `mimop-rp-pico`, `mimop-rp-pico2`, `mimop-xiao-rp2040`, `mimop-xiao-rp2350`
 5. `mimop`

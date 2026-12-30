@@ -2142,6 +2142,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mimop-project"
+version = "0.1.0"
+dependencies = [
+ "mimop-core",
+ "serde",
+ "toml 1.0.6+spec-1.1.0",
+]
+
+[[package]]
 name = "mimop-qingke-v4"
 version = "0.1.0"
 dependencies = [
