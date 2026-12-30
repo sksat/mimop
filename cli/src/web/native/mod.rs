@@ -411,7 +411,8 @@ impl Native {
     fn slice(&mut self) {
         let hz = self.emu.sys_clk_hz();
         let tick = self.emu.current_tick();
-        let mut budget = 4096;
+        // One virtual millisecond, short enough to answer requests between.
+        let mut budget = (hz / 1000).max(1);
         if let Speed::Factor(f) = self.target {
             let p = self
                 .pace
