@@ -66,6 +66,7 @@ use crate::uart::{UART0_BASE, UART1_BASE, Uart};
 
 #[path = "system/apb.rs"]
 mod apb;
+mod dma_master;
 #[path = "system/reset.rs"]
 mod reset;
 mod usb;
@@ -706,7 +707,6 @@ where
 
 #[derive(Default)]
 struct DmaStepOutcome {
-    lost: u8,
     transferred: bool,
     escape: bool,
 }
@@ -900,7 +900,8 @@ fn dma_endpoints_stay_local(bus: &SimpleBus, periph: &Peripherals, transfer: &Dm
                 ..
             } | MmioRegion::Uart { offset: 0..=3, .. }
         );
-    access(read, size, false)
+    (size < 4 || (read | write).is_multiple_of(4))
+        && access(read, size, false)
         && (write_memory || dma_access_stays_local(periph, write, true))
         && (size == 4
             || write_memory
@@ -1018,55 +1019,25 @@ fn step_dma_with<const INLINE: bool>(
             ..DmaStepOutcome::default()
         };
     }
-    let (written, dma_escape) = if INLINE {
-        let written = match transfer.data_size {
-            1 => {
-                let data = dma_local_read::<1>(bus, periph, transfer.read_addr).unwrap_or(0);
-                dma_local_write::<1>(bus, periph, transfer.write_addr, data, tick)
-            }
-            2 => {
-                let data = dma_local_read::<2>(bus, periph, transfer.read_addr).unwrap_or(0);
-                dma_local_write::<2>(bus, periph, transfer.write_addr, data, tick)
-            }
-            _ => {
-                let data = dma_local_read::<4>(bus, periph, transfer.read_addr).unwrap_or(0);
-                dma_local_write::<4>(bus, periph, transfer.write_addr, data, tick)
-            }
-        };
-        (written, false)
-    } else {
-        let mut dma_bus = Rp2350DmaBus {
-            bus,
-            periph,
-            tick,
-            dma_escape: false,
-        };
-        let data = match transfer.data_size {
-            1 => dma_bus.read8(transfer.read_addr).map(u32::from),
-            2 => dma_bus.read16(transfer.read_addr).map(u32::from),
-            _ => dma_bus.read32(transfer.read_addr),
-        };
-        // §10.6.2. A denied read must not issue a destination write.
-        if data.is_none() && sysctrl::usb_address(transfer.read_addr) {
-            return usb::dma_error(dma, channel, mimop_core::fault::DmaBusErrorKind::Read);
+    let written = match transfer.data_size {
+        1 => {
+            let data = dma_local_read::<1>(bus, periph, transfer.read_addr)
+                .expect("validated local DMA read");
+            dma_local_write::<1>(bus, periph, transfer.write_addr, data, tick)
         }
-        let data = data.unwrap_or(0);
-        let written = match transfer.data_size {
-            1 => dma_bus.write8(transfer.write_addr, data as u8),
-            2 => dma_bus.write16(transfer.write_addr, data as u16),
-            _ => dma_bus.write32(transfer.write_addr, data),
-        };
-        if !written && sysctrl::usb_address(transfer.write_addr) {
-            return usb::dma_error(dma, channel, mimop_core::fault::DmaBusErrorKind::Write);
+        2 => {
+            let data = dma_local_read::<2>(bus, periph, transfer.read_addr)
+                .expect("validated local DMA read");
+            dma_local_write::<2>(bus, periph, transfer.write_addr, data, tick)
         }
-        (written, dma_bus.dma_escape)
+        _ => {
+            let data = dma_local_read::<4>(bus, periph, transfer.read_addr)
+                .expect("validated local DMA read");
+            dma_local_write::<4>(bus, periph, transfer.write_addr, data, tick)
+        }
     };
-    let lost = if written && !INLINE {
-        monitor.observe_write(Master::Dma, transfer.write_addr, transfer.data_size)
-    } else {
-        0
-    };
-    debug_assert!(!INLINE || !dma_escape);
+    assert!(written, "validated local DMA write");
+    let dma_escape = false;
     dma.commit_transfer(channel);
     dma.settle();
     let escape = if INLINE {
@@ -1077,7 +1048,6 @@ fn step_dma_with<const INLINE: bool>(
             || dma.has_irq_enabled() && (dma.ints0() | dma.ints1() | dma.ints2() | dma.ints3()) != 0
     };
     DmaStepOutcome {
-        lost,
         transferred: true,
         escape,
     }
@@ -4637,22 +4607,6 @@ impl Rp2350System {
     }
 
     /// Advance one DMA slot at the incremented reference tick.
-    fn step_dma(&mut self) -> DmaStepOutcome {
-        let outcome = step_dma_with::<false>(
-            &mut self.bus,
-            &mut self.periph,
-            &mut self.dma,
-            &mut self.global_monitor,
-            self.current_tick,
-        );
-        self.wake_after_losses(outcome.lost);
-        if outcome.escape && self.periph.sysctrl.rom.has_pending_action() {
-            let action = self.periph.sysctrl.rom.take_pending_action();
-            self.handle_rom_mmio_effect(0, action);
-        }
-        outcome
-    }
-
     fn step_inline_dma(&mut self) -> DmaStepOutcome {
         step_dma_with::<true>(
             &mut self.bus,

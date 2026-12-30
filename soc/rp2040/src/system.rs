@@ -1,6 +1,8 @@
+mod dma_master;
 mod observe;
 mod protection;
 pub mod reset;
+
 mod sysctrl;
 mod usb;
 use std::collections::HashMap;
@@ -479,21 +481,17 @@ fn step_dma_with<const INLINE: bool>(
         dma_escape: false,
     };
     let data = match transfer.data_size {
-        1 => dma_bus.read8(transfer.read_addr).unwrap_or(0) as u32,
-        2 => dma_bus.read16(transfer.read_addr).unwrap_or(0) as u32,
-        _ => dma_bus.read32(transfer.read_addr).unwrap_or(0),
-    };
-    match transfer.data_size {
-        1 => {
-            let _ = dma_bus.write8(transfer.write_addr, data as u8);
-        }
-        2 => {
-            let _ = dma_bus.write16(transfer.write_addr, data as u16);
-        }
-        _ => {
-            let _ = dma_bus.write32(transfer.write_addr, data);
-        }
+        1 => dma_bus.read8(transfer.read_addr).map(u32::from),
+        2 => dma_bus.read16(transfer.read_addr).map(u32::from),
+        _ => dma_bus.read32(transfer.read_addr),
     }
+    .expect("validated local DMA read");
+    let written = match transfer.data_size {
+        1 => dma_bus.write8(transfer.write_addr, data as u8),
+        2 => dma_bus.write16(transfer.write_addr, data as u16),
+        _ => dma_bus.write32(transfer.write_addr, data),
+    };
+    assert!(written, "validated local DMA write");
     let dma_escape = dma_bus.dma_escape;
     debug_assert!(!INLINE || !dma_escape);
     dma.commit_transfer(channel);
@@ -5300,28 +5298,6 @@ impl Rp2040System {
         self.code_cache_flushes += 1;
     }
 
-    /// Step DMA: query the selected DREQ, pre-check bank availability, execute transfer.
-    ///
-    /// Uses two-phase commit: peek_transfer() to get the transfer descriptor
-    /// without modifying channel state, then check both source and destination
-    /// bank availability. If either bank is owned by another master's write,
-    /// the transfer is stalled (deferred to next tick). This ensures:
-    /// - FIFO sources are not consumed when the write would be suppressed
-    /// - DMA cannot read partial data from rolled-back CPU1 multi-write instructions
-    fn step_dma(&mut self) -> DmaStepOutcome {
-        let outcome = step_dma_with::<false>(
-            &mut self.bus,
-            &mut self.periph,
-            &mut self.dma,
-            &mut self.effects,
-            &mut self.profile,
-            self.current_tick,
-        );
-        debug_assert!(!outcome.escape || outcome.transferred);
-        debug_assert!(!outcome.stalled || !outcome.transferred);
-        outcome
-    }
-
     fn step_inline_dma(&mut self) -> DmaStepOutcome {
         step_dma_with::<true>(
             &mut self.bus,
@@ -5355,7 +5331,6 @@ impl Rp2040System {
     }
 
     /// Create a DmaBus that borrows everything except the DMA controller.
-    #[cfg(test)]
     fn make_dma_bus(&mut self) -> DmaBus<'_> {
         DmaBus {
             bus: &mut self.bus,

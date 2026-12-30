@@ -56,18 +56,3 @@ impl UsbHost for Rp2350System {
         self.periph.sysctrl.usb.host.extra_functions()
     }
 }
-
-#[cold]
-pub(super) fn dma_error(
-    dma: &mut super::DmaControllerN<16>,
-    channel: usize,
-    kind: mimop_core::fault::DmaBusErrorKind,
-) -> super::DmaStepOutcome {
-    dma.inject_bus_error(channel as u8, kind)
-        .expect("DMA selected a busy channel");
-    dma.settle();
-    super::DmaStepOutcome {
-        escape: true,
-        ..Default::default()
-    }
-}

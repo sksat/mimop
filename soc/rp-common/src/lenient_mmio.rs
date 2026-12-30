@@ -145,6 +145,40 @@ pub fn word_address(address: u32, aliases: bool) -> u32 {
     }
 }
 
+/// Resolve a DMA decode miss without turning an absent bus target into storage.
+/// DMA has no instruction PC, so its diagnostic PC is zero.
+pub fn dma_miss(
+    lookup: fn(u32) -> Option<PeripheralSlave>,
+    store: Option<&mut LenientMmio>,
+    address: u32,
+    width: u32,
+    write: Option<u32>,
+    tick: u64,
+) -> Result<u32, Option<String>> {
+    let slave = lookup(address).ok_or(None)?;
+    let Some(store) = store else {
+        return Err(Some(format!(
+            "unsupported DMA {} of {} at {address:#010x}",
+            if write.is_some() { "write" } else { "read" },
+            slave.name
+        )));
+    };
+    let policy = RpPolicy {
+        lookup,
+        exclusive_write_success: false,
+    };
+    if let Some(value) = write {
+        policy
+            .write(store, address, width as u8, value, tick, 0)
+            .then_some(0)
+            .ok_or(None)
+    } else {
+        policy
+            .read(store, address, width as u8, tick, 0)
+            .ok_or(None)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
