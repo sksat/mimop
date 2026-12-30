@@ -573,6 +573,7 @@ jobs:
           name: wasm-pkg
           path: web/bindings
       - run: pnpm lint
+      - run: pnpm test:component-package
       - run: pnpm exec tsc -p ../examples/scenarios/tsconfig.json
       # samples.manifest.test.ts requires the built samples under CI.
       - uses: actions/download-artifact@v8.0.1

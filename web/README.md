@@ -40,6 +40,34 @@ For drawing changes, open `/packages/component-view/demo/` on the Vite server. T
 build has only the app entry. To regenerate a board picture with Chromium and ImageMagick,
 run `node scripts/board-images.mjs http://localhost:5173 pico` while the server is running.
 
+## Component library
+
+The workspace resolves `@sksat/mimop-component-view` to `src/workspace.ts` inside
+`packages/component-view/`. Vite reads the sources directly during development.
+Keep app-only helpers in that module. The public API is defined in `src/index.ts`.
+
+The app uses `headerPins`, `pinLabel`, `adcChannelGpio` and `adcChannelLabel` for pin lookup.
+It passes connection marks through `marks` and draws wires itself. `ViewOptionsSlot` lets
+the host place the pinout controls in a separate toolbar.
+
+### Add a board
+
+1. Write tests in `packages/component-view/src/board/` for the pin mapping, indicator states and input callbacks. Register the ID and display name in `catalog.ts` and any dedicated button pins in `BOARD_ART_BUTTONS`.
+2. Add artwork in `packages/component-view/src/board/assets/` or draw it in JSX. Reuse `BoardRenderer` for a board with pin columns. Map physical pins to GPIO numbers and update `boardPins.ts` and `pinLabel.ts` for the header and label lookups.
+3. Route the ID in `Board.tsx`. Add a thumbnail in `BoardPicture.tsx` or extend the SVG snapshot cases in `thumbnails.test.tsx` and run `pnpm exec vitest run thumbnails -u` from `web/`.
+4. Update the gallery spec and check both themes. Run `pnpm test` and `pnpm exec playwright test component-view.spec.ts`. Keep emulator support, UART counts, input conversion and persistence in the app.
+
+### Check the distribution
+
+Run `pnpm test:component-package` from `web/` with pnpm 10 after installing workspace dependencies.
+The check packs the package, installs the tarball offline in a temporary project outside the
+repository, renders every board in Node, type-checks the README examples and builds them with Vite.
+
+Maintainers prepare releases locally. From `web/packages/component-view/`, run `pnpm pack`
+and inspect the tarball. Use the pnpm-generated tarball for publication. The prepack script
+builds the library and pnpm applies `publishConfig.exports` to point consumers at `dist/`.
+Keep the packaged LICENSE in sync with the repository root.
+
 ## Samples
 
 `pnpm build:samples` compiles the samples and writes them to `public/firmware/`, which Git

@@ -15,6 +15,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:component-package": "node scripts/test-component-package.mjs",
     "test:e2e": "playwright test",
     "test:scenario-equivalence": "node scripts/scenario-equivalence.mjs"
   },

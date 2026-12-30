@@ -14,3 +14,10 @@ it.each(boards)("has a thumbnail for $id", ({ id }) => {
   const { container } = render(<BoardPicture id={id} />);
   expect(container.querySelector("img")?.getAttribute("src")).toBeTruthy();
 });
+
+it("keeps workbench helpers out of the published API", async () => {
+  const api = await import("../index");
+  expect(Object.keys(api).sort()).toEqual([
+    "Board", "BoardPicture", "Display", "Joystick", "Led", "PushButton", "boards", "headerPins", "pinLabel",
+  ]);
+});

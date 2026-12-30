@@ -5,7 +5,7 @@ import { nucleo64Headers, nucleo64Profile } from "./nucleo64.ts";
 import { headers, nrfPad, xiaoPins } from "./nrfPins.ts";
 import { PICO_LEFT_PINS, PICO_RIGHT_PINS } from "./picoFamily.ts";
 import { UNO_PINS, XIAO_2040_PINS, XIAO_2350_PINS, XIAO_CH32_PINS } from "./pinTables.ts";
-import type { BoardId as Board } from "./catalog";
+import type { BoardId as Board } from "./catalog.js";
 
 export interface HeaderPin {
   /** The name that a component spec uses. */

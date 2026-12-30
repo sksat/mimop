@@ -1,9 +1,9 @@
-export { Board, type BoardState } from "./board/Board";
-export type { BoardInput } from "./board/pinInput";
-export { BoardPicture } from "./board/BoardPicture";
-export { boards, type BoardId } from "./board/catalog";
-export { headerPins, type HeaderPin } from "./board/boardPins";
-export { pinLabel } from "./board/pinLabel";
-export { Display } from "./Display";
-export { Led } from "./Led";
-export { Joystick, PushButton } from "./Pad";
+export { Board, type BoardState } from "./board/Board.js";
+export type { BoardInput } from "./board/pinInput.js";
+export { BoardPicture } from "./board/BoardPicture.js";
+export { boards, type BoardId } from "./board/catalog.js";
+export { headerPins, type HeaderPin } from "./board/boardPins.js";
+export { pinLabel } from "./board/pinLabel.js";
+export { Display } from "./Display.js";
+export { Led } from "./Led.js";
+export { Joystick, PushButton } from "./Pad.js";

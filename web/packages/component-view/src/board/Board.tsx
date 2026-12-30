@@ -1,4 +1,4 @@
-import type { JackProps } from "./Nucleo144Art";
+import type { JackProps } from "./Nucleo144Art.js";
 import { NrfDk, XiaoNrf } from "./Nrf52840";
 import { ComponentPins } from "./ComponentPins";
 import { PicoBoard } from "./Pico";
@@ -10,10 +10,10 @@ import { Nucleo64Board } from "./Nucleo64Board";
 import { BluePillBoard } from "./BluePillBoard";
 import { ArduinoUnoBoard } from "./ArduinoUno";
 import { PicoWBoard } from "./PicoW";
-import type { BoardId } from "./catalog";
-import type { BoardInput } from "./pinInput";
-import type { PinMark } from "./ComponentPins";
-import type { GpioState, LedRgb } from "./pinState";
+import type { BoardId } from "./catalog.js";
+import type { BoardInput } from "./pinInput.js";
+import type { PinMark } from "./ComponentPins.js";
+import type { GpioState, LedRgb } from "./pinState.js";
 
 export interface BoardState {
   gpio?: GpioState;

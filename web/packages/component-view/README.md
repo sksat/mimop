@@ -1,41 +1,91 @@
 # @sksat/mimop-component-view
 
-This private React package draws mimop's boards and external components. A component here can be a complete microcontroller board, a display, a joystick, a push button or an LED. It ships as TypeScript and SVG source for the Vite workspace. The host supplies React and React DOM for rendering and portals.
+This React package draws mimop’s microcontroller boards and external components, including LEDs, push buttons, joysticks and ST7789 displays.
 
-Run `pnpm demo` from `web/` to try the gallery. It works without firmware or a running emulator.
+Install it in a React app with React and React DOM 19.2.4, the versions used for testing.
 
-## Example
+```sh
+npm install @sksat/mimop-component-view
+```
+
+Import the stylesheet once and give the board a container with a width.
 
 ```tsx
-import { Board, Led } from "@sksat/mimop-component-view";
+import { Board } from "@sksat/mimop-component-view";
 import "@sksat/mimop-component-view/component-view.css";
 
-export function Example() {
+export default function Pico() {
+  return <div style={{ width: 360 }}><Board id="pico" /></div>;
+}
+```
+
+## Pins and LEDs
+
+Use `boards` for IDs and names, `BoardPicture` for thumbnails, and `headerPins(id)` and `pinLabel(id, gpio)` to look up pins.
+This example lights the Pico LED and highlights GP2 as an enabled high output. Select GP2 or GP3 to display its label.
+
+```tsx
+import { useState } from "react";
+import { Board, type BoardInput, type BoardState } from "@sksat/mimop-component-view";
+
+export default function Pins() {
+  const [selected, select] = useState("");
+  const state: BoardState = {
+    ledOn: true,
+    gpio: { pinCount: 30, outputLo: 1 << 2, outputEnableLo: 1 << 2 },
+  };
+  const input: BoardInput = {
+    enabled: true,
+    pins: new Set([2, 3]),
+    onPin: (_, label) => select(label),
+  };
+  return <><Board id="pico" state={state} input={input} /><output>{selected}</output></>;
+}
+```
+
+- `BoardState` accepts `ledOn` for a single indicator, `ledMask` for independent indicators (bit zero is the first) and `ledRgb` with boolean `r`, `g` and `b` channels. The board chooses which indicators to draw.
+- `gpio` holds `pinCount`, `outputLo` and `outputEnableLo`. Use `outputHi` and `outputEnableHi` for pins 32–63. A pin lights up when both corresponding bits are set.
+- `BoardInput.enabled` gates interaction. Supply `onPin(number, label, anchor)` and optionally restrict digital inputs with `pins`. The anchor is the SVG group for the clicked pin. `analogPins` identifies analog inputs. `analogByPin` maps pins to millivolts and `driven` maps pins to `"high"` or `"low"`.
+
+## Onboard buttons
+
+Press B1 to light the first two LEDs. Releasing the button turns them off.
+
+```tsx
+import { useState } from "react";
+import { Board } from "@sksat/mimop-component-view";
+
+export default function Buttons() {
+  const [down, setDown] = useState(false);
+  return <Board id="nrf52840-dk" state={{ ledMask: down ? 3 : 0 }} input={{
+    enabled: true, buttons: ["B1"],
+    onButton: (name, pressed) => { if (name === "B1") setDown(pressed); },
+  }} />;
+}
+```
+
+- List supported names in `buttons` and handle `onButton(name, pressed)` for both press and release. Reset uses `onReset()`. USB uses `usbCable` and `onUsbCable(plugged)`. A Nucleo Ethernet jack takes link status and an `open` callback through the board's `jack` prop.
+
+## External components
+
+```tsx
+import { useRef, useState } from "react";
+import { Display, Joystick, Led, PushButton } from "@sksat/mimop-component-view";
+
+export default function Controls() {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [on, setOn] = useState(false);
   return <>
-    <Board id="pico" state={{ ledOn: true }} input={{
-      enabled: true,
-      pins: new Set([2]),
-      onPin: (pin, label) => console.log(pin, label),
-    }} />
-    <Led name="Power" on />
+    <Display ref={canvas} on={on} />
+    <Joystick name="Stick" onChange={(direction, pressed) => console.log(direction, pressed)} />
+    <PushButton name="Power" onChange={(_, pressed) => setOn(pressed)} />
+    <Led name="Power" on={on} />
   </>;
 }
 ```
 
-Give the board a container with a width. Use `boards` for IDs and display names and `<BoardPicture id="pico" />` for a thumbnail. Pico W is available as a drawing even though the app has no emulator profile for it.
-
-## State and input
-
-- `BoardState` accepts `ledOn` for a single indicator, `ledMask` for independent indicators (bit zero is the first) and `ledRgb` with boolean `r`, `g` and `b` channels. The board chooses which indicators to draw.
-- `gpio` holds `pinCount`, `outputLo` and `outputEnableLo`. Use `outputHi` and `outputEnableHi` for pins 32–63. A pin lights up when both corresponding bits are set.
 - Pass `state.displayOn` to `<Display ref={canvas} on={state.displayOn} />`. The ref points to a 240 × 240 ST7789 canvas. Draw frames directly into it. Changing power keeps the canvas mounted.
-- `BoardInput.enabled` gates interaction. Supply `onPin(number, label, anchor)` and optionally restrict digital inputs with `pins`. The anchor is the SVG group for the clicked pin. `analogPins` identifies analog inputs. `analogByPin` maps pins to millivolts and `driven` maps pins to `"high"` or `"low"`.
-- List supported names in `buttons` and handle `onButton(name, pressed)` for both press and release. Reset uses `onReset()`. USB uses `usbCable` and `onUsbCable(plugged)`. A Nucleo Ethernet jack takes link status and an `open` callback through the board's `jack` prop.
 - `Joystick` and `PushButton` take a `name` and `onChange(direction, pressed, source)`. Directions are `up`, `down`, `left`, `right`, `press` or the button's `pin`. Use the source to distinguish simultaneous presses. Pass a set of active directions as `pressed` for visual feedback.
-
-The app uses `headerPins`, `pinLabel`, `adcChannelGpio` and `adcChannelLabel` for pin lookup.
-It passes connection marks through `marks` and draws wires itself. `ViewOptionsSlot` lets
-the host place the pinout controls in a separate toolbar.
 
 ## Theme
 
@@ -52,9 +102,6 @@ Import the stylesheet once. Override these properties on the document root so po
 
 Set `--drawing-scale` (default `1`) on a zoomed container to keep touch targets usable.
 
-## Add a board
+## License
 
-1. Write tests in `src/board/` for the pin mapping, indicator states and input callbacks. Register the ID and display name in `catalog.ts` and any dedicated button pins in `BOARD_ART_BUTTONS`.
-2. Add artwork in `src/board/assets/` or draw it in JSX. Reuse `BoardRenderer` for a board with pin columns. Map physical pins to GPIO numbers and update `boardPins.ts` and `pinLabel.ts` for the header and label lookups.
-3. Route the ID in `Board.tsx`. Add a thumbnail in `BoardPicture.tsx` or extend the SVG snapshot cases in `thumbnails.test.tsx` and run `pnpm exec vitest run thumbnails -u` from `web/`.
-4. Update the gallery spec and check both themes. Run `pnpm test` and `pnpm exec playwright test component-view.spec.ts`. Keep emulator support, UART counts, input conversion and persistence in the app.
+[MPL-2.0](./LICENSE). The Pico family drawings derive from [twisst/Pico-pinout-posters](https://github.com/twisst/Pico-pinout-posters) (CC0 1.0). See [NOTICE.md](./NOTICE.md).

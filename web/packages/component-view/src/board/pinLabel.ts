@@ -1,5 +1,5 @@
 import { nrfPad } from "./nrfPins";
-import type { BoardId as Board } from "./catalog";
+import type { BoardId as Board } from "./catalog.js";
 import { PICO_LEFT_PINS, PICO_RIGHT_PINS } from "./picoFamily";
 import { D_PINS_LOW, D_PINS_HIGH, A_PINS, XIAO_2040_PINS, XIAO_2350_PINS, XIAO_CH32_PINS } from "./pinTables";
 import { STM32_PROFILES } from "./stm32";

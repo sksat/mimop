@@ -15,6 +15,14 @@ export default defineConfig([
       reactHooks.configs.flat.recommended,
       reactRefresh.configs.vite,
     ],
+    rules: {
+      'no-restricted-imports': ['error', {
+        patterns: [{
+          regex: String.raw`^@sksat/mimop-component-view/(?!component-view\.css(?:\?.*)?$)|(^|/)packages/component-view/src/`,
+          message: 'Import the package entry or its exported stylesheet.',
+        }],
+      }],
+    },
     languageOptions: {
       ecmaVersion: 2020,
       globals: globals.browser,
