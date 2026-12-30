@@ -1,12 +1,10 @@
 import { elfParts, type Part } from "../memory/elf";
 import { TerminalSession } from "../terminal/session";
-import { decodeFrames, FrameLog } from "../ethernet/frames";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Board } from "../wasm";
-import type { InputCapabilities } from "../recording/types";
-import { initialRecording, recordingReducer } from "../recording/log";
-import type { BoardInputAction } from "../worker/protocol";
-import type { DriveLevel } from "../components/board/pinInput";
+import { initialRecording } from "../recording/log";
+import { useBoardInputs } from "./useBoardInputs";
+import { useWarning } from "./useWarning";
 import type {
   GpioSnapshot,
   LedRgb,
@@ -26,30 +24,6 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   const bootSessionRef = useRef(bootSession);
   useEffect(() => { bootSessionRef.current = bootSession; }, [bootSession]);
   const [workerGeneration, setWorkerGeneration] = useState(0);
-  const [inputCaps, setInputCaps] = useState<InputCapabilities | undefined>();
-  const [recording, dispatchRecording] = useState(initialRecording);
-  const [pendingDrives, setPendingDrives] = useState<Map<number, DriveLevel>>(() => new Map());
-  const pendingDrivesRef = useRef(new Map<number, DriveLevel>());
-  const [pendingAnalog, setPendingAnalog] = useState<Map<number, number>>(() => new Map());
-  const pendingAnalogRef = useRef(new Map<number, number>());
-  const [pendingEthernet, setPendingEthernet] = useState(false);
-  const pendingCable = useRef<boolean | null>(null);
-  const [log] = useState(() => new FrameLog());
-  const [capture, setCapture] = useState(() => log.snapshot());
-  const clearCapture = useCallback(() => {
-    log.clear();
-    setCapture(log.snapshot());
-  }, [log]);
-  const clearPendingDrives = () => {
-    pendingCable.current = null;
-    setPendingEthernet(false);
-    pendingDrivesRef.current.clear();
-    pendingAnalogRef.current.clear();
-    setPendingDrives(new Map());
-    setPendingAnalog(new Map());
-  };
-  const [recordingBoard, setRecordingBoard] = useState(board);
-  const record = (event: Parameters<typeof recordingReducer>[1]) => dispatchRecording((state) => recordingReducer(state, event));
   const [scenarioState, setScenarioState] = useState(initialScenarioClientState);
   const scenarioStateRef = useRef(initialScenarioClientState);
   const dispatchScenario = (action: ScenarioClientAction) => {
@@ -119,45 +93,9 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
    * live output-high / output-enable state.
    */
   const [gpio, setGpio] = useState<GpioSnapshot | undefined>(undefined);
-  const [warning, setWarningState] = useState<string | null>(null);
+  const { warning, setWarning, dismissWarning } = useWarning();
   const [error, setError] = useState<string | null>(null);
 
-  /**
-   * UI-7 follow-up: warnings auto-dismiss after 5 s so the banner
-   * always reflects the most recent operation. A fresh warning cancels
-   * any pending clear and starts a new 5 s window. Explicit clears
-   * (loadElf, dismissWarning, unmount) also cancel the timer.
-   */
-  const warningTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const clearWarningTimer = useCallback(() => {
-    if (warningTimerRef.current !== null) {
-      clearTimeout(warningTimerRef.current);
-      warningTimerRef.current = null;
-    }
-  }, []);
-  const setWarning = useCallback(
-    (message: string | null) => {
-      clearWarningTimer();
-      setWarningState(message);
-      if (message !== null) {
-        warningTimerRef.current = setTimeout(() => {
-          warningTimerRef.current = null;
-          setWarningState(null);
-        }, 5000);
-      }
-    },
-    [clearWarningTimer],
-  );
-  const dismissWarning = useCallback(() => {
-    clearWarningTimer();
-    setWarningState(null);
-  }, [clearWarningTimer]);
-  useEffect(
-    () => () => {
-      clearWarningTimer();
-    },
-    [clearWarningTimer],
-  );
   /**
    * UI-5: latest integrated debug snapshot envelope (raw JSON string).
    * Kept unparsed here so the hook stays cheap; the DebugDrawer lazily
@@ -188,18 +126,19 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
    * identity check at the top of `onmessage` is what rejects those.
    */
   const uartEpochRef = useRef(0);
+  const workerRef = useRef<InstanceType<typeof EmulatorWorker> | null>(null);
+
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const project = useRef<{data:Uint8Array;name:string;resolve:()=>void;reject:(error:Error)=>void} | null>(null);
+  const send = useCallback((cmd: WorkerCommand) => {
+    workerRef.current?.postMessage(cmd);
+  }, []);
+  const { setInputCaps, setRecordingBoard, dispatchRecording, clearPendingDrives, clearCapture, acceptInput, controls } = useBoardInputs(board, send);
   const resetSessionOutput = useCallback(() => {
     clearCapture();
     terminals.reset(uartEpochRef.current);
   }, [clearCapture, terminals]);
 
-  const workerRef = useRef<InstanceType<typeof EmulatorWorker> | null>(null);
-
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const project = useRef<{data:Uint8Array;name:string;resolve:()=>void;reject:(error:Error)=>void} | null>(null);
-  function send(cmd: WorkerCommand) {
-    workerRef.current?.postMessage(cmd);
-  }
   const boot = useBootChannel(send, bootSessionRef);
   const { bootConfig, bootConfigReady, bootSettingBusy, liveBoot, mmioWarnings, bootNotice, clearReady, clearWarnings } = boot;
   // The worker message handler outlives renders, so it reads the config through a ref.
@@ -233,8 +172,6 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     lastGoodLoadRef.current = null;
     loadKindRef.current = null;
     recoveringRef.current = false;
-    pendingDrivesRef.current.clear();
-    pendingAnalogRef.current.clear();
   }, [board]);
 
   const beginReload = useCallback(() => {
@@ -477,36 +414,10 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           setWarning(event.message);
           break;
         case "ethernet_frames":
-          if (event.epoch < uartEpochRef.current) break;
-          log.append(decodeFrames(event.bytes));
-          setCapture(log.snapshot());
-          break;
         case "recording":
-          if (event.epoch < uartEpochRef.current) break;
-          clearPendingDrives();
-          if (event.state === "fresh") record({ type: "fresh" });
-          else record({ type: "invalid", reason: event.reason });
-          break;
         case "input_applied":
-          if (event.epoch < uartEpochRef.current) break;
-          if (event.entry.action.kind === "ethernet" && pendingCable.current === event.entry.action.plugged) {
-            pendingCable.current = null;
-            setPendingEthernet(false);
-          }
-          if (event.entry.action.kind === "gpio" && pendingDrivesRef.current.get(event.entry.action.pin) === event.entry.action.level) {
-            pendingDrivesRef.current.delete(event.entry.action.pin);
-            setPendingDrives(new Map(pendingDrivesRef.current));
-          }
-          if (event.entry.action.kind === "adc" && pendingAnalogRef.current.get(event.entry.action.channel) === event.entry.action.millivolts) {
-            pendingAnalogRef.current.delete(event.entry.action.channel);
-            setPendingAnalog(new Map(pendingAnalogRef.current));
-          }
-          record({ type: "applied", entry: event.entry });
-          break;
         case "host_drives":
-          if (event.epoch < uartEpochRef.current) break;
-          clearPendingDrives();
-          record({ type: "host_drives", driven: event.driven, analog: event.analog, ethernet: event.ethernet });
+          if (event.epoch >= uartEpochRef.current) acceptInput(event);
           break;
         case "error":
           boot.acceptError(event.message);
@@ -593,7 +504,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   // The worker is intentionally recreated only for a board switch or forced recovery.
   // Boot callbacks use refs and state setters, so later renders do not require a new worker.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [board, deferInit, workerGeneration, setWarning, terminals, setLoadBusy, resetSessionOutput, forceStopScenario, clearCapture, log]);
+  }, [board, deferInit, workerGeneration, setWarning, terminals, setLoadBusy, resetSessionOutput, forceStopScenario, clearCapture]);
 
   const beginFileRead = useCallback(() => {
     if (loadInProgressRef.current || running || scenarioBusy()) return false;
@@ -796,25 +707,6 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     [],
   );
 
-  const sendBoardInput = useCallback((action: BoardInputAction) => {
-    if (action.kind === "gpio") {
-      if (pendingDrivesRef.current.get(action.pin) === action.level) return;
-      pendingDrivesRef.current.set(action.pin, action.level);
-      setPendingDrives(new Map(pendingDrivesRef.current));
-    }
-    if (action.kind === "adc") {
-      if (pendingAnalogRef.current.has(action.channel)) return;
-      pendingAnalogRef.current.set(action.channel, action.millivolts);
-      setPendingAnalog(new Map(pendingAnalogRef.current));
-    }
-    if (action.kind === "ethernet") {
-      if (pendingCable.current !== null) return;
-      pendingCable.current = action.plugged;
-      setPendingEthernet(true);
-    }
-    send({ type: "board_input", action });
-  }, []);
-
   const runScenario = useCallback(
     (source: string, options: { seed: string; limitTicks?: number }) => {
       if (!loaded || !resetAvailable || loadInProgressRef.current || scenarioBusy()) return;
@@ -859,12 +751,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   });
 
   return {
-    inputCaps: recordingBoard === board ? inputCaps : undefined,
-    recording: recordingBoard === board ? recording : initialRecording(),
-    sendBoardInput,
-    capture, clearCapture, pendingEthernet,
-    pendingDrives: recordingBoard === board ? pendingDrives : new Map<number, DriveLevel>(),
-    pendingAnalog: recordingBoard === board ? pendingAnalog : new Map<number, number>(),
+    ...controls,
     scenario: scenarioState,
     runScenario,
     stopScenario,
