@@ -272,7 +272,13 @@ pub struct RunArgs {
     #[arg(long, value_name = "TIME|Ntick", conflicts_with = "gdb")]
     pub timeout: Option<Limit>,
 
-    /// Virtual time per wall-clock time: 1 is real time, max does not wait (default: 1 with a pty or tcp --uart, else max)
+    /// Serve the running board in a browser (default 127.0.0.1:0).
+    #[arg(long,require_equals=true,num_args=0..=1,default_missing_value="127.0.0.1:0",value_name="ADDR:PORT",conflicts_with_all=["gdb","bmp","semihosting"])]
+    pub web: Option<std::net::SocketAddr>,
+    #[arg(long, hide = true, requires = "web", value_name = "DIR")]
+    pub web_root: Option<PathBuf>,
+
+    /// Virtual time per wall-clock time: 1 is real time, max does not wait (default: 1 with --web or a pty or tcp --uart, else max)
     #[arg(long, value_name = "FACTOR|max")]
     pub speed: Option<crate::pace::Speed>,
 
@@ -1692,18 +1698,25 @@ pub struct RunFailure {
     pub uart0_tx: Vec<u8>,
 }
 
-pub fn execute(args: &RunArgs) -> Result<Execution, RunFailure> {
+pub fn execute(
+    args: &RunArgs,
+    check: impl FnOnce(&dyn CliBoard, &[u8]) -> bool,
+) -> Result<Execution, RunFailure> {
     let mut failure = RunFailure {
         exit_code: 2,
         uart0_tx: Vec::new(),
     };
-    execute_inner(args, &mut failure).map_err(|error| {
+    execute_inner(args, &mut failure, check).map_err(|error| {
         eprintln!("error: {error}");
         failure
     })
 }
 
-fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, String> {
+fn execute_inner(
+    args: &RunArgs,
+    failure: &mut RunFailure,
+    check: impl FnOnce(&dyn CliBoard, &[u8]) -> bool,
+) -> Result<Execution, String> {
     validate_state_options(args, false)?;
     let state_bytes = if let Some(path) = &args.load_state {
         Some(
@@ -2147,15 +2160,24 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     let mut session = Session::new(SessionOptions {
         step_mode: args.steps.is_some() || trace || args.vcd.is_some() || collector.is_some(),
     });
-    if interactive
+    let mut web_interrupt = None;
+    if args.web.is_some()
+        || interactive
         || args.ethernet.pcap.is_some()
         || args.vcd.is_some()
         || args.record_input.is_some()
     {
-        session.set_interrupt(crate::interrupt::install()?);
+        let flag = crate::interrupt::install()?;
+        if args.web.is_some() {
+            web_interrupt = Some(flag.clone())
+        }
+        session.set_interrupt(flag);
     }
     let mut limit = u64::MAX;
-    let origin = (args.verbose || args.save_state_at.is_some() || schedule.remaining() > 0)
+    let origin = (args.web.is_some()
+        || args.verbose
+        || args.save_state_at.is_some()
+        || schedule.remaining() > 0)
         .then(|| session.track_time(sys.as_ref()));
     for bound in [Some(timeout), args.save_state_at].into_iter().flatten() {
         match bound {
@@ -2217,7 +2239,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         })();
         warnings.on_error(sys.as_ref(), setup)?;
     }
-    let mut live = crate::live::Live::new(args, sys.as_ref(), &session)?;
+    let mut live = crate::live::Live::new(args, sys.as_ref(), &session, board_id(board))?;
     if let Some(steps) = args.steps {
         let mut last_rtt_tick = sys.current_tick().0;
         for step_count in 0..steps {
@@ -2245,7 +2267,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
                     // capability holds `sys` mutably for its whole scope,
                     // so any `&self` read must happen first.
                     if let Some(cap) = sys.rtt_capability() {
-                        reader.poll(cap.memory);
+                        reader.poll_live(cap.memory, &mut live);
                     }
                     last_rtt_tick = now;
                 }
@@ -2296,29 +2318,34 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
                 && now - last_rtt_tick >= RTT_POLL_TICKS
             {
                 if let Some(cap) = sys.rtt_capability() {
-                    reader.poll(cap.memory);
+                    reader.poll_live(cap.memory, &mut live);
                 }
                 last_rtt_tick = now;
             }
         }
     } else {
+        let mut last_rtt_tick = sys.current_tick().0;
         while sys.current_tick().0 < limit.min(session.deadline()) && !sys.is_halted() {
             if !live.service(&mut session, sys.as_mut()) {
                 break;
             }
-            let now = sys.current_tick().0;
             let rtt_stop = if rtt_reader.is_some() {
-                now.saturating_add(RTT_POLL_TICKS)
+                last_rtt_tick.saturating_add(RTT_POLL_TICKS)
             } else {
                 limit
             };
-            let advanced =
-                session.run_until(sys.as_mut(), limit.min(rtt_stop).min(live.next_stop()));
+            let advanced = if live.single_step {
+                session.step(sys.as_mut()).map(|_| ())
+            } else {
+                session.run_until(sys.as_mut(), limit.min(rtt_stop).min(live.next_stop()))
+            };
             warnings.on_error(sys.as_ref(), advanced)?;
             if let Some(ref mut reader) = rtt_reader
+                && (args.web.is_none() || sys.current_tick().0 >= rtt_stop)
                 && let Some(cap) = sys.rtt_capability()
             {
-                reader.poll(cap.memory);
+                reader.poll_live(cap.memory, &mut live);
+                last_rtt_tick = sys.current_tick().0;
             }
         }
     }
@@ -2332,7 +2359,7 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     if let Some(ref mut reader) = rtt_reader
         && let Some(cap) = sys.rtt_capability()
     {
-        reader.poll(cap.memory);
+        reader.poll_live(cap.memory, &mut live);
     }
 
     let circuit_devices = collect_circuit_devices(sys.as_ref(), circuit_graph.as_ref());
@@ -2341,7 +2368,10 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         sys.flush_uart_on_halt();
     }
     let elapsed = origin.map(|start| session.track_time(sys.as_ref()) - start);
+    let step_limit = args.steps.is_some() && sys.current_tick().0 < limit.min(session.deadline());
     let mut report = session.finish(sys.as_mut())?;
+    let mut web = live.web.take();
+    let rtt = std::mem::take(&mut live.rtt);
     let uart_counts = live.flush(&report.uart_tx);
     if let Some(collector) = collector.as_mut() {
         write_observed_outputs(args, collector, sys.current_tick().0)?;
@@ -2413,6 +2443,20 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
         if args.save_state_at.is_some() {
             eprintln!("state saved at {}", position(elapsed.unwrap(), tick));
         }
+    }
+    if let (Some(web), Some(flag)) = (&mut web, web_interrupt) {
+        let reason = if check(sys.as_ref(), &report.uart_tx[0]) {
+            "assertion failed"
+        } else {
+            sys.halt_reason().unwrap_or(if sys.is_halted() {
+                "halted"
+            } else if step_limit {
+                "step limit"
+            } else {
+                "timeout"
+            })
+        };
+        web.finish(sys.as_ref(), &report.uart_tx, &rtt, reason, &flag);
     }
     let mut result = sys.collect_result(circuit_devices, report.uart_tx);
     result.uart_counts = uart_counts;
@@ -2690,7 +2734,7 @@ pub fn cmd_run(args: &RunArgs) -> i32 {
     if args.semihosting {
         return crate::semihost_cmd::cmd_run(args);
     }
-    match execute(args) {
+    match execute(args, |_, _| false) {
         Ok((board, result, scenario)) => {
             if !args.uart.iter().any(|s| s.port == 0) {
                 print!("{}", String::from_utf8_lossy(&result.uart0_tx));

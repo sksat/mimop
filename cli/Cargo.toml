@@ -15,7 +15,7 @@ categories = ["command-line-utilities", "emulators", "development-tools"]
 # repository: they build firmware from sibling crates' directories and
 # contain third-party pico-sdk excerpts (see THIRD_PARTY_NOTICES.md).
 # `scripts/release.py check-package` enforces this allow-list in CI.
-include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
+include = ["/build.rs", "/web-ui/**", "/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [lib]
 name = "mimop"
@@ -84,6 +84,8 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 signal-hook = { version = "0.4.6", default-features = false }
 toml = "0.8"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "ws", "tokio"] }
+tokio = { version = "1.55.1", default-features = false, features = ["rt", "net", "sync", "time", "macros"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.7", features = ["event", "fs", "pty", "termios"] }
@@ -92,6 +94,7 @@ rustix = { version = "1.1.7", features = ["event", "fs", "pty", "termios"] }
 mimop-peripheral-ip = { path = "../peripheral-ip" }
 mimop-testkit = { path = "../testkit" }
 libtest-mimic = "0.8.2"
+tungstenite = "0.29"
 
 # One trial per (Zephyr case, board) from tests/zephyr/cases.toml.
 [[test]]

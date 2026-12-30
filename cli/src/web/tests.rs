@@ -1,0 +1,192 @@
+use super::*;
+use mimop_core::board::BoardSystem;
+use mimop_wave::{replay::InputSchedule, session::SessionOptions};
+
+#[test]
+fn reject_cross_origin_and_unbounded_input() {
+    let host = "127.0.0.1:1234";
+    assert!(allowed(host, host, Some("http://127.0.0.1:1234")));
+    assert!(!allowed(host, "evil", Some("http://evil")));
+    assert!(!allowed(host, host, Some("https://evil")));
+    let secret = "a".repeat(64);
+    assert!(auth(
+        &secret,
+        &json!({"type":"hello","token":secret}).to_string()
+    ));
+    assert!(!auth(
+        &secret,
+        &json!({"type":"hello","token":"b".repeat(64)}).to_string()
+    ));
+    assert!(parse(&" ".repeat(LIMIT + 1)).is_err());
+    assert!(parse(&format!("{}0{}", "[".repeat(10), "]".repeat(10))).is_err());
+}
+#[test]
+fn takeover_and_expiry_release_in_order() {
+    let mut board = mimop_nucleo_f411re::NucleoF411reSystem::new();
+    let mut s = Session::new(SessionOptions::default());
+    let mut hub = Hub::default();
+    let _first = hub.join(1);
+    let other = hub.join(2);
+    let press = json!({"type":"board_input","action":{"kind":"button","name":"B1","pressed":true}});
+    assert!(hub.command(2, &press, &mut s, &mut board).is_err());
+    hub.command(1, &press, &mut s, &mut board).unwrap();
+    hub.command(2, &json!({"type":"take_control"}), &mut s, &mut board)
+        .unwrap();
+    hub.command(2, &press, &mut s, &mut board).unwrap();
+    drop(other);
+    let now = Instant::now();
+    hub.expire(now, &mut s, &mut board).unwrap();
+    assert_eq!(hub.owner, Some(2));
+    hub.expire(now + Duration::from_secs(2), &mut s, &mut board)
+        .unwrap();
+    assert_eq!(hub.owner, None);
+    assert_eq!(s.applied_log().events.len(), 4);
+    for (i, e) in s.applied_log().events.iter().enumerate() {
+        assert!(matches!(e.action,Action::Button{pressed,..} if pressed==(i%2==0)));
+    }
+}
+#[test]
+fn middle_join_and_slow_reader() {
+    let mut cursor = Cursor::default();
+    let a = cursor.cut(&[b"abc"], false);
+    assert!(a.snapshot);
+    assert_eq!(a.data[0], b"abc");
+    let b = cursor.cut(&[b"abcde"], false);
+    assert!(!b.snapshot);
+    assert_eq!(b.data[0], b"de");
+    assert!(cursor.cut(&[b"abcde"], false).data[0].is_empty());
+    let tail = vec![7; TAIL + 6];
+    let c = cursor.cut(&[&tail], false);
+    assert!(c.snapshot && c.truncated[0]);
+    assert_eq!(c.data[0].len(), TAIL);
+}
+#[test]
+fn browser_replays_same_uart_and_pins() {
+    let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo")
+    else {
+        mimop_testkit::toolchain::require_toolchain_or_skip("ARM compiler");
+        return;
+    };
+    let run = |events: Option<Vec<_>>| {
+        let mut b = mimop_rp_pico::PicoSystem::new();
+        b.load_elf(&elf).unwrap();
+        let mut s = Session::new(SessionOptions::default());
+        if let Some(events) = events {
+            s.set_schedule(InputSchedule::new(vec![events], b.sys_clk_hz(), &|_| None).unwrap());
+        } else {
+            let mut hub = Hub::default();
+            let _rx = hub.join(1);
+            s.run_until(&mut b, 200000).unwrap();
+            hub.command(
+                1,
+                &json!({"type":"board_input","action":{"kind":"gpio","pin":3,"level":"high"}}),
+                &mut s,
+                &mut b,
+            )
+            .unwrap();
+            hub.command(
+                1,
+                &json!({"type":"push_uart_rx","port":0,"data":[81]}),
+                &mut s,
+                &mut b,
+            )
+            .unwrap();
+        }
+        s.run_until(&mut b, 400000).unwrap();
+        (b.snapshot_all_json(), s.finish(&mut b).unwrap())
+    };
+    let (state, a) = run(None);
+    assert!(a.uart_tx[0].ends_with(b"Q"));
+    let (again, b) = run(Some(a.applied.to_script().events));
+    assert_eq!(state, again);
+    assert_eq!(a.uart_tx, b.uart_tx);
+}
+
+#[test]
+fn queued_snapshot_is_consistent_and_backpressure_skips_only_display_states() {
+    let (_tx, rx) = mpsc::channel(1);
+    let mut web = Web {
+        hub: Hub::default(),
+        rx,
+        meta: json!({"sessionId":"test","config":{},"live":{}}),
+        target: Speed::Max,
+        last: Instant::now(),
+        tick: 0,
+        shutdown: None,
+    };
+    let board = mimop_rp_pico::PicoSystem::new();
+    let mut rx = web.hub.join(1);
+    web.publish(&board, &[b"first"], None);
+    web.publish(&board, &[b"first2"], None);
+    let read = |packet: Packet, seq: u32, kind: &str, bytes: &[u8]| {
+        let [
+            axum::extract::ws::Message::Binary(data),
+            axum::extract::ws::Message::Text(text),
+        ] = packet.as_slice()
+        else {
+            panic!("missing terminal or state")
+        };
+        let v: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(v["sequence"], seq);
+        assert_eq!(v["type"], kind);
+        assert_eq!(data[5..9], seq.to_le_bytes());
+        assert_eq!(&data[13..], bytes);
+    };
+    read(rx.try_recv().unwrap(), 1, "connect_snapshot", b"first");
+    web.publish(&board, &[b"first23"], None);
+    read(rx.try_recv().unwrap(), 2, "state", b"23");
+    web.publish(&board, &[&vec![0; TAIL + 20]], None);
+    read(
+        rx.try_recv().unwrap(),
+        3,
+        "connect_snapshot",
+        &vec![0; TAIL],
+    );
+}
+#[test]
+fn partial_uart_and_run_controls() {
+    let mut s = Session::new(SessionOptions::default());
+    let mut b = mimop_rp_pico::PicoSystem::new();
+    let mut hub = Hub::default();
+    let _peer = hub.join(1);
+    let result = hub
+        .command(
+            1,
+            &json!({"type":"push_uart_rx","port":0,"data":vec![42;1024]}),
+            &mut s,
+            &mut b,
+        )
+        .unwrap();
+    assert_eq!(result["total"], 1024);
+    assert!(result["accepted"].as_u64().unwrap() < 1024);
+    for cmd in ["pause", "run", "step"] {
+        hub.command(1, &json!({"type":cmd}), &mut s, &mut b)
+            .unwrap();
+        assert_eq!(hub.step, cmd == "step");
+        assert_eq!(hub.paused, cmd != "run");
+    }
+    assert!(
+        hub.command(1, &json!({"type":"load_elf"}), &mut s, &mut b)
+            .is_err()
+    );
+}
+
+#[test]
+fn web_defaults_and_conflicts() {
+    use crate::{Cli, Commands};
+    use clap::Parser;
+    let Commands::Run(args) = Cli::try_parse_from(["mimop", "run", "--web", "fw.elf"])
+        .unwrap()
+        .command
+    else {
+        unreachable!()
+    };
+    assert_eq!(args.web.unwrap().to_string(), "127.0.0.1:0");
+    for flag in ["--gdb", "--bmp"] {
+        let error = Cli::try_parse_from(["mimop", "run", "fw.elf", "--web", flag, "1234"])
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("--web") && error.contains(flag), "{error}");
+    }
+}

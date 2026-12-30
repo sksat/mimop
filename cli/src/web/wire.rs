@@ -1,0 +1,441 @@
+use super::*;
+use axum::extract::ws::Message;
+use mimop_core::board::{LedStates, MmioPolicy};
+
+pub const LIMIT: usize = 16384;
+pub const TAIL: usize = 32768;
+
+pub fn parse(text: &str) -> Result<Value, String> {
+    if text.len() > LIMIT {
+        return Err("message too large".into());
+    }
+    let (mut depth, mut string, mut escape) = (0i32, false, false);
+    for c in text.bytes() {
+        if escape {
+            escape = false;
+            continue;
+        }
+        match c {
+            b'\\' if string => escape = true,
+            b'"' => string = !string,
+            b'[' | b'{' if !string => {
+                depth += 1;
+                if depth > 6 {
+                    return Err("JSON too deep".into());
+                }
+            }
+            b']' | b'}' if !string => depth -= 1,
+            _ => {}
+        }
+    }
+    serde_json::from_str(text).map_err(|_| "invalid JSON".into())
+}
+pub fn auth(secret: &str, text: &str) -> bool {
+    let Ok(v) = parse(text) else { return false };
+    let Some(token) = v["token"].as_str() else {
+        return false;
+    };
+    if v["type"] != "hello" || token.len() != secret.len() {
+        return false;
+    }
+    let mut diff = 0;
+    for (a, b) in secret.bytes().zip(token.bytes()) {
+        diff = std::hint::black_box(diff | (a ^ b));
+    }
+    diff == 0
+}
+pub fn action(v: &Value, b: &dyn CliBoard) -> Result<Action, String> {
+    let caps = b.input_capabilities();
+    let byte = |k: &str| {
+        v[k].as_u64()
+            .and_then(|n| u8::try_from(n).ok())
+            .ok_or("invalid input")
+    };
+    match v["kind"].as_str() {
+        Some("gpio") => {
+            let p = byte("pin")?;
+            if p < 64 && caps.gpio_drive_mask & (1 << p) != 0 {
+                return Ok(Action::Gpio {
+                    pin: PinRef::Number(p),
+                    level: match v["level"].as_str() {
+                        Some("high") => Level::High,
+                        Some("low") => Level::Low,
+                        Some("release") => Level::Release,
+                        _ => return Err("invalid level".into()),
+                    },
+                });
+            }
+        }
+        Some("button") => {
+            let name = v["name"].as_str().ok_or("missing button")?.to_owned();
+            if !name.eq_ignore_ascii_case("bootsel") && caps.buttons.contains(&name) {
+                return Ok(Action::Button {
+                    name,
+                    pressed: v["pressed"].as_bool().ok_or("missing pressed")?,
+                });
+            }
+        }
+        Some("adc") => {
+            let channel = byte("channel")?;
+            if channel < 32 && caps.adc_channels & (1 << channel) != 0 {
+                let mv = v["millivolts"]
+                    .as_u64()
+                    .filter(|n| *n <= 5000)
+                    .ok_or("invalid voltage")?;
+                return Ok(Action::Adc {
+                    channel,
+                    volts: mv as f64 / 1000.,
+                });
+            }
+        }
+        Some("reset") if caps.reset => return Ok(Action::Reset),
+        _ => {}
+    }
+    Err("unsupported board input".into())
+}
+
+#[derive(Default)]
+pub struct Cursor {
+    offsets: Vec<usize>,
+    pub sequence: u32,
+    pub frame: Option<(u64, bool, bool)>,
+}
+pub struct Cut<'a> {
+    pub snapshot: bool,
+    pub truncated: Vec<bool>,
+    pub data: Vec<&'a [u8]>,
+}
+impl Cursor {
+    pub fn reset(&mut self) {
+        self.offsets.clear()
+    }
+    pub fn cut<'a>(&mut self, streams: &[&'a [u8]], force: bool) -> Cut<'a> {
+        let snapshot = force
+            || self.offsets.len() != streams.len()
+            || streams
+                .iter()
+                .zip(&self.offsets)
+                .any(|(s, &i)| i > s.len() || s.len() - i > TAIL);
+        self.offsets.resize(streams.len(), 0);
+        let mut truncated = vec![];
+        let data = streams
+            .iter()
+            .zip(&mut self.offsets)
+            .map(|(&s, i)| {
+                let start = if snapshot {
+                    s.len().saturating_sub(TAIL)
+                } else {
+                    *i
+                };
+                *i = s.len();
+                truncated.push(start != 0);
+                &s[start..]
+            })
+            .collect();
+        Cut {
+            snapshot,
+            truncated,
+            data,
+        }
+    }
+}
+pub type Packet = Vec<Message>;
+fn binary(kind: u8, seq: u32, data: &[u8]) -> Message {
+    let mut out = vec![kind];
+    out.extend(1u32.to_le_bytes());
+    out.extend(seq.to_le_bytes());
+    out.extend((data.len() as u32).to_le_bytes());
+    out.extend(data);
+    Message::Binary(out.into())
+}
+pub fn metadata(
+    b: &dyn CliBoard,
+    id: &str,
+    name: &str,
+    firmware: Option<&str>,
+    components: Vec<String>,
+    rtt: bool,
+) -> Value {
+    let mut rom = Value::Null;
+    if let Some(soc) = b.as_rp2040()
+        && let mimop_rp2040::bootrom::BootMode::RomFlash(r) = soc.boot_mode()
+    {
+        let stepping = match r.version() {
+            1 => "B0",
+            2 => "B1",
+            _ => "B2",
+        };
+        rom = json!({"soc":"rp2040","version":r.version(),"sha256":r.sha256_hex(),"known":r.identify().map(|k|k.name),"stepping":stepping});
+    }
+    if let Some(soc) = b.as_rp2350()
+        && let mimop_rp2350::bootrom::BootMode::RomFlash(r) = soc.boot_mode()
+    {
+        let stepping = match r.version() {
+            2 => "A2",
+            3 => "A3",
+            _ => "A4",
+        };
+        rom = json!({"soc":"rp2350","version":r.version(),"sha256":r.sha256_hex(),"known":r.identify().map(|k|k.name),"stepping":stepping});
+    }
+    let mut live = if rom.is_null() {
+        json!({"mode":"direct"})
+    } else {
+        rom.clone()
+    };
+    if !rom.is_null() {
+        live["mode"] = json!("rom-flash")
+    }
+    live["components"] = json!(components);
+    json!({
+    "sessionId":id, "firmware":firmware, "loaded":true,
+    "board":name.trim_start_matches("rp-"), "rtt":rtt,
+    "config":{"components":components,"bootRom":rom}, "live":live
+    })
+}
+pub fn state(
+    b: &dyn CliBoard,
+    meta: &Value,
+    paused: bool,
+    target: Speed,
+    speed: f64,
+    end: Option<&str>,
+) -> Value {
+    let mut v = meta.clone();
+    let g = b.gpio_output_state();
+    let d = b.external_gpio_drive();
+    let mut driven = json!({});
+    let mut analog = json!({});
+    for i in 0..64 {
+        if d.drive & (1 << i) != 0 {
+            driven[i.to_string()] = json!(if d.level & (1 << i) != 0 {
+                "high"
+            } else {
+                "low"
+            })
+        }
+    }
+    let c = b.input_capabilities();
+    for i in 0..32 {
+        if c.adc_channels & (1 << i) != 0
+            && let Some(mv) = b.host_adc_millivolts(i)
+        {
+            analog[i.to_string()] = json!(mv)
+        }
+    }
+    let mmio = if b.mmio_policy() == Some(MmioPolicy::Lenient) {
+        "lenient"
+    } else {
+        "strict"
+    };
+    v["config"]["mmio"] = json!(mmio);
+    v["live"]["mmio"] = json!(mmio);
+    v["epoch"] = json!(1);
+    v["driven"] = driven;
+    v["analog"] = analog;
+    v["ethernet"] = json!(false);
+    v["inputs"] = json!({"gpioDriveLo":c.gpio_drive_mask as u32,"gpioDriveHi":c.gpio_drive_mask>>32,"buttons":c.buttons.iter().filter(|n|!n.eq_ignore_ascii_case("bootsel")).collect::<Vec<_>>(),"adcChannels":c.adc_channels,"uartPorts":c.paced_uart_ports,"ethernet":false,"reset":c.reset});
+    v["resetAvailable"] = json!(c.reset);
+    v["devices"] = json!(
+        b.bus_devices()
+            .iter()
+            .filter_map(|d| serde_json::from_str::<Value>(&d.to_json()).ok())
+            .collect::<Vec<_>>()
+    );
+    v["supported"] = json!(b.bus_device_support());
+    v["gpio"] = json!({"pinCount":g.pin_count,"outputLo":g.output as u32,"outputHi":g.output>>32,"outputEnableLo":g.output_enable as u32,"outputEnableHi":g.output_enable>>32});
+    match b.led_states() {
+        LedStates::Single { on } => v["ledOn"] = json!(on),
+        LedStates::Rgb { red, green, blue } => v["ledRgb"] = json!({"r":red,"g":green,"b":blue}),
+        LedStates::Independent(a) => v["ledMask"] = json!(mask(&a)),
+        LedStates::Quad(a) => v["ledMask"] = json!(mask(&a)),
+        LedStates::None => {}
+    }
+    v["tick"] = json!(b.current_tick().0);
+    v["sysClkHz"] = json!(b.sys_clk_hz());
+    v["running"] = json!(!paused && end.is_none());
+    v["halted"] = json!(b.is_halted());
+    v["haltReason"] = json!(b.halt_reason());
+    v["speed"] = json!(speed);
+    v["targetSpeed"] = match target {
+        Speed::Max => json!("unlimited"),
+        Speed::Factor(f) => json!(f),
+    };
+    v["end"] = json!(end);
+    v
+}
+fn mask(leds: &[bool]) -> u8 {
+    leds.iter().rev().fold(0, |m, on| m * 2 + u8::from(*on))
+}
+pub fn packet(
+    cursor: &mut Cursor,
+    mut state: Value,
+    b: &dyn CliBoard,
+    streams: &[&[u8]],
+    control: bool,
+) -> Packet {
+    let cut = cursor.cut(streams, false);
+    cursor.sequence += 1;
+    let seq = cursor.sequence;
+    let mut out = vec![];
+    for (i, data) in cut.data.iter().enumerate() {
+        if !data.is_empty() {
+            out.push(binary(i as u8, seq, data))
+        }
+    }
+    if let Some(f) = b.framebuffer() {
+        let stamp = (f.frame_counter, f.display_on, f.backlight);
+        if cut.snapshot || cursor.frame != Some(stamp) {
+            cursor.frame = Some(stamp);
+            let mut rgba = Vec::with_capacity(f.rgb888.len() / 3 * 4);
+            for rgb in f.rgb888.as_chunks::<3>().0 {
+                rgba.extend_from_slice(if f.display_on && f.backlight {
+                    rgb
+                } else {
+                    &[0; 3]
+                });
+                rgba.push(255);
+            }
+            state["display"] = json!({"width":f.width,"height":f.height,"flags":f.display_on as u8|((f.backlight as u8)<<1)});
+            out.push(binary(10, seq, &rgba));
+        }
+    }
+    state["type"] = json!(if cut.snapshot {
+        "connect_snapshot"
+    } else {
+        "state"
+    });
+    state["role"] = json!(if control { "control" } else { "observe" });
+    state["sequence"] = json!(seq);
+    state["truncated"] = json!(cut.truncated);
+    out.push(Message::text(state.to_string()));
+    out
+}
+
+pub fn denied() -> Message {
+    Message::text(r#"{"type":"denied"}"#)
+}
+pub fn ack(result: Result<Value, String>) -> Message {
+    let v = match result {
+        Ok(result) => json!({"type":"ack","result":result}),
+        Err(message) => json!({"type":"reject","message":message}),
+    };
+    Message::text(v.to_string())
+}
+impl Hub {
+    pub(super) fn command(
+        &mut self,
+        id: u64,
+        v: &Value,
+        s: &mut Session,
+        b: &mut dyn CliBoard,
+    ) -> Result<Value, String> {
+        let peer = self.peers.get_mut(&id).ok_or("disconnected")?;
+        let kind = v["type"].as_str().ok_or("missing command")?;
+        if kind == "resync" {
+            peer.cursor.reset();
+            return Ok(Value::Null);
+        }
+        if kind == "take_control" && self.owner != Some(id) {
+            self.release(s, b)?;
+            self.owner = Some(id);
+        }
+        if self.owner != Some(id) {
+            return Err("observe only".into());
+        }
+        match kind {
+            "take_control" => {}
+            "run" => self.paused = false,
+            "pause" => self.paused = true,
+            "step" => {
+                self.paused = true;
+                self.step = true
+            }
+            "set_speed" => {
+                self.speed = Some(if v["target"] == "unlimited" {
+                    Speed::Max
+                } else {
+                    Speed::Factor(
+                        v["target"]
+                            .as_f64()
+                            .filter(|f| *f >= 0.001 && *f <= 1000.)
+                            .ok_or("invalid speed")?,
+                    )
+                })
+            }
+            "board_input" | "reset" => {
+                let a = if kind == "reset" {
+                    action(&json!({"kind":"reset"}), b)?
+                } else {
+                    action(&v["action"], b)?
+                };
+                s.push_host_input(b, a.clone())?;
+                match a {
+                    Action::Button { name, pressed } => {
+                        let key = format!("button:{name}");
+                        if pressed {
+                            self.held.insert(
+                                key,
+                                Action::Button {
+                                    name,
+                                    pressed: false,
+                                },
+                            );
+                        } else {
+                            self.held.remove(&key);
+                        }
+                    }
+                    Action::Gpio {
+                        pin: PinRef::Number(n),
+                        level,
+                    } => {
+                        let key = n.to_string();
+                        if level == Level::Release {
+                            self.held.remove(&key);
+                        } else {
+                            self.held.insert(
+                                key,
+                                Action::Gpio {
+                                    pin: PinRef::Number(n),
+                                    level: Level::Release,
+                                },
+                            );
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "push_uart_rx" => {
+                let port = v["port"]
+                    .as_u64()
+                    .filter(|p| *p < 8)
+                    .ok_or("invalid port")? as u8;
+                if b.input_capabilities().paced_uart_ports & (1 << port) == 0 {
+                    return Err("unsupported UART".into());
+                }
+                if s.uart_input_pending(port, HOST_SOURCE) {
+                    return Err("UART busy, accepted 0 bytes".into());
+                }
+                let bytes: Vec<u8> =
+                    serde_json::from_value(v["data"].clone()).map_err(|_| "invalid UART bytes")?;
+                let total = bytes.len();
+                if total == 0 || total > 4096 {
+                    return Err("UART requires 1 to 4096 bytes".into());
+                }
+                s.push_host_input(
+                    b,
+                    Action::Uart {
+                        port,
+                        bytes,
+                        baud: None,
+                    },
+                )?;
+                let e = s.applied_log().entries.last().unwrap();
+                return Ok(
+                    json!({"accepted":e.delivered.len(),"total":total,"queued":e.continuation.is_some(),"tick":e.applied_tick}),
+                );
+            }
+            _ => return Err("unsupported command".into()),
+        }
+        Ok(json!({"tick":b.current_tick().0}))
+    }
+}

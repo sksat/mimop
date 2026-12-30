@@ -45,13 +45,36 @@ impl RttReader {
 
     /// Poll RTT: read control block, extract data, decode and print.
     pub(crate) fn poll(&mut self, mem: &mut dyn mimop_core::rtt_poller::RttMemory) {
+        self.read(mem, |_, _| {});
+    }
+    pub fn poll_live(
+        &mut self,
+        mem: &mut dyn mimop_core::rtt_poller::RttMemory,
+        live: &mut crate::live::Live,
+    ) {
+        self.read(mem, |index, data| {
+            if let Some(web) = &mut live.web {
+                let stream = &mut live.rtt[index];
+                stream.extend_from_slice(data);
+                web.bound(stream);
+            }
+        })
+    }
+    fn read(
+        &mut self,
+        mem: &mut dyn mimop_core::rtt_poller::RttMemory,
+        mut tee: impl FnMut(usize, &[u8]),
+    ) {
         if let Some((data, is_defmt)) = self.poller.poll(mem) {
             if is_defmt && let Some(ref mut defmt) = self.defmt {
                 for line in defmt.decode(&data) {
+                    tee(1, line.as_bytes());
+                    tee(1, b"\n");
                     eprintln!("{}", line);
                 }
                 return;
             }
+            tee(0, &data);
             let text = String::from_utf8_lossy(&data);
             eprint!("{}", text);
         }

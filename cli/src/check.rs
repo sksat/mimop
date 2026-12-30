@@ -78,13 +78,22 @@ pub fn cmd_check(args: &CheckArgs) -> i32 {
     if args.run_args.semihosting {
         return cmd_check_semihosting(args, &parsed_assertions);
     }
-    let (board, result, scenario) = match run::execute(&args.run_args) {
+    let mut checked = None;
+    let (board, result, scenario) = match run::execute(&args.run_args, |board, uart| {
+        let failures = evaluate_checks(args, &parsed_assertions, board, uart);
+        let failed = !failures.0.is_empty()
+            || !failures.1.is_empty()
+            || args.expect_halt != board.is_halted();
+        checked = Some(failures);
+        failed
+    }) {
         Ok(r) => r,
         Err(failure) => return failure.exit_code,
     };
 
-    let (mut failures, assertion_failures) =
-        evaluate_checks(args, &parsed_assertions, board.as_ref(), &result.uart0_tx);
+    let (mut failures, assertion_failures) = checked.unwrap_or_else(|| {
+        evaluate_checks(args, &parsed_assertions, board.as_ref(), &result.uart0_tx)
+    });
 
     // Halt expectations: default to failing on unexpected halt.
     if args.expect_halt && !result.halted {

@@ -172,6 +172,9 @@ def check_package_files(name: str, files: list[str]) -> list[str]:
         f"{name}: unexpected file in package: {f}"
         for f in files
         if not ALLOWED_PACKAGE_FILE.match(f)
+        and not (name == "mimop" and re.fullmatch(
+            r"build\.rs|web-ui/(?:index\.html|favicon\.(?:svg|ico)|apple-touch-icon\.png"
+            r"|assets/[\w.-]+\.(?:js|css|svg|png|ttf|woff2))", f))
     ]
     for required in REQUIRED_PACKAGE_FILES:
         if required not in files:

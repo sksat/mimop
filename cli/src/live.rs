@@ -9,6 +9,10 @@ pub fn validate(
     check: bool,
     board: Option<(&dyn CliBoard, &str)>,
 ) -> Result<(), String> {
+    #[cfg(feature = "scenario")]
+    if args.web.is_some() && args.scenario.is_some() {
+        return Err("--web cannot be combined with --scenario".into());
+    }
     let mut ports = 0u8;
     for spec in &args.uart {
         let port = spec.port;
@@ -56,6 +60,9 @@ pub fn validate(
 }
 
 pub struct Live {
+    pub web: Option<crate::web::Web>,
+    pub rtt: [Vec<u8>; 2],
+    pub single_step: bool,
     links: Vec<Link>,
     start: Instant,
     pacer: Option<Pacer>,
@@ -72,9 +79,10 @@ impl Live {
         args: &RunArgs,
         board: &dyn CliBoard,
         session: &Session<'_>,
+        name: &str,
     ) -> Result<Self, String> {
         let interactive = args.uart.iter().any(Spec::interactive);
-        let speed = args.speed.unwrap_or(if interactive {
+        let speed = args.speed.unwrap_or(if args.web.is_some() || interactive {
             Speed::Factor(1.)
         } else {
             Speed::Max
@@ -86,12 +94,16 @@ impl Live {
             Speed::Factor(factor) => Some(Pacer::new(factor, tick, hz, Duration::ZERO)),
             Speed::Max => None,
         };
-        let next = if !links.is_empty() || pacer.is_some() {
+        let web = crate::web::Web::start(args, name, board, speed)?;
+        let next = if web.is_some() || !links.is_empty() || pacer.is_some() {
             tick.saturating_add(slice(pacer.as_ref(), hz))
         } else {
             u64::MAX
         };
         Ok(Self {
+            web,
+            rtt: Default::default(),
+            single_step: false,
             links,
             start: Instant::now(),
             pacer,
@@ -129,6 +141,21 @@ impl Live {
             if !session.interrupted() {
                 for l in &mut self.links {
                     l.read(session, board)?;
+                }
+                if let Some(web) = &mut self.web {
+                    let (step, target) = web.service(session, board, &self.rtt)?;
+                    self.single_step = step;
+                    let hz = board.sys_clk_hz();
+                    if let Some(speed) = target {
+                        self.pacer = match speed {
+                            Speed::Max => None,
+                            Speed::Factor(f) => Some(Pacer::new(f, tick, hz, self.start.elapsed())),
+                        };
+                        self.next = tick.saturating_add(slice(self.pacer.as_ref(), hz));
+                    }
+                    if step {
+                        self.next = tick.saturating_add(1)
+                    }
                 }
             }
         }

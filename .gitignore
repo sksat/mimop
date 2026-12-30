@@ -42,3 +42,6 @@ web/test-results/
 
 # Derived sample firmware; build with pnpm build:samples
 web/public/firmware/
+
+# Staged by scripts/stage-web.py for release packaging
+/cli/web-ui/
