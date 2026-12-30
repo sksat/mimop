@@ -1,14 +1,16 @@
 import { Icon } from "../components/Icon";
 import { useRef, useState, type ReactNode } from "react";
 import { DebugDrawer, type DebugTab } from "../components/DebugDrawer";
+import { MemoryMap } from "../components/MemoryMap";
+import type { Board } from "../wasm";
 import type { useEmulatorWorker } from "../hooks/useEmulatorWorker";
 
 const tabs: Record<string, DebugTab[]> = {
   CPU: ["cpu", "profile"], Peripherals: ["dma", "pio"],
 };
-export type View = "Board" | "Terminal" | "CPU" | "Peripherals" | "Scenario";
+export type View = "Board" | "Terminal" | "CPU" | "Memory" | "Peripherals" | "Scenario";
 
-const initialHeights: Partial<Record<View, number>> = { Peripherals: 520, Scenario: 620 };
+const initialHeights: Partial<Record<View, number>> = { Memory: 460, Peripherals: 520, Scenario: 620 };
 const heightKey = (view: View) => `mimop-tool-height-${view}`;
 function savedHeight(view: View) {
   const initial = initialHeights[view] ?? 320;
@@ -19,8 +21,9 @@ function savedHeight(view: View) {
 /** Leaves the terminal readable below the tool. */
 const maxHeight = () => Math.max(160, window.innerHeight - 270);
 
-export function Dock({ emu, view, select, children, terminal }: {
+export function Dock({ emu, board, view, select, children, terminal }: {
   emu: ReturnType<typeof useEmulatorWorker>;
+  board: Board;
   view: View;
   select: (view: View) => void;
   children: ReactNode;
@@ -41,20 +44,23 @@ export function Dock({ emu, view, select, children, terminal }: {
   }
   return <aside className="dock" data-active={active}>
     <nav ref={toolbar} aria-label="Tools">
-      {(["Board", "Terminal", "CPU", "Peripherals", "Scenario"] as const).map(name =>
+      {(["Board", "Terminal", "CPU", "Memory", "Peripherals", "Scenario"] as const).map(name =>
         <button key={name} className={name === "Board" || name === "Terminal" ? "mobile" : ""}
           aria-pressed={view === name}
           onClick={() => select(name === view ? "Board" : name)}>{name}</button>)}
     </nav>
     <div className="tool" hidden={!active} style={{ height: height - 42 }}
       onKeyDown={event => {
-        if (event.key === "Escape" && !event.defaultPrevented && view === "Scenario") close();
+        if (event.key === "Escape" && !event.defaultPrevented && (view === "Scenario" || view === "Memory")) close();
       }}>
       {tabs[view] && <DebugDrawer key={view} tabs={tabs[view]} open onClose={close}
         debugSnapshotRaw={emu.debugSnapshotRaw}
         subscribeDebugSnapshot={emu.subscribeDebugSnapshot}
         unsubscribeDebugSnapshot={emu.unsubscribeDebugSnapshot} />}
-      {view === "Scenario" && <button autoFocus className="scenario-close" onClick={close} aria-label="Close scenario"><Icon name="close" /></button>}
+      {(view === "Scenario" || view === "Memory") && <button autoFocus className="scenario-close" onClick={close}
+        aria-label={`Close ${view.toLowerCase()}`}><Icon name="close" /></button>}
+      {view === "Memory" && <MemoryMap board={board} parts={emu.memoryParts} debugSnapshotRaw={emu.debugSnapshotRaw}
+        subscribe={emu.subscribeDebugSnapshot} unsubscribe={emu.unsubscribeDebugSnapshot} />}
       {children}
     </div>
     {active && <div role="separator" tabIndex={0} aria-label="Tool height" aria-valuenow={height} aria-valuemin={160} aria-valuemax={maxHeight()}

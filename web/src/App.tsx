@@ -379,7 +379,7 @@ function Workbench({
           </BoardViewport>
         </section>
         <div style={{ display: "contents" }} inert={initializing}>
-          <Dock view={view} select={setView} emu={emu} terminal={
+          <Dock board={board} view={view} select={setView} emu={emu} terminal={
             <TerminalPanel key={emu.loadId}
               board={board}
               scenarioBusy={scenarioBusy}

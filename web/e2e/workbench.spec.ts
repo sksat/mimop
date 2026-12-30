@@ -102,8 +102,22 @@ test("firmware, settings, sharing, connections, timeline and inspection tools", 
   await click("CPU");
   await expect(page.getByRole("tab", { name: "Registers" })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: "Profile" }).click();
+  await click("Memory");
+  await expect(page.getByRole("region", { name: "Memory map" })).toBeVisible();
   await click("Scenario");
   await expect(page.getByRole("button", { name: "Run scenario" })).toBeVisible();
+});
+
+test("memory map follows the loaded firmware", async ({ page }) => {
+  await page.goto("/?board=nucleo-f411re");
+  await expect(page.locator(".workbench:not([inert])")).toBeVisible();
+  await page.locator('input[type="file"]').first().setInputFiles("public/firmware/zephyr-nucleo-f411re-philosophers.elf");
+  await page.getByRole("button", { name: "Memory", exact: true }).click();
+  const map = page.getByRole("region", { name: "Memory map" });
+  await expect(map.getByText("18.8 KB of 512 KB used")).toBeVisible();
+  await expect(map.getByTitle(/^pc 0x0800/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(map).toBeHidden();
 });
 
 for (const width of [390, 899, 900, 1024, 1199, 1200, 1280, 1440]) {

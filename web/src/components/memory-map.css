@@ -1,0 +1,24 @@
+.memory-map { padding: 12px 16px; }
+.memory-columns { display: flex; flex-wrap: wrap; gap: 20px 28px; }
+.memory-column { margin: 0; flex: 0 1 260px; min-width: 240px; }
+.memory-column figcaption { font-weight: 600; font-size: 14px; margin-bottom: 8px; }
+.memory-column small { font-weight: 400; font-size: 12px; color: var(--muted); margin-left: 6px; }
+.memory-body { position: relative; display: flex; gap: 12px; padding-right: 100px; }
+.memory-scale { position: relative; flex: none; width: 12px; border: 1px solid var(--line-strong); border-radius: 3px; background: var(--sub); overflow: hidden; }
+.memory-scale i { position: absolute; inset-inline: 0; background: var(--text); }
+.memory-blocks { flex: 1; margin: 0; padding: 0; list-style: none; }
+.memory-blocks li { position: relative; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; padding: 0 10px; font-size: 12px; line-height: 1.25; background: var(--mem); color: var(--mem-fg); }
+.memory-blocks li b { font-weight: 600; }
+.memory-blocks code { position: absolute; left: calc(100% + 8px); bottom: -1px; font-size: 11px; line-height: 1; color: var(--muted); }
+.memory-blocks [data-kind="code"] { --mem: #1d4ed8; --mem-fg: #fff; }
+.memory-blocks [data-kind="constants"] { --mem: #86a8f7; --mem-fg: #10204a; }
+.memory-blocks [data-kind="initial"] { --mem: #c9d8fc; --mem-fg: #10204a; }
+.memory-blocks [data-kind="data"] { --mem: #0f6b63; --mem-fg: #fff; }
+.memory-blocks [data-kind="zero"] { --mem: #7cc5bd; --mem-fg: #08332f; }
+.memory-blocks [data-kind="noinit"] { --mem: #cfe7e4; --mem-fg: #08332f; }
+.memory-blocks [data-kind="stack"] { --mem: #6d4fc4; --mem-fg: #fff; }
+.memory-blocks [data-kind="heap"] { --mem: #d6cdf1; --mem-fg: #2b2150; }
+.memory-blocks [data-kind="free"] { --mem: var(--sub); --mem-fg: var(--muted); border-block: 1px dashed var(--line-strong); }
+.memory-mark { position: absolute; right: 70px; transform: translateY(50%); padding: 1px 6px; border-radius: 3px; background: var(--text); color: var(--panel); font: 600 11px/1.3 ui-monospace, monospace; }
+.memory-mark::before { content: ""; position: absolute; right: 100%; top: 50%; border: 4px solid transparent; border-right-color: var(--text); transform: translateY(-50%); }
+.memory-rest { margin: 14px 0 0; font-size: 12px; color: var(--muted); }

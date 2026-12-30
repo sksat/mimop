@@ -1,3 +1,4 @@
+import { elfParts, type Part } from "../memory/elf";
 import { TerminalSession } from "../terminal/session";
 import { decodeFrames, FrameLog } from "../ethernet/frames";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -161,6 +162,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
    * Kept unparsed here so the hook stays cheap; the DebugDrawer lazily
    * parses it when the user has the panel open.
    */
+  /** Where the loaded ELF file puts what; null while no such file is known. */
+  const [memoryParts, setMemoryParts] = useState<Part[] | null>(null);
   const [debugSnapshotRaw, setDebugSnapshotRaw] = useState<string | null>(
     null,
   );
@@ -247,6 +250,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     resetSessionOutput();
     setRttAvailable(null);
     setDebugSnapshotRaw(null);
+    setMemoryParts(null);
     setGpio(undefined);
     clearWarnings();
     setWarning(null);
@@ -278,6 +282,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           clearCapture();
           clearPendingDrives();
           setRecordingBoard(board);
+          setDebugSnapshotRaw(null);
+          setMemoryParts(null);
           setInputCaps(undefined);
           dispatchRecording(initialRecording());
           send({ type: "init", board });
@@ -331,6 +337,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
             dispatchScenario({ type: "load" });
           }
           loadKindRef.current = null;
+          setMemoryParts(lastGoodLoadRef.current && elfParts(lastGoodLoadRef.current.data));
           setRttAvailable(event.rtt);
           loadingRef.current = false;
           setLoading(false);
@@ -385,6 +392,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           setTick(event.tick);
           setError(null);
           setDebugSnapshotRaw(null);
+          setMemoryParts(lastGoodLoadRef.current && elfParts(lastGoodLoadRef.current.data));
           dispatchScenario({ type: "load" });
           pendingRestoreRef.current?.resolve({ firmware: event.firmware, tick: event.tick });
           pendingRestoreRef.current = null;
@@ -588,6 +596,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     // so the DebugDrawer never renders a stale envelope while the new ELF
     // is loading. A fresh envelope arrives right after `load_done` when a
     // subscription is active (see the worker's load_elf handler).
+    setMemoryParts(null);
     setDebugSnapshotRaw(null);
     // UI-6: drop the previous firmware's GPIO snapshot immediately so the
     // BoardRenderer never paints stale pin state during the load window.
@@ -876,6 +885,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     step,
     setTargetSpeed,
     debugSnapshotRaw,
+    memoryParts,
     subscribeDebugSnapshot,
     unsubscribeDebugSnapshot,
     requestDebugSnapshot,

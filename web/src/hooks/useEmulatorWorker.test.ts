@@ -1089,6 +1089,25 @@ describe("useEmulatorWorker", () => {
     });
   });
 
+  it("forgets the memory layout as soon as the firmware or the board changes", () => {
+    const { result, rerender } = renderHook(({ board }) => useEmulatorWorker(board), { initialProps: { board: "pico" as Board } });
+    const start = () => {
+      simulateEvent({ type: "ready" });
+      simulateEvent({ type: "init_done", sysClkHz: 125_000_000, inputs: emptyInputs });
+    };
+    start();
+    act(() => result.current.loadElf(new Uint8Array([1])));
+    simulateEvent({ type: "load_done", rtt: false });
+    expect(result.current.memoryParts).toEqual([]);
+    act(() => result.current.loadElf(new Uint8Array([2])));
+    expect(result.current.memoryParts).toBeNull();
+    simulateEvent({ type: "load_done", rtt: false });
+    expect(result.current.memoryParts).toEqual([]);
+    rerender({ board: "pico2" });
+    simulateEvent({ type: "ready" });
+    expect(result.current.memoryParts).toBeNull();
+  });
+
   it("resets debugSnapshotRaw to null on loadElf (stale envelope guard)", () => {
     // UI-5 follow-up: the previous firmware's snapshot is stale the
     // moment we load a new one — the hook must drop it before the worker
