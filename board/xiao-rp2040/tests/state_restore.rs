@@ -31,7 +31,7 @@ fn xiao_host_inputs_survive_restore() {
 fn circuit_is_not_serialized() {
     let mut board = XiaoRp2040System::new();
     board
-        .load_circuit(&mimop_components::gpio::graph::CircuitGraph {
+        .load_components(&mimop_components::gpio::graph::GpioWiring {
             devices: vec![],
             connections: vec![],
         })

@@ -408,7 +408,7 @@ function Workbench({
               ledMask={emu.ledMask}
               gpio={emu.gpio}
             />
-            <ConnectedComponents board={board} devices={emu.busDevices.devices} config={emu.bootConfig} canvas={emu.canvas} input={boardInput} running={emu.running}
+            <ConnectedComponents gpio={emu.gpio} board={board} devices={emu.busDevices.devices} config={emu.bootConfig} canvas={emu.canvas} input={boardInput} running={emu.running}
               layout={{at:arrangement.at, id:opened?.sample?.id ?? incomingShare?.sample}}/>
           </BoardViewport>
         </section>

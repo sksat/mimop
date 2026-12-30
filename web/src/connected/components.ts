@@ -3,7 +3,7 @@ import type { Board } from "../wasm";
 import { headerPins, isRp, type HeaderPin } from "./boardPins";
 import { componentExamples, isControl } from "./specs";
 
-export type ComponentId = "button" | "joystick" | "st7789" | "w25q16" | "eeprom";
+export type ComponentId = "led" | "button" | "joystick" | "st7789" | "w25q16" | "eeprom";
 interface Option { value: string; label: string }
 export interface ComponentKind {
   id: ComponentId;
@@ -23,6 +23,7 @@ const ADDRESSES = Array.from({ length: 8 }, (_, i) => `0x5${i}`);
 
 const KINDS: ComponentKind[] = [
   { id: "button", title: "Push button", detail: "Drives one pin while you press it", signals: ["pin"], options: [NAME, ACTIVE] },
+  { id: "led", title: "LED", detail: "Lights when the pin is high", signals: ["pin"], options: [NAME] },
   { id: "joystick", title: "5-way joystick", detail: "Four directions and a center press, one pin each",
     signals: ["up", "down", "left", "right", "press"], options: [NAME, ACTIVE] },
   { id: "st7789", title: "Color display", detail: "ST7789, 240 × 240 pixels, SPI", signals: ["sck", "mosi", "dc", "cs", "rst", "bl"], options: [] },
@@ -41,7 +42,7 @@ export const kindOf = (spec: string): ComponentKind | undefined => {
 /** The components that work on this board. */
 export function componentKinds(board: Board): ComponentKind[] {
   const chips = new Set(componentExamples(board).map(spec => kindOf(spec)?.id));
-  return KINDS.filter(({ id }) => id === "button" || id === "joystick" || (chips.has(id) && !(id === "eeprom" && isRp(board))));
+  return KINDS.filter(({ id }) => id === "led" || id === "button" || id === "joystick" || (chips.has(id) && !(id === "eeprom" && isRp(board))));
 }
 
 const BUS = new Set(["sck", "mosi", "miso", "scl", "sda"]);
@@ -63,6 +64,7 @@ export function componentTitle(spec: string) {
 function pinUses(pins: HeaderPin[], specs: string[]) {
   const uses = new Map<string, Use>();
   for (const spec of specs) {
+    if (kindOf(spec)?.id === "led") continue;
     for (const [signal, token] of fieldsOf(spec).fields) {
       if (!KINDS.some(({ signals }) => signals.includes(signal))) continue;
       const name = token.toUpperCase().replace(/^GPIO/, "GP");
@@ -89,12 +91,12 @@ export function draftComponent(kind: ComponentKind, board: Board, specs: string[
   const arduino = ({ aliases }: HeaderPin) => aliases.some(alias => /^[AD]\d+$/.test(alias));
   const header = headerPins(board).filter(({ gpio }) => gpio === undefined || !buttons.includes(gpio))
     .sort((a, b) => Number(arduino(b)) - Number(arduino(a)));
-  const uses = pinUses(header, specs);
+  const uses = pinUses(header, kind.id === "led" ? [] : specs);
   const control = kind.signals.every(signal => !BUS.has(signal));
   const shared = (signal: string, name: string) => BUS.has(signal) && uses.get(name)?.signal === signal;
   const free = (signal: string, name: string) => !uses.has(name) || shared(signal, name);
   const fits = (signal: string, { gpio }: HeaderPin) =>
-    control ? gpio !== undefined && canDrive(gpio) : !isRp(board) || !BUS.has(signal) || rpBlock(signal, gpio!) !== undefined;
+    control ? gpio !== undefined && (kind.id === "led" || canDrive(gpio)) : !isRp(board) || !BUS.has(signal) || rpBlock(signal, gpio!) !== undefined;
   const pins = Object.fromEntries(kind.signals.map(signal => [signal, header.filter(pin => fits(signal, pin)).map(({ name, aliases }): PinChoice => ({
     name,
     label: aliases.length ? `${name} (${aliases.join(", ")})` : name,

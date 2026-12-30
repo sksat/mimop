@@ -1,6 +1,6 @@
 import type { Board } from "../wasm";
 
-export const isControl = (spec: string) => /^(button|joystick),/.test(spec);
+export const isControl = (spec: string) => /^(led|button|joystick),/.test(spec);
 export const MAX_CONTROLS = 8;
 export const MAX_BUS_DEVICES = 8;
 export const MAX_SPEC_LENGTH = 128;
@@ -28,6 +28,7 @@ export function componentExamples(board: Board): string[] {
         "24c02@0x50,scl=GP7,sda=GP6",
         "joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A",
         "button,pin=GP7,name=B",
+        "led,pin=GP2,name=D",
       ];
     case "nucleo-f411re":
     case "nucleo-l476rg":

@@ -31,8 +31,8 @@ for the architecture and lists the remaining work per phase in §14.
 | `core/` | Scheduler, bus and board interfaces that all chips share |
 | `soc/` | One emulator per chip, plus what the RP and STM32 families share |
 | `board/` | One crate per board: wiring, LEDs, buttons |
-| `components/` | Peripherals used by several chips, and SPI/I2C devices |
-| `components/`, `record/`, `coverage/`, `scenario/` | Pin connections, timed inputs and recordings, coverage and profiles, Rust and TypeScript scenarios |
+| `components/` | External components and pin connections |
+| `record/`, `coverage/`, `scenario/` | Timed inputs and recordings, coverage and profiles, Rust and TypeScript scenarios |
 | `mimop/` | The Rust library, project loader and `mimop` command |
 | `web/` | The browser version; `web/bindings/` is its WebAssembly crate |
 | `testkit/`, `perf/` | Test helpers, performance measurements |

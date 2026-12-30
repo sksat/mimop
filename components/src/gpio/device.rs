@@ -1,7 +1,5 @@
-use serde::{Deserialize, Serialize};
-
 /// Type of external device that can be connected to GPIO pins.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeviceType {
     /// LED: observes a GPIO pin output level. Single input port "anode".
     Led,

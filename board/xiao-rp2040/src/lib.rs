@@ -14,8 +14,8 @@ pub use mimop_rp2040 as rp2040;
 mod state;
 
 use mimop_components::gpio::compile::CompileError;
-use mimop_components::gpio::graph::CircuitGraph;
-use mimop_components::gpio::runtime::{ExternalCircuit, RuntimeError};
+use mimop_components::gpio::graph::GpioWiring;
+use mimop_components::gpio::runtime::{GpioComponents, RuntimeError};
 use mimop_rp2040::board::{BoardMeta, PinFunction, PinMapping};
 use mimop_rp2040::system::Rp2040System;
 
@@ -101,24 +101,24 @@ impl BoardMeta for XiaoRp2040Meta {
 
 /// Error from circuit-related operations on XiaoRp2040System.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum XiaoRp2040CircuitError {
+pub enum XiaoRp2040ComponentError {
     /// No circuit is currently loaded.
-    NoCircuitLoaded,
+    NoComponents,
     /// Circuit compilation failed.
     Compile(CompileError),
     /// Runtime operation failed on the loaded circuit.
     Runtime(RuntimeError),
 }
 
-impl From<CompileError> for XiaoRp2040CircuitError {
+impl From<CompileError> for XiaoRp2040ComponentError {
     fn from(e: CompileError) -> Self {
-        XiaoRp2040CircuitError::Compile(e)
+        XiaoRp2040ComponentError::Compile(e)
     }
 }
 
-impl From<RuntimeError> for XiaoRp2040CircuitError {
+impl From<RuntimeError> for XiaoRp2040ComponentError {
     fn from(e: RuntimeError) -> Self {
-        XiaoRp2040CircuitError::Runtime(e)
+        XiaoRp2040ComponentError::Runtime(e)
     }
 }
 
@@ -134,7 +134,7 @@ impl From<RuntimeError> for XiaoRp2040CircuitError {
 pub struct XiaoRp2040System {
     system: Rp2040System,
     bootsel_pressed: bool,
-    circuit: Option<ExternalCircuit>,
+    circuit: Option<GpioComponents>,
     host_drive: mimop_core::board_io::GpioDrive,
     host_adc: [Option<u32>; 4],
     button_labels: Vec<(String, usize)>,
@@ -237,8 +237,8 @@ impl XiaoRp2040System {
     ///
     /// On success, replaces any previously loaded circuit.
     /// On failure, the previous circuit (if any) is preserved.
-    pub fn load_circuit(&mut self, graph: &CircuitGraph) -> Result<(), XiaoRp2040CircuitError> {
-        let mut circuit = ExternalCircuit::new(graph)?;
+    pub fn load_components(&mut self, graph: &GpioWiring) -> Result<(), XiaoRp2040ComponentError> {
+        let mut circuit = GpioComponents::new(graph)?;
         let input = circuit.compute_gpio_input();
         self.system.set_circuit_gpio_input(input);
         circuit.propagate_output(u64::from(self.system.pin_levels()));
@@ -256,18 +256,18 @@ impl XiaoRp2040System {
     }
 
     /// Unload the current external circuit, resetting circuit GPIO input to 0.
-    pub fn unload_circuit(&mut self) {
+    pub fn unload_components(&mut self) {
         self.circuit = None;
         self.button_labels.clear();
         self.system.set_circuit_gpio_input(0);
     }
 
     /// Press a button in the external circuit.
-    pub fn press_button(&mut self, device_index: usize) -> Result<(), XiaoRp2040CircuitError> {
+    pub fn press_button(&mut self, device_index: usize) -> Result<(), XiaoRp2040ComponentError> {
         let circuit = self
             .circuit
             .as_mut()
-            .ok_or(XiaoRp2040CircuitError::NoCircuitLoaded)?;
+            .ok_or(XiaoRp2040ComponentError::NoComponents)?;
         circuit.set_button(device_index, true)?;
         self.system
             .set_circuit_gpio_input(circuit.compute_gpio_input());
@@ -275,11 +275,11 @@ impl XiaoRp2040System {
     }
 
     /// Release a button in the external circuit.
-    pub fn release_button(&mut self, device_index: usize) -> Result<(), XiaoRp2040CircuitError> {
+    pub fn release_button(&mut self, device_index: usize) -> Result<(), XiaoRp2040ComponentError> {
         let circuit = self
             .circuit
             .as_mut()
-            .ok_or(XiaoRp2040CircuitError::NoCircuitLoaded)?;
+            .ok_or(XiaoRp2040ComponentError::NoComponents)?;
         circuit.set_button(device_index, false)?;
         self.system
             .set_circuit_gpio_input(circuit.compute_gpio_input());
@@ -287,7 +287,7 @@ impl XiaoRp2040System {
     }
 
     /// Read-only access to the external circuit, if loaded.
-    pub fn circuit(&self) -> Option<&ExternalCircuit> {
+    pub fn components(&self) -> Option<&GpioComponents> {
         self.circuit.as_ref()
     }
 
@@ -858,7 +858,7 @@ mod board_io_detail_tests {
     #[test]
     fn run_pin_reset_restarts_execution_and_preserves_host_drive() {
         use mimop_components::gpio::device::DeviceType;
-        use mimop_components::gpio::graph::{CircuitGraph, Connection, DeviceInstance};
+        use mimop_components::gpio::graph::{Connection, DeviceInstance, GpioWiring};
         let mut board = XiaoRp2040System::new();
         board
             .soc_mut()
@@ -872,7 +872,7 @@ mod board_io_detail_tests {
         board.drive_gpio(2, Some(true)).unwrap();
         board.set_bootsel(true);
         board
-            .load_circuit(&CircuitGraph {
+            .load_components(&GpioWiring {
                 devices: vec![DeviceInstance {
                     device_type: DeviceType::PushButton,
                     label: "key".into(),

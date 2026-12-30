@@ -219,7 +219,7 @@ impl SpiNor {
     }
     /// Shift most-significant-bit-first transfer bits through the selected flash.
     /// In continuous mode the flash samples its saved lane width even if the
-    /// controller switches to one-lane frames, as in RP2040 ROM XIP exit.
+    /// controller switches to one-lane frames during XIP exit.
     #[inline]
     pub fn shift(
         &mut self,

@@ -1,23 +1,21 @@
-use serde::{Deserialize, Serialize};
-
 use crate::gpio::device::{DeviceType, PortDirection};
 
 /// A device instance placed in the circuit.
 ///
-/// The device's identity within a [`CircuitGraph`] is its index in the
+/// The device's identity within a [`GpioWiring`] is its index in the
 /// `devices` Vec.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct DeviceInstance {
     pub device_type: DeviceType,
     pub label: String,
 }
 
 /// A connection between a GPIO pin and a device port.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct Connection {
     /// GPIO pin number (0-29).
     pub gpio: u8,
-    /// Index into [`CircuitGraph::devices`].
+    /// Index into [`GpioWiring::devices`].
     pub device_index: usize,
     /// Port name on the device (must match a [`PortDef`](crate::gpio::device::PortDef) name).
     pub port: String,
@@ -29,13 +27,13 @@ pub struct Connection {
 /// Vec indices as device identity.  It is validated and then compiled
 /// into a [`GpioConnectionTable`](crate::gpio::compile::GpioConnectionTable) for
 /// efficient runtime use.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct CircuitGraph {
+#[derive(Debug, Clone, Default)]
+pub struct GpioWiring {
     pub devices: Vec<DeviceInstance>,
     pub connections: Vec<Connection>,
 }
 
-/// Validation error for a [`CircuitGraph`].
+/// Validation error for a [`GpioWiring`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ValidationError {
     /// GPIO pin number is outside the valid range for this SoC.
@@ -56,7 +54,7 @@ pub enum ValidationError {
     },
 }
 
-impl CircuitGraph {
+impl GpioWiring {
     /// Validate the circuit graph with the default GPIO count (30).
     pub fn validate(&self) -> Result<(), Vec<ValidationError>> {
         self.validate_with_gpio_count(crate::gpio::compile::DEFAULT_GPIO_COUNT)
@@ -229,13 +227,13 @@ mod tests {
 
     #[test]
     fn empty_graph_is_valid() {
-        let g = CircuitGraph::default();
+        let g = GpioWiring::default();
         assert!(g.validate().is_ok());
     }
 
     #[test]
     fn single_led_valid() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1")],
             connections: vec![conn(25, 0, "anode")],
         };
@@ -244,7 +242,7 @@ mod tests {
 
     #[test]
     fn single_button_valid() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![button("BTN1")],
             connections: vec![conn(15, 0, "out")],
         };
@@ -253,7 +251,7 @@ mod tests {
 
     #[test]
     fn led_and_button_on_different_pins() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1"), button("BTN1")],
             connections: vec![conn(25, 0, "anode"), conn(15, 1, "out")],
         };
@@ -263,7 +261,7 @@ mod tests {
     #[test]
     fn two_leds_on_same_gpio_valid() {
         // Multiple Input-direction devices on the same GPIO is allowed (fan-out).
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1"), led("LED2")],
             connections: vec![conn(25, 0, "anode"), conn(25, 1, "anode")],
         };
@@ -272,7 +270,7 @@ mod tests {
 
     #[test]
     fn device_with_no_connections_valid() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1")],
             connections: vec![],
         };
@@ -281,7 +279,7 @@ mod tests {
 
     #[test]
     fn gpio_30_out_of_range() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1")],
             connections: vec![conn(30, 0, "anode")],
         };
@@ -291,7 +289,7 @@ mod tests {
 
     #[test]
     fn gpio_255_out_of_range() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1")],
             connections: vec![conn(255, 0, "anode")],
         };
@@ -301,7 +299,7 @@ mod tests {
 
     #[test]
     fn device_index_out_of_range() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1")],
             connections: vec![conn(25, 5, "anode")],
         };
@@ -311,7 +309,7 @@ mod tests {
 
     #[test]
     fn port_not_found_wrong_name() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1")],
             connections: vec![conn(25, 0, "cathode")],
         };
@@ -325,7 +323,7 @@ mod tests {
     #[test]
     fn port_not_found_wrong_device_type() {
         // LED has "anode", not "out"
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1")],
             connections: vec![conn(25, 0, "out")],
         };
@@ -338,7 +336,7 @@ mod tests {
 
     #[test]
     fn driver_conflict_two_buttons_same_gpio() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![button("BTN1"), button("BTN2")],
             connections: vec![conn(15, 0, "out"), conn(15, 1, "out")],
         };
@@ -349,7 +347,7 @@ mod tests {
     #[test]
     fn led_and_button_same_gpio_no_driver_conflict() {
         // LED is Input, button is Output — no driver conflict.
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1"), button("BTN1")],
             connections: vec![conn(15, 0, "anode"), conn(15, 1, "out")],
         };
@@ -359,7 +357,7 @@ mod tests {
     #[test]
     fn duplicate_port_connection() {
         // Same device port connected to two different GPIOs.
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1")],
             connections: vec![conn(25, 0, "anode"), conn(26, 0, "anode")],
         };
@@ -372,7 +370,7 @@ mod tests {
 
     #[test]
     fn exact_duplicate_connection() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![button("BTN1")],
             connections: vec![conn(15, 0, "out"), conn(15, 0, "out")],
         };
@@ -393,7 +391,7 @@ mod tests {
     #[test]
     fn exact_duplicate_reported_once() {
         // Three identical connections → one DuplicateConnection error
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1")],
             connections: vec![
                 conn(25, 0, "anode"),
@@ -411,7 +409,7 @@ mod tests {
 
     #[test]
     fn three_way_driver_conflict_reported_once() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![button("B1"), button("B2"), button("B3")],
             connections: vec![conn(15, 0, "out"), conn(15, 1, "out"), conn(15, 2, "out")],
         };
@@ -426,7 +424,7 @@ mod tests {
     #[test]
     fn invalid_port_not_reported_as_duplicate() {
         // Two connections with a nonexistent port: only PortNotFound, not DuplicatePortConnection.
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1")],
             connections: vec![conn(25, 0, "bogus"), conn(26, 0, "bogus")],
         };
@@ -445,7 +443,7 @@ mod tests {
     #[test]
     fn duplicate_bad_connections_report_once() {
         // Same bad connection twice → each structural error reported once.
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1")],
             connections: vec![conn(30, 5, "anode"), conn(30, 5, "anode")],
         };
@@ -464,7 +462,7 @@ mod tests {
 
     #[test]
     fn multiple_errors_reported() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1")],
             connections: vec![
                 conn(30, 0, "anode"), // GpioOutOfRange
@@ -477,22 +475,21 @@ mod tests {
     }
 
     #[test]
-    fn serde_json_roundtrip() {
-        let g = CircuitGraph {
-            devices: vec![led("LED1"), button("BTN1")],
-            connections: vec![conn(25, 0, "anode"), conn(15, 1, "out")],
-        };
-        let json = serde_json::to_string(&g).unwrap();
-        let g2: CircuitGraph = serde_json::from_str(&json).unwrap();
-        assert_eq!(g.devices.len(), g2.devices.len());
-        assert_eq!(g.connections.len(), g2.connections.len());
-        assert_eq!(g2.devices[0].label, "LED1");
-        assert_eq!(g2.connections[1].gpio, 15);
+    fn component_spec_roundtrip() {
+        use crate::component::ComponentSpec;
+        for text in [
+            "led,pin=GP25,name=LED1",
+            "button,pin=GP15,name=BTN1,active=high",
+        ] {
+            let spec = text.parse::<ComponentSpec>().unwrap();
+            assert_eq!(spec.to_string(), text);
+            assert_eq!(spec.to_string().parse::<ComponentSpec>().unwrap(), spec);
+        }
     }
 
     #[test]
     fn gpio_boundary_29_valid() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1")],
             connections: vec![conn(29, 0, "anode")],
         };
@@ -501,7 +498,7 @@ mod tests {
 
     #[test]
     fn gpio_boundary_0_valid() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1")],
             connections: vec![conn(0, 0, "anode")],
         };
@@ -543,14 +540,14 @@ mod proptests {
         )
     }
 
-    fn arb_circuit_graph() -> impl Strategy<Value = CircuitGraph> {
+    fn arb_circuit_graph() -> impl Strategy<Value = GpioWiring> {
         proptest::collection::vec(arb_device_instance(), 0..6).prop_flat_map(|devices| {
             let n = devices.len();
             (
                 Just(devices),
                 proptest::collection::vec(arb_connection(n), 0..8),
             )
-                .prop_map(|(devices, connections)| CircuitGraph {
+                .prop_map(|(devices, connections)| GpioWiring {
                     devices,
                     connections,
                 })

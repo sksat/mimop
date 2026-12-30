@@ -120,10 +120,32 @@ mimop run fw.elf --board pico --timeout 1s \
 A press drives low by default. Append `,active=high` to drive high instead.
 Release stops driving the pin. In a TypeScript scenario, use
 `s.gpio(6).set(false)` to press A and `s.gpio(6).release()` to release it.
-The CLI checks connections only. Use up to eight controls in addition to
+Use up to eight controls (including LEDs) in addition to
 eight bus components. Give each control a unique name of 1–16 ASCII letters,
-digits, underscores or hyphens. Each control needs its own pins, separate
+digits, underscores or hyphens. Each input control needs its own pins, separate
 from bus components and onboard buttons.
+
+An LED observes a pin without driving it. Several LEDs can share a pin.
+The web client shows their live states. Use `--verbose` for final LED and
+button states in the run summary. This example starts with the first
+component pressed. Component indices start at zero and include bus chips.
+
+```sh
+mimop run fw.elf --board pico --timeout 1s --verbose \
+    --component button,pin=GP7,name=B,active=high --press-button 0 \
+    --component led,pin=GP2,name=Status
+```
+
+For the same LED in `mimop.toml`, add the following entry. The LED lights
+when the pin is high. Add `active = "low"` for an active-low LED.
+
+```toml
+[[components]]
+id = "status"
+type = "led"
+name = "Status"
+pins = { pin = "GP2" }
+```
 
 <a id="spi-and-i2c-devices"></a>
 

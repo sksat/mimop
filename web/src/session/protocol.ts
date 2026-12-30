@@ -113,6 +113,8 @@ export interface LedRgb {
  * advertises data the worker cannot produce.
  */
 export interface GpioSnapshot {
+  padLo?: number;
+  padHi?: number;
   pinCount: number;
   outputLo: number;
   outputHi?: number;

@@ -43,7 +43,9 @@ pub(crate) fn save_controls(
     Ok(bytes)
 }
 
-pub(crate) fn restore_controls<B: BoardInput + BoardSignals + ?Sized>(
+pub(crate) fn restore_controls<
+    B: BoardInput + BoardSignals + mimop_core::board::BoardSystem + ?Sized,
+>(
     target: &mut B,
     layout: &str,
 ) -> Result<Vec<ComponentSpec>, String> {

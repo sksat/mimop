@@ -2122,7 +2122,6 @@ dependencies = [
  "postcard",
  "proptest",
  "serde",
- "serde_json",
 ]
 
 [[package]]

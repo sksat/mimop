@@ -237,6 +237,7 @@ impl I2cPort {
     fn target(&mut self) -> Option<&mut I2cDeviceModel> {
         self.devices.get_mut(self.active?)
     }
+    #[inline]
     pub fn start(&mut self) {
         if let Some(d) = self.target() {
             d.start();

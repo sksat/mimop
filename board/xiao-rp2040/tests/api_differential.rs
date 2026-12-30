@@ -1,5 +1,5 @@
 use mimop_components::gpio::device::DeviceType;
-use mimop_components::gpio::graph::{CircuitGraph, Connection, DeviceInstance};
+use mimop_components::gpio::graph::{Connection, DeviceInstance, GpioWiring};
 use mimop_core::board_io::BoardInput;
 use mimop_core::debug::DebugTarget;
 use mimop_testkit::board_diff::{self, Config, Op};
@@ -26,8 +26,8 @@ enum Ext {
     TriggerWatchdog,
 }
 
-fn graph() -> CircuitGraph {
-    CircuitGraph {
+fn graph() -> GpioWiring {
+    GpioWiring {
         devices: vec![
             DeviceInstance {
                 device_type: DeviceType::Led,
@@ -56,19 +56,19 @@ fn graph() -> CircuitGraph {
 fn ext(b: &mut XiaoRp2040System, op: &Ext, _: &mut Vec<mimop_core::debug::BreakpointId>, _: bool) {
     match *op {
         Ext::Load => {
-            b.load_circuit(&graph()).unwrap();
+            b.load_components(&graph()).unwrap();
         }
         Ext::Press => {
-            if b.circuit().is_some() {
+            if b.components().is_some() {
                 b.press_button(1).unwrap();
             }
         }
         Ext::Release => {
-            if b.circuit().is_some() {
+            if b.components().is_some() {
                 b.release_button(1).unwrap();
             }
         }
-        Ext::Unload => b.unload_circuit(),
+        Ext::Unload => b.unload_components(),
         Ext::Bootsel(v) => b.set_bootsel(v),
         Ext::RunPin => b.reset().unwrap(),
         Ext::ArmWatchdog {
@@ -93,7 +93,7 @@ fn extra(b: &XiaoRp2040System) -> String {
         "{:?}",
         (
             b.bootsel_pressed(),
-            b.circuit()
+            b.components()
                 .map(|c| (c.led_on(0).unwrap(), format!("{:?}", c.device_state(1)))),
             board_diff::rp2040_watchdog_observation(b.soc())
         )

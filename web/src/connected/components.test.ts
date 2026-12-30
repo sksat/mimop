@@ -87,3 +87,10 @@ describe("pins that the user chooses", () => {
     expect(choose("w25q16", "nucleo-h743zi2", { sck: "PC10", mosi: "PC12", miso: "PC11" }).spec).not.toContain("spi=");
   });
 });
+
+it("lets LEDs observe the same pad without reserving it", () => {
+  const led = add("led", "pico", ["button,pin=GP2,name=A", "led,pin=GP2,name=B"]);
+  expect(led.spec).toBe("led,pin=GP2,name=C");
+  expect(led.error).toBeUndefined();
+  expect(add("button", "pico", ["led,pin=GP7,name=D"]).spec).toBe("button,pin=GP7,name=A");
+});

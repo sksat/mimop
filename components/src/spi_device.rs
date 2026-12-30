@@ -105,7 +105,7 @@ impl SpiDevice for SpiDeviceModel {
     }
 }
 
-/// SoC-local pad keys (port * 16 + pin on STM32).
+/// Pad keys assigned by the controller wiring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpiRoute {
     pub sck: u16,

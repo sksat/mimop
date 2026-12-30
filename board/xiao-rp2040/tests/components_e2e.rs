@@ -1,9 +1,9 @@
 //! External circuit integration tests for XiaoRp2040System.
 
 use mimop_components::gpio::device::DeviceType;
-use mimop_components::gpio::graph::{CircuitGraph, Connection, DeviceInstance};
+use mimop_components::gpio::graph::{Connection, DeviceInstance, GpioWiring};
 use mimop_components::gpio::runtime::DeviceState;
-use mimop_xiao_rp2040::{XiaoRp2040CircuitError, XiaoRp2040System};
+use mimop_xiao_rp2040::{XiaoRp2040ComponentError, XiaoRp2040System};
 
 fn led(label: &str) -> DeviceInstance {
     DeviceInstance {
@@ -27,8 +27,8 @@ fn conn(gpio: u8, device_index: usize, port: &str) -> Connection {
     }
 }
 
-fn led_button_graph() -> CircuitGraph {
-    CircuitGraph {
+fn led_button_graph() -> GpioWiring {
+    GpioWiring {
         devices: vec![led("LED1"), button("BTN1")],
         connections: vec![conn(15, 0, "anode"), conn(10, 1, "out")],
     }
@@ -37,17 +37,17 @@ fn led_button_graph() -> CircuitGraph {
 #[test]
 fn load_circuit_succeeds() {
     let mut sys = XiaoRp2040System::new();
-    assert!(sys.circuit().is_none());
-    sys.load_circuit(&led_button_graph()).unwrap();
-    assert!(sys.circuit().is_some());
+    assert!(sys.components().is_none());
+    sys.load_components(&led_button_graph()).unwrap();
+    assert!(sys.components().is_some());
 }
 
 #[test]
 fn load_circuit_initial_led_sync() {
     let mut sys = XiaoRp2040System::new();
     let graph = led_button_graph();
-    sys.load_circuit(&graph).unwrap();
-    let circuit = sys.circuit().unwrap();
+    sys.load_components(&graph).unwrap();
+    let circuit = sys.components().unwrap();
     assert_eq!(circuit.led_on(0), Ok(false));
 }
 
@@ -61,35 +61,35 @@ fn load_circuit_syncs_led_to_current_gpio_output() {
     sys.soc_mut().write_sio(0x010, 1 << 15);
     sys.step_one();
 
-    let graph = CircuitGraph {
+    let graph = GpioWiring {
         devices: vec![led("LED1")],
         connections: vec![conn(15, 0, "anode")],
     };
-    sys.load_circuit(&graph).unwrap();
+    sys.load_components(&graph).unwrap();
 
     assert_eq!(
-        sys.circuit().unwrap().led_on(0),
+        sys.components().unwrap().led_on(0),
         Ok(true),
-        "LED should sync to current GPIO output on load_circuit()"
+        "LED should sync to current GPIO output on load_components()"
     );
 }
 
 #[test]
 fn unload_circuit_clears() {
     let mut sys = XiaoRp2040System::new();
-    sys.load_circuit(&led_button_graph()).unwrap();
-    sys.unload_circuit();
-    assert!(sys.circuit().is_none());
+    sys.load_components(&led_button_graph()).unwrap();
+    sys.unload_components();
+    assert!(sys.components().is_none());
 }
 
 #[test]
 fn unload_circuit_resets_gpio_input() {
     let mut sys = XiaoRp2040System::new();
     let graph = led_button_graph();
-    sys.load_circuit(&graph).unwrap();
+    sys.load_components(&graph).unwrap();
     sys.press_button(1).unwrap();
     assert_ne!(sys.soc().pin_levels() & (1 << 10), 0);
-    sys.unload_circuit();
+    sys.unload_components();
     sys.step_one();
     assert_eq!(sys.soc().pin_levels() & (1 << 10), 0);
 }
@@ -97,7 +97,7 @@ fn unload_circuit_resets_gpio_input() {
 #[test]
 fn press_button_propagates_to_soc() {
     let mut sys = XiaoRp2040System::new();
-    sys.load_circuit(&led_button_graph()).unwrap();
+    sys.load_components(&led_button_graph()).unwrap();
     sys.press_button(1).unwrap();
     assert_ne!(sys.soc().pin_levels() & (1 << 10), 0);
 }
@@ -105,7 +105,7 @@ fn press_button_propagates_to_soc() {
 #[test]
 fn release_button_clears_soc_input() {
     let mut sys = XiaoRp2040System::new();
-    sys.load_circuit(&led_button_graph()).unwrap();
+    sys.load_components(&led_button_graph()).unwrap();
     sys.press_button(1).unwrap();
     sys.release_button(1).unwrap();
     assert_eq!(sys.soc().pin_levels() & (1 << 10), 0);
@@ -114,11 +114,11 @@ fn release_button_clears_soc_input() {
 #[test]
 fn button_press_mid_run_affects_gpio_input() {
     let mut sys = XiaoRp2040System::new();
-    let graph = CircuitGraph {
+    let graph = GpioWiring {
         devices: vec![button("BTN1")],
         connections: vec![conn(10, 0, "out")],
     };
-    sys.load_circuit(&graph).unwrap();
+    sys.load_components(&graph).unwrap();
 
     sys.run_until(mimop_core::time::Tick(5));
     assert_eq!(sys.soc().pin_levels() & (1 << 10), 0);
@@ -136,38 +136,38 @@ fn button_press_mid_run_affects_gpio_input() {
 #[test]
 fn step_one_propagates_output_to_circuit_leds() {
     let mut sys = XiaoRp2040System::new();
-    let graph = CircuitGraph {
+    let graph = GpioWiring {
         devices: vec![led("LED1")],
         connections: vec![conn(15, 0, "anode")],
     };
-    sys.load_circuit(&graph).unwrap();
+    sys.load_components(&graph).unwrap();
 
     sys.soc_mut().write_io_bank0(0x40014000 + 15 * 8 + 4, 5);
     sys.soc_mut().write_sio(0x020, 1 << 15);
     sys.soc_mut().write_sio(0x010, 1 << 15);
     sys.step_one();
 
-    assert_eq!(sys.circuit().unwrap().led_on(0), Ok(true));
+    assert_eq!(sys.components().unwrap().led_on(0), Ok(true));
 }
 
 #[test]
 fn step_one_led_turns_off_when_gpio_goes_low() {
     let mut sys = XiaoRp2040System::new();
-    let graph = CircuitGraph {
+    let graph = GpioWiring {
         devices: vec![led("LED1")],
         connections: vec![conn(15, 0, "anode")],
     };
-    sys.load_circuit(&graph).unwrap();
+    sys.load_components(&graph).unwrap();
 
     sys.soc_mut().write_io_bank0(0x40014000 + 15 * 8 + 4, 5);
     sys.soc_mut().write_sio(0x020, 1 << 15);
     sys.soc_mut().write_sio(0x010, 1 << 15);
     sys.step_one();
-    assert_eq!(sys.circuit().unwrap().led_on(0), Ok(true));
+    assert_eq!(sys.components().unwrap().led_on(0), Ok(true));
 
     sys.soc_mut().write_sio(0x010, 0);
     sys.step_one();
-    assert_eq!(sys.circuit().unwrap().led_on(0), Ok(false));
+    assert_eq!(sys.components().unwrap().led_on(0), Ok(false));
 }
 
 #[test]
@@ -175,7 +175,7 @@ fn press_button_no_circuit_returns_error() {
     let mut sys = XiaoRp2040System::new();
     assert_eq!(
         sys.press_button(0),
-        Err(XiaoRp2040CircuitError::NoCircuitLoaded)
+        Err(XiaoRp2040ComponentError::NoComponents)
     );
 }
 
@@ -184,66 +184,66 @@ fn release_button_no_circuit_returns_error() {
     let mut sys = XiaoRp2040System::new();
     assert_eq!(
         sys.release_button(0),
-        Err(XiaoRp2040CircuitError::NoCircuitLoaded)
+        Err(XiaoRp2040ComponentError::NoComponents)
     );
 }
 
 #[test]
 fn press_button_wrong_type_returns_error() {
     let mut sys = XiaoRp2040System::new();
-    sys.load_circuit(&led_button_graph()).unwrap();
+    sys.load_components(&led_button_graph()).unwrap();
     assert!(matches!(
         sys.press_button(0),
-        Err(XiaoRp2040CircuitError::Runtime(_))
+        Err(XiaoRp2040ComponentError::Runtime(_))
     ));
 }
 
 #[test]
 fn load_circuit_invalid_graph_returns_error() {
     let mut sys = XiaoRp2040System::new();
-    let graph = CircuitGraph {
+    let graph = GpioWiring {
         devices: vec![led("LED1")],
         connections: vec![conn(30, 0, "anode")],
     };
     assert!(matches!(
-        sys.load_circuit(&graph),
-        Err(XiaoRp2040CircuitError::Compile(_))
+        sys.load_components(&graph),
+        Err(XiaoRp2040ComponentError::Compile(_))
     ));
 }
 
 #[test]
 fn load_circuit_replaces_on_success() {
     let mut sys = XiaoRp2040System::new();
-    let graph1 = CircuitGraph {
+    let graph1 = GpioWiring {
         devices: vec![button("BTN1")],
         connections: vec![conn(10, 0, "out")],
     };
-    sys.load_circuit(&graph1).unwrap();
-    assert_eq!(sys.circuit().unwrap().device_count(), 1);
+    sys.load_components(&graph1).unwrap();
+    assert_eq!(sys.components().unwrap().device_count(), 1);
 
-    let graph2 = CircuitGraph {
+    let graph2 = GpioWiring {
         devices: vec![led("LED1"), button("BTN2")],
         connections: vec![conn(15, 0, "anode"), conn(20, 1, "out")],
     };
-    sys.load_circuit(&graph2).unwrap();
-    assert_eq!(sys.circuit().unwrap().device_count(), 2);
+    sys.load_components(&graph2).unwrap();
+    assert_eq!(sys.components().unwrap().device_count(), 2);
 }
 
 #[test]
 fn load_circuit_preserves_on_failure() {
     let mut sys = XiaoRp2040System::new();
-    let graph1 = CircuitGraph {
+    let graph1 = GpioWiring {
         devices: vec![button("BTN1")],
         connections: vec![conn(10, 0, "out")],
     };
-    sys.load_circuit(&graph1).unwrap();
+    sys.load_components(&graph1).unwrap();
 
-    let bad_graph = CircuitGraph {
+    let bad_graph = GpioWiring {
         devices: vec![led("LED1")],
         connections: vec![conn(30, 0, "anode")],
     };
-    assert!(sys.load_circuit(&bad_graph).is_err());
-    assert_eq!(sys.circuit().unwrap().device_count(), 1);
+    assert!(sys.load_components(&bad_graph).is_err());
+    assert_eq!(sys.components().unwrap().device_count(), 1);
 }
 
 #[test]
@@ -261,15 +261,15 @@ fn no_circuit_run_until_works() {
 #[test]
 fn run_until_with_observer_sees_system() {
     let mut sys = XiaoRp2040System::new();
-    let graph = CircuitGraph {
+    let graph = GpioWiring {
         devices: vec![led("LED1")],
         connections: vec![conn(15, 0, "anode")],
     };
-    sys.load_circuit(&graph).unwrap();
+    sys.load_components(&graph).unwrap();
 
     let mut observed = false;
     sys.run_until_with(mimop_core::time::Tick(3), |xiao| {
-        assert!(xiao.circuit().is_some());
+        assert!(xiao.components().is_some());
         observed = true;
     });
     assert!(observed);
@@ -281,10 +281,10 @@ fn unload_circuit_preserves_external_gpio() {
     sys.set_gpio_input(1 << 0); // external layer: GPIO0
 
     let graph = led_button_graph();
-    sys.load_circuit(&graph).unwrap();
+    sys.load_components(&graph).unwrap();
     sys.press_button(1).unwrap(); // circuit layer: GPIO10
 
-    sys.unload_circuit();
+    sys.unload_components();
 
     let levels = sys.soc().pin_levels();
     assert_ne!(levels & (1 << 0), 0, "external layer preserved");
@@ -294,8 +294,8 @@ fn unload_circuit_preserves_external_gpio() {
 #[test]
 fn circuit_device_state_accessible() {
     let mut sys = XiaoRp2040System::new();
-    sys.load_circuit(&led_button_graph()).unwrap();
-    let circuit = sys.circuit().unwrap();
+    sys.load_components(&led_button_graph()).unwrap();
+    let circuit = sys.components().unwrap();
     assert_eq!(
         circuit.device_state(0),
         Some(&DeviceState::Led { on: false })

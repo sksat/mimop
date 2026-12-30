@@ -6,7 +6,7 @@
 use std::sync::LazyLock;
 
 use mimop_components::gpio::device::DeviceType;
-use mimop_components::gpio::graph::{CircuitGraph, Connection, DeviceInstance};
+use mimop_components::gpio::graph::{Connection, DeviceInstance, GpioWiring};
 use mimop_core::time::Tick;
 use mimop_pico::PicoSystem;
 
@@ -59,14 +59,14 @@ fn blink_firmware_lights_external_led_on_gpio25() {
 
     let mut sys = PicoSystem::new();
 
-    let graph = CircuitGraph {
+    let graph = GpioWiring {
         devices: vec![led("ExtLED25")],
         connections: vec![conn(25, 0, "anode")],
     };
-    sys.load_circuit(&graph).unwrap();
+    sys.load_components(&graph).unwrap();
 
     // LED should be off before firmware runs
-    assert_eq!(sys.circuit().unwrap().led_on(0), Ok(false));
+    assert_eq!(sys.components().unwrap().led_on(0), Ok(false));
 
     sys.soc_mut().load_elf(elf_data).unwrap();
     sys.run_until(Tick(500));
@@ -78,7 +78,7 @@ fn blink_firmware_lights_external_led_on_gpio25() {
         sys.soc().halt_reason()
     );
     assert_eq!(
-        sys.circuit().unwrap().led_on(0),
+        sys.components().unwrap().led_on(0),
         Ok(true),
         "external LED on GPIO25 should be on after blink firmware"
     );
@@ -102,7 +102,7 @@ fn multi_gpio_firmware_with_multiple_leds() {
 
     let mut sys = PicoSystem::new();
 
-    let graph = CircuitGraph {
+    let graph = GpioWiring {
         devices: vec![led("LED_GP0"), led("LED_GP2"), led("LED_GP25")],
         connections: vec![
             conn(0, 0, "anode"),
@@ -110,7 +110,7 @@ fn multi_gpio_firmware_with_multiple_leds() {
             conn(25, 2, "anode"),
         ],
     };
-    sys.load_circuit(&graph).unwrap();
+    sys.load_components(&graph).unwrap();
 
     sys.soc_mut().load_elf(&elf_data).unwrap();
     sys.run_until(Tick(1000));
@@ -121,7 +121,7 @@ fn multi_gpio_firmware_with_multiple_leds() {
         sys.soc().halt_reason()
     );
 
-    let circuit = sys.circuit().unwrap();
+    let circuit = sys.components().unwrap();
     // GPIO0 = 0 (set then cleared) → LED off
     assert_eq!(
         circuit.led_on(0),
@@ -154,11 +154,11 @@ fn button_press_visible_to_firmware_via_uart() {
 
     let mut sys = PicoSystem::new();
 
-    let graph = CircuitGraph {
+    let graph = GpioWiring {
         devices: vec![button("BTN_GP0")],
         connections: vec![conn(0, 0, "out")],
     };
-    sys.load_circuit(&graph).unwrap();
+    sys.load_components(&graph).unwrap();
 
     sys.press_button(0).unwrap();
 
@@ -199,11 +199,11 @@ fn button_not_pressed_firmware_sees_zero() {
     let mut sys = PicoSystem::new();
 
     // Attach button on GPIO0 but do NOT press
-    let graph = CircuitGraph {
+    let graph = GpioWiring {
         devices: vec![button("BTN_GP0")],
         connections: vec![conn(0, 0, "out")],
     };
-    sys.load_circuit(&graph).unwrap();
+    sys.load_components(&graph).unwrap();
 
     sys.soc_mut().load_elf(&elf_data).unwrap();
     sys.run_until(Tick(1_000_000));
@@ -240,11 +240,11 @@ fn button_and_led_circuit_with_firmware() {
 
     let mut sys = PicoSystem::new();
 
-    let graph = CircuitGraph {
+    let graph = GpioWiring {
         devices: vec![button("BTN"), led("ExtLED")],
         connections: vec![conn(0, 0, "out"), conn(25, 1, "anode")],
     };
-    sys.load_circuit(&graph).unwrap();
+    sys.load_components(&graph).unwrap();
 
     sys.press_button(0).unwrap();
 
@@ -261,7 +261,7 @@ fn button_and_led_circuit_with_firmware() {
     // Both onboard LED and external LED on GPIO25 should be on
     assert!(sys.led_on(), "onboard LED should be on");
     assert_eq!(
-        sys.circuit().unwrap().led_on(1),
+        sys.components().unwrap().led_on(1),
         Ok(true),
         "external LED on GPIO25 should be on"
     );
@@ -283,11 +283,11 @@ fn led_on_unused_gpio_stays_off() {
     let mut sys = PicoSystem::new();
 
     // Attach LED on GPIO15 (not used by blink_simple firmware)
-    let graph = CircuitGraph {
+    let graph = GpioWiring {
         devices: vec![led("UnusedLED")],
         connections: vec![conn(15, 0, "anode")],
     };
-    sys.load_circuit(&graph).unwrap();
+    sys.load_components(&graph).unwrap();
 
     sys.soc_mut().load_elf(elf_data).unwrap();
     sys.run_until(Tick(500));
@@ -295,7 +295,7 @@ fn led_on_unused_gpio_stays_off() {
     assert!(!sys.is_halted());
     // LED on GPIO15 should stay off (firmware only touches GPIO25)
     assert_eq!(
-        sys.circuit().unwrap().led_on(0),
+        sys.components().unwrap().led_on(0),
         Ok(false),
         "LED on unused GPIO15 should remain off"
     );

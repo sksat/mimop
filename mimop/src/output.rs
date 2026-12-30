@@ -3,7 +3,8 @@ use mimop_pico2::rp2350::system::{CpuCore, Rp2350System};
 use mimop_rp2040::system::Rp2040System;
 use mimop_stm32g071::system::Stm32g071System;
 
-use crate::run::{CircuitDeviceInfo, DeviceStateSnapshot, RunResult};
+use crate::run::{ComponentInfo, RunResult};
+use mimop_components::gpio::runtime::DeviceState;
 
 /// Print a trace line after each step (RP2040).
 pub fn print_trace_line(sys: &Rp2040System, regs: bool) {
@@ -131,8 +132,8 @@ pub fn print_summary(result: &RunResult) {
             eprintln!("UART{port} TX: {count} bytes");
         }
     }
-    if !result.circuit_devices.is_empty() {
-        print_circuit_devices(&result.circuit_devices);
+    if !result.components.is_empty() {
+        print_components(&result.components);
     }
 }
 
@@ -156,19 +157,19 @@ pub fn print_lockup(result: &RunResult) {
     }
 }
 
-/// Print circuit device states.
-pub fn print_circuit_devices(devices: &[CircuitDeviceInfo]) {
-    eprintln!("Circuit devices:");
+/// Print GPIO component states.
+pub fn print_components(devices: &[ComponentInfo]) {
+    eprintln!("Components:");
     for d in devices {
         let state_str = match &d.state {
-            DeviceStateSnapshot::Led { on } => {
+            DeviceState::Led { on } => {
                 if *on {
                     "on"
                 } else {
                     "off"
                 }
             }
-            DeviceStateSnapshot::PushButton { pressed } => {
+            DeviceState::PushButton { pressed } => {
                 if *pressed {
                     "pressed"
                 } else {

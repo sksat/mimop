@@ -1,5 +1,7 @@
 //! Host controls share the board's GPIO namespace with bus devices.
+use crate::gpio::runtime::DeviceState;
 use mimop_core::{
+    board::BoardSystem,
     board_io::{BoardInput, BoardSignals},
     bus_device::{BusDeviceSpec, MAX_BUS_DEVICES},
 };
@@ -13,6 +15,7 @@ pub const MAX_CONTROLS: usize = 8;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ComponentSpec {
     Bus(BusDeviceSpec),
+    Led(Control),
     Button(Control),
     Joystick(Control),
 }
@@ -29,7 +32,7 @@ impl FromStr for ComponentSpec {
         let mut fields = s.split(',');
         let kind = fields.next().unwrap();
         let keys: &[&str] = match kind {
-            "button" => &["pin"],
+            "button" | "led" => &["pin"],
             "joystick" => &["up", "down", "left", "right", "press"],
             _ => return s.parse().map(Self::Bus),
         };
@@ -48,7 +51,10 @@ impl FromStr for ComponentSpec {
         {
             return Err("expected name=[A-Za-z0-9_-]{1,16}".into());
         }
-        let high = match args.remove("active").unwrap_or("low") {
+        let high = match args
+            .remove("active")
+            .unwrap_or(if kind == "led" { "high" } else { "low" })
+        {
             "high" => true,
             "low" => false,
             _ => return Err("expected active=low or high".into()),
@@ -77,7 +83,9 @@ impl FromStr for ComponentSpec {
             high,
             pins,
         };
-        Ok(if kind == "button" {
+        Ok(if kind == "led" {
+            Self::Led(c)
+        } else if kind == "button" {
             Self::Button(c)
         } else {
             Self::Joystick(c)
@@ -88,6 +96,7 @@ impl fmt::Display for ComponentSpec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (kind, c) = match self {
             Self::Bus(b) => return b.fmt(f),
+            Self::Led(c) => ("led", c),
             Self::Button(c) => ("button", c),
             Self::Joystick(c) => ("joystick", c),
         };
@@ -99,11 +108,15 @@ impl fmt::Display for ComponentSpec {
             f,
             ",name={}{}",
             c.name,
-            if c.high { ",active=high" } else { "" }
+            match (kind, c.high) {
+                ("led", false) => ",active=low",
+                ("led", true) | (_, false) => "",
+                (_, true) => ",active=high",
+            }
         )
     }
 }
-pub fn attach_components<B: BoardInput + BoardSignals + ?Sized>(
+pub fn attach_components<B: BoardInput + BoardSignals + BoardSystem + ?Sized>(
     board: &mut B,
     components: &[ComponentSpec],
 ) -> Result<(), String> {
@@ -136,13 +149,23 @@ pub fn attach_components<B: BoardInput + BoardSignals + ?Sized>(
         }
     }
     for component in components {
-        let (ComponentSpec::Button(c) | ComponentSpec::Joystick(c)) = component else {
+        let (ComponentSpec::Button(c) | ComponentSpec::Joystick(c) | ComponentSpec::Led(c)) =
+            component
+        else {
             continue;
         };
         if !names.insert(&c.name) || caps.buttons.iter().any(|b| b.eq_ignore_ascii_case(&c.name)) {
             return Err(format!("duplicate button or control name {}", c.name));
         }
         for (_, pin) in &c.pins {
+            if matches!(component, ComponentSpec::Led(_)) {
+                // Observers can share a pad with a driver or other LEDs.
+                board
+                    .pin_by_name(pin)
+                    .filter(|&n| n < 64 && n < board.gpio_output_state().pin_count)
+                    .ok_or_else(|| format!("cannot observe {pin}"))?;
+                continue;
+            }
             let n = board
                 .pin_by_name(pin)
                 .filter(|&n| n < 64 && caps.gpio_drive_mask & (1 << n) != 0)
@@ -157,12 +180,42 @@ pub fn attach_components<B: BoardInput + BoardSignals + ?Sized>(
     }
     Ok(())
 }
+impl ComponentSpec {
+    /// Sample an indicator or button at an observation boundary.
+    pub fn gpio_state<B: BoardSignals + BoardSystem + ?Sized>(
+        &self,
+        board: &B,
+    ) -> Option<(&str, DeviceState)> {
+        let (Self::Led(c) | Self::Button(c)) = self else {
+            return None;
+        };
+        let pin = board.pin_by_name(&c.pins.first()?.1)?;
+        let mask = 1u64.checked_shl(pin.into())?;
+        let state = if matches!(self, Self::Led(_)) {
+            let levels = board.gpio_pad_levels().unwrap_or_else(|| {
+                let g = board.gpio_output_state();
+                g.output & g.output_enable
+            });
+            DeviceState::Led {
+                on: (levels & mask != 0) == c.high,
+            }
+        } else {
+            let d = board.external_gpio_drive();
+            DeviceState::PushButton {
+                pressed: d.drive & mask != 0 && (d.level & mask != 0) == c.high,
+            }
+        };
+        Some((&c.name, state))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn controls() {
         for (raw, canonical) in [
+            ("led,name=D,pin=gp2", "led,pin=GP2,name=D"),
             ("button,name=A,pin=gp6,active=low", "button,pin=GP6,name=A"),
             (
                 "joystick,name=B,press=gp6,left=gp2,right=gp5,up=gp3,down=gp4,active=high",

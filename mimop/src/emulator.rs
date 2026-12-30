@@ -364,7 +364,7 @@ impl<B: BoardSystem + BoardControl + BoardInput + BoardSignals + ?Sized> Emulato
         Ok(report)
     }
 }
-impl<B: SaveState + BoardInput + BoardSignals + ?Sized> Emulator<B> {
+impl<B: SaveState + BoardSystem + BoardInput + BoardSignals + ?Sized> Emulator<B> {
     pub fn save_state(&self) -> Result<Vec<u8>, StateError> {
         crate::controls::save_controls(&self.components, self.board.save_state()?)
             .map_err(StateError::Controls)

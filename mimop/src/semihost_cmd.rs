@@ -231,7 +231,6 @@ fn execute(
     timeout: Option<Limit>,
     rtt: RttMode,
     verbose: bool,
-    circuit: Option<&Path>,
     fault_policy: Option<FaultPolicyArg>,
     mmio: Option<MmioPolicyArg>,
     op_limits: Option<OpLimitPolicyArg>,
@@ -270,14 +269,8 @@ fn execute(
     let board_name = board;
     macro_rules! board {
         ($ty:ty) => {{
-            let mut board = <$ty>::with_errata(resolved.as_ref().unwrap().0.clone())
+            let board = <$ty>::with_errata(resolved.as_ref().unwrap().0.clone())
                 .map_err(|e| e.to_string())?;
-            if let Some(path) = circuit {
-                let json = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-                let graph = serde_json::from_str(&json)
-                    .map_err(|e| format!("invalid circuit JSON: {e}"))?;
-                CliBoard::load_circuit(&mut board, &graph)?;
-            }
             drive(
                 board,
                 &data,
@@ -325,7 +318,6 @@ pub fn cmd_test_runner(args: &TestRunnerArgs) -> i32 {
         args.timeout,
         args.rtt,
         args.verbose,
-        None,
         args.fault_policy,
         args.mmio,
         None,
@@ -429,7 +421,6 @@ pub(crate) fn execute_run(args: &RunArgs) -> Result<Outcome, String> {
         args.timeout,
         if args.rtt { RttMode::On } else { RttMode::Off },
         args.verbose,
-        args.circuit.as_deref(),
         args.fault_policy,
         args.mmio,
         args.op_limits,

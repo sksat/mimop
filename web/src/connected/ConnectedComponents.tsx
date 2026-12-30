@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import type { BoardInputProps } from "../components/board/pinInput";
+import type { GpioSnapshot } from "../session/protocol";
+import { readPinState } from "../components/board/pinState";
 import type { Board } from "../wasm";
 import { modulePins, type BusDeviceInfo } from "./busDevices";
 import { isControl } from "./specs";
@@ -18,6 +20,7 @@ export interface ComponentsLayout {
   at: Record<string, { x: number; y: number }>;
 }
 interface Props {
+  gpio?: GpioSnapshot;
   layout?: ComponentsLayout;
   board: Board;
   devices: BusDeviceInfo[];
@@ -27,7 +30,7 @@ interface Props {
   running: boolean;
 }
 
-export function ConnectedComponents({ board, devices, config, canvas, input, running, layout }: Props) {
+export function ConnectedComponents({ gpio, board, devices, config, canvas, input, running, layout }: Props) {
   const held = useRef(new Map<string, number>());
   const drive = useRef(input.onDrive);
   useLayoutEffect(() => {
@@ -114,7 +117,16 @@ export function ConnectedComponents({ board, devices, config, canvas, input, run
     if (isControl(spec)) {
       const values = Object.fromEntries(fields.map((f) => f.split("=")));
       name = values.name;
-      body = control(kind, values);
+      if (kind === "led") {
+        const pin = config.controlPins?.[values.pin];
+        const { out, oe } = readPinState(gpio, pin);
+        const pads = pin !== undefined && pin >= 32 ? gpio?.padHi : gpio?.padLo;
+        const high = pads === undefined || pin === undefined ? out && oe : !!(pads & (1 << (pin % 32)));
+        const on = high !== (values.active === "low");
+        body = <output aria-label={name + " LED"} data-on={on}>{on ? "on" : "off"}</output>;
+      } else {
+        body = control(kind, values);
+      }
     } else if (kind === "st7789" && !screen) {
       // The emulator sends the frames of the first display only.
       screen = true;

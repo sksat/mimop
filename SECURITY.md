@@ -21,7 +21,7 @@ problem. You should get an initial response within two weeks.
 mimop runs untrusted firmware by design, so these are in scope:
 
 - Memory-safety bugs or unbounded resource use in the emulator or the CLI
-  that firmware, an input file (ELF, UF2, Intel HEX, circuit JSON, TOML
+  that firmware, an input file (ELF, UF2, Intel HEX, TOML
   fixtures) or a debugger client can trigger.
 - The network servers the CLI can start (`--gdb`, `--bmp`). They bind to
   `127.0.0.1` only and expect a trusted local debugger; a way to reach them

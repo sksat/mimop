@@ -16,6 +16,11 @@ type='24c02'
 address=0x50
 bus=1
 pins={{sda='PB9',scl='PB8'}}
+[[components]]
+id='status'
+type='led'
+name='D'
+pins={{pin='GP2'}}
 [scenario]
 file='test.ts'
 seed=9"
@@ -36,6 +41,7 @@ seed=9"
         p.components[1].1,
         "24c02@0x50,scl=PB8,sda=PB9,i2c=1".parse().unwrap()
     );
+    assert_eq!(p.components[2].1.to_string(), "led,pin=GP2,name=D");
     assert_eq!(p.positions["main"].x, -50.0);
     assert_eq!(p.positions["key"].y, 2.5);
     let at = p.arrangement();

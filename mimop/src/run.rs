@@ -6,8 +6,7 @@ use crate::limit::{Limit, position};
 use clap::{Args, ValueEnum};
 use mimop_arduino_uno::ArduinoUnoSystem;
 use mimop_blue_pill::BluePillSystem;
-use mimop_components::gpio::graph::CircuitGraph;
-use mimop_components::gpio::runtime::ExternalCircuit;
+use mimop_components::component::ComponentSpec;
 use mimop_core::board::BoardControl as BoardControlTrait;
 use mimop_core::board::BoardSystem as BoardSystemTrait;
 use mimop_core::board::Registers;
@@ -215,16 +214,16 @@ pub struct RunArgs {
     #[arg(long, value_name = "FILE.png")]
     pub screenshot: Option<PathBuf>,
 
-    /// Attach a button, joystick, SPI chip or I2C chip by pin (repeatable).
-    /// Examples include button,pin=GP6,name=A and 24c02@0x50,scl=PB8,sda=PB9.
+    /// Attach an LED, button, joystick, SPI chip or I2C chip by pin (repeatable).
+    /// Examples include led,pin=GP2,name=D, button,pin=GP6,name=A and 24c02@0x50,scl=PB8,sda=PB9.
     /// Add spi=N or i2c=N for ambiguous pins. Saved states include the wiring.
     #[arg(
         long,
         value_name = "SPEC",
         conflicts_with = "load_state",
-        value_parser = clap::value_parser!(mimop_components::component::ComponentSpec)
+        value_parser = clap::value_parser!(ComponentSpec)
     )]
-    pub component: Vec<mimop_components::component::ComponentSpec>,
+    pub component: Vec<ComponentSpec>,
     #[arg(skip)]
     pub project_ids: Vec<String>,
     /// Name and drawing positions of the project, for browsers.
@@ -366,11 +365,7 @@ pub struct RunArgs {
     #[arg(long, value_parser = parse_hex_u32)]
     pub initial_sp: Option<u32>,
 
-    /// External circuit definition file (JSON)
-    #[arg(long)]
-    pub circuit: Option<PathBuf>,
-
-    /// Press a button at startup (device index, can be repeated)
+    /// Press a button at startup (zero-based component index, can be repeated)
     #[arg(long)]
     pub press_button: Vec<usize>,
 
@@ -471,19 +466,12 @@ pub fn parse_hex_u64(s: &str) -> Result<u64, String> {
     u64::from_str_radix(s, 16).map_err(|e| format!("invalid hex value: {}", e))
 }
 
-/// Device state snapshot for CLI output.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DeviceStateSnapshot {
-    Led { on: bool },
-    PushButton { pressed: bool },
-}
-
-/// Final state of a circuit device.
+/// Final state of a GPIO component.
 #[derive(Debug)]
-pub struct CircuitDeviceInfo {
+pub struct ComponentInfo {
     pub index: usize,
     pub label: String,
-    pub state: DeviceStateSnapshot,
+    pub state: mimop_components::gpio::runtime::DeviceState,
 }
 
 /// Result of running firmware.
@@ -496,7 +484,7 @@ pub struct RunResult {
     pub halt_reason: Option<String>,
     pub final_tick: Tick,
     pub registers: Box<dyn Registers>,
-    pub circuit_devices: Vec<CircuitDeviceInfo>,
+    pub components: Vec<ComponentInfo>,
     pub profile: ProfileCounters,
     /// Structured lockup report when the halt was a core lockup.
     pub lockup: Option<LockupReport>,
@@ -504,7 +492,7 @@ pub struct RunResult {
 
 /// CLI-local board abstraction. Extends core BoardSystem + BoardControl
 /// with CLI-specific capabilities. Default implementations handle the
-/// common case (no circuit, no RP2040 SoC access).
+/// common case (no GPIO components, no RP2040 SoC access).
 ///
 /// Exposed as `pub(crate)` so `check.rs` can receive a `Box<dyn CliBoard>`
 /// from [`execute`] and evaluate assertions against the live
@@ -525,21 +513,6 @@ pub(crate) trait CliBoard:
     }
     /// A halted CPU cannot advance timed UART frames; make queued output visible.
     fn flush_uart_on_halt(&mut self) {}
-    /// Optional: load external circuit. Default returns error.
-    fn load_circuit(&mut self, _graph: &CircuitGraph) -> Result<(), String> {
-        Err("circuit not supported for this board".into())
-    }
-
-    /// Optional: press a circuit button. Default returns error.
-    fn press_button(&mut self, _idx: usize) -> Result<(), String> {
-        Err("circuit not supported for this board".into())
-    }
-
-    /// Optional: get loaded circuit reference.
-    fn circuit(&self) -> Option<&ExternalCircuit> {
-        None
-    }
-
     fn set_rp2040_boot_mode(&mut self, _mode: BootMode) -> Result<(), String> {
         Err("--boot rom-flash is not supported for this board".into())
     }
@@ -601,7 +574,7 @@ pub(crate) trait CliBoard:
     /// cannot supply).
     fn collect_result(
         &mut self,
-        circuit_devices: Vec<CircuitDeviceInfo>,
+        components: Vec<ComponentInfo>,
         uart_tx: [Vec<u8>; 8],
     ) -> RunResult {
         let gpio = BoardSystemTrait::gpio_output_state(self);
@@ -614,7 +587,7 @@ pub(crate) trait CliBoard:
             halt_reason: BoardSystemTrait::halt_reason(self).map(|s| s.to_string()),
             final_tick: BoardSystemTrait::current_tick(self),
             registers: BoardSystemTrait::cpu_registers(self),
-            circuit_devices,
+            components,
             profile: self.profile_counters(),
             lockup: BoardSystemTrait::lockup_report(self),
         }
@@ -664,18 +637,6 @@ impl CliBoard for PicoSystem {
                 .map(|item| item.description()),
         )
     }
-    fn load_circuit(&mut self, graph: &CircuitGraph) -> Result<(), String> {
-        PicoSystem::load_circuit(self, graph).map_err(|e| format!("{:?}", e))
-    }
-
-    fn press_button(&mut self, idx: usize) -> Result<(), String> {
-        PicoSystem::press_button(self, idx).map_err(|e| format!("{:?}", e))
-    }
-
-    fn circuit(&self) -> Option<&ExternalCircuit> {
-        PicoSystem::circuit(self)
-    }
-
     fn as_rp2040(&self) -> Option<&Rp2040System> {
         Some(self.soc())
     }
@@ -774,18 +735,6 @@ impl CliBoard for XiaoRp2040System {
                 .map(|item| item.description()),
         )
     }
-    fn load_circuit(&mut self, graph: &CircuitGraph) -> Result<(), String> {
-        XiaoRp2040System::load_circuit(self, graph).map_err(|e| format!("{:?}", e))
-    }
-
-    fn press_button(&mut self, idx: usize) -> Result<(), String> {
-        XiaoRp2040System::press_button(self, idx).map_err(|e| format!("{:?}", e))
-    }
-
-    fn circuit(&self) -> Option<&ExternalCircuit> {
-        XiaoRp2040System::circuit(self)
-    }
-
     fn as_rp2040(&self) -> Option<&Rp2040System> {
         Some(self.soc())
     }
@@ -1413,11 +1362,27 @@ fn wave_schedule(args: &RunArgs, board: &dyn CliBoard) -> Result<InputSchedule, 
         } else {
             InputScript::from_toml(&data)
         };
-        sources.push(
-            parsed
-                .map_err(|e| format!("{}: {e}", path.display()))?
-                .events,
-        );
+        let mut events = parsed
+            .map_err(|e| format!("{}: {e}", path.display()))?
+            .events;
+        for event in &mut events {
+            if let Action::Button { name, pressed } = &event.action
+                && let Some(button) = args.component.iter().find_map(|spec| match spec {
+                    ComponentSpec::Button(c) if c.name == *name => Some(c),
+                    _ => None,
+                })
+            {
+                event.action = Action::Gpio {
+                    pin: PinRef::Name(button.pins[0].1.clone()),
+                    level: match (*pressed, button.high) {
+                        (false, _) => Level::Release,
+                        (true, true) => Level::High,
+                        (true, false) => Level::Low,
+                    },
+                };
+            }
+        }
+        sources.push(events);
     }
     let map = stimulus::StimulusMap::parse(&args.stimulus_map)?;
     for path in &args.stimulus {
@@ -1550,9 +1515,6 @@ pub(crate) fn validate_state_options(args: &RunArgs, check: bool) -> Result<(), 
     #[cfg(feature = "scenario")]
     if args.scenario.is_some() {
         incompatible.push("--scenario");
-    }
-    if args.circuit.is_some() {
-        incompatible.push("--circuit");
     }
     if args.gdb.is_some() {
         incompatible.push("--gdb");
@@ -1913,9 +1875,9 @@ fn execute_inner(
         })?
     };
     if (sys.as_rp2040().is_some() || sys.as_rp2350().is_some())
-        && components.iter().any(
-            |d| matches!(d,mimop_components::component::ComponentSpec::Bus(bus) if !bus.is_spi()),
-        )
+        && components
+            .iter()
+            .any(|d| matches!(d,ComponentSpec::Bus(bus) if !bus.is_spi()))
     {
         return Err(args.component_error(format!(
             "{} does not support --component for I2C",
@@ -1924,7 +1886,7 @@ fn execute_inner(
     }
     if components
         .iter()
-        .any(|d| matches!(d, mimop_components::component::ComponentSpec::Bus(_)))
+        .any(|d| matches!(d, ComponentSpec::Bus(_)))
         && !sys.bus_device_support()
     {
         return Err(
@@ -1956,62 +1918,6 @@ fn execute_inner(
         errata_cmd::print_active(board, config, *set);
     }
 
-    let circuit_graph = if let Some(circuit_path) = &args.circuit {
-        let json = std::fs::read_to_string(circuit_path)
-            .map_err(|e| format!("failed to read {}: {}", circuit_path.display(), e))?;
-        let graph: CircuitGraph =
-            serde_json::from_str(&json).map_err(|e| format!("invalid circuit JSON: {}", e))?;
-        sys.load_circuit(&graph).map_err(|e| {
-            format!(
-                "circuit validation failed in {}: {}",
-                circuit_path.display(),
-                e
-            )
-        })?;
-        if args.verbose {
-            eprintln!(
-                "Circuit loaded: {} devices from {}",
-                sys.circuit().unwrap().device_count(),
-                circuit_path.display()
-            );
-        }
-        Some(graph)
-    } else {
-        None
-    };
-
-    if !args.press_button.is_empty() && args.circuit.is_none() {
-        return Err("--press-button requires --circuit".to_string());
-    }
-
-    let mut pressed_labels = Vec::new();
-    for &btn_idx in &args.press_button {
-        sys.press_button(btn_idx)
-            .map_err(|e| format!("--press-button {}: {}", btn_idx, e))?;
-        if let Some(label) = circuit_graph
-            .as_ref()
-            .and_then(|g| g.devices.get(btn_idx))
-            .map(|d| d.label.clone())
-        {
-            if label.is_empty() {
-                eprintln!(
-                    "warning: --press-button {btn_idx} has an empty circuit label; replay may select another device"
-                );
-            } else if circuit_graph
-                .as_ref()
-                .is_some_and(|g| g.devices.iter().filter(|d| d.label == label).count() > 1)
-            {
-                eprintln!(
-                    "warning: --press-button {btn_idx} has duplicate circuit label {label:?}; replay selects the first device"
-                );
-            }
-            pressed_labels.push(label);
-        }
-        if args.verbose {
-            eprintln!("Button {} pressed", btn_idx);
-        }
-    }
-
     if args.rtt && sys.rtt_capability().is_none() {
         return Err(format!("--rtt is not supported on {}", board_id(board)));
     }
@@ -2025,6 +1931,24 @@ fn execute_inner(
 
     mimop_components::component::attach_components(sys.as_mut(), components)
         .map_err(|e| args.component_error(format!("--component {e}")))?;
+    let mut pressed_labels = Vec::new();
+    for &index in &args.press_button {
+        let Some(ComponentSpec::Button(button)) = components.get(index) else {
+            return Err(format!(
+                "--press-button {index}: expected a button component"
+            ));
+        };
+        let pin = sys
+            .pin_by_name(&button.pins[0].1)
+            .ok_or("missing button pin")?;
+        sys.drive_gpio(pin, Some(button.high))
+            .map_err(|e| format!("--press-button {index}: {e}"))?;
+        pressed_labels.push(button.name.clone());
+        if args.verbose {
+            eprintln!("Button {index} pressed");
+        }
+    }
+
     // Fault policy after loading (a reload must not reset it; RP2350
     // boards keep it across `load_elf` anyway). Boards without fault
     // delivery reject an explicit choice rather than silently ignoring it.
@@ -2065,9 +1989,6 @@ fn execute_inner(
     }
 
     if let Some(gdb_port) = args.gdb {
-        if args.circuit.is_some() {
-            return Err("--gdb and --circuit cannot be used together (GDB mode bypasses board-level circuit propagation)".to_string());
-        }
         if args.rtt {
             return Err("--gdb and --rtt cannot be used together (RTT polling is not supported in GDB server mode)".to_string());
         }
@@ -2090,9 +2011,6 @@ fn execute_inner(
     if let Some(bmp_port) = args.bmp {
         if args.gdb.is_some() {
             return Err("--bmp and --gdb cannot be used together".to_string());
-        }
-        if args.circuit.is_some() {
-            return Err("--bmp and --circuit cannot be used together".to_string());
         }
         if args.rtt {
             return Err("--bmp and --rtt cannot be used together (RTT polling is not supported in BMP server mode)".to_string());
@@ -2242,8 +2160,8 @@ fn execute_inner(
             };
             return Err(format!("interrupted at tick {}", sys.current_tick().0));
         }
-        let circuit_devices = collect_circuit_devices(sys.as_ref(), circuit_graph.as_ref());
-        let result = sys.collect_result(circuit_devices, report.uart_tx);
+        let snapshots = collect_components(sys.as_ref(), components);
+        let result = sys.collect_result(snapshots, report.uart_tx);
         return Ok((sys, result, Some(outcome)));
     }
     if let Some(path) = &args.vcd {
@@ -2381,7 +2299,7 @@ fn execute_inner(
         reader.poll_live(cap.memory, &mut live);
     }
 
-    let circuit_devices = collect_circuit_devices(sys.as_ref(), circuit_graph.as_ref());
+    let snapshots = collect_components(sys.as_ref(), components);
 
     if sys.is_halted() {
         sys.flush_uart_on_halt();
@@ -2491,7 +2409,7 @@ fn execute_inner(
         );
     }
     clear_sent(args, &mut report.uart_tx);
-    let mut result = sys.collect_result(circuit_devices, report.uart_tx);
+    let mut result = sys.collect_result(snapshots, report.uart_tx);
     result.uart_counts = uart_counts;
 
     Ok((sys, result, None))
@@ -2550,32 +2468,16 @@ fn write_recorded_input(
     Ok(())
 }
 
-fn collect_circuit_devices(
-    sys: &dyn CliBoard,
-    graph: Option<&CircuitGraph>,
-) -> Vec<CircuitDeviceInfo> {
-    let (Some(circuit), Some(graph)) = (sys.circuit(), graph) else {
-        return Vec::new();
-    };
-    (0..circuit.device_count())
-        .filter_map(|i| {
-            let state = circuit.device_state(i)?;
-            let label = graph
-                .devices
-                .get(i)
-                .map_or("?".to_string(), |d| d.label.clone());
-            let snapshot = match state {
-                mimop_components::gpio::runtime::DeviceState::Led { on } => {
-                    DeviceStateSnapshot::Led { on: *on }
-                }
-                mimop_components::gpio::runtime::DeviceState::PushButton { pressed } => {
-                    DeviceStateSnapshot::PushButton { pressed: *pressed }
-                }
-            };
-            Some(CircuitDeviceInfo {
-                index: i,
-                label,
-                state: snapshot,
+fn collect_components(sys: &dyn CliBoard, components: &[ComponentSpec]) -> Vec<ComponentInfo> {
+    components
+        .iter()
+        .enumerate()
+        .filter_map(|(index, spec)| {
+            let (label, state) = spec.gpio_state(sys)?;
+            Some(ComponentInfo {
+                index,
+                label: label.to_owned(),
+                state,
             })
         })
         .collect()

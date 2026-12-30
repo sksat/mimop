@@ -74,7 +74,7 @@ function AddComponent({ caps, ...props }: AddProps & Pick<Props, "caps">) {
   return <section aria-labelledby={id}>
     <h2 id={id}>Add a component</h2>
     {componentKinds(board).map(kind => {
-      const control = kind.id === "button" || kind.id === "joystick";
+      const control = kind.id === "led" || kind.id === "button" || kind.id === "joystick";
       const full = control ? controls >= MAX_CONTROLS : specs.length - controls >= MAX_BUS_DEVICES;
       const open = selected === kind.id && !full;
       return <div className="component-kind" key={kind.id}>

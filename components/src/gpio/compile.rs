@@ -1,5 +1,5 @@
 use crate::gpio::device::PortDirection;
-use crate::gpio::graph::{CircuitGraph, ValidationError};
+use crate::gpio::graph::{GpioWiring, ValidationError};
 
 /// Default GPIO count for a 30-pin bank. Use `GpioConnectionTable::compile_with_gpio_count`
 /// for SoCs with different pin counts.
@@ -35,7 +35,7 @@ pub struct GpioConnectionTable {
     device_driver_gpio: Vec<Option<u8>>,
 }
 
-/// Error from compiling a [`CircuitGraph`] into a [`GpioConnectionTable`].
+/// Error from compiling a [`GpioWiring`] into a [`GpioConnectionTable`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CompileError {
     /// The graph failed validation.
@@ -43,11 +43,11 @@ pub enum CompileError {
 }
 
 impl GpioConnectionTable {
-    /// Compile a validated [`CircuitGraph`] into a flat connection table.
+    /// Compile a validated [`GpioWiring`] into a flat connection table.
     ///
     /// Uses `DEFAULT_GPIO_COUNT` (30) as the GPIO count.
     /// For other SoCs, use [`compile_with_gpio_count`](Self::compile_with_gpio_count).
-    pub fn compile(graph: &CircuitGraph) -> Result<Self, CompileError> {
+    pub fn compile(graph: &GpioWiring) -> Result<Self, CompileError> {
         Self::compile_with_gpio_count(graph, DEFAULT_GPIO_COUNT)
     }
 
@@ -56,7 +56,7 @@ impl GpioConnectionTable {
     /// Calls `validate_with_gpio_count()` internally. If validation fails, returns
     /// [`CompileError::ValidationErrors`].
     pub fn compile_with_gpio_count(
-        graph: &CircuitGraph,
+        graph: &GpioWiring,
         gpio_count: usize,
     ) -> Result<Self, CompileError> {
         if let Err(errs) = graph.validate_with_gpio_count(gpio_count) {
@@ -145,7 +145,7 @@ impl GpioConnectionTable {
 mod tests {
     use super::*;
     use crate::gpio::device::DeviceType;
-    use crate::gpio::graph::{CircuitGraph, Connection, DeviceInstance};
+    use crate::gpio::graph::{Connection, DeviceInstance, GpioWiring};
 
     fn led(label: &str) -> DeviceInstance {
         DeviceInstance {
@@ -171,7 +171,7 @@ mod tests {
 
     #[test]
     fn compile_empty_graph() {
-        let g = CircuitGraph::default();
+        let g = GpioWiring::default();
         let table = GpioConnectionTable::compile(&g).unwrap();
         for gpio in 0..30u8 {
             assert!(table.observers(gpio).is_empty());
@@ -181,7 +181,7 @@ mod tests {
 
     #[test]
     fn compile_single_led_observer() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1")],
             connections: vec![conn(25, 0, "anode")],
         };
@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn compile_single_button_driver() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![button("BTN1")],
             connections: vec![conn(15, 0, "out")],
         };
@@ -208,7 +208,7 @@ mod tests {
     #[test]
     fn compile_mixed_input_output_same_gpio() {
         // LED (Input) + Button (Output) on same GPIO is valid
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1"), button("BTN1")],
             connections: vec![conn(15, 0, "anode"), conn(15, 1, "out")],
         };
@@ -219,7 +219,7 @@ mod tests {
 
     #[test]
     fn compile_fanout_two_leds_same_gpio() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1"), led("LED2")],
             connections: vec![conn(25, 0, "anode"), conn(25, 1, "anode")],
         };
@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn compile_invalid_graph_returns_error() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1")],
             connections: vec![conn(30, 0, "anode")], // invalid GPIO
         };
@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn port_index_matches_find_port() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1"), button("BTN1")],
             connections: vec![conn(25, 0, "anode"), conn(15, 1, "out")],
         };
@@ -260,7 +260,7 @@ mod tests {
 
     #[test]
     fn device_driver_gpio_reverse_lookup() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1"), button("BTN1")],
             connections: vec![conn(25, 0, "anode"), conn(15, 1, "out")],
         };
@@ -271,7 +271,7 @@ mod tests {
 
     #[test]
     fn compile_permutation_invariant() {
-        let g1 = CircuitGraph {
+        let g1 = GpioWiring {
             devices: vec![led("A"), led("B"), button("C")],
             connections: vec![
                 conn(25, 0, "anode"),
@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn other_gpios_unaffected() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("LED1")],
             connections: vec![conn(25, 0, "anode")],
         };
@@ -309,7 +309,7 @@ mod tests {
 mod proptests {
     use super::*;
     use crate::gpio::device::DeviceType;
-    use crate::gpio::graph::{CircuitGraph, Connection, DeviceInstance};
+    use crate::gpio::graph::{Connection, DeviceInstance, GpioWiring};
     use proptest::prelude::*;
 
     fn arb_device_type() -> impl Strategy<Value = DeviceType> {
@@ -337,14 +337,14 @@ mod proptests {
         })
     }
 
-    fn arb_valid_circuit_graph() -> impl Strategy<Value = CircuitGraph> {
+    fn arb_valid_circuit_graph() -> impl Strategy<Value = GpioWiring> {
         proptest::collection::vec(arb_device_instance(), 1..6).prop_flat_map(|devices| {
             let n = devices.len();
             (
                 Just(devices),
                 proptest::collection::vec(arb_connection(n), 0..8),
             )
-                .prop_map(|(devices, connections)| CircuitGraph {
+                .prop_map(|(devices, connections)| GpioWiring {
                     devices,
                     connections,
                 })

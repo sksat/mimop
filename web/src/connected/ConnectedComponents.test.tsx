@@ -47,3 +47,18 @@ it("shows every component with its pins and only one live display", () => {
   expect(v.getByRole("list", { name: "B pins" })).toHaveTextContent("PIN GP7");
   expect(v.getByRole("list", { name: "24C02@0X50 pins" })).toHaveTextContent("SCL GP5SDA GP4");
 });
+
+it("shows LED levels without driving the pad", () => {
+  const props = {
+    board: "pico" as const, devices: [], running: true,
+    input: { onDrive: vi.fn(), driven: new Map(), enabled: true },
+    canvas: { current: null },
+    config: { components: ["led,pin=GP2,name=D"], controlPins: { GP2: 2 } },
+  };
+  const gpio = { pinCount: 30, outputLo: 4, outputEnableLo: 4 };
+  const v = render(<ConnectedComponents {...props} gpio={gpio} />);
+  expect(v.getByLabelText("D LED").textContent).toBe("on");
+  v.rerender(<ConnectedComponents {...props} gpio={{ ...gpio, outputLo: 0 }} />);
+  expect(v.getByLabelText("D LED").textContent).toBe("off");
+  expect(props.input.onDrive).not.toHaveBeenCalled();
+});

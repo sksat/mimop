@@ -305,9 +305,9 @@ Initial public release.
   analog comparator, and watchdog.
 - **Board profiles**: Raspberry Pi Pico, Raspberry Pi Pico 2, Seeeduino XIAO
   RP2040, Seeeduino XIAO RP2350, and Arduino UNO.
-- **External circuit model** (`mimop-components`): GPIO connection graph with
+- **External components** (`mimop-components`): GPIO connection graph with
   LED and push-button devices.
-- **`mimop` crate**: library facade re-exporting the SoC, board and circuit crates, plus the CLI (binary `mimop`): `run` and `check` subcommands, ELF /
+- **`mimop` crate**: library facade re-exporting the SoC, board and component crates, plus the CLI (binary `mimop`): `run` and `check` subcommands, ELF /
   raw binary / UF2 / Intel HEX input, instruction traces, a register / memory
   assertion DSL with TOML fixtures, and, for RP2040 boards, a GDB remote
   protocol server, SEGGER RTT and defmt log decoding, and a Black Magic

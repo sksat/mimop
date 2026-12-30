@@ -552,6 +552,7 @@ impl Emulator {
                 .filter(|d| matches!(d, ComponentSpec::Bus(_)))
                 .count()
                 == MAX_BUS_DEVICES
+                && !line.starts_with("led,")
                 && !line.starts_with("button,")
                 && !line.starts_with("joystick,")
             {
@@ -618,7 +619,9 @@ impl Emulator {
         }
         let mut pins = Vec::new();
         for component in &self.config.components {
-            if let ComponentSpec::Button(c) | ComponentSpec::Joystick(c) = component {
+            if let ComponentSpec::Led(c) | ComponentSpec::Button(c) | ComponentSpec::Joystick(c) =
+                component
+            {
                 for (_, label) in &c.pins {
                     if let Some(n) = self.board.pin_by_name(label) {
                         pins.push(format!("\"{label}\":{n}"));
@@ -1098,6 +1101,19 @@ impl Emulator {
         }
         s.push_str(",\"pinCount\":");
         s.push_str(&pin_count.to_string());
+        if self
+            .config
+            .components
+            .iter()
+            .any(|c| matches!(c, ComponentSpec::Led(_)))
+            && let Some(pads) = self.board.gpio_pad_levels()
+        {
+            s.push_str(&format!(
+                ",\"padLo\":{},\"padHi\":{}",
+                pads as u32,
+                pads >> 32
+            ));
+        }
         s.push('}');
         s
     }
@@ -2970,6 +2986,23 @@ mod component_tests {
         f.display_on = false;
         assert_eq!(changed_frame(&f, &mut last).unwrap()[4], 0);
     }
+    #[test]
+    fn led_observes_shared_pad_across_restore() {
+        let mut web = Emulator::new("pico").unwrap();
+        assert!(web.set_components("led,pin=GP30,name=L").is_err());
+        web.set_components("button,pin=GP2,name=A\nled,pin=GP2,name=L")
+            .unwrap();
+        web.drive_gpio(2, Some(true)).unwrap();
+        let bytes = web.save_state(false).unwrap();
+        web.set_components("").unwrap();
+        web.restore_state(&bytes).unwrap();
+        let config: serde_json::Value = serde_json::from_str(&web.config_json()).unwrap();
+        assert_eq!(config["controlPins"]["GP2"], 2);
+        assert_eq!(config["components"][1], "led,pin=GP2,name=L");
+        let gpio: serde_json::Value = serde_json::from_str(&web.gpio_snapshot_json()).unwrap();
+        assert_ne!(gpio["padLo"].as_u64().unwrap() & 4, 0);
+    }
+
     #[test]
     fn controls_roundtrip() {
         let mut web = Emulator::new("pico").unwrap();

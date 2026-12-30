@@ -321,7 +321,7 @@ fn state_option_errors_are_clear() {
     for (flag, value) in [
         ("--stimulus", Some("missing.vcd")),
         ("--record-input", Some("record.toml")),
-        ("--circuit", Some("missing.json")),
+        ("--press-button", Some("0")),
         ("--gdb", Some("1234")),
         ("--bmp", Some("1234")),
         ("--rtt", None),

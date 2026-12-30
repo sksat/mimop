@@ -521,18 +521,21 @@ fn gpio_in_is_recorded_after_firmware_load() {
 fn startup_button_label_is_in_applied_log() {
     let dir = scratch("button");
     let fw = firmware(dir.path(), false);
-    let circuit = dir.join("circuit.json");
     let script = dir.join("applied.toml");
-    std::fs::write(&circuit, r#"{"devices":[{"device_type":"PushButton","label":"SW"}],"connections":[{"gpio":0,"device_index":0,"port":"out"}]}"#).unwrap();
     let out = run(&[
         "run",
+        "--verbose",
         fw.to_str().unwrap(),
         "--load-addr",
         "0x20000000",
         "--timeout",
         "3tick",
-        "--circuit",
-        circuit.to_str().unwrap(),
+        "--component",
+        "button,pin=GP0,name=SW,active=high",
+        "--component",
+        "led,pin=GP0,name=Light",
+        "--component",
+        "led,pin=GP0,name=Second",
         "--press-button",
         "0",
         "--record-input",
@@ -542,6 +545,27 @@ fn startup_button_label_is_in_applied_log() {
         out.status.success(),
         "{}",
         String::from_utf8_lossy(&out.stderr)
+    );
+    let summary = String::from_utf8_lossy(&out.stderr);
+    for line in ["[0] SW: pressed", "[1] Light: on", "[2] Second: on"] {
+        assert!(summary.contains(line), "{summary}");
+    }
+    let replay = run(&[
+        "run",
+        "--verbose",
+        fw.to_str().unwrap(),
+        "--load-addr",
+        "0x20000000",
+        "--timeout",
+        "3tick",
+        "--component",
+        "button,pin=GP0,name=SW,active=high",
+        "--input",
+        script.to_str().unwrap(),
+    ]);
+    assert!(
+        replay.status.success() && String::from_utf8_lossy(&replay.stderr).contains("SW: pressed"),
+        "{replay:?}"
     );
     let applied =
         mimop_record::input::InputScript::from_toml(&std::fs::read_to_string(script).unwrap())

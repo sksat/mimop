@@ -1,6 +1,6 @@
 use crate::gpio::compile::{CompileError, GpioConnectionTable};
 use crate::gpio::device::DeviceType;
-use crate::gpio::graph::CircuitGraph;
+use crate::gpio::graph::GpioWiring;
 
 /// Per-device dynamic state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,16 +32,16 @@ pub enum RuntimeError {
 ///
 /// After construction, call `propagate_output(sys.pin_levels())` once to sync
 /// LED states with the current SoC output levels.
-pub struct ExternalCircuit {
+pub struct GpioComponents {
     table: GpioConnectionTable,
     device_states: Vec<DeviceState>,
 }
 
-impl ExternalCircuit {
+impl GpioComponents {
     /// Compile a circuit graph and initialize all device states.
     ///
     /// LEDs start as off, buttons start as not pressed.
-    pub fn new(graph: &CircuitGraph) -> Result<Self, CompileError> {
+    pub fn new(graph: &GpioWiring) -> Result<Self, CompileError> {
         let table = GpioConnectionTable::compile(graph)?;
         let device_states: Vec<DeviceState> = graph
             .devices
@@ -51,7 +51,7 @@ impl ExternalCircuit {
                 DeviceType::PushButton => DeviceState::PushButton { pressed: false },
             })
             .collect();
-        Ok(ExternalCircuit {
+        Ok(GpioComponents {
             table,
             device_states,
         })
@@ -174,12 +174,12 @@ mod tests {
         }
     }
 
-    fn make_led_button_circuit() -> ExternalCircuit {
-        let g = CircuitGraph {
+    fn make_led_button_circuit() -> GpioComponents {
+        let g = GpioWiring {
             devices: vec![led("LED1"), button("BTN1")],
             connections: vec![conn(25, 0, "anode"), conn(15, 1, "out")],
         };
-        ExternalCircuit::new(&g).unwrap()
+        GpioComponents::new(&g).unwrap()
     }
 
     #[test]
@@ -242,11 +242,11 @@ mod tests {
 
     #[test]
     fn multiple_buttons_independent() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![button("B1"), button("B2")],
             connections: vec![conn(10, 0, "out"), conn(20, 1, "out")],
         };
-        let mut c = ExternalCircuit::new(&g).unwrap();
+        let mut c = GpioComponents::new(&g).unwrap();
         c.set_button(0, true).unwrap();
         assert_eq!(c.compute_gpio_input(), 1u64 << 10);
         c.set_button(1, true).unwrap();
@@ -257,11 +257,11 @@ mod tests {
 
     #[test]
     fn two_leds_same_gpio_both_update() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![led("A"), led("B")],
             connections: vec![conn(25, 0, "anode"), conn(25, 1, "anode")],
         };
-        let mut c = ExternalCircuit::new(&g).unwrap();
+        let mut c = GpioComponents::new(&g).unwrap();
         c.propagate_output(1u64 << 25);
         assert_eq!(c.led_on(0), Ok(true));
         assert_eq!(c.led_on(1), Ok(true));
@@ -313,19 +313,19 @@ mod tests {
 
     #[test]
     fn unconnected_button_no_effect() {
-        let g = CircuitGraph {
+        let g = GpioWiring {
             devices: vec![button("BTN1")],
             connections: vec![], // not connected
         };
-        let mut c = ExternalCircuit::new(&g).unwrap();
+        let mut c = GpioComponents::new(&g).unwrap();
         c.set_button(0, true).unwrap();
         assert_eq!(c.compute_gpio_input(), 0); // no GPIO mapped
     }
 
     #[test]
     fn empty_circuit() {
-        let g = CircuitGraph::default();
-        let c = ExternalCircuit::new(&g).unwrap();
+        let g = GpioWiring::default();
+        let c = GpioComponents::new(&g).unwrap();
         assert_eq!(c.device_count(), 0);
         assert_eq!(c.compute_gpio_input(), 0);
     }

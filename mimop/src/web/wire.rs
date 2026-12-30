@@ -203,7 +203,9 @@ pub fn metadata(
     let components: Vec<_> = args.component.iter().map(ToString::to_string).collect();
     let mut control_pins = json!({});
     for component in &args.component {
-        if let ComponentSpec::Button(c) | ComponentSpec::Joystick(c) = component {
+        if let ComponentSpec::Led(c) | ComponentSpec::Button(c) | ComponentSpec::Joystick(c) =
+            component
+        {
             for (_, label) in &c.pins {
                 if let Some(pin) = b.pin_by_name(label) {
                     control_pins[label] = json!(pin);
@@ -306,6 +308,18 @@ pub fn state(
     );
     v["supported"] = json!(b.bus_device_support());
     v["gpio"] = json!({"pinCount":g.pin_count,"outputLo":g.output as u32,"outputHi":g.output>>32,"outputEnableLo":g.output_enable as u32,"outputEnableHi":g.output_enable>>32});
+    if meta["config"]["components"]
+        .as_array()
+        .is_some_and(|specs| {
+            specs
+                .iter()
+                .any(|spec| spec.as_str().is_some_and(|s| s.starts_with("led,")))
+        })
+        && let Some(pads) = b.gpio_pad_levels()
+    {
+        v["gpio"]["padLo"] = json!(pads as u32);
+        v["gpio"]["padHi"] = json!(pads >> 32);
+    }
     match b.led_states() {
         LedStates::Single { on } => v["ledOn"] = json!(on),
         LedStates::Rgb { red, green, blue } => v["ledRgb"] = json!({"r":red,"g":green,"b":blue}),
