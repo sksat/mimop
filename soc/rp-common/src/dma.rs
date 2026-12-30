@@ -848,6 +848,8 @@ impl<const N: usize> DmaControllerN<N> {
             let ch_idx = pending.trailing_zeros() as usize;
             pending &= pending - 1;
             if !self.channels[ch_idx].busy {
+                self.channels[ch_idx].credit = 0;
+                self.classify(ch_idx);
                 idle_aborts |= 1 << ch_idx;
             }
         }

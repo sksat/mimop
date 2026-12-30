@@ -137,6 +137,10 @@ fn wrap_credits_survive_contention() {
         d.write_reg(16, ctrl, WriteKind::Normal);
         d.pwm_wrap(1);
         assert_eq!(d.read_reg(0x800), 1);
+        d.write_reg(reg_map::<N>().abort_offset, 1, WriteKind::Normal);
+        d.settle();
+        assert_eq!(d.read_reg(0x800), 0);
+        d.pwm_wrap(1);
         d.write_reg(8, 100, WriteKind::Normal);
         d.write_reg(12, ctrl, WriteKind::Normal);
         assert_eq!(d.read_reg(0x800), 0);
