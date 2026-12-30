@@ -294,7 +294,7 @@ pub struct RunArgs {
     /// The firmware starts when every peer is connected; append ,nowait to start at once.
     /// Without --timeout, a run with a pty or tcp ends on Ctrl-C.
     #[arg(long, value_name = "PORT=ENDPOINT")]
-    pub uart: Vec<crate::uart_link::Spec>,
+    pub uart: Vec<crate::serial_link::Spec>,
 
     /// Run a TypeScript scenario
     #[cfg(feature = "scenario")]
@@ -2104,7 +2104,7 @@ fn execute_inner(
     }
 
     let trace = args.trace || args.trace_regs;
-    let interactive = args.uart.iter().any(crate::uart_link::Spec::interactive);
+    let interactive = args.uart.iter().any(crate::serial_link::Spec::interactive);
     let start = sys.current_tick().0;
     let timeout = match args.timeout {
         Some(limit) => limit,

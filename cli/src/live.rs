@@ -1,6 +1,6 @@
 use crate::pace::{Pacer, Speed};
 use crate::run::{CliBoard, RunArgs};
-use crate::uart_link::{Link, Spec};
+use crate::serial_link::{Link, Spec};
 use mimop_wave::session::Session;
 use std::time::{Duration, Instant};
 
