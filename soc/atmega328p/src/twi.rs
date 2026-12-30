@@ -214,8 +214,9 @@ impl I2cBus for EmptyBus {
 mod line;
 use mimop::components::i2c_bus::{Event, Owner, Reply};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 enum Slave {
+    #[default]
     Idle,
     Receiver,
     General,
@@ -232,9 +233,7 @@ pub struct AvrTwi {
     twamr: u8,
     twcr_ctrl: u8,
     twint: bool,
-    slave: Slave,
     countdown: u64,
-    action_cycles: Option<u32>,
     pub(crate) line: Box<line::Line>,
 }
 impl Default for AvrTwi {
@@ -253,9 +252,7 @@ impl AvrTwi {
             twamr: 0,
             twcr_ctrl: 0,
             twint: false,
-            slave: Slave::Idle,
             countdown: u64::MAX,
-            action_cycles: None,
             line: Box::default(),
         }
     }
@@ -263,7 +260,6 @@ impl AvrTwi {
         // Abort an uncommitted EEPROM page without generating STOP.
         self.abort();
         let mut fresh = Self::new();
-        fresh.action_cycles = self.action_cycles;
         std::mem::swap(&mut fresh.line, &mut self.line);
         *self = fresh;
     }
@@ -271,7 +267,7 @@ impl AvrTwi {
         self.line.bus.port.start();
         self.line.bus.release();
         self.line.host = None;
-        self.slave = Slave::Idle;
+        self.line.slave = Slave::Idle;
         self.countdown = u64::MAX;
     }
     #[inline]
@@ -286,7 +282,7 @@ impl AvrTwi {
     }
     /// Override master phase timing for register fixtures.
     pub fn set_action_cycles(&mut self, cycles: u32) {
-        self.action_cycles = Some(cycles.max(1))
+        self.line.action_cycles = Some(cycles.max(1))
     }
     fn enabled(&self) -> bool {
         self.twcr_ctrl & (1 << TWEN) != 0
@@ -361,35 +357,35 @@ impl AvrTwi {
                 } else {
                     (Slave::Receiver, 0x60)
                 };
-                self.slave = phase;
+                self.line.slave = phase;
                 self.signal(status);
             }
-            Write(b) if matches!(self.slave, Slave::Receiver | Slave::General) => {
+            Write(b) if matches!(self.line.slave, Slave::Receiver | Slave::General) => {
                 self.twdr = b;
-                let base = if self.slave == Slave::General {
+                let base = if self.line.slave == Slave::General {
                     0x90
                 } else {
                     0x80
                 };
                 if !self.ack() {
-                    self.slave = Slave::Idle;
+                    self.line.slave = Slave::Idle;
                     self.signal(base + 8);
                     return Reply::Nack;
                 }
                 self.signal(base);
             }
-            Read if self.slave == Slave::Transmitter => return Reply::Byte(self.twdr),
-            Ack(ack) if self.slave == Slave::Transmitter => {
+            Read if self.line.slave == Slave::Transmitter => return Reply::Byte(self.twdr),
+            Ack(ack) if self.line.slave == Slave::Transmitter => {
                 if ack && self.ack() {
                     self.signal(0xb8)
                 } else {
-                    self.slave = Slave::Idle;
+                    self.line.slave = Slave::Idle;
                     self.signal(if ack { 0xc8 } else { 0xc0 })
                 }
             }
             Start | Restart | Stop => {
-                if self.slave != Slave::Idle {
-                    self.slave = Slave::Idle;
+                if self.line.slave != Slave::Idle {
+                    self.line.slave = Slave::Idle;
                     self.signal(0xa0)
                 }
             }
@@ -409,7 +405,7 @@ impl AvrTwi {
         bus.release();
         bus.claim(Owner::Controller(0), period, 1).unwrap();
         self.schedule(event);
-        if let Some(delay) = self.action_cycles {
+        if let Some(delay) = self.line.action_cycles {
             self.countdown = delay.into()
         }
     }
@@ -424,6 +420,9 @@ impl AvrTwi {
         }
         self.advance_active(n, model)
     }
+    // Keep the bus exchange out of the idle peripheral tick loop.
+    #[cold]
+    #[inline(never)]
     fn advance_active(&mut self, mut n: u64, model: &mut dyn I2cBus) -> bool {
         let mut raised = false;
         while self.is_busy() && n >= self.countdown {
@@ -577,7 +576,7 @@ impl AvrTwi {
             if !external {
                 self.abort()
             }
-            self.slave = Slave::Idle;
+            self.line.slave = Slave::Idle;
             self.twint = false;
             self.status = TW_NO_INFO;
             self.twcr_ctrl &= !(1 << TWSTO);
@@ -593,7 +592,7 @@ impl AvrTwi {
                     return;
                 }
                 self.twcr_ctrl &= !(1 << TWSTO);
-                self.slave = Slave::Idle;
+                self.line.slave = Slave::Idle;
             }
             if !external {
                 if self.twcr_ctrl & (1 << TWSTA) != 0 {
@@ -1006,15 +1005,15 @@ impl mimop::state::RestoreState for AvrTwi {
             && !matches!(bus.phase(), Some(Event::Ack(_) | Event::Address(128.., _)))
             && self.twint == (self.status != TW_NO_INFO)
             && (!self.twint || self.enabled())
-            && self.action_cycles != Some(0)
+            && self.line.action_cycles != Some(0)
             && active == self.is_busy()
             && self.countdown > 0
-            && bus
-                .next_event()
-                .is_none_or(|d| self.countdown <= d.max(u64::from(self.action_cycles.unwrap_or(0))))
+            && bus.next_event().is_none_or(|d| {
+                self.countdown <= d.max(u64::from(self.line.action_cycles.unwrap_or(0)))
+            })
             && (bus.held().is_none() || (self.twint && self.line.host.is_some()))
             && (!self.twint || !active || bus.phase() == Some(Event::Start))
-            && match self.slave {
+            && match self.line.slave {
                 Slave::Idle => true,
                 Slave::Receiver => {
                     self.enabled() && matches!(self.status, 0x60 | 0x68 | 0x80 | TW_NO_INFO)
@@ -1027,7 +1026,7 @@ impl mimop::state::RestoreState for AvrTwi {
                 }
             }
             && (bus.owner() != Some(Owner::Controller(0))
-                || (self.enabled() && self.slave == Slave::Idle && (active != self.twint)))
+                || (self.enabled() && self.line.slave == Slave::Idle && (active != self.twint)))
         {
             Ok(())
         } else {

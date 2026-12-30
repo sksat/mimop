@@ -13,6 +13,8 @@ use std::collections::VecDeque;
 
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Line {
+    pub(super) slave: Slave,
+    pub(super) action_cycles: Option<u32>,
     pub(super) bus: Bus,
     pub(super) host: Option<External>,
     pub(super) reading: bool,
@@ -56,7 +58,7 @@ impl AvrTwi {
                     self.line.bus.exchange(event)
                 }
             }
-            _ if self.slave != Slave::Idle => self.slave_event(event),
+            _ if self.line.slave != Slave::Idle => self.slave_event(event),
             _ => self.line.bus.exchange(event),
         };
         let line = &mut *self.line;
