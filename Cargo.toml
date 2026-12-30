@@ -45,6 +45,7 @@ members = [
     "cli",
     "testkit",
     "perf/icount",
+    "emulator",
     "web/bindings",
 ]
 

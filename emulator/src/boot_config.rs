@@ -3,19 +3,19 @@ use mimop_core::component::ComponentSpec;
 use mimop_rp_common::errata::{Rp2040Stepping, Rp2350Stepping, Stepping};
 
 #[derive(Clone)]
-pub(crate) enum WebBootRom {
+pub enum WebBootRom {
     Rp2040(mimop_rp2040::bootrom::BootRom),
     Rp2350(mimop_rp2350::bootrom::BootRom),
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct SessionConfig {
+pub struct SessionConfig {
     pub mmio: MmioPolicy,
     pub components: Vec<ComponentSpec>,
     pub boot_rom: Option<WebBootRom>,
 }
 
-pub(crate) fn stepping_name(stepping: Stepping) -> &'static str {
+pub fn stepping_name(stepping: Stepping) -> &'static str {
     match stepping {
         Stepping::Rp2040(Rp2040Stepping::B0) => "B0",
         Stepping::Rp2040(Rp2040Stepping::B1) => "B1",
@@ -27,7 +27,7 @@ pub(crate) fn stepping_name(stepping: Stepping) -> &'static str {
 }
 
 #[derive(Debug)]
-pub(crate) struct BootRomInfo {
+pub struct BootRomInfo {
     pub soc: &'static str,
     pub sha256_hex: String,
     pub known: Option<&'static str>,

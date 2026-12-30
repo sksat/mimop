@@ -14,41 +14,19 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [features]
-scenario = ["dep:mimop-scenario"]
+scenario = ["dep:mimop-scenario", "mimop-emulator/scenario"]
 
 [dependencies]
+mimop-emulator = { path = "../../emulator", version = "0.1.0" }
 mimop-core = { path = "../../core", version = "0.1.0" }
-mimop-rp-common = { path = "../../soc/rp-common", version = "0.1.0" }
-mimop-rp2350 = { path = "../../soc/rp2350", version = "0.1.0" }
-postcard.workspace = true
-mimop-rp2040 = { path = "../../soc/rp2040", version = "0.1.0" }
-mimop-rp-pico = { path = "../../board/rp-pico", version = "0.1.0" }
-mimop-rp-pico2 = { path = "../../board/rp-pico2", version = "0.1.0" }
-mimop-xiao-rp2040 = { path = "../../board/xiao-rp2040", version = "0.1.0" }
-mimop-xiao-rp2350 = { path = "../../board/xiao-rp2350", version = "0.1.0" }
-mimop-atmega328p = { path = "../../soc/atmega328p", version = "0.1.0" }
-mimop-arduino-uno = { path = "../../board/arduino-uno", version = "0.1.0" }
-mimop-nucleo-f411re = { path = "../../board/nucleo-f411re", version = "0.1.0" }
-mimop-nucleo-f446re = { path = "../../board/nucleo-f446re", version = "0.1.0" }
-mimop-nucleo-g071rb = { path = "../../board/nucleo-g071rb", version = "0.1.0" }
-mimop-nucleo-l476rg = { path = "../../board/nucleo-l476rg", version = "0.1.0" }
 mimop-nucleo-h743zi2 = { path = "../../board/nucleo-h743zi2", version = "0.1.0" }
-mimop-nrf52840-dk = { path = "../../board/nrf52840-dk", version = "0.1.0" }
-mimop-xiao-nrf52840 = { path = "../../board/xiao-nrf52840", version = "0.1.0" }
-mimop-xiao-ch32x035 = { path = "../../board/xiao-ch32x035", version = "0.1.0" }
-mimop-blue-pill = { path = "../../board/blue-pill", version = "0.1.0" }
-mimop-circuit = { path = "../../circuit", version = "0.1.0" }
-ihex = "3.0"
-object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 wasm-bindgen = "0.2"
 console_error_panic_hook = "0.1"
 mimop-scenario = { path = "../../scenario", features = ["ts"], optional = true }
 mimop-wave = { path = "../../wave" }
 serde_json = "1"
 mimop-project = { path = "../../project", version = "0.1.0" }
-
 [dev-dependencies]
-crc32fast.workspace = true
 mimop-testkit = { path = "../../testkit" }
 wasm-bindgen-test = "0.3"
 

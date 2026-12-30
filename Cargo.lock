@@ -2161,6 +2161,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "mimop-emulator"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "mimop-arduino-uno",
+ "mimop-blue-pill",
+ "mimop-core",
+ "mimop-nrf52840-dk",
+ "mimop-nucleo-f411re",
+ "mimop-nucleo-f446re",
+ "mimop-nucleo-g071rb",
+ "mimop-nucleo-h743zi2",
+ "mimop-nucleo-l476rg",
+ "mimop-rp-common",
+ "mimop-rp-pico",
+ "mimop-rp-pico2",
+ "mimop-rp2040",
+ "mimop-rp2350",
+ "mimop-testkit",
+ "mimop-wave",
+ "mimop-xiao-ch32x035",
+ "mimop-xiao-nrf52840",
+ "mimop-xiao-rp2040",
+ "mimop-xiao-rp2350",
+ "object 0.38.1",
+ "postcard",
+ "serde_json",
+]
+
+[[package]]
 name = "mimop-gdb"
 version = "0.1.0"
 dependencies = [
@@ -2583,34 +2613,13 @@ name = "mimop-wasm"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
- "crc32fast",
- "ihex",
- "mimop-arduino-uno",
- "mimop-atmega328p",
- "mimop-blue-pill",
- "mimop-circuit",
  "mimop-core",
- "mimop-nrf52840-dk",
- "mimop-nucleo-f411re",
- "mimop-nucleo-f446re",
- "mimop-nucleo-g071rb",
+ "mimop-emulator",
  "mimop-nucleo-h743zi2",
- "mimop-nucleo-l476rg",
  "mimop-project",
- "mimop-rp-common",
- "mimop-rp-pico",
- "mimop-rp-pico2",
- "mimop-rp2040",
- "mimop-rp2350",
  "mimop-scenario",
  "mimop-testkit",
  "mimop-wave",
- "mimop-xiao-ch32x035",
- "mimop-xiao-nrf52840",
- "mimop-xiao-rp2040",
- "mimop-xiao-rp2350",
- "object 0.38.1",
- "postcard",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-test",

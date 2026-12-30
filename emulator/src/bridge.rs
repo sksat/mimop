@@ -38,7 +38,7 @@ use mimop_xiao_rp2350::XiaoRp2350System;
 
 /// Board fingerprint accessors are inherent methods; the bridge needs them
 /// through `dyn WebBoard`.
-pub(crate) trait WebFirmwareFingerprint {
+pub trait WebFirmwareFingerprint {
     fn set_web_fingerprint(&mut self, fingerprint: Option<[u8; 32]>);
     fn web_fingerprint(&self) -> Option<[u8; 32]>;
 }
@@ -73,7 +73,7 @@ web_fingerprint!(
     BluePillSystem
 );
 
-pub(crate) trait WebBootState {
+pub trait WebBootState {
     fn web_boot_rom(&self) -> Option<WebBootRom>;
 }
 macro_rules! web_boot_state {
@@ -152,7 +152,7 @@ impl WebBootState for BluePillSystem {
 
 /// `BoardSignals` is needed by the scenario runner and, in every build, to
 /// report the host GPIO drives and ADC inputs a restored state carries.
-pub(crate) trait WebBoard:
+pub trait WebBoard:
     BoardSystem
     + BoardControl
     + BoardInput
@@ -195,7 +195,7 @@ fn push_json_string(json: &mut String, value: &str) {
 
 /// Result of a bulk paced UART RX push ([`WebSystem::push_uart_rx_bytes`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct UartRxPushSummary {
+pub struct UartRxPushSummary {
     /// Bytes queued on the virtual wire.
     pub accepted: usize,
     /// Bytes the emulator refused (the tail of the chunk, order preserved).
@@ -303,7 +303,7 @@ fn split_controls(bytes: &[u8]) -> Result<(&str, &[u8]), String> {
 }
 
 /// Board-agnostic system wrapper.
-pub(crate) struct WebSystem {
+pub struct WebSystem {
     /// Canonical board name, kept so `load_elf` can reconstruct the
     /// board for a full state reset.
     name: String,
@@ -314,7 +314,7 @@ pub(crate) struct WebSystem {
     /// `load_elf` rebuilds the same board kind via [`WebSystem::create`].
     rtt_capable: bool,
     board: Box<dyn WebBoard>,
-    pub(crate) tap: Option<FrameTap>,
+    pub tap: Option<FrameTap>,
     last_frame: Option<FrameStamp>,
     config: SessionConfig,
 }
@@ -810,7 +810,7 @@ impl WebSystem {
             .map_err(|e| e.to_string())
     }
 
-    pub(crate) fn take_frames(&mut self) -> Vec<mimop_wave::session::CableFrame> {
+    pub fn take_frames(&mut self) -> Vec<mimop_wave::session::CableFrame> {
         self.tap
             .as_mut()
             .map(|tap| tap.take(self.board.as_mut()))
@@ -826,12 +826,12 @@ impl WebSystem {
     }
 
     #[cfg(feature = "scenario")]
-    pub(crate) fn scenario_board(&mut self) -> &mut dyn WebBoard {
+    pub fn scenario_board(&mut self) -> &mut dyn WebBoard {
         self.board.as_mut()
     }
 
     #[cfg(feature = "scenario")]
-    pub(crate) fn scenario_board_ref(&self) -> &dyn WebBoard {
+    pub fn scenario_board_ref(&self) -> &dyn WebBoard {
         self.board.as_ref()
     }
 
@@ -1091,11 +1091,11 @@ impl WebSystem {
     /// The board's RTT capability — scan window plus memory accessor —
     /// or `None` if this board has no RTT (UI-4.5 (c)).
     ///
-    /// `pub(crate)`: [`RttCapability`] holds a borrowed trait object and
+    /// `pub`: [`RttCapability`] holds a borrowed trait object and
     /// cannot cross the wasm-bindgen boundary; it is consumed only by
     /// `lib.rs`'s `load_elf` (for [`RttScanRange`]) and by
     /// [`WebSystem::rtt_memory`] (for the polling loops).
-    pub(crate) fn rtt_capability(&mut self) -> Option<RttCapability<'_>> {
+    pub fn rtt_capability(&mut self) -> Option<RttCapability<'_>> {
         self.board.rtt_capability()
     }
 
@@ -1121,14 +1121,14 @@ impl WebSystem {
 // ---------------------------------------------------------------------------
 
 /// Poll interval in virtual ticks (~100ms at 125MHz).
-pub(crate) const RTT_POLL_INTERVAL: u64 = 12_500_000;
+pub const RTT_POLL_INTERVAL: u64 = 12_500_000;
 
 /// RTT + optional defmt decoder state, created on load_elf().
-pub(crate) struct RttState {
+pub struct RttState {
     poller: RttPoller,
     defmt: Option<DefmtDecoder>,
     output_buffer: Vec<u8>,
-    pub(crate) next_poll_tick: u64,
+    pub next_poll_tick: u64,
     /// Whether the last polled data came from a defmt channel (actual channel detection).
     is_defmt_active: bool,
 }
@@ -2329,34 +2329,34 @@ mod tests {
         LazyLock::new(|| firmware::build_m3_asm(MANIFEST_DIR, "hello"));
     static NUCLEO_HELLO_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
         firmware::build_m4_asm(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../board/nucleo-f411re"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../board/nucleo-f411re"),
             "hello",
         )
     });
 
     static F446_HELLO_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
         firmware::build_f446_asm(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../board/nucleo-f446re"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../board/nucleo-f446re"),
             "hello",
         )
     });
     static G071_HELLO_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
         firmware::build_m0plus_asm(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../board/nucleo-g071rb"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../board/nucleo-g071rb"),
             "hello",
         )
     });
 
     static L476_HELLO_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
         firmware::build_l476_asm(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../board/nucleo-l476rg"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../board/nucleo-l476rg"),
             "hello",
         )
     });
 
     static H743_HELLO_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
         firmware::build_h743_asm(
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../board/nucleo-h743zi2"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../board/nucleo-h743zi2"),
             "hello",
         )
     });

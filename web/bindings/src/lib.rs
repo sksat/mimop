@@ -1,5 +1,4 @@
-mod boot_config;
-mod bridge;
+use mimop_emulator as bridge;
 #[cfg(test)]
 mod ethernet_tests;
 mod project;
