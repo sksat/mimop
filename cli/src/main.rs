@@ -35,6 +35,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Open the web workbench with a native emulator
+    Serve(web::native::Args),
     /// Run firmware and display UART output
     Run(run::RunArgs),
     /// Run firmware and check expected values
@@ -63,6 +65,13 @@ fn main() {
     }
 
     let exit_code = match cli.command {
+        Commands::Serve(args) => match web::native::serve(args) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("error: {e}");
+                2
+            }
+        },
         Commands::Run(args) => run::cmd_run(&args),
         Commands::Check(args) => check::cmd_check(&args),
         Commands::Errata(args) => errata_cmd::cmd_errata(&args),

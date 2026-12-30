@@ -3,7 +3,7 @@ use crate::run::{Board, BootArg, MmioPolicyArg, RunArgs};
 use clap::ValueEnum;
 use std::path::{Path, PathBuf};
 
-fn inside(root: &Path, path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn inside(root: &Path, path: &Path) -> Result<PathBuf, String> {
     let resolved = path
         .canonicalize()
         .map_err(|e| format!("expected file {}: {e}", path.display()))?;

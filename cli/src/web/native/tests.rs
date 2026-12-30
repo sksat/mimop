@@ -1,0 +1,156 @@
+use super::*;
+
+fn begin(kind: &str, len: usize, epoch: u32) -> Value {
+    json!({"type":"begin","id":7,"epoch":epoch,"kind":kind,"name":"demo","length":len})
+}
+fn end(epoch: u32) -> Value {
+    json!({"type":"end","id":7,"epoch":epoch})
+}
+
+#[test]
+fn transfer_belongs_to_one_controller_and_generation() {
+    let mut n = Native::new("pico").unwrap();
+    let mut a = n.join(1);
+    let mut b = n.join(2);
+    n.publish();
+    for rx in [&mut a, &mut b] {
+        assert!(
+            matches!(rx.try_recv().unwrap().last(),Some(Message::Text(t)) if t.contains("connect_snapshot"))
+        )
+    }
+    let start = begin("load_elf", 4, 1);
+    assert!(n.command(2, &start).is_err());
+    assert!(n.command(1, &begin("set_boot_rom", 1000000, 1)).is_err());
+    n.command(1, &start).unwrap();
+    assert!(n.command(1, &start).is_err());
+    n.chunk(1, b"data");
+    n.command(2, &json!({"type":"take_control","epoch":1}))
+        .unwrap();
+    assert!(n.upload.is_none());
+    assert!(n.command(1, &end(1)).is_err());
+    assert!(
+        n.command(2, &json!({"type":"scenario_run","epoch":1}))
+            .is_err()
+    );
+    n.command(2, &json!({"type":"init","board":"blue-pill","epoch":1}))
+        .unwrap();
+    assert!(n.command(2, &start).is_err());
+    n.publish();
+    for rx in [&mut a, &mut b] {
+        assert!(
+            matches!(rx.try_recv().unwrap().last(),Some(Message::Text(t)) if t.contains("connect_snapshot") && t.contains("blue-pill"))
+        )
+    }
+    n.command(2, &begin("load_elf", 3, 2)).unwrap();
+    drop(b);
+    n.expire();
+    assert!(n.upload.is_none());
+}
+
+#[test]
+fn ordered_inputs_replay_and_snapshot_round_trip() {
+    let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo")
+    else {
+        mimop_testkit::toolchain::require_toolchain_or_skip("ARM compiler");
+        return;
+    };
+    let mut n = Native::new("pico").unwrap();
+    let _rx = n.join(1);
+    n.command(1, &begin("load_elf", elf.len(), 1)).unwrap();
+    for part in elf.chunks(LIMIT) {
+        n.chunk(1, part)
+    }
+    assert!(!n.loaded);
+    n.command(1, &end(1)).unwrap();
+    assert!(n.command(1, &end(1)).is_err());
+    n.command(1,&json!({"epoch":2,"type":"set_components","specs":["button,pin=GP2,name=Press,active=high"]})).unwrap();
+    assert!(n.emu.config_json().contains("Press"));
+    n.command(1, &json!({"epoch":3,"type":"run"})).unwrap();
+    while n.emu.current_tick() < 200000 {
+        n.slice();
+    }
+    n.command(1, &json!({"epoch":3,"type":"pause"})).unwrap();
+    let mut log = vec![];
+    for level in ["high", "low"] {
+        let result=n.command(1,&json!({"epoch":3,"type":"board_input","action":{"kind":"gpio","pin":3,"level":level}})).unwrap();
+        log.push(result["event"]["entry"].clone());
+    }
+    let uart = n
+        .command(
+            1,
+            &json!({"epoch":3,"type":"push_uart_rx","port":0,"data":[81]}),
+        )
+        .unwrap();
+    log.push(uart["event"]["entry"].clone());
+    n.emu.run_slice(100_000);
+    let tick_end = n.emu.current_tick();
+    let saved = n.emu.save_state(false).unwrap();
+    n.command(1, &json!({"epoch":3,"type":"reset"})).unwrap();
+    for entry in log {
+        let tick = entry["tick"].as_u64().unwrap();
+        if tick > n.emu.current_tick() {
+            n.emu.run_slice(tick - n.emu.current_tick());
+        }
+        if entry["action"]["kind"] == "uart" {
+            n.command(1,&json!({"epoch":4,"type":"push_uart_rx","port":entry["action"]["port"],"data":entry["action"]["bytes"]})).unwrap();
+            continue;
+        }
+        n.command(
+            1,
+            &json!({"epoch":4,"type":"board_input","action":entry["action"]}),
+        )
+        .unwrap();
+    }
+    n.emu.run_slice(tick_end - n.emu.current_tick());
+    assert!(
+        saved == n.emu.save_state(false).unwrap(),
+        "replay changed saved bytes"
+    );
+    assert!(n.emu.drain_uart_tx(0).ends_with(b"Q"));
+    assert_eq!(n.emu.snapshot_all_json(), {
+        let mut restored = Emulator::new("pico").unwrap();
+        restored.restore_state(&saved).unwrap();
+        restored.snapshot_all_json()
+    });
+    n.command(1, &begin("restore_state", saved.len(), 4))
+        .unwrap();
+    for part in saved.chunks(LIMIT) {
+        n.chunk(1, part)
+    }
+    n.command(1, &end(4)).unwrap();
+    assert_eq!(n.epoch, 5);
+    assert!(n.emu.host_gpio_drives_json().contains("low"));
+}
+
+#[test]
+fn project_starts_paused_and_download_has_one_end() {
+    let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo")
+    else {
+        mimop_testkit::toolchain::require_toolchain_or_skip("ARM compiler");
+        return;
+    };
+    let root = mimop_testkit::scratch::ScratchDir::new("serve-project");
+    std::fs::write(
+        root.join("mimop.toml"),
+        include_str!("../../../../examples/press/mimop.toml"),
+    )
+    .unwrap();
+    std::fs::write(root.join("s1.elf"), elf).unwrap();
+    std::fs::write(root.join("press.ts"), "").unwrap();
+    let mut n = startup(Some(&root.join(".")), None).unwrap();
+    assert!(!n.running && n.loaded);
+    assert_eq!(n.name(), Some("s1.elf"));
+    assert!(n.emu.config_json().contains("Press"));
+    let _rx = n.join(1);
+    let packet = n.reply(
+        1,
+        &json!({"epoch":n.epoch,"id":5,"type":"save_state","compressed":false}),
+    );
+    assert!(matches!(packet.first(),Some(Message::Text(t)) if t.contains("begin")));
+    assert!(matches!(packet.last(),Some(Message::Text(t)) if t.contains("end")));
+    assert!(
+        packet[1..packet.len() - 1]
+            .iter()
+            .all(|m| matches!(m,Message::Binary(b) if b.len()<=LIMIT))
+    );
+}

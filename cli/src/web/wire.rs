@@ -164,9 +164,9 @@ impl Cursor {
     }
 }
 pub type Packet = Vec<Message>;
-fn binary(kind: u8, seq: u32, data: &[u8]) -> Message {
+pub fn binary(kind: u8, epoch: u32, seq: u32, data: &[u8]) -> Message {
     let mut out = vec![kind];
-    out.extend(1u32.to_le_bytes());
+    out.extend(epoch.to_le_bytes());
     out.extend(seq.to_le_bytes());
     out.extend((data.len() as u32).to_le_bytes());
     out.extend(data);
@@ -321,7 +321,7 @@ pub fn packet(
     let mut out = vec![];
     for (i, data) in cut.data.iter().enumerate() {
         if !data.is_empty() {
-            out.push(binary(i as u8, seq, data))
+            out.push(binary(i as u8, 1, seq, data))
         }
     }
     if let Some(f) = b.framebuffer() {
@@ -338,7 +338,7 @@ pub fn packet(
                 rgba.push(255);
             }
             state["display"] = json!({"width":f.width,"height":f.height,"flags":f.display_on as u8|((f.backlight as u8)<<1)});
-            out.push(binary(10, seq, &rgba));
+            out.push(binary(10, 1, seq, &rgba));
         }
     }
     state["type"] = json!(if cut.snapshot {

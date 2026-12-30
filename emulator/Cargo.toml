@@ -6,6 +6,12 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+readme.workspace = true
+documentation = "https://docs.rs/mimop-emulator"
+keywords = ["emulator", "microcontroller", "embedded"]
+categories = ["emulators", "embedded"]
+include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
+
 description = "Board sessions for native and browser emulation"
 [features]
 scenario = []
@@ -30,7 +36,7 @@ mimop-xiao-nrf52840 = { path = "../board/xiao-nrf52840", version = "0.1.0" }
 mimop-xiao-ch32x035 = { path = "../board/xiao-ch32x035", version = "0.1.0" }
 mimop-blue-pill = { path = "../board/blue-pill", version = "0.1.0" }
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }
-mimop-wave = { path = "../wave" }
+mimop-wave = { path = "../wave", version = "0.1.0" }
 serde_json = "1"
 
 [dev-dependencies]

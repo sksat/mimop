@@ -1,3 +1,4 @@
+pub mod native;
 mod server;
 #[cfg(test)]
 mod tests;

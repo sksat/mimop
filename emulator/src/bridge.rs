@@ -320,6 +320,12 @@ pub struct Emulator {
 }
 
 impl Emulator {
+    /// Stage a load with the same settings, preserving the live board on failure.
+    pub fn configured_copy(&self) -> Result<Self, String> {
+        let mut candidate = Self::new(&self.name)?;
+        candidate.config = self.config.clone();
+        Ok(candidate)
+    }
     pub fn new(board: &str) -> Result<Self, String> {
         let config = SessionConfig::default();
         let mut created = Self::create(board, &config)?;

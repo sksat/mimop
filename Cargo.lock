@@ -2019,6 +2019,7 @@ dependencies = [
  "mimop-circuit",
  "mimop-core",
  "mimop-coverage",
+ "mimop-emulator",
  "mimop-gdb",
  "mimop-nrf52840-dk",
  "mimop-nucleo-f411re",
