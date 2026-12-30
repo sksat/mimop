@@ -2560,6 +2560,84 @@ RP2350 の dual core も 2026-11 に RP2040 と同じ lockstep 方式で batch �
 
 **PIO が毎 tick 動くファームの高速化**: 2026-11 に、PIO の SM が毎 tick 動くファームのコストを削った。RP2040 の pio_blink (PIO0 SM0 が clkdiv=1 で `set pins` を交互に実行して GPIO25 を毎 tick 反転し、CPU は `b .`) は `run_until` で 1715 命令/tick かかっていた。PIO の next_due で window が毎 tick 断られて `step_one` の経路になり、ptrace の single-step で数えると約 1150 命令/tick が `resolve_gpio` だった。PIO が step するたびに `gpio_dirty` が立ち、30 pin それぞれの FUNCSEL を読むループと、PWM slice が 1 つも動いていなくても 30 pin を回す `Pwm::gpio_outputs` が毎 tick 走っていたためである。残りは PIO の step が約 225、CPU が約 120、tick 末尾の固定コストが約 150 だった。次の 5 段階で削った。(1) `IoBank0` が FUNCSEL の値ごとの pin mask を持ち、`write()` で更新する (FUNCSEL を変えるのは `new` と `write` だけである)。両 SoC の `resolve_gpio` はこの mask の論理演算になり、RP2040 は PWM を選ぶ pin が無ければ `gpio_outputs` を呼ばない。(2) `PioBlock` は命令 slot ごとに decode 結果を持つ。キーは命令語と SM の side-set 設定 `(count, optional)` で、fetch のたびに比較するので、`instr_mem` や `sm_config` (どちらも pub) を直接書き換えても無効化は要らない。あわせて block の最早 next_due をフィールドに持ち、`next_due()` を O(1) にした。(3) RP2040 の `Pwm` は enable 済み slice と step が要る slice の mask を CSR・EN の書き込みごとに更新する。PL022 と DW_apb_i2c の `has_pending_interrupt` は、割り込み mask が 0 なら FIFO 水位からの計算を省く。(4) RP2040 の `run_until` は、PIO の IRQ routing (両 block の IRQ0/1 の INTE・INTF) がすべて 0 なら PIO の due tick で window を終えない。batch 中の quiet な tick では、CPU の命令の後に `tick_tail` と共通の helper (`step_due_pio`・`settle_gpio`) で due な PIO を PIO0 → PIO1 の順に step し、GPIO を解決して SIO の GPIO_IN に反映する。routing が 0 なら PIO の IRQ flag・FIFO 水位・FDEBUG は NVIC に届かない。DMA と PWM は window の条件で止まっていることが保証され、CPU が PIO や GPIO を読むのは MMIO なので、その tick は従来どおり `tick_body` で処理して batch を終える。動作中の core がすべて WFE で眠っていても、PIO が動いている間は window 末尾へ一気に進めず、tick ごとに PIO を step する。`run_cpu_only_ticks` は const generic の `INLINE_PIO` で単相化したので、CPU だけの batch のコストは変わらない。(5) `PioBlock::step` は SM ごとの `Option<Tick>` の比較をやめ、due な SM の 4 bit mask を作って SM0 から順に step する。RP2350 にも (4) と同じ変更を入れた。RP2350 では tick を進めてから `settle_tick` を呼ぶので、batch でも tick を進めた後に `settle_tick` の PIO 部分 (GPIO の事前解決、PIO0/1/2 で共有する pad の snapshot、block 順の step、GPIO 解決) を同じ helper で実行する。この時点の RP2350 は PIO の IRQ を NVIC に配線していなかった (配線と barrier は §6.3「version 1」)。`tests/batch_equivalence.rs` (両 SoC) に、clkdiv=1 で毎 tick pin を反転する SM、自分の出力 pin を WAIT / IN で読む SM、一方の block が駆動する pin を他方が読む場合、PULL と IRQ WAIT の stall (FDEBUG TXSTALL)、CPU が SIO GPIO_IN・TXF・RXF・FSTAT を MMIO で読み書きする場合、WFE (RP2350 は WFI も) で眠る core、dual core を加え、`batched_ticks()` が増えることも確かめる。RP2040 には IRQ routing を有効にした PIO が従来どおり window を断るケースも加えた。比較対象には両 SoC とも PIO の SM・FIFO・FDEBUG・IRQ flag・`last_gpio_in` を加えた (RP2350 は GPIO の hi bank も)。さらに、PIO1 だけ (RP2350 は PIO2 だけも) が動く場合、分数 clkdiv・delay・side-set、同じ block の 2 SM による IRQ SET と WAIT IRQ、autopull、host からの EXEC (SMx_INSTR 書き込み) のケースを両 SoC に加えた。RP2040 には、host が GPIO 入力を切り替えて WAIT gpio を解く場合と、CPU が batch 中に IRQ0_INTE や CTRL の SM_ENABLE・SM_RESTART・CLKDIV_RESTART を MMIO で書く場合も加えた。`PioBlock` の単体テストでは、分周比の異なる複数 SM で `next_due()` が SM ごとの次回 tick の最小値に一致すること、分数 clkdiv の周期列が独立に計算した期待値に一致することを確かめる。`tests/perf_regression.rs` (RP2040) には、pio_blink の `run_until` と `step_one` の速度比が 1.12 倍以上であることを見る `batch_gain_pio_blink` を加えた (release で 1 回測って 1.21 倍)。計測 (perf_event の user-space 命令数、決定的、1 ms 単位の `run_until`) では、RP2040 pio_blink の `run_until` は 1715.3 → 639.3 ((1)) → 602.2 ((2)) → 547.9 ((3)) → 430.7 ((4)) → 413.7 ((5)) 命令/tick (計 −76%)、`step_one` は 1708 → 530 になった。pio_loopback と dma_pio_tx は、`run_until` がどちらも 1672.3 → 393.7 命令/tick、`step_one` が 1665 → 510 である (200k tick 動かした後の 2M tick)。blink_simple は `step_one` が 326 → 274、`run_until` が 146.8 → 146.7 である。RP2350 は ELF を使わない手組みの構成 (CPU は SRAM 上の `b .`、PIO0 SM0 が clkdiv=1 で GPIO25 を反転) で測り、`run_until` は 1405.0 → 717.6 ((1)〜(3) と (5)、共有コードの効果) → 586.0 ((4)) 命令/tick (計 −58%)、`step_one` は 1400 → 714 になった。PIO を動かさない同じ構成では、`step_one` が 455 → 450、`run_until` が 294.9 → 295.0 である。WASM (Node、binaryen 126 の wasm-opt -O3、同一ホスト 3 回、外部回路なし) の Pico 実機比は、pio_blink が 0.061〜0.076 → 0.221〜0.225 倍、blink_simple が 0.70〜0.72 倍で変わらない (変更前の 1 回は 0.49 倍で、ホストの揺れと見ている)。RP2350 の WASM は測っていない。変更後の pio_blink (414 命令/tick) では、PIO の step が約 180、CPU が約 120 を占める。inline PIO が効くのは、DMA が動いておらず、RP2040 では PIO の IRQ routing も 0 のときだけである。RP2040 で PIO の IRQ を使うファームは従来どおり tick ごとの経路になり、(1)〜(3)・(5) の効果しか無い。DMA が PIO の FIFO に供給するファームも、DMA channel が動いている間は tick ごとの経路になる。dma_pio_tx では DMA が動くのは起動直後の約 10 tick だけで (tick 0 からの 3000 tick のうち 2992 tick が batch)、その後は PULL で stall した SM0 を inline で step する window に入る。また `PicoSystem` / `XiaoRp2040System` は外部回路が接続されていると `step_one` のループになる。
 
+**RP2040 の DMA 制御ブロック**（RP2040 §2.5.2–3、RP2350 §12.6.1）
+
+実行中のコアがすべて眠っているとき、次の周辺イベントまで DMA だけを進める。
+通常のバッチの期限に加え、割り込みの設定にかかわらず両 PIO の次の実行時刻で区切る。
+SPI 完了も従来の期限に含まれる。PWM 動作中、GPIO 割り込みの有効時、
+DMA ペーシングタイマの設定時にはこの短縮を行わない。
+そのためパッドの固定オーバーライドがあっても区間内で端子の再計算は不要である。
+
+対象は整列した 32 ビット転送で、読み出し元はメモリまたは DMA レジスタ、
+書き込み先は SRAM、チャネルレジスタと SNIFF_DATA（いずれもアトミック別名を含む）に限る。
+RP2040 の DMA が自分のレジスタに書く場合は、データ処理、転送の確定と連鎖、
+レジスタ書き込み、同一 tick の確定処理の順を守る。
+SRAM には通常のバスを通して書き込み、コードの無効化を維持する。
+割り込みが発生すればその tick 内で NVIC に反映する。
+範囲外の転送と中止処理は実行前に通常の経路へ戻す。
+
+区間開始時に外部 DREQ を待つチャネルを記録し、レジスタを書き換えたチャネルを除く。
+残りが無ペーシングの 1 本なら優先度にかかわらずそのチャネルがバスを得る。
+競合時は従来の調停に従い、転送可能なチャネルがなければ区間末に進む。
+待ち状態の記録は区間末に破棄する。両 SoC 共通の調停方式の判定は
+CTRL の書き込み、転送開始時の MODE の変化、状態復元時に更新する。
+
+2026-12 の確認には dma-cpu-gamepico.elf（SHA-256 先頭 7721b63ced8fcffc）を使った。
+仮想時刻 1 s のメニューではコア 0 はスリープ中でコア 1 は停止していた。
+従来はパッドの設定とリング転送のためバッチが成立せず、10 万 tick 中に
+CH7 がフラッシュから DMA レジスタへ 61,526 語を転送した。
+変更後は同じ保存状態から 1,071,679 tick のうち 1,023,399 tick をバッチで処理した。
+15 個の区間末で、単一ステップと一括実行の SoC 状態の直列化結果が一致した。
+
+同一の保存状態から 1 ms と 3 ms 実行した Callgrind の命令数の差を
+250,000 tick で割った。ホスト命令数は 1 tick あたり、変更前の 1,034 から
+DMA 単独実行で 552、SNIFF_DATA の別名対応で 445、調停方式の更新抑制で
+432、DREQ 待ちの記録で 369 となった。実行時間の比とは区別する。
+同じ環境で測った `perf/icount` の 115 ケースはすべて許容範囲内であり、
+最大の増加は RP2040 の `pio_uart_tx/run_until` の 0.454% であった。
+
+メニューの仮想時刻 1～2 s について、シンボルを残した release 版を
+gperftools で標本化した。表は実行位置の割合である（変更前 9,005 標本、
+変更後 5,096 標本）。`tick_tail` は逆アセンブル結果に基づき PIO の期限判定までを
+DMA に含めた。インライン化した処理は呼び出し側に含まれる。
+レジスタ経路には MMIO デコードを含み、スリープ中の CPU 命令の実行はない。
+
+| 処理 | 変更前 | 変更後 |
+|---|---:|---:|
+| レジスタ経路 | 18.57% | 10.75% |
+| DMA の転送、調停、転送先判定 | 46.77% | 57.57% |
+| チャネルの完了と起動 | 3.98% | 10.97% |
+| DREQ 判定 | 3.25% | 0.75% |
+| 外側の実行ループ | 3.91% | 3.92% |
+| 期限判定と割り込みなどの後処理 | 20.56% | 6.24% |
+| GPIO 解決 | 0.59% | 1.26% |
+| SPI と接続端子 | 0.92% | 4.83% |
+| PIO | 1.29% | 3.45% |
+| その他 | 0.17% | 0.26% |
+
+Ryzen 7 7840U の論理 CPU 3 に固定し、release 版 CLI で変更前（241b068a）と
+変更後を交互に各 3 回測定した。各回の仮想時間は 3 s とした。
+表は仮想時間を起動から終了までの実時間で割った百分率であり、倍率は中央値の比である。
+ゲームは ST7789 とジョイスティック 2 台を接続し、Dinosaur では GP6 を
+1,500 ms で Low、1,600 ms で High とした。各組で UART 出力と PNG が一致し、
+1 s の保存状態も変更前後で一致した。比較用の 3 本は icount の Pico 用 ELF を用いた。
+
+| 対象 | 変更前 (%) | 変更後 (%) | 倍率 |
+|---|---:|---:|---:|
+| メニュー | 16.03, 15.34, 15.19 | 45.98, 47.44, 48.04 | 3.09 |
+| Dinosaur | 14.15, 14.60, 14.57 | 37.63, 41.22, 40.04 | 2.75 |
+| arith_loop | 130.68, 136.38, 125.10 | 130.67, 131.64, 139.18 | 1.01 |
+| pio_ws2812 | 350.04, 357.34, 365.14 | 360.82, 373.64, 371.12 | 1.04 |
+| dma_ws2812 | 85.97, 86.33, 80.88 | 80.85, 81.59, 85.09 | 0.95 |
+
+各回開始時の 1 分負荷平均はゲームが 7.29～29.69、比較用の 3 本が 17.60～19.39 であった。
+比較用の 3 本は表の順に、プロセス CPU 時間での倍率が 1.012、1.001、0.948 である。
+先に実施した 500 ms の実時間測定では 1.020、0.772、0.991 倍、
+論理 CPU 2 での 3 s の測定（負荷平均 7.14～19.51）では 0.905、0.707、1.076 倍であった。
+`dma_ws2812` を論理 CPU 3 で各 1 s、順番を入れ替えて 10 組再測定すると、
+中央値の比は実時間で 1.052 倍、プロセス CPU 時間で 0.987 倍であった。
+ホスト上の競合があり、実時間の測定から小さな性能差は判定できない。
+
 **WATCHDOG の期限と window (RP2040, 2026-12)**: WATCHDOG の期限は TIMER の alarm と同じく `cpu_only_window` の終端を縮める barrier である。window は期限の tick を含まない (終端は排他的) ので、発火する tick は必ず `step_one` と同じ `tick_tail` を通り、IRQ の settle の後にリセットを適用してから tick を進める。WATCHDOG の MMIO 書き込み (TRIGGER を含む) は従来どおり batch を終えるので、batch のループがリセット後の状態を古い局所変数で続けることはない。`tests/batch_equivalence.rs` の `watchdog_*` は、期限が window・BATCH_CAP の境界に対して異なる位相にある場合、TIMER の busy-wait を早送りしている最中の timeout、batch 中の TRIGGER、dual core・inline PIO・DMA の window を `step_one` と比べ、window の clamp を外す mutation を検出する。per-tick の追加は `tick_tail` での比較 1 回で、Callgrind (icount gate、固定した container、Ir / tick) では `step_one` の workload が arith_loop 279.38 → 283.38 (+1.43%)、blink_toggle 263.50 → 267.50 (+1.52%) になった。`run_until` の workload は window の中に比較がないので dualcore_fifo_wait の +0.67% (39.86 → 40.13、`step_one` で走る tick の分) を除いて +0.16% 以内、RP2350 と AVR は変わらない。期限・ADC・RTC の期限を 1 つの cached な最小値にまとめれば比較を減らせるが、ADC と RTC の期限を変えるすべての経路 (CPU と DMA の MMIO、host の注入、リセット) で更新する必要があり、誤りが期限の取りこぼしになるので見送った。実時間 (native の CLI、ユーザー CPU 時間、変更前と後を交互に 9 回の中央値。`--steps` は `step_one` の経路) は、Zen 2 (Ryzen 7 3700X) で arith_loop の `--steps 20000000` が 2.23 → 2.34〜2.38 s (+5〜7%)、blink_toggle が +0.7%、`run_until` の dualcore_fifo_wait (1e9 tick) が 5.09 → 4.82 s、arith_loop (3e8 tick) が 2.69 → 2.70 s だった。Zen 4 (Ryzen 7 7840U、交互に 5 回) では arith_loop の `--steps` が 1.65 → 1.62 s (−2%) で、Zen 2 の悪化は命令数 (+1.4%) よりずっと大きく、CPU によって符号が変わる。コード配置への感度は未検証の仮説である。Ir の増加は +1.43% にとどまり、Zen 4 の −2% はその仮説と整合するが証明しない。基準値を更新して受け入れた。
 
 **RP2040 の 1 命令あたりのコスト削減**: 2026-11 に、RP2040 の `run_until` で命令を多く実行するファームのコストを削った。perf_event で数えたホスト命令数 / tick (x86-64 release、以下同じ) は、blink_toggle (`subs; bne` の遅延ループ) が 175.7、C ワークロード arith_loop (`tests/firmware/arith_loop.c`: SRAM 間の word memcpy、乗算と xor のハッシュ、関数呼び出し。MMIO は使わない) が 918.1 だった。arith_loop では全体の 73% が `DecodeCache::invalidate_all` だった。0x2xxxxxxx への CPU ストアと DMA の書き込みが、スタックへの push も含めて毎回、両 core の 4096 エントリの decode cache を全消去していたためである。次の 4 段で削った。
