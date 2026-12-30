@@ -54,9 +54,9 @@ test.describe("XIAO RP2040 Emulator", () => {
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Paused");
 
     // Tick should be frozen
-    const tickText = await page.locator(".tick-total").textContent();
+    const tickText = await page.getByText(/\d ticks/).textContent();
     await page.waitForTimeout(500);
-    const tickTextAfter = await page.locator(".tick-total").textContent();
+    const tickTextAfter = await page.getByText(/\d ticks/).textContent();
     expect(tickText).toBe(tickTextAfter);
   });
 

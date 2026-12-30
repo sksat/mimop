@@ -36,7 +36,7 @@ test.describe("Browser benchmark", () => {
 
     // Pause to get stable tick count
     await page.getByRole("button", { name: "Pause" }).click();
-    const tickText = await page.locator(".tick-total").textContent();
+    const tickText = await page.getByText(/\d ticks/).textContent();
     const tickMatch = tickText?.match(/([\d,]+)\s*ticks/);
     const ticks = parseInt(tickMatch![1].replace(/,/g, ""), 10);
 
