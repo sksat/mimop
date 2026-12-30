@@ -7,7 +7,7 @@ pub fn operations<'a, B: BusAccessor<()> + 'a>(
     resets: &'a [u32],
 ) -> impl FnMut(&mut B) -> u64 + 'a {
     let mut seed = 0x91bc_002du32;
-    let mut random = || {
+    let mut random = move || {
         seed ^= seed << 13;
         seed ^= seed >> 17;
         seed ^= seed << 5;
