@@ -1,0 +1,8 @@
+format_version = 1
+name = "USB serial"
+description = "Connect USB and type in the USB terminal to see your text echoed."
+
+[[boards]]
+id = "main"
+type = "pico"
+firmware = "embassy-rp2040-usb-serial.elf"

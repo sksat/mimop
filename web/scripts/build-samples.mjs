@@ -266,6 +266,10 @@ const catalog = [
   embassy("nucleo-f411re", thumb7f, "usart"),
   embassy("nucleo-g071rb", thumb6, "usart"),
   embassy("rp2040", thumb6, "embassy_hello"),
+  ...["rp2040", "rp2350"].map(chip => ({
+    ...embassy("rp2040", chip === "rp2040" ? thumb6 : "thumbv8m.main-none-eabihf", "usb_serial"),
+    id: `embassy-${chip}-usb-serial`, profile: "debug", rp235xa: chip === "rp2350",
+  })),
   zephyr("pico", "rpi_pico"),
   zephyr("pico2", "rpi_pico2/rp2350a/m33"),
   zephyr("nucleo-f411re", "nucleo_f411re"),
@@ -290,7 +294,7 @@ const cargoHome = path.resolve(process.env.CARGO_HOME || path.join(homedir(), ".
 const roots = [homedir(), cargoHome, root];
 const sampleTarget = path.resolve(process.env.CARGO_TARGET_DIR || path.join(root, "target/web-embassy"));
 
-function buildEmbassy({ id, dir, target, bin, profile = "release" }) {
+function buildEmbassy({ id, dir, target, bin, rp235xa, profile = "release" }) {
   const lib = spawnSync("rustc", ["--print", "target-libdir", "--target", target], { encoding: "utf8" });
   if (lib.status !== 0 || !existsSync(lib.stdout.trim())) {
     missing(`${id}: missing Rust target ${target}. Run rustup target add ${target}`);
@@ -298,7 +302,10 @@ function buildEmbassy({ id, dir, target, bin, profile = "release" }) {
   }
   // Append to each fixture's linker scripts instead of overriding its rustflags.
   const flags = [...roots.map(prefix => `--remap-path-prefix=${prefix}=.`), "-C", "link-arg=--nmagic"];
+  if (rp235xa) flags.push("-C", "link-arg=-Tlink.x");
   run("cargo", ["build", "-j4", "--locked", ...(profile === "debug" ? ["--offline"] : ["--release"]), "--target-dir", sampleTarget,
+    ...(rp235xa ? ["--target", target, "--no-default-features", "--features", "rp235xa"] : []),
+    ...(bin === "usb_serial" ? ["--config", 'profile.dev.opt-level="s"'] : []),
     "--bin", bin, "--config", `target.${target}.rustflags=${JSON.stringify(flags)}`],
     { cwd: path.join(root, dir) });
   return path.join(sampleTarget, target, profile, bin);

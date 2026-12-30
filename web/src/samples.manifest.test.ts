@@ -46,7 +46,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     "embassy-nucleo-l476rg-blink", "embassy-nucleo-h743zi2-blink",
     "nucleo-freertos", "f446-freertos", "bluepill-freertos");
   requireSamples("MPL-2.0 AND MIT AND (GPL-3.0-or-later WITH GCC-exception-3.1)", "g071-freertos");
-  requireSamples("MPL-2.0 AND MIT AND BSD-3-Clause", "embassy-rp2040-hello");
+  requireSamples("MPL-2.0 AND MIT AND BSD-3-Clause", "embassy-rp2040-hello", "embassy-rp2040-usb-serial", "embassy-rp2350-usb-serial");
   requireSamples("MPL-2.0 AND MIT AND BSD-3-Clause", "embassy-nrf52840-dk-blink",
     "embassy-nrf52840-dk-button", "embassy-xiao-nrf52840-blink");
   requireSamples("Apache-2.0 AND BSD-3-Clause AND LicenseRef-picolibc AND (GPL-3.0-or-later WITH GCC-exception-3.1)",
@@ -64,7 +64,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
   for (const sample of manifest.samples) {
     const bytes = readFileSync(`public/firmware/${sample.file}`);
     expect(bytes.includes(".debug_info"), sample.id).toBe(false);
-    if (sample.id.startsWith("embassy-") && sample.id !== "embassy-rp2040-hello") {
+    if (sample.id.startsWith("embassy-") && !sample.id.startsWith("embassy-rp")) {
       expect(bytes.includes("_SEGGER_RTT"), sample.id).toBe(true);
       expect(bytes.includes(".defmt"), sample.id).toBe(true);
     }
@@ -75,6 +75,9 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     for (const board of sample.boards) {
       expect(BOARDS.map((entry) => entry.id)).toContain(board);
     }
+  }
+  for (const [chip, board] of [["rp2040", "pico"], ["rp2350", "pico2"]]) {
+    expect(manifest.samples.find(s => s.id === `embassy-${chip}-usb-serial`)?.boards).toEqual([board]);
   }
   for (const family of families) {
     const entries = manifest.samples.filter((sample) =>
