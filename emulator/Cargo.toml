@@ -13,8 +13,10 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 description = "Board sessions for native and browser emulation"
+
 [features]
 scenario = []
+
 [dependencies]
 mimop-core = { path = "../core", version = "0.1.0" }
 mimop-rp-common = { path = "../soc/rp-common", version = "0.1.0" }
@@ -37,9 +39,8 @@ mimop-xiao-ch32x035 = { path = "../board/xiao-ch32x035", version = "0.1.0" }
 mimop-blue-pill = { path = "../board/blue-pill", version = "0.1.0" }
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 mimop-wave = { path = "../wave", version = "0.1.0" }
-serde_json = "1"
 
 [dev-dependencies]
+serde_json.workspace = true
 crc32fast.workspace = true
 mimop-testkit = { path = "../testkit" }
-

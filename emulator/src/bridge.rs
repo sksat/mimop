@@ -1,12 +1,4 @@
-//! Board-agnostic system wrapper for the WASM bridge (pure Rust, no
-//! wasm-bindgen dependency).
-//!
-//! X-A1 (2026-06 refactor): boards are held as `Box<dyn WebBoard>` —
-//! the same trait-object pattern the CLI uses — instead of an enum with
-//! a `match` in every method. Board-specific knowledge lives in the
-//! board crates behind `BoardSystem` (LED topology via `led_states()`,
-//! firmware format detection via `load_firmware()`, RTT capability via
-//! `rtt_capability()`); this file only routes.
+//! Board selection, configuration and execution for native and WebAssembly hosts.
 
 use crate::boot_config::{BootRomInfo, SessionConfig, WebBootRom, stepping_name};
 use mimop_arduino_uno::ArduinoUnoSystem;
@@ -1097,18 +1089,14 @@ impl Emulator {
     /// The board's RTT capability — scan window plus memory accessor —
     /// or `None` if this board has no RTT (UI-4.5 (c)).
     ///
-    /// `pub`: [`RttCapability`] holds a borrowed trait object and
-    /// cannot cross the wasm-bindgen boundary; it is consumed only by
-    /// `lib.rs`'s `load_elf` (for [`RttScanRange`]) and by
-    /// [`Emulator::rtt_memory`] (for the polling loops).
+    /// Both hosts use the scan range when attaching firmware and borrow
+    /// the memory again for each poll.
     pub fn rtt_capability(&mut self) -> Option<RttCapability<'_>> {
         self.board.rtt_capability()
     }
 
     /// RTT-capable memory access, if the board supports RTT polling.
     ///
-    /// Convenience shim over [`Emulator::rtt_capability`] so the polling
-    /// loops in `lib.rs` keep their tight `if let Some(mem) = …` shape.
     /// Deliberately an *inherent* method: [`BoardSystem`] itself exposes
     /// only the unified capability, so no board can advertise a memory
     /// accessor without the matching scan range.
