@@ -1,6 +1,6 @@
 //! Version 2 Arduino UNO board state.
-use crate::ArduinoUnoSystem;
-use mimop_atmega328p::{state::Atmega328pState, system::Atmega328pSystem};
+use crate::board::ArduinoUnoSystem;
+use crate::{state::Atmega328pState, system::Atmega328pSystem};
 use mimop_core::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
