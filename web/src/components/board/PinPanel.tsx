@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useState } from "react";
+import { BoardPanel } from "./BoardPanel";
 import { BOARD_ART_BUTTONS } from "../../boards";
 import { devicePins, headerSignal, type BusDeviceInfo } from "../../devices/busDevices";
 import type { Board } from "../../wasm";
@@ -30,7 +30,6 @@ export function PinPanel({ board, input, selection, close, specs, devices, gpio 
   board: Board; input: BoardInputProps; selection: Selection; close: () => void;
   specs: string[]; devices: BusDeviceInfo[]; gpio?: GpioSnapshot;
 }) {
-  const panel = useRef<HTMLDivElement>(null);
   const [pin, select] = useState(selection.pin);
   const [manual, setManual] = useState(false);
   const channels = input.caps ? adcChannels(input.caps) : [];
@@ -51,54 +50,7 @@ export function PinPanel({ board, input, selection, close, specs, devices, gpio 
     return mark ? [`${spec.split(/[@,]/)[0].toUpperCase()} ${mark.signal}`] : [];
   });
 
-  useLayoutEffect(() => {
-    const el = panel.current!;
-    const target = anchor ?? selection.anchor;
-    function position() {
-      const box = (target.querySelector("rect") ?? target).getBoundingClientRect();
-      const left = box.right + 10 + el.offsetWidth <= innerWidth ? box.right + 10 : box.left - el.offsetWidth - 10;
-      el.style.setProperty("--pin-x", Math.max(8, Math.min(left, innerWidth - el.offsetWidth - 8)) + "px");
-      el.style.setProperty("--pin-y", Math.max(8, Math.min(box.top, innerHeight - el.offsetHeight - 8)) + "px");
-    }
-    let frame = 0;
-    function follow() {
-      if (!frame) frame = requestAnimationFrame(() => {
-        frame = 0;
-        position();
-      });
-    }
-    function dismiss() {
-      close();
-      target.focus({ preventScroll: true });
-    }
-    function outside(event: MouseEvent) {
-      const node = event.target as Element;
-      if (!el.contains(node) && !node.closest?.("[data-gpio], .board-zoom")) dismiss();
-    }
-    function escape(event: KeyboardEvent) {
-      if (event.key === "Escape") dismiss();
-    }
-    position();
-    el.focus({ preventScroll: true });
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(position);
-    observer?.observe(el);
-    document.addEventListener("boardmove", follow);
-    window.addEventListener("resize", position);
-    window.addEventListener("scroll", position, true);
-    document.addEventListener("click", outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      if (frame) cancelAnimationFrame(frame);
-      observer?.disconnect();
-      document.removeEventListener("boardmove", follow);
-      window.removeEventListener("resize", position);
-      window.removeEventListener("scroll", position, true);
-      document.removeEventListener("click", outside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [anchor, selection, close]);
-
-  return createPortal(<div className="pin-panel" role="dialog" aria-label={label} tabIndex={-1} ref={panel}>
+  return <BoardPanel target={anchor ?? selection.anchor} label={label} close={close}>
     <header>
       <select aria-label="Pin" value={pin} onChange={event => { select(Number(event.target.value)); setManual(false); }}>
         {[...options].map(([id, text]) => <option key={id} value={id}>{id === pin ? label : text}</option>)}
@@ -124,5 +76,5 @@ export function PinPanel({ board, input, selection, close, specs, devices, gpio 
       {channels.filter(channel => adcChannelGpio(board, channel) === pin).map(channel =>
         <AnalogRow key={channel} board={board} input={input} channel={channel} />)}
     </section>}
-  </div>, document.body);
+  </BoardPanel>;
 }
