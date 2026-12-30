@@ -7329,3 +7329,39 @@ fn dma_irq_on_idle_pio_clock() {
     let s = control_slices(s, &[60]);
     assert!(!s.dma.has_active_channels());
 }
+
+fn deep_wait(s: &mut Rp2040System, wait: u16) {
+    s.write_ppb(0, 0xe000_ed10, 4);
+    s.periph.clocks.write(0xac, 0x7fdf, WriteKind::Normal);
+    load(&[wait, 0xe7fe], 0x2000_0000, s);
+}
+
+#[test]
+fn dma_defers_sleep_mask() {
+    let mut s = dma_copy();
+    deep_wait(&mut s, 0xbf30);
+    s.step_one();
+    assert!(!s.in_deep_sleep());
+    s.run_until(Tick(512));
+    assert!(s.in_deep_sleep());
+    assert_eq!(s.periph.clocks.read(0xb4), 0x7fdf);
+}
+
+proptest! {
+ #![proptest_config(ProptestConfig::with_cases(12))]
+ #[test]
+ fn sleep_restore_equivalence(n in 1usize..32,wfi in any::<bool>(),end in 300u64..1200){
+ let mut s=parked_loop();
+ deep_wait(&mut s,if wfi {0xbf30}else{0xbf20});
+ let mut code=vec![0x3001;n];
+ code.extend([if wfi{0xbf30}else{0xbf20},0xe7fe]);
+ load(&code,0x2000_0000,&mut s);
+ s.run_until(Tick(64));
+ assert!(s.in_deep_sleep());
+ let mut b=s.fork().unwrap();
+ b.run_until(Tick(end));
+ while s.current_tick<Tick(end){s.step_one();}
+ assert_same(&s,&b,"sleep");
+ assert_eq!(s.periph.timer.debug_read(s.current_tick,0x28),0);
+ }
+}
