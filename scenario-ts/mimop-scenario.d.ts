@@ -231,7 +231,7 @@ declare module "mimop-scenario" {
   export interface UartMap {
     "arduino-uno": 0;
     "blue-pill": 0 | 1 | 2;
-    "nrf52840-dk": never;
+    "nrf52840-dk": 0 | 1;
     "nucleo-f411re": 0;
     "nucleo-f446re": 0;
     "nucleo-g071rb": 0;
@@ -241,7 +241,7 @@ declare module "mimop-scenario" {
     "pico": 0 | 1;
     "pico2": 0 | 1;
     "xiao-ch32x035": 0;
-    "xiao-nrf52840": never;
+    "xiao-nrf52840": 0 | 1;
     "xiao-rp2040": 0 | 1;
     "xiao-rp2350": 0 | 1;
   }
