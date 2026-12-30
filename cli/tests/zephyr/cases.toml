@@ -523,3 +523,38 @@ analog = [{ adc = 25, volts = 1.65 }, { adc = 29, volts = 0.825 }]
 op_limits = ["ADC channel missing from PCSEL (at 0x58026008)"]
 expect = ["channel 5: 3072", "channel 5: 3072"]
 forbid = ["Could not read"]
+
+# The application feeds the watchdog five times, stops, and starts again
+# after the reset.
+[[case]]
+name = "watchdog.iwdg"
+app = "samples/drivers/watchdog"
+boards = ["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb", "nucleo-l476rg", "nucleo-h743zi2", "nucleo-h753zi", "blue-pill"]
+cmake_args = ["-DDTC_OVERLAY_FILE=boards/stm32_iwdg.overlay"]
+seconds = 3.0
+expect = ['^Watchdog sample application$', '^Feeding watchdog 5 times$', '^Waiting for reset', '^Watchdog sample application$']
+
+[[case]]
+name = "watchdog.wwdg"
+app = "samples/drivers/watchdog"
+boards = ["nucleo-f411re", "nucleo-f446re", "nucleo-g071rb", "nucleo-l476rg", "blue-pill"]
+cmake_args = ["-DDTC_OVERLAY_FILE=boards/stm32_wwdg.overlay"]
+seconds = 3.0
+expect = ['^Watchdog sample application$', '^Feeding watchdog 5 times$', '^Waiting for reset', '^Watchdog sample application$']
+
+# Zephyr never sets the WW1RSC bit that RM0433 requires.
+[[case]]
+name = "watchdog.wwdg_h7"
+app = "samples/drivers/watchdog"
+op_limits = ["WWDG1 enabled without RCC_GCR.WW1RSC"]
+boards = ["nucleo-h743zi2", "nucleo-h753zi"]
+cmake_args = ["-DDTC_OVERLAY_FILE=boards/stm32h7_wwdg.overlay"]
+seconds = 3.0
+expect = ['^Watchdog sample application$', '^Feeding watchdog 5 times$', '^Waiting for reset', '^Watchdog sample application$']
+
+[[case]]
+name = "watchdog.rp"
+app = "samples/drivers/watchdog"
+boards = ["pico", "pico2"]
+seconds = 3.0
+expect = ['^Watchdog sample application$', '^Feeding watchdog 5 times$', '^Waiting for reset', '^Watchdog sample application$']
