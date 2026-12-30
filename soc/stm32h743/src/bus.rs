@@ -3,6 +3,7 @@
 mod adc;
 mod bdma;
 mod decode;
+mod usb;
 use decode::Block;
 pub(crate) mod dma;
 pub mod eth;
@@ -63,6 +64,7 @@ enum Target {
     Adc(crate::adc::Block),
     Memory,
     Eth(u32),
+    Usb(usize, u32),
     Dma(usize),
     Mux,
     Bdma,
@@ -164,6 +166,7 @@ pub struct Stm32h743Bus {
     gpio: [GpioPort; 11],
     usart: [Usart; 9],
     eth: Box<eth::Ethernet>,
+    usb: Box<[usb::Port; 2]>,
     pd8_tx: Option<Vec<usart::TxFrame>>,
     now: Tick,
     #[serde(rename = "unsupported")]
@@ -298,6 +301,7 @@ impl Stm32h743Bus {
                 u
             }),
             eth,
+            usb: usb::ports(),
             pd8_tx: None,
             now: Tick(0),
             attention: Default::default(),
@@ -434,6 +438,9 @@ impl Stm32h743Bus {
             if let Some(t) = flash_due {
                 due = due.min(t);
             }
+            if let Some(t) = self.usb[1].due {
+                due = due.min(t);
+            }
             let eth_due = self.eth.deadline();
             if let Some(t) = eth_due {
                 due = due.min(t);
@@ -486,6 +493,10 @@ impl Stm32h743Bus {
 
     fn sync_run_step(&mut self, at: Tick, eth_due: bool, service: bool, serial: bool) {
         self.now = at;
+        if self.usb[1].due == Some(at) {
+            self.usb[1].step();
+            self.schedule_usb();
+        }
         if eth_due {
             self.sync_eth();
         }
@@ -538,6 +549,8 @@ impl Stm32h743Bus {
             || (matches!(irq, 79 | 80) && self.security_line(irq))
             || (irq == 92 && self.qspi.line())
             || (irq == 61 && self.eth_line())
+            || (irq == 77 && self.usb_irq(0))
+            || (irq == 101 && self.usb_irq(1))
             || (irq == 122 && self.mdma_line())
             || ((129..=136).contains(&irq) && self.bdma_line(irq - 129))
             || dma::IRQS
@@ -744,6 +757,7 @@ impl Stm32h743Bus {
                 }
                 self.flash_if.read(offset).unwrap()
             }
+            Target::Usb(i, a) => self.usb_access(i, a, lanes, None),
             Target::Eth(off) if self.eth.enabled() => self.read_eth(off, lanes),
             Target::Axi(r) => self.axi.read(r),
             Target::Iwdg => self.iwdg.read(offset),
@@ -882,6 +896,7 @@ impl Stm32h743Bus {
             Target::Adc(_) if n != 4 => return Err(BusError::Unmapped { address }),
             Target::Adc(b) => self.write_adc(b, address, shifted),
             Target::Pwr => self.pwr.write(offset, shifted, lanes).and_then(|_| {
+                self.schedule_usb();
                 self.refresh_adc();
                 if offset == 0x28 {
                     self.pwr.sample_wakeup(&self.gpio, true);
@@ -891,6 +906,10 @@ impl Stm32h743Bus {
             Target::Flash => {
                 self.flash_write::<CPU>(address, FlashWrite::Register(offset, shifted, lanes))?;
                 self.check_limits()
+            }
+            Target::Usb(i, a) => {
+                self.usb_access(i, a, lanes, Some(shifted));
+                Ok(())
             }
             Target::Eth(off) if self.eth.enabled() => self.write_eth(off, shifted, lanes),
             Target::Axi(r) => {
@@ -931,6 +950,7 @@ impl Stm32h743Bus {
                 self.dirty_ports |= 1 << i;
                 if matches!(offset, gpio_reg::MODER | gpio_reg::AFRL | gpio_reg::AFRH) {
                     self.refresh_eth();
+                    self.schedule_usb();
                     self.reroute_ports();
                     for t in &mut self.tim {
                         t.sync(self.now);
@@ -1038,6 +1058,7 @@ impl Stm32h743Bus {
         }
         self.lines_dirty = true;
         self.refresh_eth();
+        self.schedule_usb();
         self.refresh_security();
         self.refresh_qspi();
         self.refresh_adc();

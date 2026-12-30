@@ -525,6 +525,9 @@ impl<M: Model> EthernetHost for Mb1364<M> {
 }
 
 impl<M: Model> BoardInput for Mb1364<M> {
+    fn usb(&mut self) -> Option<&mut dyn mimop_core::usb::UsbHost> {
+        Some(self.system.bus_mut())
+    }
     fn ethernet(&mut self) -> Option<&mut dyn EthernetHost> {
         Some(self)
     }

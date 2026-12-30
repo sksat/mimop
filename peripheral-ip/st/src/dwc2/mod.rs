@@ -14,6 +14,8 @@ pub enum Instance {
     F411Fs,
     F446Fs,
     L476Fs,
+    H7Otg1,
+    H7Otg2,
 }
 enum Sensing {
     NoVbusSens,
@@ -29,6 +31,13 @@ struct Caps {
 impl Instance {
     fn caps(self) -> Caps {
         match self {
+            Self::H7Otg1 | Self::H7Otg2 => Caps {
+                cid: 0x2300,
+                endpoints: 9,
+                words: 1024,
+                sensing: Sensing::Vbden,
+                phy: PHYSEL,
+            },
             Self::F411Fs => Caps {
                 cid: 0x1200,
                 endpoints: 4,
@@ -76,7 +85,11 @@ impl Fifo {
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Device {
+#[serde(bound(
+    serialize = "[Fifo;N]: Serialize,[Endpoint;N]:Serialize",
+    deserialize = "[Fifo;N]: Deserialize<'de>,[Endpoint;N]:Deserialize<'de>"
+))]
+pub struct Device<const N: usize = 6> {
     instance: Instance,
     connected: bool,
     vbus: bool,
@@ -97,22 +110,33 @@ pub struct Device {
     rx_size: u32,
     status: VecDeque<u32>,
     rx: VecDeque<u32>,
-    tx: [Fifo; 6],
-    input: [Endpoint; 6],
-    output: [Endpoint; 6],
+    tx: [Fifo; N],
+    input: [Endpoint; N],
+    output: [Endpoint; N],
     status_address: Option<u8>,
     pending: Option<(usize, Kind, Packet)>,
     enumerating: bool,
 }
 impl Device {
     pub fn new(instance: Instance) -> Self {
+        Self::build(instance)
+    }
+}
+impl Device<9> {
+    pub fn h7(instance: Instance) -> Self {
+        Self::build(instance)
+    }
+}
+impl<const N: usize> Device<N> {
+    fn build(instance: Instance) -> Self {
+        assert!(instance.caps().endpoints <= N);
         Self {
             instance,
             connected: false,
             vbus: false,
             gotgctl: 0,
             gahbcfg: 0,
-            gusbcfg: 0x1440,
+            gusbcfg: if N == 9 { 0x1410 } else { 0x1440 },
             gccfg: 0,
             pcgcctl: 0,
             gintsts: 0,
@@ -127,9 +151,9 @@ impl Device {
             rx_size: 512,
             status: Default::default(),
             rx: Default::default(),
-            tx: Default::default(),
-            input: Default::default(),
-            output: Default::default(),
+            tx: std::array::from_fn(|_| Default::default()),
+            input: std::array::from_fn(|_| Default::default()),
+            output: std::array::from_fn(|_| Default::default()),
             status_address: None,
             pending: None,
             enumerating: false,
@@ -166,15 +190,15 @@ impl Device {
         for f in &mut self.tx {
             f.data.clear();
         }
-        self.input = Default::default();
-        self.output = Default::default();
+        self.input = std::array::from_fn(|_| Default::default());
+        self.output = std::array::from_fn(|_| Default::default());
         self.pending = None;
         self.status_address = None;
         self.dcfg &= !DAD;
         self.dctl &= SDIS;
     }
 }
-impl Device {
+impl<const N: usize> Device<N> {
     pub fn valid_for(&self, instance: Instance) -> bool {
         let caps = instance.caps();
         self.instance == instance

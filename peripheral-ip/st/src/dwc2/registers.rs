@@ -71,7 +71,7 @@ pub(super) const EPDISD: u32 = 1 << 1;
 pub(super) const STUP: u32 = 1 << 3;
 pub(super) const TXFE: u32 = 1 << 7;
 pub(super) const B2BSTUP: u32 = 1 << 6;
-impl Device {
+impl<const N: usize> Device<N> {
     fn txfe(&self, i: usize) -> u32 {
         let f = &self.tx[i];
         if f.free() != 0

@@ -158,6 +158,11 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
 }
 impl crate::Part {
     pub(crate) fn unmodelled_block(self, address: u32) -> Option<PeripheralBlock> {
+        if (0x4004_0000..0x4005_0000).contains(&address)
+            || (0x4008_0000..0x4009_0000).contains(&address)
+        {
+            return None;
+        }
         let b = block(self, address)?;
         // A plain register must never shadow a real register or an unsupported operation.
         match b.name {

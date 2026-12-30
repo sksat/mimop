@@ -278,6 +278,15 @@ fn check_part(part: Part) {
             }
             assert_eq!(part.decode(a), None);
             w(&mut b, R + en, 1 << bit);
+        } else if n.starts_with("OTG1_HS_") || n.starts_with("OTG2_HS_") {
+            assert_eq!(part.decode(a), None);
+            if n.ends_with("_GLOBAL") {
+                let bit = if n.starts_with("OTG1") { 25 } else { 27 };
+                w(&mut b, R + 0xd8, 1 << bit);
+                assert_eq!(r(&mut b, a + 0x3c), 0x2300);
+                assert_eq!(r(&mut b, a + 0x10), 1 << 31);
+            }
+            continue;
         } else if n == "IWDG" {
             assert_eq!(part.decode(a), None);
             for (off, expected) in [(4, 0), (8, 0xfff), (12, 0), (16, 0xfff)] {

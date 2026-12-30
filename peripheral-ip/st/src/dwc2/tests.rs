@@ -199,3 +199,15 @@ fn out_rearmed_by_cnak() {
         d.handshake(1, true);
     }
 }
+#[test]
+fn h7_instances() {
+    for instance in [Instance::H7Otg1, Instance::H7Otg2] {
+        let mut d = Device::<9>::h7(instance);
+        assert_eq!(d.read(CID), Ok(0x2300));
+        d.write(0x120, 16 << 16 | 1008).unwrap();
+        assert_eq!(d.read(0xa18), Ok(16));
+        assert!(d.write(0x120, 16 << 16 | 1009).is_err());
+        assert!(d.write(GAHBCFG, DMAEN).is_err());
+        assert!(d.write(0xa14, 0).is_err());
+    }
+}

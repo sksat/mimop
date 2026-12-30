@@ -122,7 +122,14 @@ impl Pwr {
                     }
             }
             8 => self.cr2,
-            12 => self.cr3,
+            12 => {
+                self.cr3
+                    | if self.cr3 & (3 << 24) != 0 {
+                        1 << 26
+                    } else {
+                        0
+                    }
+            }
             16 => self.cpucr,
             24 => self.d3cr,
             0x20 => 0,

@@ -125,6 +125,7 @@ impl Stm32h743System {
         let op_limit_policy = self.op_limit_policy;
         let result = crate::elf::load_elf(&mut staged, bytes)?;
         staged.inherit_ports(&mut self.bus);
+        staged.inherit_usb(&mut self.bus);
         self.bus = staged;
         self.op_limit_policy = op_limit_policy;
         self.op_limit_warnings = Default::default();
@@ -667,6 +668,8 @@ impl Stm32h743System {
                 self.bus.flash_if.imprecise = false;
                 self.imprecise_fault(pc);
             }
+            self.scs.nvic.set_line(77, self.bus.usb_irq(0));
+            self.scs.nvic.set_line(101, self.bus.usb_irq(1));
             if self.bus.take_eth_line_change() {
                 self.scs.nvic.set_line(61, self.bus.eth_line());
             }

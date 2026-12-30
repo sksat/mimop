@@ -144,6 +144,11 @@ impl Stm32h743Bus {
     #[inline(always)]
     pub(super) fn check_peripheral(&self, address: u32, len: u32) -> Result<Target, BusError> {
         let offset = address & 0x3fc;
+        for (i, base) in [0x40040000, 0x40080000].into_iter().enumerate() {
+            if address.wrapping_sub(base) < 65536 {
+                return Ok(Target::Usb(i, address - base));
+            }
+        }
         const WWDG: u32 = 0x5000_3000;
         if address.wrapping_sub(WWDG) < 12 {
             return Ok(Target::Wwdg);
@@ -237,7 +242,7 @@ fn apb_decode_matches_only_instance_bases() {
 #[test]
 fn peripheral_decode_sweep() {
     // FNV-1a fingerprints from the original chained decoder, plus the
-    // ADCs and C2_AHB3ENR at 0x58024594. Each accepted address includes its
+    // ADCs, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
     // width and full target, so holes and aliases matter.
     let bus = Stm32h743Bus::new(None, false);
     let hashes = [0x1ff, 0x400, 0x480, 0x500, 0x510, 0x520, 0x580, 0x5c0].map(|window| {
@@ -266,7 +271,7 @@ fn peripheral_decode_sweep() {
         hashes,
         [
             11040956011032562894,
-            17250314182866647171,
+            118961275176332887,
             11753211815134533208,
             9166050843357416291,
             9822214828889278748,

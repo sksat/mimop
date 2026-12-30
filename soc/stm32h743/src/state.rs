@@ -6,7 +6,7 @@ use mimop_core::{
     time::Tick,
 };
 
-pub const STM32H743_STATE_SCHEMA_VERSION: u32 = 17;
+pub const STM32H743_STATE_SCHEMA_VERSION: u32 = 18;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32h743State {
@@ -54,6 +54,7 @@ impl mimop_core::state::RestoreState for Stm32h743State {
                 "STM32H743 sleep and power state disagree".into(),
             ));
         }
+        self.bus.validate_usb()?;
         self.bus.validate(self.tick)?;
         mimop_stm32_mainline::system::validate_monitor(&self.cpu)
     }
@@ -67,6 +68,7 @@ impl mimop_core::state::RestoreState for Stm32h743State {
         }
         self.bus.flash_if.rebuild_caches();
         self.bus.rebuild_adc();
+        self.bus.restore_usb();
         self.bus.rebuild_links();
         self.bus.rebuild_routes_restored();
         self.bus.lines_dirty = true;

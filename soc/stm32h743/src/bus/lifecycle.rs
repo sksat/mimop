@@ -25,6 +25,7 @@ impl Stm32h743Bus {
     pub(crate) fn reset_at(&mut self, now: Tick, cause: mimop_st_ip::ResetCause) {
         self.sync(now);
         self.rcc.system_reset(cause);
+        self.reset_usb();
         self.iwdg = mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::H7);
         self.wwdg = mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::H7);
         self.qspi.reset();
@@ -121,6 +122,7 @@ impl Stm32h743Bus {
             .chain(self.links.deadline())
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.wwdg.deadline().map(Tick))
+            .chain(self.usb[1].due)
             .chain(self.eth.deadline())
             .chain(self.flash_if.next())
             .chain(self.adc_deadline())

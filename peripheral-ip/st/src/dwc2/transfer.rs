@@ -13,7 +13,7 @@ impl Endpoint {
         }
     }
 }
-impl Device {
+impl<const N: usize> Device<N> {
     fn receive(&mut self, i: usize, p: Packet, setup: bool) {
         let len = p.bytes().len() as u32;
         let ep = &mut self.output[i];
@@ -47,7 +47,7 @@ impl Device {
         }
     }
 }
-impl UsbDevicePort for Device {
+impl<const N: usize> UsbDevicePort for Device<N> {
     fn pull_up(&self) -> bool {
         self.connected
             && self.session()
