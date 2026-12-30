@@ -20,6 +20,7 @@ pub fn types() -> String {
         ("nucleo-h753zi", Board::NucleoH753zi),
         ("nucleo-g071rb", Board::NucleoG071rb),
         ("nucleo-l476rg", Board::NucleoL476rg),
+        ("xiao-ch32x035", Board::XiaoCh32x035),
         ("blue-pill", Board::BluePill),
     ];
     dts::generate(&boards.map(|(name, kind)| {

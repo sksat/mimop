@@ -40,6 +40,7 @@ members = [
     "board/nucleo-l476rg",
     "board/nucleo-h743zi2",
     "board/blue-pill",
+    "board/xiao-ch32x035",
     "cli",
     "testkit",
     "perf/icount",

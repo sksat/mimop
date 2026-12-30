@@ -70,6 +70,7 @@ mimop-stm32f446 = { path = "../soc/stm32f446", version = "0.1.0" }
 mimop-stm32f103 = { path = "../soc/stm32f103", version = "0.1.0" }
 mimop-nucleo-f411re = { path = "../board/nucleo-f411re", version = "0.1.0" }
 mimop-nucleo-f446re = { path = "../board/nucleo-f446re", version = "0.1.0" }
+mimop-xiao-ch32x035 = { path = "../board/xiao-ch32x035", version = "0.1.0" }
 mimop-blue-pill = { path = "../board/blue-pill", version = "0.1.0" }
 mimop-arduino-uno = { path = "../board/arduino-uno", version = "0.1.0" }
 mimop-atmega328p = { path = "../soc/atmega328p", version = "0.1.0" }

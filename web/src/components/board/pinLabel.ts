@@ -1,6 +1,6 @@
 import type { Board } from "../../wasm";
 import { PICO_LEFT_PINS, PICO_RIGHT_PINS } from "./picoFamily";
-import { D_PINS_LOW, D_PINS_HIGH, A_PINS, XIAO_2040_PINS, XIAO_2350_PINS } from "./pinTables";
+import { D_PINS_LOW, D_PINS_HIGH, A_PINS, XIAO_2040_PINS, XIAO_2350_PINS, XIAO_CH32_PINS } from "./pinTables";
 import { STM32_PROFILES } from "./stm32";
 
 export function pinLabel(board: Board, pin: number): string | undefined {
@@ -22,6 +22,7 @@ export function pinLabel(board: Board, pin: number): string | undefined {
   }
   const pins = board === "xiao-rp2040" ? XIAO_2040_PINS
     : board === "xiao-rp2350" ? XIAO_2350_PINS
+    : board === "xiao-ch32x035" ? XIAO_CH32_PINS
       : { leftPins: PICO_LEFT_PINS, rightPins: PICO_RIGHT_PINS };
   return [...pins.leftPins, ...pins.rightPins].find((p) => p.gpio === pin)?.label;
 }

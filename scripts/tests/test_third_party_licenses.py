@@ -119,10 +119,10 @@ class FirmwareTest(unittest.TestCase):
                 text = tpl.firmware_notices(sdk, cache)
                 self.assertEqual(tpl.firmware_notices(sdk, cache), text)
                 manifests = [call.args[0] for call in about.call_args_list]
-                self.assertEqual(len(manifests), 7)
+                self.assertEqual(len(manifests), 8)
                 self.assertEqual({p.parents[2].name for p in manifests}, {
                     "blue-pill", "nucleo-f411re", "nucleo-f446re", "nucleo-g071rb",
-                    "nucleo-h743zi2", "nucleo-l476rg", "rp2040",
+                    "nucleo-h743zi2", "nucleo-l476rg", "rp2040", "ch32x035",
                 })
                 self.assertIn("Embassy project contributors", text)
                 self.assertIn("GCC Runtime Library Exception", text)

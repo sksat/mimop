@@ -50,6 +50,8 @@ baud=115200
   });
 }
 
+uart("xiao-ch32x035", "xiao-ch32x035-blink-uart", 120_000, "Hi", /XIAO\s+Hi/);
+
 for (const board of ["nucleo-f411re", "nucleo-g071rb"]) {
   uart(board, `embassy-${board}-usart`, 600_000, "Hi", /Hello Embassy World!\s+Hi/);
 }

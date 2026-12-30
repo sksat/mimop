@@ -136,6 +136,15 @@ function zephyr(board, target, philosophers = false) {
 
 const catalog = [
   {
+    id: "xiao-ch32x035-blink-uart",
+    boards: ["xiao-ch32x035"],
+    title: "XIAO green LED and UART echo",
+    description: "Prints XIAO and echoes UART0. Press R to switch from blinking to button control.",
+    source: ["soc/ch32x035/tests/firmware/xiao.rs", "soc/ch32x035/tests/firmware/Cargo.toml"],
+    license: "MPL-2.0 AND MIT",
+    recipe: "ch32",
+  },
+  {
     id: "rp2040-blink",
     boards: ["pico", "xiao-rp2040"],
     title: "Blink GPIO25",
@@ -460,7 +469,17 @@ try {
       continue;
     }
     let image = elf;
-    if (recipe === "embassy" || recipe === "zephyr") {
+    if (recipe === "ch32") {
+      const arch = "riscv32imc-unknown-none-elf";
+      if (!existsSync(path.join(root, "third_party/ch32-hal/Cargo.toml"))) {
+        missing(`${id}: run git submodule update --init third_party/ch32-hal`);
+        await rm(published, { force: true });
+        continue;
+      }
+      run("cargo", ["build", "-j4", "--locked", "--offline", "--target", arch,
+        "--target-dir", path.join(root, "target"), "--bin", "xiao"], { cwd: path.dirname(src[0]) });
+      image = path.join(root, "target", arch, "debug", "xiao");
+    } else if (recipe === "embassy" || recipe === "zephyr") {
       image = recipe === "embassy" ? buildEmbassy(item) : buildZephyr(item);
       if (!image) {
         await rm(published, { force: true });
@@ -528,7 +547,7 @@ try {
       run("arm-none-eabi-ld", ["-T", src[1], obj, "-o", elf]);
     }
 
-    const strip = recipe === "avr" ? "avr-strip" : "arm-none-eabi-strip";
+    const strip = recipe === "ch32" ? "llvm-strip" : recipe === "avr" ? "avr-strip" : "arm-none-eabi-strip";
     run(strip, ["--strip-debug", ...(image === elf ? [] : ["--keep-section=.defmt", "-o", elf]), image]);
     const bytes = await readFile(elf);
     checkPaths(bytes, roots);

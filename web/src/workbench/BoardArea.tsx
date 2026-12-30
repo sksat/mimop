@@ -43,6 +43,8 @@ function BoardArt({ board, ledOn, ledRgb, ledMask, gpio, input }: BoardArtProps)
     case "nucleo-f446re":
     case "nucleo-g071rb":
       return <Nucleo64Board board={board} ledOn={ledOn} gpio={gpio} input={input} />;
+    case "xiao-ch32x035":
+      return <XiaoRp2350Board ch32 ledOn={ledOn} gpio={gpio} input={input} />;
     case "xiao-rp2350":
       return <XiaoRp2350Board ledOn={ledOn} gpio={gpio} input={input} />;
     default: {

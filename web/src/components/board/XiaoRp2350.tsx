@@ -1,4 +1,5 @@
-import { XIAO_2350_PINS } from "./pinTables";
+import ch32Svg from "../../assets/board-xiao-ch32x035.svg?raw";
+import { XIAO_CH32_PINS, XIAO_2350_PINS } from "./pinTables";
 import type { BoardInputProps } from "./pinInput";
 import type { BoardConfig } from "./Renderer";
 import { BoardRenderer } from "./Renderer";
@@ -6,6 +7,7 @@ import type { GpioSnapshot } from "../../worker/protocol";
 import xiaoRp2350SvgRaw from "../../assets/board-xiao-rp2350.svg?raw";
 
 interface XiaoRp2350BoardProps {
+  ch32?: boolean;
   ledOn: boolean | undefined;
   /** UI-6: real-time GPIO output snapshot (optional; overlay disabled when undefined). */
   gpio?: GpioSnapshot;
@@ -81,8 +83,20 @@ const XIAO_RP2350_CONFIG: BoardConfig = {
   boardBadge: <div className="board-badge">Seeeduino XIAO RP2350</div>,
 };
 
-export function XiaoRp2350Board({ ledOn, gpio, input }: XiaoRp2350BoardProps) {
+const CH32_CONFIG: BoardConfig = {
+  ...XIAO_RP2350_CONFIG,
+  ...XIAO_CH32_PINS,
+  artId: "xiao-ch32x035",
+  buttons: [{ action: "R", box: [134, 229, 40, 28] }, { action: "B", box: [226, 229, 40, 28] }],
+  svgRaw: ch32Svg,
+  ledLabel: "User LED (PA4)",
+  ledSvgTransform: svg => svg.replace('class="xiao-user-led"',
+    'class="xiao-user-led" style="fill:#60ff88;filter:drop-shadow(0 0 6px #37ff65)"'),
+  boardBadge: <div className="board-badge">Seeed Studio XIAO CH32X035</div>,
+};
+
+export function XiaoRp2350Board({ ch32, ledOn, gpio, input }: XiaoRp2350BoardProps) {
   return (
-    <BoardRenderer ledOn={ledOn} config={XIAO_RP2350_CONFIG} gpio={gpio} input={input} />
+    <BoardRenderer ledOn={ledOn} config={ch32 ? CH32_CONFIG : XIAO_RP2350_CONFIG} gpio={gpio} input={input} />
   );
 }

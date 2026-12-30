@@ -285,11 +285,12 @@ no such link, so set it whenever you also generate the notices into `dist/`
 static; it needs no special response headers (no `SharedArrayBuffer`).
 
 For the complete sample list, run these commands at the repository root
-with the ARM and AVR tools above, CMake, Ninja, gperf and dtc installed.
+with the ARM and AVR tools above, llvm-strip, CMake, Ninja, gperf and dtc installed.
 
 ```sh
-git submodule update --init third_party/freertos-kernel third_party/zephyr third_party/zephyr-modules
-rustup target add thumbv6m-none-eabi thumbv7m-none-eabi thumbv7em-none-eabihf
+git submodule update --init third_party/ch32-hal third_party/freertos-kernel third_party/zephyr third_party/zephyr-modules
+rustup target add thumbv6m-none-eabi thumbv7m-none-eabi thumbv7em-none-eabihf riscv32imc-unknown-none-elf
+cargo fetch --locked --manifest-path soc/ch32x035/tests/firmware/Cargo.toml --target riscv32imc-unknown-none-elf
 scripts/zephyr-sdk.sh
 export MIMOP_ZEPHYR_SDK="${XDG_CACHE_HOME:-$HOME/.cache}/mimop/zephyr-sdk-1.0.1"
 python3 -m venv target/zephyr-venv

@@ -374,3 +374,18 @@ impl Fabric {
         }
     }
 }
+
+impl Fabric {
+    pub(crate) fn uart_period(&self, bank: usize, pin: usize, tx: bool) -> Option<u64> {
+        self.serial.iter().enumerate().find_map(|(i, u)| {
+            let (tb, tp, rb, rp) = self.pins(i);
+            let connected = if tx {
+                (tb, tp) == (bank, pin) && self.gpio[bank].af_output(pin) && u.ctl & TE != 0
+            } else {
+                (rb, rp) == (bank, pin) && self.gpio[bank].input(pin) && u.ctl & RE != 0
+            };
+            (connected && self.connected(i, bank) && u.ctl & UE != 0 && u.baud >= 16)
+                .then(|| self.div() * u64::from(u.baud))
+        })
+    }
+}

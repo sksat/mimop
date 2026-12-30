@@ -223,6 +223,8 @@ def firmware_notices(sdk: pathlib.Path, cache: pathlib.Path | None = None) -> st
                   "soc/rp2040"):
         manifest = REPO / board / "tests/firmware-embassy/Cargo.toml"
         out.extend([RULE, str(manifest.relative_to(REPO)), embassy_report(manifest, cache)])
+    manifest = REPO / "soc/ch32x035/tests/firmware/Cargo.toml"
+    out.extend([RULE, str(manifest.relative_to(REPO)), embassy_report(manifest, cache)])
     return "\n\n".join(out)
 
 

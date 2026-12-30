@@ -41,6 +41,7 @@ export interface BoardConfig {
   artId?: string;
   resetLabel?: string;
   resetBox?: SwitchBox;
+  buttons?: { action: "R" | "B"; box: SwitchBox }[];
   ledLabel: string;
   leftPins: PinDef[];
   rightPins: PinDef[];
@@ -87,6 +88,11 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
           ? <div className="pico-board-svg">{config.art}</div>
           : <div className="pico-board-svg" dangerouslySetInnerHTML={{ __html: boardSvgHtml }} />}
 
+        {config.buttons && (
+          <svg className="reset-overlay" viewBox={layout.viewBox}>
+            {config.buttons.map(button => <BoardButton key={button.action} {...button} input={input} />)}
+          </svg>
+        )}
         {box && input?.caps?.reset && (
           <svg className="reset-overlay" viewBox={layout.viewBox}>
             <BoardButton action="RESET" input={input} box={box} />

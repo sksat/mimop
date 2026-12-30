@@ -102,6 +102,7 @@ impl Fabric {
             let bank = port as usize;
             for pin in 0..24 {
                 let other = match (port, pin) {
+                    (PortId::B, 1 | 5) if self.g8u6 => 6 - pin,
                     (PortId::C, 10 | 11 | 16 | 17) => 27 - pin,
                     _ => pin,
                 };
@@ -138,6 +139,7 @@ impl Fabric {
                         port,
                         pin,
                         state,
+                        uart_bit_ticks: self.uart_period(bank, pin, true),
                     });
                 }
             }

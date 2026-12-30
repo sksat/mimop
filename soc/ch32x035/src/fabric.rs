@@ -21,6 +21,7 @@ const GPIOA: u32 = 0x40010800;
 const TIM2: u32 = 0x40000000;
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Fabric {
+    pub g8u6: bool,
     #[serde(skip)]
     cache: Cache,
     pub fallback: crate::mmio::Fallback,
@@ -58,6 +59,7 @@ impl Default for Fabric {
     fn default() -> Self {
         Self {
             cache: Default::default(),
+            g8u6: false,
             fallback: Default::default(),
             flash: vec![255; 62 * 1024],
             ram: vec![0; 20 * 1024],
@@ -96,6 +98,7 @@ impl Fabric {
         std::mem::swap(&mut fresh.flash, &mut self.flash);
         std::mem::swap(&mut fresh.ram, &mut self.ram);
         fresh.now = self.now;
+        fresh.g8u6 = self.g8u6;
         fresh.edges = std::mem::take(&mut self.edges);
         fresh.external = self.external;
         fresh.pads = self.pads;

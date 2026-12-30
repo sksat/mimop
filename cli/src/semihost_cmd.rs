@@ -252,6 +252,7 @@ fn execute(
             | Board::Nrf52840Dk
             | Board::XiaoNrf52840
             | Board::NucleoL476rg
+            | Board::XiaoCh32x035
             | Board::BluePill
     ) {
         return Err("semihosting is not supported on this board".into());
@@ -301,6 +302,7 @@ fn execute(
         | Board::Nrf52840Dk
         | Board::XiaoNrf52840
         | Board::NucleoL476rg
+        | Board::XiaoCh32x035
         | Board::BluePill => {
             unreachable!()
         }

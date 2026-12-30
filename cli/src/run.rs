@@ -34,6 +34,7 @@ use mimop_wave::replay::{InputSchedule, apply};
 use mimop_wave::session::{Session, SessionOptions};
 use mimop_wave::vcd::reader::VcdCapture;
 use mimop_wave::{signal, stimulus};
+use mimop_xiao_ch32x035::XiaoCh32x035System;
 use mimop_xiao_rp2040::XiaoRp2040System;
 use mimop_xiao_rp2350::XiaoRp2350System;
 
@@ -106,6 +107,9 @@ pub enum Board {
     /// Blue Pill (STM32F103C8)
     #[value(name = "blue-pill", alias = "bluepill")]
     BluePill,
+    /// Seeed Studio XIAO CH32X035 (QingKe V4C)
+    #[value(name = "xiao-ch32x035")]
+    XiaoCh32x035,
 }
 
 fn board_id(board: Board) -> &'static str {
@@ -123,6 +127,7 @@ fn board_id(board: Board) -> &'static str {
         Board::NucleoL476rg => "nucleo-l476rg",
         Board::Nrf52840Dk => "nrf52840-dk",
         Board::XiaoNrf52840 => "xiao-nrf52840",
+        Board::XiaoCh32x035 => "xiao-ch32x035",
         Board::BluePill => "blue-pill",
     }
 }
@@ -901,6 +906,32 @@ impl CliBoard for XiaoRp2350System {
     }
 }
 
+impl CliBoard for XiaoCh32x035System {
+    fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
+        self.set_firmware_fingerprint(fingerprint)
+    }
+
+    fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
+        let loaded = self.load_elf(data)?;
+        if args.verbose {
+            eprintln!("CH32X035 ELF loaded at {:#x}", loaded.entry_point);
+        }
+        Ok(())
+    }
+
+    fn print_trace_line(&self, _regs: bool) {
+        eprintln!("{}", self.debug_summary())
+    }
+
+    fn gdb_session(&mut self, _port: u16) -> Result<(), String> {
+        Err("GDB debugging is unavailable for CH32X035".into())
+    }
+
+    fn bmp_session(&mut self, _port: u16, _keep_alive: bool, _until: Limit) -> Result<(), String> {
+        Err("probe-rs debugging is unavailable for CH32X035".into())
+    }
+}
+
 impl CliBoard for ArduinoUnoSystem {
     fn set_firmware_fingerprint(&mut self, fingerprint: Option<[u8; 32]>) {
         ArduinoUnoSystem::set_firmware_fingerprint(self, fingerprint);
@@ -1086,6 +1117,7 @@ pub(crate) fn create_board(
             | Board::Nrf52840Dk
             | Board::XiaoNrf52840
             | Board::NucleoL476rg
+            | Board::XiaoCh32x035
             | Board::BluePill => {
                 unreachable!()
             }
@@ -1101,6 +1133,7 @@ pub(crate) fn create_board(
             Board::NucleoL476rg => Box::new(NucleoL476rgSystem::with_st_link_mco(mco)),
             Board::Nrf52840Dk => Box::new(mimop_nrf52840_dk::Dk::default()),
             Board::XiaoNrf52840 => Box::new(mimop_xiao_nrf52840::Xiao::default()),
+            Board::XiaoCh32x035 => Box::new(XiaoCh32x035System::new()),
             Board::BluePill => Box::new(BluePillSystem::new()),
             _ => unreachable!(),
         })

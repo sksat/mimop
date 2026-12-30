@@ -40,6 +40,8 @@ pub struct Pad {
 /// A change in either pad signal.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PadEdge {
+    /// Routed transmitter bit period at this edge.
+    pub uart_bit_ticks: Option<u64>,
     /// Time in 48 MHz ticks.
     pub tick: u64,
     /// GPIO bank.

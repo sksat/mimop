@@ -27,6 +27,7 @@ use mimop_rp_common::errata::{ChipVariant, ErrataConfig};
 use mimop_rp_pico::PicoSystem;
 use mimop_rp_pico2::Pico2System;
 use mimop_wave::session::FrameTap;
+use mimop_xiao_ch32x035::XiaoCh32x035System;
 use mimop_xiao_rp2040::XiaoRp2040System;
 use mimop_xiao_rp2350::XiaoRp2350System;
 
@@ -61,6 +62,7 @@ web_fingerprint!(
     NucleoH743zi2System,
     NucleoH753ziSystem,
     NucleoL476rgSystem,
+    XiaoCh32x035System,
     BluePillSystem
 );
 
@@ -116,6 +118,11 @@ impl WebBootState for NucleoH753ziSystem {
     }
 }
 impl WebBootState for NucleoL476rgSystem {
+    fn web_boot_rom(&self) -> Option<WebBootRom> {
+        None
+    }
+}
+impl WebBootState for XiaoCh32x035System {
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         None
     }
@@ -313,10 +320,11 @@ impl WebSystem {
             "nucleo-h753zi" => Box::new(NucleoH753ziSystem::new()),
             "nucleo-g071rb" => Box::new(NucleoG071rbSystem::new()),
             "nucleo-l476rg" => Box::new(NucleoL476rgSystem::new()),
+            "xiao-ch32x035" => Box::new(XiaoCh32x035System::new()),
             "blue-pill" => Box::new(BluePillSystem::new()),
             _ => {
                 return Err(format!(
-                    "unknown board: \"{name}\". supported boards: \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"nucleo-f446re\", \"nucleo-g071rb\", \"nucleo-l476rg\", \"nucleo-h743zi2\", \"nucleo-h753zi\", \"blue-pill\""
+                    "unknown board: \"{name}\". supported boards: \"xiao-ch32x035\", \"pico\", \"pico2\", \"xiao-rp2040\", \"xiao-rp2350\", \"arduino-uno\", \"nucleo-f411re\", \"nucleo-f446re\", \"nucleo-g071rb\", \"nucleo-l476rg\", \"nucleo-h743zi2\", \"nucleo-h753zi\", \"blue-pill\""
                 ));
             }
         };
@@ -1605,6 +1613,7 @@ mod tests {
             ("nucleo-l476rg", 0x0004_ffff_ffff_ffff, true),
             ("nucleo-h743zi2", u64::MAX, true),
             ("nucleo-h753zi", u64::MAX, true),
+            ("xiao-ch32x035", 0x000f_cc09_1ffb_00ff, false),
             ("blue-pill", 0x0003_e000_ffff_ffff, true),
         ] {
             let sys = WebSystem::new(name).unwrap();
@@ -1615,6 +1624,9 @@ mod tests {
             assert_eq!(caps["reset"], reset, "{name}");
             if name.starts_with("nucleo-") {
                 assert_eq!(caps["buttons"], serde_json::json!(["B1"]));
+                assert_eq!(caps["uartPorts"], 1);
+            } else if name == "xiao-ch32x035" {
+                assert_eq!(caps["buttons"], serde_json::json!(["R", "B"]));
                 assert_eq!(caps["uartPorts"], 1);
             } else if name == "blue-pill" {
                 assert_eq!(caps["buttons"], serde_json::json!([]));
@@ -2117,6 +2129,7 @@ mod tests {
             "nucleo-l476rg",
             "nucleo-h743zi2",
             "nucleo-h753zi",
+            "xiao-ch32x035",
             "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();
@@ -2527,6 +2540,7 @@ mod tests {
             "nucleo-l476rg",
             "nucleo-h743zi2",
             "nucleo-h753zi",
+            "xiao-ch32x035",
             "blue-pill",
         ] {
             let sys = WebSystem::new(board).unwrap();
@@ -2591,6 +2605,7 @@ mod tests {
             "nucleo-l476rg",
             "nucleo-h743zi2",
             "nucleo-h753zi",
+            "xiao-ch32x035",
             "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();
@@ -2705,6 +2720,7 @@ mod tests {
             "nucleo-l476rg",
             "nucleo-h743zi2",
             "nucleo-h753zi",
+            "xiao-ch32x035",
             "blue-pill",
         ] {
             let mut sys = WebSystem::new(board).unwrap();

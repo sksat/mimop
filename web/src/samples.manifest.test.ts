@@ -24,6 +24,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     ["nucleo-g071rb"],
     ["nucleo-h743zi2", "nucleo-h753zi"],
     ["blue-pill"],
+    ["xiao-ch32x035"],
   ];
   const licenses = new Map<string, string>();
   const requireSamples = (license: string, ...ids: string[]) => {
@@ -31,7 +32,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
   };
   requireSamples("MIT", "embassy-nucleo-f411re-blink", "embassy-blue-pill-blink",
     "embassy-nucleo-f411re-usart", "embassy-nucleo-g071rb-usart");
-  requireSamples("MPL-2.0 AND MIT", "embassy-nucleo-f446re-blink",
+  requireSamples("MPL-2.0 AND MIT", "xiao-ch32x035-blink-uart", "embassy-nucleo-f446re-blink",
     "embassy-nucleo-l476rg-blink", "embassy-nucleo-h743zi2-blink",
     "nucleo-freertos", "f446-freertos", "bluepill-freertos");
   requireSamples("MPL-2.0 AND MIT AND (GPL-3.0-or-later WITH GCC-exception-3.1)", "g071-freertos");

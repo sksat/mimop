@@ -1,4 +1,4 @@
-//! Direct ELF execution on the CH32X035F7P6.
+//! Direct ELF execution on the CH32X035.
 mod elf;
 mod pads;
 mod state;
@@ -12,7 +12,7 @@ mod timer;
 use fabric::Fabric;
 use mimop_qingke_v4::Hart;
 #[derive(serde::Serialize, serde::Deserialize, Clone, Default, Debug, PartialEq, Eq)]
-/// CH32X035F7P6 with a single V4C hart.
+/// CH32X035 with a single V4C hart.
 pub struct System {
     /// Processor and interrupt controller.
     pub hart: Hart,
@@ -99,5 +99,41 @@ impl System {
         }
         self.now = end;
         Ok(())
+    }
+}
+
+impl System {
+    /// Reset with G8U6 package wiring.
+    pub fn g8u6() -> Self {
+        let mut s = Self::default();
+        s.bus.g8u6 = true;
+        s
+    }
+
+    /// Whether PB1 and PB5 share one package pin (DS V2.3, note 5).
+    pub fn is_g8u6(&self) -> bool {
+        self.bus.g8u6
+    }
+
+    /// Bit time for the active asynchronous route on this pad.
+    pub fn uart_bit_ticks(&self, port: PortId, pin: usize, tx: bool) -> Option<u64> {
+        self.bus.uart_period(port as usize, pin, tx)
+    }
+
+    /// Inspect flash or SRAM without bus side effects.
+    pub fn peek(&self, addr: u32, n: usize) -> Option<u64> {
+        let data = if let Some(i) = elf::flash_offset(addr) {
+            self.bus.flash.get(i..)?
+        } else {
+            self.bus.ram.get(addr.checked_sub(elf::SRAM)? as usize..)?
+        };
+        let mut buf = [0; 8];
+        buf.get_mut(..n)?.copy_from_slice(data.get(..n)?);
+        Some(u64::from_le_bytes(buf))
+    }
+
+    /// Current fallback policy.
+    pub fn mmio_policy(&self) -> MmioPolicy {
+        self.bus.fallback.policy
     }
 }

@@ -445,6 +445,7 @@ describe("App board routing", () => {
       pico2: "rp-pico2",
       "xiao-rp2040": "xiao-rp2040",
       "xiao-rp2350": "xiao-rp2350",
+      "xiao-ch32x035": "xiao-ch32x035",
       // The UNO has hand-rolled markup with no BoardRenderer, so it
       // carries no data-board-art attribute; its D13 pin stands in.
       "arduino-uno": null,

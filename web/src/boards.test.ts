@@ -25,6 +25,7 @@ describe("BOARDS registry", () => {
   });
 
   it.each([
+    ["xiao-ch32x035", "Seeed Studio XIAO CH32X035"],
     ["nucleo-f411re", "ST Nucleo-F411RE"],
     ["nucleo-l476rg", "ST Nucleo-L476RG"],
     ["nucleo-f446re", "ST Nucleo-F446RE"],
@@ -53,6 +54,7 @@ describe("BOARDS registry", () => {
       pico2: true,
       "xiao-rp2040": true,
       "xiao-rp2350": true,
+      "xiao-ch32x035": true,
       "arduino-uno": true,
       "nucleo-f411re": true,
       "nucleo-l476rg": true,
@@ -79,6 +81,7 @@ describe("BOARD_UART_PORTS", () => {
       pico2: [0, 1],
       "xiao-rp2040": [0, 1],
       "xiao-rp2350": [0, 1],
+      "xiao-ch32x035": [0],
       "arduino-uno": [0],
       "nucleo-f411re": [0],
       "nucleo-l476rg": [0],

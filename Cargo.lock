@@ -1880,6 +1880,7 @@ dependencies = [
  "mimop-stm32l476",
  "mimop-testkit",
  "mimop-wave",
+ "mimop-xiao-ch32x035",
  "mimop-xiao-nrf52840",
  "mimop-xiao-rp2040",
  "mimop-xiao-rp2350",
@@ -2424,6 +2425,7 @@ dependencies = [
  "mimop-scenario",
  "mimop-testkit",
  "mimop-wave",
+ "mimop-xiao-ch32x035",
  "mimop-xiao-rp2040",
  "mimop-xiao-rp2350",
  "object 0.38.1",
@@ -2442,6 +2444,16 @@ dependencies = [
  "serde",
  "serde_json",
  "toml 1.0.6+spec-1.1.0",
+]
+
+[[package]]
+name = "mimop-xiao-ch32x035"
+version = "0.1.0"
+dependencies = [
+ "mimop-ch32x035",
+ "mimop-core",
+ "mimop-testkit",
+ "serde",
 ]
 
 [[package]]

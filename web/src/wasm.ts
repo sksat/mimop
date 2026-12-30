@@ -6,6 +6,7 @@ export type Board =
   | "pico2"
   | "xiao-rp2040"
   | "xiao-rp2350"
+  | "xiao-ch32x035"
   | "arduino-uno"
   | "nucleo-f411re"
   | "nucleo-l476rg"

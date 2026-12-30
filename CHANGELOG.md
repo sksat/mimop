@@ -21,6 +21,9 @@ All crates in the workspace share one version and are released together.
   Seeed XIAO nRF52840. Both boards provide GPIO, GPIOTE, PPI, RTC, TIMER,
   RTT and defmt, LED events, VCD recording and saved states.
   `LedStates::Quad` exposes all four DK LEDs.
+- Seeed Studio XIAO CH32X035 in the CLI and web UI, with a green LED,
+  R and B inputs, USART1 console, GPIO waveforms and an ELF blink and echo sample.
+  CH32X035 snapshots now include package wiring and UART timing (schema 6).
 
 - The web UI shows a memory map: what the loaded ELF file puts in flash and in each RAM, with the program counter and the stack pointer.
 - STM32 independent and window watchdogs on every board, including early

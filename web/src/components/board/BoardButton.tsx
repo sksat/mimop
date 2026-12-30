@@ -5,19 +5,19 @@ import type { BoardInputProps } from "./pinInput";
 export type SwitchBox = [x: number, y: number, width: number, height: number];
 
 export function BoardButton({ action, input, box, children }: {
-  action: "B1" | "RESET";
+  action: "B1" | "RESET" | "R" | "B";
   input?: BoardInputProps;
   box: SwitchBox;
   children?: ReactNode;
 }) {
-  const user = action === "B1";
+  const user = action !== "RESET";
   const supported = user ? input?.caps?.buttons.includes(action) && input.onButton : input?.caps?.reset && input.onReset;
   const enabled = !!supported && !!input?.enabled;
   const handlers = useMomentaryButton(action, enabled, user ? input?.onButton : undefined);
   if (!supported || !input) return <>{children}</>;
 
   const [x, y, width, height] = box;
-  const label = user ? "B1 (user button)" : "RESET";
+  const label = action === "B1" ? "B1 (user button)" : action;
   return (
     <g className="board-switch" role="button" aria-label={label} aria-disabled={!enabled}
       tabIndex={enabled ? 0 : -1} {...handlers}
@@ -30,8 +30,8 @@ export function BoardButton({ action, input, box, children }: {
         if (!user) input.onReset?.();
         else if (event.detail === 0) {
           // Assistive technology can activate without pointer or key events.
-          input.onButton?.("B1", true);
-          input.onButton?.("B1", false);
+          input.onButton?.(action, true);
+          input.onButton?.(action, false);
         }
       }}>
       <title>{enabled ? label : input.disabledReason ?? label}</title>

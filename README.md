@@ -58,6 +58,7 @@ mimop also runs in a browser; see [Browser version](#browser-version).
 | Raspberry Pi Pico 2 | `pico2` | RP2350 |
 | Seeed Studio XIAO RP2040 | `xiao-rp2040` | RP2040 |
 | Seeed Studio XIAO RP2350 | `xiao-rp2350` | RP2350 |
+| Seeed Studio XIAO CH32X035 | `xiao-ch32x035` | CH32X035 |
 | ST Nucleo-G071RB | `nucleo-g071rb` | STM32G071 |
 | Blue Pill | `blue-pill` | STM32F103 |
 | ST Nucleo-F411RE | `nucleo-f411re` | STM32F411 |
@@ -68,28 +69,28 @@ mimop also runs in a browser; see [Browser version](#browser-version).
 
 ## MCU features
 
-| | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411 / F446 | STM32 L476 | STM32 H743 / H753 |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 🟡 | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 |
-| Instruction set | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| DSP instructions | · | · | ✅ | · | · | ✅ | ✅ | ✅ |
-| FPU | · | · | ✅ | · | · | ✅ | ✅ | ✅ |
-| MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ |
-| TrustZone | · | · | 🟡 | · | · | · | · | · |
-| GPIO | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| UART | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
-| SPI | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
-| I2C | 🟡 | [🟡](docs/boards.md#i2c-on-rp-boards) | [🟡](docs/boards.md#i2c-on-rp-boards) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
-| Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
-| ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| DMA | · | [🟡](docs/boards.md#rp2040) | [🟡](docs/boards.md#rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ |
-| PIO | · | ✅ | ✅ | · | · | · | · | · |
-| Ethernet | · | · | · | · | · | · | · | ✅ |
-| Flash controller | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ |
-| Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 |
-| USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 |
-| USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ |
+| | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411 / F446 | STM32 L476 | STM32 H743 / H753 | CH32X035 |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 🟡 | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 | QingKe V4C |
+| Instruction set | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 |
+| DSP instructions | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · |
+| FPU | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · |
+| MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · |
+| TrustZone | · | · | 🟡 | · | · | · | · | · | · |
+| GPIO | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| UART | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
+| SPI | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
+| I2C | 🟡 | [🟡](docs/boards.md#i2c-on-rp-boards) | [🟡](docs/boards.md#i2c-on-rp-boards) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
+| Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
+| ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
+| DMA | · | [🟡](docs/boards.md#rp2040) | [🟡](docs/boards.md#rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 |
+| PIO | · | ✅ | ✅ | · | · | · | · | · | · |
+| Ethernet | · | · | · | · | · | · | · | ✅ | · |
+| Flash controller | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ |
+| Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ |
+| Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ |
+| USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | ❌ |
+| USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ |
 
 ✅ emulated, 🟡 partly emulated, ❌ not emulated yet, · not on this MCU
 
@@ -165,8 +166,8 @@ need the cross toolchains; see
 # Print UART output for one virtual second on a Pico (125 MHz)
 mimop run fw.elf --board pico --timeout 1s
 
-# Fail unless the firmware prints "ready"
-mimop check fw.elf --board pico --timeout 1s --expect-uart-contains ready
+# Check the XIAO blink and UART sample
+mimop check xiao-ch32x035-blink-uart.elf --board xiao-ch32x035 --timeout 3ms --expect-uart-contains XIAO
 
 # Record a pin and UART 0 as a waveform
 mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 100ms

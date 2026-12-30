@@ -2,6 +2,8 @@
 name = "ch32x035-examples"
 version = "0.1.0"
 edition = "2021"
+license = "MPL-2.0 AND MIT"
+publish = false
 
 [dependencies]
 ch32-hal = { path = "../../../../third_party/ch32-hal", features = [
@@ -68,3 +70,7 @@ path = "../../../../third_party/ch32-hal/examples/ch32x035/src/bin/uart_echo.rs"
 [[bin]]
 name = "exti"
 path = "../../../../third_party/ch32-hal/examples/ch32x035/src/bin/exti.rs"
+
+[[bin]]
+name = "xiao"
+path = "xiao.rs"

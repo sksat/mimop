@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 target=../../../../target
 arch=riscv32imc-unknown-none-elf
 cargo build -j4 --locked --offline --target "$arch" --target-dir "$target"
-for name in blinky uart_tx uart_echo exti; do
+for name in blinky uart_tx uart_echo exti xiao; do
     elf="$target/$arch/debug/$name"
     sha256sum "$elf"
     readelf -h -l -A "$elf" | tee "$elf.headers"

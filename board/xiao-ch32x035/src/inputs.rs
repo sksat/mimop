@@ -1,0 +1,137 @@
+use super::*;
+use mimop_ch32x035::{Drive, PortId};
+use mimop_core::board_io::*;
+
+// Use 16-pin banks, extending C to include PC18/19.
+const DIGITAL: [u8; 18] = [
+    0, 1, 2, 3, 51, 50, 26, 27, 5, 6, 7, 35, 16, 19, 20, 17, 22, 23,
+];
+const USER: u8 = 28;
+const BOOT: u8 = 49;
+pub(super) const MASK: u64 = 0xff | (0x1ffb << 16) | (0xfcc09 << 32);
+
+fn pad(n: u8) -> (PortId, usize) {
+    match n {
+        0..16 => (A, n as usize),
+        16..32 => (B, (n - 16) as usize),
+        _ => (C, (n - 32) as usize),
+    }
+}
+
+impl XiaoCh32x035System {
+    pub(super) fn pins(&self) -> GpioSnapshot {
+        let mut s = GpioSnapshot {
+            output: 0,
+            output_enable: 0,
+            pin_count: 52,
+        };
+        for n in 0..52 {
+            if MASK >> n & 1 == 0 {
+                continue;
+            }
+            let (port, p) = pad(n);
+            let state = self.soc.pad(port, p).unwrap();
+            s.output |= u64::from(state.high) << n;
+            s.output_enable |= u64::from(state.output_enabled) << n;
+        }
+        s
+    }
+
+    pub(super) fn apply_inputs(&mut self) -> Result<(), String> {
+        for n in 0..52 {
+            if MASK >> n & 1 != 0 {
+                self.apply(n)?
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn apply(&mut self, n: u8) -> Result<(), String> {
+        let (port, p) = pad(n);
+        let d = if n == USER && self.io.r {
+            Drive::Low
+        } else if self.io.drive >> n & 1 != 0 {
+            if self.io.levels >> n & 1 != 0 {
+                Drive::High
+            } else {
+                Drive::Low
+            }
+        } else if matches!(n, USER | 27) || n == BOOT && self.io.b {
+            Drive::PullUp
+        } else {
+            Drive::Floating
+        };
+        self.soc.drive_pad(port, p, d)
+    }
+}
+
+impl BoardInput for XiaoCh32x035System {
+    fn input_capabilities(&self) -> InputCapabilities {
+        InputCapabilities {
+            buttons: vec!["R".into(), "B".into()],
+            gpio_drive_mask: MASK,
+            paced_uart_ports: 1,
+            ..Default::default()
+        }
+    }
+
+    fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), InputError> {
+        let n = match name {
+            "R" | "reset" => {
+                self.io.r = pressed;
+                USER
+            }
+            "B" | "boot" | "bootsel" => {
+                self.io.b = pressed;
+                BOOT
+            }
+            _ => return Err(InputError::Unsupported(format!("button {name}"))),
+        };
+        self.apply(n).map_err(InputError::InvalidArgument)
+    }
+
+    fn drive_gpio(&mut self, n: u8, level: Option<bool>) -> Result<(), InputError> {
+        if n >= 52 || MASK >> n & 1 == 0 {
+            return Err(InputError::InvalidArgument(format!("GPIO {n}")));
+        }
+        let bit = 1u64 << n;
+        self.io.drive = (self.io.drive & !bit) | (u64::from(level.is_some()) << n);
+        self.io.levels = (self.io.levels & !bit) | (u64::from(level == Some(true)) << n);
+        self.apply(n).map_err(InputError::InvalidArgument)
+    }
+}
+
+impl BoardSignals for XiaoCh32x035System {
+    fn gpio_pad_levels(&self) -> Option<u64> {
+        Some(self.pins().output)
+    }
+
+    fn external_gpio_drive(&self) -> GpioDrive {
+        GpioDrive {
+            drive: self.io.drive,
+            level: self.io.levels,
+        }
+    }
+
+    fn pin_by_name(&self, name: &str) -> Option<u8> {
+        if let Some(d) = name.strip_prefix('D') {
+            return DIGITAL.get(d.parse::<usize>().ok()?).copied();
+        }
+        (0..52)
+            .find(|&n| MASK >> n & 1 != 0 && self.pin_label(n) == name)
+            .or_else(|| default_pin_by_name(name).filter(|&n| n < 52 && MASK >> n & 1 != 0))
+    }
+
+    fn pin_label(&self, n: u8) -> String {
+        let (port, p) = pad(n);
+        format!("P{port:?}{p}")
+    }
+
+    fn uart_tx_line_config(&self, i: u8) -> Option<UartLineConfig> {
+        self.line(i, true)
+    }
+
+    fn uart_rx_line_config(&self, i: u8) -> Option<UartLineConfig> {
+        self.line(i, false)
+    }
+}

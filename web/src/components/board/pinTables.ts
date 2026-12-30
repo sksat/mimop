@@ -113,3 +113,12 @@ export const NUCLEO_MB1360_PINS = nucleoPins({
     { pin: 1, label: "D0", color: "uart", gpio: 37 },
   ],
 });
+
+// XIAO header order, using the board crate's PA0, PB0, PC0 bases of 0, 16, 32.
+export const XIAO_CH32_PINS: Pick<BoardConfig, "leftPins" | "rightPins"> = {
+  leftPins: XIAO_2350_PINS.leftPins.map((pin, i) => i === 3
+    ? { ...pin, label: "D3/A3", color: "adc", gpio: 3 }
+    : { ...pin, gpio: [0, 1, 2, 3, 51, 50, 26][i] }),
+  rightPins: XIAO_2350_PINS.rightPins.map((pin, i) => i < 3
+    ? pin : { ...pin, gpio: [7, 6, 5, 27][i - 3] }),
+};
