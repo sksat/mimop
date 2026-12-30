@@ -1276,6 +1276,8 @@ impl<C: F4Chip> mimop::state::SaveState for Stm32f4System<C> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn incremental_boundaries_match_full_sampling() {
         use mimop::state::{RestoreState, SaveState};
@@ -1288,52 +1290,34 @@ mod tests {
             seed ^= seed << 5;
             seed
         };
-        let bases = [
-            0x4002_0000,
-            0x4002_0400,
-            0x4002_0800,
-            0x4002_0c00,
-            0x4002_1000,
-            0x4002_1c00,
-            0x4000_0000,
-            0x4000_0400,
-            0x4000_0800,
-            0x4000_0c00,
-            0x4001_0000,
-            0x4001_4000,
-            0x4001_4400,
-            0x4001_4800,
-            0x4001_3000,
-            0x4000_3800,
-            0x4000_3c00,
-            0x4001_3400,
-            0x4001_5000,
-            0x4000_5400,
-            0x4000_5800,
-            0x4000_5c00,
-            0x4001_1000,
-            0x4000_4400,
-            0x4001_1400,
-            0x4002_6000,
-            0x4002_6400,
-            0x4001_2000,
-            0x4001_2300,
-            0x4001_3800,
-            0x4001_3c00,
-            0x4000_7000,
+        use crate::{
+            gpio::PortId, i2c::I2cId, memory_map as m, spi::SpiId, tim::TimId, usart::UsartId,
+        };
+        let mut bases = vec![
+            m::DMA1_BASE,
+            m::DMA2_BASE,
+            m::ADC1_BASE,
+            m::ADC_COMMON_BASE,
+            m::SYSCFG_BASE,
+            m::EXTI_BASE,
+            m::PWR_BASE,
             0x4000_2c00,
             0x4000_3000,
-            0x4002_3c00,
+            m::FLASH_INTERFACE_BASE,
             0x5000_0000,
-            0xe004_2000,
+            m::DBGMCU_BASE,
         ];
+        bases.extend(PortId::ALL.map(PortId::base));
+        bases.extend(TimId::ALL.map(TimId::base));
+        bases.extend(SpiId::ALL.map(SpiId::base));
+        bases.extend(I2cId::ALL.map(I2cId::base));
+        bases.extend(UsartId::ALL.map(UsartId::base));
+        let gates = [0x4002_3830, 0x4002_3834, 0x4002_3840, 0x4002_3844];
+        let resets = [0x4002_3810, 0x4002_3814, 0x4002_3820, 0x4002_3824];
         for step in 0..2048 {
             let mut write = |a, v| sys.bus.write32(&(), a, v).unwrap();
             match step % 128 {
-                i @ 0..=3 => write(
-                    [0x4002_3830, 0x4002_3834, 0x4002_3840, 0x4002_3844][i as usize],
-                    u32::MAX,
-                ),
+                i @ 0..=3 => write(gates[i as usize], u32::MAX),
                 4 => write(0x4000_3000, 0xcccc),
                 5 => write(0x4000_2c00, 0xff),
                 6 => write(0xe004_2008, 0x1800),
@@ -1351,18 +1335,25 @@ mod tests {
                     sys.run_until(Tick(2));
                     assert!(sys.halt_reason().unwrap().contains("SLEEPDEEP"));
                 }
-                96..=99 => write(
-                    [0x4002_3830, 0x4002_3834, 0x4002_3840, 0x4002_3844][step as usize % 4],
-                    random(),
-                ),
-                100..=103 => write(
-                    [0x4002_3810, 0x4002_3814, 0x4002_3820, 0x4002_3824][step as usize % 4],
-                    random(),
-                ),
-                104..=107 => write(
-                    [0x4002_3810, 0x4002_3814, 0x4002_3820, 0x4002_3824][step as usize % 4],
-                    0,
-                ),
+                16 => write(m::FLASH_INTERFACE_BASE + 4, 0x4567_0123),
+                17 => write(m::FLASH_INTERFACE_BASE + 4, 0xcdef_89ab),
+                18 => write(m::FLASH_INTERFACE_BASE + 16, 0x0100_0201),
+                19 => write(m::FLASH_BASE + step * 4, random()),
+                20 => write(SpiId::One.base(), 0x344),
+                21 => write(SpiId::One.base() + 4, 0x40),
+                22 => write(SpiId::One.base() + 12, random() & 255),
+                23 => write(I2cId::One.base() + 0x1c, 16),
+                24 => write(I2cId::One.base(), 0x101),
+                25 => write(m::USART2_BASE + 8, 16),
+                26 => write(m::USART2_BASE + 4, random()),
+                27 => sys.restore_state(&sys.save_state().unwrap()).unwrap(),
+                28 => {
+                    sys.tick.0 += u64::from(random() % 256 + 1);
+                    sys.bus.set_now(sys.tick);
+                }
+                96..=99 => write(gates[step as usize % 4], random()),
+                100..=103 => write(resets[step as usize % 4], random()),
+                104..=107 => write(resets[step as usize % 4], 0),
                 _ if random() % 4 == 0 => {
                     sys.tick.0 += u64::from(random() % 500);
                     sys.bus.set_now(sys.tick);
@@ -1370,7 +1361,16 @@ mod tests {
                 _ => {
                     let a = bases[step as usize % bases.len()] + (random() % 6) * 4;
                     if random() & 1 == 0 {
-                        let _ = sys.bus.write32(&(), a, random());
+                        let v = random();
+                        let v = match a {
+                            // A circular memory-to-memory request can never quiesce.
+                            0x4002_6010 | 0x4002_6410 => {
+                                v & !(crate::dma::bit::CR_CIRC | crate::dma::bit::CR_DBM)
+                            }
+                            0x4002_6014 | 0x4002_6414 => v & 15,
+                            _ => v,
+                        };
+                        let _ = sys.bus.write32(&(), a, v);
                     } else {
                         let _ = sys.bus.read32(&(), a);
                     }
@@ -1386,7 +1386,7 @@ mod tests {
             );
             sys.sample_irq_lines();
             full.sample_irq_lines();
-            for irq in 0..86 {
+            for irq in 0..crate::f411::nvic::IRQ_COUNT {
                 assert_eq!(
                     sys.scs.nvic.line_level(irq),
                     full.scs.nvic.line_level(irq),
@@ -1395,8 +1395,6 @@ mod tests {
             }
         }
     }
-
-    use super::*;
 
     #[test]
     fn cold_loop_stays_resident() {
