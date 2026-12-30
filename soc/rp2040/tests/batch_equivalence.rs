@@ -7042,3 +7042,17 @@ fn dma_control_sniffer_aliases() {
         assert_eq!(s.batch_exits(), 0);
     }
 }
+
+#[test]
+fn dma_control_rearms_waiting_channel() {
+    let mut s = dual(&[0xbf20], &[0xbf20], |_| {});
+    s.step_one();
+    // RP2040 §2.5.3. CH1 waits for SPI0 RX until CH0 changes its TREQ.
+    let ctrl = 9 | (1 << 11) | (63 << 15);
+    s.bus.sram_mut().write32(0x2001_0000, ctrl);
+    dma_channel(&mut s, 1, 0x2001_0000, 0x2002_0000, 1, 2, 17, 1 << 11);
+    dma_channel(&mut s, 0, 0x2001_0000, 0x5000_0050, 2, 2, 63, 0);
+    let s = control_slices(s, &[2]);
+    assert_eq!(s.bus.sram().read32(0x2002_0000), Some(ctrl));
+    assert_eq!(s.dma.last_writer(), Some(1));
+}

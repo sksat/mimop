@@ -97,6 +97,39 @@ impl<const N: usize> DmaControllerN<N> {
         self.effects.special = (self.effects.special & !(1 << i)) | (u32::from(special) << i);
     }
 
+    /// RP2040 §2.5.3. Busy channels waiting for an external request.
+    /// Valid until the peripheral changes or that channel is rewritten.
+    /// A pacing timer can supply credit independently of the peripherals.
+    pub fn waiting_for_dreq(&self, mut asserted: impl FnMut(u8) -> bool) -> Option<u32> {
+        if self.effects.timers != [0; 4] {
+            return None;
+        }
+        let mut waiting = 0;
+        let mut bits = self.busy_mask;
+        while bits != 0 {
+            let i = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let n = self.channels[i].treq_sel();
+            if n < 59 && !asserted(n) {
+                waiting |= 1 << i;
+            }
+        }
+        Some(waiting)
+    }
+
+    /// One unpaced contender wins under either priority policy. Keep the
+    /// normal commit path so the next grant sees the same priority cursors.
+    #[inline]
+    pub fn uncontested_transfer(&self, waiting: u32) -> Option<(usize, DmaTransfer)> {
+        let mask = self.busy_mask & !waiting;
+        if !mask.is_power_of_two() {
+            return None;
+        }
+        let i = mask.trailing_zeros() as usize;
+        let ch = &self.channels[i];
+        (ch.enabled() && ch.treq_sel() == TREQ_UNPACED).then(|| (i, ch.transfer()))
+    }
+
     /// Only uncontested grants can be combined into a burst.
     pub fn can_burst(&self) -> bool {
         self.busy_mask.is_power_of_two() && self.can_inline()

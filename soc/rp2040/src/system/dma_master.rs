@@ -9,18 +9,23 @@ impl Rp2040System {
     // and channel or sniffer writes are local, so DREQ cannot change between a
     // refused grant and the next peripheral deadline. Leave pacing timers
     // to step_one: their pulses can arrive before that deadline.
+    #[inline(never)]
     pub(super) fn run_sleeping_dma(&mut self, end: Tick) {
         self.bus.reset_banks();
         let start = self.current_tick.0;
-        let timers = (0x420..=0x42c)
-            .step_by(4)
-            .any(|off| self.dma.read_reg(off) != 0);
+        let Some(mut blocked) = self
+            .dma
+            .waiting_for_dreq(|n| dreq_asserted(&self.periph, n))
+        else {
+            self.escape_sleeping_dma();
+            return;
+        };
         let mut irq = false;
-        while !timers && self.current_tick < end && !self.dma.has_pending_settle() {
-            let Some((ch, t)) = self
-                .dma
-                .peek_transfer_with(|n| dreq_asserted(&self.periph, n))
-            else {
+        while self.current_tick < end && !self.dma.has_pending_settle() {
+            let Some((ch, t)) = self.dma.uncontested_transfer(blocked).or_else(|| {
+                self.dma
+                    .peek_transfer_with(|n| dreq_asserted(&self.periph, n))
+            }) else {
                 self.current_tick = end;
                 break;
             };
@@ -47,6 +52,8 @@ impl Rp2040System {
             // RP2350 §12.6.1 contrasts RP2040's early completion. A trigger
             // must see the grant retired, even if it targets its own channel.
             if controller_write {
+                // A block can change the request source of a waiting channel.
+                blocked &= !(1 << (offset / 0x40));
                 self.dma.commit_transfer(ch);
                 self.dma
                     .write_reg_at(offset, value, kind, self.current_tick);
@@ -82,10 +89,14 @@ impl Rp2040System {
             self.check_pending_irqs();
             self.current_tick.advance_one();
         } else if self.current_tick < end {
-            self.batch_exits += 1;
-            self.batch_dma_escaped = true;
-            self.step_one();
+            self.escape_sleeping_dma();
         }
+    }
+
+    fn escape_sleeping_dma(&mut self) {
+        self.batch_exits += 1;
+        self.batch_dma_escaped = true;
+        self.step_one();
     }
 
     fn dma_access(
