@@ -77,6 +77,8 @@ pub struct Stm32g071Bus {
     pub rcc: Rcc,
     #[serde(skip)]
     debug_hold: bool,
+    #[serde(skip)]
+    pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
     pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
     pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
     pub gpio: [GpioPort; 5],
@@ -294,6 +296,7 @@ impl Stm32g071Bus {
             flash: vec![0xff; m::FLASH_SIZE],
             sram: vec![0; m::SRAM_SIZE],
             debug_hold: false,
+            last_watchdog_reset: None,
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::G0),
             wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::G0),
             rcc: Rcc::new(hse_hz),

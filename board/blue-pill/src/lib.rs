@@ -508,7 +508,7 @@ impl BoardInput for BluePillSystem {
             uart_rx_errors: (0..3)
                 .map(|i| (i, vec![Framing, Parity, Break, Noise]))
                 .collect(),
-            watchdog_reset: false,
+            watchdog_reset: true,
             dma_channels: 0,
         }
     }
@@ -517,6 +517,13 @@ impl BoardInput for BluePillSystem {
         fault: &mimop_core::fault::Fault,
     ) -> Result<(), mimop_core::board_io::InputError> {
         match fault {
+            mimop_core::fault::Fault::WatchdogReset => {
+                self.system
+                    .inject_watchdog_reset()
+                    .map_err(InputError::InvalidArgument)?;
+                self.apply_inputs();
+                Ok(())
+            }
             mimop_core::fault::Fault::RegXor { core, reg, xor } => {
                 self.system.inject_reg_xor(*core, reg, *xor)
             }

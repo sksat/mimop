@@ -483,7 +483,7 @@ impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
                 len: Stm32f4System::<B::Chip>::SRAM_FAULT_LEN,
             }],
             uart_rx_errors: vec![(0, vec![Framing, Parity, Break, Noise])],
-            watchdog_reset: false,
+            watchdog_reset: true,
             dma_channels: 0,
         }
     }
@@ -492,6 +492,13 @@ impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
         fault: &mimop_core::fault::Fault,
     ) -> Result<(), mimop_core::board_io::InputError> {
         match fault {
+            mimop_core::fault::Fault::WatchdogReset => {
+                self.system
+                    .inject_watchdog_reset()
+                    .map_err(InputError::InvalidArgument)?;
+                self.apply_inputs();
+                Ok(())
+            }
             mimop_core::fault::Fault::RegXor { core, reg, xor } => {
                 self.system.inject_reg_xor(*core, reg, *xor)
             }

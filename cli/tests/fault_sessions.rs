@@ -248,7 +248,7 @@ fn unsupported_board_port_and_error_kind_are_rejected() {
             &nucleo,
             "version=1\n[[event]]\ntick=0\nfault='watchdog-reset'\n"
         )
-        .is_err()
+        .is_ok()
     );
     assert!(check(&pico, "version=1\n[[event]]\ntick=0\nfault='uart-rx-error'\nuart=0\nerror='noise'\nbytes=[1]\n").is_err());
     assert!(check(&nucleo, "version=1\n[[event]]\ntick=0\nfault='uart-rx-error'\nuart=1\nerror='framing'\nbytes=[1]\n").is_err());

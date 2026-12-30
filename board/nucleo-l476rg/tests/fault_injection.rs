@@ -31,7 +31,7 @@ fn capability_ranges_and_unsupported_faults() {
         ]
     );
     assert_eq!(caps.dma_channels, 0);
-    assert!(!caps.watchdog_reset);
+    assert!(caps.watchdog_reset);
     board
         .inject_fault(&Fault::RegXor {
             core: 0,
@@ -40,7 +40,12 @@ fn capability_ranges_and_unsupported_faults() {
         })
         .unwrap();
     assert_eq!(board.soc().cpu().r[0], 1);
-    assert!(board.inject_fault(&Fault::WatchdogReset).is_err());
+    board
+        .soc_mut()
+        .bus_mut()
+        .load_flash(0, &[0, 0x10, 0, 0x20, 9, 0, 0, 8]);
+    board.inject_fault(&Fault::WatchdogReset).unwrap();
+    assert_eq!(board.soc().last_watchdog_reset(), Some(("IWDG", Tick(0))));
     assert_eq!(
         (caps.sram[1].base, caps.sram[1].len),
         (0x10000000, 32 * 1024)

@@ -87,6 +87,8 @@ pub struct Stm32f103Bus {
     rcc: Rcc,
     #[serde(skip)]
     debug_hold: bool,
+    #[serde(skip)]
+    pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
     pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
     pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
     flash_if: FlashInterface,
@@ -210,6 +212,7 @@ impl Stm32f103Bus {
             flash: vec![0xff; m::FLASH_SIZE as usize],
             sram: vec![0; m::SRAM_SIZE as usize],
             debug_hold: false,
+            last_watchdog_reset: None,
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::F1),
             wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::F1),
             rcc: Rcc::new(hse_hz),

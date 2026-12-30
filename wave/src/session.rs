@@ -362,7 +362,10 @@ impl<'a> Session<'a> {
                     }
                 }
             }
-            if matches!(event.action, Action::Reset) {
+            if matches!(
+                event.action,
+                Action::Reset | Action::Fault(mimop_core::fault::Fault::WatchdogReset)
+            ) {
                 self.resets_applied += 1;
             }
             self.ethernet

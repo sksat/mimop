@@ -539,13 +539,20 @@ impl<M: Model> BoardInput for Mb1364<M> {
             }],
             sram: Stm32h743System::sram_fault_regions(),
             uart_rx_errors: vec![(0, vec![Framing, Parity, Noise, Break])],
-            watchdog_reset: false,
+            watchdog_reset: true,
             dma_channels: 0,
         }
     }
     fn inject_fault(&mut self, fault: &mimop_core::fault::Fault) -> Result<(), InputError> {
         use mimop_core::fault::Fault;
         match fault {
+            mimop_core::fault::Fault::WatchdogReset => {
+                self.system
+                    .inject_watchdog_reset()
+                    .map_err(InputError::InvalidArgument)?;
+                self.apply_inputs();
+                Ok(())
+            }
             Fault::RegXor { core, reg, xor } => self.system.inject_reg_xor(*core, reg, *xor),
             Fault::FlashXor { addr, xor } => self.system.inject_flash_xor(*addr, *xor),
             Fault::SramXor { addr, xor } => self.system.inject_sram_xor(*addr, *xor),

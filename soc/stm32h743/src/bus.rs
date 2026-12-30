@@ -130,6 +130,8 @@ pub struct Stm32h743Bus {
     rcc: Rcc,
     #[serde(skip)]
     debug_hold: bool,
+    #[serde(skip)]
+    pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
     pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
     pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
     pwr: Pwr,
@@ -266,6 +268,7 @@ impl Stm32h743Bus {
             security: (config.part == crate::Part::H753).then(Box::default),
             rng: Default::default(),
             debug_hold: false,
+            last_watchdog_reset: None,
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::H7),
             wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::H7),
             rcc,

@@ -200,6 +200,8 @@ pub struct Stm32f4Bus<C: F4Chip> {
     rcc: F4Rcc<C>,
     #[serde(skip)]
     debug_hold: bool,
+    #[serde(skip)]
+    pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
     pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
     pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
     flash_if: FlashInterface,
@@ -643,6 +645,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             flash: vec![0xff; C::FLASH_SIZE as usize],
             sram: vec![0; C::SRAM_SIZE as usize],
             debug_hold: false,
+            last_watchdog_reset: None,
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::F4),
             wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::F4),
             rcc: F4Rcc::new(hse_hz),
@@ -2372,6 +2375,7 @@ impl<C: F4Chip> mimop_core::state::RestoreState for Stm32f4Bus<C> {
             sram: _,
             rcc,
             debug_hold: _,
+            last_watchdog_reset: _,
             iwdg: _,
             wwdg: _,
             flash_if,
@@ -2442,6 +2446,7 @@ impl<C: F4Chip> mimop_core::state::RestoreState for Stm32f4Bus<C> {
             sram: _,
             rcc,
             debug_hold: _,
+            last_watchdog_reset: _,
             iwdg: _,
             wwdg: _,
             flash_if,

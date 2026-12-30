@@ -31,7 +31,7 @@ fn capability_ranges_and_unsupported_faults() {
         ]
     );
     assert_eq!(caps.dma_channels, 0);
-    assert!(!caps.watchdog_reset);
+    assert!(caps.watchdog_reset);
     board
         .inject_fault(&Fault::RegXor {
             core: 0,

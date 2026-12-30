@@ -87,3 +87,21 @@ fn early_warning_pends_irq_zero() {
     s.run_until(Tick(4096));
     assert_eq!(s.cpu_read32(NVIC_ISPR0).unwrap() & 1, 1);
 }
+
+#[test]
+fn observer_sees_watchdog_reset() {
+    use mimop_core::exec_observe::{ExecEvent, RecordingObserver};
+    let mut s = system();
+    enable(&mut s);
+    s.bus_mut().write32(&(), WWDG, WDGA | T6).unwrap();
+    let mut obs = RecordingObserver::default();
+    for _ in 0..4100 {
+        s.step_one_observed(&mut obs);
+    }
+    assert!(
+        obs.events
+            .iter()
+            .any(|e| matches!(e, ExecEvent::CoreReset { .. }))
+    );
+    assert_eq!(s.last_watchdog_reset(), Some(("WWDG", Tick(4096))));
+}

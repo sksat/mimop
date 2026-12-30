@@ -39,6 +39,8 @@ pub struct Stm32l476Bus {
     rcc: Rcc,
     #[serde(skip)]
     debug_hold: bool,
+    #[serde(skip)]
+    pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
     pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
     pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
     adc: crate::adc::Adc,
@@ -127,6 +129,7 @@ impl Stm32l476Bus {
             sram: vec![0; m::SRAM_SIZE as usize],
             now: Tick(0),
             debug_hold: false,
+            last_watchdog_reset: None,
             iwdg: mimop_st_ip::iwdg::Iwdg::new(mimop_st_ip::iwdg::L4),
             wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::L4),
             rcc,

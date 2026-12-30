@@ -197,8 +197,20 @@ impl<C: F4Chip> Stm32f4System<C> {
     pub fn reset(&mut self) -> Result<(), String> {
         self.system_reset(mimop_st_ip::ResetCause::Pin)
     }
+    pub fn last_watchdog_reset(&self) -> Option<(&'static str, Tick)> {
+        self.bus.last_watchdog_reset
+    }
+    pub fn inject_watchdog_reset(&mut self) -> Result<(), String> {
+        self.system_reset(mimop_st_ip::ResetCause::Iwdg)
+    }
     fn system_reset(&mut self, cause: mimop_st_ip::ResetCause) -> Result<(), String> {
+        let event = match cause {
+            mimop_st_ip::ResetCause::Iwdg => Some(("IWDG", self.tick)),
+            mimop_st_ip::ResetCause::Wwdg => Some(("WWDG", self.tick)),
+            _ => self.bus.last_watchdog_reset,
+        };
         self.reset_hardware(cause);
+        self.bus.last_watchdog_reset = event;
         self.reset_core();
         self.boot_vectors()?;
         self.sample_irq_lines();

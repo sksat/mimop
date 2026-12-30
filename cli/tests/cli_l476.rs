@@ -67,7 +67,7 @@ fn l476_fault_capabilities() {
     let caps: mimop_core::fault::FaultCapabilities =
         serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(caps.sram[1].base, 0x10000000);
-    assert!(!caps.watchdog_reset);
+    assert!(caps.watchdog_reset);
 }
 
 #[cfg(feature = "scenario")]

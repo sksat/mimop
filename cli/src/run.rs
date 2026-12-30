@@ -480,6 +480,9 @@ fn describe_leniencies(items: impl IntoIterator<Item = &'static str>) -> Vec<&'s
 pub(crate) trait CliBoard:
     BoardSystemTrait + BoardControlTrait + BoardInput + BoardSignals + SaveState
 {
+    fn last_watchdog_reset(&self) -> Option<(&'static str, Tick)> {
+        None
+    }
     /// A halted CPU cannot advance timed UART frames; make queued output visible.
     fn flush_uart_on_halt(&mut self) {}
     /// Optional: load external circuit. Default returns error.
@@ -913,7 +916,7 @@ impl CliBoard for ArduinoUnoSystem {
 
 macro_rules! stm32_cli_board {
     ($board:ty, $name:literal, $fresh:expr $(, $bmp:path)?) => {
-        impl CliBoard for $board {
+        impl CliBoard for $board {fn last_watchdog_reset(&self)->Option<(&'static str,Tick)>{self.soc().last_watchdog_reset()}
             fn gdb_session(&mut self, port: u16) -> Result<(), String> {
                 run_gdb_server(self.soc_mut(), $fresh, port)
             }
@@ -987,6 +990,9 @@ stm32_cli_board!(NucleoL476rgSystem, "Nucleo-L476RG", || {
 });
 
 impl CliBoard for NucleoG071rbSystem {
+    fn last_watchdog_reset(&self) -> Option<(&'static str, Tick)> {
+        self.soc().last_watchdog_reset()
+    }
     fn gdb_session(&mut self, port: u16) -> Result<(), String> {
         run_gdb_server(
             self.soc_mut(),
@@ -1467,6 +1473,9 @@ fn write_observed_outputs(
 pub type Execution = (Box<dyn CliBoard>, RunResult, ScenarioResult);
 
 fn report_devices(board: &dyn CliBoard, verbose: bool) {
+    if verbose && let Some((source, tick)) = board.last_watchdog_reset() {
+        eprintln!("{source} reset at tick {}", tick.0);
+    }
     for d in board.bus_devices() {
         if d.ever_routed {
             let suffix = if d.routed {
