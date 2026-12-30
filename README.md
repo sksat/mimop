@@ -15,6 +15,8 @@ boards such as the Raspberry Pi Pico, Arduino UNO and STM32 Nucleo, on the comma
 line or in a browser. Besides the CPU, it emulates the chip's peripherals and the
 LEDs and buttons on the board.
 
+![Blink runs on a Pico, then the board is switched to a Nucleo and a Zephyr shell answers commands](assets/demo/overview.gif)
+
 - **Debugging.** Read UART output and debug logs (RTT, defmt), record pins as
   waveforms, or attach GDB or probe-rs.
 - **Automated tests.** Time is virtual, so the same firmware with the same inputs
@@ -47,7 +49,7 @@ mimop run target/thumbv6m-none-eabi/release/rp2040-rtt-hello --rtt --timeout 200
 Hello from mimop!
 ```
 
-mimop also runs in a browser; see [Browser version](#browser-version).
+mimop also runs in a browser; see [Browser client](#browser-client).
 
 ## Boards
 
@@ -161,6 +163,10 @@ Operating systems and frameworks tested on each board:
 
 On the Pico, Tock was tested with its console moved from USB to UART0.
 
+The F Prime ground system (GDS) sends a command to F Prime on an emulated Pico 2:
+
+![The GDS page: a command is sent, the events of its receipt and completion appear, and the telemetry values update](assets/demo/fprime.gif)
+
 [Running real-world applications](https://github.com/sksat/mimop/blob/main/docs/running-applications.md) explains how to
 build and run applications for Zephyr, F Prime and Hubris.
 
@@ -187,23 +193,55 @@ Measured with
 [`perf/speed.mjs`](https://github.com/sksat/mimop/blob/main/perf/speed.mjs) on a
 Ryzen 7 7840U laptop, with Chromium 145 as the browser.
 
-## Browser version
+## CLI usage
 
-The browser version runs the same emulator, compiled to WebAssembly, on a drawing
-of the board. It supports every board in the table above and runs
-entirely in the page: the firmware you open is not uploaded anywhere.
+```sh
+# Print UART output for one virtual second on a Pico (125 MHz)
+mimop run fw.elf --board pico --timeout 1s
 
-![Blink runs on a Pico, then the board is switched to a Nucleo and a Zephyr shell answers commands](assets/demo/browser.gif)
+# Record a pin and UART 0 as a waveform
+mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 100ms
+
+# Talk to the firmware from a serial terminal
+mimop run fw.elf --uart 0=pty:/tmp/board
+```
+
+`--timeout` sets when the run ends, in one of two forms:
+
+| Form | Examples |
+|---|---|
+| Virtual time since the start | `200ms`, `1.5s` |
+| Clock cycles since reset | `100000tick` |
+
+The default is `100000tick`, which is under 1 ms on a Pico. Firmware can be ELF,
+UF2, Intel HEX or a raw binary (the STM32 boards take ELF only).
+
+The Zephyr shell in a serial terminal:
+
+![picocom connects to the emulated UART, and the Zephyr shell answers commands](assets/demo/zephyr-shell.gif)
+
+## Browser client
+
+In the browser client you run firmware while you operate the buttons and pins of
+the board and the parts connected to it, and watch the terminal, the registers and
+the memory. It supports the same boards as the CLI. The emulator runs in the page
+as WebAssembly, and the firmware you open is not uploaded anywhere.
+
+![A Pico with a display and two joysticks wired to it runs a game picked from a menu](assets/demo/browser.gif)
+
+mimop runs this game much slower than a real Pico does, so the part where it runs is played at 8x.
 
 - **Firmware.** Open your own ELF, or pick a sample. The samples include Embassy,
   FreeRTOS and a Zephyr shell that you can type into.
-- **Board.** LEDs light up on the drawing. Click a button or a pin to change its
+- **Board.** The LEDs show their state. Click a button or a pin to change its
   level, and set the voltage of an ADC input with a slider.
-- **Devices.** Connect an SPI flash or an I2C EEPROM to the STM32 boards. On the
-  Nucleo-H743ZI2 and H753ZI, select the RJ45 connector to plug in the Ethernet
-  cable, view frames and save a pcap file.
-- **Scenarios.** Write timed inputs and checks in TypeScript, or turn the inputs
-  you made by hand into a scenario. The CLI runs the same file.
+- **Parts.** Wire displays, buttons, joysticks, memories and other parts to the
+  pins. Which parts are available depends on the MCU; see
+  [the details](https://github.com/sksat/mimop/blob/main/docs/connecting.md#spi-and-i2c-devices).
+- **Ethernet.** On boards with Ethernet, click the connector to plug or unplug the
+  cable, and save the frames as a pcap file.
+- **Scenarios.** Turn the inputs you made by hand into a scenario, which the CLI
+  can run too.
 - **Sharing.** A link can carry the board, the firmware, the scenario and the
   paused state. An ELF of your own has to be small enough to fit in the link.
 
@@ -224,32 +262,12 @@ Then open <http://localhost:5173>. The samples are built separately, because the
 need the cross toolchains; see
 [web/README.md](https://github.com/sksat/mimop/blob/main/web/README.md).
 
-## CLI usage
-
-```sh
-# Print UART output for one virtual second on a Pico (125 MHz)
-mimop run fw.elf --board pico --timeout 1s
-
-# Record a pin and UART 0 as a waveform
-mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 100ms
-
-# Talk to the firmware from a serial terminal
-mimop run fw.elf --uart 0=pty:/tmp/board
-```
-
-`--timeout` accepts a duration (`1s`) or an absolute cycle count (`125000000tick`).
-The default of 100,000 cycles is under 1 ms on a Pico. Firmware can be ELF,
-UF2, Intel HEX or a raw binary (the STM32 boards take ELF only).
-
-The Zephyr shell in a serial terminal:
-
-![picocom connects to the emulated UART, and the Zephyr shell answers commands](assets/demo/zephyr-shell.gif)
-
 ## Scenarios
 
-With a scenario written in TypeScript, you can give the firmware inputs in response to
-what it does and check the results automatically. This one waits for `ready` on the UART, presses a
-button (GPIO2), and expects the LED (GPIO25) and the line `pressed` within 100 ms:
+Test scenarios are written in TypeScript. They wait for UART output or a pin change,
+give the next input and check the results. This one waits for `ready` on the UART,
+presses a button (GPIO2), and expects the LED (GPIO25) and the line `pressed` within
+100 ms:
 
 ```ts
 import type { Scenario } from "mimop-scenario";
@@ -266,16 +284,25 @@ export default async function (s: Scenario<"pico">) {
 mimop run fw.elf --scenario press.ts
 ```
 
-Scenarios can also set ADC voltages, exchange Ethernet frames and inject faults. They
-can run several inputs at once, and use random numbers that repeat with the seed.
-
 When a condition is not met, the exit code is 1, and mimop prints the time, the
 condition, and the latest UART output and pin changes.
+
+A scenario can also cause faults on purpose, to test how the firmware handles errors
+(fault injection):
+
+```ts
+s.fault.uartRxError(0, "A", "framing");  // a UART receive error
+s.fault.sramXor(0x20000100, 0x04);       // a flipped bit in RAM
+s.fault.dmaBusError(0, "read");          // a bus error on a busy DMA channel
+s.fault.watchdogReset();                 // a watchdog reset
+```
+
+The available faults depend on the board; `mimop faults --board pico` lists them.
 
 [Test firmware](https://github.com/sksat/mimop/blob/main/docs/testing.md#scenarios)
 explains how to write them, and
 [examples/scenarios](https://github.com/sksat/mimop/blob/main/examples/scenarios)
-has more. The [browser version](#browser-version) edits and runs the same files.
+has more. The [browser client](#browser-client) edits and runs the same files.
 
 ## Recording and viewing waveforms
 
@@ -317,9 +344,8 @@ mimop run fw.elf --gdb 1234
 gdb-multiarch fw.elf -ex 'target remote :1234'
 ```
 
-probe-rs connects without a debug probe. `--bmp` waits for it on a port, using the network
-protocol that probe-rs has for the Black Magic Probe. From there on, probe-rs works as with
-a real board: `probe-rs run` flashes the firmware and prints its defmt log.
+For probe-rs, `--bmp` waits for a connection. `probe-rs run` then flashes the emulated
+board, runs the firmware and prints its defmt log.
 
 ```sh
 mimop run fw.elf --board nucleo-h743zi2 --bmp 2345

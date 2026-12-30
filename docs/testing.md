@@ -114,8 +114,8 @@ fault = "watchdog-reset"
 
 ## Scenarios
 
-With a scenario written in TypeScript, you can give the firmware inputs in response
-to what it does and check the results automatically:
+Scenarios are written in TypeScript. They wait for UART output or a pin change, give
+the next input and check the results:
 
 ```ts
 import type { Scenario } from "mimop-scenario";

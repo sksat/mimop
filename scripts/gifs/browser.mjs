@@ -1,9 +1,12 @@
-// Records assets/demo/browser.gif: the web UI, driven with a visible mouse pointer.
+// Records a web page, driven with a visible mouse pointer: the web UI, or the F Prime ground system.
 //
 //   web/bindings/build-wasm.sh && (cd web && pnpm build:samples)
-//   node scripts/gifs/browser.mjs [OUTPUT.gif]
+//   node scripts/gifs/browser.mjs overview    # assets/demo/overview.gif
+//   node scripts/gifs/browser.mjs browser     # assets/demo/browser.gif, needs the optional DMA Pico sample
+//   node scripts/gifs/browser.mjs fprime      # assets/demo/fprime.gif, needs MIMOP_ZEPHYR_PYTHON of scripts/fprime-gds.sh
 //
-// Needs ffmpeg and the Chromium of Playwright. PORT picks the port of the dev server.
+// Needs ffmpeg and the Chromium of Playwright. PORT picks the port of the server, and
+// SERVING=1 records one that already runs there.
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -13,7 +16,8 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const { chromium, expect } = createRequire(`${root}web/`)("@playwright/test");
-const output = process.argv[2] ?? `${root}assets/demo/browser.gif`;
+const name = process.argv[2];
+const output = `${root}assets/demo/${name}.gif`;
 const port = process.env.PORT ?? "5299";
 const size = { width: 1200, height: 720 };
 const frames = mkdtempSync(join(tmpdir(), "mimop-gif-"));
@@ -65,12 +69,16 @@ async function click(page, locator) {
   await page.mouse.up();
 }
 async function type(page, text) {
-  for (const key of text) { await page.keyboard.type(key); await page.waitForTimeout(70); }
+  const pause = Math.min(70, 1800 / text.length);
+  for (const key of text) { await page.keyboard.type(key); await page.waitForTimeout(pause); }
   await page.waitForTimeout(250);
   await page.keyboard.press("Enter");
 }
 
-async function scene(page) {
+/** Playback speed of the frames recorded from now on. */
+let playback = 1;
+
+async function overview(page) {
   const status = page.getByRole("status", { name: "Emulator state" });
   await page.waitForTimeout(1200);
   await click(page, page.getByRole("button", { name: "Run Blink" }));
@@ -94,20 +102,80 @@ async function scene(page) {
   await page.waitForTimeout(2500);
 }
 
-const server = spawn("pnpm", ["exec", "vite", "--host", "127.0.0.1", "--port", port, "--strictPort"], { cwd: `${root}web`, stdio: "ignore" });
+async function game(page) {
+  await click(page, page.getByRole("button", { name: /^Firmware/ }).first());
+  await page.waitForTimeout(600);
+  await click(page, page.getByRole("button", { name: /DMA Pico game/ }).first());
+  await page.waitForTimeout(1200);
+  await click(page, page.getByRole("button", { name: "Run", exact: true }));
+  const output = page.locator(".xterm-rows").first();
+  playback = 8;
+  await expect(output).toContainText("beat 1", { timeout: 60_000 });
+  for (const label of ["A down", "A up"]) {
+    await click(page, page.getByLabel(label));
+    await page.waitForTimeout(6000);
+  }
+  await click(page, page.getByLabel("A press"));
+  await expect(output).toContainText("start: ", { timeout: 60_000 });
+  await page.waitForTimeout(12_000);
+  for (let i = 0; i < 3; i++) {
+    await click(page, page.getByLabel("A press"));
+    await page.waitForTimeout(14_000);
+  }
+}
+
+/** Sends commands from the ground system page to F Prime on the emulated board. */
+async function fprime(page) {
+  const tab = (name) => page.getByText(name, { exact: true }).first();
+  const events = page.getByRole("row");
+  const command = page.getByRole("textbox", { name: /^Command string/ });
+  await page.waitForTimeout(800);
+  await click(page, command);
+  await page.keyboard.press("ControlOrMeta+a");
+  await type(page, 'CdhCore.cmdDisp.CMD_NO_OP_STRING, "hello from the ground"');
+  await expect(page.getByRole("heading", { name: /CMD_NO_OP_STRING/ })).toBeVisible();
+  await page.waitForTimeout(900);
+  await click(page, page.getByRole("button", { name: "Send Command" }));
+  await page.waitForTimeout(1500);
+  await click(page, tab("Events"));
+  await expect(events.filter({ hasText: "CMD_NO_OP_STRING completed" })).toBeVisible();
+  await page.waitForTimeout(3500);
+  await click(page, tab("Channels"));
+  await page.waitForTimeout(4000);
+}
+
+const webUi = {
+  server: ["pnpm", ["exec", "vite", "--host", "127.0.0.1", "--port", port, "--strictPort"], `${root}web`],
+  ready: (page) => page.getByRole("button", { name: "Run Blink" }),
+};
+const scenes = {
+  overview: { ...webUi, play: overview },
+  browser: { ...webUi, play: game },
+  fprime: {
+    server: ["scripts/fprime-gds.sh", ["pico2", "--skip-browser-open", "--gui-port", port], root],
+    ready: (page) => page.getByText("Commanding").first(),
+    play: fprime,
+  },
+};
+const scene = scenes[name];
+if (!scene) throw new Error(`usage: browser.mjs ${Object.keys(scenes).join("|")}`);
+
+const [command, args, cwd] = scene.server;
+// A process group of its own, so that stopping it reaches the children too.
+const server = process.env.SERVING ? null : spawn(command, args, { cwd, stdio: "ignore", detached: true });
 let browser;
 try {
   const url = `http://127.0.0.1:${port}/`;
   for (let i = 0; ; i++) {
     if (await fetch(url).then((r) => r.ok, () => false)) break;
-    if (i > 50 || server.exitCode !== null) throw new Error(`no dev server on port ${port}`);
+    if (i > 300 || (server && server.exitCode !== null)) throw new Error(`no dev server on port ${port}`);
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
   browser = await chromium.launch();
   const page = await browser.newPage({ viewport: size, colorScheme: "light" });
   await page.addInitScript(addPointer, POINTER);
   await page.goto(url);
-  await expect(page.getByRole("button", { name: "Run Blink" })).toBeVisible();
+  await expect(scene.ready(page)).toBeVisible();
   await page.waitForTimeout(1000);
 
   const shots = [];
@@ -115,12 +183,12 @@ try {
   cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
     const file = join(frames, `${String(shots.length).padStart(5, "0")}.png`);
     writeFileSync(file, Buffer.from(data, "base64"));
-    shots.push({ file, at: metadata.timestamp });
+    shots.push({ file, at: metadata.timestamp, playback });
     cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
   });
   await cdp.send("Page.startScreencast", { format: "png", maxWidth: size.width, maxHeight: size.height });
   try {
-    await scene(page);
+    await scene.play(page);
   } catch (error) {
     await page.screenshot({ path: `${output}.failed.png` });
     throw error;
@@ -128,7 +196,7 @@ try {
   await cdp.send("Page.stopScreencast");
 
   const last = shots.length - 1;
-  const list = shots.map(({ file, at }, i) => `file '${file}'\nduration ${(i < last ? shots[i + 1].at - at : 2.5).toFixed(4)}`);
+  const list = shots.map(({ file, at, playback }, i) => `file '${file}'\nduration ${(i < last ? (shots[i + 1].at - at) / playback : 2.5).toFixed(4)}`);
   writeFileSync(join(frames, "list.txt"), [...list, `file '${shots[last].file}'`].join("\n"));
   const filter = "fps=12,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=160:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle";
   const made = spawnSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(frames, "list.txt"), "-vf", filter, output], { stdio: "inherit" });
@@ -136,6 +204,6 @@ try {
   console.log(`${output}: ${shots.length} frames, ${(statSync(output).size / 1e6).toFixed(1)} MB`);
 } finally {
   await browser?.close();
-  server.kill();
+  if (server?.exitCode === null) process.kill(-server.pid, "SIGINT");
   rmSync(frames, { recursive: true, force: true });
 }

@@ -13,6 +13,8 @@
 mimop (*mimic* + *operation*) は、Raspberry Pi Pico、Arduino UNO、STM32 Nucleo などのファームウェアを、コマンドラインやブラウザで実行できるマイコンエミュレータです。
 CPU だけでなく、チップのペリフェラルと、ボード上の LED やボタンもエミュレートします。
 
+![Pico で Blink を実行した後、ボードを Nucleo に切り替え、Zephyr のシェルにコマンドを入力する様子](assets/demo/overview.gif)
+
 - **デバッグ**：UART の出力やデバッグログ (RTT、defmt) を読み、ピンの変化を波形として記録できます。GDB と probe-rs も接続できます。
 - **自動テスト**：仮想時間で実行するため、ファームウェアと入力が同じなら結果は常に一致します。CI でも同じ結果になります。
 - **外部との接続**：シリアル端末からの UART の入出力と、Ethernet フレームの送受信に対応しています。
@@ -40,7 +42,7 @@ mimop run target/thumbv6m-none-eabi/release/rp2040-rtt-hello --rtt --timeout 200
 Hello from mimop!
 ```
 
-ブラウザでも実行できます。[ブラウザ版](#ブラウザ版) を参照してください。
+ブラウザでも実行できます。[ブラウザクライアント](#ブラウザクライアント) を参照してください。
 
 ## 対応ボード
 
@@ -150,6 +152,10 @@ mimop run fw.elf --board pico2 --revision a2 --errata RP2350-E2=off
 
 Pico の Tock は、コンソールを USB から UART0 に変更して確認しています。
 
+エミュレータ上の Pico 2 で動作する F Prime に、地上局ソフトウェア (F Prime GDS) からコマンドを送る様子：
+
+![F Prime GDS の画面。コマンドを送信すると、受信と完了のイベントが並び、テレメトリーの値が更新される](assets/demo/fprime.gif)
+
 Zephyr、F Prime、Hubris のアプリケーションをビルドして実行する手順は [Running real-world applications](docs/running-applications.md) を参照してください。
 
 ## 実行速度
@@ -173,18 +179,48 @@ Zephyr、F Prime、Hubris のアプリケーションをビルドして実行す
 
 測定には [`perf/speed.mjs`](perf/speed.mjs) を使用しました。環境は Ryzen 7 7840U のノート PC、ブラウザは Chromium 145 です。
 
-## ブラウザ版
+## CLI usage
 
-ブラウザ版は、WebAssembly にコンパイルした同じエミュレータを、ボードの図の上で操作できる Web アプリです。
-上の表のすべてのボードに対応しています。
-処理はすべてページ内で行い、開いたファームウェアを外部に送信しません。
+```sh
+# Pico (125 MHz) の仮想時間で 1 秒分の UART 出力を表示する
+mimop run fw.elf --board pico --timeout 1s
 
-![Pico で Blink を実行した後、ボードを Nucleo に切り替え、Zephyr のシェルにコマンドを入力する様子](assets/demo/browser.gif)
+# ピンと UART 0 を波形に記録する
+mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 100ms
+
+# UART をシリアル端末に接続する
+mimop run fw.elf --uart 0=pty:/tmp/board
+```
+
+`--timeout` は実行を終了する時刻です。次のどちらかの形で指定します。
+
+| 指定 | 例 |
+|---|---|
+| 起動してからの仮想時間 | `200ms`、`1.5s` |
+| 起動時からの通算クロック数 | `100000tick` |
+
+既定値は `100000tick` です。Pico では 1 ミリ秒未満にあたるため、通常は指定が必要です。
+対応するファイル形式は ELF、UF2、Intel HEX、バイナリです (STM32 のボードは ELF のみ)。
+
+シリアル端末から Zephyr のシェルを操作：
+
+![picocom でエミュレータの UART に接続し、Zephyr のシェルでコマンドを実行する](assets/demo/zephyr-shell.gif)
+
+## ブラウザクライアント
+
+ブラウザクライアントでは、ボードのボタンやピン、外付け部品を操作しながらファームウェアを実行し、端末の出力、レジスタ、メモリを確認できます。
+対応ボードは CLI と同じです。
+エミュレータは WebAssembly としてページ内で動作し、開いたファームウェアを外部に送信しません。
+
+![ディスプレイとジョイスティックを配線した Pico で、メニューからゲームを選んで遊ぶ様子](assets/demo/browser.gif)
+
+このゲームのエミュレーションは実機より大幅に遅いため、実行中の部分は 8 倍速で再生しています。
 
 - **ファームウェア**：手元の ELF を開くか、サンプルを選びます。サンプルには Embassy、FreeRTOS、文字を入力して操作できる Zephyr のシェルなどがあります。
-- **ボード**：LED の点灯を図に表示します。ボタンやピンをクリックするとレベルが変わり、ADC の入力電圧はスライダーで設定できます。
-- **外部デバイス**：STM32 のボードに SPI フラッシュと I2C EEPROM を接続できます。Nucleo-H743ZI2 と H753ZI では、基板の RJ45 コネクタから Ethernet ケーブルの抜き差し、フレームの確認、pcap 形式での保存ができます。
-- **シナリオ**：時刻を指定した入力と検査を TypeScript で記述します。手動で行った入力をシナリオに変換することもできます。同じファイルを CLI でも実行できます。
+- **ボード**：LED の状態を表示します。ボタンやピンをクリックするとレベルが変わり、ADC の入力電圧はスライダーで設定できます。
+- **外付け部品**：ディスプレイ、ボタン、ジョイスティック、メモリなどをピンに配線できます。使用できる部品は MCU によって異なります ([詳細](docs/connecting.md#spi-and-i2c-devices))。
+- **Ethernet**：Ethernet を搭載したボードでは、コネクタをクリックしてケーブルを抜き差しし、フレームを pcap で保存できます。
+- **シナリオ**：手動で行った入力をシナリオに変換し、CLI でも実行できます。
 - **共有**：ボード、ファームウェア、シナリオ、一時停止した時点の状態を 1 つのリンクに含められます。手元の ELF は、リンクに収まる大きさのものに限ります。
 
 GDB、probe-rs、波形ファイルは CLI でのみ使用できます。
@@ -202,30 +238,10 @@ pnpm dev
 起動したら <http://localhost:5173> を開きます。
 サンプルのビルドにはクロスコンパイル用のツールチェーンが必要です。手順は [web/README.md](web/README.md) を参照してください。
 
-## CLI usage
-
-```sh
-# Pico (125 MHz) の仮想時間で 1 秒分の UART 出力を表示する
-mimop run fw.elf --board pico --timeout 1s
-
-# ピンと UART 0 を波形に記録する
-mimop run fw.elf --vcd out.vcd --vcd-signals 'gpio25,uart0.*' --timeout 100ms
-
-# UART をシリアル端末に接続する
-mimop run fw.elf --uart 0=pty:/tmp/board
-```
-
-`--timeout` には仮想時間（`1s`）または起動時からの通算クロック数（`125000000tick`）を指定します。
-既定値は 100,000 クロックで、Pico では 1 ミリ秒未満にあたるため、通常は指定が必要です。
-対応するファイル形式は ELF、UF2、Intel HEX、バイナリです (STM32 のボードは ELF のみ)。
-
-シリアル端末から Zephyr のシェルを操作：
-
-![picocom でエミュレータの UART に接続し、Zephyr のシェルでコマンドを実行する](assets/demo/zephyr-shell.gif)
-
 ## シナリオ
 
-TypeScript で書いたシナリオを使うと、ファームウェアの動作に合わせて入力を与え、その結果を自動で検査できます。
+TypeScript でテストのシナリオを記述できます。
+UART の出力やピンの変化を待って次の入力を与え、結果を自動で検査します。
 次の例は、UART に `ready` が出力されてからボタン (GPIO2) を押し、100 ms 以内に LED (GPIO25) が点灯して `pressed` が出力されることを検査します。
 
 ```ts
@@ -243,13 +259,21 @@ export default async function (s: Scenario<"pico">) {
 mimop run fw.elf --scenario press.ts
 ```
 
-GPIO、UART、ADC に加えて、Ethernet フレームの送受信や fault injection も記述できます。
-複数の入力を並行して与えたり、シード値で再現できる乱数を使ったりすることもできます。
-
 条件が満たされないと終了コードが 1 になり、時刻、待っていた条件、直前の UART 出力とピンの変化を表示します。
 
+意図的に障害を起こし、ファームウェアのエラー処理を確認することもできます (fault injection)。
+
+```ts
+s.fault.uartRxError(0, "A", "framing");  // UART の受信エラー
+s.fault.sramXor(0x20000100, 0x04);       // RAM のビット反転
+s.fault.dmaBusError(0, "read");          // 転送中の DMA チャネルのバスエラー
+s.fault.watchdogReset();                 // watchdog によるリセット
+```
+
+使用できる障害の種類はボードによって異なります。`mimop faults --board pico` で一覧を表示します。
+
 書き方は [Test firmware](docs/testing.md#scenarios)、例は [examples/scenarios](examples/scenarios) を参照してください。
-[ブラウザ版](#ブラウザ版) でも同じファイルを編集、実行できます。
+[ブラウザクライアント](#ブラウザクライアント) でも同じファイルを編集、実行できます。
 
 ## 波形の記録と表示
 
@@ -276,7 +300,7 @@ mimop run --load-state booted.state --timeout 200ms
 ```
 
 同じ状態から再開すると、必ず同じ動作になります。不具合が起きる直前の状態を保存しておけば、何度でも再現できます。
-ブラウザ版では、Share から状態を保存し、Firmware から開けます。リンクに含めて共有することもできます。
+ブラウザクライアントでは、Share から状態を保存し、Firmware から開けます。リンクに含めて共有することもできます。
 詳細は [Save and restore](docs/debugging.md#save-and-restore) を参照してください。
 
 ## GDB と probe-rs
@@ -290,9 +314,8 @@ mimop run fw.elf --gdb 1234
 gdb-multiarch fw.elf -ex 'target remote :1234'
 ```
 
-probe-rs は、デバッグプローブなしで接続できます。
-`--bmp` で接続を待ちます (通信には、probe-rs が Black Magic Probe との通信に使うプロトコルを使用)。
-接続後は実機と同じように操作でき、`probe-rs run` でフラッシュに書き込み、defmt のログを表示できます。
+probe-rs を使用する場合は、`--bmp` で接続を待ちます。
+`probe-rs run` で、エミュレータ上のフラッシュへの書き込み、実行、defmt のログの表示ができます。
 
 ```sh
 mimop run fw.elf --board nucleo-h743zi2 --bmp 2345
