@@ -63,7 +63,7 @@ impl System {
             .ok_or("invalid GPIO pin")? = drive;
         self.bus.now = self.now;
         self.bus.resolve()?;
-        self.bus.exti_lines(&mut self.hart.pfic);
+        self.bus.external_change(&mut self.hart.pfic);
         Ok(())
     }
 

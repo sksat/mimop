@@ -145,6 +145,8 @@ fn uart_firmware() {
         return;
     };
     echo.drive_pad(PortId::C, 16, Drive::High).unwrap();
+    echo.run_until(605_000).unwrap();
+    echo = System::from_state(&echo.save_state().unwrap()).unwrap();
     echo.run_until(1_000_000).unwrap();
     let tx = |s: &System| decode_tx(s).iter().map(|e| e.1).collect::<Vec<_>>();
     assert_eq!(tx(&echo), b"ready!\r\n");
@@ -169,4 +171,12 @@ fn uart_firmware() {
     let mut uart = firmware("uart_tx").unwrap();
     uart.run_until(148_000_000).unwrap();
     assert_eq!(tx(&uart), b"Hello from ch32-hal\r\n".repeat(3));
+    let frames = decode_tx(&uart);
+    for pair in frames
+        .as_chunks::<{ b"Hello from ch32-hal\r\n".len() }>()
+        .0
+        .windows(2)
+    {
+        assert!((pair[1][0].0 - pair[0][0].0).abs_diff(48_000_000) < 150_000);
+    }
 }

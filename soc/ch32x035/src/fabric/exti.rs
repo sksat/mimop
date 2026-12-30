@@ -69,7 +69,8 @@ impl Exti {
 }
 
 impl Fabric {
-    pub(crate) fn exti_lines(&self, p: &mut Pfic) {
+    pub(crate) fn external_change(&mut self, p: &mut Pfic) {
+        self.due = self.deadline();
         self.exti.lines(p)
     }
 }

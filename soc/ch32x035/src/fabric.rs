@@ -120,7 +120,7 @@ impl Fabric {
     }
 
     pub fn schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
-        let dma_due = self.dma_schedule(p)?;
+        self.dma_schedule(p)?;
         let running = self.running();
         self.exti.lines(p);
         let (update, cc) = self.tim.irqs();
@@ -128,14 +128,28 @@ impl Fabric {
         p.line(TIM2_CC, running && cc);
         p.line(12, self.stk.irq());
         p.line(14, self.stk.software());
-        let next = if running { self.tim.next() } else { u64::MAX };
-        self.due = self
-            .cycles
-            .saturating_add(next.min(self.stk.next()))
-            .min(self.serial_schedule(p))
-            .min(dma_due);
+        self.serial_schedule(p);
+        self.due = self.deadline();
         self.dirty = false;
         Ok(())
+    }
+
+    fn deadline(&self) -> u64 {
+        let timer = if self.running() {
+            self.tim.next()
+        } else {
+            u64::MAX
+        };
+        let serial = self
+            .serial
+            .iter()
+            .map(usart::Usart::due)
+            .min()
+            .unwrap_or(u64::MAX);
+        self.last
+            .saturating_add(timer.min(self.stk.next()))
+            .min(serial)
+            .min(self.dma_due())
     }
 
     fn mmio(&mut self, a: u32, n: usize, w: Option<u32>) -> Result<u32, String> {
@@ -270,6 +284,7 @@ impl Bus for Fabric {
 impl Fabric {
     pub(crate) fn valid_state(&mut self, now: u64) -> bool {
         let count = self.edges.len();
+        let original = self.serial.clone();
         self.flash.len() == 62 * 1024
             && self.ram.len() == 20 * 1024
             && self.last <= self.cycles
@@ -279,7 +294,11 @@ impl Fabric {
             && self.valid_clocks()
             && self.valid_dma()
             && self.dma_ready <= self.cycles.saturating_add(1)
-            && self.serial.iter().all(|u| u.valid(self.cycles))
+            && self
+                .serial
+                .iter()
+                .enumerate()
+                .all(|(i, u)| u.valid(self.cycles, self.clocked(i)))
             && self.exti.valid()
             && self.actlr <= LATENCY_MAX
             && self.stk.valid_state()
@@ -287,7 +306,10 @@ impl Fabric {
             && self.gpio.iter().all(|p| p.out < 1 << 24)
             && self.edges.iter().all(|e| e.pin < 24 && e.tick <= now)
             && self.edges.is_sorted_by_key(|e| e.tick)
+            && !self.dirty
+            && self.due == self.deadline()
             && self.resolve().is_ok()
+            && original == self.serial
             && self.edges.len() == count
     }
 }

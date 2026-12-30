@@ -491,3 +491,43 @@ fn dma_priority_gate_and_error() {
     s.run_until(18).unwrap();
     assert_eq!(s.bus.access(0x40020000, 4, None).unwrap() & 15, 9);
 }
+
+#[test]
+fn gated_transmitter_resumes_from_snapshot() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    for (a, v) in [
+        (0x40021018, 17),
+        (0x4002101c, 1 << 19),
+        (0x40010004, 5 << 12),
+        (0x4001101c, 0x444444b4),
+        (0x40004c08, 32),
+        (0x40004c0c, 0x2008),
+        (0x40004c04, 1),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    s.run_until(330 * 6).unwrap();
+    s.bus.access(0x4002101c, 4, Some(0)).unwrap();
+    s.bus.schedule(&mut s.hart.pfic).unwrap();
+    s.run_until(1000 * 6).unwrap();
+    let mut resumed = System::from_state(&s.save_state().unwrap()).unwrap();
+    assert_eq!(s, resumed);
+    resumed.bus.access(0x4002101c, 4, Some(1 << 19)).unwrap();
+    resumed.bus.schedule(&mut resumed.hart.pfic).unwrap();
+    assert!(!resumed.pad(PortId::C, 17).unwrap().high);
+    resumed.run_until(1022 * 6 + 1).unwrap();
+    assert!(resumed.pad(PortId::C, 17).unwrap().high);
+}
+
+#[test]
+fn invalid_entry_and_deadline() {
+    let mut s = System {
+        entry: 0x40000000,
+        ..Default::default()
+    };
+    assert!(System::from_state(&s.save_state().unwrap()).is_err());
+    s.entry = 0;
+    s.bus.due = 99;
+    assert!(System::from_state(&s.save_state().unwrap()).is_err());
+}

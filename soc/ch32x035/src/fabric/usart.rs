@@ -43,6 +43,7 @@ pub(super) struct Usart {
     rdr: u8,
     tx: Option<Frame>,
     rx: Option<Frame>,
+    paused: Option<u64>,
     preamble: Option<u64>,
     idle: Option<u64>,
     last_high: bool,
@@ -60,6 +61,7 @@ impl Default for Usart {
             rdr: 0,
             tx: None,
             rx: None,
+            paused: None,
             preamble: None,
             idle: None,
             last_high: false,
@@ -77,22 +79,49 @@ impl Usart {
             }
     }
 
-    pub(super) fn valid(&self, now: u64) -> bool {
+    pub(super) fn valid(&self, cycles: u64, clock: bool) -> bool {
+        let now = self.paused.unwrap_or(cycles);
+        if now > cycles
+            || self.paused.is_some() != (!clock && (self.tx.is_some() || self.preamble.is_some()))
+        {
+            return false;
+        }
+
         self.ctl & !CONTROL == 0
             && self.ctl3 & !(EIE | DMAT | DMAR) == 0
-            && self.baud <= 65535
+            && (self.baud == 0 || (16..=65535).contains(&self.baud))
             && (self.status | self.seen) & !(IRQ_MASK | FE | ORE) == 0
             && self.tdr.is_none() == (self.status & TXE != 0)
-            && self
-                .tx
-                .iter()
-                .chain(&self.rx)
-                .all(|f| f.bit <= 9 && (16..=65535).contains(&f.period) && f.next >= now)
-            && self.preamble.is_none_or(|t| t >= now)
-            && self.idle.is_none_or(|t| t >= now)
+            && self.tx.iter().chain(&self.rx).all(|f| {
+                f.bit <= 9
+                    && (16..=65535).contains(&f.period)
+                    && f.next >= now
+                    && f.next - now <= f.period
+            })
+            && self.preamble.is_none_or(|t| t >= now && t - now <= 655350)
+            && self.idle.is_none_or(|t| t >= now && t - now <= 655350)
     }
 
-    fn due(&self) -> u64 {
+    fn gate(&mut self, cycles: u64, clock: bool) {
+        if clock {
+            if let Some(start) = self.paused.take() {
+                let elapsed = cycles - start;
+                if let Some(f) = &mut self.tx {
+                    f.next += elapsed
+                }
+                if let Some(t) = &mut self.preamble {
+                    *t += elapsed
+                }
+            }
+        } else if self.tx.is_some() || self.preamble.is_some() {
+            self.paused.get_or_insert(cycles);
+        }
+    }
+
+    pub(super) fn due(&self) -> u64 {
+        if self.paused.is_some() {
+            return u64::MAX;
+        }
         self.tx
             .iter()
             .chain(&self.rx)
@@ -320,15 +349,18 @@ impl Fabric {
             let (_, _, b, p) = self.pins(i);
             let level =
                 (self.connected(i, b) && self.gpio[b].input(p)).then_some(self.pads[b][p].high);
+            let clock = self.clocked(i);
+            self.serial[i].gate(self.cycles, clock);
             self.serial[i].input(self.cycles, level);
-            self.due = self.due.min(self.serial[i].due());
         }
     }
 
     pub(crate) fn serial_events(&mut self) -> Result<(), String> {
         let mut changed = false;
         for u in &mut self.serial {
-            changed |= u.event(self.cycles)
+            if u.paused.is_none() {
+                changed |= u.event(self.cycles)
+            }
         }
         if changed {
             self.resolve()?
@@ -336,12 +368,9 @@ impl Fabric {
         Ok(())
     }
 
-    pub(super) fn serial_schedule(&self, p: &mut Pfic) -> u64 {
-        let mut next = u64::MAX;
+    pub(super) fn serial_schedule(&self, p: &mut Pfic) {
         for (i, u) in self.serial.iter().enumerate() {
             p.line(IRQ[i], self.clocked(i) && u.irq());
-            next = next.min(u.due())
         }
-        next
     }
 }

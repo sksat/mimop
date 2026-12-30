@@ -138,7 +138,7 @@ impl Fabric {
         Ok(*reg)
     }
 
-    pub(super) fn dma_schedule(&mut self, p: &mut Pfic) -> Result<u64, String> {
+    pub(super) fn dma_schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
         let gated = self.ahb & DMA1EN == 0;
         if !gated
             && self.cycles >= self.dma_ready
@@ -178,11 +178,15 @@ impl Fabric {
         for (i, c) in self.dma.iter().enumerate() {
             p.line(IRQ[i], !gated && c.flags & c.cfg & FLAGS != 0);
         }
-        Ok(if !gated && self.dma_winner().is_some() {
+        Ok(())
+    }
+
+    pub(super) fn dma_due(&self) -> u64 {
+        if self.ahb & DMA1EN != 0 && self.dma_winner().is_some() {
             self.dma_ready
         } else {
             u64::MAX
-        })
+        }
     }
 
     fn dma_winner(&self) -> Option<usize> {

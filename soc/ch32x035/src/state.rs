@@ -3,7 +3,7 @@ use super::*;
 use mimop_core::state::{StateError, StateMeta, decode_state, encode_state};
 
 const ID: &str = "ch32x035f7p6";
-const SCHEMA: u32 = 4;
+const SCHEMA: u32 = 5;
 
 impl System {
     /// Encode a self-contained checkpoint including flash and pending observations.
@@ -28,6 +28,8 @@ impl System {
             || system.next_cpu < system.now
             || system.next_cpu - system.now >= system.bus.div()
             || system.entry & 1 != 0
+            || (elf::flash_offset(system.entry).is_none()
+                && system.entry.wrapping_sub(elf::SRAM) >= 20480)
         {
             return Err(StateError::InvalidState("CH32X035 checkpoint".into()));
         }
