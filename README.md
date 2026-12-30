@@ -190,6 +190,38 @@ The Zephyr shell in a serial terminal:
 
 ![picocom connects to the emulated UART, and the Zephyr shell answers commands](assets/demo/zephyr-shell.gif)
 
+## Scenarios
+
+A scenario is a TypeScript function that waits for what the firmware does, gives it
+input, and checks the result. This one waits for `ready` on the UART, presses a
+button (GPIO2), and expects the LED (GPIO25) and the line `pressed` within 100 ms:
+
+```ts
+import type { Scenario } from "mimop-scenario";
+
+export default async function (s: Scenario<"pico">) {
+  await s.wait(s.uart(0).line("ready"), { within: "1s" });
+  s.gpio(2).set(true);
+  await s.wait(s.gpio(25).rise(), { within: "100ms" });
+  await s.wait(s.uart(0).line("pressed"), { within: "100ms" });
+}
+```
+
+```sh
+mimop run fw.elf --scenario press.ts
+```
+
+Scenarios can also set ADC voltages, exchange Ethernet frames and inject faults. They
+can run several inputs at once, and use random numbers that repeat with the seed.
+
+When a condition is not met, the exit code is 1, and mimop prints the time, the
+condition, and the latest UART output and pin changes.
+
+[Test firmware](https://github.com/sksat/mimop/blob/main/docs/testing.md#scenarios)
+explains how to write them, and
+[examples/scenarios](https://github.com/sksat/mimop/blob/main/examples/scenarios)
+has more. The [browser version](#browser-version) edits and runs the same files.
+
 ## Documentation
 
 | | |
@@ -199,7 +231,7 @@ The Zephyr shell in a serial terminal:
 | [Connect to the outside](https://github.com/sksat/mimop/blob/main/docs/connecting.md) | UART, SPI and I2C devices, Ethernet |
 | [Operating systems](https://github.com/sksat/mimop/blob/main/docs/operating-systems.md) | Embassy, FreeRTOS, Zephyr, Tock, F Prime, Hubris |
 | [Board support](https://github.com/sksat/mimop/blob/main/docs/boards.md) | What is emulated on each board, and what is not |
-| [Contributing](https://github.com/sksat/mimop/blob/main/CONTRIBUTING.md) | Build, test, and the crates in this repository |
+| [Contributing](https://github.com/sksat/mimop/blob/main/CONTRIBUTING.md) | Development principles, setup, the checks CI runs, pull requests |
 | [DESIGN.md](https://github.com/sksat/mimop/blob/main/DESIGN.md) | Architecture and specifications, in Japanese |
 
 Report security issues as described in

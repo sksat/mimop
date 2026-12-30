@@ -170,6 +170,34 @@ mimop run fw.elf --uart 0=pty:/tmp/board
 
 ![picocom でエミュレータの UART に接続し、Zephyr のシェルでコマンドを実行する](assets/demo/zephyr-shell.gif)
 
+## シナリオ
+
+シナリオは、ファームウェアの動作を待って入力を与え、結果を検査する TypeScript の関数です。
+次の例は、UART に `ready` が出力されてからボタン (GPIO2) を押し、100 ms 以内に LED (GPIO25) が点灯して `pressed` が出力されることを検査します。
+
+```ts
+import type { Scenario } from "mimop-scenario";
+
+export default async function (s: Scenario<"pico">) {
+  await s.wait(s.uart(0).line("ready"), { within: "1s" });
+  s.gpio(2).set(true);
+  await s.wait(s.gpio(25).rise(), { within: "100ms" });
+  await s.wait(s.uart(0).line("pressed"), { within: "100ms" });
+}
+```
+
+```sh
+mimop run fw.elf --scenario press.ts
+```
+
+GPIO、UART、ADC に加えて、Ethernet フレームの送受信や fault injection も記述できます。
+複数の入力を並行して与えたり、シード値で再現できる乱数を使ったりすることもできます。
+
+条件が満たされないと終了コードが 1 になり、時刻、待っていた条件、直前の UART 出力とピンの変化を表示します。
+
+書き方は [Test firmware](docs/testing.md#scenarios)、例は [examples/scenarios](examples/scenarios) を参照してください。
+[ブラウザ版](#ブラウザ版) でも同じファイルを編集、実行できます。
+
 ## ドキュメント
 
 | | |
@@ -179,7 +207,7 @@ mimop run fw.elf --uart 0=pty:/tmp/board
 | [Connect to the outside](docs/connecting.md) | UART、SPI / I2C デバイス、Ethernet |
 | [Operating systems](docs/operating-systems.md) | Embassy、FreeRTOS、Zephyr、Tock、F Prime、Hubris |
 | [Board support](docs/boards.md) | ボードごとの対応範囲と制限 |
-| [Contributing](CONTRIBUTING.md) | ビルド、テスト、crate 構成 |
+| [Contributing](CONTRIBUTING.md) | 開発方針、開発環境、CI と同じ検査の実行方法、pull request の出し方 |
 | [DESIGN.md](DESIGN.md) | アーキテクチャと仕様 |
 
 脆弱性の報告方法は [SECURITY.md](SECURITY.md) を参照してください。
