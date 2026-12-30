@@ -207,6 +207,8 @@ All crates in the workspace share one version and are released together.
 
 - STM32H743 and H753 can batch continuous ADC scans into circular DMA
   buffers in D2 SRAM and skip verified calibration and watchdog feed loops.
+- RP2040 reuses recurring DMA transfers while the cores sleep and resolves
+  PIO pin changes with fewer GPIO calculations. Saved states remain compatible.
 
 - RP2040 can now run PIO alongside DMA while the cores sleep and copy consecutive SRAM transfers in batches.
 
