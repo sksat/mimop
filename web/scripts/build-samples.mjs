@@ -5,7 +5,7 @@
  *
  * With IDs, builds only those samples and keeps the other files.
  */
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFile,
@@ -129,7 +129,8 @@ function zephyr(board, target, philosophers = false) {
   };
 }
 
-const dmaCommit = execFileSync("git", ["rev-parse", ":third_party/dma-cpu"], { cwd: root, encoding: "utf8" }).trim();
+// Without git, buildGamePico skips the only sample that needs this.
+const dmaCommit = spawnSync("git", ["rev-parse", ":third_party/dma-cpu"], { cwd: root, encoding: "utf8" }).stdout?.trim();
 const catalog = [
   {
     id: "dma-cpu-gamepico",
