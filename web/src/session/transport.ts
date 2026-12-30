@@ -44,6 +44,7 @@ export type ConnectSnapshot = Fields<"state"> & Fields<"init_done"> & Fields<"bo
 export type SessionEvent = (EventPayload & { epoch: number }) | ConnectSnapshot;
 export interface Transport {
   readonly status: SessionStatus;
+  takeControl?(): void;
   send(command: SessionCommand): void;
   // Frame bytes are borrowed for the duration of the callback.
   subscribe(event: (event: SessionEvent) => void, change: (status: SessionStatus) => void): () => void;

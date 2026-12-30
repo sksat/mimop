@@ -2,6 +2,7 @@ import { ProjectPicker, Unsaved } from "./workbench/ProjectPicker";
 import { useProject, type Replace } from "./hooks/useProject";
 import type { OpenedProject } from "./projectState";
 import { isShareFragment } from "./share/link";
+import { nativeToken } from "./session/websocket";
 import {ConnectedComponents} from "./connected/ConnectedComponents";
 import type { View as BoardView } from "./workbench/boardView";
 import { BoardViewport } from "./workbench/BoardViewport";
@@ -147,7 +148,7 @@ function Workbench({
   const shareRef = useRef<HTMLButtonElement>(null);
   const [views] = useState(() => opened ? new Map<string, BoardView>() : boardViews);
   const [welcome, setWelcome] = useState(() =>
-    board === "pico" && !location.search && !location.hash && !incomingShare && !incomingError);
+    !nativeToken && board === "pico" && !location.search && !location.hash && !incomingShare && !incomingError);
   const startAfterLoad = useRef(!!opened?.run);
   const focusAfterEmptyLoad = useRef(false);
   const emptyFileChooser = useRef(false);
@@ -362,6 +363,7 @@ function Workbench({
               dismissSampleError={project.failure ? project.dismiss : emu.dismissSampleError}
               retry={project.failure?.retry ?? sampleLoader.retry}
             />
+            {nativeToken && emu.connection.state === "open" && (emu.role === "observe" ? <button onClick={emu.takeControl}>Take control</button> : <span>Native run · Control</span>)}
             <RuntimeNotices
               error={emu.error}
               dismissError={emu.dismissError}

@@ -1,0 +1,80 @@
+import {expect,it,vi} from "vitest";
+import {connect} from "./websocket";
+class Socket {
+  sent:string[]=[];
+  send(s:string){this.sent.push(s)}
+  close(){}
+  onopen=()=>{};
+  onclose=()=>{};
+  onmessage: (event: { data: string | ArrayBuffer }) => void = () => {};
+  emit(data:object){this.onmessage({data:data instanceof ArrayBuffer?data:JSON.stringify(data)})}
+}
+it("authenticates, resynchronizes gaps and reconnects without old events",()=>{
+  vi.useFakeTimers();
+  const sockets:Socket[]=[];
+  const t=connect("secret",()=>{const s=new Socket();sockets.push(s);return s as unknown as WebSocket});
+  const events=vi.fn();
+  t.subscribe(events,vi.fn());
+  const s=sockets[0];
+  s.onopen();
+  expect(JSON.parse(s.sent[0])).toEqual({type:"hello",token:"secret"});
+  const snap={type:"connect_snapshot",epoch:2,sequence:1,role:"observe",truncated:[]};
+  s.emit(snap);
+  expect(t.status.role).toBe("observe");
+  s.emit({type:"state",sequence:2,epoch:1});
+  expect(events).toHaveBeenCalledTimes(1);
+  s.emit({type:"state",sequence:3,epoch:2});
+  expect(JSON.parse(s.sent.at(-1)!)).toEqual({type:"resync"});
+  s.emit({...snap,sequence:4,role:"control"});
+  expect(t.status.role).toBe("control");
+  s.onclose();
+  vi.advanceTimersByTime(1000);
+  expect(sockets.length).toBe(2);
+  s.emit({...snap,sequence:5});
+  expect(events).toHaveBeenCalledTimes(2);
+  sockets[1].emit({...snap,sequence:6,end:"timeout"});
+  expect(t.status.connection).toEqual({state:"closed",reason:"timeout"});
+  t.close();
+  vi.useRealTimers();
+});
+it("does not retry a denied token",()=>{
+  const s=new Socket();
+  const t=connect("wrong",()=>s as unknown as WebSocket);
+  s.emit({type:"denied"});
+  expect(t.status.connection.state).toBe("closed");
+  t.close();
+});
+it("commits terminal data with its state and skips duplicate batches",()=>{
+  const s=new Socket();
+  const t=connect("secret",()=>s as unknown as WebSocket);
+  const events=vi.fn();
+  t.subscribe(events,vi.fn());
+  const data=new Uint8Array([0,1,0,0,0,1,0,0,0,1,0,0,0,65]);
+  s.emit(data.buffer);
+  expect(events).not.toHaveBeenCalled();
+  s.emit({type:"connect_snapshot",epoch:1,sequence:1,role:"control",truncated:[true]});
+  expect(events.mock.calls[0][0].terminals.uart[0]).toEqual({data:new Uint8Array([65]),truncated:true});
+  data[5]=2;
+  for(let i=0;i<2;i++){
+    s.emit(data.buffer);
+    s.emit({type:"state",epoch:1,sequence:2,role:"control"});
+  }
+  expect(events.mock.calls.filter(([e])=>e.type==="uart")).toHaveLength(1);
+  t.close();
+});
+
+it("uses a new generation even when its sequence restarts", () => {
+  const s = new Socket();
+  const t = connect("secret", () => s as unknown as WebSocket);
+  const events = vi.fn();
+  t.subscribe(events, vi.fn());
+  const snapshot = { type: "connect_snapshot", sessionId: "abc", role: "control", truncated: [] };
+  s.emit({ ...snapshot, epoch: 1, sequence: 10 });
+  s.emit({ ...snapshot, epoch: 2, sequence: 1 });
+  expect(events.mock.lastCall?.[0].epoch).toBe(2);
+  t.send({ type: "push_uart_rx", port: 0, data: new Uint8Array([65, 66]) });
+  expect(JSON.parse(s.sent.at(-1)!)).toEqual({ type: "push_uart_rx", port: 0, data: [65, 66] });
+  s.emit({ type: "ack", result: { accepted: 1, total: 2, tick: 10, queued: true } });
+  expect(events.mock.lastCall?.[0].message).toContain("1 of 2");
+  t.close();
+});

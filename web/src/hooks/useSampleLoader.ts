@@ -1,4 +1,5 @@
 import { Arrangement, type Layout } from "../workbench/arrangement";
+import { nativeToken } from "../session/websocket";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Board } from "../wasm";
 import { getSamplesForBoard, isSampleProject, loadSample, loadSampleScenario, type Sample } from "../samples";
@@ -38,6 +39,7 @@ export function useSampleLoader(
   const [projects,setProjects] = useState<Sample[]>([]);
 
   useEffect(() => {
+    if (nativeToken) return;
     let active = true;
     void getSamplesForBoard()
       .then((items) => {

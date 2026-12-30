@@ -1,3 +1,4 @@
+import { nativeToken, connect } from "../session/websocket";
 import { elfParts, type Part } from "../memory/elf";
 import { TerminalSession } from "../terminal/session";
 import { useDisplay } from "./useDisplay";
@@ -22,7 +23,8 @@ import { useBootChannel } from "./useBootChannel";
 import { RequiredBootRomError } from "../boot/requiredRom";
 import type { BootSession } from "./useBootSettings";
 
-export function useEmulatorWorker(board: Board, bootSession?: BootSession, deferInit = false, factory: () => Transport = createWorkerTransport) {
+const createTransport = () => nativeToken ? connect(nativeToken) : createWorkerTransport();
+export function useEmulatorWorker(board: Board, bootSession?: BootSession, deferInit = false, factory: () => Transport = createTransport) {
   const [status, setStatus] = useState<SessionStatus>(workerAccess);
   const bootSessionRef = useRef(bootSession);
   useEffect(() => { bootSessionRef.current = bootSession; }, [bootSession]);
@@ -592,7 +594,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
 
   const reset = useCallback(() => {
     if (!allowed("run") || !loaded || !resetAvailable || loadInProgressRef.current || scenarioBusy()) return;
-    beginReload();
+    if (!nativeToken) beginReload();
     send({ type: "reset" });
   }, [allowed, loaded, resetAvailable, beginReload, send]);
 
@@ -775,6 +777,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
 
   return {
     ...status,
+    takeControl: () => transportRef.current?.takeControl?.(),
     restrictions: {
       run: blocked(status, "run"), input: blocked(status, "input"),
       boot: blocked(status, "boot"), wiring: blocked(status, "wiring"),
