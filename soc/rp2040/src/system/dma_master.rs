@@ -18,7 +18,8 @@ impl Rp2040System {
             periph: &mut self.periph,
             dma: &mut self.dma,
             current_tick: self.current_tick,
-            profile: &mut self.profile,
+            // The bus counters cover the CPU only.
+            profile: &mut ProfileCounters::new(),
             effects: &mut self.effects,
         };
         let ctx = &MasterId::Dma;
