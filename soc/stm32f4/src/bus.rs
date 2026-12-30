@@ -422,6 +422,7 @@ impl<C: F4Chip> RccGuard<'_, C> {
     /// Write RCC register lanes and apply clock and reset effects immediately.
     pub fn write(&mut self, offset: u32, value: u32, lanes: u32) {
         self.bus.rcc.write(offset, value, lanes);
+        self.bus.auxiliary.clock_initialized = false;
         self.bus.refresh_rcc();
     }
 }
@@ -441,6 +442,7 @@ impl<C: F4Chip> DerefMut for RccGuard<'_, C> {
 
 impl<C: F4Chip> Drop for RccGuard<'_, C> {
     fn drop(&mut self) {
+        self.bus.auxiliary.clock_initialized = false;
         self.bus.refresh_rcc();
     }
 }
@@ -1041,44 +1043,50 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         due
     }
 
+    fn service_auxiliary(&mut self, due: Tick) {
+        // Establish the serialized clock phase even before the first RCC write.
+        if !self.auxiliary.clock_initialized || self.auxiliary.watchdog == Some(due) {
+            self.sync_watchdogs(due);
+        }
+        if self.usb.due == Some(due) {
+            self.usb.step();
+            self.schedule_usb();
+        }
+        if self.flash_if.deadline() == Some(due) {
+            self.flash_if.complete(&mut self.flash);
+            self.service_dma();
+            self.refresh_auxiliary(IRQ_FLASH);
+        }
+    }
+
     #[cold]
     fn service_due_events(&mut self, now: Tick) {
         let mut serial_serviced = 0;
         let mut timer_serviced = false;
         while let Some(due) = self.next_event().filter(|due| *due <= now) {
-            // Establish the serialized clock phase even before the first RCC write.
-            if !self.auxiliary.clock_initialized || self.auxiliary.watchdog == Some(due) {
-                self.sync_watchdogs(due);
-            }
             self.now = due;
-            if self.usb.due == Some(due) {
-                self.usb.step();
-                self.schedule_usb();
-            }
-            if self.flash_if.deadline() == Some(due) {
-                self.flash_if.complete(&mut self.flash);
-                self.service_dma();
-                self.refresh_auxiliary(IRQ_FLASH);
+            if !self.auxiliary.clock_initialized || self.auxiliary.next == Some(due) {
+                self.service_auxiliary(due);
             }
             // At one tick, timer outputs and EXTI settle first, serial I/O and DMA
             // follow, then ADC samples or completes. The ADC latches the pad
             // at the end of SMP, so a simultaneous timer edge is visible.
             let mut due_mask = 0u8;
-            for index in 0..self.tim.len() {
-                if self.tim_events[index].get() == Some(due) {
-                    if self.adc_timer(index).is_some() {
-                        let (_, edges) =
-                            self.timer_requests
-                                .sync_edges(index, &mut self.tim[index], due);
-                        self.adc_timer_edges(index, edges);
-                    } else {
-                        self.timer_requests.sync(index, &mut self.tim[index], due);
+            if self.next_tim_event.get() == Some(due) {
+                for index in 0..self.tim.len() {
+                    if self.tim_events[index].get() == Some(due) {
+                        if self.adc_timer(index).is_some() {
+                            let (_, edges) =
+                                self.timer_requests
+                                    .sync_edges(index, &mut self.tim[index], due);
+                            self.adc_timer_edges(index, edges);
+                        } else {
+                            self.timer_requests.sync(index, &mut self.tim[index], due);
+                        }
+                        due_mask |= 1 << index;
+                        self.invalidate_tim_deadline(index);
                     }
-                    due_mask |= 1 << index;
-                    self.invalidate_tim_deadline(index);
                 }
-            }
-            if due_mask != 0 {
                 timer_serviced = true;
             }
             // Complete frames before same-tick PWM changes CS. DMA still observes settled pads.
@@ -2228,7 +2236,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.usb_access(o, lanes, Some(value));
             }
             Target::Wwdg(o) => self.write_wwdg(o & !3, value, lanes),
-            Target::Dbg(offset) => self.dbg.write(offset & !3, value, lanes),
+            Target::Dbg(offset) => {
+                self.dbg.write(offset & !3, value, lanes);
+                if self.debug_hold {
+                    self.auxiliary.clock_initialized = false;
+                }
+            }
             Target::Syscfg(offset) => {
                 self.exti_sample_dirty = true;
                 if self.syscfg.write(offset & !3, value, lanes) {
