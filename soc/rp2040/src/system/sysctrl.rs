@@ -193,6 +193,14 @@ pub(super) fn write(
         let before = periph.resets.read(0);
         periph.resets.write(addr & 0xfff, value, kind);
         let asserted = periph.resets.read(0) & !before;
+        if asserted & (1 << 16) != 0 {
+            periph.spi0 = Default::default();
+            periph.refresh_spi_due();
+        }
+        if asserted & (1 << 17) != 0 {
+            periph.spi1 = Default::default();
+            periph.refresh_spi_due();
+        }
         if asserted & (1 << 13) != 0 {
             periph.pll_usb = crate::pll::Pll::new(0x4002_c000);
         }

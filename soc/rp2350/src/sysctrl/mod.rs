@@ -422,6 +422,16 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
                 s.leniency.record(Leniency::ResetsAccessUngated);
             }
             s.rom.reset_peripherals(s.resets.reset & !old);
+            let asserted = s.resets.reset & !old;
+            if asserted & (1 << 18) != 0 {
+                periph.spi0 = Default::default();
+            }
+            if asserted & (1 << 19) != 0 {
+                periph.spi1 = Default::default();
+            }
+            periph
+                .i2c_bus
+                .set_spi_due(periph.spi0.due().min(periph.spi1.due()));
             if s.resets.reset & !old & RESET_USBCTRL != 0 {
                 s.usb.reset();
             }
@@ -480,6 +490,7 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
     };
     if refresh {
         s.update_uart_clock(&mut periph.uart0, &mut periph.uart1, now);
+        periph.sync_spi(now);
     }
     periph.schedule_usb(now);
     true

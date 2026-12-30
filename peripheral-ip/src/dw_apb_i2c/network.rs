@@ -13,6 +13,8 @@ pub struct Network {
     lines: [Line; 2],
     #[serde(skip)]
     deadline: Option<u64>,
+    #[serde(skip)]
+    spi_due: Option<u64>,
     wire: Option<[u8; 4]>,
     results: VecDeque<I2cResult>,
     pub unsupported: Option<String>,
@@ -80,11 +82,20 @@ impl Network {
     pub fn due(&self) -> u64 {
         self.deadline.unwrap_or(u64::MAX)
     }
+    // Share the existing RP serial event barrier, including the idle fast path.
+    pub fn set_spi_due(&mut self, due: u64) {
+        self.spi_due = (due != u64::MAX).then_some(due);
+        self.refresh();
+    }
     fn refresh(&mut self) {
         self.deadline = if self.unsupported.is_some() {
             Some(0)
         } else {
-            self.lines.iter().filter_map(|l| l.bus.next_event()).min()
+            self.lines
+                .iter()
+                .filter_map(|l| l.bus.next_event())
+                .chain(self.spi_due)
+                .min()
         };
     }
     pub fn input(&mut self, now: u64, hz: u32, x: I2cTransfer) -> Result<(), InputError> {

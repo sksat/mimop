@@ -10,6 +10,8 @@ static const uint8_t tx[4] = {0x12, 0x34, 0x56, 0x78};
 
 void reset_handler(void) {
     REG(STATUS) = 0;
+    REG(0x40010048u) = 1u << 11;
+    REG(SPI0 + 0x10) = 2;
     REG(SPI0 + 0x00) = 7;
     REG(SPI0 + 0x04) = 3;
     REG(SPI0 + 0x24) = 3;

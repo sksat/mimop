@@ -1407,11 +1407,27 @@ impl mimop_core::state::RestoreState for Peripherals {
             sysctrl, sio, io_bank0, uart0, uart1, spi0, spi1, i2c0, i2c1, i2c_bus, adc, pwm,
             timer0, timer1, pio0, pio1, pio2, hstx
         );
+        self.refresh_spi_due();
         self.refresh_pio_config();
     }
 }
 
 impl Peripherals {
+    pub(crate) fn refresh_spi_due(&mut self) {
+        let stable = self.sysctrl.xosc.stable_at();
+        self.i2c_bus.set_spi_due(
+            self.spi0
+                .next_event(stable)
+                .min(self.spi1.next_event(stable)),
+        );
+    }
+    pub(crate) fn sync_spi(&mut self, now: u64) {
+        let hz = self.sysctrl.clk_peri_hz(now).unwrap_or(0);
+        for spi in [&mut self.spi0, &mut self.spi1] {
+            spi.sync(now, crate::timer::SYS_CLK_HZ, hz, |_, _| 0);
+        }
+        self.refresh_spi_due();
+    }
     fn sync_i2c(&mut self, now: u64) {
         const FUNCSEL_I2C: u8 = 3;
         self.i2c_bus.sync(
@@ -3746,8 +3762,16 @@ impl Rp2350System {
     fn settle_peripheral_irqs(&mut self) {
         self.settle_usb();
         if self.periph.i2c_bus.due() <= self.current_tick.0 {
+            self.periph.sync_spi(self.current_tick.0);
             self.periph.sync_i2c(self.current_tick.0);
-            if let Some(reason) = &self.periph.i2c_bus.unsupported {
+            if let Some(reason) = self
+                .periph
+                .i2c_bus
+                .unsupported
+                .as_ref()
+                .or(self.periph.spi0.unsupported.as_ref())
+                .or(self.periph.spi1.unsupported.as_ref())
+            {
                 self.halted = true;
                 self.halt_reason = Some(reason.clone());
             }

@@ -45,6 +45,10 @@ impl Peripherals {
         match region {
             MmioRegion::Spi { index, offset, .. } => {
                 let spi = self.spi_mut(index);
+                if !spi.check_access(offset, None) {
+                    self.refresh_spi_due();
+                    return Some(0);
+                }
                 Some(if offset == SPI_DR_OFFSET {
                     spi.read_dr()
                 } else {
@@ -88,7 +92,14 @@ impl Peripherals {
                 } else {
                     write_kind.apply(spi.read(offset), value)
                 };
+                if !spi.check_access(offset, Some(effective)) {
+                    self.refresh_spi_due();
+                    return true;
+                }
                 spi.write(offset, effective);
+                if !spi.shifting() {
+                    self.sync_spi(tick.0);
+                }
                 true
             }
             MmioRegion::I2c {
@@ -154,6 +165,9 @@ impl Peripherals {
             } => {
                 self.mark_apb_active();
                 self.spi_mut(index).write(SPI_DR_OFFSET, value);
+                if !self.spi_mut(index).shifting() {
+                    self.sync_spi(tick.0);
+                }
                 true
             }
             MmioRegion::I2c {

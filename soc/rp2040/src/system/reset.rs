@@ -148,9 +148,11 @@ impl Rp2040System {
         }
         if peripherals & (1 << 16) != 0 {
             p.spi0 = Spi::new();
+            p.refresh_spi_due();
         }
         if peripherals & (1 << 17) != 0 {
             p.spi1 = Spi::new();
+            p.refresh_spi_due();
         }
         if peripherals & (1 << 18) != 0 {
             p.syscfg.reset();

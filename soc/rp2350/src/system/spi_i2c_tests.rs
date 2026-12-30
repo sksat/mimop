@@ -42,6 +42,12 @@ fn apb_decode_preserves_spi_i2c_aliases() {
 
 fn parked_system() -> Rp2350System {
     let mut sys = Rp2350System::new();
+    sys.periph
+        .sysctrl
+        .clocks
+        .write(0x48, 2048, WriteKind::Normal, 0);
+    sys.periph.spi0.write(16, 2);
+    sys.periph.spi1.write(16, 2);
     // Tests in this module also mutate the public SPI/I2C models directly.
     sys.periph.mark_apb_active();
     sys.bus
@@ -168,10 +174,14 @@ fn cpu_spi_loopback_aliases_and_destructive_read() {
         sb.write32(&(), base + 0x2014, 4).unwrap();
         assert_eq!(sb.read32(&(), base + 0x14).unwrap(), 4);
         sb.write32(&(), base + 0x3008, 0x5a).unwrap();
+        sb.periph.sync_spi(16);
+        sb.tick = Tick(17);
         assert_ne!(sb.read32(&(), base + 0x0c).unwrap() & 4, 0);
         assert_eq!(sb.read32(&(), base + 8).unwrap(), 0x5a);
         assert_eq!(sb.read32(&(), base + 0x0c).unwrap() & 4, 0);
         sb.write8(&(), base + 8, 0x33).unwrap();
+        sb.periph.sync_spi(33);
+        sb.tick = Tick(34);
         assert_eq!(sb.read32(&(), base + 8).unwrap(), 0x33);
     }
 }
@@ -312,7 +322,7 @@ fn dma_spi0_tx_rx_uses_gated_dreqs() {
     sys.step_one();
     assert_eq!(sys.dma.read_reg(8), 4);
     sys.periph.spi0.write(0x24, 3);
-    for _ in 0..6 {
+    for _ in 0..80 {
         sys.step_one();
     }
     assert!(!sys.dma.has_active_channels());
@@ -324,7 +334,7 @@ fn dma_spi0_tx_rx_uses_gated_dreqs() {
         4,
         1 | (1 << 6) | ((DREQ_SPI0_RX as u32) << 17),
     );
-    for _ in 0..6 {
+    for _ in 0..80 {
         sys.step_one();
     }
     for (i, byte) in payload.into_iter().enumerate() {
@@ -379,25 +389,26 @@ fn dma_i2c0_tx_rx_uses_enable_and_dma_cr() {
 fn spi_irq_run_until_matches_step_one() {
     let make = || {
         let mut sys = parked_system();
-        let code = [
-            0x4804u16, 0x2107, 0x6001, 0x2103, 0x6041, 0x215a, 0x6081, 0x6882, 0xe7fe, 0x46c0,
-        ];
-        for (i, insn) in code.into_iter().enumerate() {
+        // STR CR0, CR1, DR then wait through the 16-cycle transfer.
+        let mut code = vec![0x480cu16, 0x2107, 0x6001, 0x2103, 0x6041, 0x215a, 0x6081];
+        code.extend([0xbf00; 17]);
+        code.push(0x6882);
+        for (i, insn) in code.iter().enumerate() {
             sys.bus
                 .sram_mut()
                 .load(0x2000_0000 + (i * 2) as u32, &insn.to_le_bytes());
         }
         sys.bus
             .sram_mut()
-            .load(0x2000_0014, &SPI0_BASE.to_le_bytes());
+            .load(0x2000_0034, &SPI0_BASE.to_le_bytes());
         sys.periph.spi0.write(0x14, 8);
         sys
     };
     let (mut reference, mut batched) = (make(), make());
-    for _ in 0..8 {
+    for _ in 0..25 {
         reference.step_one();
     }
-    batched.run_until(Tick(8));
+    batched.run_until(Tick(25));
     assert_eq!(reference.current_tick(), batched.current_tick());
     assert_eq!(
         reference.periph.spi0.read(0x1c),
@@ -418,16 +429,17 @@ fn spi_irq_run_until_matches_step_one() {
 fn thumb_str_ldr_spi_loopback_on_both_instances() {
     for base in [SPI0_BASE, SPI1_BASE] {
         let mut sys = parked_system();
-        let code = [
-            0x4804u16, 0x2107, 0x6001, 0x2103, 0x6041, 0x215a, 0x6081, 0x6882, 0xe7fe, 0x46c0,
-        ];
-        for (i, insn) in code.into_iter().enumerate() {
+        // STR CR0, CR1, DR then wait through the 16-cycle transfer.
+        let mut code = vec![0x480cu16, 0x2107, 0x6001, 0x2103, 0x6041, 0x215a, 0x6081];
+        code.extend([0xbf00; 17]);
+        code.push(0x6882);
+        for (i, insn) in code.iter().enumerate() {
             sys.bus
                 .sram_mut()
                 .load(0x2000_0000 + (i * 2) as u32, &insn.to_le_bytes());
         }
-        sys.bus.sram_mut().load(0x2000_0014, &base.to_le_bytes());
-        for _ in 0..8 {
+        sys.bus.sram_mut().load(0x2000_0034, &base.to_le_bytes());
+        for _ in code {
             assert!(sys.step_one());
         }
         let CpuCore::Arm(cpu) = &sys.core0 else {

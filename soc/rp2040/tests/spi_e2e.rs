@@ -55,7 +55,15 @@ fn loopback_via_bus(base: u32) {
     sys.core0.cpu.r[2] = 0xA5; // frame
     sys.core0.cpu.r[4] = base;
 
-    step_n(&mut sys, 4);
+    sys.periph
+        .clocks
+        .write(0x48, 2048, mimop_rp2040::bus::WriteKind::Normal);
+    sys.periph.spi0.write(16, 2);
+    sys.periph.spi1.write(16, 2);
+    load(&mut sys, 0x20000006, &[0xbf00; 17]);
+    load(&mut sys, 0x20000028, &code[3..]);
+    sys.core0.cpu.pc = 0x20000000;
+    step_n(&mut sys, 21);
 
     assert_eq!(
         sys.core0.cpu.r[3], 0xA5,
@@ -81,6 +89,10 @@ fn spi_blocks_are_independent() {
     sys.periph.spi0.write(0x04, 0x03); // SSE | LBM
     sys.periph.spi0.write(DR_OFF, 0x5A);
 
+    sys.periph.spi0.write(16, 2);
+    for t in [0, 16] {
+        sys.periph.spi0.sync(t, 1, 1, |_, _| 0);
+    }
     // SPI1 untouched -> RX empty.
     assert!(
         !sys.periph.spi1.rx_available(),

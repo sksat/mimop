@@ -132,7 +132,7 @@ proptest! {
         for &f in &frames {
             spi.write(DR, f as u32);
         }
-        // TX drained immediately by loopback.
+        spi.write(16,2); for t in 0..=frames.len() {spi.sync(t as u64*18,1,1,|_,_|0);}
         prop_assert!(spi.read(SR) & SR_TFE != 0, "TX should be empty after loopback");
 
         let mut read_back = Vec::new();
@@ -148,7 +148,7 @@ proptest! {
         let mut spi = Spi::new();
         spi.write(CR0, dss); // DSS field
         spi.write(CR1, CR1_SSE | CR1_LBM);
-        spi.write(DR, value as u32);
+        spi.write(DR, value as u32); spi.write(16,2); spi.sync(0,1,1,|_,_|0); spi.sync(32,1,1,|_,_|0);
 
         let bits = dss + 1;
         let mask: u32 = if bits >= 16 { 0xFFFF } else { (1 << bits) - 1 };

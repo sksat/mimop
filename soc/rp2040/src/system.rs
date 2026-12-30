@@ -233,10 +233,32 @@ impl mimop_core::state::RestoreState for Peripherals {
         for stub in stubs {
             mimop_core::state::RestoreState::rebuild_caches(stub);
         }
+        self.refresh_spi_due();
     }
 }
 
 impl Peripherals {
+    pub(crate) fn refresh_spi_due(&mut self) {
+        let stable = self.xosc.stable_at();
+        self.i2c_bus.set_spi_due(
+            self.spi0
+                .next_event(stable)
+                .min(self.spi1.next_event(stable)),
+        );
+    }
+    pub(crate) fn sync_spi(&mut self, now: u64) {
+        let hz = if self.clocks.read(0x48) & 1024 != 0 {
+            0
+        } else {
+            self.clocks
+                .clk_peri_hz(&self.pll_sys, &self.pll_usb, &self.xosc, now)
+                .unwrap_or(0)
+        };
+        for spi in [&mut self.spi0, &mut self.spi1] {
+            spi.sync(now, crate::timer::SYS_CLK_HZ, hz, |_, _| 0);
+        }
+        self.refresh_spi_due();
+    }
     fn sync_i2c(&mut self, now: u64) {
         const FUNCSEL_I2C: u8 = 3;
         self.i2c_bus.sync(
@@ -261,6 +283,7 @@ impl Peripherals {
             .unwrap_or(UART_REF_CLK_HZ);
         self.uart0.set_ref_clk_hz(hz);
         self.uart1.set_ref_clk_hz(hz);
+        self.sync_spi(now);
     }
 
     fn refresh_uart_clock_if_due(&mut self, now: u64) {
@@ -3456,15 +3479,24 @@ impl Rp2040System {
             self.core1.scs.nvic.clear_latch_dropped();
         }
         self.settle_pio_irqs();
-        self.settle_spi_irqs();
+
         self.settle_uart_irqs();
         if self.periph.i2c_bus.due() <= self.current_tick.0 {
+            self.periph.sync_spi(self.current_tick.0);
             self.periph.sync_i2c(self.current_tick.0);
-            if let Some(reason) = &self.periph.i2c_bus.unsupported {
+            if let Some(reason) = self
+                .periph
+                .i2c_bus
+                .unsupported
+                .as_ref()
+                .or(self.periph.spi0.unsupported.as_ref())
+                .or(self.periph.spi1.unsupported.as_ref())
+            {
                 self.halted = true;
                 self.halt_reason = Some(reason.clone());
             }
         }
+        self.settle_spi_irqs();
         self.settle_i2c_irqs();
         self.settle_adc_irqs();
         if self.periph.usb.due <= current_tick.0 {
@@ -6952,6 +6984,9 @@ impl<'a> SystemBus<'a> {
                     &mut self.periph.spi1
                 };
                 spi.write(SPI_DR_OFFSET, value);
+                if !spi.shifting() {
+                    self.periph.sync_spi(self.current_tick.0);
+                }
                 true
             }
             // IC_DATA_CMD: side-effect FIFO/command write (raw, no RMW).
@@ -7078,6 +7113,10 @@ impl<'a> SystemBus<'a> {
                 } else {
                     &mut self.periph.spi1
                 };
+                if !spi.check_access(offset, None) {
+                    self.periph.refresh_spi_due();
+                    return Some(0);
+                }
                 if offset == SPI_DR_OFFSET {
                     Some(spi.read_dr())
                 } else {
@@ -7256,7 +7295,14 @@ impl<'a> SystemBus<'a> {
                 } else {
                     write_kind.apply(spi.read(offset), value)
                 };
+                if !spi.check_access(offset, Some(effective)) {
+                    self.periph.refresh_spi_due();
+                    return true;
+                }
                 spi.write(offset, effective);
+                if !spi.shifting() {
+                    self.periph.sync_spi(self.current_tick.0);
+                }
                 true
             }
             MmioRegion::I2c {

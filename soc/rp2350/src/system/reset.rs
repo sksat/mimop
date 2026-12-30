@@ -162,9 +162,11 @@ impl Rp2350System {
         }
         if peripherals & (1 << 18) != 0 {
             p.spi0 = Spi::new();
+            p.i2c_bus.set_spi_due(p.spi0.due().min(p.spi1.due()));
         }
         if peripherals & (1 << 19) != 0 {
             p.spi1 = Spi::new();
+            p.i2c_bus.set_spi_due(p.spi0.due().min(p.spi1.due()));
         }
         if peripherals & (1 << 20) != 0 {
             s.syscfg = Default::default();

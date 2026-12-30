@@ -1,8 +1,7 @@
 //! ARM PL022 SSP (PrimeCell Synchronous Serial Port, revision r1p4).
 //!
 //! Industry-standard SPI/SSP IP used in RP2040 (SPI0/SPI1), RP2350, and
-//! many other SoCs. Supports Motorola SPI, TI synchronous serial, and
-//! National Microwire frame formats with programmable 4-16 bit data size.
+//! many other SoCs. Models Motorola master and TI loopback with programmable 4-16 bit data size.
 //!
 //! This module provides a pure register-level model: TX/RX FIFO state,
 //! status flags, IRQ status, DREQ signaling, and a loopback path. SoC
@@ -85,6 +84,19 @@ pub struct Spi {
     /// Latched raw interrupt status for RT/ROR (RX/TX are dynamic).
     ris_latched: u32,
     dmacr: u32,
+    shift: Option<Shift>,
+    pub unsupported: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Shift {
+    word: u16,
+    bits: u8,
+    loopback: bool,
+    // Remaining peripheral cycles scaled by sys_hz. Preserve fractional cycles across clock changes.
+    remaining: u64,
+    at: u64,
+    hz: u64,
 }
 
 impl Spi {
@@ -262,7 +274,7 @@ impl Spi {
             sr |= SR_RFF;
         }
         // BSY: busy whenever TX FIFO is not empty (a frame is in flight).
-        if !self.tx_fifo.is_empty() {
+        if !self.tx_fifo.is_empty() || self.shift.is_some() {
             sr |= SR_BSY;
         }
         sr
@@ -310,18 +322,11 @@ impl Spi {
         }
     }
 
-    /// Write a frame to the TX FIFO. In loopback mode with the SSP enabled,
-    /// the frame is immediately looped into the RX FIFO.
+    /// Write a frame to the TX FIFO.
     fn write_dr(&mut self, value: u32) -> Option<u16> {
         let frame = (value as u16) & self.frame_mask();
         if self.tx_fifo.len() < FIFO_DEPTH {
             self.tx_fifo.push_back(frame);
-            // Loopback: the transmitted frame appears on RX. This models the
-            // synchronous transfer completing immediately (timing is handled
-            // at the SoC/scheduler layer via `frame_cycles`).
-            if self.is_enabled() && self.is_loopback() {
-                self.complete_frame();
-            }
             Some(frame)
         } else {
             // FIFO full: frame dropped.
@@ -329,17 +334,92 @@ impl Spi {
         }
     }
 
-    /// Complete one queued frame: move it from TX to RX (loopback / transfer).
-    /// Sets the receive-overrun flag if the RX FIFO is full.
-    fn complete_frame(&mut self) {
-        if let Some(frame) = self.tx_fifo.pop_front() {
-            if self.rx_fifo.len() < FIFO_DEPTH {
-                self.rx_fifo.push_back(frame);
-            } else {
-                // RX overrun: incoming data discarded, ROR latched.
-                self.ris_latched |= INT_ROR;
-            }
+    pub fn check_access(&mut self, off: u32, value: Option<u32>) -> bool {
+        if !matches!(
+            off,
+            0 | 4 | 8 | 12 | 16 | 20 | 24 | 28 | 32 | 36 | 0xfe0..=0xffc
+        ) {
+            self.unsupported = Some(format!("unsupported: PL022 register {off:#x}"));
+        } else if off == 20 && value.is_some_and(|v| v & INT_RT != 0) {
+            self.unsupported = Some("unsupported: PL022 receive timeout interrupt".into());
         }
+        self.unsupported.is_none()
+    }
+
+    pub fn due(&self) -> u64 {
+        if self.unsupported.is_some() {
+            return 0;
+        }
+        self.shift
+            .as_ref()
+            .filter(|s| s.hz != 0)
+            .map_or(u64::MAX, |s| {
+                s.at.saturating_add(s.remaining.div_ceil(s.hz))
+            })
+    }
+    pub fn next_event(&self, stable: Option<u64>) -> u64 {
+        if let Some(s) = &self.shift
+            && let Some(t) = stable.filter(|t| *t > s.at)
+        {
+            return self.due().min(t);
+        }
+        self.due()
+    }
+    pub fn shifting(&self) -> bool {
+        self.shift.is_some()
+    }
+    pub fn sync(&mut self, now: u64, sys: u64, hz: u64, mut exchange: impl FnMut(u16, u8) -> u16) {
+        let mut continuous = false;
+        let mut credit = 0;
+        if let Some(s) = &mut self.shift {
+            let elapsed = now.saturating_sub(s.at).saturating_mul(s.hz);
+            s.at = now;
+            s.hz = hz;
+            if elapsed < s.remaining {
+                s.remaining -= elapsed;
+                return;
+            }
+            credit = elapsed - s.remaining;
+            let rx = if s.loopback {
+                s.word
+            } else {
+                exchange(s.word, s.bits)
+            };
+            self.shift = None;
+            self.push_rx(rx);
+            continuous = true;
+        }
+        if !self.is_enabled() || self.tx_fifo.is_empty() {
+            return;
+        }
+        let reason = match self.frame_format() {
+            _ if self.is_slave() => Some("slave mode"),
+            1 if !self.is_loopback() => Some("external TI format"),
+            2 => Some("Microwire"),
+            3 => Some("reserved format"),
+            _ if self.frame_bits() < 4 => Some("invalid DSS"),
+            _ if self.cpsr == 0 => Some("invalid CPSDVSR"),
+            _ => None,
+        };
+        if let Some(r) = reason {
+            self.unsupported = Some(format!("unsupported: PL022 {r}"));
+            return;
+        }
+        // RP2040 §§4.4.3.8–13: TI initial sync, Motorola SPH=0 FSS pulse between words.
+        let extra = if self.frame_format() == 1 {
+            !continuous
+        } else {
+            continuous && !self.clock_phase()
+        };
+        let cycles = self.frame_cycles().unwrap() + u32::from(extra) * self.bit_cycles().unwrap();
+        self.shift = Some(Shift {
+            word: self.tx_fifo.pop_front().unwrap(),
+            bits: self.frame_bits() as u8,
+            loopback: self.is_loopback(),
+            at: now,
+            hz,
+            remaining: (u64::from(cycles) * sys).saturating_sub(credit).max(1),
+        });
     }
 
     /// Drain all queued TX frames (e.g. to deliver to an external device).
@@ -350,7 +430,9 @@ impl Spi {
     /// Inject a frame into the RX FIFO (external device response / replay).
     /// Masks to the current frame width. Latches ROR on overflow.
     pub fn inject_rx(&mut self, frame: u16) {
-        let frame = frame & self.frame_mask();
+        self.push_rx(frame & self.frame_mask());
+    }
+    fn push_rx(&mut self, frame: u16) {
         if self.rx_fifo.len() < FIFO_DEPTH {
             self.rx_fifo.push_back(frame);
         } else {
@@ -399,6 +481,16 @@ impl mimop_core::state::RestoreState for Spi {
             && self.rx_fifo.len() <= FIFO_DEPTH
             && self.cpsr & !CPSR_MASK == 0
             && self.cpsr & 1 == 0
+            && self.cr0 & !CR0_MASK == 0
+            && self.cr1 & !CR1_MASK == 0
+            && self.dmacr & !DMACR_MASK == 0
+            && self.imsc & !INT_MASK == 0
+            && self.shift.as_ref().is_none_or(|s| {
+                (4..=16).contains(&s.bits)
+                    && s.remaining > 0
+                    && s.remaining <= 17 * 254 * 256 * 150_000_000u64
+                    && u32::from(s.word) < 1 << s.bits
+            })
         {
             Ok(())
         } else {
@@ -420,6 +512,36 @@ mod tests {
         spi.write(0x00, 0x07);
         // SSE | LBM.
         spi.write(0x04, CR1_SSE | CR1_LBM);
+    }
+
+    #[test]
+    fn timed_shift_and_clock_gate() {
+        let mut s = Spi::new();
+        enable_loopback_8bit(&mut s);
+        s.write(16, 2);
+        s.write(8, 42);
+        s.sync(0, 100, 100, |_, _| 0);
+        assert_eq!(s.read(12), SR_BSY | SR_TFE | SR_TNF);
+        assert_eq!(s.due(), 16);
+        for i in 0..8 {
+            s.write(8, i);
+        }
+        assert!(!s.tx_dreq());
+        s.sync(4, 100, 0, |_, _| 0);
+        assert_eq!(s.due(), u64::MAX);
+        s.sync(20, 100, 50, |_, _| 0);
+        assert_eq!(s.due(), 44);
+        s.sync(43, 100, 50, |_, _| 0);
+        assert!(!s.rx_dreq());
+        s.sync(44, 100, 50, |_, _| 0);
+        assert!(s.rx_dreq() && s.tx_dreq());
+        assert_eq!(s.read_dr(), 42);
+        assert_eq!(s.due(), 80);
+        s.write(4, 0);
+        s.sync(80, 100, 50, |_, _| 0);
+        assert!(s.rx_dreq());
+        assert_eq!(s.due(), u64::MAX);
+        assert_ne!(s.read(12) & SR_BSY, 0);
     }
 
     #[test]
@@ -455,6 +577,9 @@ mod tests {
         // Write 0xAB: only low 4 bits (0xB) should survive.
         let pushed = spi.write(0x08, 0xAB);
         assert_eq!(pushed, Some(0x0B));
+        spi.write(16, 2);
+        spi.sync(0, 1, 1, |_, _| 0);
+        spi.sync(8, 1, 1, |_, _| 0);
         assert_eq!(spi.read_dr(), 0x0B);
     }
 
@@ -463,9 +588,13 @@ mod tests {
         let mut spi = Spi::new();
         enable_loopback_8bit(&mut spi);
 
-        // Write three frames; each loops directly to RX.
+        // Write three frames; complete at 16, 34, 52.
         for b in [0x12u32, 0x34, 0x56] {
             spi.write(0x08, b);
+        }
+        spi.write(16, 2);
+        for t in [0, 16, 34, 52] {
+            spi.sync(t, 1, 1, |_, _| 0);
         }
         // TX FIFO drained by loopback completion -> empty.
         let sr = spi.read(0x0C);
@@ -680,6 +809,9 @@ mod tests {
         spi.write_reg(0x00, 0x07);
         spi.write_reg(0x04, CR1_SSE | CR1_LBM);
         spi.write_reg(0x08, 0x77);
+        spi.write(16, 2);
+        spi.sync(0, 1, 1, |_, _| 0);
+        spi.sync(16, 1, 1, |_, _| 0);
         assert_eq!(spi.read_reg(0x0C) & SR_RNE, SR_RNE, "loopback RX populated");
     }
 

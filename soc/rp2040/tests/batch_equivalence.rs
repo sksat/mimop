@@ -6834,3 +6834,37 @@ fn wfe_primask_systick_matches_step_one() {
         assert_eq!(probe.core0.cpu.r[4], u32::from(sevonpend));
     }
 }
+
+#[test]
+fn spi_full_fifo_sleeping_dma() {
+    use mimop_core::state::SaveState;
+    let make = || {
+        let mut sys = dual(&[0xbf20, 0xe7fe], &[0xbf20, 0xe7fe], |_| {});
+        sys.step_one();
+        sys.periph.clocks.write(0x48, 2048, WriteKind::Normal);
+        let spi = &mut sys.periph.spi0;
+        spi.write(0, 0xc7);
+        spi.write(4, 3);
+        spi.write(16, 2);
+        spi.write(36, 3);
+        sys.bus.sram_mut().write32(0x2001_0000, 0x5a);
+        dma_channel(&mut sys, 0, 0x2001_0000, 0x4003_c008, 12, 0, 16, 0);
+        dma_channel(&mut sys, 1, 0x4003_c008, 0x2002_0000, 12, 0, 17, 1 << 11);
+        sys
+    };
+    compare_every_tick(make, 36);
+    let mut sys = make();
+    sys.run_until(Tick(16));
+    assert_eq!(sys.periph.spi0.due(), 17);
+    assert!(!sys.periph.spi0.tx_space_available());
+    let bytes = sys.save_state().unwrap();
+    sys.run_pin_reset();
+    assert_eq!(sys.periph.spi0.due(), u64::MAX);
+    sys.restore_state(&bytes).unwrap();
+    sys.run_until(Tick(18));
+    assert!(sys.periph.spi0.rx_available());
+    assert!(sys.periph.spi0.tx_space_available());
+    sys.run_until(Tick(210));
+    assert!(!sys.dma.has_active_channels());
+    assert_eq!(sys.bus.sram().read32(0x2002_0000).unwrap(), 0x5a);
+}
