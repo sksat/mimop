@@ -38,14 +38,14 @@ mod board_io_contract_tests {
 #[cfg(test)]
 mod board_io_detail_tests {
     use super::*;
-    use mimop_core::board::BoardSystem;
+    use mimop_core::board::Board;
     use mimop_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
 
     #[test]
     fn drive_survives_firmware_reload() {
         let mut board = XiaoRp2040::new();
         board.drive_gpio(2, Some(true)).unwrap();
-        let _ = BoardSystem::load_elf(&mut board, &[]);
+        let _ = Board::load_elf(&mut board, &[]);
         assert_eq!(board.external_gpio_drive().level & 4, 4);
         assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
     }
@@ -65,7 +65,7 @@ mod board_io_detail_tests {
         BoardInput::set_uart_rx_baud_override(&mut board, 0, Some(9600));
         let rx = board.uart_rx_line_config(0).unwrap();
         assert_eq!(rx.bit_ticks_den, 9600);
-        assert_eq!(rx.bit_ticks_num, BoardSystem::sys_clk_hz(&board));
+        assert_eq!(rx.bit_ticks_num, Board::sys_clk_hz(&board));
     }
     #[test]
     fn header_aliases_follow_pin_map() {
@@ -172,7 +172,7 @@ mod board_io_detail_tests {
 mod semihosting_tests {
     use super::*;
     use mimop_core::{
-        board::BoardSystem,
+        board::Board,
         semihosting::{Semihost, SemihostStop, run_semihosting_until},
     };
     #[test]

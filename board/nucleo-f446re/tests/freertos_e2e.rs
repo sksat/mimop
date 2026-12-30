@@ -1,4 +1,4 @@
-use mimop_core::board::{BoardInput, BoardSystem};
+use mimop_core::board::{Board as BoardTrait, BoardInput};
 use mimop_core::state::SaveState;
 use mimop_core::time::Tick;
 use mimop_nucleo_f446re::NucleoF446re as Board;

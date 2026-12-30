@@ -1,4 +1,4 @@
-fn logs(b: &mut dyn BoardSystem, elf: &[u8]) -> String {
+fn logs(b: &mut dyn Board, elf: &[u8]) -> String {
     let range = b.rtt_capability().unwrap().scan_range;
     let mut poller = RttPoller::with_config(RttPollerConfig {
         symbol_addr: None,
@@ -15,7 +15,7 @@ fn logs(b: &mut dyn BoardSystem, elf: &[u8]) -> String {
         .join("\n")
 }
 use mimop_core::{
-    board::BoardSystem,
+    board::Board,
     defmt_bridge::DefmtDecoder,
     rtt_poller::{RttPoller, RttPollerConfig},
     time::Tick,
@@ -28,7 +28,7 @@ fn embassy_blinky() {
     let mut dk = Nrf52840Dk::default();
     let mut xiao = XiaoNrf52840::default();
     for (b, bin, pin) in [
-        (&mut dk as &mut dyn BoardSystem, "dk-blinky", 13),
+        (&mut dk as &mut dyn Board, "dk-blinky", 13),
         (&mut xiao, "xiao-blinky", 26),
     ] {
         let Some(elf) = build_nrf(env!("CARGO_MANIFEST_DIR"), "firmware-embassy", bin) else {

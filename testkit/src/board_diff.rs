@@ -6,7 +6,7 @@
 //! For longer or alternate local runs: `PROPTEST_CASES=N PROPTEST_RNG_SEED=<n>`.
 
 use mimop_core::assert_dsl::MemWidth;
-use mimop_core::board::{BoardInput, BoardSystem, UartRxAccept};
+use mimop_core::board::{Board, BoardInput, UartRxAccept};
 use mimop_core::debug::BreakpointId;
 use mimop_core::debug::DebugTarget;
 use mimop_core::rtt_poller::{RttPoller, RttPollerConfig};
@@ -118,7 +118,7 @@ pub fn require_firmware_or_skip(message: &str) {
     crate::toolchain::require_toolchain_or_skip(message);
 }
 
-fn poll_rtt<B: BoardSystem>(
+fn poll_rtt<B: Board>(
     b: &mut B,
     poller: &mut Option<RttPoller>,
     events: &mut Vec<(u64, Vec<u8>, bool)>,
@@ -138,7 +138,7 @@ fn poll_rtt<B: BoardSystem>(
     }
 }
 
-pub fn board_step<B: BoardSystem>(b: &mut B) -> bool {
+pub fn board_step<B: Board>(b: &mut B) -> bool {
     b.step_one()
 }
 
@@ -146,7 +146,7 @@ pub fn board_step<B: BoardSystem>(b: &mut B) -> bool {
 /// runs: an instruction that overshoots one cut (multi-cycle AVR
 /// instructions) must not push the later cuts back, exactly like the web
 /// bridge, which computes every sub-slice end from the slice start.
-fn advance_to<B: BoardSystem>(b: &mut B, limit: Tick, fast: bool, step: fn(&mut B) -> bool) {
+fn advance_to<B: Board>(b: &mut B, limit: Tick, fast: bool, step: fn(&mut B) -> bool) {
     if fast {
         b.run_until(limit);
     } else {
@@ -158,7 +158,7 @@ fn advance_to<B: BoardSystem>(b: &mut B, limit: Tick, fast: bool, step: fn(&mut 
     }
 }
 
-fn advance<B: BoardSystem>(b: &mut B, n: u64, fast: bool, step: fn(&mut B) -> bool) {
+fn advance<B: Board>(b: &mut B, n: u64, fast: bool, step: fn(&mut B) -> bool) {
     let limit = Tick(b.current_tick().0.saturating_add(n));
     advance_to(b, limit, fast, step);
 }
@@ -174,7 +174,7 @@ fn split_deadlines(start: u64, n: u64, cuts: &[u64]) -> Vec<Tick> {
         .collect()
 }
 
-fn observe<B: BoardSystem>(
+fn observe<B: Board>(
     b: &mut B,
     ports: u8,
     probes: &[u64],
@@ -225,7 +225,7 @@ fn observe<B: BoardSystem>(
     )
 }
 
-pub fn replay<B: BoardSystem + BoardInput, E: Debug>(
+pub fn replay<B: Board + BoardInput, E: Debug>(
     cfg: &Config<B, E>,
     start_fw: usize,
     ops: &[Op<E>],

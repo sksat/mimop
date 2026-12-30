@@ -312,7 +312,7 @@ fn run_accepts_dyn_semihost_board() {
             }
         }
     }
-    impl BoardSystem for Stub {
+    impl Board for Stub {
         fn load_elf(&mut self, _: &[u8]) -> Result<LoadResult, String> {
             Err("stub".into())
         }

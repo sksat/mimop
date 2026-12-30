@@ -1,6 +1,6 @@
 use mimop_blue_pill::BluePill;
 use mimop_core::{
-    board::{BoardSystem, LedStates},
+    board::{Board, LedStates},
     board_io::{BoardInput, BoardSignals},
     time::Tick,
 };

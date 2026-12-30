@@ -58,7 +58,7 @@ fn hal_echo() {
     assert_eq!(host.receive(), [b'B'; 129]);
     let elf = std::fs::read(dir.join("usb-f411")).unwrap();
     b.wire_usb_pa11_pa12();
-    mimop_core::board::BoardSystem::load_elf(&mut b, &elf).unwrap();
+    mimop_core::board::Board::load_elf(&mut b, &elf).unwrap();
     b.usb().unwrap().set_cable(true);
     for i in 1..=120 {
         let s = b.soc_mut();

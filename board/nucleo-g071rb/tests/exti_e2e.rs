@@ -1,4 +1,4 @@
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board;
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::time::Tick;
 use mimop_nucleo_g071rb::NucleoG071rb;

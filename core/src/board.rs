@@ -46,7 +46,6 @@ pub enum Profile<'a> {
     Counters(&'a crate::profile::ProfileCounters),
 }
 pub use crate::board_io::{BoardInput, BoardSignals};
-pub use Board as BoardSystem;
 
 /// Load and run firmware on a board with observable signals and debug access.
 pub trait Board: BoardSignals + BoardDebug {

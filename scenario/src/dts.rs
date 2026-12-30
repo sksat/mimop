@@ -1,5 +1,5 @@
 //! Stable TypeScript declarations for board-specific scenario APIs.
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board;
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::fault::{FaultCapabilities, UartLineError};
 
@@ -16,7 +16,7 @@ pub struct BoardTypeInfo {
 }
 
 impl BoardTypeInfo {
-    pub fn from_board<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
+    pub fn from_board<B: Board + BoardInput + BoardSignals + ?Sized>(
         name: &str,
         board: &B,
     ) -> Self {

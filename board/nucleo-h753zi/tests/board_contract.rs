@@ -1,5 +1,5 @@
+use mimop_core::board::Board;
 use mimop_core::board::BoardInput;
-use mimop_core::board::BoardSystem;
 #[test]
 fn uart0_double_buffer_idle_and_dma_reply() {
     use mimop_core::time::Tick;

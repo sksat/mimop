@@ -1,4 +1,4 @@
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board;
 use mimop_core::state::{SaveState, state_payload_bytes};
 use mimop_core::time::Tick;
 use mimop_pico::Pico;
@@ -27,9 +27,9 @@ fn fixture_payload_round_trips_and_continues() {
         hash, "3680a381ea250aa41491b5ee9e59f260cf693df2414d1ee6495dd8ea99afb8f7",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump the SoC and board SCHEMA_VERSION; then update this hash."
     );
-    let limit = Tick(BoardSystem::current_tick(&board).0 + 100);
-    BoardSystem::run_until(&mut board, limit);
-    assert!(!BoardSystem::is_halted(&board));
+    let limit = Tick(Board::current_tick(&board).0 + 100);
+    Board::run_until(&mut board, limit);
+    assert!(!Board::is_halted(&board));
 }
 
 // Run with MIMOP_BLESS_STATE=1 cargo test -p mimop-pico --test state_format -- --ignored.
@@ -42,8 +42,8 @@ fn bless_fixture() {
     let pc = 0x2000_0100;
     board.soc_mut().bus.sram_mut().load(pc, &[0xfe, 0xe7]);
     board.soc_mut().core0.cpu.pc = pc;
-    BoardSystem::run_until(&mut board, Tick(100));
-    assert!(!BoardSystem::is_halted(&board));
+    Board::run_until(&mut board, Tick(100));
+    assert!(!Board::is_halted(&board));
     let bytes = board.save_state().unwrap();
     std::fs::write(
         concat!(
@@ -62,7 +62,7 @@ fn measure_two_million_ticks() {
     let pc = 0x2000_0100;
     board.soc_mut().bus.sram_mut().load(pc, &[0xfe, 0xe7]);
     board.soc_mut().core0.cpu.pc = pc;
-    BoardSystem::run_until(&mut board, Tick(2_000_000));
+    Board::run_until(&mut board, Tick(2_000_000));
     let start = std::time::Instant::now();
     let bytes = board.save_state().unwrap();
     let save = start.elapsed();
@@ -73,7 +73,7 @@ fn measure_two_million_ticks() {
     let restore = start.elapsed();
     eprintln!(
         "rp-pico: tick={}, raw={raw}, codec2={}, save={save:?}, restore={restore:?}",
-        BoardSystem::current_tick(&board).0,
+        Board::current_tick(&board).0,
         bytes.len()
     );
 }

@@ -2,7 +2,7 @@ mod common;
 
 use mimop_blue_pill::BluePill;
 use mimop_core::{
-    board::{BoardSystem, MmioPolicy},
+    board::{Board, MmioPolicy},
     board_io::BoardInput,
     defmt_bridge::DefmtDecoder,
     rtt_poller::{RttPoller, RttPollerConfig},

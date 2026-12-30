@@ -230,7 +230,7 @@ fn xiao_external_gpio_input() {
 
 #[test]
 fn rtt_capability_advertises_rp2040_window_and_working_memory() {
-    use mimop_core::board::BoardSystem;
+    use mimop_core::board::Board as BoardTrait;
     use mimop_core::rtt_poller::RttScanRange;
 
     let mut sys = XiaoRp2040::new();

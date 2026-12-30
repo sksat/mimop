@@ -31,7 +31,7 @@ impl<W: Wiring> Board<W> {
     }
 }
 use crate::system::{ArchSel, Rp2350System};
-use mimop_core::board::{BoardSystem, GpioSnapshot, LedStates, LoadResult, UartRxAccept};
+use mimop_core::board::{Board as BoardTrait, GpioSnapshot, LedStates, LoadResult, UartRxAccept};
 
 const HOST_DRIVE_MASK: u64 = (1u64 << 30) - 1;
 
@@ -147,7 +147,7 @@ impl<W: Wiring> mimop_core::board::BoardDebug for Board<W> {
         self.system.read_memory_u64(addr, width)
     }
 }
-impl<W: Wiring> BoardSystem for Board<W> {
+impl<W: Wiring> BoardTrait for Board<W> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         self.system.reset_for_load()?;
         W::connect(self);
@@ -307,7 +307,7 @@ impl<W: Wiring> mimop_core::board_io::BoardInput for Board<W> {
         &mut self,
         x: mimop_core::board_io::I2cTransfer,
     ) -> Result<(), mimop_core::board_io::InputError> {
-        let hz = mimop_core::board::BoardSystem::sys_clk_hz(self) as u32;
+        let hz = mimop_core::board::Board::sys_clk_hz(self) as u32;
         self.system
             .periph
             .i2c_bus

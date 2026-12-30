@@ -38,7 +38,7 @@ mod board_io_contract_tests {
 #[cfg(test)]
 mod board_io_detail_tests {
     use super::*;
-    use mimop_core::board::BoardSystem;
+    use mimop_core::board::Board;
     use mimop_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
 
     #[test]
@@ -60,8 +60,8 @@ mod board_io_detail_tests {
             .load(pc + 8, &0xD000_0004u32.to_le_bytes());
         board.soc_mut().core0.cpu.pc = pc;
         board.drive_gpio(2, Some(true)).unwrap();
-        BoardSystem::step_one(&mut board);
-        BoardSystem::step_one(&mut board);
+        Board::step_one(&mut board);
+        Board::step_one(&mut board);
         assert_ne!(board.soc().core0.cpu.r[1] & 4, 0);
     }
 
@@ -212,7 +212,7 @@ mod board_io_detail_tests {
     fn drive_survives_firmware_reload() {
         let mut board = Pico::new();
         board.drive_gpio(2, Some(true)).unwrap();
-        let _ = BoardSystem::load_elf(&mut board, &[]);
+        let _ = Board::load_elf(&mut board, &[]);
         assert_eq!(board.external_gpio_drive().level & 4, 4);
         assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
     }
@@ -232,7 +232,7 @@ mod board_io_detail_tests {
         BoardInput::set_uart_rx_baud_override(&mut board, 0, Some(9600));
         let rx = board.uart_rx_line_config(0).unwrap();
         assert_eq!(rx.bit_ticks_den, 9600);
-        assert_eq!(rx.bit_ticks_num, BoardSystem::sys_clk_hz(&board));
+        assert_eq!(rx.bit_ticks_num, Board::sys_clk_hz(&board));
     }
     #[test]
     fn host_adc_shadow_survives_warm_reset_and_rejects_invalid_input() {
@@ -270,7 +270,7 @@ mod board_io_detail_tests {
 mod semihosting_tests {
     use super::*;
     use mimop_core::{
-        board::BoardSystem,
+        board::Board,
         semihosting::{Semihost, SemihostStop, run_semihosting_until},
     };
     #[test]
@@ -325,7 +325,7 @@ mod variant_reset_tests {
 #[cfg(test)]
 mod incremental_mmio_warning_tests {
     use super::*;
-    use mimop_core::board::{BoardSystem, MmioPolicy};
+    use mimop_core::board::{Board, MmioPolicy};
 
     #[test]
     fn board_warning_count_and_slice_match_full_list() {

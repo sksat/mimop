@@ -1,5 +1,5 @@
 use mimop_arduino_uno::ArduinoUno;
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board;
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::state::SaveState;
 use mimop_testkit::board_diff::{self, Config, Op};

@@ -2,7 +2,7 @@
 //!
 //! `DebugTarget` trait defines the interface for debugger control operations
 //! (halt, resume, step, register/memory access, breakpoints). This is separate
-//! from `BoardSystem` (observation-only) — see DESIGN.md §9.1.
+//! from `Board` (observation-only) — see DESIGN.md §9.1.
 //!
 //! Architecture:
 //! ```text
@@ -50,7 +50,7 @@ pub enum StopReason {
 /// Implementors: `Rp2040System`, `Atmega328pSystem` (via board wrappers).
 ///
 /// This trait provides debugger control operations. For observation
-/// (UART, LED, GPIO, tick), use `BoardSystem` instead.
+/// (UART, LED, GPIO, tick), use `Board` instead.
 pub trait DebugTarget {
     // -- Execution control --
 
@@ -72,7 +72,7 @@ pub trait DebugTarget {
 
     /// Perform a full system reset (CPU, peripherals, memory state).
     ///
-    /// Unlike `load_elf()` on `BoardSystem`, this guarantees a clean reset
+    /// Unlike `load_elf()` on `Board`, this guarantees a clean reset
     /// without requiring board reconstruction.
     fn reset(&mut self);
 

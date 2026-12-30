@@ -1,5 +1,5 @@
 use mimop_core::{
-    board::{BoardInput, BoardSystem},
+    board::{Board as BoardTrait, BoardInput},
     state::SaveState,
     time::Tick,
 };

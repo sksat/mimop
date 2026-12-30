@@ -76,7 +76,7 @@ impl<W: Wiring> Board<W> {
 #[cfg(test)]
 mod policy_tests {
     use super::*;
-    use mimop_core::board::{BoardSystem, MmioPolicy};
+    use mimop_core::board::{Board as BoardTrait, MmioPolicy};
 
     #[test]
     fn policy_is_host_setting_outside_state_payload() {

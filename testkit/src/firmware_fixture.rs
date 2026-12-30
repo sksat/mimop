@@ -2,19 +2,19 @@
 //!
 //! Loads a TOML fixture file describing a firmware test case plus a
 //! list of Layer 2 assertion expressions, then runs them against a
-//! live [`mimop_core::board::BoardSystem`]. The same schema is shared
+//! live [`mimop_core::board::Board`]. The same schema is shared
 //! with the CLI `--fixture` flag (`mimop/src/assert_cmd.rs`), so a fixture
 //! can be exercised both from `cargo test` and from
 //! `mimop check --fixture path.toml`.
 //!
 //! This module only handles parsing + evaluation. It deliberately does
 //! *not* own the board: callers (which know which concrete SoC to use)
-//! supply a board implementing `BoardSystem` and `BoardInput`. Wiring from fixture
+//! supply a board implementing `BoardTrait` and `BoardInput`. Wiring from fixture
 //! `board = "pico"` strings to `Pico::new()` etc. happens in the
 //! test that consumes the fixture.
 
 use mimop_core::assert_dsl::{self, AssertContext, Expr, MemWidth, Value};
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board as BoardTrait;
 use mimop_core::time::Tick;
 
 use serde::Deserialize;
@@ -158,15 +158,15 @@ pub fn evaluate_all<'a>(
     failures
 }
 
-/// [`AssertContext`] adapter over any [`BoardSystem`]. Resolves
+/// [`AssertContext`] adapter over any [`BoardTrait`]. Resolves
 /// registers via `cpu_registers().get(name)`, memory via `read_memory`,
 /// and surfaces `halted`, `tick`, `gpio_out`, `gpio_oe`.
 ///
 /// This is the test-side counterpart to `cli::assert_cmd::CliAssertContext`.
-/// Both implementations derive from the same `BoardSystem` trait, so
+/// Both implementations derive from the same `BoardTrait` trait, so
 /// any test that works in one path works in the other.
 pub struct BoardAssertContext<'a> {
-    board: &'a dyn BoardSystem,
+    board: &'a dyn BoardTrait,
     registers: Box<dyn mimop_core::board::Registers>,
     halted: bool,
     tick: u64,
@@ -175,7 +175,7 @@ pub struct BoardAssertContext<'a> {
 }
 
 impl<'a> BoardAssertContext<'a> {
-    pub fn new(board: &'a dyn BoardSystem) -> Self {
+    pub fn new(board: &'a dyn BoardTrait) -> Self {
         let registers = board.cpu_registers();
         let halted = board.is_halted();
         let tick = board.current_tick().0;
@@ -213,7 +213,7 @@ impl<'a> AssertContext for BoardAssertContext<'a> {
 /// the supplied board accordingly. Exactly one of the two fields must
 /// be set; otherwise the fixture is rejected with an error.
 pub fn run_board_per_fixture(
-    board: &mut (impl BoardSystem + mimop_core::board_io::BoardInput),
+    board: &mut (impl BoardTrait + mimop_core::board_io::BoardInput),
     fixture: &FixtureFile,
 ) -> Result<(), String> {
     for spec in &fixture.component {

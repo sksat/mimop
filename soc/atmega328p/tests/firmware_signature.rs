@@ -7,7 +7,7 @@
 //! R0, SUBI≡SUB equivalence). Single-instruction proptest coverage is
 //! handled by the Layer 1 spec runner (`isa_spec_runner.rs`); these
 //! fixtures cover composition — multi-instruction golden paths through
-//! real AVR firmware ELFs, observed only via the SoC-pure `BoardSystem`
+//! real AVR firmware ELFs, observed only via the SoC-pure `Board`
 //! API and the assertion DSL.
 //!
 //! Each test loads a fixture from `tests/fixtures/firmware_signature/`,
@@ -22,13 +22,13 @@
 use std::path::PathBuf;
 
 use mimop_atmega328p::system::Atmega328pSystem;
-use mimop_core::board::{BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers};
+use mimop_core::board::{Board, GpioSnapshot, LedStates, LoadResult, Registers};
 use mimop_core::time::Tick;
 use mimop_testkit::firmware_fixture::{
     BoardAssertContext, FixtureFile, evaluate_all, parse_assertions,
 };
 
-/// `BoardSystem` implementation for raw `Atmega328pSystem` so test
+/// `Board` implementation for raw `Atmega328pSystem` so test
 /// bodies can reuse the testkit's fixture runner without pulling in
 /// the `mimop-arduino-uno` board crate (which would create a cyclic
 /// dev-dependency: arduino-uno depends on atmega328p).
@@ -63,7 +63,7 @@ impl mimop_core::board_io::BoardSignals for RawAtmega328p {
         .into()
     }
 }
-impl BoardSystem for RawAtmega328p {
+impl Board for RawAtmega328p {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         self.0 = Atmega328pSystem::new();
         let (segments_loaded, bytes_loaded) = self.0.load_elf(data)?;
@@ -142,7 +142,7 @@ fn run_fixture(name: &str) {
     };
 
     let mut board = RawAtmega328p(Atmega328pSystem::new());
-    BoardSystem::load_elf(&mut board, &elf_data)
+    Board::load_elf(&mut board, &elf_data)
         .unwrap_or_else(|e| panic!("{name}: load_elf failed: {e}"));
 
     mimop_testkit::firmware_fixture::run_board_per_fixture(&mut board, &fixture)

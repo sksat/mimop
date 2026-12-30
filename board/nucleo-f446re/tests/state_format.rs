@@ -1,5 +1,5 @@
 use mimop_core::{
-    board::BoardSystem,
+    board::Board as BoardTrait,
     board_io::BoardInput,
     state::{SaveState, firmware_fingerprint, state_payload_bytes},
     time::Tick,

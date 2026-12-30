@@ -6,7 +6,7 @@ use crate::{
 use mimop_components::bus_wiring::PinWiring;
 use mimop_core::assert_dsl::MemWidth;
 use mimop_core::board::{
-    BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
+    Board as BoardTrait, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
 };
 use mimop_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
@@ -254,7 +254,7 @@ impl<W: Wiring> mimop_core::board::BoardDebug for Board<W> {
             .map(u64::from)
     }
 }
-impl<W: Wiring> BoardSystem for Board<W> {
+impl<W: Wiring> BoardTrait for Board<W> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let policy = self.system.fault_policy();
         let mmio_policy = self.system.mmio_policy();

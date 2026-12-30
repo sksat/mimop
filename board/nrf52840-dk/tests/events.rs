@@ -1,5 +1,5 @@
 use mimop_core::{
-    board::{BoardSystem, LedStates},
+    board::{Board, LedStates},
     board_io::{BoardInput, BoardSignals},
     time::Tick,
 };

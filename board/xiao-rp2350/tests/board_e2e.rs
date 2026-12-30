@@ -1,5 +1,5 @@
 //! Board-level E2E for `XiaoRp2350`: real Cortex-M33 firmware driven
-//! through the `BoardSystem` trait surface (load_elf / step_one / run_until /
+//! through the `BoardTrait` trait surface (load_elf / step_one / run_until /
 //! led_states / read_memory / drain_uart_tx) — the exact contract the CLI and
 //! the web bridge consume.
 //!
@@ -8,7 +8,7 @@
 //! `soc/rp2350/tests/firmware/`.
 
 use mimop_core::assert_dsl::MemWidth;
-use mimop_core::board::{BoardSystem, LedStates};
+use mimop_core::board::{Board as BoardTrait, LedStates};
 use mimop_core::time::Tick;
 use mimop_xiao_rp2350::XiaoRp2350;
 
@@ -40,7 +40,7 @@ fn user_led_on(sys: &XiaoRp2350) -> bool {
 fn load_elf_delegates_to_rp2350_system() {
     let elf = require_elf!("blink_sio");
     let mut sys = XiaoRp2350::new();
-    let result = sys.load_elf(&elf).expect("ELF load via BoardSystem");
+    let result = sys.load_elf(&elf).expect("ELF load via BoardTrait");
     assert!(result.segments_loaded >= 1);
     assert!(result.bytes_loaded > 0);
     // minimal.ld places everything at SRAM base; the reset vector lives in

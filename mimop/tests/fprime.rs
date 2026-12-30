@@ -29,7 +29,7 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
-    fn drive<B: BoardSystem + BoardInput + BoardSignals>(
+    fn drive<B: Board + BoardInput + BoardSignals>(
         &self,
         mut board: B,
         hz: u64,

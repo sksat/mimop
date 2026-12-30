@@ -1,5 +1,5 @@
 use mimop_core::{
-    board::{BoardSystem, UartRxAccept},
+    board::{Board as BoardTrait, UartRxAccept},
     board_io::{BoardInput, BoardSignals},
     time::Tick,
 };

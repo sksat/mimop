@@ -1,7 +1,5 @@
 use mimop_core::assert_dsl::MemWidth;
-use mimop_core::board::{
-    BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers, UartRxAccept,
-};
+use mimop_core::board::{Board, GpioSnapshot, LedStates, LoadResult, Registers, UartRxAccept};
 use mimop_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError};
 use mimop_core::ethernet::{EthernetFrame, EthernetHost, LostFrames, PushError};
 use mimop_core::time::Tick;
@@ -133,7 +131,7 @@ impl mimop_core::board::BoardDebug for Fake {
         None
     }
 }
-impl BoardSystem for Fake {
+impl Board for Fake {
     fn load_elf(&mut self, _: &[u8]) -> Result<LoadResult, String> {
         unimplemented!()
     }

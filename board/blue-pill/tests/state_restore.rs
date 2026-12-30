@@ -1,5 +1,5 @@
 use mimop_blue_pill::BluePill;
-use mimop_core::{board::BoardSystem, state::SaveState, time::Tick};
+use mimop_core::{board::Board, state::SaveState, time::Tick};
 use mimop_stm32f103::gpio::PortId;
 
 #[test]

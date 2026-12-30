@@ -63,7 +63,7 @@ pub const RP2040_DEFAULT_RTT_SRAM_END: u32 =
 
 /// Default RP2350 SRAM range for RTT control block scanning (520 KB at
 /// 0x2000_0000; datasheet §2.2). Shared by Pico 2 and XIAO RP2350 board
-/// crates through [`crate::board::BoardSystem::rtt_capability`], and by
+/// crates through [`crate::board::Board::rtt_capability`], and by
 /// [`RttPollerConfig::rp2350`] for direct CLI/test construction.
 ///
 /// 型は `u32` を採用 (Cortex-M33 / Hazard3 とも 32-bit addressing で、
@@ -80,7 +80,7 @@ pub const RP2350_DEFAULT_RTT_SRAM_END: u32 =
 /// Decouples the poller from any single SoC's SRAM geometry: hosts supply
 /// the scan range alongside the optional ELF-symbol hint. RP2040 boards
 /// keep their historical defaults via [`RttPollerConfig::rp2040`]; RP2350
-/// boards advertise their full 520 KB SRAM through `BoardSystem::rtt_capability`.
+/// boards advertise their full 520 KB SRAM through `Board::rtt_capability`.
 ///
 /// Callers that only know the SRAM geometry — because symbol resolution
 /// happens further down (e.g. `mimop-wasm`'s `RttState::from_elf`) —
@@ -109,7 +109,7 @@ impl RttPollerConfig {
 
     /// Named constructor for the RP2350 / Pico 2 / XIAO RP2350 geometry
     /// (520 KB SRAM at 0x2000_0000). Mirrors
-    /// `BoardSystem::rtt_capability` for those boards, so CLI and direct
+    /// `Board::rtt_capability` for those boards, so CLI and direct
     /// callers can build a matching config without restating the literals.
     pub fn rp2350(symbol_addr: Option<u32>) -> Self {
         Self {
@@ -190,7 +190,7 @@ impl RttScanRange {
 /// `RP2040_DEFAULT_RTT_SRAM_BASE..RP2040_DEFAULT_RTT_SRAM_END` pair is the
 /// natural way to spell an SRAM window — even though board crates now
 /// advertise [`RttScanRange`] directly through
-/// [`crate::board::BoardSystem::rtt_capability`].
+/// [`crate::board::Board::rtt_capability`].
 impl From<core::ops::Range<u32>> for RttScanRange {
     fn from(range: core::ops::Range<u32>) -> Self {
         Self {
@@ -203,7 +203,7 @@ impl From<core::ops::Range<u32>> for RttScanRange {
 /// A board's RTT capability: the SRAM window to scan **and** the memory
 /// accessor to scan it with, advertised as one indivisible value.
 ///
-/// Before this struct, [`crate::board::BoardSystem`] carried
+/// Before this struct, [`crate::board::Board`] carried
 /// two independent methods — `rtt_memory()` and `rtt_scan_range()` — and a
 /// board that overrode only one produced a host-side silent no-op: the
 /// bridge advertised RTT (`has_rtt() == true`) while `load_elf` quietly
@@ -258,7 +258,7 @@ impl RttPoller {
     /// Create a new RTT poller from an explicit [`RttPollerConfig`].
     ///
     /// Hosts that target an SoC other than RP2040 build the
-    /// config from `BoardSystem::rtt_capability` so symbol-driven discovery
+    /// config from `Board::rtt_capability` so symbol-driven discovery
     /// and the SRAM scan both honor the SoC's full SRAM window.
     pub fn with_config(config: RttPollerConfig) -> Self {
         RttPoller {
@@ -725,7 +725,7 @@ mod tests {
 
     /// RP2350 SRAM geometry (520 KB at 0x2000_0000). Mirrors the values
     /// the pico2 / xiao-rp2350 board crates advertise through
-    /// `BoardSystem::rtt_capability`.
+    /// `Board::rtt_capability`.
     const RP2350_SRAM_BASE: u32 = 0x2000_0000;
     const RP2350_SRAM_SIZE: u32 = 520 * 1024;
 

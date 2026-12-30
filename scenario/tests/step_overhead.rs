@@ -1,4 +1,4 @@
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board;
 mod common;
 use common::pico;
 use mimop_scenario::rust_api::{gpio, ms};
@@ -15,7 +15,7 @@ fn bench_step_overhead() {
     let mut b = pico();
     let t = Instant::now();
     while b.current_tick().0 < n {
-        BoardSystem::step_one(&mut b);
+        Board::step_one(&mut b);
     }
     let raw = t.elapsed();
     let mut b = pico();

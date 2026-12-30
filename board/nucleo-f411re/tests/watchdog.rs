@@ -1,4 +1,4 @@
-use mimop_core::{board::BoardSystem, time::Tick};
+use mimop_core::{board::Board, time::Tick};
 use mimop_nucleo_f411re::NucleoF411re;
 
 #[test]

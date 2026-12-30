@@ -277,7 +277,7 @@ fn clock_boundaries() {
         while step.current_tick() < limit && step.sys_clk_hz() == hz {
             assert!(step.step_one());
         }
-        (&mut timed as &mut dyn BoardSystem).run_until_clock_change(limit);
+        (&mut timed as &mut dyn mimop_core::board::Board).run_until_clock_change(limit);
         assert_eq!(timed.current_tick(), step.current_tick());
         assert_eq!(timed.sys_clk_hz(), step.sys_clk_hz());
         assert!(timed.save_state().unwrap() == step.save_state().unwrap());

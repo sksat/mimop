@@ -1,5 +1,5 @@
 use mimop_core::{
-    board::{BoardInput, BoardSystem, UartRxAccept},
+    board::{Board, BoardInput, UartRxAccept},
     fault::UartLineError,
     state::SaveState,
     time::Tick,
@@ -47,7 +47,7 @@ fn noise_frame_pending_wire_restores_identically() {
     let mut batch = NucleoF411re::new();
     batch.restore_state(&bytes).unwrap();
     while stepped.current_tick().0 < due + 3 {
-        assert!(BoardSystem::step_one(&mut stepped));
+        assert!(Board::step_one(&mut stepped));
     }
     batch.run_until(stepped.current_tick());
     assert_eq!(stepped.save_state().unwrap(), batch.save_state().unwrap());

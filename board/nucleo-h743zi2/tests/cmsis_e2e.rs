@@ -1,4 +1,4 @@
-use mimop_core::{board::BoardSystem, time::Tick};
+use mimop_core::{board::Board as BoardTrait, time::Tick};
 use mimop_nucleo_h743zi2::NucleoH743zi2 as Board;
 
 #[test]

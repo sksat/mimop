@@ -15,7 +15,7 @@ mod tests {
         )
         .unwrap();
         board.system.step_one();
-        let _ = BoardSystem::load_elf(&mut board, &[]);
+        let _ = Board::load_elf(&mut board, &[]);
         // Tick 0 proves the SoC was rebuilt rather than kept as constructed.
         assert_eq!(board.system.current_tick(), Tick(0));
         assert_eq!(board.system.periph.sysctrl.sysinfo.read(0), 0x2000_4927);
@@ -79,7 +79,7 @@ mod tests {
         // Both RP2350 boards must surface RttMemory via the shared SoC impl;
         // round-trip a tag through SRAM to prove the path. The SRAM window
         // rides along in the same value, so the two halves cannot drift apart.
-        use mimop_core::board::BoardSystem;
+        use mimop_core::board::Board;
         use mimop_core::rtt_poller::RttScanRange;
         let mut sys = XiaoRp2350::new();
         let cap = sys
@@ -312,9 +312,9 @@ mod tests {
 
     #[test]
     fn fault_policy_is_selectable_and_survives_load_elf() {
-        use mimop_core::board::{BoardSystem, FaultPolicy};
+        use mimop_core::board::{Board, FaultPolicy};
         let mut sys = XiaoRp2350::new();
-        let board: &mut dyn BoardSystem = &mut sys;
+        let board: &mut dyn Board = &mut sys;
         assert_eq!(board.fault_policy(), Some(FaultPolicy::Deliver));
         board
             .set_fault_policy(FaultPolicy::HaltBeforeDelivery)
@@ -326,9 +326,9 @@ mod tests {
 
     #[test]
     fn mmio_policy_is_selectable_and_survives_load_elf() {
-        use mimop_core::board::{BoardSystem, MmioPolicy};
+        use mimop_core::board::{Board, MmioPolicy};
         let mut sys = XiaoRp2350::new();
-        let board: &mut dyn BoardSystem = &mut sys;
+        let board: &mut dyn Board = &mut sys;
         assert_eq!(board.mmio_policy(), Some(MmioPolicy::Strict));
         board.set_mmio_policy(MmioPolicy::Lenient).unwrap();
         assert!(board.lenient_mmio_warnings().is_empty());
@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn lockup_report_through_the_trait() {
-        use mimop_core::board::BoardSystem;
+        use mimop_core::board::Board;
         use mimop_rp2350::system::CpuCore;
         let mut sys = XiaoRp2350::new();
         // UDF in SRAM; VTOR = 0 (zeroed boot ROM): the escalated HardFault
@@ -353,7 +353,7 @@ mod tests {
             state.reg.set_pc(0x2000_0000);
             state.reg.set_sp_main(0x2004_0000);
         }
-        let board: &mut dyn BoardSystem = &mut sys;
+        let board: &mut dyn Board = &mut sys;
         assert!(board.lockup_report().is_none());
         for _ in 0..4 {
             if !board.step_one() {
@@ -460,14 +460,14 @@ mod board_io_contract_tests {
 #[cfg(test)]
 mod board_io_detail_tests {
     use super::*;
-    use mimop_core::board::BoardSystem;
+    use mimop_core::board::Board;
     use mimop_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
 
     #[test]
     fn drive_survives_firmware_reload() {
         let mut board = XiaoRp2350::new();
         board.drive_gpio(2, Some(true)).unwrap();
-        let _ = BoardSystem::load_elf(&mut board, &[]);
+        let _ = Board::load_elf(&mut board, &[]);
         assert_eq!(board.external_gpio_drive().level & 4, 4);
         assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
     }
@@ -487,7 +487,7 @@ mod board_io_detail_tests {
         BoardInput::set_uart_rx_baud_override(&mut board, 0, Some(9600));
         let rx = board.uart_rx_line_config(0).unwrap();
         assert_eq!(rx.bit_ticks_den, 9600);
-        assert_eq!(rx.bit_ticks_num, BoardSystem::sys_clk_hz(&board));
+        assert_eq!(rx.bit_ticks_num, Board::sys_clk_hz(&board));
     }
     #[test]
     fn header_aliases_follow_pin_map() {
@@ -515,7 +515,7 @@ mod board_io_detail_tests {
             Err(InputError::InvalidArgument(_))
         ));
         assert_eq!(board.host_adc_millivolts(0), Some(1650));
-        let _ = BoardSystem::load_elf(&mut board, &[]);
+        let _ = Board::load_elf(&mut board, &[]);
         assert_eq!(board.host_adc_millivolts(0), Some(1650));
         board.soc_mut().periph.adc_mut().write(Tick(0), 0, 1 | 4);
         board.soc_mut().periph.adc_mut().step(Tick(300));
@@ -553,7 +553,7 @@ mod board_io_detail_tests {
 mod semihosting_tests {
     use super::*;
     use mimop_core::{
-        board::BoardSystem,
+        board::Board,
         semihosting::{Semihost, SemihostStop, run_semihosting_until},
     };
     #[test]

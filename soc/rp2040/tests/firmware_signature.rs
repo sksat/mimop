@@ -11,7 +11,7 @@
 
 use std::path::PathBuf;
 
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board;
 use mimop_core::time::Tick;
 use mimop_rp2040::system::Rp2040System;
 use mimop_testkit::firmware_fixture::{
@@ -19,10 +19,10 @@ use mimop_testkit::firmware_fixture::{
 };
 
 // ---------------------------------------------------------------------------
-// BoardSystem shim
+// Board shim
 // ---------------------------------------------------------------------------
 
-/// `BoardSystem` implementation for raw `Rp2040System` so test bodies
+/// `Board` implementation for raw `Rp2040System` so test bodies
 /// can reuse `testkit::firmware_fixture::BoardAssertContext` without
 /// pulling in the `mimop-pico` board crate from a plain SoC test.
 struct RawRp2040(Rp2040System);
@@ -56,7 +56,7 @@ impl mimop_core::board_io::BoardSignals for RawRp2040 {
         }
     }
 }
-impl BoardSystem for RawRp2040 {
+impl Board for RawRp2040 {
     fn load_elf(&mut self, data: &[u8]) -> Result<mimop_core::board::LoadResult, String> {
         let r = self.0.load_elf(data).map_err(|e| e.to_string())?;
         Ok(mimop_core::board::LoadResult {
@@ -127,7 +127,7 @@ fn run_fixture(name: &str) {
     };
 
     let mut board = RawRp2040(Rp2040System::new());
-    BoardSystem::load_elf(&mut board, &elf_data)
+    Board::load_elf(&mut board, &elf_data)
         .unwrap_or_else(|e| panic!("{name}: load_elf failed: {e}"));
 
     mimop_testkit::firmware_fixture::run_board_per_fixture(&mut board, &fixture)

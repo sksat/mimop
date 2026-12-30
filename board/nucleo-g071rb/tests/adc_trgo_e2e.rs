@@ -1,5 +1,6 @@
 use mimop_core::{
-    assert_dsl::MemWidth, board::BoardSystem, board_io::BoardInput, state::SaveState, time::Tick,
+    assert_dsl::MemWidth, board::Board as BoardTrait, board_io::BoardInput, state::SaveState,
+    time::Tick,
 };
 use mimop_nucleo_g071rb::NucleoG071rb as Board;
 use mimop_testkit::firmware::build_m0plus_asm;

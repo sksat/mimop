@@ -1,10 +1,10 @@
 //! Board-level E2E for Pico2: real Cortex-M33 firmware driven
-//! through the `BoardSystem` trait surface (load_elf / step_one /
+//! through the `BoardTrait` trait surface (load_elf / step_one /
 //! led_states / drain_uart_tx) — the exact contract the CLI and the
 //! web bridge consume. Firmware sources live in
 //! `soc/rp2350/tests/firmware/` (shared with the SoC-level E2E).
 
-use mimop_core::board::{BoardSystem, LedStates};
+use mimop_core::board::{Board as BoardTrait, LedStates};
 use mimop_pico2::Pico2;
 
 fn build(name: &str) -> Option<Vec<u8>> {
@@ -34,7 +34,7 @@ fn led_on(sys: &Pico2) -> bool {
 fn blink_firmware_drives_led_through_board_api() {
     let elf = require_elf!("blink_sio");
     let mut sys = Pico2::new();
-    sys.load_elf(&elf).expect("ELF load via BoardSystem");
+    sys.load_elf(&elf).expect("ELF load via BoardTrait");
 
     // Setup (FUNCSEL + OE_SET + OUT_SET) is a handful of instructions.
     for _ in 0..50 {
@@ -61,7 +61,7 @@ fn blink_firmware_drives_led_through_board_api() {
 fn uart_firmware_outputs_through_board_api() {
     let elf = require_elf!("uart_hi");
     let mut sys = Pico2::new();
-    sys.load_elf(&elf).expect("ELF load via BoardSystem");
+    sys.load_elf(&elf).expect("ELF load via BoardTrait");
     for _ in 0..50 {
         assert!(sys.step_one(), "halted early: {:?}", sys.halt_reason());
     }
@@ -119,7 +119,7 @@ fn elf_machine_selects_both_cores_on_reload() {
 fn run_gpioc_firmware(name: &str) -> Option<(mimop_core::board::GpioSnapshot, bool)> {
     let elf = build(name)?;
     let mut sys = Pico2::new();
-    sys.load_elf(&elf).expect("ELF load via BoardSystem");
+    sys.load_elf(&elf).expect("ELF load via BoardTrait");
     let done = |sys: &Pico2| match &sys.soc().core0 {
         mimop_pico2::rp2350::system::CpuCore::Arm(state) => state.reg.r[0] == 0x600D_600D,
         _ => unreachable!("core0 is ARM"),
@@ -138,7 +138,7 @@ fn run_gpioc_firmware(name: &str) -> Option<(mimop_core::board::GpioSnapshot, bo
 fn gpioc_firmware_output_matches_sio_twin_through_board_api() {
     // The GPIO coprocessor (CP0) drives the same
     // pins as the equivalent SIO MMIO firmware, observed through the
-    // BoardSystem snapshot the CLI / web bridge consume.
+    // BoardTrait snapshot the CLI / web bridge consume.
     let (Some((via_gpioc, led_gpioc)), Some((via_sio, led_sio))) = (
         run_gpioc_firmware("gpioc_ops"),
         run_gpioc_firmware("gpioc_ops_sio"),

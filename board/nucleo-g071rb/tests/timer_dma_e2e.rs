@@ -1,4 +1,6 @@
-use mimop_core::{board::BoardSystem, board_io::BoardSignals, state::SaveState, time::Tick};
+use mimop_core::{
+    board::Board as BoardTrait, board_io::BoardSignals, state::SaveState, time::Tick,
+};
 use mimop_nucleo_g071rb::NucleoG071rb as Board;
 use mimop_testkit::firmware::build_m0plus_asm;
 

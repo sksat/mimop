@@ -27,7 +27,7 @@ use crate::{
 };
 use mimop_core::assert_dsl::MemWidth;
 use mimop_core::board::{
-    BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
+    Board as BoardTrait, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
 };
 use mimop_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
@@ -285,7 +285,7 @@ impl<W: Wiring> mimop_core::board::BoardDebug for Board<W> {
             .map(u64::from)
     }
 }
-impl<W: Wiring> BoardSystem for Board<W> {
+impl<W: Wiring> BoardTrait for Board<W> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let loaded = self.system.load_elf(data).map_err(|e| e.to_string())?;
         self.components.clear();
@@ -739,7 +739,7 @@ mod rtt_tests {
 
     #[test]
     fn rtt_capability_is_available_via_board_trait_object() {
-        let mut board: Box<dyn BoardSystem> = Box::new(BluePill::new());
+        let mut board: Box<dyn BoardTrait> = Box::new(BluePill::new());
         assert_eq!(board.rtt_capability().unwrap().scan_range, SRAM);
     }
 }

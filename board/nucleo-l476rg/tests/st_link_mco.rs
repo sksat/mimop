@@ -1,4 +1,4 @@
-use mimop_core::{board::BoardSystem, state::SaveState};
+use mimop_core::{board::Board as BoardTrait, state::SaveState};
 use mimop_nucleo_l476rg::NucleoL476rg as Board;
 
 const CR: u32 = 0x4002_1000;

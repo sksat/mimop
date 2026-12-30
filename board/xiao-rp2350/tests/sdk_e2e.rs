@@ -1,5 +1,5 @@
 //! Stock pico-sdk 2.3.1 examples through the xiao-rp2350 board API.
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board;
 use mimop_core::board_io::BoardInput;
 use mimop_core::time::Tick;
 use mimop_testkit::firmware::{

@@ -1,6 +1,6 @@
 //! Contracts comparing the two MB1364 profiles.
 use mimop_core::{
-    board::BoardSystem,
+    board::Board,
     board_io::BoardInput,
     state::{SaveState, peek_state_header},
     time::Tick,

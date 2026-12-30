@@ -375,8 +375,8 @@ fn breakpoint_and_halt_across_slices() {
         (0, 0, 0, 0)
     );
     assert_eq!(
-        mimop_core::board::BoardSystem::current_tick(&r.fast),
-        mimop_core::board::BoardSystem::current_tick(&r.reference)
+        mimop_core::board::Board::current_tick(&r.fast),
+        mimop_core::board::Board::current_tick(&r.reference)
     );
 
     let halted = board_diff::replay(
@@ -400,8 +400,8 @@ fn breakpoint_and_halt_across_slices() {
         (0, 0, 0, 0)
     );
     assert_eq!(
-        mimop_core::board::BoardSystem::current_tick(&halted.fast),
-        mimop_core::board::BoardSystem::current_tick(&halted.reference)
+        mimop_core::board::Board::current_tick(&halted.fast),
+        mimop_core::board::Board::current_tick(&halted.reference)
     );
 
     let r = board_diff::replay(
@@ -423,8 +423,8 @@ fn breakpoint_and_halt_across_slices() {
         ],
     );
     assert_eq!(
-        mimop_core::board::BoardSystem::current_tick(&r.fast),
-        mimop_core::board::BoardSystem::current_tick(&r.reference)
+        mimop_core::board::Board::current_tick(&r.fast),
+        mimop_core::board::Board::current_tick(&r.reference)
     );
     assert_eq!(
         (
@@ -552,7 +552,7 @@ fn rtt_reader_resumes_after_run_pin_reset() {
 }
 
 #[test]
-#[ignore = "not a fast/reference divergence: breakpoints are honoured only by DebugTarget::run_until_stop; BoardSystem::step_one and run_until both run past them (open design question for web-UI breakpoints)"]
+#[ignore = "not a fast/reference divergence: breakpoints are honoured only by DebugTarget::run_until_stop; Board::step_one and run_until both run past them (open design question for web-UI breakpoints)"]
 fn board_run_until_breakpoint_gap() {
     let Some(cfg) = config() else {
         board_diff::require_firmware_or_skip("rp-pico firmware toolchain unavailable");

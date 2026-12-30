@@ -336,7 +336,7 @@ impl<W: Wiring> mimop_core::board::BoardDebug for Board<W> {
         self.system.read_memory_u64(addr, width)
     }
 }
-impl<W: Wiring> mimop_core::board::BoardSystem for Board<W> {
+impl<W: Wiring> mimop_core::board::Board for Board<W> {
     fn load_elf(&mut self, data: &[u8]) -> Result<mimop_core::board::LoadResult, String> {
         let result = self.system.load_elf(data).map_err(|e| format!("{e:?}"))?;
         self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
@@ -517,7 +517,7 @@ impl<W: Wiring> mimop_core::board_io::BoardInput for Board<W> {
         &mut self,
         x: mimop_core::board_io::I2cTransfer,
     ) -> Result<(), mimop_core::board_io::InputError> {
-        let hz = mimop_core::board::BoardSystem::sys_clk_hz(self) as u32;
+        let hz = mimop_core::board::Board::sys_clk_hz(self) as u32;
         self.system
             .periph
             .i2c_bus

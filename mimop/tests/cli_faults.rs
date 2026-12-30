@@ -1,5 +1,5 @@
 use mimop_core::assert_dsl::MemWidth;
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board;
 use mimop_core::board_io::{BoardInput, InputError};
 use mimop_core::fault::{DmaBusErrorKind, Fault};
 
@@ -131,7 +131,7 @@ fn input_reg_xor_is_recorded_with_resolved_core() {
     );
 }
 
-fn board_sram_contract<B: BoardSystem + BoardInput + SaveState>(
+fn board_sram_contract<B: Board + BoardInput + SaveState>(
     mut board: B,
     mut restored: B,
     base: u64,
@@ -173,10 +173,7 @@ fn board_sram_contract<B: BoardSystem + BoardInput + SaveState>(
     assert_eq!(board.save_state().unwrap(), restored.save_state().unwrap());
 }
 
-fn board_register_flash_contract<B: BoardSystem + BoardInput + SaveState>(
-    mut board: B,
-    mut restored: B,
-) {
+fn board_register_flash_contract<B: Board + BoardInput + SaveState>(mut board: B, mut restored: B) {
     let caps = board.fault_capabilities();
     assert!(!caps.registers.is_empty());
     assert_eq!(caps.flash.len(), 1);

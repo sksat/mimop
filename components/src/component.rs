@@ -1,7 +1,7 @@
 //! Host controls share the board's GPIO namespace with bus components.
 use crate::gpio::runtime::ComponentState;
 use mimop_core::{
-    board::BoardSystem,
+    board::Board,
     board_io::{BoardInput, BoardSignals},
     bus_component::{BusComponentSpec, MAX_BUS_COMPONENTS},
 };
@@ -116,7 +116,7 @@ impl fmt::Display for ComponentSpec {
         )
     }
 }
-pub fn attach_components<B: BoardInput + BoardSignals + BoardSystem + ?Sized>(
+pub fn attach_components<B: BoardInput + BoardSignals + Board + ?Sized>(
     board: &mut B,
     components: &[ComponentSpec],
 ) -> Result<(), String> {
@@ -184,7 +184,7 @@ pub fn attach_components<B: BoardInput + BoardSignals + BoardSystem + ?Sized>(
 }
 impl ComponentSpec {
     /// Sample an indicator or button at an observation boundary.
-    pub fn gpio_state<B: BoardSignals + BoardSystem + ?Sized>(
+    pub fn gpio_state<B: BoardSignals + Board + ?Sized>(
         &self,
         board: &B,
     ) -> Option<(&str, ComponentState)> {

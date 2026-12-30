@@ -1,5 +1,5 @@
 use super::{Board, build};
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board as BoardTrait;
 use mimop_core::time::Tick;
 use mimop_testkit::firmware::SdkElfs;
 use std::sync::OnceLock;
@@ -61,7 +61,7 @@ fn channel_irq() {
     );
     // Only the completion handler advances the source to the next table word.
     b.run_until(Tick(4_700_000));
-    assert!(!BoardSystem::is_halted(&b), "{:?}", b.halt_reason());
+    assert!(!BoardTrait::is_halted(&b), "{:?}", b.halt_reason());
     let second = b.soc().dma.channel_snapshot(0);
     assert!(second.busy && second.remaining < 10000, "{second:?}");
     assert_eq!(second.read_addr, first.read_addr + 4);

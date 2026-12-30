@@ -1,6 +1,6 @@
 mod common;
 
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board;
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_record::session::{Session, SessionOptions, SessionReport};
 use mimop_scenario::RunConfig;
@@ -29,7 +29,7 @@ fn result(outcome: ScenarioOutcome, report: SessionReport) -> (serde_json::Value
 }
 fn drive<B, R>(board: &mut B, mut run: R, budgets: &[u64]) -> (ScenarioOutcome, R)
 where
-    B: BoardSystem + BoardInput + BoardSignals + ?Sized,
+    B: Board + BoardInput + BoardSignals + ?Sized,
     R: Resumable,
 {
     let mut index = 0;
@@ -43,14 +43,14 @@ where
     }
 }
 trait Resumable {
-    fn resume<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
+    fn resume<B: Board + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         budget: u64,
     ) -> Progress;
 }
 impl Resumable for ScenarioRun<'_> {
-    fn resume<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
+    fn resume<B: Board + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         budget: u64,
@@ -60,7 +60,7 @@ impl Resumable for ScenarioRun<'_> {
 }
 #[cfg(feature = "ts")]
 impl Resumable for mimop_scenario::ts::TsRun<'_> {
-    fn resume<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
+    fn resume<B: Board + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         budget: u64,
@@ -80,7 +80,7 @@ enum Case {
     Uart,
     Spawn,
 }
-fn rust_case<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
+fn rust_case<B: Board + BoardInput + BoardSignals + ?Sized>(
     board: &mut B,
     case: Case,
     budgets: &[u64],
@@ -330,7 +330,7 @@ proptest! {
     }
 }
 #[cfg(feature = "ts")]
-fn ts_case<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
+fn ts_case<B: Board + BoardInput + BoardSignals + ?Sized>(
     board: &mut B,
     source: &str,
     limit: u64,

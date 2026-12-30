@@ -32,7 +32,7 @@ fn ext(b: &mut Pico2, op: &Ext, _: &mut Vec<mimop_core::debug::BreakpointId>, fa
     }
 }
 
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board;
 
 fn config() -> Option<Config<Pico2, Ext>> {
     let dir = env!("CARGO_MANIFEST_DIR");

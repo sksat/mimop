@@ -2606,7 +2606,7 @@ pub fn assert_i2c_scan(text: &str, addresses: &[u8]) {
     assert_eq!(text, expected);
 }
 
-pub fn replay_rtt_text<B: mimop_core::board::BoardSystem + mimop_core::state::SaveState>(
+pub fn replay_rtt_text<B: mimop_core::board::Board + mimop_core::state::SaveState>(
     board: &mut B,
     end: u64,
 ) -> String {
@@ -2618,7 +2618,7 @@ pub fn replay_rtt_text<B: mimop_core::board::BoardSystem + mimop_core::state::Sa
     batched
 }
 
-fn run_rtt_text(board: &mut impl mimop_core::board::BoardSystem, end: u64, step: bool) -> String {
+fn run_rtt_text(board: &mut impl mimop_core::board::Board, end: u64, step: bool) -> String {
     use mimop_core::{
         rtt_poller::{RttPoller, RttPollerConfig},
         time::Tick,

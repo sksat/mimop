@@ -639,7 +639,7 @@ impl EmulatorBridge {
     /// board's port table.
     ///
     /// Ports the board does not have (UART1 on Arduino UNO) return an
-    /// empty buffer — see `BoardSystem::drain_uart_tx`.
+    /// empty buffer — see `Board::drain_uart_tx`.
     pub fn drain_uart_tx_bytes(&mut self, port: u32) -> Vec<u8> {
         let Ok(p) = u8::try_from(port) else {
             return Vec::new();

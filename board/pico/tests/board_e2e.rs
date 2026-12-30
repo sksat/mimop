@@ -5,7 +5,7 @@
 
 use std::sync::LazyLock;
 
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board as BoardTrait;
 use mimop_core::time::Tick;
 use mimop_pico::Pico;
 

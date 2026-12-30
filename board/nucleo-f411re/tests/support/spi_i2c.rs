@@ -1,5 +1,5 @@
 use mimop_core::{
-    board::BoardSystem, board_io::BoardInput, bus::BusAccessor, state::SaveState, time::Tick,
+    board::Board as BoardTrait, board_io::BoardInput, bus::BusAccessor, state::SaveState, time::Tick,
 };
 
 // Reset HSI, APB dividers of one. Each I2C byte includes its ACK clock.

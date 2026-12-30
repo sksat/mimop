@@ -1,6 +1,6 @@
 use mimop_blue_pill::BluePill;
 use mimop_core::board_io::BoardInput;
-use mimop_core::{board::BoardSystem, state::SaveState, time::Tick};
+use mimop_core::{board::Board, state::SaveState, time::Tick};
 use mimop_stm32f103::{
     gpio::PortId,
     i2c::{I2cComponent, I2cId},

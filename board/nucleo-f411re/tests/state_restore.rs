@@ -1,5 +1,5 @@
 use mimop_core::{
-    board::BoardSystem,
+    board::Board,
     board_io::{BoardInput, BoardSignals},
     state::SaveState,
     time::Tick,
@@ -21,8 +21,8 @@ fn host_inputs_round_trip() {
     assert_eq!(restored.external_gpio_drive(), board.external_gpio_drive());
     assert_eq!(restored.host_adc_millivolts(4), Some(1234));
     assert_eq!(restored.fork().unwrap().save_state().unwrap(), bytes);
-    BoardSystem::run_until(&mut board, Tick(3));
-    BoardSystem::run_until(&mut restored, Tick(3));
+    Board::run_until(&mut board, Tick(3));
+    Board::run_until(&mut restored, Tick(3));
     assert_eq!(restored.save_state().unwrap(), board.save_state().unwrap());
 }
 

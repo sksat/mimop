@@ -1,4 +1,4 @@
-use mimop_core::{board::BoardSystem, board_io::BoardInput, time::Tick};
+use mimop_core::{board::Board as BoardTrait, board_io::BoardInput, time::Tick};
 use mimop_nucleo_h743zi2::NucleoH743zi2 as Board;
 
 #[test]

@@ -4,7 +4,12 @@ mod inputs;
 mod registers;
 use crate::{PortId::*, System};
 use console::Console;
-use mimop_core::{assert_dsl::MemWidth, board::*, state::*, time::Tick};
+use mimop_core::{
+    assert_dsl::MemWidth,
+    board::{Board as BoardTrait, *},
+    state::*,
+    time::Tick,
+};
 use serde::{Deserialize, Serialize};
 
 pub trait Wiring: Sized {
@@ -96,7 +101,7 @@ impl<W: Wiring> mimop_core::board::BoardDebug for Board<W> {
             .peek(addr.try_into().ok()?, width.byte_count() as usize)
     }
 }
-impl<W: Wiring> BoardSystem for Board<W> {
+impl<W: Wiring> BoardTrait for Board<W> {
     fn set_firmware_fingerprint(&mut self, value: Option<[u8; 32]>) {
         Self::set_firmware_fingerprint(self, value)
     }

@@ -1,7 +1,7 @@
 use common::*;
 use mimop_core::{
     assert_dsl::MemWidth,
-    board::BoardSystem,
+    board::Board as BoardTrait,
     board_io::{BoardInput, BoardSignals},
     state::SaveState,
     time::Tick,

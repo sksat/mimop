@@ -1,6 +1,6 @@
 //! Nucleo-F411RE board profile.
 #[cfg(test)]
-use mimop_core::{board::BoardSystem, rtt_poller::RttScanRange};
+use mimop_core::{board::Board as BoardTrait, rtt_poller::RttScanRange};
 use mimop_stm32f4::{Board, Wiring};
 
 pub struct NucleoF411reWiring;
@@ -34,7 +34,7 @@ mod rtt_tests {
 
     #[test]
     fn rtt_capability_is_available_via_board_trait_object() {
-        let mut board: Box<dyn BoardSystem> = Box::new(NucleoF411re::new());
+        let mut board: Box<dyn BoardTrait> = Box::new(NucleoF411re::new());
         assert_eq!(
             board.rtt_capability().unwrap().scan_range,
             RttScanRange::stm32f411re()

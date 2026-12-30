@@ -11,7 +11,7 @@ impl Wiring for Pico2Wiring {
     type Adc = [Option<u32>; 4];
 }
 #[cfg(test)]
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board as BoardTrait;
 #[cfg(test)]
 use rp2350::system::ArchSel;
 

@@ -1,4 +1,4 @@
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board;
 use mimop_core::time::Tick;
 use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
 use mimop_rp2350::bootrom::{BootMode, BootRom};

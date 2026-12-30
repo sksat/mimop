@@ -2,7 +2,7 @@
 use crate::{InputError, RunReport, Signal, Tick, web_json};
 use mimop_components::component::{ComponentSpec, attach_components};
 use mimop_core::{
-    board::{BoardSystem, GpioSnapshot, LedStates, LoadResult},
+    board::{Board as BoardTrait, GpioSnapshot, LedStates, LoadResult},
     board_io::{BoardInput, BoardSignals},
     bus_component::BusComponentInfo,
     state::{self, SaveState},
@@ -200,7 +200,7 @@ impl Emulator {
         make: F,
     ) -> Result<Emulator<B>, BuildError>
     where
-        B: BoardSystem + BoardInput + BoardSignals + 'static,
+        B: BoardTrait + BoardInput + BoardSignals + 'static,
         F: Fn() -> Result<B, BuildError> + 'static,
     {
         Emulator::build(
@@ -211,7 +211,7 @@ impl Emulator {
     }
 }
 
-impl<B: BoardSystem + BoardInput + BoardSignals + ?Sized> Emulator<B> {
+impl<B: BoardTrait + BoardInput + BoardSignals + ?Sized> Emulator<B> {
     fn build(
         name: String,
         make: Factory<B>,
@@ -391,7 +391,7 @@ impl<B: BoardSystem + BoardInput + BoardSignals + ?Sized> Emulator<B> {
         Ok(report)
     }
 }
-impl<B: SaveState + BoardSystem + BoardInput + BoardSignals + ?Sized> Emulator<B> {
+impl<B: SaveState + BoardTrait + BoardInput + BoardSignals + ?Sized> Emulator<B> {
     pub fn save_state(&self) -> Result<Vec<u8>, StateError> {
         crate::controls::save_controls(&self.components, self.board.save_state()?)
             .map_err(StateError::Controls)

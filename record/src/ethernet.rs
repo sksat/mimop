@@ -8,7 +8,7 @@ use crate::pcap::{Packet, Writer};
 use crate::replay::{AppliedLog, ApplyOutcome, ResolvedEvent, apply};
 use crate::session::{PACKET_SOURCE, Session};
 use crate::time::Timeline;
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board;
 use mimop_core::board_io::{BoardInput, BoardSignals, InputError};
 use mimop_core::ethernet::EthernetHost;
 use mimop_core::time::Tick;
@@ -61,13 +61,13 @@ pub struct FrameTap {
 }
 
 impl FrameTap {
-    pub fn new<B: BoardSystem + BoardInput + ?Sized>(board: &mut B) -> Option<Self> {
+    pub fn new<B: Board + BoardInput + ?Sized>(board: &mut B) -> Option<Self> {
         let mut session = Session::new(Default::default());
         session.observe_frames(board).ok()?;
         session.frame_tap()
     }
 
-    pub fn run<B: BoardSystem + BoardInput + ?Sized>(&mut self, board: &mut B, until: Tick) {
+    pub fn run<B: Board + BoardInput + ?Sized>(&mut self, board: &mut B, until: Tick) {
         while board.current_tick() < until && !board.is_halted() {
             let before = board.current_tick();
             self.ethernet
@@ -79,7 +79,7 @@ impl FrameTap {
         }
     }
 
-    pub fn after_step<B: BoardSystem + BoardInput + ?Sized>(&mut self, board: &mut B) {
+    pub fn after_step<B: Board + BoardInput + ?Sized>(&mut self, board: &mut B) {
         // Frames carry their own end tick, so they can wait in the board until
         // the segment that converts it ends.
         if board.sys_clk_hz() != self.timeline.hz() {
@@ -88,13 +88,13 @@ impl FrameTap {
     }
 
     /// Call before resuming if the host may have changed the board clock.
-    pub fn sync<B: BoardSystem + BoardInput + ?Sized>(&mut self, board: &mut B) {
+    pub fn sync<B: Board + BoardInput + ?Sized>(&mut self, board: &mut B) {
         self.ethernet
             .drain(board, Some(&mut self.timeline))
             .expect("tap has no fallible writer");
     }
 
-    pub fn take<B: BoardSystem + BoardInput + ?Sized>(&mut self, board: &mut B) -> Vec<CableFrame> {
+    pub fn take<B: Board + BoardInput + ?Sized>(&mut self, board: &mut B) -> Vec<CableFrame> {
         self.sync(board);
         std::mem::take(self.ethernet.observed.as_mut().unwrap())
     }
@@ -122,7 +122,7 @@ impl<'a> Session<'a> {
         self.ethernet.discard = true;
     }
     /// The first packet's offset is relative to the first capture, observation or replay start.
-    pub fn start_packets<B: BoardSystem + BoardInput + ?Sized>(
+    pub fn start_packets<B: Board + BoardInput + ?Sized>(
         &mut self,
         board: &B,
         packets: Vec<Packet>,
@@ -152,7 +152,7 @@ impl<'a> Session<'a> {
             .into_iter();
         Ok(())
     }
-    pub fn observe_frames<B: BoardSystem + BoardInput + ?Sized>(
+    pub fn observe_frames<B: Board + BoardInput + ?Sized>(
         &mut self,
         board: &mut B,
     ) -> Result<(), String> {
@@ -182,7 +182,7 @@ impl<'a> Session<'a> {
     ) -> Option<String> {
         self.ethernet.take_lost_frame_warning(board)
     }
-    pub fn start_capture<B: BoardSystem + BoardInput + ?Sized, W: Write + 'a>(
+    pub fn start_capture<B: Board + BoardInput + ?Sized, W: Write + 'a>(
         &mut self,
         board: &mut B,
         writer: W,
@@ -203,7 +203,7 @@ impl<'a> Session<'a> {
     }
 }
 impl Ethernet<'_> {
-    fn start<B: BoardSystem + ?Sized>(&mut self, board: &B, timeline: &mut Option<Timeline>) {
+    fn start<B: Board + ?Sized>(&mut self, board: &B, timeline: &mut Option<Timeline>) {
         let tick = board.current_tick().0;
         let clock = timeline.get_or_insert_with(|| Timeline::new(tick, board.sys_clk_hz()));
         self.origin.get_or_insert_with(|| clock.time_at(tick));
@@ -212,7 +212,7 @@ impl Ethernet<'_> {
         let (fs, _) = self.packets.as_slice().first()?;
         Some(timeline?.due_tick(self.origin?.saturating_add(fs.saturating_mul(1000))))
     }
-    pub fn run<B: BoardSystem + BoardInput + ?Sized>(
+    pub fn run<B: Board + BoardInput + ?Sized>(
         &mut self,
         board: &mut B,
         before: Tick,
@@ -229,7 +229,7 @@ impl Ethernet<'_> {
         }
         self.drain(board, timeline)
     }
-    pub fn after_step<B: BoardSystem + BoardInput + ?Sized>(
+    pub fn after_step<B: Board + BoardInput + ?Sized>(
         &mut self,
         board: &mut B,
         now: u64,
@@ -243,7 +243,7 @@ impl Ethernet<'_> {
         }
         Ok(())
     }
-    pub fn drain<B: BoardSystem + BoardInput + ?Sized>(
+    pub fn drain<B: Board + BoardInput + ?Sized>(
         &mut self,
         board: &mut B,
         timeline: Option<&mut Timeline>,
@@ -323,7 +323,7 @@ impl Ethernet<'_> {
         apply(board, event, now)
     }
 
-    pub fn input<B: BoardSystem + ?Sized>(
+    pub fn input<B: Board + ?Sized>(
         &mut self,
         board: &B,
         now: u64,
@@ -342,7 +342,7 @@ impl Ethernet<'_> {
         }
         Ok(())
     }
-    pub fn deliver<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
+    pub fn deliver<B: Board + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         now: u64,

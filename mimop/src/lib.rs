@@ -51,7 +51,7 @@
 //! |---|---|---|
 //! | [`project`] | `mimop` | project files and component wiring |
 //! | [`components`] | `mimop-components` | external components and wiring |
-//! | [`core`] | `mimop-core` | `BoardSystem`, virtual time, bus traits, assert DSL |
+//! | [`core`] | `mimop-core` | `Board as BoardTrait`, virtual time, bus traits, assert DSL |
 //! | [`rp2040`] | `mimop-rp2040` | RP2040 SoC (Cortex-M0+ ×2, PIO, DMA, peripherals) |
 //! | [`rp2350`] | `mimop-rp2350` | RP2350 SoC (Cortex-M33 ×2 with FPU/DSP and MPU, or Hazard3; PIO, DMA) |
 //! | [`stm32f4`] | `mimop-stm32f4` | STM32F411 and STM32F446 SoCs (Cortex-M4F) |

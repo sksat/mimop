@@ -7,7 +7,7 @@ use clap::{Args, ValueEnum};
 use mimop_arduino_uno::ArduinoUno;
 use mimop_blue_pill::BluePill;
 use mimop_components::component::ComponentSpec;
-use mimop_core::board::BoardSystem as BoardSystemTrait;
+use mimop_core::board::Board as BoardTrait;
 use mimop_core::board::Registers;
 use mimop_core::board::{FaultPolicy, LockupReport, MmioPolicy, OpLimitPolicy};
 use mimop_core::board_io::{BoardInput, BoardSignals};
@@ -497,7 +497,7 @@ pub struct RunResult {
     pub lockup: Option<LockupReport>,
 }
 
-/// CLI-local board abstraction. Extends core BoardSystem + BoardInput
+/// CLI-local board abstraction. Extends core Board + BoardInput
 /// with CLI-specific capabilities. Default implementations handle the
 /// common case (no GPIO components, no RP2040 SoC access).
 ///
@@ -508,7 +508,7 @@ fn describe_leniencies(items: impl IntoIterator<Item = &'static str>) -> Vec<&'s
     items.into_iter().collect()
 }
 
-pub trait CliBoard: BoardSystemTrait + BoardInput + BoardSignals + SaveState {
+pub trait CliBoard: BoardTrait + BoardInput + BoardSignals + SaveState {
     fn semihost_until(
         &mut self,
         _host: &mut mimop_core::semihosting::Semihost,
@@ -580,7 +580,7 @@ pub trait CliBoard: BoardSystemTrait + BoardInput + BoardSignals + SaveState {
 
     /// Collect final results after execution.
     ///
-    /// Default builds the result from `BoardSystem` observation methods —
+    /// Default builds the result from `Board` observation methods —
     /// boards only override `profile_counters` (the one field the trait
     /// cannot supply).
     fn collect_result(
@@ -594,13 +594,13 @@ pub trait CliBoard: BoardSystemTrait + BoardInput + BoardSignals + SaveState {
             uart_counts: [uart_tx[0].len(), uart_tx[1].len()],
             gpio_out: gpio.output,
             gpio_oe: gpio.output_enable,
-            halted: BoardSystemTrait::is_halted(self),
-            halt_reason: BoardSystemTrait::halt_reason(self).map(|s| s.to_string()),
-            final_tick: BoardSystemTrait::current_tick(self),
+            halted: BoardTrait::is_halted(self),
+            halt_reason: BoardTrait::halt_reason(self).map(|s| s.to_string()),
+            final_tick: BoardTrait::current_tick(self),
             registers: mimop_core::board::BoardDebug::cpu_registers(self),
             components,
             profile: self.profile_counters(),
-            lockup: BoardSystemTrait::lockup_report(self),
+            lockup: BoardTrait::lockup_report(self),
         }
     }
 }
@@ -620,7 +620,7 @@ macro_rules! nrf_cli_board {
                 if !is_elf(data) {
                     return Err("nRF52840 currently accepts ELF firmware only".into());
                 }
-                BoardSystemTrait::load_elf(self, data)?;
+                BoardTrait::load_elf(self, data)?;
                 Ok(())
             }
         }
@@ -768,8 +768,7 @@ impl<W: mimop_rp2350::Wiring> CliBoard for mimop_rp2350::Board<W> {
         if matches!(self.soc().boot_mode(), Rp2350BootMode::RomFlash(_)) {
             return load_rp2350_rom_flash(self.soc_mut(), data, args);
         }
-        BoardSystemTrait::load_elf(self, data)
-            .map_err(|e| format!("failed to load firmware: {}", e))?;
+        BoardTrait::load_elf(self, data).map_err(|e| format!("failed to load firmware: {}", e))?;
         if args.verbose {
             eprintln!("{} ELF loaded: {} bytes", W::ID, data.len());
         }
@@ -845,7 +844,7 @@ impl<W: mimop_atmega328p::Wiring> CliBoard for mimop_atmega328p::Board<W> {
                 eprintln!("Intel HEX loaded: {} bytes into flash", bytes);
             }
         } else {
-            BoardSystemTrait::load_elf(self, data)
+            BoardTrait::load_elf(self, data)
                 .map_err(|e| format!("failed to load firmware: {}", e))?;
             if args.verbose {
                 eprintln!("AVR ELF loaded: {} bytes", data.len());
@@ -908,7 +907,7 @@ macro_rules! stm32_cli_board {
                 if !is_elf(data) {
                     return Err(format!("{} currently accepts ELF firmware only", $name));
                 }
-                BoardSystemTrait::load_elf(self, data)?;
+                BoardTrait::load_elf(self, data)?;
                 if args.verbose {
                     eprintln!("{} ELF loaded: {} bytes", $name, data.len());
                 }
@@ -959,7 +958,7 @@ impl<W: mimop_stm32g071::Wiring> CliBoard for mimop_stm32g071::Board<W> {
         if !is_elf(data) {
             return Err("Nucleo-G071RB currently accepts ELF firmware only".into());
         }
-        BoardSystemTrait::load_elf(self, data)?;
+        BoardTrait::load_elf(self, data)?;
         if args.verbose {
             eprintln!("Nucleo-G071RB ELF loaded: {} bytes", data.len());
         }
@@ -1649,11 +1648,11 @@ fn execute_inner(
         }
     }
     if let Some(policy) = args.mmio {
-        BoardSystemTrait::set_mmio_policy(sys.as_mut(), policy.into())
+        BoardTrait::set_mmio_policy(sys.as_mut(), policy.into())
             .map_err(|e| format!("--mmio: {e}"))?;
     }
     if let Some(policy) = args.op_limits {
-        BoardSystemTrait::set_op_limit_policy(sys.as_mut(), policy.into())
+        BoardTrait::set_op_limit_policy(sys.as_mut(), policy.into())
             .map_err(|e| format!("--op-limits: {e}"))?;
     }
     let mut warnings = WarningPrinter::default();
@@ -1771,7 +1770,7 @@ fn execute_inner(
     }
 
     // Load firmware (board-specific format detection). Fully qualified:
-    // `BoardSystem::load_firmware` (1-arg, host-independent) also exists.
+    // `Board::load_firmware` (1-arg, host-independent) also exists.
     if args.load_state.is_none() {
         CliBoard::load_firmware(&mut *sys, &data, args)?;
         sys.set_firmware_fingerprint(Some(mimop_core::state::firmware_fingerprint(&data)));
@@ -1801,7 +1800,7 @@ fn execute_inner(
     // boards keep it across `load_elf` anyway). Boards without fault
     // delivery reject an explicit choice rather than silently ignoring it.
     if let Some(policy) = args.fault_policy {
-        BoardSystemTrait::set_fault_policy(sys.as_mut(), policy.into())
+        BoardTrait::set_fault_policy(sys.as_mut(), policy.into())
             .map_err(|e| format!("--fault-policy: {e}"))?;
     }
     if let Some(policy) = args.mmio

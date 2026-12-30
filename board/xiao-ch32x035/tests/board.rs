@@ -1,3 +1,4 @@
+use mimop_core::board::Board as _;
 use mimop_core::{board::*, state::SaveState, time::Tick};
 use mimop_xiao_ch32x035::XiaoCh32x035 as Board;
 

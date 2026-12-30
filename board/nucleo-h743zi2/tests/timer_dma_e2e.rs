@@ -1,5 +1,7 @@
 use common::*;
-use mimop_core::{board::BoardSystem, board_io::BoardSignals, state::SaveState, time::Tick};
+use mimop_core::{
+    board::Board as BoardTrait, board_io::BoardSignals, state::SaveState, time::Tick,
+};
 mod common;
 fn trace(mut b: Board, step: bool) -> (Vec<(u64, bool)>, Vec<u8>) {
     let mut e = Vec::new();

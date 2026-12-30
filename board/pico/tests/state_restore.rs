@@ -1,4 +1,4 @@
-use mimop_core::board::{BoardSystem, UartRxAccept};
+use mimop_core::board::{Board, UartRxAccept};
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::debug::DebugTarget;
 use mimop_core::fault::Fault;
@@ -50,7 +50,7 @@ fn uart_error_pending_wire_restores_and_step_matches_batch() {
     let mut batch = Pico::new();
     batch.restore_state(&bytes).unwrap();
     while stepped.current_tick().0 <= due {
-        assert!(BoardSystem::step_one(&mut stepped));
+        assert!(Board::step_one(&mut stepped));
     }
     batch.run_until(stepped.current_tick());
     assert_eq!(stepped.save_state().unwrap(), batch.save_state().unwrap());
@@ -73,8 +73,8 @@ fn injected_sram_instruction_is_seen_by_step_and_batch_after_restore() {
         .sram_mut()
         .load(pc, &[0x01, 0x20, 0xfd, 0xe7]);
     step.soc_mut().core0.cpu.pc = pc;
-    assert!(BoardSystem::step_one(&mut step));
-    assert!(BoardSystem::step_one(&mut step));
+    assert!(Board::step_one(&mut step));
+    assert!(Board::step_one(&mut step));
     assert_eq!(step.soc().core0.cpu.r[0], 1);
     step.inject_fault(&Fault::SramXor {
         addr: u64::from(pc),
@@ -85,7 +85,7 @@ fn injected_sram_instruction_is_seen_by_step_and_batch_after_restore() {
     let mut batch = Pico::new();
     batch.restore_state(&bytes).unwrap();
     for _ in 0..4 {
-        assert!(BoardSystem::step_one(&mut step));
+        assert!(Board::step_one(&mut step));
     }
     batch.run_until(step.current_tick());
     assert_eq!(step.soc().core0.cpu.r[0], 3);
@@ -103,15 +103,15 @@ fn injected_data_is_seen_by_next_load() {
         .load(pc, &[0x08, 0x68, 0xfd, 0xe7]);
     board.soc_mut().core0.cpu.pc = pc;
     board.soc_mut().core0.cpu.r[1] = 0x2000_0200;
-    assert!(BoardSystem::step_one(&mut board));
-    assert!(BoardSystem::step_one(&mut board));
+    assert!(Board::step_one(&mut board));
+    assert!(Board::step_one(&mut board));
     board
         .inject_fault(&Fault::SramXor {
             addr: 0x2000_0200,
             xor: 0x45,
         })
         .unwrap();
-    assert!(BoardSystem::step_one(&mut board));
+    assert!(Board::step_one(&mut board));
     assert_eq!(board.soc().core0.cpu.r[0], 0x45);
 }
 
@@ -180,7 +180,7 @@ fn board_inputs_and_paced_rx_continue_after_restore() {
     original.set_usb_attached(true);
     BoardInput::set_uart_rx_baud_override(&mut original, 0, Some(9600));
     BoardInput::push_uart_rx_paced(&mut original, 0, b'A');
-    BoardSystem::run_until(&mut original, Tick(37));
+    Board::run_until(&mut original, Tick(37));
     let bytes = original.save_state().unwrap();
     let mut restored = Pico::new();
     restored.restore_state(&bytes).unwrap();
@@ -192,11 +192,11 @@ fn board_inputs_and_paced_rx_continue_after_restore() {
     assert_eq!(restored.host_adc_millivolts(0), Some(1250));
     assert!(restored.bootsel_pressed());
     assert!(restored.usb_attached());
-    BoardSystem::run_until(&mut original, Tick(200));
-    BoardSystem::run_until(&mut restored, Tick(200));
+    Board::run_until(&mut original, Tick(200));
+    Board::run_until(&mut restored, Tick(200));
     assert_eq!(
-        BoardSystem::current_tick(&restored),
-        BoardSystem::current_tick(&original)
+        Board::current_tick(&restored),
+        Board::current_tick(&original)
     );
     assert_eq!(
         mimop_core::board_io::BoardSignals::gpio_output_state(&restored),

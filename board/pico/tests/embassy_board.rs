@@ -1,6 +1,6 @@
 //! The board's firmware entry point and UART observation match the CLI path.
 
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board;
 use mimop_core::time::Tick;
 use mimop_pico::Pico;
 
@@ -10,7 +10,7 @@ fn embassy_hello_starts_at_application_table_and_prints() {
         return;
     };
     let mut board = Pico::new();
-    let loaded = BoardSystem::load_firmware(&mut board, &fw.hello).unwrap();
+    let loaded = Board::load_firmware(&mut board, &fw.hello).unwrap();
     assert_eq!(board.soc().core0.scs.nvic.vtor(), 0x1000_0100);
     assert_eq!(board.soc().core0.cpu.pc, loaded.entry_point);
     assert_eq!(

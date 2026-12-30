@@ -23,7 +23,7 @@ use crate::{
 };
 use mimop_core::assert_dsl::MemWidth;
 use mimop_core::board::{
-    BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
+    Board as BoardTrait, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
 };
 use mimop_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
@@ -216,7 +216,7 @@ impl<B: NucleoProfile> mimop_core::board::BoardDebug for Nucleo64F4<B> {
             .map(u64::from)
     }
 }
-impl<B: NucleoProfile> BoardSystem for Nucleo64F4<B> {
+impl<B: NucleoProfile> BoardTrait for Nucleo64F4<B> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let policy = self.system.fault_policy();
         let mmio_policy = self.system.mmio_policy();

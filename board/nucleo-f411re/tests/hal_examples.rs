@@ -5,7 +5,7 @@ use soc::{
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board as BoardTrait;
 use mimop_core::state::SaveState;
 use mimop_core::time::Tick;
 use mimop_nucleo_f411re::NucleoF411re as Board;

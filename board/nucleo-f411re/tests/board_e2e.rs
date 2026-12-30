@@ -1,4 +1,4 @@
-use mimop_core::board::{BoardSystem, FaultPolicy};
+use mimop_core::board::{Board as BoardTrait, FaultPolicy};
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::time::Tick;
 use mimop_nucleo_f411re::NucleoF411re;

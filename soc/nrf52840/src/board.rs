@@ -4,7 +4,7 @@ use crate::{
 };
 use mimop_core::{
     assert_dsl::MemWidth,
-    board::{BoardSystem, GpioSnapshot, LedStates, LoadResult, Registers},
+    board::{Board as BoardTrait, GpioSnapshot, LedStates, LoadResult, Registers},
     rtt_poller::{RttCapability, RttMemory, RttScanRange},
     time::Tick,
 };
@@ -75,7 +75,7 @@ impl<W: Wiring> mimop_core::board::BoardDebug for Board<W> {
         mimop_core::board::Profile::Instructions(self.executed())
     }
 }
-impl<W: Wiring> BoardSystem for Board<W> {
+impl<W: Wiring> BoardTrait for Board<W> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let mut system = System::default();
         let l = elf::load_elf(&mut system.bus, data).map_err(|e| e.to_string())?;

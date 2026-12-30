@@ -3,7 +3,7 @@
 use super::boot_config::{BootRomInfo, SessionConfig, WebBootRom, stepping_name};
 use mimop_arduino_uno::ArduinoUno;
 use mimop_blue_pill::BluePill;
-use mimop_core::board::{BoardSystem, LedStates, MmioPolicy, UartRxAccept};
+use mimop_core::board::{Board as BoardTrait, LedStates, MmioPolicy, UartRxAccept};
 use mimop_core::board_io::BoardInput;
 use mimop_record::input::{Action, At, InputEvent, InputScript, UsbInput};
 
@@ -47,7 +47,7 @@ use mimop_xiao_rp2040::XiaoRp2040;
 use mimop_xiao_rp2350::XiaoRp2350;
 
 /// Operations shared by type-erased native and web sessions.
-pub trait WebBoard: BoardSystem + BoardInput + SaveState {
+pub trait WebBoard: BoardTrait + BoardInput + SaveState {
     fn fingerprint(&mut self, bytes: &[u8]) {
         self.set_firmware_fingerprint(Some(firmware_fingerprint(bytes)))
     }
@@ -1084,7 +1084,7 @@ impl Emulator {
 
     /// RTT-capable memory access, if the board supports RTT polling.
     ///
-    /// Deliberately an *inherent* method: [`BoardSystem`] itself exposes
+    /// Deliberately an *inherent* method: [`Board as BoardTrait`] itself exposes
     /// only the unified capability, so no board can advertise a memory
     /// accessor without the matching scan range.
     pub fn rtt_memory(&mut self) -> Option<&mut dyn RttMemory> {
@@ -1982,7 +1982,7 @@ mod tests {
     #[test]
     fn load_firmware_hex_arduino() {
         // Minimal Intel HEX: 2 bytes at address 0x0000, then EOF.
-        // Routed through BoardSystem::load_firmware's auto-detection.
+        // Routed through BoardTrait::load_firmware's auto-detection.
         let hex = b":020000000000FE\n:00000001FF\n";
         let mut sys = Emulator::new("arduino-uno").unwrap();
         sys.load_elf(hex).unwrap();

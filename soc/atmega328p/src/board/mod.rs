@@ -8,7 +8,7 @@ pub mod state;
 
 use crate::system::Atmega328pSystem;
 use mimop_core::board::{
-    BoardSystem, GpioSnapshot, LedStates, LoadResult, MmioPolicy, UartRxAccept,
+    Board as BoardTrait, GpioSnapshot, LedStates, LoadResult, MmioPolicy, UartRxAccept,
 };
 use mimop_core::time::Tick;
 
@@ -120,7 +120,7 @@ impl<W: Wiring> mimop_core::board::BoardDebug for Board<W> {
         self.system.read_memory_u64(addr, width)
     }
 }
-impl<W: Wiring> BoardSystem for Board<W> {
+impl<W: Wiring> BoardTrait for Board<W> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         self.fresh_system();
         self.host_adc = [None; 6];
@@ -322,7 +322,7 @@ mod tests {
 
         // Also through a trait object, which is how the CLI / web bridge
         // hold boards.
-        let board: &mut dyn BoardSystem = &mut sys;
+        let board: &mut dyn BoardTrait = &mut sys;
         assert!(board.rtt_capability().is_none());
     }
 
@@ -400,7 +400,7 @@ mod tests {
         assert_eq!(tx, b"A");
     }
 
-    // BoardSystem default impls of dma_snapshot_json / pio_snapshot_json
+    // BoardTrait default impls of dma_snapshot_json / pio_snapshot_json
     // return "{}" for non-RP2350 boards (AVR has no DMA / PIO surface).
 }
 
@@ -672,7 +672,7 @@ impl<W: Wiring> mimop_core::board_io::BoardSignals for Board<W> {
 #[cfg(test)]
 mod board_io_detail_tests {
     use super::*;
-    use mimop_core::board::BoardSystem;
+    use mimop_core::board::Board as BoardTrait;
     use mimop_core::board_io::{BoardInput, BoardSignals, UartParity};
 
     #[test]
@@ -685,8 +685,8 @@ mod board_io_detail_tests {
                 .load_flash(i * 2, &instruction.to_le_bytes());
         }
         board.drive_gpio(17, Some(true)).unwrap();
-        BoardSystem::step_one(&mut board);
-        BoardSystem::step_one(&mut board);
+        BoardTrait::step_one(&mut board);
+        BoardTrait::step_one(&mut board);
         assert_ne!(board.soc().gpio.portb.port() & 4, 0);
     }
 
@@ -699,7 +699,7 @@ mod board_io_detail_tests {
         board.soc_mut().extint.io_write(0x69, 0b11);
         board.soc_mut().extint.io_write(0x3D, 1);
         board.drive_gpio(17, Some(true)).unwrap();
-        BoardSystem::step_one(&mut board);
+        BoardTrait::step_one(&mut board);
         assert!(board.soc().extint.int0_pending());
     }
 
@@ -707,7 +707,7 @@ mod board_io_detail_tests {
     fn drive_survives_firmware_reload() {
         let mut board = ArduinoUno::new();
         board.drive_gpio(2, Some(true)).unwrap();
-        let _ = BoardSystem::load_elf(&mut board, &[]);
+        let _ = BoardTrait::load_elf(&mut board, &[]);
         assert_eq!(board.external_gpio_drive().level & 4, 4);
         assert_ne!(board.gpio_pad_levels().unwrap() & 4, 0);
     }
@@ -731,7 +731,7 @@ mod board_io_detail_tests {
         BoardInput::set_uart_rx_baud_override(&mut board, 0, Some(9600));
         let rx = board.uart_rx_line_config(0).unwrap();
         assert_eq!(rx.bit_ticks_den, 9600);
-        assert_eq!(rx.bit_ticks_num, BoardSystem::sys_clk_hz(&board));
+        assert_eq!(rx.bit_ticks_num, BoardTrait::sys_clk_hz(&board));
     }
     #[test]
     fn uno_aliases_and_pullup_release() {

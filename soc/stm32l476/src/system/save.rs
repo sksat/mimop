@@ -13,7 +13,7 @@ impl Stm32l476System {
             scs,
             tick,
             halt,
-            executed,         // public instruction counter reported by BoardSystem
+            executed,         // public instruction counter reported by Board
             path_counters: _, // diagnostic counters
             lse_present,
             fault_policy,

@@ -1,5 +1,5 @@
 use mimop_arduino_uno::ArduinoUno;
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board;
 use mimop_core::state::{SaveState, state_payload_bytes};
 use mimop_core::time::Tick;
 
@@ -21,9 +21,9 @@ fn fixture_payload_round_trips_and_continues() {
         hash, "60238c9e72c098a0f5be46070299e1649a9f16cbb7f373b2bc5494f1937e4e29",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump the SoC and board SCHEMA_VERSION; then update this hash."
     );
-    let limit = Tick(BoardSystem::current_tick(&board).0 + 100);
-    BoardSystem::run_until(&mut board, limit);
-    assert!(!BoardSystem::is_halted(&board));
+    let limit = Tick(Board::current_tick(&board).0 + 100);
+    Board::run_until(&mut board, limit);
+    assert!(!Board::is_halted(&board));
 }
 
 // Run with MIMOP_BLESS_STATE=1 cargo test -p mimop-arduino-uno --test state_format -- --ignored.
@@ -34,8 +34,8 @@ fn bless_fixture() {
     assert_eq!(std::env::var("MIMOP_BLESS_STATE").as_deref(), Ok("1"));
     let mut board = ArduinoUno::new();
     board.soc_mut().load_flash(0, &0xcfffu16.to_le_bytes());
-    BoardSystem::run_until(&mut board, Tick(100));
-    assert!(!BoardSystem::is_halted(&board));
+    Board::run_until(&mut board, Tick(100));
+    assert!(!Board::is_halted(&board));
     let bytes = board.save_state().unwrap();
     std::fs::write(
         concat!(
@@ -52,7 +52,7 @@ fn bless_fixture() {
 fn measure_two_million_ticks() {
     let mut board = ArduinoUno::new();
     board.soc_mut().load_flash(0, &0xcfffu16.to_le_bytes());
-    BoardSystem::run_until(&mut board, Tick(2_000_000));
+    Board::run_until(&mut board, Tick(2_000_000));
     let start = std::time::Instant::now();
     let bytes = board.save_state().unwrap();
     let save = start.elapsed();
@@ -63,7 +63,7 @@ fn measure_two_million_ticks() {
     let restore = start.elapsed();
     eprintln!(
         "arduino-uno: tick={}, raw={raw}, codec2={}, save={save:?}, restore={restore:?}",
-        BoardSystem::current_tick(&board).0,
+        Board::current_tick(&board).0,
         bytes.len()
     );
 }

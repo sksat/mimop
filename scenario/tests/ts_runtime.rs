@@ -172,7 +172,7 @@ fn pico_scenario_reset_applies_at_boundary() {
 
 #[test]
 fn uno_scenario_reset_applies_at_boundary() {
-    use mimop_core::board::BoardSystem;
+    use mimop_core::board::Board;
     let mut board = uno();
     let outcome = run_ts(
         &mut board,

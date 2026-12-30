@@ -103,7 +103,7 @@ impl Wiring for XiaoRp2350Wiring {
     const ACTIVE_LOW: bool = true;
 }
 #[cfg(test)]
-use mimop_core::board::{BoardSystem, LedStates};
+use mimop_core::board::{Board as BoardTrait, LedStates};
 #[cfg(test)]
 use rp2350::system::ArchSel;
 

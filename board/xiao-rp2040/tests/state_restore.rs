@@ -1,4 +1,4 @@
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board;
 use mimop_core::board_io::{BoardInput, BoardSignals};
 use mimop_core::state::{SaveState, StateError};
 use mimop_core::time::Tick;
@@ -18,8 +18,8 @@ fn xiao_host_inputs_survive_restore() {
     assert_eq!(restored.external_gpio_drive(), board.external_gpio_drive());
     assert_eq!(restored.host_adc_millivolts(1), Some(1800));
     assert!(restored.bootsel_pressed());
-    BoardSystem::run_until(&mut board, Tick(30));
-    BoardSystem::run_until(&mut restored, Tick(30));
+    Board::run_until(&mut board, Tick(30));
+    Board::run_until(&mut restored, Tick(30));
     assert_eq!(restored.save_state().unwrap(), board.save_state().unwrap());
     assert_eq!(
         restored.fork().unwrap().save_state().unwrap(),

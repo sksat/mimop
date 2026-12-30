@@ -26,7 +26,7 @@ pub struct Atmega328pBus {
     /// Register file shadow (0x00-0x1F).
     /// Refreshed around slow instructions; fast instructions leave it stale.
     /// For live register values use `Atmega328pSystem::read_memory_u64` or
-    /// `BoardSystem::read_memory` rather than this mirror.
+    /// `Board::read_memory` rather than this mirror.
     pub reg_shadow: [u8; 32],
     /// SRAM (2KB).
     #[serde(with = "mimop_core::state::array")]

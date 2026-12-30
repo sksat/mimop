@@ -8,9 +8,7 @@ use crate::{
     spi::{SpiComponent, SpiId, SpiPort},
 };
 use mimop_core::assert_dsl::MemWidth;
-use mimop_core::board::{
-    BoardSystem, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept,
-};
+use mimop_core::board::{Board, FaultPolicy, GpioSnapshot, LedStates, LoadResult, UartRxAccept};
 use mimop_core::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, UartLineConfig, UartParity,
 };
@@ -259,7 +257,7 @@ impl<M: Model> mimop_core::board::BoardDebug for Mb1364<M> {
             .map(u64::from)
     }
 }
-impl<M: Model> BoardSystem for Mb1364<M> {
+impl<M: Model> Board for Mb1364<M> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         // The SoC carries its ports over a load; the board drops them so a
         // reload starts unwired, as on the boards that rebuild their SoC.

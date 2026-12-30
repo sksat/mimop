@@ -4,7 +4,7 @@
 //! in separate checkouts (generated images.h is board-specific). Set
 //! MIMOP_DMA_HIL_PICO and MIMOP_DMA_HIL_PICO2 to the corresponding
 //! target/firmware/build-<board>/dma_hil.elf paths. Use a release build.
-use mimop_core::{board::BoardSystem, time::Tick};
+use mimop_core::{board::Board, time::Tick};
 
 #[test]
 fn pico() {
@@ -15,7 +15,7 @@ fn pico2() {
     run(&mut mimop_pico2::Pico2::new(), "MIMOP_DMA_HIL_PICO2", true);
 }
 
-fn run(board: &mut dyn BoardSystem, var: &str, pico2: bool) {
+fn run(board: &mut dyn Board, var: &str, pico2: bool) {
     let Some(path) = std::env::var_os(var) else {
         eprintln!("skipping without {var}");
         return;

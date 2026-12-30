@@ -1697,7 +1697,7 @@ pub struct Rp2350System {
 ///
 /// The type is shared with the board layer
 /// ([`mimop_core::board::FaultPolicy`]) so board crates and the CLI
-/// (`--fault-policy`) select it through `BoardSystem::set_fault_policy`.
+/// (`--fault-policy`) select it through `BoardTrait::set_fault_policy`.
 pub use mimop_core::board::FaultPolicy;
 
 /// Sample the lo-bank pads from the resolved GPIO state.
@@ -6634,7 +6634,7 @@ impl Default for Rp2350System {
 /// validation walk that range, so RTT control blocks placed in the
 /// upper SRAM half (>= 0x2004_2000) are no longer silently dropped. The
 /// RP2350 board crates surface the range via
-/// [`mimop_core::board::BoardSystem::rtt_capability`], bundled with a
+/// [`mimop_core::board::Board as BoardTrait::rtt_capability`], bundled with a
 /// `&mut Rp2350System`; the SoC itself only provides the
 /// [`RttMemory`] read/write byte access.
 impl RttMemory for Rp2350System {

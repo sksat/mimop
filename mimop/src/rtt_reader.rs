@@ -15,7 +15,7 @@ impl RttReader {
     ///
     /// `sram_base` / `sram_size` are the SRAM range the poller walks during
     /// no-symbol scans and validates buffer pointers against. The caller
-    /// takes them from `BoardSystem::rtt_capability` so the window matches
+    /// takes them from `Board::rtt_capability` so the window matches
     /// the board being polled.
     pub(crate) fn new(elf_data: &[u8], sram_base: u32, sram_size: u32) -> Self {
         let symbol_addr = Self::find_rtt_symbol(elf_data);

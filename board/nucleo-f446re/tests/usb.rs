@@ -1,5 +1,5 @@
 use mimop_core::{
-    board::BoardSystem, board_io::BoardInput, state::SaveState, time::Tick, usb::Status,
+    board::Board as BoardTrait, board_io::BoardInput, state::SaveState, time::Tick, usb::Status,
 };
 use mimop_nucleo_f446re::NucleoF446re as Board;
 #[test]

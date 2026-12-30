@@ -756,7 +756,7 @@ pub fn run<B, F, Fut>(
     script: F,
 ) -> crate::report::ScenarioOutcome
 where
-    B: mimop_core::board::BoardSystem
+    B: mimop_core::board::Board
         + mimop_core::board_io::BoardInput
         + mimop_core::board_io::BoardSignals
         + ?Sized,

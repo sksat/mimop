@@ -1,5 +1,5 @@
 use super::*;
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board;
 use mimop_record::{replay::InputSchedule, session::SessionOptions};
 
 #[test]

@@ -1,5 +1,5 @@
 use mimop_core::board_io::BoardInput;
-use mimop_core::{assert_dsl::MemWidth, board::BoardSystem, state::SaveState, time::Tick};
+use mimop_core::{assert_dsl::MemWidth, board::Board as BoardTrait, state::SaveState, time::Tick};
 use mimop_nucleo_g071rb::NucleoG071rb as Board;
 use mimop_stm32g071::{
     gpio::PortId,

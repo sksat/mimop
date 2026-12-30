@@ -989,7 +989,7 @@ impl Stm32f103System {
             scs,
             tick,
             halt,
-            executed,         // public instruction counter reported by BoardSystem
+            executed,         // public instruction counter reported by Board
             path_counters: _, // diagnostic counters
             hse_hz,
             fault_policy,

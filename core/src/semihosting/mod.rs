@@ -11,7 +11,7 @@
 //! a warning. SYS_TIME is the configured Unix
 //! epoch plus whole virtual seconds. A service call advances zero virtual time.
 
-use crate::{board::BoardSystem, debug::CoreId, rtt_poller::RttMemory, time::Tick};
+use crate::{board::Board, debug::CoreId, rtt_poller::RttMemory, time::Tick};
 
 const BADF: u32 = 9;
 const NOENT: u32 = 2;
@@ -472,8 +472,8 @@ pub trait SemihostTarget: RttMemory {
     fn semihost_complete(&mut self, core: CoreId, r0: u32);
 }
 /// Object-safe board and semihosting boundary (Arm Semihosting ABI, "Semihosting calls").
-pub trait SemihostBoard: BoardSystem + SemihostTarget {}
-impl<T: BoardSystem + SemihostTarget + ?Sized> SemihostBoard for T {}
+pub trait SemihostBoard: Board + SemihostTarget {}
+impl<T: Board + SemihostTarget + ?Sized> SemihostBoard for T {}
 /// Reason a semihosting run returned (Arm Semihosting ABI, "Semihosting calls").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SemihostStop {

@@ -1,5 +1,5 @@
 use super::EmulatorBridge;
-use mimop_core::board::BoardSystem;
+use mimop_core::board::Board;
 use mimop_core::board_io::BoardInput;
 use mimop_nucleo_h743zi2::NucleoH743zi2;
 use mimop_record::{

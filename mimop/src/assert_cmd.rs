@@ -1,8 +1,8 @@
 //! CLI assertion context adapter for the assertion DSL (DESIGN.md §13.7).
 //!
 //! Bridges the core `AssertContext` trait to a live [`CliBoard`] by
-//! resolving register names via `BoardSystem::cpu_registers()` and
-//! memory reads via `BoardSystem::read_memory()`. Also implements
+//! resolving register names via `Board::cpu_registers()` and
+//! memory reads via `Board::read_memory()`. Also implements
 //! fixture TOML parsing and the core "evaluate a list of assertions"
 //! reporting loop shared by `--assert` and `--fixture`.
 

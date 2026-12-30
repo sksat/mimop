@@ -165,7 +165,7 @@ pub struct Atmega328pSystem {
     pub flash_controller: crate::flash_controller::AvrFlashController,
     /// Data bus and register mirror. The register shadow is synced on slow
     /// steps only and can lag fast CPU steps. Observe live data with
-    /// [`Self::read_memory_u64`] or `BoardSystem::read_memory`.
+    /// [`Self::read_memory_u64`] or `Board::read_memory`.
     pub bus: Atmega328pBus,
     decode_cache: DecodeCache,
     pub gpio: AvrGpio,
