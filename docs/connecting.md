@@ -30,13 +30,12 @@ development build options below apply to both commands.
 ## Watch a native run in the browser
 
 ```sh
-mimop run fw.elf --board pico --web --timeout 60s --record-input inputs.json
+mimop run fw.elf --board pico --web --record-input inputs.json
 ```
 
-Open the URL printed on stderr. Execution starts immediately. The default
-100,000 ticks can pass before you open the page. Use a longer timeout and
-choose `--speed 0.5` for half speed or `--speed max` to remove pacing.
-The default with `--web` is real time.
+Open the URL printed on stderr. Execution starts immediately at real time and
+continues until you press Ctrl+C. `--speed 0.5` runs at half speed, `--speed max`
+as fast as possible, and `--timeout 10s` ends the run after 10 s of virtual time.
 
 The first tab controls the board. Other tabs can watch or select **Take
 control**. You can pause, step, resume, change speed, operate the board and
@@ -44,7 +43,8 @@ type into a UART. For RTT and defmt output, add `--rtt`. A takeover releases
 held buttons and driven pins immediately. A disconnect releases them after
 a short delay. The recording includes these releases.
 
-When the run ends, close the connected tabs or press Ctrl+C to exit.
+When the run ends, the page shows its last state. Close the connected tabs or
+press Ctrl+C to exit.
 Use a separate run for GDB, BMP, semihosting or a scenario.
 
 Keep the printed URL private. Anyone with it can take control. The browser

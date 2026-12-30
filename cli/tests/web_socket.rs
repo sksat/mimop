@@ -26,11 +26,8 @@ fn web_preserves_output_and_authenticates() {
         c.args(["--web", "--web-root"]).arg(&root);
         c
     };
-    let alone = web().output().unwrap();
-    assert_eq!(plain.status, alone.status);
-    assert_eq!(plain.stdout, alone.stdout);
     let mut child = web()
-        .args(["--speed", "0.002"])
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
@@ -40,6 +37,13 @@ fn web_preserves_output_and_authenticates() {
         .map(Result::unwrap)
         .find(|l| l.starts_with("Open "))
         .unwrap();
+    // The page can be opened after a short run.
+    assert!(
+        std::io::Read::by_ref(&mut stderr)
+            .lines()
+            .map(Result::unwrap)
+            .any(|l| l.contains("Waiting for a browser client"))
+    );
     let (addr, token) = line[12..].split_once("/#token=").unwrap();
     use tungstenite::{Message, client::IntoClientRequest};
     let mut req = format!("ws://{addr}/ws").into_client_request().unwrap();
@@ -58,5 +62,7 @@ fn web_preserves_output_and_authenticates() {
         }
     }
     drop(socket);
-    assert!(child.wait().unwrap().success());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(plain.status, output.status);
+    assert_eq!(plain.stdout, output.stdout);
 }

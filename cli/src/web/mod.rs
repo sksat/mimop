@@ -36,6 +36,8 @@ struct Hub {
     peers: BTreeMap<u64, Peer>,
     owner: Option<u64>,
     lost_owner: Option<Instant>,
+    /// Whether any client has seen this run.
+    joined: bool,
     /// Streams whose beginning is no longer kept, one bit each.
     lost: u32,
     held: BTreeMap<String, Action>,
@@ -45,6 +47,7 @@ struct Hub {
 }
 impl Hub {
     fn join(&mut self, id: u64) -> mpsc::Receiver<Packet> {
+        self.joined = true;
         let (tx, rx) = mpsc::channel(1);
         self.peers.insert(
             id,
@@ -239,10 +242,17 @@ impl Web {
         // A short run can end before the first service boundary.
         self.answer_after_end();
         self.hub.peers.retain(|_, p| !p.tx.is_closed());
-        if self.hub.peers.is_empty() {
+        if self.hub.joined && self.hub.peers.is_empty() {
             return;
         }
-        eprintln!("Run ended ({reason}). Waiting for browser clients to leave or Ctrl+C.");
+        eprintln!(
+            "Run ended ({reason}). {} or Ctrl+C.",
+            if self.hub.joined {
+                "Waiting for browser clients to leave"
+            } else {
+                "Waiting for a browser client"
+            }
+        );
         let streams: [&[u8]; 10] = std::array::from_fn(|i| {
             if i < RTT {
                 uart[i].as_slice()
@@ -252,7 +262,7 @@ impl Web {
         });
         while !interrupt.load(std::sync::atomic::Ordering::Relaxed) {
             self.hub.peers.retain(|_, p| !p.tx.is_closed());
-            if self.hub.peers.is_empty() {
+            if self.hub.joined && self.hub.peers.is_empty() {
                 break;
             }
             self.answer_after_end();

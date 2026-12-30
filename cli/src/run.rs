@@ -274,7 +274,7 @@ pub struct RunArgs {
 
     /// When to end the run: virtual time since the start or the restore, for example 200ms or 1.5s,
     /// or clock cycles since reset, for example 100000tick.
-    /// Default: 100000 cycles, 10s with semihosting or a scenario.
+    /// Default: 100000 cycles, 10s with semihosting or a scenario, no end with --web.
     #[arg(long, value_name = "TIME|Ntick", conflicts_with = "gdb")]
     pub timeout: Option<Limit>,
 
@@ -2108,7 +2108,7 @@ fn execute_inner(
     let start = sys.current_tick().0;
     let timeout = match args.timeout {
         Some(limit) => limit,
-        None if interactive || args.steps.is_some() => Limit::Tick(u64::MAX),
+        None if interactive || args.web.is_some() || args.steps.is_some() => Limit::Tick(u64::MAX),
         None => Limit::Tick(
             start
                 .checked_add(100_000)
