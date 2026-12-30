@@ -121,9 +121,9 @@ mimop serve fw.elf --board pico
 mimop serve ./my-project
 ```
 
-Open the URL printed on stderr, load firmware if the board is empty, and press **Run**. Ctrl-C stops the server. Projects
-with a scenario, a load address, a chip revision, errata or a boot ROM are not
-supported here.
+Open the URL printed on stderr, load firmware if the board is empty, and press **Run**.
+Ctrl-C stops the server. The samples are only at mimop.dev. Projects with a scenario, a
+load address, a chip revision, errata or a boot ROM are not supported here.
 
 ## Watch a run in the browser
 
