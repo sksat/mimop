@@ -1,4 +1,4 @@
-import { chooseBoard, loadExample } from "./app";
+import { chooseBoard, loadExample, uartText, showLine } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 
@@ -11,11 +11,12 @@ test('Nucleo interrupt sample echoes UART and responds to B1', async ({ page }) 
   await loadExample(page, 'nucleo-uart-irq');
   await expect(page.getByRole('status', { name: 'Emulator state' })).toHaveText('Ready');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
-  const output = page.getByRole('textbox', { name: 'UART0 Output (output)' });
+  const output = uartText(page);
   await expect(output).toHaveValue(/IRQ ready/, { timeout: 15000 });
   const led = page.locator(".led-status-text");
   await expect(led).toContainText(/\bON\b/, { timeout: 15000 });
   await expect(led).toContainText(/\bOFF\b/, { timeout: 15000 });
+  await showLine(page);
   const input = page.getByRole('textbox', { name: 'Send to UART0' });
   await input.fill('hello');
   await input.press('Enter');

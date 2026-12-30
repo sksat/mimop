@@ -364,7 +364,7 @@ function Workbench({
             pushUartRx={emu.pushUartRx}
             terminals={emu.terminals}
             rttAvailable={emu.rttAvailable}
-            mobileOpen={view === "Terminal"}
+            mobileOpen={isPhone ? view === "Terminal" : undefined}
           />
         }>
           {scenario && <ScenarioPanel active={view === "Scenario"}

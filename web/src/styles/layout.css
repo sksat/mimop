@@ -109,21 +109,6 @@ summary { cursor: pointer; }
 .scenario-close { position: absolute; top: 4px; right: 6px; }
 .scenario-row:first-child { padding-right: 44px; }
 .terminal { display: flex; flex-direction: column; min-height: 0; }
-.terminal-toggle { display: flex; align-items: center; gap: 8px; min-height: 40px; font-weight: 600; background: var(--panel); border: none; }
-.received { color: var(--run); }
-.uart-container { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
-.uart-pane { display: flex; flex-direction: column; }
-.uart-pane:has([aria-expanded=true]) { flex: 1 0 106px; min-height: 0; }
-.uart-disclosure { text-align: left; display: flex; align-items: center; gap: 12px; border: none; border-radius: 0; }
-.uart-pane > div:not([hidden]) { background: var(--term-bg); display: flex; flex-direction: column; justify-content: end; flex: 1; min-height: 0; }
-.uart-output {
-  display: block; resize: none; field-sizing: content; height: auto !important; min-height: 1lh;
-  font: var(--term-size)/1.36 var(--font-mono); padding: 0 10px; border: none; border-radius: 0;
-  color: var(--term-fg); background: var(--term-bg); scrollbar-width: thin;
-}
-.uart-send-field { flex: 1; min-width: 0; }
-.uart-send-field span { display: none; }
-.uart-rx-row { padding: 4px; background: var(--panel); }
 @media (min-width: 900px) {
   .dock[data-active=false] .terminal { margin-top: 8px; }
   .terminal { flex: 1 0 min(150px, 65%); }
@@ -195,8 +180,6 @@ summary { cursor: pointer; }
 
 #settings .speed-field { display: none; }
 #settings .theme-picker { margin-block: 12px; }
-.rtt-capability { padding-inline: 12px; }
-.rtt-capability summary { padding-block: 6px; }
 .share-control label { display: flex; align-items: center; gap: 6px; }
 .share-control .notice { width: 100%; flex-wrap: wrap; }
 .share-control input[readonly] { width: 100%; }

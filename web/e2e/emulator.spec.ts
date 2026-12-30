@@ -83,9 +83,8 @@ test.describe("Emulator Web UI", () => {
     await run(page);
 
     // Wait for UART output to appear.
-    // UI-7 added an RX input textbox — target the output textarea by its accessible name.
-    const textarea = uartText(page);
-    await expect(textarea).toHaveValue(/hello/, { timeout: 5000 });
+    const output = uartText(page);
+    await expect(output).toHaveValue(/hello/, { timeout: 5000 });
   });
 
   test("loading new ELF resets state", async ({ page }) => {

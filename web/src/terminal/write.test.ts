@@ -36,3 +36,28 @@ it("batches frames, bounds stalled writes and replays the retained tail on remou
     vi.useRealTimers();
   }
 });
+
+it("limits the parser to 8 KiB while a producer outruns it", () => {
+  vi.useFakeTimers();
+  try {
+    const port = new TerminalPort();
+    const write = vi.fn<(data: Uint8Array, done: () => void) => void>();
+    const stop = connectOutput(port, { write, reset: vi.fn() });
+    const burst = new Uint8Array(65536);
+    for (let i = 0; i < 256; i++) {
+      burst.fill(i);
+      port.append(burst);
+      vi.advanceTimersToNextFrame();
+    }
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0][0]).toHaveLength(8192);
+    expect(port.bytes()).toHaveLength(port.limit);
+    expect(port.bytes().at(-1)).toBe(255);
+    stop();
+    write.mock.calls[0][1]();
+    vi.advanceTimersToNextFrame();
+    expect(write).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});

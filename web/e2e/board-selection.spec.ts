@@ -1,4 +1,4 @@
-import { boardButton, chooseBoard, openFile } from "./app";
+import { boardButton, chooseBoard, openFile, uartText } from "./app";
 import { test, expect } from "@playwright/test";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -83,9 +83,8 @@ test.describe("Board Selection", () => {
     await page.getByRole("button", { name: "Run", exact: true }).click();
 
     // UART output should appear.
-    // UI-7 added an RX input textbox — target the output textarea by its accessible name.
-    const textarea = page.getByRole("textbox", { name: "UART0 Output (output)" });
-    await expect(textarea).toHaveValue(/hello/, { timeout: 5000 });
+    const output = uartText(page);
+    await expect(output).toHaveValue(/hello/, { timeout: 5000 });
   });
 
   test("switching back to Pico from XIAO works", async ({ page }) => {

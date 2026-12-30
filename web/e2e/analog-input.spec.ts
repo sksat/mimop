@@ -1,4 +1,4 @@
-import { chooseBoard, firmwareMenu, shareMenu, connections } from "./app";
+import { chooseBoard, firmwareMenu, shareMenu, connections, uartText, showLine } from "./app";
 import { expect, test, type Page } from "@playwright/test";
 
 async function loadS3(page: Page) {
@@ -25,8 +25,9 @@ test("Pico analog input drives firmware and exports recorded scenario", async ({
   await page.getByText(/Recorded inputs \(1\)/).click();
   await expect(page.getByText("ADC0 (GP26) 2.500 V")).toBeVisible();
   await page.getByRole("button", { name: "Run", exact: true }).click();
+  await showLine(page);
   const rx = page.getByRole("textbox", { name: "Send to UART0" });
-  const output = page.getByRole("textbox", { name: "UART0 Output (output)" });
+  const output = uartText(page);
   await rx.fill("READ");
   await rx.press("Enter");
   await expect(output).toHaveValue(/TEMP OK/);

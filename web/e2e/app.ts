@@ -25,11 +25,25 @@ export function reset(page: Page) {
   return page.getByRole("button", { name: "Reset", exact: true }).click();
 }
 
-export function uartText(page: Page, port = 0) {
-  return page.getByLabel(`UART${port} Output (output)`);
+export function uartText(page: Page, port: number | "defmt" | "RTT" = 0) {
+  const name = typeof port === "number" ? "UART" + port : port;
+  return page.getByLabel(name + " output", { exact: true });
+}
+
+export function terminalScreen(page: Page) {
+  return page.locator(".terminal-screen .xterm-rows > div").evaluateAll(rows =>
+    rows.map(row => (row.textContent ?? "").replaceAll("\u00a0", " ").trimEnd()).join("\n").trimEnd());
+}
+
+export async function showLine(page: Page, port = 0) {
+  const channel = page.getByRole("button", { name: "UART" + port, exact: true });
+  if (await channel.isVisible()) await channel.click();
+  const toggle = page.getByRole("button", { name: "Send line" });
+  if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
 }
 
 export async function uartSend(page: Page, port: number, text: string) {
+  await showLine(page, port);
   const input = page.getByRole("textbox", { name: `Send to UART${port}` });
   await input.fill(text);
   await input.press("Enter");

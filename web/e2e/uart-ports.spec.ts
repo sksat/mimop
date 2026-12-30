@@ -1,5 +1,4 @@
-import { boardButton, showTerminal } from "./app";
-import { openFile, run, pause, uartText, uartSend } from "./app";
+import { boardButton, showTerminal, openFile, run, pause, uartText, uartSend, terminalScreen } from "./app";
 import { test, expect, type Page } from "@playwright/test";
 import path from "path";
 import fs from "fs";
@@ -33,12 +32,9 @@ test.describe("WF-D: per-port UART panes", () => {
   });
 
   test("shows a pane for each of the Pico's two UARTs", async ({ page }) => {
-    // Both panes are mounted up front, before any firmware runs — the
-    // M3 stacked layout, as opposed to a tab or a port selector that
-    // would leave UART1 undiscoverable until the user goes looking.
     await showTerminal(page);
-    await expect(page.getByRole("button", { name: /^UART0\b/ })).toHaveAttribute("aria-expanded", "false");
-    await expect(page.getByRole("button", { name: /^UART1\b/ })).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByRole("button", { name: /^UART0\b/ })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: /^UART1\b/ })).toHaveAttribute("aria-pressed", "false");
   });
 
   test("routes concurrent UART0 and UART1 output to their own panes", async ({
@@ -62,17 +58,18 @@ test.describe("WF-D: per-port UART panes", () => {
   });
 
 
-  test("keeps both panes visible and focus in UART1 while UART0 is collapsed", async ({ page }) => {
+  test("marks unread traffic and keeps focus in the selected UART1 input", async ({ page }) => {
     await loadDualUartFirmware(page);
     await run(page);
     await expect(uartText(page, 0)).toHaveValue(/port0 ready/);
     await expect(uartText(page, 1)).toHaveValue(/port1 ready/);
-    await page.getByRole("button", { name: /^UART0\b/ }).click();
+    await expect(page.getByRole("button", { name: "UART1" })).toHaveAttribute("data-unread", "true");
     const input = await uartSend(page, 1, "ping-one");
     await expect(uartText(page, 1)).toHaveValue(/ping-one/);
     await expect(input).toBeFocused();
-    await expect(page.getByRole("button", { name: /^UART0\b/ })).toHaveAttribute("aria-expanded", "false");
-    await expect(page.getByText(/New output:/)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "UART1" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "UART1" })).toHaveAttribute("data-unread", "false");
+    await expect.poll(() => terminalScreen(page)).toContain("ping-one");
   });
 
   test("delivers UART1 keystrokes to UART1's RX FIFO", async ({ page }) => {
@@ -153,8 +150,10 @@ test.describe("WF-D: per-port UART panes", () => {
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
     await expect(page.getByRole("button", { name: "Terminal", exact: true })).toHaveAttribute("aria-expanded", "true");
     await expect(page.getByText("0 ticks")).toBeVisible();
-    await expect(page.getByRole("button", { name: /^UART0\b/ })).toHaveAttribute("aria-expanded", "false");
-    await expect(page.getByRole("button", { name: /^UART1\b/ })).toHaveAttribute("aria-expanded", "false");
+    await expect(uartText(page)).toHaveValue("");
+    await expect(uartText(page, 1)).toHaveValue("");
+    await expect(page.getByRole("button", { name: /^UART0\b/ })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: /^UART1\b/ })).toHaveAttribute("aria-pressed", "false");
   });
 
   test("shows only UART0 for the single-USART Arduino UNO", async ({
@@ -164,7 +163,8 @@ test.describe("WF-D: per-port UART panes", () => {
     await expect(boardButton(page)).toHaveAttribute("data-board", "arduino-uno");
 
     await showTerminal(page);
-    await expect(page.getByRole("button", { name: /^UART0\b/ })).toBeVisible();
+    await expect(page.getByText("UART0", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^UART0\b/ })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^UART1\b/ })).toHaveCount(0);
   });
 });

@@ -11,6 +11,8 @@ export class TerminalPort {
   readonly limit: number;
   private buffer: Uint8Array;
   private end = 0;
+  private generation = 0;
+  revision = () => this.generation;
   private writers = new Set<Writer>();
   private listeners = new Set<() => void>();
   private summary = empty(0);
@@ -46,6 +48,7 @@ export class TerminalPort {
   }
 
   reset(epoch: number) {
+    this.generation++;
     this.end = this.unread = 0;
     this.following = true;
     for (const write of this.writers) write(null);

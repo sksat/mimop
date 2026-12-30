@@ -3,6 +3,10 @@ import { PicoBoard } from "./components/board/Pico";
 import { Controls } from "./components/Controls";
 vi.mock("./components/board/Pico", { spy: true });
 vi.mock("./components/Controls", { spy: true });
+vi.mock("./terminal/mount", () => ({
+  keyboardHelp: "Tab",
+  mountTerminal: () => ({ dispose: vi.fn() }),
+}));
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import App from "./App";
@@ -209,7 +213,7 @@ describe("workbench focus and terminal state", () => {
   it("keeps an unsent UART draft and line ending across a reset epoch", () => {
     hookState.loaded = true;
     const { rerender } = render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Send line" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Send to UART0" }), {
       target: { value: "draft" },
     });
@@ -218,17 +222,13 @@ describe("workbench focus and terminal state", () => {
     });
     act(() => hookState.terminals.reset(1));
     rerender(<App />);
-    expect(screen.getByRole("button", { name: /UART0/ })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
-    fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
     expect(screen.getByRole("textbox", { name: "Send to UART0" })).toHaveValue("draft");
     expect(screen.getByRole("combobox", { name: "Line ending" })).toHaveValue("crlf");
   });
   it("shows the RTT capability note without warning semantics", () => {
     hookState.rttAvailable = false;
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Terminal actions" }));
     const note = screen.getByText(/RTT: not used/);
     expect(note).not.toHaveClass("warning-banner");
     expect(note).not.toHaveAttribute("role", "alert");
@@ -346,7 +346,7 @@ describe("App board routing", () => {
     chooseBoard("blue-pill");
     expect(boardArt(container)).toBe("blue-pill");
     outputs.forEach((output, port) => {
-      expect(screen.getByLabelText(`UART${port} Output (output)`)).toHaveValue(output);
+      expect(screen.getByLabelText(`UART${port} output`)).toHaveValue(output);
     });
   });
 
@@ -488,21 +488,18 @@ describe("workbench setup", () => {
   });
 });
 
-describe("WF-D: stacked UART panes", () => {
+describe("WF-D: UART channels", () => {
   beforeEach(() => {
     localStorage.clear();
     history.replaceState(null, "", "/");
   });
 
   function paneLabels(): string[] {
-    return screen.getAllByRole("button", { name: /^UART\d+/ })
+    return screen.getAllByText(/^UART\d+$/)
       .map((el) => el.textContent?.match(/^UART\d+/)?.[0] ?? "");
   }
 
-  it("mounts one always-visible pane per UART the board has", () => {
-    // M3: stacked panes, not tabs and not a port selector. Both of the
-    // rejected shapes leave a printing UART hidden behind a click, and
-    // "nothing was printed" is indistinguishable from a firmware bug.
+  it("lists both ports before receiving output", () => {
     openOn("pico");
     render(<App />);
     expect(paneLabels()).toEqual([
@@ -515,6 +512,7 @@ describe("WF-D: stacked UART panes", () => {
     openOn("arduino-uno");
     render(<App />);
     expect(paneLabels()).toEqual(["UART0"]);
+    expect(screen.queryByRole("button", { name: "UART0" })).toBeNull();
   });
 
   it("mounts a pane for every port in BOARD_UART_PORTS, on every board", () => {
@@ -540,7 +538,7 @@ describe("WF-D: stacked UART panes", () => {
     vi.mocked(Controls).mockClear();
     act(() => hookState.terminals.uart[0].append("first"));
     act(() => hookState.terminals.uart[0].append(" second"));
-    await waitFor(() => expect(screen.getByLabelText("UART0 Output (output)")).toHaveValue("first second"));
+    await waitFor(() => expect(screen.getByLabelText("UART0 output")).toHaveValue("first second"));
     expect(PicoBoard).not.toHaveBeenCalled();
     expect(Controls).not.toHaveBeenCalled();
   });
@@ -550,10 +548,10 @@ describe("WF-D: stacked UART panes", () => {
     const outputs = ["zero-side", "one-side"];
     outputs.forEach((text, port) => hookState.terminals.uart[port].append(text));
     render(<App />);
-    expect(screen.getByLabelText("UART0 Output (output)")).toHaveValue(
+    expect(screen.getByLabelText("UART0 output")).toHaveValue(
       "zero-side",
     );
-    expect(screen.getByLabelText("UART1 Output (output)")).toHaveValue(
+    expect(screen.getByLabelText("UART1 output")).toHaveValue(
       "one-side",
     );
   });
@@ -561,7 +559,7 @@ describe("WF-D: stacked UART panes", () => {
   it("gives every UART pane an RX input", () => {
     openOn("pico");
     render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Send line" }));
     fireEvent.click(screen.getByRole("button", { name: /UART1/ }));
     expect(screen.getByLabelText("Send to UART0")).toBeInTheDocument();
     expect(screen.getByLabelText("Send to UART1")).toBeInTheDocument();
@@ -577,6 +575,7 @@ describe("WF-D: stacked UART panes", () => {
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: /UART1/ }));
 
+    fireEvent.click(screen.getByRole("button", { name: "Send line" }));
     fireEvent.change(screen.getByLabelText("Send to UART1"), {
       target: { value: "to-one" },
     });
@@ -596,7 +595,7 @@ describe("WF-D: stacked UART panes", () => {
   it("sends UART0 input to port 0", () => {
     openOn("pico");
     render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Send line" }));
 
     fireEvent.change(screen.getByLabelText("Send to UART0"), {
       target: { value: "to-zero" },
@@ -608,28 +607,6 @@ describe("WF-D: stacked UART panes", () => {
     expect(hookState.pushUartRx.mock.calls[0][0]).toBe(0);
   });
 
-  it("shrinks the output boxes when two UARTs share the column", () => {
-    openOn("pico");
-    const { unmount } = render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
-    fireEvent.click(screen.getByRole("button", { name: /UART1/ }));
-    for (const name of ["UART0 Output (output)", "UART1 Output (output)"]) {
-      expect(screen.getByLabelText(name), name).toHaveStyle({
-        height: "150px",
-      });
-    }
-    unmount();
-
-    // A single-UART board keeps the historical 200px — the shrink is
-    // there to fit the stack, not a blanket restyle.
-    openOn("arduino-uno");
-    render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: /UART0/ }));
-    expect(screen.getByLabelText("UART0 Output (output)")).toHaveStyle({
-      height: "200px",
-    });
-  });
-
   it("keeps the RTT pane read-only alongside the UART panes", () => {
     // RTT is host-side observation; the device has no symmetric receive
     // path, so it must not sprout a Send box just because its
@@ -638,15 +615,14 @@ describe("WF-D: stacked UART panes", () => {
     hookState.terminals.rtt.append("rtt says hi");
     render(<App />);
 
-    expect(screen.getByLabelText("RTT Output (output)")).toHaveValue(
+    expect(screen.getByLabelText("RTT output")).toHaveValue(
       "rtt says hi",
     );
     expect(
       screen.queryByLabelText("RTT Output (RX input)"),
     ).not.toBeInTheDocument();
-    // Empty UART ports stay collapsed while RTT output is visible.
-    expect(screen.getByRole("button", { name: /UART0/ })).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByRole("button", { name: /UART1/ })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByRole("button", { name: "RTT" }));
+    expect(screen.queryByRole("button", { name: "Send line" })).toBeNull();
   });
 });
 

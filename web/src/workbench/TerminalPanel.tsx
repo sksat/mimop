@@ -1,76 +1,191 @@
-import { Icon } from "../components/Icon";
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { BOARD_UART_PORTS } from "../boards";
-import type { Board } from "../wasm";
-import { UartTerminal } from "../components/UartTerminal";
+import { Icon } from "../components/Icon";
+import { UartRxInput } from "../components/UartRxInput";
 import type { useEmulatorWorker } from "../hooks/useEmulatorWorker";
+import { keyboardHelp, mountTerminal } from "../terminal/mount";
+import type { TerminalPort } from "../terminal/session";
+import type { Board } from "../wasm";
+import "./terminal.css";
 
-const UART_HEIGHT_SINGLE = 200;
-const UART_HEIGHT_STACKED = 150;
-
-type TerminalPanelProps = Pick<ReturnType<typeof useEmulatorWorker>,
-  "terminals" | "rttAvailable" | "pushUartRx"
-> & {
+type Props = Pick<ReturnType<typeof useEmulatorWorker>, "terminals" | "rttAvailable" | "pushUartRx"> & {
   board: Board;
   scenarioBusy: boolean;
-  mobileOpen: boolean;
+  mobileOpen?: boolean;
 };
 
-export function TerminalPanel({
-  board, scenarioBusy, pushUartRx, mobileOpen,
-  terminals, rttAvailable,
-}: TerminalPanelProps) {
-  const activity = useMemo(() => {
-    const ports = [...terminals.uart, terminals.rtt, terminals.defmt];
-    return {
-      subscribe(notify: () => void) {
-        const remove = ports.map(port => port.observe(notify));
-        return () => remove.forEach(off => off());
-      },
-      snapshot: () => ports.some(port => port.snapshot().hasOutput),
+interface Channel {
+  name: string;
+  port: TerminalPort;
+  peer: string;
+  uart?: number;
+}
+
+function PortLabel({ channel, active, select }: {
+  channel: Channel; active: boolean; select?: () => void;
+}) {
+  const { name, port, peer } = channel;
+  const unread = useSyncExternalStore(port.observe, () => port.snapshot().hasUnread);
+  const dot = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    port.follow(active);
+    return port.subscribe(chunk => {
+      if (!chunk) port.follow(active);
+    });
+  }, [active, port]);
+  useLayoutEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = port.subscribe(chunk => {
+      clearTimeout(timer);
+      dot.current?.toggleAttribute("data-flow", !!chunk);
+      if (chunk) timer = setTimeout(() => dot.current?.removeAttribute("data-flow"), 400);
+    });
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
     };
-  }, [terminals]);
-  const received = useSyncExternalStore(activity.subscribe, activity.snapshot);
+  }, [port]);
+  const title = unread ? peer + " · New output" : peer;
+  const content = <>{name}<span ref={dot} aria-hidden="true" className="tx-dot" /></>;
+  return select
+    ? <button title={title} aria-pressed={active} data-unread={unread} onClick={select}>{content}</button>
+    : <span title={title} data-unread={unread}>{content}</span>;
+}
+
+// Keep an accessible log, including output that cursor movement overwrote.
+// Reading the byte ring at most ten times a second also bounds work in bursts.
+function Transcript({ channel: { port, name } }: { channel: Channel }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const update = () => {
+      timer = undefined;
+      ref.current!.value = (port.truncated ? "...(truncated)\n" : "") + port.text();
+    };
+    update();
+    const off = port.subscribe(chunk => {
+      if (chunk) timer ??= setTimeout(update, 100);
+      else {
+        clearTimeout(timer);
+        update();
+      }
+    });
+    return () => { clearTimeout(timer); off(); };
+  }, [port]);
+  return <textarea className="visually-hidden" tabIndex={-1} readOnly ref={ref} aria-label={name + " output"} />;
+}
+
+export function TerminalPanel({ board, scenarioBusy, pushUartRx, mobileOpen, terminals, rttAvailable }: Props) {
   const [open, setOpen] = useState(true);
-  const uartPorts = BOARD_UART_PORTS[board];
-  const uartHeight =
-    uartPorts.length > 1 ? UART_HEIGHT_STACKED : UART_HEIGHT_SINGLE;
+  const [line, setLine] = useState(false);
+  const [selected, setSelected] = useState("UART0");
+  const [size, setSize] = useState("");
+  const screen = useRef<HTMLDivElement>(null);
+  const terminal = useRef<ReturnType<typeof mountTerminal> | null>(null);
+  const actions = useRef<HTMLDetailsElement>(null);
+  const raw = useSyncExternalStore(terminals.rtt.observe, () => terminals.rtt.snapshot().hasOutput);
+  const decoded = useSyncExternalStore(terminals.defmt.observe, () => terminals.defmt.snapshot().hasOutput);
+  const channels: Channel[] = BOARD_UART_PORTS[board].map(uart => ({
+    name: "UART" + uart, port: terminals.uart[uart], uart,
+    peer: board.startsWith("nucleo-") ? "ST-LINK" : board === "arduino-uno" ? "USB serial" : "Serial adapter",
+  }));
+  if (raw || (rttAvailable && !decoded)) channels.push({ name: "RTT", port: terminals.rtt, peer: "Debug probe" });
+  if (decoded) channels.push({ name: "defmt", port: terminals.defmt, peer: "RTT · Debug probe" });
+  const requested = selected === "RTT" && decoded && !raw ? "defmt" : selected;
+  const { name, port, uart } = channels.find(c => c.name === requested) ?? channels[0];
+  const visible = mobileOpen ?? open;
+  // xterm.reset retains partial UTF-8 and escape sequences across resets.
+  const revision = useSyncExternalStore(port.observe, port.revision);
+  const extras = channels.slice(3);
+  const extraUnread = useSyncExternalStore(terminals.rtt.observe, () => terminals.rtt.snapshot().hasUnread);
+  const defmtUnread = useSyncExternalStore(terminals.defmt.observe, () => terminals.defmt.snapshot().hasUnread);
 
-  const sendToPort = useMemo(() => {
-    const senders = new Map<number, (data: Uint8Array) => void>();
-    for (const port of uartPorts) {
-      senders.set(port, (data: Uint8Array) => pushUartRx(port, data));
+  useLayoutEffect(() => {
+    if (!raw && name !== "RTT") terminals.rtt.follow(false);
+    if (!decoded && name !== "defmt") terminals.defmt.follow(false);
+  }, [raw, decoded, terminals, name, revision]);
+
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const send = uart === undefined || scenarioBusy ? undefined : (data: Uint8Array) => pushUartRx(uart, data);
+    const instance = mountTerminal(screen.current!, port, name, send, setSize);
+    terminal.current = instance;
+    return () => {
+      instance.dispose();
+      terminal.current = null;
+    };
+  }, [name, port, pushUartRx, revision, scenarioBusy, uart, visible]);
+
+  function label(channel: Channel) {
+    return <PortLabel key={channel.name} channel={channel}
+      active={visible && channel.name === name}
+      select={channels.length > 1 ? () => { setSelected(channel.name); setOpen(true); } : undefined} />;
+  }
+
+  async function copy() {
+    const text = terminal.current?.selection() || port.text();
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Plain HTTP lacks the async clipboard API.
+      const field = document.createElement("textarea");
+      field.className = "visually-hidden";
+      field.value = text;
+      document.body.append(field);
+      field.select();
+      try { document.execCommand("copy"); } finally { field.remove(); }
     }
-    return senders;
-  }, [uartPorts, pushUartRx]);
+  }
 
-  return (
-    <section className="terminal" data-open={open} data-mobile={mobileOpen}>
-      <button className="terminal-toggle" aria-expanded={open} aria-controls="ports"
-        aria-label="Terminal" onClick={() => setOpen(!open)}>
-        Terminal {received && <span className="received">●</span>}
-        <Icon name="down" />
-      </button>
-      <div id="ports" className="uart-container">
-        {uartPorts.map((port) => (
-          <UartTerminal
-            key={port}
-            label={`UART${port} Output`}
-            output={terminals.uart[port]}
-            height={uartHeight}
-            onSend={sendToPort.get(port)}
-            inputDisabled={scenarioBusy}
-          />
-        ))}
-        <UartTerminal output={terminals.rtt} height={uartHeight} label="RTT Output" hideEmpty />
-        <UartTerminal output={terminals.defmt} height={uartHeight} label="defmt Output" hideEmpty />
-        {rttAvailable === false && (
-          <details className="rtt-capability">
-            <summary>Port info</summary>
-            <p>RTT: not used by this firmware (no _SEGGER_RTT symbol)</p>
-          </details>
-        )}
+  function download() {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([port.bytes()]));
+    link.download = name + (name === "defmt" ? ".txt" : ".log");
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+  return <section className="terminal" data-open={open} data-mobile={mobileOpen}>
+    <header className="terminal-header" title={keyboardHelp}>
+      <strong>Terminal</strong>
+      <div className="terminal-ports">
+        {channels.slice(0, 3).map(label)}
       </div>
-    </section>
-  );
+      {extras.length > 0 && <details className="terminal-actions extra-ports">
+        <summary data-unread={extraUnread || defmtUnread}>
+          {extras.some(c => c.name === name) ? name : "More"}<span className="tx-dot" />
+        </summary>
+        <div onClick={event => { event.currentTarget.closest("details")!.open = false; }}>
+          {extras.map(label)}
+        </div>
+      </details>}
+      <span className="terminal-size">{size}</span>
+      {scenarioBusy ? <span title="Input disabled during scenario">Scenario</span> :
+        uart !== undefined && <button aria-label="Send line" title="Send line" aria-expanded={line}
+          onClick={() => { setOpen(true); setLine(!line); }}>↵</button>}
+      <details ref={actions} className="terminal-actions" onKeyDown={e => {
+        if (e.key === "Escape") {
+          actions.current!.open = false;
+          actions.current!.querySelector("summary")!.focus();
+        }
+      }}>
+        <summary aria-label="Terminal actions" role="button">•••</summary>
+        <div onClick={() => { actions.current!.open = false; }}>
+          <button onClick={copy}>Copy</button>
+          <button onClick={download}>Download</button>
+          <button onClick={() => port.reset(port.snapshot().epoch)}>Clear</button>
+          {rttAvailable === false && <small>RTT: not used by this firmware (no _SEGGER_RTT symbol)</small>}
+        </div>
+      </details>
+      <button className="terminal-toggle" aria-expanded={open} aria-controls="ports"
+        aria-label="Terminal" onClick={() => setOpen(!open)}><Icon name="down" /></button>
+    </header>
+    <div id="ports" className="uart-container">
+      {channels.map(channel => <Transcript key={channel.name} channel={channel} />)}
+      {BOARD_UART_PORTS[board].map(index => <div key={index} hidden={!line || uart !== index}>
+        <UartRxInput label={"UART" + index} disabled={scenarioBusy}
+          onSend={data => pushUartRx(index, data)} />
+      </div>)}
+      <div className="terminal-screen" ref={screen} />
+    </div>
+  </section>;
 }

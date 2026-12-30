@@ -1,4 +1,4 @@
-import { chooseBoard, shareMenu, loadExample } from "./app";
+import { chooseBoard, shareMenu, loadExample, uartText } from "./app";
 import { existsSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -33,7 +33,7 @@ async function runToLink(page: Page) {
   await page.getByText("Ethernet", { exact: true }).click();
   await page.getByRole("button", { name: "Plug in cable" }).click();
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  const terminal = page.getByLabel("UART0 Output (output)");
+  const terminal = uartText(page);
   await expect(terminal).toHaveValue(/link up/, { timeout: 15000 });
   await expect(page.getByRole("cell", { name: /ARP who-has 192\.168\.1\.1/ }).first()).toBeVisible();
   await expect(page.getByRole("cell", { name: "broadcast" }).first()).toBeVisible();

@@ -23,7 +23,7 @@ test("Pico drive, recorded reset, and replay as scenario", async ({ page }) => {
   await expect(page.getByText(/Recorded inputs \(2\)/)).toBeVisible();
   await page.getByRole("button", { name: "Pause", exact: true }).click();
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Paused");
-  const uart0 = page.locator('textarea[aria-label="UART0 Output (output)"]');
+  const uart0 = uartText(page);
   const uartBefore = await uart0.inputValue();
   const gp4 = page.locator('.pico-board-labels [data-pin-label="GP4"]');
   const gp4Before = await gp4.getAttribute("data-gpio-active");

@@ -1,4 +1,4 @@
-import { chooseBoard, showTerminal, loadExample } from "./app";
+import { chooseBoard, showTerminal, loadExample, uartText, showLine } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 
@@ -28,7 +28,7 @@ test.describe("Blue Pill blink", () => {
 
   test("blinks and prints the banner again on NRST", async ({ page }) => {
     await page.getByRole("button", { name: "Run", exact: true }).click();
-    const uart = page.getByRole("textbox", { name: "UART0 Output (output)" });
+    const uart = uartText(page);
     await expect(uart).toHaveValue(/hello, blue pill/, { timeout: 15000 });
     const led = page.locator(".led-status-text");
     await expect(led).toContainText("PC13: ON", { timeout: 15000 });
@@ -37,11 +37,11 @@ test.describe("Blue Pill blink", () => {
     await expect(uart).toHaveValue(/hello, blue pill\s+hello, blue pill/);
   });
 
-  test("fits three open terminals at 390 px", async ({ page }) => {
+  test("switches between three terminals at 390 px", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await showTerminal(page);
     for (const port of [0, 1, 2]) {
-      await page.getByRole("button", { name: new RegExp(`^UART${port}`) }).click();
+      await showLine(page, port);
       await expect(page.getByLabel(`Send to UART${port}`)).toBeVisible();
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);

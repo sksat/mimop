@@ -1,4 +1,4 @@
-import { boardButton } from "./app";
+import { boardButton, uartText } from "./app";
 import { test, expect } from "@playwright/test";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -142,7 +142,7 @@ test("sample first run keeps focus and produces UART output", async ({ page }) =
   expect(await page.evaluate(() => document.activeElement?.tagName)).not.toBe("BODY");
   await page.getByRole("button", { name: "Run", exact: true }).click();
   if (page.viewportSize()!.width < 900) await page.getByRole("button", { name: "Terminal" }).click();
-  await expect(page.getByRole("textbox", { name: "UART0 Output (output)" }))
+  await expect(uartText(page))
     .toHaveValue(/port0 ready/, { timeout: 15000 });
   await page.getByRole("button", { name: "Pause" }).click();
   const reset = page.getByRole("button", { name: "Reset", exact: true });

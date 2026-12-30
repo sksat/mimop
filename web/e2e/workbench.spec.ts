@@ -1,5 +1,5 @@
+import { terminalScreen, loadExample, run, pause, uartText, boardButton, chooseBoard } from "./app";
 import { expect, test } from "@playwright/test";
-import { boardButton, chooseBoard, loadExample, run, pause, uartText } from "./app";
 
 test("Blink starts in one action with the open terminal", async ({ page }) => {
   await page.goto("/");
@@ -8,6 +8,9 @@ test("Blink starts in one action with the open terminal", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Pause" })).toBeFocused();
   await expect(page.getByRole("combobox", { name: "Speed" })).toHaveValue("1");
   await expect(page.locator(".dock")).toHaveCSS("width", "600px");
+  await expect(page.locator(".terminal-screen .xterm-cursor")).toBeVisible();
+  await expect(page.locator("#ports")).toHaveCSS("background-color", "rgb(21, 24, 29)");
+  await expect.poll(() => terminalScreen(page)).toBe("");
   await expect(page.getByRole("button", { name: "Terminal", exact: true })).toHaveAttribute("aria-expanded", "true");
 });
 
@@ -36,12 +39,14 @@ test("first UART output keeps the layout stable and tools preserve the last line
   await expect(terminal).toHaveAttribute("aria-expanded", "true");
   expect(await geometry()).toEqual(initial);
   await pause(page);
-  const bottom = () => uartText(page, 1).evaluate(el => el.getBoundingClientRect().bottom);
+  await page.getByRole("button", { name: "UART1" }).click();
+  await expect.poll(() => terminalScreen(page)).toContain("port1 ready");
+  const bottom = () => page.locator(".xterm-rows > div").last().evaluate(el => el.getBoundingClientRect().bottom);
   const before = await bottom();
   const cpu = page.getByRole("button", { name: "CPU", exact: true });
   await cpu.click();
   await expect(page.getByRole("tab", { name: "CPU" })).toBeVisible();
-  expect(await bottom()).toBe(before);
+  await expect.poll(bottom).toBe(before);
   await page.keyboard.press("Escape");
   await expect(cpu).toBeFocused();
   await terminal.click();
@@ -111,6 +116,7 @@ for (const width of [390, 899, 900, 1024, 1199, 1200, 1280, 1440]) {
     if (width < 900) {
       await expect(board).toBeHidden();
     } else {
+      await expect(page.locator(".terminal-size")).toHaveText(/^80 × /);
       await expect(board).toBeVisible();
       await expect(page.locator(".dock")).toHaveCSS("width", width < 1200 ? "548px" : "600px");
     }
@@ -171,4 +177,42 @@ test("board changes keep the toolbar, timeline and dock on every frame", async (
     return (window as Window & { finishCheck?: () => string[] }).finishCheck!();
   });
   expect(failures).toEqual([]);
+});
+
+test("direct UART keys run a Zephyr shell command and Tab can leave the terminal", async ({ page }) => {
+  await page.goto("/?board=nucleo-f411re");
+  await loadExample(page, "zephyr-nucleo-f411re-shell");
+  await run(page);
+  await expect.poll(() => terminalScreen(page), { timeout: 15000 }).toContain("uart:~$");
+  const input = page.getByLabel("UART0 terminal", { exact: true });
+  await page.locator(".terminal-screen").click();
+  await expect(input).toBeFocused();
+  await page.keyboard.type("kernel version");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => terminalScreen(page), { timeout: 15000 }).toContain("Zephyr version 4.5.1");
+  await page.keyboard.press("Control+m");
+  await page.keyboard.press("Tab");
+  await expect(input).toBeFocused();
+  await page.keyboard.press("Control+m");
+  await page.keyboard.press("Tab");
+  await expect(input).not.toBeFocused();
+});
+
+test("Zephyr philosophers updates six rows in place", async ({ page }) => {
+  await page.goto("/?board=nucleo-f411re");
+  await loadExample(page, "zephyr-nucleo-f411re-philosophers");
+  await run(page);
+  const states = async () => {
+    const text = await terminalScreen(page);
+    const lines = text.split("\n").filter(row => row.startsWith("Philosopher "));
+    if (lines.length !== 6 || !lines.every((row, i) => row.startsWith("Philosopher " + i + " "))) return "";
+    if (text.includes("\x1b") || /\[\d+;1H|\[2J/.test(text)) return "";
+    return lines.join("\n");
+  };
+  await expect.poll(states, { timeout: 15000 }).toContain("EATING");
+  const before = await states();
+  await expect.poll(async () => {
+    const after = await states();
+    return after.length > 0 && after !== before;
+  }, { timeout: 15000 }).toBe(true);
 });

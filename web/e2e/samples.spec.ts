@@ -1,4 +1,4 @@
-import { boardButton, chooseBoard, firmwareMenu, showTerminal, loadExample } from "./app";
+import { boardButton, chooseBoard, firmwareMenu, showTerminal, loadExample, uartText, showLine, terminalScreen } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -105,7 +105,7 @@ for (const board of [
           if (!sample.id.startsWith("embassy-")) {
             const banner = sample.id === "h743-blink" ? /clock400/
               : sample.id === "g071-blink" ? /Hello from G071/ : /Hello, Nucleo!/;
-            await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(banner, { timeout: 15000 });
+            await expect(uartText(page)).toHaveValue(banner, { timeout: 15000 });
           }
           const led = page.locator(".led-status-text").first();
           await expect(led).toContainText(/\bON\b/, { timeout: 15000 });
@@ -133,7 +133,7 @@ for (const board of [
         // their scenarios. Here they only have to boot.
         if (["scenario-s1", "scenario-s3", "scenario-uno"].includes(sample.id)) {
           await expect(
-            page.getByRole("textbox", { name: "UART0 Output (output)" }),
+            uartText(page),
           ).toHaveValue(/ready/, { timeout: 15000 });
         } else {
           await expect(status).toHaveText("Running");
@@ -142,37 +142,37 @@ for (const board of [
         const led = page.locator(".led-status-text");
         await expect(led).toContainText("PC13: ON");
         await showTerminal(page);
-        await page.getByRole("button", { name: /^UART0/ }).click();
+        await showLine(page);
         const input = page.getByRole("textbox", { name: "Send to UART0" });
         await input.fill("echo");
         await input.press("Enter");
-        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(/^echo/);
+        await expect(uartText(page)).toHaveValue(/^echo/);
         const a0 = page.locator('[data-pin-label="A0"]');
         await a0.click();
         await expect(a0).toHaveAttribute("aria-label", /driven high/);
         await a0.click();
         await expect(led).toContainText("PC13: OFF");
       } else if (sample.id === "h743-eth-ping") {
-        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(/ready/);
+        await expect(uartText(page)).toHaveValue(/ready/);
       } else if (sample.id === "h743-hello") {
-        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(/hello\s+0/);
+        await expect(uartText(page)).toHaveValue(/hello\s+0/);
       } else if (sample.id === "h743-uart-exti") {
         await expect(page.getByText("0 ticks", { exact: true })).toHaveCount(0);
         await page.locator(".pico-board-svg svg").getByRole("button", { name: "B1 (user button)" }).click();
-        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("B");
+        await expect(uartText(page)).toHaveValue("B");
         await expect(page.locator(".led-status-text").first()).toContainText("LD1: ON");
       } else if (sample.id === "g071-freertos") {
-        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("A\nB\nA\nB\nT\nA\nB\n", { timeout: 15000 });
+        await expect(uartText(page)).toHaveValue("A\nB\nA\nB\nT\nA\nB\n", { timeout: 15000 });
       } else if (sample.id === "l476-uart-exti") {
         await expect(page.getByText("0 ticks", { exact: true })).toHaveCount(0);
         await page.locator(".pico-board-svg svg").getByRole("button", { name: "B1 (user button)" }).click();
-        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("B1");
+        await expect(uartText(page)).toHaveValue("B1");
       } else if (sample.id === "nucleo-eeprom") {
-        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("!\n");
+        await expect(uartText(page)).toHaveValue("!\n");
       } else if (sample.id === "g071-uart-exti") {
         await expect(page.getByText("0 ticks", { exact: true })).toHaveCount(0);
         await page.locator(".pico-board-svg svg").getByRole("button", { name: "B1 (user button)" }).click();
-        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("10", { timeout: 15000 });
+        await expect(uartText(page)).toHaveValue("10", { timeout: 15000 });
       } else {
         const expected = sample.id.endsWith("-shell") ? /uart:~\$/
           : sample.id.endsWith("-philosophers") ? /EATING/
@@ -187,7 +187,7 @@ for (const board of [
             ? /hi/
             : /Hello/;
         await expect(
-          page.getByRole("textbox", { name: "UART0 Output (output)" }),
+          uartText(page),
         ).toHaveValue(expected, { timeout: 15000 });
         if (sample.id.endsWith("-uart-irq")) {
           const led = page.locator(".led-status-text");
@@ -195,14 +195,15 @@ for (const board of [
           await expect(led).toContainText(/\bOFF\b/, { timeout: 15000 });
         }
         if (sample.id.endsWith("-freertos")) {
+          await showLine(page);
           const input = page.getByRole("textbox", { name: "Send to UART0" });
           await input.fill("ok!");
           await input.press("Enter");
-          await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(/DONE/, { timeout: 15000 });
+          await expect(uartText(page)).toHaveValue(/DONE/, { timeout: 15000 });
         }
         if (sample.id === "rp2040-uart-echo") {
           await expect(
-            page.getByRole("textbox", { name: "UART1 Output (output)" }),
+            uartText(page, 1),
           ).toHaveValue(/port1 ready/, { timeout: 15000 });
         }
       }
@@ -214,13 +215,8 @@ for (const board of [
         `${sample.id}.elf`,
       );
       await showTerminal(page);
-      await expect(page.getByRole("button", { name: /UART0/ }))
-        .toHaveAttribute("aria-expanded", "false");
-      if (!sample.id.endsWith("blink")) {
-        await expect(page.getByRole("button", { name: /UART0/ })).toContainText("No output yet");
-        await page.getByRole("button", { name: /UART0/ }).click();
-        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("");
-      }
+      await expect(uartText(page)).toHaveValue("");
+      await expect.poll(() => terminalScreen(page)).toBe("");
     });
   }
 }

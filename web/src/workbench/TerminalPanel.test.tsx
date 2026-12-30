@@ -1,0 +1,81 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { TerminalSession } from "../terminal/session";
+import { TerminalPanel } from "./TerminalPanel";
+
+const dispose = vi.fn();
+vi.mock("../terminal/mount", () => ({
+  keyboardHelp: "Tab",
+  mountTerminal: vi.fn(() => ({ dispose, selection: () => "selected" })),
+}));
+
+it("mounts one empty screen and marks unread traffic even after an epoch change", () => {
+  const terminals = new TerminalSession();
+  const props = { terminals, board: "pico", scenarioBusy: false, mobileOpen: undefined,
+    pushUartRx: vi.fn(), rttAvailable: null } as const;
+  const { container, rerender, unmount } = render(<TerminalPanel {...props} />);
+  expect(container.querySelectorAll(".terminal-screen")).toHaveLength(1);
+  const other = screen.getByRole("button", { name: "UART1" });
+  act(() => {
+    terminals.reset(1);
+    terminals.uart[1].append("new");
+  });
+  expect(other).toHaveAttribute("data-unread", "true");
+  expect(dispose).toHaveBeenCalledTimes(1);
+  fireEvent.click(other);
+  expect(dispose).toHaveBeenCalledTimes(2);
+  expect(other).toHaveAttribute("data-unread", "false");
+  fireEvent.click(screen.getByRole("button", { name: "Send line" }));
+  const input = screen.getByLabelText("Send to UART1");
+  fireEvent.change(input, { target: { value: "draft" } });
+  const toggle = screen.getByRole("button", { name: "Terminal" });
+  fireEvent.click(toggle);
+  fireEvent.click(toggle);
+  expect(input).toHaveValue("draft");
+  rerender(<TerminalPanel {...props} scenarioBusy />);
+  expect(input).toBeDisabled();
+  expect(screen.getByText("Scenario")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Terminal actions" }));
+  dispose.mockClear();
+  fireEvent.click(screen.getByText("Clear"));
+  expect(dispose).toHaveBeenCalledTimes(1);
+  expect(terminals.uart[1].position).toBe(0);
+  expect(terminals.uart[1].snapshot().epoch).toBe(1);
+  unmount();
+  expect(dispose).toHaveBeenCalled();
+});
+
+it("keeps the bounded log across phone tabs and copies only the selection", async () => {
+  const terminals = new TerminalSession();
+  const props = { terminals, board: "arduino-uno", scenarioBusy: false,
+    pushUartRx: vi.fn(), rttAvailable: false } as const;
+  const { rerender } = render(<TerminalPanel {...props} mobileOpen={false} />);
+  const output = terminals.uart[0];
+  act(() => output.append("x".repeat(output.limit + 1)));
+  const log = screen.getByLabelText<HTMLTextAreaElement>("UART0 output");
+  expect(log.readOnly).toBe(true);
+  await vi.waitFor(() => expect(log.value).toBe("...(truncated)\n" + "x".repeat(output.limit)));
+  rerender(<TerminalPanel {...props} mobileOpen />);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  try {
+    fireEvent.click(screen.getByRole("button", { name: "Terminal actions" }));
+    fireEvent.click(screen.getByText("Copy"));
+    expect(writeText).toHaveBeenCalledWith("selected");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("marks the first decoded line unread and keeps defmt read-only", () => {
+  const terminals = new TerminalSession();
+  render(<TerminalPanel terminals={terminals} board="pico" scenarioBusy={false}
+    pushUartRx={vi.fn()} rttAvailable />);
+  act(() => terminals.defmt.append("formatted\n"));
+  const channel = screen.getByRole("button", { name: "defmt" });
+  expect(channel).toHaveAttribute("data-unread", "true");
+  fireEvent.click(channel);
+  expect(channel).toHaveAttribute("data-unread", "false");
+  expect(screen.queryByRole("button", { name: "Send line" })).toBeNull();
+  expect(screen.getByLabelText("defmt output")).toHaveValue("formatted\n");
+});

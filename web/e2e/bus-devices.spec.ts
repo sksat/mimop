@@ -1,4 +1,4 @@
-import { chooseBoard, shareMenu, connections, loadExample } from "./app";
+import { chooseBoard, shareMenu, connections, loadExample, uartText } from "./app";
 import { existsSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
@@ -135,7 +135,7 @@ test.describe("F411RE EEPROM sample", () => {
       await expect(restored.locator("code")).toHaveText(eeprom);
       await expect(opened.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
       await opened.getByRole("button", { name: "Run", exact: true }).click();
-      await expect(opened.getByRole("textbox", { name: "UART0 Output (output)" }))
+      await expect(uartText(opened))
         .toHaveValue("*\n", { timeout: 15000 });
       await connections(opened);
       await expect(restored.getByText("routed", { exact: true })).toBeVisible();
@@ -162,7 +162,7 @@ test.describe("F411RE EEPROM sample", () => {
       }
       await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
       await page.getByRole("button", { name: "Run", exact: true }).click();
-      await expect(page.getByRole("textbox", { name: "UART0 Output (output)" }))
+      await expect(uartText(page))
         .toHaveValue(source === "no device" ? "!\n" : "*\n", { timeout: 15000 });
       if (source !== "no device") {
         await connections(page);

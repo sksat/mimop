@@ -1,4 +1,4 @@
-import { boardButton, openFile, firmwareMenu } from "./app";
+import { boardButton, openFile, firmwareMenu, uartText } from "./app";
 import { test, expect } from "@playwright/test";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -65,9 +65,8 @@ test.describe("XIAO RP2040 Emulator", () => {
 
     await page.getByRole("button", { name: "Run", exact: true }).click();
 
-    // UI-7 added an RX input textbox — target the output textarea by its accessible name.
-    const textarea = page.getByRole("textbox", { name: "UART0 Output (output)" });
-    await expect(textarea).toHaveValue(/hello/, { timeout: 5000 });
+    const output = uartText(page);
+    await expect(output).toHaveValue(/hello/, { timeout: 5000 });
   });
 
   test("loading new ELF resets state", async ({ page }) => {
@@ -79,7 +78,7 @@ test.describe("XIAO RP2040 Emulator", () => {
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
     await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(
-      page.getByRole("textbox", { name: "UART0 Output (output)" })
+      uartText(page)
     ).toHaveValue(/hello/, {
       timeout: 5000,
     });

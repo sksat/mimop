@@ -1,4 +1,4 @@
-import { chooseBoard, loadExample } from "./app";
+import { chooseBoard, loadExample, uartText } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 
@@ -22,7 +22,7 @@ for (const [board, sample, banner, led] of [
 
     test("prints the UART banner and checks board IO", async ({ page }) => {
       await page.getByRole("button", { name: "Run", exact: true }).click();
-      await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue(banner, { timeout: 15000 });
+      await expect(uartText(page)).toHaveValue(banner, { timeout: 15000 });
       if (board === "nucleo-l476rg") {
         await page.getByRole("button", { name: "Pause", exact: true }).click();
         await loadExample(page, "l476-uart-exti");
@@ -30,7 +30,7 @@ for (const [board, sample, banner, led] of [
         await page.getByRole("button", { name: "Run", exact: true }).click();
         await expect(page.getByText("0 ticks", { exact: true })).toHaveCount(0);
         await page.getByRole("button", { name: "B1 (user button)" }).click();
-        await expect(page.getByRole("textbox", { name: "UART0 Output (output)" })).toHaveValue("B1");
+        await expect(uartText(page)).toHaveValue("B1");
         return;
       }
       const status = page.locator(".led-status-text");

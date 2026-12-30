@@ -1,5 +1,4 @@
-import { showTerminal } from "./app";
-import { openFile, run, pause } from "./app";
+import { uartText, showTerminal, openFile, run, pause } from "./app";
 import { test, expect } from "@playwright/test";
 import path from "path";
 import fs from "fs";
@@ -39,7 +38,7 @@ test.describe("RTT/defmt browser integration", () => {
 
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
     await showTerminal(page);
-    await page.getByText("Port info").click();
+    await page.getByRole("button", { name: "Terminal actions" }).click();
     await expect(page.getByText("RTT: not used by this firmware (no _SEGGER_RTT symbol)")).toBeVisible();
     await expect(page.getByRole("status").filter({ hasText: "RTT" })).toHaveCount(0);
 
@@ -59,7 +58,7 @@ test.describe("RTT/defmt browser integration", () => {
     await openFile(page, path.join(FIRMWARE_DIR, "bare_blink.elf"));
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
     await showTerminal(page);
-    await page.getByText("Port info").click();
+    await page.getByRole("button", { name: "Terminal actions" }).click();
     await expect(page.getByText(/RTT: not used by this firmware/)).toBeVisible();
 
     // Now load defmt firmware — capability note should disappear
@@ -80,9 +79,10 @@ test.describe("RTT/defmt browser integration", () => {
     await expect(page.getByRole("button", { name: /^defmt$/ })).toBeVisible({
       timeout: 10000,
     });
-    const rttTextarea = page.getByRole("textbox", { name: "defmt Output (output)" });
-    await expect(rttTextarea).toHaveValue(/Hello defmt!/, { timeout: 10000 });
-    await expect(rttTextarea).toHaveValue(/answer = 42/, { timeout: 10000 });
+    await page.getByRole("button", { name: "defmt", exact: true }).click();
+    const output = uartText(page, "defmt");
+    await expect(output).toHaveValue(/Hello defmt!/, { timeout: 10000 });
+    await expect(output).toHaveValue(/answer = 42/, { timeout: 10000 });
   });
 
   test("raw RTT firmware shows output in RTT panel", async ({ page }) => {
@@ -94,8 +94,9 @@ test.describe("RTT/defmt browser integration", () => {
 
     // RTT Output panel should appear with raw text
     await expect(page.getByRole("button", { name: /^RTT$/ })).toBeVisible({ timeout: 10000 });
-    const rttTextarea = page.getByRole("textbox", { name: "RTT Output (output)" });
-    await expect(rttTextarea).toHaveValue(/Hello RTT!/, { timeout: 10000 });
+    await page.getByRole("button", { name: "RTT", exact: true }).click();
+    const output = uartText(page, "RTT");
+    await expect(output).toHaveValue(/Hello RTT!/, { timeout: 10000 });
   });
 
   test("reloading firmware clears RTT output", async ({ page }) => {
@@ -119,7 +120,7 @@ test.describe("RTT/defmt browser integration", () => {
     ).not.toBeVisible();
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
     await showTerminal(page);
-    await page.getByText("Port info").click();
+    await page.getByRole("button", { name: "Terminal actions" }).click();
     await expect(page.getByText(/RTT: not used by this firmware/)).toBeVisible();
   });
 });
