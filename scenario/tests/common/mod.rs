@@ -25,6 +25,8 @@ pub fn pico() -> PicoSystem {
         .sram_mut()
         .load(pc + 24, &(1u32 << 25).to_le_bytes());
     board.soc_mut().core0.cpu.pc = pc;
+    let gpio25_ctrl = 0x4001_4000 + 25 * 8 + 4;
+    board.soc_mut().periph.io_bank0.write(gpio25_ctrl, 5); // FUNCSEL = SIO
     board
 }
 #[allow(dead_code)]

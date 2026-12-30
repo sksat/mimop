@@ -28,8 +28,8 @@ fn unsupported_fault_kinds_are_absent_from_board_type() {
         .split("};")
         .next()
         .unwrap();
-    assert!(!board.contains("watchdogReset"));
     assert!(!board.contains("dmaBusError"));
+    assert!(board.contains("watchdogReset"));
     assert!(board.contains("\"noise\""));
 }
 #[test]

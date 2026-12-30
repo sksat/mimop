@@ -126,7 +126,7 @@ fn scenario_fault_requests_are_recorded_and_rejected_by_capability() {
             seed: 1,
             limit_ticks: Some(100),
         },
-        "export default function(s) { s.fault.watchdogReset(); }",
+        "export default function(s) { s.fault.dmaBusError(0, 'read'); }",
         "unsupported.ts",
     )
     .unwrap();
