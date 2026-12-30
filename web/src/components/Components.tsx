@@ -24,7 +24,7 @@ function DraftForm({ draft, board, specs, disabled, onChange }: AddProps & { dra
   const [values, setValues] = useState(draft.values);
   const set = (id: string, value: string) => setValues({ ...values, [id]: value });
   const spec = draftSpec(draft, values, board);
-  const problem = draftError(draft, values) ?? componentLimitError(specs, spec) ??
+  const problem = draftError(draft, values, board) ?? componentLimitError(specs, spec) ??
     (addComponent(specs, spec) === specs ? "This component is already connected." : undefined);
   return <form className="component-form" onSubmit={event => {
     event.preventDefault();

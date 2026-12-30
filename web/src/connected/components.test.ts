@@ -7,7 +7,7 @@ import type { Board } from "../wasm";
 
 function add(id: ComponentId, board: Board, specs: string[]) {
   const draft = draftComponent(componentKinds(board).find(kind => kind.id === id)!, board, specs, () => true);
-  return { spec: draftSpec(draft, draft.values, board), error: draftError(draft, draft.values) };
+  return { spec: draftSpec(draft, draft.values, board), error: draftError(draft, draft.values, board) };
 }
 
 it("offers the usual wiring first", () => {
@@ -67,5 +67,23 @@ describe("a second component", () => {
   it("asks for pins when none are free", () => {
     const all = headerPins("xiao-rp2040").map(({ name }, i) => `button,pin=${name},name=N${i}`);
     expect(add("button", "xiao-rp2040", all).error).toBe("Choose a pin for PIN.");
+  });
+});
+
+describe("pins that the user chooses", () => {
+  function choose(id: ComponentId, board: Board, pins: Record<string, string>) {
+    const draft = draftComponent(componentKinds(board).find(kind => kind.id === id)!, board, [], () => true);
+    const values = { ...draft.values, ...pins };
+    return { spec: draftSpec(draft, values, board), error: draftError(draft, values, board) };
+  }
+
+  it("have to belong to one SPI block on RP boards", () => {
+    expect(choose("w25q16", "pico", { mosi: "GP11" }).error).toContain("different SPI blocks");
+    expect(choose("w25q16", "pico", { sck: "GP10", mosi: "GP11", miso: "GP8" }).error).toBeUndefined();
+  });
+
+  it("decide the controller on boards where the proposed pins reach two", () => {
+    expect(choose("w25q16", "nucleo-h743zi2", { cs: "PD14" }).spec).toMatch(/,cs=PD14,spi=1$/);
+    expect(choose("w25q16", "nucleo-h743zi2", { sck: "PC10", mosi: "PC12", miso: "PC11" }).spec).not.toContain("spi=");
   });
 });

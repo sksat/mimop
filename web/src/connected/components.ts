@@ -145,15 +145,22 @@ export function draftSpec({ kind }: Draft, values: Record<string, string>, board
   const fields = kind.signals.map(signal => `${signal}=${values[signal]}`);
   if (kind.options.includes(NAME)) fields.push(`name=${values.name}`);
   if (values.active === "high") fields.push("active=high");
-  // Some pins of these boards reach two controllers.
+  // The pins of the example reach two controllers. For others the emulator finds the controller.
   const example = fieldsOf(componentExamples(board).find(spec => kindOf(spec) === kind) ?? "").fields;
-  for (const key of ["spi", "i2c"]) if (example.has(key)) fields.push(`${key}=${example.get(key)}`);
+  const unchanged = kind.signals.every(signal => !BUS.has(signal) || values[signal] === example.get(signal));
+  for (const key of ["spi", "i2c"]) if (unchanged && example.has(key)) fields.push(`${key}=${example.get(key)}`);
   return [head, ...fields].join(",");
 }
 
-export function draftError({ kind }: Draft, values: Record<string, string>) {
+export function draftError({ kind }: Draft, values: Record<string, string>, board: Board) {
   const missing = kind.signals.filter(signal => !values[signal]);
   if (missing.length) return `Choose a pin for ${missing.map(signal => signal.toUpperCase()).join(", ")}.`;
   if (new Set(kind.signals.map(signal => values[signal])).size < kind.signals.length) return "Each signal needs a pin of its own.";
+  if (isRp(board)) {
+    const lines = kind.signals.filter(signal => ["sck", "mosi", "miso"].includes(signal));
+    if (new Set(lines.map(signal => rpBlock(signal, Number(values[signal].slice(2))))).size > 1) {
+      return `${lines.map(signal => `${signal.toUpperCase()} ${values[signal]}`).join(", ")}: these pins belong to different SPI blocks.`;
+    }
+  }
   if (kind.options.includes(NAME) && !/^[A-Za-z0-9_-]{1,16}$/.test(values.name)) return "The name can have up to 16 letters, digits, _ and -.";
 }
