@@ -12,7 +12,7 @@ mimop をリリースする手順と、リリースと Web 版の deploy で動�
 
 `release.yml` は手動実行 (workflow_dispatch) もできる。手動実行はリハーサルで、検査と 4 platform のビルドだけを行い、GitHub Release は作らない。
 
-crates.io への publish は GitHub Actions では行わず、maintainer が手元で `scripts/release.py publish` を実行する。
+crates.io と npm への publish は GitHub Actions では行わず、maintainer が手元で実行する。
 
 ## publish する crate と順序
 
@@ -78,6 +78,12 @@ crates.io は publish の回数を制限している。
 
 token は `cargo login` で登録する。必要な scope は `publish-update` で、crate を足すリリースでは `publish-new` も要る。
 
+## npm への publish
+
+ボードと部品の表示 `@sksat/mimop-component-view` (`web/packages/component-view/`) を npm で配布する。version は crate と同じにする。
+
+`npm publish` ではなく `pnpm publish` を使う。公開する入口は `package.json` の `publishConfig.exports` にあり、pnpm だけがこれを `exports` に反映する。`npm publish` では、package に入っていない `src/` を指したまま公開される。
+
 ## 各リリースの手順
 
 `X.Y.Z` は新しい version。
@@ -92,6 +98,7 @@ token は `cargo login` で登録する。必要な scope は `publish-update` �
   grep -rl "version = \"$old\"" --include=Cargo.toml . | grep -v '^./examples/' \
     | xargs sed -i "s/\(mimop[-a-z0-9]* = { path = [^}]*version = \"\)$old\"/\1$new\"/"
   cargo update --workspace
+  sed -i "s/^  \"version\": \"$old\"/  \"version\": \"$new\"/" web/package.json web/packages/component-view/package.json
   python3 scripts/release.py version   # X.Y.Z が 1 つだけ表示されること
   ```
 
@@ -146,17 +153,30 @@ token は `cargo login` で登録する。必要な scope は `publish-update` �
 
   新しい crate が多いリリースでは、`--before mimop-cli` を付けて先にほかの crate を出しておくと、公開日に `mimop-cli` をすぐ出せる。先に出した crate も取り消せないので、tag を打った後に始める。
 
-### 4. 失敗したとき
+### 4. npm への publish
+
+- [ ] tag の commit で、内容を確認してから publish する。
+
+  ```sh
+  npm login   # @sksat に publish できるアカウント
+  cd web && pnpm install --frozen-lockfile
+  cd packages/component-view
+  pnpm pack --dry-run          # dist/、LICENSE、NOTICE.md、README.md、package.json だけが入ること
+  pnpm publish
+  ```
+
+### 5. 失敗したとき
 
 - `verify` / `build` で失敗した場合: 何も公開されていない。原因を直して tag を付け直す (`git push --delete origin vX.Y.Z` してから打ち直す)。
 - publish が途中で失敗した場合: crates.io の version は取り消せないので tag は付け直さない。通信や回数制限が原因なら、同じコマンドで続きから publish する。code の修正が要るなら、次の version を出す。
 
-### 5. リリース後の確認
+### 6. リリース後の確認
 
 - [ ] crates.io ですべての crate が新しい version になっている (`python3 scripts/release.py publish` を `--execute` なしで実行すると、全 crate が `skip` と表示される)。
 - [ ] docs.rs で各 crate の document build が成功している (`https://docs.rs/crate/mimop/X.Y.Z/builds` など)。
 - [ ] 対応環境で `cargo binstall mimop-cli` (cargo-binstall 1.21 以降) が GitHub Release からインストールし、`mimop --version` が `mimop X.Y.Z` を表示する。`mimop --license-notice` に clap と react の表示がある。
 - [ ] 素の環境で `cargo install mimop-cli --locked` が通り、`mimop --version` が `mimop X.Y.Z` を表示する。
+- [ ] <https://www.npmjs.com/package/@sksat/mimop-component-view> が `X.Y.Z` を表示する。
 - [ ] GitHub Release の archive を 1 つ download し、`sha256sum -c SHA256SUMS --ignore-missing` が通り、展開した `mimop --version` が動く。展開したディレクトリで `./mimop --license-notice | cmp THIRD-PARTY-LICENSES.txt -` が通る。
 - [ ] <https://mimop.dev> で board を選び、firmware (例: README の Quick start でビルドする `rp2040-rtt-hello`、または `soc/rp2040/tests/firmware/blink_simple.elf`) を load して動く。header の "Licenses" link が `THIRD-PARTY-LICENSES.txt` を開く。
 - [ ] README の badge が正しく表示される。

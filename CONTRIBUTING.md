@@ -28,14 +28,14 @@ for the architecture and lists the remaining work per phase in §14.
 
 | Directory | Crates |
 |---|---|
-| `mimop/src/` | Scheduler, bus and board interfaces that all chips share |
+| `mimop/` | The Rust library: scheduler, bus and board interfaces, components, recordings, Rust scenarios, project files |
+| `cli/` | The `mimop` command, the list of boards, the bridge to the browser client |
+| `scenario-ts/` | TypeScript scenarios |
+| `coverage/`, `debug/` | Coverage and profiles, the GDB server and the emulated debug probe |
+| `cpu/` | Arm Cortex-M and RISC-V cores |
 | `soc/` | One emulator per chip, plus what the RP and STM32 families share |
 | `board/` | One crate per board: wiring, LEDs, buttons |
-| `mimop/src/components/` | External components and pin connections |
-| `mimop/src/record/`, `coverage/`, `mimop/src/scenario/`, `scenario-ts/` | Timed inputs and recordings, coverage and profiles, Rust and TypeScript scenarios |
-| `mimop/` | The Rust library and project loader |
-| `cli/` | The `mimop` command, board registry and web bridge |
-| `web/` | The browser version; `web/bindings/` is its WebAssembly crate |
+| `web/` | The browser client; `web/bindings/` is its WebAssembly crate |
 | `testkit/`, `perf/` | Test helpers, performance measurements |
 
 Third-party sources are git submodules in `third_party/`. Initialise only what you
