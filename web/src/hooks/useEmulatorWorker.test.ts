@@ -109,6 +109,7 @@ describe("useEmulatorWorker", () => {
   });
   it("keeps a GPIO drive pending until its matching acknowledgment or rejection", () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "init_done", sysClkHz: 125000000, inputs: emptyInputs });
     act(() => result.current.sendBoardInput({ kind: "gpio", pin: 3, level: "high" }));
     expect(result.current.pendingDrives.get(3)).toBe("high");
     act(() => result.current.sendBoardInput({ kind: "gpio", pin: 3, level: "high" }));
@@ -569,6 +570,7 @@ describe("useEmulatorWorker", () => {
 
   it("hands a file read to snapshot restore without requiring firmware", async () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
+    simulateEvent({ type: "init_done", sysClkHz: 125000000, inputs: emptyInputs });
     act(() => { expect(result.current.beginFileRead()).toBe(true); });
     let restore!: Promise<unknown>;
     act(() => {
