@@ -78,6 +78,7 @@ pub struct Qmi {
     xip_ctrl: u32,
     stream_addr: u32,
     stream_ctr: u32,
+    stream_fifo: std::collections::VecDeque<u32>,
     parked_flash: Option<FlatMemory>,
     read_path: ReadPath,
     cache_ram: FlatMemory,
@@ -106,6 +107,7 @@ impl Default for Qmi {
             xip_ctrl: 0x83,
             stream_addr: 0,
             stream_ctr: 0,
+            stream_fifo: Default::default(),
             parked_flash: None,
             read_path: ReadPath::Plain,
             cache_ram: FlatMemory::new(0x13ff_c000, 0x4000, false),
@@ -115,6 +117,9 @@ impl Default for Qmi {
 
 impl Qmi {
     pub(crate) fn validate_restored(&self, bus: &SimpleBus) -> Result<(), String> {
+        if self.stream_fifo.len() > 2 {
+            return Err("invalid XIP stream FIFO".into());
+        }
         if self.rx.len() > 4 || self.tx.len() > 4 {
             return Err("QMI direct FIFO level exceeds four entries".into());
         }
@@ -328,7 +333,12 @@ impl Qmi {
     }
 
     pub fn write_xip_ctrl_mapped(&mut self, bus: &mut SimpleBus, offset: u32, value: u32) {
-        self.write_xip_ctrl(offset, value, &mut []);
+        if let Some(mut flash) = self.parked_flash.take() {
+            self.write_xip_ctrl(offset, value, flash.as_mut_slice());
+            self.parked_flash = Some(flash);
+        } else {
+            self.write_xip_ctrl(offset, value, bus.xip_mut().as_mut_slice());
+        }
         self.sync_xip(bus);
     }
 
@@ -346,31 +356,32 @@ impl Qmi {
     }
 
     pub fn stream_ready(&self) -> bool {
-        self.stream_ctr != 0
+        !self.stream_fifo.is_empty()
+    }
+    fn refill(&mut self, storage: &mut [u8]) {
+        while self.stream_ctr != 0 && self.stream_fifo.len() < 2 {
+            let bytes = self.xip_read::<4>(self.stream_addr, storage);
+            self.stream_fifo.push_back(u32::from_le_bytes(bytes));
+            self.stream_addr = self.stream_addr.wrapping_add(4);
+            self.stream_ctr -= 1;
+        }
     }
     pub fn read_xip_ctrl(&mut self, offset: u32, storage: &mut [u8]) -> u32 {
         match offset {
             0 => self.xip_ctrl,
-            8 => {
-                if self.stream_ctr == 0 {
-                    2
-                } else {
-                    0
-                }
-            }
+            8 => [2, 0, 4][self.stream_fifo.len()],
             0x14 => self.stream_addr,
             0x18 => self.stream_ctr,
-            0x1c if self.stream_ctr != 0 => {
-                let bytes = self.xip_read::<4>(self.stream_addr, storage);
-                self.stream_addr = self.stream_addr.wrapping_add(4);
-                self.stream_ctr -= 1;
-                u32::from_le_bytes(bytes)
+            0x1c => {
+                let v = self.stream_fifo.pop_front().unwrap_or(0);
+                self.refill(storage);
+                v
             }
             _ => 0,
         }
     }
 
-    pub fn write_xip_ctrl(&mut self, offset: u32, value: u32, _storage: &mut [u8]) {
+    pub fn write_xip_ctrl(&mut self, offset: u32, value: u32, storage: &mut [u8]) {
         match offset {
             0 => {
                 self.xip_ctrl = value & 0xffb;
@@ -378,7 +389,10 @@ impl Qmi {
                 self.refresh_read_path();
             }
             0x14 => self.stream_addr = value & !3,
-            0x18 => self.stream_ctr = value & 0x003f_ffff,
+            0x18 => {
+                self.stream_ctr = value & 0x003f_ffff;
+                self.refill(storage);
+            }
             _ => {}
         }
     }
@@ -801,9 +815,15 @@ mod tests {
         assert_eq!(q.read_xip_ctrl(0, &mut data), 0x83);
         assert_eq!(q.read_xip_ctrl(8, &mut data), 2);
         q.write_xip_ctrl(0x14, 0, &mut data);
-        q.write_xip_ctrl(0x18, 1, &mut data);
+        q.write_xip_ctrl(0x18, 3, &mut data);
+        assert_eq!(q.read_xip_ctrl(8, &mut data), 4);
+        assert_eq!(q.read_xip_ctrl(0x18, &mut data), 1);
+        q.write_xip_ctrl(0x18, 0, &mut data);
+        assert!(q.stream_ready());
         assert_eq!(q.read_xip_ctrl(0x1c, &mut data), 0x0403_0201);
         assert_eq!(q.read_xip_ctrl(0x18, &mut data), 0);
+        assert_eq!(q.read_xip_ctrl(0x1c, &mut data), u32::MAX);
+        assert!(!q.stream_ready());
         q.write_xip_ctrl(0, 0x8b, &mut data);
         assert_eq!(q.read_path(), ReadPath::Slow);
         assert_eq!(q.xip_read::<4>(0, &mut data), [0xff; 4]);

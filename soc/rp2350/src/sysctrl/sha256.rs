@@ -94,7 +94,7 @@ impl Sha256 {
         self.csr &= !4;
         if self.block.len() == 64 {
             if self.csr & 0x1000 == 0 {
-                for w in self.block.chunks_exact_mut(4) {
+                for w in self.block.as_chunks_mut::<4>().0 {
                     w.reverse();
                 }
             }
