@@ -6,7 +6,7 @@
 
 mod qspi;
 pub use qspi::{QspiIo, QspiSource};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// FUNCSEL values used by the emulator:
 /// - 5 = SIO (default after reset)
@@ -40,8 +40,7 @@ pub struct IoBank0 {
     irq: GpioIrq,
     pub pads: crate::pads::PadBank,
     /// Generic readback for non-FUNCSEL registers.
-    #[serde(with = "mimop::state::sorted_u32_map")]
-    registers: HashMap<u32, u32>,
+    registers: BTreeMap<u32, u32>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -286,7 +285,7 @@ impl IoBank0 {
     pub fn new(base: u32, pin_count: usize) -> Self {
         // Reset value: FUNCSEL = 0x1F (null) for all pins.
         // Pre-populate GPIOx_CTRL registers so read-modify-write sees correct reset state.
-        let mut registers = HashMap::new();
+        let mut registers = BTreeMap::new();
         for pin in 0..pin_count as u32 {
             let ctrl_offset = 0x004 + pin * 8;
             registers.insert(ctrl_offset, 0x1F);
