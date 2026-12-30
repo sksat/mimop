@@ -36,7 +36,7 @@ impl<
         ctx: &(),
         addr: u32,
     ) -> Option<u16> {
-        use mimop_core::bus::BusAccessor;
+        use mimop::bus::BusAccessor;
         bus.fetch16_fast(ctx, addr)
     }
 }
@@ -58,7 +58,7 @@ mod tests {
         let mut cpu = CpuBus::new(&mut bus, &mut scs, true);
         sram::check(&mut cpu, m::DTCM_BASE, 128 * 1024);
         sram::check(&mut cpu, m::AXI_SRAM_BASE, 512 * 1024);
-        use mimop_core::bus::BusAccessor;
+        use mimop::bus::BusAccessor;
         use mimop_cortex_m::v7m::cpu_bus::CpuView;
         let mut cpu = CpuView::<_, false, _>::new(&mut bus, &mut scs, true);
         assert!(!cpu.write_words_fast(&(), m::AXI_SRAM_BASE, &[1, 2]));

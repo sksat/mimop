@@ -1,8 +1,8 @@
 mod fabric;
 #[cfg(test)]
 mod tests;
-use mimop_core::arm::core_debug::{self, DcrsrAction};
-use mimop_core::debug::DebugTarget;
+use mimop::arm::core_debug::{self, DcrsrAction};
+use mimop::debug::DebugTarget;
 
 use crate::core_debug::Rp2040FpbUnit;
 use crate::system::Rp2040System;

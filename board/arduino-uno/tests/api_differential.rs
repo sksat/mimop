@@ -1,7 +1,7 @@
+use mimop::board::Board;
+use mimop::board_io::{BoardInput, BoardSignals};
+use mimop::state::SaveState;
 use mimop_arduino_uno::ArduinoUno;
-use mimop_core::board::Board;
-use mimop_core::board_io::{BoardInput, BoardSignals};
-use mimop_core::state::SaveState;
 use mimop_testkit::board_diff::{self, Config, Op};
 use proptest::prelude::*;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,7 +15,7 @@ enum Ext {
     ArmWatchdog { wdp_cycles: u32, interrupt: bool },
 }
 
-fn ext(b: &mut ArduinoUno, op: &Ext, _: &mut Vec<mimop_core::debug::BreakpointId>, fast: bool) {
+fn ext(b: &mut ArduinoUno, op: &Ext, _: &mut Vec<mimop::debug::BreakpointId>, fast: bool) {
     match *op {
         Ext::Int0(high) => {
             b.drive_gpio(17, Some(high)).unwrap();

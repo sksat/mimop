@@ -3,7 +3,7 @@
 use super::{
     IC_DATA_CMD, MmioRegion, Peripherals, SPI_DR_OFFSET, WriteKind, i2c_offset_has_read_side_effect,
 };
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_rp_common::{dw_apb_i2c::I2c, pl022::Spi};
 
 impl Peripherals {

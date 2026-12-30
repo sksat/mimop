@@ -1,5 +1,5 @@
 use super::*;
-use mimop_core::{bus::BusAccessor, state::SaveState, time::Tick};
+use mimop::{bus::BusAccessor, state::SaveState, time::Tick};
 
 const MEM: u32 = 0x2000_0000;
 const START: u64 = 400;

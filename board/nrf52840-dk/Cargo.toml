@@ -13,7 +13,7 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
-mimop-core = { path = "../../core", version = "0.1.0" }
+mimop = { path = "../../mimop", version = "0.1.0" }
 mimop-nrf52840 = { path = "../../soc/nrf52840", version = "0.1.0" }
 [dev-dependencies]
 mimop-testkit = { path = "../../testkit" }

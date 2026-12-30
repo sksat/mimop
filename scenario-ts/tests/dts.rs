@@ -83,7 +83,7 @@ fn declarations_are_stable_and_include_board_maps() {
     assert!(!a.contains("bootsel"));
 }
 
-#[path = "../../scenario/tests/common/fake.rs"]
+#[path = "../../mimop/tests/common/fake.rs"]
 mod fake;
 
 #[test]

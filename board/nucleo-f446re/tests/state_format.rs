@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::Board as BoardTrait,
     board_io::BoardInput,
     state::{SaveState, firmware_fingerprint, state_payload_bytes},

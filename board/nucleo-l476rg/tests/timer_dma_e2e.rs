@@ -1,6 +1,4 @@
-use mimop_core::{
-    board::Board as BoardTrait, board_io::BoardSignals, state::SaveState, time::Tick,
-};
+use mimop::{board::Board as BoardTrait, board_io::BoardSignals, state::SaveState, time::Tick};
 use mimop_nucleo_l476rg::NucleoL476rg as Board;
 use mimop_testkit::firmware::build_l476_asm;
 

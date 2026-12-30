@@ -4,17 +4,22 @@ use std::path::PathBuf;
 
 use crate::limit::{Limit, position};
 use clap::{Args, ValueEnum};
+use mimop::board::Board as BoardTrait;
+use mimop::board::Registers;
+use mimop::board::{FaultPolicy, LockupReport, MmioPolicy, OpLimitPolicy};
+use mimop::board_io::{BoardInput, BoardSignals};
+use mimop::components::component::ComponentSpec;
+use mimop::hex as ihex_parser;
+use mimop::profile::ProfileCounters;
+use mimop::record::input::{Action, At, InputEvent, InputScript, Level, PinRef};
+use mimop::record::replay::{InputSchedule, apply};
+use mimop::record::session::{Session, SessionOptions};
+use mimop::record::vcd::reader::VcdCapture;
+use mimop::record::{signal, stimulus};
+use mimop::state::SaveState;
+use mimop::time::Tick;
 use mimop_arduino_uno::ArduinoUno;
 use mimop_blue_pill::BluePill;
-use mimop_components::component::ComponentSpec;
-use mimop_core::board::Board as BoardTrait;
-use mimop_core::board::Registers;
-use mimop_core::board::{FaultPolicy, LockupReport, MmioPolicy, OpLimitPolicy};
-use mimop_core::board_io::{BoardInput, BoardSignals};
-use mimop_core::hex as ihex_parser;
-use mimop_core::profile::ProfileCounters;
-use mimop_core::state::SaveState;
-use mimop_core::time::Tick;
 use mimop_coverage::{Collector, FirmwareInfo, folded, json, lcov, report};
 use mimop_nucleo_f411re::NucleoF411re;
 use mimop_nucleo_f446re::NucleoF446re;
@@ -24,11 +29,6 @@ use mimop_nucleo_h753zi::NucleoH753zi;
 use mimop_nucleo_l476rg::NucleoL476rg;
 use mimop_pico::Pico;
 use mimop_pico2::Pico2;
-use mimop_record::input::{Action, At, InputEvent, InputScript, Level, PinRef};
-use mimop_record::replay::{InputSchedule, apply};
-use mimop_record::session::{Session, SessionOptions};
-use mimop_record::vcd::reader::VcdCapture;
-use mimop_record::{signal, stimulus};
 use mimop_rp2040::bootrom::{BootMode, BootRom, BootRomError, ROM_SIZE};
 use mimop_rp2040::system::Rp2040System;
 use mimop_rp2350::bootrom::{
@@ -478,7 +478,7 @@ pub fn parse_hex_u64(s: &str) -> Result<u64, String> {
 pub struct ComponentInfo {
     pub index: usize,
     pub label: String,
-    pub state: mimop_components::gpio::runtime::ComponentState,
+    pub state: mimop::components::gpio::runtime::ComponentState,
 }
 
 /// Result of running firmware.
@@ -511,9 +511,9 @@ fn describe_leniencies(items: impl IntoIterator<Item = &'static str>) -> Vec<&'s
 pub trait CliBoard: BoardTrait + BoardInput + BoardSignals + SaveState {
     fn semihost_until(
         &mut self,
-        _host: &mut mimop_core::semihosting::Semihost,
+        _host: &mut mimop::semihosting::Semihost,
         _limit: Tick,
-    ) -> Option<mimop_core::semihosting::SemihostStop> {
+    ) -> Option<mimop::semihosting::SemihostStop> {
         None
     }
     fn enable_led_events(&mut self) {}
@@ -597,7 +597,7 @@ pub trait CliBoard: BoardTrait + BoardInput + BoardSignals + SaveState {
             halted: BoardTrait::is_halted(self),
             halt_reason: BoardTrait::halt_reason(self).map(|s| s.to_string()),
             final_tick: BoardTrait::current_tick(self),
-            registers: mimop_core::board::BoardDebug::cpu_registers(self),
+            registers: mimop::board::BoardDebug::cpu_registers(self),
             components,
             profile: self.profile_counters(),
             lockup: BoardTrait::lockup_report(self),
@@ -631,12 +631,10 @@ nrf_cli_board!(mimop_nrf52840::Board<W>);
 impl<W: mimop_rp2040::Wiring> CliBoard for mimop_rp2040::Board<W> {
     fn semihost_until(
         &mut self,
-        host: &mut mimop_core::semihosting::Semihost,
+        host: &mut mimop::semihosting::Semihost,
         limit: Tick,
-    ) -> Option<mimop_core::semihosting::SemihostStop> {
-        Some(mimop_core::semihosting::run_semihosting_until(
-            self, host, limit,
-        ))
+    ) -> Option<mimop::semihosting::SemihostStop> {
+        Some(mimop::semihosting::run_semihosting_until(self, host, limit))
     }
 
     fn set_rp2040_boot_mode(&mut self, mode: BootMode) -> Result<(), String> {
@@ -668,7 +666,7 @@ impl<W: mimop_rp2040::Wiring> CliBoard for mimop_rp2040::Board<W> {
             mimop_rp2040::bmp_server::Target::new(
                 loaded,
                 keep_alive,
-                until.due(&mimop_record::time::Timeline::new(0, self.sys_clk_hz())),
+                until.due(&mimop::record::time::Timeline::new(0, self.sys_clk_hz())),
             ),
             endpoint,
             keep_alive,
@@ -735,12 +733,10 @@ impl<W: mimop_rp2040::Wiring> CliBoard for mimop_rp2040::Board<W> {
 impl<W: mimop_rp2350::Wiring> CliBoard for mimop_rp2350::Board<W> {
     fn semihost_until(
         &mut self,
-        host: &mut mimop_core::semihosting::Semihost,
+        host: &mut mimop::semihosting::Semihost,
         limit: Tick,
-    ) -> Option<mimop_core::semihosting::SemihostStop> {
-        Some(mimop_core::semihosting::run_semihosting_until(
-            self, host, limit,
-        ))
+    ) -> Option<mimop::semihosting::SemihostStop> {
+        Some(mimop::semihosting::run_semihosting_until(self, host, limit))
     }
     fn set_rp2350_boot_mode(&mut self, mode: Rp2350BootMode) -> Result<(), String> {
         self.soc_mut().set_boot_mode(mode)
@@ -863,7 +859,7 @@ macro_rules! stm32_bmp_session {
             until: Limit,
         ) -> Result<(), String> {
             let loaded = std::mem::replace(self.soc_mut(), ($fresh)());
-            let mut clock = mimop_record::time::Timeline::new(0, u64::from(loaded.sys_clk_hz()));
+            let mut clock = mimop::record::time::Timeline::new(0, u64::from(loaded.sys_clk_hz()));
             let limit = until.due(&clock);
             let deadline = match until {
                 Limit::Tick(_) => None,
@@ -1280,7 +1276,7 @@ fn apply_startup_inputs(args: &RunArgs, board: &mut dyn CliBoard) -> Result<(), 
 /// `AssertContext` queries against the live system after execution.
 /// `cmd_run` discards the board.
 #[cfg(feature = "scenario")]
-pub type ScenarioResult = Option<mimop_scenario::report::ScenarioOutcome>;
+pub type ScenarioResult = Option<mimop::scenario::report::ScenarioOutcome>;
 #[cfg(not(feature = "scenario"))]
 pub type ScenarioResult = Option<()>;
 
@@ -1546,7 +1542,7 @@ fn execute_inner(
         None
     };
     let board = if let Some(bytes) = &state_bytes {
-        let header = mimop_core::state::peek_state_header(bytes).map_err(|e| e.to_string())?;
+        let header = mimop::state::peek_state_header(bytes).map_err(|e| e.to_string())?;
         let from_file = Board::value_variants()
             .iter()
             .copied()
@@ -1599,8 +1595,7 @@ fn execute_inner(
             board,
             Board::Pico | Board::XiaoRp2040 | Board::Pico2 | Board::XiaoRp2350
         ) {
-        let header =
-            mimop_core::state::peek_state_header(state_bytes).map_err(|e| e.to_string())?;
+        let header = mimop::state::peek_state_header(state_bytes).map_err(|e| e.to_string())?;
         let variant: mimop_rp_common::errata::ChipVariant =
             postcard::from_bytes(&header.variant)
                 .map_err(|e| format!("invalid RP2040 variant in state header: {e}"))?;
@@ -1773,10 +1768,10 @@ fn execute_inner(
     // `Board::load_firmware` (1-arg, host-independent) also exists.
     if args.load_state.is_none() {
         CliBoard::load_firmware(&mut *sys, &data, args)?;
-        sys.set_firmware_fingerprint(Some(mimop_core::state::firmware_fingerprint(&data)));
+        sys.set_firmware_fingerprint(Some(mimop::state::firmware_fingerprint(&data)));
     }
 
-    mimop_components::component::attach_components(sys.as_mut(), components)
+    mimop::components::component::attach_components(sys.as_mut(), components)
         .map_err(|e| args.component_error(format!("--component {e}")))?;
     let mut pressed_labels = Vec::new();
     for &index in &args.press_button {
@@ -1999,7 +1994,7 @@ fn execute_inner(
         print_applied_faults(args, &report.applied);
         write_recorded_input(args, &report.applied)?;
         if outcome.failure.as_ref().is_some_and(|f| {
-            f.kind == mimop_scenario::report::FailureKind::RunLimit && f.message == "interrupted"
+            f.kind == mimop::scenario::report::FailureKind::RunLimit && f.message == "interrupted"
         }) {
             *failure = RunFailure {
                 exit_code: crate::interrupt::EXIT_CODE,
@@ -2269,7 +2264,7 @@ fn clear_sent(args: &RunArgs, tx: &mut [Vec<u8>; 8]) {
     }
 }
 
-fn print_applied_faults(args: &RunArgs, applied: &mimop_record::replay::AppliedLog) {
+fn print_applied_faults(args: &RunArgs, applied: &mimop::record::replay::AppliedLog) {
     if !(args.verbose || args.trace || args.trace_regs) {
         return;
     }
@@ -2278,7 +2273,7 @@ fn print_applied_faults(args: &RunArgs, applied: &mimop_record::replay::AppliedL
         let Action::Fault(fault) = &entry.action else {
             continue;
         };
-        if matches!(fault, mimop_core::fault::Fault::UartRx { .. }) && entry.delivered.is_empty() {
+        if matches!(fault, mimop::fault::Fault::UartRx { .. }) && entry.delivered.is_empty() {
             continue;
         }
         if !seen.insert((entry.source, entry.index)) {
@@ -2299,7 +2294,7 @@ fn print_applied_faults(args: &RunArgs, applied: &mimop_record::replay::AppliedL
 
 fn write_recorded_input(
     args: &RunArgs,
-    applied: &mimop_record::replay::AppliedLog,
+    applied: &mimop::record::replay::AppliedLog,
 ) -> Result<(), String> {
     if let Some(path) = &args.record_input {
         let script = applied.to_script();

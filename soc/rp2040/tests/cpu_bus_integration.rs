@@ -1,4 +1,4 @@
-use mimop_core::bus::BusAccessor;
+use mimop::bus::BusAccessor;
 use mimop_rp2040::bus::{MasterId, RP2040_MEMORY_MAP, SimpleBus};
 use mimop_rp2040::cpu::execute::execute_one;
 use mimop_rp2040::cpu::state::{CpuState, Registers};

@@ -1,7 +1,7 @@
-use mimop_core::assert_dsl::MemWidth;
-use mimop_core::board::Board;
-use mimop_core::board_io::{BoardInput, BoardSignals};
-use mimop_core::time::Tick;
+use mimop::assert_dsl::MemWidth;
+use mimop::board::Board;
+use mimop::board_io::{BoardInput, BoardSignals};
+use mimop::time::Tick;
 use mimop_nucleo_g071rb::NucleoG071rb;
 use mimop_testkit::firmware::build_m0plus_asm;
 
@@ -45,4 +45,4 @@ fn firmware_continuous_adc_circular_dma_tracks_changed_voltage() {
     assert_eq!(board.read_memory(0x2000_0022, MemWidth::U16), Some(1024));
 }
 
-use mimop_core::board::BoardDebug as _;
+use mimop::board::BoardDebug as _;

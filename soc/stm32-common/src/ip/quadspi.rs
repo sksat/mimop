@@ -1,5 +1,5 @@
 //! RM0433 §23, indirect SDR transfers.
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 

@@ -3,7 +3,7 @@ use super::Stm32f4System;
 #[cfg(test)]
 use super::Stm32f411System;
 use crate::chip::F4Chip;
-use mimop_core::exec_observe::ExecObserver;
+use mimop::exec_observe::ExecObserver;
 use mimop_cortex_m::v7m::observe::ObservedStep;
 
 impl<C: F4Chip> Stm32f4System<C> {

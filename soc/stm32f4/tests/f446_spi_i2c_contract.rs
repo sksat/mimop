@@ -1,4 +1,4 @@
-use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop::{bus::BusAccessor, time::Tick};
 use mimop_stm32f4::{
     chip::F4Chip,
     f446::Stm32f446 as Chip,

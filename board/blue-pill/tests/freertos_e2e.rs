@@ -1,7 +1,7 @@
+use mimop::board::{Board, BoardInput};
+use mimop::state::SaveState;
+use mimop::time::Tick;
 use mimop_blue_pill::BluePill;
-use mimop_core::board::{Board, BoardInput};
-use mimop_core::state::SaveState;
-use mimop_core::time::Tick;
 use mimop_stm32f103::gpio::PortId;
 use mimop_testkit::firmware_pins::{KnownBuild, check};
 use std::sync::OnceLock;

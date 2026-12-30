@@ -79,9 +79,9 @@ mod tests {
         usart::AvrUsart,
         watchdog::AvrWatchdog,
     };
-    use mimop_core::assert_dsl::MemWidth;
-    use mimop_core::bus::BusAccessor;
-    use mimop_core::time::Tick;
+    use mimop::assert_dsl::MemWidth;
+    use mimop::bus::BusAccessor;
+    use mimop::time::Tick;
 
     #[test]
     fn external_reset_restores_io_and_retains_sram_registers_and_inputs() {

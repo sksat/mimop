@@ -1,4 +1,4 @@
-use mimop_core::{board::Board as BoardTrait, state::SaveState};
+use mimop::{board::Board as BoardTrait, state::SaveState};
 use mimop_nucleo_l476rg::NucleoL476rg as Board;
 
 const CR: u32 = 0x4002_1000;
@@ -10,7 +10,7 @@ fn check_clock(board: &mut Board, enabled: bool) {
     let soc = board.soc_mut();
     let cr = soc.cpu_read32(CR).unwrap();
     soc.cpu_write32(CR, cr | (1 << 8)).unwrap();
-    soc.bus_mut().sync(mimop_core::time::Tick(8));
+    soc.bus_mut().sync(mimop::time::Tick(8));
     soc.cpu_write32(CFGR, HSI).unwrap();
     assert_eq!(soc.cpu_read32(CFGR).unwrap() >> 2 & 3, HSI);
     let cr = soc.cpu_read32(CR).unwrap();

@@ -1,5 +1,5 @@
 mod common;
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32l476::{gpio::PortId, memory_map::*};
 #[test]
 fn apb_div4_doubles_timer_clock() {

@@ -5,9 +5,9 @@ use soc::{
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use mimop_core::board::Board as BoardTrait;
-use mimop_core::state::SaveState;
-use mimop_core::time::Tick;
+use mimop::board::Board as BoardTrait;
+use mimop::state::SaveState;
+use mimop::time::Tick;
 use mimop_nucleo_f411re::NucleoF411re as Board;
 use mimop_stm32f4 as soc;
 use mimop_stm32f4::gpio::PortId;

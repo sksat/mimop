@@ -10,7 +10,7 @@
 //!    and the hand-written decoder either both accept or both reject;
 //!    the explained (decoder-only) gap is snapshotted by `InsnKind`.
 
-use mimop_core::isa_spec::matcher::{
+use mimop::isa_spec::matcher::{
     CoverageGapReason, GapClass, MatchEntry, classify_gap_word, match_word, matches_any_prepared,
     prepare_matcher, validate_match_set, verify_match_entry_annotations,
 };
@@ -946,9 +946,9 @@ fn full_match_set_is_unambiguous() {
 #[test]
 fn all_spec_names_are_unique() {
     let entries = all_rp2350_specs();
-    let specs: Vec<&mimop_core::isa_spec::InstructionSpec<CpuState>> =
+    let specs: Vec<&mimop::isa_spec::InstructionSpec<CpuState>> =
         entries.iter().map(|e| e.spec).collect();
-    let errors = mimop_core::isa_spec::spec_validator::validate_unique_spec_names(&specs);
+    let errors = mimop::isa_spec::spec_validator::validate_unique_spec_names(&specs);
     if errors.is_empty() {
         return;
     }
@@ -965,9 +965,7 @@ fn all_spec_names_are_unique() {
 fn all_entries_have_consistent_mask_pattern() {
     let entries = all_rp2350_specs();
     let errors =
-        mimop_core::isa_spec::spec_validator::validate_match_entry_mask_pattern_consistency(
-            &entries,
-        );
+        mimop::isa_spec::spec_validator::validate_match_entry_mask_pattern_consistency(&entries);
     if errors.is_empty() {
         return;
     }

@@ -16,7 +16,7 @@ const BLB12: u8 = 1 << 5;
 const PROGRAM_CYCLES: u64 = 72_000;
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
-struct Page(#[serde(with = "mimop_core::state::array")] [u8; 128]);
+struct Page(#[serde(with = "mimop::state::array")] [u8; 128]);
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 enum Operation {
     Erase(u16),
@@ -54,7 +54,7 @@ pub struct AvrFlashController {
     mcucr: u8,
     iv_deadline: u64,
     deadline: u64,
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     buffer: [u8; 128],
     loaded: u64,
     pending: Option<Operation>,

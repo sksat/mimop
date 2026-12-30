@@ -11,7 +11,7 @@ description = "Instruction-count benchmarks for mimop"
 publish = false
 
 [dependencies]
-mimop-core = { path = "../../core" }
+mimop = { path = "../../mimop" }
 mimop-rp2040 = { path = "../../soc/rp2040" }
 mimop-rp2350 = { path = "../../soc/rp2350" }
 mimop-stm32g071 = { path = "../../soc/stm32g071" }

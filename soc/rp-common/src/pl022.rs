@@ -481,8 +481,8 @@ impl DreqSource for Spi {
     }
 }
 
-impl mimop_core::state::RestoreState for Spi {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Spi {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         if self.tx_fifo.len() <= FIFO_DEPTH
             && self.rx_fifo.len() <= FIFO_DEPTH
             && self.cpsr & !CPSR_MASK == 0
@@ -500,7 +500,7 @@ impl mimop_core::state::RestoreState for Spi {
         {
             Ok(())
         } else {
-            Err(mimop_core::state::StateError::InvalidState(
+            Err(mimop::state::StateError::InvalidState(
                 "Spi FIFO or register state".into(),
             ))
         }

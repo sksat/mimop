@@ -35,7 +35,7 @@ mod triggers;
 use inputs::Inputs;
 pub use inputs::Pad;
 pub(crate) use inputs::{TEMP_MV, VREF_MV, code, switches};
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 pub(crate) use registers::LINEAR;
 use registers::*;
 use sequencer::Scan;
@@ -90,7 +90,7 @@ enum Phase {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 struct Unit {
     scan: Scan,
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     r: [u32; 51],
     linear: [u32; 6],
     phase: Phase,

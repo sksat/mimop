@@ -21,7 +21,7 @@
 //! where the runner's `write_instruction_word` already put them. Single
 //! source of truth, no drift possible.
 
-use mimop_core::isa_spec::spec_validator;
+use mimop::isa_spec::spec_validator;
 use mimop_rp2350::cpu::state::CpuState;
 use mimop_rp2350::isa_spec::*;
 use mimop_testkit::properties::{RUNNER_RAM_BASE, RunConfig, run_with, run_with_bus};

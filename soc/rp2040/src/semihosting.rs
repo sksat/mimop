@@ -1,6 +1,6 @@
 //! Instruction-boundary semihosting hook for the ARM cores.
 use crate::system::Rp2040System;
-use mimop_core::{
+use mimop::{
     debug::{CoreId, DebugTarget},
     semihosting::SemihostTarget,
 };
@@ -66,7 +66,7 @@ impl SemihostTarget for Rp2040System {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mimop_core::{
+    use mimop::{
         rtt_poller::RttMemory,
         semihosting::{Action, Semihost},
         time::Tick,
@@ -153,7 +153,7 @@ mod tests {
         for imm in [0xaa, 0xab] {
             let mut s = system(0xbe00 | imm);
             assert_eq!(s.semihost_pending(), (imm == 0xab).then_some(0));
-            s.set_fault_policy(mimop_core::board::FaultPolicy::HaltBeforeDelivery);
+            s.set_fault_policy(mimop::board::FaultPolicy::HaltBeforeDelivery);
             s.run_until(Tick(1));
             assert!(s.halt_reason().unwrap().contains("Breakpoint"));
             assert_eq!(s.core0.cpu.pc, PC);

@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::Board as BoardTrait, board_io::BoardInput, state::SaveState, time::Tick, usb::Status,
 };
 use mimop_nucleo_l476rg::NucleoL476rg as Board;

@@ -1,15 +1,15 @@
 use super::{CompileError, CompiledScript, compile};
-use mimop_core::board::Board;
-use mimop_core::board_io::{BoardInput, BoardSignals};
-use mimop_core::ethernet::{FRAME_LENGTH, PushError};
-use mimop_core::fault::{DmaBusErrorKind, Fault, UartLineError};
-use mimop_record::input::{Action, EthernetInput, Level, PinRef};
-use mimop_record::session::Session;
-use mimop_scenario::engine::{Condition, EventKind, FramePattern, ReadyResult, State};
-use mimop_scenario::report::{Failure, FailureKind, ScenarioOutcome, SourceSite};
-use mimop_scenario::rng::Rng;
-use mimop_scenario::runner::DriverContext;
-use mimop_scenario::runner::{BoundaryDriver, Progress, RunConfig, Runner, ScenarioRun};
+use mimop::board::Board;
+use mimop::board_io::{BoardInput, BoardSignals};
+use mimop::ethernet::{FRAME_LENGTH, PushError};
+use mimop::fault::{DmaBusErrorKind, Fault, UartLineError};
+use mimop::record::input::{Action, EthernetInput, Level, PinRef};
+use mimop::record::session::Session;
+use mimop::scenario::engine::{Condition, EventKind, FramePattern, ReadyResult, State};
+use mimop::scenario::report::{Failure, FailureKind, ScenarioOutcome, SourceSite};
+use mimop::scenario::rng::Rng;
+use mimop::scenario::runner::DriverContext;
+use mimop::scenario::runner::{BoundaryDriver, Progress, RunConfig, Runner, ScenarioRun};
 use rquickjs::function::Func;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::{Context, Ctx, Exception, Function, Object, Persistent, Runtime, Value as JsValue};
@@ -191,7 +191,7 @@ impl Host {
             "now" => {
                 let e = &self.shared.engine();
                 Ok(
-                    json!({"tick":e.now.to_string(),"at":mimop_scenario::time::format_tick(e.now,e.outcome.sys_clk_hz)}),
+                    json!({"tick":e.now.to_string(),"at":mimop::scenario::time::format_tick(e.now,e.outcome.sys_clk_hz)}),
                 )
             }
             "log" => {
@@ -207,7 +207,7 @@ impl Host {
                         value
                             .as_str()
                             .ok_or("invalid within".to_string())
-                            .and_then(|s| mimop_scenario::time::duration_ticks(s, hz))
+                            .and_then(|s| mimop::scenario::time::duration_ticks(s, hz))
                     })
                     .transpose()?;
                 let from = v
@@ -226,7 +226,7 @@ impl Host {
             }
             "sleep" => {
                 let hz = self.shared.engine().outcome.sys_clk_hz;
-                let ticks = mimop_scenario::time::duration_ticks(str_field(v, "duration")?, hz)?;
+                let ticks = mimop::scenario::time::duration_ticks(str_field(v, "duration")?, hz)?;
                 let location = site(self, v);
                 Ok(json!(self.shared.engine_mut().sleep(ticks, location)))
             }
@@ -272,7 +272,7 @@ impl Host {
                         let r = cond(self, field(v, "response")?)?;
                         let hz = self.shared.engine().outcome.sys_clk_hz;
                         let ticks =
-                            mimop_scenario::time::duration_ticks(str_field(v, "within")?, hz)?;
+                            mimop::scenario::time::duration_ticks(str_field(v, "within")?, hz)?;
                         self.shared.engine_mut().implies(t, r, ticks, description)
                     }
                     _ => return Err("invalid monitor".into()),
@@ -313,7 +313,7 @@ impl Host {
         let fault_caps = self.shared.fault_capabilities();
         let action = match str_field(v, "kind")? {
             "i2c" => {
-                let x = mimop_core::board_io::I2cTransfer::deserialize(field(v, "transfer")?)
+                let x = mimop::board_io::I2cTransfer::deserialize(field(v, "transfer")?)
                     .map_err(|e| e.to_string())?;
                 x.validate().map_err(|e| e.to_string())?;
                 Action::I2c(x)
@@ -650,7 +650,7 @@ impl JsDriver {
             ctx.throw(value)
         })
     }
-    fn event_json(event: mimop_scenario::engine::Event, hz: u64) -> Value {
+    fn event_json(event: mimop::scenario::engine::Event, hz: u64) -> Value {
         let (kind, pin, level, port, line) = match event.kind {
             EventKind::Rise(pin) => ("rise", Some(pin), Some(true), None, None),
             EventKind::Fall(pin) => ("fall", Some(pin), Some(false), None, None),
@@ -659,7 +659,7 @@ impl JsDriver {
             EventKind::Frame(data) => {
                 return json!({
                     "tick": event.tick.to_string(),
-                    "at": mimop_scenario::time::format_tick(event.tick, hz),
+                    "at": mimop::scenario::time::format_tick(event.tick, hz),
                     "kind": "frame",
                     "data": data.as_ref(),
                 });
@@ -668,7 +668,7 @@ impl JsDriver {
         };
         json!({
             "tick": event.tick.to_string(),
-            "at": mimop_scenario::time::format_tick(event.tick, hz),
+            "at": mimop::scenario::time::format_tick(event.tick, hz),
             "kind": kind,
             "pin": pin,
             "level": level,
@@ -803,7 +803,7 @@ impl<'a> TsRun<'a> {
     pub fn keep_cable_frames(&mut self) {
         self.0.keep_cable_frames();
     }
-    pub fn take_cable_frames(&mut self) -> Vec<mimop_record::session::CableFrame> {
+    pub fn take_cable_frames(&mut self) -> Vec<mimop::record::session::CableFrame> {
         self.0.take_cable_frames()
     }
     pub fn session(&self) -> &Session<'a> {
@@ -815,7 +815,7 @@ impl<'a> TsRun<'a> {
     pub fn finish<B: Board + BoardInput + BoardSignals + ?Sized>(
         self,
         board: &mut B,
-    ) -> Result<mimop_record::session::SessionReport, String> {
+    ) -> Result<mimop::record::session::SessionReport, String> {
         self.0.finish(board)
     }
 }

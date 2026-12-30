@@ -1,7 +1,7 @@
 mod common;
 use common::{Bus, BusAccessor, R, bus, pll, program, r, w};
-use mimop_components::spi_nor::SpiNor;
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::components::spi_nor::SpiNor;
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32h743::{Part, bus::QspiWiring, gpio::PortId::*};
 const Q: u32 = 0x52005000;
 const EN: u32 = 1 << 14;

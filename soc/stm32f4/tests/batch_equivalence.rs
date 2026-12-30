@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     bus::BusAccessor,
     state::{SaveState, StateCodec},
     time::Tick,

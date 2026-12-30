@@ -1,4 +1,4 @@
-use mimop_core::exec_observe::ExecObserver;
+use mimop::exec_observe::ExecObserver;
 use mimop_coverage::{Collector, FirmwareInfo, folded, json, lcov};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, process::Command};

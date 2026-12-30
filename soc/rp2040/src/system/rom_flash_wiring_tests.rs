@@ -1,7 +1,7 @@
 use super::*;
 use crate::bootrom::{BootMode, BootRom, ROM_SIZE};
-use mimop_core::bus::BusAccessor;
-use mimop_core::state::SaveState;
+use mimop::bus::BusAccessor;
+use mimop::state::SaveState;
 
 fn rom_system() -> Rp2040System {
     let mut bytes = vec![0; ROM_SIZE];
@@ -175,8 +175,8 @@ fn state_restores_open_xip_gate_and_pending_ssi_transfer() {
         sys.periph.qspi.ssi.next_event_tick()
     );
     assert_eq!(restored.save_state().unwrap(), pending);
-    sys.run_until(mimop_core::time::Tick(100));
-    restored.run_until(mimop_core::time::Tick(100));
+    sys.run_until(mimop::time::Tick(100));
+    restored.run_until(mimop::time::Tick(100));
     assert_eq!(restored.save_state().unwrap(), sys.save_state().unwrap());
 }
 
@@ -467,7 +467,7 @@ fn snapshot_keeps_rom_identity_and_flash_protocol_state() {
         BootMode::DirectElf => unreachable!(),
     };
     let mut data = [0xff];
-    let lines = mimop_components::spi_nor::LineLevels::default();
+    let lines = mimop::components::spi_nor::LineLevels::default();
     sys.periph.qspi.flash.set_selected(true, &mut data);
     sys.periph.qspi.flash.shift(0x06, 8, 1, lines, &mut data);
     sys.periph.qspi.flash.set_selected(false, &mut data);

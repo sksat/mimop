@@ -23,7 +23,7 @@
 //! # Example skeleton (see `soc/rp2040/src/isa_spec/` for live code)
 //!
 //! ```ignore
-//! use mimop_core::isa_spec::{Encoding, InstructionSpec, OperandDef, Property};
+//! use crate::isa_spec::{Encoding, InstructionSpec, OperandDef, Property};
 //! use mimop_rp2040::cpu::state::CpuState;
 //!
 //! pub const ADDS_REG3: InstructionSpec<CpuState> = InstructionSpec {

@@ -545,7 +545,7 @@ fn asm_firmware_lazy_fp_context_preservation() {
 
 #[test]
 fn debugger_round_trips_sfpa() {
-    use mimop_core::debug::arm_reg::CONTROL;
+    use mimop::debug::arm_reg::CONTROL;
     use mimop_rp2350::cpu::v7m::debug_regs::{read_debug_register, write_debug_register};
     let mut sys = setup(&[], 0);
     assert!(write_debug_register(state_mut(&mut sys), CONTROL, 0xff));

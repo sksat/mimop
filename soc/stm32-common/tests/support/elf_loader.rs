@@ -3,7 +3,7 @@
 //! does not build this module. Each includer must provide `System`, `ElfError`, `INITIAL_SP` and `INVALID_SEGMENT` in `super`.
 
 use super::{ElfError, INITIAL_SP, INVALID_SEGMENT, System};
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 fn elf32(machine: u16, paddr: u32, payload: &[u8], memsz: u32) -> Vec<u8> {
     let mut elf = Vec::new();

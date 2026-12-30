@@ -1,6 +1,6 @@
-use mimop_core::board::Board;
-use mimop_core::state::SaveState;
-use mimop_core::time::Tick;
+use mimop::board::Board;
+use mimop::state::SaveState;
+use mimop::time::Tick;
 use mimop_nucleo_g071rb::NucleoG071rb;
 use mimop_stm32g071::gpio::PortId;
 use mimop_testkit::firmware::build_g071_freertos;
@@ -87,4 +87,4 @@ fn freertos_step_prefix_matches_batch() {
     assert_eq!(stepped.snapshot(), batch.snapshot());
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

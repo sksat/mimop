@@ -29,7 +29,7 @@ fn unmapped_load_pends_hardfault() {
     // ldr r0, [r1]; r1 is deliberately unmapped.
     let mut s = boot(&[0x08, 0x68]);
     s.cpu_mut().r[1] = 0x6000_0000;
-    s.set_fault_policy(mimop_core::board::FaultPolicy::HaltBeforeDelivery);
+    s.set_fault_policy(mimop::board::FaultPolicy::HaltBeforeDelivery);
     s.step_one();
     assert!(s.halt_reason().unwrap().contains("Unmapped"));
 }
@@ -88,7 +88,7 @@ fn unaligned_load_delivers_hardfault() {
 
 #[test]
 fn usart2_txe_reaches_nvic_irq28() {
-    use mimop_core::bus::BusAccessor;
+    use mimop::bus::BusAccessor;
     let mut s = boot(&[0x00, 0xbf]);
     s.bus_mut()
         .load_flash((16 + 28) * 4, &0x0800_0081u32.to_le_bytes());
@@ -130,7 +130,7 @@ fn sev_event_is_consumed_by_wfe_and_wfi_sleeps() {
 // a HardFault in the context returned to.
 #[test]
 fn return_to_a_frame_without_the_thumb_bit_faults() {
-    use mimop_core::{board::FaultPolicy, time::Tick};
+    use mimop::{board::FaultPolicy, time::Tick};
     for unprivileged in [false, true] {
         for halt in [false, true] {
             let mut s = boot(&[0x00, 0xdf, 0x07, 0x24]); // SVC; MOVS r4,#7
@@ -161,7 +161,7 @@ fn return_to_a_frame_without_the_thumb_bit_faults() {
 
 #[test]
 fn invalid_vector_faults_before_handler_execution() {
-    use mimop_core::{
+    use mimop::{
         board::FaultPolicy,
         exec_observe::{ExecEvent, RecordingObserver},
         state::SaveState,
@@ -380,7 +380,7 @@ fn disabled_irq_sevonpend_only_wakes_wfe() {
 
 #[test]
 fn masked_systick_sleep() {
-    use mimop_core::time::Tick;
+    use mimop::time::Tick;
     for (hint, sevonpend, asleep) in [
         (0x20, false, true),
         (0x30, false, false),

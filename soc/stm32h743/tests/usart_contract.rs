@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_cortex_m::v7m::bus::PollBus;
 use mimop_stm32h743::usart::UsartId::Usart3;
 #[test]
@@ -51,7 +51,7 @@ fn apb_ratio_is_exact_even_when_hz_is_fractional() {
 }
 #[test]
 fn apb2_and_rdr_side_effect() {
-    use mimop_core::bus::AccessWidth::Word;
+    use mimop::bus::AccessWidth::Word;
     use mimop_stm32h743::usart::UsartId::Usart6;
     let mut b = bus();
     let a = Usart6.base();

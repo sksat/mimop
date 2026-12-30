@@ -1,11 +1,11 @@
 //! xiao-rp2350 board profile.
-pub use mimop_core::time::Tick;
+pub use mimop::time::Tick;
 pub use mimop_rp2350 as rp2350;
 pub use rp2350::board::DEFAULT_VARIANT;
 use rp2350::{Board, Wiring};
 pub struct XiaoRp2350Wiring;
 pub type XiaoRp2350 = Board<XiaoRp2350Wiring>;
-use mimop_core::board::{BoardMeta, PinFunction, PinMapping};
+use mimop::board::{BoardMeta, PinFunction, PinMapping};
 pub struct XiaoRp2350Meta;
 
 impl BoardMeta for XiaoRp2350Meta {
@@ -81,7 +81,7 @@ impl Wiring for XiaoRp2350Wiring {
     const ID: &'static str = "xiao-rp2350";
     type Adc = [Option<u32>; 3];
     fn pin_by_name(name: &str) -> Option<u8> {
-        if let Some(pin) = mimop_core::board_io::default_pin_by_name(name) {
+        if let Some(pin) = mimop::board_io::default_pin_by_name(name) {
             return (pin < 30).then_some(pin);
         }
         let n = name.trim().to_ascii_lowercase();
@@ -103,7 +103,7 @@ impl Wiring for XiaoRp2350Wiring {
     const ACTIVE_LOW: bool = true;
 }
 #[cfg(test)]
-use mimop_core::board::{Board as BoardTrait, LedStates};
+use mimop::board::{Board as BoardTrait, LedStates};
 #[cfg(test)]
 use rp2350::system::ArchSel;
 

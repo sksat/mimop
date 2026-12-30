@@ -23,7 +23,7 @@
 //! reset FPCCR.LSPEN = 1 (`tests/fp_lazy.rs`), eagerly at entry with
 //! LSPEN = 0. See `fp_context_preserved_across_timer_irq` below.
 
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 const CODE_BASE: u32 = 0x2000_0000;

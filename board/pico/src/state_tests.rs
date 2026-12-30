@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod format_tests {
     use super::*;
-    use mimop_core::state::{firmware_fingerprint, state_payload_bytes};
+    use mimop::state::{firmware_fingerprint, state_payload_bytes};
     use mimop_rp2040::bootrom::BootRom;
 
     #[test]
@@ -37,11 +37,11 @@ mod format_tests {
         let mut source = Pico::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
-        let header = mimop_core::state::peek_state_header(&bytes).unwrap();
+        let header = mimop::state::peek_state_header(&bytes).unwrap();
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         assert_eq!(
             header.variant,
-            mimop_core::state::variant_bytes(&source.soc().variant()).unwrap()
+            mimop::state::variant_bytes(&source.soc().variant()).unwrap()
         );
         let mut restored = Pico::new();
         restored.restore_state(&bytes).unwrap();

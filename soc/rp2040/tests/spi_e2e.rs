@@ -145,7 +145,7 @@ fn spi1_irq_uses_irq19() {
 
 #[test]
 fn routed_spi_pads_and_saved_response() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     use mimop_rp2040::bus::WriteKind;
     let mut sys = Rp2040System::new();
     sys.periph

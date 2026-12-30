@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 use crate::core::{RpScs, SleepKind};
 use crate::cpu::state::{Apsr, CpuState, ExecMode};

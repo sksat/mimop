@@ -2,7 +2,7 @@
 //!
 //! Loads a TOML fixture file describing a firmware test case plus a
 //! list of Layer 2 assertion expressions, then runs them against a
-//! live [`mimop_core::board::Board`]. The same schema is shared
+//! live [`mimop::board::Board`]. The same schema is shared
 //! with the CLI `--fixture` flag (`mimop/src/assert_cmd.rs`), so a fixture
 //! can be exercised both from `cargo test` and from
 //! `mimop check --fixture path.toml`.
@@ -13,9 +13,9 @@
 //! `board = "pico"` strings to `Pico::new()` etc. happens in the
 //! test that consumes the fixture.
 
-use mimop_core::assert_dsl::{self, AssertContext, Expr, MemWidth, Value};
-use mimop_core::board::Board as BoardTrait;
-use mimop_core::time::Tick;
+use mimop::assert_dsl::{self, AssertContext, Expr, MemWidth, Value};
+use mimop::board::Board as BoardTrait;
+use mimop::time::Tick;
 
 use serde::Deserialize;
 
@@ -34,11 +34,8 @@ pub struct FixtureFile {
     /// Consumers may interpret this as an ELF, raw binary, or a symbolic
     /// name for a firmware built by `mimop_testkit::firmware::*`.
     pub firmware: String,
-    #[serde(
-        default,
-        deserialize_with = "mimop_core::bus_component::deserialize_specs"
-    )]
-    pub component: Vec<mimop_core::bus_component::BusComponentSpec>,
+    #[serde(default, deserialize_with = "mimop::bus_component::deserialize_specs")]
+    pub component: Vec<mimop::bus_component::BusComponentSpec>,
 
     /// Board profile (`"pico"`, `"arduino-uno"`, etc.). Consumers decide
     /// the mapping from string to concrete board type.
@@ -167,7 +164,7 @@ pub fn evaluate_all<'a>(
 /// any test that works in one path works in the other.
 pub struct BoardAssertContext<'a> {
     board: &'a dyn BoardTrait,
-    registers: Box<dyn mimop_core::board::Registers>,
+    registers: Box<dyn mimop::board::Registers>,
     halted: bool,
     tick: u64,
     gpio_out: u64,
@@ -213,7 +210,7 @@ impl<'a> AssertContext for BoardAssertContext<'a> {
 /// the supplied board accordingly. Exactly one of the two fields must
 /// be set; otherwise the fixture is rejected with an error.
 pub fn run_board_per_fixture(
-    board: &mut (impl BoardTrait + mimop_core::board_io::BoardInput),
+    board: &mut (impl BoardTrait + mimop::board_io::BoardInput),
     fixture: &FixtureFile,
 ) -> Result<(), String> {
     for spec in &fixture.component {

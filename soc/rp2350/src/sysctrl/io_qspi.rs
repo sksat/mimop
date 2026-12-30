@@ -171,7 +171,7 @@ const IO_QSPI_SPECS: &[RegSpec] = &[
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct IoQspi {
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     regs: [u32; 0x240 / 4],
 }
 

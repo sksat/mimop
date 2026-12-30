@@ -3,13 +3,13 @@
 #[macro_export]
 macro_rules! impl_cortex_m_debug {
     ([$($bounds:tt)*] $system:ty, $arch:ident, $count:expr) => {
-        use mimop_core::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
+        use mimop::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
         impl $($bounds)* $system {
             pub(super) fn write_bus(
-                bus: &mut impl mimop_core::bus::BusAccessor<()>,
+                bus: &mut impl mimop::bus::BusAccessor<()>,
                 address: u32,
                 data: &[u8],
-            ) -> Result<(), mimop_core::bus::BusError> {
+            ) -> Result<(), mimop::bus::BusError> {
                 match *data {
                     [v] => bus.write8(&(), address, v),
                     [a, b] => bus.write16(&(), address, u16::from_le_bytes([a, b])),
@@ -74,7 +74,7 @@ macro_rules! impl_cortex_m_debug {
                 let sp = |s: &Self| {
                     $crate::$arch::debug_regs::read_debug_register(
                         &s.cpu,
-                        mimop_core::debug::arm_reg::SP,
+                        mimop::debug::arm_reg::SP,
                     )
                 };
                 self.debug.begin_execution();
@@ -216,9 +216,9 @@ pub struct ArmV7M;
 pub struct ArmV7EMFpu;
 
 /// Register set and cores currently visible to a debugger.
-pub trait CortexMDebug: mimop_core::debug::DebugTarget {
+pub trait CortexMDebug: mimop::debug::DebugTarget {
     type Profile;
-    fn core_active(&self, core: mimop_core::debug::CoreId) -> bool {
+    fn core_active(&self, core: mimop::debug::CoreId) -> bool {
         core < self.core_count()
     }
 }
@@ -236,7 +236,7 @@ pub trait DapTarget: Sized {
     fn ap(index: u8) -> Option<Ap>;
     /// Route a transfer through the DP instance selected by SWD TARGETSEL.
     fn select_dp(&mut self, _instance: u8) {}
-    fn memory(&mut self, _ap: u8) -> Option<&mut dyn mimop_core::debug::DebugTarget> {
+    fn memory(&mut self, _ap: u8) -> Option<&mut dyn mimop::debug::DebugTarget> {
         None
     }
     fn read(&mut self, ap: u8, addr: u32, data: &mut [u8]) -> bool {

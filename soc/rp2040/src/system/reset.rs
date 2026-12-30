@@ -275,8 +275,8 @@ impl Rp2040System {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mimop_core::arm::core_debug::dhcsr;
-    use mimop_core::bus::BusAccessor;
+    use mimop::arm::core_debug::dhcsr;
+    use mimop::bus::BusAccessor;
 
     #[test]
     fn watchdog_keeps_debug_domain_but_run_pin_clears_it() {

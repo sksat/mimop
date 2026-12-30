@@ -1,6 +1,6 @@
 use crate::memory_map::*;
 use crate::rcc::registers::*;
-pub use mimop_components::i2c_target::{I2cComponent, I2cPort, I2cRoute};
+pub use mimop::components::i2c_target::{I2cComponent, I2cPort, I2cRoute};
 pub use mimop_stm32_common::ip::i2c_v2::*;
 pub type I2c = I2cV2;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]

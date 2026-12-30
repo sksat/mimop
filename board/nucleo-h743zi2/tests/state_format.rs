@@ -1,4 +1,4 @@
-use mimop_core::state::{SaveState, firmware_fingerprint, peek_state_header, state_payload_bytes};
+use mimop::state::{SaveState, firmware_fingerprint, peek_state_header, state_payload_bytes};
 use mimop_nucleo_h743zi2::NucleoH743zi2;
 
 #[test]
@@ -19,7 +19,7 @@ fn default_header_and_payload_hash() {
 
 #[test]
 fn rejects_schema_thirteen_before_decoding_payload() {
-    use mimop_core::state::{StateError, StateMeta, encode_state};
+    use mimop::state::{StateError, StateMeta, encode_state};
     let bytes = encode_state(
         StateMeta {
             id: "nucleo-h743zi2",

@@ -6,7 +6,7 @@
 //! the rest of that slot idle. DATA and ACK commit at a separate deadline.
 //! Silent and NAK responses retry on the next turn, with no retry limit.
 //! The serial queues preserve bytes across resets and disconnects.
-use mimop_core::{
+use crate::{
     state::{RestoreState, StateError},
     usb::*,
 };
@@ -52,7 +52,7 @@ fn duration(t: Token, a: Answer) -> u64 {
     93 + 8 * len as u64
 }
 
-pub use mimop_core::usb::Status;
+pub use crate::usb::Status;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Flight {
     at: u64,

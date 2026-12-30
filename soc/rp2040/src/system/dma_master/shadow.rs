@@ -1,5 +1,5 @@
 use super::*;
-use mimop_core::state::SaveState;
+use mimop::state::SaveState;
 
 thread_local! {
     static ORACLE: std::cell::RefCell<Option<Box<Rp2040System>>> = const { std::cell::RefCell::new(None) };

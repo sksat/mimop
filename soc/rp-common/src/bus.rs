@@ -1,6 +1,6 @@
 //! Memory-region bus shared by RP-family SoCs.
 
-use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, width_bytes};
+use mimop::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, width_bytes};
 
 use crate::memory::FlatMemory;
 

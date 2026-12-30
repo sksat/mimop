@@ -71,8 +71,8 @@ impl Sha256 {
         }
     }
 }
-impl mimop_core::state::RestoreState for Sha256 {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Sha256 {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

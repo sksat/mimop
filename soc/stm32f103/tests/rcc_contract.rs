@@ -1,4 +1,4 @@
-use mimop_core::{board::OpLimitPolicy, bus::BusAccessor};
+use mimop::{board::OpLimitPolicy, bus::BusAccessor};
 use mimop_stm32f103::system::Stm32f103System;
 use mimop_stm32f103::{
     bus::Stm32f103Bus,

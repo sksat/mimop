@@ -89,7 +89,7 @@ impl Rp2350System {
         })
     }
     pub(super) fn step_dma(&mut self) -> DmaStepOutcome {
-        use mimop_core::fault::DmaBusErrorKind;
+        use mimop::fault::DmaBusErrorKind;
         self.dma.sample_timers(self.current_tick);
         let Some((ch, t)) = self
             .dma
@@ -209,7 +209,7 @@ mod tests {
     }
     #[test]
     fn dma_split_execution() {
-        use mimop_core::state::SaveState;
+        use mimop::state::SaveState;
         let mut reference = System::new();
         reference.bus.sram_mut().load(0x20000000, &[0xfe, 0xe7]);
         let CpuCore::Arm(cpu) = &mut reference.core0 else {

@@ -698,15 +698,15 @@ impl Timer16 {
     }
 }
 
-impl mimop_core::state::RestoreState for Timer8 {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Timer8 {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {}
 }
 
-impl mimop_core::state::RestoreState for Timer16 {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Timer16 {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

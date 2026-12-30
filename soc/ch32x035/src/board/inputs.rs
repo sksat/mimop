@@ -1,6 +1,6 @@
 use super::*;
 use crate::{Drive, PortId};
-use mimop_core::board_io::*;
+use mimop::board_io::*;
 
 // Use 16-pin banks, extending C to include PC18/19.
 const DIGITAL: [u8; 18] = [

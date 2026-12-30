@@ -1,6 +1,6 @@
 //! Exact instruction hits and a best-effort shadow-stack time profile.
 use crate::{elf::FirmwareInfo, isa, symbols::SymId};
-use mimop_core::exec_observe::ExecObserver;
+use mimop::exec_observe::ExecObserver;
 use rustc_hash::FxHashMap;
 use std::collections::HashMap;
 

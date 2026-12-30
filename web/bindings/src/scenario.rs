@@ -1,8 +1,8 @@
 //! Scenario execution state kept beside the board so resume can borrow it afresh.
 use crate::bridge::Emulator;
-use mimop_record::session::{CableFrame, Session, SessionOptions, UART_PORTS};
-use mimop_scenario::runner::{Progress, RunConfig};
-use mimop_scenario::time;
+use mimop::record::session::{CableFrame, Session, SessionOptions, UART_PORTS};
+use mimop::scenario::runner::{Progress, RunConfig};
+use mimop::scenario::time;
 use mimop_scenario_ts::dts::{self, BoardTypeInfo};
 use mimop_scenario_ts::ts;
 use serde_json::{Value, json};
@@ -295,7 +295,7 @@ mod tests {
         .unwrap();
         let mut uart_reference = Emulator::new("pico").unwrap();
         uart_reference.load_elf(&elf).unwrap();
-        let mut runner = mimop_scenario::runner::Runner::new(
+        let mut runner = mimop::scenario::runner::Runner::new(
             uart_reference.scenario_board(),
             RunConfig {
                 seed: 17,

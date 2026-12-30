@@ -1,5 +1,5 @@
-use mimop_core::ethernet::{EthernetHost, LostFrames};
-use mimop_core::{board::Board as BoardTrait, state::SaveState, time::Tick};
+use mimop::ethernet::{EthernetHost, LostFrames};
+use mimop::{board::Board as BoardTrait, state::SaveState, time::Tick};
 use mimop_nucleo_h743zi2::NucleoH743zi2 as Board;
 
 #[test]
@@ -85,7 +85,7 @@ fn firmware_load_lifetime() {
 
 #[test]
 fn capture_before_link_up() {
-    use mimop_record::{
+    use mimop::record::{
         input::{Action, EthernetInput},
         pcap::{self, Packet},
         session::Session,

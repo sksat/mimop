@@ -7,12 +7,12 @@
 //! the same way it does on Thumb, since the matcher derives the
 //! mask/pattern purely from `OperandField::bits` ranges.
 
-use mimop_atmega328p::cpu::decode::{DecodedInsn, InsnKind, decode};
-use mimop_atmega328p::isa_spec::*;
-use mimop_core::isa_spec::matcher::{
+use mimop::isa_spec::matcher::{
     CoverageGapReason, MatchEntry, match_entry, match_entry_annotated, match_word,
     validate_match_set, verify_match_entry_annotations,
 };
+use mimop_atmega328p::cpu::decode::{DecodedInsn, InsnKind, decode};
+use mimop_atmega328p::isa_spec::*;
 
 /// Shared annotation used by all indirect-pointer load/store specs:
 /// `d` is narrowed to R0..R25 (excludes R26..R31 which contain X/Y/Z
@@ -23,7 +23,7 @@ const PTR_LDST_ANNOTATIONS: &[CoverageGapReason] =
 /// Convenience constructor for the LD/ST pointer specs that share
 /// the same `d` narrowing.
 const fn avr_ld_st_pointer_entry(
-    spec: &'static mimop_core::isa_spec::InstructionSpec<AvrTestState>,
+    spec: &'static mimop::isa_spec::InstructionSpec<AvrTestState>,
 ) -> MatchEntry<AvrTestState> {
     match_entry_annotated(spec, PTR_LDST_ANNOTATIONS)
 }
@@ -189,9 +189,9 @@ fn full_match_set_is_unambiguous() {
 /// identity collides, making diagnostics ambiguous).
 #[test]
 fn all_spec_names_are_unique() {
-    let specs: Vec<&mimop_core::isa_spec::InstructionSpec<AvrTestState>> =
+    let specs: Vec<&mimop::isa_spec::InstructionSpec<AvrTestState>> =
         ALL_AVR_SPECS.iter().map(|e| e.spec).collect();
-    let errors = mimop_core::isa_spec::spec_validator::validate_unique_spec_names(&specs);
+    let errors = mimop::isa_spec::spec_validator::validate_unique_spec_names(&specs);
     if errors.is_empty() {
         return;
     }
@@ -209,10 +209,9 @@ fn all_spec_names_are_unique() {
 /// agree with `EncodingMaskPattern::from_encoding(&spec.encoding)`.
 #[test]
 fn all_entries_have_consistent_mask_pattern() {
-    let errors =
-        mimop_core::isa_spec::spec_validator::validate_match_entry_mask_pattern_consistency(
-            ALL_AVR_SPECS,
-        );
+    let errors = mimop::isa_spec::spec_validator::validate_match_entry_mask_pattern_consistency(
+        ALL_AVR_SPECS,
+    );
     if errors.is_empty() {
         return;
     }

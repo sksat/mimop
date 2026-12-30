@@ -1,12 +1,12 @@
-use mimop_core::board::Board;
-use mimop_core::board_io::{BoardInput, BoardSignals};
-use mimop_core::bus::BusAccessor;
-use mimop_core::state::{SaveState, StateError};
+use mimop::board::Board;
+use mimop::board_io::{BoardInput, BoardSignals};
+use mimop::bus::BusAccessor;
+use mimop::state::{SaveState, StateError};
 use mimop_nucleo_g071rb::NucleoG071rb;
 
 #[test]
 fn observed_step_matches_plain_step_and_reports_retirement() {
-    use mimop_core::exec_observe::{ExecEvent, RecordingObserver};
+    use mimop::exec_observe::{ExecEvent, RecordingObserver};
     let mut image = vec![0xff; 0x100];
     image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
     image[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
@@ -86,7 +86,7 @@ fn um2324_fixed_wires_and_state_round_trip() {
     ));
     assert!(matches!(
         board.push_uart_rx_paced(1, b'x'),
-        mimop_core::board::UartRxAccept::UnknownPort
+        mimop::board::UartRxAccept::UnknownPort
     ));
 }
 
@@ -104,14 +104,11 @@ fn usart2_rx_is_routed_from_pa3_af1() {
     bus.write32(&(), 0x4000_4400, 5).unwrap();
     assert!(matches!(
         board.push_uart_rx_paced(0, b'X'),
-        mimop_core::board::UartRxAccept::Accepted {
+        mimop::board::UartRxAccept::Accepted {
             due_tick: Some(1390)
         }
     ));
-    board
-        .soc_mut()
-        .bus_mut()
-        .set_tick(mimop_core::time::Tick(1390));
+    board.soc_mut().bus_mut().set_tick(mimop::time::Tick(1390));
     assert_ne!(
         board.soc().bus().peek(0x4000_441c, 4).unwrap() & (1 << 5),
         0

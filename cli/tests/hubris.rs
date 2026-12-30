@@ -271,7 +271,7 @@ fn humility_tasks(dist: &std::path::Path, zip: &std::path::Path, board: &str, ta
 }
 
 fn ethernet<M: Model>(elf: &[u8]) {
-    use mimop_core::{board::Board, time::Tick};
+    use mimop::{board::Board, time::Tick};
 
     use mimop_testkit::ethernet::*;
     fn advance<M: Model>(b: &mut Mb1364<M>, ticks: u64) {
@@ -373,7 +373,7 @@ fn symbol(data: &[u8], name: &str) -> u32 {
 }
 
 fn hash_test(elf: &[u8], zip: &std::path::Path) -> Result<(), Failed> {
-    use mimop_core::{
+    use mimop::{
         assert_dsl::MemWidth,
         board::{Board, MmioPolicy},
         time::Tick,
@@ -420,7 +420,7 @@ fn hash_test(elf: &[u8], zip: &std::path::Path) -> Result<(), Failed> {
 }
 
 fn kernel_tests<M: Model>(elf: &[u8], zip: &std::path::Path) -> Result<(), Failed> {
-    use mimop_core::{assert_dsl::MemWidth, board::Board, time::Tick};
+    use mimop::{assert_dsl::MemWidth, board::Board, time::Tick};
     let hiffy = task_elf(zip, "hiffy");
     let suite = task_elf(zip, "suite");
     let addr = |name| symbol(&hiffy, name);
@@ -507,4 +507,4 @@ fn kernel_tests<M: Model>(elf: &[u8], zip: &std::path::Path) -> Result<(), Faile
     }
 }
 
-use mimop_core::board::BoardDebug as _;
+use mimop::board::BoardDebug as _;

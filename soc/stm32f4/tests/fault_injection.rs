@@ -1,5 +1,5 @@
-use mimop_core::state::SaveState;
-use mimop_core::time::Tick;
+use mimop::state::SaveState;
+use mimop::time::Tick;
 use mimop_stm32f4::system::Stm32f411System;
 
 fn loop_in_sram() -> Stm32f411System {

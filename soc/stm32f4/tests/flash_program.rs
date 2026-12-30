@@ -1,4 +1,4 @@
-use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop::{bus::BusAccessor, time::Tick};
 use mimop_stm32f4::{
     bus::Stm32f411Bus,
     memory_map::{FLASH_BASE as B, FLASH_INTERFACE_BASE as F},
@@ -31,7 +31,7 @@ fn word_program_sector_and_mass_erase() {
 mod common;
 #[test]
 fn busy_fetch_split_and_restore() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     let mut s = common::program(&[0xe7fe]);
     for k in [0x45670123, 0xcdef89ab] {
         s.cpu_write32(F + 4, k).unwrap();
@@ -72,7 +72,7 @@ fn sram_code_retries_a_busy_data_load_at_completion() {
 
 #[test]
 fn sram_status_poll_with_inactive_watchdog_matches_steps() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     let mut s = common::program(&[0xe7fe]);
     // Reload key, read SR, shift BSY into N, branch back if still busy.
     s.cpu_write32(0x20000000, 0x68cd6010).unwrap();

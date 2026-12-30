@@ -4,7 +4,7 @@ use super::{
     registers::{CTRL, SM_INSTR, SM_STRIDE, SM0_BASE},
 };
 use crate::write_kind::WriteKind;
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 const NEXTPREV_SM_ENABLE: u32 = 1 << 24;
 const NEXTPREV_SM_DISABLE: u32 = 1 << 25;

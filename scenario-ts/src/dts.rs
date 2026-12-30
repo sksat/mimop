@@ -1,7 +1,7 @@
 //! Stable TypeScript declarations for board-specific scenario APIs.
-use mimop_core::board::Board;
-use mimop_core::board_io::{BoardInput, BoardSignals};
-use mimop_core::fault::{FaultCapabilities, UartLineError};
+use mimop::board::Board;
+use mimop::board_io::{BoardInput, BoardSignals};
+use mimop::fault::{FaultCapabilities, UartLineError};
 
 #[derive(Clone, Debug)]
 pub struct BoardTypeInfo {
@@ -22,7 +22,7 @@ impl BoardTypeInfo {
     ) -> Self {
         let caps = board.input_capabilities();
         let gpio_count = board.gpio_output_state().pin_count;
-        let pins = mimop_scenario::runner::pin_aliases(name, board);
+        let pins = mimop::scenario::runner::pin_aliases(name, board);
         Self {
             name: name.into(),
             pins,

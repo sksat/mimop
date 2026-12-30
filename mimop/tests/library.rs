@@ -13,10 +13,7 @@ fn factory_load_restore_and_shared_clock() -> Result<(), Box<dyn std::error::Err
     let saved = emu.save_state()?;
     assert_eq!(emu.board_name(), "pico");
     assert_eq!(emu.state_id(), "rp-pico");
-    assert_eq!(
-        mimop_core::state::peek_state_header(&saved)?.id,
-        emu.state_id()
-    );
+    assert_eq!(mimop::state::peek_state_header(&saved)?.id, emu.state_id());
     emu.restore_state(&saved)?;
     assert_eq!(calls.get(), 3);
     assert!(emu.drive_gpio(90, Some(true)).is_err());

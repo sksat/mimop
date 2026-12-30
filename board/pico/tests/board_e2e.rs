@@ -5,8 +5,8 @@
 
 use std::sync::LazyLock;
 
-use mimop_core::board::Board as BoardTrait;
-use mimop_core::time::Tick;
+use mimop::board::Board as BoardTrait;
+use mimop::time::Tick;
 use mimop_pico::Pico;
 
 static BLINK_SIMPLE_ELF: LazyLock<Option<Vec<u8>>> = LazyLock::new(|| {
@@ -142,7 +142,7 @@ fn ssi_stub_and_usb_controller_present() {
         .any(|s| s.contains(0x18000000));
     assert!(ssi_found, "SSI stub should be in stubs list");
 
-    use mimop_core::debug::DebugTarget;
+    use mimop::debug::DebugTarget;
     let mut word = [0; 4];
     assert_eq!(sys.soc().read_memory(0x5010_0000, &mut word), 4);
     assert_eq!(sys.soc().read_memory(0x5011_0084, &mut word), 4);
@@ -203,7 +203,7 @@ fn run_until_no_circuit_matches_manual_stepping() {
 
 #[test]
 fn rtt_capability_advertises_rp2040_window_and_working_memory() {
-    use mimop_core::rtt_poller::RttScanRange;
+    use mimop::rtt_poller::RttScanRange;
 
     let mut sys = Pico::new();
     let cap = sys
@@ -224,4 +224,4 @@ fn rtt_capability_advertises_rp2040_window_and_working_memory() {
     assert_eq!(&buf, b"pico");
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

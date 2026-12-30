@@ -6,7 +6,7 @@ pub const BASE: u32 = 0x400e_0000;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Bootram {
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     ram: [u32; 256],
     write_once: [u32; 2],
     bootlock_claimed: u8,

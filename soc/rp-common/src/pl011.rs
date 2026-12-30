@@ -668,17 +668,17 @@ impl Uart {
     }
 
     /// Programmed TX bit time and framing in system ticks.
-    pub fn tx_line_config(&self) -> Option<mimop_core::board_io::UartLineConfig> {
+    pub fn tx_line_config(&self) -> Option<mimop::board_io::UartLineConfig> {
         self.line_config(false)
     }
 
     /// RX framing with the host's optional baud override.
-    pub fn rx_line_config(&self) -> Option<mimop_core::board_io::UartLineConfig> {
+    pub fn rx_line_config(&self) -> Option<mimop::board_io::UartLineConfig> {
         self.line_config(true)
     }
 
-    fn line_config(&self, rx: bool) -> Option<mimop_core::board_io::UartLineConfig> {
-        use mimop_core::board_io::{UartLineConfig, UartParity};
+    fn line_config(&self, rx: bool) -> Option<mimop::board_io::UartLineConfig> {
+        use mimop::board_io::{UartLineConfig, UartParity};
         let (bit_ticks_num, bit_ticks_den) = if rx {
             if let Some(baud) = self.rx_baud_override {
                 (self.sys_clk_hz, u64::from(baud))
@@ -846,10 +846,10 @@ impl Uart {
     pub fn enqueue_rx_paced_error(
         &mut self,
         byte: u8,
-        error: mimop_core::fault::UartLineError,
+        error: mimop::fault::UartLineError,
         now: u64,
     ) -> RxEnqueue {
-        use mimop_core::fault::UartLineError;
+        use mimop::fault::UartLineError;
         // PL011 TRM UARTDR: a break enters one zero character with BE and FE.
         let frame = match error {
             UartLineError::Framing => u16::from(byte) | (1 << 8),
@@ -974,14 +974,12 @@ impl DreqSource for Uart {
     }
 }
 
-impl mimop_core::state::RestoreState for Uart {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Uart {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(mimop_core::state::StateError::InvalidState(
-                "Uart state".into(),
-            ))
+            Err(mimop::state::StateError::InvalidState("Uart state".into()))
         }
     }
     fn rebuild_caches(&mut self) {
@@ -1040,13 +1038,9 @@ mod tests {
         uart.write(0x02c, LCR_H_PEN);
         uart.write(0x038, (1 << 7) | (1 << 8) | (1 << 9));
         for (byte, error, bit) in [
-            (b'F', mimop_core::fault::UartLineError::Framing, 1 << 8),
-            (b'P', mimop_core::fault::UartLineError::Parity, 1 << 9),
-            (
-                0,
-                mimop_core::fault::UartLineError::Break,
-                (1 << 8) | (1 << 10),
-            ),
+            (b'F', mimop::fault::UartLineError::Framing, 1 << 8),
+            (b'P', mimop::fault::UartLineError::Parity, 1 << 9),
+            (0, mimop::fault::UartLineError::Break, (1 << 8) | (1 << 10)),
         ] {
             let RxEnqueue::Accepted { due } = uart.enqueue_rx_paced_error(byte, error, 0) else {
                 panic!()
@@ -1070,7 +1064,7 @@ mod tests {
         let mut uart = uart_115200();
         uart.write(0x030, 0x301);
         let RxEnqueue::Accepted { due } =
-            uart.enqueue_rx_paced_error(b'P', mimop_core::fault::UartLineError::Parity, 0)
+            uart.enqueue_rx_paced_error(b'P', mimop::fault::UartLineError::Parity, 0)
         else {
             panic!()
         };
@@ -1423,7 +1417,7 @@ mod tests {
         );
         assert_eq!(
             (config.data_bits, config.parity, config.stop_bits),
-            (8, mimop_core::board_io::UartParity::Even, 2)
+            (8, mimop::board_io::UartParity::Even, 2)
         );
         assert_eq!(
             config.bit_ticks_num * 12 / config.bit_ticks_den,

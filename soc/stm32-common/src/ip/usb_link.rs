@@ -1,6 +1,6 @@
 //! Full-speed host timing. Only the next scheduled exchange enters the SoC event minimum.
-use mimop_components::usb_host::Host;
-use mimop_core::{
+use mimop::components::usb_host::Host;
+use mimop::{
     time::Tick,
     usb::{Status, UsbDevicePort},
 };

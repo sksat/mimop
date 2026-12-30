@@ -13,7 +13,7 @@ use crate::{
     usart::AvrUsart,
     watchdog::AvrWatchdog,
 };
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 pub const ATMEGA328P_STATE_SCHEMA_VERSION: u32 = 2;
 
@@ -47,7 +47,7 @@ pub struct Atmega328pState {
 
 #[cfg(test)]
 mod tests {
-    use mimop_core::state::StateError;
+    use mimop::state::StateError;
 
     #[test]
     fn rejects_wrong_flash_geometry() {

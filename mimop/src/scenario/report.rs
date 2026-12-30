@@ -114,7 +114,7 @@ impl ScenarioOutcome {
 impl fmt::Display for ScenarioOutcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if let Some(failure) = &self.failure {
-            let time = crate::time::format_tick(failure.tick, self.sys_clk_hz);
+            let time = crate::scenario::time::format_tick(failure.tick, self.sys_clk_hz);
             write!(
                 f,
                 "scenario FAILED at {time} (tick {}): {:?}: {}\n  seed: {}",
@@ -130,21 +130,21 @@ impl fmt::Display for ScenarioOutcome {
                 write!(
                     f,
                     "\n  deadline: {} (tick {deadline})",
-                    crate::time::format_tick(deadline, self.sys_clk_hz)
+                    crate::scenario::time::format_tick(deadline, self.sys_clk_hz)
                 )?;
             }
             if let Some(from) = failure.from {
                 write!(
                     f,
                     "\n  from: {} (tick {from})",
-                    crate::time::format_tick(from, self.sys_clk_hz)
+                    crate::scenario::time::format_tick(from, self.sys_clk_hz)
                 )?;
             }
             if let Some(trigger) = failure.trigger_tick {
                 write!(
                     f,
                     "\n  trigger: {} (tick {trigger})",
-                    crate::time::format_tick(trigger, self.sys_clk_hz)
+                    crate::scenario::time::format_tick(trigger, self.sys_clk_hz)
                 )?;
             }
             if let Some(monitor) = &failure.monitor {
@@ -159,7 +159,7 @@ impl fmt::Display for ScenarioOutcome {
                     write!(
                         f,
                         "{} (tick {deadline})",
-                        crate::time::format_tick(deadline, self.sys_clk_hz)
+                        crate::scenario::time::format_tick(deadline, self.sys_clk_hz)
                     )?;
                 } else {
                     write!(f, "none")?;
@@ -175,7 +175,7 @@ impl fmt::Display for ScenarioOutcome {
                     f,
                     "\n  recent gpio: gpio{} {kind} at {} (tick {})",
                     edge.pin,
-                    crate::time::format_tick(edge.tick, self.sys_clk_hz),
+                    crate::scenario::time::format_tick(edge.tick, self.sys_clk_hz),
                     edge.tick
                 )?;
             }
@@ -196,7 +196,7 @@ impl fmt::Display for ScenarioOutcome {
             }
             Ok(())
         } else {
-            let time = crate::time::format_tick(self.end_tick, self.sys_clk_hz);
+            let time = crate::scenario::time::format_tick(self.end_tick, self.sys_clk_hz);
             write!(
                 f,
                 "scenario passed at {time} (tick {}), seed {}",

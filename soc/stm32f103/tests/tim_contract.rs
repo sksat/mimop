@@ -1,5 +1,5 @@
 mod common;
-use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop::{bus::BusAccessor, time::Tick};
 use mimop_stm32f103::{bus::Stm32f103Bus, gpio::PortId::*, memory_map::*};
 
 #[test]

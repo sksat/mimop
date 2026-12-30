@@ -2,7 +2,7 @@
 //! t_STAB is zero. Inputs are sampled at the end of SMP; floating pads resolve
 //! to zero in this deterministic model. Voltage codes use round(mV*4095/VDDA).
 use crate::merge;
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32_common::ip::tim::trgo::Source;
 
 // RM0383 §11.12.3 and RM0390 ADC_CR2. TIM8 is absent from the shared F4 bus.

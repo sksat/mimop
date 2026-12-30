@@ -1,5 +1,5 @@
 use super::*;
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 // pico-sdk hardware/regs/{intctrl,io_bank0,io_qspi}.h
 const GPIO_INTE: u32 = 0x40028248;
@@ -45,7 +45,7 @@ fn gpio_irq_qspi_policy() {
     for lenient in [false, true] {
         let mut s = gpio_sleep();
         if lenient {
-            s.set_mmio_policy(mimop_core::board::MmioPolicy::Lenient);
+            s.set_mmio_policy(mimop::board::MmioPolicy::Lenient);
         }
         s.bus.sram_mut().load(0x20000000, &[8, 0x60]);
         f3_state_mut(&mut s, 0).reg.r[0] = 1;
@@ -64,7 +64,7 @@ proptest::proptest! {
     #![proptest_config(proptest::test_runner::Config::with_cases(12))]
     #[test]
     fn gpio_irq_batch(events in proptest::collection::vec((1u64..30, proptest::bool::ANY, 0u32..4, 0u32..512), 1..12)) {
-        use mimop_core::state::SaveState;
+        use mimop::state::SaveState;
         let mut slow = gpio_sleep();
         sysbus_write32(&mut slow, GPIO_INTE, 12);
         let mut fast = slow.fork().unwrap();
@@ -90,7 +90,7 @@ proptest::proptest! {
 
 #[test]
 fn gpio_irq_sleeping_output_edges() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     for pio in [true, false] {
         let mut s = gpio_sleep();
         sysbus_write32(&mut s, GPIO_INTE, 12);
@@ -185,7 +185,7 @@ fn gpio_irq_ack_before_enable_with_high_input() {
 
 #[test]
 fn gpio_irq_wfe_restores_latch_and_previous_level() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     let mut s = gpio_sleep();
     s.bus.sram_mut().load(0x2000_0000, &[0x20, 0xbf]); // WFE
     sysbus_write32(&mut s, GPIO_INTE, 12);
@@ -280,7 +280,7 @@ fn sio_reset_preserves_released_pull_up() {
 }
 
 fn display_window(pwm: bool) {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     let make = || {
         let func = if pwm { 4 } else { 6 };
         let mut s = f3_boot();

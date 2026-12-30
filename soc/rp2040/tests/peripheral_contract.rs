@@ -4,8 +4,8 @@
 //! independently of the CPU. Trace emission is out of scope here (tested at
 //! the system/e2e level).
 
-use mimop_core::time::Tick;
-use mimop_core::trace::{TraceFilter, TraceRecorder};
+use mimop::time::Tick;
+use mimop::trace::{TraceFilter, TraceRecorder};
 use mimop_testkit::peripheral::{
     PeripheralAdapter, PeripheralTestCaseBuilder, TestInput, run_peripheral_test_with_adapter,
 };

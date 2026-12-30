@@ -1,4 +1,4 @@
-use crate::signal::{SignalKind, Value};
+use crate::record::signal::{SignalKind, Value};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VcdVar {
     pub id: String,
@@ -227,8 +227,8 @@ fn parse_value(c: char) -> Result<Value, String> {
 #[cfg(test)]
 mod round_trip_tests {
     use super::*;
-    use crate::signal::SignalKind;
-    use crate::vcd::writer::VcdWriter;
+    use crate::record::signal::SignalKind;
+    use crate::record::vcd::writer::VcdWriter;
     #[test]
     fn writer_reader_round_trip() {
         let mut bytes = Vec::new();

@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::{FaultPolicy, MmioPolicy},
     debug::DebugTarget,
     state::SaveState,
@@ -49,14 +49,14 @@ fn assert_step(s: &mut System) {
 fn assert_invalid_write(s: &mut System, a: u32, v: u32) {
     assert!(matches!(
         s.cpu_write32(a, v),
-        Err(mimop_core::bus::BusError::AccessViolation { .. })
+        Err(mimop::bus::BusError::AccessViolation { .. })
     ));
 }
 
 fn assert_reserved_write(s: &mut System, a: u32) {
     assert!(matches!(
         s.cpu_write32(a, 42),
-        Err(mimop_core::bus::BusError::Unmapped { .. })
+        Err(mimop::bus::BusError::Unmapped { .. })
     ));
 }
 
@@ -113,7 +113,7 @@ fn raw_access_ignores_regions() {
 
 #[test]
 fn observed_frame_faults_enter_hardfault() {
-    use mimop_core::exec_observe::{ExecEvent, RecordingObserver};
+    use mimop::exec_observe::{ExecEvent, RecordingObserver};
     for tail in [false, true] {
         let mut s = program(&[0xdf00]);
         if tail {

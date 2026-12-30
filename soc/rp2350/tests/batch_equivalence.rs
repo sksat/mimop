@@ -1,8 +1,8 @@
 //! Run-until must agree with the single-tick reference at dense boundaries.
 //! These cases cover CPU-only stretches and the paths that must interrupt them.
 
-use mimop_core::state::SaveState;
-use mimop_core::time::Tick;
+use mimop::state::SaveState;
+use mimop::time::Tick;
 use mimop_rp_common::pio::block::PioBlockV1 as PioBlock;
 use mimop_rp_common::write_kind::WriteKind;
 use mimop_rp2350::bootrom::{BootMode, BootRom, ROM_SIZE};
@@ -2527,7 +2527,7 @@ fn pio_cpu_access(code: &[u16], address: u32, routed: bool, sm_enabled: bool) ->
             .pio0
             .write_reg(0x170, 1 << 8, WriteKind::Normal, Tick(0));
         // Direct fixture writes bypass the MMIO refresh of PIO interrupt routing.
-        mimop_core::state::RestoreState::rebuild_caches(&mut sys.periph);
+        mimop::state::RestoreState::rebuild_caches(&mut sys.periph);
     }
     sys
 }
@@ -6335,7 +6335,7 @@ fn long_window_systick_busy_loop_matches_step_one() {
 
 #[test]
 fn long_window_paced_uart_arrival_matches_step_one() {
-    use mimop_core::board::UartRxAccept;
+    use mimop::board::UartRxAccept;
     let mut sys = single(&COUNTER, |_| {});
     sys.periph.uart0.write(0x030, 0x201); // UARTEN | RXE
     sys.set_uart_rx_baud_override(0, Some(115_200));
@@ -6486,7 +6486,7 @@ fn sdk_uart_rx_handler_echo_matches_step_one() {
 /// dropping `due = due.min(rx_due)` moves the transfer (and its SRAM write).
 #[test]
 fn long_window_uart_rx_dreq_dma_matches_step_one() {
-    use mimop_core::board::UartRxAccept;
+    use mimop::board::UartRxAccept;
     let build = || {
         let mut sys = single(&COUNTER, |_| {});
         sys.periph.uart0.write(0x030, 0x201); // UARTEN | RXE

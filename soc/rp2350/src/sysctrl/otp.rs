@@ -71,8 +71,8 @@ impl Otp {
         false
     }
 }
-impl mimop_core::state::RestoreState for Otp {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Otp {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32g071::system::Stm32g071System;
 use proptest::prelude::*;
 
@@ -52,7 +52,7 @@ proptest! {
 }
 
 fn timer_machine(pwm: bool) -> Stm32g071System {
-    use mimop_core::bus::BusAccessor;
+    use mimop::bus::BusAccessor;
     let mut image = vec![0xff; 0x100];
     image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
     image[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
@@ -84,7 +84,7 @@ fn timer_machine(pwm: bool) -> Stm32g071System {
 
 #[test]
 fn continuous_adc_circular_dma_batch_equals_single_step() {
-    use mimop_core::bus::BusAccessor;
+    use mimop::bus::BusAccessor;
     let mut image = vec![0xff; 0x100];
     image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
     image[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
@@ -132,7 +132,7 @@ fn continuous_adc_circular_dma_batch_equals_single_step() {
 
 #[test]
 fn tim3_pwm_pad_edge_ticks_match_batched_execution() {
-    use mimop_core::bus::BusAccessor;
+    use mimop::bus::BusAccessor;
     let mut steps = timer_machine(true);
     let mut batches = timer_machine(true);
     let mut step_edges = Vec::new();
@@ -173,7 +173,7 @@ proptest! {
 }
 
 fn dma_systick_machine() -> Stm32g071System {
-    use mimop_core::bus::BusAccessor;
+    use mimop::bus::BusAccessor;
     use mimop_stm32g071::dma_map;
     let mut s = Stm32g071System::new(None);
     let mut image = vec![0xff; 0x100];
@@ -207,7 +207,7 @@ fn dma_systick_machine() -> Stm32g071System {
 
 #[test]
 fn completed_dma_does_not_force_one_tick_batches() {
-    use mimop_core::bus::BusAccessor;
+    use mimop::bus::BusAccessor;
     let mut tx = dma_systick_machine();
     tx.scs_mut().write(0xe000_e010, 0, 0);
     tx.run_until(Tick(100_000));
@@ -282,7 +282,7 @@ fn cached_sram_code_is_invalidated_after_host_and_cpu_writes() {
     s.cpu_mut().pc = 0x2000_0000;
     s.step_one();
     assert_eq!(s.cpu().r[0], 2);
-    use mimop_core::bus::BusAccessor;
+    use mimop::bus::BusAccessor;
     s.bus_mut().write16(&(), 0x2000_0000, 0x2003).unwrap();
     s.cpu_mut().pc = 0x2000_0000;
     s.step_one();
@@ -331,7 +331,7 @@ fn cpu_store_to_second_halfword_invalidates_cached_bl() {
 
 #[test]
 fn dma_mem2mem_replaces_cached_sram_instruction() {
-    use mimop_core::bus::BusAccessor;
+    use mimop::bus::BusAccessor;
     let mut s = Stm32g071System::new(None);
     let mut image = vec![0xff; 0x100];
     image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
@@ -384,7 +384,7 @@ proptest! {
             s.reset().unwrap();
             match scenario {
                 0 => {
-                    use mimop_core::bus::BusAccessor;
+                    use mimop::bus::BusAccessor;
                     s.scs_mut().write(0xe000_e100, 1 << 28, 0);
                     s.bus_mut().write32(&(), 0x4002_1034, 1).unwrap();
                     s.bus_mut().write32(&(), 0x4002_103c, 1 << 17).unwrap();
@@ -454,7 +454,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
     #[test]
     fn protected_batches_match_steps(chunks in prop::collection::vec(4u64..80, 16..32)) {
-        use mimop_core::state::SaveState;
+        use mimop::state::SaveState;
         let mut steps = protected_machine();
         let mut batches = protected_machine();
         for chunk in chunks {
@@ -475,7 +475,7 @@ const SRAM: u32 = 0x2000_0000;
 const MPU_CTRL: u32 = 0xe000_ed94;
 
 fn checked_compare(mut steps: Stm32g071System, chunks: &[u64]) -> Stm32g071System {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     let mut batch = steps.fork().unwrap();
     for &chunk in chunks {
         let end = Tick(steps.current_tick().0 + chunk);
@@ -591,7 +591,7 @@ proptest! {
         first in 1u64..6,
         chunks in prop::collection::vec(8u64..40, 6..12),
     ) {
-        use mimop_core::board::FaultPolicy;
+        use mimop::board::FaultPolicy;
         // SVC can rewrite the overlay even from unprivileged Thread mode.
         // R6 is outside region zero so even a permissive overlay must fault.
         // Each call programs the other of two attributes; R8 and R9 keep the
@@ -628,7 +628,7 @@ proptest! {
 fn checked_halt_after_nop() {
     let mut s = mpu_guest(&[0xbf00, 0x6808], &[]);
     s.cpu_mut().r[1] = SRAM + 0x400;
-    s.set_fault_policy(mimop_core::board::FaultPolicy::HaltBeforeDelivery);
+    s.set_fault_policy(mimop::board::FaultPolicy::HaltBeforeDelivery);
     let batch = checked_compare(s, &[2]);
     assert!(batch.is_halted());
 }

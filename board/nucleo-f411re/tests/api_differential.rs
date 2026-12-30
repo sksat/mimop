@@ -1,5 +1,5 @@
-use mimop_core::board_io::BoardInput;
-use mimop_core::state::SaveState;
+use mimop::board_io::BoardInput;
+use mimop::state::SaveState;
 use mimop_nucleo_f411re::NucleoF411re;
 use mimop_testkit::board_diff::{self, Config, Op};
 use proptest::prelude::*;
@@ -13,7 +13,7 @@ enum Ext {
 fn button(
     board: &mut NucleoF411re,
     pressed: &Ext,
-    _: &mut Vec<mimop_core::debug::BreakpointId>,
+    _: &mut Vec<mimop::debug::BreakpointId>,
     fast: bool,
 ) {
     match pressed {

@@ -1,6 +1,6 @@
 mod common;
 
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32f103::{gpio::PortId, memory_map as m};
 
 #[test]

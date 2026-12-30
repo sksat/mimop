@@ -1,5 +1,5 @@
-use mimop_core::board_io::BoardInput;
-use mimop_core::{board::Board as BoardTrait, state::SaveState, time::Tick};
+use mimop::board_io::BoardInput;
+use mimop::{board::Board as BoardTrait, state::SaveState, time::Tick};
 use mimop_nucleo_l476rg::NucleoL476rg as Board;
 use mimop_stm32l476::{
     gpio::PortId,
@@ -238,4 +238,4 @@ fn losing_sda_before_stop_discards_the_page() {
     assert_eq!(b.soc_mut().cpu_read32(0x20000000).unwrap(), 0xffff);
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

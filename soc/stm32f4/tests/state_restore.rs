@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     bus::BusAccessor,
     state::{SaveState, StateError},
     time::Tick,
@@ -130,8 +130,8 @@ fn failed_restore_is_atomic() {
     let before = target.save_state().unwrap();
     let mut bad = source.clone();
     bad[20] ^= 1;
-    let wrong_id = mimop_core::state::encode_state(
-        mimop_core::state::StateMeta {
+    let wrong_id = mimop::state::encode_state(
+        mimop::state::StateMeta {
             id: "other",
             variant: &[],
             schema_version: 1,
@@ -140,8 +140,8 @@ fn failed_restore_is_atomic() {
         &0u8,
     )
     .unwrap();
-    let wrong_schema = mimop_core::state::encode_state(
-        mimop_core::state::StateMeta {
+    let wrong_schema = mimop::state::encode_state(
+        mimop::state::StateMeta {
             id: "mimop-stm32f411",
             variant: &[],
             schema_version: 3,

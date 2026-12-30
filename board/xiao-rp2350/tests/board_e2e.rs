@@ -7,9 +7,9 @@
 //! instruction. Firmware sources are shared with the SoC-level E2E in
 //! `soc/rp2350/tests/firmware/`.
 
-use mimop_core::assert_dsl::MemWidth;
-use mimop_core::board::{Board as BoardTrait, LedStates};
-use mimop_core::time::Tick;
+use mimop::assert_dsl::MemWidth;
+use mimop::board::{Board as BoardTrait, LedStates};
+use mimop::time::Tick;
 use mimop_xiao_rp2350::XiaoRp2350;
 
 fn build(name: &str) -> Option<Vec<u8>> {
@@ -140,7 +140,7 @@ fn uart_firmware_outputs_through_board_api() {
 
 #[test]
 fn load_elf_fully_resets_board_state() {
-    use mimop_core::board_io::BoardInput;
+    use mimop::board_io::BoardInput;
     let blink = require_elf!("blink_sio");
     let uart = require_elf!("uart_hi");
     let mut sys = XiaoRp2350::new();
@@ -163,6 +163,6 @@ fn load_elf_fully_resets_board_state() {
     );
 }
 
-use mimop_core::board::BoardDebug as _;
+use mimop::board::BoardDebug as _;
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

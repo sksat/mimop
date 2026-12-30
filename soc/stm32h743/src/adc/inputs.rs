@@ -50,7 +50,7 @@ const ADC3: [Pad; 17] = [
 ];
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Inputs {
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     pads: [Option<u32>; 36],
     closed: [bool; 4],
     dac: Dac,

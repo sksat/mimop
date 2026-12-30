@@ -9,7 +9,7 @@ pub type NucleoG071rb = Board<NucleoG071rbWiring>;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mimop_core::{
+    use mimop::{
         board::Board as _,
         state::{SaveState, peek_state_header},
     };

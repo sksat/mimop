@@ -362,7 +362,7 @@ fn disabled_outputs_are_checked_at_use() {
 
 #[test]
 fn saved_pll_distinguishes_latched_and_staged_fraction() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     use mimop_stm32h743::rcc::Output;
     let mut s = program(&[0xe7fe]);
     // HSI / 32 gives a 2 MHz reference for PLL3.

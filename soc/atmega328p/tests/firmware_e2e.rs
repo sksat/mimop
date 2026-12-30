@@ -3,8 +3,8 @@
 //! Builds AVR assembly firmware using clang and runs it on the emulator.
 //! Skips gracefully if clang with AVR support is not available.
 
+use mimop::bus::BusAccessor;
 use mimop_atmega328p::system::Atmega328pSystem;
-use mimop_core::bus::BusAccessor;
 use std::sync::LazyLock;
 
 const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
@@ -474,7 +474,7 @@ fn uart_echo_multiple_bytes() {
 /// Load Intel HEX data into an Atmega328pSystem.
 fn load_hex(sys: &mut Atmega328pSystem, hex_data: &[u8]) {
     let text = std::str::from_utf8(hex_data).expect("HEX not UTF-8");
-    let image = mimop_core::hex::parse(text).expect("HEX parse error");
+    let image = mimop::hex::parse(text).expect("HEX parse error");
     for block in &image.blocks {
         sys.load_flash(block.address as usize, &block.bytes);
     }
@@ -1413,7 +1413,7 @@ fn watchdog_firmware_observes_reset_io_and_retained_sram() {
             sys.wdt.set_timeout_cycles(i, 2000);
         }
         if batched {
-            sys.run_until(mimop_core::time::Tick(5000));
+            sys.run_until(mimop::time::Tick(5000));
         } else {
             while sys.current_tick.0 < 5000 {
                 assert!(sys.step_one().is_some());
@@ -1645,7 +1645,7 @@ fn arduino_wdt_safety_reset_loop() {
 
 #[test]
 fn millis_compute_keeps_both_timers_running_with_cpu_windows() {
-    use mimop_core::{assert_dsl::MemWidth, time::Tick};
+    use mimop::{assert_dsl::MemWidth, time::Tick};
     let Some(elf) = mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "millis_compute") else {
         return;
     };
@@ -1664,7 +1664,7 @@ fn millis_compute_keeps_both_timers_running_with_cpu_windows() {
 #[test]
 #[ignore = "Timer16 CTC sets OCF1A twice per period (match + clear edge); see timer.rs tick_edge WGM=4"]
 fn millis_compute_timer1_has_hardware_correct_ctc_count() {
-    use mimop_core::{assert_dsl::MemWidth, time::Tick};
+    use mimop::{assert_dsl::MemWidth, time::Tick};
     let Some(elf) = mimop_testkit::firmware::build_avr_asm(MANIFEST_DIR, "millis_compute") else {
         return;
     };
@@ -1684,7 +1684,7 @@ fn bootloader_programs_application() {
     s.flash_controller.fuses.high = 0xde;
     s.load_elf(require_elf!(image)).unwrap();
     assert_eq!(s.cpu.pc, 0x3f00);
-    s.run_until(mimop_core::time::Tick(145000));
+    s.run_until(mimop::time::Tick(145000));
     assert!(!s.is_halted(), "{:?}", s.halt_reason());
     assert_eq!((s.cpu.pc, s.cpu.r[20]), (1, 0x42));
     assert_eq!(&s.flash[..5], &[0x42, 0xe4, 255, 207, 255]);

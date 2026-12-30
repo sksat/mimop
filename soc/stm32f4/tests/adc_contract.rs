@@ -1,4 +1,4 @@
-use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop::{bus::BusAccessor, time::Tick};
 use mimop_stm32f4::bus::Stm32f411Bus;
 use mimop_stm32f4::system::Stm32f411System;
 use mimop_stm32f4::{
@@ -300,7 +300,7 @@ fn discontinuous_and_continuous_combination_is_reported() {
 
 #[test]
 fn discontinuous_eocs_dma_and_save_restore_mid_subgroup() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     let setup = || {
         let mut system = Stm32f411System::new(None);
         system.cpu_write32(RCC + 0x44, 1 << 8).unwrap();

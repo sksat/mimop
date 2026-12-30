@@ -60,7 +60,7 @@ cli = [
 # Library consumers can use default-features = false to avoid the JS engine (oxc, QuickJS, and its C build).
 scenario = ["dep:mimop-scenario-ts"]
 profile = [
-    "mimop-core/profile",
+    "mimop/profile",
     "mimop-pico/profile",
     "mimop-xiao-rp2040/profile",
     "mimop-pico2/profile",
@@ -76,10 +76,7 @@ mimop-ch32x035 = { path = "../soc/ch32x035", version = "0.1.0" }
 toml = { workspace = true, optional = true }
 mimop-bmp = { path = "../debug/bmp", version = "0.1.0", optional = true }
 mimop-gdb = { path = "../debug/gdb", version = "0.1.0", optional = true }
-mimop-core = { path = "../core", version = "0.1.0" }
-mimop-record = { path = "../record", version = "0.1.0" }
 mimop-coverage = { path = "../coverage", version = "0.1.0", optional = true }
-mimop-scenario = { path = "../scenario", version = "0.1.0" }
 mimop-rp2040 = { path = "../soc/rp2040", version = "0.1.0" }
 mimop-rp2350 = { path = "../soc/rp2350", version = "0.1.0" }
 mimop-rp-common = { path = "../soc/rp-common", version = "0.1.0" }
@@ -105,7 +102,6 @@ mimop-xiao-ch32x035 = { path = "../board/xiao-ch32x035", version = "0.1.0" }
 mimop-blue-pill = { path = "../board/blue-pill", version = "0.1.0" }
 mimop-arduino-uno = { path = "../board/arduino-uno", version = "0.1.0" }
 mimop-atmega328p = { path = "../soc/atmega328p", version = "0.1.0" }
-mimop-components = { path = "../components", version = "0.1.0" }
 clap = { version = "4", features = ["derive"], optional = true }
 gdbstub = { version = "0.7.10", optional = true }
 getrandom = { version = "0.4.2", optional = true }

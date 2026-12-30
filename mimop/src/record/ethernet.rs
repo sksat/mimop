@@ -3,15 +3,15 @@
 //! A firmware frame is stamped when it has fully arrived and a host frame when
 //! it is handed over, so records can be streamed in time order.
 
-use crate::input::{Action, EthernetInput};
-use crate::pcap::{Packet, Writer};
-use crate::replay::{AppliedLog, ApplyOutcome, ResolvedEvent, apply};
-use crate::session::{PACKET_SOURCE, Session};
-use crate::time::Timeline;
-use mimop_core::board::Board;
-use mimop_core::board_io::{BoardInput, BoardSignals, InputError};
-use mimop_core::ethernet::EthernetHost;
-use mimop_core::time::Tick;
+use crate::board::Board;
+use crate::board_io::{BoardInput, BoardSignals, InputError};
+use crate::ethernet::EthernetHost;
+use crate::record::input::{Action, EthernetInput};
+use crate::record::pcap::{Packet, Writer};
+use crate::record::replay::{AppliedLog, ApplyOutcome, ResolvedEvent, apply};
+use crate::record::session::{PACKET_SOURCE, Session};
+use crate::record::time::Timeline;
+use crate::time::Tick;
 use std::borrow::Cow;
 use std::io::Write;
 

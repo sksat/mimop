@@ -1,4 +1,4 @@
-use mimop_components::i2c_target::I2cPort;
+use mimop::components::i2c_target::I2cPort;
 use mimop_stm32_common::ip::i2c::I2cBus;
 
 #[derive(Default)]

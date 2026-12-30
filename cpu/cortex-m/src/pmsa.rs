@@ -746,7 +746,7 @@ fn v6_registers_and_validation() {
 
 #[test]
 fn architecture_marker_is_not_register_state() {
-    use mimop_core::state::variant_bytes;
+    use mimop::state::variant_bytes;
     let v6 = Pmsa::<8, V6>::default();
     let v7 = Pmsa::<8, V7>::default();
     assert_eq!(

@@ -1,6 +1,6 @@
 mod common;
 
-use mimop_core::{fault::UartLineError, time::Tick};
+use mimop::{fault::UartLineError, time::Tick};
 use mimop_stm32f103::{gpio::PortId::A, memory_map as m, system::Stm32f103System, usart::UsartId};
 
 fn machine() -> Stm32f103System {

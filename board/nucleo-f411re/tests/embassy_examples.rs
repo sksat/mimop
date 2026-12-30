@@ -1,11 +1,11 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use mimop_core::board::Board;
-use mimop_core::board_io::BoardInput;
-use mimop_core::defmt_bridge::DefmtDecoder;
-use mimop_core::rtt_poller::{RttPoller, RttScanRange};
-use mimop_core::time::Tick;
+use mimop::board::Board;
+use mimop::board_io::BoardInput;
+use mimop::defmt_bridge::DefmtDecoder;
+use mimop::rtt_poller::{RttPoller, RttScanRange};
+use mimop::time::Tick;
 use mimop_nucleo_f411re::NucleoF411re;
 use mimop_stm32f4::gpio::PortId;
 use mimop_testkit::firmware::{F411EmbassyElfs, build_f411_embassy};
@@ -236,7 +236,7 @@ fn replay(
     }
     let range = board.rtt_capability().unwrap().scan_range;
     assert_eq!(range, RttScanRange::stm32f411re());
-    let mut poller = RttPoller::with_config(mimop_core::rtt_poller::RttPollerConfig {
+    let mut poller = RttPoller::with_config(mimop::rtt_poller::RttPollerConfig {
         symbol_addr: None,
         sram_base: range.sram_base,
         sram_size: range.sram_size,
@@ -512,7 +512,7 @@ fn embassy_usart_dma() {
     let mut board = NucleoF411re::new();
     board.load_elf(&fw.usart_dma).unwrap();
     let range = board.rtt_capability().unwrap().scan_range;
-    let mut poller = RttPoller::with_config(mimop_core::rtt_poller::RttPollerConfig {
+    let mut poller = RttPoller::with_config(mimop::rtt_poller::RttPollerConfig {
         symbol_addr: None,
         sram_base: range.sram_base,
         sram_size: range.sram_size,

@@ -1,5 +1,5 @@
 //! Voltage scaling and low-power run (RM0351 Rev 9 §5).
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32_common::ip::merge;
 pub mod reg {
     pub const CR1: u32 = 0;

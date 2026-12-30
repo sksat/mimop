@@ -1,5 +1,5 @@
-use mimop_core::state::SaveState;
-use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop::state::SaveState;
+use mimop::{bus::BusAccessor, time::Tick};
 use mimop_stm32f4::system::Stm32f411System;
 use mimop_stm32f4::{
     bus::Stm32f411Bus,

@@ -1,10 +1,10 @@
-use mimop_core::state::SaveState;
+use mimop::state::SaveState;
 use mimop_stm32h743::{
     adc::Pad, gpio::PortId, sleep::PowerState, system::Stm32h743System as System,
 };
 mod common;
 use common::*;
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 const A: u32 = 0x40022000;
 const C: u32 = 0x58026000;
 const ON: u32 = 1 << 28 | 3 << 8;
@@ -434,7 +434,7 @@ fn switch_changes_before_sample_and_syscfg_reset() {
 
 #[test]
 fn limit_policy_and_addressed_errors() {
-    use mimop_core::board::OpLimitPolicy;
+    use mimop::board::OpLimitPolicy;
     for policy in [OpLimitPolicy::Warn, OpLimitPolicy::Strict] {
         let mut s = enabled();
         s.set_op_limit_policy(policy);

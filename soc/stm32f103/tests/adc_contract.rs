@@ -1,6 +1,6 @@
 //! RM0008 §11, reset HSI and ADCPRE=/2 unless specified.
 mod common;
-use mimop_core::{bus::BusAccessor, state::SaveState, time::Tick};
+use mimop::{bus::BusAccessor, state::SaveState, time::Tick};
 use mimop_stm32f103::{bus::Stm32f103Bus as Bus, memory_map::*};
 const A: u32 = 0x40012400;
 const B: u32 = A + 0x400;

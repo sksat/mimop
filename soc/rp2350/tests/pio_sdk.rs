@@ -1,6 +1,6 @@
 //! PIO v1 firmware on RP2350, with SDK-generated instruction streams.
 
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_rp2350::system::Rp2350System;
 use mimop_testkit::firmware::build_rp2350_pio;
 

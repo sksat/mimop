@@ -8,8 +8,8 @@
 use std::fmt;
 use std::sync::Arc;
 
-use mimop_core::arm::core_debug::{self, DcrsrAction};
-use mimop_core::debug::DebugTarget;
+use mimop::arm::core_debug::{self, DcrsrAction};
+use mimop::debug::DebugTarget;
 use probe_rs::architecture::arm::ap::memory_ap::amba_ahb3::CSW;
 use probe_rs::architecture::arm::ap::{AddressIncrement, BASE, CFG, DRW, DataSize, IDR, TAR};
 use probe_rs::architecture::arm::dp::{Ctrl, DPIDR, DpRegisterAddress, SelectV1};

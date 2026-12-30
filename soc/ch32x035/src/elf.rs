@@ -16,7 +16,7 @@ impl System {
     pub fn load_package(
         bytes: &[u8],
         g8u6: bool,
-    ) -> Result<(Self, mimop_core::board::LoadResult), String> {
+    ) -> Result<(Self, mimop::board::LoadResult), String> {
         let h = elf::FileHeader32::<LE>::parse(bytes).map_err(|e| e.to_string())?;
         if h.e_machine.get(LE) != elf::EM_RISCV || !h.is_little_endian() || !h.is_class_32() {
             return Err("expected little endian ELF32 RISC-V".into());
@@ -24,7 +24,7 @@ impl System {
         let mut s = Self::default();
         let pc = h.e_entry.get(LE);
         s.bus.g8u6 = g8u6;
-        let mut result = mimop_core::board::LoadResult {
+        let mut result = mimop::board::LoadResult {
             segments_loaded: 0,
             bytes_loaded: 0,
             entry_point: pc,

@@ -1,5 +1,5 @@
 use super::*;
-use mimop_core::state::SaveState;
+use mimop::state::SaveState;
 
 fn parked() -> Rp2350System {
     let mut s = Rp2350System::new();

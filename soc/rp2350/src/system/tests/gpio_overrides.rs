@@ -1,6 +1,6 @@
 use super::*;
-use mimop_core::state::SaveState;
-use mimop_core::time::Tick;
+use mimop::state::SaveState;
+use mimop::time::Tick;
 
 #[test]
 fn relocated_pio_and_hstx_overrides_survive_splits() {

@@ -416,17 +416,17 @@ impl AvrUsart {
     }
 
     /// TX framing and exact bit time in system clock cycles.
-    pub fn tx_line_config(&self) -> Option<mimop_core::board_io::UartLineConfig> {
+    pub fn tx_line_config(&self) -> Option<mimop::board_io::UartLineConfig> {
         self.line_config(false)
     }
 
     /// RX framing, including the replay baud override.
-    pub fn rx_line_config(&self) -> Option<mimop_core::board_io::UartLineConfig> {
+    pub fn rx_line_config(&self) -> Option<mimop::board_io::UartLineConfig> {
         self.line_config(true)
     }
 
-    fn line_config(&self, rx: bool) -> Option<mimop_core::board_io::UartLineConfig> {
-        use mimop_core::board_io::{UartLineConfig, UartParity};
+    fn line_config(&self, rx: bool) -> Option<mimop::board_io::UartLineConfig> {
+        use mimop::board_io::{UartLineConfig, UartParity};
         if !(self.ubrr0_programmed || rx && self.rx_baud_override.is_some()) {
             return None;
         }
@@ -670,12 +670,12 @@ impl AvrUsart {
     }
 }
 
-impl mimop_core::state::RestoreState for AvrUsart {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for AvrUsart {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(mimop_core::state::StateError::InvalidState(
+            Err(mimop::state::StateError::InvalidState(
                 "AvrUsart state".into(),
             ))
         }
@@ -1505,7 +1505,7 @@ mod tests {
 #[cfg(test)]
 mod line_config_contract_tests {
     use super::*;
-    use mimop_core::board_io::UartParity;
+    use mimop::board_io::UartParity;
 
     #[test]
     fn programmed_bit_time_and_override_are_exact() {

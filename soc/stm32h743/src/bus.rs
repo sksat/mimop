@@ -39,7 +39,7 @@ use crate::{
     usart::{self, Usart, UsartId},
 };
 use crate::{i2c::I2cId, spi::SpiId};
-use mimop_core::{
+use mimop::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
 };
@@ -180,7 +180,7 @@ pub struct Stm32h743Bus {
     pd8_tx: Option<Vec<usart::TxFrame>>,
     now: Tick,
     #[serde(rename = "unsupported")]
-    attention: mimop_core::op_limits::BusAttention,
+    attention: mimop::op_limits::BusAttention,
     #[serde(skip)]
     deadline: std::cell::Cell<Option<Option<Tick>>>,
 }
@@ -722,7 +722,7 @@ impl Stm32h743Bus {
         self.attention.pending()
     }
 
-    pub(crate) fn attention_mut(&mut self) -> &mut mimop_core::op_limits::BusAttention {
+    pub(crate) fn attention_mut(&mut self) -> &mut mimop::op_limits::BusAttention {
         &mut self.attention
     }
 

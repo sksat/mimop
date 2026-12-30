@@ -8,8 +8,8 @@ use crate::{
     i2c::{I2cComponent, I2cId, I2cPort},
     spi::{SpiComponent, SpiId, SpiPort},
 };
-use mimop_core::lenient_mmio::{LenientMmio, LenientPolicy, MmioPolicy};
-use mimop_core::{
+use mimop::lenient_mmio::{LenientMmio, LenientPolicy, MmioPolicy};
+use mimop::{
     board::{FaultPolicy, OpLimitPolicy},
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
@@ -25,13 +25,13 @@ use mimop_cortex_m::v6m::{
     scs::{Exception, Scs},
 };
 
-impl mimop_core::state::SaveState for Stm32g071System {
+impl mimop::state::SaveState for Stm32g071System {
     fn save_state_with(
         &self,
-        codec: mimop_core::state::StateCodec,
-    ) -> Result<Vec<u8>, mimop_core::state::StateError> {
-        mimop_core::state::encode_state_with(
-            mimop_core::state::StateMeta {
+        codec: mimop::state::StateCodec,
+    ) -> Result<Vec<u8>, mimop::state::StateError> {
+        mimop::state::encode_state_with(
+            mimop::state::StateMeta {
                 id: "mimop-stm32g071",
                 variant: &[],
                 schema_version: crate::state::STM32G071_STATE_SCHEMA_VERSION,
@@ -41,8 +41,8 @@ impl mimop_core::state::SaveState for Stm32g071System {
             codec,
         )
     }
-    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), mimop_core::state::StateError> {
-        let (_, state) = mimop_core::state::decode_state(
+    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), mimop::state::StateError> {
+        let (_, state) = mimop::state::decode_state(
             bytes,
             "mimop-stm32g071",
             crate::state::STM32G071_STATE_SCHEMA_VERSION,
@@ -58,7 +58,7 @@ impl mimop_core::state::SaveState for Stm32g071System {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
 
     const BUS_HALT: &str = "unsupported STM32G071 factory calibration write";
 
@@ -73,7 +73,7 @@ mod tests {
         sys.bus.load_sram(0, &bytes);
         sys.cpu.pc = SRAM;
         sys.cpu.r[7] = SRAM | 1;
-        sys.run_until(mimop_core::time::Tick(code.len() as u64));
+        sys.run_until(mimop::time::Tick(code.len() as u64));
         assert_eq!(sys.cpu.pc, SRAM);
         let cache = &sys.cache;
         for i in 0..code.len() {
@@ -121,7 +121,7 @@ mod tests {
 #[cfg(test)]
 mod state_validation_tests {
     use super::*;
-    use mimop_core::state::{SaveState, StateError, StateMeta, encode_state};
+    use mimop::state::{SaveState, StateError, StateMeta, encode_state};
 
     #[test]
     fn invalid_mpu_region_is_rejected_without_mutation() {
@@ -159,7 +159,7 @@ mod state_validation_tests {
         let mut source = Stm32g071System::new(None);
         source.set_mmio_policy(MmioPolicy::Lenient);
         let mut state = source.to_state().unwrap();
-        state.lenient_mmio = Some(mimop_core::lenient_mmio::LenientMmioState {
+        state.lenient_mmio = Some(mimop::lenient_mmio::LenientMmioState {
             values: [(0x4002_0400, 0x1234)].into(),
             warnings: vec![],
         });
@@ -441,7 +441,7 @@ pub struct Stm32g071System {
     event: bool,
     observed_nvic_pending: u32,
     observed_scb_pending: u32,
-    debug: mimop_core::debug::DebugState,
+    debug: mimop::debug::DebugState,
     cache: DecodeCache,
     cache_epoch: u64,
     batched_ticks: u64,
@@ -449,7 +449,7 @@ pub struct Stm32g071System {
     batch_exits: u64,
     boundary_dirty: bool,
     op_limit_policy: OpLimitPolicy,
-    op_limit_warnings: mimop_core::op_limits::OpLimitRecorder,
+    op_limit_warnings: mimop::op_limits::OpLimitRecorder,
 }
 /// A failed fetch leaves the slot's old instruction in place.
 #[cold]
@@ -491,7 +491,7 @@ impl Stm32g071System {
     pub fn op_limit_warnings(&self) -> Vec<String> {
         self.op_limit_warnings.warning_lines()
     }
-    pub fn to_state(&self) -> Result<crate::state::Stm32g071State, mimop_core::state::StateError> {
+    pub fn to_state(&self) -> Result<crate::state::Stm32g071State, mimop::state::StateError> {
         let mut bus = self.bus.clone();
         bus.canonicalize_state();
         bus.iwdg.sync(self.tick.0);
@@ -516,8 +516,8 @@ impl Stm32g071System {
     }
     pub fn from_state(
         state: crate::state::Stm32g071State,
-    ) -> Result<Self, mimop_core::state::StateError> {
-        use mimop_core::state::StateError;
+    ) -> Result<Self, mimop::state::StateError> {
+        use mimop::state::StateError;
         if !state.scs.systick.valid_saved_state(state.tick.0)
             || state.cpu.ipsr > 47
             || !state.bus.valid_saved_state()
@@ -554,13 +554,13 @@ impl Stm32g071System {
         system.observed_scb_pending = state.observed_scb_pending;
         system.op_limit_policy = state.op_limit_policy;
         system.op_limit_warnings =
-            mimop_core::op_limits::OpLimitRecorder::from_state(state.op_limit_warnings);
+            mimop::op_limits::OpLimitRecorder::from_state(state.op_limit_warnings);
         system.cache_epoch = system.bus.code_epoch();
         // A snapshot may precede the first pad sample or another unserviced boundary.
         system.boundary_dirty = true;
         Ok(system)
     }
-    pub fn fork(&self) -> Result<Self, mimop_core::state::StateError> {
+    pub fn fork(&self) -> Result<Self, mimop::state::StateError> {
         Self::from_state(self.to_state()?)
     }
     pub fn inject_reg_xor(
@@ -568,9 +568,9 @@ impl Stm32g071System {
         core: u8,
         reg: &str,
         xor: u32,
-    ) -> Result<(), mimop_core::board_io::InputError> {
-        use mimop_core::board_io::InputError;
-        let mask = mimop_core::fault::register_xor_mask(reg, false)
+    ) -> Result<(), mimop::board_io::InputError> {
+        use mimop::board_io::InputError;
+        let mask = mimop::fault::register_xor_mask(reg, false)
             .ok_or_else(|| InputError::InvalidArgument(format!("register {reg}")))?;
         if core != 0 || xor == 0 || xor & !mask != 0 {
             return Err(InputError::InvalidArgument(format!(
@@ -603,8 +603,8 @@ impl Stm32g071System {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), mimop_core::board_io::InputError> {
-        use mimop_core::board_io::InputError;
+    ) -> Result<(), mimop::board_io::InputError> {
+        use mimop::board_io::InputError;
         let offset = addr
             .checked_sub(u64::from(crate::memory_map::FLASH_BASE))
             .filter(|&o| o < crate::memory_map::FLASH_SIZE as u64 && xor != 0)
@@ -621,8 +621,8 @@ impl Stm32g071System {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), mimop_core::board_io::InputError> {
-        use mimop_core::board_io::InputError;
+    ) -> Result<(), mimop::board_io::InputError> {
+        use mimop::board_io::InputError;
         let offset = addr
             .checked_sub(u64::from(crate::memory_map::SRAM_BASE))
             .filter(|&o| o < crate::memory_map::SRAM_SIZE as u64 && xor != 0)
@@ -1465,7 +1465,7 @@ impl Stm32g071System {
         self.service_boundary();
         self.halt.is_none()
     }
-    fn observed_boundary<O: mimop_core::exec_observe::ExecObserver + ?Sized>(
+    fn observed_boundary<O: mimop::exec_observe::ExecObserver + ?Sized>(
         &mut self,
         obs: &mut O,
     ) -> bool {
@@ -1487,7 +1487,7 @@ impl Stm32g071System {
     }
 
     /// Execute one architectural step with instruction and exception observation.
-    pub fn step_one_observed<O: mimop_core::exec_observe::ExecObserver + ?Sized>(
+    pub fn step_one_observed<O: mimop::exec_observe::ExecObserver + ?Sized>(
         &mut self,
         obs: &mut O,
     ) -> bool {
@@ -1611,7 +1611,7 @@ impl Stm32g071System {
         port: crate::gpio::PortId,
         pin: usize,
         data: u16,
-        error: mimop_core::fault::UartLineError,
+        error: mimop::fault::UartLineError,
         at: Tick,
     ) -> bool {
         self.boundary_dirty = true;
@@ -1622,5 +1622,5 @@ impl Stm32g071System {
 pub use mimop_stm32_common::bmp;
 mimop_stm32_common::impl_bmp_machine! { [] Stm32g071System,0,0x460,
  fn mapped(&mut self,_ap:u8,a:u32)->Option<u32>{bmp::component(Self::CORE,a).or_else(||self.peek(a,4).or_else(||self.cpu_read32(a).ok()))}
- fn run(&mut self,end:mimop_core::time::Tick){self.run_until(end)}
+ fn run(&mut self,end:mimop::time::Tick){self.run_until(end)}
 }

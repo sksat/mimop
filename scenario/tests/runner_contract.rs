@@ -1,1 +1,0 @@
-../../mimop/tests/runner_contract.rs

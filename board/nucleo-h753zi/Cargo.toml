@@ -16,7 +16,7 @@ categories = ["emulators", "embedded"]
 include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
-mimop-core = { path = "../../core", version = "0.1.0" }
+mimop = { path = "../../mimop", version = "0.1.0" }
 mimop-stm32h743 = { path = "../../soc/stm32h743", version = "0.1.0" }
 
 [dev-dependencies]

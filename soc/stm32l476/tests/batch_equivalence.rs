@@ -1,5 +1,5 @@
 mod common;
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32l476::memory_map::*;
 #[test]
 fn pll_switch_and_systick() {

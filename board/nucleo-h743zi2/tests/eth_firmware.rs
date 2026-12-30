@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::Board as BoardTrait,
     defmt_bridge::DefmtDecoder,
     rtt_poller::{RttPoller, RttPollerConfig},

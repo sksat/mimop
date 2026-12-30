@@ -190,12 +190,12 @@ impl Watchdog {
     }
 }
 
-impl mimop_core::state::RestoreState for Watchdog {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Watchdog {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(mimop_core::state::StateError::InvalidState(
+            Err(mimop::state::StateError::InvalidState(
                 "Watchdog state".into(),
             ))
         }

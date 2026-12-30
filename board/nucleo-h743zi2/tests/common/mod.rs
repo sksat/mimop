@@ -1,4 +1,4 @@
-pub use mimop_core::{board::Board as BoardTrait, time::Tick};
+pub use mimop::{board::Board as BoardTrait, time::Tick};
 pub use mimop_nucleo_h743zi2::NucleoH743zi2 as Board;
 pub fn boot(name: &str) -> Option<Board> {
     let elf = mimop_testkit::firmware::build_h743_asm(env!("CARGO_MANIFEST_DIR"), name)?;

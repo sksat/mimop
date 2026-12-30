@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32_common::ip::spi::{Controller, Generation, reg::*};
 pub fn check<I: Generation>(chip: &str, count: u8, make: impl Fn(u8) -> Controller<I>) {
     let path = format!(

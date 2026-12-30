@@ -1,4 +1,4 @@
-use crate::gpio::component::{ComponentType, PortDirection};
+use crate::components::gpio::component::{ComponentType, PortDirection};
 
 /// A component instance placed in the circuit.
 ///
@@ -17,7 +17,7 @@ pub struct Connection {
     pub gpio: u8,
     /// Index into [`GpioWiring::components`].
     pub component_index: usize,
-    /// Port name on the component (must match a [`PortDef`](crate::gpio::component::PortDef) name).
+    /// Port name on the component (must match a [`PortDef`](crate::components::gpio::component::PortDef) name).
     pub port: String,
 }
 
@@ -25,7 +25,7 @@ pub struct Connection {
 ///
 /// The frontend/editor may use stable IDs for components; this struct uses
 /// Vec indices as component identity.  It is validated and then compiled
-/// into a [`GpioConnectionTable`](crate::gpio::compile::GpioConnectionTable) for
+/// into a [`GpioConnectionTable`](crate::components::gpio::compile::GpioConnectionTable) for
 /// efficient runtime use.
 #[derive(Debug, Clone, Default)]
 pub struct GpioWiring {
@@ -63,7 +63,7 @@ pub enum ValidationError {
 impl GpioWiring {
     /// Validate the circuit graph with the default GPIO count (30).
     pub fn validate(&self) -> Result<(), Vec<ValidationError>> {
-        self.validate_with_gpio_count(crate::gpio::compile::DEFAULT_GPIO_COUNT)
+        self.validate_with_gpio_count(crate::components::gpio::compile::DEFAULT_GPIO_COUNT)
     }
 
     /// Validate the circuit graph with an explicit GPIO count.
@@ -485,7 +485,7 @@ mod tests {
 
     #[test]
     fn component_spec_roundtrip() {
-        use crate::component::ComponentSpec;
+        use crate::components::component::ComponentSpec;
         for text in [
             "led,pin=GP25,name=LED1",
             "button,pin=GP15,name=BTN1,active=high",

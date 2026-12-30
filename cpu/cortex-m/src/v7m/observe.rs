@@ -3,7 +3,7 @@ use crate::{
     observe_frame::{ObserveCursor, Transition},
     v7m::{V7mProfile, state::CpuState},
 };
-use mimop_core::{exec_observe::ExecObserver, time::Tick};
+use mimop::{exec_observe::ExecObserver, time::Tick};
 
 /// Owned cursor so the SoC can borrow the whole machine for its normal step.
 pub struct ObservedStep {

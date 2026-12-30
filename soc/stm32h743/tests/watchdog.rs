@@ -1,4 +1,4 @@
-use mimop_core::{bus::BusAccessor, state::SaveState, time::Tick};
+use mimop::{bus::BusAccessor, state::SaveState, time::Tick};
 use mimop_stm32h743::system::Stm32h743System as System;
 const KR: u32 = 0x5800_4800;
 const RESET_FLAGS: u32 = 0x5802_44d0;
@@ -15,7 +15,7 @@ const WWDGRSTF: u32 = 1 << 28;
 const RCC_GCR: Option<u32> = Some(0x5802_44a0);
 #[test]
 fn ww1rsc_is_an_operating_condition() {
-    use mimop_core::op_limits::OpLimitPolicy;
+    use mimop::op_limits::OpLimitPolicy;
     for policy in [OpLimitPolicy::Strict, OpLimitPolicy::Warn] {
         let mut s = system();
         s.set_op_limit_policy(policy);

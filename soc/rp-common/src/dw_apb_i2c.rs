@@ -766,12 +766,12 @@ impl DreqSource for I2c {
     }
 }
 
-impl mimop_core::state::RestoreState for I2c {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for I2c {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         if self.tx_fifo.len() <= FIFO_DEPTH && self.rx_fifo.len() <= FIFO_DEPTH {
             Ok(())
         } else {
-            Err(mimop_core::state::StateError::InvalidState(
+            Err(mimop::state::StateError::InvalidState(
                 "I2c FIFO or register state".into(),
             ))
         }

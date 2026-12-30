@@ -1,5 +1,5 @@
 //! Independent STM32F1 converters (RM0008 §11). Deadlines are HCLK ticks.
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use serde::{Deserialize, Serialize};
 pub mod reg {
     pub const SR: u32 = 0x00;

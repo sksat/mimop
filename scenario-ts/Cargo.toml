@@ -16,9 +16,7 @@ categories = ["emulators", "simulation", "development-tools::testing"]
 include = ["/src/**/*.rs", "/src/**/*.js", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
-mimop-scenario = { path = "../scenario", version = "0.1.0" }
-mimop-core = { path = "../core", version = "0.1.0" }
-mimop-record = { path = "../record", version = "0.1.0" }
+mimop = { path = "../mimop", version = "0.1.0" }
 regex = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }

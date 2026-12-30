@@ -1,5 +1,5 @@
 mod common;
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32l476::{gpio::PortId, memory_map::*, system::Stm32l476System, usart::UsartId};
 fn deep(hint: u16, mode: u32) -> Stm32l476System {
     let mut s = common::program(&[hint, 0x2001, 0xe7fe]);
@@ -384,7 +384,7 @@ fn stop2_restore_preserves_remaining_spi_ticks() {
 
 #[test]
 fn debug_halt_resumes_stop2_without_advancing_time() {
-    use mimop_core::debug::{DebugTarget, StopReason};
+    use mimop::debug::{DebugTarget, StopReason};
     let mut s = deep(0xbf30, 2);
     s.run_until(Tick(5));
     assert!(s.power_state().stopped());

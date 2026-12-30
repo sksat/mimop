@@ -1,6 +1,6 @@
 mod common;
 
-use mimop_core::bus::BusError;
+use mimop::bus::BusError;
 use mimop_stm32f103::{memory_map as m, system::Stm32f103System};
 
 #[test]
@@ -26,7 +26,7 @@ fn reset_and_divide() {
     let mut s = common::program(&[0x2109, 0x4249, 0x2202, 0xfb91, 0xf0f2, 0xfbb1, 0xf3f2]);
     assert_eq!(s.cpu().sp_main(), 0x2000_5000);
     assert_eq!(s.cpu().pc(), m::FLASH_BASE + 0x100);
-    s.run_until(mimop_core::time::Tick(5));
+    s.run_until(mimop::time::Tick(5));
     assert_eq!((s.cpu().r[0], s.cpu().r[3]), ((-4i32) as u32, 0x7fff_fffb));
     assert_eq!(s.executed_instructions(), 5);
 }
@@ -40,7 +40,7 @@ fn sadd16_and_vmrs_raise_distinct_usage_faults() {
             s.cpu_write32(0xe000_ed88, 0x00f0_0000).unwrap();
             assert_eq!(s.cpu_read32(0xe000_ed88), Ok(0));
             if fused {
-                s.run_until(mimop_core::time::Tick(1));
+                s.run_until(mimop::time::Tick(1));
             } else {
                 assert!(s.step_one());
             }
@@ -53,7 +53,7 @@ fn sadd16_and_vmrs_raise_distinct_usage_faults() {
 #[test]
 fn injection_obeys_c8_extents_and_invalidates_cached_code() {
     let mut s = common::program(&[0x2001, 0xe7fd]);
-    s.run_until(mimop_core::time::Tick(20));
+    s.run_until(mimop::time::Tick(20));
     assert_eq!(s.cpu().r[0], 1);
     s.inject_flash_xor((m::FLASH_BASE + 0x100).into(), 3)
         .unwrap();

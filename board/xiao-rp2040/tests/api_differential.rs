@@ -1,7 +1,7 @@
-use mimop_components::gpio::component::ComponentType;
-use mimop_components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
-use mimop_core::board_io::BoardInput;
-use mimop_core::debug::DebugTarget;
+use mimop::board_io::BoardInput;
+use mimop::components::gpio::component::ComponentType;
+use mimop::components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
+use mimop::debug::DebugTarget;
 use mimop_testkit::board_diff::{self, Config, Op};
 use mimop_xiao_rp2040::XiaoRp2040;
 use proptest::prelude::*;
@@ -53,7 +53,7 @@ fn graph() -> GpioWiring {
     }
 }
 
-fn ext(b: &mut XiaoRp2040, op: &Ext, _: &mut Vec<mimop_core::debug::BreakpointId>, _: bool) {
+fn ext(b: &mut XiaoRp2040, op: &Ext, _: &mut Vec<mimop::debug::BreakpointId>, _: bool) {
     match *op {
         Ext::Load => {
             b.load_components(&graph()).unwrap();

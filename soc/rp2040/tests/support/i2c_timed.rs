@@ -1,5 +1,5 @@
-use mimop_core::{board_io::I2cTransfer, state::SaveState, time::Tick};
-use mimop_components::i2c_target::I2cComponent;
+use mimop::{board_io::I2cTransfer, state::SaveState, time::Tick};
+use mimop::components::i2c_target::I2cComponent;
 
 #[test]
 fn mid_transfer_restore_matches_steps() {

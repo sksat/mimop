@@ -1,1 +1,0 @@
-../../mimop/src/defmt_bridge.rs

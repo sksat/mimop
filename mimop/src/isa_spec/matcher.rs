@@ -17,7 +17,7 @@
 //!   does not change runtime execution or proptest behaviour.
 //!
 //! ```text
-//! use mimop_core::isa_spec::matcher::{match_entry, MatchEntry, match_word, validate_match_set};
+//! use crate::isa_spec::matcher::{match_entry, MatchEntry, match_word, validate_match_set};
 //!
 //! const SPECS: &[MatchEntry<CpuState>] = &[
 //!     match_entry(&LSL_W_IMM),

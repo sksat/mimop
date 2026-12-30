@@ -1,7 +1,7 @@
 use super::PinWiring;
 use super::{Mb1364, Model};
 use crate::{state::Stm32h743State, system::Stm32h743System};
-use mimop_core::{
+use mimop::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
@@ -22,9 +22,9 @@ struct Mb1364State {
 impl<M: Model> SaveState for Mb1364<M> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         encode_state_with(
-            mimop_core::state::StateMeta {
+            mimop::state::StateMeta {
                 id: M::BOARD_ID,
-                variant: &mimop_core::state::variant_bytes(&M::PART)?,
+                variant: &mimop::state::variant_bytes(&M::PART)?,
                 schema_version: SCHEMA_VERSION,
                 firmware_fingerprint: self.firmware_fingerprint,
             },
@@ -42,9 +42,7 @@ impl<M: Model> SaveState for Mb1364<M> {
     }
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
         let (header, state): (_, Mb1364State) = decode_state(bytes, M::BOARD_ID, SCHEMA_VERSION)?;
-        if state.soc.part() != M::PART
-            || header.variant != mimop_core::state::variant_bytes(&M::PART)?
-        {
+        if state.soc.part() != M::PART || header.variant != mimop::state::variant_bytes(&M::PART)? {
             return Err(StateError::InvalidState(format!(
                 "STM32 part mismatch for {}",
                 M::BOARD_ID
@@ -142,7 +140,7 @@ impl Model for H753 {
 
 #[test]
 fn custom_wiring_can_leave_the_phy_disconnected() {
-    use mimop_core::board::BoardInput;
+    use mimop::board::BoardInput;
     struct Bare;
     impl Model for Bare {
         const PART: crate::Part = crate::Part::H743;

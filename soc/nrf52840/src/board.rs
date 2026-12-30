@@ -2,7 +2,7 @@ use crate::{
     bus::{RAM, SIZE},
     system::System,
 };
-use mimop_core::{
+use mimop::{
     assert_dsl::MemWidth,
     board::{Board as BoardTrait, GpioSnapshot, LedStates, LoadResult, Registers},
     rtt_poller::{RttCapability, RttMemory, RttScanRange},
@@ -61,7 +61,7 @@ impl<W: Wiring> Board<W> {
         self.system.executed
     }
 }
-impl<W: Wiring> mimop_core::board::BoardDebug for Board<W> {
+impl<W: Wiring> mimop::board::BoardDebug for Board<W> {
     fn cpu_registers(&self) -> Box<dyn Registers> {
         Box::new(self.system.cpu.reg.clone())
     }
@@ -71,8 +71,8 @@ impl<W: Wiring> mimop_core::board::BoardDebug for Board<W> {
             .peek(a.try_into().ok()?, w.byte_count() as usize)
             .map(u64::from)
     }
-    fn profile(&self) -> mimop_core::board::Profile<'_> {
-        mimop_core::board::Profile::Instructions(self.executed())
+    fn profile(&self) -> mimop::board::Profile<'_> {
+        mimop::board::Profile::Instructions(self.executed())
     }
 }
 impl<W: Wiring> BoardTrait for Board<W> {
@@ -87,7 +87,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
         system.boot();
         self.system = system;
         W::connect(self);
-        self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
+        self.firmware_fingerprint = Some(mimop::state::firmware_fingerprint(data));
         Ok(LoadResult {
             segments_loaded: l.segments_loaded,
             bytes_loaded: l.bytes_loaded,
@@ -176,7 +176,7 @@ impl<W> RttMemory for Board<W> {
     }
 }
 
-use mimop_core::board_io::{
+use mimop::board_io::{
     BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, default_pin_by_name,
 };
 impl<W: Wiring> Board<W> {
@@ -289,9 +289,7 @@ impl<W: Wiring> BoardSignals for Board<W> {
     }
 }
 
-use mimop_core::state::{
-    SaveState, StateCodec, StateError, StateMeta, decode_state, encode_state_with,
-};
+use mimop::state::{SaveState, StateCodec, StateError, StateMeta, decode_state, encode_state_with};
 const SCHEMA: u32 = 1;
 impl<W: Wiring> SaveState for Board<W> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {

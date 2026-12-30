@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32h743::gpio::PortId;
 const X: u32 = 0x58000000;
 const T: u32 = 0x40000000;

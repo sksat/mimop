@@ -1,4 +1,4 @@
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32g071::system::Stm32g071System;
 
 fn machine() -> Stm32g071System {

@@ -38,7 +38,7 @@ pub struct IoBank0 {
     irq: GpioIrq,
     pub pads: crate::pads::PadBank,
     /// Generic readback for non-FUNCSEL registers.
-    #[serde(with = "mimop_core::state::sorted_u32_map")]
+    #[serde(with = "mimop::state::sorted_u32_map")]
     registers: HashMap<u32, u32>,
 }
 
@@ -377,12 +377,12 @@ impl IoBank0 {
     }
 }
 
-impl mimop_core::state::RestoreState for IoBank0 {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for IoBank0 {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         if self.funcsel.len() <= 64 && self.funcsel.iter().all(|&f| f <= 31) {
             Ok(())
         } else {
-            Err(mimop_core::state::StateError::InvalidState(
+            Err(mimop::state::StateError::InvalidState(
                 "IoBank0 state".into(),
             ))
         }

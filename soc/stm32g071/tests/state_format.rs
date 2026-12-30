@@ -1,4 +1,4 @@
-use mimop_core::state::{SaveState, firmware_fingerprint, peek_state_header, state_payload_bytes};
+use mimop::state::{SaveState, firmware_fingerprint, peek_state_header, state_payload_bytes};
 use mimop_stm32g071::system::Stm32g071System;
 
 #[test]

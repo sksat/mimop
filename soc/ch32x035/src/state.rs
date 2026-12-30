@@ -1,6 +1,6 @@
 //! Portable snapshots for direct ELF execution.
 use super::*;
-use mimop_core::state::{StateError, StateMeta, decode_state, encode_state};
+use mimop::state::{StateError, StateMeta, decode_state, encode_state};
 
 const ID: &str = "ch32x035f7p6";
 const SCHEMA: u32 = 6;

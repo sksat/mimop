@@ -1,6 +1,6 @@
 //! FreeRTOS GCC ARM_CM0 integration on deterministic RP2040 virtual time.
-use mimop_core::state::SaveState;
-use mimop_core::time::Tick;
+use mimop::state::SaveState;
+use mimop::time::Tick;
 use mimop_rp2040::system::Rp2040System;
 use mimop_testkit::firmware::{M0Project, build_m0_project};
 use mimop_testkit::firmware_pins::{KnownBuild, check};

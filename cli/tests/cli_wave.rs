@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use mimop_core::board_io::{UartLineConfig, UartParity};
-use mimop_record::signal::{SignalKind, Value};
-use mimop_record::uart_line::UartLineDecoder;
-use mimop_record::vcd::reader::VcdCapture;
+use mimop::board_io::{UartLineConfig, UartParity};
+use mimop::record::signal::{SignalKind, Value};
+use mimop::record::uart_line::UartLineDecoder;
+use mimop::record::vcd::reader::VcdCapture;
 
 fn scratch(name: &str) -> mimop_testkit::scratch::ScratchDir {
     mimop_testkit::scratch::ScratchDir::new(&format!("wave-cli-{name}"))
@@ -512,7 +512,7 @@ fn gpio_in_is_recorded_after_firmware_load() {
     // --gpio-in sets the whole input word: zero bits are driven low, not released.
     assert!(String::from_utf8_lossy(&std::fs::read(vcd).unwrap()).contains("$dumpvars\n1!\n0\""));
     let applied =
-        mimop_record::input::InputScript::from_toml(&std::fs::read_to_string(script).unwrap())
+        mimop::record::input::InputScript::from_toml(&std::fs::read_to_string(script).unwrap())
             .unwrap();
     assert_eq!(applied.events.len(), 30, "one event per RP2040 GPIO");
 }
@@ -568,10 +568,10 @@ fn startup_button_label_is_in_applied_log() {
         "{replay:?}"
     );
     let applied =
-        mimop_record::input::InputScript::from_toml(&std::fs::read_to_string(script).unwrap())
+        mimop::record::input::InputScript::from_toml(&std::fs::read_to_string(script).unwrap())
             .unwrap();
     assert!(
-        matches!(&applied.events[0].action, mimop_record::input::Action::Button { name, pressed: true } if name == "SW")
+        matches!(&applied.events[0].action, mimop::record::input::Action::Button { name, pressed: true } if name == "SW")
     );
 }
 
@@ -1013,18 +1013,18 @@ fn steps_without_vcd_applies_tick_zero_before_first_step() {
         String::from_utf8_lossy(&result.stderr)
     );
     let recorded =
-        mimop_record::input::InputScript::from_toml(&std::fs::read_to_string(applied).unwrap())
+        mimop::record::input::InputScript::from_toml(&std::fs::read_to_string(applied).unwrap())
             .unwrap();
-    assert_eq!(recorded.events[0].at, mimop_record::input::At::Tick(0));
+    assert_eq!(recorded.events[0].at, mimop::record::input::At::Tick(0));
 }
 
 #[test]
 fn session_split_limits_match_step_mode_with_real_firmware() {
-    use mimop_core::board::Board;
-    use mimop_core::board_io::{BoardInput, BoardSignals};
-    use mimop_record::input::{Action, At, InputEvent, Level, PinRef};
-    use mimop_record::replay::InputSchedule;
-    use mimop_record::session::{Session, SessionOptions};
+    use mimop::board::Board;
+    use mimop::board_io::{BoardInput, BoardSignals};
+    use mimop::record::input::{Action, At, InputEvent, Level, PinRef};
+    use mimop::record::replay::InputSchedule;
+    use mimop::record::session::{Session, SessionOptions};
 
     fn check<B: Board + BoardInput + BoardSignals>(make: impl Fn() -> B, elf: &[u8], pin: u8) {
         let run = |step_mode, limits: &[u64]| {

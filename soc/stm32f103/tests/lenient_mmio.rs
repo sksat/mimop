@@ -1,6 +1,6 @@
 mod common;
 
-use mimop_core::{
+use mimop::{
     bus::{BusAccessor, BusError},
     lenient_mmio::{LenientBus, LenientMmio},
 };
@@ -43,7 +43,7 @@ fn bit_band_and_byte_lanes_share_the_same_word() {
 
 #[test]
 fn firmware_bkp_access() {
-    use mimop_core::board::MmioPolicy;
+    use mimop::board::MmioPolicy;
     let mut s = common::program(&[0x6008, 0x680a]);
     s.cpu_mut().r[1] = 0x40006c00;
     s.cpu_mut().r[0] = 42;

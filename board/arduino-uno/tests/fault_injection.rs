@@ -1,8 +1,8 @@
+use mimop::board::Board;
+use mimop::board_io::BoardInput;
+use mimop::fault::Fault;
+use mimop::state::SaveState;
 use mimop_arduino_uno::ArduinoUno;
-use mimop_core::board::Board;
-use mimop_core::board_io::BoardInput;
-use mimop_core::fault::Fault;
-use mimop_core::state::SaveState;
 
 #[test]
 fn next_lds_observes_sram_flip_after_restore() {

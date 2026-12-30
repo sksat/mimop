@@ -587,7 +587,7 @@ mod tests {
 
     #[test]
     fn reset_and_restore_forget_contention() {
-        use mimop_core::state::SaveState;
+        use mimop::state::SaveState;
         let mut sys = Rp2350System::new();
         let saved = sys.save_state().unwrap();
         for reset in [true, false] {

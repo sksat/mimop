@@ -1,5 +1,5 @@
-use mimop_core::board_io::InputError;
-use mimop_core::state::SaveState;
+use mimop::board_io::InputError;
+use mimop::state::SaveState;
 use mimop_rp2350::system::{Arch, ArchSel, CpuCore, Rp2350System};
 
 #[test]

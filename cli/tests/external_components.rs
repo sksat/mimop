@@ -1,17 +1,15 @@
 //! Host-defined models. No board internals or test-only constructors.
 use mimop::{
+    bus::BusAccessor,
+    bus_component::BusSignal::{self, *},
     components::{
         bus_wiring::PinWiring,
         external::{Component, MAX_COMPONENT_BYTES, Registry},
         i2c_target::I2cTarget,
         spi_target::SpiTarget,
     },
-    core::{
-        bus::BusAccessor,
-        bus_component::BusSignal::{self, *},
-        state::{SaveState, StateError},
-        time::Tick,
-    },
+    state::{SaveState, StateError},
+    time::Tick,
 };
 use mimop_nucleo_f411re::NucleoF411re as Nucleo;
 use mimop_pico::Pico;
@@ -392,8 +390,8 @@ fn emulator_routes_targets_by_pin_on_both_families() {
     fn check<
         B: mimop::Board
             + mimop::board_io::BoardInput
-            + mimop_components::spi_target::SpiHost
-            + mimop_components::i2c_target::I2cHost
+            + mimop::components::spi_target::SpiHost
+            + mimop::components::i2c_target::I2cHost
             + 'static,
     >(
         make: fn() -> B,

@@ -7,9 +7,9 @@
 //! to avoid critical-section feature flag conflicts with the main workspace.
 //! The tests build it on demand.
 
-use mimop_core::debug::DebugTarget;
-use mimop_core::rtt;
-use mimop_core::time::Tick;
+use mimop::debug::DebugTarget;
+use mimop::rtt;
+use mimop::time::Tick;
 use mimop_rp2040::system::Rp2040System;
 
 /// Build and load RTT test firmware ELF by binary name.

@@ -1,6 +1,6 @@
 use mimop_stm32l476::bus::Stm32l476Bus as Bus;
 const BANK: u32 = 0x80000;
-use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop::{bus::BusAccessor, time::Tick};
 #[test]
 fn pair_and_page() {
     let mut b = Bus::new(true);
@@ -25,7 +25,7 @@ fn pair_and_page() {
 }
 #[test]
 fn pending_word_survives_restore_but_not_reset() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     use mimop_stm32l476::system::Stm32l476System as System;
     let mut s = System::new(true);
     s.bus_mut()

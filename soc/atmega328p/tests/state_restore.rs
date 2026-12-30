@@ -1,7 +1,7 @@
+use mimop::state::{SaveState, StateError};
+use mimop::time::Tick;
 use mimop_atmega328p::system::Atmega328pSystem;
 use mimop_atmega328p::timer::TimerBase;
-use mimop_core::state::{SaveState, StateError};
-use mimop_core::time::Tick;
 
 fn advance(system: &mut Atmega328pSystem, target: u64, stepped: bool) {
     if stepped {
@@ -98,8 +98,8 @@ fn failed_restore_is_atomic() {
     corrupt[20] ^= 1;
     assert!(target.restore_state(&corrupt).is_err());
     assert_eq!(target.save_state().unwrap(), before);
-    let other = mimop_core::state::encode_state(
-        mimop_core::state::StateMeta {
+    let other = mimop::state::encode_state(
+        mimop::state::StateMeta {
             id: "wrong",
             variant: &[],
             schema_version: 1,

@@ -1,8 +1,8 @@
-use mimop_core::assert_dsl::MemWidth;
-use mimop_core::board::{Board, GpioSnapshot, LedStates, LoadResult, Registers, UartRxAccept};
-use mimop_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError};
-use mimop_core::ethernet::{EthernetFrame, EthernetHost, LostFrames, PushError};
-use mimop_core::time::Tick;
+use mimop::assert_dsl::MemWidth;
+use mimop::board::{Board, GpioSnapshot, LedStates, LoadResult, Registers, UartRxAccept};
+use mimop::board_io::{BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError};
+use mimop::ethernet::{EthernetFrame, EthernetHost, LostFrames, PushError};
+use mimop::time::Tick;
 #[derive(Default)]
 pub struct Fake {
     pub plugged: bool,
@@ -123,7 +123,7 @@ impl BoardSignals for Fake {
     }
 }
 
-impl mimop_core::board::BoardDebug for Fake {
+impl mimop::board::BoardDebug for Fake {
     fn cpu_registers(&self) -> Box<dyn Registers> {
         unimplemented!()
     }

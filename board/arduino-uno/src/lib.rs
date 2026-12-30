@@ -9,7 +9,7 @@ pub type ArduinoUno = Board<ArduinoUnoWiring>;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mimop_core::{
+    use mimop::{
         board::Board as _,
         state::{SaveState, peek_state_header},
     };

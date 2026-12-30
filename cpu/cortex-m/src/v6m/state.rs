@@ -227,9 +227,9 @@ const REG_NAMES: [&str; 13] = [
     "r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12",
 ];
 
-impl<P: V6mProfile> mimop_core::board::Registers for Registers<P> {
-    fn get(&self, name: &str) -> Option<mimop_core::board::RegValue> {
-        use mimop_core::board::RegValue;
+impl<P: V6mProfile> mimop::board::Registers for Registers<P> {
+    fn get(&self, name: &str) -> Option<mimop::board::RegValue> {
+        use mimop::board::RegValue;
         let name = name.to_ascii_lowercase();
         match name.as_str() {
             "sp" | "r13" => Some(RegValue::U32(self.sp())),
@@ -247,8 +247,8 @@ impl<P: V6mProfile> mimop_core::board::Registers for Registers<P> {
         }
     }
 
-    fn iter_entries(&self) -> Vec<mimop_core::board::RegEntry> {
-        use mimop_core::board::{RegEntry, RegValue};
+    fn iter_entries(&self) -> Vec<mimop::board::RegEntry> {
+        use mimop::board::{RegEntry, RegValue};
         let mut entries = Vec::with_capacity(17);
         for (i, name) in REG_NAMES.iter().enumerate() {
             entries.push(RegEntry {
@@ -377,7 +377,7 @@ impl<P: V6mProfile> std::ops::DerefMut for CpuState<P> {
 // CpuSnapshot impl for PropertyCheck evaluation (runner-only)
 // ---------------------------------------------------------------------------
 
-impl<P: V6mProfile> mimop_core::isa_spec::CpuSnapshot for CpuState<P> {
+impl<P: V6mProfile> mimop::isa_spec::CpuSnapshot for CpuState<P> {
     fn pc_byte_addr(&self) -> u64 {
         self.reg.pc as u64
     }
@@ -552,7 +552,7 @@ mod tests {
 
     #[test]
     fn trait_get_gpr() {
-        use mimop_core::board::{RegValue, Registers as _};
+        use mimop::board::{RegValue, Registers as _};
         let reg = sample_regs();
         assert_eq!(reg.get("r0"), Some(RegValue::U32(42)));
         assert_eq!(reg.get("r12"), Some(RegValue::U32(0xDEAD)));
@@ -560,7 +560,7 @@ mod tests {
 
     #[test]
     fn trait_get_case_insensitive() {
-        use mimop_core::board::{RegValue, Registers as _};
+        use mimop::board::{RegValue, Registers as _};
         let reg = sample_regs();
         assert_eq!(reg.get("R0"), Some(RegValue::U32(42)));
         assert_eq!(reg.get("SP"), Some(RegValue::U32(0x2004_0000)));
@@ -569,7 +569,7 @@ mod tests {
 
     #[test]
     fn trait_get_aliases() {
-        use mimop_core::board::Registers as _;
+        use mimop::board::Registers as _;
         let reg = sample_regs();
         assert_eq!(reg.get("r13"), reg.get("sp"));
         assert_eq!(reg.get("r14"), reg.get("lr"));
@@ -578,7 +578,7 @@ mod tests {
 
     #[test]
     fn trait_get_xpsr() {
-        use mimop_core::board::{RegValue, Registers as _};
+        use mimop::board::{RegValue, Registers as _};
         let reg = sample_regs();
         let xpsr = reg.xpsr();
         assert_eq!(reg.get("xpsr"), Some(RegValue::U32(xpsr)));
@@ -586,7 +586,7 @@ mod tests {
 
     #[test]
     fn trait_get_unknown() {
-        use mimop_core::board::Registers as _;
+        use mimop::board::Registers as _;
         let reg = sample_regs();
         assert_eq!(reg.get("x0"), None);
         assert_eq!(reg.get("sreg"), None);
@@ -595,21 +595,21 @@ mod tests {
 
     #[test]
     fn trait_iter_entries_count() {
-        use mimop_core::board::Registers as _;
+        use mimop::board::Registers as _;
         let reg = sample_regs();
         assert_eq!(reg.iter_entries().len(), 17); // r0-r12 + sp + lr + pc + xpsr
     }
 
     #[test]
     fn trait_pc_byte_addr() {
-        use mimop_core::board::Registers as _;
+        use mimop::board::Registers as _;
         let reg = sample_regs();
         assert_eq!(reg.pc_byte_addr(), 0x1000_0000);
     }
 
     #[test]
     fn trait_arch_name() {
-        use mimop_core::board::Registers as _;
+        use mimop::board::Registers as _;
         let reg = sample_regs();
         assert_eq!(reg.arch_name(), "ARM");
     }

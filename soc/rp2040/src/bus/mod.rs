@@ -4,7 +4,7 @@ pub use mimop_rp_common::memory;
 pub use mimop_rp_common::memory::FlatMemory;
 pub use mimop_rp_common::write_kind::{self, WriteKind};
 
-use mimop_core::bus::{BusAccessor, BusError};
+use mimop::bus::{BusAccessor, BusError};
 
 /// Bus master identifier for RP2040.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

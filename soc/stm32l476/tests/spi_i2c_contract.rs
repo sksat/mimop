@@ -1,5 +1,5 @@
 mod common;
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32l476::{
     dma_map::{Request::*, request},
     gpio::PortId,
@@ -180,7 +180,7 @@ fn cs_tracks_odr_mode_and_gpio_reset() {
 
 #[test]
 fn poll_only_side_effect_free_status() {
-    use mimop_core::bus::AccessWidth;
+    use mimop::bus::AccessWidth;
     use mimop_cortex_m::v7m::bus::PollBus;
     let s = common::program(&[0xe7fe]);
     for (addr, allowed) in [
@@ -224,7 +224,7 @@ fn invalid_nor_capacity_leaves_target_unchanged() {
     let before = target.save_state().unwrap();
     assert!(matches!(
         target.restore_state(&bytes),
-        Err(mimop_core::state::StateError::InvalidState(_))
+        Err(mimop::state::StateError::InvalidState(_))
     ));
     assert!(target.save_state().unwrap() == before);
 }
@@ -232,7 +232,7 @@ fn invalid_nor_capacity_leaves_target_unchanged() {
 #[test]
 fn routed_spi_frame_boundary() {
     use PortId::A;
-    use mimop_core::bus::BusAccessor;
+    use mimop::bus::BusAccessor;
     for (tick, pin, received, previous) in [
         (16, 5, 0, 0xab),
         (15, 5, 0xff, 0),

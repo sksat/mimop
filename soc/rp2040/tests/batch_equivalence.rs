@@ -7,8 +7,8 @@
 //! an external poke (one per settle source), host GPIO / debug-halt pokes,
 //! sub-word MMIO writes, and dual core.
 
-use mimop_core::debug::DebugTarget;
-use mimop_core::time::Tick;
+use mimop::debug::DebugTarget;
+use mimop::time::Tick;
 use mimop_rp2040::bus::WriteKind;
 use mimop_rp2040::rtc::RTC_BASE;
 use mimop_rp2040::snapshot::SnapshotRecorder;
@@ -1545,7 +1545,7 @@ fn paced_uart_arrival() {
             uart.write(0x30, 0x301); // UARTCR: UARTEN | TXE | RXE
             uart.set_rx_baud_override(Some(1_000_000 + 250_000 * index as u32));
         }
-        use mimop_core::board::UartRxAccept;
+        use mimop::board::UartRxAccept;
         for (index, byte) in [(0, b'X'), (0, b'Y'), (1, b'Z')] {
             assert!(matches!(
                 sys.push_uart_rx_paced(index, byte),
@@ -6363,7 +6363,7 @@ fn dual_one_awake_core1_dma() {
 const MPU_CTRL: u32 = 0xe000_ed94;
 
 fn assert_protected_state(reference: &Rp2040System, candidate: &Rp2040System) {
-    use mimop_core::state::{SaveState, StateCodec};
+    use mimop::state::{SaveState, StateCodec};
     let limit = reference.current_tick;
     assert_same(reference, candidate, &format!("protected limit {limit:?}"));
     assert!(
@@ -6626,7 +6626,7 @@ proptest! {
         code.push(0xe7fe);
         load(&code, 0x2000_0000, &mut s);
         s.core0.cpu.r[1] = 0x2001_0000 + subregion * 32;
-        s.set_fault_policy(mimop_core::board::FaultPolicy::HaltBeforeDelivery);
+        s.set_fault_policy(mimop::board::FaultPolicy::HaltBeforeDelivery);
         let attr = ap << 24 | u32::from(srd) << 8 | 15;
         for (a, v) in [(MPU_CTRL + 8, 0x2001_0010), (MPU_CTRL + 12, attr), (MPU_CTRL, 5)] {
             assert!(s.write_ppb(0, a, v));
@@ -6644,7 +6644,7 @@ proptest! {
         halt in any::<bool>(),
         first in 3u64..12, second in 13u64..26, end in 90u64..400,
     ) {
-        use mimop_core::{
+        use mimop::{
             board::FaultPolicy,
             state::{SaveState, StateCodec},
         };
@@ -6849,7 +6849,7 @@ fn wfe_primask_systick_matches_step_one() {
 
 #[test]
 fn spi_full_fifo_sleeping_dma() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     let make = || {
         let mut sys = dual(&[0xbf20, 0xe7fe], &[0xbf20, 0xe7fe], |_| {});
         sys.step_one();

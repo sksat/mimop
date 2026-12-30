@@ -1,5 +1,5 @@
 //! Single-buffer USB FS device (RM0008 §§23.4.1, 23.5.1–23.5.3).
-use mimop_core::usb::{Answer, Kind, Packet, Pid, Token, UsbDevicePort};
+use mimop::usb::{Answer, Kind, Packet, Pid, Token, UsbDevicePort};
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
 mod tests;
@@ -45,7 +45,7 @@ pub struct Device {
     fnr: u16,
     daddr: u16,
     btable: u16,
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     ram: [u16; 256],
     pending: Option<(usize, Kind)>,
 }

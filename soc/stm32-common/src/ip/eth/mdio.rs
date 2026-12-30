@@ -1,6 +1,6 @@
 use super::{Eth, reg::*};
-use mimop_components::ethernet::Lan8742a;
-use mimop_core::time::Tick;
+use mimop::components::ethernet::Lan8742a;
+use mimop::time::Tick;
 
 impl Eth {
     pub(super) fn begin_mdio(&mut self, now: Tick, v: u32) -> Result<(), &'static str> {

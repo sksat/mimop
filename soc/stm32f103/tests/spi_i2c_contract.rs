@@ -1,5 +1,5 @@
 mod common;
-use mimop_core::{bus::BusAccessor, state::SaveState, time::Tick};
+use mimop::{bus::BusAccessor, state::SaveState, time::Tick};
 use mimop_stm32f103::{
     bus::Stm32f103Bus,
     gpio::PortId,
@@ -185,7 +185,7 @@ fn shared_channel_five_uses_cpar_and_ignores_gated_txe() {
 
 #[test]
 fn unsupported_and_side_effecting_status() {
-    use mimop_core::bus::AccessWidth;
+    use mimop::bus::AccessWidth;
     use mimop_cortex_m::v7m::bus::PollBus;
     let mut b = Stm32f103Bus::new(None);
     for a in [S + 8, I + 20, I + 24] {
@@ -273,7 +273,7 @@ fn shared_channel_four_accepts_i2c_txe_on_addr_clear() {
 
 #[test]
 fn lenient_access_still_obeys_f1_register_masks() {
-    use mimop_core::board::MmioPolicy;
+    use mimop::board::MmioPolicy;
     let mut s = common::program(&[0xe7fe]);
     s.set_mmio_policy(MmioPolicy::Lenient);
     s.cpu_write32(RCC_BASE + 24, 4096).unwrap();
@@ -333,7 +333,7 @@ fn invalid_nor_capacity_leaves_target_unchanged() {
     let before = target.save_state().unwrap();
     assert!(matches!(
         target.restore_state(&bytes),
-        Err(mimop_core::state::StateError::InvalidState(_))
+        Err(mimop::state::StateError::InvalidState(_))
     ));
     assert!(target.save_state().unwrap() == before);
 }

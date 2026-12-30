@@ -1,5 +1,5 @@
 use crate::run::CliBoard;
-use mimop_record::{
+use mimop::record::{
     input::{Action, UsbInput},
     session::{HOST_SOURCE, Session},
 };
@@ -29,7 +29,7 @@ enum Kind {
     Pty(Option<PathBuf>),
 }
 
-pub const USB: u8 = mimop_record::session::UART_PORTS as u8;
+pub const USB: u8 = mimop::record::session::UART_PORTS as u8;
 fn label(port: u8) -> String {
     if port == USB {
         "usb".into()
@@ -296,7 +296,7 @@ impl Link {
             } else {
                 board
                     .usb()
-                    .is_some_and(|h| h.status() == mimop_core::usb::Status::Ready)
+                    .is_some_and(|h| h.status() == mimop::usb::Status::Ready)
             };
             if self.dtr != Some(high) {
                 session.push_host_input(board, Action::Usb(UsbInput::Dtr(high)))?;

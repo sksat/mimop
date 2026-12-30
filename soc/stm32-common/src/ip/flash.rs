@@ -1,5 +1,5 @@
 //! One outstanding flash operation. Array writes become visible at completion.
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Operation {

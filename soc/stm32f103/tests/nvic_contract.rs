@@ -68,6 +68,6 @@ fn rcc_ready_and_flash_error_lines() {
     s.cpu_write32(0xe000_e100, 1 << 4).unwrap();
     s.cpu_mut().r[1] = m::FLASH_BASE;
     s.bus_mut().load_flash(0x100, &0x6008u16.to_le_bytes());
-    s.run_until(mimop_core::time::Tick(4));
+    s.run_until(mimop::time::Tick(4));
     assert_eq!(s.cpu().exception_number, 20);
 }

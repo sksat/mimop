@@ -1,6 +1,6 @@
 //! Input capture state and edge selection (RM0383 §§12–14).
 use super::{Tim, TimInstance, reg};
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 impl<I: TimInstance> Tim<I> {
     /// SoC integration: resolve the TI source for a channel index in 0..4.

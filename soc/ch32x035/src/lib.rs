@@ -4,7 +4,7 @@ mod pads;
 mod state;
 pub use pads::*;
 mod mmio;
-pub use mimop_core::lenient_mmio::{LenientMmioWarning, MmioPolicy};
+pub use mimop::lenient_mmio::{LenientMmioWarning, MmioPolicy};
 mod fabric;
 #[cfg(test)]
 mod tests;

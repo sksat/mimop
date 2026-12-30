@@ -1,5 +1,5 @@
 use super::*;
-use crate::ethernet::EthernetPort;
+use crate::components::ethernet::EthernetPort;
 
 #[test]
 fn impossible_snapshots() {

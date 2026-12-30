@@ -23,7 +23,7 @@ use super::fetch_policy::FetchPolicy;
 use super::fp_regs::fpccr;
 use super::profile::V7mProfile;
 use super::state::CpuState;
-use mimop_core::bus::BusAccessor;
+use mimop::bus::BusAccessor;
 /// Execute one fetched instruction and return compact flags or a fault marker.
 ///
 /// `INLINE_HOT` is true in the fused loops, which inline the hot body; cold

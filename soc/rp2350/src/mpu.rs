@@ -55,9 +55,7 @@
 //! context's unless [`BusAccessor::set_access_mode`] overrides it (LDRT /
 //! STRT, lazy FP save, vector-table reads).
 
-use mimop_core::bus::{
-    AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode, width_bytes,
-};
+use mimop::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode, width_bytes};
 
 use crate::cpu::execute::is_execute_never;
 use crate::cpu::fetch_window::{FetchWindow, WindowFetch};
@@ -926,7 +924,7 @@ impl<'m, Ctx, B: BusAccessor<Ctx>, P: MpuPolicyStorage<'m, Ctx>> BusAccessor<Ctx
         &mut self,
         ctx: &Ctx,
         address: u32,
-        owner: mimop_core::bus::LazyFpOwner,
+        owner: mimop::bus::LazyFpOwner,
     ) -> Result<(), BusError> {
         self.inner.activate_lazy_fp(ctx, address, owner)
     }
@@ -1111,14 +1109,12 @@ impl<'m, Ctx, B: BusAccessor<Ctx>, P: MpuPolicyStorage<'m, Ctx>> BusAccessor<Ctx
     }
 }
 
-impl mimop_core::state::RestoreState for Mpu {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Mpu {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(mimop_core::state::StateError::InvalidState(
-                "Mpu state".into(),
-            ))
+            Err(mimop::state::StateError::InvalidState("Mpu state".into()))
         }
     }
     fn rebuild_caches(&mut self) {
@@ -1129,7 +1125,7 @@ impl mimop_core::state::RestoreState for Mpu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mimop_core::bus::MockBus;
+    use mimop::bus::MockBus;
     use proptest::prelude::*;
 
     /// MAIR0 attr 0 = Normal memory (0x44: outer/inner non-cacheable),

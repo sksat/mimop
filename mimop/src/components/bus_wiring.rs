@@ -1,17 +1,17 @@
 //! Pin-routed bus components shared by boards with different packages and pin muxes.
-use crate::{
-    external::Component,
-    i2c_target::I2cTarget,
-    i2c_target::{I2cComponent, I2cLink, I2cPort, I2cRoute},
-    spi_target::SpiTarget,
-    spi_target::{Attachment, SpiComponent, SpiPort, SpiRoute},
-};
-use mimop_core::bus_component::{
+use crate::bus_component::{
     BusComponentInfo,
     BusComponentModel::*,
     BusComponentSpec,
     BusSignal::{self, *},
     BusSignalRoute, ResolvedComponent, resolve_component,
+};
+use crate::components::{
+    external::Component,
+    i2c_target::I2cTarget,
+    i2c_target::{I2cComponent, I2cLink, I2cPort, I2cRoute},
+    spi_target::SpiTarget,
+    spi_target::{Attachment, SpiComponent, SpiPort, SpiRoute},
 };
 
 /// Keep mux refresh allocation-free even for disconnected pads.
@@ -122,7 +122,7 @@ pub trait PinWiring {
         if spec.is_spi() {
             let model = match spec.model {
                 St7789 { width, height } => {
-                    SpiComponent::St7789(Box::new(crate::st7789::Display::new(
+                    SpiComponent::St7789(Box::new(crate::components::st7789::Display::new(
                         [Dc, Rst, Bl].map(|s| Self::pad_key(pin(s).unwrap())),
                         width,
                         height,

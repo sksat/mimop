@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     state::SaveState,
     time::Tick,
     usb::{Status, UsbHost},

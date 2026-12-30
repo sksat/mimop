@@ -1,10 +1,10 @@
 //! Boundary-local wait, monitor, counter, and input state.
 #![allow(clippy::result_large_err)]
-pub use crate::frames::FramePattern;
-use crate::report::{Failure, FailureKind, PendingWait, ScenarioOutcome, SourceSite};
-use crate::rng::{Rng, Streams};
-use mimop_record::input::Action;
-use mimop_record::time::Timeline;
+use crate::record::input::Action;
+use crate::record::time::Timeline;
+pub use crate::scenario::frames::FramePattern;
+use crate::scenario::report::{Failure, FailureKind, PendingWait, ScenarioOutcome, SourceSite};
+use crate::scenario::rng::{Rng, Streams};
 use regex::Regex;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -197,9 +197,9 @@ impl Engine {
     pub(crate) fn duration(
         &self,
         from: u64,
-        d: crate::rust_api::DurationTicks,
+        d: crate::scenario::rust_api::DurationTicks,
     ) -> (u64, Option<u128>) {
-        use crate::rust_api::DurationTicks::*;
+        use crate::scenario::rust_api::DurationTicks::*;
         match d {
             Ticks(n) => (n, None),
             Femtoseconds(fs) => {
@@ -598,7 +598,10 @@ impl Engine {
                                 "{} -> {} within {}",
                                 trigger.describe(),
                                 response.describe(),
-                                crate::time::format_tick(*within, self.outcome.sys_clk_hz)
+                                crate::scenario::time::format_tick(
+                                    *within,
+                                    self.outcome.sys_clk_hz
+                                )
                             ),
                             Some(trigger_tick),
                             Some(deadline),

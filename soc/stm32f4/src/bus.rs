@@ -27,8 +27,8 @@ use crate::{
     tim::{Tim, TimId},
     usart::{Usart, UsartId},
 };
-use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
-use mimop_core::time::Tick;
+use mimop::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
+use mimop::time::Tick;
 use std::collections::HashSet;
 use std::ops::{Deref, DerefMut};
 
@@ -280,7 +280,7 @@ pub struct Stm32f4Bus<C: F4Chip> {
     #[serde(skip)]
     irq_sample_mask: u16,
     #[serde(rename = "unsupported")]
-    attention: mimop_core::op_limits::BusAttention,
+    attention: mimop::op_limits::BusAttention,
     now: Tick,
     #[serde(skip)]
     next_serial_event: std::cell::Cell<Option<Tick>>,
@@ -652,7 +652,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.attention.pending()
     }
 
-    pub(crate) fn attention_mut(&mut self) -> &mut mimop_core::op_limits::BusAttention {
+    pub(crate) fn attention_mut(&mut self) -> &mut mimop::op_limits::BusAttention {
         &mut self.attention
     }
 
@@ -1121,7 +1121,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         port: PortId,
         pin: usize,
         data: u16,
-        error: mimop_core::fault::UartLineError,
+        error: mimop::fault::UartLineError,
         at: Tick,
     ) -> bool {
         let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
@@ -2417,8 +2417,8 @@ impl<C: F4Chip> BusAccessor<()> for Stm32f4Bus<C> {
 
 macro_rules! restore_noop {
     ($($component:ident $(<$chip:ident>)?),+ $(,)?) => {
-        $(impl $(<$chip: F4Chip>)? mimop_core::state::RestoreState for $component $(<$chip>)? {
-            fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> { Ok(()) }
+        $(impl $(<$chip: F4Chip>)? mimop::state::RestoreState for $component $(<$chip>)? {
+            fn validate_restored(&self) -> Result<(), mimop::state::StateError> { Ok(()) }
             fn rebuild_caches(&mut self) {}
         })+
     };
@@ -2433,11 +2433,11 @@ restore_noop!(
     F4Pwr<C>
 );
 
-impl<C: F4Chip> mimop_core::state::RestoreState for Stm32f4Bus<C> {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         self.usb.host.validate_restored()?;
         if !self.usb.device.valid_for(C::OTG_FS) || !self.valid_saved_state() {
-            return Err(mimop_core::state::StateError::InvalidState(format!(
+            return Err(mimop::state::StateError::InvalidState(format!(
                 "{}Bus state",
                 C::NAME
             )));
@@ -2497,19 +2497,19 @@ impl<C: F4Chip> mimop_core::state::RestoreState for Stm32f4Bus<C> {
             timer_routed_mask: _,
             capture_pin_masks: _,
         } = self;
-        macro_rules! check { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::validate_restored($item)?;)+ }; }
+        macro_rules! check { ($($item:expr),+ $(,)?) => { $(mimop::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(rcc, ports.as_ref(), flash_if, dbg, syscfg, exti, pwr);
         for component in gpio {
-            mimop_core::state::RestoreState::validate_restored(component)?;
+            mimop::state::RestoreState::validate_restored(component)?;
         }
         for component in usart {
-            mimop_core::state::RestoreState::validate_restored(component)?;
+            mimop::state::RestoreState::validate_restored(component)?;
         }
         for component in tim {
-            mimop_core::state::RestoreState::validate_restored(component)?;
+            mimop::state::RestoreState::validate_restored(component)?;
         }
         for component in dma {
-            mimop_core::state::RestoreState::validate_restored(component)?;
+            mimop::state::RestoreState::validate_restored(component)?;
         }
         Ok(())
     }
@@ -2569,19 +2569,19 @@ impl<C: F4Chip> mimop_core::state::RestoreState for Stm32f4Bus<C> {
             timer_routed_mask: _,
             capture_pin_masks: _,
         } = self;
-        macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::rebuild_caches($item);)+ }; }
+        macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(mimop::state::RestoreState::rebuild_caches($item);)+ }; }
         rebuild!(rcc, ports.as_mut(), flash_if, dbg, syscfg, exti, pwr);
         for component in gpio {
-            mimop_core::state::RestoreState::rebuild_caches(component);
+            mimop::state::RestoreState::rebuild_caches(component);
         }
         for component in usart {
-            mimop_core::state::RestoreState::rebuild_caches(component);
+            mimop::state::RestoreState::rebuild_caches(component);
         }
         for component in tim {
-            mimop_core::state::RestoreState::rebuild_caches(component);
+            mimop::state::RestoreState::rebuild_caches(component);
         }
         for component in dma {
-            mimop_core::state::RestoreState::rebuild_caches(component);
+            mimop::state::RestoreState::rebuild_caches(component);
         }
         self.restore_caches();
         self.usb.host.rebuild_caches();
@@ -2681,7 +2681,7 @@ mod poll_tests {
         }
         for base in registers {
             for width in [AccessWidth::Byte, AccessWidth::HalfWord, AccessWidth::Word] {
-                let n = mimop_core::bus::width_bytes(width);
+                let n = mimop::bus::width_bytes(width);
                 for lane in (0..4).step_by(n as usize) {
                     let address = base + lane;
                     let expected = bus.read(address, width).unwrap();
@@ -2707,7 +2707,7 @@ mod poll_tests {
     }
     #[test]
     fn rejects_bad_state_geometry_and_timer_divider() {
-        use mimop_core::state::StateError;
+        use mimop::state::StateError;
         let mut state = crate::system::Stm32f411System::new(None)
             .to_state()
             .unwrap();

@@ -1,4 +1,4 @@
-use mimop_core::board_io::BoardSignals;
+use mimop::board_io::BoardSignals;
 use mimop_nucleo_f446re::NucleoF446re;
 use mimop_stm32f4::{af::Signal, chip::F4Chip, f446::Stm32f446 as Chip, gpio::PortId};
 use std::collections::BTreeMap;

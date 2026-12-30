@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::{board::MmioPolicy, state::SaveState, time::Tick};
+use mimop::{board::MmioPolicy, state::SaveState, time::Tick};
 use mimop_cortex_m::v7m::bus::PollBus;
 const A: u32 = 0x08040000;
 const B: u32 = A + 0x100000;
@@ -314,7 +314,7 @@ fn dma_halts() {
 
 #[test]
 fn ecc_cpu_faults_and_debug_repair() {
-    use mimop_core::debug::DebugTarget;
+    use mimop::debug::DebugTarget;
     for fetch in [false, true] {
         let mut s = program(&[0x6801, 0xe7fe]);
         s.set_mmio_policy(MmioPolicy::Lenient);
@@ -522,7 +522,7 @@ fn option_commit_and_unsupported_changes() {
 }
 #[test]
 fn systick_and_probe_during_stall() {
-    use mimop_core::bus::{AccessWidth, BusAccessKind};
+    use mimop::bus::{AccessWidth, BusAccessKind};
     let mut s = program(&[0xbf00, 0x6801, 0xe7fe]);
     s.cpu_mut().r[0] = B;
     s.cpu_write32(0xe000e014, 63).unwrap();
@@ -632,7 +632,7 @@ const BFAR: u32 = 0xe000_ed38;
 
 #[test]
 fn bfhfnmign_records_only_completed_accesses() {
-    use mimop_core::bus::{AccessWidth, BusAccessKind};
+    use mimop::bus::{AccessWidth, BusAccessKind};
     use mimop_cortex_m::v7m::cpu_bus::{AccessContext, CpuView};
     use mimop_stm32h743::{cpu::CpuState, scs::Scs};
 

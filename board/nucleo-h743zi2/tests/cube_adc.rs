@@ -1,4 +1,4 @@
-use mimop_core::{board::Board as BoardTrait, board_io::BoardInput, time::Tick};
+use mimop::{board::Board as BoardTrait, board_io::BoardInput, time::Tick};
 use mimop_nucleo_h743zi2::NucleoH743zi2 as Board;
 
 #[test]
@@ -64,4 +64,4 @@ fn cube_adc() {
     );
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

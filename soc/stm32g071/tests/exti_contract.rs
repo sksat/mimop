@@ -1,4 +1,4 @@
-use mimop_core::bus::BusAccessor;
+use mimop::bus::BusAccessor;
 use mimop_stm32g071::{gpio::PortId, system::Stm32g071System};
 
 #[test]
@@ -60,7 +60,7 @@ fn swier_is_self_clearing_and_retriggers_without_rtsr() {
 
 #[test]
 fn exti_event_wakes_wfe_without_irq_mask() {
-    use mimop_core::time::Tick;
+    use mimop::time::Tick;
     let mut s = Stm32g071System::new(None);
     let mut image = vec![0xff; 0x100];
     image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());

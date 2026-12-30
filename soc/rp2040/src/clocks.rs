@@ -12,7 +12,7 @@ const USB_DIV_INT: u32 = 3 << 8;
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
-    #[serde(with = "mimop_core::state::sorted_u32_map")]
+    #[serde(with = "mimop::state::sorted_u32_map")]
     registers: HashMap<u32, u32>,
 }
 

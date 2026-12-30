@@ -1,4 +1,4 @@
-use mimop_core::bus::MockBus;
+use mimop::bus::MockBus;
 use mimop_rp2040::cpu::execute::execute_one;
 use mimop_rp2040::cpu::state::{CpuState, Registers};
 use mimop_testkit::cpu_fixture::{self, ApsrFlags, CpuTestCase, load_cpu_tests};

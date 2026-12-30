@@ -3,7 +3,7 @@ use super::*;
 use crate::pace::Pacer;
 use crate::web_json::{Emulator, RttState};
 use axum::extract::ws::Message;
-use mimop_core::board::MmioPolicy;
+use mimop::board::MmioPolicy;
 use std::path::{Path, PathBuf};
 
 mod snapshot;

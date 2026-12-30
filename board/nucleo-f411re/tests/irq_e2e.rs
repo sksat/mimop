@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::{Board, UartRxAccept},
     board_io::BoardInput,
     time::Tick,

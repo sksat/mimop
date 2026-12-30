@@ -1,4 +1,4 @@
-use mimop_core::bus::MockBus;
+use mimop::bus::MockBus;
 use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
 use mimop_rp2350::bootrom::{BootMode, BootRom};
 use mimop_rp2350::cpu::CpuState;
@@ -137,7 +137,7 @@ fn run(version: u8, path: std::path::PathBuf, target: u32, wait: std::ops::Range
         core1_waiting,
         "A{version} core1 did not wait in RCP salt loop"
     );
-    sys.run_until(mimop_core::time::Tick(4_000_000));
+    sys.run_until(mimop::time::Tick(4_000_000));
     assert_eq!(
         sys.halt_reason(),
         Some("USB BOOTSEL boot (nsboot) is not modelled"),
@@ -713,7 +713,7 @@ fn real_rom_sdk_flash_program_uses_flash_rom_functions() {
     sys.load_elf(&fw.flash_program).unwrap();
     let mut output = Vec::new();
     while sys.current_tick.0 < 100_000_000 {
-        sys.run_until(mimop_core::time::Tick(sys.current_tick.0 + 150_000));
+        sys.run_until(mimop::time::Tick(sys.current_tick.0 + 150_000));
         output.extend(sys.periph.uart0.drain_tx());
         if sys.is_halted() {
             // The CPU may stop while the last UART frame is still on the wire.

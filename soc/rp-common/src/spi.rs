@@ -1,12 +1,12 @@
 //! RP2040 §2.19.2, RP2350 §9.4. FUNCSEL 1 repeats RX, CSn, SCK, TX.
 use crate::io_bank::IoBank0;
 use crate::pl022::Spi;
-use mimop_components::{
+use mimop::components::{
     bus_wiring::PinWiring,
     i2c_target::{I2cComponent, I2cPort},
     spi_target::{SpiComponent, SpiLinks, SpiPort, SpiRoute},
 };
-use mimop_core::{
+use mimop::{
     bus_component::{
         BusComponentInfo, BusComponentSpec,
         BusSignal::{self, *},
@@ -46,7 +46,7 @@ impl PinWiring for SpiBus {
         if spi { vec![1, 2] } else { vec![] }
     }
     fn pad(&self, name: &str) -> Option<(u16, String)> {
-        let p = mimop_core::board_io::default_pin_by_name(name).filter(|&n| n < 30)?;
+        let p = mimop::board_io::default_pin_by_name(name).filter(|&n| n < 30)?;
         Some((p.into(), format!("GP{p}")))
     }
     fn route_label(&self, p: u16, s: BusSignal, id: u8) -> Option<String> {
@@ -134,7 +134,7 @@ impl SpiBus {
         }
         info
     }
-    fn displays(&self) -> impl Iterator<Item = &mimop_components::st7789::Display> {
+    fn displays(&self) -> impl Iterator<Item = &mimop::components::st7789::Display> {
         self.ports
             .iter()
             .flat_map(|p| p.components())
@@ -143,7 +143,7 @@ impl SpiBus {
                 _ => None,
             })
     }
-    pub fn framebuffer(&self) -> Option<mimop_core::board_io::Framebuffer<'_>> {
+    pub fn framebuffer(&self) -> Option<mimop::board_io::Framebuffer<'_>> {
         self.displays().next().map(|d| d.frame())
     }
     pub fn unsupported(&self) -> Option<&String> {

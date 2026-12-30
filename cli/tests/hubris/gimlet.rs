@@ -1,7 +1,7 @@
 use super::{task_elf, task_entry, task_names};
 use libtest_mimic::Failed;
-use mimop_components::spi_nor::SpiNor;
-use mimop_core::{board::MmioPolicy, exec_observe::ExecObserver, time::Tick};
+use mimop::components::spi_nor::SpiNor;
+use mimop::{board::MmioPolicy, exec_observe::ExecObserver, time::Tick};
 use mimop_stm32h743::{
     Config, Package, Part,
     bus::QspiWiring,

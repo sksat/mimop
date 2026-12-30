@@ -1,5 +1,5 @@
 use super::{Eth, checksum, interrupts::*, reg::*};
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use serde::{Deserialize, Serialize};
 
 #[allow(clippy::result_unit_err)]

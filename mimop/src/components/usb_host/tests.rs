@@ -1,5 +1,5 @@
 use super::*;
-use mimop_core::state::*;
+use crate::state::*;
 use proptest::prelude::*;
 fn config(n: u8) -> Vec<u8> {
     let mut c = vec![

@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::{Board as BoardTrait, BoardInput},
     state::SaveState,
     time::Tick,
@@ -104,4 +104,4 @@ fn freertos_step_prefix_matches_batch() {
     );
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

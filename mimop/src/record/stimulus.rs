@@ -1,9 +1,9 @@
-use crate::input::{Action, At, InputEvent, Level, PinRef};
-use crate::signal::Value;
-use crate::time::fs_to_tick_ceil;
-use crate::uart_line::UartLineDecoder;
-use crate::vcd::reader::VcdCapture;
-use mimop_core::board_io::{UartLineConfig, UartParity};
+use crate::board_io::{UartLineConfig, UartParity};
+use crate::record::input::{Action, At, InputEvent, Level, PinRef};
+use crate::record::signal::Value;
+use crate::record::time::fs_to_tick_ceil;
+use crate::record::uart_line::UartLineDecoder;
+use crate::record::vcd::reader::VcdCapture;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Pin(String),
@@ -85,7 +85,7 @@ pub fn convert(
         .vars
         .iter()
         .filter_map(|v| match v.canonical_signal() {
-            Some(crate::signal::SignalKind::In(pin)) => Some(pin),
+            Some(crate::record::signal::SignalKind::In(pin)) => Some(pin),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -113,13 +113,17 @@ pub fn convert(
             Some(m)
         } else {
             match var.canonical_signal() {
-                Some(crate::signal::SignalKind::Pad(pin)) if host_pins.contains(&pin) => None,
-                Some(crate::signal::SignalKind::In(pin)) => Some(Target::Pin(format!("gpio{pin}"))),
+                Some(crate::record::signal::SignalKind::Pad(pin)) if host_pins.contains(&pin) => {
+                    None
+                }
+                Some(crate::record::signal::SignalKind::In(pin)) => {
+                    Some(Target::Pin(format!("gpio{pin}")))
+                }
                 _ => resolve_pin(&var.name).map(|_| Target::Pin(var.name.clone())),
             }
         };
         let Some(target) = target else {
-            if matches!(var.canonical_signal(), Some(crate::signal::SignalKind::Pad(pin)) if host_pins.contains(&pin))
+            if matches!(var.canonical_signal(), Some(crate::record::signal::SignalKind::Pad(pin)) if host_pins.contains(&pin))
                 && mapped.is_none()
             {
                 continue;
@@ -257,9 +261,9 @@ fn mapped_is_auto(map: &[(String, Target)], name: &str, path: &str) -> bool {
 #[cfg(test)]
 mod uart_tests {
     use super::*;
-    use crate::signal::SignalKind;
-    use crate::uart_line::UartLineSynth;
-    use crate::vcd::writer::VcdWriter;
+    use crate::record::signal::SignalKind;
+    use crate::record::uart_line::UartLineSynth;
+    use crate::record::vcd::writer::VcdWriter;
     #[test]
     fn contiguous_uart_frames_replay_as_one_paced_stream() {
         let hz = 125_000_000;
@@ -379,7 +383,7 @@ mod tests {
     fn sigrok_pin_event() {
         let c=VcdCapture::parse("$timescale 1 us $end $scope module libsigrok $end $var wire 1 ! GPIO3 $end $upscope $end $enddefinitions $end #0 $dumpvars 0! $end #2 1!").unwrap();
         let result = convert(&c, &[], 125_000_000, &|n| {
-            mimop_core::board_io::default_pin_by_name(n)
+            crate::board_io::default_pin_by_name(n)
         })
         .unwrap();
         assert_eq!(result.events.len(), 2);
@@ -387,13 +391,7 @@ mod tests {
     #[test]
     fn mimop_host_drive_takes_precedence_over_pad() {
         let c=VcdCapture::parse("$timescale 1 ns $end $scope module pico $end $var wire 1 ! gpio0 $end $var wire 1 \" gpio0_in $end $upscope $end $enddefinitions $end #0 $dumpvars 1! z\" $end #8 0! 0\" #16 1! z\"").unwrap();
-        let result = convert(
-            &c,
-            &[],
-            125_000_000,
-            &mimop_core::board_io::default_pin_by_name,
-        )
-        .unwrap();
+        let result = convert(&c, &[], 125_000_000, &crate::board_io::default_pin_by_name).unwrap();
         assert_eq!(result.summary.len(), 1);
         assert_eq!(
             result.events.iter().map(|e| &e.action).collect::<Vec<_>>(),

@@ -317,7 +317,7 @@ fn register_contracts() {
                     let (o, v, _) = contract!(
                         usart,
                         Usart,
-                        Usart::new().read(offset, mimop_core::time::Tick(0)),
+                        Usart::new().read(offset, mimop::time::Tick(0)),
                         SR,
                         DR,
                         BRR,

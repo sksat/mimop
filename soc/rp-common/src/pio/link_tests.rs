@@ -1,6 +1,6 @@
 use super::{block::PioBlockV1 as Block, link::*};
 use crate::write_kind::WriteKind;
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 fn force(p: &mut [Block; 3], i: usize, raw: u32) {
     write_linked(p.each_mut(), i, 0xd8, raw, WriteKind::Normal, Tick(0));

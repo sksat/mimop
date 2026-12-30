@@ -4,7 +4,7 @@
 //! The words come from the GNU assembler, so they do not share a
 //! misreading of the manual with the decoder.
 
-use mimop_core::bus::BusAccessor;
+use mimop::bus::BusAccessor;
 use mimop_cortex_m::v6m;
 use mimop_cortex_m::v7m::cortex_m33::CortexM33CoprocFault;
 use mimop_cortex_m::v7m::decode::{DecodedInsn, is_32bit_prefix};

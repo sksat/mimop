@@ -3,7 +3,7 @@
 use super::ArduinoUno;
 use super::{Board, Wiring};
 use crate::{state::Atmega328pState, system::Atmega328pSystem};
-use mimop_core::{
+use mimop::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
@@ -30,7 +30,7 @@ impl<W: Wiring> SaveState for Board<W> {
             host_adc,
         } = self;
         encode_state_with(
-            mimop_core::state::StateMeta {
+            mimop::state::StateMeta {
                 id: W::ID,
                 variant: &[],
                 schema_version: W::SCHEMA_VERSION,
@@ -76,7 +76,7 @@ impl<W: Wiring> Board<W> {
 #[cfg(test)]
 mod policy_tests {
     use super::*;
-    use mimop_core::board::{Board as BoardTrait, MmioPolicy};
+    use mimop::board::{Board as BoardTrait, MmioPolicy};
 
     #[test]
     fn policy_is_host_setting_outside_state_payload() {
@@ -97,7 +97,7 @@ mod policy_tests {
 #[cfg(test)]
 mod format_tests {
     use super::*;
-    use mimop_core::state::{firmware_fingerprint, state_payload_bytes};
+    use mimop::state::{firmware_fingerprint, state_payload_bytes};
 
     #[test]
     fn default_payload_hash() {
@@ -118,7 +118,7 @@ mod format_tests {
         let mut source = ArduinoUno::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
-        let header = mimop_core::state::peek_state_header(&bytes).unwrap();
+        let header = mimop::state::peek_state_header(&bytes).unwrap();
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         let mut restored = ArduinoUno::new();
         restored.restore_state(&bytes).unwrap();

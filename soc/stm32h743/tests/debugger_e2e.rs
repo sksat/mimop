@@ -3,7 +3,7 @@ use gdbstub::{
     conn::{Connection, ConnectionExt},
     stub::GdbStub,
 };
-use mimop_core::debug::{DebugTarget, arm_reg};
+use mimop::debug::{DebugTarget, arm_reg};
 use mimop_gdb::{EventLoop, GdbTarget};
 use std::io;
 #[path = "../../tests/mock_rsp.rs"]

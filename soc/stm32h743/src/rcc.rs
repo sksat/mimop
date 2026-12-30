@@ -18,7 +18,7 @@ pub struct Clocks {
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone)]
 pub struct Rcc {
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     regs: [u32; 72],
     hse: Option<u32>,
     pub(crate) lse_hz: Option<u32>,

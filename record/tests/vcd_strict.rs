@@ -1,1 +1,0 @@
-../../mimop/tests/vcd_strict.rs

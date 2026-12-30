@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_pico::Pico;
 use mimop_rp2040::bootrom::{BootMode, BootRom};
 use mimop_testkit::firmware::{build_pico_sdk_rp2040, elf_to_uf2};

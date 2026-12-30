@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::Board,
     board_io::{BoardInput, BoardSignals},
     state::SaveState,

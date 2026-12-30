@@ -1,5 +1,5 @@
+use mimop::board::Board;
 use mimop_arduino_uno::ArduinoUno;
-use mimop_core::board::Board;
 
 #[test]
 fn hex_preserves_boot_fuses() {

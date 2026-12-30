@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32h743::usart::UsartId::Lpuart1;
 const D: u32 = 0x58025400;
 const M: u32 = D + 1024;
@@ -201,7 +201,7 @@ fn peripheral_request_with_d2_address_faults() {
 
 #[test]
 fn unsupported_modes_halt_under_either_policy() {
-    use mimop_core::board::MmioPolicy;
+    use mimop::board::MmioPolicy;
     for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
         for (addr, value) in [(M, 512), (M + 28, 1 << 16), (M + 0x11c, 1 << 16)] {
             let mut s = program(&[0x6008]);

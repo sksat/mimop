@@ -1,11 +1,11 @@
 //! pico board profile.
-pub use mimop_core::time::Tick;
+pub use mimop::time::Tick;
 pub use mimop_rp2040 as rp2040;
 pub use rp2040::board::DEFAULT_VARIANT;
 use rp2040::{Board, Wiring};
 pub struct PicoWiring;
 pub type Pico = Board<PicoWiring>;
-use mimop_core::board::{BoardMeta, PinFunction, PinMapping};
+use mimop::board::{BoardMeta, PinFunction, PinMapping};
 pub use rp2040::board::ComponentError as PicoComponentError;
 pub struct PicoMeta;
 

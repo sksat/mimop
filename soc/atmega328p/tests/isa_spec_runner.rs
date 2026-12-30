@@ -7,6 +7,8 @@
 //! runner's MSB-first assembly; the runner test also catches a missing flash
 //! write. AVR's H and S flags need explicit coverage beyond Cortex-M flags.
 
+use mimop::bus::{BusAccessor, MockBus};
+use mimop::isa_spec::{BitRange, OperandField, spec_validator};
 use mimop_atmega328p::isa_spec::{
     AVR_ADC, AVR_ADD, AVR_ADIW, AVR_AND, AVR_ANDI, AVR_ASR, AVR_BCLR, AVR_BLD, AVR_BRBC, AVR_BRBS,
     AVR_BREAK, AVR_BSET, AVR_BST, AVR_CALL, AVR_CBI, AVR_COM, AVR_CP, AVR_CPC, AVR_CPI, AVR_CPSE,
@@ -19,8 +21,6 @@ use mimop_atmega328p::isa_spec::{
     AVR_ST_X_INC, AVR_ST_Y_DEC, AVR_ST_Y_INC, AVR_ST_Z_DEC, AVR_ST_Z_INC, AVR_STD_Y, AVR_STD_Z,
     AVR_STS, AVR_SUB, AVR_SUBI, AVR_SWAP, AVR_WDR, AvrTestState,
 };
-use mimop_core::bus::{BusAccessor, MockBus};
-use mimop_core::isa_spec::{BitRange, OperandField, spec_validator};
 use mimop_testkit::properties::{RUNNER_RAM_BASE, RUNNER_RAM_SIZE, RunConfig, run_with};
 
 #[test]

@@ -1,6 +1,6 @@
 use super::*;
-use mimop_core::state::SaveState;
-use mimop_core::time::Tick;
+use mimop::state::SaveState;
+use mimop::time::Tick;
 
 #[test]
 fn inverted_pwm_survives_splits_and_returns_to_normal() {

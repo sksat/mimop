@@ -48,7 +48,7 @@ fn alignment_and_holes() {
 
 #[test]
 fn m7_cpu_view() {
-    use mimop_core::bus::{AccessWidth::Word, BusAccessKind::Read};
+    use mimop::bus::{AccessWidth::Word, BusAccessKind::Read};
     use mimop_cortex_m::v7m::{cpu_bus::CpuBus, scs::Scs};
     let mut b = bus();
     let mut scs = Scs::new();
@@ -89,7 +89,7 @@ fn final_flash_halfword_and_wide_fetch_match_stepping() {
         for _ in 0..20 {
             assert!(stepped.step_one());
         }
-        s.run_until(mimop_core::time::Tick(20));
+        s.run_until(mimop::time::Tick(20));
         assert_eq!(s.snapshot(), stepped.snapshot());
     }
 }

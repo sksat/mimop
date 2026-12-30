@@ -1,4 +1,4 @@
-use mimop_core::exec_observe::ExecObserver;
+use mimop::exec_observe::ExecObserver;
 use mimop_coverage::{CodeImage, Collector, FirmwareInfo, Isa, Symbols, folded, json, report};
 use proptest::prelude::*;
 

@@ -1,7 +1,7 @@
 #[path = "i2c_support/trace.rs"]
 mod trace;
-use mimop_components::i2c_target::*;
-use mimop_core::{state::RestoreState, time::Tick};
+use mimop::components::i2c_target::*;
+use mimop::{state::RestoreState, time::Tick};
 use mimop_stm32_common::ip::i2c::{I2c, bit::*, reg::*};
 use trace::Trace;
 const TARGET: u32 = 0x50 << 1;

@@ -1,5 +1,5 @@
 use super::{block::PioBlock, instruction::*};
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 fn hash(h: u64, bytes: &[u8]) -> u64 {
     bytes

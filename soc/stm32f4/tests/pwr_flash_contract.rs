@@ -1,4 +1,4 @@
-use mimop_core::bus::BusAccessor;
+use mimop::bus::BusAccessor;
 use mimop_stm32f4::{bus::Stm32f411Bus, pwr::Pwr};
 
 const RCC_CR: u32 = 0x4002_3800;
@@ -69,7 +69,7 @@ fn scale_three_rejects_84_mhz_pll() {
 // ST LL uses two wait states above 64 MHz at scale 2 (stm32f411xe.h).
 #[test]
 fn zephyr_nucleo_f411re_reset_vos() {
-    use mimop_core::board::OpLimitPolicy;
+    use mimop::board::OpLimitPolicy;
     use mimop_stm32f4::system::Stm32f411System;
     let kinds = [
         "FLASH latency below HCLK requirement",

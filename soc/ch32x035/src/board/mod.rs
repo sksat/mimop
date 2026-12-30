@@ -4,7 +4,7 @@ mod inputs;
 mod registers;
 use crate::{PortId::*, System};
 use console::Console;
-use mimop_core::{
+use mimop::{
     assert_dsl::MemWidth,
     board::{Board as BoardTrait, *},
     state::*,
@@ -92,7 +92,7 @@ impl<W: Wiring> Board<W> {
     }
 }
 
-impl<W: Wiring> mimop_core::board::BoardDebug for Board<W> {
+impl<W: Wiring> mimop::board::BoardDebug for Board<W> {
     fn cpu_registers(&self) -> Box<dyn Registers> {
         Box::new(registers::Rv32(self.soc.hart.x, self.soc.hart.pc))
     }

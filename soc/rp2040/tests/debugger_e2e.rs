@@ -15,7 +15,7 @@ use gdbstub::common::Signal;
 use gdbstub::conn::{Connection, ConnectionExt};
 use gdbstub::stub::{GdbStub, MultiThreadStopReason, run_blocking};
 use gdbstub::target::Target;
-use mimop_core::debug::DebugTarget;
+use mimop::debug::DebugTarget;
 type GdbTarget = mimop_gdb::GdbTarget<Rp2040System>;
 use mimop_rp2040::system::Rp2040System;
 

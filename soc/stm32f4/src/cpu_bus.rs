@@ -12,7 +12,7 @@ mod tests {
     use super::*;
     use crate::memory_map as m;
     use crate::scs::Scs;
-    use mimop_core::{bus::BusAccessor, time::Tick};
+    use mimop::{bus::BusAccessor, time::Tick};
 
     #[test]
     fn architectural_sysreg_read_keeps_batch_bookkeeping_clear() {

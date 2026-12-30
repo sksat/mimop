@@ -49,7 +49,7 @@ fn cryp_software_interrupt_is_part_specific() {
 
 #[test]
 fn h753_pending_cryp_survives_restore_and_exception_return() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     use mimop_stm32h743::{Part, system::Stm32h743System};
     let mut s = common::program_on(Stm32h743System::with_part(Part::H753, None), &[0xe7fe]);
     s.bus_mut().load_flash(95 * 4, &0x08000201u32.to_le_bytes());
@@ -68,7 +68,7 @@ fn h753_pending_cryp_survives_restore_and_exception_return() {
 
 #[test]
 fn cryp_priority_lane_probe_is_side_effect_free() {
-    use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor};
+    use mimop::bus::{AccessWidth, BusAccessKind, BusAccessor};
     use mimop_stm32h743::{Part, cpu_bus::CpuBus, system::Stm32h743System};
     for (part, expected) in [(Part::H743, 0), (Part::H753, 0xa0)] {
         let mut s = Stm32h743System::with_part(part, None);

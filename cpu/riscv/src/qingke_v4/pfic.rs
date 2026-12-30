@@ -29,7 +29,7 @@ pub struct Pfic {
     pending: u128,
     active: u128,
     level: u128,
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     priority: [u8; 256],
     threshold: u8,
     ids: [u8; 4],

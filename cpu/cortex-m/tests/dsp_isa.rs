@@ -19,7 +19,7 @@
 mod dsp_ref;
 
 use dsp_ref::*;
-use mimop_core::bus::MockBus;
+use mimop::bus::MockBus;
 use mimop_cortex_m::v7m::CortexM33;
 use mimop_cortex_m::v7m::decode::{DecodedInsn, decode};
 use mimop_cortex_m::v7m::execute::execute_one;

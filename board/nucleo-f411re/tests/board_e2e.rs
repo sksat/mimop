@@ -1,6 +1,6 @@
-use mimop_core::board::{Board as BoardTrait, FaultPolicy};
-use mimop_core::board_io::{BoardInput, BoardSignals};
-use mimop_core::time::Tick;
+use mimop::board::{Board as BoardTrait, FaultPolicy};
+use mimop::board_io::{BoardInput, BoardSignals};
+use mimop::time::Tick;
 use mimop_nucleo_f411re::NucleoF411re;
 use mimop_stm32f4::gpio::PortId;
 use proptest::prelude::*;
@@ -301,7 +301,7 @@ fn hello_uart_systick_button_and_full_run_equivalence() {
             .unwrap();
         let config = board.uart_tx_line_config(0).unwrap();
         assert_eq!(config.data_bits, data_bits);
-        assert_eq!(config.parity, mimop_core::board_io::UartParity::Even);
+        assert_eq!(config.parity, mimop::board_io::UartParity::Even);
     }
     let period = u64::from(reference.snapshot.scs.systick_rvr) + 1;
     assert!(reference.edges.len() >= 10);
@@ -453,7 +453,7 @@ fn firmware_sysresetreq_keeps_external_button_and_host_pin_levels() {
 
 #[test]
 fn routed_rx_immediate_and_paced_and_host_drive_survives_load() {
-    use mimop_core::board::UartRxAccept;
+    use mimop::board::UartRxAccept;
     let Some(elf) = firmware("hello") else {
         return;
     };
@@ -491,7 +491,7 @@ fn routed_rx_immediate_and_paced_and_host_drive_survives_load() {
 
 #[test]
 fn paced_host_rx_between_run_chunks_matches_step_one() {
-    use mimop_core::board::UartRxAccept;
+    use mimop::board::UartRxAccept;
     let Some(elf) = firmware("hello") else {
         return;
     };
@@ -545,7 +545,7 @@ fn paced_host_rx_between_run_chunks_matches_step_one() {
 
 #[test]
 fn paced_rx_keeps_wire_order_across_board_reset() {
-    use mimop_core::board::UartRxAccept;
+    use mimop::board::UartRxAccept;
     let Some(elf) = firmware("hello") else {
         return;
     };
@@ -606,7 +606,7 @@ fn st_link_mco_drives_hse() {
 
 #[test]
 fn mpu_loop() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     use mimop_nucleo_f411re::NucleoF411re as Board;
     let Some(elf) = mimop_testkit::firmware::build_m4_asm(env!("CARGO_MANIFEST_DIR"), "mpu_loop")
     else {

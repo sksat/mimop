@@ -1,6 +1,6 @@
 //! STM32 SWD target. Debugger-local registers are outside guest snapshots.
 
-use mimop_core::{
+use mimop::{
     arm::core_debug::*,
     debug::{BreakpointId, DebugTarget, StopReason, arm_reg},
     time::Tick,

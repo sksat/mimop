@@ -1,5 +1,5 @@
-use mimop_components::component::ComponentSpec;
-use mimop_core::board::MmioPolicy;
+use mimop::board::MmioPolicy;
+use mimop::components::component::ComponentSpec;
 use mimop_rp_common::errata::{Rp2040Stepping, Rp2350Stepping, Stepping};
 
 #[derive(Clone)]

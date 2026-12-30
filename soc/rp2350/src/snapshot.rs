@@ -13,8 +13,8 @@
 //!
 //! Each core carries registers for its selected architecture.
 
-use mimop_core::board::{RegEntry, RegValue, Registers as BoardRegisters};
-use mimop_core::time::Tick;
+use mimop::board::{RegEntry, RegValue, Registers as BoardRegisters};
+use mimop::time::Tick;
 use mimop_rp_common::dma::DmaChannelSnapshot;
 use mimop_rp_common::gpio::GpioState;
 use mimop_rp_common::pio::block::{PioBlockV1 as PioBlock, PioSmSnapshot};
@@ -621,7 +621,7 @@ impl SnapshotRecorder {
         let probes: Vec<(u32, Option<u32>)> = probe_addrs
             .iter()
             .map(|&addr| {
-                let lo = sys.read_memory_u64(addr as u64, mimop_core::assert_dsl::MemWidth::U32);
+                let lo = sys.read_memory_u64(addr as u64, mimop::assert_dsl::MemWidth::U32);
                 (addr, lo.map(|v| v as u32))
             })
             .collect();
@@ -1508,7 +1508,7 @@ mod tests {
 
     #[test]
     fn pio_snapshot_captures_sm_enable_and_pc() {
-        use mimop_core::time::Tick;
+        use mimop::time::Tick;
         use mimop_rp_common::write_kind::WriteKind;
 
         let mut sys = Rp2350System::new();
@@ -1548,7 +1548,7 @@ mod tests {
 
     #[test]
     fn pio_snapshot_clkdiv_round_trip() {
-        use mimop_core::time::Tick;
+        use mimop::time::Tick;
         use mimop_rp_common::write_kind::WriteKind;
 
         let mut sys = Rp2350System::new();
@@ -1620,7 +1620,7 @@ mod tests {
 
     #[test]
     fn pio_snapshot_json_reflects_pc_and_enable() {
-        use mimop_core::time::Tick;
+        use mimop::time::Tick;
         let mut sys = Rp2350System::new();
         sys.periph.pio0.sm[1].pc = 7;
         sys.periph.pio0.set_ctrl(0b0010, Tick(0));

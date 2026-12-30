@@ -1,5 +1,5 @@
-use mimop_core::{board::Board, state::SaveState};
-use mimop_core::{board_io::BoardInput, time::Tick, usb::Status};
+use mimop::{board::Board, state::SaveState};
+use mimop::{board_io::BoardInput, time::Tick, usb::Status};
 use mimop_nucleo_h743zi2::NucleoH743zi2;
 
 #[test]

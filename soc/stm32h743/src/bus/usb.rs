@@ -4,7 +4,7 @@ use crate::rcc::{
     Output,
     registers::{AHB1ENR, AHB1RSTR, CR, D2CCIP2R},
 };
-use mimop_core::{
+use mimop::{
     state::{RestoreState, StateError},
     usb::{Status, UsbDevicePort, UsbHost},
 };

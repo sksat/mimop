@@ -1,6 +1,6 @@
 //! Host-defined SPI and I2C components and their saved state.
-use crate::{i2c_target::I2cTarget, spi_target::SpiTarget};
-use mimop_core::{
+use crate::components::{i2c_target::I2cTarget, spi_target::SpiTarget};
+use crate::{
     bus_component::BusSignal,
     state::{SaveState, StateError},
 };
@@ -117,8 +117,7 @@ impl Settings for dyn I2cTarget {
 
 fn save<S: Serializer>(c: &(impl Settings + ?Sized), s: S) -> Result<S::Ok, S::Error> {
     let id = c.id();
-    mimop_core::state::claim_component(id)
-        .map_err(|e| serde::ser::Error::custom(e.during_codec()))?;
+    crate::state::claim_component(id).map_err(|e| serde::ser::Error::custom(e.during_codec()))?;
     let Some(bytes) = c.save() else {
         return Err(serde::ser::Error::custom(
             StateError::Unsupported(id.into()).during_codec(),
@@ -144,7 +143,7 @@ impl Snapshot<'_> {
         make: impl FnOnce(Factory) -> Option<Box<T>>,
     ) -> Result<Box<T>, StateError> {
         let id = self.id;
-        mimop_core::state::claim_component(id)?;
+        crate::state::claim_component(id)?;
         if self.bytes.len() > MAX_COMPONENT_BYTES {
             return Err(StateError::ComponentTooLarge(id.into()));
         }

@@ -1,7 +1,7 @@
 //! Architectural observation outside the AVR execution path.
 use super::Atmega328pSystem;
 use crate::{cpu::state::SREG_I, interrupt};
-use mimop_core::{exec_observe::ExecObserver, time::Tick};
+use mimop::{exec_observe::ExecObserver, time::Tick};
 
 impl Atmega328pSystem {
     /// Execute one step and derive retirement, interrupt, and reset events.

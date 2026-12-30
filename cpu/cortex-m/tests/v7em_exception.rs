@@ -1,4 +1,4 @@
-use mimop_core::bus::{BusAccessor, MockBus};
+use mimop::bus::{BusAccessor, MockBus};
 use mimop_cortex_m::v7m::V7mProfile;
 use mimop_cortex_m::v7m::exc_return::{exc_return_integrity, is_exc_return};
 use mimop_cortex_m::v7m::state::ExecMode;

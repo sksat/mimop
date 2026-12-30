@@ -1,5 +1,5 @@
 mod spi_common;
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32_common::ip::spi::{Spi, SpiBus, SpiV1Capabilities, bit::*, reg::*};
 use spi_common::MASTER;
 #[test]

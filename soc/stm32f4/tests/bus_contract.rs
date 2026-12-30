@@ -6,7 +6,7 @@ fn route_pa2(bus: &mut Stm32f411Bus) {
     assert!(bus.take_tx_on_pin(PortId::A, 2).is_empty());
 }
 
-use mimop_core::bus::BusAccessor;
+use mimop::bus::BusAccessor;
 use mimop_stm32f4::{bus::Stm32f411Bus, memory_map as m};
 #[test]
 fn gpio_reset_keeps_external_pc13_level() {
@@ -49,7 +49,7 @@ fn subword_sram_and_gpio_lanes() {
 
 #[test]
 fn usart_gate_and_apb_divider_from_rcc() {
-    use mimop_core::time::Tick;
+    use mimop::time::Tick;
 
     let mut b = Stm32f411Bus::new(None);
     route_pa2(&mut b);
@@ -69,7 +69,7 @@ fn usart_gate_and_apb_divider_from_rcc() {
 
 #[test]
 fn rcc_gate_stalls_queued_usart_tx() {
-    use mimop_core::time::Tick;
+    use mimop::time::Tick;
     use mimop_stm32f4::usart::{bit, reg};
     let mut b = Stm32f411Bus::new(None);
     route_pa2(&mut b);
@@ -105,7 +105,7 @@ fn rcc_gate_stalls_queued_usart_tx() {
 
 #[test]
 fn usart_dr_writes_require_data_lanes() {
-    use mimop_core::time::Tick;
+    use mimop::time::Tick;
     use mimop_stm32f4::usart::{bit, reg};
 
     let mut b = Stm32f411Bus::new(None);
@@ -141,7 +141,7 @@ fn usart_dr_writes_require_data_lanes() {
 
 #[test]
 fn probe_matches_real_access_errors_for_all_widths() {
-    use mimop_core::bus::{AccessWidth, BusAccessKind};
+    use mimop::bus::{AccessWidth, BusAccessKind};
     for address in [
         0,
         m::FLASH_BASE,
@@ -202,7 +202,7 @@ fn reserved_mmio_offsets_read_zero_and_ignore_writes() {
 
 #[test]
 fn mutable_rcc_accessor_propagates_clock_changes() {
-    use mimop_core::time::Tick;
+    use mimop::time::Tick;
 
     let mut b = Stm32f411Bus::new(None);
     route_pa2(&mut b);
@@ -245,7 +245,7 @@ fn subword_lckr_read_aborts_lock_handshake() {
 
 #[test]
 fn usart_reset_keeps_completed_output_and_wire_input() {
-    use mimop_core::time::Tick;
+    use mimop::time::Tick;
     use mimop_stm32f4::usart::{UsartId, bit, reg};
     let mut b = Stm32f411Bus::new(None);
     route_pa2(&mut b);
@@ -324,7 +324,7 @@ fn every_rcc_peripheral_id_targets_its_own_block() {
 
 #[test]
 fn flash_alias_probe_and_program_error() {
-    use mimop_core::bus::{AccessWidth, BusAccessKind, BusError};
+    use mimop::bus::{AccessWidth, BusAccessKind, BusError};
     let mut b = Stm32f411Bus::new(None);
     b.load_flash(0, &[1, 2, 3, 4]);
     assert_eq!(b.read32(&(), 0), Ok(0x0403_0201));

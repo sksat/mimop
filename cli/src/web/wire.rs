@@ -1,8 +1,8 @@
 use super::*;
 use crate::run::RunArgs;
 use axum::extract::ws::Message;
-use mimop_components::component::ComponentSpec;
-use mimop_core::board::{LedStates, MmioPolicy};
+use mimop::board::{LedStates, MmioPolicy};
+use mimop::components::component::ComponentSpec;
 
 pub fn capabilities(editable: bool) -> Value {
     json!({"input":true,"speed":true,"firmware":editable,"wiring":editable,"boot":editable,"scenarios":false,"saveState":editable})
@@ -10,7 +10,7 @@ pub fn capabilities(editable: bool) -> Value {
 pub const LIMIT: usize = 16384;
 pub const TAIL: usize = 32768;
 /// The first RTT stream. The UART ports come before it.
-pub const RTT: usize = mimop_record::session::UART_PORTS;
+pub const RTT: usize = mimop::record::session::UART_PORTS;
 pub const IMAGE: usize = RTT + 2;
 pub const USB: usize = IMAGE + 1;
 pub const STREAMS: usize = USB + 1;

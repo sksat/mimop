@@ -1,6 +1,6 @@
 //! Architectural observation outside the STM32 execution path.
 use super::Stm32f103System;
-use mimop_core::exec_observe::ExecObserver;
+use mimop::exec_observe::ExecObserver;
 use mimop_cortex_m::v7m::observe::ObservedStep;
 
 impl Stm32f103System {

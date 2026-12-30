@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::Board as BoardTrait,
     board_io::{BoardInput, BoardSignals},
     state::SaveState,
@@ -154,7 +154,7 @@ fn pwm_step_prefix_matches_batch() {
 
 #[test]
 fn adc_pc0_reports_host_voltage() {
-    use mimop_core::rtt_poller::{RttPoller, RttPollerConfig};
+    use mimop::rtt_poller::{RttPoller, RttPollerConfig};
     let Some(mut b) = boot(|f| &f.adc) else {
         return;
     };

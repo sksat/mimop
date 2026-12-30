@@ -65,7 +65,7 @@ use super::execute::{load_words_slow, store_words, try_load_words};
 use super::profile::V7mProfile;
 use super::state::{CpuState as GenericCpuState, ExecMode};
 use super::{FpExtension, MainlineArch};
-use mimop_core::bus::{BusAccessor, BusError};
+use mimop::bus::{BusAccessor, BusError};
 
 /// CONTROL bit 2: FPCA (floating-point context active).
 const CONTROL_FPCA_BIT: u8 = 0x04;
@@ -554,7 +554,7 @@ mod tests {
     use super::super::exc_return::EXC_RETURN_FTYPE_BIT;
     use super::super::state::Registers;
     use super::*;
-    use mimop_core::bus::MockBus;
+    use mimop::bus::MockBus;
 
     #[derive(Default)]
     struct TestFpContext {

@@ -1,10 +1,10 @@
-use mimop_arduino_uno::ArduinoUno;
-use mimop_core::{
+use mimop::{
     board::Board,
     board_io::{BoardInput, BoardSignals},
     state::SaveState,
     time::Tick,
 };
+use mimop_arduino_uno::ArduinoUno;
 
 #[test]
 fn board_inputs_and_continuation() {

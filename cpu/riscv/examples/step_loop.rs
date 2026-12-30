@@ -1,5 +1,5 @@
 //! Small dependency-free profiling loop. Usage: step_loop WORKLOAD --steps N.
-use mimop_core::bus::MockBus;
+use mimop::bus::MockBus;
 use mimop_riscv::DecodeCache;
 use mimop_riscv::hazard3::{Hart, Hazard3Config};
 fn main() {

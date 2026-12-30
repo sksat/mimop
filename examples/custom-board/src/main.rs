@@ -20,8 +20,8 @@ mod tests {
     use super::*;
     use mimop::{
         Tick,
+        bus_component::BusSignal::{self, *},
         components::{external::Component, i2c_target::I2cTarget, spi_target::SpiTarget},
-        core::bus_component::BusSignal::{self, *},
     };
 
     #[test]

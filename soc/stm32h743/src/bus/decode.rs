@@ -1,7 +1,7 @@
 //! RM0433 §2.3. Only the block identity is static. Register availability
 //! can depend on device state and must be checked on each access.
 use super::*;
-use mimop_core::bus::width_bytes;
+use mimop::bus::width_bytes;
 
 #[derive(Clone, Copy)]
 pub(super) enum Block {

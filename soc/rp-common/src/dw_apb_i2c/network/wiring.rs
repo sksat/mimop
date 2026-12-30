@@ -2,12 +2,12 @@
 //! stores the physical route, so it needs no second table of pin names.
 use super::Network;
 use crate::spi::SpiBus;
-use mimop_components::{
+use mimop::bus_component::{BusComponentSpec, BusSignal::*, resolve_component};
+use mimop::components::{
     bus_wiring::{PinWiring, declaration},
     i2c_target::{I2cComponent, I2cRoute, I2cTarget},
     spi_target::SpiTarget,
 };
-use mimop_core::bus_component::{BusComponentSpec, BusSignal::*, resolve_component};
 
 type Connections = Vec<(BusComponentSpec, u8)>;
 
@@ -42,8 +42,8 @@ fn resolve(
 }
 
 impl Network {
-    pub fn component_info(&self, spi: &SpiBus) -> Vec<mimop_core::bus_component::BusComponentInfo> {
-        use mimop_core::bus_component::{BusComponentInfo, BusSignalRoute};
+    pub fn component_info(&self, spi: &SpiBus) -> Vec<mimop::bus_component::BusComponentInfo> {
+        use mimop::bus_component::{BusComponentInfo, BusSignalRoute};
         let mut info = spi.info();
         for (id, line) in self.lines.iter().enumerate() {
             let port = &line.bus.port;
@@ -95,10 +95,10 @@ impl Network {
         Ok(prior)
     }
 
-    pub fn validate_routes(&self, spi: &SpiBus) -> Result<(), mimop_core::state::StateError> {
+    pub fn validate_routes(&self, spi: &SpiBus) -> Result<(), mimop::state::StateError> {
         self.connections(spi)
             .map(|_| ())
-            .map_err(mimop_core::state::StateError::InvalidState)
+            .map_err(mimop::state::StateError::InvalidState)
     }
 
     pub fn attach_i2c_target(

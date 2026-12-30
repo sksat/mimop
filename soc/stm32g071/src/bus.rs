@@ -9,7 +9,7 @@ use crate::{
     tim::{Tim, TimId},
     usart::{Usart, UsartId},
 };
-use mimop_core::{
+use mimop::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     op_limits::BusAttention,
     time::Tick,
@@ -97,7 +97,7 @@ pub struct Stm32g071Bus {
     pub adc: Adc,
     pub exti: Exti,
     pin_tx: [[Vec<TxFrame>; 16]; 5],
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     flash_if: [u32; 33],
     pub(crate) programmer: mimop_stm32_common::ip::flash::DoubleWord,
 
@@ -181,7 +181,7 @@ impl Stm32g071Bus {
         self.serial.rebuild_caches();
         self.refresh_links();
         for tim in &mut self.tim {
-            mimop_core::state::RestoreState::rebuild_caches(tim);
+            mimop::state::RestoreState::rebuild_caches(tim);
         }
         self.update_timer_pads_configured();
         self.route_timer_outputs();
@@ -465,7 +465,7 @@ impl Stm32g071Bus {
         port: PortId,
         pin: usize,
         data: u16,
-        error: mimop_core::fault::UartLineError,
+        error: mimop::fault::UartLineError,
         at: Tick,
     ) -> bool {
         let Some(i) = self.routed_rx(port, pin) else {

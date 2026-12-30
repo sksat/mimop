@@ -1,11 +1,11 @@
 #[path = "common/fake.rs"]
 mod fake;
 use fake::Fake;
-use mimop_core::fault::{DmaBusErrorKind, UartLineError};
-use mimop_record::session::Session;
-use mimop_scenario::report::FailureKind;
-use mimop_scenario::rust_api::{FramePattern, frame, gpio, ticks, uart};
-use mimop_scenario::{Progress, RunConfig, ScenarioRun, run};
+use mimop::fault::{DmaBusErrorKind, UartLineError};
+use mimop::record::session::Session;
+use mimop::scenario::report::FailureKind;
+use mimop::scenario::rust_api::{FramePattern, frame, gpio, ticks, uart};
+use mimop::scenario::{Progress, RunConfig, ScenarioRun, run};
 
 #[test]
 fn rust_fault_api_checks_capabilities_and_seeded_log() {
@@ -310,9 +310,9 @@ fn completed_main_reports_dropped_uart_retry() {
 }
 #[test]
 fn future_file_input_does_not_delay_completed_main() {
-    use mimop_record::input::{Action, At, InputEvent, Level, PinRef};
-    use mimop_record::replay::InputSchedule;
-    use mimop_scenario::Runner;
+    use mimop::record::input::{Action, At, InputEvent, Level, PinRef};
+    use mimop::record::replay::InputSchedule;
+    use mimop::scenario::Runner;
 
     let mut board = Fake::default();
     let mut runner = Runner::new(
@@ -464,8 +464,8 @@ fn sleep_completing_at_run_limit_passes() {
 }
 #[test]
 fn initial_recording_hook_sees_script_inputs_and_finish_returns_session_report() {
-    use mimop_record::signal::SignalKind;
-    use mimop_scenario::Runner;
+    use mimop::record::signal::SignalKind;
+    use mimop::scenario::Runner;
     let mut board = Fake::default();
     let mut runner = Runner::new(
         &mut board,
@@ -582,7 +582,7 @@ fn run_limit_lists_pending_wait() {
     assert!(
         format!(
             "{}",
-            mimop_scenario::report::ScenarioOutcome {
+            mimop::scenario::report::ScenarioOutcome {
                 failure: Some(failure),
                 ..outcome
             }
@@ -625,7 +625,7 @@ fn simultaneous_waiters_resume_and_apply_inputs_in_order() {
 }
 #[test]
 fn level_wait_returns_level_event() {
-    use mimop_scenario::engine::EventKind;
+    use mimop::scenario::engine::EventKind;
     let mut board = Fake::default();
     let outcome = run(
         &mut board,
@@ -662,7 +662,7 @@ fn zero_time_resumption_guard_fails_at_runner_boundary() {
     assert_eq!(board.tick, 0);
 }
 
-fn matching(byte: u8) -> mimop_scenario::engine::Condition {
+fn matching(byte: u8) -> mimop::scenario::engine::Condition {
     frame(FramePattern(vec![(12, vec![byte, byte]), (23, vec![byte])]))
 }
 
@@ -723,7 +723,7 @@ fn frame_boundary_and_reply() {
         if budget == u64::MAX {
             continue;
         }
-        let packets = mimop_record::pcap::parse(&bytes).unwrap();
+        let packets = mimop::record::pcap::parse(&bytes).unwrap();
         assert_eq!(
             packets
                 .iter()
@@ -790,7 +790,7 @@ fn ethernet_rejections() {
 #[test]
 fn link_down_loss_is_reported_once() {
     let mut board = Fake::default();
-    let mut runner = mimop_scenario::Runner::new(&mut board, Default::default());
+    let mut runner = mimop::scenario::Runner::new(&mut board, Default::default());
     let out = runner.run(|s| async move {
         s.ethernet()?.plug()?;
         s.ethernet()?.send([1; 14])

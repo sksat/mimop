@@ -22,12 +22,11 @@ include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 # hot path. Off by default — the counters always exist and `profile_json`
 # always returns a populated schema, but the per-step increments compile
 # to no-ops without this feature. Mirrors `mimop-rp2040`.
-profile = ["mimop-core/profile"]
+profile = ["mimop/profile"]
 
 [dependencies]
-mimop-core = { path = "../../core", version = "0.1.0" }
+mimop = { path = "../../mimop", version = "0.1.0" }
 mimop-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
-mimop-components = { path = "../../components", version = "0.1.0" }
 mimop-rp-common = { path = "../rp-common", version = "0.1.0" }
 mimop-riscv = { path = "../../cpu/riscv", version = "0.1.0" }
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }

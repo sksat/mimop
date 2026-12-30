@@ -4,7 +4,7 @@ use proptest::prelude::*;
 
 mod block_oracle {
     use super::*;
-    use mimop_core::time::Tick;
+    use mimop::time::Tick;
     use mimop_rp2040::pio::block::PioBlock;
     use mimop_rp2040::pio::instruction::SideSetConfig;
 

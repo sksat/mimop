@@ -4,7 +4,7 @@ use crate::exec;
 use crate::hazard3::config::Hazard3Config;
 use crate::hazard3::irq::IrqController;
 use crate::hazard3::pmp::Pmp;
-use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor};
+use mimop::bus::{AccessWidth, BusAccessKind, BusAccessor};
 
 /// An instruction result. Traps set `mepc` to the instruction start and
 /// redirect `pc`; retry leaves architectural state and `pc` unchanged.
@@ -736,7 +736,7 @@ impl Hart {
 #[cfg(test)]
 mod properties {
     use super::*;
-    use mimop_core::bus::MockBus;
+    use mimop::bus::MockBus;
     use proptest::prelude::*;
     proptest! {
         #[test]

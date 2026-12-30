@@ -1,7 +1,7 @@
 //! Shared system port and full-speed cable timing (RP2040 §4.1, RP2350 §12.7).
 use super::{Controller, UnsupportedHostMode, Variant, WriteKind};
-use mimop_components::usb_host::Host;
-use mimop_core::{
+use mimop::components::usb_host::Host;
+use mimop::{
     state::{RestoreState, StateError},
     usb::{Status, UsbDevicePort},
 };

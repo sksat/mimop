@@ -1,4 +1,4 @@
-use mimop_core::bus::MockBus;
+use mimop::bus::MockBus;
 use mimop_riscv::DecodeCache;
 use mimop_riscv::hazard3::{Hart, Hazard3Config, SleepMode, StepOutcome};
 

@@ -7,8 +7,8 @@
 //! Call sync before each MMIO access and at next_event. CCR zero stalls
 //! new bus phases. Gating lets the current phase finish, PE clear aborts.
 use crate::ip::merge;
-use mimop_components::i2c_target::I2cPort;
-use mimop_core::{
+use mimop::components::i2c_target::I2cPort;
+use mimop::{
     state::{RestoreState, StateError},
     time::Tick,
 };

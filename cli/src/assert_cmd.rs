@@ -6,7 +6,7 @@
 //! fixture TOML parsing and the core "evaluate a list of assertions"
 //! reporting loop shared by `--assert` and `--fixture`.
 
-use mimop_core::assert_dsl::{self, AssertContext, Expr, MemWidth, Value};
+use mimop::assert_dsl::{self, AssertContext, Expr, MemWidth, Value};
 
 use crate::run::CliBoard;
 
@@ -20,7 +20,7 @@ use crate::run::CliBoard;
 /// - `gpio_out`, `gpio_oe`: GPIO output state bitmasks (MCU pin basis).
 pub struct CliAssertContext<'a> {
     board: &'a dyn CliBoard,
-    registers: Box<dyn mimop_core::board::Registers>,
+    registers: Box<dyn mimop::board::Registers>,
     halted: bool,
     tick: u64,
     gpio_out: u64,
@@ -125,11 +125,8 @@ pub fn evaluate_assertion(
 pub struct FixtureFile {
     /// Path to the firmware file, relative to the fixture file's directory.
     pub firmware: String,
-    #[serde(
-        default,
-        deserialize_with = "mimop_core::bus_component::deserialize_specs"
-    )]
-    pub component: Vec<mimop_core::bus_component::BusComponentSpec>,
+    #[serde(default, deserialize_with = "mimop::bus_component::deserialize_specs")]
+    pub component: Vec<mimop::bus_component::BusComponentSpec>,
 
     /// Board profile to use (maps to the `--board` CLI flag). Optional;
     /// defaults to "pico" when omitted.

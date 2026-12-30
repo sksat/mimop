@@ -1,4 +1,4 @@
-use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
+use mimop::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use mimop_riscv::DecodeCache;
 use mimop_riscv::hazard3::{Hart, Hazard3Config};
 use object::{Object, ObjectSegment, ObjectSymbol};

@@ -20,7 +20,7 @@ fn test_bus<'a>(sys: &'a mut Rp2350System, effects: &'a mut BusEffects) -> Syste
 
 #[test]
 fn otp_data_apertures_read_rows_at_bus_width() {
-    use mimop_core::bus::BusAccessor;
+    use mimop::bus::BusAccessor;
 
     let mut sys = Rp2350System::new();
     sys.periph.sysctrl.rom.start_rom_boot();
@@ -40,7 +40,7 @@ fn otp_data_apertures_read_rows_at_bus_width() {
 
 #[test]
 fn rom_flash_mmio_pages_respect_register_boundaries() {
-    use mimop_core::bus::BusAccessor;
+    use mimop::bus::BusAccessor;
 
     fn sweep(bus: &mut dyn BusAccessor<()>, policy: MmioPolicy) {
         let pages = [
@@ -187,7 +187,7 @@ fn rom_flash_mmio_pages_respect_register_boundaries() {
 
 #[test]
 fn direct_elf_shared_bus_routes_hazard3_and_samples_bootsel() {
-    use mimop_core::bus::BusAccessor;
+    use mimop::bus::BusAccessor;
     let mut sys = Rp2350System::with_arch(ArchSel {
         core0: Arch::RiscV,
         core1: Arch::RiscV,
@@ -213,7 +213,7 @@ fn direct_elf_shared_bus_routes_hazard3_and_samples_bootsel() {
 
 #[test]
 fn direct_elf_state_and_reset_domains() {
-    use mimop_core::{bus::BusAccessor, state::SaveState};
+    use mimop::{bus::BusAccessor, state::SaveState};
     let mut sys = Rp2350System::new();
     let mut effects = BusEffects::default();
     let mut bus = test_bus(&mut sys, &mut effects);
@@ -260,7 +260,7 @@ fn direct_elf_state_and_reset_domains() {
 
 #[test]
 fn direct_elf_proc1_release_returns_to_fifo_boot() {
-    use mimop_core::bus::BusAccessor;
+    use mimop::bus::BusAccessor;
     let mut sys = Rp2350System::new();
     sys.core1_running = true;
     for address in [0x4001_a004, 0x4001_b004] {
@@ -281,7 +281,7 @@ fn direct_elf_proc1_release_returns_to_fifo_boot() {
 
 #[test]
 fn ictr_reports_52_irqs_read_only_in_both_views() {
-    use mimop_core::bus::BusAccessor;
+    use mimop::bus::BusAccessor;
     let mut sys = Rp2350System::new();
     let mut effects = BusEffects::default();
     let mut bus = test_bus(&mut sys, &mut effects);

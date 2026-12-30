@@ -145,7 +145,7 @@ fn restore_replaces_warm_permissions() {
 
 mod view_windows {
     use super::{CTRL, RAM, program};
-    use mimop_core::bus::{BusAccessor, BusError, CpuAccessMode};
+    use mimop::bus::{BusAccessor, BusError, CpuAccessMode};
     use mimop_cortex_m::v7m::{cpu_bus::CpuBus, scs::Scs};
 
     #[test]
@@ -223,7 +223,7 @@ fn lenient_retry_respects_mpu() {
     for denied in [false, true] {
         // Post-index writeback must happen exactly once on retry.
         let mut s = checked_guest(&[0xbf00, 0xf850, 0x1b04]);
-        s.set_mmio_policy(mimop_core::board::MmioPolicy::Lenient);
+        s.set_mmio_policy(mimop::board::MmioPolicy::Lenient);
         s.cpu_mut().r[..2].copy_from_slice(&[UNMODELLED, 99]);
         if denied {
             region(&mut s, 1, UNMODELLED, 9);

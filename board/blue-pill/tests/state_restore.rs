@@ -1,5 +1,5 @@
+use mimop::{board::Board, state::SaveState, time::Tick};
 use mimop_blue_pill::BluePill;
-use mimop_core::{board::Board, state::SaveState, time::Tick};
 use mimop_stm32f103::gpio::PortId;
 
 #[test]
@@ -34,7 +34,7 @@ fn resume_mid_frame_and_mid_blink() {
 
 #[test]
 fn three_independent_uart_wires_survive_restore() {
-    use mimop_core::{
+    use mimop::{
         board::UartRxAccept,
         board_io::{BoardInput, BoardSignals},
     };

@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::state::SaveState;
+use mimop::state::SaveState;
 use mimop_stm32h743::memory_map::*;
 
 /// The first and last word of every RAM bank (RM0433 §2.3).

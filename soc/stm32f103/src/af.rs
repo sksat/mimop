@@ -4,7 +4,7 @@ use crate::{
     gpio::PortId,
     usart::UsartId,
 };
-use mimop_core::bus_component::BusSignal;
+use mimop::bus_component::BusSignal;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Signal {
@@ -91,10 +91,10 @@ pub(crate) fn bus_linked(
     mode: crate::gpio::PinMode,
     signal: BusSignal,
     instance: u8,
-) -> Result<(), mimop_components::bus_wiring::RouteError> {
+) -> Result<(), mimop::components::bus_wiring::RouteError> {
     use crate::gpio::PinMode::*;
     use BusSignal::*;
-    use mimop_components::bus_wiring::RouteError::{Config, Invalid};
+    use mimop::components::bus_wiring::RouteError::{Config, Invalid};
     let remap = bus_remap(port, pin, signal, instance).ok_or(Invalid)?;
     if afio.debug_drive(port, pin).is_some() {
         return Err(Config(match pin {

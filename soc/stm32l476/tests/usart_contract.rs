@@ -1,5 +1,5 @@
 mod common;
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32l476::{memory_map::*, usart::UsartId::*};
 #[test]
 fn fractional_kernel_ratio_and_no_fifo() {
@@ -27,7 +27,7 @@ fn fractional_kernel_ratio_and_no_fifo() {
 
 #[test]
 fn lse_frame_and_queued_rx_survive_restore() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     use mimop_stm32l476::gpio::PortId;
     let mut s = common::program(&[0xe7fe]);
     s.cpu_write32(RCC_BASE + 0x90, 1).unwrap();

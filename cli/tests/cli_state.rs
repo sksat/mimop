@@ -112,10 +112,10 @@ fn omitted_timeout_is_relative_to_restored_tick() {
         "{}",
         String::from_utf8_lossy(&first.stderr)
     );
-    let header = mimop_core::state::peek_state_header(&std::fs::read(&middle).unwrap()).unwrap();
+    let header = mimop::state::peek_state_header(&std::fs::read(&middle).unwrap()).unwrap();
     assert_eq!(
         header.firmware_fingerprint,
-        Some(mimop_core::state::firmware_fingerprint(
+        Some(mimop::state::firmware_fingerprint(
             &std::fs::read(&fw).unwrap()
         ))
     );
@@ -141,11 +141,11 @@ fn omitted_timeout_is_relative_to_restored_tick() {
 
 #[test]
 fn restored_default_timeout_overflow_is_reported() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     let dir = mimop_testkit::scratch::ScratchDir::new("cli-state-overflow");
     let state = dir.path().join("late.state");
     let mut board = mimop_pico::Pico::new();
-    board.soc_mut().current_tick = mimop_core::time::Tick(u64::MAX - 50);
+    board.soc_mut().current_tick = mimop::time::Tick(u64::MAX - 50);
     std::fs::write(&state, board.save_state().unwrap()).unwrap();
     let result = run(&["run", "--load-state", state.to_str().unwrap()]);
     assert!(!result.status.success());
@@ -487,8 +487,8 @@ fn nucleo_f411re_save_resume_matches_uninterrupted() {
     assert_eq!(output, reference.stdout);
     let resumed_bytes = std::fs::read(final_state).unwrap();
     let reference_bytes = std::fs::read(reference_state).unwrap();
-    let lhs = mimop_core::state::state_payload_bytes(&resumed_bytes).unwrap();
-    let rhs = mimop_core::state::state_payload_bytes(&reference_bytes).unwrap();
+    let lhs = mimop::state::state_payload_bytes(&resumed_bytes).unwrap();
+    let rhs = mimop::state::state_payload_bytes(&reference_bytes).unwrap();
     assert!(
         lhs == rhs,
         "saved-state payload differs after Nucleo resume"
@@ -565,8 +565,8 @@ fn check_nucleo_resume(board: &str, build: fn(&str, &str) -> Option<Vec<u8>>) {
     let resumed_bytes = std::fs::read(final_state).unwrap();
     let reference_bytes = std::fs::read(reference_state).unwrap();
     assert_eq!(
-        mimop_core::state::state_payload_bytes(&resumed_bytes).unwrap(),
-        mimop_core::state::state_payload_bytes(&reference_bytes).unwrap()
+        mimop::state::state_payload_bytes(&resumed_bytes).unwrap(),
+        mimop::state::state_payload_bytes(&reference_bytes).unwrap()
     );
 }
 

@@ -1,8 +1,8 @@
-use mimop_core::assert_dsl::MemWidth;
-use mimop_core::board_io::BoardInput;
-use mimop_core::debug::{BreakpointId, DebugTarget};
-use mimop_core::state::SaveState;
-use mimop_core::time::Tick;
+use mimop::assert_dsl::MemWidth;
+use mimop::board_io::BoardInput;
+use mimop::debug::{BreakpointId, DebugTarget};
+use mimop::state::SaveState;
+use mimop::time::Tick;
 use mimop_pico::Pico;
 use mimop_testkit::board_diff::{self, Config, Op};
 use proptest::prelude::*;
@@ -375,8 +375,8 @@ fn breakpoint_and_halt_across_slices() {
         (0, 0, 0, 0)
     );
     assert_eq!(
-        mimop_core::board::Board::current_tick(&r.fast),
-        mimop_core::board::Board::current_tick(&r.reference)
+        mimop::board::Board::current_tick(&r.fast),
+        mimop::board::Board::current_tick(&r.reference)
     );
 
     let halted = board_diff::replay(
@@ -400,8 +400,8 @@ fn breakpoint_and_halt_across_slices() {
         (0, 0, 0, 0)
     );
     assert_eq!(
-        mimop_core::board::Board::current_tick(&halted.fast),
-        mimop_core::board::Board::current_tick(&halted.reference)
+        mimop::board::Board::current_tick(&halted.fast),
+        mimop::board::Board::current_tick(&halted.reference)
     );
 
     let r = board_diff::replay(
@@ -423,8 +423,8 @@ fn breakpoint_and_halt_across_slices() {
         ],
     );
     assert_eq!(
-        mimop_core::board::Board::current_tick(&r.fast),
-        mimop_core::board::Board::current_tick(&r.reference)
+        mimop::board::Board::current_tick(&r.fast),
+        mimop::board::Board::current_tick(&r.reference)
     );
     assert_eq!(
         (
@@ -617,4 +617,4 @@ fn every_firmware_starts_from_reset() {
     }
 }
 
-use mimop_core::board::BoardDebug as _;
+use mimop::board::BoardDebug as _;

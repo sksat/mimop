@@ -1,6 +1,6 @@
 //! Active-low chip selects keyed by GPIO port × 16 + pin.
 use crate::ip::gpio::PinDrive;
-use mimop_components::spi_target::SpiPort;
+use mimop::components::spi_target::SpiPort;
 
 /// A floating CS wire has a board pull-up, even when analog mode disables IDR.
 pub(crate) fn resolve_cs(drive: [PinDrive; 16], external: &[Option<bool>; 16]) -> u16 {

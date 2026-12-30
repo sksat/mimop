@@ -579,14 +579,12 @@ impl Dma {
     }
 }
 
-impl mimop_core::state::RestoreState for Dma {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Dma {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(mimop_core::state::StateError::InvalidState(
-                "Dma state".into(),
-            ))
+            Err(mimop::state::StateError::InvalidState("Dma state".into()))
         }
     }
     fn rebuild_caches(&mut self) {}

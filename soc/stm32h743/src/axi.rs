@@ -63,7 +63,7 @@ pub(crate) fn decode(offset: u32) -> Option<Register> {
     }
 }
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Axi(#[serde(with = "mimop_core::state::array")] pub [u8; REGS.len()]);
+pub(crate) struct Axi(#[serde(with = "mimop::state::array")] pub [u8; REGS.len()]);
 impl Default for Axi {
     fn default() -> Self {
         Self([0; REGS.len()])

@@ -1,9 +1,9 @@
-use mimop_core::board::{Board, UartRxAccept};
-use mimop_core::board_io::{BoardInput, BoardSignals};
-use mimop_core::debug::DebugTarget;
-use mimop_core::fault::Fault;
-use mimop_core::state::{SaveState, StateError};
-use mimop_core::time::Tick;
+use mimop::board::{Board, UartRxAccept};
+use mimop::board_io::{BoardInput, BoardSignals};
+use mimop::debug::DebugTarget;
+use mimop::fault::Fault;
+use mimop::state::{SaveState, StateError};
+use mimop::time::Tick;
 use mimop_pico::Pico;
 use mimop_xiao_rp2040::XiaoRp2040;
 
@@ -26,7 +26,7 @@ fn board() -> Pico {
 
 #[test]
 fn uart_error_pending_wire_restores_and_step_matches_batch() {
-    use mimop_core::fault::UartLineError;
+    use mimop::fault::UartLineError;
     let mut stepped = Pico::new();
     stepped
         .soc_mut()
@@ -199,14 +199,14 @@ fn board_inputs_and_paced_rx_continue_after_restore() {
         Board::current_tick(&original)
     );
     assert_eq!(
-        mimop_core::board_io::BoardSignals::gpio_output_state(&restored),
-        mimop_core::board_io::BoardSignals::gpio_output_state(&original)
+        mimop::board_io::BoardSignals::gpio_output_state(&restored),
+        mimop::board_io::BoardSignals::gpio_output_state(&original)
     );
-    let uart = mimop_core::board_io::BoardSignals::drain_uart_tx(&mut restored, 0);
+    let uart = mimop::board_io::BoardSignals::drain_uart_tx(&mut restored, 0);
     assert!(!uart.is_empty());
     assert_eq!(
         uart,
-        mimop_core::board_io::BoardSignals::drain_uart_tx(&mut original, 0)
+        mimop::board_io::BoardSignals::drain_uart_tx(&mut original, 0)
     );
     assert_eq!(
         restored.save_state().unwrap(),
@@ -243,7 +243,7 @@ fn board_identity_and_failure_are_atomic() {
 #[test]
 fn attached_circuit_is_rejected() {
     let mut pico = board();
-    pico.load_components(&mimop_components::gpio::graph::GpioWiring {
+    pico.load_components(&mimop::components::gpio::graph::GpioWiring {
         components: vec![],
         connections: vec![],
     })

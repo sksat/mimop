@@ -1,8 +1,8 @@
+use mimop::board::Board;
+use mimop::board_io::BoardInput;
+use mimop::fault::Fault;
+use mimop::time::Tick;
 use mimop_arduino_uno::ArduinoUno;
-use mimop_core::board::Board;
-use mimop_core::board_io::BoardInput;
-use mimop_core::fault::Fault;
-use mimop_core::time::Tick;
 
 #[test]
 fn watchdog_fault_sets_wdrf_and_retains_registers_and_tick() {

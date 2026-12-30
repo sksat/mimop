@@ -1,6 +1,6 @@
-use mimop_core::board::Board;
-use mimop_core::state::{SaveState, state_payload_bytes};
-use mimop_core::time::Tick;
+use mimop::board::Board;
+use mimop::state::{SaveState, state_payload_bytes};
+use mimop::time::Tick;
 use mimop_pico::Pico;
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/state/exercised.state");
@@ -8,7 +8,7 @@ const FIXTURE: &[u8] = include_bytes!("fixtures/state/exercised.state");
 #[test]
 fn fixture_payload_round_trips_and_continues() {
     assert_eq!(
-        mimop_core::state::peek_state_header(FIXTURE)
+        mimop::state::peek_state_header(FIXTURE)
             .unwrap()
             .schema_version,
         15
@@ -19,7 +19,7 @@ fn fixture_payload_round_trips_and_continues() {
         state_payload_bytes(FIXTURE).unwrap(),
         state_payload_bytes(&board.save_state().unwrap()).unwrap()
     );
-    let hash = mimop_core::state::firmware_fingerprint(&state_payload_bytes(FIXTURE).unwrap())
+    let hash = mimop::state::firmware_fingerprint(&state_payload_bytes(FIXTURE).unwrap())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();

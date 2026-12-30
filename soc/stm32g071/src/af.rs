@@ -1,6 +1,6 @@
 use crate::gpio::PortId;
 use PortId::*;
-use mimop_core::bus_component::BusSignal;
+use mimop::bus_component::BusSignal;
 
 /// DS12232 alternate functions on LQFP64.
 pub fn bus_af(port: PortId, pin: usize, signal: BusSignal, instance: u8) -> Option<u32> {

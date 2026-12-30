@@ -1,4 +1,4 @@
-use mimop_core::bus::BusAccessor;
+use mimop::bus::BusAccessor;
 use mimop_stm32g071::bus::Stm32g071Bus;
 use roxmltree::Document;
 

@@ -25,7 +25,7 @@
 //! - Walks Cortex-M Mainline fixtures (no equivalent dir for RP2040 / AVR
 //!   yet).
 
-use mimop_core::isa_spec::matcher::{matches_any_prepared, prepare_matcher};
+use mimop::isa_spec::matcher::{matches_any_prepared, prepare_matcher};
 use mimop_rp2350::isa_spec::RP2350_MATCH_ENTRY_FAMILIES;
 use mimop_testkit::cpu_fixture::load_cpu_tests;
 use std::path::PathBuf;

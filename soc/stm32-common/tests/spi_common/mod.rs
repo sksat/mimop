@@ -1,5 +1,5 @@
-use mimop_components::spi_target::{SpiComponent, SpiPort};
-use mimop_core::{state::RestoreState, time::Tick};
+use mimop::components::spi_target::{SpiComponent, SpiPort};
+use mimop::{state::RestoreState, time::Tick};
 use mimop_stm32_common::ip::spi::{Controller, Generation, bit::*, reg::*};
 
 pub const MASTER: u32 = CR1_MSTR | CR1_SSM | CR1_SSI | CR1_SPE;

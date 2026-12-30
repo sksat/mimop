@@ -1,6 +1,6 @@
 //! Architectural observation outside the RP2040 tick path.
 use super::{MasterId, Rp2040System};
-use mimop_core::{exec_observe::ExecObserver, time::Tick};
+use mimop::{exec_observe::ExecObserver, time::Tick};
 use mimop_cortex_m::observe_frame::{emit_transitions, retires_before_entry};
 
 #[derive(Default)]
@@ -98,7 +98,7 @@ impl Rp2040System {
 mod tests {
     use super::*;
     use crate::bus::WriteKind;
-    use mimop_core::exec_observe::{ExecEvent, RecordingObserver};
+    use mimop::exec_observe::{ExecEvent, RecordingObserver};
     #[test]
     fn plain_step_does_not_enable_recording() {
         let mut sys = Rp2040System::new();

@@ -37,7 +37,7 @@ pub struct ValidationError {
 /// # Example
 ///
 /// ```ignore
-/// let errors = mimop_core::isa_spec::spec_validator::validate(&ADDS_REG3);
+/// let errors = crate::isa_spec::spec_validator::validate(&ADDS_REG3);
 /// assert!(errors.is_empty(), "{:?}", errors);
 /// ```
 pub fn validate<S>(spec: &InstructionSpec<S>) -> Vec<ValidationError> {

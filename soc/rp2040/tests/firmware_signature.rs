@@ -11,8 +11,8 @@
 
 use std::path::PathBuf;
 
-use mimop_core::board::Board;
-use mimop_core::time::Tick;
+use mimop::board::Board;
+use mimop::time::Tick;
 use mimop_rp2040::system::Rp2040System;
 use mimop_testkit::firmware_fixture::{
     BoardAssertContext, FixtureFile, evaluate_all, parse_assertions,
@@ -27,17 +27,17 @@ use mimop_testkit::firmware_fixture::{
 /// pulling in the `mimop-pico` board crate from a plain SoC test.
 struct RawRp2040(Rp2040System);
 
-impl mimop_core::board_io::BoardInput for RawRp2040 {}
+impl mimop::board_io::BoardInput for RawRp2040 {}
 
-impl mimop_core::board::BoardDebug for RawRp2040 {
-    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
+impl mimop::board::BoardDebug for RawRp2040 {
+    fn cpu_registers(&self) -> Box<dyn mimop::board::Registers> {
         self.0.cpu_registers()
     }
-    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
+    fn read_memory(&self, addr: u64, width: mimop::assert_dsl::MemWidth) -> Option<u64> {
         self.0.read_memory_u64(addr, width)
     }
 }
-impl mimop_core::board_io::BoardSignals for RawRp2040 {
+impl mimop::board_io::BoardSignals for RawRp2040 {
     fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
         match index {
             0 => self.0.periph.uart0.drain_tx(),
@@ -45,11 +45,11 @@ impl mimop_core::board_io::BoardSignals for RawRp2040 {
             _ => Vec::new(),
         }
     }
-    fn led_states(&self) -> mimop_core::board::LedStates {
-        mimop_core::board::LedStates::None
+    fn led_states(&self) -> mimop::board::LedStates {
+        mimop::board::LedStates::None
     }
-    fn gpio_output_state(&self) -> mimop_core::board::GpioSnapshot {
-        mimop_core::board::GpioSnapshot {
+    fn gpio_output_state(&self) -> mimop::board::GpioSnapshot {
+        mimop::board::GpioSnapshot {
             output: u64::from(self.0.resolved_gpio.out()),
             output_enable: u64::from(self.0.resolved_gpio.oe()),
             pin_count: 30,
@@ -57,9 +57,9 @@ impl mimop_core::board_io::BoardSignals for RawRp2040 {
     }
 }
 impl Board for RawRp2040 {
-    fn load_elf(&mut self, data: &[u8]) -> Result<mimop_core::board::LoadResult, String> {
+    fn load_elf(&mut self, data: &[u8]) -> Result<mimop::board::LoadResult, String> {
         let r = self.0.load_elf(data).map_err(|e| e.to_string())?;
-        Ok(mimop_core::board::LoadResult {
+        Ok(mimop::board::LoadResult {
             segments_loaded: r.segments_loaded,
             bytes_loaded: r.bytes_loaded,
             entry_point: r.entry_point,

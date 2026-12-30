@@ -3,7 +3,7 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_rp2350::leniency::Leniency;
 use mimop_rp2350::system::{CpuCore, Rp2350System};
 use mimop_testkit::firmware::{

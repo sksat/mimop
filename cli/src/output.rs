@@ -4,7 +4,7 @@ use mimop_rp2040::system::Rp2040System;
 use mimop_stm32g071::system::Stm32g071System;
 
 use crate::run::{ComponentInfo, RunResult};
-use mimop_components::gpio::runtime::ComponentState;
+use mimop::components::gpio::runtime::ComponentState;
 
 /// Print a trace line after each step (RP2040).
 pub fn print_trace_line(sys: &Rp2040System, regs: bool) {

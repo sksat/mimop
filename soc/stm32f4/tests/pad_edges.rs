@@ -1,4 +1,4 @@
-use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop::{bus::BusAccessor, time::Tick};
 use mimop_stm32f4::{
     bus::Stm32f411Bus,
     gpio::{PortId, reg},

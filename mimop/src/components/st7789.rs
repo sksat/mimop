@@ -1,6 +1,6 @@
 //! ST7789V, four-wire serial writes (§8.4.5). GRAM contains logical RGB,
 //! independent of the panel's inversion setting and backlight.
-use mimop_core::{
+use crate::{
     board_io::Framebuffer,
     state::{RestoreState, StateError},
 };
@@ -277,7 +277,7 @@ mod tests {
     // command and its data as separate transactions depend on it.
     #[test]
     fn a_command_continues_after_chip_select_is_released() {
-        use crate::spi_target::SpiComponent;
+        use crate::components::spi_target::SpiComponent;
         let mut component = SpiComponent::St7789(Box::new(Display::new([1, 2, 3], 2, 2)));
         let mut transaction = |dc: bool, bytes: &[u8]| {
             if let SpiComponent::St7789(d) = &mut component {

@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mimop_core::board::{BoardDebug, BoardInput, BoardSignals};
+    use mimop::board::{BoardDebug, BoardInput, BoardSignals};
 
     #[test]
     fn load_reset_preserves_variant_and_override() {
@@ -58,7 +58,7 @@ mod tests {
 
     #[test]
     fn cpu_registers_exposes_real_arm_schema() {
-        use mimop_core::board::{BoardDebug, RegValue};
+        use mimop::board::{BoardDebug, RegValue};
         let mut sys = XiaoRp2350::new();
         if let mimop_rp2350::system::CpuCore::Arm(state) = &mut sys.system.core0 {
             state.reg.r[3] = 0xAABB_CCDD;
@@ -79,8 +79,8 @@ mod tests {
         // Both RP2350 boards must surface RttMemory via the shared SoC impl;
         // round-trip a tag through SRAM to prove the path. The SRAM window
         // rides along in the same value, so the two halves cannot drift apart.
-        use mimop_core::board::Board;
-        use mimop_core::rtt_poller::RttScanRange;
+        use mimop::board::Board;
+        use mimop::rtt_poller::RttScanRange;
         let mut sys = XiaoRp2350::new();
         let cap = sys
             .rtt_capability()
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn pin_map_maps_all_digital_pins() {
-        use mimop_core::board::{BoardMeta, PinFunction};
+        use mimop::board::{BoardMeta, PinFunction};
 
         // 14-pin XIAO header: D0-D10 + 3V3 + GND + 5V.
         assert_eq!(XiaoRp2350Meta::PIN_MAP.len(), 14);
@@ -237,7 +237,7 @@ mod tests {
     fn pin_map_does_not_expose_onboard_led_pins() {
         // GP25 (user LED), GP22/GP23 (WS2812 data/power) are board-internal
         // and must not be published as header pins.
-        use mimop_core::board::{BoardMeta, PinFunction};
+        use mimop::board::{BoardMeta, PinFunction};
         for pin in XiaoRp2350Meta::PIN_MAP {
             if let PinFunction::Gpio(n) | PinFunction::GpioAdc(n, _) = pin.function {
                 assert!(
@@ -250,7 +250,7 @@ mod tests {
 
     #[test]
     fn read_memory_reads_sram() {
-        use mimop_core::assert_dsl::MemWidth;
+        use mimop::assert_dsl::MemWidth;
         let mut sys = XiaoRp2350::new();
         // Seed SRAM through the RTT memory accessor (same SoC memory).
         let addr = 0x2000_1000u32;
@@ -312,7 +312,7 @@ mod tests {
 
     #[test]
     fn fault_policy_is_selectable_and_survives_load_elf() {
-        use mimop_core::board::{Board, FaultPolicy};
+        use mimop::board::{Board, FaultPolicy};
         let mut sys = XiaoRp2350::new();
         let board: &mut dyn Board = &mut sys;
         assert_eq!(board.fault_policy(), Some(FaultPolicy::Deliver));
@@ -326,7 +326,7 @@ mod tests {
 
     #[test]
     fn mmio_policy_is_selectable_and_survives_load_elf() {
-        use mimop_core::board::{Board, MmioPolicy};
+        use mimop::board::{Board, MmioPolicy};
         let mut sys = XiaoRp2350::new();
         let board: &mut dyn Board = &mut sys;
         assert_eq!(board.mmio_policy(), Some(MmioPolicy::Strict));
@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn lockup_report_through_the_trait() {
-        use mimop_core::board::Board;
+        use mimop::board::Board;
         use mimop_rp2350::system::CpuCore;
         let mut sys = XiaoRp2350::new();
         // UDF in SRAM; VTOR = 0 (zeroed boot ROM): the escalated HardFault
@@ -377,7 +377,7 @@ mod tests {
 #[cfg(test)]
 mod board_io_contract_tests {
     use super::*;
-    use mimop_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
+    use mimop::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
 
     #[test]
     fn register_fault_capabilities_follow_core_architecture() {
@@ -414,7 +414,7 @@ mod board_io_contract_tests {
                 expected_cores
             );
             for (_, names) in registers {
-                assert_eq!(names, mimop_core::fault::arm_register_names());
+                assert_eq!(names, mimop::fault::arm_register_names());
             }
         }
     }
@@ -460,8 +460,8 @@ mod board_io_contract_tests {
 #[cfg(test)]
 mod board_io_detail_tests {
     use super::*;
-    use mimop_core::board::Board;
-    use mimop_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
+    use mimop::board::Board;
+    use mimop::board_io::{BoardInput, BoardSignals, InputError, UartParity};
 
     #[test]
     fn drive_survives_firmware_reload() {
@@ -552,7 +552,7 @@ mod board_io_detail_tests {
 #[cfg(test)]
 mod semihosting_tests {
     use super::*;
-    use mimop_core::{
+    use mimop::{
         board::Board,
         semihosting::{Semihost, SemihostStop, run_semihosting_until},
     };
@@ -560,7 +560,7 @@ mod semihosting_tests {
     fn board_driver_steps_then_intercepts() {
         let mut board = XiaoRp2350::new();
         let pc = 0x2000_0100;
-        mimop_core::rtt_poller::RttMemory::write_memory(
+        mimop::rtt_poller::RttMemory::write_memory(
             board.soc_mut(),
             pc,
             &[0x00, 0xbf, 0xab, 0xbe],

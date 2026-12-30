@@ -1,7 +1,7 @@
 use super::*;
 use WriteKind::Normal;
-use mimop_components::usb_host::*;
-use mimop_core::state::*;
+use mimop::components::usb_host::*;
+use mimop::state::*;
 use proptest::prelude::*;
 fn device(v: Variant) -> Controller {
     let mut d = Controller::new(v);

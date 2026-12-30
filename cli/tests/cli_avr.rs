@@ -1,5 +1,5 @@
+use mimop::state::SaveState;
 use mimop_arduino_uno::ArduinoUno;
-use mimop_core::state::SaveState;
 use std::process::Command;
 
 #[test]

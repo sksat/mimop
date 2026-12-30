@@ -1,4 +1,4 @@
-use mimop_core::bus::BusAccessor;
+use mimop::bus::BusAccessor;
 use mimop_stm32f103::{
     bus::Stm32f103Bus,
     flash_interface::{FlashInterface, bit::*, reg::*},
@@ -55,7 +55,7 @@ fn latency_at_clock_switch_and_acr_write() {
 }
 #[test]
 fn halfword_and_page() {
-    use mimop_core::time::Tick;
+    use mimop::time::Tick;
     let mut b = Stm32f103Bus::new(None);
     let f = FLASH_INTERFACE_BASE;
     for k in [KEY1, KEY2] {

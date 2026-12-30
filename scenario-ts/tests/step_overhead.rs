@@ -1,9 +1,9 @@
-use mimop_core::board::Board;
-#[path = "../../scenario/tests/common/mod.rs"]
+use mimop::board::Board;
+#[path = "../../mimop/tests/common/mod.rs"]
 mod common;
 use common::pico;
-use mimop_scenario::rust_api::{gpio, ms};
-use mimop_scenario::{RunConfig, run};
+use mimop::scenario::rust_api::{gpio, ms};
+use mimop::scenario::{RunConfig, run};
 use std::time::Instant;
 /// Wall-clock comparison of a quiet scenario boundary against a raw
 /// `step_one` loop and a bare `Session::step` loop (100 ms of virtual time).
@@ -36,11 +36,11 @@ fn bench_step_overhead() {
     let sc = t.elapsed();
     assert!(o.passed, "{o}");
     let mut b = pico();
-    let mut session = mimop_record::session::Session::new(Default::default());
+    let mut session = mimop::record::session::Session::new(Default::default());
     let t = Instant::now();
     while b.current_tick().0 < n {
         session.step(&mut b).unwrap();
-        std::hint::black_box(mimop_core::board_io::BoardSignals::gpio_pad_levels(&b));
+        std::hint::black_box(mimop::board_io::BoardSignals::gpio_pad_levels(&b));
     }
     eprintln!("session.step + pad sample: {:?}", t.elapsed());
     eprintln!(

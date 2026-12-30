@@ -5,9 +5,7 @@ use super::{CoreBusStorage, MpuCheckedBus, SystemBus};
 use crate::cpu::v7m::block::BlockMemory;
 use crate::exclusive::Reservation;
 use crate::mpu::MpuPolicyStorage;
-use mimop_core::bus::{
-    AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode, width_bytes,
-};
+use mimop::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode, width_bytes};
 use mimop_rp_common::memory::FlatMemory;
 use std::{cell::Cell, ops::Range};
 
@@ -259,7 +257,7 @@ impl<'a, 'm, M: Mode, L: CoreBusStorage<'a, ()>, P: MpuPolicyStorage<'m, ()>> Bu
         &mut self,
         ctx: &(),
         address: u32,
-        owner: mimop_core::bus::LazyFpOwner,
+        owner: mimop::bus::LazyFpOwner,
     ) -> Result<(), BusError> {
         self.inner.activate_lazy_fp(ctx, address, owner)
     }

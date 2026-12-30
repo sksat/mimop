@@ -1,4 +1,4 @@
-use mimop_core::state::{SaveState, firmware_fingerprint, state_payload_bytes};
+use mimop::state::{SaveState, firmware_fingerprint, state_payload_bytes};
 use mimop_stm32l476::system::Stm32l476System;
 
 #[test]
@@ -26,7 +26,7 @@ fn rejected_restore_is_atomic() {
 
 #[test]
 fn active_timer_and_both_selectors_round_trip() {
-    use mimop_core::time::Tick;
+    use mimop::time::Tick;
     use mimop_stm32l476::memory_map::*;
     let mut s = Stm32l476System::new(false);
     s.bus_mut().load_flash(0, &[0xfe, 0xe7]);

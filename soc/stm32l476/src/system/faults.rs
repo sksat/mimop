@@ -1,6 +1,6 @@
 use super::*;
 use crate::memory_map as m;
-use mimop_core::board_io::InputError;
+use mimop::board_io::InputError;
 use mimop_cortex_m::v7m::bus::V7mBus;
 impl Stm32l476System {
     fn after_fault(&mut self) {
@@ -8,7 +8,7 @@ impl Stm32l476System {
         self.poll_ff_backoff = Backoff::default();
     }
     pub fn inject_reg_xor(&mut self, core: u8, reg: &str, xor: u32) -> Result<(), InputError> {
-        let mask = mimop_core::fault::register_xor_mask(reg, false)
+        let mask = mimop::fault::register_xor_mask(reg, false)
             .ok_or_else(|| InputError::InvalidArgument(format!("register {reg}")))?;
         if core != 0 || xor == 0 || xor & !mask != 0 {
             return Err(InputError::InvalidArgument(format!(

@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_rp2350::bootrom::{BootMode, BootRom, ROM_SIZE};
 use mimop_rp2350::system::{CpuCore, Rp2350System};
 

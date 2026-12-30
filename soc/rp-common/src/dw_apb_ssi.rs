@@ -5,7 +5,7 @@
 //! Configuration writes while enabled are ignored. An undriven lane resolves low.
 //! XIP readiness assumes the caller has released any external CS override.
 
-use mimop_components::spi_nor::{LineLevels, SpiNor};
+use mimop::components::spi_nor::{LineLevels, SpiNor};
 use std::collections::VecDeque;
 
 pub const CTRLR0: u32 = 0x00;
@@ -559,7 +559,7 @@ impl DwApbSsi {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mimop_components::spi_nor::LineLevel;
+    use mimop::components::spi_nor::LineLevel;
     use proptest::prelude::*;
 
     fn setup(divisor: u32) -> (DwApbSsi, SpiNor, Vec<u8>) {

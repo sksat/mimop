@@ -1,6 +1,6 @@
 //! Architectural observation outside the RP2350 tick path.
 use super::{CpuCore, Rp2350System};
-use mimop_core::exec_observe::ExecObserver;
+use mimop::exec_observe::ExecObserver;
 use mimop_cortex_m::observe_frame::{ObserveCursor, emit_transitions, retires_before_entry};
 
 #[derive(Clone, Copy)]

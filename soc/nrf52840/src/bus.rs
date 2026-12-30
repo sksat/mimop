@@ -3,7 +3,7 @@ mod slots;
 use crate::ip::{gpio::Port, gpiote::Gpiote, ppi::Ppi, rtc::Rtc, timer::Timer};
 use crate::{Chip, clock::Clock};
 use events::channels;
-use mimop_core::{
+use mimop::{
     bus::{AccessWidth, BusAccessor, BusError},
     time::Tick,
 };

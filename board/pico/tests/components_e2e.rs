@@ -1,8 +1,8 @@
 //! External circuit integration tests for Pico.
 
-use mimop_components::gpio::component::ComponentType;
-use mimop_components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
-use mimop_components::gpio::runtime::ComponentState;
+use mimop::components::gpio::component::ComponentType;
+use mimop::components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
+use mimop::components::gpio::runtime::ComponentState;
 use mimop_pico::{Pico, PicoComponentError};
 
 fn led(label: &str) -> ComponentInstance {
@@ -125,7 +125,7 @@ fn button_press_mid_run_affects_gpio_input() {
     sys.load_components(&graph).unwrap();
 
     // Run a few steps without pressing — GPIO10 should stay low
-    sys.run_until(mimop_core::time::Tick(5));
+    sys.run_until(mimop::time::Tick(5));
     assert_eq!(
         sys.soc().pin_levels() & (1 << 10),
         0,
@@ -140,7 +140,7 @@ fn button_press_mid_run_affects_gpio_input() {
     );
 
     // Continue running — button should remain pressed
-    sys.run_until(mimop_core::time::Tick(10));
+    sys.run_until(mimop::time::Tick(10));
     assert_ne!(
         sys.soc().pin_levels() & (1 << 10),
         0,
@@ -155,7 +155,7 @@ fn button_press_mid_run_affects_gpio_input() {
     );
 
     // Continue running — should stay low
-    sys.run_until(mimop_core::time::Tick(15));
+    sys.run_until(mimop::time::Tick(15));
     assert_eq!(
         sys.soc().pin_levels() & (1 << 10),
         0,
@@ -287,7 +287,7 @@ fn no_circuit_step_one_works() {
 #[test]
 fn no_circuit_run_until_works() {
     let mut sys = Pico::new();
-    sys.run_until(mimop_core::time::Tick(10));
+    sys.run_until(mimop::time::Tick(10));
 }
 
 #[test]
@@ -300,7 +300,7 @@ fn run_until_with_observer_sees_pico_system() {
     sys.load_components(&graph).unwrap();
 
     let mut observed = false;
-    sys.run_until_with(mimop_core::time::Tick(3), |pico| {
+    sys.run_until_with(mimop::time::Tick(3), |pico| {
         // Observer should be able to query circuit
         assert!(pico.components().is_some());
         observed = true;

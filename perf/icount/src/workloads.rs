@@ -1,8 +1,8 @@
 //! Firmware workloads and their emulated drivers. Each run warms up before
 //! entering the symbol that bounds Callgrind collection.
 
+use mimop::time::Tick;
 use mimop_atmega328p::system::Atmega328pSystem;
-use mimop_core::time::Tick;
 use mimop_rp2040::system::Rp2040System;
 use mimop_rp2350::system::Rp2350System;
 use mimop_stm32f4::f446::Stm32f446System;

@@ -1,4 +1,4 @@
-use mimop_core::state::RestoreState;
+use mimop::state::RestoreState;
 use mimop_stm32_common::ip::dma_cselr::DmaCselr;
 
 #[test]

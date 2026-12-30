@@ -185,7 +185,7 @@ fn fixed_tick_host_pad_changes_match_chunked_execution() {
                 if chunk == Some(0) {
                     s.step_one();
                 } else {
-                    s.run_until(mimop_core::time::Tick(
+                    s.run_until(mimop::time::Tick(
                         chunk.map_or(at, |n| (s.current_tick().0 + n).min(at)),
                     ));
                 }
@@ -197,7 +197,7 @@ fn fixed_tick_host_pad_changes_match_chunked_execution() {
                 .gpio_mut(PortId::A)
                 .set_external(0, Some(seed & 1 != 0));
         }
-        s.run_until(mimop_core::time::Tick(110));
+        s.run_until(mimop::time::Tick(110));
         s.snapshot()
     }
     let reference = run(Some(0));
@@ -210,9 +210,9 @@ fn fixed_tick_host_pad_changes_match_chunked_execution() {
 fn host_pad_change_between_run_until_calls_is_sampled() {
     let mut s = machine();
     s.cpu_write32(m::EXTI_BASE + 0x08, 1).unwrap();
-    s.run_until(mimop_core::time::Tick(10));
+    s.run_until(mimop::time::Tick(10));
     s.bus_mut().gpio_mut(PortId::A).set_external(0, Some(true));
-    s.run_until(mimop_core::time::Tick(11));
+    s.run_until(mimop::time::Tick(11));
     assert_eq!(s.cpu_read32(m::EXTI_BASE + 0x14).unwrap() & 1, 1);
 }
 

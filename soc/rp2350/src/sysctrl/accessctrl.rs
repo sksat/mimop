@@ -70,8 +70,8 @@ impl Accessctrl {
         }
     }
 }
-impl mimop_core::state::RestoreState for Accessctrl {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Accessctrl {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32f4::{
     gpio::{GpioPort, PortId, reg as gpio_reg},
     usart::{TxFrame, Usart, bit, reg as usart_reg},

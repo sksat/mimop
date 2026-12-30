@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32h743::system::Stm32h743System as System;
 const CTRL: u32 = 0xe000ed94;
 const CFSR: u32 = 0xe000ed28;
@@ -173,7 +173,7 @@ fn cube_background() {
 
 #[test]
 fn fast_paths_and_privilege_overrides() {
-    use mimop_core::bus::{AccessWidth, BusAccessKind, BusError, CpuAccessMode};
+    use mimop::bus::{AccessWidth, BusAccessKind, BusError, CpuAccessMode};
     use mimop_stm32h743::{cpu_bus::CpuBus, scs::Scs};
     let mut b = bus();
     let mut scs = Scs::new();
@@ -229,7 +229,7 @@ fn faultmask_bypasses_mpu_unless_hfnmiena() {
     s.cpu_write32(CTRL, 7).unwrap();
     assert_eq!(
         s.cpu_read32(RAM),
-        Err(mimop_core::bus::BusError::AccessViolation { address: RAM })
+        Err(mimop::bus::BusError::AccessViolation { address: RAM })
     );
 }
 
@@ -276,7 +276,7 @@ fn checked_batch_drops_privilege() {
 
 #[test]
 fn m7_external_ppb_requires_privilege_even_with_mpu_disabled() {
-    use mimop_core::bus::BusError;
+    use mimop::bus::BusError;
     use mimop_stm32h743::{cpu_bus::CpuBus, scs::Scs};
     let mut b = bus();
     let mut scs = Scs::new();

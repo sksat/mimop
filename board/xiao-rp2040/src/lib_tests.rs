@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod board_io_contract_tests {
     use super::*;
-    use mimop_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
+    use mimop::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
 
     #[test]
     fn host_drive_and_release_are_sampled_and_reported() {
@@ -38,8 +38,8 @@ mod board_io_contract_tests {
 #[cfg(test)]
 mod board_io_detail_tests {
     use super::*;
-    use mimop_core::board::Board;
-    use mimop_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
+    use mimop::board::Board;
+    use mimop::board_io::{BoardInput, BoardSignals, InputError, UartParity};
 
     #[test]
     fn drive_survives_firmware_reload() {
@@ -95,8 +95,8 @@ mod board_io_detail_tests {
     }
     #[test]
     fn run_pin_reset_restarts_execution_and_preserves_host_drive() {
-        use mimop_components::gpio::component::ComponentType;
-        use mimop_components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
+        use mimop::components::gpio::component::ComponentType;
+        use mimop::components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
         let mut board = XiaoRp2040::new();
         board
             .soc_mut()
@@ -171,7 +171,7 @@ mod board_io_detail_tests {
 #[cfg(test)]
 mod semihosting_tests {
     use super::*;
-    use mimop_core::{
+    use mimop::{
         board::Board,
         semihosting::{Semihost, SemihostStop, run_semihosting_until},
     };

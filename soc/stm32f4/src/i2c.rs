@@ -1,5 +1,5 @@
 //! STM32F4 I2C instances in bus order.
-pub use mimop_components::i2c_target::{I2cComponent, I2cLink, I2cPort, I2cRoute};
+pub use mimop::components::i2c_target::{I2cComponent, I2cLink, I2cPort, I2cRoute};
 pub use mimop_stm32_common::ip::i2c::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum I2cId {

@@ -22,7 +22,7 @@ test-support = []
 
 [dependencies]
 object = { version = "0.38", default-features = false, features = ["read", "elf", "std"] }
-mimop-core = { path = "../../core", version = "0.1.0" }
+mimop = { path = "../../mimop", version = "0.1.0" }
 serde = { workspace = true }
 
 [dev-dependencies]

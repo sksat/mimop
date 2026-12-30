@@ -1,4 +1,4 @@
-use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop::{bus::BusAccessor, time::Tick};
 use mimop_stm32g071::{bus::Stm32g071Bus, dma_map, gpio::PortId};
 
 #[test]

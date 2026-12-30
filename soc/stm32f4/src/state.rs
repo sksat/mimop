@@ -1,6 +1,6 @@
 //! STM32F4 architectural state; the payload schema version is tracked separately.
 use crate::{bus::Stm32f4Bus, chip::F4Chip, cpu::CpuState, f411::Stm32f411};
-use mimop_core::{
+use mimop::{
     board::FaultPolicy,
     op_limits::{OpLimitPolicy, OpLimitState},
     time::Tick,
@@ -15,7 +15,7 @@ pub const STM32F411_STATE_SCHEMA_VERSION: u32 = 11;
 #[serde(bound = "")]
 pub struct Stm32f4State<C: F4Chip> {
     pub(crate) cpu: CpuState,
-    pub(crate) lenient_mmio: Option<mimop_core::lenient_mmio::LenientMmioState>,
+    pub(crate) lenient_mmio: Option<mimop::lenient_mmio::LenientMmioState>,
     pub(crate) bus: Stm32f4Bus<C>,
     pub(crate) scs: Scs<C>,
     pub(crate) tick: Tick,
@@ -36,10 +36,10 @@ impl<C: F4Chip> Stm32f4State<C> {
 
 #[cfg(test)]
 mod lenient_state_tests {
-    use mimop_core::lenient_mmio::{
+    use mimop::lenient_mmio::{
         LenientMmioState, LenientMmioWarningState, MmioAccessDirection, MmioPolicy,
     };
-    use mimop_core::state::{SaveState, StateError, StateMeta, encode_state};
+    use mimop::state::{SaveState, StateError, StateMeta, encode_state};
 
     #[test]
     fn corrupt_lenient_records_leave_target_unchanged() {

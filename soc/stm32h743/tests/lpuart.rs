@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32h743::usart::UsartId::Lpuart1;
 const L: u32 = 0x58000c00;
 #[test]

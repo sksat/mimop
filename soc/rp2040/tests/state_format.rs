@@ -1,4 +1,4 @@
-use mimop_core::state::{SaveState, firmware_fingerprint, state_payload_bytes};
+use mimop::state::{SaveState, firmware_fingerprint, state_payload_bytes};
 use mimop_rp2040::system::Rp2040System;
 
 #[test]
@@ -23,7 +23,7 @@ fn exercised_payload_hash() {
     let base = 0x2000_0100;
     system.bus.sram_mut().load(base, &[0x40, 0x1c, 0xfd, 0xe7]);
     system.core0.cpu.pc = base;
-    system.run_until(mimop_core::time::Tick(100));
+    system.run_until(mimop::time::Tick(100));
     let bytes = system.save_state().unwrap();
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
@@ -39,7 +39,7 @@ fn exercised_payload_hash() {
 fn lenient_payload_hash() {
     assert_eq!(mimop_rp2040::state::RP2040_STATE_SCHEMA_VERSION, 15);
     let mut system = Rp2040System::new();
-    system.set_mmio_policy(mimop_core::board::MmioPolicy::Lenient);
+    system.set_mmio_policy(mimop::board::MmioPolicy::Lenient);
     system
         .bus
         .sram_mut()

@@ -1,7 +1,7 @@
 //! Opt-in lenient MMIO on STM32F411: real device peripheral blocks that the
 //! model does not decode act as plain registers, while bus holes keep faulting.
 
-use mimop_core::{
+use mimop::{
     board::{FaultPolicy, MmioPolicy},
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
@@ -210,7 +210,7 @@ fn peripheral_bit_band_alias_updates_one_bit_and_records_cpu_address() {
     assert_eq!(read32(&mut sys, I2S2_EXT_BIT5_ALIAS), 0);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
 
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     let bytes = sys.save_state().unwrap();
     let warnings = sys.lenient_mmio_warnings();
     let mut restored = system(MmioPolicy::Strict);
@@ -365,7 +365,7 @@ fn system_reset_clears_values_but_keeps_policy_and_warnings() {
     assert_eq!(read32(&mut sys, I2S2_EXT), 0);
     assert_eq!(sys.lenient_mmio_warnings().len(), 1);
     assert!(sys.lenient_mmio_warnings()[0].contains("first access: write32 at 0x40003400"));
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     let bytes = sys.save_state().unwrap();
     let mut restored = system(MmioPolicy::Strict);
     restored.restore_state(&bytes).unwrap();
@@ -479,7 +479,7 @@ fn switching_policy_back_to_strict_restores_the_original_halt() {
 
 #[test]
 fn lenient_state_round_trips_and_forks() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     let mut sys = system(MmioPolicy::Lenient);
     let before_warning = sys.save_state().unwrap();
     let mut early_restored = system(MmioPolicy::Strict);
@@ -502,7 +502,7 @@ fn lenient_state_round_trips_and_forks() {
 
 #[test]
 fn lenient_saved_run_matches_uninterrupted_run() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     let mut uninterrupted = lenient_equivalence_system();
     let mut split = lenient_equivalence_system();
     uninterrupted.run_until(Tick(20));
@@ -524,7 +524,7 @@ fn lenient_saved_run_matches_uninterrupted_run() {
 
 #[test]
 fn strict_state_restores_as_strict() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     let strict = system(MmioPolicy::Strict);
     let bytes = strict.save_state().unwrap();
     let mut restored = system(MmioPolicy::Lenient);

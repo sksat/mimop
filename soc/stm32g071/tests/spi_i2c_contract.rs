@@ -1,4 +1,4 @@
-use mimop_core::{bus::BusAccessor, state::SaveState, time::Tick};
+use mimop::{bus::BusAccessor, state::SaveState, time::Tick};
 use mimop_stm32g071::{
     bus::Stm32g071Bus,
     dma_map::*,
@@ -268,7 +268,7 @@ fn invalid_nor_capacity_leaves_target_unchanged() {
     let before = target.save_state().unwrap();
     assert!(matches!(
         target.restore_state(&bytes),
-        Err(mimop_core::state::StateError::InvalidState(_))
+        Err(mimop::state::StateError::InvalidState(_))
     ));
     assert!(target.save_state().unwrap() == before);
 }

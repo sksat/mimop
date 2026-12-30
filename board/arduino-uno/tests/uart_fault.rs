@@ -1,7 +1,7 @@
+use mimop::board::{BoardInput, UartRxAccept};
+use mimop::fault::UartLineError;
+use mimop::state::SaveState;
 use mimop_arduino_uno::ArduinoUno;
-use mimop_core::board::{BoardInput, UartRxAccept};
-use mimop_core::fault::UartLineError;
-use mimop_core::state::SaveState;
 
 #[test]
 fn noise_is_an_unsupported_line_error() {

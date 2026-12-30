@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::Board as BoardTrait,
     board_io::{BoardInput, BoardSignals},
     state::{SaveState, peek_state_header},
@@ -141,7 +141,7 @@ fn pll_180_requires_overdrive() {
     let mut board = boot(&elf);
     board
         .soc_mut()
-        .set_op_limit_policy(mimop_core::board::OpLimitPolicy::Strict);
+        .set_op_limit_policy(mimop::board::OpLimitPolicy::Strict);
     board.run_until(Tick(1000));
     assert!(
         board

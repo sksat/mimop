@@ -1,8 +1,8 @@
 mod common;
 use common::{pico, uno};
-use mimop_scenario::report::FailureKind;
-use mimop_scenario::rust_api::{gpio, ticks};
-use mimop_scenario::{RunConfig, run};
+use mimop::scenario::report::FailureKind;
+use mimop::scenario::rust_api::{gpio, ticks};
+use mimop::scenario::{RunConfig, run};
 
 #[test]
 fn pico_mirrors_input_and_is_deterministic() {
@@ -140,7 +140,7 @@ fn spawned_task_keeps_the_run_alive() {
 }
 #[test]
 fn spawned_rejection_fails_fast() {
-    use mimop_scenario::report::{Failure, FailureKind};
+    use mimop::scenario::report::{Failure, FailureKind};
     let mut board = pico();
     let outcome = run(
         &mut board,
@@ -165,7 +165,7 @@ fn spawned_rejection_fails_fast() {
 }
 #[test]
 fn stalled_and_run_limit_are_distinct() {
-    use mimop_scenario::report::FailureKind;
+    use mimop::scenario::report::FailureKind;
     let mut board = pico();
     let stalled = run(
         &mut board,
@@ -242,4 +242,69 @@ fn pico_releases_button_to_firmware_pull_up() {
         },
     );
     assert!(result.passed, "{result}");
+}
+
+use mimop::scenario::Runner;
+#[test]
+fn interrupted_run() {
+    let mut board = pico();
+    let mut runner = Runner::new(&mut board, RunConfig::default());
+    runner
+        .session_mut()
+        .set_interrupt(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+            true,
+        )));
+    let failure = runner
+        .run(|s| async move {
+            s.sleep(ticks(100)).await?;
+            Ok(())
+        })
+        .failure
+        .unwrap();
+    assert_eq!(failure.kind, FailureKind::RunLimit);
+    assert_eq!(failure.message, "interrupted");
+    assert_eq!(failure.tick, 0);
+    runner.finish().unwrap();
+}
+#[test]
+fn quiet_skip_matches_forced_observation() {
+    let execute = |observe_until: Option<u64>| {
+        let mut board = pico();
+        let mut runner = Runner::new(
+            &mut board,
+            RunConfig {
+                seed: 1,
+                limit_ticks: Some(1000),
+            },
+        );
+
+        runner.run(move |s| async move {
+            // A one-tick sleep forces observation at every instruction boundary.
+            if let Some(end) = observe_until {
+                let clock = s.clone();
+                s.spawn(async move {
+                    while clock.now() < end {
+                        clock.sleep(ticks(1)).await?;
+                    }
+                    Ok(())
+                });
+            }
+            let rises = s.count(gpio(25).rise());
+            s.monitor()
+                .implies(gpio(25).rise(), gpio(25).fall(), ticks(20));
+            s.gpio(2)?.set(true)?;
+            s.wait(gpio(25).rise()).within(ticks(100)).await?;
+            s.wait(gpio(25).level(true)).await?;
+            s.sleep(ticks(10)).await?;
+            rises.expect(1)?;
+            Ok(())
+        })
+    };
+    let skipped = execute(None);
+    let forced = execute(Some(skipped.end_tick));
+    assert_eq!(skipped.passed, forced.passed);
+    assert_eq!(skipped.failure, forced.failure);
+    assert_eq!(skipped.end_tick, forced.end_tick);
+    assert_eq!(skipped.log, forced.log);
+    assert_eq!(skipped.inputs, forced.inputs);
 }

@@ -6,7 +6,7 @@
 //! unstacking live in [`mimop_cortex_m::v7m::exception`]; this module
 //! re-exports those helpers for the RP2350 facade.
 
-use mimop_core::bus::{BusAccessor, BusError};
+use mimop::bus::{BusAccessor, BusError};
 
 use super::state::CpuState;
 #[cfg(test)]
@@ -98,7 +98,7 @@ pub fn exception_entry<Ctx, B: BusAccessor<Ctx>>(
 mod tests {
     use super::*;
     use crate::cpu::state::Registers;
-    use mimop_core::bus::MockBus;
+    use mimop::bus::MockBus;
 
     fn setup_for_irq() -> (CpuState, MockBus, Nvic, Scs) {
         let mut bus = MockBus::new(0x2000_0000, 0x4_2000);

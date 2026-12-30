@@ -1,19 +1,19 @@
 //! Typed board sessions for Rust hosts.
+use crate::components::component::{ComponentSpec, attach_components};
+use crate::record::{
+    input::{Action, Level, PinRef},
+    session::Session,
+};
+use crate::scenario::{
+    Progress, Scenario, ScenarioRun,
+    report::{Failure, FailureKind},
+};
 use crate::{InputError, RunReport, Signal, Tick};
-use mimop_components::component::{ComponentSpec, attach_components};
-use mimop_core::{
+use crate::{
     board::{Board, GpioSnapshot, LedStates, LoadResult},
     board_io::{BoardInput, BoardSignals},
     bus_component::BusComponentInfo,
     state::{self, SaveState},
-};
-use mimop_record::{
-    input::{Action, Level, PinRef},
-    session::Session,
-};
-use mimop_scenario::{
-    Progress, Scenario, ScenarioRun,
-    report::{Failure, FailureKind},
 };
 use std::{
     cell::Cell,
@@ -173,7 +173,7 @@ pub struct Emulator<B: ?Sized> {
     make: Factory<B>,
     session: Session<'static>,
     components: Vec<ComponentSpec>,
-    targets: mimop_components::external::Registry,
+    targets: crate::components::external::Registry,
     write_failure: WriteFailure,
 }
 
@@ -190,10 +190,10 @@ impl<B: Board + BoardInput + ?Sized> Emulator<B> {
     /// Attach after loading firmware. The target's initial clone is used to restore checkpoints.
     pub fn attach_spi_target(
         &mut self,
-        target: Box<dyn mimop_components::spi_target::SpiTarget>,
+        target: Box<dyn crate::components::spi_target::SpiTarget>,
     ) -> Result<usize, String>
     where
-        B: mimop_components::spi_target::SpiHost,
+        B: crate::components::spi_target::SpiHost,
     {
         let mut registry = self.targets.clone();
         let id = target.id().to_owned();
@@ -208,10 +208,10 @@ impl<B: Board + BoardInput + ?Sized> Emulator<B> {
     /// Attach after loading firmware. The target's initial clone is used to restore checkpoints.
     pub fn attach_i2c_target(
         &mut self,
-        target: Box<dyn mimop_components::i2c_target::I2cTarget>,
+        target: Box<dyn crate::components::i2c_target::I2cTarget>,
     ) -> Result<usize, String>
     where
-        B: mimop_components::i2c_target::I2cHost,
+        B: crate::components::i2c_target::I2cHost,
     {
         let mut registry = self.targets.clone();
         let id = target.id().to_owned();
@@ -256,7 +256,7 @@ impl<B: Board + BoardInput + ?Sized> Emulator<B> {
     pub fn gpio_output_state(&self) -> GpioSnapshot {
         self.board.gpio_output_state()
     }
-    pub fn gpio_drive(&self) -> mimop_core::board_io::GpioDrive {
+    pub fn gpio_drive(&self) -> crate::board_io::GpioDrive {
         self.board.external_gpio_drive()
     }
     pub fn gpio_pad_levels(&self) -> Option<u64> {

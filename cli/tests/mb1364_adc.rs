@@ -1,4 +1,4 @@
-use mimop_core::board_io::{BoardInput, BoardSignals};
+use mimop::board_io::{BoardInput, BoardSignals};
 use mimop_nucleo_h743zi2::NucleoH743zi2Wiring;
 use mimop_nucleo_h753zi::NucleoH753ziWiring;
 use mimop_stm32h743::adc::Pad;

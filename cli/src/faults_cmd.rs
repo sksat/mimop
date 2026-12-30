@@ -1,5 +1,5 @@
 use clap::Args;
-use mimop_core::board_io::BoardInput;
+use mimop::board_io::BoardInput;
 
 use crate::run::Board;
 

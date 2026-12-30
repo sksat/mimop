@@ -1,6 +1,6 @@
 //! RP2350 §12.7. The SIE shares a system port with both cores and DMA.
 use super::{Peripherals, Rp2350System, sysctrl};
-use mimop_core::usb::{Status, UsbHost};
+use mimop::usb::{Status, UsbHost};
 
 impl Peripherals {
     pub(crate) fn schedule_usb(&mut self, now: u64) {

@@ -1,6 +1,6 @@
+use mimop::board_io::BoardInput;
+use mimop::{board::Board, state::SaveState, time::Tick};
 use mimop_blue_pill::BluePill;
-use mimop_core::board_io::BoardInput;
-use mimop_core::{board::Board, state::SaveState, time::Tick};
 use mimop_stm32f103::{
     gpio::PortId,
     i2c::{I2cComponent, I2cId},
@@ -133,7 +133,7 @@ fn device_resolution() {
     let spi = devices.last().unwrap();
     assert_eq!(spi.instance, "SPI1");
     assert_eq!(
-        spi.spec.pin(mimop_core::bus_component::BusSignal::Sck),
+        spi.spec.pin(mimop::bus_component::BusSignal::Sck),
         Some("PA5")
     );
     assert!(
@@ -317,4 +317,4 @@ fn losing_sda_before_stop_discards_the_page() {
     assert_eq!(b.soc_mut().cpu_read32(0x20000000).unwrap(), 0xffff);
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

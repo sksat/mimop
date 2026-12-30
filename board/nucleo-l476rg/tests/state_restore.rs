@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::Board,
     board_io::{BoardInput, BoardSignals},
     state::{SaveState, StateError},
@@ -14,7 +14,7 @@ fn host_inputs_and_failed_restore() {
     board.drive_gpio(2, Some(true)).unwrap();
     board.set_button("B1", true).unwrap();
     board
-        .set_mmio_policy(mimop_core::board::MmioPolicy::Lenient)
+        .set_mmio_policy(mimop::board::MmioPolicy::Lenient)
         .unwrap();
     board
         .soc_mut()
@@ -28,7 +28,7 @@ fn host_inputs_and_failed_restore() {
     assert_eq!(restored.external_gpio_drive(), board.external_gpio_drive());
     assert_eq!(
         restored.mmio_policy(),
-        Some(mimop_core::board::MmioPolicy::Lenient)
+        Some(mimop::board::MmioPolicy::Lenient)
     );
     assert_eq!(
         restored.soc_mut().cpu_read32(0x4000_4c00).unwrap(),

@@ -466,7 +466,7 @@ mod tests {
 fn only_irq_controls_and_transfer_requests_require_resampling() {
     let mut bus = Stm32h743Bus::new(None, false);
     bus.take_line_change();
-    bus.sync(mimop_core::time::Tick(1));
+    bus.sync(mimop::time::Tick(1));
     assert!(!bus.take_line_change());
     for r in [SAR, DAR, TCR, BNDTR, IFCR, CR] {
         bus.write_mdma(64 + 4 * r as u32, 0, !0);

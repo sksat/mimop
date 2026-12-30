@@ -1,6 +1,6 @@
 use crate::memory_map::*;
 use crate::rcc::registers::*;
-pub use mimop_components::spi_target::{SpiComponent, SpiLinks, SpiPort, SpiRoute};
+pub use mimop::components::spi_target::{SpiComponent, SpiLinks, SpiPort, SpiRoute};
 pub type SpiPads = (
     crate::gpio::Pad,
     Option<crate::gpio::Pad>,

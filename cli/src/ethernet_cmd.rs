@@ -1,10 +1,10 @@
 use std::{fs, path::PathBuf};
 
 use clap::Args;
-use mimop_record::input::{Action, At, EthernetInput, InputEvent};
-use mimop_record::replay::InputSchedule;
-use mimop_record::session::{CaptureCounts, Session};
-use mimop_record::{pcap, time::parse_time_fs};
+use mimop::record::input::{Action, At, EthernetInput, InputEvent};
+use mimop::record::replay::InputSchedule;
+use mimop::record::session::{CaptureCounts, Session};
+use mimop::record::{pcap, time::parse_time_fs};
 
 use crate::run::CliBoard;
 

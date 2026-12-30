@@ -1,8 +1,8 @@
-use mimop_core::board::Board;
-use mimop_core::board::BoardInput;
+use mimop::board::Board;
+use mimop::board::BoardInput;
 #[test]
 fn uart0_double_buffer_idle_and_dma_reply() {
-    use mimop_core::time::Tick;
+    use mimop::time::Tick;
     use mimop_nucleo_h753zi::NucleoH753zi;
     let mut b = NucleoH753zi::new();
     let s = b.soc_mut();
@@ -55,4 +55,4 @@ fn uart0_double_buffer_idle_and_dma_reply() {
     assert_eq!(b.drain_uart_tx(0), b"abcdef");
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

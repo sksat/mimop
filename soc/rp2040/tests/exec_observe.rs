@@ -1,6 +1,6 @@
-use mimop_core::board::FaultPolicy;
-use mimop_core::exec_observe::{ExecEvent, NoObserver, RecordingObserver};
-use mimop_core::state::SaveState;
+use mimop::board::FaultPolicy;
+use mimop::exec_observe::{ExecEvent, NoObserver, RecordingObserver};
+use mimop::state::SaveState;
 use mimop_rp2040::system::Rp2040System;
 
 const BASE: u32 = 0x2000_0100;

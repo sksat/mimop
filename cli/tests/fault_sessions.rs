@@ -1,17 +1,17 @@
-use mimop_arduino_uno::ArduinoUno;
-use mimop_core::{
+use mimop::record::{
+    input::InputScript,
+    replay::InputSchedule,
+    session::{Session, SessionOptions},
+};
+use mimop::{
     board::{Board, UartRxAccept},
     board_io::BoardInput,
     fault::UartLineError,
     state::SaveState,
     time::Tick,
 };
+use mimop_arduino_uno::ArduinoUno;
 use mimop_pico::Pico;
-use mimop_record::{
-    input::InputScript,
-    replay::InputSchedule,
-    session::{Session, SessionOptions},
-};
 use mimop_rp_common::write_kind::WriteKind;
 
 fn run(script: &str, limit: u64, steps: bool) -> (Vec<u8>, String) {

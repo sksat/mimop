@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod format_tests {
     use super::*;
-    use mimop_core::state::{firmware_fingerprint, state_payload_bytes};
+    use mimop::state::{firmware_fingerprint, state_payload_bytes};
     use mimop_rp2040::bootrom::BootRom;
 
     #[test]
@@ -37,11 +37,11 @@ mod format_tests {
         let mut source = XiaoRp2040::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
-        let header = mimop_core::state::peek_state_header(&bytes).unwrap();
+        let header = mimop::state::peek_state_header(&bytes).unwrap();
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         assert_eq!(
             header.variant,
-            mimop_core::state::variant_bytes(&source.soc().variant()).unwrap()
+            mimop::state::variant_bytes(&source.soc().variant()).unwrap()
         );
         let mut restored = XiaoRp2040::new();
         restored.restore_state(&bytes).unwrap();
@@ -59,7 +59,7 @@ mod format_tests {
             .sram_mut()
             .load(base, &[0x40, 0x1c, 0xfd, 0xe7]);
         board.soc_mut().core0.cpu.pc = base;
-        board.soc_mut().run_until(mimop_core::time::Tick(100));
+        board.soc_mut().run_until(mimop::time::Tick(100));
         let bytes = board.save_state().unwrap();
         let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
             .iter()

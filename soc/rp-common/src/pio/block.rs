@@ -12,7 +12,7 @@
 /// behavior where pin changes are visible simultaneously.
 ///
 /// Reference: RP2040 Datasheet §3; RP2350 Datasheet §11.
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 use super::execute::{ExecResult, GpioPending, PioFifo, SmConfig, SmState, StallReason};
 use super::instruction::{Opcode, PioInstruction, SetDestination, SideSetConfig, decode};
@@ -367,7 +367,7 @@ impl<V: PioVersion> PioCore<V> {
                 self.clkdiv[i].accum = 0;
                 if old_enable & (1 << i) != 0 {
                     let period = self.clkdiv[i].period_ticks();
-                    self.sm_next_due[i] = (current_tick + mimop_core::time::TickDelta(period)).0;
+                    self.sm_next_due[i] = (current_tick + mimop::time::TickDelta(period)).0;
                 }
             }
         }
@@ -383,7 +383,7 @@ impl<V: PioVersion> PioCore<V> {
                 // SM just enabled: schedule first execution
                 self.sm[i].enabled = true;
                 let period = self.clkdiv[i].period_ticks();
-                self.sm_next_due[i] = (current_tick + mimop_core::time::TickDelta(period)).0;
+                self.sm_next_due[i] = (current_tick + mimop::time::TickDelta(period)).0;
                 self.active_sm_count += 1;
             } else if !is_enabled && was_enabled {
                 // SM just disabled: stop scheduling but preserve state
@@ -785,13 +785,13 @@ impl<V: PioVersion> PioCore<V> {
         };
         let div = &mut self.clkdiv[i];
         if div.frac == 0 {
-            let period = mimop_core::time::TickDelta(div.period_ticks());
+            let period = mimop::time::TickDelta(div.period_ticks());
             while due <= end && apply() {
                 due += period;
             }
         } else {
             while due <= end && apply() {
-                due += mimop_core::time::TickDelta(div.period_ticks());
+                due += mimop::time::TickDelta(div.period_ticks());
             }
         }
         if cycles != 0 {
@@ -816,7 +816,7 @@ impl<V: PioVersion> PioCore<V> {
         } else {
             div.period_ticks()
         };
-        let next = (Tick(self.sm_next_due[i]) + mimop_core::time::TickDelta(period)).0;
+        let next = (Tick(self.sm_next_due[i]) + mimop::time::TickDelta(period)).0;
         self.sm_next_due[i] = next;
         self.next_due_cached = next;
         true
@@ -1148,7 +1148,7 @@ impl<V: PioVersion> PioCore<V> {
         debug_assert!(self.ctrl & (1 << sm_idx) != 0);
         let current_due = self.sm_next_due[sm_idx];
         let period = self.clkdiv[sm_idx].period_ticks();
-        let next = (Tick(current_due) + mimop_core::time::TickDelta(period)).0;
+        let next = (Tick(current_due) + mimop::time::TickDelta(period)).0;
         self.sm_next_due[sm_idx] = next;
         if self.active_sm_count == 1 {
             self.next_due_cached = next;
@@ -1160,7 +1160,7 @@ impl<V: PioVersion> PioCore<V> {
     /// Reschedule a SM with a new period from current_tick.
     /// Called when CLKDIV is changed while the SM is running.
     pub(crate) fn reschedule_sm(&mut self, sm_idx: usize, current_tick: Tick, period: u64) {
-        self.sm_next_due[sm_idx] = (current_tick + mimop_core::time::TickDelta(period)).0;
+        self.sm_next_due[sm_idx] = (current_tick + mimop::time::TickDelta(period)).0;
         self.refresh_next_due();
     }
 
@@ -1213,12 +1213,12 @@ pub struct PioSmSnapshot {
 // Tests
 // ===========================================================================
 
-impl<V: PioVersion> mimop_core::state::RestoreState for PioCore<V> {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl<V: PioVersion> mimop::state::RestoreState for PioCore<V> {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(mimop_core::state::StateError::InvalidState(
+            Err(mimop::state::StateError::InvalidState(
                 "PioBlock state".into(),
             ))
         }

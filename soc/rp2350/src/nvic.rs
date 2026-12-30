@@ -140,7 +140,7 @@ pub struct Nvic {
     pend_edge: bool,
     active: [u32; 2],
     /// Per-IRQ raw byte (only the upper nibble is meaningful).
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     priority: [u8; NUM_IRQS],
 }
 

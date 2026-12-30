@@ -1,6 +1,6 @@
-use crate::engine::{Event, EventKind};
-use crate::report::RecentFrame;
-use mimop_record::session::{CableFrame, FrameSource};
+use crate::record::session::{CableFrame, FrameSource};
+use crate::scenario::engine::{Event, EventKind};
+use crate::scenario::report::RecentFrame;
 use std::fmt::Write;
 use std::rc::Rc;
 

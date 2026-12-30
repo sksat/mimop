@@ -7,12 +7,12 @@ mod sysctrl;
 mod usb;
 use std::collections::HashMap;
 
-use mimop_core::board::{FaultPolicy, LockupReport, UartRxAccept};
-use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
-use mimop_core::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
-use mimop_core::lenient_mmio::{LenientBus, LenientMmio, MmioPolicy};
-use mimop_core::profile::ProfileCounters;
-use mimop_core::time::Tick;
+use mimop::board::{FaultPolicy, LockupReport, UartRxAccept};
+use mimop::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
+use mimop::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
+use mimop::lenient_mmio::{LenientBus, LenientMmio, MmioPolicy};
+use mimop::profile::ProfileCounters;
+use mimop::time::Tick;
 use mimop_cortex_m::v6m::fault::{self, FaultOutcome, SvcOutcome};
 use mimop_cortex_m::v6m::protection::{
     TransferRollback, execute_checked, in_scs_fallback, ppb_fallback,
@@ -109,8 +109,8 @@ pub struct Peripherals {
 
 macro_rules! restore_noop {
     ($($component:ty),+ $(,)?) => {
-        $(impl mimop_core::state::RestoreState for $component {
-            fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> { Ok(()) }
+        $(impl mimop::state::RestoreState for $component {
+            fn validate_restored(&self) -> Result<(), mimop::state::StateError> { Ok(()) }
             fn rebuild_caches(&mut self) {}
         })+
     };
@@ -132,17 +132,17 @@ restore_noop!(
     LeniencyBits
 );
 
-impl mimop_core::state::RestoreState for Sio {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
-        mimop_core::state::RestoreState::validate_restored(&self.fifo)
+impl mimop::state::RestoreState for Sio {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
+        mimop::state::RestoreState::validate_restored(&self.fifo)
     }
     fn rebuild_caches(&mut self) {
-        mimop_core::state::RestoreState::rebuild_caches(&mut self.fifo);
+        mimop::state::RestoreState::rebuild_caches(&mut self.fifo);
     }
 }
 
-impl mimop_core::state::RestoreState for Peripherals {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Peripherals {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         let Self {
             qspi,
             syscfg,
@@ -179,7 +179,7 @@ impl mimop_core::state::RestoreState for Peripherals {
             vreg,
             uart_clock_refresh_at: _,
         } = self;
-        macro_rules! check { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::validate_restored($item)?;)+ }; }
+        macro_rules! check { ($($item:expr),+ $(,)?) => { $(mimop::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(
             syscfg, tbman, sio, timer, adc, uart0, uart1, spi_bus, spi0, spi1, i2c0, i2c1, i2c_bus,
             pio0, pio1, pwm, rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, usb, watchdog,
@@ -187,7 +187,7 @@ impl mimop_core::state::RestoreState for Peripherals {
         );
         i2c_bus.validate_routes(spi_bus)?;
         for stub in stubs {
-            mimop_core::state::RestoreState::validate_restored(stub)?;
+            mimop::state::RestoreState::validate_restored(stub)?;
         }
         qspi.validate_restored(crate::bus::RP2040_MEMORY_MAP.xip_size)?;
         Ok(())
@@ -229,14 +229,14 @@ impl mimop_core::state::RestoreState for Peripherals {
             vreg,
             uart_clock_refresh_at: _,
         } = self;
-        macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::rebuild_caches($item);)+ }; }
+        macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(mimop::state::RestoreState::rebuild_caches($item);)+ }; }
         rebuild!(
             syscfg, tbman, sio, timer, adc, uart0, uart1, spi_bus, spi0, spi1, i2c0, i2c1, i2c_bus,
             pio0, pio1, pwm, rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, usb, watchdog,
             leniency, psm, resets, vreg
         );
         for stub in stubs {
-            mimop_core::state::RestoreState::rebuild_caches(stub);
+            mimop::state::RestoreState::rebuild_caches(stub);
         }
         self.refresh_spi_due();
     }
@@ -256,7 +256,7 @@ impl Peripherals {
     /// Attach to the SPI controller selected by the declared GPIOs.
     pub fn attach_spi_target(
         &mut self,
-        t: Box<dyn mimop_components::spi_target::SpiTarget>,
+        t: Box<dyn mimop::components::spi_target::SpiTarget>,
     ) -> Result<usize, String> {
         self.i2c_bus.attach_spi_target(&mut self.spi_bus, t)
     }
@@ -264,14 +264,14 @@ impl Peripherals {
     /// Attach to the I2C controller selected by the declared GPIOs.
     pub fn attach_i2c_target(
         &mut self,
-        t: Box<dyn mimop_components::i2c_target::I2cTarget>,
+        t: Box<dyn mimop::components::i2c_target::I2cTarget>,
     ) -> Result<usize, String> {
         self.i2c_bus.attach_i2c_target(&self.spi_bus, t)
     }
 
     pub fn attach_bus_component(
         &mut self,
-        spec: &mimop_core::bus_component::BusComponentSpec,
+        spec: &mimop::bus_component::BusComponentSpec,
     ) -> Result<usize, String> {
         self.i2c_bus.check_spi(&self.spi_bus, spec)?;
         self.spi_bus.attach(spec)
@@ -2313,7 +2313,7 @@ fn poll_fast_forward<const INLINE_DMA: bool>(
 /// Top-level RP2040 system emulator.
 ///
 /// Owns all subsystems and coordinates scheduling using `find_earliest_due`
-/// from mimop-core for deterministic tie-breaking.
+/// from mimop for deterministic tie-breaking.
 pub struct Rp2040System {
     /// Chip-level resets clear values but retain warnings. Per-block RESETS
     /// bits do not clear values; that reset granularity is not modelled here.
@@ -2419,16 +2419,16 @@ impl Default for Rp2040System {
     }
 }
 
-impl mimop_core::state::SaveState for Rp2040System {
+impl mimop::state::SaveState for Rp2040System {
     fn save_state_with(
         &self,
-        codec: mimop_core::state::StateCodec,
-    ) -> Result<Vec<u8>, mimop_core::state::StateError> {
-        mimop_core::state::encode_state_with(
-            mimop_core::state::StateMeta {
+        codec: mimop::state::StateCodec,
+    ) -> Result<Vec<u8>, mimop::state::StateError> {
+        mimop::state::encode_state_with(
+            mimop::state::StateMeta {
                 id: "mimop-rp2040",
                 variant: &postcard::to_allocvec(&self.variant)
-                    .map_err(|e| mimop_core::state::StateError::Codec(e.to_string()))?,
+                    .map_err(|e| mimop::state::StateError::Codec(e.to_string()))?,
                 schema_version: crate::state::RP2040_STATE_SCHEMA_VERSION,
                 firmware_fingerprint: None,
             },
@@ -2437,8 +2437,8 @@ impl mimop_core::state::SaveState for Rp2040System {
         )
     }
 
-    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), mimop_core::state::StateError> {
-        let (header, state) = mimop_core::state::decode_state::<crate::state::Rp2040State>(
+    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), mimop::state::StateError> {
+        let (header, state) = mimop::state::decode_state::<crate::state::Rp2040State>(
             bytes,
             "mimop-rp2040",
             crate::state::RP2040_STATE_SCHEMA_VERSION,
@@ -2449,9 +2449,9 @@ impl mimop_core::state::SaveState for Rp2040System {
         };
         let new = Self::from_state(state, boot_rom)?;
         let variant = postcard::to_allocvec(&new.variant)
-            .map_err(|e| mimop_core::state::StateError::Codec(e.to_string()))?;
+            .map_err(|e| mimop::state::StateError::Codec(e.to_string()))?;
         if variant != header.variant {
-            return Err(mimop_core::state::StateError::InvalidState(
+            return Err(mimop::state::StateError::InvalidState(
                 "variant header mismatch".into(),
             ));
         }
@@ -2466,9 +2466,9 @@ impl Rp2040System {
         core: u8,
         reg: &str,
         xor: u32,
-    ) -> Result<(), mimop_core::board_io::InputError> {
-        use mimop_core::board_io::InputError;
-        let mask = mimop_core::fault::register_xor_mask(reg, false)
+    ) -> Result<(), mimop::board_io::InputError> {
+        use mimop::board_io::InputError;
+        let mask = mimop::fault::register_xor_mask(reg, false)
             .ok_or_else(|| InputError::InvalidArgument(format!("register {reg}")))?;
         if xor == 0 || xor & !mask != 0 {
             return Err(InputError::InvalidArgument(format!("register XOR {reg}")));
@@ -2520,8 +2520,8 @@ impl Rp2040System {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), mimop_core::board_io::InputError> {
-        use mimop_core::board_io::InputError;
+    ) -> Result<(), mimop::board_io::InputError> {
+        use mimop::board_io::InputError;
         if xor == 0 || addr < 0x1000_0000 || addr - 0x1000_0000 >= self.bus.flash().size() as u64 {
             return Err(InputError::InvalidArgument(format!(
                 "flash XOR at {addr:#x}"
@@ -2550,8 +2550,8 @@ impl Rp2040System {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), mimop_core::board_io::InputError> {
-        use mimop_core::board_io::InputError;
+    ) -> Result<(), mimop::board_io::InputError> {
+        use mimop::board_io::InputError;
         let addr = u32::try_from(addr)
             .map_err(|_| InputError::InvalidArgument(format!("SRAM address {addr:#x}")))?;
         if !(Self::SRAM_FAULT_BASE..Self::SRAM_FAULT_BASE + Self::SRAM_FAULT_LEN)
@@ -2672,8 +2672,8 @@ impl Rp2040System {
     pub fn from_state(
         mut state: crate::state::Rp2040State,
         boot_rom: Option<&crate::bootrom::BootRom>,
-    ) -> Result<Self, mimop_core::state::StateError> {
-        use mimop_core::state::StateError;
+    ) -> Result<Self, mimop::state::StateError> {
+        use mimop::state::StateError;
         let mut system = Self::new();
         system.image_loaded = state.image_loaded;
         let rom_flash_boot = state.boot_rom_sha256.is_some();
@@ -2788,9 +2788,9 @@ impl Rp2040System {
         {
             return Err(StateError::InvalidState("RP2040 state geometry".into()));
         }
-        mimop_core::state::RestoreState::validate_restored(&system.periph)?;
-        mimop_core::state::RestoreState::rebuild_caches(&mut system.periph);
-        mimop_core::state::RestoreState::rebuild_caches(&mut system.dma);
+        mimop::state::RestoreState::validate_restored(&system.periph)?;
+        mimop::state::RestoreState::rebuild_caches(&mut system.periph);
+        mimop::state::RestoreState::rebuild_caches(&mut system.dma);
         for core in [&system.core0, &system.core1] {
             core.scs
                 .mpu()
@@ -2807,7 +2807,7 @@ impl Rp2040System {
     }
 
     /// Fork the emulator, retaining host software breakpoints and the resume hint.
-    pub fn fork(&self) -> Result<Self, mimop_core::state::StateError> {
+    pub fn fork(&self) -> Result<Self, mimop::state::StateError> {
         let boot_rom = match &self.boot_mode {
             crate::bootrom::BootMode::RomFlash(rom) => Some(rom),
             crate::bootrom::BootMode::DirectElf => None,
@@ -5769,7 +5769,7 @@ impl Rp2040System {
     }
 
     /// CPU register snapshot (core 0) for CLI/debug output.
-    pub fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
+    pub fn cpu_registers(&self) -> Box<dyn mimop::board::Registers> {
         Box::new(self.core0.cpu.reg.clone())
     }
 
@@ -5777,12 +5777,8 @@ impl Rp2040System {
     /// the assertion DSL. Wraps `DebugTarget::read_memory`,
     /// which goes through ROM / XIP / SRAM / peripheral debug path.
     /// Returns `None` if any byte is unmapped.
-    pub fn read_memory_u64(
-        &self,
-        addr: u64,
-        width: mimop_core::assert_dsl::MemWidth,
-    ) -> Option<u64> {
-        use mimop_core::debug::DebugTarget;
+    pub fn read_memory_u64(&self, addr: u64, width: mimop::assert_dsl::MemWidth) -> Option<u64> {
+        use mimop::debug::DebugTarget;
         if addr > u32::MAX as u64 {
             return None;
         }
@@ -6144,7 +6140,7 @@ impl Rp2040System {
     /// Queue a byte on UART `index`'s RX wire, paced at the firmware-
     /// programmed baud rate (WF-E). See [`BoardInput::push_uart_rx_paced`].
     ///
-    /// [`BoardInput::push_uart_rx_paced`]: mimop_core::board::BoardInput::push_uart_rx_paced
+    /// [`BoardInput::push_uart_rx_paced`]: mimop::board::BoardInput::push_uart_rx_paced
     pub fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
         let now = self.current_tick.0;
         self.periph.refresh_uart_clock_if_due(now);
@@ -6160,9 +6156,9 @@ impl Rp2040System {
         &mut self,
         index: u8,
         byte: u8,
-        error: mimop_core::fault::UartLineError,
+        error: mimop::fault::UartLineError,
     ) -> UartRxAccept {
-        if error == mimop_core::fault::UartLineError::Noise {
+        if error == mimop::fault::UartLineError::Noise {
             return UartRxAccept::UnsupportedError;
         }
         let now = self.current_tick.0;
@@ -7547,14 +7543,14 @@ impl<'a> SystemBus<'a> {
 
 impl SystemBus<'_> {
     #[inline(never)]
-    fn read32_mmio(&mut self, address: u32) -> Result<u32, mimop_core::bus::BusError> {
+    fn read32_mmio(&mut self, address: u32) -> Result<u32, mimop::bus::BusError> {
         self.route_read32(address)
-            .ok_or(mimop_core::bus::BusError::Unmapped { address })
+            .ok_or(mimop::bus::BusError::Unmapped { address })
     }
 }
 
 impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
-    fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, mimop_core::bus::BusError> {
+    fn read8(&mut self, ctx: &MasterId, address: u32) -> Result<u8, mimop::bus::BusError> {
         self.profile.inc_bus_reads();
         // Memory is the common case; peripherals bypass its region scan.
         if Self::is_memory_candidate(address)
@@ -7567,10 +7563,10 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
             let byte_idx = address & 3;
             return Ok((word >> (byte_idx * 8)) as u8);
         }
-        Err(mimop_core::bus::BusError::Unmapped { address })
+        Err(mimop::bus::BusError::Unmapped { address })
     }
 
-    fn read16(&mut self, ctx: &MasterId, address: u32) -> Result<u16, mimop_core::bus::BusError> {
+    fn read16(&mut self, ctx: &MasterId, address: u32) -> Result<u16, mimop::bus::BusError> {
         self.profile.inc_bus_reads();
         if Self::is_memory_candidate(address)
             && let Ok(v) = self.bus.read16(ctx, address)
@@ -7581,13 +7577,13 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
             let hw_idx = (address >> 1) & 1;
             return Ok((word >> (hw_idx * 16)) as u16);
         }
-        Err(mimop_core::bus::BusError::Unmapped { address })
+        Err(mimop::bus::BusError::Unmapped { address })
     }
 
     // Memory reads belong in the execution loop. Whether that happens must not
     // depend on how large the peripheral route is.
     #[inline(always)]
-    fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, mimop_core::bus::BusError> {
+    fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, mimop::bus::BusError> {
         self.profile.inc_bus_reads();
         if Self::is_memory_candidate(address)
             && let Ok(v) = self.bus.read32(ctx, address)
@@ -7602,7 +7598,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         ctx: &MasterId,
         address: u32,
         value: u8,
-    ) -> Result<(), mimop_core::bus::BusError> {
+    ) -> Result<(), mimop::bus::BusError> {
         self.profile.inc_bus_writes();
         if Self::is_memory_candidate(address) && self.bus.write8(ctx, address, value).is_ok() {
             return Ok(());
@@ -7621,7 +7617,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
                 return Ok(());
             }
         }
-        Err(mimop_core::bus::BusError::Unmapped { address })
+        Err(mimop::bus::BusError::Unmapped { address })
     }
 
     fn write16(
@@ -7629,7 +7625,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         ctx: &MasterId,
         address: u32,
         value: u16,
-    ) -> Result<(), mimop_core::bus::BusError> {
+    ) -> Result<(), mimop::bus::BusError> {
         self.profile.inc_bus_writes();
         if Self::is_memory_candidate(address) && self.bus.write16(ctx, address, value).is_ok() {
             return Ok(());
@@ -7648,7 +7644,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
                 return Ok(());
             }
         }
-        Err(mimop_core::bus::BusError::Unmapped { address })
+        Err(mimop::bus::BusError::Unmapped { address })
     }
 
     fn write32(
@@ -7656,7 +7652,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         ctx: &MasterId,
         address: u32,
         value: u32,
-    ) -> Result<(), mimop_core::bus::BusError> {
+    ) -> Result<(), mimop::bus::BusError> {
         self.profile.inc_bus_writes();
         if Self::is_memory_candidate(address) && self.bus.write32(ctx, address, value).is_ok() {
             return Ok(());
@@ -7664,7 +7660,7 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
         if self.route_write32(address, value) {
             return Ok(());
         }
-        Err(mimop_core::bus::BusError::Unmapped { address })
+        Err(mimop::bus::BusError::Unmapped { address })
     }
 }
 
@@ -7894,7 +7890,7 @@ mod tests {
         sys.bus.sram_mut().load(SRAM, &bytes);
         sys.core0.cpu.pc = SRAM;
         sys.core0.cpu.r[7] = SRAM | 1;
-        sys.run_until(mimop_core::time::Tick(code.len() as u64));
+        sys.run_until(mimop::time::Tick(code.len() as u64));
         assert_eq!(sys.core0.cpu.pc, SRAM);
         let cache = sys.core0.as_parts_mut().2;
         for i in 0..code.len() {
@@ -7969,8 +7965,8 @@ mod tests {
 
     #[test]
     fn dma_bus_fault_visible_through_mmio_and_saved_state() {
-        use mimop_core::fault::DmaBusErrorKind;
-        use mimop_core::state::SaveState;
+        use mimop::fault::DmaBusErrorKind;
+        use mimop::state::SaveState;
         let mut sys = super::Rp2040System::new();
         sys.dma
             .write_reg(0x10, 1 | (63 << 15) | (1 << 21), super::WriteKind::Normal);
@@ -7999,8 +7995,8 @@ mod tests {
 
     #[test]
     fn dma_error_saved_state_at_each_busy_point() {
-        use mimop_core::fault::DmaBusErrorKind;
-        use mimop_core::state::SaveState;
+        use mimop::fault::DmaBusErrorKind;
+        use mimop::state::SaveState;
         for committed in 0..7 {
             let mut sys = super::Rp2040System::new();
             sys.dma
@@ -8551,7 +8547,7 @@ mod tests {
     #[test]
     fn debug_halt_pauses_systick() {
         let mut sys = systick_sleep_system(true);
-        mimop_core::debug::DebugTarget::halt(&mut sys, 0);
+        mimop::debug::DebugTarget::halt(&mut sys, 0);
         assert_eq!(sys.next_system_deadline, u64::MAX);
         for _ in 0..10 {
             sys.step_one();
@@ -8562,7 +8558,7 @@ mod tests {
                 .scb
                 .is_pending(mimop_cortex_m::v6m::scs::Exception::SysTick)
         );
-        mimop_core::debug::DebugTarget::resume(&mut sys, 0);
+        mimop::debug::DebugTarget::resume(&mut sys, 0);
         assert_eq!(sys.next_system_deadline, 13);
     }
 
@@ -8573,7 +8569,7 @@ mod tests {
             sys.step_one();
         }
         assert_eq!(sys.current_tick.0, 3);
-        mimop_core::debug::DebugTarget::halt(&mut sys, 0);
+        mimop::debug::DebugTarget::halt(&mut sys, 0);
         sys.step_one();
         assert!(
             !sys.core0
@@ -8581,7 +8577,7 @@ mod tests {
                 .scb
                 .is_pending(mimop_cortex_m::v6m::scs::Exception::SysTick)
         );
-        mimop_core::debug::DebugTarget::resume(&mut sys, 0);
+        mimop::debug::DebugTarget::resume(&mut sys, 0);
         assert_eq!(sys.next_system_deadline, 5);
     }
 
@@ -8624,7 +8620,7 @@ mod tests {
     }
     #[test]
     fn stream_dma_resumes_across_tick_splits() {
-        use mimop_core::state::SaveState;
+        use mimop::state::SaveState;
         let mut sys = Rp2040System::new();
         sys.bus.sram_mut().load(0x2000_0000, &[0xfe, 0xe7]);
         sys.core0.cpu.pc = 0x2000_0000;
@@ -11249,7 +11245,7 @@ mod tests {
 
     #[test]
     fn rom_flash_debug_read_peeks_ssi_registers_and_dr() {
-        use mimop_core::debug::DebugTarget;
+        use mimop::debug::DebugTarget;
 
         let mut sys = Rp2040System::new();
         let mut rom = vec![0; crate::bootrom::ROM_SIZE];
@@ -11359,7 +11355,7 @@ mod tests {
             effects: &mut sys.effects,
         };
         for address in [0x6000_0000, 0x6000_0001] {
-            let expected = mimop_core::bus::BusError::Unmapped { address };
+            let expected = mimop::bus::BusError::Unmapped { address };
             assert_eq!(bus.read8(&MasterId::Cpu0, address), Err(expected.clone()));
             assert_eq!(bus.read16(&MasterId::Cpu0, address), Err(expected.clone()));
             assert_eq!(bus.read32(&MasterId::Cpu0, address), Err(expected.clone()));
@@ -11549,7 +11545,7 @@ mod tests {
 #[cfg(test)]
 mod reg_xor_exception_boundary_tests {
     use super::Rp2040System;
-    use mimop_core::board_io::InputError;
+    use mimop::board_io::InputError;
 
     #[test]
     fn rejects_during_deferred_exception_entry() {

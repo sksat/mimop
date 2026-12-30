@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::{Board, BoardInput, UartRxAccept},
     fault::UartLineError,
     state::SaveState,

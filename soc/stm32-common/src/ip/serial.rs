@@ -1,6 +1,6 @@
 //! Serial wire types shared by the USART register models, so hosts and board
 //! transcripts see one frame type across register generations.
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 /// Completed transmit frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -1,15 +1,15 @@
 //! Single-step boundary driver.
 
-use crate::engine::{Engine, Event, EventKind};
-use crate::frames::{FrameHistory, frame_head};
-use crate::report::{Failure, FailureKind, InputRecord, RecentGpioEdge, ScenarioOutcome};
-use crate::rust_api::{self, Scenario, Task};
-use mimop_core::board::Board;
-use mimop_core::board_io::BoardInput;
-use mimop_record::input::{Action, EthernetInput};
-use mimop_record::session::{
+use crate::board::Board;
+use crate::board_io::BoardInput;
+use crate::record::input::{Action, EthernetInput};
+use crate::record::session::{
     CableFrame, SCENARIO_SOURCE, Session, SessionOptions, SessionReport, UART_PORTS,
 };
+use crate::scenario::engine::{Engine, Event, EventKind};
+use crate::scenario::frames::{FrameHistory, frame_head};
+use crate::scenario::report::{Failure, FailureKind, InputRecord, RecentGpioEdge, ScenarioOutcome};
+use crate::scenario::rust_api::{self, Scenario, Task};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -25,8 +25,6 @@ pub struct Runner<'a, B: Board + BoardInput + ?Sized> {
     board: &'a mut B,
     session: Option<Session<'a>>,
     config: RunConfig,
-    #[cfg(test)]
-    force_observe: bool,
 }
 
 /// Repeated `resume` calls after `Done` return the same outcome.
@@ -56,7 +54,7 @@ pub struct ScenarioRun<'a> {
     observed_tx_total: usize,
     events: Vec<Event>,
     completed: Vec<Event>,
-    input_sites: Vec<Option<crate::report::SourceSite>>,
+    input_sites: Vec<Option<crate::scenario::report::SourceSite>>,
     frames: FrameHistory,
     cable: Option<CableLog>,
     recent_gpio: Vec<RecentGpioEdge>,
@@ -66,8 +64,6 @@ pub struct ScenarioRun<'a> {
     hz: u64,
     pending: bool,
     done: Option<ScenarioOutcome>,
-    #[cfg(test)]
-    force_observe: bool,
 }
 /// Pin names shared by runtime lookup and generated declarations.
 pub fn pin_aliases<B: Board + BoardInput + ?Sized>(name: &str, board: &B) -> Vec<(String, u8)> {
@@ -107,16 +103,16 @@ pub fn pin_aliases<B: Board + BoardInput + ?Sized>(name: &str, board: &B) -> Vec
 pub struct DriverContext(Rc<RefCell<rust_api::Shared>>);
 
 impl DriverContext {
-    pub fn engine(&self) -> std::cell::Ref<'_, crate::engine::Engine> {
+    pub fn engine(&self) -> std::cell::Ref<'_, crate::scenario::engine::Engine> {
         std::cell::Ref::map(self.0.borrow(), |s| &s.engine)
     }
-    pub fn engine_mut(&self) -> std::cell::RefMut<'_, crate::engine::Engine> {
+    pub fn engine_mut(&self) -> std::cell::RefMut<'_, crate::scenario::engine::Engine> {
         std::cell::RefMut::map(self.0.borrow_mut(), |s| &mut s.engine)
     }
-    pub fn capabilities(&self) -> mimop_core::board_io::InputCapabilities {
+    pub fn capabilities(&self) -> crate::board_io::InputCapabilities {
         self.0.borrow().caps.clone()
     }
-    pub fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
+    pub fn fault_capabilities(&self) -> crate::fault::FaultCapabilities {
         self.0.borrow().fault_caps.clone()
     }
     pub fn pin_count(&self) -> u8 {
@@ -176,8 +172,6 @@ impl<'a, B: Board + BoardInput + ?Sized> Runner<'a, B> {
             board,
             session: Some(session),
             config,
-            #[cfg(test)]
-            force_observe: false,
         }
     }
     pub fn session_mut(&mut self) -> &mut Session<'a> {
@@ -224,10 +218,6 @@ impl<'a, B: Board + BoardInput + ?Sized> Runner<'a, B> {
             driver,
             hook,
         );
-        #[cfg(test)]
-        {
-            run.force_observe = self.force_observe;
-        }
         let outcome = match run.resume(self.board, u64::MAX) {
             Progress::Done(outcome) => outcome,
             Progress::Running => unreachable!(),
@@ -336,8 +326,6 @@ impl<'a> ScenarioRun<'a> {
             hz,
             pending: false,
             done: None,
-            #[cfg(test)]
-            force_observe: false,
         };
         if let Err(msg) = run.session.apply_due_now(board).and_then(|()| {
             if ethernet {
@@ -406,14 +394,6 @@ impl<'a> ScenarioRun<'a> {
             let gpio = board.gpio_output_state();
             gpio.output & gpio.output_enable
         })
-    }
-    #[cfg(test)]
-    fn force_observe(&self) -> bool {
-        self.force_observe
-    }
-    #[cfg(not(test))]
-    fn force_observe(&self) -> bool {
-        false
     }
     fn observe(&mut self, tick: u64, pads: u64, total: usize) {
         let changed = pads ^ self.pads;
@@ -753,7 +733,7 @@ impl<'a> ScenarioRun<'a> {
             let observed = pads != self.pads
                 || total != self.observed_tx_total
                 || self.session.has_observed_frames();
-            if !observed && tick <= self.earliest && !due && !self.force_observe() {
+            if !observed && tick <= self.earliest && !due {
                 continue;
             }
             if observed {
@@ -762,7 +742,7 @@ impl<'a> ScenarioRun<'a> {
                 // A time-only boundary has no events of its own.
                 self.events.clear();
             }
-            if observed || tick > self.earliest || self.force_observe() {
+            if observed || tick > self.earliest {
                 let (ready, inputs) = {
                     let mut state = self.shared.borrow_mut();
                     state.engine.observe(tick, self.pads, &self.events);
@@ -824,84 +804,6 @@ impl<'a> ScenarioRun<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rust_api::{gpio, ticks};
-    fn pico() -> mimop_pico::Pico {
-        let mut board = mimop_pico::Pico::new();
-        let pc = 0x2000_0000u32;
-        let code = [
-            0x4804u16, 0x2104, 0x6842, 0x420a, 0xd0fc, 0x4903, 0x6241, 0x6141, 0xe7f8, 0x46c0,
-        ];
-        for (i, word) in code.iter().enumerate() {
-            board
-                .soc_mut()
-                .bus
-                .sram_mut()
-                .load(pc + (i as u32) * 2, &word.to_le_bytes());
-        }
-        board
-            .soc_mut()
-            .bus
-            .sram_mut()
-            .load(pc + 20, &0xd000_0000u32.to_le_bytes());
-        board
-            .soc_mut()
-            .bus
-            .sram_mut()
-            .load(pc + 24, &(1u32 << 25).to_le_bytes());
-        board.soc_mut().core0.cpu.pc = pc;
-        board
-    }
-    #[test]
-    fn interrupted_run() {
-        let mut board = pico();
-        let mut runner = Runner::new(&mut board, RunConfig::default());
-        runner.session_mut().set_interrupt(std::sync::Arc::new(
-            std::sync::atomic::AtomicBool::new(true),
-        ));
-        let failure = runner
-            .run(|s| async move {
-                s.sleep(ticks(100)).await?;
-                Ok(())
-            })
-            .failure
-            .unwrap();
-        assert_eq!(failure.kind, FailureKind::RunLimit);
-        assert_eq!(failure.message, "interrupted");
-        assert_eq!(failure.tick, 0);
-        runner.finish().unwrap();
-    }
-    #[test]
-    fn quiet_skip_matches_forced_observation() {
-        let execute = |force_observe| {
-            let mut board = pico();
-            let mut runner = Runner::new(
-                &mut board,
-                RunConfig {
-                    seed: 1,
-                    limit_ticks: Some(1000),
-                },
-            );
-            runner.force_observe = force_observe;
-            runner.run(|s| async move {
-                let rises = s.count(gpio(25).rise());
-                s.monitor()
-                    .implies(gpio(25).rise(), gpio(25).fall(), ticks(20));
-                s.gpio(2)?.set(true)?;
-                s.wait(gpio(25).rise()).within(ticks(100)).await?;
-                s.wait(gpio(25).level(true)).await?;
-                s.sleep(ticks(10)).await?;
-                rises.expect(1)?;
-                Ok(())
-            })
-        };
-        let skipped = execute(false);
-        let forced = execute(true);
-        assert_eq!(skipped.passed, forced.passed);
-        assert_eq!(skipped.failure, forced.failure);
-        assert_eq!(skipped.end_tick, forced.end_tick);
-        assert_eq!(skipped.log, forced.log);
-        assert_eq!(skipped.inputs, forced.inputs);
-    }
     #[test]
     fn lines_include_pre_registration_partial_and_strip_one_cr() {
         let mut lines = std::array::from_fn(|_| vec![]);

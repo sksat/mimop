@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use crate::time::Tick;
 use serde::{Deserialize, Serialize};
 
 mod mmd;

@@ -519,41 +519,23 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 name = "mimop"
 version = "0.1.0"
 dependencies = [
- "mimop-components",
- "mimop-core",
- "mimop-record",
- "mimop-scenario",
- "serde",
- "serde_json",
- "thiserror",
- "toml",
-]
-
-[[package]]
-name = "mimop-components"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "serde",
-]
-
-[[package]]
-name = "mimop-core"
-version = "0.1.0"
-dependencies = [
  "crc32fast",
  "defmt-decoder",
  "postcard",
+ "regex",
  "ruzstd",
  "serde",
+ "serde_json",
  "sha2 0.11.3",
+ "thiserror",
+ "toml",
 ]
 
 [[package]]
 name = "mimop-cortex-m"
 version = "0.1.0"
 dependencies = [
- "mimop-core",
+ "mimop",
  "object 0.38.1",
  "serde",
 ]
@@ -562,29 +544,17 @@ dependencies = [
 name = "mimop-pico"
 version = "0.1.0"
 dependencies = [
- "mimop-components",
- "mimop-core",
+ "mimop",
  "mimop-rp-common",
  "mimop-rp2040",
  "serde",
 ]
 
 [[package]]
-name = "mimop-record"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "serde",
- "serde_json",
- "toml",
-]
-
-[[package]]
 name = "mimop-rp-common"
 version = "0.1.0"
 dependencies = [
- "mimop-components",
- "mimop-core",
+ "mimop",
  "object 0.38.1",
  "serde",
 ]
@@ -593,25 +563,13 @@ dependencies = [
 name = "mimop-rp2040"
 version = "0.1.0"
 dependencies = [
- "mimop-components",
- "mimop-core",
+ "mimop",
  "mimop-cortex-m",
  "mimop-rp-common",
  "object 0.38.1",
  "postcard",
  "serde",
  "sha2 0.10.9",
-]
-
-[[package]]
-name = "mimop-scenario"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "mimop-record",
- "regex",
- "serde",
- "serde_json",
 ]
 
 [[package]]

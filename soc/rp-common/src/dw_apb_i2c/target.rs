@@ -1,6 +1,6 @@
 //! RP2040 §§4.3.10.1, 4.3.17 and RP2350 §§12.2.10.1, 12.2.17.
 use super::*;
-use mimop_components::i2c_bus::{Event, Reply};
+use mimop::components::i2c_bus::{Event, Reply};
 
 impl I2c {
     pub(super) fn accepts(&self, address: u8) -> bool {

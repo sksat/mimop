@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::Board as BoardTrait, board_io::BoardInput, bus::BusAccessor, state::SaveState, time::Tick,
 };
 
@@ -256,4 +256,4 @@ fn pin_routed_firmware() {
     assert!(run(0, false) == run(0, true));
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

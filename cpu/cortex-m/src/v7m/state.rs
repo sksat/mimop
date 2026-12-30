@@ -449,9 +449,9 @@ const FPU_REG_NAMES: [&str; 32] = [
     "s28", "s29", "s30", "s31",
 ];
 
-impl<P: V7mProfile> mimop_core::board::Registers for Registers<P> {
-    fn get(&self, name: &str) -> Option<mimop_core::board::RegValue> {
-        use mimop_core::board::RegValue;
+impl<P: V7mProfile> mimop::board::Registers for Registers<P> {
+    fn get(&self, name: &str) -> Option<mimop::board::RegValue> {
+        use mimop::board::RegValue;
         let name = name.to_ascii_lowercase();
         match name.as_str() {
             "sp" | "r13" => Some(RegValue::U32(self.sp())),
@@ -487,8 +487,8 @@ impl<P: V7mProfile> mimop_core::board::Registers for Registers<P> {
         }
     }
 
-    fn iter_entries(&self) -> Vec<mimop_core::board::RegEntry> {
-        use mimop_core::board::{RegEntry, RegValue};
+    fn iter_entries(&self) -> Vec<mimop::board::RegEntry> {
+        use mimop::board::{RegEntry, RegValue};
         // 13 GPRs + sp/lr/pc/xpsr + primask/basepri/faultmask/control/it_state + 32 FPU + fpscr = 55
         let mut entries = Vec::with_capacity(55);
         for (i, name) in REG_NAMES.iter().enumerate() {
@@ -637,7 +637,7 @@ impl<P: V7mProfile> std::ops::DerefMut for CpuState<P> {
 // CpuSnapshot impl for PropertyCheck evaluation (runner-only)
 // ---------------------------------------------------------------------------
 
-impl<P: V7mProfile> mimop_core::isa_spec::CpuSnapshot for CpuState<P> {
+impl<P: V7mProfile> mimop::isa_spec::CpuSnapshot for CpuState<P> {
     fn pc_byte_addr(&self) -> u64 {
         self.reg.pc() as u64
     }
@@ -896,7 +896,7 @@ mod tests {
 
     #[test]
     fn registers_trait_get_gprs_case_insensitive() {
-        use mimop_core::board::{RegValue, Registers as _};
+        use mimop::board::{RegValue, Registers as _};
         let mut s = CpuState::default();
         s.reg.r[0] = 0x1111_2222;
         s.reg.r[7] = 0xAABB_CCDD;
@@ -926,7 +926,7 @@ mod tests {
 
     #[test]
     fn registers_trait_get_masks_and_control() {
-        use mimop_core::board::{RegValue, Registers as _};
+        use mimop::board::{RegValue, Registers as _};
         let mut s = CpuState::default();
         s.reg.primask = true;
         s.reg.basepri = 0xF0;
@@ -956,7 +956,7 @@ mod tests {
 
     #[test]
     fn registers_trait_get_fpu_bit_exact() {
-        use mimop_core::board::{RegValue, Registers as _};
+        use mimop::board::{RegValue, Registers as _};
         let mut s = CpuState::default();
         // Bit-exact storage — NaN payload, -0.0 preserved.
         s.reg.s[0] = 0x1234_5678;
@@ -981,7 +981,7 @@ mod tests {
 
     #[test]
     fn registers_trait_iter_entries_schema_pinned() {
-        use mimop_core::board::Registers as _;
+        use mimop::board::Registers as _;
         let s = CpuState::default();
         let names: Vec<&'static str> = s.reg.iter_entries().iter().map(|e| e.name).collect();
         // Fixed schema for future drift detection. Order matters: web UI /
@@ -1048,7 +1048,7 @@ mod tests {
 
     #[test]
     fn registers_trait_iter_entries_values_match_get() {
-        use mimop_core::board::Registers as _;
+        use mimop::board::Registers as _;
         let mut s = CpuState::default();
         s.reg.r[5] = 0x55_5555;
         s.reg.set_lr(0xAA_AAAA);
@@ -1069,7 +1069,7 @@ mod tests {
 
     #[test]
     fn registers_trait_arch_name_is_arm() {
-        use mimop_core::board::Registers as _;
+        use mimop::board::Registers as _;
         let s = CpuState::default();
         assert_eq!(s.reg.arch_name(), "ARMv8-M");
     }

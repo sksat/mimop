@@ -378,8 +378,8 @@ impl AvrSpi {
     }
 }
 
-impl mimop_core::state::RestoreState for AvrSpi {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for AvrSpi {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

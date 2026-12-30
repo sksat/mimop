@@ -6,7 +6,7 @@
 //! drifting) in each SoC crate.
 
 use crate::pl011::RxEnqueue;
-use mimop_core::board::UartRxAccept;
+use mimop::board::UartRxAccept;
 
 /// Translate a PL011 paced-RX enqueue outcome into the board-level status
 /// reported to hosts (web worker, CLI).

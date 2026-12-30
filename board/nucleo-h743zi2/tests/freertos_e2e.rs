@@ -1,4 +1,4 @@
-use mimop_core::{board::Board as BoardTrait, state::SaveState, time::Tick};
+use mimop::{board::Board as BoardTrait, state::SaveState, time::Tick};
 use mimop_nucleo_h743zi2::NucleoH743zi2 as Board;
 use mimop_testkit::firmware::build_h743_freertos;
 

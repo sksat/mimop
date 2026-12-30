@@ -8,8 +8,8 @@ use crate::nvic::Nvic;
 use crate::scs::Scs;
 use crate::system::*;
 use crate::{image_def, sysexc::Lockup};
-use mimop_core::board::FaultPolicy;
-use mimop_core::time::Tick;
+use mimop::board::FaultPolicy;
+use mimop::time::Tick;
 use mimop_rp_common::bus::SimpleBus;
 use mimop_rp_common::dma::DmaControllerN;
 use mimop_rp_common::gpio::GpioState;
@@ -26,7 +26,7 @@ pub struct Rp2350State {
     pub(crate) e19_watchdog_hang: bool,
     pub(crate) core0: CpuCore,
     pub(crate) core1: CpuCore,
-    pub(crate) lenient_mmio: Option<mimop_core::lenient_mmio::LenientMmioState>,
+    pub(crate) lenient_mmio: Option<mimop::lenient_mmio::LenientMmioState>,
     pub(crate) bus: SimpleBus,
     pub(crate) periph: Peripherals,
     pub(crate) dma: DmaControllerN<16>,
@@ -63,8 +63,8 @@ impl Rp2350State {
 impl crate::system::Rp2350System {
     pub fn state_boot_rom_sha256(
         bytes: &[u8],
-    ) -> Result<Option<[u8; 32]>, mimop_core::state::StateError> {
-        let (_, state) = mimop_core::state::decode_state::<crate::state::Rp2350State>(
+    ) -> Result<Option<[u8; 32]>, mimop::state::StateError> {
+        let (_, state) = mimop::state::decode_state::<crate::state::Rp2350State>(
             bytes,
             "mimop-rp2350",
             RP2350_STATE_SCHEMA_VERSION,
@@ -76,7 +76,7 @@ impl crate::system::Rp2350System {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mimop_core::state::{SaveState, StateError};
+    use mimop::state::{SaveState, StateError};
 
     #[test]
     fn state_boot_requirement_peek() {
@@ -224,8 +224,8 @@ mod tests {
         )
         .unwrap();
         let header_variant = postcard::to_allocvec(&other).unwrap();
-        let bytes = mimop_core::state::encode_state(
-            mimop_core::state::StateMeta {
+        let bytes = mimop::state::encode_state(
+            mimop::state::StateMeta {
                 id: "mimop-rp2350",
                 variant: &header_variant,
                 schema_version: 1,
@@ -243,10 +243,10 @@ mod tests {
 
 #[cfg(test)]
 mod lenient_state_tests {
-    use mimop_core::lenient_mmio::{
+    use mimop::lenient_mmio::{
         LenientMmioState, LenientMmioWarningState, MmioAccessDirection, MmioPolicy,
     };
-    use mimop_core::state::{SaveState, StateError, StateMeta, encode_state};
+    use mimop::state::{SaveState, StateError, StateMeta, encode_state};
 
     #[test]
     fn corrupt_lenient_records_leave_target_unchanged() {

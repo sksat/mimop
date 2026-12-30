@@ -1,13 +1,13 @@
 mod common;
 
-use mimop_blue_pill::BluePill;
-use mimop_core::{
+use mimop::{
     board::{Board, MmioPolicy},
     board_io::BoardInput,
     defmt_bridge::DefmtDecoder,
     rtt_poller::{RttPoller, RttPollerConfig},
     time::Tick,
 };
+use mimop_blue_pill::BluePill;
 use mimop_testkit::firmware::{F103EmbassyElfs, build_f103_embassy};
 use std::sync::OnceLock;
 

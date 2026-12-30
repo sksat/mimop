@@ -1,6 +1,6 @@
 #[path = "support/spi_i2c_svd.rs"]
 mod spi_i2c_svd;
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32f4::{
     adc::Adc,
     dbgmcu::Dbgmcu,

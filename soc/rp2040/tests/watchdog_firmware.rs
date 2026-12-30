@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_rp2040::system::Rp2040System;
 
 fn run_firmware(elf: &[u8], batched: bool) -> (Vec<u8>, u64, u32, u32, u64) {

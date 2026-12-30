@@ -5,7 +5,7 @@ use super::execute::CpuError;
 use super::profile::V7mProfile;
 use super::state::CpuState;
 use super::{FpExtension, MainlineArch};
-use mimop_core::bus::BusAccessor;
+use mimop::bus::BusAccessor;
 
 /// Static Cortex-M4F instruction and FP profile for an SoC to reuse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]

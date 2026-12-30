@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::{
+use mimop::{
     board::MmioPolicy,
     board_io::{BoardInput, BoardSignals},
 };
@@ -93,7 +93,7 @@ fn clock_violations() {
     for (name, reason) in [("bad_flash", "FLASH_ACR latency"), ("bad_vos", "VOS")] {
         let Some(mut b) = boot(name) else { return };
         b.soc_mut()
-            .set_op_limit_policy(mimop_core::board::OpLimitPolicy::Strict);
+            .set_op_limit_policy(mimop::board::OpLimitPolicy::Strict);
         b.run_until(Tick(1000));
         assert!(
             b.halt_reason().is_some_and(|r| r.contains(reason)),
@@ -249,7 +249,7 @@ fn mdma_loop() {
 
 #[test]
 fn ethernet_host() {
-    use mimop_core::ethernet::PushError;
+    use mimop::ethernet::PushError;
     let mut board = Board::new();
     let input: &mut dyn BoardInput = &mut board;
     assert!(input.input_capabilities().ethernet);
@@ -265,7 +265,7 @@ fn ethernet_host() {
 
 #[test]
 fn clock_boundaries() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     let Some(mut step) = boot("clock400") else {
         return;
     };
@@ -277,7 +277,7 @@ fn clock_boundaries() {
         while step.current_tick() < limit && step.sys_clk_hz() == hz {
             assert!(step.step_one());
         }
-        (&mut timed as &mut dyn mimop_core::board::Board).run_until_clock_change(limit);
+        (&mut timed as &mut dyn mimop::board::Board).run_until_clock_change(limit);
         assert_eq!(timed.current_tick(), step.current_tick());
         assert_eq!(timed.sys_clk_hz(), step.sys_clk_hz());
         assert!(timed.save_state().unwrap() == step.save_state().unwrap());
@@ -289,7 +289,7 @@ fn clock_boundaries() {
 
 #[test]
 fn timed_cable_after_pll_switch() {
-    use mimop_record::{
+    use mimop::record::{
         input::{Action, At, EthernetInput, InputEvent},
         replay::InputSchedule,
         session::{Session, SessionOptions},

@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Instant;
 
-use mimop_record::signal::{SignalKind, Value};
-use mimop_record::vcd::reader::VcdCapture;
+use mimop::record::signal::{SignalKind, Value};
+use mimop::record::vcd::reader::VcdCapture;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

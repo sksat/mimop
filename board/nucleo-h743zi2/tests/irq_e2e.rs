@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::board::{BoardInput, UartRxAccept};
+use mimop::board::{BoardInput, UartRxAccept};
 #[test]
 fn usart3_beats_systick_by_one_priority_bit() {
     let Some(mut b) = boot("irq") else { return };
@@ -43,4 +43,4 @@ fn memmanage_returns_to_thread() {
     assert_eq!(b.drain_uart_tx(0), b"00000082 24000000\n");
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

@@ -34,7 +34,7 @@
 
 use core::fmt::Write;
 
-use mimop_core::isa_spec::{BitRange, InstructionSpec, OperandKind};
+use mimop::isa_spec::{BitRange, InstructionSpec, OperandKind};
 
 /// Format the bit ranges of one `OperandField` as `[hi:lo]` slices,
 /// joined with `,` (MSB-first).
@@ -176,14 +176,14 @@ pub fn format_spec_family_md<S: 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mimop_core::bus::MockBus;
-    use mimop_core::isa_spec::{Encoding, OperandDef, OperandField, Property, PropertyCheck};
+    use mimop::bus::MockBus;
+    use mimop::isa_spec::{Encoding, OperandDef, OperandField, Property, PropertyCheck};
 
     type S = u32;
 
     fn dummy_setup(_: &mut S, _: &mut MockBus, _: &[u64]) {}
     fn dummy_execute(_: &mut S, _: &mut MockBus) {}
-    fn dummy_check(_: &S, _: &S, _: &[u64]) -> Result<(), mimop_core::isa_spec::PropFailure> {
+    fn dummy_check(_: &S, _: &S, _: &[u64]) -> Result<(), mimop::isa_spec::PropFailure> {
         Ok(())
     }
 

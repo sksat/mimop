@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32_common::ip::eth::{Eth, reg::*};
 fn child<'a>(n: roxmltree::Node<'a, '_>, key: &str) -> Option<&'a str> {
     n.children().find(|c| c.has_tag_name(key))?.text()

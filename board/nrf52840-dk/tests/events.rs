@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::{Board, LedStates},
     board_io::{BoardInput, BoardSignals},
     time::Tick,

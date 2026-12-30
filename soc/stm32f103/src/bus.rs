@@ -23,7 +23,7 @@ use crate::{
     tim::{Tim, TimId, reg as tim_reg},
     usart::{self, Usart, UsartId},
 };
-use mimop_core::{
+use mimop::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
 };
@@ -139,7 +139,7 @@ pub struct Stm32f103Bus {
     pwr: Pwr,
     exti: Exti,
     #[serde(rename = "unsupported")]
-    attention: mimop_core::op_limits::BusAttention,
+    attention: mimop::op_limits::BusAttention,
     now: Tick,
     #[serde(skip)]
     read_generation: u64,
@@ -562,7 +562,7 @@ impl Stm32f103Bus {
         port: PortId,
         pin: usize,
         data: u16,
-        error: mimop_core::fault::UartLineError,
+        error: mimop::fault::UartLineError,
         at: Tick,
     ) -> bool {
         let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
@@ -886,7 +886,7 @@ impl Stm32f103Bus {
         self.attention.pending()
     }
 
-    pub(crate) fn attention_mut(&mut self) -> &mut mimop_core::op_limits::BusAttention {
+    pub(crate) fn attention_mut(&mut self) -> &mut mimop::op_limits::BusAttention {
         &mut self.attention
     }
     pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
@@ -1400,8 +1400,8 @@ impl BusAccessor<()> for Stm32f103Bus {
 
 macro_rules! restore_noop {
     ($($component:ty),+ $(,)?) => {
-        $(impl mimop_core::state::RestoreState for $component {
-            fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> { Ok(()) }
+        $(impl mimop::state::RestoreState for $component {
+            fn validate_restored(&self) -> Result<(), mimop::state::StateError> { Ok(()) }
             fn rebuild_caches(&mut self) {}
         })+
     };
@@ -1409,8 +1409,8 @@ macro_rules! restore_noop {
 
 restore_noop!(Rcc, FlashInterface, Dbgmcu, Afio, Pwr, Exti);
 
-impl mimop_core::state::RestoreState for Stm32f103Bus {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Stm32f103Bus {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         self.dma.validate_restored()?;
         if !self
             .tim
@@ -1433,13 +1433,13 @@ impl mimop_core::state::RestoreState for Stm32f103Bus {
                 .zip(PortId::ALL)
                 .all(|(p, id)| p.valid_saved_state(id))
         {
-            return Err(mimop_core::state::StateError::InvalidState(
+            return Err(mimop::state::StateError::InvalidState(
                 "Stm32f103Bus state".into(),
             ));
         }
         self.usb.host.validate_restored()?;
         if !self.usb.device.valid() {
-            return Err(mimop_core::state::StateError::InvalidState("USB FS".into()));
+            return Err(mimop::state::StateError::InvalidState("USB FS".into()));
         }
         self.devices.validate()?;
         for u in &self.usart {

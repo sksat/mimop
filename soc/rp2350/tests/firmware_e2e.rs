@@ -7,7 +7,7 @@
 //! The test firmware lives in `tests/firmware/*.s` and links via
 //! `minimal.ld` to a flat SRAM region at 0x20000000.
 
-use mimop_core::bus::{BusAccessor, MockBus};
+use mimop::bus::{BusAccessor, MockBus};
 use mimop_rp2350::cpu::execute::execute_one;
 use mimop_rp2350::cpu::state::{CpuState, Registers};
 use object::LittleEndian;

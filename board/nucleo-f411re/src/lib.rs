@@ -1,6 +1,6 @@
 //! Nucleo-F411RE board profile.
 #[cfg(test)]
-use mimop_core::{board::Board as BoardTrait, rtt_poller::RttScanRange};
+use mimop::{board::Board as BoardTrait, rtt_poller::RttScanRange};
 use mimop_stm32f4::{Board, Wiring};
 
 pub struct NucleoF411reWiring;
@@ -45,7 +45,7 @@ mod rtt_tests {
 #[cfg(test)]
 mod mmio_tests {
     use super::*;
-    use mimop_core::board::MmioPolicy;
+    use mimop::board::MmioPolicy;
 
     #[test]
     fn board_forwards_mmio_policy_and_warning_records() {

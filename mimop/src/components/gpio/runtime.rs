@@ -1,6 +1,6 @@
-use crate::gpio::compile::{CompileError, GpioConnectionTable};
-use crate::gpio::component::ComponentType;
-use crate::gpio::graph::GpioWiring;
+use crate::components::gpio::compile::{CompileError, GpioConnectionTable};
+use crate::components::gpio::component::ComponentType;
+use crate::components::gpio::graph::GpioWiring;
 
 /// Per-component dynamic state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,7 +154,7 @@ impl GpioComponents {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gpio::graph::{ComponentInstance, Connection};
+    use crate::components::gpio::graph::{ComponentInstance, Connection};
 
     fn led(label: &str) -> ComponentInstance {
         ComponentInstance {

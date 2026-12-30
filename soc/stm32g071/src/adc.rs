@@ -39,7 +39,7 @@ const EOC: u32 = 1 << 2;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Adc {
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     regs: [u32; CCR + 1],
     voltages: [Option<u32>; 19],
     regulator_ready: u64,

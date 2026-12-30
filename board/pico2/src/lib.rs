@@ -1,5 +1,5 @@
 //! pico2 board profile.
-pub use mimop_core::time::Tick;
+pub use mimop::time::Tick;
 pub use mimop_rp2350 as rp2350;
 pub use rp2350::board::DEFAULT_VARIANT;
 use rp2350::{Board, Wiring};
@@ -11,7 +11,7 @@ impl Wiring for Pico2Wiring {
     type Adc = [Option<u32>; 4];
 }
 #[cfg(test)]
-use mimop_core::board::Board as BoardTrait;
+use mimop::board::Board as BoardTrait;
 #[cfg(test)]
 use rp2350::system::ArchSel;
 

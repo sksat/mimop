@@ -1,6 +1,6 @@
 //! STM32F103 architectural state; the payload schema version is tracked separately.
 use crate::{bus::Stm32f103Bus, cpu::CpuState, scs::Scs, sleep::SleepState};
-use mimop_core::{
+use mimop::{
     board::FaultPolicy,
     op_limits::{OpLimitPolicy, OpLimitState},
     time::Tick,
@@ -11,7 +11,7 @@ pub const STM32F103_STATE_SCHEMA_VERSION: u32 = 14;
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32f103State {
     pub(crate) cpu: CpuState,
-    pub(crate) lenient_mmio: Option<mimop_core::lenient_mmio::LenientMmioState>,
+    pub(crate) lenient_mmio: Option<mimop::lenient_mmio::LenientMmioState>,
     pub(crate) bus: Stm32f103Bus,
     pub(crate) scs: Scs,
     pub(crate) tick: Tick,
@@ -24,8 +24,8 @@ pub struct Stm32f103State {
     pub(crate) op_limit_warnings: OpLimitState,
 }
 
-impl mimop_core::state::RestoreState for Stm32f103State {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Stm32f103State {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         self.bus.validate_restored()?;
         mimop_cortex_m::v7m::system::validate_nvic(&self.scs)?;
         mimop_cortex_m::v7m::system::validate_monitor(&self.cpu)
@@ -38,10 +38,10 @@ impl mimop_core::state::RestoreState for Stm32f103State {
 
 #[cfg(test)]
 mod lenient_state_tests {
-    use mimop_core::lenient_mmio::{
+    use mimop::lenient_mmio::{
         LenientMmioState, LenientMmioWarningState, MmioAccessDirection, MmioPolicy,
     };
-    use mimop_core::state::{SaveState, StateError, StateMeta, encode_state};
+    use mimop::state::{SaveState, StateError, StateMeta, encode_state};
 
     #[test]
     fn corrupt_lenient_records_leave_target_unchanged() {

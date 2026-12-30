@@ -7,10 +7,10 @@
 pub mod state;
 
 use crate::system::Atmega328pSystem;
-use mimop_core::board::{
+use mimop::board::{
     Board as BoardTrait, GpioSnapshot, LedStates, LoadResult, MmioPolicy, UartRxAccept,
 };
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 /// Arduino UNO D13 LED pin: PB5 = linear pin 5.
 #[cfg(test)]
@@ -38,7 +38,7 @@ type ArduinoUno = Board<TestWiring>;
 pub struct Board<W> {
     wiring: std::marker::PhantomData<W>,
     system: Atmega328pSystem,
-    host_drive: mimop_core::board_io::GpioDrive,
+    host_drive: mimop::board_io::GpioDrive,
     host_adc: [Option<u32>; 6],
     firmware_fingerprint: Option<[u8; 32]>,
     mmio_policy: MmioPolicy,
@@ -59,7 +59,7 @@ impl<W: Wiring> Board<W> {
         let mut board = Self {
             wiring: std::marker::PhantomData,
             system: Atmega328pSystem::new(),
-            host_drive: mimop_core::board_io::GpioDrive::default(),
+            host_drive: mimop::board_io::GpioDrive::default(),
             host_adc: [None; 6],
             firmware_fingerprint: None,
             mmio_policy: MmioPolicy::Strict,
@@ -112,11 +112,11 @@ impl<W: Wiring> Default for Board<W> {
     }
 }
 
-impl<W: Wiring> mimop_core::board::BoardDebug for Board<W> {
-    fn cpu_registers(&self) -> Box<dyn mimop_core::board::Registers> {
+impl<W: Wiring> mimop::board::BoardDebug for Board<W> {
+    fn cpu_registers(&self) -> Box<dyn mimop::board::Registers> {
         Box::new(self.system.cpu.clone())
     }
-    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
+    fn read_memory(&self, addr: u64, width: mimop::assert_dsl::MemWidth) -> Option<u64> {
         self.system.read_memory_u64(addr, width)
     }
 }
@@ -126,7 +126,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
         self.host_adc = [None; 6];
         self.apply_host_drive();
         let (segments_loaded, bytes_loaded) = self.system.load_elf(data)?;
-        self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
+        self.firmware_fingerprint = Some(mimop::state::firmware_fingerprint(data));
         W::connect(self);
         Ok(LoadResult {
             segments_loaded,
@@ -141,7 +141,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
 
     fn step_one_observed(
         &mut self,
-        obs: &mut dyn mimop_core::exec_observe::ExecObserver,
+        obs: &mut dyn mimop::exec_observe::ExecObserver,
     ) -> Result<bool, String> {
         Ok(self.system.step_one_observed(obs).is_some())
     }
@@ -189,7 +189,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
             self.host_adc = [None; 6];
             self.apply_host_drive();
             let bytes_loaded = load_ihex(&mut self.system, data)?;
-            self.firmware_fingerprint = Some(mimop_core::state::firmware_fingerprint(data));
+            self.firmware_fingerprint = Some(mimop::state::firmware_fingerprint(data));
             W::connect(self);
             Ok(LoadResult {
                 segments_loaded: 1,
@@ -244,7 +244,7 @@ fn load_ihex(sys: &mut Atmega328pSystem, data: &[u8]) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mimop_core::board_io::{BoardInput, BoardSignals};
+    use mimop::board_io::{BoardInput, BoardSignals};
 
     /// UCSR0B (0xC1) bit 4 = RXEN0.
     fn enable_rx(sys: &mut ArduinoUno) {
@@ -337,7 +337,7 @@ mod tests {
 
     #[test]
     fn lenient_mmio_is_accepted_as_the_existing_io_register_behaviour() {
-        use mimop_core::board::MmioPolicy;
+        use mimop::board::MmioPolicy;
 
         let mut sys = ArduinoUno::new();
         assert_eq!(sys.mmio_policy(), Some(MmioPolicy::Strict));
@@ -407,7 +407,7 @@ mod tests {
 #[cfg(test)]
 mod board_io_contract_tests {
     use super::*;
-    use mimop_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
+    use mimop::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
 
     #[test]
     fn host_drive_and_release_are_sampled_and_reported() {
@@ -451,7 +451,7 @@ mod board_io_contract_tests {
     }
 }
 
-impl<W: Wiring> mimop_core::board_io::BoardInput for Board<W> {
+impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if index == 0 {
             self.system.push_uart_rx(byte);
@@ -469,7 +469,7 @@ impl<W: Wiring> mimop_core::board_io::BoardInput for Board<W> {
         &mut self,
         index: u8,
         byte: u8,
-        error: mimop_core::fault::UartLineError,
+        error: mimop::fault::UartLineError,
     ) -> UartRxAccept {
         if index == 0 {
             self.system.push_uart_rx_error_timed(byte, error)
@@ -487,16 +487,16 @@ impl<W: Wiring> mimop_core::board_io::BoardInput for Board<W> {
         }
     }
 
-    fn fault_capabilities(&self) -> mimop_core::fault::FaultCapabilities {
-        use mimop_core::fault::UartLineError::{Break, Framing, Parity};
-        mimop_core::fault::FaultCapabilities {
-            registers: vec![(0, mimop_core::fault::avr_register_names())],
-            flash: vec![mimop_core::fault::MemRegion {
+    fn fault_capabilities(&self) -> mimop::fault::FaultCapabilities {
+        use mimop::fault::UartLineError::{Break, Framing, Parity};
+        mimop::fault::FaultCapabilities {
+            registers: vec![(0, mimop::fault::avr_register_names())],
+            flash: vec![mimop::fault::MemRegion {
                 name: "FLASH".into(),
                 base: 0,
                 len: crate::system::FLASH_SIZE as u64,
             }],
-            sram: vec![mimop_core::fault::MemRegion {
+            sram: vec![mimop::fault::MemRegion {
                 name: "SRAM".into(),
                 base: crate::bus::Atmega328pBus::SRAM_FAULT_BASE,
                 len: crate::bus::Atmega328pBus::SRAM_FAULT_LEN,
@@ -508,30 +508,30 @@ impl<W: Wiring> mimop_core::board_io::BoardInput for Board<W> {
     }
     fn inject_fault(
         &mut self,
-        fault: &mimop_core::fault::Fault,
-    ) -> Result<(), mimop_core::board_io::InputError> {
+        fault: &mimop::fault::Fault,
+    ) -> Result<(), mimop::board_io::InputError> {
         match fault {
-            mimop_core::fault::Fault::RegXor { core, reg, xor } => {
+            mimop::fault::Fault::RegXor { core, reg, xor } => {
                 self.system.inject_reg_xor(*core, reg, *xor)
             }
-            mimop_core::fault::Fault::FlashXor { addr, xor } => {
+            mimop::fault::Fault::FlashXor { addr, xor } => {
                 self.system.inject_flash_xor(*addr, *xor)
             }
-            mimop_core::fault::Fault::SramXor { addr, xor } => {
+            mimop::fault::Fault::SramXor { addr, xor } => {
                 self.system.bus.inject_sram_xor(*addr, *xor)
             }
-            mimop_core::fault::Fault::WatchdogReset => {
+            mimop::fault::Fault::WatchdogReset => {
                 self.system.wdt_system_reset();
                 Ok(())
             }
-            _ => Err(mimop_core::board_io::InputError::Unsupported(
+            _ => Err(mimop::board_io::InputError::Unsupported(
                 fault.kind_name().into(),
             )),
         }
     }
 
-    fn input_capabilities(&self) -> mimop_core::board_io::InputCapabilities {
-        mimop_core::board_io::InputCapabilities {
+    fn input_capabilities(&self) -> mimop::board_io::InputCapabilities {
+        mimop::board_io::InputCapabilities {
             gpio_drive_mask: (1u64 << 23) - 1,
             buttons: Vec::new(),
             adc_channels: 0b11_1111,
@@ -545,9 +545,9 @@ impl<W: Wiring> mimop_core::board_io::BoardInput for Board<W> {
         &mut self,
         pin: u8,
         level: Option<bool>,
-    ) -> Result<(), mimop_core::board_io::InputError> {
+    ) -> Result<(), mimop::board_io::InputError> {
         if pin >= 23 {
-            return Err(mimop_core::board_io::InputError::InvalidArgument(format!(
+            return Err(mimop::board_io::InputError::InvalidArgument(format!(
                 "GPIO {pin}"
             )));
         }
@@ -569,7 +569,7 @@ impl<W: Wiring> mimop_core::board_io::BoardInput for Board<W> {
         self.apply_host_drive();
         Ok(())
     }
-    fn reset(&mut self) -> Result<(), mimop_core::board_io::InputError> {
+    fn reset(&mut self) -> Result<(), mimop::board_io::InputError> {
         self.system.external_reset();
         Ok(())
     }
@@ -577,9 +577,9 @@ impl<W: Wiring> mimop_core::board_io::BoardInput for Board<W> {
         &mut self,
         channel: u8,
         volts: f64,
-    ) -> Result<(), mimop_core::board_io::InputError> {
+    ) -> Result<(), mimop::board_io::InputError> {
         if channel > 5 || !volts.is_finite() || volts < 0.0 || volts > u32::MAX as f64 / 1000.0 {
-            return Err(mimop_core::board_io::InputError::InvalidArgument(format!(
+            return Err(mimop::board_io::InputError::InvalidArgument(format!(
                 "ADC {channel} voltage {volts}"
             )));
         }
@@ -590,7 +590,7 @@ impl<W: Wiring> mimop_core::board_io::BoardInput for Board<W> {
     }
 }
 
-impl<W: Wiring> mimop_core::board_io::BoardSignals for Board<W> {
+impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
     fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
         match index {
             0 => self.system.usart0.drain_tx(),
@@ -617,24 +617,24 @@ impl<W: Wiring> mimop_core::board_io::BoardSignals for Board<W> {
                 | (u64::from(gpio.portd.read_pin()) << 15),
         )
     }
-    fn external_gpio_drive(&self) -> mimop_core::board_io::GpioDrive {
+    fn external_gpio_drive(&self) -> mimop::board_io::GpioDrive {
         self.host_drive
     }
     fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
         self.host_adc.get(channel as usize).copied().flatten()
     }
-    fn uart_tx_line_config(&self, port: u8) -> Option<mimop_core::board_io::UartLineConfig> {
+    fn uart_tx_line_config(&self, port: u8) -> Option<mimop::board_io::UartLineConfig> {
         (port == 0)
             .then(|| self.system.usart0.tx_line_config())
             .flatten()
     }
-    fn uart_rx_line_config(&self, port: u8) -> Option<mimop_core::board_io::UartLineConfig> {
+    fn uart_rx_line_config(&self, port: u8) -> Option<mimop::board_io::UartLineConfig> {
         (port == 0)
             .then(|| self.system.usart0.rx_line_config())
             .flatten()
     }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
-        if let Some(pin) = mimop_core::board_io::default_pin_by_name(name) {
+        if let Some(pin) = mimop::board_io::default_pin_by_name(name) {
             return (pin < 23).then_some(pin);
         }
         let n = name.trim().to_ascii_lowercase();
@@ -672,8 +672,8 @@ impl<W: Wiring> mimop_core::board_io::BoardSignals for Board<W> {
 #[cfg(test)]
 mod board_io_detail_tests {
     use super::*;
-    use mimop_core::board::Board as BoardTrait;
-    use mimop_core::board_io::{BoardInput, BoardSignals, UartParity};
+    use mimop::board::Board as BoardTrait;
+    use mimop::board_io::{BoardInput, BoardSignals, UartParity};
 
     #[test]
     fn firmware_samples_host_input_on_next_instruction() {
@@ -755,7 +755,7 @@ mod board_io_detail_tests {
         assert!(board.input_capabilities().buttons.is_empty());
         assert!(matches!(
             board.set_button("bootsel", true),
-            Err(mimop_core::board_io::InputError::Unsupported(_))
+            Err(mimop::board_io::InputError::Unsupported(_))
         ));
     }
 
@@ -772,11 +772,11 @@ mod board_io_detail_tests {
         assert_eq!(board.soc().adc.observable_result(), 1023);
         assert!(matches!(
             board.set_adc_voltage(6, 1.0),
-            Err(mimop_core::board_io::InputError::InvalidArgument(_))
+            Err(mimop::board_io::InputError::InvalidArgument(_))
         ));
         assert!(matches!(
             board.set_adc_voltage(0, f64::INFINITY),
-            Err(mimop_core::board_io::InputError::InvalidArgument(_))
+            Err(mimop::board_io::InputError::InvalidArgument(_))
         ));
     }
 }

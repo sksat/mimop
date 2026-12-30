@@ -1,4 +1,4 @@
-use mimop_core::bus::BusAccessor;
+use mimop::bus::BusAccessor;
 use mimop_stm32f103::{bus::Stm32f103Bus, gpio::PortId::*, memory_map::*};
 #[test]
 fn mux_rebases_and_edges_latch() {

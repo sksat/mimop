@@ -1201,12 +1201,12 @@ pub fn apply_side_set(config: &SmConfig, instr: &PioInstruction, gpio_pending: &
 // Tests
 // ---------------------------------------------------------------------------
 
-impl mimop_core::state::RestoreState for PioFifo {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for PioFifo {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(mimop_core::state::StateError::InvalidState(
+            Err(mimop::state::StateError::InvalidState(
                 "PioFifo state".into(),
             ))
         }

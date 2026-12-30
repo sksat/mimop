@@ -1,6 +1,6 @@
 //! Full-speed device mode, slave FIFO interface (RM0383 §22.16,
 //! RM0390 §31.15, RM0351 §47.15).
-use mimop_core::usb::{Answer, Kind, Packet, Pid, Token, UsbDevicePort};
+use mimop::usb::{Answer, Kind, Packet, Pid, Token, UsbDevicePort};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 mod registers;

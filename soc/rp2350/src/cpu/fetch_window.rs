@@ -16,7 +16,7 @@
 //! execute-permitted memory and are masked away. Otherwise the two-halfword
 //! path runs, keeping the second halfword's fault and address.
 
-use mimop_core::bus::BusAccessor;
+use mimop::bus::BusAccessor;
 use mimop_rp_common::bus::SimpleBus;
 use mimop_rp_common::memory::FlatMemory;
 

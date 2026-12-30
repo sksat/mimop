@@ -1,11 +1,11 @@
-use mimop_core::board::{Board, LedStates};
-use mimop_core::board_io::{BoardInput, BoardSignals};
-use mimop_core::bus::BusAccessor;
+use mimop::board::{Board, LedStates};
+use mimop::board_io::{BoardInput, BoardSignals};
+use mimop::bus::BusAccessor;
 use mimop_nucleo_h743zi2::NucleoH743zi2;
 
 #[test]
 fn observed_step_matches_plain_step_and_reports_retirement() {
-    use mimop_core::exec_observe::{ExecEvent, RecordingObserver};
+    use mimop::exec_observe::{ExecEvent, RecordingObserver};
     let mut image = vec![0xff; 0x100];
     image[..4].copy_from_slice(&0x2000_9000u32.to_le_bytes());
     image[4..8].copy_from_slice(&0x0800_0041u32.to_le_bytes());
@@ -70,8 +70,8 @@ fn fixed_wiring() {
 
 #[test]
 fn vcp_requires_af7_at_frame_completion() {
-    use mimop_core::board::UartRxAccept;
-    use mimop_core::time::Tick;
+    use mimop::board::UartRxAccept;
+    use mimop::time::Tick;
     let mut b = NucleoH743zi2::new();
     let s = b.soc_mut();
     s.bus_mut()
@@ -98,7 +98,7 @@ fn vcp_requires_af7_at_frame_completion() {
 
 #[test]
 fn fault_capabilities_cover_the_same_ram_windows_as_injection() {
-    use mimop_core::fault::Fault;
+    use mimop::fault::Fault;
     let mut b = NucleoH743zi2::new();
     let caps = b.fault_capabilities();
     for addr in [
@@ -122,7 +122,7 @@ fn fitted_lse_crystal() {
 
 #[test]
 fn rtt_prefers_dtcm_then_scans_sram_and_updates_the_ring() {
-    use mimop_core::rtt_poller::{RttPoller, RttPollerConfig};
+    use mimop::rtt_poller::{RttPoller, RttPollerConfig};
     for (addr, dtcm) in [
         (0x2407_ff00, false),
         (0x2407_ff00, true),
@@ -141,7 +141,7 @@ fn rtt_prefers_dtcm_then_scans_sram_and_updates_the_ring() {
                 continue;
             }
             let ring: u32 = cb + 64;
-            let mut header = mimop_core::rtt::RTT_ID.to_vec();
+            let mut header = mimop::rtt::RTT_ID.to_vec();
             for word in [1, 0, 0, ring, 8, 1, 0, 0] {
                 header.extend(word.to_le_bytes());
             }
@@ -160,7 +160,7 @@ fn rtt_prefers_dtcm_then_scans_sram_and_updates_the_ring() {
 
 #[test]
 fn attached_devices_round_trip() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     use mimop_stm32h743::{
         gpio::PortId,
         i2c::{I2cComponent, I2cId},

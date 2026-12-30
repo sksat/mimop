@@ -8,8 +8,8 @@ use gdbstub::target::ext::base::multithread::{
     MultiThreadSingleStepOps,
 };
 use gdbstub::target::{Target, TargetError, TargetResult};
-use mimop_core::debug::{BreakpointId, CoreId, DebugTarget};
-use mimop_core::time::Tick;
+use mimop::debug::{BreakpointId, CoreId, DebugTarget};
+use mimop::time::Tick;
 
 use super::*;
 use gdbstub::{conn::ConnectionExt, stub::run_blocking};
@@ -89,16 +89,16 @@ impl<T: GdbDebuggee> GdbTarget<T> {
             if self.resume_actions.get(&core).copied() == Some(ResumeAction::Step) {
                 let reason = self.sys.single_step(core);
                 return match reason {
-                    mimop_core::debug::StopReason::SingleStep => {
+                    mimop::debug::StopReason::SingleStep => {
                         RunEvent::Stop(MultiThreadStopReason::DoneStep)
                     }
-                    mimop_core::debug::StopReason::Breakpoint(_) => {
+                    mimop::debug::StopReason::Breakpoint(_) => {
                         Self::firmware_trap(core_to_tid(core))
                     }
-                    mimop_core::debug::StopReason::Error(_) => {
+                    mimop::debug::StopReason::Error(_) => {
                         RunEvent::Stop(MultiThreadStopReason::Terminated(Signal::SIGILL))
                     }
-                    mimop_core::debug::StopReason::HaltRequest => {
+                    mimop::debug::StopReason::HaltRequest => {
                         RunEvent::Stop(MultiThreadStopReason::Signal(Signal::SIGINT))
                     }
                 };
@@ -114,7 +114,7 @@ impl<T: GdbDebuggee> GdbTarget<T> {
             let reason = self.sys.run_until_stop(batch_end);
 
             match &reason {
-                mimop_core::debug::StopReason::Breakpoint(addr) => {
+                mimop::debug::StopReason::Breakpoint(addr) => {
                     // Identify which core hit the breakpoint by checking
                     // which core's PC matches AND is now debug-halted.
                     let tid = if DebugTarget::is_halted(&self.sys, 0)
@@ -130,10 +130,10 @@ impl<T: GdbDebuggee> GdbTarget<T> {
                         Self::firmware_trap(tid)
                     };
                 }
-                mimop_core::debug::StopReason::Error(_) => {
+                mimop::debug::StopReason::Error(_) => {
                     return RunEvent::Stop(MultiThreadStopReason::Terminated(Signal::SIGILL));
                 }
-                mimop_core::debug::StopReason::HaltRequest => {
+                mimop::debug::StopReason::HaltRequest => {
                     // All cores stopped by debug halt?
                     let all_halted =
                         (0..self.sys.core_count()).all(|c| DebugTarget::is_halted(&self.sys, c));
@@ -142,7 +142,7 @@ impl<T: GdbDebuggee> GdbTarget<T> {
                     }
                     // Otherwise: tick limit reached, keep running
                 }
-                mimop_core::debug::StopReason::SingleStep => {
+                mimop::debug::StopReason::SingleStep => {
                     return RunEvent::Stop(MultiThreadStopReason::DoneStep);
                 }
             }

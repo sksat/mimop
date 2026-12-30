@@ -239,7 +239,7 @@ fn pico_bootsel_press_and_release() {
 
 #[test]
 fn usb_port_drives_vbus_and_survives_state_restore() {
-    use mimop_core::{board_io::BoardInput, state::SaveState};
+    use mimop::{board_io::BoardInput, state::SaveState};
     let mut board = Pico::new();
     let usb = board.usb().unwrap();
     usb.set_cable(true);

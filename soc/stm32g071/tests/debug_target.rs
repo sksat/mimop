@@ -1,6 +1,6 @@
 mod common;
 use common::program;
-use mimop_core::debug::DebugTarget;
+use mimop::debug::DebugTarget;
 const PC: u32 = 0x08000100;
 const FLASH_END: u32 = 0x0801ffff;
 #[path = "../../tests/debug_contract.rs"]

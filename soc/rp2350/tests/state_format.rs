@@ -1,4 +1,4 @@
-use mimop_core::state::{SaveState, firmware_fingerprint, state_payload_bytes};
+use mimop::state::{SaveState, firmware_fingerprint, state_payload_bytes};
 use mimop_rp2350::system::Rp2350System;
 
 #[test]
@@ -26,7 +26,7 @@ fn exercised_payload_hash() {
         cpu.reg.set_pc(base);
         cpu.reg.set_sp_main(0x2008_0000);
     }
-    system.run_until(mimop_core::time::Tick(100));
+    system.run_until(mimop::time::Tick(100));
     system.signal_event(0);
     let bytes = system.save_state().unwrap();
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
@@ -43,7 +43,7 @@ fn exercised_payload_hash() {
 fn lenient_payload_hash() {
     assert_eq!(mimop_rp2350::state::RP2350_STATE_SCHEMA_VERSION, 16);
     let mut system = Rp2350System::new();
-    system.set_mmio_policy(mimop_core::board::MmioPolicy::Lenient);
+    system.set_mmio_policy(mimop::board::MmioPolicy::Lenient);
     system
         .bus
         .sram_mut()

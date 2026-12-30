@@ -1,5 +1,5 @@
-use mimop_core::board::OpLimitPolicy;
-use mimop_core::state::{SaveState, firmware_fingerprint, state_payload_bytes};
+use mimop::board::OpLimitPolicy;
+use mimop::state::{SaveState, firmware_fingerprint, state_payload_bytes};
 use mimop_stm32h743::system::Stm32h743System;
 
 #[test]
@@ -27,7 +27,7 @@ fn exercised_payload_hash() {
     flash[0x40..0x42].copy_from_slice(&0xe7feu16.to_le_bytes());
     system.bus_mut().load_flash(0, &flash);
     system.reset().unwrap();
-    system.run_until(mimop_core::time::Tick(100));
+    system.run_until(mimop::time::Tick(100));
     let bytes = system.save_state().unwrap();
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
@@ -41,7 +41,7 @@ fn exercised_payload_hash() {
 
 #[test]
 fn rejects_schema_thirteen_before_decoding_payload() {
-    use mimop_core::state::{StateError, StateMeta, encode_state};
+    use mimop::state::{StateError, StateMeta, encode_state};
     let bytes = encode_state(
         StateMeta {
             id: "mimop-stm32h743",
@@ -91,7 +91,7 @@ fn rejects_other_part_atomically() {
     let mut b = Stm32h743System::with_part(mimop_stm32h743::Part::H753, None);
     let first = a.save_state().unwrap();
     let second = b.save_state().unwrap();
-    use mimop_core::state::{peek_state_header, variant_bytes};
+    use mimop::state::{peek_state_header, variant_bytes};
     assert_eq!(
         peek_state_header(&second).unwrap().variant,
         variant_bytes(&mimop_stm32h743::Part::H753).unwrap()

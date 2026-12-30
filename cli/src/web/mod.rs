@@ -7,7 +7,7 @@ use crate::{
     pace::Speed,
     run::{CliBoard, RunArgs},
 };
-use mimop_record::{
+use mimop::record::{
     input::{Action, Level, PinRef, UsbInput},
     session::{HOST_SOURCE, Session},
 };

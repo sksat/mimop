@@ -1,11 +1,11 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use mimop_core::board::Board;
-use mimop_core::board_io::BoardInput;
-use mimop_core::defmt_bridge::DefmtDecoder;
-use mimop_core::rtt_poller::{RttPoller, RttPollerConfig};
-use mimop_core::time::Tick;
+use mimop::board::Board;
+use mimop::board_io::BoardInput;
+use mimop::defmt_bridge::DefmtDecoder;
+use mimop::rtt_poller::{RttPoller, RttPollerConfig};
+use mimop::time::Tick;
 use mimop_nucleo_f411re::NucleoF411re;
 use mimop_stm32f4::gpio::PortId;
 use mimop_testkit::firmware::{

@@ -2,8 +2,8 @@
 
 use proptest::prelude::*;
 
+use mimop::bus::BusAccessor;
 use mimop_atmega328p::bus::{Atmega328pBus, AvrBusCtx};
-use mimop_core::bus::BusAccessor;
 
 const CTX: AvrBusCtx = AvrBusCtx;
 

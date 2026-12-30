@@ -27,8 +27,8 @@
 //! - Multi-word instructions. ADD is 1 word (16 bits).
 //! - Skip semantics. ADD never sets `skip_next`.
 
-pub(super) use mimop_core::bus::{BusAccessor, MockBus};
-pub(super) use mimop_core::isa_spec::{
+pub(super) use mimop::bus::{BusAccessor, MockBus};
+pub(super) use mimop::isa_spec::{
     BitRange, Encoding, InstructionSpec, OperandDef, OperandField, OperandKind, PropFailure,
     Property, PropertyCheck,
     bv::{add_with_carry_u8, half_borrow_sub_u8, half_carry_add_u8, nz_u8, sub_with_borrow_u8},
@@ -154,7 +154,7 @@ impl Default for AvrTestState {
 
 // CpuSnapshot impl for PropertyCheck evaluation (runner-only)
 
-impl mimop_core::isa_spec::CpuSnapshot for AvrTestState {
+impl mimop::isa_spec::CpuSnapshot for AvrTestState {
     fn pc_byte_addr(&self) -> u64 {
         self.cpu.pc as u64 * 2
     }

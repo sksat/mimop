@@ -1,4 +1,4 @@
-use mimop_core::{board::Board as BoardTrait, state::SaveState, time::Tick};
+use mimop::{board::Board as BoardTrait, state::SaveState, time::Tick};
 use mimop_nucleo_h743zi2::NucleoH743zi2 as Board;
 use mimop_stm32h743::{
     gpio::{PortId, reg},
@@ -173,7 +173,7 @@ fn blinky_timer() {
 
 #[test]
 fn exti_interrupt() {
-    use mimop_core::board_io::BoardInput;
+    use mimop::board_io::BoardInput;
     let Some(f) = firmware() else { return };
     let mut b = boot(&f.exti_interrupt);
     // A jumper from B1 (PC13) to the example's second input (PC5).
@@ -605,7 +605,7 @@ fn flash() {
         )
     );
     b.soc_mut()
-        .set_op_limit_policy(mimop_core::board::OpLimitPolicy::Strict);
+        .set_op_limit_policy(mimop::board::OpLimitPolicy::Strict);
     let start = b.current_tick().0;
     // DS12110 Table 140, x64. HAL erases each sector separately at 50 MHz.
     let sector = 50 * 1_000_000;
@@ -648,7 +648,7 @@ fn flash() {
 
 #[test]
 fn adc_step_equivalence() {
-    use mimop_core::board_io::BoardInput;
+    use mimop::board_io::BoardInput;
     let Some(f) = firmware() else { return };
     let mut fast = boot(&f.adc);
     fast.set_adc_voltage(10, 1.65).unwrap();
@@ -669,7 +669,7 @@ fn adc_step_equivalence() {
 
 #[test]
 fn adc_readings() {
-    use mimop_core::board_io::BoardInput;
+    use mimop::board_io::BoardInput;
     let Some(f) = firmware() else { return };
     const ADC1: u32 = 0x4002_2000;
     const ADC2: u32 = ADC1 + 0x100;
@@ -705,7 +705,7 @@ fn adc_readings() {
 
 #[test]
 fn adc_dma() {
-    use mimop_core::board_io::BoardInput;
+    use mimop::board_io::BoardInput;
     let Some(f) = firmware() else { return };
     let mut b = boot(&f.adc_dma);
     b.set_adc_voltage(10, 1.65).unwrap();
@@ -722,4 +722,4 @@ fn adc_dma() {
     }
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

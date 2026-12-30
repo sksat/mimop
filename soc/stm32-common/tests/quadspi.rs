@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32_common::ip::quadspi::{QuadSpi, Wire, reg::*};
 #[derive(Default, Debug, PartialEq)]
 struct Trace(Vec<(u32, u8, u8)>);

@@ -5,7 +5,7 @@ pub mod af;
 mod axi;
 pub mod bus;
 mod dac;
-pub use mimop_components::bus_wiring::PinWiring;
+pub use mimop::components::bus_wiring::PinWiring;
 pub mod chip;
 pub mod cpu;
 pub mod cpu_bus;

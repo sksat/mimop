@@ -1,13 +1,13 @@
 //! Board selection, configuration and execution for native and WebAssembly hosts.
 
 use super::boot_config::{BootRomInfo, SessionConfig, WebBootRom, stepping_name};
+use mimop::board::{Board as BoardTrait, LedStates, MmioPolicy, UartRxAccept};
+use mimop::record::input::{Action, At, InputEvent, InputScript, UsbInput};
 use mimop_arduino_uno::ArduinoUno;
 use mimop_blue_pill::BluePill;
-use mimop_core::board::{Board as BoardTrait, LedStates, MmioPolicy, UartRxAccept};
-use mimop_record::input::{Action, At, InputEvent, InputScript, UsbInput};
 
-pub fn usb_state_json(host: &dyn mimop_core::usb::UsbHost) -> String {
-    use mimop_core::usb::Status::*;
+pub fn usb_state_json(host: &dyn mimop::usb::UsbHost) -> String {
+    use mimop::usb::Status::*;
     let status = match host.status() {
         Detached => "detached",
         Debounce | Reset | Enumerating => "enumerating",
@@ -22,13 +22,14 @@ pub fn usb_state_json(host: &dyn mimop_core::usb::UsbHost) -> String {
     )
 }
 
-use mimop_components::component::{ComponentSpec, attach_components};
 #[cfg(doc)]
-use mimop_core::board_io::BoardSignals;
-use mimop_core::bus_component::MAX_BUS_COMPONENTS;
-use mimop_core::defmt_bridge::DefmtDecoder;
-use mimop_core::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
-use mimop_core::state::{StateCodec, firmware_fingerprint, peek_state_header};
+use mimop::board_io::BoardSignals;
+use mimop::bus_component::MAX_BUS_COMPONENTS;
+use mimop::components::component::{ComponentSpec, attach_components};
+use mimop::defmt_bridge::DefmtDecoder;
+use mimop::record::session::FrameTap;
+use mimop::rtt_poller::{RttCapability, RttMemory, RttPoller, RttPollerConfig, RttScanRange};
+use mimop::state::{StateCodec, firmware_fingerprint, peek_state_header};
 use mimop_nrf52840_dk::Nrf52840Dk;
 use mimop_nucleo_f411re::NucleoF411re;
 use mimop_nucleo_f446re::NucleoF446re;
@@ -38,7 +39,6 @@ use mimop_nucleo_h753zi::NucleoH753zi;
 use mimop_nucleo_l476rg::NucleoL476rg;
 use mimop_pico::Pico;
 use mimop_pico2::Pico2;
-use mimop_record::session::FrameTap;
 use mimop_rp_common::errata::{ChipVariant, ErrataConfig};
 use mimop_xiao_ch32x035::XiaoCh32x035;
 use mimop_xiao_nrf52840::XiaoNrf52840;
@@ -175,7 +175,7 @@ impl UartRxPushSummary {
 
 type FrameStamp = (u64, bool, bool);
 fn changed_frame(
-    f: &mimop_core::board_io::Framebuffer<'_>,
+    f: &mimop::board_io::Framebuffer<'_>,
     last: &mut Option<FrameStamp>,
 ) -> Option<Vec<u8>> {
     let stamp = (f.frame_counter, f.display_on, f.backlight);
@@ -342,7 +342,7 @@ impl Emulator {
         save_controls(&self.config.components, state)
     }
 
-    fn checked_state_header(&self, bytes: &[u8]) -> Result<mimop_core::state::StateHeader, String> {
+    fn checked_state_header(&self, bytes: &[u8]) -> Result<mimop::state::StateHeader, String> {
         if bytes.len() > MAX_WEB_STATE_BYTES {
             return Err("web state exceeds 8 MiB limit".into());
         }
@@ -705,7 +705,7 @@ impl Emulator {
         }
         .to_jsonl()
     }
-    pub fn ethernet(&mut self) -> Option<&mut dyn mimop_core::ethernet::EthernetHost> {
+    pub fn ethernet(&mut self) -> Option<&mut dyn mimop::ethernet::EthernetHost> {
         self.board.ethernet()
     }
 
@@ -736,7 +736,7 @@ impl Emulator {
             .map_err(|e| e.to_string())
     }
 
-    pub fn take_frames(&mut self) -> Vec<mimop_record::session::CableFrame> {
+    pub fn take_frames(&mut self) -> Vec<mimop::record::session::CableFrame> {
         self.tap
             .as_mut()
             .map(|tap| tap.take(self.board.as_mut()))
@@ -821,7 +821,7 @@ impl Emulator {
     }
 
     pub fn run_slice(&mut self, max_ticks: u64) {
-        let limit = mimop_core::time::Tick(self.current_tick() + max_ticks);
+        let limit = mimop::time::Tick(self.current_tick() + max_ticks);
         if let Some(tap) = &mut self.tap {
             tap.run(self.board.as_mut(), limit);
         } else {
@@ -851,7 +851,7 @@ impl Emulator {
     /// [`Self::push_uart_rx`], so a host that can send on a port can
     /// also receive from it. The port index is the same one both
     /// directions use ([`BoardSignals::drain_uart_tx`] /
-    /// [`mimop_core::board_io::BoardInput::push_uart_rx`]): RP2040 / RP2350 boards expose
+    /// [`mimop::board_io::BoardInput::push_uart_rx`]): RP2040 / RP2350 boards expose
     /// `0` (UART0) and `1` (UART1); Arduino UNO exposes only `0`
     /// (USART0). Unknown ports yield an empty buffer at the board level
     /// rather than panicking, so a host may drain blindly.
@@ -863,7 +863,7 @@ impl Emulator {
     ///
     /// Generalised over `port` so the frontend can drive UART1 (and
     /// future ports) as well as UART0. The port index matches
-    /// [`mimop_core::board_io::BoardInput::push_uart_rx`] and the same board's
+    /// [`mimop::board_io::BoardInput::push_uart_rx`] and the same board's
     /// [`BoardSignals::drain_uart_tx`]: RP2040 / RP2350 boards accept
     /// `0` (UART0) and `1` (UART1); Arduino UNO accepts only `0`
     /// (USART0). Unknown ports are silently ignored at the board level —
@@ -1258,7 +1258,7 @@ mod tests {
             ("spi-regs,sck=PB3,miso=PB4,mosi=PB5".into(), "ambiguous"),
             ("24c02,scl=PB8,sda=PZ9".into(), "unknown or unbonded pin"),
             (
-                format!("{EEPROM}\n").repeat(mimop_core::bus_component::MAX_BUS_COMPONENTS + 1),
+                format!("{EEPROM}\n").repeat(mimop::bus_component::MAX_BUS_COMPONENTS + 1),
                 "bus components allowed",
             ),
         ] {
@@ -2864,7 +2864,7 @@ mod component_tests {
     use super::*;
     #[test]
     fn display_changes() {
-        let mut f = mimop_core::board_io::Framebuffer {
+        let mut f = mimop::board_io::Framebuffer {
             width: 1,
             height: 1,
             rgb888: &[1, 2, 3],
@@ -2923,7 +2923,7 @@ mod component_tests {
 }
 
 fn profile_json(b: &dyn WebBoard) -> String {
-    use mimop_core::board::Profile;
+    use mimop::board::Profile;
     match b.profile() {
         Profile::Empty => "{}".into(),
         Profile::Instructions(n) => serde_json::json!({"instructions":n}).to_string(),
@@ -3104,7 +3104,7 @@ mod snapshot_tests {
     }
     #[test]
     fn pio_snapshot_json_reflects_sm_enable_and_pc() {
-        use mimop_core::time::Tick;
+        use mimop::time::Tick;
         let mut sys = Pico2::new();
         sys.soc_mut().periph.pio0.sm[2].pc = 19;
         sys.soc_mut().periph.pio0.set_ctrl(0b0100, Tick(0)); // enable SM2

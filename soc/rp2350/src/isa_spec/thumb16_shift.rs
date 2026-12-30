@@ -15,7 +15,7 @@ use super::*;
 // CMP register-form, and MOVS immediate-8 from the RP2040 spec set.
 // All Thumb-16 base subset, encoding-identical between M0+ and M33.
 
-use mimop_core::isa_spec::bv::{asr_c_u32, lsl_c_u32, lsr_c_u32, ror_c_u32};
+use mimop::isa_spec::bv::{asr_c_u32, lsl_c_u32, lsr_c_u32, ror_c_u32};
 
 // Local shift_spec! macro — same shape as the RP2040 version
 // (soc/rp2040/src/isa_spec/shift_reg.rs). Keeps each shift's

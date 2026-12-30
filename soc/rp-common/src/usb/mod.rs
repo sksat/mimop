@@ -6,7 +6,7 @@
 //! peripheral reset clears the register bank. SOF timestamps use absolute
 //! bus time, four PHY ticks per bit, modulo the 21-bit counter.
 use crate::write_kind::WriteKind;
-use mimop_core::{
+use mimop::{
     state::{RestoreState, StateError},
     usb::*,
 };
@@ -30,9 +30,9 @@ use registers::*;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Controller {
     variant: Variant,
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     ram: [u8; 4096],
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     registers: [u32; 70],
     cable: bool,
     clock: bool,

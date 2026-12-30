@@ -1,4 +1,4 @@
-use mimop_core::{board::Board, board_io::BoardInput, time::Tick};
+use mimop::{board::Board, board_io::BoardInput, time::Tick};
 use mimop_nucleo_f411re::NucleoF411re;
 use mimop_stm32f4::{gpio::PortId, snapshot::Stm32f411Snapshot, usart::TxFrame};
 

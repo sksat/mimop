@@ -1,6 +1,6 @@
 #[allow(dead_code)]
 pub mod elf;
-use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
+use mimop::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 use std::collections::HashMap;
 
 pub struct Ram {

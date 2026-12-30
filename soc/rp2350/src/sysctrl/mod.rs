@@ -79,8 +79,8 @@ pub struct SysCtrl {
 
 macro_rules! restore_noop {
     ($($component:ty),+ $(,)?) => {
-        $(impl mimop_core::state::RestoreState for $component {
-            fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> { Ok(()) }
+        $(impl mimop::state::RestoreState for $component {
+            fn validate_restored(&self) -> Result<(), mimop::state::StateError> { Ok(()) }
             fn rebuild_caches(&mut self) {}
         })+
     };
@@ -101,8 +101,8 @@ restore_noop!(
     LeniencyBits
 );
 
-impl mimop_core::state::RestoreState for SysCtrl {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for SysCtrl {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         let Self {
             rom,
             clocks,
@@ -124,7 +124,7 @@ impl mimop_core::state::RestoreState for SysCtrl {
             clk_sys_programmed: _,
             uart_clock_refresh_at: _,
         } = self;
-        macro_rules! check { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::validate_restored($item)?;)+ }; }
+        macro_rules! check { ($($item:expr),+ $(,)?) => { $(mimop::state::RestoreState::validate_restored($item)?;)+ }; }
         check!(
             rom, clocks, resets, xosc, pll_sys, pll_usb, ticks, pads, io_qspi, bootram, sysinfo,
             syscfg, watchdog, psm, usb, leniency
@@ -153,7 +153,7 @@ impl mimop_core::state::RestoreState for SysCtrl {
             clk_sys_programmed: _,
             uart_clock_refresh_at: _,
         } = self;
-        macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::rebuild_caches($item);)+ }; }
+        macro_rules! rebuild { ($($item:expr),+ $(,)?) => { $(mimop::state::RestoreState::rebuild_caches($item);)+ }; }
         rebuild!(
             rom, clocks, resets, xosc, pll_sys, pll_usb, ticks, pads, io_qspi, bootram, sysinfo,
             syscfg, watchdog, psm, usb, leniency
@@ -794,7 +794,7 @@ mod tests {
     #[test]
     fn usb_phy_clock_and_batch_deadlines() {
         use crate::system::CpuCore;
-        use mimop_core::{
+        use mimop::{
             state::SaveState,
             time::Tick,
             usb::{Status, UsbHost},
@@ -875,7 +875,7 @@ mod tests {
         sys.bus
             .sram_mut()
             .load(0x2000_0000, &0x0020_a023u32.to_le_bytes());
-        sys.run_until(mimop_core::time::Tick(2));
+        sys.run_until(mimop::time::Tick(2));
         assert_eq!(read(&sys.periph, USB_REGS + 0x98, 1), Some(32));
         assert!(sys.halt_reason().unwrap().contains("external interrupt 14"));
     }
@@ -913,7 +913,7 @@ mod tests {
         let mut sys = Rp2350System::new();
         assert!(!sys.leniencies().contains(&Leniency::FixedSysClock));
         stock_setup(&mut sys.periph, 0);
-        sys.current_tick = mimop_core::time::Tick(4000);
+        sys.current_tick = mimop::time::Tick(4000);
         assert!(!sys.leniencies().contains(&Leniency::FixedSysClock));
         write(&mut sys.periph, 0x4003_8000, 0, WriteKind::Normal, 4000);
         assert!(!sys.leniencies().contains(&Leniency::FixedSysClock));
@@ -933,7 +933,7 @@ mod tests {
     fn tick_rate_lenient_only_for_non_microsecond_generators() {
         let mut sys = Rp2350System::new();
         stock_setup(&mut sys.periph, 0);
-        sys.current_tick = mimop_core::time::Tick(4000);
+        sys.current_tick = mimop::time::Tick(4000);
         {
             let p = &mut sys.periph;
             for i in 0..6 {

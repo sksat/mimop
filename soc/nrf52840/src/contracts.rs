@@ -1,5 +1,5 @@
 use crate::bus::Bus;
-use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop::{bus::BusAccessor, time::Tick};
 use mimop_cortex_m::v7m::bus::{PollBus, V7mBus};
 const TIMER: u32 = 0x40008000;
 const PPI: u32 = 0x4001f000;

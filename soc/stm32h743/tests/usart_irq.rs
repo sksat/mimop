@@ -1,7 +1,7 @@
 mod common;
 
 use common::{R, U, program, serial};
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32h743::{
     system::Stm32h743System,
     usart::{

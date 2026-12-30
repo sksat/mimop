@@ -1,5 +1,5 @@
-use mimop_core::bus::BusAccessor;
-use mimop_core::time::Tick;
+use mimop::bus::BusAccessor;
+use mimop::time::Tick;
 use mimop_stm32f4::system::Stm32f411System;
 use mimop_stm32f4::{bus::Stm32f411Bus, gpio::PortId, memory_map as m, rcc::reg};
 use proptest::prelude::*;

@@ -1,4 +1,4 @@
-use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop::{bus::BusAccessor, time::Tick};
 use mimop_stm32g071::{dma_map, gpio::PortId, system::Stm32g071System};
 
 fn machine() -> Stm32g071System {

@@ -1,6 +1,6 @@
 mod common;
 
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32h743::system::Stm32h743System;
 
 #[test]
@@ -30,7 +30,7 @@ fn continue_mid_sleep() {
 
 #[test]
 fn resume_serial_fp_cache_and_lenient_state() {
-    use mimop_core::board::MmioPolicy;
+    use mimop::board::MmioPolicy;
     use mimop_stm32h743::usart::UsartId::Usart3;
     let mut s = common::program(&[0x6008, 0xe7fe]);
     s.set_mmio_policy(MmioPolicy::Lenient);

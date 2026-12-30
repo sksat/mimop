@@ -206,7 +206,7 @@ fn nucleo_ioc_matches_board_wiring() {
 
 #[test]
 fn bus_alternate_functions_match_package() {
-    use mimop_core::bus_component::BusSignal::*;
+    use mimop::bus_component::BusSignal::*;
     let Some(package) = source("mcu/STM32G071R(6-8-B)Tx.xml") else {
         return;
     };

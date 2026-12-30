@@ -11,8 +11,8 @@ use crate::{
     poll_ff::{self, Backoff},
     sleep::SleepKind,
 };
-use mimop_core::lenient_mmio::{LenientBus, LenientMmio};
-use mimop_core::{
+use mimop::lenient_mmio::{LenientBus, LenientMmio};
+use mimop::{
     board::{FaultPolicy, MmioPolicy, OpLimitPolicy},
     bus::{BusAccessor, BusError},
     time::Tick,
@@ -37,7 +37,7 @@ pub type Stm32f411System = Stm32f4System<Stm32f411>;
 /// Single-core STM32F4 machine.
 pub struct Stm32f4System<C: F4Chip> {
     cpu: CpuState,
-    debug: mimop_core::debug::DebugState,
+    debug: mimop::debug::DebugState,
     cache: DecodeCache,
     bus: Stm32f4Bus<C>,
     lenient_mmio: Option<Box<LenientMmio>>,
@@ -52,7 +52,7 @@ pub struct Stm32f4System<C: F4Chip> {
     boundary_dirty: bool,
     poll_ff_backoff: Backoff,
     op_limit_policy: OpLimitPolicy,
-    op_limit_warnings: mimop_core::op_limits::OpLimitRecorder,
+    op_limit_warnings: mimop::op_limits::OpLimitRecorder,
 }
 impl<C: F4Chip> Stm32f4System<C> {
     pub fn inject_reg_xor(
@@ -60,9 +60,9 @@ impl<C: F4Chip> Stm32f4System<C> {
         core: u8,
         reg: &str,
         xor: u32,
-    ) -> Result<(), mimop_core::board_io::InputError> {
-        use mimop_core::board_io::InputError;
-        let mask = mimop_core::fault::register_xor_mask(reg, false)
+    ) -> Result<(), mimop::board_io::InputError> {
+        use mimop::board_io::InputError;
+        let mask = mimop::fault::register_xor_mask(reg, false)
             .ok_or_else(|| InputError::InvalidArgument(format!("register {reg}")))?;
         if core != 0 || xor == 0 || xor & !mask != 0 {
             return Err(InputError::InvalidArgument(format!(
@@ -98,8 +98,8 @@ impl<C: F4Chip> Stm32f4System<C> {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), mimop_core::board_io::InputError> {
-        use mimop_core::board_io::InputError;
+    ) -> Result<(), mimop::board_io::InputError> {
+        use mimop::board_io::InputError;
         if xor == 0 || addr < 0x0800_0000 || addr - 0x0800_0000 >= u64::from(C::FLASH_SIZE) {
             return Err(InputError::InvalidArgument(format!(
                 "flash XOR at {addr:#x}"
@@ -125,9 +125,9 @@ impl<C: F4Chip> Stm32f4System<C> {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), mimop_core::board_io::InputError> {
-        use mimop_core::board_io::InputError;
-        use mimop_core::bus::BusAccessor;
+    ) -> Result<(), mimop::board_io::InputError> {
+        use mimop::board_io::InputError;
+        use mimop::bus::BusAccessor;
         if !(Self::SRAM_FAULT_BASE..Self::SRAM_FAULT_BASE + Self::SRAM_FAULT_LEN).contains(&addr)
             || xor == 0
         {
@@ -1022,7 +1022,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         port: crate::gpio::PortId,
         pin: usize,
         data: u16,
-        error: mimop_core::fault::UartLineError,
+        error: mimop::fault::UartLineError,
         at: Tick,
     ) -> bool {
         let accepted = self.bus.push_rx_error_on_pin(port, pin, data, error, at);
@@ -1151,8 +1151,8 @@ fn fresh_cpu() -> CpuState {
 
 impl<C: F4Chip> Stm32f4System<C> {
     /// Capture state at a public execution boundary.
-    pub fn to_state(&self) -> Result<crate::state::Stm32f4State<C>, mimop_core::state::StateError> {
-        use mimop_core::state::StateError;
+    pub fn to_state(&self) -> Result<crate::state::Stm32f4State<C>, mimop::state::StateError> {
+        use mimop::state::StateError;
         let Self {
             cpu,
             debug: _, // Host session survives restores but is never serialized.
@@ -1200,14 +1200,14 @@ impl<C: F4Chip> Stm32f4System<C> {
     /// Validate memory geometry and restore deadline caches to dirty.
     pub fn from_state(
         state: crate::state::Stm32f4State<C>,
-    ) -> Result<Self, mimop_core::state::StateError> {
-        use mimop_core::state::StateError;
+    ) -> Result<Self, mimop::state::StateError> {
+        use mimop::state::StateError;
         if state.hse_hz != state.bus.rcc().hse_hz() {
             return Err(StateError::InvalidState(
                 "inconsistent HSE frequency".into(),
             ));
         }
-        if mimop_core::state::RestoreState::validate_restored(&state.bus).is_err() {
+        if mimop::state::RestoreState::validate_restored(&state.bus).is_err() {
             return Err(StateError::InvalidState(format!(
                 "{} memory geometry",
                 C::NAME.to_ascii_uppercase()
@@ -1215,7 +1215,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         }
         if let Some(mpu) = state.scs.mpu() {
             mpu.validate()
-                .map_err(|reason| mimop_core::state::StateError::InvalidState(reason.into()))?;
+                .map_err(|reason| mimop::state::StateError::InvalidState(reason.into()))?;
         }
         system::validate_monitor(&state.cpu)?;
         system::validate_nvic(&state.scs)?;
@@ -1227,7 +1227,7 @@ impl<C: F4Chip> Stm32f4System<C> {
             .map(Box::new);
         system.cpu = state.cpu;
         system.bus = state.bus;
-        mimop_core::state::RestoreState::rebuild_caches(&mut system.bus);
+        mimop::state::RestoreState::rebuild_caches(&mut system.bus);
         system.scs = state.scs;
         system.tick = state.tick;
         system.halt = state.halt;
@@ -1237,24 +1237,24 @@ impl<C: F4Chip> Stm32f4System<C> {
         system.sleep = state.sleep;
         system.op_limit_policy = state.op_limit_policy;
         system.op_limit_warnings =
-            mimop_core::op_limits::OpLimitRecorder::from_state(state.op_limit_warnings);
+            mimop::op_limits::OpLimitRecorder::from_state(state.op_limit_warnings);
         system.boundary_dirty = true;
         Ok(system)
     }
 
     /// Fork architectural state; host pad edge recording starts disabled in the copy.
-    pub fn fork(&self) -> Result<Self, mimop_core::state::StateError> {
+    pub fn fork(&self) -> Result<Self, mimop::state::StateError> {
         Self::from_state(self.to_state()?)
     }
 }
 
-impl<C: F4Chip> mimop_core::state::SaveState for Stm32f4System<C> {
+impl<C: F4Chip> mimop::state::SaveState for Stm32f4System<C> {
     fn save_state_with(
         &self,
-        codec: mimop_core::state::StateCodec,
-    ) -> Result<Vec<u8>, mimop_core::state::StateError> {
-        mimop_core::state::encode_state_with(
-            mimop_core::state::StateMeta {
+        codec: mimop::state::StateCodec,
+    ) -> Result<Vec<u8>, mimop::state::StateError> {
+        mimop::state::encode_state_with(
+            mimop::state::StateMeta {
                 id: C::STATE_ID,
                 variant: &[],
                 schema_version: C::STATE_SCHEMA_VERSION,
@@ -1264,9 +1264,8 @@ impl<C: F4Chip> mimop_core::state::SaveState for Stm32f4System<C> {
             codec,
         )
     }
-    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), mimop_core::state::StateError> {
-        let (_, state) =
-            mimop_core::state::decode_state(bytes, C::STATE_ID, C::STATE_SCHEMA_VERSION)?;
+    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), mimop::state::StateError> {
+        let (_, state) = mimop::state::decode_state(bytes, C::STATE_ID, C::STATE_SCHEMA_VERSION)?;
         let mut restored = Self::from_state(state)?;
         restored.debug = std::mem::take(&mut self.debug);
         restored.debug.clear_skip();
@@ -1290,7 +1289,7 @@ mod tests {
         sys.bus.load_sram(0, &bytes);
         sys.cpu.set_pc(SRAM);
         sys.cpu.r[7] = SRAM | 1;
-        sys.run_until(mimop_core::time::Tick(code.len() as u64));
+        sys.run_until(mimop::time::Tick(code.len() as u64));
         assert_eq!(sys.cpu.pc(), SRAM);
         let cache = &sys.cache;
         for (i, &op) in code.iter().enumerate() {
@@ -1301,7 +1300,7 @@ mod tests {
 
     #[test]
     fn pending_bus_halt_round_trips() {
-        use mimop_core::state::SaveState;
+        use mimop::state::SaveState;
 
         let mut source = Stm32f411System::new(None);
         source
@@ -1362,5 +1361,5 @@ mod tests {
 pub use mimop_stm32_common::bmp;
 mimop_stm32_common::impl_bmp_machine! { [<C:F4Chip>] Stm32f4System<C>,4,C::DBGMCU_IDCODE&4095,
  fn mapped(&mut self,_ap:u8,a:u32)->Option<u32>{bmp::component(Self::CORE,a).or_else(||self.debug_read_mapped_word(a))}
- fn run(&mut self,end:mimop_core::time::Tick){self.run_until(end)}
+ fn run(&mut self,end:mimop::time::Tick){self.run_until(end)}
 }

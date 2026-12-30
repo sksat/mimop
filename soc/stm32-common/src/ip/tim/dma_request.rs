@@ -1,5 +1,5 @@
 use super::{Tim, TimInstance, reg::*};
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 const CCDS: u32 = 1 << 3;
 const UDE_SHIFT: u32 = 8;

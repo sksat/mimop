@@ -1,1 +1,0 @@
-../../mimop/tests/real_board.rs

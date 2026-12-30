@@ -1,5 +1,5 @@
+use mimop::time::Tick;
 use mimop_atmega328p::system::Atmega328pSystem as System;
-use mimop_core::time::Tick;
 
 const OUT: u16 = 0xbf07; // OUT SPMCSR, r16
 const SPM: u16 = 0x95e8;
@@ -224,7 +224,7 @@ fn ivce_masks_pending_irq() {
 
 #[test]
 fn resume_page_write() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     for z in [0, 0x7000] {
         let mut s = program(&[OUT, SPM, OUT, SPM, 0xcfff], 1, z);
         s.flash[z as usize] = 255;

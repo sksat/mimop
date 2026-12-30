@@ -14,7 +14,7 @@ fn logs(b: &mut dyn Board, elf: &[u8]) -> String {
         .decode(&bytes)
         .join("\n")
 }
-use mimop_core::{
+use mimop::{
     board::Board,
     defmt_bridge::DefmtDecoder,
     rtt_poller::{RttPoller, RttPollerConfig},
@@ -60,7 +60,7 @@ fn embassy_blinky() {
 
 #[test]
 fn replay_sleep() {
-    use mimop_core::state::{SaveState, StateCodec};
+    use mimop::state::{SaveState, StateCodec};
     let Some(elf) = build_nrf(env!("CARGO_MANIFEST_DIR"), "firmware-embassy", "dk-blinky") else {
         return;
     };
@@ -87,4 +87,4 @@ fn replay_sleep() {
     assert_eq!(a.gpio_output_state().output & (1 << 13), 0);
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

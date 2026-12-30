@@ -1,4 +1,4 @@
-use mimop_core::bus::BusAccessor;
+use mimop::bus::BusAccessor;
 
 pub fn check(cpu: &mut impl BusAccessor<()>, base: u32, size: u32) {
     let end = base + size;

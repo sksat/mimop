@@ -1,6 +1,6 @@
 use super::*;
 use crate::gpio::{Pad, pad_key};
-use mimop_core::bus_component::BusSignal;
+use mimop::bus_component::BusSignal;
 
 impl<B: NucleoProfile> PinWiring for Nucleo64F4<B> {
     type Pad = Pad;

@@ -1,7 +1,7 @@
+use mimop::board::Board;
+use mimop::state::{SaveState, state_payload_bytes};
+use mimop::time::Tick;
 use mimop_arduino_uno::ArduinoUno;
-use mimop_core::board::Board;
-use mimop_core::state::{SaveState, state_payload_bytes};
-use mimop_core::time::Tick;
 
 const FIXTURE: &[u8] = include_bytes!("fixtures/state/exercised.state");
 
@@ -13,7 +13,7 @@ fn fixture_payload_round_trips_and_continues() {
         state_payload_bytes(FIXTURE).unwrap(),
         state_payload_bytes(&board.save_state().unwrap()).unwrap()
     );
-    let hash = mimop_core::state::firmware_fingerprint(&state_payload_bytes(FIXTURE).unwrap())
+    let hash = mimop::state::firmware_fingerprint(&state_payload_bytes(FIXTURE).unwrap())
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect::<String>();

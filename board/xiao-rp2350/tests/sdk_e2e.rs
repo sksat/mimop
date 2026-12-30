@@ -1,7 +1,7 @@
 //! Stock pico-sdk 2.3.1 examples through the xiao-rp2350 board API.
-use mimop_core::board::Board;
-use mimop_core::board_io::BoardInput;
-use mimop_core::time::Tick;
+use mimop::board::Board;
+use mimop::board_io::BoardInput;
+use mimop::time::Tick;
 use mimop_testkit::firmware::{
     PICO_SDK_HELLO_SERIAL_LINE, PICO_SDK_HELLO_TIMER_PREFIX, SdkElfs, build_pico_sdk_rp2350,
 };
@@ -165,4 +165,4 @@ fn sdk_hello_timer_full() {
     assert!(elapsed_us.abs_diff(STARTUP_US + 12_000_000) < 5_000);
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

@@ -10,9 +10,9 @@ use std::collections::HashMap;
 pub struct StubPeripheral {
     base: u32,
     size: u32,
-    #[serde(with = "mimop_core::state::sorted_u32_map")]
+    #[serde(with = "mimop::state::sorted_u32_map")]
     registers: HashMap<u32, u32>,
-    #[serde(with = "mimop_core::state::sorted_u32_map")]
+    #[serde(with = "mimop::state::sorted_u32_map")]
     hardcoded: HashMap<u32, u32>,
     /// Silent mode: read always returns 0, writes are discarded.
     /// Used for peripherals where firmware may probe but no readback is needed.

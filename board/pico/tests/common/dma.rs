@@ -1,6 +1,6 @@
 use super::{Board, build};
-use mimop_core::board::Board as BoardTrait;
-use mimop_core::time::Tick;
+use mimop::board::Board as BoardTrait;
+use mimop::time::Tick;
 use mimop_testkit::firmware::SdkElfs;
 use std::sync::OnceLock;
 
@@ -68,4 +68,4 @@ fn channel_irq() {
     assert_eq!(b.soc().dma.intr_raw() & 1, 0);
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

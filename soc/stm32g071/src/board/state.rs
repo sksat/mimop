@@ -1,7 +1,7 @@
 use super::{Board, Wiring};
 use crate::{state::Stm32g071State, system::Stm32g071System};
-use mimop_components::bus_wiring::PinWiring;
-use mimop_core::{
+use mimop::components::bus_wiring::PinWiring;
+use mimop::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
@@ -20,7 +20,7 @@ struct NucleoG071rbState {
 impl<W: Wiring> SaveState for Board<W> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         encode_state_with(
-            mimop_core::state::StateMeta {
+            mimop::state::StateMeta {
                 id: W::ID,
                 variant: &[],
                 schema_version: W::SCHEMA_VERSION,

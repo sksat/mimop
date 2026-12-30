@@ -1,6 +1,6 @@
-use mimop_core::board::Board;
-use mimop_core::board_io::BoardInput;
-use mimop_core::time::Tick;
+use mimop::board::Board;
+use mimop::board_io::BoardInput;
+use mimop::time::Tick;
 use mimop_nucleo_g071rb::NucleoG071rb;
 use mimop_stm32g071::gpio::PortId;
 use mimop_testkit::firmware::{G071HalElfs, build_g071_hal};
@@ -162,7 +162,7 @@ fn hal_pwm_registers_before_breakpoint() {
 
 #[test]
 fn bus_i2c() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     use mimop_stm32g071::i2c::{I2cComponent, I2cId::I2c1, bit::*, reg};
     let Some(f) = firmware() else { return };
     let mut b = board(&f.i2c);

@@ -75,7 +75,7 @@
 
 use std::fmt;
 
-use mimop_core::bus::{BusAccessor, BusError, CpuAccessMode};
+use mimop::bus::{BusAccessor, BusError, CpuAccessMode};
 
 use crate::cpu::CpuState;
 use crate::cpu::coproc::is_privileged;
@@ -816,7 +816,7 @@ pub(crate) fn activate_vlstm(
     scs: &mut Scs,
     nvic: &Nvic,
     address: u32,
-    owner: mimop_core::bus::LazyFpOwner,
+    owner: mimop::bus::LazyFpOwner,
 ) {
     let mask = IrqMask {
         primask: owner.primask,
@@ -1249,7 +1249,7 @@ mod tests {
     use super::*;
     use crate::cpu::exception::{EXC_RETURN_HANDLER_MSP, EXC_RETURN_THREAD_MSP};
     use crate::cpu::state::{ExecMode, Registers};
-    use mimop_core::bus::MockBus;
+    use mimop::bus::MockBus;
 
     const VTOR: u32 = 0x2000_0000;
     const SP: u32 = 0x2004_0000;
@@ -1641,7 +1641,7 @@ mod tests {
 
     #[test]
     fn classify_maps_f2_errors() {
-        use mimop_core::bus::AccessWidth;
+        use mimop::bus::AccessWidth;
         let unmapped = |address| BusError::Unmapped { address };
         assert_eq!(
             classify(&CpuError::BusError(BusError::Alignment {

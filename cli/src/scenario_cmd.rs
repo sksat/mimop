@@ -1,7 +1,7 @@
-use mimop_record::session::{Session, SessionReport};
-use mimop_record::signal;
-use mimop_scenario::report::ScenarioOutcome;
-use mimop_scenario::runner::{RunConfig, Runner};
+use mimop::record::session::{Session, SessionReport};
+use mimop::record::signal;
+use mimop::scenario::report::ScenarioOutcome;
+use mimop::scenario::runner::{RunConfig, Runner};
 use mimop_scenario_ts::dts::{self, BoardTypeInfo};
 use mimop_scenario_ts::ts;
 
@@ -61,7 +61,7 @@ pub fn validate(args: &RunArgs) -> Result<(), String> {
 
 pub fn source(
     args: &RunArgs,
-    components: &mut Vec<mimop_components::component::ComponentSpec>,
+    components: &mut Vec<mimop::components::component::ComponentSpec>,
 ) -> Result<Option<ts::CompiledScript>, String> {
     let Some(path) = &args.scenario else {
         return Ok(None);
@@ -118,7 +118,7 @@ pub fn drive<'a>(
         Ok(())
     });
     for (tick, message) in &outcome.log {
-        let time = mimop_scenario::time::format_tick(*tick, outcome.sys_clk_hz);
+        let time = mimop::scenario::time::format_tick(*tick, outcome.sys_clk_hz);
         for line in message.split('\n') {
             eprintln!("[{time}] {line}");
         }

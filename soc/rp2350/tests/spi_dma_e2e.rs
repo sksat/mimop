@@ -1,5 +1,5 @@
-use mimop_core::bus::BusAccessor;
-use mimop_core::time::Tick;
+use mimop::bus::BusAccessor;
+use mimop::time::Tick;
 use mimop_rp2350::system::Rp2350System;
 
 #[test]

@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::Board as BoardTrait,
     board_io::BoardInput,
     defmt_bridge::DefmtDecoder,
@@ -459,7 +459,7 @@ fn adc() {
     let mut b = boot(&f.adc);
     b.set_adc_voltage(10, 0.825).unwrap();
     b.set_adc_voltage(11, 2.475).unwrap();
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     let mut step = boot(&f.adc);
     step.set_adc_voltage(10, 0.825).unwrap();
     step.set_adc_voltage(11, 2.475).unwrap();

@@ -1,4 +1,4 @@
-use mimop_core::bus::{BusAccessor, BusError, MockBus};
+use mimop::bus::{BusAccessor, BusError, MockBus};
 use mimop_cortex_m::v7m::V7mProfile;
 use mimop_cortex_m::v7m::decode_cache::DecodeCache;
 use mimop_cortex_m::v7m::execute::{CpuError, execute_one, execute_one_cached};

@@ -197,8 +197,8 @@ impl EmulatorBridge {
             return Err(input_js_error("scenario is running"));
         }
         let policy = match policy {
-            "strict" => mimop_core::board::MmioPolicy::Strict,
-            "lenient" => mimop_core::board::MmioPolicy::Lenient,
+            "strict" => mimop::board::MmioPolicy::Strict,
+            "lenient" => mimop::board::MmioPolicy::Lenient,
             _ => return Err(input_js_error("MMIO policy must be strict or lenient")),
         };
         self.system
@@ -233,8 +233,8 @@ impl EmulatorBridge {
 
     pub fn mmio_policy(&self) -> Option<String> {
         self.system.mmio_policy_live().map(|policy| match policy {
-            mimop_core::board::MmioPolicy::Strict => "strict".to_owned(),
-            mimop_core::board::MmioPolicy::Lenient => "lenient".to_owned(),
+            mimop::board::MmioPolicy::Strict => "strict".to_owned(),
+            mimop::board::MmioPolicy::Lenient => "lenient".to_owned(),
         })
     }
 
@@ -365,7 +365,7 @@ impl EmulatorBridge {
         for frame in frames.into_iter().chain(self.system.take_frames()) {
             bytes.extend(frame.ns.to_le_bytes());
             bytes.push(u8::from(
-                frame.source == mimop_record::session::FrameSource::Host,
+                frame.source == mimop::record::session::FrameSource::Host,
             ));
             bytes.extend((frame.data.len() as u16).to_le_bytes());
             bytes.extend(frame.data);
@@ -1010,7 +1010,7 @@ fn usb_actions_and_recording() {
     assert_eq!(b.usb_serial(&[3]).unwrap(), 0);
     assert!(b.drain_usb_tx_bytes().is_empty());
     let log =
-        mimop_record::input::InputScript::from_jsonl(&b.drain_usb_recording().unwrap()).unwrap();
+        mimop::record::input::InputScript::from_jsonl(&b.drain_usb_recording().unwrap()).unwrap();
     assert_eq!(log.events.len(), 4);
     assert!(b.drain_usb_recording().unwrap().is_empty());
     b.system.board_reset().unwrap();

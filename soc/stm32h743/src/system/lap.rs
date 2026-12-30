@@ -2,7 +2,7 @@
 //! RM0433 ADC_CR and IWDG_KR. Only the last watchdog feed matters before
 //! the original expiry. Neither the prescaler nor its phase is reloaded.
 use super::*;
-use mimop_core::bus::{AccessWidth, BusAccessor, BusError, CpuAccessMode};
+use mimop::bus::{AccessWidth, BusAccessor, BusError, CpuAccessMode};
 use mimop_cortex_m::v7m::pmsav7::Access;
 use std::collections::BTreeMap;
 

@@ -14,7 +14,7 @@ use crate::v7m::{
     execute::CpuError,
     state::{CpuState, ExecMode},
 };
-use mimop_core::bus::{AccessWidth, BusError};
+use mimop::bus::{AccessWidth, BusError};
 
 /// Compute the current preemption ceiling from active handlers and masks.
 pub fn execution_priority<C: V7mChip>(cpu: &CpuState<C::Profile>, scs: &Scs<C>) -> i16 {

@@ -1,4 +1,4 @@
-use mimop_core::lenient_mmio::*;
+use mimop::lenient_mmio::*;
 #[derive(serde::Serialize, serde::Deserialize, Default, Debug, Clone)]
 pub struct Fallback {
     pub policy: MmioPolicy,

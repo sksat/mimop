@@ -11,11 +11,11 @@ use crate::{
     run::{Board, CliBoard, FaultPolicyArg, MmioPolicyArg, OpLimitPolicyArg, RunArgs, StLinkMco},
 };
 use clap::Args;
-use mimop_core::{
+use mimop::record::time::Timeline;
+use mimop::{
     semihosting::{Semihost, SemihostStop},
     time::Tick,
 };
-use mimop_record::time::Timeline;
 
 #[derive(Clone, Copy, clap::ValueEnum)]
 pub enum RttMode {
@@ -402,7 +402,7 @@ mod tests {
     }
     #[test]
     fn exit_mapping() {
-        use mimop_core::semihosting::ExitRequest;
+        use mimop::semihosting::ExitRequest;
         assert_eq!(
             ExitRequest {
                 reason: 0x20026,

@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mimop_core::board::{BoardDebug, BoardInput, BoardSignals};
+    use mimop::board::{BoardDebug, BoardInput, BoardSignals};
 
     #[test]
     fn load_reset_preserves_variant_and_override() {
@@ -74,7 +74,7 @@ mod tests {
 
     #[test]
     fn pico2_cpu_registers_exposes_real_arm_schema() {
-        use mimop_core::board::{BoardDebug, RegValue};
+        use mimop::board::{BoardDebug, RegValue};
         let mut sys = Pico2::new();
         // Seed a few core/FPU registers so we can verify bit-exact pass-through.
         if let mimop_rp2350::system::CpuCore::Arm(state) = &mut sys.system.core0 {
@@ -129,8 +129,8 @@ mod tests {
 
     #[test]
     fn rtt_capability_is_wired_and_round_trips_sram() {
-        use mimop_core::board::Board;
-        use mimop_core::rtt_poller::RttScanRange;
+        use mimop::board::Board;
+        use mimop::rtt_poller::RttScanRange;
         let mut sys = Pico2::new();
         let cap = sys
             .rtt_capability()
@@ -152,7 +152,7 @@ mod tests {
     fn rtt_capability_covers_the_full_rp2350_sram() {
         // Regression: the advertised window must reach the upper SRAM half
         // (0x2004_0000+), not stop at the RP2040-shaped 264 KB boundary.
-        use mimop_core::board::Board;
+        use mimop::board::Board;
         let mut sys = Pico2::new();
         let range = sys
             .rtt_capability()
@@ -168,7 +168,7 @@ mod tests {
         // The web bridge / CLI hold a `&mut dyn Board`; protect
         // against any future inherent shadowing that would hide the trait
         // method from trait-object callers.
-        use mimop_core::board::Board;
+        use mimop::board::Board;
         let mut sys = Pico2::new();
         let board: &mut dyn Board = &mut sys;
         assert!(board.rtt_capability().is_some());
@@ -189,7 +189,7 @@ mod tests {
 
     #[test]
     fn fault_policy_is_selectable_and_survives_load_elf() {
-        use mimop_core::board::{Board, FaultPolicy};
+        use mimop::board::{Board, FaultPolicy};
         let mut sys = Pico2::new();
         let board: &mut dyn Board = &mut sys;
         assert_eq!(board.fault_policy(), Some(FaultPolicy::Deliver));
@@ -203,7 +203,7 @@ mod tests {
 
     #[test]
     fn mmio_policy_is_selectable_and_survives_load_elf() {
-        use mimop_core::board::{Board, MmioPolicy};
+        use mimop::board::{Board, MmioPolicy};
         let mut sys = Pico2::new();
         let board: &mut dyn Board = &mut sys;
         assert_eq!(board.mmio_policy(), Some(MmioPolicy::Strict));
@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn lockup_report_through_the_trait() {
-        use mimop_core::board::Board;
+        use mimop::board::Board;
         use mimop_rp2350::system::CpuCore;
         let mut sys = Pico2::new();
         // UDF in SRAM; VTOR = 0 (zeroed boot ROM): the escalated HardFault
@@ -254,7 +254,7 @@ mod tests {
 #[cfg(test)]
 mod board_io_contract_tests {
     use super::*;
-    use mimop_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
+    use mimop::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
 
     #[test]
     fn register_fault_capabilities_follow_core_architecture() {
@@ -291,7 +291,7 @@ mod board_io_contract_tests {
                 expected_cores
             );
             for (_, names) in registers {
-                assert_eq!(names, mimop_core::fault::arm_register_names());
+                assert_eq!(names, mimop::fault::arm_register_names());
             }
         }
     }
@@ -337,8 +337,8 @@ mod board_io_contract_tests {
 #[cfg(test)]
 mod board_io_detail_tests {
     use super::*;
-    use mimop_core::board::Board;
-    use mimop_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
+    use mimop::board::Board;
+    use mimop::board_io::{BoardInput, BoardSignals, InputError, UartParity};
 
     #[test]
     fn firmware_samples_host_input_on_next_instruction() {
@@ -456,7 +456,7 @@ mod board_io_detail_tests {
 #[cfg(test)]
 mod semihosting_tests {
     use super::*;
-    use mimop_core::{
+    use mimop::{
         board::Board,
         semihosting::{Semihost, SemihostStop, run_semihosting_until},
     };
@@ -464,7 +464,7 @@ mod semihosting_tests {
     fn board_driver_steps_then_intercepts() {
         let mut board = Pico2::new();
         let pc = 0x2000_0100;
-        mimop_core::rtt_poller::RttMemory::write_memory(
+        mimop::rtt_poller::RttMemory::write_memory(
             board.soc_mut(),
             pc,
             &[0x00, 0xbf, 0xab, 0xbe],
@@ -486,7 +486,7 @@ mod semihosting_tests {
 #[cfg(test)]
 mod incremental_mmio_warning_tests {
     use super::*;
-    use mimop_core::board::{Board, MmioPolicy};
+    use mimop::board::{Board, MmioPolicy};
     use mimop_rp2350::system::CpuCore;
 
     #[test]

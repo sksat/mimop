@@ -1,5 +1,5 @@
-use mimop_core::assert_dsl::MemWidth;
-use mimop_core::time::Tick;
+use mimop::assert_dsl::MemWidth;
+use mimop::time::Tick;
 use mimop_rp_common::write_kind::WriteKind;
 use mimop_rp2350::leniency::Leniency;
 use mimop_rp2350::sysctrl;

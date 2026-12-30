@@ -80,7 +80,7 @@ fn compensation_requires_csi_and_survives_clock_gating() {
 
 #[test]
 fn gpv_and_pmcr_storage() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     use mimop_stm32h743::system::Stm32h743System;
     let mut sys = Stm32h743System::new(None);
     let b = sys.bus_mut();

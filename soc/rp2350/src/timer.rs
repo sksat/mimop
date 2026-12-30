@@ -32,7 +32,7 @@
 //! IRQ wiring (NVIC) is not implemented. For now the peripheral
 //! reports fired alarms as a bitmask and exposes INTS for inspection.
 
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_rp_common::write_kind::WriteKind;
 
 /// TIMER0 base address (RP2350 datasheet §12.8).

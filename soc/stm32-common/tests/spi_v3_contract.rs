@@ -1,4 +1,4 @@
-use mimop_core::{state::RestoreState, time::Tick};
+use mimop::{state::RestoreState, time::Tick};
 use mimop_stm32_common::ip::spi_v3::{SpiBus, SpiV3, SpiV3Capabilities as Caps, bit::*, reg::*};
 #[derive(Default)]
 struct Trace(Vec<(u16, u8)>);

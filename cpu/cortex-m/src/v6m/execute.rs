@@ -1,4 +1,4 @@
-use mimop_core::bus::BusAccessor;
+use mimop::bus::BusAccessor;
 
 use super::V6mProfile;
 use super::decode::{self, DecodedInsn};
@@ -8,7 +8,7 @@ use super::state::CpuState;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CpuError {
-    BusError(mimop_core::bus::BusError),
+    BusError(mimop::bus::BusError),
     DecodeError(decode::DecodeError),
     UndefinedInstruction { halfword: u16 },
     ExecuteNever { address: u32 },
@@ -16,8 +16,8 @@ pub enum CpuError {
     Breakpoint { imm8: u8 },
 }
 
-impl From<mimop_core::bus::BusError> for CpuError {
-    fn from(e: mimop_core::bus::BusError) -> Self {
+impl From<mimop::bus::BusError> for CpuError {
+    fn from(e: mimop::bus::BusError) -> Self {
         CpuError::BusError(e)
     }
 }
@@ -33,7 +33,7 @@ pub enum FaultClass {
 
 /// Classify an execution error for architectural fault delivery.
 pub fn classify(error: &CpuError) -> FaultClass {
-    use mimop_core::bus::BusError;
+    use mimop::bus::BusError;
     match error {
         CpuError::UndefinedInstruction { .. }
         | CpuError::Breakpoint { .. }
@@ -851,7 +851,7 @@ mod tests {
     use crate::v6m::CortexM0Plus;
     type CpuState = super::CpuState<CortexM0Plus>;
     type Registers = crate::v6m::state::Registers<CortexM0Plus>;
-    use mimop_core::bus::MockBus;
+    use mimop::bus::MockBus;
 
     #[test]
     fn svc_and_wfi_are_retired_requests() {
@@ -876,7 +876,7 @@ mod tests {
 
     #[test]
     fn fault_classification_keeps_emulator_stops_distinct() {
-        use mimop_core::bus::{AccessWidth, BusError};
+        use mimop::bus::{AccessWidth, BusError};
         assert_eq!(classify(&CpuError::InvalidState), FaultClass::HardFault);
         assert_eq!(
             classify(&CpuError::ExecuteNever {
@@ -1065,7 +1065,7 @@ mod tests {
 #[cfg(test)]
 mod protection_tests {
     use super::*;
-    use mimop_core::bus::BusError;
+    use mimop::bus::BusError;
     type Cpu = CpuState<crate::v6m::CortexM0Plus>;
 
     // DDI 0419E Table B3-1.
@@ -1082,7 +1082,7 @@ mod protection_tests {
             (0xdfff_ff00, true),
             (0xe000_0000, true),
         ] {
-            let mut bus = mimop_core::bus::MockBus::new(base, 256);
+            let mut bus = mimop::bus::MockBus::new(base, 256);
             bus.load(base, &[0, 0xbf]);
             let cpu = Cpu {
                 reg: crate::v6m::Registers {

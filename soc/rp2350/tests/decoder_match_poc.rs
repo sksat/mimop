@@ -11,7 +11,7 @@
 //! - Full diff against `decode_one()` (next step).
 //! - Coverage across all 200+ RP2350 specs (next step).
 
-use mimop_core::isa_spec::matcher::{
+use mimop::isa_spec::matcher::{
     MatchEntry, match_entry, match_entry_with_guard, match_word, validate_match_set,
 };
 use mimop_rp2350::isa_spec::{

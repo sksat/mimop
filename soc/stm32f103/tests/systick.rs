@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32f103::system::Stm32f103System;
 
 const CSR: u32 = 0xe000_e010;
@@ -68,7 +68,7 @@ fn tickint_pends_at_same_tick_for_all_batch_sizes() {
 
 #[test]
 fn privileged_word_only_and_polling_trace_matches() {
-    use mimop_core::bus::{BusAccessor, BusError};
+    use mimop::bus::{BusAccessor, BusError};
     use mimop_stm32f103::{bus::Stm32f103Bus, cpu_bus::CpuBus, scs::Scs};
     let mut bus = Stm32f103Bus::new(None);
     let mut scs = Scs::new();

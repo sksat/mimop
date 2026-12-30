@@ -9,7 +9,7 @@ use crate::v7m::{
     V7mChip,
     nvic::{Nvic, NvicGeometry},
 };
-use mimop_core::bus::BusError;
+use mimop::bus::BusError;
 use serde::{Deserialize, Serialize};
 
 const BASE: u32 = 0xe000_e000;
@@ -732,8 +732,8 @@ impl<C: V7mChip> Scs<C> {
     /// Exception delivery can bypass take_control and the normal bus policy boundary.
     pub fn apply_exception_limits(
         &mut self,
-        recorder: &mut mimop_core::op_limits::OpLimitRecorder,
-        policy: mimop_core::board::OpLimitPolicy,
+        recorder: &mut mimop::op_limits::OpLimitRecorder,
+        policy: mimop::board::OpLimitPolicy,
         tick: u64,
         pc: u32,
         halt: &mut Option<String>,

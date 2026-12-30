@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     state::SaveState,
     time::Tick,
     usb::{Status, UsbHost},
@@ -51,10 +51,7 @@ fn check_restore(sys: &mut Rp2040System) {
 }
 fn word(sys: &Rp2040System, addr: u32) -> u32 {
     let mut b = [0; 4];
-    assert_eq!(
-        mimop_core::debug::DebugTarget::read_memory(sys, addr, &mut b),
-        4
-    );
+    assert_eq!(mimop::debug::DebugTarget::read_memory(sys, addr, &mut b), 4);
     u32::from_le_bytes(b)
 }
 

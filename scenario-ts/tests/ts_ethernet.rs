@@ -1,9 +1,9 @@
-#[path = "../../scenario/tests/common/mod.rs"]
+#[path = "../../mimop/tests/common/mod.rs"]
 mod common;
-#[path = "../../scenario/tests/common/fake.rs"]
+#[path = "../../mimop/tests/common/fake.rs"]
 mod fake;
 use fake::Fake;
-use mimop_scenario::{RunConfig, report::ScenarioOutcome};
+use mimop::scenario::{RunConfig, report::ScenarioOutcome};
 use mimop_scenario_ts::ts::run_ts;
 
 const CONFIG: RunConfig = RunConfig {
@@ -172,15 +172,15 @@ fn frame_monitors_reject_violations() {
         ));
         assert_eq!(
             out.failure.unwrap().kind,
-            mimop_scenario::report::FailureKind::MonitorViolation
+            mimop::scenario::report::FailureKind::MonitorViolation
         );
     }
 }
 
 #[test]
 fn cable_log_includes_initial_and_final_sends() {
-    use mimop_record::session::{FrameSource, Session};
-    use mimop_scenario::runner::Progress;
+    use mimop::record::session::{FrameSource, Session};
+    use mimop::scenario::runner::Progress;
     use mimop_scenario_ts::ts::{TsRun, compile};
     let mut b = Fake::default();
     let script = compile(
@@ -255,7 +255,7 @@ fn wait_ignores_frame_during_sleep() {
     let failure = out.failure.unwrap();
     assert_eq!(
         failure.kind,
-        mimop_scenario::report::FailureKind::WaitTimeout
+        mimop::scenario::report::FailureKind::WaitTimeout
     );
     assert_eq!(failure.recent_frames[0].tick, 2);
     assert_eq!(failure.recent_frames[0].head, "02".repeat(64));

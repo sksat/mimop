@@ -1,6 +1,6 @@
 //! RM0444 I2C instances. Both APB enable banks share one PCLK.
 use crate::{memory_map as m, rcc::reg as rcc};
-pub use mimop_components::i2c_target::{I2cComponent, I2cLink, I2cPort, I2cRoute};
+pub use mimop::components::i2c_target::{I2cComponent, I2cLink, I2cPort, I2cRoute};
 pub use mimop_stm32_common::ip::i2c_v2::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum I2cId {

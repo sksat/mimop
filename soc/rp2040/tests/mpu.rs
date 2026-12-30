@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::{FaultPolicy, MmioPolicy},
     debug::DebugTarget,
     state::SaveState,
@@ -263,7 +263,7 @@ fn restore_unprivileged_ppb_and_core1_mpu() {
 
 #[test]
 fn restore_rejects_invalid_mpu() {
-    use mimop_core::state::{StateCodec, StateError};
+    use mimop::state::{StateCodec, StateError};
     let mut s = program(&[]);
     let base = 0x2345_6700u32;
     region(&mut s, 0, base, RW);

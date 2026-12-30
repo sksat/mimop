@@ -1,7 +1,7 @@
 //! ST general-purpose and advanced timer engine (RM0383 §12–14); instance differences
 //! come only from the SoC's `TimCapabilities` table.
 use crate::ip::merge;
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 mod capture;
 /// Timer DMA sources and pulse latches.
 pub mod dma_request;
@@ -849,11 +849,11 @@ impl<I: TimInstance> Tim<I> {
     }
 }
 
-impl<I> mimop_core::state::RestoreState for Tim<I>
+impl<I> mimop::state::RestoreState for Tim<I>
 where
     I: TimInstance,
 {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
@@ -953,7 +953,7 @@ mod cache_tests {
         tim.stateful_ocref_mask = 0;
         tim.compare_mask = 0;
         tim.input_mask = 0;
-        mimop_core::state::RestoreState::rebuild_caches(&mut tim);
+        mimop::state::RestoreState::rebuild_caches(&mut tim);
         assert_eq!(tim.stateful_ocref_mask, 0b01);
         assert_eq!(tim.compare_mask, 0b1101);
         assert_eq!(tim.input_mask, 0b0010);

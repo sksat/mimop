@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod board_io_contract_tests {
     use super::*;
-    use mimop_core::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
+    use mimop::board_io::{BoardInput, BoardSignals, GpioDrive, InputError};
 
     #[test]
     fn host_drive_and_release_are_sampled_and_reported() {
@@ -38,8 +38,8 @@ mod board_io_contract_tests {
 #[cfg(test)]
 mod board_io_detail_tests {
     use super::*;
-    use mimop_core::board::Board;
-    use mimop_core::board_io::{BoardInput, BoardSignals, InputError, UartParity};
+    use mimop::board::Board;
+    use mimop::board_io::{BoardInput, BoardSignals, InputError, UartParity};
 
     #[test]
     fn firmware_samples_host_input_on_next_instruction() {
@@ -67,8 +67,8 @@ mod board_io_detail_tests {
 
     #[test]
     fn circuit_button_names_preserve_component_order_and_first_duplicate_wins() {
-        use mimop_components::gpio::component::ComponentType;
-        use mimop_components::gpio::graph::{ComponentInstance, GpioWiring};
+        use mimop::components::gpio::component::ComponentType;
+        use mimop::components::gpio::graph::{ComponentInstance, GpioWiring};
         let mut board = Pico::new();
         let graph = GpioWiring {
             components: vec![
@@ -91,11 +91,11 @@ mod board_io_detail_tests {
         board.set_button("key", true).unwrap();
         assert!(matches!(
             board.components().unwrap().component_state(0),
-            Some(mimop_components::gpio::runtime::ComponentState::PushButton { pressed: true })
+            Some(mimop::components::gpio::runtime::ComponentState::PushButton { pressed: true })
         ));
         assert!(matches!(
             board.components().unwrap().component_state(1),
-            Some(mimop_components::gpio::runtime::ComponentState::PushButton { pressed: false })
+            Some(mimop::components::gpio::runtime::ComponentState::PushButton { pressed: false })
         ));
     }
 
@@ -114,8 +114,8 @@ mod board_io_detail_tests {
 
     #[test]
     fn run_pin_reset_restarts_execution_and_preserves_board_inputs() {
-        use mimop_components::gpio::component::ComponentType;
-        use mimop_components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
+        use mimop::components::gpio::component::ComponentType;
+        use mimop::components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
         let mut board = Pico::new();
         board
             .soc_mut()
@@ -158,7 +158,7 @@ mod board_io_detail_tests {
         assert_eq!(board.input_capabilities().buttons, vec!["bootsel", "key"]);
         assert!(matches!(
             board.components().unwrap().component_state(0),
-            Some(mimop_components::gpio::runtime::ComponentState::PushButton { pressed: true })
+            Some(mimop::components::gpio::runtime::ComponentState::PushButton { pressed: true })
         ));
         board.step_one();
         assert!(board.soc().current_tick > tick);
@@ -166,9 +166,9 @@ mod board_io_detail_tests {
 
     #[test]
     fn run_pin_reset_updates_circuit_outputs_at_the_boundary() {
-        use mimop_components::gpio::component::ComponentType;
-        use mimop_components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
-        use mimop_components::gpio::runtime::ComponentState;
+        use mimop::components::gpio::component::ComponentType;
+        use mimop::components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
+        use mimop::components::gpio::runtime::ComponentState;
         let mut board = Pico::new();
         board
             .soc_mut()
@@ -269,7 +269,7 @@ mod board_io_detail_tests {
 #[cfg(test)]
 mod semihosting_tests {
     use super::*;
-    use mimop_core::{
+    use mimop::{
         board::Board,
         semihosting::{Semihost, SemihostStop, run_semihosting_until},
     };
@@ -296,7 +296,7 @@ mod semihosting_tests {
 #[cfg(test)]
 mod variant_reset_tests {
     use super::*;
-    use mimop_core::board_io::BoardInput;
+    use mimop::board_io::BoardInput;
     use mimop_rp_common::errata::{
         ChipVariant, ErrataConfig, Override, Package, Rp2040Stepping, Stepping,
     };
@@ -313,7 +313,7 @@ mod variant_reset_tests {
         assert_eq!(
             board
                 .soc()
-                .read_memory_u64(0x4000_0000, mimop_core::assert_dsl::MemWidth::U32,),
+                .read_memory_u64(0x4000_0000, mimop::assert_dsl::MemWidth::U32,),
             Some(0x1000_2927)
         );
         assert_eq!(board.soc().bus.rom().read8(0x13), Some(1));
@@ -325,7 +325,7 @@ mod variant_reset_tests {
 #[cfg(test)]
 mod incremental_mmio_warning_tests {
     use super::*;
-    use mimop_core::board::{Board, MmioPolicy};
+    use mimop::board::{Board, MmioPolicy};
 
     #[test]
     fn board_warning_count_and_slice_match_full_list() {

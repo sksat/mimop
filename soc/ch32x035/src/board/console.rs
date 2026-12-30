@@ -1,6 +1,6 @@
 use super::*;
 use crate::Drive;
-use mimop_core::board_io::{UartLineConfig, UartParity};
+use mimop::board_io::{UartLineConfig, UartParity};
 use std::collections::VecDeque;
 
 #[derive(Default, Serialize, Deserialize)]

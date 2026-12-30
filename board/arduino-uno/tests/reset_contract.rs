@@ -1,7 +1,7 @@
+use mimop::board::Board;
+use mimop::board_io::BoardInput;
+use mimop::time::Tick;
 use mimop_arduino_uno::ArduinoUno;
-use mimop_core::board::Board;
-use mimop_core::board_io::BoardInput;
-use mimop_core::time::Tick;
 use mimop_testkit::board_diff::require_firmware_or_skip;
 
 type Sample = (u64, u64, u64, Vec<u8>);
@@ -71,4 +71,4 @@ fn reset_translates_firmware_uart_and_gpio_traces() {
     }
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

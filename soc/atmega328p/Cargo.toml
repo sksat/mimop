@@ -20,7 +20,7 @@ include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 [dependencies]
 ihex = "3.0"
 serde = { workspace = true }
-mimop-core = { path = "../../core", version = "0.1.0" }
+mimop = { path = "../../mimop", version = "0.1.0" }
 object = { version = "0.38", default-features = false, features = ["read", "elf"] }
 
 [dev-dependencies]

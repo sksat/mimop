@@ -3,8 +3,8 @@
 use crate::bootrom::BootMode;
 use crate::state::Rp2040State;
 use crate::system::Rp2040System;
-use mimop_core::board_io::GpioDrive;
-use mimop_core::state::{SaveState, StateCodec, StateError, decode_state, encode_state_with};
+use mimop::board_io::GpioDrive;
+use mimop::state::{SaveState, StateCodec, StateError, decode_state, encode_state_with};
 
 use super::{Board, Wiring};
 
@@ -44,9 +44,9 @@ impl<W: Wiring> SaveState for Board<W> {
         // Button labels describe circuit components; without a circuit they have no meaning.
         debug_assert!(button_labels.is_empty());
         encode_state_with(
-            mimop_core::state::StateMeta {
+            mimop::state::StateMeta {
                 id: W::STATE_ID,
-                variant: &mimop_core::state::variant_bytes(&system.variant())?,
+                variant: &mimop::state::variant_bytes(&system.variant())?,
                 schema_version: W::SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
             },

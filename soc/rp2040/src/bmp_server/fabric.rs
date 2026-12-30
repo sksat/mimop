@@ -114,7 +114,7 @@ impl Target {
                     self.dfsr[self.selected] |= if self.sys.current_tick.0 < self.limit
                         && matches!(
                             self.sys.single_step(core),
-                            mimop_core::debug::StopReason::Breakpoint(_)
+                            mimop::debug::StopReason::Breakpoint(_)
                         ) {
                         core_debug::DFSR_BKPT
                     } else {

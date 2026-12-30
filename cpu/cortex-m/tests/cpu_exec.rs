@@ -1,4 +1,4 @@
-use mimop_core::bus::MockBus;
+use mimop::bus::MockBus;
 use mimop_cortex_m::v7m::CortexM33;
 use mimop_cortex_m::v7m::execute::{CpuError, execute_one};
 use mimop_cortex_m::v7m::state::{CpuState as GenericCpuState, Registers};

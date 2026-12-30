@@ -1,12 +1,12 @@
-#[path = "../../scenario/tests/common/mod.rs"]
+#[path = "../../mimop/tests/common/mod.rs"]
 mod common;
 use common::{pico, uno};
-use mimop_scenario::RunConfig;
-use mimop_scenario::report::FailureKind;
-use mimop_scenario::rust_api::{gpio, ticks};
+use mimop::scenario::RunConfig;
+use mimop::scenario::report::FailureKind;
+use mimop::scenario::rust_api::{gpio, ticks};
 use mimop_scenario_ts::ts::run_ts;
 
-fn run(source: &str) -> mimop_scenario::report::ScenarioOutcome {
+fn run(source: &str) -> mimop::scenario::report::ScenarioOutcome {
     run_ts(
         &mut pico(),
         RunConfig {
@@ -172,7 +172,7 @@ fn pico_scenario_reset_applies_at_boundary() {
 
 #[test]
 fn uno_scenario_reset_applies_at_boundary() {
-    use mimop_core::board::Board;
+    use mimop::board::Board;
     let mut board = uno();
     let outcome = run_ts(
         &mut board,
@@ -379,7 +379,7 @@ fn first_spawn_rejection_wins() {
 fn monitor_violation_stops_both_drivers_before_resumption() {
     let source = "export default async function(s) { s.monitor.never(s.gpio(25).rise()); s.spawn(async () => { await s.wait(s.gpio(25).rise()); s.gpio(2).set(false); s.log('resumed after violation'); }); s.gpio(2).set(true); await s.sleep('10us'); }";
     let js = run(source);
-    let rust = mimop_scenario::run(
+    let rust = mimop::scenario::run(
         &mut pico(),
         RunConfig {
             seed: 42,

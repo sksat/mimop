@@ -1,7 +1,7 @@
-use mimop_core::board_io::BoardInput;
+use mimop::board_io::BoardInput;
 mod common;
 use common::*;
-use mimop_core::state::SaveState;
+use mimop::state::SaveState;
 use mimop_stm32h743::{
     gpio::PortId,
     i2c::{I2cComponent, I2cId::*},
@@ -150,7 +150,7 @@ fn device_resolution() {
     let spi = devices.last().unwrap();
     assert_eq!(spi.instance, "SPI1");
     assert_eq!(
-        spi.spec.pin(mimop_core::bus_component::BusSignal::Sck),
+        spi.spec.pin(mimop::bus_component::BusSignal::Sck),
         Some("PA5")
     );
     assert!(
@@ -294,4 +294,4 @@ fn reload_drops_wired_components() {
     assert_eq!(b.bus_components().len(), 1);
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

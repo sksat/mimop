@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::MmioPolicy,
     state::{SaveState, StateError},
     time::Tick,
@@ -187,7 +187,7 @@ fn power_sequence() {
 
 fn clock(hse: bool, mhz: u32, vos: u32, overdrive: bool, ws: u32) -> System {
     let mut s = boot(hse.then_some(8_000_000), 0x6008); // str r0, [r1]
-    s.set_op_limit_policy(mimop_core::board::OpLimitPolicy::Strict);
+    s.set_op_limit_policy(mimop::board::OpLimitPolicy::Strict);
     s.cpu_write32(RCC + 0x40, 1 << 28).unwrap();
     let scale = vos << 14;
     s.cpu_write32(PWR, scale).unwrap();

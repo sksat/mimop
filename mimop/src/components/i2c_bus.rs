@@ -1,6 +1,6 @@
 //! A single set of SDA/SCL lines. Address and data include their ninth clock.
 //! ACK from the reader is delivered at that same boundary.
-use crate::i2c_target::I2cPort;
+use crate::components::i2c_target::I2cPort;
 use Event::*;
 use serde::{Deserialize, Serialize};
 
@@ -129,8 +129,8 @@ impl I2cBus {
     }
 }
 
-impl mimop_core::state::RestoreState for I2cBus {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl crate::state::RestoreState for I2cBus {
+    fn validate_restored(&self) -> Result<(), crate::state::StateError> {
         self.port.validate_restored()?;
         if self.deadline.is_some() && self.phase.is_none()
             || self.owner.is_none() && self.phase.is_some()
@@ -141,9 +141,7 @@ impl mimop_core::state::RestoreState for I2cBus {
                     || self.credit >= self.denominator
                     || matches!(self.owner, Some(Owner::Controller(2..))))
         {
-            return Err(mimop_core::state::StateError::InvalidState(
-                "I2C bus".into(),
-            ));
+            return Err(crate::state::StateError::InvalidState("I2C bus".into()));
         }
         Ok(())
     }

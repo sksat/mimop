@@ -1,4 +1,4 @@
-use mimop_core::{lenient_mmio::MmioPolicy, state::SaveState, time::Tick};
+use mimop::{lenient_mmio::MmioPolicy, state::SaveState, time::Tick};
 use mimop_stm32g071::system::Stm32g071System;
 
 #[test]

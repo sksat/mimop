@@ -7,7 +7,7 @@
 //!
 //! All encodings were produced with `arm-none-eabi-as -mcpu=cortex-m33`.
 
-use mimop_core::bus::{BusError, MockBus};
+use mimop::bus::{BusError, MockBus};
 use mimop_rp2350::cpu::decode::{DecodedInsn, decode};
 use mimop_rp2350::cpu::execute::{CpuError, execute_one};
 use mimop_rp2350::cpu::state::{CpuState, ExclusiveTag, ExecMode, Registers};

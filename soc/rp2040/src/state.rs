@@ -1,7 +1,7 @@
 //! RP2040 architectural state; the payload schema version is tracked separately.
 
-use mimop_core::board::{FaultPolicy, LockupReport};
-use mimop_core::time::Tick;
+use mimop::board::{FaultPolicy, LockupReport};
+use mimop::time::Tick;
 use mimop_rp_common::errata::{ChipVariant, ErrataSet};
 
 use crate::bus::ArbitratedBus;
@@ -24,7 +24,7 @@ pub struct Rp2040State {
     pub(crate) image_loaded: bool,
     pub(crate) core0: Core,
     pub(crate) core1: Core,
-    pub(crate) lenient_mmio: Option<mimop_core::lenient_mmio::LenientMmioState>,
+    pub(crate) lenient_mmio: Option<mimop::lenient_mmio::LenientMmioState>,
     pub(crate) bus: ArbitratedBus,
     pub(crate) periph: Peripherals,
     pub(crate) dma: DmaController,
@@ -58,8 +58,8 @@ impl Rp2040State {
 impl crate::system::Rp2040System {
     pub fn state_boot_rom_sha256(
         bytes: &[u8],
-    ) -> Result<Option<[u8; 32]>, mimop_core::state::StateError> {
-        let (_, state) = mimop_core::state::decode_state::<crate::state::Rp2040State>(
+    ) -> Result<Option<[u8; 32]>, mimop::state::StateError> {
+        let (_, state) = mimop::state::decode_state::<crate::state::Rp2040State>(
             bytes,
             "mimop-rp2040",
             RP2040_STATE_SCHEMA_VERSION,
@@ -70,9 +70,9 @@ impl crate::system::Rp2040System {
 
 #[cfg(test)]
 mod tests {
-    use mimop_core::board::MmioPolicy;
-    use mimop_core::state::SaveState;
-    use mimop_core::state::StateError;
+    use mimop::board::MmioPolicy;
+    use mimop::state::SaveState;
+    use mimop::state::StateError;
 
     #[test]
     fn state_boot_requirement_peek() {
@@ -131,7 +131,7 @@ mod tests {
         original
             .load_flash_bytes(0x1000_0100, &[0x12, 0x34])
             .unwrap();
-        original.run_until(mimop_core::time::Tick(100));
+        original.run_until(mimop::time::Tick(100));
         assert!(!original.is_halted());
         let bytes = original.save_state().unwrap();
         let mut restored = crate::system::Rp2040System::new();
@@ -140,8 +140,8 @@ mod tests {
         assert_eq!(restored.save_state().unwrap(), bytes);
         assert!(matches!(restored.boot_mode(), BootMode::RomFlash(_)));
         assert!(restored.set_boot_mode(BootMode::DirectElf).is_err());
-        original.run_until(mimop_core::time::Tick(200));
-        restored.run_until(mimop_core::time::Tick(200));
+        original.run_until(mimop::time::Tick(200));
+        restored.run_until(mimop::time::Tick(200));
         assert_eq!(
             restored.save_state().unwrap(),
             original.save_state().unwrap()
@@ -156,7 +156,7 @@ mod tests {
             .set_boot_mode(BootMode::RomFlash(rom.clone()))
             .unwrap();
         system.set_mmio_policy(MmioPolicy::Lenient);
-        system.run_until(mimop_core::time::Tick(10));
+        system.run_until(mimop::time::Tick(10));
         system
             .bus
             .sram_mut()
@@ -191,8 +191,8 @@ mod tests {
         assert_eq!(fork.lenient_mmio_warnings().len(), 2);
         assert_eq!(restored.lenient_mmio_warnings(), warnings);
         assert_eq!(restored.save_state().unwrap(), bytes);
-        original.run_until(mimop_core::time::Tick(100));
-        restored.run_until(mimop_core::time::Tick(100));
+        original.run_until(mimop::time::Tick(100));
+        restored.run_until(mimop::time::Tick(100));
         assert_eq!(
             restored.save_state().unwrap(),
             original.save_state().unwrap()
@@ -327,10 +327,10 @@ mod tests {
 
 #[cfg(test)]
 mod lenient_state_tests {
-    use mimop_core::lenient_mmio::{
+    use mimop::lenient_mmio::{
         LenientMmioState, LenientMmioWarningState, MmioAccessDirection, MmioPolicy,
     };
-    use mimop_core::state::{SaveState, StateError, StateMeta, encode_state};
+    use mimop::state::{SaveState, StateError, StateMeta, encode_state};
 
     #[test]
     fn corrupt_lenient_records_leave_target_unchanged() {

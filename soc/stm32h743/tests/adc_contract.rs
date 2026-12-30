@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32h743::adc::{Block::*, *};
 const ISR: u32 = 0x0;
 const IER: u32 = 0x4;

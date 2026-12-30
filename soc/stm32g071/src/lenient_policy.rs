@@ -1,4 +1,4 @@
-use mimop_core::lenient_mmio::{LenientMmio, LenientPolicy, MmioAccessDirection, MmioWriteKind};
+use mimop::lenient_mmio::{LenientMmio, LenientPolicy, MmioAccessDirection, MmioWriteKind};
 
 pub(crate) struct Stm32Policy;
 

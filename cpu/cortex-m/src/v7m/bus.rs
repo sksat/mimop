@@ -1,6 +1,6 @@
 //! Bus capabilities required by Mainline execution and polling.
 use crate::v7m::V7mChip;
-use mimop_core::{
+use mimop::{
     bus::{AccessWidth, BusAccessor},
     time::Tick,
 };
@@ -57,7 +57,7 @@ pub trait V7mBus: BusAccessor<()> + PollBus {
         &mut self,
         address: u32,
         width: AccessWidth,
-    ) -> Result<u32, mimop_core::bus::BusError> {
+    ) -> Result<u32, mimop::bus::BusError> {
         match width {
             AccessWidth::Byte => self.read8(&(), address).map(u32::from),
             AccessWidth::HalfWord => self.read16(&(), address).map(u32::from),
@@ -70,7 +70,7 @@ pub trait V7mBus: BusAccessor<()> + PollBus {
         address: u32,
         width: AccessWidth,
         value: u32,
-    ) -> Result<(), mimop_core::bus::BusError> {
+    ) -> Result<(), mimop::bus::BusError> {
         match width {
             AccessWidth::Byte => self.write8(&(), address, value as u8),
             AccessWidth::HalfWord => self.write16(&(), address, value as u16),
@@ -171,7 +171,7 @@ mod tests {
         cpu_bus::CpuBus,
         scs::{CortexM4r0p1Scs, Scs, tests::TestChip},
     };
-    use mimop_core::bus::{BusAccessKind, BusError, CpuAccessMode};
+    use mimop::bus::{BusAccessKind, BusError, CpuAccessMode};
 
     struct Bus<const BAND: bool> {
         ram: Vec<u8>,

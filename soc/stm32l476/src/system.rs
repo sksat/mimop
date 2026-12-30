@@ -14,8 +14,8 @@ use crate::{
     scs::Scs,
     sleep::{SleepKind, SleepState},
 };
-use mimop_core::lenient_mmio::{LenientBus, LenientMmio};
-use mimop_core::{
+use mimop::lenient_mmio::{LenientBus, LenientMmio};
+use mimop::{
     board::{FaultPolicy, MmioPolicy, OpLimitPolicy},
     bus::{BusAccessor, BusError},
     time::Tick,
@@ -35,7 +35,7 @@ use mimop_cortex_m::v7m::{
 /// Single-core STM32L476 machine.
 pub struct Stm32l476System {
     cpu: CpuState,
-    debug: mimop_core::debug::DebugState,
+    debug: mimop::debug::DebugState,
     cache: DecodeCache,
     bus: Stm32l476Bus,
     lenient_mmio: Option<Box<LenientMmio>>,
@@ -50,7 +50,7 @@ pub struct Stm32l476System {
     boundary_dirty: bool,
     poll_ff_backoff: Backoff,
     op_limit_policy: OpLimitPolicy,
-    op_limit_warnings: mimop_core::op_limits::OpLimitRecorder,
+    op_limit_warnings: mimop::op_limits::OpLimitRecorder,
 }
 impl Stm32l476System {
     /// Create a machine with the board LSE presence flag.
@@ -748,7 +748,7 @@ mod tests {
 
     #[test]
     fn pending_bus_halt_round_trips() {
-        use mimop_core::state::SaveState;
+        use mimop::state::SaveState;
 
         let mut source = Stm32l476System::new(false);
         source
@@ -772,5 +772,5 @@ mod tests {
 pub use mimop_stm32_common::bmp;
 mimop_stm32_common::impl_bmp_machine! { [] Stm32l476System,4,0x415,
  fn mapped(&mut self,_ap:u8,a:u32)->Option<u32>{bmp::component(Self::CORE,a).or_else(||self.debug_read_mapped_word(a))}
- fn run(&mut self,end:mimop_core::time::Tick){self.run_until(end)}
+ fn run(&mut self,end:mimop::time::Tick){self.run_until(end)}
 }

@@ -508,7 +508,7 @@ fn default_map_forbids_peripheral_fetches() {
 }
 
 fn compare_slices(mut steps: System, chunks: &[u64]) -> (System, usize) {
-    use mimop_core::state::StateCodec;
+    use mimop::state::StateCodec;
     let mut batch = steps.fork().unwrap();
     let mut retired = 0;
     for &chunk in chunks {

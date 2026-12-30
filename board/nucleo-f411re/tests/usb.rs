@@ -1,4 +1,4 @@
-use mimop_core::{board_io::BoardInput, state::SaveState, time::Tick, usb::Status};
+use mimop::{board_io::BoardInput, state::SaveState, time::Tick, usb::Status};
 use mimop_nucleo_f411re::NucleoF411re as Board;
 #[test]
 fn external_connector() {
@@ -58,7 +58,7 @@ fn hal_echo() {
     assert_eq!(host.receive(), [b'B'; 129]);
     let elf = std::fs::read(dir.join("usb-f411")).unwrap();
     b.wire_usb_pa11_pa12();
-    mimop_core::board::Board::load_elf(&mut b, &elf).unwrap();
+    mimop::board::Board::load_elf(&mut b, &elf).unwrap();
     b.usb().unwrap().set_cable(true);
     for i in 1..=120 {
         let s = b.soc_mut();

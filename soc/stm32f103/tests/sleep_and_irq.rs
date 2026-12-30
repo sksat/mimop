@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32f103::gpio::PortId;
 use mimop_stm32f103::system::Stm32f103System;
 

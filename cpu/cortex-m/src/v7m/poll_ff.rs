@@ -7,7 +7,7 @@ use crate::v7m::{
     fetch_policy::FetchPolicy,
     state::{CpuState, ExecMode},
 };
-use mimop_core::{
+use mimop::{
     bus::{AccessWidth, BusAccessKind, BusAccessor, BusError},
     time::Tick,
 };
@@ -30,7 +30,7 @@ pub fn poll_value<B: V7mBus>(
         return Some((value, Tick(view.next_fire())));
     }
     if let Some((target, lane)) = B::peripheral_alias(address) {
-        let bytes = mimop_core::bus::width_bytes(width);
+        let bytes = mimop::bus::width_bytes(width);
         let aligned = target & !(bytes - 1);
         let bit = (target - aligned) * 8 + lane;
         let (word, valid) = bus.poll_value(aligned, width, now)?;
@@ -53,7 +53,7 @@ pub(crate) fn cpu_poll_hint<const FLASH: bool, B: V7mBus>(
         return true;
     }
     if let Some((target, _)) = B::peripheral_alias(address) {
-        let bytes = mimop_core::bus::width_bytes(width);
+        let bytes = mimop::bus::width_bytes(width);
         return bus.is_poll_register(target & !(bytes - 1), width);
     }
     bus.poll_hint::<FLASH>(address, width)
@@ -136,7 +136,7 @@ struct Probe<'a, B: V7mBus> {
 }
 impl<B: V7mBus> Probe<'_, B> {
     fn read(&mut self, a: u32, w: AccessWidth) -> Result<u32, BusError> {
-        let size = mimop_core::bus::width_bytes(w) as usize;
+        let size = mimop::bus::width_bytes(w) as usize;
         if let Some(value) = self.bus.peek(a, size) {
             return Ok(value);
         }
@@ -205,7 +205,7 @@ impl<B: V7mBus> BusAccessor<()> for Probe<'_, B> {
         if kind == BusAccessKind::Read
             && (self
                 .bus
-                .peek(a, mimop_core::bus::width_bytes(w) as usize)
+                .peek(a, mimop::bus::width_bytes(w) as usize)
                 .is_some()
                 || sram_alias
                 || poll_value(self.bus, self.scs, a, w, self.now).is_some())

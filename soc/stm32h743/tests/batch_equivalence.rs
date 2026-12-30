@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32h743::usart::UsartId::Usart3;
 
 #[test]

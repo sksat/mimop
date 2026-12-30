@@ -1,6 +1,6 @@
 use super::*;
-use mimop_core::board::Board;
-use mimop_record::{replay::InputSchedule, session::SessionOptions};
+use mimop::board::Board;
+use mimop::record::{replay::InputSchedule, session::SessionOptions};
 
 #[test]
 fn reject_cross_origin_and_unbounded_input() {
@@ -311,8 +311,8 @@ fn fixed_run_rejects_stale_or_missing_epoch() {
 
 #[test]
 fn usb_session_replay_and_restore() {
-    use mimop_core::state::SaveState;
-    use mimop_record::input::UsbInput::*;
+    use mimop::record::input::UsbInput::*;
+    use mimop::state::SaveState;
     for elf in [
         std::fs::read(concat!(
             env!("CARGO_MANIFEST_DIR"),
@@ -360,7 +360,7 @@ fn usb_session_replay_and_restore() {
 }
 #[test]
 fn usb_control_and_refusal() {
-    use mimop_record::input::UsbInput;
+    use mimop::record::input::UsbInput;
     let mut b = mimop_pico::Pico::new();
     let mut s = Session::new(Default::default());
     let mut h = Hub::default();
@@ -429,7 +429,7 @@ fn usb_stream_and_backpressure() {
 
 #[test]
 fn usb_host_backpressure_is_enforced_by_session() {
-    use mimop_record::input::UsbInput;
+    use mimop::record::input::UsbInput;
     let mut s = Session::new(Default::default());
     let mut b = mimop_pico::Pico::new();
     let data = Action::Usb(UsbInput::Serial(vec![1; 4096]));
@@ -437,12 +437,12 @@ fn usb_host_backpressure_is_enforced_by_session() {
     s.push_host_input(&mut b, data.clone()).unwrap();
     assert!(s.push_host_input(&mut b, data).is_err());
     assert_eq!(s.applied_log().events.len(), 1);
-    assert_eq!(mimop_core::usb::UsbHost::send_capacity(&b), 0);
+    assert_eq!(mimop::usb::UsbHost::send_capacity(&b), 0);
 }
 
 #[test]
 fn usb_script_bytes_cannot_overtake_a_retry() {
-    use mimop_record::input::{At, InputEvent};
+    use mimop::record::input::{At, InputEvent};
     let mut s = Session::new(Default::default());
     let mut b = mimop_pico::Pico::new();
     let inputs = [vec![1; 4097], vec![2], vec![3]]
@@ -457,7 +457,7 @@ fn usb_script_bytes_cannot_overtake_a_retry() {
     assert_eq!(s.applied_log().events.len(), 1);
     // A fresh host makes room at the next deadline without requiring firmware.
     let mut fresh = mimop_pico::Pico::new();
-    fresh.soc_mut().current_tick = mimop_core::time::Tick(125_000);
+    fresh.soc_mut().current_tick = mimop::time::Tick(125_000);
     s.apply_due_now(&mut fresh).unwrap();
     let order: Vec<_> = s
         .applied_log()

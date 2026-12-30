@@ -2,8 +2,8 @@
 
 use std::collections::VecDeque;
 
-pub use mimop_core::ethernet::{EthernetFrame, PushError};
-use mimop_core::{
+pub use crate::ethernet::{EthernetFrame, PushError};
+use crate::{
     ethernet::{FRAME_LENGTH, LostFrames},
     time::Tick,
 };

@@ -1,4 +1,4 @@
-use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode};
+use mimop::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode};
 
 use super::coproc_access;
 use super::decode::{
@@ -28,7 +28,7 @@ pub enum CpuError<P: V7mProfile> {
     /// instruction does not retire. A failed preflight performs no real data
     /// access; a later real access may still fail after an earlier one
     /// succeeded, since the default probe makes no guarantee.
-    BusError(mimop_core::bus::BusError),
+    BusError(mimop::bus::BusError),
     DecodeError(decode::DecodeError),
     /// Instruction not yet implemented.
     Unimplemented(DecodedInsn),
@@ -595,7 +595,7 @@ fn check_unaligned<Ctx, B: BusAccessor<Ctx>>(
         });
     }
     bus.probe_unaligned(ctx, addr, width, kind)?;
-    let bytes = mimop_core::bus::width_bytes(width);
+    let bytes = mimop::bus::width_bytes(width);
     for i in 0..bytes {
         bus.probe(ctx, addr.wrapping_add(i), AccessWidth::Byte, kind)?;
     }
@@ -831,7 +831,7 @@ fn secure_fp_transfer<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
         bus.activate_lazy_fp(
             ctx,
             addr,
-            mimop_core::bus::LazyFpOwner {
+            mimop::bus::LazyFpOwner {
                 privileged: coproc_access::is_privileged(state),
                 thread: state.mode() == ExecMode::Thread,
                 primask: state.primask,
@@ -3588,7 +3588,7 @@ mod tests {
     type CpuError = super::CpuError<TestProfile>;
     type CpuState = super::CpuState<TestProfile>;
     type Registers = super::Registers<TestProfile>;
-    use mimop_core::bus::{AccessWidth, BusAccessKind, BusError, MockBus};
+    use mimop::bus::{AccessWidth, BusAccessKind, BusError, MockBus};
 
     const BUS_BASE: u32 = 0x2000_0000;
     const BUS_SIZE: usize = 0x1000;
@@ -3746,7 +3746,7 @@ mod tests {
                     slow.0.peek(BUS_BASE, BUS_SIZE)
                 );
                 // Fast halfword fetches bypass the MockBus log.
-                let data = |a: &&mimop_core::bus::BusAccess| a.width == AccessWidth::Word;
+                let data = |a: &&mimop::bus::BusAccess| a.width == AccessWidth::Word;
                 assert!(
                     fast.inner.0.access_log().iter().filter(data).eq(slow
                         .0

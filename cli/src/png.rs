@@ -1,5 +1,5 @@
 //! PNG RGB8 with unfiltered rows and RFC 1951 §3.2.4 stored blocks.
-use mimop_core::board_io::Framebuffer;
+use mimop::board_io::Framebuffer;
 fn crc(data: &[u8]) -> u32 {
     let mut c = !0u32;
     for &byte in data {

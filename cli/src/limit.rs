@@ -1,4 +1,4 @@
-use mimop_record::time::{Timeline, parse_time_fs};
+use mimop::record::time::{Timeline, parse_time_fs};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Limit {

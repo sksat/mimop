@@ -8,7 +8,7 @@
 //! writes the fabric snoops, what an out-of-SRAM exclusive does, and how
 //! the SIO spinlock window decodes for CPU loads and stores.
 
-use mimop_core::rtt_poller::RttMemory;
+use mimop::rtt_poller::RttMemory;
 use mimop_rp2350::exclusive::Reservation;
 use mimop_rp2350::system::{CpuCore, Rp2350System};
 

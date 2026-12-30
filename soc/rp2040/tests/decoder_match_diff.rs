@@ -1,7 +1,7 @@
 //! Full Thumb-16 sweep: compare `match_word` against `decode_16bit`.
 //!
 //! Goal: prove that the spec-derived encoding matcher
-//! ([`mimop_core::isa_spec::matcher`]) agrees with the hand-written
+//! ([`mimop::isa_spec::matcher`]) agrees with the hand-written
 //! decoder over the entire 16-bit instruction space (65,536 words).
 //!
 //! If this test passes, the matcher can be used as:
@@ -12,8 +12,8 @@
 //! and the decoder diverge — useful diagnostic data.
 
 #[allow(unused_imports)]
-use mimop_core::isa_spec::matcher::match_entry_with_guard;
-use mimop_core::isa_spec::matcher::{
+use mimop::isa_spec::matcher::match_entry_with_guard;
+use mimop::isa_spec::matcher::{
     CoverageGapReason, MatchEntry, ThumbLookupTable, match_entry, match_entry_annotated,
     match_word, validate_match_set, verify_match_entry_annotations,
 };
@@ -215,9 +215,9 @@ fn full_match_set_is_unambiguous() {
 #[test]
 fn all_spec_names_are_unique() {
     let entries = all_rp2040_specs();
-    let specs: Vec<&mimop_core::isa_spec::InstructionSpec<CpuState>> =
+    let specs: Vec<&mimop::isa_spec::InstructionSpec<CpuState>> =
         entries.iter().map(|e| e.spec).collect();
-    let errors = mimop_core::isa_spec::spec_validator::validate_unique_spec_names(&specs);
+    let errors = mimop::isa_spec::spec_validator::validate_unique_spec_names(&specs);
     if errors.is_empty() {
         return;
     }
@@ -237,9 +237,7 @@ fn all_spec_names_are_unique() {
 fn all_entries_have_consistent_mask_pattern() {
     let entries = all_rp2040_specs();
     let errors =
-        mimop_core::isa_spec::spec_validator::validate_match_entry_mask_pattern_consistency(
-            entries,
-        );
+        mimop::isa_spec::spec_validator::validate_match_entry_mask_pattern_consistency(entries);
     if errors.is_empty() {
         return;
     }

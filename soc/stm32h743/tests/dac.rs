@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::state::SaveState;
+use mimop::state::SaveState;
 const D: u32 = 0x40007400;
 const GATE: u32 = 1 << 29;
 

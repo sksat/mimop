@@ -1,5 +1,5 @@
-use crate::gpio::component::PortDirection;
-use crate::gpio::graph::{GpioWiring, ValidationError};
+use crate::components::gpio::component::PortDirection;
+use crate::components::gpio::graph::{GpioWiring, ValidationError};
 
 /// Default GPIO count for a 30-pin bank. Use `GpioConnectionTable::compile_with_gpio_count`
 /// for SoCs with different pin counts.
@@ -147,8 +147,8 @@ impl GpioConnectionTable {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gpio::component::ComponentType;
-    use crate::gpio::graph::{ComponentInstance, Connection, GpioWiring};
+    use crate::components::gpio::component::ComponentType;
+    use crate::components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
 
     fn led(label: &str) -> ComponentInstance {
         ComponentInstance {
@@ -311,8 +311,8 @@ mod tests {
 #[cfg(test)]
 mod proptests {
     use super::*;
-    use crate::gpio::component::ComponentType;
-    use crate::gpio::graph::{ComponentInstance, Connection, GpioWiring};
+    use crate::components::gpio::component::ComponentType;
+    use crate::components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
     use proptest::prelude::*;
 
     fn arb_component_type() -> impl Strategy<Value = ComponentType> {

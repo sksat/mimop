@@ -1,6 +1,6 @@
 #[test]
 fn misaligned_region_obeys_op_limits() {
-    use mimop_core::board::OpLimitPolicy;
+    use mimop::board::OpLimitPolicy;
     let kind = "MPU region base not aligned to SIZE";
     for policy in [OpLimitPolicy::Warn, OpLimitPolicy::Strict] {
         let mut s = program(&[0x6801, 0xbf00]);
@@ -48,7 +48,7 @@ fn rasr_alias_halfword_commits_alignment_check() {
 
 #[test]
 fn rbar_move_reported_on_svc() {
-    use mimop_core::board::OpLimitPolicy;
+    use mimop::board::OpLimitPolicy;
     for policy in [OpLimitPolicy::Warn, OpLimitPolicy::Strict] {
         let mut s = program(&[0xbf00, 0xdf00]);
         s.bus_mut().load_flash(44, &0x08000201u32.to_le_bytes());
@@ -74,7 +74,7 @@ fn rbar_move_reported_on_svc() {
 
 #[test]
 fn rbar_move_reported_when_disabling_mpu() {
-    use mimop_core::board::OpLimitPolicy;
+    use mimop::board::OpLimitPolicy;
     let kind = "MPU region base not aligned to SIZE";
     for policy in [OpLimitPolicy::Warn, OpLimitPolicy::Strict] {
         let mut s = program(&[0x6001, 0xdf00]);

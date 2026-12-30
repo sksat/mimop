@@ -1,5 +1,5 @@
 use super::*;
-use crate::spi_target::SpiLinks;
+use crate::components::spi_target::SpiLinks;
 
 #[derive(Default)]
 struct Board {

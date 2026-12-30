@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32l476::{
     rcc::{Rcc, reg::*},
     usart::UsartId::*,

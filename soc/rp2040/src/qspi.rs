@@ -4,7 +4,7 @@
 
 mod stream;
 use crate::bus::WriteKind;
-use mimop_components::spi_nor::{LineLevel, LineLevels, SpiNor};
+use mimop::components::spi_nor::{LineLevel, LineLevels, SpiNor};
 use mimop_rp_common::dw_apb_ssi::{DwApbSsi, XipReadiness};
 
 /// QSPI register and flash protocol state shared by the XIP and SIO paths.
@@ -38,8 +38,8 @@ impl Qspi {
     pub(crate) fn validate_restored(
         &self,
         flash_size: usize,
-    ) -> Result<(), mimop_core::state::StateError> {
-        use mimop_core::state::StateError;
+    ) -> Result<(), mimop::state::StateError> {
+        use mimop::state::StateError;
         if !self.stream.valid() {
             return Err(StateError::InvalidState("XIP stream".into()));
         }

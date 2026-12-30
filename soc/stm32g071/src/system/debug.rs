@@ -1,5 +1,5 @@
 use super::*;
-mimop_cortex_m::impl_cortex_m_debug!([] Stm32g071System, v6m, mimop_core::debug::arm_reg::CONTROL + 1);
+mimop_cortex_m::impl_cortex_m_debug!([] Stm32g071System, v6m, mimop::debug::arm_reg::CONTROL + 1);
 impl Stm32g071System {
     fn debug_boundary(&mut self) -> impl FnOnce(&mut Self) -> bool + use<> {
         let reset = self.service_boundary();
@@ -31,7 +31,7 @@ impl mimop_cortex_m::debug::CortexMDebug for Stm32g071System {
 
 #[test]
 fn bkpt_precedes_exception_arriving_during_instruction() {
-    use mimop_core::debug::DebugTarget;
+    use mimop::debug::DebugTarget;
     let mut s = Stm32g071System::new(None);
     let pc = 0x0800_0100;
     s.cpu.pc = pc;

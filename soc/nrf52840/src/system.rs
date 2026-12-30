@@ -1,5 +1,5 @@
 use crate::{Chip, bus::Bus};
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_cortex_m::v7m::{
     CortexM4F,
     decode_cache::{DecodeCache, InsnFlags},
@@ -123,7 +123,7 @@ impl System {
             self.executed += 1;
             if outcome.is_fault() || outcome.flags().has(exits) || view.touched_scs {
                 fused.finish(outcome).map_err(|e| {
-                    use mimop_core::bus::BusError;
+                    use mimop::bus::BusError;
                     use mimop_cortex_m::v7m::execute::CpuError;
                     if let CpuError::BusError(BusError::Unmapped { address }) = e {
                         format!(
@@ -179,8 +179,8 @@ fn fresh_cpu() -> CpuState<CortexM4F> {
 }
 
 impl System {
-    pub fn validate(&self) -> Result<(), mimop_core::state::StateError> {
-        use mimop_core::state::StateError;
+    pub fn validate(&self) -> Result<(), mimop::state::StateError> {
+        use mimop::state::StateError;
         system::validate_monitor(&self.cpu)?;
         system::validate_nvic(&self.scs)?;
         self.scs

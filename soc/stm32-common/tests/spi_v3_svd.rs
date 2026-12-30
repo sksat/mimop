@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32_common::ip::spi_v3::{SpiV3, SpiV3Capabilities as Caps, reg::*};
 
 fn child<'a>(node: roxmltree::Node<'a, '_>, key: &str) -> Option<&'a str> {

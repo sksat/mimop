@@ -3,8 +3,8 @@
 //! Owns CPU, flash, data bus, GPIO, and USART. Provides step_one() scheduler.
 
 mod observe;
-use mimop_core::board::UartRxAccept;
-use mimop_core::time::Tick;
+use mimop::board::UartRxAccept;
+use mimop::time::Tick;
 
 use crate::adc::AvrAdc;
 use crate::analog_comparator::AvrAnalogComparator;
@@ -216,9 +216,9 @@ impl Atmega328pSystem {
         core: u8,
         reg: &str,
         xor: u32,
-    ) -> Result<(), mimop_core::board_io::InputError> {
-        use mimop_core::board_io::InputError;
-        let mask = mimop_core::fault::register_xor_mask(reg, true)
+    ) -> Result<(), mimop::board_io::InputError> {
+        use mimop::board_io::InputError;
+        let mask = mimop::fault::register_xor_mask(reg, true)
             .ok_or_else(|| InputError::InvalidArgument(format!("register {reg}")))?;
         if core != 0 || xor == 0 || xor & !mask != 0 {
             return Err(InputError::InvalidArgument(format!(
@@ -243,8 +243,8 @@ impl Atmega328pSystem {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), mimop_core::board_io::InputError> {
-        use mimop_core::board_io::InputError;
+    ) -> Result<(), mimop::board_io::InputError> {
+        use mimop::board_io::InputError;
         if xor == 0 || addr >= self.flash.len() as u64 {
             return Err(InputError::InvalidArgument(format!(
                 "flash XOR at {addr:#x}"
@@ -1311,9 +1311,9 @@ impl Atmega328pSystem {
     pub fn push_uart_rx_error_timed(
         &mut self,
         byte: u8,
-        error: mimop_core::fault::UartLineError,
+        error: mimop::fault::UartLineError,
     ) -> UartRxAccept {
-        use mimop_core::fault::UartLineError;
+        use mimop::fault::UartLineError;
         if error == UartLineError::Noise {
             return UartRxAccept::UnsupportedError;
         }
@@ -1795,11 +1795,7 @@ impl Atmega328pSystem {
     /// for byte-level overflow. AVR rejects such reads outright because
     /// the data memory map is small enough (≤ 0x0900) that anything near
     /// 0xFFFF_FFFF is unambiguously a user error.
-    pub fn read_memory_u64(
-        &self,
-        addr: u64,
-        width: mimop_core::assert_dsl::MemWidth,
-    ) -> Option<u64> {
+    pub fn read_memory_u64(&self, addr: u64, width: mimop::assert_dsl::MemWidth) -> Option<u64> {
         if addr > u32::MAX as u64 {
             return None;
         }
@@ -1826,8 +1822,8 @@ impl Default for Atmega328pSystem {
 
 impl Atmega328pSystem {
     /// Capture architectural state at a public execution boundary.
-    pub fn to_state(&self) -> Result<crate::state::Atmega328pState, mimop_core::state::StateError> {
-        use mimop_core::state::StateError;
+    pub fn to_state(&self) -> Result<crate::state::Atmega328pState, mimop::state::StateError> {
+        use mimop::state::StateError;
         let Self {
             cpu,
             flash,
@@ -1915,8 +1911,8 @@ impl Atmega328pSystem {
     /// Validate and rebuild an ATmega328P system.
     pub fn from_state(
         state: crate::state::Atmega328pState,
-    ) -> Result<Self, mimop_core::state::StateError> {
-        use mimop_core::state::StateError;
+    ) -> Result<Self, mimop::state::StateError> {
+        use mimop::state::StateError;
         let crate::state::Atmega328pState {
             cpu: _,
             flash: _,
@@ -1943,7 +1939,7 @@ impl Atmega328pSystem {
             adc_result_snap: _,
             spi_spsr_snap: _,
         } = &state;
-        macro_rules! check { ($($component:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::validate_restored($component)?;)+ }; }
+        macro_rules! check { ($($component:expr),+ $(,)?) => { $(mimop::state::RestoreState::validate_restored($component)?;)+ }; }
         check!(
             bus, gpio, usart0, timer0, timer1, timer2, adc, ac, spi, twi, eeprom, extint, wdt
         );
@@ -1980,7 +1976,7 @@ impl Atmega328pSystem {
         system.timer1_icr_h_snap = state.timer1_icr_h_snap;
         system.adc_result_snap = state.adc_result_snap;
         system.spi_spsr_snap = state.spi_spsr_snap;
-        macro_rules! rebuild { ($($component:expr),+ $(,)?) => { $(mimop_core::state::RestoreState::rebuild_caches($component);)+ }; }
+        macro_rules! rebuild { ($($component:expr),+ $(,)?) => { $(mimop::state::RestoreState::rebuild_caches($component);)+ }; }
         rebuild!(
             &mut system.bus,
             &mut system.gpio,
@@ -1999,18 +1995,18 @@ impl Atmega328pSystem {
         Ok(system)
     }
 
-    pub fn fork(&self) -> Result<Self, mimop_core::state::StateError> {
+    pub fn fork(&self) -> Result<Self, mimop::state::StateError> {
         Self::from_state(self.to_state()?)
     }
 }
 
-impl mimop_core::state::SaveState for Atmega328pSystem {
+impl mimop::state::SaveState for Atmega328pSystem {
     fn save_state_with(
         &self,
-        codec: mimop_core::state::StateCodec,
-    ) -> Result<Vec<u8>, mimop_core::state::StateError> {
-        mimop_core::state::encode_state_with(
-            mimop_core::state::StateMeta {
+        codec: mimop::state::StateCodec,
+    ) -> Result<Vec<u8>, mimop::state::StateError> {
+        mimop::state::encode_state_with(
+            mimop::state::StateMeta {
                 id: "mimop-atmega328p",
                 variant: &[],
                 schema_version: crate::state::ATMEGA328P_STATE_SCHEMA_VERSION,
@@ -2020,8 +2016,8 @@ impl mimop_core::state::SaveState for Atmega328pSystem {
             codec,
         )
     }
-    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), mimop_core::state::StateError> {
-        use mimop_core::state::{StateError, decode_state};
+    fn restore_state(&mut self, bytes: &[u8]) -> Result<(), mimop::state::StateError> {
+        use mimop::state::{StateError, decode_state};
         if self.custom_twi_bus {
             return Err(StateError::Unsupported(
                 "a custom TWI bus model is installed".into(),
@@ -2075,7 +2071,7 @@ mod tests {
 
     #[test]
     fn window_io_table_matches_access_contract() {
-        use mimop_core::bus::BusAccessor;
+        use mimop::bus::BusAccessor;
         let mut sys = Atmega328pSystem::new();
         for addr in 0x20..=0xff {
             let readable = matches!(addr, 0x23..=0x2b | 0x35..=0x37 | 0x3e |
@@ -3160,7 +3156,7 @@ mod tests {
         assert_eq!(sys.eeprom.cell(0x005), 0xC3, "cell programmed via firmware");
         assert!(!sys.eeprom.is_busy(), "EEPE cleared after completion");
         assert_eq!(
-            sys.read_memory_u64(0x3F, mimop_core::assert_dsl::MemWidth::U8)
+            sys.read_memory_u64(0x3F, mimop::assert_dsl::MemWidth::U8)
                 .unwrap()
                 & (1 << 1),
             0,
@@ -4416,7 +4412,7 @@ mod tests {
         sys.cpu.sp = 0x08FF;
         // Place a sentinel into SRAM where the IRQ entry would push the return
         // PC (SP and SP-1). If reset preempts the IRQ, these stay untouched.
-        use mimop_core::bus::BusAccessor;
+        use mimop::bus::BusAccessor;
         sys.bus.write8(&AvrBusCtx, 0x08FF, 0xAA).unwrap();
         sys.bus.write8(&AvrBusCtx, 0x08FE, 0xBB).unwrap();
 

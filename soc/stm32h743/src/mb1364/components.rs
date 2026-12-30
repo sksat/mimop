@@ -1,6 +1,6 @@
 use super::*;
 use crate::gpio::{Pad, pad_key};
-use mimop_core::bus_component::BusSignal;
+use mimop::bus_component::BusSignal;
 
 impl<M: Model> PinWiring for Mb1364<M> {
     type Pad = Pad;

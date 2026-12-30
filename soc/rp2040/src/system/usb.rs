@@ -1,7 +1,7 @@
 //! RP2040 §2.1 and §4.1.2.7. DMA and both cores share the system port.
 //! The SIE uses the other port and adds no wait states to system accesses.
 use super::{Peripherals, Rp2040System, StepEffects, WriteKind};
-use mimop_core::usb::{Status, UsbHost};
+use mimop::usb::{Status, UsbHost};
 pub(super) use mimop_rp_common::usb::{DPRAM, REGS};
 pub(super) type Link = mimop_rp_common::usb::Link<125>;
 pub(super) const RESET_USBCTRL: u32 = 1 << 24;
@@ -82,7 +82,7 @@ impl UsbHost for Rp2040System {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mimop_core::time::Tick;
+    use mimop::time::Tick;
 
     #[test]
     fn clock_loss_detaches_and_restarts_debounce() {

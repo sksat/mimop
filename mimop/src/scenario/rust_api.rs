@@ -1,14 +1,14 @@
 //! Thin futures interface over the boundary engine.
 #![allow(clippy::result_large_err)]
-pub use crate::engine::FramePattern;
-use crate::engine::{Condition, Engine, Event, ReadyResult, State};
-use crate::report::{Failure, FailureKind, SourceSite};
-use crate::rng::Rng;
-use mimop_core::board_io::InputCapabilities;
-use mimop_core::ethernet::{FRAME_LENGTH, PushError};
-use mimop_core::fault::{DmaBusErrorKind, Fault, FaultCapabilities, UartLineError};
-use mimop_record::input::EthernetInput as EthernetAction;
-use mimop_record::input::{Action, Level, PinRef};
+use crate::board_io::InputCapabilities;
+use crate::ethernet::{FRAME_LENGTH, PushError};
+use crate::fault::{DmaBusErrorKind, Fault, FaultCapabilities, UartLineError};
+use crate::record::input::EthernetInput as EthernetAction;
+use crate::record::input::{Action, Level, PinRef};
+pub use crate::scenario::engine::FramePattern;
+use crate::scenario::engine::{Condition, Engine, Event, ReadyResult, State};
+use crate::scenario::report::{Failure, FailureKind, SourceSite};
+use crate::scenario::rng::Rng;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -44,7 +44,7 @@ impl DurationTicks {
     fn resolve(self, hz: u64) -> Result<u64, String> {
         match self {
             Self::Ticks(n) => Ok(n),
-            Self::Femtoseconds(fs) => crate::time::fs_to_tick_ceil(fs, hz),
+            Self::Femtoseconds(fs) => crate::scenario::time::fs_to_tick_ceil(fs, hz),
         }
     }
 }
@@ -183,7 +183,7 @@ impl Scenario {
         })
     }
     #[track_caller]
-    pub fn i2c(&self, transfer: mimop_core::board_io::I2cTransfer) -> Result<(), Failure> {
+    pub fn i2c(&self, transfer: crate::board_io::I2cTransfer) -> Result<(), Failure> {
         transfer.validate().map_err(|e| self.error(e.to_string()))?;
         self.shared
             .borrow_mut()
@@ -752,16 +752,13 @@ pub(crate) fn shared(
 }
 pub fn run<B, F, Fut>(
     board: &mut B,
-    config: crate::runner::RunConfig,
+    config: crate::scenario::runner::RunConfig,
     script: F,
-) -> crate::report::ScenarioOutcome
+) -> crate::scenario::report::ScenarioOutcome
 where
-    B: mimop_core::board::Board
-        + mimop_core::board_io::BoardInput
-        + mimop_core::board_io::BoardSignals
-        + ?Sized,
+    B: crate::board::Board + crate::board_io::BoardInput + crate::board_io::BoardSignals + ?Sized,
     F: FnOnce(Scenario) -> Fut,
     Fut: Future<Output = Result<(), Failure>> + 'static,
 {
-    crate::runner::Runner::new(board, config).run(script)
+    crate::scenario::runner::Runner::new(board, config).run(script)
 }

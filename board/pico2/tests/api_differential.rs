@@ -1,4 +1,4 @@
-use mimop_core::state::SaveState;
+use mimop::state::SaveState;
 use mimop_pico2::Pico2;
 use mimop_testkit::board_diff::{self, Config, Op};
 use proptest::prelude::*;
@@ -13,7 +13,7 @@ enum Ext {
     SaveRestore,
 }
 
-fn ext(b: &mut Pico2, op: &Ext, _: &mut Vec<mimop_core::debug::BreakpointId>, fast: bool) {
+fn ext(b: &mut Pico2, op: &Ext, _: &mut Vec<mimop::debug::BreakpointId>, fast: bool) {
     match *op {
         Ext::WriteSram(v) => {
             if let Some(cap) = b.rtt_capability() {
@@ -32,7 +32,7 @@ fn ext(b: &mut Pico2, op: &Ext, _: &mut Vec<mimop_core::debug::BreakpointId>, fa
     }
 }
 
-use mimop_core::board::Board;
+use mimop::board::Board;
 
 fn config() -> Option<Config<Pico2, Ext>> {
     let dir = env!("CARGO_MANIFEST_DIR");

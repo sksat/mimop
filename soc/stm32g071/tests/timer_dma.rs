@@ -70,7 +70,7 @@ fn timer_dma_reaches_ccr_table() {
         .unwrap();
     s.cpu_write32(TIM2 + 0x0c, 1 << 8).unwrap();
     s.cpu_write32(TIM2, 1).unwrap();
-    s.run_until(mimop_core::time::Tick(4));
+    s.run_until(mimop::time::Tick(4));
     assert_eq!(s.cpu_read32(TIM2_CCR1), Ok(3));
 }
 
@@ -80,6 +80,6 @@ fn timer_dma_request_without_accepting_channel_expires() {
     s.cpu_write32(DMAMUX, 31).unwrap();
     s.cpu_write32(TIM2 + 0x0c, 1 << 8).unwrap();
     s.cpu_write32(TIM2, 1).unwrap();
-    s.run_until(mimop_core::time::Tick(4));
+    s.run_until(mimop::time::Tick(4));
     assert!(s.halt_reason().is_none(), "{:?}", s.halt_reason());
 }

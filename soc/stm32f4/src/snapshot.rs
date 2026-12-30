@@ -6,8 +6,8 @@ use crate::{
     system::Stm32f4System,
     usart::UsartId,
 };
-use mimop_core::board::FaultPolicy;
-use mimop_core::time::Tick;
+use mimop::board::FaultPolicy;
+use mimop::time::Tick;
 use mimop_cortex_m::v6m::systick;
 use mimop_cortex_m::v7m::state::ExecMode;
 

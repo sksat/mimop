@@ -1,7 +1,7 @@
-use mimop_core::board::Board;
-use mimop_core::board_io::{BoardInput, BoardSignals};
-use mimop_core::state::{SaveState, StateError};
-use mimop_core::time::Tick;
+use mimop::board::Board;
+use mimop::board_io::{BoardInput, BoardSignals};
+use mimop::state::{SaveState, StateError};
+use mimop::time::Tick;
 use mimop_xiao_rp2040::XiaoRp2040;
 
 #[test]
@@ -31,7 +31,7 @@ fn xiao_host_inputs_survive_restore() {
 fn circuit_is_not_serialized() {
     let mut board = XiaoRp2040::new();
     board
-        .load_components(&mimop_components::gpio::graph::GpioWiring {
+        .load_components(&mimop::components::gpio::graph::GpioWiring {
             components: vec![],
             connections: vec![],
         })

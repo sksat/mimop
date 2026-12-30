@@ -1,5 +1,5 @@
-use mimop_record::signal::{SignalKind, Value};
-use mimop_record::vcd::writer::VcdWriter;
+use mimop::record::signal::{SignalKind, Value};
+use mimop::record::vcd::writer::VcdWriter;
 use std::collections::HashSet;
 
 fn validate(text: &str) {

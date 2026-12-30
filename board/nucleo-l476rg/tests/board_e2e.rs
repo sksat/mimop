@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::{Board as BoardTrait, UartRxAccept},
     board_io::{BoardInput, BoardSignals},
     time::Tick,
@@ -49,7 +49,7 @@ fn pll80_requires_four_wait_states() {
         return;
     };
     b.soc_mut()
-        .set_op_limit_policy(mimop_core::board::OpLimitPolicy::Strict);
+        .set_op_limit_policy(mimop::board::OpLimitPolicy::Strict);
     b.run_until(Tick(1000));
     assert!(
         b.halt_reason().is_some_and(|r| r.contains("LATENCY")),
@@ -166,7 +166,7 @@ fn st_link_mco_drives_hse() {
 
 #[test]
 fn mpu_loop() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     let Some(elf) = mimop_testkit::firmware::build_l476_asm(env!("CARGO_MANIFEST_DIR"), "mpu_loop")
     else {
         return;

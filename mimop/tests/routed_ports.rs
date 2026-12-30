@@ -1,8 +1,8 @@
-use mimop_components::{
+use mimop::components::{
     i2c_target::{I2cComponent, I2cPort, I2cRoute},
     spi_target::{SpiComponent, SpiLinks, SpiPort, SpiRoute},
 };
-use mimop_core::state::{RestoreState, StateMeta, decode_state, encode_state};
+use mimop::state::{RestoreState, StateMeta, decode_state, encode_state};
 
 #[test]
 fn resume_without_gpio_refresh() {

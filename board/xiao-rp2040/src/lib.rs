@@ -1,11 +1,11 @@
 //! xiao-rp2040 board profile.
-pub use mimop_core::time::Tick;
+pub use mimop::time::Tick;
 pub use mimop_rp2040 as rp2040;
 pub use rp2040::board::DEFAULT_VARIANT;
 use rp2040::{Board, Wiring};
 pub struct XiaoRp2040Wiring;
 pub type XiaoRp2040 = Board<XiaoRp2040Wiring>;
-use mimop_core::board::{BoardMeta, PinFunction, PinMapping};
+use mimop::board::{BoardMeta, PinFunction, PinMapping};
 pub use rp2040::board::ComponentError as XiaoRp2040ComponentError;
 pub struct XiaoRp2040Meta;
 
@@ -77,7 +77,7 @@ impl BoardMeta for XiaoRp2040Meta {
 impl Wiring for XiaoRp2040Wiring {
     const ID: &'static str = "xiao-rp2040";
     fn pin_by_name(name: &str) -> Option<u8> {
-        if let Some(pin) = mimop_core::board_io::default_pin_by_name(name) {
+        if let Some(pin) = mimop::board_io::default_pin_by_name(name) {
             return (pin < 30).then_some(pin);
         }
         let n = name.trim().to_ascii_lowercase();

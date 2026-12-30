@@ -1,9 +1,9 @@
 //! RP atomic-alias and sub-word lane handling for lenient MMIO storage.
 
-use mimop_core::lenient_mmio::{
+use mimop::lenient_mmio::{
     LenientMmio, LenientMmioState, LenientPolicy, MmioAccessDirection, MmioWriteKind,
 };
-use mimop_core::state::StateError;
+use mimop::state::StateError;
 
 /// A decoded peripheral slave shared by RP2040 and RP2350.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

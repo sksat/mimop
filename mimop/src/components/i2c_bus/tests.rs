@@ -4,7 +4,9 @@ use super::*;
 fn repeated_start_discards_page_and_stop_commits() {
     let mut bus = I2cBus::default();
     bus.port
-        .attach(crate::i2c_target::I2cComponent::eeprom24(80, 256, 8, 1));
+        .attach(crate::components::i2c_target::I2cComponent::eeprom24(
+            80, 256, 8, 1,
+        ));
     let mut transfer = |event| bus.exchange(event);
     for event in [
         Start,

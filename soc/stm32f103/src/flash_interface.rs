@@ -149,7 +149,7 @@ impl FlashInterface {
         None
     }
 }
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32_common::ip::flash::Operation;
 impl FlashInterface {
     pub(crate) fn deadline(&self) -> Option<Tick> {

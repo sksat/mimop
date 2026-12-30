@@ -3,7 +3,7 @@ use crate::{
     dma_map::{self, Request::*},
     usart::reg::{RDR, TDR},
 };
-use mimop_core::bus::AccessWidth;
+use mimop::bus::AccessWidth;
 use mimop_stm32_common::ip::{
     dma_channel::{self, ChannelDmaPort, DmaPortError, DmaStart, bit::*, reg::*},
     dma_cselr::OFFSET,

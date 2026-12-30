@@ -22,7 +22,7 @@
 //!
 //! Encodings from `arm-none-eabi-as -mcpu=cortex-m33 -mthumb`.
 
-use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, MockBus};
+use mimop::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, MockBus};
 use mimop_rp2350::cpu::coproc::CoprocPorts;
 use mimop_rp2350::cpu::decode_cache::DecodeCache;
 use mimop_rp2350::cpu::execute::{CpuError, execute_one, execute_one_cached};

@@ -1,5 +1,5 @@
 use common::*;
-use mimop_core::{
+use mimop::{
     assert_dsl::MemWidth,
     board::Board as BoardTrait,
     board_io::{BoardInput, BoardSignals},
@@ -91,4 +91,4 @@ fn firmware_stop_wake_matches_step_one_and_run_until() {
     assert_eq!(stepped.save_state().unwrap(), batched.save_state().unwrap());
 }
 
-use mimop_core::board::BoardDebug as _;
+use mimop::board::BoardDebug as _;

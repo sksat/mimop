@@ -47,11 +47,11 @@ fn shared_request() {
     let mut s = setup(false, MEM + 16);
     s.cpu_write32(0x4000000c, 1 << 11).unwrap();
     s.cpu_write32(0x40000014, 8).unwrap();
-    s.run_until(mimop_core::time::Tick(1));
+    s.run_until(mimop::time::Tick(1));
     assert_eq!(s.cpu_read32(MEM + 16), Ok(3));
     s.cpu_write32(0x4000000c, 256).unwrap();
     s.cpu_write32(0x40000014, 1).unwrap();
-    s.run_until(mimop_core::time::Tick(2));
+    s.run_until(mimop::time::Tick(2));
     assert_eq!(s.cpu_read32(MEM + 16), Ok(1));
 }
 #[test]

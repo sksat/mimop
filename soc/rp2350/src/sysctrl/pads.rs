@@ -7,7 +7,7 @@ pub const QSPI_BASE: u32 = 0x4004_0000;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Pads {
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     pub bank0: [u32; 51],
     qspi: [u32; 7],
 }

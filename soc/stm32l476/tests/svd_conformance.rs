@@ -1,4 +1,4 @@
-use mimop_core::bus::BusAccessor;
+use mimop::bus::BusAccessor;
 use mimop_stm32l476::{
     bus::Stm32l476Bus,
     gpio::{GpioPort, PortId},

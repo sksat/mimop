@@ -1,11 +1,11 @@
 #[cfg(test)]
 mod format_tests {
     use super::*;
-    use mimop_core::state::{firmware_fingerprint, state_payload_bytes};
+    use mimop::state::{firmware_fingerprint, state_payload_bytes};
 
     #[test]
     fn usb_cable_survives_fork() {
-        use mimop_core::board_io::BoardInput;
+        use mimop::board_io::BoardInput;
         let mut board = XiaoRp2350::new();
         assert!(!board.usb().unwrap().cable_plugged());
         board.usb().unwrap().set_cable(true);
@@ -31,11 +31,11 @@ mod format_tests {
         let mut source = XiaoRp2350::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
-        let header = mimop_core::state::peek_state_header(&bytes).unwrap();
+        let header = mimop::state::peek_state_header(&bytes).unwrap();
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         assert_eq!(
             header.variant,
-            mimop_core::state::variant_bytes(&source.system.variant()).unwrap()
+            mimop::state::variant_bytes(&source.system.variant()).unwrap()
         );
         let mut restored = XiaoRp2350::new();
         restored.restore_state(&bytes).unwrap();
@@ -56,7 +56,7 @@ mod format_tests {
             cpu.reg.set_pc(base);
             cpu.reg.set_sp_main(0x2008_0000);
         }
-        board.system.run_until(mimop_core::time::Tick(100));
+        board.system.run_until(mimop::time::Tick(100));
         let bytes = board.save_state().unwrap();
         let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
             .iter()

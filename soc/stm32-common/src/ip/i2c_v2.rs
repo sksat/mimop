@@ -9,7 +9,7 @@
 pub use crate::ip::i2c::I2cBus;
 use crate::ip::{i2c::Phase, merge};
 use Phase::*;
-use mimop_core::{
+use mimop::{
     state::{RestoreState, StateError},
     time::Tick,
 };

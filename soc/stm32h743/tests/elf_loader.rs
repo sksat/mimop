@@ -1,4 +1,4 @@
-use mimop_core::state::SaveState;
+use mimop::state::SaveState;
 use mimop_stm32h743::{elf::ElfError, memory_map::*, system::Stm32h743System};
 fn image(base: u32) -> Vec<u8> {
     let mut elf = vec![0; 116];

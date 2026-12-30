@@ -1,4 +1,4 @@
-use crate::signal::{SignalKind, Value};
+use crate::record::signal::{SignalKind, Value};
 use std::io::{self, Write};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Timescale {
@@ -306,7 +306,7 @@ impl<W: Write> VcdWriter<W> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::signal::{SignalKind, Value};
+    use crate::record::signal::{SignalKind, Value};
     fn recording(hz: u64) -> VcdWriter<Vec<u8>> {
         let mut w = VcdWriter::new(Vec::new(), "board", hz, &[SignalKind::In(0)], &[]).unwrap();
         w.begin(&[Value::V0]).unwrap();
@@ -393,7 +393,7 @@ mod tests {
 #[cfg(test)]
 mod more_tests {
     use super::*;
-    use crate::vcd::reader::VcdCapture;
+    use crate::record::vcd::reader::VcdCapture;
     #[test]
     fn timestamps_round_trip_through_stimulus_ticks() {
         for hz in [
@@ -407,7 +407,7 @@ mod more_tests {
             for tick in 0..10_000 {
                 let stamp = Elapsed::ZERO.advance(tick, hz, scale).unwrap().whole;
                 assert_eq!(
-                    crate::time::fs_to_tick_ceil(u128::from(stamp) * scale.fs, hz).unwrap(),
+                    crate::record::time::fs_to_tick_ceil(u128::from(stamp) * scale.fs, hz).unwrap(),
                     tick,
                     "hz={hz} tick={tick}"
                 );

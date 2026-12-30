@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32h743::{
     i2c::{I2cComponent, I2cId},
     memory_map::*,
@@ -377,7 +377,7 @@ fn bdma_wrong_par_does_not_acknowledge() {
 }
 #[test]
 fn poll_windows_and_consuming_registers() {
-    use mimop_core::bus::AccessWidth::Word;
+    use mimop::bus::AccessWidth::Word;
     use mimop_cortex_m::v7m::bus::PollBus;
     let mut b = bus();
     w(&mut b, R + 244, 160);

@@ -12,7 +12,7 @@
 //! spans several instructions and the fixture format is single-instruction
 //! (and pins ITSTATE = 0).
 
-use mimop_core::bus::MockBus;
+use mimop::bus::MockBus;
 use mimop_rp2350::cpu::execute::execute_one;
 use mimop_rp2350::cpu::state::{Apsr, CpuState, Registers};
 

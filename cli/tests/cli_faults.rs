@@ -1,7 +1,7 @@
-use mimop_core::assert_dsl::MemWidth;
-use mimop_core::board::Board;
-use mimop_core::board_io::{BoardInput, InputError};
-use mimop_core::fault::{DmaBusErrorKind, Fault};
+use mimop::assert_dsl::MemWidth;
+use mimop::board::Board;
+use mimop::board_io::{BoardInput, InputError};
+use mimop::fault::{DmaBusErrorKind, Fault};
 
 #[test]
 fn dma_fault_capabilities_and_idle_rejection() {
@@ -27,8 +27,8 @@ fn dma_fault_capabilities_and_idle_rejection() {
         Err(InputError::Unsupported(_))
     ));
 }
-use mimop_core::state::SaveState;
-use mimop_core::time::Tick;
+use mimop::state::SaveState;
+use mimop::time::Tick;
 use std::process::Command;
 
 #[test]
@@ -112,11 +112,11 @@ fn input_reg_xor_is_recorded_with_resolved_core() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("reg-xor core=0 reg=r0 xor=0x00000002"));
     assert!(String::from_utf8_lossy(&out.stderr).contains("flash-xor addr=0x10000100 xor=0x01"));
     let recorded =
-        mimop_record::input::InputScript::from_toml(&std::fs::read_to_string(record).unwrap())
+        mimop::record::input::InputScript::from_toml(&std::fs::read_to_string(record).unwrap())
             .unwrap();
     assert_eq!(
         recorded.events[0].action,
-        mimop_record::input::Action::Fault(Fault::RegXor {
+        mimop::record::input::Action::Fault(Fault::RegXor {
             core: 0,
             reg: "r0".into(),
             xor: 2
@@ -124,7 +124,7 @@ fn input_reg_xor_is_recorded_with_resolved_core() {
     );
     assert_eq!(
         recorded.events[1].action,
-        mimop_record::input::Action::Fault(Fault::FlashXor {
+        mimop::record::input::Action::Fault(Fault::FlashXor {
             addr: 0x1000_0100,
             xor: 1
         })
@@ -377,8 +377,8 @@ fn raw_firmware_observes_timed_fault_and_recorded_replay() {
     );
     let text = std::fs::read_to_string(&record).unwrap();
     assert!(text.contains("sram-xor"));
-    let parsed = mimop_record::input::InputScript::from_toml(&text).unwrap();
-    assert_eq!(parsed.events[0].at, mimop_record::input::At::Tick(2));
+    let parsed = mimop::record::input::InputScript::from_toml(&text).unwrap();
+    assert_eq!(parsed.events[0].at, mimop::record::input::At::Tick(2));
     let second = run(&record, None);
     assert!(
         second.status.success(),

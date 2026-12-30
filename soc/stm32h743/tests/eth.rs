@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32_common::ip::eth::reg::*;
 #[path = "common/eth.rs"]
 mod ethernet;
@@ -279,7 +279,7 @@ fn disconnected_mdio_writes_and_phy_power_down() {
 
 #[test]
 fn timestamp_enable_is_never_lenient() {
-    use mimop_core::board::MmioPolicy;
+    use mimop::board::MmioPolicy;
     for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {
         let mut s = program(&[0x6008, 0xe7fe]);
         s.set_mmio_policy(policy);
@@ -393,7 +393,7 @@ fn sleep_clocks() {
         );
         assert_eq!(s.snapshot().eth.macmdioar & 1, 1 - (bits & 1));
         if bits & 1 == 0 {
-            use mimop_core::debug::DebugTarget;
+            use mimop::debug::DebugTarget;
             assert!(copy.bus().next_event().is_none());
             copy.halt(0);
             assert_eq!(copy.snapshot().power, PowerState::Run);

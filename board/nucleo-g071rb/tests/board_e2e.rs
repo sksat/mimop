@@ -1,5 +1,5 @@
-use mimop_core::board::Board;
-use mimop_core::time::Tick;
+use mimop::board::Board;
+use mimop::time::Tick;
 use mimop_nucleo_g071rb::NucleoG071rb;
 use mimop_testkit::firmware::build_m0plus_asm;
 use proptest::prelude::*;
@@ -18,7 +18,7 @@ fn hello_uart_and_systick_led() {
     board.run_until(Tick(100_000));
     assert!(!board.is_halted(), "{:?}", board.halt_reason());
     assert_eq!(board.drain_uart_tx(0), b"Hello from G071\r\n");
-    let line = mimop_core::board_io::BoardSignals::uart_tx_line_config(&board, 0).unwrap();
+    let line = mimop::board_io::BoardSignals::uart_tx_line_config(&board, 0).unwrap();
     assert_eq!(
         (
             line.bit_ticks_num,
@@ -85,4 +85,4 @@ fn mpu_loop_stays_unprivileged_in_batches() {
     assert!(soc.batched_ticks() > 1_900);
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

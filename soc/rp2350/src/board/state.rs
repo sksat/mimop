@@ -2,8 +2,8 @@
 use super::{Board, Wiring};
 use crate::state::Rp2350State;
 use crate::system::Rp2350System;
-use mimop_core::board_io::GpioDrive;
-use mimop_core::state::{SaveState, StateCodec, StateError, decode_state, encode_state_with};
+use mimop::board_io::GpioDrive;
+use mimop::state::{SaveState, StateCodec, StateError, decode_state, encode_state_with};
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BoardState<A> {
@@ -31,9 +31,9 @@ impl<W: Wiring> SaveState for Board<W> {
             host_adc,
         } = self;
         encode_state_with(
-            mimop_core::state::StateMeta {
+            mimop::state::StateMeta {
                 id: W::STATE_ID,
-                variant: &mimop_core::state::variant_bytes(&system.variant())?,
+                variant: &mimop::state::variant_bytes(&system.variant())?,
                 schema_version: W::SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
             },

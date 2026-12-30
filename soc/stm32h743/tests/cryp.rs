@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32h743::{Part, system::Stm32h743System as System};
 const C: u32 = 0x48021000;
 #[test]

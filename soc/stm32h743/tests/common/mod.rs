@@ -1,5 +1,5 @@
 #![allow(dead_code)]
-pub use mimop_core::bus::BusAccessor;
+pub use mimop::bus::BusAccessor;
 pub use mimop_stm32h743::bus::Stm32h743Bus as Bus;
 pub const R: u32 = 0x58024400;
 pub const P: u32 = 0x58024800;

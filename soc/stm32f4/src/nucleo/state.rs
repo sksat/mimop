@@ -1,8 +1,8 @@
 //! Nucleo-64 STM32F4 board state.
 use crate::nucleo::{Nucleo64F4, NucleoProfile};
 use crate::{state::Stm32f4State, system::Stm32f4System};
-use mimop_components::bus_wiring::PinWiring;
-use mimop_core::{
+use mimop::components::bus_wiring::PinWiring;
+use mimop::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
@@ -15,7 +15,7 @@ struct NucleoState<S> {
     host_adc: [Option<u32>; 16],
     button_pressed: bool,
     next_rx_start: u64,
-    components: Vec<(mimop_core::bus_component::BusComponentSpec, u8)>,
+    components: Vec<(mimop::bus_component::BusComponentSpec, u8)>,
 }
 
 impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
@@ -30,7 +30,7 @@ impl<B: NucleoProfile> SaveState for Nucleo64F4<B> {
             components,
         } = self;
         encode_state_with(
-            mimop_core::state::StateMeta {
+            mimop::state::StateMeta {
                 id: B::ID,
                 variant: &[],
                 schema_version: B::SCHEMA_VERSION,
@@ -98,11 +98,11 @@ mod format_tests {
     }
     type NucleoF411re = Nucleo64F4<NucleoF411reWiring>;
 
-    use mimop_core::state::{firmware_fingerprint, state_payload_bytes};
+    use mimop::state::{firmware_fingerprint, state_payload_bytes};
 
     #[test]
     fn inconsistent_component_state_is_rejected_atomically() {
-        use mimop_core::board_io::BoardInput;
+        use mimop::board_io::BoardInput;
         let mut source = NucleoF411re::new();
         source
             .attach_bus_component(&"24c02,scl=PB8,sda=PB9".parse().unwrap())
@@ -136,7 +136,7 @@ mod format_tests {
         let mut source = NucleoF411re::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
-        let header = mimop_core::state::peek_state_header(&bytes).unwrap();
+        let header = mimop::state::peek_state_header(&bytes).unwrap();
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         let mut restored = NucleoF411re::new();
         restored.restore_state(&bytes).unwrap();

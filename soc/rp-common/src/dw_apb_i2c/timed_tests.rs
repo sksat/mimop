@@ -1,6 +1,6 @@
 use super::network::Network;
 use super::*;
-use mimop_core::board_io::I2cTransfer;
+use mimop::board_io::I2cTransfer;
 
 fn request(write: Vec<u8>, read: u32) -> I2cTransfer {
     I2cTransfer {
@@ -170,7 +170,7 @@ fn no_silent_arbitration_or_special_address() {
 
 #[test]
 fn restored_read_hold_and_unplug() {
-    use mimop_core::state::RestoreState;
+    use mimop::state::RestoreState;
     let mut n = Network::default();
     n.wire([4, 5, 6, 7]).unwrap();
     let (mut m, mut t) = (I2c::new(), target());

@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_rp2040::system::Rp2040System;
 use mimop_testkit::firmware;
 

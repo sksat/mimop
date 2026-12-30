@@ -138,7 +138,7 @@ pub const FC0_SLOW: u32 = 1 << 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     regs: [u32; 53],
     fc0_started_at: Option<u64>,
     fc0_result: u32,

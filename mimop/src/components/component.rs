@@ -1,6 +1,6 @@
 //! Host controls share the board's GPIO namespace with bus components.
-use crate::gpio::runtime::ComponentState;
-use mimop_core::{
+use crate::components::gpio::runtime::ComponentState;
+use crate::{
     board::Board,
     board_io::{BoardInput, BoardSignals},
     bus_component::{BusComponentSpec, MAX_BUS_COMPONENTS},

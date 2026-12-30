@@ -2,7 +2,7 @@
 use crate::mpu::Access;
 use crate::system::{CpuCore, Rp2350System};
 
-use mimop_core::{debug::CoreId, rtt_poller::RttMemory, semihosting::SemihostTarget};
+use mimop::{debug::CoreId, rtt_poller::RttMemory, semihosting::SemihostTarget};
 
 impl SemihostTarget for Rp2350System {
     fn semihost_pending(&self) -> Option<CoreId> {
@@ -77,7 +77,7 @@ impl SemihostTarget for Rp2350System {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mimop_core::{
+    use mimop::{
         rtt_poller::RttMemory,
         semihosting::{Action, Semihost},
         time::Tick,

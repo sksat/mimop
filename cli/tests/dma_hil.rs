@@ -4,7 +4,7 @@
 //! in separate checkouts (generated images.h is board-specific). Set
 //! MIMOP_DMA_HIL_PICO and MIMOP_DMA_HIL_PICO2 to the corresponding
 //! target/firmware/build-<board>/dma_hil.elf paths. Use a release build.
-use mimop_core::{board::Board, time::Tick};
+use mimop::{board::Board, time::Tick};
 
 #[test]
 fn pico() {

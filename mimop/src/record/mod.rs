@@ -3,7 +3,7 @@
 mod ethernet;
 pub mod input;
 pub mod pcap;
-pub mod record;
+pub mod recorder;
 pub mod replay;
 pub mod session;
 pub mod signal;

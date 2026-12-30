@@ -3,8 +3,8 @@
 //! These test realistic scenarios: multi-instruction programs, peripheral interaction,
 //! Timer IRQ handling, SIO HW divider, UART TX, GPIO control, and SRAM bank contention.
 
-use mimop_core::board::FaultPolicy;
-use mimop_core::time::Tick;
+use mimop::board::FaultPolicy;
+use mimop::time::Tick;
 use mimop_rp2040::bus::WriteKind;
 use mimop_rp2040::system::Rp2040System;
 
@@ -5041,7 +5041,7 @@ fn paced_uart_rx_becomes_visible_after_one_frame_time() {
 
     let accept = sys.push_uart_rx_paced(0, b'Z');
     let due = match accept {
-        mimop_core::board::UartRxAccept::Accepted { due_tick } => due_tick.unwrap(),
+        mimop::board::UartRxAccept::Accepted { due_tick } => due_tick.unwrap(),
         other => panic!("byte should have been accepted, got {other:?}"),
     };
     // ~86.8 µs at 115200 baud, expressed in 125 MHz ticks.
@@ -5110,7 +5110,7 @@ fn paced_uart_rx_bulk_push_arrives_one_frame_apart() {
 /// reportable reason instead of silently vanishing.
 #[test]
 fn paced_uart_rx_reports_why_a_cold_boot_paste_is_dropped() {
-    use mimop_core::board::UartRxAccept;
+    use mimop::board::UartRxAccept;
 
     let mut sys = Rp2040System::new();
     // Nothing configured at all: the receiver is off.
@@ -5149,7 +5149,7 @@ fn paced_uart_rx_honours_the_baud_override() {
     sys.set_uart_rx_baud_override(0, Some(9600));
     let accept = sys.push_uart_rx_paced(0, b'A');
     let due = match accept {
-        mimop_core::board::UartRxAccept::Accepted { due_tick } => due_tick.unwrap(),
+        mimop::board::UartRxAccept::Accepted { due_tick } => due_tick.unwrap(),
         other => panic!("byte should have been accepted, got {other:?}"),
     };
     // 10 bits at 9600 baud on a 125 MHz tick clock.

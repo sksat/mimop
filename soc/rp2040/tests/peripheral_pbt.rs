@@ -89,7 +89,7 @@ mod nvic_priority {
 
 mod timer {
     use super::*;
-    use mimop_core::time::Tick;
+    use mimop::time::Tick;
     use mimop_rp2040::timer::Timer;
 
     const TICKS_PER_US: u64 = 125;
@@ -154,7 +154,7 @@ mod timer {
 
 mod adc {
     use super::*;
-    use mimop_core::time::Tick;
+    use mimop::time::Tick;
     use mimop_rp2040::adc::Adc;
 
     const TICKS_PER_CONV: u64 = 250; // 96 cycles @ 48MHz mapped to 125MHz ticks
@@ -241,7 +241,7 @@ mod adc {
 
 mod pwm {
     use super::*;
-    use mimop_core::time::Tick;
+    use mimop::time::Tick;
     use mimop_rp2040::pwm::Pwm;
 
     // Register offsets for slice 0.

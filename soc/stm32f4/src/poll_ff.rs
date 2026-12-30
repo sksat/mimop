@@ -3,8 +3,8 @@ pub(crate) use mimop_cortex_m::v7m::poll_ff::{Backoff, fast_forward};
 #[cfg(test)]
 mod tests {
     use crate::{bus::Stm32f411Bus, scs::Scs};
-    use mimop_core::bus::BusAccessor;
-    use mimop_core::{bus::AccessWidth, time::Tick};
+    use mimop::bus::BusAccessor;
+    use mimop::{bus::AccessWidth, time::Tick};
     use mimop_cortex_m::v7m::poll_ff::is_poll_register;
     use mimop_cortex_m::v7m::poll_ff::poll_value;
 

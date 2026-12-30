@@ -1,5 +1,5 @@
-use mimop_core::board_io::BoardInput;
-use mimop_core::{assert_dsl::MemWidth, board::Board as BoardTrait, state::SaveState, time::Tick};
+use mimop::board_io::BoardInput;
+use mimop::{assert_dsl::MemWidth, board::Board as BoardTrait, state::SaveState, time::Tick};
 use mimop_nucleo_g071rb::NucleoG071rb as Board;
 use mimop_stm32g071::{
     gpio::PortId,
@@ -247,6 +247,6 @@ fn losing_sda_before_stop_discards_the_page() {
     assert_eq!(b.soc_mut().cpu_read32(0x20000000).unwrap(), 0xffff);
 }
 
-use mimop_core::board::BoardDebug as _;
+use mimop::board::BoardDebug as _;
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

@@ -1,5 +1,5 @@
 //! Contracts comparing the two MB1364 profiles.
-use mimop_core::{
+use mimop::{
     board::Board,
     board_io::BoardInput,
     state::{SaveState, peek_state_header},
@@ -41,7 +41,7 @@ fn rejects_other_part_atomically() {
     assert_eq!(header.schema_version, 22);
     assert!(matches!(
         a.restore_state(&second),
-        Err(mimop_core::state::StateError::IdMismatch { .. })
+        Err(mimop::state::StateError::IdMismatch { .. })
     ));
     assert!(b.restore_state(&first).is_err());
     assert_eq!(a.save_state().unwrap(), first);
@@ -58,7 +58,7 @@ fn user_connector() {
         NucleoH743zi2::new().soc_mut().bus_mut().clone(),
         NucleoH753zi::new().soc_mut().bus_mut().clone(),
     ] {
-        use mimop_core::{bus::BusAccessor, usb::UsbHost};
+        use mimop::{bus::BusAccessor, usb::UsbHost};
         let mut bus = s;
         bus.set_cable(true);
         assert_eq!(bus.read32(&(), FS + 60), Ok(0));
@@ -151,4 +151,4 @@ fn eth_ping() {
     exercise::<NucleoH753ziWiring>(&elf);
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

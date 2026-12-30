@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::{
+use mimop::{
     board_io::{BoardInput, BoardSignals},
     state::SaveState,
 };

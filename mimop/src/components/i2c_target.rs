@@ -3,7 +3,9 @@
 //! are unsupported, so a one-byte word address covers at most 256 bytes.
 use serde::{Deserialize, Serialize};
 
-pub trait I2cTarget: crate::external::Component + crate::external::CloneI2c {
+pub trait I2cTarget:
+    crate::components::external::Component + crate::components::external::CloneI2c
+{
     fn address(&self) -> u8;
     fn start(&mut self);
     fn write(&mut self, byte: u8) -> bool;
@@ -56,15 +58,18 @@ fn valid_geometry(size: usize, page_size: usize, address_bytes: u8) -> bool {
 impl I2cComponent {
     pub(crate) fn matches_wiring(
         &self,
-        spec: &mimop_core::bus_component::BusComponentSpec,
-        matches: impl FnOnce(mimop_core::bus_component::BusComponentSpec) -> bool,
+        spec: &crate::bus_component::BusComponentSpec,
+        matches: impl FnOnce(crate::bus_component::BusComponentSpec) -> bool,
     ) -> bool {
-        use mimop_core::bus_component::BusComponentModel::*;
+        use crate::bus_component::BusComponentModel::*;
         if spec.address != Some(self.address()) {
             return false;
         }
         match self {
-            Self::Custom(t) => matches(crate::bus_wiring::declaration(t.as_ref(), spec.address)),
+            Self::Custom(t) => matches(crate::components::bus_wiring::declaration(
+                t.as_ref(),
+                spec.address,
+            )),
             Self::RegisterFile { .. } => spec.model == I2cRegisterFile,
             Self::Eeprom24 {
                 memory,
@@ -312,8 +317,8 @@ impl I2cPort {
     }
 }
 
-impl mimop_core::state::RestoreState for I2cPort {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl crate::state::RestoreState for I2cPort {
+    fn validate_restored(&self) -> Result<(), crate::state::StateError> {
         let valid = self.components.iter().all(|d| {
             d.address() < 128
                 && match d {
@@ -349,7 +354,7 @@ impl mimop_core::state::RestoreState for I2cPort {
         {
             Ok(())
         } else {
-            Err(mimop_core::state::StateError::InvalidState(
+            Err(crate::state::StateError::InvalidState(
                 "I2C port state".into(),
             ))
         }
@@ -367,7 +372,7 @@ mod tests {
 
     #[test]
     fn lost_link_aborts_page_even_if_restored_before_stop() {
-        use mimop_core::state::RestoreState;
+        use crate::state::RestoreState;
         let mut p = I2cPort::default();
         p.attach_routed(
             I2cComponent::eeprom24(80, 256, 8, 1),

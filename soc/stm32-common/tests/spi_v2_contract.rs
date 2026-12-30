@@ -1,6 +1,6 @@
 mod spi_common;
-use mimop_components::spi_target::{SpiComponent, SpiPort};
-use mimop_core::time::Tick;
+use mimop::components::spi_target::{SpiComponent, SpiPort};
+use mimop::time::Tick;
 use mimop_stm32_common::ip::spi_v2::{SpiV2, SpiV2Capabilities as Caps, bit::*, reg::*};
 use spi_common::MASTER;
 #[test]
@@ -150,7 +150,7 @@ fn four_bit_frames_pack_low_first_and_ignore_dma_parity_hints() {
 
 #[test]
 fn restored_cr2_must_have_a_valid_frame_size() {
-    use mimop_core::state::RestoreState;
+    use mimop::state::RestoreState;
     let mut state = serde_json::to_value(SpiV2::new(Caps::BASIC)).unwrap();
     state["cr2"] = CR2_FRXTH.into();
     let spi: SpiV2 = serde_json::from_value(state).unwrap();

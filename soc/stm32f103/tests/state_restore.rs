@@ -1,6 +1,6 @@
 mod common;
 
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32f103::system::Stm32f103System;
 
 #[test]

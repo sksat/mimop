@@ -5,12 +5,12 @@
 //! cannot hide a transient mismatch.
 //! For longer or alternate local runs: `PROPTEST_CASES=N PROPTEST_RNG_SEED=<n>`.
 
-use mimop_core::assert_dsl::MemWidth;
-use mimop_core::board::{Board, BoardInput, UartRxAccept};
-use mimop_core::debug::BreakpointId;
-use mimop_core::debug::DebugTarget;
-use mimop_core::rtt_poller::{RttPoller, RttPollerConfig};
-use mimop_core::time::Tick;
+use mimop::assert_dsl::MemWidth;
+use mimop::board::{Board, BoardInput, UartRxAccept};
+use mimop::debug::BreakpointId;
+use mimop::debug::DebugTarget;
+use mimop::rtt_poller::{RttPoller, RttPollerConfig};
+use mimop::time::Tick;
 use proptest::prelude::*;
 use std::fmt::Debug;
 

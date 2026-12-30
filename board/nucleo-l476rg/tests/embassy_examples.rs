@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     board::Board as BoardTrait,
     board_io::BoardInput,
     defmt_bridge::DefmtDecoder,
@@ -138,4 +138,4 @@ fn adc_dma_interleaves_pa0_and_pa1_across_ring_wrap() {
     assert_eq!(log.matches(expected).count(), batches, "{log}");
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

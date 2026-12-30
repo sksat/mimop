@@ -1,5 +1,5 @@
 mod common;
-use mimop_core::{board::MmioPolicy, state::SaveState, time::Tick};
+use mimop::{board::MmioPolicy, state::SaveState, time::Tick};
 use mimop_stm32l476::memory_map::*;
 #[test]
 fn live_fetch_and_bitband_share_sram2() {

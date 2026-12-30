@@ -149,7 +149,7 @@ mod tests {
     }
     #[test]
     fn rom_flash_starts_and_debug_resets_at_rom_vector() {
-        use mimop_core::debug::DebugTarget;
+        use mimop::debug::DebugTarget;
         let mut sys = crate::system::Rp2040System::new();
         sys.set_boot_mode(BootMode::RomFlash(BootRom::new(image()).unwrap()))
             .unwrap();

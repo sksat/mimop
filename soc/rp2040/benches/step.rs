@@ -1,7 +1,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use mimop_core::time::{Tick, TickDelta};
+use mimop::time::{Tick, TickDelta};
 use mimop_rp2040::system::Rp2040System;
 use mimop_testkit::firmware;
 

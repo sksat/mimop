@@ -145,9 +145,9 @@ const REG_NAMES: [&str; 32] = [
     "r28", "r29", "r30", "r31",
 ];
 
-impl mimop_core::board::Registers for AvrCpuState {
-    fn get(&self, name: &str) -> Option<mimop_core::board::RegValue> {
-        use mimop_core::board::RegValue;
+impl mimop::board::Registers for AvrCpuState {
+    fn get(&self, name: &str) -> Option<mimop::board::RegValue> {
+        use mimop::board::RegValue;
         let name = name.to_ascii_lowercase();
         match name.as_str() {
             "sp" => Some(RegValue::U16(self.sp)),
@@ -164,8 +164,8 @@ impl mimop_core::board::Registers for AvrCpuState {
         }
     }
 
-    fn iter_entries(&self) -> Vec<mimop_core::board::RegEntry> {
-        use mimop_core::board::{RegEntry, RegValue};
+    fn iter_entries(&self) -> Vec<mimop::board::RegEntry> {
+        use mimop::board::{RegEntry, RegValue};
         let mut entries = Vec::with_capacity(35);
         for (i, name) in REG_NAMES.iter().enumerate() {
             entries.push(RegEntry {
@@ -259,7 +259,7 @@ mod tests {
 
     #[test]
     fn trait_get_gpr_u8() {
-        use mimop_core::board::{RegValue, Registers};
+        use mimop::board::{RegValue, Registers};
         let cpu = sample_cpu();
         assert_eq!(cpu.get("r0"), Some(RegValue::U8(0xFF)));
         assert_eq!(cpu.get("r31"), Some(RegValue::U8(0)));
@@ -268,28 +268,28 @@ mod tests {
 
     #[test]
     fn trait_get_sp_u16() {
-        use mimop_core::board::{RegValue, Registers};
+        use mimop::board::{RegValue, Registers};
         let cpu = sample_cpu();
         assert_eq!(cpu.get("sp"), Some(RegValue::U16(0x08FF)));
     }
 
     #[test]
     fn trait_get_pc_byte_addr() {
-        use mimop_core::board::{RegValue, Registers};
+        use mimop::board::{RegValue, Registers};
         let cpu = sample_cpu();
         assert_eq!(cpu.get("pc"), Some(RegValue::U32(0x0200)));
     }
 
     #[test]
     fn trait_get_sreg() {
-        use mimop_core::board::{RegValue, Registers};
+        use mimop::board::{RegValue, Registers};
         let cpu = sample_cpu();
         assert_eq!(cpu.get("sreg"), Some(RegValue::U8(0b0100_0010)));
     }
 
     #[test]
     fn trait_get_unknown() {
-        use mimop_core::board::Registers;
+        use mimop::board::Registers;
         let cpu = sample_cpu();
         assert_eq!(cpu.get("lr"), None);
         assert_eq!(cpu.get("x0"), None);
@@ -298,21 +298,21 @@ mod tests {
 
     #[test]
     fn trait_iter_count() {
-        use mimop_core::board::Registers;
+        use mimop::board::Registers;
         let cpu = sample_cpu();
         assert_eq!(cpu.iter_entries().len(), 35);
     }
 
     #[test]
     fn trait_pc_byte_addr() {
-        use mimop_core::board::Registers;
+        use mimop::board::Registers;
         let cpu = sample_cpu();
         assert_eq!(cpu.pc_byte_addr(), 0x0200);
     }
 
     #[test]
     fn trait_arch_name() {
-        use mimop_core::board::Registers;
+        use mimop::board::Registers;
         let cpu = sample_cpu();
         assert_eq!(cpu.arch_name(), "AVR");
     }

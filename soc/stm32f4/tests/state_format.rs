@@ -1,5 +1,5 @@
-use mimop_core::board::OpLimitPolicy;
-use mimop_core::state::{SaveState, firmware_fingerprint, state_payload_bytes};
+use mimop::board::OpLimitPolicy;
+use mimop::state::{SaveState, firmware_fingerprint, state_payload_bytes};
 use mimop_stm32f4::system::Stm32f411System;
 
 #[test]
@@ -27,7 +27,7 @@ fn exercised_payload_hash() {
     flash[0x40..0x42].copy_from_slice(&0xe7feu16.to_le_bytes());
     system.bus_mut().load_flash(0, &flash);
     system.reset().unwrap();
-    system.run_until(mimop_core::time::Tick(100));
+    system.run_until(mimop::time::Tick(100));
     let bytes = system.save_state().unwrap();
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
@@ -49,7 +49,7 @@ fn lenient_payload_hash() {
     flash[0x40..0x42].copy_from_slice(&0x6008u16.to_le_bytes());
     system.bus_mut().load_flash(0, &flash);
     system.reset().unwrap();
-    system.set_mmio_policy(mimop_core::board::MmioPolicy::Lenient);
+    system.set_mmio_policy(mimop::board::MmioPolicy::Lenient);
     system.cpu_mut().r[0] = 0x1234_5678;
     system.cpu_mut().r[1] = 0x4000_2800;
     assert!(system.step_one());

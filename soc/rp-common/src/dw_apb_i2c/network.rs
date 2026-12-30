@@ -1,10 +1,10 @@
 //! Two independent RP I2C buses, optionally joined through GPIO FUNCSEL=3.
 use super::*;
-use mimop_components::i2c_bus::{
+use mimop::board_io::{I2cResult, I2cTransfer, InputError};
+use mimop::components::i2c_bus::{
     Event::{self, *},
     I2cBus, Owner, Reply,
 };
-use mimop_core::board_io::{I2cResult, I2cTransfer, InputError};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -75,7 +75,7 @@ impl Network {
         self.wire
             .is_some_and(|pins| pins.iter().all(|p| mask & (1 << p) != 0))
     }
-    pub fn port(&mut self, index: usize) -> &mut mimop_components::i2c_target::I2cPort {
+    pub fn port(&mut self, index: usize) -> &mut mimop::components::i2c_target::I2cPort {
         &mut self.lines[index].bus.port
     }
     pub fn due(&self) -> u64 {
@@ -277,8 +277,8 @@ impl Line {
 mod external;
 mod master;
 mod wiring;
-impl mimop_core::state::RestoreState for Network {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Network {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         for (i, l) in self.lines.iter().enumerate() {
             l.bus.validate_restored()?;
             if l.bus
@@ -288,9 +288,7 @@ impl mimop_core::state::RestoreState for Network {
                 .filter_map(|l| l.route)
                 .any(|r| r.scl >= 30 || r.sda >= 30)
             {
-                return Err(mimop_core::state::StateError::InvalidState(
-                    "RP I2C pins".into(),
-                ));
+                return Err(mimop::state::StateError::InvalidState("RP I2C pins".into()));
             }
             if self.wire.is_some_and(|pins| {
                 pins.iter()
@@ -309,7 +307,7 @@ impl mimop_core::state::RestoreState for Network {
                         || e.output.acks.len() > e.request.write.len() + 2
                 })
             {
-                return Err(mimop_core::state::StateError::InvalidState(
+                return Err(mimop::state::StateError::InvalidState(
                     "I2C participant".into(),
                 ));
             }

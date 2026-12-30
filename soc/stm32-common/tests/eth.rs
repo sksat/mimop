@@ -1,5 +1,5 @@
-use mimop_components::ethernet::{EthernetPort, Lan8742a};
-use mimop_core::time::Tick;
+use mimop::components::ethernet::{EthernetPort, Lan8742a};
+use mimop::time::Tick;
 use mimop_stm32_common::ip::eth::{Eth, Memory, reg::*};
 
 const HZ: u64 = 200_000_000;

@@ -1,9 +1,9 @@
-use mimop_blue_pill::BluePill;
-use mimop_core::{
+use mimop::{
     board::{Board, LedStates},
     board_io::{BoardInput, BoardSignals},
     time::Tick,
 };
+use mimop_blue_pill::BluePill;
 use mimop_stm32f103::{gpio::PortId, usart::UsartId};
 use mimop_testkit::{
     firmware::build_m3_asm,
@@ -202,7 +202,7 @@ fn adc_monitor_tracks_pa0() {
 
 #[test]
 fn pwm_and_dma_replay() {
-    use mimop_core::state::SaveState;
+    use mimop::state::SaveState;
     for name in ["tim_pwm", "dma_uart", "adc_demo"] {
         let Some(elf) = build_m3_asm(env!("CARGO_MANIFEST_DIR"), name) else {
             return;

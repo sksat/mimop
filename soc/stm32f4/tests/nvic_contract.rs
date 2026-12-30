@@ -1,4 +1,4 @@
-use mimop_core::bus::{BusAccessor, BusError};
+use mimop::bus::{BusAccessor, BusError};
 use mimop_stm32f4::{bus::Stm32f411Bus, cpu_bus::CpuBus, scs::Scs};
 
 #[test]
@@ -198,7 +198,7 @@ fn bfhfnmign_write_halts_as_unsupported() {
 
 #[test]
 fn pending_irq_snapshot_matches_batched_execution() {
-    use mimop_core::time::Tick;
+    use mimop::time::Tick;
     let mut stepped = store_program(0xe000_e200, 1);
     let mut batched = store_program(0xe000_e200, 1);
     stepped.cpu_write32(0xe000_e100, 1).unwrap();

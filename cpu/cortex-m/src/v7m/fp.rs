@@ -50,7 +50,7 @@
 //! the first transfer.
 
 use super::profile::V7mProfile;
-use mimop_core::bus::{BusAccessKind, BusAccessor};
+use mimop::bus::{BusAccessKind, BusAccessor};
 
 use super::decode::DecodedInsn;
 use super::execute::{
@@ -629,7 +629,7 @@ fn load_fp_words_slow<Ctx, B: BusAccessor<Ctx>>(
     ctx: &Ctx,
     addr: u32,
     regs: &mut [u32],
-) -> Result<(), mimop_core::bus::BusError> {
+) -> Result<(), mimop::bus::BusError> {
     // Even after a successful probe a later real read may fail.
     let mut words = [0; 32];
     load_words_slow(bus, ctx, addr, &mut words[..regs.len()])?;

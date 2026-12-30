@@ -103,7 +103,7 @@
 
 use std::collections::VecDeque;
 
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_rp_common::write_kind::WriteKind;
 
 /// HSTX_CTRL register block (APB, with the usual atomic aliases).
@@ -726,14 +726,12 @@ impl Hstx {
     }
 }
 
-impl mimop_core::state::RestoreState for Hstx {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Hstx {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(mimop_core::state::StateError::InvalidState(
-                "Hstx state".into(),
-            ))
+            Err(mimop::state::StateError::InvalidState("Hstx state".into()))
         }
     }
     fn rebuild_caches(&mut self) {}

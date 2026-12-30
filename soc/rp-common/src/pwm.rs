@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 /// RP2040 / RP2350 PWM peripheral.
 ///
@@ -1046,8 +1046,8 @@ impl Pwm {
     }
 }
 
-impl mimop_core::state::RestoreState for Pwm {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Pwm {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {

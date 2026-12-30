@@ -1,4 +1,4 @@
-use mimop_core::bus::{BusAccessor, BusError, MockBus};
+use mimop::bus::{BusAccessor, BusError, MockBus};
 use mimop_cortex_m::v7m::{
     CortexM3, CortexM4F, V7mProfile,
     coproc_access::CPACR_ADDR,
@@ -267,7 +267,7 @@ fn absent_fpu_faults_even_with_full_access() {
 // Debug and observation consumers must not see FP registers a Cortex-M3 does not have.
 #[test]
 fn register_view_has_no_fp_registers() {
-    use mimop_core::board::Registers;
+    use mimop::board::Registers;
     let m3 = CpuState::<CortexM3>::default();
     let names: Vec<_> = m3.reg.iter_entries().iter().map(|e| e.name).collect();
     assert!(
@@ -317,7 +317,7 @@ fn exception_return_ignores_stacked_ge() {
 fn restored_apsr_masks_ge_only_on_m3() {
     use mimop_cortex_m::v7m::state::Apsr;
     let flags = Apsr::<CortexM4F>::from_xpsr_bits(0x080f_0000);
-    use mimop_core::state::{StateMeta, decode_state, encode_state};
+    use mimop::state::{StateMeta, decode_state, encode_state};
     let meta = StateMeta {
         id: "apsr",
         schema_version: 1,

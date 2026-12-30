@@ -753,7 +753,7 @@ mod identity_tests {
     #[test]
     fn watchdog_restart_uses_rom_vectors_and_state_round_trips() {
         use crate::system::CpuCore;
-        use mimop_core::state::SaveState;
+        use mimop::state::SaveState;
         let mut sys = crate::system::Rp2350System::new();
         sys.set_boot_mode(BootMode::RomFlash(BootRom::new(image()).unwrap()))
             .unwrap();

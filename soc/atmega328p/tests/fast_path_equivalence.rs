@@ -1,3 +1,5 @@
+use mimop::assert_dsl::MemWidth;
+use mimop::bus::BusAccessor;
 use mimop_atmega328p::system::Atmega328pSystem;
 use mimop_atmega328p::{
     adc::AvrAdc,
@@ -9,8 +11,6 @@ use mimop_atmega328p::{
     usart::AvrUsart,
     watchdog::AvrWatchdog,
 };
-use mimop_core::assert_dsl::MemWidth;
-use mimop_core::bus::BusAccessor;
 use proptest::prelude::*;
 
 const DIR: &str = env!("CARGO_MANIFEST_DIR");
@@ -46,7 +46,7 @@ fn compare_varied_slices(
             }
             steps += 1;
         }
-        batched.run_until(mimop_core::time::Tick(limit));
+        batched.run_until(mimop::time::Tick(limit));
         assert_eq!(
             reference.debug_state_fingerprint(),
             batched.debug_state_fingerprint(),
@@ -105,7 +105,7 @@ fn platformio_cpu_windows_cover_busy_firmware() {
         let Some(hex) = mimop_testkit::firmware::build_pio_hex(DIR, name) else {
             continue;
         };
-        let image = mimop_core::hex::parse(std::str::from_utf8(&hex).unwrap()).unwrap();
+        let image = mimop::hex::parse(std::str::from_utf8(&hex).unwrap()).unwrap();
         let mut a = Atmega328pSystem::new();
         let mut b = Atmega328pSystem::new();
         for block in &image.blocks {
@@ -177,7 +177,7 @@ fn noninterrupting_completions_do_not_end_windows() {
                 }
             }
         }
-        idle.run_until(mimop_core::time::Tick(1000));
+        idle.run_until(mimop::time::Tick(1000));
         let (active, _) = compare_varied_slices(reference, active, &[1000], |_, _, _| {});
         assert_eq!(active.window_insns(), idle.window_insns());
     }
@@ -603,7 +603,7 @@ fn compare_slices(mut reference: Atmega328pSystem, mut batched: Atmega328pSystem
                 break;
             }
         }
-        batched.run_until(mimop_core::time::Tick(limit));
+        batched.run_until(mimop::time::Tick(limit));
         assert_eq!(
             reference.debug_state_fingerprint(),
             batched.debug_state_fingerprint(),
@@ -693,7 +693,7 @@ fn run_until_platformio_slice_equivalence() {
         let Some(hex) = mimop_testkit::firmware::build_pio_hex(DIR, name) else {
             continue;
         };
-        let image = mimop_core::hex::parse(std::str::from_utf8(&hex).unwrap()).unwrap();
+        let image = mimop::hex::parse(std::str::from_utf8(&hex).unwrap()).unwrap();
         let mut a = Atmega328pSystem::new();
         let mut b = Atmega328pSystem::new();
         for block in &image.blocks {
@@ -777,7 +777,7 @@ fn run_until_timer_event_on_either_side_of_slice_boundary() {
                 break;
             }
         }
-        b.run_until(mimop_core::time::Tick(limit));
+        b.run_until(mimop::time::Tick(limit));
         assert_eq!(
             a.debug_state_fingerprint(),
             b.debug_state_fingerprint(),
@@ -801,7 +801,7 @@ proptest! {
         while a.current_tick.0 < limit && !a.is_halted() {
             if a.step_one_reference().is_none() { break; }
         }
-        b.run_until(mimop_core::time::Tick(limit));
+        b.run_until(mimop::time::Tick(limit));
         prop_assert_eq!(a.debug_state_fingerprint(), b.debug_state_fingerprint());
     }
 }
@@ -873,7 +873,7 @@ fn platformio_reference_equivalence() {
         let Some(hex) = mimop_testkit::firmware::build_pio_hex(DIR, name) else {
             continue;
         };
-        let image = mimop_core::hex::parse(std::str::from_utf8(&hex).unwrap()).unwrap();
+        let image = mimop::hex::parse(std::str::from_utf8(&hex).unwrap()).unwrap();
         let mut a = Atmega328pSystem::new();
         let mut b = Atmega328pSystem::new();
         for block in &image.blocks {

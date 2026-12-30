@@ -9,15 +9,15 @@
 //! when released. UART wires are synthesized from bytes and line configuration,
 //! rather than observed pad edges.
 
-pub use crate::ethernet::{CableFrame, CaptureCounts, FrameSource, FrameTap};
-use crate::input::{Action, UsbInput};
-use crate::record::{PinSample, Recorder};
-use crate::replay::{AppliedLog, InputSchedule};
-use crate::signal::SignalKind;
-use crate::time::Timeline;
-use crate::vcd::writer::VcdWriter;
-use mimop_core::board::Board;
-use mimop_core::board_io::{BoardInput, BoardSignals};
+use crate::board::Board;
+use crate::board_io::{BoardInput, BoardSignals};
+pub use crate::record::ethernet::{CableFrame, CaptureCounts, FrameSource, FrameTap};
+use crate::record::input::{Action, UsbInput};
+use crate::record::recorder::{PinSample, Recorder};
+use crate::record::replay::{AppliedLog, InputSchedule};
+use crate::record::signal::SignalKind;
+use crate::record::time::Timeline;
+use crate::record::vcd::writer::VcdWriter;
 use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -51,7 +51,7 @@ pub struct SessionReport {
 pub struct Session<'a> {
     pub(crate) timeline: Option<Timeline>,
     timed_schedule: bool,
-    pub(crate) ethernet: crate::ethernet::Ethernet<'a>,
+    pub(crate) ethernet: crate::record::ethernet::Ethernet<'a>,
     opts: SessionOptions,
     interrupt: Option<Arc<AtomicBool>>,
     schedule: Option<InputSchedule>,
@@ -144,14 +144,14 @@ impl<'a> Session<'a> {
     }
     /// Record a startup circuit action already applied by the host before firmware load.
     pub fn record_preapplied(&mut self, action: Action, tick: u64) {
-        let event = crate::replay::ResolvedEvent {
+        let event = crate::record::replay::ResolvedEvent {
             tick,
             seq: 0,
             source: 0,
             index: self.applied.entries.len(),
             action,
         };
-        let outcome = crate::replay::ApplyOutcome {
+        let outcome = crate::record::replay::ApplyOutcome {
             delivered: Vec::new(),
             continuation: None,
             warnings: Vec::new(),
@@ -233,8 +233,8 @@ impl<'a> Session<'a> {
         &mut self,
         board: &mut B,
         action: Action,
-    ) -> Result<usize, mimop_core::board_io::InputError> {
-        use mimop_core::board_io::InputError::{InvalidArgument, Unsupported};
+    ) -> Result<usize, crate::board_io::InputError> {
+        use crate::board_io::InputError::{InvalidArgument, Unsupported};
         self.push_input(
             board,
             action,
@@ -252,7 +252,7 @@ impl<'a> Session<'a> {
         source: usize,
         invalid: fn(String) -> E,
         unsupported: fn(String) -> E,
-        rejected: fn(mimop_core::board_io::InputError) -> E,
+        rejected: fn(crate::board_io::InputError) -> E,
     ) -> Result<usize, E> {
         self.apply_due_now(board).map_err(invalid)?;
         if let Action::Usb(UsbInput::Serial(bytes)) = &action {
@@ -263,17 +263,17 @@ impl<'a> Session<'a> {
                 .usb()
                 .ok_or_else(|| unsupported("no USB connector".into()))?
                 .send_capacity();
-            if bytes.is_empty() || bytes.len() > room + mimop_core::usb::USB_PENDING {
+            if bytes.is_empty() || bytes.len() > room + crate::usb::USB_PENDING {
                 return Err(invalid(format!(
                     "USB accepts 1 to {} bytes including pending input",
-                    room + mimop_core::usb::USB_PENDING
+                    room + crate::usb::USB_PENDING
                 )));
             }
         }
         let index = self.pushed_inputs;
         self.pushed_inputs += 1;
         let now = board.current_tick().0;
-        let event = crate::replay::ResolvedEvent {
+        let event = crate::record::replay::ResolvedEvent {
             tick: now,
             seq: 0,
             source,
@@ -361,7 +361,7 @@ impl<'a> Session<'a> {
                 .collect::<Vec<_>>(),
         )
         .map_err(|e| e.to_string())?;
-        if !crate::vcd::writer::Timescale::for_clock(board.sys_clk_hz())?.exact {
+        if !crate::record::vcd::writer::Timescale::for_clock(board.sys_clk_hz())?.exact {
             self.warnings
                 .push("VCD timestamps quantised to 1 ps for this clock".into());
         }
@@ -412,7 +412,7 @@ impl<'a> Session<'a> {
                 let result = self.ethernet.apply(board, &event, now).map_err(|e| {
                     format!(
                         "{} at tick {}: {e}",
-                        crate::replay::source_label(event.source, event.index),
+                        crate::record::replay::source_label(event.source, event.index),
                         event.tick
                     )
                 })?;
@@ -430,7 +430,7 @@ impl<'a> Session<'a> {
                 }
                 if matches!(
                     event.action,
-                    Action::Reset | Action::Fault(mimop_core::fault::Fault::WatchdogReset)
+                    Action::Reset | Action::Fault(crate::fault::Fault::WatchdogReset)
                 ) {
                     self.resets_applied += 1;
                 }
@@ -521,7 +521,7 @@ impl<'a> Session<'a> {
     pub fn step_observed<B: Board + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
-        obs: &mut dyn mimop_core::exec_observe::ExecObserver,
+        obs: &mut dyn crate::exec_observe::ExecObserver,
     ) -> Result<bool, String> {
         self.step_inner(board, true, |board, reset| {
             if reset {
@@ -613,7 +613,7 @@ impl<'a> Session<'a> {
                     .min(self.deadline());
                 let before = board.current_tick();
                 if self.interrupt.is_some() {
-                    stop = stop.min(before.0.saturating_add(crate::ethernet::MAX_CHUNK));
+                    stop = stop.min(before.0.saturating_add(crate::record::ethernet::MAX_CHUNK));
                 }
                 self.ethernet
                     .run(board, before, stop, self.timeline.as_mut())?;
@@ -682,16 +682,14 @@ impl<'a> Session<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input::{Action, At, EthernetInput, InputEvent, Level, PinRef};
-    use crate::pcap::{self, Packet};
-    use mimop_core::board::{Board, GpioSnapshot, LedStates, LoadResult, Registers};
-    use mimop_core::board_io::{
-        BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError,
-    };
-    use mimop_core::time::Tick;
+    use crate::board::{Board, GpioSnapshot, LedStates, LoadResult, Registers};
+    use crate::board_io::{BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError};
+    use crate::record::input::{Action, At, EthernetInput, InputEvent, Level, PinRef};
+    use crate::record::pcap::{self, Packet};
+    use crate::time::Tick;
     use std::cell::Cell;
 
-    use mimop_core::ethernet::{EthernetFrame, EthernetHost, LostFrames, PushError};
+    use crate::ethernet::{EthernetFrame, EthernetHost, LostFrames, PushError};
     impl EthernetHost for Fake {
         fn cable_plugged(&self) -> bool {
             self.plugged
@@ -1233,7 +1231,10 @@ mod tests {
         s.push_scenario_input(&mut b, uart(1, b"xy")).unwrap();
         assert!(s.uart_input_pending(1, SCENARIO_SOURCE));
         assert!(!s.uart_input_pending(1, HOST_SOURCE));
-        assert_eq!(crate::replay::source_label(HOST_SOURCE, 1), "host input 2");
+        assert_eq!(
+            crate::record::replay::source_label(HOST_SOURCE, 1),
+            "host input 2"
+        );
     }
 
     #[test]
@@ -1260,7 +1261,7 @@ mod tests {
         let mut b = board(100);
         let mut s = Session::new(SessionOptions { step_mode: true });
         s.run_until(&mut b, 7).unwrap();
-        let request = mimop_core::board_io::I2cTransfer {
+        let request = crate::board_io::I2cTransfer {
             bus: 0,
             address: 80,
             write: vec![8],
@@ -1280,7 +1281,7 @@ mod tests {
         assert_eq!(other.i2c, [(8, request)]);
     }
     struct Fake {
-        i2c: Vec<(u64, mimop_core::board_io::I2cTransfer)>,
+        i2c: Vec<(u64, crate::board_io::I2cTransfer)>,
         rx: Vec<(u64, u8, u8)>,
         stops: bool,
         polls: usize,
@@ -1302,8 +1303,8 @@ mod tests {
     }
     impl BoardInput for Fake {
         fn push_uart_rx(&mut self, _: u8, _: u8) {}
-        fn push_uart_rx_paced(&mut self, port: u8, byte: u8) -> mimop_core::board::UartRxAccept {
-            use mimop_core::board::UartRxAccept;
+        fn push_uart_rx_paced(&mut self, port: u8, byte: u8) -> crate::board::UartRxAccept {
+            use crate::board::UartRxAccept;
             if self
                 .rx
                 .iter()
@@ -1317,7 +1318,7 @@ mod tests {
             UartRxAccept::Accepted { due_tick: None }
         }
 
-        fn i2c_transfer(&mut self, x: mimop_core::board_io::I2cTransfer) -> Result<(), InputError> {
+        fn i2c_transfer(&mut self, x: crate::board_io::I2cTransfer) -> Result<(), InputError> {
             self.i2c.push((self.tick, x));
             Ok(())
         }
@@ -1366,11 +1367,11 @@ mod tests {
         }
     }
 
-    impl mimop_core::board::BoardDebug for Fake {
+    impl crate::board::BoardDebug for Fake {
         fn cpu_registers(&self) -> Box<dyn Registers> {
             unimplemented!()
         }
-        fn read_memory(&self, _: u64, _: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
+        fn read_memory(&self, _: u64, _: crate::assert_dsl::MemWidth) -> Option<u64> {
             None
         }
     }
@@ -1409,7 +1410,7 @@ mod tests {
         }
         fn step_one_observed(
             &mut self,
-            obs: &mut dyn mimop_core::exec_observe::ExecObserver,
+            obs: &mut dyn crate::exec_observe::ExecObserver,
         ) -> Result<bool, String> {
             let pc = self.tick as u32 * 2;
             let tick = self.tick;
@@ -1585,7 +1586,7 @@ mod tests {
         seen.start_recording(&mut seen_board, &mut seen_vcd, vec![SignalKind::In(0)])
             .unwrap();
         assert!(plain.step(&mut plain_board).unwrap());
-        let mut obs = mimop_core::exec_observe::RecordingObserver::default();
+        let mut obs = crate::exec_observe::RecordingObserver::default();
         assert!(seen.step_observed(&mut seen_board, &mut obs).unwrap());
         assert_eq!(plain.uart_tx(0), seen.uart_tx(0));
         assert_eq!(plain_board.tick, seen_board.tick);
@@ -1611,11 +1612,11 @@ mod tests {
             )
             .unwrap(),
         );
-        let mut obs = mimop_core::exec_observe::RecordingObserver::default();
+        let mut obs = crate::exec_observe::RecordingObserver::default();
         for _ in 0..3 {
             assert!(s.step_observed(&mut b, &mut obs).unwrap());
         }
-        use mimop_core::exec_observe::ExecEvent;
+        use crate::exec_observe::ExecEvent;
         let resets: Vec<_> = obs
             .events
             .iter()
@@ -1753,8 +1754,12 @@ mod tests {
         let mut b = board(100);
         let mut s = Session::new(SessionOptions::default());
         s.set_schedule(schedule());
-        s.start_recording(&mut b, &mut vcd, vec![crate::signal::SignalKind::In(0)])
-            .unwrap();
+        s.start_recording(
+            &mut b,
+            &mut vcd,
+            vec![crate::record::signal::SignalKind::In(0)],
+        )
+        .unwrap();
         s.run_until(&mut b, 10).unwrap();
         let report = s.finish(&mut b).unwrap();
         assert!(String::from_utf8_lossy(&vcd).contains("$dumpvars\n1!"));
@@ -1777,7 +1782,11 @@ mod tests {
         );
         let mut b2 = board(100);
         replay
-            .start_recording(&mut b2, &mut vcd2, vec![crate::signal::SignalKind::In(0)])
+            .start_recording(
+                &mut b2,
+                &mut vcd2,
+                vec![crate::record::signal::SignalKind::In(0)],
+            )
             .unwrap();
         replay.run_until(&mut b2, 10).unwrap();
         let r2 = replay.finish(&mut b2).unwrap();

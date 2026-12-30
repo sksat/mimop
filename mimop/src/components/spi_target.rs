@@ -1,9 +1,11 @@
 //! Frame-level SPI targets. Values use wire order, most significant bit first.
-use crate::spi_nor::{LineLevels, SpiNor};
-use mimop_core::state::{RestoreState, StateError};
+use crate::components::spi_nor::{LineLevels, SpiNor};
+use crate::state::{RestoreState, StateError};
 use serde::{Deserialize, Serialize};
 
-pub trait SpiTarget: crate::external::Component + crate::external::CloneSpi {
+pub trait SpiTarget:
+    crate::components::external::Component + crate::components::external::CloneSpi
+{
     fn select(&mut self, selected: bool);
     /// Exchange the low 1..=16 bits, simultaneously in both directions.
     /// A 17..=32-bit SPI frame reaches components as two exchanges in
@@ -32,20 +34,22 @@ pub enum SpiComponent {
         flash: Box<SpiNor>,
         storage: Vec<u8>,
     },
-    St7789(Box<crate::st7789::Display>),
+    St7789(Box<crate::components::st7789::Display>),
     Custom(Box<dyn SpiTarget>),
 }
 
 impl SpiComponent {
     pub(crate) fn matches_wiring(
         &self,
-        spec: &mimop_core::bus_component::BusComponentSpec,
-        pin: impl Fn(mimop_core::bus_component::BusSignal) -> Option<u16>,
-        matches: impl FnOnce(mimop_core::bus_component::BusComponentSpec) -> bool,
+        spec: &crate::bus_component::BusComponentSpec,
+        pin: impl Fn(crate::bus_component::BusSignal) -> Option<u16>,
+        matches: impl FnOnce(crate::bus_component::BusComponentSpec) -> bool,
     ) -> bool {
-        use mimop_core::bus_component::{BusComponentModel::*, BusSignal::*};
+        use crate::bus_component::{BusComponentModel::*, BusSignal::*};
         let model = match self {
-            Self::Custom(t) => return matches(crate::bus_wiring::declaration(t.as_ref(), None)),
+            Self::Custom(t) => {
+                return matches(crate::components::bus_wiring::declaration(t.as_ref(), None));
+            }
             Self::Loopback => SpiLoopback,
             Self::Echo { .. } => SpiEcho,
             Self::RegisterFile { .. } => SpiRegisterFile,
@@ -456,7 +460,7 @@ mod tests {
 #[cfg(test)]
 mod restore_tests {
     use super::*;
-    use mimop_core::state::RestoreState;
+    use crate::state::RestoreState;
 
     #[test]
     fn selection_and_storage_must_match() {

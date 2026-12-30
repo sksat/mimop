@@ -1,4 +1,4 @@
-use mimop_core::{bus::BusAccessor, time::Tick};
+use mimop::{bus::BusAccessor, time::Tick};
 use mimop_stm32g071::adc::Adc;
 use mimop_stm32g071::bus::Stm32g071Bus;
 use mimop_stm32g071::memory_map::{ADC_BASE, RCC_BASE};

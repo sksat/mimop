@@ -1,5 +1,5 @@
+use mimop::state::SaveState;
 use mimop_atmega328p::system::Atmega328pSystem;
-use mimop_core::state::SaveState;
 
 #[test]
 fn register_xor_is_seen_by_next_instruction() {

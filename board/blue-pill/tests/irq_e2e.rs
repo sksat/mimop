@@ -1,9 +1,9 @@
-use mimop_blue_pill::BluePill;
-use mimop_core::{
+use mimop::{
     board::{Board, UartRxAccept},
     board_io::{BoardInput, BoardSignals},
     time::Tick,
 };
+use mimop_blue_pill::BluePill;
 use mimop_stm32f103::gpio::PortId;
 
 #[test]

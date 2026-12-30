@@ -1,7 +1,7 @@
-use mimop_core::board::Board;
-use mimop_core::board_io::{BoardInput, BoardSignals};
-use mimop_core::fault::UartLineError;
-use mimop_core::state::SaveState;
+use mimop::board::Board;
+use mimop::board_io::{BoardInput, BoardSignals};
+use mimop::fault::UartLineError;
+use mimop::state::SaveState;
 use mimop_pico2::Pico2;
 
 #[test]
@@ -10,7 +10,7 @@ fn host_inputs_and_canonical_state() {
     a.drive_gpio(1, Some(true)).unwrap();
     a.set_adc_voltage(0, 1.65).unwrap();
     a.push_uart_rx_paced(0, 0x5a);
-    a.run_until(mimop_core::time::Tick(20));
+    a.run_until(mimop::time::Tick(20));
     let bytes = a.save_state().unwrap();
     eprintln!("rp-pico2 state bytes: {}", bytes.len());
     let mut b = Pico2::new();
@@ -18,8 +18,8 @@ fn host_inputs_and_canonical_state() {
     assert_eq!(b.save_state().unwrap(), bytes);
     assert_eq!(b.external_gpio_drive(), a.external_gpio_drive());
     assert_eq!(b.host_adc_millivolts(0), Some(1650));
-    a.run_until(mimop_core::time::Tick(40));
-    b.run_until(mimop_core::time::Tick(40));
+    a.run_until(mimop::time::Tick(40));
+    b.run_until(mimop::time::Tick(40));
     assert_eq!(a.save_state().unwrap(), b.save_state().unwrap());
     assert_eq!(
         a.fork().unwrap().save_state().unwrap(),
@@ -40,7 +40,7 @@ fn uart_error_pending_frame_restores_with_error_bits() {
         .periph
         .uart0
         .set_rx_baud_override(Some(115_200));
-    let mimop_core::board::UartRxAccept::Accepted {
+    let mimop::board::UartRxAccept::Accepted {
         due_tick: Some(due),
     } = board.push_uart_rx_paced_error(0, b'P', UartLineError::Parity)
     else {

@@ -16,8 +16,8 @@ use crate::{
     scs::Scs,
     sleep::{PowerState, SleepKind, SleepState},
 };
-use mimop_core::lenient_mmio::{LenientBus, LenientMmio};
-use mimop_core::{
+use mimop::lenient_mmio::{LenientBus, LenientMmio};
+use mimop::{
     board::{FaultPolicy, MmioPolicy, OpLimitPolicy},
     bus::{BusAccessor, BusError},
     time::Tick,
@@ -57,8 +57,8 @@ pub struct Stm32h743System {
     path_counters: PathCounters,
     fault_policy: FaultPolicy,
     op_limit_policy: OpLimitPolicy,
-    op_limit_warnings: mimop_core::op_limits::OpLimitRecorder,
-    debug: mimop_core::debug::DebugState,
+    op_limit_warnings: mimop::op_limits::OpLimitRecorder,
+    debug: mimop::debug::DebugState,
     lenient_mmio: Option<Box<LenientMmio>>,
 }
 #[repr(align(64))]
@@ -959,7 +959,7 @@ mod tests {
 
     #[test]
     fn pending_bus_halt_round_trips() {
-        use mimop_core::state::SaveState;
+        use mimop::state::SaveState;
 
         let mut source = Stm32h743System::new(None);
         source

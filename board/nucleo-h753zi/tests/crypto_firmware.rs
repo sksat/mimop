@@ -1,4 +1,4 @@
-use mimop_core::{board::Board, time::Tick};
+use mimop::{board::Board, time::Tick};
 use mimop_nucleo_h753zi::NucleoH753zi;
 use mimop_testkit::firmware::build_h753_embassy_crypto;
 

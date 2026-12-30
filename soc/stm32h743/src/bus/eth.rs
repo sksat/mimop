@@ -1,8 +1,8 @@
 use super::*;
 use crate::gpio::Pad;
-pub use mimop_components::ethernet::{EthernetFrame, PushError};
-use mimop_components::ethernet::{EthernetPort, Lan8742a};
-use mimop_core::ethernet::LostFrames;
+pub use mimop::components::ethernet::{EthernetFrame, PushError};
+use mimop::components::ethernet::{EthernetPort, Lan8742a};
+use mimop::ethernet::LostFrames;
 use mimop_stm32_common::ip::eth::{Eth, MacClocks, Memory, reg::*};
 use serde::{Deserialize, Serialize};
 
@@ -100,7 +100,7 @@ impl Ethernet {
 
 struct Fabric<'a> {
     flash: &'a FlashInterface,
-    attention: &'a mut mimop_core::op_limits::BusAttention,
+    attention: &'a mut mimop::op_limits::BusAttention,
     banks: &'a mut [Box<[u8]>],
     gpio: &'a [GpioPort; 11],
     backup_enabled: bool,
@@ -177,13 +177,13 @@ impl Stm32h743Bus {
     pub fn ethernet_pads(&self) -> Option<Rmii> {
         self.eth.pads
     }
-    pub fn ethernet_link(&self) -> Option<mimop_core::ethernet::Link> {
+    pub fn ethernet_link(&self) -> Option<mimop::ethernet::Link> {
         if !self.ethernet_plugged() {
             return None;
         }
         // Advance only a copy so observation cannot latch PHY events.
         let mut phy = self.eth.phy.clone();
-        phy.link_up(self.now).then(|| mimop_core::ethernet::Link {
+        phy.link_up(self.now).then(|| mimop::ethernet::Link {
             mbps: phy.speed_mbps(self.now),
         })
     }

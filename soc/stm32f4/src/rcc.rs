@@ -273,7 +273,7 @@ pub struct Clocks {
 /// Retain the length-prefixed array encoding even for banks larger than 32 words.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
-pub struct Registers<const N: usize>(#[serde(with = "mimop_core::state::array")] pub [u32; N]);
+pub struct Registers<const N: usize>(#[serde(with = "mimop::state::array")] pub [u32; N]);
 impl<const N: usize> std::ops::Deref for Registers<N> {
     type Target = [u32];
     fn deref(&self) -> &[u32] {

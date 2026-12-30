@@ -1,6 +1,6 @@
 use super::{block::PioBlockV1 as Block, instruction::*};
 use crate::write_kind::WriteKind;
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 fn write(p: &mut Block, offset: u32, value: u32) {
     p.write_reg(offset, value, WriteKind::Normal, Tick(0));

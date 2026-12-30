@@ -1,4 +1,4 @@
-use mimop_core::bus::{BusAccessor, BusError};
+use mimop::bus::{BusAccessor, BusError};
 use mimop_stm32f103::{bus::Stm32f103Bus, memory_map::*};
 #[test]
 fn c8_extents_and_boot_alias() {
@@ -28,7 +28,7 @@ fn c8_extents_and_boot_alias() {
 
 #[test]
 fn restore_preserves_swj_wire_deadlines_and_exti_baseline() {
-    use mimop_core::{
+    use mimop::{
         state::{RestoreState, StateMeta, decode_state, encode_state},
         time::Tick,
     };

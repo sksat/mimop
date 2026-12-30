@@ -9,8 +9,8 @@
 // per-file selective `use` lists.
 #![allow(unused_imports)]
 
-pub use mimop_core::bus::{BusAccessor, MockBus};
-pub use mimop_core::isa_spec::spec_validator;
+pub use mimop::bus::{BusAccessor, MockBus};
+pub use mimop::isa_spec::spec_validator;
 pub use mimop_rp2040::cpu::execute::execute_one;
 pub use mimop_rp2040::cpu::state::CpuState;
 pub use mimop_rp2040::isa_spec::*;

@@ -305,7 +305,7 @@ impl std::fmt::Display for LockupReport {
 /// - USB attach varies (GPIO24 on Pico, CYW43 WL_GPIO2 on Pico W)
 /// - These require board-owned state that doesn't fit a shared SoC-level trait
 ///
-/// Lives in `mimop-core` (not `mimop-rp2040`) because board profiles
+/// Lives in `mimop` (not `mimop-rp2040`) because board profiles
 /// are SoC-agnostic — RP2350 boards need the same vocabulary without pulling in
 /// the RP2040 SoC crate. `mimop_rp2040::board` re-exports it unchanged.
 pub trait BoardMeta {

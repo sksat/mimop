@@ -1,7 +1,7 @@
 use mimop_cortex_m::debug::DebugExecution;
 mod common;
+use mimop::arm::core_debug::*;
 use mimop_bmp::{DapTarget, serve};
-use mimop_core::arm::core_debug::*;
 use mimop_stm32h743::system::bmp::Target;
 
 fn target() -> Target {

@@ -1,6 +1,6 @@
 //! RM0008 §§7.3, 23.2, 23.5. Blue Pill R10 connects D+ before firmware starts.
 use super::*;
-use mimop_core::usb::{Status, UsbHost};
+use mimop::usb::{Status, UsbHost};
 use rcc::reg::{APB1ENR, APB1RSTR, CFGR, CR};
 const USBEN: u32 = 1 << 23;
 const CANEN: u32 = 1 << 25;

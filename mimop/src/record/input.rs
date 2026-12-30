@@ -1,5 +1,5 @@
-use crate::time::parse_time_fs;
-use mimop_core::fault::{DmaBusErrorKind, Fault, UartLineError};
+use crate::fault::{DmaBusErrorKind, Fault, UartLineError};
+use crate::record::time::parse_time_fs;
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq)]
 pub struct InputEvent {
@@ -98,7 +98,7 @@ pub enum UsbInput {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Usb(UsbInput),
-    I2c(mimop_core::board_io::I2cTransfer),
+    I2c(crate::board_io::I2cTransfer),
     Ethernet(EthernetInput),
     Gpio {
         pin: PinRef,
@@ -168,7 +168,7 @@ struct RawEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     baud: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    i2c: Option<mimop_core::board_io::I2cTransfer>,
+    i2c: Option<crate::board_io::I2cTransfer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     adc: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -302,7 +302,7 @@ impl InputScript {
                         ("plug", None) => EthernetInput::Cable(true),
                         ("unplug", None) => EthernetInput::Cable(false),
                         ("frame", Some(data)) => {
-                            use mimop_core::ethernet::FRAME_LENGTH;
+                            use crate::ethernet::FRAME_LENGTH;
                             if !FRAME_LENGTH.contains(&data.len()) {
                                 return Err(format!("expected {FRAME_LENGTH:?} Ethernet bytes"));
                             }
@@ -700,7 +700,6 @@ impl InputScript {
                                 r.bytes = Some(bytes.clone());
                             }
                         }
-                        _ => return Err(format!("unsupported fault {}", fault.kind_name())),
                     },
                 }
                 Ok(r)
@@ -719,7 +718,7 @@ impl InputScript {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mimop_core::fault::{Fault, UartLineError};
+    use crate::fault::{Fault, UartLineError};
     #[test]
     fn uart_error_script_round_trips_and_break_is_one_frame() {
         for (source, expected) in [

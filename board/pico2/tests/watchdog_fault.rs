@@ -1,6 +1,6 @@
-use mimop_core::board_io::BoardInput;
-use mimop_core::fault::Fault;
-use mimop_core::time::Tick;
+use mimop::board_io::BoardInput;
+use mimop::fault::Fault;
+use mimop::time::Tick;
 use mimop_pico2::Pico2;
 use mimop_rp_common::write_kind::WriteKind;
 use mimop_rp2350::system::CpuCore;

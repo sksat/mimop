@@ -21,9 +21,9 @@
 
 use std::path::PathBuf;
 
+use mimop::board::{Board, GpioSnapshot, LedStates, LoadResult, Registers};
+use mimop::time::Tick;
 use mimop_atmega328p::system::Atmega328pSystem;
-use mimop_core::board::{Board, GpioSnapshot, LedStates, LoadResult, Registers};
-use mimop_core::time::Tick;
 use mimop_testkit::firmware_fixture::{
     BoardAssertContext, FixtureFile, evaluate_all, parse_assertions,
 };
@@ -34,17 +34,17 @@ use mimop_testkit::firmware_fixture::{
 /// dev-dependency: arduino-uno depends on atmega328p).
 struct RawAtmega328p(Atmega328pSystem);
 
-impl mimop_core::board_io::BoardInput for RawAtmega328p {}
+impl mimop::board_io::BoardInput for RawAtmega328p {}
 
-impl mimop_core::board::BoardDebug for RawAtmega328p {
+impl mimop::board::BoardDebug for RawAtmega328p {
     fn cpu_registers(&self) -> Box<dyn Registers> {
         Box::new(self.0.cpu.clone())
     }
-    fn read_memory(&self, addr: u64, width: mimop_core::assert_dsl::MemWidth) -> Option<u64> {
+    fn read_memory(&self, addr: u64, width: mimop::assert_dsl::MemWidth) -> Option<u64> {
         self.0.read_memory_u64(addr, width)
     }
 }
-impl mimop_core::board_io::BoardSignals for RawAtmega328p {
+impl mimop::board_io::BoardSignals for RawAtmega328p {
     fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
         match index {
             0 => self.0.usart0.drain_tx(),

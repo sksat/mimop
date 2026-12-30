@@ -4,7 +4,7 @@ use super::BluePill;
 use super::{Board, Wiring};
 use crate::board::PinWiring;
 use crate::{state::Stm32f103State, system::Stm32f103System};
-use mimop_core::{
+use mimop::{
     board_io::GpioDrive,
     state::{SaveState, StateCodec, StateError, decode_state, encode_state_with},
 };
@@ -34,7 +34,7 @@ impl<W: Wiring> SaveState for Board<W> {
             next_rx_start,
         } = self;
         encode_state_with(
-            mimop_core::state::StateMeta {
+            mimop::state::StateMeta {
                 id: W::ID,
                 variant: &[],
                 schema_version: W::SCHEMA_VERSION,
@@ -94,7 +94,7 @@ impl<W: Wiring> Board<W> {
 #[cfg(test)]
 mod format_tests {
     use super::*;
-    use mimop_core::state::{firmware_fingerprint, state_payload_bytes};
+    use mimop::state::{firmware_fingerprint, state_payload_bytes};
 
     #[test]
     fn default_payload_hash() {
@@ -115,7 +115,7 @@ mod format_tests {
         let mut source = BluePill::new();
         source.set_firmware_fingerprint(Some([7; 32]));
         let bytes = source.save_state().unwrap();
-        let header = mimop_core::state::peek_state_header(&bytes).unwrap();
+        let header = mimop::state::peek_state_header(&bytes).unwrap();
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         let mut restored = BluePill::new();
         restored.restore_state(&bytes).unwrap();

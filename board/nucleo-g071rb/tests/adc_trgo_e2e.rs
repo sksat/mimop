@@ -1,4 +1,4 @@
-use mimop_core::{
+use mimop::{
     assert_dsl::MemWidth, board::Board as BoardTrait, board_io::BoardInput, state::SaveState,
     time::Tick,
 };
@@ -57,4 +57,4 @@ fn firmware_adc_scan_step_run_and_restore_are_equivalent() {
     assert_eq!(buf(&stepped), [1024, 2048, 3072]);
 }
 
-use mimop_core::board::BoardDebug as _;
+use mimop::board::BoardDebug as _;

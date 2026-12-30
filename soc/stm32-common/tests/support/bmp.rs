@@ -1,5 +1,5 @@
 use mimop_cortex_m::debug::DebugExecution;
-use mimop_core::arm::core_debug::*;
+use mimop::arm::core_debug::*;
 use mimop_stm32_common::bmp::{DapTarget, Target};
 use mimop_bmp::serve;
 #[test]

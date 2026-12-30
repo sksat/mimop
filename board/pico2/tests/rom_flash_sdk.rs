@@ -1,6 +1,6 @@
-use mimop_core::board::Board;
-use mimop_core::state::SaveState;
-use mimop_core::time::Tick;
+use mimop::board::Board;
+use mimop::state::SaveState;
+use mimop::time::Tick;
 use mimop_pico2::Pico2;
 use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
 use mimop_rp2350::bootrom::{BootMode, BootRom};
@@ -423,4 +423,4 @@ fn measure_first_blink_edge_offset() {
     );
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

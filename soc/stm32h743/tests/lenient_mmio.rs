@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::lenient_mmio::{LenientMmio, LenientPolicy};
+use mimop::lenient_mmio::{LenientMmio, LenientPolicy};
 use mimop_stm32h743::{
     lenient_policy::Stm32Policy, lenient_reset_values::RESET_VALUES, silicon_map::*,
 };
@@ -89,7 +89,7 @@ fn named_strict_diagnostics_and_reset_lanes() {
 }
 #[test]
 fn firmware_spi2_access() {
-    use mimop_core::board::MmioPolicy;
+    use mimop::board::MmioPolicy;
     let mut s = common::program(&[0x6008, 0x680a]);
     s.cpu_mut().r[1] = 0x40003800;
     s.cpu_mut().r[0] = 42;
@@ -104,7 +104,7 @@ fn firmware_spi2_access() {
 
 #[test]
 fn mdma_hardware_requests_halt_in_both_modes() {
-    use mimop_core::board::MmioPolicy;
+    use mimop::board::MmioPolicy;
     for mode in [MmioPolicy::Strict, MmioPolicy::Lenient] {
         let mut s = program(&[0x7008]);
         s.set_mmio_policy(mode);
@@ -136,7 +136,7 @@ fn gpv_hole_halts_in_strict_mode() {
 
 #[test]
 fn lenient_batch_equivalence() {
-    use mimop_core::{board::MmioPolicy, state::SaveState, time::Tick};
+    use mimop::{board::MmioPolicy, state::SaveState, time::Tick};
     for mpu in [false, true] {
         let mut stepped = program(&[
             0x6018, 0x681a, // Round-trip through SRAM before the first retry.
@@ -182,7 +182,7 @@ fn lenient_batch_equivalence() {
 
 #[test]
 fn lenient_batch_pending_host_request() {
-    use mimop_core::{board::MmioPolicy, state::SaveState, time::Tick};
+    use mimop::{board::MmioPolicy, state::SaveState, time::Tick};
     let mut stepped = program(&[0x3001, 0xe7fd]);
     stepped.set_mmio_policy(MmioPolicy::Lenient);
     let mut batched = stepped.fork().unwrap();
@@ -203,7 +203,7 @@ fn lenient_batch_pending_host_request() {
 
 #[test]
 fn h753_crypto_access_diagnostics_and_restore() {
-    use mimop_core::{board::MmioPolicy, state::SaveState};
+    use mimop::{board::MmioPolicy, state::SaveState};
     use mimop_stm32h743::{Part, system::Stm32h743System};
     for (address, reset) in [(0x48021004, 3), (0x48021018, 1)] {
         let mut strict = program_on(Stm32h743System::with_part(Part::H753, None), &[0x680a]);
@@ -227,7 +227,7 @@ fn h753_crypto_access_diagnostics_and_restore() {
 
 #[test]
 fn h753_crypto_holes_keep_their_block_names_in_both_policies() {
-    use mimop_core::board::MmioPolicy;
+    use mimop::board::MmioPolicy;
     use mimop_stm32h743::{Part, system::Stm32h743System};
     for (address, name) in [(0x4802_13fc, "CRYP"), (0x4802_17fc, "HASH")] {
         for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {

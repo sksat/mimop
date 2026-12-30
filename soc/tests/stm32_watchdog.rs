@@ -59,7 +59,7 @@ fn window_reset_and_apb_gate() {
 
 #[test]
 fn debug_time_obeys_freeze() {
-    use mimop_core::debug::DebugTarget;
+    use mimop::debug::DebugTarget;
     let mut s = system();
     enable(&mut s);
     let b = s.bus_mut();
@@ -90,7 +90,7 @@ fn early_warning_pends_irq_zero() {
 
 #[test]
 fn observer_sees_watchdog_reset() {
-    use mimop_core::exec_observe::{ExecEvent, RecordingObserver};
+    use mimop::exec_observe::{ExecEvent, RecordingObserver};
     let mut s = system();
     enable(&mut s);
     s.bus_mut().write32(&(), WWDG, WDGA | T6).unwrap();

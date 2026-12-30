@@ -8,8 +8,8 @@ use crate::v7m::{
     bus::V7mBus,
     scs::{CoreScs, MpuBank, Scs},
 };
-use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode};
-use mimop_core::time::Tick;
+use mimop::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError, CpuAccessMode};
+use mimop::time::Tick;
 
 /// Select once at a boundary so ordinary MPU checks need no flash hooks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,7 +147,7 @@ impl<
         CHECK && self.scs.mpu_enabled()
     }
     fn check(&self, address: u32, width: AccessWidth, access: Access) -> Result<(), BusError> {
-        self.check_span(address, mimop_core::bus::width_bytes(width), access)
+        self.check_span(address, mimop::bus::width_bytes(width), access)
     }
     fn check_span(&self, address: u32, len: u32, access: Access) -> Result<(), BusError> {
         if CHECK
@@ -247,7 +247,7 @@ impl<
         }
     }
     fn alias_lane(target: u32, bit: u32, width: AccessWidth) -> (u32, u32) {
-        let bytes = mimop_core::bus::width_bytes(width);
+        let bytes = mimop::bus::width_bytes(width);
         let aligned = target & !(bytes - 1);
         (aligned, 1 << ((target - aligned) * 8 + bit))
     }
@@ -519,7 +519,7 @@ impl<
                 BusAccessKind::Write => Access::Write,
             },
         )?;
-        let bytes = mimop_core::bus::width_bytes(w);
+        let bytes = mimop::bus::width_bytes(w);
         if !a.is_multiple_of(bytes) && !B::normal_memory(a, bytes) {
             return Err(BusError::Alignment {
                 address: a,

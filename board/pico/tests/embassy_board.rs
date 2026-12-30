@@ -1,7 +1,7 @@
 //! The board's firmware entry point and UART observation match the CLI path.
 
-use mimop_core::board::Board;
-use mimop_core::time::Tick;
+use mimop::board::Board;
+use mimop::time::Tick;
 use mimop_pico::Pico;
 
 #[test]
@@ -21,4 +21,4 @@ fn embassy_hello_starts_at_application_table_and_prints() {
     assert_eq!(board.drain_uart_tx(0), b"embassy up\r\n");
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

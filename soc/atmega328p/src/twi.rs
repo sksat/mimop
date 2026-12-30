@@ -958,12 +958,12 @@ mod tests {
     }
 }
 
-impl mimop_core::state::RestoreState for AvrTwi {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for AvrTwi {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         if self.valid_saved_state() {
             Ok(())
         } else {
-            Err(mimop_core::state::StateError::InvalidState(
+            Err(mimop::state::StateError::InvalidState(
                 "AvrTwi state".into(),
             ))
         }
@@ -974,7 +974,7 @@ impl mimop_core::state::RestoreState for AvrTwi {
 #[cfg(test)]
 mod restore_validation_tests {
     use super::*;
-    use mimop_core::state::RestoreState;
+    use mimop::state::RestoreState;
 
     #[test]
     fn rejects_zero_action_countdown() {

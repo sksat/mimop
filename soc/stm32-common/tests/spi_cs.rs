@@ -1,4 +1,4 @@
-use mimop_components::spi_target::{SpiComponent, SpiPort};
+use mimop::components::spi_target::{SpiComponent, SpiPort};
 use mimop_stm32_common::ip::spi_cs::ChipSelects;
 
 #[test]

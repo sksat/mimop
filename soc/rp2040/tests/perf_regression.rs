@@ -16,7 +16,7 @@
 //! Run with: `cargo test --release -p mimop-rp2040 --test perf_regression`
 //!       or: `cargo test -p mimop-rp2040 --test perf_regression` (debug, relaxed floors)
 
-use mimop_core::time::{Tick, TickDelta};
+use mimop::time::{Tick, TickDelta};
 use mimop_rp2040::system::Rp2040System;
 use mimop_testkit::firmware;
 use std::sync::{LazyLock, Mutex, MutexGuard};

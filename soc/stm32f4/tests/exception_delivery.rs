@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32f4::system::Stm32f411System;
 
 fn machine() -> Stm32f411System {
@@ -52,7 +52,7 @@ fn svc_enters_without_a_tick_for_entry_and_primask_escalates() {
 
 #[test]
 fn undefined_instruction_delivers_or_escalates_and_policy_halts() {
-    use mimop_core::board::FaultPolicy;
+    use mimop::board::FaultPolicy;
     for (enabled, expected) in [(true, 6), (false, 3)] {
         let mut s = machine();
         s.bus_mut().load_flash(0x40, &0xde00u16.to_le_bytes());

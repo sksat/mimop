@@ -1,6 +1,6 @@
-use mimop_core::debug::DebugTarget;
-use mimop_core::state::SaveState;
-use mimop_core::time::Tick;
+use mimop::debug::DebugTarget;
+use mimop::state::SaveState;
+use mimop::time::Tick;
 use mimop_rp2040::bus::WriteKind;
 use mimop_rp2040::system::Rp2040System;
 

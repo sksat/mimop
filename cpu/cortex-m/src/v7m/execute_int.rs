@@ -15,7 +15,7 @@
 //! masters' writes; a local-check failure never reaches the bus.
 
 use super::profile::V7mProfile;
-use mimop_core::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
+use mimop::bus::{AccessWidth, BusAccessKind, BusAccessor, BusError};
 
 use super::decode::{AccessSize, DecodedInsn, ExtendOp, LongMulOp, MulOp, ReverseOp, ShiftType};
 use super::execute::{

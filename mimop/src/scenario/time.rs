@@ -1,5 +1,5 @@
 //! Deterministic virtual-time conversion and rendering.
-pub use mimop_record::time::{fs_to_tick_ceil, parse_time_fs};
+pub use crate::record::time::{fs_to_tick_ceil, parse_time_fs};
 /// Scenario durations accept what `parse_time_fs` accepts plus the exponent
 /// form JS prints for very small or large numbers (`1e-7ms`), so the
 /// `s.ms(n)` helpers round-trip; the exponent is folded into a plain decimal

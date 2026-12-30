@@ -1,4 +1,4 @@
-use mimop_core::state::SaveState;
+use mimop::state::SaveState;
 use mimop_rp2040::system::Rp2040System;
 
 #[test]

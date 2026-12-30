@@ -1,5 +1,5 @@
-use mimop_core::state::SaveState;
-use mimop_core::time::Tick;
+use mimop::state::SaveState;
+use mimop::time::Tick;
 use mimop_rp2040::system::Rp2040System;
 use proptest::prelude::*;
 
@@ -120,7 +120,7 @@ fn sram_loop_continues_after_restore() {
 
 #[test]
 fn debug_halt_survives_restore() {
-    use mimop_core::debug::DebugTarget;
+    use mimop::debug::DebugTarget;
     // The watchdog's PAUSE_DBG view and the core run state follow the debug
     // halt; a restore that dropped the halt alone would resume a core whose
     // peripherals still treat it as halted.

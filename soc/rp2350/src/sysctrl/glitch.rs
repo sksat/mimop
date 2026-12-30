@@ -26,8 +26,8 @@ impl Glitch {
         }
     }
 }
-impl mimop_core::state::RestoreState for Glitch {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Glitch {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

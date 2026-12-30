@@ -10,7 +10,7 @@
 //! via STS/LDS through the data bus. This implementation redirects register file
 //! accesses to the `reg_file` slice.
 
-use mimop_core::bus::{BusAccessor, BusError};
+use mimop::bus::{BusAccessor, BusError};
 
 const SRAM_BASE: u32 = 0x0100;
 const SRAM_SIZE: usize = 2048;
@@ -29,18 +29,18 @@ pub struct Atmega328pBus {
     /// `Board::read_memory` rather than this mirror.
     pub reg_shadow: [u8; 32],
     /// SRAM (2KB).
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     sram: [u8; SRAM_SIZE],
     /// I/O + extended I/O register space (0x20-0xFF, 224 bytes).
     /// Index 0 = address 0x20 (I/O reg 0).
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     io_regs: [u8; 224],
     /// Dirty flags: tracks which I/O registers were written during execution.
     /// Used by system to detect UDR0 writes, PINx toggles, etc.
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     io_dirty: [bool; 224],
     /// Snapshot of I/O register values before instruction execution.
-    #[serde(with = "mimop_core::state::array")]
+    #[serde(with = "mimop::state::array")]
     io_pre_snapshot: [u8; 224],
     /// PINx write accumulator for toggle semantics.
     /// When PINx is written via SBI/OUT, the written value is stored here
@@ -74,8 +74,8 @@ impl Atmega328pBus {
         &mut self,
         addr: u64,
         xor: u8,
-    ) -> Result<(), mimop_core::board_io::InputError> {
-        use mimop_core::board_io::InputError;
+    ) -> Result<(), mimop::board_io::InputError> {
+        use mimop::board_io::InputError;
         if !(Self::SRAM_FAULT_BASE..Self::SRAM_FAULT_BASE + Self::SRAM_FAULT_LEN).contains(&addr)
             || xor == 0
         {
@@ -329,8 +329,8 @@ impl BusAccessor<AvrBusCtx> for Atmega328pBus {
     }
 }
 
-impl mimop_core::state::RestoreState for Atmega328pBus {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Atmega328pBus {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

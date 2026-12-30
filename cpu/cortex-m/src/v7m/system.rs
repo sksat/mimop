@@ -9,7 +9,7 @@ use crate::v7m::{
     execute::CpuError,
     state::{CpuState, ExecMode},
 };
-use mimop_core::{bus::BusError, state::StateError};
+use mimop::{bus::BusError, state::StateError};
 
 /// Reject restored exclusive monitors with a size no LDREX/STREX can tag.
 pub fn validate_monitor<P: V7mProfile>(cpu: &CpuState<P>) -> Result<(), StateError> {
@@ -87,7 +87,7 @@ pub fn take_control<C: V7mChip>(
     scs: &mut Scs<C>,
     sleep: &mut SleepState<C>,
     pc: u32,
-    op_limits: &mut mimop_core::op_limits::BusAttention,
+    op_limits: &mut mimop::op_limits::BusAttention,
 ) -> Option<Exit> {
     if let Some(reason) = scs.take_control_slot() {
         if reason == OP_LIMITS_PENDING {
@@ -118,10 +118,7 @@ pub fn take_control<C: V7mChip>(
 /// operating-limit policy to both sources alike.
 #[cold]
 #[inline(never)]
-fn forward_op_limits<C: V7mChip>(
-    scs: &mut Scs<C>,
-    op_limits: &mut mimop_core::op_limits::BusAttention,
-) {
+fn forward_op_limits<C: V7mChip>(scs: &mut Scs<C>, op_limits: &mut mimop::op_limits::BusAttention) {
     op_limits.extend_op_limits(scs.take_op_limits());
 }
 

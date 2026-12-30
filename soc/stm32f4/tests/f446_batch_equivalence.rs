@@ -1,6 +1,6 @@
 #[path = "f446_support/mod.rs"]
 mod support;
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32f4::{f446::Stm32f446System as System, gpio::PortId, memory_map::*};
 use support::{machine, pll_r_poll};
 

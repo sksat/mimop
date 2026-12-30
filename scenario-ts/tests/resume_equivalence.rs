@@ -1,13 +1,13 @@
-#[path = "../../scenario/tests/common/mod.rs"]
+#[path = "../../mimop/tests/common/mod.rs"]
 mod common;
 
-use mimop_core::board::Board;
-use mimop_core::board_io::{BoardInput, BoardSignals};
-use mimop_record::session::{Session, SessionOptions, SessionReport};
-use mimop_scenario::RunConfig;
-use mimop_scenario::report::{FailureKind, ScenarioOutcome};
-use mimop_scenario::runner::{Progress, Runner, ScenarioRun};
-use mimop_scenario::rust_api::{gpio, ticks};
+use mimop::board::Board;
+use mimop::board_io::{BoardInput, BoardSignals};
+use mimop::record::session::{Session, SessionOptions, SessionReport};
+use mimop::scenario::RunConfig;
+use mimop::scenario::report::{FailureKind, ScenarioOutcome};
+use mimop::scenario::runner::{Progress, Runner, ScenarioRun};
+use mimop::scenario::rust_api::{gpio, ticks};
 use proptest::prelude::*;
 
 fn config(limit: u64) -> RunConfig {
@@ -117,7 +117,7 @@ fn rust_case<B: Board + BoardInput + BoardSignals + ?Sized>(
                     std::future::pending::<()>().await;
                 }
                 Case::ScriptError => {
-                    return Err(mimop_scenario::report::Failure::new(
+                    return Err(mimop::scenario::report::Failure::new(
                         FailureKind::ScriptError,
                         s.now(),
                         "script error",

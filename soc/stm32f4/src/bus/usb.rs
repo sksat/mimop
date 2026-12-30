@@ -1,7 +1,7 @@
 //! RM0383 §§6.3, 22.16 and RM0390 §31.15. HCLK ticks map to 12 MHz bit periods.
 use super::*;
 use crate::rcc::reg;
-use mimop_core::usb::{Status, UsbDevicePort, UsbHost};
+use mimop::usb::{Status, UsbDevicePort, UsbHost};
 use mimop_stm32_common::ip::dwc2::Device;
 const OTGFSEN: u32 = 1 << 7;
 pub(super) type Link = mimop_stm32_common::ip::usb_link::Link<Device>;

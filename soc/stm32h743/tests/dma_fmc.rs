@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32h743::usart::UsartId;
 const D: u32 = 0x40020000;
 const M: u32 = D + 0x800;
@@ -151,7 +151,7 @@ fn rng_polling() {
 
 #[test]
 fn staged_and_external() {
-    use mimop_core::board::MmioPolicy;
+    use mimop::board::MmioPolicy;
     for a in [
         0x60000000, 0x70000000, 0x80000000, 0xc0000000, 0xd0000000, 0x58025800, 0x58025900,
     ] {
@@ -247,7 +247,7 @@ fn dmamux1_id_widths() {
 
 #[test]
 fn lisr_poll_ends_at_usart_tx_dma_completion() {
-    use mimop_core::bus::AccessWidth::Word;
+    use mimop::bus::AccessWidth::Word;
     use mimop_cortex_m::v7m::bus::PollBus;
     let mut b = bus();
     w(&mut b, R + 0xe8, 1 << 18);

@@ -4,7 +4,7 @@
 //! FIFOs. IFCR owns the latched status flags independently of that reset.
 pub use crate::ip::spi::SpiBus;
 use crate::ip::{merge, spi::engine};
-use mimop_core::{
+use mimop::{
     state::{RestoreState, StateError},
     time::Tick,
 };

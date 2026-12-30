@@ -18,7 +18,7 @@ pub fn limit_hz(vos: usize, latency: usize) -> u32 {
 
 mod bank;
 use bank::Bank;
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use serde::{Deserialize, Serialize};
 
 // RM0433 §4.9. Offsets within each bank.

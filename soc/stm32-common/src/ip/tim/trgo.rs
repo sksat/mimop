@@ -1,6 +1,6 @@
 //! Internal signals before CCER polarity and output gating (RM0383 §13.4.2).
 use super::{Tim, TimInstance, reg::*};
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 /// Selected EXTI11 pad edge, independent of IMR and EMR.
 pub fn pad_edge(old: bool, new: bool) -> u32 {

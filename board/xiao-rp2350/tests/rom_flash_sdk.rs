@@ -1,5 +1,5 @@
-use mimop_core::board::Board;
-use mimop_core::time::Tick;
+use mimop::board::Board;
+use mimop::time::Tick;
 use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
 use mimop_rp2350::bootrom::{BootMode, BootRom};
 use mimop_rp2350::errata::{ChipVariant, ErrataConfig};
@@ -144,4 +144,4 @@ fn stock_sdk_blink_edges_match_direct_elf_after_real_rom() {
     }
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

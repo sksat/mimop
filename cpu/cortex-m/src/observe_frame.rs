@@ -92,7 +92,7 @@ pub fn retires_before_entry(
 }
 
 /// Emit transitions in architectural commit order.
-pub fn emit_transitions<O: mimop_core::exec_observe::ExecObserver + ?Sized>(
+pub fn emit_transitions<O: mimop::exec_observe::ExecObserver + ?Sized>(
     obs: &mut O,
     core: u8,
     old: ObserveCursor,
@@ -113,7 +113,7 @@ pub fn emit_transitions<O: mimop_core::exec_observe::ExecObserver + ?Sized>(
 #[cfg(test)]
 mod tests {
     use super::{ObserveState, Transition, emit_transitions, retires_before_entry};
-    use mimop_core::exec_observe::{ExecEvent, RecordingObserver};
+    use mimop::exec_observe::{ExecEvent, RecordingObserver};
     #[test]
     fn committed_return_precedes_reentry_and_sync_fault_does_not_retire() {
         let mut new = ObserveState::default();

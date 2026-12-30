@@ -57,7 +57,7 @@ impl<W: Wiring> Board<W> {
         &mut self,
         index: u8,
         byte: u8,
-        error: Option<mimop_core::fault::UartLineError>,
+        error: Option<mimop::fault::UartLineError>,
     ) -> UartRxAccept {
         if index != 0 {
             return UartRxAccept::UnknownPort;

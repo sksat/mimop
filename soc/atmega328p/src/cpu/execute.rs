@@ -3,7 +3,7 @@
 //! Executes a decoded instruction, updating CPU state and accessing the data bus.
 //! Returns the number of clock cycles consumed.
 
-use mimop_core::bus::{BusAccessor, BusError};
+use mimop::bus::{BusAccessor, BusError};
 
 use super::decode::DecodedInsn;
 use super::state::*;

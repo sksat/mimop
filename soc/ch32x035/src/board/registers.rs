@@ -1,4 +1,4 @@
-use mimop_core::board::{RegEntry, RegValue, Registers};
+use mimop::board::{RegEntry, RegValue, Registers};
 #[derive(Debug)]
 pub(super) struct Rv32(pub [u32; 32], pub u32);
 

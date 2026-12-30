@@ -1,8 +1,8 @@
-use mimop_core::board::Board;
-use mimop_core::board_io::BoardInput;
-use mimop_core::defmt_bridge::DefmtDecoder;
-use mimop_core::rtt_poller::RttPoller;
-use mimop_core::time::Tick;
+use mimop::board::Board;
+use mimop::board_io::BoardInput;
+use mimop::defmt_bridge::DefmtDecoder;
+use mimop::rtt_poller::RttPoller;
+use mimop::time::Tick;
 use mimop_nucleo_g071rb::NucleoG071rb;
 use mimop_stm32g071::gpio::PortId;
 use mimop_testkit::firmware::{G071EmbassyElfs, build_g071_embassy};
@@ -81,7 +81,7 @@ fn run(
     }
     board.load_elf(elf).unwrap();
     let range = board.rtt_capability().unwrap().scan_range;
-    let mut poller = RttPoller::with_config(mimop_core::rtt_poller::RttPollerConfig {
+    let mut poller = RttPoller::with_config(mimop::rtt_poller::RttPollerConfig {
         symbol_addr: None,
         sram_base: range.sram_base,
         sram_size: range.sram_size,
@@ -282,7 +282,7 @@ fn embassy_input_capture_starts_pwm() {
     let mut board = NucleoG071rb::new();
     board.load_elf(&fw.input_capture).unwrap();
     let range = board.rtt_capability().unwrap().scan_range;
-    let mut poller = RttPoller::with_config(mimop_core::rtt_poller::RttPollerConfig {
+    let mut poller = RttPoller::with_config(mimop::rtt_poller::RttPollerConfig {
         symbol_addr: None,
         sram_base: range.sram_base,
         sram_size: range.sram_size,
@@ -318,7 +318,7 @@ fn embassy_pwm_input_decodes_loopback() {
     let mut board = NucleoG071rb::new();
     board.load_elf(&fw.pwm_input).unwrap();
     let range = board.rtt_capability().unwrap().scan_range;
-    let mut poller = RttPoller::with_config(mimop_core::rtt_poller::RttPollerConfig {
+    let mut poller = RttPoller::with_config(mimop::rtt_poller::RttPollerConfig {
         symbol_addr: None,
         sram_base: range.sram_base,
         sram_size: range.sram_size,
@@ -359,4 +359,4 @@ fn embassy_pwm_input_decodes_loopback() {
     );
 }
 
-use mimop_core::board::BoardSignals as _;
+use mimop::board::BoardSignals as _;

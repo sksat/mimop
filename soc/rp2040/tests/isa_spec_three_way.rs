@@ -45,7 +45,7 @@
 //! other ADDS forms (imm3, imm8, SP-relative), so adding more
 //! ADDS_REG3 TOML cases in the future will automatically pick them up.
 
-use mimop_core::bus::MockBus;
+use mimop::bus::MockBus;
 use mimop_rp2040::cpu::execute::execute_one;
 use mimop_rp2040::cpu::state::CpuState;
 use mimop_rp2040::isa_spec::ADDS_REG3;

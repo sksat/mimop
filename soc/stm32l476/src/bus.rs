@@ -22,7 +22,7 @@ use crate::{
     tim::{Tim, TimId},
     usart::{TxFrame, Usart, UsartId},
 };
-use mimop_core::{
+use mimop::{
     state::{RestoreState, StateError},
     time::Tick,
 };
@@ -70,7 +70,7 @@ pub struct Stm32l476Bus {
     usart: [Usart; 4],
     pin_tx: [[Vec<TxFrame>; 16]; 8],
     #[serde(rename = "unsupported")]
-    attention: mimop_core::op_limits::BusAttention,
+    attention: mimop::op_limits::BusAttention,
     #[serde(skip, default = "Dirty::all")]
     dirty: Dirty,
     #[serde(skip)]
@@ -491,7 +491,7 @@ impl Stm32l476Bus {
         self.attention.pending()
     }
 
-    pub(crate) fn attention_mut(&mut self) -> &mut mimop_core::op_limits::BusAttention {
+    pub(crate) fn attention_mut(&mut self) -> &mut mimop::op_limits::BusAttention {
         &mut self.attention
     }
 

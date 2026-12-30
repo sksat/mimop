@@ -51,7 +51,7 @@ fn crypto_windows_are_h753_only() {
         let a = 0x48021000;
         assert_eq!(sys.cpu_read32(a).is_ok(), part == Part::H753);
         assert_eq!(part.decode(a), None);
-        sys.set_mmio_policy(mimop_core::board::MmioPolicy::Lenient);
+        sys.set_mmio_policy(mimop::board::MmioPolicy::Lenient);
         assert_eq!(sys.cpu_read32(a).is_ok(), part == Part::H753);
     }
 }

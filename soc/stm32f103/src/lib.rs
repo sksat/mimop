@@ -3,7 +3,7 @@ pub mod adc;
 pub mod af;
 pub mod afio;
 pub mod bus;
-pub use mimop_components::bus_wiring::PinWiring;
+pub use mimop::components::bus_wiring::PinWiring;
 pub mod chip;
 pub mod cpu;
 pub mod cpu_bus;

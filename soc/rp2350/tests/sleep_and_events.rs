@@ -1,5 +1,5 @@
-use mimop_core::state::SaveState;
-use mimop_core::time::Tick;
+use mimop::state::SaveState;
+use mimop::time::Tick;
 use mimop_rp2350::leniency::Leniency;
 use mimop_rp2350::scs::scr::{SEVONPEND, SLEEPDEEP, SLEEPONEXIT};
 use mimop_rp2350::system::{CpuCore, Rp2350System};
@@ -377,7 +377,7 @@ fn sleeponexit_pending_irq_wakes_on_return_even_with_primask() {
 
 #[test]
 fn debugger_reservation_loss_wakes_only_wfe() {
-    use mimop_core::rtt_poller::RttMemory;
+    use mimop::rtt_poller::RttMemory;
     for sleep in [WFE, 0xbf30] {
         let mut s = machine(0, &[0xe850, 0x1f00, sleep, 0xe7fe]);
         cpu(&mut s, 0).reg.r[0] = 0x2000_4000;

@@ -1,7 +1,7 @@
 use crate::pace::{Pacer, Speed};
 use crate::run::{CliBoard, RunArgs};
 use crate::serial_link::{Link, Spec};
-use mimop_record::session::Session;
+use mimop::record::session::Session;
 use std::time::{Duration, Instant};
 
 pub fn validate(
@@ -108,7 +108,7 @@ impl Live {
         let specs = args.uart.iter().chain(&args.usb);
         let mut links = Link::open(specs, args.web.is_some(), session)?;
         if args.usb.is_some() {
-            use mimop_record::input::{Action, UsbInput};
+            use mimop::record::input::{Action, UsbInput};
             session.push_host_input(board, Action::Usb(UsbInput::Cable(true)))?;
             for l in &mut links {
                 l.sync_dtr(session, board)?;

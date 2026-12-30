@@ -4,9 +4,9 @@
 /// The reader finds the control block (via ELF symbol or SRAM scan),
 /// reads the ring buffer, and writes back the updated read_offset.
 pub(crate) struct RttReader {
-    poller: mimop_core::rtt_poller::RttPoller,
+    poller: mimop::rtt_poller::RttPoller,
     /// defmt stream decoder (None if ELF has no defmt metadata).
-    pub(crate) defmt: Option<mimop_core::defmt_bridge::DefmtDecoder>,
+    pub(crate) defmt: Option<mimop::defmt_bridge::DefmtDecoder>,
 }
 
 impl RttReader {
@@ -19,14 +19,14 @@ impl RttReader {
     /// the board being polled.
     pub(crate) fn new(elf_data: &[u8], sram_base: u32, sram_size: u32) -> Self {
         let symbol_addr = Self::find_rtt_symbol(elf_data);
-        let defmt = mimop_core::defmt_bridge::DefmtDecoder::from_elf(elf_data);
-        let config = mimop_core::rtt_poller::RttPollerConfig {
+        let defmt = mimop::defmt_bridge::DefmtDecoder::from_elf(elf_data);
+        let config = mimop::rtt_poller::RttPollerConfig {
             symbol_addr,
             sram_base,
             sram_size,
         };
         RttReader {
-            poller: mimop_core::rtt_poller::RttPoller::with_config(config),
+            poller: mimop::rtt_poller::RttPoller::with_config(config),
             defmt,
         }
     }
@@ -44,12 +44,12 @@ impl RttReader {
     }
 
     /// Poll RTT: read control block, extract data, decode and print.
-    pub(crate) fn poll(&mut self, mem: &mut dyn mimop_core::rtt_poller::RttMemory) {
+    pub(crate) fn poll(&mut self, mem: &mut dyn mimop::rtt_poller::RttMemory) {
         self.read(mem, |_, _| {});
     }
     pub fn poll_live(
         &mut self,
-        mem: &mut dyn mimop_core::rtt_poller::RttMemory,
+        mem: &mut dyn mimop::rtt_poller::RttMemory,
         live: &mut crate::live::Live,
     ) {
         self.read(mem, |index, data| {
@@ -62,7 +62,7 @@ impl RttReader {
     }
     fn read(
         &mut self,
-        mem: &mut dyn mimop_core::rtt_poller::RttMemory,
+        mem: &mut dyn mimop::rtt_poller::RttMemory,
         mut tee: impl FnMut(usize, &[u8]),
     ) {
         if let Some((data, is_defmt)) = self.poller.poll(mem) {

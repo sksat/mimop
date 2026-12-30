@@ -1,5 +1,5 @@
 use crate::bus::Stm32g071Bus;
-use mimop_core::{
+use mimop::{
     board::{FaultPolicy, OpLimitPolicy},
     lenient_mmio::LenientMmioState,
     op_limits::OpLimitState,

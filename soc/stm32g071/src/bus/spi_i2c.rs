@@ -6,8 +6,8 @@ use crate::{
     spi::{self, SpiComponent, SpiId, SpiLinks, SpiPads, SpiPort, SpiRoute},
 };
 use Serial::*;
-use mimop_components::bus_wiring::RouteError;
-use mimop_core::state::RestoreState;
+use mimop::components::bus_wiring::RouteError;
+use mimop::state::RestoreState;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct SerialBuses {
@@ -262,7 +262,7 @@ impl Stm32g071Bus {
     fn bus_route(
         ports: &[GpioPort],
         key: u16,
-        signal: mimop_core::bus_component::BusSignal,
+        signal: mimop::bus_component::BusSignal,
         id: u8,
     ) -> Result<(), RouteError> {
         let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
@@ -279,7 +279,7 @@ impl Stm32g071Bus {
     pub fn bus_route_error(
         &self,
         key: u16,
-        signal: mimop_core::bus_component::BusSignal,
+        signal: mimop::bus_component::BusSignal,
         id: u8,
     ) -> Option<String> {
         Self::bus_route(&self.gpio, key, signal, id)
@@ -290,7 +290,7 @@ impl Stm32g071Bus {
         if !self.serial.has_routes {
             return;
         }
-        use mimop_core::bus_component::BusSignal::*;
+        use mimop::bus_component::BusSignal::*;
         let linked = |id: usize, key: u16, signal| {
             Self::bus_route(&self.gpio, key, signal, id as u8 + 1).is_ok()
         };

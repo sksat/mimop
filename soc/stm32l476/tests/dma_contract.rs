@@ -1,5 +1,5 @@
 mod common;
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32_common::ip::dma_channel::bit::*;
 use mimop_stm32l476::{
     dma_map::{Request, request},

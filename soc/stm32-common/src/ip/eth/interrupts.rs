@@ -1,5 +1,5 @@
 use super::{Eth, reg::*};
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 pub(super) const TI: u32 = 1;
 pub(super) const RI: u32 = 64;

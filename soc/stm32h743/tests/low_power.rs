@@ -1,6 +1,6 @@
 mod common;
 use common::*;
-use mimop_core::{state::SaveState, time::Tick};
+use mimop::{state::SaveState, time::Tick};
 use mimop_stm32h743::{gpio::PortId, sleep::PowerState, system::Stm32h743System as System};
 const SCR: u32 = 0xe000_ed10;
 const NVIC_ISER0: u32 = 0xe000_e100;
@@ -518,8 +518,8 @@ fn falling_wakeup_uses_standby_pulls_and_external_drive() {
 #[test]
 fn run_wakeup_masks_and_clear() {
     for policy in [
-        mimop_core::board::MmioPolicy::Strict,
-        mimop_core::board::MmioPolicy::Lenient,
+        mimop::board::MmioPolicy::Strict,
+        mimop::board::MmioPolicy::Lenient,
     ] {
         let mut s = program(&[0xe7fe]);
         s.set_mmio_policy(policy);
@@ -570,7 +570,7 @@ fn stop_shifts_usart_deadlines_and_rebinds_independent_kernel() {
 
 #[test]
 fn stop_firmware_keeps_hsidiv_and_checks_flash_latency_on_wake() {
-    use mimop_core::board::OpLimitPolicy;
+    use mimop::board::OpLimitPolicy;
     for (div, policy) in [0, 1]
         .into_iter()
         .flat_map(|div| [OpLimitPolicy::Warn, OpLimitPolicy::Strict].map(|policy| (div, policy)))

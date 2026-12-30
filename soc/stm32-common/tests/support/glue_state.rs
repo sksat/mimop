@@ -3,7 +3,7 @@
 //! does not build this module. Each includer must provide `System` and `SleepKind` in `super`.
 
 use super::System;
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 pub fn enter_hardfault(system: &mut System) {
     // IRQ6's UDF escalates to HardFault while UsageFault is disabled. Nest

@@ -7,7 +7,7 @@
 //! and stop replies. The caller owns the connection and the SoC executes instructions.
 use core::{marker::PhantomData, num::NonZeroUsize};
 use gdbstub::arch::{Arch, BreakpointKind, RegId, Registers};
-use mimop_core::debug::{DebugTarget, arm_reg};
+use mimop::debug::{DebugTarget, arm_reg};
 mod profile;
 pub use profile::*;
 mod adapter;
@@ -17,7 +17,7 @@ mod tests;
 
 pub trait GdbDebuggee: DebugTarget {
     type Profile: CortexMProfile;
-    fn core_active(&self, core: mimop_core::debug::CoreId) -> bool {
+    fn core_active(&self, core: mimop::debug::CoreId) -> bool {
         core < self.core_count()
     }
 }
@@ -27,7 +27,7 @@ where
     T::Profile: CortexMProfile,
 {
     type Profile = T::Profile;
-    fn core_active(&self, core: mimop_core::debug::CoreId) -> bool {
+    fn core_active(&self, core: mimop::debug::CoreId) -> bool {
         mimop_cortex_m::debug::CortexMDebug::core_active(self, core)
     }
 }
@@ -170,8 +170,8 @@ pub mod signals {
 }
 
 /// Map a `StopReason` to a GDB signal number.
-pub fn stop_reason_to_signal(reason: &mimop_core::debug::StopReason) -> u8 {
-    use mimop_core::debug::StopReason;
+pub fn stop_reason_to_signal(reason: &mimop::debug::StopReason) -> u8 {
+    use mimop::debug::StopReason;
     match reason {
         StopReason::HaltRequest => signals::SIGINT,
         StopReason::Breakpoint(_) => signals::SIGTRAP,

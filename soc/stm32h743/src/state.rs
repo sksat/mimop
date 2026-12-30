@@ -1,6 +1,6 @@
 //! STM32H743 architectural state excludes execution hints and derived deadlines.
 use crate::{bus::Stm32h743Bus, cpu::CpuState, scs::Scs, sleep::SleepState};
-use mimop_core::{
+use mimop::{
     board::FaultPolicy,
     op_limits::{OpLimitPolicy, OpLimitState},
     time::Tick,
@@ -11,7 +11,7 @@ pub const STM32H743_STATE_SCHEMA_VERSION: u32 = 22;
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32h743State {
     pub(crate) cpu: CpuState,
-    pub(crate) lenient_mmio: Option<mimop_core::lenient_mmio::LenientMmioState>,
+    pub(crate) lenient_mmio: Option<mimop::lenient_mmio::LenientMmioState>,
     pub(crate) bus: Stm32h743Bus,
     pub(crate) scs: Scs,
     pub(crate) tick: Tick,
@@ -35,12 +35,12 @@ impl Stm32h743State {
     }
 }
 
-impl mimop_core::state::RestoreState for Stm32h743State {
-    fn validate_restored(&self) -> Result<(), mimop_core::state::StateError> {
+impl mimop::state::RestoreState for Stm32h743State {
+    fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         let mut nvic = self.scs.nvic.clone();
         nvic.configure_optional_irq(self.part() == crate::Part::H753);
         if !nvic.valid_geometry() {
-            return Err(mimop_core::state::StateError::InvalidState(
+            return Err(mimop::state::StateError::InvalidState(
                 "NVIC state incompatible with STM32 part".into(),
             ));
         }
@@ -48,9 +48,9 @@ impl mimop_core::state::RestoreState for Stm32h743State {
             .mpu()
             .expect("H743 MPU")
             .validate()
-            .map_err(|reason| mimop_core::state::StateError::InvalidState(reason.into()))?;
+            .map_err(|reason| mimop::state::StateError::InvalidState(reason.into()))?;
         if (self.bus.power == crate::sleep::PowerState::Run) != self.sleep.kind.is_none() {
-            return Err(mimop_core::state::StateError::InvalidState(
+            return Err(mimop::state::StateError::InvalidState(
                 "STM32H743 sleep and power state disagree".into(),
             ));
         }

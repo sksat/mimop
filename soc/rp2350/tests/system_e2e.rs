@@ -501,7 +501,7 @@ fn boot_protocol_via_real_str_instructions() {
 
 #[test]
 fn cpu_registers_returns_arm_snapshot_with_full_schema() {
-    use mimop_core::board::RegValue;
+    use mimop::board::RegValue;
     use mimop_rp2350::system::CpuCore;
     let mut sys = Rp2350System::new();
     if let CpuCore::Arm(state) = &mut sys.core0 {

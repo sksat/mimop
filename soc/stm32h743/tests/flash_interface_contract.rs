@@ -95,7 +95,7 @@ fn locked_factory_options() {
 // hal_stm32 stm32h7xx_ll_utils.c LL_SetFlashLatency at VOS0 and 240 MHz.
 #[test]
 fn zephyr_nucleo_h743zi_flash_latency() {
-    use mimop_core::board::OpLimitPolicy;
+    use mimop::board::OpLimitPolicy;
     use mimop_stm32h743::system::Stm32h743System;
     let kinds = ["FLASH_ACR latency below HCLK requirement"];
     for policy in [OpLimitPolicy::Warn, OpLimitPolicy::Strict] {

@@ -1,5 +1,5 @@
 use crate::rcc::Rcc;
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 
 // Carry the excess of the rounded-up HCLK deadline across both phases and
 // successive ranks. Several short phases can finish on the same HCLK tick.

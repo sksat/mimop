@@ -2213,14 +2213,20 @@ checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 name = "mimop"
 version = "0.1.0"
 dependencies = [
- "mimop-components",
- "mimop-core",
+ "crc32fast",
+ "defmt-decoder",
+ "mimop-arduino-uno",
  "mimop-pico",
- "mimop-record",
- "mimop-scenario",
+ "mimop-pico2",
+ "mimop-rp-common",
  "mimop-testkit",
+ "postcard",
+ "proptest",
+ "regex",
+ "ruzstd 0.9.1",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "thiserror",
  "toml",
 ]
@@ -2229,8 +2235,8 @@ dependencies = [
 name = "mimop-arduino-uno"
 version = "0.1.0"
 dependencies = [
+ "mimop",
  "mimop-atmega328p",
- "mimop-core",
  "mimop-testkit",
  "proptest",
  "serde",
@@ -2242,7 +2248,7 @@ name = "mimop-atmega328p"
 version = "0.1.0"
 dependencies = [
  "ihex",
- "mimop-core",
+ "mimop",
  "mimop-testkit",
  "object 0.38.1",
  "proptest",
@@ -2253,7 +2259,7 @@ dependencies = [
 name = "mimop-blue-pill"
 version = "0.1.0"
 dependencies = [
- "mimop-core",
+ "mimop",
  "mimop-stm32f103",
  "mimop-testkit",
  "roxmltree",
@@ -2271,7 +2277,7 @@ dependencies = [
 name = "mimop-ch32x035"
 version = "0.1.0"
 dependencies = [
- "mimop-core",
+ "mimop",
  "mimop-riscv",
  "mimop-testkit",
  "object 0.38.1",
@@ -2295,8 +2301,6 @@ dependencies = [
  "mimop-blue-pill",
  "mimop-bmp",
  "mimop-ch32x035",
- "mimop-components",
- "mimop-core",
  "mimop-coverage",
  "mimop-gdb",
  "mimop-nrf52840",
@@ -2309,11 +2313,9 @@ dependencies = [
  "mimop-nucleo-l476rg",
  "mimop-pico",
  "mimop-pico2",
- "mimop-record",
  "mimop-rp-common",
  "mimop-rp2040",
  "mimop-rp2350",
- "mimop-scenario",
  "mimop-scenario-ts",
  "mimop-stm32f103",
  "mimop-stm32f4",
@@ -2340,34 +2342,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "mimop-components"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "postcard",
- "proptest",
- "serde",
-]
-
-[[package]]
-name = "mimop-core"
-version = "0.1.0"
-dependencies = [
- "crc32fast",
- "defmt-decoder",
- "postcard",
- "proptest",
- "ruzstd 0.9.1",
- "serde",
- "sha2 0.11.3",
- "toml",
-]
-
-[[package]]
 name = "mimop-cortex-m"
 version = "0.1.0"
 dependencies = [
- "mimop-core",
+ "mimop",
  "mimop-testkit",
  "num-bigint 0.5.1",
  "object 0.38.1",
@@ -2381,7 +2359,7 @@ name = "mimop-coverage"
 version = "0.1.0"
 dependencies = [
  "addr2line",
- "mimop-core",
+ "mimop",
  "object 0.38.1",
  "proptest",
  "rustc-demangle",
@@ -2395,7 +2373,7 @@ name = "mimop-gdb"
 version = "0.1.0"
 dependencies = [
  "gdbstub",
- "mimop-core",
+ "mimop",
  "mimop-cortex-m",
  "roxmltree",
 ]
@@ -2404,8 +2382,8 @@ dependencies = [
 name = "mimop-icount"
 version = "0.1.0"
 dependencies = [
+ "mimop",
  "mimop-atmega328p",
- "mimop-core",
  "mimop-rp2040",
  "mimop-rp2350",
  "mimop-stm32f103",
@@ -2423,7 +2401,7 @@ dependencies = [
 name = "mimop-nrf52840"
 version = "0.1.0"
 dependencies = [
- "mimop-core",
+ "mimop",
  "mimop-cortex-m",
  "proptest",
  "serde",
@@ -2433,7 +2411,7 @@ dependencies = [
 name = "mimop-nrf52840-dk"
 version = "0.1.0"
 dependencies = [
- "mimop-core",
+ "mimop",
  "mimop-nrf52840",
  "mimop-testkit",
  "mimop-xiao-nrf52840",
@@ -2443,8 +2421,7 @@ dependencies = [
 name = "mimop-nucleo-f411re"
 version = "0.1.0"
 dependencies = [
- "mimop-components",
- "mimop-core",
+ "mimop",
  "mimop-cortex-m",
  "mimop-stm32f4",
  "mimop-testkit",
@@ -2457,7 +2434,7 @@ dependencies = [
 name = "mimop-nucleo-f446re"
 version = "0.1.0"
 dependencies = [
- "mimop-core",
+ "mimop",
  "mimop-nucleo-f411re",
  "mimop-stm32f4",
  "mimop-testkit",
@@ -2468,8 +2445,7 @@ dependencies = [
 name = "mimop-nucleo-g071rb"
 version = "0.1.0"
 dependencies = [
- "mimop-components",
- "mimop-core",
+ "mimop",
  "mimop-cortex-m",
  "mimop-stm32g071",
  "mimop-testkit",
@@ -2482,8 +2458,7 @@ dependencies = [
 name = "mimop-nucleo-h743zi2"
 version = "0.1.0"
 dependencies = [
- "mimop-core",
- "mimop-record",
+ "mimop",
  "mimop-stm32h743",
  "mimop-testkit",
 ]
@@ -2492,7 +2467,7 @@ dependencies = [
 name = "mimop-nucleo-h753zi"
 version = "0.1.0"
 dependencies = [
- "mimop-core",
+ "mimop",
  "mimop-stm32h743",
  "mimop-testkit",
 ]
@@ -2501,8 +2476,7 @@ dependencies = [
 name = "mimop-nucleo-l476rg"
 version = "0.1.0"
 dependencies = [
- "mimop-components",
- "mimop-core",
+ "mimop",
  "mimop-stm32l476",
  "mimop-testkit",
  "proptest",
@@ -2514,8 +2488,7 @@ dependencies = [
 name = "mimop-pico"
 version = "0.1.0"
 dependencies = [
- "mimop-components",
- "mimop-core",
+ "mimop",
  "mimop-rp-common",
  "mimop-rp2040",
  "mimop-testkit",
@@ -2529,7 +2502,7 @@ dependencies = [
 name = "mimop-pico2"
 version = "0.1.0"
 dependencies = [
- "mimop-core",
+ "mimop",
  "mimop-rp-common",
  "mimop-rp2350",
  "mimop-testkit",
@@ -2539,21 +2512,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "mimop-record"
-version = "0.1.0"
-dependencies = [
- "mimop-core",
- "proptest",
- "serde",
- "serde_json",
- "toml",
-]
-
-[[package]]
 name = "mimop-riscv"
 version = "0.1.0"
 dependencies = [
- "mimop-core",
+ "mimop",
  "mimop-testkit",
  "object 0.38.1",
  "postcard",
@@ -2566,8 +2528,7 @@ dependencies = [
 name = "mimop-rp-common"
 version = "0.1.0"
 dependencies = [
- "mimop-components",
- "mimop-core",
+ "mimop",
  "object 0.38.1",
  "postcard",
  "proptest",
@@ -2581,9 +2542,8 @@ dependencies = [
  "crc32fast",
  "criterion",
  "gdbstub",
+ "mimop",
  "mimop-bmp",
- "mimop-components",
- "mimop-core",
  "mimop-cortex-m",
  "mimop-gdb",
  "mimop-rp-common",
@@ -2600,8 +2560,7 @@ dependencies = [
 name = "mimop-rp2350"
 version = "0.1.0"
 dependencies = [
- "mimop-components",
- "mimop-core",
+ "mimop",
  "mimop-cortex-m",
  "mimop-riscv",
  "mimop-rp-common",
@@ -2617,35 +2576,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "mimop-scenario"
-version = "0.1.0"
-dependencies = [
- "mimop-arduino-uno",
- "mimop-core",
- "mimop-nucleo-f411re",
- "mimop-pico",
- "mimop-pico2",
- "mimop-record",
- "mimop-rp-common",
- "proptest",
- "regex",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "mimop-scenario-ts"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "mimop",
  "mimop-arduino-uno",
- "mimop-core",
  "mimop-nucleo-f411re",
  "mimop-pico",
  "mimop-pico2",
- "mimop-record",
  "mimop-rp-common",
- "mimop-scenario",
  "oxc",
  "oxc_sourcemap",
  "proptest",
@@ -2668,8 +2608,7 @@ dependencies = [
  "des",
  "hmac",
  "md-5 0.11.0",
- "mimop-components",
- "mimop-core",
+ "mimop",
  "mimop-cortex-m",
  "postcard",
  "proptest",
@@ -2685,9 +2624,8 @@ name = "mimop-stm32f103"
 version = "0.1.0"
 dependencies = [
  "gdbstub",
+ "mimop",
  "mimop-bmp",
- "mimop-components",
- "mimop-core",
  "mimop-cortex-m",
  "mimop-gdb",
  "mimop-stm32-common",
@@ -2701,9 +2639,8 @@ dependencies = [
 name = "mimop-stm32f4"
 version = "0.1.0"
 dependencies = [
+ "mimop",
  "mimop-bmp",
- "mimop-components",
- "mimop-core",
  "mimop-cortex-m",
  "mimop-stm32-common",
  "mimop-testkit",
@@ -2717,9 +2654,8 @@ name = "mimop-stm32g071"
 version = "0.1.0"
 dependencies = [
  "gdbstub",
+ "mimop",
  "mimop-bmp",
- "mimop-components",
- "mimop-core",
  "mimop-cortex-m",
  "mimop-gdb",
  "mimop-stm32-common",
@@ -2736,9 +2672,8 @@ name = "mimop-stm32h743"
 version = "0.1.0"
 dependencies = [
  "gdbstub",
+ "mimop",
  "mimop-bmp",
- "mimop-components",
- "mimop-core",
  "mimop-cortex-m",
  "mimop-gdb",
  "mimop-stm32-common",
@@ -2752,9 +2687,8 @@ dependencies = [
 name = "mimop-stm32l476"
 version = "0.1.0"
 dependencies = [
+ "mimop",
  "mimop-bmp",
- "mimop-components",
- "mimop-core",
  "mimop-cortex-m",
  "mimop-stm32-common",
  "roxmltree",
@@ -2766,7 +2700,7 @@ name = "mimop-testkit"
 version = "0.1.0"
 dependencies = [
  "crc32fast",
- "mimop-core",
+ "mimop",
  "object 0.38.1",
  "proptest",
  "regex",
@@ -2784,10 +2718,7 @@ dependencies = [
  "console_error_panic_hook",
  "mimop",
  "mimop-cli",
- "mimop-core",
  "mimop-nucleo-h743zi2",
- "mimop-record",
- "mimop-scenario",
  "mimop-scenario-ts",
  "mimop-testkit",
  "serde_json",
@@ -2799,8 +2730,8 @@ dependencies = [
 name = "mimop-xiao-ch32x035"
 version = "0.1.0"
 dependencies = [
+ "mimop",
  "mimop-ch32x035",
- "mimop-core",
  "mimop-testkit",
  "serde",
 ]
@@ -2809,7 +2740,7 @@ dependencies = [
 name = "mimop-xiao-nrf52840"
 version = "0.1.0"
 dependencies = [
- "mimop-core",
+ "mimop",
  "mimop-nrf52840",
 ]
 
@@ -2817,8 +2748,7 @@ dependencies = [
 name = "mimop-xiao-rp2040"
 version = "0.1.0"
 dependencies = [
- "mimop-components",
- "mimop-core",
+ "mimop",
  "mimop-rp-common",
  "mimop-rp2040",
  "mimop-testkit",
@@ -2831,7 +2761,7 @@ dependencies = [
 name = "mimop-xiao-rp2350"
 version = "0.1.0"
 dependencies = [
- "mimop-core",
+ "mimop",
  "mimop-rp-common",
  "mimop-rp2350",
  "mimop-testkit",

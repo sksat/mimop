@@ -1,6 +1,6 @@
 //! Preflight while a bank is busy. A blocked load must not retire, touch MMIO,
 //! or partially update an LDM. Reuse the CPU decoder on a private register copy.
-use mimop_core::bus::{BusAccessor, BusError};
+use mimop::bus::{BusAccessor, BusError};
 
 pub struct ReadProbe<F> {
     read: F,

@@ -1,6 +1,6 @@
+use mimop::exec_observe::{ExecEvent, NoObserver, RecordingObserver};
+use mimop::state::SaveState;
 use mimop_atmega328p::system::Atmega328pSystem;
-use mimop_core::exec_observe::{ExecEvent, NoObserver, RecordingObserver};
-use mimop_core::state::SaveState;
 
 fn machine() -> Atmega328pSystem {
     let mut sys = Atmega328pSystem::new();

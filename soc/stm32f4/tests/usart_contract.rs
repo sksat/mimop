@@ -1,4 +1,4 @@
-use mimop_core::time::Tick;
+use mimop::time::Tick;
 use mimop_stm32f4::usart::{Usart, bit, reg};
 #[test]
 fn transmit_timeline_and_divider_latching() {

@@ -6,7 +6,7 @@ use super::v7m::execute::CpuError;
 use super::v7m::profile::{SecurityState, V7mProfile};
 use super::v7m::state::CpuState;
 use super::v7m::{FpExtension, MainlineArch};
-use mimop_core::bus::BusAccessor;
+use mimop::bus::BusAccessor;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Rp2350M33;

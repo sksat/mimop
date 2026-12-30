@@ -5,9 +5,9 @@
 
 use std::sync::LazyLock;
 
-use mimop_components::gpio::component::ComponentType;
-use mimop_components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
-use mimop_core::time::Tick;
+use mimop::components::gpio::component::ComponentType;
+use mimop::components::gpio::graph::{ComponentInstance, Connection, GpioWiring};
+use mimop::time::Tick;
 use mimop_pico::Pico;
 
 fn led(label: &str) -> ComponentInstance {
