@@ -40,6 +40,13 @@ impl<T: DapTarget + DebugExecution, R: Read, W: Write> BmpServer<T, R, W> {
         let mut bytes = [0; 8192];
         loop {
             let n = match self.reader.read(&mut bytes) {
+                Ok(0)
+                    if !frame.is_empty()
+                        || streams.iter().any(|s| !s.is_empty())
+                        || self.target_low.is_some() =>
+                {
+                    return Err("truncated Glasgow request".into());
+                }
                 Ok(0) => return Ok(()),
                 Ok(n) => n,
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -126,6 +133,11 @@ impl<T: DapTarget> Dap<T> {
     fn swd_transfer(&mut self, cmd: u8, value: u32, reply: &mut Vec<u8>) {
         let a = u16::from(cmd & 12);
         self.dap.fault = false;
+        if self.target_low.is_some() {
+            reply.push(0x20);
+            self.target_low = None;
+            return;
+        }
         if cmd & 1 != 0 && self.sys.wait() {
             reply.push(0x12);
             return;

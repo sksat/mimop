@@ -199,3 +199,63 @@ fn apv2_full_address() {
     dap.dp_write(8, 2);
     assert_eq!(dap.dp_read(0), 1);
 }
+
+#[test]
+fn glasgow_sticky_fault_and_abort() {
+    // Invalid DRW at address zero, followed by a blocked TAR write, ABORT and retry.
+    let wire = glasgow::encode(&[1, 15, 5, 4, 0, 0, 0, 0, 4, 0, 0, 0, 5, 4, 0, 0, 0, 15, 14]);
+    let mut out = vec![];
+    BmpServer::new(Mock, wire.as_slice(), &mut out)
+        .run_glasgow()
+        .unwrap();
+    assert_eq!(
+        out,
+        glasgow::encode(&[1, 0x14, 0x14, 0x11, 0x11, 1, 0, 0, 0, 0, 1, 4, 0, 0, 0])
+    );
+}
+
+#[test]
+fn glasgow_rejects_incomplete_sequences() {
+    for wire in [
+        vec![2, 1],
+        glasgow::encode(&[1, 5, 1]),
+        glasgow::encode(&[1, 32, 0x99, 0x1f, 0, 0]),
+        glasgow::encode(&[1, 32, 0x99, 0x7f, 0, 0, 48, 0, 0x20, 0, 0]),
+    ] {
+        assert!(
+            BmpServer::new(Mock, wire.as_slice(), vec![])
+                .run_glasgow()
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn glasgow_wait_retries_without_sticky_error() {
+    struct Busy(bool);
+    impl DapTarget for Busy {
+        const DPIDR: u32 = 1;
+        const TARGETID: u32 = 0;
+        fn wait(&mut self) -> bool {
+            std::mem::take(&mut self.0)
+        }
+        fn ap(i: u8) -> Option<Ap> {
+            Mock::ap(i)
+        }
+        fn reset(&mut self) {}
+    }
+    impl DebugExecution for Busy {
+        fn poll(&mut self) -> bool {
+            false
+        }
+    }
+    let wire = glasgow::encode(&[1, 3, 3, 6]);
+    let mut out = vec![];
+    BmpServer::new(Busy(true), wire.as_slice(), &mut out)
+        .run_glasgow()
+        .unwrap();
+    assert_eq!(
+        out,
+        glasgow::encode(&[1, 0x12, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0])
+    );
+}
