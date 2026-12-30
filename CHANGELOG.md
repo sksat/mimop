@@ -13,6 +13,9 @@ All crates in the workspace share one version and are released together.
 
 ### Added
 
+- [Watch and control a native run](docs/connecting.md#watch-a-native-run-in-the-browser)
+  with `mimop run --web`. Browser inputs are included in `--record-input`.
+
 - With ELF firmware, `--gdb` and `--bmp` print a connection command with the
   bound port and firmware path when the listener starts (#62).
 
