@@ -22,6 +22,7 @@ pub mod io_bank;
 pub mod lenient_mmio;
 pub mod memory;
 pub mod multicore;
+pub mod pads;
 pub mod pio;
 pub mod pwm;
 pub mod spi;

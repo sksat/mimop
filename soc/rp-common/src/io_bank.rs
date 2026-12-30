@@ -36,6 +36,7 @@ pub struct IoBank0 {
     #[serde(skip)]
     active: u64,
     irq: GpioIrq,
+    pub pads: crate::pads::PadBank,
     /// Generic readback for non-FUNCSEL registers.
     #[serde(with = "mimop_core::state::sorted_u32_map")]
     registers: HashMap<u32, u32>,
@@ -77,6 +78,8 @@ impl IoBank0 {
     /// Bit 63 shares the existing window guard with the override mask.
     pub fn needs_precise_gpio(&self) -> bool {
         self.active != 0
+            || self.pads.history_dependent()
+            || (self.pads.od | self.pads.iso) & !self.func_mask(31) & ((1u64 << 48) - 1) != 0
     }
     pub fn irq_enabled(&self) -> bool {
         self.active >> 63 != 0
@@ -106,6 +109,7 @@ impl IoBank0 {
             let selected = (mask & self.func_mask(2)) | ((mask & alt) << 2);
             if selected != 0 {
                 let (out, oe) = self.drive(if uart.tx_pad(now) { selected } else { 0 }, selected);
+                let (out, oe) = self.pads.drive(out, oe);
                 pads = (pads & !selected) | (((out & oe) | (external & !oe)) & selected);
             }
         }
@@ -114,7 +118,7 @@ impl IoBank0 {
 
     /// Capture pad transitions after IRQOVER, independently of INOVER.
     pub fn sample_irq(&mut self, pads: u64) {
-        let pins = self.overrides[3].apply(pads);
+        let pins = self.overrides[3].apply(pads & self.pads.ie);
         let mut changed = (pins ^ self.irq.previous) & 0xffff_ffff_ffff;
         self.irq.previous = pins;
         while changed != 0 {
@@ -201,11 +205,15 @@ impl IoBank0 {
     }
     #[inline]
     pub fn inputs(&self, pads: u64) -> u64 {
-        self.overrides[2].apply(pads)
+        self.overrides[2].apply(pads & self.pads.ie)
+    }
+    fn pad_input(&self, out: u64, oe: u64, input: u64) -> u64 {
+        let (out, oe) = self.pads.drive(out, oe);
+        ((out & oe) | (input & !oe)) & self.pads.ie
     }
     pub fn status(&self, pin: u32, out: u64, oe: u64, input: u64) -> u32 {
         let (drive, enable) = self.drive(out, oe);
-        let pads = (drive & enable) | (input & !enable);
+        let pads = self.pad_input(drive, enable, input);
         let bit = |x: u64| ((x >> pin) & 1) as u32;
         let mut value = bit(drive) << 9
             | bit(enable) << 13
@@ -226,7 +234,10 @@ impl IoBank0 {
         {
             let (out, oe, input) = source();
             let (out, oe) = self.drive(out, oe);
-            self.raw(word, self.overrides[3].apply((out & oe) | (input & !oe)))
+            self.raw(
+                word,
+                self.overrides[3].apply(self.pad_input(out, oe, input)),
+            )
         } else {
             self.read(address)
         }
@@ -282,6 +293,7 @@ impl IoBank0 {
             overrides: Default::default(),
             active: 0,
             irq: Default::default(),
+            pads: crate::pads::PadBank::rp2040(),
             registers,
         }
     }

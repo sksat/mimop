@@ -161,12 +161,12 @@ impl Wiring {
         let (zero, oe) = io.drive(0, u64::MAX);
         let (one, _) = io.drive(u64::MAX, u64::MAX);
         let pins = io.func_mask(1);
-        let driven = pins & oe;
+        let driven = pins & oe & !(io.pads.od | io.pads.iso);
         for port in &mut self.ports {
             port.refresh_links(|r| SpiLinks {
                 sck: driven & (one ^ zero) & (1 << r.sck) != 0,
                 mosi: r.mosi.is_some_and(|p| driven & (1 << p) != 0),
-                miso: r.miso.is_some_and(|p| pins & (1 << p) != 0),
+                miso: r.miso.is_some_and(|p| pins & io.pads.ie & (1 << p) != 0),
             });
             for i in 0..port.devices().len() {
                 if let Some(SpiDeviceModel::St7789(d)) = port.device_mut(i) {
