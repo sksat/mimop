@@ -42,9 +42,10 @@ impl UsbHost for Rp2350System {
         self.periph.sysctrl.usb.cable = plugged;
         self.periph.schedule_usb(self.current_tick.0);
     }
-    fn send(&mut self, bytes: &[u8]) {
-        self.periph.sysctrl.usb.host.send(bytes);
+    fn send(&mut self, bytes: &[u8]) -> usize {
+        let accepted = self.periph.sysctrl.usb.host.send(bytes);
         self.periph.schedule_usb(self.current_tick.0);
+        accepted
     }
     fn receive(&mut self) -> Vec<u8> {
         self.periph.sysctrl.usb.host.receive().collect()

@@ -527,6 +527,7 @@ impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
             adc_channels: 0xffff,
             paced_uart_ports: 1,
             ethernet: false,
+            usb: false,
             reset: true,
         }
     }

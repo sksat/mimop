@@ -86,8 +86,10 @@ impl Host {
     pub fn extra_functions(&self) -> u8 {
         self.cdc.map_or(0, |c| c.extra)
     }
-    pub fn send(&mut self, bytes: &[u8]) {
-        self.tx.extend(bytes)
+    pub fn send(&mut self, bytes: &[u8]) -> usize {
+        let n = bytes.len().min(USB_PENDING - self.tx.len());
+        self.tx.extend(&bytes[..n]);
+        n
     }
     pub fn receive(&mut self) -> impl Iterator<Item = u8> + '_ {
         self.rx.drain(..)
@@ -364,7 +366,8 @@ impl RestoreState for Host {
                 | Status::Stalled
                 | Status::NoCdc
         );
-        if active != (self.cursor != 0)
+        if self.tx.len() > USB_PENDING
+            || active != (self.cursor != 0)
             || (self.cdc.is_some() && (self.address != 1 || self.configuration == 0))
             || (self.pending.is_some()
                 && !matches!(self.status, Status::Enumerating | Status::Ready))

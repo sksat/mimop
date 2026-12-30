@@ -90,7 +90,14 @@ pub enum EthernetInput {
     Frame(Vec<u8>),
 }
 #[derive(Debug, Clone, PartialEq)]
+pub enum UsbInput {
+    Cable(bool),
+    Serial(Vec<u8>),
+    Dtr(bool),
+}
+#[derive(Debug, Clone, PartialEq)]
 pub enum Action {
+    Usb(UsbInput),
     I2c(mimop_core::board_io::I2cTransfer),
     Ethernet(EthernetInput),
     Gpio {
@@ -149,6 +156,10 @@ struct RawEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     ethernet: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    usb: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dtr: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     uart: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
@@ -189,6 +200,22 @@ struct RawScript {
     events: Vec<RawEvent>,
 }
 impl InputScript {
+    pub fn from_jsonl(s: &str) -> Result<Self, String> {
+        let events = s
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).map_err(|e| e.to_string()))
+            .collect::<Result<_, _>>()?;
+        Self::from_raw(RawScript { version: 1, events })
+    }
+    pub fn to_jsonl(&self) -> Result<String, String> {
+        let mut lines = String::new();
+        for e in self.to_raw()?.events {
+            lines.push_str(&serde_json::to_string(&e).map_err(|e| e.to_string())?);
+            lines.push('\n');
+        }
+        Ok(lines)
+    }
     pub fn from_toml(s: &str) -> Result<Self, String> {
         let raw: RawScript = toml::from_str(s).map_err(|e| e.to_string())?;
         Self::from_raw(raw)
@@ -210,6 +237,7 @@ impl InputScript {
                     _ => return Err("exactly one of tick or t is required".into()),
                 };
                 let count = usize::from(r.gpio.is_some())
+                    + usize::from(r.usb.is_some())
                     + usize::from(r.ethernet.is_some())
                     + usize::from(r.button.is_some())
                     + usize::from(r.uart.is_some() && r.fault.is_none())
@@ -230,7 +258,26 @@ impl InputScript {
                 if r.fault.is_none() && fault_fields {
                     return Err("unexpected fault fields".into());
                 }
-                let action = if let Some(x) = r.i2c {
+                if r.dtr.is_some() && r.usb.is_none() {
+                    return Err("unexpected dtr".into());
+                }
+                let action = if let Some(kind) = r.usb {
+                    if r.level.is_some()
+                        || r.pressed.is_some()
+                        || r.baud.is_some()
+                        || r.volts.is_some()
+                    {
+                        return Err("unexpected fields for usb".into());
+                    }
+                    Action::Usb(match (kind.as_str(),r.bytes,r.text,r.dtr){
+ ("plug",None,None,None)=>UsbInput::Cable(true),
+ ("unplug",None,None,None)=>UsbInput::Cable(false),
+ ("serial",Some(b),None,None) if !b.is_empty()=>UsbInput::Serial(b),
+ ("serial",None,Some(t),None) if !t.is_empty()=>UsbInput::Serial(t.into_bytes()),
+ ("dtr",None,None,Some(v))=>UsbInput::Dtr(v),
+ _=>return Err("expected usb plug, unplug, serial with bytes or text, or dtr with a boolean".into())
+ })
+                } else if let Some(x) = r.i2c {
                     if r.level.is_some()
                         || r.pressed.is_some()
                         || r.text.is_some()
@@ -502,6 +549,8 @@ impl InputScript {
                     button: None,
                     pressed: None,
                     ethernet: None,
+                    usb: None,
+                    dtr: None,
                     uart: None,
                     text: None,
                     bytes: None,
@@ -524,6 +573,23 @@ impl InputScript {
                     At::Fs(n) => r.t = Some(format!("{n}fs")),
                 }
                 match &ev.action {
+                    Action::Usb(input) => {
+                        r.usb = Some(
+                            match input {
+                                UsbInput::Cable(true) => "plug",
+                                UsbInput::Cable(false) => "unplug",
+                                UsbInput::Dtr(v) => {
+                                    r.dtr = Some(*v);
+                                    "dtr"
+                                }
+                                UsbInput::Serial(b) => {
+                                    r.bytes = Some(b.clone());
+                                    "serial"
+                                }
+                            }
+                            .into(),
+                        )
+                    }
                     Action::Ethernet(input) => {
                         r.ethernet = Some(
                             match input {
@@ -874,5 +940,35 @@ fn ethernet_fields() {
             InputScript::from_toml(&format!("version=1\n[[event]]\ntick=1\nethernet='{fields}"))
                 .is_err()
         );
+    }
+}
+
+#[test]
+fn usb_json_lines() {
+    let script = InputScript::from_jsonl(
+        r#"{"tick":0,"usb":"plug"}
+{"tick":0,"usb":"dtr","dtr":true}
+{"tick":1,"usb":"serial","text":"abc"}
+{"tick":2,"usb":"serial","bytes":[0,255]}
+{"tick":3,"usb":"unplug"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        script.events[2].action,
+        Action::Usb(UsbInput::Serial(b"abc".to_vec()))
+    );
+    assert_eq!(
+        InputScript::from_jsonl(&script.to_jsonl().unwrap())
+            .unwrap()
+            .events,
+        script.events
+    );
+    for fields in [
+        r#""usb":"plug","dtr":false"#,
+        r#""usb":"dtr""#,
+        r#""usb":"serial","bytes":[],"text":"x""#,
+        r#""ethernet":"plug","dtr":true"#,
+    ] {
+        assert!(InputScript::from_jsonl(&format!(r#"{{"tick":0,{fields}}}"#)).is_err());
     }
 }

@@ -544,6 +544,7 @@ impl BoardInput for BluePillSystem {
             adc_channels: 0x3ff,
             paced_uart_ports: 0b111,
             ethernet: false,
+            usb: true,
             reset: true,
         }
     }

@@ -1,4 +1,4 @@
-use crate::input::{Action, At, EthernetInput, InputEvent, InputScript, Level, PinRef};
+use crate::input::{Action, At, EthernetInput, InputEvent, InputScript, Level, PinRef, UsbInput};
 use crate::time::{Timeline, fs_to_tick_ceil};
 use mimop_core::board::{BoardControl, UartRxAccept};
 use mimop_core::board_io::{BoardInput, BoardSignals, InputCapabilities, InputError};
@@ -48,6 +48,8 @@ impl InputSchedule {
                 Action::Uart { port, .. } => {
                     *port >= 8 || caps.paced_uart_ports & (1u8 << port) == 0
                 }
+                Action::Usb(_) if !caps.usb => return Err(format!("{board} has no USB connector")),
+                Action::Usb(_) => false,
                 Action::Ethernet(_) => !caps.ethernet,
                 Action::I2c(x) => x.validate().is_err(),
                 Action::Reset => !caps.reset,
@@ -201,6 +203,29 @@ pub fn apply<B: BoardInput + BoardControl + BoardSignals + ?Sized>(
         Action::Adc { channel, volts } => board.set_adc_voltage(*channel, *volts)?,
         Action::I2c(x) => board.i2c_transfer(x.clone())?,
         Action::Reset => board.reset()?,
+        Action::Usb(input) => {
+            let host = board
+                .usb()
+                .ok_or_else(|| InputError::Unsupported("USB connector".into()))?;
+            match input {
+                UsbInput::Cable(v) => host.set_cable(*v),
+                UsbInput::Dtr(v) => host.set_dtr(*v),
+                UsbInput::Serial(bytes) => {
+                    let n = host.send(bytes);
+                    out.delivered.extend(bytes[..n].iter().map(|&b| (b, None)));
+                    if n < bytes.len() {
+                        // Retry on a virtual deadline even when no other input is due.
+                        out.continuation = Some(ResolvedEvent {
+                            tick: now.checked_add(125_000).ok_or_else(|| {
+                                InputError::InvalidArgument("USB retry tick overflow".into())
+                            })?,
+                            action: Action::Usb(UsbInput::Serial(bytes[n..].to_vec())),
+                            ..*ev
+                        });
+                    }
+                }
+            }
+        }
         Action::Ethernet(input) => {
             use mimop_core::ethernet::PushError;
             let host = board
@@ -332,6 +357,9 @@ pub struct AppliedLog {
 }
 impl AppliedLog {
     pub fn record(&mut self, ev: &ResolvedEvent, now: u64, out: &ApplyOutcome) {
+        if matches!(ev.action, Action::Usb(UsbInput::Serial(_))) && out.delivered.is_empty() {
+            return;
+        }
         self.entries.push(AppliedEntry {
             applied_tick: now,
             source: ev.source,
@@ -343,6 +371,9 @@ impl AppliedLog {
         });
         self.warnings.extend(out.warnings.iter().cloned());
         let action = match &ev.action {
+            Action::Usb(UsbInput::Serial(_)) => Action::Usb(UsbInput::Serial(
+                out.delivered.iter().map(|p| p.0).collect(),
+            )),
             Action::Ethernet(EthernetInput::Frame(_)) if !out.warnings.is_empty() => return,
             Action::Uart { port, baud, .. } => {
                 if out.delivered.is_empty() && (baud.is_none() || out.continuation.is_some()) {

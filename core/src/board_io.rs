@@ -25,6 +25,7 @@ pub struct InputCapabilities {
     /// Host warm reset drives the board's RUN/RESET pin when its SoC has a reset contract.
     pub reset: bool,
     pub ethernet: bool,
+    pub usb: bool,
 }
 
 /// A stimulus the board cannot represent or a malformed argument.

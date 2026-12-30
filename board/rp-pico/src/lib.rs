@@ -680,8 +680,8 @@ impl UsbHost for PicoSystem {
     fn set_cable(&mut self, plugged: bool) {
         self.set_usb_attached(plugged);
     }
-    fn send(&mut self, bytes: &[u8]) {
-        self.system.send(bytes);
+    fn send(&mut self, bytes: &[u8]) -> usize {
+        self.system.send(bytes)
     }
     fn receive(&mut self) -> Vec<u8> {
         self.system.receive()
@@ -801,6 +801,7 @@ impl mimop_core::board_io::BoardInput for PicoSystem {
             adc_channels: 0b1111,
             paced_uart_ports: 0b11,
             ethernet: false,
+            usb: true,
             reset: true,
         }
     }

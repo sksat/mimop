@@ -672,6 +672,7 @@ impl mimop_core::board_io::BoardInput for XiaoRp2040System {
             adc_channels: 0b1111,
             paced_uart_ports: 0b11,
             ethernet: false,
+            usb: true,
             reset: true,
         }
     }

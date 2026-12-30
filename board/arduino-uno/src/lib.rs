@@ -572,6 +572,7 @@ impl mimop_core::board_io::BoardInput for ArduinoUnoSystem {
             adc_channels: 0b11_1111,
             paced_uart_ports: 1,
             ethernet: false,
+            usb: false,
             reset: true,
         }
     }

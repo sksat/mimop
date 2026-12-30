@@ -74,9 +74,10 @@ impl UsbHost for Stm32l476Bus {
         self.usb.cable = plugged;
         self.schedule_usb();
     }
-    fn send(&mut self, b: &[u8]) {
-        self.usb.host.send(b);
+    fn send(&mut self, b: &[u8]) -> usize {
+        let accepted = self.usb.host.send(b);
         self.schedule_usb();
+        accepted
     }
     fn receive(&mut self) -> Vec<u8> {
         self.usb.host.receive().collect()

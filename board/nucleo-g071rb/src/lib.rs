@@ -551,6 +551,7 @@ impl BoardInput for NucleoG071rbSystem {
             adc_channels: 0x7_8fff,
             paced_uart_ports: 1,
             ethernet: false,
+            usb: false,
             reset: true,
         }
     }

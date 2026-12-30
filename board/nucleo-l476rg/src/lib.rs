@@ -379,6 +379,7 @@ impl BoardInput for NucleoL476rgSystem {
             adc_channels: 0x1_fffe,
             paced_uart_ports: 1,
             ethernet: false,
+            usb: false,
             reset: true,
         }
     }

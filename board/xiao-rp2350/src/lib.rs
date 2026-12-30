@@ -971,6 +971,7 @@ impl mimop_core::board_io::BoardInput for XiaoRp2350System {
             adc_channels: 0b111,
             paced_uart_ports: 0b11,
             ethernet: false,
+            usb: true,
             reset: false,
         }
     }

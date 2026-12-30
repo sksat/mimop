@@ -572,6 +572,7 @@ impl<M: Model> BoardInput for Mb1364<M> {
             adc_channels: ADC_PADS.iter().fold(0, |mask, &(ch, _)| mask | (1 << ch)),
             paced_uart_ports: 1,
             ethernet: true,
+            usb: true,
             reset: true,
         }
     }

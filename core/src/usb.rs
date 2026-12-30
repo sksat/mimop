@@ -101,11 +101,14 @@ pub enum Status {
     Stalled,
 }
 
+pub const USB_PENDING: usize = 4096;
+
 /// Serial side of a single full-speed host. Queues survive disconnects.
 pub trait UsbHost {
     fn cable_plugged(&self) -> bool;
     fn set_cable(&mut self, plugged: bool);
-    fn send(&mut self, bytes: &[u8]);
+    /// Queue a prefix, returning its length even before enumeration.
+    fn send(&mut self, bytes: &[u8]) -> usize;
     fn receive(&mut self) -> Vec<u8>;
     fn set_dtr(&mut self, high: bool);
     fn status(&self) -> Status;

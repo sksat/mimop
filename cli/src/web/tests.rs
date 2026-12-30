@@ -304,3 +304,53 @@ fn fixed_run_rejects_stale_or_missing_epoch() {
     assert_eq!(capabilities(false)["firmware"], false);
     assert_eq!(capabilities(true)["scenarios"], false);
 }
+
+#[test]
+fn usb_session_replay_and_restore() {
+    use mimop_core::state::SaveState;
+    use mimop_wave::input::UsbInput::*;
+    for elf in [
+        std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../soc/rp2040/tests/firmware-embassy/target/thumbv6m-none-eabi/release/usb_serial"
+        ))
+        .ok(),
+        mimop_testkit::firmware::build_rp2040_usb(env!("CARGO_MANIFEST_DIR")).map(|f| f.dual_ports),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let mut b = mimop_rp_pico::PicoSystem::new();
+        b.load_elf(&elf).unwrap();
+        let mut s = Session::new(Default::default());
+        for input in [Cable(true), Dtr(true), Serial(b"abc".to_vec())] {
+            s.push_host_input(&mut b, Action::Usb(input)).unwrap();
+        }
+        let saved = b.save_state().unwrap();
+        s.run_until(&mut b, 55_000_000).unwrap();
+        for input in [Cable(false), Cable(true), Serial(b"xyz".to_vec())] {
+            s.push_host_input(&mut b, Action::Usb(input)).unwrap();
+        }
+        s.run_until(&mut b, 110_000_000).unwrap();
+        let report = s.finish(&mut b).unwrap();
+        assert_eq!(report.usb_tx, b"abcxyz");
+        for restored in [false, true] {
+            let mut other = mimop_rp_pico::PicoSystem::new();
+            other.load_elf(&elf).unwrap();
+            let mut replay = Session::new(Default::default());
+            let mut events = report.applied.events.clone();
+            if restored {
+                other.restore_state(&saved).unwrap();
+                replay.resume_usb(&mut other);
+                events.drain(..3);
+            }
+            replay.set_schedule(
+                InputSchedule::new(vec![events.clone()], other.sys_clk_hz(), &|_| None).unwrap(),
+            );
+            replay.run_until(&mut other, 110_000_000).unwrap();
+            let r = replay.finish(&mut other).unwrap();
+            assert_eq!(r.applied.events, events);
+            assert_eq!(r.usb_tx, report.usb_tx);
+        }
+    }
+}

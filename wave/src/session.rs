@@ -40,6 +40,7 @@ pub struct SessionOptions {
 /// Applied inputs, drained UART output, and any incomplete schedule at stop.
 pub struct SessionReport {
     pub applied: AppliedLog,
+    pub usb_tx: Vec<u8>,
     pub uart_tx: [Vec<u8>; UART_PORTS],
     pub warnings: Vec<String>,
     pub remaining: usize,
@@ -60,6 +61,8 @@ pub struct Session<'a> {
     initial_sample_pending: bool,
     boundary_input_pending: bool,
     uart_tx: [Vec<u8>; UART_PORTS],
+    usb_active: bool,
+    usb_tx: Vec<u8>,
     uart_tx_total: usize,
     warnings: Vec<String>,
     pushed_inputs: usize,
@@ -83,6 +86,8 @@ impl<'a> Session<'a> {
             initial_sample_pending: false,
             boundary_input_pending: false,
             uart_tx: std::array::from_fn(|_| Vec::new()),
+            usb_active: false,
+            usb_tx: Vec::new(),
             uart_tx_total: 0,
             resets_applied: 0,
             resets_reported: 0,
@@ -232,6 +237,9 @@ impl<'a> Session<'a> {
         }
         self.ethernet
             .input(board, now, &event.action, &result, self.timeline.as_mut())?;
+        if let Action::Usb(crate::input::UsbInput::Cable(v)) = event.action {
+            self.usb_active = v;
+        }
         self.applied.record(&event, now, &result);
         if let Some(next) = result.continuation {
             if let Some(schedule) = self.schedule.as_mut() {
@@ -370,6 +378,9 @@ impl<'a> Session<'a> {
             }
             self.ethernet
                 .input(board, now, &event.action, &result, self.timeline.as_mut())?;
+            if let Action::Usb(crate::input::UsbInput::Cable(v)) = event.action {
+                self.usb_active = v;
+            }
             self.applied.record(&event, now, &result);
             if let Some(next) = result.continuation {
                 schedule.push_continuation(next);
@@ -380,11 +391,33 @@ impl<'a> Session<'a> {
             .deliver(board, now, &mut self.applied, self.timeline.as_mut())?
             || applied)
     }
-    fn drain_uart<B: BoardSystem + BoardSignals + ?Sized>(
+    pub fn resume_usb<B: BoardInput + ?Sized>(&mut self, board: &mut B) {
+        self.usb_active = board.usb().is_some_and(|h| h.cable_plugged());
+    }
+    pub fn usb_tx(&self) -> &[u8] {
+        &self.usb_tx
+    }
+    pub fn prune_usb(&mut self, n: usize) {
+        self.usb_tx.drain(..n);
+    }
+    pub fn usb_pending(&self) -> bool {
+        self.schedule.as_ref().is_some_and(|s| {
+            s.pending().any(|e| {
+                e.source == HOST_SOURCE
+                    && matches!(e.action, Action::Usb(crate::input::UsbInput::Serial(_)))
+            })
+        })
+    }
+    fn drain_uart<B: BoardSystem + BoardInput + BoardSignals + ?Sized>(
         &mut self,
         board: &mut B,
         now: u64,
     ) -> Result<(), String> {
+        if self.usb_active
+            && let Some(h) = board.usb()
+        {
+            self.usb_tx.extend(h.receive());
+        }
         for port in 0..UART_PORTS as u8 {
             for byte in board.drain_uart_tx(port) {
                 self.uart_tx[port as usize].push(byte);
@@ -558,6 +591,7 @@ impl<'a> Session<'a> {
         Ok(SessionReport {
             capture,
             applied: self.applied,
+            usb_tx: self.usb_tx,
             uart_tx: self.uart_tx,
             warnings: self.warnings,
             remaining,
