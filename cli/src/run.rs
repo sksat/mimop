@@ -212,6 +212,22 @@ pub struct RunArgs {
     #[arg(long, value_enum)]
     pub board: Option<Board>,
 
+    /// Arduino UNO low fuse byte (0xNN, active low)
+    #[arg(long, value_parser=parse_fuse, conflicts_with="load_state")]
+    pub lfuse: Option<u8>,
+
+    /// Arduino UNO high fuse byte (0xNN, active low)
+    #[arg(long, value_parser=parse_fuse, conflicts_with="load_state")]
+    pub hfuse: Option<u8>,
+
+    /// Arduino UNO extended fuse byte (0xNN, active low)
+    #[arg(long, value_parser=parse_fuse, conflicts_with="load_state")]
+    pub efuse: Option<u8>,
+
+    /// Arduino UNO lock bits byte (0xNN, active low)
+    #[arg(long, value_parser=parse_fuse, conflicts_with="load_state")]
+    pub lock_bits: Option<u8>,
+
     /// ST-LINK 8 MHz HSE input (default on; a restored state keeps its saved wiring)
     #[arg(long, value_enum, conflicts_with = "load_state")]
     pub st_link_mco: Option<StLinkMco>,
@@ -392,6 +408,14 @@ pub struct RunArgs {
     /// Documented operating-condition checks: `warn` (default) continues, `strict` halts.
     #[arg(long, value_enum)]
     pub op_limits: Option<OpLimitPolicyArg>,
+}
+
+fn parse_fuse(s: &str) -> Result<u8, String> {
+    s.strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .filter(|v| v.len() == 2 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(|v| u8::from_str_radix(v, 16).ok())
+        .ok_or_else(|| "expected a byte in 0xNN format".into())
 }
 
 pub fn parse_hex_u32(s: &str) -> Result<u32, String> {
@@ -846,6 +870,19 @@ impl CliBoard for ArduinoUnoSystem {
     }
 
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
+        let fuses = &mut self.soc_mut().flash_controller.fuses;
+        if let Some(value) = args.lfuse {
+            fuses.low = value;
+        }
+        if let Some(value) = args.hfuse {
+            fuses.high = value;
+        }
+        if let Some(value) = args.efuse {
+            fuses.extended = value;
+        }
+        if let Some(value) = args.lock_bits {
+            fuses.lock = value;
+        }
         let firmware_path = args
             .firmware
             .as_ref()
@@ -854,6 +891,7 @@ impl CliBoard for ArduinoUnoSystem {
         if firmware_path.ends_with(".bin") || args.load_addr.is_some() {
             let addr = args.load_addr.unwrap_or(0) as usize;
             self.soc_mut().load_flash(addr, data);
+            self.soc_mut().cpu.pc = self.soc().flash_controller.reset_pc();
             if args.verbose {
                 eprintln!("Raw binary loaded: addr=0x{:04X} size={}", addr, data.len());
             }
@@ -1543,6 +1581,13 @@ fn execute_inner(args: &RunArgs, failure: &mut RunFailure) -> Result<Execution, 
     } else {
         args.board.unwrap_or(Board::Pico)
     };
+    if board != Board::ArduinoUno
+        && [args.lfuse, args.hfuse, args.efuse, args.lock_bits]
+            .iter()
+            .any(Option::is_some)
+    {
+        return Err("--lfuse, --hfuse, --efuse and --lock-bits require --board arduino-uno".into());
+    }
     let resolved_variant = errata_cmd::resolve(board, &args.variant)?;
     #[cfg(feature = "scenario")]
     crate::scenario_cmd::validate(args)?;
@@ -2273,8 +2318,7 @@ fn load_ihex(
         sys.load_flash(addr as usize, bytes);
         Ok(())
     })?;
-    // AVR starts at reset vector (flash 0x0000).
-    sys.cpu.pc = 0;
+    sys.cpu.pc = sys.flash_controller.reset_pc();
     Ok(image.total_bytes())
 }
 

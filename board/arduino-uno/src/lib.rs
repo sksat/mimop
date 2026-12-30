@@ -48,6 +48,12 @@ impl ArduinoUnoSystem {
         board
     }
 
+    fn fresh_system(&mut self) {
+        let fuses = self.system.flash_controller.fuses;
+        self.system = Atmega328pSystem::new();
+        self.system.flash_controller.fuses = fuses;
+    }
+
     fn apply_host_drive(&mut self) {
         let gpio = &mut self.system.gpio;
         gpio.portb
@@ -87,7 +93,7 @@ impl Default for ArduinoUnoSystem {
 
 impl BoardSystem for ArduinoUnoSystem {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
-        self.system = Atmega328pSystem::new();
+        self.fresh_system();
         self.host_adc = [None; 6];
         self.apply_host_drive();
         let (segments_loaded, bytes_loaded) = self.system.load_elf(data)?;
@@ -95,7 +101,7 @@ impl BoardSystem for ArduinoUnoSystem {
         Ok(LoadResult {
             segments_loaded,
             bytes_loaded,
-            entry_point: 0, // AVR always starts at reset vector (flash 0x0000)
+            entry_point: self.system.cpu.pc * 2,
         })
     }
 
@@ -175,7 +181,7 @@ impl BoardSystem for ArduinoUnoSystem {
     /// (avrdude convention). Auto-detect: HEX records start with `:`.
     fn load_firmware(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         if data.first() == Some(&b':') {
-            self.system = Atmega328pSystem::new();
+            self.fresh_system();
             self.host_adc = [None; 6];
             self.apply_host_drive();
             let bytes_loaded = load_ihex(&mut self.system, data)?;
@@ -183,7 +189,7 @@ impl BoardSystem for ArduinoUnoSystem {
             Ok(LoadResult {
                 segments_loaded: 1,
                 bytes_loaded,
-                entry_point: 0, // AVR always starts at reset vector (flash 0x0000)
+                entry_point: self.system.cpu.pc * 2,
             })
         } else {
             self.load_elf(data)
@@ -226,7 +232,7 @@ fn load_ihex(sys: &mut Atmega328pSystem, data: &[u8]) -> Result<usize, String> {
             _ => {}
         }
     }
-    sys.cpu.pc = 0;
+    sys.cpu.pc = sys.flash_controller.reset_pc();
     Ok(bytes_loaded)
 }
 
