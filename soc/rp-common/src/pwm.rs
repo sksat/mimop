@@ -151,6 +151,7 @@ struct Slice {
     cc: u32,
     /// 16-bit wrap value (reset 0xFFFF).
     top: u16,
+    pending_top: Option<u16>,
     /// Fractional divider accumulator, in units of 1/16 source clock.
     /// Counter advances by one whenever this reaches `div` (8.4 fixed point).
     frac_accum: u32,
@@ -169,6 +170,7 @@ impl Slice {
             ctr: 0,
             cc: 0,
             top: 0xFFFF,
+            pending_top: None,
             frac_accum: 0,
             counting_down: false,
             b_pin_high: false,
@@ -242,9 +244,23 @@ impl Slice {
     /// then back down to 0; the wrap interrupt fires once per period when the
     /// counter returns to 0 (matches RP2040: IRQ at the bottom in PH_CORRECT).
     fn advance_counter(&mut self) -> bool {
+        let wrapped = self.counter_edge();
+        if wrapped {
+            self.latch_top();
+        }
+        wrapped
+    }
+    fn latch_top(&mut self) {
+        if let Some(top) = self.pending_top.take() {
+            self.top = top;
+        }
+    }
+    fn counter_edge(&mut self) -> bool {
         if self.ph_correct() {
             // Degenerate TOP=0: counter stays at 0 and wraps every edge.
             if self.top == 0 {
+                self.ctr = 0;
+                self.counting_down = false;
                 return true;
             }
             if self.counting_down {
@@ -339,6 +355,18 @@ impl Slice {
 
     /// Advance by counter edges; returns whether any wrap occurred.
     fn advance_edges(&mut self, edges: u64) -> bool {
+        if self.pending_top.is_some() {
+            let first = self.edges_to_wrap();
+            if edges >= first {
+                self.advance_periods(first);
+                self.latch_top();
+                self.advance_periods(edges - first);
+                return true;
+            }
+        }
+        self.advance_periods(edges)
+    }
+    fn advance_periods(&mut self, edges: u64) -> bool {
         if edges == 0 {
             return false;
         }
@@ -354,6 +382,8 @@ impl Slice {
             return true;
         }
         if top == 0 {
+            self.ctr = 0;
+            self.counting_down = false;
             return true;
         }
         let first = if self.counting_down && ctr == 0 {
@@ -491,7 +521,7 @@ impl Pwm {
                 0x04 => s.div & 0xFFF,
                 0x08 => s.ctr as u32,
                 0x0C => s.cc,
-                0x10 => s.top as u32,
+                0x10 => s.pending_top.unwrap_or(s.top) as u32,
                 _ => 0,
             };
         }
@@ -549,6 +579,9 @@ impl Pwm {
                 0x00 => {
                     let was_enabled = s.enabled();
                     s.csr = value & CSR_WRITE_MASK;
+                    if !s.enabled() {
+                        s.latch_top();
+                    }
                     // Enabling a slice (re)starts its divider phase cleanly and
                     // resets the phase-correct direction. PH_ADV/PH_RET are
                     // one-shot retard/advance requests handled below.
@@ -578,6 +611,7 @@ impl Pwm {
                     s.counting_down = false;
                 }
                 0x0C => s.cc = value,
+                0x10 if s.enabled() => s.pending_top = Some(value as u16),
                 0x10 => s.top = value as u16,
                 _ => {}
             }
@@ -602,6 +636,7 @@ impl Pwm {
                         }
                     } else {
                         s.csr &= !CSR_EN;
+                        s.latch_top();
                     }
                 }
                 self.refresh_masks();
@@ -691,6 +726,7 @@ impl Pwm {
             }
             let edges = s.divided_edges(ticks);
             if s.advance_edges(edges) {
+                self.wraps |= 1 << i;
                 self.intr |= 1 << i;
                 wrapped_enabled |= (self.inte[0] | self.inte[1]) & (1 << i) != 0;
             }
@@ -806,7 +842,7 @@ impl Pwm {
             {
                 return Some(1);
             }
-            let mut edges = if irq & (1 << i) != 0 {
+            let mut edges = if irq & (1 << i) != 0 || s.pending_top.is_some() {
                 Some(s.edges_to_wrap())
             } else {
                 None
@@ -1342,6 +1378,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn dma_wrap_uses_active_top_until_period_end() {
+        // RP2040 §4.5.2.7. EN starts both slices on the same edge.
+        let mut p = Pwm::new();
+        p.write(16, 3);
+        p.write(0x14 + 16, 0);
+        p.write(0xa0, 3);
+        p.write(16, 1);
+        assert_eq!(p.read(16), 1);
+        for tick in 1..=8 {
+            p.clear_wraps();
+            p.step();
+            assert_eq!(p.wraps(), if matches!(tick, 4 | 6 | 8) { 3 } else { 2 });
+        }
+    }
     #[test]
     fn phase_correct_written_top_one_matches_bulk() {
         let mut p = Pwm::new();
