@@ -24,7 +24,7 @@ for scene in "$@"; do
             (cd "$root/examples/nucleo-h743zi2-blink" && cargo build --release --locked)
             BLINK=$root/examples/nucleo-h743zi2-blink/target/thumbv7em-none-eabihf/release/blink
         fi
-        cp "$BLINK" "$work/fw/blink"
+        cp "$BLINK" "$work/fw/blink.elf"
         cp "$(command -v probe-rs)" "$work/bin/"
         ;;
     zephyr-shell)

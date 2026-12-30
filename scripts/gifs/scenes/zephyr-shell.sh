@@ -4,7 +4,7 @@ scene() {
     tmux split-window -v -t 0 -l 20
     tmux select-pane -t 0
     pane=0
-    run 'mimop run zephyr-shell.elf --board nucleo-h743zi2 --uart 0=pty:/tmp/uart'
+    run 'mimop run ./zephyr-shell.elf --board nucleo-h743zi2 --uart 0=pty:/tmp/uart'
     wait_for 'waiting for a peer'
     sleep 0.6
     tmux select-pane -t 1
