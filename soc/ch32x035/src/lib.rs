@@ -84,6 +84,16 @@ impl System {
             return Err("time reversal".into());
         }
         while self.next_cpu < end {
+            if self.hart.idle_until_event() && self.bus.cycles < self.bus.due && !self.bus.dirty {
+                let div = self.bus.div();
+                let skip =
+                    (self.bus.due - self.bus.cycles).min((end - self.next_cpu).div_ceil(div));
+                self.bus.cycles += skip;
+                self.next_cpu += skip * div;
+                self.bus.now = self.next_cpu - div;
+                self.bus.fallback.pc = self.hart.pc;
+                continue;
+            }
             self.step_one()?
         }
         self.now = end;

@@ -279,3 +279,30 @@ fn nested_hpe_bytes() {
     s.bus.ram.pop();
     assert!(System::from_state(&s.save_state().unwrap()).is_err());
 }
+
+#[test]
+fn sleeping_skip_matches_boundaries() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.step_one().unwrap();
+    let mut other = s.clone();
+    for _ in 0..100 {
+        other.step_one().unwrap();
+    }
+    s.run_until(606).unwrap();
+    assert_eq!(s, other);
+    s.run_until(6_000_000_001).unwrap();
+    assert!(s.hart.sleeping());
+    assert_eq!(s.next_cpu, 6_000_000_006);
+}
+
+#[test]
+fn ram_instruction_replacement() {
+    let mut s = System::default();
+    for i in [1, 2] {
+        s.hart.pc = elf::SRAM;
+        s.bus.access(elf::SRAM, 4, Some((i << 20) | 0x93)).unwrap();
+        s.step_one().unwrap();
+        assert_eq!(s.hart.x[1], i);
+    }
+}

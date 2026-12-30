@@ -5,8 +5,15 @@ use mimop_hazard3::{decode::*, exec};
 pub use pfic::Pfic;
 pub use systick::SysTick;
 
+pub use mimop_hazard3::{DecodeCache, decode::Decoded};
+
 /// Memory interface for instruction fetches and data transfers.
 pub trait Bus {
+    /// Decode freshly fetched bits, optionally memoizing pure decoding.
+    fn decode_instruction(&mut self, _pc: u32, raw: u32) -> Decoded {
+        decode(raw)
+    }
+
     /// Read or write a register or memory location in little-endian order.
     fn access(&mut self, address: u32, bytes: usize, write: Option<u32>) -> Result<u32, String>;
 }
@@ -106,7 +113,7 @@ impl Hart {
         if raw & 3 == 3 {
             raw |= b.access(pc.wrapping_add(2), 2, None)? << 16;
         }
-        let d = decode(raw);
+        let d = b.decode_instruction(pc, raw);
         // FENCE operands reserved for future use have no effect on this single hart.
         if raw & 0x707f == 0x0f {
             self.pc = pc.wrapping_add(4);

@@ -200,6 +200,14 @@ impl Hart {
         self.pfic.sleep.is_some()
     }
 
+    /// Whether repeated CPU boundaries have no effect until the next peripheral event.
+    pub fn idle_until_event(&self) -> bool {
+        self.sleeping()
+            && !(self.pfic.sleep == Some(true) && self.pfic.event)
+            && self.pfic.choose(self.status, self.intsyscr).is_none()
+            && !self.pfic.reset_requested
+    }
+
     pub(super) fn wait(&mut self) {
         let event = self.pfic.control & WFITOWFE != 0;
         if !event || !std::mem::take(&mut self.pfic.event) {

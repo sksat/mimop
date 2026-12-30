@@ -18,6 +18,8 @@ const GPIOA: u32 = 0x40010800;
 const TIM2: u32 = 0x40000000;
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Fabric {
+    #[serde(skip)]
+    cache: Cache,
     pub fallback: crate::mmio::Fallback,
     pub flash: Vec<u8>,
     pub ram: Vec<u8>,
@@ -48,6 +50,7 @@ pub struct Fabric {
 impl Default for Fabric {
     fn default() -> Self {
         Self {
+            cache: Default::default(),
             fallback: Default::default(),
             flash: vec![255; 62 * 1024],
             ram: vec![0; 20 * 1024],
@@ -169,7 +172,34 @@ impl Fabric {
     }
 }
 
+// A cache is derived from fetched bytes and never contributes to machine identity.
+#[derive(Default)]
+struct Cache(Box<mimop_qingke_v4::DecodeCache>);
+
+impl Clone for Cache {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for Cache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for Cache {}
+
+impl std::fmt::Debug for Cache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DecodeCache")
+    }
+}
+
 impl Bus for Fabric {
+    fn decode_instruction(&mut self, pc: u32, raw: u32) -> mimop_qingke_v4::Decoded {
+        self.cache.0.get(pc, raw)
+    }
+
     fn access(&mut self, a: u32, n: usize, w: Option<u32>) -> Result<u32, String> {
         let mask = u32::MAX >> (32 - n * 8);
         let w = w.map(|v| v & mask);
