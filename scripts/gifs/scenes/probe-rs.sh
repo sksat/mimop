@@ -9,7 +9,7 @@ scene() {
     sleep 0.8
     tmux select-pane -t 1
     pane=1
-    run 'probe-rs run --chip STM32H743ZITx --protocol swd --probe 1d50:6018:127.0.0.1:2345 ./blink.elf'
+    run 'probe-rs run --probe 1d50:6018:127.0.0.1:2345 --protocol swd --chip STM32H743ZITx ./blink.elf'
     wait_for 'LED off'
     sleep 4
     tmux send-keys -t 1 C-c
