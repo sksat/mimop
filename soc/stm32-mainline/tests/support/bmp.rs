@@ -109,3 +109,40 @@ fn cmsis_loader() {
         assert_eq!(read(&mut t, DEST + 4 * i), 0x12340000 + i);
     }
 }
+
+#[test]
+fn framed_memory_stores_require_pg_and_complete_in_virtual_time() {
+    use mimop_stm32_mainline::bmp::Machine;
+    let mut sys = System::new(INIT);
+    sys.bus_mut()
+        .load_flash(0, &[0, 16, 0, 32, 9, 0, 0, 8, 254, 231]);
+    sys.reset().unwrap();
+    let (key, cr, pg, data) = match System::DEVICE {
+        0x410 => (0x40022004u32, 0x40022010u32, 1u32, "abcd"),
+        0x460 | 0x415 => (0x40022008, 0x40022014, 1, "abcd1234567890ab"),
+        _ => (0x40023c04, 0x40023c10, 0x201, "abcd1234"),
+    };
+    let write = |addr, bytes: &str| {
+        let n = bytes.len() / 2;
+        let align = if n == 2 { 1 } else { 2 };
+        format!("!AM000000000052{align:02x}{addr:08x}{n:08x}{bytes}#")
+    };
+    let read = format!("!Am00000000005208000100{:08x}#", data.len() / 2);
+    let store = write(0x08000100, data);
+    let commands = [
+        write(key, "23016745"),
+        write(key, "ab89efcd"),
+        write(cr, &format!("{:08x}", pg.swap_bytes())),
+        store,
+        read.clone(),
+    ].concat();
+    let mut out = vec![];
+    let mut t = serve(Target::new(sys), commands.as_bytes(), &mut out).unwrap();
+    assert_eq!(out, format!("&K0#&K0#&K0#&K0#&K{}#", "f".repeat(data.len())).as_bytes());
+    for _ in 0..3 {
+        assert!(t.poll());
+    }
+    out.clear();
+    serve(t, read.as_bytes(), &mut out).unwrap();
+    assert_eq!(out, format!("&K{data}#").as_bytes());
+}
