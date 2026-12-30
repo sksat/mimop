@@ -315,8 +315,8 @@ flash or from a busy bank halts.
 | BDMA, MDMA | · | · | · | · | ✅ |
 | QUADSPI | · | · | · | ❌ | 🟡 |
 | External memory (FMC) | · | · | · | ❌ | ❌ |
-| RTC calendar and alarms | ❌ | ❌ | ❌ | ❌ | ❌ |
-| RTC backup registers | ❌ | ❌ | ❌ | ❌ | 🟡 |
+| RTC calendar, alarms, wakeup, tamper | ❌ | ❌ | ❌ | ❌ | ❌ |
+| RTC backup registers | ❌ | ❌ | ❌ | ❌ | ✅ |
 | CRC unit | ❌ | ❌ | ❌ | ❌ | ❌ |
 | RNG | · | · | · | ❌ | ✅ |
 | RAMECC | · | · | · | · | 🟡 |
@@ -329,8 +329,9 @@ caches hold no data of their own, so a missing cache flush before a DMA transfer
 unnoticed.
 
 **RTC backup registers on the H743 and H753.** The 32 words survive a system reset, and
-`VSWRST` clears them. Enable `RTCAPBEN` for word accesses and set `DBP` for writes.
-Tamper and write protection (WPR) are missing.
+`VSWRST` clears them. Enable `RTCAPBEN` for word accesses and set `DBP` for writes. The
+4 KiB of backup SRAM work too. Any other RTC register halts, so firmware must not
+initialize the RTC first, as `HAL_RTC_Init` does.
 
 **RAMECC on the H743 and H753.** The monitors of the three domains share IRQ 145. RAM
 never fails on its own. Reported errors latch the flags and can capture the address and
