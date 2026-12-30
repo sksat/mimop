@@ -62,7 +62,7 @@ fn direct_elf_maps_flash_hardware_for_sdk_boot2() {
         );
         assert!(!sys.effects.batch_break);
     }
-    assert_eq!(sys.periph.sio.debug_read(0, 0x008), 0);
+    assert_eq!(sys.periph.sio.debug_read(0, 0x008), 2);
 }
 
 #[test]
@@ -236,6 +236,8 @@ fn bootsel_and_cs_override_change_ss_input() {
     write(&mut sys, 0x4001_800c, 2 << 8);
     assert!(!sys.periph.qspi.ss_level(sys.periph.bootsel));
     write(&mut sys, 0x4002_000c, 0x88); // SD1 output disabled, pull-up
+    assert_eq!(sys.periph.qspi.hi_in(sys.periph.bootsel) & (1 << 3), 0);
+    write(&mut sys, 0x4002_000c, 0xc8);
     assert_ne!(sys.periph.qspi.hi_in(sys.periph.bootsel) & (1 << 3), 0);
     assert_eq!(sysctrl::read(&sys.periph, 0x4006_c000, 0), Some(1));
     assert_eq!(sysctrl::read(&sys.periph, 0x1400_0008, 0), Some(3));
