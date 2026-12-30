@@ -128,11 +128,13 @@ export function placeComponents(art: HTMLElement, components: HTMLElement, board
   });
   const drawing = components.querySelector<SVGSVGElement>(".component-wires")!;
   drawing.replaceChildren(wires);
-  if (!alone) {
-    arrangement.centres = { board:scene.board };
+  {
+    const centres: Record<string,Point> = {};
+    if (alone) arrangement.compactCentres = centres;
+    else arrangement.centres = Object.assign(centres,{board:scene.board});
     elements.forEach((element,i) => {
       const {x,y} = placed[i];
-      arrangement.centres[movedId(element)] = {x,y};
+      centres[movedId(element)] = {x,y};
     });
   }
   if (!moves.size && !custom) return { ...scene, content: { x: 0, y: 0, width: scene.width, height: scene.height } };

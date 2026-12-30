@@ -19,10 +19,11 @@ export function useSampleLoader(
   callbacks: LoaderCallbacks,
   offerDraft?: (source: string) => void,
   shared?: Layout,
+  onScenario?: (draft:string,seed:string)=>void,
 ) {
   const [arrangement,setArrangement] = useState(() => new Arrangement(shared));
   const [source, setSource] = useState<
-    { kind: "sample"; sample: Sample } | { kind: "file"; name: string; bytes: Uint8Array } | null
+    { kind: "sample"; sample: Sample; bytes?:Uint8Array } | { kind: "file"; name: string; bytes: Uint8Array; title?:string } | null
   >(null);
   const [pendingSampleId, setPendingSampleId] = useState<string>();
   const [samples, setSamples] = useState<Sample[]>([]);
@@ -69,7 +70,7 @@ export function useSampleLoader(
         if (draft !== undefined) offerDraft?.(draft);
         failedSample.current = null;
         setArrangement(new Arrangement(layout ?? {at:sample.at, only:sample.componentsOnly}));
-        setSource({ kind: "sample", sample });
+        setSource({ kind: "sample", sample, bytes });
 
         return true;
       } catch (error) {
@@ -94,6 +95,18 @@ export function useSampleLoader(
     },
     [loadElf],
   );
+
+  const openFile = async (data:Uint8Array,name:string) => {
+    if (!/\.(zip|toml)$/i.test(name)) return loadFile(data,name);
+    const {openProject} = await import("../projectFiles");
+    const {project,bytes,draft} = await openProject(board,data,name);
+    await loadProject(bytes,project.file,project.components);
+    failedSample.current = null;
+    sampleComponents.current = project.components;
+    setArrangement(new Arrangement({at:project.at,only:project.componentsOnly}));
+    setSource({kind:"file",name:project.file,bytes,title:project.title});
+    onScenario?.(draft ?? "",project.seed ?? "0");
+  };
 
   const loadSampleById = useCallback(
     async (id: string, wiring?: string[], skipDraft = false): Promise<Sample | false> => {
@@ -138,8 +151,9 @@ export function useSampleLoader(
     fetchSampleById,
     rememberAttachedSample,
     rememberAttachedFile,
-    loadFile,
+    openFile, loadFile,
     source: loadError ? null : source,
     retry,
   };
 }
+export type Source = ReturnType<typeof useSampleLoader>["source"];

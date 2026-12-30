@@ -1,0 +1,124 @@
+import { parseSeed } from "./scenario/options";
+import { readProject, getSamplesForBoard, loadSample, loadSampleScenario } from "./samples";
+import { readZip, writeZip } from "./projectZip";
+import type { Board } from "./wasm";
+import type { Arrangement } from "./workbench/arrangement";
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder("utf-8", { fatal: true });
+
+export async function openProject(board: Board, bytes: Uint8Array, name: string) {
+  const files = /\.zip$/i.test(name) ? await readZip(bytes) : undefined;
+  function get(path: string) {
+    const file = files?.get(path);
+    if (!file) throw Error("Missing project file: " + path);
+    return file;
+  }
+  const project = await readProject(decoder.decode(files ? get("mimop.toml") : bytes));
+  if (!project.boards.includes(board))
+    throw Error("Select " + project.boards[0] + " before opening this project.");
+  if (files)
+    return {
+      project,
+      bytes: get(project.file),
+      draft: project.scenario ? decoder.decode(get(project.scenario)) : undefined,
+    };
+  const sample = (await getSamplesForBoard(board)).find(
+    (s) => s.file === project.file && s.scenario === project.scenario,
+  );
+  if (!sample) throw Error("Open a sample manifest or a ZIP containing the firmware.");
+  return {
+    project,
+    bytes: await loadSample(sample),
+    draft: sample.scenario ? await loadSampleScenario(sample.scenario) : undefined,
+  };
+}
+
+const quote = (s: string) => JSON.stringify(s).replaceAll("\x7f", "\\u007f");
+
+// The bridge supplies canonical specs. Check the generated document with the
+// same parser used on import before offering the download.
+export async function projectArchive(
+  board: Board,
+  title: string,
+  name: string,
+  bytes: Uint8Array,
+  specs: string[],
+  arrangement: Arrangement,
+  draft: string,
+  seed: string,
+) {
+  const file =
+    /^[a-zA-Z0-9_-][\w.-]*$/.test(name) && !["scenario.ts", "mimop.toml"].includes(name)
+      ? name
+      : "firmware.elf";
+  const lines = [
+    "format_version = 1",
+    "name = " + quote(title),
+    "",
+    "[[boards]]",
+    'id = "main"',
+    "type = " + quote(board),
+    "firmware = " + quote(file),
+  ];
+  const positions = arrangement.exportPositions();
+  function place(key: string) {
+    const at = positions[key];
+    if (at) lines.push(`position = { x = ${at.x}, y = ${at.y} }`);
+  }
+  place("board");
+  if (arrangement.only) lines.push("", "[view]", 'show = "components"');
+  specs.forEach((spec, i) => {
+    const [head, ...fields] = spec.split(",");
+    const [kind, address] = head.split("@");
+    lines.push("", "[[components]]", `id = "c${i + 1}"`, "type = " + quote(kind));
+    if (address) lines.push("address = " + address);
+    const pins: string[] = [];
+    for (const field of fields) {
+      const [key, value] = field.split("=");
+      if (key === "spi" || key === "i2c") lines.push("bus = " + value);
+      else if (key === "width" || key === "height") lines.push(key + " = " + value);
+      else if (key === "name" || key === "active") lines.push(key + " = " + quote(value));
+      else pins.push(key + " = " + quote(value));
+    }
+    lines.push("pins = { " + pins.join(", ") + " }");
+    place(spec);
+  });
+  const files = new Map([[file, bytes]]);
+  if (draft) {
+    const validSeed = parseSeed(seed);
+    if (validSeed === null) throw Error("Enter a valid scenario seed.");
+    lines.push("", "[scenario]", 'file = "scenario.ts"', "seed = " + validSeed);
+    files.set("scenario.ts", encoder.encode(draft));
+  }
+  const text = lines.join("\n") + "\n";
+  const project = await readProject(text);
+  if (project.components.some((spec, i) => spec !== specs[i])) throw Error("Could not save this wiring.");
+  files.set("mimop.toml", encoder.encode(text));
+  return writeZip(files);
+}
+
+export async function downloadProject(
+  board: Board,
+  source: NonNullable<import("./hooks/useSampleLoader").Source>,
+  specs: string[],
+  arrangement: Arrangement,
+  draft: string,
+  seed: string,
+) {
+  const [title, name, bytes] =
+    source.kind === "sample"
+      ? ([
+          source.sample.title,
+          source.sample.file,
+          source.bytes ?? (await loadSample(source.sample)),
+        ] as const)
+      : ([source.title ?? source.name, source.name, source.bytes] as const);
+  const zip = await projectArchive(board, title, name, bytes, specs, arrangement, draft, seed);
+  const url = URL.createObjectURL(new Blob([zip], { type: "application/zip" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "mimop.zip";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}

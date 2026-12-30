@@ -48,3 +48,15 @@ mimop check examples/press --verbose
 ## Browser samples
 
 After building the samples, run a project with `mimop run web/samples/dma-cpu-gamepico`. For firmware shared by several boards, use the board directory, e.g. `web/samples/rp2040-blink/pico`.
+
+In the browser, select the project's board first. Use **Firmware → Open file**
+for a sample's `mimop.toml` or a saved ZIP. A bare manifest uses the matching
+firmware in the catalogue. A ZIP contains its own firmware.
+
+Drag the board or a component to move it. **Reset layout** restores the
+project's arrangement. Share links keep your moves. Pause and choose
+**Firmware → Save project** to download the current arrangement, firmware
+and any scenario draft. Unzip it to run it with the CLI.
+
+The browser uses its current boot and MMIO settings. Projects that specify
+MMIO, ROM boot, revision, errata or a load address need the CLI.

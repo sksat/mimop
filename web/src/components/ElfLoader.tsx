@@ -1,3 +1,4 @@
+import { MAX_ARCHIVE } from "../projectZip";
 import {sampleComponents} from "../samples";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
@@ -7,6 +8,7 @@ import type { Sample } from "../samples";
 import type { EmulatorUiState } from "../hooks/emulatorUiState";
 
 interface ElfLoaderProps {
+  onSaveProject?: ()=>Promise<void>;
   popover?: boolean;
   onSnapshot?: (bytes: Uint8Array) => Promise<void>;
   inputRef?: RefObject<HTMLInputElement | null>;
@@ -31,7 +33,7 @@ interface ElfLoaderProps {
 }
 
 export function ElfLoader({
-  popover = false,
+  popover = false, onSaveProject,
   onSnapshot,
   inputRef: sharedInputRef,
   retryRef,
@@ -52,6 +54,7 @@ export function ElfLoader({
   onReadError,
   onRetry,
 }: ElfLoaderProps) {
+  const [saveError,setSaveError] = useState("");
   const localInputRef = useRef<HTMLInputElement>(null);
   const inputRef = sharedInputRef ?? localInputRef;
   const lastFileRef = useRef<File | null>(null);
@@ -92,13 +95,14 @@ export function ElfLoader({
       setReadingName(file.name);
       onReadingChange?.(true);
       try {
+        if (/\.(zip|toml)$/i.test(file.name) && file.size > MAX_ARCHIVE) throw Error("Project is too large.");
         // Reject oversized snapshots without buffering the whole file.
         if (onSnapshot && file.size > MAX_STATE_BYTES && hasStateMagic(new Uint8Array(await file.slice(0, 8).arrayBuffer()))) {
           throw new Error("Snapshot exceeds the 8 MiB limit.");
         }
         const bytes = new Uint8Array(await file.arrayBuffer());
         if (onSnapshot && hasStateMagic(bytes)) await onSnapshot(bytes);
-        else onLoad(bytes, file.name);
+        else await onLoad(bytes, file.name);
       } catch (error) {
         onReadError(file.name, String(error));
       } finally {
@@ -197,6 +201,11 @@ export function ElfLoader({
         >
           Open file…
         </button>
+        {onSaveProject && <button type="button" className="btn" disabled={blocked} onClick={()=>{
+          setSaveError("");
+          void onSaveProject().catch(error=>setSaveError(String(error)));
+        }}>Save project</button>}
+        {saveError && <p role="alert">{saveError}</p>}
       </div>
       {onLoadSample && (
         <section className="elf-samples" aria-labelledby="samples-title">
@@ -233,7 +242,7 @@ export function ElfLoader({
         ref={inputRef}
         className="elf-file-input"
         type="file"
-        accept=".elf,.bin,.state"
+        accept=".elf,.bin,.state,.toml,.zip"
         aria-label="Firmware file"
         disabled={blocked}
         onChange={(event) => {

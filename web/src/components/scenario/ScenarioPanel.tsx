@@ -9,6 +9,8 @@ import { diagnosticsOf, type Site, type Failure } from "../../scenario/status";
 import { ScenarioReport } from "./ScenarioReport";
 
 interface Props {
+  projectSeed?: string;
+  onSeed?: (seed:string)=>void;
   firmwareReason?: string;
   board: Board;
   source: string;
@@ -40,7 +42,9 @@ export function ScenarioPanel(props: Props) {
   const { source, onSourceChange: setSource } = props;
   const [edited, setEdited] = useState(() => source !== "");
   const [selected, setSelected] = useState<ScenarioExample | null>(null);
-  const [seed, setSeed] = useState("0");
+  const [localSeed, setLocalSeed] = useState("0");
+  const seed = props.projectSeed ?? localSeed;
+  const setSeed = props.onSeed ?? setLocalSeed;
   const [limit, setLimit] = useState("");
   const [editorReady, setEditorReady] = useState(false);
   const [editorFailed, setEditorFailed] = useState(false);

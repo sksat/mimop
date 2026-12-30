@@ -37,8 +37,10 @@ type TopBarProps = Pick<ReturnType<typeof useEmulatorWorker>,
   "pause" | "step" | "reset" | "resetAvailable" |
   "setTargetSpeed"
 > & Pick<ReturnType<typeof useSampleLoader>,
-  "samples" | "loadSelectedSample" | "loadFile" | "retry"
+  "samples" | "loadSelectedSample" | "retry"
 > & {
+  loadFile: ReturnType<typeof useSampleLoader>["openFile"];
+  saveProject?: ()=>Promise<void>;
   denied: ReturnType<typeof useEmulatorWorker>["restrictions"];
   board: Board;
   showLoading: boolean;
@@ -74,7 +76,7 @@ export function TopBar({
   haltReason, liveBoot, halted, tick,
   sysClkHz, speed, targetSpeed, run,
   pause, step, reset, resetAvailable,
-  setTargetSpeed, samples, loadSelectedSample, loadFile,
+  setTargetSpeed, samples, loadSelectedSample, loadFile, saveProject,
   retry,
 }: TopBarProps) {
   return (
@@ -117,6 +119,7 @@ export function TopBar({
               loadInProgress={loadBusy}
               onBeginRead={beginFileRead}
               onReadingChange={setReadingFile}
+              onSaveProject={saveProject}
               onLoad={loadFile}
               onReadError={failFileRead}
               onRetry={retry}

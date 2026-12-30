@@ -61,6 +61,7 @@ vi.mock("./hooks/useSampleLoader", () => ({
     retrySamples: hookState.retrySamples,
     loadSelectedSample: hookState.loadSelectedSample,
     loadSampleById: hookState.loadSampleById,
+    openFile: hookState.loadFile,
     loadFile: hookState.loadFile,
     source: null,
     retry: vi.fn(),

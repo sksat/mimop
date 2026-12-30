@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { addSpec, connections, loadExample, run, shareMenu } from "./app";
+import { addSpec, connections, loadExample, run, shareMenu, firmwareMenu, openFile } from "./app";
 
 test("GamePico draws its menu at phone width", async ({page}) => {
   test.setTimeout(200_000);
@@ -164,4 +164,19 @@ test("console moves survive a toggle, reset and shared reload", async ({page,con
   await expect.poll(x).toBe(moved);
   await page.getByRole("button",{name:"Reset layout"}).click();
   await expect.poll(x).toBe(before);
+});
+
+test("opens a catalogue manifest and reopens a saved ZIP without fetching firmware",async({page},testInfo)=>{
+  await page.goto("/?board=pico");
+  await openFile(page,"samples/rp2040-blink/pico/mimop.toml");
+  await expect(page.getByRole("button",{name:"Run",exact:true})).toBeEnabled();
+  await firmwareMenu(page);
+  const download=page.waitForEvent("download");
+  await page.getByRole("button",{name:"Save project"}).click();
+  const file=testInfo.outputPath("project.zip");
+  await (await download).saveAs(file);
+  await page.reload();
+  await page.route("**/firmware/*.elf",route=>route.abort());
+  await openFile(page,file);
+  await expect(page.getByRole("button",{name:"Run",exact:true})).toBeEnabled();
 });

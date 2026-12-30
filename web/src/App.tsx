@@ -135,9 +135,10 @@ function Workbench({
   const emptyFileChooser = useRef(false);
   const draftRef = useRef(scenarioSource);
   useEffect(()=>{draftRef.current=scenarioSource;},[scenarioSource]);
+  const [projectSeed,setProjectSeed] = useState("0");
   const sampleLoader = useSampleLoader(board, {...emu, components: emu.bootConfig.components}, draft=>{
     if (!draftRef.current || draftRef.current===draft || window.confirm("Replace the scenario draft with the sample scenario?")) showShared(draft);
-  }, incomingShare?.layout);
+  }, incomingShare?.layout, (draft,seed)=>{showShared(draft);setProjectSeed(seed);});
   const { arrangement } = sampleLoader;
   const savedState = useSavedState(board, emu.saveState, emu.restoreState, emu.bootConfig.bootRom?.sha256, !denied.saveState && !loadBusy && !emu.running && !scenarioBusy, onBoardChange);
   const { load: loadSnapshot } = savedState;
@@ -277,7 +278,11 @@ function Workbench({
           setTargetSpeed={emu.setTargetSpeed}
           samples={sampleLoader.samples}
           loadSelectedSample={sampleLoader.loadSelectedSample}
-          loadFile={sampleLoader.loadFile}
+          loadFile={sampleLoader.openFile}
+          saveProject={source && loaded && !loadBusy && !running ? async () => {
+            const {downloadProject} = await import("./projectFiles");
+            await downloadProject(board,source,emu.bootConfig.components,arrangement,scenarioSource,projectSeed);
+          } : undefined}
           retry={sampleLoader.retry}
           currentSample={sampleLoader.pendingSampleId ?? currentSample}
           retrySamples={samplesError ? retrySamples : undefined}
@@ -403,6 +408,7 @@ function Workbench({
           }>
             {denied.scenarios ? <p>{denied.scenarios}</p> : scenario && <ScenarioPanel active={view === "Scenario"}
               board={board}
+              projectSeed={projectSeed} onSeed={setProjectSeed}
               source={scenarioSource}
               onSourceChange={setScenarioSource}
               openShared={openShared}

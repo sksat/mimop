@@ -100,7 +100,7 @@ describe("shared firmware source", () => {
     let found: Sample | false = false;
     await act(async () => { found = await result.current.loadSampleById("blink"); });
     expect(found).toEqual(sample);
-    expect(result.current.source).toEqual({ kind: "sample", sample });
+    expect(result.current.source).toEqual({ kind: "sample", sample, bytes: new Uint8Array([1, 2]) });
     expect(await result.current.loadSampleById("absent")).toBe(false);
   });
   it("keeps the previous source when a sample fetch fails", async () => {
