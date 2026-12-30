@@ -39,7 +39,7 @@ jobs:
       # submodules (partner/community ports) are not needed.
       - name: Fetch test submodules
         run: |
-          git submodule update --init third_party/ch32-hal third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal third_party/cmsis-device-h7 third_party/cmsis-6
+          git submodule update --init third_party/ch32-hal third_party/nrf-hal third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal third_party/cmsis-device-h7 third_party/cmsis-6
           git submodule update --init --recursive cpu/riscv/tests/riscv-tests
       - uses: ./.github/actions/cube-h7
       # The SVD archive checks out to ~760 MB for every STM32 family;
