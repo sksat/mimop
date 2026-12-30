@@ -1,6 +1,6 @@
 import { render, fireEvent } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { Display, Joystick, Led, PushButton } from "./controls";
+import { Display, Joystick, Led, PushButton } from "./index";
 
 it("keeps the display canvas and reports control edges", () => {
   const canvas = { current: null };
@@ -21,6 +21,7 @@ it("keeps the display canvas and reports control edges", () => {
     const button = view.getByLabelText(label);
     fireEvent.pointerDown(button);
     fireEvent.pointerCancel(button);
+    fireEvent.lostPointerCapture(button);
   }
   expect(onChange.mock.calls.map(call => call.slice(0, 2))).toEqual([
     ["left", true], ["left", false], ["pin", true], ["pin", false],

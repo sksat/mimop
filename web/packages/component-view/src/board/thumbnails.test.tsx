@@ -1,10 +1,10 @@
 import { render } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { BOARDS } from "./catalog";
+import { boards } from "./catalog";
 import { Board } from "./Board";
 
 // Regenerate with pnpm exec vitest run thumbnails -u after editing the artwork.
-it.each(BOARDS.filter(({ id }) => id.startsWith("nucleo-") || id === "arduino-uno"))(
+it.each(boards.filter(({ id }) => id.startsWith("nucleo-") || id === "arduino-uno"))(
   "keeps the $id thumbnail in sync with the unpowered board", async ({ id }) => {
     const { container } = render(<Board id={id} state={{ ledOn: false }} />);
     const svg = container.querySelector<SVGSVGElement>(".pico-board-svg svg")!;

@@ -15,14 +15,12 @@ export interface HeaderPin {
   aliases: string[];
 }
 
-export const isRp = (board: Board) => board.startsWith("pico") || board.startsWith("xiao-rp");
-
 function sources(board: Board): { pins: { label: string; gpio?: number }[]; name: (gpio: number, label: string) => string } {
   const sides = ({ leftPins, rightPins }: { leftPins: { label: string; gpio?: number }[]; rightPins: { label: string; gpio?: number }[] }) => [...leftPins, ...rightPins];
   const rp = (gpio: number) => `GP${gpio}`;
   const alias = (_: number, label: string) => label.split("/")[0];
   switch (board) {
-    case "pico": case "pico2": return { pins: [...PICO_LEFT_PINS, ...PICO_RIGHT_PINS], name: rp };
+    case "pico-w": case "pico": case "pico2": return { pins: [...PICO_LEFT_PINS, ...PICO_RIGHT_PINS], name: rp };
     case "xiao-rp2040": return { pins: sides(XIAO_2040_PINS), name: rp };
     case "xiao-rp2350": return { pins: sides(XIAO_2350_PINS), name: rp };
     case "xiao-ch32x035": return { pins: sides(XIAO_CH32_PINS), name: alias };

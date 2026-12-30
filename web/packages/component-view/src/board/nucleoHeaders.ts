@@ -5,7 +5,7 @@ export interface HeaderPosition {
   gpio?: number;
 }
 
-export const padName = (gpio: number) => `P${"ABCDEFGH"[gpio >>> 4]}${gpio & 15}`;
+export const padName = (gpio: number) => `P${String.fromCharCode(65 + (gpio >>> 4))}${gpio & 15}`;
 export const padIndex = (pad: string) => "ABCDEFGH".indexOf(pad[1]) * 16 + Number(pad.slice(2));
 
 /** Parses pin names in physical order, odd and even in turn on a double-row header. */

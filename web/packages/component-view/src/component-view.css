@@ -1,3 +1,23 @@
+@layer component-defaults {
+  :root {
+    --text: #1b1c1f;
+    --panel: #fff;
+    --muted: #5a5d63;
+    --accent: #26282c;
+    --run: #157347;
+    --line-strong: #7f8288;
+    --board-shadow: drop-shadow(0 4px 8px #0003);
+    --font-mono: monospace;
+    --r: 4px;
+    --high: #c2410c;
+    --low: #1d5fa8;
+    --drive: #9c5400;
+    --high-fg: #fff;
+    --low-fg: #fff;
+    --drive-fg: #fff;
+  }
+}
+
 /* ── Pico Board Visual (SVG-based) ── */
 .pico-board-container {
   --status-height: 18px;

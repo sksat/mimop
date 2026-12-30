@@ -1,5 +1,5 @@
 import { Board as BoardDrawing } from "@mimop/component-view";
-import { drawingInput, type BoardInputProps } from "../components/board/adapter";
+import { drawingInput, drawingState, type BoardInputProps } from "../components/board/adapter";
 import { BoardPanel } from "../components/board/BoardPanel";
 import { EthernetPanel, type EthernetProps } from "../components/EthernetPanel";
 import { useCallback, useState } from "react";
@@ -20,27 +20,25 @@ interface BoardAreaProps {
   componentStatus: Parameters<typeof componentPins>[1];
 }
 
-export function BoardArea({
-  board, input, specs, componentStatus, ethernet,
-  ledOn, ledRgb, ledMask, gpio,
-}: BoardAreaProps) {
+export function BoardArea(props: BoardAreaProps) {
+  const { board, input, specs, componentStatus, ethernet, gpio } = props;
   const [selection, setSelection] = useState<Selection | { anchor: SVGGElement }>();
   const close = useCallback(() => setSelection(undefined), []);
   return (
     <div className="workbench-sidebar">
-      <BoardDrawing id={board} marks={componentPins(specs, componentStatus, board)} state={{ ledOn, ledRgb, ledMask, gpio }}
-          jack={ethernet && {
-            plugged: ethernet.plugged, mbps: ethernet.linkMbps,
-            frames: ethernet.capture.count + ethernet.capture.dropped,
-            open: anchor => setSelection({ anchor }),
-          }}
-          input={input && drawingInput(input, (pin, label, anchor) => setSelection({ pin, label, anchor }))} />
-        {selection && !("pin" in selection) && ethernet &&
-          <BoardPanel target={selection.anchor} label="Ethernet" close={close}>
-            <EthernetPanel {...ethernet} />
-          </BoardPanel>}
-        {selection && "pin" in selection && input?.enabled && <PinPanel key={selection.pin} selection={selection} board={board}
-          input={input} gpio={gpio} close={close} specs={specs} componentStatus={componentStatus} />}
+      <BoardDrawing id={board} marks={componentPins(specs, componentStatus, board)} state={drawingState(props)}
+        jack={ethernet && {
+          plugged: ethernet.plugged, mbps: ethernet.linkMbps,
+          frames: ethernet.capture.count + ethernet.capture.dropped,
+          open: anchor => setSelection({ anchor }),
+        }}
+        input={input && drawingInput(input, (pin, label, anchor) => setSelection({ pin, label, anchor }))} />
+      {selection && !("pin" in selection) && ethernet &&
+        <BoardPanel target={selection.anchor} label="Ethernet" close={close}>
+          <EthernetPanel {...ethernet} />
+        </BoardPanel>}
+      {selection && "pin" in selection && input?.enabled && <PinPanel key={selection.pin} selection={selection} board={board}
+        input={input} gpio={gpio} close={close} specs={specs} componentStatus={componentStatus} />}
     </div>
   );
 }

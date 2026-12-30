@@ -1,5 +1,12 @@
 import { canDriveGpio, type InputCapabilities } from "../../recording/types";
-import type { BoardInput } from "@mimop/component-view";
+import type { BoardInput, BoardState } from "@mimop/component-view";
+import type { GpioSnapshot, LedRgb } from "../../session/protocol";
+
+export function drawingState({ ledOn, ledMask, ledRgb, gpio }: {
+  ledOn?: boolean; ledMask?: number; ledRgb?: LedRgb; gpio?: GpioSnapshot;
+}): BoardState {
+  return { ledOn, ledMask, ledRgb, gpio };
+}
 
 export type DriveLevel = "high" | "low" | "release";
 export interface BoardInputProps {

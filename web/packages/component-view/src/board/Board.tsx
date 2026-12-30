@@ -24,7 +24,7 @@ export interface BoardState {
 }
 
 interface Props {
-  id: BoardId | "pico-w";
+  id: BoardId;
   state?: BoardState;
   input?: BoardInput;
   jack?: JackProps;

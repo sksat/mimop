@@ -1,6 +1,6 @@
 import { render, fireEvent } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { Board } from "./Board";
+import { Board, boards, BoardPicture } from "../index";
 
 it("only activates selected pins", () => {
   const onPin = vi.fn();
@@ -8,4 +8,9 @@ it("only activates selected pins", () => {
   expect(container.querySelector('[data-gpio="1"]')).toBeNull();
   fireEvent.click(container.querySelector('[data-gpio="2"]')!);
   expect(onPin).toHaveBeenCalledWith(2, expect.stringContaining("GP2"), expect.anything());
+});
+
+it.each(boards)("has a thumbnail for $id", ({ id }) => {
+  const { container } = render(<BoardPicture id={id} />);
+  expect(container.querySelector("img")?.getAttribute("src")).toBeTruthy();
 });

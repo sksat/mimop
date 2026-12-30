@@ -1,7 +1,8 @@
 import { NUCLEO64_PROFILES } from "./nucleo64";
 import { MB1364 } from "./nucleo144";
 import { BLUE_PILL } from "./bluePill";
-export const BOARDS = [
+
+export const boards = [
   { id: "pico", displayName: "Raspberry Pi Pico" },
   { id: "pico2", displayName: "Raspberry Pi Pico 2" },
   { id: "xiao-rp2040", displayName: "Seeeduino XIAO RP2040" },
@@ -17,9 +18,10 @@ export const BOARDS = [
   { id: "nucleo-h743zi2", displayName: MB1364["nucleo-h743zi2"].boardName },
   { id: "nucleo-h753zi", displayName: MB1364["nucleo-h753zi"].boardName },
   { id: "blue-pill", displayName: BLUE_PILL.boardName },
+  { id: "pico-w", displayName: "Raspberry Pi Pico W" },
 ] as const;
 
-export type BoardId = typeof BOARDS[number]["id"];
+export type BoardId = typeof boards[number]["id"];
 
 export const BOARD_ART_BUTTONS: Partial<Record<BoardId, Readonly<Record<string, number>>>> = Object.fromEntries(
   Object.entries({ ...NUCLEO64_PROFILES, ...MB1364 }).map(([board, profile]) => [board, { B1: profile.buttonGpio }]),

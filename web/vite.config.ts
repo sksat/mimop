@@ -1,6 +1,5 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
-import { existsSync } from "node:fs";
 import path from "path";
 
 const scenarioPkgPath = path.resolve(__dirname, "./bindings/pkg-scenario");
@@ -10,10 +9,6 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
-      ...(existsSync("src/components/board/public.ts") ? {
-        "@mimop/component-view/component-view.css": path.resolve("packages/component-view/src/component-view.css"),
-        "@mimop/component-view": path.resolve("src/components/controls.ts"),
-      } : {}),
       "mimop-wasm": wasmPkgPath,
       "mimop-wasm-scenario": scenarioPkgPath,
     },

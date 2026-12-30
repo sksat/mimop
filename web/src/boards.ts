@@ -1,11 +1,13 @@
-import { boards as BOARDS, BOARD_ART_BUTTONS } from "@mimop/component-view";
-export { BOARDS, BOARD_ART_BUTTONS };
+import { boards, BOARD_ART_BUTTONS } from "@mimop/component-view";
+export { BOARD_ART_BUTTONS };
 import type { Board } from "./wasm";
 
 export interface BoardInfo {
   id: Board;
   displayName: string;
 }
+
+export const BOARDS: BoardInfo[] = boards.filter(board => board.id !== "pico-w");
 
 export function getBoardInfo(id: Board): BoardInfo {
   return BOARDS.find((b) => b.id === id)!;
