@@ -42,8 +42,6 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if self.rcc.read(reg::AHB2RSTR) & OTGFSEN != 0 {
             self.usb.device = Device::new(C::OTG_FS);
         }
-        self.irq_sample_mask |= IRQ_USB;
-        self.events_dirty.set(true);
         let enabled = self.usb_enabled();
         let pa = &self.gpio[0];
         let pads = pa.config(crate::gpio::reg::MODER) >> 22 & 15 == 10
@@ -58,6 +56,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         link.device
             .set_link(enabled && link.cable && pads && clock, link.cable);
         link.schedule(self.now, self.rcc.clocks().hclk_hz);
+        self.refresh_auxiliary(IRQ_USB);
     }
 }
 impl<C: F4Chip> UsbHost for Stm32f4Bus<C> {

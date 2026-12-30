@@ -573,30 +573,39 @@ impl<C: F4Chip> Stm32f4System<C> {
     }
 
     fn sample_irq_lines(&mut self) {
-        if self.bus.iwdg.expired {
-            if let Err(e) = self.system_reset(mimop_stm32_common::ip::ResetCause::Iwdg) {
-                self.halt = Some(e);
+        let watchdog = self.bus.irq_sample_mask() & crate::bus::IRQ_WATCHDOG != 0;
+        if watchdog {
+            if self.bus.iwdg.expired {
+                if let Err(e) = self.system_reset(mimop_stm32_common::ip::ResetCause::Iwdg) {
+                    self.halt = Some(e);
+                }
+                return;
             }
-            return;
-        }
-        if self.bus.wwdg.expired {
-            if let Err(e) = self.system_reset(mimop_stm32_common::ip::ResetCause::Wwdg) {
-                self.halt = Some(e);
+            if self.bus.wwdg.expired {
+                if let Err(e) = self.system_reset(mimop_stm32_common::ip::ResetCause::Wwdg) {
+                    self.halt = Some(e);
+                }
+                return;
             }
-            return;
-        }
-        const WWDG_IRQ: usize = 0;
-        if self.bus.wwdg.read(mimop_stm32_common::ip::wwdg::CR) & mimop_stm32_common::ip::wwdg::WDGA
-            != 0
-        {
-            self.scs.nvic.set_line(WWDG_IRQ, self.bus.wwdg.irq());
+            const WWDG_IRQ: usize = 0;
+            if self.bus.wwdg.read(mimop_stm32_common::ip::wwdg::CR)
+                & mimop_stm32_common::ip::wwdg::WDGA
+                != 0
+            {
+                self.scs.nvic.set_line(WWDG_IRQ, self.bus.wwdg.irq());
+            }
         }
         if self.bus.exti_sample_pending() {
             self.sample_exti_inputs();
         }
         let mut sources = self.bus.irq_sample_mask();
         if sources != 0 {
-            let mut rearm = 0;
+            sources &= !crate::bus::IRQ_WATCHDOG;
+            let mut rearm = if watchdog && self.scs.nvic.line_level(0) {
+                crate::bus::IRQ_WATCHDOG
+            } else {
+                0
+            };
             while sources != 0 {
                 let source = sources.isolate_lowest_one();
                 sources &= !source;

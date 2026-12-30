@@ -36,6 +36,21 @@ mod spi_i2c;
 mod usb;
 pub type Stm32f411Bus = Stm32f4Bus<Stm32f411>;
 
+#[derive(Clone, Default)]
+struct AuxiliaryEvents {
+    watchdog: Option<Tick>,
+    clock_initialized: bool,
+    next: Option<Tick>,
+}
+
+fn earliest(a: Option<Tick>, b: Option<Tick>) -> Option<Tick> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, None) => a,
+        (None, b) => b,
+    }
+}
+
 pub(crate) const IRQ_EXTI: u16 = 1 << 0;
 pub(crate) const IRQ_ADC: u16 = 1 << 1;
 pub(crate) const IRQ_SERIAL: u16 = 1 << 2;
@@ -45,7 +60,9 @@ pub(crate) const IRQ_PORTS_HELD: u16 = 1 << 6;
 pub(crate) const IRQ_PORTS: u16 = 1 << 5;
 pub(crate) const IRQ_FLASH: u16 = 1 << 7;
 pub(crate) const IRQ_USB: u16 = 1 << 8;
-const IRQ_ALL: u16 = IRQ_FLASH | IRQ_PORTS | IRQ_EXTI | IRQ_ADC | IRQ_SERIAL | IRQ_TIM | IRQ_DMA;
+pub(crate) const IRQ_WATCHDOG: u16 = 1 << 9;
+const IRQ_ALL: u16 =
+    IRQ_WATCHDOG | IRQ_FLASH | IRQ_PORTS | IRQ_EXTI | IRQ_ADC | IRQ_SERIAL | IRQ_TIM | IRQ_DMA;
 
 fn default_tim_dirty() -> std::cell::Cell<u8> {
     std::cell::Cell::new(u8::MAX)
@@ -204,6 +221,10 @@ pub struct PadEdge {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(bound = "")]
 pub struct Stm32f4Bus<C: F4Chip> {
+    #[serde(skip)]
+    enabled_mask: u32,
+    #[serde(skip)]
+    auxiliary: AuxiliaryEvents,
     flash: Vec<u8>,
     sram: Vec<u8>,
     rcc: F4Rcc<C>,
@@ -253,6 +274,8 @@ pub struct Stm32f4Bus<C: F4Chip> {
     dma_irq_dirty: bool,
     #[serde(skip)]
     dma_irq_active: bool,
+    #[serde(skip)]
+    request_event: std::cell::Cell<Option<Tick>>,
     #[serde(skip)]
     next_tim_event: std::cell::Cell<Option<Tick>>,
     #[serde(skip)]
@@ -436,6 +459,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     pub(crate) fn restore_caches(&mut self) {
+        self.refresh_gates();
+        self.auxiliary = Default::default();
+        self.refresh_watchdog_events();
         self.refresh_cs();
         self.rebuild_timer_routes();
         self.dma_servicing = false;
@@ -607,6 +633,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 
         self.sync_watchdogs(self.now);
         self.wwdg.write(off, v, lanes);
+        self.refresh_watchdog_events();
     }
     pub(crate) fn debug_watchdogs(&mut self, at: Tick, hold: bool) {
         self.debug_hold = hold;
@@ -640,8 +667,27 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if self.iwdg.running {
             self.rcc.force_lsi();
         }
+        self.auxiliary.clock_initialized = true;
+        self.refresh_watchdog_events();
+    }
+
+    fn refresh_watchdog_events(&mut self) {
+        self.auxiliary.watchdog = earliest(
+            self.iwdg.deadline().map(Tick),
+            self.wwdg.deadline().map(Tick),
+        );
+        self.refresh_auxiliary(IRQ_WATCHDOG);
+    }
+
+    fn refresh_auxiliary(&mut self, source: u16) {
+        self.irq_sample_mask |= source;
+        self.auxiliary.next = earliest(
+            self.auxiliary.watchdog,
+            earliest(self.flash_if.deadline(), self.usb.due),
+        );
         self.events_dirty.set(true);
     }
+
     fn write_iwdg(&mut self, off: u32, v: u32, lanes: u32) {
         self.iwdg.sync(self.now.0);
         self.iwdg.write(off, v, lanes);
@@ -659,6 +705,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     /// Construct an erased-flash, zero-SRAM machine with optional HSE.
     pub fn new(hse_hz: Option<u32>) -> Self {
         let mut bus = Self {
+            enabled_mask: 0,
+            auxiliary: Default::default(),
             flash: vec![0xff; C::FLASH_SIZE as usize],
             sram: vec![0; C::SRAM_SIZE as usize],
             debug_hold: false,
@@ -703,6 +751,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             dma_active: false,
             dma_irq_dirty: true,
             dma_irq_active: false,
+            request_event: Default::default(),
             next_tim_event: std::cell::Cell::new(None),
             tim_events: std::array::from_fn(|_| std::cell::Cell::new(None)),
             tim_deadline_dirty: std::cell::Cell::new(u8::MAX),
@@ -909,6 +958,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     });
                 }
             }
+            self.request_event
+                .set(self.timer_requests.deadline(self.now));
             self.next_tim_event.set(
                 self.tim_events
                     .iter()
@@ -929,24 +980,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             self.next_adc_event
                 .set(sample.or_else(|| self.adc.next_event()));
         }
-        let next = match (self.next_serial_event.get(), self.next_tim_event.get()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, None) => a,
-            (None, b) => b,
-        };
-        let next = match (next, self.next_adc_event.get()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, None) => a,
-            (None, b) => b,
-        };
-        let next = next
-            .into_iter()
-            .chain(self.flash_if.deadline())
-            .chain(self.iwdg.deadline().map(Tick))
-            .chain(self.usb.due)
-            .chain(self.wwdg.deadline().map(Tick))
-            .chain(self.timer_requests.deadline(self.now))
-            .min();
+        let next = earliest(
+            earliest(
+                self.next_serial_event.get(),
+                earliest(self.next_tim_event.get(), self.request_event.get()),
+            ),
+            earliest(self.next_adc_event.get(), self.auxiliary.next),
+        );
         self.next_event.set(next);
         self.events_dirty.set(false);
         next
@@ -980,7 +1020,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let mut serial_serviced = false;
         let mut timer_serviced = false;
         while let Some(due) = self.next_event().filter(|due| *due <= now) {
-            self.sync_watchdogs(due);
+            // Establish the serialized clock phase even before the first RCC write.
+            if !self.auxiliary.clock_initialized || self.auxiliary.watchdog == Some(due) {
+                self.sync_watchdogs(due);
+            }
             self.now = due;
             if self.usb.due == Some(due) {
                 self.usb.step();
@@ -989,8 +1032,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             if self.flash_if.deadline() == Some(due) {
                 self.flash_if.complete(&mut self.flash);
                 self.service_dma();
-                self.events_dirty.set(true);
-                self.irq_sample_mask |= IRQ_FLASH;
+                self.refresh_auxiliary(IRQ_FLASH);
             }
             // At one tick, timer outputs and EXTI settle first, serial I/O and DMA
             // follow, then ADC samples or completes. The ADC latches the pad
@@ -1783,10 +1825,20 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn enabled(&self, target: Target) -> bool {
-        Self::id(target).is_none_or(|id| self.rcc.clock_enabled(id) && !self.rcc.in_reset(id))
+        Self::id(target).is_none_or(|id| self.enabled_mask & (1 << id as u32) != 0)
+    }
+
+    fn refresh_gates(&mut self) {
+        self.enabled_mask = 0;
+        for id in PeripheralId::ALL {
+            if self.rcc.clock_enabled(id) && !self.rcc.in_reset(id) {
+                self.enabled_mask |= 1 << id as u32;
+            }
+        }
     }
 
     fn refresh_rcc(&mut self) {
+        self.refresh_gates();
         // Clock and reset writes can change GPIO and SYSCFG routing state.
         self.sync_adc_before_pad_change();
         self.exti_sample_dirty = true;
@@ -2020,8 +2072,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             Target::Flash(i) => {
                 self.flash_if
                     .program(self.now, self.rcc.clocks().hclk_hz, i, byte_count, value);
-                self.events_dirty.set(true);
-                self.irq_sample_mask |= IRQ_FLASH;
+                self.refresh_auxiliary(IRQ_FLASH);
                 self.bump_boundary_generation();
                 return Ok(());
             }
@@ -2065,8 +2116,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
                 self.flash_if.write(offset & !3, value, lanes);
                 self.flash_if.start(self.now, self.rcc.clocks().hclk_hz);
-                self.events_dirty.set(true);
-                self.irq_sample_mask |= IRQ_FLASH;
+                self.refresh_auxiliary(IRQ_FLASH);
                 if offset & !3 == crate::flash_interface::reg::ACR {
                     self.check_flash_voltage_limits();
                 }
@@ -2249,6 +2299,7 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
     fn clear_timer_requests(&mut self) {
         if self.timer_requests.pending() {
             self.timer_requests.clear();
+            self.request_event.set(None);
             self.events_dirty.set(true);
         }
     }
@@ -2443,6 +2494,8 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             )));
         }
         let Self {
+            enabled_mask: _,
+            auxiliary: _,
             flash: _,
             sram: _,
             rcc,
@@ -2467,6 +2520,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             dma_active: _,
             dma_irq_dirty: _,
             dma_irq_active: _,
+            request_event: _,
             next_tim_event: _,
             tim_events: _,
             tim_deadline_dirty: _,
@@ -2515,6 +2569,8 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
     }
     fn rebuild_caches(&mut self) {
         let Self {
+            enabled_mask: _,
+            auxiliary: _,
             flash: _,
             sram: _,
             rcc,
@@ -2539,6 +2595,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             dma_active: _,
             dma_irq_dirty: _,
             dma_irq_active: _,
+            request_event: _,
             next_tim_event: _,
             tim_events: _,
             tim_deadline_dirty: _,
