@@ -4,7 +4,7 @@ import { Nucleo144Board } from "./Nucleo144Board";
 
 it("renders independent indicators, both header sets and momentary B1", () => {
   const input = {
-    enabled: true, driven: new Map(), onButton: vi.fn(), onReset: vi.fn(), onDrive: vi.fn(),
+    enabled: true, driven: new Map(), onButton: vi.fn(), onReset: vi.fn(), onOpen: vi.fn(), onDrive: vi.fn(),
     caps: { buttons: ["B1"], ethernet: false, reset: true, gpioDriveLo: -1, gpioDriveHi: -1, adcChannels: 0, uartPorts: 1 },
   };
   const { container, rerender } = render(<Nucleo144Board ledMask={2} input={input} />);
@@ -26,7 +26,7 @@ it("renders independent indicators, both header sets and momentary B1", () => {
   expect(container.querySelector('[data-pin-label="PE1"] title')?.textContent).toContain("CN11 pin 61");
   fireEvent.click(container.querySelector('[data-pin-label="PC13"]')!);
   fireEvent.click(screen.getByRole("button", { name: /PD9:/ }));
-  expect(input.onDrive.mock.calls).toEqual([[21, "high"], [63, "high"], [57, "high"]]);
+  expect(input.onOpen.mock.calls.map(call => call[0])).toEqual([21, 63, 57]);
   const b1 = screen.getByRole("button", { name: "B1 (user button)" });
   fireEvent.pointerDown(b1);
   fireEvent.pointerUp(b1);

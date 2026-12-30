@@ -1,4 +1,4 @@
-import { loadExample, run, uartText, chooseBoard, firmwareMenu, connections } from "./app";
+import { loadExample, run, uartText, chooseBoard, firmwareMenu } from "./app";
 import { expect, test } from "@playwright/test";
 import { expectMonaco } from "./monaco";
 
@@ -15,6 +15,8 @@ test("Pico drive, recorded reset, and replay as scenario", async ({ page }) => {
   await loadSample(page, "pico", "s6|GPIO.*mirror");
   const gp3 = page.locator('.pico-board-labels [data-pin-label="GP3"]');
   await gp3.click();
+  await page.getByRole("button", { name: "High", exact: true }).click();
+  await page.keyboard.press("Escape");
   await expect(gp3).toHaveAttribute("aria-label", /driven high/);
   await expect(page.locator('.pico-board-labels [data-pin-label="GP4"]')).toHaveAttribute("data-gpio-active", "true");
   await page.getByText(/Recorded inputs \(1\)/).click();
@@ -44,25 +46,29 @@ test("UNO D2 drive and keyboard Space", async ({ page }) => {
   await loadSample(page, "arduino-uno", "scenario.*uno|uno.*button");
   const d2 = page.locator('.uno-board-art [role="button"][aria-label^="D2:"]');
   await d2.click();
+  await page.getByRole("button", { name: "High", exact: true }).click();
+  await page.keyboard.press("Escape");
   await expect(d2).toHaveAttribute("aria-label", /driven high/);
   await expect(page.getByText(/D13 LED ON/)).toBeVisible();
   await d2.focus();
   await page.keyboard.press("Space");
+  await page.getByRole("button", { name: "Low", exact: true }).click();
+  await page.keyboard.press("Escape");
   await expect(d2).toHaveAttribute("aria-label", /driven low/);
   await expect(page.getByText(/Recorded inputs \(2\)/)).toBeVisible();
 });
 
 test.describe("phone viewport", () => {
   test.use({ viewport: { width: 390, height: 844 } });
-  test("Pico pin list has touch sized controls without horizontal overflow", async ({ page }) => {
+  test("Pico pin panel has touch sized controls without horizontal overflow", async ({ page }) => {
     await loadSample(page, "pico", "s6|GPIO.*mirror");
-    await connections(page);
-    await page.getByText("Drive pins", { exact: true }).click();
-    const gp3 = page.locator('.pin-input-list button[aria-label^="GP3:"]');
+    const gp3 = page.locator('[data-pin-label="GP3"]');
     await gp3.click();
-    await expect(gp3).toHaveText("GP3 · H");
+    const high = page.getByRole("button", { name: "High", exact: true });
+    await high.click();
+    await expect(gp3).toHaveAttribute("aria-label", /driven high/);
     await expect(page.locator('.pico-board-labels [data-pin-label="GP4"]')).toHaveAttribute("data-gpio-active", "true");
-    for (const button of [gp3, page.getByRole("button", { name: "RUN (reset)" })]) {
+    for (const button of [high, page.getByRole("button", { name: "RUN (reset)" })]) {
       const box = await button.boundingBox();
       expect(box).not.toBeNull();
       expect(box!.width).toBeGreaterThanOrEqual(44);
@@ -110,3 +116,22 @@ for (const board of ["nucleo-f411re", "nucleo-h743zi2", "xiao-rp2040", "blue-pil
     }
   });
 }
+
+test("all Pico header GPIOs have keyboard and accessible panel controls", async ({ page }) => {
+  await loadSample(page, "pico", "s6|GPIO.*mirror");
+  await page.locator(".board-scroll").focus();
+  const seen: string[] = [];
+  for (let i = 0; i < 30 && seen.length < 26; i++) {
+    await page.keyboard.press("Tab");
+    const pin = page.locator("[data-gpio]:focus");
+    if (!await pin.count()) continue;
+    const name = "GP" + await pin.getAttribute("data-gpio");
+    await expect(pin).toHaveAccessibleName(new RegExp("^" + name + ":"));
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog", { name, exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: new RegExp("^" + name + ":") })).toBeFocused();
+    seen.push(name);
+  }
+  expect(new Set(seen)).toEqual(new Set([...Array.from({ length: 23 }, (_, i) => "GP" + i), "GP26", "GP27", "GP28"]));
+});

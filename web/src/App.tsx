@@ -1,12 +1,10 @@
+import type { View as BoardView } from "./workbench/boardView";
 import { BoardViewport } from "./workbench/BoardViewport";
 import { Icon } from "./components/Icon";
 import { SpeedPicker } from "./components/Controls";
 import { ThemePicker } from "./components/ThemePicker";
-import { useSyncExternalStore } from "react";
 import { Timeline } from "./workbench/Timeline";
 import { Dock, type View } from "./workbench/Dock";
-import { PinInputList } from "./components/board/PinInputList";
-import { AnalogInputPanel } from "./components/board/AnalogInputPanel";
 import { Welcome } from "./workbench/Welcome";
 import { EthernetPanel } from "./components/EthernetPanel";
 import { RecordedInputs } from "./components/RecordedInputs";
@@ -14,7 +12,7 @@ import { ScenarioPanel } from "./components/scenario/ScenarioPanel";
 import { BusDevices } from "./components/BusDevices";
 import { BootMmioSettings } from "./components/BootMmioSettings";
 
-import { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import { useSyncExternalStore, useState, useCallback, useEffect, useMemo, useRef } from "react";
 import "./styles/workbench.css";
 import "./styles/layout.css";
 import type { Board } from "./wasm";
@@ -49,6 +47,7 @@ function watchPhone(notify: () => void) {
 }
 
 function Workbench({
+  boardViews,
   board,
   onBoardChange, takePendingSnapshot,
   incomingShare,
@@ -59,6 +58,7 @@ function Workbench({
   board: Board;
   onBoardChange: (board: Board, snapshot?: Uint8Array) => void;
   takePendingSnapshot: () => Uint8Array | undefined;
+  boardViews: Map<string, BoardView>;
   incomingShare?: SharedState;
   incomingError?: string;
   onDismissIncomingError: () => void;
@@ -339,11 +339,9 @@ function Workbench({
               dismissWarning={emu.dismissWarning}
             />
           </div>
-          <button className="connect" popoverTarget="connections"><Icon name="connect" /> Add part</button>
+          <button disabled={!busDevices.supported} className="connect" popoverTarget="connections"><Icon name="connect" /> Add part</button>
           <div id="connections" className="popup" popover="auto">
             <BusDevices board={board} {...settingsControls} {...busDevices} specs={bootConfig.devices} onChange={setBusDevices} />
-            <PinInputList board={board} input={emu.inputCaps ? boardInput : undefined} />
-            <AnalogInputPanel board={board} input={emu.inputCaps ? boardInput : undefined} />
           </div>
           <div className="ethernet">
             {ethernet && <EthernetPanel board={board} capture={capture} onClear={clearCapture}
@@ -363,10 +361,10 @@ function Workbench({
               requestAnimationFrame(() => document.getElementById("board-select")?.click());
             }}
           />}
-          <BoardViewport board={board} inactive={welcome && uiState === "no-firmware"}>
+          <BoardViewport views={boardViews} board={board} inactive={welcome && uiState === "no-firmware"}>
             <BoardArea
               board={board}
-              input={emu.inputCaps ? boardInput : undefined}
+              input={boardInput}
               specs={emu.bootConfig.devices}
               devices={emu.busDevices.devices}
               ledOn={emu.ledOn}
@@ -426,6 +424,7 @@ function licensesUrl(): string | undefined {
 }
 
 export default function App() {
+  const [boardViews] = useState(() => new Map<string, BoardView>());
   const [board, setBoard] = useState<Board>(initialBoard);
   useEffect(() => showBoardInUrl(board), [board]);
   const bootSession = useBootSettings(board);
@@ -451,6 +450,7 @@ export default function App() {
 
   return (
     <Workbench
+      boardViews={boardViews}
       key={incoming.gate ? "pending" : board}
       pendingLink={incoming.gate}
       board={board}

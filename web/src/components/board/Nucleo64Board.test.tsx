@@ -6,7 +6,7 @@ import { NUCLEO_MB1136_PINS, NUCLEO_MB1360_PINS } from "./pinTables";
 
 const caps = { buttons: ["B1"], ethernet: false, reset: true, gpioDriveLo: 0xffffffff, gpioDriveHi: 0xffffffff, adcChannels: 0, uartPorts: 1 };
 function input(onButton = vi.fn(), enabled = true) {
-  return { enabled, driven: new Map<number, "high" | "low">(), caps, onDrive: vi.fn(), onReset: vi.fn(), onButton };
+  return { enabled, driven: new Map<number, "high" | "low">(), caps, onOpen: vi.fn(), onDrive: vi.fn(), onReset: vi.fn(), onButton };
 }
 
 /** The boxes of the names of a connector, in millimetres on the board. */
@@ -91,11 +91,11 @@ describe.each([
     const { container } = render(<Nucleo64Board board={board} ledOn={false} input={props} />);
     fireEvent.click(container.querySelector('[data-pin-label^="A3/"]')!);
     fireEvent.click(container.querySelector('[data-pin-label^="D10/"]')!);
-    expect(props.onDrive.mock.calls).toEqual([[a3, "high"], [d10, "high"]]);
+    expect(props.onOpen.mock.calls.map(call => call[0])).toEqual([a3, d10]);
   });
-  it("cycles a header pin through high, low, and release", () => {
-    const onDrive = vi.fn();
-    const props = { ...input(), onDrive };
+  it("opens the same header pin for all external levels", () => {
+    const onOpen = vi.fn();
+    const props = { ...input(), onOpen };
     const { container, rerender } = render(<Nucleo64Board board={board} ledOn={false} input={props} />);
     const d9 = container.querySelector('[data-pin-label="D9/PC7"]')!;
     fireEvent.click(d9);
@@ -103,7 +103,7 @@ describe.each([
     fireEvent.click(d9);
     rerender(<Nucleo64Board board={board} ledOn={false} input={{ ...props, driven: new Map([[39, "low" as const]]) }} />);
     fireEvent.click(d9);
-    expect(onDrive.mock.calls).toEqual([[39, "high"], [39, "low"], [39, "release"]]);
+    expect(onOpen.mock.calls.map(call => call[0])).toEqual([39, 39, 39]);
   });
   it("B1 is momentary and disappears without capability", () => {
     const onButton = vi.fn();

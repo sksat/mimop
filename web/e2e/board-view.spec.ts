@@ -27,7 +27,10 @@ for (const [board, sample, pinName, reset] of [
     await page.mouse.up();
     await expect.poll(transform).not.toEqual(zoom);
     await expect(pin).toHaveAttribute("aria-label", /released/);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await pin.click();
+    await page.getByRole("button", { name: "High", exact: true }).click();
+    await page.keyboard.press("Escape");
     await expect(pin).toHaveAttribute("aria-label", /driven high/);
     await page.getByRole("button", { name: reset, exact: true }).click();
     await expect(page.getByText(/Recorded inputs \(2\)/)).toBeVisible();

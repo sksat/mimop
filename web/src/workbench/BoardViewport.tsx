@@ -9,10 +9,9 @@ function gesture(points: Map<number, Point>) {
   return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
 }
 
-export function BoardViewport({ board, inactive, children }: { board: string; inactive: boolean; children: ReactNode }) {
+export function BoardViewport({ board, inactive, children, views }: { views: Map<string, View>; board: string; inactive: boolean; children: ReactNode }) {
   const surface = useRef<HTMLDivElement>(null);
   const controls = useRef<HTMLDivElement>(null);
-  const saved = useRef(new Map<string, View>());
 
   useLayoutEffect(() => {
     const root = surface.current!;
@@ -20,7 +19,6 @@ export function BoardViewport({ board, inactive, children }: { board: string; in
     const buttons = controls.current;
     if (!art || !buttons || inactive) return;
     const percent = buttons.querySelector("button.board-scale")!;
-    const views = saved.current;
     const controller = new AbortController();
     const { signal } = controller;
     let view = identity;
@@ -30,7 +28,7 @@ export function BoardViewport({ board, inactive, children }: { board: string; in
 
     function draw(next: View, manual = true) {
       view = constrain(next, width, height, artWidth, artHeight);
-      if (manual) views.set(board, { x: view.x / artWidth, y: view.y / artHeight, scale: view.scale });
+      if (manual && artWidth && artHeight) views.set(board, { x: view.x / artWidth, y: view.y / artHeight, scale: view.scale });
       art!.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
       percent.textContent = Math.round(view.scale * 100) + "%";
       root.dispatchEvent(new Event("boardmove", { bubbles: true }));
@@ -49,7 +47,7 @@ export function BoardViewport({ board, inactive, children }: { board: string; in
       artWidth = vb ? vb.width * unit : art!.offsetWidth;
       artHeight = vb ? vb.height * unit : art!.offsetHeight;
       if (!artWidth || !artHeight) return;
-      const fonts = Array.from(art!.querySelectorAll("[data-pin-name]"), el => Number(el.getAttribute("font-size"))).sort((a,b) => a-b);
+      const fonts = Array.from(art!.querySelectorAll("[data-pin-name]"), el => Number(el.getAttribute("font-size"))).sort((a, b) => a - b);
       const typical = fonts[Math.floor(fonts.length / 2)];
       fit = { ...origin, scale: typical ? Math.min(4, Math.max(1, 10 / (unit * typical))) : 1 };
       const last = views.get(board);
@@ -139,7 +137,7 @@ export function BoardViewport({ board, inactive, children }: { board: string; in
       changes.disconnect();
       art.style.transform = "";
     };
-  }, [board, inactive]);
+  }, [board, inactive, views]);
 
   return <>
     <div ref={surface} className="board-scroll" inert={inactive} tabIndex={0} role="region" aria-label="Board drawing">

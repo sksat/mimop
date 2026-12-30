@@ -781,11 +781,13 @@ it("wires acknowledged board drive state into the recorded inputs", () => {
   hookState.inputCaps = { gpioDriveLo: 1 << 3, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, ethernet: false, reset: true };
   hookState.recording = { status: "recording", truncated: false, driven: {}, analog: {}, ethernet: false, entries: [] };
   const { rerender } = render(<App />);
-  fireEvent.click(screen.getAllByRole("button", { name: "GP3: released. Activate to drive high" })[0]);
+  fireEvent.click(screen.getAllByRole("button", { name: "GP3: released. Open inputs" })[0]);
+  expect(screen.getByRole("dialog", { name: /GP3/ })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "High" }));
   expect(hookState.sendBoardInput).toHaveBeenCalledWith({ kind: "gpio", pin: 3, level: "high" });
   hookState.recording = { status: "recording", truncated: false, driven: { 3: "high" }, analog: {}, ethernet: false, entries: [{ tick: 1, action: { kind: "gpio", pin: 3, level: "high" } }] };
   rerender(<App />);
-  expect(screen.getAllByRole("button", { name: "GP3: driven high. Activate to drive low" })[0].querySelector(".board-pin-badge")?.textContent).toBe("High");
+  expect(screen.getAllByRole("button", { name: "GP3: driven high. Open inputs" })[0].querySelector(".board-pin-badge")?.textContent).toBe("High");
   fireEvent.click(screen.getByText(/Recorded inputs \(1\)/));
   expect(screen.getByText("GP3 high")).toBeTruthy();
 });
@@ -840,7 +842,7 @@ it("waits for the Blink load before starting once and focusing Pause", () => {
 it("uses decorative SVGs alongside the named controls", () => {
   openOn("pico");
   render(<App />);
-  for (const name of ["Step", "Reset", "Share", "Settings", "Add part", "Firmware"]) {
+  for (const name of ["Step", "Reset", "Share", "Settings", "Firmware"]) {
     const button = screen.getByRole("button", { name });
     expect(button.querySelector('svg[aria-hidden="true"]'), name).toBeInTheDocument();
   }
@@ -862,3 +864,26 @@ function chooseBoard(id: string) {
   const option = screen.getByRole("option", { name: getBoardInfo(id as Board).displayName });
   fireEvent.click(option);
 }
+
+it("restores a manually zoomed drawing across workbench remounts", () => {
+  openOn("pico");
+  const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(400);
+  const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(500);
+  const client = vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(700);
+  const clientHeight = vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(800);
+  try {
+    const { container } = render(<App />);
+    const scale = () => container.querySelector(".board-scale")!.textContent;
+    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(scale()).toBe("125%");
+    chooseBoard("nucleo-f411re");
+    expect(scale()).toBe("100%");
+    chooseBoard("pico");
+    expect(scale()).toBe("125%");
+  } finally {
+    width.mockRestore();
+    height.mockRestore();
+    client.mockRestore();
+    clientHeight.mockRestore();
+  }
+});

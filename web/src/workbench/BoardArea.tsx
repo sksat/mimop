@@ -1,3 +1,5 @@
+import { useCallback, useState } from "react";
+import { PinPanel, type Selection } from "../components/board/PinPanel";
 import { DevicePins } from "../components/board/DevicePins";
 import { devicePins } from "../devices/busDevices";
 import type { Board } from "../wasm";
@@ -60,10 +62,15 @@ export function BoardArea({
   board, input, specs, devices,
   ledOn, ledRgb, ledMask, gpio,
 }: BoardAreaProps) {
+  const [selection, setSelection] = useState<Selection>();
+  const close = useCallback(() => setSelection(undefined), []);
   return (
     <div className="workbench-sidebar">
       <DevicePins.Provider value={devicePins(specs, devices, board)}>
-        <BoardArt board={board} ledOn={ledOn} ledRgb={ledRgb} ledMask={ledMask} gpio={gpio} input={input} />
+        <BoardArt board={board} ledOn={ledOn} ledRgb={ledRgb} ledMask={ledMask} gpio={gpio}
+          input={input && { ...input, onOpen: (pin, label, anchor) => setSelection({ pin, label, anchor }) }} />
+        {selection && input?.enabled && <PinPanel key={selection.pin} selection={selection} board={board}
+          input={input} gpio={gpio} close={close} specs={specs} devices={devices} />}
       </DevicePins.Provider>
     </div>
   );

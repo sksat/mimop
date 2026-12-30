@@ -238,5 +238,31 @@ summary { cursor: pointer; }
 .board-zoom { position: absolute; right: 10px; bottom: 8px; display: flex; gap: 3px; }
 .board-zoom button { padding-inline: 7px; font-variant-numeric: tabular-nums; }
 .board-scale { min-width: 56px; }
+@media (max-width: 370px) {
+  .connect { left: 3px; padding-inline: 4px; }
+  .board-zoom { right: 3px; gap: 1px; }
+  .board-zoom button { padding-inline: 3px; }
+}
 .pico-board-footer, .uno-board-art + div { position: relative; background: var(--mat); }
 .board-scroll:not([inert]) .workbench-sidebar { min-width: 0; }
+
+.pin-panel {
+  position: fixed; z-index: 10; left: var(--pin-x); top: var(--pin-y);
+  width: min(346px, 100vw - 16px); max-height: min(300px, 100dvh - 16px); overflow: auto;
+  padding: 12px; border-radius: var(--r); background: var(--panel); color: var(--text);
+  box-shadow: var(--thing-shadow); font-size: 14px;
+}
+.pin-panel header, .pin-levels, .pin-wiring { display: flex; gap: 6px; align-items: center; }
+.pin-panel select { min-width: 0; max-width: 44%; field-sizing: content; font-weight: 700; }
+.pin-panel small { color: var(--muted); }
+.pin-panel strong { margin-left: auto; white-space: nowrap; }
+.pin-panel header button { background: transparent; border: none; box-shadow: none; font-size: 20px; }
+.pin-wiring { flex-wrap: wrap; justify-content: space-between; }
+.pin-levels, .pin-wiring { margin-block: 12px 4px; }
+.pin-levels button { flex: 1; }
+.pin-levels button[aria-pressed=true] { background: var(--drive); color: var(--drive-fg); }
+.pin-panel input { accent-color: var(--drive); }
+@media (max-width: 599px) {
+  .pin-panel { inset: auto 0 0; width: 100%; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .pin-panel :is(button,select,input) { min-width: 44px; min-height: 44px; }
+}

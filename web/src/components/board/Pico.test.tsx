@@ -11,8 +11,8 @@ vi.mock("../../assets/board-rp-pico.svg?raw", () => ({
 
 describe("PicoBoard", () => {
   it("shows an applied ADC level beside GP26 without changing its digital click", () => {
-    const onDrive = vi.fn();
-    const input = { enabled: true, driven: new Map<number, "high" | "low">(), analogByPin: new Map([[26, 1650]]), onDrive,
+    const onOpen = vi.fn();
+    const input = { enabled: true, driven: new Map<number, "high" | "low">(), analogByPin: new Map([[26, 1650]]), onOpen, onDrive: vi.fn(),
       caps: { ...EMPTY_INPUT_CAPABILITIES, gpioDriveLo: 1 << 26, adcChannels: 1 } };
     const { container, rerender } = render(<PicoBoard ledOn={false} input={input} />);
     const pin = container.querySelector('[data-pin-label="GP26"]')!;
@@ -23,7 +23,7 @@ describe("PicoBoard", () => {
     expect(pin.querySelector(".board-pin-badge")?.textContent).toBe("Low");
     rerender(<PicoBoard ledOn={false} input={input} />);
     fireEvent.click(pin);
-    expect(onDrive).toHaveBeenCalledExactlyOnceWith(26, "high");
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(26, expect.any(String), expect.anything());
   });
   it("renders the board SVG", () => {
     const { container } = render(<PicoBoard ledOn={false} />);

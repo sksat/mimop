@@ -127,26 +127,26 @@ describe("BoardRenderer readPinState bit-boundary handling", () => {
 });
 
 describe("BoardRenderer input", () => {
-  it("cycles an enabled pin by click and keyboard from acknowledged state", async () => {
+  it("opens an enabled pin by click and keyboard from acknowledged state", async () => {
     const { fireEvent } = await import("@testing-library/react");
     const { vi } = await import("vitest");
-    const onDrive = vi.fn();
+    const onOpen = vi.fn();
     const config = makeConfig({ resetLabel: "RUN (reset)", leftPins: [{ pin: 4, label: "GP2", color: "gpio", gpio: 2 }] });
-    const input = { enabled: true, driven: new Map<number, "high" | "low">(), onDrive, caps: { gpioDriveLo: 4, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, ethernet: false, reset: true }, onReset: vi.fn() };
+    const input = { enabled: true, driven: new Map<number, "high" | "low">(), onOpen, onDrive: vi.fn(), caps: { gpioDriveLo: 4, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, ethernet: false, reset: true }, onReset: vi.fn() };
     const { getByRole, rerender } = render(<BoardRenderer ledOn={false} config={config} input={input} />);
-    const pin = getByRole("button", { name: "GP2: released. Activate to drive high" });
+    const pin = getByRole("button", { name: "GP2: released. Open inputs" });
     expect(pin.querySelector("title")?.textContent).toContain("GP2: released");
     fireEvent.click(pin);
-    expect(onDrive).toHaveBeenLastCalledWith(2, "high");
+    expect(onOpen).toHaveBeenLastCalledWith(2, expect.any(String), expect.anything());
     input.driven = new Map([[2, "high"]]);
     rerender(<BoardRenderer ledOn={false} config={config} input={input} />);
     expect(pin.querySelector(".board-pin-badge")?.textContent).toBe("High");
     fireEvent.keyDown(pin, { key: "Enter" });
-    expect(onDrive).toHaveBeenLastCalledWith(2, "low");
+    expect(onOpen).toHaveBeenLastCalledWith(2, expect.any(String), expect.anything());
     input.driven = new Map([[2, "low"]]);
     rerender(<BoardRenderer ledOn={false} config={config} input={input} />);
     fireEvent.keyDown(pin, { key: " " });
-    expect(onDrive).toHaveBeenLastCalledWith(2, "release");
+    expect(onOpen).toHaveBeenLastCalledWith(2, expect.any(String), expect.anything());
     fireEvent.click(getByRole("button", { name: "RUN (reset)" }));
     expect(input.onReset).toHaveBeenCalled();
     expect(getByRole("button", { name: "RUN (reset)" }).closest(".pico-board-footer")).not.toBeNull();

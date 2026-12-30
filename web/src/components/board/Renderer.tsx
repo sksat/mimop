@@ -67,7 +67,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
   const [showLabels, setShowLabels] = useState(true);
   const layout = config.pinLayout;
   const box = config.resetBox;
-  const pendingReset = !input && config.artId === "rp-pico";
+  const pendingReset = !input?.caps && config.artId === "rp-pico";
 
   const boardSvgHtml = useMemo(() => {
     const raw = config.svgRaw ?? "";
@@ -142,7 +142,9 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
                     {p.label}
                   </text>
                   {pinEnabled(input, p.gpio) && (
-                    <PinBadge level={input?.driven.get(p.gpio!)} x={x} y={y - 2} side="left" height={width} />
+                    <g transform={`translate(${x} ${y}) rotate(90)`}>
+                      <PinBadge level={input?.driven.get(p.gpio!)} x={0} y={0} side="left" height={width * 0.8} />
+                    </g>
                   )}
                 </g>
               );
