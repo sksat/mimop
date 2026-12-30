@@ -1,8 +1,8 @@
 import { Arrangement } from "./workbench/arrangement";
 import { TerminalSession } from "./terminal/session";
-import { Board as BoardDrawing } from "@mimop/component-view";
+import { Board as BoardDrawing } from "@sksat/mimop-component-view";
 import { Controls } from "./components/Controls";
-vi.mock("@mimop/component-view", { spy: true });
+vi.mock("@sksat/mimop-component-view", { spy: true });
 vi.mock("./components/Controls", { spy: true });
 vi.mock("./terminal/mount", () => ({
   keyboardHelp: "Tab",

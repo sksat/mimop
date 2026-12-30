@@ -1,7 +1,7 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../../src/styles/workbench.css";
-import { Board } from "@mimop/component-view";
+import { Board } from "@sksat/mimop-component-view";
 
 export function Pico2BoardTest() {
   const [ledOn, setLedOn] = useState<boolean | undefined>(undefined);

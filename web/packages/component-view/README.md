@@ -1,4 +1,4 @@
-# @mimop/component-view
+# @sksat/mimop-component-view
 
 This private React package draws mimop's boards and external components. A component here can be a complete microcontroller board, a display, a joystick, a push button or an LED. It ships as TypeScript and SVG source for the Vite workspace. The host supplies React and React DOM for rendering and portals.
 
@@ -7,8 +7,8 @@ Run `pnpm demo` from `web/` to try the gallery. It works without firmware or a r
 ## Example
 
 ```tsx
-import { Board, Led } from "@mimop/component-view";
-import "@mimop/component-view/component-view.css";
+import { Board, Led } from "@sksat/mimop-component-view";
+import "@sksat/mimop-component-view/component-view.css";
 
 export function Example() {
   return <>

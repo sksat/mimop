@@ -1,6 +1,6 @@
 import { memo, useRef, useState } from "react";
 import { getBoardInfo } from "../boards";
-import { BoardPicture } from "@mimop/component-view";
+import { BoardPicture } from "@sksat/mimop-component-view";
 import { ComponentIcon } from "../components/ComponentIcon";
 import { Icon } from "../components/Icon";
 import { componentTitle, kindOf } from "../connected/components";

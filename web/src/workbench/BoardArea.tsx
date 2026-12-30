@@ -1,4 +1,4 @@
-import { Board as BoardDrawing } from "@mimop/component-view";
+import { Board as BoardDrawing } from "@sksat/mimop-component-view";
 import { drawingInput, drawingState, type BoardInputProps } from "../components/board/adapter";
 import { BoardPanel } from "../components/board/BoardPanel";
 import { EthernetPanel, type EthernetProps } from "../components/EthernetPanel";

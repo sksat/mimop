@@ -27,3 +27,10 @@ it("keeps the component library independent and its private modules local", () =
   }
   expect(violations).toEqual([]);
 });
+
+it("keeps workbench helpers out of the published API", async () => {
+  const api = await import("../packages/component-view/src/index");
+  expect(Object.keys(api).sort()).toEqual([
+    "Board", "BoardPicture", "Display", "Joystick", "Led", "PushButton", "boards", "headerPins", "pinLabel",
+  ]);
+});

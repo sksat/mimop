@@ -1,16 +1,9 @@
 export { Board, type BoardState } from "./board/Board";
 export type { BoardInput } from "./board/pinInput";
 export { BoardPicture } from "./board/BoardPicture";
-export { ViewOptionsSlot } from "./board/viewOptionsSlot";
-export { boards, BOARD_ART_BUTTONS, type BoardId } from "./board/catalog";
+export { boards, type BoardId } from "./board/catalog";
 export { headerPins, type HeaderPin } from "./board/boardPins";
 export { pinLabel } from "./board/pinLabel";
-export { adcChannelGpio, adcChannelLabel } from "./board/analog";
-export { readPinState } from "./board/pinState";
-export { headerSignal, type PinMark } from "./board/ComponentPins";
-export { pendingPad } from "./board/pendingPad";
-export * as pinColors from "./board/pinColors";
 export { Display } from "./Display";
 export { Led } from "./Led";
 export { Joystick, PushButton } from "./Pad";
-export { useMomentaryButton } from "./useMomentaryButton";

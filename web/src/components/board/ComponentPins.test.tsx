@@ -1,6 +1,6 @@
 import { render } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { Board } from "@mimop/component-view";
+import { Board } from "@sksat/mimop-component-view";
 import { componentPins, headerSignal } from "../../connected/busComponents";
 
 it("names the pins only and marks pending aliases and live canonical pins on Arduino headers", () => {

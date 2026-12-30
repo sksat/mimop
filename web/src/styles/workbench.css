@@ -1,5 +1,5 @@
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Roboto:wght@400;500;600;700&display=swap');
-@import "@mimop/component-view/component-view.css";
+@import "@sksat/mimop-component-view/component-view.css";
 
 :root {
   --font-mono: 'JetBrains Mono', 'Menlo', monospace;

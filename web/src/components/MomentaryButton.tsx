@@ -1,4 +1,4 @@
-import { useMomentaryButton } from "@mimop/component-view";
+import { useMomentaryButton } from "@sksat/mimop-component-view";
 
 export function MomentaryButton({ name, enabled, disabledReason, onButton }: {
   name: string;

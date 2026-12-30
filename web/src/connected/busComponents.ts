@@ -1,6 +1,6 @@
 import { isControl, MAX_BUS_COMPONENTS } from "./specs";
-import { pendingPad } from "@mimop/component-view";
-export { headerSignal } from "@mimop/component-view";
+import { pendingPad } from "@sksat/mimop-component-view";
+export { headerSignal } from "@sksat/mimop-component-view";
 import type { Board } from "../wasm";
 
 export interface BusComponentInfo {

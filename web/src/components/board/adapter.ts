@@ -1,5 +1,5 @@
 import { canDriveGpio, type InputCapabilities } from "../../recording/types";
-import type { BoardInput, BoardState } from "@mimop/component-view";
+import type { BoardInput, BoardState } from "@sksat/mimop-component-view";
 import type { GpioSnapshot, LedRgb } from "../../session/protocol";
 
 export function drawingState({ ledOn, ledMask, ledRgb, gpio }: {

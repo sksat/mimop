@@ -8,7 +8,7 @@ React and TypeScript and built with Vite.
 |---|---|
 | `bindings/` | The `mimop-wasm` crate and `build-wasm.sh`, which compiles it |
 | `src/` | The React app and workers, including the board adapter, pin panels, viewport and wiring |
-| [`packages/component-view/`](packages/component-view/README.md) | Private React library for boards, pins, thumbnails and external components |
+| [`packages/component-view/`](packages/component-view/README.md) | React library `@sksat/mimop-component-view` for boards, pins, thumbnails and external components |
 | `packages/component-view/demo/` | Standalone gallery for all drawings and controls |
 | `samples/` | The sample projects, one `mimop.toml` each |
 | `scripts/` | Builds of the samples and the board pictures, comparison with the CLI |

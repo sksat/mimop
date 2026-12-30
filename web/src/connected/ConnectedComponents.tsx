@@ -1,4 +1,4 @@
-import { Display, Joystick, PushButton, Led, readPinState } from "@mimop/component-view";
+import { Display, Joystick, PushButton, Led, readPinState } from "@sksat/mimop-component-view";
 import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import type { BoardInputProps } from "../components/board/adapter";
 import type { GpioSnapshot } from "../session/protocol";

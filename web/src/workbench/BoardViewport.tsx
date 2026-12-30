@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ViewOptionsSlot } from "@mimop/component-view";
+import { ViewOptionsSlot } from "@sksat/mimop-component-view";
 import { constrain, fitDrawing, fitInto, toSurface, zoomAt, type Point, type Scene, type View } from "./boardView";
 import type { Arrangement } from "./arrangement";
 import { placeComponents, movedId } from "./componentsView";

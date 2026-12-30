@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import styles from "@mimop/component-view/component-view.css?inline";
+import styles from "@sksat/mimop-component-view/component-view.css?inline";
 import { createRoot } from "react-dom/client";
-import { Board, boards, Display, Joystick, Led, PushButton, type BoardState } from "@mimop/component-view";
-import "@mimop/component-view/component-view.css";
+import { Board, boards, Display, Joystick, Led, PushButton, type BoardState } from "@sksat/mimop-component-view";
+import "@sksat/mimop-component-view/component-view.css";
 import "./demo.css";
 
 function Screen({ on }: { on?: boolean }) {

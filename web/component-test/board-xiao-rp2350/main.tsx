@@ -1,7 +1,7 @@
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../../src/styles/workbench.css";
-import { Board } from "@mimop/component-view";
+import { Board } from "@sksat/mimop-component-view";
 
 /** GPIO26 is D0 on the XIAO header — enough to exercise the overlay. */
 const D0_GPIO = 26;

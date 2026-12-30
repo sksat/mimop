@@ -1,6 +1,6 @@
 import { BOARD_ART_BUTTONS } from "../boards";
 import type { Board } from "../wasm";
-import { headerPins, type HeaderPin } from "@mimop/component-view";
+import { headerPins, type HeaderPin } from "@sksat/mimop-component-view";
 import { componentExamples, isControl } from "./specs";
 
 const isRp = (board: Board) => board.startsWith("pico") || board.startsWith("xiao-rp");

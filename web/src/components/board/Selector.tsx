@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { Board } from "../../wasm";
 import { getBoardInfo } from "../../boards";
 import { Icon } from "../Icon";
-import { BoardPicture } from "@mimop/component-view";
+import { BoardPicture } from "@sksat/mimop-component-view";
 
 const groups: { name: string; boards: Board[] }[] = [
   { name: "RP2040 and RP2350", boards: ["pico", "pico2", "xiao-rp2040", "xiao-rp2350"] },

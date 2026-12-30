@@ -1,4 +1,4 @@
-import { boards, BOARD_ART_BUTTONS } from "@mimop/component-view";
+import { boards, BOARD_ART_BUTTONS } from "@sksat/mimop-component-view";
 export { BOARD_ART_BUTTONS };
 import type { Board } from "./wasm";
 
