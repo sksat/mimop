@@ -78,12 +78,12 @@ pub enum Board {
     XiaoNrf52840,
     /// Raspberry Pi Pico (RP2040)
     Pico,
-    /// Seeeduino XIAO RP2040
+    /// Seeed Studio XIAO RP2040
     #[value(name = "xiao-rp2040")]
     XiaoRp2040,
     /// Raspberry Pi Pico 2 (RP2350)
     Pico2,
-    /// Seeeduino XIAO RP2350
+    /// Seeed Studio XIAO RP2350
     #[value(name = "xiao-rp2350")]
     XiaoRp2350,
     /// Arduino UNO (ATmega328P)

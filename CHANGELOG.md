@@ -302,8 +302,8 @@ Initial public release.
 - **ATmega328P emulation** (`mimop-atmega328p`): AVR CPU, GPIO, USART0,
   Timer0/1/2, ADC, SPI, TWI, EEPROM, external and pin-change interrupts,
   analog comparator, and watchdog.
-- **Board profiles**: Raspberry Pi Pico, Raspberry Pi Pico 2, Seeeduino XIAO
-  RP2040, Seeeduino XIAO RP2350, and Arduino UNO.
+- **Board profiles**: Raspberry Pi Pico, Raspberry Pi Pico 2, Seeed Studio XIAO
+  RP2040, Seeed Studio XIAO RP2350, and Arduino UNO.
 - **External components** (`mimop::components`): GPIO connection graph with
   LED and push-button components.
 - **`mimop` crate**: library facade re-exporting the SoC, board and component crates, plus the CLI (binary `mimop`): `run` and `check` subcommands, ELF /

@@ -10,7 +10,7 @@ pub use rp2040::board::ComponentError as XiaoRp2040ComponentError;
 pub struct XiaoRp2040Meta;
 
 impl BoardMeta for XiaoRp2040Meta {
-    const NAME: &'static str = "Seeeduino XIAO RP2040";
+    const NAME: &'static str = "Seeed Studio XIAO RP2040";
     const FLASH_SIZE: usize = 2 * 1024 * 1024; // 2MB
 
     // XIAO RP2040 14-pin header mapping (from Seeed Studio wiki/schematic).

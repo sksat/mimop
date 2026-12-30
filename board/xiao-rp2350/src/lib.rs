@@ -9,7 +9,7 @@ use mimop::board::{BoardMeta, PinFunction, PinMapping};
 pub struct XiaoRp2350Meta;
 
 impl BoardMeta for XiaoRp2350Meta {
-    const NAME: &'static str = "Seeeduino XIAO RP2350";
+    const NAME: &'static str = "Seeed Studio XIAO RP2350";
     const FLASH_SIZE: usize = 2 * 1024 * 1024; // 2MB
 
     /// XIAO RP2350 14-pin header mapping. Physical pins 1-14: D0-D10 (GPIO),

@@ -35,7 +35,7 @@ describe("XiaoRp2350Board", () => {
   it("names the board in the footer badge", () => {
     const { container } = render(<XiaoRp2350Board ledOn={false} />);
     expect(container.querySelector(".pico-board-footer")?.textContent).toContain(
-      "Seeeduino XIAO RP2350",
+      "Seeed Studio XIAO RP2350",
     );
   });
 

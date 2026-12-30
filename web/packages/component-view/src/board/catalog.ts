@@ -5,8 +5,8 @@ import { BLUE_PILL } from "./bluePill";
 export const boards = [
   { id: "pico", displayName: "Raspberry Pi Pico" },
   { id: "pico2", displayName: "Raspberry Pi Pico 2" },
-  { id: "xiao-rp2040", displayName: "Seeeduino XIAO RP2040" },
-  { id: "xiao-rp2350", displayName: "Seeeduino XIAO RP2350" },
+  { id: "xiao-rp2040", displayName: "Seeed Studio XIAO RP2040" },
+  { id: "xiao-rp2350", displayName: "Seeed Studio XIAO RP2350" },
   { id: "xiao-ch32x035", displayName: "Seeed Studio XIAO CH32X035" },
   { id: "nrf52840-dk", displayName: "Nordic nRF52840 DK" },
   { id: "xiao-nrf52840", displayName: "Seeed Studio XIAO nRF52840" },

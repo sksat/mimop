@@ -8,7 +8,7 @@ authors.workspace = true
 repository.workspace = true
 readme.workspace = true
 documentation = "https://docs.rs/mimop-xiao-rp2040"
-description = "Seeeduino XIAO RP2040 board profile for the mimop RP2040 emulator"
+description = "Seeed Studio XIAO RP2040 board profile for the mimop RP2040 emulator"
 keywords = ["xiao", "rp2040", "seeeduino", "emulator", "board"]
 categories = ["emulators", "embedded"]
 # Ship the library sources only. Tests, benches and fixtures stay in the

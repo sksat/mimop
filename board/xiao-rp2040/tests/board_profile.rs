@@ -63,7 +63,7 @@ fn xiao_flash_size_2mb() {
 
 #[test]
 fn xiao_name() {
-    assert_eq!(XiaoRp2040Meta::NAME, "Seeeduino XIAO RP2040");
+    assert_eq!(XiaoRp2040Meta::NAME, "Seeed Studio XIAO RP2040");
 }
 
 #[test]

@@ -15,7 +15,7 @@ RP2040 向けのエミュレーション環境に求められる再現度は、�
 ### 2.1 目標
 
 - ブラウザから利用できる RP2040 エミュレーション環境を提供する。
-- 初期は Raspberry Pi Pico を優先しつつ、Seeeduino XIAO RP2040 など他の RP2040 ボードにも対応できる構造にする。
+- 初期は Raspberry Pi Pico を優先しつつ、Seeed Studio XIAO RP2040 など他の RP2040 ボードにも対応できる構造にする。
 - 将来的に RP2040 以外の SoC への拡張も視野に入れ、SoC 層とボード層を分離する。
 - GPIO を自由に接続できる簡易回路 UI を持ち、ユーザーが外部部品を追加できるようにする。
 - 性能と再現度を段階的に切り替えられる設計にし、通常動作とデバッグ観測の両方を成立させる。
@@ -60,7 +60,7 @@ RP2040 で性能ボトルネックになりやすいのは「回路規模」よ�
 
 - Frontend UI layer: ブラウザ上の回路 UI、波形表示、状態表示、設定管理。
 - Emulation core: WebAssembly で動く SoC エミュレータ本体。RP2040 と ATmega328P (AVR) をサポートし、Board trait で統一的にアクセスする。
-- Board profile layer: Pico、Seeeduino XIAO RP2040 など、固定配線と固定デバイスを定義する静的ボードプロファイル。ボードプロファイルを差し替えることで複数のボードに対応する。
+- Board profile layer: Pico、Seeed Studio XIAO RP2040 など、固定配線と固定デバイスを定義する静的ボードプロファイル。ボードプロファイルを差し替えることで複数のボードに対応する。
 - External circuit layer: ユーザーが UI で接続する GPIO 周辺部品群。
 - Debug/logging backend: エミュレータに対するデバッグ・ログ接続層。GDB RSP server（GDB/LLDB/VSCode 接続）、direct RTT/defmt decode（ブラウザ内ログ表示）、probe-rs エコシステム接続（BMP remote / Plugin）を提供する。§9 参照。
 - Hardware backend (将来): 実機を使う場合のバックエンド。別フェーズとして将来検討。
@@ -534,7 +534,7 @@ Pico のようなボードは、SoC の上に載る「固定配線済みプラ�
 - USB attach 状態
 - Pico 物理ピンと GPIO 名の対応
 
-こうしておくと、Pico 固有差分は hot path では「静的テーブル参照」になり、他の RP2040 ボード（Seeeduino XIAO RP2040 など）への展開もしやすい。例えば Seeeduino XIAO RP2040 では LED ピンが異なり、flash サイズも異なるが、ボードプロファイルの差し替えだけで対応できる。
+こうしておくと、Pico 固有差分は hot path では「静的テーブル参照」になり、他の RP2040 ボード（Seeed Studio XIAO RP2040 など）への展開もしやすい。例えば Seeed Studio XIAO RP2040 では LED ピンが異なり、flash サイズも異なるが、ボードプロファイルの差し替えだけで対応できる。
 
 ## 8. 外部回路モデルと簡易回路 UI
 

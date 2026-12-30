@@ -13,7 +13,7 @@ const groups: { name: string; boards: Board[] }[] = [
 ];
 
 function shortName(id: Board) {
-  return getBoardInfo(id).displayName.replace(/^(Raspberry Pi |Seeeduino |Seeed Studio |Nordic |ST )/, "").replace(/ \(.*\)$/, "");
+  return getBoardInfo(id).displayName.replace(/^(Raspberry Pi |Seeed Studio |Nordic |ST )/, "").replace(/ \(.*\)$/, "");
 }
 
 interface BoardSelectorProps {

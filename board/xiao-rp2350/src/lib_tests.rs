@@ -177,7 +177,7 @@ mod tests {
 
         // 14-pin XIAO header: D0-D10 + 3V3 + GND + 5V.
         assert_eq!(XiaoRp2350Meta::PIN_MAP.len(), 14);
-        assert_eq!(XiaoRp2350Meta::NAME, "Seeeduino XIAO RP2350");
+        assert_eq!(XiaoRp2350Meta::NAME, "Seeed Studio XIAO RP2350");
 
         // Physical pins are 1..=14, contiguous and in order.
         let physical: Vec<u8> = XiaoRp2350Meta::PIN_MAP

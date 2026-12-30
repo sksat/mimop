@@ -33,7 +33,7 @@ function xiaoUserLedTransform(svg: string): string {
 }
 
 /**
- * Seeeduino XIAO RP2350 board art.
+ * Seeed Studio XIAO RP2350 board art.
  *
  * UI-10: before this the board profile could not load or run firmware,
  * so it was hidden from the picker and `BoardArt` routed it to `null`.
@@ -81,7 +81,7 @@ const XIAO_RP2350_CONFIG: BoardConfig = {
   // The two XIAO boards share a silhouette, so the footer names the
   // board outright rather than relying on the silkscreen being legible
   // at sidebar size.
-  boardBadge: <div className="board-badge">Seeeduino XIAO RP2350</div>,
+  boardBadge: <div className="board-badge">Seeed Studio XIAO RP2350</div>,
 };
 
 const CH32_CONFIG: BoardConfig = {

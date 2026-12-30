@@ -31,7 +31,7 @@ test.describe("XiaoRp2350Board Component", () => {
 
   test("names the board in the footer badge", async ({ page }) => {
     await expect(page.locator(".board-badge")).toHaveText(
-      "Seeeduino XIAO RP2350",
+      "Seeed Studio XIAO RP2350",
     );
   });
 

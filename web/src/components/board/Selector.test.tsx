@@ -8,7 +8,7 @@ describe("BoardSelector", () => {
   it("loads only the current image until opened, then groups all boards", () => {
     const { container } = render(<BoardSelector board="xiao-rp2040" onChange={vi.fn()} disabled={false} />);
     expect(container.querySelectorAll("img")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Board: Seeeduino XIAO RP2040" }));
+    fireEvent.click(screen.getByRole("button", { name: "Board: Seeed Studio XIAO RP2040" }));
     const list = screen.getByRole("listbox", { name: "Boards" });
     expect(list.querySelectorAll("img")).toHaveLength(BOARDS.length);
     expect(list.querySelector("svg")).toBeNull();
@@ -28,7 +28,7 @@ describe("BoardSelector", () => {
     expect(button).toHaveFocus();
     expect(onChange).not.toHaveBeenCalled();
     await user.keyboard("{Enter}{ArrowRight}{ArrowRight}");
-    expect(screen.getByRole("option", { name: "Seeeduino XIAO RP2040", selected: false })).toHaveFocus();
+    expect(screen.getByRole("option", { name: "Seeed Studio XIAO RP2040", selected: false })).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(onChange).toHaveBeenCalledWith("xiao-rp2040");
     expect(screen.queryByRole("listbox")).toBeNull();
