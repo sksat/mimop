@@ -1,3 +1,4 @@
+use super::*;
 const CFGLR: u32 = 0;
 const CFGHR: u32 = 4;
 const INDR: u32 = 8;
@@ -40,18 +41,27 @@ impl Port {
         matches!(self.mode(i), INPUT_FLOATING | INPUT_PULL)
     }
 
-    pub(super) fn pads(&self) -> u32 {
-        let mut pins = 0;
-        for i in 0..24 {
-            let mode = self.mode(i);
-            if mode & MODE != 0 && mode & CNF_AF == 0 || mode == INPUT_PULL {
-                pins |= self.out & (1 << i)
-            }
+    fn drive(&self, i: usize) -> Drive {
+        let mode = self.mode(i);
+        let high = self.out & (1 << i) != 0;
+        const OPEN_DRAIN: u32 = 4;
+        if mode == INPUT_PULL {
+            if high { Drive::PullUp } else { Drive::PullDown }
+        } else if mode & MODE == 0 || mode & CNF_AF != 0 || high && mode & OPEN_DRAIN != 0 {
+            Drive::Floating
+        } else if high {
+            Drive::High
+        } else {
+            Drive::Low
         }
-        pins
     }
 
-    pub(super) fn access(&mut self, a: u32, w: Option<u32>) -> Result<u32, String> {
+    pub(super) fn access(
+        &mut self,
+        a: u32,
+        w: Option<u32>,
+        pads: &[Pad; 24],
+    ) -> Result<u32, String> {
         let v = w.unwrap_or(0);
         match a {
             CFGLR | CFGHR | CFGXR => {
@@ -61,7 +71,10 @@ impl Port {
                 }
                 Ok(self.cfg[i])
             }
-            INDR if w.is_none() => Ok(self.pads()),
+            INDR if w.is_none() => Ok(pads
+                .iter()
+                .rev()
+                .fold(0, |bits, p| bits << 1 | p.high as u32)),
             OUTDR => {
                 if w.is_some() {
                     self.out = v & PAD_MASK
@@ -79,5 +92,47 @@ impl Port {
             }
             _ => Err(format!("unsupported GPIO +{a:#x}")),
         }
+    }
+}
+
+impl Fabric {
+    pub(crate) fn resolve(&mut self) -> Result<(), String> {
+        for port in [PortId::A, PortId::B, PortId::C] {
+            let bank = port as usize;
+            for pin in 0..24 {
+                let other = match (port, pin) {
+                    (PortId::C, 10 | 11 | 16 | 17) => 27 - pin,
+                    _ => pin,
+                };
+                let local = self.gpio[bank].drive(pin);
+                let drives = [
+                    local,
+                    self.external[bank][pin],
+                    self.gpio[bank].drive(other),
+                    self.external[bank][other],
+                ];
+                if drives.contains(&Drive::High) && drives.contains(&Drive::Low) {
+                    return Err(format!("GPIO contention P{port:?}{pin}"));
+                }
+                let high = drives.contains(&Drive::High)
+                    || (!drives.contains(&Drive::Low)
+                        && drives.contains(&Drive::PullUp)
+                        && !drives.contains(&Drive::PullDown));
+                let state = Pad {
+                    high,
+                    output_enabled: matches!(local, Drive::Low | Drive::High),
+                };
+                if self.pads[bank][pin] != state {
+                    self.pads[bank][pin] = state;
+                    self.edges.push(PadEdge {
+                        tick: self.now,
+                        port,
+                        pin,
+                        state,
+                    });
+                }
+            }
+        }
+        Ok(())
     }
 }

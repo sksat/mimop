@@ -138,7 +138,13 @@ fn clock_and_gpio_reset() {
     assert!(b.edges.is_empty());
     b.access(0x40010c04, 4, Some(0x44434444)).unwrap();
     b.access(0x4002100c, 4, Some(8)).unwrap();
-    assert_eq!(b.edges, [(0, true), (0, false)]);
+    assert_eq!(
+        b.edges
+            .iter()
+            .map(|e| (e.tick, e.state.high))
+            .collect::<Vec<_>>(),
+        [(0, true), (0, false)]
+    );
 }
 
 #[test]
@@ -212,4 +218,30 @@ fn hpre_store_changes_next_deadline() {
     s.bus.flash[..4].copy_from_slice(&0x0020a023u32.to_le_bytes());
     s.step_one().unwrap();
     assert_eq!(s.now, 1);
+}
+
+#[test]
+fn pad_input_and_output() {
+    // RM §8.3.1, DS package connections
+    let mut s = System::default();
+    s.bus.access(0x40021018, 4, Some(20)).unwrap();
+    s.now = 42;
+    s.drive_pad(PortId::C, 16, Drive::PullUp).unwrap();
+    assert_eq!(
+        s.bus.access(0x40011008, 4, None).unwrap(),
+        (1 << 16) | (1 << 11)
+    );
+    assert_eq!(s.take_pad_edges()[0].tick, 42);
+    s.drive_pad(PortId::C, 16, Drive::PullDown).unwrap();
+    assert!(!s.pad(PortId::C, 11).unwrap().high);
+    s.bus.access(0x40010800, 4, Some(0x44444448)).unwrap();
+    s.bus.access(0x4001080c, 4, Some(1)).unwrap();
+    assert!(s.pad(PortId::A, 0).unwrap().high);
+    s.drive_pad(PortId::A, 0, Drive::Low).unwrap();
+    assert!(!s.pad(PortId::A, 0).unwrap().high);
+    s.drive_pad(PortId::A, 0, Drive::Floating).unwrap();
+    s.take_pad_edges();
+    s.bus.access(0x40010800, 4, Some(0x44444443)).unwrap();
+    assert!(s.take_pad_edges()[0].state.output_enabled);
+    assert!(s.drive_pad(PortId::A, 24, Drive::High).is_err());
 }

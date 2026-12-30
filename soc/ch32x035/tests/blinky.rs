@@ -40,7 +40,15 @@ fn blinky() {
     replay.run_until(3_000_000).unwrap();
     assert_eq!(s, replay);
     s.run_until(210_000_000).unwrap();
-    let edges = s.edges();
+    let edges: Vec<_> = s
+        .pad_edges()
+        .iter()
+        .filter(|e| e.port == PortId::B && e.pin == 12 && e.state.output_enabled)
+        .map(|e| (e.tick, e.state.high))
+        .collect();
+    // Enabling the output low precedes the first level transition.
+    assert_eq!(edges.first().map(|e| e.1), Some(false));
+    let edges = &edges[1..];
     eprintln!("{edges:?}");
     while stepped.now < 210_000_000 {
         stepped.step_one().unwrap()

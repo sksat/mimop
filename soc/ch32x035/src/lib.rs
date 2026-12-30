@@ -1,5 +1,7 @@
 //! Direct ELF execution on the CH32X035F7P6.
 mod elf;
+mod pads;
+pub use pads::*;
 mod mmio;
 pub use mimop_core::lenient_mmio::{LenientMmioWarning, MmioPolicy};
 mod fabric;
@@ -44,11 +46,6 @@ impl System {
         state.0
     }
 
-    /// PB12 transitions at the resolved pad, in 48 MHz ticks.
-    pub fn edges(&self) -> &[(u64, bool)] {
-        &self.bus.edges
-    }
-
     /// Whether PC17 TX and PC16 RX are connected, respectively.
     pub fn uart4_route(&self) -> (bool, bool) {
         self.bus.uart4_route()
@@ -69,7 +66,7 @@ impl System {
         if self.hart.pfic.reset_requested {
             self.hart = Hart::default();
             self.hart.pc = self.entry;
-            self.bus.reset();
+            self.bus.reset()?;
         }
         if self.bus.dirty {
             self.bus.schedule(&mut self.hart.pfic)

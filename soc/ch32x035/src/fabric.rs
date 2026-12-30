@@ -4,12 +4,12 @@ use gpio::Port;
 use rcc_afio::*;
 const FLASH_ACTLR: u32 = 0x40022000;
 const LATENCY_MAX: u32 = 2;
+use crate::pads::*;
 use crate::{
     elf::{SRAM, flash_offset},
     timer::Timer,
 };
 use mimop_qingke_v4::{Bus, Pfic, SysTick};
-const PB12: u32 = 1 << 12;
 const TIM2_UP: u8 = 38;
 const TIM2_CC: u8 = 51;
 const TIM2EN: u32 = 1;
@@ -28,7 +28,9 @@ pub struct Fabric {
     last: u64,
     pub due: u64,
     pub dirty: bool,
-    pub edges: Vec<(u64, bool)>,
+    pub edges: Vec<PadEdge>,
+    pub pads: [[Pad; 24]; 3],
+    pub external: [[Drive; 24]; 3],
     gpio: [Port; 3],
     pcfr: u32,
     afio_ctl: u32,
@@ -56,6 +58,8 @@ impl Default for Fabric {
             due: u64::MAX,
             dirty: false,
             edges: vec![],
+            pads: Default::default(),
+            external: Default::default(),
             gpio: Default::default(),
             pcfr: 0,
             afio_ctl: AFIO_RESET,
@@ -73,18 +77,19 @@ impl Default for Fabric {
 }
 
 impl Fabric {
-    pub fn reset(&mut self) {
+    pub fn reset(&mut self) -> Result<(), String> {
         let mut fresh = Self::default();
         std::mem::swap(&mut fresh.flash, &mut self.flash);
         std::mem::swap(&mut fresh.ram, &mut self.ram);
         fresh.now = self.now;
         fresh.edges = std::mem::take(&mut self.edges);
-        if fresh.edges.last().is_some_and(|e| e.1) {
-            fresh.edges.push((self.now, false))
-        }
+        fresh.external = self.external;
+        fresh.pads = self.pads;
+        fresh.resolve()?;
         fresh.fallback = std::mem::take(&mut self.fallback);
         fresh.fallback.store.clear_values();
         *self = fresh;
+        Ok(())
     }
 
     fn running(&self) -> bool {
@@ -152,7 +157,7 @@ impl Fabric {
                 if self.apb2 & !self.rst2 & (IOPAEN << i) == 0 {
                     return Err(format!("GPIO clock/reset {a:#x}"));
                 }
-                return self.gpio[i].access(a & 1023, w);
+                return self.gpio[i].access(a & 1023, w, &self.pads[i]);
             }
             PCFR1 | AFIO_CTLR => return self.afio(a, n, w),
             _ => return Err(format!("unsupported MMIO {a:#x}/{n} {w:x?}")),
@@ -188,11 +193,8 @@ impl Bus for Fabric {
             let ret = self
                 .mmio(a, n, w)
                 .or_else(|e| self.fallback.access(a, n, w, self.now, e))?;
-            if w.is_some() {
-                let high = self.gpio[1].pads() & PB12 != 0;
-                if high != self.edges.last().is_some_and(|e| e.1) {
-                    self.edges.push((self.now, high))
-                }
+            if w.is_some() && matches!(a, 0x40010800..=0x400113ff | 0x4002100c) {
+                self.resolve()?;
             }
             return Ok(ret & mask);
         };
