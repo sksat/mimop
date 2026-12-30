@@ -27,6 +27,7 @@ pub(super) enum Block {
     QuadSpi,
     Rng,
     Dac,
+    RtcBackup,
     Ramecc(usize),
     Hash,
     Cryp,
@@ -115,6 +116,7 @@ const fn page(start: u32) -> [Block; 256] {
             EXTI_BASE => Exti,
             SYSCFG_BASE => Syscfg,
             RCC_BASE => Rcc,
+            0x5800_4000 => RtcBackup,
             PWR_BASE => Pwr,
             BDMA_BASE => Bdma,
             DMAMUX2_BASE => Mux2,
@@ -209,6 +211,8 @@ impl Stm32h743Bus {
             {
                 Target::Ramecc(i)
             }
+            // RM0433 RTC_BKPxR. Only the 32 backup words are implemented.
+            Block::RtcBackup if len == 4 && (0x50..0xd0).contains(&offset) => Target::RtcBackup,
             Block::Dac if len == 4 && offset <= 0x4c => Target::Dac,
             Block::Rng if offset <= 8 => Target::Rng,
             Block::Rcc if self.rcc.read(offset).is_some() => Target::Rcc,
@@ -256,7 +260,7 @@ fn apb_decode_matches_only_instance_bases() {
 #[test]
 fn peripheral_decode_sweep() {
     // FNV-1a fingerprints from the original chained decoder, plus the
-    // ADCs, DAC, RAMECC, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
+    // ADCs, DAC, RTC backup words, RAMECC, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
     // width and full target, so holes and aliases matter.
     let bus = Stm32h743Bus::new(None, false);
     let hashes = [0x1ff, 0x400, 0x480, 0x500, 0x510, 0x520, 0x580, 0x5c0].map(|window| {
@@ -290,7 +294,7 @@ fn peripheral_decode_sweep() {
             9166050843357416291,
             9822214828889278748,
             15560633511522575131,
-            17314504931363347267,
+            8241595269892488147,
             5475700978508926192
         ]
     );

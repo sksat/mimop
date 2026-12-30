@@ -156,7 +156,7 @@ firmware that acts as a target, see
 | I2C | 7-bit master, DMA, interrupts | slave, 10-bit addresses, SMBus, PEC |
 | Flash | reading, wait states, programming and erasing | changing option bytes, except write protection on the H743 and H753 |
 | Watchdogs | IWDG, WWDG, early warning on IRQ 0, reset flags and debug freeze. Enabling WWDG1 on the H743 or H753 before setting RCC_GCR.WW1RSC breaks an operating condition (`--op-limits`) | |
-| Other | | RTC, CRC unit, CAN |
+| Other | | RTC (except H743 and H753 backup registers), CRC unit, CAN |
 
 **USB.** Firmware must supply a 48 MHz USB clock. Use the embedded full-speed PHY,
 AF10 on PA11/PA12 for OTG_FS, and CPU transfers. High speed, ULPI,
@@ -197,6 +197,9 @@ Details per chip:
   takes priority over an external input on the same pad. Settling time, loading
   and buffer errors are omitted. Hardware triggers, DAC DMA, wave generation,
   calibration and sample-and-hold halt execution.
+- **RTC backup registers on the H743 and H753** retain 32 words across system
+  reset. Enable RTCAPBEN for word accesses and set DBP for writes. VSWRST
+  clears all 32 words. Calendar, alarms, wakeup, tamper and WPR are unsupported.
 - **RAMECC on the H743 and H753** monitors three domains and shares IRQ 145.
   RAM produces no spontaneous errors. Explicit reports latch flags and can
   capture the address and data. ECC codes and bit correction are omitted.

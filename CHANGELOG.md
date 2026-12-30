@@ -20,8 +20,8 @@ All crates in the workspace share one version and are released together.
   `--usb`, including input recording, replay and text assertions. The native
   web protocol and WASM bindings expose the cable, DTR and serial bytes.
 - STM32H743 and H753 now support RAMECC diagnostics and two software-driven
-  DAC channels with ADC loopback. Saved states for these chips and their
-  Nucleo boards now use schema 20.
+  DAC channels with ADC loopback, plus RTC backup registers.
+  Saved states for these chips and their Nucleo boards now use schema 21.
 
 - [Open a native workbench](docs/connecting.md#open-a-native-workbench) with
   `mimop serve` to load firmware and projects, switch boards, wire components

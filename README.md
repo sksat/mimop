@@ -93,6 +93,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
 | DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡](docs/mcus.md#stm32) | · | · |
 | RAMECC | · | · | · | · | · | · | · | [🟡](docs/mcus.md#stm32) | · | · |
+| RTC backup registers | · | · | · | ❌ | ❌ | ❌ | ❌ | [🟡](docs/mcus.md#stm32) | · | · |
 | DMA | · | [🟡](docs/mcus.md#rp2040) | [🟡](docs/mcus.md#rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | ❌ |
 | PIO | · | ✅ | ✅ | · | · | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ | · | · |

@@ -74,3 +74,43 @@ fn supply_latch_survives_system_resets_and_restore() {
         assert_eq!(s.cpu_read32(P + 4), Ok(0x6000));
     }
 }
+
+#[test]
+fn rtc_backup_domain() {
+    let mut s = program(&[0xe7fe]);
+    let gate = R + 0xf4;
+    let bkp = 0x5800_4050;
+    s.cpu_write32(gate, 1 << 16).unwrap();
+    s.cpu_write32(bkp, 9).unwrap();
+    assert_eq!(s.cpu_read32(bkp), Ok(0));
+    s.cpu_write32(P, 256).unwrap();
+    for i in 0..32 {
+        s.cpu_write32(bkp + i * 4, !i).unwrap();
+    }
+    s.reset().unwrap();
+    assert_eq!(s.cpu_read32(bkp), Ok(0));
+    s.cpu_write32(gate, 1 << 16).unwrap();
+    s.cpu_write32(R + 0x70, 1 << 16).unwrap();
+    let saved = s.save_state().unwrap();
+    s.cpu_write32(P, 256).unwrap();
+    s.cpu_write32(R + 0x70, 1 << 16).unwrap();
+    s.cpu_write32(bkp, 42).unwrap();
+    s.cpu_write32(R + 0x70, 0).unwrap();
+    for i in 0..32 {
+        assert_eq!(s.cpu_read32(bkp + i * 4), Ok(0));
+    }
+    s.restore_state(&saved).unwrap();
+    for i in 0..32 {
+        assert_eq!(s.cpu_read32(bkp + i * 4), Ok(!i));
+    }
+}
+
+#[test]
+fn rtc_only_backup_words() {
+    let mut b = bus();
+    w(&mut b, R + 0xf4, 1 << 16);
+    assert!(b.read16(&(), 0x58004050).is_err());
+    assert!(b.write8(&(), 0x58004050, 1).is_err());
+    assert!(b.write32(&(), 0x58004024, 0xca).is_err());
+    assert!(b.read32(&(), 0x58004000).is_err());
+}

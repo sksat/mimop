@@ -6,13 +6,13 @@ fn default_header_and_payload_hash() {
     let bytes = NucleoH743zi2System::new().save_state().unwrap();
     let header = peek_state_header(&bytes).unwrap();
     assert_eq!(header.id, "nucleo-h743zi2");
-    assert_eq!(header.schema_version, 20);
+    assert_eq!(header.schema_version, 21);
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "d8b02131e975bab4fe7bc8abbabd5ad9b0fdc68dbcf788f246244a5d990915b6",
+        hash, "b20d430d2eef3aae63c2cadc569bc4758f1dd03c2617abdbe7bff8e666f1fc2f",
         "payload layout changed; bump board schema before updating this hash"
     );
 }
@@ -33,7 +33,7 @@ fn rejects_schema_thirteen_before_decoding_payload() {
     assert!(matches!(
         NucleoH743zi2System::new().restore_state(&bytes),
         Err(StateError::SchemaMismatch {
-            expected: 20,
+            expected: 21,
             actual: 13
         })
     ));
@@ -47,7 +47,7 @@ fn rejects_other_part_atomically() {
     let second = b.save_state().unwrap();
     let header = peek_state_header(&second).unwrap();
     assert_eq!(header.id, "nucleo-h753zi");
-    assert_eq!(header.schema_version, 20);
+    assert_eq!(header.schema_version, 21);
     assert!(matches!(
         a.restore_state(&second),
         Err(mimop_core::state::StateError::IdMismatch { .. })

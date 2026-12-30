@@ -75,6 +75,7 @@ enum Target {
     Fmc,
     Rng,
     Dac,
+    RtcBackup,
     Ramecc(usize),
     QuadSpi,
     Security(u32),
@@ -143,6 +144,7 @@ pub struct Stm32h743Bus {
     pub(crate) iwdg: mimop_st_ip::iwdg::Iwdg,
     pub(crate) wwdg: mimop_st_ip::wwdg::Wwdg,
     pwr: Pwr,
+    backup: [u32; 32],
     pub(crate) power: PowerState,
     cccsr: u32,
     pub(crate) exticr: [u32; 4],
@@ -284,6 +286,7 @@ impl Stm32h743Bus {
             wwdg: mimop_st_ip::wwdg::Wwdg::new(mimop_st_ip::wwdg::H7),
             rcc,
             pwr: Pwr::default(),
+            backup: [0; 32],
             power: PowerState::Run,
             cccsr: 0,
             exticr: [0; 4],
@@ -760,6 +763,7 @@ impl Stm32h743Bus {
             }
             Target::Ramecc(i) => self.ramecc[i].read(offset),
             Target::Rng if self.rcc.rng_enabled() => self.rng.read(offset),
+            Target::RtcBackup if self.rtc_apb() => self.backup[(offset as usize - 0x50) / 4],
             Target::Rcc => self.rcc.read(offset).unwrap(),
             Target::Pwr => {
                 if offset == 0x24 {
@@ -911,10 +915,18 @@ impl Stm32h743Bus {
                 self.refresh_ramecc();
                 Ok(())
             }
+            // RM0433 §6.8 PWR_CR1.DBP protects writes independently of RTC_WPR.
+            Target::RtcBackup if self.rtc_apb() && self.pwr.backup_writable() => {
+                self.backup[(offset as usize - 0x50) / 4] = shifted;
+                Ok(())
+            }
             Target::Rcc => self
                 .rcc
                 .write(offset, shifted, lanes, self.pwr.backup_writable())
                 .and_then(|_| {
+                    if offset == crate::rcc::registers::BDCR && self.backup_reset() {
+                        self.backup.fill(0);
+                    }
                     self.sync_watchdogs(self.now);
                     self.refresh()
                 })
@@ -1009,6 +1021,13 @@ impl Stm32h743Bus {
         Ok(())
     }
 
+    // RM0433 §8.7. VSWRST holds the domain in reset even across SYSRESETREQ.
+    fn backup_reset(&self) -> bool {
+        self.rcc.read(crate::rcc::registers::BDCR).unwrap() & (1 << 16) != 0
+    }
+    fn rtc_apb(&self) -> bool {
+        self.rcc.link_enabled((crate::rcc::registers::APB4ENR, 16)) && !self.backup_reset()
+    }
     fn check_limits(&mut self) -> Result<(), &'static str> {
         let scale = self.pwr.vos();
         if let Err(reason) = self.rcc.check(scale) {

@@ -1933,7 +1933,7 @@ mem_loop と mpu_loop の改善は、周辺の address の判定 `check_peripher
 | SRAM4 (D3) | 0x3800_0000 | 64 KiB |
 | backup SRAM | 0x3880_0000 | 4 KiB |
 
-D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 20 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレーム、schema 12 で package、QUADSPI と attach した flash、schema 13 で flash の書き込みと消去の状態、schema 19 で RAMECC、schema 20 で DAC を加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
+D2 では 0x3002_0000 と 0x3004_0000 の境界をまたぐ非整列アクセス (CCR.UNALIGN_TRP = 0) と PT_LOAD を許す。保存形式は SoC・基板とも schema 21 とし、AXI GPV の設定、SYSCFG_PMCR、電源状態、WKUP の設定・フラグと前回の入力、MPU、PLL のラッチ、EXTI、TIM と未処理の DMA 要求、DMA1 / 2 と BDMA の転送位置・バッファ選択、MDMA の各 channel のレジスタと反復用のブロック長、DMAMUX1 / 2、LPUART1 の送受信状態と分周位相、FMC と RNG の状態、SPI / I2C の転送状態と attach した device を含める (schema 5 で SPI / I2C、schema 8 で動作条件の policy と警告、schema 10 で ETH の MAC・PHY・ケーブルと未配送のフレーム、schema 12 で package、QUADSPI と attach した flash、schema 13 で flash の書き込みと消去の状態、schema 19 で RAMECC、schema 20 で DAC、schema 21 で RTC のバックアップレジスタ を加えた)。D2 は従来どおり 128 / 128 / 32 KiB の 3 bank に分けて長さと内容を保存する。
 
 ITCM、DTCM と AHB peripheral port は常時有効とし、ITCMCR / DTCMCR / AHBPCR の EN を落とす書き込みで停止する。電源投入時の RAM の不定値と ECC 符号の計算は再現せず、初期値を 0 とする。backup SRAM も通常の RAM として扱い、DBP による保護や電源断時の保持条件はモデル化しない。system reset (SYSRESETREQ と NRST) では全 RAM の内容を保持し、0 で埋めるのは電源投入に当たる ELF の読み込み時だけである。RM0433 には system reset で RAM が消えるという記述も、保持されるという記述もない (§2.1.7 が述べるのは、reset で多くの block の clock が止まり、SRAM と TCM は例外だということだけである)。保持する根拠は firmware の側にある。Hubris の measurement handoff は DTCM に置いた回数を reset をまたいで数えるので、消すと起動しない。D-cache は模擬しないため、実機なら write-back 前の line として失われる AXI SRAM などへの書き込みも残る。
 
@@ -1993,6 +1993,10 @@ LSI と HSI48 は enable に ready が追従する。RCC_BDCR (§8.7) の書き�
 共有の TIM エンジンで上向き計数、PSC / UG、更新・比較割り込み、GPIO AF の出力比較・PWM と入力キャプチャを扱う。TIM2 / 5 は 32 bit、ほかは 16 bit。TIM6 / 7 は基本タイマ、TIM12 / 15 は 2 ch、TIM13 / 14 / 16 / 17 は 1 ch、ほかは外部 4 ch とする。TIM1 / 8 / 15〜17 は反復カウンタと BDTR を持ち、TIM8 の BRK / UP / TRG_COM はそれぞれ TIM12 / 13 / 14 と IRQ を共有する。TIM1 / 8 の内部比較 ch 5 / 6 は対象外。外部 break の有効化、相補出力、TIM12〜14 の DMA 要求、TRIG / COM、DMAR 経由の burst では停止する。
 
 **USART の RTS / CTS** (RM0433 §48.5.20): nCTS が high の間は次の frame を始めず、送信中の frame は最後まで送る。nCTS の変化で CTSIF が立つ。nRTS は受信レジスタ (FIFO mode では FIFO) が満杯の間 high になり、AF に選んだ pad を駆動する。nCTS に pad が割り当てられていなければ low とみなす (実機の値を確かめていない仮定)。nCTS のレベルは pad から求め直せるので保存しない。`usart_v2` を共有するほかの SoC は RTSE / CTSE で従来どおり停止する。
+
+**RTC バックアップレジスタ** (RM0433 PWR_CR1、RCC_APB4ENR、RCC_BDCR、RTC_BKPxR)
+
+BKP0R〜BKP31R は RTC の計時クロックに依存しない。RTCAPBEN が 0 の間は読み出し値を 0 とし、書き込みを無視する。DBP は書き込みだけを許可し、RTC_WPR の解除は不要である。システムリセットで内容を保持し、VSWRST で全語を消去する。ワード以外のアクセスと RTC の他のレジスタは strict で RTC 名と番地を示して停止する。
 
 **RAMECC** (RM0433 Rev 9 §§3.2〜3.4、Table 11、Table 147)
 
