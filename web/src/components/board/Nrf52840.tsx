@@ -1,3 +1,4 @@
+import { UsbSocket } from "./UsbSocket";
 import type { GpioSnapshot, LedRgb } from "../../session/protocol";
 import { BOARD_ART_BUTTONS } from "../../boards";
 import { BoardRenderer } from "./Renderer";
@@ -19,6 +20,7 @@ export function XiaoNrf({ ledRgb, gpio, input }: Props & { ledRgb?: LedRgb }) {
   const color = `rgb(${r ? 255 : 40},${g ? 255 : 40},${b ? 255 : 40})`;
   return <BoardRenderer ledOn={r || g || b} gpio={gpio} input={input} config={{
     ...xiaoPins, bottomPins: [], artId: "xiao-nrf52840", resetBox: [126, 41, 19, 37],
+    usbBox: [200, 1, 100, 96],
     svgRaw: xiao, ledLabel: "RGB LED",
     ledSvgTransform: svg => svg.replace('fill="#443d39"', `style="fill:${color};filter:drop-shadow(0 0 5px ${color})"`),
     pinLayout: {
@@ -41,6 +43,7 @@ export function NrfDk({ ledMask = 0, gpio, input }: Props & { ledMask?: number }
     leds={leds.map(i => <LedStatus key={i} label={`LED${i + 1}`} on={on(i)} color="#62eb64" />)}>
     {view => <svg viewBox={view ? "-26 -4 352 642" : "0 -4 300 642"} role="group" aria-label="nRF52840 DK board">
       <image href={dk} y={-4} width={300} height={642} />
+      <UsbSocket input={input} box={[4, 423, 34, 25]} angle={-90} />
       {switches.map(([action, x, y]) => <BoardButton key={action} action={action} input={input} box={[x-16, y-16, 32, 32]}><circle cx={x} cy={y} r={8} fill="#35353a" stroke="#787978" /></BoardButton>)}
       {leds.map(i => on(i) && <rect key={i} x={254 - 18 * (i >> 1)} y={521 + 29 * (i % 2)}
         width={8} height={8} fill="#75ff68" style={{ filter: "drop-shadow(0 0 5px #48ff39)" }} />)}

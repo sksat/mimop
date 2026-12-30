@@ -7,6 +7,7 @@ import svgRaw from "../../assets/board-blue-pill.svg?raw";
 const config: BoardConfig = {
   ...BLUE_PILL.pins,
   artId: "blue-pill",
+  usbBox: [200, 5, 70, 49],
   boardBadge: <div className="board-badge">{BLUE_PILL.boardName}</div>,
   resetBox: [145, 390, 46, 46],
   ledLabel: "PC13",

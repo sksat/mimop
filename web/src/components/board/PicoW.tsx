@@ -25,6 +25,7 @@ interface PicoWBoardProps {
 const PICO_W_CONFIG: BoardConfig = {
   svgRaw: picoWBoardSvgRaw,
   artId: "rp-pico-w",
+  usbBox: [360, 0, 130, 110],
   resetLabel: "RUN (reset)",
   ledLabel: "WL_GPIO0 LED",
   ledSvgTransform: picoLedTransform,

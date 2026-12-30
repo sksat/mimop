@@ -202,3 +202,21 @@ it("reserves RUN's place while board capabilities are pending", () => {
   expect(reset).toBeVisible();
   expect(reset).toBeDisabled();
 });
+
+it("operates the MCU socket only with USB capability and control", () => {
+  const onUsbCable = vi.fn();
+  const input = { enabled:true, driven:new Map(), onDrive:vi.fn(), onUsbCable,
+    caps:{...EMPTY_INPUT_CAPABILITIES, usb:true} };
+  const { rerender } = render(<PicoBoard ledOn={false} input={input} />);
+  const socket = screen.getByRole("button", { name:"Connect USB" });
+  fireEvent.keyDown(socket, { key:" " });
+  expect(onUsbCable).toHaveBeenCalledWith(true);
+  rerender(<PicoBoard ledOn={false} input={{...input, usbCable:true}} />);
+  fireEvent.click(screen.getByRole("button", { name:"Disconnect USB" }));
+  expect(onUsbCable).toHaveBeenLastCalledWith(false);
+  rerender(<PicoBoard ledOn={false} input={{...input, enabled:false}} />);
+  fireEvent.click(screen.getByRole("button", { name:"Connect USB" }));
+  expect(onUsbCable).toHaveBeenCalledTimes(2);
+  rerender(<PicoBoard ledOn={false} input={{...input, caps:EMPTY_INPUT_CAPABILITIES}} />);
+  expect(screen.queryByRole("button", { name:"Connect USB" })).toBeNull();
+});

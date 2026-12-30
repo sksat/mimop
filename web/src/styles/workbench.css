@@ -496,3 +496,15 @@ body {
   }
   .ethernet-activity { animation: ethernet-color 400ms; }
 }
+
+.usb-hint {
+  position: fixed;
+  transform: translateX(-50%);
+  z-index: 100;
+  pointer-events: none;
+  background: var(--text);
+  color: var(--panel);
+  padding: 5px 9px;
+  border-radius: var(--r);
+  font-size: 13px;
+}

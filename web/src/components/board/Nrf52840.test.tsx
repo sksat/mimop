@@ -33,3 +33,10 @@ it("routes the four momentary buttons, reset and upper GPIO bank", () => {
   fireEvent.click(container.querySelector('[data-gpio="47"]')!);
   expect(input.onOpen.mock.calls[0][0]).toBe(47);
 });
+
+it("targets only the side socket on a USB-capable DK", () => {
+  const input = { enabled:true, driven:new Map(), onDrive:vi.fn(), onUsbCable:vi.fn(),
+    caps:{...EMPTY_INPUT_CAPABILITIES,usb:true} };
+  const { getByRole } = render(<NrfDk input={input} />);
+  expect(getByRole("button", {name:"Connect USB"}).getAttribute("transform")).toContain("rotate(-90)");
+});

@@ -38,6 +38,7 @@ interface Pico2BoardProps {
 const PICO2_CONFIG: BoardConfig = {
   svgRaw: pico2BoardSvgRaw,
   artId: "rp-pico2",
+  usbBox: [360, 0, 130, 110],
   resetLabel: "RUN (reset)",
   ledLabel: "GPIO25 LED",
   ledSvgTransform: picoLedTransform,

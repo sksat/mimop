@@ -1,3 +1,4 @@
+import { UsbSocket } from "./UsbSocket";
 import type { CSSProperties } from "react";
 import type { GpioSnapshot } from "../../session/protocol";
 import { LedStatus } from "./BoardParts";
@@ -43,6 +44,8 @@ export function Nucleo144Board({ jack, id = "nucleo-h743zi2", ledMask = 0, gpio,
           style={{ "--pcb": "#f2f5fa", "--silk": "#1d3f86" } as CSSProperties} role="group" aria-label={`${board.boardName} board`}>
           <g transform={`translate(${LEFT} ${TOP}) scale(${SCALE})`}>
             <Nucleo144Art jack={jack} {...board} on={on} />
+            {/* UM2407 Rev 6, Fig. 6. Only USER USB reaches the MCU. */}
+            <UsbSocket input={input} box={[21, 134.9, 7.8, 6]} angle={180} />
             {morphoHeaders.map(([name, x, y]) => <Header key={name} x={x} y={y} cols={2} rows={connectors[name].length / 2} kind="pads" />)}
             {zioHeaders.map(([name, x, y]) => <Header key={name} x={x} y={y} cols={2} rows={connectors[name].length / 2} kind="female" />)}
             {morphoHeaders.map(([name, x, y]) => <Silk className="pin-silk" key={name} x={x + 1.27} y={y - 1.7}>{name}</Silk>)}

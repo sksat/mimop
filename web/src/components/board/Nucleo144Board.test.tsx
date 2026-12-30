@@ -65,3 +65,10 @@ it("shows analog voltages without exposing PF10 as digital GPIO", () => {
   fireEvent.click(screen.getByRole("button", { name: /Show morpho/i }));
   expect(container.querySelector('[data-pin-label="PF10"] .board-adc-badge')).toHaveTextContent("1.65 V");
 });
+
+it("targets USER USB at the lower edge and leaves ST-LINK inert", () => {
+  const input = { enabled:true, driven:new Map(), onDrive:vi.fn(), onUsbCable:vi.fn(),
+    caps:{usb:true,buttons:[],ethernet:true,reset:true,gpioDriveLo:0,gpioDriveHi:0,adcChannels:0,uartPorts:1} };
+  render(<Nucleo144Board input={input} />);
+  expect(screen.getByRole("button", {name:"Connect USB"}).getAttribute("transform")).toContain("rotate(180)");
+});

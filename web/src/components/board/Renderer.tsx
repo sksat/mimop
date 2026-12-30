@@ -1,3 +1,4 @@
+import { UsbSocket } from "./UsbSocket";
 import { ViewOptions } from "./ViewOptions";
 import { BoardButton, type SwitchBox } from "./BoardButton";
 import { useContext, useState, useMemo, useCallback } from "react";
@@ -50,6 +51,7 @@ export interface BoardConfig {
    */
   artId?: string;
   resetLabel?: string;
+  usbBox?: SwitchBox;
   resetBox?: SwitchBox;
   buttons?: { action: "R" | "B"; box: SwitchBox }[];
   ledLabel: string;
@@ -100,6 +102,9 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
           ? <div className="pico-board-svg">{config.art}</div>
           : <div className="pico-board-svg" dangerouslySetInnerHTML={{ __html: boardSvgHtml }} />}
 
+        {config.usbBox && input?.caps?.usb && <svg className="reset-overlay" viewBox={layout.viewBox}>
+          <UsbSocket input={input} box={config.usbBox} />
+        </svg>}
         {config.buttons && (
           <svg className="reset-overlay" viewBox={layout.viewBox}>
             {config.buttons.map(button => <BoardButton key={button.action} {...button} input={input} />)}

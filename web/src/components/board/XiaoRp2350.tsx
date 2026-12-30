@@ -60,6 +60,7 @@ function xiaoUserLedTransform(svg: string): string {
 const XIAO_RP2350_CONFIG: BoardConfig = {
   svgRaw: xiaoRp2350SvgRaw,
   artId: "xiao-rp2350",
+  usbBox: [200, 1, 100, 96],
   ledLabel: "User LED (GP25)",
   ledSvgTransform: xiaoUserLedTransform,
   pinLayout: {

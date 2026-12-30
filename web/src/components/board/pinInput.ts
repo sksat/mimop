@@ -17,6 +17,8 @@ export interface BoardInputProps {
   onOpen?: (pin: number, label: string, anchor: SVGGElement) => void;
   onDrive: (pin: number, level: DriveLevel) => void;
   caps?: InputCapabilities;
+  usbCable?: boolean;
+  onUsbCable?: (plugged: boolean) => void;
   onReset?: () => void;
   onButton?: (name: string, pressed: boolean) => void;
 }

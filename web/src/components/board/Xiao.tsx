@@ -15,6 +15,7 @@ interface XiaoBoardProps {
 const XIAO_CONFIG: BoardConfig = {
   svgRaw: xiaoSvgRaw,
   artId: "xiao-rp2040",
+  usbBox: [200, 1, 100, 96],
   resetBox: [130, 230, 40, 28],
   ledLabel: "RGB LED",
   pinLayout: {
