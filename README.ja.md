@@ -94,7 +94,7 @@ Hello from mimop!
 | Ethernet | · | · | · | · | · | · | · | ✅ | · | · |
 | Flash controller | ✅ | 🟡 | 🟡 | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | ❌ | ❌ |
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
-| Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ | ❌ |
+| Deep sleep | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ | ❌ |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
 | GDB | ❌ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
@@ -106,7 +106,7 @@ Hello from mimop!
 
 probe-rs 自体が AVR に対応していません。
 
-Deep sleep は、クロックや電源を止める省電力モードです (STM32 の Stop や Standby など)。
+Deep sleep は、クロックや電源を止める省電力モードです (STM32 の Stop や Standby、RP2040 の DORMANT など)。
 
 MCU ごとの制限の詳細は [MCU support](docs/mcu.md) を参照してください。
 

@@ -104,7 +104,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | Ethernet | · | · | · | · | · | · | · | ✅ | · | · |
 | Flash controller | ✅ | 🟡 | 🟡 | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | ❌ | ❌ |
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
-| Deep sleep | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ | ❌ |
+| Deep sleep | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | 🟡 | 🟡 | ❌ | ❌ |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | ❌ | ❌ |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
 | GDB | ❌ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
@@ -117,7 +117,7 @@ For pinouts, LEDs, buttons and serial ports, see
 probe-rs itself does not support AVR.
 
 Deep sleep means the modes that stop clocks or power, such as Stop and Standby on
-the STM32.
+the STM32 and DORMANT on the RP2040.
 
 For what exactly is missing in each MCU, see
 [MCU support](https://github.com/sksat/mimop/blob/main/docs/mcu.md).

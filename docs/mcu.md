@@ -37,7 +37,8 @@ clocks or power depend on the MCU:
 | STM32 H743 / H753 | Stop and Standby |
 | STM32 L476 | Stop 0, 1 and 2, with wake-up from pins and UARTs. Standby only while the IWDG runs. No Shutdown |
 | Other STM32 | Halts the emulator |
-| RP2040, RP2350 | The dormant state does not stop the clocks |
+| RP2040 | SLEEP with `SLEEP_EN` clock gates, and DORMANT. See [below](#deep-sleep-on-the-rp2040-and-rp2350) |
+| RP2350 | DORMANT on the Arm cores. No POWMAN power states |
 | ATmega328P | `SLEEP` does nothing |
 
 ## RP2040 and RP2350
@@ -107,7 +108,8 @@ input is disabled.
 RP2040 and GPIO0–47 on the RP2350, and an output can trigger its own interrupt. On the
 RP2350, `GPIO_NSMASK` selects the Secure or Non-secure interrupt line. Clear stale edges
 before enabling a pin, as the Pico SDK and Embassy do: edges are not tracked while no
-interrupt is enabled. The `DORMANT_WAKE` registers exist but do not wake the chip.
+interrupt is enabled. The `DORMANT_WAKE`
+mask of each bank selects wake events independently of the interrupt enables.
 
 **QSPI pins.** They work as GPIO pins too, with their own interrupt `IO_IRQ_QSPI`. The
 Pico SDK has no function for it, so use the registers in `io_qspi_hw`. The BOOTSEL
@@ -179,6 +181,29 @@ The sticky options of PIO have no effect.
 | `SECCFG_CHx`, `SECCFG_IRQx`, `SECCFG_MISC` | ❌ |
 
 DMA counts as a Secure privileged master.
+
+### Deep sleep on the RP2040 and RP2350
+
+| | RP2040 | RP2350 |
+|---|:-:|:-:|
+| SLEEP: `SLEEP_EN` gates while both cores sleep | ✅ | ❌ |
+| DORMANT: XOSC or ROSC stops, a GPIO or QSPI pin wakes the chip | ✅ | ✅ |
+| Wake-up by the RTC (RP2040) or the AON timer (RP2350) | 🟡 | ❌ |
+| POWMAN power states | · | ❌ |
+
+- **SLEEP** starts when `SLEEPDEEP` is set, both cores sleep and the DMA is idle. A core
+  that was never launched counts as asleep. The gates cover TIMER, PWM, PIO, DMA, ADC,
+  UART and RTC. UART input that arrives while the clock is stopped is lost. On the
+  RP2350, `SLEEPDEEP` is an ordinary sleep.
+- **DORMANT** ends with an edge or level selected in `DORMANT_WAKE`, and execution goes on
+  after the oscillator has restarted. The watchdog stands still meanwhile, and a debugger
+  cannot wake the chip.
+- **RTC wake-up** from DORMANT needs an external clock on `CLK_GPIN0` or `CLK_GPIN1`. Its
+  frequency can be set only from Rust, with `Rp2040System::set_gpin_hz`.
+
+When nothing inside the chip can wake it, the run goes on to its timeout and reports that
+it waits for external input. Change a pin with a scenario, `--input`, the browser or
+`mimop serve`.
 
 ### Other peripherals
 
