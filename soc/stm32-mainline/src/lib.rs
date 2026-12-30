@@ -41,3 +41,4 @@ pub trait MainlineChip: 'static {
     /// Whether the MPU window reads as zero and ignores writes.
     const MPU_RAZ_WI: bool;
 }
+mod bmp;
