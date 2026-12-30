@@ -125,6 +125,8 @@ class FirmwareTest(unittest.TestCase):
                     "nucleo-h743zi2", "nucleo-l476rg", "rp2040", "ch32x035", "nrf52840-dk",
                 })
                 self.assertIn("Embassy project contributors", text)
+                self.assertIn("2026 Takumi Sueda", text)
+                self.assertIn("2024-2025 haoict", text)
                 self.assertIn("GCC Runtime Library Exception", text)
                 self.assertIn("Mozilla Public License", text)
 

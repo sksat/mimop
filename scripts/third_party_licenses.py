@@ -214,6 +214,13 @@ def firmware_notices(sdk: pathlib.Path, cache: pathlib.Path | None = None) -> st
         out.extend([RULE, str(label), required_text(path)])
 
     notices = required_text(REPO / "THIRD_PARTY_NOTICES.md")
+    game = re.search(r"```text\n(DMA Pico game console.*?)\n```", notices, re.S)
+    if not game:
+        raise LicenseError("missing GamePico notice in THIRD_PARTY_NOTICES.md")
+    pico = re.search(r"```\n(Copyright 2020 \(c\) 2020 Raspberry Pi .*?)\n```", notices, re.S)
+    if not pico:
+        raise LicenseError("missing pico-sdk notice in THIRD_PARTY_NOTICES.md")
+    out.extend([RULE, game[1], "pico-sdk (BSD-3-Clause)", pico[1]])
     example = re.search(r"```text\n(Copyright \(c\) Embassy project contributors.*?)\n```", notices, re.S)
     if not example:
         raise LicenseError("missing Embassy MIT notice in THIRD_PARTY_NOTICES.md")

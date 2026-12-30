@@ -183,6 +183,43 @@ WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWIS
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## DMA Pico game console
+
+The optional [dma-cpu GamePico sample](https://github.com/puhitaku/dma-cpu/tree/873148b9877ff22b748da2ac612b79099aa008f2)
+uses dma-cpu and the SimpleTerminal 8×8 font from
+`target/xv6/dma/kfbfont.h` (MIT/X Consortium). It links the Raspberry Pi
+pico-sdk (BSD-3-Clause, see below) and libgcc under the GCC Runtime Library
+Exception 3.1.
+
+```text
+DMA Pico game console
+MIT License
+
+Copyright (c) 2026 Takumi Sueda
+SimpleTerminal font
+© 2024-2025 haoict, © 2009-2012 Aurélien APTEL,
+© 2012 Roberto E. Vargas Caballero, © 2012 Christoph Lohmann,
+© 2009 Anselm R Garbe
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Raspberry Pi pico-sdk (BSD-3-Clause)
 
 `third_party/pico-sdk/` is a git submodule of

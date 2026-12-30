@@ -146,7 +146,22 @@ function zephyr(board, target, philosophers = false) {
   };
 }
 
+const dmaCommit = "873148b9877ff22b748da2ac612b79099aa008f2";
 const catalog = [
+  {
+    id: "dma-cpu-gamepico",
+    boards: ["pico"],
+    title: "DMA Pico game console",
+    description: "Run the dma-cpu game menu on SPI0 (mode 3). Focus the controls for arrows and WASD. RP2040 pull-ups, WS2811 lights and I2S audio are unavailable.",
+    devices: ["st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21"],
+    controls: [
+      "joystick,up=GP3,down=GP4,left=GP2,right=GP5,press=GP6,name=A",
+      "joystick,up=GP8,down=GP9,left=GP7,right=GP10,press=GP11,name=B",
+    ],
+    source: [`https://github.com/puhitaku/dma-cpu/tree/${dmaCommit}`, "third_party/pico-sdk/"],
+    license: "MIT AND BSD-3-Clause",
+    recipe: "gamepico",
+  },
   {
     id: "xiao-ch32x035-blink-uart",
     boards: ["xiao-ch32x035"],
@@ -389,6 +404,32 @@ function buildEmbassy({ id, dir, target, bin, profile = "release" }) {
   return path.join(sampleTarget, target, profile, bin);
 }
 
+// Use the upstream committed LLVM IR to avoid a dependency on the host
+// clang version. Extract the exact commit without modifying the checkout.
+function buildGamePico() {
+  const repo = process.env.DMA_CPU_REPO || path.join(root, "third_party/dma-cpu");
+  const sdk = path.join(root, "third_party/pico-sdk");
+  const tools = ["go", "git", "tar", "cmake", "ninja", "arm-none-eabi-g++"];
+  const absent = tools.filter(tool => spawnSync(tool, [tool === "go" ? "version" : "--version"]).status !== 0);
+  if (absent.length || !existsSync(path.join(sdk, "pico_sdk_init.cmake")) || !existsSync(repo)) {
+    console.warn(`Skipping GamePico. Requires DMA_CPU_REPO, pico-sdk and ${tools.join(", ")}.`);
+    return;
+  }
+  const archive = path.join(temp, "dma-cpu.tar");
+  run("git", ["-C", repo, "archive", "-o", archive, dmaCommit, "host", "target", "go.mod", "examples"]);
+  run("tar", ["-xf", archive, "-C", temp]);
+  const options = { cwd: temp, env: {
+    ...process.env, PICO_SDK_PATH: sdk, GOTOOLCHAIN: "local", GOPROXY: "off",
+    CFLAGS: `-ffile-prefix-map=${sdk}=pico-sdk -ffile-prefix-map=${temp}=.`,
+  }};
+  run("go", ["run", "./host/cmd/dmxgen", "-board", "gamepico", "-o", "target/firmware/generated/images.h"], options);
+  run("cmake", ["-S", "target/firmware", "-B", "build", "-G", "Ninja",
+    "-DPICO_BOARD=pico", "-DHIL_BOARD=gamepico", "-DHIL_DEV_TESTS=OFF",
+    "-DHIL_GAME_BLOBS=ON", "-DPICO_NO_PICOTOOL=1"], options);
+  run("ninja", ["-j4", "-C", "build"], options);
+  return path.join(temp, "build/dma_hil.elf");
+}
+
 function buildZephyr({ id, target, app }) {
   // Use the kernel timer on H743 because DWT lock registers are not modelled.
   const options = target === "nucleo_h743zi" ? ["-DCONFIG_THREAD_RUNTIME_STATS_USE_TIMING_FUNCTIONS=n"] : [];
@@ -494,8 +535,8 @@ try {
       run("cargo", ["build", "-j4", "--locked", "--offline", "--target", arch,
         "--target-dir", path.join(root, "target"), "--bin", "xiao"], { cwd: path.dirname(src[0]) });
       image = path.join(root, "target", arch, "debug", "xiao");
-    } else if (recipe === "embassy" || recipe === "zephyr") {
-      image = recipe === "embassy" ? buildEmbassy(item) : buildZephyr(item);
+    } else if (recipe === "embassy" || recipe === "zephyr" || recipe === "gamepico") {
+      image = recipe === "gamepico" ? buildGamePico() : recipe === "embassy" ? buildEmbassy(item) : buildZephyr(item);
       if (!image) {
         await rm(published, { force: true });
         continue;
@@ -571,7 +612,11 @@ try {
       throw Error(`${id}.elf has no nonempty PT_LOAD segment`);
     }
     await copyFile(elf, published);
+    if (item.scenario) await copyFile(path.join(root, scenario, item.scenario), path.join(output, item.scenario));
     samples.push({
+      devices: item.devices,
+      controls: item.controls,
+      scenario: item.scenario,
       id,
       boards,
       title,
