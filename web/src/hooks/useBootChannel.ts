@@ -28,6 +28,8 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
   const pendingChange = useRef<WorkerCommand | null>(null);
   const pendingForRestore = useRef(false);
   const syncRestored = useRef(false);
+  // The worker refuses settings that arrive before its init command.
+  const queued = useRef<WorkerCommand | null>(null);
 
   const clearReady = useCallback(() => setBootConfigReady(false), []);
   const clearWarnings = useCallback(() => setMmioWarnings([]), []);
@@ -49,6 +51,13 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
     }
   };
 
+  const sendQueued = () => {
+    const command = queued.current;
+    queued.current = null;
+    if (command) send(command);
+    return !!command;
+  };
+
   /** Returns true if the acknowledged change requires a firmware reload. */
   const acceptConfig = (event: BootEvent, firmwareLoaded: boolean): boolean => {
     const initial = awaitingInitial.current;
@@ -61,6 +70,7 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
     if (pendingChange.current?.type === "set_bus_devices") setAcceptedDeviceSpecs({ requested: pendingChange.current.specs, canonical: event.config.devices });
     setDeviceError(null);
     let reload = false;
+    if (replayRemaining.current === 0 && sendQueued()) return false;
     if (pendingChange.current && !initial && replayRemaining.current === 0) {
       if (pendingChange.current.type === "set_bus_devices") setBus(previous => ({ ...previous, devices: [] }));
       pendingChange.current = null;
@@ -81,11 +91,13 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
 
   const acceptError = (message?: string) => {
     if (pendingChange.current?.type === "set_bus_devices" && message) setDeviceError({ message, specs: pendingChange.current.specs });
-    if (replayRemaining.current > 0 && !pendingChange.current) {
+    if (replayRemaining.current > 0 && (!pendingChange.current || queued.current)) {
       replayRemaining.current = 0;
       setBootConfigReady(true);
+      if (sendQueued()) return;
     }
     if (pendingChange.current) {
+      queued.current = null;
       pendingChange.current = null;
       setBootSettingBusy(false);
       pendingBytes.current = undefined;
@@ -99,7 +111,8 @@ export function useBootChannel(send: (command: WorkerCommand) => void, session: 
     pendingForRestore.current = command.type === "set_boot_rom" && !!command.forRestore;
     setBootSettingBusy(true);
     pendingBytes.current = bytes;
-    send(command);
+    if (awaitingInitial.current || replayRemaining.current > 0) queued.current = command;
+    else send(command);
     return true;
   }, [send]);
 

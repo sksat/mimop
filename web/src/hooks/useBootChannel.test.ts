@@ -39,6 +39,27 @@ describe("useBootChannel", () => {
     expect(result.current.bootSettingBusy).toBe(false);
     act(() => { expect(result.current.clearBootRom(true)).toBe(true); });
   });
+  it("holds a change until the worker accepted its initial settings", () => {
+    const event = (mmio: "strict" | "lenient", bootRom: typeof info | null = null) => ({ type: "boot_config" as const, config: { mmio, devices: [], bootRom }, live: direct });
+    for (const failReplay of [false, true]) {
+      const send = vi.fn();
+      const bytes = new Uint8Array([1]);
+      const session = { current: { speed: 1, setSpeed: vi.fn(), devices: [], mmio: "lenient", rom: null, apply: vi.fn() } as BootSession };
+      const { result, unmount } = renderHook(() => useBootChannel(send, session));
+      act(() => { expect(result.current.setBootRom(bytes, true)).toBe(true); });
+      expect(result.current.bootSettingBusy).toBe(true);
+      act(() => result.current.init("pico"));
+      act(() => { result.current.acceptConfig(event("strict"), false); });
+      expect(send).not.toHaveBeenCalledWith({ type: "set_boot_rom", data: bytes });
+      act(() => { if (failReplay) result.current.acceptError("no"); else result.current.acceptConfig(event("lenient"), false); });
+      expect(send).toHaveBeenLastCalledWith({ type: "set_boot_rom", data: bytes });
+      expect(result.current.bootSettingBusy).toBe(true);
+      act(() => { result.current.acceptConfig(event("strict", info), false); });
+      expect(result.current.bootSettingBusy).toBe(false);
+      expect(session.current.apply).toHaveBeenLastCalledWith(expect.anything(), bytes);
+      unmount();
+    }
+  });
   it("does not ask for a reload after a ROM picked for a restore", () => {
     const send = vi.fn();
     const { result } = renderHook(() => useBootChannel(send, { current: undefined }));
