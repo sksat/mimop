@@ -4,21 +4,34 @@ const RADIO: u32 = 0x40001000;
 const CCM_AAR: u32 = 0x4000f000;
 const COMPARE0: u32 = TIMER[0] + EVENTS_COMPARE;
 const RTC_COMPARE0: u32 = RTC[0] + EVENTS_COMPARE;
-const ADDRESS: u32 = RADIO + 0x104;
+const RADIO_TXEN: u32 = RADIO;
+const RADIO_RXEN: u32 = RADIO + 4;
+const RADIO_DISABLE: u32 = RADIO + 0x10;
+const RADIO_READY: u32 = RADIO + 0x100;
+const RADIO_ADDRESS: u32 = RADIO + 0x104;
+const RADIO_END: u32 = RADIO + 0x10c;
+const RADIO_BCMATCH: u32 = RADIO + 0x128;
+const AAR_START: u32 = CCM_AAR;
+const CCM_KSGEN: u32 = CCM_AAR;
+const CCM_CRYPT: u32 = CCM_AAR + 4;
+const TIMER_CAPTURE1: u32 = TIMER[0] + 0x44;
+const TIMER_CAPTURE2: u32 = TIMER[0] + 0x48;
+const TIMER_CLEAR: u32 = TIMER[0] + 12;
+const MAX_TASKS: usize = 4096;
 // Provisional routes, see DESIGN.md.
 const FIXED: [[u32; 2]; 12] = [
-    [COMPARE0, RADIO],
-    [COMPARE0, RADIO + 4],
-    [COMPARE0 + 4, RADIO + 0x10],
-    [RADIO + 0x128, CCM_AAR],
-    [RADIO + 0x100, CCM_AAR],
-    [ADDRESS, CCM_AAR + 4],
-    [ADDRESS, TIMER[0] + 0x44],
-    [RADIO + 0x10c, TIMER[0] + 0x48],
-    [RTC_COMPARE0, RADIO],
-    [RTC_COMPARE0, RADIO + 4],
+    [COMPARE0, RADIO_TXEN],
+    [COMPARE0, RADIO_RXEN],
+    [COMPARE0 + 4, RADIO_DISABLE],
+    [RADIO_BCMATCH, AAR_START],
+    [RADIO_READY, CCM_KSGEN],
+    [RADIO_ADDRESS, CCM_CRYPT],
+    [RADIO_ADDRESS, TIMER_CAPTURE1],
+    [RADIO_END, TIMER_CAPTURE2],
+    [RTC_COMPARE0, RADIO_TXEN],
+    [RTC_COMPARE0, RADIO_RXEN],
     [RTC_COMPARE0, TIMER[0]],
-    [RTC_COMPARE0, TIMER[0] + 12],
+    [RTC_COMPARE0, TIMER_CLEAR],
 ];
 pub(super) fn channels(i: usize) -> usize {
     if i < 3 { 4 } else { 6 }
@@ -136,7 +149,7 @@ impl Bus {
             }
             for task in tasks {
                 count += 1;
-                if count > 4096 {
+                if count > MAX_TASKS {
                     self.failure = Some(format!(
                         "PPI task/event loop at {} {task:#010x}",
                         name(task)

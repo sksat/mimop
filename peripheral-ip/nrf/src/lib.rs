@@ -76,15 +76,22 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
     proptest! {
-    #[test]
-    fn split(a in 0..1_000_000_000_000u64,b in 0..1_000_000_000_000u64){
-    let mut one=Phase::default();
-    let mut two=one;
-    let n=one.advance(a+b,15625);
-    prop_assert_eq!(n,two.advance(a,15625)+two.advance(b,15625));
-    prop_assert_eq!(one,two);
-    prop_assert_eq!(n,(a+b)*32768/64_000_000);
-    }
+        #[test]
+        fn split(a in 0..1_000_000_000_000u64, b in 0..1_000_000_000_000u64, div in 0..16u32) {
+            for period in [15625, 32 << div] {
+                let mut one = Phase::default();
+                let mut two = one;
+                let n = one.advance(a + b, period);
+                prop_assert_eq!(n, two.advance(a, period) + two.advance(b, period));
+                prop_assert_eq!(one, two);
+                let expected = if period == 15625 {
+                    (a + b) * 32768 / 64_000_000
+                } else {
+                    (a + b) / (4 << div)
+                };
+                prop_assert_eq!(n, expected);
+            }
+        }
     }
     #[test]
     fn long_run() {

@@ -5,6 +5,10 @@ const TASKS_CLR: u32 = 0x60;
 const CONFIG: u32 = 0x510;
 const EVENTS_IN: u32 = 0x100;
 const EVENTS_PORT: u32 = 0x17c;
+const MODE: u32 = 3;
+const LO_TO_HI: u32 = 1;
+const HI_TO_LO: u32 = 2;
+const TOGGLE: u32 = 3;
 const EVENT: u32 = 1;
 const TASK: u32 = 3;
 const OUTINIT: u32 = 1 << 20;
@@ -29,7 +33,7 @@ impl Gpiote {
     pub fn outputs(&self) -> (u64, u64) {
         let (mut mask, mut level) = (0, 0);
         for (i, &c) in self.config.iter().enumerate() {
-            if c & 3 == TASK {
+            if c & MODE == TASK {
                 mask |= pin(c);
                 if self.high & (1 << i) != 0 {
                     level |= pin(c)
@@ -41,8 +45,12 @@ impl Gpiote {
     pub fn edges(&mut self, old: u64, new: u64, port: bool) -> u32 {
         let mut flags = u32::from(port) << 31;
         for (i, &c) in self.config.iter().enumerate() {
-            if c & 3 == EVENT && (old ^ new) & pin(c) != 0 {
-                let edge = if new & pin(c) != 0 { 1 } else { 2 };
+            if c & MODE == EVENT && (old ^ new) & pin(c) != 0 {
+                let edge = if new & pin(c) != 0 {
+                    LO_TO_HI
+                } else {
+                    HI_TO_LO
+                };
                 if polarity(c) & edge != 0 {
                     flags |= 1 << i
                 }
@@ -54,7 +62,7 @@ impl Gpiote {
     pub fn access(&mut self, o: u32, w: Option<u32>) -> Option<u32> {
         if let Some(i) = index(o, CONFIG, 8) {
             if let Some(c) = w {
-                if c & 3 != 0 && pin(c) >= 1 << 48 {
+                if c & MODE != 0 && pin(c) >= 1 << 48 {
                     return None;
                 }
                 self.config[i] = c;
@@ -69,11 +77,11 @@ impl Gpiote {
         for (base, op) in [(TASKS_OUT, 0), (TASKS_SET, 1), (TASKS_CLR, 2)] {
             if let Some(i) = index(o, base, 8) {
                 let c = self.config[i];
-                if w == Some(1) && c & 3 == TASK {
+                if w == Some(1) && c & MODE == TASK {
                     match if op == 0 { polarity(c) } else { op } {
-                        1 => self.high |= 1 << i,
-                        2 => self.high &= !(1 << i),
-                        3 => self.high ^= 1 << i,
+                        LO_TO_HI => self.high |= 1 << i,
+                        HI_TO_LO => self.high &= !(1 << i),
+                        TOGGLE => self.high ^= 1 << i,
                         _ => {}
                     }
                 }

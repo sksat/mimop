@@ -10,6 +10,12 @@ const LATCH: u32 = 0x520;
 const DETECTMODE: u32 = 0x524;
 const PIN_CNF: u32 = 0x700;
 const INPUT_DISCONNECT: u32 = 2;
+const PULL: u32 = 3 << 2;
+const PULL_UP: u32 = 3 << 2;
+const DRIVE: u32 = 7 << 8;
+const SENSE: u32 = 3 << 16;
+const SENSE_HIGH: u32 = 2 << 16;
+const SENSE_LOW: u32 = 3 << 16;
 #[derive(Serialize, Deserialize)]
 pub struct Port {
     pub out: u32,
@@ -70,7 +76,7 @@ impl Port {
             _ => {
                 let i = index(o, PIN_CNF, count)?;
                 if let Some(config) = w {
-                    self.cnf[i] = config & 0x3070e;
+                    self.cnf[i] = config & (INPUT_DISCONNECT | PULL | DRIVE | SENSE);
                     self.dir = (self.dir & !(1 << i)) | ((config & 1) << i)
                 }
                 Some(self.cnf[i] | ((self.dir >> i) & 1))
@@ -99,7 +105,7 @@ impl Port {
             } else if drive & bit != 0 {
                 levels & bit != 0
             } else {
-                pullups & bit != 0 || c & 12 == 12
+                pullups & bit != 0 || c & PULL == PULL_UP
             };
             if level {
                 pads |= bit
@@ -108,7 +114,7 @@ impl Port {
                 if level {
                     self.input |= bit
                 }
-                if (c >> 16) == if level { 2 } else { 3 } {
+                if c & SENSE == if level { SENSE_HIGH } else { SENSE_LOW } {
                     sense |= bit
                 }
             }

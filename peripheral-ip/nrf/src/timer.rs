@@ -7,7 +7,7 @@ const MODE: u32 = 0x504;
 const BITMODE: u32 = 0x508;
 const PRESCALER: u32 = 0x510;
 const STOP_SHIFT: u32 = 8;
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Timer {
     running: bool,
     mode: u32,
@@ -18,6 +18,21 @@ pub struct Timer {
     cc: [u32; 6],
     shorts: u32,
     pub events: Events,
+}
+impl Default for Timer {
+    fn default() -> Self {
+        Self {
+            running: false,
+            mode: 0,
+            bits: 0,
+            prescaler: 4,
+            counter: 0,
+            phase: Phase::default(),
+            cc: [0; 6],
+            shorts: 0,
+            events: Events::default(),
+        }
+    }
 }
 impl Timer {
     fn mask(&self) -> u32 {

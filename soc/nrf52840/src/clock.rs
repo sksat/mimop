@@ -12,7 +12,7 @@ const LFCLKSRCCOPY: u32 = 0x41c;
 const LFCLKSRC: u32 = 0x518;
 const STATE: u32 = 1 << 16;
 const DCDCEN: u32 = 0x578;
-const DCDCEN0: u32 = 0x57c;
+const DCDCEN0: u32 = 0x580;
 const APPROTECT_DISABLE: u32 = 0x558;
 #[derive(Default, Serialize, Deserialize)]
 pub struct Clock {
