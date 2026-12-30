@@ -6,7 +6,7 @@ impl Rp2040System {
     }
 
     // RP2040 §2.5.2–3. Each grant can rewrite the next one. Only memory
-    // and channel registers are local, so DREQ cannot change between a
+    // and channel or sniffer writes are local, so DREQ cannot change between a
     // refused grant and the next peripheral deadline. Leave pacing timers
     // to step_one: their pulses can arrive before that deadline.
     pub(super) fn run_sleeping_dma(&mut self, end: Tick) {
@@ -25,10 +25,14 @@ impl Rp2040System {
                 break;
             };
             let (src, dst) = (t.read_addr, t.write_addr);
-            let channel_write = dst.wrapping_sub(0x5000_0000) < 0x300;
+            // RP2040 §2.1.2, §2.5.5.2. Atomic aliases of SNIFF_DATA
+            // modify only the accumulator. Timer and IRQ writes still escape.
+            let (kind, reg) = WriteKind::from_apb_address(dst);
+            let offset = reg.wrapping_sub(0x5000_0000);
+            let controller_write = offset < 0x300 || offset == 0x438;
             if t.data_size != 4
                 || (src | dst) & 3 != 0
-                || !(channel_write || dst.wrapping_sub(0x2000_0000) < 264 * 1024)
+                || !(controller_write || dst.wrapping_sub(0x2000_0000) < 264 * 1024)
             {
                 break;
             }
@@ -42,14 +46,10 @@ impl Rp2040System {
             let value = self.dma.process_data(ch, value);
             // RP2350 §12.6.1 contrasts RP2040's early completion. A trigger
             // must see the grant retired, even if it targets its own channel.
-            if channel_write {
+            if controller_write {
                 self.dma.commit_transfer(ch);
-                self.dma.write_reg_at(
-                    dst - 0x5000_0000,
-                    value,
-                    WriteKind::Normal,
-                    self.current_tick,
-                );
+                self.dma
+                    .write_reg_at(offset, value, kind, self.current_tick);
             } else {
                 self.bus
                     .write32(&MasterId::Dma, dst, value)

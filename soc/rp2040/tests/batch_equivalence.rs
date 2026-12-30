@@ -7017,3 +7017,28 @@ fn dma_control_flash_with_pad_override() {
     assert_eq!(s.bus.sram().read32(0x2002_0000), Some(0x1234_5678));
     assert_eq!(s.batched_ticks(), 12);
 }
+
+#[test]
+fn dma_control_sniffer_aliases() {
+    // RP2040 §2.1.2 and §2.5.5.2. SNIFF_DATA is both an accumulator
+    // and a writable operand for the next control block.
+    for (alias, expected) in [(0, 0x3c), (1, 0x96), (2, 0xbe), (3, 0x82)] {
+        let mut s = dual(&[0xbf20], &[0xbf20], |_| {});
+        s.step_one();
+        s.dma.write_reg(0x438, 0xaa, WriteKind::Normal);
+        s.bus.sram_mut().write32(0x2001_0000, 0x3c);
+        dma_channel(
+            &mut s,
+            0,
+            0x2001_0000,
+            0x5000_0438 + alias * 0x1000,
+            3,
+            2,
+            63,
+            0,
+        );
+        let s = control_slices(s, &[3]);
+        assert_eq!(s.dma.read_reg(0x438), expected);
+        assert_eq!(s.batch_exits(), 0);
+    }
+}
