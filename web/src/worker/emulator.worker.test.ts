@@ -389,6 +389,31 @@ describe("recorded board inputs", () => {
     expect(applied()).toEqual([]);
   });
 
+  it("holds a click made on a slow run until the firmware had time to poll it", () => {
+    vi.useFakeTimers();
+    try {
+      const events: WorkerEvent[] = [];
+      let tick = 0;
+      const bridge = createMockBridge({ current_tick: vi.fn(() => tick), run_slice: vi.fn(() => (tick += 1_000_000)) });
+      const handle = createHandler((event) => events.push(event), () => bridge as unknown as ScenarioBridgeLike);
+      handle({ type: "init", board: "pico" });
+      handle({ type: "load_elf", data: new Uint8Array([1]) });
+      handle({ type: "set_speed", target: 1 });
+      handle({ type: "run" });
+      const pressed = tick;
+      for (const level of ["low", "release"] as const) handle({ type: "board_input", action: { kind: "gpio", pin: 3, level } });
+      expect(bridge.drive_gpio.mock.calls).toEqual([[3, 0]]);
+      for (let i = 0; i < 1000 && bridge.drive_gpio.mock.calls.length < 2; i++) vi.advanceTimersByTime(10);
+      expect(bridge.drive_gpio.mock.calls).toEqual([[3, 0], [3, -1]]);
+      const applied = events.flatMap((event) => event.type === "input_applied" ? [event.entry.tick] : []);
+      expect(applied[0]).toBe(pressed);
+      expect(applied[1] - applied[0]).toBeGreaterThanOrEqual(0.05 * 125_000_000);
+      handle({ type: "pause" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("applies valid ADC input and rejects invalid and unavailable input", () => {
     const events: WorkerEvent[] = [];
     const bridge = createMockBridge({ input_capabilities_json: vi.fn(() => '{"gpioDriveLo":7,"gpioDriveHi":0,"buttons":[],"adcChannels":5,"uartPorts":0,"reset":true}') });

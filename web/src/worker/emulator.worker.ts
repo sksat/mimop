@@ -1,5 +1,6 @@
 import { parseBusDevices } from "../devices/busDevices";
 import type { BoardInputAction, GpioSnapshot, WorkerCommand, WorkerEvent, SpeedTarget } from "./protocol";
+import { createPressQueue, MIN_PRESS_SECONDS } from "./presses";
 import { uartPortsForBoard } from "../boards";
 import { createScenarioSession } from "./scenarioSession";
 import { Pacer } from "./speed-control";
@@ -254,6 +255,13 @@ export function createHandler(
   let firmwareLoaded = false;
   // Inputs made by hand while no firmware is loaded, by pin or channel.
   const idleInputs = new Map<string, BoardInputAction>();
+  const presses = createPressQueue((action) => {
+    try {
+      applyInput(action);
+    } catch (error) {
+      post({ type: "warning", epoch: uartEpoch, message: `board_input: ${String(error)}` });
+    }
+  }, () => MIN_PRESS_SECONDS * cachedSysClkHz);
   const scenario = createScenarioSession({
     post, loadScenarioModule, now: () => performance.now(),
     get emu() { return emu; }, set emu(value) { emu = value; },
@@ -567,6 +575,7 @@ export function createHandler(
     // firmware-programmed baud — the cadence is no longer a function of
     // `batchSize` (UI-7's one-byte-per-iteration throttle made it one).
     drainPendingUartRx();
+    presses.poll(emu.current_tick());
 
     const wallBefore = performance.now();
     // Bound the first slice and adapt to ~8 ms even in unlimited mode.
@@ -709,6 +718,7 @@ export function createHandler(
 
   function loadElf(data: Uint8Array, name?: string, candidate?: EmulatorBridgeLike) {
     scenario.invalidate();
+    presses.clear();
     // WF-G: both load_elf and reset count here, before the emulator check.
     uartEpoch += 1;
     warningCursor = 0;
@@ -795,6 +805,7 @@ export function createHandler(
           emu = createEmulator(cmd.board);
           lastGoodElf = null;
           lastGoodElfName = null;
+          presses.clear();
           idleInputs.clear();
           firmwareLoaded = false;
           // WF-D: resolve the board's UART port list before anything can
@@ -910,6 +921,7 @@ export function createHandler(
           drainUart();
           drainRtt();
           emu.restore_state(cmd.data);
+          presses.clear();
           if (emu.config_json && !parseBootConfig(emu.config_json()).bootRom) bootRomBytes = null;
           uartEpoch += 1;
           warningCursor = 0;
@@ -947,6 +959,11 @@ export function createHandler(
         }
         // The RESET button of a board without firmware has nothing to restart.
         if (!firmwareLoaded && action.kind === "reset") break;
+        if (running && (action.kind === "button" || action.kind === "gpio")) {
+          presses.push(action.kind === "button" ? action.name : `gpio${action.pin}`, action, emu.current_tick());
+          break;
+        }
+        presses.flush();
         try {
           applyInput(action);
           if (!firmwareLoaded) {
