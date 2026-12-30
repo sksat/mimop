@@ -18,13 +18,17 @@ All crates in the workspace share one version and are released together.
   warning interrupts, debug freeze, reset flags and the `watchdog-reset` fault.
   STM32 SoC and board save formats have changed. Recreate saved states with
   this version.
+- RP2040 and RP2350 now support timed 7-bit I2C masters and targets,
+  including clock stretching, ABORT, TX_CMD_BLOCK, interrupts and DMA.
+  Connect I2C0 and I2C1 through GPIO pins or drive an external master
+  from a script, replay or scenario. The board API returns ACKs and read data.
+  Board and SoC save states now require schema 6 for RP2040 and 8 for RP2350.
 
 - RP2040 and RP2350 DMA control blocks, simultaneous triggers, rings,
   byte swapping, checksum sniffing, pacing timers and priority scheduling.
   DMA shares peripheral decoding with the CPU and distinguishes bus errors
   from unsupported registers. RP2350 checks ACCESSCTRL and chains after
-  the final write. Board and SoC save states now require schema 5 for
-  RP2040 and schema 7 for RP2350.
+  the final write.
 
 - STM32H743 and H753: ADC1, ADC2 and ADC3 with regular and injected sequences, hardware triggers, DMA and BDMA, oversampling, analog watchdogs, differential inputs, calibration and the internal temperature, reference and battery channels. Host voltages reach the 28 analog pins of the Nucleo boards through input files, scenarios and the web UI. Unmodified stm32h7xx-hal, STM32Cube HAL, Embassy and Zephyr firmware reads the expected values. Dual mode, the injected queue and DFSDM halt with a reason. The SoC and board state schemas move to version 14.
 - RP2040 and RP2350 boards now emulate a full-speed USB device with a virtual host for the first CDC ACM serial port. Firmware that uses pico-sdk stdio over USB, TinyUSB or Embassy can exchange bytes through `BoardInput::usb()`. Hazard3 supports polling only. The command line and the web UI do not offer the port yet.

@@ -72,7 +72,7 @@ Hello from mimop!
 | GPIO | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | UART | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | SPI | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
-| I2C | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
+| I2C | 🟡 | [🟡](docs/boards.md#i2c-on-rp-boards) | [🟡](docs/boards.md#i2c-on-rp-boards) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DMA | · | [🟡](docs/boards.md#rp2040) | [🟡](docs/boards.md#rp2350) | ✅ | ✅ | ✅ | ✅ | ✅ |

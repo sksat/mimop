@@ -33,6 +33,35 @@ until `status()` returns `Ready` before exchanging bytes with `send` and
 interrupt can halt the core when IRQ 14 is asserted.
 Firmware that acts as a USB host, and USB boot, are unsupported.
 
+## I2C on RP boards
+
+On Pico, Pico 2 and the two XIAO RP boards, an external master can talk to
+firmware running as an I2C target. For example, this input script writes
+register number 3 to address 0x17 on I2C0, then reads two bytes at 100 kHz.
+
+```toml
+version = 1
+[[event]]
+tick = 2000000
+i2c = { bus = 0, address = 0x17, write = [3], read = 2, restart = true, hz = 100000 }
+```
+
+Use bus 0 or 1. Schedule the request after firmware enables the target.
+Omit `restart` for a STOP followed by a new START. The `i2c` method in Rust
+and TypeScript scenarios accepts the same fields. In Rust, submit an
+`I2cTransfer` with `BoardInput::i2c_transfer`. After the final STOP,
+`BoardInput::take_i2c_result` returns the bus number, an ACK flag for each
+address and write byte in order, and the bytes read. A target can hold SCL
+low while it waits for firmware to supply data or free RX FIFO space.
+
+For a local connection in Rust, call
+`board.soc_mut().periph.i2c_bus.wire([4, 5, 6, 7])?` to connect GP4 to GP6
+(SDA) and GP5 to GP7 (SCL). Firmware must select I2C on all four pins.
+The array lists SDA0, SCL0, SDA1 and SCL1 in that order. To attach a model
+directly to I2C0, use `board.soc_mut().periph.i2c_bus.port(0).attach(model)`.
+The master clock follows the programmed SCL counts. Multi-master arbitration,
+10-bit addresses, general call, START byte and SMBus are unsupported.
+
 ## Tools
 
 | | ATmega328P | RP2040 | RP2350 | Other STM32 | STM32 H743 / H753 |
@@ -83,7 +112,8 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
 - `AIRCR.SYSRESETREQ` halts. A bus error on an address without a peripheral
   halts instead of raising HardFault.
 - `SLEEPONEXIT` and `SEVONPEND` have no effect.
-- SPI and I2C work as master only. UART flow control (RTS and CTS) has no effect.
+- SPI works as master only. I2C supports 7-bit master and target modes.
+  UART flow control (RTS and CTS) has no effect.
 - The 12 DMA channels support control blocks, rings, byte swapping, the
   checksum sniffer, four pacing timers and priority scheduling. DMA uses
   the CPU's peripheral register map, including atomic aliases. SIO and PPB
@@ -108,7 +138,8 @@ On the RP2040 and RP2350, firmware writes flash by calling functions in the
   output-enable options of `EXECCTRL` have no effect, on the RP2040 either.
 - The double-precision coprocessor covers part of its operations. HSTX lacks
   TMDS encoding.
-- SPI and I2C work as master only. UART flow control (RTS and CTS) has no effect.
+- SPI works as master only. I2C supports 7-bit master and target modes.
+  UART flow control (RTS and CTS) has no effect.
 - The 16 DMA channels support the RP2040 features above, reverse and
   double-stride addressing, self-trigger and endless mode. Completion follows
   the final write. FIFO and bus timing have the same limits as on RP2040.
