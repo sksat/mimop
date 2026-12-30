@@ -28,9 +28,9 @@ it("keeps a manual scale in drawing units as responsive SVG sizes change", () =>
   expect(small.fit).toBeLessThan(large.fit);
 });
 
-it("fits the RJ45 cable on a short board surface", () => {
+it("keeps the RJ45 on a short board surface", () => {
   const view = fitDrawing(390, 0.38, 584, 1190, 19.5, 18.4, true);
-  expect(view.fit * view.height).toBeCloseTo(1190 * 0.38);
+  expect(view.fit * view.height).toBeCloseTo(1190 * 0.38 * 1.08);
 });
 
 it("fits all of the content into the surface", () => {

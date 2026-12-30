@@ -29,7 +29,8 @@ export function constrain(v: View, width: number, height: number, artWidth: numb
 export function fitDrawing(surfaceWidth: number, unit: number, width: number, height: number, font: number, tag: number, fitConnector = false) {
   const nominal = Math.min(2, 640 / height, 600 / width);
   const available = Math.min(unit, surfaceWidth / (width + 8.5 * tag));
-  const readable = font && !fitConnector ? 10 / font : 0;
+  // Growing further would push the RJ45 at the end of the board off the surface.
+  const readable = Math.min(font ? 10 / font : 0, fitConnector ? available * 1.08 : Infinity);
   const fit = Math.max(0.5, Math.min(4, Math.max(available, readable) / nominal));
   return { width: width * nominal, height: height * nominal, correction: nominal / unit, fit };
 }
