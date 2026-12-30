@@ -209,3 +209,13 @@ fn sio_identifies_selected_core() {
         assert_eq!(u32::from_le_bytes(data), id as u32);
     }
 }
+
+#[test]
+fn reset_follows_programmed_vectors() {
+    let mut t = Target::new(Rp2040System::new(), false, u64::MAX);
+    t.sys
+        .load_flash_bytes(0x10000000, &[0, 64, 0, 32, 65, 0, 0, 16])
+        .unwrap();
+    t.write_debug_reg(0xe000ed0c, 0x05fa0004);
+    assert_eq!(t.sys.core0.cpu.pc, 0x10000040);
+}

@@ -63,6 +63,13 @@ impl Target {
                         crate::core_debug::Rp2040FpbUnit::new(),
                     );
                     let vc_corereset = saved_cd[0].read_demcr() & 0x01 != 0;
+                    // Programming may have replaced both boot2 and the application vectors.
+                    if let Ok(table) =
+                        crate::boot2::select_vector_table(&self.sys.bus, true, &[0x10000000])
+                    {
+                        self.sys
+                            .set_boot_params(table.entry_point, table.initial_sp, table.vtor);
+                    }
                     self.sys.reset();
                     self.sys.core_debug = saved_cd;
                     self.sys.fpb = saved_fpb;

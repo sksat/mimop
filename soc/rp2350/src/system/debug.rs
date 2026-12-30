@@ -42,6 +42,13 @@ mod tests {
         t.write_word(0, 0xe000ed0c, 0x05fa0004);
         assert_eq!(t.sys.periph.sysctrl.watchdog.scratch(4), 0);
         assert!(!t.sys.halted);
+        t.sys
+            .load_flash_bytes(0x10000000, &[0, 64, 0, 32, 65, 0, 0, 16])
+            .unwrap();
+        t.write_word(0, DEMCR_ADDR, 1);
+        t.write_word(0, 0xe000ed0c, 0x05fa0004);
+        assert_eq!(t.read_register(0, 15), Some(0x10000040));
+        assert!(t.is_halted(0));
     }
 }
 
@@ -114,6 +121,18 @@ impl Target {
         }
         if let Some(target) = image_def::boot_target(self.sys.bus.xip().as_slice()) {
             self.sys.boot_target = Some(target)
+        } else if let (Some(sp), Some(pc)) = (
+            self.sys.bus.xip().read32(0x10000000),
+            self.sys.bus.xip().read32(0x10000004),
+        ) && pc & 1 != 0
+            && self.sys.bus.xip().contains(pc & !1)
+        {
+            self.sys.boot_target = Some(image_def::BootTarget {
+                pc: pc & !1,
+                sp,
+                vtor: 0x10000000,
+                msplim: None,
+            });
         }
         self.sys.apply_reset_domains(0x1ffffff, 0);
         for c in &mut self.cores {
