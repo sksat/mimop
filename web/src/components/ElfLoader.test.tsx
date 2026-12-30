@@ -108,18 +108,20 @@ describe("ElfLoader", () => {
     render(<ElfLoader {...base} />);
     const input = screen.getByLabelText("Firmware file") as HTMLInputElement;
     const click = vi.spyOn(input, "click");
-    const button = screen.getByRole("button", { name: "Open ELF…" });
+    const button = screen.getByRole("button", { name: "Open file…" });
     fireEvent.click(button);
     expect(click).toHaveBeenCalledOnce();
+    expect(input).toHaveAttribute("accept", ".elf,.bin,.state");
   });
 
-  it("keeps Open ELF focused when loading blocks it", () => {
+  it("keeps Open file focused when loading blocks it", () => {
     const { rerender } = render(<ElfLoader {...base} />);
-    const button = screen.getByRole("button", { name: "Open ELF…" });
+    const button = screen.getByRole("button", { name: "Open file…" });
     const input = screen.getByLabelText("Firmware file") as HTMLInputElement;
     const click = vi.spyOn(input, "click");
     button.focus();
     rerender(<ElfLoader {...base} state="loading" disabled />);
+    expect(button).toHaveAttribute("title", "Wait for firmware to finish loading");
     expect(button).toHaveAttribute("aria-disabled", "true");
     expect(button).toHaveFocus();
     fireEvent.click(button);
@@ -152,12 +154,25 @@ describe("ElfLoader", () => {
     await vi.waitFor(() => expect(onLoad).toHaveBeenCalledWith(new Uint8Array([1, 2]), "test.elf"));
   });
 
+  it("rejects oversized snapshots before reading the payload", async () => {
+    const onReadError = vi.fn();
+    const onSnapshot = vi.fn();
+    render(<ElfLoader {...base} onReadError={onReadError} onSnapshot={onSnapshot} />);
+    const file = new File(["MIMOPSAV"], "large.bin");
+    Object.defineProperty(file, "size", { value: 8 * 1024 * 1024 + 1 });
+    const read = vi.spyOn(file, "arrayBuffer");
+    fireEvent.change(screen.getByLabelText("Firmware file"), { target: { files: [file] } });
+    await vi.waitFor(() => expect(onReadError).toHaveBeenCalledWith("large.bin", expect.stringContaining("8 MiB")));
+    expect(read).not.toHaveBeenCalled();
+    expect(onSnapshot).not.toHaveBeenCalled();
+  });
+
   it("accepts a page-wide file drop", async () => {
     const onLoad = vi.fn();
     render(<ElfLoader {...base} onLoad={onLoad} />);
     const file = new File([new Uint8Array([3])], "drop.elf");
     fireEvent.dragEnter(document.body, { dataTransfer: { types: ["Files"] } });
-    expect(screen.getByText("Drop ELF file to load")).toBeInTheDocument();
+    expect(screen.getByText("Drop file to load")).toBeInTheDocument();
     fireEvent.drop(document.body, { dataTransfer: { types: ["Files"], files: [file] } });
     await vi.waitFor(() => expect(onLoad).toHaveBeenCalledWith(new Uint8Array([3]), "drop.elf"));
   });
@@ -165,7 +180,7 @@ describe("ElfLoader", () => {
   it("rejects a drop while disabled and explains why", () => {
     const onLoad = vi.fn();
     render(<ElfLoader {...base} disabled onLoad={onLoad} />);
-    expect(screen.getByRole("button", { name: "Open ELF…" }))
+    expect(screen.getByRole("button", { name: "Open file…" }))
       .toHaveAttribute("aria-disabled", "true");
     fireEvent.drop(document.body, { dataTransfer: { types: ["Files"], files: [new File(["x"], "x.elf")] } });
     expect(onLoad).not.toHaveBeenCalled();
@@ -185,7 +200,7 @@ describe("ElfLoader", () => {
     const onLoad = vi.fn();
     render(<ElfLoader {...base} state="loading" fileName="busy.elf" onLoad={onLoad} />);
     expect(screen.getByText("Loading busy.elf…")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Open ELF…" }))
+    expect(screen.getByRole("button", { name: "Open file…" }))
       .toHaveAttribute("aria-disabled", "true");
     fireEvent.drop(document.body, { dataTransfer: { types: ["Files"], files: [new File(["x"], "x.elf")] } });
     expect(onLoad).not.toHaveBeenCalled();
@@ -241,7 +256,7 @@ describe("ElfLoader", () => {
     const onRetry = vi.fn();
     const { rerender } = render(<ElfLoader {...base} state="ready" fileName="blink.elf" onRetry={onRetry} />);
     expect(screen.getByText("blink.elf")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Open ELF…" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Open file…" })).toBeEnabled();
     rerender(
       <ElfLoader
         {...base}

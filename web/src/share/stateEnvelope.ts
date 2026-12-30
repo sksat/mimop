@@ -23,6 +23,12 @@ const boardIds: Record<string, Board> = {
   "blue-pill": "blue-pill",
 };
 
+const magic = new TextEncoder().encode("MIMOPSAV");
+
+export function hasStateMagic(bytes: Uint8Array): boolean {
+  return magic.every((byte, index) => bytes[index] === byte);
+}
+
 export function peekStateEnvelope(bytes: Uint8Array): StateEnvelopeHeader {
   let pos = 0;
   const take = (count: number): Uint8Array => {
@@ -38,7 +44,7 @@ export function peekStateEnvelope(bytes: Uint8Array): StateEnvelopeHeader {
     const length = new DataView(value.buffer, value.byteOffset, 8).getBigUint64(0, true);
     return length > BigInt(Number.MAX_SAFE_INTEGER) ? Infinity : Number(length);
   };
-  if (new TextDecoder().decode(take(8)) !== "MIMOPSAV") throw new StateEnvelopeError("Bad snapshot envelope magic.");
+  if (!hasStateMagic(take(magic.length))) throw new StateEnvelopeError("Bad snapshot envelope magic.");
   const version = u16();
   if (version !== 2) throw new StateEnvelopeError(`Unsupported snapshot envelope version ${version}.`);
   const codec = u8();
@@ -55,5 +61,5 @@ export function peekStateEnvelope(bytes: Uint8Array): StateEnvelopeHeader {
   const storedLen = u64();
   const decompressedLen = u64();
   if (storedLen > bytes.length - pos - 4 || storedLen < 0) throw new StateEnvelopeError("Truncated snapshot payload.");
-  return { stateId, board: boardIds[stateId] ?? null, codec, fingerprint, storedLen, decompressedLen };
+  return { stateId, board: Object.hasOwn(boardIds, stateId) ? boardIds[stateId] : null, codec, fingerprint, storedLen, decompressedLen };
 }

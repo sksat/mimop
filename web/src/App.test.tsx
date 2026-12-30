@@ -9,6 +9,7 @@ vi.mock("./terminal/mount", () => ({
 }));
 import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { stateEnvelope } from "./share/stateEnvelopeFixture";
 import App from "./App";
 import { BOARDS, BOARD_UART_PORTS, getBoardInfo } from "./boards";
 import type { Board } from "./wasm";
@@ -43,6 +44,7 @@ const hookState = {
   loadFile: vi.fn(),
   setTargetSpeed: vi.fn(),
   loadElf: vi.fn(),
+  restoreState: vi.fn(),
 };
 
 vi.mock("./hooks/useSampleLoader", () => ({
@@ -115,6 +117,8 @@ vi.mock("./hooks/useEmulatorWorker", () => ({
     clearBootRom: vi.fn(),
     loadElf: hookState.loadElf,
     failFileRead: vi.fn(),
+    restoreState: hookState.restoreState,
+    finishFileRead: vi.fn(),
     beginFileRead: vi.fn(() => true),
     loadInProgress: false,
     retryLoad: vi.fn(),
@@ -161,8 +165,43 @@ beforeEach(() => {
   hookState.pushUartRx = vi.fn();
   hookState.loadSampleById = vi.fn(async () => ({ id: "blink", title: "Blink", file: "blink.elf" }));
   hookState.loadFile = vi.fn();
+  hookState.restoreState = vi.fn().mockResolvedValue({ firmware: null, tick: 42 });
   hookState.setTargetSpeed = vi.fn();
   history.replaceState(null, "", "/");
+});
+
+it("opens a renamed snapshot on the saved board without firmware", async () => {
+  openOn("pico2");
+  render(<App />);
+  const bytes = Uint8Array.from(stateEnvelope("rp-pico", 2));
+  fireEvent.drop(document.body, { dataTransfer: { types: ["Files"], files: [new File([bytes], "renamed.bin")] } });
+  await waitFor(() => expect(hookState.restoreState).toHaveBeenCalledWith(bytes));
+  expect(hookState.restoreState).toHaveBeenCalledOnce();
+  expect(location.search).toBe("?board=pico");
+  expect(hookState.loadFile).not.toHaveBeenCalled();
+});
+
+it("keeps a truncated snapshot out of the firmware loader and accepts a retry", async () => {
+  openOn("pico");
+  render(<App />);
+  const input = screen.getByLabelText("Firmware file");
+  fireEvent.change(input, { target: { files: [new File(["MIMOPSAV"], "broken.bin")] } });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Truncated snapshot");
+  expect(hookState.loadFile).not.toHaveBeenCalled();
+  expect(hookState.restoreState).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss snapshot error" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  const bytes = Uint8Array.from(stateEnvelope());
+  fireEvent.change(input, { target: { files: [new File([bytes], "retry.state")] } });
+  await waitFor(() => expect(hookState.restoreState).toHaveBeenCalledWith(bytes));
+});
+
+it("uses file contents even when a firmware file is named .state", async () => {
+  render(<App />);
+  const bytes = new Uint8Array([1, 2]);
+  fireEvent.change(screen.getByLabelText("Firmware file"), { target: { files: [new File([bytes], "demo.state")] } });
+  await waitFor(() => expect(hookState.loadFile).toHaveBeenCalledWith(bytes, "demo.state"));
+  expect(hookState.restoreState).not.toHaveBeenCalled();
 });
 
 function openFirmware() {
@@ -174,8 +213,8 @@ describe("workbench focus and terminal state", () => {
   it("does not focus Run after a cancelled empty-state chooser and toolbar load", () => {
     const { rerender } = render(<App />);
     openFirmware();
-    fireEvent.click(screen.getByRole("button", { name: "Choose ELF file" }));
-    const load = screen.getByRole("button", { name: "Open ELF…" });
+    fireEvent.click(screen.getByRole("button", { name: "Choose file" }));
+    const load = screen.getByRole("button", { name: "Open file…" });
     load.focus();
     fireEvent.click(load);
     hookState.uiState = "loading";
@@ -454,7 +493,7 @@ describe("workbench setup", () => {
     });
     expect(screen.getByRole("button", { name: "Blink: Toggles LED" }))
       .toHaveAttribute("aria-disabled", "true");
-    expect(screen.getByRole("button", { name: "Choose ELF file" }))
+    expect(screen.getByRole("button", { name: "Choose file" }))
       .toBeDisabled();
   });
   it("offers Blink, file, board and sample actions on first visit", () => {
@@ -463,9 +502,9 @@ describe("workbench setup", () => {
     const empty = screen.getByRole("region", { name: "Samples" });
     expect(screen.getByRole("button", { name: "Run Blink" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Change board" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Choose ELF file" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Choose file" })).toBeEnabled();
     expect(empty.querySelector(".elf-sample-row")).toHaveTextContent("Blink");
-    expect(screen.getByRole("group", { name: "Emulator controls" })).toHaveTextContent("Open ELF…");
+    expect(screen.getByRole("group", { name: "Emulator controls" })).toHaveTextContent("Open file…");
     expect(screen.getByRole("button", { name: "Firmware" })).toHaveTextContent("None");
   });
 
@@ -711,7 +750,7 @@ describe("incoming share links", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/Unknown board/));
     expect(boardButton()).toHaveAttribute("data-board", "arduino-uno");
     openFirmware();
-    expect(screen.getByRole("button", { name: "Open ELF…" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Open file…" })).toBeEnabled();
     expect(location.hash).toBe("");
     expect(screen.getByRole("alert")).toHaveTextContent("Could not open the shared link:");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss shared link notice" }));

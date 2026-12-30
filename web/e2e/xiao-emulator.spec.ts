@@ -73,7 +73,7 @@ test.describe("XIAO RP2040 Emulator", () => {
     // Load and run first firmware
     let fileChooserPromise = page.waitForEvent("filechooser");
     await firmwareMenu(page);
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
+    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open file…" }).click();
     let fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "dma_uart_tx.elf"));
     await page.getByRole("button", { name: "Run", exact: true }).click();
@@ -88,7 +88,7 @@ test.describe("XIAO RP2040 Emulator", () => {
     // Load different firmware — should reset
     fileChooserPromise = page.waitForEvent("filechooser");
     await firmwareMenu(page);
-    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open ELF…" }).click();
+    await page.getByRole("group", { name: "Emulator controls" }).getByRole("button", { name: "Open file…" }).click();
     fileChooser = await fileChooserPromise;
     await fileChooser.setFiles(path.join(FIRMWARE_DIR, "minimal.elf"));
 

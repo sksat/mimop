@@ -53,7 +53,7 @@ if (samples.length > 0) {
     await loadExample(page, sample.id);
     await fetchStarted;
     await firmwareMenu(page);
-    await expect(page.getByRole("button", { name: "Open ELF…" }))
+    await expect(page.getByRole("button", { name: "Open file…" }))
       .toHaveAttribute("aria-disabled", "true");
     await expect(page.locator(".elf-sample-row").first()).toBeVisible();
     await expect(page.locator('.elf-sample-row:not([aria-disabled="true"])')).toHaveCount(0);

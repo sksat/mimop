@@ -1,4 +1,4 @@
-import { chooseBoard, firmwareMenu, shareMenu } from "./app";
+import { chooseBoard, openFile, boardButton, shareMenu } from "./app";
 import { loadExample, run, pause, reset, uartText } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
@@ -51,7 +51,7 @@ test("shared state resumes at the saved tick with sample firmware", async ({ pag
   } finally { await other.close(); }
 });
 
-test("state file restores after reload and rejects a different board", async ({ page }) => {
+test("snapshot restores after reload and switches boards on drop", async ({ page }) => {
   const tick = await pauseWithState(page);
   const downloadPromise = page.waitForEvent("download");
   await shareMenu(page);
@@ -61,16 +61,19 @@ test("state file restores after reload and rejects a different board", async ({ 
   const file = await download.path();
   expect(file).not.toBeNull();
   await page.reload();
-  await firmwareMenu(page);
-  await expect(page.getByRole("button", { name: "Load state" })).toHaveAttribute("aria-disabled", "false");
-  await page.getByLabel("State file").setInputFiles(file!);
+  await openFile(page, file!);
   await expect(page.locator(".tick-display .tick-value").first()).toHaveText(tick);
   await chooseBoard(page, "pico2");
-  await firmwareMenu(page);
-  await expect(page.getByRole("button", { name: "Load state" })).toHaveAttribute("aria-disabled", "false");
-  await page.getByLabel("State file").setInputFiles(file!);
-  await expect(page.getByRole("alert")).toContainText("This snapshot was saved on Raspberry Pi Pico");
-  await expect(page.getByRole("alert")).toContainText("Raspberry Pi Pico 2");
+  await expect(boardButton(page)).toHaveAccessibleName(/Raspberry Pi Pico 2/);
+  await expect(page.getByLabel("Firmware file")).toBeEnabled();
+  await page.evaluate(bytes => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(bytes)], "renamed.bin"));
+    window.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer }));
+  }, Array.from(await readFile(file!)));
+  await expect(boardButton(page)).toHaveAccessibleName(/Raspberry Pi Pico$/);
+  await expect(page.locator(".tick-display .tick-value").first()).toHaveText(tick);
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("v2 state link resumes deterministically through the worker", async ({ page, context, browser }) => {

@@ -566,6 +566,22 @@ describe("useEmulatorWorker", () => {
     expect(result.current.loader.source).toEqual({ kind: "file", name: "bad.elf", bytes: new Uint8Array([1]) });
   });
 
+  it("hands a file read to snapshot restore without requiring firmware", async () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => { expect(result.current.beginFileRead()).toBe(true); });
+    let restore!: Promise<unknown>;
+    act(() => {
+      result.current.finishFileRead();
+      restore = result.current.restoreState(new Uint8Array([9]));
+    });
+    expect(mockWorker.postMessage).toHaveBeenLastCalledWith(expect.objectContaining({ type: "restore_state" }));
+    simulateEvent({ type: "state_restored", epoch: 1, tick: 42, firmware: null, rtt: null });
+    await restore;
+    expect(result.current.loaded).toBe(true);
+    expect(result.current.tick).toBe(42);
+    expect(result.current.resetAvailable).toBe(false);
+  });
+
   it("rejects state requests during a file read and gives a pending restore its own error", async () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     act(() => result.current.loadElf(new Uint8Array([1])));

@@ -56,8 +56,8 @@ dialog h2 { margin-top: 4px; }
 .popup { margin: 0; inset: 58px 8px auto auto; }
 #firmware-menu { left: min(16vw, 100vw - min(460px, 94vw) - 8px); }
 #connections { inset: auto auto 56px 16px; }
-.state-controls, .share-control { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.state-controls { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.snapshot-error { flex-wrap: wrap; overflow-wrap: anywhere; margin-inline: 8px; }
+.share-control { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .elf-samples h2 { margin: 14px 0 0; font-size: 14px; }
 .elf-sample-row[aria-current=true] .elf-sample-title::after { content: " ✓" / ""; color: var(--run); }
 

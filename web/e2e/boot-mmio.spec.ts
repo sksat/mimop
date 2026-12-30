@@ -1,4 +1,4 @@
-import { chooseBoard, shareMenu, firmwareMenu, loadExample } from "./app";
+import { chooseBoard, shareMenu, openFile, loadExample } from "./app";
 import { expect, test } from "@playwright/test";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -189,8 +189,7 @@ test("synthetic RP2040 ROM reloads firmware and gates saved state restore", asyn
     const opened = await other.newPage();
     await opened.goto("/?board=pico");
     await chooseBoard(opened, "pico");
-    await firmwareMenu(opened);
-    await opened.getByLabel("State file").setInputFiles(stateFile!);
+    await openFile(opened, stateFile!);
     await expect(opened.getByRole("alert")).toContainText("saved with boot ROM");
     await expect(opened.locator(".tick-display .tick-value").first()).toHaveText("0");
     await opened.getByLabel("Required boot ROM file").setInputFiles(rom);

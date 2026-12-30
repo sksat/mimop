@@ -850,6 +850,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     failSampleLoad,
     beginSampleLoad,
     beginFileRead,
+    finishFileRead: () => setLoadBusy(false),
     loadInProgress,
     wasmReady,
     loaded,

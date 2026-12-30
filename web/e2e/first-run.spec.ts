@@ -74,12 +74,12 @@ test("first run and persistent invalid file error", async ({ page }) => {
   await expect(page.getByRole("heading", { name: /Run microcontroller/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Run Blink" })).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Choose ELF file" }),
+    page.getByRole("button", { name: "Choose file" }),
   ).toBeEnabled();
   await page.getByRole("button", { name: "Other samples" }).click();
   await expect(
     page.getByRole("group", { name: "Emulator controls" })
-      .getByRole("button", { name: "Open ELF…" }),
+      .getByRole("button", { name: "Open file…" }),
   ).toBeEnabled();
   await page.getByLabel("Firmware file").setInputFiles(firmware);
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
@@ -123,7 +123,7 @@ test("empty-state file button opens chooser from the keyboard", async ({ page })
   // focus() round-trips between it and the press are what order them, so
   // keep waitForEvent ahead of focus() rather than right before the press.
   const chooserPromise = page.waitForEvent("filechooser");
-  const choose = page.getByRole("button", { name: "Choose ELF file" });
+  const choose = page.getByRole("button", { name: "Choose file" });
   await choose.focus();
   await page.keyboard.press("Enter");
   const chooser = await chooserPromise;
@@ -154,7 +154,7 @@ test("sample first run keeps focus and produces UART output", async ({ page }) =
 
 test("loads a file dropped on the page", async ({ page }) => {
   await expect(
-    page.getByRole("button", { name: "Choose ELF file" }),
+    page.getByRole("button", { name: "Choose file" }),
   ).toBeEnabled();
   await dropFirmware(page, "blink_simple.elf");
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
@@ -164,7 +164,7 @@ test("loads a file dropped on the page", async ({ page }) => {
 
 test("rejects a drop while running", async ({ page }) => {
   await expect(
-    page.getByRole("button", { name: "Choose ELF file" }),
+    page.getByRole("button", { name: "Choose file" }),
   ).toBeEnabled();
   await page.getByLabel("Firmware file").setInputFiles(firmware);
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(

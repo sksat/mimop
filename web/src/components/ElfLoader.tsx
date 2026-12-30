@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
+import { hasStateMagic } from "../share/stateEnvelope";
+import { MAX_STATE_BYTES } from "../share/link";
 import type { Sample } from "../samples";
 import type { EmulatorUiState } from "../hooks/emulatorUiState";
 
 interface ElfLoaderProps {
-  children?: React.ReactNode;
+  popover?: boolean;
+  onSnapshot?: (bytes: Uint8Array) => Promise<void>;
   inputRef?: RefObject<HTMLInputElement | null>;
   retryRef?: RefObject<HTMLButtonElement | null>;
   samples?: Sample[];
@@ -27,7 +30,8 @@ interface ElfLoaderProps {
 }
 
 export function ElfLoader({
-  children,
+  popover = false,
+  onSnapshot,
   inputRef: sharedInputRef,
   retryRef,
   samples = [],
@@ -87,7 +91,13 @@ export function ElfLoader({
       setReadingName(file.name);
       onReadingChange?.(true);
       try {
-        onLoad(new Uint8Array(await file.arrayBuffer()), file.name);
+        // Reject oversized snapshots without buffering the whole file.
+        if (onSnapshot && file.size > MAX_STATE_BYTES && hasStateMagic(new Uint8Array(await file.slice(0, 8).arrayBuffer()))) {
+          throw new Error("Snapshot exceeds the 8 MiB limit.");
+        }
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (onSnapshot && hasStateMagic(bytes)) await onSnapshot(bytes);
+        else onLoad(bytes, file.name);
       } catch (error) {
         onReadError(file.name, String(error));
       } finally {
@@ -95,7 +105,7 @@ export function ElfLoader({
         onReadingChange?.(false);
       }
     },
-    [blocked, notifyBlocked, onBeginRead, onFileChosen, onLoad, onReadError, onReadingChange],
+    [blocked, notifyBlocked, onBeginRead, onFileChosen, onLoad, onSnapshot, onReadError, onReadingChange],
   );
 
   useEffect(() => {
@@ -159,10 +169,10 @@ export function ElfLoader({
           Loading {readingName ?? fileName}…
         </p>
       )}
-      {!children && state === "no-firmware" && (
+      {!popover && state === "no-firmware" && (
         <span className="elf-file-name">None</span>
       )}
-      {!children && state !== "no-firmware" &&
+      {!popover && state !== "no-firmware" &&
         state !== "loading" &&
         state !== "load-failed" &&
         fileName && <p className="elf-file-name">{fileName}</p>}
@@ -171,11 +181,12 @@ export function ElfLoader({
           {loadError} Choose another file or try again.
         </div>
       )}
-      <div id="firmware-menu" className="popup" popover={children ? "auto" : undefined}>
+      <div id="firmware-menu" className="popup" popover={popover ? "auto" : undefined}>
       <div className="elf-actions">
         <button
           type="button"
           className="btn elf-choose"
+          title={blocked ? blockedReason : undefined}
           aria-disabled={blocked}
           onClick={() => {
             if (blocked) return;
@@ -183,7 +194,7 @@ export function ElfLoader({
             inputRef.current?.click();
           }}
         >
-          Open ELF…
+          Open file…
         </button>
       </div>
       {onLoadSample && (
@@ -204,7 +215,6 @@ export function ElfLoader({
           </p>}
         </section>
       )}
-      {children}
       </div>
       {state === "load-failed" && (
         <button ref={retryRef} type="button" className="btn retry-load"
@@ -221,7 +231,7 @@ export function ElfLoader({
         ref={inputRef}
         className="elf-file-input"
         type="file"
-        accept=".elf,.bin"
+        accept=".elf,.bin,.state"
         aria-label="Firmware file"
         disabled={blocked}
         onChange={(event) => {
@@ -232,7 +242,7 @@ export function ElfLoader({
       />
       {dragging && (
         <div className="elf-drop-overlay" aria-hidden="true">
-          {blocked ? blockedReason : "Drop ELF file to load"}
+          {blocked ? blockedReason : "Drop file to load"}
         </div>
       )}
     </div>

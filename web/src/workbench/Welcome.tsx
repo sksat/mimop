@@ -14,7 +14,7 @@ export function Welcome({ samples, busy, start, chooseFile, chooseBoard }: {
     <button className="btn btn-run" disabled={busy || !blink}
       onClick={() => blink && start(blink)}><Icon name="run" /> Run Blink</button>
     <button popoverTarget="firmware-menu">Other samples</button>
-    <button disabled={busy} onClick={chooseFile}>Choose ELF file</button>
+    <button disabled={busy} onClick={chooseFile}>Choose file</button>
     <button disabled={busy} onClick={chooseBoard}>Change board</button>
   </section>;
 }

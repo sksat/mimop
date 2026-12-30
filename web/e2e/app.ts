@@ -7,9 +7,10 @@ export async function loadExample(page: Page, id: string) {
 
 export async function openFile(page: Page, file: string) {
   await firmwareMenu(page);
+  await page.locator("#firmware-menu .elf-choose[aria-disabled=false]").waitFor();
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("group", { name: "Emulator controls" })
-    .getByRole("button", { name: "Open ELF…" }).click();
+    .getByRole("button", { name: "Open file…" }).click();
   await (await chooser).setFiles(file);
 }
 

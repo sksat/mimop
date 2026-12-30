@@ -95,7 +95,7 @@ test("invalid shared board leaves empty state usable", async ({ page }) => {
   await page.goto("/#v=1&board=nope");
   await expect(page.getByRole("alert")).toContainText("Unknown board");
   await firmwareMenu(page);
-  await expect(page.getByRole("button", { name: "Open ELF…" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Open file…" })).toBeEnabled();
 });
 
 test("shares a scenario without starting it on open", async ({ page, context, browser }) => {

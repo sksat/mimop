@@ -8,7 +8,6 @@ import { StatusBar } from "../components/StatusBar";
 
 import { BoardSelector } from "../components/board/Selector";
 import { ShareButton } from "../components/ShareButton";
-import { StateControls } from "../components/StateControls";
 import type { useEmulatorWorker } from "../hooks/useEmulatorWorker";
 import type { useSampleLoader } from "../hooks/useSampleLoader";
 import type { useSavedState } from "../hooks/useSavedState";
@@ -59,6 +58,7 @@ type TopBarProps = Pick<ReturnType<typeof useEmulatorWorker>,
   retryRef: RefObject<HTMLButtonElement | null>;
   shareRef: RefObject<HTMLButtonElement | null>;
   savedState: ReturnType<typeof useSavedState>;
+  onSnapshot: (bytes: Uint8Array) => Promise<void>;
   shareLink: ReturnType<typeof useShareLink>;
 };
 
@@ -66,7 +66,7 @@ export function TopBar({
   board, showLoading, loadBusy, linkRomMissing, firmwareInputRef,
   onToolbarLoad, onFileChosen, scenarioBusy, onBoardChange,
   theme, currentSample, retrySamples, onChooseSample, stopScenario, setReadingFile, runRef,
-  retryRef, shareRef, savedState, shareLink,
+  retryRef, shareRef, savedState, onSnapshot, shareLink,
   uiState,
   fileName, loadError, loadErrorKind, running,
   beginFileRead, failFileRead, loaded, wasmReady,
@@ -95,7 +95,8 @@ export function TopBar({
               <Icon name="down" />
               <small>Firmware</small><span className="elf-file-name">{fileName ?? "None"}</span>
             </button>
-            <ElfLoader
+            <ElfLoader popover
+              onSnapshot={onSnapshot}
               inputRef={firmwareInputRef}
               retryRef={retryRef}
               samples={samples}
@@ -118,9 +119,7 @@ export function TopBar({
               onLoad={loadFile}
               onReadError={failFileRead}
               onRetry={retry}
-            >
-              <StateControls loaded={loaded} wasmReady={wasmReady} running={running} scenarioRunning={scenarioBusy} loadInProgress={loadBusy} state={savedState} />
-            </ElfLoader>
+            />
           </div>
           <div className="boot-status">
             <StatusBar state={showLoading ? "loading" : uiState} haltReason={haltReason} />

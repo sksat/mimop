@@ -31,6 +31,7 @@ import { useSampleLoader } from "./hooks/useSampleLoader";
 import { useShareLink } from "./hooks/useShareLink";
 import { useIncomingShare } from "./hooks/useIncomingShare";
 import { useApplySharedState } from "./hooks/useApplySharedState";
+import { SnapshotError } from "./components/SnapshotError";
 import { useSavedState } from "./hooks/useSavedState";
 import type { SharedState } from "./share/link";
 import { useBootSettings, type BootSession } from "./hooks/useBootSettings";
@@ -48,14 +49,15 @@ function watchPhone(notify: () => void) {
 
 function Workbench({
   board,
-  onBoardChange,
+  onBoardChange, takePendingSnapshot,
   incomingShare,
   incomingError,
   onDismissIncomingError,
   bootSession, pendingLink,
 }: {
   board: Board;
-  onBoardChange: (board: Board) => void;
+  onBoardChange: (board: Board, snapshot?: Uint8Array) => void;
+  takePendingSnapshot: () => Uint8Array | undefined;
   incomingShare?: SharedState;
   incomingError?: string;
   onDismissIncomingError: () => void;
@@ -128,7 +130,13 @@ function Workbench({
   const focusAfterEmptyLoad = useRef(false);
   const emptyFileChooser = useRef(false);
   const sampleLoader = useSampleLoader(board, emu);
-  const savedState = useSavedState(board, emu.saveState, emu.restoreState, emu.bootConfig.bootRom?.sha256, !emu.loadInProgress && !emu.running, emu.setBootRomForRestore);
+  const savedState = useSavedState(board, emu.saveState, emu.restoreState, emu.bootConfig.bootRom?.sha256, !loadBusy && !emu.running && !scenarioBusy, onBoardChange);
+  const { load: loadSnapshot } = savedState;
+  useEffect(() => {
+    if (initializing) return;
+    const bytes = takePendingSnapshot();
+    if (bytes) void loadSnapshot(bytes);
+  }, [initializing, takePendingSnapshot, loadSnapshot]);
   const shareLink = useShareLink({
     board,
     source: sampleLoader.source,
@@ -185,6 +193,7 @@ function Workbench({
     firmwareInputRef.current?.click();
   };
   const onChooseSample = () => {
+    savedState.dismissError();
     emptyFileChooser.current = false;
     focusAfterEmptyLoad.current = !loaded;
     setWelcome(false);
@@ -217,6 +226,10 @@ function Workbench({
         retryRef={retryRef}
         shareRef={shareRef}
         savedState={savedState}
+        onSnapshot={(bytes) => {
+          emu.finishFileRead();
+          return loadSnapshot(bytes);
+        }}
         shareLink={shareLink}
         uiState={emu.uiState}
         showLoading={initializing && slow}
@@ -224,7 +237,11 @@ function Workbench({
         loadError={emu.loadError}
         loadErrorKind={emu.loadErrorKind}
         running={emu.running}
-        beginFileRead={emu.beginFileRead}
+        beginFileRead={() => {
+          if (!emu.beginFileRead()) return false;
+          savedState.dismissError();
+          return true;
+        }}
         failFileRead={emu.failFileRead}
         loaded={emu.loaded}
         wasmReady={emu.wasmReady}
@@ -253,6 +270,7 @@ function Workbench({
         retrySamples={samplesError ? retrySamples : undefined}
         onChooseSample={onChooseSample}
       />
+      {savedState.error && <SnapshotError state={savedState} selectRom={emu.setBootRomForRestore} />}
       <dialog id="settings" aria-label="Settings">
         <form method="dialog"><button aria-label="Close settings"><Icon name="close" /></button></form>
         <h2>Settings</h2>
@@ -416,7 +434,15 @@ export default function App() {
   }, []));
 
   const { consume: consumeIncoming } = incoming;
-  const handleBoardChange = useCallback((newBoard: Board) => {
+  // The destination workbench owns a new worker after a board change.
+  const pendingSnapshot = useRef<Uint8Array | undefined>(undefined);
+  const takePendingSnapshot = useCallback(() => {
+    const bytes = pendingSnapshot.current;
+    pendingSnapshot.current = undefined;
+    return bytes;
+  }, []);
+  const handleBoardChange = useCallback((newBoard: Board, snapshot?: Uint8Array) => {
+    pendingSnapshot.current = snapshot;
     saveBoard(newBoard);
     setBoard(newBoard);
     consumeIncoming();
@@ -428,6 +454,7 @@ export default function App() {
       pendingLink={incoming.gate}
       board={board}
       onBoardChange={handleBoardChange}
+      takePendingSnapshot={takePendingSnapshot}
       incomingShare={incoming.stateToApply}
       incomingError={incoming.error ? `Could not open the shared link: ${incoming.error}` : undefined}
       onDismissIncomingError={incoming.dismissError}

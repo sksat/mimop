@@ -59,11 +59,13 @@ for (const width of [390, 820, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/?board=pico");
     await firmwareMenu(page);
-    await expect(page.getByRole("button", { name: "Load state" })).toHaveAttribute("aria-disabled", "false");
-    await page.getByLabel("State file").setInputFiles({ name: "broken.state", mimeType: "", buffer: Buffer.from("broken") });
-    const error = page.locator(".state-controls .notice-error");
+    await expect(page.getByRole("button", { name: "Open file…" })).toHaveAttribute("aria-disabled", "false");
+    await page.keyboard.press("Escape");
+    await page.getByLabel("Firmware file").setInputFiles({ name: "broken.state", mimeType: "", buffer: Buffer.from("MIMOPSAV") });
+    const error = page.locator(".snapshot-error");
+    await expect(error).toContainText("Truncated snapshot");
     await expect(error).toBeInViewport({ ratio: 1 });
-    await page.getByRole("button", { name: "Dismiss state error" }).click();
+    await page.getByRole("button", { name: "Dismiss snapshot error" }).click();
 
     await firmwareMenu(page);
     await page.locator(".elf-sample-row").first().click();
