@@ -101,14 +101,26 @@ fn panel() {
     b.level = 96;
     b.inputs();
     program(&mut b, &[(0x508, 2), (0x50c, 3), (0x500, 1)]);
-    for cmd in [0x11, 0x29] {
+    for (data, cmd) in [
+        (false, 0x11),
+        (false, 0x29),
+        (false, 0x3a),
+        (true, 0x55),
+        (false, 0x2c),
+        (true, 0xf8),
+        (true, 0),
+    ] {
+        b.drive = 112;
+        b.level = 96 | (u64::from(data) << 4);
+        b.inputs();
         program(&mut b, &[(0x51c, cmd)]);
         finish(&mut b)
     }
     let SpiComponent::St7789(d) = &b.master[0].spi.components()[0].model else {
         panic!()
     };
-    assert!(d.frame().display_on)
+    assert!(d.frame().display_on);
+    assert_eq!(&d.frame().rgb888[..3], &[255, 0, 0])
 }
 
 #[test]
