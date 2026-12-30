@@ -41,7 +41,7 @@ it("flips the driven level with one switch and releases it", () => {
 it("puts wired controls behind Drive by hand and excludes B1", () => {
   render(<BoardArea board="nucleo-f411re" {...props} specs={["24c02@0x50,scl=PB8,sda=PB9"]} />);
   fireEvent.click(screen.getAllByRole("button", { name: /PB8/ })[0]);
-  expect(screen.getByText(/Wired to 24C02/)).toBeVisible();
+  expect(screen.getByText(/Wired to S(CL|DA) of EEPROM/)).toBeVisible();
   expect(screen.queryByRole("option", { name: /^(B1|PC13)$/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Drive by hand" }));
   expect(screen.getByRole("switch", { name: "Drive high" })).toBeVisible();

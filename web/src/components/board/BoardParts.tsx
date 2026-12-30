@@ -74,7 +74,6 @@ export function HeaderPin({ pin: p, analogPin = p.gpio ?? p.adc?.gpio, side, gpi
   const start = x + pad;
   const end = x + width - pad;
   const name = p.label;
-  const chars = name.length + (mark ? mark.signal.length + 1 : 0);
   return (
     <g data-physical={p.pin || undefined} data-pin-label={p.label} data-gpio-active={active || undefined}
       pointerEvents={tooltip ? "all" : undefined}
@@ -83,10 +82,10 @@ export function HeaderPin({ pin: p, analogPin = p.gpio ?? p.adc?.gpio, side, gpi
       <rect {...box} fill={PIN_COLORS[p.color]} opacity="1" />
       {active && <rect {...box} className="pico-board-gpio-active" fill="rgba(255, 220, 60, 0.55)"
         stroke="#ffd23a" strokeWidth="2" pointerEvents="none" />}
-      {mark && <rect {...box} fill="none" stroke={mark.linked ? "#00b87c" : "#ef7622"} strokeWidth={2} />}
+      {mark && <rect {...box} data-linked={mark.linked} fill="none" stroke={mark.linked ? "#00b87c" : "#ef7622"} strokeWidth={2} />}
       <text data-pin-name x={(start + end) / 2} y={y + 1} textAnchor="middle" dominantBaseline="middle"
-        fill={PIN_TEXT_COLORS[p.color]} fontSize={fitFontSize(fontSize, chars, end - start)} fontFamily="monospace" fontWeight="600">
-        {name}{mark && <tspan data-linked={String(mark.linked)} fontSize="0.85em"> {mark.signal}</tspan>}
+        fill={PIN_TEXT_COLORS[p.color]} fontSize={fitFontSize(fontSize, name.length, end - start)} fontFamily="monospace" fontWeight="600">
+        {name}
       </text>
       {mark && <WireEnd pin={mark.pin} x={outer} y={y} side={side} />}
       <PinBadge level={level} millivolts={millivolts} side={side} x={side === "left" ? x : x + width} y={y} height={height} />

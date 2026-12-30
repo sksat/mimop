@@ -6,16 +6,17 @@ import { BluePillBoard } from "./BluePillBoard";
 import { ComponentPins } from "./ComponentPins";
 import { componentPins, headerSignal } from "../../connected/busDevices";
 
-it("marks pending aliases and live canonical pins on Arduino headers", () => {
+it("names the pins only and marks pending aliases and live canonical pins on Arduino headers", () => {
   const specs = ["24c02,scl=D15,sda=PB9"];
   const art = <Nucleo64Board board="nucleo-l476rg" ledOn={false} />;
   const view = render(<ComponentPins.Provider value={componentPins(specs, [], "nucleo-l476rg")}>{art}</ComponentPins.Provider>);
-  expect(view.container.querySelector('[data-pin-label="D15/PB8"]')).toHaveTextContent("SCL");
+  expect(view.container.querySelector('[data-pin-label="D15/PB8"] text')).toHaveTextContent("D15/PB8");
+  expect(view.container.querySelector('[data-pin-label="D15/PB8"] title')).toHaveTextContent("SCL");
   view.rerender(<ComponentPins.Provider value={componentPins(specs, [{
     index: 0, spec: specs[0], instance: "I2C1", selected: null, routed: false, everRouted: false,
     signals: [{ signal: "SDA", pin: "PB9", linked: true, reason: null }],
   }])}>{art}</ComponentPins.Provider>);
-  expect(view.container.querySelector('[data-pin-label="D14/PB9"] [data-linked="true"]')).toHaveTextContent("SDA");
+  expect(view.container.querySelector('[data-pin-label="D14/PB9"] [data-linked="true"]')).toBeInTheDocument();
 });
 
 it("matches canonical pads on Blue Pill and H743 headers", () => {
@@ -24,9 +25,9 @@ it("matches canonical pads on Blue Pill and H743 headers", () => {
     <BluePillBoard ledOn={false} />
     <Nucleo144Board />
   </ComponentPins.Provider>);
-  expect(container.querySelector('[data-pin-label="B6"] tspan')).toHaveTextContent("SCL");
-  expect(container.querySelector('[data-pin-label="D11/PB5"] tspan')).toHaveTextContent("MOSI");
-  expect(container.querySelector('[data-pin-label="D39/PE12"] tspan')).toHaveTextContent("SCK");
+  expect(container.querySelector('[data-pin-label="B6"] title')).toHaveTextContent("SCL");
+  expect(container.querySelector('[data-pin-label="D11/PB5"] title')).toHaveTextContent("MOSI");
+  expect(container.querySelector('[data-pin-label="D39/PE12"] title')).toHaveTextContent("SCK");
 });
 
 it("keys pending signals by board pad and preserves unknown labels", () => {

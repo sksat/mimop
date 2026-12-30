@@ -2,6 +2,7 @@ import { useState } from "react";
 import { BoardPanel } from "./BoardPanel";
 import { BOARD_ART_BUTTONS } from "../../boards";
 import { componentPins, headerSignal, type BusDeviceInfo } from "../../connected/busDevices";
+import { componentTitle } from "../../connected/components";
 import type { Board } from "../../wasm";
 import type { GpioSnapshot } from "../../session/protocol";
 import { adcChannelGpio, adcChannelLabel, adcChannels } from "./adcInput";
@@ -47,7 +48,7 @@ export function PinPanel({ board, input, selection, close, specs, devices, gpio 
   const output = state.oe ? (state.out ? "High" : "Low") : "";
   const wired = specs.flatMap((spec, index) => {
     const mark = headerSignal(componentPins([spec], devices[index] ? [devices[index]] : [], board), label, pin);
-    return mark ? [`${spec.split(/[@,]/)[0].toUpperCase()} ${mark.signal}`] : [];
+    return mark ? [`${mark.signal} of ${componentTitle(spec)}`] : [];
   });
 
   return <BoardPanel target={anchor ?? selection.anchor} label={label} close={close}>

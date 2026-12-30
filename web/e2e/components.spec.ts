@@ -192,8 +192,8 @@ test.describe("F411RE EEPROM sample", () => {
         await connections(page);
         await expect(panel.locator(".component-entry")).toHaveAttribute("data-spec", eeprom);
         await expect(panel.getByText(/, connected$/)).toBeVisible();
-        await expect(page.locator('[data-pin-label="D15/PB8"] [data-linked="true"]')).toHaveText("SCL");
-        await expect(page.locator('[data-pin-label="D14/PB9"] [data-linked="true"]')).toHaveText("SDA");
+        await expect(page.locator('[data-pin-label="D15/PB8"] [data-linked="true"]')).toBeAttached();
+        await expect(page.locator('[data-pin-label="D14/PB9"] [data-linked="true"]')).toBeAttached();
       }
     });
   }
