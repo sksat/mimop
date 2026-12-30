@@ -7,6 +7,12 @@ const FIXTURE: &[u8] = include_bytes!("fixtures/state/exercised.state");
 
 #[test]
 fn fixture_payload_round_trips_and_continues() {
+    assert_eq!(
+        mimop_core::state::peek_state_header(FIXTURE)
+            .unwrap()
+            .schema_version,
+        5
+    );
     let mut board = PicoSystem::new();
     board.restore_state(FIXTURE).unwrap();
     assert_eq!(
