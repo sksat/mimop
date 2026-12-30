@@ -27,10 +27,18 @@ to let peripherals that are not emulated act as plain storage instead; see
 
 ## GPIO on the RP2040 and RP2350
 
-GPIO interrupts (`IO_IRQ_BANK0`) are never raised. Firmware that waits for an edge,
-for example with `wait_for_rising_edge` in Embassy or `gpio_set_irq_enabled` in the
-Pico SDK, waits forever. Reading pins, function selection and the output, enable and
-input overrides work.
+Both cores can receive rising-edge, falling-edge and level interrupts via
+`IO_IRQ_BANK0`. The bank covers GPIO0–29 on RP2040 and GPIO0–47 on RP2350.
+Each core has its own enable mask. An output can trigger its own interrupt.
+On RP2350, `GPIO_NSMASK` selects the Secure or Non-secure interrupt line.
+Full TrustZone isolation is unavailable.
+
+While all interrupt enables and forces are zero, the emulator skips edge
+tracking. Clear stale edges before enabling a pin, as the Pico SDK and Embassy
+do. Enabling interrupts switches execution to single ticks. WFI and WFE
+work, but the `DORMANT_WAKE` registers do not model dormant power transitions.
+QSPI interrupts are unavailable. Enabling one stops strict execution and
+produces a warning in lenient mode.
 
 ## SPI on the RP2040 and RP2350
 

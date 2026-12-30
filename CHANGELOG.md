@@ -22,6 +22,9 @@ All crates in the workspace share one version and are released together.
 
 - The browser supports the nRF52840 DK and Seeed XIAO nRF52840 with
   interactive boards, RTT and defmt output, Embassy samples and saved states.
+- RP2040 and RP2350 GPIO edge and level interrupts on both cores, including
+  wake from WFI and WFE. Recreate saved states for Pico, Pico 2, XIAO RP2040
+  and XIAO RP2350.
 - Full-speed USB CDC ACM device emulation on the Blue Pill and Nucleo-H743ZI2
   and H753ZI user connectors. Nucleo-F411RE, F446RE and L476RG support an
   external connector on PA11/PA12. Recreate saved states for these STM32
