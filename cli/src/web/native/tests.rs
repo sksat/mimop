@@ -226,3 +226,37 @@ fn uno_restores_in_flight_host_access() {
     n.emu.run_slice(7000);
     assert_eq!(n.command(1, &take).unwrap()["bytes"], json!([42]));
 }
+
+#[test]
+fn dormant_pin_accepts_workbench_input() {
+    for board in ["pico", "pico2"] {
+        let Some(elf) = mimop_testkit::firmware::build_sdk_fixture(
+            env!("CARGO_MANIFEST_DIR"),
+            board,
+            "dormant_pin",
+        ) else {
+            return;
+        };
+        let mut n = Native::new(board).unwrap();
+        let _rx = n.join(1);
+        n.command(1, &begin("load_elf", elf.len(), 1)).unwrap();
+        for part in elf.chunks(LIMIT) {
+            n.chunk(1, part);
+        }
+        n.command(1, &end(1)).unwrap();
+        n.emu.run_slice(3_000_000);
+        assert!(!n.emu.is_halted());
+        assert!(n.emu.halt_reason().unwrap().contains("external input"));
+        n.command(
+            1,
+            &json!({
+                "epoch":2, "type":"board_input",
+                "action":{"kind":"gpio","pin":2,"level":"high"}
+            }),
+        )
+        .unwrap();
+        n.emu.run_slice(2_000_000);
+        assert_eq!(n.emu.led_on(), Some(true));
+        assert_eq!(n.emu.halt_reason(), None);
+    }
+}
