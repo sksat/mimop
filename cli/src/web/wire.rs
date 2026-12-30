@@ -4,6 +4,8 @@ use mimop_core::board::{LedStates, MmioPolicy};
 
 pub const LIMIT: usize = 16384;
 pub const TAIL: usize = 32768;
+/// The first RTT stream. The UART ports come before it.
+pub const RTT: usize = 8;
 
 pub fn parse(text: &str) -> Result<Value, String> {
     if text.len() > LIMIT {
@@ -97,6 +99,7 @@ pub fn action(v: &Value, b: &dyn CliBoard) -> Result<Action, String> {
 #[derive(Default)]
 pub struct Cursor {
     offsets: Vec<usize>,
+    lost: u32,
     pub sequence: u32,
     pub frame: Option<(u64, bool, bool)>,
 }
@@ -106,8 +109,19 @@ pub struct Cut<'a> {
     pub data: Vec<&'a [u8]>,
 }
 impl Cursor {
+    pub fn new(lost: u32) -> Self {
+        Self {
+            lost,
+            ..Self::default()
+        }
+    }
     pub fn reset(&mut self) {
         self.offsets.clear()
+    }
+    /// The run dropped the beginning of a stream, so the offsets are void.
+    pub fn pruned(&mut self, lost: u32) {
+        self.lost = lost;
+        self.reset()
     }
     pub fn cut<'a>(&mut self, streams: &[&'a [u8]], force: bool) -> Cut<'a> {
         let snapshot = force
@@ -121,14 +135,15 @@ impl Cursor {
         let data = streams
             .iter()
             .zip(&mut self.offsets)
-            .map(|(&s, i)| {
+            .enumerate()
+            .map(|(n, (&s, i))| {
                 let start = if snapshot {
                     s.len().saturating_sub(TAIL)
                 } else {
                     *i
                 };
                 *i = s.len();
-                truncated.push(start != 0);
+                truncated.push(start != 0 || self.lost >> n & 1 != 0);
                 &s[start..]
             })
             .collect();

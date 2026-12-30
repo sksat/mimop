@@ -56,7 +56,7 @@ impl RttReader {
             if let Some(web) = &mut live.web {
                 let stream = &mut live.rtt[index];
                 stream.extend_from_slice(data);
-                web.bound(stream);
+                web.bound(index, stream);
             }
         })
     }

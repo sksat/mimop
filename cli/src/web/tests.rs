@@ -102,10 +102,8 @@ fn browser_replays_same_uart_and_pins() {
     assert_eq!(a.uart_tx, b.uart_tx);
 }
 
-#[test]
-fn queued_snapshot_is_consistent_and_backpressure_skips_only_display_states() {
-    let (_tx, rx) = mpsc::channel(1);
-    let mut web = Web {
+fn web(rx: mpsc::Receiver<Request>) -> Web {
+    Web {
         hub: Hub::default(),
         rx,
         meta: json!({"sessionId":"test","config":{},"live":{}}),
@@ -113,7 +111,11 @@ fn queued_snapshot_is_consistent_and_backpressure_skips_only_display_states() {
         last: Instant::now(),
         tick: 0,
         shutdown: None,
-    };
+    }
+}
+#[test]
+fn queued_snapshot_is_consistent_and_backpressure_skips_only_display_states() {
+    let mut web = web(mpsc::channel(1).1);
     let board = mimop_rp_pico::PicoSystem::new();
     let mut rx = web.hub.join(1);
     web.publish(&board, &[b"first"], None);
@@ -142,6 +144,60 @@ fn queued_snapshot_is_consistent_and_backpressure_skips_only_display_states() {
         "connect_snapshot",
         &vec![0; TAIL],
     );
+}
+#[test]
+fn a_pruned_stream_stays_truncated_for_every_client() {
+    let mut web = web(mpsc::channel(1).1);
+    let board = mimop_rp_pico::PicoSystem::new();
+    let mut first = web.hub.join(1);
+    let mut rtt = vec![7; TAIL * 2 + 1];
+    web.bound(0, &mut rtt);
+    assert_eq!(rtt.len(), TAIL);
+    let mut late = web.hub.join(2);
+    let mut streams: [&[u8]; 10] = [b""; 10];
+    streams[RTT] = &rtt;
+    web.publish(&board, &streams, None);
+    for rx in [&mut first, &mut late] {
+        let packet = rx.try_recv().unwrap();
+        let axum::extract::ws::Message::Text(text) = packet.last().unwrap() else {
+            panic!("missing state")
+        };
+        let v: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(v["truncated"][RTT], true);
+        assert_eq!(v["truncated"][RTT + 1], false);
+    }
+}
+#[test]
+fn a_client_can_join_a_run_that_has_ended() {
+    let (tx, rx) = mpsc::channel(4);
+    let mut web = web(rx);
+    let board = mimop_rp_pico::PicoSystem::new();
+    let waiting = web.hub.join(1);
+    let interrupt = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            web.finish(
+                &board,
+                &Default::default(),
+                &Default::default(),
+                "timeout",
+                &interrupt,
+            )
+        });
+        std::thread::sleep(Duration::from_millis(60));
+        let (reply, joined) = oneshot::channel();
+        tx.blocking_send(Request::Join(2, reply)).unwrap();
+        let mut late = joined.blocking_recv().unwrap();
+        let packet = late.blocking_recv().unwrap();
+        let axum::extract::ws::Message::Text(text) = packet.last().unwrap() else {
+            panic!("missing state")
+        };
+        assert_eq!(
+            serde_json::from_str::<Value>(text).unwrap()["end"],
+            "timeout"
+        );
+        drop((waiting, late));
+    });
 }
 #[test]
 fn partial_uart_and_run_controls() {

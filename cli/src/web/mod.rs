@@ -33,7 +33,9 @@ enum Request {
 struct Hub {
     peers: BTreeMap<u64, Peer>,
     owner: Option<u64>,
-    lost: Option<Instant>,
+    lost_owner: Option<Instant>,
+    /// Streams whose beginning is no longer kept, one bit each.
+    lost: u32,
     held: BTreeMap<String, Action>,
     paused: bool,
     step: bool,
@@ -46,7 +48,7 @@ impl Hub {
             id,
             Peer {
                 tx,
-                cursor: Cursor::default(),
+                cursor: Cursor::new(self.lost),
                 ended: false,
             },
         );
@@ -58,7 +60,7 @@ impl Hub {
             s.push_host_input(b, action)?;
         }
         self.owner = None;
-        self.lost = None;
+        self.lost_owner = None;
         Ok(())
     }
     fn expire(
@@ -70,7 +72,7 @@ impl Hub {
         self.peers.retain(|_, p| !p.tx.is_closed());
         if let Some(id) = self.owner
             && !self.peers.contains_key(&id)
-            && now.duration_since(*self.lost.get_or_insert(now)) >= Duration::from_millis(750)
+            && now.duration_since(*self.lost_owner.get_or_insert(now)) >= Duration::from_millis(750)
         {
             self.release(s, b)?;
         }
@@ -91,11 +93,13 @@ pub struct Web {
     shutdown: Option<oneshot::Sender<()>>,
 }
 impl Web {
-    pub fn bound(&mut self, stream: &mut Vec<u8>) {
+    /// Keep the history of an RTT channel at a bounded size.
+    pub fn bound(&mut self, channel: usize, stream: &mut Vec<u8>) {
         if stream.len() > TAIL * 2 {
             stream.drain(..stream.len() - TAIL);
+            self.hub.lost |= 1 << (RTT + channel);
             for peer in self.hub.peers.values_mut() {
-                peer.cursor.reset();
+                peer.cursor.pruned(self.hub.lost);
             }
         }
     }
@@ -191,10 +195,10 @@ impl Web {
             }
             if dirty || self.last.elapsed() >= Duration::from_millis(33) {
                 let streams: [&[u8]; 10] = std::array::from_fn(|i| {
-                    if i < 8 {
+                    if i < RTT {
                         s.uart_tx(i as u8)
                     } else {
-                        &rtt[i - 8]
+                        &rtt[i - RTT]
                     }
                 });
                 self.publish(b, &streams, None);
@@ -209,15 +213,7 @@ impl Web {
             std::thread::sleep(Duration::from_millis(5));
         }
     }
-    pub fn finish(
-        &mut self,
-        b: &dyn CliBoard,
-        uart: &[Vec<u8>; 8],
-        rtt: &[Vec<u8>; 2],
-        reason: &str,
-        interrupt: &std::sync::atomic::AtomicBool,
-    ) {
-        // A short run can end before the first service boundary.
+    fn answer_after_end(&mut self) {
         for _ in 0..64 {
             let Ok(req) = self.rx.try_recv() else { break };
             match req {
@@ -229,16 +225,27 @@ impl Web {
                 }
             }
         }
+    }
+    pub fn finish(
+        &mut self,
+        b: &dyn CliBoard,
+        uart: &[Vec<u8>; 8],
+        rtt: &[Vec<u8>; 2],
+        reason: &str,
+        interrupt: &std::sync::atomic::AtomicBool,
+    ) {
+        // A short run can end before the first service boundary.
+        self.answer_after_end();
         self.hub.peers.retain(|_, p| !p.tx.is_closed());
         if self.hub.peers.is_empty() {
             return;
         }
         eprintln!("Run ended ({reason}). Waiting for browser clients to leave or Ctrl+C.");
         let streams: [&[u8]; 10] = std::array::from_fn(|i| {
-            if i < 8 {
+            if i < RTT {
                 uart[i].as_slice()
             } else {
-                rtt[i - 8].as_slice()
+                rtt[i - RTT].as_slice()
             }
         });
         while !interrupt.load(std::sync::atomic::Ordering::Relaxed) {
@@ -246,11 +253,7 @@ impl Web {
             if self.hub.peers.is_empty() {
                 break;
             }
-            while let Ok(req) = self.rx.try_recv() {
-                if let Request::Command(_, _, reply) = req {
-                    let _ = reply.send(Err("run ended".into()));
-                }
-            }
+            self.answer_after_end();
             if self.hub.peers.values().any(|p| !p.ended) {
                 self.publish(b, &streams, Some(reason))
             }
