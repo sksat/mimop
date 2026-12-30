@@ -26,7 +26,7 @@ for (const [device, width, common, smallest] of [["desktop", 1440, 11, 9], ["tab
 test("pin names stay inside their boxes", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/?board=pico");
-  for (const board of BOARDS.filter((name) => name !== "arduino-uno")) {
+  for (const board of BOARDS) {
     await chooseBoard(page, board);
     const names = page.locator("[data-pin-name]");
     await expect(names.first()).toBeVisible();

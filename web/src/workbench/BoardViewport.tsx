@@ -17,7 +17,7 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
 
   useLayoutEffect(() => {
     const root = surface.current!;
-    const drawingElement = root.querySelector<HTMLElement>(".pico-board-svg-wrapper, .uno-board-art");
+    const drawingElement = root.querySelector<HTMLElement>(".pico-board-svg-wrapper");
     const buttons = controls.current;
     if (!drawingElement || !buttons || inactive) return;
     const art = drawingElement;

@@ -24,12 +24,12 @@ describe("ArduinoUnoBoard — UI-6 GPIO overlay", () => {
         gpio={{ pinCount: 23, outputLo: bit, outputEnableLo: bit }}
       />,
     );
-    const d13 = container.querySelector('[data-pin-label="D13"]');
+    const d13 = container.querySelector('[data-pin-label="D13/SCK"]');
     expect(d13).not.toBeNull();
     expect(d13?.getAttribute("data-gpio-active")).toBe("true");
 
     // D12 (PB4 → linear 4) not driven → dark.
-    const d12 = container.querySelector('[data-pin-label="D12"]');
+    const d12 = container.querySelector('[data-pin-label="D12/MISO"]');
     expect(d12?.getAttribute("data-gpio-active")).toBeNull();
   });
 
@@ -41,7 +41,7 @@ describe("ArduinoUnoBoard — UI-6 GPIO overlay", () => {
         gpio={{ pinCount: 23, outputLo: bit, outputEnableLo: bit }}
       />,
     );
-    const d0 = container.querySelector('[data-pin-label="D0"]');
+    const d0 = container.querySelector('[data-pin-label="D0/RX"]');
     expect(d0?.getAttribute("data-gpio-active")).toBe("true");
   });
 
@@ -67,7 +67,7 @@ describe("ArduinoUnoBoard — UI-6 GPIO overlay", () => {
     );
     expect(
       container
-        .querySelector('[data-pin-label="D13"]')
+        .querySelector('[data-pin-label="D13/SCK"]')
         ?.getAttribute("data-gpio-active"),
     ).toBeNull();
   });
@@ -81,7 +81,7 @@ it("drives the MCU pin represented by D2 and respects disabled input", async () 
   const { getByRole, rerender } = render(<ArduinoUnoBoard ledOn={false} input={input} />);
   fireEvent.click(getByRole("button", { name: "D2: released. Open inputs" }));
   expect(getByRole("button", { name: "D2: released. Open inputs" }).querySelector("title")?.textContent).toContain("D2: released");
-  expect(getByRole("button", { name: "RESET" }).closest(".uno-board-art svg")).not.toBeNull();
+  expect(getByRole("button", { name: "RESET" }).closest(".pico-board-container svg")).not.toBeNull();
   expect(onOpen).toHaveBeenLastCalledWith(17, expect.any(String), expect.anything());
   input.driven = new Map([[17, "high"]]);
   input.enabled = false;

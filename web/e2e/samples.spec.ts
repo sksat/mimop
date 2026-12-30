@@ -118,7 +118,7 @@ for (const board of [
             timeout: 15000,
           });
         } else if (board === "arduino-uno") {
-          await expect(page.getByText(/D13 LED ON/)).toBeVisible({
+          await expect(page.getByText(/D13 LED: ON/)).toBeVisible({
             timeout: 15000,
           });
         } else {

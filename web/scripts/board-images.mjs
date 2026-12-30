@@ -17,9 +17,9 @@ const page = await browser.newPage({
 });
 for (const board of boards) {
   await page.goto(`${url}/?board=${board}`);
-  await page.waitForSelector(".pico-board-svg-wrapper svg, .uno-board-art svg");
+  await page.waitForSelector(".pico-board-svg-wrapper svg");
   await page.evaluate(() => {
-    const art = document.querySelector(".pico-board-svg-wrapper, .uno-board-art");
+    const art = document.querySelector(".pico-board-svg-wrapper");
     const svg = art.querySelector("svg");
     const { width, height } = svg.viewBox.baseVal;
     const scale = 1000 / Math.max(width, height);

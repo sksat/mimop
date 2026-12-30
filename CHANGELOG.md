@@ -152,6 +152,9 @@ All crates in the workspace share one version and are released together.
 
 ### Changed
 
+- `--stepping` is now `--revision` and `--erratum` is now `--errata`, which also takes a
+  comma-separated list. The boot ROM download scripts take `--revision` too.
+- The web UI draws the Arduino UNO to scale, with its connectors, parts and all header pins.
 - RP2040 pads follow SIO only after firmware selects it in FUNCSEL, as on the
   chip. Address 0 holds the ROM tables, so a board without firmware faults
   instead of running zeros. On the RP2350, GPIO_IN also reads driven pads.

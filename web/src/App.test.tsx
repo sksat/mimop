@@ -393,10 +393,8 @@ describe("App board routing", () => {
   it("renders the Arduino UNO art for arduino-uno", () => {
     openOn("arduino-uno");
     const { container } = render(<App />);
-    // The UNO board has its own hand-rolled markup (no BoardRenderer and
-    // therefore no data-board-art), so assert on a pin unique to it.
-    expect(boardArt(container)).toBeNull();
-    expect(container.querySelector('[data-pin-label="D13"]')).not.toBeNull();
+    expect(boardArt(container)).toBe("arduino-uno");
+    expect(container.querySelector('[data-pin-label="D13/SCK"]')).not.toBeNull();
   });
 
   it("swaps the art when the picker changes board", () => {
@@ -407,8 +405,8 @@ describe("App board routing", () => {
     expect(boardArt(container)).toBe("rp-pico2");
 
     chooseBoard("arduino-uno");
-    expect(boardArt(container)).toBeNull();
-    expect(container.querySelector('[data-pin-label="D13"]')).not.toBeNull();
+    expect(boardArt(container)).toBe("arduino-uno");
+    expect(container.querySelector('[data-pin-label="D13/SCK"]')).not.toBeNull();
   });
 
   it("shows the selected board in the toolbar", () => {
@@ -440,15 +438,13 @@ describe("App board routing", () => {
     // switch really routes it there rather than to a neighbour's art or
     // to nothing at all. "renders without crashing" above cannot tell
     // those apart: an empty render crashes nothing.
-    const expectedArt: Record<Board, string | null> = {
+    const expectedArt: Record<Board, string> = {
       pico: "rp-pico",
       pico2: "rp-pico2",
       "xiao-rp2040": "xiao-rp2040",
       "xiao-rp2350": "xiao-rp2350",
       "xiao-ch32x035": "xiao-ch32x035",
-      // The UNO has hand-rolled markup with no BoardRenderer, so it
-      // carries no data-board-art attribute; its D13 pin stands in.
-      "arduino-uno": null,
+      "arduino-uno": "arduino-uno",
       "nucleo-f411re": "nucleo-f411re",
       "nucleo-l476rg": "nucleo-l476rg",
       "nucleo-f446re": "nucleo-f446re",
@@ -464,21 +460,10 @@ describe("App board routing", () => {
       BOARDS.map((b) => b.id).sort(),
     );
 
-    for (const [id, art] of Object.entries(expectedArt) as [
-      Board,
-      string | null,
-    ][]) {
+    for (const [id, art] of Object.entries(expectedArt) as [Board, string][]) {
       openOn(id);
       const { container, unmount } = render(<App />);
       expect(boardArt(container), `board art for ${id}`).toBe(art);
-      if (art === null) {
-        // No data-board-art to match on, so prove the UNO's own markup
-        // rendered rather than an empty sidebar.
-        expect(
-          container.querySelector('[data-pin-label="D13"]'),
-          `${id} rendered its own markup`,
-        ).not.toBeNull();
-      }
       unmount();
     }
   });

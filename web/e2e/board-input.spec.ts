@@ -47,12 +47,12 @@ test("Pico drive, recorded reset, and replay as scenario", async ({ page }) => {
 
 test("UNO D2 drive and keyboard Space", async ({ page }) => {
   await loadSample(page, "arduino-uno", "scenario.*uno|uno.*button");
-  const d2 = page.locator('.uno-board-art [role="button"][aria-label^="D2:"]');
+  const d2 = page.locator('.pico-board-labels [role="button"][aria-label^="D2:"]');
   await d2.click();
   await page.getByRole("switch", { name: "Drive high" }).click();
   await page.keyboard.press("Escape");
   await expect(d2).toHaveAttribute("aria-label", /driven high/);
-  await expect(page.getByText(/D13 LED ON/)).toBeVisible();
+  await expect(page.getByText(/D13 LED: ON/)).toBeVisible();
   await d2.focus();
   await page.keyboard.press("Space");
   await page.getByRole("switch", { name: "Drive high" }).click();

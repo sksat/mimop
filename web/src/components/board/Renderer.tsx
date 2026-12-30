@@ -7,12 +7,20 @@ import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pi
 import { PinBadge } from "./PinBadge";
 import { HeaderPin, LedStatus, type PinDef } from "./BoardParts";
 
+interface PinColumn {
+  x: number;
+  width: number;
+  startY?: number;
+  /** Height of each name, for headers that are not evenly spaced. */
+  rows?: readonly number[];
+}
+
 interface PinLayout {
   viewBox: string;
   startY: number;
   spacing: number;
-  left: { x: number; width: number; startY?: number };
-  right: { x: number; width: number; startY?: number };
+  left: PinColumn;
+  right: PinColumn;
   fontSize: number;
   labelHeight: number;
   showPinNumbers: boolean;
@@ -108,7 +116,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
               config[side === "left" ? "leftPins" : "rightPins"].map((pin, i) =>
                 <HeaderPin side={side} key={side + i} pin={pin} gpio={gpio} input={input}
                   x={layout[side].x} width={layout[side].width}
-                  y={(layout[side].startY ?? layout.startY) + i * layout.spacing}
+                  y={layout[side].rows?.[i] ?? (layout[side].startY ?? layout.startY) + i * layout.spacing}
                   height={layout.labelHeight} fontSize={layout.fontSize}
                   numberSide={layout.showPinNumbers ? side : undefined} />
               )

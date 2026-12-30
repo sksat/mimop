@@ -402,15 +402,12 @@ body {
   pointer-events: all;
   cursor: pointer;
 }
-.uno-board-art [role="button"] { cursor: pointer; pointer-events: all; }
-.uno-board-art [role="button"][aria-disabled="true"] { cursor: default; }
 
 .pico-board-labels [role="button"][aria-disabled="true"] {
   cursor: default;
 }
 
-.pico-board-labels [role="button"]:focus-visible > rect:first-of-type,
-.uno-board-art [role="button"]:not(.board-switch):focus-visible > rect {
+.pico-board-labels [role="button"]:focus-visible > rect:first-of-type {
   stroke: var(--text);
   stroke-width: 3px;
 }
@@ -418,12 +415,6 @@ body {
 .board-pin-badge {
   font-weight: bold;
   pointer-events: visiblePainted;
-}
-
-.uno-board-art {
-  position: relative;
-  width: min(100%, 320px);
-  margin-inline: auto;
 }
 
 .analog-input-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
@@ -463,8 +454,7 @@ body {
 .ethernet-scroll th { position: sticky; top: 0; background: var(--panel); }
 .ethernet-scroll :is(th, td) { padding: 2px 6px; }
 
-.pico-board-svg svg > g:not(.pico-board-labels):has(.board-switch),
-.uno-board-art svg > text { pointer-events: none; }
+.pico-board-svg svg > g:not(.pico-board-labels):has(.board-switch) { pointer-events: none; }
 /* The zoom scales the stroke; the touch space stays the same. */
 .switch-target { stroke-width: calc(6px / var(--drawing-scale, 1)); }
 @media (max-width: 899px) {
@@ -490,4 +480,4 @@ body {
   transform-origin: center;
   transform: translateY(6%) scale(.88);
 }
-.pico-board-svg svg, .uno-board-art svg { overflow: visible; }
+.pico-board-svg svg { overflow: visible; }
