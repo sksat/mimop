@@ -664,9 +664,9 @@ mod tests {
     fn poll_peek_matches_cpu_read_only_for_poll_registers() {
         for offset in (0..0x144).step_by(4) {
             let mut pio = PioBlock::new();
-            for sm in 0..4 {
-                pio.fifo[sm].tx_push(0x1000 + sm as u32);
-                pio.fifo[sm].rx_push(0x2000 + sm as u32);
+            for (sm, fifo) in (0..).zip(&mut pio.fifo) {
+                fifo.tx_push(0x1000 + sm);
+                fifo.rx_push(0x2000 + sm);
             }
             pio.fdebug = 0x0102_0408;
             let pollable = PioBlock::is_poll_register(offset);

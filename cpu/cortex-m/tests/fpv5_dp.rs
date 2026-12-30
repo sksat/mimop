@@ -350,8 +350,8 @@ fn lazy_save_precedes_overlapping_writes() {
         bus.fpccr = (1 << 31) | 1;
         bus.fpcar = BASE + 256;
         s.fpscr = DN | IXC;
-        for i in 0..16 {
-            s.s[i] = i as u32 + 1;
+        for (value, reg) in (1..).zip(&mut s.s[..16]) {
+            *reg = value;
         }
         step(&mut s, &mut bus, cached, &mut cache).unwrap();
         for i in 0..16 {

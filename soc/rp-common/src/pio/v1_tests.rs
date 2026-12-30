@@ -22,8 +22,8 @@ fn v1_only_encodings() {
 fn irq_snapshot_and_set_priority() {
     let mut p = Block::new();
     p.instr_mem[..4].copy_from_slice(&[0xc007, 0x20c7, 0x20c7, 0xc047]);
-    for i in 0..4 {
-        p.sm[i].pc = i as u8;
+    for (pc, sm) in (0..).zip(&mut p.sm) {
+        sm.pc = pc;
     }
     p.set_ctrl(15, Tick(0));
     p.step(Tick(1), 0);

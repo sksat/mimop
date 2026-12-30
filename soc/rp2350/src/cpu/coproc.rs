@@ -633,8 +633,8 @@ mod tests {
         // cpu::gpioc tests; CP4/CP5 are the DCP since Step 3.)
         for (hw1, hw2) in [MCRR_P7_R1_R2, CDP_P7] {
             let (mut state, mut bus) = setup(hw1, hw2, CPACR_ALL_FULL);
-            for r in 0..13 {
-                state.r[r] = 0x1000 + r as u32;
+            for (value, reg) in (0x1000..).zip(&mut state.r[..13]) {
+                *reg = value;
             }
             let before = state.r[..13].to_vec();
             execute_one(&mut state, &mut bus, &()).unwrap();

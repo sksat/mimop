@@ -210,11 +210,10 @@ mod tests {
         let ppreempt = (c.context >> 24) & 15;
         let mut meip = false;
         let mut next = None;
-        for n in 0..c.num_irqs {
+        for (n, &pri) in c.priority.iter().enumerate().take(c.num_irqs) {
             if active & (1u64 << n) == 0 {
                 continue;
             }
-            let pri = c.priority[n];
             meip |= u32::from(pri) >= preempt;
             if u32::from(pri) >= ppreempt && next.is_none_or(|(_, best)| pri > best) {
                 next = Some((n, pri));

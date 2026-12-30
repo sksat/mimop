@@ -700,11 +700,11 @@ fn validate_arch_test_build() {
         let data = segment.data().unwrap();
         let start = (begin - segment.address()) as usize;
         let mut sig = String::new();
-        for word in data[start..start + (end - begin) as usize].chunks_exact(4) {
-            sig.push_str(&format!(
-                "{:08x}\n",
-                u32::from_le_bytes(word.try_into().unwrap())
-            ));
+        for word in data[start..start + (end - begin) as usize]
+            .as_chunks::<4>()
+            .0
+        {
+            sig.push_str(&format!("{:08x}\n", u32::from_le_bytes(*word)));
         }
         let result = temp.join("case.results");
         fs::write(&result, results(&sig)).unwrap();
