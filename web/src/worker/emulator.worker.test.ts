@@ -2238,3 +2238,11 @@ it("releases a short press when the run pauses", () => {
   handle({ type: "pause" });
   expect(bridge.drive_gpio.mock.calls).toEqual([[2, 0], [2, -1]]);
 });
+
+it("stamps every outgoing message at the source, including load failures", () => {
+  const epochs: number[] = [];
+  const handle = createHandler((_event, _transfer, epoch) => epochs.push(epoch),
+    () => createMockBridge() as unknown as ScenarioBridgeLike);
+  handle({ type: "load_elf", data: new Uint8Array() });
+  expect(epochs).toEqual([1]);
+});

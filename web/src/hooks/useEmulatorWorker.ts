@@ -9,12 +9,11 @@ import type {
   GpioSnapshot,
   LedRgb,
   SpeedTarget,
+  SessionCommand,
+  EventPayload,
 } from "../session/protocol";
-import type {
-  WorkerCommand,
-  WorkerEvent,
-} from "../worker/protocol";
-import EmulatorWorker from "../worker/emulator.worker?worker";
+import { createWorkerTransport } from "../session/worker";
+import { workerAccess, type Transport, type SessionStatus } from "../session/transport";
 import { deriveEmulatorUiState } from "./emulatorUiState";
 import { initialScenarioClientState, scenarioClientReducer, scenarioIsBusy, scenarioMessageAccepted, type ScenarioClientAction } from "./scenarioClient";
 import { firmwareLoadError, type MmioPolicy } from "../boot/bootConfig";
@@ -22,10 +21,11 @@ import { useBootChannel } from "./useBootChannel";
 import { RequiredBootRomError } from "../boot/requiredRom";
 import type { BootSession } from "./useBootSettings";
 
-export function useEmulatorWorker(board: Board, bootSession?: BootSession, deferInit = false) {
+export function useEmulatorWorker(board: Board, bootSession?: BootSession, deferInit = false, factory: () => Transport = createWorkerTransport) {
+  const [status, setStatus] = useState<SessionStatus>(workerAccess);
   const bootSessionRef = useRef(bootSession);
   useEffect(() => { bootSessionRef.current = bootSession; }, [bootSession]);
-  const [workerGeneration, setWorkerGeneration] = useState(0);
+  const [transportRevision, setTransportRevision] = useState(0);
   const [scenarioState, setScenarioState] = useState(initialScenarioClientState);
   const scenarioStateRef = useRef(initialScenarioClientState);
   const dispatchScenario = (action: ScenarioClientAction) => {
@@ -109,36 +109,20 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     null,
   );
 
-  /**
-   * WF-G: the UART generation this hook expects to see on `uart` events.
-   *
-   * `loadElf` clears the terminals synchronously and then posts
-   * `load_elf`, but events the worker had already posted are still in
-   * flight and land *after* that clear — appending the old firmware's
-   * tail to a terminal the user just watched empty. Incrementing here
-   * and dropping any event tagged with a smaller generation closes that
-   * window without needing an ack round trip: the worker bumps its own
-   * counter unconditionally on every `load_elf` command it receives, so
-   * the two stay in step even when the load itself fails.
-   *
-   * Reset to 0 when the worker is (re)created — a fresh worker starts
-   * counting from 0, and a carried-over expectation would discard every
-   * byte the new board ever produces. The reset alone would let the old
-   * worker's in-flight epoch-0 events through again; WF-H's worker
-   * identity check at the top of `onmessage` is what rejects those.
-   */
-  const uartEpochRef = useRef(0);
-  const workerRef = useRef<InstanceType<typeof EmulatorWorker> | null>(null);
+  // Advance before sending a load so queued events cannot undo the clear.
+  // Identity separates transports that reuse the same generation numbers.
+  const generationRef = useRef(0);
+  const transportRef = useRef<Transport | null>(null);
 
   const canvas = useRef<HTMLCanvasElement>(null);
   const project = useRef<{data:Uint8Array;name:string;resolve:()=>void;reject:(error:Error)=>void} | null>(null);
-  const send = useCallback((cmd: WorkerCommand) => {
-    workerRef.current?.postMessage(cmd);
+  const send = useCallback((cmd: SessionCommand) => {
+    transportRef.current?.send(cmd);
   }, []);
   const { setInputCaps, setRecordingBoard, dispatchRecording, clearPendingDrives, clearCapture, acceptInput, controls } = useBoardInputs(board, send);
   const resetSessionOutput = useCallback(() => {
     clearCapture();
-    terminals.reset(uartEpochRef.current);
+    terminals.reset(generationRef.current);
   }, [clearCapture, terminals]);
 
   const boot = useBootChannel(send, bootSessionRef);
@@ -147,13 +131,14 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   const bootRomConfiguredRef = useRef(false);
   useEffect(() => { bootRomConfiguredRef.current = bootConfig.bootRom !== null; }, [bootConfig.bootRom]);
 
-  const forceStopScenario = useCallback((fatalEvent?: Extract<WorkerEvent, { type: "scenario_fatal" }>) => {
+  const forceStopScenario = useCallback((fatalEvent?: Extract<EventPayload, { type: "scenario_fatal" }>) => {
     clearScenarioStopTimer();
-    workerRef.current?.terminate();
-    workerRef.current = null;
+    const retired = transportRef.current;
+    transportRef.current = null;
+    retired?.close();
     recoveringRef.current = true;
     dispatchScenario(fatalEvent
-      ? { type: "message", event: fatalEvent, epoch: uartEpochRef.current, compileRequestId: compileRequestRef.current }
+      ? { type: "message", event: fatalEvent, epoch: generationRef.current, compileRequestId: compileRequestRef.current }
       : { type: "force_stop" });
     setLoaded(false);
     firmwareLoadedRef.current = false;
@@ -164,10 +149,10 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     setLoading(true);
     setRunning(false);
     setTick(0);
-    uartEpochRef.current = 0;
+    generationRef.current = 0;
     resetSessionOutput();
-    setWorkerGeneration((n) => n + 1);
-  }, [resetSessionOutput, clearReady]);
+    setTransportRevision((n) => n + 1);
+  }, [clearReady, setInputCaps, dispatchRecording, clearPendingDrives, resetSessionOutput]);
 
   useEffect(() => {
     clearScenarioStopTimer();
@@ -188,7 +173,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     setHalted(false);
     setHaltReason(undefined);
     setTick(0);
-    uartEpochRef.current += 1;
+    generationRef.current += 1;
     resetSessionOutput();
     setRttAvailable(null);
     setDebugSnapshotRaw(null);
@@ -201,37 +186,29 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
 
   useEffect(() => {
     if (deferInit) return;
-    const worker = new EmulatorWorker();
+    const transport = factory();
     const pendingSaves = pendingSavesRef.current;
-    workerRef.current = worker;
-    // WF-G: a new worker's UART generation starts at 0 (see uartEpochRef).
-    uartEpochRef.current = 0;
+    transportRef.current = transport;
+    setStatus(transport.status);
+    generationRef.current = 0;
     terminals.reset(0);
 
-    worker.onmessage = (e: MessageEvent<WorkerEvent>) => {
-      // WF-H: drop anything from a worker this hook has retired. A board
-      // switch reruns this effect, and `terminate()` does not recall
-      // messages the old worker already dispatched — so without this an
-      // old epoch-0 `uart` event would pass the (just reset) epoch check
-      // and land in the new board's terminal, and `rtt` / `ready` /
-      // `error` etc. have no epoch to check at all. Identity against
-      // `workerRef` covers every event type at once, and unmount (which
-      // nulls the ref) as well.
-      if (workerRef.current !== worker) return;
-      const event = e.data;
+    const unsubscribe = transport.subscribe(event => {
+      if (transportRef.current !== transport || transport.status.connection.state === "closed") return;
+      // Recovery sends the next load before initial boot acknowledgments arrive.
+      const replayAck = event.type === "boot_config" && boot.expectsReplayAck();
+      // Editor replies belong to the board and compile request, across resets.
+      const editor = event.type === "scenario_types" || event.type === "scenario_compiled";
+      if (event.epoch < generationRef.current && !replayAck && !editor) return;
       switch (event.type) {
         case "frame": {
-          const {buffer,width,height,flags} = event;
-          try {
-            const target = canvas.current;
-            if (target && event.epoch === uartEpochRef.current) {
-              if (target.width !== width) target.width = width;
-              if (target.height !== height) target.height = height;
-              target.title = ["ST7789", ...(flags & 1 ? [] : ["panel off"]), ...(flags & 2 ? [] : ["backlight off"])].join(" · ");
-              target.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(buffer), width, height),0,0);
-            }
-          } finally {
-            worker.postMessage({type:"frame_return",buffer},[buffer]);
+          const { buffer, width, height, flags } = event;
+          const target = canvas.current;
+          if (target && event.epoch === generationRef.current) {
+            if (target.width !== width) target.width = width;
+            if (target.height !== height) target.height = height;
+            target.title = ["ST7789", ...(flags & 1 ? [] : ["panel off"]), ...(flags & 2 ? [] : ["backlight off"])].join(" · ");
+            target.getContext("2d")?.putImageData(new ImageData(new Uint8ClampedArray(buffer), width, height),0,0);
           }
           break;
         }
@@ -270,7 +247,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           if (recoveringRef.current) {
             recoveringRef.current = false;
             if (lastGoodLoadRef.current) {
-              uartEpochRef.current = 1;
+              generationRef.current = 1;
               terminals.reset(1);
               loadKindRef.current = "recovery";
               // A failed reload must surface as a load error, not leave
@@ -283,16 +260,13 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           }
           break;
         case "boot_config": {
-          // Init and replay acks can precede the recovery load's UART epoch.
-          if (event.epoch !== undefined && event.epoch < uartEpochRef.current && !boot.expectsReplayAck()) break;
           if (boot.acceptConfig(event, firmwareLoadedRef.current && !!lastGoodLoadRef.current)) beginReload();
           break;
         }
         case "bus_devices":
-          if (event.epoch >= uartEpochRef.current) boot.acceptDevices(event);
+          boot.acceptDevices(event);
           break;
         case "mmio_warnings":
-          if (event.epoch < uartEpochRef.current) break;
           boot.acceptWarnings(event);
           break;
         case "load_done":
@@ -345,7 +319,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           clearWarnings();
           lastGoodLoadRef.current = event.firmware !== null ? pendingRestoreFirmwareRef.current : null;
           pendingRestoreFirmwareRef.current = null;
-          uartEpochRef.current = event.epoch;
+          generationRef.current = event.epoch;
           resetSessionOutput();
           setRttAvailable(event.rtt);
           setLoaded(true);
@@ -368,25 +342,25 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           pendingRestoreRef.current = null;
           break;
         case "scenario_started":
-          if (!dispatchScenario({ type: "message", event, epoch: uartEpochRef.current, compileRequestId: compileRequestRef.current })) break;
-          uartEpochRef.current = event.epoch;
+          if (!dispatchScenario({ type: "message", event, epoch: generationRef.current, compileRequestId: compileRequestRef.current })) break;
+          generationRef.current = event.epoch;
           resetSessionOutput();
           setTick(0);
           break;
         case "scenario_progress":
-          if (!scenarioMessageAccepted(event, uartEpochRef.current)) break;
+          if (!scenarioMessageAccepted(event, generationRef.current)) break;
           setTick(event.tick);
           break;
         case "scenario_done":
-          if (!dispatchScenario({ type: "message", event, epoch: uartEpochRef.current, compileRequestId: compileRequestRef.current })) break;
+          if (!dispatchScenario({ type: "message", event, epoch: generationRef.current, compileRequestId: compileRequestRef.current })) break;
           clearScenarioStopTimer();
           setTick(event.tick);
           break;
         case "scenario_stopped":
-          if (!dispatchScenario({ type: "message", event, epoch: uartEpochRef.current, compileRequestId: compileRequestRef.current })) break;
+          if (!dispatchScenario({ type: "message", event, epoch: generationRef.current, compileRequestId: compileRequestRef.current })) break;
           clearScenarioStopTimer();
-          if (event.epoch > uartEpochRef.current) {
-            uartEpochRef.current = event.epoch;
+          if (event.epoch > generationRef.current) {
+            generationRef.current = event.epoch;
             resetSessionOutput();
           }
           setTick(event.tick);
@@ -394,13 +368,13 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
         case "scenario_compile_error":
         case "scenario_compiled":
         case "scenario_types":
-          dispatchScenario({ type: "message", event, epoch: uartEpochRef.current, compileRequestId: compileRequestRef.current });
+          dispatchScenario({ type: "message", event, epoch: generationRef.current, compileRequestId: compileRequestRef.current });
           break;
         case "scenario_error":
-          if (!dispatchScenario({ type: "message", event, epoch: uartEpochRef.current, compileRequestId: compileRequestRef.current })) break;
+          if (!dispatchScenario({ type: "message", event, epoch: generationRef.current, compileRequestId: compileRequestRef.current })) break;
           clearScenarioStopTimer();
-          if (event.epoch > uartEpochRef.current) {
-            uartEpochRef.current = event.epoch;
+          if (event.epoch > generationRef.current) {
+            generationRef.current = event.epoch;
             resetSessionOutput();
           }
           break;
@@ -408,10 +382,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           forceStopScenario(event);
           break;
         case "warning":
-          if (
-            typeof event.epoch !== "number" ||
-            event.epoch < uartEpochRef.current
-          ) break;
+          if (typeof event.epoch !== "number") break;
           if (event.message.startsWith("board_input:")) clearPendingDrives();
           setWarning(event.message);
           break;
@@ -419,7 +390,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
         case "recording":
         case "input_applied":
         case "host_drives":
-          if (event.epoch >= uartEpochRef.current) acceptInput(event);
+          acceptInput(event);
           break;
         case "error":
           boot.acceptError(event.message);
@@ -455,24 +426,14 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           if (event.gpio !== undefined) setGpio(event.gpio);
           break;
         case "uart":
-          // WF-G: drop bytes drained before the most recent load_elf —
-          // they were in flight while `loadElf` cleared the terminals
-          // and would otherwise reappear as the new firmware's first
-          // output. See `uartEpochRef`.
-          if (
-            typeof event.epoch !== "number" ||
-            event.epoch < uartEpochRef.current
-          ) break;
+          if (typeof event.epoch !== "number") break;
           if (terminals.uart[event.port]) terminals.uart[event.port].append(event.data);
           else console.warn(`useEmulatorWorker: dropped ${event.data.length} B of UART output for unhandled port ${event.port}`);
           break;
         case "rtt":
           // Same WF-G guard as `uart`: a load or reset clears the RTT
           // pane, so output drained before it must not reappear.
-          if (
-            typeof event.epoch !== "number" ||
-            event.epoch < uartEpochRef.current
-          ) break;
+          if (typeof event.epoch !== "number") break;
           terminals[event.format === "defmt" ? "defmt" : "rtt"].append(event.data);
           break;
         case "step_done":
@@ -490,23 +451,36 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
           setDebugSnapshotRaw(event.data);
           break;
       }
-    };
+    }, next => {
+      if (transportRef.current !== transport) return;
+      setStatus(next);
+      if (next.connection.state === "closed") {
+        rejectPending(next.connection.reason);
+        setError(next.connection.reason);
+        setRunning(false);
+      }
+    });
 
-    return () => {
-      for (const request of pendingSaves.values()) request.reject(new Error("Emulator worker stopped."));
+    function rejectPending(reason: string) {
+      const error = new Error(reason);
+      for (const request of pendingSaves.values()) request.reject(error);
       pendingSaves.clear();
-      project.current?.reject(new Error("Emulator worker stopped."));
+      project.current?.reject(error);
       project.current = null;
-      pendingRestoreRef.current?.reject(new Error("Emulator worker stopped."));
+      pendingRestoreRef.current?.reject(error);
       pendingRestoreRef.current = null;
       clearScenarioStopTimer();
-      workerRef.current = null;
-      worker.terminate();
+    }
+    return () => {
+      transportRef.current = null;
+      unsubscribe();
+      rejectPending("Emulator worker stopped.");
+      transport.close();
     };
   // The worker is intentionally recreated only for a board switch or forced recovery.
   // Boot callbacks use refs and state setters, so later renders do not require a new worker.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [board, deferInit, workerGeneration, setWarning, terminals, setLoadBusy, resetSessionOutput, forceStopScenario, clearCapture]);
+  }, [board, factory, deferInit, transportRevision, setWarning, terminals, setLoadBusy, resetSessionOutput, forceStopScenario, clearCapture]);
 
   const beginFileRead = useCallback(() => {
     if (loadInProgressRef.current || running || scenarioBusy()) return false;
@@ -534,7 +508,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     setTick(0);
     // WF-G: close the previous UART generation before clearing, so any
     // event still in flight from it is recognisably stale on arrival.
-    uartEpochRef.current += 1;
+    generationRef.current += 1;
     setLoadId(id => id + 1);
     resetSessionOutput();
     setRttAvailable(null);
@@ -552,35 +526,35 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     // worker posts right after `load_done`.
     setGpio(undefined);
     if (!staged) send({ type: "load_elf", data, name });
-  }, [setWarning, resetSessionOutput, setLoadBusy]);
+  }, [setLoadBusy, resetSessionOutput, setWarning, send]);
 
   const loadProject = useCallback((data:Uint8Array,name:string,specs:string[]) =>
     new Promise<void>((resolve,reject) => {
-      if (!workerRef.current || project.current) return reject(new Error("Emulator unavailable."));
+      if (!transportRef.current || project.current) return reject(new Error("Emulator unavailable."));
       project.current = {data,name,reject,resolve:()=>{ loadElf(data,name,true); resolve(); }};
       send({type:"prepare_project",specs});
-    }),[loadElf]);
+    }),[loadElf, send]);
 
   const reset = useCallback(() => {
     if (!loaded || !resetAvailable || loadInProgressRef.current || scenarioBusy()) return;
     beginReload();
     send({ type: "reset" });
-  }, [loaded, resetAvailable, beginReload]);
+  }, [loaded, resetAvailable, beginReload, send]);
 
   const saveState = useCallback((compressed: boolean) => new Promise<{ bytes: Uint8Array; tick: number }>((resolve, reject) => {
-    if (!workerRef.current || !loaded || running || loadInProgressRef.current || scenarioBusy()) { reject(new Error("Pause a loaded emulator before saving a snapshot.")); return; }
+    if (!transportRef.current || !loaded || running || loadInProgressRef.current || scenarioBusy()) { reject(new Error("Pause a loaded emulator before saving a snapshot.")); return; }
     const requestId = ++saveRequestRef.current;
     pendingSavesRef.current.set(requestId, { resolve, reject });
     send({ type: "save_state", requestId, compressed });
-  }), [loaded, running]);
+  }), [loaded, running, send]);
 
   const restoreState = useCallback((data: Uint8Array, firmware?: { name: string; bytes: Uint8Array }) => new Promise<{ firmware: string | null; tick: number }>((resolve, reject) => {
     if (pendingRestoreRef.current) { reject(new Error("A snapshot restore is already in progress.")); return; }
-    if (!workerRef.current || running || loadInProgressRef.current || scenarioBusy()) { reject(new Error("Pause the emulator before loading a snapshot.")); return; }
+    if (!transportRef.current || running || loadInProgressRef.current || scenarioBusy()) { reject(new Error("Pause the emulator before loading a snapshot.")); return; }
     pendingRestoreRef.current = { resolve, reject };
     pendingRestoreFirmwareRef.current = firmware ? { data: firmware.bytes, name: firmware.name } : lastGoodLoadRef.current;
     send({ type: "restore_state", data, firmware });
-  }), [running]);
+  }), [running, send]);
 
   const bootChangeAllowed = (forRestore = false) => !running && !scenarioBusy() && !loadInProgressRef.current && (!loaded || resetAvailable || forRestore);
   const bootChangeRejected = () => setError("Pause firmware with Reset available before changing Boot & MMIO settings.");
@@ -660,45 +634,35 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
 
   const run = useCallback(() => {
     if (!scenarioBusy()) send({ type: "run" });
-  }, []);
+  }, [send]);
 
   const pause = useCallback(() => {
     if (!scenarioBusy()) send({ type: "pause" });
-  }, []);
+  }, [send]);
 
   const step = useCallback(() => {
     if (!scenarioBusy()) send({ type: "step" });
-  }, []);
+  }, [send]);
 
   const setTargetSpeed = useCallback((target: SpeedTarget) => {
     selectedSpeed.current = target;
     bootSessionRef.current?.setSpeed(target);
     setTargetSpeedState(target);
     send({ type: "set_speed", target });
-  }, []);
+  }, [send]);
 
   const subscribeDebugSnapshot = useCallback((intervalMs?: number) => {
     send({ type: "subscribe_debug_snapshot", intervalMs });
-  }, []);
+  }, [send]);
 
   const unsubscribeDebugSnapshot = useCallback(() => {
     send({ type: "unsubscribe_debug_snapshot" });
-  }, []);
+  }, [send]);
 
   const requestDebugSnapshot = useCallback(() => {
     send({ type: "request_debug_snapshot" });
-  }, []);
+  }, [send]);
 
-  /**
-   * UI-7: inject bytes into a virtual UART's RX FIFO.
-   *
-   * Strings are UTF-8 encoded here so the worker protocol stays
-   * text-agnostic (see `WorkerCommand.push_uart_rx` in
-   * `worker/protocol.ts`). `send()` already guards a stale worker via
-   * the `workerRef` null check installed by the cleanup effect on
-   * unmount — a call arriving after the component unmounted is a
-   * silent no-op, not a `null.postMessage()` crash.
-   */
   const pushUartRx = useCallback(
     (port: number, data: Uint8Array | string) => {
       const bytes =
@@ -706,7 +670,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
       if (bytes.length === 0 || scenarioBusy()) return;
       send({ type: "push_uart_rx", port, data: bytes });
     },
-    [],
+    [send],
   );
 
   const runScenario = useCallback(
@@ -715,7 +679,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
       dispatchScenario({ type: "run" });
       send({ type: "scenario_run", source, ...options });
     },
-    [loaded, resetAvailable],
+    [loaded, resetAvailable, send],
   );
 
   const stopScenario = useCallback(() => {
@@ -730,7 +694,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     scenarioStopTimerRef.current = setTimeout(() => {
       if (scenarioStateRef.current.status === "running") forceStopScenario();
     }, 2000);
-  }, [forceStopScenario]);
+  }, [forceStopScenario, send]);
 
   const compileScenario = useCallback((source: string) => {
     send({
@@ -738,8 +702,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
       source,
       requestId: ++compileRequestRef.current,
     });
-  }, []);
-  const requestScenarioTypes = useCallback(() => send({ type: "scenario_types" }), []);
+  }, [send]);
+  const requestScenarioTypes = useCallback(() => send({ type: "scenario_types" }), [send]);
 
   const uiState = deriveEmulatorUiState({
     loaded,
@@ -753,6 +717,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   });
 
   return {
+    ...status,
     ...controls,
     scenario: scenarioState,
     runScenario,

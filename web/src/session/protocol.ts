@@ -188,25 +188,7 @@ export type EventPayload =
    * Valid values are the board's entry in `BOARD_UART_PORTS`; the
    * worker only ever emits ports from that table.
    *
-   * WF-G: `epoch` is the firmware-load generation the bytes were drained
-   * in — 0 before any `load_elf`, incremented by the worker on each one.
-   * `postMessage` delivery is asynchronous, so an event drained just
-   * before a reload can arrive after the hook has cleared its terminals;
-   * the hook counts its own `load_elf` sends and discards any event
-   * carrying an older generation. Required, not optional: an untagged
-   * event would have to be assumed current, which is precisely the
-   * stale case this exists to catch.
-   *
-   * The `rtt` event below shares the same in-flight window and is NOT
-   * epoch-tagged; RTT output is polled rather than FIFO-buffered, so the
-   * exposure is narrower, and widening the tag to it is deliberately
-   * left to the change that needs it.
-   *
-   * WF-H: the epoch only separates firmware loads within one worker.
-   * Across a board switch the worker itself is replaced and a fresh one
-   * counts from 0 again, so the old worker's late events (of every type,
-   * `uart` and `rtt` alike) are instead rejected by the hook's
-   * worker-identity check in `onmessage`.
+   * The session generation separates output drained before and after reload.
    */
   | { type: "uart"; port: number; data: Uint8Array; epoch: number }
   /** Same `epoch` as `uart`: RTT drained before a load/reset is stale. */

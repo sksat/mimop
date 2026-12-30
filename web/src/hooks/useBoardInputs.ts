@@ -22,14 +22,14 @@ export function useBoardInputs(board: Board, send: (command: SessionCommand) => 
     log.clear();
     setCapture(log.snapshot());
   }, [log]);
-  const clearPendingDrives = () => {
+  const clearPendingDrives = useCallback(() => {
     pendingCable.current = null;
     setPendingEthernet(false);
     pendingDrivesRef.current.clear();
     pendingAnalogRef.current.clear();
     setPendingDrives(new Map());
     setPendingAnalog(new Map());
-  };
+  }, []);
   const [recordingBoard, setRecordingBoard] = useState(board);
   const record = (event: Parameters<typeof recordingReducer>[1]) => dispatchRecording((state) => recordingReducer(state, event));
 

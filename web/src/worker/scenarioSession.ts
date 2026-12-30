@@ -16,8 +16,8 @@ export interface ScenarioSessionContext {
   get emu(): EmulatorBridgeLike | null;
   set emu(value: EmulatorBridgeLike | null);
   get board(): string;
-  get uartEpoch(): number;
-  set uartEpoch(value: number);
+  get generation(): number;
+  set generation(value: number);
   get lastGoodElf(): Uint8Array | null;
   get bootRomBytes(): Uint8Array | null;
   postBootConfig(): void;
@@ -59,7 +59,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
   let scenarioGeneration = 0;
   let scenarioBatchSize = 10_000;
   const pacer = new Pacer();
-  const scenarioError = (message: string, epoch = ctx.uartEpoch) => {
+  const scenarioError = (message: string, epoch = ctx.generation) => {
     ctx.post({ type: "scenario_error", epoch, message });
   };
   function moduleOnce(): Promise<ScenarioModule> {
@@ -84,7 +84,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
     ctx.post({ type: "scenario_fatal", message: String(error) });
   }
   function postHostDrives() {
-    if (scenarioBridge) ctx.post({ type: "host_drives", ethernet: scenarioBridge.ethernet_cable?.() ?? false, epoch: ctx.uartEpoch, driven: JSON.parse(scenarioBridge.host_gpio_drives_json()), analog: JSON.parse(scenarioBridge.host_adc_inputs_json?.() ?? "{}") });
+    if (scenarioBridge) ctx.post({ type: "host_drives", ethernet: scenarioBridge.ethernet_cable?.() ?? false, epoch: ctx.generation, driven: JSON.parse(scenarioBridge.host_gpio_drives_json()), analog: JSON.parse(scenarioBridge.host_adc_inputs_json?.() ?? "{}") });
   }
   function finishScenario(result: Record<string, unknown>) {
     scenarioRunning = false;
@@ -96,7 +96,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
     ctx.postBusDevices();
     ctx.post({
       type: "scenario_done",
-      epoch: ctx.uartEpoch,
+      epoch: ctx.generation,
       passed: result.passed === true,
       tick: Number(result.tick),
       outcome: result.outcome,
@@ -138,7 +138,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
       if (after - ctx.lastStateWallTime >= STATE_INTERVAL_MS) {
         ctx.drainUart();
         ctx.drainRtt();
-        ctx.post({ type: "scenario_progress", epoch: ctx.uartEpoch, tick });
+        ctx.post({ type: "scenario_progress", epoch: ctx.generation, tick });
         ctx.postBusDevices();
         ctx.post({
           type: "state",
@@ -191,7 +191,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
       if (compiled.ok !== true) {
         ctx.post({
           type: "scenario_compile_error",
-          epoch: ctx.uartEpoch,
+          epoch: ctx.generation,
           diagnostics: Array.isArray(compiled.diagnostics) ? compiled.diagnostics : [],
         });
         return;
@@ -223,10 +223,10 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
         previous.free();
       }
       // scenario_start reloads firmware; the transition begins a fresh UART generation.
-      ctx.uartEpoch += 1;
+      ctx.generation += 1;
       ctx.resetWarningCursor();
       ctx.postBootConfig();
-      ctx.post({ type: "recording", epoch: ctx.uartEpoch, state: "invalid", reason: "a scenario ran; press Reset to record again" });
+      ctx.post({ type: "recording", epoch: ctx.generation, state: "invalid", reason: "a scenario ran; press Reset to record again" });
       ctx.discardAllUartTx();
       ctx.emu.drain_rtt_bytes();
       const result = JSON.parse(
@@ -235,19 +235,19 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
       if (result.status === "compile_error") {
         ctx.post({
           type: "scenario_compile_error",
-          epoch: ctx.uartEpoch,
+          epoch: ctx.generation,
           diagnostics: Array.isArray(result.diagnostics) ? result.diagnostics : [],
         });
         ctx.postPausedState();
       } else if (result.status === "done") {
-        ctx.post({ type: "scenario_started", epoch: ctx.uartEpoch });
+        ctx.post({ type: "scenario_started", epoch: ctx.generation });
         finishScenario(result);
       } else if (result.status === "running") {
         scenarioRunning = true;
         scenarioBatchSize = 10_000;
         pacer.reset();
         ctx.lastStateWallTime = ctx.now();
-        ctx.post({ type: "scenario_started", epoch: ctx.uartEpoch });
+        ctx.post({ type: "scenario_started", epoch: ctx.generation });
         ctx.postBusDevices();
         ctx.post({
           type: "state",
@@ -292,7 +292,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
     if (scenarioRunning && [
       "run", "pause", "step", "reset", "load_elf", "push_uart_rx", "board_input", "scenario_run",
     ].includes(cmd.type)) {
-      ctx.post({ type: "warning", epoch: ctx.uartEpoch,
+      ctx.post({ type: "warning", epoch: ctx.generation,
         message: `${cmd.type}: scenario owns the emulator until Stop` });
       return true;
     }
@@ -319,7 +319,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
             postHostDrives();
             ctx.post({
               type: "scenario_stopped",
-              epoch: ctx.uartEpoch,
+              epoch: ctx.generation,
               tick: result.tick ?? ctx.emu!.current_tick(),
             });
             ctx.postPausedState();
@@ -330,7 +330,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
         break;
       }
     case "scenario_compile": {
-        const requestEpoch = ctx.uartEpoch;
+        const requestEpoch = ctx.generation;
         void moduleOnce()
           .then((module) => {
             const result = JSON.parse(module.compile(cmd.source)) as {
@@ -347,7 +347,7 @@ export function createScenarioSession(ctx: ScenarioSessionContext) {
         break;
       }
     case "scenario_types": {
-        const requestEpoch = ctx.uartEpoch;
+        const requestEpoch = ctx.generation;
         void moduleOnce()
           .then((module) => ctx.post({
             type: "scenario_types",

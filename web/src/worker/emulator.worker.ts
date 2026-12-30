@@ -146,7 +146,7 @@ const DEBUG_SNAPSHOT_INTERVAL_MS_DEFAULT = 250;
  * with `self.postMessage` and the real WASM constructor.
  */
 export function createHandler(
-  post: (event: WorkerEvent, transfer?: Transferable[]) => void,
+  emit: (event: WorkerEvent, transfer: Transferable[] | undefined, epoch: number) => void,
   createEmulator: CreateEmulator,
   loadScenarioModule?: () => Promise<ScenarioModule>,
 ) {
@@ -179,7 +179,7 @@ export function createHandler(
     spare = undefined;
     new Uint8Array(buffer).set(data.subarray(5));
     inFlight = true;
-    post({ type: "frame", width: header.getUint16(0,true), height: header.getUint16(2,true), flags: data[4], epoch: uartEpoch, buffer }, [buffer]);
+    post({ type: "frame", width: header.getUint16(0,true), height: header.getUint16(2,true), flags: data[4], epoch: generation, buffer }, [buffer]);
   }
   let hasDevices = false;
   function postBusDevices(force = false) {
@@ -187,7 +187,7 @@ export function createHandler(
     if (!emu || (!force && !hasDevices)) return;
     const supported = emu.bus_device_support?.() ?? false;
     const devices = supported && hasDevices ? parseBusDevices(emu.bus_devices_json!()) : [];
-    post({ type: "bus_devices", epoch: uartEpoch, supported, devices });
+    post({ type: "bus_devices", epoch: generation, supported, devices });
   }
   function postBootConfig() {
     if (!emu?.config_json || !emu.boot_info_json) return;
@@ -196,7 +196,7 @@ export function createHandler(
     display = config.devices.some(s => s.startsWith("st7789,"));
     interactive = display || config.devices.some(s => /^(joystick|button),/.test(s));
     hasDevices = config.devices.some(s => !/^(joystick|button),/.test(s));
-    post({ type: "boot_config", epoch: uartEpoch, config, live: parseLiveBoot(emu.boot_info_json(), liveMmio) });
+    post({ type: "boot_config", epoch: generation, config, live: parseLiveBoot(emu.boot_info_json(), liveMmio) });
   }
   function pollMmioWarnings() {
     if (liveMmio !== "lenient" || !emu?.lenient_mmio_warning_count || !emu.lenient_mmio_warnings_json) return;
@@ -205,7 +205,7 @@ export function createHandler(
     const start = warningCursor;
     const warnings = JSON.parse(emu.lenient_mmio_warnings_json(start)) as string[];
     warningCursor = count;
-    post({ type: "mmio_warnings", epoch: uartEpoch, start, warnings });
+    post({ type: "mmio_warnings", epoch: generation, start, warnings });
   }
   let timerId: ReturnType<typeof setTimeout> | null = null;
   let targetSpeed: SpeedTarget = "unlimited";
@@ -249,7 +249,10 @@ export function createHandler(
    * commands sent, not successful loads. A failed `load_elf` or `reset`
    * must still advance with the hook or later bytes would be discarded.
    */
-  let uartEpoch = 0;
+  let generation = 0;
+  function post(event: WorkerEvent, transfer?: Transferable[]) {
+    emit(event, transfer, "epoch" in event ? event.epoch ?? generation : generation);
+  }
   // Last successfully loaded firmware bytes for reset; init clears them.
   let lastGoodElf: Uint8Array | null = null;
   let lastGoodElfName: string | null = null;
@@ -260,14 +263,14 @@ export function createHandler(
     try {
       applyInput(action);
     } catch (error) {
-      post({ type: "warning", epoch: uartEpoch, message: `board_input: ${String(error)}` });
+      post({ type: "warning", epoch: generation, message: `board_input: ${String(error)}` });
     }
   }, () => MIN_PRESS_SECONDS * cachedSysClkHz);
   const scenario = createScenarioSession({
     post, loadScenarioModule, now: () => performance.now(),
     get emu() { return emu; }, set emu(value) { emu = value; },
     get board() { return board; },
-    get uartEpoch() { return uartEpoch; }, set uartEpoch(value) { uartEpoch = value; },
+    get generation() { return generation; }, set generation(value) { generation = value; },
     get lastGoodElf() { return lastGoodElf; },
     get bootRomBytes() { return bootRomBytes; },
     postBootConfig, postBusDevices, pollMmioWarnings, resetWarningCursor: () => { warningCursor = 0; },
@@ -394,13 +397,13 @@ export function createHandler(
       const rest = pending.subarray(summary.accepted);
       if (rest.length > 0) pendingUartRx.set(port, rest);
       else pendingUartRx.delete(port);
-      if (summary.accepted > 0) post({ type: "input_applied", epoch: uartEpoch, entry: { tick: appliedTick, action: { kind: "uart", port, bytes: Array.from(chunk.subarray(0, summary.accepted)) } } });
+      if (summary.accepted > 0) post({ type: "input_applied", epoch: generation, entry: { tick: appliedTick, action: { kind: "uart", port, bytes: Array.from(chunk.subarray(0, summary.accepted)) } } });
       if (summary.rejected > 0 && !summary.retryable) {
         const dropped = rest.length;
         pendingUartRx.delete(port);
         post({
           type: "warning",
-          epoch: uartEpoch,
+          epoch: generation,
           message: `push_uart_rx: port ${port} rejected ${dropped} B — ${summary.reason ?? "unknown reason"}`,
         });
       }
@@ -499,14 +502,14 @@ export function createHandler(
    */
   function drainUart() {
     const bytes = inputCapabilities?.ethernet ? emu!.drain_ethernet_frames?.() : undefined;
-    if (bytes?.length) post({ type: "ethernet_frames", epoch: uartEpoch, bytes });
+    if (bytes?.length) post({ type: "ethernet_frames", epoch: generation, bytes });
     for (const port of uartPorts) {
       const uart = emu!.drain_uart_tx_bytes(port);
       if (uart.length > 0) {
         // WF-G: `epoch` is the load generation these bytes were drained
         // in; the hook discards anything older than the load it last
-        // requested. See `uartEpoch`.
-        post({ type: "uart", port, data: uart, epoch: uartEpoch }, [uart.buffer]);
+        // requested. See `generation`.
+        post({ type: "uart", port, data: uart, epoch: generation }, [uart.buffer]);
       }
     }
   }
@@ -532,10 +535,10 @@ export function createHandler(
     if (!emu!.has_rtt()) return;
     if (emu!.has_defmt()) {
       const data = emu!.drain_rtt_string();
-      if (data.length) post({ type: "rtt", data, format: "defmt", epoch: uartEpoch });
+      if (data.length) post({ type: "rtt", data, format: "defmt", epoch: generation });
     } else {
       const data = emu!.drain_rtt_bytes();
-      if (data.length) post({ type: "rtt", data, format: "raw", epoch: uartEpoch }, [data.buffer]);
+      if (data.length) post({ type: "rtt", data, format: "raw", epoch: generation }, [data.buffer]);
     }
   }
 
@@ -711,7 +714,7 @@ export function createHandler(
     else if (action.kind === "adc") emu!.set_adc_millivolts(action.channel, action.millivolts);
     else if (action.kind === "button") emu!.set_button(action.name, action.pressed);
     else emu!.board_reset();
-    post({ type: "input_applied", epoch: uartEpoch, entry: { tick: appliedTick, action } });
+    post({ type: "input_applied", epoch: generation, entry: { tick: appliedTick, action } });
   }
 
   /** Loading replaces the board, so the wiring made before it is connected again. */
@@ -723,7 +726,7 @@ export function createHandler(
     scenario.invalidate();
     presses.clear();
     // WF-G: both load_elf and reset count here, before the emulator check.
-    uartEpoch += 1;
+    generation += 1;
     warningCursor = 0;
     if (!emu) {
       post({ type: "error", message: "emulator not initialized" });
@@ -760,7 +763,7 @@ export function createHandler(
       firmwareLoaded = true;
       lastGoodElf = new Uint8Array(data);
       lastGoodElfName = name ?? lastGoodElfName ?? "firmware.elf";
-      post({ type: "recording", epoch: uartEpoch, state: "fresh" });
+      post({ type: "recording", epoch: generation, state: "fresh" });
       applyIdleInputs();
       idleInputs.clear();
       post({
@@ -785,7 +788,7 @@ export function createHandler(
     } catch (e) {
       firmwareLoaded = false;
       postBootConfig();
-      post({ type: "recording", epoch: uartEpoch, state: "invalid", reason: "firmware load failed" });
+      post({ type: "recording", epoch: generation, state: "invalid", reason: "firmware load failed" });
       applyIdleInputs();
       post({ type: "error", message: String(e) });
     }
@@ -926,7 +929,7 @@ export function createHandler(
           emu.restore_state(cmd.data);
           presses.clear();
           if (emu.config_json && !parseBootConfig(emu.config_json()).bootRom) bootRomBytes = null;
-          uartEpoch += 1;
+          generation += 1;
           warningCursor = 0;
           clearPendingUartRx();
           idleInputs.clear();
@@ -935,9 +938,9 @@ export function createHandler(
           const attached = !!candidate && emu.attach_firmware(candidate.bytes);
           lastGoodElf = attached ? new Uint8Array(candidate.bytes) : null;
           lastGoodElfName = attached ? candidate.name : null;
-          post({ type: "recording", epoch: uartEpoch, state: "invalid", reason: "restored from a snapshot" });
-          post({ type: "host_drives", ethernet: emu.ethernet_cable?.() ?? false, epoch: uartEpoch, driven: JSON.parse(emu.host_gpio_drives_json()), analog: JSON.parse(emu.host_adc_inputs_json?.() ?? "{}") });
-          post({ type: "state_restored", epoch: uartEpoch, tick: emu.current_tick(), firmware: lastGoodElfName, rtt: emu.is_rp2040() ? emu.has_rtt() : null });
+          post({ type: "recording", epoch: generation, state: "invalid", reason: "restored from a snapshot" });
+          post({ type: "host_drives", ethernet: emu.ethernet_cable?.() ?? false, epoch: generation, driven: JSON.parse(emu.host_gpio_drives_json()), analog: JSON.parse(emu.host_adc_inputs_json?.() ?? "{}") });
+          post({ type: "state_restored", epoch: generation, tick: emu.current_tick(), firmware: lastGoodElfName, rtt: emu.is_rp2040() ? emu.has_rtt() : null });
           postBootConfig();
           postPausedState(true);
         } catch (error) {
@@ -947,7 +950,7 @@ export function createHandler(
       }
       case "board_input": {
         if (!emu) {
-          post({ type: "warning", epoch: uartEpoch, message: "board_input: the emulator is not ready" });
+          post({ type: "warning", epoch: generation, message: "board_input: the emulator is not ready" });
           break;
         }
         const action = cmd.action;
@@ -957,7 +960,7 @@ export function createHandler(
           (action.kind === "button" && (typeof action.name !== "string" || typeof action.pressed !== "boolean")) ||
           (action.kind === "ethernet" && (!inputCapabilities?.ethernet || !emu.set_ethernet_cable || typeof action.plugged !== "boolean")) ||
           !["gpio", "button", "reset", "adc", "ethernet"].includes(action.kind)) {
-          post({ type: "warning", epoch: uartEpoch, message: "board_input: invalid action" });
+          post({ type: "warning", epoch: generation, message: "board_input: invalid action" });
           break;
         }
         // The RESET button of a board without firmware has nothing to restart.
@@ -979,7 +982,7 @@ export function createHandler(
           }
           if (!running) postPausedState();
         } catch (error) {
-          post({ type: "warning", epoch: uartEpoch, message: `board_input: ${String(error)}` });
+          post({ type: "warning", epoch: generation, message: `board_input: ${String(error)}` });
         }
         break;
       }
@@ -1082,7 +1085,7 @@ export function createHandler(
         ) {
           post({
             type: "warning",
-            epoch: uartEpoch,
+            epoch: generation,
             message: `push_uart_rx: invalid port ${String(cmd.port)} (expected integer 0..255)`,
           });
           break;
@@ -1096,7 +1099,7 @@ export function createHandler(
         if (!emu) {
           post({
             type: "warning",
-            epoch: uartEpoch,
+            epoch: generation,
             message: "push_uart_rx: emulator not initialized (dropped)",
           });
           break;
@@ -1113,7 +1116,7 @@ export function createHandler(
         if (!uartPorts.includes(cmd.port)) {
           post({
             type: "warning",
-            epoch: uartEpoch,
+            epoch: generation,
             message: `push_uart_rx: port ${cmd.port} not available on this board (has ${uartPorts.join(", ")})`,
           });
           break;
@@ -1124,7 +1127,7 @@ export function createHandler(
         if (remaining <= 0) {
           post({
             type: "warning",
-            epoch: uartEpoch,
+            epoch: generation,
             message: `push_uart_rx: port ${port} queue full (${UART_RX_QUEUE_MAX_BYTES} B cap), ${cmd.data.length} B dropped`,
           });
           break;
@@ -1143,7 +1146,7 @@ export function createHandler(
         if (accepted.length < cmd.data.length) {
           post({
             type: "warning",
-            epoch: uartEpoch,
+            epoch: generation,
             message: `push_uart_rx: port ${port} queue overflow (${cmd.data.length - accepted.length} B dropped, ${UART_RX_QUEUE_MAX_BYTES} B cap)`,
           });
         }
@@ -1162,7 +1165,7 @@ if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefi
     await init({ module_or_path: wasmUrl });
 
     const handle = createHandler(
-      (event, transfer) => self.postMessage(event, { transfer }),
+      (event, transfer, epoch) => self.postMessage({ ...event, epoch }, { transfer }),
       (board) => new EmulatorBridge(board) as unknown as EmulatorBridgeLike,
       async () => {
         const scenario = await import("mimop-wasm-scenario");
@@ -1179,7 +1182,7 @@ if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefi
       },
     );
 
-    self.postMessage({ type: "ready" } satisfies WorkerEvent);
+    self.postMessage({ type: "ready", epoch: 0 });
     self.onmessage = (e: MessageEvent<WorkerCommand>) => handle(e.data);
   })();
 }
