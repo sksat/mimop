@@ -5105,7 +5105,7 @@ impl Rp2040System {
             Err(e) => e,
         };
         if let execute::CpuError::BusError(BusError::Unmapped { address }) = &e
-            && *address & !0x3fff == 0x4001_8000
+            && matches!(*address & !0x3fff, 0x4001_8000 | 0x4002_0000)
         {
             self.halted = true;
             self.halt_reason =
@@ -7559,13 +7559,17 @@ impl<'a> SystemBus<'a> {
                 true
             }
             MmioRegion::Other { addr, write_kind } => {
-                if addr & !0xfff == 0x4001_8000
-                    && self
-                        .periph
-                        .qspi
-                        .io
-                        .needs_flash(addr & 0xfff, value, write_kind)
-                {
+                let pins = &self.periph.qspi.io;
+                let off = addr & 0xfff;
+                let needs_flash = match addr & !0xfff {
+                    0x4001_8000 => pins.needs_flash(off, value, write_kind),
+                    0x4002_0000 => pins.pad_needs_flash(
+                        off,
+                        write_kind.apply(self.periph.qspi.peek(addr, self.periph.bootsel), value),
+                    ),
+                    _ => false,
+                };
+                if needs_flash {
                     // Route through the standard lenient warning/retry path.
                     return false;
                 }

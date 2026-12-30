@@ -4508,7 +4508,7 @@ impl Rp2350System {
             }
         }
         if let crate::cpu::execute::CpuError::BusError(BusError::Unmapped { address }) = &e
-            && *address & !0x3fff == 0x4003_0000
+            && matches!(*address & !0x3fff, 0x4003_0000 | 0x4004_0000)
         {
             self.halted = true;
             self.halt_reason =
@@ -7577,14 +7577,17 @@ impl<'a, L> SystemBus<'a, L> {
                         return true;
                     }
                 }
-                if addr & !0xfff == 0x4003_0000
-                    && self
-                        .periph
-                        .sysctrl
-                        .io_qspi
-                        .pins
-                        .needs_flash(addr & 0xfff, value, write_kind)
-                {
+                let pins = &self.periph.sysctrl.io_qspi.pins;
+                let off = addr & 0xfff;
+                let needs_flash = match addr & !0xfff {
+                    0x4003_0000 => pins.needs_flash(off, value, write_kind),
+                    0x4004_0000 => pins.pad_needs_flash(
+                        off,
+                        write_kind.apply(self.periph.sysctrl.pads.read_qspi(addr & 0xfff), value),
+                    ),
+                    _ => false,
+                };
+                if needs_flash {
                     // Route through the standard lenient warning/retry path.
                     return false;
                 }

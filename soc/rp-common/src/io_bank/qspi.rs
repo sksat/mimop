@@ -62,15 +62,20 @@ impl QspiIo {
             self.bank.sample_irq(self.previous);
         }
     }
-    pub fn configure(&mut self, off: u32, cfg: u32, s: QspiSource) {
+    fn pad_pin(&self, off: u32) -> Option<u32> {
         // PADS_QSPI orders SS after SD3.
-        let pin = self.first()
-            + match off {
-                4 => 0,
-                8 | 12 | 16 | 20 => off / 4,
-                24 => 1,
-                _ => return,
-            };
+        Some(
+            self.first()
+                + match off {
+                    4 => 0,
+                    8 | 12 | 16 | 20 => off / 4,
+                    24 => 1,
+                    _ => return None,
+                },
+        )
+    }
+    pub fn configure(&mut self, off: u32, cfg: u32, s: QspiSource) {
+        let Some(pin) = self.pad_pin(off) else { return };
         let (out, oe, _) = self.source(s);
         let (out, oe) = self.bank.drive(out, oe);
         self.bank.pads.configure(pin, cfg, out, oe, self.levels(s));
@@ -104,6 +109,26 @@ impl QspiIo {
         self.bank.write(off, value);
         self.settle(s);
     }
+    fn observes_flash(&self, c: u32) -> bool {
+        let (oe_shift, out_shift) = if self.first() == 0 { (12, 8) } else { (14, 12) };
+        let oe = (c >> oe_shift) & 3;
+        let out = (c >> out_shift) & 3;
+        c & 31 == 0 && oe != 2 && !(oe == 3 && out >= 2) && c & (2 << 28) == 0
+    }
+
+    // Reconnecting a pad can expose a previously masked flash signal.
+    pub fn pad_needs_flash(&self, off: u32, cfg: u32) -> bool {
+        if !self.bank.irq_enabled() || cfg & 0x1c0 != 0x40 {
+            return false;
+        }
+        let Some(pin) = self.pad_pin(off) else {
+            return false;
+        };
+        let armed = [0, 2, 4]
+            .into_iter()
+            .any(|i| self.bank.irq.config[i][0] & (15 << (4 * pin)) != 0);
+        armed && self.observes_flash(self.bank.read(pin * 8 + 4))
+    }
     // Check the effective write so aliases, remuxing and independent
     // software forces do not spuriously require a flash waveform.
     pub fn needs_flash(&self, off: u32, val: u32, kind: WriteKind) -> bool {
@@ -126,14 +151,43 @@ impl QspiIo {
             if enabled & (15 << (pin * 4)) == 0 || (ctrl && pin != off / 8) {
                 return false;
             }
-            let c = after(pin * 8 + 4);
-            let oe = c >> if first == 0 { 12 } else { 14 } & 3;
-            let out = c >> if first == 0 { 8 } else { 12 } & 3;
-            c & 31 == 0
-                && oe != 2
-                && !(oe == 3 && out >= 2)
-                && c & (2 << 28) == 0
+            self.observes_flash(after(pin * 8 + 4))
                 && self.bank.pads.ie & !(self.bank.pads.od | self.bank.pads.iso) & (1 << pin) != 0
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use WriteKind::{Clr, Normal, Set};
+
+    // pico-sdk hardware/regs/{io_qspi,pads_qspi}.h and the SS pin layouts
+    // in RP2040.svd and RP2350.svd.
+    #[test]
+    fn only_diagnose_connected_flash_events() {
+        for (count, ctrl, inte, oe, fall) in [(6, 12, 0x34, 12, 0x40), (8, 28, 0x21c, 14, 0x4000)] {
+            let mut q = QspiIo::new(count, &[0, 0x56, 0x52, 0x52, 0x52, 0x52, 0x5a]);
+            let s = QspiSource::default();
+            q.write(ctrl, 0, Normal, s);
+            assert!(q.needs_flash(inte, fall, Set));
+            assert!(!q.needs_flash(inte, 1, Set));
+            assert!(!q.needs_flash(inte + 4, fall, Set));
+            assert!(!q.needs_flash(inte, fall, Clr));
+            q.write(ctrl, 2 << oe, Set, s);
+            assert!(!q.needs_flash(inte, fall, Set));
+            q.write(inte - 4, u32::MAX, Normal, s);
+            q.write(inte, fall, Set, s);
+            assert!(q.needs_flash(ctrl, 2 << oe, Clr));
+            q.configure(24, 0x56, s);
+            assert_eq!(q.bank.read(inte + 8), fall);
+            q.configure(24, 0x5a, s);
+            assert_ne!(q.inputs(s) & (1 << (count - 5)), 0);
+            q.configure(24, 0xda, s);
+            assert!(!q.needs_flash(ctrl, 0, Normal));
+            q.write(ctrl, 0, Normal, s);
+            assert!(q.pad_needs_flash(24, 0x5a));
+            assert!(!q.pad_needs_flash(8, 0x5a));
+        }
     }
 }
