@@ -56,7 +56,14 @@ impl Rp2040System {
                 let mut copied = false;
                 if controller_write && size == 4 {
                     let limit = end.0.min(pio.saturating_add(1)) - self.current_tick.0;
-                    let n = self.sleeping_words(ch, src, dst, &mut blocked, limit);
+                    let mut n = self.bus.replay_dma(&mut self.dma, blocked, limit, ch);
+                    #[cfg(test)]
+                    if n > 0 && self.current_tick.0 + n - 1 != pio {
+                        shadow::compare(self, Tick(self.current_tick.0 + n));
+                    }
+                    if n == 0 {
+                        n = self.sleeping_words(ch, src, dst, &mut blocked, limit);
+                    }
                     if n > 0 {
                         self.current_tick.0 += n - 1;
                         copied = true;

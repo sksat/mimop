@@ -108,3 +108,58 @@ fn dma_shadow_chains() {
         run(&mut s, 8);
     }
 }
+
+#[test]
+fn dma_shadow_rewritten_list() {
+    // §2.5.6.2. RAM supplies both the next list address and an indirect
+    // source. The last transfer patches the next list before starting it.
+    for alias in [0, 0x1000, 0x2000, 0x3000] {
+        let mut s = Rp2040System::new();
+        s.bus.sram_mut().load(0x20000000, &[0x20, 0xbf]);
+        s.core0.cpu.pc = 0x20000000;
+        s.core0.clear_event();
+        s.step_one();
+        let flags = 9 | (63 << 15) | (1 << 21);
+        let table = 0x20010000;
+        let first = table + 64;
+        let second = first + 16;
+        let put = |s: &mut Rp2040System, addr, v| s.bus.write32(&MasterId::Dma, addr, v).unwrap();
+        for addr in [first, second] {
+            put(&mut s, addr, table);
+            put(&mut s, addr + 4, 0x50000080);
+        }
+        put(&mut s, table, table + 4);
+        put(&mut s, table + 4, first);
+        // AL2 sets the second channel's pointers, then triggers it.
+        // CH1 patches CH2's read pointer. CH2 redirects CH0.
+        for (o, v) in [
+            (64 + 8, 1),
+            (64 + 16, flags | (2 << 11)),
+            (128 + 4, 0x50000000 + alias),
+            (128 + 8, 1),
+            (128 + 16, flags),
+            (192, table),
+            (196, table + 32),
+            (200, 1),
+            (204, 9 | (17 << 15) | (3 << 11)),
+            (0, first),
+            (4, 0x50000068),
+            (8, 2),
+            (12, flags | 48 | (1 << 10) | (3 << 6)),
+        ] {
+            s.dma.write_reg(o, v, WriteKind::Normal);
+        }
+        if alias != 0 {
+            // Atomic aliases may change the next pointer arbitrarily.
+            run(&mut s, 4);
+            continue;
+        }
+        run(&mut s, 80);
+        put(&mut s, table + 4, second);
+        put(&mut s, second, table + 8);
+        put(&mut s, table + 8, table + 12);
+        put(&mut s, table + 12, first);
+        run(&mut s, 37);
+        assert!(s.dma.has_active_channels());
+    }
+}

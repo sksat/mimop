@@ -2,15 +2,14 @@
 use super::*;
 use crate::bus::SimpleBus;
 
-const SLOTS: usize = 1024;
-const MAX_GRANTS: u8 = 24;
+const SLOTS: usize = 512;
+const MAX_GRANTS: u8 = 16;
 
 #[derive(Default, Clone, Copy)]
 struct Change {
     channel: u8,
     ctrl: u32,
     before: [u32; 4],
-    after: [u32; 4],
 }
 fn words(c: &DmaChannel) -> [u32; 4] {
     [c.read_addr, c.write_addr, c.trans_count_reload, c.remaining]
@@ -27,21 +26,30 @@ struct Operand {
 
 #[derive(Default)]
 struct Trace {
-    changes: [Change; 6],
+    changes: [Change; 5],
+    exits: [Exit; MAX_GRANTS as usize],
     controls: [(u32, u32); MAX_GRANTS as usize],
     ops: [Operand; MAX_GRANTS as usize],
-    operands: u8,
-    checks: u8,
-    count: u8,
+
     grants: u8,
     busy: u32,
     waiting: u32,
     special: u32,
-    exit_busy: u32,
-    raised: u32,
+}
+
+// §2.5.3. PIO may change DREQ after any grant. Index the exact
+// materialised state by prefix length, including both priority cursors.
+#[derive(Default, Copy, Clone)]
+struct Exit {
+    after: [[u32; 4]; 5],
+    busy: u16,
+    raised: u16,
     writer: u8,
     high: u8,
     low: u8,
+    checks: u8,
+    operands: u8,
+    count: u8,
 }
 
 impl Trace {
@@ -55,13 +63,15 @@ impl Trace {
         next.effects.high_next = u8::MAX;
         next.effects.low_next = u8::MAX;
         let mut touched = 0u32;
+        let mut seen = 0;
+        let mut exit = Exit::default();
         let mut t = Self {
             busy: d.busy_mask,
             waiting,
             special: d.effects.special & waiting,
             ..Default::default()
         };
-        while t.grants < limit {
+        'record: while t.grants < limit {
             let Some((i, src, dst)) = next.uncontested_word(waiting) else {
                 break;
             };
@@ -89,21 +99,24 @@ impl Trace {
             // §2.5.6.2. Only control operands may be checked ahead
             // of time. Stop before a read fed by an earlier SRAM store.
             if channel && bus.sram().contains(src) {
-                if t.ops[..t.operands as usize].iter().any(|op| op.dst == src) {
+                if t.ops[..exit.operands as usize]
+                    .iter()
+                    .any(|op| op.dst == src)
+                {
                     break;
                 }
-                t.controls[t.checks as usize] = (src, value);
-                t.checks += 1;
+                t.controls[exit.checks as usize] = (src, value);
+                exit.checks += 1;
             }
             // §2.5.5.2. The data path is ordered and independent of
             // arbitration. Use the live sniffer configuration and data.
             if !channel || next.channels[i].ctrl & (1 << 23) != 0 {
-                t.ops[t.operands as usize] = Operand {
+                t.ops[exit.operands as usize] = Operand {
                     src,
                     dst,
                     channel: i as u8,
                 };
-                t.operands += 1;
+                exit.operands += 1;
             }
             // §2.5.2. A completing grant also observes the chain target,
             // even when that channel is disabled or already running.
@@ -122,54 +135,62 @@ impl Trace {
                     || next.channels[target].ctrl != d.channels[target].ctrl
                     || next.channels[target].error_bits != d.channels[target].error_bits
                 {
-                    return None;
+                    break 'record;
                 }
                 touched |= 1 << target;
             }
             if next.has_pending_settle() {
-                return None;
+                break 'record;
             }
+            let mut added = touched & !seen;
+            while added != 0 {
+                let k = added.trailing_zeros() as usize;
+                added &= added - 1;
+                let c = &d.channels[k];
+                if c.mode != 0
+                    || c.credit != 0
+                    || c.error_bits != 0
+                    || c.busy != (d.busy_mask & (1 << k) != 0)
+                {
+                    break 'record;
+                }
+                if exit.count as usize == t.changes.len() {
+                    break 'record;
+                }
+                t.changes[exit.count as usize] = Change {
+                    channel: k as u8,
+                    ctrl: c.ctrl,
+                    before: words(c),
+                };
+                exit.count += 1;
+            }
+            seen = touched;
+            for (dst, change) in exit.after.iter_mut().zip(&t.changes[..exit.count as usize]) {
+                *dst = words(&next.channels[change.channel as usize]);
+            }
+            exit.raised = next.intr as u16;
+            exit.writer = next.last_writer?;
+            exit.busy = next.busy_mask as u16;
+            exit.high = next.effects.high_next;
+            exit.low = next.effects.low_next;
+            t.exits[t.grants as usize] = exit;
             t.grants += 1;
         }
         if t.grants < 2 {
             return None;
         }
-        while touched != 0 {
-            let i = touched.trailing_zeros() as usize;
-            touched &= touched - 1;
-            let c = &d.channels[i];
-            if c.mode != 0
-                || c.credit != 0
-                || c.error_bits != 0
-                || c.busy != (d.busy_mask & (1 << i) != 0)
-            {
-                return None;
-            }
-            *t.changes.get_mut(t.count as usize)? = Change {
-                channel: i as u8,
-                ctrl: d.channels[i].ctrl,
-                before: words(&d.channels[i]),
-                after: words(&next.channels[i]),
-            };
-            t.count += 1;
-        }
-        t.raised = next.intr;
-        t.writer = next.last_writer?;
-        t.exit_busy = next.busy_mask;
-        t.high = next.effects.high_next;
-        t.low = next.effects.low_next;
         Some(t)
     }
     #[inline]
-    fn matches(&self, d: &DmaController, waiting: u32) -> bool {
+    fn matches(&self, exit: &Exit, d: &DmaController, waiting: u32) -> bool {
         self.busy == d.busy_mask
             && self.waiting == waiting
             && self.special == d.effects.special & waiting
             && !d.has_pending_settle()
             && d.abort_retiring == 0
-            && (d.intr | self.raised) & (d.inte0 | d.inte1) == 0
+            && (d.intr | u32::from(exit.raised)) & (d.inte0 | d.inte1) == 0
             && d.intf0 | d.intf1 == 0
-            && self.changes[..self.count as usize].iter().all(|change| {
+            && self.changes[..exit.count as usize].iter().all(|change| {
                 let c = &d.channels[change.channel as usize];
                 c.ctrl == change.ctrl
                     && words(c) == change.before
@@ -183,11 +204,12 @@ impl Trace {
     #[inline]
     fn execute(
         &self,
+        exit: &Exit,
         d: &mut DmaController,
         bus: &mut SimpleBus,
         code: impl Fn(u32) -> bool,
     ) -> bool {
-        let ops = &self.ops[..self.operands as usize];
+        let ops = &self.ops[..exit.operands as usize];
         if ops
             .iter()
             .any(|op| bus.sram().contains(op.dst) && code(op.dst))
@@ -212,20 +234,20 @@ impl Trace {
     }
 
     #[inline]
-    fn install(&self, d: &mut DmaController) {
-        for change in &self.changes[..self.count as usize] {
+    fn install(&self, exit: &Exit, d: &mut DmaController) {
+        for (change, after) in self.changes[..exit.count as usize].iter().zip(&exit.after) {
             let c = &mut d.channels[change.channel as usize];
-            [c.read_addr, c.write_addr, c.trans_count_reload, c.remaining] = change.after;
-            c.busy = self.exit_busy & (1 << change.channel) != 0;
+            [c.read_addr, c.write_addr, c.trans_count_reload, c.remaining] = *after;
+            c.busy = u32::from(exit.busy) & (1 << change.channel) != 0;
         }
-        d.busy_mask = self.exit_busy;
-        d.intr |= self.raised;
-        d.last_writer = Some(self.writer);
-        if self.high != u8::MAX {
-            d.effects.high_next = self.high;
+        d.busy_mask = u32::from(exit.busy);
+        d.intr |= u32::from(exit.raised);
+        d.last_writer = Some(exit.writer);
+        if exit.high != u8::MAX {
+            d.effects.high_next = exit.high;
         }
-        if self.low != u8::MAX {
-            d.effects.low_next = self.low;
+        if exit.low != u8::MAX {
+            d.effects.low_next = exit.low;
         }
     }
 }
@@ -234,6 +256,7 @@ impl Trace {
 struct Slot {
     tag: u32,
     heat: u8,
+    misses: u8,
     trace: Trace,
 }
 
@@ -256,41 +279,86 @@ impl Cache {
         waiting: u32,
         limit: u64,
         code: impl Fn(u32) -> bool,
+        i: usize,
     ) -> u64 {
-        let Some((_, src, dst)) = d.uncontested_word(waiting) else {
-            return 0;
-        };
-        if limit < 2 || !(bus.xip().contains(src) || bus.sram().contains(src)) {
+        let c = &d.channels[i];
+        let (src, dst) = (c.read_addr, c.write_addr);
+        if limit < 2 {
             return 0;
         }
         if self.0.is_empty() {
             self.0 = (0..SLOTS).map(|_| Slot::default()).collect();
         }
-        let tag = (src ^ dst.rotate_left(16)).wrapping_mul(0x9e3779b9);
-        let slot = &mut self.0[tag as usize >> 22];
-        if slot.tag != tag || slot.heat == 0 {
-            slot.tag = tag;
-            slot.heat = 1;
-            return 0;
-        }
+        // §2.5.2. The chain target pointer helps distinguish successors.
+        let chain = usize::from(c.decoded.chain_to);
+        let successor = if c.remaining == 1 && chain < NUM_CHANNELS {
+            d.channels[chain].read_addr.rotate_left(9)
+        } else {
+            0
+        };
+        let tag = (src ^ dst.rotate_left(16) ^ successor ^ d.busy_mask.rotate_left(18))
+            .wrapping_mul(0x9e3779b9);
+        let index = (tag >> (32 - SLOTS.ilog2())) as usize;
+        let slot = if self.0[index].tag == tag && self.0[index].heat != 0 {
+            &mut self.0[index]
+        } else {
+            let Some(slot) = self.secondary(index, tag) else {
+                return 0;
+            };
+            slot
+        };
         if slot.heat == 1 {
             slot.heat = 2;
-            slot.trace = Trace::record(d, bus, waiting, limit.min(MAX_GRANTS.into()) as u8)
-                .unwrap_or_default();
+            slot.trace = Trace::record(d, bus, waiting, MAX_GRANTS).unwrap_or_default();
         }
         let t = &slot.trace;
-        if t.grants != 0
-            && u64::from(t.grants) <= limit
-            && t.matches(d, waiting)
-            && t.controls[..t.checks as usize]
+        let n = limit.min(t.grants.into());
+        if n == 0 {
+            return 0;
+        }
+        let exit = &t.exits[n as usize - 1];
+        if t.matches(exit, d, waiting)
+            && t.controls[..exit.checks as usize]
                 .iter()
-                .all(|&(src, v)| bus.sram().read32(src) == Some(v))
-            && t.execute(d, bus, code)
+                .all(|&(src, v)| bus.sram().read_bytes(src) == Some(v.to_le_bytes()))
+            && t.execute(exit, d, bus, code)
         {
-            t.install(d);
-            return t.grants.into();
+            slot.heat = 8;
+            slot.misses = 0;
+            t.install(exit, d);
+            return n;
+        }
+        // Occasional changes take the word loop. Relearn only after
+        // repeated failures of an otherwise hot control path.
+        slot.misses = slot.misses.wrapping_add(1);
+        if slot.misses == 32 {
+            slot.heat = 1;
+            slot.misses = 0;
         }
         0
+    }
+
+    #[inline(never)]
+    fn secondary(&mut self, index: usize, tag: u32) -> Option<&mut Slot> {
+        let mut victim = index;
+        for probe in 0..4 {
+            let k = index ^ probe;
+            if self.0[k].tag == tag && self.0[k].heat != 0 {
+                return Some(&mut self.0[k]);
+            }
+            if self.0[k].heat < self.0[victim].heat {
+                victim = k;
+            }
+        }
+        let slot = &mut self.0[victim];
+        if slot.heat > 2 {
+            slot.heat -= 1;
+            return None;
+        }
+        slot.tag = tag;
+        slot.heat = 1;
+        slot.misses = 0;
+        None
     }
 }
 
@@ -330,10 +398,10 @@ mod tests {
         let trace = Trace::record(&d, &bus, 0, 2).unwrap();
         let mut wrong = d.clone();
         wrong.write_reg(8, 1, WriteKind::Normal);
-        assert!(!trace.matches(&wrong, 0));
-        assert!(!trace.matches(&d, 1));
-        assert!(trace.matches(&d, 0));
-        trace.install(&mut d);
+        assert!(!trace.matches(&trace.exits[1], &wrong, 0));
+        assert!(!trace.matches(&trace.exits[1], &d, 1));
+        assert!(trace.matches(&trace.exits[1], &d, 0));
+        trace.install(&trace.exits[1], &mut d);
         assert_eq!(
             postcard::to_allocvec(&d).unwrap(),
             postcard::to_allocvec(&expected).unwrap()
@@ -365,13 +433,13 @@ mod tests {
         bus.sram_mut().write32(0x20000004, 0x20000020);
         let mut cache = Cache::default();
         let mut d = initial.clone();
-        assert_eq!(cache.replay(&mut d, &mut bus, 0, 2, |_| false), 0);
-        assert_eq!(cache.replay(&mut d, &mut bus, 0, 2, |_| false), 2);
+        assert_eq!(cache.replay(&mut d, &mut bus, 0, 2, |_| false, 0), 0);
+        assert_eq!(cache.replay(&mut d, &mut bus, 0, 2, |_| false, 0), 2);
         assert_eq!(d.read_reg(72), 3);
         assert!(d.channel_snapshot(1).busy);
         bus.sram_mut().write32(0x20000004, 0x20000024);
         let mut d = initial.clone();
-        assert_eq!(cache.replay(&mut d, &mut bus, 0, 2, |_| false), 0);
+        assert_eq!(cache.replay(&mut d, &mut bus, 0, 2, |_| false, 0), 0);
         assert_eq!(
             postcard::to_allocvec(&d).unwrap(),
             postcard::to_allocvec(&initial).unwrap()
@@ -411,7 +479,7 @@ mod tests {
             for word in [0, 77, 0xabcdefab, 0xf0] {
                 bus.sram_mut().write32(0x20000000, word);
                 let mut d = initial.clone();
-                let n = cache.replay(&mut d, &mut bus, 0, 3, |_| false);
+                let n = cache.replay(&mut d, &mut bus, 0, 3, |_| false, 0);
                 if word == 0 {
                     assert_eq!(n, 0);
                     continue;

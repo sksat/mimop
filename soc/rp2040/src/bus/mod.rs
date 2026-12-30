@@ -304,6 +304,9 @@ impl BankTracker {
 /// bank state to support rollback of contending accesses (Phase F-2).
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ArbitratedBus {
+    // Cache: the mapped flash contents define the lifetime of DMA constants.
+    #[serde(skip)]
+    traces: mimop_rp_common::dma::trace::Cache,
     inner: SimpleBus,
     parked_flash: Option<FlatMemory>,
     tracker: BankTracker,
@@ -372,6 +375,7 @@ impl ArbitratedBus {
     }
 
     fn mark_all_stale(&mut self) {
+        self.traces = Default::default();
         self.stale = StaleCode::All;
         self.attention |= 1;
     }
@@ -406,6 +410,23 @@ impl ArbitratedBus {
 
     pub fn is_code_dirty(&self) -> bool {
         self.attention & 1 != 0
+    }
+
+    pub(crate) fn replay_dma(
+        &mut self,
+        dma: &mut mimop_rp_common::dma::DmaController,
+        waiting: u32,
+        limit: u64,
+        ch: usize,
+    ) -> u64 {
+        self.traces.replay(
+            dma,
+            &mut self.inner,
+            waiting,
+            limit,
+            |addr| self.code_lines.hits(addr, 4),
+            ch,
+        )
     }
 
     // RP2040 §2.1, §2.5. With no CPU grant, ownership is empty
@@ -452,6 +473,7 @@ impl ArbitratedBus {
 
     pub fn new() -> Self {
         Self {
+            traces: Default::default(),
             inner: SimpleBus::with_map(&RP2040_MEMORY_MAP),
             parked_flash: None,
             tracker: BankTracker::default(),
