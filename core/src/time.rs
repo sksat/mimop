@@ -18,6 +18,7 @@ impl Tick {
     pub const ZERO: Tick = Tick(0);
 
     /// Advance by a delta, returning `None` on overflow.
+    #[inline]
     pub fn checked_add(self, delta: TickDelta) -> Option<Tick> {
         self.0.checked_add(delta.0).map(Tick)
     }
@@ -31,6 +32,7 @@ impl Tick {
 
     /// Compute the elapsed ticks since an earlier tick.
     /// Returns `None` if `earlier` is after `self`.
+    #[inline]
     pub fn checked_sub(self, earlier: Tick) -> Option<TickDelta> {
         self.0.checked_sub(earlier.0).map(TickDelta)
     }
@@ -39,10 +41,12 @@ impl Tick {
 impl TickDelta {
     pub const ZERO: TickDelta = TickDelta(0);
 
+    #[inline]
     pub fn checked_add(self, other: TickDelta) -> Option<TickDelta> {
         self.0.checked_add(other.0).map(TickDelta)
     }
 
+    #[inline]
     pub fn checked_sub(self, other: TickDelta) -> Option<TickDelta> {
         self.0.checked_sub(other.0).map(TickDelta)
     }
@@ -52,6 +56,7 @@ impl core::ops::Add<TickDelta> for Tick {
     type Output = Tick;
 
     /// Panics on overflow in debug mode.
+    #[inline]
     fn add(self, rhs: TickDelta) -> Tick {
         self.checked_add(rhs).expect("Tick overflow")
     }
@@ -61,6 +66,7 @@ impl core::ops::Sub<Tick> for Tick {
     type Output = TickDelta;
 
     /// Panics if `rhs` > `self` in debug mode.
+    #[inline]
     fn sub(self, rhs: Tick) -> TickDelta {
         self.checked_sub(rhs).expect("Tick underflow")
     }
@@ -69,6 +75,7 @@ impl core::ops::Sub<Tick> for Tick {
 impl core::ops::Add<TickDelta> for TickDelta {
     type Output = TickDelta;
 
+    #[inline]
     fn add(self, rhs: TickDelta) -> TickDelta {
         self.checked_add(rhs).expect("TickDelta overflow")
     }
@@ -77,12 +84,14 @@ impl core::ops::Add<TickDelta> for TickDelta {
 impl core::ops::Sub<TickDelta> for TickDelta {
     type Output = TickDelta;
 
+    #[inline]
     fn sub(self, rhs: TickDelta) -> TickDelta {
         self.checked_sub(rhs).expect("TickDelta underflow")
     }
 }
 
 impl core::ops::AddAssign<TickDelta> for Tick {
+    #[inline]
     fn add_assign(&mut self, rhs: TickDelta) {
         *self = *self + rhs;
     }
