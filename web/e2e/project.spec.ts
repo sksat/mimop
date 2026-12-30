@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { loadExample, run } from "./app";
+import { connections, loadExample, run } from "./app";
 
 test("GamePico draws its menu at phone width", async ({page}) => {
   test.setTimeout(200_000);
@@ -18,4 +18,45 @@ test("GamePico draws its menu at phone width", async ({page}) => {
     const rgb=(x:number,y:number)=>Array.from(ctx.getImageData(x,y,1,1).data.slice(0,3));
     return [rgb(56,44),rgb(33,77),rgb(10,239)];
   }),{timeout:180_000}).toEqual([[255,211,57],[41,69,140],[8,16,41]]);
+  // The game takes its first reading as released, so a click right after the menu appears is lost.
+  const row = (y: number) => lcd.evaluate((canvas: HTMLCanvasElement, y) =>
+    Array.from(canvas.getContext("2d")!.getImageData(33, y, 1, 1).data.slice(0, 3)), y);
+  await expect(async () => {
+    await page.getByLabel("A down").click();
+    await expect.poll(() => row(77), { timeout: 8_000 }).toEqual([8, 16, 41]);
+  }).toPass({ timeout: 40_000 });
+});
+
+test("parts are wired to the board and share its zoom", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?board=pico");
+  await connections(page);
+  const panel = page.getByRole("group", { name: "SPI / I2C devices" });
+  for (const spec of ["button,pin=GP7,name=B", "w25q16,sck=GP18,mosi=GP19,miso=GP16,cs=GP17"]) {
+    await panel.getByRole("button").last().click();
+    await panel.getByLabel("Device spec").fill(spec);
+    await panel.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(panel.locator("code").filter({ hasText: spec.split(",")[0] })).toBeVisible();
+  }
+  await page.keyboard.press("Escape");
+  const wires = page.locator(".part-wires .wire");
+  await expect(wires).toHaveCount(5);
+
+  const box = async (selector: string) => (await page.locator(selector).first().boundingBox())!;
+  const board = await box(".pico-board-svg-wrapper");
+  const button = await box(".part[data-control]");
+  expect(button.x + button.width).toBeLessThan(board.x + board.width / 2);
+  expect((await box(".part:not([data-control])")).x).toBeGreaterThan(board.x + board.width / 2);
+  // Both ends of the wire touch their pins.
+  const wire = (await wires.first().boundingBox())!;
+  const pin = await box('[data-pin-label="GP7"] > rect');
+  expect(Math.abs(wire.x + wire.width - pin.x)).toBeLessThan(5);
+  expect(Math.abs(wire.x - button.x - button.width)).toBeLessThan(5);
+
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  const grown = await box(".part[data-control]");
+  const grownBoard = await box(".pico-board-svg-wrapper");
+  expect(grown.width / button.width).toBeCloseTo(grownBoard.width / board.width, 1);
+  await page.locator(".board-scroll").press("ArrowDown");
+  expect((await box(".part[data-control]")).y).toBeCloseTo(grown.y + 32, 0);
 });

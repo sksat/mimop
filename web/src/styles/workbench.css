@@ -99,6 +99,7 @@ body {
 }
 
 .reset-overlay,
+.wire-ends,
 .pico-board-labels {
   overflow: visible;
   position: absolute;

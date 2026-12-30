@@ -1,11 +1,13 @@
 import { ViewOptions } from "./ViewOptions";
 import { BoardButton, type SwitchBox } from "./BoardButton";
-import { useState, useMemo, useCallback } from "react";
+import { useContext, useState, useMemo, useCallback } from "react";
 import type { GpioSnapshot } from "../../worker/protocol";
 import { PIN_COLORS, PIN_TEXT_COLORS } from "./pinColors";
 import { pinButtonProps, pinEnabled, pinTitle, type BoardInputProps } from "./pinInput";
 import { PinBadge } from "./PinBadge";
-import { HeaderPin, LedStatus, type PinDef } from "./BoardParts";
+import { DevicePins } from "./DevicePins";
+import { headerSignal } from "../../devices/busDevices";
+import { HeaderPin, LedStatus, WireEnd, type PinDef } from "./BoardParts";
 
 interface PinColumn {
   x: number;
@@ -76,6 +78,8 @@ interface BoardRendererProps {
 export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps) {
   const [showLabels, setShowLabels] = useState(true);
   const layout = config.pinLayout;
+  const connected = useContext(DevicePins);
+  const rowY = (side: "left" | "right", i: number) => layout[side].rows?.[i] ?? (layout[side].startY ?? layout.startY) + i * layout.spacing;
   const box = config.resetBox;
   const pendingReset = !input?.caps && config.artId === "rp-pico";
 
@@ -106,6 +110,20 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
             <BoardButton action="RESET" input={input} box={box} />
           </svg>
         )}
+        <svg className="wire-ends" viewBox={layout.viewBox} aria-hidden="true">
+          {/* Without the names, the wires end at the pads. */}
+          {!showLabels && (["left", "right"] as const).flatMap(side =>
+            config[side === "left" ? "leftPins" : "rightPins"].map((pin, i) => {
+              const mark = headerSignal(connected, pin.label, pin.gpio);
+              const { x, width } = layout[side];
+              return mark && <WireEnd key={side + i} pin={mark.pin} side={side} x={side === "left" ? x + width : x} y={rowY(side, i)} />;
+            }))}
+          {layout.bottom && config.bottomPins.map((pin, i) => {
+            const mark = headerSignal(connected, pin.label, pin.gpio);
+            const { y, width, startX, spacing } = layout.bottom!;
+            return mark && <WireEnd key={i} pin={mark.pin} side="bottom" x={startX + i * spacing} y={showLabels ? y + width : y} />;
+          })}
+        </svg>
         {showLabels && (
           <svg
             className="pico-board-labels"
@@ -116,7 +134,7 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
               config[side === "left" ? "leftPins" : "rightPins"].map((pin, i) =>
                 <HeaderPin side={side} key={side + i} pin={pin} gpio={gpio} input={input}
                   x={layout[side].x} width={layout[side].width}
-                  y={layout[side].rows?.[i] ?? (layout[side].startY ?? layout.startY) + i * layout.spacing}
+                  y={rowY(side, i)}
                   height={layout.labelHeight} fontSize={layout.fontSize}
                   numberSide={layout.showPinNumbers ? side : undefined} />
               )

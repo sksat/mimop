@@ -381,8 +381,8 @@ function Workbench({
               ledMask={emu.ledMask}
               gpio={emu.gpio}
             />
+            <Parts board={board} devices={emu.busDevices.devices} config={emu.bootConfig} canvas={emu.canvas} input={boardInput} running={emu.running}/>
           </BoardViewport>
-          <Parts config={emu.bootConfig} canvas={emu.canvas} input={boardInput} running={emu.running}/>
         </section>
         <div style={{ display: "contents" }} inert={initializing}>
           <Dock board={board} view={view} select={setView} emu={emu} terminal={

@@ -1,9 +1,14 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ViewOptionsSlot } from "../components/board/viewOptionsSlot";
-import { constrain, fitDrawing, zoomAt, type Point, type View } from "./boardView";
+import { constrain, fitDrawing, fitInto, toSurface, zoomAt, type Point, type Scene, type View } from "./boardView";
+import { placeParts } from "./partsView";
 
 const origin = { x: 0, y: 0 };
 const identity = { ...origin, scale: 1 };
+/** Below this scale the board and its parts together are too small to operate. */
+const MIN_JOINT_SCALE = 0.45;
+const TOGGLE_HEIGHT = 48;
+const LAYOUT = ".part, [data-wire]";
 
 function gesture(points: Map<number, Point>) {
   const [a, b = a] = points.values();
@@ -22,23 +27,33 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
     if (!drawingElement || !buttons || inactive) return;
     const art = drawingElement;
     const status = art.nextElementSibling as HTMLElement | null;
+    const parts = root.querySelector<HTMLElement>(".parts");
+    const toggle = buttons.querySelector<HTMLElement>(".parts-toggle")!;
     const percent = buttons.querySelector("button.board-scale")!;
     const controller = new AbortController();
     const { signal } = controller;
     let view = identity;
-    let width = 0, height = 0, artWidth = 0, artHeight = 0;
+    let width = 0, height = 0;
+    let scene: Scene = { width: 0, height: 0, board: origin, parts: origin };
+    let key = board;
+    let showBoard = false;
     let center = origin;
     let fit = identity;
     let correction = 1;
 
     function draw(next: View, manual = true) {
-      view = constrain(next, width, height, artWidth, artHeight);
-      if (manual && artWidth && artHeight) views.set(board, view);
-      art.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.scale * correction})`;
+      view = constrain(next, width, height, scene.width, scene.height);
+      if (manual && scene.width && scene.height) views.set(key, view);
+      const at = toSurface(view, scene.board);
+      art.style.transform = `translate(${at.x}px, ${at.y}px) scale(${view.scale * correction})`;
       art.style.setProperty("--drawing-scale", String(view.scale * correction));
       if (status) {
         const grown = (view.scale * correction - 1) * art.offsetHeight / 2;
-        status.style.transform = `translate(${view.x}px, ${view.y + grown}px)`;
+        status.style.transform = `translate(${at.x}px, ${at.y + grown}px)`;
+      }
+      if (parts) {
+        const p = toSurface(view, scene.parts);
+        parts.style.transform = `translate(${p.x}px, ${p.y}px) scale(${view.scale})`;
       }
       const label = Math.round(view.scale * 100) + "%";
       if (percent.textContent !== label) percent.textContent = label;
@@ -49,7 +64,8 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
       if (!root.clientWidth || !art.offsetHeight) return;
       const box = art.getBoundingClientRect();
       const bounds = root.getBoundingClientRect();
-      center = { x: box.left + box.width / 2 - view.x, y: box.top + box.height / 2 - view.y };
+      const at = toSurface(view, scene.board);
+      center = { x: box.left + box.width / 2 - at.x, y: box.top + box.height / 2 - at.y };
       width = root.clientWidth;
       height = 2 * (center.y - bounds.top);
       const svg = art.querySelector<SVGSVGElement>("svg[viewBox]")!;
@@ -61,24 +77,51 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
       const tag = Number(labels[0]?.parentElement?.querySelector("rect")?.getAttribute("height") ?? 0);
       const drawing = fitDrawing(width, unit, vb?.width ?? art.offsetWidth, vb?.height ?? art.offsetHeight,
         fonts[Math.floor(fonts.length / 2)], tag, svg.matches(".nucleo-144"));
-      artWidth = drawing.width;
-      artHeight = drawing.height;
       correction = drawing.correction;
+      scene = { ...drawing, board: origin, parts: origin };
+      key = board;
       fit = { ...origin, scale: drawing.fit };
-      draw(views.get(board) ?? fit, false);
+      toggle.hidden = true;
+      if (parts && !parts.hidden) {
+        key = board + "+parts";
+        parts.style.left = center.x - bounds.left + "px";
+        parts.style.top = center.y - bounds.top + "px";
+        root.removeAttribute("data-compact");
+        scene = placeParts(art, parts, drawing, false);
+        const joint = fitInto(scene, width, height);
+        toggle.hidden = joint >= MIN_JOINT_SCALE;
+        toggle.textContent = showBoard ? "Parts" : "Board";
+        fit = { ...origin, scale: Math.max(0.5, joint) };
+        if (!toggle.hidden) {
+          if (showBoard) fit = { x: -scene.board.x * drawing.fit, y: -scene.board.y * drawing.fit, scale: drawing.fit };
+          else {
+            root.setAttribute("data-compact", "");
+            scene = placeParts(art, parts, drawing, true);
+            // Leave room for the button that shows the board.
+            fit = { x: 0, y: -TOGGLE_HEIGHT / 2, scale: Math.max(0.5, fitInto(scene, width, height - TOGGLE_HEIGHT)) };
+          }
+        }
+      }
+      changes.takeRecords();
+      draw(views.get(key) ?? fit, false);
     }
+    const changes = new MutationObserver(records => {
+      // An LED also replaces parts of the drawing, which moves nothing.
+      if (records.some(({ type, addedNodes, removedNodes }) => type === "attributes" ||
+        [...addedNodes, ...removedNodes].some(node => node instanceof Element && (node.matches(LAYOUT) || node.querySelector(LAYOUT))))) measure();
+    });
     measure();
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : undefined;
     observer?.observe(root);
     observer?.observe(art);
-    const changes = new MutationObserver(measure);
-    changes.observe(art, { attributes: true, subtree: true, attributeFilter: ["viewBox", "data-pinout"] });
+    changes.observe(root, { attributes: true, childList: true, subtree: true, attributeFilter: ["viewBox", "data-pinout", "data-wire", "data-linked", "hidden"] });
 
-    function command(key: string) {
-      switch (key) {
+    function command(name: string) {
+      switch (name) {
         case "+": case "=": draw(zoomAt(view, origin, 1.25)); break;
         case "-": draw(zoomAt(view, origin, 0.8)); break;
-        case "0": views.delete(board); draw(fit, false); break;
+        case "0": views.delete(key); draw(fit, false); break;
+        case "parts": showBoard = !showBoard; views.delete(key); measure(); break;
         case "reset": draw(identity); break;
         case "ArrowLeft": draw({ ...view, x: view.x - 32 }); break;
         case "ArrowRight": draw({ ...view, x: view.x + 32 }); break;
@@ -90,6 +133,8 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
     }
     buttons.addEventListener("click", e => command((e.target as HTMLElement).dataset.command ?? ""), { signal });
     root.addEventListener("keydown", e => {
+      // The arrow keys operate a joystick that has the focus.
+      if (e.key.startsWith("Arrow") && (e.target as Element).closest(".parts")) return;
       if (!e.ctrlKey && !e.metaKey && command(e.key)) e.preventDefault();
     }, { signal });
     root.addEventListener("wheel", e => {
@@ -104,7 +149,7 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
     let dragging = false;
     let start = origin;
     root.addEventListener("pointerdown", e => {
-      if (e.button > 1 || (e.target as Element).closest(".pico-board-footer")) return;
+      if (e.button > 1 || (e.target as Element).closest(".pico-board-footer, .part-pad button")) return;
       if (e.button === 1) e.preventDefault();
       if (!points.size) {
         start = { x: e.clientX, y: e.clientY };
@@ -120,7 +165,7 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
       const after = gesture(points);
       dragging = true;
       if (root.hasPointerCapture?.(e.pointerId) === false && e.buttons) root.setPointerCapture(e.pointerId);
-      if (points.size === 1 && e.pointerType === "touch" && view.scale * artWidth <= width && view.scale * artHeight <= height) return;
+      if (points.size === 1 && e.pointerType === "touch" && view.scale * scene.width <= width && view.scale * scene.height <= height) return;
       const next = before.distance ? zoomAt(view, { x: before.x - center.x, y: before.y - center.y }, after.distance / before.distance) : view;
       draw({ ...next, x: next.x + after.x - before.x, y: next.y + after.y - before.y });
     }, { signal });
@@ -136,7 +181,7 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
     }, { capture: true, signal });
     root.addEventListener("focusin", e => {
       const target = e.target as Element;
-      if (!art.contains(target) || !target.matches(":focus-visible")) return;
+      if (!(art.contains(target) || target.matches(".parts button")) || !target.matches(":focus-visible")) return;
       const box = target.getBoundingClientRect();
       if (Math.abs(box.x + box.width / 2 - center.x) + box.width / 2 > width / 2 ||
           Math.abs(box.y + box.height / 2 - center.y) + box.height / 2 > height / 2) {
@@ -149,6 +194,8 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
       changes.disconnect();
       art.style.transform = "";
       if (status) status.style.transform = "";
+      root.removeAttribute("data-compact");
+      if (parts) parts.style.transform = "";
     };
   }, [board, inactive, views]);
 
@@ -162,6 +209,7 @@ export function BoardViewport({ board, inactive, children, views }: { views: Map
       <button data-command="reset" className="board-scale" title="Reset to 100%">100%</button>
       <button data-command="+" className="zoom-step" aria-label="Zoom in">+</button>
       <button data-command="0">Fit</button>
+      <button data-command="parts" className="parts-toggle" hidden>Board</button>
     </div>}
   </>;
 }

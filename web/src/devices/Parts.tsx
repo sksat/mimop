@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import type { BoardInputProps } from "../components/board/pinInput";
-import { isControl } from "./busDevices";
+import type { Board } from "../wasm";
+import { isControl, partPins, type BusDeviceInfo } from "./busDevices";
 import "./parts.css";
 
 const directions = ["up", "down", "left", "right", "press"];
@@ -10,17 +11,15 @@ const keys = [
   ["w", "s", "a", "d", "f"],
 ];
 interface Props {
+  board: Board;
+  devices: BusDeviceInfo[];
   config: { devices: string[]; controlPins?: Record<string, number> };
   canvas: RefObject<HTMLCanvasElement | null>;
   input: BoardInputProps;
   running: boolean;
 }
 
-export function Parts({ config, canvas, input, running }: Props) {
-  const [board, setBoard] = useState(false);
-  const [scale, setScale] = useState(1);
-  const controls = config.devices.filter(isControl);
-  const lcd = config.devices.some((s) => s.startsWith("st7789,"));
+export function Parts({ board, devices, config, canvas, input, running }: Props) {
   const held = useRef(new Map<string, number>());
   const drive = useRef(input.onDrive);
   useLayoutEffect(() => {
@@ -52,18 +51,15 @@ export function Parts({ config, canvas, input, running }: Props) {
     };
   }, [clear, release]);
   useLayoutEffect(() => {
-    if (!running || !input.enabled || board) clear();
-  }, [running, input.enabled, board, clear]);
+    if (!running || !input.enabled) clear();
+  }, [running, input.enabled, clear]);
   const bindings = new Map<string, () => void>();
   let stick = 0;
-  const pads = controls.map((spec) => {
-    const [kind, ...fields] = spec.split(",");
-    const values = Object.fromEntries(fields.map((f) => f.split("=")));
+  function control(kind: string, values: Record<string, string>) {
     const joystick = kind === "joystick";
     const mapping = joystick ? keys[stick++] : undefined;
     return (
-      <div key={spec} className="part-pad">
-        <strong>{values.name}</strong>
+      <div className="part-pad">
         <div className={kind}>
           {(joystick ? directions : ["pin"]).map((dir, i) => {
             const pin = config.controlPins?.[values[dir]];
@@ -99,48 +95,67 @@ export function Parts({ config, canvas, input, running }: Props) {
         {mapping && <small>{mapping === keys[0] ? "Arrows · Enter / Space" : "WASD · F"}</small>}
       </div>
     );
+  }
+  let bus = 0;
+  let screen = false;
+  const parts = config.devices.map((spec) => {
+    const [kind, ...fields] = spec.split(",");
+    const live = isControl(spec) ? undefined : devices[bus++];
+    let name = kind.toUpperCase();
+    let body: ReactNode = <span className="part-chip" />;
+    if (isControl(spec)) {
+      const values = Object.fromEntries(fields.map((f) => f.split("=")));
+      name = values.name;
+      body = control(kind, values);
+    } else if (kind === "st7789" && !screen) {
+      // The emulator sends the frames of the first display only.
+      screen = true;
+      body = <canvas ref={canvas} width={240} height={240} aria-label="ST7789" />;
+    }
+    return (
+      <div key={spec} className="part" data-control={isControl(spec) || undefined}>
+        <ul className="part-pins" aria-label={`${name} pins`}>
+          {partPins(spec, live, board).map(({ signal, pin, linked, reason }) => (
+            <li key={signal} data-pin={pin} data-linked={linked} title={reason ?? `${signal.toUpperCase()}: ${pin}`}>
+              {signal.toUpperCase()}<small> {pin}</small>
+            </li>
+          ))}
+        </ul>
+        <div className="part-body">
+          <strong>{name}</strong>
+          {body}
+        </div>
+      </div>
+    );
   });
   return (
-    <>
-      <div
-        className="parts"
-        hidden={!lcd && !controls.length}
-        data-board={board}
-        tabIndex={0}
-        role="group"
-        aria-label="Connected parts"
-        onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget)) clear();
-        }}
-        onKeyDown={(e) => {
-          if (
-            (e.target as HTMLElement).closest("input,textarea,select,[contenteditable=true]") ||
-            e.altKey ||
-            e.ctrlKey ||
-            e.metaKey
-          )
-            return;
-          const run = bindings.get(e.key.toLowerCase());
-          if (run) {
-            e.preventDefault();
-            e.stopPropagation();
-            if (!e.repeat) run();
-          }
-        }}
-      >
-        <canvas hidden={!lcd} ref={canvas} aria-label="ST7789" style={{ zoom: scale }} />
-        <div className="part-controls">{pads}</div>
-        {lcd && (
-          <button className="btn display-zoom" onClick={() => setScale(scale === 1 ? 2 : 1)}>
-            {scale === 1 ? "2×" : "1×"}
-          </button>
-        )}
-      </div>
-      {(lcd || controls.length > 0) && (
-        <button className="btn parts-toggle" onClick={() => setBoard(!board)}>
-          {board ? "Parts" : "Board"}
-        </button>
-      )}
-    </>
+    <div
+      className="parts"
+      hidden={!parts.length}
+      tabIndex={0}
+      role="group"
+      aria-label="Connected parts"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) clear();
+      }}
+      onKeyDown={(e) => {
+        if (
+          (e.target as HTMLElement).closest("input,textarea,select,[contenteditable=true]") ||
+          e.altKey ||
+          e.ctrlKey ||
+          e.metaKey
+        )
+          return;
+        const run = bindings.get(e.key.toLowerCase());
+        if (run) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat) run();
+        }
+      }}
+    >
+      <svg className="part-wires" aria-hidden="true" />
+      {parts}
+    </div>
   );
 }

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { toBoard, toSurface, zoomAt, constrain, fitDrawing } from "./boardView";
+import { toBoard, toSurface, zoomAt, constrain, fitDrawing, fitInto } from "./boardView";
 
 const view = { x: 30, y: -18, scale: 1.5 };
 const point = { x: 90, y: 42 };
@@ -31,4 +31,10 @@ it("keeps a manual scale in drawing units as responsive SVG sizes change", () =>
 it("fits the RJ45 cable on a short board surface", () => {
   const view = fitDrawing(390, 0.38, 584, 1190, 19.5, 18.4, true);
   expect(view.fit * view.height).toBeCloseTo(1190 * 0.38);
+});
+
+it("fits all of the content into the surface", () => {
+  const scale = fitInto({ width: 800, height: 600 }, 584, 600);
+  expect(scale * 800).toBeLessThanOrEqual(584);
+  expect(scale * 600).toBeLessThanOrEqual(600);
 });

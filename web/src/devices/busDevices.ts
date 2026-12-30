@@ -146,6 +146,15 @@ export function devicePins(specs: string[], devices: BusDeviceInfo[], board?: Bo
   return pins;
 }
 
+/** Pin order printed on common modules. */
+const PIN_ORDER = ["SCL", "SCK", "SDA", "MOSI", "MISO", "RST", "DC", "CS", "BL"];
+
+/** The pins of one part, under the names that the board drawing uses. */
+export function partPins(spec: string, live?: BusDeviceInfo, board?: Board) {
+  const bySignal = new Map(Array.from(devicePins([spec], live ? [live] : [], board).values(), pin => [pin.signal.toUpperCase(), pin]));
+  return Array.from(bySignal.values()).sort((a, b) => PIN_ORDER.indexOf(a.signal.toUpperCase()) - PIN_ORDER.indexOf(b.signal.toUpperCase()));
+}
+
 export function headerSignal(pins: ReturnType<typeof devicePins>, label: string, gpio?: number) {
   if (!pins.size) return undefined;
   const [alias, padName] = label.split(/[ /]/);

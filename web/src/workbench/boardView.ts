@@ -33,3 +33,10 @@ export function fitDrawing(surfaceWidth: number, unit: number, width: number, he
   const fit = Math.max(0.5, Math.min(4, Math.max(available, readable) / nominal));
   return { width: width * nominal, height: height * nominal, correction: nominal / unit, fit };
 }
+
+export interface Size { width: number; height: number }
+export interface Scene extends Size { board: Point; parts: Point }
+
+export function fitInto(content: Size, width: number, height: number) {
+  return Math.min(4, (width - 24) / content.width, (height - 24) / content.height);
+}

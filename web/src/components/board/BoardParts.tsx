@@ -39,6 +39,11 @@ interface HeaderPinProps {
   tooltip?: string;
 }
 
+/** Marks where the wire of a connected part ends, in the units of the drawing. */
+export function WireEnd({ pin, x, y, side }: { pin: string; x: number; y: number; side: "left" | "right" | "bottom" }) {
+  return <g data-wire={pin} data-x={x} data-y={y} data-side={side} />;
+}
+
 /** Advance of the monospace fonts in use, in em. */
 const CHAR_WIDTH = 0.62;
 
@@ -51,6 +56,7 @@ export function HeaderPin({ pin: p, analogPin = p.gpio ?? p.adc?.gpio, side, gpi
   const state = readPinState(gpio, p.gpio);
   const active = state.out && state.oe;
   const title = [mark?.reason ?? mark?.signal, tooltip, pinTitle(input, p.gpio ?? analogPin, p.label, p.gpio === undefined)].filter(Boolean).join(" · ");
+  const outer = side === "left" ? x : x + width;
   const pad = 2;
   const small = fontSize * 0.7;
   const slot = (chars: number) => chars * CHAR_WIDTH * small + pad;
@@ -82,6 +88,7 @@ export function HeaderPin({ pin: p, analogPin = p.gpio ?? p.adc?.gpio, side, gpi
         fill={PIN_TEXT_COLORS[p.color]} fontSize={fitFontSize(fontSize, chars, end - start)} fontFamily="monospace" fontWeight="600">
         {name}{mark && <tspan data-linked={String(mark.linked)} fontSize="0.85em"> {mark.signal}</tspan>}
       </text>
+      {mark && <WireEnd pin={mark.pin} x={outer} y={y} side={side} />}
       <PinBadge level={level} millivolts={millivolts} side={side} x={side === "left" ? x : x + width} y={y} height={height} />
       {numberBox && <>
         <rect {...numberBox} x={numberX} fill={PIN_NUMBER_COLORS.box} />

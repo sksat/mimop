@@ -4,6 +4,8 @@ import { Parts } from "./Parts";
 it("releases keys and simultaneous pointers on cancel, blur and pause", () => {
   const onDrive = vi.fn();
   const props = {
+    board: "pico" as const,
+    devices: [],
     input: { onDrive, driven: new Map(), enabled: true },
     canvas: { current: null },
     config: {
@@ -33,4 +35,15 @@ it("releases keys and simultaneous pointers on cancel, blur and pause", () => {
     [4, "low"],
     [4, "release"],
   ]);
+});
+
+it("shows every part with its pins and only one live display", () => {
+  const spec = "st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21";
+  const v = render(<Parts board="pico" devices={[]} running input={{ onDrive: vi.fn(), driven: new Map(), enabled: true }}
+    canvas={{ current: null }} config={{ devices: ["button,pin=GP7,name=B", spec, spec.replace("GP17", "GP22"), "24c02@0x50,scl=GP5,sda=GP4"], controlPins: { GP7: 7 } }} />);
+  expect(v.getAllByLabelText("ST7789")).toHaveLength(1);
+  expect(Array.from(v.getAllByRole("list", { name: "ST7789 pins" })[0].children, pin => pin.getAttribute("data-pin")))
+    .toEqual(["GP18", "GP19", "GP20", "GP16", "GP17", "GP21"]);
+  expect(v.getByRole("list", { name: "B pins" })).toHaveTextContent("PIN GP7");
+  expect(v.getByRole("list", { name: "24C02@0X50 pins" })).toHaveTextContent("SCL GP5SDA GP4");
 });

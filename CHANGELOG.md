@@ -17,6 +17,8 @@ All crates in the workspace share one version and are released together.
   to connect a cable and inspect or save frames. Its LEDs show link speed
   and activity.
 
+- Connected parts in the browser show their pins and the wires to the board, and
+  zoom and move together with it.
 - Pins, analog inputs and buttons in the browser respond before firmware is
   loaded. Loading firmware keeps the levels and voltages set before it.
 - Open browser samples with their wiring, view an ST7789 and operate GPIO
@@ -212,6 +214,8 @@ All crates in the workspace share one version and are released together.
   during batched runs. Recreate saved states for these chips and their boards
   with schema 14 for RP2040 and 15 for RP2350.
 
+- The browser holds a click on a button or a pin for at least 50 ms of virtual time,
+  so firmware that polls its inputs sees it on runs slower than real time.
 - The scenario editor in the web UI no longer drops characters when the page renders slower than the user types.
 - Firmware `BKPT` now stops GDB with SIGTRAP on RP2040 and STM32 boards. With halting debug enabled over BMP, the core stops at the instruction and reports DFSR.BKPT. A debugger can set the PC and run the next function, including calls to the STM32H7 flash loader in RAM.
 - RP2040 and STM32G071 deliver HardFault for `BKPT` when halting debug is disabled and lock up if HardFault cannot preempt. The semihosting runner still intercepts `BKPT #0xAB`.

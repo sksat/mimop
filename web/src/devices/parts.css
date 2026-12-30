@@ -1,34 +1,102 @@
 .parts:not([hidden]) {
   position: absolute;
-  inset: var(--notice-height, 0px) 0 calc(var(--ctl) + 18px) auto;
-  width: min(100%, 310px);
-  overflow: auto;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+}
+.board-scroll[inert] .parts {
+  display: none;
+}
+.part {
+  position: absolute;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding: 8px 0;
-  background: var(--mat);
+  width: max-content;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+}
+.part[data-side="left"] {
+  flex-direction: row-reverse;
+}
+.part-pins {
+  list-style: none;
+  margin: 0;
+  padding: 6px 0;
+  font: 600 11px/18px var(--font-mono);
+}
+.part-pins li {
+  padding-inline: 10px 4px;
+  box-shadow: inset 7px 0 0 -2px #c9a24a;
+}
+.part[data-side="left"] .part-pins li {
+  padding-inline: 4px 10px;
+  box-shadow: inset -7px 0 0 -2px #c9a24a;
+  text-align: right;
+}
+/* The wire already shows where a connected pin goes. */
+.part-pins li[data-wired] small {
+  display: none;
+}
+.part-pins small {
+  color: var(--muted);
+}
+.part-body {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 8px;
+  font-size: 13px;
+}
+.wire-ends {
+  pointer-events: none;
+}
+.part-chip {
+  width: 64px;
+  height: 40px;
+  border-radius: 4px;
+  background: radial-gradient(circle at 9px 9px, #8a8f98 0 2.5px, transparent 3px) #24262b;
+}
+.part-wires {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.part-wires path {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.part-wires .casing {
+  stroke: var(--mat);
+  stroke-width: 6;
+}
+.part-wires .wire {
+  stroke-width: 3;
+}
+.part-wires .wire[data-linked="false"] {
+  stroke-dasharray: 5 6;
+}
+/* On a narrow surface the parts take the place of the board. */
+.board-scroll[data-compact] :is(.pico-board-svg-wrapper, .board-status),
+.board-scroll[data-compact] .part-wires {
+  visibility: hidden;
+}
+.board-scroll[data-compact] .part-pins {
+  display: none;
 }
 .parts canvas {
   image-rendering: pixelated;
   background: #000;
-  box-shadow: 0 0 0 5px #22313b;
-  margin-top: auto;
-  flex: none;
-}
-.part-controls {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 12px;
-  margin-bottom: auto;
+  border-radius: 3px;
 }
 .part-pad {
   display: grid;
   gap: 4px;
   justify-items: center;
-  font-size: 13px;
 }
 .joystick {
   display: grid;
@@ -65,48 +133,19 @@
   background: #ad3853;
   border-radius: 50%;
 }
-.part-pad button:is(:active, [aria-pressed="true"]) {
+.part-pad button:hover:enabled {
+  background: #3b5064;
+  color: white;
+}
+.part-pad :is(.press, .pin):hover:enabled {
+  background: #c74766;
+}
+.part-pad button:is(:active, [aria-pressed="true"]):enabled {
   background: #087761;
   transform: translateY(2px);
 }
-.parts-toggle,
-.display-zoom {
-  display: none;
-}
-.board-scroll:has(~ .parts:not([hidden])) {
-  margin-right: 310px;
-}
-@container surface (min-width:880px) {
-  .parts:not([hidden]) {
-    width: 510px;
-  }
-  .board-scroll:has(~ .parts:not([hidden])) {
-    margin-right: 510px;
-  }
-  .display-zoom {
-    display: block;
-  }
-}
-@container surface (max-width:620px) {
-  .parts:not([hidden]) {
-    width: 100%;
-  }
-  .parts[data-board="true"]:not([hidden]) {
-    display: none;
-  }
-  .board-scroll:has(~ .parts:not([hidden])) {
-    margin: 0;
-  }
-  .board-scroll:has(~ .parts[data-board="false"]:not([hidden])) {
-    visibility: hidden;
-  }
-  .parts-toggle {
-    display: block;
-    position: absolute;
-    bottom: 50px;
-    right: 6px;
-  }
-}
-@container surface (max-width: 879px) {
-  .parts canvas { zoom: 1 !important; }
+.board-zoom .parts-toggle:not([hidden]) {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
 }
