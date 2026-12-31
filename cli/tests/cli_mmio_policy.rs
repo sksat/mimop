@@ -11,7 +11,7 @@ const LOAD_ADDR: u32 = 0x2000_0000;
 const NUCLEO_LOAD_ADDR: u32 = 0x0800_0000;
 const TBMAN: u32 = 0x4006_c000;
 const RP2350_TBMAN: u32 = 0x4016_0000;
-const LPTIM1: u32 = 0x4000_7c00;
+const COMP: u32 = 0x4001_0200;
 const WARNING: &str = "warning: lenient MMIO: unmodelled register 0x4006c000 in TBMAN (0x4006c000) treated as a plain register; first access: read32 at 0x4006c000, tick 1, pc 0x20000042";
 const RP2350_WARNING: &str = "warning: lenient MMIO: unmodelled register 0x40160000 in TBMAN (0x40160000) treated as a plain register; first access: read32 at 0x40160000, tick 1, pc 0x20000042";
 const NUCLEO_WARNING: &str = "warning: lenient MMIO: unmodelled register 0x40003400 in I2S2ext (0x40003400) treated as a plain register; first access: read32 at 0x40003400, tick 1, pc 0x08000042";
@@ -58,7 +58,7 @@ fn stm32_unmodelled_loop_elf() -> Vec<u8> {
         NUCLEO_LOAD_ADDR,
         0x2000_9000,
         &[0x4901, 0x6808, 0xe7fe, 0x0000],
-        &[LPTIM1],
+        &[COMP],
     )
 }
 
@@ -80,7 +80,7 @@ fn check_stm32_unmodelled(board: &str, soc: &str) {
     let strict = run(&["run", elf, "--board", board, "--steps", "2"]);
     assert!(!strict.status.success(), "{}", stderr(&strict));
     assert!(
-        stderr(&strict).contains(&format!("unimplemented {soc} peripheral LPTIM1")),
+        stderr(&strict).contains(&format!("unimplemented {soc} peripheral COMP")),
         "{}",
         stderr(&strict)
     );
