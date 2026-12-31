@@ -9,7 +9,7 @@ breaking changes to the library crates' APIs and to the CLI.
 
 All crates in the workspace share one version and are released together.
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-31
 
 The first release. mimop runs microcontroller firmware on the command line and in a
 browser, and emulates the peripherals of the chip and the LEDs and buttons on the board.
