@@ -3,13 +3,6 @@ use super::*;
 use mimop::components::i2c_bus::{Event, Reply};
 
 impl I2c {
-    pub(super) fn accepts(&self, address: u8) -> bool {
-        self.is_enabled()
-            && !self.is_master()
-            && self.con & CON_IC_SLAVE_DISABLE == 0
-            && self.slave_address() == address as u32
-    }
-
     pub(super) fn start(&mut self, addressed: bool) {
         self.raw_latched |= INT_ACTIVITY | INT_START_DET;
         if addressed {

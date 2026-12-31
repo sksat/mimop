@@ -47,6 +47,7 @@ const IC_RXFLR: u32 = 0x78;
 const IC_SDA_HOLD: u32 = 0x7c;
 const IC_TX_ABRT_SOURCE: u32 = 0x80;
 const IC_DMA_CR: u32 = 0x88;
+const IC_ACK_GENERAL_CALL: u32 = 0x98;
 const IC_ENABLE_STATUS: u32 = 0x9c;
 const IC_COMP_PARAM_1: u32 = 0xf4;
 const IC_COMP_VERSION: u32 = 0xf8;
@@ -120,6 +121,15 @@ const TAR_SPECIAL: u32 = 1 << 11;
 const TAR_GC_OR_START: u32 = 1 << 10;
 const ABRT_SLVFLUSH_TXFIFO: u32 = 1 << 13;
 const ABRT_SLVRD_INTX: u32 = 1 << 15;
+const ARB_LOST: u32 = 1 << 12;
+const ABRT_SLV_ARBLOST: u32 = 1 << 14;
+const ABRT_10ADDR1_NOACK: u32 = 2;
+const ABRT_10ADDR2_NOACK: u32 = 4;
+const ABRT_GCALL_NOACK: u32 = 1 << 4;
+const ABRT_GCALL_READ: u32 = 1 << 5;
+const ABRT_SBYTE_ACKDET: u32 = 1 << 7;
+const ABRT_SBYTE_NORSTRT: u32 = 1 << 9;
+const ABRT_10B_RD_NORSTRT: u32 = 1 << 10;
 const ABRT_7B_ADDR_NOACK: u32 = 1;
 const ABRT_TXDATA_NOACK: u32 = 1 << 3;
 const TX_FLUSH_SHIFT: u32 = 23;
@@ -197,6 +207,7 @@ pub struct I2c {
     dma_tx: u32,
     dma_rx: u32,
     nack: bool,
+    ack_general: bool,
     sda_hold: u32,
     ss_scl_hcnt: u32,
     ss_scl_lcnt: u32,
@@ -227,6 +238,7 @@ impl Default for I2c {
             dma_tx: 0,
             dma_rx: 0,
             nack: false,
+            ack_general: true,
             sda_hold: 1,
             // DW_apb_i2c reset SCL counts (RP2040 reset values).
             ss_scl_hcnt: 0x0028,
@@ -244,21 +256,18 @@ impl I2c {
     fn abort_fifo(&mut self, source: u32) {
         self.set_tx_abort(source | ((self.tx_level() as u32) << TX_FLUSH_SHIFT))
     }
-    fn unsupported_mode(&self) -> Option<&'static str> {
-        if self.con & (CON_10BIT_MASTER | CON_10BIT_SLAVE) != 0 {
-            return Some("I2C 10-bit addressing");
-        }
-        if self.is_master() && self.tar & TAR_SPECIAL != 0 {
-            return Some(if self.tar & TAR_GC_OR_START != 0 {
-                "I2C START byte"
-            } else {
-                "I2C general call"
-            });
-        }
-        if self.is_master() && self.target_address() == 0 && self.peek_cmd().is_some() {
-            return Some("I2C general call");
-        }
-        None
+    fn start_byte(&self) -> bool {
+        self.tar & (TAR_SPECIAL | TAR_GC_OR_START) == (TAR_SPECIAL | TAR_GC_OR_START)
+    }
+    fn general(&self) -> bool {
+        self.tar & (TAR_SPECIAL | TAR_GC_OR_START) == TAR_SPECIAL
+    }
+    fn clear_abort_source(&mut self) {
+        self.tx_abrt_source &= if self.start_byte() && !self.restart_enabled() {
+            ABRT_SBYTE_NORSTRT
+        } else {
+            0
+        };
     }
     pub fn tx_request(&self) -> bool {
         self.is_enabled()
@@ -425,6 +434,7 @@ impl I2c {
     pub fn read(&self, offset: u32) -> u32 {
         match offset {
             IC_CON => self.con,
+            IC_ACK_GENERAL_CALL => self.ack_general.into(),
             IC_TAR => self.tar,
             IC_SAR => self.sar,
             IC_DATA_CMD => self.rx_fifo.front().copied().unwrap_or(0) as u32,
@@ -483,7 +493,7 @@ impl I2c {
                 // Clear all software-clearable sources (everything except the
                 // dynamic FIFO-level RX_FULL / TX_EMPTY, which are not latched).
                 self.raw_latched = 0;
-                self.tx_abrt_source = 0;
+                self.clear_abort_source();
                 // IC_CLR_INTR reads as 0 per DW_apb_i2c spec (it has no value
                 // field; the read merely triggers the clear-all side effect).
                 0
@@ -515,7 +525,7 @@ impl I2c {
             IC_CLR_TX_ABRT => {
                 let pre = (raw & INT_TX_ABRT) >> 6;
                 self.raw_latched &= !INT_TX_ABRT;
-                self.tx_abrt_source = 0;
+                self.clear_abort_source();
                 pre
             }
             IC_CLR_RX_DONE => {
@@ -561,6 +571,7 @@ impl I2c {
                     self.con = value & CON_MASK;
                 }
             }
+            IC_ACK_GENERAL_CALL => self.ack_general = value & 1 != 0,
             IC_TAR => {
                 if !self.is_enabled() {
                     self.tar = value & 0xfff;

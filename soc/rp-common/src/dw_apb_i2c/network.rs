@@ -1,5 +1,6 @@
 //! Two independent RP I2C buses, optionally joined through GPIO FUNCSEL=3.
 use super::*;
+use master::Master;
 use mimop::board_io::{I2cResult, I2cTransfer, InputError};
 use mimop::components::i2c_bus::{
     Event::{self, *},
@@ -22,9 +23,14 @@ pub struct Network {
 struct Line {
     bus: I2cBus,
     external: Option<External>,
-    addressed: bool,
+    addressed: u8,
+    high: u8,
+    ten: u8,
+    general: bool,
+    masters: [Option<Master>; 2],
+    host_event: Option<Event>,
+    started: u64,
     reading: bool,
-    abort: u32,
 }
 impl Network {
     pub fn defer(&mut self, n: u64) {
@@ -52,23 +58,21 @@ impl Network {
         Ok(())
     }
     pub fn reset_controller(&mut self, index: usize, now: u64) {
-        for (bus, line) in self.lines.iter_mut().enumerate() {
-            match line.bus.owner() {
-                Some(Owner::Controller(n)) if n as usize == index => {
-                    line.bus.port.start();
-                    line.bus.release();
-                    line.addressed = false;
-                    line.abort = 0;
-                }
-                Some(owner)
-                    if line.addressed
-                        && (owner != Owner::External || bus == index || self.wire.is_some()) =>
-                {
-                    line.bus.resume(now);
-                    line.addressed = false;
-                }
-                _ => {}
+        for line in &mut self.lines {
+            if line.masters[index].take().is_some()
+                && line.masters.iter().all(Option::is_none)
+                && line.external.is_none()
+            {
+                line.bus.port.start();
+                line.bus.release();
+                line.addressed = 0;
             }
+            if line.addressed & (1 << index) != 0 {
+                line.bus.resume(now);
+            }
+            line.addressed &= !(1 << index);
+            line.high &= !(1 << index);
+            line.ten &= !(1 << index);
         }
         self.refresh();
     }
@@ -103,16 +107,21 @@ impl Network {
     }
     pub fn input(&mut self, now: u64, hz: u32, x: I2cTransfer) -> Result<(), InputError> {
         x.validate()?;
-        if x.address == 0 {
-            return Err(InputError::Unsupported("I2C general call".into()));
-        }
         let line = self
             .lines
             .get_mut(x.bus as usize)
             .ok_or_else(|| InputError::InvalidArgument("I2C bus".into()))?;
-        line.bus
-            .claim(Owner::External, hz, x.hz)
-            .map_err(|e| InputError::Unsupported(e.into()))?;
+        if line.bus.owner().is_none() {
+            line.started = now;
+            line.bus
+                .claim(Owner::External, hz, x.hz)
+                .map_err(|e| InputError::Unsupported(e.into()))?;
+            line.bus.schedule(now, Start);
+        } else if line.started != now || line.bus.phase() != Some(Start) || line.external.is_some()
+        {
+            return Err(InputError::Unsupported("I2C bus busy".into()));
+        }
+        line.host_event = Some(Start);
         line.reading = x.write.is_empty() && x.read > 0;
         line.external = Some(External {
             output: I2cResult {
@@ -122,7 +131,6 @@ impl Network {
             request: x,
             written: 0,
         });
-        line.bus.schedule(now, Start);
         self.refresh();
         Ok(())
     }
@@ -135,153 +143,323 @@ impl Network {
     }
     fn advance(&mut self, now: u64, mask: u64, a: &mut I2c, b: &mut I2c) {
         let joined = self.joined(mask);
-        let mut controllers = [a, b];
-        for (i, c) in controllers.iter_mut().enumerate() {
-            if !c.is_enabled() {
-                continue;
-            }
-            if let Some(reason) = c.unsupported_mode() {
-                self.unsupported = Some(reason.into());
+        let mut chips = [a, b];
+        if joined && self.lines.iter().all(|l| l.bus.owner().is_some()) {
+            let [a, b] = &mut self.lines;
+            let (host, controller) = if a.external.is_some() { (a, b) } else { (b, a) };
+            if host.started != controller.started
+                || host.external.is_none()
+                || controller.external.is_some()
+                || host.bus.phase() != Some(Start)
+                || controller.bus.phase() != Some(Start)
+            {
+                self.unsupported = Some("I2C joining two busy buses".into());
                 return;
             }
-            let abort = c.enable & ENABLE_ABORT != 0;
-            if c.is_master()
-                && (abort || c.peek_cmd().is_some() && c.enable & ENABLE_TX_CMD_BLOCK == 0)
-            {
-                let line = &mut self.lines[i];
-                if line.bus.owner() == Some(Owner::External) {
-                    self.unsupported = Some("I2C multiple masters".into());
-                    return;
-                }
-                if line.bus.owner().is_none()
-                    && let Some(period) = c.byte_cycles()
-                {
-                    line.bus
-                        .claim(Owner::Controller(i as u8), period / 9, 1)
-                        .unwrap();
-                    line.reading = matches!(c.peek_cmd(), Some(Cmd::Read(_)));
-                    line.bus.schedule(now, if abort { Stop } else { Start });
-                    c.activity = true;
-                }
+            host.masters = std::mem::take(&mut controller.masters);
+            controller.bus.release();
+        }
+        for (i, c) in chips.iter_mut().enumerate() {
+            if !c.is_enabled() || !c.is_master() {
+                continue;
             }
-        }
-        if joined && self.lines.iter().all(|l| l.bus.owner().is_some()) {
-            self.unsupported = Some("I2C multiple masters (arbitration unsupported)".into());
-            return;
-        }
-        for i in 0..2 {
-            let line = &mut self.lines[i];
-            let Some(owner) = line.bus.owner() else {
+            let abort = c.enable & ENABLE_ABORT != 0;
+            if !abort && (c.peek_cmd().is_none() || c.enable & ENABLE_TX_CMD_BLOCK != 0) {
+                continue;
+            }
+            let Some(period) = c.byte_cycles() else {
                 continue;
             };
-            let [ref mut a, ref mut b] = controllers;
-            let (local, peer) = if i == 0 {
-                (&mut **a, &mut **b)
+            if self.lines.iter().any(|l| l.masters[i].is_some()) {
+                continue;
+            }
+            let index = if joined && self.lines[1 - i].bus.owner().is_some() {
+                1 - i
             } else {
-                (&mut **b, &mut **a)
+                i
             };
-            if line.addressed && !joined && owner != Owner::External {
-                peer.activity = false;
-                peer.raw_latched &= !INT_RD_REQ;
+            let line = &mut self.lines[index];
+            if line.bus.owner().is_none() {
+                line.bus
+                    .claim(Owner::Controller(i as u8), period / 9, 1)
+                    .unwrap();
+                line.started = now;
+                line.bus.schedule(now, if abort { Stop } else { Start });
+            } else if line.started != now || line.bus.phase() != Some(Start) || abort {
+                continue;
             }
-            let (master, mut target) = if owner == Owner::External {
-                let address = line.external.as_ref().unwrap().request.address;
-                let peer_matches = joined && peer.accepts(address);
-                if peer_matches && local.accepts(address) {
-                    self.unsupported = Some("I2C duplicate target address".into());
-                    return;
-                }
-                (None, Some(if peer_matches { peer } else { local }))
-            } else {
-                (Some(local), joined.then_some(peer))
-            };
-            if line.addressed && target.as_ref().is_none_or(|t| !t.is_enabled()) {
-                line.addressed = false;
-                line.bus.resume(now);
+            line.masters[i] = Some(Master {
+                next: Some(if abort { Stop } else { Start }),
+                reading: matches!(c.peek_cmd(), Some(Cmd::Read(_))),
+                ..Default::default()
+            });
+            c.activity = true;
+        }
+        for i in 0..2 {
+            let [a, b] = &mut self.lines;
+            let (line, other) = if i == 0 { (a, b) } else { (b, a) };
+            if line.bus.owner().is_none() {
+                continue;
             }
-            if let Some(t) = target.as_mut()
-                && let Some(event) = line.bus.held()
-                && !t.stretch(event, false)
-            {
-                line.bus.resume(now)
+            let connected = if joined { 3 } else { 1 << i };
+            if !joined && line.masters[1 - i].is_some() {
+                self.unsupported = Some("I2C disconnected during arbitration".into());
+                return;
             }
-            if let Some(m) = master.as_ref()
-                && line.bus.next_event().is_none()
-                && line.bus.held().is_none()
-                && let Some(event) = line.command(m)
-            {
-                line.schedule(now, event, target.as_deref_mut())
-            }
-            let mut master = master;
-            while let Some(at) = line.bus.next_event().filter(|at| *at <= now) {
-                let event = line.bus.take_due(at).unwrap();
-                // RP2040 §2.19.2. Sample routed pads at byte boundaries,
-                // only when a bus event actually fires.
-                if line.bus.port.has_routes() {
-                    line.bus.port.refresh_links(|r| {
-                        let pins = (1u64 << r.scl) | (1u64 << r.sda);
-                        mask & pins == pins
-                    });
-                }
-                let response = line.deliver(event, target.as_deref_mut());
-                let next = if let Some(m) = master.as_deref_mut() {
-                    line.controller(m, event, response)
-                } else {
-                    line.external
-                        .as_mut()
-                        .unwrap()
-                        .advance(&mut line.reading, event, response)
-                };
-                if let Some(next) = next {
-                    line.schedule(at, next, target.as_deref_mut());
-                } else if event == Stop {
-                    line.bus.release();
-                    if let Some(ext) = line.external.take() {
-                        self.results.push_back(ext.output)
-                    }
-                    break;
-                }
+            if let Err(e) = line.run(
+                now,
+                mask,
+                connected,
+                &mut chips,
+                &mut other.bus,
+                &mut self.results,
+            ) {
+                self.unsupported = Some(e.into());
+                return;
             }
         }
     }
 }
 
 impl Line {
-    fn deliver(&mut self, event: Event, target: Option<&mut I2c>) -> Reply {
-        if let Some(t) = target
-            && t.is_enabled()
-            && !t.is_master()
-            && t.con & CON_IC_SLAVE_DISABLE == 0
+    fn run(
+        &mut self,
+        now: u64,
+        mask: u64,
+        connected: u8,
+        chips: &mut [&mut I2c; 2],
+        other: &mut I2cBus,
+        results: &mut VecDeque<I2cResult>,
+    ) -> Result<(), &'static str> {
+        for (i, c) in chips.iter_mut().enumerate() {
+            if self.addressed & (1 << i) != 0 && (connected & (1 << i) == 0 || !c.is_enabled()) {
+                self.addressed &= !(1 << i);
+                c.activity = false;
+                c.raw_latched &= !INT_RD_REQ;
+            }
+            if !c.is_enabled() {
+                self.masters[i] = None;
+            }
+        }
+        if self.external.is_none() && self.masters.iter().all(Option::is_none) {
+            self.bus.port.start();
+            self.bus.release();
+            self.addressed = 0;
+            return Ok(());
+        }
+        if let Some(event) = self.bus.held()
+            && !self.stretch(chips, event, false)
         {
+            self.bus.resume(now)
+        }
+        if self.bus.phase().is_none() {
+            self.schedule(now, chips, other, connected)?;
+        }
+        while let Some(at) = self.bus.next_event().filter(|at| *at <= now) {
+            let event = self.bus.take_due(at).unwrap();
+            // The first differing bit decides the byte. Equal drivers continue together.
+            for (m, c) in self.masters.iter_mut().zip(chips.iter_mut()) {
+                if m.as_ref().is_some_and(|d| d.next != Some(event)) {
+                    c.tx_fifo.pop_front();
+                    c.abort_fifo(ARB_LOST);
+                    c.activity = false;
+                    *m = None;
+                }
+            }
+            if self.host_event.is_some_and(|e| e != event) {
+                results.push_back(self.external.take().unwrap().output);
+                self.host_event = None;
+            }
+            let reply = self.deliver(event, mask, connected, chips, other);
+            for (m, c) in self.masters.iter_mut().zip(chips.iter_mut()) {
+                if let Some(d) = m {
+                    d.next = d.controller(c, event, reply);
+                    if event == Stop && d.next.is_none() {
+                        *m = None;
+                    }
+                } else if event == Stop && c.is_enabled() && c.is_master() && connected == 3 {
+                    c.set_stop_det()
+                }
+            }
+            if let Some(host) = self.external.as_mut() {
+                self.host_event = host.advance(&mut self.reading, event, reply);
+                if self.host_event.is_none() {
+                    results.push_back(self.external.take().unwrap().output);
+                }
+            }
+            if event == Stop && self.external.is_none() && self.masters.iter().all(Option::is_none)
+            {
+                self.bus.release();
+                break;
+            }
+            self.schedule(at, chips, other, connected)?;
+        }
+        Ok(())
+    }
+    fn stretch(&self, chips: &mut [&mut I2c; 2], event: Event, first: bool) -> bool {
+        let mut hold = false;
+        for (i, t) in chips.iter_mut().enumerate() {
+            if self.addressed & (1 << i) != 0 {
+                hold |= t.stretch(event, first)
+            }
+        }
+        hold
+    }
+    fn schedule(
+        &mut self,
+        now: u64,
+        chips: &mut [&mut I2c; 2],
+        other: &mut I2cBus,
+        connected: u8,
+    ) -> Result<(), &'static str> {
+        let mut choice = self.host_event;
+        for (m, c) in self.masters.iter_mut().zip(chips.iter()) {
+            let Some(d) = m else { continue };
+            if d.next.is_none() {
+                d.next = d.command(c)
+            }
+            let Some(next) = d.next else { return Ok(()) };
+            choice = Some(match (choice, next) {
+                (None, _) => next,
+                (Some(prev), _) if prev == next => prev,
+                (Some(Address(a, r)), Address(b, s)) => {
+                    if (a, r) < (b, s) {
+                        Address(a, r)
+                    } else {
+                        next
+                    }
+                }
+                (Some(Write(a)), Write(b)) => Write(a.min(b)),
+                (Some(Ack(_)), Ack(_)) => Ack(true),
+                _ => return Err("I2C arbitration between STOP, RESTART and data"),
+            });
+        }
+        if let Some(event) = choice {
+            if self.stretch(chips, event, true) {
+                self.bus.hold(event)
+            } else {
+                let mut delay = 0;
+                if matches!(event, Read | Write(_)) {
+                    delay = self.bus.port.stretch_cycles();
+                    if connected == 3 {
+                        delay = delay.max(other.port.stretch_cycles())
+                    }
+                }
+                self.bus.schedule(now.saturating_add(delay.into()), event)
+            }
+        }
+        Ok(())
+    }
+    fn deliver(
+        &mut self,
+        event: Event,
+        mask: u64,
+        connected: u8,
+        chips: &mut [&mut I2c; 2],
+        other: &mut I2cBus,
+    ) -> Reply {
+        let mut ack = false;
+        let mut byte = 255;
+        for bus in [&mut self.bus, other]
+            .into_iter()
+            .take(if connected == 3 { 2 } else { 1 })
+        {
+            if bus.port.has_routes() {
+                bus.port.refresh_links(|r| {
+                    let pins = (1u64 << r.scl) | (1u64 << r.sda);
+                    mask & pins == pins
+                })
+            }
+            match bus.exchange(event) {
+                Reply::Ack => ack = true,
+                Reply::Byte(v) => byte = byte.min(v),
+                Reply::Nack => {}
+            }
+        }
+        let mut sent = [None; 2];
+        for (i, t) in chips.iter_mut().enumerate() {
+            let bit = 1 << i;
+            if connected & bit == 0
+                || !t.is_enabled()
+                || t.is_master()
+                || t.con & CON_IC_SLAVE_DISABLE != 0
+            {
+                continue;
+            }
+            let selected = self.addressed & bit != 0;
+            let ten = t.con & CON_10BIT_SLAVE != 0;
             match event {
                 Start | Restart => {
-                    t.start(self.addressed);
-                    self.addressed = false;
+                    t.start(selected);
+                    self.addressed &= !bit;
+                    self.high &= !bit;
+                    if event == Start {
+                        self.ten &= !bit;
+                    }
                 }
-                Address(addr, read) if t.slave_address() == addr as u32 => {
-                    self.addressed = true;
-                    t.address(read);
-                    return Reply::Ack;
+                Address(addr, read) => {
+                    let general = addr == 0 && !read && t.ack_general;
+                    if ten && addr == 0x78 | (t.sar >> 8) as u8 && !read {
+                        self.high |= bit;
+                        self.ten &= !bit;
+                        ack = true;
+                    } else if general
+                        || (if ten {
+                            read && self.ten & bit != 0 && addr == 0x78 | (t.sar >> 8) as u8
+                        } else {
+                            addr != 0 && addr < 0x78 && addr == t.sar as u8 & 127
+                        })
+                    {
+                        if general {
+                            t.raw_latched |= INT_GEN_CALL
+                        }
+                        self.general = general;
+                        self.addressed |= bit;
+                        t.address(read);
+                        ack = true;
+                    }
+                }
+                Write(low) if self.high & bit != 0 => {
+                    self.high &= !bit;
+                    if t.sar as u8 == low {
+                        self.ten |= bit;
+                        self.addressed |= bit;
+                        self.general = false;
+                        t.address(false);
+                        ack = true;
+                    }
                 }
                 Stop => {
-                    t.stop(self.addressed);
-                    self.addressed = false;
+                    t.stop(selected && !self.general);
+                    self.addressed &= !bit;
                 }
-                _ if self.addressed => return t.exchange(event),
+                _ if selected => match t.exchange(event) {
+                    Reply::Ack => ack = true,
+                    Reply::Byte(v) => {
+                        sent[i] = Some(v);
+                        byte = byte.min(v);
+                    }
+                    Reply::Nack => {}
+                },
                 _ => {}
             }
         }
-        self.bus.exchange(event)
-    }
-    fn schedule(&mut self, now: u64, event: Event, target: Option<&mut I2c>) {
-        if self.addressed && target.is_some_and(|t| t.stretch(event, true)) {
-            self.bus.hold(event)
+        if event == Read {
+            for (i, t) in chips.iter_mut().enumerate() {
+                if sent[i].is_some_and(|v| v != byte) {
+                    t.abort_fifo(ARB_LOST | ABRT_SLV_ARBLOST);
+                    self.addressed &= !(1 << i);
+                    t.activity = false;
+                }
+            }
+            Reply::Byte(byte)
+        } else if ack {
+            Reply::Ack
         } else {
-            self.bus.schedule(now, event)
+            Reply::Nack
         }
     }
 }
-
 mod master;
 mod wiring;
 impl mimop::state::RestoreState for Network {
@@ -301,13 +479,15 @@ impl mimop::state::RestoreState for Network {
                 pins.iter()
                     .enumerate()
                     .any(|(i, p)| *p >= 48 || *p % 4 != i as u8)
-            }) || (l.bus.owner() == Some(Owner::External)) != l.external.is_some()
-                || (l.addressed && l.bus.owner().is_none())
-                || (l.bus.held().is_some() && !l.addressed)
+            }) || l.host_event.is_some() != l.external.is_some()
+                || l.bus.owner().is_some()
+                    != (l.external.is_some() || l.masters.iter().any(Option::is_some))
+                || (l.addressed | l.high | l.ten) > 3
+                || (l.addressed != 0 && l.bus.owner().is_none())
+                || (l.bus.held().is_some() && l.addressed == 0)
                 || matches!(l.bus.owner(),Some(Owner::Controller(n)) if n as usize!=i)
                 || l.external.as_ref().is_some_and(|e| {
                     e.request.bus as usize != i
-                        || e.request.address == 0
                         || e.request.validate().is_err()
                         || e.written > e.request.write.len()
                         || e.output.bus != e.request.bus
