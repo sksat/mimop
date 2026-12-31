@@ -147,11 +147,12 @@ fn clock_mux_and_prescalers() {
 #[test]
 fn unsupported_modes_halt() {
     for (en, bit, a, v, name) in [
-        (0x60, 12, SPI1_BASE, 64, "SPI1"),
+        (0x60, 12, SPI1_BASE, 0x2044, "SPI1"),
         (0x58, 21, I2C1_BASE + 4, 0x2000, "I2C1"),
     ] {
         let mut s = common::program(&[0xe7fe]);
         s.cpu_write32(RCC_BASE + en, 1 << bit).unwrap();
+        if a==SPI1_BASE {s.cpu_write32(a+16,2).unwrap();}
         s.cpu_write32(a, v).unwrap();
         assert!(!s.step_one());
         assert!(s.halt_reason().unwrap().contains(name));

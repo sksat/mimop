@@ -360,3 +360,21 @@ fn embassy_pwm_input_decodes_loopback() {
 }
 
 use mimop::board::BoardSignals as _;
+
+// RM0444 §35.5. Slave echoes the previous frame.
+#[test]
+fn embassy_spi_slave_echo() {
+    let Some(f) = firmware() else { return };
+    let mut b = NucleoG071rb::new();
+    b.load_elf(&f.spi_slave).unwrap();
+    b.run_until(Tick(100_000));
+    b.spi_transfer(mimop::board_io::SpiTransfer {
+        bus: 1,
+        hz: 10000,
+        words: vec![0x58, 0],
+    })
+    .unwrap();
+    b.run_until(Tick(300_000));
+    assert!(!b.is_halted());
+    assert_eq!(b.take_spi_result().unwrap().words, [Some(0x35), Some(0x58)]);
+}

@@ -1,0 +1,15 @@
+#![no_std]
+#![no_main]
+
+use embassy_stm32::spi::Spi;
+use {defmt_rtt as _, panic_probe as _};
+
+#[cortex_m_rt::entry]
+fn main() -> ! {
+    let p = embassy_stm32::init(Default::default());
+    let mut spi = Spi::new_blocking_slave(p.SPI1, p.PA5, p.PA7, p.PA6, p.PA4, Default::default());
+    let mut byte = [0x35u8];
+    loop {
+        spi.blocking_transfer_in_place(&mut byte).unwrap();
+    }
+}

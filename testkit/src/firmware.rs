@@ -2169,6 +2169,7 @@ pub fn build_f446_hal(manifest_dir: &str) -> Option<F446Elfs> {
 
 /// Nucleo-F446RE Embassy firmware images.
 pub struct F446EmbassyElfs {
+    pub spi_slave: Vec<u8>,
     pub blinky: Vec<u8>,
     pub serial: Vec<u8>,
 }
@@ -2177,6 +2178,7 @@ pub struct F446EmbassyElfs {
 pub fn build_f446_embassy(manifest_dir: &str) -> Option<F446EmbassyElfs> {
     let dir = build_f4_bins(manifest_dir, "nucleo-f446re", "firmware-embassy")?;
     Some(F446EmbassyElfs {
+        spi_slave: read_elf(&dir.join("spi_slave")),
         blinky: read_elf(&dir.join("blinky")),
         serial: read_elf(&dir.join("usart")),
     })
@@ -2413,6 +2415,7 @@ pub fn build_h743_embassy_eth(manifest_dir: &str) -> Option<Vec<u8>> {
 }
 
 pub struct H743EmbassyElfs {
+    pub spi_slave: Vec<u8>,
     pub adc: Vec<u8>,
     pub blinky: Vec<u8>,
     pub blinky480: Vec<u8>,
@@ -2425,6 +2428,7 @@ pub struct H743EmbassyElfs {
 pub fn build_h743_embassy(manifest_dir: &str) -> Option<H743EmbassyElfs> {
     let bin = build_h743_bins(manifest_dir, "firmware-embassy")?;
     Some(H743EmbassyElfs {
+        spi_slave: read_elf(&bin.join("spi_slave")),
         adc: read_elf(&bin.join("adc")),
         blinky: read_elf(&bin.join("blinky")),
         blinky480: read_elf(&bin.join("blinky480")),
@@ -2507,6 +2511,7 @@ pub fn build_g071_hal(manifest_dir: &str) -> Option<G071HalElfs> {
 
 /// ELFs ported from Embassy's stm32g0 examples at the pinned upstream commit.
 pub struct G071EmbassyElfs {
+    pub spi_slave: Vec<u8>,
     pub blinky: Vec<u8>,
     pub button_exti: Vec<u8>,
     pub usart: Vec<u8>,
@@ -2526,6 +2531,7 @@ pub fn build_g071_embassy(manifest_dir: &str) -> Option<G071EmbassyElfs> {
     build_g071_rust(&dir);
     let elves = dir.join("target/thumbv6m-none-eabi/release");
     Some(G071EmbassyElfs {
+        spi_slave: read_elf(&elves.join("spi_slave")),
         blinky: read_elf(&elves.join("blinky")),
         button_exti: read_elf(&elves.join("button_exti")),
         usart: read_elf(&elves.join("usart")),
