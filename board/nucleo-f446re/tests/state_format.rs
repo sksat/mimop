@@ -66,7 +66,7 @@ fn exercised_payload_round_trips_and_continues() {
     assert!(board.snapshot().tim[1].output(0).is_some());
     check(
         &board,
-        "fe711964e6e75c55a7573996d033fbff5a97c182dc0107c4e023ebb84e7fdde9",
+        "c61910b5252434d3fe3500f1b33b3ce2176fde3559c7145fae8b3ee70b602706",
     );
     let bytes = board.save_state().unwrap();
     let mut restored = Board::new();
