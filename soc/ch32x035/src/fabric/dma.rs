@@ -1,4 +1,4 @@
-//! DMA1 byte transfers between USART DATAR and memory, RM §§9.2.3, 9.3.
+//! DMA1 byte transfers between USART, SPI1 or I2C1 DATAR and memory, RM §§9.2.3, 9.3.
 use super::*;
 
 const INTFR: u32 = 0;
@@ -58,7 +58,10 @@ impl Channel {
 
     fn supported(&self, i: usize) -> bool {
         let (uart, tx) = REQUEST[i];
-        self.peripheral == usart::BASE[uart] + usart::DATAR && (self.cfg & DIR != 0) == tx
+        matches!(
+            (self.peripheral, i, self.cfg & DIR != 0),
+            (SPI_DR, 1, false) | (SPI_DR, 2, true) | (I2C_DR, 5, true) | (I2C_DR, 6, false)
+        ) || self.peripheral == usart::BASE[uart] + usart::DATAR && (self.cfg & DIR != 0) == tx
     }
 
     fn complete_byte(&mut self) {
@@ -145,9 +148,9 @@ impl Fabric {
             && let Some(i) = self.dma_winner()
         {
             self.dma_ready = self.cycles + 1;
-            let (uart, tx) = REQUEST[i];
+            let (uart, _) = REQUEST[i];
             let c = &mut self.dma[i];
-            let serial = &mut self.serial[uart];
+            let tx = c.cfg & DIR != 0;
             let addr = c.memory.wrapping_add(if c.cfg & MINC != 0 {
                 c.initial - c.count
             } else {
@@ -162,7 +165,12 @@ impl Fabric {
                 ram.as_ref().map(|_| 0)
             };
             if let Some(value) = byte {
-                let data = serial.access(self.cycles, usart::DATAR, tx.then_some(value as u32))?;
+                let w = tx.then_some(value as u32);
+                let data = match c.peripheral {
+                    SPI_DR => self.buses.spi_access(self.cycles, 12, w)?,
+                    I2C_DR => self.buses.i2c_access(self.cycles, 16, w)?,
+                    _ => self.serial[uart].access(self.cycles, usart::DATAR, w)?,
+                };
                 if !tx && let Some(dst) = ram {
                     *dst = data as u8
                 }
@@ -195,7 +203,17 @@ impl Fabric {
             .rev()
             .filter(|&i| {
                 let (uart, tx) = REQUEST[i];
-                self.dma[i].enabled() && self.clocked(uart) && self.serial[uart].request(tx)
+                let c = &self.dma[i];
+                c.enabled()
+                    && match c.peripheral {
+                        SPI_DR => {
+                            self.apb2 & SPI != 0 && self.buses.request(SPI_DR, c.cfg & DIR != 0)
+                        }
+                        I2C_DR => {
+                            self.apb1 & I2C != 0 && self.buses.request(I2C_DR, c.cfg & DIR != 0)
+                        }
+                        _ => self.clocked(uart) && self.serial[uart].request(tx),
+                    }
             })
             .max_by_key(|&i| self.dma[i].cfg & PL)
     }

@@ -78,3 +78,11 @@ path = "xiao.rs"
 [[bin]]
 name = "blinky_pwm"
 path = "../../../../third_party/ch32-hal/examples/ch32x035/src/bin/blinky_pwm.rs"
+
+[[bin]]
+name = "spi-lcd-st7735"
+path = "../../../../third_party/ch32-hal/examples/ch32x035/src/bin/spi-lcd-st7735.rs"
+
+[[bin]]
+name = "hardware_i2c"
+path = "hardware_i2c.rs"

@@ -588,3 +588,31 @@ fn capture_on_pa6() {
     s.drive_pad(PortId::A, 6, Drive::High).unwrap();
     assert_eq!(s.bus.access(0x40000434, 4, None).unwrap(), 33);
 }
+
+#[test]
+fn spi_dma_loopback() {
+    let mut s = System::default();
+    s.spi1()
+        .attach(mimop::components::spi_target::SpiComponent::Loopback, None);
+    let b = &mut s.bus;
+    b.ram[0] = 0x5a;
+    for (a, v) in [
+        (0x40021014, 1),
+        (0x40021018, 4096),
+        (0x40013000, 0x344),
+        (0x40013004, 3),
+    ] {
+        b.access(a, 4, Some(v)).unwrap();
+    }
+    for (base, cfg, dst) in [(0x4002001c, 1, 1), (0x40020030, 17, 0)] {
+        for (off, v) in [(4, 1), (8, 0x4001300c), (12, 0x20000000 + dst), (0, cfg)] {
+            b.access(base + off, 4, Some(v)).unwrap();
+        }
+    }
+    b.schedule(&mut s.hart.pfic).unwrap();
+    assert_eq!(b.due, 16);
+    b.cycles = 16;
+    b.buses.events(16);
+    b.schedule(&mut s.hart.pfic).unwrap();
+    assert_eq!(b.ram[1], 0x5a);
+}

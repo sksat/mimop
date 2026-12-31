@@ -1,3 +1,5 @@
+mod buses;
+use buses::*;
 mod dma;
 mod exti;
 mod gpio;
@@ -23,6 +25,7 @@ const TIM3EN: u32 = 2;
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Fabric {
     pub g8u6: bool,
+    pub buses: Buses,
     #[serde(skip)]
     cache: Cache,
     pub fallback: crate::mmio::Fallback,
@@ -61,6 +64,7 @@ impl Default for Fabric {
         Self {
             cache: Default::default(),
             g8u6: false,
+            buses: Default::default(),
             fallback: Default::default(),
             flash: vec![255; 62 * 1024],
             ram: vec![0; 20 * 1024],
@@ -100,6 +104,9 @@ impl Fabric {
         std::mem::swap(&mut fresh.ram, &mut self.ram);
         fresh.now = self.now;
         fresh.g8u6 = self.g8u6;
+        fresh.buses = std::mem::take(&mut self.buses);
+        fresh.buses.reset_spi();
+        fresh.buses.reset_i2c();
         fresh.edges = std::mem::take(&mut self.edges);
         fresh.external = self.external;
         fresh.pads = self.pads;
@@ -130,6 +137,7 @@ impl Fabric {
     }
 
     pub fn schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
+        self.bus_lines(p);
         self.dma_schedule(p)?;
         self.exti.lines(p);
         for (i, (up, cc)) in [(35, 37), (TIM2_UP, TIM2_CC), (54, 54)]
@@ -167,6 +175,7 @@ impl Fabric {
             .saturating_add(timer.min(self.stk.next()))
             .min(serial)
             .min(self.dma_due())
+            .min(self.buses.due())
     }
 
     fn mmio(&mut self, a: u32, n: usize, w: Option<u32>) -> Result<u32, String> {
@@ -197,6 +206,7 @@ impl Fabric {
             return self.serial[i].access(self.cycles, a - usart::BASE[i], w);
         }
         let reg = match a {
+            0x40013000..=0x400133ff | 0x40005400..=0x400057ff => return self.bus_access(a, n, w),
             0xe0000380 | 0xe0000384 => &mut self.sdi[((a >> 2) & 1) as usize],
             0xe000f000..=0xe000f014 if n == 4 => return self.stk.access(a & 255, w),
             0x40020000..=0x400203ff if n == 4 && self.ahb & DMA1EN != 0 => {

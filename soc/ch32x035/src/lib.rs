@@ -71,6 +71,7 @@ impl System {
         self.bus.fallback.pc = self.hart.pc;
         if self.bus.cycles >= self.bus.due {
             self.bus.sync();
+            self.bus.buses.events(self.bus.cycles);
             self.bus.serial_events()?;
             self.bus.schedule(&mut self.hart.pfic)?
         }
@@ -152,3 +153,18 @@ impl System {
 
 pub mod board;
 pub use board::{Board, Wiring};
+
+impl System {
+    /// Direct frame-level connection to SPI1.
+    pub fn spi1(&mut self) -> &mut mimop::components::spi_target::SpiPort {
+        &mut self.bus.buses.spi
+    }
+    /// Completed SPI1 frames.
+    pub fn spi_frames(&self) -> u64 {
+        self.bus.buses.frames
+    }
+    /// Direct transaction-level connection to I2C1.
+    pub fn i2c1(&mut self) -> &mut mimop::components::i2c_target::I2cPort {
+        &mut self.bus.buses.i2c.port
+    }
+}

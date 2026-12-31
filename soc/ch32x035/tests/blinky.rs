@@ -203,3 +203,32 @@ fn pwm() {
     assert!(rising.len() > 10, "{rising:?}");
     assert_eq!(rising[5] - rising[4], 48000);
 }
+
+#[test]
+fn hardware_i2c() {
+    use mimop::components::i2c_target::I2cComponent;
+    let Some(mut s) = firmware("hardware_i2c") else {
+        return;
+    };
+    s.i2c1().attach(I2cComponent::register_file(0x50));
+    s.run_until(1000000).unwrap();
+    let I2cComponent::RegisterFile { regs, .. } = &s.i2c1().components()[0] else {
+        panic!()
+    };
+    assert_eq!(regs[3], 42);
+}
+
+#[test]
+fn lcd() {
+    let Some(mut s) = firmware("spi-lcd-st7735") else {
+        return;
+    };
+    for tick in (50000..=30000000).step_by(50000) {
+        s.run_until(tick).unwrap();
+        s.take_sdi();
+        if s.spi_frames() > 10 {
+            return;
+        }
+    }
+    panic!("no LCD traffic");
+}
