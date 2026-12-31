@@ -44,6 +44,7 @@ fn wakeup_exti_and_replay() {
         (T + 36, 202),
         (T + 36, 83),
         (T + 20, 1),
+        (T + 0x50, 0x1234),
         (E, 1 << 22),
         (E + 8, 1 << 22),
         (T + 8, 0x4403),
@@ -61,5 +62,32 @@ fn wakeup_exti_and_replay() {
         assert_ne!(s.bus_mut().read32(&(), E + 20).unwrap() & (1 << 22), 0);
         s.bus_mut().write32(&(), E + 20, 1 << 22).unwrap();
         assert_eq!(s.bus_mut().read32(&(), E + 20).unwrap(), 0);
+        s.reset().unwrap();
+        assert_eq!(s.bus_mut().read32(&(), T + 0x50).unwrap(), 0x1234);
+        assert_eq!(s.bus_mut().read32(&(), R + 0x70).unwrap() & 0x8300, 0x8200);
     }
+}
+
+#[test]
+fn shift_completes_on_the_next_async_divider_edge() {
+    let mut b = Stm32f411Bus::new(None);
+    for (addr, value) in [
+        (R + 0x40, 1 << 28),
+        (P, 256),
+        (R + 0x70, 0x8101),
+        (T + 36, 0xca),
+        (T + 36, 0x53),
+        (T + 8, 32),
+        (T + 0x2c, 1 << 31),
+        (T + 0x50, 42),
+    ] {
+        b.write32(&(), addr, value).unwrap();
+    }
+    b.set_now(Tick(62_499));
+    assert_eq!(b.read32(&(), T + 12).unwrap() & 8, 8);
+    b.set_now(Tick(62_500));
+    assert_eq!(b.read32(&(), T + 12).unwrap() & 8, 0);
+    assert_eq!(b.read32(&(), T).unwrap(), 1);
+    b.rcc_mut().write(0x70, 1 << 16, u32::MAX);
+    assert_eq!(b.read32(&(), T + 0x50).unwrap(), 0);
 }

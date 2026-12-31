@@ -52,6 +52,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         {
             return 0;
         }
+        if off == TAMPCR && write.is_some_and(|v| v & 0x7_0000 != 0) {
+            self.attention
+                .set_unsupported("unsupported STM32F4 RTC_TAFCR alternate pins or output".into());
+            return 0;
+        }
         if write.is_some() && matches!(off, RTC_CR | TAMPCR) {
             self.sample_rtc();
         } else {

@@ -393,9 +393,8 @@ impl<C: F4Chip> Drop for DmaGuard<'_, C> {
 impl<C: F4Chip> RccGuard<'_, C> {
     /// Write RCC register lanes and apply clock and reset effects immediately.
     pub fn write(&mut self, offset: u32, value: u32, lanes: u32) {
-        self.bus.rcc.write(offset, value, lanes);
         self.bus.auxiliary.clock_initialized = false;
-        self.bus.refresh_rcc();
+        self.bus.write_rcc(offset, value, lanes);
     }
 }
 
@@ -1661,6 +1660,26 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         &self.rcc
     }
 
+    fn write_rcc(&mut self, offset: u32, value: u32, lanes: u32) {
+        if offset == crate::rcc::reg::AHB1RSTR && value & lanes & 4096 != 0 {
+            self.crc = Default::default();
+        }
+        if offset == crate::rcc::reg::BDCR && self.pwr.read(0, false) & 256 == 0 {
+            return;
+        }
+        self.sync_rtc();
+        self.rcc.write(offset, value, lanes);
+        if offset == crate::rcc::reg::BDCR && self.rcc.read(crate::rcc::reg::BDCR) & 65536 != 0 {
+            let old = self.rtc_lines();
+            *self.rtc = Default::default();
+            self.rtc.advance(self.now, true);
+            self.update_rtc(old);
+        }
+        self.sync_watchdogs(self.now);
+        self.refresh_rcc();
+        self.bind_rtc();
+    }
+
     /// Mutably access RCC; reset and APB clock effects apply when the guard is dropped.
     pub fn rcc_mut(&mut self) -> RccGuard<'_, C> {
         RccGuard { bus: self }
@@ -1701,12 +1720,6 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         const WWDG: u32 = 0x4000_2c00;
         if address.wrapping_sub(WWDG) < 12 {
             return Some(Target::Wwdg(address - WWDG));
-        }
-        if address & !1023 == 0x4000_2800 {
-            return Some(Target::Rtc);
-        }
-        if address & !1023 == 0x4002_3000 {
-            return Some(Target::Crc);
         }
         const IWDG: u32 = 0x4000_3000;
         if address.wrapping_sub(IWDG) < 16 {
@@ -1763,7 +1776,14 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if (0x1fff_7a2a..0x1fff_7a30).contains(&address) {
             return Some(Target::FactoryCalibration((address - 0x1fff_7a2a) as usize));
         }
-        Self::decode_ports(address)
+        if let Some(port) = Self::decode_ports(address) {
+            return Some(port);
+        }
+        match address & !1023 {
+            0x4000_2800 => Some(Target::Rtc),
+            0x4002_3000 => Some(Target::Crc),
+            _ => None,
+        }
     }
 
     fn check(&self, address: u32, width: AccessWidth) -> Result<Target, BusError> {
@@ -2087,25 +2107,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let value = value << shift;
         match target {
             Target::Rcc(offset) => {
-                if offset & !3 == crate::rcc::reg::AHB1RSTR && value & lanes & 4096 != 0 {
-                    self.crc = Default::default();
-                }
-                if offset & !3 == crate::rcc::reg::BDCR && self.pwr.read(0, false) & 256 == 0 {
-                    return Ok(());
-                }
-                self.sync_rtc();
-                self.rcc.write(offset & !3, value, lanes);
-                if offset & !3 == crate::rcc::reg::BDCR
-                    && self.rcc.read(crate::rcc::reg::BDCR) & 65536 != 0
-                {
-                    let old = self.rtc_lines();
-                    self.rtc = Default::default();
-                    self.rtc.advance(self.now, true);
-                    self.update_rtc(old);
-                }
-                self.sync_watchdogs(self.now);
-                self.refresh_rcc();
-                self.bind_rtc();
+                self.write_rcc(offset & !3, value, lanes);
                 self.schedule_usb();
                 if matches!(
                     offset & !3,
