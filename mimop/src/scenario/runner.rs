@@ -395,31 +395,33 @@ impl<'a> ScenarioRun<'a> {
             gpio.output & gpio.output_enable
         })
     }
-    fn observe(&mut self, tick: u64, pads: u64, total: usize) {
-        let changed = pads ^ self.pads;
+    fn observe(&mut self, tick: u64, pads: u64, total: usize, edges: &[(u64, u64, u64)]) {
         self.events.clear();
         self.observed_tx_total = total;
-        for pin in 0..64 {
-            if changed & (1u64 << pin) != 0 {
-                if self.recent_gpio.len() == 16 {
-                    self.recent_gpio.remove(0);
+        for &(tick, pads, _) in edges.iter().chain(std::iter::once(&(tick, pads, 0))) {
+            let changed = pads ^ self.pads;
+            for pin in 0..64 {
+                if changed & (1u64 << pin) != 0 {
+                    if self.recent_gpio.len() == 16 {
+                        self.recent_gpio.remove(0);
+                    }
+                    self.recent_gpio.push(RecentGpioEdge {
+                        tick,
+                        pin,
+                        level: pads & (1u64 << pin) != 0,
+                    });
+                    self.events.push(Event {
+                        tick,
+                        kind: if pads & (1u64 << pin) != 0 {
+                            EventKind::Rise(pin)
+                        } else {
+                            EventKind::Fall(pin)
+                        },
+                    });
                 }
-                self.recent_gpio.push(RecentGpioEdge {
-                    tick,
-                    pin,
-                    level: pads & (1u64 << pin) != 0,
-                });
-                self.events.push(Event {
-                    tick,
-                    kind: if pads & (1u64 << pin) != 0 {
-                        EventKind::Rise(pin)
-                    } else {
-                        EventKind::Fall(pin)
-                    },
-                });
             }
+            self.pads = pads;
         }
-        self.pads = pads;
         self.completed.clear();
         for port in 0..UART_PORTS {
             let bytes = self.session.uart_tx(port as u8);
@@ -730,14 +732,15 @@ impl<'a> ScenarioRun<'a> {
             let pads = self.sample(board);
             let total = self.session.uart_tx_total();
             let due = self.session.next_stop().is_some_and(|due| due <= tick);
-            let observed = pads != self.pads
+            let observed = !board.gpio_step_edges().is_empty()
+                || pads != self.pads
                 || total != self.observed_tx_total
                 || self.session.has_observed_frames();
             if !observed && tick <= self.earliest && !due {
                 continue;
             }
             if observed {
-                self.observe(tick, pads, total);
+                self.observe(tick, pads, total, board.gpio_step_edges());
             } else {
                 // A time-only boundary has no events of its own.
                 self.events.clear();

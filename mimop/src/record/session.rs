@@ -571,6 +571,20 @@ impl<'a> Session<'a> {
         let now = board.current_tick().0;
         self.ethernet
             .after_step(board, now, self.timeline.as_mut())?;
+        if let (Some(recorder), Some(writer)) = (&mut self.recorder, &mut self.writer) {
+            for &(tick, pad, oe) in board.gpio_step_edges() {
+                recorder.sample(
+                    tick,
+                    &PinSample {
+                        out: pad & oe,
+                        oe,
+                        pad,
+                        drive: board.external_gpio_drive(),
+                    },
+                    writer,
+                )?;
+            }
+        }
         self.drain_uart(board, now)?;
         self.record_sample(board)?;
         if apply_final && !board.is_halted() {

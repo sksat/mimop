@@ -100,7 +100,7 @@ impl<W: Wiring> Board<W> {
     /// LED on D13 (PB5): true if output-enabled and high.
     pub fn led_on(&self) -> bool {
         let gpio = &self.system.gpio;
-        gpio.portb.ddr & (1 << W::LED_PIN) != 0 && gpio.portb.port() & (1 << W::LED_PIN) != 0
+        gpio.portb.ddr & (1 << W::LED_PIN) != 0 && gpio.portb.read_pin() & (1 << W::LED_PIN) != 0
     }
 
     /// Read-only access to the underlying SoC system.
@@ -144,6 +144,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
     }
 
     fn step_one(&mut self) -> bool {
+        self.system.pin_edges.get_or_insert_default().clear();
         self.system.step_one().is_some()
     }
 
@@ -151,10 +152,12 @@ impl<W: Wiring> BoardTrait for Board<W> {
         &mut self,
         obs: &mut dyn mimop::exec_observe::ExecObserver,
     ) -> Result<bool, String> {
+        self.system.pin_edges.get_or_insert_default().clear();
         Ok(self.system.step_one_observed(obs).is_some())
     }
 
     fn run_until(&mut self, limit: Tick) {
+        self.system.pin_edges = None;
         self.system.run_until(limit);
     }
 
@@ -648,13 +651,12 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
         .into()
     }
 
+    fn gpio_step_edges(&self) -> &[(u64, u64, u64)] {
+        let edges = self.system.pin_edges.as_deref().unwrap_or_default();
+        &edges[..edges.partition_point(|e| e.0 < self.system.current_tick.0)]
+    }
     fn gpio_pad_levels(&self) -> Option<u64> {
-        let gpio = &self.system.gpio;
-        Some(
-            u64::from(gpio.portb.read_pin())
-                | (u64::from(gpio.portc.read_pin() & 0x7f) << 8)
-                | (u64::from(gpio.portd.read_pin()) << 15),
-        )
+        Some(self.system.gpio.pads())
     }
     fn external_gpio_drive(&self) -> mimop::board_io::GpioDrive {
         self.host_drive

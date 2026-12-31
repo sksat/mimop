@@ -270,6 +270,12 @@ pub trait BoardSignals {
         LedStates::None
     }
 
+    /// Pad transitions inside the last step, in (tick, levels, output enables) order.
+    /// The caller samples the final boundary separately.
+    fn gpio_step_edges(&self) -> &[(u64, u64, u64)] {
+        &[]
+    }
+
     /// GPIO output state snapshot (MCU pin number basis).
     fn gpio_output_state(&self) -> GpioSnapshot {
         GpioSnapshot {

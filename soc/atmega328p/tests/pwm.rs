@@ -91,3 +91,108 @@ proptest::proptest! {
  assert_eq!(s.debug_state_fingerprint(),bulk.debug_state_fingerprint());
  }
 }
+
+use mimop::{board::Board as _, board_io::BoardSignals};
+use mimop_atmega328p::board::{Board, Wiring};
+struct Uno;
+impl Wiring for Uno {
+    const ID: &'static str = "arduino-uno";
+    const LED_PIN: u8 = 5;
+}
+
+#[test]
+fn sub_instruction_vcd() {
+    use mimop::record::{
+        session::{Session, SessionOptions},
+        signal::SignalKind,
+    };
+    let mut b = Board::<Uno>::new();
+    let s = b.soc_mut();
+    s.load_flash(0, &0xcfffu16.to_le_bytes());
+    s.gpio.portb.ddr = 2;
+    s.timer1.tccra = 64;
+    s.timer1.tccrb = 9;
+    let mut bytes = Vec::new();
+    {
+        let mut session = Session::new(SessionOptions::default());
+        session
+            .start_recording(&mut b, &mut bytes, vec![SignalKind::Pad(1)])
+            .unwrap();
+        session.step(&mut b).unwrap();
+        session.finish(&mut b).unwrap();
+    }
+    let trace = String::from_utf8(bytes).unwrap();
+    assert!(
+        trace.contains("#625\n1") && trace.contains("#1250\n0"),
+        "{trace}"
+    );
+}
+
+#[test]
+fn firmware_edges() {
+    for (name, pins, period, width, tolerance) in [
+        ("pwm", &[18, 20, 21, 1, 2, 3][..], 32640u64, 8192u64, 0u64),
+        ("tone_probe", &[5][..], 16000, 8000, 160),
+        ("servo_probe", &[5][..], 320000, 24000, 40),
+    ] {
+        let mut b = Board::<Uno>::new();
+        if name == "servo_probe" {
+            let Some(elf) =
+                mimop_testkit::firmware::build_avr_asm(env!("CARGO_MANIFEST_DIR"), name)
+            else {
+                continue;
+            };
+            b.soc_mut().load_elf(&elf).unwrap();
+        } else {
+            let Some(hex) =
+                mimop_testkit::firmware::build_pio_hex(env!("CARGO_MANIFEST_DIR"), name)
+            else {
+                continue;
+            };
+            for block in mimop::hex::parse(std::str::from_utf8(&hex).unwrap())
+                .unwrap()
+                .blocks
+            {
+                b.soc_mut().load_flash(block.address as usize, &block.bytes);
+            }
+        }
+        let mut edges = [const { Vec::new() }; 23];
+        let mut last = 0;
+        while b.current_tick().0 < period * 4 + 20000 {
+            assert!(b.step_one(), "{name} {:?}", b.halt_reason());
+            for &(t, p, _) in b.gpio_step_edges().iter().chain(std::iter::once(&(
+                b.current_tick().0,
+                b.gpio_pad_levels().unwrap(),
+                0,
+            ))) {
+                for &pin in pins {
+                    if (last ^ p) & (1 << pin) != 0 {
+                        edges[pin].push((t, p & (1 << pin) != 0));
+                    }
+                }
+                last = p;
+            }
+        }
+        for &pin in pins {
+            let (period, width) = if matches!(pin, 20 | 21) {
+                (16384, 4160)
+            } else {
+                (period, width)
+            };
+            let samples = edges[pin]
+                .windows(3)
+                .filter(|e| e[0].1)
+                .skip(1)
+                .collect::<Vec<_>>();
+            assert!(!samples.is_empty(), "{name} {pin} {:?}", edges[pin]);
+            for e in samples {
+                assert!(
+                    (e[2].0 - e[0].0).abs_diff(period) <= tolerance
+                        && (e[1].0 - e[0].0).abs_diff(width) <= tolerance,
+                    "{name} {pin} {:?}",
+                    edges[pin]
+                );
+            }
+        }
+    }
+}

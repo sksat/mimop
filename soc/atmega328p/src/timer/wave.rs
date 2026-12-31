@@ -136,7 +136,9 @@ impl Wave {
         flags: &mut u8,
         mut n: u64,
     ) -> u16 {
-        if !m.dual(){self.down=false;}
+        if !m.dual() {
+            self.down = false;
+        }
         while n != 0 {
             if n > 1 {
                 let skip = n.min(self.distance(m, max, c, ocr, icr, 39) - 1);
@@ -206,7 +208,9 @@ impl Wave {
                     self.down = false;
                 }
                 if c == top && !self.down {
-                    if m.icr(){*flags|=32;}
+                    if m.icr() {
+                        *flags |= 32;
+                    }
                     if !at_bottom {
                         self.active = None;
                     }
