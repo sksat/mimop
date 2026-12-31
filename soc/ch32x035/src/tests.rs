@@ -1465,8 +1465,11 @@ fn option_reload_and_sector_protection() {
     write(&mut s, F + 16, 0x260);
     s.run_until(260000).unwrap();
     assert_eq!(s.bus.access(O, 4, None).unwrap(), u32::MAX);
+    let mut erased = s.clone();
+    assert!(erased.bus.reset().is_err());
+    assert_eq!(erased.bus.flash, s.bus.flash);
     write(&mut s, F + 16, 0x90200);
-    for (i, v) in [0xff5aa5, 0xcb34ed12, 0xff02fd, 0xff00ff]
+    for (i, v) in [0x01fe5aa5, 0xcb34ed12, 0xff02fd, 0xff00ff]
         .into_iter()
         .enumerate()
     {
@@ -1479,6 +1482,8 @@ fn option_reload_and_sector_protection() {
     assert_eq!(s.bus.access(F + 32, 4, None).unwrap(), u32::MAX);
     s.bus.reset().unwrap();
     assert_eq!(s.bus.access(F + 32, 4, None).unwrap(), !2);
+    // RM §5.2. The hardware watchdog is running immediately after reset.
+    assert_eq!(s.bus.due, (4096u64 * 4096).div_ceil(s.bus.div()));
     assert_eq!(s.bus.access(F + 28, 4, None).unwrap() >> 10, 0x3412);
     unlock(&mut s, 4);
     write(&mut s, F + 20, 3072);

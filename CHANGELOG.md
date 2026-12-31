@@ -20,7 +20,7 @@ All crates in the workspace share one version and are released together.
   I2C1 adds slave mode, 10-bit address sequences, general call and PEC.
   USART1–4 add synchronous clocks, half duplex, fractional stop bits,
   CTS/RTS, break detection, mute, smart-card timing and IrDA logic levels.
-  Flash adds sector erase, option bytes and write protection.
+  Flash adds sector erase, option bytes, hardware watchdog startup and write protection.
   Stop and Standby retain state and support EXTI and timer wakeup.
   USBFS adds shared EP4, isochronous packets and remote wake signalling.
 

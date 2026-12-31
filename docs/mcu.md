@@ -695,7 +695,7 @@ CPU cycle when the divider changes.
 | DMA1 | 🟡 | Address increments on serial and ADC data registers, timer DMA bursts |
 | Watchdogs (IWDG, WWDG) | ✅ | |
 | Sleep, Stop and Standby | 🟡 | Wake latency, voltage detection, software flash sleep and AWU counter phase across restarts |
-| Flash writing | 🟡 | Mass and 32 KiB erase, read protection transitions, option-controlled reset delay |
+| Flash writing | 🟡 | Mass and 32 KiB erase, read protection transitions, reset pin remapping |
 | USBFS device, CDC ACM | 🟡 | Double buffering, automatic host resume, host mode |
 
 TIM1 and TIM2 support down-counting, centre-aligned counting and repetition.
@@ -750,7 +750,8 @@ accepts the rising edge in RM §4.2 and the falling edge used by ch32-hal.
 
 Flash supports 256-byte fast pages and 1 KiB sector erase. The eight option bytes
 and their complements occupy 16 bytes at `0x1ffff800`. Reset reloads OBR and
-write protection for each 2 KiB region. Data option bytes default to 0xff.
+write protection for each 2 KiB region. Clearing IWDGSW starts IWDG at reset.
+Reloading protected read mode or a different reset pin mode halts execution. Data option bytes default to 0xff.
 
 An ELF starts at its entry point. The 62 KiB of flash start at address 0 and also appear
 at `0x08000000`. The 20 KiB of SRAM start at `0x20000000`.

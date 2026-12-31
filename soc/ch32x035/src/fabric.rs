@@ -128,10 +128,21 @@ impl Default for Fabric {
 impl Fabric {
     pub fn reset(&mut self) -> Result<(), String> {
         let mut fresh = Self::default();
+        fresh.program.reload(&self.program);
+        if fresh.program.obr & 2 != 0 {
+            return Err("FLASH read protection is unsupported".into());
+        }
+        if fresh.program.obr & 0x60 != 0x60 {
+            return Err("FLASH reset pin remapping is unsupported".into());
+        }
+        fresh.now = self.now;
+        fresh.sync_tick = self.now;
+        if fresh.program.obr & 4 == 0 {
+            fresh.watchdog(0x40003000, Some(0xcccc))?;
+            fresh.due = fresh.deadline();
+        }
         std::mem::swap(&mut fresh.flash, &mut self.flash);
         std::mem::swap(&mut fresh.ram, &mut self.ram);
-        fresh.program.reload(&self.program);
-        fresh.now = self.now;
         fresh.usb.inherit(&mut self.usb);
         fresh.g8u6 = self.g8u6;
         fresh.watch.cause = self.watch.cause;
