@@ -169,6 +169,16 @@ impl Fabric {
         p.line(29, self.apb2 & ADC != 0 && self.adc.irq());
         self.bus_lines(p);
         self.exti.lines(p);
+        self.timer_lines(p);
+        p.line(12, self.stk.irq());
+        p.line(14, self.stk.software());
+        self.serial_schedule(p);
+        self.due = self.deadline();
+        self.dirty = false;
+        Ok(())
+    }
+
+    fn timer_lines(&self, p: &mut Pfic) {
         for (i, (up, cc)) in [(35, 37), (TIM2_UP, TIM2_CC), (54, 54)]
             .into_iter()
             .enumerate()
@@ -179,12 +189,6 @@ impl Fabric {
                 p.line(cc, self.running(i) && c);
             }
         }
-        p.line(12, self.stk.irq());
-        p.line(14, self.stk.software());
-        self.serial_schedule(p);
-        self.due = self.deadline();
-        self.dirty = false;
-        Ok(())
     }
 
     fn deadline(&self) -> u64 {

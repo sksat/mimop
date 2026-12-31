@@ -579,6 +579,7 @@ fn capture_on_pa6() {
     for (a, n, v) in [
         (0x4002101c, 4, 2),
         (0x40000418, 2, 1),
+        (0x4000040c, 2, 2),
         (0x40000420, 2, 1),
         (0x40000400, 2, 1),
     ] {
@@ -586,6 +587,7 @@ fn capture_on_pa6() {
     }
     s.bus.cycles = 33;
     s.drive_pad(PortId::A, 6, Drive::High).unwrap();
+    assert_ne!(s.hart.pfic.access(0x24, 4, None).unwrap() & (1 << 22), 0);
     assert_eq!(s.bus.access(0x40000434, 4, None).unwrap(), 33);
 }
 
