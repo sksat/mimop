@@ -22,14 +22,15 @@ const LATENCY_MAX: u32 = 2;
 use crate::pads::*;
 use crate::{
     elf::{SRAM, flash_offset},
-    timer::Timer,
+    timer::{self, Timer},
 };
-use mimop_riscv::qingke_v4::{Bus, Pfic, SysTick};
+use mimop_riscv::qingke_v4::{self, Bus, Pfic, SysTick};
 const TIM2_UP: u8 = 38;
 const TIM2_CC: u8 = 51;
 const TIM2EN: u32 = 1;
 const RCC: u32 = 0x40021000;
 const GPIOA: u32 = 0x40010800;
+const GPIO_END: u32 = 0x40011400;
 const TIM1EN: u32 = 2048;
 const TIM3EN: u32 = 2;
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -43,7 +44,7 @@ pub struct Fabric {
     pub analog: [Option<u32>; 14],
     pub(crate) adc: Adc,
     #[serde(skip)]
-    cache: Cache,
+    pub(crate) cache: Cache,
     pub fallback: crate::mmio::Fallback,
     pub flash: Vec<u8>,
     pub ram: Vec<u8>,
@@ -158,6 +159,7 @@ impl Fabric {
         fresh.fallback = std::mem::take(&mut self.fallback);
         fresh.fallback.store.clear_values();
         *self = fresh;
+        self.cache.disturbed = true;
         Ok(())
     }
 
@@ -378,9 +380,17 @@ impl Fabric {
     }
 }
 
-// A cache is derived from fetched bytes and never contributes to machine identity.
+/// Host-side data that never contributes to machine identity.
 #[derive(Default)]
-struct Cache(Box<mimop_riscv::DecodeCache>);
+pub(crate) struct Cache {
+    decode: Box<mimop_riscv::DecodeCache>,
+    /// An instruction changed memory or accessed a peripheral, so repeating the
+    /// instructions around it can have a new effect.
+    pub(crate) disturbed: bool,
+    /// Take the full path for every access, as a reference for [`Fabric::unscheduled_mmio`].
+    #[cfg(test)]
+    pub(crate) always_schedule: bool,
+}
 
 impl Clone for Cache {
     fn clone(&self) -> Self {
@@ -401,6 +411,45 @@ impl std::fmt::Debug for Cache {
     }
 }
 
+impl Fabric {
+    /// Accesses that cannot change a pad, a deadline or an interrupt line, so
+    /// polling loops do not schedule every peripheral again.
+    fn unscheduled_mmio(
+        &mut self,
+        a: u32,
+        n: usize,
+        w: Option<u32>,
+    ) -> Option<Result<u32, String>> {
+        #[cfg(test)]
+        if self.cache.always_schedule {
+            return None;
+        }
+        const COUNTER_REGISTERS: [u32; 2] = [timer::INTFR, timer::CNT];
+        match (a, w) {
+            (GPIOA..GPIO_END, _) if n == 4 => {
+                let i = ((a - GPIOA) / 1024) as usize;
+                if self.apb2 & !self.rst2 & (IOPAEN << i) == 0 {
+                    return None;
+                }
+                let mut port = self.gpio[i].clone();
+                let value = port.access(a & 1023, w, &self.pads[i]);
+                (value.is_ok() && port == self.gpio[i]).then_some(value)
+            }
+            (0x40000000..=0x400007ff | 0x40012c00..=0x40012fff, None)
+                if n == 2 && COUNTER_REGISTERS.contains(&(a & 1023)) =>
+            {
+                self.sync();
+                Some(self.mmio(a, n, w)).filter(Result::is_ok)
+            }
+            (0xe000f000..=0xe000f014, None) if n == 4 => {
+                self.sync();
+                Some(self.stk.access(a & 255, w)).filter(Result::is_ok)
+            }
+            _ => None,
+        }
+    }
+}
+
 impl Bus for Fabric {
     #[inline]
     fn fetch_halfword(&mut self, pc: u32) -> Result<u32, String> {
@@ -411,8 +460,51 @@ impl Bus for Fabric {
         self.access(pc, 2, None)
     }
 
+    #[inline]
+    fn fetch(&mut self, pc: u32) -> Result<u32, String> {
+        let i = (pc & !0x08000000) as usize;
+        if let Some(bytes) = self.flash.get(i..i.saturating_add(4)) {
+            let raw = u32::from_le_bytes(bytes.try_into().unwrap());
+            return Ok(if raw & 3 == 3 { raw } else { raw & 0xffff });
+        }
+        let low = self.fetch_halfword(pc)?;
+        if low & 3 != 3 {
+            return Ok(low);
+        }
+        Ok(low | self.fetch_halfword(pc.wrapping_add(2))? << 16)
+    }
+
+    #[inline]
     fn decode_instruction(&mut self, pc: u32, raw: u32) -> mimop_riscv::Decoded {
-        self.cache.0.get(pc, raw)
+        self.cache.decode.get_with(pc, raw, qingke_v4::decode)
+    }
+
+    #[inline]
+    fn quiet_fetch(&mut self, pc: u32) -> Option<u32> {
+        let i = (pc & !0x08000000) as usize;
+        let bytes = self.flash.get(i..i.checked_add(4)?)?;
+        let raw = u32::from_le_bytes(bytes.try_into().unwrap());
+        Some(if raw & 3 == 3 { raw } else { raw & 0xffff })
+    }
+
+    #[inline]
+    fn quiet_access(&mut self, a: u32, n: usize, w: Option<u32>) -> Option<u32> {
+        let i = a.wrapping_sub(SRAM) as usize;
+        let mut data = [0; 4];
+        if let Some(bytes) = self.ram.get_mut(i..i.checked_add(n)?) {
+            if let Some(v) = w {
+                let new = &v.to_le_bytes()[..n];
+                self.cache.disturbed |= bytes != new;
+                bytes.copy_from_slice(new);
+            }
+            data[..n].copy_from_slice(bytes);
+        } else if w.is_none() {
+            let i = flash_offset(a)?;
+            data[..n].copy_from_slice(self.flash.get(i..i + n)?);
+        } else {
+            return None;
+        }
+        Some(u32::from_le_bytes(data))
     }
 
     fn access(&mut self, a: u32, n: usize, w: Option<u32>) -> Result<u32, String> {
@@ -420,6 +512,7 @@ impl Bus for Fabric {
         let w = w.map(|v| v & mask);
         let bytes = if let Some(i) = flash_offset(a) {
             if let Some(value) = w {
+                self.cache.disturbed = true;
                 self.stage(i, n, value)?;
                 return Ok(0);
             }
@@ -427,13 +520,17 @@ impl Bus for Fabric {
         } else if (SRAM..SRAM + 20480).contains(&a) {
             let i = (a - SRAM) as usize;
             if let Some(v) = w {
-                self.ram
-                    .get_mut(i..i + n)
-                    .ok_or("SRAM overflow")?
-                    .copy_from_slice(&v.to_le_bytes()[..n]);
+                let old = self.ram.get_mut(i..i + n).ok_or("SRAM overflow")?;
+                let new = &v.to_le_bytes()[..n];
+                self.cache.disturbed |= old != new;
+                old.copy_from_slice(new);
             }
             self.ram.get(i..i + n)
         } else {
+            self.cache.disturbed = true;
+            if let Some(value) = self.unscheduled_mmio(a, n, w) {
+                return value;
+            }
             // Reading USART status only arms flag clearing. Due events run before fetch.
             if w.is_some() || !usart::BASE.contains(&a) {
                 self.sync();

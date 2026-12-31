@@ -10,7 +10,7 @@ mod fabric;
 mod tests;
 mod timer;
 use fabric::Fabric;
-use mimop_riscv::qingke_v4::Hart;
+use mimop_riscv::qingke_v4::{Hart, RepeatDetector};
 #[derive(serde::Serialize, serde::Deserialize, Clone, Default, Debug, PartialEq, Eq)]
 /// CH32X035 with a single V4C hart.
 pub struct System {
@@ -96,6 +96,15 @@ impl System {
             self.bus.serial_events()?;
             self.bus.schedule(&mut self.hart.pfic)?
         }
+        self.execute()
+    }
+
+    /// Step the hart when no event is due and it is not in deep sleep.
+    #[inline(always)]
+    fn execute(&mut self) -> Result<(), String> {
+        self.now = self.next_cpu;
+        self.bus.now = self.now;
+        self.bus.fallback.pc = self.hart.pc;
         self.hart
             .step(&mut self.bus)
             .map_err(|e| format!("tick {} PC {:#x}: {e}", self.now, self.hart.pc))?;
@@ -114,13 +123,31 @@ impl System {
         Ok(())
     }
 
+    /// Execute instructions that no peripheral can observe, before the next event.
+    /// Returns whether the last one jumped backward.
+    fn run_quiet(&mut self, end: u64) -> bool {
+        let div = self.bus.div();
+        let budget = (self.bus.due - self.bus.cycles).min((end - self.next_cpu).div_ceil(div));
+        let (count, last) = self.hart.run_quiet(&mut self.bus, budget);
+        if count != 0 {
+            self.bus.cycles += count;
+            self.next_cpu += count * div;
+            self.now = self.next_cpu;
+            self.bus.now = self.next_cpu - div;
+            self.bus.fallback.pc = last;
+        }
+        count != 0 && self.hart.pc <= last
+    }
+
     /// Execute CPU boundaries strictly before the given 48 MHz tick.
     pub fn run_until(&mut self, end: u64) -> Result<(), String> {
         if end < self.now {
             return Err("time reversal".into());
         }
+        let mut repeat = RepeatDetector::default();
         while self.next_cpu < end {
-            if self.hart.idle_until_event() && self.bus.cycles < self.bus.due && !self.bus.dirty {
+            let quiet = self.bus.cycles < self.bus.due && !self.bus.dirty;
+            if quiet && self.hart.sleeping() && self.hart.idle_until_event() {
                 let div = self.bus.div();
                 if self.hart.deep_sleeping() && self.bus.deep_until() != 0 {
                     if self.bus.reset_on_sleep() {
@@ -145,7 +172,35 @@ impl System {
                 self.bus.fallback.pc = self.hart.pc;
                 continue;
             }
-            self.step_one()?
+            if quiet && !self.hart.sleeping() {
+                if !self.run_quiet(end) {
+                    if self.bus.cycles >= self.bus.due || self.next_cpu >= end {
+                        continue;
+                    }
+                    let pc = self.hart.pc;
+                    self.execute()?;
+                    if self.hart.pc > pc {
+                        continue;
+                    }
+                }
+            } else {
+                repeat.reset();
+                self.step_one()?;
+                continue;
+            }
+            if std::mem::take(&mut self.bus.cache.disturbed) {
+                repeat.reset();
+            } else if let Some(period) = repeat.visit(&self.hart, self.bus.cycles) {
+                let div = self.bus.div();
+                let room = (self.bus.due.saturating_sub(self.bus.cycles))
+                    .min(end.saturating_sub(self.next_cpu).div_ceil(div));
+                let skip = room - room % period;
+                self.bus.cycles += skip;
+                self.next_cpu += skip * div;
+                self.now = self.next_cpu;
+                self.bus.now = self.next_cpu - div;
+                repeat.reset();
+            }
         }
         self.now = end;
         Ok(())

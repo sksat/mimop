@@ -18,6 +18,8 @@ All crates in the workspace share one version and are released together.
   memory copies and timer requests, SPI and I2C slaves, synchronous, half-duplex, smart-card
   and RTS/CTS serial modes, flash sector erase, option bytes and write protection, Stop and
   Standby, and isochronous USB transfers.
+  It runs about three times faster while firmware polls registers or memory, which lets
+  the browser client keep up with real time.
 - Debugging now covers the ATmega328P with avr-gdb, RP2350 Hazard3 and CH32X035
   with GDB, and nRF52840 with GDB, LLDB and probe-rs. RISC-V probe access is experimental.
 - nRF52840: SPIS and TWIS for wired and host transactions, EasyDMA array lists,

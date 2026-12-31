@@ -1682,3 +1682,102 @@ fn adc_watchdog_reset() {
     assert_eq!(s.bus.access(0x40021018, 4, None).unwrap() & 512, 0);
     assert!(s.hart.sleeping());
 }
+
+/// An executor that polls a flag in SRAM inside a critical section instead of
+/// sleeping. A SysTick interrupt every `period` cycles sets the flag.
+#[rustfmt::skip]
+fn polling_executor(period: u32) -> System {
+    const PROGRAM: [u32; 31] = [
+        0x20000937, 0x40090113, // sp = SRAM + 0x400
+        0x10100293, 0x30529073, 0x08800993, // mtvec = 0x100, vectored
+        0xe000e2b7, 0x00001337, 0x1062a023, // enable interrupt 12
+        0xe000f2b7, 0x00b2a823, 0x00f00313, 0x0062a023, // CMP = a1, start
+        // 0x30:
+        0x020000ef, 0x00092483, 0x00092023, // enter, take the flag
+        0x8009a073, 0xfe0488e3, // leave, repeat while it was clear
+        0x001a0a13, 0x01492223, 0xfe5ff06f, // count
+        // 0x50: disable interrupts, spilling ra
+        0xff010113, 0x00112623, 0x8009b573, 0x00c12083, 0x01010113, 0x00008067,
+        // 0x68: clear CNTIF and set the flag
+        0xe000f2b7, 0x0002a223, 0x00100313, 0x00692023, 0x30200073,
+    ];
+    let mut s = System::default();
+    for (i, word) in PROGRAM.into_iter().enumerate() {
+        s.bus.flash[i * 4..][..4].copy_from_slice(&word.to_le_bytes());
+    }
+    // Vector 12 jumps to 0x68.
+    s.bus.flash[0x130..][..4].copy_from_slice(&0xf39ff06fu32.to_le_bytes());
+    s.hart.x[11] = period;
+    s
+}
+
+#[test]
+fn polling_loops_match_single_steps() {
+    for period in [97, 128, 1000, 1009] {
+        let mut stepped = polling_executor(period);
+        let mut run = polling_executor(period);
+        // Cut points at every phase of the loop, before and after its events.
+        for cut in (1u64..).map(|i| i * i * 7).take_while(|&end| end < 90_000) {
+            while stepped.next_cpu < cut {
+                stepped.step_one().unwrap();
+            }
+            stepped.now = cut;
+            run.run_until(cut).unwrap();
+            assert_eq!(run, stepped, "period {period}, tick {cut}");
+        }
+        assert!(run.hart.x[20] > 10);
+    }
+}
+
+#[test]
+fn polling_loops_are_skipped() {
+    // An hour of virtual time takes too long without skipping.
+    let mut s = polling_executor(48_000_000);
+    s.run_until(3600 * 48_000_000).unwrap();
+    assert!((599..=600).contains(&s.hart.x[20]), "{}", s.hart.x[20]);
+}
+
+/// A loop that polls GPIOA, TIM2 and SysTick and writes PA3 every time. The
+/// TIM2 interrupt every `period` counts toggles the level it writes.
+#[rustfmt::skip]
+fn polling_registers(period: u32) -> System {
+    const PROGRAM: [u32; 46] = [
+        0x20000937, 0x10100293, 0x30529073, 0x08800293, 0x80029073, 0x400219b7, 0x01d00293, 0x0059ac23,
+        0x00100293, 0x0059ae23, 0x40010a37, 0x7ffa0a93, 0x001a8a93, 0x444432b7, 0x44428293, 0x005aa023,
+        0x40000b37, 0x00300293, 0x025b1423, 0x02bb1623, 0x00100293, 0x005b1623, 0x08100293, 0x005b1023,
+        0xe000e2b7, 0x04000313, 0x1062a223, 0xe000fbb7, 0x00500313, 0x006ba023, 0x00800493, 0x008aa503,
+        0x024b5603, 0x010b5683, 0x008ba703, 0x00ac0c33, 0x00cc0c33, 0x00ec0c33, 0x01892223, 0x009aa823,
+        0xfddff06f, 0x000b1823, 0x01049293, 0x0104d313, 0x0062e4b3, 0x30200073,
+    ];
+    let mut s = System::default();
+    for (i, word) in PROGRAM.into_iter().enumerate() {
+        s.bus.flash[i * 4..][..4].copy_from_slice(&word.to_le_bytes());
+    }
+    // TIM2 update, vector 38, jumps to the handler after the loop.
+    s.bus.flash[0x198..][..4].copy_from_slice(&0xf0dff06fu32.to_le_bytes());
+    s.hart.x[11] = period;
+    s
+}
+
+#[test]
+fn polling_registers_without_rescheduling_changes_nothing() {
+    for period in [23, 100, 999] {
+        let mut quiet = polling_registers(period);
+        let mut full = polling_registers(period);
+        full.bus.cache.always_schedule = true;
+        for step in 0..60_000 {
+            quiet.step_one().unwrap();
+            full.bus.cache.always_schedule = true;
+            full.step_one().unwrap();
+            assert_eq!(quiet.hart, full.hart, "period {period}, step {step}");
+            assert_eq!(quiet.bus.due, full.bus.due, "period {period}, step {step}");
+        }
+        assert!(quiet.pad_edges().len() > 10);
+        let mut run = polling_registers(period);
+        run.run_until(quiet.now).unwrap();
+        assert_eq!(run, quiet);
+        quiet.bus.sync();
+        full.bus.sync();
+        assert_eq!(quiet, full);
+    }
+}
