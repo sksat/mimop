@@ -1,4 +1,5 @@
 //! STM32G071 memory and strict MMIO routing (RM0444 memory map).
+mod power;
 mod rtc;
 mod spi_i2c;
 use crate::{
@@ -106,6 +107,7 @@ pub struct Stm32g071Bus {
     flash_if: [u32; 33],
     pub(crate) programmer: mimop_stm32_common::ip::flash::DoubleWord,
 
+    pub(crate) stopped: bool,
     pwr: [u32; 20],
     syscfg: u32,
     syscfg2: u32,
@@ -133,6 +135,7 @@ pub struct Stm32g071Bus {
 }
 
 pub struct GpioMut<'a> {
+    before: u16,
     bus: &'a mut Stm32g071Bus,
     port: PortId,
 }
@@ -154,6 +157,7 @@ impl std::ops::DerefMut for GpioMut<'_> {
 impl Drop for GpioMut<'_> {
     fn drop(&mut self) {
         let bus = &mut *self.bus;
+        bus.sample_wkup(self.port, self.before);
         bus.next_due.set(None);
         bus.pad_dirty = true;
         bus.serial.select_port(&bus.gpio, self.port.index());
@@ -200,7 +204,9 @@ impl Stm32g071Bus {
         }
     }
     pub(crate) fn valid_saved_state(&self) -> bool {
-        self.flash.len() == m::FLASH_SIZE
+        (!self.stopped || matches!(self.pwr[0] & 7, 0 | 1 | 3 | 4))
+            && self.pwr[4] & !0x13b == 0
+            && self.flash.len() == m::FLASH_SIZE
             && self.sram.len() == m::SRAM_SIZE
             && self
                 .gpio
@@ -230,6 +236,7 @@ impl Stm32g071Bus {
         for tim in &mut self.tim {
             mimop::state::RestoreState::rebuild_caches(tim);
         }
+        self.serial_clocks(true);
         self.serial_flow(true);
         self.update_timer_pads_configured();
         self.route_timer_outputs();
@@ -374,6 +381,7 @@ impl Stm32g071Bus {
             flash_if,
             programmer: Default::default(),
 
+            stopped: false,
             pwr,
             syscfg: 0,
             syscfg2: 0,
@@ -390,6 +398,7 @@ impl Stm32g071Bus {
             irq_dirty: u16::MAX,
             irq_levels: 0,
         };
+        bus.serial_clocks(true);
         bus.tim[6].write(crate::tim::reg::ARR, 0xffff, u32::MAX, Tick(0));
         bus
     }
@@ -424,7 +433,16 @@ impl Stm32g071Bus {
         fresh.rcc.inherit(&self.rcc, cause);
         std::mem::swap(&mut fresh.dbgmcu, &mut self.dbgmcu);
         fresh.flash = std::mem::take(&mut self.flash);
-        fresh.sram = std::mem::take(&mut self.sram);
+        if !self.resets() {
+            fresh.sram = std::mem::take(&mut self.sram);
+        } else if self.shutdown() {
+            fresh.rcc.power_on();
+        } else {
+            if self.pwr[2] & 256 != 0 {
+                fresh.sram = std::mem::take(&mut self.sram);
+            }
+            fresh.pwr[4] = self.pwr[4] | 256;
+        }
         fresh.pin_tx = std::mem::take(&mut self.pin_tx);
         fresh.adc.inherit_voltages(&self.adc);
         for port in PortId::ALL {
@@ -440,7 +458,7 @@ impl Stm32g071Bus {
             fresh.usart[id.index()].inherit_wire_input(&mut self.usart[id.index()]);
         }
         fresh.tick = now;
-        self.rtc.domain.advance(now, true);
+        self.rtc.domain.advance(now, !self.stopped);
         fresh.rtc = std::mem::take(&mut self.rtc);
         fresh.rtc.domain.rtc.system_reset();
         fresh.bind_rtc();
@@ -458,7 +476,9 @@ impl Stm32g071Bus {
         fresh
     }
     pub fn set_external(&mut self, port: PortId, pin: usize, level: Option<bool>) {
+        let before = self.wake_levels(port);
         self.gpio[port.index()].set_external(pin, level);
+        self.sample_wkup(port, before);
         self.next_due.set(None);
         self.pad_dirty = true;
         self.serial.select_port(&self.gpio, port.index());
@@ -466,7 +486,11 @@ impl Stm32g071Bus {
         self.sample_exti_edges();
     }
     pub fn gpio_mut(&mut self, port: PortId) -> GpioMut<'_> {
-        GpioMut { bus: self, port }
+        GpioMut {
+            before: self.wake_levels(port),
+            bus: self,
+            port,
+        }
     }
     pub fn set_analog_input(&mut self, channel: u8, millivolts: Option<u32>) {
         self.adc.set_voltage(channel, millivolts);
@@ -572,8 +596,8 @@ impl Stm32g071Bus {
     fn sync_watchdogs(&mut self, at: Tick) {
         const DBG_IWDG_STOP: u32 = 1 << 12;
         const DBG_WWDG_STOP: u32 = 1 << 11;
-        let freeze_i = self.debug_hold && self.dbgmcu[2] & DBG_IWDG_STOP != 0;
-        let freeze_w = self.debug_hold && self.dbgmcu[2] & DBG_WWDG_STOP != 0;
+        let freeze_i = self.shutdown() || self.debug_hold && self.dbgmcu[2] & DBG_IWDG_STOP != 0;
+        let freeze_w = self.stopped || self.debug_hold && self.dbgmcu[2] & DBG_WWDG_STOP != 0;
 
         let pclk = if !freeze_w && self.wwdg_enabled() {
             self.rcc.pclk_hz()
@@ -880,6 +904,9 @@ impl Stm32g071Bus {
             .unwrap_or_else(|| self.refresh_event_cache())
     }
     fn refresh_event_cache(&self) -> Option<Tick> {
+        if self.stopped {
+            return self.stop_deadline();
+        }
         let dma_due = self.rcc.gate(rcc::reg::AHBENR, 0) && (0..7).any(|i| self.ready(0, i));
         let dma_due = (dma_due || self.timer_requests.pending()).then_some(Tick(self.tick.0 + 1));
         self.tim_events.refresh(|i| {
@@ -1002,7 +1029,12 @@ impl Stm32g071Bus {
                 0,
                 |i| match i {
                     0..=9 => self.timer_irq(i),
-                    10..=12 => self.usart[i - 10].irq_line(),
+                    10..=12 => {
+                        let u = &self.usart[i - 10];
+                        (u.irq_line() || u.wake_irq())
+                            && (!self.stopped
+                                || self.exti.read(0x80) & (1 << [25, 26, 28][i - 10]) != 0)
+                    }
                     13 => self.dma.irq(0),
                     14 => self.dma.irq(1) || self.dma.irq(2),
                     _ => (3..7).any(|ch| self.dma.irq(ch)),
@@ -1519,12 +1551,7 @@ impl Stm32g071Bus {
                         ),
                     ))
                 }
-                for (i, u) in UsartId::ALL.iter().copied().enumerate() {
-                    let (g, b) = u.gate();
-                    self.usart[i].set_clock_enabled(self.rcc.gate(g, b), self.tick);
-                    self.usart[i]
-                        .set_apb_divider(self.rcc.hclk_hz() / self.rcc.pclk_hz(), self.tick);
-                }
+                self.serial_clocks(false);
             }
             Target::Gpio(i, o) => {
                 let p = PortId::ALL[i];
@@ -1728,12 +1755,23 @@ impl Stm32g071Bus {
             Target::Pwr(o) => {
                 if self.rcc.gate(rcc::reg::APBENR1, 28) && (o / 4) < 20 {
                     let idx = (o / 4) as usize;
+                    if idx == 6 {
+                        self.pwr[4] &= !(shifted & lanes & 0x13b);
+                        return Ok(());
+                    }
                     self.pwr[idx] = mimop_stm32_common::ip::merge(
                         self.pwr[idx],
                         shifted,
                         lanes,
                         Self::pwr_writable_mask(o & !3),
                     );
+                    if idx == 0 {
+                        self.pwr[5] = if self.pwr[0] & (1 << 14) != 0 {
+                            0x300
+                        } else {
+                            0
+                        };
+                    }
                     if o == 0 && (self.pwr[0] >> 9) & 3 == 2 && self.rcc.hclk_hz() > 16_000_000 {
                         self.attention.push_op_limit((
                             "STM32G071 VOS range for HCLK".into(),

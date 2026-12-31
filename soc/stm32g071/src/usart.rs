@@ -40,6 +40,9 @@ impl UsartId {
     }
 }
 impl UsartV2Instance for UsartId {
+    fn stop_wakeup(self) -> bool {
+        true
+    }
     fn capabilities(self) -> UsartV2Capabilities {
         let mut cap = match self {
             Self::Lpuart1 => UsartV2Capabilities::LP,

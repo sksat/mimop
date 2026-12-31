@@ -19,6 +19,12 @@ impl Default for Exti {
     }
 }
 impl Exti {
+    pub(super) fn rtc_active(&self) -> bool {
+        self.direct != 0
+    }
+    pub(super) fn wake_event(&mut self, i: usize) {
+        self.event |= self.emr & (1 << [25, 26, 28][i]) != 0;
+    }
     pub fn new() -> Self {
         Self {
             rtsr: 0,

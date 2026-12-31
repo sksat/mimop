@@ -327,8 +327,8 @@ impl CpuBus<'_> {
                 });
             }
             if self.scs.write(a, v, self.now) {
-                if a == 0xe000_ed10 && v & 0x06 != 0 {
-                    self.unsupported_scs = Some("SCB SCR sleep control");
+                if a == 0xe000_ed10 && v & 0x02 != 0 {
+                    self.unsupported_scs = Some("SCB SCR.SLEEPONEXIT");
                 }
                 return Ok(());
             }
@@ -518,7 +518,8 @@ impl Stm32g071System {
         state: crate::state::Stm32g071State,
     ) -> Result<Self, mimop::state::StateError> {
         use mimop::state::StateError;
-        if !state.scs.systick.valid_saved_state(state.tick.0)
+        if (state.bus.stopped && (state.sleeping.is_none() || state.scs.scb.scr() & 4 == 0))
+            || !state.scs.systick.valid_saved_state(state.tick.0)
             || state.cpu.ipsr > 47
             || !state.bus.valid_saved_state()
             || state.scs.mpu().validate().is_err()
@@ -1143,8 +1144,8 @@ impl Stm32g071System {
             return false;
         }
         self.boundary_dirty = false;
-        if self.scs.scb.scr() & 0x06 != 0 {
-            self.halt = Some("unsupported STM32G071 SCB SCR sleep control".into());
+        if self.scs.scb.scr() & 0x02 != 0 {
+            self.halt = Some("unsupported STM32G071 SCB SCR.SLEEPONEXIT".into());
             return false;
         }
         if self.scs.scb.take_sysreset_request() {
@@ -1153,7 +1154,20 @@ impl Stm32g071System {
             }
             return true;
         }
-        self.bus.set_tick(self.tick);
+        if self.bus.stopped {
+            let wake = self.bus.advance_stop(self.tick);
+            if self.bus.resets() {
+                if let Some(cause) = mimop_stm32_common::power::reset(self.bus.iwdg.expired, wake) {
+                    if let Err(e) = self.system_reset(cause) {
+                        self.halt = Some(e);
+                    }
+                    return true;
+                }
+                return false;
+            }
+        } else {
+            self.bus.set_tick(self.tick);
+        }
         if self.bus.iwdg.expired {
             if let Err(e) = self.system_reset(mimop_stm32_common::ip::ResetCause::Iwdg) {
                 self.halt = Some(e);
@@ -1195,6 +1209,19 @@ impl Stm32g071System {
         };
         if wakes {
             self.sleeping = None;
+            if self.bus.stopped {
+                self.bus.resume_stop();
+                self.scs.systick.resume(self.tick.0);
+            }
+        } else if self.sleeping.is_some() && !self.bus.stopped && self.scs.scb.scr() & 4 != 0 {
+            match self.bus.enter_stop() {
+                Ok(()) => self.scs.systick.pause(self.tick.0),
+                Err(e) => {
+                    self.sleeping = None;
+                    self.halt = Some(e);
+                    return false;
+                }
+            }
         }
         if self.sleeping.is_none() {
             self.take_pending(invalid);

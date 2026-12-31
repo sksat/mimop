@@ -64,6 +64,14 @@ impl Default for Adc {
     }
 }
 impl Adc {
+    pub(crate) fn freeze(&mut self, dt: u64) {
+        for t in [&mut self.ready_due, &mut self.due, &mut self.sample_due]
+            .into_iter()
+            .flatten()
+        {
+            *t = t.saturating_add(dt);
+        }
+    }
     pub fn valid_saved_state(&self) -> bool {
         self.sequence_len <= self.sequence.len()
             && (self.sequence_len == 0 && self.position < self.sequence.len()

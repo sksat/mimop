@@ -121,7 +121,7 @@ fn invalid_pll_and_unsupported_clock_source() {
     b.write32(&(), 0x4002_100c, 0x1000_0102).unwrap();
     b.write32(&(), 0x4002_1000, 0x0100_0500).unwrap();
     assert_eq!(b.read32(&(), 0x4002_1000).unwrap() & (1 << 25), 0);
-    b.write32(&(), 0x4002_1054, 1 << 2).unwrap();
+    b.write32(&(), 0x4002_1054, 3 << 12).unwrap();
     assert!(b.halt_reason().unwrap().contains("CCIPR"));
 }
 

@@ -27,6 +27,14 @@ pub struct Rcc {
     unsupported: Option<&'static str>,
 }
 impl Rcc {
+    // HSISYS resumes with no oscillator startup delay.
+    pub(crate) fn wake(&mut self) {
+        self.regs[0] = (self.regs[0] & !0x030b0000) | 0x500;
+        self.regs[2] &= !63;
+    }
+    pub(crate) fn power_on(&mut self) {
+        self.regs[reg::CSR as usize / 4] |= 3 << 26;
+    }
     pub fn new(hse_hz: Option<u32>) -> Self {
         let mut regs = [0; 25];
         // RM0444 RCC reset is 0x500; the pinned SVD's 0x63 sets reserved bits.
@@ -141,9 +149,6 @@ impl Rcc {
         }
         if off == reg::CCIPR && (next >> 12) & 3 == 3 {
             self.unsupported = Some("RCC CCIPR reserved I2C1 kernel clock source");
-        }
-        if off == reg::CCIPR && next & 0xc0f != 0 {
-            self.unsupported = Some("RCC CCIPR USART kernel clock source");
         }
         if off == reg::BDCR {
             if next & 65536 != 0 {

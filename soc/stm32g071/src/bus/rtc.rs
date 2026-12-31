@@ -134,8 +134,8 @@ impl Stm32g071Bus {
         let bd = self.rcc.read(BDCR);
         let (hz, div) = match bd & 0x18300 {
             0x8100 if bd & 2 != 0 => (32768, 1),
-            0x8200 if self.rcc.read(CSR) & 2 != 0 => (32000, 1),
-            0x8300 if self.rcc.read(rcc::reg::CR) & (1 << 17) != 0 => {
+            0x8200 if !self.shutdown() && self.rcc.read(CSR) & 2 != 0 => (32000, 1),
+            0x8300 if !self.stopped && self.rcc.read(rcc::reg::CR) & (1 << 17) != 0 => {
                 (self.rcc.hse_hz.unwrap_or(0), 32)
             }
             _ => (0, 1),
@@ -144,7 +144,7 @@ impl Stm32g071Bus {
         self.update_rtc();
     }
     pub(super) fn update_rtc(&mut self) {
-        self.rtc.domain.schedule(true);
+        self.rtc.domain.schedule(!self.stopped);
         self.usart_rtc_events
             .update(self.usart.len(), self.rtc.domain.clock.next);
         self.next_due.set(None);
@@ -157,7 +157,7 @@ impl Stm32g071Bus {
         }
     }
     pub(super) fn sync_rtc(&mut self) {
-        self.rtc.domain.advance(self.tick, true);
+        self.rtc.domain.advance(self.tick, !self.stopped);
         self.update_rtc();
     }
     pub(super) fn sample_rtc(&mut self) {

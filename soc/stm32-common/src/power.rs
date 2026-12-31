@@ -22,3 +22,13 @@ pub fn reset(watchdog: bool, wake: bool) -> Option<ResetCause> {
 pub fn deadline(rtc: Option<Tick>, watchdog: Option<u64>) -> Option<Tick> {
     rtc.into_iter().chain(watchdog.map(Tick)).min()
 }
+
+/// WKUP senses the physical pin even when analog mode disconnects GPIO IDR.
+pub fn wake_levels(mut levels: u16, inputs: [Option<bool>; 16]) -> u16 {
+    for (i, input) in inputs.into_iter().enumerate() {
+        if let Some(high) = input {
+            levels = (levels & !(1 << i)) | (u16::from(high) << i);
+        }
+    }
+    levels
+}
