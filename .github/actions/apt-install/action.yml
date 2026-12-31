@@ -10,17 +10,20 @@ inputs:
 runs:
   using: composite
   steps:
-    - id: week
+    - id: key
       shell: bash
-      run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      run: |
+        . /etc/os-release
+        echo "system=$ID-$VERSION_ID-$(uname -m)" >> "$GITHUB_OUTPUT"
+        echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
     # One entry shared by every job: the repository's caches are already at the
     # 10 GB limit. The weekly key picks up packages the mirror has updated; until
     # then apt itself downloads any cached package that is no longer current.
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/apt-toolchain-debs
-        key: apt-toolchain-ubuntu-24.04-${{ runner.arch }}-${{ steps.week.outputs.week }}
-        restore-keys: apt-toolchain-ubuntu-24.04-${{ runner.arch }}-
+        key: apt-toolchain-${{ steps.key.outputs.system }}-${{ steps.key.outputs.week }}
+        restore-keys: apt-toolchain-${{ steps.key.outputs.system }}-
     - shell: bash
       env:
         PACKAGES: ${{ inputs.packages }}

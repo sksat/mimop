@@ -5,7 +5,30 @@
   ],
   "minimumReleaseAge": "7 days",
   "minimumReleaseAgePackageManagerSync": true,
+  "customManagers": [
+    {
+      "description": "Runner images in a job matrix. Renovate itself reads only runs-on.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.yml$/"],
+      "matchStringsStrategy": "recursive",
+      "matchStrings": [
+        "\\bos: .*",
+        "(?<depName>ubuntu|macos|windows)-(?<currentValue>[0-9][^\\s,\\]]*)"
+      ],
+      "depTypeTemplate": "github-runner",
+      "datasourceTemplate": "github-runners",
+      "versioningTemplate": "docker",
+      "autoReplaceStringTemplate": "{{{depName}}}-{{{newValue}}}"
+    }
+  ],
   "packageRules": [
+    {
+      "matchDatasources": ["github-runners"],
+      "matchPackageNames": ["ubuntu"],
+      "prBodyNotes": [
+        "The new image changes the toolchains that `perf/icount-baseline.toml` was measured with. Before merging, replace that file with the one in this pull request's `icount-report` artifact and review the difference (`perf/README.md`)."
+      ]
+    },
     {
       "description": "These follow the versions pinned by the F Prime release that scripts/fprime.sh clones.",
       "matchFileNames": ["scripts/fprime-requirements.txt", "scripts/fprime-gds-requirements.txt"],

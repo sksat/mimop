@@ -85,7 +85,7 @@ If any field differs or is unknown, use a full `--update` without `--only`.
 ## Toolchain or runner-image bumps
 
 Bumping `rust-toolchain.toml` changes the full `rustc -V` embedded by `build.rs`;
-the gate treats this as an environment error. Bumping the `ubuntu-24.04` image
+the gate treats this as an environment error. Bumping the Ubuntu runner image
 can change Valgrind, glibc, and ARM/AVR toolchains and firmware fingerprints.
 Both changes make the gate fail by design. In the same PR, take
 `perf/icount-baseline.toml` from that PR's `icount-report` artifact (or run a

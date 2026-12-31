@@ -9,9 +9,9 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
-# Runner image pin: every job below says `ubuntu-24.04`, not `ubuntu-latest`.
+# Runner image pin: every job below names an Ubuntu version, not `ubuntu-latest`.
 # `ubuntu-latest` is a moving label — GitHub repoints it at the next LTS image
-# (24.04 -> 26.04 -> ...) on their own schedule, and that swap changes the whole
+# on their own schedule, and that swap changes the whole
 # toolchain underneath this workflow at once: the apt packages the `rust-test` jobs
 # install (binutils-arm-none-eabi, gcc-arm-none-eabi,
 # libstdc++-arm-none-eabi-newlib, gdb-multiarch, binutils-avr, clang, lld,
@@ -22,11 +22,8 @@ env:
 # reviewable bump. Same reasoning as the `uses:` pins below.
 # (memory: feedback_github_actions_pinning)
 #
-# Maintenance: ubuntu-24.04 hits EOL around 2029-04 and GitHub retires the image
-# label before that. When merging Renovate's bump, re-verify the apt package names
-# above, the `valgrind` apt package in `icount-gate`, and the `python-version`
-# pin in the `rust-test` jobs still resolve. Regenerate perf/icount-baseline.toml
-# with the new image in the same PR.
+# Renovate proposes the next image. perf/icount-baseline.toml has to be measured
+# again in the same PR.
 jobs:
   rust-lint:
     name: Rust lint (fmt, clippy, rustdoc)
@@ -184,8 +181,8 @@ jobs:
           # Pinned so that a new uv release cannot break CI.
           version: "0.14.0"
           # Pin the interpreter too, not just uv: without this, `uv sync` below
-          # adopts whatever system CPython the runner image ships (3.12.3 on
-          # ubuntu-24.04), so the Python version was an implicit property of the
+          # adopts whatever system CPython the runner image ships,
+          # so the Python version was an implicit property of the
           # image rather than of this repo. setup-uv installs a managed 3.12
           # instead, which keeps the resolved interpreter stable across a future
           # runner-image bump. This does not change which packages get installed

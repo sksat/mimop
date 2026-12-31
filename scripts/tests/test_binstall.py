@@ -21,13 +21,14 @@ class BinstallTest(unittest.TestCase):
         build, package_job = workflow.split("\n  build:", 1)[1].split("\n  github-release:", 1)[0].split("\n  package:", 1)
         targets = re.findall(r"- target: (\S+)\s+os: (\S+)", package_job)
         self.assertCountEqual(re.findall(r"- target: (\S+)", build), [target for target, _ in targets])
-        self.assertCountEqual(targets, [
-            ("x86_64-unknown-linux-gnu", "ubuntu-24.04"),
-            ("x86_64-unknown-linux-musl", "ubuntu-24.04"),
-            ("aarch64-unknown-linux-gnu", "ubuntu-24.04-arm"),
-            ("aarch64-apple-darwin", "macos-15"),
-            ("x86_64-pc-windows-msvc", "windows-2025"),
-        ])
+        runners = {target: re.sub(r"-[\d.]+", "", runner) for target, runner in targets}
+        self.assertEqual(runners, {
+            "x86_64-unknown-linux-gnu": "ubuntu",
+            "x86_64-unknown-linux-musl": "ubuntu",
+            "aarch64-unknown-linux-gnu": "ubuntu-arm",
+            "aarch64-apple-darwin": "macos",
+            "x86_64-pc-windows-msvc": "windows",
+        })
         archive = package_job.split("- name: Archive", 1)[1]
         self.assertIn('VERSION: ${{ needs.verify.outputs.version }}', archive)
         self.assertIn('--license-notice > "dist/$name/THIRD-PARTY-LICENSES.txt"', archive)
