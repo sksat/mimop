@@ -28,6 +28,7 @@ pub(crate) struct Buses {
     status: u32,
     seen: bool,
     data: u8,
+    shift: Option<u8>,
     event: Option<(u64, Event)>,
 }
 
@@ -62,6 +63,7 @@ impl Buses {
         self.sr = 0;
         self.status = 0;
         self.event = None;
+        self.shift = None;
         self.seen = false;
     }
     fn stat(&self) -> u32 {
@@ -150,6 +152,9 @@ impl Buses {
             }
             0 if v & !0xf01 == 0 => {
                 if w.is_some() {
+                    if v & 0x300 != 0 && (v & 1 == 0 || v & 0x300 == 0x300) {
+                        return Err(format!("unsupported I2C1 CTLR1 {v:#x}"));
+                    }
                     self.cr = v;
                     if v & 0x100 != 0 {
                         self.queue(
@@ -209,11 +214,22 @@ impl Buses {
                 Ok(0)
             }
             16 if w.is_none() && self.sr & 64 != 0 => {
-                self.sr &= !64;
-                if self.cr & 0x600 == 0x400 && self.status != 0 {
+                let data = self.data;
+                let full = self.shift.is_some();
+                if let Some(next) = self.shift.take() {
+                    self.data = next;
+                    self.sr &= !4;
+                } else {
+                    self.sr &= !64;
+                }
+                if self.event.is_none()
+                    && self.cr & 0x300 == 0
+                    && self.status != 0
+                    && (full || self.cr & 1024 != 0)
+                {
                     self.queue(now, Event::Read)?;
                 }
-                Ok(self.data.into())
+                Ok(data.into())
             }
             _ => Err(format!("unsupported I2C1 +{a:#x} {w:x?}")),
         }
@@ -227,7 +243,7 @@ impl Buses {
             self.cr2 & 2048 != 0 && self.sr & if tx { 128 } else { 64 } != 0
         }
     }
-    pub(crate) fn events(&mut self, now: u64) {
+    pub(crate) fn events(&mut self, now: u64) -> Result<(), String> {
         if let Some((due, word)) = self.pending
             && due <= now
         {
@@ -247,7 +263,7 @@ impl Buses {
             let reply = self.i2c.exchange(e);
             if reply == Reply::Nack {
                 self.sr = 1 << 10;
-                return;
+                return Ok(());
             }
             match e {
                 Event::Start | Event::Restart => {
@@ -262,9 +278,19 @@ impl Buses {
                 Event::Write(_) => self.sr = 132,
                 Event::Read => {
                     if let Reply::Byte(b) = reply {
-                        self.data = b;
-                        self.sr = 64;
-                        self.i2c.exchange(Event::Ack(self.cr & 1024 != 0));
+                        let full = self.sr & 64 != 0;
+                        if full {
+                            self.shift = Some(b);
+                            self.sr |= 4;
+                        } else {
+                            self.data = b;
+                            self.sr = 64;
+                        }
+                        let ack = self.cr & 1024 != 0 || (!full && self.cr & 2048 != 0);
+                        self.i2c.exchange(Event::Ack(ack));
+                        if ack && !full && self.cr & 512 == 0 && self.cr2 & 2048 == 0 {
+                            self.queue(now, Event::Read)?;
+                        }
                     }
                 }
                 Event::Stop => {
@@ -272,7 +298,7 @@ impl Buses {
                     self.status = 0;
                     self.sr &= 64;
                 }
-                Event::Ack(_) => unreachable!(),
+                Event::Ack(_) => return Err("invalid I2C1 ACK phase".into()),
             }
             if self.cr & 512 != 0 {
                 self.i2c.exchange(Event::Stop);
@@ -281,6 +307,7 @@ impl Buses {
                 self.sr &= 64;
             }
         }
+        Ok(())
     }
 }
 impl Fabric {
@@ -389,5 +416,18 @@ impl Fabric {
             port.refresh_links(|r| self.linked(r.scl as u8, Scl) && self.linked(r.sda as u8, Sda));
             self.buses.i2c.port = port;
         }
+    }
+}
+
+impl Buses {
+    pub(super) fn valid(&self) -> bool {
+        use mimop::state::RestoreState;
+        self.spi.validate_restored().is_ok()
+            && self.i2c.validate_restored().is_ok()
+            && self.ctl & !0xcbff == 0
+            && self.interrupts & !0xe3 == 0
+            && self.clock & !0xcfff == 0
+            && self.cr2 & !0x1f3f == 0
+            && !matches!(self.event, Some((_, Event::Ack(_))))
     }
 }

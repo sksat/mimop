@@ -612,7 +612,7 @@ fn spi_dma_loopback() {
     b.schedule(&mut s.hart.pfic).unwrap();
     assert_eq!(b.due, 16);
     b.cycles = 16;
-    b.buses.events(16);
+    b.buses.events(16).unwrap();
     b.schedule(&mut s.hart.pfic).unwrap();
     assert_eq!(b.ram[1], 0x5a);
 }
@@ -685,4 +685,43 @@ fn nine_bit_receive_and_restore() {
     }
     assert_eq!(s, replay);
     assert_eq!(s.bus.access(0x40004c04, 2, None).unwrap(), 0x1a5);
+}
+
+#[test]
+fn i2c_dma_write() {
+    use mimop::components::i2c_target::I2cComponent;
+    let mut s = System::default();
+    s.i2c1().attach(I2cComponent::register_file(0x50));
+    let b = &mut s.bus;
+    b.ram[..2].copy_from_slice(&[3, 42]);
+    for (a, v) in [
+        (0x40021014, 1),
+        (0x4002101c, 1 << 21),
+        (0x4000541c, 8),
+        (0x40005404, 0x808),
+        (0x40020070, 2),
+        (0x40020074, 0x40005410),
+        (0x40020078, 0x20000000),
+        (0x4002006c, 0x91),
+    ] {
+        b.access(a, 4, Some(v)).unwrap();
+    }
+    b.access(0x40005400, 4, Some(0x101)).unwrap();
+    for tick in [16, 160, 304, 448] {
+        b.cycles = tick;
+        b.buses.events(tick).unwrap();
+        if tick == 16 {
+            b.access(0x40005410, 4, Some(0xa0)).unwrap();
+        }
+        if tick == 160 {
+            b.access(0x40005414, 4, None).unwrap();
+            b.access(0x40005418, 4, None).unwrap();
+        }
+        b.schedule(&mut s.hart.pfic).unwrap();
+    }
+    assert_eq!(b.access(0x40020070, 4, None).unwrap(), 0);
+    let I2cComponent::RegisterFile { regs, .. } = &b.buses.i2c.port.components()[0] else {
+        panic!()
+    };
+    assert_eq!(regs[3], 42);
 }

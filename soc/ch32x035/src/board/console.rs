@@ -25,10 +25,9 @@ impl Console {
     pub fn valid(&self, now: u64) -> bool {
         self.rx.iter().is_sorted_by_key(|e| e.0)
             && self.rx.front().is_none_or(|e| e.0 >= now)
-            && self
-                .frame
-                .as_ref()
-                .is_none_or(|f| f.bit <= f.format.stop() && f.next > now && f.period > 0)
+            && self.frame.as_ref().is_none_or(|f| {
+                f.format.valid() && f.bit <= f.format.stop() && f.next > now && f.period > 0
+            })
     }
 
     // Sample D6 at bit centres, including across run and snapshot boundaries.

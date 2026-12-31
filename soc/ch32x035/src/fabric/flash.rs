@@ -137,3 +137,20 @@ impl Fabric {
         Ok(0)
     }
 }
+
+impl Flash {
+    pub(super) fn valid(&self) -> bool {
+        matches!(self.buffer.len(), 0 | 256)
+            && self
+                .word
+                .is_none_or(|(off, _)| self.buffer.len() == 256 && off < 256 && off % 4 == 0)
+            && self
+                .page
+                .is_none_or(|p| p < 62 * 1024 && p % 256 == 0 && self.buffer.len() == 256)
+            && (self.due.is_none()
+                || flash_offset(self.addr).is_some_and(|p| {
+                    p % 256 == 0
+                        && (self.ctl == ERASE || self.ctl == PROGRAM && self.page == Some(p))
+                }))
+    }
+}

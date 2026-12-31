@@ -101,6 +101,7 @@ impl Usart {
         }
 
         self.ctl & !CONTROL == 0
+            && self.ctl2 & !8192 == 0
             && self.ctl3 & !(EIE | DMAT | DMAR) == 0
             && (self.baud == 0 || (16..=65535).contains(&self.baud))
             && (self.status | self.seen) & !(IRQ_MASK | PE | FE | ORE) == 0

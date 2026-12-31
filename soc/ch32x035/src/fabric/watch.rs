@@ -162,3 +162,15 @@ impl Fabric {
         }
     }
 }
+
+impl Watch {
+    pub(super) fn valid(&self) -> bool {
+        self.pr <= 7
+            && self.loaded <= 4095
+            && self.reload <= 4095
+            && self.control <= 255
+            && self.config < 1024
+            && self.paused.is_none_or(|v| v <= 32768)
+            && !(self.next.is_some() && self.paused.is_some())
+    }
+}

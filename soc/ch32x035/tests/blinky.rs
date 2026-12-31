@@ -216,6 +216,7 @@ fn hardware_i2c() {
         panic!()
     };
     assert_eq!(regs[3], 42);
+    assert_eq!(s.peek(0x20003000, 1), Some(42));
 }
 
 #[test]

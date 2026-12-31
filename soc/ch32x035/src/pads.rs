@@ -89,6 +89,10 @@ pub(crate) struct Format {
     pub stops: u8,
 }
 impl Format {
+    pub fn valid(self) -> bool {
+        matches!(self.stops, 1 | 2)
+            && (8..=9).contains(&self.data.saturating_add(u8::from(self.odd.is_some())))
+    }
     pub fn stop(self) -> u8 {
         1 + self.data + u8::from(self.odd.is_some())
     }

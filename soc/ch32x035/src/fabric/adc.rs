@@ -109,3 +109,14 @@ impl Fabric {
         Ok(*reg)
     }
 }
+
+impl Adc {
+    pub(super) fn valid(&self) -> bool {
+        self.channel < 14
+            && (self.clock == 3 || DIVIDERS.contains(&self.clock))
+            && self.status & !18 == 0
+            && self.ctl & !32 == 0
+            && self.config & !0x1e0801 == 0
+            && self.result <= 65535
+    }
+}

@@ -354,6 +354,11 @@ impl Fabric {
             && self.now <= now
             && self.due >= self.cycles
             && self.valid_clocks()
+            && self.sync_tick <= self.now
+            && self.adc.valid()
+            && self.buses.valid()
+            && self.watch.valid()
+            && self.program.valid()
             && self.valid_dma()
             && self.dma_ready <= self.cycles.saturating_add(1)
             && self
@@ -366,7 +371,10 @@ impl Fabric {
             && self.stk.valid_state()
             && self.tim.iter().all(Timer::valid_state)
             && self.gpio.iter().all(|p| p.out < 1 << 24)
-            && self.edges.iter().all(|e| e.pin < 24 && e.tick <= now)
+            && self
+                .edges
+                .iter()
+                .all(|e| e.format.valid() && e.pin < 24 && e.tick <= now)
             && self.edges.is_sorted_by_key(|e| e.tick)
             && !self.dirty
             && self.due == self.deadline()
