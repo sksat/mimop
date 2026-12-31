@@ -124,11 +124,11 @@ impl TimInstance for TimId {
                 advanced: true,
                 cr2: 0x7ffd,
                 dier: 0x7fff,
-                sr: 0x1eff,
+                sr: 0x1fff,
                 egr: 255,
                 ccer: 0xbfff,
                 rcr: 255,
-                bdtr: 0xffff,
+                bdtr: 0x3ffffff,
                 ..GENERAL
             },
             Self::Tim2 | Self::Tim5 => TimCapabilities {
@@ -171,7 +171,7 @@ impl TimInstance for TimId {
                 ccmr2: 0,
                 ccer: 0xbf,
                 rcr: 255,
-                bdtr: 0xffff,
+                bdtr: 0xfffff,
                 ..GENERAL
             },
             Self::Tim16 | Self::Tim17 => TimCapabilities {
@@ -187,7 +187,7 @@ impl TimInstance for TimId {
                 ccmr2: 0,
                 ccer: 0xf,
                 rcr: 255,
-                bdtr: 0xffff,
+                bdtr: 0xfffff,
                 ..GENERAL
             },
         }

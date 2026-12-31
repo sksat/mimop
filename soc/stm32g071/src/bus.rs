@@ -992,7 +992,46 @@ impl Stm32g071Bus {
             }
         }
     }
+    fn timer_aux(&mut self) {
+        for (port, pin, af, id, signal) in [
+            (PortId::A, 12, 2, TimId::One, 0),
+            (PortId::A, 0, 2, TimId::Two, 0),
+            (PortId::A, 15, 2, TimId::Two, 0),
+            (PortId::A, 5, 2, TimId::Two, 0),
+            (PortId::C, 4, 2, TimId::Two, 0),
+            (PortId::D, 2, 1, TimId::Three, 0),
+            (PortId::A, 11, 5, TimId::One, 2),
+            (PortId::A, 6, 2, TimId::One, 1),
+            (PortId::B, 12, 2, TimId::One, 1),
+            (PortId::C, 13, 2, TimId::One, 1),
+            (PortId::C, 14, 2, TimId::One, 2),
+            (PortId::D, 5, 2, TimId::One, 1),
+            (PortId::D, 9, 2, TimId::One, 2),
+            (PortId::A, 9, 5, TimId::Fifteen, 1),
+            (PortId::B, 12, 5, TimId::Fifteen, 1),
+            (PortId::B, 8, 5, TimId::Fifteen, 1),
+            (PortId::C, 15, 2, TimId::Fifteen, 1),
+            (PortId::B, 5, 2, TimId::Sixteen, 1),
+            (PortId::A, 10, 5, TimId::Seventeen, 1),
+            (PortId::B, 4, 5, TimId::Seventeen, 1),
+        ] {
+            let index = port.index();
+            let i = id.index();
+            if self.tim[i].uses_aux(signal)
+                && self.gpio[index].config(0) >> (pin * 2) & 3 == 2
+                && self.gpio[index].config(if pin < 8 { 32 } else { 36 }) >> (pin % 8 * 4) & 15
+                    == af
+            {
+                let high = self.gpio[index].pad_levels() & (1 << pin) != 0;
+                if self.tim[i].sample_aux(signal, high, self.tick) {
+                    self.invalidate_timer(i);
+                    self.next_due.set(None);
+                }
+            }
+        }
+    }
     fn sample_pad_inputs(&mut self) {
+        self.timer_aux();
         self.route_lptim(self.tick);
         self.serial_flow(false);
         self.sample_timer_inputs();
@@ -1828,6 +1867,9 @@ impl Stm32g071Bus {
                             self.tick,
                         ) {
                             self.attention.set_unsupported(reason.into());
+                        }
+                        if matches!(off, 8 | 68) {
+                            self.timer_aux();
                         }
                         if let Some((s, levels)) = before {
                             self.adc_edge(

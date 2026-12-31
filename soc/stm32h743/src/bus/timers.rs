@@ -222,7 +222,49 @@ impl Stm32h743Bus {
         self.drive_timers();
         self.sample_ports();
     }
+    pub(super) fn timer_aux(&mut self) {
+        for (port, pin, af, id, signal) in [
+            (PortId::A, 12, 1, TimId::Tim1, 0),
+            (PortId::A, 6, 1, TimId::Tim1, 1),
+            (PortId::B, 12, 1, TimId::Tim1, 1),
+            (PortId::E, 15, 1, TimId::Tim1, 1),
+            (PortId::E, 6, 1, TimId::Tim1, 2),
+            (PortId::E, 7, 1, TimId::Tim1, 0),
+            (PortId::G, 4, 1, TimId::Tim1, 2),
+            (PortId::G, 5, 1, TimId::Tim1, 0),
+            (PortId::A, 0, 4, TimId::Tim15, 1),
+            (PortId::E, 3, 4, TimId::Tim15, 1),
+            (PortId::B, 4, 1, TimId::Tim16, 1),
+            (PortId::F, 10, 1, TimId::Tim16, 1),
+            (PortId::B, 5, 1, TimId::Tim17, 1),
+            (PortId::G, 6, 1, TimId::Tim17, 1),
+            (PortId::A, 0, 1, TimId::Tim2, 0),
+            (PortId::A, 15, 1, TimId::Tim2, 0),
+            (PortId::A, 5, 1, TimId::Tim2, 0),
+            (PortId::D, 2, 2, TimId::Tim3, 0),
+            (PortId::E, 0, 2, TimId::Tim4, 0),
+            (PortId::A, 4, 2, TimId::Tim5, 0),
+            (PortId::A, 0, 3, TimId::Tim8, 0),
+            (PortId::A, 6, 3, TimId::Tim8, 1),
+            (PortId::A, 8, 3, TimId::Tim8, 2),
+            (PortId::G, 2, 3, TimId::Tim8, 1),
+            (PortId::G, 3, 3, TimId::Tim8, 2),
+            (PortId::G, 8, 3, TimId::Tim8, 0),
+        ] {
+            let index = port as usize;
+            let i = id as usize;
+            if self.tim[i].uses_aux(signal) && self.alternate(port, pin, af) {
+                let high = self.gpio[index].pad_levels() & (1 << pin) != 0;
+                if self.tim[i].sample_aux(signal, high, self.now) {
+                    self.timer_lines_dirty |= id.irq_mask();
+                    self.timer_events.invalidate(1 << i);
+                    self.deadline.set(None);
+                }
+            }
+        }
+    }
     pub(super) fn sample_ports(&mut self) {
+        self.timer_aux();
         if self.dirty_ports != 0 {
             self.sample_dirty_ports();
         }
@@ -327,6 +369,9 @@ impl Stm32h743Bus {
             return Err(reason.trim_start_matches("unsupported: "));
         }
 
+        if matches!(offset, 8 | 68) {
+            self.timer_aux();
+        }
         if let Some(before) = before {
             self.adc.model.timer_edges(
                 i,

@@ -232,6 +232,7 @@ impl std::ops::DerefMut for GpioMut<'_> {
 impl Drop for GpioMut<'_> {
     fn drop(&mut self) {
         self.bus.route_lptim(self.bus.now);
+        self.bus.timer_aux();
         if self.bus.rtc_pins() || self.bus.adc.pads || self.bus.adc.watched != 0 {
             self.bus.sample_ports()
         }

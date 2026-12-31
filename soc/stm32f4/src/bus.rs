@@ -1339,7 +1339,29 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
     }
 
+    fn timer_aux(&mut self) {
+        for (port, pin, af, id, signal) in [
+            (PortId::A, 12, 1, TimId::One, 0),
+            (PortId::A, 6, 1, TimId::One, 1),
+            (PortId::B, 12, 1, TimId::One, 1),
+            (PortId::A, 0, 1, TimId::Two, 0),
+            (PortId::A, 15, 1, TimId::Two, 0),
+            (PortId::A, 5, 1, TimId::Two, 0),
+            (PortId::D, 2, 2, TimId::Three, 0),
+        ] {
+            let index = port.index();
+            let i = id.index();
+            if self.tim[i].uses_aux(signal) && Self::pad_af(&self.gpio[index], pin) == Some(af) {
+                let high = self.gpio[index].pad_levels() & (1 << pin) != 0;
+                if self.tim[i].sample_aux(signal, high, self.now) {
+                    self.invalidate_tim_deadline(i);
+                    self.refresh_timer_outputs(self.now, 1 << i);
+                }
+            }
+        }
+    }
     fn sample_capture_port(&mut self, index: usize) {
+        self.timer_aux();
         let mask = self.capture_pin_masks[index];
         if mask == 0 {
             return;
@@ -2458,6 +2480,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                         | crate::tim::reg::CCMR2
                 ) {
                     self.rebuild_capture_routes(self.timer_routes);
+                }
+                if matches!(offset & !3, 8 | 68) {
+                    self.timer_aux();
                 }
                 if self.timer_channel_masks[index] != 0 {
                     self.refresh_timer_outputs(self.now, 1 << index);

@@ -118,10 +118,7 @@ fn tim1_output_control_rows_and_unsupported_features() {
     assert_eq!(t.output(4), Some(true));
     t.write(tim::CCER, 5, !0, Tick(0));
     assert_eq!(t.output(4), Some(false));
-    assert_eq!(
-        t.write(tim::BDTR, 1 << 12, !0, Tick(0)),
-        Some("unsupported: TIM1 break enable")
-    );
+    assert_eq!(t.write(tim::BDTR, 1 << 12, !0, Tick(0)), None);
 }
 
 #[test]
@@ -465,4 +462,28 @@ fn commutation_and_lock_are_independent() {
     assert_eq!(t.peek(tim::CCMR1), 0);
     assert_eq!(t.peek(tim::CCER), 1);
     assert_eq!(t.peek(tim::BDTR), 0x301);
+}
+
+// RM0383 §§12.3.12, 13.3.3. ETPS divides selected edges, and a held break overrides MOE.
+#[test]
+fn external_clock_and_break_polarity() {
+    let mut t = Tim::new(TimId::One);
+    t.set_clock(true, 1, Tick(0));
+    for (r, v) in [
+        (tim::ARR, 9),
+        (tim::SMCR, 0x5000),
+        (tim::BDTR, 0xb000),
+        (tim::CR1, 1),
+    ] {
+        assert_eq!(t.write(r, v, !0, Tick(0)), None);
+    }
+    for tick in 1..=8 {
+        t.sample_aux(0, tick % 2 == 1, Tick(tick * 5));
+    }
+    assert_eq!(t.peek(tim::CNT), 2);
+    t.sample_aux(1, true, Tick(50));
+    assert_eq!(t.peek(tim::BDTR) & 0x8000, 0);
+    t.write(tim::BDTR, 0xb000, !0, Tick(51));
+    assert_eq!(t.peek(tim::BDTR) & 0x8000, 0);
+    assert_ne!(t.peek(tim::SR) & 128, 0);
 }

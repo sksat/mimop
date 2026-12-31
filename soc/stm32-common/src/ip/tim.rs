@@ -151,7 +151,7 @@ pub struct Tim<I> {
     #[serde(skip)]
     input_mask: u8,
     ti_levels: [bool; 4],
-    filter_due: Option<Box<[u64; 4]>>,
+    filter_due: Option<Box<[u64; 7]>>,
     bridge: Option<Box<output::Bridge>>,
     ic_prescaler: [u8; 4],
 }
@@ -332,7 +332,8 @@ impl<I: TimInstance> Tim<I> {
         if let Some(b) = self.bridge.as_mut() {
             b.triggered = false;
         }
-        if self.id.capabilities().advanced && self.get(reg::BDTR) & (1 << 14) != 0 {
+        if self.id.capabilities().advanced && self.get(reg::BDTR) & (1 << 14) != 0 && !self.broken()
+        {
             self.set(reg::BDTR, self.get(reg::BDTR) | (1 << 15));
         }
         if !software || self.get(reg::CR1) & 4 == 0 {
@@ -422,7 +423,7 @@ impl<I: TimInstance> Tim<I> {
                     if let Some(b) = self.bridge.as_mut() {
                         b.triggered = false;
                     }
-                    if self.get(reg::BDTR) & 0x4000 != 0 {
+                    if self.get(reg::BDTR) & 0x4000 != 0 && !self.broken() {
                         self.set(reg::BDTR, self.get(reg::BDTR) | 0x8000);
                     }
                 }
@@ -769,8 +770,7 @@ impl<I: TimInstance> Tim<I> {
             );
         }
         let sm = self.get(reg::SMCR);
-        if sm & (1 << 14) != 0 || self.sms() >= 4 && !matches!(sm >> 4 & 7, 4..=6) || self.sms() > 8
-        {
+        if self.sms() >= 4 && !matches!(sm >> 4 & 7, 4..=7) || self.sms() > 8 {
             return Some("unsupported: TIM slave mode trigger source");
         }
         if sm & 128 != 0 {
@@ -782,8 +782,8 @@ impl<I: TimInstance> Tim<I> {
         if !self.id.dma_supported() && offset == reg::DIER && value & lanes & 0x7f00 != 0 {
             return Some("unsupported: TIM DMA request");
         }
-        if self.get(reg::BDTR) & (1 << 12) != 0 {
-            return Some("unsupported: TIM1 break enable");
+        if self.broken() {
+            self.set(reg::BDTR, self.get(reg::BDTR) & !0x8000);
         }
         for i in 0..self.id.capabilities().channels as usize {
             let ccmr = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
@@ -805,7 +805,7 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Whether the break interrupt is pending.
     pub fn break_irq(&self) -> bool {
-        self.get(reg::SR) & self.get(reg::DIER) & (1 << 7) != 0
+        self.get(reg::SR) & 0x180 != 0 && self.get(reg::DIER) & 128 != 0
     }
     /// Whether the trigger or commutation interrupt is pending.
     pub fn trigger_commutation_irq(&self) -> bool {
@@ -947,6 +947,7 @@ impl<I: TimInstance> Tim<I> {
             && self.get(reg::CR1) & 1 != 0
             && self.active_arr != 0
             && self.get(reg::BDTR) & (1 << 14) != 0
+            && !self.broken()
             && self.get(reg::BDTR) & (1 << 15) == 0
             && self.get(reg::CCER) & 0x1555 != 0
         {

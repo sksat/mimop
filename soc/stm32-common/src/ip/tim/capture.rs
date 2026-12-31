@@ -33,7 +33,13 @@ impl<I: TimInstance> Tim<I> {
         self.get(reg::CCER) & (2 << (4 * ch)) != 0
     }
     pub(super) fn internal_clock(&self) -> bool {
+        if self.get(reg::SMCR) & 0x4000 != 0 {
+            return false;
+        }
         match self.sms() {
+            5 if self.get(reg::SMCR) & 0x70 == 0x70 => {
+                self.bridge.as_ref().is_some_and(|b| b.aux[0])
+            }
             1..=3 | 7 => false,
             5 => self
                 .trigger_pin()
@@ -87,6 +93,10 @@ impl<I: TimInstance> Tim<I> {
         let active = self.get(reg::SMCR) >> 4 & 7 == 4
             || self.get(reg::CCER) >> (4 * source) & 10 == 10
             || level ^ self.inverted(source);
+        self.trigger(active)
+    }
+    fn trigger(&mut self, active: bool) -> bool {
+        let sms = self.sms();
         if !active && sms != 5 {
             return false;
         }
@@ -154,43 +164,120 @@ impl<I: TimInstance> Tim<I> {
             self.get(if source < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((source % 2) * 8);
         if self.enabled && config & 3 != 0 && config & 0xf0 != 0 {
             let code = (config >> 4 & 15) as usize;
-            let (period, n) = [
-                (0, 0),
-                (1, 2),
-                (1, 4),
-                (1, 8),
-                (2, 6),
-                (2, 8),
-                (4, 6),
-                (4, 8),
-                (8, 6),
-                (8, 8),
-                (16, 5),
-                (16, 6),
-                (16, 8),
-                (32, 5),
-                (32, 6),
-                (32, 8),
-            ][code];
-            let ckd = if code < 4 {
-                0
-            } else {
-                self.get(reg::CR1) >> 8 & 3
-            };
-            let period = (period << ckd) * self.divider;
-            let due = &mut self.filter_due.get_or_insert_with(Default::default)[source];
-            if *due == 0 {
-                *due = (now.0 / period + n).saturating_mul(period);
-            }
+            self.schedule_filter(source, code, now);
             return (0, false);
         }
         self.accept_edge(source, level)
     }
 
+    fn schedule_filter(&mut self, source: usize, code: usize, now: Tick) {
+        let (period, n) = [
+            (0, 0),
+            (1, 2),
+            (1, 4),
+            (1, 8),
+            (2, 6),
+            (2, 8),
+            (4, 6),
+            (4, 8),
+            (8, 6),
+            (8, 8),
+            (16, 5),
+            (16, 6),
+            (16, 8),
+            (32, 5),
+            (32, 6),
+            (32, 8),
+        ][code];
+        let ckd = if code < 4 {
+            0
+        } else {
+            self.get(reg::CR1) >> 8 & 3
+        };
+        let period = (period << ckd) * self.divider;
+        let due = &mut self.filter_due.get_or_insert_with(Default::default)[source];
+        if *due == 0 {
+            *due = (now.0 / period + n).saturating_mul(period);
+        }
+    }
+    /// ETR, BKIN and BKIN2 are independent of CCxS.
+    pub fn uses_aux(&self, pin: usize) -> bool {
+        match pin {
+            0 => {
+                self.get(reg::SMCR) & 0x4000 != 0
+                    || self.sms() >= 4 && self.get(reg::SMCR) & 0x70 == 0x70
+            }
+            1 => self.get(reg::BDTR) & 0x1000 != 0,
+            2 => self.get(reg::BDTR) & 0x1000000 != 0,
+            _ => false,
+        }
+    }
+    /// Sample a routed ETR (0), BKIN (1) or BKIN2 (2).
+    pub fn sample_aux(&mut self, pin: usize, high: bool, now: Tick) -> bool {
+        if !self.uses_aux(pin) || !self.enabled {
+            return false;
+        }
+        let sm = self.get(reg::SMCR);
+        let bd = self.get(reg::BDTR);
+        let (active, code) = match pin {
+            0 => (high ^ (sm & 0x8000 != 0), sm >> 8 & 15),
+            1 => (high == (bd & 0x2000 != 0), bd >> 16 & 15),
+            _ => (high == (bd & 0x2000000 != 0), bd >> 20 & 15),
+        };
+        if self.filter_due.is_none() && active == self.bridge.as_ref().is_some_and(|b| b.aux[pin]) {
+            return false;
+        }
+        self.sync(now);
+        if active == self.bridge.as_ref().is_some_and(|b| b.aux[pin]) {
+            self.cancel_filter(pin + 4);
+        } else if code != 0 {
+            self.schedule_filter(pin + 4, code as usize, now);
+        } else {
+            self.accept_aux(pin, active);
+        }
+        true
+    }
+    fn accept_aux(&mut self, pin: usize, active: bool) {
+        let sm = self.get(reg::SMCR);
+        let b = self.bridge.get_or_insert_with(Default::default);
+        b.aux[pin] = active;
+        if pin != 0 {
+            if active {
+                self.set(reg::BDTR, self.get(reg::BDTR) & !0x8000);
+                self.set(
+                    reg::SR,
+                    self.get(reg::SR) | if pin == 1 { 128 } else { 256 },
+                );
+            }
+            return;
+        }
+        if active {
+            b.etr_phase = (b.etr_phase + 1) & ((1 << (sm >> 12 & 3)) - 1);
+            if b.etr_phase != 0 {
+                return;
+            }
+            if sm & 0x4000 != 0
+                && (self.sms() != 5
+                    || self
+                        .trigger_pin()
+                        .is_some_and(|i| self.ti_levels[i] ^ self.inverted(i)))
+            {
+                self.external_tick();
+            }
+        }
+        if self.sms() >= 4 && sm & 0x70 == 0x70 {
+            self.trigger(active);
+        }
+    }
+    pub(super) fn broken(&self) -> bool {
+        self.bridge
+            .as_ref()
+            .is_some_and(|b| (b.aux[1] && self.uses_aux(1)) || (b.aux[2] && self.uses_aux(2)))
+    }
     fn cancel_filter(&mut self, source: usize) {
         if let Some(due) = self.filter_due.as_mut() {
             due[source] = 0;
-            if **due == [0; 4] {
+            if **due == [0; 7] {
                 self.filter_due = None;
             }
         }
@@ -218,10 +305,15 @@ impl<I: TimInstance> Tim<I> {
         let mut changed = false;
         while let Some(due) = self.filter_deadline().filter(|&d| d <= now) {
             self.sync_counter(due);
-            for i in 0..4 {
+            for i in 0..7 {
                 if self.filter_due.as_ref().is_some_and(|d| d[i] == due.0) {
                     self.cancel_filter(i);
-                    self.accept_edge(i, !self.ti_levels[i]);
+                    if i < 4 {
+                        self.accept_edge(i, !self.ti_levels[i]);
+                    } else {
+                        let pin = i - 4;
+                        self.accept_aux(pin, !self.bridge.as_ref().is_some_and(|b| b.aux[pin]));
+                    }
                     changed = true;
                 }
             }

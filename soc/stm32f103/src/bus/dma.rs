@@ -45,12 +45,12 @@ impl Stm32f103Bus {
         } else {
             DMA
         };
-        if let Some(ch) = self.dma.write(offset, value, lanes) {
-            if let DmaStart::Unsupported(reason) = dma_channel::validate_start(self, 0, ch) {
-                self.attention
-                    .set_unsupported(format!("unsupported: {reason}"));
-                return;
-            }
+        if let Some(ch) = self.dma.write(offset, value, lanes)
+            && let DmaStart::Unsupported(reason) = dma_channel::validate_start(self, 0, ch)
+        {
+            self.attention
+                .set_unsupported(format!("unsupported: {reason}"));
+            return;
         }
         self.service_dma(false);
     }

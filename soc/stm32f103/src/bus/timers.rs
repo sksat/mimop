@@ -10,6 +10,31 @@ pub(super) struct CaptureRoutes {
 }
 
 impl Stm32f103Bus {
+    pub(super) fn timer_aux(&mut self) {
+        use PortId::*;
+        let remap = self.afio.read(crate::afio::reg::MAPR) >> 6 & 3;
+        let (bp, bn) = match remap {
+            1 => (A, 6),
+            3 => (E, 15),
+            _ => (B, 12),
+        };
+        let (ep, en) = if remap == 3 { (E, 7) } else { (A, 12) };
+        let (tp, tn) = timer_pins(TimId::Two, &self.afio)[0];
+        for (port, pin, i, signal) in [(bp, bn, 0, 1), (ep, en, 0, 0), (tp, tn, 1, 0)] {
+            if self.tim[i].uses_aux(signal)
+                && matches!(
+                    self.gpio(port).pin_mode(pin),
+                    PinMode::InputFloating | PinMode::InputPull { .. }
+                )
+            {
+                let high = self.gpio(port).pad_levels() & (1 << pin) != 0;
+                if self.tim[i].sample_aux(signal, high, self.now) {
+                    self.invalidate_timer(i);
+                    self.mark_timer_lines(i);
+                }
+            }
+        }
+    }
     pub fn tim(&self, id: TimId) -> &Tim {
         &self.tim[id.index()]
     }

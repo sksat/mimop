@@ -802,6 +802,9 @@ impl Stm32f103Bus {
         let changed = self.levels[i] ^ levels;
         self.levels[i] = levels;
         if mode_change || changed != 0 {
+            if self.tim[0].uses_aux(0) || self.tim[0].uses_aux(1) || self.tim[1].uses_aux(0) {
+                self.timer_aux();
+            }
             self.capture_inputs(i, (!mode_change).then_some(changed), false);
         }
         self.publish_pad_changes(i, before, self.now);
@@ -1495,6 +1498,9 @@ impl Stm32f103Bus {
                 }
                 if let Some(levels) = levels {
                     self.timer_edges(i, self.tim[i].write_edges(levels, o & !3, value & lanes));
+                }
+                if matches!(o & !3, tim_reg::SMCR | tim_reg::BDTR) {
+                    self.timer_aux();
                 }
                 if o & !3 == tim_reg::EGR {
                     self.adc_cc_events(i, ((value & lanes) >> 1) as u8 & 15);

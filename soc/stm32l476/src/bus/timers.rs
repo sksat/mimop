@@ -179,7 +179,41 @@ impl Stm32l476Bus {
         }
         self.route_timers();
     }
+    fn timer_aux(&mut self) {
+        for (port, pin, af, id, signal) in [
+            (PortId::A, 11, 2, TimId::One, 2),
+            (PortId::A, 12, 1, TimId::One, 0),
+            (PortId::A, 6, 1, TimId::One, 1),
+            (PortId::B, 12, 1, TimId::One, 1),
+            (PortId::A, 9, 14, TimId::Fifteen, 1),
+            (PortId::B, 12, 14, TimId::Fifteen, 1),
+            (PortId::B, 5, 14, TimId::Sixteen, 1),
+            (PortId::A, 10, 14, TimId::Seventeen, 1),
+            (PortId::B, 4, 14, TimId::Seventeen, 1),
+            (PortId::A, 0, 14, TimId::Two, 0),
+            (PortId::A, 15, 2, TimId::Two, 0),
+            (PortId::A, 5, 2, TimId::Two, 0),
+            (PortId::D, 2, 2, TimId::Three, 0),
+            (PortId::A, 0, 3, TimId::Eight, 0),
+            (PortId::A, 6, 3, TimId::Eight, 1),
+            (PortId::B, 6, 3, TimId::Eight, 2),
+            (PortId::B, 7, 3, TimId::Eight, 1),
+            (PortId::C, 9, 1, TimId::Eight, 2),
+        ] {
+            let index = port.index();
+            let i = id.index();
+            if self.tim[i].uses_aux(signal) && self.alternate(port, pin, af) {
+                let high = self.gpio[index].pad_levels() & (1 << pin) != 0;
+                if self.tim[i].sample_aux(signal, high, self.now) {
+                    self.timer_cache.events.invalidate(1 << i);
+                    self.dirty.tim.insert(id);
+                    self.deadline.set(None);
+                }
+            }
+        }
+    }
     pub(super) fn route_timers(&mut self) {
+        self.timer_aux();
         self.deadline.set(None);
         for &(p, pin, id, ch) in &self.timer_cache.pads {
             if self.timer_cache.enabled.contains(id) {
