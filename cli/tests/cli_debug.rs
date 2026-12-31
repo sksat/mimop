@@ -777,11 +777,15 @@ fn rp2350_gdb_in_memory() {
     }
 }
 
+fn probe_032() -> bool {
+    Command::new("probe-rs")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.stdout.starts_with(b"probe-rs 0.32."))
+}
 #[test]
 fn stock_nordic_probes() {
-    if Command::new("probe-rs").arg("--version").output().is_err()
-        || std::net::TcpListener::bind("127.0.0.1:0").is_err()
-    {
+    if !probe_032() || std::net::TcpListener::bind("127.0.0.1:0").is_err() {
         return;
     }
     let (_workspace, path) = debug_logger(0);
@@ -926,9 +930,7 @@ fn rv_clients() {
         ] {
             debug_client(board, &path, tool)
         }
-        if Command::new("probe-rs").arg("--version").output().is_ok()
-            && std::net::TcpListener::bind("127.0.0.1:0").is_ok()
-        {
+        if probe_032() && std::net::TcpListener::bind("127.0.0.1:0").is_ok() {
             let rp = board == "pico2";
             let (_server, probe) = bmp::start_transport(&path, board, rp);
             let out = Command::new("timeout")
@@ -1083,4 +1085,69 @@ fn nordic_packets() {
     );
     assert_eq!(s.handle_command(b"Ha000100fc"), b"02880000");
     assert_eq!(s.handle_command(b"Ha0001000c"), b"00000001");
+}
+
+// RV32I §2.5 and AVR Instruction Set Manual RJMP. The debugger has no
+// architectural work to do between branches when no breakpoint matches.
+#[test]
+fn idle_sessions() {
+    use mimop::{
+        debug::{DebugMachine, DebugTarget, StopReason},
+        time::Tick,
+    };
+    use mimop_gdb::{Avr, Hazard3, QingKe, Session};
+    use mimop_rp2350::system::{Arch, ArchSel, Rp2350System};
+    let end = Tick(240);
+    let mut a = mimop_atmega328p::system::Atmega328pSystem::new();
+    let mut b = Session::<_, Avr>::new(mimop_atmega328p::system::Atmega328pSystem::new());
+    a.load_flash(0, &[255, 207]);
+    b.write_memory(0, &[255, 207]);
+    a.run_until(end);
+    assert_eq!(b.run_until_stop(end), StopReason::HaltRequest);
+    assert_eq!(
+        (a.current_tick, a.cpu.pc),
+        (b.current_tick(), b.machine.cpu.pc)
+    );
+    let mut a = mimop_ch32x035::System::default();
+    a.patch(0, &[0x6f, 0, 0, 0]);
+    let mut b = Session::<_, QingKe>::new(a.clone());
+    a.run_until(end.0).unwrap();
+    assert_eq!(b.run_until_stop(end), StopReason::HaltRequest);
+    assert_eq!(a, b.machine);
+    let make = || {
+        let mut m = Rp2350System::with_arch(ArchSel {
+            core0: Arch::RiscV,
+            core1: Arch::RiscV,
+        });
+        assert!(m.put(0, 32, 0x20000000));
+        assert_eq!(m.patch(0x20000000, &[0x6f, 0, 0, 0]), 4);
+        m
+    };
+    let mut a = make();
+    let mut b = Session::<_, Hazard3>::new(make());
+    a.run_until(end);
+    assert_eq!(b.run_until_stop(end), StopReason::HaltRequest);
+    assert!(!a.is_halted());
+    assert_eq!(a.current_tick(), b.current_tick());
+    for r in [32, 0xb00, 0xb02] {
+        assert_eq!(a.reg(0, r), b.read_register(0, r))
+    }
+}
+
+#[test]
+fn rv_hardware_stop() {
+    let l = rsp(
+        mimop_gdb::Session::<_, mimop_gdb::QingKe>::new(mimop_ch32x035::System::default()),
+        &[
+            "qSupported:hwbreak+",
+            "?",
+            "M0,6:010001000290",
+            "Z1,2,2",
+            "c",
+            "p20",
+            "z1,2,2",
+            "D",
+        ],
+    );
+    assert!(l.contains("hwbreak:") && l.contains("$02000000#"), "{l}");
 }

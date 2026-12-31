@@ -46,6 +46,7 @@ pub struct GdbTarget<T> {
     pub tick_batch_size: u64,
     /// GDB breakpoint addr → DebugTarget BreakpointId mapping.
     gdb_breakpoints: HashMap<u32, BreakpointId>,
+    hardware: HashMap<u32, BreakpointId>,
 }
 
 impl<T: GdbDebuggee> GdbTarget<T> {
@@ -55,6 +56,7 @@ impl<T: GdbDebuggee> GdbTarget<T> {
             resume_actions: HashMap::new(),
             tick_batch_size: 1_000_000,
             gdb_breakpoints: HashMap::new(),
+            hardware: HashMap::new(),
         }
     }
 
@@ -137,7 +139,9 @@ impl<T: GdbDebuggee> GdbTarget<T> {
                     } else {
                         core_to_tid(1)
                     };
-                    return if self.gdb_breakpoints.contains_key(addr) {
+                    return if self.hardware.contains_key(addr) {
+                        RunEvent::Stop(MultiThreadStopReason::HwBreak(tid))
+                    } else if self.gdb_breakpoints.contains_key(addr) {
                         RunEvent::Stop(MultiThreadStopReason::SwBreak(tid))
                     } else {
                         Self::firmware_trap(tid)
@@ -408,7 +412,12 @@ impl<T: GdbDebuggee> target::ext::breakpoints::SwBreakpoint for GdbTarget<T> {
         if self.gdb_breakpoints.contains_key(&addr) {
             return Ok(true);
         }
-        if let Some(id) = self.sys.set_breakpoint(addr) {
+        if let Some(id) = self
+            .hardware
+            .get(&addr)
+            .copied()
+            .or_else(|| self.sys.set_breakpoint(addr))
+        {
             self.gdb_breakpoints.insert(addr, id);
             Ok(true)
         } else {
@@ -422,7 +431,9 @@ impl<T: GdbDebuggee> target::ext::breakpoints::SwBreakpoint for GdbTarget<T> {
         _kind: CortexMBreakpointKind,
     ) -> TargetResult<bool, Self> {
         if let Some(id) = self.gdb_breakpoints.remove(&addr) {
-            self.sys.clear_breakpoint(id);
+            if !self.hardware.contains_key(&addr) {
+                self.sys.clear_breakpoint(id);
+            }
             Ok(true)
         } else {
             Ok(false)
@@ -513,15 +524,34 @@ impl<T: GdbDebuggee, C: ConnectionExt> run_blocking::BlockingEventLoop for Event
 }
 
 impl<T: GdbDebuggee> target::ext::breakpoints::HwBreakpoint for GdbTarget<T> {
-    fn add_hw_breakpoint(&mut self, a: u32, k: CortexMBreakpointKind) -> TargetResult<bool, Self> {
-        target::ext::breakpoints::SwBreakpoint::add_sw_breakpoint(self, a, k)
+    fn add_hw_breakpoint(&mut self, a: u32, _k: CortexMBreakpointKind) -> TargetResult<bool, Self> {
+        if self.hardware.contains_key(&a) {
+            return Ok(true);
+        }
+        if let Some(id) = self
+            .gdb_breakpoints
+            .get(&a)
+            .copied()
+            .or_else(|| self.sys.set_breakpoint(a))
+        {
+            self.hardware.insert(a, id);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
     }
     fn remove_hw_breakpoint(
         &mut self,
         a: u32,
-        k: CortexMBreakpointKind,
+        _k: CortexMBreakpointKind,
     ) -> TargetResult<bool, Self> {
-        target::ext::breakpoints::SwBreakpoint::remove_sw_breakpoint(self, a, k)
+        let Some(id) = self.hardware.remove(&a) else {
+            return Ok(false);
+        };
+        if !self.gdb_breakpoints.contains_key(&a) {
+            self.sys.clear_breakpoint(id);
+        }
+        Ok(true)
     }
 }
 impl<T: GdbDebuggee> target::ext::breakpoints::HwWatchpoint for GdbTarget<T> {
