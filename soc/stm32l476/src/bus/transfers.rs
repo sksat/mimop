@@ -364,7 +364,7 @@ impl Stm32l476Bus {
                 self.access_i2c(id, off, lanes, Some(v));
             }
             Target::Usart(id) => {
-                self.usart_events.invalidate(1 << id.index());
+                self.usart_rtc_events.invalidate(1 << id.index());
                 self.dirty.usart(id);
                 let u = &mut self.usart[id.index()];
                 u.write(off, v, lanes, self.now);

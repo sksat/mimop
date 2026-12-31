@@ -16,6 +16,8 @@ impl Stm32l476Bus {
         };
         self.rtc.clock.bind(hz, self.rcc.hclk_hz(), divisor);
         self.rtc.schedule(!self.power.stopped());
+        self.usart_rtc_events
+            .update(self.usart.len(), self.rtc.clock.next);
         self.deadline.set(None);
     }
     pub(super) fn rtc_lines(&self) -> u32 {
@@ -28,6 +30,8 @@ impl Stm32l476Bus {
             self.dirty.exti = true;
         }
         self.rtc.schedule(!self.power.stopped());
+        self.usart_rtc_events
+            .update(self.usart.len(), self.rtc.clock.next);
         self.deadline.set(None);
     }
     pub(super) fn sync_rtc(&mut self) {

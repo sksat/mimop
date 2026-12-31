@@ -60,7 +60,11 @@ impl Domain {
         }
     }
     pub fn schedule(&mut self, shadow: bool) {
-        self.clock.schedule(self.rtc.next_cycles(shadow));
+        if self.clock.hz == 0 {
+            self.clock.next = None;
+        } else {
+            self.clock.schedule(self.rtc.next_cycles(shadow));
+        }
     }
     pub fn lines(&self, alarm: u32, tamper: u32, wake: u32) -> u32 {
         let [a, t, w] = self.rtc.interrupts();

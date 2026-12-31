@@ -145,6 +145,8 @@ impl Stm32g071Bus {
     }
     pub(super) fn update_rtc(&mut self) {
         self.rtc.domain.schedule(true);
+        self.usart_rtc_events
+            .update(self.usart.len(), self.rtc.domain.clock.next);
         self.next_due.set(None);
         let lines = u32::from(self.rtc.masked() != 0) << 19
             | u32::from(self.rtc.tamp_status() & self.rtc.ier != 0) << 21;

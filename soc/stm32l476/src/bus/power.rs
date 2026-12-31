@@ -77,7 +77,7 @@ impl Stm32l476Bus {
         (kernel, self.rcc.gate(en, b) && kernel != 0)
     }
     pub(super) fn bind_serial_clocks(&mut self, refresh: bool) {
-        self.usart_events.invalidate_all();
+        self.usart_rtc_events.invalidate_all();
         for id in UsartId::ALL {
             let listening = self.listening(id);
             let (kernel, enabled) = self.serial_clock(id);

@@ -237,6 +237,8 @@ impl Stm32f103Bus {
         };
         self.rtc.clock.bind(hz, self.rcc.clocks().hclk_hz, div);
         self.rtc.schedule();
+        self.usart_rtc_events
+            .update(self.usart.len(), self.rtc.clock.next);
         self.events_dirty.set(true);
     }
     pub(super) fn sync_rtc(&mut self) {
@@ -247,6 +249,8 @@ impl Stm32f103Bus {
             self.exti.alarm(ALARM, after);
         }
         self.rtc.schedule();
+        self.usart_rtc_events
+            .update(self.usart.len(), self.rtc.clock.next);
         self.events_dirty.set(true);
         self.dirty_lines |= EXTI;
     }
@@ -270,6 +274,8 @@ impl Stm32f103Bus {
             self.rtc.counter(o, write)
         };
         self.rtc.schedule();
+        self.usart_rtc_events
+            .update(self.usart.len(), self.rtc.clock.next);
         result.unwrap_or_else(|reason| {
             self.attention
                 .set_unsupported(format!("unsupported STM32F103 {reason} at {address:#x}"));

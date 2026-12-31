@@ -82,7 +82,7 @@ pub struct Stm32l476Bus {
     #[serde(skip)]
     deadline: Cell<Option<Option<Tick>>>,
     #[serde(skip)]
-    usart_events: Deadlines<4>,
+    usart_rtc_events: Deadlines<5>,
 }
 /// Each host mutation is a sampling boundary, even between CPU instructions.
 pub struct GpioMut<'a> {
@@ -166,7 +166,7 @@ impl Stm32l476Bus {
                     self.dirty.usart(id);
                 }
             }
-            self.usart_events.invalidate(changed);
+            self.usart_rtc_events.invalidate(changed);
         }
     }
 
@@ -211,7 +211,7 @@ impl Stm32l476Bus {
             dirty: Dirty::all(),
             read_generation: 0,
             deadline: Cell::new(None),
-            usart_events: Default::default(),
+            usart_rtc_events: Default::default(),
         };
         bus.adc.set_clock(false, bus.now);
         bus.refresh_serial();
@@ -297,7 +297,7 @@ impl Stm32l476Bus {
     }
     pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
         self.deadline.set(None);
-        self.usart_events.invalidate(1 << id.index());
+        self.usart_rtc_events.invalidate(1 << id.index());
         self.dirty.usart(id);
         let u = &mut self.usart[id.index()];
         u.sync(self.now);
@@ -320,12 +320,17 @@ impl Stm32l476Bus {
             self.deadline.set(Some(next));
             return next;
         }
-        self.usart_events.refresh(|i| self.usart[i].next_event());
+        self.usart_rtc_events.refresh(|i| {
+            if i == self.usart.len() {
+                self.rtc.clock.next
+            } else {
+                self.usart[i].next_event()
+            }
+        });
         let deadline = self
             .rcc
             .next_event()
             .into_iter()
-            .chain(self.rtc.clock.next)
             .chain(self.programmer.deadline())
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.usb.due)
@@ -334,7 +339,7 @@ impl Stm32l476Bus {
             .chain(self.adc.next_event())
             .chain(self.dma_deadline())
             .chain(self.timer_deadline())
-            .chain(self.usart_events.next())
+            .chain(self.usart_rtc_events.next())
             .chain(self.links.deadline())
             .min();
         self.deadline.set(Some(deadline));
@@ -393,10 +398,10 @@ impl Stm32l476Bus {
             }
             self.sync_watchdogs(t);
             self.pwr.sync(t);
-            if self.usart_events.next() == Some(t) {
+            if self.usart_rtc_events.next() == Some(t) {
                 for (i, u) in self.usart.iter_mut().enumerate() {
-                    if self.usart_events.at(i) == Some(t) {
-                        self.usart_events.invalidate(1 << i);
+                    if self.usart_rtc_events.at(i) == Some(t) {
+                        self.usart_rtc_events.invalidate(1 << i);
                         self.dirty.usart(u.id());
                         u.sync(t);
                     }
@@ -582,7 +587,7 @@ impl Stm32l476Bus {
         self.rcc.write(off, v, lanes);
         if off == BDCR && self.rcc.read(BDCR) & 65536 != 0 {
             let old = self.rtc_lines();
-            self.rtc = Default::default();
+            *self.rtc = Default::default();
             self.rtc.advance(self.now, true);
             self.update_rtc(old);
         }
@@ -720,6 +725,8 @@ impl RestoreState for Stm32l476Bus {
     }
     fn rebuild_caches(&mut self) {
         self.rtc.schedule(!self.power.stopped());
+        self.usart_rtc_events
+            .update(self.usart.len(), self.rtc.clock.next);
         self.invalidate_lines();
         self.deadline.set(None);
         for t in &mut self.tim {

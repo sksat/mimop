@@ -125,7 +125,7 @@ pub struct Stm32g071Bus {
     #[serde(skip)]
     tim_events: mimop_stm32_common::boundary::Deadlines<9>,
     #[serde(skip)]
-    usart_events: mimop_stm32_common::boundary::Deadlines<3>,
+    usart_rtc_events: mimop_stm32_common::boundary::Deadlines<4>,
     #[serde(skip)]
     irq_dirty: u16,
     #[serde(skip)]
@@ -188,7 +188,7 @@ impl Stm32g071Bus {
         if changed != 0 {
             self.next_due.set(None);
             self.irq_dirty |= changed << 10;
-            self.usart_events.invalidate(changed);
+            self.usart_rtc_events.invalidate(changed);
         }
     }
 
@@ -386,7 +386,7 @@ impl Stm32g071Bus {
             next_due: std::cell::Cell::new(None),
             pad_dirty: true,
             tim_events: Default::default(),
-            usart_events: Default::default(),
+            usart_rtc_events: Default::default(),
             irq_dirty: u16::MAX,
             irq_levels: 0,
         };
@@ -409,7 +409,7 @@ impl Stm32g071Bus {
     }
     pub(crate) fn invalidate_event_cache(&mut self) {
         self.tim_events.invalidate_all();
-        self.usart_events.invalidate_all();
+        self.usart_rtc_events.invalidate_all();
         self.irq_dirty = u16::MAX;
         self.next_due.set(None);
     }
@@ -693,7 +693,7 @@ impl Stm32g071Bus {
         let mut serial_changed = false;
         for i in 0..self.usart.len() {
             if self.usart[i].sync_with_events(now)
-                || self.usart_events.at(i).is_some_and(|t| t <= now)
+                || self.usart_rtc_events.at(i).is_some_and(|t| t <= now)
             {
                 self.invalidate_usart(i);
                 serial_changed = true;
@@ -892,13 +892,18 @@ impl Stm32g071Bus {
                 t.output_deadline(&[true; 4]),
             )
         });
-        self.usart_events.refresh(|i| self.usart[i].next_event());
+        self.usart_rtc_events.refresh(|i| {
+            if i == self.usart.len() {
+                self.rtc.domain.clock.next
+            } else {
+                self.usart[i].next_event()
+            }
+        });
         let next = self
-            .usart_events
+            .usart_rtc_events
             .next()
             .into_iter()
             .chain(self.tim_events.next())
-            .chain(self.rtc.domain.clock.next)
             .chain(self.programmer.deadline())
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.wwdg.deadline().map(Tick))
@@ -967,7 +972,7 @@ impl Stm32g071Bus {
         self.irq_dirty |= if i == 0 { 3 } else { 2 << i };
     }
     fn invalidate_usart(&mut self, i: usize) {
-        self.usart_events.invalidate(1 << i);
+        self.usart_rtc_events.invalidate(1 << i);
         self.irq_dirty |= 1 << (10 + i);
     }
     fn timer_irq(&self, i: usize) -> bool {
@@ -1052,12 +1057,6 @@ impl Stm32g071Bus {
         if address.wrapping_sub(WWDG) < 12 {
             return Some(Target::Wwdg(address - WWDG));
         }
-        if matches!(address & !1023, 0x4000_2800 | 0x4000_b000) {
-            return Some(Target::Rtc);
-        }
-        if address & !1023 == 0x4002_3000 {
-            return Some(Target::Crc);
-        }
         const IWDG: u32 = 0x4000_3000;
         if address.wrapping_sub(IWDG) < 20 {
             return Some(Target::Iwdg(address - IWDG));
@@ -1132,6 +1131,12 @@ impl Stm32g071Bus {
         }
         if let Some(o) = range(m::DBGMCU_BASE, 0x10) {
             return Some(Target::Dbg(o));
+        }
+        if matches!(address & !1023, 0x4000_2800 | 0x4000_b000) {
+            return Some(Target::Rtc);
+        }
+        if address & !1023 == 0x4002_3000 {
+            return Some(Target::Crc);
         }
         for &(name, base) in m::UNIMPLEMENTED {
             if range(base, 0x400).is_some() {
@@ -1387,7 +1392,7 @@ impl Stm32g071Bus {
                 self.sync_rtc();
                 self.rcc.write(o & !3, shifted, lanes);
                 if o & !3 == rcc::reg::BDCR && self.rcc.read(rcc::reg::BDCR) & 65536 != 0 {
-                    self.rtc = Default::default();
+                    *self.rtc = Default::default();
                     self.rtc.domain.advance(self.tick, true);
                 }
                 self.bind_rtc();

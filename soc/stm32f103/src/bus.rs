@@ -127,7 +127,7 @@ pub struct Stm32f103Bus {
     #[serde(skip)]
     tim_events: Deadlines<4>,
     #[serde(skip)]
-    usart_events: Deadlines<3>,
+    usart_rtc_events: Deadlines<4>,
     #[serde(skip)]
     gates: u32,
     #[serde(skip)]
@@ -198,8 +198,7 @@ impl Drop for GpioMut<'_> {
 impl RccGuard<'_> {
     /// Write RCC register lanes and apply clock and reset effects immediately.
     pub fn write(&mut self, offset: u32, value: u32, lanes: u32) {
-        self.bus.rcc.write(offset, value, lanes);
-        self.bus.refresh_rcc();
+        self.bus.write_rcc(offset, value, lanes);
     }
 }
 
@@ -245,7 +244,7 @@ impl Stm32f103Bus {
             timer_due: Cell::new(None),
             timers_dirty: Cell::new(true),
             tim_events: Default::default(),
-            usart_events: Default::default(),
+            usart_rtc_events: Default::default(),
             gates: 0,
             watchdog_idle: false,
             captures: Default::default(),
@@ -437,16 +436,21 @@ impl Stm32f103Bus {
         if self.timers_dirty.replace(false) {
             self.timer_due.set(self.timer_deadline());
         }
-        self.usart_events.refresh(|i| self.usart[i].next_event());
+        self.usart_rtc_events.refresh(|i| {
+            if i == self.usart.len() {
+                self.rtc.clock.next
+            } else {
+                self.usart[i].next_event()
+            }
+        });
         let next = self
-            .usart_events
+            .usart_rtc_events
             .next()
             .into_iter()
             .chain(self.devices.events.next())
             .chain(self.timer_due.get())
             .chain(self.adc.iter().filter_map(Adc::next_event))
             .chain(self.dma_due)
-            .chain(self.rtc.clock.next)
             .chain(self.flash_if.deadline())
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.usb.due)
@@ -517,10 +521,10 @@ impl Stm32f103Bus {
             if self.timer_due.get() == Some(due) {
                 self.service_timers();
             }
-            let serial = self.usart_events.next() == Some(due);
+            let serial = self.usart_rtc_events.next() == Some(due);
             if serial {
                 for i in 0..self.usart.len() {
-                    if self.usart_events.at(i) == Some(due) {
+                    if self.usart_rtc_events.at(i) == Some(due) {
                         self.invalidate_usart(i);
                         self.usart[i].sync(due);
                     }
@@ -956,7 +960,7 @@ impl Stm32f103Bus {
     fn invalidate_usart(&mut self, i: usize) {
         self.events_dirty.set(true);
         self.dirty_lines |= 1 << (5 + i);
-        self.usart_events.invalidate(1 << i);
+        self.usart_rtc_events.invalidate(1 << i);
     }
     pub fn usart_mut(&mut self, id: UsartId) -> &mut Usart {
         self.invalidate_usart(id.index());
@@ -966,6 +970,21 @@ impl Stm32f103Bus {
     /// Inspect RCC.
     pub fn rcc(&self) -> &Rcc {
         &self.rcc
+    }
+
+    fn write_rcc(&mut self, offset: u32, value: u32, lanes: u32) {
+        if offset == rcc::reg::BDCR && self.pwr.read(0) & 256 == 0 {
+            return;
+        }
+        self.sync_rtc();
+        self.rcc.write(offset, value, lanes);
+        if offset == rcc::reg::BDCR && self.rcc.read(rcc::reg::BDCR) & 65536 != 0 {
+            *self.rtc = Default::default();
+            self.sync_rtc();
+        }
+        self.bind_rtc();
+        self.sync_watchdogs(self.now);
+        self.refresh_rcc();
     }
 
     /// Mutably access RCC; reset and APB clock effects apply when the guard is dropped.
@@ -1001,12 +1020,6 @@ impl Stm32f103Bus {
         const WWDG: u32 = 0x4000_2c00;
         if address.wrapping_sub(WWDG) < 12 {
             return Some(Target::Wwdg(address - WWDG));
-        }
-        if matches!(address & !1023, 0x4000_2800 | 0x4000_6c00) {
-            return Some(Target::Rtc);
-        }
-        if address & !1023 == 0x4002_3000 {
-            return Some(Target::Crc);
         }
         const IWDG: u32 = 0x4000_3000;
         if address.wrapping_sub(IWDG) < 16 {
@@ -1057,6 +1070,12 @@ impl Stm32f103Bus {
         if (m::DBGMCU_BASE..m::DBGMCU_BASE + 8).contains(&address) {
             return Some(Target::Dbg(address - m::DBGMCU_BASE));
         }
+        if matches!(address & !1023, 0x4000_2800 | 0x4000_6c00) {
+            return Some(Target::Rtc);
+        }
+        if address & !1023 == 0x4002_3000 {
+            return Some(Target::Crc);
+        }
         None
     }
 
@@ -1082,7 +1101,7 @@ impl Stm32f103Bus {
             }
         }
         self.watchdog_idle = false;
-        self.usart_events.invalidate_all();
+        self.usart_rtc_events.invalidate_all();
     }
     fn enabled(&self, target: Target) -> bool {
         match target {
@@ -1293,18 +1312,7 @@ impl Stm32f103Bus {
         let value = value << ((address & 3) * 8);
         match target {
             Target::Rcc(o) => {
-                if o & !3 == rcc::reg::BDCR && self.pwr.read(0) & 256 == 0 {
-                    return Ok(());
-                }
-                self.sync_rtc();
-                self.rcc.write(o & !3, value, lanes);
-                if o & !3 == rcc::reg::BDCR && self.rcc.read(rcc::reg::BDCR) & 65536 != 0 {
-                    self.rtc = Default::default();
-                    self.sync_rtc();
-                }
-                self.bind_rtc();
-                self.sync_watchdogs(self.now);
-                self.refresh_rcc();
+                self.write_rcc(o & !3, value, lanes);
                 self.schedule_usb();
                 if matches!(o & !3, rcc::reg::CR | rcc::reg::CFGR) {
                     self.check_limits();
@@ -1563,6 +1571,8 @@ impl mimop::state::RestoreState for Stm32f103Bus {
     }
     fn rebuild_caches(&mut self) {
         self.rtc.schedule();
+        self.usart_rtc_events
+            .update(self.usart.len(), self.rtc.clock.next);
         self.rebuild_gates();
         self.usb.host.rebuild_caches();
         self.schedule_usb();
