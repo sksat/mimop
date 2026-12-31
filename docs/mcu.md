@@ -770,7 +770,7 @@ because the bootloader and UF2 files are not supported.
 | PPI between the emulated peripherals | ✅ | |
 | RTC, TIMER | ✅ | |
 | Clock, power, FICR and UICR | 🟡 | Shared virtual chip identity. No access protection or regulator effects |
-| System OFF with reset, GPIO and USB wake, selective RAM retention | 🟡 | LPCOMP and NFC wake. RAM power switching in System ON |
+| System OFF with reset, GPIO, LPCOMP and USB wake, selective RAM retention | 🟡 | NFC wake. RAM power switching in System ON |
 | GDB and LLDB | ✅ | Software watchpoints only |
 | probe-rs | 🟡 | Unlocked CTRL-AP only. No access protection, CTRL-AP mass erase or trace |
 | UART0, UARTE0/1 with paced RX and TX pin timing | ✅ | |
@@ -789,7 +789,8 @@ because the bootloader and UF2 files are not supported.
 | Radio, and the CCM and AAR accelerators it uses | ❌ | |
 | EGU0–5 | ✅ | |
 | QDEC with debounce and LED output | ✅ | |
-| ECB, QSPI, PDM, COMP and LPCOMP, NFC, CryptoCell | ❌ | |
+| COMP and LPCOMP | ✅ | |
+| ECB, QSPI, PDM, NFC, CryptoCell | ❌ | |
 
 Link an ELF for 1 MiB of flash at address 0 and 256 KiB of RAM at `0x20000000`, without
 SoftDevice or a bootloader.

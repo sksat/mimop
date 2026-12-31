@@ -65,6 +65,9 @@ impl Power {
     }
 }
 impl Bus {
+    pub(super) fn off_mode(&self) -> bool {
+        matches!(self.power.state, State::Off | State::Emulated)
+    }
     pub fn powered_down(&self) -> bool {
         self.power.state == State::Off
     }
@@ -96,7 +99,7 @@ impl Bus {
         self.reset();
         self.resetreas |= 1;
     }
-    pub fn power_transition(&mut self, debug: bool) -> bool {
+    pub fn power_transition(&mut self, debug: bool, tick: u64) -> bool {
         if self.power.state == State::On {
             return false;
         }
@@ -104,7 +107,11 @@ impl Bus {
             if debug {
                 self.power.state = State::Emulated;
             } else {
+                let lp = (self.comp.enable == 1).then(|| std::mem::take(&mut self.comp));
                 self.retained_reset(0, true);
+                if let Some(c) = lp {
+                    self.comp = c;
+                }
                 self.power.state = State::Off;
                 let (small, large) = self.ram.split_at_mut(65536);
                 for (i, section) in small.as_chunks_mut::<4096>().0.iter_mut().enumerate() {
@@ -120,6 +127,7 @@ impl Bus {
             }
         }
         let reason = (u32::from(self.detect != 0) << 16)
+            | (u32::from(self.analog_wake.is_some_and(|due| due <= tick)) << 17)
             | (u32::from(self.power.vbus_edge) << 20)
             | (u32::from(debug && self.powered_down()) << 18);
         if reason == 0 {

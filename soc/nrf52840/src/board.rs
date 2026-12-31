@@ -280,6 +280,8 @@ impl<W: Wiring> BoardInput for Board<W> {
         }
         self.system.bus.analog[channel as usize] =
             Some((volts.clamp(0., 3.3) * 1000.).round() as u32);
+        self.system.bus.analog_changed();
+        self.system.sync();
         Ok(())
     }
     fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), InputError> {
@@ -615,6 +617,31 @@ mod target_replay {
     }
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(8))]
+        // PS v1.1 §§5.3.3, 6.12, 6.12.4.
+        #[test]
+        fn analog_wake_replay(delay in 1..320u64){
+            use mimop::board_io::BoardInput;
+            let mut a=Board::<TestBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.load_flash(0,&[0xfe,0xe7]);
+            for (o,v) in [(0x508,3),(0x520,1),(0x500,1),(0,1)]{
+                bus.write32(&(),0x40013000+o,v).unwrap();
+            }
+            a.run_until(Tick(8960));
+            a.system.bus.write32(&(),0x40000500,1).unwrap();
+            a.system.sync();
+            a.set_adc_voltage(0,2.0).unwrap();
+            a.run_until(Tick(8960+delay));
+            prop_assert_eq!(a.system.bus.read32(&(),0x40000400).unwrap(),0);
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick()<Tick(9280) {assert!(a.step_one())}
+            b.run_until(Tick(9280));
+            prop_assert!(save(&a)==save(&b));
+            prop_assert_eq!(b.system.bus.read32(&(),0x40000400).unwrap(),1<<17);
+            prop_assert_eq!(b.system.bus.read32(&(),0x40013500).unwrap(),0);
+        }
         // PS v1.1 §6.18.3.
         #[test]
         fn encoder_replay(cut in 65..8000u64, phase in 0..4u64){

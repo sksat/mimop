@@ -670,7 +670,7 @@ fn retained_reset_sources_and_pending_detect() {
     assert_eq!(b.read32(&(), c + 0x51c).unwrap(), 255);
     writes(&mut b, 0x50000000, &[(0x700, 3 << 16)]);
     writes(&mut b, c, &[(0x500, 1)]);
-    assert!(b.power_transition(false));
+    assert!(b.power_transition(false, 0));
     assert_eq!(b.read32(&(), c + 0x400).unwrap(), 0x10004);
     writes(&mut b, c, &[(0x400, 4)]);
     b.pin_reset();
@@ -678,8 +678,8 @@ fn retained_reset_sources_and_pending_detect() {
     assert_eq!(b.read32(&(), c + 0x51c).unwrap(), 0);
     assert_eq!(b.read32(&(), c + 0x900).unwrap(), 0xffff);
     writes(&mut b, c, &[(0x500, 1)]);
-    assert!(!b.power_transition(false));
-    assert!(b.power_transition(true));
+    assert!(!b.power_transition(false, 0));
+    assert!(b.power_transition(true, 0));
     assert_eq!(b.read32(&(), c + 0x400).unwrap(), 0x50001);
     assert!(b.write32(&(), c + 0x908, 1).is_err());
 }
@@ -989,4 +989,58 @@ fn qdec_led_and_debounce() {
     b.set_now(Tick(4 * 8192));
     assert_eq!(b.read32(&(), q + 0x514).unwrap(), 1);
     assert_ne!(b.pads & 8192, 0);
+}
+
+// PS v1.1 §§6.5.1–3, 6.12.1. COMP and LPCOMP share one IRQ and one analog front end.
+#[test]
+fn comparator_ladder_crossings_and_sample_latch() {
+    let mut b = Bus::default();
+    let c = 0x40013000;
+    let mut nvic = mimop_cortex_m::v7m::nvic::Nvic::new();
+    b.analog[0] = Some(500);
+    writes(
+        &mut b,
+        c,
+        &[
+            (0x508, 0),
+            (0x530, 31 | (47 << 8)),
+            (0x304, 4),
+            (0x500, 2),
+            (0, 1),
+        ],
+    );
+    next(&mut b);
+    assert_eq!(b.read32(&(), c + 0x100).unwrap(), 1);
+    b.analog[0] = Some(800);
+    b.analog_changed();
+    assert_eq!(b.read32(&(), c + 0x10c).unwrap(), 0);
+    b.analog[0] = Some(1000);
+    b.analog_changed();
+    b.sample(&mut nvic);
+    assert!(nvic.line_level(19));
+    assert_eq!(b.read32(&(), c + 0x10c).unwrap(), 1);
+    assert_eq!(b.read32(&(), c + 0x400).unwrap(), 0);
+    writes(&mut b, c, &[(8, 1)]);
+    assert_eq!(b.read32(&(), c + 0x400).unwrap(), 1);
+    b.analog[0] = Some(700);
+    b.analog_changed();
+    assert_eq!(b.read32(&(), c + 0x104).unwrap(), 0);
+    b.analog[0] = Some(590);
+    b.analog_changed();
+    assert_eq!(b.read32(&(), c + 0x104).unwrap(), 1);
+    writes(
+        &mut b,
+        c,
+        &[
+            (4, 1),
+            (0x500, 0),
+            (0x534, 256),
+            (0x50c, 1),
+            (0x200, 1),
+            (0x500, 2),
+            (0, 1),
+        ],
+    );
+    next(&mut b);
+    assert_eq!(b.read32(&(), c + 0x400).unwrap(), 1);
 }

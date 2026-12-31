@@ -43,6 +43,7 @@ fn layout(base: u32) -> Option<(usize, u32, u32)> {
         0x40014000..=0x40019000 => {
             Some((17 + ((base - 0x40014000) >> 12) as usize, 0xffff, 0xffff))
         }
+        COMP => Some((24, 7, 15)),
         QDEC => Some((23, 31, 31)),
         ADC => Some((6, 15, 0x3fffff)),
         TEMP => Some((13, 3, 1)),
@@ -69,10 +70,11 @@ impl Bus {
             7..=10 => &mut self.pwm[i - 7].signal,
             17..=22 => &mut self.egu[i - 17],
             23 => &mut self.qdec.signal,
+            24 => &mut self.comp.signal,
             _ => unreachable!(),
         }
     }
-    fn finish_device(&mut self, i: usize, base: u32) {
+    pub(super) fn finish_device(&mut self, i: usize, base: u32) {
         let pulses = std::mem::take(&mut self.signal(i).pulses);
         events::emit(&mut self.events, base + 0x100, pulses);
         self.irq_dirty |= 1 << i;
@@ -86,6 +88,10 @@ impl Bus {
     }
     pub(super) fn device(&mut self, base: u32, o: u32, w: Option<u32>) -> Option<u32> {
         let (i, _, mask) = layout(base)?;
+        if w == Some(1) && o == 0 && matches!(base, ADC | COMP) && self.adc.uses(self.comp.pins()) {
+            self.failure = Some("SAADC and comparator share an analog input".into());
+            return None;
+        }
         let result = if (0x100..0x180).contains(&o) || matches!(o, 0x300 | 0x304 | 0x308) {
             self.signal(i).access(o, w, mask)
         } else {
@@ -96,6 +102,7 @@ impl Bus {
                     }
                     Some(0)
                 }
+                COMP => self.comp.access(self.now, o, w),
                 QDEC => self.qdec.access(self.now, self.pads, o, w),
                 ADC => self.adc.access(self.now, o, w),
                 TEMP => self.temp.access(self.now, o, w),
@@ -135,6 +142,10 @@ impl Bus {
         result
     }
     pub(super) fn devices_advance(&mut self, now: u64) {
+        if self.comp.signal.due == Some(now) {
+            self.comp.startup(&self.analog);
+            self.finish_device(24, COMP);
+        }
         if self.qdec.signal.due == Some(now) {
             self.qdec.advance(now, self.pads);
             self.finish_device(23, QDEC);

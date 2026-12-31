@@ -153,3 +153,15 @@ fn encoder_turn() {
         led(&mut b, 110_000 + i as u64 * 10_000, i == 3);
     }
 }
+
+// PS v1.1 §§6.12 and 6.5.2.
+#[test]
+fn comparator_wake() {
+    let Some(mut b) = boot("firmware-hal", "compare") else {
+        return;
+    };
+    b.set_adc_voltage(0, 1.0).unwrap();
+    led(&mut b, 100_000, false);
+    b.set_adc_voltage(0, 2.5).unwrap();
+    led(&mut b, 200_000, true);
+}

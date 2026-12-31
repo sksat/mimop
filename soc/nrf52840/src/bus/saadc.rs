@@ -53,6 +53,15 @@ impl Default for Saadc {
     }
 }
 impl Saadc {
+    pub fn uses(&self, pins: u32) -> bool {
+        self.enabled != 0
+            && self.channels.iter().any(|c| {
+                c[0] != 0
+                    && c[..2]
+                        .iter()
+                        .any(|&p| (1..=8).contains(&p) && pins & (1 << (p - 1)) != 0)
+            })
+    }
     pub fn valid(&self) -> bool {
         self.channel < 8
             && self.signal.valid(0x3fffff)

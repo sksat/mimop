@@ -14,6 +14,8 @@ mod pwm;
 use pwm::PWM;
 mod devices;
 use mimop::usb::link::{Controller, Link};
+mod comparator;
+use comparator::COMP;
 mod qdec;
 mod saadc;
 use devices::{ADC, Signal};
@@ -78,6 +80,8 @@ pub struct Bus {
     temp: temp::Temp,
     egu: [Signal; 6],
     qdec: qdec::Qdec,
+    comp: comparator::Comparator,
+    pub analog_wake: Option<u64>,
     rng: rng::Rng,
     wdt: wdt::Watchdog,
     resetreas: u32,
@@ -128,6 +132,8 @@ impl Default for Bus {
             temp: Default::default(),
             egu: Default::default(),
             qdec: Default::default(),
+            comp: Default::default(),
+            analog_wake: None,
             rng: Default::default(),
             wdt: Default::default(),
             resetreas: 0,
@@ -177,6 +183,7 @@ impl Bus {
             self.rng.signal.due,
             self.temp.signal.due,
             self.qdec.signal.due,
+            self.comp.signal.due,
         ]
         .into_iter()
         .chain(self.pwm.iter().map(|p| p.signal.due))
@@ -247,6 +254,7 @@ impl Bus {
                 16 => nvic.set_line(39, self.usb.device.events.irq()),
                 17..=22 => nvic.set_line(i + 3, self.egu[i - 17].events.irq()),
                 23 => nvic.set_line(18, self.qdec.signal.events.irq()),
+                24 => nvic.set_line(19, self.comp.signal.events.irq()),
                 _ => unreachable!(),
             }
         }
@@ -275,7 +283,7 @@ impl Bus {
         }
         match base {
             0x40014000..=0x40019000 => return self.device(base, o, w),
-            ADC | WDT | RNG | TEMP | QDEC => return self.device(base, o, w),
+            ADC | WDT | RNG | TEMP | QDEC | COMP => return self.device(base, o, w),
             PPI => {
                 if let (Some(addr), Some(task)) = (w, Ppi::endpoints(o))
                     && !events::valid(addr, task)
@@ -293,6 +301,14 @@ impl Bus {
                     self.resetreas &= !v;
                 }
                 return Some(self.resetreas);
+            }
+            CLOCK_POWER
+                if o == 0x500
+                    && w == Some(1)
+                    && self.comp.enable == 1
+                    && self.comp.signal.due.is_some() =>
+            {
+                return None;
             }
             CLOCK_POWER if matches!(o, 0x500 | 0x51c | 0x520 | 0x900..=0x988) => {
                 return self.power.access(o, w);
@@ -515,6 +531,10 @@ impl Bus {
             && self.adc.valid()
             && self.temp.valid()
             && self.qdec.valid()
+            && self.comp.valid()
+            && self
+                .analog_wake
+                .is_none_or(|due| due > tick && self.off_mode())
             && self.egu.iter().all(|s| s.valid(0xffff) && s.due.is_none())
             && self.rng.valid()
             && self.wdt.valid()

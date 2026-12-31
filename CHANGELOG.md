@@ -26,7 +26,8 @@ All crates in the workspace share one version and are released together.
   Flash programming stalls flash execution and buffers one further word.
   PWM supports live mode and divider changes at counter boundaries while counting up.
   SAADC supports input bias and timed oversampling. Added factory calibration data and
-  reset pin mapping. EGU0–5 and QDEC support interrupts and PPI.
+  reset pin mapping. EGU0–5, QDEC, COMP and LPCOMP support interrupts and PPI.
+  LPCOMP can also wake the chip from System OFF.
   Saved states now use schema 6.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
   sources, and asynchronous Timer2 with `--timer2-clock`. TWI masters arbitrate

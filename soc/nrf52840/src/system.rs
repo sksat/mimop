@@ -63,7 +63,7 @@ impl System {
         self.sync_mode(false)
     }
     fn sync_mode(&mut self, debug: bool) {
-        if self.bus.power_transition(debug) {
+        if self.bus.power_transition(debug, self.tick.0) {
             self.boot();
         }
         self.bus.set_now(self.tick);
@@ -88,7 +88,7 @@ impl System {
     }
     pub fn idle_deadline(&self) -> Option<u64> {
         if self.bus.powered_down() || self.bus.reset_held() {
-            return Some(u64::MAX);
+            return Some(self.bus.analog_wake.unwrap_or(u64::MAX));
         }
         if self.sleep.clone().wake(&self.cpu, &self.scs) {
             return None;
@@ -128,7 +128,7 @@ impl System {
             if DEBUG {
                 self.sync_mode(true)
             } else {
-                self.tick = end;
+                self.tick = end.min(Tick(self.bus.analog_wake.unwrap_or(u64::MAX)));
                 return Ok(());
             }
         }
@@ -142,6 +142,7 @@ impl System {
             .next_event()
             .unwrap_or(end)
             .min(end)
+            .min(Tick(self.bus.analog_wake.unwrap_or(u64::MAX)))
             .min(Tick(self.scs.systick_deadline()));
         if !awake || (self.bus.flash_busy() && self.cpu.pc() < Bus::FLASH_SIZE) {
             self.tick = until;
