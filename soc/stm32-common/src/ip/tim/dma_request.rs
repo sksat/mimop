@@ -14,6 +14,11 @@ pub const CC3: u8 = 8;
 /// Capture/compare channel 4 request mask.
 pub const CC4: u8 = 16;
 
+/// Commutation request.
+pub const COM: u8 = 32;
+/// Trigger request.
+pub const TRIG: u8 = 64;
+const CONTROL: u32 = (COM | TRIG) as u32;
 const UPDATE: u32 = UP as u32;
 const COMPARE: u32 = (CC1 | CC2 | CC3 | CC4) as u32;
 
@@ -29,14 +34,14 @@ impl<I: TimInstance> Tim<I> {
     /// Enabled UDE and CC1DE..CC4DE requests in UIF and CCxIF positions.
     /// Writes store masked values, so the scheduler path skips the capability lookup.
     pub fn dma_requests(&self) -> u32 {
-        (self.get(DIER) >> UDE_SHIFT) & (UPDATE | COMPARE)
+        (self.get(DIER) >> UDE_SHIFT) & (UPDATE | COMPARE | CONTROL)
     }
 
     /// Events needed by the scheduler. CR2.CCDS moves CCx requests to update (RM0351).
     pub fn dma_events(&self) -> u32 {
         let mask = self.dma_requests();
-        if mask != 0 && self.get(CR2) & CCDS != 0 {
-            UPDATE
+        if mask & COMPARE != 0 && self.get(CR2) & CCDS != 0 {
+            UPDATE | (mask & CONTROL)
         } else {
             mask
         }
@@ -51,7 +56,7 @@ impl<I: TimInstance> Tim<I> {
         } else {
             0
         };
-        (mask & self.dma_requests()) as u8
+        ((mask | (flags & CONTROL)) & self.dma_requests()) as u8
     }
 
     /// UDIS and URS suppress software update requests but leave CCxG unaffected (RM0351).
@@ -63,7 +68,7 @@ impl<I: TimInstance> Tim<I> {
         } else {
             COMPARE
         };
-        self.dma_pulses(written & flags)
+        self.dma_pulses(written & self.mask(EGR) & (flags | CONTROL))
     }
 }
 
@@ -133,10 +138,13 @@ impl<const N: usize> TimDmaRequests<N> {
         level: bool,
         now: Tick,
     ) -> u8 {
+        let saved = t.get(SR);
+        let transient = CONTROL | UPDATE | (u32::from(t.compare_mask) << 1);
+        t.set(SR, saved & !transient);
         let captured = t.capture_events(source, level, now);
-        if captured != 0 {
-            self.latch(i, t.dma_pulses(u32::from(captured) << 1));
-        }
+        let flags = (t.get(SR) & transient) | (u32::from(captured) << 1);
+        t.set(SR, t.get(SR) | saved);
+        self.latch(i, t.dma_pulses(flags));
         captured
     }
 
@@ -154,7 +162,9 @@ impl<const N: usize> TimDmaRequests<N> {
         self.0.iter().zip(ids).all(|(&r, id)| {
             r == 0
                 || (id.dma_supported()
-                    && u32::from(r) & !((id.capabilities().dier >> 8) & (UPDATE | COMPARE)) == 0)
+                    && u32::from(r)
+                        & !((id.capabilities().dier >> 8) & (UPDATE | COMPARE | CONTROL))
+                        == 0)
         })
     }
 
@@ -185,7 +195,9 @@ impl<const N: usize> TimDmaRequests<N> {
 
     /// Saved pulses may only identify update and capture/compare sources.
     pub fn is_valid(&self) -> bool {
-        self.0.iter().all(|r| r & !((UPDATE | COMPARE) as u8) == 0)
+        self.0
+            .iter()
+            .all(|r| r & !((UPDATE | COMPARE | CONTROL) as u8) == 0)
     }
 }
 

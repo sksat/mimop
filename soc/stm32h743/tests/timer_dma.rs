@@ -35,12 +35,7 @@ fn setup(capture: bool, par: u32) -> System {
 }
 #[test]
 fn unsupported_sources() {
-    for (t, bit) in [
-        (0x40010000, 8192),
-        (0x40001800, 256),
-        (0x40001c00, 256),
-        (0x40002000, 256),
-    ] {
+    for (t, bit) in [(0x40001800, 256), (0x40001c00, 256), (0x40002000, 256)] {
         let mut s = setup(false, 0x40000034);
         s.cpu_write32(t + 12, bit).unwrap();
         s.step_one();
@@ -82,15 +77,18 @@ fn basic_timer_pulses_both_controllers_once() {
 }
 
 #[test]
-fn live_mux_change_to_trigger_halts() {
-    let mut s = setup(false, 0x40000034);
-    s.cpu_write32(0x40020800, 28).unwrap();
-    s.step_one();
-    assert!(
-        s.halt_reason()
-            .unwrap()
-            .contains("unsupported: TIM DMA request")
-    );
+fn live_mux_change_to_trigger_and_commutation() {
+    // RM0433 DMAMUX1 request mapping, TIM1_DIER and TIM1_EGR.
+    for (request, event) in [(16, 64), (17, 32)] {
+        let mut s = setup(false, 0x40000034);
+        s.cpu_write32(0x40020800, request).unwrap();
+        s.cpu_write32(0x4001000c, event << 8).unwrap();
+        for n in 1..=2 {
+            s.cpu_write32(0x40010014, event).unwrap();
+            s.run_until(mimop::time::Tick(n));
+            assert_eq!(s.cpu_read32(UP + 4), Ok(3 - n as u32));
+        }
+    }
 }
 
 #[test]

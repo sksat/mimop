@@ -23,6 +23,7 @@ impl Request {
         }
     }
 }
+use mimop_stm32_common::ip::tim::dma_request::{COM, TRIG};
 pub const UP: u8 = 1;
 const CC1: u8 = 1 << 1;
 const CC2: u8 = 1 << 2;
@@ -59,14 +60,14 @@ pub fn request(controller: usize, channel: usize, selection: u8) -> Option<Reque
         // The engine emits update and capture/compare pulses only, not TRIG or COM.
         (1, 2, 7) => Timer(One, CC1),
         (1, 3, 7) => Timer(One, CC2),
-        (1, 4, 7) => Timer(One, CC4),
+        (1, 4, 7) => Timer(One, CC4 | TRIG | COM),
         (1, 6, 7) => Timer(One, UP),
         (1, 7, 7) => Timer(One, CC3),
-        (1, 5, 7) => Timer(Fifteen, CC1 | UP),
+        (1, 5, 7) => Timer(Fifteen, CC1 | UP | TRIG | COM),
         (1, 3 | 6, 4) => Timer(Sixteen, CC1 | UP),
         (1, 1 | 7, 5) => Timer(Seventeen, CC1 | UP),
         (2, 1, 7) => Timer(Eight, CC3 | UP),
-        (2, 2, 7) => Timer(Eight, CC4),
+        (2, 2, 7) => Timer(Eight, CC4 | TRIG | COM),
         (2, 6, 7) => Timer(Eight, CC1),
         (2, 7, 7) => Timer(Eight, CC2),
         (1, 1, 4) => Timer(Two, CC3),
@@ -75,12 +76,12 @@ pub fn request(controller: usize, channel: usize, selection: u8) -> Option<Reque
         (1, 7, 4) => Timer(Two, CC2 | CC4),
         (1, 2, 5) => Timer(Three, CC3),
         (1, 3, 5) => Timer(Three, CC4 | UP),
-        (1, 6, 5) => Timer(Three, CC1),
+        (1, 6, 5) => Timer(Three, CC1 | TRIG),
         (1, 1, 6) => Timer(Four, CC1),
         (1, 4, 6) => Timer(Four, CC2),
         (1, 5, 6) => Timer(Four, CC3),
         (1, 7, 6) => Timer(Four, UP),
-        (2, 1, 5) => Timer(Five, CC4),
+        (2, 1, 5) => Timer(Five, CC4 | TRIG),
         (2, 2, 5) => Timer(Five, CC3 | UP),
         (2, 4, 5) => Timer(Five, CC2),
         (2, 5, 5) => Timer(Five, CC1),

@@ -43,11 +43,11 @@ fn shared_request() {
     assert_eq!(s.cpu_read32(MEM + 16), Ok(1));
 }
 #[test]
-fn unsupported_sources() {
+fn commutation_request_enable() {
     let mut s = setup(false, 0x40000034);
     s.cpu_write32(0x40012c0c, 1 << 13).unwrap();
     s.step_one();
-    assert!(s.halt_reason().unwrap().contains("TIM DMA request"));
+    assert!(s.halt_reason().is_none());
 }
 
 #[test]

@@ -645,13 +645,7 @@ impl<I: TimInstance> Tim<I> {
         if (1..=3).contains(&self.sms()) && self.mask(reg::CR1) & 16 == 0 {
             return Some("unsupported: TIM encoder on upcounter");
         }
-        const UDE_CCDE: u32 = 0x1f << 8;
-        const COMDE_TDE: u32 = 3 << 13;
-        let dma = self.get(reg::DIER);
-        // Timers without request lines mask these bits out of DIER.
-        if dma & COMDE_TDE != 0
-            || (!self.id.dma_supported() && offset == reg::DIER && value & lanes & UDE_CCDE != 0)
-        {
+        if !self.id.dma_supported() && offset == reg::DIER && value & lanes & 0x7f00 != 0 {
             return Some("unsupported: TIM DMA request");
         }
         if self.id.capabilities().advanced {

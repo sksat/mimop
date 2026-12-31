@@ -56,12 +56,7 @@ fn shared_request() {
 }
 #[test]
 fn unsupported_sources() {
-    for (t, bit) in [
-        (0x40010000, 8192),
-        (0x40014000, 256),
-        (0x40014400, 256),
-        (0x40014800, 256),
-    ] {
+    for (t, bit) in [(0x40014000, 256), (0x40014400, 256), (0x40014800, 256)] {
         let mut s = setup(false, 0x40000034);
         s.cpu_write32(t + 12, bit).unwrap();
         s.step_one();

@@ -19,8 +19,16 @@ fn adc_unit(request: u8) -> Option<usize> {
 // stm32-metapac 21 STM32H743ZI. TIM4_CH4 and TIM15_CH2 have no line.
 fn timer(request: u8) -> Option<(TimId, u8)> {
     use TimId::*;
-    use mimop_stm32_common::ip::tim::dma_request::{CC1, UP};
+    use mimop_stm32_common::ip::tim::dma_request::{CC1, COM, TRIG, UP};
     Some(match request {
+        16 => (Tim1, TRIG),
+        17 => (Tim1, COM),
+        28 => (Tim3, TRIG),
+        52 => (Tim8, TRIG),
+        53 => (Tim8, COM),
+        60 => (Tim5, TRIG),
+        107 => (Tim15, TRIG),
+        108 => (Tim15, COM),
         11..=14 => (Tim1, 1 << (request - 10)),
         15 => (Tim1, UP),
         18..=21 => (Tim2, 1 << (request - 17)),
@@ -44,10 +52,6 @@ fn timer(request: u8) -> Option<(TimId, u8)> {
         _ => return None,
     })
 }
-fn trigger_or_commutation(request: u8) -> bool {
-    matches!(request, 16 | 17 | 28 | 52 | 53 | 60 | 107 | 108)
-}
-
 const CHSEL: u32 = 7 << 25;
 
 #[derive(Clone, Copy)]
@@ -198,10 +202,6 @@ impl Stm32h743Bus {
                         && (stream.direction() != 0 || stream.peripheral_size().is_none())
                     {
                         "unsupported: ADC DMA requires reads from DR".to_owned()
-                    } else if trigger_or_commutation(request)
-                        && self.dma[c].streams[s].direction() != 2
-                    {
-                        "unsupported: TIM DMA request".to_owned()
                     } else {
                         reason
                     };
@@ -231,9 +231,6 @@ impl Stm32h743Bus {
                 {
                     return Err("ADC DMA burst");
                 }
-            }
-            if s.enabled() && s.direction() != 2 && trigger_or_commutation(request) {
-                return Err("TIM DMA request");
             }
         }
         self.service_dma();

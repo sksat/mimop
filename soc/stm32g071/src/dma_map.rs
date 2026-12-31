@@ -35,7 +35,7 @@ pub const SPI1_TX: u8 = 17;
 pub const SPI2_RX: u8 = 18;
 pub const SPI2_TX: u8 = 19;
 
-// RM0444 Table 59. TRIG/COM inputs remain unsupported by the timer engine.
+// RM0444 Table 59.
 pub const TIM1_CH1: u8 = 20;
 pub const TIM1_CH2: u8 = 21;
 pub const TIM1_CH3: u8 = 22;
@@ -62,8 +62,14 @@ pub const TIM17_CH1: u8 = 47;
 pub const TIM17_UP: u8 = 49;
 
 pub fn timer_request(id: u8) -> Option<(usize, u8)> {
-    use mimop_stm32_common::ip::tim::dma_request::{CC1, CC2, CC3, CC4, UP};
+    use mimop_stm32_common::ip::tim::dma_request::{CC1, CC2, CC3, CC4, COM, TRIG, UP};
     let result = match id {
+        24 => (0, TRIG | COM),
+        30 => (1, TRIG),
+        36 => (2, TRIG),
+        42 => (6, TRIG | COM),
+        45 => (7, COM),
+        48 => (8, COM),
         TIM1_CH1 => (0, CC1),
         TIM1_CH2 => (0, CC2),
         TIM1_CH3 => (0, CC3),
@@ -91,10 +97,6 @@ pub fn timer_request(id: u8) -> Option<(usize, u8)> {
         _ => return None,
     };
     Some(result)
-}
-
-pub fn timer_trigger_or_commutation(id: u8) -> bool {
-    matches!(id, 24 | 30 | 36 | 42 | 45 | 48)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

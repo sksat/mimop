@@ -553,9 +553,6 @@ impl Stm32g071Bus {
                     "unsupported STM32G071 DMA address or direction for request {req}"
                 ));
             }
-        } else if dma_map::timer_trigger_or_commutation(req) {
-            self.attention
-                .set_unsupported("unsupported STM32G071 TIM DMA request".into());
         } else if let Some((timer, _)) = dma_map::timer_request(req) {
             use mimop_stm32_common::ip::dma_channel::reg::*;
             let off = CHANNEL_BASE + CHANNEL_STRIDE * ch as u32;

@@ -70,15 +70,15 @@ impl Stm32f103Bus {
 
     fn timer_request(&self, ch: usize) -> bool {
         use TimId::*;
-        use mimop_stm32_common::ip::tim::dma_request::{CC1, CC2, CC3, CC4, UP};
+        use mimop_stm32_common::ip::tim::dma_request::{CC1, CC2, CC3, CC4, COM, TRIG, UP};
         let pulse = |id: TimId, mask| self.timer_requests.is_requested(id.index(), mask);
         match ch + 1 {
             1 => pulse(Two, CC3) || pulse(Four, CC1),
             2 => pulse(One, CC1) || pulse(Two, UP) || pulse(Three, CC3),
             3 => pulse(One, CC2) || pulse(Three, CC4 | UP),
-            4 => pulse(One, CC4) || pulse(Four, CC2),
+            4 => pulse(One, CC4 | COM | TRIG) || pulse(Four, CC2),
             5 => pulse(One, UP) || pulse(Two, CC1) || pulse(Four, CC3),
-            6 => pulse(One, CC3) || pulse(Three, CC1),
+            6 => pulse(One, CC3) || pulse(Three, CC1 | TRIG),
             7 => pulse(Two, CC2 | CC4) || pulse(Four, UP),
             _ => false,
         }

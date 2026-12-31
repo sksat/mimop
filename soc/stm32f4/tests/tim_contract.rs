@@ -318,7 +318,7 @@ fn shared_irq_sources_and_unsupported_modes() {
     b.write32(&(), TimId::One.base() + reg::CR1, 0).unwrap();
     b.write32(&(), TimId::One.base() + reg::DIER, 1 << 13)
         .unwrap();
-    assert!(b.take_unsupported().unwrap().contains("DMA"));
+    assert!(b.take_unsupported().is_none());
 }
 
 #[test]

@@ -77,14 +77,10 @@ fn pa0_edges_capture_counts() {
 }
 
 #[test]
-fn burst_and_trigger_halt() {
+fn burst_halts() {
     let mut s = setup(false, T + 0x4c);
     s.step_one();
     assert!(s.halt_reason().unwrap().contains("DMAR"));
-    let mut s = setup(false, CCR);
-    s.cpu_write32(T + 12, 1 << 14).unwrap();
-    s.step_one();
-    assert!(s.halt_reason().unwrap().contains("TIM DMA request"));
 }
 
 #[test]

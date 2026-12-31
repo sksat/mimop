@@ -73,17 +73,17 @@ pub(crate) fn timer(
     channel: u32,
 ) -> Option<(crate::tim::TimId, u8)> {
     use crate::tim::TimId::*;
-    use mimop_stm32_common::ip::tim::dma_request::{CC1, CC2, CC3, CC4, UP};
+    use mimop_stm32_common::ip::tim::dma_request::{CC1, CC2, CC3, CC4, COM, TRIG, UP};
     Some(match (controller, stream, channel) {
         (0, 0, 2) => (Four, CC1),
         (0, 0, 6) => (Five, CC3 | UP),
         (0, 1, 3) => (Two, CC3 | UP),
-        (0, 1, 6) => (Five, CC4),
+        (0, 1, 6) => (Five, CC4 | TRIG),
         (0, 2, 5) => (Three, CC4 | UP),
         (0, 2, 6) => (Five, CC1),
         (0, 3, 2) => (Four, CC2),
-        (0, 3, 6) => (Five, CC4),
-        (0, 4, 5) => (Three, CC1),
+        (0, 3, 6) => (Five, CC4 | TRIG),
+        (0, 4, 5) => (Three, CC1 | TRIG),
         (0, 4, 6) => (Five, CC2),
         (0, 5, 3) => (Two, CC1),
         (0, 5, 5) => (Three, CC2),
@@ -93,10 +93,11 @@ pub(crate) fn timer(
         (0, 7, 2) => (Four, CC3),
         (0, 7, 3) => (Two, CC4 | UP),
         (0, 7, 5) => (Three, CC3),
+        (1, 0, 6) => (One, TRIG),
         (1, 1, 6) => (One, CC1),
         (1, 2, 6) => (One, CC2),
         (1, 3, 6) => (One, CC1),
-        (1, 4, 6) => (One, CC4),
+        (1, 4, 6) => (One, CC4 | TRIG | COM),
         (1, 5, 6) => (One, UP),
         (1, 6, 0) => (One, CC1 | CC2 | CC3),
         (1, 6, 6) => (One, CC3),
