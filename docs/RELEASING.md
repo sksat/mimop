@@ -129,9 +129,10 @@ token は `cargo login` で登録する。必要な scope は `publish-update` �
 
 - [ ] `Release` workflow の進行を見る。
   1. `verify`: tag が workspace version と一致すること、tag の commit が `main` 上にあること、CHANGELOG の該当節に日付があること、metadata・package 内容・`cargo publish --workspace --dry-run` を検査する。
-  2. `build`: Linux x86_64 / aarch64、macOS aarch64、Windows x86_64 の `mimop` を `--locked --features license-notice` でビルドし、Linux では要求する glibc の symbol version が 2.35 以下であることを検査する。`mimop --version` で smoke test してから archive にする。
-  3. `github-release`: archive と `SHA256SUMS` を添付し、CHANGELOG の該当節を本文にして GitHub Release を作る。`-` を含む tag (`v0.2.0-rc.1` 等) は prerelease になる。
-  4. `binstall` は Linux、macOS、Windows で checkout の `cli/Cargo.toml` を `--manifest-path` に渡し、`--strategies crate-meta-data` で GitHub Release からインストールする。version と license 表示を確認する。
+  2. `build`: Linux x86_64 / aarch64、macOS aarch64、Windows x86_64 の `mimop` を `--locked --features license-notice` でビルドする。Linux の glibc 版は `cross` と `Cross.toml` で固定した image でビルドし、要求する glibc の symbol version が 2.23 以下であることを検査する。x86_64 には静的リンクした musl 版もある。
+  3. `package`: それぞれの OS と CPU の runner で version、ブラウザクライアント、license 表示を確認してから archive にする。Linux 版は Ubuntu 16.04 (musl 版は Alpine) のコンテナでも起動する。
+  4. `github-release`: archive と `SHA256SUMS` を添付し、CHANGELOG の該当節を本文にして GitHub Release を作る。`-` を含む tag (`v0.2.0-rc.1` 等) は prerelease になる。
+  5. `binstall` は Linux、macOS、Windows で checkout の `cli/Cargo.toml` を `--manifest-path` に渡し、`--strategies crate-meta-data` で GitHub Release からインストールする。version と license 表示を確認する。
 
 ### 3. crates.io への publish
 

@@ -18,17 +18,20 @@ class BinstallTest(unittest.TestCase):
         meta = package["metadata"]["binstall"]
         self.assertIn("quick-install", meta["disabled-strategies"])
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
-        build = workflow.split("\n  build:", 1)[1].split("\n  github-release:", 1)[0]
-        targets = re.findall(r"- target: (\S+)\s+os: (\S+)", build)
+        build, package_job = workflow.split("\n  build:", 1)[1].split("\n  github-release:", 1)[0].split("\n  package:", 1)
+        targets = re.findall(r"- target: (\S+)\s+os: (\S+)", package_job)
+        self.assertCountEqual(re.findall(r"- target: (\S+)", build), [target for target, _ in targets])
         self.assertCountEqual(targets, [
-            ("x86_64-unknown-linux-gnu", "ubuntu-22.04"),
-            ("aarch64-unknown-linux-gnu", "ubuntu-22.04-arm"),
+            ("x86_64-unknown-linux-gnu", "ubuntu-24.04"),
+            ("x86_64-unknown-linux-musl", "ubuntu-24.04"),
+            ("aarch64-unknown-linux-gnu", "ubuntu-24.04-arm"),
             ("aarch64-apple-darwin", "macos-15"),
             ("x86_64-pc-windows-msvc", "windows-2025"),
         ])
-        archive = build.split("- name: Archive", 1)[1]
+        archive = package_job.split("- name: Archive", 1)[1]
         self.assertIn('VERSION: ${{ needs.verify.outputs.version }}', archive)
         self.assertIn('--license-notice > "dist/$name/THIRD-PARTY-LICENSES.txt"', archive)
+        self.assertIn("MIMOP: bin/mimop${{ endsWith(matrix.target, '-windows-msvc') && '.exe' || '' }}", package_job)
         version = workspace["version"]
         for target, _ in targets:
             with self.subTest(target=target):
@@ -50,7 +53,8 @@ class BinstallTest(unittest.TestCase):
                 branch = branches[0 if windows else 1]
                 pattern = r'7z a -tzip "([^"]+)" "([^"]+)"' if windows else r'tar -C dist -czf "dist/([^"]+)" "([^"]+)"'
                 filename, directory = re.search(pattern, branch).groups()
-                binary, destination = re.search(rf'cp "target/{target}/release/([^"]+)" "dist/([^"]+)/"', branch).groups()
+                binary = "mimop.exe" if windows else "mimop"
+                destination = re.search(r'cp "\$MIMOP" "dist/([^"]+)/"', script)[1]
                 self.assertEqual(directory, destination)
                 self.assertEqual(expand(meta["bin-dir"]), f"{directory}/{binary}")
                 self.assertEqual(expand(meta["pkg-url"]),
