@@ -85,7 +85,7 @@ impl<M: DebugMachine, P: SessionProfile> Session<M, P> {
 impl<M: DebugMachine, P: SessionProfile> GdbDebuggee for Session<M, P> {
     type Profile = P;
     fn watches(&mut self) -> Option<&mut Vec<Watch>> {
-        Some(&mut self.watches)
+        (P::PC == 32).then_some(&mut self.watches)
     }
     fn hit(&self) -> Option<(u8, Watch)> {
         self.hit

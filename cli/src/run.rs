@@ -874,6 +874,9 @@ impl<W: mimop_ch32x035::Wiring> CliBoard for mimop_ch32x035::Board<W> {
 }
 
 impl<W: mimop_atmega328p::Wiring> CliBoard for mimop_atmega328p::Board<W> {
+    fn gdb_session(&mut self, endpoint: debug::Endpoint<'_>) -> Result<(), String> {
+        debug::machine_session::<_, mimop_gdb::Avr>(self.soc_mut(), endpoint)
+    }
     fn print_trace_line(&self, regs: bool) {
         output::print_avr_trace_line(self.soc(), regs);
     }

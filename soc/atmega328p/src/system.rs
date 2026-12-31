@@ -1881,6 +1881,86 @@ impl Atmega328pSystem {
     }
 }
 
+impl mimop::debug::DebugMachine for Atmega328pSystem {
+    fn now(&self) -> Tick {
+        self.current_tick
+    }
+    fn reg(&self, c: u8, r: u16) -> Option<u32> {
+        if c != 0 {
+            return None;
+        }
+        Some(match r {
+            0..=31 => self.cpu.r[r as usize].into(),
+            32 => self.cpu.sreg.into(),
+            33 => self.cpu.sp.into(),
+            34 => self.cpu.pc * 2,
+            _ => return None,
+        })
+    }
+    fn put(&mut self, c: u8, r: u16, v: u32) -> bool {
+        if c != 0 {
+            return false;
+        }
+        match r {
+            0..=31 => self.cpu.r[r as usize] = v as u8,
+            32 => self.cpu.sreg = v as u8,
+            33 => self.cpu.sp = v as u16,
+            34 if v & 1 == 0 => self.cpu.pc = v / 2,
+            _ => return false,
+        }
+        true
+    }
+    fn read(&self, a: u32, b: &mut [u8]) -> usize {
+        for (i, x) in b.iter_mut().enumerate() {
+            let Some(a) = a.checked_add(i as u32) else {
+                return i;
+            };
+            *x = match a {
+                0..=0x7fff => self.flash[a as usize],
+                0x800000..=0x80001f => self.cpu.r[(a & 31) as usize],
+                0x80005d => self.cpu.sp as u8,
+                0x80005e => (self.cpu.sp >> 8) as u8,
+                0x80005f => self.cpu.sreg,
+                0x800020..=0x8000ff => self.io_view(a & 255),
+                0x800100..=0x8008ff => self.bus.debug_sram()[(a - 0x800100) as usize],
+                0x810000..=0x8103ff => self.eeprom.cell(a as u16),
+                _ => return i,
+            }
+        }
+        b.len()
+    }
+    fn patch(&mut self, a: u32, b: &[u8]) -> usize {
+        use mimop::bus::BusAccessor;
+        if a < 0x8000 && b.len() <= 0x8000 - a as usize {
+            self.load_flash(a as usize, b);
+            return b.len();
+        }
+        for (i, &v) in b.iter().enumerate() {
+            let Some(a) = a.checked_add(i as u32) else {
+                return i;
+            };
+            match a {
+                0x800000..=0x80001f => self.cpu.r[(a & 31) as usize] = v,
+                0x80005d => self.cpu.sp = self.cpu.sp & 0xff00 | u16::from(v),
+                0x80005e => self.cpu.sp = self.cpu.sp & 255 | (u16::from(v) << 8),
+                0x80005f => self.cpu.sreg = v,
+                0x800100..=0x8008ff => {
+                    if self.bus.write8(&AvrBusCtx, a - 0x800000, v).is_err() {
+                        return i;
+                    }
+                }
+                0x810000..=0x8103ff if !self.eeprom.is_busy() => self.eeprom.set_cell(a as u16, v),
+                _ => return i,
+            }
+        }
+        b.len()
+    }
+    fn execute(&mut self, _: u8) -> Result<(), String> {
+        self.step_one()
+            .map(|_| ())
+            .ok_or_else(|| self.halt_reason().unwrap_or("CPU stopped").into())
+    }
+}
 impl Default for Atmega328pSystem {
     fn default() -> Self {
         Self::new()

@@ -139,18 +139,31 @@ impl<P: CortexMProfile> Registers for CortexMRegs<P> {
     }
     fn gdb_serialize(&self, mut write_byte: impl FnMut(Option<u8>)) {
         let mut regs = self.clone();
-        for id in Self::ids() {
-            for b in regs.word_mut(id).to_le_bytes() {
-                write_byte(Some(b));
+        for spec in P::layout() {
+            for id in spec.words() {
+                for b in regs
+                    .word_mut(id)
+                    .to_le_bytes()
+                    .into_iter()
+                    .take(spec.size())
+                {
+                    write_byte(Some(b))
+                }
             }
         }
     }
-    fn gdb_deserialize(&mut self, bytes: &[u8]) -> Result<(), ()> {
-        if bytes.len() != Self::ids().count() * 4 {
+    fn gdb_deserialize(&mut self, mut bytes: &[u8]) -> Result<(), ()> {
+        if bytes.len() != P::layout().iter().map(|r| r.size()).sum::<usize>() {
             return Err(());
         }
-        for (id, b) in Self::ids().zip(bytes.as_chunks().0) {
-            *self.word_mut(id) = u32::from_le_bytes(*b);
+        for spec in P::layout() {
+            for id in spec.words() {
+                let n = spec.size().min(4);
+                let mut b = [0; 4];
+                b[..n].copy_from_slice(&bytes[..n]);
+                bytes = &bytes[n..];
+                *self.word_mut(id) = u32::from_le_bytes(b)
+            }
         }
         Ok(())
     }

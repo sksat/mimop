@@ -927,3 +927,44 @@ fn rv_clients() {
         }
     }
 }
+
+// ATmega328P datasheet, AVR CPU and Memories. AVR instruction set manual, BREAK.
+// GDB avr-tdep uses byte PCs and a 39-byte register packet.
+#[test]
+fn avr_packets() {
+    use mimop_atmega328p::system::Atmega328pSystem;
+    use mimop_gdb::{Avr, Session};
+    let log = rsp(
+        Session::<_, Avr>::new(Atmega328pSystem::new()),
+        &[
+            "?",
+            "M0,4:01e09895",
+            "M800100,1:ca",
+            "M810000,1:fe",
+            "m800100,1",
+            "m810000,1",
+            "s",
+            "p10",
+            "p22",
+            "c",
+            "D",
+        ],
+    );
+    for reply in ["$ca#", "$fe#", "$01#", "$02000000#"] {
+        assert!(log.contains(reply), "{log}")
+    }
+}
+#[test]
+fn avr_client() {
+    if Command::new("avr-gdb").arg("--version").output().is_err() {
+        return;
+    }
+    if let Some(elf) = mimop_testkit::firmware::build_avr_asm(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../soc/atmega328p"),
+        "blink",
+    ) {
+        let (_dir, path) = write_elf(0);
+        std::fs::write(&path, elf).unwrap();
+        debug_client("arduino-uno", &path, "avr-gdb");
+    }
+}

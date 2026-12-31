@@ -13,7 +13,7 @@ pub struct RegisterSpec {
 impl RegisterSpec {
     // Dn aliases S[2n] in the low word and S[2n+1] in the high word.
     pub(crate) fn words(self) -> std::ops::Range<u16> {
-        self.first..self.first + (self.width / 4) as u16
+        self.first..self.first + self.width.div_ceil(4) as u16
     }
     pub(crate) fn size(self) -> usize {
         self.width
@@ -297,3 +297,48 @@ macro_rules! rv_profile {
 }
 rv_profile!(Hazard3, true);
 rv_profile!(QingKe, false);
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Avr;
+impl SessionProfile for Avr {
+    fn trap(raw: u32) -> bool {
+        raw as u16 == 0x9598
+    }
+}
+impl CortexMProfile for Avr {
+    const PC: u16 = 34;
+    const TRIPLE: &'static str = "avr-unknown-none";
+    fn layout() -> &'static [RegisterSpec] {
+        static L: OnceLock<Vec<RegisterSpec>> = OnceLock::new();
+        L.get_or_init(|| {
+            (0..35)
+                .map(|first| RegisterSpec {
+                    first,
+                    feature: "core",
+                    width: match first {
+                        33 => 2,
+                        34 => 4,
+                        _ => 1,
+                    },
+                    name: match first {
+                        32 => "SREG",
+                        33 => "SP",
+                        34 => "PC",
+                        _ => format!("r{first}").leak(),
+                    },
+                })
+                .collect()
+        })
+    }
+    fn xml() -> &'static str {
+        static X: OnceLock<String> = OnceLock::new();
+        X.get_or_init(||{
+let mut x=String::from(r#"<target><architecture>avr:5</architecture><feature name="org.gnu.gdb.avr.core">"#);
+for r in Self::layout(){write!(x,r#"<reg name="{}" bitsize="{}"/>"#,r.name,r.width*8).unwrap()}
+x+"</feature></target>"
+})
+    }
+    fn lldb_register_info(_: usize) -> Option<gdbstub::arch::lldb::RegisterInfo<'static>> {
+        None
+    }
+}
