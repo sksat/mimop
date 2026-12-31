@@ -112,7 +112,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | CAN | · | · | · | · | ❌ | · / ❌ | ❌ | ❌ | · | · |
 | Radio | · | · | · | · | · | · | · | · | · | ❌ |
 | Flash controller | ✅ | 🟡 | 🟡 | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
-| Watchdog | ✅ | ✅ | ✅ | [🟡][mcu-timers-and-watchdogs] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Deep sleep | [✅][mcu-avr-sleep] | 🟡 | 🟡 | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | ✅ |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
@@ -494,4 +494,3 @@ lists the third-party licenses. A prebuilt binary prints those of the software i
 [mcu-rp2350-risc-v]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#rp2350-risc-v
 [mcu-serial-interfaces]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#serial-interfaces
 [mcu-sleep-modes]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#sleep-modes
-[mcu-timers-and-watchdogs]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#timers-and-watchdogs

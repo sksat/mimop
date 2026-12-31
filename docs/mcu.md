@@ -322,11 +322,11 @@ Exceeding a clock or voltage limit prints a warning and continues. Pass
 | HRTIM | · | · | · | · | ❌ |
 | IWDG and WWDG, WWDG early warning, debug freeze | ✅ | ✅ | ✅ | ✅ | ✅ |
 | IWDG refresh window | ✅ | · | · | ✅ | ✅ |
-| IWDG in Stop and Standby | 🟡 | ✅ | ✅ | ✅ | ✅ |
+| IWDG in Stop and Standby | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 The IWDG uses a nominal clock of 40 kHz on the F103 and 32 kHz elsewhere. It runs through
-Stop and Standby unless the option bytes freeze it. The host sets them on the L476, the
-firmware in `FLASH_OPTSR_PRG` on the H743 and H753. They are missing on the G071.
+Stop and Standby unless the option bytes freeze it. The host sets them on the G071 and L476, the
+firmware in `FLASH_OPTSR_PRG` on the H743 and H753.
 
 After a reset, firmware can read the accumulated flags in `RCC_CSR` (`RCC_RSR` on the
 H743 and H753) and clear them with `RMVF`. With `--verbose`, the CLI prints which
