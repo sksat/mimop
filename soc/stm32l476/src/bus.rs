@@ -105,6 +105,7 @@ impl std::ops::DerefMut for GpioMut<'_> {
 }
 impl Drop for GpioMut<'_> {
     fn drop(&mut self) {
+        self.bus.route_lptim(self.bus.now);
         // DS10198 WKUP1/2/4/5. WKUP3 (PE6) is unbonded on LQFP64.
         let p = &self.bus.gpio[self.index];
         let levels = mimop_stm32_common::power::wake_levels(p.pad_levels(), p.external_inputs());
@@ -547,6 +548,46 @@ impl Stm32l476Bus {
         self.debug_hold = hold;
         self.sync_watchdogs(at);
     }
+    fn route_lptim(&mut self, at: Tick) {
+        if !self.lptim.configured() {
+            return;
+        }
+        let mut levels = [[false; 3]; 5];
+        let mut outputs = [false; 5];
+        for (port, pin, af, i, signal) in [
+            (PortId::B, 2, 1, 0, 3),
+            (PortId::B, 5, 1, 0, 0),
+            (PortId::B, 6, 1, 0, 2),
+            (PortId::B, 7, 1, 0, 1),
+            (PortId::C, 0, 1, 0, 0),
+            (PortId::C, 1, 1, 0, 3),
+            (PortId::C, 2, 1, 0, 1),
+            (PortId::C, 3, 1, 0, 2),
+            (PortId::A, 4, 14, 1, 3),
+            (PortId::A, 5, 14, 1, 2),
+            (PortId::A, 8, 14, 1, 3),
+            (PortId::B, 1, 14, 1, 0),
+            (PortId::C, 0, 14, 1, 0),
+            (PortId::C, 3, 14, 1, 2),
+        ] {
+            let index = port.index();
+            if self.alternate(port, pin, af) {
+                if signal == 3 {
+                    outputs[i] = true;
+                    self.gpio[index].set_af_output(pin, self.lptim.output(i));
+                } else {
+                    levels[i][signal] |= self.gpio[index].pad_levels() & (1 << pin) != 0;
+                }
+            }
+        }
+        for (i, pins) in levels.into_iter().enumerate().take(2) {
+            self.lptim.route(i, outputs[i]);
+            for (pin, high) in pins.into_iter().enumerate() {
+                self.lptim.input(i, pin, high, at);
+            }
+        }
+        self.deadline.set(None);
+    }
     fn sync_lptim(&mut self, at: Tick) {
         use crate::rcc::reg::*;
         for (i, (en, rst, bit)) in [(APB1ENR1, APB1RSTR1, 31), (APB1ENR2, APB1RSTR2, 5)]
@@ -572,12 +613,14 @@ impl Stm32l476Bus {
             );
         }
         self.deadline.set(None);
+        self.route_lptim(at);
     }
     fn write_lptim(&mut self, i: usize, off: u32, v: u32, lanes: u32) {
         self.sync_lptim(self.now);
         if let Err(reason) = self.lptim.write(i, off, v, lanes, self.now) {
             self.attention.set_unsupported(reason.into());
         }
+        self.route_lptim(self.now);
     }
     fn sync_watchdogs(&mut self, at: Tick) {
         if self.lptim.configured() {

@@ -15,6 +15,9 @@ struct Timer {
     reset: u8,
     running: bool,
     once: bool,
+    routed: bool,
+    down: bool,
+    skip: u8,
     set: bool,
     pins: [bool; 3],
     phase: u64,
@@ -108,6 +111,9 @@ impl Lptim {
                 if n & 16 != 0 {
                     return Err("unsupported: LPTIM asynchronous reset on read");
                 }
+                if n & 1 != 0 && t.cr & 1 == 0 && t.cfgr & 1 != 0 {
+                    t.skip = 5;
+                }
                 t.cr = n & 9;
                 if n & 1 == 0 {
                     t.running = false;
@@ -143,6 +149,12 @@ impl Lptim {
         }
         Ok(())
     }
+    /// Schedule waveform edges only for observed outputs.
+    pub fn route(&mut self, i: usize, routed: bool) {
+        if let Some(a) = self.0.as_mut() {
+            a[i].routed = routed;
+        }
+    }
     /// Level of the alternate function output.
     pub fn output(&self, i: usize) -> Option<bool> {
         let t = &self.0.as_ref()?[i];
@@ -158,6 +170,11 @@ impl Lptim {
             return;
         }
         let edge = if high { 1 } else { 2 };
+        let polarity = t.cfgr >> 1 & 3;
+        if pin == 0 && t.cfgr & 1 != 0 && (polarity == 0) == high && t.skip > 0 {
+            t.skip -= 1;
+            return;
+        }
         if pin == 2 {
             if (t.cfgr >> 17) & edge != 0 && (!t.running || t.cfgr & (1 << 19) != 0) {
                 t.running = true;
@@ -166,11 +183,13 @@ impl Lptim {
                 t.prescale = 0;
             }
         } else if t.running {
-            let polarity = t.cfgr >> 1 & 3;
             if t.cfgr & (1 << 24) != 0 {
                 if polarity == 2 || (polarity == 0 && high) || (polarity == 1 && !high) {
                     let down = (t.pins[0] == t.pins[1]) ^ (pin == 1);
-                    t.isr |= if down { 64 } else { 32 };
+                    if down != t.down {
+                        t.isr |= if down { 64 } else { 32 };
+                        t.down = down;
+                    }
                     if down {
                         if t.counter == 0 {
                             t.counter = t.active[1];
@@ -296,6 +315,18 @@ impl Timer {
                         value - cnt
                     } else {
                         wrap + value
+                    });
+                }
+            }
+            if self.routed && cmp + 1 < arr {
+                if self.set && self.cfgr & (1 << 20) == 0 && cnt < arr {
+                    steps = steps.min(arr - cnt);
+                }
+                if !self.set {
+                    steps = steps.min(if cnt <= cmp {
+                        cmp + 1 - cnt
+                    } else {
+                        wrap + cmp + 1
                     });
                 }
             }

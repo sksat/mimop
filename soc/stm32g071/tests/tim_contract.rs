@@ -382,3 +382,29 @@ fn combined_pwm_switches_on_both_compares() {
         }
     }
 }
+
+// RM0444 §26.4.15, Table 144. PB5 and PB7 supply IN1 and IN2.
+#[test]
+fn lptim_encoder_counts_quadrature_from_pads() {
+    use mimop_stm32g071::gpio::PortId;
+    let mut b = Stm32g071Bus::new(None);
+    let t = 0x4000_7c00;
+    for (a, v) in [
+        (RCC + 0x34, 2),
+        (RCC + 0x3c, 1 << 31),
+        (0x5000_0420, 0x5050_0000),
+        (0x5000_0400, 0x8800),
+        (t + 12, (1 << 24) | 4),
+        (t + 16, 1),
+        (t + 24, 31),
+    ] {
+        b.write32(&(), a, v).unwrap();
+    }
+    b.set_tick(Tick(10));
+    b.write32(&(), t + 16, 5).unwrap();
+    for (i, pin) in [5, 7, 5, 7].into_iter().enumerate() {
+        b.set_tick(Tick(20 + 10 * i as u64));
+        b.set_external(PortId::B, pin, Some(i < 2));
+    }
+    assert_eq!(b.read32(&(), t + 28), Ok(4));
+}

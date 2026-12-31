@@ -231,6 +231,7 @@ impl std::ops::DerefMut for GpioMut<'_> {
 }
 impl Drop for GpioMut<'_> {
     fn drop(&mut self) {
+        self.bus.route_lptim(self.bus.now);
         if self.bus.rtc_pins() || self.bus.adc.pads || self.bus.adc.watched != 0 {
             self.bus.sample_ports()
         }
@@ -704,6 +705,49 @@ impl Stm32h743Bus {
         self.debug_hold = hold;
         self.sync_watchdogs(at);
     }
+    fn route_lptim(&mut self, at: Tick) {
+        if !self.lptim.configured() {
+            return;
+        }
+        let mut levels = [[false; 3]; 5];
+        let mut outputs = [false; 5];
+        for (port, pin, af, i, signal) in [
+            (PortId::D, 12, 1, 0, 0),
+            (PortId::D, 13, 1, 0, 3),
+            (PortId::E, 0, 1, 0, 2),
+            (PortId::E, 1, 1, 0, 1),
+            (PortId::G, 11, 1, 0, 1),
+            (PortId::G, 12, 1, 0, 0),
+            (PortId::G, 13, 1, 0, 3),
+            (PortId::G, 14, 1, 0, 2),
+            (PortId::B, 10, 3, 1, 0),
+            (PortId::B, 11, 3, 1, 2),
+            (PortId::B, 13, 3, 1, 3),
+            (PortId::D, 11, 3, 1, 1),
+            (PortId::D, 12, 3, 1, 0),
+            (PortId::E, 0, 4, 1, 2),
+            (PortId::A, 1, 3, 2, 3),
+            (PortId::A, 2, 3, 3, 3),
+            (PortId::A, 3, 3, 4, 3),
+        ] {
+            let index = port as usize;
+            if self.alternate(port, pin, af) {
+                if signal == 3 {
+                    outputs[i] = true;
+                    self.gpio[index].set_af_output(pin, self.lptim.output(i));
+                } else {
+                    levels[i][signal] |= self.gpio[index].pad_levels() & (1 << pin) != 0;
+                }
+            }
+        }
+        for (i, pins) in levels.into_iter().enumerate().take(5) {
+            self.lptim.route(i, outputs[i]);
+            for (pin, high) in pins.into_iter().enumerate() {
+                self.lptim.input(i, pin, high, at);
+            }
+        }
+        self.deadline.set(None);
+    }
     fn sync_lptim(&mut self, at: Tick) {
         let c = self.rcc.clocks();
         for (i, (en, rst, bit, mux, shift)) in [
@@ -740,12 +784,14 @@ impl Stm32h743Bus {
                 .clock(i, at, c.cpu_hz, if gate { rate } else { 0 }, gate, reset);
         }
         self.deadline.set(None);
+        self.route_lptim(at);
     }
     fn write_lptim(&mut self, i: usize, off: u32, v: u32, lanes: u32) {
         self.sync_lptim(self.now);
         if let Err(reason) = self.lptim.write(i, off, v, lanes, self.now) {
             self.attention.set_unsupported_if_absent(|| reason.into());
         }
+        self.route_lptim(self.now);
     }
     fn sync_watchdogs(&mut self, at: Tick) {
         if self.lptim.configured() {

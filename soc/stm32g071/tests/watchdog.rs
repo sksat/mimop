@@ -79,3 +79,29 @@ fn lptim_sync_and_wrap() {
         assert_ne!(m.cpu_read32(0xe000_e200).unwrap() & (1 << 17), 0);
     }
 }
+
+// RM0444 §§26.4, 26.7. LSI stays available in Stop and IRQ17 is shared with TIM6.
+#[test]
+fn lptim_lsi_wakes_stop() {
+    let mut s = system();
+    s.bus_mut().load_flash(64, &[0x30, 0xbf, 0xfe, 0xe7]);
+    let t = 0x4000_7c00;
+    for (a, v) in [
+        (APB_ENR, 1 << 31),
+        (RESET_FLAGS, 1),
+        (0x4002_1054, 1 << 18),
+        (t + 8, 2),
+        (t + 16, 1),
+        (t + 24, 10),
+        (t + 16, 5),
+        (0xe000_e100, 1 << 17),
+        (0xe000_ed10, 4),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(1000));
+    assert!(s.is_sleeping(), "{:?}", s.halt_reason());
+    s.run_until(Tick(9000));
+    assert!(!s.is_sleeping());
+    assert_ne!(s.cpu_read32(t).unwrap() & 2, 0);
+}

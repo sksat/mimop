@@ -635,6 +635,55 @@ impl Stm32g071Bus {
         self.flash_if[8] =
             (self.flash_if[8] & !(3 << 17)) | (u32::from(stop) << 17) | (u32::from(standby) << 18);
     }
+    fn route_lptim(&mut self, at: Tick) {
+        if !self.lptim.configured() {
+            return;
+        }
+        let mut levels = [[false; 3]; 5];
+        let mut outputs = [false; 5];
+        for (port, pin, af, i, signal) in [
+            (PortId::A, 0, 5, 0, 3),
+            (PortId::B, 0, 5, 0, 3),
+            (PortId::B, 2, 5, 0, 3),
+            (PortId::B, 5, 5, 0, 0),
+            (PortId::B, 6, 5, 0, 2),
+            (PortId::B, 7, 5, 0, 1),
+            (PortId::C, 0, 0, 0, 0),
+            (PortId::C, 1, 0, 0, 3),
+            (PortId::C, 12, 0, 0, 0),
+            (PortId::C, 2, 0, 0, 1),
+            (PortId::C, 3, 0, 0, 2),
+            (PortId::D, 8, 2, 0, 3),
+            (PortId::A, 4, 5, 1, 3),
+            (PortId::A, 5, 5, 1, 2),
+            (PortId::A, 8, 5, 1, 3),
+            (PortId::B, 1, 5, 1, 0),
+            (PortId::C, 0, 2, 1, 0),
+            (PortId::C, 3, 2, 1, 2),
+            (PortId::D, 6, 2, 1, 3),
+        ] {
+            let index = port.index();
+            if self.gpio[index].config(0) >> (pin * 2) & 3 == 2
+                && self.gpio[index].config(if pin < 8 { 32 } else { 36 }) >> (pin % 8 * 4) & 15
+                    == af
+            {
+                if signal == 3 {
+                    outputs[i] = true;
+                    self.gpio[index].set_af_output(pin, self.lptim.output(i));
+                } else {
+                    levels[i][signal] |= self.gpio[index].pad_levels() & (1 << pin) != 0;
+                }
+            }
+        }
+        for (i, pins) in levels.into_iter().enumerate().take(2) {
+            self.lptim.route(i, outputs[i]);
+            for (pin, high) in pins.into_iter().enumerate() {
+                self.lptim.input(i, pin, high, at);
+            }
+        }
+        self.irq_dirty |= 0x30;
+        self.next_due.set(None);
+    }
     fn sync_lptim(&mut self, at: Tick) {
         use crate::rcc::reg::*;
         for (i, (en, rst, bit)) in [(APBENR1, APBRSTR1, 31), (APBENR1, APBRSTR1, 30)]
@@ -661,12 +710,14 @@ impl Stm32g071Bus {
         }
         self.irq_dirty |= 0x30;
         self.next_due.set(None);
+        self.route_lptim(at);
     }
     fn write_lptim(&mut self, i: usize, off: u32, v: u32, lanes: u32) {
         self.sync_lptim(self.tick);
         if let Err(reason) = self.lptim.write(i, off, v, lanes, self.tick) {
             self.attention.set_unsupported(reason.into());
         }
+        self.route_lptim(self.tick);
     }
     fn sync_watchdogs(&mut self, at: Tick) {
         if self.lptim.configured() {
@@ -942,6 +993,7 @@ impl Stm32g071Bus {
         }
     }
     fn sample_pad_inputs(&mut self) {
+        self.route_lptim(self.tick);
         self.serial_flow(false);
         self.sample_timer_inputs();
     }
