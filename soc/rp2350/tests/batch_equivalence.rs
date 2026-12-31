@@ -10692,3 +10692,74 @@ bltu a3,a2,poll",
         assert!(s.poll_ff_ticks() > 20);
     }
 }
+
+// RP2350 §§6.5.1–2, 8.1.3.5. Only WAKE_EN can pause TIMER1 while awake.
+fn check_awake_clock_windows(mut s: Rp2350System) {
+    s.periph.timer1.write(Tick(0), 0x10, 4);
+    for _ in 0..20 {
+        assert!(s.step_one());
+    }
+    assert_eq!(s.periph.sysctrl.clocks.read(0xc0, 20) & (1 << 20), 0);
+    let mut fast = s.fork().unwrap();
+    let mut seed = 37u32;
+    for _ in 0..20 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let t = Tick(s.current_tick().0 + 1 + u64::from(seed % 151));
+        while s.current_tick() < t {
+            assert!(s.step_one());
+        }
+        fast.run_until(t);
+        assert!(
+            s.save_state().unwrap() == fast.save_state().unwrap(),
+            "{t:?}"
+        );
+    }
+    assert!(fast.batched_ticks() * 10 > (fast.current_tick().0 - 20) * 9);
+}
+
+#[test]
+fn awake_clock_windows_arm() {
+    let mut s = parked_loop();
+    s.periph
+        .sysctrl
+        .clocks
+        .write(0xb8, 1 << 20, WriteKind::Clr, 0);
+    s.run_until(Tick(1000));
+    assert!(s.batched_ticks() > 900);
+    let mut s = parked_loop();
+    let code = [0x6008u16, 0x6088, 0x2240, 0x3a01, 0xd1fd, 0xe7f9];
+    s.bus.sram_mut().load(
+        0x20000000,
+        &code
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    );
+    let CpuCore::Arm(cpu) = &mut s.core0 else {
+        unreachable!()
+    };
+    cpu.reg.r[0] = 1 << 20;
+    cpu.reg.r[1] = 0x400110b0;
+    check_awake_clock_windows(s);
+}
+
+#[test]
+fn awake_clock_windows_hazard3() {
+    let Some(elf) = hazard3_firmware::assemble(
+        0x10000000,
+        "
+li t0,0x400110b0
+li t1,0x100000
+2: sw t1,0(t0)
+sw t1,8(t0)
+li t2,64
+3: addi t2,t2,-1
+bnez t2,3b
+j 2b",
+    ) else {
+        return;
+    };
+    let mut s = Rp2350System::new();
+    s.load_elf(&elf).unwrap();
+    check_awake_clock_windows(s);
+}

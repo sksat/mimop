@@ -7575,3 +7575,40 @@ fn spi_retains_shift_across_sleep() {
         }
     }
 }
+
+// RP2040 §§2.11.2, 2.15. Only WAKE_EN can pause an alarm while awake.
+#[test]
+fn awake_clock_windows() {
+    use mimop::state::SaveState;
+    let mut s = parked_loop();
+    s.periph.clocks.write(0xac, 32, WriteKind::Clr);
+    s.run_until(Tick(1000));
+    assert!(s.batched_ticks() > 900);
+    s.periph.timer.write(s.current_tick, 0x10, 12);
+    // Toggle WAKE_EN1 and SLEEP_EN1 through their XOR aliases.
+    load(
+        &[0x6008, 0x6088, 0x2240, 0x3a01, 0xd1fd, 0xe7f9],
+        0x20000000,
+        &mut s,
+    );
+    s.core0.cpu.r[0] = 32;
+    s.core0.cpu.r[1] = 0x400090a4;
+    for _ in 0..20 {
+        s.step_one().unwrap();
+    }
+    let mut fast = s.fork().unwrap();
+    let mut seed = 37u32;
+    for _ in 0..20 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let t = Tick(s.current_tick.0 + 1 + u64::from(seed % 151));
+        while s.current_tick < t {
+            s.step_one().unwrap();
+        }
+        fast.run_until(t);
+        assert!(
+            s.save_state().unwrap() == fast.save_state().unwrap(),
+            "{t:?}"
+        );
+    }
+    assert!(fast.batched_ticks() * 10 > (fast.current_tick.0 - 1020) * 9);
+}
