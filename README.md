@@ -98,8 +98,8 @@ For pinouts, LEDs, buttons and serial ports, see
 | UART | ✅ | [🟡][mcu-uart-spi-and-i2c] | [🟡][mcu-uart-spi-and-i2c] | [🟡][mcu-serial-interfaces] | [🟡][mcu-serial-interfaces] | [🟡][mcu-serial-interfaces] | [🟡][mcu-serial-interfaces] | [🟡][mcu-serial-interfaces] | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
 | [SPI][connecting-spi-and-i2c-components] | ✅ | [🟡][mcu-uart-spi-and-i2c] | [🟡][mcu-uart-spi-and-i2c] | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
 | [I2C][connecting-spi-and-i2c-components] | [🟡][mcu-atmega328p] | [🟡][mcu-uart-spi-and-i2c] | [🟡][mcu-uart-spi-and-i2c] | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
-| Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
-| ADC | [🟡][mcu-atmega328p] | ✅ | ✅ | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
+| Timer / PWM | [🟡][mcu-atmega328p] | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
+| ADC | ✅ | ✅ | ✅ | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
 | DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡][mcu-adc-and-dac] | · | · |
 | RAMECC | · | · | · | · | · | · | · | [🟡][mcu-dma-memory-and-other-peripherals] | · | · |
 | RTC | · | ✅ | · | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | · | · |

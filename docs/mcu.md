@@ -34,7 +34,7 @@ sleep modes also stop clocks or power:
 
 | MCU | Modes | Wakes up from | Missing |
 |---|---|---|---|
-| ATmega328P | [Six modes](#avr-sleep) | see [AVR sleep](#avr-sleep) | Asynchronous Timer2 |
+| ATmega328P | [Six modes](#avr-sleep) | see [AVR sleep](#avr-sleep) | Oscillator startup |
 | RP2040 | [SLEEP, DORMANT](#deep-sleep-on-the-rp2040-and-rp2350) | Pins, RTC | The CLI cannot set the external clock that the RTC needs in DORMANT |
 | RP2350 | [DORMANT, POWMAN P0 and P1](#deep-sleep-on-the-rp2040-and-rp2350) | Pins, AON timer | `SLEEP_EN` clock gates |
 | STM32 F103 | Stop, Standby | EXTI pins and RTC. Standby: PA0, RTC alarm | Stop during SPI, I2C or USB transfers |
@@ -451,18 +451,46 @@ Arduino sketches built with PlatformIO run unmodified.
 
 | | |
 |---|:-:|
-| Timer0, Timer1, Timer2 | ✅ |
-| Timer2 from an external crystal (`ASSR`) | ❌ |
+| Timer0, Timer1, Timer2 in normal and CTC (OCRnA) modes, Timer1 capture | ✅ |
+| PWM waveforms, compare output pins, external T0/T1 edges and Timer1 modes 8–15 | ❌ |
+| Timer2 from a watch crystal or external clock (`ASSR`) | ✅ |
 | UART, SPI | ✅ |
 | TWI (I2C) 7-bit master and slave transmit and receive, general call writes, address masking, interrupts and clock stretching, wake on address match | ✅ |
 | Electrical bus arbitration | ❌ |
 | ADC: single conversions, free running mode | ✅ |
-| ADC: other automatic triggers | ❌ |
+| ADC: all seven interrupt flag triggers | ✅ |
 | Analog comparator, external interrupts, watchdog | ✅ |
 | EEPROM | ✅ |
 | Flash writing with SPM, lock bits, boot fuses | ✅ |
 | Clock fuses | ❌ |
 | `SLEEP`, SMCR, BODS and PRR | 🟡 |
+
+### AVR ADC and Timer2
+
+With ADATE set, ADTS 1–7 select ACI, INTF0, OCF0A, TOV0, OCF1B, TOV1
+or ICF1. Only a rising flag starts a conversion. Clear the flag between
+samples even if its interrupt is masked. After three CPU synchronization
+cycles the ADC samples at two ADC clocks and finishes at 13.5. Timer1
+capture accepts ICP1 (PB0) or the comparator output via ACIC.
+
+The UNO uses the TOSC pins for its 16 MHz clock. To simulate a modified board
+with a separate Timer2 clock, choose one source before running the firmware.
+
+| Source | CLI | `[[boards]]` in mimop.toml | Rust on Atmega328pSystem |
+|---|---|---|---|
+| 32,768 Hz crystal | `--timer2-clock crystal` | `timer2_clock = "crystal"` | `soc.timer2.connect_crystal()` |
+| External signal, e.g. 1 MHz | `--timer2-clock 1000000` | `timer2_clock = "1000000"` | `soc.timer2.connect_external_clock(1_000_000)?` |
+
+Set EXCLK before AS2 for an external signal. Its frequency must be below
+4 MHz. Without the selected source the emulator warns and Timer2 stops.
+Each buffered write takes two rising TOSC1 edges. A second write to the
+same busy register warns and is discarded. Hardware can corrupt the value.
+After Power-save, TCNT2 reads the pre-sleep count until the next TOSC1
+edge. Wait for an update to finish before going back to sleep to avoid
+a repeated wake. The model assumes a stable source and keeps register
+values when switching clocks or restarting the oscillator. PWM modes
+count like normal mode. GTCCR supports PSRASY and holding it with TSM.
+PSRSYNC is unsupported.
 
 ### AVR sleep
 
@@ -472,11 +500,11 @@ With SE set, reserved mode codes 4 and 5 halt the emulator.
 | Mode | Enabled interrupts that wake the CPU | UNO start-up cycles |
 |---|---|---:|
 | Idle | All modeled sources, including INT0/INT1 edges, comparator, SPI, USART RX and all timers | 0 |
-| ADC Noise Reduction | Common sources below, ADC completion and EEPROM/SPM ready | 0 |
+| ADC Noise Reduction | Common sources below, asynchronous Timer2, ADC completion and EEPROM/SPM ready | 0 |
 | Power-down | Common sources | 16,384 |
-| Power-save | Common sources and synchronous Timer2 compare or overflow | 16,384 |
+| Power-save | Common sources and Timer2 compare or overflow | 16,384 |
 | Standby | Common sources | 6 |
-| Extended Standby | Common sources and synchronous Timer2 compare or overflow | 6 |
+| Extended Standby | Common sources and Timer2 compare or overflow | 6 |
 
 All modes accept pin changes (PCINT), **low levels** on INT0/INT1, TWI slave
 address matches and watchdog interrupts. On the ATmega328P, INT0/INT1 edge
@@ -484,11 +512,9 @@ detection requires the I/O clock and wakes only Idle. External and watchdog
 resets restart at the reset vector. An external wait advances virtual time
 through the requested timeout and reports `DORMANT waiting for external input`.
 
-Idle and ADC Noise Reduction start an enabled, idle ADC. Other ADC trigger
-sources apart from free running remain unsupported. PRR freezes the selected
-peripheral clocks. Timer2 can run synchronously in both power-saving timer
-modes. Writes to ASSR have no effect, so an asynchronous Timer2 cannot wake
-ADC Noise Reduction.
+Idle and ADC Noise Reduction start an enabled, idle ADC. PRR freezes the
+selected peripheral clocks. Power-save and Extended Standby also support
+synchronous Timer2.
 
 The table uses the UNO low fuse 0xFF. Add four halted cycles, then four for
 interrupt entry if SREG.I is set. The handler runs before the instruction

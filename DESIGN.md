@@ -1034,11 +1034,11 @@ ARM Cortex-M0+ と AVR は根本的に異なる (命令フェッチ方式、例�
 
 `SLEEP` の 1 サイクルを周辺に反映してから、SMCR.SE が立っていれば SoC が休止する。予約値 4 と 5 は停止する。
 `run_until` はウィンドウの入口で休止を判定し、休止中は次のイベント、起動完了、実行期限のうち最も早い時刻まで進める。
-命令の完了は休止中に記録しない。保存形式 v4 はモード、PRR、BOD の保護期間、起動期限、復帰要因のベクタ番号を保持する。
+命令の完了は休止中に記録しない。保存形式 v5 はモード、PRR、BOD の保護期間、起動期限、復帰要因のベクタ番号を保持する。
 
 全モードで INT0/1 の Low レベル、PCINT、TWI のアドレス一致、WDT が復帰要因になる。エッジ検出は Idle に限る。
 Idle では全割り込みが有効で、ADC Noise Reduction では ADC と EEPROM/SPM 完了も使える。両モードとも有効な ADC が空いていれば変換を始める。
-Power-save と Extended Standby は同期 Timer2 も動かす。PRR で止めた周辺は通常時も休止中も進めない。ASSR と外付け水晶は未対応。
+Power-save と Extended Standby は同期 Timer2 も動かす。PRR で止めた周辺は通常時も休止中も進めない。非同期 Timer2 は ADC Noise Reduction でも復帰要因になる。TOSC の位相は整数で保持し、各レジスタへの書き込みは立ち上がり 2 回で反映する。
 
 UNO の下位ヒューズ 0xFF に合わせ、Power-down と Power-save は 16384、Standby と Extended Standby は 6 サイクルの起動時間を置く。
 この 4 モードでは MCUCR の BODSE 設定後 4 サイクル以内に BODS を確定し、続く 3 サイクル以内に休止すると 960 サイクルを加える。電圧変化は扱わない。
@@ -1053,14 +1053,14 @@ UNO の下位ヒューズ 0xFF に合わせ、Power-down と Power-save は 1638
 | 割り込みエントリ/リターン | AVR-2 | SREG.I, ベクタテーブル |
 | Timer0 (8-bit) | AVR-4 | TCCR0A/B, TCNT0, OCR0A/B, TIMSK0, TIFR0 |
 | Timer1 (16-bit) | AVR-4 | TCCR1A/B, TCNT1, OCR1A/B, ICR1, TIMSK1, TIFR1 |
-| Timer2 (8-bit) | AVR-4 | 同上パターン (非同期 TOSC 動作は未対応) |
+| Timer2 (8-bit) | AVR-4 | ASSR、GTCCR.PSRASY、外付け水晶または外部クロック |
 | USART0 RX | AVR-5 | 既存レジスタの RX 側 |
 | SPI | AVR-5 | SPCR, SPSR, SPDR |
 | TWI (I2C) | AVR-5 | TWCR, TWSR, TWDR, TWAR, TWBR, TWAMR |
 | ADC (6ch) | AVR-5 | ADMUX, ADCSRA, ADCH/ADCL |
 | EEPROM | AVR-5 | EEARH/L, EEDR, EECR |
 
-GPIO、USART0 (TX/RX)、Timer0/1/2、割り込み、ADC、SPI、TWI は実装済み。ADC は `soc/atmega328p/src/adc.rs` に 10bit 変換 (注入されたチャネル電圧を変換完了時にラッチ)、プリスケーラ依存の変換時間、ADLAR、ADCL/ADCH の atomic read、ADC_vect 割り込みを実装する。ADATE 自動トリガはフリーランニング (ADTS=0、変換完了で次の変換を自動開始) のみ対応し、他のトリガ源 (タイマ、アナログコンパレータ、INT0) は未対応。SPI は `soc/atmega328p/src/spi.rs` にマスタ/スレーブの SPCR/SPSR/SPDR、SPR と SPI2X による転送時間 (8 * SCK 分周のシステムクロック)、SPIF/WCOL の「SPSR 読み→SPDR アクセス」クリア手順 (pre-execution SPSR スナップショットで駆動)、SPI_STC_vect 割り込みを実装する。CPOL/CPHA/DORD はラウンドトリップ可能だが受信値への効果はモデル化外で、転送はバイト/FIFO レベルで完了する。
+GPIO、USART0 (TX/RX)、Timer0/1/2、割り込み、ADC、SPI、TWI は実装済み。ADC は単発、フリーラン、ADTS 1〜7 に対応する。自動変換は割り込みフラグの立ち上がりで始まり、同期 3 CPU サイクルの後、2 ADC クロックで入力を保持し、13.5 クロックで完了する。SPI は `soc/atmega328p/src/spi.rs` にマスタ/スレーブの SPCR/SPSR/SPDR、SPR と SPI2X による転送時間 (8 * SCK 分周のシステムクロック)、SPIF/WCOL の「SPSR 読み→SPDR アクセス」クリア手順 (pre-execution SPSR スナップショットで駆動)、SPI_STC_vect 割り込みを実装する。CPOL/CPHA/DORD はラウンドトリップ可能だが受信値への効果はモデル化外で、転送はバイト/FIFO レベルで完了する。
 
 TWI は PC4 (SDA) と PC5 (SCL) に共通の `I2cBus` と `I2cPort` を接続する。マスタの 1 周期は `16 + 2 × TWBR × 4^TWPS` CPU サイクル、ホスト側は `I2cTransfer.hz` から求め、端数を次の区間へ繰り越す。START、再 START、STOP を各 1 周期、アドレスとデータを ACK 込みで各 9 周期とする。TWINT が立つと次の区間の開始を保留する。残り時間を window の上限に使い、待機中はバスを参照しない。
 

@@ -88,8 +88,8 @@ Hello from mimop!
 | UART | ✅ | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
 | [SPI](docs/connecting.md#spi-and-i2c-components) | ✅ | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
 | [I2C](docs/connecting.md#spi-and-i2c-components) | [🟡](docs/mcu.md#atmega328p) | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
-| Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
-| ADC | [🟡](docs/mcu.md#atmega328p) | ✅ | ✅ | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
+| Timer / PWM | [🟡](docs/mcu.md#atmega328p) | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
+| ADC | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
 | DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡](docs/mcu.md#adc-and-dac) | · | · |
 | RAMECC | · | · | · | · | · | · | · | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
 | RTC | · | ✅ | · | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |

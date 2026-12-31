@@ -9,6 +9,10 @@ breaking changes to the library crates' APIs and to the CLI.
 
 All crates in the workspace share one version and are released together.
 
+## [Unreleased]
+
+- ATmega328P supports all ADC trigger sources and asynchronous Timer2 with an optional TOSC clock. UNO and ATmega328P saved states now use schema 5.
+
 ## [0.1.0] - 2026-12-31
 
 The first release. mimop runs microcontroller firmware on the command line and in a
