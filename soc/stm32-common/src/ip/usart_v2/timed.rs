@@ -1,70 +1,6 @@
 use super::*;
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-pub enum WireEvent {
-    Ck(Tick, bool, bool),
-    De(Tick, bool),
-    Drive(Tick, u16),
-    Tx(Tick, bool),
-    Release(Tick),
-    Collision(Tick),
-    Break { at: Tick, low: u64 },
-}
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-enum Action {
-    Start(u16, u64),
-    Break(u64),
-    Detect,
-    Nack,
-    Guard,
-    Edge(bool, bool, u32, bool),
-    Tx(bool),
-    Ready,
-    Disable,
-}
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub(super) struct Timing {
-    pub break_active: bool,
-    pub guard: bool,
-    pub retry: Option<u16>,
-    retries: u8,
-    nack: bool,
-    block: u8,
-    tx: Option<bool>,
-    ck: Option<bool>,
-    reply: Option<u16>,
-    received: Option<u16>,
-    #[serde(skip)]
-    peer: Option<fn(Tick, bool) -> bool>,
-    driver: bool,
-    waiting: bool,
-    pending: VecDeque<(Tick, Action)>,
-    pub timeout: Option<Tick>,
-    #[serde(skip)]
-    trace: Option<Vec<WireEvent>>,
-}
-impl Timing {
-    pub fn valid(&self, now: Tick) -> bool {
-        self.timeout.is_none_or(|t| t >= now)
-            && self.pending.iter().map(|e| e.0).is_sorted()
-            && self.pending.front().is_none_or(|e| e.0 >= now)
-            && self.retries <= 7
-    }
-    fn schedule(&mut self, t: Tick, event: Action) {
-        let i = self.pending.partition_point(|(at, _)| *at <= t);
-        self.pending.insert(i, (t, event));
-    }
-    pub fn delay(&mut self, dt: u64) {
-        for t in self
-            .timeout
-            .iter_mut()
-            .chain(self.pending.iter_mut().map(|v| &mut v.0))
-        {
-            t.0 = t.0.saturating_add(dt);
-        }
-    }
-}
+pub use crate::ip::serial::WireEvent;
+use crate::ip::serial::{Action, Timing};
 impl<I: UsartV2Instance> UsartV2<I> {
     pub(super) fn driver_level(&self) -> bool {
         self.timing.as_ref().is_some_and(|w| w.driver) ^ (self.regs[2] & bit::CR3_DEP != 0)
@@ -159,28 +95,6 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 .unwrap_or(self.regs[1] & bit::CR2_CPOL != 0)
         })
     }
-    fn clock_edges(&mut self, t: Tick, word: u16) {
-        let b = self.regs[1];
-        let width = self.rx_word_mask().count_ones();
-        let count = width - u32::from(b & bit::CR2_LBCL == 0);
-        let idle = b & bit::CR2_CPOL != 0;
-        let phase = b & bit::CR2_CPHA != 0;
-        let w = self.timing();
-        w.received = w.reply.take().or_else(|| w.peer.map(|_| 0));
-        for i in 0..count * 2 {
-            let trailing = i & 1 != 0;
-            let edge = Tick(t.0.saturating_add(self.bit_ticks((3 + i) as u64, 2)));
-            self.timing().schedule(
-                edge,
-                Action::Edge(
-                    idle ^ !trailing,
-                    phase == trailing,
-                    i / 2,
-                    word & (1 << (i / 2)) != 0,
-                ),
-            );
-        }
-    }
     /// The optional pad observer sees the start, data and stop slots.
     pub fn tx_level(&self) -> Option<bool> {
         self.timing.as_ref()?.tx
@@ -189,41 +103,43 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.timing().tx = Some(high);
         self.emit(WireEvent::Tx(t, high));
     }
-    fn trace_word(&mut self, at: Tick, word: u16) {
-        if !self.timing.as_ref().is_some_and(|w| w.trace.is_some()) {
-            return;
-        }
-        let start = self.regs[1] & bit::CR2_TXINV != 0;
-        self.tx_edge(at, start);
-        let bits = self.rx_word_mask().count_ones();
-        let mut previous = start;
-        for slot in 0..=bits {
-            let level = if slot == bits {
-                !start
-            } else {
-                word & (1 << slot) != 0
-            };
-            if level != previous {
-                let tick = Tick(at.0.saturating_add(self.bit_ticks(u64::from(slot + 1), 1)));
-                self.timing().schedule(tick, Action::Tx(level));
-                previous = level;
-            }
-        }
-    }
     pub(super) fn drive_word(&mut self, at: Tick, data: u16) {
         let word = self.encode_word(data);
-        if self.regs[1] & bit::CR2_CLKEN != 0 && self.regs[2] & bit::CR3_SCEN == 0 {
-            self.clock_edges(at, word);
-        }
+        let clock = self.regs[1] & bit::CR2_CLKEN != 0 && self.regs[2] & bit::CR3_SCEN == 0;
         self.emit(WireEvent::Drive(at, word));
-        if self.regs[2] & bit::CR3_IREN == 0 {
-            self.trace_word(at, word);
+        if clock || self.timing.as_ref().is_some_and(|w| w.trace.is_some()) {
+            let pulse = (self.regs[2] & bit::CR3_IREN != 0).then(|| {
+                if self.regs[2] & bit::CR3_IRLP != 0 {
+                    self.kernel_ticks(3 * u64::from(self.regs[4] & 255))
+                } else {
+                    self.bit_ticks(3, 16)
+                }
+            });
+            let mut w = self.timing.take().unwrap_or_default();
+            w.edges(
+                at,
+                word,
+                self.rx_word_mask().count_ones(),
+                self.regs[1],
+                clock,
+                pulse,
+                |n, d| self.bit_ticks(n, d),
+            );
+            self.timing = Some(w);
         }
         if self.single_wire()
-            && let Some(r) = self.rx_shift.as_mut()
+            && let Some(r) = self.rx_shift.as_ref()
             && r.end > at
         {
-            r.data &= word;
+            let local = crate::ip::serial::overlap(
+                word,
+                Tick(at.0.saturating_add(self.duration().unwrap_or_default())),
+                r.end,
+                self.bit_ticks(1, 1),
+                self.rx_word_mask().count_ones(),
+            );
+            let r = self.rx_shift.as_mut().unwrap();
+            r.data &= local;
             r.errors |= bit::ISR_NE as u8;
             self.emit(WireEvent::Collision(at));
         }
@@ -276,8 +192,32 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.timing.get_or_insert_with(Default::default)
     }
     /// Enable slot deadlines and collect transitions until drained by the host.
+    fn kernel_ticks(&self, n: u64) -> u64 {
+        let (cpu, kernel) = self.kernel_ratio.unwrap_or((self.apb, 1));
+        self.id.cpu_ticks(
+            (n * self.prescaler() * u64::from(cpu))
+                .checked_div(u64::from(kernel))
+                .unwrap_or(0),
+        )
+    }
+    pub(super) fn update_card_clock(&mut self) {
+        if self.timing.is_none() {
+            return;
+        }
+        let half = if self.tx_enabled()
+            && self.regs[2] & bit::CR3_SCEN != 0
+            && self.regs[1] & bit::CR2_CLKEN != 0
+        {
+            self.kernel_ticks(u64::from(self.regs[4] & 255))
+        } else {
+            0
+        };
+        let now = self.now;
+        self.timing().card_clock(now, half);
+    }
     pub fn observe_wire(&mut self) {
         self.timing().trace.get_or_insert_with(Vec::new);
+        self.update_card_clock();
     }
     pub fn take_wire_events(&mut self) -> Vec<WireEvent> {
         self.timing
@@ -309,7 +249,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         let t = at.max(self.now);
         self.timing().schedule(t, Action::Start(data, period));
     }
-    fn bit_ticks(&self, n: u64, d: u64) -> u64 {
+    pub(super) fn bit_ticks(&self, n: u64, d: u64) -> u64 {
         let Some((num, den)) = self.frame_ratio() else {
             return 0;
         };
@@ -374,17 +314,10 @@ impl<I: UsartV2Instance> UsartV2<I> {
         }
         while self.timing().pending.front().is_some_and(|v| v.0 == t) {
             match self.timing().pending.pop_front().unwrap().1 {
+                Action::CardClock(half) => self.timing().toggle_card(t, half),
                 Action::Tx(level) => self.tx_edge(t, level),
                 Action::Edge(level, sample, i, tx) => {
-                    self.timing().ck = Some(level);
-                    if sample
-                        && i < 9
-                        && let Some(peer) = self.timing().peer
-                        && peer(t, tx)
-                    {
-                        *self.timing().received.get_or_insert(0) |= 1 << i;
-                    }
-                    self.emit(WireEvent::Ck(t, level, sample));
+                    self.timing().clock_edge(t, level, sample, i, tx);
                 }
                 Action::Nack
                     if self.regs[2] & 0x30 == 0x30
@@ -423,7 +356,15 @@ impl<I: UsartV2Instance> UsartV2<I> {
                         self.regs[7] |= bit::ISR_ABRE;
                         continue;
                     }
-                    self.push_rx(data, t);
+                    let (data, errors) = crate::ip::serial::sample(
+                        data,
+                        self.rx_word_mask().count_ones(),
+                        period,
+                        self.bit_ticks(1, 1),
+                        self.regs[0] & bit::CR1_OVER8 != 0,
+                        self.regs[2] & bit::CR3_ONEBIT != 0,
+                    );
+                    self.push_rx_with_errors(data, errors, t);
                 }
                 _ => {}
             }
@@ -466,5 +407,71 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.regs[3] = encode(lo);
         self.regs[7] = (self.regs[7] & !bit::ISR_ABRE) | bit::ISR_ABRF;
         true
+    }
+}
+
+impl<I: UsartV2Instance> UsartV2<I> {
+    /// Apply an external CK transition with the levels of NSS and RX at that edge.
+    pub fn slave_edge(&mut self, at: Tick, nss: bool, ck: bool, rx: bool) -> Option<bool> {
+        if at < self.now {
+            return None;
+        }
+        self.sync(at);
+        let b = self.regs[1];
+        if !self.clock_enabled || self.regs[0] & 1 == 0 || b & bit::CR2_SLVEN == 0 {
+            return None;
+        }
+        if nss && b & bit::CR2_DIS_NSS == 0 {
+            self.timing().slave_edges = 0;
+            return None;
+        }
+        let leading = ck != (b & bit::CR2_CPOL != 0);
+        let sample = leading == (b & bit::CR2_CPHA == 0);
+        let edge = self.timing().slave_edges;
+        if leading != edge.is_multiple_of(2) {
+            return None;
+        }
+        let tx = self.enabled_tx();
+        if edge == 0 {
+            self.timing().slave_rx = 0;
+            if tx {
+                if self.regs[7] & bit::ISR_UDR == 0 {
+                    if let Some(word) = self.tx_fifo.pop_front() {
+                        let word = self.encode_word(word);
+                        self.timing().slave_tx = word;
+                    } else {
+                        self.regs[7] |= bit::ISR_UDR;
+                    }
+                }
+                self.regs[7] &= !bit::ISR_TC;
+                self.refresh();
+            }
+        }
+        let mask = 1 << (edge / 2);
+        let w = self.timing();
+        let out = w.slave_tx & mask != 0;
+        if sample && rx {
+            w.slave_rx |= mask;
+        }
+        w.emit(WireEvent::Ck(at, ck, sample));
+        w.slave_edges += 1;
+        if u32::from(edge) + 1 == 2 * self.rx_word_mask().count_ones() {
+            let w = self.timing();
+            w.slave_edges = 0;
+            let (input, output) = (w.slave_rx, w.slave_tx);
+            if self.enabled_rx() {
+                self.deliver(input, 0);
+            }
+            if tx {
+                self.tx.push(TxFrame {
+                    data: output,
+                    end: at,
+                });
+                if self.tx_fifo.is_empty() {
+                    self.regs[7] |= bit::ISR_TC;
+                }
+            }
+        }
+        tx.then_some(out)
     }
 }

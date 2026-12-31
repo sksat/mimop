@@ -635,3 +635,87 @@ fn mute_until_idle_then_match_and_restart_timeout() {
     assert_eq!(u.read(reg::ISR, Tick(755)) & bit::ISR_RTOF, 0);
     assert_ne!(u.read(reg::ISR, Tick(756)) & bit::ISR_RTOF, 0);
 }
+
+// RM0444 §33.5, Fig. 329 and SPI slave underrun error.
+#[test]
+fn external_clock_respects_nss_and_reports_underrun() {
+    let mut u = uart(Id::Full, 0, 0);
+    u.write(reg::CR2, bit::CR2_SLVEN, !0, Tick(0));
+    u.write(reg::CR3, bit::CR3_EIE, !0, Tick(0));
+    u.write(reg::CR1, 13, !0, Tick(0));
+    u.write(reg::TDR, 0xa5, !0, Tick(0));
+    assert_eq!(u.slave_edge(Tick(1), true, true, false), None);
+    for i in 0..16 {
+        assert_eq!(
+            u.slave_edge(
+                Tick(10 + i * 4),
+                false,
+                i % 2 == 0,
+                0x39 & (1 << (i / 2)) != 0
+            ),
+            Some(0xa5 & (1 << (i / 2)) != 0)
+        );
+    }
+    assert_eq!(u.read(reg::RDR, Tick(80)), 0x39);
+    u.slave_edge(Tick(90), false, true, false);
+    assert!(u.irq_line());
+    u.write(reg::ICR, bit::ISR_UDR, !0, Tick(91));
+    assert!(!u.irq_line());
+}
+
+// RM0444 §33.5 smartcard clock and IrDA SIR pulse timing.
+#[test]
+fn card_clock_and_optical_pulses() {
+    use mimop_stm32_common::ip::usart_v2::WireEvent;
+    let mut u = uart(Id::Full, 16, 0);
+    u.observe_wire();
+    for (r, v) in [
+        (reg::GTPR, 4),
+        (reg::CR3, bit::CR3_SCEN),
+        (reg::CR2, bit::CR2_CLKEN),
+        (reg::CR1, 9),
+    ] {
+        u.write(r, v, !0, Tick(0));
+    }
+    u.sync(Tick(12));
+    assert_eq!(
+        u.take_wire_events()
+            .iter()
+            .filter(|e| matches!(e, WireEvent::Ck(..)))
+            .count(),
+        3
+    );
+    let mut u = uart(Id::Full, 16, 0);
+    u.observe_wire();
+    u.write(reg::CR3, bit::CR3_IREN, !0, Tick(0));
+    u.write(reg::CR1, 9, !0, Tick(0));
+    u.write(reg::TDR, 255, !0, Tick(0));
+    u.sync(Tick(320));
+    let events = u.take_wire_events();
+    assert!(events.contains(&WireEvent::Tx(Tick(160), true)));
+    assert!(events.contains(&WireEvent::Tx(Tick(163), false)));
+}
+
+// RM0444 §33.5 single-wire half-duplex. An open-drain peer starts one bit late.
+#[test]
+fn overlapping_slots_follow_their_own_start_edges() {
+    let mut u = uart(Id::Full, 16, 13);
+    u.observe_wire();
+    u.write(reg::CR3, 8, !0, Tick(0));
+    u.write(reg::TDR, 0x55, !0, Tick(0));
+    u.push_rx(0xff, Tick(176));
+    u.sync(Tick(336));
+    assert_eq!(u.read(reg::RDR, Tick(336)), 0xaa);
+}
+
+// RM0444 §33.5 receiver noise detection. Only the last majority sample crosses the edge.
+#[test]
+fn onebit_suppresses_disagreement() {
+    for (mode, noise) in [(0, bit::ISR_NE), (bit::CR3_ONEBIT, 0)] {
+        let mut u = uart(Id::Full, 160, 5);
+        u.write(reg::CR3, mode, !0, Tick(0));
+        u.push_timed_rx(0, 152, Tick(0));
+        u.sync(Tick(1600));
+        assert_eq!(u.read(reg::ISR, Tick(1600)) & bit::ISR_NE, noise);
+    }
+}

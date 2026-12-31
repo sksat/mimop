@@ -10,3 +10,228 @@ pub struct TxFrame {
     /// Exact final tick of the frame.
     pub end: Tick,
 }
+
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum WireEvent {
+    Ck(Tick, bool, bool),
+    De(Tick, bool),
+    Drive(Tick, u16),
+    Tx(Tick, bool),
+    Release(Tick),
+    Collision(Tick),
+    Break { at: Tick, low: u64 },
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub(crate) enum Action {
+    CardClock(u64),
+    BreakStop,
+    Start(u16, u64),
+    Break(u64),
+    Detect,
+    Nack,
+    Guard,
+    Edge(bool, bool, u32, bool),
+    Tx(bool),
+    Ready,
+    Disable,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Timing {
+    pub break_active: bool,
+    pub slave_edges: u8,
+    pub slave_tx: u16,
+    pub slave_rx: u16,
+    pub guard: bool,
+    pub retry: Option<u16>,
+    pub retries: u8,
+    pub nack: bool,
+    pub block: u8,
+    pub tx: Option<bool>,
+    pub ck: Option<bool>,
+    pub reply: Option<u16>,
+    pub received: Option<u16>,
+    #[serde(skip)]
+    pub peer: Option<fn(Tick, bool) -> bool>,
+    pub driver: bool,
+    pub waiting: bool,
+    pub pending: VecDeque<(Tick, Action)>,
+    pub timeout: Option<Tick>,
+    #[serde(skip)]
+    pub trace: Option<Vec<WireEvent>>,
+}
+impl Timing {
+    pub fn valid(&self, now: Tick) -> bool {
+        self.timeout.is_none_or(|t| t >= now)
+            && self.pending.iter().map(|e| e.0).is_sorted()
+            && self.pending.front().is_none_or(|e| e.0 >= now)
+            && self.retries <= 7
+            && self.slave_edges < 18
+    }
+    pub fn schedule(&mut self, t: Tick, event: Action) {
+        let i = self.pending.partition_point(|(at, _)| *at <= t);
+        self.pending.insert(i, (t, event));
+    }
+    pub fn delay(&mut self, dt: u64) {
+        for t in self
+            .timeout
+            .iter_mut()
+            .chain(self.pending.iter_mut().map(|v| &mut v.0))
+        {
+            t.0 = t.0.saturating_add(dt);
+        }
+    }
+}
+
+impl Timing {
+    pub fn card_clock(&mut self, now: Tick, half: u64) {
+        self.pending
+            .retain(|(_, a)| !matches!(a, Action::CardClock(_)));
+        if half != 0
+            && self.trace.is_some()
+            && let Some(next) = now.0.checked_add(half)
+        {
+            self.schedule(Tick(next), Action::CardClock(half));
+        }
+    }
+    pub fn toggle_card(&mut self, t: Tick, half: u64) {
+        let level = !self.ck.unwrap_or(false);
+        self.ck = Some(level);
+        self.emit(WireEvent::Ck(t, level, false));
+        if let Some(next) = t.0.checked_add(half) {
+            self.schedule(Tick(next), Action::CardClock(half));
+        }
+    }
+    pub fn emit(&mut self, e: WireEvent) {
+        if let Some(trace) = &mut self.trace {
+            trace.push(e);
+        }
+    }
+    pub fn edges(
+        &mut self,
+        at: Tick,
+        word: u16,
+        width: u32,
+        cr2: u32,
+        clock: bool,
+        pulse: Option<u64>,
+        ticks: impl Fn(u64, u64) -> u64,
+    ) {
+        use super::usart_v2::bit::*;
+        let time = |n, d| Tick(at.0.saturating_add(ticks(n, d)));
+        if clock {
+            self.received = self.reply.take().or_else(|| self.peer.map(|_| 0));
+            let count = width - u32::from(cr2 & CR2_LBCL == 0);
+            for i in 0..count * 2 {
+                let trailing = i & 1 != 0;
+                self.schedule(
+                    time(u64::from(3 + i), 2),
+                    Action::Edge(
+                        (cr2 & CR2_CPOL != 0) ^ !trailing,
+                        (cr2 & CR2_CPHA != 0) == trailing,
+                        i / 2,
+                        word & (1 << (i / 2)) != 0,
+                    ),
+                );
+            }
+        }
+        if self.trace.is_none() {
+            return;
+        }
+        if let Some(length) = pulse {
+            for i in 0..=width {
+                if ((word << 1) >> i) & 1 == 0 {
+                    let start = time(i.into(), 1);
+                    self.schedule(start, Action::Tx(true));
+                    self.schedule(Tick(start.0.saturating_add(length)), Action::Tx(false));
+                }
+            }
+            return;
+        }
+        let start = cr2 & CR2_TXINV != 0;
+        self.tx = Some(start);
+        self.emit(WireEvent::Tx(at, start));
+        let mut previous = start;
+        for slot in 0..=width {
+            let level = if slot == width {
+                !start
+            } else {
+                word & (1 << slot) != 0
+            };
+            if level != previous {
+                self.schedule(time(u64::from(slot + 1), 1), Action::Tx(level));
+                previous = level;
+            }
+        }
+    }
+    pub fn clock_edge(&mut self, t: Tick, level: bool, sample: bool, i: u32, tx: bool) {
+        self.ck = Some(level);
+        if sample
+            && i < 9
+            && let Some(peer) = self.peer
+            && peer(t, tx)
+        {
+            *self.received.get_or_insert(0) |= 1 << i;
+        }
+        self.emit(WireEvent::Ck(t, level, sample));
+    }
+}
+
+/// Sample a start/data/stop waveform at the receiver's oversampling clock.
+pub(crate) fn sample(
+    word: u16,
+    width: u32,
+    sender: u64,
+    receiver: u64,
+    over8: bool,
+    one: bool,
+) -> (u16, u8) {
+    if sender == 0 || receiver == 0 || sender == receiver {
+        return (word, 0);
+    }
+    let rate = if over8 { 8 } else { 16 };
+    let mut data = 0;
+    let mut errors = 0;
+    for slot in 1..=width + 1 {
+        let center = slot * rate + rate / 2;
+        let high = |point: u32| {
+            let n =
+                u128::from(point) * u128::from(receiver) / (u128::from(sender) * u128::from(rate));
+            n > u128::from(width) || (n != 0 && word & (1 << (n - 1)) != 0)
+        };
+        let bit = if one {
+            high(center)
+        } else {
+            let votes = (center - 1..=center + 1).filter(|&p| high(p)).count();
+            if votes == 1 || votes == 2 {
+                errors |= 4;
+            }
+            votes >= 2
+        };
+        if slot <= width {
+            data |= u16::from(bit) << (slot - 1);
+        } else if !bit {
+            errors |= 2;
+        }
+    }
+    (data, errors)
+}
+
+/// Resolve an open-drain transmitter at the remote frame's data sample points.
+pub(crate) fn overlap(local: u16, tx_end: Tick, rx_end: Tick, period: u64, width: u32) -> u16 {
+    if period == 0 {
+        return local;
+    }
+    let offset = i128::from(rx_end.0) - i128::from(tx_end.0);
+    let mut mask = 0;
+    for i in 0..width {
+        let slot =
+            i128::from(i + 1) + (offset + i128::from(period / 2)).div_euclid(i128::from(period));
+        if slot < 0 || slot > i128::from(width) || slot > 0 && local & (1 << (slot - 1)) != 0 {
+            mask |= 1 << i;
+        }
+    }
+    mask
+}

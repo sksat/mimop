@@ -13,7 +13,7 @@ use mimop::time::Tick;
 use std::collections::VecDeque;
 
 mod timed;
-use timed::Timing;
+use crate::ip::serial::Timing;
 pub use timed::WireEvent;
 mod frame;
 pub use frame::route_flow;
@@ -95,6 +95,7 @@ pub struct UsartV2<I> {
     rx_shift: Option<RxShift>,
     idle_due: Option<Tick>,
     timing: Option<Box<Timing>>,
+    host_period: Option<u32>,
     #[serde(skip)]
     unsupported: Option<&'static str>,
 }
@@ -118,6 +119,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             rx_shift: None,
             idle_due: None,
             timing: None,
+            host_period: None,
             unsupported: None,
         }
     }
@@ -208,6 +210,19 @@ impl<I: UsartV2Instance> UsartV2<I> {
         let (n, d) = self.frame_ratio()?;
         Some(self.id.frame_delay(n, d, rx).max(1))
     }
+
+    pub fn set_rx_baud(&mut self, hz: u32, baud: Option<u32>) {
+        self.host_period = baud.filter(|v| *v != 0).map(|b| (hz / b).max(1));
+    }
+    fn host_duration(&self) -> Option<u64> {
+        let period = u64::from(self.host_period?);
+        let half = 2 * (1 + self.rx_word_mask().count_ones())
+            + [2, 1, 4, 3][(self.regs[1] >> 12 & 3) as usize];
+        Some(period * u64::from(half) / 2)
+    }
+    pub fn rx_frame_ticks(&self) -> Option<u64> {
+        self.duration().map(|d| self.host_duration().unwrap_or(d))
+    }
     pub fn frame_ticks(&self) -> Option<u64> {
         self.duration()
     }
@@ -257,6 +272,10 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.regs[(reg::ISR / 4) as usize] = s;
     }
     fn start(&mut self, at: Tick) {
+        if self.regs[1] & bit::CR2_SLVEN != 0 {
+            self.idle_pending = false;
+            return;
+        }
         if self.timing.as_ref().is_some_and(|w| w.guard)
             || self.shift.is_some()
             || !self.clock_enabled
@@ -368,11 +387,18 @@ impl<I: UsartV2Instance> UsartV2<I> {
         let Some(d) = self.next_delay(true) else {
             return;
         };
+        let d = self.host_duration().unwrap_or(d);
         let mut r = self.rx.pop_front().unwrap();
         if self.single_wire()
             && let Some(data) = self.shift.and_then(|s| s.data)
         {
-            let local = self.encode_word(data);
+            let local = crate::ip::serial::overlap(
+                self.encode_word(data),
+                self.shift.unwrap().end,
+                Tick(at.0.saturating_add(d)),
+                self.bit_ticks(1, 1),
+                self.rx_word_mask().count_ones(),
+            );
             if r.data != local {
                 self.collision(at);
                 r.errors |= bit::ISR_NE as u8;
@@ -416,6 +442,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
     }
 
     /// Report scheduled activity without a second deadline scan on shared buses.
+    #[inline]
     pub fn sync_with_events(&mut self, now: Tick) -> bool {
         if now < self.now {
             return false;
@@ -433,6 +460,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
             self.now = now;
             return false;
         }
+        self.service_events(now)
+    }
+    fn service_events(&mut self, now: Tick) -> bool {
         let mut serviced = false;
         self.start_rx(self.now);
         loop {
@@ -584,6 +614,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
                         | bit::ISR_RTOF
                         | bit::ISR_EOBF
                         | 0x1f
+                        | bit::ISR_UDR
                         | bit::ICR_CTSCF
                         | bit::ICR_TCCF
                         | bit::ICR_WUCF);
@@ -666,6 +697,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 self.refresh();
             }
         }
+        if self.timing.is_some() && matches!(offset, reg::CR1 | reg::CR2 | reg::CR3 | reg::GTPR) {
+            self.update_card_clock();
+        }
     }
     fn detect_unsupported(&mut self) {
         let a = self.r(reg::CR1);
@@ -685,8 +719,11 @@ impl<I: UsartV2Instance> UsartV2<I> {
             Some("OVER8 BRR bit 3")
         } else if a & (bit::CR1_M1 | bit::CR1_M0) == bit::CR1_M1 | bit::CR1_M0 {
             Some("reserved word length")
-        } else if b & 9 != 0 {
-            Some("USART synchronous slave or NSS control")
+        } else if b & bit::CR2_SLVEN != 0
+            && (b & (bit::CR2_CLKEN | bit::CR2_LINEN) != 0
+                || c & (bit::CR3_SCEN | bit::CR3_IREN | bit::CR3_HDSEL) != 0)
+        {
+            Some("USART CR2.SLVEN incompatible with CLKEN, LINEN, SCEN, IREN or HDSEL")
         } else if c & !(bit::CR3_SCARCNT
             | bit::CR3_TCBGTIE
             | bit::CR3_NACK
@@ -752,11 +789,15 @@ impl<I: UsartV2Instance> UsartV2<I> {
     pub fn set_clock_enabled(&mut self, enabled: bool, now: Tick) {
         self.sync(now);
         self.clock_enabled = enabled;
+        self.update_card_clock();
         if enabled {
             self.start(now);
             self.start_rx(now)
         }
         self.refresh()
+    }
+    pub fn has_tx(&self) -> bool {
+        !self.tx.is_empty()
     }
     pub fn take_tx(&mut self) -> Vec<TxFrame> {
         std::mem::take(&mut self.tx)
@@ -823,6 +864,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.start_rx(self.now);
         true
     }
+    pub fn modem_enabled(&self) -> bool {
+        self.regs[2] & (bit::CR3_RTSE | bit::CR3_CTSE | bit::CR3_DEM) != 0
+    }
     pub fn bind_cts(&mut self, high: bool) {
         self.cts_high = high;
     }
@@ -869,7 +913,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
             || (a & bit::CR1_RXFFIE != 0 && s & bit::ISR_RXFF != 0)
             || (c & bit::CR3_TXFTIE != 0 && s & bit::ISR_TXFT != 0)
             || (c & bit::CR3_RXFTIE != 0 && s & bit::ISR_RXFT != 0)
-            || (c & bit::CR3_EIE != 0 && s & (bit::ISR_ORE | bit::ISR_FE | bit::ISR_NE) != 0)
+            || (c & bit::CR3_EIE != 0
+                && s & (bit::ISR_UDR | bit::ISR_ORE | bit::ISR_FE | bit::ISR_NE) != 0)
     }
     pub fn tx_dma_request(&self) -> bool {
         self.r(reg::CR3) & bit::CR3_DMAT != 0 && self.r(reg::ISR) & bit::ISR_TXE != 0
@@ -919,6 +964,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         let id = self.id;
         let tx = std::mem::take(&mut self.tx);
         let rx = std::mem::take(&mut self.rx);
+        let host_period = self.host_period;
         let now = self.now;
         let apb = self.apb;
         let ratio = self.kernel_ratio;
@@ -929,6 +975,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
         self.id.end_burst(true);
         self.tx = tx;
         self.rx = rx;
+        self.host_period = host_period;
         self.now = now;
         self.apb = apb;
         self.kernel_ratio = ratio;

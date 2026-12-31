@@ -15,6 +15,9 @@ pub mod reg {
 }
 /// RM0444 USART/LPUART control and status bits.
 pub mod bit {
+    pub const CR2_SLVEN: u32 = 1;
+    pub const CR2_DIS_NSS: u32 = 8;
+    pub const ISR_UDR: u32 = 1 << 13;
     pub const CR3_TCBGTIE: u32 = 1 << 24;
     pub const ISR_TCBGT: u32 = 1 << 25;
     pub const ICR_TCBGTCF: u32 = 1 << 7;
@@ -152,14 +155,14 @@ impl UsartV2Capabilities {
         flow_control: false,
         fifo: false,
         lp: false,
-        cr1: 0x1000_ffff,
-        cr2: 0xff0f_ff79,
-        cr3: 0x0000_f7ff,
+        cr1: 0x103f_fffd,
+        cr2: 0xff0f_bf19,
+        cr3: 0x0000_ffc9,
         brr: 0xffff,
-        gtpr: 0xffff,
+        gtpr: 0,
         rtor: 0,
-        rqr: 0x1f,
-        icr: 0x3ff,
+        rqr: 0x1e,
+        icr: 0x23ff,
         presc: 0,
     };
     pub const LP: Self = Self {
