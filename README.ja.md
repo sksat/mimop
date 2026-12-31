@@ -96,11 +96,13 @@ Hello from mimop!
 | RTC | · | ✅ | · | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
 | RTC backup registers | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
 | CRC unit | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
-| DMA | · | [✅](docs/mcu.md#dma-and-pio) | [✅](docs/mcu.md#dma-and-pio) | ✅ | ✅ | 🟡 | ✅ | 🟡 | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
-| PIO | · | ✅ | ✅ | · | · | · | · | · | · | · |
+| DMA | · | [✅](docs/mcu.md#dma-and-pio) | [✅](docs/mcu.md#dma-and-pio) | ✅ | ✅ | 🟡 | ✅ | 🟡 | [🟡](docs/mcu.md#ch32x035) | ✅ |
+| PIO | · | [🟡](docs/mcu.md#dma-and-pio) | [🟡](docs/mcu.md#dma-and-pio) | · | · | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ | · | · |
+| CAN | · | · | · | · | ❌ | · / ❌ | ❌ | ❌ | · | · |
+| Radio | · | · | · | · | · | · | · | · | · | ❌ |
 | Flash controller | ✅ | 🟡 | 🟡 | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
-| Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
+| Watchdog | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#timers-and-watchdogs) | ✅ | ✅ | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#nrf52840) |
 | Deep sleep | [🟡](docs/mcu.md#avr-sleep) | 🟡 | 🟡 | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | 🟡 | ❌ | ❌ |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
