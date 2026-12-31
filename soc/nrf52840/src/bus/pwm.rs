@@ -22,6 +22,7 @@ pub(super) struct Pwm {
     playing: bool,
     duty: [u16; 4],
     start: u64,
+    phase: u64,
     period: u64,
     high: u64,
     mask: u64,
@@ -49,6 +50,7 @@ impl Default for Pwm {
             playing: false,
             duty: [0; 4],
             start: 0,
+            phase: 0,
             period: 0,
             high: 0,
             mask: 0,
@@ -71,7 +73,10 @@ impl Pwm {
             && self.mask >> 48 == 0
             && self.high & !self.mask == 0
             && self.signal.due.is_none_or(|d| {
-                self.enabled == 1 && self.period > 0 && d <= self.start.saturating_add(self.period)
+                self.enabled == 1
+                    && self.phase < self.period
+                    && self.period <= (32767 << 10)
+                    && d <= self.start.saturating_add(self.period - self.phase)
             })
             && self.div <= 7
             && self.mode <= 1
@@ -123,16 +128,41 @@ impl Pwm {
         self.offset = 0;
         self.load(ram)
     }
+    fn live_clock(&mut self, now: u64, mode: u32, div: u32) -> Option<()> {
+        if mode > 1 || div > 7 {
+            return None;
+        }
+        if (mode, div) == (self.mode, self.div) {
+            return Some(());
+        }
+        let elapsed = now - self.start + self.phase;
+        let unit = 4 << self.div;
+        let top = self.period >> self.mode;
+        // The specification does not define the prescaler remainder or a reversal on the down slope.
+        if (div != self.div && !elapsed.is_multiple_of(unit))
+            || (mode != self.mode && elapsed >= top)
+        {
+            return None;
+        }
+        self.phase = (elapsed << div) >> self.div;
+        self.period = ((top << div) >> self.div) << mode;
+        self.mode = mode;
+        self.div = div;
+        self.start = now;
+        self.edge(now)
+    }
+    fn begin_period(&mut self, now: u64) {
+        self.phase = 0;
+        self.start = now;
+        self.period = u64::from(self.top) << (2 + self.div + self.mode);
+    }
     fn edge(&mut self, now: u64) -> Option<()> {
         if self.top < 3 {
             return None;
         }
         let unit = 4u64 << self.div;
-        if now == self.start {
-            self.period = (u64::from(self.top) * unit) << self.mode;
-        }
         let top = self.period >> self.mode;
-        let elapsed = now - self.start;
+        let elapsed = now - self.start + self.phase;
         let mut next = self.period;
         self.mask = 0;
         self.high = 0;
@@ -162,7 +192,7 @@ impl Pwm {
                 self.high |= bit;
             }
         }
-        self.signal.due = Some(self.start.saturating_add(next));
+        self.signal.due = Some(self.start.saturating_add(next - self.phase));
         Some(())
     }
     fn halt(&mut self) {
@@ -173,14 +203,13 @@ impl Pwm {
         self.stop = false;
     }
     pub fn advance(&mut self, now: u64, ram: &[u8]) -> Option<()> {
-        if now - self.start >= self.period {
+        if now - self.start + self.phase >= self.period {
             self.signal.raise(64);
             if self.stop {
                 self.halt();
                 self.signal.raise(2);
                 return Some(());
             }
-            self.start = now;
             if self.playing && (self.decoder & 4 == 0 || self.step) {
                 self.step = false;
                 if self.wait != 0 && self.decoder & 4 == 0 {
@@ -214,6 +243,7 @@ impl Pwm {
                     }
                 }
             }
+            self.begin_period(now);
         }
         self.edge(now)
     }
@@ -225,7 +255,7 @@ impl Pwm {
                     4 => self.signal.raise(2),
                     8 | 12 => {
                         self.begin(((o - 8) / 4) as usize, ram)?;
-                        self.start = now;
+                        self.begin_period(now);
                         self.edge(now)?
                     }
                     16 if self.decoder & 4 != 0 && self.playing => self.step = true,
@@ -242,7 +272,15 @@ impl Pwm {
                 }
                 register(&mut self.enabled, w, 1)
             }
-            0x504 | 0x50c if self.signal.due.is_some() && w.is_some() => None,
+            0x504 | 0x50c if self.signal.due.is_some() && w.is_some() => {
+                let v = w?;
+                if o == 0x504 {
+                    self.live_clock(now, v, self.div)?
+                } else {
+                    self.live_clock(now, self.mode, v)?
+                }
+                Some(v)
+            }
             0x504 => register(&mut self.mode, w, 1),
             0x508 if w.is_none_or(|v| v >= 3) => register(&mut self.top, w, 32767),
             0x50c => register(&mut self.div, w, 7),

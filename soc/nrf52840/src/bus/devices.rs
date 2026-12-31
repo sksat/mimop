@@ -100,6 +100,9 @@ impl Bus {
                 (WDT, 0x600..=0x61c) => "reload key or disabled request",
                 (WDT, 0x504..=0x50c) => "locked configuration or reserved bits",
                 (TEMP, 0x520..=0x570) => "calibration coefficient",
+                (_, 0x504 | 0x50c) if PWM.contains(&base) => {
+                    "MODE or PRESCALER value or transition phase"
+                }
                 (_, 8 | 12) if PWM.contains(&base) => "SEQSTART state, countertop or EasyDMA range",
                 (_, 0x560..=0x56c) if PWM.contains(&base) => "PSEL output pin",
                 _ => "register, access direction or value",

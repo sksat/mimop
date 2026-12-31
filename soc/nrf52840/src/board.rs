@@ -611,6 +611,27 @@ mod target_replay {
     }
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(8))]
+        // PS v1.1 §6.17.2, table 72.
+        #[test]
+        fn pwm_clock_replay(div in 0..5u32, count in 1..10u64, cut in 1..90u64){
+            let mut a=Board::<TestBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.load_flash(0,&[0x30,0xbf]);
+            bus.write32(&(),RAM,0x8005).unwrap();
+            for (o,v) in [(0x560,13),(0x508,10),(0x520,RAM),(0x524,1),(0x500,1),(8,1)]{
+                bus.write32(&(),0x4001c000+o,v).unwrap();
+            }
+            a.run_until(Tick(4*count));
+            a.system.bus.write32(&(),0x4001c504,1).unwrap();
+            a.system.bus.write32(&(),0x4001c50c,div).unwrap();
+            a.run_until(Tick(4*count+cut));
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick()<Tick(1500) {assert!(a.step_one())}
+            b.run_until(Tick(1500));
+            prop_assert!(save(&a)==save(&b));
+        }
         // PS v1.1 §§4.3.1, 4.3.7.
         #[test]
         fn nvmc_replay(cut in 1..2500u64,erase in any::<bool>()){

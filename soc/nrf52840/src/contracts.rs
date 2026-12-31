@@ -766,3 +766,37 @@ fn cache_profiling_requires_a_cache_model() {
     assert!(b.write32(&(), NVMC + 0x540, 0x101).is_err());
     assert!(b.failure.unwrap().contains("profiling"));
 }
+
+// PS v1.1 §§6.17.1–2, table 72. MODE and PRESCALER apply immediately.
+#[test]
+fn pwm_live_clock_preserves_counter_and_pending_top() {
+    let mut b = Bus::default();
+    b.write32(&(), 0x20000000, 0x8005).unwrap();
+    writes(
+        &mut b,
+        PWM,
+        &[
+            (0x560, 13),
+            (0x508, 10),
+            (0x520, 0x20000000),
+            (0x524, 1),
+            (0x500, 1),
+            (8, 1),
+        ],
+    );
+    b.set_now(Tick(8));
+    writes(&mut b, PWM, &[(0x508, 12), (0x504, 1), (0x50c, 1)]);
+    assert_eq!(b.next_event(), Some(Tick(32)));
+    next(&mut b);
+    assert_eq!(b.pads & 8192, 0);
+    assert_eq!(b.next_event(), Some(Tick(112)));
+    next(&mut b);
+    assert_ne!(b.pads & 8192, 0);
+    writes(&mut b, PWM, &[(0x50c, 0)]);
+    assert_eq!(b.next_event(), Some(Tick(132)));
+    next(&mut b);
+    assert_eq!(b.next_event(), Some(Tick(152)));
+    next(&mut b);
+    writes(&mut b, PWM, &[(0x504, 0)]);
+    assert_eq!(b.next_event(), Some(Tick(180)));
+}

@@ -779,7 +779,7 @@ because the bootloader and UF2 files are not supported.
 | TWI0/1, TWIM0/1 with EasyDMA and clock stretching | ✅ | |
 | TWIS0/1 with two addresses and clock stretching | ✅ | |
 | SAADC | 🟡 | Resistor modes. Oversampling and the sample timer work with one channel |
-| PWM0–3 | 🟡 | Changes of `MODE` and `PRESCALER` while running |
+| PWM0–3 | 🟡 | Changing mode while counting down or changing the divider between counter ticks |
 | Flash writing (NVMC) | 🟡 | Cache profiling. Writes during erase stop execution |
 | Watchdog | ✅ | |
 | RNG | ✅ | |

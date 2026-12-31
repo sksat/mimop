@@ -116,3 +116,15 @@ fn watchdog_sleep_then_debug_halt() {
     b.run_until(Tick(140_000));
     assert_eq!(b.soc_mut().bus.read32(&(), 0x40000400).unwrap(), 2);
 }
+
+// PS v1.1 §6.17.2, table 72.
+#[test]
+fn running_pwm_mode() {
+    use mimop::bus::BusAccessor;
+    let Some(mut b) = boot("firmware-hal", "pwm-mode") else {
+        return;
+    };
+    b.run_until(Tick(100_000));
+    assert!(!b.is_halted(), "{}", b.debug_summary());
+    assert_eq!(b.soc_mut().bus.read32(&(), 0x4001c504).unwrap(), 1);
+}
