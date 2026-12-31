@@ -314,19 +314,80 @@ fn check_gdb(board: &str) {
 }
 
 #[test]
-fn unsupported_gdb_lists_boards() {
-    let (_dir, path) = write_elf(0x20000100);
-    let result = Command::new(env!("CARGO_BIN_EXE_mimop"))
-        .arg("run")
-        .arg(path)
-        .args(["--board", "nrf52840-dk", "--gdb", "0"])
-        .output()
-        .unwrap();
-    let log = String::from_utf8_lossy(&result.stderr);
-    assert!(!result.status.success());
-    for board in ["pico", "xiao-rp2040"].into_iter().chain(STM32_BOARDS) {
-        assert!(log.contains(board), "{log}");
+fn nordic_clients() {
+    for board in ["nrf52840-dk", "xiao-nrf52840"] {
+        let (_dir, path) = write_elf(0);
+        for tool in ["gdb-multiarch", "gdb", "lldb"] {
+            if tool == "gdb"
+                && !Command::new(tool)
+                    .args(["-nx", "-batch", "-ex", "set architecture arm"])
+                    .status()
+                    .is_ok_and(|s| s.success())
+            {
+                continue;
+            }
+            debug_client(board, &path, tool, "arm");
+        }
     }
+}
+fn debug_client(board: &str, path: &std::path::Path, tool: &str, arch: &str) {
+    use std::{
+        io::{BufRead, BufReader},
+        process::Stdio,
+    };
+    if Command::new(tool).arg("--version").output().is_err()
+        || std::net::TcpListener::bind("127.0.0.1:0").is_err()
+    {
+        return;
+    }
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_mimop"));
+    cmd.arg("run")
+        .arg(path)
+        .args(["--board", board, "--gdb", "0"]);
+    if arch == "riscv" && board == "pico2" {
+        cmd.args(["--arch", "riscv"]);
+    }
+    let mut child = cmd.stderr(Stdio::piped()).spawn().unwrap();
+    let addr = BufReader::new(child.stderr.take().unwrap())
+        .lines()
+        .map_while(Result::ok)
+        .find_map(|l| {
+            l.strip_prefix("Waiting for GDB connection on ")
+                .map(|a| a.trim_end_matches('.').to_owned())
+        })
+        .expect("listener");
+    let mut client = Command::new("timeout");
+    client.args(["15", tool]);
+    if tool == "lldb" {
+        client.args([
+            "-b",
+            "-o",
+            &format!("target create --arch thumbv7em {}", path.display()),
+            "-o",
+            &format!("gdb-remote {addr}"),
+            "-o",
+            "register read pc",
+            "-o",
+            "si",
+            "-o",
+            "detach",
+        ]);
+    } else {
+        client.args(["-nx", "-batch"]).arg(path).args([
+            "-ex",
+            &format!("target remote {addr}"),
+            "-ex",
+            "info registers pc",
+            "-ex",
+            "si",
+            "-ex",
+            "detach",
+        ]);
+    }
+    let r = client.output().unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(r.status.success(), "{r:?}");
 }
 
 const MB1364: [(&str, &str); 2] = [

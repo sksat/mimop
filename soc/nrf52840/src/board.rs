@@ -79,6 +79,9 @@ impl<W: Wiring> Board<W> {
     pub fn idle_deadline(&self) -> Option<u64> {
         self.system.idle_deadline()
     }
+    pub fn soc_mut(&mut self) -> &mut System {
+        &mut self.system
+    }
     pub fn executed(&self) -> u64 {
         self.system.executed
     }

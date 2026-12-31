@@ -20,6 +20,10 @@ use mimop_cortex_m::v7m::{
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct System {
+    #[serde(skip)]
+    debug: mimop::debug::DebugState,
+    #[serde(skip)]
+    boundary_dirty: bool,
     pub bus: Bus,
     pub cpu: CpuState<CortexM4F>,
     scs: Scs<Chip>,
@@ -33,6 +37,8 @@ pub struct System {
 impl Default for System {
     fn default() -> Self {
         Self {
+            debug: Default::default(),
+            boundary_dirty: false,
             bus: Bus::default(),
             cpu: fresh_cpu(),
             scs: Scs::new(),
@@ -84,14 +90,14 @@ impl System {
     }
     pub fn run(&mut self, end: Tick, mut observe: impl FnMut(&Self)) {
         while self.tick < end && self.halt.is_none() {
-            if let Err(reason) = self.batch(end) {
+            if let Err(reason) = self.batch::<false>(end) {
                 self.halt = Some(reason)
             }
             self.sync();
             observe(self);
         }
     }
-    fn batch(&mut self, end: Tick) -> Result<(), String> {
+    fn batch<const DEBUG: bool>(&mut self, end: Tick) -> Result<(), String> {
         let was_sleeping = self.sleep.kind.is_some();
         let awake = self.sleep.wake(&self.cpu, &self.scs);
         if awake && was_sleeping {
@@ -134,7 +140,19 @@ impl System {
             self.tick.0 += 1;
             self.executed += 1;
             if outcome.is_fault() || outcome.flags().has(exits) || view.touched_scs {
-                fused.finish(outcome).map_err(|e| {
+                let result = fused.finish(outcome);
+                if DEBUG
+                    && matches!(
+                        result,
+                        Err(mimop_cortex_m::v7m::execute::CpuError::Breakpoint { .. })
+                    )
+                    && self.debug.trap()
+                {
+                    self.executed -= 1;
+                    self.tick.0 -= 1;
+                    return Ok(());
+                }
+                result.map_err(|e| {
                     use mimop::bus::BusError;
                     use mimop_cortex_m::v7m::execute::CpuError;
                     if let CpuError::BusError(BusError::Unmapped { address }) = e {
@@ -246,4 +264,100 @@ fn unplug_pends_power_without_another_instruction() {
     s.bus.write32(&(), 0x40000304, 1 << 8).unwrap();
     s.set_cable(false);
     assert!(s.scs.nvic.is_pending(0));
+}
+
+// Arm DDI0403E C1.5, halting debug and BKPT. nRF52840 PS v4.0, Memory.
+#[test]
+fn debug_contract() {
+    use mimop::debug::{DebugTarget, StopReason};
+    let mut s = System::default();
+    assert_eq!(s.write_memory(0, &[1, 32, 254, 231]), 4);
+    let mut plain = System::default();
+    plain.write_memory(0, &[1, 32, 254, 231]);
+    plain.run(Tick(80), |_| {});
+    s.run_until_stop(Tick(80));
+    assert_eq!(
+        (plain.tick, plain.executed, plain.cpu.pc()),
+        (s.tick, s.executed, s.cpu.pc())
+    );
+    assert_eq!(s.write_memory(2, &[0, 190]), 2);
+    assert_eq!(s.single_step(0), StopReason::Breakpoint(2));
+    assert_eq!(s.tick, Tick(80));
+}
+
+mod debug {
+    use super::*;
+    use mimop::bus::{BusAccessor, BusError};
+    use mimop_cortex_m::v7m::{cpu_bus::CpuBus, elf::ElfTarget};
+    mimop_cortex_m::impl_cortex_m_debug!([] System,v7m,mimop::debug::arm_reg::S31+1);
+    impl mimop_cortex_m::debug::CortexMDebug for System {
+        type Profile = mimop_cortex_m::debug::ArmV7EMFpu;
+    }
+    impl System {
+        fn reset(&mut self) -> Result<(), String> {
+            self.halt = None;
+            self.bus.reset();
+            self.boot();
+            Ok(())
+        }
+        fn halt_reason(&self) -> Option<&str> {
+            self.halt.as_deref()
+        }
+        fn is_halted(&self) -> bool {
+            self.halt.is_some()
+        }
+        fn debug_pc(&self) -> u32 {
+            self.cpu.pc()
+        }
+        fn wake_for_debug(&mut self) {
+            if self.sleep.wake_for_debug() {
+                self.bus.watchdog_sleep(false)
+            }
+        }
+        fn peek(&self, a: u32, w: usize) -> Option<u32> {
+            self.bus.peek(a, w)
+        }
+        fn debug_read_word(&mut self, a: u32) -> Option<u32> {
+            if (0xe000e010..=0xe000e018).contains(&a) {
+                return Some(self.scs.systick_at(self.tick.0).peek(a - 0xe000e000));
+            }
+            let mut b = CpuBus::new(&mut self.bus, &mut self.scs, true);
+            b.tick = self.tick;
+            b.read32(&(), a).ok()
+        }
+        fn cpu_write_sized(&mut self, a: u32, d: &[u8]) -> Result<(), BusError> {
+            let mut b = CpuBus::new(&mut self.bus, &mut self.scs, true);
+            b.tick = self.tick;
+            Self::write_bus(&mut b, a, d)
+        }
+        fn debug_patch(&mut self, a: u32, b: u8) -> bool {
+            if self.peek(a, 1).is_none() {
+                return false;
+            }
+            if a < crate::bus::RAM {
+                self.bus.load_flash(a as usize, &[b])
+            } else {
+                self.bus.load_sram((a - crate::bus::RAM) as usize, &[b])
+            }
+            true
+        }
+        fn invalidate_debug_code(&mut self) {
+            self.cache = DecodeCache::new()
+        }
+        fn run_until_mode<const DEBUG: bool>(&mut self, end: Tick) {
+            while self.tick < end && self.halt.is_none() && !self.debug.trapped() {
+                if let Err(e) = self.batch::<DEBUG>(end) {
+                    self.halt = Some(e)
+                }
+                self.sync()
+            }
+        }
+        fn debug_boundary(&mut self) -> impl FnOnce(&mut Self) -> bool + use<> {
+            self.sync();
+            |s| {
+                s.run_until_mode::<true>(Tick(s.tick.0 + 1));
+                s.halt.is_none()
+            }
+        }
+    }
 }

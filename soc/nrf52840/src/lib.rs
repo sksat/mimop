@@ -4,6 +4,7 @@ mod board;
 mod bus;
 mod clock;
 mod system;
+pub use system::System;
 mod usbd;
 pub use board::{Board, Wiring};
 

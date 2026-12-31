@@ -615,6 +615,9 @@ pub trait CliBoard: BoardTrait + BoardInput + BoardSignals + SaveState {
 macro_rules! nrf_cli_board {
     ($board:ty) => {
         impl<W: mimop_nrf52840::Wiring> CliBoard for $board {
+            fn gdb_session(&mut self, endpoint: debug::Endpoint<'_>) -> Result<(), String> {
+                run_gdb_server(self.soc_mut(), Default::default, endpoint)
+            }
             fn idle_deadline(&self) -> Option<u64> {
                 <$board>::idle_deadline(self)
             }
