@@ -6,7 +6,7 @@ pub(super) struct HartBus<'a> {
     pub(super) inner: SystemBus<'a>,
     pub(super) fetch: Priv,
     pub(super) data: Priv,
-    pub(super) unsupported: Cell<Option<&'static str>>,
+    pub(super) unsupported: Cell<Option<(u32, &'static str)>>,
 }
 
 // ACCESSCTRL offsets, §10.6.3. SRAM0–7 are striped on bits 3:2.
@@ -70,6 +70,9 @@ impl HartBus<'_> {
         let reason = match address & !3 {
             0x10 | 0x7df8 | 0x7d20 | 0x7d24 if !write => None,
             0..=0x7fff => Some("ROM boot and ROM functions"),
+            0xd000_0080..=0xd000_00fc => Some("SIO interpolator"),
+            0xd000_0190 => Some("SIO PERI_NONSEC"),
+            0xd000_01c0..=0xd000_01e4 => Some("SIO TMDS"),
             0x4012_0158 if write => Some("ARCHSEL core1/ROM boot"),
             0xe000_0000..=0xefff_ffff => return Err(denied),
             0x4006_0000..=0x4006_3fff if privilege == Priv::User && write => return Err(denied),
@@ -90,7 +93,7 @@ impl HartBus<'_> {
             _ => None,
         };
         if let Some(reason) = reason {
-            self.unsupported.set(Some(reason));
+            self.unsupported.set(Some((address, reason)));
             return Err(denied);
         }
         if let Some(off) = permission_register(address) {

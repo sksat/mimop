@@ -975,9 +975,12 @@ mod tests {
         sys.bus
             .sram_mut()
             .load(0x2000_0000, &0x0020_a023u32.to_le_bytes());
-        sys.run_until(mimop::time::Tick(2));
+        assert!(sys.step_one());
         assert_eq!(read(&sys.periph, USB_REGS + 0x98, 1), Some(32));
-        assert!(sys.halt_reason().unwrap().contains("external interrupt 14"));
+        let CpuCore::RiscV(h) = &sys.core0 else {
+            unreachable!()
+        };
+        assert_eq!(h.irq_levels(), 1 << 14);
     }
     #[test]
     fn frequency_counter_replays_sdk_register_sequence() {

@@ -131,8 +131,8 @@ impl Rp2350System {
             return self.halt_riscv(id, pc, reason);
         }
         self.gpio_dirty = bus.inner.effects.gpio_dirty;
-        if let Some(reason) = bus.unsupported.get() {
-            return self.halt_riscv(id, pc, reason);
+        if let Some((addr, reason)) = bus.unsupported.get() {
+            return self.halt_riscv(id, pc, format_args!("unsupported {reason} at {addr:#010x}"));
         }
         if let StepOutcome::UnsupportedTriggerCsr { addr } = outcome {
             return self.halt_riscv(id, pc, format_args!("unsupported trigger CSR {addr:#x}"));
