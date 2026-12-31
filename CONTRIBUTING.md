@@ -78,7 +78,7 @@ python3 scripts/release.py lint                  # crates.io metadata
 python3 scripts/release.py check-package         # packaged file allow-list
 ```
 
-For the web UI (Node.js >= 24 and pnpm 12):
+For the web UI (Node.js >= 26 and pnpm 12):
 
 ```sh
 ./web/bindings/build-wasm.sh    # needs wasm-pack

@@ -2,7 +2,7 @@
   "name": "mimop-deploy",
   "private": true,
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "scripts": {
     "check": "wrangler deploy --dry-run --config wrangler.production.jsonc && wrangler deploy --dry-run --config wrangler.staging.jsonc"
