@@ -54,7 +54,7 @@ fn button_vcd() {
     let input = dir.join("button.toml");
     let vcd = dir.join("button.vcd");
     std::fs::write(&path, elf).unwrap();
-    std::fs::write(&input,"version = 1\n[[event]]\ntick = 10000\nbutton = 'B1'\n[[event]]\ntick = 13000\ngpio = 47\nlevel = 'high'\n").unwrap();
+    std::fs::write(&input,"version = 1\n[[event]]\ntick = 74000\nbutton = 'B1'\n[[event]]\ntick = 77000\ngpio = 47\nlevel = 'high'\n").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
         .arg("check")
         .arg(path)
@@ -63,7 +63,7 @@ fn button_vcd() {
             "nrf52840-dk",
             "--verbose",
             "--timeout",
-            "15000tick",
+            "79000tick",
             "--input",
         ])
         .arg(input)
@@ -78,8 +78,8 @@ fn button_vcd() {
         text.contains("gpio47") && text.contains("P0_13") && text.contains("nrf52840_dk"),
         "{text}"
     );
-    // At 64 MHz tick 13000 falls exactly at 203125000 ps.
-    assert!(text.contains("#203125000\n1\""), "{text}");
+    // At 64 MHz tick 77000 falls exactly at 1203125000 ps.
+    assert!(text.contains("#1203125000\n1\""), "{text}");
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn analog_input_and_scenario_drive_the_same_pwm_edges() {
             r#"export default async function(s) {
 await s.sleep("1ms");
 s.adc(0).setMillivolts(1800);
-await s.sleep("12ms");
+await s.sleep("13ms");
 }"#,
         ),
     ] {
@@ -164,7 +164,7 @@ await s.sleep("12ms");
                 "--board",
                 "nrf52840-dk",
                 "--timeout",
-                "13ms",
+                "14ms",
                 "--verbose",
                 option,
             ])
@@ -177,7 +177,7 @@ await s.sleep("12ms");
             .lines()
             .filter(|l| l.starts_with("tick ") && l.contains("LED1"))
             .filter_map(|l| l.split_whitespace().nth(1)?.parse().ok())
-            .filter(|&t| t > 720000)
+            .filter(|&t| t > 784000)
             .collect();
         assert!(
             edges.len() >= 8 && edges.windows(2).all(|w| w[1] - w[0] == 8192),
