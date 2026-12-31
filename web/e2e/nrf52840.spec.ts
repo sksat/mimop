@@ -7,7 +7,7 @@ for (const board of ["nrf52840-dk", "xiao-nrf52840"]) {
     await chooseBoard(page, board);
     const art = page.locator(`[data-board-art="${board}"]`);
     await expect(art).toBeVisible();
-    await expect(page.locator(".terminal-ports")).toHaveText("UART0UART1");
+    await expect(page.locator(".terminal-ports")).toHaveText("UART0UART1USB");
     await loadExample(page, `embassy-${board}-blink`);
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
     await run(page);
