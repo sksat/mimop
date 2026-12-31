@@ -380,9 +380,8 @@ impl std::fmt::Debug for Cache {
 impl Bus for Fabric {
     #[inline]
     fn fetch_halfword(&mut self, pc: u32) -> Result<u32, String> {
-        if let Some(i) = flash_offset(pc)
-            && let Some(bytes) = self.flash.get(i..i + 2)
-        {
+        let i = (pc & !0x08000000) as usize;
+        if let Some(bytes) = self.flash.get(i..i.saturating_add(2)) {
             return Ok(u16::from_le_bytes([bytes[0], bytes[1]]) as u32);
         }
         self.access(pc, 2, None)
