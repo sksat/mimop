@@ -194,16 +194,18 @@ build and run applications for Zephyr, F Prime, C2A and Hubris.
 
 | Board | What the firmware does | Native | Browser |
 |---|---|--:|--:|
-| Arduino UNO (16 MHz) | Blinks with a busy-wait delay | 28x | 14x |
-| Pico (125 MHz) | Computes on one core, never sleeping | 2.4x | 1.1x |
-| | Computes on both cores, never sleeping | 1.1x | 0.6x |
-| | Drives WS2812 LEDs with PIO and DMA | 1.5x | 0.9x |
+| Arduino UNO (16 MHz) | Blinks with a busy-wait delay | 29x | 15x |
+| Pico (125 MHz) | Waits for input in the Zephyr shell | 100x | 76x |
+| | Runs Zephyr's dining philosophers sample | 5.2x | 3.4x |
+| | Drives WS2812 LEDs with PIO and DMA | 1.5x | 1.2x |
+| | Computes on both cores, never sleeping | 1.1x | 0.7x |
 | | Polls a UART in a loop | 0.5x | 0.3x |
-| Pico 2 (150 MHz) | Runs FreeRTOS tasks | 680x | 370x |
-| | Computes on both cores, never sleeping | 0.7x | 0.5x |
-| Nucleo-F411RE (16 MHz) | Blinks, sleeping in between | 360x | 190x |
-| Nucleo-H743ZI2 (64 MHz) | Waits for Ethernet frames | 31x | 15x |
-| | Computes on one core, never sleeping | 3.5x | 2.0x |
+| Pico 2 (150 MHz) | Runs FreeRTOS tasks that use 10% of the CPU | 13x | 10x |
+| | Computes on both cores, never sleeping | 0.7x | 0.6x |
+| Nucleo-F411RE (16 MHz) | Blinks, sleeping in between | 370x | 220x |
+| Nucleo-H743ZI2 (64 MHz) | Waits for Ethernet frames | 49x | 25x |
+| | Computes on one core, never sleeping | 3.4x | 2.4x |
+| Nucleo-H753ZI (400 MHz) | Runs the C2A flight software | 17x | 5.8x |
 
 1x is real time. Firmware that sleeps runs much faster than that, because mimop
 skips to the next event. For firmware that computes all the time, the number

@@ -178,16 +178,18 @@ Zephyr、F Prime、C2A、Hubris のアプリケーションをビルドして実
 
 | ボード | ファームウェアの動作 | ネイティブ | ブラウザ |
 |---|---|--:|--:|
-| Arduino UNO (16 MHz) | LED の点滅 (busy wait で待機) | 28x | 14x |
-| Pico (125 MHz) | 1 コアでの連続計算 | 2.4x | 1.1x |
-| | 2 コアでの連続計算 | 1.1x | 0.6x |
-| | PIO と DMA による WS2812 の駆動 | 1.5x | 0.9x |
+| Arduino UNO (16 MHz) | LED の点滅 (busy wait で待機) | 29x | 15x |
+| Pico (125 MHz) | Zephyr shell の入力待ち | 100x | 76x |
+| | Zephyr のサンプル (dining philosophers) | 5.2x | 3.4x |
+| | PIO と DMA による WS2812 の駆動 | 1.5x | 1.2x |
+| | 2 コアでの連続計算 | 1.1x | 0.7x |
 | | UART のポーリング | 0.5x | 0.3x |
-| Pico 2 (150 MHz) | FreeRTOS のタスク実行 | 680x | 370x |
-| | 2 コアでの連続計算 | 0.7x | 0.5x |
-| Nucleo-F411RE (16 MHz) | LED の点滅 (スリープで待機) | 360x | 190x |
-| Nucleo-H743ZI2 (64 MHz) | Ethernet フレームの受信待ち | 31x | 15x |
-| | 1 コアでの連続計算 | 3.5x | 2.0x |
+| Pico 2 (150 MHz) | FreeRTOS のタスク実行 (CPU 使用率 10%) | 13x | 10x |
+| | 2 コアでの連続計算 | 0.7x | 0.6x |
+| Nucleo-F411RE (16 MHz) | LED の点滅 (スリープで待機) | 370x | 220x |
+| Nucleo-H743ZI2 (64 MHz) | Ethernet フレームの受信待ち | 49x | 25x |
+| | 1 コアでの連続計算 | 3.4x | 2.4x |
+| Nucleo-H753ZI (400 MHz) | C2A の飛行ソフトウェアの実行 | 17x | 5.8x |
 
 1x がリアルタイムです。
 スリープ中は次のイベントまで仮想時間を進めるため、待ち時間の長いファームウェアほど倍率が高くなります。
