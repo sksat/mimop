@@ -7,6 +7,11 @@ pub use systick::SysTick;
 
 /// Memory interface for instruction fetches and data transfers.
 pub trait Bus {
+    /// Fetch exactly one halfword so compressed instructions can end at a memory boundary.
+    fn fetch_halfword(&mut self, pc: u32) -> Result<u32, String> {
+        self.access(pc, 2, None)
+    }
+
     /// Decode freshly fetched bits, optionally memoizing pure decoding.
     fn decode_instruction(&mut self, _pc: u32, raw: u32) -> Decoded {
         decode(raw)
@@ -107,9 +112,9 @@ impl Hart {
             return Ok(());
         }
         let pc = self.pc;
-        let mut raw = b.access(pc, 2, None)?;
+        let mut raw = b.fetch_halfword(pc)?;
         if raw & 3 == 3 {
-            raw |= b.access(pc.wrapping_add(2), 2, None)? << 16;
+            raw |= b.fetch_halfword(pc.wrapping_add(2))? << 16;
         }
         let d = b.decode_instruction(pc, raw);
         // The reserved operands of FENCE and FENCE.I must be ignored, and neither

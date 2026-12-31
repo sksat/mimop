@@ -314,6 +314,16 @@ impl std::fmt::Debug for Cache {
 }
 
 impl Bus for Fabric {
+    #[inline]
+    fn fetch_halfword(&mut self, pc: u32) -> Result<u32, String> {
+        if let Some(i) = flash_offset(pc)
+            && let Some(bytes) = self.flash.get(i..i + 2)
+        {
+            return Ok(u16::from_le_bytes([bytes[0], bytes[1]]) as u32);
+        }
+        self.access(pc, 2, None)
+    }
+
     fn decode_instruction(&mut self, pc: u32, raw: u32) -> mimop_riscv::Decoded {
         self.cache.0.get(pc, raw)
     }
@@ -337,8 +347,11 @@ impl Bus for Fabric {
             }
             self.ram.get(i..i + n)
         } else {
-            self.sync();
-            self.dirty = true;
+            // Reading USART status only arms flag clearing. Due events run before fetch.
+            if w.is_some() || !usart::BASE.contains(&a) {
+                self.sync();
+                self.dirty = true;
+            }
             let ret = self
                 .mmio(a, n, w)
                 .or_else(|e| self.fallback.access(a, n, w, self.now, e))?;
