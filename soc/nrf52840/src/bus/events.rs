@@ -206,8 +206,9 @@ impl Bus {
                     return;
                 }
                 if self.access(task, Some(1)).is_none() {
-                    self.failure =
-                        Some(format!("unsupported PPI task {} {task:#010x}", name(task)));
+                    self.failure.get_or_insert_with(|| {
+                        format!("unsupported PPI task {} {task:#010x}", name(task))
+                    });
                     return;
                 }
             }

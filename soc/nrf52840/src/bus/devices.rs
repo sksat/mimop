@@ -87,11 +87,25 @@ impl Bus {
             }
         };
         if result.is_none() {
+            let reason = match (base, o) {
+                (ADC, 0) => "START state, channel combination or EasyDMA range",
+                (ADC, 4) => "SAMPLE before START or during conversion",
+                (ADC, 0x510..=0x58c) => {
+                    "channel selection, resistor, acquisition time or active configuration"
+                }
+                (ADC, 0x5f8) => "SAMPLERATE mode or timer interval",
+                (WDT, 0x600..=0x61c) => "reload key or disabled request",
+                (WDT, 0x504..=0x50c) => "locked configuration or reserved bits",
+                (TEMP, 0x520..=0x570) => "calibration coefficient",
+                (_, 8 | 12) if PWM.contains(&base) => "SEQSTART state, countertop or EasyDMA range",
+                (_, 0x560..=0x56c) if PWM.contains(&base) => "PSEL output pin",
+                _ => "register, access direction or value",
+            };
             self.failure = Some(format!(
-                "unsupported {} register, mode, task state or EasyDMA range at {:#010x} ({w:?})",
+                "unsupported {} {reason} at {:#010x} ({w:?})",
                 name(base),
                 base + o
-            ))
+            ));
         }
         if w.is_some() {
             self.finish_device(i, base)

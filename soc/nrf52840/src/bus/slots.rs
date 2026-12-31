@@ -42,6 +42,7 @@ pub(super) fn selected(a: u32, v: u32) -> Option<&'static str> {
 }
 pub(crate) fn name(a: u32) -> &'static str {
     match a >> 12 {
+        0..=0xff => "NVMC flash",
         0x40000 => "CLOCK/POWER",
         0x40001 => "RADIO",
         0x40002 => "UARTE0/UART0",
@@ -55,8 +56,12 @@ pub(crate) fn name(a: u32) -> &'static str {
         0x4000b => "RTC0",
         0x4000c => "TEMP",
         0x4000d => "RNG",
+        0x4000f => "CCM/AAR",
         0x40010 => "WDT",
         0x40011 => "RTC1",
+        0x40012 => "QDEC",
+        0x40013 => "COMP/LPCOMP",
+        0x40014..=0x40019 => "EGU/SWI",
         0x4001a => "TIMER3",
         0x4001b => "TIMER4",
         0x4001c => "PWM0",
