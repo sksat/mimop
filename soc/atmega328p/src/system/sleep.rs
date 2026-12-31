@@ -12,6 +12,10 @@ pub enum SleepMode {
 
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Power {
+    pub(super) clock: clock::Clock,
+    // The scheduler can check reset and sleep at one boundary.
+    #[serde(skip)]
+    pub(super) paused: bool,
     pub(super) smcr: u8,
     pub(super) prr: u8,
     bod_change: u64,
@@ -24,7 +28,8 @@ pub(crate) struct Power {
 
 impl Power {
     pub(super) fn valid_at(&self, now: u64) -> bool {
-        self.smcr & !15 == 0
+        self.clock.valid()
+            && self.smcr & !15 == 0
             && self.prr & 0x10 == 0
             && self
                 .ready
@@ -342,13 +347,22 @@ impl Atmega328pSystem {
                 return;
             }
         };
+        if matches!(m, Standby | ExtendedStandby)
+            && matches!(self.flash_controller.fuses.low & 15, 2 | 3)
+        {
+            self.halted = true;
+            self.halt_reason = Some("Standby requires a crystal or resonator".into());
+            return;
+        }
         if matches!(m, PowerSave | ExtendedStandby | AdcNoiseReduction) {
             self.timer2.sleep_async(m != AdcNoiseReduction);
         }
+        self.power.paused = true;
         self.power.mode = Some(m);
         self.power.wake_vector = None;
-        self.power.bod_off =
-            !matches!(m, Idle | AdcNoiseReduction) && self.current_tick.0 <= self.power.bod_active;
+        self.power.bod_off = self.bod_level_mv().is_some()
+            && !matches!(m, Idle | AdcNoiseReduction)
+            && self.current_tick.0 <= self.power.bod_active;
         let c = Clocks::sleeping(self.power.prr, m, self.timer2.asynchronous());
         if c.live(ADC) {
             self.adc.sleep_trigger();
@@ -362,12 +376,20 @@ impl Atmega328pSystem {
         {
             self.power.wake_vector = Some(vector);
             let start = match m {
-                PowerDown | PowerSave => 16384,
+                PowerDown | PowerSave => self.power.clock.wake(),
                 Standby | ExtendedStandby => 6,
                 _ => 0,
             };
-            self.power.ready =
-                Some(self.current_tick.0 + start + 4 + if self.power.bod_off { 960 } else { 0 });
+            self.power.ready = Some(
+                self.current_tick.0
+                    + start
+                    + 4
+                    + if self.power.bod_off {
+                        (u64::from(self.sys_clk_hz()) * 60).div_ceil(1_000_000)
+                    } else {
+                        0
+                    },
+            );
         }
     }
 
@@ -424,6 +446,10 @@ impl Atmega328pSystem {
 
     #[cold]
     pub(super) fn advance_sleep_to(&mut self, limit: u64) {
+        if self.reset_remaining() != 0 {
+            self.advance_reset(limit);
+            return;
+        }
         let m = self.power.mode.unwrap();
         let c = Clocks::sleeping(self.power.prr, m, self.timer2.asynchronous());
         loop {
@@ -440,6 +466,7 @@ impl Atmega328pSystem {
             self.qualify_wake(m, c);
             if self.power.ready == Some(self.current_tick.0) {
                 self.power.ready = None;
+                self.power.paused = false;
                 self.power.mode = None;
                 self.timer2.resume_async();
                 let start = self.current_tick.0;

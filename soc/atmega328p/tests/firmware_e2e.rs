@@ -1413,9 +1413,9 @@ fn watchdog_firmware_observes_reset_io_and_retained_sram() {
             sys.wdt.set_timeout_cycles(i, 2000);
         }
         if batched {
-            sys.run_until(mimop::time::Tick(5000));
+            sys.run_until(mimop::time::Tick(1_061_398));
         } else {
-            while sys.current_tick.0 < 5000 {
+            while sys.current_tick.0 < 1_061_398 {
                 assert!(sys.step_one().is_some());
             }
         }
@@ -1452,7 +1452,7 @@ fn wdt_recovery_reset_loop_emits_boot_then_reboots() {
     sys.load_elf(elf).expect("ELF load failed");
 
     // Run long enough for at least one cold boot + two WDT resets.
-    for _ in 0..200_000 {
+    for _ in 0..2_500_000 {
         if sys.step_one().is_none() {
             break;
         }
@@ -1511,7 +1511,7 @@ fn wdt_recovery_observes_wdrf_set_then_cleared() {
     let mut saw_wdrf_set = false;
     let mut saw_wdrf_cleared_after_set = false;
 
-    for _ in 0..200_000 {
+    for _ in 0..1_200_000 {
         if sys.step_one().is_none() {
             break;
         }
@@ -1622,7 +1622,7 @@ fn arduino_wdt_safety_reset_loop() {
     // Arduino's runtime preamble (Timer0 init, USART setup, .data copy, ...)
     // is much larger than the bare-metal wdt_recovery firmware, so allow a
     // generous step budget — we need cold-boot + at least two reboots.
-    for _ in 0..2_000_000 {
+    for _ in 0..3_000_000 {
         if sys.step_one().is_none() {
             break;
         }

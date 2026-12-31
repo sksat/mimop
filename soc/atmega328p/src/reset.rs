@@ -1,8 +1,6 @@
 //! Warm reset of the ATmega328P at reset release (datasheet §11: every I/O
 //! register returns to its initial value; SRAM and r0-r31 are not
-//! initialised). The reset time-out tTOUT is not modelled: like power-on,
-//! the reset tick is the reset release tick. DESIGN.md §6.6 has the table of
-//! retained state.
+//! initialised). The CPU waits for oscillator and reset start-up (§9).
 
 use crate::system::Atmega328pSystem;
 use crate::watchdog::{MCUSR_EXTRF, MCUSR_WDRF};
@@ -57,7 +55,9 @@ impl Atmega328pSystem {
         self.spi_spsr_snap = self.spi.observable_status();
         self.halted = false;
         self.halt_reason = None;
+        let old = self.sys_clk_hz();
         self.power = Default::default();
+        self.init_clock(old, true);
         self.irq_inhibit = false;
     }
 }
@@ -369,6 +369,9 @@ mod tests {
             program(&mut fresh);
             warm.run_until(Tick(31));
             warm.external_reset();
+            warm.run_until(Tick(
+                warm.current_tick.0 + u64::from(warm.reset_remaining()),
+            ));
             let release = warm.current_tick.0;
             for elapsed in 1..=24 {
                 if use_window {
@@ -392,11 +395,13 @@ mod tests {
         sys.wdt.set_timeout_cycles(0, 6);
         sys.wdt_system_reset();
         sys.external_reset();
+        let release = u64::from(sys.reset_remaining());
+        sys.run_until(Tick(release));
         assert_eq!(sys.wdt.countdown(), 6);
         for _ in 0..3 {
             sys.step_one();
         }
-        assert_eq!(sys.current_tick, Tick(6));
+        assert_eq!(sys.current_tick, Tick(release + 6));
         assert_eq!(sys.cpu.pc, 0);
         assert_eq!(sys.wdt.countdown(), 6);
     }

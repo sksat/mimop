@@ -182,3 +182,67 @@ fn data_arbitration() {
         assert_eq!(target.written, [0x7f]);
     }
 }
+
+// DS40002061B §22.4, Fig 22-7. The slow master loses on the MSB.
+#[test]
+fn synchronized_until_first_difference() {
+    let mut t = listener();
+    t.io_write(0xb8, 72);
+    t.io_write(0xbc, 0xe5);
+    t.i2c_transfer(mimop::board_io::I2cTransfer {
+        bus: 0,
+        address: 16,
+        write: vec![1],
+        read: 0,
+        restart: false,
+        hz: 400_000,
+    })
+    .unwrap();
+    assert_eq!(t.next_event_in(), 100);
+    t.advance(100, &mut EmptyBus);
+    t.io_write(0xbb, 0x80);
+    t.io_write(0xbc, 0xc5);
+    assert_eq!(t.next_event_in(), 100 + 8 * 40);
+    t.advance(420, &mut EmptyBus);
+    check(&t, 0x68);
+    t.io_write(0xbc, 0xc5);
+    assert_eq!(t.next_event_in(), 360);
+}
+
+// DS40002061B §22.4. A receiver sending NACK loses to one sending ACK.
+#[test]
+fn simultaneous_readers() {
+    struct Target(Vec<bool>);
+    impl I2cBus for Target {
+        fn on_address_read(&mut self, _: u8) -> TwiResponse {
+            TwiResponse::Ack
+        }
+        fn on_address_write(&mut self, _: u8) -> TwiResponse {
+            unreachable!()
+        }
+        fn on_data_write(&mut self, _: u8) -> TwiResponse {
+            unreachable!()
+        }
+        fn on_data_read(&mut self, ack: bool) -> u8 {
+            self.0.push(ack);
+            42
+        }
+    }
+    let mut t = AvrTwi::new();
+    let mut target = Target(vec![]);
+    for read in [1, 2] {
+        t.i2c_transfer(mimop::board_io::I2cTransfer {
+            bus: 0,
+            address: 42,
+            write: vec![],
+            read,
+            restart: false,
+            hz: 100_000,
+        })
+        .unwrap();
+    }
+    t.advance(10000, &mut target);
+    assert_eq!(target.0, [true, false]);
+    assert_eq!(t.take_i2c_result().unwrap().bytes, [42]);
+    assert_eq!(t.take_i2c_result().unwrap().bytes, [42, 42]);
+}

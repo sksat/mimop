@@ -303,6 +303,7 @@ fn reset_keeps_active_write_but_drops_uncommitted_words() {
     s.flash_controller.fuses.high = 0xde;
     steps(&mut s, 2);
     s.external_reset();
+    s.run_until(Tick(s.current_tick.0 + u64::from(s.reset_remaining())));
     s.cpu.r[0] = 0x58;
     steps(&mut s, 2);
     s.cpu.r[16] = 5;

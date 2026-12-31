@@ -2,6 +2,7 @@
 //!
 //! Owns CPU, flash, data bus, GPIO, and USART. Provides step_one() scheduler.
 
+pub(crate) mod clock;
 mod observe;
 use mimop::board::UartRxAccept;
 use mimop::time::Tick;
@@ -455,7 +456,7 @@ impl Atmega328pSystem {
             return None;
         }
 
-        if self.sleep_mode().is_some() {
+        if self.power.paused {
             self.advance_sleep_to(self.current_tick.0 + 1);
             return (!self.halted).then_some(self.current_tick);
         }
@@ -621,7 +622,7 @@ impl Atmega328pSystem {
             return None;
         }
 
-        if self.sleep_mode().is_some() {
+        if self.power.paused {
             self.advance_sleep_to(self.current_tick.0 + 1);
             return (!self.halted).then_some(self.current_tick);
         }
@@ -922,9 +923,13 @@ impl Atmega328pSystem {
     /// as repeated calls to step_one. The CPU window never reaches a cycle that
     /// could raise an interrupt; masked ADC/RX completions are advanced lazily.
     pub fn run_until(&mut self, limit: Tick) {
-        while self.current_tick < limit && !self.halted {
+        self.run_cycles::<false>(limit)
+    }
+    pub(crate) fn run_cycles<const STOP: bool>(&mut self, limit: Tick) {
+        let hz = self.sys_clk_hz();
+        while self.current_tick < limit && !self.halted && (!STOP || self.sys_clk_hz() == hz) {
             debug_assert_eq!(self.periph_lag, 0);
-            if self.sleep_mode().is_some() {
+            if self.power.paused {
                 self.advance_sleep_to(limit.0);
                 continue;
             }
@@ -1038,7 +1043,12 @@ impl Atmega328pSystem {
         // last cycle with the previous timer and pad configuration.
         if io.kind != AccessKind::Write && io.register != IoRegister::Gpior {
             self.flush_window_lag();
-            let byte = self.peripheral_io_view(io.addr).unwrap();
+            let byte = if io.register == IoRegister::Adc {
+                self.adc.io_read_raw(io.addr)
+            } else {
+                self.peripheral_io_view(io.addr)
+            }
+            .unwrap();
             self.bus.io_write(io.addr, byte);
         }
         let snapshot = if io.register == IoRegister::Adcl {
@@ -1412,6 +1422,7 @@ impl Atmega328pSystem {
                 self.adc.selected_channel_mv(),
             ),
             0x53 => Some(self.power.smcr),
+            0x61 => Some(self.power.clock.register(self.current_tick.0)),
             0x64 => Some(self.power.prr),
             0x55 => Some(self.mcucr()),
             0x57 => Some(self.flash_controller.csr()),
@@ -1426,6 +1437,8 @@ impl Atmega328pSystem {
     /// Snapshot live peripheral I/O before a slow instruction.
     fn sync_io_to_bus(&mut self) {
         self.bus.io_write(0x53, self.power.smcr);
+        self.bus
+            .io_write(0x61, self.power.clock.register(self.current_tick.0));
         self.bus.io_write(0x64, self.power.prr);
         self.timer1_tcnt_h_snap = (self.timer1.tcnt >> 8) as u8;
         self.timer1_icr_h_snap = (self.timer1.icr >> 8) as u8;
@@ -1673,6 +1686,9 @@ impl Atmega328pSystem {
         if self.bus.is_io_dirty(0x53) {
             self.power.smcr = io[0x33] & 15;
         }
+        if self.bus.is_io_dirty(0x61) {
+            self.write_clkpr(io[0x41]);
+        }
         if self.bus.is_io_dirty(0x64) {
             self.power.prr = io[0x44] & 0xef;
         }
@@ -1819,6 +1835,9 @@ impl Atmega328pSystem {
     /// Load raw binary data into flash at the given byte address.
     /// Silently truncates if data extends beyond flash. Does nothing if addr >= flash size.
     pub fn load_flash(&mut self, addr: usize, data: &[u8]) {
+        if self.current_tick.0 == 0 {
+            self.init_clock(self.sys_clk_hz(), false);
+        }
         if addr >= self.flash.len() {
             return;
         }
@@ -2126,6 +2145,7 @@ impl Atmega328pSystem {
         system.halted = state.halted;
         system.halt_reason = state.halt_reason;
         system.power = state.power;
+        system.power.paused = system.reset_remaining() != 0 || system.sleep_mode().is_some();
         system.irq_inhibit = state.irq_inhibit;
         system.timer1_tcnt_h_snap = state.timer1_tcnt_h_snap;
         system.timer1_icr_h_snap = state.timer1_icr_h_snap;
@@ -4539,6 +4559,7 @@ mod tests {
         let mut first_reset_tick = None;
         let mut second_reset_tick = None;
         for _ in 0..1000 {
+            sys.run_until(Tick(sys.current_tick.0 + u64::from(sys.reset_remaining())));
             let pc_before = sys.cpu.pc;
             sys.step_one();
             if sys.cpu.pc == 0 && pc_before != 0 {
@@ -4623,3 +4644,6 @@ mod sleep_tests;
 mod sleep;
 pub use sleep::SleepMode;
 pub(crate) use sleep::{Clocks, Power};
+
+#[cfg(test)]
+mod clock_tests;

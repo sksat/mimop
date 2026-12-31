@@ -9,6 +9,7 @@ pub(super) struct Tosc {
     external: u32,
     control: u8,
     phase: u32,
+    cpu: Option<u32>,
     buffer: [u8; 5],
     busy: u8,
     first: u8,
@@ -30,6 +31,14 @@ impl Tosc {
         };
     }
     fn hz(&self) -> u32 {
+        let raw = self.source();
+        if raw >= self.cpu.unwrap_or(CPU) / 4 {
+            0
+        } else {
+            raw
+        }
+    }
+    fn source(&self) -> u32 {
         if self.control & 64 != 0 {
             self.external
         } else if self.crystal {
@@ -45,16 +54,28 @@ impl Tosc {
             self.delay as u64
         };
         if self.hz() != 0 {
-            n = n.min((CPU - self.phase).div_ceil(self.hz()) as u64);
+            n = n.min((self.cpu.unwrap_or(CPU) - self.phase).div_ceil(self.hz()) as u64);
         }
         n
     }
     pub(super) fn valid(&self) -> bool {
-        self.phase < CPU && self.external < CPU / 4 && self.delay <= 3
+        self.phase < self.cpu.unwrap_or(CPU) && self.external < CPU / 4 && self.delay <= 3
     }
 }
 
 impl Timer8 {
+    pub(crate) fn set_clock(&mut self, hz: u32) {
+        if self.tosc.is_none() && hz == CPU {
+            return;
+        }
+        let t = self.tosc.get_or_insert_default();
+        t.phase = (u64::from(t.phase) * u64::from(hz) / u64::from(t.cpu.unwrap_or(CPU))) as u32;
+        t.cpu = Some(hz);
+        if t.control & 32 != 0 && t.source() != 0 && t.hz() == 0 {
+            eprintln!("warning: Timer2 stopped, TOSC must be below clkIO/4");
+        }
+    }
+
     pub(crate) fn sleep_async(&mut self, power_save: bool) {
         let Some(t) = self.tosc.as_mut().filter(|t| t.control & 32 != 0) else {
             return;
@@ -126,6 +147,7 @@ impl Timer8 {
                     control: v & 0x60,
                     crystal: t.crystal,
                     external: t.external,
+                    cpu: t.cpu,
                     ..Default::default()
                 };
                 if v & 32 != 0 && t.hz() == 0 {
@@ -175,10 +197,10 @@ impl Timer8 {
                 break;
             }
             t.phase += step as u32 * t.hz();
-            if t.phase < CPU {
+            if t.phase < t.cpu.unwrap_or(CPU) {
                 continue;
             }
-            t.phase -= CPU;
+            t.phase -= t.cpu.unwrap_or(CPU);
             t.wake_flags = 0;
             if !t.sleeping {
                 t.frozen_count = None;

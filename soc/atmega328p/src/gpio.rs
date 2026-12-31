@@ -13,6 +13,7 @@
 /// A single GPIO port (8 pins).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GpioPort {
+    pub(crate) clko: bool,
     /// Data direction (1=output, 0=input).
     pub ddr: u8,
     /// Output register / pull-up enable.
@@ -29,6 +30,7 @@ pub struct GpioPort {
 impl Default for GpioPort {
     fn default() -> Self {
         Self {
+            clko: false,
             ddr: 0,
             port: 0,
             pin_input: 0,
@@ -57,7 +59,9 @@ impl GpioPort {
     }
 
     fn refresh_input(&mut self) {
-        self.effective_input = (self.pin_input & self.host_drive) | (self.port & !self.host_drive);
+        self.effective_input = ((self.pin_input & self.host_drive)
+            | (self.port & !self.host_drive))
+            & !u8::from(self.clko);
     }
 
     pub fn port(&self) -> u8 {
@@ -70,10 +74,11 @@ impl GpioPort {
 
     pub(crate) fn override_port(&mut self, mask: u8, value: u8) {
         self.override_mask = mask;
-        self.driven = (value & mask) | (self.port & !mask);
+        self.driven = ((value & mask) | (self.port & !mask)) & !u8::from(self.clko);
     }
     pub fn set_port(&mut self, value: u8) {
-        self.driven = (self.driven & self.override_mask) | (value & !self.override_mask);
+        self.driven = ((self.driven & self.override_mask) | (value & !self.override_mask))
+            & !u8::from(self.clko);
         self.port = value;
         self.refresh_input();
     }
@@ -186,7 +191,7 @@ impl AvrGpio {
 
     /// Compute GPIO output-enable bitmask (same linear mapping).
     pub fn output_enable_bitmask(&self) -> u32 {
-        let pb = self.portb.ddr as u32;
+        let pb = u32::from(self.portb.ddr) | u32::from(self.portb.clko);
         let pc = ((self.portc.ddr & 0x7F) as u32) << 8;
         let pd = (self.portd.ddr as u32) << 15;
         pb | pc | pd

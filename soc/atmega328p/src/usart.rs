@@ -153,6 +153,7 @@ pub struct AvrUsart {
     /// deriving it from UBRR0/U2X0. `None` (default) = use the registers.
     /// Mirrors `pl011::Uart::rx_baud_override`.
     rx_baud_override: Option<u32>,
+    clock: u32,
 }
 
 /// A frame in flight on the RX wire, delivered after `cycles_left` system clocks.
@@ -178,6 +179,7 @@ impl Default for AvrUsart {
             rx_pending: VecDeque::new(),
             ubrr0_programmed: false,
             rx_baud_override: None,
+            clock: SYS_CLK_HZ as u32,
         }
     }
 }
@@ -192,6 +194,15 @@ impl AvrUsart {
             && self.tx_buffer.len() == self.tx_bit9_buffer.len()
             && self.rx_pending.iter().all(|f| f.cycles_left > 0)
             && self.rx_baud_override.is_none_or(|baud| baud > 0)
+    }
+    pub(crate) fn set_clock(&mut self, hz: u32) {
+        if self.rx_baud_override.is_some() && hz != self.clock {
+            for frame in &mut self.rx_pending {
+                frame.cycles_left =
+                    crate::system::clock::rescale(frame.cycles_left, self.clock, hz);
+            }
+        }
+        self.clock = hz;
     }
     pub fn reset(&mut self) {
         *self = Self {
@@ -358,7 +369,7 @@ impl AvrUsart {
     /// override still advances virtual time.
     pub fn rx_frame_cycles(&self) -> u64 {
         match self.rx_baud_override {
-            Some(baud) => (SYS_CLK_HZ * self.frame_bits() / u64::from(baud)).max(1),
+            Some(baud) => (u64::from(self.clock) * self.frame_bits() / u64::from(baud)).max(1),
             None => self.frame_cycles(),
         }
     }
@@ -438,7 +449,7 @@ impl AvrUsart {
         }
         let (bit_ticks_num, bit_ticks_den) = if rx {
             self.rx_baud_override
-                .map(|baud| (SYS_CLK_HZ, u64::from(baud)))
+                .map(|baud| (u64::from(self.clock), u64::from(baud)))
                 .unwrap_or((
                     if self.ucsr0a & (1 << U2X0) != 0 {
                         8

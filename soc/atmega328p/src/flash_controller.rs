@@ -54,6 +54,7 @@ pub struct AvrFlashController {
     mcucr: u8,
     iv_deadline: u64,
     deadline: u64,
+    clock: u32,
     #[serde(with = "mimop::state::array")]
     buffer: [u8; 128],
     loaded: u64,
@@ -68,6 +69,7 @@ impl Default for AvrFlashController {
             mcucr: 0,
             iv_deadline: 0,
             deadline: u64::MAX,
+            clock: 16_000_000,
             buffer: [255; 128],
             loaded: 0,
             pending: None,
@@ -96,6 +98,13 @@ impl AvrFlashController {
             self.boot_start()
         } else {
             0
+        }
+    }
+    pub(crate) fn retime(&mut self, now: u64, old: u32, hz: u32) {
+        self.clock = hz;
+        if self.pending.is_some() {
+            self.deadline =
+                now + crate::system::clock::rescale(self.deadline.saturating_sub(now), old, hz);
         }
     }
     pub fn reset(&mut self) {
@@ -308,7 +317,11 @@ impl AvrFlashController {
                     }
                     _ => Operation::Lock(data as u8),
                 });
-                self.deadline = now.saturating_add(PROGRAM_CYCLES);
+                self.deadline = now.saturating_add(crate::system::clock::rescale(
+                    PROGRAM_CYCLES,
+                    16_000_000,
+                    self.clock,
+                ));
                 return Ok(());
             }
             _ => return Err("reserved SPMCSR command"),

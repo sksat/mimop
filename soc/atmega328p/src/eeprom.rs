@@ -31,16 +31,7 @@
 //!     10 — write only (clears bits to 0; assumes the cell was pre-erased).
 //!     11 — reserved.
 //!
-//! Write duration (virtual time, NOT wall clock):
-//!   Real hardware takes ~1.8 ms (erase only or write only) or ~3.4 ms (atomic)
-//!   to complete a cell program. Modeling that at 16 MHz would require tens of
-//!   thousands of virtual ticks per write, which is deterministic but slow for
-//!   tests. We expose a configurable duration via [`AvrEeprom::set_write_cycles`]
-//!   so test fixtures can pick a short, fully deterministic value. The default
-//!   is intentionally compact (a few thousand cycles, not milliseconds) — long
-//!   enough to exercise the "EEPE held high during the program cycle" contract
-//!   and short enough that test runtime stays bounded. This deviation from the
-//!   datasheet timing is a knownLimitation.
+//! Table 8-1 gives typical durations at nominal oscillator frequency.
 //!
 //! EE_READY interrupt:
 //!   EE_READY fires whenever EEPE=0 and EERIE=1 — i.e. it is level-triggered on
@@ -70,10 +61,8 @@ const EEMPE_WINDOW_CYCLES: u8 = 4;
 /// CPU stall imposed by an EEPROM read (system clocks).
 pub const READ_STALL_CYCLES: u8 = 4;
 
-/// Default program/erase duration (system clocks). Short enough to keep tests
-/// fast; the real hardware takes ~3.4 ms (atomic) which is ~54 400 cycles at
-/// 16 MHz. See the module docs for the rationale on this deviation.
-pub const DEFAULT_WRITE_CYCLES: u32 = 1_000;
+/// Atomic write at 16 MHz (Table 8-1).
+pub const DEFAULT_WRITE_CYCLES: u32 = 54_400;
 
 /// EEPROM size in bytes (ATmega328P).
 pub const EEPROM_SIZE: usize = 1024;
@@ -134,6 +123,7 @@ pub struct AvrEeprom {
     pending: Option<PendingWrite>,
     /// Program/erase duration (system clocks). Configurable for test speed.
     write_cycles: u32,
+    clock: u32,
     /// CPU stall cycles owed to the system layer from the most recent read.
     /// Drained by [`take_pending_cpu_stall_cycles`] after instruction execution.
     pending_cpu_stall: u8,
@@ -153,6 +143,13 @@ impl AvrEeprom {
                 .pending
                 .is_none_or(|write| (write.addr as usize) < EEPROM_SIZE)
     }
+    pub(crate) fn retime(&mut self, old: u32, hz: u32) {
+        self.clock = hz;
+        if let Some(w) = &mut self.pending {
+            w.cycles_remaining =
+                crate::system::clock::rescale(w.cycles_remaining.into(), old, hz) as u32;
+        }
+    }
     pub fn reset(&mut self) {
         let pending = self.pending;
         *self = Self {
@@ -160,6 +157,7 @@ impl AvrEeprom {
             eear: self.eear,
             pending,
             write_cycles: self.write_cycles,
+            clock: self.clock,
             ..Self::new()
         };
         if let Some(write) = pending {
@@ -201,6 +199,7 @@ impl AvrEeprom {
             eempe_countdown: 0,
             pending: None,
             write_cycles: DEFAULT_WRITE_CYCLES,
+            clock: 16_000_000,
             pending_cpu_stall: 0,
         }
     }
@@ -387,7 +386,12 @@ impl AvrEeprom {
                 // firmware switches EEPM (e.g. arming with 01, then EEPE with
                 // 00) between arming and the actual program write.
                 mode: EepromMode::from_eecr(new_eepm),
-                cycles_remaining: self.write_cycles,
+                cycles_remaining: if self.write_cycles == DEFAULT_WRITE_CYCLES {
+                    let us = if new_eepm == 0 { 3400 } else { 1800 };
+                    crate::system::clock::rescale(us, 1_000_000, self.clock) as u32
+                } else {
+                    self.write_cycles
+                },
             });
             new_eecr |= 1 << EEPE;
             // Once a write starts, EEMPE clears (the 4-cycle window

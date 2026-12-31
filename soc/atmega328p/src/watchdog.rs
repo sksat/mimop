@@ -114,6 +114,7 @@ pub struct AvrWatchdog {
     countdown: u32,
     /// Per-WDP-index timeout table, in system clocks. Tests can override.
     timeout_cycles: [u32; 16],
+    clock: u32,
     /// True when the WDT just timed out and the system should reset the CPU.
     /// Consumed by [`AvrWatchdog::take_pending_reset`].
     pending_reset: bool,
@@ -174,6 +175,7 @@ impl AvrWatchdog {
             wdce_remaining: 0,
             countdown: 0,
             timeout_cycles: WDT_TIMEOUT_CYCLES,
+            clock: 16_000_000,
             pending_reset: false,
         }
     }
@@ -213,6 +215,7 @@ impl AvrWatchdog {
         *self = Self {
             mcusr,
             timeout_cycles: self.timeout_cycles,
+            clock: self.clock,
             ..Self::new()
         };
         if mcusr & (1 << MCUSR_WDRF) != 0 {
@@ -316,7 +319,15 @@ impl AvrWatchdog {
 
     /// Compute the configured period in system clocks.
     fn current_period(&self) -> u32 {
-        self.timeout_cycles[self.wdp() as usize]
+        crate::system::clock::rescale(
+            self.timeout_cycles[self.wdp() as usize].into(),
+            16_000_000,
+            self.clock,
+        ) as u32
+    }
+    pub(crate) fn retime(&mut self, old: u32, hz: u32) {
+        self.clock = hz;
+        self.countdown = crate::system::clock::rescale(self.countdown.into(), old, hz) as u32;
     }
 
     /// Re-arm the countdown using the configured prescaler. Called when WDIE

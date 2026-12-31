@@ -22,6 +22,26 @@ pub(crate) struct Line {
 }
 
 impl AvrTwi {
+    pub(crate) fn set_clock(&mut self, hz: u32) {
+        let old = self.clock;
+        self.clock = hz;
+        if old != hz
+            && self.line.bus.owner() == Some(Owner::External)
+            && let Some(event) = self.line.bus.phase()
+        {
+            let left = self.countdown;
+            self.claim_host(self.line.hosts[0].transfer.request.hz);
+            if left == u64::MAX {
+                self.line.bus.hold(event);
+            } else {
+                self.schedule(event);
+                self.countdown = self
+                    .countdown
+                    .min(crate::system::clock::rescale(left, old, hz));
+            }
+        }
+    }
+
     pub fn i2c_transfer(&mut self, x: I2cTransfer) -> Result<(), InputError> {
         x.validate()?;
         if x.bus != 0 {
@@ -29,13 +49,59 @@ impl AvrTwi {
         }
         if self.line.bus.owner().is_none() {
             self.claim_host(x.hz);
-            self.schedule(Event::Start);
         } else if !self.starting() {
             return Err(InputError::Unsupported("I2C bus busy".into()));
         }
         self.line.hosts.push(HostMaster::new(x));
+        self.schedule(Event::Start);
         Ok(())
     }
+    // §22.4. A participant stops contributing to SCL after its first
+    // recessive bit. Host transfers specify frequency only, so use equal halves.
+    pub(super) fn synchronize(&mut self, event: Event) {
+        let owner = self.line.bus.owner().unwrap();
+        if owner == Owner::External && self.line.hosts.len() == 1 {
+            let hz = self.line.hosts[0].transfer.request.hz;
+            if !self.line.bus.valid_relative_timing(self.clock, hz) {
+                self.claim_host(hz);
+            }
+            return;
+        }
+        let avr = (owner == Owner::Controller(0)).then_some((event, self.period()));
+        let drivers = || {
+            self.line
+                .hosts
+                .iter()
+                .map(|h| (h.next, self.clock.div_ceil(h.transfer.request.hz)))
+                .chain(avr)
+        };
+        let byte = |e| match e {
+            Event::Address(a, r) => a << 1 | u8::from(r),
+            Event::Write(b) => b,
+            _ => 0,
+        };
+        let clocks = match event {
+            Event::Ack(_) => return,
+            Event::Address(..) | Event::Write(_) | Event::Read => 9,
+            _ => 1,
+        };
+        let winning = drivers().map(|(e, _)| byte(e)).min().unwrap();
+        let mut total = 0;
+        for bit in 0..clocks {
+            let mut shortest = u32::MAX;
+            let mut longest = 0;
+            for (e, period) in drivers() {
+                if (byte(e) ^ winning).leading_zeros() >= bit {
+                    shortest = shortest.min(period);
+                    longest = longest.max(period);
+                }
+            }
+            total += shortest + longest;
+        }
+        self.line.bus.release();
+        self.line.bus.claim(owner, total, 2 * clocks).unwrap();
+    }
+
     pub(super) fn starting(&self) -> bool {
         self.line.bus.phase() == Some(Event::Start)
             && self.line.bus.next_event() == Some(self.countdown)
@@ -44,7 +110,7 @@ impl AvrTwi {
         self.line.bus.release();
         self.line
             .bus
-            .claim(Owner::External, 16_000_000, hz)
+            .claim(Owner::External, self.clock, hz)
             .unwrap();
     }
     pub(super) fn advance_hosts(&mut self, event: Event, reply: Reply) {
@@ -120,7 +186,7 @@ impl AvrTwi {
                 }
             }
             _ if self.line.slave != Slave::Idle => self.slave_event(event),
-            _ => self.exchange(event, model, true),
+            _ => self.exchange(event, model, self.host_ack()),
         };
         self.advance_hosts(event, reply);
         if let Some(h) = self.line.hosts.first() {

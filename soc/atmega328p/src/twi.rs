@@ -225,6 +225,7 @@ enum Slave {
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AvrTwi {
+    clock: u32,
     twbr: u8,
     twps: u8,
     status: u8,
@@ -244,6 +245,7 @@ impl Default for AvrTwi {
 impl AvrTwi {
     pub fn new() -> Self {
         Self {
+            clock: 16_000_000,
             twbr: 0,
             twps: 0,
             status: TW_NO_INFO,
@@ -399,11 +401,17 @@ impl AvrTwi {
 
     fn schedule(&mut self, event: Event) {
         // Deadlines are relative to the last phase boundary, including stretch release.
+        if !self.line.hosts.is_empty() {
+            self.synchronize(event);
+        }
         self.line.bus.schedule(0, event);
         self.countdown = self.line.bus.next_event().unwrap();
     }
+    fn period(&self) -> u32 {
+        16 + 2 * u32::from(self.twbr) * (1 << (2 * self.twps))
+    }
     fn master(&mut self, event: Event) {
-        let period = 16 + 2 * u32::from(self.twbr) * (1 << (2 * self.twps));
+        let period = self.period();
         let bus = &mut self.line.bus;
         bus.release();
         bus.claim(Owner::Controller(0), period, 1).unwrap();
@@ -470,12 +478,16 @@ impl AvrTwi {
             Reply::Nack
         }
     }
+    fn host_ack(&self) -> bool {
+        self.line.hosts.iter().any(|h| {
+            h.next == Event::Read
+                && h.transfer.output.bytes.len() + 1 < h.transfer.request.read as usize
+        })
+    }
     fn master_event(&mut self, event: Event, model: &mut dyn I2cBus) {
         use Event::*;
         let ack = self.ack();
-        let more = self.line.hosts.iter().any(|h| {
-            h.next == Read && h.transfer.output.bytes.len() + 1 < h.transfer.request.read as usize
-        });
+        let more = self.host_ack();
         let reply = self.exchange(event, model, ack || more);
         self.advance_hosts(event, reply);
         let status = match event {
@@ -520,7 +532,7 @@ impl AvrTwi {
                 if let Some(host) = self.line.hosts.first() {
                     self.line
                         .bus
-                        .claim(Owner::External, 16_000_000, host.transfer.request.hz)
+                        .claim(Owner::External, self.clock, host.transfer.request.hz)
                         .unwrap();
                     self.schedule(Start);
                 }
