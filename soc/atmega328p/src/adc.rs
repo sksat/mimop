@@ -138,6 +138,10 @@ impl AvrAdc {
 
     /// Advance exactly `n` clocks, OR-ing completion events.
     pub fn advance(&mut self, mut n: u64) -> bool {
+        if n < self.next_event_in() && self.convert_countdown != 0 {
+            self.convert_countdown -= n as u32;
+            return false;
+        }
         let mut event = false;
         while n > 0 && !self.tick_idle() {
             // Skip only clocks that decrement the countdown. Use the reference
@@ -532,6 +536,11 @@ impl AvrAdc {
 
 impl mimop::state::RestoreState for AvrAdc {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
+        if self.sample_at != 0 && self.sample_at >= self.convert_countdown {
+            return Err(mimop::state::StateError::InvalidState(
+                "ADC sample time".into(),
+            ));
+        }
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

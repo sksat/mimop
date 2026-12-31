@@ -173,6 +173,10 @@ impl AvrExtInt {
             }
         };
 
+        if curr == prev {
+            self.update_level_flags(pind);
+            return;
+        }
         for (idx, pin_bit) in [(0u8, 2u8), (1u8, 3u8)] {
             let mask = 1 << pin_bit;
             let was_high = prev[2] & mask != 0;
@@ -212,16 +216,8 @@ impl AvrExtInt {
     /// the request is generated as long as the pin is held low). Edge modes
     /// are left untouched.
     fn update_level_flags(&mut self, pind: u8) {
-        for (idx, pin_bit) in [(0u8, 2u8), (1u8, 3u8)] {
-            if matches!(self.isc_mode(idx), IscMode::LowLevel) {
-                let low = pind & (1 << pin_bit) == 0;
-                if low {
-                    self.eifr |= 1 << idx;
-                } else {
-                    self.eifr &= !(1 << idx);
-                }
-            }
-        }
+        let levels = u8::from(self.eicra & 3 == 0) | (u8::from(self.eicra & 12 == 0) << 1);
+        self.eifr = (self.eifr & !levels) | ((!pind >> 2) & levels);
     }
 
     /// Trigger mode for INT0 (idx=0) or INT1 (idx=1).

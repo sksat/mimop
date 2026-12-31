@@ -810,9 +810,9 @@ impl Atmega328pSystem {
         self.extint.int0_pending()
             || self.extint.int1_pending()
             || (0..3).any(|i| self.extint.pcint_pending(i))
-            || self.timer0.pending_irq().is_some()
-            || self.timer1.pending_irq().is_some()
-            || self.timer2.pending_irq().is_some()
+            || self.timer0.timsk & self.timer0.tifr & 7 != 0
+            || self.timer1.timsk & self.timer1.tifr & 0x27 != 0
+            || self.timer2.timsk & self.timer2.tifr & 7 != 0
             || self.usart0.rx_irq_pending()
             || self.adc.pending_irq()
             || self.spi.pending_irq()
@@ -823,8 +823,6 @@ impl Atmega328pSystem {
             || self.wdt.pending_irq()
     }
 
-    /// First cycle on which the ordinary step tail could have work to do.
-    /// Predictions are recomputed because callers can mutate public peripheral state.
     fn capture_input(&self) -> bool {
         if self.ac.acic_enabled() {
             self.ac.compute_aco(
@@ -837,7 +835,9 @@ impl Atmega328pSystem {
         }
     }
     fn coupled(&self) -> bool {
-        self.adc.source() != 0 || self.timer1.capture_level != self.capture_input()
+        self.adc.source() != 0
+            || self.timer1.capture_samples != 0
+            || self.timer1.capture_level != self.capture_input()
     }
     #[cold]
     fn observe_trigger(&mut self) {
@@ -853,6 +853,8 @@ impl Atmega328pSystem {
         };
         self.adc.observe_trigger(high);
     }
+    /// First cycle on which the ordinary step tail could have work to do.
+    /// Predictions are recomputed because callers can mutate public peripheral state.
     fn window_budget(&self) -> u64 {
         if self.coupled() {
             return 0;
@@ -1141,10 +1143,18 @@ impl Atmega328pSystem {
             self.advance_gated(n, Clocks::active(self.power.prr));
             return;
         }
-        self.timer0.advance(n);
-        self.timer1.advance(n);
-        self.timer2.advance(n);
-        self.adc.advance(n);
+        if self.timer0.tccrb & 7 != 0 {
+            self.timer0.advance(n);
+        }
+        if self.timer1.tccrb & 7 != 0 {
+            self.timer1.advance(n);
+        }
+        if self.timer2.tccrb & 7 != 0 || self.timer2.asynchronous() {
+            self.timer2.advance(n);
+        }
+        if !self.adc.tick_idle() {
+            self.adc.advance(n);
+        }
         let adc_mv = self.adc.selected_channel_mv();
         self.ac.advance(n, self.adc.acme(), self.adc.aden(), adc_mv);
         self.spi.advance(n);

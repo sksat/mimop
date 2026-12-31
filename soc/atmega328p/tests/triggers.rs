@@ -1,4 +1,4 @@
-//! DS40002061B §24.4, §24.9.4 and tables 24-1, 24-6.
+//! DS40002061B §§24.3–24.4, §24.9.4 and tables 24-1, 24-6.
 use mimop::time::Tick;
 use mimop_atmega328p::system::Atmega328pSystem as System;
 
@@ -43,6 +43,7 @@ fn masked_flags_trigger_once() {
         }
         s.step_one();
         assert!(s.adc.is_converting(), "ADTS {i}");
+        s.run_until(Tick(11));
         s.adc.set_channel_raw(0, 123);
         s.run_until(Tick(12));
         s.adc.set_channel_raw(0, 456);
@@ -66,6 +67,8 @@ fn switching_and_busy_edges() {
     s.timer1.tifr = 0;
     s.step_one();
     s.timer1.tifr = 4;
+    s.run_until(Tick(59));
+    assert!(!s.adc.is_converting());
     s.run_until(Tick(125));
     assert!(!s.adc.is_converting());
     s.adc.io_write(0x7b, 0);
@@ -85,4 +88,22 @@ fn timer1_b_firmware() {
     s.run_until(Tick(2000));
     assert_eq!(s.cpu.reg_pair(20), 731);
     assert!(s.cpu.reg_pair(22) >= 6);
+}
+
+// DS40002061B §16.6.2 and §23.3.2, ACIC and ICNC1.
+#[test]
+fn capture_filters_short_comparator_pulses() {
+    let mut s = armed(7);
+    s.timer1.tccrb = 0xc1;
+    s.ac.io_write(0x50, 4);
+    s.ac.set_ain0_mv(1);
+    s.run_until(Tick(3));
+    s.ac.set_ain0_mv(0);
+    s.step_one();
+    s.ac.set_ain0_mv(1);
+    s.run_until(Tick(7));
+    assert!(!s.adc.is_converting());
+    s.step_one();
+    assert_eq!(s.timer1.icr, 8);
+    assert!(s.adc.is_converting());
 }

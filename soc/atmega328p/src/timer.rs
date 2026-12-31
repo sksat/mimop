@@ -116,6 +116,10 @@ impl Timer8 {
     /// First cycle that can set an enabled, currently clear flag. In the
     /// simplified normal/PWM model every edge increments modulo 256.
     pub fn next_irq_event_in(&self) -> u64 {
+        let needed = self.timsk & !self.tifr & 7;
+        if needed == 0 {
+            return u64::MAX;
+        }
         if self.asynchronous() {
             return self.tosc.as_ref().unwrap().next();
         }
@@ -123,8 +127,7 @@ impl Timer8 {
             return u64::MAX;
         }
         let divisor = self.prescaler_table[(self.tccrb & 7) as usize];
-        let needed = self.timsk & !self.tifr & 7;
-        if divisor == 0 || needed == 0 {
+        if divisor == 0 {
             return u64::MAX;
         }
         let first = if self.prescaler_count >= divisor {
@@ -345,6 +348,20 @@ impl Timer8 {
 
     /// Handle I/O register write. Returns true if handled.
     pub fn io_write(&mut self, base: TimerBase, addr: u32, value: u8) -> bool {
+        match (base, addr) {
+            (TimerBase::Timer0, 0x44) | (TimerBase::Timer2, 0xb0) if value & 0xf1 != 0 => {
+                eprintln!("warning: {base:?} PWM and output pins are unsupported")
+            }
+            (TimerBase::Timer0, 0x45) if value & 7 >= 6 => {
+                eprintln!("warning: Timer0 stopped: external T0 clock unsupported")
+            }
+            (TimerBase::Timer0, 0x45) | (TimerBase::Timer2, 0xb1) if value & 0xc8 != 0 => {
+                eprintln!(
+                    "warning: {base:?} force compare and extended waveform modes are unsupported"
+                )
+            }
+            _ => {}
+        }
         if matches!(base, TimerBase::Timer2) && self.async_write(addr, value) {
             return true;
         }
@@ -464,7 +481,7 @@ pub struct Timer16 {
     pub ocrb: u16,
     pub icr: u16,
     pub(crate) capture_level: bool,
-    capture_samples: u8,
+    pub(crate) capture_samples: u8,
     pub timsk: u8,
     pub tifr: u8,
     prescaler_count: u32,
@@ -713,14 +730,26 @@ impl Timer16 {
     pub fn io_write(&mut self, addr: u32, value: u8) -> bool {
         match addr {
             0x80 => {
+                if value & 0xf3 != 0 {
+                    eprintln!("warning: Timer1 PWM and output pins are unsupported");
+                }
                 self.tccra = value;
                 true
             }
             0x81 => {
+                if value & 7 >= 6 {
+                    eprintln!("warning: Timer1 stopped: external T1 clock unsupported");
+                }
+                if value & 16 != 0 {
+                    eprintln!("warning: Timer1 modes 8–15 are unsupported");
+                }
                 self.tccrb = value;
                 true
             }
             0x82 => {
+                if value & 0xc0 != 0 {
+                    eprintln!("warning: Timer1 force compare is unsupported");
+                }
                 self.tccrc = value;
                 true
             }
@@ -784,6 +813,11 @@ impl mimop::state::RestoreState for Timer8 {
 
 impl mimop::state::RestoreState for Timer16 {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
+        if self.capture_samples > 3 {
+            return Err(mimop::state::StateError::InvalidState(
+                "Timer1 capture".into(),
+            ));
+        }
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

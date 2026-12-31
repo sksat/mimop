@@ -138,8 +138,7 @@ impl AvrAnalogComparator {
         self.acsr & (1 << ACD) == 0
     }
 
-    /// Whether ACIC is set. The Timer1 wiring is not yet driven by this
-    /// peripheral; callers may consult this to honor input-capture linkage.
+    /// Select the comparator as the Timer1 capture input.
     pub fn acic_enabled(&self) -> bool {
         self.acsr & (1 << ACIC) != 0
     }
