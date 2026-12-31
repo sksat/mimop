@@ -15,12 +15,13 @@ impl Stm32l476Bus {
             return Ok(());
         }
         let cr = self.pwr.read(CR1);
+        let rtc_enabled = self.rcc.read(BDCR) & (1 << 15) != 0;
         let mode = match cr & LPMS {
             0 => StopMode::Stop0,
             1 => StopMode::Stop1,
             2 if cr & LPR != 0 => return Err("unsupported STM32L476 Stop2 while LPR is set"),
             2 => StopMode::Stop2,
-            3 if self.rcc.read(BDCR) & (1 << 15) != 0 => {
+            3 if rtc_enabled => {
                 return Err("unsupported STM32L476 Standby with RTC enabled");
             }
             3 if self.iwdg.running => StopMode::Standby,
@@ -28,10 +29,14 @@ impl Stm32l476Bus {
             _ => return Err("unsupported STM32L476 low-power mode Shutdown"),
         };
         self.sync(self.now);
-        self.sync_rtc();
+        if rtc_enabled {
+            self.sync_rtc();
+        }
         self.rcc.stop_sai();
         self.power = PowerState::Stop { mode };
-        self.bind_rtc();
+        if rtc_enabled {
+            self.bind_rtc();
+        }
         self.sync_watchdogs(self.now);
         self.refresh_serial();
         self.deadline.set(None);
@@ -39,13 +44,16 @@ impl Stm32l476Bus {
     }
     pub(crate) fn wake(&mut self) {
         let stopped = self.power.stopped();
-        if stopped {
+        let rtc_enabled = stopped && self.rcc.read(BDCR) & (1 << 15) != 0;
+        if rtc_enabled {
             self.sync_rtc();
         }
         self.power = PowerState::Run;
         if stopped {
             self.rcc.wake();
-            self.bind_rtc();
+            if rtc_enabled {
+                self.bind_rtc();
+            }
             self.sync_watchdogs(self.now);
             self.dirty.rcc = true;
             self.refresh_serial();
@@ -126,7 +134,7 @@ impl Stm32l476Bus {
             }
         }
         self.now = now;
-        if crystal_ready || self.rtc.clock.next.is_some_and(|t| t <= now) {
+        if due && (crystal_ready || self.rtc.clock.next.is_some_and(|t| t <= now)) {
             self.sync_rtc();
         }
         self.rcc.skip_stop(now);

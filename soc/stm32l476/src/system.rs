@@ -485,7 +485,7 @@ impl Stm32l476System {
 
     // Both execution paths must sample events at the retirement tick before
     // gating clocks, including on the last exception return with SLEEPONEXIT.
-    #[inline(always)]
+    #[inline(never)]
     fn finish_sleep_entry(&mut self) {
         if self.sleep.kind.is_none() || self.halt.is_some() {
             return;
