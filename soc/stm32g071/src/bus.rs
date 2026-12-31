@@ -62,6 +62,7 @@ enum Target {
     FlashIf(u32),
     Pwr(u32),
     Syscfg(u32),
+    Crc,
     Iwdg(u32),
     Wwdg(u32),
     Dbg(u32),
@@ -80,6 +81,7 @@ pub struct Stm32g071Bus {
     debug_hold: bool,
     #[serde(skip)]
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
+    crc: mimop_stm32_common::ip::crc::Crc,
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
     pub gpio: [GpioPort; 5],
@@ -337,6 +339,7 @@ impl Stm32g071Bus {
             sram: vec![0; m::SRAM_SIZE],
             debug_hold: false,
             last_watchdog_reset: None,
+            crc: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::G0),
             wwdg: mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::G0),
             rcc: Rcc::new(hse_hz),
@@ -1031,6 +1034,9 @@ impl Stm32g071Bus {
         if address.wrapping_sub(WWDG) < 12 {
             return Some(Target::Wwdg(address - WWDG));
         }
+        if address & !1023 == 0x4002_3000 {
+            return Some(Target::Crc);
+        }
         const IWDG: u32 = 0x4000_3000;
         if address.wrapping_sub(IWDG) < 20 {
             return Some(Target::Iwdg(address - IWDG));
@@ -1256,6 +1262,21 @@ impl Stm32g071Bus {
                 },
                 (o & 3) * 8,
             ),
+            Target::Crc => (
+                if self.rcc.gate(rcc::reg::AHBENR, 12) {
+                    self.crc
+                        .read(mimop_stm32_common::ip::crc::Version::G0H7, address & 0x3fc)
+                        .unwrap_or_else(|reason| {
+                            self.attention.set_unsupported(format!(
+                                "unsupported STM32G071 {reason} at {address:#x}"
+                            ));
+                            0
+                        })
+                } else {
+                    0
+                },
+                (address & 3) * 8,
+            ),
             Target::Iwdg(o) => (self.iwdg.read(o & !3), (o & 3) * 8),
             Target::Wwdg(o) => (self.read_wwdg(o & !3), (o & 3) * 8),
             Target::Dbg(o) => (self.dbgmcu[(o / 4) as usize], (o & 3) * 8),
@@ -1330,6 +1351,9 @@ impl Stm32g071Bus {
                 self.invalidate_event_cache();
                 self.serial.sync(self.tick);
                 let old = self.rcc.read(o & !3);
+                if o & !3 == crate::rcc::reg::AHBRSTR && shifted & lanes & 4096 != 0 {
+                    self.crc = Default::default();
+                }
                 self.rcc.write(o & !3, shifted, lanes);
                 self.sync_watchdogs(self.tick);
                 if matches!(
@@ -1705,6 +1729,19 @@ impl Stm32g071Bus {
                     }
                 }
             }
+            Target::Crc => {
+                if self.rcc.gate(rcc::reg::AHBENR, 12)
+                    && let Err(reason) = self.crc.write(
+                        mimop_stm32_common::ip::crc::Version::G0H7,
+                        address & 0x3fc,
+                        shifted,
+                        lanes,
+                    )
+                {
+                    self.attention
+                        .set_unsupported(format!("unsupported STM32G071 {reason} at {address:#x}"));
+                }
+            }
             Target::Iwdg(o) => self.write_iwdg(o & !3, shifted, lanes),
             Target::Wwdg(o) => self.write_wwdg(o & !3, shifted, lanes),
             Target::Dbg(o) => {
@@ -1823,6 +1860,15 @@ impl Stm32g071Bus {
                     } else {
                         0
                     }
+                } else {
+                    0
+                }
+            }
+            Target::Crc => {
+                if self.rcc.gate(rcc::reg::AHBENR, 12) {
+                    self.crc
+                        .read(mimop_stm32_common::ip::crc::Version::G0H7, address & 0x3fc)
+                        .ok()?
                 } else {
                     0
                 }

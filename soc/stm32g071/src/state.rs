@@ -7,7 +7,7 @@ use mimop::{
 };
 use mimop_cortex_m::v6m::{CortexM0Plus, CpuState, pmsav6::Pmsa, scs::Scs};
 
-pub const STM32G071_STATE_SCHEMA_VERSION: u32 = 12;
+pub const STM32G071_STATE_SCHEMA_VERSION: u32 = 13;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SleepKind {

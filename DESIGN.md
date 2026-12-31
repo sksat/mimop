@@ -4524,3 +4524,9 @@ M0+ と M3 は浮動小数点レジスタを転送しない。ローダーの復
   `download --verify` と `run` の連続動作は未確認である。TCP を使える環境で
   `cargo test -j4 --locked --offline -p mimop-cli --test cli_debug stm32_bmp_ -- --ignored --test-threads=1`
   を実行する。
+
+### STM32 の CRC 演算器
+
+F103 と F411/F446 は固定多項式 0x04C11DB7 でワード単位に処理する。
+G071、L476、H743/H753 はアクセス幅に応じて入力を反転し、7/8/16/32 ビットの多項式で計算する。
+IDR は G071 と H7 で 32 ビット、他は 8 ビット。DR 書き込み時に計算を完了し、時刻イベントは登録しない。

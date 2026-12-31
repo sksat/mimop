@@ -76,6 +76,7 @@ enum Target {
     Dma(u32),
     Serial(Instance, u32),
     Usart(usize, u32),
+    Crc,
     Iwdg(u32),
     Wwdg(u32),
     Usb(u16),
@@ -104,6 +105,7 @@ pub struct Stm32f103Bus {
     debug_hold: bool,
     #[serde(skip)]
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
+    crc: mimop_stm32_common::ip::crc::Crc,
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     usb: Box<Link<Device>>,
     #[serde(skip)]
@@ -225,6 +227,7 @@ impl Stm32f103Bus {
             sram: vec![0; m::SRAM_SIZE as usize],
             debug_hold: false,
             last_watchdog_reset: None,
+            crc: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::F1),
             usb: Box::new(Link::new(Device::default(), true)),
             dirty_lines: ALL_LINES,
@@ -981,6 +984,9 @@ impl Stm32f103Bus {
         if address.wrapping_sub(WWDG) < 12 {
             return Some(Target::Wwdg(address - WWDG));
         }
+        if address & !1023 == 0x4002_3000 {
+            return Some(Target::Crc);
+        }
         const IWDG: u32 = 0x4000_3000;
         if address.wrapping_sub(IWDG) < 16 {
             return Some(Target::Iwdg(address - IWDG));
@@ -1209,6 +1215,20 @@ impl Stm32f103Bus {
                 self.invalidate_usart(i);
                 self.usart[i].read(o & !3, self.now)
             }
+            Target::Crc => {
+                if self.rcc.read(crate::rcc::reg::AHBENR) & 64 != 0 {
+                    self.crc
+                        .read(mimop_stm32_common::ip::crc::Version::Fixed, address & 0x3fc)
+                        .unwrap_or_else(|reason| {
+                            self.attention.set_unsupported(format!(
+                                "unsupported STM32F103 {reason} at {address:#x}"
+                            ));
+                            0
+                        })
+                } else {
+                    0
+                }
+            }
             Target::Iwdg(o) => self.iwdg.read(o & !3),
             Target::Usb(o) => self.usb_access(o, lanes, None),
             Target::Wwdg(o) => self.read_wwdg(o & !3),
@@ -1359,6 +1379,19 @@ impl Stm32f103Bus {
                 self.dirty_lines |= EXTI;
                 self.exti.write(o & !3, value, lanes);
                 self.adc_exti_events();
+            }
+            Target::Crc => {
+                if self.rcc.read(crate::rcc::reg::AHBENR) & 64 != 0
+                    && let Err(reason) = self.crc.write(
+                        mimop_stm32_common::ip::crc::Version::Fixed,
+                        address & 0x3fc,
+                        value,
+                        lanes,
+                    )
+                {
+                    self.attention
+                        .set_unsupported(format!("unsupported STM32F103 {reason} at {address:#x}"));
+                }
             }
             Target::Iwdg(o) => self.write_iwdg(o & !3, value, lanes),
             Target::Usb(o) => {

@@ -115,6 +115,7 @@ enum Target {
     Spi(usize, u32),
     I2c(usize, u32),
     Usart(usize, u32),
+    Crc,
     Iwdg(u32),
     Wwdg(u32),
     Usb(u32),
@@ -223,6 +224,7 @@ pub struct Stm32f4Bus<C: F4Chip> {
     debug_hold: bool,
     #[serde(skip)]
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
+    crc: mimop_stm32_common::ip::crc::Crc,
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     usb: Box<usb::Link>,
     pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
@@ -694,6 +696,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             sram: vec![0; C::SRAM_SIZE as usize],
             debug_hold: false,
             last_watchdog_reset: None,
+            crc: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::F4),
             usb: Box::new(usb::Link::new(
                 mimop_stm32_common::ip::dwc2::Device::new(C::OTG_FS),
@@ -1681,6 +1684,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if address.wrapping_sub(WWDG) < 12 {
             return Some(Target::Wwdg(address - WWDG));
         }
+        if address & !1023 == 0x4002_3000 {
+            return Some(Target::Crc);
+        }
         const IWDG: u32 = 0x4000_3000;
         if address.wrapping_sub(IWDG) < 16 {
             return Some(Target::Iwdg(address - IWDG));
@@ -1966,6 +1972,24 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
                 value
             }
+            Target::Crc => {
+                if self.rcc.read(crate::rcc::reg::AHB1ENR)
+                    & !self.rcc.read(crate::rcc::reg::AHB1RSTR)
+                    & 4096
+                    != 0
+                {
+                    self.crc
+                        .read(mimop_stm32_common::ip::crc::Version::Fixed, address & 0x3fc)
+                        .unwrap_or_else(|reason| {
+                            self.attention.set_unsupported(format!(
+                                "unsupported STM32F4 {reason} at {address:#x}"
+                            ));
+                            0
+                        })
+                } else {
+                    0
+                }
+            }
             Target::Iwdg(o) => self.iwdg.read(o & !3),
             Target::Usb(o) => self.usb_access(o, lanes, None),
             Target::Wwdg(o) => self.read_wwdg(o & !3),
@@ -2041,6 +2065,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let value = value << shift;
         match target {
             Target::Rcc(offset) => {
+                if offset & !3 == crate::rcc::reg::AHB1RSTR && value & lanes & 4096 != 0 {
+                    self.crc = Default::default();
+                }
                 self.rcc.write(offset & !3, value, lanes);
                 self.sync_watchdogs(self.now);
                 self.refresh_rcc();
@@ -2160,6 +2187,22 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     self.refresh_i2c_dma();
                 }
                 self.service_dma();
+            }
+            Target::Crc => {
+                if self.rcc.read(crate::rcc::reg::AHB1ENR)
+                    & !self.rcc.read(crate::rcc::reg::AHB1RSTR)
+                    & 4096
+                    != 0
+                    && let Err(reason) = self.crc.write(
+                        mimop_stm32_common::ip::crc::Version::Fixed,
+                        address & 0x3fc,
+                        value,
+                        lanes,
+                    )
+                {
+                    self.attention
+                        .set_unsupported(format!("unsupported STM32F4 {reason} at {address:#x}"));
+                }
             }
             Target::Iwdg(o) => self.write_iwdg(o & !3, value, lanes),
             Target::Usb(o) => {
@@ -2452,6 +2495,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             rcc,
             debug_hold: _,
             last_watchdog_reset: _,
+            crc: _,
             iwdg: _,
             wwdg: _,
             usb: _,
@@ -2524,6 +2568,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             rcc,
             debug_hold: _,
             last_watchdog_reset: _,
+            crc: _,
             iwdg: _,
             wwdg: _,
             usb: _,

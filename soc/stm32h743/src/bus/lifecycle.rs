@@ -27,6 +27,7 @@ impl Stm32h743Bus {
         self.sync_rtc(now);
         self.rcc.system_reset(cause);
         self.reset_usb();
+        self.crc = Default::default();
         self.iwdg = mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::H7);
         self.wwdg = mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::H7);
         self.qspi.reset();

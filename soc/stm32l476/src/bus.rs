@@ -47,6 +47,7 @@ pub struct Stm32l476Bus {
     debug_hold: bool,
     #[serde(skip)]
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
+    crc: mimop_stm32_common::ip::crc::Crc,
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     usb: Box<Link<Device>>,
     pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
@@ -176,6 +177,7 @@ impl Stm32l476Bus {
             now: Tick(0),
             debug_hold: false,
             last_watchdog_reset: None,
+            crc: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::L4),
             usb: Box::new(Link::new(Device::new(Instance::L476Fs), false)),
             wwdg: mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::L4),
@@ -566,6 +568,9 @@ impl Stm32l476Bus {
         self.reset_links(off, reset);
         match off {
             AHB1RSTR => {
+                if reset & 4096 != 0 {
+                    self.crc = Default::default();
+                }
                 for d in 0..2 {
                     if reset & (1 << d) != 0 {
                         self.dma[d] = ChannelDma::new();

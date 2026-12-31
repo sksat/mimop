@@ -83,6 +83,7 @@ enum Target {
     Rcc,
     Pwr,
     Flash,
+    Crc,
     Iwdg,
     Wwdg,
     Dbg,
@@ -144,6 +145,7 @@ pub struct Stm32h743Bus {
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
     #[serde(skip)]
     pub(crate) reload_tick: Option<Tick>,
+    crc: mimop_stm32_common::ip::crc::Crc,
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
     pwr: Pwr,
@@ -300,6 +302,7 @@ impl Stm32h743Bus {
             debug_hold: false,
             last_watchdog_reset: None,
             reload_tick: None,
+            crc: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::H7),
             wwdg: mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::H7),
             rcc,
@@ -850,6 +853,20 @@ impl Stm32h743Bus {
             Target::Usb(i, a) => self.usb_access(i, a, lanes, None),
             Target::Eth(off) if self.eth.enabled() => self.read_eth(off, lanes),
             Target::Axi(r) => self.axi.read(r),
+            Target::Crc => {
+                if self.rcc.link_enabled((crate::rcc::registers::AHB4ENR, 19)) {
+                    self.crc
+                        .read(mimop_stm32_common::ip::crc::Version::G0H7, offset)
+                        .unwrap_or_else(|reason| {
+                            self.attention.set_unsupported_if_absent(|| {
+                                format!("unsupported STM32H743 {reason} at {address:#x}")
+                            });
+                            0
+                        })
+                } else {
+                    0
+                }
+            }
             Target::Iwdg => self.iwdg.read(offset),
             Target::Wwdg => self.read_wwdg(offset),
             Target::Dbg => self.dbg.read(offset).unwrap(),
@@ -999,6 +1016,11 @@ impl Stm32h743Bus {
                 self.rcc
                     .write(offset, shifted, lanes, self.pwr.backup_writable())
                     .and_then(|_| {
+                        if offset == crate::rcc::registers::AHB4RSTR
+                            && shifted & lanes & (1 << 19) != 0
+                        {
+                            self.crc = Default::default();
+                        }
                         if offset == crate::rcc::registers::BDCR && self.backup_reset() {
                             self.reset_backup_domain();
                         }
@@ -1033,6 +1055,21 @@ impl Stm32h743Bus {
             }
             Target::Wwdg => {
                 self.write_wwdg(offset, shifted, lanes);
+                Ok(())
+            }
+            Target::Crc => {
+                if self.rcc.link_enabled((crate::rcc::registers::AHB4ENR, 19))
+                    && let Err(reason) = self.crc.write(
+                        mimop_stm32_common::ip::crc::Version::G0H7,
+                        offset,
+                        shifted,
+                        lanes,
+                    )
+                {
+                    self.attention.set_unsupported_if_absent(|| {
+                        format!("unsupported STM32H743 {reason} at {address:#x}")
+                    });
+                }
                 Ok(())
             }
             Target::Iwdg => {

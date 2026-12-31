@@ -384,7 +384,9 @@ flash or from a busy bank halts.
 | RTC calendar, alarms, wakeup timer, timestamps, tamper | ❌ | ❌ | ❌ | ❌ | ✅ |
 | RTC and calibration outputs, reference clock input | ❌ | ❌ | ❌ | ❌ | ❌ |
 | RTC backup registers | ❌ | ❌ | ❌ | ❌ | ✅ |
-| CRC unit | ❌ | ❌ | ❌ | ❌ | ❌ |
+| CRC unit, 32-bit words | ✅ | ✅ | ✅ | ✅ | ✅ |
+| CRC byte and halfword feeds, programmable polynomial and bit reversal | 🟡 | · | · | 🟡 | 🟡 |
+| Even CRC polynomial | ❌ | · | · | ❌ | ❌ |
 | RNG | · | · | · | ❌ | ✅ |
 | RAMECC | · | · | · | · | 🟡 |
 | HASH and CRYP (H753 only) | · | · | · | · | ✅ |

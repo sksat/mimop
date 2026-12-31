@@ -21,6 +21,7 @@ enum Target {
     Pwr,
     Acr,
     FlashIf,
+    Crc,
     Iwdg,
     Wwdg,
     Usb(u32),
@@ -51,6 +52,7 @@ impl Stm32l476Bus {
         let off = a & 0x3fc;
         Some(match a & !1023 {
             m::WWDG_BASE if off <= 8 => Target::Wwdg,
+            m::CRC_BASE => Target::Crc,
             m::IWDG_BASE if off <= 16 => Target::Iwdg,
             m::ADC1_BASE => Target::Adc,
             m::DMA1_BASE => Target::Dma(0),
@@ -177,6 +179,20 @@ impl Stm32l476Bus {
             Target::Spi(id) => self.access_spi(id, off, lanes, None),
             Target::I2c(id) => self.access_i2c(id, off, lanes, None),
             Target::Dma(d) => self.read_dma(d, off),
+            Target::Crc => {
+                if self.rcc.gate(AHB1ENR, 12) {
+                    self.crc
+                        .read(mimop_stm32_common::ip::crc::Version::L4, off)
+                        .unwrap_or_else(|reason| {
+                            self.attention.set_unsupported(format!(
+                                "unsupported STM32L476 {reason} at {address:#x}"
+                            ));
+                            0
+                        })
+                } else {
+                    0
+                }
+            }
             Target::Iwdg => self.iwdg.read(off),
             Target::Usb(a) => self.usb_access(a, lanes, None),
             Target::Wwdg => self.read_wwdg(off),
@@ -265,6 +281,16 @@ impl Stm32l476Bus {
             }
             Target::Tim(id) => self.write_timer(id, off, v, lanes),
             Target::Dma(d) => self.write_dma(d, off, v, lanes),
+            Target::Crc => {
+                if self.rcc.gate(AHB1ENR, 12)
+                    && let Err(reason) =
+                        self.crc
+                            .write(mimop_stm32_common::ip::crc::Version::L4, off, v, lanes)
+                {
+                    self.attention
+                        .set_unsupported(format!("unsupported STM32L476 {reason} at {address:#x}"));
+                }
+            }
             Target::Iwdg => self.write_iwdg(off, v, lanes),
             Target::Usb(a) => {
                 self.usb_access(a, lanes, Some(v));

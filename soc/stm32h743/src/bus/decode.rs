@@ -34,6 +34,7 @@ pub(super) enum Block {
     Dbg,
     Axi,
     Signature,
+    Crc,
 }
 
 impl Block {
@@ -87,6 +88,7 @@ const fn page(start: u32) -> [Block; 256] {
             0x4001_4400 => Tim(TimId::Tim16),
             0x4001_4800 => Tim(TimId::Tim17),
             0x4000_7400 => Dac,
+            0x5802_4c00 => Crc,
             SPI1_BASE => Spi(SpiId::Spi1),
             SPI2_BASE => Spi(SpiId::Spi2),
             SPI3_BASE => Spi(SpiId::Spi3),
@@ -167,6 +169,7 @@ impl Stm32h743Bus {
         }
         let unmapped = BusError::Unmapped { address };
         Ok(match Block::lookup(address) {
+            Block::Crc => Target::Crc,
             Block::Tim(id) if offset <= 0x68 => Target::Tim(id),
             Block::Spi(id) if offset <= crate::spi::reg::I2SCFGR => Target::Spi(id),
             Block::I2c(id) if offset <= crate::i2c::reg::TXDR => Target::I2c(id),
