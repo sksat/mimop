@@ -179,6 +179,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 and a state saved during a transfer. A component of your own cannot be selected in
 `--component`, `mimop.toml` or the browser client, and displays are limited to `st7789`.
 
+## RP serial wiring
+
+On the Pico, Pico 2 and XIAO RP boards, an external master can clock an SPI
+slave after the firmware has enabled it. This timed input sends three words.
+
+```toml
+version = 1
+[[event]]
+tick = 15000000
+spi = { bus = 0, words = [1, 2, 3], hz = 1000000 }
+```
+
+Use the same fields with `s.spi({bus: 0, words: [1, 2, 3], hz: 1000000})` in
+TypeScript, or pass a `mimop::board_io::SpiTransfer` to a Rust scenario's
+`spi` method or `BoardInput::spi_transfer`. The host addresses the controller
+directly and follows its frame format, clock mode and word width. Each
+Microwire word supplies an eight-bit command. Keep the clock at or below
+one twelfth of clk_peri. Submit one transaction at a time per bus.
+`BoardInput::take_spi_result` returns completed transactions in order.
+The result contains `bus` and `words`, with `None` for disabled output or an
+empty transmit FIFO. The browser bindings use JSON and the same method names.
+With `mimop serve`, send a `board_input` action such as
+`{"kind":"spi","transfer":{"bus":1,"words":[42],"hz":100000}}` and poll
+`take_spi_result`. A missing result or word is JSON `null`.
+
+To connect both ports of one chip in Rust, use the following pin order.
+Select the corresponding GPIO functions in firmware. Each TX connects to
+the other RX, and each RTS connects to the other CTS. SPI shares SCK and FSS.
+
+```rust,ignore
+let p = &mut board.soc_mut().periph;
+// TX, RX, CTS, RTS on UART0 then UART1
+p.io_bank0.wire_uart([0, 1, 2, 3, 4, 5, 6, 7])?;
+// RX, FSS, SCK, TX on SPI0 then SPI1
+p.spi_bus.wire([16, 17, 18, 19, 8, 9, 10, 11])?;
+```
+
+Select matching formats on both SPI ports and enable slave mode on one.
+An external UART peer can also drive a CTS GPIO high to pause transmission
+after the current character. On RP2350, UART_AUX selects TX and RX on the
+alternate pair. Use the regular UART function for CTS and RTS.
+
 ## I2C targets
 
 On the UNO, Pico, Pico 2 and the two XIAO RP boards, an external master can talk to

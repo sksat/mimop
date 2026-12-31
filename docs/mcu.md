@@ -148,16 +148,20 @@ an edge or level interrupt that depends on it halts, or prints a warning with
 | | RP2040 | RP2350 |
 |---|:-:|:-:|
 | **UART**: asynchronous mode, DMA, interrupts | ✅ | ✅ |
-| UART flow control (RTS and CTS) | ❌ | ❌ |
+| UART flow control (RTS and CTS) | ✅ | ✅ |
 | **SPI**: master in Motorola format, 4 to 16 bits, DMA, interrupts | ✅ | ✅ |
-| SPI slave | ❌ | ❌ |
-| SPI in Microwire or TI format | ❌ | ❌ |
-| SPI receive timeout interrupt | ❌ | ❌ |
+| SPI slave | ✅ | ✅ |
+| SPI in Microwire or TI format | ✅ | ✅ |
+| SPI receive timeout interrupt | ✅ | ✅ |
 | **I2C**: master and target with 7-bit addresses, DMA, interrupts | ✅ | ✅ |
 | I2C 10-bit addresses, general call, START byte | ❌ | ❌ |
 | I2C arbitration between masters, SMBus | ❌ | ❌ |
 
-UART flow control has no effect. A VCD shows when an SPI frame is sent, not its bits.
+RTS and CTS are active low. The terminal paces input against the RX watermark
+when RTSEN is set. See [RP serial wiring](connecting.md#rp-serial-wiring) for
+connections between ports and external SPI masters. Motorola SPI is timed by
+frame, so a VCD does not show individual Motorola bits. Microwire and slave
+internal loopback are unsupported.
 The I2C clock follows the programmed SCL counts.
 
 To connect devices, see [SPI and I2C components](connecting.md#spi-and-i2c-components)

@@ -12,6 +12,7 @@ All crates in the workspace share one version and are released together.
 ## [Unreleased]
 
 - ATmega328P supports all ADC trigger sources and asynchronous Timer2 with an optional TOSC clock. UNO and ATmega328P saved states now use schema 5.
+- Added RP2040 and RP2350 UART flow control, SPI slave and host transfers, TI and Microwire framing, and SPI receive timeouts.
 
 ## [0.1.0] - 2026-12-31
 
