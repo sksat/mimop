@@ -32,6 +32,7 @@ use mimop::time::Tick;
 use std::collections::HashSet;
 use std::ops::{Deref, DerefMut};
 
+mod rtc;
 mod spi_i2c;
 mod usb;
 pub type Stm32f411Bus = Stm32f4Bus<Stm32f411>;
@@ -115,6 +116,7 @@ enum Target {
     Spi(usize, u32),
     I2c(usize, u32),
     Usart(usize, u32),
+    Rtc,
     Crc,
     Iwdg(u32),
     Wwdg(u32),
@@ -224,6 +226,7 @@ pub struct Stm32f4Bus<C: F4Chip> {
     debug_hold: bool,
     #[serde(skip)]
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
+    rtc: Box<mimop_stm32_common::ip::rtc_clock::Domain>,
     crc: mimop_stm32_common::ip::crc::Crc,
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     usb: Box<usb::Link>,
@@ -355,6 +358,9 @@ impl<C: F4Chip> Drop for GpioMut<'_, C> {
             self.bus.invalidate_all_tim_deadlines();
         }
         self.bus.sample_capture_port(self.index);
+        if self.index == PortId::C.index() && self.bus.rtc.rtc.watching_pins() {
+            self.bus.sample_rtc();
+        }
     }
 }
 
@@ -451,6 +457,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.refresh_gates();
         self.rebuild_port_events();
         self.auxiliary = Default::default();
+        self.rtc.schedule(true);
         self.refresh_watchdog_events();
         self.refresh_cs();
         self.rebuild_timer_routes();
@@ -668,7 +675,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.irq_sample_mask |= source;
         self.auxiliary.next = earliest(
             self.auxiliary.watchdog,
-            earliest(self.flash_if.deadline(), self.usb.due),
+            earliest(
+                self.rtc.clock.next,
+                earliest(self.flash_if.deadline(), self.usb.due),
+            ),
         );
         self.events_dirty.set(true);
     }
@@ -696,6 +706,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             sram: vec![0; C::SRAM_SIZE as usize],
             debug_hold: false,
             last_watchdog_reset: None,
+            rtc: Default::default(),
             crc: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::F4),
             usb: Box::new(usb::Link::new(
@@ -799,6 +810,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         fresh.refresh_cs();
         fresh.invalidate_usarts(7);
         fresh.set_now(now);
+        self.rtc.advance(now, true);
+        fresh.rtc = std::mem::take(&mut self.rtc);
+        fresh.rtc.rtc.system_reset();
+        fresh.bind_rtc();
         fresh.reset_exti_sample();
         fresh
     }
@@ -980,6 +995,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         // Establish the serialized clock phase even before the first RCC write.
         if !self.auxiliary.clock_initialized || self.auxiliary.watchdog == Some(due) {
             self.sync_watchdogs(due);
+        }
+        if self.rtc.clock.next == Some(due) {
+            self.sync_rtc();
         }
         if self.usb.due == Some(due) {
             self.usb.step();
@@ -1684,6 +1702,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if address.wrapping_sub(WWDG) < 12 {
             return Some(Target::Wwdg(address - WWDG));
         }
+        if address & !1023 == 0x4000_2800 {
+            return Some(Target::Rtc);
+        }
         if address & !1023 == 0x4002_3000 {
             return Some(Target::Crc);
         }
@@ -1972,6 +1993,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
                 value
             }
+            Target::Rtc => self.rtc_access(address, lanes, None),
             Target::Crc => {
                 if self.rcc.read(crate::rcc::reg::AHB1ENR)
                     & !self.rcc.read(crate::rcc::reg::AHB1RSTR)
@@ -2068,9 +2090,22 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 if offset & !3 == crate::rcc::reg::AHB1RSTR && value & lanes & 4096 != 0 {
                     self.crc = Default::default();
                 }
+                if offset & !3 == crate::rcc::reg::BDCR && self.pwr.read(0, false) & 256 == 0 {
+                    return Ok(());
+                }
+                self.sync_rtc();
                 self.rcc.write(offset & !3, value, lanes);
+                if offset & !3 == crate::rcc::reg::BDCR
+                    && self.rcc.read(crate::rcc::reg::BDCR) & 65536 != 0
+                {
+                    let old = self.rtc_lines();
+                    self.rtc = Default::default();
+                    self.rtc.advance(self.now, true);
+                    self.update_rtc(old);
+                }
                 self.sync_watchdogs(self.now);
                 self.refresh_rcc();
+                self.bind_rtc();
                 self.schedule_usb();
                 if matches!(
                     offset & !3,
@@ -2187,6 +2222,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     self.refresh_i2c_dma();
                 }
                 self.service_dma();
+            }
+            Target::Rtc => {
+                self.rtc_access(address, lanes, Some(value));
             }
             Target::Crc => {
                 if self.rcc.read(crate::rcc::reg::AHB1ENR)
@@ -2481,7 +2519,11 @@ restore_noop!(
 impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         self.usb.host.validate_restored()?;
-        if !self.usb.device.valid_for(C::OTG_FS) || !self.valid_saved_state() {
+        if !self.rtc.clock.valid(self.now)
+            || !self.rtc.rtc.valid()
+            || !self.usb.device.valid_for(C::OTG_FS)
+            || !self.valid_saved_state()
+        {
             return Err(mimop::state::StateError::InvalidState(format!(
                 "{}Bus state",
                 C::NAME
@@ -2495,6 +2537,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             rcc,
             debug_hold: _,
             last_watchdog_reset: _,
+            rtc: _,
             crc: _,
             iwdg: _,
             wwdg: _,
@@ -2568,6 +2611,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             rcc,
             debug_hold: _,
             last_watchdog_reset: _,
+            rtc: _,
             crc: _,
             iwdg: _,
             wwdg: _,

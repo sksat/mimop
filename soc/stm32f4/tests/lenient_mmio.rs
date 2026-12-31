@@ -268,7 +268,7 @@ fn lenient_mode_leaves_unpopulated_holes_to_the_existing_fault_policy() {
 
 #[test]
 fn only_real_device_peripheral_windows_are_lenient_candidates() {
-    for address in [I2S2_EXT, I2S3_EXT, 0x4000_2800, 0x5003_ffff] {
+    for address in [I2S2_EXT, I2S3_EXT, 0x5003_ffff] {
         assert!(silicon_map::unmodelled_slave(address), "{address:#010x}");
     }
     for address in [

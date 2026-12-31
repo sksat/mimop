@@ -381,9 +381,10 @@ flash or from a busy bank halts.
 | QUADSPI | · | · | · / ❌ | ❌ | 🟡 |
 | External memory (FMC) | · | · | · / ❌ | ❌ | ❌ |
 | SDIO, SDMMC | · | · | ❌ | ❌ | ❌ |
-| RTC calendar, alarms, wakeup timer, timestamps, tamper | ❌ | ❌ | ❌ | ❌ | ✅ |
+| RTC calendar, alarms, wakeup timer, timestamps, tamper | ❌ | ❌ | 🟡 | ❌ | ✅ |
 | RTC and calibration outputs, reference clock input | ❌ | ❌ | ❌ | ❌ | ❌ |
-| RTC backup registers | ❌ | ❌ | ❌ | ❌ | ✅ |
+| RTC backup registers | ❌ | ❌ | ✅ | ❌ | ✅ |
+| Backup register count and width | · | · | 20 × 32 | · | 32 × 32 |
 | CRC unit, 32-bit words | ✅ | ✅ | ✅ | ✅ | ✅ |
 | CRC byte and halfword feeds, programmable polynomial and bit reversal | 🟡 | · | · | 🟡 | 🟡 |
 | Even CRC polynomial | ❌ | · | · | ❌ | ❌ |

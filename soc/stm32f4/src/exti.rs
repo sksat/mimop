@@ -54,6 +54,11 @@ impl Exti {
             _ => {}
         }
     }
+    pub(crate) fn rtc(&mut self, old: u32, new: u32) {
+        let edges = (!old & new & self.regs[2]) | (old & !new & self.regs[3]);
+        self.regs[5] |= edges;
+        self.event |= edges & self.regs[1] != 0;
+    }
     pub(crate) fn line11(&self) -> (u8, bool) {
         (self.selected[11], self.previous & 2048 != 0)
     }

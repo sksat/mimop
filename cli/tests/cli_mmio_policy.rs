@@ -9,11 +9,10 @@ const LOAD_ADDR: u32 = 0x2000_0000;
 const NUCLEO_LOAD_ADDR: u32 = 0x0800_0000;
 const TBMAN: u32 = 0x4006_c000;
 const RP2350_TBMAN: u32 = 0x4016_0000;
-// RTC stays unmodelled on every STM32 board, so it probes the MMIO policy.
-const RTC: u32 = 0x4000_2800;
+const LPTIM1: u32 = 0x4000_7c00;
 const WARNING: &str = "warning: lenient MMIO: unmodelled register 0x4006c000 in TBMAN (0x4006c000) treated as a plain register; first access: read32 at 0x4006c000, tick 1, pc 0x20000042";
 const RP2350_WARNING: &str = "warning: lenient MMIO: unmodelled register 0x40160000 in TBMAN (0x40160000) treated as a plain register; first access: read32 at 0x40160000, tick 1, pc 0x20000042";
-const NUCLEO_WARNING: &str = "warning: lenient MMIO: unmodelled register 0x40002800 in RTC (0x40002800) treated as a plain register; first access: read32 at 0x40002800, tick 1, pc 0x08000042";
+const NUCLEO_WARNING: &str = "warning: lenient MMIO: unmodelled register 0x40003400 in I2S2ext (0x40003400) treated as a plain register; first access: read32 at 0x40003400, tick 1, pc 0x08000042";
 
 #[derive(Clone, Copy)]
 enum Firmware {
@@ -48,7 +47,7 @@ fn nucleo_loop_elf() -> Vec<u8> {
         NUCLEO_LOAD_ADDR,
         0x2002_0000,
         &[0x4901, 0x6808, 0xe7fe, 0x0000],
-        &[RTC],
+        &[0x4000_3400],
     )
 }
 
@@ -57,7 +56,7 @@ fn stm32_unmodelled_loop_elf() -> Vec<u8> {
         NUCLEO_LOAD_ADDR,
         0x2000_9000,
         &[0x4901, 0x6808, 0xe7fe, 0x0000],
-        &[RTC],
+        &[LPTIM1],
     )
 }
 
@@ -79,7 +78,7 @@ fn check_stm32_unmodelled(board: &str, soc: &str) {
     let strict = run(&["run", elf, "--board", board, "--steps", "2"]);
     assert!(!strict.status.success(), "{}", stderr(&strict));
     assert!(
-        stderr(&strict).contains(&format!("unimplemented {soc} peripheral RTC")),
+        stderr(&strict).contains(&format!("unimplemented {soc} peripheral LPTIM1")),
         "{}",
         stderr(&strict)
     );
@@ -196,7 +195,7 @@ fn nucleo_strict_halts_and_lenient_runs_with_a_register_warning() {
     let strict = run(&["run", elf, "--board", "nucleo-f411re", "--steps", "2"]);
     assert_eq!(strict.status.code(), Some(1), "{}", stderr(&strict));
     assert!(
-        stderr(&strict).contains("unmodelled silicon address 0x40002800"),
+        stderr(&strict).contains("unmodelled silicon address 0x40003400"),
         "{}",
         stderr(&strict)
     );

@@ -7,7 +7,7 @@ pub struct NucleoF411reWiring;
 impl Wiring for NucleoF411reWiring {
     type Chip = mimop_stm32f4::f411::Stm32f411;
     const ID: &'static str = "nucleo-f411re";
-    const SCHEMA_VERSION: u32 = 12;
+    const SCHEMA_VERSION: u32 = 13;
 }
 
 pub type NucleoF411re = Board<NucleoF411reWiring>;
@@ -56,9 +56,9 @@ mod mmio_tests {
 
         board
             .soc_mut()
-            .cpu_write32(0x4000_2800, 0xcafe_babe)
+            .cpu_write32(0x4000_3400, 0xcafe_babe)
             .unwrap();
-        assert_eq!(board.soc_mut().cpu_read32(0x4000_2800), Ok(0xcafe_babe));
+        assert_eq!(board.soc_mut().cpu_read32(0x4000_3400), Ok(0xcafe_babe));
         assert!(board.lenient_mmio_warnings().is_empty());
     }
 }

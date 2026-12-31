@@ -97,9 +97,9 @@ For pinouts, LEDs, buttons and serial ports, see
 | ADC | [🟡](docs/mcu.md#atmega328p) | ✅ | ✅ | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
 | DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡](docs/mcu.md#adc-and-dac) | · | · |
 | RAMECC | · | · | · | · | · | · | · | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
-| RTC | · | ✅ | · | ❌ | ❌ | ❌ | ❌ | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
+| RTC | · | ✅ | · | ❌ | ❌ | 🟡 | ❌ | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
 | CRC unit | · | · | · | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | · | · |
-| RTC backup registers | · | · | · | ❌ | ❌ | ❌ | ❌ | ✅ | · | · |
+| RTC backup registers | · | · | · | ❌ | ❌ | ✅ | ❌ | ✅ | · | · |
 | DMA | · | [✅](docs/mcu.md#dma-and-pio) | [✅](docs/mcu.md#dma-and-pio) | ✅ | ✅ | 🟡 | ✅ | 🟡 | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
 | PIO | · | ✅ | ✅ | · | · | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ | · | · |

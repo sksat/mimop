@@ -9,7 +9,7 @@ use mimop_cortex_m::v7m::{scs::Scs, sleep::SleepState};
 
 pub type Stm32f411State = Stm32f4State<Stm32f411>;
 
-pub const STM32F411_STATE_SCHEMA_VERSION: u32 = 12;
+pub const STM32F411_STATE_SCHEMA_VERSION: u32 = 13;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(bound = "")]
@@ -47,10 +47,10 @@ mod lenient_state_tests {
         source.set_mmio_policy(MmioPolicy::Lenient);
         let mut state = source.to_state().unwrap();
         let valid = LenientMmioWarningState {
-            block_name: "RTC".into(),
-            block_base: 0x4000_2800,
-            address: 0x4000_2800,
-            first_address: 0x4000_2800,
+            block_name: "I2S2ext".into(),
+            block_base: 0x4000_3400,
+            address: 0x4000_3400,
+            first_address: 0x4000_3400,
             direction: MmioAccessDirection::Read,
             width: 4,
             first_tick: 1,

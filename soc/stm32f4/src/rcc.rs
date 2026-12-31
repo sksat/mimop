@@ -405,6 +405,13 @@ impl<C: F4Chip> F4Rcc<C> {
             return;
         }
         let mut n = merge(old, value, lanes, C::rcc_writable_mask(offset));
+        if offset == reg::BDCR {
+            if n & 65536 != 0 {
+                n = 65536;
+            } else if old & 0x300 != 0 {
+                n = n & !0x300 | old & 0x300;
+            }
+        }
         match offset {
             reg::CR => {
                 if old & (bit::CR_HSEON) != 0 {
