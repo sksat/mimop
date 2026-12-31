@@ -91,7 +91,10 @@ impl Crc {
                     self.dr = self.init & self.mask();
                 }
             }
-            16 if version != Fixed => self.init = merge(self.init),
+            16 if version != Fixed => {
+                self.init = merge(self.init);
+                self.dr = self.init & self.mask();
+            }
             20 if version != Fixed => {
                 let pol = merge(self.pol);
                 if pol & 1 == 0 {
@@ -121,6 +124,15 @@ mod tests {
         assert!(c.read(Fixed, 16).is_err());
     }
 
+    #[test]
+    fn init_reloads_dr_before_the_next_byte() {
+        let mut c = Crc::default();
+        c.write(G0H7, 8, 17, !0).unwrap();
+        c.write(G0H7, 20, 0x31, !0).unwrap();
+        c.write(G0H7, 16, 0, !0).unwrap();
+        c.write(G0H7, 0, 6, 255).unwrap();
+        assert_eq!(c.read(G0H7, 0), Ok(0xa6));
+    }
     #[test]
     fn crc32_iso_hdlc_mixed_widths_and_crc16_ccitt() {
         let mut c = Crc::default();
