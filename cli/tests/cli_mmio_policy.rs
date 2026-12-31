@@ -579,3 +579,49 @@ fn strict_state_rejects_explicit_lenient_policy() {
         stderr(&resumed)
     );
 }
+
+#[test]
+fn stm32_reserved_rtc_and_crc_registers_halt_even_in_lenient_mode() {
+    let dir = mimop_testkit::scratch::ScratchDir::new("cli-mmio-backup");
+    let path = dir.join("reserved.elf");
+    for (address, reason) in [
+        (0x4000_28a0, "RTC reserved register"),
+        (0x4002_3010, "CRC reserved register"),
+    ] {
+        // Enable CRC on AHB1, then read just past the F411 register bank.
+        let image = arm_elf_image(
+            NUCLEO_LOAD_ADDR,
+            0x2002_0000,
+            &[0x4902, 0x4803, 0x6008, 0x4903, 0x6808, 0xe7fe],
+            &[0x4002_3830, 1 << 12, address],
+        );
+        std::fs::write(&path, image).unwrap();
+        for policy in ["strict", "lenient"] {
+            let args = [
+                "run",
+                path.to_str().unwrap(),
+                "--board",
+                "nucleo-f411re",
+                "--mmio",
+                policy,
+            ];
+            let check = |extra: &[&str]| {
+                let output = run(&[&args[..], extra].concat());
+                assert!(!output.status.success(), "{}", stderr(&output));
+                assert!(stderr(&output).contains(reason), "{}", stderr(&output));
+                assert!(!stderr(&output).contains("lenient MMIO:"));
+            };
+            check(&["--steps", "10"]);
+            #[cfg(feature = "scenario")]
+            {
+                let script = dir.join("reserved.ts");
+                std::fs::write(
+                    &script,
+                    "export default async function(s) { await s.sleep('1ms'); }",
+                )
+                .unwrap();
+                check(&["--scenario", script.to_str().unwrap()]);
+            }
+        }
+    }
+}
