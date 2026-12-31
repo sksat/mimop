@@ -534,7 +534,7 @@ stays at 16 MHz whatever the fuses say. Restoring a state restores its fuses.
 
 ## CH32X035
 
-| | | Missing |
+| Feature | Mark | Missing |
 |---|:-:|---|
 | QingKe V4C core with the XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
 | GPIO | ✅ | |
@@ -546,7 +546,7 @@ stays at 16 MHz whatever the fuses say. Restoring a state restores its fuses.
 | DMA1 | 🟡 | Timer requests, memory-to-memory transfers, 32-bit transfers |
 | Watchdogs (IWDG, WWDG) | ✅ | |
 | Flash writing | 🟡 | Only pages of 256 bytes. No option bytes or write protection |
-| USB | ❌ | |
+| USBFS device, CDC ACM | 🟡 | Shared EP4, double buffering, isochronous transfers, remote wakeup, host mode |
 
 An ELF starts at its entry point. The 62 KiB of flash start at address 0 and also appear
 at `0x08000000`. The 20 KiB of SRAM start at `0x20000000`.
@@ -556,10 +556,10 @@ because the bootloader and UF2 files are not supported.
 
 ## nRF52840
 
-| | | Missing |
+| Feature | Mark | Missing |
 |---|:-:|---|
 | GPIO with SENSE, GPIOTE | ✅ | |
-| PPI between the emulated peripherals | ✅ | |
+| PPI between the emulated peripherals | 🟡 | USBD and USB power events |
 | RTC, TIMER | ✅ | |
 | Clock, power, FICR and UICR | 🟡 | Debug port |
 | UART0, UARTE0/1 | 🟡 | Timing within a frame |
@@ -572,7 +572,7 @@ because the bootloader and UF2 files are not supported.
 | RNG | ✅ | |
 | TEMP | 🟡 | Always 25 °C |
 | SPIS, TWIS | ❌ | |
-| USB | ❌ | |
+| USBD, CDC ACM with EasyDMA | 🟡 | Isochronous transfers, remote wakeup, low power mode, PPI and most shortcuts |
 | Radio | ❌ | |
 
 Link an ELF for 1 MiB of flash at address 0 and 256 KiB of RAM at `0x20000000`, without

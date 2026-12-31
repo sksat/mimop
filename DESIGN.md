@@ -2314,6 +2314,20 @@ L476 と H743 は embassy-usb 0.6.0 を使う。ホストモード、ULPI、高�
 
 ### 10.21 nRF52840、nRF52840 DK と XIAO nRF52840
 
+**USBD**　DK と XIAO はボードの配線で USB 端子を宣言する。ケーブルの挿抜で POWER の
+USBDETECTED と USBREMOVED を立てる。接続から 640 tick 後に USBPWRRDY を立て、
+HFXO、ENABLE、USBPULLUP がそろうと列挙を始める。割り込みは POWER が 0、USBD が 39。
+nrf-usbd と embassy-nrf の異常対策 171、187 の操作を受け付ける。異常自体は再現しない。
+
+EP0〜7 の EasyDMA は同時に 1 件を扱い、転送長に 1 を加えた tick 数で完了すると仮定する。
+IN の END で RAM を解放し、ACK までデータを保持する。OUT は受信後に SIZE と MAXCNT が
+一致したときだけ RAM に転送する。SET_ADDRESS はステータス段階の ACK で反映する。
+EP0DATADONE から EP0STATUS への短絡を扱う。
+
+STM32 と §10.22 を含む共通の `mimop::usb::link::Link` が 12 MHz のビット時刻と
+各 MCU の時刻を変換する。ケーブル、ホストのキュー、処理中の転送と時刻の基準を保存し、
+復元時に次の期限を求め直す。未接続時はホストの期限を持たない。
+
 `mimop-nrf52840` は `mimop-cortex-m` の Cortex-M4F、CPU バス、SCS、NVIC、例外配送、sleep、ELF ローダを使う。Nordic MDK の nrf52840.svd、nrf52840.h、nrf52840_bitfields.h をレジスタと割り込み番号の根拠とする。外部割り込みは 0〜47 のうち 30、31、43、44、46 を除き、優先度は上位 3 bit を使う。flash は 0 番地から 1 MiB、RAM は 0x2000_0000 から 256 KiB。先頭の 2 語から MSP とリセット先を読み、RTT は RAM 全域を探索できる。SoftDevice、ブートローダ、UF2、GDB は対象外。
 
 | ブロック | ベースアドレス | IRQ |
@@ -2337,7 +2351,7 @@ L476 と H743 は embassy-usb 0.6.0 を使う。ホストモード、ULPI、高�
 
 `mimop-nrf52840` の各 IP が個別にレジスタを解釈し、イベントのフラグと割り込み許可を組にして保持する。入力変化または期限到達でイベントをラッチし、SHORTS を反映してから PPI のタスクを実行する。タスクで生じたイベントも同じ tick で処理する。イベントが既に 1 でも新たなパルスは配送する。RTC の PPI 出力は EVTEN で選ぶ。伝搬後にフラグと INTEN の論理積から IRQ を更新し、次の命令より先に例外を選ぶ。ホストが同じ tick に複数の入力を渡す場合は API 呼び出し順に処理する。`run_until(t)` から戻った時点で t の期限は処理済みで、そこで注入した入力は t の命令に間に合う。
 
-PPI はチャネル 0〜19 の EEP と TEP、20〜31 の固定経路、全チャネルの FORK、6 組の CHG を持つ。アドレス 0 は未接続とし、実装したイベントとタスク以外を指定すると停止する。UART/UARTE、SPI/SPIM/SPIS/TWI/TWIM/TWIS は共有アドレスごとに 1 スロットとする。ENABLE でモードを選択する。PSEL の変更とモード切り替えの前に ENABLE に 0 を書く。SPIS、TWIS の選択時に停止する。識別前のアクセスには共有名を表示する。USBD、RADIO、QDEC、COMP、LPCOMP、EGU は対象外。未登録のアドレスは停止理由に含める。
+PPI はチャネル 0〜19 の EEP と TEP、20〜31 の固定経路、全チャネルの FORK、6 組の CHG を持つ。アドレス 0 は未接続とし、実装したイベントとタスク以外を指定すると停止する。UART/UARTE、SPI/SPIM/SPIS/TWI/TWIM/TWIS は共有アドレスごとに 1 スロットとする。ENABLE でモードを選択する。PSEL の変更とモード切り替えの前に ENABLE に 0 を書く。SPIS、TWIS の選択時に停止する。識別前のアクセスには共有名を表示する。RADIO、QDEC、COMP、LPCOMP、EGU は対象外。未登録のアドレスは停止理由に含める。
 
 **不揮発メモリと計測**　NVMC と計測・波形生成用の周辺機器は絶対期限の最小値を保持し、シリアルの期限と合わせて CPU に通知する。停止中の機器の期限は空とする。期限の更新は操作時と期限到達時に限る。PPI にはイベントの発生ごとにパルスを渡す。
 
@@ -2355,7 +2369,7 @@ PPI はチャネル 0〜19 の EEP と TEP、20〜31 の固定経路、全チャ
 
 SPI と I2C の部品指定は共通の PinWiring に合わせて 1 始まりとし、PSEL と照合する。GPIO の CS と表示器の制御線は端子の解決結果を使う。SPIM3 のハードウェア CSN と DCX は未対応。SPI は 8 bit、I2C は ACK を含む 9 bit ごとに部品とデータを交換する。TWIM の LASTTX から STARTRX への SHORTS では STOP を挟まない。
 
-**端子と保存**　Zephyr の boards/nordic/nrf52840dk と boards/seeed/xiao_ble に基づく配線を各 board crate に置く。P0.00〜P0.31 は 0〜31、P1.00〜P1.15 は 32〜47 とし、観測用マスクは u64。DK の LED1〜4 は 13〜16、B1〜4 は 11、12、24、25。XIAO の赤・緑・青は 26、30、6、D0〜D10 は 2、3、28、29、4、5、43、44、45、46、47。LED とボタンは負論理。VCD 別名は P1_15 のように書く。保存形式はボード別の schema 4。CPU、SCS、sleep、メモリ、周辺の位相、入力と実行命令数を保存し、復元時に命令キャッシュを作り直す。
+**端子と保存**　Zephyr の boards/nordic/nrf52840dk と boards/seeed/xiao_ble に基づく配線を各 board crate に置く。P0.00〜P0.31 は 0〜31、P1.00〜P1.15 は 32〜47 とし、観測用マスクは u64。DK の LED1〜4 は 13〜16、B1〜4 は 11、12、24、25。XIAO の赤・緑・青は 26、30、6、D0〜D10 は 2、3、28、29、4、5、43、44、45、46、47。LED とボタンは負論理。VCD 別名は P1_15 のように書く。保存形式はボード別の schema 5。CPU、SCS、sleep、メモリ、周辺の位相、入力と実行命令数を保存し、復元時に命令キャッシュを作り直す。
 
 **起動時の例外処理**　以下の行番号は実行に使った crates.io 版 embassy-nrf 0.11.0 の src/lib.rs に対応する。anomaly 66 の係数は SVD にも記載されている。左の工場係数は 0 とし、右にはこの値だけを書き込める。SAADC の解放時には同ドライバのリセット処理に合わせて 0x40007FFC を扱う。
 
@@ -2486,7 +2500,7 @@ IWDG は HSI の 1024 分周、WWDG は HCLK の 4096 分周を基準にする�
 リセット時は原因、Flash、SRAM、外部入力と接続部品を保持する。
 
 **状態と実行速度**。save_state と from_state は mimop::state の形式で
-ch32x035f7p6、schema 13 を使う。メモリ長、レジスタ、PFIC の active とスタック、
+ch32x035f7p6、schema 14 を使う。メモリ長、レジスタ、PFIC の active とスタック、
 端子、次の期限を検証する。HPE 2 段目、送信中、クロック停止中の復元をテストした。
 HPRE の変更は書込み直後の命令間隔から適用する。run_until は起床条件を満たさない
 睡眠中に次の期限か区間末まで進む。Flash と SRAM の命令は Hazard3 の DecodeCache
@@ -2501,6 +2515,15 @@ mtval と MPIE を戻す。GIHWSTKNEN は復元を一度抑止する。WFE は�
 実機の命令・割り込みサイクル、端子間の内部結線は未検証。U mode、PMP、Deep sleep、
 USART の小数停止ビット、タイマの DMA 要求、EXTI のイベント出力と
 内部線は未対応。
+
+**USBFS**　ch32-metapac 614eb2b の x0fs と ch32-hal の `src/otg_fs/regs.rs` に従う。
+PC17 が D+、PC16 が D−。入力設定、AFIO の USB_IOEN と UDP_PUE、48 MHz の HCLK、
+USBFS のクロック、SYS_CTRL とポートの有効化を確認する。転送完了、バスリセット、
+サスペンドの割り込みは PFIC の 45 番に送る。EP0〜3、5〜7 は SRAM 内のオフセットを
+DMA に使う。双方向のデータ端子では OUT の先頭から 64 バイト後に IN を置く。
+同じ命令境界では書き込み後にトークンを処理する。自動トグルは転送成功時のみ進める。
+OUT の NYET は当該パケットを受け取ってから NAK に切り替える近似とする。
+XIAO の保存形式は schema 4。
 
 **XIAO CH32X035**。G8U6 は DS V2.3 p.18 注 4, 5 に従い、PC10/17 と PC11/16 に加え
 PB1/5 も内部で接続する。D15 は PB1 として公開する。GPIO 番号は PA0、PB0、PC0 を
@@ -4393,7 +4416,7 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - バスファブリックは trait (`BusAccessor`) で抽象化する。Phase B で `SimpleBus`、Phase F で `ArbitratedBus` を実装する。
 - SIO は段階的に実装する。Phase B で CPUID、ハードウェア除算器、GPIO 直接制御、Phase F でコア間 FIFO とスピンロックを追加する。
 - クロックシステムは初期段階では同一仮想クロック + PLL スタブとし、SDK の初期化コードが通ることを最低条件とする。
-- RP2040、RP2350 と §10.20 の STM32 では USB CDC ACM デバイスを扱う。HID や USB boot は対象外。
+- RP2040、RP2350 と §10.20〜10.22 の MCU では USB CDC ACM デバイスを扱う。HID は列挙までで、レポートの交換と USB boot は対象外。
 - テスト fixture はハイブリッド方式とする。CPU 命令テストは外部データファイル、ペリフェラル以上は Rust マクロで記述する。
 - 決定性リプレイは `mimop::record` が入力の適用 tick を記録し、同じ step 境界で再生する (§13.5)。
 - NVIC は Phase B でペンディング、優先度、PRIMASK、VTOR + RAM ベクタテーブルを実装する。テイルチェインは後回しにし、未実装によるスタック増加・遅延を既知の差異として扱う。

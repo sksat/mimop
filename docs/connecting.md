@@ -241,13 +241,13 @@ The Pico and Pico 2 have a **USB serial** sample to try it with.
 
 | Board | USB |
 |---|---|
-| Pico, Pico 2, XIAO RP2040, XIAO RP2350, Blue Pill, both Nucleo-144 | ✅ |
+| Pico, Pico 2, XIAO RP2040, XIAO RP2350, Blue Pill, both Nucleo-144, nRF52840 DK, XIAO nRF52840, XIAO CH32X035 | CDC ACM |
 | Nucleo-F411RE, F446RE, L476RG | The board has no connector for the USB pins of the MCU. Rust tests can add one with `board.wire_usb_pa11_pa12()` |
 
 Limits:
 
-- Only the first serial port of the firmware is connected. HID and other device
-  classes, and firmware that acts as a USB host, are not supported.
+- Only the first serial port of the firmware is connected. HID devices can enumerate,
+  but the host does not read HID reports. USB host firmware is unsupported.
 
 ## Ethernet
 
