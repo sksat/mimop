@@ -378,6 +378,11 @@ impl Peripherals {
         self.spi_bus.attach(spec)
     }
 
+    fn serial_outputs(&self) -> (u64, u64) {
+        let (out, oe) = mimop_rp_common::spi::outputs(&self.io_bank0, &self.spi0, &self.spi1);
+        let (rts, enable) = self.io_bank0.rts_outputs(&self.uart0, &self.uart1);
+        (out | rts, oe | enable)
+    }
     pub(crate) fn refresh_spi_due(&mut self) {
         let stable = self.xosc.stable_at();
         self.i2c_bus.set_spi_due(
@@ -912,7 +917,7 @@ fn gpio_sources(periph: &Peripherals) -> (u32, u32) {
         | (pio1_out & pio1_mask);
     let resolved_oe =
         (sio_oe & sio_mask) | (pwm_oe & pwm_mask) | (pio0_oe & pio0_mask) | (pio1_oe & pio1_mask);
-    let (out, oe) = mimop_rp_common::spi::outputs(&periph.io_bank0, &periph.spi0, &periph.spi1);
+    let (out, oe) = periph.serial_outputs();
     (resolved_out | out as u32, resolved_oe | oe as u32)
 }
 impl Peripherals {
@@ -997,7 +1002,7 @@ impl QuietGpioResolve {
             (0, 0)
         };
         let sio_mask = periph.io_bank0.func_mask(5) as u32;
-        let spi = mimop_rp_common::spi::outputs(&periph.io_bank0, &periph.spi0, &periph.spi1);
+        let spi = periph.serial_outputs();
         Self {
             base_out: (periph.sio.gpio.out() & sio_mask) | (pwm_out & pwm_mask) | spi.0 as u32,
             base_oe: (periph.sio.gpio.oe() & sio_mask) | (pwm_oe & pwm_mask) | spi.1 as u32,
@@ -3636,6 +3641,12 @@ impl Rp2040System {
 
         // Wire transitions precede IRQ settle, so RX, TX, and RT changes
         // become visible to the NVIC on the same virtual tick.
+        if self.periph.io_bank0.modem_active() {
+            let pads = u64::from(self.gpio_pin_level());
+            let p = &mut self.periph;
+            p.io_bank0
+                .modem(self.current_tick.0, pads, &mut p.uart0, &mut p.uart1);
+        }
         if self.periph.uart0.next_wire_due() <= current_tick.0 {
             crate::uart::step_wire(&mut self.periph.uart0, current_tick.0);
         }
@@ -9149,7 +9160,7 @@ mod tests {
             sys.step_one();
             assert!(sys.current_tick.0 < 100_000);
         }
-        while sys.periph.uart0.read(0x018) & 1 != 0 {
+        while sys.periph.uart0.read(0x018) & 8 != 0 {
             sys.step_one();
             assert!(sys.current_tick.0 < 100_000);
         }

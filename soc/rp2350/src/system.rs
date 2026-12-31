@@ -1449,6 +1449,11 @@ impl Peripherals {
         self.spi_bus.attach(spec)
     }
 
+    fn serial_outputs(&self) -> (u64, u64) {
+        let (out, oe) = mimop_rp_common::spi::outputs(&self.io_bank0, &self.spi0, &self.spi1);
+        let (rts, enable) = self.io_bank0.rts_outputs(&self.uart0, &self.uart1);
+        (out | rts, oe | enable)
+    }
     pub(crate) fn refresh_spi_due(&mut self) {
         let stable = self.sysctrl.xosc.stable_at();
         self.i2c_bus.set_spi_due(
@@ -1943,7 +1948,7 @@ fn resolve_gpio_inner<const PWM: bool>(
     } else {
         (0, 0)
     };
-    let spi = mimop_rp_common::spi::outputs(&periph.io_bank0, &periph.spi0, &periph.spi1);
+    let spi = periph.serial_outputs();
     let pwm_out = pwm_out | spi.0;
     let pwm_lo = ((pwm_mask & pwm_oe) | spi.1) as u32;
     let lo_out = (sio_out & sio_mask)
@@ -2172,7 +2177,7 @@ impl QuietGpioResolve {
         Self::fixed(periph, if PWM { periph.quiet_pwm } else { (0, 0) })
     }
     fn fixed(periph: &Peripherals, (pwm_out, pwm_oe): (u64, u64)) -> Self {
-        let spi = mimop_rp_common::spi::outputs(&periph.io_bank0, &periph.spi0, &periph.spi1);
+        let spi = periph.serial_outputs();
         let (pwm_out, pwm_oe) = (pwm_out | spi.0, pwm_oe | spi.1);
         let hstx_pins = ((1u32 << HSTX_PIN_COUNT) - 1) << HSTX_FIRST_GPIO;
         let sio_mask = periph.io_bank0.func_mask(FUNCSEL_SIO) as u32;
@@ -3924,6 +3929,13 @@ impl Rp2350System {
         }
 
         // PL011 wire transitions complete frames before IRQ lines are sampled.
+        if self.periph.io_bank0.modem_active() {
+            let pads = raw_pad_levels(&self.periph);
+            self.gpio_dirty = true;
+            let p = &mut self.periph;
+            p.io_bank0
+                .modem(self.current_tick.0, pads, &mut p.uart0, &mut p.uart1);
+        }
         if self.periph.uart0.next_wire_due() <= self.current_tick.0 {
             self.periph.uart0.commit_due_rx(self.current_tick.0);
             self.periph.uart0.commit_due_tx(self.current_tick.0);

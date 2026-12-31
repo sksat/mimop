@@ -251,7 +251,7 @@ mod uart_tests {
     const FR_TXFE: u32 = 1 << 7;
     const FR_RXFF: u32 = 1 << 6;
     const FR_RXFE: u32 = 1 << 4;
-    const FR_BUSY: u32 = 1;
+    const FR_BUSY: u32 = 8;
 
     // Interrupt bits
     const INT_TX: u32 = 1 << 5;
@@ -317,7 +317,7 @@ mod uart_tests {
     #[test]
     fn uart_default_flags() {
         let tc = PeripheralTestCaseBuilder::new("uart_default_flags")
-            .read32(UARTFR, FR_TXFE | FR_RXFE) // TX empty, RX empty
+            .read32(UARTFR, 1 | FR_TXFE | FR_RXFE) // TX empty, RX empty
             .build();
         run_uart_test(&tc);
     }
@@ -336,7 +336,7 @@ mod uart_tests {
         let tc = PeripheralTestCaseBuilder::new("uart_write_dr_clears_txfe")
             .write32(UARTCR, 0x301)
             .write32(UARTDR, 0x41) // write 'A'
-            .read32(UARTFR, FR_RXFE | FR_BUSY) // TXFE cleared; transmitter busy
+            .read32(UARTFR, 1 | FR_RXFE | FR_BUSY) // TXFE cleared; transmitter busy
             .build();
         run_uart_test(&tc);
     }
@@ -350,7 +350,7 @@ mod uart_tests {
             })
             .read32(UARTDR, b'A' as u32) // destructive read
             .read32(UARTDR, 0) // FIFO empty
-            .read32(UARTFR, FR_TXFE | FR_RXFE) // both empty
+            .read32(UARTFR, 1 | FR_TXFE | FR_RXFE) // both empty
             .build();
         run_uart_test(&tc);
     }
@@ -426,9 +426,9 @@ mod uart_tests {
                 uart_id: 0,
                 byte: b'X',
             })
-            .read32(UARTFR, FR_TXFE | FR_RXFF)
+            .read32(UARTFR, 1 | FR_TXFE | FR_RXFF)
             .read32(UARTDR, b'X' as u32) // pop
-            .read32(UARTFR, FR_TXFE | FR_RXFE) // both empty
+            .read32(UARTFR, 1 | FR_TXFE | FR_RXFE) // both empty
             .build();
         run_uart_test(&tc);
     }

@@ -37,6 +37,7 @@ pub struct IoBank0 {
     overrides: [Override; 4],
     #[serde(skip)]
     active: u64,
+    uart_wire: Option<[u8; 8]>,
     irq: GpioIrq,
     pub pads: crate::pads::PadBank,
     /// Generic readback for non-FUNCSEL registers.
@@ -94,6 +95,97 @@ impl IoBank0 {
         }
     }
 
+    /// TX, RX, CTS, RTS for UART0 followed by the same four signals for UART1.
+    pub fn wire_uart(&mut self, pins: [u8; 8]) -> Result<(), String> {
+        if pins.iter().enumerate().any(|(i, &p)| {
+            usize::from(p) >= self.funcsel.len()
+                || pins[..i].contains(&p)
+                || self.uart_mask(i) & (1 << p) == 0
+        }) {
+            return Err("invalid UART wiring".into());
+        }
+        self.uart_wire = Some(pins);
+        Ok(())
+    }
+    fn uart_mask(&self, i: usize) -> u64 {
+        let mask = [0x1001_1001_1001, 0x0110_0110_0110][i / 4] << (i % 4);
+        if i % 4 < 2 && self.pin_count() == 48 {
+            mask | mask << 2
+        } else {
+            mask
+        }
+    }
+    pub fn modem_active(&self) -> bool {
+        self.uart_wire.is_some() || self.func_mask(2) & 0xcccc_cccc_cccc != 0
+    }
+    pub fn rts_outputs(&self, a: &crate::pl011::Uart, b: &crate::pl011::Uart) -> (u64, u64) {
+        let pins = self.func_mask(2) & 0x8888_8888_8888;
+        if pins == 0 {
+            return (0, 0);
+        }
+        let mut out = 0;
+        if a.n_rts() {
+            out |= self.uart_mask(3)
+        }
+        if b.n_rts() {
+            out |= self.uart_mask(7)
+        }
+        (out & pins, pins)
+    }
+    pub fn modem(
+        &self,
+        now: u64,
+        mut pads: u64,
+        a: &mut crate::pl011::Uart,
+        b: &mut crate::pl011::Uart,
+    ) {
+        if let Some(w) = self.uart_wire {
+            self.deliver(now, &w, 0, a, b);
+            self.deliver(now, &w, 4, b, a);
+            let (out, oe) = self.rts_outputs(a, b);
+            let (out, oe) = self.drive(out, oe);
+            let (out, oe) = self.pads.drive(out, oe);
+            for (from, to) in [(w[3], w[6]), (w[7], w[2])] {
+                if oe & (1 << from) != 0 {
+                    pads = (pads & !(1 << to)) | (((out >> from) & 1) << to);
+                }
+            }
+        }
+        let inputs = self.inputs(pads) & self.func_mask(2);
+        a.set_n_cts(inputs & self.uart_mask(2) != 0);
+        b.set_n_cts(inputs & self.uart_mask(6) != 0);
+    }
+    fn deliver(
+        &self,
+        now: u64,
+        w: &[u8; 8],
+        i: usize,
+        src: &crate::pl011::Uart,
+        dst: &mut crate::pl011::Uart,
+    ) {
+        let Some(byte) = src.finishing(now) else {
+            return;
+        };
+        let tx = 1u64 << w[i];
+        let rx = 1u64 << w[(i ^ 4) + 1];
+        let selected = (self.func_mask(2) & 0x3333_3333_3333)
+            | if self.pin_count() == 48 {
+                self.func_mask(11) & 0xcccc_cccc_cccc
+            } else {
+                0
+            };
+        if selected & tx == 0 || selected & rx == 0 {
+            return;
+        }
+        let level = |bit: bool| {
+            let (out, oe) = self.drive(if bit { tx } else { 0 }, tx);
+            let (out, oe) = self.pads.drive(out, oe);
+            oe & tx != 0 && self.inputs(if out & tx != 0 { rx } else { 0 }) & rx != 0
+        };
+        if !level(false) && level(true) {
+            dst.receive_wire(byte, now);
+        }
+    }
     /// TXD is scheduled by frame. Sample its bits only when GPIO IRQs
     /// observe the pads (FUNCSEL values from hardware/regs/io_bank0.h).
     pub fn sample_with_uart(
@@ -304,6 +396,7 @@ impl IoBank0 {
             },
             overrides: Default::default(),
             active: 0,
+            uart_wire: None,
             irq: Default::default(),
             pads: crate::pads::PadBank::rp2040(),
             registers,
@@ -385,7 +478,12 @@ impl IoBank0 {
 
 impl mimop::state::RestoreState for IoBank0 {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
-        if self.funcsel.len() <= 64 && self.funcsel.iter().all(|&f| f <= 31) {
+        if self
+            .uart_wire
+            .is_none_or(|w| w.iter().all(|&p| usize::from(p) < self.funcsel.len()))
+            && self.funcsel.len() <= 64
+            && self.funcsel.iter().all(|&f| f <= 31)
+        {
             Ok(())
         } else {
             Err(mimop::state::StateError::InvalidState(

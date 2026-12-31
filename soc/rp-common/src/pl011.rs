@@ -81,6 +81,7 @@ pub struct Uart {
     fbrd: u32,
     imsc: u32,
     ris: u32,
+    n_cts: bool,
     /// Receive status register (sticky FE/PE/BE/OE).
     rsr: u32,
     /// UARTDR[11] (OE), which is *not* sticky — see [`Uart::dr_error_bits`].
@@ -151,6 +152,7 @@ impl Default for Uart {
             fbrd: 0,
             imsc: 0,
             ris: 0,
+            n_cts: false,
             rsr: 0,
             dr_oe: false,
             sys_clk_hz: DEFAULT_SYS_CLK_HZ,
@@ -165,7 +167,7 @@ impl Default for Uart {
 
 // Flag register bits
 const FR_TXFE: u32 = 1 << 7; // TX FIFO empty
-const FR_BUSY: u32 = 1;
+const FR_BUSY: u32 = 8;
 const FR_RXFF: u32 = 1 << 6; // RX FIFO full
 const FR_TXFF: u32 = 1 << 5; // TX FIFO full
 const FR_RXFE: u32 = 1 << 4; // RX FIFO empty
@@ -313,6 +315,35 @@ impl Uart {
         }
     }
 
+    pub fn n_rts(&self) -> bool {
+        if self.cr & (1 << 14) != 0 {
+            self.rx_fifo.len() >= self.rx_threshold()
+        } else {
+            self.cr & (1 << 11) == 0
+        }
+    }
+    pub fn set_n_cts(&mut self, high: bool) {
+        if self.n_cts != high {
+            self.n_cts = high;
+            self.ris |= 2;
+            self.refresh_wire_state();
+        }
+    }
+    fn can_send(&self) -> bool {
+        self.cr & (1 << 15) == 0 || !self.n_cts
+    }
+    pub(crate) fn finishing(&self, now: u64) -> Option<u8> {
+        self.tx_shift.filter(|x| x.1 <= now).map(|x| x.0)
+    }
+    pub(crate) fn receive_wire(&mut self, byte: u8, now: u64) {
+        if self.is_enabled() && self.is_rx_enabled() && self.commit_rx_frame(byte.into()) {
+            if let Some((n, d)) = self.rx_bits_ticks_ratio(32) {
+                self.rt_due = Some(now.saturating_add((n / d).max(1)));
+                self.ris &= !INT_RT;
+            }
+            self.refresh_wire_state();
+        }
+    }
     fn computed_wire_due(&self) -> u64 {
         let rx = self.rx_pending.front().map_or(u64::MAX, |p| p.due);
         let tx = if !self.tx_wire_enabled {
@@ -321,6 +352,7 @@ impl Uart {
             due
         } else if self.is_enabled()
             && self.is_tx_enabled()
+            && self.can_send()
             && !self.tx_fifo.is_empty()
             && (self.ibrd != 0 || self.fbrd != 0)
         {
@@ -384,7 +416,7 @@ impl Uart {
             0x004 => self.rsr,
             0x018 => {
                 // UARTFR
-                let mut flags = 0u32;
+                let mut flags = u32::from(!self.n_cts);
                 if self.tx_shift.is_some() || !self.tx_fifo.is_empty() {
                     flags |= FR_BUSY;
                 }
@@ -769,6 +801,7 @@ impl Uart {
         }
         if self.is_enabled()
             && self.is_tx_enabled()
+            && self.can_send()
             && !self.tx_fifo.is_empty()
             && self.wire_ticks_ratio(self.rx_frame_bits()).is_some()
         {
@@ -793,6 +826,7 @@ impl Uart {
         if self.tx_shift.is_none()
             && self.is_enabled()
             && self.is_tx_enabled()
+            && self.can_send()
             && let Some((numer, denom)) = self.wire_ticks_ratio(self.rx_frame_bits())
             && let Some(byte) = self.tx_fifo.pop_front()
         {
@@ -879,6 +913,20 @@ impl Uart {
     fn enqueue_rx_frame_paced(&mut self, frame: u16, now: u64) -> RxEnqueue {
         if !self.is_enabled() || !self.is_rx_enabled() {
             return RxEnqueue::ReceiverDisabled;
+        }
+        if self.cr & (1 << 14) != 0
+            && self.rx_pending.len() + self.rx_fifo.len() >= self.rx_threshold()
+        {
+            return RxEnqueue::QueueFull {
+                retry_tick: self
+                    .rx_pending
+                    .front()
+                    .map_or_else(
+                        || now.saturating_add(self.rx_frame_ticks().unwrap_or(1)),
+                        |p| p.due,
+                    )
+                    .max(now.saturating_add(1)),
+            };
         }
         if self.rx_pending.len() >= RX_PENDING_CAP {
             let retry_tick = self.next_rx_due(now.saturating_add(1)).unwrap();
@@ -1134,7 +1182,7 @@ mod tests {
             uart.write(0, b);
         }
         assert_eq!(uart.read(0x018) & FR_TXFE, 0);
-        assert_eq!(uart.read(0x018) & 1, 1); // BUSY
+        assert_eq!(uart.read(0x018) & FR_BUSY, FR_BUSY); // BUSY
         uart.commit_due_tx(0);
         assert_eq!(uart.next_tx_due(0), Some(FRAME_TICKS_115200));
         assert_eq!(uart.read(0x03c) & INT_TX, 0);
@@ -1147,7 +1195,7 @@ mod tests {
             uart.commit_due_tx(due);
         }
         assert_eq!(uart.drain_tx(), (0..7).collect::<Vec<_>>());
-        assert_eq!(uart.read(0x018) & 1, 0);
+        assert_eq!(uart.read(0x018) & FR_BUSY, 0);
     }
 
     #[test]
@@ -1841,27 +1889,29 @@ mod tests {
 
 // RP2040 §§4.2.4.1–2, UARTFR, UARTICR.
 #[test]
-fn modem_flow_contract(){
-    let mut u=Uart::with_sys_clk_hz(125000000).with_tx_wire_enabled();
-    u.write(36,1);
-    u.write(44,0x70);
-    u.write(48,0xc301);
-    u.write(52,0);
-    u.write(56,2);
-    for i in 0..4 {u.inject_rx(i);}
+fn modem_flow_contract() {
+    let mut u = Uart::with_sys_clk_hz(125000000).with_tx_wire_enabled();
+    u.write(36, 1);
+    u.write(44, 0x70);
+    u.write(48, 0xc301);
+    u.write(52, 0);
+    u.write(56, 2);
+    for i in 0..4 {
+        u.inject_rx(i);
+    }
     assert!(u.n_rts());
     u.read_dr();
     assert!(!u.n_rts());
-    u.write(0,1);
-    u.write(0,2);
+    u.write(0, 1);
+    u.write(0, 2);
     u.commit_due_tx(0);
     u.set_n_cts(true);
-    assert_eq!(u.read(24)&9,8);
-    assert_eq!(u.read(64),2);
-    u.write(68,2);
-    assert_eq!(u.read(64),0);
+    assert_eq!(u.read(24) & 9, 8);
+    assert_eq!(u.read(64), 2);
+    u.write(68, 2);
+    assert_eq!(u.read(64), 0);
     u.commit_due_tx(10000);
-    assert_eq!(u.next_tx_due(10000),None);
+    assert_eq!(u.next_tx_due(10000), None);
     u.set_n_cts(false);
-    assert_eq!(u.next_tx_due(10000),Some(10000));
+    assert_eq!(u.next_tx_due(10000), Some(10000));
 }

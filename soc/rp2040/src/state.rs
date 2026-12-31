@@ -12,7 +12,7 @@ use crate::sio::GpioState;
 use crate::system::{BootParams, Peripherals, RomSend, StepEffects};
 
 /// Version of the RP2040 payload schema.
-pub const RP2040_STATE_SCHEMA_VERSION: u32 = 18;
+pub const RP2040_STATE_SCHEMA_VERSION: u32 = 19;
 
 /// Architectural fields retained across an RP2040 restore.
 /// Debugger clients must reapply host software breakpoints. Debug halt is
