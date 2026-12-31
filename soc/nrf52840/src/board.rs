@@ -619,6 +619,20 @@ mod target_replay {
         #![proptest_config(ProptestConfig::with_cases(8))]
         // PS v1.1 §§5.3.3, 6.12, 6.12.4.
         #[test]
+        fn ecb_replay(cut in 1..460u64,key in any::<u32>()){
+            let mut a=Board::<TestBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.load_flash(0,&[0x30,0xbf]);
+            for (r,v) in [(RAM,key),(0x4000e504,RAM),(0x4000e000,1)]{bus.write32(&(),r,v).unwrap()}
+            a.run_until(Tick(cut));
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick()<Tick(500) {assert!(a.step_one())}
+            b.run_until(Tick(500));
+            prop_assert!(save(&a)==save(&b));
+        }
+        #[test]
         fn analog_wake_replay(delay in 1..320u64){
             use mimop::board_io::BoardInput;
             let mut a=Board::<TestBoard>::new();

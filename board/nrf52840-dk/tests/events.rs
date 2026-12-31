@@ -165,3 +165,11 @@ fn comparator_wake() {
     b.set_adc_voltage(0, 2.5).unwrap();
     led(&mut b, 200_000, true);
 }
+
+// PS v1.1 §6.7.
+#[test]
+fn ecb_vectors() {
+    if let Some(mut b) = boot("firmware-hal", "ecb") {
+        led(&mut b, 100_000, true)
+    }
+}

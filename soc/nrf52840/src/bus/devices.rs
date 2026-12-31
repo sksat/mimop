@@ -43,6 +43,7 @@ fn layout(base: u32) -> Option<(usize, u32, u32)> {
         0x40014000..=0x40019000 => {
             Some((17 + ((base - 0x40014000) >> 12) as usize, 0xffff, 0xffff))
         }
+        ECB => Some((25, 3, 3)),
         COMP => Some((24, 7, 15)),
         QDEC => Some((23, 31, 31)),
         ADC => Some((6, 15, 0x3fffff)),
@@ -71,6 +72,7 @@ impl Bus {
             17..=22 => &mut self.egu[i - 17],
             23 => &mut self.qdec.signal,
             24 => &mut self.comp.signal,
+            25 => &mut self.ecb.signal,
             _ => unreachable!(),
         }
     }
@@ -88,6 +90,9 @@ impl Bus {
     }
     pub(super) fn device(&mut self, base: u32, o: u32, w: Option<u32>) -> Option<u32> {
         let (i, _, mask) = layout(base)?;
+        if base == ECB && o == 0x300 {
+            return None;
+        }
         if w == Some(1) && o == 0 && matches!(base, ADC | COMP) && self.adc.uses(self.comp.pins()) {
             self.failure = Some("SAADC and comparator share an analog input".into());
             return None;
@@ -102,6 +107,7 @@ impl Bus {
                     }
                     Some(0)
                 }
+                ECB => self.ecb.access(self.now, &self.ram, o, w),
                 COMP => self.comp.access(self.now, o, w),
                 QDEC => self.qdec.access(self.now, self.pads, o, w),
                 ADC => self.adc.access(self.now, o, w),
@@ -142,6 +148,10 @@ impl Bus {
         result
     }
     pub(super) fn devices_advance(&mut self, now: u64) {
+        if self.ecb.signal.due == Some(now) {
+            self.ecb.finish(&mut self.ram);
+            self.finish_device(25, ECB);
+        }
         if self.comp.signal.due == Some(now) {
             self.comp.startup(&self.analog);
             self.finish_device(24, COMP);

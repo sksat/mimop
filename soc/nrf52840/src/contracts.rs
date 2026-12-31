@@ -1044,3 +1044,38 @@ fn comparator_ladder_crossings_and_sample_latch() {
     next(&mut b);
     assert_eq!(b.read32(&(), c + 0x400).unwrap(), 1);
 }
+
+// PS v1.1 §6.7.2–5, NIST FIPS 197 Appendix C.1.
+#[test]
+fn ecb_dma_and_abort() {
+    let mut b = Bus::default();
+    let base = 0x4000e000;
+    let ptr = 0x20000000;
+    for i in 0..8 {
+        let v = if i < 4 { i * 4 } else { (i - 4) * 4 };
+        b.write32(
+            &(),
+            ptr + 4 * i,
+            (0x03020100 + v * 0x01010101) * if i < 4 { 1 } else { 17 },
+        )
+        .unwrap();
+    }
+    b.write32(&(), base + 0x504, ptr).unwrap();
+    b.write32(&(), base, 1).unwrap();
+    assert_eq!(b.next_event(), Some(Tick(461)));
+    b.set_now(Tick(460));
+    assert_eq!(b.read32(&(), ptr + 32).unwrap(), 0);
+    b.write32(&(), base + 4, 1).unwrap();
+    assert_eq!(b.next_event(), None);
+    assert_eq!(b.read32(&(), base + 0x104).unwrap(), 1);
+    b.write32(&(), base, 1).unwrap();
+    b.write32(&(), ptr, 0).unwrap();
+    next(&mut b);
+    assert_eq!(b.read32(&(), base + 0x100).unwrap(), 1);
+    for (i, v) in [0xd8e0c469, 0x30047b6a, 0x80b7cdd8, 0x5ac5b470]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(b.read32(&(), ptr + 32 + i as u32 * 4).unwrap(), v);
+    }
+}

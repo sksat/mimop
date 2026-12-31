@@ -56,6 +56,7 @@ pub(crate) fn name(a: u32) -> &'static str {
         0x4000b => "RTC0",
         0x4000c => "TEMP",
         0x4000d => "RNG",
+        0x4000e => "ECB",
         0x4000f => "CCM/AAR",
         0x40010 => "WDT",
         0x40011 => "RTC1",

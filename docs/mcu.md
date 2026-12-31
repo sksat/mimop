@@ -790,7 +790,8 @@ because the bootloader and UF2 files are not supported.
 | EGU0–5 | ✅ | |
 | QDEC with debounce and LED output | ✅ | |
 | COMP and LPCOMP | ✅ | |
-| ECB, QSPI, PDM, NFC, CryptoCell | ❌ | |
+| ECB with EasyDMA | ✅ | |
+| QSPI, PDM, NFC, CryptoCell | ❌ | |
 
 Link an ELF for 1 MiB of flash at address 0 and 256 KiB of RAM at `0x20000000`, without
 SoftDevice or a bootloader.

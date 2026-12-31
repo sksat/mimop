@@ -16,7 +16,9 @@ mod devices;
 use mimop::usb::link::{Controller, Link};
 mod comparator;
 use comparator::COMP;
+mod ecb;
 mod qdec;
+const ECB: u32 = 0x4000e000;
 mod saadc;
 use devices::{ADC, Signal};
 use qdec::QDEC;
@@ -80,6 +82,7 @@ pub struct Bus {
     temp: temp::Temp,
     egu: [Signal; 6],
     qdec: qdec::Qdec,
+    ecb: ecb::Ecb,
     comp: comparator::Comparator,
     pub analog_wake: Option<u64>,
     rng: rng::Rng,
@@ -132,6 +135,7 @@ impl Default for Bus {
             temp: Default::default(),
             egu: Default::default(),
             qdec: Default::default(),
+            ecb: Default::default(),
             comp: Default::default(),
             analog_wake: None,
             rng: Default::default(),
@@ -183,6 +187,7 @@ impl Bus {
             self.rng.signal.due,
             self.temp.signal.due,
             self.qdec.signal.due,
+            self.ecb.signal.due,
             self.comp.signal.due,
         ]
         .into_iter()
@@ -255,6 +260,7 @@ impl Bus {
                 17..=22 => nvic.set_line(i + 3, self.egu[i - 17].events.irq()),
                 23 => nvic.set_line(18, self.qdec.signal.events.irq()),
                 24 => nvic.set_line(19, self.comp.signal.events.irq()),
+                25 => nvic.set_line(14, self.ecb.signal.events.irq()),
                 _ => unreachable!(),
             }
         }
@@ -283,7 +289,7 @@ impl Bus {
         }
         match base {
             0x40014000..=0x40019000 => return self.device(base, o, w),
-            ADC | WDT | RNG | TEMP | QDEC | COMP => return self.device(base, o, w),
+            ADC | WDT | RNG | TEMP | QDEC | COMP | ECB => return self.device(base, o, w),
             PPI => {
                 if let (Some(addr), Some(task)) = (w, Ppi::endpoints(o))
                     && !events::valid(addr, task)
@@ -531,6 +537,7 @@ impl Bus {
             && self.adc.valid()
             && self.temp.valid()
             && self.qdec.valid()
+            && self.ecb.valid()
             && self.comp.valid()
             && self
                 .analog_wake
