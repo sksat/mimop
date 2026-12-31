@@ -248,8 +248,6 @@ Limits:
 
 - Only the first serial port of the firmware is connected. HID and other device
   classes, and firmware that acts as a USB host, are not supported.
-- RISC-V firmware on the RP2350 has to poll the USB registers, because interrupts do not work
-  there yet.
 
 ## Ethernet
 

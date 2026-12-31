@@ -50,7 +50,7 @@ uses one of the missing features.
 ## RP2040 and RP2350
 
 pico-sdk and embassy-rp firmware runs unmodified on the RP2040 and on the Cortex-M33
-cores of the RP2350.
+cores of the RP2350. On the [Hazard3 cores](#rp2350-risc-v), rp235x-hal firmware does.
 
 GDB and [probe-rs](debugging.md#probe-rs-and-humility) can debug both Arm cores, but not
 the Hazard3 cores. On the RP2350 they see the Secure registers only.
@@ -82,18 +82,17 @@ instead of raising HardFault.
 
 ### RP2350 RISC-V
 
-A RISC-V ELF starts on core 0. Firmware can launch core 1 through the SIO FIFO.
+A RISC-V ELF starts on core 0 and can launch core 1, as on the Arm cores.
 
-| Feature | Mark | Missing |
+| Feature | | Missing |
 |---|:-:|---|
-| Hazard3 instructions and machine traps | 🟡 | Debug triggers and hardware debug mode |
-| Peripheral interrupts and Xh3irq nesting | 🟡 | Non-secure SIO interrupt sources |
-| Machine timer and software interrupts | 🟡 | Debug halt input |
-| FIFO, doorbells and spinlocks | 🟡 | Non-secure SIO |
-| WFI, h3.block and h3.unblock | 🟡 | External power handshakes |
-| Core launch and reset | 🟡 | Switching architecture at reboot |
-| ROM calls | 🟡 | Services beyond lookup, state reset, cache flush and chip info. Revision and partition data are placeholders. |
-| Real ROM execution | ❌ | RISC-V boot path |
+| Both cores, also one Arm and one RISC-V core | ✅ | |
+| Peripheral, timer and software interrupts, nesting | ✅ | |
+| FIFO, doorbells, spinlocks, `h3.block` and `h3.unblock` | ✅ | |
+| ROM functions | 🟡 | All except lookup, state reset, cache flush and chip information |
+| Real boot ROM | ❌ | |
+| Switching between Arm and RISC-V at a reboot | ❌ | |
+| GDB and probe-rs | ❌ | |
 
 ### GPIO
 
@@ -207,17 +206,25 @@ denied read or write is a DMA bus error.
 
 ### Deep sleep on the RP2040 and RP2350
 
-| Feature | Mark | Missing |
-|---|:-:|---|
-| RP2040 SLEEP clock gates | ✅ | |
-| RP2040 DORMANT and RTC wake | 🟡 | RTC wake needs an external clock configured in Rust |
-| RP2350 SLEEP clock gates | ❌ | `SLEEPDEEP` uses ordinary sleep |
-| RP2350 DORMANT on Arm and Hazard3 | 🟡 | Debugger wake |
-| RP2350 AON timer and alarm | 🟡 | External low-power clock replacement and oscillator drift |
-| RP2350 POWMAN P0 and P1 | 🟡 | External power sequencing, analog regulation and Hazard3 ROM boot |
+| | RP2040 | RP2350 |
+|---|:-:|:-:|
+| SLEEP: `SLEEP_EN` stops clocks while both cores sleep | ✅ | ❌ |
+| DORMANT: the oscillator stops, a GPIO or QSPI pin wakes the chip | ✅ | ✅ |
+| Wake-up by the RTC (RP2040) or the AON timer (RP2350) | 🟡 | 🟡 |
+| POWMAN P0 and P1: cores and SRAM lose power | · | 🟡 |
 
-DORMANT resumes after a GPIO or QSPI wake, or a timer alarm. P1 restarts
-firmware from ROM, flash or retained RAM. SRAM loses its contents when powered off.
+- **SLEEP** starts when `SLEEPDEEP` is set, both cores sleep and the DMA is idle. UART
+  input that arrives while the clock is stopped is lost. On the RP2350, `SLEEPDEEP` is an
+  ordinary sleep.
+- **DORMANT**: execution goes on after the oscillator has restarted. The watchdog stands
+  still meanwhile, and a debugger cannot wake the chip.
+- **RTC** wake-up needs an external clock on `CLK_GPIN0` or `CLK_GPIN1`. Its frequency can
+  be set only from Rust, with `Rp2040System::set_gpin_hz`.
+- **AON timer**: it runs from the LPOSC or the XOSC at the nominal frequency, or from pulses
+  on a GPIO. An external clock that replaces the LPOSC is missing.
+- **POWMAN**: from P1, a pin or the timer restarts the firmware from the boot ROM, the flash
+  or SRAM that kept its power. SRAM without power loses its contents. Hazard3 firmware
+  cannot restart through the boot ROM, and external power supplies are not controlled.
 
 When nothing inside the chip can wake it, the run goes on to its timeout and reports that
 it waits for external input. Change a pin with a scenario, `--input`, the browser or
