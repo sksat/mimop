@@ -167,7 +167,7 @@ jobs:
       - name: Install probe-rs (for BMP E2E tests)
         uses: taiki-e/install-action@v2.91.13
         with:
-          tool: probe-rs-tools@0.31.0
+          tool: probe-rs-tools@0.32.0
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::too_many_arguments
       # Every crate is documented; the only carve-out is the `allow` on the
@@ -313,7 +313,7 @@ jobs:
       - name: Install probe-rs (for BMP E2E tests)
         uses: taiki-e/install-action@v2.91.13
         with:
-          tool: probe-rs-tools@0.31.0
+          tool: probe-rs-tools@0.32.0
       - name: Verify probe-rs flash downloads
         run: cargo test --release --locked -p mimop-cli --test cli_debug -- --exact mb1364_bmp_download stm32_bmp_download
       - name: SoC equivalence suites + public-API differential (release, profile)

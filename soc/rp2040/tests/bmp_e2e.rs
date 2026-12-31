@@ -130,7 +130,7 @@ fn alloc_free_port() -> Option<u16> {
     Some(port)
 }
 
-/// Check if probe-rs 0.31+ is available.
+/// Check if probe-rs 0.32+ is available.
 fn probe_rs_available() -> bool {
     Command::new("probe-rs")
         .arg("--version")
@@ -275,6 +275,7 @@ fn probe_rs_info_discovers_dp_and_ap() {
             "10",
             "probe-rs",
             "info",
+            "--verbose",
             "--probe",
             &probe_arg,
             "--protocol",

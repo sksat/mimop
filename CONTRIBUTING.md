@@ -105,7 +105,7 @@ installed:
 - [`uv`](https://docs.astral.sh/uv/): drives PlatformIO for the Arduino
   sketch tests (`uv sync --project soc/atmega328p/tests/firmware-pio`)
 - `gdb-multiarch` / `lldb`: GDB remote protocol tests
-- `probe-rs` (`probe-rs-tools` 0.31.0): BMP remote server tests
+- `probe-rs` (`probe-rs-tools` 0.32.0): BMP remote server tests
 
 Some exhaustive or slow tests are `#[ignore]`d and run explicitly, e.g. the
 RP2350 Thumb-32 decoder sweep:

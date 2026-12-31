@@ -1,4 +1,4 @@
-"""Run the cached probe-rs 0.31 CMSIS loaders without a TCP listener (requires PyYAML)."""
+"""Run the cached probe-rs 0.32 CMSIS loaders without a TCP listener (requires PyYAML)."""
 
 import base64
 import os
@@ -11,7 +11,7 @@ import yaml
 
 def main():
     home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo"))
-    targets = next(home.glob("registry/src/*/probe-rs-0.31.0/targets"))
+    targets = next(home.glob("registry/src/*/probe-rs-0.32.0/targets"))
     command = ["cargo", "test", "-j4", "--locked"]
     for soc in ("f4", "f103", "g071", "l476"):
         command.extend(["-p", "mimop-stm32" + soc])

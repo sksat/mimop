@@ -340,7 +340,7 @@ fn mb1364_bmp() {
         check_bmp(
             board,
             &[
-                &["info"],
+                &["info", "--verbose"],
                 &["read", "--chip", chip, "b32", "0xe000ed00", "1"],
             ],
         );
@@ -566,7 +566,7 @@ fn stm32_logger_boot() {
 }
 
 #[test]
-#[ignore = "requires TCP, probe-rs 0.31 and the thumbv6m firmware toolchain"]
+#[ignore = "requires TCP, probe-rs 0.32 and the thumbv6m firmware toolchain"]
 fn stm32_bmp_defmt() {
     let (_workspace, path) = stm32_logger();
     for (board, chip) in STM32_FLASH {
@@ -591,7 +591,7 @@ fn stm32_bmp_defmt() {
 }
 
 #[test]
-#[ignore = "requires localhost TCP, probe-rs 0.31 and cached thumbv6m defmt toolchain"]
+#[ignore = "requires localhost TCP, probe-rs 0.32 and cached thumbv6m defmt toolchain"]
 fn stock_rp_probes() {
     let (_workspace, path) = debug_logger(0x10000000);
     for (board, chip) in [("pico", "RP2040"), ("pico2", "RP235x")] {
@@ -632,7 +632,7 @@ fn stock_rp_probes() {
 }
 
 #[test]
-#[ignore = "requires localhost TCP, util-linux script, probe-rs 0.31 and cached thumbv6m defmt toolchain"]
+#[ignore = "requires localhost TCP, util-linux script, probe-rs 0.32 and cached thumbv6m defmt toolchain"]
 fn stock_rp_breakpoints() {
     use object::{Object, ObjectSymbol};
     use std::io::Write;
@@ -651,7 +651,7 @@ fn stock_rp_breakpoints() {
                 "15",
                 "script",
                 "-qec",
-                r#"probe-rs debug --chip "$CHIP" --probe "$PROBE" --exe "$ELF""#,
+                r#"probe-rs debug --chip "$CHIP" --probe "$PROBE" "$ELF""#,
                 "/dev/null",
             ])
             .env("CHIP", chip)

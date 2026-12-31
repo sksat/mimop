@@ -61,7 +61,7 @@ fn dhcsr_reports_sleep_until_the_core_halts() {
 }
 
 #[test]
-#[ignore = "set STM32_ALGORITHMS to the directory of probe-rs 0.31 main array loader binaries"]
+#[ignore = "set STM32_ALGORITHMS to the directory of probe-rs 0.32 main array loader binaries"]
 fn cmsis_loader() {
     let mut sys = System::new(INIT);
     sys.bus_mut()
