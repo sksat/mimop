@@ -1,0 +1,131 @@
+use super::*;
+
+#[derive(Default, Clone, Copy, Serialize, Deserialize, PartialEq)]
+enum State {
+    #[default]
+    On,
+    Requested,
+    Off,
+    Emulated,
+}
+#[derive(Serialize, Deserialize)]
+pub(super) struct Power {
+    state: State,
+    gp: [u8; 2],
+    ram: [u32; 9],
+    vbus_edge: bool,
+}
+impl Default for Power {
+    fn default() -> Self {
+        Self {
+            state: State::On,
+            gp: [0; 2],
+            ram: [0xffff; 9],
+            vbus_edge: false,
+        }
+    }
+}
+impl Power {
+    pub(super) fn access(&mut self, o: u32, w: Option<u32>) -> Option<u32> {
+        match o {
+            0x500 if w.is_some() => {
+                if w == Some(1) {
+                    self.state = State::Requested;
+                }
+                Some(0)
+            }
+            0x51c | 0x520 => {
+                let r = &mut self.gp[usize::from(o == 0x520)];
+                if let Some(v) = w {
+                    *r = v as u8
+                }
+                Some((*r).into())
+            }
+            0x900..=0x988 => {
+                let i = ((o - 0x900) / 16) as usize;
+                let r = &mut self.ram[i];
+                let mask = if i == 8 { 63 } else { 3 };
+                if let Some(v) = w {
+                    let new = match o % 16 {
+                        0 => v,
+                        4 => *r | v,
+                        8 => *r & !v,
+                        _ => return None,
+                    };
+                    // System ON memory accesses bypass the peripheral bus.
+                    if new & mask != mask {
+                        return None;
+                    }
+                    *r = new;
+                }
+                (o % 16 != 12).then_some(*r)
+            }
+            _ => None,
+        }
+    }
+}
+impl Bus {
+    pub fn powered_down(&self) -> bool {
+        self.power.state == State::Off
+    }
+    pub fn vbus_rise(&mut self) {
+        if matches!(self.power.state, State::Off | State::Emulated) {
+            self.power.vbus_edge = true;
+        }
+    }
+    fn retained_reset(&mut self, reason: u32, gpio: bool) {
+        let mut power = std::mem::take(&mut self.power);
+        power.state = State::On;
+        power.vbus_edge = false;
+        let ports = gpio.then(|| std::mem::take(&mut self.ports));
+        let source = self.clock.retained_source();
+        self.reset();
+        self.clock.restore_source(source);
+        self.power = power;
+        self.resetreas |= reason;
+        if let Some(ports) = ports {
+            self.ports = ports;
+            self.resolve();
+            self.events.clear();
+        }
+    }
+    pub fn soft_reset(&mut self) {
+        self.retained_reset(4, false)
+    }
+    pub fn pin_reset(&mut self) {
+        self.reset();
+        self.resetreas |= 1;
+    }
+    pub fn power_transition(&mut self, debug: bool) -> bool {
+        if self.power.state == State::On {
+            return false;
+        }
+        if self.power.state == State::Requested {
+            if debug {
+                self.power.state = State::Emulated;
+            } else {
+                self.retained_reset(0, true);
+                self.power.state = State::Off;
+                let (small, large) = self.ram.split_at_mut(65536);
+                for (i, section) in small.as_chunks_mut::<4096>().0.iter_mut().enumerate() {
+                    if self.power.ram[i / 2] & (1 << (16 + i % 2)) == 0 {
+                        section.fill(0)
+                    }
+                }
+                for (i, section) in large.as_chunks_mut::<32768>().0.iter_mut().enumerate() {
+                    if self.power.ram[8] & (1 << (16 + i)) == 0 {
+                        section.fill(0)
+                    }
+                }
+            }
+        }
+        let reason = (u32::from(self.detect != 0) << 16)
+            | (u32::from(self.power.vbus_edge) << 20)
+            | (u32::from(debug && self.powered_down()) << 18);
+        if reason == 0 {
+            return false;
+        }
+        self.retained_reset(reason, true);
+        true
+    }
+}

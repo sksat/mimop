@@ -305,7 +305,7 @@ impl<W: Wiring> BoardInput for Board<W> {
         Ok(())
     }
     fn reset(&mut self) -> Result<(), InputError> {
-        self.system.bus.reset();
+        self.system.bus.pin_reset();
         self.system.boot();
         self.system.halt = None;
         self.apply();
@@ -611,6 +611,33 @@ mod target_replay {
     }
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(8))]
+        // PS v1.1 §§4.2.1, 5.3.3, 5.3.5, 6.10.2.
+        #[test]
+        fn off_replay(ticks in 5..500u64, small in 0..16usize, large in 0..6usize) {
+            use mimop::board_io::BoardInput;
+            let mut a=Board::<TestBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.load_flash(0,&[1,0x48,1,0x21,1,0x60,0xfe,0xe7,0,5,0,0x40]);
+            bus.ram.fill(0xa5);
+            bus.write32(&(),0x50000700,2<<16).unwrap();
+            bus.write32(&(),0x40000904+16*(small/2) as u32,1<<(16+small%2)).unwrap();
+            bus.write32(&(),0x40000984,1<<(16+large)).unwrap();
+            a.run_until(Tick(4));
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick()<Tick(ticks) {assert!(a.step_one())}
+            b.run_until(Tick(ticks));
+            for board in [&mut a,&mut b] {
+                prop_assert_eq!(board.system.executed,3);
+                board.drive_gpio(0,Some(true)).unwrap();
+                let bus=&mut board.system.bus;
+                prop_assert_eq!(bus.read32(&(),0x40000400).unwrap(),1<<16);
+                for i in 0..16 {prop_assert_eq!(bus.ram[4096*i],if i==small {0xa5}else{0});}
+                for i in 0..6 {prop_assert_eq!(bus.ram[65536+32768*i],if i==large {0xa5}else{0});}
+            }
+            prop_assert!(save(&a)==save(&b));
+        }
         // PS v1.1 §§5.4.4, 6.16, 6.21.4.1.
         #[test]
         fn oscillator_and_rng_replay(cut in 0..4u64, corrected in 0..2u32) {

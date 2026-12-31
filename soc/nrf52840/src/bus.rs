@@ -1,5 +1,6 @@
 mod temp;
 const TEMP: u32 = 0x4000c000;
+mod power;
 mod rng;
 const RNG: u32 = 0x4000d000;
 mod wdt;
@@ -75,6 +76,7 @@ pub struct Bus {
     rng: rng::Rng,
     wdt: wdt::Watchdog,
     resetreas: u32,
+    power: power::Power,
     pwm: Box<[pwm::Pwm; 4]>,
     pwm_output: (u64, u64),
     pub ports: [Port; 2],
@@ -121,6 +123,7 @@ impl Default for Bus {
             rng: Default::default(),
             wdt: Default::default(),
             resetreas: 0,
+            power: Default::default(),
             pwm: Default::default(),
             pwm_output: (0, 0),
             ports: Default::default(),
@@ -273,6 +276,9 @@ impl Bus {
                     self.resetreas &= !v;
                 }
                 return Some(self.resetreas);
+            }
+            CLOCK_POWER if matches!(o, 0x500 | 0x51c | 0x520 | 0x900..=0x988) => {
+                return self.power.access(o, w);
             }
             CLOCK_POWER => {
                 let r = self.clock.access(self.now, o, w);

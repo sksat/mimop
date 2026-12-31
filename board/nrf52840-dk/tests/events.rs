@@ -85,3 +85,17 @@ fn polling() {
         assert_eq!(b.gpio_output_state().output & (1 << 17) != 0, high);
     }
 }
+
+// PS v1.1 §§5.3.3 and 6.10.2.
+#[test]
+fn system_off_button() {
+    let Some(mut b) = boot("firmware-hal", "power-off") else {
+        return;
+    };
+    led(&mut b, 100_000, false);
+    let count = b.executed();
+    led(&mut b, 200_000, false);
+    assert_eq!(b.executed(), count);
+    b.set_button("B1", true).unwrap();
+    led(&mut b, 300_000, true);
+}

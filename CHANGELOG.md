@@ -21,7 +21,8 @@ All crates in the workspace share one version and are released together.
 - nRF52840: SPIS and TWIS for wired and host transactions, EasyDMA array lists,
   TWIM clock stretching, SPIM3 hardware CSN and DCX, and UART frame timing.
   Corrected clock startup, RTC0 channels, PPI routing and timing, GPIO sensing,
-  RNG timing and flash erase time. Saved states now use schema 6.
+  RNG timing and flash erase time. System OFF supports GPIO and USB wake and selective
+  RAM retention. Saved states now use schema 6.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
   sources, and asynchronous Timer2 with `--timer2-clock`. TWI masters arbitrate
   simultaneous transfers. Clock fuses and CLKPR control timing, including

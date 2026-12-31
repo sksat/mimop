@@ -770,6 +770,7 @@ because the bootloader and UF2 files are not supported.
 | PPI between the emulated peripherals | ✅ | |
 | RTC, TIMER | ✅ | |
 | Clock, power, FICR and UICR | 🟡 | Partial factory and configuration registers |
+| System OFF with reset, GPIO and USB wake, selective RAM retention | 🟡 | LPCOMP and NFC wake. RAM power switching in System ON |
 | GDB and LLDB | ✅ | Software watchpoints only |
 | probe-rs | 🟡 | Unlocked CTRL-AP only. No access protection, CTRL-AP mass erase or trace |
 | UART0, UARTE0/1 with paced RX and TX pin timing | ✅ | |

@@ -2417,6 +2417,8 @@ SPI と I2C の部品指定は共通の PinWiring に合わせて 1 始まりと
 
 同ファイル 732〜736 行は UICR の PSELRESET[0,1]、NFCPINS、APPROTECT、REGOUT0 の直接参照を定義する。916 行が FICR.INFO.VARIANT (0x10000104) を読み、ビルドコード F の経路では 930 行が APPROTECT.DISABLE (0x40000558) に 0x5A を書く。これらの操作で CPU の読み出し権限は変更しない。デバッグポートの保護判定は未実装。
 
+**System OFF**　GPIO、GPREGRET、RAM の保持設定を残して周辺を停止する。保持しない RAM は再現性のため 0 で埋める。GPIO の DETECT、VBUS の立ち上がり、デバッグ開始でリセットし、原因を RESETREAS に加える。デバッガ経由の実行中は CPU と RAM を維持する。
+
 #### 時間と電気特性の近似
 
 HFXO は TSX-3225 の代表値とデバウンス時間を使う。LFXO の起動中は LFRC で動かす。合成クロックの起動は 1 tick とし、校正、発振のばらつき、RTC の同期遅延は省く。SysTick の外部基準は HCLK と同周期。RNG の生成時間は補正の有無ごとに代表値で固定する。

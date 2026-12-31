@@ -28,6 +28,12 @@ pub struct Clock {
     disable: u32,
 }
 impl Clock {
+    pub fn retained_source(&self) -> u32 {
+        self.source
+    }
+    pub fn restore_source(&mut self, v: u32) {
+        self.source = v
+    }
     pub fn advance(&mut self, now: u64) -> u32 {
         let mut flags = 0;
         for i in 0..2 {

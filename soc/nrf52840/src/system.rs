@@ -60,7 +60,16 @@ impl System {
         self.cache = DecodeCache::new();
     }
     pub fn sync(&mut self) {
+        self.sync_mode(false)
+    }
+    fn sync_mode(&mut self, debug: bool) {
+        if self.bus.power_transition(debug) {
+            self.boot();
+        }
         self.bus.set_now(self.tick);
+        if self.bus.powered_down() {
+            return;
+        }
         if let Some(reason) = self.bus.failure.take() {
             self.halt = Some(reason)
         }
@@ -78,6 +87,9 @@ impl System {
         self.sleep.observe_pending(&self.scs);
     }
     pub fn idle_deadline(&self) -> Option<u64> {
+        if self.bus.powered_down() {
+            return Some(u64::MAX);
+        }
         if self.sleep.clone().wake(&self.cpu, &self.scs) {
             return None;
         }
@@ -98,6 +110,14 @@ impl System {
         }
     }
     fn batch<const DEBUG: bool>(&mut self, end: Tick) -> Result<(), String> {
+        if self.bus.powered_down() {
+            if DEBUG {
+                self.sync_mode(true)
+            } else {
+                self.tick = end;
+                return Ok(());
+            }
+        }
         let was_sleeping = self.sleep.kind.is_some();
         let awake = self.sleep.wake(&self.cpu, &self.scs);
         if awake && was_sleeping {
@@ -187,7 +207,7 @@ impl System {
             &mut Default::default(),
         ) {
             Some(Exit::Reset) => {
-                self.bus.reset();
+                self.bus.soft_reset();
                 self.boot()
             }
             Some(Exit::Halt(reason)) => return Err(reason),
@@ -224,7 +244,7 @@ impl System {
         if self.executed > self.tick.0
             || !self.bus.valid(self.tick.0)
             || self.tick.0 == u64::MAX
-            || self.scs.systick_deadline() <= self.tick.0
+            || (!self.bus.powered_down() && self.scs.systick_deadline() <= self.tick.0)
         {
             return Err(StateError::InvalidState(
                 "nRF52840 memory, clock or peripheral state".into(),
@@ -296,7 +316,7 @@ mod debug {
     impl System {
         fn reset(&mut self) -> Result<(), String> {
             self.halt = None;
-            self.bus.reset();
+            self.bus.soft_reset();
             self.boot();
             Ok(())
         }
@@ -310,6 +330,9 @@ mod debug {
             self.cpu.pc()
         }
         fn wake_for_debug(&mut self) {
+            if self.bus.powered_down() {
+                self.sync_mode(true)
+            }
             if self.sleep.wake_for_debug() {
                 self.bus.watchdog_sleep(false)
             }
@@ -349,11 +372,11 @@ mod debug {
                 if let Err(e) = self.batch::<DEBUG>(end) {
                     self.halt = Some(e)
                 }
-                self.sync()
+                self.sync_mode(DEBUG)
             }
         }
         fn debug_boundary(&mut self) -> impl FnOnce(&mut Self) -> bool + use<> {
-            self.sync();
+            self.sync_mode(true);
             |s| {
                 s.run_until_mode::<true>(Tick(s.tick.0 + 1));
                 s.halt.is_none()

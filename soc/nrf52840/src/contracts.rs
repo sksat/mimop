@@ -627,3 +627,59 @@ fn group_enable_wins_over_fork_disable() {
     next(&mut b);
     assert_eq!(b.read32(&(), PPI + 0x500).unwrap(), 3);
 }
+
+// PS v1.1 §§5.3.3, 5.3.3.1, 5.3.6.8, 5.3.7.11.
+#[test]
+fn off_firmware_and_debug_execution() {
+    use crate::System;
+    use mimop::debug::DebugTarget;
+    use mimop::usb::link::Controller;
+    use mimop_cortex_m::v7m::elf::ElfTarget;
+    for debug in [false, true] {
+        let mut s = System::default();
+        // Load SYSTEMOFF, store 1, then loop if the CPU is still powered.
+        s.bus
+            .load_flash(0, &[1, 0x48, 1, 0x21, 1, 0x60, 0xfe, 0xe7, 0, 5, 0, 0x40]);
+        s.bus.usb.wired = true;
+        writes(&mut s.bus, 0x40000000, &[(0x51c, 0xa5), (0x520, 0x5a)]);
+        if debug {
+            s.run_until_stop(Tick(40));
+        } else {
+            s.run(Tick(40), |_| {});
+        }
+        assert_eq!(s.executed, if debug { 40 } else { 3 });
+        s.change_cable(true);
+        assert_eq!(s.bus.read32(&(), 0x40000400).unwrap(), 1 << 20);
+        assert_eq!(s.bus.read32(&(), 0x4000051c).unwrap(), 0xa5);
+        assert_eq!(s.bus.read32(&(), 0x40000520).unwrap(), 0x5a);
+    }
+}
+
+// PS v1.1 §§5.3.6.8, 5.3.7.11, 5.3.7.21–23 and 6.10.2.
+#[test]
+fn retained_reset_sources_and_pending_detect() {
+    let mut b = Bus::default();
+    let c = 0x40000000;
+    writes(
+        &mut b,
+        c,
+        &[(0x51c, 0xff), (0x904, 3 << 16), (0x908, 1 << 16)],
+    );
+    b.soft_reset();
+    assert_eq!(b.read32(&(), c + 0x900).unwrap(), 0x2ffff);
+    assert_eq!(b.read32(&(), c + 0x51c).unwrap(), 255);
+    writes(&mut b, 0x50000000, &[(0x700, 3 << 16)]);
+    writes(&mut b, c, &[(0x500, 1)]);
+    assert!(b.power_transition(false));
+    assert_eq!(b.read32(&(), c + 0x400).unwrap(), 0x10004);
+    writes(&mut b, c, &[(0x400, 4)]);
+    b.pin_reset();
+    assert_eq!(b.read32(&(), c + 0x400).unwrap(), 0x10001);
+    assert_eq!(b.read32(&(), c + 0x51c).unwrap(), 0);
+    assert_eq!(b.read32(&(), c + 0x900).unwrap(), 0xffff);
+    writes(&mut b, c, &[(0x500, 1)]);
+    assert!(!b.power_transition(false));
+    assert!(b.power_transition(true));
+    assert_eq!(b.read32(&(), c + 0x400).unwrap(), 0x50001);
+    assert!(b.write32(&(), c + 0x908, 1).is_err());
+}

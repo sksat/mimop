@@ -165,6 +165,9 @@ impl Controller for Bus {
     }
     fn change_cable(&mut self, plugged: bool) {
         if self.usb.cable != plugged {
+            if plugged {
+                self.vbus_rise()
+            }
             self.usb.cable = plugged;
             self.clock.vbus = u32::from(plugged);
             self.clock.ready = plugged.then(|| self.now.saturating_add(640));
