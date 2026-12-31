@@ -196,9 +196,9 @@ fn bare_rx_samples_the_pad_at_completion() {
 
 #[test]
 fn strict_rejects_unmodelled_spi_register_and_mode() {
-    for (instr, reason) in [(0x62a2, "register 0x28"), (0x60a2, "Microwire")] {
+    for (instr, reason) in [(0x62a2, "register 0x28"), (0x60a2, "reserved")] {
         let mut sys = Rp2040System::new();
-        sys.periph.spi0.write(0, 0x27);
+        sys.periph.spi0.write(0, 0x37);
         sys.periph.spi0.write(4, 2);
         sys.periph.spi0.write(16, 2);
         load(&mut sys, 0x20000000, &[instr, 0xe7fe]);

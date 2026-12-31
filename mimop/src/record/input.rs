@@ -759,6 +759,9 @@ mod tests {
 [[event]]
 tick=123
 i2c={bus=1,address=23,write=[1,2],read=3,restart=true,hz=333333}
+[[event]]
+tick=124
+spi={bus=0,words=[255,512],hz=500000}
 "#;
         let script = InputScript::from_toml(input).unwrap();
         assert_eq!(

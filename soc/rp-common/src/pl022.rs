@@ -576,9 +576,7 @@ mod tests {
             assert_eq!(s.due(), u64::MAX);
         }
         for (cr0, cr1, reason) in [
-            (7, 6, "slave"),
-            (0x27, 2, "Microwire"),
-            (0x17, 2, "TI"),
+            (0x37, 2, "reserved"),
             (0, 2, "DSS"),
         ] {
             let mut s = Spi::new();
@@ -902,4 +900,30 @@ mod irq_enabled_tests {
         spi.write(0x14, 0);
         assert!(!spi.has_irq_enabled());
     }
+}
+
+// RP2040 §4.4.3, SSPIMSC.RTIM and SSPICR.RTIC.
+#[test]
+fn timeout_follows_reads_and_leaves_dma_level(){
+    let mut s=Spi::new();
+    for (off,value) in [(0,7),(4,3),(16,2),(36,1),(8,1),(8,2)]{s.write(off,value);}
+    for t in [0,16,34,79]{s.sync(t,1,1,|_,_|0);}
+    assert_eq!(s.ris()&2,0);
+    s.sync(80,1,1,|_,_|0);
+    assert_eq!(s.ris()&2,2);
+    assert_eq!(s.mis(),0);
+    s.write(20,2);
+    assert_eq!(s.mis(),2);
+    s.write(32,2);
+    assert!(s.rx_dreq());
+    s.sync(80,1,1,|_,_|0);
+    s.sync(90,1,1,|_,_|0);
+    s.read_dr();
+    s.sync(90,1,1,|_,_|0);
+    assert_eq!(s.due(),154);
+    s.sync(154,1,1,|_,_|0);
+    assert_eq!(s.mis(),2);
+    s.read_dr();
+    assert_eq!(s.mis(),0);
+    assert!(!s.rx_dreq());
 }

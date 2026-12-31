@@ -1838,3 +1838,30 @@ mod tests {
         assert!(uart.rx_pending.is_empty());
     }
 }
+
+// RP2040 §§4.2.4.1–2, UARTFR, UARTICR.
+#[test]
+fn modem_flow_contract(){
+    let mut u=Uart::with_sys_clk_hz(125000000).with_tx_wire_enabled();
+    u.write(36,1);
+    u.write(44,0x70);
+    u.write(48,0xc301);
+    u.write(52,0);
+    u.write(56,2);
+    for i in 0..4 {u.inject_rx(i);}
+    assert!(u.n_rts());
+    u.read_dr();
+    assert!(!u.n_rts());
+    u.write(0,1);
+    u.write(0,2);
+    u.commit_due_tx(0);
+    u.set_n_cts(true);
+    assert_eq!(u.read(24)&9,8);
+    assert_eq!(u.read(64),2);
+    u.write(68,2);
+    assert_eq!(u.read(64),0);
+    u.commit_due_tx(10000);
+    assert_eq!(u.next_tx_due(10000),None);
+    u.set_n_cts(false);
+    assert_eq!(u.next_tx_due(10000),Some(10000));
+}
