@@ -109,6 +109,10 @@ impl Default for AvrExtInt {
 }
 
 impl AvrExtInt {
+    pub(crate) fn any_pending(&self) -> bool {
+        (self.eifr & self.eimsk & 3) | (self.pcifr & self.pcicr & 7) != 0
+    }
+
     pub fn reset(&mut self, pinb: u8, pinc: u8, pind: u8) {
         *self = Self {
             prev_pins: Some([pinb, pinc, pind]),

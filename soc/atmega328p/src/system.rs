@@ -807,12 +807,10 @@ impl Atmega328pSystem {
     }
 
     fn any_pending_irq(&self) -> bool {
-        self.extint.int0_pending()
-            || self.extint.int1_pending()
-            || (0..3).any(|i| self.extint.pcint_pending(i))
-            || self.timer0.timsk & self.timer0.tifr & 7 != 0
+        self.timer0.timsk & self.timer0.tifr & 7 != 0
             || self.timer1.timsk & self.timer1.tifr & 0x27 != 0
             || self.timer2.timsk & self.timer2.tifr & 7 != 0
+            || self.extint.any_pending()
             || self.usart0.rx_irq_pending()
             || self.adc.pending_irq()
             || self.spi.pending_irq()
@@ -856,10 +854,11 @@ impl Atmega328pSystem {
     /// First cycle on which the ordinary step tail could have work to do.
     /// Predictions are recomputed because callers can mutate public peripheral state.
     fn window_budget(&self) -> u64 {
-        if self.coupled() {
-            return 0;
-        }
-        if self.any_pending_irq() || self.wdt.reset_pending() || self.cpu.wdr_pending {
+        if self.any_pending_irq()
+            || self.wdt.reset_pending()
+            || self.cpu.wdr_pending
+            || self.coupled()
+        {
             return 0;
         }
         if self.extint.observation_would_change(
@@ -871,16 +870,27 @@ impl Atmega328pSystem {
         }
         let acme = self.adc.acme();
         let aden = self.adc.aden();
-        if self
-            .ac
-            .observation_would_change(acme, aden, self.adc.selected_channel_mv())
+        if !self.ac.stable_low()
+            && self
+                .ac
+                .observation_would_change(acme, aden, self.adc.selected_channel_mv())
         {
             return 0;
         }
+        let timer_deadline = if self.timer0.timsk | self.timer1.timsk | self.timer2.timsk == 0 {
+            u64::MAX
+        } else {
+            self.timer0
+                .next_irq_event_in()
+                .min(self.timer1.next_irq_event_in())
+                .min(self.timer2.next_irq_event_in())
+        };
+        // No instruction window fits before this interrupt.
+        if timer_deadline <= MAX_INSN_CYCLES {
+            return 1;
+        }
         [
-            self.timer0.next_irq_event_in(),
-            self.timer1.next_irq_event_in(),
-            self.timer2.next_irq_event_in(),
+            timer_deadline,
             self.usart0.next_irq_event_in(),
             self.adc.next_irq_event_in(),
             self.spi.next_event_in(),
@@ -1155,8 +1165,10 @@ impl Atmega328pSystem {
         if !self.adc.tick_idle() {
             self.adc.advance(n);
         }
-        let adc_mv = self.adc.selected_channel_mv();
-        self.ac.advance(n, self.adc.acme(), self.adc.aden(), adc_mv);
+        if !self.ac.stable_low() {
+            let adc_mv = self.adc.selected_channel_mv();
+            self.ac.advance(n, self.adc.acme(), self.adc.aden(), adc_mv);
+        }
         self.spi.advance(n);
         self.twi.advance(n, self.twi_bus.as_mut());
         self.eeprom.advance(n);

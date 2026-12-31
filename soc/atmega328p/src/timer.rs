@@ -219,22 +219,20 @@ impl Timer8 {
         if divisor == 0 {
             return false;
         }
-        let mut edge = false;
-        while n > 0 {
-            let to_edge = if self.prescaler_count >= divisor {
-                1
-            } else {
-                (divisor - self.prescaler_count) as u64
-            };
-            if n < to_edge {
-                self.prescaler_count += n as u32;
-                break;
-            }
-            n -= to_edge;
-            self.prescaler_count = 0;
-            edge |= self.tick_edge();
+        // Only the first edge depends on the saved prescaler phase.
+        let first = u64::from(divisor.saturating_sub(self.prescaler_count).max(1));
+        if n < first {
+            self.prescaler_count += n as u32;
+            return false;
         }
-        edge
+        n -= first;
+        self.tick_edge();
+        while n >= u64::from(divisor) {
+            n -= u64::from(divisor);
+            self.tick_edge();
+        }
+        self.prescaler_count = n as u32;
+        true
     }
 
     fn tick_edge(&mut self) -> bool {
@@ -555,22 +553,20 @@ impl Timer16 {
         if divisor == 0 {
             return false;
         }
-        let mut edge = false;
-        while n > 0 {
-            let to_edge = if self.prescaler_count >= divisor {
-                1
-            } else {
-                (divisor - self.prescaler_count) as u64
-            };
-            if n < to_edge {
-                self.prescaler_count += n as u32;
-                break;
-            }
-            n -= to_edge;
-            self.prescaler_count = 0;
-            edge |= self.tick_edge();
+        // Only the first edge depends on the saved prescaler phase.
+        let first = u64::from(divisor.saturating_sub(self.prescaler_count).max(1));
+        if n < first {
+            self.prescaler_count += n as u32;
+            return false;
         }
-        edge
+        n -= first;
+        self.tick_edge();
+        while n >= u64::from(divisor) {
+            n -= u64::from(divisor);
+            self.tick_edge();
+        }
+        self.prescaler_count = n as u32;
+        true
     }
 
     fn tick_edge(&mut self) -> bool {
