@@ -1,4 +1,4 @@
-"""The deployment of the browser client (web/deploy, site.yml, ci.yml)."""
+"""The deployment of the browser client (web/deploy, ci.yml)."""
 
 import base64
 import hashlib
@@ -33,9 +33,15 @@ class Site(unittest.TestCase):
                 production = "wrangler.production.jsonc" in job
                 name = "production" if production else "staging"
                 with self.subTest(workflow=path.name):
-                    self.assertEqual(path.name == "site.yml", production)
                     self.assertRegex(job, rf"environment:\n      name: {name}\n")
                     self.assertRegex(job, r"vars\.(SITE|PREVIEW)_DEPLOY_ENABLED == 'true'")
+
+    def test_production_waits_for_every_other_job(self):
+        jobs = re.split(r"\n  (?=[a-z][\w-]*:\n)", read(".github/workflows/ci.yml").split("\njobs:")[1])[1:]
+        deploy = next(job for job in jobs if job.startswith("deploy:"))
+        needs = re.findall(r"^      - ([\w-]+)$", deploy.split("    needs:\n")[1].split("    runs-on:")[0], re.M)
+        self.assertCountEqual(needs, {job.split(":")[0] for job in jobs} - {"deploy", "preview"})
+        self.assertIn("github.ref == 'refs/heads/main'", deploy)
 
     def test_deploys_leave_the_domain_to_terraform(self):
         for name in ("production", "staging"):

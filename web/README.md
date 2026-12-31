@@ -130,9 +130,9 @@ The RTT and defmt tests are skipped unless `cargo build --release` has been run 
 `pnpm build` writes a static site to `dist/`, and `pnpm preview` serves it on
 <http://localhost:4173>. The site needs no special response headers.
 
-CI builds the site once, tests it and stores it as the artifact `site`. After CI has passed on
-`main`, `.github/workflows/site.yml` deploys that artifact to <https://mimop.dev>. The `preview`
-job of `ci.yml` deploys it to a separate URL for each pull request.
+CI builds the site once, tests it and stores it as the artifact `site`. After every
+other job has passed on `main`, the `deploy` job of `ci.yml` deploys that artifact to
+<https://mimop.dev>. The `preview` job deploys it to a separate URL for each pull request.
 [docs/RELEASING.md](../docs/RELEASING.md) describes the accounts and permissions. To check the
 Cloudflare configuration without an account, run this after `pnpm build`:
 
