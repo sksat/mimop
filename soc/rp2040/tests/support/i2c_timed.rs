@@ -138,3 +138,85 @@ fn restored_contention_matches_random_step_windows() {
 fn sdk_ten_bit_scan() {
     example("scan10", "found 255 only");
 }
+
+fn host(s: &mut System, now: u64, address: u8, write: Vec<u8>, read: u32) {
+    s.periph
+        .i2c_bus
+        .input(
+            now,
+            100,
+            I2cTransfer {
+                bus: 0,
+                address,
+                write,
+                read,
+                restart: true,
+                hz: 10,
+            },
+        )
+        .unwrap();
+}
+
+fn finish_gated(s: &mut System, split: u64) -> mimop::board_io::I2cResult {
+    s.run_until(Tick(split));
+    let mut slow = System::new();
+    slow.restore_state(&s.save_state().unwrap()).unwrap();
+    for _ in split..600 {
+        slow.step_one();
+    }
+    s.run_until(Tick(600));
+    assert!(s.save_state().unwrap() == slow.save_state().unwrap());
+    s.periph.i2c_bus.result().unwrap()
+}
+
+#[test]
+fn gated_host_eeprom() {
+    let mut s = spinning();
+    gate(&mut s);
+    s.periph
+        .i2c_bus
+        .port(0)
+        .attach(I2cComponent::eeprom24(80, 256, 8, 1));
+    host(&mut s, 0, 80, vec![3, 42], 0);
+    s.run_until(Tick(300));
+    assert_eq!(s.periph.i2c_bus.result().unwrap().acks, [true; 3]);
+    host(&mut s, 300, 80, vec![3], 1);
+    s.run_until(Tick(800));
+    assert_eq!(s.periph.i2c_bus.result().unwrap().bytes, [42]);
+}
+
+#[test]
+fn gated_target_misses_address_or_data() {
+    for (at, expected) in [(0, vec![false]), (120, vec![true, false])] {
+        let mut s = spinning();
+        master(&mut s).write(0, 0x20);
+        master(&mut s).write(0x6c, 1);
+        host(&mut s, 0, 85, vec![3], 0);
+        s.run_until(Tick(at));
+        gate(&mut s);
+        assert_eq!(finish_gated(&mut s, 150).acks, expected);
+        assert_eq!(master(&mut s).rx_level(), 0);
+    }
+}
+
+#[test]
+fn gated_joined_peer_and_component() {
+    let mut s = spinning();
+    gate(&mut s);
+    for pin in 0..4 {
+        route(&mut s, pin);
+    }
+    s.periph.i2c_bus.wire([0, 1, 2, 3]).unwrap();
+    s.periph
+        .i2c_bus
+        .port(1)
+        .attach(I2cComponent::register_file(80));
+    peer(&mut s).write(0, 0x20);
+    peer(&mut s).write(0x6c, 1);
+    host(&mut s, 0, 85, vec![2], 0);
+    s.run_until(Tick(250));
+    assert_eq!(s.periph.i2c_bus.result().unwrap().acks, [true, true]);
+    assert_eq!(peer(&mut s).rx_level(), 1);
+    host(&mut s, 250, 80, vec![2], 0);
+    assert_eq!(finish_gated(&mut s, 390).acks, [true, true]);
+}

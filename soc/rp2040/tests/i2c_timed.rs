@@ -12,3 +12,17 @@ include!("support/i2c_timed.rs");
 fn master(s: &mut System) -> &mut mimop_rp_common::dw_apb_i2c::I2c {
     &mut s.periph.i2c0
 }
+fn gate(s: &mut System) {
+    s.periph
+        .clocks
+        .write(0xa0, 1 << 6, mimop_rp2040::bus::WriteKind::Clr);
+}
+
+fn peer(s: &mut System) -> &mut mimop_rp_common::dw_apb_i2c::I2c {
+    &mut s.periph.i2c1
+}
+fn route(s: &mut System, pin: u32) {
+    s.periph
+        .io_bank0
+        .write(0x4001_4004 + 8 * pin, 3 | (3 << 16));
+}
