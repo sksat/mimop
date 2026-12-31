@@ -413,3 +413,17 @@ fn lptim_encoder_counts_quadrature_from_pads() {
     }
     assert_eq!(b.read32(&(), t + 28), Ok(4));
 }
+
+// RM0444 §22, TIM1_EGR.B2G and TIM1_SR.B2IF share the break vector.
+#[test]
+fn software_break_two_clears_moe_and_asserts_bie() {
+    use mimop_stm32g071::tim::reg;
+    let mut t = Tim::new(TimId::One);
+    t.set_clock(true, 1, Tick(0));
+    for (off, v) in [(reg::BDTR, 0x8000), (reg::DIER, 128), (reg::EGR, 256)] {
+        assert_eq!(t.write(off, v, !0, Tick(0)), None);
+    }
+    assert!(t.break_irq());
+    assert_eq!(t.peek(reg::BDTR) & 0x8000, 0);
+    assert_eq!(t.peek(reg::SR), 256);
+}

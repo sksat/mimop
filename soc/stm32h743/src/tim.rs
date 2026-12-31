@@ -179,9 +179,9 @@ impl TimInstance for TimId {
                 cr2: 0x7ffd,
                 dier: 0x7fff,
                 sr: 0x1fff,
-                egr: 255,
+                egr: 0x1ff,
                 ccer: 0xbfff,
-                rcr: 255,
+                rcr: 0xffff,
                 bdtr: 0x3ffffff,
                 ..GENERAL
             },

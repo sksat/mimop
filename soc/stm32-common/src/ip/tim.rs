@@ -394,7 +394,7 @@ impl<I: TimInstance> Tim<I> {
             } else if c <= arr {
                 Some(self.id.capabilities().width() as u64 - cnt + 1 + c)
             } else {
-                None
+                Some(self.id.capabilities().width() as u64 - cnt + 1 + arr + 1)
             }
         } else if c <= arr {
             Some(if c > cnt { c - cnt } else { arr - cnt + 1 + c })
@@ -679,6 +679,9 @@ impl<I: TimInstance> Tim<I> {
             reg::BDTR if self.id.capabilities().advanced => {
                 self.bridge.get_or_insert_with(Default::default).written = true;
                 self.set(offset, n);
+                if self.broken() {
+                    self.set(offset, n & !0x8000);
+                }
             }
             reg::CR2 if (old ^ n) & 1 != 0 => {
                 self.set(offset, n);
@@ -692,7 +695,7 @@ impl<I: TimInstance> Tim<I> {
                 if n & 32 != 0 {
                     self.transfer_controls();
                 }
-                if n & 128 != 0 {
+                if n & 0x180 != 0 {
                     self.set(reg::BDTR, self.get(reg::BDTR) & !0x8000);
                 }
                 if value & lanes & 1 != 0 {
@@ -716,7 +719,7 @@ impl<I: TimInstance> Tim<I> {
                 }
                 self.set(
                     reg::SR,
-                    self.get(reg::SR) | (value & lanes & self.mask(reg::EGR) & 0xe0),
+                    self.get(reg::SR) | (value & lanes & self.mask(reg::EGR) & 0x1e0),
                 );
             }
             reg::ARR => {
@@ -823,7 +826,7 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Whether any enabled timer interrupt is pending.
     pub fn irq(&self) -> bool {
-        self.get(reg::SR) & self.get(reg::DIER) & 0xff != 0
+        self.get(reg::SR) & self.get(reg::DIER) & 0x7f != 0 || self.break_irq()
     }
     /// Whether the break interrupt is pending.
     pub fn break_irq(&self) -> bool {
@@ -947,8 +950,11 @@ impl<I: TimInstance> Tim<I> {
         if self.input_mask & (1 << channel) != 0 {
             return None;
         }
-        let mut probe = self.clone();
         let flag = 1 << (channel + 1);
+        if self.get(reg::CR1) & 8 == 0 {
+            return self.counter_event(flag);
+        }
+        let mut probe = self.clone();
         probe.set(reg::DIER, flag);
         let due = probe.next_event()?;
         // OPM can stop the timer before the selected compare.

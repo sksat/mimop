@@ -30,6 +30,7 @@ fn ug_urs_udis_and_prescaler_preload() {
 fn zero_active_arr_blocks_until_loaded() {
     let mut t = Tim::new(TimId::Three);
     t.set_clock(true, 1, Tick(0));
+    t.write(reg::ARR, 0, !0, Tick(0));
     t.write(reg::DIER, 1, !0, Tick(0));
     t.write(reg::CR1, 1, !0, Tick(0));
     assert_eq!(t.next_event(), None);
@@ -46,6 +47,7 @@ fn zero_active_arr_blocks_until_loaded() {
 fn zero_preloaded_arr_requires_ug() {
     let mut t = Tim::new(TimId::Three);
     t.set_clock(true, 1, Tick(0));
+    t.write(reg::ARR, 0, !0, Tick(0));
     t.write(reg::DIER, 1, !0, Tick(0));
     t.write(reg::CR1, 0x81, !0, Tick(0));
     t.write(reg::ARR, 3, !0, Tick(0));

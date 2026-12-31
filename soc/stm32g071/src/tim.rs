@@ -137,7 +137,7 @@ impl TimId {
                 cr2: 0x7ffd,
                 dier: 0x7fff,
                 sr: 0x3fff,
-                egr: 0xff,
+                egr: 0x1ff,
                 ccer: 0xbfff,
                 rcr: 0xffff,
                 bdtr: 0x3ffffff,

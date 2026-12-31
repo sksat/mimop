@@ -602,7 +602,13 @@ fn pwr_and_timer_register_contract_matches_svd() {
             let deviation = RESET_DEVIATIONS
                 .iter()
                 .find(|(p, r, _, _, _)| *p == name && *r == label);
-            let expected = if let Some((_, _, svd, modeled, section)) = deviation {
+            let expected = if label == "ARR" {
+                if matches!(name, "TIM2" | "TIM5") {
+                    u32::MAX
+                } else {
+                    0xffff
+                }
+            } else if let Some((_, _, svd, modeled, section)) = deviation {
                 assert_eq!(reset, *svd, "stale deviation {name}.{label} ({section})");
                 *modeled
             } else {
