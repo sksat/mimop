@@ -378,3 +378,24 @@ fn embassy_spi_slave_echo() {
     assert!(!b.is_halted());
     assert_eq!(b.take_spi_result().unwrap().words, [Some(0x35), Some(0x58)]);
 }
+
+// RM0444 §32.4, figure 291. The master ends the read with a NACK.
+#[test]
+fn i2c_slave_transmit() {
+    let Some(f) = firmware() else { return };
+    let mut b = NucleoG071rb::new();
+    b.load_elf(&f.i2c_slave).unwrap();
+    b.run_until(Tick(100_000));
+    b.i2c_transfer(mimop::board_io::I2cTransfer {
+        bus: 1,
+        address: 0x28,
+        hz: 10_000,
+        write: vec![],
+        read: 2,
+        restart: false,
+    })
+    .unwrap();
+    b.run_until(Tick(300_000));
+    assert!(!b.is_halted());
+    assert_eq!(b.take_i2c_result().unwrap().bytes, [0x35, 0x58]);
+}

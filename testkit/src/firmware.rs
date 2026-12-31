@@ -2475,6 +2475,7 @@ pub fn build_h743_hal(manifest_dir: &str) -> Option<H743HalElfs> {
 
 /// ELFs built from stm32g0xx-hal 0.2.0 examples for Nucleo-G071RB.
 pub struct G071HalElfs {
+    pub i2c_slave: Vec<u8>,
     pub i2c: Vec<u8>,
     pub blinky: Vec<u8>,
     pub blinky_timer: Vec<u8>,
@@ -2500,6 +2501,7 @@ pub fn build_g071_hal(manifest_dir: &str) -> Option<G071HalElfs> {
     build_g071_rust(&dir);
     let elves = dir.join("target/thumbv6m-none-eabi/release");
     Some(G071HalElfs {
+        i2c_slave: read_elf(&elves.join("i2c_slave")),
         i2c: read_elf(&elves.join("i2c")),
         blinky: read_elf(&elves.join("blinky")),
         blinky_timer: read_elf(&elves.join("blinky_timer")),
@@ -2511,6 +2513,7 @@ pub fn build_g071_hal(manifest_dir: &str) -> Option<G071HalElfs> {
 
 /// ELFs ported from Embassy's stm32g0 examples at the pinned upstream commit.
 pub struct G071EmbassyElfs {
+    pub i2c_slave: Vec<u8>,
     pub spi_slave: Vec<u8>,
     pub blinky: Vec<u8>,
     pub button_exti: Vec<u8>,
@@ -2531,6 +2534,7 @@ pub fn build_g071_embassy(manifest_dir: &str) -> Option<G071EmbassyElfs> {
     build_g071_rust(&dir);
     let elves = dir.join("target/thumbv6m-none-eabi/release");
     Some(G071EmbassyElfs {
+        i2c_slave: read_elf(&elves.join("i2c_slave")),
         spi_slave: read_elf(&elves.join("spi_slave")),
         blinky: read_elf(&elves.join("blinky")),
         button_exti: read_elf(&elves.join("button_exti")),
