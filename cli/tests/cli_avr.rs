@@ -56,3 +56,55 @@ fn avr_fuse_bytes_select_boot_address() {
         assert!(String::from_utf8_lossy(&out.stderr).contains(reason));
     }
 }
+
+#[test]
+fn timer2_clock_is_opt_in() {
+    let dir = mimop_testkit::scratch::ScratchDir::new("avr-tosc");
+    let fw = dir.path().join("timer.bin");
+    // Select AS2 and count without division.
+    let words = [0xe200u16, 0x9300, 0xb6, 0xe001, 0x9300, 0xb1, 0xcfff];
+    std::fs::write(
+        &fw,
+        words
+            .into_iter()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("mimop.toml"),
+        r#"format_version = 1
+name = "Timer"
+[[boards]]
+id = "main"
+type = "arduino-uno"
+firmware = "timer.bin"
+timer2_clock = "crystal"
+"#,
+    )
+    .unwrap();
+    for mode in ["absent", "cli", "project"] {
+        let save = dir.path().join(format!("{mode}.state"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_mimop"));
+        cmd.arg("run");
+        if mode == "project" {
+            cmd.arg(dir.path());
+        } else {
+            cmd.arg(&fw).args(["--board", "arduino-uno"]);
+        }
+        if mode == "cli" {
+            cmd.args(["--timer2-clock", "crystal"]);
+        }
+        let out = cmd
+            .args(["--steps", "4000", "--save-state"])
+            .arg(&save)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{err}");
+        assert_eq!(err.contains("Timer2 stopped"), mode == "absent", "{err}");
+        let mut b = ArduinoUno::new();
+        b.restore_state(&std::fs::read(save).unwrap()).unwrap();
+        assert_eq!(b.soc().timer2.tcnt == 0, mode == "absent");
+    }
+}

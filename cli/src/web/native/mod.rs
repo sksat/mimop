@@ -508,11 +508,12 @@ fn startup(input: Option<&Path>, board: Option<&str>) -> Result<Native, String> 
         }
         if p.board.load_addr.is_some()
             || p.board.revision.is_some()
+            || p.board.timer2_clock.is_some()
             || !p.board.errata.is_empty()
             || p.board.boot.as_deref().is_some_and(|s| s != "direct")
         {
             return Err(
-                "serve does not support project load_addr, revision, errata or ROM boot".into(),
+                "serve does not support project load_addr, revision, timer2_clock, errata or ROM boot".into(),
             );
         }
         if let Some(m) = &p.board.mmio {

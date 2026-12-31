@@ -244,6 +244,10 @@ pub struct RunArgs {
     #[arg(long, value_parser=parse_board)]
     pub board: Option<Board>,
 
+    /// Timer2 TOSC1 source on a modified UNO (crystal or external frequency in Hz)
+    #[arg(long, conflicts_with = "load_state")]
+    pub timer2_clock: Option<String>,
+
     /// Arduino UNO low fuse byte (0xNN, active low)
     #[arg(long, value_parser=parse_fuse, conflicts_with="load_state")]
     pub lfuse: Option<u8>,
@@ -845,6 +849,18 @@ impl<W: mimop_atmega328p::Wiring> CliBoard for mimop_atmega328p::Board<W> {
     }
 
     fn load_firmware(&mut self, data: &[u8], args: &RunArgs) -> Result<(), String> {
+        if let Some(clock) = args.timer2_clock.as_deref() {
+            let timer = &mut self.soc_mut().timer2;
+            if clock == "crystal" {
+                timer.connect_crystal();
+            } else {
+                timer.connect_external_clock(
+                    clock
+                        .parse()
+                        .map_err(|_| "--timer2-clock expects crystal or a frequency in Hz")?,
+                )?;
+            }
+        }
         let fuses = &mut self.soc_mut().flash_controller.fuses;
         if let Some(value) = args.lfuse {
             fuses.low = value;
@@ -1602,6 +1618,9 @@ fn execute_inner(
     } else {
         args.board.unwrap_or(Board::Pico)
     };
+    if board != Board::ArduinoUno && args.timer2_clock.is_some() {
+        return Err("--timer2-clock requires --board arduino-uno".into());
+    }
     if board != Board::ArduinoUno
         && [args.lfuse, args.hfuse, args.efuse, args.lock_bits]
             .iter()

@@ -79,6 +79,7 @@ pub struct Board {
     pub firmware: String,
     pub load_addr: Option<u32>,
     pub revision: Option<String>,
+    pub timer2_clock: Option<String>,
     #[serde(default)]
     pub errata: Vec<String>,
     pub boot: Option<String>,

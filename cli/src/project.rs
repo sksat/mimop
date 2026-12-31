@@ -66,6 +66,7 @@ pub(crate) fn resolve(args: &mut RunArgs) -> Result<(), String> {
     args.board = Some(board);
     args.firmware = Some(project.firmware);
     args.load_addr = args.load_addr.or(config.load_addr);
+    args.timer2_clock = args.timer2_clock.take().or(config.timer2_clock);
     if args.variant.revision.is_none()
         && let Some(rev) = config.revision
     {
