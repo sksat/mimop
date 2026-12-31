@@ -58,6 +58,12 @@ impl Default for Pwm {
 impl Pwm {
     pub fn valid(&self, tick: u64) -> bool {
         self.current < 2
+            && self.signal.valid(0xfe)
+            && self.enabled <= 1
+            && self.shorts <= 31
+            && self.loops <= 65535
+            && self.offset <= self.active[1]
+            && (self.signal.due.is_some() || (self.mask == 0 && !self.playing))
             && self.active[1] <= 32767
             && self.active[2] <= 0xffffff
             && self.active[3] <= 0xffffff

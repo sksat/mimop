@@ -23,6 +23,21 @@ impl Default for Watchdog {
     }
 }
 impl Watchdog {
+    pub fn valid(&self) -> bool {
+        let paused = self.remaining.is_some();
+        let running = self.signal.due.is_some();
+        self.signal.valid(1)
+            && self.config & !9 == 0
+            && self.rren <= 255
+            && self.requests & !self.rren == 0
+            && (!self.expired || running)
+            && (!paused || (!running && self.config & 1 == 0 && self.remaining != Some(0)))
+            && if running || paused {
+                self.crv >= 15 && self.requests != 0
+            } else {
+                self.requests == 0
+            }
+    }
     fn reload(&mut self, now: u64) {
         self.requests = self.rren;
         self.signal.due = Some(now.saturating_add(((u64::from(self.crv) + 1) * 15625).div_ceil(8)));

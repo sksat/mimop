@@ -7,6 +7,9 @@ pub(super) struct Signal {
     pulses: u32,
 }
 impl Signal {
+    pub fn valid(&self, mask: u32) -> bool {
+        self.pulses == 0 && (self.events.flags | self.events.enabled) & !mask == 0
+    }
     pub fn raise(&mut self, bits: u32) {
         self.pulses |= bits;
         self.events.flags |= bits;

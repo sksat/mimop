@@ -19,6 +19,13 @@ impl Default for Rng {
     }
 }
 impl Rng {
+    pub fn valid(&self) -> bool {
+        self.signal.valid(1)
+            && self.state != 0
+            && self.value <= 255
+            && self.shorts <= 1
+            && self.config <= 1
+    }
     fn start(&mut self, now: u64) {
         self.signal.due =
             Some(now.saturating_add(if self.config == 0 { 64 * 32 } else { 64 * 128 }));

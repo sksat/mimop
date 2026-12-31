@@ -6,6 +6,9 @@ pub(super) struct Temp {
     coeff: [u32; 17],
 }
 impl Temp {
+    pub fn valid(&self) -> bool {
+        self.signal.valid(1) && matches!(self.value, 0 | 100) && self.coeff == [0; 17]
+    }
     pub fn advance(&mut self, _now: u64) {
         self.signal.due = None;
         self.value = 100;

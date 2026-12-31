@@ -55,6 +55,12 @@ impl Default for Saadc {
 impl Saadc {
     pub fn valid(&self) -> bool {
         self.channel < 8
+            && self.signal.valid(0x3fffff)
+            && self.enabled <= 1
+            && self.power <= 1
+            && self.count <= 32767
+            && (self.phase == Phase::Idle || self.enabled == 1)
+            && (matches!(self.phase, Phase::Idle | Phase::Calibrate) || self.amount < self.max)
             && self.resolution <= 3
             && self.oversample <= 8
             && self.max <= 32767

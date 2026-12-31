@@ -425,6 +425,9 @@ impl Bus {
             && self.next_due == self.earliest()
             && self.nvmc.valid()
             && self.adc.valid()
+            && self.temp.valid()
+            && self.rng.valid()
+            && self.wdt.valid()
             && self.pwm.iter().all(|p| p.valid(tick))
             && self.pwm_output == self.pwm_levels()
             && self.uicr.len() == 194
