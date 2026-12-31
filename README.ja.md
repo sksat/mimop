@@ -103,7 +103,7 @@ Hello from mimop!
 | Radio | · | · | · | · | · | · | · | · | · | ❌ |
 | Flash controller | ✅ | 🟡 | 🟡 | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
 | Watchdog | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#timers-and-watchdogs) | ✅ | ✅ | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#nrf52840) |
-| Deep sleep | [✅](docs/mcu.md#avr-sleep) | 🟡 | 🟡 | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | 🟡 | 🟡 | ❌ |
+| Deep sleep | [✅](docs/mcu.md#avr-sleep) | 🟡 | 🟡 | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | 🟡 | [🟡](docs/mcu.md#ch32x035) | ❌ |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
 | GDB | ✅ | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -111,9 +111,12 @@ Hello from mimop!
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-CH32X035 の全タイマが単発動作に対応し、TIM1 と TIM2 は下り計数、中央揃え、反復計数にも対応します。 DMA1 は 8・16・32 ビットのメモリ転送に対応します。 フラッシュは 1 KiB 単位の消去と 2 KiB 単位の書込保護に対応します。
+[CH32X035](docs/mcu.md#ch32x035) の全タイマが単発動作に対応します。
+TIM1 と TIM2 は下り計数、中央揃え、反復計数、カスケード接続も扱えます。
+DMA1 は 8・16・32 ビットのメモリ転送に対応します。タイマと EXTI から ADC1 の
+スキャンを開始できます。SPI1 と I2C1 はスレーブ動作、USART1〜4 は同期通信と
+小数停止ビットに対応します。フラッシュは 1 KiB 単位の消去と 2 KiB 単位の書込保護、
 USBFS は EP4 のバッファ共有と等時転送に対応します。
-ADC1 はタイマと EXTI をトリガに通常変換と注入変換をスキャンできます。
 
 STM32 ボードはボーレートに合わせた UART 入力と [RTS / CTS](docs/connecting.md#uart-flow-control) に対応しています。
 

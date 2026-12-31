@@ -113,7 +113,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | Radio | · | · | · | · | · | · | · | · | · | ❌ |
 | Flash controller | ✅ | 🟡 | 🟡 | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
 | Watchdog | ✅ | ✅ | ✅ | [🟡][mcu-timers-and-watchdogs] | ✅ | ✅ | ✅ | ✅ | ✅ | [🟡][mcu-nrf52840] |
-| Deep sleep | [✅][mcu-avr-sleep] | 🟡 | 🟡 | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | 🟡 | 🟡 | ❌ |
+| Deep sleep | [✅][mcu-avr-sleep] | 🟡 | 🟡 | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | 🟡 | [🟡][mcu-ch32x035] | ❌ |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
 | GDB | ✅ | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -121,9 +121,12 @@ For pinouts, LEDs, buttons and serial ports, see
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-CH32X035 supports one-pulse mode on all three timers and down-counting, centre alignment and repetition on TIM1 and TIM2. DMA1 supports 8-, 16- and 32-bit memory copies. Flash supports 1 KiB sector erase and write protection in 2 KiB regions.
-USBFS supports shared EP4 and direct isochronous transfers.
-ADC1 supports regular and injected scans with timer and EXTI triggers.
+[CH32X035][mcu-ch32x035] supports one-pulse mode on all three timers. TIM1 and
+TIM2 also support down-counting, centre alignment, repetition and cascades.
+DMA1 copies 8-, 16- and 32-bit values. Timer and EXTI events can trigger ADC1
+scans. SPI1 and I2C1 can operate as slaves. USART1–4 support synchronous mode
+and fractional stop bits. Flash supports 1 KiB sector erase and write protection
+in 2 KiB regions. USBFS supports shared EP4 and direct isochronous transfers.
 
 STM32 boards support paced UART input and [RTS and CTS](https://github.com/sksat/mimop/blob/main/docs/connecting.md#uart-flow-control).
 

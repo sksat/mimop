@@ -698,39 +698,41 @@ CPU cycle when the divider changes.
 | Flash writing | 🟡 | Mass and 32 KiB erase, read protection transitions, reset pin remapping |
 | USBFS device, CDC ACM | 🟡 | Double buffering, automatic host resume, host mode |
 
-TIM1 and TIM2 support down-counting, centre-aligned counting and repetition.
-All three timers support one-pulse mode. TIM3 follows RM §13.4.1, which reserves
-DIR and CMS despite the counting modes listed in the chapter overview.
-TIM1 and TIM2 can trigger one another through ITR0 and ITR1. TRGO supports
-reset, enable, update, CC1 pulses and PWM reference levels. TI1 and TI2 can reset, gate, start or clock the counter. TIM1 and TIM2 also
-accept quadrature input and prescaled ETR clocks. Direct capture and ETR inputs
-use the configured sample rate and stable sample count. ETR inversion and gating on
-a divided ETR are unsupported. TIM1 and TIM2 drive complementary PWM with
-dead time, BKIN, automatic recovery and register locks. The transition to
-the idle level on break is immediate. Update, compare, capture and trigger
-events can request DMA transfers for timer registers, GPIO, memory or mapped serial and ADC data registers. TIM3 has no PD2 pad for the ETR route in the RM.
+TIM1 and TIM2 support down-counting, centre-aligned counting and repetition. All
+three timers support one-pulse mode. TIM3 follows RM §13.4.1, which reserves DIR and
+CMS despite the counting modes listed in the chapter overview. TIM1 and TIM2 can
+trigger one another through ITR0 and ITR1. TRGO supports reset, enable, update, CC1
+pulses and PWM reference levels. TI1 and TI2 can reset, gate, start or clock the
+counter. TIM1 and TIM2 also accept quadrature input and prescaled ETR clocks. Direct
+capture and ETR inputs use the configured sample rate and stable sample count. ETR
+inversion and gating on a divided ETR are unsupported. TIM1 and TIM2 drive
+complementary PWM with dead time, BKIN, automatic recovery and register locks. The
+transition to the idle level on break is immediate. Update, compare, capture and
+trigger events can request DMA transfers for timer registers, GPIO, memory or mapped
+serial and ADC data registers. TIM3 has no PD2 pad for the ETR route in the RM.
 
-USART1–4 support CTS/RTS, break, mute, synchronous CK, single-wire half duplex and all four stop
-lengths. Half cycles round up to an HCLK boundary. The board UART metadata
-reports whole stop bits rounded up. LBCL follows RM §14.10.5 (1 suppresses
-the last clock pulse). Smart-card mode uses TX for both directions, supports
-parity NACK, delays TC by GT and divides CK by twice PSC. IrDA models
-the normal-mode NRZ interface to the SIR transceiver, up to its pins.
+USART1–4 support CTS/RTS, break, mute, synchronous CK, single-wire half duplex and
+all four stop lengths. Half cycles round up to an HCLK boundary. The board UART
+metadata reports whole stop bits rounded up. LBCL follows RM §14.10.5 (1 suppresses
+the last clock pulse). Smart-card mode uses TX for both directions, supports parity
+NACK, delays TC by GT and divides CK by twice PSC. IrDA models the normal-mode NRZ
+interface to the SIR transceiver, up to its pins.
 
-SPI1 accepts 8- and 16-bit host transfers on bus 1, with hardware NSS or
-software selection. Master hardware NSS follows SPE with SSOE enabled.
+SPI1 accepts 8- and 16-bit host transfers on bus 1, with hardware NSS or software
+selection. Master hardware NSS follows SPE with SSOE enabled.
 
-I2C1 uses the shared host master on bus 1. For a 10-bit address, use the
-7-bit header `0x78 | (address >> 8)` and put the low address byte first in
-the write buffer. Set `restart` for a subsequent read. A wired component
-receives that same byte sequence and must recognize the low address byte.
-The slave supports a second address, general call, clock stretching and PEC. POS selects the second byte for a two-byte PEC receive.
+I2C1 uses the shared host master on bus 1. For a 10-bit address, use the 7-bit
+header `0x78 | (address >> 8)` and put the low address byte first in the write
+buffer. Set `restart` for a subsequent read. A wired component receives that same
+byte sequence and must recognize the low address byte. The slave supports a second
+address, general call, clock stretching and PEC. POS selects the second byte for a
+two-byte PEC receive.
 
 ADC1 scans up to 16 regular and four injected ranks. It supports continuous,
-discontinuous and automatic injected conversions, timer and EXTI triggers,
-signed offsets, watchdog 0 interrupt and reset, and regular DMA. VREFINT uses the typical
-1.2 V value. The register encoding for DISCNUM takes precedence over the
-conflicting examples in RM §10.2.4.
+discontinuous and automatic injected conversions, timer and EXTI triggers, signed
+offsets, watchdog 0 interrupt and reset, and regular DMA. VREFINT uses the typical
+1.2 V value. The register encoding for DISCNUM takes precedence over the conflicting
+examples in RM §10.2.4.
 
 DMA1 supports memory copies from flash or SRAM to SRAM. Source and destination
 widths are independent (8, 16 or 32 bits). Higher priority wins, then the lower
@@ -739,19 +741,20 @@ channel number.
 USBFS EP4 shares EP0 DMA storage. `System::usb_isochronous` accepts individual
 full-speed IN and OUT transactions of up to 64 bytes. The caller supplies the
 transfer type, which the endpoint control register does not encode. Use
-`usb_suspend` to suspend or resume the device and `usb_wakeup_asserted` to
-observe firmware forcing K during suspend. The CDC host does not time resume
-signalling. RM tables 18-5 and 18-6 specify buffer selection for host mode only.
+`usb_suspend` to suspend or resume the device and `usb_wakeup_asserted` to observe
+firmware forcing K during suspend. The CDC host does not time resume signalling. RM
+tables 18-5 and 18-6 specify buffer selection for host mode only.
 
-Sleep leaves peripheral clocks running. Stop and Standby retain GPIO, registers
-and SRAM while HCLK stops. EXTI can wake the hart. IWDG and AWU continue on
-HSI/1024. AWU uses the HAL period (APR + 1 counts) from enable. EXTI27
-accepts the rising edge in RM §4.2 and the falling edge used by ch32-hal.
+Sleep leaves peripheral clocks running. Stop and Standby retain GPIO, registers and
+SRAM while HCLK stops. EXTI can wake the hart. IWDG and AWU continue on HSI/1024.
+AWU uses the HAL period (APR + 1 counts) from enable. EXTI27 accepts the rising edge
+in RM §4.2 and the falling edge used by ch32-hal.
 
 Flash supports 256-byte fast pages and 1 KiB sector erase. The eight option bytes
-and their complements occupy 16 bytes at `0x1ffff800`. Reset reloads OBR and
-write protection for each 2 KiB region. Clearing IWDGSW starts IWDG at reset.
-Reloading protected read mode or a different reset pin mode halts execution. Data option bytes default to 0xff.
+and their complements occupy 16 bytes at `0x1ffff800`. Reset reloads OBR and write
+protection for each 2 KiB region. Clearing IWDGSW starts IWDG at reset. Reloading
+protected read mode or a different reset pin mode halts execution. Data option bytes
+default to 0xff.
 
 An ELF starts at its entry point. The 62 KiB of flash start at address 0 and also appear
 at `0x08000000`. The 20 KiB of SRAM start at `0x20000000`.
