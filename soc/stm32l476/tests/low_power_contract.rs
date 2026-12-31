@@ -475,3 +475,12 @@ fn debug_visibility_does_not_power_up_standby() {
         assert!(s.is_sleeping());
     }
 }
+
+#[test]
+fn stop_reports_unsupported_i2c_wake() {
+    let mut s = deep(0xbf30, 1);
+    s.cpu_write32(RCC_BASE + 0x58, 1 << 28 | 1 << 21).unwrap();
+    s.cpu_write32(0x4000_5400, 1 << 18 | 1).unwrap();
+    s.run_until(Tick(10));
+    assert!(s.halt_reason().unwrap().contains("WUPEN"));
+}

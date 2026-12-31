@@ -32,6 +32,36 @@ impl Stm32l476Bus {
             4 => StopMode::Shutdown,
             _ => return Err("STM32L476 SLEEPDEEP reserved PWR_CR1.LPMS"),
         };
+        if matches!(mode, StopMode::Stop0 | StopMode::Stop1 | StopMode::Stop2) {
+            for id in crate::i2c::I2cId::ALL {
+                let (en, bit) = id.gate();
+                if self.rcc.gate(en, bit)
+                    && self.links.i2c[id.index()].read(crate::i2c::reg::CR1, self.now)
+                        & crate::i2c::bit::CR1_WUPEN
+                        != 0
+                {
+                    return Err("STM32L476 Stop I2C_CR1.WUPEN address-match wakeup is unsupported");
+                }
+            }
+            for id in UsartId::ALL {
+                let (en, b) = id.gate();
+                if (mode != StopMode::Stop2 || id == UsartId::Lpuart1)
+                    && self.rcc.gate(en, b)
+                    && self.usart(id).peek(uart::CR1).unwrap_or(0) & CR1_UESM != 0
+                {
+                    if !self.rcc.stop_kernel_available(id) {
+                        return Err(
+                            "STM32L476 Stop USART_CR1.UESM requires HSI16 or enabled LSE in RCC_CCIPR",
+                        );
+                    }
+                    if self.usart(id).peek(uart::CR3).unwrap_or(0) & (2 << 20) == 0 {
+                        return Err(
+                            "STM32L476 Stop USART_CR3.WUS address match or reserved selection",
+                        );
+                    }
+                }
+            }
+        }
         self.sync(self.now);
         if rtc_enabled {
             self.sync_rtc();

@@ -105,7 +105,8 @@ impl std::ops::DerefMut for GpioMut<'_> {
 impl Drop for GpioMut<'_> {
     fn drop(&mut self) {
         // DS10198 WKUP1/2/4/5. WKUP3 (PE6) is unbonded on LQFP64.
-        let levels = self.bus.gpio[self.index].pad_levels();
+        let p = &self.bus.gpio[self.index];
+        let levels = mimop_stm32_common::power::wake_levels(p.pad_levels(), p.external_inputs());
         for (line, port, pin) in [
             (0, PortId::A, 0),
             (1, PortId::C, 13),
@@ -288,7 +289,10 @@ impl Stm32l476Bus {
     }
     pub fn gpio_mut(&mut self, id: PortId) -> GpioMut<'_> {
         GpioMut {
-            before: self.gpio(id).pad_levels(),
+            before: mimop_stm32_common::power::wake_levels(
+                self.gpio(id).pad_levels(),
+                self.gpio(id).external_inputs(),
+            ),
             mux: gpio_mux(self.gpio(id)),
             bus: self,
             index: id.index(),

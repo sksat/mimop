@@ -212,6 +212,9 @@ impl Stm32l476Bus {
             Target::Acr => self.acr,
             Target::Dbg(0) => DBGMCU_IDCODE,
             Target::Dbg(i) => self.dbg[i - 1],
+            Target::Pwr if off == crate::pwr::reg::SR1 && self.rtc_lines() != 0 => {
+                self.pwr.read(off) | (1 << 15)
+            }
             Target::Pwr => self.pwr.read(off),
             Target::Exti => self.exti.read(off),
             Target::Syscfg => self.syscfg.read(off),

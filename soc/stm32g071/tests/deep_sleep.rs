@@ -125,3 +125,12 @@ fn stop_usart_hsi_start_bit() {
         }
     }
 }
+
+#[test]
+fn stop_reports_unsupported_i2c_wake() {
+    let mut s = machine(1);
+    s.cpu_write32(R + 0x3c, 1 << 28 | 1 << 21).unwrap();
+    s.cpu_write32(0x4000_5400, 1 << 18 | 1).unwrap();
+    s.run_until(Tick(10));
+    assert!(s.halt_reason().unwrap().contains("WUPEN"));
+}

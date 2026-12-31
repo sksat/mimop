@@ -4,6 +4,15 @@ use crate::usart::{bit::CR1_UESM, reg::CR1};
 use rcc::reg::{BDCR, CCIPR};
 
 impl Stm32g071Bus {
+    pub(super) fn read_power(&self, o: u32) -> u32 {
+        let idx = (o / 4) as usize;
+        self.pwr.get(idx).copied().unwrap_or(0)
+            | if idx == 4 && self.exti.rtc_active() {
+                1 << 15
+            } else {
+                0
+            }
+    }
     pub(crate) fn resets(&self) -> bool {
         self.stopped && self.pwr[0] & 7 >= 3
     }
@@ -80,10 +89,39 @@ impl Stm32g071Bus {
         if self.serial.events.next().is_some() {
             return Err("STM32G071 SLEEPDEEP with SPI/I2C transfer in progress".into());
         }
+        if mode <= 1 {
+            for id in crate::i2c::I2cId::ALL {
+                let (en, bit) = id.gate();
+                if self.rcc.gate(en, bit)
+                    && self.serial.i2c[id.index()].read(crate::i2c::reg::CR1, self.tick)
+                        & crate::i2c::bit::CR1_WUPEN
+                        != 0
+                {
+                    return Err(
+                        "STM32G071 Stop I2C_CR1.WUPEN address-match wakeup is unsupported".into(),
+                    );
+                }
+            }
+        }
         self.sync_rtc();
         self.stopped = true;
         for id in UsartId::ALL {
-            if self.listening(id) && self.kernel(id) == 0 {
+            if !self.listening(id) {
+                continue;
+            }
+            if self.usart[id.index()]
+                .config(crate::usart::reg::CR3)
+                .unwrap_or(0)
+                & (2 << 20)
+                == 0
+            {
+                self.stopped = false;
+                return Err(format!(
+                    "STM32G071 Stop{mode} {} CR3.WUS address match or reserved selection",
+                    id.name()
+                ));
+            }
+            if self.kernel(id) == 0 {
                 self.stopped = false;
                 return Err(format!(
                     "STM32G071 Stop{mode} {} CR1.UESM requires HSI16 or ready LSE in RCC_CCIPR",

@@ -1035,9 +1035,9 @@ impl Stm32g071Bus {
                     0..=9 => self.timer_irq(i),
                     10..=12 => {
                         let u = &self.usart[i - 10];
-                        (u.irq_line() || u.wake_irq())
-                            && (!self.stopped
-                                || self.exti.read(0x80) & (1 << [25, 26, 28][i - 10]) != 0)
+                        (!self.stopped && u.irq_line())
+                            || (u.wake_irq()
+                                && self.exti.read(0x80) & (1 << [25, 26, 28][i - 10]) != 0)
                     }
                     13 => self.dma.irq(0),
                     14 => self.dma.irq(1) || self.dma.irq(2),
@@ -1304,7 +1304,7 @@ impl Stm32g071Bus {
             ),
             Target::Pwr(o) => (
                 if self.rcc.gate(rcc::reg::APBENR1, 28) {
-                    self.pwr.get((o / 4) as usize).copied().unwrap_or(0)
+                    self.read_power(o)
                 } else {
                     0
                 },
@@ -1932,7 +1932,7 @@ impl Stm32g071Bus {
             }
             Target::Pwr(o) => {
                 if self.rcc.gate(rcc::reg::APBENR1, 28) {
-                    self.pwr.get((o / 4) as usize).copied().unwrap_or(0)
+                    self.read_power(o)
                 } else {
                     0
                 }

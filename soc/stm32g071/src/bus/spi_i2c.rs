@@ -12,7 +12,7 @@ use mimop::state::RestoreState;
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct SerialBuses {
     spi: [spi::Spi; 2],
-    i2c: [i2c::I2c; 2],
+    pub(super) i2c: [i2c::I2c; 2],
     #[serde(skip)]
     pub(super) events: mimop_stm32_common::boundary::Deadlines<4>,
     #[serde(skip)]
