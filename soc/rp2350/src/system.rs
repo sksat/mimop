@@ -3085,6 +3085,9 @@ impl Rp2350System {
         index < 2 && self.is_dormant()
     }
     pub fn is_dormant(&self) -> bool {
+        if self.periph.sysctrl.rom.powman.powered_down() {
+            return true;
+        }
         self.periph.sysctrl.xosc.power != mimop_rp_common::Dormant::Running
     }
     #[cold]
@@ -3095,6 +3098,10 @@ impl Rp2350System {
     #[cold]
     #[inline(never)]
     fn wait_dormant(&mut self, limit: Tick) -> bool {
+        if self.periph.sysctrl.rom.powman.powered_down() {
+            self.current_tick = limit;
+            return true;
+        }
         use mimop_rp_common::Dormant;
         let now = self.current_tick.0;
         let mut end = limit.0;
@@ -3933,17 +3940,8 @@ impl Rp2350System {
 
     #[inline(never)]
     fn settle_peripheral_irqs(&mut self) {
-        let p = &mut self.periph.sysctrl.rom.powman;
-        if p.due() <= self.current_tick.0 {
-            p.advance(self.current_tick.0);
-            let irq = p.read(0xec);
-            if irq & 13 != 0 {
-                self.pend_level_irq(44);
-            }
-            if irq & 2 != 0 {
-                self.pend_level_irq(45);
-            }
-            self.periph.refresh_irq_poll();
+        if self.periph.sysctrl.rom.powman.due() <= self.current_tick.0 {
+            self.settle_power();
         }
         self.settle_usb();
         if self.periph.i2c_bus.due() <= self.current_tick.0 {

@@ -61,6 +61,43 @@ impl Default for Powman {
     }
 }
 impl Powman {
+    fn request(&mut self, req: u32) {
+        let current = self.state & 15;
+        self.state &= 0x30f;
+        self.state |= current << 4;
+        if req == current {
+            return;
+        }
+        if req & 8 != 0 && self.wake() != 0 {
+            self.state |= 0x100;
+            return;
+        }
+        if req & 8 != 0 && current & !req != 0 {
+            self.state |= 0x400;
+            return;
+        }
+        self.state = self.state & !240 | req << 4 | if req & 8 != 0 { 0x1000 } else { 0x2000 };
+    }
+    pub(crate) fn transition(&mut self, stopped: bool) -> Option<u32> {
+        if self.state & 0x1000 != 0 {
+            if self.wake() != 0 {
+                self.request(self.state & 15);
+                self.state |= 512;
+                return None;
+            }
+            if !stopped {
+                return None;
+            }
+        } else if self.state & 0x2000 == 0 {
+            return None;
+        }
+        let off = (self.state >> 4) & 15;
+        self.state = self.state & 0x3f0 | off;
+        Some(off)
+    }
+    pub(crate) fn powered_down(&self) -> bool {
+        self.state & 8 != 0
+    }
     pub(crate) fn sample(&mut self, pins: u64) {
         let pin = [12, 20, 14, 22][(self.config[19] & 3) as usize];
         if self.timer & 2 != 0 && pins & !self.pins & (1 << pin) != 0 {
@@ -92,7 +129,7 @@ impl Powman {
         bits
     }
     pub(crate) fn due(&self) -> u64 {
-        if self.read(0xec) != 0 {
+        if self.read(0xec) != 0 || self.state & 0x3000 != 0 {
             0
         } else {
             self.deadline()
@@ -214,7 +251,12 @@ impl Powman {
         match off {
             0x2c => self.config[11] = self.config[11] & !(data & 16 | 1) | v & 1,
             0x34 => self.config[13] = v & 0x11f3 | (v & 0x1000) << 8,
-            0x38 => self.state = v & 0xf0,
+            0x38 => {
+                self.state &= !(data & 0x300);
+                if kind == WriteKind::Normal || data & 240 != 0 {
+                    self.request((v >> 4) & 15);
+                }
+            }
             0..=0x5c => {
                 const MASK: [u32; 24] = [
                     0, 0xb170, 0, 0x1f2, 0x1f6, 0x1f6, 0x1000, 0x1f1, 0x1f1, 0x1f1, 0x3f3, 0,
