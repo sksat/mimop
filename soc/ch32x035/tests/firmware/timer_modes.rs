@@ -24,6 +24,10 @@ fn main() -> ! {
         write_volatile(reg(0), 0);
         write_volatile(reg(36), 0);
         write_volatile(reg(24), 0x101);
+        timer.set_input_capture_filter(
+            ch32_hal::timer::Channel::Ch1,
+            ch32_hal::pac::timer::vals::FilterValue::FCK_INT_N4,
+        );
         write_volatile(reg(8), 3);
         timer.start();
         loop {

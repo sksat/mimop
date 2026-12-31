@@ -324,7 +324,12 @@ fn repeated_down_pulse_and_encoder() {
     assert_eq!(s.peek(0x20003002, 2).unwrap() & 1, 1);
     // RM table 12-1. Resume between quadrature transitions.
     s.drive_pad(PortId::B, 9, Drive::High).unwrap();
+    s.step_one().unwrap();
     let mut replay = System::from_state(&s.save_state().unwrap()).unwrap();
+    for _ in 0..16 {
+        s.step_one().unwrap();
+    }
+    replay.run_until(s.now).unwrap();
     let mut seed = 0x312bu32;
     for (pin, d) in [(10, Drive::High), (9, Drive::Low), (10, Drive::Low)] {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);

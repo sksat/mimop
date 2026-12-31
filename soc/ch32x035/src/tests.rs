@@ -969,3 +969,47 @@ fn external_prescaler_and_slave_modes() {
         assert_eq!(s.bus.access(0x40000424, 2, None).unwrap(), expected);
     }
 }
+
+// CH32X035 RM §§12.4.3, 12.4.7, 13.4.6.
+#[test]
+fn stable_samples_required_for_capture() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.bus.access(0x4002101c, 4, Some(2)).unwrap();
+    for (a, v) in [(24, 0x21), (32, 1), (0, 1)] {
+        s.bus.access(0x40000400 + a, 2, Some(v)).unwrap();
+    }
+    s.drive_pad(PortId::A, 6, Drive::High).unwrap();
+    for _ in 0..3 {
+        s.step_one().unwrap();
+    }
+    s.drive_pad(PortId::A, 6, Drive::Low).unwrap();
+    s.step_one().unwrap();
+    assert_eq!(s.bus.access(0x40000410, 2, None).unwrap() & 2, 0);
+    s.drive_pad(PortId::A, 6, Drive::High).unwrap();
+    for _ in 0..2 {
+        s.step_one().unwrap();
+    }
+    s.drive_pad(PortId::A, 6, Drive::High).unwrap();
+    let mut replay = System::from_state(&s.save_state().unwrap()).unwrap();
+    for _ in 0..16 {
+        s.step_one().unwrap();
+    }
+    replay.run_until(s.now).unwrap();
+    assert_eq!(s, replay);
+    assert_eq!(s.bus.access(0x40000434, 2, None).unwrap(), 8);
+}
+
+// CH32X035 RM §§12.4.1, 12.4.3. Six samples at fDTS/2 with CKD=4.
+#[test]
+fn divided_etr_filter() {
+    let mut s = System::default();
+    s.bus.access(0x4002101c, 4, Some(1)).unwrap();
+    s.bus.access(0x40000008, 2, Some(0x4400)).unwrap();
+    s.bus.access(0x40000000, 2, Some(0x201)).unwrap();
+    s.drive_pad(PortId::A, 19, Drive::High).unwrap();
+    s.bus.cycles = 47;
+    assert_eq!(s.bus.access(0x40000024, 2, None).unwrap(), 0);
+    s.bus.cycles = 48;
+    assert_eq!(s.bus.access(0x40000024, 2, None).unwrap(), 1);
+}
