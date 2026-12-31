@@ -36,11 +36,18 @@ fn freertos_queue_timer_and_chunking() {
     assert!(!chunked.is_halted(), "{:?}", chunked.halt_reason());
     assert_eq!(chunked.drain_uart_tx(0), output);
     assert_eq!(chunked.snapshot(), snapshot);
-    const KNOWN: &[KnownBuild<'_>] = &[KnownBuild {
-        fingerprint: "813e66bb50ac3ecb",
-        toolchain: "arm-none-eabi-gcc 16.2.0 (Arch Linux)",
-        values: &[("sleep_ff_ticks", 158_935), ("last_frame", 98_587)],
-    }];
+    const KNOWN: &[KnownBuild<'_>] = &[
+        KnownBuild {
+            fingerprint: "813e66bb50ac3ecb",
+            toolchain: "arm-none-eabi-gcc 16.2.0 (Arch Linux)",
+            values: &[("sleep_ff_ticks", 158_935), ("last_frame", 98_587)],
+        },
+        KnownBuild {
+            fingerprint: "6483c74c2311aa0f",
+            toolchain: "arm-none-eabi-gcc 14.2.1 (ubuntu-26.04 15:14.2.rel1-1)",
+            values: &[("sleep_ff_ticks", 158_971), ("last_frame", 98_560)],
+        },
+    ];
     check(
         "g071 freertos",
         elf,

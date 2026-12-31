@@ -44,6 +44,21 @@ const KNOWN_BUILDS: &[KnownBuild<'_>] = &[
             ("rtos_16", 2_040_040),
         ],
     },
+    KnownBuild {
+        fingerprint: "4ca27091c9b1ba00",
+        toolchain: "arm-none-eabi-gcc 14.2.1 (ubuntu-26.04 15:14.2.rel1-1)",
+        values: &[
+            ("done", 2_166_428),
+            ("rtos_3", 414_679),
+            ("rtos_4", 539_993),
+            ("rtos_6", 789_679),
+            ("rtos_7", 914_754),
+            ("rtos_8", 1_039_993),
+            ("rtos_9", 1_164_679),
+            ("rtos_12", 1_540_051),
+            ("rtos_16", 2_039_987),
+        ],
+    },
 ];
 static FIRMWARE: OnceLock<Option<Vec<u8>>> = OnceLock::new();
 

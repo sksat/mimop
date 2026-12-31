@@ -44,6 +44,20 @@ const KNOWN: &[KnownBuild<'_>] = &[
             ("idle_at_done", 31),
         ],
     },
+    KnownBuild {
+        fingerprint: "f9d1473652040394",
+        toolchain: "arm-none-eabi-gcc 14.2.1 (ubuntu-26.04 15:14.2.rel1-1)",
+        values: &[
+            ("tx_first", 28_007),
+            ("tx_last", 364_464),
+            ("done", 363_202),
+            ("first_systick_entry", 34_005),
+            ("first_rx_entry", 50_001),
+            ("reg_iters_0", 17),
+            ("reg_iters_1", 36),
+            ("idle_at_done", 31),
+        ],
+    },
 ];
 // Word offsets must match struct markers in firmware-freertos/markers.h.
 mod word {

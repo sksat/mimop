@@ -39,6 +39,19 @@ const KNOWN_BUILDS: &[KnownBuild<'_>] = &[
             ("wake", 2_731_057),
         ],
     },
+    KnownBuild {
+        fingerprint: "e5fde080f644fbb7",
+        toolchain: "arm-none-eabi-gcc 14.2.1 (ubuntu-26.04 15:14.2.rel1-1)",
+        values: &[
+            ("timer_1", 3_313_139),
+            ("timer_2", 3_813_139),
+            ("timer_3", 4_313_135),
+            ("timerawl_done", 33_961),
+            ("rtos_done", 33),
+            ("done", 4_245_248),
+            ("wake", 2_731_007),
+        ],
+    },
 ];
 static FIRMWARE: OnceLock<Option<Vec<u8>>> = OnceLock::new();
 fn firmware() -> Option<&'static Vec<u8>> {
@@ -357,18 +370,16 @@ fn freertos_smp_demo() {
         "idle hooks ran on both cores"
     );
     assert!(fast.words[10] + fast.words[11] > 0, "passive idle hook ran");
-    assert_eq!(fast.words[12], 4);
+    let samples: Vec<_> = slow.tick_samples.iter().map(|&(_, t)| t).collect();
+    // FreeRTOS skips the hook for a tick that arrives while the scheduler is suspended.
+    // Tick 3 falls into the start-up output, where the compiler decides whether it does.
+    let hooked = samples.strip_prefix(&[3]).unwrap_or(&samples);
+    assert_eq!(hooked, [10, 20, 30]);
+    assert_eq!(fast.words[12] as usize, samples.len());
     assert!(
         slow.tick_samples
             .windows(2)
             .all(|pair| pair[0].0 < pair[1].0)
-    );
-    assert_eq!(
-        slow.tick_samples
-            .iter()
-            .map(|&(_, t)| t)
-            .collect::<Vec<_>>(),
-        [3, 10, 20, 30]
     );
     for &(physical, rtos) in &slow.tick_samples {
         assert!(

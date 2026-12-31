@@ -41,6 +41,21 @@ const KNOWN_BUILDS: &[KnownBuild<'_>] = &[
             ("done_rtos_tick", 24),
         ],
     },
+    KnownBuild {
+        fingerprint: "148ba703db43d68e",
+        toolchain: "arm-none-eabi-gcc 14.2.1 (ubuntu-26.04 15:14.2.rel1-1)",
+        values: &[
+            ("done", 3_956_173),
+            ("systick_phase", 193_894),
+            ("first_systick_edge", 343_894),
+            ("timer0_entry", 421_500),
+            ("wfi_first_wake", 1_321_500),
+            ("wfi_second_wake", 1_393_894),
+            ("fp_iters_0", 1_031),
+            ("fp_iters_1", 1_243),
+            ("done_rtos_tick", 24),
+        ],
+    },
 ];
 // Word offsets and lengths must match struct markers in markers.h.
 mod marker {

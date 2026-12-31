@@ -36,6 +36,18 @@ const KNOWN: &[KnownBuild<'_>] = &[
             ("idle_at_done", 31),
         ],
     },
+    KnownBuild {
+        fingerprint: "bee6f7e4afb0beb0",
+        toolchain: "arm-none-eabi-gcc 14.2.1 (ubuntu-26.04 15:14.2.rel1-1)",
+        values: &[
+            ("done", 690_899),
+            ("first_systick_entry", 51_259),
+            ("first_rx_entry", 100_001),
+            ("fp_iters_0", 24),
+            ("fp_iters_1", 41),
+            ("idle_at_done", 31),
+        ],
+    },
 ];
 
 include!("../../nucleo-f411re/tests/common/freertos.rs");
