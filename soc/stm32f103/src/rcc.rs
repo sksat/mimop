@@ -145,6 +145,11 @@ pub struct Rcc {
 }
 
 impl Rcc {
+    // Oscillator restart has zero virtual latency.
+    pub(crate) fn wake(&mut self) {
+        self.regs[0] = (self.regs[0] & !0x030b0000) | 3;
+        self.regs[1] &= !15;
+    }
     pub fn new(hse_hz: Option<u32>) -> Self {
         Self {
             regs: [0x83, 0, 0, 0, 0, 0x14, 0, 0, 0, 0x0c00_0000],

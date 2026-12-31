@@ -6,6 +6,7 @@ use mimop_cortex_m::v7m::V7mChip;
 pub struct Stm32f103;
 
 impl V7mChip for Stm32f103 {
+    const SUPPORTS_DEEP_SLEEP: bool = true;
     type Profile = mimop_cortex_m::v7m::CortexM3;
     type Irqs = crate::nvic::Stm32f103Irqs;
     type Core = mimop_cortex_m::v7m::scs::CortexM3r1p1Scs;

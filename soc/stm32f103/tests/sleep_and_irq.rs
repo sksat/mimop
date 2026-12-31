@@ -103,7 +103,7 @@ fn wfe_primask_requires_sevonpend_event_for_masked_irq() {
 }
 
 #[test]
-fn sleeponexit_with_sleepdeep_halts() {
+fn sleeponexit_with_sleepdeep_stops() {
     let mut s = machine(&[0xe7fe]);
     s.cpu_write32(0xe000_ed10, (1 << 1) | (1 << 2)).unwrap();
     s.cpu_write32(0xe000_e014, 3).unwrap();
@@ -113,11 +113,7 @@ fn sleeponexit_with_sleepdeep_halts() {
             break;
         }
     }
-    assert!(
-        s.halt_reason()
-            .unwrap()
-            .contains("unsupported: SLEEPDEEP (Stop/Standby)")
-    );
+    assert!(s.is_sleeping());
 }
 
 #[test]
@@ -153,12 +149,9 @@ fn sleeponexit_and_sleepdeep() {
     assert!(s.is_sleeping());
     let mut deep = machine(&[0xbf30]);
     deep.cpu_write32(0xe000_ed10, 1 << 2).unwrap();
-    assert!(!deep.step_one());
-    assert!(
-        deep.halt_reason()
-            .unwrap()
-            .contains("unsupported: SLEEPDEEP (Stop/Standby)")
-    );
+    assert!(deep.step_one());
+    deep.run_until(Tick(1000000));
+    assert!(deep.is_sleeping());
 }
 
 fn rx_machine() -> Stm32f103System {
@@ -241,4 +234,30 @@ fn pending_irq_survives_quiet_steps_until_cpsie() {
     }
     assert!(s.step_one());
     assert_eq!(s.snapshot().scs.icsr & 0x1ff, 22);
+}
+#[test]
+fn standby_pin_reboots_and_flags_clear() {
+    let mut s = machine(&[0xbf30, 0xe7fe]);
+    for (a, v) in [
+        (0xe000ed10, 4),
+        (0x4002101c, 1 << 28),
+        (0x40007000, 2),
+        (0x40007004, 256),
+        (0x20000000, 42),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.bus_mut().gpio_mut(PortId::A).set_external(0, Some(false));
+    s.run_until(Tick(10000));
+    assert!(s.is_sleeping());
+    let mut fork = s.fork().unwrap();
+    for m in [&mut s, &mut fork] {
+        m.bus_mut().gpio_mut(PortId::A).set_external(0, Some(true));
+        assert!(m.step_one());
+        assert_eq!(m.cpu_read32(0x20000000), Ok(0));
+        m.cpu_write32(0x4002101c, 1 << 28).unwrap();
+        assert_eq!(m.cpu_read32(0x40007004), Ok(3));
+        m.cpu_write32(0x40007000, 12).unwrap();
+        assert_eq!(m.cpu_read32(0x40007004), Ok(0));
+    }
 }

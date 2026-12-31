@@ -147,6 +147,7 @@ pub struct Stm32f103Bus {
     pin_tx: [[Vec<usart::TxFrame>; 16]; 5],
     dbg: Dbgmcu,
     afio: Afio,
+    pub(crate) stopped: bool,
     pwr: Pwr,
     exti: Exti,
     #[serde(rename = "unsupported")]
@@ -259,6 +260,7 @@ impl Stm32f103Bus {
             pin_tx: Default::default(),
             dbg: Dbgmcu::new(),
             afio: Afio::new(),
+            stopped: false,
             pwr: Pwr::default(),
             exti: Exti::new(),
             now: Tick(0),
@@ -283,7 +285,11 @@ impl Stm32f103Bus {
         fresh.inherit_usb(self);
         fresh.rcc.inherit(&self.rcc, cause);
         std::mem::swap(&mut fresh.dbg, &mut self.dbg);
-        fresh.sram = std::mem::take(&mut self.sram);
+        if self.standby() {
+            fresh.pwr.standby_reset(&self.pwr);
+        } else {
+            fresh.sram = std::mem::take(&mut self.sram);
+        }
         fresh.flash = std::mem::take(&mut self.flash);
         fresh.pin_tx = std::mem::take(&mut self.pin_tx);
         fresh.pad_edges = self.pad_edges.take();
@@ -433,6 +439,13 @@ impl Stm32f103Bus {
     }
 
     fn refresh_event_cache(&self) -> Option<Tick> {
+        if self.stopped {
+            let due =
+                mimop_stm32_common::power::deadline(self.rtc.clock.next, self.iwdg.deadline());
+            self.next_event.set(due);
+            self.events_dirty.set(false);
+            return due;
+        }
         if self.timers_dirty.replace(false) {
             self.timer_due.set(self.timer_deadline());
         }
@@ -462,6 +475,59 @@ impl Stm32f103Bus {
         next
     }
 
+    pub(crate) fn standby(&self) -> bool {
+        self.stopped && self.pwr.read(0) & 2 != 0
+    }
+    pub(crate) fn enter_stop(&mut self) -> Result<(), &'static str> {
+        if self.flash_if.deadline().is_some() {
+            return Err("STM32F103 SLEEPDEEP during FLASH_SR.BSY");
+        }
+        if self.devices.events.next().is_some() || self.usb.due.is_some() {
+            return Err("STM32F103 SLEEPDEEP with active SPI/I2C or USB transfer");
+        }
+        self.sync(self.now);
+        self.sync_rtc();
+        self.stopped = true;
+        self.bind_rtc();
+        self.sync_watchdogs(self.now);
+        Ok(())
+    }
+    pub(crate) fn advance_stop(&mut self, now: Tick) -> bool {
+        let dt = now.0 - self.now.0;
+        self.now = now;
+        for u in &mut self.usart {
+            u.skip_gated_interval(now);
+        }
+        for t in &mut self.tim {
+            t.resume_clock(now);
+        }
+        for a in &mut self.adc {
+            a.freeze(dt);
+        }
+        if let Some(due) = &mut self.dma_due {
+            due.0 = due.0.saturating_add(dt);
+        }
+        if self.rtc.clock.next.is_some_and(|t| t <= now) {
+            self.sync_rtc();
+        }
+        if self.rtc.compare() {
+            self.pwr.wake();
+        }
+        if self.iwdg.deadline().is_some_and(|t| t <= now.0) {
+            self.sync_watchdogs(now);
+        }
+        self.pwr.read(4) & 1 != 0
+    }
+    pub(crate) fn resume_stop(&mut self) {
+        self.sync_rtc();
+        self.stopped = false;
+        self.rcc.wake();
+        self.bind_rtc();
+        self.sync_watchdogs(self.now);
+        self.invalidate_timers();
+        self.usart_rtc_events.invalidate_all();
+        self.refresh_rcc();
+    }
     pub fn now(&self) -> Tick {
         self.now
     }
@@ -671,6 +737,9 @@ impl Stm32f103Bus {
     fn sample_port(&mut self, i: usize, before: PadState, mode_change: bool) {
         let levels = self.gpio[i].pad_levels();
         let changed = self.levels[i] ^ levels;
+        if i == PortId::A.index() && changed & levels & 1 != 0 && self.pwr.read(4) & 256 != 0 {
+            self.pwr.wake();
+        }
         self.levels[i] = levels;
         if mode_change || changed != 0 {
             self.capture_inputs(i, (!mode_change).then_some(changed), false);
@@ -905,8 +974,8 @@ impl Stm32f103Bus {
         const DBG_WWDG_STOP: u32 = 1 << 9;
         let freeze_i =
             self.debug_hold && self.dbg.read(crate::dbgmcu::reg::CR) & DBG_IWDG_STOP != 0;
-        let freeze_w =
-            self.debug_hold && self.dbg.read(crate::dbgmcu::reg::CR) & DBG_WWDG_STOP != 0;
+        let freeze_w = self.stopped
+            || self.debug_hold && self.dbg.read(crate::dbgmcu::reg::CR) & DBG_WWDG_STOP != 0;
 
         let pclk = if !freeze_w && self.wwdg_enabled() {
             self.rcc.clocks().pclk1_hz

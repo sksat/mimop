@@ -1,5 +1,4 @@
 //! RM0008 §5.4. VDD stays above every PVD threshold (PVDO=0).
-//! Without Stop or Standby entry there is no source of WUF or SBF.
 use crate::merge;
 
 pub mod reg {
@@ -14,6 +13,12 @@ pub struct Pwr {
 }
 
 impl Pwr {
+    pub(crate) fn wake(&mut self) {
+        self.csr |= 1;
+    }
+    pub(crate) fn standby_reset(&mut self, old: &Self) {
+        self.csr = 2 | (old.csr & 1);
+    }
     pub fn writable_mask(offset: u32) -> u32 {
         match offset {
             reg::CR => 0x1ff,
@@ -51,7 +56,6 @@ mod tests {
 
     #[test]
     fn wake_and_standby_clear_commands_are_independent() {
-        // Seed both flags because deep sleep cannot raise them in this model.
         let mut pwr = Pwr { cr: 0, csr: 0x103 };
         pwr.write(reg::CR, 0x10c, 0xff00);
         assert_eq!(pwr.read(reg::CSR), 0x103);

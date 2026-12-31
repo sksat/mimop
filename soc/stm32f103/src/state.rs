@@ -6,7 +6,7 @@ use mimop::{
     time::Tick,
 };
 
-pub const STM32F103_STATE_SCHEMA_VERSION: u32 = 16;
+pub const STM32F103_STATE_SCHEMA_VERSION: u32 = 17;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32f103State {
@@ -27,6 +27,9 @@ pub struct Stm32f103State {
 impl mimop::state::RestoreState for Stm32f103State {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         self.bus.validate_restored()?;
+        if self.bus.stopped && (self.sleep.kind.is_none() || self.scs.scr() & 4 == 0) {
+            return Err(mimop::state::StateError::InvalidState("F103 Stop".into()));
+        }
         mimop_cortex_m::v7m::system::validate_nvic(&self.scs)?;
         mimop_cortex_m::v7m::system::validate_monitor(&self.cpu)
     }

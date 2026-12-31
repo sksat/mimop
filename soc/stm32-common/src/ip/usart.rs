@@ -299,6 +299,27 @@ impl Usart {
         self.start_rx(now);
     }
 
+    /// Pause frames in flight and drop starts missed while the receiver has no clock.
+    pub fn skip_gated_interval(&mut self, now: Tick) {
+        if now < self.now {
+            return;
+        }
+        let dt = now.0 - self.now.0;
+        for end in [
+            self.shift.as_mut().map(|s| &mut s.end),
+            self.rx_shift.as_mut().map(|s| &mut s.end),
+            self.idle_due.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            end.0 = end.0.saturating_add(dt);
+        }
+        while self.rx.front().is_some_and(|r| r.at <= now) {
+            self.rx.pop_front();
+        }
+        self.now = now;
+    }
     /// First due wire event.
     pub fn next_event(&self) -> Option<Tick> {
         [

@@ -91,6 +91,13 @@ pub struct Adc {
 }
 type Status = Result<(), &'static str>;
 impl Adc {
+    pub(crate) fn freeze(&mut self, dt: u64) {
+        if self.paused.is_none()
+            && let Some(t) = &mut self.due
+        {
+            t.0 = t.0.saturating_add(dt);
+        }
+    }
     pub fn new(second: bool) -> Self {
         let mut adc = Self {
             second,

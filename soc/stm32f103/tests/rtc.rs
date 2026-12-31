@@ -71,3 +71,36 @@ fn backup_protection_tamper_and_reset() {
     s.cpu_write32(R + 32, 65536).unwrap();
     assert_eq!(s.cpu_read32(B + 4), Ok(0));
 }
+
+#[test]
+fn standby_alarm_needs_no_nvic() {
+    let mut s = common::program(&[0xbf30, 0xe7fe]);
+    for (a, v) in [
+        (0xe000ed10, 4),
+        (R + 28, 3 << 27),
+        (0x40007000, 258),
+        (R + 36, 1),
+        (R + 32, 0x8200),
+        (B + 4, 42),
+        (T + 4, 16),
+        (T, 2),
+        (T + 12, 3),
+        (T + 32, 0),
+        (T + 36, 2),
+        (T + 4, 0),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(601));
+    assert!(s.is_sleeping());
+    let mut replay = s.fork().unwrap();
+    s.run_until(Tick(2201));
+    for _ in 601..2201 {
+        assert!(replay.step_one());
+    }
+    for m in [&mut s, &mut replay] {
+        m.cpu_write32(R + 28, 3 << 27).unwrap();
+        assert_eq!(m.cpu_read32(B + 4), Ok(42));
+        assert_eq!(m.cpu_read32(0x40007004), Ok(3));
+    }
+}

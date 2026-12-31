@@ -58,7 +58,7 @@ impl Backup {
         self.flags &= 7;
         self.sync = 2;
     }
-    fn compare(&self) -> bool {
+    pub(super) fn compare(&self) -> bool {
         self.enable & 2 != 0 && self.count == self.alarm
     }
     pub(super) fn irqs(&self) -> [bool; 2] {
@@ -232,7 +232,9 @@ impl Stm32f103Bus {
         let (hz, div) = match bd & 0x18300 {
             0x8100 if bd & 2 != 0 => (32768, 1),
             0x8200 if self.rcc.read(CSR) & 2 != 0 => (40000, 1),
-            0x8300 if self.rcc.read(CR) & (1 << 17) != 0 => (self.rcc.hse.unwrap_or(0), 128),
+            0x8300 if !self.stopped && self.rcc.read(CR) & (1 << 17) != 0 => {
+                (self.rcc.hse.unwrap_or(0), 128)
+            }
             _ => (0, 1),
         };
         self.rtc.clock.bind(hz, self.rcc.clocks().hclk_hz, div);

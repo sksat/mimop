@@ -557,6 +557,18 @@ impl Stm32f103System {
     }
 
     fn service_boundary(&mut self) {
+        if self.bus.stopped {
+            self.scs.skip_dwt_ticks(self.tick.0 - self.bus.now().0);
+            let wake = self.bus.advance_stop(self.tick);
+            if self.bus.standby() {
+                if let Some(cause) = mimop_stm32_common::power::reset(self.bus.iwdg.expired, wake)
+                    && let Err(e) = self.system_reset(cause)
+                {
+                    self.halt = Some(e);
+                }
+                return;
+            }
+        }
         // Tails consume deadlines through the current tick. A masked pending
         // exception still needs arbitration after a register-only CPSIE.
         self.bus.set_now(self.tick);
@@ -566,7 +578,14 @@ impl Stm32f103System {
         self.sample_irq_lines();
         self.sleep.observe_pending(&self.scs);
         self.boundary_dirty = self.scs.any_pending();
-        if !self.sleep.wake(&self.cpu, &self.scs) || !self.boundary_dirty {
+        if !self.sleep.wake(&self.cpu, &self.scs) {
+            return;
+        }
+        if self.bus.stopped {
+            self.bus.resume_stop();
+            self.scs.resume_systick(self.tick.0);
+        }
+        if !self.boundary_dirty {
             return;
         }
         if let Some(n) = exception::choose(&self.cpu, &self.scs) {
@@ -737,6 +756,21 @@ impl Stm32f103System {
                 if let Err(error) = self.system_reset(mimop_stm32_common::ip::ResetCause::Software)
                 {
                     self.halt = Some(error);
+                }
+            }
+        }
+        if self.sleep.kind.is_some() && self.scs.scr() & 4 != 0 && self.halt.is_none() {
+            self.bus.set_now(self.tick);
+            self.scs.consume_systick(self.tick.0);
+            self.sample_irq_lines();
+            self.sleep.observe_pending(&self.scs);
+            if !self.sleep.wake(&self.cpu, &self.scs) {
+                match self.bus.enter_stop() {
+                    Ok(()) => self.scs.pause_systick(self.tick.0),
+                    Err(e) => {
+                        self.sleep.kind = None;
+                        self.halt = Some(e.into());
+                    }
                 }
             }
         }
