@@ -7373,7 +7373,14 @@ proptest! {
             }
             assert!(fast.in_deep_sleep());
             assert_same(&slow, &fast, "sleep");
+            // The counters are not part of the state.
+            #[cfg(feature = "profile")]
+            let profile = std::mem::take(&mut fast.profile);
             fast = fast.fork().unwrap();
+            #[cfg(feature = "profile")]
+            {
+                fast.profile = profile;
+            }
         }
         assert_eq!(fast.periph.timer.debug_read(fast.current_tick, 0x28), 0);
     }
