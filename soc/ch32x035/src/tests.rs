@@ -1392,3 +1392,38 @@ fn usart_clock_and_half_stops() {
         );
     }
 }
+
+// CH32X035 RM §§14.2, 14.10.1, 14.10.4–6.
+#[test]
+fn usart_flow_and_break() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.drive_pad(PortId::C, 16, Drive::High).unwrap();
+    s.drive_pad(PortId::B, 11, Drive::High).unwrap();
+    for (a, v) in [
+        (0x40021018, 0x4019),
+        (0x40010c04, 0x44444b44),
+        (0x4001101c, 0x444444b4),
+        (0x40013808, 16),
+        (0x40013810, 0x4040),
+        (0x40013814, 0x700),
+        (0x4001380c, 0x200c),
+        (0x40013804, 0x33),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    for _ in 0..200 {
+        s.step_one().unwrap();
+    }
+    assert_eq!(s.bus.access(0x40013800, 2, None).unwrap() & 128, 0);
+    s.drive_pad(PortId::C, 16, Drive::Low).unwrap();
+    assert_eq!(s.bus.access(0x40013800, 2, None).unwrap() & 640, 640);
+    s.drive_pad(PortId::B, 11, Drive::Low).unwrap();
+    for _ in 0..164 {
+        s.step_one().unwrap();
+    }
+    assert_ne!(s.bus.access(0x40013800, 2, None).unwrap() & 256, 0);
+    assert!(s.pad(PortId::C, 17).unwrap().high);
+    s.bus.access(0x40013804, 2, None).unwrap();
+    assert!(!s.pad(PortId::C, 17).unwrap().high);
+}

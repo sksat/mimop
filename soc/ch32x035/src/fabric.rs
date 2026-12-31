@@ -271,7 +271,11 @@ impl Fabric {
             if !self.clocked(i) || !(matches!(n, 2 | 4) || n == 1 && a - usart::BASE[i] == 4) {
                 return Err(format!("USART{} clock or width {n}", i + 1));
             }
-            return self.serial[i].access(self.cycles, a - usart::BASE[i], w);
+            let value = self.serial[i].access(self.cycles, a - usart::BASE[i], w)?;
+            if w.is_none() && a == usart::BASE[i] + 4 && self.serial[i].rts() {
+                self.resolve()?;
+            }
+            return Ok(value);
         }
         let reg = match a {
             0x40002c00..=0x400033ff if matches!(n, 2 | 4) => return self.watchdog(a, w),

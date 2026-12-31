@@ -195,7 +195,9 @@ impl Fabric {
         if tripped {
             return self.resolve();
         }
-        self.sample_inputs();
+        if self.sample_inputs() {
+            return self.resolve();
+        }
         self.links();
         Ok(())
     }

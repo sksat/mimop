@@ -150,3 +150,7 @@ path = "i2c_slave.rs"
 [[bin]]
 name = "uart_half"
 path = "uart_half.rs"
+
+[[bin]]
+name = "uart_flow"
+path = "uart_flow.rs"

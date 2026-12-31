@@ -1,5 +1,13 @@
 //! USART, RM §§14.2–14.3 and 14.10. Deadlines are absolute HCLK cycles.
 use super::*;
+const CTS: u32 = 512;
+const LBD: u32 = 256;
+const CTSE: u32 = 512;
+const RTSE: u32 = 256;
+const LIN: u32 = 16384;
+const SBK: u32 = 1;
+const RWU: u32 = 2;
+const WAKE: u32 = 2048;
 const CLKEN: u32 = 2048;
 const CPOL: u32 = 1024;
 const CPHA: u32 = 512;
@@ -27,7 +35,7 @@ const RXNEIE: u32 = 32;
 const IRQ_MASK: u32 = TXE | TC | RXNE | IDLE;
 const PE: u32 = 1;
 const FORMAT: u32 = 0x1600;
-const CONTROL: u32 = FORMAT | 256 | UE | TE | RE | IRQ_MASK;
+const CONTROL: u32 = SBK | RWU | WAKE | FORMAT | 256 | UE | TE | RE | IRQ_MASK;
 pub(super) const BASE: [u32; 4] = [0x40013800, 0x40004400, 0x40004800, 0x40004c00];
 const IRQ: [u8; 4] = [32, 39, 42, 43];
 
@@ -57,6 +65,9 @@ pub(super) struct Usart {
     last_high: bool,
     half: bool,
     sampled: u16,
+    cts: Option<bool>,
+    low_due: Option<u64>,
+    break_end: Option<u64>,
 }
 
 impl Default for Usart {
@@ -78,11 +89,17 @@ impl Default for Usart {
             last_high: false,
             half: false,
             sampled: 0,
+            cts: None,
+            low_due: None,
+            break_end: None,
         }
     }
 }
 
 impl Usart {
+    pub(super) fn rts(&self) -> bool {
+        self.ctl3 & RTSE != 0
+    }
     fn format(&self) -> Format {
         let parity = self.ctl & 1024 != 0;
         Format {
@@ -104,16 +121,18 @@ impl Usart {
     pub(super) fn valid(&self, cycles: u64, clock: bool) -> bool {
         let now = self.paused.unwrap_or(cycles);
         if now > cycles
-            || self.paused.is_some() != (!clock && (self.tx.is_some() || self.preamble.is_some()))
+            || self.paused.is_some()
+                != (!clock
+                    && (self.tx.is_some() || self.preamble.is_some() || self.break_end.is_some()))
         {
             return false;
         }
 
         self.ctl & !CONTROL == 0
-            && self.ctl2 & !0x3f00 == 0
-            && self.ctl3 & !(EIE | DMAT | DMAR | HDSEL) == 0
+            && self.ctl2 & !0x7f6f == 0
+            && self.ctl3 & !(EIE | DMAT | DMAR | HDSEL | 0x700) == 0
             && (self.baud == 0 || (16..=65535).contains(&self.baud))
-            && (self.status | self.seen) & !(IRQ_MASK | PE | FE | ORE) == 0
+            && (self.status | self.seen) & !(IRQ_MASK | PE | FE | ORE | CTS | LBD) == 0
             && self.tdr.is_none() == (self.status & TXE != 0)
             && self.tx.iter().chain(&self.rx).all(|f| {
                 f.bit < self.format().len()
@@ -132,11 +151,14 @@ impl Usart {
                 if let Some(f) = &mut self.tx {
                     f.next += elapsed
                 }
+                if let Some(t) = &mut self.break_end {
+                    *t += elapsed;
+                }
                 if let Some(t) = &mut self.preamble {
                     *t += elapsed
                 }
             }
-        } else if self.tx.is_some() || self.preamble.is_some() {
+        } else if self.tx.is_some() || self.preamble.is_some() || self.break_end.is_some() {
             self.paused.get_or_insert(cycles);
         }
     }
@@ -149,6 +171,8 @@ impl Usart {
             .iter()
             .chain(&self.rx)
             .map(|f| f.next)
+            .chain(self.break_end)
+            .chain(self.low_due)
             .chain(self.idle)
             .chain(self.preamble)
             .min()
@@ -157,13 +181,29 @@ impl Usart {
 
     fn irq(&self) -> bool {
         self.ctl & UE != 0
-            && (self.status & self.ctl & IRQ_MASK != 0
+            && (self.status & CTS != 0 && self.ctl3 & 1024 != 0
+                || self.status & LBD != 0 && self.ctl2 & 64 != 0
+                || self.status & self.ctl & IRQ_MASK != 0
                 || self.status & PE != 0 && self.ctl & 256 != 0
                 || self.status & ORE != 0 && self.ctl & RXNEIE != 0
                 || self.status & (ORE | FE) != 0 && self.ctl3 & EIE != 0)
     }
 
     fn start(&mut self, now: u64) {
+        if self.break_end.is_some() || self.ctl3 & CTSE != 0 && self.cts == Some(true) {
+            return;
+        }
+        if self.ctl & SBK != 0
+            && self.ctl & (UE | TE) == UE | TE
+            && self.tx.is_none()
+            && self.preamble.is_none()
+            && self.baud >= 16
+        {
+            self.break_end =
+                Some(now + (u64::from(self.format().stop()) + 1) * u64::from(self.baud));
+            self.status &= !TC;
+            return;
+        }
         if self.tx.is_none()
             && self.preamble.is_none()
             && self.ctl & (UE | TE) == UE | TE
@@ -195,6 +235,9 @@ impl Usart {
         Some((self.ctl2 & CPOL != 0) ^ pulse)
     }
     fn output(&self) -> Option<bool> {
+        if self.break_end.is_some() {
+            return Some(false);
+        }
         if let Some(f) = &self.tx {
             Some(f.bit >= self.format().stop() || (f.data << 1) & (1 << f.bit) != 0)
         } else {
@@ -207,6 +250,13 @@ impl Usart {
             && self.ctl & (UE | RE) == UE | RE
             && self.baud >= 16
         {
+            if high {
+                self.low_due = None;
+            }
+            if self.ctl2 & LIN != 0 && self.last_high && !high {
+                self.low_due =
+                    Some(now + u64::from(self.baud) * (10 + u64::from(self.ctl2 & 32 != 0)));
+            }
             if self.ctl2 & CLKEN == 0 && self.last_high && !high && self.rx.is_none() {
                 let period = self.baud as u64;
                 self.idle = None;
@@ -222,21 +272,38 @@ impl Usart {
             self.rx = None;
             self.idle = None;
             self.last_high = false;
+            self.low_due = None;
         }
     }
 
     fn event(&mut self, now: u64) -> bool {
         let fmt = self.format();
+        if self.low_due == Some(now) {
+            self.low_due = None;
+            self.status |= LBD;
+        }
+        if self.break_end == Some(now) {
+            self.ctl &= !SBK;
+            self.break_end = None;
+            self.preamble =
+                Some(now + (u64::from(fmt.stop_halves) * u64::from(self.baud)).div_ceil(2));
+            return true;
+        }
         if self.preamble == Some(now) {
             self.preamble = None;
             self.start(now);
-            if self.tx.is_none() {
+            if self.tx.is_none() && self.break_end.is_none() {
                 self.status |= TC
             }
             return true;
         }
         if self.idle == Some(now) {
-            self.status |= IDLE;
+            if self.ctl & WAKE == 0 {
+                self.ctl &= !RWU;
+            }
+            if self.ctl & RWU == 0 {
+                self.status |= IDLE;
+            }
             self.idle = None
         }
         if let Some(f) = &mut self.rx
@@ -245,17 +312,25 @@ impl Usart {
             if f.bit == 0 && self.last_high {
                 self.rx = None
             } else if f.bit == fmt.stop() {
-                if !self.last_high {
-                    self.status |= FE
+                if self.ctl & (RWU | WAKE) == RWU | WAKE
+                    && f.data & (1 << (fmt.data - 1)) != 0
+                    && u32::from(f.data) & 15 == self.ctl2 & 15
+                {
+                    self.ctl &= !RWU;
                 }
-                if self.status & RXNE != 0 {
-                    self.status |= ORE
-                } else {
-                    if fmt.encode(f.data) != f.data {
-                        self.status |= PE;
+                if self.ctl & RWU == 0 {
+                    if !self.last_high {
+                        self.status |= FE
                     }
-                    self.rdr = f.data & ((1 << fmt.data) - 1);
-                    self.status |= RXNE
+                    if self.status & RXNE != 0 {
+                        self.status |= ORE
+                    } else {
+                        if fmt.encode(f.data) != f.data {
+                            self.status |= PE;
+                        }
+                        self.rdr = f.data & ((1 << fmt.data) - 1);
+                        self.status |= RXNE
+                    }
                 }
                 self.idle = Some(now + fmt.duration(f.period));
                 self.rx = None;
@@ -314,7 +389,7 @@ impl Usart {
             if f.bit + 1 == fmt.len() {
                 self.tx = None;
                 self.start(now);
-                if self.tx.is_none() && self.tdr.is_none() {
+                if self.tx.is_none() && self.tdr.is_none() && self.break_end.is_none() {
                     self.status |= TC
                 }
             } else {
@@ -327,7 +402,7 @@ impl Usart {
             }
             return true;
         }
-        false
+        self.ctl3 & RTSE != 0
     }
 
     pub(super) fn access(&mut self, now: u64, a: u32, w: Option<u32>) -> Result<u32, String> {
@@ -344,7 +419,7 @@ impl Usart {
                 if w.is_none() {
                     self.seen = self.status
                 } else {
-                    self.status &= v | !(TC | RXNE)
+                    self.status &= v | !(TC | RXNE | CTS | LBD)
                 }
                 return Ok(self.status);
             }
@@ -362,7 +437,8 @@ impl Usart {
             BRR if v == 0 || (16..=65535).contains(&v) => &mut self.baud,
             CTLR1 if v & !CONTROL == 0 => &mut self.ctl,
             CTLR2
-                if v & !0x3f00 == 0
+                if v & !0x7f6f == 0
+                    && (v & LIN == 0 || v & CLKEN == 0 && self.ctl3 & HDSEL == 0)
                     && (w.is_none()
                         || (self.ctl3 & HDSEL == 0 || v & CLKEN == 0)
                             && (self.ctl & (TE | RE) == 0 || (v ^ self.ctl2) & 0x700 == 0)) =>
@@ -370,8 +446,8 @@ impl Usart {
                 &mut self.ctl2
             }
             CTLR3
-                if v & !(EIE | DMAT | DMAR | HDSEL) == 0
-                    && (v & HDSEL == 0 || self.ctl2 & CLKEN == 0) =>
+                if v & !(EIE | DMAT | DMAR | HDSEL | 0x700) == 0
+                    && (v & HDSEL == 0 || self.ctl2 & (CLKEN | LIN) == 0) =>
             {
                 &mut self.ctl3
             }
@@ -432,6 +508,32 @@ impl Fabric {
         }
     }
 
+    fn flow_pads(&self, i: usize) -> (usize, usize) {
+        match i {
+            0 => [(64, 65), (64, 65), (9, 8), (13, 14)][(self.pcfr >> 5 & 3) as usize],
+            1 => [
+                (0, 1),
+                (1, 2),
+                (17, 21),
+                (50, 51),
+                (17, 51),
+                (17, 51),
+                (17, 51),
+                (17, 51),
+            ][(self.pcfr >> 7 & 7) as usize],
+            2 => [(30, 31), (30, 31), (3, 4), (42, 43)][(self.pcfr >> 10 & 3) as usize],
+            _ => [
+                (39, 8),
+                (7, 45),
+                (39, 8),
+                (14, 13),
+                (5, 6),
+                (39, 8),
+                (5, 6),
+                (39, 8),
+            ][(self.pcfr >> 12 & 7) as usize],
+        }
+    }
     fn ck_pad(&self, i: usize) -> usize {
         match i {
             0 => [33, 33, 29, 36][(self.pcfr >> 5 & 3) as usize],
@@ -448,6 +550,14 @@ impl Fabric {
     pub(super) fn serial_drives(&self) -> Result<[[Option<bool>; 24]; 3], String> {
         let mut drives = [[None; 24]; 3];
         for i in 0..4 {
+            let u = &self.serial[i];
+            if u.ctl3 & RTSE != 0 && u.ctl & (UE | RE) == UE | RE {
+                let pad = self.flow_pads(i).1;
+                let (b, p) = (pad / 24, pad % 24);
+                if self.connected(i, b) && self.gpio[b].af_output(p) {
+                    drives[b][p] = Some(u.status & RXNE != 0);
+                }
+            }
             if self.clocked(i)
                 && let Some(ck) = self.serial[i].ck()
             {
@@ -468,7 +578,8 @@ impl Fabric {
         Ok(drives)
     }
 
-    pub(super) fn sample_inputs(&mut self) {
+    pub(super) fn sample_inputs(&mut self) -> bool {
+        let mut started = false;
         for i in 0..4 {
             let (tb, tp, b, p) = self.pins(i);
             let half = self.serial[i].ctl3 & HDSEL != 0;
@@ -479,7 +590,22 @@ impl Fabric {
             let clock = self.clocked(i);
             self.serial[i].gate(self.cycles, clock);
             self.serial[i].input(self.cycles, level);
+            if self.serial[i].ctl3 & CTSE != 0 && clock {
+                let pad = self.flow_pads(i).0;
+                let high = self.pads[pad / 24][pad % 24].high;
+                let u = &mut self.serial[i];
+                if u.cts.replace(high) == Some(!high) {
+                    u.status |= CTS;
+                    if !high && u.tdr.is_some() {
+                        u.start(self.cycles);
+                        started = true;
+                    }
+                }
+            } else {
+                self.serial[i].cts = None;
+            }
         }
+        started
     }
 
     pub(crate) fn serial_events(&mut self) -> Result<(), String> {

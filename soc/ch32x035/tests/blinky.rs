@@ -111,10 +111,13 @@ fn exti_firmware() {
 }
 
 fn decode_tx(s: &System) -> Vec<(u64, u8)> {
+    decode_pin(s, PortId::C, 17)
+}
+fn decode_pin(s: &System, port: PortId, pin: usize) -> Vec<(u64, u8)> {
     let edges: Vec<_> = s
         .pad_edges()
         .iter()
-        .filter(|e| e.port == PortId::C && e.pin == 17 && e.state.output_enabled)
+        .filter(|e| e.port == port && e.pin == pin && e.state.output_enabled)
         .collect();
     let mut data = vec![];
     let mut next = 0;
@@ -122,11 +125,12 @@ fn decode_tx(s: &System) -> Vec<(u64, u8)> {
         if edge.tick < next || edge.state.high {
             continue;
         }
+        let period = edge.uart_bit_ticks.unwrap_or(417);
         let sample = |i: u64| {
             edges
                 .iter()
                 .rev()
-                .find(|e| e.tick <= edge.tick + 417 * i + 208)
+                .find(|e| e.tick <= edge.tick + period * i + period / 2)
                 .unwrap()
                 .state
                 .high
@@ -134,7 +138,7 @@ fn decode_tx(s: &System) -> Vec<(u64, u8)> {
         let byte = (0..8).fold(0, |v, i| v | ((sample(i + 1) as u8) << i));
         assert!(sample(9));
         data.push((edge.tick, byte));
-        next = edge.tick + 4170;
+        next = edge.tick + period * 10;
     }
     data
 }
@@ -499,4 +503,27 @@ fn uart_half() {
     // blocking_write polls TC before writing the next byte.
     let gap = edges[1].tick - edges[0].tick;
     assert!(((21 * bit).div_ceil(2)..11 * bit).contains(&gap));
+}
+
+// CH32X035 RM §§14.10.1, 14.10.6. A high nCTS holds a queued byte.
+#[test]
+fn uart_flow() {
+    let Some(mut s) = firmware("uart_flow") else {
+        return;
+    };
+    s.drive_pad(PortId::C, 16, Drive::High).unwrap();
+    s.run_until(100000).unwrap();
+    assert!(!s.pad_edges().iter().any(|e| e.port == PortId::B
+        && e.pin == 10
+        && !e.state.high
+        && e.uart_bit_ticks.is_some()));
+    s.drive_pad(PortId::C, 16, Drive::Low).unwrap();
+    s.run_until(150000).unwrap();
+    assert_eq!(
+        decode_pin(&s, PortId::B, 10)
+            .iter()
+            .map(|x| x.1)
+            .collect::<Vec<_>>(),
+        [0x55, 0xaa]
+    );
 }
