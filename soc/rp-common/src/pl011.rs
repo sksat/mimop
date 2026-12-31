@@ -165,6 +165,8 @@ impl Default for Uart {
     }
 }
 
+const CR_LBE: u32 = 1 << 7;
+
 // Flag register bits
 const FR_TXFE: u32 = 1 << 7; // TX FIFO empty
 const FR_BUSY: u32 = 8;
@@ -323,7 +325,7 @@ impl Uart {
         }
     }
     pub fn set_n_cts(&mut self, high: bool) {
-        if self.n_cts != high {
+        if self.cr & CR_LBE == 0 && self.n_cts != high {
             self.n_cts = high;
             self.ris |= 2;
             self.refresh_wire_state();
@@ -333,7 +335,9 @@ impl Uart {
         self.cr & (1 << 15) == 0 || !self.n_cts
     }
     pub(crate) fn finishing(&self, now: u64) -> Option<u8> {
-        self.tx_shift.filter(|x| x.1 <= now).map(|x| x.0)
+        self.tx_shift
+            .filter(|x| x.1 <= now && self.cr & CR_LBE == 0)
+            .map(|x| x.0)
     }
     pub(crate) fn receive_wire(&mut self, byte: u8, now: u64) {
         if self.is_enabled() && self.is_rx_enabled() && self.commit_rx_frame(byte.into()) {
@@ -365,6 +369,10 @@ impl Uart {
     }
 
     fn refresh_wire_state(&mut self) {
+        if self.cr & CR_LBE != 0 && self.n_cts != self.n_rts() {
+            self.n_cts = self.n_rts();
+            self.ris |= 2;
+        }
         self.tx_capacity_cached = self.tx_capacity();
         self.rx_capacity_cached = self.rx_capacity();
         self.next_wire_due = self.computed_wire_due();
@@ -546,7 +554,11 @@ impl Uart {
             }
             0x030 => {
                 let was_receiving = self.is_enabled() && self.is_rx_enabled();
+                let leaving_loopback = self.cr & CR_LBE != 0 && value & CR_LBE == 0;
                 self.cr = value;
+                if leaving_loopback {
+                    self.set_n_cts(false);
+                }
                 // Turning the receiver off takes the wire idle: bytes that
                 // were still in flight never arrive. (The *visible* RX FIFO
                 // is deliberately left alone — the PL011 spec only flushes
@@ -820,8 +832,12 @@ impl Uart {
             if due > now {
                 return;
             }
-            self.tx_output.push(byte);
             self.tx_shift = None;
+            if self.cr & CR_LBE != 0 {
+                self.receive_wire(byte, now);
+            } else {
+                self.tx_output.push(byte);
+            }
         }
         if self.tx_shift.is_none()
             && self.is_enabled()
@@ -1914,4 +1930,22 @@ fn modem_flow_contract() {
     assert_eq!(u.next_tx_due(10000), None);
     u.set_n_cts(false);
     assert_eq!(u.next_tx_due(10000), Some(10000));
+}
+
+// RP2040 UARTCR.LBE connects the modem pair and the data pair.
+#[test]
+fn modem_loopback_stops_at_full_holding_register() {
+    let mut u = Uart::new();
+    u.write(36, 1);
+    u.write(44, 0x60);
+    u.write(48, 0xc381);
+    u.write(0, 42);
+    u.commit_due_tx(0);
+    u.write(0, 43);
+    u.commit_due_tx(u.next_wire_due());
+    assert_eq!(u.read(24) & 1, 0);
+    assert_eq!(u.next_tx_due(0), None);
+    assert_eq!(u.read_dr(), 42);
+    assert_eq!(u.read(24) & 1, 1);
+    assert_eq!(u.next_tx_due(1), Some(1));
 }
