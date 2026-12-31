@@ -107,10 +107,7 @@ impl Timer8 {
     }
     pub(super) fn async_write(&mut self, addr: u32, v: u8) -> bool {
         if addr == 0x43 {
-            self.gtccr = v & 0x82;
-            if v & 1 != 0 {
-                eprintln!("warning: GTCCR.PSRSYNC is unsupported");
-            }
+            self.gtccr = v & if v & 128 != 0 { 0x83 } else { 2 };
             if v & 2 != 0 && !self.asynchronous() {
                 self.prescaler_count = 0;
                 if v & 128 == 0 {
@@ -202,7 +199,7 @@ impl Timer8 {
                         t.delay = 3;
                     }
                     let old = std::mem::take(&mut self.tifr);
-                    self.tick_edge();
+                    self.count(1);
                     t.pending = self.tifr & !t.blocked;
                     self.tifr = old;
                     if t.busy & 24 != 0 {
@@ -216,20 +213,10 @@ impl Timer8 {
             let latch = t.busy & !t.first;
             t.busy = t.first;
             t.first = 0;
-            if latch & 2 != 0 {
-                self.tccra = t.buffer[0];
-            }
-            if latch & 1 != 0 {
-                self.tccrb = t.buffer[1];
-            }
-            if latch & 16 != 0 {
-                self.tcnt = t.buffer[2];
-            }
-            if latch & 8 != 0 {
-                self.ocra = t.buffer[3];
-            }
-            if latch & 4 != 0 {
-                self.ocrb = t.buffer[4];
+            for (i, mask) in BUSY.into_iter().enumerate() {
+                if latch & mask != 0 {
+                    self.io_write(super::TimerBase::Timer2, 0xb0 + i as u32, t.buffer[i]);
+                }
             }
         }
         self.tosc = Some(t);

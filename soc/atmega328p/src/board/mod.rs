@@ -27,7 +27,7 @@ const LED_PIN: u8 = 5;
 pub trait Wiring: Sized {
     const ID: &'static str;
     const LED_PIN: u8;
-    const SCHEMA_VERSION: u32 = 5;
+    const SCHEMA_VERSION: u32 = 6;
     fn connect(_board: &mut Board<Self>) {}
 }
 

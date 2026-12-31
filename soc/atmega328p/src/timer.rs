@@ -15,9 +15,11 @@
 //!   TIMSK2=0x70, TIFR2=0x37
 
 mod asynchronous;
+mod wave;
+use wave::{Mode, Wave};
 
 /// Prescaler table for Timer0 and Timer1: CS → divisor.
-/// Index by CS bits (0..7). 0 = stopped, 6/7 = external clock (not emulated).
+/// Index by CS bits (0..7). 0 = stopped, 6/7 = external clock.
 const PRESCALER_01: [u32; 8] = [0, 1, 8, 64, 256, 1024, 0, 0];
 
 /// Prescaler table for Timer2 (different divisors from Timer0/1).
@@ -33,28 +35,6 @@ const OCFB: u8 = 2; // Output Compare B Match Flag
 const TOIE: u8 = 0; // Timer Overflow Interrupt Enable
 const OCIEA: u8 = 1; // Output Compare A Match Interrupt Enable
 const OCIEB: u8 = 2; // Output Compare B Match Interrupt Enable
-
-/// Number of CTC timer edges until a clear, enabled compare flag is set.
-fn ctc_event_edges(count: u64, top: u64, compare_b: u64, needed: u8) -> u64 {
-    let mut edges = u64::MAX;
-    if needed & (1 << OCIEA) != 0 {
-        edges = if count >= top { 1 } else { top - count };
-    }
-    if needed & (1 << OCIEB) != 0 {
-        let b_edges = if compare_b > top {
-            u64::MAX
-        } else if count >= top {
-            1 + compare_b
-        } else if compare_b > count {
-            compare_b - count
-        } else {
-            top - count + 1 + compare_b
-        };
-        edges = edges.min(b_edges);
-    }
-    // CTC never sets TOV in this model.
-    edges
-}
 
 /// 8-bit Timer/Counter (Timer0 or Timer2).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -76,7 +56,8 @@ pub struct Timer8 {
     /// Interrupt flags (TOV, OCFA, OCFB)
     pub tifr: u8,
     /// Prescaler counter (counts system clocks until next timer tick)
-    prescaler_count: u32,
+    pub(crate) prescaler_count: u32,
+    pub(crate) wave: Wave,
     /// Prescaler lookup table (Timer0/1 and Timer2 have different divisors).
     #[serde(skip, default = "default_prescaler_table")]
     prescaler_table: &'static [u32; 8],
@@ -113,53 +94,45 @@ impl Timer8 {
             ..Self::new()
         };
     }
-    /// First cycle that can set an enabled, currently clear flag. In the
-    /// simplified normal/PWM model every edge increments modulo 256.
+
+    fn mode(&self) -> Mode {
+        Mode([0, 1, 4, 5, 13, 11, 13, 15][((self.tccra & 3) | ((self.tccrb >> 1) & 4)) as usize])
+    }
+    fn ocr(&self) -> [u16; 2] {
+        [self.ocra as u16, self.ocrb as u16]
+    }
+    pub(crate) fn pins(&self) -> (u8, u8) {
+        (self.mode().connected(self.tccra), self.wave.output)
+    }
     pub fn next_irq_event_in(&self) -> u64 {
-        let needed = self.timsk & !self.tifr & 7;
+        self.deadline(self.timsk & !self.tifr & 7)
+    }
+    pub(crate) fn next_pin_event(&self) -> u64 {
+        self.deadline(39)
+    }
+    fn deadline(&self, needed: u8) -> u64 {
         if needed == 0 {
             return u64::MAX;
         }
         if self.asynchronous() {
             return self.tosc.as_ref().unwrap().next();
         }
-        if self.gtccr & 2 != 0 {
+        let div = self.prescaler_table[(self.tccrb & 7) as usize];
+        if div == 0 || self.gtccr & 2 != 0 || self.wave.held {
             return u64::MAX;
         }
-        let divisor = self.prescaler_table[(self.tccrb & 7) as usize];
-        if divisor == 0 {
-            return u64::MAX;
+        let edges = self.wave.distance(
+            self.mode(),
+            u8::MAX as u16,
+            self.tcnt as u16,
+            self.ocr(),
+            0,
+            needed,
+        );
+        if edges == u64::MAX {
+            return edges;
         }
-        let first = if self.prescaler_count >= divisor {
-            1
-        } else {
-            divisor - self.prescaler_count
-        } as u64;
-        let wgm = (self.tccra & 3) | ((self.tccrb >> 1) & 4);
-        if wgm == 2 {
-            let edges = ctc_event_edges(
-                u64::from(self.tcnt),
-                u64::from(self.ocra),
-                u64::from(self.ocrb),
-                needed,
-            );
-            return if edges == u64::MAX {
-                u64::MAX
-            } else {
-                first + (edges - 1) * u64::from(divisor)
-            };
-        }
-        let mut edges = u64::MAX;
-        if needed & 1 != 0 {
-            edges = edges.min(u64::from(0u8.wrapping_sub(self.tcnt).wrapping_sub(1)) + 1);
-        }
-        if needed & 2 != 0 {
-            edges = edges.min(u64::from(self.ocra.wrapping_sub(self.tcnt).wrapping_sub(1)) + 1);
-        }
-        if needed & 4 != 0 {
-            edges = edges.min(u64::from(self.ocrb.wrapping_sub(self.tcnt).wrapping_sub(1)) + 1);
-        }
-        first.saturating_add(edges.saturating_sub(1).saturating_mul(u64::from(divisor)))
+        edges * div as u64 - (self.prescaler_count & (div - 1)) as u64
     }
     /// Create a new Timer8 with Timer0/1 prescaler table.
     pub fn new() -> Self {
@@ -172,6 +145,7 @@ impl Timer8 {
             timsk: 0,
             tifr: 0,
             prescaler_count: 0,
+            wave: Wave::default(),
             tosc: None,
             gtccr: 0,
             prescaler_table: &PRESCALER_01,
@@ -186,113 +160,46 @@ impl Timer8 {
         }
     }
 
-    /// Advance the timer by one system clock cycle.
-    /// Returns true if the timer ticked (counter incremented).
     pub fn tick(&mut self) -> bool {
-        if self.asynchronous() {
-            return self.advance_async(1);
-        }
-        if self.gtccr & 2 != 0 {
-            return false;
-        }
-        let divisor = self.prescaler_table[(self.tccrb & 0x07) as usize];
-        if divisor == 0 {
-            return false;
-        }
-        self.prescaler_count += 1;
-        if self.prescaler_count < divisor {
-            return false;
-        }
-        self.prescaler_count = 0;
-        self.tick_edge()
+        self.advance(1)
     }
-
-    /// Exact advance over system clock cycles, skipping prescaler-only cycles.
-    pub fn advance(&mut self, mut n: u64) -> bool {
+    pub fn advance(&mut self, n: u64) -> bool {
         if self.asynchronous() {
             return self.advance_async(n);
         }
-        if self.gtccr & 2 != 0 {
+        if self.gtccr & 2 != 0 || self.wave.held {
             return false;
         }
-        let divisor = self.prescaler_table[(self.tccrb & 0x07) as usize];
-        if divisor == 0 {
+        let div = self.prescaler_table[(self.tccrb & 7) as usize];
+        let phase = self.prescaler_count;
+        self.prescaler_count = (phase.wrapping_add(n as u32)) & 1023;
+        if div == 0 {
             return false;
         }
-        // Only the first edge depends on the saved prescaler phase.
-        let first = u64::from(divisor.saturating_sub(self.prescaler_count).max(1));
-        if n < first {
-            self.prescaler_count += n as u32;
+        let edges = (n + u64::from(phase & (div - 1))) >> div.trailing_zeros();
+        if edges == 0 {
             return false;
         }
-        n -= first;
-        self.tick_edge();
-        while n >= u64::from(divisor) {
-            n -= u64::from(divisor);
-            self.tick_edge();
-        }
-        self.prescaler_count = n as u32;
+        self.count(edges);
         true
     }
-
-    fn tick_edge(&mut self) -> bool {
-        let wgm = (self.tccra & 0x03) | ((self.tccrb >> 1) & 0x04);
-
-        match wgm {
-            // Normal mode (WGM = 0): count 0→255, overflow at 0xFF→0x00
-            0 => {
-                if self.tcnt == 0xFF {
-                    self.tcnt = 0;
-                    self.tifr |= 1 << TOV;
-                } else {
-                    self.tcnt = self.tcnt.wrapping_add(1);
-                }
-                // Compare match checks
-                if self.tcnt == self.ocra {
-                    self.tifr |= 1 << OCFA;
-                }
-                if self.tcnt == self.ocrb {
-                    self.tifr |= 1 << OCFB;
-                }
-            }
-            // CTC mode (WGM = 2): count up, clear to 0 on match with OCRA.
-            // No overflow flag — CTC wrap is not an overflow event.
-            2 => {
-                if self.tcnt >= self.ocra {
-                    // Match: set flag and reset counter
-                    self.tifr |= 1 << OCFA;
-                    self.tcnt = 0;
-                } else {
-                    self.tcnt = self.tcnt.wrapping_add(1);
-                    // Check match after increment (handles OCR0A > 0)
-                    if self.tcnt == self.ocra {
-                        self.tifr |= 1 << OCFA;
-                    }
-                }
-                if self.tcnt == self.ocrb {
-                    self.tifr |= 1 << OCFB;
-                }
-            }
-            // Other WGM modes (Fast PWM, Phase Correct): simplified as Normal
-            _ => {
-                if self.tcnt == 0xFF {
-                    self.tcnt = 0;
-                    self.tifr |= 1 << TOV;
-                } else {
-                    self.tcnt = self.tcnt.wrapping_add(1);
-                }
-                if self.tcnt == self.ocra {
-                    self.tifr |= 1 << OCFA;
-                }
-                if self.tcnt == self.ocrb {
-                    self.tifr |= 1 << OCFB;
-                }
-            }
+    pub(crate) fn external(&mut self, level: bool) {
+        if self.wave.sample(level, self.tccrb & 7) {
+            self.count(1);
         }
-
-        true
     }
-
+    fn count(&mut self, n: u64) {
+        self.tcnt = self.wave.advance(
+            self.mode(),
+            u8::MAX as u16,
+            self.tcnt as u16,
+            self.ocr(),
+            0,
+            self.tccra,
+            &mut self.tifr,
+            n,
+        ) as u8;
+    }
     /// Check if any enabled interrupt is pending.
     pub fn pending_irq(&self) -> Option<TimerIrq> {
         // Priority: Compare A > Compare B > Overflow
@@ -346,41 +253,32 @@ impl Timer8 {
 
     /// Handle I/O register write. Returns true if handled.
     pub fn io_write(&mut self, base: TimerBase, addr: u32, value: u8) -> bool {
-        match (base, addr) {
-            (TimerBase::Timer0, 0x44) | (TimerBase::Timer2, 0xb0) if value & 0xf1 != 0 => {
-                eprintln!("warning: {base:?} PWM and output pins are unsupported")
-            }
-            (TimerBase::Timer0, 0x45) if value & 7 >= 6 => {
-                eprintln!("warning: Timer0 stopped: external T0 clock unsupported")
-            }
-            (TimerBase::Timer0, 0x45) | (TimerBase::Timer2, 0xb1) if value & 0xc8 != 0 => {
-                eprintln!(
-                    "warning: {base:?} force compare and extended waveform modes are unsupported"
-                )
-            }
-            _ => {}
-        }
         if matches!(base, TimerBase::Timer2) && self.async_write(addr, value) {
             return true;
         }
         match (base, addr) {
             (TimerBase::Timer0, 0x44) | (TimerBase::Timer2, 0xB0) => {
                 self.tccra = value;
+                self.wave.configure(self.mode(), self.tccra, 0);
                 true
             }
             (TimerBase::Timer0, 0x45) | (TimerBase::Timer2, 0xB1) => {
-                self.tccrb = value;
+                self.tccrb = value & 15;
+                self.wave.configure(self.mode(), self.tccra, value);
                 true
             }
             (TimerBase::Timer0, 0x46) | (TimerBase::Timer2, 0xB2) => {
+                self.wave.inhibit = true;
                 self.tcnt = value;
                 true
             }
             (TimerBase::Timer0, 0x47) | (TimerBase::Timer2, 0xB3) => {
+                self.wave.buffer(self.mode(), self.ocr());
                 self.ocra = value;
                 true
             }
             (TimerBase::Timer0, 0x48) | (TimerBase::Timer2, 0xB4) => {
+                self.wave.buffer(self.mode(), self.ocr());
                 self.ocrb = value;
                 true
             }
@@ -482,7 +380,8 @@ pub struct Timer16 {
     pub(crate) capture_samples: u8,
     pub timsk: u8,
     pub tifr: u8,
-    prescaler_count: u32,
+    pub(crate) prescaler_count: u32,
+    pub(crate) wave: Wave,
     /// Shared TEMP register for 16-bit atomic access.
     temp: u8,
 }
@@ -491,138 +390,85 @@ impl Timer16 {
     pub fn reset(&mut self) {
         *self = Self::new();
     }
-    /// First cycle that sets an enabled, currently clear flag.
+
+    fn mode(&self) -> Mode {
+        Mode((self.tccra & 3) | ((self.tccrb >> 1) & 12))
+    }
+    fn ocr(&self) -> [u16; 2] {
+        [self.ocra, self.ocrb]
+    }
+    pub(crate) fn pins(&self) -> (u8, u8) {
+        (self.mode().connected(self.tccra), self.wave.output)
+    }
     pub fn next_irq_event_in(&self) -> u64 {
-        let divisor = PRESCALER_01[(self.tccrb & 7) as usize];
-        let needed = self.timsk & !self.tifr & 7;
-        if divisor == 0 || needed == 0 {
+        self.deadline(self.timsk & !self.tifr & 39)
+    }
+    pub(crate) fn next_pin_event(&self) -> u64 {
+        self.deadline(39)
+    }
+    fn deadline(&self, needed: u8) -> u64 {
+        if needed == 0 {
             return u64::MAX;
         }
-        let first = if self.prescaler_count >= divisor {
-            1
-        } else {
-            divisor - self.prescaler_count
-        } as u64;
-        let wgm = (self.tccra & 3) | ((self.tccrb & 0x18) >> 1);
-        if wgm == 4 {
-            let edges = ctc_event_edges(
-                u64::from(self.tcnt),
-                u64::from(self.ocra),
-                u64::from(self.ocrb),
-                needed,
-            );
-            return if edges == u64::MAX {
-                u64::MAX
-            } else {
-                first + (edges - 1) * u64::from(divisor)
-            };
+
+        let div = PRESCALER_01[(self.tccrb & 7) as usize];
+        if div == 0 || self.wave.held {
+            return u64::MAX;
         }
-        let mut edges = u64::MAX;
-        if needed & 1 != 0 {
-            edges = edges.min(u64::from(0u16.wrapping_sub(self.tcnt).wrapping_sub(1)) + 1);
+        let edges = self.wave.distance(
+            self.mode(),
+            u16::MAX,
+            self.tcnt,
+            self.ocr(),
+            self.icr,
+            needed,
+        );
+        if edges == u64::MAX {
+            return edges;
         }
-        if needed & 2 != 0 {
-            edges = edges.min(u64::from(self.ocra.wrapping_sub(self.tcnt).wrapping_sub(1)) + 1);
-        }
-        if needed & 4 != 0 {
-            edges = edges.min(u64::from(self.ocrb.wrapping_sub(self.tcnt).wrapping_sub(1)) + 1);
-        }
-        first.saturating_add(edges.saturating_sub(1).saturating_mul(u64::from(divisor)))
+        edges * div as u64 - (self.prescaler_count & (div - 1)) as u64
     }
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Advance by one system clock cycle.
     pub fn tick(&mut self) -> bool {
-        let divisor = PRESCALER_01[(self.tccrb & 0x07) as usize];
-        if divisor == 0 {
-            return false;
-        }
-        self.prescaler_count += 1;
-        if self.prescaler_count < divisor {
-            return false;
-        }
-        self.prescaler_count = 0;
-        self.tick_edge()
+        self.advance(1)
     }
-
-    /// Exact advance over system clock cycles, skipping prescaler-only cycles.
-    pub fn advance(&mut self, mut n: u64) -> bool {
-        let divisor = PRESCALER_01[(self.tccrb & 0x07) as usize];
-        if divisor == 0 {
+    pub fn advance(&mut self, n: u64) -> bool {
+        if self.wave.held {
             return false;
         }
-        // Only the first edge depends on the saved prescaler phase.
-        let first = u64::from(divisor.saturating_sub(self.prescaler_count).max(1));
-        if n < first {
-            self.prescaler_count += n as u32;
+        let div = PRESCALER_01[(self.tccrb & 7) as usize];
+        let phase = self.prescaler_count;
+        self.prescaler_count = (phase.wrapping_add(n as u32)) & 1023;
+        if div == 0 {
             return false;
         }
-        n -= first;
-        self.tick_edge();
-        while n >= u64::from(divisor) {
-            n -= u64::from(divisor);
-            self.tick_edge();
+        let edges = (n + u64::from(phase & (div - 1))) >> div.trailing_zeros();
+        if edges == 0 {
+            return false;
         }
-        self.prescaler_count = n as u32;
+        self.count(edges);
         true
     }
-
-    fn tick_edge(&mut self) -> bool {
-        let wgm = (self.tccra & 0x03) | ((self.tccrb & 0x18) >> 1);
-
-        match wgm {
-            // Normal mode (WGM = 0): count 0→0xFFFF
-            0 => {
-                if self.tcnt == 0xFFFF {
-                    self.tcnt = 0;
-                    self.tifr |= 1 << TOV;
-                } else {
-                    self.tcnt = self.tcnt.wrapping_add(1);
-                }
-                if self.tcnt == self.ocra {
-                    self.tifr |= 1 << OCFA;
-                }
-                if self.tcnt == self.ocrb {
-                    self.tifr |= 1 << OCFB;
-                }
-            }
-            // CTC mode (WGM = 4): clear on OCR1A match
-            4 => {
-                if self.tcnt >= self.ocra {
-                    self.tifr |= 1 << OCFA;
-                    self.tcnt = 0;
-                } else {
-                    self.tcnt = self.tcnt.wrapping_add(1);
-                    if self.tcnt == self.ocra {
-                        self.tifr |= 1 << OCFA;
-                    }
-                }
-                if self.tcnt == self.ocrb {
-                    self.tifr |= 1 << OCFB;
-                }
-            }
-            // Other modes: simplified as Normal
-            _ => {
-                if self.tcnt == 0xFFFF {
-                    self.tcnt = 0;
-                    self.tifr |= 1 << TOV;
-                } else {
-                    self.tcnt = self.tcnt.wrapping_add(1);
-                }
-                if self.tcnt == self.ocra {
-                    self.tifr |= 1 << OCFA;
-                }
-                if self.tcnt == self.ocrb {
-                    self.tifr |= 1 << OCFB;
-                }
-            }
+    pub(crate) fn external(&mut self, level: bool) {
+        if self.wave.sample(level, self.tccrb & 7) {
+            self.count(1);
         }
-
-        true
     }
-
+    fn count(&mut self, n: u64) {
+        self.tcnt = self.wave.advance(
+            self.mode(),
+            u16::MAX,
+            self.tcnt,
+            self.ocr(),
+            self.icr,
+            self.tccra,
+            &mut self.tifr,
+            n,
+        );
+    }
     pub(crate) fn capture(&mut self, level: bool) {
         if self.capture_level == level {
             self.capture_samples = 0;
@@ -726,31 +572,22 @@ impl Timer16 {
     pub fn io_write(&mut self, addr: u32, value: u8) -> bool {
         match addr {
             0x80 => {
-                if value & 0xf3 != 0 {
-                    eprintln!("warning: Timer1 PWM and output pins are unsupported");
-                }
                 self.tccra = value;
+                self.wave.configure(self.mode(), self.tccra, 0);
                 true
             }
             0x81 => {
-                if value & 7 >= 6 {
-                    eprintln!("warning: Timer1 stopped: external T1 clock unsupported");
-                }
-                if value & 16 != 0 {
-                    eprintln!("warning: Timer1 modes 8–15 are unsupported");
-                }
                 self.tccrb = value;
+                self.wave.configure(self.mode(), self.tccra, 0);
                 true
             }
             0x82 => {
-                if value & 0xc0 != 0 {
-                    eprintln!("warning: Timer1 force compare is unsupported");
-                }
-                self.tccrc = value;
+                self.wave.configure(self.mode(), self.tccra, value);
                 true
             }
             // 16-bit write: high → temp, low commits (temp << 8 | low)
             0x84 => {
+                self.wave.inhibit = true;
                 self.tcnt = (self.temp as u16) << 8 | value as u16;
                 true
             }
@@ -767,6 +604,7 @@ impl Timer16 {
                 true
             }
             0x88 => {
+                self.wave.buffer(self.mode(), self.ocr());
                 self.ocra = (self.temp as u16) << 8 | value as u16;
                 true
             }
@@ -775,6 +613,7 @@ impl Timer16 {
                 true
             }
             0x8A => {
+                self.wave.buffer(self.mode(), self.ocr());
                 self.ocrb = (self.temp as u16) << 8 | value as u16;
                 true
             }
