@@ -516,3 +516,40 @@ fn slave_dma_checks_pec() {
         assert_eq!(s.read(DR, Tick(0)), u32::from(pec));
     }
 }
+
+// RM0008 §26.3.3, ten-bit controller receiver. EV9 occurs only on the write header.
+#[test]
+fn ten_bit_read_repeats_only_the_header() {
+    let mut m = I2c::new(false);
+    let mut s = I2c::new(false);
+    s.write(OAR1, 0x82ab, !0, Tick(0));
+    s.write(CR1, CR1_PE | CR1_ACK, !0, Tick(0));
+    s.write(CR2, CR2_DMAEN | CR2_ITERREN, !0, Tick(0));
+    m.write(CCR, 1, !0, Tick(0));
+    m.write(CR1, CR1_PE | CR1_START, !0, Tick(0));
+    for (t, flag, data) in [(2, SR1_SB, 0xf4), (20, SR1_ADD10, 0xab)] {
+        m.sync(Tick(t), &mut s);
+        assert_eq!(m.read_status(), flag);
+        m.write(DR, data, !0, Tick(t));
+    }
+    for (t, dir) in [(38, 0), (58, SR2_TRA)] {
+        m.sync(Tick(t), &mut s);
+        assert_eq!(m.read_status(), SR1_ADDR);
+        assert_eq!(s.read_status(), SR1_ADDR);
+        m.read(SR2, Tick(t));
+        assert_eq!(s.read(SR2, Tick(t)), SR2_BUSY | dir);
+        if dir == 0 {
+            m.write(CR1, CR1_PE | CR1_START, !0, Tick(t));
+            m.sync(Tick(40), &mut s);
+            assert_eq!(m.read_status(), SR1_SB);
+            m.write(DR, 0xf5, !0, Tick(40));
+        }
+    }
+    assert!(s.tx_dma_request());
+    s.write(DR, 0x65, !0, Tick(58));
+    m.write(CR1, CR1_PE | CR1_STOP, !0, Tick(58));
+    m.sync(Tick(78), &mut s);
+    assert!(s.er_irq_line());
+    assert_eq!(s.read_status(), SR1_AF);
+    assert_eq!(m.read(DR, Tick(78)), 0x65);
+}
