@@ -3,54 +3,50 @@ use mimop::components::i2c_target::I2cComponent;
 use mimop::time::Tick;
 use mimop_pico2::Pico2;
 use mimop_testkit::toolchain::require_toolchain_or_skip;
-use std::{path::PathBuf, process::Command, sync::OnceLock};
+use std::{path::PathBuf, process::Command, sync::LazyLock};
 
 fn binary(name: &str) -> Option<Vec<u8>> {
-    static BINS: OnceLock<Option<PathBuf>> = OnceLock::new();
-    let bins = BINS
-        .get_or_init(|| {
-            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-            let target = "riscv32imac-unknown-none-elf";
-            let installed = Command::new("rustc")
-                .args(["--print", "target-libdir", "--target", target])
-                .output()
-                .unwrap();
-            if !PathBuf::from(String::from_utf8(installed.stdout).unwrap().trim()).is_dir()
-                || !root
-                    .join("../../third_party/rp-hal/rp235x-hal/Cargo.toml")
-                    .exists()
-            {
-                require_toolchain_or_skip(
-                    "Hazard3 examples require rp-hal and riscv32imac-unknown-none-elf",
-                );
-                return None;
-            }
-            let dir = root.join("tests/firmware-rp-hal-riscv");
-            let out = std::env::var_os("CARGO_TARGET_DIR")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| dir.join("target"));
-            assert!(
-                Command::new("cargo")
-                    .env("DEFMT_LOG", "info")
-                    .current_dir(dir)
-                    .args([
-                        "build",
-                        "--offline",
-                        "--locked",
-                        "--release",
-                        "--bins",
-                        "-j3",
-                        "--target-dir"
-                    ])
-                    .arg(&out)
-                    .status()
-                    .unwrap()
-                    .success()
+    static BINS: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let target = "riscv32imac-unknown-none-elf";
+        let installed = Command::new("rustc")
+            .args(["--print", "target-libdir", "--target", target])
+            .output()
+            .unwrap();
+        if !PathBuf::from(String::from_utf8(installed.stdout).unwrap().trim()).is_dir()
+            || !root
+                .join("../../third_party/rp-hal/rp235x-hal/Cargo.toml")
+                .exists()
+        {
+            require_toolchain_or_skip(
+                "Hazard3 examples require rp-hal and riscv32imac-unknown-none-elf",
             );
-            Some(out.join(target).join("release"))
-        })
-        .as_ref()?;
-    Some(std::fs::read(bins.join(name)).unwrap())
+            return None;
+        }
+        let dir = root.join("tests/firmware-rp-hal-riscv");
+        let out = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| dir.join("target"));
+        assert!(
+            Command::new("cargo")
+                .env("DEFMT_LOG", "info")
+                .current_dir(dir)
+                .args([
+                    "build",
+                    "--locked",
+                    "--release",
+                    "--bins",
+                    "-j3",
+                    "--target-dir"
+                ])
+                .arg(&out)
+                .status()
+                .unwrap()
+                .success()
+        );
+        Some(out.join(target).join("release"))
+    });
+    Some(std::fs::read(BINS.as_ref()?.join(name)).unwrap())
 }
 fn firmware(name: &str) -> Option<Pico2> {
     let mut board = Pico2::new();
