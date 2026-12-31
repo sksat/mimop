@@ -1,4 +1,4 @@
-//! Transaction-level I2C targets. Clock stretching and EEPROM write latency are omitted.
+//! Transaction-level I2C targets. EEPROM write latency is omitted.
 //! EEPROM pages program on STOP. Block-select address bits (24C04/08/16)
 //! are unsupported, so a one-byte word address covers at most 256 bytes.
 use serde::{Deserialize, Serialize};
@@ -7,6 +7,10 @@ pub trait I2cTarget:
     crate::components::external::Component + crate::components::external::CloneI2c
 {
     fn address(&self) -> u8;
+    /// Extra RP peripheral clock cycles before the next data byte.
+    fn stretch_cycles(&mut self) -> u32 {
+        0
+    }
     fn start(&mut self);
     fn write(&mut self, byte: u8) -> bool;
     fn read(&mut self) -> u8;
@@ -274,6 +278,12 @@ impl I2cPort {
     }
     pub fn is_empty(&self) -> bool {
         self.components.is_empty()
+    }
+    pub fn stretch_cycles(&mut self) -> u32 {
+        match self.target() {
+            Some(I2cComponent::Custom(t)) => t.stretch_cycles(),
+            _ => 0,
+        }
     }
     fn target(&mut self) -> Option<&mut I2cComponent> {
         self.components.get_mut(self.active?)
