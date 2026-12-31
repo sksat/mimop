@@ -639,3 +639,33 @@ fn spim3_selects_spis_for_each_list_entry() {
     assert_eq!(&b.ram[4..8], &[41, 42, 31, 32]);
     assert_eq!(b.read32(&(), M + 0x128).unwrap(), 1);
 }
+
+// nRF52840 PS, TWIM — Clock stretching.
+#[test]
+fn scl_low_preserves_elapsed_clocks() {
+    let mut b = Bus::default();
+    b.master[0].i2c.attach(I2cComponent::register_file(42));
+    program(
+        &mut b,
+        &[
+            (0x508, 2),
+            (0x50c, 3),
+            (0x500, 6),
+            (0x588, 42),
+            (0x534, RAM),
+            (0x538, 1),
+            (0x200, 4096),
+            (0, 1),
+        ],
+    );
+    b.advance(2500);
+    b.drive = 4;
+    b.inputs();
+    assert_eq!(b.next_event(), None);
+    b.advance(3500);
+    b.drive = 0;
+    b.inputs();
+    assert_eq!(b.next_event(), Some(Tick(5608)));
+    finish(&mut b);
+    assert_eq!(b.read32(&(), M + 0x104).unwrap(), 1);
+}

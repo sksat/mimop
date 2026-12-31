@@ -617,6 +617,15 @@ mod target_replay {
                     bus.write32(&(),base+o,v).unwrap()
                 }
             }
+            bus.write32(&(), RAM+64, u32::from_le_bytes(data)).unwrap();
+            for (base, regs) in [
+                (0x40002000, &[(0x50c, 6), (0x524, 0x10000000), (0x500, 8), (0x544, RAM+64), (0x548, 4), (8, 1)][..]),
+                (0x4002f000, &[(0x514, 4), (0x56c, 5), (0x570, 2), (0x500, 7), (0x544, RAM+64), (0x548, 4), (0x550, 1), (16, 1)][..]),
+            ] {
+                for &(o, v) in regs {
+                    bus.write32(&(), base+o, v).unwrap();
+                }
+            }
             bus.write32(&(),0x40003028,1).unwrap();
             bus.write32(&(),0x40004588,17).unwrap();
             bus.write32(&(),0x40004594,1).unwrap();
@@ -634,6 +643,7 @@ mod target_replay {
             while a.current_tick()<end {assert!(a.step_one())}
             b.run_until(end);
             prop_assert!(save(&a)==save(&b));
+            prop_assert_eq!(b.drain_uart_tx(0),data);
             for i in [8,36]{prop_assert_eq!(a.system.bus.peek(RAM+i,4),Some(u32::from_le_bytes(data)))}
         }
     }

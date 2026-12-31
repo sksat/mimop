@@ -125,6 +125,8 @@ impl Bus {
         (dir | mask, (out & !mask) | high)
     }
     pub fn inputs(&mut self) {
+        self.sync_twi(0);
+        self.sync_twi(1);
         self.resolve();
         self.propagate()
     }

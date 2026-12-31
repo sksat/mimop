@@ -28,7 +28,7 @@ pub struct Master {
     addressing: bool,
     stopping: bool,
     wired_target: bool,
-    parked: bool,
+    remaining: Option<u64>,
     suspended: bool,
     active: bool,
 }
@@ -61,7 +61,7 @@ impl Default for Master {
             addressing: false,
             stopping: false,
             wired_target: false,
-            parked: false,
+            remaining: None,
             suspended: false,
             active: false,
         }
@@ -104,23 +104,25 @@ impl Peer<'_> {
     }
 }
 impl Master {
-    pub fn stretch(&mut self, c: &Context, hold: bool) -> Option<()> {
-        if hold && self.due.take().is_some() {
-            self.parked = true
-        }
-        if !hold && self.parked {
-            self.parked = false;
-            if self.active && !self.suspended {
-                self.schedule(c)?
+    pub fn stretch(&mut self, now: u64, hold: bool) {
+        if hold {
+            if let Some(due) = self.due.take() {
+                self.remaining = Some(due - now);
             }
+        } else if let Some(delay) = self.remaining.take()
+            && self.active
+            && !self.suspended
+        {
+            self.due = Some(now + delay)
         }
-        Some(())
     }
     pub fn irq(&self) -> bool {
         self.mode != 0 && irq(self.events, |o| endpoint(self.mode, o, false))
     }
     pub fn valid(&self) -> bool {
-        self.target.sem <= 3
+        self.remaining
+            .is_none_or(|d| d > 0 && self.mode == 6 && self.active && self.due.is_none())
+            && self.target.sem <= 3
             && (self.csn < 48 || self.csn >> 31 != 0)
             && self.tx.valid()
             && self.rx.valid()
@@ -176,6 +178,7 @@ impl Master {
         } else {
             0
         };
+        self.remaining = None;
         self.due = Some(c.now + self.period()? + stretch);
         Some(())
     }
@@ -215,7 +218,7 @@ impl Master {
             self.i2c.stop()
         }
         self.due = None;
-        self.parked = false;
+        self.remaining = None;
         self.active = false;
         self.suspended = false;
         self.addressing = false;
@@ -419,7 +422,7 @@ impl Master {
                         if matches!(m, 5 | 6) {
                             self.i2c.stop()
                         }
-                        self.parked = false;
+                        self.remaining = None;
                         self.active = false;
                         self.due = None;
                         self.txd = None;

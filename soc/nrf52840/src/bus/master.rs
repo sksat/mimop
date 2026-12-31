@@ -102,18 +102,26 @@ impl Bus {
         })
     }
     pub(super) fn sync_twi(&mut self, i: usize) {
-        let j = 1 - i;
-        if self.master[i].mode != 6 || self.peer(i) != Some(j) || self.host.busy(j) {
+        if self.master[i].mode != 6 {
             return;
         }
-        if !self.master[i].selected() {
+        let j = 1 - i;
+        let wired = self.peer(i) == Some(j) && !self.host.busy(j);
+        if wired && !self.master[i].selected() && self.master[j].selected() {
             self.with_master(j, None, |t, c| {
                 t.end_command(c);
                 Some(())
             });
         }
-        let hold = self.master[j].stretching();
-        self.with_master(i, None, |m, c| m.stretch(c, hold));
+        let scl = self.master[i].pins[0];
+        let low = self.drive & !self.level;
+        let hold = wired && self.master[j].stretching() || scl < 48 && low & (1 << scl) != 0;
+        let m = &mut self.master[i];
+        m.stretch(self.now, hold);
+        if self.serial_due[i + 2] != m.due {
+            self.serial_due[i + 2] = m.due;
+            self.schedule_serial();
+        }
     }
     pub(super) fn advance_port(&mut self, i: usize) {
         let Some(j) = self.peer(i) else {
