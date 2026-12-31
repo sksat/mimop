@@ -268,6 +268,11 @@ impl<W: Wiring> BoardTrait for Board<W> {
 impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if self.system.uart_stopped(index) {
+            if index == 0 {
+                self.system.periph.uart0.missed_rx();
+            } else {
+                self.system.periph.uart1.missed_rx();
+            }
             return;
         }
         match index {

@@ -194,15 +194,20 @@ const TX_FIFO_SIZE: usize = 32;
 const RX_FIFO_SIZE: usize = 32;
 
 impl Uart {
-    pub fn defer(&mut self, ticks: u64) {
+    pub fn defer(&mut self, now: u64, ticks: u64) {
         if let Some((_, due)) = &mut self.tx_shift {
             *due = due.saturating_add(ticks);
         }
         if let Some(due) = &mut self.rt_due {
             *due = due.saturating_add(ticks);
         }
-        for frame in &mut self.rx_pending {
-            frame.due = frame.due.saturating_add(ticks);
+        while self
+            .rx_pending
+            .front()
+            .is_some_and(|frame| frame.due < now.saturating_add(ticks))
+        {
+            self.rx_pending.pop_front();
+            self.missed_rx();
         }
         self.refresh_wire_state();
     }
@@ -643,11 +648,16 @@ impl Uart {
             self.update_rx_irq();
             true
         } else {
-            self.rsr |= RSR_OE;
-            self.dr_oe = true;
-            self.ris |= INT_OE;
+            self.missed_rx();
             false
         }
+    }
+
+    /// Surface unreported host frame loss through the receiver overrun latch.
+    pub fn missed_rx(&mut self) {
+        self.rsr |= RSR_OE;
+        self.dr_oe = true;
+        self.ris |= INT_OE;
     }
 
     /// Whether any UART interrupt source is unmasked.
@@ -1459,6 +1469,17 @@ mod tests {
 
     /// One 8N1 frame at ~115200 baud, in RP2040 ticks (125 MHz).
     const FRAME_TICKS_115200: u64 = 10852;
+
+    #[test]
+    fn gated_host_frames() {
+        let mut uart = uart_115200();
+        let RxEnqueue::Accepted { due } = uart.enqueue_rx_paced(1, 0) else {
+            panic!()
+        };
+        uart.defer(0, due + 1);
+        assert!(!uart.has_pending_rx());
+        assert_ne!(uart.rsr & RSR_OE, 0);
+    }
 
     /// Enable UART + RX and program 115200 baud on a 48 MHz clk_peri
     /// (IBRD=26, FBRD=3 — the divisors the RP2040 SDK computes).

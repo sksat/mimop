@@ -302,10 +302,11 @@ impl Rp2350System {
     ) {
         self.batch_windows += 1;
         if self.is_asleep(0) && (!self.core1_running || self.is_asleep(1)) {
-            if GATED {
-                self.defer_gates(end.0 - self.current_tick.0);
-            }
+            let elapsed = end.0 - self.current_tick.0;
             self.skip_sleep(end, self.core1_running);
+            if GATED {
+                self.defer_gates(elapsed);
+            }
             if !ARM {
                 self.periph.sio.interrupts.advance(end.0);
             }

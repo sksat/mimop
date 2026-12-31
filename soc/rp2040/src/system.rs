@@ -342,10 +342,10 @@ impl Peripherals {
             self.timer.stopped += ticks;
         }
         if off & gate::UART0 != 0 {
-            self.uart0.defer(ticks);
+            self.uart0.defer(now, ticks);
         }
         if off & gate::UART1 != 0 {
-            self.uart1.defer(ticks);
+            self.uart1.defer(now, ticks);
         }
     }
     fn sync_qspi(&mut self) {

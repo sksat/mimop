@@ -3204,8 +3204,8 @@ impl Rp2350System {
         p.timer1.stopped += n;
         p.sysctrl.usb.defer(n);
         p.adc.defer(n);
-        p.uart0.defer(n);
-        p.uart1.defer(n);
+        p.uart0.defer(now, n);
+        p.uart1.defer(now, n);
         p.pio0.defer(n);
         p.pio1.defer(n);
         p.pio2.defer(n);
@@ -13982,6 +13982,26 @@ mod tests {
         sys.periph.uart0.write(0x028, 3); // UARTFBRD
         sys.periph.uart0.write(0x02C, 0b11 << 5); // UARTLCR_H: 8 data bits
         sys.periph.uart0.write(0x030, 1 | (1 << 8) | (1 << 9)); // UARTEN|TXE|RXE
+    }
+
+    #[test]
+    fn sleeping_uart_misses_frame_on_last_gated_tick() {
+        let mut sys = Rp2350System::new();
+        init_uart0_115200(&mut sys);
+        let UartRxAccept::Accepted {
+            due_tick: Some(due),
+        } = sys.push_uart_rx_paced(0, b'Z')
+        else {
+            panic!()
+        };
+        sys.wfi_sleeping[0] = true;
+        sys.periph
+            .sysctrl
+            .clocks
+            .write(0xb8, 1 << 22, WriteKind::Clr, 0);
+        sys.apply_gates(true);
+        sys.run_quiet_cores::<true, true>(Tick(due), false);
+        assert!(!sys.periph.uart0.has_pending_rx());
     }
 
     #[test]

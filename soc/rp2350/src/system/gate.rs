@@ -74,7 +74,7 @@ pub fn endpoint(address: u32) -> u64 {
     }
 }
 impl Peripherals {
-    fn defer_gates(&mut self, ticks: u64) {
+    fn defer_gates(&mut self, now: u64, ticks: u64) {
         let off = self.sysctrl.clocks.off;
         gate::SERIAL.defer(
             off,
@@ -97,10 +97,10 @@ impl Peripherals {
             self.pio2.defer(ticks);
         }
         if off & UART0 != 0 {
-            self.uart0.defer(ticks);
+            self.uart0.defer(now, ticks);
         }
         if off & UART1 != 0 {
-            self.uart1.defer(ticks);
+            self.uart1.defer(now, ticks);
         }
         if off & (TIMER0 | REF_TICKS) != 0 {
             self.timer0.stopped += ticks;
@@ -150,7 +150,8 @@ impl Rp2350System {
         }
     }
     pub(super) fn defer_gates(&mut self, n: u64) {
-        self.periph.defer_gates(n);
+        // Include arrivals on the final tick, as in finish_tick.
+        self.periph.defer_gates(self.current_tick.0 - n + 1, n);
         if self.periph.sysctrl.clocks.off & REF_TICKS != 0 {
             self.scs0.systick.defer_reference(n);
             self.scs1.systick.defer_reference(n);
