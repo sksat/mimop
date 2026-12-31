@@ -1345,3 +1345,50 @@ fn i2c_slave_ten_and_pec() {
         );
     }
 }
+
+// CH32X035 RM §§14.4, 14.10.5 and AFIO_PCFR1.
+#[test]
+fn usart_clock_and_half_stops() {
+    for (ctl2, pulses, ticks) in [(0x1800, 8, 152), (0x3f00, 7, 168)] {
+        let mut s = System::default();
+        s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+        s.drive_pad(PortId::B, 11, Drive::High).unwrap();
+        for (a, v) in [
+            (0x40021018, 0x4009),
+            (0x40010c04, 0x44444bb4),
+            (0x40013808, 16),
+            (0x40013810, ctl2),
+            (0x4001380c, 0x200c),
+            (0x40013804, 0x33),
+        ] {
+            s.bus.access(a, 4, Some(v)).unwrap();
+        }
+        for _ in 0..ticks + 20 {
+            s.step_one().unwrap();
+        }
+        let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+        let mut seed = 210u32;
+        let mut remaining = ticks - 20;
+        while remaining != 0 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let n = remaining.min(1 + seed % 30);
+            for _ in 0..n {
+                s.step_one().unwrap();
+            }
+            remaining -= n;
+            r.run_until(s.now).unwrap();
+            assert_eq!(s, r);
+        }
+        assert_eq!(s.bus.access(0x40013800, 2, None).unwrap() & 64, 0);
+        s.step_one().unwrap();
+        assert_ne!(s.bus.access(0x40013800, 2, None).unwrap() & 64, 0);
+        assert_eq!(s.bus.access(0x40013804, 2, None).unwrap(), 255);
+        assert_eq!(
+            s.pad_edges()
+                .iter()
+                .filter(|e| e.port == PortId::B && e.pin == 9 && e.state.output_enabled)
+                .count(),
+            1 + 2 * pulses
+        );
+    }
+}

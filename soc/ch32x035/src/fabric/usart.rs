@@ -1,5 +1,10 @@
-//! Asynchronous USART, RM §§14.2–14.3 and 14.10. Deadlines are absolute HCLK cycles.
+//! USART, RM §§14.2–14.3 and 14.10. Deadlines are absolute HCLK cycles.
 use super::*;
+const CLKEN: u32 = 2048;
+const CPOL: u32 = 1024;
+const CPHA: u32 = 512;
+const LBCL: u32 = 256;
+const HDSEL: u32 = 8;
 const STATR: u32 = 0;
 pub(super) const DATAR: u32 = 4;
 const BRR: u32 = 8;
@@ -50,6 +55,8 @@ pub(super) struct Usart {
     preamble: Option<u64>,
     idle: Option<u64>,
     last_high: bool,
+    half: bool,
+    sampled: u16,
 }
 
 impl Default for Usart {
@@ -69,6 +76,8 @@ impl Default for Usart {
             preamble: None,
             idle: None,
             last_high: false,
+            half: false,
+            sampled: 0,
         }
     }
 }
@@ -79,7 +88,7 @@ impl Usart {
         Format {
             data: 8 + u8::from(self.ctl & 4096 != 0) - u8::from(parity),
             odd: parity.then_some(self.ctl & 512 != 0),
-            stops: 1 + u8::from(self.ctl2 != 0),
+            stop_halves: [2, 1, 4, 3][(self.ctl2 >> 12 & 3) as usize],
         }
     }
 
@@ -101,8 +110,8 @@ impl Usart {
         }
 
         self.ctl & !CONTROL == 0
-            && self.ctl2 & !8192 == 0
-            && self.ctl3 & !(EIE | DMAT | DMAR) == 0
+            && self.ctl2 & !0x3f00 == 0
+            && self.ctl3 & !(EIE | DMAT | DMAR | HDSEL) == 0
             && (self.baud == 0 || (16..=65535).contains(&self.baud))
             && (self.status | self.seen) & !(IRQ_MASK | PE | FE | ORE) == 0
             && self.tdr.is_none() == (self.status & TXE != 0)
@@ -163,6 +172,8 @@ impl Usart {
         {
             self.status |= TXE;
             self.status &= !TC;
+            self.half = false;
+            self.sampled = 0;
             self.tx = Some(Frame {
                 data: self.format().encode(data),
                 bit: 0,
@@ -172,6 +183,17 @@ impl Usart {
         }
     }
 
+    fn ck(&self) -> Option<bool> {
+        if self.ctl2 & CLKEN == 0 || self.ctl & (UE | TE) != UE | TE {
+            return None;
+        }
+        let pulse = self.tx.as_ref().is_some_and(|f| {
+            f.bit > 0
+                && f.bit < self.format().stop() - u8::from(self.ctl2 & LBCL != 0)
+                && self.half == (self.ctl2 & CPHA != 0)
+        });
+        Some((self.ctl2 & CPOL != 0) ^ pulse)
+    }
     fn output(&self) -> Option<bool> {
         if let Some(f) = &self.tx {
             Some(f.bit >= self.format().stop() || (f.data << 1) & (1 << f.bit) != 0)
@@ -185,7 +207,7 @@ impl Usart {
             && self.ctl & (UE | RE) == UE | RE
             && self.baud >= 16
         {
-            if self.last_high && !high && self.rx.is_none() {
+            if self.ctl2 & CLKEN == 0 && self.last_high && !high && self.rx.is_none() {
                 let period = self.baud as u64;
                 self.idle = None;
                 self.rx = Some(Frame {
@@ -235,19 +257,60 @@ impl Usart {
                     self.rdr = f.data & ((1 << fmt.data) - 1);
                     self.status |= RXNE
                 }
-                self.idle = Some(now + u64::from(fmt.len()) * f.period);
+                self.idle = Some(now + fmt.duration(f.period));
                 self.rx = None;
             } else {
                 if f.bit > 0 && self.last_high {
                     f.data |= 1 << (f.bit - 1)
                 }
-                f.next += f.period;
                 f.bit += 1;
+                f.next += if f.bit == fmt.stop() && fmt.stop_halves == 1 {
+                    f.period - f.period / 4
+                } else {
+                    f.period
+                };
             }
         }
         if let Some(f) = &mut self.tx
             && f.next == now
         {
+            if self.ctl2 & CLKEN != 0 && f.bit < fmt.stop() {
+                if f.bit == 0 || self.half {
+                    f.bit += 1;
+                    self.half = false;
+                } else {
+                    self.half = true;
+                }
+                if f.bit < fmt.stop() {
+                    if self.ctl & RE != 0 && self.half == (self.ctl2 & CPHA != 0) && self.last_high
+                    {
+                        self.sampled |= 1 << (f.bit - 1);
+                    }
+                    f.next += if self.half {
+                        f.period - f.period / 2
+                    } else {
+                        f.period / 2
+                    };
+                } else {
+                    if self.ctl & RE != 0 {
+                        if self.status & RXNE != 0 {
+                            self.status |= ORE;
+                        } else {
+                            if fmt.encode(self.sampled) != self.sampled {
+                                self.status |= PE;
+                            }
+                            self.rdr = self.sampled & ((1 << fmt.data) - 1);
+                            self.status |= RXNE;
+                        }
+                    }
+                    f.next += if fmt.stop_halves == 1 {
+                        f.period.div_ceil(2)
+                    } else {
+                        f.period
+                    };
+                }
+                return true;
+            }
             if f.bit + 1 == fmt.len() {
                 self.tx = None;
                 self.start(now);
@@ -256,7 +319,11 @@ impl Usart {
                 }
             } else {
                 f.bit += 1;
-                f.next += f.period
+                f.next += if f.bit + 1 == fmt.len() && fmt.stop_halves % 2 == 1 {
+                    f.period.div_ceil(2)
+                } else {
+                    f.period
+                }
             }
             return true;
         }
@@ -294,8 +361,20 @@ impl Usart {
             }
             BRR if v == 0 || (16..=65535).contains(&v) => &mut self.baud,
             CTLR1 if v & !CONTROL == 0 => &mut self.ctl,
-            CTLR2 if v & !8192 == 0 => &mut self.ctl2,
-            CTLR3 if v & !(EIE | DMAT | DMAR) == 0 => &mut self.ctl3,
+            CTLR2
+                if v & !0x3f00 == 0
+                    && (w.is_none()
+                        || (self.ctl3 & HDSEL == 0 || v & CLKEN == 0)
+                            && (self.ctl & (TE | RE) == 0 || (v ^ self.ctl2) & 0x700 == 0)) =>
+            {
+                &mut self.ctl2
+            }
+            CTLR3
+                if v & !(EIE | DMAT | DMAR | HDSEL) == 0
+                    && (v & HDSEL == 0 || self.ctl2 & CLKEN == 0) =>
+            {
+                &mut self.ctl3
+            }
             _ => return Err(format!("unsupported USART +{a:#x} bits {v:#x}")),
         };
         if let Some(value) = w {
@@ -303,7 +382,7 @@ impl Usart {
         }
         let result = *reg;
         if !enabled && self.ctl & (UE | TE) == UE | TE && self.baud >= 16 && self.tx.is_none() {
-            self.preamble = Some(now + u64::from(self.format().len()) * self.baud as u64);
+            self.preamble = Some(now + self.format().duration(self.baud as u64));
             self.status &= !TC;
         }
         if w.is_some() {
@@ -353,27 +432,50 @@ impl Fabric {
         }
     }
 
+    fn ck_pad(&self, i: usize) -> usize {
+        match i {
+            0 => [33, 33, 29, 36][(self.pcfr >> 5 & 3) as usize],
+            1 => [4, 23, 22, 44, 22, 22, 22, 22][(self.pcfr >> 7 & 7) as usize],
+            2 => [29, 29, 32, 72][(self.pcfr >> 10 & 3) as usize],
+            _ => [26, 6, 26, 32, 8, 26, 8, 26][(self.pcfr >> 12 & 7) as usize],
+        }
+    }
     fn connected(&self, i: usize, bank: usize) -> bool {
         let gates = AFIOEN | (IOPAEN << bank);
         self.clocked(i) && self.apb2 & !self.rst2 & gates == gates
     }
 
-    pub(super) fn serial_drives(&self) -> [[Option<bool>; 24]; 3] {
+    pub(super) fn serial_drives(&self) -> Result<[[Option<bool>; 24]; 3], String> {
         let mut drives = [[None; 24]; 3];
         for i in 0..4 {
+            if self.clocked(i)
+                && let Some(ck) = self.serial[i].ck()
+            {
+                let pad = self.ck_pad(i);
+                if pad == 72 {
+                    return Err("USART3 CK unavailable".into());
+                }
+                let (b, p) = (pad / 24, pad % 24);
+                if self.connected(i, b) && self.gpio[b].af_output(p) {
+                    drives[b][p] = Some(ck);
+                }
+            }
             let (b, p, _, _) = self.pins(i);
             if self.connected(i, b) && self.gpio[b].af_output(p) {
                 drives[b][p] = self.serial[i].output()
             }
         }
-        drives
+        Ok(drives)
     }
 
     pub(super) fn sample_inputs(&mut self) {
         for i in 0..4 {
-            let (_, _, b, p) = self.pins(i);
-            let level =
-                (self.connected(i, b) && self.gpio[b].input(p)).then_some(self.pads[b][p].high);
+            let (tb, tp, b, p) = self.pins(i);
+            let half = self.serial[i].ctl3 & HDSEL != 0;
+            let (b, p) = if half { (tb, tp) } else { (b, p) };
+            let level = (self.connected(i, b)
+                && (self.gpio[b].input(p) || half && self.gpio[b].af_output(p)))
+            .then_some(self.pads[b][p].high);
             let clock = self.clocked(i);
             self.serial[i].gate(self.cycles, clock);
             self.serial[i].input(self.cycles, level);

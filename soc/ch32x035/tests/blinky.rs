@@ -479,3 +479,24 @@ fn i2c_slave() {
     b.soc_mut().run_until(end).unwrap();
     assert_eq!(b.take_i2c_result().unwrap().bytes, [0x12, 0x34]);
 }
+
+// CH32X035 RM §14.10.5. Nine data/parity bits plus start and a half stop.
+#[test]
+fn uart_half() {
+    let Some(mut s) = firmware("uart_half") else {
+        return;
+    };
+    s.run_until(200000).unwrap();
+    let edges: Vec<_> = s
+        .pad_edges()
+        .iter()
+        .filter(|e| {
+            e.port == PortId::B && e.pin == 10 && !e.state.high && e.uart_bit_ticks.is_some()
+        })
+        .collect();
+    assert_eq!(edges.len(), 2);
+    let bit = edges[0].uart_bit_ticks.unwrap();
+    // blocking_write polls TC before writing the next byte.
+    let gap = edges[1].tick - edges[0].tick;
+    assert!(((21 * bit).div_ceil(2)..11 * bit).contains(&gap));
+}

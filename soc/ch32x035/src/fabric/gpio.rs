@@ -97,7 +97,7 @@ impl Port {
 
 impl Fabric {
     pub(crate) fn resolve(&mut self) -> Result<(), String> {
-        let mut af = self.serial_drives();
+        let mut af = self.serial_drives()?;
         self.spi_nss(&mut af)?;
         let selected = self.host_select();
         self.timer_drives(&mut af)?;

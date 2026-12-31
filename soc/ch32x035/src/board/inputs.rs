@@ -123,7 +123,7 @@ impl<W: Wiring> BoardInput for Board<W> {
         for i in 0..u64::from(fmt.len()) {
             q.push_back((start + i * cfg.bit_ticks_num, Some(bits >> i & 1 != 0)))
         }
-        let end = start + u64::from(fmt.len()) * cfg.bit_ticks_num;
+        let end = start + fmt.duration(cfg.bit_ticks_num);
         q.push_back((end, None));
         UartRxAccept::Accepted {
             due_tick: Some(end),

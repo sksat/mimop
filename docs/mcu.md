@@ -688,7 +688,7 @@ CPU cycle when the divider changes.
 | QingKe V4C core with the XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
 | GPIO | ✅ | |
 | TIM1, TIM2, TIM3 | 🟡 | Internal triggers, master synchronization, CSS break, commutation and DMA bursts |
-| USART1–4 | 🟡 | Synchronous mode, 0.5 and 1.5 stop bits |
+| USART1–4 | 🟡 | Flow control, LIN, break, mute, smart card and IrDA |
 | SPI1 | 🟡 | Half-duplex slave, CRC and pin-level clocks |
 | I2C1 | 🟡 | Multi-master arbitration, ARP and PEC with POS set |
 | ADC1 | 🟡 | Extra watchdog scan and reset outputs, timer enable and OCREF trigger outputs |
@@ -707,6 +707,11 @@ a divided ETR are unsupported. TIM1 and TIM2 drive complementary PWM with
 dead time, BKIN, automatic recovery and register locks. The transition to
 the idle level on break is immediate. Update, compare, capture and trigger
 events can request DMA transfers to or from registers of the requesting timer. TIM3 has no PD2 pad for the ETR route in the RM.
+
+USART1–4 support synchronous CK, single-wire half duplex and all four stop
+lengths. Half cycles round up to an HCLK boundary. The board UART metadata
+reports whole stop bits rounded up. LBCL follows RM §14.10.5 (1 suppresses
+the last clock pulse).
 
 SPI1 accepts 8- and 16-bit host transfers on bus 1, with hardware NSS or
 software selection. Master hardware NSS follows SPE with SSOE enabled.

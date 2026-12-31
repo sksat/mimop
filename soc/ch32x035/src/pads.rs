@@ -86,18 +86,21 @@ impl System {
 pub(crate) struct Format {
     pub data: u8,
     pub odd: Option<bool>,
-    pub stops: u8,
+    pub stop_halves: u8,
 }
 impl Format {
     pub fn valid(self) -> bool {
-        matches!(self.stops, 1 | 2)
+        matches!(self.stop_halves, 1..=4)
             && (8..=9).contains(&self.data.saturating_add(u8::from(self.odd.is_some())))
     }
     pub fn stop(self) -> u8 {
         1 + self.data + u8::from(self.odd.is_some())
     }
     pub fn len(self) -> u8 {
-        self.stop() + self.stops
+        self.stop() + self.stop_halves.div_ceil(2)
+    }
+    pub fn duration(self, period: u64) -> u64 {
+        u64::from(self.stop()) * period + (period * u64::from(self.stop_halves)).div_ceil(2)
     }
     pub fn encode(self, data: u16) -> u16 {
         let data = data & ((1 << self.data) - 1);

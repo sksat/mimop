@@ -55,7 +55,13 @@ impl Console {
                 _ => {}
             }
             f.bit += 1;
-            f.next = f.next.saturating_add(f.period);
+            f.next =
+                f.next
+                    .saturating_add(if f.bit == f.format.stop() && f.format.stop_halves == 1 {
+                        f.period - f.period / 4
+                    } else {
+                        f.period
+                    });
         }
         Ok(())
     }
@@ -81,7 +87,7 @@ impl<W: Wiring> Board<W> {
                 Some(true) => UartParity::Odd,
                 Some(false) => UartParity::Even,
             },
-            stop_bits: fmt.stops,
+            stop_bits: fmt.stop_halves.div_ceil(2),
         })
     }
 

@@ -146,3 +146,7 @@ path = "spi_slave.rs"
 [[bin]]
 name = "i2c_slave"
 path = "i2c_slave.rs"
+
+[[bin]]
+name = "uart_half"
+path = "uart_half.rs"
