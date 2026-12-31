@@ -8,6 +8,7 @@ pub(super) struct Bridge {
     pub(super) written: bool,
     modes: [u32; 4],
     enables: u32,
+    pub(super) triggered: bool,
 }
 impl<I: TimInstance> Tim<I> {
     pub(super) fn locked(&self, offset: u32) -> u32 {
@@ -85,19 +86,36 @@ impl<I: TimInstance> Tim<I> {
         self.programmed_mode(channel)
     }
     fn programmed_mode(&self, channel: usize) -> u32 {
-        self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((channel % 2) * 8 + 4) & 7
+        let bits =
+            self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((channel % 2) * 8);
+        (bits >> 4 & 7) | (bits >> 13 & 8)
     }
     fn output_mode(&self, channel: usize) -> bool {
         self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((channel % 2) * 8) & 3 == 0
     }
     pub(super) fn reference(&self, channel: usize) -> bool {
-        match self.channel_mode(channel) {
+        let mode = self.channel_mode(channel);
+        let own = self.raw_reference(channel, mode);
+        match mode {
+            12 => own || self.raw_reference(channel ^ 1, self.channel_mode(channel ^ 1)),
+            13 => own && self.raw_reference(channel ^ 1, self.channel_mode(channel ^ 1)),
+            14 | 15 if self.get(reg::CR1) & 16 != 0 => {
+                self.raw_reference(channel ^ 1, self.channel_mode(channel ^ 1))
+            }
+            _ => own,
+        }
+    }
+    fn raw_reference(&self, channel: usize, mode: u32) -> bool {
+        match mode {
             4 => false,
             5 => true,
-            mode @ (6 | 7) => {
+            8 | 9 if !self.bridge.as_ref().is_some_and(|b| b.triggered) => {
+                (self.get(reg::CR1) & 16 == 0) ^ (mode == 9)
+            }
+            6..=9 | 12..=15 => {
                 let cnt = self.get(reg::CNT);
                 let c = self.active_ccr[channel];
-                (cnt < c || cnt == c && self.get(reg::CR1) & 16 != 0) ^ (mode == 7)
+                (cnt < c || cnt == c && self.get(reg::CR1) & 16 != 0) ^ (mode & 1 != 0)
             }
             _ => self.ocref[channel],
         }
@@ -260,6 +278,7 @@ impl<I: TimInstance> Tim<I> {
                     1 => !self.ocref[i] && self.active_ccr[i] <= self.active_arr,
                     2 => self.ocref[i] && self.active_ccr[i] <= self.active_arr,
                     3 => self.active_ccr[i] <= self.active_arr,
+                    8 | 9 | 12..=15 => true,
                     6 | 7 => self.active_ccr[i] > 0 && self.active_ccr[i] <= self.active_arr,
                     _ => false,
                 }
@@ -287,8 +306,8 @@ impl<I: TimInstance> Tim<I> {
                 .enumerate()
                 .take(future.id.capabilities().channels as usize)
             {
-                if route
-                    && level(&future, i).is_some()
+                if (route && level(&future, i).is_some()
+                    || routed[i ^ 1] && future.channel_mode(i ^ 1) >= 12)
                     && let Some(d) = if future.get(reg::CR1) & 0x70 != 0 {
                         future.matches_in_cycle(i).into_iter().flatten().min()
                     } else {

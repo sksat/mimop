@@ -285,7 +285,6 @@ fn unsupported_kernel_and_extended_modes_halt() {
     for (address, value, reason) in [
         (RCC + 0x54, 1 << 22, "kernel clock"),
         (0x4001_2c00 + 0x54, 1 << 2, "CCMR3"),
-        (0x4001_2c00 + 0x18, 1 << 16, "OCxM[3]"),
         (0x4001_2c00, 1 << 11, "UIFREMAP"),
     ] {
         let mut b = Stm32g071Bus::new(None);
@@ -353,4 +352,33 @@ fn tim3_capture_samples_pa6_pad() {
     b.set_external(PortId::A, 6, Some(true));
     assert_ne!(b.read32(&(), tim + 0x10).unwrap() & 2, 0);
     assert_eq!(b.read32(&(), tim + 0x34).unwrap(), 3);
+}
+
+// RM0444 §21.4.7. Combined modes use the other channel's uncombined OCREF.
+#[test]
+fn combined_pwm_switches_on_both_compares() {
+    use mimop_stm32g071::tim::reg;
+    let mut t = Tim::new(TimId::One);
+    t.set_clock(true, 1, Tick(0));
+    for (r, v) in [
+        (reg::ARR, 10),
+        (reg::CCR1, 2),
+        (reg::CCR2, 7),
+        (reg::CCMR1, 0x0101_5040),
+        (reg::CCER, 1),
+        (reg::BDTR, 0x8000),
+        (reg::CR1, 1),
+    ] {
+        assert_eq!(t.write(r, v, !0, Tick(0)), None);
+    }
+    for (tick, expected) in [(0, true), (2, false), (7, true)] {
+        t.sync(Tick(tick));
+        assert_eq!(t.output(0), Some(expected));
+        if tick == 2 {
+            assert_eq!(
+                t.output_deadline(&[true, false, false, false]),
+                Some(Tick(7))
+            );
+        }
+    }
 }

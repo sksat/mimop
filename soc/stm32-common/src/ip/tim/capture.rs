@@ -101,10 +101,16 @@ impl<I: TimInstance> Tim<I> {
         if sms == 7 {
             self.external_tick();
         }
+        if active && (0..4).any(|i| matches!(self.channel_mode(i), 8 | 9)) {
+            self.bridge.get_or_insert_with(Default::default).triggered = true;
+        }
         if matches!(sms, 4 | 8) {
             self.psc_phase = 0;
             self.hclk_phase = 0;
             self.update(true);
+            if let Some(b) = self.bridge.as_mut() {
+                b.triggered = true;
+            }
             let cr = self.get(reg::CR1);
             if cr & 0x60 != 0 {
                 self.set(reg::CR1, cr & !16);

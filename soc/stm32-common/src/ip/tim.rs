@@ -329,6 +329,9 @@ impl<I: TimInstance> Tim<I> {
             }
         }
         self.repetition = self.get(reg::RCR);
+        if let Some(b) = self.bridge.as_mut() {
+            b.triggered = false;
+        }
         if self.id.capabilities().advanced && self.get(reg::BDTR) & (1 << 14) != 0 {
             self.set(reg::BDTR, self.get(reg::BDTR) | (1 << 15));
         }
@@ -416,6 +419,9 @@ impl<I: TimInstance> Tim<I> {
                 steps -= cycles * period;
                 if self.get(reg::CR1) & 2 == 0 {
                     self.set(reg::SR, self.get(reg::SR) | 1);
+                    if let Some(b) = self.bridge.as_mut() {
+                        b.triggered = false;
+                    }
                     if self.get(reg::BDTR) & 0x4000 != 0 {
                         self.set(reg::BDTR, self.get(reg::BDTR) | 0x8000);
                     }
@@ -712,6 +718,9 @@ impl<I: TimInstance> Tim<I> {
         }
         for i in 0..self.id.capabilities().channels as usize {
             let ccmr = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
+            if self.input_mask & (1 << i) == 0 && matches!(self.channel_mode(i), 10 | 11) {
+                return Some("unsupported: TIM reserved OCxM");
+            }
             if self.get(reg::CCER) & (1 << (i * 4)) != 0
                 && ccmr & (1 << ((i % 2) * 8 + 7)) != 0
                 && ccmr >> ((i % 2) * 8) & 3 == 0

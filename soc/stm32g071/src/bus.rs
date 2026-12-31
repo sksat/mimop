@@ -112,7 +112,6 @@ pub struct Stm32g071Bus {
     timer_requests: mimop_stm32_common::ip::tim::TimDmaRequests<9>,
     tim_extra: [[u32; 7]; 9],
     tim_g0_cr1: [u32; 9],
-    tim_g0_ccmr: [[u32; 2]; 9],
     #[serde(skip)]
     timer_pads_configured: bool,
     pub dma: ChannelDma<7>,
@@ -402,7 +401,6 @@ impl Stm32g071Bus {
                 extras
             },
             tim_g0_cr1: [0; 9],
-            tim_g0_ccmr: [[0; 2]; 9],
             timer_pads_configured: false,
             dma: ChannelDma::new(),
             dmamux: Dmamux::new(),
@@ -1034,14 +1032,13 @@ impl Stm32g071Bus {
     }
     pub fn snapshot_state(&self) -> String {
         format!(
-            "serial={:?};gpio={:?};usart={:?};tim={:?};tim_extra={:?};tim_g0_cr1={:?};tim_g0_ccmr={:?};dma={:?};dmamux={:?};adc={:?};exti={:?};flash_if={:?};pwr={:?};syscfg={};syscfg2={};dbgmcu={:?};pin_tx={:?};programmer={:?};dma_last_tick={}",
+            "serial={:?};gpio={:?};usart={:?};tim={:?};tim_extra={:?};tim_g0_cr1={:?};dma={:?};dmamux={:?};adc={:?};exti={:?};flash_if={:?};pwr={:?};syscfg={};syscfg2={};dbgmcu={:?};pin_tx={:?};programmer={:?};dma_last_tick={}",
             self.serial,
             self.gpio,
             self.usart,
             self.tim,
             self.tim_extra,
             self.tim_g0_cr1,
-            self.tim_g0_ccmr,
             self.dma,
             self.dmamux,
             self.adc,
@@ -1139,7 +1136,6 @@ impl Stm32g071Bus {
     fn tim_g0_bits(&self, i: usize, off: u32) -> u32 {
         match off {
             0 => self.tim_g0_cr1[i],
-            0x18 | 0x1c => self.tim_g0_ccmr[i][((off - 0x18) / 4) as usize],
             _ => 0,
         }
     }
@@ -1542,7 +1538,6 @@ impl Stm32g071Bus {
                                 self.timer_requests.reset(i);
                                 self.tim_extra[i] = [0; 7];
                                 self.tim_g0_cr1[i] = 0;
-                                self.tim_g0_ccmr[i] = [0; 2];
                             }
                         }
                         for (id, usart) in UsartId::ALL.iter().zip(&mut self.usart).skip(1) {
@@ -1568,7 +1563,6 @@ impl Stm32g071Bus {
                                 self.timer_requests.reset(i);
                                 self.tim_extra[i] = [0; 7];
                                 self.tim_g0_cr1[i] = 0;
-                                self.tim_g0_ccmr[i] = [0; 2];
                                 if id == TimId::Fifteen {
                                     self.tim[i].write(
                                         crate::tim::reg::ARR,
@@ -1712,27 +1706,6 @@ impl Stm32g071Bus {
                                 lanes,
                                 1 << 11,
                             );
-                        }
-                        if matches!(off, 0x18 | 0x1c) {
-                            let index = ((off - 0x18) / 4) as usize;
-                            let channels = id.capabilities().channels;
-                            let mask = if channels >= (index as u8 + 1) * 2 {
-                                0x0101_0000
-                            } else if index == 0 && channels == 1 {
-                                1 << 16
-                            } else {
-                                0
-                            };
-                            self.tim_g0_ccmr[i][index] = mimop_stm32_common::ip::merge(
-                                self.tim_g0_ccmr[i][index],
-                                shifted,
-                                lanes,
-                                mask,
-                            );
-                            if shifted & lanes & mask != 0 {
-                                self.attention
-                                    .set_unsupported("unsupported STM32G071 TIM OCxM[3]".into());
-                            }
                         }
                         if off == 0 && shifted & lanes & (1 << 11) != 0 {
                             self.attention
