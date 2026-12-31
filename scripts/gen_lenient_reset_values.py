@@ -117,9 +117,22 @@ def rust_int(text):
     return int(text.strip().replace("_", ""), 0)
 
 
-def parse_slaves(path):
+def parse_slaves(path, addressmap):
     slaves = {}
-    for match in SLAVE_RE.finditer(path.read_text(encoding="utf-8")):
+    source = path.read_text(encoding="utf-8")
+    # Resolve the shared USB constants from the same SDK as the register headers.
+    if "crate::sysctrl::USB_" in source:
+        bases = dict(
+            match.groups()
+            for line in addressmap.read_text(encoding="utf-8").splitlines()
+            if (match := DEFINE_RE.match(line))
+        )
+        for region in ("DPRAM", "REGS"):
+            base = hex_literal(bases.get(f"USBCTRL_{region}_BASE", ""))
+            if base is None:
+                raise ValueError(f"missing USBCTRL_{region}_BASE in {addressmap}")
+            source = source.replace(f"crate::sysctrl::USB_{region},", f"{base:#x},")
+    for match in SLAVE_RE.finditer(source):
         name, base, size, aliases = match.groups()
         if name in slaves:
             raise ValueError(f"duplicate slave {name} in {path}")
@@ -187,7 +200,8 @@ def insert_reset(values, address, reset, source):
 
 def generate_rp(repo, pico_sdk, soc):
     silicon_map = repo / "soc" / soc / "src" / "silicon_map.rs"
-    slaves = parse_slaves(silicon_map)
+    addressmap = pico_sdk / "src" / soc / "hardware_regs/include/hardware/regs/addressmap.h"
+    slaves = parse_slaves(silicon_map, addressmap)
     mapping = RP_HEADERS[soc]
     mapped_names = {name for names in mapping.values() for name in names}
     expected_names = mapped_names | RP_WITHOUT_REGISTER_HEADERS[soc]
