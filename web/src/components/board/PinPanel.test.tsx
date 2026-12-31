@@ -80,3 +80,14 @@ it("sets an ADC pin of the H743 that cannot be driven", () => {
   expect(input.onAnalog).toHaveBeenCalledWith(26, 1650);
   expect(screen.queryByRole("switch")).toBeNull();
 });
+
+it("lists the pin functions and marks the one that firmware selected", () => {
+  const pinFunctions = [["SPI0 RX", "UART0 TX", "SIO"]];
+  const gpio = { pinCount: 30, outputLo: 0, outputEnableLo: 0, functions: [2] };
+  render(<BoardArea board="pico" {...props} input={{ ...input, caps: { ...input.caps, pinFunctions } }} gpio={gpio} />);
+  fireEvent.click(screen.getAllByRole("button", { name: /^GP0\b/ })[0]);
+  expect(screen.getAllByRole("listitem").map(item => [item.textContent, item.getAttribute("aria-current")]))
+    .toEqual([["SPI0 RX", null], ["UART0 TX", "true"], ["SIO", null]]);
+  fireEvent.change(screen.getByLabelText("Pin"), { target: { value: "1" } });
+  expect(screen.queryByRole("list", { name: "Pin functions" })).toBeNull();
+});

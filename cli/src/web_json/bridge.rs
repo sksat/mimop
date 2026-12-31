@@ -1,6 +1,7 @@
 //! Board selection, configuration and execution for native and WebAssembly hosts.
 
 use super::boot_config::{BootRomInfo, SessionConfig, WebBootRom, stepping_name};
+use super::{pin_functions, selected_pin_functions};
 use mimop::board::{Board as BoardTrait, LedStates, MmioPolicy, UartRxAccept};
 use mimop::record::input::{Action, At, InputEvent, InputScript, UsbInput};
 use mimop_arduino_uno::ArduinoUno;
@@ -659,10 +660,11 @@ impl Emulator {
             push_json_string(&mut json, button);
         }
         json.push_str(&format!(
-            "],\"ethernet\":{},\"gpioDriveHi\":{},\"gpioDriveLo\":{},\"reset\":{},\"uartPorts\":{},\"usb\":{}}}",
+            "],\"ethernet\":{},\"gpioDriveHi\":{},\"gpioDriveLo\":{},\"pinFunctions\":{},\"reset\":{},\"uartPorts\":{},\"usb\":{}}}",
             caps.ethernet,
             (caps.gpio_drive_mask >> 32) as u32,
             caps.gpio_drive_mask as u32,
+            serde_json::json!(pin_functions(self.board.as_ref())),
             caps.reset,
             caps.paced_uart_ports,
             caps.usb
@@ -1000,6 +1002,10 @@ impl Emulator {
         let oe_lo = (snap.output_enable & 0xFFFF_FFFF) as u32;
         let mut s = String::with_capacity(96);
         s.push('{');
+        let functions = selected_pin_functions(self.board.as_ref());
+        if !functions.is_empty() {
+            s.push_str(&format!("\"functions\":{functions:?},"));
+        }
         // Alphabetical order: outputEnableHi, outputEnableLo, outputHi,
         // outputLo, pinCount. Hi fields elided when pin_count <= 32.
         if pin_count > 32 {
@@ -2608,6 +2614,22 @@ mod tests {
             Some(true),
             "LED should toggle back ON after second XOR"
         );
+    }
+
+    #[test]
+    fn pin_functions_follow_the_multiplexer() {
+        let elf = require_elf!(BLINK_TOGGLE_ELF);
+        let mut sys = Emulator::new("pico").unwrap();
+        let caps: serde_json::Value = serde_json::from_str(&sys.input_capabilities_json()).unwrap();
+        assert_eq!(caps["pinFunctions"].as_array().unwrap().len(), 30);
+        assert_eq!(caps["pinFunctions"][25][4], "SIO");
+        sys.load_elf(elf).unwrap();
+        sys.step_batch(500);
+        let gpio: serde_json::Value = serde_json::from_str(&sys.gpio_snapshot_json()).unwrap();
+        let functions = gpio["functions"].as_array().unwrap();
+        assert_eq!(functions.len(), 26);
+        assert_eq!(functions[25], 1 << 4);
+        assert!(functions[..25].iter().all(|selected| selected == 0));
     }
 
     // ---- gpio snapshot JSON ----

@@ -284,6 +284,13 @@ summary { cursor: pointer; }
 .pin-wiring { flex-wrap: wrap; justify-content: space-between; }
 .pin-levels, .pin-wiring { margin-block: 12px 4px; }
 .pin-levels { justify-content: space-between; }
+.pin-functions {
+  display: flex; flex-wrap: wrap; gap: 4px; margin: 12px 0 0; padding: 0; list-style: none;
+  color: var(--muted); font-size: 12px;
+}
+.pin-functions li { padding: 1px 6px; }
+.pin-functions [aria-current] { border-radius: 4px; background: var(--text); color: var(--panel); font-weight: 700; }
+.pin-functions [aria-current]::before { content: "✓ "; }
 .pin-switch { display: flex; gap: 8px; align-items: center; padding-inline: 4px; background: none; border: none; box-shadow: none; font-weight: 700; }
 .pin-switch i {
   position: relative; width: 44px; height: 24px; border-radius: 12px;

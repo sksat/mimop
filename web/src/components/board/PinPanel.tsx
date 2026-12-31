@@ -45,6 +45,8 @@ export function PinPanel({ board, input, selection, close, specs, componentStatu
   const locked = !input.enabled || input.pending?.has(pin);
   const voltage = input.analogByPin?.get(pin);
   const output = state.oe ? (state.out ? "High" : "Low") : "";
+  const functions = input.caps?.pinFunctions?.[pin] ?? [];
+  const selected = gpio?.functions?.[pin] ?? 0;
   const wired = specs.flatMap((spec, index) => {
     const mark = headerSignal(componentPins([spec], componentStatus[index] ? [componentStatus[index]] : [], board), label, pin);
     return mark ? [`${mark.signal} of ${componentTitle(spec)}`] : [];
@@ -76,5 +78,11 @@ export function PinPanel({ board, input, selection, close, specs, componentStatu
       {channels.filter(channel => adcChannelGpio(board, channel) === pin).map(channel =>
         <AnalogRow key={channel} board={board} input={input} channel={channel} />)}
     </section>}
+    {!!functions.length && <ul className="pin-functions" aria-label="Pin functions">
+      {functions.map((name, index) => {
+        const current = (selected >>> index & 1) !== 0;
+        return <li key={name} aria-current={current || undefined} title={current ? "Selected by firmware" : undefined}>{name}</li>;
+      })}
+    </ul>}
   </BoardPanel>;
 }

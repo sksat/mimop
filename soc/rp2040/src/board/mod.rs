@@ -721,6 +721,22 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
         }
         .into()
     }
+    fn pin_functions(&self, pin: u8) -> Vec<mimop::board_io::PinFunction> {
+        if pin >= 30 {
+            return Vec::new();
+        }
+        mimop_rp_common::pin_functions::names(mimop_rp_common::pin_functions::rp2040(pin))
+    }
+    fn selected_pin_functions(&self, pin: u8) -> u32 {
+        if pin >= 30 {
+            return 0;
+        }
+        let functions = mimop_rp_common::pin_functions::rp2040(pin);
+        mimop_rp_common::pin_functions::selected(
+            &functions,
+            self.system.periph.io_bank0.funcsel(pin.into()),
+        )
+    }
     fn framebuffer(&self) -> Option<mimop::board_io::Framebuffer<'_>> {
         self.system.periph.spi_bus.framebuffer()
     }

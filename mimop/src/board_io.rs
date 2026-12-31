@@ -256,6 +256,23 @@ pub fn default_pin_by_name(name: &str) -> Option<u8> {
 
 use crate::board::{GpioSnapshot, LedStates, UartRxAccept};
 
+/// One setting of a pin's multiplexer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinFunction {
+    /// Signals this setting connects. Some multiplexers share one setting
+    /// between several peripherals.
+    pub signals: Vec<std::borrow::Cow<'static, str>>,
+}
+impl PinFunction {
+    pub fn new<S: Into<std::borrow::Cow<'static, str>>>(
+        signals: impl IntoIterator<Item = S>,
+    ) -> Self {
+        Self {
+            signals: signals.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
 /// Observable board signals, including the host drive applied to GPIO pins.
 pub trait BoardSignals {
     /// Drain UART TX buffer. `index` selects the port.
@@ -283,6 +300,17 @@ pub trait BoardSignals {
             output_enable: 0,
             pin_count: 0,
         }
+    }
+
+    /// Functions that firmware can select for a pin, at most 32. The list does
+    /// not change while the board runs. Empty when the board does not describe them.
+    fn pin_functions(&self, _pin: u8) -> Vec<PinFunction> {
+        Vec::new()
+    }
+    /// The settings in effect, as a bit mask over [`Self::pin_functions`].
+    /// This is the multiplexer setting: it does not tell whether the peripheral runs.
+    fn selected_pin_functions(&self, _pin: u8) -> u32 {
+        0
     }
 
     fn framebuffer(&self) -> Option<Framebuffer<'_>> {

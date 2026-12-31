@@ -115,6 +115,8 @@ export interface LedRgb {
  * advertises data the worker cannot produce.
  */
 export interface GpioSnapshot {
+  /** Bit mask over `InputCapabilities.pinFunctions[pin]` for each pin. */
+  functions?: number[];
   padLo?: number;
   padHi?: number;
   pinCount: number;

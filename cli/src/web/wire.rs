@@ -308,7 +308,7 @@ pub fn state(
     v["driven"] = driven;
     v["analog"] = analog;
     v["ethernet"] = json!(false);
-    v["inputs"] = json!({"gpioDriveLo":c.gpio_drive_mask as u32,"gpioDriveHi":c.gpio_drive_mask>>32,"buttons":c.buttons.iter().filter(|n|!n.eq_ignore_ascii_case("bootsel")).collect::<Vec<_>>(),"adcChannels":c.adc_channels,"uartPorts":c.paced_uart_ports,"ethernet":false,"usb":c.usb,"reset":c.reset});
+    v["inputs"] = json!({"gpioDriveLo":c.gpio_drive_mask as u32,"gpioDriveHi":c.gpio_drive_mask>>32,"buttons":c.buttons.iter().filter(|n|!n.eq_ignore_ascii_case("bootsel")).collect::<Vec<_>>(),"adcChannels":c.adc_channels,"uartPorts":c.paced_uart_ports,"ethernet":false,"usb":c.usb,"reset":c.reset,"pinFunctions":crate::web_json::pin_functions(b)});
     v["resetAvailable"] = json!(c.reset);
     v["componentStatus"] = json!(
         b.bus_components()
@@ -318,6 +318,10 @@ pub fn state(
     );
     v["supported"] = json!(b.bus_component_support());
     v["gpio"] = json!({"pinCount":g.pin_count,"outputLo":g.output as u32,"outputHi":g.output>>32,"outputEnableLo":g.output_enable as u32,"outputEnableHi":g.output_enable>>32});
+    let functions = crate::web_json::selected_pin_functions(b);
+    if !functions.is_empty() {
+        v["gpio"]["functions"] = json!(functions);
+    }
     if meta["config"]["components"]
         .as_array()
         .is_some_and(|specs| {

@@ -14,6 +14,7 @@ pub mod lenient_mmio;
 pub mod memory;
 pub mod multicore;
 pub mod pads;
+pub mod pin_functions;
 pub mod pio;
 pub mod pwm;
 pub mod spi;

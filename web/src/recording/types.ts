@@ -11,7 +11,7 @@ export type RecordedAction =
   | { kind: "reset" }
   | { kind: "uart"; port: number; bytes: number[] };
 export interface RecordedInput { tick: number; action: RecordedAction }
-export interface InputCapabilities { usb?: boolean; gpioDriveLo: number; gpioDriveHi: number; buttons: string[]; adcChannels: number; uartPorts: number; ethernet: boolean; reset: boolean }
+export interface InputCapabilities { usb?: boolean; gpioDriveLo: number; gpioDriveHi: number; buttons: string[]; adcChannels: number; uartPorts: number; ethernet: boolean; reset: boolean; pinFunctions?: string[][] }
 
 export const EMPTY_INPUT_CAPABILITIES: InputCapabilities = { gpioDriveLo: 0, gpioDriveHi: 0, buttons: [], adcChannels: 0, uartPorts: 0, ethernet: false, reset: false };
 
@@ -25,6 +25,7 @@ export function parseInputCapabilities(json: string): InputCapabilities {
       gpioDriveLo: word(v.gpioDriveLo), gpioDriveHi: word(v.gpioDriveHi),
       buttons: Array.isArray(v.buttons) ? v.buttons.filter((x): x is string => typeof x === "string") : [],
       adcChannels: word(v.adcChannels), uartPorts: word(v.uartPorts), ...(v.usb === true && { usb: true }), ethernet: v.ethernet === true, reset: v.reset === true,
+      ...(Array.isArray(v.pinFunctions) && v.pinFunctions.length && { pinFunctions: v.pinFunctions as string[][] }),
     };
   } catch { return { ...EMPTY_INPUT_CAPABILITIES, buttons: [] }; }
 }
