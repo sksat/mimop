@@ -180,11 +180,6 @@ fn faults_and_stage_boundaries() {
             "li t0,0x40060000\nli t1,0x20000\ncsrw mstatus,t1\nsw zero,0(t0)",
             "mcause=7",
         ),
-        ("li t0,0xd0000000\nsw zero,0x1a4(t0)", "MTIME"),
-        ("li t0,0xd0000000\nlw a0,0x1b0(t0)", "MTIME"),
-        ("li t0,0xd0000000\nli t1,1\nsw t1,0x1a0(t0)", "SOFTIRQ"),
-        ("li t0,0xd0000000\nsw zero,0x180(t0)", "doorbell"),
-        ("li t0,0xd0000000\nsw zero,0x54(t0)", "core1"),
         ("li t0,0x7df6\nlhu a0,0(t0)", "ROM"),
         ("jalr zero,128(zero)", "ROM"),
         (".word 0x2033", "block"),
@@ -755,4 +750,50 @@ mret",
     reg(&s, "a0", 40);
     reg(&s, "a1", 44);
     reg(&s, "a2", 42);
+}
+
+#[test]
+fn sio_levels_and_timer_wrap() {
+    let Some(mut s) = load(
+        RAM,
+        "li t0,0xd0000000
+li t1,1
+sw t1,0x188(t0)
+sw t1,0x1a0(t0)
+csrr a0,mip
+li t1,256
+sw t1,0x1a0(t0)
+csrr a1,mip
+sw zero,0x1a4(t0)
+li t1,-2
+sw t1,0x1b0(t0)
+sw zero,0x1b4(t0)
+sw zero,0x1b8(t0)
+li t1,1
+sw t1,0x1bc(t0)
+li t1,3
+sw t1,0x1a4(t0)
+csrr a2,mip
+csrr a3,mip
+lw a4,0x1b4(t0)
+li t1,1
+csrrs a5,0xbe1,t1
+sw t1,0x18c(t0)
+csrrs a6,0xbe1,t1",
+    ) else {
+        return;
+    };
+    s.run_until(Tick(50));
+    for (name, v) in [
+        ("a0", 8),
+        ("a1", 0),
+        ("a2", 0),
+        ("a3", 128),
+        ("a4", 1),
+        ("a5", (1 << 26) | (1 << 29)),
+        ("a6", 1 << 29),
+    ] {
+        reg(&s, name, v);
+    }
+    assert_eq!(s.periph.sio_debug_read(1, 0x1bc), u32::MAX);
 }

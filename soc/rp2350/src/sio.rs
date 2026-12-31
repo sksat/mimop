@@ -50,10 +50,9 @@
 //! spinlock writes on address bit 8, so a write to any offset in
 //! 0x180..=0x1FC (doorbells, PERI_NONSEC, RISC-V soft IRQ / MTIME, TMDS)
 //! also releases SPINLOCK[(offset - 0x180) / 4]. Reads there are decoded
-//! correctly and never claim. The registers themselves are not
-//! implemented (reads 0, writes only perform the aliased release).
+//! correctly and never claim.
 //!
-//! Doorbells, TMDS, and the interpolators (interp0/1) are not yet
+//! TMDS and the interpolators (interp0/1) are not yet
 //! implemented. The Cortex-M33 has hardware divide, so RP2040's SIO
 //! divider has no RP2350 counterpart at all.
 
@@ -88,6 +87,9 @@ pub struct InterCoreFifo {
 }
 
 impl InterCoreFifo {
+    pub(crate) fn errors(&self) -> bool {
+        self.wof != [false; 2] || self.roe != [false; 2]
+    }
     pub fn valid_saved_state(&self) -> bool {
         self.fifo_0to1.len() <= FIFO_CAPACITY && self.fifo_1to0.len() <= FIFO_CAPACITY
     }
@@ -230,6 +232,101 @@ pub struct Sio {
     /// Hardware spinlock state, bit n = SPINLOCKn claimed (SPINLOCK_ST).
     spinlocks: u32,
     e2_alias: bool,
+    pub(crate) interrupts: Interrupts,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Interrupts {
+    pub bell: [u8; 2],
+    pub soft: u32,
+    last_set: u32,
+    set_tick: u64,
+    ctrl: u32,
+    pub time: u64,
+    pub compare: [u64; 2],
+    tick: u64,
+}
+
+impl Default for Interrupts {
+    fn default() -> Self {
+        Self {
+            bell: [0; 2],
+            soft: 0,
+            last_set: 0,
+            set_tick: 0,
+            ctrl: 13,
+            time: 0,
+            compare: [u64::MAX; 2],
+            tick: 0,
+        }
+    }
+}
+
+impl Interrupts {
+    const PERIOD: u64 = crate::timer::SYS_CLK_HZ / 1_000_000;
+    pub fn valid(&self, now: u64) -> bool {
+        self.tick <= now
+            && self.set_tick <= self.tick
+            && self.soft <= 3
+            && self.last_set <= 3
+            && self.ctrl <= 15
+    }
+    pub fn reset_at(&mut self, now: u64) {
+        self.tick = now;
+    }
+    pub fn advance(&mut self, now: u64) {
+        // Reference pulses retain their phase across enable and rate changes.
+        let delta = match self.ctrl & 3 {
+            3 => now - self.tick,
+            1 => now / Self::PERIOD - self.tick / Self::PERIOD,
+            _ => 0,
+        };
+        self.time = self.time.wrapping_add(delta);
+        self.tick = now;
+    }
+    pub fn active(&self) -> bool {
+        self.bell != [0; 2] || self.compare != [u64::MAX; 2]
+    }
+    fn read(&self, id: usize, off: u32) -> u32 {
+        match off {
+            0x180 | 0x184 => self.bell[1 - id] as u32,
+            0x188 | 0x18c => self.bell[id] as u32,
+            0x1a0 => self.soft * 0x101,
+            0x1a4 => self.ctrl,
+            0x1b0 => self.time as u32,
+            0x1b4 => (self.time >> 32) as u32,
+            0x1b8 => self.compare[id] as u32,
+            0x1bc => (self.compare[id] >> 32) as u32,
+            _ => 0,
+        }
+    }
+    fn write(&mut self, id: usize, off: u32, v: u32) {
+        match off {
+            0x180 => self.bell[1 - id] |= v as u8,
+            0x184 => self.bell[1 - id] &= !(v as u8),
+            0x188 => self.bell[id] |= v as u8,
+            0x18c => self.bell[id] &= !(v as u8),
+            0x1a0 => {
+                if self.set_tick != self.tick {
+                    self.set_tick = self.tick;
+                    self.last_set = 0;
+                }
+                self.last_set |= v & 3;
+                self.soft = (self.soft & !(v >> 8)) | self.last_set;
+            }
+            0x1a4 => self.ctrl = v & 15,
+            0x1b0 | 0x1b4 | 0x1b8 | 0x1bc => {
+                let word = if off & 8 == 0 {
+                    &mut self.time
+                } else {
+                    &mut self.compare[id]
+                };
+                let shift = (off & 4) * 8;
+                *word = (*word & !((u32::MAX as u64) << shift)) | ((v as u64) << shift);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// SPINLOCK_ST offset.
@@ -306,6 +403,7 @@ impl Sio {
             0x050 => self.fifo.read_st(core_id),
             0x058 => self.fifo.read_rd(core_id),
             SPINLOCK_ST => self.spinlocks,
+            0x180..=0x1bc => self.interrupts.read(core_id as usize, offset),
             _ => match spinlock_read_index(offset) {
                 Some(n) => self.claim_spinlock(n),
                 None => 0,
@@ -327,6 +425,7 @@ impl Sio {
             0x050 => self.fifo.read_st(core_id),
             0x058 => self.fifo.peek_rd(core_id).unwrap_or(0),
             SPINLOCK_ST => self.spinlocks,
+            0x180..=0x1bc => self.interrupts.read(core_id as usize, offset),
             // What a claim would return, without claiming.
             _ => match spinlock_read_index(offset) {
                 Some(n) if self.spinlocks & (1 << n) == 0 => 1 << n,
@@ -370,6 +469,9 @@ impl Sio {
                 };
             }
             _ => {
+                if offset >= E2_ALIAS_BASE {
+                    self.interrupts.write(core_id as usize, offset, value);
+                }
                 if let Some(n) =
                     spinlock_write_index(offset).filter(|_| offset < E2_ALIAS_BASE || self.e2_alias)
                 {
@@ -617,7 +719,7 @@ mod tests {
         sio.write(0, 0x180 + 4 * 17, 0); // -> SPINLOCK17
         assert_eq!(sio.spinlock_state(), released);
         // Reads above 0x17C neither claim nor alias.
-        assert_eq!(sio.read(0, 0x180), 0);
+        assert_eq!(sio.read(0, 0x180), 1);
         assert_eq!(sio.read(0, 0x1FC), 0);
         assert_eq!(sio.spinlock_state(), released);
         // Offsets past the alias window leave the locks alone.

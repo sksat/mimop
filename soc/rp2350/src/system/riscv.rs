@@ -134,9 +134,7 @@ impl Rp2350System {
         // pass the same PMP and ACCESSCTRL checks as the next M-mode fetch.
         bus.fetch = h.privilege();
         if let StepOutcome::Trap { mcause } = outcome
-            && (mcause >> 31 != 0 && mcause != 0x8000000b
-                || h.pc() == h.config().mtvec_reset
-                || h.fetch_instruction(&mut bus, &()).is_none())
+            && (h.pc() == h.config().mtvec_reset || h.fetch_instruction(&mut bus, &()).is_none())
         {
             let target = h.pc();
             let cause = match mcause {
@@ -185,6 +183,10 @@ impl Rp2350System {
         let CpuCore::RiscV(h) = core else {
             unreachable!()
         };
+        let sio = &mut self.periph.sio.interrupts;
+        sio.advance(self.current_tick.0);
+        h.set_soft_irq(sio.soft & (1 << id) != 0);
+        h.set_timer_irq(sio.time >= sio.compare[id as usize]);
         let mut changed = h.irq_levels() ^ lines;
         while changed != 0 {
             let n = changed.trailing_zeros();

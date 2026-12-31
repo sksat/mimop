@@ -116,6 +116,7 @@ impl Rp2350System {
             let host_levels =
                 u64::from(p.sio.gpio.input()) | (u64::from(p.sio.gpio_hi.input()) << 32);
             p.sio = Sio::with_e2(self.errata.has(crate::errata::RP2350_E2));
+            p.sio.interrupts.reset_at(now.0);
             if host_active {
                 p.sio.set_host_input(host_levels);
             } else {

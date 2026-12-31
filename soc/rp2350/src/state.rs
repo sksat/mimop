@@ -15,7 +15,7 @@ use mimop_rp_common::dma::DmaControllerN;
 use mimop_rp_common::gpio::GpioState;
 use mimop_rp_common::multicore::Core1BootProtocol;
 
-pub const RP2350_STATE_SCHEMA_VERSION: u32 = 20;
+pub const RP2350_STATE_SCHEMA_VERSION: u32 = 21;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Rp2350State {

@@ -69,10 +69,6 @@ impl HartBus<'_> {
         let denied = BusError::AccessViolation { address };
         let reason = match address & !3 {
             0..=0x7fff => Some("ROM boot and ROM functions"),
-            0xd000_0050..=0xd000_0058 => Some("core1 FIFO"),
-            0xd000_0180..=0xd000_018c => Some("doorbell"),
-            0xd000_01a0 => Some("RISCV_SOFTIRQ"),
-            0xd000_01a4 | 0xd000_01b0..=0xd000_01bc => Some("MTIME"),
             0x4012_0158 if write => Some("ARCHSEL core1/ROM boot"),
             0xe000_0000..=0xefff_ffff => return Err(denied),
             0x4006_0000..=0x4006_3fff if privilege == Priv::User && write => return Err(denied),

@@ -3972,6 +3972,31 @@ impl Rp2350System {
 
     #[inline(never)]
     fn settle_peripheral_irqs(&mut self) {
+        let fifo = &self.periph.sio.fifo;
+        if fifo.errors() {
+            for (i, nvic) in [&mut self.nvic0, &mut self.nvic1].into_iter().enumerate() {
+                if fifo.read_st(i as u32) & 12 != 0 {
+                    self.irq_lines[i] |= 1 << SIO_IRQ_FIFO;
+                    if (i == 0 || self.core1_running) && !nvic.is_active(SIO_IRQ_FIFO) {
+                        nvic.set_pending(SIO_IRQ_FIFO);
+                    }
+                }
+            }
+        }
+        let sio = &mut self.periph.sio.interrupts;
+        if sio.active() {
+            sio.advance(self.current_tick.0);
+            for (i, nvic) in [&mut self.nvic0, &mut self.nvic1].into_iter().enumerate() {
+                for (irq, level) in [(26, sio.bell[i] != 0), (29, sio.time >= sio.compare[i])] {
+                    if level {
+                        self.irq_lines[i] |= 1 << irq;
+                        if (i == 0 || self.core1_running) && !nvic.is_active(irq) {
+                            nvic.set_pending(irq);
+                        }
+                    }
+                }
+            }
+        }
         if self.periph.window_due <= self.current_tick.0 {
             if self.periph.sysctrl.rom.powman.due() <= self.current_tick.0 {
                 self.settle_power();
@@ -7412,12 +7437,18 @@ impl<'a, L> SystemBus<'a, L> {
                 if offset == 0x058 && self.periph.sio.fifo.has_rx(local.core_id) {
                     self.effects.fifo_drained = true;
                 }
+                if offset >= 0x1a0 {
+                    self.periph.sio.interrupts.advance(self.tick.0);
+                }
                 let value = match offset & !3 {
                     0x004 => sio_pad_input(self.periph, offset)
                         .unwrap_or_else(|| self.periph.sio.read(local.core_id, offset)),
                     0x008 => self.periph.sio_debug_read(local.core_id, 0x008),
                     _ => self.periph.sio.read(local.core_id, offset),
                 };
+                if offset == 0x58 && !self.effects.fifo_drained {
+                    self.periph.refresh_irq_poll();
+                }
                 Some(value)
             }
             // SysTick: reads advance the counter to the current tick and
@@ -7542,7 +7573,13 @@ impl<'a, L> SystemBus<'a, L> {
         self.effects.mmio_accessed = true;
         match region {
             MmioRegion::Sio { offset } => {
+                if offset >= 0x1a0 {
+                    self.periph.sio.interrupts.advance(self.tick.0);
+                }
                 let effect = self.periph.sio.write(local.core_id, offset, value);
+                if offset >= 0x180 || matches!(offset, 0x50 | 0x54) {
+                    self.periph.refresh_irq_poll();
+                }
                 if (0x14..=0x4c).contains(&offset) && offset & 7 == 4 {
                     self.periph.settle_qspi();
                 }
@@ -16481,6 +16518,9 @@ impl Rp2350System {
         system.gpio_dirty = state.gpio_dirty;
         system.batch_break = false;
         system.current_tick = state.current_tick;
+        if !system.periph.sio.interrupts.valid(system.current_tick.0) {
+            return Err(StateError::InvalidState("RP2350 SIO timer".into()));
+        }
         system.halted = state.halted;
         system.halt_reason = state.halt_reason;
         let map = RP2350_MEMORY_MAP;
