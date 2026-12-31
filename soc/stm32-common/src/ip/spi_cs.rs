@@ -101,6 +101,9 @@ impl Wire {
             connected: false,
         }))
     }
+    pub fn slave_bus(&self) -> u8 {
+        self.ends[1].0
+    }
     pub fn refresh(&mut self, linked: impl Fn(usize, u16, BusSignal) -> bool) {
         use BusSignal::*;
         self.connected = self.ends.iter().all(|&(bus, pins)| {

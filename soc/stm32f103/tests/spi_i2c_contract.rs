@@ -388,3 +388,27 @@ fn routed_spi_frame_boundary() {
         assert_eq!(actual, previous);
     }
 }
+
+// RM0008 §§9.3, 25.3. SPI2 samples PB13 and PB15 as floating inputs.
+#[test]
+fn wired_spi2_slave_inputs() {
+    let mut s = common::program(&[0xe7fe]);
+    s.bus_mut()
+        .wire_spi((1, [5, 7, 6]), (2, [29, 31, 30]))
+        .unwrap();
+    for (a, v) in [
+        (RCC_BASE + 24, 0x100c),
+        (RCC_BASE + 28, 1 << 14),
+        (GPIOA_BASE, 0xa4a44444),
+        (GPIOB_BASE + 4, 0x4a444444),
+        (SPI2_BASE, 0x240),
+        (SPI2_BASE + 12, 0x92),
+        (S, 0x344),
+        (S + 12, 0x13),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(40));
+    assert_eq!(s.cpu_read32(S + 12).unwrap(), 0x92);
+    assert_eq!(s.cpu_read32(SPI2_BASE + 12).unwrap(), 0x13);
+}

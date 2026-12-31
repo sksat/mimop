@@ -219,6 +219,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             spi.bits(),
         )?);
         self.ports.deadlines.update(i, spi.next_event());
+        self.bump_boundary_generation();
+        self.invalidate_ports();
         Ok(())
     }
     pub fn take_spi_result(&mut self) -> Option<mimop::board_io::SpiResult> {

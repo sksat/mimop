@@ -91,6 +91,7 @@ pub(crate) fn bus_linked(
     mode: crate::gpio::PinMode,
     signal: BusSignal,
     instance: u8,
+    slave: bool,
 ) -> Result<(), mimop::components::bus_wiring::RouteError> {
     use crate::gpio::PinMode::*;
     use BusSignal::*;
@@ -112,6 +113,12 @@ pub(crate) fn bus_linked(
             (_, 0) => "AFIO I2C1_REMAP=0 routes I2C1 to PB6/PB7",
             _ => "AFIO I2C1_REMAP=1 routes I2C1 to PB8/PB9",
         }));
+    }
+    if slave {
+        return match (signal, mode) {
+            (Miso, OutputAf { .. }) | (Sck | Mosi, InputFloating | InputPull { .. }) => Ok(()),
+            _ => Err(Config("slave requires SCK/MOSI inputs and MISO AF output")),
+        };
     }
     match mode {
         OutputAf { .. } => Ok(()),

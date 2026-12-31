@@ -322,7 +322,7 @@ impl Stm32f103Bus {
         let (index, pin) = (usize::from(key) / 16, usize::from(key) % 16);
         let gpio = ports.get(index).ok_or(RouteError::Invalid)?;
         let port = PortId::ALL[index];
-        crate::af::bus_linked(afio, port, pin, gpio.pin_mode(pin), signal, id)
+        crate::af::bus_linked(afio, port, pin, gpio.pin_mode(pin), signal, id, false)
     }
     pub fn bus_route_error(
         &self,
@@ -343,7 +343,26 @@ impl Stm32f103Bus {
             Self::bus_route(&self.gpio, &self.afio, key, signal, id as u8 + 1).is_ok()
         };
         if let Some(wire) = &mut self.devices.wire {
-            wire.refresh(linked);
+            let slave = wire.slave_bus();
+            wire.refresh(|i, key, signal| {
+                if i + 1 != slave as usize {
+                    return linked(i, key, signal);
+                }
+                let index = usize::from(key / 16);
+                let pin = usize::from(key % 16);
+                self.gpio.get(index).is_some_and(|port| {
+                    crate::af::bus_linked(
+                        &self.afio,
+                        PortId::ALL[index],
+                        pin,
+                        port.pin_mode(pin),
+                        signal,
+                        slave,
+                        true,
+                    )
+                    .is_ok()
+                })
+            });
         }
         for (i, port) in self.devices.spi_ports.iter_mut().enumerate() {
             if port.has_routes() {

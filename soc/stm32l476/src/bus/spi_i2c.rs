@@ -109,6 +109,7 @@ impl Stm32l476Bus {
             spi.bits(),
         )?);
         self.links.refresh_deadline();
+        self.deadline.set(None);
         Ok(())
     }
     pub fn take_spi_result(&mut self) -> Option<mimop::board_io::SpiResult> {
