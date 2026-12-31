@@ -39,8 +39,8 @@ sleep modes also stop clocks or power:
 | MCU | Modes | Wakes up from | Missing |
 |---|---|---|---|
 | ATmega328P | [Six modes](#avr-sleep) | see [AVR sleep](#avr-sleep) | · |
-| RP2040 | [SLEEP, DORMANT](#deep-sleep-on-the-rp2040-and-rp2350) | Pins, RTC | The CLI cannot set the external clock that the RTC needs in DORMANT |
-| RP2350 | [DORMANT, POWMAN P0 and P1](#deep-sleep-on-the-rp2040-and-rp2350) | Pins, AON timer | `SLEEP_EN` clock gates |
+| RP2040 | [SLEEP, DORMANT](#deep-sleep-on-the-rp2040-and-rp2350) | Timer, UART, pins, RTC | The CLI cannot set the external clock that the RTC needs in DORMANT |
+| RP2350 | [SLEEP, DORMANT, POWMAN P0 and P1](#deep-sleep-on-the-rp2040-and-rp2350) | Timer, UART, pins, AON timer | Clock restart latency and infrastructure gates |
 | STM32 F103 | Stop, Standby | EXTI pins and RTC. Standby: PA0, RTC alarm | Stop during SPI, I2C or USB transfers |
 | STM32 F411 / F446 | Stop, Standby | EXTI pins and RTC. Standby: PA0 (also PC13 on the F446), RTC | Stop during SPI, I2C or USB transfers |
 | STM32 G071 | Stop 0 and 1, Standby, Shutdown | EXTI pins, RTC, UART, I2C1 address. Standby: PA0, PC13, PA2, PC5, PB5, RTC | Stop during SPI or I2C transfers, wake-up by UART address, `SLEEPONEXIT` |
@@ -240,14 +240,23 @@ denied read or write is a DMA bus error.
 
 | | RP2040 | RP2350 |
 |---|:-:|:-:|
-| SLEEP: `SLEEP_EN` stops clocks while both cores sleep | ✅ | ❌ |
+| SLEEP: `SLEEP_EN` stops peripheral clocks while both cores sleep | ✅ | ✅ |
 | DORMANT: the oscillator stops, a GPIO or QSPI pin wakes the chip | ✅ | ✅ |
 | Wake-up by the RTC (RP2040) or the AON timer (RP2350) | 🟡 | 🟡 |
 | POWMAN P0 and P1: cores and SRAM lose power | · | 🟡 |
 
-- **SLEEP** starts when `SLEEPDEEP` is set, both cores sleep and the DMA is idle. UART
-  input that arrives while the clock is stopped is lost. On the RP2350, `SLEEPDEEP` is an
-  ordinary sleep.
+- **SLEEP** selects `SLEEP_EN0/1` while both cores sleep and DMA is idle. An unstarted
+  core 1 counts as asleep. Either core waking restores `WAKE_EN0/1`. The RP2040 needs
+  `SCR.SLEEPDEEP`. The RP2350 accepts ordinary Arm sleep unless `LIGHT_SLEEP` is set,
+  Hazard3 `wfi`, and `h3.block` with `MSLEEP.SLEEPONBLOCK` and `DEEPSLEEP`.
+- Both chips gate DMA, ADC, PIO, PWM, timers, UART, SPI, I2C and USB. The RP2040 also
+  gates the RTC. The RP2350 adds TICKS, HSTX, SHA256, TRNG and POWMAN. Keep
+  `CLK_REF_TICKS` and the selected TIMER clock on for an RP2350 timer wake. Keep
+  both UART clocks on for a serial wake. A stopped UART loses incoming bytes.
+- The emulator reports unsupported gates in the leniency list. It omits wake latency
+  and WIC handshaking. Access to a stopped RP2350 peripheral faults immediately,
+  without waiting for the APB timeout. The RP2040 rejects stopped SPI, I2C and USB
+  accesses. The older RP2040 execution gates still allow register access.
 - **DORMANT**: execution goes on after the oscillator has restarted. The watchdog stands
   still meanwhile, and a debugger cannot wake the chip.
 - **RTC** wake-up needs an external clock on `CLK_GPIN0` or `CLK_GPIN1`. Its frequency can

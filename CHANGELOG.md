@@ -25,6 +25,8 @@ All crates in the workspace share one version and are released together.
   I2C: 10-bit addresses, general calls, START bytes, several masters on one bus, and
   clock stretching by targets written in Rust. PIO supports sticky pin writes
   and inline output enable.
+  SLEEP stops the peripheral clocks that firmware selects, including SPI, I2C and USB.
+  Saved states have a new format.
 - STM32: SPI slave mode, half-duplex, receive-only and transmit-only modes, and the
   hardware CRC. The H743 and H753 also send their underrun patterns.
   I2C adds slave mode, 10-bit addresses, arbitration, general calls, SMBus and PEC.

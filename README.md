@@ -125,9 +125,11 @@ For pinouts, LEDs, buttons and serial ports, see
 
 probe-rs itself does not support AVR; use avr-gdb for the Arduino UNO. The [debugging guide](https://github.com/sksat/mimop/blob/main/docs/debugging.md) has the commands for each MCU.
 
-Deep sleep means the modes that stop clocks or power, such as Stop and Standby on
-the STM32 and DORMANT on the RP2040 and RP2350. On RP2350, a GPIO or the AON
-timer can also restart firmware after POWMAN switches off the cores.
+Deep sleep modes stop clocks or cut power. Examples include Stop and Standby on
+the STM32, and SLEEP and DORMANT on the RP2040 and RP2350. In SLEEP, both RP chips
+can keep a timer or UART running to wake the cores while other peripherals pause.
+On RP2350, a GPIO or the AON timer can also restart firmware after POWMAN switches
+off the cores.
 
 For what exactly is missing in each MCU, see
 [MCU support](https://github.com/sksat/mimop/blob/main/docs/mcu.md).

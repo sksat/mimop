@@ -215,8 +215,8 @@ RP2350 の SCR と event の扱い (2026-12。規則の番号は Armv8-M ARM、D
 - SEVONPEND=1 の core では、割り込みが inactive から pending に変わるたびに event が立つ。enable と PRIMASK / BASEPRI / FAULTMASK は見ない。数えるのは外部 IRQ、NMI、PendSV、SysTick で、SHCSR で pending にした SVCall と fault は数えない。Armv8-M の文言 (RNNDK) は interrupt、datasheet の SCR の説明は「an event or interrupt」であり、system exception を数えるかは実機で確かめていない。数えない側に誤ると firmware が眠ったままになり、数える側に誤っても待ち loop が 1 回多く回るだけなので、数える側にした。SLEEPDEEP も 1 のときに pending の変化が WFE を起こすかどうかは実装定義 (RTRPP) で、datasheet に記述は無く、実機でも確かめていない。emulator では SLEEPDEEP によらず起きる。割り込みを mask して SEVONPEND と SLEEPDEEP で待つ firmware は、ここで動いても実機では眠ったままかもしれない。
 - pending の変化は、bit を立てる場所で NVIC と SCS の latch に記録し、`check_pending_irqs` が消費する。tick の終わりに pending の語を前回と比べる方法では、ICPR で消した直後に level の IRQ が同じ tick で立ち直る変化を見落とす。SEVONPEND=0 でも消費するので、古い変化が後から event になることは無い。
 - SLEEPONEXIT=1 で最も外側の handler から Thread に戻ると、WFI と同じ sleep に入る。起きる条件も WFI と同じである (B2.2 RLLQF)。同じ tick の settle で次の例外が選ばれるときは、Thread の命令を実行せずにその handler に入る。実際に眠るかどうか (RJXGW) と、return のどの時点で眠るか (RWWDW) は実装定義である。このモデルは unstack を終えてから眠るので、次の割り込みは frame を積み直す。眠る時点は実機で確かめていない。
-- SLEEPDEEP=1 の sleep は通常の sleep と同じである。clock、SysTick、周辺は動き続け、wake に時間はかからない。実機の deep sleep は system への clock request を必ず下ろし、SLEEPCTRL.WICENREQ が 1 なら WIC sleep になる (datasheet の EPPB SLEEPCTRL)。SEVONPEND の event で起きることも、上に書いたとおり確かめていない差である。この sleep に入ると leniency `DeepSleepAsSleep` を記録する。眠ろうとした時点で wake の条件がすでに成り立っていれば眠らないので、記録しない。SLEEPCTRL はモデル化していない (0 を読む。実機の reset 値は 0x2)。
-- 両 core が眠って DMA も止まると、実機は SLEEPDEEP によらず SLEEP state に入り、clock gate が WAKE_ENx から SLEEP_ENx に切り替わる (datasheet §6.5.2)。これもモデル化していない。
+- SLEEPDEEP=1 の sleep は通常の sleep と同じである。wake に時間はかからない。実機の deep sleep は system への clock request を必ず下ろし、SLEEPCTRL.WICENREQ が 1 なら WIC sleep になる (datasheet の EPPB SLEEPCTRL)。SEVONPEND の event で起きることも、上に書いたとおり確かめていない差である。この sleep に入ると leniency `DeepSleepAsSleep` を記録する。眠ろうとした時点で wake の条件がすでに成り立っていれば眠らないので、記録しない。SLEEPCTRL の WICENACK は要求を即時に反映する。
+- RP2350 (§6.5.2) は両コアのクロック要求が下がり DMA が空くと SLEEP_EN を選ぶ。Arm の LIGHT_SLEEP と Hazard3 の通常の h3.block は要求を維持する。停止中の期限はスキップした tick 数だけ遅らせ、次の割り込みを起こす tick は通常どおり実行する。
 - global exclusive monitor の予約が Exclusive から Open に変わった core には、event が立つ (B9.3.1 RNWWH)。変わるのは、他の master が予約した granule に書いたとき、自分が予約を持ったまま排他書き込みをしたとき (成否によらない)、SRAM の外を排他で読んだときである (datasheet §2.1.6.1)。SRAM の別の granule を予約し直すとき、CLREX、自分の普通の store では変わらない。reset では event register も消えるので、event は残らない。
 - `LDAEX` の後に WFE で待つ lock の待ち側は、解放する側が SEV を出さなくても、解放の store で起きる。順序は SEV と同じで、core 0 の store で起きた core 1 は同じ tick に、core 1 の store で起きた core 0 は次の tick に走る。
 - 自分の排他書き込みによる event は、datasheet §3.3 (他の master の書き込みによる予約の喪失だけを挙げる) には書かれていない。pico-sdk 2.3.1 の `pico_sync` は、RP2350 ではこの event が立つと明記し、それに頼っている。software spin lock を `LDAEXB` / `STREXB` で取って離した後、割り込みを禁止したまま 1 回目の WFE でこの event を消費し、2 回目の WFE で待つ。event を立てないと 1 回目の WFE で眠る。逆に、この対策の無い待ち loop は、実機と同じく lock を取るたびに WFE を素通りする。
@@ -381,9 +381,9 @@ RP2040 §2.19.3、§2.19.6.1 と RP2350 §9.5、§9.11.1 に従い、外部入�
 
 PROC0、PROC1、DORMANT_WAKE の各 INTS は `(INTR & INTE) | INTF` である。PROC の出力を対応するコアの NVIC に接続し、例外復帰時に条件が残っていれば再度 pending にする。RP2040 は IRQ 13、RP2350 は ACCESSCTRL の GPIO_NSMASK に従って IRQ 21 と 22 に振り分け、IRQSUMMARY にも同じ分類を用いる。DORMANT_WAKE の出力は両 SoC の発振再開に使う。
 
-RP2040 (§2.11) では両コアが SCR.SLEEPDEEP を設定して WFI または WFE で眠り、DMA の転送が残っていないときに SLEEP_EN を選ぶ。起動前のコア 1 は ROM の待機状態とみなす。どちらかが起きると WAKE_EN に戻す。停止中の TIMER は経過 tick を除いて読み出し、PIO、ADC、UART、RTC は期限を停止時間だけ遅らせる。PWM はカウンタを維持する。クロック停止中に届く UART 入力は捨てる。
+RP2040 (§2.11) では両コアが SCR.SLEEPDEEP を設定して WFI または WFE で眠り、DMA の転送が残っていないときに SLEEP_EN を選ぶ。起動前のコア 1 は ROM の待機状態とみなす。どちらかが起きると WAKE_EN に戻す。停止中の TIMER は経過 tick を除いて読み出し、PIO、ADC、UART、RTC、SPI、I2C、USB は期限を停止時間だけ遅らせる。PWM はカウンタを維持する。クロック停止中に届く UART 入力は捨てる。
 
-両 SoC の DORMANT ではコアの待機状態を保存したまま仮想時刻を進める。GPIO と QSPI の入力変化、RP2040 では外部クロックで動く RTC の割り込みが発振再開の条件になる。XOSC は STARTUP の設定、ROSC は公称 6 MHz の 1 周期で復帰する。ウォッチドッグも停止する。RP2350 では POWMAN のアラームでも復帰する。USB の期限は TIMER0 と同じ停止時間だけ遅らせ、復帰時に停止中の転送をまとめて実行しない。
+両 SoC の DORMANT ではコアの待機状態を保存したまま仮想時刻を進める。GPIO と QSPI の入力変化、RP2040 では外部クロックで動く RTC の割り込みが発振再開の条件になる。XOSC は STARTUP の設定、ROSC は公称 6 MHz の 1 周期で復帰する。ウォッチドッグも停止する。RP2350 では POWMAN のアラームでも復帰する。USB の停止時間は TIMER0 と独立に記録し、復帰時に停止中の転送をまとめて実行しない。
 
 RP2350 の POWMAN (§6.4) は時刻、端数、最後に反映した仮想 tick を保持する。LPOSC と XOSC は公称周波数と設定した固定小数点の分周比から経過ミリ秒を求める。GPIO の 1 kHz は立ち上がりを数え、1 Hz は秒境界を合わせる。割り込みマスクと電源復帰の許可は独立している。電源 IRQ 44 とタイマ IRQ 45 を両コアに配線し、次のアラーム期限を切り上げて USB と共通の期限に含める。復元時に期限を再計算する。
 
