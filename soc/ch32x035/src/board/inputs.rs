@@ -66,6 +66,12 @@ impl<W: Wiring> Board<W> {
 }
 
 impl<W: Wiring> BoardInput for Board<W> {
+    fn i2c_transfer(&mut self, transfer: I2cTransfer) -> Result<(), InputError> {
+        self.soc.bus.host_i2c(transfer)
+    }
+    fn take_i2c_result(&mut self) -> Option<I2cResult> {
+        self.soc.bus.i2c_result()
+    }
     fn spi_transfer(&mut self, transfer: SpiTransfer) -> Result<(), InputError> {
         self.soc.bus.now = self.soc.now;
         self.soc.bus.sync();

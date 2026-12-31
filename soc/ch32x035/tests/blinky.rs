@@ -420,3 +420,62 @@ fn spi_slave() {
     );
     assert_eq!(b.soc_mut().peek(0x20003000, 4), Some(0x06070809));
 }
+
+// CH32X035 RM §§15.3–5, 15.9.3–7.
+#[test]
+fn i2c_slave() {
+    use mimop::board_io::{BoardInput, I2cTransfer};
+    struct Test;
+    impl board::Wiring for Test {
+        const ID: &'static str = "test";
+        const LED_PIN: u8 = 4;
+    }
+    let Some(mut s) = firmware("i2c_slave") else {
+        return;
+    };
+    s.run_until(200000).unwrap();
+    let mut b = board::Board::<Test>::new();
+    *b.soc_mut() = s;
+    for address in [0x37, 0x38, 0] {
+        b.i2c_transfer(I2cTransfer {
+            bus: 1,
+            address,
+            write: vec![9, address],
+            read: 0,
+            hz: 100000,
+            restart: false,
+        })
+        .unwrap();
+        for _ in 0..7000 {
+            b.soc_mut().step_one().unwrap();
+        }
+        let mut r = System::from_state(&b.soc_mut().save_state().unwrap()).unwrap();
+        let mut seed = 189u32;
+        for _ in 0..100 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let s = b.soc_mut();
+            for _ in 0..1 + seed % 256 {
+                s.step_one().unwrap();
+            }
+            r.run_until(s.now).unwrap();
+            assert_eq!(*s, r);
+        }
+        assert_eq!(b.take_i2c_result().unwrap().acks, vec![true; 3]);
+        assert_eq!(
+            b.soc_mut().peek(0x20003000, 2),
+            Some(9 + 256 * u64::from(address))
+        );
+    }
+    b.i2c_transfer(I2cTransfer {
+        bus: 1,
+        address: 0x37,
+        write: vec![],
+        read: 2,
+        hz: 100000,
+        restart: false,
+    })
+    .unwrap();
+    let end = b.soc_mut().now + 25000;
+    b.soc_mut().run_until(end).unwrap();
+    assert_eq!(b.take_i2c_result().unwrap().bytes, [0x12, 0x34]);
+}

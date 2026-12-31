@@ -142,3 +142,7 @@ path = "adc_scan.rs"
 [[bin]]
 name = "spi_slave"
 path = "spi_slave.rs"
+
+[[bin]]
+name = "i2c_slave"
+path = "i2c_slave.rs"

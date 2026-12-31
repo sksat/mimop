@@ -1,5 +1,6 @@
 //! Frame and byte boundaries in HCLK cycles (RM chapters 15 and 16).
 use super::*;
+mod slave;
 use mimop::board_io::{InputError, SpiResult, SpiTransfer};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -45,6 +46,8 @@ pub(crate) struct Buses {
     overrun: bool,
     clear: bool,
     pub(super) pending: Option<(u64, u16)>,
+    slave: slave::Slave,
+    address_low: bool,
     cr: u32,
     cr2: u32,
     clock: u32,
@@ -69,6 +72,7 @@ impl Buses {
             .filter(|_| spi)
             .map_or(u64::MAX, |x| x.0)
             .min(self.burst.as_ref().map_or(u64::MAX, |b| b.due()))
+            .min(self.i2c.next_event().unwrap_or(u64::MAX))
             .min(self.event.filter(|_| i2c).map_or(u64::MAX, |x| x.0))
     }
     pub(super) fn reset_spi(&mut self) {
@@ -86,6 +90,9 @@ impl Buses {
         if self.status != 0 {
             self.i2c.exchange(Event::Stop);
         }
+        self.i2c.release();
+        self.address_low = false;
+        self.slave = Default::default();
         self.cr = 0;
         self.cr2 = 0;
         self.clock = 0;
@@ -199,12 +206,30 @@ impl Buses {
                 self.cr = v;
                 Ok(v)
             }
-            0 if v & !0xf01 == 0 => {
+            0 if v & !0x1fe1 == 0 => {
                 if w.is_some() {
                     if v & 0x300 != 0 && (v & 1 == 0 || v & 0x300 == 0x300) {
                         return Err(format!("unsupported I2C1 CTLR1 {v:#x}"));
                     }
+                    if self.slave.host.is_some() && v & 0x300 != 0 {
+                        return Err("I2C1 host already active".into());
+                    }
+                    if self.slave.stop_seen {
+                        self.sr &= !16;
+                        self.slave.stop_seen = false;
+                    }
+                    if v & 0x1000 != 0 && v & 0x820 != 0x20 {
+                        return Err("I2C1 PEC requires ENPEC and POS=0".into());
+                    }
                     self.cr = v;
+                    if v & 0x1000 != 0 && self.status & 7 == 7 && self.event.is_none() {
+                        self.cr &= !4096;
+                        self.queue(now, Event::Write(self.slave.pec))?;
+                        return Ok(self.cr);
+                    }
+                    if v & 4096 != 0 && self.status & 4 != 0 {
+                        self.i2c.resume(now);
+                    }
                     if v & 0x100 != 0 {
                         self.queue(
                             now,
@@ -226,6 +251,13 @@ impl Buses {
                 }
                 Ok(self.cr2)
             }
+            8 | 12 if v & !(if a == 8 { 0xc3ff } else { 255 }) == 0 => {
+                let slot = &mut self.slave.own[((a - 8) / 4) as usize];
+                if w.is_some() {
+                    *slot = v;
+                }
+                Ok(*slot)
+            }
             28 if v & !0xcfff == 0 => {
                 if w.is_some() {
                     self.clock = v
@@ -236,6 +268,7 @@ impl Buses {
                 if w.is_some() {
                     self.sr &= v | 255;
                 } else {
+                    self.slave.stop_seen = self.sr & 16 != 0;
                     self.seen = self.sr & 2 != 0;
                 }
                 Ok(self.sr)
@@ -244,20 +277,33 @@ impl Buses {
                 if self.seen {
                     self.seen = false;
                     self.sr &= !2;
-                    if self.status & 4 != 0 {
+                    if self.status & 1 == 0 {
+                        if self.status & 4 != 0 {
+                            self.sr |= 128;
+                        } else {
+                            self.i2c.resume(now);
+                        }
+                    } else if self.status & 4 != 0 {
                         self.sr |= 128;
                     } else {
                         self.queue(now, Event::Read)?;
                     }
                 }
-                Ok(self.status)
+                Ok(self.status | u32::from(self.slave.pec) << 8)
             }
-            16 if w.is_some() && v <= 255 && self.sr & 0x81 != 0 => {
+            16 if w.is_some() && v <= 255 && self.status & 7 == 6 && self.sr & 128 != 0 => {
+                self.data = v as u8;
+                self.sr &= !132;
+                self.i2c.resume(now);
+                Ok(0)
+            }
+            16 if w.is_some() && v <= 255 && self.sr & 0x89 != 0 => {
                 let e = if self.sr & 1 != 0 {
                     Event::Address((v >> 1) as u8, v & 1 != 0)
                 } else {
                     Event::Write(v as u8)
                 };
+                self.address_low = self.sr & 8 != 0;
                 self.queue(now, e)?;
                 self.sr = 0;
                 Ok(0)
@@ -271,7 +317,9 @@ impl Buses {
                 } else {
                     self.sr &= !64;
                 }
-                if self.event.is_none()
+                if self.status & 1 == 0 {
+                    self.i2c.resume(now);
+                } else if self.event.is_none()
                     && self.cr & 0x300 == 0
                     && self.status != 0
                     && !(dma_end && self.cr2 & 4096 != 0)
@@ -300,6 +348,7 @@ impl Buses {
         i2c: bool,
         dma_end: bool,
     ) -> Result<(), String> {
+        self.host_events(now, i2c);
         while self.burst.as_ref().is_some_and(|b| b.due() <= now) {
             let mut burst = self.burst.take().unwrap();
             let mut result = None;
@@ -348,17 +397,38 @@ impl Buses {
             }
             match e {
                 Event::Start | Event::Restart => {
-                    self.cr &= !256;
+                    if e == Event::Start {
+                        self.slave.pec = 0;
+                    }
+                    self.cr &= !(256 | 4096);
                     self.status = 3;
                     self.sr = 1;
                 }
-                Event::Address(_, read) => {
+                Event::Address(addr, read) => {
+                    self.pec_byte(addr << 1 | u8::from(read));
                     self.status = if read { 3 } else { 7 };
-                    self.sr = 2;
+                    self.sr = if addr & 0x7c == 0x78 && !read { 8 } else { 2 };
                 }
-                Event::Write(_) => self.sr = 132,
+                Event::Write(byte) => {
+                    self.pec_byte(byte);
+                    if self.address_low {
+                        self.address_low = false;
+                        self.sr = 2;
+                    } else if self.cr & 0x1020 == 0x1020 {
+                        self.cr &= !4096;
+                        self.queue(now, Event::Write(self.slave.pec))?;
+                        return Ok(());
+                    } else {
+                        self.sr = 132;
+                    }
+                }
                 Event::Read => {
                     if let Reply::Byte(b) = reply {
+                        self.pec_byte(b);
+                        let check = self.cr & 0x1020 == 0x1020;
+                        if check {
+                            self.cr &= !4096;
+                        }
                         let full = self.sr & 64 != 0;
                         if full {
                             self.shift = Some(b);
@@ -367,7 +437,11 @@ impl Buses {
                             self.data = b;
                             self.sr = 64;
                         }
-                        let ack = !(dma_end && self.cr2 & 0x1800 == 0x1800)
+                        if check && self.slave.pec != 0 {
+                            self.sr |= 4096;
+                        }
+                        let ack = !check
+                            && !(dma_end && self.cr2 & 0x1800 == 0x1800)
                             && (self.cr & 1024 != 0 || (!full && self.cr & 2048 != 0));
                         self.i2c.exchange(Event::Ack(ack));
                         if ack && !full && self.cr & 512 == 0 && self.cr2 & 2048 == 0 {
@@ -378,7 +452,7 @@ impl Buses {
                 Event::Stop => {
                     self.cr &= !512;
                     self.status = 0;
-                    self.sr &= 64;
+                    self.sr &= 0xff40;
                 }
                 Event::Ack(_) => return Err("invalid I2C1 ACK phase".into()),
             }
@@ -386,7 +460,7 @@ impl Buses {
                 self.i2c.exchange(Event::Stop);
                 self.cr &= !512;
                 self.status = 0;
-                self.sr &= 64;
+                self.sr &= 0xff40;
             }
         }
         Ok(())
@@ -421,7 +495,7 @@ impl Fabric {
             30,
             self.apb1 & I2C != 0
                 && b.cr2 & 512 != 0
-                && (b.sr & 7 != 0 || b.cr2 & 1024 != 0 && b.sr & 192 != 0),
+                && (b.sr & 31 != 0 || b.cr2 & 1024 != 0 && b.sr & 192 != 0),
         );
         p.line(
             31,
@@ -510,6 +584,7 @@ impl Buses {
                 && b.frame_ticks != 0
         }) && self.spi.validate_restored().is_ok()
             && self.i2c.validate_restored().is_ok()
+            && self.slave.host.is_some() == self.i2c.owner().is_some()
             && self.ctl & !0xcbff == 0
             && self.interrupts & !0xe7 == 0
             && self.clock & !0xcfff == 0

@@ -17,6 +17,7 @@ All crates in the workspace share one version and are released together.
   memory copies and independent 8-, 16- and 32-bit transfer widths. ADC1 adds
   regular and injected scans, continuous and discontinuous modes, hardware
   triggers and an analog watchdog. SPI1 supports slave transfers and hardware NSS.
+  I2C1 adds slave mode, 10-bit address sequences, general call and PEC.
 
 - Debugging now covers the ATmega328P with avr-gdb, RP2350 Hazard3 and CH32X035
   with GDB, and nRF52840 with GDB, LLDB and probe-rs. RISC-V probe access is experimental.

@@ -1275,3 +1275,73 @@ fn spi_nss_and_mode_fault() {
     s.bus.access(0x40013000, 2, Some(0)).unwrap();
     assert_eq!(s.bus.access(0x40013008, 2, None).unwrap() & 32, 0);
 }
+
+// CH32X035 RM §§15.3, 15.8. Address 0x234 uses F4 34 on the wire.
+#[test]
+fn i2c_master_ten_and_pec() {
+    use mimop::components::i2c_target::I2cComponent;
+    let mut s = System::default();
+    s.i2c1().attach(I2cComponent::register_file(0x7a));
+    let b = &mut s.bus;
+    for (a, v) in [(0x4002101c, 1 << 21), (0x4000541c, 8), (0x40005400, 0x121)] {
+        b.access(a, 4, Some(v)).unwrap();
+    }
+    for (tick, status, byte) in [(16, 1, 0xf4), (160, 8, 0x34), (304, 2, 0x12)] {
+        b.cycles = tick;
+        b.peripheral_events().unwrap();
+        assert_eq!(b.access(0x40005414, 4, None).unwrap(), status);
+        b.access(0x40005418, 4, None).unwrap();
+        b.access(0x40005410, 4, Some(byte)).unwrap();
+    }
+    b.access(0x40005400, 4, Some(0x1021)).unwrap();
+    for tick in [448, 592] {
+        b.cycles = tick;
+        b.peripheral_events().unwrap();
+    }
+    let I2cComponent::RegisterFile { regs, .. } = &b.buses.i2c.port.components()[0] else {
+        panic!()
+    };
+    assert_eq!(&regs[0x34..0x36], &[0x12, 20]);
+}
+
+// CH32X035 RM §§15.4, 15.8, 15.9.3.
+#[test]
+fn i2c_slave_ten_and_pec() {
+    use mimop::board_io::I2cTransfer;
+    for pec in [20, 21] {
+        let mut s = System::default();
+        s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+        for (a, v) in [
+            (0x4002101c, 1 << 21),
+            (0x40005408, 0x8234),
+            (0x40005400, 0x421),
+        ] {
+            s.bus.access(a, 4, Some(v)).unwrap();
+        }
+        s.bus
+            .host_i2c(I2cTransfer {
+                bus: 1,
+                address: 0x7a,
+                write: vec![0x34, 0x12, pec],
+                read: 0,
+                restart: false,
+                hz: 1000000,
+            })
+            .unwrap();
+        s.run_until(950).unwrap();
+        assert_eq!(s.bus.access(0x40005414, 4, None).unwrap(), 2);
+        s.bus.access(0x40005418, 4, None).unwrap();
+        s.run_until(1450).unwrap();
+        assert_eq!(s.bus.access(0x40005410, 4, None).unwrap(), 0x12);
+        s.bus.access(0x40005400, 4, Some(0x1421)).unwrap();
+        s.run_until(2100).unwrap();
+        assert_eq!(
+            s.bus.i2c_result().unwrap().acks,
+            [true, true, true, pec == 20]
+        );
+        assert_eq!(
+            s.bus.access(0x40005414, 4, None).unwrap() & 4096 != 0,
+            pec != 20
+        );
+    }
+}

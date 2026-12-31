@@ -690,7 +690,7 @@ CPU cycle when the divider changes.
 | TIM1, TIM2, TIM3 | 🟡 | Internal triggers, master synchronization, CSS break, commutation and DMA bursts |
 | USART1–4 | 🟡 | Synchronous mode, 0.5 and 1.5 stop bits |
 | SPI1 | 🟡 | Half-duplex slave, CRC and pin-level clocks |
-| I2C1 | 🟡 | Slave mode, 10-bit addresses |
+| I2C1 | 🟡 | Multi-master arbitration, ARP and PEC with POS set |
 | ADC1 | 🟡 | Extra watchdog scan and reset outputs, timer enable and OCREF trigger outputs |
 | DMA1 | 🟡 | Peripheral address increments outside memory copies, timer requests targeting other peripherals |
 | Watchdogs (IWDG, WWDG) | ✅ | |
@@ -710,6 +710,12 @@ events can request DMA transfers to or from registers of the requesting timer. T
 
 SPI1 accepts 8- and 16-bit host transfers on bus 1, with hardware NSS or
 software selection. Master hardware NSS follows SPE with SSOE enabled.
+
+I2C1 uses the shared host master on bus 1. For a 10-bit address, use the
+7-bit header `0x78 | (address >> 8)` and put the low address byte first in
+the write buffer. Set `restart` for a subsequent read. A wired component
+receives that same byte sequence and must recognize the low address byte.
+The slave supports a second address, general call, clock stretching and PEC.
 
 ADC1 scans up to 16 regular and four injected ranks. It supports continuous,
 discontinuous and automatic injected conversions, timer and EXTI triggers,
