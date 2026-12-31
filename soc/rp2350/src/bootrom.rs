@@ -277,6 +277,7 @@ const fn put_code(rom: &mut [u8; ROM_SIZE], off: usize, code: &[u16]) {
 
 const fn build_rom() -> [u8; ROM_SIZE] {
     let mut rom = [0u8; ROM_SIZE];
+    hazard3::install(&mut rom);
     // Table 464 well-known pointers. Words 0x0..0xF are left zero.
     rom[0x10] = b'M';
     rom[0x11] = b'u';
@@ -835,5 +836,82 @@ mod identity_tests {
         } else {
             panic!("expected Arm core");
         }
+    }
+}
+
+pub(crate) mod hazard3 {
+    use mimop::bus::BusAccessor;
+    use mimop_riscv::hazard3::Hart;
+
+    const DATA: u32 = 0x7d00;
+    const FUNCTION: u32 = 0x7d04;
+    const RESET: u32 = 0x7d08;
+    const FLUSH: u32 = 0x7d0c;
+    const INFO: u32 = 0x7d10;
+    const REVISION: u32 = 0x7d20;
+    const PARTITION: u32 = 0x7d24;
+
+    pub fn entry(pc: u32) -> bool {
+        matches!(pc, DATA | FUNCTION | RESET | FLUSH | INFO)
+    }
+
+    pub fn dispatch(h: &mut Hart, pc: u32, bus: &mut impl BusAccessor<()>) -> Result<(), String> {
+        let (a, b, c) = (h.reg(10), h.reg(11), h.reg(12));
+        let mut store = |address, value| {
+            bus.write32(&(), address, value)
+                .map_err(|e| format!("ROM store {address:#x}: {e:?}"))
+        };
+        match pc {
+            DATA | FUNCTION => {
+                let code = (a as u16).to_le_bytes();
+                let value = match (pc, b, &code) {
+                    (DATA, 64, b"GR") => REVISION,
+                    (DATA, 64, b"PT") => PARTITION,
+                    (FUNCTION, 1, b"SR") => RESET,
+                    (FUNCTION, 1, b"FC") => FLUSH,
+                    (FUNCTION, 1, b"GS") => INFO,
+                    _ => {
+                        return Err(format!(
+                            "unsupported ROM lookup at {pc:#x}, tag {a:#x}, mask {b:#x}"
+                        ));
+                    }
+                };
+                h.set_reg(10, value);
+            }
+            RESET => {
+                if a & 4 != 0 {
+                    for i in 0..8 {
+                        store(0x400e080c + 4 * i, 0)?;
+                    }
+                }
+            }
+            // The XIP model has no stale cache lines.
+            FLUSH => {}
+            INFO if c == 1 => {
+                if b < 4 {
+                    h.set_reg(10, (-13i32) as u32);
+                } else {
+                    let package = bus
+                        .read32(&(), 0x40000004)
+                        .map_err(|e| format!("ROM SYSINFO: {e:?}"))?;
+                    for (i, value) in [1, package, 0, 0].into_iter().enumerate() {
+                        bus.write32(&(), a.wrapping_add(i as u32 * 4), value)
+                            .map_err(|e| format!("ROM CHIP_INFO: {e:?}"))?;
+                    }
+                    h.set_reg(10, 4);
+                }
+            }
+            INFO => return Err(format!("unsupported ROM get_sys_info flags {c:#x}")),
+            _ => unreachable!(),
+        }
+        Ok(())
+    }
+
+    pub(super) const fn install(rom: &mut [u8; super::ROM_SIZE]) {
+        super::put_u16(rom, 0x7df8, DATA as u16);
+        super::put_u16(rom, 0x7dfa, FUNCTION as u16);
+        // The synthetic ROM has no git revision or resident partition table.
+        super::put_u32(rom, REVISION as usize, 0);
+        super::put_u32(rom, PARTITION as usize, 0);
     }
 }

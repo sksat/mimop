@@ -881,3 +881,36 @@ fn processor_reset_discards_partial_launch() {
     assert!(!s.core1_is_running());
     assert_eq!(s.periph.sio.read(0, 0x58), 0);
 }
+
+#[test]
+fn rom_lookup_chip_info_and_unknown_function() {
+    let Some(mut s) = load(
+        RAM,
+        "li t0,0x7dfa
+lhu s0,0(t0)
+li a0,0x5347
+li a1,1
+jalr s0
+mv t0,a0
+li a0,0x20004000
+li a1,4
+li a2,1
+jalr t0
+mv a3,a0
+li a0,0xffff
+li a1,1
+jalr s0",
+    ) else {
+        return;
+    };
+    s.run_until(Tick(80));
+    reg(&s, "a3", 4);
+    assert_eq!(s.bus.sram().read32(RAM + 0x4000), Some(1));
+    assert!(
+        s.halt_reason().is_some_and(|r| r.contains("lookup at")
+            && r.contains("0xffff")
+            && r.contains("core0 pc=")),
+        "{:?}",
+        s.halt_reason()
+    );
+}

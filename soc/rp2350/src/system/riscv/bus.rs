@@ -68,6 +68,7 @@ impl HartBus<'_> {
     fn check(&self, address: u32, privilege: Priv, write: bool) -> Result<(), BusError> {
         let denied = BusError::AccessViolation { address };
         let reason = match address & !3 {
+            0x10 | 0x7df8 | 0x7d20 | 0x7d24 if !write => None,
             0..=0x7fff => Some("ROM boot and ROM functions"),
             0x4012_0158 if write => Some("ARCHSEL core1/ROM boot"),
             0xe000_0000..=0xefff_ffff => return Err(denied),
@@ -119,6 +120,9 @@ impl BusAccessor<()> for HartBus<'_> {
         self.inner.probe(ctx, address, width, kind)
     }
     fn fetch16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
+        if bootrom::hazard3::entry(address) && self.fetch == Priv::Machine {
+            return Ok(0x8082);
+        }
         self.check(address, self.fetch, false)?;
         if !self.inner.bus.xip().contains(address) && !self.inner.bus.sram().contains(address) {
             return Err(BusError::AccessViolation { address });
