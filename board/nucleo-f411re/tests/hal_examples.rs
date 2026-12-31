@@ -358,3 +358,18 @@ fn hal_spi_slave_echo() {
     b.run_until(Tick(300_000));
     assert_eq!(b.take_spi_result().unwrap().words, [Some(0x35), Some(0x58)]);
 }
+
+// RM0008 §26.3.3 and RM0383 §18.3.3. Only the EV9 retry reaches I2C2.
+#[test]
+fn hal_ten_bit_write_header() {
+    let Some(f) = firmware() else { return };
+    let mut b = Board::new();
+    b.load_elf(&f.i2c_ten).unwrap();
+    b.soc_mut()
+        .bus_mut()
+        .wire_i2c((1, [22, 23]), (2, [26, 25]))
+        .unwrap();
+    b.run_until(Tick(100_000));
+    assert!(!b.is_halted());
+    assert_eq!(b.soc_mut().cpu_read32(0x4000_5810).unwrap(), 0x35);
+}

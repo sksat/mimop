@@ -1953,6 +1953,7 @@ fn build_f103_bins(manifest_dir: &str, fixture: &str) -> Option<PathBuf> {
 
 /// Blue Pill HAL examples for Cortex-M3.
 pub struct F103HalElfs {
+    pub i2c_ten: Vec<u8>,
     pub spi_slave: Vec<u8>,
     pub i2c_scanner: Vec<u8>,
     pub spi_dma: Vec<u8>,
@@ -1970,6 +1971,7 @@ pub struct F103HalElfs {
 pub fn build_f103_hal(manifest_dir: &str) -> Option<F103HalElfs> {
     let dir = build_f103_bins(manifest_dir, "firmware-hal")?;
     Some(F103HalElfs {
+        i2c_ten: read_elf(&dir.join("i2c_ten")),
         spi_slave: read_elf(&dir.join("spi_slave")),
         i2c_scanner: read_elf(&dir.join("i2c_scanner")),
         spi_dma: read_elf(&dir.join("spi-dma")),
@@ -2186,6 +2188,7 @@ pub fn build_f446_embassy(manifest_dir: &str) -> Option<F446EmbassyElfs> {
 
 /// ELFs built from stm32f4xx-hal 0.23.0 examples for Nucleo-F411RE.
 pub struct F411HalElfs {
+    pub i2c_ten: Vec<u8>,
     pub spi_slave: Vec<u8>,
     pub i2c_scanner: Vec<u8>,
     pub spi_dma: Vec<u8>,
@@ -2204,6 +2207,7 @@ pub fn build_f411_hal(manifest_dir: &str) -> Option<F411HalElfs> {
     // other HAL ELFs, whose bytes the icount baseline fingerprints.
     let bus = build_f4_bins(manifest_dir, "nucleo-f411re", "firmware-hal-bus")?;
     Some(F411HalElfs {
+        i2c_ten: read_elf(&bus.join("i2c_ten")),
         spi_slave: read_elf(&bus.join("spi_slave")),
         i2c_scanner: read_elf(&bus.join("i2c_scanner")),
         spi_dma: read_elf(&bus.join("spi-dma")),
