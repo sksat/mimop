@@ -65,7 +65,7 @@ fn startup_mret_and_gintenr() {
 fn unsupported_compressed() {
     assert!(
         Hart::default()
-            .step(&mut program(&[0x2000]))
+            .step(&mut program(&[0x8800]))
             .unwrap_err()
             .contains("XW")
     );
@@ -339,4 +339,36 @@ fn breakpoints_without_hpe() {
         h.step(&mut r).unwrap();
         assert_eq!(h.x[10], 123);
     }
+}
+
+#[test]
+fn qingke_xwchc() {
+    // llvm-mc -triple=riscv32 -mattr=+c,+xwchc -show-encoding
+    for (store, load, base, offset, value) in [
+        (0xbd70, 0x3d70, 10, 31, 0xab),
+        (0xbd72, 0x3d72, 10, 62, 0x89ab),
+        (0x87d0, 0x8790, 2, 15, 0xab),
+        (0x87f0, 0x87b0, 2, 30, 0x89ab),
+        (0xb110, 0x3110, 10, 1, 0xab),
+        (0xa132, 0x2132, 10, 2, 0x89ab),
+    ] {
+        let mut r = program(&[store | load << 16]);
+        let mut h = Hart::default();
+        h.x[base] = 64;
+        h.x[12] = 0xffff89ab;
+        h.step(&mut r).unwrap();
+        assert_eq!(r.word(64 + offset), value);
+        h.x[12] = 0;
+        h.step(&mut r).unwrap();
+        assert_eq!((h.x[12], h.pc), (value, 4));
+    }
+    let mut h = Hart::default();
+    h.x[10] = 65;
+    let before = h.x;
+    assert!(
+        h.step(&mut program(&[0x2112]))
+            .unwrap_err()
+            .contains("misaligned")
+    );
+    assert_eq!((h.pc, h.x), (0, before));
 }

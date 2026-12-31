@@ -131,6 +131,46 @@ impl Hart {
                 }
             )
         };
+        // Xwchc reuses compressed floating-point and Zcb slots on QingKe.
+        let stack = raw & 0xf803 == 0x8000;
+        if stack || raw & 0x6001 == 0x2000 {
+            let reg = (8 + (raw >> 2 & 7)) as usize;
+            let (base, store, half, offset, low) = if stack {
+                (
+                    2,
+                    raw & 64 != 0,
+                    raw & 32 != 0,
+                    (raw >> 7) & 14,
+                    (raw >> 7) & 1,
+                )
+            } else {
+                (
+                    (8 + (raw >> 7 & 7)) as usize,
+                    raw & 0x8000 != 0,
+                    raw & 2 != 0,
+                    (raw >> 4 & 6) | (raw >> 7 & 24),
+                    raw >> 12 & 1,
+                )
+            };
+            let imm = offset
+                | if half {
+                    low << if stack { 4 } else { 5 }
+                } else {
+                    low
+                };
+            let addr = self.x[base].wrapping_add(imm);
+            let value = self.data(
+                b,
+                addr,
+                if half { 2 } else { 1 },
+                store.then_some(self.x[reg]),
+            )?;
+            if !store {
+                self.x[reg] = value;
+            }
+            self.pc = pc.wrapping_add(2);
+            return Ok(());
+        }
         // Exclude Zcb before expansion to ordinary loads and arithmetic.
         if raw & 0xe003 == 0x8000 || raw & 0xfc03 == 0x9c01 {
             return Err(unsupported());
