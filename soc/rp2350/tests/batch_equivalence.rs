@@ -3057,7 +3057,7 @@ fn uart_tx_wire_deadline_interrupts_quiet_window_on_both_ports() {
 fn uart_tx_busy_poll_observes_frame_completion_on_both_ports() {
     for (port, base) in [0x4007_0000, 0x4007_8000].into_iter().enumerate() {
         // LDR / LDRB / LDRH r1,[r0]; TST r1,r2; BNE loop; BKPT
-        for (ldr, alias, mask) in [(0x6801, 0, 1), (0x7801, 0, 32), (0x8801, 0x2000, 32)] {
+        for (ldr, alias, mask) in [(0x6801, 0, 8), (0x7801, 0, 32), (0x8801, 0x2000, 32)] {
             let make = || {
                 let mut sys = paced_uart_tx(port, true);
                 let uart = if port == 0 {
