@@ -1,3 +1,5 @@
+mod temp;
+const TEMP: u32 = 0x4000c000;
 mod rng;
 const RNG: u32 = 0x4000d000;
 mod wdt;
@@ -49,9 +51,6 @@ const P0: u32 = 0x5000_0000;
 const P1: u32 = P0 + 0x300;
 const FICR_TEMP_A0: u32 = 0x1000_0404;
 const FICR_TEMP_T4: u32 = 0x1000_0444;
-const TEMP_A0: u32 = 0x4000_c520;
-const TEMP_B0: u32 = 0x4000_c540;
-const TEMP_T0: u32 = 0x4000_c560;
 const FICR_VARIANT: u32 = 0x1000_0104;
 fn register(reg: &mut u32, w: Option<u32>, max: u32) -> Option<u32> {
     if let Some(v) = w {
@@ -70,6 +69,7 @@ pub struct Bus {
     uicr: Vec<u32>,
     nvmc: nvmc::Nvmc,
     adc: Box<saadc::Saadc>,
+    temp: temp::Temp,
     rng: rng::Rng,
     wdt: wdt::Watchdog,
     resetreas: u32,
@@ -107,6 +107,7 @@ impl Default for Bus {
             uicr: vec![!0; 194],
             nvmc: Default::default(),
             adc: Default::default(),
+            temp: Default::default(),
             rng: Default::default(),
             wdt: Default::default(),
             resetreas: 0,
@@ -143,6 +144,7 @@ impl Bus {
             .iter()
             .copied()
             .chain([self.rng.signal.due])
+            .chain([self.temp.signal.due])
             .chain([self.nvmc.due, self.adc.signal.due, self.wdt.signal.due])
             .chain(self.pwm.iter().map(|p| p.signal.due))
             .flatten()
@@ -196,6 +198,10 @@ impl Bus {
                 nvic.set_line(13, self.rng.signal.events.irq());
                 continue;
             }
+            if i == 13 {
+                nvic.set_line(12, self.temp.signal.events.irq());
+                continue;
+            }
             if i == 6 {
                 nvic.set_line(7, self.adc.signal.events.irq());
                 continue;
@@ -236,6 +242,7 @@ impl Bus {
         }
         match base {
             RNG => return self.device(base, o, w),
+            TEMP => return self.device(base, o, w),
             ADC | WDT => return self.device(base, o, w),
             _ if PWM.contains(&base) => return self.device(base, o, w),
             PPI => {
@@ -284,13 +291,6 @@ impl Bus {
         match a {
             // embassy-nrf 0.11.0 src/lib.rs:883-899 copies anomaly 66 coefficients.
             FICR_TEMP_A0..=FICR_TEMP_T4 if w.is_none() => Some(0),
-            _ if w.is_some()
-                && [(TEMP_A0, 6), (TEMP_B0, 6), (TEMP_T0, 5)]
-                    .iter()
-                    .any(|&(base, n)| crate::ip::index(a, base, n).is_some()) =>
-            {
-                Some(0)
-            }
             FICR_VARIANT if w.is_none() => Some(u32::from_be_bytes(*b"AAFA")),
             0..=0xfffff | 0x10001000..=0x10001fff | 0x4001e000..=0x4001efff => {
                 self.nonvolatile(a, w).or_else(|| {

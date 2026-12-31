@@ -1,0 +1,39 @@
+use super::*;
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct Temp {
+    pub signal: Signal,
+    value: u32,
+    coeff: [u32; 17],
+}
+impl Temp {
+    pub fn advance(&mut self, _now: u64) {
+        self.signal.due = None;
+        self.value = 100;
+        self.signal.raise(1);
+    }
+    pub fn access(&mut self, now: u64, o: u32, w: Option<u32>) -> Option<u32> {
+        match o {
+            0 if w == Some(1) => {
+                self.signal.due = Some(now.saturating_add(64 * 36));
+                Some(0)
+            }
+            4 if w == Some(1) => {
+                self.signal.due = None;
+                Some(0)
+            }
+            0x508 if w.is_none() => Some(self.value),
+            _ => {
+                let i = match o {
+                    0x520..=0x534 => (o - 0x520) / 4,
+                    0x540..=0x554 => 6 + (o - 0x540) / 4,
+                    0x560..=0x570 => 12 + (o - 0x560) / 4,
+                    _ => return None,
+                };
+                if w.is_some_and(|v| v != 0) {
+                    return None;
+                }
+                register(&mut self.coeff[i as usize], w, 0)
+            }
+        }
+    }
+}
