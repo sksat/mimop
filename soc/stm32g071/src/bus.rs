@@ -1181,9 +1181,18 @@ impl Stm32g071Bus {
         if let Some(id) = SerialBuses::decode(address & !0x3ff) {
             return Some(Target::Serial(id, address & 0x3ff));
         }
-        for (i, u) in UsartId::ALL.iter().copied().enumerate() {
-            if let Some(o) = range(u.base(), 0x30) {
-                return Some(Target::Usart(i, o));
+        let offset = address & 0x3ff;
+        if offset < 0x30 {
+            let id = match address & !0x3ff {
+                m::USART1_BASE => Some(UsartId::Usart1),
+                m::USART2_BASE => Some(UsartId::Usart2),
+                m::USART3_BASE => Some(UsartId::Usart3),
+                m::USART4_BASE => Some(UsartId::Usart4),
+                m::LPUART1_BASE => Some(UsartId::Lpuart1),
+                _ => None,
+            };
+            if let Some(id) = id {
+                return Some(Target::Usart(id.index(), offset));
             }
         }
         for (i, id) in TimId::ALL.iter().copied().enumerate() {

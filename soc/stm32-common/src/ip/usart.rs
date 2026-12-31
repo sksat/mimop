@@ -305,15 +305,28 @@ impl Usart {
         if now < self.now {
             return;
         }
+        if self.timing.is_none()
+            && self.rx.is_empty()
+            && self.rx_shift.is_none()
+            && self.idle_due.is_none()
+            && self.shift.map_or(
+                !self.idle_pending && self.tdr.is_none() && self.cr1 & bit::CR1_SBK == 0,
+                |s| s.end > now,
+            )
+        {
+            self.now = now;
+            return;
+        }
         self.start_rx(self.now);
         loop {
             let tx = self.shift.map(|s| s.end);
             let rx = self.rx_shift.map(|r| r.end);
-            let rx_start = if self.rx_shift.is_none() && self.duration().is_some() {
-                self.rx.front().map(|r| Tick(r.at.0.max(self.now.0)))
-            } else {
-                None
-            };
+            let rx_start =
+                if !self.rx.is_empty() && self.rx_shift.is_none() && self.duration().is_some() {
+                    self.rx.front().map(|r| Tick(r.at.0.max(self.now.0)))
+                } else {
+                    None
+                };
             let due = [tx, rx, rx_start, self.idle_due, self.wire_due()]
                 .into_iter()
                 .flatten()
@@ -408,7 +421,7 @@ impl Usart {
         [
             self.shift.map(|s| s.end),
             self.rx_shift.map(|r| r.end),
-            if self.rx_shift.is_none() && self.duration().is_some() {
+            if !self.rx.is_empty() && self.rx_shift.is_none() && self.duration().is_some() {
                 self.rx.front().map(|r| Tick(r.at.0.max(self.now.0)))
             } else {
                 None
