@@ -138,3 +138,7 @@ path = "dma_copy.rs"
 [[bin]]
 name = "adc_scan"
 path = "adc_scan.rs"
+
+[[bin]]
+name = "spi_slave"
+path = "spi_slave.rs"

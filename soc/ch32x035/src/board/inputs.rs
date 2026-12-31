@@ -66,6 +66,14 @@ impl<W: Wiring> Board<W> {
 }
 
 impl<W: Wiring> BoardInput for Board<W> {
+    fn spi_transfer(&mut self, transfer: SpiTransfer) -> Result<(), InputError> {
+        self.soc.bus.now = self.soc.now;
+        self.soc.bus.sync();
+        self.soc.bus.host_spi(transfer)
+    }
+    fn take_spi_result(&mut self) -> Option<SpiResult> {
+        self.soc.bus.buses.replies.pop_front()
+    }
     fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
         W::USB.then_some(&mut self.soc.bus)
     }

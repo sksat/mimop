@@ -689,7 +689,7 @@ CPU cycle when the divider changes.
 | GPIO | ✅ | |
 | TIM1, TIM2, TIM3 | 🟡 | Internal triggers, master synchronization, CSS break, commutation and DMA bursts |
 | USART1–4 | 🟡 | Synchronous mode, 0.5 and 1.5 stop bits |
-| SPI1 | 🟡 | Slave mode, hardware NSS |
+| SPI1 | 🟡 | Half-duplex slave, CRC and pin-level clocks |
 | I2C1 | 🟡 | Slave mode, 10-bit addresses |
 | ADC1 | 🟡 | Extra watchdog scan and reset outputs, timer enable and OCREF trigger outputs |
 | DMA1 | 🟡 | Peripheral address increments outside memory copies, timer requests targeting other peripherals |
@@ -707,6 +707,9 @@ a divided ETR are unsupported. TIM1 and TIM2 drive complementary PWM with
 dead time, BKIN, automatic recovery and register locks. The transition to
 the idle level on break is immediate. Update, compare, capture and trigger
 events can request DMA transfers to or from registers of the requesting timer. TIM3 has no PD2 pad for the ETR route in the RM.
+
+SPI1 accepts 8- and 16-bit host transfers on bus 1, with hardware NSS or
+software selection. Master hardware NSS follows SPE with SSOE enabled.
 
 ADC1 scans up to 16 regular and four injected ranks. It supports continuous,
 discontinuous and automatic injected conversions, timer and EXTI triggers,

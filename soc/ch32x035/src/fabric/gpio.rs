@@ -98,6 +98,8 @@ impl Port {
 impl Fabric {
     pub(crate) fn resolve(&mut self) -> Result<(), String> {
         let mut af = self.serial_drives();
+        self.spi_nss(&mut af)?;
+        let selected = self.host_select();
         self.timer_drives(&mut af)?;
         for port in [PortId::A, PortId::B, PortId::C] {
             let bank = port as usize;
@@ -118,6 +120,11 @@ impl Fabric {
                     self.external[bank][pin],
                     drive(other),
                     self.external[bank][other],
+                    if selected == Some(bank * 24 + pin) {
+                        Drive::Low
+                    } else {
+                        Drive::Floating
+                    },
                 ];
                 if drives.contains(&Drive::High) && drives.contains(&Drive::Low) {
                     return Err(format!("GPIO contention P{port:?}{pin}"));

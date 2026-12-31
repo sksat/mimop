@@ -377,3 +377,46 @@ fn adc_scan() {
     assert_eq!(s.peek(0x20003004, 4), Some(0x08000fff));
     assert_eq!(s.peek(0x20003008, 4), Some(1489));
 }
+
+// CH32X035 RM §§9.2.3, 16.2, 16.3. Hardware NSS selects one circular DMA burst.
+#[test]
+fn spi_slave() {
+    use mimop::board_io::{BoardInput, SpiTransfer};
+    struct Test;
+    impl board::Wiring for Test {
+        const ID: &'static str = "test";
+        const LED_PIN: u8 = 4;
+    }
+    let Some(mut s) = firmware("spi_slave") else {
+        return;
+    };
+    s.drive_pad(PortId::A, 4, Drive::Low).unwrap();
+    s.run_until(200000).unwrap();
+    s.drive_pad(PortId::A, 4, Drive::Floating).unwrap();
+    s.run_until(210000).unwrap();
+    let mut b = board::Board::<Test>::new();
+    *b.soc_mut() = s;
+    b.spi_transfer(SpiTransfer {
+        bus: 1,
+        words: vec![9, 8, 7, 6],
+        hz: 100000,
+    })
+    .unwrap();
+    b.soc_mut().run_until(211000).unwrap();
+    let mut r = System::from_state(&b.soc_mut().save_state().unwrap()).unwrap();
+    let mut seed = 189u32;
+    for _ in 0..150 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let s = b.soc_mut();
+        for _ in 0..1 + seed % 256 {
+            s.step_one().unwrap();
+        }
+        r.run_until(s.now).unwrap();
+        assert_eq!(*s, r);
+    }
+    assert_eq!(
+        b.take_spi_result().unwrap().words,
+        vec![Some(1), Some(2), Some(3), Some(4)]
+    );
+    assert_eq!(b.soc_mut().peek(0x20003000, 4), Some(0x06070809));
+}

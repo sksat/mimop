@@ -1,5 +1,24 @@
 //! Frame and byte boundaries in HCLK cycles (RM chapters 15 and 16).
 use super::*;
+use mimop::board_io::{InputError, SpiResult, SpiTransfer};
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct Burst {
+    transfer: SpiTransfer,
+    start: u64,
+    frame_ticks: u64,
+    words: Vec<Option<u16>>,
+}
+impl Burst {
+    fn due(&self) -> u64 {
+        self.start.saturating_add(
+            self.frame_ticks
+                .saturating_mul(self.words.len() as u64 + 1)
+                .div_ceil(self.transfer.hz as u64),
+        )
+    }
+}
+
 use mimop::components::{
     i2c_bus::{Event, I2cBus, Reply},
     spi_target::SpiPort,
@@ -15,6 +34,11 @@ pub(crate) struct Buses {
     pub spi: SpiPort,
     pub i2c: I2cBus,
     pub frames: u64,
+    burst: Option<Box<Burst>>,
+    pub(crate) replies: std::collections::VecDeque<SpiResult>,
+    fault: bool,
+    clear_fault: bool,
+    tx: Option<u16>,
     ctl: u32,
     interrupts: u32,
     rx: Option<u16>,
@@ -44,11 +68,15 @@ impl Buses {
         self.pending
             .filter(|_| spi)
             .map_or(u64::MAX, |x| x.0)
+            .min(self.burst.as_ref().map_or(u64::MAX, |b| b.due()))
             .min(self.event.filter(|_| i2c).map_or(u64::MAX, |x| x.0))
     }
     pub(super) fn reset_spi(&mut self) {
         self.pending = None;
         self.ctl = 0;
+        self.tx = None;
+        self.fault = false;
+        self.clear_fault = false;
         self.interrupts = 0;
         self.rx = None;
         self.overrun = false;
@@ -69,7 +97,9 @@ impl Buses {
     }
     fn stat(&self) -> u32 {
         u32::from(self.rx.is_some())
-            | if self.pending.is_some() { 128 } else { 2 }
+            | u32::from(self.pending.is_none() && self.tx.is_none()) << 1
+            | u32::from(self.pending.is_some() || self.burst.is_some()) << 7
+            | u32::from(self.fault) << 5
             | u32::from(self.overrun) << 6
     }
     fn bits(&self) -> u8 {
@@ -88,8 +118,12 @@ impl Buses {
             36 if v == 0 => Ok(0),
             0 if v & !0xcbff == 0 && matches!(v & 0xc000, 0 | 0xc000) => {
                 if w.is_some() {
-                    if v & 64 != 0 && v & 0x304 != 0x304 {
-                        return Err("SPI1 requires master software NSS".into());
+                    if v & 0x44 == 0x40 && v & 0xc000 != 0 {
+                        return Err("SPI1 half-duplex slave".into());
+                    }
+                    if self.clear_fault {
+                        self.fault = false;
+                        self.clear_fault = false;
                     }
                     if self.pending.is_some() && v != self.ctl {
                         return Err("SPI1 reconfigured during transfer".into());
@@ -98,14 +132,18 @@ impl Buses {
                 }
                 Ok(self.ctl)
             }
-            4 if v & !0xe3 == 0 => {
+            4 if v & !0xe7 == 0 => {
                 if w.is_some() {
                     self.interrupts = v
                 }
                 Ok(self.interrupts)
             }
-            8 if w == Some(0) => Ok(0),
+            8 if w == Some(0) => {
+                self.clear_fault = self.fault;
+                Ok(0)
+            }
             8 if w.is_none() => {
+                self.clear_fault = self.fault;
                 let s = self.stat();
                 if self.clear {
                     self.clear = false;
@@ -116,6 +154,10 @@ impl Buses {
             12 if w.is_none() => {
                 self.clear = self.overrun;
                 Ok(self.rx.take().unwrap_or(0) as u32)
+            }
+            12 if self.ctl & 4 == 0 && v < 1 << self.bits() && self.tx.is_none() => {
+                self.tx = Some(self.order(v as u16));
+                Ok(0)
             }
             12 if self.ctl & 64 != 0 && self.pending.is_none() && v < 1 << self.bits() => {
                 let cycles = (self.bits() as u64 * 2) << ((self.ctl >> 3) & 7);
@@ -244,7 +286,7 @@ impl Buses {
     }
     pub(super) fn request(&self, addr: u32, tx: bool) -> bool {
         if addr == SPI_DR {
-            self.ctl & 64 != 0
+            (self.ctl & 64 != 0 || tx && self.ctl & 4 == 0)
                 && self.interrupts & (1 << u32::from(tx)) != 0
                 && self.stat() & if tx { 2 } else { 1 } != 0
         } else {
@@ -258,6 +300,29 @@ impl Buses {
         i2c: bool,
         dma_end: bool,
     ) -> Result<(), String> {
+        while self.burst.as_ref().is_some_and(|b| b.due() <= now) {
+            let mut burst = self.burst.take().unwrap();
+            let mut result = None;
+            if spi && self.ctl & 68 == 64 && self.ctl & 0x300 != 0x300 {
+                let word = burst.transfer.words[burst.words.len()];
+                result = self.tx.take();
+                if self.rx.is_some() {
+                    self.overrun = true
+                } else {
+                    self.rx = Some(self.order(word));
+                }
+                self.frames += 1;
+            }
+            burst.words.push(result);
+            if burst.words.len() == burst.transfer.words.len() {
+                self.replies.push_back(SpiResult {
+                    bus: 1,
+                    words: burst.words,
+                });
+            } else {
+                self.burst = Some(burst);
+            }
+        }
         if let Some((due, word)) = self.pending
             && spi
             && due <= now
@@ -350,7 +415,7 @@ impl Fabric {
             self.apb2 & SPI != 0
                 && (s & 1 != 0 && b.interrupts & 64 != 0
                     || s & 2 != 0 && b.interrupts & 128 != 0
-                    || b.overrun && b.interrupts & 32 != 0),
+                    || (b.fault || b.overrun) && b.interrupts & 32 != 0),
         );
         p.line(
             30,
@@ -439,12 +504,70 @@ impl Fabric {
 impl Buses {
     pub(super) fn valid(&self) -> bool {
         use mimop::state::RestoreState;
-        self.spi.validate_restored().is_ok()
+        self.burst.as_ref().is_none_or(|b| {
+            b.transfer.validate().is_ok()
+                && b.words.len() < b.transfer.words.len()
+                && b.frame_ticks != 0
+        }) && self.spi.validate_restored().is_ok()
             && self.i2c.validate_restored().is_ok()
             && self.ctl & !0xcbff == 0
-            && self.interrupts & !0xe3 == 0
+            && self.interrupts & !0xe7 == 0
             && self.clock & !0xcfff == 0
             && self.cr2 & !0x1f3f == 0
             && !matches!(self.event, Some((_, Event::Ack(_))))
+    }
+}
+
+impl Fabric {
+    pub(crate) fn host_spi(&mut self, transfer: SpiTransfer) -> Result<(), InputError> {
+        transfer.validate()?;
+        if transfer.bus != 1 || self.buses.burst.is_some() || self.buses.pending.is_some() {
+            return Err(InputError::Unsupported("SPI1 unavailable".into()));
+        }
+        let bits = self.buses.bits();
+        if bits == 8 && transfer.words.iter().any(|&w| w > 255) {
+            return Err(InputError::InvalidArgument("SPI1 byte width".into()));
+        }
+        let burst = Burst {
+            transfer,
+            start: self.cycles,
+            frame_ticks: 48000000 / self.div() * u64::from(bits),
+            words: Vec::new(),
+        };
+        self.due = self.due.min(burst.due());
+        self.buses.burst = Some(Box::new(burst));
+        self.resolve().map_err(InputError::Unsupported)?;
+        Ok(())
+    }
+    pub(super) fn host_select(&self) -> Option<usize> {
+        (self.buses.burst.is_some() && self.buses.ctl & 512 == 0)
+            .then(|| [4, 45, 12, 52][(self.pcfr & 3) as usize])
+    }
+    pub(super) fn spi_nss(&mut self, af: &mut [[Option<bool>; 24]; 3]) -> Result<(), String> {
+        if self.apb2 & SPI == 0 {
+            return Ok(());
+        }
+        let pad = [4, 45, 12, 52][(self.pcfr & 3) as usize];
+        let (bank, pin) = (pad / 24, pad % 24);
+        let b = &mut self.buses;
+        if b.ctl & 68 == 68 {
+            let low = self.external[bank][pin] == Drive::Low
+                || self.external[bank][pin] == Drive::PullDown;
+            if (b.ctl & 512 != 0 && b.ctl & 256 == 0)
+                || b.ctl & 512 == 0 && (low || b.burst.is_some())
+            {
+                b.ctl &= !68;
+                b.fault = true;
+                b.pending = None;
+            }
+        }
+        if b.ctl & 0x204 == 4
+            && b.interrupts & 4 != 0
+            && self.gpio[bank].af_output(pin)
+            && af[bank][pin].replace(b.ctl & 64 == 0).is_some()
+        {
+            return Err("SPI1 NSS conflict".into());
+        }
+        Ok(())
     }
 }

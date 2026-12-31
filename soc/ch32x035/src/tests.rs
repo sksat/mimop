@@ -1249,3 +1249,29 @@ fn adc_exti_edges() {
         assert_eq!(s.bus.access(0x40012400 + offset, 4, None).unwrap(), 4095);
     }
 }
+
+// CH32X035 RM §§16.2.7, 16.3.1–3.
+#[test]
+fn spi_nss_and_mode_fault() {
+    let mut s = System::default();
+    for (a, v) in [
+        (0x40021018, 4100),
+        (0x40010800, 0x444b4444),
+        (0x40013004, 4),
+        (0x40013000, 68),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    let nss = s.pad(PortId::A, 4).unwrap();
+    assert!(nss.output_enabled && !nss.high);
+    s.bus.access(0x40013000, 2, Some(4)).unwrap();
+    s.bus.access(0x40010800, 4, Some(0x44444444)).unwrap();
+    s.bus.access(0x40013004, 2, Some(0)).unwrap();
+    s.drive_pad(PortId::A, 4, Drive::High).unwrap();
+    s.bus.access(0x40013000, 2, Some(68)).unwrap();
+    s.drive_pad(PortId::A, 4, Drive::Low).unwrap();
+    assert_ne!(s.bus.access(0x40013008, 2, None).unwrap() & 32, 0);
+    assert_eq!(s.bus.access(0x40013000, 2, None).unwrap() & 68, 0);
+    s.bus.access(0x40013000, 2, Some(0)).unwrap();
+    assert_eq!(s.bus.access(0x40013008, 2, None).unwrap() & 32, 0);
+}

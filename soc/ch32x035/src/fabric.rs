@@ -169,12 +169,17 @@ impl Fabric {
         if self.apb2 & ADC != 0 {
             self.adc_event();
         }
+        let selected = self.host_select();
         self.buses.events(
             self.cycles,
             self.apb2 & SPI != 0,
             self.apb1 & I2C != 0,
             self.last_i2c_rx(),
-        )
+        )?;
+        if selected.is_some() && self.host_select().is_none() {
+            self.resolve()?
+        }
+        Ok(())
     }
 
     pub fn schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
@@ -383,7 +388,7 @@ impl Bus for Fabric {
                 .mmio(a, n, w)
                 .or_else(|e| self.fallback.access(a, n, w, self.now, e))?;
             if w.is_some()
-                && matches!(a, 0x40000000..=0x400007ff|0x40012c00..=0x40012fff|0x40010004 | 0x40010800..=0x400113ff | 0x4002100c..=0x4002101c | 0x40004400..=0x40004c14 | 0x40013800..=0x40013814)
+                && matches!(a, 0x40013000|0x40013004|0x40000000..=0x400007ff|0x40012c00..=0x40012fff|0x40010004 | 0x40010800..=0x400113ff | 0x4002100c..=0x4002101c | 0x40004400..=0x40004c14 | 0x40013800..=0x40013814)
             {
                 self.resolve()?;
             }
