@@ -1716,17 +1716,6 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn decode_peripheral(address: u32) -> Option<Target> {
-        if (0x50000000..0x50010000).contains(&address) {
-            return Some(Target::Usb(address - 0x50000000));
-        }
-        const WWDG: u32 = 0x4000_2c00;
-        if address.wrapping_sub(WWDG) < 12 {
-            return Some(Target::Wwdg(address - WWDG));
-        }
-        const IWDG: u32 = 0x4000_3000;
-        if address.wrapping_sub(IWDG) < 16 {
-            return Some(Target::Iwdg(address - IWDG));
-        }
         for (index, port) in PortId::ALL.iter().enumerate() {
             let base = port.base();
             if address >= base && address < base + 0x400 {
@@ -1774,16 +1763,20 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 return Some(Target::Dma(index, address - base));
             }
         }
+        if let Some(port) = Self::decode_ports(address) {
+            return Some(port);
+        }
         // Keep rare windows after the common memory and peripheral decodes.
         if (0x1fff_7a2a..0x1fff_7a30).contains(&address) {
             return Some(Target::FactoryCalibration((address - 0x1fff_7a2a) as usize));
         }
-        if let Some(port) = Self::decode_ports(address) {
-            return Some(port);
-        }
-        match address & !1023 {
+        let off = address & 0x3ff;
+        match address & !0x3ff {
             0x4000_2800 => Some(Target::Rtc),
+            0x4000_2c00 if off < 12 => Some(Target::Wwdg(off)),
+            0x4000_3000 if off < 16 => Some(Target::Iwdg(off)),
             0x4002_3000 => Some(Target::Crc),
+            0x5000_0000..=0x5000_ffff => Some(Target::Usb(address - 0x5000_0000)),
             _ => None,
         }
     }
@@ -1990,6 +1983,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.read_peripheral(address, width)
     }
 
+    #[inline(never)]
     fn read_peripheral(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         let target = Self::decode_peripheral(address).ok_or(BusError::Unmapped { address })?;
         let (byte_count, lanes) = access_lanes(address, width);
