@@ -33,6 +33,8 @@ pub struct Powman {
     pins: u64,
     inte: u32,
     intf: u32,
+    #[serde(skip)]
+    pub(crate) irq_changed: bool,
 }
 impl Default for Powman {
     fn default() -> Self {
@@ -60,6 +62,7 @@ impl Default for Powman {
             pins: 0,
             inte: 0,
             intf: 0,
+            irq_changed: false,
         }
     }
 }
@@ -176,7 +179,7 @@ impl Powman {
         bits
     }
     pub(crate) fn due(&self) -> u64 {
-        if self.read(0xec) != 0 || self.state & 0x3000 != 0 {
+        if self.irq_changed || self.read(0xec) != 0 || self.state & 0x3000 != 0 {
             0
         } else {
             self.deadline()
@@ -297,6 +300,7 @@ impl Powman {
         let v = kind.apply(self.read(off), data);
         let pulse = kind.apply(0, data);
         let den = self.rate().1;
+        let old_irq = self.read(0xec);
         match off {
             0x2c => self.config[11] = self.config[11] & !(data & 16 | 1) | v & 1,
             0x34 => self.config[13] = v & 0x11f3 | (v & 0x1000) << 8,
@@ -350,12 +354,13 @@ impl Powman {
                 self.sample(self.pins);
             }
             0xa4 => self.debug = v & 1,
-            0xa8 => self.bootdis = v & 2 | self.bootdis & 1 & !data,
+            0xa8 => self.bootdis = (self.bootdis | pulse) & 2 | self.bootdis & 1 & !data,
             0xac => self.instid = v & 15,
             0xe4 => self.inte = v & 15,
             0xe8 => self.intf = v & 15,
             _ => {}
         }
+        self.irq_changed |= old_irq != self.read(0xec);
         self.phase = (self.phase as u128 * self.rate().1 / den) as u64;
     }
 }
@@ -422,8 +427,10 @@ mod tests {
     }
     #[test]
     fn pending_wake_blocks_or_cancels_sleep() {
-        let mut p = Powman::default();
-        p.debug_request = true;
+        let mut p = Powman {
+            debug_request: true,
+            ..Powman::default()
+        };
         p.write(0x38, 0x5afe00f0, WriteKind::Normal);
         assert_eq!(p.read(0x38), 256);
         p.write(0xa4, 0x5afe0001, WriteKind::Normal);

@@ -611,3 +611,60 @@ fn wfi_and_dormant_wait_for_aon() {
         assert_eq!(s.save_state().unwrap(), restored.save_state().unwrap());
     }
 }
+
+#[test]
+fn p1_alarm_restarts_flash_and_rejects_lost_sram() {
+    for base in [FLASH, RAM] {
+        let Some(mut s) = load(
+            base,
+            "li t0,0x40100000
+li t1,0x5afe0001
+sw t1,132(t0)
+li t1,0x5afe0132
+sw t1,136(t0)
+li t1,0x5afe00f0
+sw t1,56(t0)
+wfi
+li a0,42",
+        ) else {
+            return;
+        };
+        s.run_until(Tick(100));
+        assert!(s.is_dormant(), "{:?}", s.halt_reason());
+        let mut s = s.fork().unwrap();
+        s.run_until(Tick(s.sleep_deadline().unwrap()));
+        assert_eq!(s.is_halted(), base == RAM, "{:?}", s.halt_reason());
+        if base == FLASH {
+            reg(&s, "pc", FLASH);
+            reg(&s, "a0", 0);
+        } else {
+            assert!(s.halt_reason().unwrap().contains("lost power"));
+        }
+    }
+}
+
+#[test]
+fn powman_irq_reaches_machine_handler() {
+    let Some(mut s) = load(
+        FLASH,
+        "la t0,handler
+csrw mtvec,t0
+li t0,0x20000002
+csrw 0xbe0,t0
+li t0,2048
+csrw mie,t0
+csrsi mstatus,8
+li t0,0x40100000
+li t1,0x5afe0002
+sw t1,232(t0)
+j .
+.balign 4
+handler:
+li a0,42
+j .",
+    ) else {
+        return;
+    };
+    s.run_until(Tick(100));
+    reg(&s, "a0", 42);
+}

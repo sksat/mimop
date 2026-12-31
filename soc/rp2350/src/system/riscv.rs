@@ -134,7 +134,7 @@ impl Rp2350System {
         // pass the same PMP and ACCESSCTRL checks as the next M-mode fetch.
         bus.fetch = h.privilege();
         if let StepOutcome::Trap { mcause } = outcome
-            && (mcause >> 31 != 0
+            && (mcause >> 31 != 0 && mcause != 0x8000000b
                 || h.pc() == h.config().mtvec_reset
                 || h.fetch_instruction(&mut bus, &()).is_none())
         {
@@ -169,7 +169,10 @@ impl Rp2350System {
             return self.halt_riscv(id, pc, "h3.unblock");
         }
         let mie = h.csr_read_debug(0x304).unwrap();
-        if h.csr_read_debug(0x300).unwrap() & 8 != 0 && mie != 0 {
+        if h.csr_read_debug(0x300).unwrap() & 8 != 0
+            && mie != 0
+            && (mie != 0x800 || h.csr_read_debug(0x305) == Some(h.config().mtvec_reset))
+        {
             let reason = if mie & 128 != 0 {
                 "MTIME interrupt"
             } else if mie & 8 != 0 {
@@ -188,13 +191,14 @@ impl Rp2350System {
     #[cold]
     pub(super) fn check_riscv_interrupt(&mut self, id: u32) {
         let lines = self.irq_lines[id as usize];
-        if let CpuCore::RiscV(h) = &mut self.core0 {
-            for irq in [44, 45] {
-                h.set_irq(irq, lines & (1 << irq) != 0);
-            }
-            if h.csr_read_debug(0x344).unwrap() & h.csr_read_debug(0x304).unwrap() != 0 {
-                self.wfi_sleeping[id as usize] = false;
-            }
+        if lines == 0 {
+            return;
+        }
+        if self.wfi_sleeping[id as usize]
+            && let CpuCore::RiscV(h) = &self.core0
+            && h.csr_read_debug(0x344).unwrap() & h.csr_read_debug(0x304).unwrap() != 0
+        {
+            self.wfi_sleeping[id as usize] = false;
         }
         let lines = lines & !(3 << 44);
         if lines != 0
