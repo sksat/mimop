@@ -1719,11 +1719,6 @@ impl Stm32g071Bus {
                             self.attention
                                 .set_unsupported("unsupported STM32G071 TIM UIFREMAP".into());
                         }
-                        if matches!(off, 0x48 | 0x4c) && shifted & lanes != 0 {
-                            self.attention.set_unsupported(
-                                "unsupported STM32G071 TIM DMA burst register".into(),
-                            );
-                        }
                         let watch = self
                             .adc
                             .trigger()
@@ -1764,17 +1759,6 @@ impl Stm32g071Bus {
                             .set_unsupported(format!("unsupported STM32G071 {s}")),
                     };
                     self.validate_mux(ch);
-                    if let Some((timer, _)) = self
-                        .dmamux
-                        .selected_request(ch)
-                        .and_then(crate::dma_map::timer_request)
-                        && self.dma.read(8 + ch as u32 * 20 + 8) & !3
-                            == TimId::ALL[timer].base() + mimop_stm32_common::ip::tim::reg::DMAR
-                    {
-                        self.attention.set_unsupported(
-                            "unsupported STM32G071 TIM DMAR burst register".into(),
-                        );
-                    }
                 }
             }
             Target::Dmamux(o) => {
@@ -2097,6 +2081,13 @@ impl ChannelDmaPort<7> for Stm32g071Bus {
         self.programmer.waits(a, self.flash.len())
     }
 
+    fn timer_burst(&self, address: u32) -> Option<(u32, u32)> {
+        crate::tim::TimId::ALL
+            .into_iter()
+            .zip(&self.tim)
+            .find(|(id, _)| id.base() + 0x4c == address)
+            .map(|(id, t)| t.dma_window(id.base()))
+    }
     fn dma(&self, _: usize) -> &ChannelDma<7> {
         &self.dma
     }
@@ -2105,28 +2096,6 @@ impl ChannelDmaPort<7> for Stm32g071Bus {
     }
     fn controller_clocked(&self, _: usize) -> bool {
         self.rcc.gate(rcc::reg::AHBENR, 0)
-    }
-    fn check_item(
-        &mut self,
-        _: usize,
-        ch: usize,
-        _: u32,
-        par: u32,
-        _: u32,
-    ) -> Result<(), DmaPortError> {
-        if self
-            .dmamux
-            .selected_request(ch)
-            .and_then(crate::dma_map::timer_request)
-            .is_some_and(|(timer, _)| {
-                par & !3 == TimId::ALL[timer].base() + mimop_stm32_common::ip::tim::reg::DMAR
-            })
-        {
-            self.attention
-                .set_unsupported("unsupported STM32G071 TIM DMAR burst register".into());
-            return Err(DmaPortError);
-        }
-        Ok(())
     }
     fn request(&self, _: usize, ch: usize) -> bool {
         let Some(id) = self.dmamux.selected_request(ch) else {

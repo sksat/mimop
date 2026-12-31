@@ -226,6 +226,12 @@ impl<I: TimInstance> Tim<I> {
             _ => 0,
         }
     }
+    /// RM0383 §§13.4.17–18. DMAR transfers walk 32-bit register slots
+    /// regardless of the data width selected by the DMA channel.
+    pub fn dma_window(&self, base: u32) -> (u32, u32) {
+        let dcr = self.get(reg::DCR);
+        (base + 4 * (dcr & 31), 1 + (dcr >> 8 & 31))
+    }
     /// Writable bits at a register offset.
     pub fn writable_mask(&self, offset: u32) -> u32 {
         self.mask(offset)
@@ -545,6 +551,9 @@ impl<I: TimInstance> Tim<I> {
         let n = merge(old, value, lanes, self.mask(offset));
         let old_reference: [bool; 4] = std::array::from_fn(|i| self.reference(i));
         match offset {
+            reg::DCR if (n & 31) + (n >> 8 & 31) > 17 => {
+                return Some("unsupported: TIM DMA burst outside CR1..BDTR");
+            }
             reg::SR => self.set(offset, old & (value | !lanes)),
             reg::EGR => {
                 if value & lanes & 1 != 0 {

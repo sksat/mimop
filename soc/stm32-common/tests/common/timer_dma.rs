@@ -77,10 +77,17 @@ fn pa0_edges_capture_counts() {
 }
 
 #[test]
-fn burst_halts() {
+fn burst_writes_three_successive_compare_registers() {
+    // RM0383 §§13.4.17–18. DBA counts register slots and DBL encodes length minus one.
     let mut s = setup(false, T + 0x4c);
-    s.step_one();
-    assert!(s.halt_reason().unwrap().contains("DMAR"));
+    s.cpu_write32(T + 0x48, 13 | (2 << 8)).unwrap();
+    s.cpu_write32(T + 12, 256).unwrap();
+    s.cpu_write32(T + 20, 1).unwrap();
+    s.run_until(Tick(4));
+    assert_eq!(s.cpu_read32(UP + 4), Ok(0));
+    for (i, v) in [3, 1, 2].into_iter().enumerate() {
+        assert_eq!(s.cpu_read32(CCR + 4 * i as u32), Ok(v));
+    }
 }
 
 #[test]

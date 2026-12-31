@@ -2480,10 +2480,12 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
         let (id, mask) = crate::dma_map::timer(c, s, self.dma[c].streams[s].channel())?;
         Some(self.timer_requests.is_requested(id.index(), mask))
     }
-    fn timer_dmar(&self, address: u32) -> bool {
-        TimId::ALL
-            .iter()
-            .any(|id| address & !3 == id.base() + crate::tim::reg::DMAR)
+    fn timer_burst(&self, address: u32) -> Option<(u32, u32)> {
+        crate::tim::TimId::ALL
+            .into_iter()
+            .zip(&self.tim)
+            .find(|(id, _)| id.base() + 0x4c == address)
+            .map(|(id, t)| t.dma_window(id.base()))
     }
     fn clear_timer_requests(&mut self) {
         if self.timer_requests.pending() {

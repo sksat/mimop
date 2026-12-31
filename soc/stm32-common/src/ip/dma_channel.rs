@@ -31,6 +31,10 @@ pub trait ChannelDmaPort<const N: usize, const M: usize = 0> {
     fn controller_clocked(&self, controller: usize) -> bool;
     /// Routed peripheral request level.
     fn request(&self, controller: usize, channel: usize) -> bool;
+    /// First register and number of beats addressed through TIMx_DMAR.
+    fn timer_burst(&self, _address: u32) -> Option<(u32, u32)> {
+        None
+    }
     /// Check the current endpoints before either access has side effects.
     fn check_item(
         &mut self,
@@ -402,43 +406,56 @@ pub fn service<const N: usize, const M: usize>(
             if !port.ready(controller, i) {
                 continue;
             }
-            let result = transfer_item(port, controller, i);
-            if result.is_err() {
-                let d = port.dma_mut(controller);
-                d.channels[i].ccr &= !EN;
-                d.set_flag(i, TEIF);
-                port.dma_irq_dirty();
-                continue;
-            }
-            let d = port.dma_mut(controller);
-            let c = &mut d.channels[i];
-            // A peripheral write can reset the controller itself via RCC.
-            if c.ccr & EN == 0 {
-                continue;
-            }
-            c.ndtr -= 1;
-            let half = c.programmed >= 2 && c.ndtr == c.programmed / 2;
-            let complete = c.ndtr == 0;
-            if complete && c.ccr & (CIRC | DBM) != 0 && c.ccr & MEM2MEM == 0 {
-                if c.ccr & DBM != 0 {
-                    c.ccr ^= CT;
+            let par = c.paddr();
+            let burst = if c.ccr & MEM2MEM == 0 && par & 0xff == 0x4c {
+                port.timer_burst(par)
+            } else {
+                None
+            };
+            let (base, beats) = burst.unwrap_or((par, 1));
+            for beat in 0..beats {
+                let c = &port.dma(controller).channels[i];
+                if c.ccr & EN == 0 || c.ndtr == 0 {
+                    break;
                 }
-                c.ndtr = c.programmed;
-                c.poff = 0;
-                c.moff = 0
-            }
-            if half {
-                d.set_flag(i, HTIF)
-            }
-            if complete {
-                d.set_flag(i, TCIF)
-            }
-            port.item_transferred(controller, i);
-            if complete {
-                port.transfer_complete(controller, i)
-            }
-            if half || complete {
-                port.dma_irq_dirty()
+                let result = transfer_item(port, controller, i, base.wrapping_add(4 * beat));
+                if result.is_err() {
+                    let d = port.dma_mut(controller);
+                    d.channels[i].ccr &= !EN;
+                    d.set_flag(i, TEIF);
+                    port.dma_irq_dirty();
+                    continue;
+                }
+                let d = port.dma_mut(controller);
+                let c = &mut d.channels[i];
+                // A peripheral write can reset the controller itself via RCC.
+                if c.ccr & EN == 0 {
+                    continue;
+                }
+                c.ndtr -= 1;
+                let half = c.programmed >= 2 && c.ndtr == c.programmed / 2;
+                let complete = c.ndtr == 0;
+                if complete && c.ccr & (CIRC | DBM) != 0 && c.ccr & MEM2MEM == 0 {
+                    if c.ccr & DBM != 0 {
+                        c.ccr ^= CT;
+                    }
+                    c.ndtr = c.programmed;
+                    c.poff = 0;
+                    c.moff = 0
+                }
+                if half {
+                    d.set_flag(i, HTIF)
+                }
+                if complete {
+                    d.set_flag(i, TCIF)
+                }
+                port.item_transferred(controller, i);
+                if complete {
+                    port.transfer_complete(controller, i)
+                }
+                if half || complete {
+                    port.dma_irq_dirty()
+                }
             }
         }
     }
@@ -448,12 +465,12 @@ fn transfer_item<const N: usize, const M: usize>(
     port: &mut impl ChannelDmaPort<N, M>,
     controller: usize,
     i: usize,
+    paddr: u32,
 ) -> Result<(), DmaPortError> {
     let c = &port.dma(controller).channels[i];
-    let (pwidth, mwidth, paddr, maddr, ccr) = (
+    let (pwidth, mwidth, maddr, ccr) = (
         c.pwidth(),
         c.mwidth(),
-        c.paddr(),
         if c.second_active() {
             port.dma(controller).second[i]
         } else {

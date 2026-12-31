@@ -4,10 +4,6 @@ use mimop_stm32_common::ip::dma_channel::{
     self, ChannelDmaPort, DmaPortError, DmaStart, bit::*, reg::*,
 };
 
-fn is_dmar(address: u32) -> bool {
-    matches!(Stm32f103Bus::decode(address), Some(Target::Tim(_, offset)) if offset & !3 == tim_reg::DMAR)
-}
-
 fn bank(ch: usize) -> u32 {
     CHANNEL_BASE + ch as u32 * CHANNEL_STRIDE
 }
@@ -50,16 +46,7 @@ impl Stm32f103Bus {
             DMA
         };
         if let Some(ch) = self.dma.write(offset, value, lanes) {
-            let ccr = self.dma.read(bank(ch));
-            let par = self.dma.read(bank(ch) + 8);
-            let reason = match dma_channel::validate_start(self, 0, ch) {
-                DmaStart::Unsupported(reason) => Some(reason),
-                DmaStart::Valid if ccr & MEM2MEM == 0 && is_dmar(par) => {
-                    Some("TIM DMA burst (DMAR)")
-                }
-                _ => None,
-            };
-            if let Some(reason) = reason {
+            if let DmaStart::Unsupported(reason) = dma_channel::validate_start(self, 0, ch) {
                 self.attention
                     .set_unsupported(format!("unsupported: {reason}"));
                 return;
@@ -153,6 +140,13 @@ impl ChannelDmaPort<7> for Stm32f103Bus {
         self.flash_if.deadline().is_some() && (a & !0x08000000) < self.flash.len() as u32
     }
 
+    fn timer_burst(&self, address: u32) -> Option<(u32, u32)> {
+        crate::tim::TimId::ALL
+            .into_iter()
+            .zip(&self.tim)
+            .find(|(id, _)| id.base() + 0x4c == address)
+            .map(|(id, t)| t.dma_window(id.base()))
+    }
     fn dma(&self, _: usize) -> &ChannelDma<7> {
         &self.dma
     }
@@ -184,11 +178,6 @@ impl ChannelDmaPort<7> for Stm32f103Bus {
         }
         if ccr & MEM2MEM != 0 {
             return memory(par, !tx).then_some(()).ok_or(DmaPortError);
-        }
-        if is_dmar(par) {
-            self.attention
-                .set_unsupported("unsupported: TIM DMA burst (DMAR)".into());
-            return Err(DmaPortError);
         }
         // CPAR does not identify the requester. Enforce DR acknowledgement
         // only when a level asserts on this wired-OR channel.

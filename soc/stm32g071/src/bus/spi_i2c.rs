@@ -553,16 +553,10 @@ impl Stm32g071Bus {
                     "unsupported STM32G071 DMA address or direction for request {req}"
                 ));
             }
-        } else if let Some((timer, _)) = dma_map::timer_request(req) {
-            use mimop_stm32_common::ip::dma_channel::reg::*;
-            let off = CHANNEL_BASE + CHANNEL_STRIDE * ch as u32;
-            if self.dma.read(off + 8) & !3
-                == crate::tim::TimId::ALL[timer].base() + mimop_stm32_common::ip::tim::reg::DMAR
-            {
-                self.attention
-                    .set_unsupported("unsupported STM32G071 TIM DMA burst register".into());
-            }
-        } else if req != 5 && dma_map::usart_request(req).is_none() {
+        } else if dma_map::timer_request(req).is_none()
+            && req != 5
+            && dma_map::usart_request(req).is_none()
+        {
             self.attention
                 .set_unsupported(format!("unsupported STM32G071 DMAMUX request {req}"));
         }

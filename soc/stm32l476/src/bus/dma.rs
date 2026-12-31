@@ -113,6 +113,13 @@ impl ChannelDmaPort<7> for Stm32l476Bus {
         self.programmer.waits(a, self.flash.len())
     }
 
+    fn timer_burst(&self, address: u32) -> Option<(u32, u32)> {
+        crate::tim::TimId::ALL
+            .into_iter()
+            .zip(&self.tim)
+            .find(|(id, _)| id.base() + 0x4c == address)
+            .map(|(id, t)| t.dma_window(id.base()))
+    }
     fn dma(&self, d: usize) -> &ChannelDma<7> {
         &self.dma[d]
     }

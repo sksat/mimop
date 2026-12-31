@@ -32,8 +32,8 @@ pub trait DmaPort {
     fn controller_clocked(&self, controller: usize) -> bool;
     /// Timer lines are pulses and do not constrain the peripheral address.
     fn timer_request(&self, controller: usize, stream: usize) -> Option<bool>;
-    /// Whether PAR selects a timer burst register.
-    fn timer_dmar(&self, address: u32) -> bool;
+    /// First register and number of beats addressed through TIMx_DMAR.
+    fn timer_burst(&self, address: u32) -> Option<(u32, u32)>;
     /// Expire timer pulses after both controllers sample them.
     fn clear_timer_requests(&mut self);
     /// Resolve the peripheral data register for a routed request, if supported.
@@ -127,11 +127,7 @@ pub fn validate_start<P: DmaPort>(port: &mut P, controller: usize, stream: usize
     }
     if s.direction() != 2 {
         if port.timer_request(controller, stream).is_some() {
-            return if port.timer_dmar(s.par) {
-                DmaStart::Unsupported("unsupported: TIM DMA burst (DMAR)".into())
-            } else {
-                DmaStart::Valid
-            };
+            return DmaStart::Valid;
         }
         let Some(register) = port.request_register(controller, stream, s.channel(), s.direction())
         else {
@@ -178,38 +174,51 @@ pub fn service(port: &mut impl DmaPort) {
                 if !requested {
                     continue;
                 }
-                let size = s.peripheral_size().unwrap_or(1);
-                let peripheral = s.par.wrapping_add(s.peripheral_offset);
-                let memory = s.active_memory().wrapping_add(s.memory_offset);
-                let (source, destination) = if dir == 0 || dir == 2 {
-                    (peripheral, memory)
+                let par = s.par.wrapping_add(s.peripheral_offset);
+                let burst = if dir != 2 && par & 0xff == 0x4c {
+                    port.timer_burst(par)
                 } else {
-                    (memory, peripheral)
+                    None
                 };
-                if port.source_busy(source) {
-                    continue;
-                }
-                if !port.memory_accessible(memory, size, dir != 1)
-                    || (dir == 2 && !port.memory_accessible(peripheral, size, false))
-                    || port
-                        .transfer(controller, stream, source, destination, size)
-                        .is_err()
-                {
-                    port.dma_mut(controller).streams[stream].cr &= !bit::CR_EN;
-                    port.dma_mut(controller).set_flag(stream, bit::TEIF);
-                } else if port.dma(controller).streams[stream].enabled() {
-                    // A timer-paced write can reset its own controller via RCC.
-                    let done = port.dma_mut(controller).streams[stream].finish_item();
-                    if done.half {
-                        port.dma_mut(controller).set_flag(stream, bit::HTIF);
+                let (base, beats) = burst.unwrap_or((par, 1));
+                for beat in 0..beats {
+                    let s = &port.dma(controller).streams[stream];
+                    if !s.enabled() || s.ndtr == 0 {
+                        break;
                     }
-                    if done.complete {
-                        port.dma_mut(controller).set_flag(stream, bit::TCIF);
-                        port.transfer_complete(controller, stream);
+                    let size = s.peripheral_size().unwrap_or(1);
+                    let peripheral = base.wrapping_add(4 * beat);
+                    let memory = s.active_memory().wrapping_add(s.memory_offset);
+                    let (source, destination) = if dir == 0 || dir == 2 {
+                        (peripheral, memory)
+                    } else {
+                        (memory, peripheral)
+                    };
+                    if port.source_busy(source) {
+                        break;
                     }
+                    if !port.memory_accessible(memory, size, dir != 1)
+                        || (dir == 2 && !port.memory_accessible(peripheral, size, false))
+                        || port
+                            .transfer(controller, stream, source, destination, size)
+                            .is_err()
+                    {
+                        port.dma_mut(controller).streams[stream].cr &= !bit::CR_EN;
+                        port.dma_mut(controller).set_flag(stream, bit::TEIF);
+                    } else if port.dma(controller).streams[stream].enabled() {
+                        // A timer-paced write can reset its own controller via RCC.
+                        let done = port.dma_mut(controller).streams[stream].finish_item();
+                        if done.half {
+                            port.dma_mut(controller).set_flag(stream, bit::HTIF);
+                        }
+                        if done.complete {
+                            port.dma_mut(controller).set_flag(stream, bit::TCIF);
+                            port.transfer_complete(controller, stream);
+                        }
+                    }
+                    port.dma_irq_dirty();
+                    progressed = true;
                 }
-                port.dma_irq_dirty();
-                progressed = true;
             }
         }
         port.clear_timer_requests();

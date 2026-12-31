@@ -304,9 +304,7 @@ impl Stm32h743Bus {
                         s.cr & CHSEL == 0
                             && (!s.enabled()
                                 || match s.direction() {
-                                    0 | 1 if self.timer_request(c, i).is_some() => {
-                                        !self.timer_dmar(s.par)
-                                    }
+                                    0 | 1 if self.timer_request(c, i).is_some() => true,
                                     0 | 1 => s.cr & bit::CR_PINC == 0,
                                     2 => s.cr & (bit::CR_CIRC | bit::CR_DBM) == 0,
                                     _ => false,
@@ -366,10 +364,12 @@ impl DmaPort for Stm32h743Bus {
         let (id, mask) = timer(self.mux.selected_request(c * 8 + s)?)?;
         Some(self.timer_requests.is_requested(id as usize, mask))
     }
-    fn timer_dmar(&self, address: u32) -> bool {
-        TimId::ALL
-            .iter()
-            .any(|id| address & !3 == id.base() + crate::tim::reg::DMAR)
+    fn timer_burst(&self, address: u32) -> Option<(u32, u32)> {
+        crate::tim::TimId::ALL
+            .into_iter()
+            .zip(&self.tim)
+            .find(|(id, _)| id.base() + 0x4c == address)
+            .map(|(id, t)| t.dma_window(id.base()))
     }
     fn clear_timer_requests(&mut self) {
         if self.timer_requests.pending() {
