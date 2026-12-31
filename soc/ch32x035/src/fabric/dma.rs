@@ -19,6 +19,18 @@ const TCIF: u32 = 2;
 const HTIF: u32 = 4;
 const TEIF: u32 = 8;
 const FLAGS: u32 = TCIF | HTIF | TEIF;
+// RM §9.2.3. The same channel can receive several timer event sources.
+const TIMER_EVENTS: [[u8; 8]; 2] = [
+    [0, 2, 4, 16 | 64, 1, 8, 0, 0],
+    [8, 1, 0, 0, 2, 0, 4 | 16, 64],
+];
+fn timer_index(addr: u32) -> Option<usize> {
+    match addr & !1023 {
+        0x40012c00 => Some(0),
+        0x40000000 => Some(1),
+        _ => None,
+    }
+}
 const ADC_DR: u32 = 0x4001244c;
 const HALF: u32 = 0x500;
 const CONFIG: u32 = HALF | EN | FLAGS | DIR | CIRC | MINC | PL;
@@ -43,6 +55,7 @@ pub(super) struct Channel {
     peripheral: u32,
     memory: u32,
     flags: u32,
+    requested: bool,
 }
 
 impl Channel {
@@ -61,6 +74,9 @@ impl Channel {
 
     fn supported(&self, i: usize) -> bool {
         let (uart, tx) = REQUEST[i];
+        if let Some(t) = timer_index(self.peripheral) {
+            return TIMER_EVENTS[t][i] != 0 && self.cfg & HALF == HALF && self.peripheral & 3 == 0;
+        }
         if self.peripheral == ADC_DR {
             return i == 0 && self.cfg & (DIR | HALF) == HALF;
         }
@@ -124,6 +140,9 @@ impl Fabric {
                         updated.initial = c.count
                     }
                     updated.cfg = v;
+                    if !updated.enabled() {
+                        updated.requested = false;
+                    }
                     if !updated.valid(i) {
                         return Err(format!(
                             "unsupported DMA1 channel {} request {:#x}",
@@ -156,6 +175,16 @@ impl Fabric {
 
     pub(super) fn dma_schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
         let gated = self.ahb & DMA1EN == 0;
+        for (t, map) in TIMER_EVENTS.iter().enumerate() {
+            let pulses = self.tim[t].take_requests();
+            if pulses != 0 && !gated {
+                for (i, c) in self.dma.iter_mut().enumerate() {
+                    if c.enabled() && map[i] & pulses != 0 && timer_index(c.peripheral) == Some(t) {
+                        c.requested = true;
+                    }
+                }
+            }
+        }
         if !gated
             && self.cycles >= self.dma_ready
             && let Some(i) = self.dma_winner()
@@ -163,6 +192,7 @@ impl Fabric {
             self.dma_ready = self.cycles + 1;
             let (uart, _) = REQUEST[i];
             let c = &mut self.dma[i];
+            c.requested = false;
             let tx = c.cfg & DIR != 0;
             let width = if c.cfg & HALF == 0 { 1usize } else { 2 };
             let addr = c.memory.wrapping_add(if c.cfg & MINC != 0 {
@@ -187,6 +217,10 @@ impl Fabric {
                 buf[..width].copy_from_slice(src);
                 let w = tx.then_some(u32::from_le_bytes(buf));
                 let data = match c.peripheral {
+                    a if timer_index(a).is_some() => {
+                        let t = timer_index(a).unwrap();
+                        self.tim[t].access(t, a & 1023, w)?
+                    }
                     ADC_DR => self.adc.read_data(),
                     SPI_DR => self.buses.spi_access(self.cycles, 12, w)?,
                     I2C_DR => self.buses.i2c_access(self.cycles, 16, w, c.count == 1)?,
@@ -211,8 +245,10 @@ impl Fabric {
     }
 
     pub(super) fn dma_due(&self) -> u64 {
-        if self.ahb & DMA1EN != 0 && self.dma_winner().is_some() {
-            self.dma_ready
+        if self.ahb & DMA1EN != 0
+            && (self.tim[..2].iter().any(Timer::requesting) || self.dma_winner().is_some())
+        {
+            self.dma_ready.max(self.cycles)
         } else {
             u64::MAX
         }
@@ -227,6 +263,9 @@ impl Fabric {
                 let c = &self.dma[i];
                 c.enabled()
                     && match c.peripheral {
+                        a if timer_index(a).is_some() => {
+                            c.requested && self.running(timer_index(a).unwrap())
+                        }
                         ADC_DR => self.apb2 & ADC != 0 && self.adc.request(),
                         SPI_DR => {
                             self.apb2 & SPI != 0 && self.buses.request(SPI_DR, c.cfg & DIR != 0)

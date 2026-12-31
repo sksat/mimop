@@ -322,6 +322,8 @@ fn repeated_down_pulse_and_encoder() {
     s.run_until(200_000).unwrap();
     assert_eq!(s.peek(0x20003000, 2), Some(127));
     assert_eq!(s.peek(0x20003002, 2).unwrap() & 1, 1);
+    // RM §9.2.3. TIM1_UP on DMA1 channel 5.
+    assert_eq!(s.peek(0x2000300c, 2), Some(127));
     // RM §§12.4.9, 12.4.18.
     assert_eq!(s.peek(0x20003006, 2), Some(0x8003));
     assert_eq!(s.peek(0x20003008, 2), Some(4));

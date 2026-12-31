@@ -53,6 +53,7 @@ pub struct Timer {
     compare: [u32; 4],
     flags: u32,
     enable: u32,
+    requests: u8,
 }
 
 impl Default for Timer {
@@ -83,6 +84,7 @@ impl Default for Timer {
             compare: [0; 4],
             flags: 0,
             enable: 0,
+            requests: 0,
         }
     }
 }
@@ -97,6 +99,25 @@ impl Timer {
     fn mode(&self, c: usize) -> u32 {
         (self.mode[c / 2] >> (8 * (c % 2))) & 255
     }
+    fn event(&mut self, flag: u32) {
+        self.flags |= flag;
+        let request = if self.out.idle & 8 != 0 {
+            if flag == UIF {
+                UIF | CC_FLAGS
+            } else {
+                flag & !CC_FLAGS
+            }
+        } else {
+            flag
+        };
+        self.requests |= (request & (self.enable >> 8)) as u8;
+    }
+    pub fn requesting(&self) -> bool {
+        self.requests != 0
+    }
+    pub fn take_requests(&mut self) -> u8 {
+        std::mem::take(&mut self.requests)
+    }
     fn update(&mut self, software: bool) {
         if self.ctl & UDIS != 0 {
             return;
@@ -108,7 +129,7 @@ impl Timer {
         self.auto_output();
         self.remaining = self.repeat as u8;
         if !software || self.ctl & URS == 0 {
-            self.flags |= UIF;
+            self.event(UIF);
         }
         if self.ctl & OPM != 0 {
             self.ctl &= !CEN;
@@ -133,7 +154,7 @@ impl Timer {
             if self.flags & bit != 0 {
                 self.flags |= bit << 8;
             }
-            self.flags |= bit;
+            self.event(bit);
             self.until_event = 0;
             self.compare[c] = self.count;
             self.shadow[c] = self.count;
@@ -262,7 +283,7 @@ impl Timer {
         if sms < 4 || !((ts == 4 && c == 0) || (ts == 5 + c as u32 && (rising || sms == 5))) {
             return;
         }
-        self.flags |= TIF;
+        self.event(TIF);
         match sms {
             4 => self.initialize(),
             6 => self.ctl |= CEN,
@@ -416,14 +437,10 @@ impl Timer {
             }
             // Qualify the match by the direction of the step that reached it.
             if span == due && (cms == 0 || cms & (if down { 32 } else { 64 }) != 0) {
-                for (i, &v) in self
-                    .compare
-                    .iter()
-                    .enumerate()
-                    .take(if general { 2 } else { 4 })
-                {
+                for i in 0..if general { 2 } else { 4 } {
+                    let v = self.compare[i];
                     if self.count == v && self.mode(i) & 3 != 1 {
-                        self.flags |= CC1IF << i
+                        self.event(CC1IF << i)
                     }
                 }
             }
@@ -451,7 +468,7 @@ impl Timer {
         } else {
             w
         };
-        let mask = TIF | if general { 7 } else { 31 | BIF };
+        let mask = TIF | if general { 7 } else { 0x5f9f };
         let reg = match a {
             24 | 28
                 if (!general || a == 24)
@@ -463,8 +480,12 @@ impl Timer {
                 &mut self.mode[((a - 24) / 4) as usize]
             }
             32 if v & !channels == 0 => &mut self.ccer,
-            4 if !general && v & !0x7f00 == 0 => &mut self.out.idle,
+            4 if !general && v & !0x7f08 == 0 => &mut self.out.idle,
             68 if !general && v <= 65535 => &mut self.bdtr,
+            SWEVGR if v == TIF => {
+                self.event(TIF);
+                return Ok(0);
+            }
             SWEVGR if !general && v == BIF => {
                 self.trip();
                 return Ok(0);
@@ -570,7 +591,8 @@ impl Timer {
             && self.output_valid(general)
             && self.repeat <= 255
             && self.flags & !(BIF | TIF | UIF | CC_FLAGS | (CC_FLAGS << 8)) == 0
-            && self.enable & !(BIF | TIF | UIF | CC_FLAGS) == 0
+            && self.enable & !(if general { 0x47 } else { 0x5fdf }) == 0
+            && self.requests & !0x5f == 0
             && self.count <= self.arr
             && self.arr <= 65535
             && self.reload <= 65535

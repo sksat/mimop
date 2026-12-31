@@ -1063,3 +1063,37 @@ fn complementary_dead_time_and_break() {
     assert_eq!(pins(&s), [true, false]);
     assert_eq!(s.bus.access(0x40012c44, 2, None).unwrap(), 0xf303);
 }
+
+// CH32X035 RM §§9.2.3, 12.4.4. UIF stays high across both requests.
+#[test]
+fn timer_update_dma_replay() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.bus.ram[..4].copy_from_slice(&[11, 0, 23, 0]);
+    for (a, v) in [
+        (0x40021014, 1),
+        (0x40021018, 2048),
+        (0x4002005c, 2),
+        (0x40020060, 0x40012c34),
+        (0x40020064, elf::SRAM),
+        (0x40020058, 0x591),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    for (a, v) in [(44, 7), (12, 256), (0, 1)] {
+        s.bus.access(0x40012c00 + a, 2, Some(v)).unwrap();
+    }
+    for _ in 0..10 {
+        s.step_one().unwrap();
+    }
+    assert_eq!(s.bus.access(0x40012c34, 2, None).unwrap(), 11);
+    s.bus.schedule(&mut s.hart.pfic).unwrap();
+    let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+    for _ in 0..15 {
+        s.step_one().unwrap();
+    }
+    r.run_until(s.now).unwrap();
+    assert_eq!(r, s);
+    assert_eq!(s.bus.access(0x40012c34, 2, None).unwrap(), 23);
+    assert_ne!(s.bus.access(0x40020000, 4, None).unwrap() & 0x20000, 0);
+}

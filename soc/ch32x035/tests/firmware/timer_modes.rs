@@ -16,6 +16,13 @@ fn main() -> ! {
         write_volatile(reg(48), 2);
         write_volatile(reg(20), 1);
         write_volatile(reg(16), 0);
+        let ahb = 0x40021014 as *mut u32;
+        write_volatile(ahb, read_volatile(ahb) | 1);
+        write_volatile(0x4002005c as *mut u32, 1);
+        write_volatile(0x40020060 as *mut u32, 0x40012c2c);
+        write_volatile(0x40020064 as *mut u32, 0x2000300c);
+        write_volatile(0x40020058 as *mut u32, 0x501);
+        timer.enable_update_dma(true);
         write_volatile(reg(0), read_volatile(reg(0)) | 8);
         timer.start();
         while read_volatile(reg(0)) & 1 != 0 {}
