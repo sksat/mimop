@@ -132,6 +132,21 @@ impl Adc {
 }
 impl Fabric {
     pub(super) fn adc_triggers(&mut self) {
+        for i in 0..2 {
+            if self.running(i) {
+                self.tim[i].master()
+            }
+        }
+        if self.running(0) && self.running(1) {
+            let [a, b, _] = &mut self.tim;
+            if a.itr_enabled() {
+                a.internal_trigger(b);
+                a.master()
+            } else if b.itr_enabled() {
+                b.internal_trigger(a);
+                b.master()
+            }
+        }
         let [t1, t2, t3] = self.tim.each_mut().map(Timer::take_signals);
         let ext = std::mem::take(&mut self.exti.pulses);
         let cfg = self.adc.config;

@@ -23,9 +23,17 @@ fn main() -> ! {
         write_volatile(0x40020064 as *mut u32, 0x2000300c);
         write_volatile(0x40020058 as *mut u32, 0x501);
         timer.enable_update_dma(true);
+        let _slave = Timer::new(p.TIM2);
+        write_volatile(reg(4), 0x20);
+        write_volatile(0x40000008 as *mut u16, 7);
+        write_volatile(0x40000000 as *mut u16, 1);
         write_volatile(reg(0), read_volatile(reg(0)) | 8);
         timer.start();
         while read_volatile(reg(0)) & 1 != 0 {}
+        write_volatile(
+            0x20003010 as *mut u16,
+            read_volatile(0x40000024 as *const u16),
+        );
         write_volatile(0x20003000 as *mut u16, read_volatile(reg(36)));
         write_volatile(0x20003002 as *mut u16, read_volatile(reg(16)));
         write_volatile(reg(0), 0);

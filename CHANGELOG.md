@@ -12,7 +12,7 @@ All crates in the workspace share one version and are released together.
 ## [Unreleased]
 
 - CH32X035: one-pulse timers, external clocks, filtered inputs and pin-triggered slave modes,
-  plus TIM1/2 down-counting, centre alignment, repetition, quadrature input,
+  plus TIM1/2 cascades, down-counting, centre alignment, repetition, quadrature input,
   complementary PWM, dead time, break input, locks and DMA requests. DMA1 supports
   memory copies and independent 8-, 16- and 32-bit transfer widths. ADC1 adds
   regular and injected scans, continuous and discontinuous modes, hardware

@@ -90,7 +90,7 @@ impl Timer {
         };
         ticks << ((self.ctl >> 8) & 3)
     }
-    fn reference(&self, c: usize) -> bool {
+    pub(super) fn reference(&self, c: usize) -> bool {
         let active =
             self.count < self.compare[c] || self.ctl & DIR != 0 && self.count == self.compare[c];
         active ^ (self.mode(c) >> 4 == 7)

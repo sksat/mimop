@@ -687,11 +687,11 @@ CPU cycle when the divider changes.
 | probe-rs | 🟡 | Experimental virtual JTAG through BMP. No WCH-Link detection or flash algorithm support |
 | QingKe V4C core with the XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
 | GPIO | ✅ | |
-| TIM1, TIM2, TIM3 | 🟡 | Internal triggers, master synchronization, CSS break, commutation and DMA bursts |
+| TIM1, TIM2, TIM3 | 🟡 | MSM delay, circular triggers, CSS break, commutation and DMA bursts |
 | USART1–4 | 🟡 | Full LIN frames, smart card and IrDA |
 | SPI1 | 🟡 | Half-duplex slave, CRC and pin-level clocks |
 | I2C1 | 🟡 | Multi-master arbitration, ARP and PEC with POS set |
-| ADC1 | 🟡 | Extra watchdog scan and reset outputs, timer enable and OCREF trigger outputs |
+| ADC1 | 🟡 | Extra watchdog scan and reset outputs |
 | DMA1 | 🟡 | Peripheral address increments outside memory copies, timer requests targeting other peripherals |
 | Watchdogs (IWDG, WWDG) | ✅ | |
 | Sleep, Stop and Standby | 🟡 | Wake latency, voltage detection, software flash sleep and AWU counter phase across restarts |
@@ -701,7 +701,8 @@ CPU cycle when the divider changes.
 TIM1 and TIM2 support down-counting, centre-aligned counting and repetition.
 All three timers support one-pulse mode. TIM3 follows RM §13.4.1, which reserves
 DIR and CMS despite the counting modes listed in the chapter overview.
-TI1 and TI2 can reset, gate, start or clock the counter. TIM1 and TIM2 also
+TIM1 and TIM2 can trigger one another through ITR0 and ITR1. TRGO supports
+reset, enable, update, CC1 pulses and PWM reference levels. TI1 and TI2 can reset, gate, start or clock the counter. TIM1 and TIM2 also
 accept quadrature input and prescaled ETR clocks. Direct capture and ETR inputs
 use the configured sample rate and stable sample count. ETR inversion and gating on
 a divided ETR are unsupported. TIM1 and TIM2 drive complementary PWM with

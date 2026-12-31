@@ -29,6 +29,8 @@ const UG: u32 = 1;
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Timer {
     slave: u32,
+    trgo: bool,
+    itr: bool,
     levels: [bool; 5],
     raw: [bool; 5],
     samples: [u8; 5],
@@ -61,6 +63,8 @@ impl Default for Timer {
     fn default() -> Self {
         Self {
             slave: 0,
+            trgo: false,
+            itr: false,
             levels: [false; 5],
             raw: [false; 5],
             samples: [0; 5],
@@ -117,6 +121,35 @@ impl Timer {
             flag
         };
         self.requests |= (request & (self.enable >> 8)) as u8;
+    }
+    pub fn itr_enabled(&self) -> bool {
+        self.slave & 7 >= 4 && self.slave & 0x70 < 0x20
+    }
+    pub fn internal_trigger(&mut self, source: &mut Self) {
+        let level = source.trgo;
+        let pulse = source.signals & 1 != 0;
+        let edge = level != self.itr;
+        self.itr = level;
+        if pulse || edge && self.slave & 7 == 5 {
+            self.trigger(false);
+            if self.timed() {
+                self.refresh()
+            }
+        }
+    }
+    pub fn master(&mut self) {
+        let level = match self.out.idle >> 4 & 7 {
+            1 => self.ctl & CEN != 0 && !self.gated(),
+            m @ 4..=7 => {
+                let c = (m - 4) as usize;
+                matches!(self.mode(c) >> 4, 6 | 7) && self.reference(c)
+            }
+            _ => false,
+        };
+        if level && !self.trgo {
+            self.signals |= 1
+        }
+        self.trgo = level;
     }
     pub fn take_signals(&mut self) -> u8 {
         std::mem::take(&mut self.signals)
@@ -181,7 +214,9 @@ impl Timer {
         if v & ECE != 0 && (matches!(sms, 1..=3) || ts == 7 && matches!(sms, 4..=6)) {
             return false;
         }
-        sms < 4 || ts >= 4 && !(sms == 5 && (ts == 4 || ts == 7 && v & 0x3000 != 0))
+        sms < 4
+            || !general && ts < 2
+            || ts >= 4 && !(sms == 5 && (ts == 4 || ts == 7 && v & 0x3000 != 0))
     }
     pub fn sampling(&self) -> bool {
         self.slave != 0 || self.filtering
@@ -192,11 +227,14 @@ impl Timer {
     }
     fn gated(&self) -> bool {
         self.slave & 7 == 5
-            && !self.input_level(match self.slave >> 4 & 7 {
-                5 => 0,
-                6 => 1,
-                _ => 4,
-            })
+            && !match self.slave >> 4 & 7 {
+                0 | 1 => self.itr,
+                ts => self.input_level(match ts {
+                    5 => 0,
+                    6 => 1,
+                    _ => 4,
+                }),
+            }
     }
     fn internal(&self) -> bool {
         self.slave == 0
@@ -298,8 +336,12 @@ impl Timer {
         if sms < 4 || !((ts == 4 && c == 0) || (ts == 5 + c as u32 && (rising || sms == 5))) {
             return;
         }
+        self.trigger(general);
+    }
+    fn trigger(&mut self, general: bool) {
+        self.until_event = 0;
         self.event(TIF);
-        match sms {
+        match self.slave & 7 {
             4 => self.initialize(),
             6 => self.ctl |= CEN,
             7 if self.slave & ECE == 0 => self.clock_edge(general),
@@ -495,7 +537,7 @@ impl Timer {
                 &mut self.mode[((a - 24) / 4) as usize]
             }
             32 if v & !channels == 0 => &mut self.ccer,
-            4 if !general && v & !0x7f38 == 0 && v & 0x30 != 0x10 => &mut self.out.idle,
+            4 if !general && v & !0x7f38 == 0 => &mut self.out.idle,
             68 if !general && v <= 65535 => &mut self.bdtr,
             SWEVGR if v == TIF => {
                 self.event(TIF);
@@ -507,6 +549,7 @@ impl Timer {
             }
 
             8 if Self::supported_slave(v, general)
+                && (v & 7 < 4 || v & 0x70 >= 0x40 || v & 0x70 == if i == 0 { 16 } else { 0 })
                 && !(matches!(v & 7, 1..=3) && self.ctl & CMS != 0) =>
             {
                 if w.is_some() {
