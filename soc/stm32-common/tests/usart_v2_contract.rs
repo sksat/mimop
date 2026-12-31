@@ -719,3 +719,25 @@ fn onebit_suppresses_disagreement() {
         assert_eq!(u.read(reg::ISR, Tick(1600)) & bit::ISR_NE, noise);
     }
 }
+
+// RM0444 §33.5 smartcard clock. Restoring the observer must preserve divider phase.
+#[test]
+fn smartcard_restore_between_edges() {
+    let mut u = uart(Id::Full, 16, 0);
+    u.observe_wire();
+    for (r, v) in [
+        (reg::GTPR, 4),
+        (reg::CR3, bit::CR3_SCEN),
+        (reg::CR2, bit::CR2_CLKEN),
+        (reg::CR1, 9),
+    ] {
+        u.write(r, v, !0, Tick(0));
+    }
+    u.sync(Tick(6));
+    let mut v: UsartV2<Id> = postcard::from_bytes(&postcard::to_allocvec(&u).unwrap()).unwrap();
+    u.take_wire_events();
+    v.observe_wire();
+    u.sync(Tick(17));
+    v.sync(Tick(17));
+    assert_eq!(u.take_wire_events(), v.take_wire_events());
+}

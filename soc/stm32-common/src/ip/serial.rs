@@ -69,6 +69,10 @@ impl Timing {
             && self.pending.front().is_none_or(|e| e.0 >= now)
             && self.retries <= 7
             && self.slave_edges < 18
+            && !self
+                .pending
+                .iter()
+                .any(|(_, a)| matches!(a, Action::CardClock(0)))
     }
     pub fn schedule(&mut self, t: Tick, event: Action) {
         let i = self.pending.partition_point(|(at, _)| *at <= t);
@@ -87,6 +91,16 @@ impl Timing {
 
 impl Timing {
     pub fn card_clock(&mut self, now: Tick, half: u64) {
+        // Rebinding a restored observer or rewriting unrelated fields preserves CK phase.
+        if half != 0
+            && self
+                .pending
+                .iter()
+                .any(|(_, a)| matches!(a,Action::CardClock(old) if *old==half))
+        {
+            return;
+        }
+
         self.pending
             .retain(|(_, a)| !matches!(a, Action::CardClock(_)));
         if half != 0
