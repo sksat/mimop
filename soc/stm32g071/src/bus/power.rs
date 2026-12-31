@@ -89,20 +89,6 @@ impl Stm32g071Bus {
         if self.serial.events.next().is_some() {
             return Err("STM32G071 SLEEPDEEP with SPI/I2C transfer in progress".into());
         }
-        if mode <= 1 {
-            for id in crate::i2c::I2cId::ALL {
-                let (en, bit) = id.gate();
-                if self.rcc.gate(en, bit)
-                    && self.serial.i2c[id.index()].read(crate::i2c::reg::CR1, self.tick)
-                        & crate::i2c::bit::CR1_WUPEN
-                        != 0
-                {
-                    return Err(
-                        "STM32G071 Stop I2C_CR1.WUPEN address-match wakeup is unsupported".into(),
-                    );
-                }
-            }
-        }
         self.sync_rtc();
         self.stopped = true;
         for id in UsartId::ALL {
@@ -148,6 +134,7 @@ impl Stm32g071Bus {
                         .filter(|u| u.stop_mode())
                         .filter_map(Usart::next_event),
                 )
+                .chain(self.serial.i2c.iter().filter_map(|ip| ip.host_deadline()))
                 .min();
         self.next_due.set(Some(next));
         next
@@ -155,6 +142,18 @@ impl Stm32g071Bus {
     pub(crate) fn advance_stop(&mut self, now: Tick) -> bool {
         self.adc.freeze(now.0 - self.tick.0);
         self.tick = now;
+        for (i, ip) in self.serial.i2c.iter_mut().enumerate() {
+            if ip.host_deadline().is_some_and(|d| d <= now) {
+                let listen = i == 0
+                    && self.rcc.gate(crate::rcc::reg::APBENR1, 21)
+                    && self.rcc.read(crate::rcc::reg::CCIPR) >> 12 & 3 == 2
+                    && self.pwr[0] & 7 <= 1;
+                ip.stop_input(now, 0, listen);
+                self.serial.dirty |= 1 << (2 + i);
+                self.serial.events.update(2 + i, ip.next_event());
+                self.next_due.set(None);
+            }
+        }
         for t in &mut self.tim {
             t.resume_clock(now);
         }

@@ -18,7 +18,7 @@ pub(super) struct Links {
     #[serde(skip)]
     pub(super) events: mimop_stm32_common::boundary::Deadlines<10>,
     #[serde(skip)]
-    dirty: u16,
+    pub(super) dirty: u16,
     #[serde(skip)]
     pub(super) has_routes: bool,
     #[serde(skip)]

@@ -214,6 +214,19 @@ impl I2cV2 {
             due.0 = due.0.saturating_add(delta);
         }
     }
+    pub fn wake_enabled(&self) -> bool {
+        self.cr1 & (CR1_PE | CR1_WUPEN) == CR1_PE | CR1_WUPEN
+    }
+    pub fn host_deadline(&self) -> Option<Tick> {
+        self.line.external_due()
+    }
+    pub fn stop_input(&mut self, now: Tick, frozen: u64, listen: bool) {
+        let enabled = self.enabled;
+        self.enabled = listen && self.wake_enabled();
+        self.line.elapsed(frozen);
+        i2c_line::host(self, now);
+        self.enabled = enabled;
+    }
     pub fn next_event(&self) -> Option<Tick> {
         self.line.deadline(self.due)
     }

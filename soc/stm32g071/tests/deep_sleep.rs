@@ -126,11 +126,33 @@ fn stop_usart_hsi_start_bit() {
     }
 }
 
+// RM0444 §32.4, wake-up from Stop on address match.
 #[test]
-fn stop_reports_unsupported_i2c_wake() {
-    let mut s = machine(1);
-    s.cpu_write32(R + 0x3c, 1 << 28 | 1 << 21).unwrap();
-    s.cpu_write32(0x4000_5400, 1 << 18 | 1).unwrap();
-    s.run_until(Tick(10));
-    assert!(s.halt_reason().unwrap().contains("WUPEN"));
+fn stop_wakes_only_on_matching_i2c_address() {
+    for addr in [40, 41] {
+        let mut s = machine(1);
+        s.cpu_write32(R + 0x3c, 1 << 28 | 1 << 21).unwrap();
+        s.cpu_mut().primask = true;
+        s.cpu_write32(R + 0x54, 2 << 12).unwrap();
+        s.cpu_write32(0x40005400 + 8, 0x8050).unwrap();
+        s.cpu_write32(0x40005400, (1 << 18) | 9).unwrap();
+        s.cpu_write32(0xe000e100, 1 << 23).unwrap();
+        s.run_until(Tick(20));
+        assert!(s.is_sleeping(), "{:?}", s.halt_reason());
+        s.bus_mut()
+            .i2c_transfer(
+                mimop::board_io::I2cTransfer {
+                    bus: 1,
+                    address: addr,
+                    write: vec![1],
+                    read: 0,
+                    restart: false,
+                    hz: 100000,
+                },
+                1000000,
+            )
+            .unwrap();
+        s.run_until(Tick(180));
+        assert_eq!(s.is_sleeping(), addr != 40, "{:?}", s.halt_reason());
+    }
 }

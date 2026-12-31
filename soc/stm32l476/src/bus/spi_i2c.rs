@@ -12,7 +12,7 @@ pub(super) struct Links {
     pub(super) spi: [Spi; 3],
     pub(super) i2c: [I2c; 3],
     #[serde(skip)]
-    events: Deadlines<6>,
+    pub(super) events: Deadlines<6>,
     #[serde(skip)]
     has_routes: bool,
     #[serde(skip)]
@@ -404,7 +404,7 @@ impl Stm32l476Bus {
             }
             let id = I2cId::ALL[i - 3];
             let i2c = &self.links.i2c[id.index()];
-            let enabled = self.clocked(id.gate());
+            let enabled = self.clocked(id.gate()) || self.power.stopped() && i2c.wake_enabled();
             nvic.set_line(id.ev_irq(), enabled && i2c.ev_irq_line());
             nvic.set_line(id.er_irq(), enabled && i2c.er_irq_line());
         }

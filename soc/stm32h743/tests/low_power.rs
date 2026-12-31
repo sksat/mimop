@@ -218,16 +218,37 @@ fn unsupported_modes() {
             "{msg}"
         );
     }
-    let mut s = stop(false);
-    s.cpu_write32(RCC_APB4ENR, 1 << 7).unwrap();
-    s.cpu_write32(I2C4_CR1, I2C_CR1_WUPEN).unwrap();
-    s.run_until(Tick(20));
-    let msg = s.halt_reason().unwrap();
-    assert!(
-        msg.contains("unsupported: Stop with I2C CR1.WUPEN (slave address-match wakeup)")
-            && msg.contains("PC"),
-        "{msg}"
-    );
+}
+
+// RM0433 §47.4, wake-up from Stop on address match.
+#[test]
+fn stop_wakes_only_on_matching_i2c_address() {
+    for addr in [40, 41] {
+        let mut s = stop(false);
+        s.cpu_write32(RCC_APB4ENR, 1 << 7).unwrap();
+        s.cpu_mut().primask = true;
+        s.cpu_write32(RCC_D3CCIPR, 2 << 8).unwrap();
+        s.cpu_write32(I2C4_CR1 + 8, 0x8050).unwrap();
+        s.cpu_write32(I2C4_CR1, I2C_CR1_WUPEN | 9).unwrap();
+        s.cpu_write32(0xe000e108, 1 << 31).unwrap();
+        s.run_until(Tick(20));
+        assert!(s.is_sleeping(), "{:?}", s.halt_reason());
+        s.bus_mut()
+            .i2c_transfer(
+                mimop::board_io::I2cTransfer {
+                    bus: 4,
+                    address: addr,
+                    write: vec![1],
+                    read: 0,
+                    restart: false,
+                    hz: 100000,
+                },
+                1000000,
+            )
+            .unwrap();
+        s.run_until(Tick(180));
+        assert_eq!(s.is_sleeping(), addr != 40, "{:?}", s.halt_reason());
+    }
 }
 
 #[test]

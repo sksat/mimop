@@ -18,7 +18,7 @@ pub(super) struct SerialBuses {
     #[serde(skip)]
     irq_levels: u32,
     #[serde(skip)]
-    dirty: u8,
+    pub(super) dirty: u8,
     #[serde(skip)]
     pub(super) has_routes: bool,
     #[serde(skip)]

@@ -33,16 +33,6 @@ impl Stm32l476Bus {
             _ => return Err("STM32L476 SLEEPDEEP reserved PWR_CR1.LPMS"),
         };
         if matches!(mode, StopMode::Stop0 | StopMode::Stop1 | StopMode::Stop2) {
-            for id in crate::i2c::I2cId::ALL {
-                let (en, bit) = id.gate();
-                if self.rcc.gate(en, bit)
-                    && self.links.i2c[id.index()].read(crate::i2c::reg::CR1, self.now)
-                        & crate::i2c::bit::CR1_WUPEN
-                        != 0
-                {
-                    return Err("STM32L476 Stop I2C_CR1.WUPEN address-match wakeup is unsupported");
-                }
-            }
             for id in UsartId::ALL {
                 let (en, b) = id.gate();
                 if (mode != StopMode::Stop2 || id == UsartId::Lpuart1)
@@ -139,6 +129,10 @@ impl Stm32l476Bus {
             .iter()
             .filter(|u| self.listening(u.id()))
             .filter_map(Usart::next_event)
+            .chain(self.links.i2c.iter().filter_map(|ip| {
+                ip.host_deadline()
+                    .map(|d| Tick(d.0.saturating_add(self.links.stopped_ticks)))
+            }))
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.rtc.clock.next)
             .chain(self.rcc.stop_deadline())
@@ -154,7 +148,26 @@ impl Stm32l476Bus {
         if self.adc_enabled() {
             self.adc.freeze(now.0 - self.now.0);
         }
-        self.links.stopped_ticks += now.0 - self.now.0;
+        let delta = now.0 - self.now.0;
+        self.links.stopped_ticks += delta;
+        let local = Tick(now.0 - self.links.stopped_ticks);
+        for (i, ip) in self.links.i2c.iter_mut().enumerate() {
+            if ip.host_deadline().is_some() {
+                let listen = !self.power.resets()
+                    && (i == 2
+                        || !matches!(
+                            self.power,
+                            PowerState::Stop {
+                                mode: StopMode::Stop2
+                            }
+                        ))
+                    && self.rcc.gate(crate::rcc::reg::APB1ENR1, 21 + i as u8)
+                    && self.rcc.read(crate::rcc::reg::CCIPR) >> (12 + 2 * i) & 3 == 2;
+                ip.stop_input(local, delta, listen);
+                self.dirty.links |= 1 << (3 + i);
+                self.links.events.update(3 + i, ip.next_event());
+            }
+        }
         self.pwr.skip_stop(now.0 - self.now.0);
         self.timer_cache.events.invalidate_all();
         for id in self.timer_cache.enabled {

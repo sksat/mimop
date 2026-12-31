@@ -40,14 +40,9 @@ impl Line {
         };
     }
     pub(crate) fn deadline(&self, mut d: Option<Tick>) -> Option<Tick> {
-        for t in [
-            self.timeout,
-            self.host
-                .as_ref()
-                .and_then(|h| h.clock.next_event().map(Tick)),
-        ]
-        .into_iter()
-        .flatten()
+        for t in [self.timeout, self.host.as_ref().and_then(|h| h.deadline())]
+            .into_iter()
+            .flatten()
         {
             d = Some(d.map_or(t, |x| x.min(t)))
         }
@@ -72,6 +67,24 @@ struct Host {
     x: External,
     reading: bool,
     done: Option<Tick>,
+    offset: u64,
+}
+impl Host {
+    fn deadline(&self) -> Option<Tick> {
+        self.clock
+            .next_event()
+            .map(|t| Tick(t.saturating_sub(self.offset)))
+    }
+}
+impl Line {
+    pub(crate) fn external_due(&self) -> Option<Tick> {
+        self.host.as_ref()?.deadline()
+    }
+    pub(crate) fn elapsed(&mut self, delta: u64) {
+        if let Some(h) = &mut self.host {
+            h.offset = h.offset.saturating_add(delta)
+        }
+    }
 }
 pub trait Endpoint: I2cBus {
     fn line(&mut self) -> &mut Line;
@@ -110,6 +123,7 @@ pub fn submit<T: Endpoint>(
             written: 0,
         },
         done: None,
+        offset: 0,
     }));
     Ok(i)
 }
@@ -124,6 +138,7 @@ pub(crate) fn host(ip: &mut impl Endpoint, now: Tick) {
     let Some(mut h) = ip.line().host.take() else {
         return;
     };
+    let now = Tick(now.0.saturating_add(h.offset));
     while let Some(at) = h.clock.next_event().filter(|t| *t <= now.0) {
         let event = h.clock.phase().unwrap();
         if ip.stretched() && !matches!(event, Ack(_)) {

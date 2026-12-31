@@ -1,4 +1,4 @@
-//! RM0433 §§6, 8.5. System Stop wakes only from EXTI and UESM receivers; RUN_D3 keeps D3 clocked.
+//! RM0433 §§6, 8.5. RUN_D3 keeps D3 clocked.
 use super::*;
 use mimop_stm32_common::ip::dma_channel::ChannelDmaPort;
 use usart::bit::{CR1_UE, CR1_UESM};
@@ -11,14 +11,6 @@ impl Stm32h743Bus {
         let mode = self.pwr.deep_mode()?;
         let armed = CR1_UE | CR1_UESM;
         if mode != PowerState::Standby {
-            if I2cId::ALL.into_iter().any(|id| {
-                self.rcc.link_enabled(id.gate())
-                    && self.links.i2c[id.index()].read(crate::i2c::reg::CR1, self.now)
-                        & crate::i2c::bit::CR1_WUPEN
-                        != 0
-            }) {
-                return Err("Stop with I2C CR1.WUPEN (slave address-match wakeup)");
-            }
             for id in UsartId::ALL {
                 if !(mode == PowerState::StopRunD3 && id == UsartId::Lpuart1)
                     && self.rcc.usart_enabled(id)
@@ -107,6 +99,17 @@ impl Stm32h743Bus {
             for (i, i2c) in self.links.i2c.iter_mut().enumerate() {
                 if !(d3 && i == I2cId::I2c4 as usize) {
                     i2c.skip_gated_interval(delta);
+                    if i2c.host_deadline().is_some_and(|d| d <= now) {
+                        let id = I2cId::ALL[i];
+                        let (reg, shift) = id.selector();
+                        let listen = self.power != PowerState::Standby
+                            && self.rcc.link_enabled(id.gate())
+                            && self.rcc.read(reg).unwrap_or(0) >> shift & 3 >= 2;
+                        i2c.stop_input(now, 0, listen);
+                        self.links.dirty |= 1 << (6 + i);
+                        self.links_dirty = true;
+                        self.deadline.set(None);
+                    }
                 }
             }
             if d3 {

@@ -103,6 +103,7 @@ impl Stm32h743Bus {
                 .iter()
                 .filter(|u| u.stop_mode())
                 .filter_map(Usart::next_event)
+                .chain(self.links.i2c.iter().filter_map(|ip| ip.host_deadline()))
                 .chain(self.iwdg.deadline().map(Tick))
                 .chain(self.rtc.next)
                 .min();
