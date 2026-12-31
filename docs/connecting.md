@@ -168,6 +168,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 - Load the firmware first. Loading replaces the board together with its components.
+- To receive general calls (writes to address 0), return `true` from
+  `I2cTarget::accepts_general_call`.
 - An SPI component implements `spi_target::SpiTarget`. Its `pins()` are `Sck`, `Mosi`,
   `Miso` or both, and optionally `Cs` (active low).
 - Use the same methods on RP boards with RP pin names such as `GP5` and `GP4`.

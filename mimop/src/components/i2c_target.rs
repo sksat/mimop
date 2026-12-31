@@ -11,6 +11,10 @@ pub trait I2cTarget:
     fn stretch_cycles(&mut self) -> u32 {
         0
     }
+    /// Whether the target takes part in general calls (writes to address 0).
+    fn accepts_general_call(&self) -> bool {
+        false
+    }
     fn start(&mut self);
     fn write(&mut self, byte: u8) -> bool;
     fn read(&mut self) -> u8;
@@ -224,6 +228,16 @@ pub struct I2cLink {
     pub ever_routed: bool,
 }
 
+/// Targets of the running transaction. The first two variants encode as the
+/// `Option<usize>` of earlier saved states.
+#[derive(Default, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+enum Selection {
+    #[default]
+    None,
+    One(usize),
+    GeneralCall,
+}
+
 /// Attachment order breaks ties for duplicate addresses.
 #[derive(Default, Clone, Debug, Serialize, Deserialize)]
 pub struct I2cPort {
@@ -231,7 +245,7 @@ pub struct I2cPort {
     // Parallel to components so callers can still borrow a slice of models.
     routes: Vec<I2cLink>,
     has_routes: bool,
-    active: Option<usize>,
+    active: Selection,
 }
 impl I2cPort {
     pub fn attach(&mut self, d: I2cComponent) -> usize {
@@ -265,8 +279,10 @@ impl I2cPort {
                 link.ever_routed |= link.linked;
             }
         }
-        if self.active.is_some_and(|i| !self.routes[i].linked) {
-            self.active = None;
+        if let Selection::One(i) = self.active
+            && !self.routes[i].linked
+        {
+            self.active = Selection::None;
         }
     }
 
@@ -286,30 +302,51 @@ impl I2cPort {
         }
     }
     fn target(&mut self) -> Option<&mut I2cComponent> {
-        self.components.get_mut(self.active?)
+        match self.active {
+            Selection::One(i) => self.components.get_mut(i),
+            _ => None,
+        }
+    }
+    fn selected(&mut self) -> impl Iterator<Item = &mut I2cComponent> {
+        let active = self.active;
+        self.components
+            .iter_mut()
+            .zip(&self.routes)
+            .enumerate()
+            .filter(move |(i, (d, link))| match active {
+                Selection::None => false,
+                Selection::One(one) => *i == one,
+                Selection::GeneralCall => {
+                    link.linked && matches!(d, I2cComponent::Custom(t) if t.accepts_general_call())
+                }
+            })
+            .map(|(_, (d, _))| d)
     }
     #[inline]
     pub fn start(&mut self) {
-        if let Some(d) = self.target() {
-            d.start();
-        }
-        self.active = None;
+        self.selected().for_each(I2cComponent::start);
+        self.active = Selection::None;
     }
-    pub fn address(&mut self, addr7: u8, _read: bool) -> bool {
+    pub fn address(&mut self, addr7: u8, read: bool) -> bool {
         self.active = self
             .components
             .iter()
             .zip(&self.routes)
-            .position(|(d, link)| link.linked && d.address() == addr7);
-        if let Some(d) = self.target() {
-            d.start();
-            true
-        } else {
-            false
+            .position(|(d, link)| link.linked && d.address() == addr7)
+            .map_or(Selection::None, Selection::One);
+        if addr7 == 0 && !read && self.active == Selection::None {
+            self.active = Selection::GeneralCall;
         }
+        let mut found = false;
+        for d in self.selected() {
+            d.start();
+            found = true;
+        }
+        found
     }
+    /// One acknowledging target is enough to hold SDA low.
     pub fn write(&mut self, b: u8) -> bool {
-        self.target().is_some_and(|d| d.write(b))
+        self.selected().fold(false, |ack, d| d.write(b) | ack)
     }
     pub fn read(&mut self) -> u8 {
         self.target().map_or(255, I2cComponent::read)
@@ -320,10 +357,8 @@ impl I2cPort {
         }
     }
     pub fn stop(&mut self) {
-        if let Some(d) = self.target() {
-            d.stop()
-        }
-        self.active = None;
+        self.selected().for_each(I2cComponent::stop);
+        self.active = Selection::None;
     }
 }
 
@@ -358,9 +393,10 @@ impl crate::state::RestoreState for I2cPort {
             && self.routes.len() == self.components.len()
             && self.has_routes == self.routes.iter().any(|l| l.route.is_some())
             && self.routes.iter().all(|l| l.route.is_some() || l.linked)
-            && self
-                .active
-                .is_none_or(|i| self.routes.get(i).is_some_and(|l| l.linked))
+            && match self.active {
+                Selection::One(i) => self.routes.get(i).is_some_and(|l| l.linked),
+                _ => true,
+            }
         {
             Ok(())
         } else {
@@ -379,6 +415,69 @@ pub trait I2cHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bus_component::BusSignal;
+
+    #[derive(Clone, Debug)]
+    struct Listener {
+        address: u8,
+        general: bool,
+        acks: bool,
+        log: std::sync::Arc<std::sync::Mutex<Vec<(u8, u8)>>>,
+    }
+    impl crate::components::external::Component for Listener {
+        fn id(&self) -> &str {
+            "listener"
+        }
+        fn pins(&self) -> Vec<(BusSignal, String)> {
+            vec![]
+        }
+    }
+    impl I2cTarget for Listener {
+        fn address(&self) -> u8 {
+            self.address
+        }
+        fn accepts_general_call(&self) -> bool {
+            self.general
+        }
+        fn start(&mut self) {}
+        fn stop(&mut self) {}
+        fn write(&mut self, byte: u8) -> bool {
+            self.log.lock().unwrap().push((self.address, byte));
+            self.acks
+        }
+        fn read(&mut self) -> u8 {
+            0
+        }
+    }
+
+    // UM10204 §3.1.13. Address 0 with the write bit reaches every device that wants it.
+    #[test]
+    fn a_general_call_reaches_all_listeners() {
+        let log = std::sync::Arc::<std::sync::Mutex<Vec<_>>>::default();
+        let mut p = I2cPort::default();
+        p.attach(I2cComponent::register_file(0x10));
+        for (address, general, acks) in
+            [(0x20, true, true), (0x21, false, true), (0x22, true, false)]
+        {
+            p.attach(I2cComponent::Custom(Box::new(Listener {
+                address,
+                general,
+                acks,
+                log: log.clone(),
+            })));
+        }
+        p.start();
+        assert!(p.address(0, false));
+        assert!(p.write(6));
+        p.stop();
+        assert!(!p.write(7));
+        assert!(!p.address(0, true));
+        assert_eq!(*log.lock().unwrap(), [(0x20, 6), (0x22, 6)]);
+
+        let mut quiet = I2cPort::default();
+        quiet.attach(I2cComponent::register_file(0x10));
+        assert!(!quiet.address(0, false));
+    }
 
     #[test]
     fn lost_link_aborts_page_even_if_restored_before_stop() {
