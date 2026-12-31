@@ -37,6 +37,7 @@ fn block() -> impl Strategy<Value = Block> {
 fn shuffled(p: &mut [Block; 3], tick: Tick, pins: [u32; 3], keys: [u8; 12]) {
     let mut order: [usize; 12] = std::array::from_fn(|i| i);
     order.sort_by_key(|i| keys[*i]);
+    let due = p.each_ref().map(|b| b.next_due() == Some(tick));
     let mut pending = [[GpioPending::new(); 4]; 3];
     let mut set = [0u8; 3];
     let mut clear = [0u8; 3];
@@ -56,7 +57,12 @@ fn shuffled(p: &mut [Block; 3], tick: Tick, pins: [u32; 3], keys: [u8; 12]) {
         }
     }
     for i in 0..3 {
-        for output in &pending[i] {
+        for (j, output) in pending[i].iter().enumerate() {
+            if !due[i] {
+                break;
+            }
+            let held = p[i].sm[j].sticky;
+            p[i].commit_gpio(&held);
             p[i].commit_gpio(output);
         }
         p[i].irq_flags = (p[i].irq_flags & !clear[i]) | set[i];
@@ -116,7 +122,7 @@ fn waiting_machines<V: PioVersion + Clone>(
         let wrap = ((start + 7) << 12) | (start << 7);
         for (offset, value) in [
             (0, m.divider << 8),
-            (4, (m.exec & 0x6000_0000) | wrap),
+            (4, (m.exec & 0x60fe_0000) | wrap),
             (8, m.shift & 0x3e0a_0000),
             (20, m.pins),
             (16, start),
@@ -207,4 +213,39 @@ proptest! {
             );
         }
     }
+}
+
+// RP2040 §3.5.6.1, RP2350 §11.5.6.1 and SMx_EXECCTRL.
+// SM0 writes zero every cycle. SM1 overlays one until OUT's enable drops.
+#[test]
+fn sticky_overlay() {
+    fn check<V: PioVersion>() {
+        let mut b = PioCore::<V>::new();
+        let control = (1 << 19) | (1 << 18) | (1 << 17);
+        for (reg, value) in [
+            (0xcc, 0),
+            (0xdc, 1 << 26),
+            (0xe4, control | (3 << 12)),
+            (0xe8, 1 << 19),
+            (0xf4, 1 << 20),
+        ] {
+            b.write_reg(reg, value, WriteKind::Normal, Tick(0));
+        }
+        assert_eq!(b.read_reg(0xe4) & 0xfe0000, control);
+        b.instr_mem[..4].copy_from_slice(&[0xe000, 0x6002, 0xa042, 0x6002]);
+        b.sm[1].pc = 1;
+        b.sm[1].osr = 0b0111;
+        b.set_ctrl(3, Tick(0));
+        b.step(Tick(1), 0);
+        assert_eq!(b.gpio_out(), 1);
+        let saved = postcard::to_allocvec(&b).unwrap();
+        let mut b: PioCore<V> = postcard::from_bytes(&saved).unwrap();
+        b.restore_caches();
+        b.step(Tick(2), 0);
+        assert_eq!(b.gpio_out(), 1);
+        b.step(Tick(3), 0);
+        assert_eq!(b.gpio_out(), 0);
+    }
+    check::<V0>();
+    check::<V1>();
 }

@@ -366,6 +366,7 @@ impl<V: PioVersion> PioCore<V> {
     fn read_execctrl(&self, sm_idx: usize) -> u32 {
         let c = &self.sm_config[sm_idx];
         let mut val = 0u32;
+        val |= u32::from(c.output_control) << 17;
         val |= (c.wrap_top as u32 & 0x1F) << 12;
         val |= (c.wrap_bottom as u32 & 0x1F) << 7;
         val |= (c.side_set_pindirs as u32) << 29;
@@ -387,7 +388,7 @@ impl<V: PioVersion> PioCore<V> {
         }
         val |= (c.status_sel_rx as u32) << 4;
         val |= c.status_n as u32 & 0xF;
-        // OUT_EN_SEL, INLINE_OUT_EN, OUT_STICKY not yet implemented
+
         val
     }
 
@@ -524,7 +525,7 @@ impl<V: PioVersion> PioCore<V> {
             gpio_in,
             sm_idx as u8,
         );
-        self.commit_gpio(&pending);
+        self.commit_forced(sm_idx, &pending);
         if matches!(result, super::execute::ExecResult::OkRxDrop) {
             self.fdebug |= 1 << sm_idx; // RXSTALL
         }
@@ -553,6 +554,10 @@ impl<V: PioVersion> PioCore<V> {
 
     fn write_execctrl(&mut self, sm_idx: usize, value: u32) {
         let c = &mut self.sm_config[sm_idx];
+        c.output_control = ((value >> 17) & 127) as u8;
+        if c.output_control & 1 == 0 {
+            self.sm[sm_idx].sticky = GpioPending::new();
+        }
         c.wrap_top = ((value >> 12) & 0x1F) as u8;
         c.wrap_bottom = ((value >> 7) & 0x1F) as u8;
         c.side_set_pindirs = (value >> 29) & 1 != 0;
@@ -567,6 +572,7 @@ impl<V: PioVersion> PioCore<V> {
             c.status_n = (value & 0xF) as u8;
         }
 
+        self.refresh_sticky();
         self.recompute_sideset(sm_idx);
     }
 

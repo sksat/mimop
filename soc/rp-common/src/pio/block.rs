@@ -166,6 +166,8 @@ pub struct PioCore<V: PioVersion> {
     // Cache: the enabled flags are architectural state.
     #[serde(skip)]
     pub(super) active_sm_count: u8,
+    #[serde(skip)]
+    sticky_enabled: bool,
 
     /// Shared IRQ flags (8 bits, flags 0-7).
     pub irq_flags: u8,
@@ -238,6 +240,7 @@ impl<V: PioVersion> PioCore<V> {
         for fifo in &mut self.fifo {
             fifo.restore_caches();
         }
+        self.refresh_sticky();
         self.active_sm_count = self.sm.iter().filter(|sm| sm.enabled).count() as u8;
         self.refresh_next_due();
         self.refresh_irq_cache();
@@ -284,6 +287,7 @@ impl<V: PioVersion> PioCore<V> {
             next_due_cached: u64::MAX,
             decoded_cache: [DecodedCacheEntry::EMPTY; 32],
             active_sm_count: 0,
+            sticky_enabled: false,
             irq_flags: 0,
             ctrl: 0,
             gpio_out: 0,
@@ -407,6 +411,7 @@ impl<V: PioVersion> PioCore<V> {
     /// stall status, pending delay, ISR/OSR shift counters.
     /// Does NOT reset: PC, X, Y, ISR/OSR data, FIFOs, enabled status.
     pub fn sm_restart(&mut self, sm_idx: usize) {
+        self.sm[sm_idx].sticky = GpioPending::new();
         self.sm[sm_idx].stall = None;
         self.sm[sm_idx].delay_remaining = 0;
         self.sm[sm_idx].isr = 0;
@@ -468,6 +473,9 @@ impl<V: PioVersion> PioCore<V> {
     /// reassert TXSTALL and side-set. Stop before any other SM runs,
     /// including a tie where pin priority could change the result.
     pub fn next_before_pio_write(&self) -> u64 {
+        if self.sticky_enabled {
+            return self.next_due_cached;
+        }
         let due = self.next_due_cached;
         let i = self.sm_next_due.iter().position(|&t| t == due).unwrap();
         let sm = &self.sm[i];
@@ -565,6 +573,9 @@ impl<V: PioVersion> PioCore<V> {
 
     /// Earliest instruction attempt (including stall retries), or MAX if idle.
     pub fn next_non_delay_or_max(&self) -> u64 {
+        if self.sticky_enabled {
+            return self.next_due_cached;
+        }
         let mut next = u64::MAX;
         let mut enabled = self.ctrl & 0xf;
         while enabled != 0 {
@@ -712,7 +723,7 @@ impl<V: PioVersion> PioCore<V> {
     /// the first unsupported cycle. Returns the number of distinct due ticks.
     /// Other pad sources must be constant and no observer may sample mid-run.
     pub fn run_fast_until(&mut self, end: Tick, pins_of: impl FnOnce(u32, u32) -> u32) -> u64 {
-        if self.active_sm_count != 1 {
+        if self.active_sm_count != 1 || self.sticky_enabled {
             return 0;
         }
         let i = (self.ctrl & 0xf).trailing_zeros() as usize;
@@ -830,6 +841,9 @@ impl<V: PioVersion> PioCore<V> {
 
     #[inline(always)]
     fn try_fast_op(&mut self, i: usize) -> bool {
+        if self.sticky_enabled {
+            return false;
+        }
         let sm = &mut self.sm[i];
         if sm.delay_remaining != 0 {
             sm.delay_remaining -= 1;
@@ -895,8 +909,8 @@ impl<V: PioVersion> PioCore<V> {
             unreachable!()
         };
         let mut pending = GpioPending::new();
-        super::execute::apply_side_set(cfg, &instr, &mut pending);
         super::execute::shift_out(sm, cfg, &mut pending, destination, bit_count);
+        super::execute::apply_side_set(cfg, &instr, &mut pending);
         sm.delay_remaining = instr.delay;
         self.commit_gpio(&pending);
         true
@@ -935,7 +949,7 @@ impl<V: PioVersion> PioCore<V> {
         self.last_gpio_in = gpio_in;
         let mut pending = GpioPending::new();
         self.step_sm(i, &mut pending, gpio_in);
-        self.commit_gpio(&pending);
+        self.commit_forced(i, &pending);
         V::effects(std::mem::take(&mut self.cycle))
     }
 
@@ -952,6 +966,18 @@ impl<V: PioVersion> PioCore<V> {
         self.last_gpio_in = gpio_in;
         let mut pending = GpioPending::new();
         let mut due_mask = self.due_mask(tick);
+        if self.sticky_enabled && due_mask != 0 {
+            for i in 0..4 {
+                let mut write = GpioPending::new();
+                if due_mask & (1 << i) != 0 {
+                    self.step_sm(i, &mut write, gpio_in);
+                }
+                let held = self.sm[i].sticky;
+                self.commit_gpio(&held);
+                self.commit_gpio(&write);
+            }
+            return V::effects(std::mem::take(&mut self.cycle));
+        }
         while due_mask != 0 {
             let i = due_mask.trailing_zeros() as usize;
             due_mask &= due_mask - 1;
@@ -1092,16 +1118,6 @@ impl<V: PioVersion> PioCore<V> {
         };
         let config = &self.sm_config[sm_idx];
 
-        // Apply side-set BEFORE instruction execution (RP2040 hardware behavior)
-        if let Some(ss_value) = decoded.side_set {
-            let config = &self.sm_config[sm_idx];
-            if config.side_set_pindirs {
-                pending.set_pindirs(config.sideset_base, config.side_set.count, ss_value as u32);
-            } else {
-                pending.set_pins(config.sideset_base, config.side_set.count, ss_value as u32);
-            }
-        }
-
         // Execute the instruction
         let result = super::execute::execute_instruction(
             &mut self.sm[sm_idx],
@@ -1114,6 +1130,7 @@ impl<V: PioVersion> PioCore<V> {
             sm_idx as u8,
         );
 
+        super::execute::apply_side_set(config, &decoded, pending);
         match result {
             ExecResult::Ok => {
                 // Set delay from instruction (consumed in subsequent cycles)
@@ -1171,6 +1188,23 @@ impl<V: PioVersion> PioCore<V> {
     }
 
     /// Commit accumulated GPIO changes to the block's output state.
+    pub(super) fn refresh_sticky(&mut self) {
+        self.sticky_enabled = self.sm_config.iter().any(|c| c.output_control & 1 != 0);
+    }
+    pub(super) fn commit_forced(&mut self, i: usize, write: &GpioPending) {
+        if !self.sticky_enabled {
+            self.commit_gpio(write);
+            return;
+        }
+        for j in 0..4 {
+            let held = self.sm[j].sticky;
+            self.commit_gpio(&held);
+            if i == j {
+                self.commit_gpio(write);
+            }
+        }
+    }
+
     pub(crate) fn commit_gpio(&mut self, pending: &GpioPending) {
         if pending.pin_mask != 0 {
             self.gpio_out =

@@ -13,6 +13,7 @@ use super::instruction::*;
 /// PIO state machine execution state.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SmState {
+    pub(crate) sticky: GpioPending,
     /// Program counter (0-31).
     pub pc: u8,
     /// Scratch register X.
@@ -41,6 +42,7 @@ pub struct SmState {
 impl Default for SmState {
     fn default() -> Self {
         Self {
+            sticky: GpioPending::new(),
             pc: 0,
             x: 0,
             y: 0,
@@ -57,6 +59,38 @@ impl Default for SmState {
 }
 
 impl SmState {
+    #[inline]
+    fn drive(
+        &mut self,
+        config: &SmConfig,
+        pending: &mut GpioPending,
+        dirs: bool,
+        data: u32,
+        out_bits: Option<u8>,
+    ) {
+        let control = config.output_control;
+        if control & 1 != 0 {
+            self.sticky = GpioPending::new();
+        }
+        let (base, count) = if let Some(bits) = out_bits {
+            if control & 2 != 0 && data & (1 << ((control >> 2) & 31)) == 0 {
+                return;
+            }
+            (config.out_base, config.out_count.min(bits))
+        } else {
+            (config.set_base, config.set_count)
+        };
+        let write = if dirs {
+            GpioPending::set_pindirs
+        } else {
+            GpioPending::set_pins
+        };
+        write(pending, base, count, data);
+        if control & 1 != 0 {
+            write(&mut self.sticky, base, count, data);
+        }
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -86,6 +120,8 @@ pub enum StallReason {
 /// PIO state machine configuration (from SMx_* registers).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SmConfig {
+    /// EXECCTRL bits 23:17.
+    pub output_control: u8,
     /// Side-set configuration.
     pub side_set: SideSetConfig,
     /// Side-set pindirs: if true, side-set affects pin directions instead of values.
@@ -129,6 +165,7 @@ pub struct SmConfig {
 impl Default for SmConfig {
     fn default() -> Self {
         Self {
+            output_control: 0,
             side_set: SideSetConfig::none(),
             side_set_pindirs: false,
             wrap_top: 31,
@@ -925,13 +962,13 @@ pub(super) fn shift_out(
     // Write to destination
     match destination {
         OutDestination::Pins => {
-            gpio_pending.set_pins(config.out_base, config.out_count.min(bits), data);
+            sm.drive(config, gpio_pending, false, data, Some(bits));
         }
         OutDestination::X => sm.x = data,
         OutDestination::Y => sm.y = data,
         OutDestination::Null => {} // discard
         OutDestination::Pindirs => {
-            gpio_pending.set_pindirs(config.out_base, config.out_count.min(bits), data);
+            sm.drive(config, gpio_pending, true, data, Some(bits));
         }
         OutDestination::Pc => {
             sm.pc = (data & 0x1F) as u8;
@@ -1156,12 +1193,12 @@ fn exec_set(
     let value = data as u32;
     match destination {
         SetDestination::Pins => {
-            gpio_pending.set_pins(config.set_base, config.set_count, value);
+            sm.drive(config, gpio_pending, false, value, None);
         }
         SetDestination::X => sm.x = value,
         SetDestination::Y => sm.y = value,
         SetDestination::Pindirs => {
-            gpio_pending.set_pindirs(config.set_base, config.set_count, value);
+            sm.drive(config, gpio_pending, true, value, None);
         }
     }
 
