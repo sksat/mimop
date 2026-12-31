@@ -89,6 +89,7 @@ impl System {
             self.bus.reset()?;
         }
         if self.bus.dirty {
+            self.bus.usb_event()?;
             self.bus.schedule(&mut self.hart.pfic)?
         }
         self.bus.cycles += 1;

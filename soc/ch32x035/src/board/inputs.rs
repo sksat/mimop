@@ -66,6 +66,9 @@ impl<W: Wiring> Board<W> {
 }
 
 impl<W: Wiring> BoardInput for Board<W> {
+    fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
+        W::USB.then_some(&mut self.soc.bus)
+    }
     fn bus_component_support(&self) -> bool {
         true
     }
@@ -119,6 +122,7 @@ impl<W: Wiring> BoardInput for Board<W> {
             gpio_drive_mask: MASK,
             adc_channels: 0x37ef,
             paced_uart_ports: 1,
+            usb: W::USB,
             ..Default::default()
         }
     }

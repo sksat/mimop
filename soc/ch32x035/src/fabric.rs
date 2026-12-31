@@ -1,3 +1,5 @@
+mod usbfs;
+use mimop::usb::link::{Controller, Link};
 mod watch;
 use watch::*;
 mod adc;
@@ -30,6 +32,10 @@ const TIM1EN: u32 = 2048;
 const TIM3EN: u32 = 2;
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Fabric {
+    pub usb: Box<Link<usbfs::Device>>,
+    usb_reset: bool,
+    #[serde(skip)]
+    usb_due: u64,
     pub g8u6: bool,
     pub buses: Buses,
     pub analog: [Option<u32>; 14],
@@ -74,6 +80,9 @@ impl Default for Fabric {
     fn default() -> Self {
         Self {
             cache: Default::default(),
+            usb: Box::new(Link::new(Default::default(), false)),
+            usb_reset: false,
+            usb_due: u64::MAX,
             g8u6: false,
             buses: Default::default(),
             analog: Default::default(),
@@ -119,6 +128,7 @@ impl Fabric {
         std::mem::swap(&mut fresh.flash, &mut self.flash);
         std::mem::swap(&mut fresh.ram, &mut self.ram);
         fresh.now = self.now;
+        fresh.usb.inherit(&mut self.usb);
         fresh.g8u6 = self.g8u6;
         fresh.watch.cause = self.watch.cause;
         fresh.analog = self.analog;
@@ -168,6 +178,7 @@ impl Fabric {
     }
 
     pub fn schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
+        p.line(45, self.usb_irq());
         p.line(16, self.watch_irq());
         self.dma_schedule(p)?;
         p.line(29, self.apb2 & ADC != 0 && self.adc.irq());
@@ -178,7 +189,7 @@ impl Fabric {
         p.line(14, self.stk.software());
         self.serial_schedule(p);
         self.due = self.deadline();
-        self.dirty = false;
+        self.dirty = self.usb_due <= self.cycles;
         Ok(())
     }
 
@@ -210,6 +221,7 @@ impl Fabric {
             .unwrap_or(u64::MAX);
         self.last
             .saturating_add(timer.min(self.stk.next()))
+            .min(self.usb_due)
             .min(serial)
             .min(self.dma_due())
             .min(self.buses.due(self.apb2 & SPI != 0, self.apb1 & I2C != 0))
@@ -223,6 +235,9 @@ impl Fabric {
     }
 
     fn mmio(&mut self, a: u32, n: usize, w: Option<u32>) -> Result<u32, String> {
+        if a & !1023 == 0x40023400 {
+            return self.usb_access(a, n, w);
+        }
         let v = w.unwrap_or(0);
         if w.is_none() {
             let identity = match a {
@@ -368,6 +383,21 @@ impl Bus for Fabric {
             {
                 self.resolve()?;
             }
+            if w.is_some()
+                && matches!(
+                    a,
+                    0x40023400
+                        ..=0x400237ff
+                            | AFIO_CTLR
+                            | 0x4001101c
+                            | 0x40021004
+                            | 0x4002100c
+                            | 0x40021014
+                            | 0x40021028
+                )
+            {
+                self.usb_config()?;
+            }
             return Ok(ret & mask);
         };
         let mut data = [0; 4];
@@ -378,6 +408,15 @@ impl Bus for Fabric {
 
 impl Fabric {
     pub(crate) fn valid_state(&mut self, now: u64) -> bool {
+        use mimop::state::RestoreState;
+        if self.usb.host.validate_restored().is_err()
+            || !self.usb.device.valid()
+            || (!self.usb.wired && self.usb.cable)
+        {
+            return false;
+        }
+        let due = self.due;
+        self.schedule_usb();
         let count = self.edges.len();
         let original = self.serial.clone();
         self.flash.len() == 62 * 1024
@@ -410,7 +449,7 @@ impl Fabric {
                 .all(|e| e.format.valid() && e.pin < 24 && e.tick <= now)
             && self.edges.is_sorted_by_key(|e| e.tick)
             && !self.dirty
-            && self.due == self.deadline()
+            && due == self.deadline()
             && self.resolve().is_ok()
             && original == self.serial
             && self.edges.len() == count

@@ -43,6 +43,12 @@ impl Fabric {
     pub(super) fn rcc(&mut self, a: u32, w: Option<u32>) -> Result<u32, String> {
         let v = w.unwrap_or(0);
         let reg = match a {
+            40 if v & !usbfs::GATE == 0 => {
+                if w.is_some() {
+                    self.usb_reset = v != 0
+                }
+                return Ok(u32::from(self.usb_reset) * usbfs::GATE);
+            }
             36 => return self.watch.flags(w),
             CTLR if w.is_none() || v == CTLR_RESET => return Ok(CTLR_RESET),
             CFGR0 if v & !HPRE == 0 => &mut self.cfgr,
@@ -126,7 +132,9 @@ impl Fabric {
                 &mut self.exti.sources[((a - EXTICR1) / 4) as usize]
             }
             PCFR1 if self.apb2 & !self.rst2 & AFIOEN != 0 && v & !AF_REMAP == 0 => &mut self.pcfr,
-            AFIO_CTLR if self.apb2 & !self.rst2 & AFIOEN != 0 && w.is_none() => &mut self.afio_ctl,
+            AFIO_CTLR if self.apb2 & !self.rst2 & AFIOEN != 0 && n == 4 && v & !0xcf == 0 => {
+                &mut self.afio_ctl
+            }
             _ => return Err(format!("unsupported MMIO {a:#x}/{n} {w:x?}")),
         };
         if let Some(val) = w {
@@ -140,7 +148,7 @@ impl Fabric {
     pub(super) fn valid_clocks(&self) -> bool {
         self.cfgr & !HPRE == 0
             && self.pcfr & !AF_REMAP == 0
-            && self.afio_ctl == AFIO_RESET
+            && self.afio_ctl & !0xcf == 0
             && self.ahb & !(AHB_RESET | DMA1EN) == 0
             && (self.rst1 | self.apb1) & !(TIM2EN | WWDG | I2C | TIM3EN | SERIAL_APB1) == 0
             && (self.rst2 | self.apb2) & !(GPIO_GATES | AFIOEN | USART1EN | ADC | SPI | TIM1EN) == 0

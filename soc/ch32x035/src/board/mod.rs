@@ -18,9 +18,10 @@ use mimop::{
 use serde::{Deserialize, Serialize};
 
 pub trait Wiring: Sized {
+    const USB: bool = false;
     const ID: &'static str;
     const LED_PIN: u8;
-    const SCHEMA_VERSION: u32 = 3;
+    const SCHEMA_VERSION: u32 = 4;
     fn connect(_board: &mut Board<Self>) {}
 }
 
@@ -59,6 +60,7 @@ impl<W: Wiring> Board<W> {
             io: Io::default(),
             fingerprint: None,
         };
+        board.soc.bus.usb.wired = W::USB;
         board.apply_inputs().unwrap();
         W::connect(&mut board);
         board
@@ -124,6 +126,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
         }
         let (mut soc, result) = System::load_package(data, true)?;
         soc.set_mmio_policy(self.soc.mmio_policy());
+        soc.bus.usb.inherit(&mut self.soc.bus.usb);
         soc.bus.analog = self.soc.bus.analog;
         soc.bus.buses.spi = std::mem::take(self.soc.spi1());
         soc.bus.buses.i2c.port = std::mem::take(self.soc.i2c1());
@@ -225,6 +228,7 @@ impl<W: Wiring> SaveState for Board<W> {
         let soc = System::from_state(&data)?;
         if !h.variant.is_empty()
             || !soc.is_g8u6()
+            || soc.bus.usb.wired != W::USB
             || io.levels & !io.drive != 0
             || io.drive & !inputs::MASK != 0
             || !io.console.valid(soc.now)
