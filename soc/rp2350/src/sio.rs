@@ -87,6 +87,10 @@ pub struct InterCoreFifo {
 }
 
 impl InterCoreFifo {
+    pub(crate) fn irq(&self, id: usize) -> bool {
+        self.has_rx(id as u32) | self.wof[id] | self.roe[id]
+    }
+
     pub(crate) fn errors(&self) -> bool {
         self.wof != [false; 2] || self.roe != [false; 2]
     }
@@ -284,8 +288,19 @@ impl Interrupts {
         self.time = self.time.wrapping_add(delta);
         self.tick = now;
     }
-    pub fn active(&self) -> bool {
-        self.bell != [0; 2] || self.compare != [u64::MAX; 2]
+    pub fn due(&self) -> u64 {
+        let threshold = self.compare[0].min(self.compare[1]);
+        if self.bell != [0; 2] || self.time >= threshold {
+            return 0;
+        }
+        let delta = threshold - self.time;
+        match self.ctrl & 3 {
+            3 => self.tick.saturating_add(delta),
+            1 => (self.tick / Self::PERIOD)
+                .saturating_add(delta)
+                .saturating_mul(Self::PERIOD),
+            _ => u64::MAX,
+        }
     }
     fn read(&self, id: usize, off: u32) -> u32 {
         match off {
@@ -437,6 +452,16 @@ impl Sio {
     /// Write an SIO register. Returns the side effect the system loop must
     /// act on (GPIO re-resolve or inter-core FIFO event).
     pub fn write(&mut self, core_id: u32, offset: u32, value: u32) -> SioWriteEffect {
+        self.write_at(core_id, offset, value, self.interrupts.tick)
+    }
+
+    pub(crate) fn write_at(
+        &mut self,
+        core_id: u32,
+        offset: u32,
+        value: u32,
+        tick: u64,
+    ) -> SioWriteEffect {
         match offset {
             0x010 => self.gpio.set_out(value),
             0x014 => self.gpio_hi.set_out(value),
@@ -470,6 +495,7 @@ impl Sio {
             }
             _ => {
                 if offset >= E2_ALIAS_BASE {
+                    self.interrupts.advance(tick);
                     self.interrupts.write(core_id as usize, offset, value);
                 }
                 if let Some(n) =

@@ -3755,16 +3755,24 @@ impl Rp2350System {
 
     /// Wake a core sleeping in WFE and latch the event until its next WFE.
     pub fn signal_event(&mut self, core_id: u32) {
-        if let CpuCore::RiscV(h) = if core_id == 0 {
-            &mut self.core0
-        } else {
-            &mut self.core1
-        } {
-            h.post_unblock();
-        } else {
-            self.global_monitor.signal_event(core_id);
+        match core_id {
+            0 => {
+                if let CpuCore::RiscV(h) = &mut self.core0 {
+                    h.post_unblock();
+                } else {
+                    self.global_monitor.signal_event(0);
+                }
+                self.wfe_sleeping[0] = false;
+            }
+            _ => {
+                if let CpuCore::RiscV(h) = &mut self.core1 {
+                    h.post_unblock();
+                } else {
+                    self.global_monitor.signal_event(1);
+                }
+                self.wfe_sleeping[1] = false;
+            }
         }
-        self.wfe_sleeping[core_id as usize] = false;
     }
 
     fn wake_after_losses(&mut self, lost: u8) {
@@ -3993,32 +4001,8 @@ impl Rp2350System {
 
     #[inline(never)]
     fn settle_peripheral_irqs(&mut self) {
-        let fifo = &self.periph.sio.fifo;
-        if fifo.errors() {
-            for (i, nvic) in [&mut self.nvic0, &mut self.nvic1].into_iter().enumerate() {
-                if fifo.read_st(i as u32) & 12 != 0 {
-                    self.irq_lines[i] |= 1 << SIO_IRQ_FIFO;
-                    if (i == 0 || self.core1_running) && !nvic.is_active(SIO_IRQ_FIFO) {
-                        nvic.set_pending(SIO_IRQ_FIFO);
-                    }
-                }
-            }
-        }
-        let sio = &mut self.periph.sio.interrupts;
-        if sio.active() {
-            sio.advance(self.current_tick.0);
-            for (i, nvic) in [&mut self.nvic0, &mut self.nvic1].into_iter().enumerate() {
-                for (irq, level) in [(26, sio.bell[i] != 0), (29, sio.time >= sio.compare[i])] {
-                    if level {
-                        self.irq_lines[i] |= 1 << irq;
-                        if (i == 0 || self.core1_running) && !nvic.is_active(irq) {
-                            nvic.set_pending(irq);
-                        }
-                    }
-                }
-            }
-        }
         if self.periph.window_due <= self.current_tick.0 {
+            self.settle_sio_interrupts();
             if self.periph.sysctrl.rom.powman.due() <= self.current_tick.0 {
                 self.settle_power();
             }
@@ -4958,35 +4942,52 @@ impl Rp2350System {
         }
     }
 
-    /// SIO inter-core FIFO → NVIC routing. Level-sensitive on VLD:
-    /// "core N's own RX has data" pends SIO_IRQ_FIFO on core N's NVIC.
-    /// Cleared automatically once core N drains its RX FIFO (VLD drops).
-    ///
-    /// While the handler is in flight (IABR active), the *active* bit is
-    /// left alone — that is what edge-vs-level differs on, per the
-    /// Cortex-M33 architecture: pending may re-assert while active, but
-    /// we must not touch the active bit ourselves.
-    fn settle_sio_fifo_irqs(&mut self) {
-        let rx = [
-            self.periph.sio.fifo.has_rx(0),
-            self.periph.sio.fifo.has_rx(1),
-        ];
-        self.irq_lines[0] |= (rx[0] as u64) << SIO_IRQ_FIFO;
-        self.irq_lines[1] |= (rx[1] as u64) << SIO_IRQ_FIFO;
-        if !self.nvic0.is_active(SIO_IRQ_FIFO) {
-            if rx[0] {
-                self.nvic0.set_pending(SIO_IRQ_FIFO);
-            } else {
-                // Level-sensitive: drop pending when source drops.
-                self.nvic0.clear_pending(SIO_IRQ_FIFO);
+    #[cold]
+    fn settle_sio_interrupts(&mut self) {
+        let sio = &mut self.periph.sio.interrupts;
+        if sio.due() > self.current_tick.0 {
+            return;
+        }
+        sio.advance(self.current_tick.0);
+        for (i, nvic) in [&mut self.nvic0, &mut self.nvic1].into_iter().enumerate() {
+            for (irq, level) in [(26, sio.bell[i] != 0), (29, sio.time >= sio.compare[i])] {
+                if level {
+                    self.irq_lines[i] |= 1 << irq;
+                    if (i == 0 || self.core1_running) && !nvic.is_active(irq) {
+                        nvic.set_pending(irq);
+                    }
+                }
             }
         }
-        if self.core1_running && !self.nvic1.is_active(SIO_IRQ_FIFO) {
-            if rx[1] {
-                self.nvic1.set_pending(SIO_IRQ_FIFO);
-            } else {
-                self.nvic1.clear_pending(SIO_IRQ_FIFO);
+    }
+
+    fn settle_sio_fifo_irqs(&mut self) {
+        // Only a level transition relative to pending needs an NVIC update.
+        #[inline(always)]
+        fn route(nvic: &mut Nvic, level: bool) {
+            let pending = nvic.pending_word(0) & (1 << SIO_IRQ_FIFO) != 0;
+            if pending != level && !nvic.is_active(SIO_IRQ_FIFO) {
+                if level {
+                    nvic.set_pending(SIO_IRQ_FIFO);
+                } else {
+                    nvic.clear_pending(SIO_IRQ_FIFO);
+                }
             }
+        }
+        let fifo = &self.periph.sio.fifo;
+        let mut rx = [fifo.has_rx(0), fifo.has_rx(1)];
+        if fifo.errors() {
+            rx = [fifo.irq(0), fifo.irq(1)];
+        }
+        if rx[0] {
+            self.irq_lines[0] |= 1 << SIO_IRQ_FIFO;
+        }
+        if rx[1] {
+            self.irq_lines[1] |= 1 << SIO_IRQ_FIFO;
+        }
+        route(&mut self.nvic0, rx[0]);
+        if self.core1_running {
+            route(&mut self.nvic1, rx[1]);
         }
     }
 
@@ -7454,10 +7455,15 @@ impl<'a, L> SystemBus<'a, L> {
                 // value (not the empty-read ROE path), the *sender* core's
                 // RDY (TX-not-full) rises and must wake from any blocking
                 // push spin. Detect by sampling has_rx before the pop.
-                if offset == 0x058 && self.periph.sio.fifo.has_rx(local.core_id) {
-                    self.effects.fifo_drained = true;
-                }
-                if offset >= 0x1a0 {
+                if offset == 0x058 {
+                    if self.periph.sio.fifo.has_rx(local.core_id) {
+                        self.effects.fifo_drained = true;
+                    } else {
+                        let value = self.periph.sio.read(local.core_id, offset);
+                        self.periph.refresh_irq_poll();
+                        return Some(value);
+                    }
+                } else if offset >= 0x1a0 {
                     self.periph.sio.interrupts.advance(self.tick.0);
                 }
                 let value = match offset & !3 {
@@ -7466,9 +7472,6 @@ impl<'a, L> SystemBus<'a, L> {
                     0x008 => self.periph.sio_debug_read(local.core_id, 0x008),
                     _ => self.periph.sio.read(local.core_id, offset),
                 };
-                if offset == 0x58 && !self.effects.fifo_drained {
-                    self.periph.refresh_irq_poll();
-                }
                 Some(value)
             }
             // SysTick: reads advance the counter to the current tick and
@@ -7593,13 +7596,10 @@ impl<'a, L> SystemBus<'a, L> {
         self.effects.mmio_accessed = true;
         match region {
             MmioRegion::Sio { offset } => {
-                if offset >= 0x1a0 {
-                    self.periph.sio.interrupts.advance(self.tick.0);
-                }
-                let effect = self.periph.sio.write(local.core_id, offset, value);
-                if offset >= 0x180 || matches!(offset, 0x50 | 0x54) {
-                    self.periph.refresh_irq_poll();
-                }
+                let effect = self
+                    .periph
+                    .sio
+                    .write_at(local.core_id, offset, value, self.tick.0);
                 if (0x14..=0x4c).contains(&offset) && offset & 7 == 4 {
                     self.periph.settle_qspi();
                 }
@@ -7610,7 +7610,11 @@ impl<'a, L> SystemBus<'a, L> {
                             target: target_core,
                         });
                     }
-                    SioWriteEffect::None => {}
+                    SioWriteEffect::None => {
+                        if offset >= 0x180 || matches!(offset, 0x50 | 0x54) {
+                            self.periph.refresh_irq_poll();
+                        }
+                    }
                 }
                 true
             }

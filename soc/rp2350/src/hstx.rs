@@ -501,6 +501,7 @@ impl Hstx {
     /// false, stepping is a no-op and may be skipped (idle fast path).
     /// Derived purely from state: re-arms automatically on a FIFO push or
     /// on `EN` rising.
+    #[inline(always)]
     pub fn is_active(&self) -> bool {
         if !self.en() {
             return false;
