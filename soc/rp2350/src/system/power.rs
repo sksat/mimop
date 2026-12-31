@@ -1,5 +1,72 @@
 use super::*;
 impl Rp2350System {
+    pub(super) fn wait_power(&mut self, limit: Tick) {
+        let p = &mut self.periph.sysctrl.rom.powman;
+        if p.wake() == 0 {
+            self.current_tick = Tick(limit.0.min(p.deadline()));
+            if self.current_tick.0 < p.deadline() {
+                return;
+            }
+            p.advance(self.current_tick.0);
+            if p.wake() == 0 {
+                return;
+            }
+        }
+        let lost = p.read(0x38) & 3;
+        let [magic, check, sp, pc] = p.power_up();
+        let saved = self.boot_target;
+        if p.read(0x38) & 3 != 0 {
+            self.halted = true;
+            self.halt_reason = Some(format!(
+                "POWMAN wake STATE {:#x}: live SRAM isolation unsupported",
+                p.read(0x38)
+            ));
+            return;
+        }
+        if matches!(self.boot_mode, bootrom::BootMode::DirectElf) {
+            let retained = |addr| {
+                self.bus.sram().contains(addr) && lost & if addr < 0x20040000 { 2 } else { 1 } == 0
+            };
+            if magic != 0 && p.read(0xa8) & 1 == 0 {
+                let thumb = matches!(self.core0, CpuCore::Arm(_));
+                if magic != 0xb007c0d3
+                    || check != pc ^ 0x4ff83f2d
+                    || pc & 1 != thumb as u32
+                    || !retained(pc & !1)
+                    || sp & 3 != 0
+                    || !self.bus.sram().contains(sp.wrapping_sub(1))
+                {
+                    self.halted = true;
+                    self.halt_reason = Some(format!(
+                        "POWMAN BOOT invalid or unpowered entry {pc:#x}, SP {sp:#x}"
+                    ));
+                    return;
+                }
+                p.write(0xd0, 0, WriteKind::Normal);
+                self.boot_target = Some(image_def::BootTarget {
+                    pc: pc & !1,
+                    sp,
+                    msplim: None,
+                    vtor: 0,
+                });
+            } else if let Some(t) = saved
+                && self.bus.sram().contains(t.pc)
+                && !retained(t.pc)
+            {
+                self.halted = true;
+                self.halt_reason = Some(format!(
+                    "POWMAN DirectElf SRAM entry {:#x} lost power",
+                    t.pc
+                ));
+                return;
+            }
+        }
+        if let Some(store) = &mut self.lenient_mmio {
+            store.clear_values();
+        }
+        self.apply_reset_domains(0x01ffffff, sysctrl::RESETS_MASK);
+        self.boot_target = saved;
+    }
     #[cold]
     pub(super) fn settle_power(&mut self) {
         let stopped = self.periph.sysctrl.xosc.power.waiting()
@@ -70,5 +137,30 @@ mod tests {
         assert!(s.is_dormant());
         assert_eq!(s.bus.sram().read8(0x20000000), Some(0));
         assert_eq!(s.bus.sram().read8(0x20040000), Some(42));
+    }
+    #[test]
+    fn boot_requires_retained_thumb_code() {
+        for (req, valid) in [(0xc0, true), (0xe0, false)] {
+            let mut s = Rp2350System::new();
+            let pc = 0x20000101;
+            let p = &mut s.periph.sysctrl.rom.powman;
+            for (i, w) in [0xb007c0d3, pc ^ 0x4ff83f2d, 0x20080000, pc]
+                .into_iter()
+                .enumerate()
+            {
+                p.write(0xd0 + i as u32 * 4, w, WriteKind::Normal);
+            }
+            p.write(0x8c, 0x5afe01c1, WriteKind::Normal);
+            p.write(0x38, 0x5afe0000 | req, WriteKind::Normal);
+            s.wfi_sleeping[0] = true;
+            s.settle_power();
+            s.set_external_gpio_input(2);
+            s.wait_power(Tick(1));
+            assert_eq!(!s.halted, valid);
+            if valid {
+                let CpuCore::Arm(c) = &s.core0 else { panic!() };
+                assert_eq!(c.pc(), pc - 1);
+            }
+        }
     }
 }

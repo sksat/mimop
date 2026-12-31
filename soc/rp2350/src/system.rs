@@ -3099,7 +3099,7 @@ impl Rp2350System {
     #[inline(never)]
     fn wait_dormant(&mut self, limit: Tick) -> bool {
         if self.periph.sysctrl.rom.powman.powered_down() {
-            self.current_tick = limit;
+            self.wait_power(limit);
             return true;
         }
         use mimop_rp_common::Dormant;

@@ -61,6 +61,14 @@ impl Default for Powman {
     }
 }
 impl Powman {
+    pub(crate) fn power_up(&mut self) -> [u32; 4] {
+        self.last = self.wake();
+        self.config[11] = 1 << 25;
+        let remaining = self.state & self.config[13] & 3;
+        self.state = remaining * 17;
+        self.bootdis >>= 1;
+        self.boot
+    }
     fn request(&mut self, req: u32) {
         let current = self.state & 15;
         self.state &= 0x30f;

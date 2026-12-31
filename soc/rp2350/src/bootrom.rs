@@ -751,6 +751,31 @@ mod identity_tests {
     }
 
     #[test]
+    fn power_wake_enters_rom() {
+        use crate::system::CpuCore;
+        use mimop_rp_common::write_kind::WriteKind;
+        let mut s = crate::system::Rp2350System::new();
+        s.set_boot_mode(BootMode::RomFlash(BootRom::new(image()).unwrap()))
+            .unwrap();
+        s.bus.sram_mut().load(0x20000000, &0xbf30u16.to_le_bytes());
+        for c in [&mut s.core0, &mut s.core1] {
+            let CpuCore::Arm(c) = c else { panic!() };
+            c.reg.set_pc(0x20000000);
+        }
+        let p = &mut s.periph.sysctrl.rom.powman;
+        p.write(0x8c, 0x5afe01c1, WriteKind::Normal);
+        p.write(0x38, 0x5afe00c0, WriteKind::Normal);
+        s.set_external_gpio_input(0);
+        assert!(s.step_one());
+        assert!(s.is_dormant());
+        s.set_external_gpio_input(2);
+        assert!(s.step_one());
+        for c in [&s.core0, &s.core1] {
+            let CpuCore::Arm(c) = c else { panic!() };
+            assert_eq!(c.reg.pc(), 0xa0);
+        }
+    }
+    #[test]
     fn watchdog_restart_uses_rom_vectors_and_state_round_trips() {
         use crate::system::CpuCore;
         use mimop::state::SaveState;
