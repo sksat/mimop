@@ -250,3 +250,35 @@ fn losing_sda_before_stop_discards_the_page() {
 use mimop::board::BoardDebug as _;
 
 use mimop::board::BoardSignals as _;
+
+// RM0444 §32.4.14 SMBus target receiver and §32.6 interrupt requests.
+#[test]
+fn smbus_slave_interrupts() {
+    let Some(elf) = build_m0plus_asm(env!("CARGO_MANIFEST_DIR"), "smbus") else {
+        return;
+    };
+    for pec in [0x11, 0x10] {
+        let mut b = Board::new();
+        b.load_elf(&elf).unwrap();
+        b.run_until(Tick(500));
+        b.i2c_transfer(mimop::board_io::I2cTransfer {
+            bus: 1,
+            address: 0x61,
+            hz: 100_000,
+            write: vec![42, pec],
+            read: 0,
+            restart: false,
+        })
+        .unwrap();
+        b.run_until(Tick(12_000));
+        assert!(!b.is_halted(), "{:?}", b.halt_reason());
+        assert_eq!(b.take_i2c_result().unwrap().acks, [true, true, pec == 0x11]);
+        assert_eq!(b.read_memory(0x20000000, MemWidth::U32), Some(42));
+        assert_eq!(
+            b.read_memory(0x20000004, MemWidth::U32),
+            Some(u64::from(pec))
+        );
+        let status = b.read_memory(0x20000008, MemWidth::U32).unwrap();
+        assert_eq!(status & 0x828, if pec == 0x11 { 0x28 } else { 0x828 });
+    }
+}
