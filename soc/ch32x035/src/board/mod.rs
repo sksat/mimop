@@ -1,4 +1,9 @@
 //! Board profile for the Seeed Studio XIAO CH32X035, schematic V1.00.
+mod components;
+use mimop::{
+    bus_component::{BusComponentInfo, BusComponentSpec},
+    components::bus_wiring::PinWiring,
+};
 mod console;
 mod inputs;
 mod registers;
@@ -15,7 +20,7 @@ use serde::{Deserialize, Serialize};
 pub trait Wiring: Sized {
     const ID: &'static str;
     const LED_PIN: u8;
-    const SCHEMA_VERSION: u32 = 2;
+    const SCHEMA_VERSION: u32 = 3;
     fn connect(_board: &mut Board<Self>) {}
 }
 
@@ -29,6 +34,7 @@ pub struct Board<W> {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Io {
+    wired: Vec<(BusComponentSpec, u8)>,
     console: Console,
     drive: u64,
     levels: u64,
@@ -118,6 +124,9 @@ impl<W: Wiring> BoardTrait for Board<W> {
         }
         let (mut soc, result) = System::load_package(data, true)?;
         soc.set_mmio_policy(self.soc.mmio_policy());
+        soc.bus.analog = self.soc.bus.analog;
+        soc.bus.buses.spi = std::mem::take(self.soc.spi1());
+        soc.bus.buses.i2c.port = std::mem::take(self.soc.i2c1());
         self.soc = soc;
         self.io.console = Console::default();
         self.io.halt = None;
@@ -222,12 +231,16 @@ impl<W: Wiring> SaveState for Board<W> {
         {
             return Err(StateError::InvalidState(W::ID.into()));
         }
-        *self = Self {
+        let candidate = Self {
             wiring: std::marker::PhantomData,
             soc,
             io,
             fingerprint: h.firmware_fingerprint,
         };
+        candidate
+            .validate_wired()
+            .map_err(|_| StateError::InvalidState("XIAO component wiring".into()))?;
+        *self = candidate;
         Ok(())
     }
 }

@@ -146,3 +146,39 @@ fn uart_override_and_policies() {
         }
     );
 }
+
+#[test]
+fn components_and_voltage_survive_restore() {
+    use mimop::bus_component::{BusComponentModel::*, BusComponentSpec, BusSignal::*};
+    let mut board = Board::new();
+    board.set_adc_voltage(10, 3.8).unwrap();
+    for (model, address, pins) in [
+        (
+            SpiLoopback,
+            None,
+            vec![
+                (Sck, "D8".into()),
+                (Mosi, "D10".into()),
+                (Miso, "D9".into()),
+            ],
+        ),
+        (
+            I2cRegisterFile,
+            Some(80),
+            vec![(Scl, "PC19".into()), (Sda, "PC18".into())],
+        ),
+    ] {
+        board
+            .attach_bus_component(&BusComponentSpec {
+                model,
+                address,
+                pins,
+                instance: Some(1),
+            })
+            .unwrap();
+    }
+    let mut copy = Board::new();
+    copy.restore_state(&board.save_state().unwrap()).unwrap();
+    assert_eq!(copy.bus_components().len(), 2);
+    assert_eq!(copy.host_adc_millivolts(10), Some(3800));
+}

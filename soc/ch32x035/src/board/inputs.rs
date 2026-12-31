@@ -66,6 +66,12 @@ impl<W: Wiring> Board<W> {
 }
 
 impl<W: Wiring> BoardInput for Board<W> {
+    fn bus_component_support(&self) -> bool {
+        true
+    }
+    fn attach_bus_component(&mut self, spec: &BusComponentSpec) -> Result<usize, InputError> {
+        self.attach_wired(spec).map_err(InputError::InvalidArgument)
+    }
     fn set_adc_voltage(&mut self, channel: u8, volts: f64) -> Result<(), InputError> {
         if !(0.0..=6.6).contains(&volts) || channel >= 14 || 0x37ef & (1 << channel) == 0 {
             return Err(InputError::Unsupported(format!(
@@ -147,6 +153,21 @@ impl<W: Wiring> BoardInput for Board<W> {
 }
 
 impl<W: Wiring> BoardSignals for Board<W> {
+    fn bus_components(&self) -> Vec<BusComponentInfo> {
+        self.wired_info()
+    }
+    fn framebuffer(&self) -> Option<Framebuffer<'_>> {
+        self.soc
+            .bus
+            .buses
+            .spi
+            .components()
+            .iter()
+            .find_map(|a| match &a.model {
+                mimop::components::spi_target::SpiComponent::St7789(d) => Some(d.frame()),
+                _ => None,
+            })
+    }
     fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
         self.soc.bus.analog.get(channel as usize).copied().flatten()
     }

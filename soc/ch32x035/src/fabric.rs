@@ -4,6 +4,7 @@ mod adc;
 mod flash;
 use adc::*;
 mod buses;
+pub(crate) use buses::remap;
 use buses::*;
 mod dma;
 mod exti;

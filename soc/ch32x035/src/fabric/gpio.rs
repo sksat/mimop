@@ -160,6 +160,7 @@ impl Fabric {
             }
         }
         self.sample_inputs();
+        self.links();
         Ok(())
     }
 }

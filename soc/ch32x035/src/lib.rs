@@ -44,7 +44,6 @@ impl System {
     }
 
     /// Diagnostics collected by lenient MMIO.
-
     pub fn warnings(&self) -> &[LenientMmioWarning] {
         self.bus.fallback.store.warnings()
     }

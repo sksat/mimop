@@ -320,3 +320,74 @@ impl Fabric {
         );
     }
 }
+
+use mimop::bus_component::BusSignal::{self, *};
+
+// XIAO numbers use 16-pin banks and extend PC through PC19.
+pub(crate) fn remap(p: u8, s: BusSignal) -> Option<u32> {
+    Some(match (s, p) {
+        (Sck, 5) | (Miso, 6) | (Mosi, 7) => 0,
+        (Scl, 48) | (Sda, 49) => 2,
+        (Scl, 51) | (Sda, 50) => 3,
+        (Scl, 49) | (Sda, 48) => 4,
+        (Scl, 50) | (Sda, 51) => 5,
+        _ => return None,
+    })
+}
+impl Fabric {
+    pub(crate) fn linked(&self, p: u8, s: BusSignal) -> bool {
+        let bank = usize::from((p / 16).min(2));
+        let pin = p as usize - bank * 16;
+        if pin >= 24 || self.apb2 & !self.rst2 & (IOPAEN << bank) == 0 {
+            return false;
+        }
+        let gpio = &self.gpio[bank];
+        match s {
+            Sck | Miso | Mosi => {
+                self.apb2 & !self.rst2 & SPI != 0
+                    && remap(p, s) == Some(self.pcfr & 3)
+                    && if s == Miso {
+                        gpio.input(pin)
+                    } else {
+                        gpio.af_output(pin)
+                    }
+            }
+            Scl | Sda => {
+                let r = self.pcfr >> 2 & 7;
+                self.apb1 & !self.rst1 & I2C != 0
+                    && remap(p, s) == Some(if r >= 6 { r - 2 } else { r })
+                    && gpio.af_output(pin)
+            }
+            _ => self.pads[bank][pin].output_enabled,
+        }
+    }
+    pub(crate) fn links(&mut self) {
+        use mimop::components::spi_target::{SpiComponent, SpiLinks};
+        if self.buses.spi.has_routes() {
+            let mut spi = std::mem::take(&mut self.buses.spi);
+            spi.refresh_links(|r| SpiLinks {
+                sck: self.linked(r.sck as u8, Sck),
+                mosi: r.mosi.is_some_and(|p| self.linked(p as u8, Mosi)),
+                miso: r.miso.is_some_and(|p| self.linked(p as u8, Miso)),
+            });
+            let levels = (0..52).fold(0u64, |bits, p| {
+                let bank = (p / 16).min(2);
+                bits | (u64::from(self.pads[bank][p - bank * 16].high) << p)
+            });
+            for i in 0..spi.components().len() {
+                if let Some(cs) = spi.components()[i].cs {
+                    spi.set_cs_level(cs, levels.checked_shr(cs.into()).unwrap_or(0) & 1 != 0);
+                }
+                if let Some(SpiComponent::St7789(display)) = spi.component_mut(i) {
+                    display.pads(levels);
+                }
+            }
+            self.buses.spi = spi;
+        }
+        if self.buses.i2c.port.has_routes() {
+            let mut port = std::mem::take(&mut self.buses.i2c.port);
+            port.refresh_links(|r| self.linked(r.scl as u8, Scl) && self.linked(r.sda as u8, Sda));
+            self.buses.i2c.port = port;
+        }
+    }
+}
