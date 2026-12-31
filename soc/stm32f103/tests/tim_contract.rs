@@ -14,7 +14,7 @@ fn apb_gate_reset_and_vectors() {
         for (a, v) in [(base + 44, 12), (RCC_BASE + en, bit)] {
             s.cpu_write32(a, v).unwrap();
         }
-        assert_eq!(s.cpu_read32(base + 44).unwrap(), 0);
+        assert_eq!(s.cpu_read32(base + 44).unwrap(), 0xffff);
         for (a, v) in [(base + 44, 0x10003), (base + 12, 1), (base, 1)] {
             s.cpu_write32(a, v).unwrap();
         }
@@ -24,7 +24,7 @@ fn apb_gate_reset_and_vectors() {
         assert_eq!(s.cpu_read32(0xe000e200).unwrap(), 1 << irq);
         s.cpu_write32(RCC_BASE + en - 12, bit).unwrap();
         s.cpu_write32(RCC_BASE + en - 12, 0).unwrap();
-        assert_eq!(s.cpu_read32(base + 44).unwrap(), 0);
+        assert_eq!(s.cpu_read32(base + 44).unwrap(), 0xffff);
     }
 }
 

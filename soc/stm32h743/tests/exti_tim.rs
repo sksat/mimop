@@ -134,7 +134,7 @@ fn compare_wrap_and_prescaler() {
     w(&mut b, R + 0x90, 1);
     assert_eq!(b.next_event(), None);
     w(&mut b, R + 0x90, 0);
-    assert_eq!(r(&mut b, T + 44), 0);
+    assert_eq!(r(&mut b, T + 44), u32::MAX);
     w(&mut b, T + 12, 1 << 14);
     assert_eq!(r(&mut b, T + 12), 1 << 14);
     assert_eq!(b.take_unsupported(), None);
@@ -265,7 +265,7 @@ fn timer_register_widths_and_reset() {
         w(&mut b, rst, 1 << bit);
         w(&mut b, rst, 0);
         w(&mut b, en, 1 << bit);
-        assert_eq!(r(&mut b, base + 44), 0);
+        assert_eq!(r(&mut b, base + 44), if wide { u32::MAX } else { 65535 });
         assert_eq!(b.take_unsupported(), None);
     }
 }

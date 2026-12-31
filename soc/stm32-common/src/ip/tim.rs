@@ -175,12 +175,14 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Create a reset timer.
     pub fn new(id: I) -> Self {
-        let regs = [0; 21];
+        let mut regs = [0; 21];
+        let active_arr = id.capabilities().width();
+        regs[reg::ARR as usize / 4] = active_arr;
         Self {
             id,
             regs,
             active_psc: 0,
-            active_arr: 0,
+            active_arr,
             active_ccr: [0; 4],
             psc_phase: 0,
             hclk_phase: 0,
@@ -197,6 +199,11 @@ impl<I: TimInstance> Tim<I> {
             bridge: None,
             ic_prescaler: [0; 4],
         }
+    }
+    /// RM0390 specifies a zero reload value on the F446.
+    pub fn zero_reset_reload(&mut self) {
+        self.set(reg::ARR, 0);
+        self.active_arr = 0;
     }
     /// Reset timer registers at the given tick.
     pub fn reset(&mut self, now: Tick) {

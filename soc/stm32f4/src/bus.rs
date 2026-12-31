@@ -754,7 +754,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             stopped: false,
             pwr: F4Pwr::new(),
             timer_requests: Default::default(),
-            tim: std::array::from_fn(|i| Tim::new(TimId::ALL[i])),
+            tim: TimId::ALL.map(|id| {
+                let mut t = Tim::new(id);
+                if C::ZERO_RESET_RELOAD {
+                    t.zero_reset_reload();
+                }
+                t
+            }),
             dma: std::array::from_fn(|_| Dma::new()),
             adc: Adc::new(),
             adc_irq_dirty: true,
@@ -2024,7 +2030,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     PeripheralBlock::Pwr => self.pwr = F4Pwr::new(),
                     PeripheralBlock::Tim(tim) => {
                         self.timer_requests.reset(tim.index());
-                        self.tim[tim.index()].reset(self.now)
+                        self.tim[tim.index()].reset(self.now);
+                        if C::ZERO_RESET_RELOAD {
+                            self.tim[tim.index()].zero_reset_reload();
+                        }
                     }
                     PeripheralBlock::Adc1 => {
                         let host = self.adc.host;

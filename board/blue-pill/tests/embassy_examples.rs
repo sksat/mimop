@@ -203,23 +203,18 @@ fn input_capture() {
 }
 
 #[test]
-fn pwm_input_reports_unsupported_slave_mode() {
+fn pwm_input_measures_the_period_and_high_time() {
     let Some(f) = firmware() else { return };
-    let elf = &f.pwm_input;
-    let mut b = startup(elf);
-    b.run_until(Tick(10000));
-    assert!(
-        b.halt_reason()
-            .is_some_and(|s| s.starts_with("unsupported: TIM slave mode")),
-        "{:?}",
-        b.halt_reason()
+    // RM0008 §15.3.7. TI1 rising edges reset TIM2 after capture, falling edges latch CCR2.
+    let (lines, _) = replay(
+        &f.pwm_input,
+        4_100_000,
+        &[(80_000, 0, true), (280_000, 0, false), (880_000, 0, true)],
     );
-    common::check_rust(
-        "embassy_pwm_input",
-        elf,
-        "e9e782bedf157427",
-        "3c762f6caf70145a",
-        &[("halt", 2263)],
-        &[("halt", b.current_tick().0)],
+    assert!(
+        lines
+            .iter()
+            .any(|s| s.contains("period ticks: 1000 width ticks: 250")),
+        "{lines:?}"
     );
 }

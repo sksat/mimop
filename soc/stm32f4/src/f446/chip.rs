@@ -28,6 +28,7 @@ const ODSWEN: u32 = 1 << 17;
 const OD: u32 = ODEN | ODSWEN;
 
 impl F4Chip for Stm32f446 {
+    const ZERO_RESET_RELOAD: bool = true;
     const OTG_FS: crate::chip::Instance = crate::chip::Instance::F446Fs;
     const RTC_AF2: bool = true;
     const NAME: &'static str = "Stm32f446";
