@@ -143,7 +143,13 @@ impl Buses {
         self.event = Some((now + u64::from(clocks * period), event));
         Ok(())
     }
-    pub(super) fn i2c_access(&mut self, now: u64, a: u32, w: Option<u32>) -> Result<u32, String> {
+    pub(super) fn i2c_access(
+        &mut self,
+        now: u64,
+        a: u32,
+        w: Option<u32>,
+        dma_end: bool,
+    ) -> Result<u32, String> {
         let v = w.unwrap_or_default();
         match a {
             0 if v == 0x8000 => {
@@ -226,6 +232,7 @@ impl Buses {
                 if self.event.is_none()
                     && self.cr & 0x300 == 0
                     && self.status != 0
+                    && !(dma_end && self.cr2 & 4096 != 0)
                     && (full || self.cr & 1024 != 0)
                 {
                     self.queue(now, Event::Read)?;
@@ -244,7 +251,13 @@ impl Buses {
             self.cr2 & 2048 != 0 && self.sr & if tx { 128 } else { 64 } != 0
         }
     }
-    pub(crate) fn events(&mut self, now: u64, spi: bool, i2c: bool) -> Result<(), String> {
+    pub(crate) fn events(
+        &mut self,
+        now: u64,
+        spi: bool,
+        i2c: bool,
+        dma_end: bool,
+    ) -> Result<(), String> {
         if let Some((due, word)) = self.pending
             && spi
             && due <= now
@@ -289,7 +302,8 @@ impl Buses {
                             self.data = b;
                             self.sr = 64;
                         }
-                        let ack = self.cr & 1024 != 0 || (!full && self.cr & 2048 != 0);
+                        let ack = !(dma_end && self.cr2 & 0x1800 == 0x1800)
+                            && (self.cr & 1024 != 0 || (!full && self.cr & 2048 != 0));
                         self.i2c.exchange(Event::Ack(ack));
                         if ack && !full && self.cr & 512 == 0 && self.cr2 & 2048 == 0 {
                             self.queue(now, Event::Read)?;
@@ -323,7 +337,7 @@ impl Fabric {
                 self.buses.spi_access(self.cycles, a & 1023, w)
             }
             0x40005400..=0x400057ff if self.apb1 & !self.rst1 & I2C != 0 => {
-                self.buses.i2c_access(self.cycles, a & 1023, w)
+                self.buses.i2c_access(self.cycles, a & 1023, w, false)
             }
             _ => Err(format!("SPI1/I2C1 clock or reset at {a:#x}")),
         }

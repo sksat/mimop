@@ -159,8 +159,12 @@ impl Fabric {
         if self.apb2 & ADC != 0 {
             self.adc.event(self.cycles);
         }
-        self.buses
-            .events(self.cycles, self.apb2 & SPI != 0, self.apb1 & I2C != 0)
+        self.buses.events(
+            self.cycles,
+            self.apb2 & SPI != 0,
+            self.apb1 & I2C != 0,
+            self.last_i2c_rx(),
+        )
     }
 
     pub fn schedule(&mut self, p: &mut Pfic) -> Result<(), String> {

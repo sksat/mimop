@@ -88,6 +88,10 @@ impl Channel {
 }
 
 impl Fabric {
+    pub(super) fn last_i2c_rx(&self) -> bool {
+        let c = &self.dma[6];
+        self.ahb & DMA1EN != 0 && c.peripheral == I2C_DR && c.enabled() && c.count == 1
+    }
     pub(super) fn valid_dma(&self) -> bool {
         self.dma.iter().enumerate().all(|(i, c)| c.valid(i))
     }
@@ -185,7 +189,7 @@ impl Fabric {
                 let data = match c.peripheral {
                     ADC_DR => self.adc.read_data(),
                     SPI_DR => self.buses.spi_access(self.cycles, 12, w)?,
-                    I2C_DR => self.buses.i2c_access(self.cycles, 16, w)?,
+                    I2C_DR => self.buses.i2c_access(self.cycles, 16, w, c.count == 1)?,
                     _ => self.serial[uart].access(self.cycles, usart::DATAR, w)?,
                 };
                 if !tx && let Some(dst) = ram {

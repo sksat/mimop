@@ -784,3 +784,42 @@ fn adc_dma_halfword() {
     assert_eq!(s.peek(0x20000000, 2), Some(2048));
     assert_eq!(s.bus.access(0x40012400, 4, None).unwrap() & 2, 0);
 }
+
+#[test]
+fn i2c_dma_last_stops_receiving() {
+    use mimop::components::i2c_target::I2cComponent;
+    let mut s = System::default();
+    let mut target = I2cComponent::register_file(0x50);
+    if let I2cComponent::RegisterFile { regs, .. } = &mut target {
+        regs[0] = 0xab;
+    }
+    s.i2c1().attach(target);
+    let b = &mut s.bus;
+    for (a, v) in [
+        (0x40021014, 1),
+        (0x4002101c, 1 << 21),
+        (0x4000541c, 8),
+        (0x40005404, 0x1808),
+        (0x40020084, 1),
+        (0x40020088, 0x40005410),
+        (0x4002008c, 0x20000000),
+        (0x40020080, 1),
+        (0x40005400, 0x501),
+    ] {
+        b.access(a, 4, Some(v)).unwrap();
+    }
+    for tick in [16, 160, 304] {
+        b.cycles = tick;
+        b.peripheral_events().unwrap();
+        if tick == 16 {
+            b.access(0x40005410, 4, Some(0xa1)).unwrap();
+        }
+        if tick == 160 {
+            b.access(0x40005414, 4, None).unwrap();
+            b.access(0x40005418, 4, None).unwrap();
+        }
+        b.schedule(&mut s.hart.pfic).unwrap();
+    }
+    assert_eq!(b.ram[0], 0xab);
+    assert_eq!(b.due, u64::MAX);
+}
