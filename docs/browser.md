@@ -152,8 +152,8 @@ the same port through SSH.
 
 ## Build the client
 
-`serve` and `--web` need the client inside the `mimop` binary. If you build from
-source, build the client first ([requirements](../web/README.md#develop)):
+An installed `mimop` contains the client. In a checkout, build it before the binary
+([requirements](../web/README.md#develop)):
 
 ```sh
 ./web/bindings/build-wasm.sh

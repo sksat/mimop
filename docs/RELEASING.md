@@ -32,7 +32,7 @@ CLI バイナリと Web 版 (wasm + npm package) は第三者の Rust crate を�
 - `release.yml` の `web-ui` job で `scripts/third_party_licenses.py cli` を使い、ブラウザクライアントの npm package の表示だけを `cli/web-ui/THIRD-PARTY-LICENSES.txt` に配置する。
 - 各 target のビルドで `license-notice` feature を有効にする。`cli/build.rs` が notalawyer と `about.toml` で Rust crate の一覧と license 本文を生成し、npm の表示があれば末尾に加えてバイナリに埋め込む。`cargo binstall` でバイナリだけを入れても `mimop --license-notice` で全文を読める。archive の `THIRD-PARTY-LICENSES.txt` はこの出力から作り、`mimop serve` の "Licenses" link も同じ内容を返す。通常のビルドでは生成時間を省くため feature は無効で、オプションは表示されない。
 - Web 版は `scripts/third_party_licenses.py web` が cargo-about (`about.toml` と `about.hbs`)、npm、firmware の表示をまとめる。`ci.yml` が `web` 用を `dist/` に置き、画面の "Licenses" link から辿れる。link は build 時に `VITE_THIRD_PARTY_LICENSES=1` を与えたときだけ出る。手元の `pnpm build` は notice を作らないので link も出さない。
-- notalawyer は許可外 license でも生成を続けるため、cargo-deny と CI の `Web samples and third-party license notices` job の cargo-about で検査する。同じ job で npm package の license とファイルを検査し、CLI の出力に clap と react があることを確認する。許可する license は `deny.toml`、`about.toml`、`scripts/third_party_licenses.py` の 3 箇所で一致させる (unit test で検査)。
+- notalawyer は許可外 license でも生成を続けるため、cargo-deny と CI の `License notices of the CLI` job の cargo-about で検査する。同じ job で npm package の license とファイルを検査し、CLI の出力に clap と react があることを確認する。許可する license は `deny.toml`、`about.toml`、`scripts/third_party_licenses.py` の 3 箇所で一致させる (unit test で検査)。
 
 手元で Web 版の表示を生成するには `cargo install cargo-about --locked` (CI は 0.9.3) が要る。
 

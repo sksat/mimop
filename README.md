@@ -1,7 +1,7 @@
 <h1>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/mimop-readme-dark.svg">
-    <img src="assets/logo/mimop-readme-light.svg" alt="mimop" width="327">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/sksat/mimop/main/assets/logo/mimop-readme-dark.svg">
+    <img src="https://raw.githubusercontent.com/sksat/mimop/main/assets/logo/mimop-readme-light.svg" alt="mimop" width="327">
   </picture>
 </h1>
 
@@ -18,7 +18,7 @@ boards such as the Raspberry Pi Pico, Arduino UNO and STM32 Nucleo, on the comma
 line or in a browser. Besides the CPU, it emulates the chip's peripherals and the
 LEDs and buttons on the board.
 
-![A game runs on a Pico with a display and joysticks, then the board is switched to a Nucleo and a Zephyr shell answers commands](assets/demo/overview.gif)
+![A game runs on a Pico with a display and joysticks, then the board is switched to a Nucleo and a Zephyr shell answers commands](https://raw.githubusercontent.com/sksat/mimop/main/assets/demo/overview.gif)
 
 - **Debugging.** Read UART output and debug logs (RTT, defmt), record pins as
   waveforms, or attach GDB or probe-rs.
@@ -34,20 +34,22 @@ incompatibly.
 
 ## Quick start
 
-Install the `mimop` command with `cargo install mimop-cli` or use
-`cargo binstall mimop-cli` for a prebuilt binary on supported platforms.
-Run `mimop --license-notice` on a prebuilt binary to read its third-party licenses.
+Install the `mimop` command. This needs Rust 1.101 or later:
 
-To build from this checkout and run the example, you need Rust 1.101 or later.
+```sh
+cargo install mimop-cli
+```
+
+For Linux, macOS (Apple silicon) and Windows there are also prebuilt binaries: use
+`cargo binstall mimop-cli`, or download one from
+[Releases](https://github.com/sksat/mimop/releases).
+
+Then build a small Raspberry Pi Pico firmware and run it:
 
 ```sh
 git clone https://github.com/sksat/mimop
-cd mimop
-cargo install --path cli --locked
-
-# Build a small Raspberry Pi Pico firmware and run it
+cd mimop/examples/rp2040-rtt-hello
 rustup target add thumbv6m-none-eabi
-cd examples/rp2040-rtt-hello
 cargo build --release
 mimop run target/thumbv6m-none-eabi/release/rp2040-rtt-hello --rtt --timeout 200ms
 ```
@@ -85,7 +87,7 @@ For pinouts, LEDs, buttons and serial ports, see
 
 | | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411 / F446 | STM32 L476 | STM32 H743 / H753 | CH32X035 | nRF52840 |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 [🟡](docs/mcu.md#rp2350-risc-v) | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 | QingKe V4C | Cortex-M4F |
+| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 [🟡][mcu-rp2350-risc-v] | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 | QingKe V4C | Cortex-M4F |
 | Instruction set | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | ✅ |
 | DSP instructions | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
 | FPU | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
@@ -93,26 +95,26 @@ For pinouts, LEDs, buttons and serial ports, see
 | MPU | · | ✅ | ✅ | ✅ | · | ✅ | ✅ | ✅ | · | ✅ |
 | TrustZone | · | · | 🟡 | · | · | · | · | · | · | · |
 | GPIO | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| UART | ✅ | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
-| [SPI](docs/connecting.md#spi-and-i2c-components) | ✅ | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
-| [I2C](docs/connecting.md#spi-and-i2c-components) | [🟡](docs/mcu.md#atmega328p) | [🟡](docs/mcu.md#uart-spi-and-i2c) | [🟡](docs/mcu.md#uart-spi-and-i2c) | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
-| Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
-| ADC | [🟡](docs/mcu.md#atmega328p) | ✅ | ✅ | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#adc-and-dac) | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
-| DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡](docs/mcu.md#adc-and-dac) | · | · |
-| RAMECC | · | · | · | · | · | · | · | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
-| RTC | · | ✅ | · | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | · |
+| UART | ✅ | [🟡][mcu-uart-spi-and-i2c] | [🟡][mcu-uart-spi-and-i2c] | [🟡][mcu-serial-interfaces] | [🟡][mcu-serial-interfaces] | [🟡][mcu-serial-interfaces] | [🟡][mcu-serial-interfaces] | [🟡][mcu-serial-interfaces] | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
+| [SPI][connecting-spi-and-i2c-components] | ✅ | [🟡][mcu-uart-spi-and-i2c] | [🟡][mcu-uart-spi-and-i2c] | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
+| [I2C][connecting-spi-and-i2c-components] | [🟡][mcu-atmega328p] | [🟡][mcu-uart-spi-and-i2c] | [🟡][mcu-uart-spi-and-i2c] | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
+| Timer / PWM | 🟡 | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
+| ADC | [🟡][mcu-atmega328p] | ✅ | ✅ | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
+| DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡][mcu-adc-and-dac] | · | · |
+| RAMECC | · | · | · | · | · | · | · | [🟡][mcu-dma-memory-and-other-peripherals] | · | · |
+| RTC | · | ✅ | · | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | · | · |
 | RTC backup registers | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
 | CRC unit | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
-| DMA | · | [✅](docs/mcu.md#dma-and-pio) | [✅](docs/mcu.md#dma-and-pio) | ✅ | ✅ | 🟡 | ✅ | 🟡 | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
+| DMA | · | [✅][mcu-dma-and-pio] | [✅][mcu-dma-and-pio] | ✅ | ✅ | 🟡 | ✅ | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
 | PIO | · | ✅ | ✅ | · | · | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ | · | · |
-| Flash controller | ✅ | 🟡 | 🟡 | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
-| Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
-| Deep sleep | [🟡](docs/mcu.md#avr-sleep) | 🟡 | 🟡 | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | 🟡 | ❌ | ❌ |
-| USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
+| Flash controller | ✅ | 🟡 | 🟡 | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
+| Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
+| Deep sleep | [🟡][mcu-avr-sleep] | 🟡 | 🟡 | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | 🟡 | ❌ | ❌ |
+| USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
 | GDB | ❌ | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
-| probe-rs | · | [🟡](docs/debugging.md#probe-rs-and-humility) | [🟡](docs/debugging.md#probe-rs-and-humility) | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
+| probe-rs | · | [🟡][debugging-probe-rs-and-humility] | [🟡][debugging-probe-rs-and-humility] | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
@@ -184,12 +186,12 @@ On the Pico, Tock was tested with its console moved from USB to UART0.
 C2A DevTools sends commands to [C2A](https://github.com/arkedge/c2a-core), a framework for the flight
 software of satellites, on an emulated NUCLEO-H753ZI. C2A counts them (`CMD: GS`) and returns telemetry:
 
-![C2A DevTools beside mimop: two commands are sent, the counter of C2A in the terminal goes up, and the telemetry values appear in DevTools](assets/demo/c2a.gif)
+![C2A DevTools beside mimop: two commands are sent, the counter of C2A in the terminal goes up, and the telemetry values appear in DevTools](https://raw.githubusercontent.com/sksat/mimop/main/assets/demo/c2a.gif)
 
 The F Prime ground system (GDS) sends a command to F Prime on an emulated Pico 2.
 mimop shows the bytes on its UART:
 
-![The GDS page beside mimop: a command is sent and appears in the terminal, then its events and the telemetry values appear in the GDS](assets/demo/fprime.gif)
+![The GDS page beside mimop: a command is sent and appears in the terminal, then its events and the telemetry values appear in the GDS](https://raw.githubusercontent.com/sksat/mimop/main/assets/demo/fprime.gif)
 
 [Running real-world applications](https://github.com/sksat/mimop/blob/main/docs/running-applications.md) explains how to
 build and run applications for Zephyr, F Prime, C2A and Hubris.
@@ -226,7 +228,7 @@ buttons and pins of the board and the components connected to it, and watch the 
 the registers and the memory. It supports the same boards as the CLI. The emulator runs in
 the page as WebAssembly, and the firmware you open is not uploaded anywhere.
 
-![A Pico with a display and two joysticks wired to it runs a game picked from a menu](assets/demo/browser.gif)
+![A Pico with a display and two joysticks wired to it runs a game picked from a menu](https://raw.githubusercontent.com/sksat/mimop/main/assets/demo/browser.gif)
 
 - **Project.** Choose a game console or another project under **Sample projects**.
 - **Firmware.** Open your own ELF, or pick a sample. The samples include Embassy,
@@ -286,7 +288,7 @@ UF2, Intel HEX or a raw binary (the STM32 boards take ELF only).
 
 The Zephyr shell in a serial terminal:
 
-![picocom connects to the emulated UART, and the Zephyr shell answers commands](assets/demo/zephyr-shell.gif)
+![picocom connects to the emulated UART, and the Zephyr shell answers commands](https://raw.githubusercontent.com/sksat/mimop/main/assets/demo/zephyr-shell.gif)
 
 ## Connecting a debugger
 
@@ -309,7 +311,7 @@ mimop run fw.elf --board nucleo-h743zi2 --probe-port 2345
 probe-rs run --probe 20b7:9db1:tcp:127.0.0.1:2345 --chip STM32H743ZITx fw.elf
 ```
 
-![probe-rs erases and programs the emulated board, then prints the defmt log of the firmware](assets/demo/probe-rs.gif)
+![probe-rs erases and programs the emulated board, then prints the defmt log of the firmware](https://raw.githubusercontent.com/sksat/mimop/main/assets/demo/probe-rs.gif)
 
 [Inspect and debug](https://github.com/sksat/mimop/blob/main/docs/debugging.md) covers the chip name of each board, watchpoints,
 humility, coverage and profiles.
@@ -380,14 +382,18 @@ mimop run fw.elf --scenario press.ts --vcd out.vcd --vcd-signals 'gpio2,gpio25,u
 gtkwave out.vcd
 ```
 
-![GTKWave shows gpio2 and gpio25 rising after the first UART line, and a second line after that](assets/demo/waveform.png)
+![GTKWave shows gpio2 and gpio25 rising after the first UART line, and a second line after that](https://raw.githubusercontent.com/sksat/mimop/main/assets/demo/waveform.png)
 
 `ready` ends at about 0.5 ms on `uart0_tx`. The button on `gpio2` and the LED on `gpio25`
 then rise, and `pressed` follows.
 
 ## Using mimop as a Rust library
 
-Add `mimop` and the crate for your board to your program. For a Raspberry Pi Pico, use `mimop-pico`.
+Add `mimop` and the crate for your board to your program. For a Raspberry Pi Pico:
+
+```sh
+cargo add mimop mimop-pico
+```
 
 ```rust
 use mimop::{Emulator, scenario::uart};
@@ -454,6 +460,7 @@ The browser client saves and opens projects too. See
 | [MCU support](https://github.com/sksat/mimop/blob/main/docs/mcu.md) | Limits of each MCU and peripheral |
 | [Contributing](https://github.com/sksat/mimop/blob/main/CONTRIBUTING.md) | Development principles, setup, the checks CI runs, pull requests |
 | [DESIGN.md](https://github.com/sksat/mimop/blob/main/DESIGN.md) | Architecture and specifications, in Japanese |
+| [@sksat/mimop-component-view](https://www.npmjs.com/package/@sksat/mimop-component-view) | React components that draw the boards and the components wired to them |
 
 Report security issues as described in
 [SECURITY.md](https://github.com/sksat/mimop/blob/main/SECURITY.md).
@@ -462,4 +469,20 @@ Report security issues as described in
 
 [Mozilla Public License 2.0](https://github.com/sksat/mimop/blob/main/LICENSE).
 [THIRD_PARTY_NOTICES.md](https://github.com/sksat/mimop/blob/main/THIRD_PARTY_NOTICES.md)
-lists the third-party licenses.
+lists the third-party licenses. A prebuilt binary prints those of the software in it with
+`mimop --license-notice`.
+
+[connecting-spi-and-i2c-components]: https://github.com/sksat/mimop/blob/main/docs/connecting.md#spi-and-i2c-components
+[debugging-probe-rs-and-humility]: https://github.com/sksat/mimop/blob/main/docs/debugging.md#probe-rs-and-humility
+[mcu-adc-and-dac]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#adc-and-dac
+[mcu-atmega328p]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#atmega328p
+[mcu-avr-sleep]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#avr-sleep
+[mcu-ch32x035]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#ch32x035
+[mcu-dma-and-pio]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#dma-and-pio
+[mcu-dma-memory-and-other-peripherals]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#dma-memory-and-other-peripherals
+[mcu-flash-on-the-stm32]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#flash-on-the-stm32
+[mcu-nrf52840]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#nrf52840
+[mcu-rp2350-risc-v]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#rp2350-risc-v
+[mcu-serial-interfaces]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#serial-interfaces
+[mcu-sleep-modes]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#sleep-modes
+[mcu-uart-spi-and-i2c]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#uart-spi-and-i2c

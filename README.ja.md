@@ -27,18 +27,20 @@ CPU だけでなく、チップのペリフェラルと、ボード上の LED �
 
 ## Quick start
 
-`cargo install mimop-cli` でコマンド `mimop` をインストールします。対応環境では `cargo binstall mimop-cli` でビルド済みのバイナリを入手できます。配布バイナリの第三者ライセンスは `mimop --license-notice` で読めます。
+コマンド `mimop` をインストールします。Rust 1.101 以降が必要です。
 
-ソースからビルドして次のサンプルを実行するには Rust 1.101 以降が必要です。
+```sh
+cargo install mimop-cli
+```
+
+Linux、macOS (Apple silicon)、Windows にはビルド済みのバイナリもあります。`cargo binstall mimop-cli` を使うか、[Releases](https://github.com/sksat/mimop/releases) からダウンロードします。
+
+次に、Raspberry Pi Pico 用の小さなファームウェアをビルドして実行します。
 
 ```sh
 git clone https://github.com/sksat/mimop
-cd mimop
-cargo install --path cli --locked
-
-# Raspberry Pi Pico 用のサンプルをビルドして実行する
+cd mimop/examples/rp2040-rtt-hello
 rustup target add thumbv6m-none-eabi
-cd examples/rp2040-rtt-hello
 cargo build --release
 mimop run target/thumbv6m-none-eabi/release/rp2040-rtt-hello --rtt --timeout 200ms
 ```
@@ -350,7 +352,12 @@ gtkwave out.vcd
 
 ## Rust ライブラリとしての利用
 
-`mimop` と、使うボードの crate を依存関係に追加します。Raspberry Pi Pico の場合は `mimop-pico` です。
+`mimop` と、使うボードの crate を依存関係に追加します。Raspberry Pi Pico の場合は次のとおりです。
+
+```sh
+cargo add mimop mimop-pico
+```
+
 テストに組み込む例を示します。
 
 ```rust
@@ -417,6 +424,7 @@ mimop run my-project
 | [MCU support](docs/mcu.md) | MCU とペリフェラルごとの制限 |
 | [Contributing](CONTRIBUTING.md) | 開発方針、開発環境、CI と同じ検査の実行方法、pull request の出し方 |
 | [DESIGN.md](DESIGN.md) | アーキテクチャと仕様 |
+| [@sksat/mimop-component-view](https://www.npmjs.com/package/@sksat/mimop-component-view) | ボードと部品を描画する React コンポーネント |
 
 脆弱性の報告方法は [SECURITY.md](SECURITY.md) を参照してください。
 
@@ -424,3 +432,4 @@ mimop run my-project
 
 [Mozilla Public License 2.0](LICENSE) です。
 サードパーティのライセンスは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) を参照してください。
+ビルド済みのバイナリに含まれるソフトウェアのライセンスは、`mimop --license-notice` で表示できます。
