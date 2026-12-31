@@ -232,3 +232,11 @@ fn lcd() {
     }
     panic!("no LCD traffic");
 }
+
+#[test]
+fn adc() {
+    let Some(mut s) = firmware("adc") else { return };
+    s.set_adc_mv(0, 1650).unwrap();
+    s.run_until(200000).unwrap();
+    assert_eq!(s.peek(0x20003000, 2), Some(2048));
+}

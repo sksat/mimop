@@ -86,3 +86,7 @@ path = "../../../../third_party/ch32-hal/examples/ch32x035/src/bin/spi-lcd-st773
 [[bin]]
 name = "hardware_i2c"
 path = "hardware_i2c.rs"
+
+[[bin]]
+name = "adc"
+path = "adc.rs"

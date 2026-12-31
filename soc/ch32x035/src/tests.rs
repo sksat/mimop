@@ -616,3 +616,20 @@ fn spi_dma_loopback() {
     b.schedule(&mut s.hart.pfic).unwrap();
     assert_eq!(b.ram[1], 0x5a);
 }
+
+#[test]
+fn battery_divider() {
+    let mut s = System::g8u6();
+    s.set_adc_mv(10, 4000).unwrap();
+    for (high, expected) in [(false, 0), (true, 2482)] {
+        s.drive_pad(PortId::B, 9, if high { Drive::High } else { Drive::Low })
+            .unwrap();
+        for (a, v) in [(0x40021018, 512), (0x40012434, 10), (0x40012408, 0x5e0001)] {
+            s.bus.access(a, 4, Some(v)).unwrap();
+        }
+        s.bus.schedule(&mut s.hart.pfic).unwrap();
+        assert_eq!(s.bus.due, 68);
+        s.bus.adc.event(68);
+        assert_eq!(s.bus.access(0x4001244c, 4, None).unwrap(), expected);
+    }
+}

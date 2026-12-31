@@ -71,6 +71,7 @@ impl System {
         self.bus.fallback.pc = self.hart.pc;
         if self.bus.cycles >= self.bus.due {
             self.bus.sync();
+            self.bus.adc.event(self.bus.cycles);
             self.bus.buses.events(self.bus.cycles);
             self.bus.serial_events()?;
             self.bus.schedule(&mut self.hart.pfic)?
@@ -166,5 +167,16 @@ impl System {
     /// Direct transaction-level connection to I2C1.
     pub fn i2c1(&mut self) -> &mut mimop::components::i2c_target::I2cPort {
         &mut self.bus.buses.i2c.port
+    }
+}
+impl System {
+    /// Supply millivolts to AIN0–13. XIAO AIN10 takes the undivided battery voltage.
+    pub fn set_adc_mv(&mut self, channel: u8, mv: u32) -> Result<(), String> {
+        *self
+            .bus
+            .analog
+            .get_mut(channel as usize)
+            .ok_or("invalid ADC1 channel")? = Some(mv);
+        Ok(())
     }
 }

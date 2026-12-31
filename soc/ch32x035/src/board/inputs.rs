@@ -66,6 +66,16 @@ impl<W: Wiring> Board<W> {
 }
 
 impl<W: Wiring> BoardInput for Board<W> {
+    fn set_adc_voltage(&mut self, channel: u8, volts: f64) -> Result<(), InputError> {
+        if !(0.0..=6.6).contains(&volts) || channel >= 14 || 0x37ef & (1 << channel) == 0 {
+            return Err(InputError::Unsupported(format!(
+                "ADC1 channel {channel} voltage {volts}"
+            )));
+        }
+        self.soc
+            .set_adc_mv(channel, (volts * 1000.).round() as u32)
+            .map_err(InputError::Unsupported)
+    }
     fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
         if index == 0 {
             self.io.console.baud = baud.and_then(std::num::NonZeroU32::new)
@@ -100,6 +110,7 @@ impl<W: Wiring> BoardInput for Board<W> {
         InputCapabilities {
             buttons: vec!["R".into(), "B".into()],
             gpio_drive_mask: MASK,
+            adc_channels: 0x37ef,
             paced_uart_ports: 1,
             ..Default::default()
         }
@@ -135,6 +146,9 @@ impl<W: Wiring> BoardInput for Board<W> {
 }
 
 impl<W: Wiring> BoardSignals for Board<W> {
+    fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
+        self.soc.bus.analog.get(channel as usize).copied().flatten()
+    }
     fn drain_uart_tx(&mut self, index: u8) -> Vec<u8> {
         if index == 0 {
             std::mem::take(&mut self.io.console.output)

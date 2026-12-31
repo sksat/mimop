@@ -45,7 +45,10 @@ impl Fabric {
         let reg = match a {
             CTLR if w.is_none() || v == CTLR_RESET => return Ok(CTLR_RESET),
             CFGR0 if v & !HPRE == 0 => &mut self.cfgr,
-            APB2PRSTR if v & !(GPIO_GATES | AFIOEN | USART1EN | SPI | TIM1EN) == 0 => {
+            APB2PRSTR if v & !(GPIO_GATES | AFIOEN | USART1EN | ADC | SPI | TIM1EN) == 0 => {
+                if v & ADC != 0 {
+                    self.adc = Default::default();
+                }
                 if v & SPI != 0 {
                     self.buses.reset_spi();
                 }
@@ -85,7 +88,7 @@ impl Fabric {
                 &mut self.rst1
             }
             AHBPCENR if v & !(AHB_RESET | DMA1EN) == 0 => &mut self.ahb,
-            APB2PCENR if v & !(GPIO_GATES | AFIOEN | USART1EN | SPI | TIM1EN) == 0 => {
+            APB2PCENR if v & !(GPIO_GATES | AFIOEN | USART1EN | ADC | SPI | TIM1EN) == 0 => {
                 &mut self.apb2
             }
             APB1PCENR if v & !(TIM2EN | I2C | TIM3EN | SERIAL_APB1) == 0 => &mut self.apb1,
@@ -126,6 +129,6 @@ impl Fabric {
             && self.afio_ctl == AFIO_RESET
             && self.ahb & !(AHB_RESET | DMA1EN) == 0
             && (self.rst1 | self.apb1) & !(TIM2EN | I2C | TIM3EN | SERIAL_APB1) == 0
-            && (self.rst2 | self.apb2) & !(GPIO_GATES | AFIOEN | USART1EN | SPI | TIM1EN) == 0
+            && (self.rst2 | self.apb2) & !(GPIO_GATES | AFIOEN | USART1EN | ADC | SPI | TIM1EN) == 0
     }
 }
