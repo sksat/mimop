@@ -781,7 +781,7 @@ because the bootloader and UF2 files are not supported.
 | SAADC | 🟡 | Resistor modes. Oversampling and the sample timer work with one channel |
 | PWM0–3 | 🟡 | Changes of `MODE` and `PRESCALER` while running |
 | Flash writing (NVMC) | 🟡 | Cache controls, writes during an erase |
-| Watchdog | 🟡 | Halt in the debugger |
+| Watchdog | ✅ | |
 | RNG | ✅ | |
 | TEMP | 🟡 | Always 25 °C |
 | USBD, CDC ACM with EasyDMA | 🟡 | Isochronous transfers, remote wakeup, low power mode |

@@ -611,6 +611,26 @@ mod target_replay {
     }
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(8))]
+        // PS v1.1 §§6.36.2, 6.36.4.9.
+        #[test]
+        fn watchdog_replay(cut in 2..200u64, delay in 1..300u64, run_halted in any::<bool>()){
+            use mimop::debug::DebugTarget;
+            let mut a=Board::<TestBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.load_flash(0,&[0x30,0xbf,0xfe,0xe7]);
+            for (o,v) in [(0x504,15),(0x50c,u32::from(run_halted)<<3),(0,1)]{
+                bus.write32(&(),0x40010000+o,v).unwrap();
+            }
+            a.run_until(Tick(cut));
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            for board in [&mut a,&mut b]{board.system.halt(0);}
+            let end=Tick(cut+delay);
+            while a.current_tick()<end {assert!(a.step_one())}
+            b.run_until(end);
+            prop_assert!(save(&a)==save(&b));
+        }
         // PS v1.1 §§4.2.1, 5.3.3, 5.3.5, 6.10.2.
         #[test]
         fn off_replay(ticks in 5..500u64, small in 0..16usize, large in 0..6usize) {

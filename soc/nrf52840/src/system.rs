@@ -101,6 +101,16 @@ impl System {
         )
     }
     pub fn run(&mut self, end: Tick, mut observe: impl FnMut(&Self)) {
+        if self.debug.halted() {
+            self.bus.watchdog_halt(true);
+            while self.tick < end && self.halt.is_none() {
+                self.tick = self.bus.next_event().unwrap_or(end).min(end);
+                self.sync_mode(true);
+                observe(self);
+            }
+            self.bus.watchdog_halt(false);
+            return;
+        }
         while self.tick < end && self.halt.is_none() {
             if let Err(reason) = self.batch::<false>(end) {
                 self.halt = Some(reason)
@@ -214,6 +224,7 @@ impl System {
             None => {}
         }
         if self.sleep.kind.is_some() {
+            self.bus.set_now(self.tick);
             self.bus.watchdog_sleep(true);
         }
         Ok(())

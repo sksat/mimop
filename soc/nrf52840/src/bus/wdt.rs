@@ -84,11 +84,17 @@ impl Watchdog {
 }
 impl Bus {
     pub fn watchdog_sleep(&mut self, sleep: bool) {
+        self.watchdog_pause(sleep, 1)
+    }
+    pub fn watchdog_halt(&mut self, halted: bool) {
+        self.watchdog_pause(halted, 8)
+    }
+    fn watchdog_pause(&mut self, pause: bool, run_bit: u32) {
         let dog = &mut self.wdt;
-        if dog.config & 1 != 0 || dog.expired {
+        if dog.config & run_bit != 0 || dog.expired {
             return;
         }
-        if sleep {
+        if pause {
             if let Some(d) = dog.signal.due.take() {
                 dog.remaining = Some(d - self.now);
                 self.schedule()

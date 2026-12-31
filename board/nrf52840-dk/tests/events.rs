@@ -99,3 +99,20 @@ fn system_off_button() {
     b.set_button("B1", true).unwrap();
     led(&mut b, 300_000, true);
 }
+
+// PS v1.1 §6.36.2.
+#[test]
+fn watchdog_sleep_then_debug_halt() {
+    use mimop::{bus::BusAccessor, debug::DebugTarget};
+    let Some(mut b) = boot("firmware-hal", "watchdog-pause") else {
+        return;
+    };
+    b.run_until(Tick(100_000));
+    assert!(!b.is_halted(), "{}", b.debug_summary());
+    let s = b.soc_mut();
+    assert_eq!(s.bus.read32(&(), 0x40000400).unwrap(), 0);
+    assert_eq!(s.bus.read32(&(), 0x40010400).unwrap(), 1);
+    s.halt(0);
+    b.run_until(Tick(140_000));
+    assert_eq!(b.soc_mut().bus.read32(&(), 0x40000400).unwrap(), 2);
+}

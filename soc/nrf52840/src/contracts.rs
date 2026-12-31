@@ -683,3 +683,26 @@ fn retained_reset_sources_and_pending_detect() {
     assert_eq!(b.read32(&(), c + 0x400).unwrap(), 0x50001);
     assert!(b.write32(&(), c + 0x908, 1).is_err());
 }
+
+// PS v1.1 §§6.36.2, 6.36.4.9. The register reset value selects HALT=Pause.
+#[test]
+fn halted_watchdog_preserves_the_remaining_period() {
+    use crate::System;
+    use mimop::debug::DebugTarget;
+    use mimop_cortex_m::v7m::elf::ElfTarget;
+    for config in [0, 1, 8, 9] {
+        let mut s = System::default();
+        s.bus.load_flash(0, &[0xfe, 0xe7]);
+        writes(&mut s.bus, WDT, &[(0x504, 15), (0x50c, config), (0, 1)]);
+        s.run(Tick(100), |_| {});
+        s.halt(0);
+        s.run(Tick(40_100), |_| {});
+        assert_eq!(s.executed, 100);
+        if config & 8 == 0 {
+            assert_eq!(s.bus.next_event(), Some(Tick(71_250)));
+            s.resume(0);
+            s.run_until_stop(Tick(71_250));
+        }
+        assert_eq!(s.bus.read32(&(), 0x40000400).unwrap(), 2);
+    }
+}
