@@ -25,8 +25,10 @@ impl Stm32l476Bus {
             _ => return Err("unsupported STM32L476 low-power mode Shutdown"),
         };
         self.sync(self.now);
+        self.sync_rtc();
         self.rcc.stop_sai();
         self.power = PowerState::Stop { mode };
+        self.bind_rtc();
         self.sync_watchdogs(self.now);
         self.refresh_serial();
         self.deadline.set(None);
@@ -34,9 +36,13 @@ impl Stm32l476Bus {
     }
     pub(crate) fn wake(&mut self) {
         let stopped = self.power.stopped();
+        if stopped {
+            self.sync_rtc();
+        }
         self.power = PowerState::Run;
         if stopped {
             self.rcc.wake();
+            self.bind_rtc();
             self.sync_watchdogs(self.now);
             self.dirty.rcc = true;
             self.refresh_serial();
@@ -89,6 +95,7 @@ impl Stm32l476Bus {
             .filter(|u| self.listening(u.id()))
             .filter_map(Usart::next_event)
             .chain(self.iwdg.deadline().map(Tick))
+            .chain(self.rtc.clock.next)
             .chain(self.rcc.stop_deadline())
             .min()
     }
@@ -116,7 +123,13 @@ impl Stm32l476Bus {
             }
         }
         self.now = now;
+        if crystal_ready || self.rtc.clock.next.is_some_and(|t| t <= now) {
+            self.sync_rtc();
+        }
         self.rcc.skip_stop(now);
+        if crystal_ready {
+            self.bind_rtc();
+        }
         self.sync_watchdogs(now);
         if crystal_ready {
             self.refresh_serial();

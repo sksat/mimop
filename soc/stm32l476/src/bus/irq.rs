@@ -56,7 +56,7 @@ impl Stm32l476Bus {
             nvic.set_line(67, self.usb_enabled() && self.usb.device.irq());
         }
         if dirty.exti {
-            for irq in crate::nvic::irq::EXTI_GPIO {
+            for irq in crate::nvic::irq::EXTI_GPIO.into_iter().chain([2, 3, 41]) {
                 nvic.set_line(irq, self.exti_irq(irq));
             }
         }

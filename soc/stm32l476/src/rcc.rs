@@ -324,11 +324,12 @@ impl Rcc {
         self.due
             .iter()
             .zip(SOURCES)
-            .find_map(|(&due, (off, _, _))| due.filter(|_| off == BDCR))
+            .filter_map(|(&due, (off, _, _))| due.filter(|_| matches!(off, BDCR | CSR)))
+            .min()
     }
     pub(crate) fn skip_stop(&mut self, now: Tick) {
         for (due, (off, _, _)) in self.due.iter_mut().zip(SOURCES) {
-            if off != BDCR
+            if !matches!(off, BDCR | CSR)
                 && let Some(t) = due
             {
                 t.0 = t.0.saturating_add(now.0 - self.now.0);
@@ -399,6 +400,13 @@ impl Rcc {
         }
         let old = self.read(off);
         let mut next = merge(old, value, lanes, writable(off));
+        if off == BDCR {
+            if next & 65536 != 0 {
+                next = 65536;
+            } else if old & 0x300 != 0 {
+                next = next & !0x300 | old & 0x300;
+            }
+        }
         let cfg = self.read(PLLCFGR);
         let active = field(self.read(CFGR), SWS);
         match off {

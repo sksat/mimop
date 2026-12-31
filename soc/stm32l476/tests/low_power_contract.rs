@@ -110,6 +110,7 @@ fn lpuart_lse_9600_stop2_direct_line() {
     for (wus, imr, due) in [(2, 1 << 31, 200), (3, 1 << 31, 4367), (3, 0, 4367)] {
         let mut s = deep(0xbf30, 2);
         s.bus_mut().load_flash(0x1a0, &[0xfe, 0xe7]);
+        s.cpu_write32(PWR_BASE, 0x302).unwrap();
         s.cpu_write32(RCC_BASE + 0x90, 1).unwrap();
         s.run_until(Tick(100));
         s.bus_mut().load_flash(0x1a0, &[0x30, 0xbf]);
@@ -240,6 +241,7 @@ fn final_exception_return_enters_stop() {
 fn lse_startup_can_finish_in_stop() {
     let mut s = deep(0xbf30, 2);
     for (a, v) in [
+        (PWR_BASE, 0x302),
         (RCC_BASE + 0x90, 1),
         (EXTI_BASE, 1 << 31),
         (0xe000e108, 1 << 6),

@@ -30,6 +30,8 @@ fn lse_frame_and_queued_rx_survive_restore() {
     use mimop::state::SaveState;
     use mimop_stm32l476::gpio::PortId;
     let mut s = common::program(&[0xe7fe]);
+    s.cpu_write32(RCC_BASE + 0x58, 1 << 28).unwrap();
+    s.cpu_write32(PWR_BASE, 0x300).unwrap();
     s.cpu_write32(RCC_BASE + 0x90, 1).unwrap();
     s.run_until(Tick(100));
     s.cpu_write32(RCC_BASE + 0x4c, 4).unwrap();

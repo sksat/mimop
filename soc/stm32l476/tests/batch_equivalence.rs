@@ -48,6 +48,8 @@ fn poll_and_sleep_fast_forward_respect_deadlines() {
     // LDR, LSLS, BPL polling LSERDY before WFI.
     let mut s = common::program(&[0x6801, 0x0789, 0xd5fc, 0xbf30, 0xe7fe]);
     s.cpu_mut().r[0] = RCC_BASE + 0x90;
+    s.cpu_write32(RCC_BASE + 0x58, 1 << 28).unwrap();
+    s.cpu_write32(PWR_BASE, 0x300).unwrap();
     s.cpu_write32(RCC_BASE + 0x90, 1).unwrap();
     s.cpu_write32(0xe000e014, 250).unwrap();
     s.cpu_write32(0xe000e010, 7).unwrap();

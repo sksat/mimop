@@ -21,6 +21,7 @@ enum Target {
     Pwr,
     Acr,
     FlashIf,
+    Rtc,
     Crc,
     Iwdg,
     Wwdg,
@@ -52,6 +53,7 @@ impl Stm32l476Bus {
         let off = a & 0x3fc;
         Some(match a & !1023 {
             m::WWDG_BASE if off <= 8 => Target::Wwdg,
+            m::RTC_BASE => Target::Rtc,
             m::CRC_BASE => Target::Crc,
             m::IWDG_BASE if off <= 16 => Target::Iwdg,
             m::ADC1_BASE => Target::Adc,
@@ -91,6 +93,7 @@ impl Stm32l476Bus {
     }
     fn enabled(&self, t: Target) -> bool {
         match t {
+            Target::Rtc => self.rcc.read(APB1ENR1) & 1024 != 0,
             Target::Usb(_) => self.usb_enabled(),
             Target::Spi(id) => self.clocked(id.gate()),
             Target::I2c(id) => self.clocked(id.gate()),
@@ -179,6 +182,7 @@ impl Stm32l476Bus {
             Target::Spi(id) => self.access_spi(id, off, lanes, None),
             Target::I2c(id) => self.access_i2c(id, off, lanes, None),
             Target::Dma(d) => self.read_dma(d, off),
+            Target::Rtc => self.rtc_access(address, lanes, None),
             Target::Crc => {
                 if self.rcc.gate(AHB1ENR, 12) {
                     self.crc
@@ -281,6 +285,9 @@ impl Stm32l476Bus {
             }
             Target::Tim(id) => self.write_timer(id, off, v, lanes),
             Target::Dma(d) => self.write_dma(d, off, v, lanes),
+            Target::Rtc => {
+                self.rtc_access(address, lanes, Some(v));
+            }
             Target::Crc => {
                 if self.rcc.gate(AHB1ENR, 12)
                     && let Err(reason) =

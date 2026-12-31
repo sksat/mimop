@@ -5,6 +5,7 @@ use irq::Dirty;
 use mimop_stm32_common::boundary::{Deadlines, earliest, sample_lines};
 use timers::{TimerCache, TimerSet};
 mod power;
+mod rtc;
 mod serial;
 mod spi_i2c;
 mod timers;
@@ -47,6 +48,7 @@ pub struct Stm32l476Bus {
     debug_hold: bool,
     #[serde(skip)]
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
+    rtc: Box<mimop_stm32_common::ip::rtc_clock::Domain>,
     crc: mimop_stm32_common::ip::crc::Crc,
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     usb: Box<Link<Device>>,
@@ -122,6 +124,9 @@ impl Drop for GpioMut<'_> {
         }
         self.bus.route_timers();
         self.bus.serial_flow(false);
+        if self.bus.rtc.rtc.watching_pins() {
+            self.bus.sample_rtc();
+        }
     }
 }
 fn gpio_mux(port: &GpioPort) -> [u32; 3] {
@@ -177,6 +182,7 @@ impl Stm32l476Bus {
             now: Tick(0),
             debug_hold: false,
             last_watchdog_reset: None,
+            rtc: Default::default(),
             crc: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::L4),
             usb: Box::new(Link::new(Device::new(Instance::L476Fs), false)),
@@ -237,6 +243,10 @@ impl Stm32l476Bus {
         }
         bus.sample_exti(true);
         bus.sync(now);
+        self.rtc.advance(now, !self.power.stopped());
+        bus.rtc = std::mem::take(&mut self.rtc);
+        bus.rtc.rtc.system_reset();
+        bus.bind_rtc();
         for (u, old) in bus.usart.iter_mut().zip(&mut self.usart) {
             u.inherit_wire_input(old);
         }
@@ -315,6 +325,7 @@ impl Stm32l476Bus {
             .rcc
             .next_event()
             .into_iter()
+            .chain(self.rtc.clock.next)
             .chain(self.programmer.deadline())
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.usb.due)
@@ -373,7 +384,13 @@ impl Stm32l476Bus {
             }
             let clocks = self.clocks();
             let clock_event = self.rcc.next_event() == Some(t);
+            if clock_event || self.rtc.clock.next == Some(t) {
+                self.sync_rtc();
+            }
             self.rcc.sync(t);
+            if clock_event {
+                self.bind_rtc();
+            }
             self.sync_watchdogs(t);
             self.pwr.sync(t);
             if self.usart_events.next() == Some(t) {
@@ -558,7 +575,18 @@ impl Stm32l476Bus {
             self.dirty.dma = 3;
         }
         let adc_enabled = self.adc_enabled();
+        if off == BDCR && self.pwr.read(0) & 256 == 0 {
+            return;
+        }
+        self.sync_rtc();
         self.rcc.write(off, v, lanes);
+        if off == BDCR && self.rcc.read(BDCR) & 65536 != 0 {
+            let old = self.rtc_lines();
+            self.rtc = Default::default();
+            self.rtc.advance(self.now, true);
+            self.update_rtc(old);
+        }
+        self.bind_rtc();
         self.sync_watchdogs(self.now);
         if let Some(reason) = self.rcc.take_error() {
             self.attention.set_unsupported(reason.into());
@@ -641,7 +669,10 @@ impl Stm32l476Bus {
 impl RestoreState for Stm32l476Bus {
     fn validate_restored(&self) -> Result<(), StateError> {
         self.usb.host.validate_restored()?;
-        if !self.usb.device.valid_for(Instance::L476Fs) {
+        if !self.rtc.clock.valid(self.now)
+            || !self.rtc.rtc.valid()
+            || !self.usb.device.valid_for(Instance::L476Fs)
+        {
             return Err(StateError::InvalidState("OTG_FS".into()));
         }
         self.validate_links()?;
@@ -688,6 +719,7 @@ impl RestoreState for Stm32l476Bus {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
+        self.rtc.schedule(!self.power.stopped());
         self.invalidate_lines();
         self.deadline.set(None);
         for t in &mut self.tim {

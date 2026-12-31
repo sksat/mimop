@@ -86,6 +86,11 @@ impl Exti {
             _ => *self.word(off) = merge(self.read(off), value, lanes, mask),
         }
     }
+    pub(crate) fn rtc(&mut self, old: u32, new: u32) {
+        let edges = (!old & new & self.read(RTSR1)) | (old & !new & self.read(FTSR1));
+        *self.word(PR1) |= edges;
+        self.event |= edges & self.read(EMR1) != 0;
+    }
     pub(crate) fn line11(&self) -> bool {
         self.previous & 2048 != 0
     }
@@ -103,6 +108,9 @@ impl Exti {
     }
     pub fn irq_level(&self, irq: usize) -> bool {
         let group = match irq {
+            2 => 1 << 19,
+            3 => 1 << 20,
+            41 => 1 << 18,
             6..=10 => 1 << (irq - 6),
             23 => 0x3e0,
             40 => 0xfc00,

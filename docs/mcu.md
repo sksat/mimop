@@ -35,7 +35,7 @@ clocks or power depend on the MCU:
 | MCU | Deep sleep |
 |---|---|
 | STM32 H743 / H753 | Stop and Standby |
-| STM32 L476 | Stop 0, 1 and 2, with wake-up from pins and UARTs. Standby only while the IWDG runs. No Shutdown |
+| STM32 L476 | Stop 0, 1 and 2, with wake-up from pins, UARTs and the RTC. Standby only while the IWDG runs. No Shutdown |
 | Other STM32 | Halts the emulator |
 | RP2040 | SLEEP with `SLEEP_EN` clock gates, and DORMANT. See [below](#deep-sleep-on-the-rp2040-and-rp2350) |
 | RP2350 | DORMANT on the Arm cores. No POWMAN power states |
@@ -381,10 +381,10 @@ flash or from a busy bank halts.
 | QUADSPI | · | · | · / ❌ | ❌ | 🟡 |
 | External memory (FMC) | · | · | · / ❌ | ❌ | ❌ |
 | SDIO, SDMMC | · | · | ❌ | ❌ | ❌ |
-| RTC calendar, alarms, wakeup timer, timestamps, tamper | ❌ | ❌ | 🟡 | ❌ | ✅ |
+| RTC calendar, alarms, wakeup timer, timestamps, tamper | ❌ | ❌ | 🟡 | 🟡 | ✅ |
 | RTC and calibration outputs, reference clock input | ❌ | ❌ | ❌ | ❌ | ❌ |
-| RTC backup registers | ❌ | ❌ | ✅ | ❌ | ✅ |
-| Backup register count and width | · | · | 20 × 32 | · | 32 × 32 |
+| RTC backup registers | ❌ | ❌ | ✅ | ✅ | ✅ |
+| Backup register count and width | · | · | 20 × 32 | 32 × 32 | 32 × 32 |
 | CRC unit, 32-bit words | ✅ | ✅ | ✅ | ✅ | ✅ |
 | CRC byte and halfword feeds, programmable polynomial and bit reversal | 🟡 | · | · | 🟡 | 🟡 |
 | Even CRC polynomial | ❌ | · | · | ❌ | ❌ |
