@@ -80,7 +80,8 @@ fn silicon_slave_ranges_follow_rm0383_table_1() {
     let base = 0x4001_2000;
     assert!(!silicon_map::unmodelled_slave(base + 0x3ff));
     assert!(!silicon_map::unmodelled_slave(base + 0x400));
-    for base in [0x4002_3000, 0x4002_3800, 0x4002_3c00] {
+    assert!(!silicon_map::unmodelled_slave(0x4002_33ff));
+    for base in [0x4002_3800, 0x4002_3c00] {
         assert!(silicon_map::unmodelled_slave(base + 0x3ff));
     }
 }

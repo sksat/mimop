@@ -8,6 +8,7 @@ pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
     (TimId::Three.base(), "TIM3"),
     (TimId::Four.base(), "TIM4"),
     (TimId::Five.base(), "TIM5"),
+    (0x40002800, "RTC"),
     (0x40002c00, "WWDG"),
     (0x40003000, "IWDG"),
     (0x40003400, "I2S2ext"),
@@ -32,6 +33,7 @@ pub const PERIPHERAL_BASES: &[(u32, &str)] = &[
     (0x40020c00, "GPIOD"),
     (0x40021000, "GPIOE"),
     (0x40021c00, "GPIOH"),
+    (0x40023000, "CRC"),
     (0x40023800, "RCC"),
     (0x40023c00, "FLASH"),
     (0x40026000, "DMA1"),
@@ -52,7 +54,8 @@ pub fn unmodelled_slave(address: u32) -> bool {
 pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
     if !(0x4000_0000..0x6000_0000).contains(&address)
         || (0x5000_0000..0x5001_0000).contains(&address)
-        || (0x4000_2c00..0x4000_3400).contains(&address)
+        || (0x4000_2800..0x4000_3400).contains(&address)
+        || (0x4002_3000..0x4002_3400).contains(&address)
         || (0x4001_3800..0x4001_4000).contains(&address)
         || (m::DMA1_BASE..m::DMA2_BASE + 0x400).contains(&address)
         || (m::PWR_BASE..m::PWR_BASE + m::PWR_SIZE).contains(&address)
