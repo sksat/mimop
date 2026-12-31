@@ -260,6 +260,9 @@ jobs:
           packages: binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr clang lld
       - name: Install the Cortex-M0+ target
         run: rustup target add thumbv6m-none-eabi
+      # The multicore launch firmware includes its headers.
+      - name: Initialise pico-sdk
+        run: git submodule update --init third_party/pico-sdk
       - name: Test the custom board CLI
         working-directory: examples/custom-board
         run: cargo test --locked
@@ -310,9 +313,13 @@ jobs:
   # 75-110 s, tests ~60 s. The first hosted run must confirm wall time.
   # PROPTEST_CASES=256 affects only the public-API differential tests.
   release-equivalence:
-    name: Release fast-path equivalence
+    name: Release fast-path equivalence (${{ matrix.part }})
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [RP and AVR, STM32F4 F1 G0 L4, STM32H7]
     env:
       PROPTEST_CASES: "256"
       MIMOP_REQUIRE_FIRMWARE: "1"
@@ -333,7 +340,7 @@ jobs:
           targets: thumbv6m-none-eabi,thumbv7m-none-eabi,thumbv7em-none-eabihf
       - uses: Swatinem/rust-cache@v2.9.3
         with:
-          key: release-equivalence
+          key: release-${{ matrix.part }}
           workspaces: |
             . -> target
             board/blue-pill/tests/firmware-hal -> target
@@ -372,8 +379,10 @@ jobs:
         with:
           tool: probe-rs-tools@0.32.0
       - name: Verify probe-rs flash downloads
+        if: matrix.part == 'STM32H7'
         run: cargo test --release --locked -p mimop-cli --test cli_debug -- --exact mb1364_bmp_download stm32_bmp_download
       - name: SoC equivalence suites + public-API differential (release, profile)
+        if: matrix.part == 'RP and AVR'
         run: >-
           cargo test --release --locked
           -p mimop-rp2040 -p mimop-rp2350 -p mimop-atmega328p
@@ -383,6 +392,7 @@ jobs:
           --test freertos_e2e --test freertos_smp_e2e
       # Absolute throughput depends on runner speed, so only ratios and gains gate CI.
       - name: RP2040 and RP2350 performance ratios (release)
+        if: matrix.part == 'RP and AVR'
         env:
           MIMOP_PERF_RATIO_ONLY: "1"
         run: >-
@@ -390,23 +400,29 @@ jobs:
           --features mimop-rp2040/profile,mimop-rp2350/profile
           --test perf_regression -- --nocapture
       - name: PIO step vs step_reference unit tests (release)
+        if: matrix.part == 'RP and AVR'
         # `mimop/profile` matches the SoC tests for mimop, but a
         # one-package build still unifies dependency features differently,
         # so a few deps rebuild (~15 s locally); acceptable for this step.
         run: cargo test --release --locked -p mimop-rp-common --features mimop/profile --lib pio
       - name: STM32F103 and Blue Pill equivalence and E2E (release)
+        if: matrix.part == 'STM32F4 F1 G0 L4'
         run: cargo test --release --locked -p mimop-stm32f103 -p mimop-blue-pill --test cpu_slice --test batch_equivalence --test board_e2e --test hal_examples --test embassy_examples
       - name: STM32F411 and Nucleo-F411RE equivalence and E2E (release)
+        if: matrix.part == 'STM32F4 F1 G0 L4'
         run: cargo test --release --locked -p mimop-stm32f4 -p mimop-nucleo-f411re --test cpu_slice --test board_e2e --test api_differential --test hal_examples --test embassy_examples
       - name: STM32F446 and Nucleo-F446RE equivalence and E2E (release)
+        if: matrix.part == 'STM32F4 F1 G0 L4'
         run: |
           cargo test --release --locked -p mimop-stm32f4 --test f446_batch_equivalence --test f446_state_restore
           cargo test --release --locked -p mimop-nucleo-f446re --test board_e2e --test hal_examples --test freertos_e2e
       - name: STM32G071 and Nucleo-G071RB equivalence and E2E (release)
+        if: matrix.part == 'STM32F4 F1 G0 L4'
         run: |
           cargo test --release --locked -p mimop-stm32g071 --test batch_equivalence
           cargo test --release --locked -p mimop-nucleo-g071rb --test board_e2e --test hal_examples --test embassy_examples --test freertos_e2e
       - name: STM32H743 and STM32H753 MB1364 equivalence and E2E (release)
+        if: matrix.part == 'STM32H7'
         run: |
           cargo test --release --locked -p mimop-stm32h743 --test batch_equivalence --test state_restore
           cargo test --release --locked -p mimop-nucleo-h743zi2 --test cube_adc --test cube_rtc --test cube_uart --test board_e2e --test hal_examples --test embassy_examples --test fp64_loop --test freertos_e2e --test eth_firmware
@@ -415,6 +431,7 @@ jobs:
           cargo test --release --locked -p mimop-cli --test cli_ethernet
 
       - name: STM32L476 and Nucleo-L476RG equivalence and E2E (release)
+        if: matrix.part == 'STM32F4 F1 G0 L4'
         run: |
           cargo test --release --locked -p mimop-stm32l476 --test batch_equivalence --test low_power_contract --test dma_contract --test adc_contract
           cargo test --release --locked -p mimop-nucleo-l476rg --test board_e2e --test state_restore --test hal_examples --test embassy_examples --test freertos_e2e
@@ -539,40 +556,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-          targets: wasm32-unknown-unknown,thumbv7em-none-eabihf
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2.9.3
-        with:
-          workspaces: |
-            . -> target
-            board/nucleo-h743zi2/tests/firmware-embassy-eth -> target
       - uses: taiki-e/install-action@v2.91.13
         with:
           tool: wasm-pack@0.15.2
       - run: clang --version
       - run: ./web/bindings/build-wasm.sh
-      - uses: pnpm/action-setup@v6.1.1
-        with:
-          version: 12.31.0
-      - uses: actions/setup-node@v7.2.0
-        with:
-          node-version-file: web/package.json
-      - uses: ./.github/actions/apt-install
-        with:
-          packages: binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr clang
-      # Equivalence runs offline, so fetch the firmware dependencies and build the CLI here.
-      - run: cargo fetch --locked
-        working-directory: board/nucleo-h743zi2/tests/firmware-embassy-eth
       # Each embassy-net run takes ~312 s in plain dev, ~23 s at opt-level 1
       # and ~13 s in release. The optimized dev build takes ~85 s and avoids thin LTO.
       - name: Build mimop CLI (dev) for scenario-equivalence
         run: cargo build --locked -p mimop-cli
         env:
           CARGO_PROFILE_DEV_OPT_LEVEL: "1"
-      - run: pnpm test:scenario-equivalence
-        env:
-          MIMOP_REQUIRE_FIRMWARE: "1"
-          MIMOP_BIN: ${{ github.workspace }}/target/debug/mimop
-        working-directory: web
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: wasm-pkg
@@ -580,6 +576,7 @@ jobs:
             web/bindings/pkg/
             web/bindings/pkg-node/
             web/bindings/pkg-scenario/
+            web/bindings/pkg-scenario-node/
           retention-days: 1
 
       - run: strip target/debug/mimop
@@ -589,13 +586,60 @@ jobs:
           path: target/debug/mimop
           retention-days: 1
 
+
+  # The same scenarios, run by the native CLI and by the WASM build, must report the same.
+  scenario-equivalence:
+    name: Scenario equivalence (native, WASM)
+    runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
+    needs: wasm-build
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Read rust-toolchain.toml
+        id: rust-toolchain
+        run: |
+          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          targets: thumbv7em-none-eabihf
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: board/nucleo-h743zi2/tests/firmware-embassy-eth -> target
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 12.31.0
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: web/package.json
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr clang
+      # Equivalence runs offline, so fetch the firmware dependencies here.
+      - run: cargo fetch --locked
+        working-directory: board/nucleo-h743zi2/tests/firmware-embassy-eth
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: wasm-pkg
+          path: web/bindings
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: sample-cli
+          path: target/debug
+      - run: chmod +x target/debug/mimop
+      - run: pnpm test:scenario-equivalence
+        env:
+          MIMOP_REQUIRE_FIRMWARE: "1"
+          MIMOP_BIN: ${{ github.workspace }}/target/debug/mimop
+        working-directory: web
+
   # NOTE: the pnpm version below is duplicated in the `playwright` job. Both jobs
   # run `pnpm install --frozen-lockfile` against the same web/pnpm-lock.yaml, so
   # they must stay on the same version — update them together.
   frontend:
     name: Frontend (lint, vitest, build)
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
-    needs: [wasm-build, third-party-licenses]
+    needs: [wasm-build, web-samples]
     defaults:
       run:
         working-directory: web
@@ -682,9 +726,13 @@ jobs:
           command: preview --config wrangler.staging.jsonc --name pr-${{ github.event.pull_request.number }}
 
   playwright:
-    name: Playwright E2E
+    name: Playwright E2E (${{ matrix.shard }}/2)
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
-    needs: [wasm-build, rust-examples, third-party-licenses]
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    needs: [wasm-build, rust-examples, web-samples]
     defaults:
       run:
         working-directory: web
@@ -725,11 +773,11 @@ jobs:
       - run: chmod +x ../target/mimop && node --test e2e/check-samples.mjs
         env:
           MIMOP_BIN: ../target/mimop
-      - run: pnpm test:e2e
+      - run: pnpm test:e2e --shard=${{ matrix.shard }}/2
       - uses: actions/upload-artifact@v7.0.2
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: web/test-results/
           retention-days: 7
 
@@ -773,8 +821,8 @@ jobs:
           rm -rf target/package
           df -h /
 
-  third-party-licenses:
-    name: Web samples and third-party license notices
+  web-samples:
+    name: Web samples and their license notices
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     steps:
       - uses: actions/checkout@v7.0.1
@@ -807,6 +855,41 @@ jobs:
           path: web/public/firmware
           if-no-files-found: error
           retention-days: 1
+      - name: Web notices
+        run: python3 scripts/third_party_licenses.py web --embassy-cache target/embassy-notices "$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: web-licenses
+          path: ${{ runner.temp }}/THIRD-PARTY-LICENSES.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  cli-licenses:
+    name: License notices of the CLI
+    runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Read rust-toolchain.toml
+        id: rust-toolchain
+        run: |
+          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - uses: taiki-e/install-action@v2.91.13
+        with:
+          tool: cargo-about@0.9.3
+      - uses: pnpm/action-setup@v6.1.1
+        with:
+          version: 12.31.0
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: web/package.json
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm -C web install --frozen-lockfile
+      - uses: Swatinem/rust-cache@v2.9.3
       - name: Unit tests
         run: python3 -m unittest discover -s scripts/tests
       - name: CLI notices
@@ -822,14 +905,6 @@ jobs:
           test -s "$RUNNER_TEMP/cli.txt"
           grep '^  - clap ' "$RUNNER_TEMP/cli.txt"
           grep '^react ' "$RUNNER_TEMP/cli.txt"
-      - name: Web notices
-        run: python3 scripts/third_party_licenses.py web --embassy-cache target/embassy-notices "$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt"
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: web-licenses
-          path: ${{ runner.temp }}/THIRD-PARTY-LICENSES.txt
-          if-no-files-found: error
-          retention-days: 1
 
   cargo-deny:
     name: cargo-deny (licenses, advisories, bans, sources)
@@ -860,10 +935,12 @@ jobs:
       - e2e-tock
       - icount-gate
       - wasm-build
+      - scenario-equivalence
       - frontend
       - playwright
       - publish-dry-run
-      - third-party-licenses
+      - web-samples
+      - cli-licenses
       - cargo-deny
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     permissions:
