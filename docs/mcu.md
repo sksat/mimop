@@ -696,7 +696,7 @@ CPU cycle when the divider changes.
 | Watchdogs (IWDG, WWDG) | ✅ | |
 | Sleep, Stop and Standby | 🟡 | Wake latency, voltage detection, software flash sleep and AWU counter phase across restarts |
 | Flash writing | 🟡 | Mass and 32 KiB erase, read protection transitions, option-controlled reset delay |
-| USBFS device, CDC ACM | 🟡 | Shared EP4, double buffering, isochronous transfers, remote wakeup, host mode |
+| USBFS device, CDC ACM | 🟡 | Double buffering, automatic host resume, host mode |
 
 TIM1 and TIM2 support down-counting, centre-aligned counting and repetition.
 All three timers support one-pulse mode. TIM3 follows RM §13.4.1, which reserves
@@ -732,6 +732,13 @@ conflicting examples in RM §10.2.4.
 DMA1 supports memory copies from flash or SRAM to SRAM. Source and destination
 widths are independent (8, 16 or 32 bits). Higher priority wins, then the lower
 channel number.
+
+USBFS EP4 shares EP0 DMA storage. `System::usb_isochronous` accepts individual
+full-speed IN and OUT transactions of up to 64 bytes. The caller supplies the
+transfer type, which the endpoint control register does not encode. Use
+`usb_suspend` to suspend or resume the device and `usb_wakeup_asserted` to
+observe firmware forcing K during suspend. The CDC host does not time resume
+signalling. RM tables 18-5 and 18-6 specify buffer selection for host mode only.
 
 Sleep leaves peripheral clocks running. Stop and Standby retain GPIO, registers
 and SRAM while HCLK stops. EXTI can wake the hart. IWDG and AWU continue on

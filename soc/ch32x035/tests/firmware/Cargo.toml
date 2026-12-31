@@ -162,3 +162,7 @@ path = "sector.rs"
 [[bin]]
 name = "standby"
 path = "standby.rs"
+
+[[bin]]
+name = "usb_ep4"
+path = "usb_ep4.rs"

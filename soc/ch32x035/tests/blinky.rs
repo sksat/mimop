@@ -547,3 +547,44 @@ fn standby() {
     s.run_until(2_000_000).unwrap();
     assert_eq!(s.peek(0x20003000, 4), Some(1 << 27));
 }
+
+// RM table 18-2, §§18.2.2.18–20. Isochronous packets have no ACK phase.
+#[test]
+fn usb_ep4() {
+    use mimop::usb::{Answer, Kind, Packet, Pid, Token};
+    let Some(mut s) = firmware("usb_ep4") else {
+        return;
+    };
+    s.run_until(200000).unwrap();
+    let p = Packet::new(&[42]).unwrap();
+    let t = Token {
+        address: 0,
+        ep: 4,
+        kind: Kind::Out(Pid::Data0, p),
+    };
+    assert_eq!(s.usb_isochronous(t).unwrap(), Answer::Silent);
+    let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+    let mut seed = 2222u32;
+    for _ in 0..10 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        for _ in 0..1 + seed % 131 {
+            s.step_one().unwrap();
+        }
+        r.run_until(s.now).unwrap();
+        assert_eq!(s, r);
+    }
+    assert_eq!(
+        s.usb_isochronous(Token {
+            kind: Kind::In,
+            ..t
+        })
+        .unwrap(),
+        Answer::Data(Pid::Data0, p)
+    );
+    s.usb_suspend(true).unwrap();
+    s.run_until(s.now + 512).unwrap();
+    assert!(s.usb_wakeup_asserted());
+    s.usb_suspend(false).unwrap();
+    s.run_until(s.now + 512).unwrap();
+    assert!(!s.usb_wakeup_asserted());
+}

@@ -22,6 +22,7 @@ All crates in the workspace share one version and are released together.
   CTS/RTS, break detection and mute mode.
   Flash adds sector erase, option bytes and write protection.
   Stop and Standby retain state and support EXTI and timer wakeup.
+  USBFS adds shared EP4, isochronous packets and remote wake signalling.
 
 - Debugging now covers the ATmega328P with avr-gdb, RP2350 Hazard3 and CH32X035
   with GDB, and nRF52840 with GDB, LLDB and probe-rs. RISC-V probe access is experimental.
