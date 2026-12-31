@@ -3084,10 +3084,24 @@ impl Rp2350System {
     pub(crate) fn uart_stopped(&self, index: u8) -> bool {
         index < 2 && self.is_dormant()
     }
-    pub fn is_dormant(&self) -> bool {
-        if self.periph.sysctrl.rom.powman.powered_down() {
-            return true;
+    pub fn sleep_deadline(&self) -> Option<u64> {
+        use mimop_rp_common::Dormant;
+        let p = &self.periph.sysctrl.rom.powman;
+        match self.periph.sysctrl.xosc.power {
+            Dormant::Running => None,
+            Dormant::Starting(t) => Some(t),
+            Dormant::PowerDown if p.wake() != 0 => None,
+            Dormant::PowerDown => Some(p.deadline()),
+            _ if self.periph.io_bank0.pending_pins(2) == 0
+                && self.periph.sysctrl.io_qspi.pins.bank.pending_pins(2) == 0
+                && p.read(0xec) & 2 == 0 =>
+            {
+                Some(p.deadline())
+            }
+            _ => None,
         }
+    }
+    pub fn is_dormant(&self) -> bool {
         self.periph.sysctrl.xosc.power != mimop_rp_common::Dormant::Running
     }
     #[cold]
@@ -3104,10 +3118,11 @@ impl Rp2350System {
         }
         use mimop_rp_common::Dormant;
         let now = self.current_tick.0;
-        let mut end = limit.0;
+        let mut end = limit.0.min(self.periph.sysctrl.rom.powman.deadline());
         if self.periph.sysctrl.xosc.power.waiting() {
             self.sample_gpio_irq();
             if self.periph.io_bank0.pending_pins(2) != 0
+                || self.periph.sysctrl.rom.powman.read(0xec) & 2 != 0
                 || self.periph.sysctrl.io_qspi.pins.bank.pending_pins(2) != 0
             {
                 let ready = if self.periph.sysctrl.xosc.power == Dormant::Xosc {
@@ -3150,6 +3165,10 @@ impl Rp2350System {
         self.periph.spi1.defer(n);
         self.periph.i2c_bus.defer(n);
         self.current_tick = Tick(end);
+        if end >= self.periph.sysctrl.rom.powman.deadline() {
+            self.periph.sysctrl.rom.powman.advance(end);
+            self.periph.refresh_irq_poll();
+        }
         if self.periph.sysctrl.xosc.power == Dormant::Starting(end) {
             self.periph.sysctrl.xosc.power = Dormant::Running;
         }
@@ -3157,6 +3176,13 @@ impl Rp2350System {
         n != 0
     }
     fn waiting_external(&self) -> bool {
+        let p = &self.periph.sysctrl.rom.powman;
+        if p.powered_down() {
+            return p.wake() == 0 && p.deadline() == u64::MAX;
+        }
+        if p.deadline() != u64::MAX || p.read(0xec) & 2 != 0 {
+            return false;
+        }
         self.periph.sysctrl.xosc.power.waiting()
             && self.periph.io_bank0.pending_pins(2) == 0
             && self.periph.sysctrl.io_qspi.pins.bank.pending_pins(2) == 0
@@ -7489,7 +7515,7 @@ impl<'a, L> SystemBus<'a, L> {
                 if self.periph.io_bank0.contains(addr) {
                     return Some(self.periph.read_io(addr));
                 }
-                self.check_usb_access(ctx, addr).ok()?;
+                self.check_peripheral_access(ctx, addr, false).ok()?;
                 sysctrl::read_mut(self.periph, addr, self.tick.0)
             }
         }
@@ -7732,7 +7758,7 @@ impl<'a, L> SystemBus<'a, L> {
                 if addr < bootrom::ROM_SIZE as u32 {
                     return true;
                 }
-                if self.check_usb_access(ctx, addr).is_err() {
+                if self.check_peripheral_access(ctx, addr, true).is_err() {
                     return false;
                 }
                 let handled = sysctrl::write(self.periph, addr, value, write_kind, self.tick.0);
@@ -7905,10 +7931,29 @@ impl<'a, L> SystemBus<'a, L> {
         qmi.read_alias(self.bus, address)
     }
 
-    fn check_usb_access<Ctx>(&self, ctx: &Ctx, address: u32) -> Result<(), BusError>
+    fn check_peripheral_access<Ctx>(
+        &self,
+        ctx: &Ctx,
+        address: u32,
+        write: bool,
+    ) -> Result<(), BusError>
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if address & !0x3fff == 0x40100000 {
+            let local = self.local.core(ctx);
+            let rom = &self.periph.sysctrl.rom;
+            if let Some(privileged) = local.arm_privileged {
+                let ns = local.core_id == 1 && rom.accessctrl.read(4) & 2 != 0;
+                let required = 1 << (4 + local.core_id)
+                    | ((if privileged { 8 } else { 12 }) >> if ns { 2 } else { 0 });
+                if rom.accessctrl.read(0xb0) & required != required
+                    || ns && !rom.powman.ns_allowed(address, write)
+                {
+                    return Err(BusError::AccessViolation { address });
+                }
+            }
+        }
         if sysctrl::usb_address(address) {
             let local = self.local.core(ctx);
             if let Some(privileged) = local.arm_privileged
@@ -7929,7 +7974,10 @@ impl<'a, L> SystemBus<'a, L> {
     // has already reached a real slave and must fault in either policy.
     #[cold]
     fn rejected_access(address: u32) -> BusError {
-        if sysctrl::usb_address(address) || matches!(decode_mmio(address), MmioRegion::Dma { .. }) {
+        if address & !0x3fff == 0x40100000
+            || sysctrl::usb_address(address)
+            || matches!(decode_mmio(address), MmioRegion::Dma { .. })
+        {
             BusError::AccessViolation { address }
         } else {
             BusError::Unmapped { address }
@@ -8290,7 +8338,7 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         if kind == BusAccessKind::Write && address < bootrom::ROM_SIZE as u32 {
             return Ok(());
         }
-        self.check_usb_access(ctx, address)?;
+        self.check_peripheral_access(ctx, address, kind == BusAccessKind::Write)?;
         if self.mmio_routable(address & !3) {
             Ok(())
         } else {

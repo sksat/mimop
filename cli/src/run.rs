@@ -777,6 +777,9 @@ impl<W: mimop_rp2350::Wiring> CliBoard for mimop_rp2350::Board<W> {
     fn as_rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
         Some(self.soc())
     }
+    fn idle_deadline(&self) -> Option<u64> {
+        self.soc().sleep_deadline()
+    }
     fn flush_uart_on_halt(&mut self) {
         self.soc_mut().periph.uart0.write(0x30, 0);
         self.soc_mut().periph.uart1.write(0x30, 0);

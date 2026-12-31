@@ -67,7 +67,12 @@ impl Rp2350System {
         self.core0 = CpuCore::RiscV(Box::new(hart));
         self.core1 = core(1, &self.errata);
         self.core1_running = false;
-        self.boot_target = None;
+        self.boot_target = Some(image_def::BootTarget {
+            pc: result.entry_point,
+            sp: result.initial_sp,
+            vtor: 0,
+            msplim: None,
+        });
         self.image_loaded = true;
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_all();
@@ -156,7 +161,7 @@ impl Rp2350System {
             self.profile.inc_cpu_steps();
         }
         match h.sleep_state().mode {
-            SleepMode::Wfi => return self.halt_riscv(id, pc, "WFI"),
+            SleepMode::Wfi => self.wfi_sleeping[id as usize] = true,
             SleepMode::Block => return self.halt_riscv(id, pc, "h3.block"),
             SleepMode::Awake => {}
         }
@@ -183,6 +188,15 @@ impl Rp2350System {
     #[cold]
     pub(super) fn check_riscv_interrupt(&mut self, id: u32) {
         let lines = self.irq_lines[id as usize];
+        if let CpuCore::RiscV(h) = &mut self.core0 {
+            for irq in [44, 45] {
+                h.set_irq(irq, lines & (1 << irq) != 0);
+            }
+            if h.csr_read_debug(0x344).unwrap() & h.csr_read_debug(0x304).unwrap() != 0 {
+                self.wfi_sleeping[id as usize] = false;
+            }
+        }
+        let lines = lines & !(3 << 44);
         if lines != 0
             && let CpuCore::RiscV(h) = &self.core0
         {

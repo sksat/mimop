@@ -977,7 +977,7 @@ mod tests {
         );
         write(p, clocks::BASE + 0xa0, 0, WriteKind::Normal, now + 153613);
         assert_eq!(read(p, clocks::BASE + 0xa4, now + 200_000), Some(0));
-        assert!(!write(p, clocks::BASE + 0xa0, 3, WriteKind::Normal, now));
+        assert!(write(p, clocks::BASE + 0xa0, 3, WriteKind::Normal, now));
     }
 
     #[test]

@@ -76,6 +76,18 @@ impl HartBus<'_> {
             0x4012_0158 if write => Some("ARCHSEL core1/ROM boot"),
             0xe000_0000..=0xefff_ffff => return Err(denied),
             0x4006_0000..=0x4006_3fff if privilege == Priv::User && write => return Err(denied),
+            0x4010_0000..=0x4010_3fff
+                if privilege == Priv::User
+                    && !self
+                        .inner
+                        .periph
+                        .sysctrl
+                        .rom
+                        .powman
+                        .ns_allowed(address, write) =>
+            {
+                return Err(denied);
+            }
             0x400e_0000..=0x400e_3fff if privilege == Priv::User => return Err(denied),
             0xd000_0004..=0xd000_0fff if privilege == Priv::User => Some("Non-secure SIO"),
             _ => None,

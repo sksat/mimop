@@ -64,7 +64,28 @@ impl Rp2350System {
         if let Some(store) = &mut self.lenient_mmio {
             store.clear_values();
         }
-        self.apply_reset_domains(0x01ffffff, sysctrl::RESETS_MASK);
+        if matches!(self.core0, CpuCore::RiscV(_)) {
+            let Some(t) = self.boot_target else {
+                self.halted = true;
+                self.halt_reason = Some("Hazard3 POWMAN ROM reboot unsupported".into());
+                return;
+            };
+            self.apply_reset_domains(0x007ffffe, sysctrl::RESETS_MASK);
+            self.core0 = riscv::core(0, &self.errata);
+            self.core1 = riscv::core(1, &self.errata);
+            self.core1_running = false;
+            self.wfi_sleeping = [false; 2];
+            self.wfe_sleeping = [false; 2];
+            self.global_monitor.clear_core(0);
+            self.nvic0 = Nvic::new();
+            self.nvic1 = Nvic::new();
+            if let CpuCore::RiscV(h) = &mut self.core0 {
+                h.set_pc(t.pc);
+                h.set_reg(2, t.sp);
+            }
+        } else {
+            self.apply_reset_domains(0x01ffffff, sysctrl::RESETS_MASK);
+        }
         self.boot_target = saved;
     }
     #[cold]
@@ -94,10 +115,10 @@ impl Rp2350System {
                 qmi.cache_maintenance();
             }
             if off & 8 != 0 {
-                self.periph.sysctrl.xosc.power = mimop_rp_common::Dormant::Running;
                 self.periph.sysctrl.watchdog = Default::default();
                 self.periph.sysctrl.psm = Default::default();
                 self.apply_reset_domains(0x007ffffe, sysctrl::RESETS_MASK);
+                self.periph.sysctrl.xosc.power = mimop_rp_common::Dormant::PowerDown;
             }
         }
         let irq = self.periph.sysctrl.rom.powman.read(0xec);

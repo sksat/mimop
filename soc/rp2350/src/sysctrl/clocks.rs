@@ -224,6 +224,8 @@ impl Clocks {
         match src {
             1 => sys.output_hz(stable),
             2 => usb.output_hz(stable),
+            3 | 4 => Some(6_000_000),
+            14 => Some(32_768),
             5 => stable.then_some(XOSC_HZ),
             8 => self.frequency_hz(Clock::Ref, sys, usb, xosc, now),
             9 => self.frequency_hz(Clock::Sys, sys, usb, xosc, now),
@@ -270,7 +272,8 @@ impl Clocks {
                         0 => usb.output_hz(stable),
                         _ => None, // GPIN, pll_usb primary ref OPCG
                     },
-                    _ => None, // ROSC, LPOSC
+                    3 => Some(32_768),
+                    _ => None, // ROSC
                 }?;
                 Some(div_int(source, (self.read(0x34, now) >> 16) & 0xff, 256))
             }

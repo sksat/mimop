@@ -55,6 +55,7 @@ pub enum Dormant {
     Xosc,
     Rosc,
     Starting(u64),
+    PowerDown,
 }
 impl Dormant {
     pub const EXTERNAL_WAIT: &'static str = "DORMANT waiting for external input. Debugger power requests are unsupported, watchdog clock stopped";

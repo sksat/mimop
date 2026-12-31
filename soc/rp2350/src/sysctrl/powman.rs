@@ -61,6 +61,9 @@ impl Default for Powman {
     }
 }
 impl Powman {
+    pub(crate) fn ns_allowed(&self, address: u32, write: bool) -> bool {
+        (0x4c..=0x8b).contains(&(address & 4095)) && (!write || self.timer & 1 != 0)
+    }
     pub(crate) fn power_up(&mut self) -> [u32; 4] {
         self.last = self.wake();
         self.config[11] = 1 << 25;

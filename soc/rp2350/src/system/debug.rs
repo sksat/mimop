@@ -192,6 +192,9 @@ impl DebugTarget for Target {
     }
     fn run_until_stop(&mut self, end: Tick) -> StopReason {
         while self.sys.current_tick < end && !self.sys.halted {
+            if self.sys.is_dormant() && self.sys.wait_dormant(end) {
+                continue;
+            }
             let mut active = false;
             for i in 0..2 {
                 if self.cores[i].halted || (i == 1 && !self.sys.core1_running) {
@@ -301,13 +304,17 @@ impl DapTarget for Target {
 impl Target {
     fn debug_addr(a: u32) -> bool {
         a.is_multiple_of(4)
-            && matches!(a, 0x400d_801c..=0x400d_8028 | 0x4010_002c | 0xd000_0000 | 0xe000_0000..=0xe00f_ffff)
+            && matches!(a, 0x400d_801c..=0x400d_8028 | 0x4010_0000..=0x4010_00ec | 0xd000_0000 | 0xe000_0000..=0xe00f_ffff)
     }
     fn word(&self, i: usize, a: u32) -> u32 {
         let c = &self.cores[i];
         match a {
             0xd0000000 => i as u32,
-            0x4010_002c => self.sys.periph.sysctrl.rom.powman.read(0x2c),
+            0x4010_0000..=0x4010_00ec => {
+                let mut p = self.sys.periph.sysctrl.rom.powman.clone();
+                p.advance(self.sys.current_tick.0);
+                p.read(a & 4095)
+            }
             0xe000_efbc..=0xe000_efff => component(a & 4095, 0x2a04),
             // DirectElf has no Non-secure SCS bank. Never alias its VTOR to Secure.
             0xe000_ed08 if c.dscsr == 1 => 0,
@@ -320,7 +327,9 @@ impl Target {
             0xe000ed00 => 0x411f_d210,
             DHCSR_ADDR => {
                 // Before its launch, core 1 sleeps in the boot ROM.
-                let sleeping = self.sys.is_asleep(i) || i == 1 && !self.sys.core1_running;
+                let sleeping = self.sys.is_dormant()
+                    || self.sys.is_asleep(i)
+                    || i == 1 && !self.sys.core1_running;
                 c.regs.read_dhcsr(c.halted, sleeping)
             }
             DFSR_ADDR => c.dfsr,
@@ -354,11 +363,15 @@ impl Target {
                 .sysctrl
                 .watchdog
                 .set_scratch(((a - 0x400d800c) / 4) as usize, v),
-            0x4010_002c => self.sys.periph.sysctrl.rom.powman.write(
-                0x2c,
-                v,
-                mimop_rp_common::write_kind::WriteKind::Normal,
-            ),
+            0x4010_0000..=0x4010_00ec => {
+                sysctrl::write(
+                    &mut self.sys.periph,
+                    a,
+                    v,
+                    WriteKind::Normal,
+                    self.sys.current_tick.0,
+                );
+            }
             0xe000_ed08 if c.dscsr == 1 => {}
             0xe000ed0c if v & 0xffff0004 == 0x05fa0004 => self.restart(),
             DFSR_ADDR => c.dfsr &= !v,

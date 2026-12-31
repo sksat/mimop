@@ -187,7 +187,6 @@ fn faults_and_stage_boundaries() {
         ("li t0,0xd0000000\nsw zero,0x54(t0)", "core1"),
         ("li t0,0x7df6\nlhu a0,0(t0)", "ROM"),
         ("jalr zero,128(zero)", "ROM"),
-        ("wfi", "WFI"),
         (".word 0x2033", "block"),
         (".word 0x102033", "unblock"),
         ("li t0,0x800\ncsrw mie,t0\ncsrsi mstatus,8", "interrupt"),
@@ -583,5 +582,32 @@ fn elf_selection_keeps_e6_override() {
             unreachable!()
         };
         assert!(h.config().pmp_standard_permissions);
+    }
+}
+
+#[test]
+fn wfi_and_dormant_wait_for_aon() {
+    for sleep in ["wfi", "li t0,0x400e8000\nli t1,0x636f6d61\nsw t1,16(t0)"] {
+        let Some(mut s) = load(
+            FLASH,
+            &format!(
+                "li t0,0x20000002\ncsrw 0xbe0,t0\nli t0,2048\ncsrw mie,t0\nli t0,0x40100000\nli t1,0x5afe0001\nsw t1,132(t0)\nli t1,0x5afe0002\nsw t1,228(t0)\nli t1,0x5afe0112\nsw t1,136(t0)\n{sleep}\nli a0,42"
+            ),
+        ) else {
+            return;
+        };
+        s.run_until(Tick(100));
+        assert!(
+            s.is_dormant() || s.is_wfi_sleeping(0),
+            "{:?}",
+            s.halt_reason()
+        );
+        let mut restored = s.fork().unwrap();
+        s.run_until(Tick(151000));
+        while restored.current_tick() < Tick(151000) {
+            assert!(restored.step_one(), "{:?}", restored.halt_reason());
+        }
+        reg(&s, "a0", 42);
+        assert_eq!(s.save_state().unwrap(), restored.save_state().unwrap());
     }
 }
