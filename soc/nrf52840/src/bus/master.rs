@@ -16,6 +16,7 @@ impl Bus {
             pads: self.pads,
         };
         let m = &mut self.master[i];
+        let held = m.stretching();
         let r = f(m, &mut c);
         let changed = self.serial_due[i + 2] != m.due;
         self.serial_due[i + 2] = m.due;
@@ -40,6 +41,9 @@ impl Bus {
             {
                 self.failure = Some(err.clone())
             }
+        }
+        if held != m.stretching() {
+            self.resolve()
         }
         if changed {
             self.schedule_serial()
@@ -132,6 +136,7 @@ impl Bus {
             ram: &mut self.ram,
             pads: self.pads,
         };
+        let held = t.stretching();
         let peer = crate::ip::master::Peer {
             base: MASTER[j],
             port: t,
@@ -145,6 +150,9 @@ impl Bus {
         }
         self.serial_due[2 + i] = m.due;
         self.irq_dirty |= (4 << i) | (4 << j);
+        if held != t.stretching() {
+            self.resolve()
+        }
         if !spi {
             self.sync_twi(i)
         }

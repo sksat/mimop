@@ -111,6 +111,12 @@ impl Bus {
             mask |= m;
             high = (high & !m) | h;
         }
+        for target in &self.master[..2] {
+            if target.stretching() && target.pins[0] < 48 {
+                mask |= 1 << target.pins[0];
+                high &= !(1 << target.pins[0]);
+            }
+        }
         let (m, h) = self.master[3].control_lines();
         mask |= m;
         high = (high & !m) | h;

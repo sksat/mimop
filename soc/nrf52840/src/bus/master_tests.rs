@@ -534,3 +534,108 @@ fn command_then_data_and_csn_hold() {
         assert_eq!(b.pads & 48, active);
     }
 }
+
+// nRF52840 PS, TWIS — Write followed by read, SUSPEND and RESUME.
+#[test]
+fn wired_restart_and_clock_release() {
+    let mut b = Bus {
+        serial_wires: vec![[2, 12], [3, 13]],
+        pullups: (1 << 12) | (1 << 2),
+        ..Default::default()
+    };
+    b.inputs();
+    b.ram[0] = 0x23;
+    for (o, v) in [
+        (0x508, 12),
+        (0x50c, 13),
+        (0x588, 17),
+        (0x594, 1),
+        (0x500, 9),
+        (0x534, RAM + 1),
+        (0x538, 1),
+        (0x544, RAM + 1),
+        (0x548, 1),
+        (0x200, 1 << 14),
+        (0x30, 1),
+    ] {
+        b.write32(&(), MASTER[1] + o, v).unwrap()
+    }
+    program(
+        &mut b,
+        &[
+            (0x508, 2),
+            (0x50c, 3),
+            (0x500, 6),
+            (0x588, 17),
+            (0x544, RAM),
+            (0x548, 1),
+            (0x534, RAM + 2),
+            (0x538, 1),
+            (0x200, 128 | 4096),
+            (8, 1),
+        ],
+    );
+    finish(&mut b);
+    assert_eq!(b.ram[1], 0x23);
+    assert_eq!(b.read32(&(), MASTER[1] + 0x104).unwrap(), 0);
+    assert_eq!(b.pads & ((1 << 12) | (1 << 2)), 0);
+    b.write32(&(), MASTER[1] + 0x34, 1).unwrap();
+    assert_eq!(b.next_event(), None);
+    b.write32(&(), MASTER[1] + 32, 1).unwrap();
+    assert_ne!(b.pads & 4, 0);
+    finish(&mut b);
+    assert_eq!(b.ram[2], 0x23);
+    assert_eq!(b.read32(&(), MASTER[1] + 0x104).unwrap(), 1);
+}
+
+// nRF52840 PS, SPIM — END_START, SPIS — Semaphore and END_ACQUIRE.
+#[test]
+fn spim3_selects_spis_for_each_list_entry() {
+    let mut b = Bus {
+        serial_wires: vec![[2, 12], [3, 13], [4, 14], [5, 15]],
+        ..Default::default()
+    };
+    b.ram[..4].copy_from_slice(&[31, 32, 41, 42]);
+    for (o, v) in [
+        (0x508, 2),
+        (0x50c, 3),
+        (0x510, 4),
+        (0x514, 5),
+        (0x524, 0x14000000),
+        (0x544, RAM),
+        (0x548, 1),
+        (0x550, 1),
+        (0x534, RAM + 4),
+        (0x538, 1),
+        (0x540, 1),
+        (0x200, 1 << 17),
+        (0x500, 7),
+    ] {
+        b.write32(&(), MASTER[3] + o, v).unwrap()
+    }
+    program(
+        &mut b,
+        &[
+            (0x508, 12),
+            (0x50c, 14),
+            (0x510, 13),
+            (0x514, 15),
+            (0x500, 2),
+            (0x544, RAM + 2),
+            (0x548, 1),
+            (0x550, 1),
+            (0x534, RAM + 6),
+            (0x538, 1),
+            (0x540, 1),
+            (0x28, 1),
+        ],
+    );
+    b.write32(&(), MASTER[3] + 16, 1).unwrap();
+    b.advance(20);
+    assert_eq!(b.read32(&(), M + 0x104).unwrap(), 1);
+    b.write32(&(), MASTER[3] + 0x200, 0).unwrap();
+    program(&mut b, &[(0x104, 0), (0x200, 4)]);
+    finish(&mut b);
+    assert_eq!(&b.ram[4..8], &[41, 42, 31, 32]);
+    assert_eq!(b.read32(&(), M + 0x128).unwrap(), 1);
+}
