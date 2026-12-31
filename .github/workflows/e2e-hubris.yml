@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Hubris dist uses about 7 GB before the staging directory is removed.
       - uses: ./.github/actions/free-disk
       - name: Fetch the Hubris submodule
@@ -24,7 +24,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-      - uses: Swatinem/rust-cache@v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: e2e-hubris
       - uses: ./.github/actions/rust-tree-toolchain
@@ -34,7 +34,7 @@ jobs:
       - name: Fingerprint the Hubris gitlink
         id: pins
         run: echo "hubris=$(git rev-parse HEAD:third_party/hubris)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/hubris
           key: hubris-${{ steps.pins.outputs.hubris }}-${{ hashFiles('cli/tests/hubris/**', 'testkit/src/hubris.rs', 'testkit/src/os_layer.rs') }}

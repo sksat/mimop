@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Fetch Zephyr submodules
         run: |
           for p in third_party/zephyr third_party/zephyr-modules/cmsis_6 third_party/zephyr-modules/hal_rpi_pico; do
@@ -45,7 +45,7 @@ jobs:
       # (every MPU-enabled ztest); dtc is Zephyr's devicetree checker.
       - name: Install CMake, Ninja, gperf and dtc
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build gperf device-tree-compiler
-      - uses: actions/cache@v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/mimop/zephyr-sdk-1.0.1
           key: zephyr-sdk-${{ runner.arch }}-${{ hashFiles('scripts/zephyr-sdk.sh') }}
@@ -64,7 +64,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-      - uses: Swatinem/rust-cache@v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: zephyr
       - name: Fingerprint Zephyr gitlinks
@@ -72,7 +72,7 @@ jobs:
         run: |
           pins=$(git rev-parse HEAD:third_party/zephyr HEAD:third_party/zephyr-modules/{cmsis_6,hal_rpi_pico,hal_stm32} | sha256sum)
           echo "digest=${pins%% *}" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/zephyr
           key: zephyr-elf-${{ inputs.smoke && 'smoke' || 'full' }}-${{ matrix.shard }}-${{ steps.pins.outputs.digest }}-${{ hashFiles('cli/tests/zephyr/cases.toml', 'cli/tests/zephyr/overlays/*', 'scripts/zephyr-sdk.sh', 'scripts/zephyr-requirements.txt', 'testkit/src/os_layer.rs', 'testkit/src/zephyr*.rs', 'testkit/src/zephyr/*.rs') }}
