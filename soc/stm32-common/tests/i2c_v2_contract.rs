@@ -625,3 +625,64 @@ fn simultaneous_masters_share_ack_until_first_differing_data_bit() {
     assert_eq!(ips[0].isr() & (ISR_ARLO | ISR_BUSY), ISR_ARLO);
     assert_eq!(ips[1].isr() & (ISR_ARLO | ISR_NACKF | ISR_STOPF), ISR_STOPF);
 }
+
+// RM0351 §39.4, arbitration loss switches the controller to target mode.
+#[test]
+fn host_wins_address_and_can_address_the_loser() {
+    use mimop_stm32_common::ip::i2c_line::{result, submit};
+    let mut ip = I2cV2::new();
+    let mut port = I2cPort::default();
+    ip.write(OAR1, 0x8050, !0, Tick(0));
+    ip.write(CR1, CR1_PE, !0, Tick(0));
+    ip.write(CR2, CR2_START | 0x54, !0, Tick(0));
+    let x = mimop::board_io::I2cTransfer {
+        bus: 1,
+        address: 40,
+        write: vec![32],
+        read: 0,
+        restart: false,
+        hz: 1,
+    };
+    submit(std::slice::from_mut(&mut ip), x.clone(), Tick(0), 2).unwrap();
+    for at in [2, 20] {
+        ip.sync(Tick(at), &mut port)
+    }
+    assert_eq!(ip.isr() & (ISR_ARLO | ISR_ADDR), ISR_ARLO | ISR_ADDR);
+    ip.write(ICR, ISR_ARLO | ICR_ADDRCF, !0, Tick(20));
+    ip.sync(Tick(40), &mut port);
+    assert_eq!(ip.read(RXDR, Tick(40)), 32);
+    submit(std::slice::from_mut(&mut ip), x, Tick(40), 2).unwrap();
+    assert_eq!(
+        result(std::slice::from_mut(&mut ip)).unwrap().acks,
+        [true, true]
+    );
+}
+
+// RM0444 §32.4, Bus error. An external START midway through an address is misplaced.
+#[test]
+fn unexpected_start_during_address_sets_berr() {
+    let mut ip = I2cV2::new();
+    let mut port = I2cPort::default();
+    ip.write(CR1, CR1_PE | CR1_ERRIE, !0, Tick(0));
+    ip.write(CR2, CR2_START | 0x42, !0, Tick(0));
+    ip.sync(Tick(2), &mut port);
+    mimop_stm32_common::ip::i2c_line::submit(
+        std::slice::from_mut(&mut ip),
+        mimop::board_io::I2cTransfer {
+            bus: 1,
+            address: 40,
+            write: vec![],
+            read: 0,
+            restart: false,
+            hz: 1,
+        },
+        Tick(6),
+        2,
+    )
+    .unwrap();
+    ip.sync(Tick(8), &mut port);
+    assert_ne!(ip.isr() & ISR_BERR, 0);
+    assert!(ip.er_irq_line());
+    ip.write(ICR, ISR_BERR, !0, Tick(8));
+    assert!(!ip.er_irq_line());
+}

@@ -281,7 +281,7 @@ impl I2c {
     }
     pub fn sync(&mut self, now: Tick, peer: &mut impl I2cBus) {
         if self.line.has_host() {
-            i2c_line::host(self, now)
+            i2c_line::host(self, now, peer)
         }
         self.timing(now);
         while let Some(at) = self.due.filter(|t| *t <= now) {
@@ -737,6 +737,11 @@ impl i2c_line::Endpoint for I2c {
     }
     fn drive(&self) -> Option<mimop::components::i2c_bus::Event> {
         self.phase.map(Phase::event)
+    }
+    fn read_ack(&self) -> bool {
+        (self.pos_first || self.cr1 & CR1_ACK != 0)
+            && !(self.cr2 & (CR2_DMAEN | CR2_LAST) == CR2_DMAEN | CR2_LAST
+                && self.dma_remaining == 1)
     }
     fn lose(&mut self, error: bool) {
         self.phase = None;

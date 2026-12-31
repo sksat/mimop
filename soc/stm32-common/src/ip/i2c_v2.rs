@@ -224,7 +224,7 @@ impl I2cV2 {
         let enabled = self.enabled;
         self.enabled = listen && self.wake_enabled();
         self.line.elapsed(frozen);
-        i2c_line::host(self, now);
+        i2c_line::host(self, now, &mut mimop::components::i2c_bus::Reply::Nack);
         self.enabled = enabled;
     }
     pub fn next_event(&self) -> Option<Tick> {
@@ -296,7 +296,7 @@ impl I2cV2 {
     }
     pub fn sync(&mut self, now: Tick, peer: &mut impl I2cBus) {
         if self.line.has_host() {
-            i2c_line::host(self, now)
+            i2c_line::host(self, now, peer)
         }
         self.timing(now);
         while let Some(at) = self.due.filter(|t| *t <= now) {
@@ -812,6 +812,9 @@ impl i2c_line::Endpoint for I2cV2 {
     }
     fn drive(&self) -> Option<mimop::components::i2c_bus::Event> {
         self.phase.map(Phase::event)
+    }
+    fn read_ack(&self) -> bool {
+        self.remaining > 1 || self.mode & CR2_RELOAD != 0
     }
     fn lose(&mut self, error: bool) {
         self.phase = None;

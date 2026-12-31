@@ -116,6 +116,8 @@ impl Line {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Host {
     clock: Clock,
+    queued: std::collections::VecDeque<(Tick, I2cResult)>,
+    contending: bool,
     x: External,
     reading: bool,
     retry: Option<Event>,
@@ -144,6 +146,7 @@ pub trait Endpoint: I2cBus {
     fn due(&mut self) -> &mut Option<Tick>;
     fn drive(&self) -> Option<Event>;
     fn lose(&mut self, error: bool);
+    fn read_ack(&self) -> bool;
     fn sync_port(&mut self, now: Tick, port: &mut impl I2cBus);
 }
 pub fn submit<T: Endpoint>(
@@ -157,7 +160,7 @@ pub fn submit<T: Endpoint>(
     let ip = ips
         .get_mut(i)
         .ok_or_else(|| InputError::InvalidArgument("I2C bus".into()))?;
-    if ip.line().host.is_some() {
+    if ip.line().host.as_ref().is_some_and(|h| h.done.is_none()) {
         return Err(InputError::Unsupported("I2C bus busy".into()));
     }
     let mut clock = Clock::default();
@@ -165,7 +168,14 @@ pub fn submit<T: Endpoint>(
         .claim(Owner::External, hz as u32, x.hz)
         .map_err(|e| InputError::InvalidArgument(e.into()))?;
     clock.schedule(now.0, Start);
+    let mut queued = std::collections::VecDeque::new();
+    if let Some(old) = ip.line().host.take() {
+        queued = old.queued;
+        queued.push_back((old.done.unwrap(), old.x.output));
+    }
     ip.line().host = Some(Box::new(Host {
+        queued,
+        contending: false,
         clock,
         retry: None,
         reading: x.write.is_empty() && x.read > 0,
@@ -185,52 +195,129 @@ pub fn submit<T: Endpoint>(
 pub fn result<T: Endpoint>(ips: &mut [T]) -> Option<I2cResult> {
     let (_, ip) = ips
         .iter_mut()
-        .filter_map(|ip| Some((ip.line().host.as_ref()?.done?, ip)))
+        .filter_map(|ip| {
+            let h = ip.line().host.as_ref()?;
+            let at = h.queued.front().map(|p| p.0).or(h.done)?;
+            Some((at, ip))
+        })
         .min_by_key(|p| p.0)?;
-    Some(ip.line().host.take()?.x.output)
+    let h = &mut ip.line().host;
+    if let Some((_, r)) = h.as_mut()?.queued.pop_front() {
+        return Some(r);
+    }
+    Some(h.take()?.x.output)
 }
-pub(crate) fn host(ip: &mut impl Endpoint, now: Tick) {
+fn exchange(peer: &mut dyn I2cBus, event: Event) -> Reply {
+    let ack = match event {
+        Start | Restart => {
+            peer.start();
+            true
+        }
+        Address(a, r) => peer.address(a, r),
+        Write(b) => peer.write(b),
+        Read => return Reply::Byte(peer.read()),
+        Ack(a) => {
+            peer.master_ack(a);
+            true
+        }
+        Stop => {
+            peer.stop();
+            true
+        }
+    };
+    if ack { Reply::Ack } else { Reply::Nack }
+}
+pub(crate) fn host(ip: &mut impl Endpoint, now: Tick, peer: &mut dyn I2cBus) {
     let Some(mut h) = ip.line().host.take() else {
         return;
     };
     let now = Tick(now.0.saturating_add(h.offset));
-    while let Some(at) = h.clock.next_event().filter(|t| *t <= now.0) {
-        let event = h.retry.take().unwrap_or_else(|| h.clock.phase().unwrap());
+    if h.clock.phase() == Some(Start) && ip.drive() == Some(Start) {
+        h.contending = true
+    }
+    while let Some(at) = h.clock.next_event() {
+        let local = Tick(at.saturating_sub(h.offset));
+        let event = h.retry.unwrap_or_else(|| h.clock.phase().unwrap());
+        if h.contending && !matches!(event, Ack(_)) {
+            if let Some(due) = ip.due() {
+                if *due > local {
+                    h.clock.defer(due.0 - local.0);
+                    break;
+                }
+                *due = local;
+            } else if at <= now.0 {
+                h.clock.defer(now.0 - at + 1);
+                break;
+            }
+        }
+        if at > now.0 {
+            break;
+        }
         if ip.stretched() && !matches!(event, Ack(_)) {
             h.clock.hold(event);
             break;
         }
+        if !h.contending
+            && event == Start
+            && matches!(ip.drive(), Some(Address(..) | Read | Write(_)))
+        {
+            ip.lose(true);
+        }
+        h.retry = None;
         h.clock.take_due(at);
-        let ack = match event {
-            Start | Restart => {
-                ip.start();
-                true
+        let mut reply = Reply::Ack;
+        if h.contending && !matches!(event, Ack(_)) {
+            let drive = ip.drive().unwrap();
+            if drive == event || (drive == Start && event == Restart) {
+                reply = exchange(peer, event);
+                let controller_ack = ip.read_ack();
+                ip.sync_port(local, &mut reply);
+                if event == Read {
+                    let host_ack = h.x.output.bytes.len() + 1 < h.x.request.read as usize;
+                    peer.master_ack(controller_ack || host_ack);
+                    if host_ack && !controller_ack {
+                        ip.lose(false);
+                        h.contending = false
+                    }
+                    if controller_ack && !host_ack {
+                        h.done = Some(Tick(at));
+                        h.clock.release();
+                        break;
+                    }
+                }
+            } else if let (Some(x), Some(y)) = (bits(drive), bits(event)) {
+                if x < y {
+                    h.done = Some(Tick(at));
+                    h.clock.release();
+                    break;
+                }
+                ip.lose(false);
+                h.contending = false;
+            } else {
+                ip.lose(true);
+                h.done = Some(Tick(at));
+                h.clock.release();
+                break;
             }
-            Address(a, r) => ip.address(a, r),
-            Write(b) => ip.write(b),
-            Read => true,
-            Ack(a) => {
-                ip.master_ack(a);
-                true
+        }
+        if !h.contending && !matches!(reply, Reply::Byte(_)) {
+            reply = exchange(ip, event);
+            if !ip.defer_ack() {
+                let external = exchange(peer, event);
+                reply = match (reply, external) {
+                    (Reply::Byte(x), Reply::Byte(y)) => Reply::Byte(x & y),
+                    (Reply::Nack, Reply::Ack) => Reply::Ack,
+                    (r, _) => r,
+                };
+                peer.timing(local);
             }
-            Stop => {
-                ip.stop();
-                true
-            }
-        };
+        }
         if matches!(event, Write(_)) && ip.defer_ack() {
             h.retry = Some(event);
             h.clock.hold(Ack(true));
             ip.timing(Tick(at.saturating_sub(h.offset)));
             break;
         }
-        let reply = if event == Read {
-            Reply::Byte(ip.read())
-        } else if ack {
-            Reply::Ack
-        } else {
-            Reply::Nack
-        };
         if let Some(next) = h.x.advance(&mut h.reading, event, reply) {
             ip.timing(Tick(at.saturating_sub(h.offset)));
             if ip.stretched() && !matches!(next, Ack(_)) {
@@ -403,8 +490,18 @@ pub fn sync<T: Endpoint>(
                     slave: None,
                     reply: Reply::Ack,
                 };
-                m.sync_port(at, &mut bus);
-                s.sync_port(at, &mut bus.reply);
+                let (ack_m, ack_s) = (m.read_ack(), s.read_ack());
+                if a == Read && ack_s && !ack_m {
+                    s.sync_port(at, &mut bus);
+                    m.sync_port(at, &mut bus.reply);
+                    m.lose(false);
+                } else {
+                    m.sync_port(at, &mut bus);
+                    s.sync_port(at, &mut bus.reply);
+                    if a == Read && ack_m && !ack_s {
+                        s.lose(false)
+                    }
+                }
                 return Some(j);
             }
             if let (Some(x), Some(y)) = (bits(a), bits(b)) {

@@ -249,7 +249,8 @@ fn tx_dma_waits_for_addr_clear_on_divided_apb1() {
     };
     assert_eq!(memory[2], 0x5a);
     w(&mut bus, i, 3);
-    assert!(bus.take_unsupported().unwrap().contains("SMBus"));
+    assert_eq!(bus.take_unsupported(), None);
+    assert_eq!(r(&mut bus, i), 3);
 }
 
 #[test]
