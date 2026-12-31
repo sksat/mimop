@@ -8,6 +8,8 @@
 use core::{marker::PhantomData, num::NonZeroUsize};
 use gdbstub::arch::{Arch, BreakpointKind, RegId, Registers};
 use mimop::debug::{DebugTarget, arm_reg};
+mod session;
+pub use session::*;
 mod profile;
 pub use profile::*;
 mod adapter;
@@ -17,6 +19,12 @@ mod tests;
 
 pub trait GdbDebuggee: DebugTarget {
     fn select_memory_core(&mut self, _core: u8) {}
+    fn watches(&mut self) -> Option<&mut Vec<Watch>> {
+        None
+    }
+    fn hit(&self) -> Option<(u8, Watch)> {
+        None
+    }
     type Profile: CortexMProfile;
     fn core_active(&self, core: mimop::debug::CoreId) -> bool {
         core < self.core_count()
@@ -88,10 +96,20 @@ pub struct CortexMRegs<P> {
     pub faultmask: u32,
     pub s: [u32; 32],
     pub fpscr: u32,
+    extra: Vec<u32>,
     profile: PhantomData<P>,
 }
 impl<P: CortexMProfile> CortexMRegs<P> {
     fn word_mut(&mut self, id: u16) -> &mut u32 {
+        if P::PC != 15 {
+            if id == P::PC {
+                return &mut self.pc;
+            }
+            if self.extra.len() <= id as usize {
+                self.extra.resize(id as usize + 1, 0)
+            }
+            return &mut self.extra[id as usize];
+        }
         use arm_reg::*;
         match id {
             R0..=R12 => &mut self.r[id as usize],

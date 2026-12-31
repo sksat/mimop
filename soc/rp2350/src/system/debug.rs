@@ -428,6 +428,73 @@ impl Target {
     }
 }
 
+impl mimop::debug::DebugMachine for Rp2350System {
+    fn cores(&self) -> u8 {
+        2
+    }
+    fn active(&self, c: u8) -> bool {
+        c == 0 || c == 1 && self.core1_running
+    }
+    fn now(&self) -> Tick {
+        self.current_tick
+    }
+    fn reg(&self, c: u8, r: u16) -> Option<u32> {
+        let CpuCore::RiscV(h) = (match c {
+            0 => &self.core0,
+            1 => &self.core1,
+            _ => return None,
+        }) else {
+            return None;
+        };
+        match r {
+            0..=31 => Some(h.reg(r as usize)),
+            32 => Some(h.pc()),
+            _ => h.csr_read_debug(r),
+        }
+    }
+    fn put(&mut self, c: u8, r: u16, v: u32) -> bool {
+        let CpuCore::RiscV(h) = (match c {
+            0 => &mut self.core0,
+            1 => &mut self.core1,
+            _ => return false,
+        }) else {
+            return false;
+        };
+        match r {
+            0..=31 => h.set_reg(r as usize, v),
+            32 => h.set_pc(v & !1),
+            _ => return h.csr_write_debug(r, v),
+        }
+        true
+    }
+    fn read(&self, a: u32, b: &mut [u8]) -> usize {
+        self.read_memory(a, b)
+    }
+    fn patch(&mut self, a: u32, b: &[u8]) -> usize {
+        self.write_memory(a, b)
+    }
+    fn execute(&mut self, c: u8) -> Result<(), String> {
+        if if c == 0 {
+            self.step_core::<0>()
+        } else {
+            self.step_core::<1>()
+        } {
+            Ok(())
+        } else {
+            Err(self.halt_reason().unwrap_or("CPU stopped").into())
+        }
+    }
+    fn finish(&mut self) -> Result<(), String> {
+        if self.finish_tick() {
+            Ok(())
+        } else {
+            Err(self.halt_reason().unwrap_or("CPU stopped").into())
+        }
+    }
+    fn access(&self, c: u8, raw: u32) -> Option<(u32, u32, bool)> {
+        mimop_riscv::debug_access(raw, |i| self.reg(c, i.into()).unwrap_or(0))
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

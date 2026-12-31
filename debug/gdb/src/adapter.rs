@@ -119,12 +119,19 @@ impl<T: GdbDebuggee> GdbTarget<T> {
             let batch_end = Tick(self.sys.current_tick().0 + small_batch);
             let reason = self.sys.run_until_stop(batch_end);
 
+            if let Some((c, (addr, _, kind))) = self.sys.hit() {
+                return RunEvent::Stop(MultiThreadStopReason::Watch {
+                    tid: core_to_tid(c),
+                    kind,
+                    addr,
+                });
+            }
             match &reason {
                 mimop::debug::StopReason::Breakpoint(addr) => {
                     // Identify which core hit the breakpoint by checking
                     // which core's PC matches AND is now debug-halted.
                     let tid = if DebugTarget::is_halted(&self.sys, 0)
-                        && self.sys.read_register(0, 15) == Some(*addr)
+                        && self.sys.read_register(0, T::Profile::PC) == Some(*addr)
                     {
                         core_to_tid(0)
                     } else {
@@ -373,6 +380,17 @@ impl<T: GdbDebuggee> target::ext::process_info::ProcessInfo for GdbTarget<T> {
 // --- Breakpoints ---
 
 impl<T: GdbDebuggee> target::ext::breakpoints::Breakpoints for GdbTarget<T> {
+    fn support_hw_breakpoint(
+        &mut self,
+    ) -> Option<target::ext::breakpoints::HwBreakpointOps<'_, Self>> {
+        Some(self)
+    }
+    fn support_hw_watchpoint(
+        &mut self,
+    ) -> Option<target::ext::breakpoints::HwWatchpointOps<'_, Self>> {
+        self.sys.watches()?;
+        Some(self)
+    }
     #[inline(always)]
     fn support_sw_breakpoint(
         &mut self,
@@ -486,5 +504,34 @@ impl<T: GdbDebuggee, C: ConnectionExt> run_blocking::BlockingEventLoop for Event
         Ok(Some(MultiThreadStopReason::Signal(
             gdbstub::common::Signal::SIGINT,
         )))
+    }
+}
+
+impl<T: GdbDebuggee> target::ext::breakpoints::HwBreakpoint for GdbTarget<T> {
+    fn add_hw_breakpoint(&mut self, a: u32, k: CortexMBreakpointKind) -> TargetResult<bool, Self> {
+        target::ext::breakpoints::SwBreakpoint::add_sw_breakpoint(self, a, k)
+    }
+    fn remove_hw_breakpoint(
+        &mut self,
+        a: u32,
+        k: CortexMBreakpointKind,
+    ) -> TargetResult<bool, Self> {
+        target::ext::breakpoints::SwBreakpoint::remove_sw_breakpoint(self, a, k)
+    }
+}
+impl<T: GdbDebuggee> target::ext::breakpoints::HwWatchpoint for GdbTarget<T> {
+    fn add_hw_watchpoint(&mut self, a: u32, n: u32, k: WatchKind) -> TargetResult<bool, Self> {
+        let w = self.sys.watches().ok_or(TargetError::NonFatal)?;
+        if n == 0 {
+            return Ok(false);
+        }
+        w.push((a, n, k));
+        Ok(true)
+    }
+    fn remove_hw_watchpoint(&mut self, a: u32, n: u32, k: WatchKind) -> TargetResult<bool, Self> {
+        let w = self.sys.watches().ok_or(TargetError::NonFatal)?;
+        let old = w.len();
+        w.retain(|x| *x != (a, n, k));
+        Ok(old != w.len())
     }
 }

@@ -176,3 +176,25 @@ pub mod arm_reg {
     pub const S0: RegisterId = 0x40;
     pub const S31: RegisterId = 0x5f;
 }
+
+/// A session owns the stop state. The machine supplies architectural boundaries.
+pub trait DebugMachine {
+    fn cores(&self) -> u8 {
+        1
+    }
+    fn active(&self, c: u8) -> bool {
+        c < self.cores()
+    }
+    fn now(&self) -> Tick;
+    fn reg(&self, c: u8, r: u16) -> Option<u32>;
+    fn put(&mut self, c: u8, r: u16, v: u32) -> bool;
+    fn read(&self, a: u32, b: &mut [u8]) -> usize;
+    fn patch(&mut self, a: u32, b: &[u8]) -> usize;
+    fn execute(&mut self, c: u8) -> Result<(), String>;
+    fn finish(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn access(&self, _c: u8, _raw: u32) -> Option<(u32, u32, bool)> {
+        None
+    }
+}

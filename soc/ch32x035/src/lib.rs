@@ -185,3 +185,46 @@ impl System {
         Ok(())
     }
 }
+
+impl mimop::debug::DebugMachine for System {
+    fn now(&self) -> mimop::time::Tick {
+        mimop::time::Tick(self.now)
+    }
+    fn reg(&self, c: u8, r: u16) -> Option<u32> {
+        if c != 0 {
+            return None;
+        }
+        self.hart.debug_read(r)
+    }
+    fn put(&mut self, c: u8, r: u16, v: u32) -> bool {
+        c == 0 && self.hart.debug_write(r, v)
+    }
+    fn read(&self, a: u32, b: &mut [u8]) -> usize {
+        for (i, x) in b.iter_mut().enumerate() {
+            let Some(v) = a.checked_add(i as u32).and_then(|a| self.peek(a, 1)) else {
+                return i;
+            };
+            *x = v as u8
+        }
+        b.len()
+    }
+    fn patch(&mut self, a: u32, b: &[u8]) -> usize {
+        let dst = if let Some(i) = elf::flash_offset(a) {
+            self.bus.flash.get_mut(i..)
+        } else {
+            a.checked_sub(elf::SRAM)
+                .and_then(|i| self.bus.ram.get_mut(i as usize..))
+        };
+        let Some(dst) = dst.and_then(|d| d.get_mut(..b.len())) else {
+            return 0;
+        };
+        dst.copy_from_slice(b);
+        b.len()
+    }
+    fn execute(&mut self, _: u8) -> Result<(), String> {
+        self.step_one()
+    }
+    fn access(&self, _: u8, raw: u32) -> Option<(u32, u32, bool)> {
+        mimop_riscv::debug_access(raw, |i| self.hart.x[i as usize])
+    }
+}

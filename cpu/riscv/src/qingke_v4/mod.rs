@@ -268,3 +268,28 @@ impl Hart {
         Ok(())
     }
 }
+
+impl Hart {
+    pub fn debug_read(&self, r: u16) -> Option<u32> {
+        match r {
+            0..=31 => Some(self.x[r as usize]),
+            32 => Some(self.pc),
+            _ => self.clone().csr(r, CsrKind::Set, 0).ok(),
+        }
+    }
+    pub fn debug_write(&mut self, r: u16, v: u32) -> bool {
+        match r {
+            0 => {}
+            1..=31 => self.x[r as usize] = v,
+            32 => self.pc = v & !1,
+            _ => {
+                let saved = self.x[1];
+                self.x[1] = v;
+                let ok = self.csr(r, CsrKind::Write, 1).is_ok();
+                self.x[1] = saved;
+                return ok;
+            }
+        }
+        true
+    }
+}

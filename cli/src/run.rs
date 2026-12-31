@@ -771,7 +771,7 @@ impl<W: mimop_rp2350::Wiring> CliBoard for mimop_rp2350::Board<W> {
     fn gdb_session(&mut self, endpoint: debug::Endpoint<'_>) -> Result<(), String> {
         use mimop_rp2350::system::{CpuCore, Rp2350System, debug::Target};
         if !matches!(self.soc().core0, CpuCore::Arm(_)) {
-            return Err("debug requires Arm cores".into());
+            return debug::machine_session::<_, mimop_gdb::Hazard3>(self.soc_mut(), endpoint);
         }
         let loaded = std::mem::take(self.soc_mut());
         let mut t = Target::new(loaded, u64::MAX);
@@ -859,8 +859,8 @@ impl<W: mimop_ch32x035::Wiring> CliBoard for mimop_ch32x035::Board<W> {
         eprintln!("{}", self.debug_summary())
     }
 
-    fn gdb_session(&mut self, _endpoint: debug::Endpoint<'_>) -> Result<(), String> {
-        Err("GDB debugging is unavailable for CH32X035".into())
+    fn gdb_session(&mut self, endpoint: debug::Endpoint<'_>) -> Result<(), String> {
+        debug::machine_session::<_, mimop_gdb::QingKe>(self.soc_mut(), endpoint)
     }
 
     fn bmp_session(

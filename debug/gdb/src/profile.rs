@@ -21,6 +21,7 @@ impl RegisterSpec {
 }
 
 pub trait CortexMProfile: Copy + Default + std::fmt::Debug + PartialEq + 'static {
+    const PC: u16 = 15;
     const TRIPLE: &'static str;
     fn layout() -> &'static [RegisterSpec];
     fn xml() -> &'static str;
@@ -184,3 +185,115 @@ macro_rules! profile {
 profile!(ArmV6M, "armv6m-none-eabi", V6, false);
 profile!(ArmV7M, "armv7m-none-eabi", V7, false);
 profile!(ArmV7EMFpu, "armv7em-none-eabi", V7, true);
+
+fn rv_layout(hazard: bool) -> Vec<RegisterSpec> {
+    let mut regs = vec![];
+    let mut add = |name: String, first, feature| {
+        regs.push(RegisterSpec {
+            name: name.leak(),
+            first,
+            width: 4,
+            feature,
+        })
+    };
+    for i in 0..32 {
+        add(format!("x{i}"), i, "cpu")
+    }
+    add("pc".into(), 32, "cpu");
+    for (r, n) in [
+        (0x300, "mstatus"),
+        (0x301, "misa"),
+        (0x305, "mtvec"),
+        (0x340, "mscratch"),
+        (0x341, "mepc"),
+        (0x342, "mcause"),
+        (0x343, "mtval"),
+    ] {
+        add(n.into(), r, "csr")
+    }
+    if hazard {
+        for (r, n) in [
+            (0x304, "mie"),
+            (0x306, "mcounteren"),
+            (0x30a, "menvcfg"),
+            (0x310, "mstatush"),
+            (0x31a, "menvcfgh"),
+            (0x320, "mcountinhibit"),
+            (0x344, "mip"),
+            (0xb00, "mcycle"),
+            (0xb02, "minstret"),
+            (0xb80, "mcycleh"),
+            (0xb82, "minstreth"),
+            (0xc00, "cycle"),
+            (0xc02, "instret"),
+            (0xc80, "cycleh"),
+            (0xc82, "instreth"),
+            (0xf11, "mvendorid"),
+            (0xf12, "marchid"),
+            (0xf13, "mimpid"),
+            (0xf14, "mhartid"),
+            (0xf15, "mconfigptr"),
+        ] {
+            add(n.into(), r, "csr")
+        }
+        for r in (0x3a0..=0x3a3)
+            .chain(0x3b0..=0x3bf)
+            .chain(0xbe0..=0xbe5)
+            .chain([0xbd0, 0xbf0])
+            .chain(0xb03..=0xb1f)
+            .chain(0xb83..=0xb9f)
+            .chain(0x323..=0x33f)
+        {
+            add(format!("csr{r}"), r, "csr")
+        }
+    } else {
+        for (r, n) in [(0x800, "gintenr"), (0x804, "intsyscr"), (0xbc0, "corecfgr")] {
+            add(n.into(), r, "csr")
+        }
+    }
+    regs
+}
+macro_rules! rv_profile {
+    ($ty:ident,$h:expr) => {
+        #[derive(Clone, Copy, Default, Debug, PartialEq)]
+        pub struct $ty;
+        impl SessionProfile for $ty {
+            fn trap(raw: u32) -> bool {
+                raw == 0x00100073 || raw as u16 == 0x9002
+            }
+        }
+        impl CortexMProfile for $ty {
+            const PC: u16 = 32;
+            const TRIPLE: &'static str = "riscv32-unknown-none";
+            fn layout() -> &'static [RegisterSpec] {
+                static L: OnceLock<Vec<RegisterSpec>> = OnceLock::new();
+                L.get_or_init(|| rv_layout($h))
+            }
+            fn xml() -> &'static str {
+                static XML: OnceLock<String> = OnceLock::new();
+                XML.get_or_init(|| {
+                    let mut xml =
+                        String::from(r#"<target><architecture>riscv:rv32</architecture>"#);
+                    for f in ["cpu", "csr"] {
+                        write!(xml, r#"<feature name="org.gnu.gdb.riscv.{f}">"#).unwrap();
+                        for (i, r) in Self::layout()
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, r)| r.feature == f)
+                        {
+                            write!(xml, r#"<reg name="{}" bitsize="32" regnum="{i}"/>"#, r.name)
+                                .unwrap()
+                        }
+                        xml.push_str("</feature>")
+                    }
+                    xml + "</target>"
+                })
+            }
+            fn lldb_register_info(_: usize) -> Option<gdbstub::arch::lldb::RegisterInfo<'static>> {
+                None
+            }
+        }
+    };
+}
+rv_profile!(Hazard3, true);
+rv_profile!(QingKe, false);

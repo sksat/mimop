@@ -220,3 +220,16 @@ mod tests {
         }
     }
 }
+
+pub(super) fn machine_session<
+    M: mimop::debug::DebugMachine + Default,
+    P: mimop_gdb::SessionProfile,
+>(
+    soc: &mut M,
+    endpoint: Endpoint<'_>,
+) -> Result<(), String> {
+    let mut t = mimop_gdb::Session::<M, P>::new(std::mem::take(soc));
+    let result = run_gdb_server(&mut t, || mimop_gdb::Session::new(M::default()), endpoint);
+    *soc = t.machine;
+    result
+}

@@ -326,11 +326,11 @@ fn nordic_clients() {
             {
                 continue;
             }
-            debug_client(board, &path, tool, "arm");
+            debug_client(board, &path, tool);
         }
     }
 }
-fn debug_client(board: &str, path: &std::path::Path, tool: &str, arch: &str) {
+fn debug_client(board: &str, path: &std::path::Path, tool: &str) {
     use std::{
         io::{BufRead, BufReader},
         process::Stdio,
@@ -344,9 +344,7 @@ fn debug_client(board: &str, path: &std::path::Path, tool: &str, arch: &str) {
     cmd.arg("run")
         .arg(path)
         .args(["--board", board, "--gdb", "0"]);
-    if arch == "riscv" && board == "pico2" {
-        cmd.args(["--arch", "riscv"]);
-    }
+
     let mut child = cmd.stderr(Stdio::piped()).spawn().unwrap();
     let addr = BufReader::new(child.stderr.take().unwrap())
         .lines()
@@ -740,71 +738,32 @@ fn stock_rp_breakpoints() {
 
 #[test]
 fn rp2350_gdb_in_memory() {
-    use gdbstub::{
-        conn::{Connection, ConnectionExt},
-        stub::GdbStub,
-    };
     use mimop_rp2350::system::{Rp2350System, debug::Target};
-    struct Wire<'a> {
-        input: std::vec::IntoIter<u8>,
-        output: &'a mut Vec<u8>,
-    }
-    impl Connection for Wire<'_> {
-        type Error = std::io::Error;
-        fn write(&mut self, b: u8) -> std::io::Result<()> {
-            self.output.push(b);
-            Ok(())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    impl ConnectionExt for Wire<'_> {
-        fn read(&mut self) -> std::io::Result<u8> {
-            self.input
-                .next()
-                .ok_or(std::io::ErrorKind::UnexpectedEof.into())
-        }
-        fn peek(&mut self) -> std::io::Result<Option<u8>> {
-            Ok(self.input.as_slice().first().copied())
-        }
-    }
     let mut sys = Rp2350System::new();
     sys.load_elf(&debug_elf(0x10000000, &[])).unwrap();
-    let mut target = mimop_gdb::GdbTarget::new(Target::new(sys, u64::MAX));
-    let mut input = Vec::new();
-    for cmd in [
-        "qSupported:swbreak+",
-        "?",
-        "Hg2",
-        "P2=12345678",
-        "p2",
-        "md0000000,4",
-        "Hg1",
-        "M20000000,4:abcdef01",
-        "m20000000,4",
-        "Z0,10000044,2",
-        "Hc1",
-        "c",
-        "pf",
-        "z0,10000044,2",
-        "Pf=40000010",
-        "s",
-        "pf",
-        "D",
-    ] {
-        let sum = cmd.bytes().fold(0, u8::wrapping_add);
-        input.extend(format!("+${cmd}#{sum:02x}").bytes());
-    }
-    let mut output = vec![];
-    let wire = Wire {
-        input: input.into_iter(),
-        output: &mut output,
-    };
-    GdbStub::new(wire)
-        .run_blocking::<mimop_gdb::EventLoop<_, _>>(&mut target)
-        .unwrap();
-    let log = decode_rsp(&output);
+    let log = rsp(
+        Target::new(sys, u64::MAX),
+        &[
+            "qSupported:swbreak+",
+            "?",
+            "Hg2",
+            "P2=12345678",
+            "p2",
+            "md0000000,4",
+            "Hg1",
+            "M20000000,4:abcdef01",
+            "m20000000,4",
+            "Z0,10000044,2",
+            "Hc1",
+            "c",
+            "pf",
+            "z0,10000044,2",
+            "Pf=40000010",
+            "s",
+            "pf",
+            "D",
+        ],
+    );
     for reply in [
         "$12345678#",
         "$01000000#",
@@ -857,6 +816,114 @@ fn stock_nordic_probes() {
                 },
                 "{board} {args:?} {out:?}"
             );
+        }
+    }
+}
+
+// RV32I §2.1, §2.8 and C §16.4. EBREAK stops before retirement.
+#[test]
+fn rv_debug_contract() {
+    use mimop::debug::{DebugTarget, StopReason};
+    use mimop_gdb::{QingKe, Session};
+    let mut t = Session::<_, QingKe>::new(mimop_ch32x035::System::default());
+    assert_eq!(t.write_memory(0, &[0x93, 0, 0x10, 0, 2, 0x90]), 6);
+    assert!(t.write_register(0, 0, 7));
+    assert_eq!(t.read_register(0, 0), Some(0));
+    assert_eq!(t.single_step(0), StopReason::SingleStep);
+    assert_eq!(t.read_register(0, 1), Some(1));
+    assert_eq!(t.single_step(0), StopReason::Breakpoint(4));
+}
+
+fn rsp<T: mimop_gdb::GdbDebuggee>(sys: T, cmds: &[&str]) -> String {
+    use gdbstub::{
+        conn::{Connection, ConnectionExt},
+        stub::GdbStub,
+    };
+
+    struct Wire<'a> {
+        input: std::vec::IntoIter<u8>,
+        output: &'a mut Vec<u8>,
+    }
+    impl Connection for Wire<'_> {
+        type Error = std::io::Error;
+        fn write(&mut self, b: u8) -> std::io::Result<()> {
+            self.output.push(b);
+            Ok(())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl ConnectionExt for Wire<'_> {
+        fn read(&mut self) -> std::io::Result<u8> {
+            self.input
+                .next()
+                .ok_or(std::io::ErrorKind::UnexpectedEof.into())
+        }
+        fn peek(&mut self) -> std::io::Result<Option<u8>> {
+            Ok(self.input.as_slice().first().copied())
+        }
+    }
+    let mut target = mimop_gdb::GdbTarget::new(sys);
+    let mut input = vec![];
+    for cmd in cmds {
+        let sum = cmd.bytes().fold(0, u8::wrapping_add);
+        input.extend(format!("+${cmd}#{sum:02x}").bytes());
+    }
+    let mut output = vec![];
+    let wire = Wire {
+        input: input.into_iter(),
+        output: &mut output,
+    };
+    GdbStub::new(wire)
+        .run_blocking::<mimop_gdb::EventLoop<_, _>>(&mut target)
+        .unwrap();
+    decode_rsp(&output)
+}
+#[test]
+fn rv_packets() {
+    use mimop_gdb::{Hazard3, QingKe, Session};
+    use mimop_rp2350::system::{Arch, ArchSel, Rp2350System};
+    let m = Rp2350System::with_arch(ArchSel {
+        core0: Arch::RiscV,
+        core1: Arch::RiscV,
+    });
+    let l = rsp(
+        Session::<_, Hazard3>::new(m),
+        &["?", "Hg2", "P1=11111111", "p1", "Hg1", "p1", "D"],
+    );
+    assert!(l.contains("$11111111#") && l.contains("$00000000#"), "{l}");
+    let l = rsp(
+        Session::<_, QingKe>::new(mimop_ch32x035::System::default()),
+        &[
+            "?",
+            "M0,6:23a000000290",
+            "P1=00000020",
+            "Z2,20000000,4",
+            "c",
+            "p20",
+            "D",
+        ],
+    );
+    assert!(l.contains("watch:") && l.contains("$04000000#"), "{l}");
+}
+
+#[test]
+fn rv_clients() {
+    for (board, base) in [("pico2", 0x10000000), ("xiao-ch32x035", 0)] {
+        let (_dir, path) = write_elf(base);
+        let mut elf = debug_elf(base, &[]);
+        elf[18..20].copy_from_slice(&243u16.to_le_bytes());
+        elf[24..28].copy_from_slice(&(base + CODE_OFFSET).to_le_bytes());
+        let start = elf.len() - 6;
+        elf[start..].copy_from_slice(&[1, 0, 1, 0, 1, 0xa0]);
+        std::fs::write(&path, elf).unwrap();
+        for tool in [
+            "gdb-multiarch",
+            "riscv64-unknown-elf-gdb",
+            "riscv-none-elf-gdb",
+        ] {
+            debug_client(board, &path, tool)
         }
     }
 }
