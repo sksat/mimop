@@ -694,7 +694,7 @@ CPU cycle when the divider changes.
 | ADC1 | 🟡 | Extra watchdog scan and reset outputs, timer enable and OCREF trigger outputs |
 | DMA1 | 🟡 | Peripheral address increments outside memory copies, timer requests targeting other peripherals |
 | Watchdogs (IWDG, WWDG) | ✅ | |
-| Flash writing | 🟡 | Only pages of 256 bytes. No option bytes or write protection |
+| Flash writing | 🟡 | Mass and 32 KiB erase, read protection transitions, option-controlled reset delay |
 | USBFS device, CDC ACM | 🟡 | Shared EP4, double buffering, isochronous transfers, remote wakeup, host mode |
 
 TIM1 and TIM2 support down-counting, centre-aligned counting and repetition.
@@ -731,6 +731,10 @@ conflicting examples in RM §10.2.4.
 DMA1 supports memory copies from flash or SRAM to SRAM. Source and destination
 widths are independent (8, 16 or 32 bits). Higher priority wins, then the lower
 channel number.
+
+Flash supports 256-byte fast pages and 1 KiB sector erase. The eight option bytes
+and their complements occupy 16 bytes at `0x1ffff800`. Reset reloads OBR and
+write protection for each 2 KiB region. Data option bytes default to 0xff.
 
 An ELF starts at its entry point. The 62 KiB of flash start at address 0 and also appear
 at `0x08000000`. The 20 KiB of SRAM start at `0x20000000`.

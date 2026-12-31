@@ -527,3 +527,13 @@ fn uart_flow() {
         [0x55, 0xaa]
     );
 }
+
+// RM §20.4.3.
+#[test]
+fn sector() {
+    let Some(mut s) = firmware("sector") else {
+        return;
+    };
+    s.run_until(2_000_000).unwrap();
+    assert_eq!(s.peek(0x20003000, 4), Some(0xb020));
+}

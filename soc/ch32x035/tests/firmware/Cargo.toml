@@ -154,3 +154,7 @@ path = "uart_half.rs"
 [[bin]]
 name = "uart_flow"
 path = "uart_flow.rs"
+
+[[bin]]
+name = "sector"
+path = "sector.rs"

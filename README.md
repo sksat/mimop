@@ -121,7 +121,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-CH32X035 supports one-pulse mode on all three timers and down-counting, centre alignment and repetition on TIM1 and TIM2. DMA1 supports 8-, 16- and 32-bit memory copies.
+CH32X035 supports one-pulse mode on all three timers and down-counting, centre alignment and repetition on TIM1 and TIM2. DMA1 supports 8-, 16- and 32-bit memory copies. Flash supports 1 KiB sector erase and write protection in 2 KiB regions.
 ADC1 supports regular and injected scans with timer and EXTI triggers.
 
 STM32 boards support paced UART input and [RTS and CTS](https://github.com/sksat/mimop/blob/main/docs/connecting.md#uart-flow-control).

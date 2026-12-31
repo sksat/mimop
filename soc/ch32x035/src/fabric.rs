@@ -127,6 +127,7 @@ impl Fabric {
         let mut fresh = Self::default();
         std::mem::swap(&mut fresh.flash, &mut self.flash);
         std::mem::swap(&mut fresh.ram, &mut self.ram);
+        fresh.program.reload(&self.program);
         fresh.now = self.now;
         fresh.usb.inherit(&mut self.usb);
         fresh.g8u6 = self.g8u6;
@@ -247,6 +248,21 @@ impl Fabric {
         if a & !1023 == 0x40023400 {
             return self.usb_access(a, n, w);
         }
+        if (0x1ffff800..0x1ffff810).contains(&a) {
+            let i = (a & 15) as usize;
+            if let Some(value) = w {
+                self.stage(flash::OPTIONS + i, n, value)?;
+                return Ok(0);
+            }
+            let mut data = [0; 4];
+            data[..n].copy_from_slice(
+                self.program
+                    .options
+                    .get(i..i + n)
+                    .ok_or("option boundary")?,
+            );
+            return Ok(u32::from_le_bytes(data));
+        }
         let v = w.unwrap_or(0);
         if w.is_none() {
             let identity = match a {
@@ -257,7 +273,7 @@ impl Fabric {
                     data[..n].copy_from_slice(b"mimop-x03501".get(i..i + n).ok_or("UID boundary")?);
                     Some(u32::from_le_bytes(data))
                 }
-                0x1ffff800..=0x1ffff803 => Some(0x00ff5aa5 >> ((a & 3) * 8)),
+
                 _ => None,
             };
             if let Some(val) = identity {

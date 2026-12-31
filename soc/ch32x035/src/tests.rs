@@ -1427,3 +1427,62 @@ fn usart_flow_and_break() {
     s.bus.access(0x40013804, 2, None).unwrap();
     assert!(!s.pad(PortId::C, 17).unwrap().high);
 }
+
+// RM §§20.3.7–8, 20.4.3, 20.5.2–3 and DS table 3-11.
+#[test]
+fn option_reload_and_sector_protection() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.bus.flash[2048..4096].fill(0);
+    const F: u32 = 0x40022000;
+    const O: u32 = 0x1ffff800;
+    let write = |s: &mut System, a, v| {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    };
+    let unlock = |s: &mut System, k| {
+        for v in [0x45670123, 0xcdef89ab] {
+            write(s, F + k, v)
+        }
+    };
+    unlock(&mut s, 4);
+    write(&mut s, F + 20, 2048);
+    write(&mut s, F + 16, 0x8042);
+    s.run_until(129000).unwrap();
+    let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+    let mut seed = 777u32;
+    while s.now < 130000 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        for _ in 0..1 + seed % 97 {
+            s.step_one().unwrap();
+        }
+        r.run_until(s.now).unwrap();
+        assert_eq!(s, r);
+    }
+    assert_eq!(&s.bus.flash[2048..3072], &[255; 1024]);
+    assert_eq!(s.bus.flash[3072], 0);
+    unlock(&mut s, 36);
+    unlock(&mut s, 8);
+    write(&mut s, F + 16, 0x260);
+    s.run_until(260000).unwrap();
+    assert_eq!(s.bus.access(O, 4, None).unwrap(), u32::MAX);
+    write(&mut s, F + 16, 0x90200);
+    for (i, v) in [0xff5aa5, 0xcb34ed12, 0xff02fd, 0xff00ff]
+        .into_iter()
+        .enumerate()
+    {
+        write(&mut s, O + 4 * i as u32, v);
+        write(&mut s, F + 16, 0x50200);
+    }
+    write(&mut s, F + 20, O);
+    write(&mut s, F + 16, 0x10240);
+    s.run_until(340000).unwrap();
+    assert_eq!(s.bus.access(F + 32, 4, None).unwrap(), u32::MAX);
+    s.bus.reset().unwrap();
+    assert_eq!(s.bus.access(F + 32, 4, None).unwrap(), !2);
+    assert_eq!(s.bus.access(F + 28, 4, None).unwrap() >> 10, 0x3412);
+    unlock(&mut s, 4);
+    write(&mut s, F + 20, 3072);
+    write(&mut s, F + 16, 0x8042);
+    assert_eq!(s.bus.access(F + 12, 4, None).unwrap() & 17, 16);
+    assert_eq!(s.bus.flash[3072], 0);
+}
