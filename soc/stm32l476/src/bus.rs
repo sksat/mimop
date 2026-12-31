@@ -617,6 +617,7 @@ impl Stm32l476Bus {
     }
     fn write_lptim(&mut self, i: usize, off: u32, v: u32, lanes: u32) {
         self.sync_lptim(self.now);
+        let v = if off == 16 { v & 7 } else { v };
         if let Err(reason) = self.lptim.write(i, off, v, lanes, self.now) {
             self.attention.set_unsupported(reason.into());
         }

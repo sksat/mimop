@@ -108,3 +108,33 @@ fn lptim_lsi_wakes_stop() {
     assert!(!s.is_sleeping());
     assert_ne!(s.cpu_read32(t).unwrap() & 2, 0);
 }
+
+// RM0444 §26.7.5. Switching from single to continuous preserves the count.
+#[test]
+fn lptim_start_and_counter_reset() {
+    let mut s = system();
+    let base = 0x4000_7c00;
+    for (addr, value) in [
+        (APB_ENR, 1 << 31),
+        (base + 16, 1),
+        (base + 24, 300),
+        (base + 16, 3),
+    ] {
+        s.cpu_write32(addr, value).unwrap();
+    }
+    s.run_until(Tick(12));
+    s.cpu_write32(base + 16, 21).unwrap();
+    s.run_until(Tick(20));
+    assert_eq!(s.cpu_read32(base + 28), Ok(20));
+    assert_eq!(s.cpu_read32(base + 28), Ok(0));
+    s.cpu_write32(base + 16, 9).unwrap();
+    let mut copy = s.fork().unwrap();
+    s.run_until(Tick(30));
+    while copy.current_tick() < Tick(30) {
+        assert!(copy.step_one());
+    }
+    for m in [&mut s, &mut copy] {
+        assert_eq!(m.cpu_read32(base + 28), Ok(7));
+        assert_eq!(m.cpu_read32(base + 16), Ok(1));
+    }
+}

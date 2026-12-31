@@ -971,7 +971,10 @@ impl Stm32h743Bus {
                 if !self.lptim.configured() {
                     self.sync_lptim(self.now);
                 }
-                self.lptim.read(i, offset, self.now)
+                if offset == 28 {
+                    self.deadline.set(None);
+                }
+                self.lptim.read_apb(i, offset, self.now)
             }
             Target::Iwdg => self.iwdg.read(offset),
             Target::Wwdg => self.read_wwdg(offset),

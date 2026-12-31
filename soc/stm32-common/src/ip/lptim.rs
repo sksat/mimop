@@ -13,6 +13,7 @@ struct Timer {
     active: [u32; 2],
     pending: u32,
     reset: u8,
+    armed: bool,
     running: bool,
     once: bool,
     routed: bool,
@@ -95,6 +96,18 @@ impl Lptim {
             _ => 0,
         }
     }
+    /// Only CPU accesses consume a reset-on-read count.
+    pub fn read_apb(&mut self, i: usize, off: u32, now: Tick) -> u32 {
+        if off == 28
+            && let Some(t) = self.0.as_mut().map(|a| &mut a[i])
+            && t.gate
+            && t.cr & 17 == 17
+        {
+            t.sync(now);
+            return std::mem::take(&mut t.counter);
+        }
+        self.read(i, off, now)
+    }
     /// Apply an APB write to an enabled instance.
     pub fn write(
         &mut self,
@@ -132,14 +145,12 @@ impl Lptim {
             }
             16 => {
                 let n = merge(t.cr, v, lanes, 31);
-                if n & 16 != 0 {
-                    return Err("unsupported: LPTIM asynchronous reset on read");
-                }
                 if n & 1 != 0 && t.cr & 1 == 0 && t.cfgr & 1 != 0 {
                     t.skip = 5;
                 }
-                t.cr = n & 9;
+                t.cr = if n & 1 == 0 { 0 } else { n & 25 };
                 if n & 1 == 0 {
+                    t.armed = false;
                     t.running = false;
                     t.counter = 0;
                     t.phase = 0;
@@ -153,10 +164,13 @@ impl Lptim {
                     }
                     if n & 6 != 0 {
                         t.once = n & 2 != 0;
-                        t.running = t.cfgr & (3 << 17) == 0;
-                        t.counter = 0;
-                        t.prescale = 0;
-                        t.set = false;
+                        t.armed = true;
+                        if !t.running {
+                            t.running = t.cfgr & (3 << 17) == 0;
+                            t.counter = 0;
+                            t.prescale = 0;
+                            t.set = false;
+                        }
                     }
                 }
             }
@@ -254,7 +268,10 @@ impl Timer {
             return;
         }
         if pin == 2 {
-            if (self.cfgr >> 17) & edge != 0 && (!self.running || self.cfgr & (1 << 19) != 0) {
+            if self.armed
+                && (self.cfgr >> 17) & edge != 0
+                && (!self.running || self.cfgr & (1 << 19) != 0)
+            {
                 self.running = true;
                 self.isr |= 4;
                 self.counter = 0;
@@ -312,19 +329,24 @@ impl Timer {
                 self.active = self.programmed;
             }
         }
-        if self.reset != 0 {
-            let n = clocks.min(u64::from(self.reset));
-            self.reset -= n as u8;
-            if self.reset == 0 {
-                self.counter = 0;
-                self.cr &= !8;
-                clocks -= n;
-            }
-        }
-        while let Some(n) = self.filter.iter().copied().filter(|n| *n != 0).min() {
+        while let Some(n) = self
+            .filter
+            .iter()
+            .copied()
+            .chain([self.reset])
+            .filter(|n| *n != 0)
+            .min()
+        {
             let take = clocks.min(u64::from(n));
             if self.running && !self.external() {
                 self.count(take);
+            }
+            if self.reset != 0 {
+                self.reset -= take as u8;
+                if self.reset == 0 {
+                    self.counter = 0;
+                    self.cr &= !8;
+                }
             }
             for pin in 0..3 {
                 if self.filter[pin] != 0 {

@@ -1590,7 +1590,10 @@ impl Stm32g071Bus {
                     if !self.lptim.configured() {
                         self.sync_lptim(self.tick);
                     }
-                    self.lptim.read(i, o & !3, self.tick)
+                    if o & !3 == 28 {
+                        self.next_due.set(None);
+                    }
+                    self.lptim.read_apb(i, o & !3, self.tick)
                 },
                 (o & 3) * 8,
             ),
