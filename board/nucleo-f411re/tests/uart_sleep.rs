@@ -91,3 +91,29 @@ fn paced_board_rx_wakes_wfi_at_frame_complete_tick() {
     }
     assert_eq!(stepped.snapshot(), reference);
 }
+
+// RM0383 §19.3 hardware flow control. The host waits for RTS between frames.
+#[test]
+fn paced_input_obeys_rts_and_override() {
+    let mut b = board();
+    b.soc_mut().cpu_write32(0x4000_4414, 1 << 8).unwrap();
+    b.set_uart_rx_baud_override(0, Some(1_000_000));
+    assert_eq!(
+        b.push_uart_rx_paced(0, 1),
+        UartRxAccept::Accepted {
+            due_tick: Some(160)
+        }
+    );
+    assert_eq!(
+        b.push_uart_rx_paced(0, 2),
+        UartRxAccept::QueueFull { retry_tick: 160 }
+    );
+    b.run_until(Tick(200));
+    b.set_uart_rx_baud_override(0, None);
+    assert_eq!(
+        b.push_uart_rx_paced(0, 2),
+        UartRxAccept::Accepted {
+            due_tick: Some(300)
+        }
+    );
+}

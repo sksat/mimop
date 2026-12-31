@@ -437,16 +437,30 @@ impl<W: Wiring> Board<W> {
         };
         let bus = self.system.bus();
         let u = bus.usart(pins.id);
+        let pin = if u.single_wire() { pins.tx } else { pins.rx };
         if !u.rx_enabled()
-            || af::route(pins.port, pins.rx, af::Signal::Rx, bus.afio()) != Some(pins.id)
-            || !matches!(
-                bus.gpio(pins.port).pin_mode(pins.rx),
-                PinMode::InputFloating | PinMode::InputPull { .. }
-            )
+            || if u.single_wire() {
+                af::route(pins.port, pin, af::Signal::Tx, bus.afio()) != Some(pins.id)
+                    || !matches!(bus.gpio(pins.port).pin_mode(pin), PinMode::OutputAf { .. })
+            } else {
+                af::route(pins.port, pin, af::Signal::Rx, bus.afio()) != Some(pins.id)
+                    || !matches!(
+                        bus.gpio(pins.port).pin_mode(pin),
+                        PinMode::InputFloating | PinMode::InputPull { .. }
+                    )
+            }
         {
             return UartRxAccept::ReceiverDisabled;
         }
-        let Some(duration) = u.frame_ticks() else {
+        let now = self.system.current_tick().0;
+        if u.config(usart_reg::CR3).unwrap_or(0) & (1 << 8) != 0
+            && (u.rts_high() == Some(true) || self.next_rx_start[index as usize] > now)
+        {
+            return UartRxAccept::QueueFull {
+                retry_tick: self.next_rx_start[index as usize].max(now.saturating_add(1)),
+            };
+        }
+        let Some(duration) = u.rx_frame_ticks() else {
             return UartRxAccept::BaudUnconfigured;
         };
         let cursor = &mut self.next_rx_start[index as usize];
@@ -455,14 +469,14 @@ impl<W: Wiring> Board<W> {
         let accepted = match error {
             Some(error) => self.system.push_rx_error_on_pin(
                 pins.port,
-                pins.rx,
+                pin,
                 u16::from(byte),
                 error,
                 Tick(start),
             ),
             None => self
                 .system
-                .push_rx_on_pin(pins.port, pins.rx, u16::from(byte), Tick(start)),
+                .push_rx_on_pin(pins.port, pin, u16::from(byte), Tick(start)),
         };
         if accepted {
             *cursor = start.saturating_add(duration);
@@ -498,10 +512,27 @@ impl<W: Wiring> BoardInput for Board<W> {
         self.system.bus_mut().take_spi_result()
     }
 
+    fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
+        let Some(pins) = UARTS.get(index as usize) else {
+            return;
+        };
+        let hz = self.system.sys_clk_hz();
+        self.system
+            .bus_mut()
+            .usart_mut(pins.id)
+            .set_rx_baud(hz, baud);
+    }
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if let Some(pins) = UARTS.get(index as usize) {
-            self.system
-                .inject_rx_on_pin(pins.port, pins.rx, u16::from(byte));
+            self.system.inject_rx_on_pin(
+                pins.port,
+                if self.system.bus().usart(pins.id).single_wire() {
+                    pins.tx
+                } else {
+                    pins.rx
+                },
+                u16::from(byte),
+            );
         }
     }
     fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {

@@ -424,7 +424,15 @@ impl<W: Wiring> Board<W> {
         if !routed || !u.rx_enabled() {
             return UartRxAccept::ReceiverDisabled;
         }
-        let Some(duration) = u.frame_ticks() else {
+        let now = self.system.current_tick().0;
+        if u.config(crate::usart::reg::CR3).unwrap_or(0) & (1 << 8) != 0
+            && (u.rts_high() == Some(true) || self.next_rx_start > now)
+        {
+            return UartRxAccept::QueueFull {
+                retry_tick: self.next_rx_start.max(now.saturating_add(1)),
+            };
+        }
+        let Some(duration) = u.rx_frame_ticks() else {
             return UartRxAccept::BaudUnconfigured;
         };
         let start = self.system.current_tick().0.max(self.next_rx_start);
@@ -477,6 +485,15 @@ impl<W: Wiring> BoardInput for Board<W> {
         self.system.bus_mut().take_spi_result()
     }
 
+    fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
+        if index != 0 {
+            return;
+        }
+        let hz = self.system.sys_clk_hz();
+        for i in [1, 2] {
+            self.system.bus_mut().usart[i].set_rx_baud(hz, baud);
+        }
+    }
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if index == 0 {
             self.system

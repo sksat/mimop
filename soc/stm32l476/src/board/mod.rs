@@ -305,6 +305,16 @@ impl<W: Wiring> BoardInput for Board<W> {
         self.system.bus_mut().take_spi_result()
     }
 
+    fn set_uart_rx_baud_override(&mut self, index: u8, baud: Option<u32>) {
+        if index != 0 {
+            return;
+        }
+        let hz = self.system.sys_clk_hz();
+        self.system
+            .bus_mut()
+            .usart_mut(UsartId::Usart2)
+            .set_rx_baud(hz, baud);
+    }
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if index == 0 {
             self.system
