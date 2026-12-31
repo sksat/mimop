@@ -378,7 +378,11 @@ impl Peripherals {
         self.spi_bus.attach(spec)
     }
 
+    #[inline]
     fn serial_outputs(&self) -> (u64, u64) {
+        if !self.io_bank0.has_serial_outputs() {
+            return (0, 0);
+        }
         let (out, oe) = mimop_rp_common::spi::outputs(&self.io_bank0, &self.spi0, &self.spi1);
         let (rts, enable) = self.io_bank0.rts_outputs(&self.uart0, &self.uart1);
         (out | rts, oe | enable)
@@ -889,11 +893,6 @@ fn settle_gpio_with(
     if effects.gpio_dirty {
         resolve_gpio_with(periph, resolved_gpio, profile);
         periph.sio.gpio.set_input(gpio_pin_level_of(resolved_gpio));
-        periph.io_bank0.sample_cts(
-            periph.sio.gpio.input().into(),
-            &mut periph.uart0,
-            &mut periph.uart1,
-        );
         periph
             .spi_bus
             .pads(&periph.io_bank0, periph.sio.gpio.input().into());
@@ -949,6 +948,12 @@ impl Peripherals {
             kind.apply(self.io_bank0.read(addr), value)
         };
         self.io_bank0.write(addr, effective);
+        self.sample_modem();
+    }
+    fn sample_modem(&mut self) {
+        let levels = self.sio.gpio.input().into();
+        self.io_bank0
+            .sample_cts(levels, &mut self.uart0, &mut self.uart1);
     }
     fn read_io(&self, addr: u32) -> u32 {
         self.io_bank0.read_with_status(addr, || {
@@ -3650,28 +3655,10 @@ impl Rp2040System {
 
         // Wire transitions precede IRQ settle, so RX, TX, and RT changes
         // become visible to the NVIC on the same virtual tick.
-        if self
-            .periph
-            .uart0
-            .next_wire_due()
-            .min(self.periph.uart1.next_wire_due())
-            <= self.current_tick.0
+        if self.periph.uart0.next_wire_due() <= self.current_tick.0
+            || self.periph.uart1.next_wire_due() <= self.current_tick.0
         {
-            if self.periph.io_bank0.modem_active() {
-                let pads = u64::from(self.gpio_pin_level());
-                let p = &mut self.periph;
-                p.io_bank0
-                    .wire_boundary(self.current_tick.0, pads, &mut p.uart0, &mut p.uart1);
-            }
-            if self.periph.uart0.next_wire_due() <= current_tick.0 {
-                crate::uart::step_wire(&mut self.periph.uart0, current_tick.0);
-            }
-            if self.periph.uart1.next_wire_due() <= current_tick.0 {
-                crate::uart::step_wire(&mut self.periph.uart1, current_tick.0);
-            }
-            if self.periph.io_bank0.modem_active() {
-                self.effects.gpio_dirty = true;
-            }
+            self.step_uart(self.current_tick.0);
         }
 
         // ADC: due when a conversion completes at or before current_tick.
@@ -6349,6 +6336,26 @@ impl Rp2040System {
         }
     }
 
+    #[inline(never)]
+    fn step_uart(&mut self, now: u64) {
+        if self.periph.io_bank0.modem_active() {
+            let pads = u64::from(self.gpio_pin_level());
+            let p = &mut self.periph;
+            p.io_bank0
+                .wire_boundary(now, pads, &mut p.uart0, &mut p.uart1);
+        }
+        if self.periph.uart0.next_wire_due() <= now {
+            crate::uart::step_wire(&mut self.periph.uart0, now);
+        }
+        if self.periph.uart1.next_wire_due() <= now {
+            crate::uart::step_wire(&mut self.periph.uart1, now);
+        }
+        if self.periph.io_bank0.modem_active() {
+            self.effects.gpio_dirty = true;
+            self.periph.sample_modem();
+        }
+    }
+
     fn sample_gpio_irq(&mut self) {
         let pads = self.gpio_pin_level();
         let p = &mut self.periph;
@@ -7641,7 +7648,10 @@ impl<'a> SystemBus<'a> {
                 };
                 if offset == 0x000 {
                     let word = uart.read_dr();
-                    self.effects.gpio_dirty |= self.periph.io_bank0.modem_active();
+                    if self.periph.io_bank0.modem_active() {
+                        self.effects.gpio_dirty = true;
+                        self.periph.sample_modem();
+                    }
                     Some(word)
                 } else {
                     Some(uart.read(offset))
@@ -7830,8 +7840,9 @@ impl<'a> SystemBus<'a> {
                     write_kind.apply(uart.read(offset), value)
                 };
                 uart.write(offset, effective);
-                if offset != 0 {
-                    self.effects.gpio_dirty |= self.periph.io_bank0.modem_active();
+                if offset != 0 && self.periph.io_bank0.modem_active() {
+                    self.effects.gpio_dirty = true;
+                    self.periph.sample_modem();
                 }
                 true
             }

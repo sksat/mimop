@@ -37,6 +37,8 @@ pub struct IoBank0 {
     overrides: [Override; 4],
     #[serde(skip)]
     active: u64,
+    #[serde(skip)]
+    serial_outputs: bool,
     uart_wire: Option<[u8; 8]>,
     irq: GpioIrq,
     pub pads: crate::pads::PadBank,
@@ -115,6 +117,14 @@ impl IoBank0 {
             mask
         }
     }
+    fn refresh_serial_outputs(&mut self) {
+        self.serial_outputs = self.func_mask(1) != 0 || self.func_mask(2) & 0x8888_8888_8888 != 0;
+    }
+    #[inline]
+    pub fn has_serial_outputs(&self) -> bool {
+        self.serial_outputs
+    }
+
     #[inline]
     pub fn modem_active(&self) -> bool {
         self.uart_wire.is_some() || self.func_mask(2) & 0xcccc_cccc_cccc != 0
@@ -369,6 +379,7 @@ impl IoBank0 {
         for (pin, &func) in self.funcsel.iter().enumerate() {
             self.func_mask[func as usize] |= 1u64 << pin;
         }
+        self.refresh_serial_outputs();
         for pin in 0..self.pin_count() {
             self.update_overrides(pin, self.read(self.base + 4 + 8 * pin as u32));
         }
@@ -408,6 +419,7 @@ impl IoBank0 {
             },
             overrides: Default::default(),
             active: 0,
+            serial_outputs: false,
             uart_wire: None,
             irq: Default::default(),
             pads: crate::pads::PadBank::rp2040(),
@@ -467,6 +479,7 @@ impl IoBank0 {
                     self.func_mask[new_funcsel as usize] |= bit;
                 }
                 self.funcsel[pin] = new_funcsel;
+                self.refresh_serial_outputs();
             }
         }
         self.registers.insert(offset, value);
