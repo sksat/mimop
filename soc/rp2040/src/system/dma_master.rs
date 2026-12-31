@@ -33,16 +33,10 @@ impl Rp2040System {
         let quiet = (pio < end.0 && !p.spi_bus.needs_precise_gpio(&p.io_bank0, false))
             .then(|| QuietGpioResolve::new(p));
         'window: while self.current_tick < end && !self.dma.has_pending_settle() {
-            let Some((mut ch, mut t)) = self.dma.peek_transfer_with(|n| {
-                let gate = match n {
-                    16 | 17 => gate::SPI0,
-                    18 | 19 => gate::SPI1,
-                    32 | 33 => gate::I2C0,
-                    34 | 35 => gate::I2C1,
-                    _ => 0,
-                };
-                self.periph.clocks.off & gate == 0 && dreq_asserted(&self.periph, n)
-            }) else {
+            let Some((mut ch, mut t)) = self
+                .dma
+                .peek_transfer_with(|n| dreq_asserted(&self.periph, n))
+            else {
                 self.current_tick = Tick(end.0.min(pio));
                 if self.current_tick == end {
                     break;
@@ -398,16 +392,10 @@ impl Rp2040System {
     pub(super) fn step_dma(&mut self) -> DmaStepOutcome {
         use mimop::fault::DmaBusErrorKind;
         self.dma.sample_timers(self.current_tick);
-        let Some((ch, t)) = self.dma.peek_transfer_with(|n| {
-            let gate = match n {
-                16 | 17 => gate::SPI0,
-                18 | 19 => gate::SPI1,
-                32 | 33 => gate::I2C0,
-                34 | 35 => gate::I2C1,
-                _ => 0,
-            };
-            self.periph.clocks.off & gate == 0 && dreq_asserted(&self.periph, n)
-        }) else {
+        let Some((ch, t)) = self
+            .dma
+            .peek_transfer_with(|n| dreq_asserted(&self.periph, n))
+        else {
             self.dma.settle();
             return Default::default();
         };

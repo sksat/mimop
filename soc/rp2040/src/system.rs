@@ -856,18 +856,18 @@ fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
         4..=7 => !periph.pio0.fifo[(treq - 4) as usize].rx_empty(),
         8..=11 => !periph.pio1.fifo[(treq - 8) as usize].tx_full(),
         12..=15 => !periph.pio1.fifo[(treq - 12) as usize].rx_empty(),
-        16 => periph.spi0.tx_dreq(),
-        17 => periph.spi0.rx_dreq(),
-        18 => periph.spi1.tx_dreq(),
-        19 => periph.spi1.rx_dreq(),
+        16 => periph.clocks.off & gate::SPI0 == 0 && periph.spi0.tx_dreq(),
+        17 => periph.clocks.off & gate::SPI0 == 0 && periph.spi0.rx_dreq(),
+        18 => periph.clocks.off & gate::SPI1 == 0 && periph.spi1.tx_dreq(),
+        19 => periph.clocks.off & gate::SPI1 == 0 && periph.spi1.rx_dreq(),
         20 => periph.uart0.tx_dma_enabled() && periph.uart0.tx_space_available(),
         21 => periph.uart0.rx_dma_enabled() && periph.uart0.rx_available(),
         22 => periph.uart1.tx_dma_enabled() && periph.uart1.tx_space_available(),
         23 => periph.uart1.rx_dma_enabled() && periph.uart1.rx_available(),
-        32 => periph.i2c0.tx_request(),
-        33 => periph.i2c0.rx_request(),
-        34 => periph.i2c1.tx_request(),
-        35 => periph.i2c1.rx_request(),
+        32 => periph.clocks.off & gate::I2C0 == 0 && periph.i2c0.tx_request(),
+        33 => periph.clocks.off & gate::I2C0 == 0 && periph.i2c0.rx_request(),
+        34 => periph.clocks.off & gate::I2C1 == 0 && periph.i2c1.tx_request(),
+        35 => periph.clocks.off & gate::I2C1 == 0 && periph.i2c1.rx_request(),
         36 => periph.adc.dreq_asserted(),
         37 => periph.qspi.stream.dreq(),
         _ => false,
@@ -11899,6 +11899,22 @@ mod tests {
             0,
             "SPI1 TX DREQ must stay gated without TXDMAE"
         );
+    }
+
+    // RP2040 §§2.5.3, 2.11 and 2.15. DMA sees only the clocked controller's request.
+    #[test]
+    fn stopped_serial_dreq() {
+        let mut sys = Rp2040System::new();
+        let p = &mut sys.periph;
+        p.spi0.write(0x24, 2);
+        p.spi0.write(4, 2);
+        p.i2c1.write(0x88, 2);
+        p.i2c1.write(0x6c, 1);
+        for off in [0, gate::SPI0, gate::I2C1, 0] {
+            p.clocks.off = off;
+            assert_eq!(dreq_asserted(p, 16), off != gate::SPI0);
+            assert_eq!(dreq_asserted(p, 34), off != gate::I2C1);
+        }
     }
 
     /// I2C TX DREQ must additionally be gated by IC_ENABLE: setting TDMAE while
