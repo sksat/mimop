@@ -293,9 +293,18 @@ impl Stm32h743System {
                 self.bus.debug_watchdogs(self.tick, true);
                 let end = self.bus.next_event().unwrap_or(limit).min(limit);
                 self.tick = end;
-                self.bus.advance_to(end);
-                self.sample_irq_lines(self.cpu.pc());
+                if self.bus.power == PowerState::Standby {
+                    self.scs.skip_dwt_ticks(self.bus.advance_stop(end));
+                } else {
+                    self.bus.advance_to(end);
+                }
+                self.sample_irq_lines_impl::<false>(self.cpu.pc());
+                if self.bus.power == PowerState::Standby {
+                    self.wake();
+                }
             }
+            // Resume and single-step must arbitrate before executing the next instruction.
+            self.boundary_dirty = true;
             self.bus.debug_watchdogs(self.tick, false);
             return;
         }
@@ -699,6 +708,10 @@ impl Stm32h743System {
         }
     }
     fn sample_irq_lines(&mut self, pc: u32) {
+        self.sample_irq_lines_impl::<true>(pc);
+    }
+
+    fn sample_irq_lines_impl<const DELIVER: bool>(&mut self, pc: u32) {
         if self.bus.iwdg.expired {
             if let Err(e) = self.system_reset(mimop_stm32_common::ip::ResetCause::Iwdg) {
                 self.halt = Some(e);
@@ -739,8 +752,13 @@ impl Stm32h743System {
                 self.scs.nvic.set_line(4, self.bus.flash_if.irq());
             }
             if self.bus.flash_if.imprecise {
-                self.bus.flash_if.imprecise = false;
-                self.imprecise_fault(pc);
+                if DELIVER {
+                    self.bus.flash_if.imprecise = false;
+                    self.imprecise_fault(pc);
+                } else {
+                    // A debugger write can escalate to HardFault on resume.
+                    self.bus.lines_dirty = true;
+                }
             }
             if std::mem::take(&mut self.bus.usb_lines_dirty) {
                 self.scs.nvic.set_line(77, self.bus.usb_irq(0));

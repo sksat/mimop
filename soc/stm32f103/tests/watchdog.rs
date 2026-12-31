@@ -16,6 +16,7 @@ const RCC_GCR: Option<u32> = None;
 const DBG_FREEZE: u32 = 0xe004_2004;
 const DBG_WWDG: u32 = 1 << 9;
 
+const TIM2_IRQ: u32 = 28;
 const STANDBY: u32 = 2;
 const STATUS: u32 = 4;
 const SBF: u32 = 2;

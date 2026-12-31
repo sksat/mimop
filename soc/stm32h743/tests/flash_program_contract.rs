@@ -898,3 +898,17 @@ fn host_backlog_preserves_separate_force_and_erase_slots() {
     }
     assert!(s.save_state().unwrap() == copy.save_state().unwrap());
 }
+
+#[test]
+fn debugger_key_fault_waits_for_step() {
+    use mimop::debug::DebugTarget;
+    let mut s = program(&[0xe7fe]);
+    s.set_mmio_policy(MmioPolicy::Lenient);
+    s.halt(0);
+    let cpu = s.cpu().clone();
+    assert_eq!(s.write_memory(F + 4, &0u32.to_le_bytes()), 4);
+    s.run_until(Tick(10));
+    assert_eq!(s.cpu(), &cpu);
+    s.single_step(0);
+    assert_eq!(s.cpu().pc(), 0x0800_0200);
+}

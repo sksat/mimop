@@ -675,3 +675,38 @@ fn iwdg_in_standby_resets() {
     s.run_until(Tick(50000));
     assert_ne!(s.cpu_read32(R + 0xd0).unwrap() & (1 << 26), 0);
 }
+
+#[test]
+fn halted_standby_wake_resets_without_execution() {
+    use mimop::debug::DebugTarget;
+    let mut s = standby(1);
+    s.run_until(Tick(10));
+    s.halt(0);
+    pin(&mut s, true);
+    s.run_until(Tick(100));
+    assert_eq!(s.snapshot().power, PowerState::Run);
+    assert_eq!(s.cpu().pc(), 0x0800_0100);
+    assert_eq!(s.cpu_read32(PWR_WKUPFR), Ok(1));
+}
+
+#[test]
+fn halted_timer_irq_enters_on_first_step() {
+    use mimop::debug::DebugTarget;
+    let mut s = program(&[0xe7fe]);
+    for (a, v) in [
+        (R + 0xe8, 1),
+        (TIM2 + 44, 31),
+        (TIM2 + 12, 1),
+        (TIM2, 1),
+        (NVIC_ISER0, 1 << 28),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(10));
+    s.halt(0);
+    let cpu = s.cpu().clone();
+    s.run_until(Tick(100));
+    assert_eq!(s.cpu(), &cpu);
+    s.single_step(0);
+    assert_eq!(s.cpu().pc(), 0x0800_0200);
+}

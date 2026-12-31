@@ -388,12 +388,14 @@ impl Stm32f103System {
                 let end = self.bus.next_event().unwrap_or(limit).min(limit);
                 self.tick = end;
                 if self.bus.stopped {
-                    self.service_boundary();
+                    self.service_boundary_impl::<false>();
                 } else {
                     self.bus.set_now(end);
                     self.sample_irq_lines();
                 }
             }
+            // Resume and single-step must arbitrate before executing the next instruction.
+            self.boundary_dirty = true;
             self.bus.debug_watchdogs(self.tick, false);
             return;
         }
@@ -582,6 +584,10 @@ impl Stm32f103System {
     }
 
     fn service_boundary(&mut self) {
+        self.service_boundary_impl::<true>()
+    }
+
+    fn service_boundary_impl<const DELIVER: bool>(&mut self) {
         if self.bus.stopped && self.advance_deep_sleep() {
             return;
         }
@@ -601,7 +607,7 @@ impl Stm32f103System {
             self.bus.resume_stop();
             self.scs.resume_systick(self.tick.0);
         }
-        if !self.boundary_dirty {
+        if !DELIVER || !self.boundary_dirty {
             return;
         }
         if let Some(n) = exception::choose(&self.cpu, &self.scs) {

@@ -352,12 +352,14 @@ impl<C: F4Chip> Stm32f4System<C> {
                 let end = self.bus.next_event().unwrap_or(limit).min(limit);
                 self.tick = end;
                 if self.bus.stopped {
-                    self.service_boundary();
+                    self.service_boundary_impl::<false>();
                 } else {
                     self.bus.set_now(end);
                     self.sample_irq_lines();
                 }
             }
+            // Resume and single-step must arbitrate before executing the next instruction.
+            self.boundary_dirty = true;
             self.bus.debug_watchdogs(self.tick, false);
             return;
         }
@@ -562,6 +564,11 @@ impl<C: F4Chip> Stm32f4System<C> {
 
     #[inline(always)]
     fn service_boundary(&mut self) -> Option<Tick> {
+        self.service_boundary_impl::<true>()
+    }
+
+    #[inline(always)]
+    fn service_boundary_impl<const DELIVER: bool>(&mut self) -> Option<Tick> {
         let mut deadline = self.bus.next_event();
         if !self.boundary_dirty
             && self.sleep.kind.is_none()
@@ -594,7 +601,7 @@ impl<C: F4Chip> Stm32f4System<C> {
             self.scs.resume_systick(self.tick.0);
             deadline = self.bus.next_event();
         }
-        if !self.scs.any_pending() {
+        if !DELIVER || !self.scs.any_pending() {
             return self.bus.next_event_if_dirty(deadline);
         }
         if let Some(n) = exception::choose(&self.cpu, &self.scs) {

@@ -264,12 +264,14 @@ impl Stm32l476System {
                 let end = self.bus.next_event().unwrap_or(limit).min(limit);
                 self.tick = end;
                 if self.bus.power.stopped() {
-                    self.service_boundary();
+                    self.service_boundary_impl::<false>();
                 } else {
                     self.bus.set_now(end);
                     self.sample_irq_lines();
                 }
             }
+            // Resume and single-step must arbitrate before executing the next instruction.
+            self.boundary_dirty = true;
             self.bus.debug_watchdogs(self.tick, false);
             return;
         }
@@ -521,6 +523,10 @@ impl Stm32l476System {
     }
 
     fn service_boundary(&mut self) {
+        self.service_boundary_impl::<true>()
+    }
+
+    fn service_boundary_impl<const DELIVER: bool>(&mut self) {
         // Tails consume deadlines through the current tick. A masked pending
         // exception still needs arbitration after a register-only CPSIE.
         self.bus.set_now(self.tick);
@@ -551,7 +557,7 @@ impl Stm32l476System {
             self.sleep.observe_pending(&self.scs);
             self.boundary_dirty = self.scs.any_pending();
         }
-        if !self.boundary_dirty {
+        if !DELIVER || !self.boundary_dirty {
             return;
         }
         if let Some(n) = exception::choose(&self.cpu, &self.scs) {

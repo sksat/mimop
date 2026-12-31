@@ -1144,11 +1144,11 @@ impl Stm32g071System {
             self.bus.set_quiet_tick(self.tick);
             return false;
         }
-        self.arbitrate_boundary(invalid)
+        self.arbitrate_boundary::<true>(invalid)
     }
 
     #[inline(never)]
-    fn arbitrate_boundary(&mut self, invalid: impl FnOnce(u8, u32)) -> bool {
+    fn arbitrate_boundary<const DELIVER: bool>(&mut self, invalid: impl FnOnce(u8, u32)) -> bool {
         self.boundary_dirty = false;
         if self.scs.scb.scr() & 0x02 != 0 {
             self.halt = Some("unsupported STM32G071 SCB SCR.SLEEPONEXIT".into());
@@ -1229,7 +1229,7 @@ impl Stm32g071System {
                 }
             }
         }
-        if self.sleeping.is_none() {
+        if DELIVER && self.sleeping.is_none() {
             self.take_pending(invalid);
         }
         self.observed_nvic_pending = self.scs.nvic.pending();
@@ -1543,10 +1543,10 @@ impl Stm32g071System {
                 self.bus.debug_watchdogs(self.tick, true);
                 let end = self.bus.next_event().unwrap_or(limit).min(limit);
                 self.tick = end;
-
-                self.boundary_dirty = true;
-                self.service_boundary();
+                self.arbitrate_boundary::<false>(|_, _| {});
             }
+            // Resume and single-step must arbitrate before executing the next instruction.
+            self.boundary_dirty = true;
             self.bus.debug_watchdogs(self.tick, false);
             return;
         }
