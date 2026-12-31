@@ -252,10 +252,21 @@ class FakeRegistry:
 class PublishableCheckoutTest(unittest.TestCase):
     def test_accepts_only_the_tagged_commit_with_the_browser_client(self):
         web = release.WEB_UI_FILES
-        release.check_publishable_checkout("0.2.0", {"v0.2.0", "other"}, web)
+        release.check_publishable_checkout("0.2.0", {"v0.2.0", "other"}, web, "")
         for tags, files in [(set(), web), ({"v0.1.0"}, web), ({"v0.2.0"}, set())]:
             with self.assertRaises(release.ReleaseError):
-                release.check_publishable_checkout("0.2.0", tags, files)
+                release.check_publishable_checkout("0.2.0", tags, files, "")
+
+
+class PublishCommandTest(unittest.TestCase):
+    def test_only_the_crate_with_the_browser_client_may_hold_ignored_files(self):
+        # Cargo reports the git-ignored cli/web-ui as uncommitted changes.
+        self.assertNotIn("--allow-dirty", release.publish_command("mimop", no_verify=True))
+        self.assertIn("--allow-dirty", release.publish_command("mimop-cli", no_verify=False))
+
+    def test_refuses_uncommitted_changes_in_that_crate(self):
+        with self.assertRaises(release.ReleaseError):
+            release.check_publishable_checkout("0.2.0", {"v0.2.0"}, release.WEB_UI_FILES, " M cli/src/run.rs")
 
 
 class CratesBeforeTest(unittest.TestCase):

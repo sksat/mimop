@@ -134,7 +134,8 @@ jobs:
       - name: Package and verify-build every crate
         run: |
           rm -rf target/package
-          cargo publish --workspace --dry-run --locked
+          # Cargo takes the git-ignored cli/web-ui for uncommitted changes.
+          cargo publish --workspace --dry-run --locked --allow-dirty
 
   build:
     name: Build ${{ matrix.target }}

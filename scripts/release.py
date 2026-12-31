@@ -219,13 +219,26 @@ def changelog_section(text: str, version: str) -> str:
     raise ReleaseError(f"CHANGELOG has no section for {version}")
 
 
-def check_publishable_checkout(version: str, tags: set[str], web_ui: set[str]) -> None:
+def check_publishable_checkout(version: str, tags: set[str], web_ui: set[str], cli_changes: str) -> None:
     """crates.io versions cannot be replaced, so refuse a checkout that differs
     from the released one."""
     if f"v{version}" not in tags:
         raise ReleaseError(f"HEAD is not tagged v{version}")
     if web_ui != WEB_UI_FILES:
         raise ReleaseError("cli/web-ui has no browser client (see docs/RELEASING.md)")
+    if cli_changes:
+        raise ReleaseError(f"cli/ has uncommitted changes:\n{cli_changes}")
+
+
+def publish_command(name: str, *, no_verify: bool) -> list[str]:
+    cmd = ["cargo", "publish", "--locked"]
+    if no_verify:
+        cmd.append("--no-verify")
+    if name == "mimop-cli":
+        # Cargo takes the git-ignored web-ui/ for uncommitted changes.
+        # check_publishable_checkout looks for real ones.
+        cmd.append("--allow-dirty")
+    return [*cmd, "-p", name]
 
 
 def crates_before(order: list[str], stop: str | None) -> list[str]:
@@ -341,6 +354,12 @@ def tags_at_head() -> set[str]:
     return set(out.split())
 
 
+def cli_changes() -> str:
+    return subprocess.run(
+        ["git", "status", "--porcelain", "--", "cli"], check=True, capture_output=True, text=True, cwd=ROOT
+    ).stdout.rstrip()
+
+
 def staged_web_ui() -> set[str]:
     return {f for f in WEB_UI_FILES if (ROOT / "cli" / f).is_file()}
 
@@ -349,15 +368,14 @@ def cmd_publish(args) -> int:
     packages = cargo_metadata()
     version = workspace_version(packages)
     order = crates_before(publish_order(packages), args.before)
-    extra = ["--no-verify"] if args.no_verify else []
     if args.execute:
-        check_publishable_checkout(version, tags_at_head(), staged_web_ui())
+        check_publishable_checkout(version, tags_at_head(), staged_web_ui(), cli_changes())
 
     def is_published(name: str) -> bool:
         return version in published_versions(name)
 
     def run(name: str) -> bool:
-        cmd = ["cargo", "publish", "--locked", *extra, "-p", name]
+        cmd = publish_command(name, no_verify=args.no_verify)
         if not args.execute:
             print("would run:", " ".join(cmd))
             return True
