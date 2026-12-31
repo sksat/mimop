@@ -14,22 +14,60 @@ All crates in the workspace share one version and are released together.
 The first release. mimop runs microcontroller firmware on the command line and in a
 browser, and emulates the peripherals of the chip and the LEDs and buttons on the board.
 
-- **Boards.** Arduino UNO, Raspberry Pi Pico and Pico 2, Seeed Studio XIAO (RP2040,
-  RP2350, CH32X035 and nRF52840), nRF52840 DK, Blue Pill, and ST Nucleo (G071RB, F411RE,
-  F446RE, L476RG, H743ZI2 and H753ZI). [Supported features of each MCU](https://github.com/sksat/mimop/blob/main/docs/mcu.md)
-- **Command line.** `mimop run` runs an ELF, UF2 or raw binary, and `mimop check` tests it
-  against assertions in CI.
-- **Browser.** Operate the board, wire displays, buttons and memories to its pins, and
-  use a terminal at <https://mimop.dev>, or start the same page with `mimop serve`.
-- **Debugging.** Connect GDB or probe-rs, read RTT and defmt logs, and record pins as
-  waveforms (VCD).
-- **Scenarios.** Write tests in TypeScript or Rust that press buttons, send UART data,
-  inject faults and wait for events in virtual time.
-- **Repeatable runs.** Record the inputs of a run and replay them, or save the state and
-  continue from it later.
-- **Connections.** Connect the UART to other programs, use the USB serial port of the
-  firmware, and exchange Ethernet frames on the Nucleo-H743ZI2 and H753ZI.
-- **Libraries.** Use the emulator from Rust, or implement your own board, with the `mimop`
-  crate. `@sksat/mimop-component-view` draws the boards and components in React.
+### Boards and MCUs
+
+- 15 boards: Arduino UNO; Raspberry Pi Pico and Pico 2; Seeed Studio XIAO RP2040, RP2350,
+  CH32X035 and nRF52840; nRF52840 DK; Blue Pill; and ST Nucleo-G071RB, F411RE, F446RE,
+  L476RG, H743ZI2 and H753ZI.
+- CPUs: AVR, Cortex-M0+, M3, M4F, M7 and M33, and RISC-V (Hazard3 on RP2350 and
+  QingKe V4C on CH32X035). Both cores of RP2040 and RP2350 run.
+- GPIO, UART, SPI, I2C, timers with PWM, ADC and interrupts on every MCU. DMA, PIO, RTC,
+  watchdogs, flash programming, deep sleep, USB device and Ethernet where the MCU has them.
+  Some of these are partial:
+  [MCU support](https://github.com/sksat/mimop/blob/main/docs/mcu.md) lists what is missing.
+- Firmware that uses a feature mimop does not emulate stops with a message that names it.
+- Chip revisions and errata of RP2040 and RP2350, with `--revision` and `--errata`.
+- Tested with Embassy, FreeRTOS, Zephyr, Tock, Hubris, F Prime and C2A.
+
+### Running firmware
+
+- `mimop run` runs ELF, UF2, Intel HEX and raw binary files for a given virtual time.
+- `mimop check` checks registers, memory, UART output and other values against
+  assertions, for CI. `mimop test-runner` runs embedded tests from `cargo test`.
+- UART output, semihosting, RTT and defmt logs.
+- `--uart` connects a UART to a serial terminal or another program, and `--usb` the USB
+  serial port of the firmware.
+- Ethernet on Nucleo-H743ZI2 and H753ZI, with frames read from and written to pcap files.
+- Displays, buttons, joysticks, SPI flash and I2C EEPROM connected with `--component`.
+- Projects (`mimop.toml`) that keep the board, firmware, components and scenario together.
+
+### Debugging
+
+- GDB with `--gdb`, and probe-rs with `--probe-port`, including flash programming.
+- Waveforms of pins and UART lines (VCD), code coverage and profiles.
+- Saved states: save the whole board and continue from there later.
+- Recorded inputs: the same firmware with the same inputs gives the same result every time.
+
+### Scenarios
+
+- Tests in TypeScript or Rust that wait for UART output or pin changes, give the next input
+  and check the result in virtual time.
+- Fault injection: UART errors, flipped bits in RAM, DMA bus errors and watchdog resets,
+  depending on the board.
+
+### Browser client
+
+- <https://mimop.dev> runs firmware in the page, with samples and sample projects.
+- Operate the board by its buttons, pins and connectors, wire components to it, and use the
+  terminal, the scenario editor, the memory view and the registers.
+- Share the board, firmware, scenario and paused state as a link.
+- `mimop serve` opens the same client with a native emulator, and `mimop run --web` shows
+  a run in the browser.
+
+### Libraries
+
+- `mimop` runs firmware from Rust programs and tests. Each board has its own crate, and
+  boards and components can be added outside this repository.
+- `@sksat/mimop-component-view` draws the boards and components in React.
 
 [0.1.0]: https://github.com/sksat/mimop/releases/tag/v0.1.0
