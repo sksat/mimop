@@ -367,6 +367,7 @@ impl<C: F4Chip> Drop for GpioMut<'_, C> {
             self.bus.refresh_af_outputs();
             self.bus.invalidate_all_tim_deadlines();
         }
+        self.bus.sample_cts();
         self.bus.sample_capture_port(self.index);
         if (self.index == PortId::C.index() || (C::RTC_AF2 && self.index == PortId::A.index()))
             && self.bus.rtc.rtc.watching_pins()
@@ -1090,6 +1091,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     }
                 }
                 serial_serviced |= serviced;
+                if self
+                    .usart
+                    .iter()
+                    .any(|u| u.rts_high().is_some() || u.clock_level().is_some())
+                {
+                    self.serial_outputs();
+                }
                 self.route_completed_tx();
                 self.invalidate_usarts(serviced);
                 self.service_dma();
@@ -1212,7 +1220,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 
     /// Inject an immediate byte only through a configured USART RX pad.
     pub fn inject_rx_on_pin(&mut self, port: PortId, pin: usize, data: u16, now: Tick) -> bool {
-        let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
+        let Some(id) = self.routed_rx(port, pin) else {
             return false;
         };
         if self.stopped {
@@ -1227,7 +1235,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 
     /// Inject a frame only through a configured USART RX alternate function.
     pub fn push_rx_on_pin(&mut self, port: PortId, pin: usize, data: u16, at: Tick) -> bool {
-        let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
+        let Some(id) = self.routed_rx(port, pin) else {
             return false;
         };
         let accepted = self.usart[id.index()].push_rx(data, at);
@@ -1244,7 +1252,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         error: mimop::fault::UartLineError,
         at: Tick,
     ) -> bool {
-        let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
+        let Some(id) = self.routed_rx(port, pin) else {
             return false;
         };
         let accepted = self.usart[id.index()].push_rx_error(data, error, at);
@@ -1253,6 +1261,14 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         accepted
     }
 
+    fn routed_rx(&self, port: PortId, pin: usize) -> Option<UsartId> {
+        self.routed(port, pin, crate::af::Signal::Rx)
+            .filter(|id| !self.usart(*id).single_wire())
+            .or_else(|| {
+                self.routed(port, pin, crate::af::Signal::Tx)
+                    .filter(|id| self.usart(*id).single_wire())
+            })
+    }
     fn routed(&self, port: PortId, pin: usize, signal: crate::af::Signal) -> Option<UsartId> {
         let (id, af) = C::usart_route(port, pin, signal)?;
         (Self::pad_af(&self.gpio[port.index()], pin) == Some(af)).then_some(id)
@@ -1440,6 +1456,33 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         changed_ports
     }
 
+    fn sample_cts(&mut self) {
+        for (i, pins) in [(0, &[(0, 11)][..]), (1, &[(0, 0), (3, 3)][..])] {
+            let high = pins.iter().any(|&(p, n)| {
+                Self::pad_af(&self.gpio[p], n) == Some(7)
+                    && self.gpio[p].pad_levels() & (1 << n) != 0
+            });
+            if self.usart[i].sample_cts(high, self.now) {
+                self.invalidate_usarts(1 << i);
+            }
+        }
+    }
+    fn serial_outputs(&mut self) {
+        for (i, p, n, af, ck) in [
+            (0, 0, 12, 7, false),
+            (1, 0, 1, 7, false),
+            (1, 3, 4, 7, false),
+            (0, 0, 8, 7, true),
+            (1, 0, 4, 7, true),
+            (1, 3, 7, 7, true),
+            (2, 2, 8, 8, true),
+        ] {
+            if Self::pad_af(&self.gpio[p], n) == Some(af) {
+                let u = &self.usart[i];
+                self.gpio[p].set_af_output(n, if ck { u.clock_level() } else { u.rts_high() });
+            }
+        }
+    }
     fn refresh_af_outputs(&mut self) {
         self.exti_sample_dirty = true;
         for port in PortId::ALL {
@@ -1453,6 +1496,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.gpio[port.index()].set_af_output(pin, timer.or(enabled.then_some(true)));
             }
         }
+        self.sample_cts();
+        self.serial_outputs();
     }
 
     fn analog_voltages(&self) -> [u32; 19] {
@@ -2094,6 +2139,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             Target::Usart(index, offset) => {
                 let before = (self.usart[index].next_event(), self.usart[index].irq_line());
                 let value = self.usart[index].read(offset & !3, self.now);
+                if self.usart[index].rts_high().is_some() {
+                    self.serial_outputs();
+                }
                 if before != (self.usart[index].next_event(), self.usart[index].irq_line()) {
                     self.invalidate_usarts(1 << index);
                 }
@@ -2268,6 +2316,17 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     self.sync_adc_before_pad_change();
                 }
                 self.usart[index].write(offset & !3, value, lanes, self.now);
+                if let Some(reason) = self.usart[index].unsupported() {
+                    self.attention.set_unsupported(reason.into());
+                }
+                if offset & !3 == 20 || offset & !3 == 16 {
+                    self.sample_cts();
+                    self.serial_outputs();
+                }
+                if index == 2 && self.usart[index].flow_enabled() {
+                    self.attention
+                        .set_unsupported("USART6_CR3.CTSE/RTSE pins unavailable".into());
+                }
                 self.invalidate_usarts(1 << index);
                 if offset & !3 == crate::usart::reg::CR1 {
                     self.refresh_af_outputs();

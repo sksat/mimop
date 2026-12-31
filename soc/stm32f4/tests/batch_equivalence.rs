@@ -762,3 +762,94 @@ proptest! {
     assert_eq!(done.bus_mut().read32(&(),spi+12).unwrap(),u32::from(word));
  }
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(16))]
+    // RM0383 §19.3 synchronous mode, §19.6.1 TXE and TC.
+    #[test]
+    fn synchronous_poll_boundaries(word in 0..512u32, flags in 0..8u32, split in 180..345u64) {
+        let mut sys = poll(m::USART2_BASE);
+        sys.bus_mut().write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
+        for (offset, value) in [(8, 16), (16, 0x800 | flags << 8), (12, 0x3008), (4, word)] {
+            sys.bus_mut().write32(&(), m::USART2_BASE + offset, value).unwrap();
+        }
+        let other = sys.fork().unwrap();
+        compare(sys, other, &[split, 360, 400]);
+    }
+}
+
+// RM0383 §19.3 and §19.6. A Thumb program writes CR2, CR3, CR1 and DR, then polls SR.
+#[test]
+fn firmware_selects_wire_modes() {
+    use mimop_stm32f4::{
+        gpio::PortId,
+        usart::{UsartId, WireEvent, bit::*},
+    };
+    for (b, c) in [
+        (0, CR3_HDSEL),
+        (0, CR3_RTSE | CR3_CTSE),
+        (CR2_LINEN, 0),
+        (CR2_CLKEN | CR2_LBCL, 0),
+    ] {
+        let mut sys = poll(m::USART2_BASE);
+        let mut code = Vec::new();
+        for insn in [0x610au16, 0x614b, 0x60cc, 0x604d, 0x6808, 0xe7fd] {
+            code.extend(insn.to_le_bytes());
+        }
+        sys.bus_mut().load_flash(8, &code);
+        sys.reset().unwrap();
+        sys.cpu_mut().r[1..6].copy_from_slice(&[
+            m::USART2_BASE,
+            b,
+            c,
+            CR1_TE | CR1_RE | CR1_UE | u32::from(b == CR2_LINEN),
+            0x5a,
+        ]);
+        for (a, v) in [
+            (m::RCC_BASE + 0x30, 1),
+            (m::RCC_BASE + 0x40, 1 << 17),
+            (m::GPIOA_BASE, 0x2a),
+            (m::GPIOA_BASE + 32, 0x777),
+            (m::USART2_BASE + 8, 16),
+        ] {
+            sys.bus_mut().write32(&(), a, v).unwrap();
+        }
+        sys.bus_mut()
+            .gpio_mut(PortId::A)
+            .set_external(0, Some(true));
+        sys.bus_mut().usart_mut(UsartId::Two).observe_wire();
+        sys.run_until(Tick(400));
+        if c & CR3_CTSE != 0 {
+            assert_eq!(sys.cpu().r[0] & SR_TXE, 0);
+            sys.bus_mut()
+                .gpio_mut(PortId::A)
+                .set_external(0, Some(false));
+        }
+        sys.run_until(Tick(650));
+        let status = sys.cpu().r[0];
+        assert_ne!(status & SR_TC, 0);
+        let events = sys.bus_mut().usart_mut(UsartId::Two).take_wire_events();
+        if b == CR2_LINEN {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| matches!(e, WireEvent::Break { low: 208, .. }))
+            );
+        }
+        if b & CR2_CLKEN != 0 {
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| matches!(e, WireEvent::Ck(..)))
+                    .count(),
+                16
+            );
+        }
+        if c & CR3_CTSE != 0 {
+            assert_ne!(status & SR_CTS, 0);
+        }
+        if c == CR3_HDSEL {
+            assert_ne!(status & SR_RXNE, 0);
+        }
+    }
+}

@@ -601,6 +601,9 @@ impl Stm32f103Bus {
                     if self.usart_rtc_events.at(i) == Some(due) {
                         self.invalidate_usart(i);
                         self.usart[i].sync(due);
+                        if self.usart[i].flow_enabled() || self.usart[i].clock_level().is_some() {
+                            self.serial_pads();
+                        }
                     }
                 }
                 self.route_completed_tx();
@@ -638,7 +641,7 @@ impl Stm32f103Bus {
 
     /// Inject an immediate byte only through a configured USART RX pad.
     pub fn inject_rx_on_pin(&mut self, port: PortId, pin: usize, data: u16, now: Tick) -> bool {
-        let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
+        let Some(id) = self.routed_rx(port, pin) else {
             return false;
         };
         if self.stopped {
@@ -653,7 +656,7 @@ impl Stm32f103Bus {
 
     /// Inject a frame only through a configured USART RX alternate function.
     pub fn push_rx_on_pin(&mut self, port: PortId, pin: usize, data: u16, at: Tick) -> bool {
-        let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
+        let Some(id) = self.routed_rx(port, pin) else {
             return false;
         };
         let at = at.max(self.now);
@@ -670,7 +673,7 @@ impl Stm32f103Bus {
         error: mimop::fault::UartLineError,
         at: Tick,
     ) -> bool {
-        let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
+        let Some(id) = self.routed_rx(port, pin) else {
             return false;
         };
         let at = at.max(self.now);
@@ -679,6 +682,14 @@ impl Stm32f103Bus {
         accepted
     }
 
+    fn routed_rx(&self, port: PortId, pin: usize) -> Option<UsartId> {
+        self.routed(port, pin, crate::af::Signal::Rx)
+            .filter(|id| !self.usart(*id).single_wire())
+            .or_else(|| {
+                self.routed(port, pin, crate::af::Signal::Tx)
+                    .filter(|id| self.usart(*id).single_wire())
+            })
+    }
     fn routed(&self, port: PortId, pin: usize, signal: crate::af::Signal) -> Option<UsartId> {
         let id = crate::af::route(port, pin, signal, &self.afio)?;
         if port.capabilities().pads & (1 << pin) == 0 {
@@ -728,6 +739,45 @@ impl Stm32f103Bus {
         [CRL, CRH].map(|reg| self.gpio[i].config(reg))
     }
 
+    fn serial_pads(&mut self) {
+        let map = self.afio.read(crate::afio::reg::MAPR);
+        let (p2, n2) = if map & 8 == 0 { (0, 0) } else { (3, 3) };
+        let (p3, n3) = if map & 48 == 48 { (3, 11) } else { (1, 13) };
+        for (i, p, n) in [(0, 0, 11), (1, p2, n2), (2, p3, n3)] {
+            let g = &self.gpio[p];
+            let high = matches!(
+                g.pin_mode(n),
+                PinMode::InputFloating | PinMode::InputPull { .. }
+            ) && g.pad_levels() & (1 << n) != 0;
+            if self.usart[i].sample_cts(high, self.now) {
+                self.invalidate_usart(i);
+            }
+            if matches!(self.gpio[p].pin_mode(n + 1), PinMode::OutputAf { .. })
+                && let Some(high) = self.usart[i].rts_high()
+            {
+                self.gpio[p].set_af_output(n + 1, Some(high));
+            }
+        }
+        for (i, p, n) in [
+            (0, 0, 8),
+            (1, p2, n2 + 4),
+            (
+                2,
+                match map & 48 {
+                    16 => 2,
+                    48 => 3,
+                    _ => 1,
+                },
+                if map & 48 == 48 { 10 } else { 12 },
+            ),
+        ] {
+            if matches!(self.gpio[p].pin_mode(n), PinMode::OutputAf { .. })
+                && let Some(high) = self.usart[i].clock_level()
+            {
+                self.gpio[p].set_af_output(n, Some(high));
+            }
+        }
+    }
     fn finish_gpio(&mut self, i: usize, before: PadState, mode_change: bool) {
         if let Some(reason) = self.gpio[i].unsupported() {
             self.attention.set_unsupported(reason.into());
@@ -740,6 +790,7 @@ impl Stm32f103Bus {
         // The host guard also exposes AF and debug overrides. Restore ownership
         // even when the host left CRL and CRH alone.
         self.refresh_port(PortId::ALL[i]);
+        self.serial_pads();
         self.sample_port(i, before, mode_change);
         if i == PortId::C.index() {
             self.sample_tamper();
@@ -1341,7 +1392,11 @@ impl Stm32f103Bus {
             Target::Serial(id, o) => self.read_serial(id, o, lanes),
             Target::Usart(i, o) => {
                 self.invalidate_usart(i);
-                self.usart[i].read(o & !3, self.now)
+                let v = self.usart[i].read(o & !3, self.now);
+                if self.usart[i].rts_high().is_some() {
+                    self.serial_pads();
+                }
+                v
             }
             Target::Rtc => self.rtc_access(address, lanes, None),
             Target::Crc => {
@@ -1474,14 +1529,18 @@ impl Stm32f103Bus {
             }
             Target::Usart(i, o) => {
                 let reg = o & !3;
-                // Only UE/TE and CLKEN can change TX/CK ownership.
-                let before =
-                    matches!(reg, usart::reg::CR1 | usart::reg::CR2).then(|| self.snapshot());
+
+                let before = matches!(reg, usart::reg::CR1 | usart::reg::CR2 | usart::reg::CR3)
+                    .then(|| self.snapshot());
                 self.invalidate_usart(i);
                 self.usart[i].write(reg, value & usart::writable_mask(reg), lanes, self.now);
+                if let Some(reason) = self.usart[i].unsupported() {
+                    self.attention.set_unsupported(reason.into());
+                }
                 self.route_completed_tx();
                 if let Some(before) = before {
                     self.refresh_pads(before);
+                    self.serial_pads();
                 }
                 self.service_dma(false);
             }
