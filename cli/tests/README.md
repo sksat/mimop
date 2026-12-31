@@ -7,9 +7,10 @@ everything.
 
 | Suite | Cases | Nightly workflow |
 |---|---|---|
-| `zephyr` | [cases.toml](zephyr/cases.toml) | [zephyr-full.yml](../../.github/workflows/zephyr-full.yml) |
-| `fprime` | [cases.toml](fprime/cases.toml) | [fprime.yml](../../.github/workflows/fprime.yml) |
-| `tock`, `hubris` | [Tock](tock/cases.toml), [Hubris](hubris/cases.toml) | [tock-hubris.yml](../../.github/workflows/tock-hubris.yml) |
+| `zephyr` | [cases.toml](zephyr/cases.toml) | [e2e-zephyr.yml](../../.github/workflows/e2e-zephyr.yml) |
+| `fprime` | [cases.toml](fprime/cases.toml) | [e2e-fprime.yml](../../.github/workflows/e2e-fprime.yml) |
+| `tock` | [cases.toml](tock/cases.toml) | [e2e-tock.yml](../../.github/workflows/e2e-tock.yml) |
+| `hubris` | [cases.toml](hubris/cases.toml) | [e2e-hubris.yml](../../.github/workflows/e2e-hubris.yml) |
 | `c2a` | [c2a.rs](c2a.rs) | none, run it by hand |
 
 [DESIGN.md](../../DESIGN.md) (Japanese) explains what each suite checks and why.

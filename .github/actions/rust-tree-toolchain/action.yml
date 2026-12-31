@@ -1,0 +1,26 @@
+name: Install the Rust toolchain of a source tree
+description: >-
+  Install everything a tree's rust-toolchain.toml names. rustup otherwise fetches the missing components on first
+  use, and parallel trials then race on ~/.rustup/downloads.
+inputs:
+  tree:
+    description: Directory that holds rust-toolchain.toml
+    required: true
+  args:
+    description: More arguments for rustup toolchain install
+    default: ""
+runs:
+  using: composite
+  steps:
+    - shell: python3 {0}
+      working-directory: ${{ inputs.tree }}
+      env:
+        ARGS: ${{ inputs.args }}
+      run: |
+        import os, shlex, subprocess, tomllib
+        with open("rust-toolchain.toml", "rb") as f:
+            tc = tomllib.load(f)["toolchain"]
+        extra = [a for c in tc.get("components", []) for a in ("--component", c)]
+        extra += [a for t in tc.get("targets", []) for a in ("--target", t)]
+        subprocess.run(["rustup", "toolchain", "install", tc["channel"], "--profile", tc.get("profile", "minimal"),
+                        *extra, *shlex.split(os.environ["ARGS"])], check=True)

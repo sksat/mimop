@@ -1,0 +1,63 @@
+name: e2e-tock
+
+on:
+  schedule:
+    - cron: '43 18 * * *'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      smoke:
+        type: boolean
+        default: false
+
+jobs:
+  tock:
+    name: Tock on every Arm board
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Fetch Tock submodules
+        run: git submodule update --init --depth 1 third_party/tock third_party/libtock-rs
+      - name: Read rust-toolchain.toml
+        id: rust-toolchain
+        run: |
+          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: e2e-tock
+      - uses: ./.github/actions/rust-tree-toolchain
+        with:
+          tree: third_party/tock
+          args: --component llvm-tools,rust-src --target thumbv6m-none-eabi,thumbv7em-none-eabi,thumbv8m.main-none-eabi
+      - uses: ./.github/actions/rust-tree-toolchain
+        with:
+          tree: third_party/libtock-rs
+          args: --target thumbv6m-none-eabi,thumbv7em-none-eabi,thumbv8m.main-none-eabi
+      - uses: actions/cache@v6.1.0
+        id: elf2tab
+        with:
+          path: ~/.cargo/bin/elf2tab
+          key: elf2tab-${{ runner.arch }}-0.13.0
+      - if: steps.elf2tab.outputs.cache-hit != 'true'
+        run: cargo install elf2tab --version 0.13.0 --locked
+      - name: Fingerprint Tock gitlinks
+        id: pins
+        run: |
+          pins=$(git rev-parse HEAD:third_party/tock HEAD:third_party/libtock-rs | sha256sum)
+          echo "tock=${pins%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6.1.0
+        with:
+          path: target/tock
+          key: tock-${{ inputs.smoke && 'smoke' || 'full' }}-${{ steps.pins.outputs.tock }}-${{ hashFiles('cli/tests/tock/**', 'testkit/src/tock.rs', 'testkit/src/os_layer.rs') }}
+      - run: |
+          if [[ "${{ inputs.smoke }}" == true ]]; then
+            export MIMOP_TOCK_SET=smoke
+          fi
+          cargo test --release --locked -p mimop-cli --test tock
+        env:
+          MIMOP_REQUIRE_TOCK: "1"

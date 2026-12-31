@@ -1,4 +1,4 @@
-name: Zephyr
+name: e2e-zephyr
 
 on:
   schedule:

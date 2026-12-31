@@ -1,4 +1,4 @@
-name: F Prime
+name: e2e-fprime
 
 on:
   schedule:
@@ -17,7 +17,7 @@ jobs:
           for p in third_party/zephyr third_party/zephyr-modules/cmsis_6 third_party/zephyr-modules/hal_rpi_pico; do
             git submodule update --init --depth 1 "$p"
           done
-      # As in zephyr-full.yml, but the H743 is the only STM32 here.
+      # As in e2e-zephyr.yml, but the H743 is the only STM32 here.
       - name: Fetch hal_stm32 (sparse)
         run: |
           p=third_party/zephyr-modules/hal_stm32
@@ -53,7 +53,7 @@ jobs:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
       - uses: Swatinem/rust-cache@v2.9.3
         with:
-          key: fprime
+          key: e2e-fprime
       - run: cargo test --release --locked -p mimop-cli --test fprime
         env:
           MIMOP_REQUIRE_FPRIME: "1"

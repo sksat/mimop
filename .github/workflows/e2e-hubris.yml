@@ -1,0 +1,43 @@
+name: e2e-hubris
+
+on:
+  schedule:
+    - cron: '23 19 * * *'
+  workflow_dispatch:
+
+jobs:
+  hubris:
+    name: Hubris on NUCLEO-H743ZI2 and NUCLEO-H753ZI
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7.0.1
+      # Hubris dist uses about 7 GB before the staging directory is removed.
+      - uses: ./.github/actions/free-disk
+      - name: Fetch the Hubris submodule
+        run: git submodule update --init --depth 1 third_party/hubris
+      - name: Read rust-toolchain.toml
+        id: rust-toolchain
+        run: |
+          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: e2e-hubris
+      - uses: ./.github/actions/rust-tree-toolchain
+        with:
+          tree: third_party/hubris
+          args: --target thumbv7em-none-eabihf
+      - name: Fingerprint the Hubris gitlink
+        id: pins
+        run: echo "hubris=$(git rev-parse HEAD:third_party/hubris)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6.1.0
+        with:
+          path: target/hubris
+          key: hubris-${{ steps.pins.outputs.hubris }}-${{ hashFiles('cli/tests/hubris/**', 'testkit/src/hubris.rs', 'testkit/src/os_layer.rs') }}
+      - run: cargo test --release --locked -p mimop-cli --test hubris -- --test-threads 1
+        env:
+          MIMOP_REQUIRE_HUBRIS: "1"
