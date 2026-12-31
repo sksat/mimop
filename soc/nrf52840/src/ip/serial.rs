@@ -5,6 +5,7 @@ use crate::bus::{RAM, SIZE};
 pub struct Dma {
     ptr: u32,
     max: u32,
+    list: u32,
     pub start: usize,
     pub count: usize,
     pub amount: usize,
@@ -14,6 +15,10 @@ impl Dma {
         let start = self.ptr.wrapping_sub(RAM);
         if self.max != 0 && start > SIZE - self.max {
             return None;
+        }
+        // EasyDMA ArrayList reserves a fixed-size element even on a short transaction.
+        if self.list == 1 {
+            self.ptr = self.ptr.wrapping_add(self.max)
         }
         self.start = start as usize;
         self.count = self.max as usize;
@@ -25,7 +30,7 @@ impl Dma {
             0 => reg(&mut self.ptr, w),
             4 if w.unwrap_or(0) <= 65535 => reg(&mut self.max, w),
             8 if w.is_none() => Some(self.amount as u32),
-            12 if w.unwrap_or(0) == 0 => Some(0),
+            12 if w.unwrap_or(0) <= 1 => reg(&mut self.list, w),
             _ => None,
         }
     }
@@ -41,7 +46,8 @@ impl Dma {
         Some(i)
     }
     pub fn valid(&self) -> bool {
-        self.max <= 65535
+        self.list <= 1
+            && self.max <= 65535
             && self.amount <= self.count
             && (self.count == 0 || self.start.saturating_add(self.count) <= SIZE as usize)
     }

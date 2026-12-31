@@ -163,7 +163,8 @@ fn instance_specific_modes() {
             assert_eq!(b.write32(&(), base + 0x500, mode).is_ok(), supported);
             if supported && mode == 7 {
                 assert_eq!(b.write32(&(), base + 0x524, 0x14000000).is_ok(), i == 3);
-                assert!(b.write32(&(), base + 0x540, 1).is_err());
+                b.write32(&(), base + 0x540, 1).unwrap();
+                assert!(b.write32(&(), base + 0x540, 2).is_err());
                 assert!(b.failure.take().unwrap().contains("EasyDMA list"));
                 if i == 3 {
                     assert!(b.write32(&(), base + 0x56c, 1).is_err());
@@ -406,4 +407,89 @@ fn twim_waits_for_twis() {
     assert_eq!(b.read32(&(), M + 0x4c4).unwrap(), 4);
     program(&mut b, &[(20, 1)]);
     assert_eq!(b.read32(&(), MASTER[1] + 0x104).unwrap(), 1);
+}
+
+// nRF52840 PS, EasyDMA — Array list, SPIM and TWIM — RXD.LIST and TXD.LIST.
+#[test]
+fn array_list_uses_consecutive_buffers() {
+    for mode in [6, 7] {
+        let mut b = Bus::default();
+        b.master[0].i2c.attach(I2cComponent::register_file(42));
+        program(
+            &mut b,
+            &[
+                (0x588, 42),
+                (0x500, mode),
+                (0x534, RAM),
+                (0x538, 2),
+                (0x540, 1),
+                (0x544, RAM + 4),
+                (0x548, 1),
+                (0x550, 1),
+            ],
+        );
+        for _ in 0..2 {
+            if mode == 6 {
+                program(&mut b, &[(0x200, 128 | 4096), (8, 1)]);
+            } else {
+                program(&mut b, &[(16, 1)]);
+            }
+            finish(&mut b);
+        }
+        assert_eq!(b.read32(&(), M + 0x534).unwrap(), RAM + 4);
+        assert_eq!(b.read32(&(), M + 0x544).unwrap(), RAM + 6);
+        assert_eq!(b.read32(&(), M + 0x53c).unwrap(), 2);
+    }
+}
+
+// nRF52840 PS, TWIM — Clock stretching.
+#[test]
+fn delayed_ack_extends_the_byte_deadline() {
+    use mimop::components::{
+        external::Component,
+        i2c_target::{I2cComponent, I2cTarget},
+    };
+    #[derive(Debug, Clone)]
+    struct Slow;
+    impl Component for Slow {
+        fn id(&self) -> &str {
+            "slow"
+        }
+        fn pins(&self) -> Vec<(mimop::bus_component::BusSignal, String)> {
+            vec![]
+        }
+    }
+    impl I2cTarget for Slow {
+        fn address(&self) -> u8 {
+            85
+        }
+        fn start(&mut self) {}
+        fn stop(&mut self) {}
+        fn write(&mut self, _: u8) -> bool {
+            true
+        }
+        fn read(&mut self) -> u8 {
+            42
+        }
+        fn stretch_cycles(&mut self) -> u32 {
+            100
+        }
+    }
+    let mut b = Bus::default();
+    b.master[0].i2c.attach(I2cComponent::Custom(Box::new(Slow)));
+    program(
+        &mut b,
+        &[
+            (0x500, 6),
+            (0x588, 85),
+            (0x534, RAM),
+            (0x538, 1),
+            (0x200, 4096),
+            (0, 1),
+        ],
+    );
+    b.advance(2304);
+    assert_eq!(b.next_event(), Some(Tick(4708)));
+    finish(&mut b);
+    assert_eq!(b.ram[0], 42);
 }

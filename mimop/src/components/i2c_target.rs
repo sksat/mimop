@@ -7,7 +7,7 @@ pub trait I2cTarget:
     crate::components::external::Component + crate::components::external::CloneI2c
 {
     fn address(&self) -> u8;
-    /// Extra RP peripheral clock cycles before the next data byte.
+    /// Extra controller clock cycles before the next data byte.
     fn stretch_cycles(&mut self) -> u32 {
         0
     }

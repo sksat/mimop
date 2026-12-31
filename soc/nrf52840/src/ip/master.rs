@@ -168,7 +168,12 @@ impl Master {
         }
     }
     fn schedule(&mut self, c: &Context) -> Option<()> {
-        self.due = Some(c.now + self.period()?);
+        let stretch = if self.mode == 6 && !self.addressing && !self.wired_target {
+            self.i2c.stretch_cycles() as u64
+        } else {
+            0
+        };
+        self.due = Some(c.now + self.period()? + stretch);
         Some(())
     }
     fn emit(&mut self, c: &mut Context, o: u32) {
@@ -448,18 +453,8 @@ impl Master {
             0x524 if !matches!(m, 2 | 9) && (!matches!(v, 0x0a000000 | 0x14000000) || i == 3) => {
                 reg(&mut self.freq, w)
             }
-            0x534..=0x540
-                if matches!(m, 0 | 2 | 6 | 7 | 9)
-                    && (!o.is_multiple_of(16) || !matches!(m, 2 | 9)) =>
-            {
-                self.rx.access(o - 0x534, w)
-            }
-            0x544..=0x550
-                if matches!(m, 0 | 2 | 6 | 7 | 9)
-                    && (!o.is_multiple_of(16) || !matches!(m, 2 | 9)) =>
-            {
-                self.tx.access(o - 0x544, w)
-            }
+            0x534..=0x540 if matches!(m, 0 | 2 | 6 | 7 | 9) => self.rx.access(o - 0x534, w),
+            0x544..=0x550 if matches!(m, 0 | 2 | 6 | 7 | 9) => self.tx.access(o - 0x544, w),
             0x554 if matches!(m, 0 | 1 | 2 | 7) && v < 8 => reg(&mut self.config, w),
             0x5c0 if matches!(m, 0 | 2 | 7 | 9) && v < 256 => reg(&mut self.orc, w),
             0x588 if i < 2 && matches!(m, 0 | 5 | 6 | 9) && v < 128 => reg(&mut self.address, w),
