@@ -690,3 +690,18 @@ fn spis_csn_does_not_enable_hardware_csn_on_spim0() {
     finish(&mut b);
     assert_eq!(b.now, 2048);
 }
+
+// nRF52840 PS, SPIS — SPI modes, eight clocks per byte.
+#[test]
+fn host_clock_does_not_round_each_byte() {
+    let mut b = Bus::default();
+    program(&mut b, &[(0x500, 2)]);
+    b.spi_transfer(mimop::board_io::SpiTransfer {
+        bus: 0,
+        words: vec![0; 3],
+        hz: 3_000_000,
+    })
+    .unwrap();
+    finish(&mut b);
+    assert_eq!(b.now, 512);
+}

@@ -21,11 +21,17 @@ enum Transaction {
 }
 impl Transaction {
     fn period(&self) -> u64 {
-        let (bits, hz) = match self {
-            Self::Spi(x, _) => (8, x.hz),
-            Self::I2c { request, .. } => (9, request.hz),
+        let (bits, hz, completed) = match self {
+            Self::Spi(x, r) => (8, x.hz, r.words.len()),
+            Self::I2c {
+                request, result, ..
+            } => (9, request.hz, result.acks.len() + result.bytes.len()),
         };
-        (64_000_000u64 * bits).div_ceil(hz as u64)
+        // Round cumulative host clocks so stretching only adds the time spent waiting.
+        let hz = u64::from(hz);
+        let clocks = 64_000_000u64 * bits;
+        let phase = (completed as u64 % hz) * clocks % hz;
+        (phase + clocks).div_ceil(hz) - u64::from(phase != 0)
     }
 }
 impl Bus {
@@ -33,6 +39,11 @@ impl Bus {
         x.validate()?;
         let bus = x.bus;
         let i = bus as usize;
+        if x.hz > 512_000_000 {
+            return Err(InputError::Unsupported(
+                "SPI word shorter than one tick".into(),
+            ));
+        }
         if x.words.iter().any(|w| *w > 255) {
             return Err(InputError::InvalidArgument("SPIS requires bytes".into()));
         }
@@ -57,6 +68,11 @@ impl Bus {
         x.validate()?;
         let bus = x.bus;
         let i = bus as usize;
+        if x.hz > 576_000_000 {
+            return Err(InputError::Unsupported(
+                "I2C byte shorter than one tick".into(),
+            ));
+        }
         if i >= 2 || self.host.slots[i].is_some() || self.master[i].selected() {
             return Err(InputError::Unsupported("TWIS bus unavailable".into()));
         }
@@ -170,6 +186,8 @@ impl Bus {
                 && match t {
                     Transaction::Spi(x, r) => {
                         x.validate().is_ok()
+                            && x.hz <= 512_000_000
+                            && x.words.iter().all(|w| *w <= 255)
                             && x.bus as usize == i
                             && x.bus == r.bus
                             && r.words.len() < x.words.len()
@@ -183,6 +201,7 @@ impl Bus {
                     } => {
                         i < 2
                             && x.validate().is_ok()
+                            && x.hz <= 576_000_000
                             && x.bus as usize == i
                             && x.bus == r.bus
                             && *written <= x.write.len()
