@@ -6,6 +6,7 @@ mod converters;
 mod usb;
 use mimop_stm32_common::ip::{usb_fs::Device, usb_link::Link};
 mod dma;
+mod rtc;
 mod spi_i2c;
 use crate::adc::{self, Adc};
 use spi_i2c::{Devices, Instance};
@@ -76,6 +77,7 @@ enum Target {
     Dma(u32),
     Serial(Instance, u32),
     Usart(usize, u32),
+    Rtc,
     Crc,
     Iwdg(u32),
     Wwdg(u32),
@@ -105,6 +107,7 @@ pub struct Stm32f103Bus {
     debug_hold: bool,
     #[serde(skip)]
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
+    rtc: Box<rtc::Backup>,
     crc: mimop_stm32_common::ip::crc::Crc,
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     usb: Box<Link<Device>>,
@@ -227,6 +230,7 @@ impl Stm32f103Bus {
             sram: vec![0; m::SRAM_SIZE as usize],
             debug_hold: false,
             last_watchdog_reset: None,
+            rtc: Default::default(),
             crc: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::F1),
             usb: Box::new(Link::new(Device::default(), true)),
@@ -297,6 +301,10 @@ impl Stm32f103Bus {
             fresh.usart[id.index()].inherit_wire_input(&mut self.usart[id.index()]);
         }
         fresh.set_now(now);
+        self.sync_rtc();
+        fresh.rtc = std::mem::take(&mut self.rtc);
+        fresh.rtc.reset_interface();
+        fresh.bind_rtc();
         fresh.inherit_devices(self);
         fresh.sample_exti();
         fresh
@@ -438,6 +446,7 @@ impl Stm32f103Bus {
             .chain(self.timer_due.get())
             .chain(self.adc.iter().filter_map(Adc::next_event))
             .chain(self.dma_due)
+            .chain(self.rtc.clock.next)
             .chain(self.flash_if.deadline())
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.usb.due)
@@ -490,6 +499,9 @@ impl Stm32f103Bus {
                 self.sync_watchdogs(due);
             }
             self.now = due;
+            if self.rtc.clock.next == Some(due) {
+                self.sync_rtc();
+            }
             if self.usb.due == Some(due) {
                 self.usb.step();
                 self.schedule_usb();
@@ -647,6 +659,9 @@ impl Stm32f103Bus {
         // even when the host left CRL and CRH alone.
         self.refresh_port(PortId::ALL[i]);
         self.sample_port(i, before, mode_change);
+        if i == PortId::C.index() {
+            self.sample_tamper();
+        }
     }
 
     fn sample_port(&mut self, i: usize, before: PadState, mode_change: bool) {
@@ -767,6 +782,9 @@ impl Stm32f103Bus {
             return;
         }
         if dirty & EXTI != 0 {
+            let [tamper, rtc] = self.rtc.irqs();
+            nvic.set_line(2, tamper);
+            nvic.set_line(3, rtc);
             for irq in [1, 6, 7, 8, 9, 10, 23, 40, 41, 42] {
                 nvic.set_line(irq, self.exti_irq(irq));
             }
@@ -983,6 +1001,9 @@ impl Stm32f103Bus {
         const WWDG: u32 = 0x4000_2c00;
         if address.wrapping_sub(WWDG) < 12 {
             return Some(Target::Wwdg(address - WWDG));
+        }
+        if matches!(address & !1023, 0x4000_2800 | 0x4000_6c00) {
+            return Some(Target::Rtc);
         }
         if address & !1023 == 0x4002_3000 {
             return Some(Target::Crc);
@@ -1215,6 +1236,7 @@ impl Stm32f103Bus {
                 self.invalidate_usart(i);
                 self.usart[i].read(o & !3, self.now)
             }
+            Target::Rtc => self.rtc_access(address, lanes, None),
             Target::Crc => {
                 if self.rcc.read(crate::rcc::reg::AHBENR) & 64 != 0 {
                     self.crc
@@ -1271,7 +1293,16 @@ impl Stm32f103Bus {
         let value = value << ((address & 3) * 8);
         match target {
             Target::Rcc(o) => {
+                if o & !3 == rcc::reg::BDCR && self.pwr.read(0) & 256 == 0 {
+                    return Ok(());
+                }
+                self.sync_rtc();
                 self.rcc.write(o & !3, value, lanes);
+                if o & !3 == rcc::reg::BDCR && self.rcc.read(rcc::reg::BDCR) & 65536 != 0 {
+                    self.rtc = Default::default();
+                    self.sync_rtc();
+                }
+                self.bind_rtc();
                 self.sync_watchdogs(self.now);
                 self.refresh_rcc();
                 self.schedule_usb();
@@ -1379,6 +1410,9 @@ impl Stm32f103Bus {
                 self.dirty_lines |= EXTI;
                 self.exti.write(o & !3, value, lanes);
                 self.adc_exti_events();
+            }
+            Target::Rtc => {
+                self.rtc_access(address, lanes, Some(value));
             }
             Target::Crc => {
                 if self.rcc.read(crate::rcc::reg::AHBENR) & 64 != 0
@@ -1501,6 +1535,7 @@ impl mimop::state::RestoreState for Stm32f103Bus {
                 .iter()
                 .enumerate()
                 .all(|(i, a)| a.valid(i == 1, self.now))
+            || !self.rtc.valid(self.now)
             || self.analog.iter().flatten().any(|&mv| mv > 3300)
             || !self.timer_requests.valid_for(TimId::ALL)
             || self.dma_due.is_some_and(|t| t <= self.now)
@@ -1527,6 +1562,7 @@ impl mimop::state::RestoreState for Stm32f103Bus {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
+        self.rtc.schedule();
         self.rebuild_gates();
         self.usb.host.rebuild_caches();
         self.schedule_usb();

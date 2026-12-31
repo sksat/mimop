@@ -140,7 +140,7 @@ pub struct Clocks {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Rcc {
     regs: [u32; 10],
-    hse: Option<u32>,
+    pub(crate) hse: Option<u32>,
     lse: bool,
 }
 
@@ -190,6 +190,13 @@ impl Rcc {
         }
         let old = self.read(offset);
         let mut n = merge(old, value, lanes, mask);
+        if offset == BDCR {
+            if n & 65536 != 0 {
+                n = 65536;
+            } else if old & 0x300 != 0 {
+                n = n & !0x300 | old & 0x300;
+            }
+        }
         match offset {
             CR => {
                 if old & CR_HSEON != 0 {

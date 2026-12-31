@@ -11,7 +11,7 @@ use mimop_stm32f103::{
 #[test]
 fn only_device_slaves_get_plain_registers() {
     let mut b = Stm32f103Bus::new(None);
-    let address = 0x40006c00;
+    let address = 0x40006400;
     assert_eq!(b.read32(&(), address), Err(BusError::Unmapped { address }));
     let mut store = LenientMmio::with_reset_values(RESET_VALUES);
     let mut bus = LenientBus::new(b, &mut store, 0, 0, Stm32Policy::new());
@@ -36,23 +36,23 @@ fn bit_band_and_byte_lanes_share_the_same_word() {
         9,
         Stm32Policy::new(),
     );
-    bus.write32(&(), 0x420d_8000 + 4 * 13, 1).unwrap();
-    assert_eq!(bus.read8(&(), 0x4000_6c01).unwrap(), 0x20);
+    bus.write32(&(), 0x420c_8000 + 4 * 13, 1).unwrap();
+    assert_eq!(bus.read8(&(), 0x4000_6401).unwrap(), 0x20);
     assert_eq!(bus.store.warnings().len(), 1);
 }
 
 #[test]
-fn firmware_bkp_access() {
+fn firmware_can_access() {
     use mimop::board::MmioPolicy;
     let mut s = common::program(&[0x6008, 0x680a]);
-    s.cpu_mut().r[1] = 0x40006c00;
+    s.cpu_mut().r[1] = 0x40006400;
     s.cpu_mut().r[0] = 42;
     let mut lenient = s.fork().unwrap();
     assert!(!s.step_one());
     assert!(
         s.halt_reason()
             .unwrap()
-            .contains("unmodelled silicon address 0x40006c00")
+            .contains("unmodelled silicon address 0x40006400")
     );
     lenient.set_mmio_policy(MmioPolicy::Lenient);
     assert!(lenient.step_one() && lenient.step_one());

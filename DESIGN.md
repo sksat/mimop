@@ -4551,3 +4551,11 @@ RTC v3 の ICSR と SR/MISR/SCR は別々に扱い、RTC v2 の暦と分周処�
 TAMP は PC13 と PA0 を監視し、保持用の 5 ワードを消去する。NOER とマスクを反映する。
 RTC は EXTI 19、TAMP は 21 の直接入力で IRQ 2 を共有する。内部タンパー源の設定は停止する。
 stm32g0xx-hal の rtic は日付と時刻を設定して WFI に到達した。
+
+### STM32F103C8 の RTC と BKP
+
+RM0008 のカウンタと 20 ビットの分周器を使い、CNF、RTOFF、RSF の遷移を RTCCLK で進める。
+アラーム一致の次のカウントで ALRF が立つ。EXTI 17 の立ち下がりを使う
+stm32f1xx-hal の blinky_rtcalarm_irq で PC13 が 3 秒ごとに反転する。
+BKP_DR1 は 0x40006c04 から始まる。ファミリ共通 SVD のオフセットは DR1 基準で、
+C8 は DR10 まで。BKP_RTCCR の校正と出力は未対応で停止する。

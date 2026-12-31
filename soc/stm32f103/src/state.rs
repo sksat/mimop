@@ -6,7 +6,7 @@ use mimop::{
     time::Tick,
 };
 
-pub const STM32F103_STATE_SCHEMA_VERSION: u32 = 15;
+pub const STM32F103_STATE_SCHEMA_VERSION: u32 = 16;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Stm32f103State {
@@ -49,10 +49,10 @@ mod lenient_state_tests {
         source.set_mmio_policy(MmioPolicy::Lenient);
         let mut state = source.to_state().unwrap();
         let valid = LenientMmioWarningState {
-            block_name: "BKP".into(),
-            block_base: 0x4000_6c00,
-            address: 0x4000_6c00,
-            first_address: 0x4000_6c00,
+            block_name: "CAN1".into(),
+            block_base: 0x4000_6400,
+            address: 0x4000_6400,
+            first_address: 0x4000_6400,
             direction: MmioAccessDirection::Read,
             width: 4,
             first_tick: 1,

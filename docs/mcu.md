@@ -381,10 +381,16 @@ flash or from a busy bank halts.
 | QUADSPI | · | · | · / ❌ | ❌ | 🟡 |
 | External memory (FMC) | · | · | · / ❌ | ❌ | ❌ |
 | SDIO, SDMMC | · | · | ❌ | ❌ | ❌ |
-| RTC calendar, alarms, wakeup timer, timestamps, tamper | 🟡 | ❌ | 🟡 | 🟡 | ✅ |
+| RTC calendar, alarms, wakeup timer, timestamps, tamper | 🟡 | · | 🟡 | 🟡 | ✅ |
+| RTC counter, second, alarm and overflow interrupts | · | ✅ | · | · | · |
+| RTC clock sources | LSE, LSI, HSE/32 | LSE, LSI, HSE/128 | LSE, LSI, HSE/RTCPRE | LSE, LSI, HSE/32 | LSE, LSI, HSE/RTCPRE |
+| Tamper inputs | PC13, PA0 | PC13 | PC13, PC1 | PC13, PA0 | PC13, PI8, PC1 |
+| Backup register access | RTCAPBEN, DBP | BKPEN, DBP | DBP | RTCAPBEN, DBP | RTCAPBEN, DBP |
+| Backup domain reset | BDRST | BDRST | BDRST | BDRST | VSWRST |
+| Internal tamper sources | ❌ | · | · | · | · |
 | RTC and calibration outputs, reference clock input | ❌ | ❌ | ❌ | ❌ | ❌ |
-| RTC backup registers | ✅ | ❌ | ✅ | ✅ | ✅ |
-| Backup register count and width | 5 × 32 | · | 20 × 32 | 32 × 32 | 32 × 32 |
+| RTC backup registers | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Backup register count and width | 5 × 32 | 10 × 16 | 20 × 32 | 32 × 32 | 32 × 32 |
 | CRC unit, 32-bit words | ✅ | ✅ | ✅ | ✅ | ✅ |
 | CRC byte and halfword feeds, programmable polynomial and bit reversal | 🟡 | · | · | 🟡 | 🟡 |
 | Even CRC polynomial | ❌ | · | · | ❌ | ❌ |

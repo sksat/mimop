@@ -1353,7 +1353,7 @@ mod tests {
 
     #[test]
     fn lenient_mmio_warning_for_blue_pill_rtc() {
-        check_stm32_warning("blue-pill", 0x4000_2800);
+        check_stm32_warning("blue-pill", 0x4000_6400);
     }
 
     #[test]

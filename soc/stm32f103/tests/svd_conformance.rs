@@ -75,6 +75,10 @@ fn register_contracts() {
     };
     let mut resets = std::collections::BTreeMap::new();
     let mut checked = 0;
+    use mimop::bus::BusAccessor;
+    let mut bus = mimop_stm32f103::bus::Stm32f103Bus::new(None);
+    bus.write32(&(), 0x40021014, 64).unwrap();
+    bus.write32(&(), 0x4002101c, 1 << 27).unwrap();
     for &(base, block) in silicon_map::PERIPHERAL_BASES {
         let p = peripheral(block);
         assert_eq!(number(p, "baseAddress"), base, "{block}");
@@ -100,6 +104,35 @@ fn register_contracts() {
                 }};
             }
             let actual = match block {
+                "RTC" | "CRC" | "BKP" => {
+                    // RM0008 §6 and STM32F103xB reserve the first word. The family
+                    // SVD lists offsets relative to DR1 and includes high-density DR11–42.
+                    if block == "BKP" && offset >= 0x3c {
+                        continue;
+                    }
+                    let (o, bits) = match (block, name) {
+                        ("RTC", "CRH") => (0, 7),
+                        ("RTC", "CRL") => (4, 31),
+                        ("RTC", "PRLH") => (8, 15),
+                        ("RTC", "PRLL") => (12, 65535),
+                        ("RTC", "DIVH") => (16, 0),
+                        ("RTC", "DIVL") => (20, 0),
+                        ("RTC", "CNTH") => (24, 65535),
+                        ("RTC", "CNTL") => (28, 65535),
+                        ("RTC", "ALRH") => (32, 65535),
+                        ("RTC", "ALRL") => (36, 65535),
+                        ("CRC", "DR") => (0, !0),
+                        ("CRC", "IDR") => (4, 255),
+                        ("CRC", "CR") => (8, 1),
+                        ("BKP", "RTCCR") => (40, 1023),
+                        ("BKP", "CR") => (44, 3),
+                        ("BKP", "CSR") => (48, 7),
+                        ("BKP", n) => ((n[2..].parse::<u32>().unwrap() - 1) * 4, 65535),
+                        _ => panic!("{block}.{name}"),
+                    };
+                    let addr = base + o + if block == "BKP" { 4 } else { 0 };
+                    (o, bus.read32(&(), addr).unwrap(), bits)
+                }
                 "USB" => {
                     let device = mimop_stm32_common::ip::usb_fs::Device::default();
                     let (off, fields) = match name {
@@ -334,6 +367,6 @@ fn register_contracts() {
             checked += 1;
         }
     }
-    assert_eq!(checked, 263);
+    assert_eq!(checked, 289);
     assert_eq!(resets.into_iter().collect::<Vec<_>>(), RESET_VALUES);
 }

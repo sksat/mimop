@@ -108,6 +108,12 @@ impl Exti {
     pub(crate) fn take_adc_events(&mut self) -> u32 {
         std::mem::take(&mut self.adc_events)
     }
+    pub(crate) fn alarm(&mut self, line: u32, rising: bool) {
+        if self.read(if rising { RTSR } else { FTSR }) & line != 0 {
+            self.regs[5] |= line;
+            self.event |= self.regs[1] & line != 0;
+        }
+    }
     /// Return and clear external event output (DDI 0403E B1.5.18).
     pub fn take_event(&mut self) -> bool {
         std::mem::take(&mut self.event)

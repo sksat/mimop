@@ -1,8 +1,7 @@
 //! Blue Pill (STM32F103C8T6) board profile.
 //!
 //! Only BOOT0 = 0 (main flash) is modelled. System-memory and SRAM boot
-//! are unavailable. LSE readiness follows LSEON immediately. RTC and BKP
-//! are unmodelled.
+//! are unavailable. LSE readiness follows LSEON immediately.
 //!
 //! | Wiring or convention | Source |
 //! | --- | --- |
@@ -120,7 +119,7 @@ fn bonded(pin: u8) -> bool {
 pub trait Wiring: Sized {
     const ID: &'static str;
     const LED_PIN: u8;
-    const SCHEMA_VERSION: u32 = 15;
+    const SCHEMA_VERSION: u32 = 16;
     fn connect(_board: &mut Board<Self>) {}
 }
 
