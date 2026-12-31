@@ -75,8 +75,9 @@ impl System {
             }
             result.segments_loaded += 1;
             result.bytes_loaded += len;
-            executable |=
-                p.p_flags.get(LE) & elf::PF_X != 0 && (pc.wrapping_sub(v) as usize) < len && a == v;
+            executable |= p.p_flags.get(LE).contains(elf::PF_X)
+                && (pc.wrapping_sub(v) as usize) < len
+                && a == v;
         }
         if !executable || pc & 1 != 0 {
             return Err("invalid entry".into());

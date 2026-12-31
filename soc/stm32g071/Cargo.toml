@@ -18,7 +18,7 @@ mimop = { path = "../../mimop", version = "0.1.0" }
 mimop-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
 mimop-stm32-common = { path = "../stm32-common", version = "0.1.0" }
 serde = { workspace = true }
-object = { version = "0.38", default-features = false, features = ["read", "elf", "std"] }
+object = { version = "0.41", default-features = false, features = ["read", "elf", "std"] }
 
 [dev-dependencies]
 mimop-gdb = { path = "../../debug/gdb" }

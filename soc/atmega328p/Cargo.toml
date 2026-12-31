@@ -21,7 +21,7 @@ include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 mimop = { path = "../../mimop", version = "0.1.0" }
 ihex = "3.0"
 serde = { workspace = true }
-object = { version = "0.38", default-features = false, features = ["read", "elf"] }
+object = { version = "0.41", default-features = false, features = ["read", "elf"] }
 
 [dev-dependencies]
 mimop-testkit = { path = "../../testkit" }

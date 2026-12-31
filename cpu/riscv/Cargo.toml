@@ -21,6 +21,6 @@ serde = { workspace = true }
 [dev-dependencies]
 mimop-testkit = { path = "../../testkit" }
 postcard = { workspace = true }
-object = { version = "0.38", default-features = false, features = ["read", "elf"] }
+object = { version = "0.41", default-features = false, features = ["read", "elf"] }
 toml = { workspace = true }
 proptest = { workspace = true }

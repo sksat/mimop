@@ -16,7 +16,7 @@ include = ["/src/**/*.rs", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [dependencies]
 mimop = { path = "../mimop", version = "0.1.0" }
-object = { version = "0.38", default-features = false, features = ["read", "elf"] }
+object = { version = "0.41", default-features = false, features = ["read", "elf"] }
 addr2line = { version = "0.27.1", default-features = false, features = ["std"] }
 rustc-demangle = "0.1.28"
 serde = { workspace = true }

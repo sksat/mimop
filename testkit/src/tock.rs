@@ -137,7 +137,7 @@ fn elf(entry: u32, segments: &[(u32, &[u8])]) -> Vec<u8> {
     let mut offset = 52 + 32 * segments.len() as u32;
     for &(addr, data) in segments {
         let n = u32::try_from(data.len()).unwrap();
-        for word in [PT_LOAD, offset, addr, addr, n, n, 5, 1] {
+        for word in [PT_LOAD.0, offset, addr, addr, n, n, 5, 1] {
             out.extend(word.to_le_bytes());
         }
         offset += n;

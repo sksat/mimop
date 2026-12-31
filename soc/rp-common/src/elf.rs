@@ -29,7 +29,7 @@ impl std::fmt::Display for ElfError {
             ElfError::UnsupportedMachine { e_machine } => write!(
                 f,
                 "unsupported ELF machine type {e_machine}{}",
-                if *e_machine == object::elf::EM_RISCV {
+                if *e_machine == object::elf::EM_RISCV.0 {
                     " (RISC-V requires RP2350 DirectElf)"
                 } else {
                     ""
@@ -83,14 +83,20 @@ pub fn load_riscv_segments(
     load(bus, elf_data, object::elf::EM_RISCV)
 }
 
-fn load(bus: &mut SimpleBus, elf_data: &[u8], machine: u16) -> Result<ElfLoadResult, ElfError> {
+fn load(
+    bus: &mut SimpleBus,
+    elf_data: &[u8],
+    machine: object::elf::Machine,
+) -> Result<ElfLoadResult, ElfError> {
     let elf = ElfFile32::<LittleEndian>::parse(elf_data)
         .map_err(|e| ElfError::ParseError(format!("ELF parse error: {}", e)))?;
     let header = elf.elf_header();
     let endian = LittleEndian;
     let e_machine = header.e_machine.get(endian);
     if e_machine != machine {
-        return Err(ElfError::UnsupportedMachine { e_machine });
+        return Err(ElfError::UnsupportedMachine {
+            e_machine: e_machine.0,
+        });
     }
     let segments = header
         .program_headers(endian, elf_data)
@@ -235,7 +241,7 @@ mod tests {
 
     #[test]
     fn arm_elf_loads_and_runs_reset_sequence() {
-        let elf = make_minimal_elf(object::elf::EM_ARM, 0x2000_0000, &arm_firmware_bytes());
+        let elf = make_minimal_elf(object::elf::EM_ARM.0, 0x2000_0000, &arm_firmware_bytes());
         let mut bus = SimpleBus::with_map(&TEST_MAP);
         let result = load_elf(&mut bus, &elf).expect("EM_ARM must load");
         assert_eq!(result.initial_sp, 0x2004_2000);
@@ -244,12 +250,12 @@ mod tests {
 
     #[test]
     fn riscv_elf_is_rejected_with_clear_error() {
-        let elf = make_minimal_elf(object::elf::EM_RISCV, 0x2000_0000, &arm_firmware_bytes());
+        let elf = make_minimal_elf(object::elf::EM_RISCV.0, 0x2000_0000, &arm_firmware_bytes());
         let mut bus = SimpleBus::with_map(&TEST_MAP);
         let err = load_elf(&mut bus, &elf).expect_err("EM_RISCV must be rejected");
         assert!(matches!(
             err,
-            ElfError::UnsupportedMachine { e_machine } if e_machine == object::elf::EM_RISCV
+            ElfError::UnsupportedMachine { e_machine } if e_machine == object::elf::EM_RISCV.0
         ));
         let msg = err.to_string();
         assert!(msg.contains("RISC-V"), "message must name RISC-V: {msg}");

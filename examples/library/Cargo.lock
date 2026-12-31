@@ -536,7 +536,7 @@ name = "mimop-cortex-m"
 version = "0.1.0"
 dependencies = [
  "mimop",
- "object 0.38.1",
+ "object 0.41.1",
  "serde",
 ]
 
@@ -555,7 +555,7 @@ name = "mimop-rp-common"
 version = "0.1.0"
 dependencies = [
  "mimop",
- "object 0.38.1",
+ "object 0.41.1",
  "serde",
 ]
 
@@ -566,7 +566,7 @@ dependencies = [
  "mimop",
  "mimop-cortex-m",
  "mimop-rp-common",
- "object 0.38.1",
+ "object 0.41.1",
  "postcard",
  "serde",
  "sha2 0.10.9",
@@ -639,9 +639,9 @@ dependencies = [
 
 [[package]]
 name = "object"
-version = "0.38.1"
+version = "0.41.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "271638cd5fa9cca89c4c304675ca658efc4e64a66c716b7cfe1afb4b9611dbbc"
+checksum = "61d294bc254b94d6535104c15fed6c315463ff2fd097f2c8ee4786c70431001b"
 dependencies = [
  "memchr",
 ]

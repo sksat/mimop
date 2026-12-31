@@ -40,7 +40,7 @@ pub(super) fn machine(data: &[u8]) -> Result<Arch, ElfError> {
     match header.e_machine(LittleEndian) {
         object::elf::EM_ARM => Ok(Arch::Arm),
         object::elf::EM_RISCV => Ok(Arch::RiscV),
-        e_machine => Err(ElfError::UnsupportedMachine { e_machine }),
+        other => Err(ElfError::UnsupportedMachine { e_machine: other.0 }),
     }
 }
 

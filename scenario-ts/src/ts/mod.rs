@@ -2,10 +2,11 @@
 mod runtime;
 pub use runtime::{TsRun, run_compiled_with_runner, run_ts, run_ts_with_runner};
 
-use oxc::allocator::Allocator;
+use oxc::allocator::{Allocator, TakeIn};
 use oxc::ast::ast::{
     Declaration, Decorator, ImportExpression, ImportOrExportKind, JSXElement, JSXFragment,
-    Statement, TSEnumDeclaration, TSModuleDeclaration, TSModuleDeclarationBody,
+    Statement, TSEnumDeclaration, TSExternalModuleDeclaration, TSModuleBlock,
+    TSNamespaceDeclaration, TSNamespaceDeclarationBody,
 };
 use oxc::ast_visit::Visit;
 use oxc::codegen::{Codegen, CodegenOptions};
@@ -40,7 +41,7 @@ pub struct CompiledScript {
     pub components: Vec<String>,
     pub components_position: Option<(u32, u32)>,
     pub js: String,
-    pub sourcemap: oxc_sourcemap::SourceMap,
+    pub sourcemap: oxc_sourcemap::SourceMap<'static>,
     pub(crate) lookup: Vec<Vec<oxc_sourcemap::Token>>,
     pub file_name: String,
     pub(crate) rewrite_line: u32,
@@ -63,18 +64,11 @@ fn diagnostic(source: &str, message: impl Into<String>, span: Span) -> CompileDi
         column,
     }
 }
-fn oxc_diagnostics(
-    source: &str,
-    errors: Vec<oxc::diagnostics::OxcDiagnostic>,
-) -> Vec<CompileDiagnostic> {
+fn oxc_diagnostics(source: &str, errors: oxc::diagnostics::Diagnostics) -> Vec<CompileDiagnostic> {
     errors
         .into_iter()
         .map(|d| {
-            let offset = d
-                .labels
-                .as_ref()
-                .and_then(|ls| ls.first())
-                .map_or(0, |l| l.offset());
+            let offset = d.labels.first().map_or(0, |l| l.offset() as usize);
             let (line, column) = location(source, offset);
             CompileDiagnostic {
                 message: d.message.to_string(),
@@ -86,38 +80,38 @@ fn oxc_diagnostics(
 }
 #[derive(Default)]
 struct Forbidden(Vec<(&'static str, Span)>);
-fn type_only_namespace(it: &TSModuleDeclaration<'_>) -> bool {
-    if it.declare {
-        return true;
-    }
-    match &it.body {
-        Some(TSModuleDeclarationBody::TSModuleDeclaration(nested)) => type_only_namespace(nested),
-        Some(TSModuleDeclarationBody::TSModuleBlock(block)) => {
-            block.body.iter().all(|stmt| match stmt {
-                Statement::TSInterfaceDeclaration(_) | Statement::TSTypeAliasDeclaration(_) => true,
-                Statement::ExportNamedDeclaration(export) => {
-                    export.export_kind == ImportOrExportKind::Type
-                        || matches!(
-                            export.declaration,
-                            Some(
-                                Declaration::TSInterfaceDeclaration(_)
-                                    | Declaration::TSTypeAliasDeclaration(_)
-                            )
-                        )
-                }
-                Statement::TSModuleDeclaration(nested) => type_only_namespace(nested),
-                _ => false,
-            })
+fn type_only_block(block: &TSModuleBlock<'_>) -> bool {
+    block.body.iter().all(|stmt| match stmt {
+        Statement::TSInterfaceDeclaration(_) | Statement::TSTypeAliasDeclaration(_) => true,
+        Statement::ExportNamedDeclaration(export) => export.export_kind == ImportOrExportKind::Type,
+        Statement::ExportDeclaration(export) => matches!(
+            export.declaration,
+            Declaration::TSInterfaceDeclaration(_) | Declaration::TSTypeAliasDeclaration(_)
+        ),
+        Statement::TSNamespaceDeclaration(nested) => type_only_namespace(nested),
+        _ => false,
+    })
+}
+fn type_only_namespace(it: &TSNamespaceDeclaration<'_>) -> bool {
+    it.declare
+        || match &it.body {
+            TSNamespaceDeclarationBody::TSNamespaceDeclaration(nested) => {
+                type_only_namespace(nested)
+            }
+            TSNamespaceDeclarationBody::TSModuleBlock(block) => type_only_block(block),
         }
-        None => true,
-    }
 }
 impl<'a> Visit<'a> for Forbidden {
     fn visit_ts_enum_declaration(&mut self, it: &TSEnumDeclaration<'a>) {
         self.0.push(("enum is unsupported", it.span()));
     }
-    fn visit_ts_module_declaration(&mut self, it: &TSModuleDeclaration<'a>) {
+    fn visit_ts_namespace_declaration(&mut self, it: &TSNamespaceDeclaration<'a>) {
         if !type_only_namespace(it) {
+            self.0.push(("value namespace is unsupported", it.span()));
+        }
+    }
+    fn visit_ts_external_module_declaration(&mut self, it: &TSExternalModuleDeclaration<'a>) {
+        if !it.declare && !it.body.as_ref().is_none_or(|block| type_only_block(block)) {
             self.0.push(("value namespace is unsupported", it.span()));
         }
     }
@@ -167,10 +161,16 @@ fn component_literals(declaration: &Declaration<'_>) -> Option<Vec<String>> {
         .elements
         .iter()
         .map(|element| match element {
-            ArrayExpressionElement::StringLiteral(s) => Some(s.value.to_string()),
-            ArrayExpressionElement::TemplateLiteral(t) if t.expressions.is_empty() => {
-                Some(t.quasis.first()?.value.cooked.as_ref()?.to_string())
-            }
+            ArrayExpressionElement::StringLiteral(s) => Some(s.value.as_str()?.to_string()),
+            ArrayExpressionElement::TemplateLiteral(t) if t.expressions.is_empty() => Some(
+                t.quasis
+                    .first()?
+                    .value
+                    .cooked
+                    .as_ref()?
+                    .as_str()?
+                    .to_string(),
+            ),
             _ => None,
         })
         .collect()
@@ -179,9 +179,9 @@ fn component_literals(declaration: &Declaration<'_>) -> Option<Vec<String>> {
 pub fn compile(ts_source: &str, file_name: &str) -> Result<CompiledScript, CompileError> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, ts_source, SourceType::ts()).parse();
-    if !parsed.errors.is_empty() {
+    if !parsed.diagnostics.is_empty() {
         return Err(CompileError {
-            diagnostics: oxc_diagnostics(ts_source, parsed.errors),
+            diagnostics: oxc_diagnostics(ts_source, parsed.diagnostics),
         });
     }
     let mut program = parsed.program;
@@ -199,38 +199,40 @@ pub fn compile(ts_source: &str, file_name: &str) -> Result<CompiledScript, Compi
     let mut components = Vec::new();
     let mut components_position = None;
     for stmt in &mut program.body {
-        if let Statement::ExportNamedDeclaration(export) = stmt {
-            let Some(values) = export
-                .declaration
-                .as_ref()
-                .and_then(component_literals)
-                .filter(|_| components_position.is_none())
-            else {
-                return Err(CompileError {
-                    diagnostics: vec![diagnostic(
-                        ts_source,
-                        "runtime import/export is unsupported except for one export const components initialized with an array literal of string literals",
-                        export.span,
-                    )],
-                });
-            };
-            components = values;
-            components_position = Some(location(ts_source, export.span.start as usize));
-            *stmt = Statement::from(export.declaration.take().unwrap());
-        }
+        let values = match stmt {
+            Statement::ExportDeclaration(export) if components_position.is_none() => {
+                component_literals(&export.declaration)
+            }
+            Statement::ExportDeclaration(_)
+            | Statement::ExportNamedDeclaration(_)
+            | Statement::ExportFromDeclaration(_) => None,
+            _ => continue,
+        };
+        let (Some(values), Statement::ExportDeclaration(export)) = (values, &mut *stmt) else {
+            return Err(CompileError {
+                diagnostics: vec![diagnostic(
+                    ts_source,
+                    "runtime import/export is unsupported except for one export const components initialized with an array literal of string literals",
+                    stmt.span(),
+                )],
+            });
+        };
+        components = values;
+        components_position = Some(location(ts_source, export.span.start as usize));
+        *stmt = Statement::from(export.declaration.take_in(&&allocator));
     }
     let semantic = SemanticBuilder::new().build(&program);
-    if !semantic.errors.is_empty() {
+    if !semantic.diagnostics.is_empty() {
         return Err(CompileError {
-            diagnostics: oxc_diagnostics(ts_source, semantic.errors),
+            diagnostics: oxc_diagnostics(ts_source, semantic.diagnostics),
         });
     }
     let options = TransformOptions::default();
     let transformed = Transformer::new(&allocator, Path::new(file_name), &options)
         .build_with_scoping(semantic.semantic.into_scoping(), &mut program);
-    if !transformed.errors.is_empty() {
+    if !transformed.diagnostics.is_empty() {
         return Err(CompileError {
-            diagnostics: oxc_diagnostics(ts_source, transformed.errors),
+            diagnostics: oxc_diagnostics(ts_source, transformed.diagnostics),
         });
     }
     use oxc::ast::ast::Statement;
@@ -240,7 +242,9 @@ pub fn compile(ts_source: &str, file_name: &str) -> Result<CompiledScript, Compi
         match stmt {
             Statement::ExportDefaultDeclaration(_) => defaults += 1,
             Statement::ImportDeclaration(_)
+            | Statement::ExportDeclaration(_)
             | Statement::ExportNamedDeclaration(_)
+            | Statement::ExportFromDeclaration(_)
             | Statement::ExportAllDeclaration(_)
             | Statement::TSExportAssignment(_)
             | Statement::TSNamespaceExportDeclaration(_) => diagnostics.push(diagnostic(
@@ -286,7 +290,7 @@ pub fn compile(ts_source: &str, file_name: &str) -> Result<CompiledScript, Compi
     let rewrite_delta = "globalThis.__scenario_main = ".len() as u32 - marker.len() as u32;
     let mut js = printed.code;
     js.replace_range(pos..pos + marker.len(), "globalThis.__scenario_main = ");
-    let sourcemap = printed.map.expect("source map enabled");
+    let sourcemap = printed.map.expect("source map enabled").into_owned();
     let lookup = sourcemap
         .generate_lookup_table()
         .into_iter()

@@ -51,7 +51,7 @@ pub fn load_elf(bus: &mut Stm32g071Bus, data: &[u8]) -> Result<ElfLoadResult, El
     let header = elf.elf_header();
     let endian = LittleEndian;
     if header.e_machine.get(endian) != object::elf::EM_ARM {
-        return Err(ElfError::Machine(header.e_machine.get(endian)));
+        return Err(ElfError::Machine(header.e_machine.get(endian).0));
     }
     let segments = header
         .program_headers(endian, data)

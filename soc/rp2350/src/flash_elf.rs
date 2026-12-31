@@ -11,7 +11,7 @@ pub fn load_flash_elf(bus: &mut SimpleBus, data: &[u8]) -> Result<ElfLoadResult,
         .map_err(|e| ElfError::ParseError(format!("ELF header: {e}")))?;
     if header.e_machine(LittleEndian) != object::elf::EM_ARM {
         return Err(ElfError::UnsupportedMachine {
-            e_machine: header.e_machine(LittleEndian),
+            e_machine: header.e_machine(LittleEndian).0,
         });
     }
     let headers = header

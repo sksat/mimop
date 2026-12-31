@@ -77,11 +77,11 @@ impl FirmwareInfo {
         let mut executable = Vec::new();
         let mut executable_sections = Vec::new();
         for section in file.sections() {
-            if let SectionFlags::Elf { sh_flags } = section.flags() {
-                if sh_flags & u64::from(object::elf::SHF_ALLOC) == 0 {
+            if let SectionFlags::Elf { sh_flags, .. } = section.flags() {
+                if !sh_flags.contains(object::elf::SHF_ALLOC) {
                     continue;
                 }
-                if sh_flags & u64::from(object::elf::SHF_EXECINSTR) != 0 {
+                if sh_flags.contains(object::elf::SHF_EXECINSTR) {
                     executable.push((section.address(), section.size()));
                 }
                 if section.file_range().is_some()
@@ -90,7 +90,7 @@ impl FirmwareInfo {
                     let addr = u32::try_from(section.address())
                         .map_err(|_| "section address exceeds u32")?;
                     let data = section.data().map_err(|e| e.to_string())?;
-                    if sh_flags & u64::from(object::elf::SHF_EXECINSTR) != 0 {
+                    if sh_flags.contains(object::elf::SHF_EXECINSTR) {
                         let end = addr
                             .checked_add(
                                 u32::try_from(data.len()).map_err(|_| "section too large")?,

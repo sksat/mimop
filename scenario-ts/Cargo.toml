@@ -20,9 +20,8 @@ mimop = { path = "../mimop", version = "0.1.0" }
 regex = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
-# 0.110 is the newest oxc whose MSRV fits the pinned 1.90 toolchain.
-oxc = { version = "=0.110.0", features = ["transformer", "codegen", "semantic", "ast_visit"] }
-oxc_sourcemap = { version = "=6.1.1" }
+oxc = { version = "=0.165.1", features = ["transformer", "codegen", "semantic", "ast_visit"] }
+oxc_sourcemap = { version = "=11.0.0" }
 # 0.15.0 is the latest release (checked 2026-12); the determinism contract depends on its interrupt guard and removed intrinsics.
 rquickjs = { version = "=0.15.0", features = ["loader"] }
 libm = { version = "=0.2.16", default-features = false }

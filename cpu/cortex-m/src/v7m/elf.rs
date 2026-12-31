@@ -68,7 +68,7 @@ pub fn load_elf<B: ElfTarget>(bus: &mut B, data: &[u8]) -> Result<ElfLoadResult,
     let header = elf.elf_header();
     let endian = LittleEndian;
     if header.e_machine.get(endian) != object::elf::EM_ARM {
-        return Err(ElfError::Machine(header.e_machine.get(endian)));
+        return Err(ElfError::Machine(header.e_machine.get(endian).0));
     }
     let segments = header
         .program_headers(endian, data)

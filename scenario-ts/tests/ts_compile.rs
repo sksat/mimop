@@ -21,6 +21,7 @@ fn rejects_runtime_modules_and_ts_runtime_constructs() {
         "namespace N { export const x = 1 }; export default async s => {};",
         "@dec class X {}; export default async s => {};",
         "export default async s => <div/>;",
+        "export * from './other'; export default async s => {};",
     ] {
         assert!(compile(source, "bad.ts").is_err(), "accepted {source}");
     }
@@ -96,6 +97,7 @@ fn components_rejected() {
         "export const components=[`a${x}`]",
         "export const components=[], x=1",
         "const components=[]; export { components }",
+        "export { components } from './other'",
         "export const components=[]; export const other=1",
     ] {
         let err = compile(

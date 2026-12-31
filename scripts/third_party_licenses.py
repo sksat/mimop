@@ -44,6 +44,7 @@ ALLOWED_LICENSES = {
     "BSD-2-Clause",
     "BSD-3-Clause",
     "0BSD",
+    "ISC",
     "Zlib",
     "Unicode-3.0",
     "BSL-1.0",

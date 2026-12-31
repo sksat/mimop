@@ -29,7 +29,7 @@ mimop = { path = "../../mimop", version = "0.1.0" }
 mimop-cortex-m = { path = "../../cpu/cortex-m", version = "0.1.0" }
 mimop-riscv = { path = "../../cpu/riscv", version = "0.1.0" }
 mimop-rp-common = { path = "../rp-common", version = "0.1.0" }
-object = { version = "0.38", default-features = false, features = ["read", "elf"] }
+object = { version = "0.41", default-features = false, features = ["read", "elf"] }
 sha2 = { workspace = true }
 serde_json = { workspace = true }
 serde = { workspace = true }

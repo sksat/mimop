@@ -31,7 +31,7 @@ pub fn load_flash_elf(bus: &mut ArbitratedBus, elf_data: &[u8]) -> Result<ElfLoa
         .map_err(|e| ElfError::ParseError(format!("ELF header: {e}")))?;
     if header.e_machine(LittleEndian) != object::elf::EM_ARM {
         return Err(ElfError::UnsupportedMachine {
-            e_machine: header.e_machine(LittleEndian),
+            e_machine: header.e_machine(LittleEndian).0,
         });
     }
     let segments = header
