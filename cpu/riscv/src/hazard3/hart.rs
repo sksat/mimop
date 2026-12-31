@@ -6,6 +6,15 @@ use crate::hazard3::irq::IrqController;
 use crate::hazard3::pmp::Pmp;
 use mimop::bus::{AccessWidth, BusAccessKind, BusAccessor};
 
+/// A repeatable load in a quiet window.
+pub enum PollRead {
+    Value(u32),
+    /// Low word of a counter incrementing once per instruction tick.
+    Cycle(u32),
+    /// Complete laps leaving the pre-read state unchanged.
+    Skip(u64),
+}
+
 /// An instruction result. Traps set `mepc` to the instruction start and
 /// redirect `pc`; retry leaves architectural state and `pc` unchanged.
 /// Every active step advances enabled `mcycle`; `Retired` and ECALL/EBREAK traps advance enabled
@@ -308,29 +317,6 @@ impl Hart {
         self.pc = (self.mtvec & !3) | vector;
         StepOutcome::Trap { mcause: cause }
     }
-    /// Recognize a completed word load followed by a branch back to it.
-    /// The system must prove the loaded value stays constant and observe the
-    /// branch being taken before skipping any repetitions.
-    pub fn poll_address(&self, pc: u32, load: u32, branch: u32) -> Option<u32> {
-        let decoded = crate::decode::decode(load);
-        let Insn::Load {
-            kind: LoadKind::Word,
-            rs1,
-            rd,
-            imm,
-        } = decoded.insn
-        else {
-            return None;
-        };
-        if rs1 == rd || self.mepc == pc || pc.wrapping_add(decoded.len as u32) != self.pc {
-            return None;
-        }
-        let Insn::Branch { imm: offset, .. } = crate::decode::decode(branch).insn else {
-            return None;
-        };
-        (self.pc.wrapping_add(offset) == pc).then(|| self.reg(rs1 as usize).wrapping_add(imm))
-    }
-
     /// Account for already proven repetitions with no CSR writes.
     pub fn retire_repeated(&mut self, count: u64) {
         if self.inhibit & 1 == 0 {
@@ -441,17 +427,89 @@ impl Hart {
         Some(next)
     }
 
+    // Only reuse successors already fetched under this window's permissions.
+    // An unsigned elapsed-time comparison is monotone until the first
+    // failing sample. Leave the final lap to materialize every destination.
+    fn cycle_span(
+        &self,
+        rd: u8,
+        base: u8,
+        mut value: u32,
+        mut pc: u32,
+        remaining: u64,
+        slots: &[Option<(u32, crate::Decoded)>; 64],
+    ) -> Option<u64> {
+        use crate::decode::{BranchKind, OpKind};
+        let cached = |pc: u32| {
+            slots[(pc as usize >> 1) & 63]
+                .filter(|(tag, _)| *tag == pc)
+                .map(|(_, d)| d)
+        };
+        let mut period = 2;
+        let mut dest = rd;
+        let d = cached(pc)?;
+        if let Insn::Op {
+            kind: OpKind::Add,
+            sub: 0x20,
+            rd: out,
+            rs1,
+            rs2,
+        } = d.insn
+        {
+            if rs1 != rd || rs2 == rd || rs2 == out || out == 0 {
+                return None;
+            }
+            value = value.wrapping_sub(self.reg(rs2 as usize));
+            period += 1;
+            dest = out;
+            pc = pc.wrapping_add(d.len as u32);
+        }
+        let Insn::Branch {
+            kind: BranchKind::Ltu,
+            rs1,
+            rs2,
+            imm,
+        } = cached(pc)?.insn
+        else {
+            return None;
+        };
+        if rd == 0
+            || base == rd
+            || base == dest
+            || rs1 != dest
+            || rs2 == rd
+            || rs2 == dest
+            || pc.wrapping_add(imm) != self.pc
+        {
+            return None;
+        }
+        let distance = self.reg(rs2 as usize).checked_sub(value)? as u64;
+
+        Some(
+            remaining
+                .saturating_sub(period)
+                .min(distance.saturating_sub(1))
+                / period
+                * period,
+        )
+    }
+
     /// Run while instruction memory, permissions and interrupt inputs are stable.
     /// The local PC tags expire before any store, CSR change or external event.
-    pub fn run_registers<B: BusAccessor<()>>(
+    /// The callback admits only repeatable word reads. It returns the
+    /// sampled value and the number of proven instruction ticks to elide.
+    pub fn run_quiet<B: BusAccessor<()>>(
         &mut self,
         bus: &mut B,
         cache: &mut DecodeCache,
         budget: u64,
-    ) -> u64 {
+        mut poll: impl FnMut(&mut B, u32, u32, &[u32; 32], u64) -> Option<PollRead>,
+    ) -> (u64, u64) {
         if self.sleeping != SleepMode::Awake || self.mie & self.mip != 0 && self.mstatus & 8 != 0 {
-            return 0;
+            return (0, 0);
         }
+        let mut skipped = 0;
+        let mut saw_load = false;
         let mut slots = [None; 64];
         let mut count = 0;
         while count < budget && self.pc >= 0x8000 {
@@ -467,14 +525,71 @@ impl Hart {
                     d
                 }
             };
-            let Some(next) = self.register_op(d.insn, self.pc.wrapping_add(d.len as u32)) else {
+            let next = self.pc.wrapping_add(d.len as u32);
+            if let Some(target) = self.register_op(d.insn, next) {
+                self.pc = target;
+            } else if let Insn::Load {
+                kind: LoadKind::Word,
+                rd,
+                rs1,
+                imm,
+            } = d.insn
+            {
+                let addr = self.reg(rs1 as usize).wrapping_add(imm);
+                if addr & 3 != 0
+                    || self.data_needs_pmp
+                        && !self
+                            .pmp
+                            .permits_data(addr, self.effective_data_privilege, true, false)
+                {
+                    break;
+                }
+                saw_load = true;
+                let value = match poll(bus, addr, self.pc, &self.x, count) {
+                    None => break,
+                    Some(PollRead::Skip(skip)) => {
+                        assert!(skip > 0 && skip <= budget - count);
+                        count += skip;
+                        skipped += skip;
+                        continue;
+                    }
+                    Some(PollRead::Cycle(value)) => {
+                        let span = self
+                            .cycle_span(rd, rs1, value, next, budget - count, &slots)
+                            .unwrap_or(0);
+                        count += span;
+                        skipped += span;
+                        value.wrapping_add(span as u32)
+                    }
+                    Some(PollRead::Value(value)) => value,
+                };
+                self.set_reg(rd as usize, value);
+                self.pc = next;
+            } else if let Insn::Csr {
+                kind: CsrKind::Set,
+                rs1: 0,
+                rd,
+                addr: addr @ (0xb00 | 0xc00),
+            } = d.insn
+                && !saw_load
+                && self.inhibit & 1 == 0
+                && self.csr_accessible(addr)
+            {
+                let value = self.mcycle.wrapping_add(count) as u32;
+                let span = self
+                    .cycle_span(rd, 0, value, next, budget - count, &slots)
+                    .unwrap_or(0);
+                count += span;
+                skipped += span;
+                self.set_reg(rd as usize, value.wrapping_add(span as u32));
+                self.pc = next;
+            } else {
                 break;
-            };
-            self.pc = next;
+            }
             count += 1;
         }
         self.retire_repeated(count);
-        count
+        (count, skipped)
     }
 
     /// Execute one instruction or take an enabled interrupt. An AMO with a

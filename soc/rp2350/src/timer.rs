@@ -131,6 +131,9 @@ impl Timer {
         tick.0 / TICKS_PER_US
     }
 
+    pub(crate) fn next_increment(&self, now: u64) -> u64 {
+        now.saturating_add(TICKS_PER_US - now.saturating_sub(self.stopped) % TICKS_PER_US)
+    }
     fn current_us(&self, tick: Tick) -> u64 {
         (Self::tick_to_us(Tick(tick.0.saturating_sub(self.stopped))) as i64 + self.offset) as u64
     }

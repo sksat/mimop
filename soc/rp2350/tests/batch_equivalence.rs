@@ -10596,3 +10596,99 @@ csrr a0,mip"
         assert_eq!(h.reg(10), 128);
     }
 }
+
+#[test]
+fn hazard3_interrupt_during_poll() {
+    for read in [
+        "lw a0,40(a3)",
+        "lw a0,0x1b0(t0)",
+        "csrr a0,mcycle",
+        "lw a0,0x50(t0)",
+    ] {
+        let Some(elf) = hazard3_firmware::assemble(
+            0x10000000,
+            &format!(
+                "
+csrw mcountinhibit,zero
+la t2,handler
+csrw mtvec,t2
+li t0,0xd0000000
+li t1,3
+sw t1,0x1a4(t0)
+li t1,58
+sw t1,0x1b8(t0)
+sw zero,0x1bc(t0)
+li t1,128
+csrw mie,t1
+csrsi mstatus,8
+li a3,0x400b0000
+li a1,96
+poll: {read}
+bltu a0,a1,poll
+j .
+.balign 64
+handler: csrr a2,mcause
+j ."
+            ),
+        ) else {
+            return;
+        };
+        let s = checked_run(
+            || {
+                let mut s = Rp2350System::new();
+                s.load_elf(&elf).unwrap();
+                s
+            },
+            72,
+        );
+        let CpuCore::RiscV(h) = &s.core0 else {
+            panic!()
+        };
+        assert_eq!(h.reg(12), 0x80000007);
+        assert!(s.poll_ff_ticks() > 10, "{read}");
+    }
+}
+
+#[test]
+fn hazard3_counter_boundaries() {
+    for code in [
+        "li a0,0xd0000000
+li a1,1
+poll: lw a2,0x1b0(a0)
+bltu a2,a1,poll",
+        "li a0,0x400b0000
+lw a3,40(a0)
+li a4,1
+poll: lw a5,40(a0)
+mv a6,a4
+sub a7,a5,a3
+sub a4,a4,a7
+mv a3,a5
+bltu a7,a6,poll",
+        "li a0,-20
+csrw mcycle,a0
+csrw mcountinhibit,zero
+rdcycle a1
+li a2,39
+poll: rdcycle a3
+sub a3,a3,a1
+bltu a3,a2,poll",
+    ] {
+        let Some(elf) = hazard3_firmware::assemble(0x10000000, &format!("{code}\nli s0,42")) else {
+            return;
+        };
+        let s = checked_run(
+            || {
+                let mut s = Rp2350System::new();
+                s.load_elf(&elf).unwrap();
+                s
+            },
+            167,
+        );
+        let CpuCore::RiscV(h) = &s.core0 else {
+            panic!()
+        };
+        assert_eq!(h.reg(8), 42);
+        assert!(s.poll_ff_ticks() > 20);
+    }
+}

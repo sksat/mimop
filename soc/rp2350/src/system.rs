@@ -5716,6 +5716,23 @@ const POLL_FF_MIN_TICKS: u64 = 16;
 // A lap read offset is below `POLL_LAP_MAX`, so the first read is inside the window.
 const _: () = assert!(POLL_LAP_MAX <= POLL_FF_MIN_TICKS);
 
+/// Each lap reads once at its start. The last read must precede the
+/// register change and the last instruction must fit inside the window.
+#[inline(always)]
+fn poll_span(t: u64, end: u64, change: u64, period: u64) -> u64 {
+    let by_read = (change - 1 - t) / period + 1;
+    let by_end = (end - t) / period;
+    by_read.min(by_end) * period
+}
+
+#[inline(always)]
+fn account_poll(profile: &mut ProfileCounters, skipped: u64) {
+    profile.add_total_steps(skipped);
+    profile.add_cpu_steps(skipped);
+    profile.add_timer_settles(skipped);
+    profile.add_irq_checks(skipped);
+}
+
 /// Fast-forward core 0 over a proven polling lap. Called at a tick boundary
 /// of the fused loop (all tails up to `h` have run). On success the CPU is
 /// left in `lap.pre_read` at a tick whose read has not executed yet, so the
@@ -5839,9 +5856,7 @@ fn poll_fast_forward(
         }
         // Every read at a tick below `next_pio` sees the same PIO state,
         // so skip those laps at once; the following read is checked above.
-        let by_pio = (*next_pio - 1 - t) / lap.period + 1;
-        let by_end = (end.0 - t) / lap.period;
-        t += by_pio.min(by_end) * lap.period;
+        t += poll_span(t, end.0, *next_pio, lap.period);
     }
     let skipped = cur - h.0;
     if skipped == 0 {
@@ -5849,10 +5864,7 @@ fn poll_fast_forward(
         return None;
     }
     *state = lap.pre_read;
-    profile.add_total_steps(skipped);
-    profile.add_cpu_steps(skipped);
-    profile.add_timer_settles(skipped);
-    profile.add_irq_checks(skipped);
+    account_poll(profile, skipped);
     Some(Tick(cur))
 }
 
@@ -6549,6 +6561,7 @@ impl Rp2350System {
         self.quiet_window::<true>(limit)
     }
 
+    #[inline(always)]
     fn quiet_window<const ARM: bool>(&mut self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
         let spi_wired = self.periph.spi_bus.has_components();
         if spi_wired
@@ -6685,6 +6698,7 @@ impl Rp2350System {
         (now.saturating_add(1) < due).then(|| (Tick(due - 1), inline_pio, inline_dma, spi_wired))
     }
 
+    #[inline(never)]
     fn rom_flash_window_busy(&self, core1: bool) -> bool {
         const FIFO_IRQ: u64 = 1 << SIO_IRQ_FIFO;
         let core_busy = |core: usize, nvic: &Nvic, scs: &Scs| {

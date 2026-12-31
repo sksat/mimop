@@ -177,3 +177,27 @@ impl BusAccessor<()> for HartBus<'_> {
         self.inner.write_exclusive(ctx, address, width, value)
     }
 }
+
+impl HartBus<'_> {
+    pub(super) fn poll_word(&mut self, addr: u32, now: u64) -> Option<(u32, Option<u64>)> {
+        let p = &self.inner.periph;
+        let change = match addr {
+            0x400b_0028 | 0x400b_000c => p.timer0.next_increment(now),
+            0x400b_8028 | 0x400b_800c => p.timer1.next_increment(now),
+            0xd000_01b0 => {
+                let change = p.sio.interrupts.next_increment(now);
+                self.inner.tick = Tick(now);
+                return Some((self.read32(&(), addr).ok()?, change));
+            }
+            0x4004_8004 => p.sysctrl.xosc.stable_at().filter(|&t| t > now)?,
+            0xd000_0050 => u64::MAX,
+            0x4007_0018 | 0x4007_8018 if !p.sysctrl.uart_clock_refresh_due(now) => {
+                p.sysctrl.xosc.stable_at().unwrap_or(u64::MAX)
+            }
+            _ if pio_poll_value(p, addr, 4).is_some() => u64::MAX,
+            _ => return None,
+        };
+        self.inner.tick = Tick(now);
+        Some((self.read32(&(), addr).ok()?, Some(change)))
+    }
+}

@@ -39,4 +39,4 @@ mod irq;
 mod pmp;
 
 pub use config::{Hazard3Config, PmpHardwiredRegion};
-pub use hart::{Hart, Priv, SleepMode, SleepState, StepOutcome};
+pub use hart::{Hart, PollRead, Priv, SleepMode, SleepState, StepOutcome};

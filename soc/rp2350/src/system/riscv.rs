@@ -4,7 +4,7 @@ use super::*;
 use bus::HartBus;
 pub(super) use bus::permission_register;
 use mimop_riscv::DecodeCache;
-use mimop_riscv::hazard3::{Hart, Hazard3Config, Priv, SleepMode, StepOutcome};
+use mimop_riscv::hazard3::{Hart, Hazard3Config, PollRead, Priv, SleepMode, StepOutcome};
 use object::LittleEndian;
 use object::read::elf::FileHeader;
 use std::cell::RefCell;
@@ -126,18 +126,44 @@ impl Rp2350System {
         (h, bus)
     }
 
-    fn run_registers(&mut self, end: Tick) {
+    fn run_single_hart(&mut self, end: Tick) {
         let budget = end.0 - self.current_tick.0;
         let mut effects = BusEffects::default();
         let (h, mut bus) = self.hart_bus(0, &mut effects);
-        let ticks = CACHE.with_borrow_mut(|cache| h.run_registers(&mut bus, cache, budget));
+        let start = bus.inner.tick.0;
+        let mut previous = None;
+        let (ticks, skipped) = CACHE.with_borrow_mut(|cache| {
+            h.run_quiet(&mut bus, cache, budget, |bus, addr, pc, x, count| {
+                let now = start + count;
+                let (value, change) = bus.poll_word(addr, now)?;
+                let Some(change) = change else {
+                    previous = None;
+                    return Some(PollRead::Cycle(value));
+                };
+                // Between two successive reads the hart executed only register
+                // operations. Equal inputs therefore prove a fixed point.
+                let mut span = 0;
+                if let Some((old_pc, regs, old_value, at)) = previous.take()
+                    && pc == old_pc
+                    && *x == regs
+                    && value == old_value
+                    && change > now
+                {
+                    span = poll_span(now, end.0, change, now - at);
+                }
+                if span == 0 {
+                    previous = Some((pc, *x, value, now));
+                    Some(PollRead::Value(value))
+                } else {
+                    Some(PollRead::Skip(span))
+                }
+            })
+        });
+        self.poll_ff_ticks += skipped;
         self.current_tick.0 += ticks;
         self.periph.sio.interrupts.advance(self.current_tick.0);
         self.batched_ticks += ticks;
-        self.profile.add_total_steps(ticks);
-        self.profile.add_cpu_steps(ticks);
-        self.profile.add_timer_settles(ticks);
-        self.profile.add_irq_checks(ticks);
+        account_poll(&mut self.profile, ticks);
     }
 
     #[inline(never)]
@@ -246,10 +272,6 @@ impl Rp2350System {
             if self.is_dormant() && self.wait_dormant(limit) {
                 continue;
             }
-            let CpuCore::RiscV(h) = &self.core0 else {
-                unreachable!()
-            };
-            let pc = h.pc();
             // Sample host changes and reset edges before trusting deadlines.
             if !self.step_one()
                 || self.current_tick >= limit
@@ -269,21 +291,14 @@ impl Rp2350System {
                 self.periph.sio.interrupts.advance(end.0);
                 continue;
             }
-            if self.batch_break && !self.core1_running && self.try_xosc_poll(pc, end) {
-                continue;
-            }
             while self.current_tick < end {
                 let dual = self.core1_running;
                 if !dual && !self.is_asleep(0) {
-                    self.run_registers(end);
+                    self.run_single_hart(end);
                     if self.current_tick == end {
                         break;
                     }
                 }
-                let CpuCore::RiscV(h) = &self.core0 else {
-                    unreachable!()
-                };
-                let before = h.pc();
                 self.profile.inc_total_steps();
                 if !self.step_core::<0>() {
                     return;
@@ -296,9 +311,7 @@ impl Rp2350System {
                     stop |= self.batch_break;
                 }
                 if stop || dual != self.core1_running || self.gpio_dirty {
-                    if self.finish_tick() && !dual && !self.core1_running && stop {
-                        self.try_xosc_poll(before, end);
-                    }
+                    self.finish_tick();
                     break;
                 }
                 self.current_tick.0 += 1;
@@ -307,45 +320,5 @@ impl Rp2350System {
                 self.periph.sio.interrupts.advance(self.current_tick.0);
             }
         }
-    }
-
-    fn try_xosc_poll(&mut self, pc: u32, end: Tick) -> bool {
-        let Some(stable) = self.periph.sysctrl.xosc.stable_at() else {
-            return false;
-        };
-        let bound = end.0.min(stable);
-        if bound <= self.current_tick.0 + 3 {
-            return false;
-        }
-        let CpuCore::RiscV(h) = &self.core0 else {
-            unreachable!()
-        };
-        let flash = self.bus.xip();
-        let (Some(load), Some(branch)) = (flash.read32(pc), flash.read32(h.pc())) else {
-            return false;
-        };
-        if h.poll_address(pc, load, branch) != Some(0x4004_8004) {
-            return false;
-        }
-        // Execute one complete iteration with normal access and interrupt checks.
-        if !self.step_one() || self.batch_break {
-            return true;
-        }
-        let CpuCore::RiscV(h) = &mut self.core0 else {
-            unreachable!()
-        };
-        if h.pc() != pc {
-            return true;
-        }
-        let ticks = (bound - self.current_tick.0) & !1;
-        h.retire_repeated(ticks);
-        self.current_tick.0 += ticks;
-        self.periph.sio.interrupts.advance(self.current_tick.0);
-        self.batched_ticks += ticks;
-        self.profile.add_total_steps(ticks);
-        self.profile.add_cpu_steps(ticks);
-        self.profile.add_timer_settles(ticks);
-        self.profile.add_irq_checks(ticks);
-        true
     }
 }

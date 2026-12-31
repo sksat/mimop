@@ -288,6 +288,13 @@ impl Interrupts {
         self.time = self.time.wrapping_add(delta);
         self.tick = now;
     }
+    pub fn next_increment(&self, now: u64) -> Option<u64> {
+        match self.ctrl & 3 {
+            3 => None,
+            1 => Some((now / Self::PERIOD + 1).saturating_mul(Self::PERIOD)),
+            _ => Some(u64::MAX),
+        }
+    }
     pub fn due(&self) -> u64 {
         let threshold = self.compare[0].min(self.compare[1]);
         if self.bell != [0; 2] || self.time >= threshold {
