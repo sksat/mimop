@@ -47,6 +47,9 @@ All crates in the workspace share one version and are released together.
   I2C address match. USART adds RTS/CTS, half-duplex, synchronous clocks, LIN
   breaks, IrDA pulses and smartcard timing on F1 and F4, external clock input
   on supported v2 instances, and USART3 and USART4 on G071.
+  Timers add down and centre-aligned counting, encoder and slave modes, input
+  filters, complementary PWM, break inputs, commutation and DMA bursts.
+  G071, L476, H743 and H753 support LPTIM and wake-up from Stop.
   G071 honors the IWDG Stop and Standby option bits.
   Saved states have a new format.
 - STM32H743 and H753: the software lock of the DWT (`DWT_LAR`, `DWT_LSR`).

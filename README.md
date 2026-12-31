@@ -99,7 +99,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | [SPI][connecting-spi-and-i2c-components] | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | ✅ |
 | I2S | · | · | · | ❌ | · | ❌ | · | ❌ | · | ✅ |
 | [I2C][connecting-spi-and-i2c-components] | [✅][mcu-atmega328p] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [🟡][mcu-ch32x035] | ✅ |
-| Timer / PWM | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
+| Timer / PWM | ✅ | ✅ | ✅ | 🟡 | [✅][mcu-timers] | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
 | ADC | ✅ | ✅ | ✅ | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-ch32x035] | ✅ |
 | DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡][mcu-adc-and-dac] | · | · |
 | RAMECC | · | · | · | · | · | · | · | [🟡][mcu-dma-memory-and-other-peripherals] | · | · |
@@ -492,5 +492,6 @@ lists the third-party licenses. A prebuilt binary prints those of the software i
 [mcu-flash-on-the-stm32]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#flash-on-the-stm32
 [mcu-nrf52840]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#nrf52840
 [mcu-rp2350-risc-v]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#rp2350-risc-v
+[mcu-timers]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#timers-and-watchdogs
 [mcu-serial-interfaces]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#serial-interfaces
 [mcu-sleep-modes]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#sleep-modes

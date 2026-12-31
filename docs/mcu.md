@@ -314,15 +314,35 @@ Exceeding a clock or voltage limit prints a warning and continues. Pass
 | Up-counting, compare, PWM | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Input capture | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DMA on update and compare | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Down- and centre-aligned counting | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Slave mode, input filter | ❌ | ❌ | ❌ | ❌ | ❌ |
-| Complementary outputs, break input | ❌ | ❌ | ❌ | ❌ | ❌ |
-| DMA bursts, DMA on trigger and commutation | ❌ | ❌ | ❌ | ❌ | ❌ |
-| LPTIM | ❌ | · | · | ❌ | ❌ |
+| Down- and centre-aligned counting, repetition and one-pulse | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Slave modes, input filters, encoder and ITR0–3 | ✅ | ✅ | 🟡 | ✅ | ✅ |
+| Complementary outputs, dead time, break and commutation | 🟡 | ✅ | 🟡 | 🟡 | 🟡 |
+| DMA bursts, DMA on trigger and commutation | ✅ | ✅ | ✅ | ✅ | ✅ |
+| LPTIM | 🟡 | · | · | 🟡 | 🟡 |
 | HRTIM | · | · | · | · | ❌ |
 | IWDG and WWDG, WWDG early warning, debug freeze | ✅ | ✅ | ✅ | ✅ | ✅ |
 | IWDG refresh window | ✅ | · | · | ✅ | ✅ |
 | IWDG in Stop and Standby | ✅ | ✅ | ✅ | ✅ | ✅ |
+
+TIM counts up, down or on both slopes. A qualified TI or ETR edge can reset,
+gate, start or clock a counter. Encoder mode reads the levels on both pins.
+The ITR tables connect the timers present on each model. The F446 lacks the
+extra timers listed above. Cyclic routes, extended trigger selections, TRC
+capture, TI1S and OCxCE are unsupported. A master pulse and its synchronized
+slaves share one tick. There is no sub-clock delay for MSM or pin resynchronization.
+
+Advanced timers drive CH1N–3N where bonded, with dead time, off-state and idle
+levels, break, automatic re-enable, locking and preloaded commutation. Use the
+default pin routes. Internal break sources and alternate input remaps are
+incomplete. TIM DMA bursts transfer consecutive register slots through DMAR
+in one DMA service pass. The model does not arbitrate individual beats.
+
+G071 and L476 expose LPTIM1–2, H743 and H753 expose LPTIM1–5. The counters
+support one-shot and continuous operation, PWM and set-once outputs, external
+counting, encoder and timeout modes. LSE and LSI can keep a timer running in
+Stop. ARR and CMP writes are acknowledged on the next kernel clock. The
+model omits analog synchronization latency. Comparator and SAI triggers,
+input remaps, reset on read and some H7 kernel sources are unsupported.
 
 The IWDG uses a nominal clock of 40 kHz on the F103 and 32 kHz elsewhere. It runs through
 Stop and Standby unless the option bytes freeze it. The host sets them on the G071 and L476, the
