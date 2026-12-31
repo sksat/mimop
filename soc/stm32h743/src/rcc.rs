@@ -654,6 +654,24 @@ impl Rcc {
         };
         Some((hz.into(), 1))
     }
+    pub(crate) fn lptim_ratio(
+        &self,
+        en: u32,
+        sel: u32,
+        stop: bool,
+    ) -> Result<Option<(u64, u64)>, &'static str> {
+        let hz = match sel {
+            0 if !stop => return Ok(Some(self.peripheral_ratio(en))),
+            1 if !stop => self.pll_output(2, Output::P),
+            2 if !stop => self.pll_output(3, Output::R),
+            3 if self.reg(BDCR) & 2 != 0 => Some((32768, 1)),
+            4 if self.reg(CSR) & 2 != 0 => Some((32000, 1)),
+            5 if !stop => self.per_ck()?,
+            6..=7 => return Err("reserved LPTIM clock selection"),
+            _ => None,
+        };
+        Ok(hz.map(|r| self.kernel_ratio(r)))
+    }
     fn per_ck(&self) -> Result<Option<(u64, u64)>, &'static str> {
         match self.reg(D1CCIPR) >> 28 & 3 {
             sel @ 0..=2 => Ok(self.oscillator(3 + sel)),

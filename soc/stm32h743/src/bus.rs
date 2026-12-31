@@ -751,7 +751,6 @@ impl Stm32h743Bus {
         self.deadline.set(None);
     }
     fn sync_lptim(&mut self, at: Tick) {
-        let c = self.rcc.clocks();
         for (i, (en, rst, bit, mux, shift)) in [
             (0xe8, 0x90, 9, 0x54, 28),
             (0xf4, 0x9c, 9, 0x58, 10),
@@ -765,25 +764,18 @@ impl Stm32h743Bus {
             let read = |r| self.rcc.read(r).unwrap_or(0);
             let gate = read(en) & (1 << bit) != 0;
             let reset = read(rst) & (1 << bit) != 0;
-            let rate = match read(mux) >> shift & 7 {
-                0 if !self.power.deep() => {
-                    if i == 0 {
-                        c.pclk1_hz
-                    } else {
-                        c.pclk4_hz
-                    }
-                }
-                3 if read(0x70) & 2 != 0 => 32768,
-                4 if read(0x74) & 2 != 0 => 32000,
-                1 | 2 | 5..=7 if gate => {
-                    self.attention
-                        .set_unsupported_if_absent(|| "unsupported: LPTIM kernel clock".into());
-                    0
-                }
-                _ => 0,
+            let ratio = if gate {
+                self.rcc
+                    .lptim_ratio(en, read(mux) >> shift & 7, self.power.deep())
+                    .unwrap_or_else(|reason| {
+                        self.attention.set_unsupported_if_absent(|| reason.into());
+                        None
+                    })
+            } else {
+                None
             };
             self.lptim
-                .clock(i, at, c.cpu_hz, if gate { rate } else { 0 }, gate, reset);
+                .clock_ratio(i, at, ratio.unwrap_or((1, 0)), gate, reset);
         }
         self.deadline.set(None);
         self.route_lptim(at);

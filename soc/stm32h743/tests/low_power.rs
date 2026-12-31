@@ -759,3 +759,21 @@ fn lptim1_lsi_wakes_stop() {
     assert!(!s.is_sleeping(), "{:?}", s.halt_reason());
     assert_eq!(s.cpu_read32(t).unwrap() & 2, 2);
 }
+
+// RM0433 §8.7, RCC_D2CCIP2R.LPTIM1SEL=5 selects per_ck (HSI at reset).
+#[test]
+fn lptim1_peripheral_kernel_clock() {
+    let mut s = program(&[0xe7fe]);
+    let t = 0x40002400;
+    for (a, v) in [
+        (R + 0xe8, 1 << 9),
+        (R + 0x54, 5 << 28),
+        (t + 16, 1),
+        (t + 24, 500),
+        (t + 16, 5),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(40));
+    assert_eq!(s.cpu_read32(t + 28), Ok(40));
+}

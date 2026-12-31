@@ -25,8 +25,8 @@ struct Timer {
     phase: u64,
     prescale: u64,
     anchor: u64,
-    cpu: u32,
-    rate: u32,
+    cpu: u64,
+    rate: u64,
     gate: bool,
 }
 
@@ -41,6 +41,17 @@ impl Lptim {
     }
     /// Synchronize before changing the kernel source or entering Stop.
     pub fn clock(&mut self, i: usize, now: Tick, cpu: u32, rate: u32, gate: bool, reset: bool) {
+        self.clock_ratio(i, now, (cpu.into(), rate.into()), gate, reset);
+    }
+    /// Preserve fractional CPU ticks per kernel clock across PLL dividers.
+    pub fn clock_ratio(
+        &mut self,
+        i: usize,
+        now: Tick,
+        (cpu, rate): (u64, u64),
+        gate: bool,
+        reset: bool,
+    ) {
         let t = &mut self
             .0
             .get_or_insert_with(|| Box::new(std::array::from_fn(|_| Timer::reset())))[i];
