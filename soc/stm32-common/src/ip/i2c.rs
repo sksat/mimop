@@ -1,11 +1,5 @@
-//! Single-master, seven-bit operation cannot raise STOPF or ADD10.
-//! Bus errors (BERR) and arbitration loss (ARLO) are not modelled.
-//! F1/F4 seven-bit master (RM0383 §18, RM0008 §26).
-//! Byte timing omits filter and synchronization delays. The master waits for
-//! address service, TX data or space in the two-byte RX buffer. Target clock
-//! stretching is not modelled.
-//! Call sync before each MMIO access and at next_event. CCR zero stalls
-//! new bus phases. Gating lets the current phase finish, PE clear aborts.
+//! F1/F4 I2C (RM0383 §18, RM0008 §26). Timing omits filter and synchronizer delays.
+use super::i2c_line::{self, Line};
 use crate::ip::merge;
 use mimop::components::i2c_target::I2cPort;
 use mimop::{
@@ -15,6 +9,16 @@ use mimop::{
 use serde::{Deserialize, Serialize};
 
 pub trait I2cBus {
+    fn stretched(&self) -> bool {
+        false
+    }
+    fn defer_ack(&self) -> bool {
+        false
+    }
+    fn stretch_cycles(&mut self) -> u32 {
+        0
+    }
+
     fn start(&mut self);
     fn address(&mut self, addr7: u8, read: bool) -> bool;
     fn write(&mut self, byte: u8) -> bool;
@@ -23,6 +27,10 @@ pub trait I2cBus {
     fn stop(&mut self);
 }
 impl I2cBus for I2cPort {
+    fn stretch_cycles(&mut self) -> u32 {
+        self.stretch_cycles()
+    }
+
     fn start(&mut self) {
         self.start()
     }
@@ -76,6 +84,14 @@ use reg::*;
 pub mod bit {
     pub const CR1_PE: u32 = 1 << 0;
     pub const CR1_SMBUS: u32 = 1 << 1;
+    pub const CR1_SMBTYPE: u32 = 8;
+    pub const CR1_ENARP: u32 = 16;
+    pub const CR1_NOSTRETCH: u32 = 128;
+    pub const CR1_ALERT: u32 = 8192;
+    pub const SR2_DUALF: u32 = 128;
+    pub const SR2_SMBHOST: u32 = 64;
+    pub const SR2_SMBDEFAULT: u32 = 32;
+    pub const SR2_GENCALL: u32 = 16;
     pub const CR1_ENPEC: u32 = 1 << 5;
     pub const CR1_ENGC: u32 = 1 << 6;
     pub const CR1_START: u32 = 1 << 8;
@@ -111,7 +127,7 @@ pub mod bit {
     pub const DR_TEN_BIT_PREFIX: u8 = 0xf0;
     pub const DR_TEN_BIT_MASK: u8 = 0xf8;
     pub const CCR_COUNT_MASK: u32 = 0xfff;
-    pub const SR1_EVENTS: u32 = SR1_SB | SR1_ADDR | SR1_BTF;
+    pub const SR1_EVENTS: u32 = SR1_SB | SR1_ADDR | SR1_BTF | SR1_ADD10 | SR1_STOPF;
     pub const SR1_ERRORS: u32 =
         SR1_BERR | SR1_ARLO | SR1_AF | SR1_OVR | SR1_PECERR | SR1_TIMEOUT | SR1_SMBALERT;
     // RM0383 §18 and RM0008 §26, F4/F1 SVD field masks.
@@ -149,7 +165,8 @@ pub struct I2c {
     receiving: bool,
     pos_first: bool,
     dma_remaining: u32,
-    ten_bit: bool,
+    line: Line,
+    last: u8,
 }
 impl I2c {
     /// Enable FLTR on instances that expose the register.
@@ -176,7 +193,8 @@ impl I2c {
             receiving: false,
             pos_first: false,
             dma_remaining: 0,
-            ten_bit: false,
+            line: Line::default(),
+            last: 0,
         }
     }
     pub fn reset(&mut self) {
@@ -222,16 +240,22 @@ impl I2c {
         self.dma_remaining = count.saturating_sub(buffered);
     }
     pub fn next_event(&self) -> Option<Tick> {
-        self.due
+        self.line.deadline(self.due)
     }
     fn schedule(&mut self, now: Tick) {
         if !self.enabled || self.cr1 & CR1_PE == 0 || self.due.is_some() {
+            return;
+        }
+        if self.line.selected {
             return;
         }
         if self.phase.is_none() {
             self.phase = if let Some(byte) = self.tx.take() {
                 self.sr1 |= SR1_TXE;
                 Some(Send(byte))
+            } else if self.sr2 & SR2_TRA != 0 && self.pec_requested() {
+                self.cr1 &= !CR1_PEC;
+                Some(Send(self.line.pec))
             } else if self.cr1 & CR1_STOP != 0 {
                 Some(Stop)
             } else if self.cr1 & CR1_START != 0 {
@@ -255,11 +279,22 @@ impl I2c {
         }
     }
     pub fn sync(&mut self, now: Tick, peer: &mut impl I2cBus) {
+        if self.line.has_host() {
+            i2c_line::host(self, now)
+        }
         while let Some(at) = self.due.filter(|t| *t <= now) {
+            if peer.stretched() {
+                self.due = now.0.checked_add(1).map(Tick);
+                break;
+            }
             self.due = None;
             match self.phase.take().unwrap() {
                 Start => {
                     peer.start();
+                    if self.sr2 & SR2_BUSY == 0 {
+                        self.line.pec = 0
+                    }
+                    self.cr1 &= !CR1_PEC;
                     self.sr2 = SR2_MSL | SR2_BUSY;
                     self.sr1 = (self.sr1 & (SR1_ERRORS | SR1_RXNE)) | SR1_SB;
                     if self.second.is_some() {
@@ -270,7 +305,12 @@ impl I2c {
                     self.receiving = false;
                 }
                 Address(address) => {
+                    self.feed(address);
                     if peer.address(address >> 1, address & 1 != 0) {
+                        if address & 0xf9 == 0xf0 {
+                            self.sr1 |= SR1_ADD10;
+                            continue;
+                        }
                         self.sr1 |= SR1_ADDR;
                         if address & 1 == 0 {
                             self.sr2 |= SR2_TRA;
@@ -280,7 +320,22 @@ impl I2c {
                     }
                 }
                 Send(byte) => {
-                    if !peer.write(byte) {
+                    let ack = peer.write(byte);
+                    if peer.defer_ack() {
+                        self.phase = Some(Send(byte));
+                        self.due = now.0.checked_add(1).map(Tick);
+                        break;
+                    }
+                    self.feed(byte);
+                    if self.line.low {
+                        self.line.low = false;
+                        if ack {
+                            self.sr1 |= SR1_ADDR;
+                            self.sr2 |= SR2_TRA
+                        } else {
+                            self.sr1 |= SR1_AF
+                        }
+                    } else if !ack {
                         self.sr1 |= SR1_AF;
                         self.tx = None;
                         self.sr1 &= !SR1_TXE;
@@ -297,7 +352,8 @@ impl I2c {
                     }
                     // RM0383 §18.3.3: POS shifts the NACK to byte two even
                     // when firmware clears ACK immediately after ADDR.
-                    let ack = !last && (self.pos_first || self.cr1 & CR1_ACK != 0);
+                    let ack =
+                        self.check(byte) && !last && (self.pos_first || self.cr1 & CR1_ACK != 0);
                     peer.master_ack(ack);
                     self.pos_first = false;
                     self.receiving = ack;
@@ -321,6 +377,10 @@ impl I2c {
                 }
             }
             self.schedule(at);
+            if let Some(d) = &mut self.due {
+                d.0 =
+                    d.0.saturating_add(u64::from(peer.stretch_cycles()) * u64::from(self.div));
+            }
         }
     }
     pub fn read(&mut self, offset: u32, now: Tick) -> u32 {
@@ -333,7 +393,7 @@ impl I2c {
             TRISE => self.trise,
             FLTR => self.fltr,
             SR1 => {
-                self.seen = self.sr1 & (SR1_SB | SR1_ADDR);
+                self.seen = self.sr1 & (SR1_SB | SR1_ADDR | SR1_STOPF | SR1_ADD10);
                 self.sr1
             }
             SR2 => {
@@ -342,13 +402,13 @@ impl I2c {
                     self.sr1 &= !SR1_ADDR;
                     if self.sr2 & SR2_TRA != 0 {
                         self.sr1 |= SR1_TXE;
-                    } else {
+                    } else if self.sr2 & SR2_MSL != 0 {
                         self.receiving = true;
                         self.pos_first = self.cr1 & CR1_POS != 0;
                         self.schedule(now);
                     }
                 }
-                self.sr2
+                self.sr2 | u32::from(self.line.pec) << 8
             }
             DR => {
                 let byte = self.rx.take().unwrap_or_default();
@@ -371,6 +431,10 @@ impl I2c {
         let update = |old| merge(old, value, lanes, mask);
         match offset {
             CR1 => {
+                if self.seen & SR1_STOPF != 0 {
+                    self.sr1 &= !SR1_STOPF;
+                    self.seen &= !SR1_STOPF;
+                }
                 self.cr1 = update(self.cr1);
                 if self.cr1 & CR1_SWRST != 0 {
                     self.reset();
@@ -378,7 +442,8 @@ impl I2c {
                     return;
                 }
                 if self.cr1 & CR1_PE == 0 {
-                    self.cr1 &= !(CR1_START | CR1_STOP);
+                    self.line.clear();
+                    self.cr1 &= !(CR1_START | CR1_STOP | CR1_ALERT | CR1_PEC | CR1_POS);
                     self.sr1 = 0;
                     self.sr2 = 0;
                     self.seen = 0;
@@ -402,11 +467,12 @@ impl I2c {
                 if self.seen & self.sr1 & SR1_SB != 0 {
                     self.seen &= !SR1_SB;
                     self.sr1 &= !SR1_SB;
-                    if byte & DR_TEN_BIT_MASK == DR_TEN_BIT_PREFIX {
-                        self.ten_bit = true;
-                    } else {
-                        self.phase = Some(Address(byte));
-                    }
+                    self.phase = Some(Address(byte));
+                } else if self.seen & self.sr1 & SR1_ADD10 != 0 {
+                    self.seen &= !SR1_ADD10;
+                    self.sr1 &= !SR1_ADD10;
+                    self.line.low = true;
+                    self.phase = Some(Send(byte));
                 } else if self.sr1 & SR1_TXE != 0 {
                     self.sr1 &= !(SR1_TXE | SR1_BTF);
                     self.tx = Some(byte);
@@ -434,18 +500,162 @@ impl I2c {
         self.ev_irq_line() || self.er_irq_line()
     }
     pub fn unsupported(&self) -> Option<&'static str> {
-        if self.ten_bit {
-            Some("I2C ten-bit address")
-        } else if self.cr1 & (CR1_SMBUS | CR1_ENPEC | CR1_ENGC | CR1_PEC) != 0 {
-            Some("I2C SMBus, general call or CR1_PEC")
-        } else {
-            None
+        None
+    }
+    fn feed(&mut self, b: u8) {
+        if self.cr1 & CR1_ENPEC != 0 {
+            self.line.feed(b)
         }
+    }
+    fn pec_requested(&self) -> bool {
+        self.cr1 & (CR1_ENPEC | CR1_PEC) == CR1_ENPEC | CR1_PEC
+    }
+    fn check(&mut self, b: u8) -> bool {
+        self.feed(b);
+        if self.pec_requested() && !self.pos_first {
+            self.cr1 &= !CR1_PEC;
+            if self.line.pec != 0 {
+                self.sr1 |= SR1_PECERR;
+                return false;
+            }
+        }
+        true
+    }
+    pub fn smba(&mut self, low: bool) {
+        if low && self.cr1 & (CR1_PE | CR1_SMBUS | CR1_SMBTYPE) == CR1_PE | CR1_SMBUS | CR1_SMBTYPE
+        {
+            self.sr1 |= SR1_SMBALERT
+        }
+    }
+}
+impl I2cBus for I2c {
+    fn start(&mut self) {
+        if self.sr2 & SR2_BUSY == 0 {
+            self.line.pec = 0
+        }
+        self.line.selected = false;
+        self.line.low = false;
+        if self.enabled && self.cr1 & CR1_PE != 0 {
+            self.sr2 = SR2_BUSY;
+            self.cr1 &= !CR1_PEC;
+        }
+    }
+    fn address(&mut self, a: u8, r: bool) -> bool {
+        if !self.enabled || self.cr1 & (CR1_PE | CR1_ACK) != CR1_PE | CR1_ACK {
+            return false;
+        }
+        let byte = u32::from(a) << 1;
+        let ten = self.oar1 & 0x8000 != 0;
+        let flag = match a {
+            0 if !r && self.cr1 & CR1_ENGC != 0 => SR2_GENCALL,
+            8 if self.cr1 & 0x1a == 0x1a => SR2_SMBHOST,
+            0x61 if self.cr1 & 0x12 == 0x12 => SR2_SMBDEFAULT,
+            12 if r && self.cr1 & (CR1_SMBUS | CR1_ALERT) == CR1_SMBUS | CR1_ALERT => {
+                self.sr1 |= SR1_SMBALERT;
+                0
+            }
+            _ if ten && byte == 0xf0 | ((self.oar1 >> 7) & 6) => {
+                if !r {
+                    self.line.low = true;
+                    self.feed(byte as u8);
+                    return true;
+                }
+                if !self.line.ten {
+                    return false;
+                }
+                0
+            }
+            _ if !ten && a != 0 && byte == self.oar1 & 0xfe => 0,
+            _ if !ten && a != 0 && byte | 1 == self.oar2 => SR2_DUALF,
+            _ => return false,
+        };
+        self.feed(byte as u8 | r as u8);
+        self.sr2 = SR2_BUSY | flag | if r { SR2_TRA } else { 0 };
+        self.sr1 |= SR1_ADDR;
+        self.line.selected = true;
+        if r && self.cr1 & CR1_NOSTRETCH != 0 {
+            self.sr1 |= SR1_TXE
+        }
+        true
+    }
+    fn stretched(&self) -> bool {
+        self.line.selected
+            && self.cr1 & CR1_NOSTRETCH == 0
+            && (self.sr1 & SR1_ADDR != 0
+                || self.second.is_some()
+                || self.sr2 & SR2_TRA != 0
+                    && self.tx.is_none()
+                    && !self.pec_requested()
+                    && self.sr1 & SR1_AF == 0)
+    }
+    fn write(&mut self, b: u8) -> bool {
+        if self.line.low {
+            self.line.low = false;
+            self.line.ten = b == self.oar1 as u8;
+            if self.line.ten {
+                self.feed(b);
+                self.line.selected = true;
+                self.sr1 |= SR1_ADDR;
+            }
+            return self.line.ten;
+        }
+        if !self.line.selected {
+            return false;
+        }
+        if self.rx.is_none() {
+            self.rx = Some(b);
+            self.sr1 |= SR1_RXNE
+        } else if self.cr1 & CR1_NOSTRETCH != 0 {
+            self.sr1 |= SR1_OVR
+        } else {
+            self.second = Some(b);
+            self.sr1 |= SR1_BTF
+        }
+        self.check(b) && self.cr1 & CR1_ACK != 0
+    }
+    fn read(&mut self) -> u8 {
+        if !self.line.selected {
+            return 255;
+        }
+        if let Some(b) = self.tx.take() {
+            self.last = b
+        } else if self.pec_requested() {
+            self.last = self.line.pec;
+            self.cr1 &= !CR1_PEC
+        } else {
+            self.sr1 |= SR1_OVR
+        }
+        self.feed(self.last);
+        self.last
+    }
+    fn master_ack(&mut self, ack: bool) {
+        if !self.line.selected {
+            return;
+        }
+        if ack {
+            self.sr1 |= SR1_BTF | SR1_TXE
+        } else {
+            self.sr1 |= SR1_AF;
+            self.sr1 &= !(SR1_BTF | SR1_TXE);
+            self.tx = None
+        }
+    }
+    fn stop(&mut self) {
+        if self.line.selected && self.sr2 & SR2_TRA == 0 && self.cr1 & CR1_ACK != 0 {
+            self.sr1 |= SR1_STOPF
+        }
+        self.sr2 = 0;
+        self.line.ten = false;
+        self.line.selected = false;
+        self.line.low = false;
+        self.cr1 &= !CR1_PEC;
     }
 }
 impl RestoreState for I2c {
     fn validate_restored(&self) -> Result<(), StateError> {
+        self.line.validate()?;
         if self.div == 0
+            || self.cr1 & CR1_PE == 0 && self.sr1 != 0
             || self.due.is_some() && self.phase.is_none()
             || self.second.is_some() && self.rx.is_none()
             || self.rx.is_some() != (self.sr1 & SR1_RXNE != 0)
@@ -454,8 +664,8 @@ impl RestoreState for I2c {
             || self.fltr & !self.writable_mask(FLTR) != 0
             || self.trise & !self.writable_mask(TRISE) != 0
             || self.sr1 & !(SR1_EVENTS | SR1_ERRORS | SR1_RXNE | SR1_TXE) != 0
-            || self.sr2 & !(SR2_MSL | SR2_BUSY | SR2_TRA) != 0
-            || self.seen & !(SR1_SB | SR1_ADDR) != 0
+            || self.sr2 & !0xf7 != 0
+            || self.seen & !(SR1_SB | SR1_ADDR | SR1_STOPF | SR1_ADD10) != 0
             || self.ccr & !CCR_WRITABLE != 0
             || self.cr1 & !CR1_WRITABLE != 0
             || self.cr1 & CR1_SWRST != 0 && self.cr1 != CR1_SWRST
@@ -466,4 +676,36 @@ impl RestoreState for I2c {
         Ok(())
     }
     fn rebuild_caches(&mut self) {}
+}
+impl i2c_line::Endpoint for I2c {
+    fn line(&mut self) -> &mut Line {
+        &mut self.line
+    }
+    fn drive(&self) -> Option<mimop::components::i2c_bus::Event> {
+        self.phase.map(Phase::event)
+    }
+    fn lose(&mut self, error: bool) {
+        self.phase = None;
+        self.due = None;
+        self.receiving = false;
+        self.tx = None;
+        self.sr1 = (self.sr1 & SR1_ERRORS) | if error { SR1_BERR } else { SR1_ARLO };
+        self.sr2 = SR2_BUSY;
+        self.cr1 &= !(CR1_START | CR1_STOP);
+    }
+    fn sync_port(&mut self, now: Tick, port: &mut impl I2cBus) {
+        self.sync(now, port)
+    }
+}
+impl<R> Phase<R> {
+    pub(crate) fn event(self) -> mimop::components::i2c_bus::Event {
+        use mimop::components::i2c_bus::Event;
+        match self {
+            Start => Event::Start,
+            Address(a) => Event::Address(a >> 1, a & 1 != 0),
+            Send(b) => Event::Write(b),
+            Receive(_) => Event::Read,
+            Stop => Event::Stop,
+        }
+    }
 }

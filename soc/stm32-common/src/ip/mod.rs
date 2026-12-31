@@ -19,6 +19,7 @@ pub mod gpio;
 pub mod gpio_f1;
 pub mod hash;
 pub mod i2c;
+pub mod i2c_line;
 pub mod i2c_v2;
 pub mod iwdg;
 pub mod quadspi;
