@@ -1349,6 +1349,10 @@ fn usb_pty_echo() {
     receive_slave(&mut peer, b"echo");
     drop(peer);
     run.until("usb: peer disconnected");
+    // The message precedes the change of DTR. A second echo shows that it was applied.
+    let mut peer = slave(&dir);
+    peer.write_all(b"again").unwrap();
+    receive_slave(&mut peer, b"again");
     run.interrupt();
     run.finish(130);
     let record = fs::read_to_string(dir.join("usb.jsonl")).unwrap();
