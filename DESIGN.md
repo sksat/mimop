@@ -1313,6 +1313,7 @@ Arm の共通経路では SIO の比較期限を既存の周辺機器の期限�
 Linux の release（シンボル保持）で Pico 2 を 3000 万 tick 実行した。変更前の所要時間は h3_compute 1.349 秒、h3_poll 1.574 秒、h3_wfi 0.558 秒、Arm arith_loop 0.146 秒、rp235x-hal の blinky 0.737 秒、uart 0.724 秒。別途 2000 万 tick を perf record（4 kHz）で測定した。計算では step_riscv が 43%、HartBus の check と fetch16 が計 41%。TIMER0 待ちは同じ順で 37%、33%。MTIME 割り込み待ちは run_until_reference が 52%、settle_tick が 23%、check_riscv_interrupt が 15% を占めた。DecodeCache は既に命令語を照合していたが、ヒット時にも半語ごとに権限判定とフェッチを繰り返していた。
 
 単一コアでレジスタ演算と分岐が続く間、検査済みの PC とデコード結果を再利用する。演算は step と共通で、カウンタと MTIME を区間末で進める。ストア、CSR 操作、例外、周辺機器の期限より先に PC の表を破棄するため、SRAM 書き換え、flash 書き込み、電源断、リセットをまたがない。Callgrind 3.22 の 200 万 tick で h3_compute は 490.86 → 74.17 Ir/tick、h3_poll は 619.00 → 630.67、h3_wfi は 300.04 → 300.04。
+WFI と h3.block は全コアが眠っている間、Arm と同じ処理で次の期限直前まで進める。MTIME の再設定後も非稼働の NVIC に残るエッジは Hazard3 の実行を妨げない。割り込み線と期限の検査は残す。h3_wfi は 300.04 → 0.061 Ir/tick、200 万 tick の 99.99% を省略した。計算とポーリングは変化なし。
 
 ### 10.13 Cortex-M コアの共有 crate (`mimop-cortex-m`)
 

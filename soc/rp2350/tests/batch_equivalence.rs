@@ -10559,3 +10559,40 @@ j patch
         assert!(h.reg(10) > 8 && h.reg(10).is_multiple_of(2));
     }
 }
+
+#[test]
+fn hazard3_sleep_deadlines() {
+    for wait in ["wfi", ".word 0x2033"] {
+        let Some(elf) = hazard3_firmware::assemble(
+            0x10000000,
+            &format!(
+                "
+li t0,0xd0000000
+li t1,3
+sw t1,0x1a4(t0)
+li t1,42
+sw t1,0x1b8(t0)
+sw zero,0x1bc(t0)
+li t1,128
+csrw mie,t1
+{wait}
+csrr a0,mip"
+            ),
+        ) else {
+            return;
+        };
+        let s = checked_run(
+            || {
+                let mut s = Rp2350System::new();
+                s.load_elf(&elf).unwrap();
+                s
+            },
+            60,
+        );
+        assert!(s.asleep_skipped_ticks() > 20);
+        let CpuCore::RiscV(h) = &s.core0 else {
+            panic!()
+        };
+        assert_eq!(h.reg(10), 128);
+    }
+}

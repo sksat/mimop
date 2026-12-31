@@ -260,10 +260,15 @@ impl Rp2350System {
             {
                 continue;
             }
-            let Some((end, false, false, false)) = self.cpu_only_window(limit) else {
+            let Some((end, false, false, false)) = self.quiet_window::<false>(limit) else {
                 continue;
             };
             self.batch_windows += 1;
+            if self.is_asleep(0) && (!self.core1_running || self.is_asleep(1)) {
+                self.skip_sleep(end, self.core1_running);
+                self.periph.sio.interrupts.advance(end.0);
+                continue;
+            }
             if self.batch_break && !self.core1_running && self.try_xosc_poll(pc, end) {
                 continue;
             }

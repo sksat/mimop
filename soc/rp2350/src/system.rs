@@ -5614,15 +5614,7 @@ impl Rp2350System {
                 // precede this check (fused tails and the generic tick end)
                 // resolve GPIO, so no re-resolve is pending here.
                 debug_assert!(!self.gpio_dirty);
-                let skipped = end.0 - self.current_tick.0;
-                self.asleep_skipped_ticks += skipped;
-                self.profile.add_total_steps(skipped);
-                self.profile.add_timer_settles(skipped);
-                self.profile.add_irq_checks(skipped);
-                if core1_running {
-                    self.profile.add_irq_checks(skipped);
-                }
-                self.current_tick = end;
+                self.skip_sleep(end, core1_running);
                 return true;
             }
             if !core1_running && !self.is_asleep(0) && self.arm_thumb_state(0) {
@@ -6469,6 +6461,19 @@ impl Rp2350System {
         self.wfe_sleeping[core_id] || self.wfi_sleeping[core_id]
     }
 
+    #[inline(always)]
+    fn skip_sleep(&mut self, end: Tick, core1_running: bool) {
+        let skipped = end.0 - self.current_tick.0;
+        self.asleep_skipped_ticks += skipped;
+        self.profile.add_total_steps(skipped);
+        self.profile.add_timer_settles(skipped);
+        self.profile.add_irq_checks(skipped);
+        if core1_running {
+            self.profile.add_irq_checks(skipped);
+        }
+        self.current_tick = end;
+    }
+
     /// Optional profile counters that `settle_tick` bumps on every quiet
     /// tick (no-ops unless the `profile` feature is on): one timer settle
     /// pass and one IRQ check per running core.
@@ -6541,6 +6546,10 @@ impl Rp2350System {
     /// DMA rechecks on the following tick.
     #[inline(always)]
     fn cpu_only_window(&mut self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
+        self.quiet_window::<true>(limit)
+    }
+
+    fn quiet_window<const ARM: bool>(&mut self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
         let spi_wired = self.periph.spi_bus.has_components();
         if spi_wired
             && self
@@ -6571,7 +6580,14 @@ impl Rp2350System {
                     != 0
         };
         let core1 = self.core1_running;
-        let busy = if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
+        // Hazard3 samples the lines directly. The inactive NVIC can
+        // retain a pending edge after MTIME has been rearmed.
+        let busy = if !ARM {
+            self.gpio_dirty
+                || self.irq_lines[0] != 0
+                || (core1 && self.irq_lines[1] != 0)
+                || self.periph.hstx.is_active()
+        } else if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
             self.rom_flash_window_busy(core1)
         } else {
             self.gpio_dirty
