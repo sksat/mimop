@@ -312,3 +312,14 @@ fn xw() {
     assert_eq!(s.peek(0x20003000, 4), Some(0xab));
     assert_eq!(s.peek(0x20003004, 4), Some(0x89ab));
 }
+
+// CH32X035 RM §§12.2.3, 12.4.1, 12.4.13.
+#[test]
+fn repeated_down_pulse() {
+    let Some(mut s) = firmware("timer_modes") else {
+        return;
+    };
+    s.run_until(200_000).unwrap();
+    assert_eq!(s.peek(0x20003000, 2), Some(127));
+    assert_eq!(s.peek(0x20003002, 2).unwrap() & 1, 1);
+}

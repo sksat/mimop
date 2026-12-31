@@ -126,3 +126,7 @@ path = "../../../../third_party/ch32-hal/examples/ch32x035/src/bin/embassy_hid_c
 [[bin]]
 name = "wch_cdc"
 path = "wch_cdc.rs"
+
+[[bin]]
+name = "timer_modes"
+path = "timer_modes.rs"

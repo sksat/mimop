@@ -1,4 +1,4 @@
-//! CH32 upcounter with buffered prescaler and independent update/CC lines.
+//! CH32 timer with buffered prescaler and independent update/CC lines.
 pub(super) const CH1CVR: u32 = 52;
 pub(super) const CH2CVR: u32 = 56;
 pub(super) const CH3CVR: u32 = 60;
@@ -6,6 +6,11 @@ pub(super) const CH4CVR: u32 = 64;
 const CC1IF: u32 = 2;
 const CC_FLAGS: u32 = 0x1e;
 const CEN: u32 = 1;
+const UDIS: u32 = 2;
+const OPM: u32 = 8;
+const DIR: u32 = 16;
+const CMS: u32 = 96;
+const RPTCR: u32 = 48;
 const URS: u32 = 4;
 const UIF: u32 = 1;
 const OE_MODE: u32 = 1 << 13;
@@ -25,6 +30,8 @@ pub struct Timer {
     shadow: [u32; 4],
     reload: u32,
     ctl: u32,
+    repeat: u32,
+    remaining: u8,
     psc: u32,
     div: u64,
     phase: u64,
@@ -44,6 +51,8 @@ impl Default for Timer {
             shadow: [0; 4],
             reload: 65535,
             ctl: OE_MODE,
+            repeat: 0,
+            remaining: 0,
             psc: 0,
             div: 1,
             phase: 0,
@@ -66,7 +75,22 @@ impl Timer {
     fn mode(&self, c: usize) -> u32 {
         (self.mode[c / 2] >> (8 * (c % 2))) & 255
     }
-    fn latch(&mut self) {
+    fn update(&mut self, software: bool) {
+        if self.ctl & UDIS != 0 {
+            return;
+        }
+        if !software && self.remaining > 0 {
+            self.remaining -= 1;
+            return;
+        }
+        self.remaining = self.repeat as u8;
+        if !software || self.ctl & URS == 0 {
+            self.flags |= UIF;
+        }
+        if self.ctl & OPM != 0 {
+            self.ctl &= !CEN;
+        }
+
         self.compare = self.shadow;
         self.arr = self.reload;
         self.div = self.psc as u64 + 1;
@@ -96,17 +120,40 @@ impl Timer {
         {
             return None;
         }
-        Some((self.count < self.compare[c]) ^ (m == 7) ^ (flags & 2 != 0))
+        let active =
+            self.count < self.compare[c] || self.ctl & DIR != 0 && self.count == self.compare[c];
+        Some(active ^ (m == 7) ^ (flags & 2 != 0))
     }
+    fn boundary(&self) -> u32 {
+        let distance = if self.ctl & DIR != 0 {
+            self.count
+        } else {
+            self.arr - self.count
+        };
+        if self.ctl & CMS == 0 {
+            distance + 1
+        } else {
+            distance.max(1)
+        }
+    }
+
     /// HCLK cycles until the next counter event, or u64::MAX if idle.
     pub fn next(&self) -> u64 {
-        if self.ctl & CEN == 0 {
+        if self.ctl & CEN == 0 || self.arr == 0 {
             return u64::MAX;
         }
-        let mut ticks = self.arr + 1 - self.count;
-        for &c in &self.compare {
-            if c > self.count && c <= self.arr {
-                ticks = ticks.min(c - self.count)
+        let mut ticks = self.boundary();
+        if self.ctl & DIR == 0 {
+            for &c in &self.compare {
+                if c > self.count {
+                    ticks = ticks.min(c - self.count);
+                }
+            }
+        } else {
+            for &c in &self.compare {
+                if c < self.count {
+                    ticks = ticks.min(self.count - c);
+                }
             }
         }
         ticks as u64 * self.div - self.phase
@@ -114,22 +161,32 @@ impl Timer {
 
     /// Apply elapsed HCLK cycles.
     pub fn advance(&mut self, mut cycles: u64, general: bool) {
-        if self.ctl & CEN == 0 {
-            return;
-        }
-        while cycles > 0 {
+        while cycles > 0 && self.ctl & CEN != 0 && self.arr != 0 {
+            if cycles < self.div - self.phase {
+                self.phase += cycles;
+                return;
+            }
             let due = self.next();
             let span = cycles.min(due);
             cycles -= span;
             self.phase += span;
-            self.count += (self.phase / self.div) as u32;
+            let ticks = (self.phase / self.div) as u32;
             self.phase %= self.div;
-            if span == due {
-                if self.count > self.arr {
-                    self.count = 0;
-                    self.flags |= UIF;
-                    self.latch();
+            let down = self.ctl & DIR != 0;
+            let cms = self.ctl & CMS;
+            if span == due && ticks == self.boundary() {
+                self.update(false);
+                if cms != 0 {
+                    self.ctl ^= DIR;
                 }
+                self.count = if self.ctl & DIR != 0 { self.arr } else { 0 };
+            } else if down {
+                self.count -= ticks
+            } else {
+                self.count += ticks
+            }
+            // Qualify the match by the direction of the step that reached it.
+            if span == due && (cms == 0 || cms & (if down { 32 } else { 64 }) != 0) {
                 for (i, &v) in self
                     .compare
                     .iter()
@@ -168,8 +225,21 @@ impl Timer {
             32 if v & !channels == 0 => &mut self.ccer,
             68 if !general && v & !0x8000 == 0 => &mut self.bdtr,
 
-            CTLR1 if (!general || v & OE_MODE == 0) && v & !(CEN | URS | 128 | OE_MODE) == 0 => {
-                &mut self.ctl
+            RPTCR if !general && v <= 255 => &mut self.repeat,
+            CTLR1 if v & !(if general { 0x8f } else { OE_MODE | 0xff }) == 0 => {
+                if let Some(mut val) = w {
+                    if self.ctl & CEN != 0 && self.ctl & CMS == 0 && val & CMS != 0 {
+                        return Err(format!(
+                            "TIM{} cannot enter center mode while enabled",
+                            i + 1
+                        ));
+                    }
+                    if val & CMS != 0 {
+                        val = (val & !DIR) | (self.ctl & DIR);
+                    }
+                    self.ctl = val;
+                }
+                return Ok(self.ctl);
             }
             DMAINTENR if v & !mask == 0 => &mut self.enable,
             INTFR => {
@@ -179,17 +249,17 @@ impl Timer {
                 return Ok(self.flags);
             }
             SWEVGR if v == UG => {
-                self.count = 0;
                 self.phase = 0;
-                self.latch();
-                if self.ctl & URS == 0 {
-                    self.flags |= UIF
+                self.update(true);
+                if self.ctl & CMS != 0 {
+                    self.ctl &= !DIR;
                 }
+                self.count = if self.ctl & DIR != 0 { self.arr } else { 0 };
                 return Ok(0);
             }
             CNT if v <= self.arr => &mut self.count,
             PSC => &mut self.psc,
-            ATRLR if w.is_none() || self.ctl & 128 != 0 || v >= self.count => {
+            ATRLR if v <= 65535 && (w.is_none() || self.ctl & 128 != 0 || v >= self.count) => {
                 if w.is_some() && self.ctl & 128 == 0 {
                     self.arr = v & 65535;
                 }
@@ -219,7 +289,8 @@ impl Timer {
 
 impl Timer {
     pub(crate) fn valid_state(&self) -> bool {
-        self.ctl & !(CEN | URS | 128 | OE_MODE) == 0
+        self.ctl & !(0xff | OE_MODE) == 0
+            && self.repeat <= 255
             && self.flags & !(UIF | CC_FLAGS | (CC_FLAGS << 8)) == 0
             && self.enable & !(UIF | CC_FLAGS) == 0
             && self.count <= self.arr

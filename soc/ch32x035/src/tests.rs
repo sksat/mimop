@@ -836,3 +836,76 @@ fn stopped_pwm_output_mode() {
     timer.access(0, 0, Some(0)).unwrap();
     assert_eq!(timer.output(0, true), Some(true));
 }
+
+// CH32X035 RM §§12.2.3, 12.4.1, 12.4.13, 13.4.1.
+#[test]
+fn timer_direction_and_update() {
+    for cms in [0x20, 0x40, 0x60] {
+        let mut t = timer::Timer::default();
+        for (a, v) in [
+            (44, 4),
+            (52, 2),
+            (48, 1),
+            (0, cms | 4),
+            (20, 1),
+            (0, cms | 9),
+        ] {
+            t.access(0, a, Some(v)).unwrap();
+        }
+        t.advance(4, false);
+        assert_eq!(t.access(0, 36, None).unwrap(), 4);
+        assert_eq!(t.access(0, 0, None).unwrap(), cms | 25);
+        assert_eq!(
+            t.access(0, 16, None).unwrap() & 3,
+            if cms == 32 { 0 } else { 2 }
+        );
+        t.access(0, 16, Some(0)).unwrap();
+        t.advance(20, false);
+        assert_eq!(t.access(0, 36, None).unwrap(), 0);
+        assert_eq!(t.access(0, 0, None).unwrap(), cms | 8);
+        assert_eq!(
+            t.access(0, 16, None).unwrap() & 3,
+            if cms == 64 { 1 } else { 3 }
+        );
+    }
+    let mut t = timer::Timer::general();
+    assert!(t.access(2, 0, Some(16)).is_err());
+    assert!(t.access(2, 48, Some(1)).is_err());
+    t.access(2, 44, Some(0)).unwrap();
+    t.access(2, 0, Some(9)).unwrap();
+    assert_eq!(t.next(), u64::MAX);
+    t.access(2, 44, Some(2)).unwrap();
+    t.advance(3, true);
+    assert_eq!(t.access(2, 0, None).unwrap(), 8);
+}
+
+// CH32X035 RM §§12.2.3, 12.4.1, 12.4.13.
+#[test]
+fn timer_replay() {
+    let mut seed = 491u32;
+    for mode in [16, 32, 64, 96] {
+        let mut s = System::default();
+        s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+        s.bus.access(0x40021018, 4, Some(2048)).unwrap();
+        for (a, v) in [
+            (44, 17),
+            (40, 2),
+            (48, 3),
+            (0, mode),
+            (20, 1),
+            (0, mode | 1),
+        ] {
+            s.bus.access(0x40012c00 + a, 2, Some(v)).unwrap();
+        }
+        s.run_until(79).unwrap();
+        let mut replay = System::from_state(&s.save_state().unwrap()).unwrap();
+        for _ in 0..50 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for _ in 0..1 + seed % 127 {
+                s.step_one().unwrap();
+            }
+            replay.run_until(s.now).unwrap();
+            assert_eq!(replay, s);
+        }
+    }
+}

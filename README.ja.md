@@ -111,6 +111,8 @@ Hello from mimop!
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
+CH32X035 の全タイマが単発動作に対応し、TIM1 と TIM2 は下り計数、中央揃え、反復計数にも対応します。
+
 STM32 ボードはボーレートに合わせた UART 入力と [RTS / CTS](docs/connecting.md#uart-flow-control) に対応しています。
 
 ✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載
