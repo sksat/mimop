@@ -61,7 +61,9 @@ impl System {
         if self.scs.systick_deadline() <= self.tick.0 {
             self.scs.consume_systick(self.tick.0)
         }
-        self.bus.sample(&mut self.scs.nvic);
+        if self.bus.sample(&mut self.scs.nvic) {
+            self.cache = DecodeCache::new();
+        }
         self.sleep.observe_pending(&self.scs);
     }
     pub fn idle_deadline(&self) -> Option<u64> {

@@ -169,7 +169,13 @@ impl Bus {
             emit(&mut self.events, TIMER[i] + EVENTS_COMPARE, matches)
         }
         if self.next_due == Some(now) {
-            self.serial_advance()
+            if self.nvmc.due == Some(now) {
+                self.nvmc.due = None;
+                self.schedule();
+            }
+            if self.serial_due.contains(&Some(now)) {
+                self.serial_advance()
+            }
         }
         self.propagate()
     }

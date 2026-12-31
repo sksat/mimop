@@ -18,7 +18,6 @@ impl Bus {
         let m = &mut self.master[i];
         let r = f(m, &mut c);
         self.serial_due[i + 2] = m.due;
-        self.next_due = self.serial_due.iter().flatten().copied().min();
         self.irq_dirty |= 4 << i;
         if r.is_none() {
             let reason = match offset {
@@ -41,6 +40,7 @@ impl Bus {
                 self.failure = Some(err.clone())
             }
         }
+        self.schedule();
         r
     }
     pub fn keep_components(&mut self, old: &mut Self) {

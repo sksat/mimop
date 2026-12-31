@@ -2,6 +2,7 @@ mod events;
 mod master;
 #[cfg(test)]
 mod master_tests;
+mod nvmc;
 #[cfg(test)]
 mod serial_tests;
 mod slots;
@@ -38,17 +39,21 @@ const TEMP_A0: u32 = 0x4000_c520;
 const TEMP_B0: u32 = 0x4000_c540;
 const TEMP_T0: u32 = 0x4000_c560;
 const FICR_VARIANT: u32 = 0x1000_0104;
-const NVMC_READY: u32 = 0x4001_e400;
-const NVMC_CONFIG: u32 = 0x4001_e504;
-const UICR_RESET: u32 = 0x1000_1200;
-const UICR_NFCPINS: u32 = 0x1000_120c;
-const REGOUT0: u32 = 0x1000_1304;
+fn register(reg: &mut u32, w: Option<u32>, max: u32) -> Option<u32> {
+    if let Some(v) = w {
+        if v > max {
+            return None;
+        }
+        *reg = v;
+    }
+    Some(*reg)
+}
 #[derive(Serialize, Deserialize)]
 pub struct Bus {
     flash: Vec<u8>,
     pub ram: Vec<u8>,
-    uicr: [u32; 5],
-    config: u32,
+    uicr: Vec<u32>,
+    nvmc: nvmc::Nvmc,
     pub ports: [Port; 2],
     clock: Clock,
     rtc: [Rtc; 3],
@@ -69,7 +74,7 @@ pub struct Bus {
     serial_due: [Option<u64>; 6],
     next_due: Option<u64>,
     hwfc: u8,
-    irq_dirty: u8,
+    irq_dirty: u16,
     now: u64,
 }
 impl Default for Bus {
@@ -77,8 +82,8 @@ impl Default for Bus {
         Self {
             flash: vec![255; Self::FLASH_SIZE as usize],
             ram: vec![0; SIZE as usize],
-            uicr: [!0; 5],
-            config: 0,
+            uicr: vec![!0; 194],
+            nvmc: Default::default(),
             ports: Default::default(),
             clock: Clock::default(),
             rtc: Default::default(),
@@ -105,11 +110,23 @@ impl Default for Bus {
     }
 }
 impl Bus {
+    fn earliest(&self) -> Option<u64> {
+        self.serial_due
+            .iter()
+            .copied()
+            .chain([self.nvmc.due])
+            .flatten()
+            .min()
+    }
+    fn schedule(&mut self) {
+        self.next_due = self.earliest()
+    }
     pub fn reset(&mut self) {
         let mut fresh = Self::default();
         std::mem::swap(&mut fresh.flash, &mut self.flash);
         std::mem::swap(&mut fresh.ram, &mut self.ram);
-        fresh.uicr = self.uicr;
+        std::mem::swap(&mut fresh.uicr, &mut self.uicr);
+        fresh.nvmc.progress.clone_from(&self.nvmc.progress);
         fresh.now = self.now;
         fresh.pullups = self.pullups;
         fresh.pressed = self.pressed;
@@ -119,7 +136,8 @@ impl Bus {
         fresh.resolve();
         *self = fresh;
     }
-    pub fn sample(&mut self, nvic: &mut Nvic<Chip>) {
+    pub fn sample(&mut self, nvic: &mut Nvic<Chip>) -> bool {
+        let mut changed = false;
         nvic.set_line(0, self.clock.events.irq());
         nvic.set_line(6, self.gpiote.events.irq());
         for (i, irq) in [11, 17, 36].into_iter().enumerate() {
@@ -131,6 +149,10 @@ impl Bus {
         while self.irq_dirty != 0 {
             let i = self.irq_dirty.trailing_zeros() as usize;
             self.irq_dirty &= self.irq_dirty - 1;
+            if i == 15 {
+                changed = true;
+                continue;
+            }
             if i >= 2 {
                 let m = &self.master[i - 2];
                 nvic.set_line([3, 4, 35, 47][i - 2], m.irq());
@@ -139,6 +161,7 @@ impl Bus {
             nvic.set_line([2, 40][i], self.uart[i].irq())
         }
         nvic.repend_held();
+        changed
     }
     fn access(&mut self, a: u32, w: Option<u32>) -> Option<u32> {
         if !a.is_multiple_of(4) {
@@ -209,26 +232,13 @@ impl Bus {
                 Some(0)
             }
             FICR_VARIANT if w.is_none() => Some(u32::from_be_bytes(*b"AAFA")),
-            NVMC_READY if w.is_none() => Some(1),
-            NVMC_CONFIG => {
-                if let Some(v) = w {
-                    self.config = v
-                }
-                Some(self.config)
-            }
-            UICR_RESET..=UICR_NFCPINS | REGOUT0 => {
-                let i = if a == REGOUT0 {
-                    4
-                } else {
-                    ((a - UICR_RESET) / 4) as usize
-                };
-                if let Some(v) = w {
-                    if self.config != 1 {
-                        return None;
-                    }
-                    self.uicr[i] &= v
-                }
-                Some(self.uicr[i])
+            0..=0xfffff | 0x10001000..=0x10001fff | 0x4001e000..=0x4001efff => {
+                self.nonvolatile(a, w).or_else(|| {
+                    self.failure = Some(format!(
+                        "unsupported NVMC register, CONFIG, busy write or page at {a:#010x}"
+                    ));
+                    None
+                })
             }
             _ => None,
         }
@@ -285,7 +295,7 @@ impl V7mBus for Bus {
     const FLASH_SIZE: u32 = 1024 * 1024;
     const SRAM_BASE: u32 = RAM;
     const SRAM_SIZE: u32 = SIZE;
-    const FLASH_STORE_MMIO: bool = false;
+    const FLASH_STORE_MMIO: bool = true;
     const BIT_BAND: bool = false;
     fn set_now(&mut self, t: Tick) {
         self.advance(t.0);
@@ -359,7 +369,9 @@ impl Bus {
             && self.uart[1].mode != 4
             && self.hwfc < 4
             && self.next_due.is_none_or(|d| d > tick)
-            && self.next_due == self.serial_due.iter().flatten().copied().min()
+            && self.next_due == self.earliest()
+            && self.nvmc.valid()
+            && self.uicr.len() == 194
             && self.irq_dirty == 0
             && self
                 .uart

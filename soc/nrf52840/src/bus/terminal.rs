@@ -13,7 +13,7 @@ impl Bus {
         let u = &mut self.uart[i];
         let result = f(u, &mut c);
         self.serial_due[i] = u.deadline();
-        self.next_due = self.serial_due.iter().flatten().copied().min();
+        self.schedule();
         self.irq_dirty |= 1 << i;
         result
     }
