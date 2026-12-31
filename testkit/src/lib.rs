@@ -10,6 +10,7 @@ pub mod firmware;
 pub mod firmware_fixture;
 pub mod firmware_pins;
 pub mod fprime;
+pub mod hazard3;
 pub mod hubris;
 pub mod isa_spec;
 pub mod os_layer;

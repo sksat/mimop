@@ -1,8 +1,6 @@
-#[path = "hazard3/firmware.rs"]
-mod firmware;
-use firmware::assemble;
 use mimop::{board::RegValue, state::SaveState, time::Tick};
 use mimop_rp2350::system::{Arch, CpuCore, Rp2350System};
+use mimop_testkit::hazard3::assemble;
 const RAM: u32 = 0x2000_0000;
 const FLASH: u32 = 0x1000_0000;
 

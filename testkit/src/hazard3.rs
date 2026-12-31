@@ -1,4 +1,4 @@
-use mimop_testkit::{scratch::ScratchDir, toolchain::require_toolchain_or_skip};
+use crate::{scratch::ScratchDir, toolchain::require_toolchain_or_skip};
 use std::{fs, process::Command};
 
 pub fn assemble(base: u32, code: &str) -> Option<Vec<u8>> {

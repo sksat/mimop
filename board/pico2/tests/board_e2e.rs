@@ -92,9 +92,8 @@ fn load_elf_fully_resets_board_state() {
 
 #[test]
 fn elf_machine_selects_both_cores_on_reload() {
-    #[path = "../../../soc/rp2350/tests/hazard3/firmware.rs"]
-    mod firmware;
     use mimop_pico2::rp2350::system::{Arch, ArchSel};
+    use mimop_testkit::hazard3 as firmware;
     let Some(elf) = firmware::assemble(0x2000_0000, "li a0,42") else {
         return;
     };

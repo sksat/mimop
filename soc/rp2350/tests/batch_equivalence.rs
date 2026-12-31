@@ -10362,8 +10362,7 @@ fn rosc_dormant_replay_after_gpio() {
     }
 }
 
-#[path = "hazard3/firmware.rs"]
-mod hazard3_firmware;
+use mimop_testkit::hazard3 as hazard3_firmware;
 
 #[test]
 fn hazard3_windows_at_every_tick() {

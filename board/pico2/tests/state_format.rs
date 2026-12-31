@@ -37,8 +37,7 @@ fn fixture_payload_round_trips_and_continues() {
 #[test]
 #[ignore]
 fn bless_fixture() {
-    #[path = "../../../soc/rp2350/tests/hazard3/firmware.rs"]
-    mod firmware;
+    use mimop_testkit::hazard3 as firmware;
     assert_eq!(std::env::var("MIMOP_BLESS_STATE").as_deref(), Ok("1"));
     let mut board = Pico2::new();
     let rv = firmware::assemble(0x2000_0000, "li a0,41\naddi a0,a0,1")
