@@ -3,7 +3,7 @@
   "extends": [
     "local>sksat/renovate-config"
   ],
-  "minimumReleaseAge": "3 days",
+  "minimumReleaseAge": "7 days",
   "minimumReleaseAgePackageManagerSync": true,
   "packageRules": [
     {
