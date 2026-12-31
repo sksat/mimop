@@ -37,8 +37,9 @@ jobs:
         with:
           path: ~/.cargo/bin/elf2tab
           key: elf2tab-${{ runner.arch }}-0.13.0
+      # The Rust cache can bring the binary back even if this one has expired.
       - if: steps.elf2tab.outputs.cache-hit != 'true'
-        run: cargo install elf2tab --version 0.13.0 --locked
+        run: cargo install elf2tab --version 0.13.0 --locked --force
       - name: Fingerprint Tock gitlinks
         id: pins
         run: |
