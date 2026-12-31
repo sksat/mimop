@@ -1,8 +1,15 @@
 //! QingKe V4C integer core.
+mod decode;
 mod pfic;
+mod repeat;
 mod systick;
-use crate::{decode::*, exec};
+use crate::{
+    decode::{AtomicKind, CsrKind, Decoded, Insn, LoadKind},
+    exec,
+};
+pub use decode::decode;
 pub use pfic::Pfic;
+pub use repeat::RepeatDetector;
 pub use systick::SysTick;
 
 /// Memory interface for instruction fetches and data transfers.
@@ -12,9 +19,30 @@ pub trait Bus {
         self.access(pc, 2, None)
     }
 
+    /// Fetch one instruction. The upper half of a compressed one is zero.
+    fn fetch(&mut self, pc: u32) -> Result<u32, String> {
+        let low = self.fetch_halfword(pc)?;
+        if low & 3 != 3 {
+            return Ok(low);
+        }
+        Ok(low | self.fetch_halfword(pc.wrapping_add(2))? << 16)
+    }
+
     /// Decode freshly fetched bits, optionally memoizing pure decoding.
     fn decode_instruction(&mut self, _pc: u32, raw: u32) -> Decoded {
         decode(raw)
+    }
+
+    /// Fetch one instruction as [`Self::fetch`] does, from memory that no store
+    /// can change before the next peripheral access.
+    fn quiet_fetch(&mut self, _pc: u32) -> Option<u32> {
+        None
+    }
+
+    /// Access memory as [`Self::access`] does, or return `None` when the access
+    /// fails or can affect anything but memory.
+    fn quiet_access(&mut self, _address: u32, _bytes: usize, _write: Option<u32>) -> Option<u32> {
+        None
     }
 
     /// Read or write a register or memory location in little-endian order.
@@ -61,6 +89,14 @@ const MIE: u32 = 8;
 const MPIE: u32 = 128;
 const MPP: u32 = 0x1800;
 
+fn extend(kind: LoadKind, v: u32) -> u32 {
+    match kind {
+        LoadKind::Byte => v as i8 as u32,
+        LoadKind::Half => v as i16 as u32,
+        _ => v,
+    }
+}
+
 impl Hart {
     fn csr(&mut self, addr: u16, kind: CsrKind, rs: u8) -> Result<u32, String> {
         use CsrKind::*;
@@ -105,6 +141,78 @@ impl Hart {
         b.access(a, n, w)
     }
 
+    /// Execute up to `budget` instructions that neither access a peripheral nor
+    /// can cause an interrupt, stopping after a jump backward. Returns their
+    /// number and the address of the last one.
+    pub fn run_quiet(&mut self, b: &mut impl Bus, budget: u64) -> (u64, u32) {
+        let mut last = self.pc;
+        let mut count = 0;
+        // Without a pending interrupt no CSR write can start a handler.
+        if self.sleeping() || self.pfic.interrupt_pending() {
+            return (count, last);
+        }
+        while count < budget {
+            let pc = self.pc;
+            let Some(raw) = b.quiet_fetch(pc) else { break };
+            let d = b.decode_instruction(pc, raw);
+            let mut next = pc.wrapping_add(d.len as u32);
+            if let Some(target) = exec::register_op(&mut self.x, pc, d.insn, next) {
+                next = target;
+            } else {
+                let (rd, value) = match d.insn {
+                    Insn::Load { kind, rd, rs1, imm } => {
+                        let a = self.x[rs1 as usize].wrapping_add(imm);
+                        let n = 1 << (kind as u8 & 3);
+                        if !a.is_multiple_of(n as u32) {
+                            break;
+                        }
+                        let Some(v) = b.quiet_access(a, n, None) else {
+                            break;
+                        };
+                        (rd, extend(kind, v))
+                    }
+                    Insn::Store {
+                        kind,
+                        rs1,
+                        rs2,
+                        imm,
+                    } => {
+                        let a = self.x[rs1 as usize].wrapping_add(imm);
+                        let n = 1 << kind as u8;
+                        if !a.is_multiple_of(n as u32)
+                            || b.quiet_access(a, n, Some(self.x[rs2 as usize])).is_none()
+                        {
+                            break;
+                        }
+                        (0, 0)
+                    }
+                    Insn::Csr {
+                        kind,
+                        rd,
+                        rs1,
+                        addr,
+                    } => {
+                        let Ok(v) = self.csr(addr, kind, rs1) else {
+                            break;
+                        };
+                        (rd, v)
+                    }
+                    _ => break,
+                };
+                if rd != 0 {
+                    self.x[rd as usize] = value;
+                }
+            }
+            self.pc = next;
+            last = pc;
+            count += 1;
+            if next <= pc {
+                break;
+            }
+        }
+        (count, last)
+    }
+
     /// Execute one instruction or handle a pending interrupt or sleep boundary.
     pub fn step(&mut self, b: &mut impl Bus) -> Result<(), String> {
         use Insn::*;
@@ -112,18 +220,13 @@ impl Hart {
             return Ok(());
         }
         let pc = self.pc;
-        let mut raw = b.fetch_halfword(pc)?;
-        if raw & 3 == 3 {
-            raw |= b.fetch_halfword(pc.wrapping_add(2))? << 16;
-        }
+        let raw = b.fetch(pc)?;
         let d = b.decode_instruction(pc, raw);
-        // The reserved operands of FENCE and FENCE.I must be ignored, and neither
-        // affects this single hart without an instruction cache.
-        if raw & 0x607f == 0x0f {
-            self.pc = pc.wrapping_add(4);
+        let next = pc.wrapping_add(d.len as u32);
+        if let Some(target) = exec::register_op(&mut self.x, pc, d.insn, next) {
+            self.pc = target;
             return Ok(());
         }
-        let mut next = pc.wrapping_add(d.len as u32);
         let x = &self.x;
         let r = |i: u8| x[i as usize];
         let unsupported = || {
@@ -136,92 +239,10 @@ impl Hart {
                 }
             )
         };
-        // Xwchc reuses compressed floating-point and Zcb slots on QingKe.
-        let stack = raw & 0xf803 == 0x8000;
-        if stack || raw & 0x6001 == 0x2000 {
-            let reg = (8 + (raw >> 2 & 7)) as usize;
-            let (base, store, half, offset, low) = if stack {
-                (
-                    2,
-                    raw & 64 != 0,
-                    raw & 32 != 0,
-                    (raw >> 7) & 14,
-                    (raw >> 7) & 1,
-                )
-            } else {
-                (
-                    (8 + (raw >> 7 & 7)) as usize,
-                    raw & 0x8000 != 0,
-                    raw & 2 != 0,
-                    (raw >> 4 & 6) | (raw >> 7 & 24),
-                    raw >> 12 & 1,
-                )
-            };
-            let imm = offset
-                | if half {
-                    low << if stack { 4 } else { 5 }
-                } else {
-                    low
-                };
-            let addr = self.x[base].wrapping_add(imm);
-            let value = self.data(
-                b,
-                addr,
-                if half { 2 } else { 1 },
-                store.then_some(self.x[reg]),
-            )?;
-            if !store {
-                self.x[reg] = value;
-            }
-            self.pc = pc.wrapping_add(2);
-            return Ok(());
-        }
-        // Exclude Zcb before expansion to ordinary loads and arithmetic.
-        if raw & 0xe003 == 0x8000 || raw & 0xfc03 == 0x9c01 {
-            return Err(unsupported());
-        }
         let (rd, value) = match d.insn {
-            Lui { rd, imm } => (rd, imm),
-            Auipc { rd, imm } => (rd, pc.wrapping_add(imm)),
-            Jal { rd, imm } => {
-                let link = next;
-                next = pc.wrapping_add(imm);
-                (rd, link)
-            }
-            Jalr { rd, rs1, imm } => {
-                let link = next;
-                next = r(rs1).wrapping_add(imm) & !1;
-                (rd, link)
-            }
-            Branch {
-                rs1,
-                rs2,
-                kind,
-                imm,
-            } => {
-                if exec::branch_taken(kind, r(rs1), r(rs2)) {
-                    next = pc.wrapping_add(imm)
-                }
-                (0, 0)
-            }
-            OpImm { rd, rs1, kind, imm } => (rd, exec::op_imm(kind, r(rs1), imm)),
-            Op {
-                rd,
-                rs1,
-                rs2,
-                kind,
-                sub,
-            } => (rd, exec::op(kind, sub, r(rs1), r(rs2))),
             Load { rd, rs1, imm, kind } => {
                 let v = self.data(b, r(rs1).wrapping_add(imm), 1 << (kind as u8 & 3), None)?;
-                (
-                    rd,
-                    match kind {
-                        LoadKind::Byte => v as i8 as u32,
-                        LoadKind::Half => v as i16 as u32,
-                        _ => v,
-                    },
-                )
+                (rd, extend(kind, v))
             }
             Store {
                 rs1,

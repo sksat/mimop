@@ -199,12 +199,19 @@ impl Pfic {
     }
 }
 
+impl Pfic {
+    pub(super) fn interrupt_pending(&self) -> bool {
+        self.pending & self.enabled != 0
+    }
+}
+
 impl Hart {
     /// Whether a wait instruction has requested clock gating.
     pub fn deep_sleeping(&self) -> bool {
         self.pfic.control & SLEEPDEEP != 0 && self.sleeping()
     }
     /// Whether the hart is waiting for an interrupt or event.
+    #[inline]
     pub fn sleeping(&self) -> bool {
         self.pfic.sleep.is_some()
     }
@@ -224,8 +231,9 @@ impl Hart {
         }
     }
 
+    #[inline]
     pub(super) fn boundary(&mut self, b: &mut impl Bus) -> Result<bool, String> {
-        if self.pfic.pending & self.pfic.enabled != 0
+        if self.pfic.interrupt_pending()
             && let Some(id) = self.pfic.choose(self.status, self.intsyscr)
         {
             self.enter(b, id, 0x80000000 | id as u32)?;

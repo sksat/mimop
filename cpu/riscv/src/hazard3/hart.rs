@@ -378,53 +378,8 @@ impl Hart {
     }
 
     #[inline(always)]
-    fn register_op(&mut self, insn: Insn, mut next: u32) -> Option<u32> {
-        let oldpc = self.pc;
-        match insn {
-            Insn::Lui { rd, imm } => self.set_reg(rd as usize, imm),
-            Insn::Auipc { rd, imm } => self.set_reg(rd as usize, oldpc.wrapping_add(imm)),
-            Insn::Jal { rd, imm } => {
-                self.set_reg(rd as usize, next);
-                next = oldpc.wrapping_add(imm)
-            }
-            Insn::Jalr { rd, rs1, imm } => {
-                let target = self.reg(rs1 as usize).wrapping_add(imm) & !1;
-                self.set_reg(rd as usize, next);
-                next = target
-            }
-            Insn::Branch {
-                kind,
-                rs1,
-                rs2,
-                imm,
-            } => {
-                let a = self.reg(rs1 as usize);
-                let b = self.reg(rs2 as usize);
-                if exec::branch_taken(kind, a, b) {
-                    next = oldpc.wrapping_add(imm)
-                }
-            }
-            Insn::OpImm { kind, rd, rs1, imm } => {
-                let a = self.reg(rs1 as usize);
-                let v = exec::op_imm(kind, a, imm);
-                self.set_reg(rd as usize, v)
-            }
-            Insn::Op {
-                kind,
-                rd,
-                rs1,
-                rs2,
-                sub,
-            } => {
-                let a = self.reg(rs1 as usize);
-                let b = self.reg(rs2 as usize);
-                let v = exec::op(kind, sub, a, b);
-                self.set_reg(rd as usize, v)
-            }
-
-            _ => return None,
-        }
-        Some(next)
+    fn register_op(&mut self, insn: Insn, next: u32) -> Option<u32> {
+        exec::register_op(&mut self.x, self.pc, insn, next)
     }
 
     // Only reuse successors already fetched under this window's permissions.

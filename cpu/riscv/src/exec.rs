@@ -1,4 +1,4 @@
-use crate::decode::{AtomicKind, BitKind, BranchKind, OpImmKind, OpKind};
+use crate::decode::{AtomicKind, BitKind, BranchKind, Insn, OpImmKind, OpKind};
 
 pub(crate) fn bitop(kind: BitKind, a: u32, b: u32, width: u8) -> u32 {
     use BitKind::*;
@@ -169,4 +169,48 @@ pub fn amo(kind: AtomicKind, v: u32, b: u32) -> u32 {
         AtomicKind::MaxUnsigned => v.max(b),
         AtomicKind::Lr | AtomicKind::Sc => unreachable!("handled above"),
     }
+}
+
+/// Execute an instruction that only touches the integer registers and return
+/// the next PC, or `None` for any other instruction.
+#[inline(always)]
+pub(crate) fn register_op(x: &mut [u32; 32], pc: u32, insn: Insn, mut next: u32) -> Option<u32> {
+    let (rd, value) = match insn {
+        Insn::Lui { rd, imm } => (rd, imm),
+        Insn::Auipc { rd, imm } => (rd, pc.wrapping_add(imm)),
+        Insn::Jal { rd, imm } => {
+            let link = next;
+            next = pc.wrapping_add(imm);
+            (rd, link)
+        }
+        Insn::Jalr { rd, rs1, imm } => {
+            let link = next;
+            next = x[rs1 as usize].wrapping_add(imm) & !1;
+            (rd, link)
+        }
+        Insn::Branch {
+            kind,
+            rs1,
+            rs2,
+            imm,
+        } => {
+            if branch_taken(kind, x[rs1 as usize], x[rs2 as usize]) {
+                next = pc.wrapping_add(imm)
+            }
+            (0, 0)
+        }
+        Insn::OpImm { kind, rd, rs1, imm } => (rd, op_imm(kind, x[rs1 as usize], imm)),
+        Insn::Op {
+            kind,
+            rd,
+            rs1,
+            rs2,
+            sub,
+        } => (rd, op(kind, sub, x[rs1 as usize], x[rs2 as usize])),
+        _ => return None,
+    };
+    if rd != 0 {
+        x[rd as usize] = value;
+    }
+    Some(next)
 }
