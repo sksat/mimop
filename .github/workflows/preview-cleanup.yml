@@ -19,7 +19,7 @@ jobs:
     if: >-
       vars.PREVIEW_DEPLOY_ENABLED == 'true' &&
       github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04 # pinned image, see the note in ci.yml
+    runs-on: ubuntu-26.04 # pinned image, see the note in ci.yml
     environment:
       name: staging
       deployment: false
