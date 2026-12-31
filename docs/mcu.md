@@ -252,7 +252,20 @@ denied read or write is a DMA bus error.
 - Both chips gate DMA, ADC, PIO, PWM, timers, UART, SPI, I2C and USB. The RP2040 also
   gates the RTC. The RP2350 adds TICKS, HSTX, SHA256, TRNG and POWMAN. Keep
   `CLK_REF_TICKS` and the selected TIMER clock on for an RP2350 timer wake. Keep
-  both UART clocks on for a serial wake. A stopped UART loses incoming bytes.
+  both UART clocks on for a serial wake.
+- External I2C masters and devices on either side of a wiring link keep running.
+  A gated controller misses addresses and data until the next START or repeated START.
+  Neither datasheet specifies frozen output levels. The emulator holds the last
+  byte-boundary levels, so an existing SCL stretch persists but a gated target
+  cannot start a stretch or ACK. After 5,000,000 system ticks waiting for SCL,
+  the host returns the ACKs and bytes collected so far. This timeout belongs to
+  the emulated host.
+- An external SPI master gets an undriven response for each missed frame.
+  Paced UART input reports a disabled receiver while gated. Previously queued
+  frames keep their arrival times. The emulator flags overrun for arrivals
+  missed while gated, including unpaced input. Gating USB looks like a disconnect
+  to the host and restarts connection detection when the clock returns.
+  PIO, PWM and ADC sample current input levels when they resume.
 - The emulator reports unsupported gates in the leniency list. It omits wake latency
   and WIC handshaking. Access to a stopped RP2350 peripheral faults immediately,
   without waiting for the APB timeout. The RP2040 rejects stopped SPI, I2C and USB
