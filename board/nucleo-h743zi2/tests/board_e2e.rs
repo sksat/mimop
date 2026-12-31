@@ -127,7 +127,7 @@ fn double_precision_vcp_transcript() {
     transcript(&mut b, b"400AAAAA AAAAAAAB 3FFD363D 1848DCBF\r\n", 5560);
 }
 #[test]
-fn lptim1_policy() {
+fn hrtim_policy() {
     let Some(mut b) = boot("unmodelled") else {
         return;
     };
@@ -136,7 +136,7 @@ fn lptim1_policy() {
     assert!(
         b.halt_reason()
             .unwrap()
-            .contains("unmodelled silicon LPTIM1")
+            .contains("unmodelled silicon HRTIM_Master")
     );
     lenient.set_mmio_policy(MmioPolicy::Lenient).unwrap();
     run(&mut lenient, 50000);
