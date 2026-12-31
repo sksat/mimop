@@ -488,7 +488,17 @@ impl<I: TimInstance> Tim<I> {
         }
     }
     /// Advance timer state through the given tick.
+    #[inline]
     pub fn sync(&mut self, now: Tick) -> bool {
+        if now <= self.anchor {
+            return false;
+        }
+        if !self.enabled
+            || (self.get(reg::CR1) & 1 == 0 && self.filter_due.is_none() && self.bridge.is_none())
+        {
+            self.resume_clock(now);
+            return false;
+        }
         if self.filter_due.is_some() {
             return self.sync_filtered(now);
         }
@@ -505,7 +515,6 @@ impl<I: TimInstance> Tim<I> {
         if now <= self.anchor {
             return false;
         }
-        let before = self.event_state();
         let dt = now.0 - self.anchor.0;
         self.anchor = now;
         if !self.enabled || self.get(reg::CR1) & 1 == 0 || !self.internal_clock() {
@@ -518,6 +527,57 @@ impl<I: TimInstance> Tim<I> {
         let clocks = self.hclk_phase + dt;
         let kernel = clocks / self.divider;
         self.hclk_phase = clocks % self.divider;
+        // A span before the next overflow cannot transfer any preloads.
+        if self.get(reg::CR1) & 0x70 == 0 && self.stateful_ocref_mask == 0 {
+            let total = self.psc_phase + kernel;
+            let divisor = u64::from(self.active_psc) + 1;
+            let steps = total / divisor;
+            let cnt = self.get(reg::CNT);
+            if cnt <= self.active_arr && steps <= u64::from(self.active_arr - cnt) {
+                self.psc_phase = total % divisor;
+                if steps == 0 {
+                    return false;
+                }
+                let end = cnt + steps as u32;
+                self.set(reg::CNT, end);
+                let old = self.get(reg::SR);
+                let mut flags = 0;
+                for (i, &c) in self.active_ccr.iter().enumerate() {
+                    flags |= u32::from(c > cnt && c <= end) << i;
+                }
+                let sr = old | ((flags & u32::from(self.compare_mask)) << 1);
+                self.set(reg::SR, sr);
+                return old != sr;
+            }
+            if cnt <= self.active_arr
+                && steps == u64::from(self.active_arr - cnt) + 1
+                && self.get(reg::CR1) & 10 == 0
+                && self.get(reg::RCR) == 0
+                && self.repetition == 0
+                && self.get(reg::BDTR) == 0
+                && self.input_mask == 0
+                && self.active_psc == self.get(reg::PSC)
+                && self.get(reg::ARR) != 0
+                && self.bridge.is_none()
+            {
+                let old = self.get(reg::SR);
+                let mut flags = 0;
+                for i in 0..4 {
+                    let c = self.active_ccr[i];
+                    let next = self.get(reg::CCR1 + 4 * i as u32);
+                    self.active_ccr[i] = next;
+                    flags |= u32::from((c > cnt && c <= self.active_arr) || next == 0) << i;
+                }
+                self.psc_phase = total % divisor;
+                self.set(reg::CNT, 0);
+                let arr = self.get(reg::ARR);
+                let sr = old | 1 | ((flags & u32::from(self.compare_mask)) << 1);
+                self.set(reg::SR, sr);
+                self.active_arr = arr;
+                return true;
+            }
+        }
+        let before = self.event_state();
         let prescale = self.active_psc as u64 + 1;
         let to_update = self.steps_to_update();
         let first = to_update * prescale - self.psc_phase;
@@ -585,7 +645,13 @@ impl<I: TimInstance> Tim<I> {
         }
         let old = self.get(offset);
         let n = merge(old, value, lanes & !self.locked(offset), self.mask(offset));
-        let old_reference: [bool; 4] = std::array::from_fn(|i| self.reference(i));
+        let old_reference: [bool; 4] = if matches!(offset, reg::CCMR1 | reg::CCMR2 | reg::BDTR)
+            || self.get(reg::BDTR) & 255 != 0
+        {
+            std::array::from_fn(|i| self.reference(i))
+        } else {
+            [false; 4]
+        };
         match offset {
             reg::BDTR if self.id.capabilities().advanced => {
                 self.bridge.get_or_insert_with(Default::default).written = true;
@@ -645,6 +711,9 @@ impl<I: TimInstance> Tim<I> {
                 self.set(offset, n);
                 if ccmr & (1 << ((i % 2) * 8 + 3)) == 0 {
                     self.active_ccr[i] = n;
+                }
+                if self.get(reg::BDTR) & 255 == 0 {
+                    return None;
                 }
             }
             reg::CCMR1 | reg::CCMR2 => {
@@ -752,9 +821,7 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Additional requests use UIF/CCxIF positions and share IRQ timing, including preloads.
     pub fn event_deadline(&self, mask: u32) -> Option<Tick> {
-        let mut probe = self.clone();
-        probe.set(reg::DIER, self.get(reg::DIER) | mask);
-        probe.next_event()
+        self.deadline_with(self.get(reg::DIER) | mask)
     }
     /// DMA observes pulses even when an earlier event left SR high. Call at
     /// every event_deadline so multiple periods never coalesce into one pulse.
@@ -772,15 +839,26 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Tick of the next enabled interrupt or one-pulse stop.
     pub fn next_event(&self) -> Option<Tick> {
-        let counter = self.counter_event();
+        self.deadline_with(self.get(reg::DIER))
+    }
+    fn deadline_with(&self, dier: u32) -> Option<Tick> {
+        let counter = self.counter_event(dier);
         match self.filter_deadline() {
             Some(t) => Some(counter.map_or(t, |c| c.min(t))),
             None => counter,
         }
     }
-    fn counter_event(&self) -> Option<Tick> {
+    fn counter_event(&self, dier: u32) -> Option<Tick> {
         if !self.counting() {
             return None;
+        }
+        if dier & 0x1e == 0 {
+            return if self.get(reg::CR1) & 2 == 0 && (dier & 1 != 0 || self.get(reg::CR1) & 8 != 0)
+            {
+                self.deadline_for_steps(self.steps_to_update()).ok()
+            } else {
+                None
+            };
         }
         if self.preload_pending() {
             let to_update = self.steps_to_update();
@@ -789,7 +867,7 @@ impl<I: TimInstance> Tim<I> {
                 - self.hclk_phase;
             let mut early = None;
             for i in 0..self.id.capabilities().channels as usize {
-                if self.get(reg::DIER) & (1 << (i + 1)) == 0 {
+                if dier & (1 << (i + 1)) == 0 {
                     continue;
                 }
                 if let Some(d) = self.steps_to_compare(i).filter(|&d| d < to_update) {
@@ -805,14 +883,12 @@ impl<I: TimInstance> Tim<I> {
             let mut future = self.clone();
             future.sync(Tick(due));
             if self.get(reg::CR1) & 0x70 != 0
-                && (0..4).any(|i| {
-                    self.get(reg::DIER) & (2 << i) != 0
-                        && self.steps_to_compare(i) == Some(to_update)
-                })
-                || self.get(reg::DIER) & 1 != 0
+                && (0..4)
+                    .any(|i| dier & (2 << i) != 0 && self.steps_to_compare(i) == Some(to_update))
+                || dier & 1 != 0
                 || self.get(reg::CR1) & 8 != 0
                 || (0..self.id.capabilities().channels as usize).any(|i| {
-                    self.get(reg::DIER) & (1 << (i + 1)) != 0
+                    dier & (1 << (i + 1)) != 0
                         && future.active_ccr[i] == 0
                         && future.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((i % 2) * 8)
                             & 3
@@ -822,17 +898,16 @@ impl<I: TimInstance> Tim<I> {
                 return Some(Tick(due));
             }
             // The first update transfers every pending preload, so this recurses at most once.
-            return future.counter_event();
+            return future.counter_event(dier);
         }
-        let mut steps = if self.get(reg::CR1) & 2 == 0
-            && (self.get(reg::DIER) & 1 != 0 || self.get(reg::CR1) & 8 != 0)
-        {
-            Some(self.steps_to_update())
-        } else {
-            None
-        };
+        let mut steps =
+            if self.get(reg::CR1) & 2 == 0 && (dier & 1 != 0 || self.get(reg::CR1) & 8 != 0) {
+                Some(self.steps_to_update())
+            } else {
+                None
+            };
         for i in 0..self.id.capabilities().channels as usize {
-            if self.get(reg::DIER) & (1 << (i + 1)) != 0
+            if dier & (1 << (i + 1)) != 0
                 && let Some(d) = self.steps_to_compare(i)
             {
                 steps = Some(steps.map_or(d, |v| v.min(d)));
@@ -886,7 +961,7 @@ impl<I: TimInstance> Tim<I> {
     pub fn flag_deadline(&self) -> Result<Option<Tick>, DeadlineOverflow> {
         if let Some(due) = self.filter_deadline() {
             return Ok(Some(
-                self.counter_event()
+                self.counter_event(self.get(reg::DIER))
                     .map_or(due, |t| t.min(due))
                     .min(self.candidate_flag_deadline()?.unwrap_or(due)),
             ));

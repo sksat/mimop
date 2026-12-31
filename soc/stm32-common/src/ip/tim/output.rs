@@ -201,6 +201,43 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Next transition of a routed channel. No work is done for unrouted timers.
     pub fn output_deadline(&self, routed: &[bool; 4]) -> Option<Tick> {
+        if self.get(reg::CR1) & 0x70 == 0
+            && self.get(reg::BDTR) == 0
+            && self.counting()
+            && self.get(reg::CNT) <= self.active_arr
+            && !self.preload_pending()
+        {
+            let cnt = self.get(reg::CNT);
+            let mut steps = u64::MAX;
+            let mut simple = true;
+            for (i, &pin) in routed.iter().enumerate() {
+                if !pin
+                    || self.compare_mask & (1 << i) == 0
+                    || self.get(reg::CCER) & (1 << (4 * i)) == 0
+                {
+                    continue;
+                }
+                if !matches!(self.channel_mode(i), 6 | 7) || self.id.capabilities().advanced {
+                    simple = false;
+                    break;
+                }
+                let c = self.active_ccr[i];
+                if c > 0 && c <= self.active_arr {
+                    steps = steps.min(if cnt < c {
+                        u64::from(c - cnt)
+                    } else {
+                        u64::from(self.active_arr - cnt) + 1
+                    });
+                }
+            }
+            if simple {
+                return if steps == u64::MAX {
+                    None
+                } else {
+                    self.deadline_for_steps(steps).ok()
+                };
+            }
+        }
         let edge = self.transition_deadline(routed, false);
         if let Some(dead) = &self.bridge
             && self.enabled
