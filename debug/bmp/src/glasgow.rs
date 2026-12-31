@@ -1,4 +1,5 @@
 //! Glasgow probe-rs,v01. Each COBS destination carries an independent byte stream.
+use super::dap::DP_RDBUFF_TARGETSEL;
 use super::*;
 
 pub(super) fn decode(mut input: &[u8]) -> Result<Vec<u8>, String> {
@@ -132,7 +133,6 @@ impl<T: DapTarget + DebugExecution, R: Read, W: Write> BmpServer<T, R, W> {
 impl<T: DapTarget> Dap<T> {
     fn swd_transfer(&mut self, cmd: u8, value: u32, reply: &mut Vec<u8>) {
         let a = u16::from(cmd & 12);
-        self.dap.fault = false;
         if self.target_low.is_some() {
             reply.push(0x20);
             self.target_low = None;
@@ -142,7 +142,12 @@ impl<T: DapTarget> Dap<T> {
             reply.push(0x12);
             return;
         }
-        if cmd & 1 != 0 && self.dap.ctrl & STICKYERR != 0 {
+        // AP accesses are posted: the DP accepts them, and the error shows up in
+        // CTRL/STAT and as the FAULT response to the next AP or RDBUFF transfer
+        // (ADIv5.2 B4.2).
+        if (cmd & 1 != 0 || cmd & 3 == 2 && a == DP_RDBUFF_TARGETSEL)
+            && self.dap.ctrl & STICKYERR != 0
+        {
             reply.push(0x14);
             return;
         }
@@ -162,9 +167,7 @@ impl<T: DapTarget> Dap<T> {
                 Some(posted)
             }
         };
-        if self.dap.fault {
-            reply.push(0x14)
-        } else if let Some(word) = result {
+        if let Some(word) = result {
             reply.push(1);
             reply.extend(word.to_le_bytes())
         } else {

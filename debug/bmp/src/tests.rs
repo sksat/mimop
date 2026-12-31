@@ -202,15 +202,20 @@ fn apv2_full_address() {
 
 #[test]
 fn glasgow_sticky_fault_and_abort() {
-    // Invalid DRW at address zero, followed by a blocked TAR write, ABORT and retry.
-    let wire = glasgow::encode(&[1, 15, 5, 4, 0, 0, 0, 0, 4, 0, 0, 0, 5, 4, 0, 0, 0, 15, 14]);
+    // Invalid DRW at address zero: accepted, then RDBUFF and a TAR write fault
+    // until ABORT clears the sticky error.
+    let wire = glasgow::encode(&[
+        1, 15, 14, 5, 4, 0, 0, 0, 0, 4, 0, 0, 0, 5, 4, 0, 0, 0, 15, 14,
+    ]);
     let mut out = vec![];
     BmpServer::new(Mock, wire.as_slice(), &mut out)
         .run_glasgow()
         .unwrap();
     assert_eq!(
         out,
-        glasgow::encode(&[1, 0x14, 0x14, 0x11, 0x11, 1, 0, 0, 0, 0, 1, 4, 0, 0, 0])
+        glasgow::encode(&[
+            1, 1, 0, 0, 0, 0, 0x14, 0x14, 0x11, 0x11, 1, 0, 0, 0, 0, 1, 4, 0, 0, 0
+        ])
     );
 }
 
