@@ -38,12 +38,33 @@ mimop run fw.elf --gdb 1234
 gdb-multiarch fw.elf -ex 'set can-use-hw-watchpoints 0' -ex 'target remote :1234'
 ```
 
-There are no hardware watchpoints. The option above makes `watch` use software
-watchpoints instead.
+Choose one server command and run the client in another terminal. Use the same
+ELF for both. The server waits before the first instruction.
 
-The two Arm cores of the RP2040 and RP2350 appear as threads: `info threads` lists them
-and `thread 2` selects core 1. Core 1 waits in the boot ROM until the firmware starts it.
-The Hazard3 cores of the RP2350 cannot be debugged.
+| MCU | Server | Client |
+|---|---|---|
+| nRF52840 | `mimop run fw.elf --board nrf52840-dk --gdb 1234` | `gdb-multiarch fw.elf -ex 'target remote :1234'` |
+| RP2350 Hazard3 | `mimop run rv.elf --board pico2 --gdb 1234` | `gdb-multiarch rv.elf -ex 'target remote :1234'` |
+| CH32X035 | `mimop run rv.elf --board xiao-ch32x035 --gdb 1234` | `riscv64-unknown-elf-gdb rv.elf -ex 'target remote :1234'` |
+| ATmega328P | `mimop run fw.elf --board arduino-uno --gdb 1234` | `avr-gdb fw.elf -ex 'target remote :1234'` |
+
+Substitute `xiao-nrf52840` or `xiao-rp2350` for the corresponding XIAO board.
+For LLDB on nRF52840, use `lldb fw.elf -o 'gdb-remote 127.0.0.1:1234'`.
+For RP2040, Arm RP2350 and STM32, use the first example with the desired
+[`--board` name](boards.md). The RP2350 selects its architecture from the ELF.
+Use `info threads` and `thread 2` to inspect the second core on either RP chip.
+
+Try `break main`, `continue`, `info registers`, `stepi` and `detach`. Use `load`
+to write the ELF through the debugger. On AVR, GDB uses byte addresses for
+flash and PC. Examine SRAM with `x/8bx 0x800100` and EEPROM with
+`x/8bx 0x810000`. Peripheral I/O writes through the AVR data window are limited
+to SP and SREG.
+
+On Arm and AVR, use `set can-use-hw-watchpoints 0` before `watch`. On RV32,
+`watch`, `rwatch` and `awatch` cover ordinary loads and stores, excluding DMA
+and atomics. Software and hardware instruction breakpoints use host address
+comparisons. A firmware trap stops at its own PC. Advance by two bytes for
+AVR BREAK or C.EBREAK and four for EBREAK before continuing.
 
 When the firmware executes `BKPT`, GDB reports `SIGTRAP` with the PC on that
 instruction. To skip it, use `set $pc = $pc + 2` and then `continue`. Continuing
@@ -66,7 +87,8 @@ With port 0, mimop picks a free port. It prints the matching probe-rs command in
 | Board | `--chip` |
 |---|---|
 | Pico, XIAO RP2040 | `RP2040` |
-| Pico 2, XIAO RP2350 | `RP235x` |
+| Pico 2, XIAO RP2350, Arm ELF | `RP235x` |
+| nRF52840 DK, XIAO nRF52840 | `nRF52840_xxAA` |
 | Nucleo-F411RE, Nucleo-F446RE | `STM32F411RETx`, `STM32F446RETx` |
 | Blue Pill | `STM32F103C8Tx` |
 | Nucleo-G071RB, Nucleo-L476RG | `STM32G071RBTx`, `STM32L476RGTx` |
@@ -78,6 +100,34 @@ With port 0, mimop picks a free port. It prints the matching probe-rs command in
 | `download --verify next.elf` | program the flash and read it back |
 | `attach current.elf` | print RTT or defmt without programming |
 | `reset` | restart the firmware |
+
+For example, start `mimop run current.elf --board xiao-nrf52840 --probe-port 2345`.
+Run one command per server invocation. For RTT and defmt, give probe-rs the
+ELF with the matching symbols and leave mimop's own `--rtt` off.
+
+```sh
+probe=20b7:9db1:tcp:127.0.0.1:2345
+probe-rs info --probe "$probe" --protocol swd
+probe-rs download --probe "$probe" --chip nRF52840_xxAA --verify next.elf
+probe-rs run --probe "$probe" --chip nRF52840_xxAA next.elf
+probe-rs attach --probe "$probe" --chip nRF52840_xxAA current.elf
+probe-rs reset --probe "$probe" --chip nRF52840_xxAA
+```
+
+RISC-V probe access is experimental. Start with a memory read. The RP2350
+uses Glasgow SWD. For CH32X035, select the chip explicitly and use the virtual
+Black Magic JTAG adapter. Glasgow cannot carry JTAG, and WCH-Link automatic
+identification is unavailable. Use GDB for flash loading on these cores.
+
+```sh
+mimop run rv.elf --board pico2 --probe-port 2345
+# In another terminal
+probe-rs read --probe 20b7:9db1:tcp:127.0.0.1:2345 --protocol swd --chip RP235x_riscv b32 0x10000000 1
+
+mimop run rv.elf --board xiao-ch32x035 --bmp 2345
+# In another terminal
+probe-rs read --probe 1d50:6018:127.0.0.1:2345 --protocol jtag --chip CH32X035G8U6 b32 0 1
+```
 
 The flash loader of probe-rs runs on the emulated CPU, so a debug build of mimop can be
 too slow for its timeout.

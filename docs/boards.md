@@ -2,7 +2,9 @@
 
 Pins, LEDs, buttons and serial ports of the emulated boards. The pictures are the
 ones of the browser version. What each chip supports is listed in
-[MCU support](mcu.md).
+[MCU support](mcu.md). The [debugging guide](debugging.md) lists commands for every
+board. Use avr-gdb for the UNO. On Pico 2 and XIAO RP2350, load a RISC-V ELF to
+select Hazard3. Both nRF52840 boards use the same probe-rs chip name.
 
 | Board | `--board` | MCU | Clock after reset |
 |---|---|---|---|

@@ -11,6 +11,8 @@ All crates in the workspace share one version and are released together.
 
 ## [Unreleased]
 
+- Debugging now covers the ATmega328P with avr-gdb, RP2350 Hazard3 and CH32X035
+  with GDB, and nRF52840 with GDB, LLDB and probe-rs. RISC-V probe access is experimental.
 - nRF52840: SPIS and TWIS for wired and host transactions, EasyDMA array lists,
   TWIM clock stretching, SPIM3 hardware CSN and DCX, and UART frame timing.
   Saved states now use schema 6.

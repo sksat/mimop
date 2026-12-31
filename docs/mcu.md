@@ -56,8 +56,8 @@ uses one of the missing features.
 pico-sdk and embassy-rp firmware runs unmodified on the RP2040 and on the Cortex-M33
 cores of the RP2350. On the [Hazard3 cores](#rp2350-risc-v), rp235x-hal firmware does.
 
-GDB and [probe-rs](debugging.md#probe-rs-and-humility) can debug both Arm cores, but not
-the Hazard3 cores. On the RP2350 they see the Secure registers only.
+GDB sees both cores as threads. The RP2350 Arm view exposes Secure registers only.
+See [debugging](debugging.md) for the separate probe-rs chip names.
 
 ### Cores and boot
 
@@ -96,7 +96,8 @@ A RISC-V ELF starts on core 0 and can launch core 1, as on the Arm cores.
 | ROM functions | 🟡 | All except lookup, state reset, cache flush and chip information |
 | Real boot ROM | ❌ | |
 | Switching between Arm and RISC-V at a reboot | ❌ | |
-| GDB and probe-rs | ❌ | |
+| GDB | 🟡 | Watchpoints cover ordinary CPU loads and stores. No atomic or DMA watchpoints |
+| probe-rs | 🟡 | Experimental MEM-AP debug. No program buffer, triggers or flash algorithm support |
 
 Firmware on one RISC-V core runs about as fast as on an Arm core. With both cores running,
 it is several times slower.
@@ -495,6 +496,7 @@ Arduino sketches built with PlatformIO run unmodified.
 
 | | |
 |---|:-:|
+| avr-gdb, flash load and data spaces, software watchpoints only | 🟡 |
 | Timer0, Timer1 and Timer2 in normal and CTC modes, Timer1 capture or ICR1 TOP | ✅ |
 | Fast, phase correct and phase and frequency correct PWM, compare outputs and external T0/T1 clocks | ✅ |
 | Timer2 from a watch crystal or external clock (`ASSR`) | ✅ |
@@ -627,6 +629,8 @@ stays at 16 MHz whatever the fuses say. Restoring a state restores its fuses.
 
 | Feature | Mark | Missing |
 |---|:-:|---|
+| GDB | 🟡 | Watchpoints cover ordinary CPU loads and stores only |
+| probe-rs | 🟡 | Experimental virtual JTAG through BMP. No WCH-Link detection or flash algorithm support |
 | QingKe V4C core with the XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
 | GPIO | ✅ | |
 | TIM1, TIM2, TIM3 | 🟡 | Complementary outputs, dead time, down and center-aligned counting, one-pulse, encoder and external clock modes |
@@ -652,7 +656,9 @@ because the bootloader and UF2 files are not supported.
 | GPIO with SENSE, GPIOTE | ✅ | |
 | PPI between the emulated peripherals | ✅ | |
 | RTC, TIMER | ✅ | |
-| Clock, power, FICR and UICR | 🟡 | Debug port |
+| Clock, power, FICR and UICR | 🟡 | Partial factory and configuration registers |
+| GDB and LLDB | 🟡 | Software watchpoints only |
+| probe-rs | 🟡 | Unlocked CTRL-AP only. No access protection, CTRL-AP mass erase or trace |
 | UART0, UARTE0/1 with paced RX and TX pin timing | ✅ | |
 | SPI0–2, SPIM0–3 with EasyDMA and SPIM3 hardware CSN and DCX | ✅ | |
 | SPIS0–2 with EasyDMA and semaphore | ✅ | |

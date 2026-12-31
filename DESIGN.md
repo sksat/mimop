@@ -664,7 +664,7 @@ dual-core は GDB の thread/inferior model で表現する。
 - **Tier 1: GDB** — 主対象。全機能をテストする。
 - **Tier 2: LLDB** — 互換確認ベース。version-specific workaround を許容する。
 
-**共通化と STM32 対応 (2026-12)**: gdbstub の Arch と target adapter は `debug/gdb` (`mimop-gdb`) に置き、SoC は `DebugTarget` と `CortexMDebug` (レジスタ構成の種別と稼働中の core) を実装する。`mimop-gdb` は対応する種別に対して `GdbDebuggee` を一括実装する。register 配置・XML・LLDB 情報・triple は profile 型で表し、ArmV6M (RP2040、G071)、ArmV7M (F103: m-system に basepri / faultmask を加える)、ArmV7EMFpu (F411、F446、L476、H743、H753: さらに `org.gnu.gdb.arm.vfp` の d0-d15 と fpscr) の 3 つを持つ。GDB の register 番号は XML の順で、DebugTarget の RegisterId とは表で対応させる。dN は S[2N] を下位、S[2N+1] を上位とする 64 bit 値として組み立て、書き込みでは分解する。DebugTarget の FP register の ID は DCRSR の REGSEL (FPSCR = 0x21、S0..S31 = 0x40..0x5F、DDI0403E C1.6.3) と同じ値にして、既存の 0..=22 は動かさない。STM32 の各 machine は `mimop-cortex-m` の `impl_cortex_m_debug!` で DebugTarget を得て、debug 用の memory patch、decode / fetch cache の破棄、debug 起床の hook だけを持つ。halting debug への移行は WFI / WFE の wakeup event なので (DDI0403E B1.5.19)、halt と step は眠っている core を起こす。電源を落とした Standby / Shutdown の core は起こさない。breakpoint が無い間の `run_until_stop` は `run_until` をそのまま呼び、breakpoint がある間だけ `step_one` で 1 命令ずつ PC を調べるので、debugger を付けない実行の hot path は変わらない。debug 状態 (halt、breakpoint) は host 側のもので保存状態に含めず、fork は breakpoint を引き継がない。CLI の `--gdb` は `CliBoard::gdb_session` を持つ board (RP2040 と全 STM32) で使え、session 中だけ SoC を借りて終了後に元の board へ戻すので、通常の run summary が出る。`--rtt` は board 名の一覧ではなく `rtt_capability()` の有無で判定する。
+**共通化と STM32 対応 (2026-12)**: gdbstub の Arch と target adapter は `debug/gdb` (`mimop-gdb`) に置き、SoC は `DebugTarget` と `CortexMDebug` (レジスタ構成の種別と稼働中の core) を実装する。`mimop-gdb` は対応する種別に対して `GdbDebuggee` を一括実装する。register 配置・XML・LLDB 情報・triple は profile 型で表し、ArmV6M (RP2040、G071)、ArmV7M (F103: m-system に basepri / faultmask を加える)、ArmV7EMFpu (F411、F446、L476、H743、H753: さらに `org.gnu.gdb.arm.vfp` の d0-d15 と fpscr) の 3 つを持つ。GDB の register 番号は XML の順で、DebugTarget の RegisterId とは表で対応させる。dN は S[2N] を下位、S[2N+1] を上位とする 64 bit 値として組み立て、書き込みでは分解する。DebugTarget の FP register の ID は DCRSR の REGSEL (FPSCR = 0x21、S0..S31 = 0x40..0x5F、DDI0403E C1.6.3) と同じ値にして、既存の 0..=22 は動かさない。STM32 の各 machine は `mimop-cortex-m` の `impl_cortex_m_debug!` で DebugTarget を得て、debug 用の memory patch、decode / fetch cache の破棄、debug 起床の hook だけを持つ。halting debug への移行は WFI / WFE の wakeup event なので (DDI0403E B1.5.19)、halt と step は眠っている core を起こす。電源を落とした Standby / Shutdown の core は起こさない。breakpoint が無い間の `run_until_stop` は `run_until` をそのまま呼び、breakpoint がある間だけ `step_one` で 1 命令ずつ PC を調べるので、debugger を付けない実行の hot path は変わらない。debug 状態 (halt、breakpoint) は host 側のもので保存状態に含めず、fork は breakpoint を引き継がない。CLI の `--gdb` は `CliBoard::gdb_session` を持つ 全 board で使え、session 中だけ SoC を借りて終了後に元の board へ戻すので、通常の run summary が出る。`--rtt` は board 名の一覧ではなく `rtt_capability()` の有無で判定する。
 
 **例外の entry と debug 境界**: 各 STM32 machine の `step_one` は、まず命令境界の処理 (期限の来た event と SysTick、IRQ の sample、例外の調停と entry) をしてから 1 命令を実行する。`step_one` の前に PC を比べると、例外を取った直後の handler 先頭の命令が同じ呼び出しで実行され、handler 先頭の breakpoint が当たらず、例外が pending の step は handler の先頭命令を飛ばす。そこで境界の処理を debug 用の hook (`debug_boundary`) として切り出し、DebugTarget は breakpoint 判定と step の前にこれを呼ぶ。hook は残りの実行を返すので同じ境界を 2 度処理しない (H743 だけは、下の性能の理由で、同じ tick では何もしない 2 度目の境界処理を含む `step_one` を呼ぶ)。breakpoint を置いた実行の最終状態は置かない実行と一致する (共有の contract test が繰り返す SysTick で確かめる)。step で例外を取ったときは命令を実行せず handler の先頭で止まる (DDI0403E C1.5.1)。例外の entry は PC と SP (frame の積み上げ) の変化で見分けるので、vector が中断した PC 自身を指していても判定できる。PRIMASK で mask された IRQ は取らない。
 
@@ -4387,7 +4387,7 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 
 - Phase E は「外部回路バックエンド」に限定。簡易回路 UI は Phase W に移管。
 - Phase G は「3つの独立した目標を支える debug/logging integration 群」。G-3 完了で GDB/LLDB デバッグが動き（達成済み）、G-6 完了で CLI での defmt 表示が動く（達成済み、ブラウザ統合は Phase W）。G-7b 完了で `probe-rs run` が動く（達成済み）。G-7c 完了で probe-rs 経由の defmt 表示が動く（達成済み、MEM-AP 経由で追加実装不要）。G-8 で probe-rs Plugin 接続。
-- DebugTarget trait はアーキ非依存のため、AVR は GDB RSP + AVR arch description で将来対応可能。RTT もアーキ非依存（SEGGER RTT はメモリ構造のみ）。
+- DebugTarget trait はアーキ非依存のため、AVR と RV32 の停止状態は GDB セッションが持つ。AVR の PC は RSP 境界でバイト単位に変換する。RTT もアーキ非依存（SEGGER RTT はメモリ構造のみ）。
 - Phase M の初期スコープは単純な RP2040 ボード。CYW43 経由 LED 等の複雑なボードは後回し。
 - Phase H の実機 waveform capture は非目標。H は Sim mode のみを対象とする。
 - Phase P はインタプリタ最適化から着手し、§12 に記載の手法を段階的に適用する。
@@ -4428,7 +4428,7 @@ Phase G は3つの独立した目標を支える debug/logging integration 群�
 - PIO は別 worker ではなく、同じ worker 内の独立スケジューラとして始める。
 - Pico は SoC の特殊ケースではなく、静的なボードプロファイルとして実装する。
 - 外部回路は簡易回路 UI から動的に接続し、実行時には接続テーブルへコンパイルする。
-- エミュレータのデバッグ連携は DebugTarget 内部 API を中心に構成する。GDB RSP server（gdbstub）を汎用 transport とし、probe-rs adapter を ARM 専用 addon として提供する。
+- エミュレータのデバッグ連携は DebugTarget 内部 API を中心に構成する。GDB RSP server（gdbstub）を汎用 transport とし、nRF52840 は AP0 に MEM-AP、AP1 に CTRL-AP を置く。RV32 は RP2350 の MEM-AP と CH32X035 の仮想 JTAG から同じ DMI を使う。
 - テスト基盤は最優先で先に作り、TDD と Property Based Test を前提に進める。
 - ブートシーケンスは DirectElf と RomFlash のハイブリッド方式とする。既定の DirectElf は従来どおり直接起動し、RP2040 / RP2350 の RomFlash は利用者が提供する ROM image (それぞれ公式 B0/B1/B2、A2/A3/A4 release の hash を固定) から、選択中の stepping と一致する場合に起動する。
 - バスファブリックは trait (`BusAccessor`) で抽象化する。Phase B で `SimpleBus`、Phase F で `ArbitratedBus` を実装する。

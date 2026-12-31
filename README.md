@@ -116,14 +116,14 @@ For pinouts, LEDs, buttons and serial ports, see
 | Deep sleep | [🟡][mcu-avr-sleep] | 🟡 | 🟡 | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | 🟡 | ❌ | ❌ |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
-| GDB | ❌ | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
-| probe-rs | · | [🟡][debugging-probe-rs-and-humility] | [🟡][debugging-probe-rs-and-humility] | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ |
+| GDB | 🟡 | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | 🟡 |
+| probe-rs | · | [🟡][debugging-probe-rs-and-humility] | [🟡][debugging-probe-rs-and-humility] | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | 🟡 |
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 ✅ emulated, 🟡 partly emulated, ❌ not emulated yet, · not on this MCU
 
-probe-rs itself does not support AVR.
+probe-rs itself does not support AVR. Use avr-gdb on the UNO. On RP2350 the ELF selects Arm or Hazard3. See the [debugging commands](https://github.com/sksat/mimop/blob/main/docs/debugging.md) for the nRF52840 and CH32X035.
 
 Deep sleep means the modes that stop clocks or power, such as Stop and Standby on
 the STM32 and DORMANT on the RP2040 and RP2350. On RP2350, a GPIO or the AON
