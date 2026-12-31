@@ -210,10 +210,8 @@ impl SpiBus {
         spis.into_iter()
             .enumerate()
             .filter(|(i, _)| !stopped[*i])
-            .map(|(i, spi)| {
-                spi.next_event(stable)
-                    .min(self.host[i].as_ref().map_or(u64::MAX, |h| h.due))
-            })
+            .map(|(_, spi)| spi.next_event(stable))
+            .chain([self.due()])
             .min()
             .unwrap_or(u64::MAX)
     }
@@ -221,9 +219,6 @@ impl SpiBus {
         for (i, spi) in spis.into_iter().enumerate() {
             if stopped[i] {
                 spi.defer(n);
-                if let Some(h) = &mut self.host[i] {
-                    h.due = h.due.saturating_add(n);
-                }
             }
         }
     }
@@ -235,7 +230,7 @@ impl SpiBus {
             .min()
             .unwrap_or(u64::MAX)
     }
-    fn external(&mut self, index: usize, s: &mut Spi, now: u64, sys: u64, hz: u64) {
+    fn external(&mut self, index: usize, s: &mut Spi, stopped: bool, now: u64, sys: u64, hz: u64) {
         let Some(h) = self.host[index].as_mut() else {
             return;
         };
@@ -245,7 +240,9 @@ impl SpiBus {
         let rate = u64::from(h.request.hz);
         let word = h.request.words[h.result.words.len()];
         if matches!(h.phase, Phase::Data) {
-            h.result.words.push(s.finish_slave(word));
+            h.result
+                .words
+                .push(if stopped { None } else { s.finish_slave(word) });
             if h.result.words.len() == h.request.words.len() {
                 self.results
                     .push_back(self.host[index].take().unwrap().result);
@@ -255,17 +252,23 @@ impl SpiBus {
         }
         let clocks = match h.phase {
             Phase::Control => {
-                s.control(word);
+                if !stopped {
+                    s.control(word);
+                }
                 h.phase = Phase::Turnaround;
                 1
             }
             Phase::Turnaround => {
-                s.turnaround();
+                if !stopped {
+                    s.turnaround();
+                }
                 h.phase = Phase::Data;
                 s.frame_bits()
             }
             Phase::Start => {
-                s.select_slave(rate, hz);
+                if !stopped {
+                    s.select_slave(rate, hz);
+                }
                 if s.frame_format() == 2 {
                     h.phase = Phase::Control;
                     8
@@ -374,10 +377,10 @@ impl SpiBus {
             return;
         }
         for (index, s) in [a, b].into_iter().enumerate() {
+            self.external(index, s, stopped[index], now, sys, hz);
             if stopped[index] {
                 continue;
             }
-            self.external(index, s, now, sys, hz);
             let micro = s.frame_format() == 2;
             let width = s.frame_bits() as u8;
             s.sync(now, sys, hz, |tx, bits| {
@@ -624,6 +627,40 @@ mod serial_contract {
             s.select_slave(11, 120);
             assert!(s.unsupported.is_some());
         }
+    }
+    #[test]
+    fn gated_external_clock() {
+        let mut bus = SpiBus::default();
+        let mut s = Spi::new();
+        s.write(0, 7);
+        s.write(4, 6);
+        s.write(8, 42);
+        bus.input(
+            0,
+            SpiTransfer {
+                bus: 0,
+                hz: 10,
+                words: vec![1, 2],
+            },
+        )
+        .unwrap();
+        let mut other = Spi::new();
+        for t in 0..=204 {
+            let stopped = [t >= 1, false];
+            bus.defer([&mut s, &mut other], stopped, 1);
+            bus.sync_clocked(
+                &IoBank0::new(0, 30),
+                0,
+                &mut s,
+                &mut other,
+                t,
+                120,
+                120,
+                stopped,
+            );
+        }
+        assert_eq!(bus.result().unwrap().words, [None, None]);
+        assert!(!s.rx_available());
     }
     #[test]
     fn external_overrun_underrun_and_sod() {

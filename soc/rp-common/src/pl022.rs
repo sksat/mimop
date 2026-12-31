@@ -122,6 +122,8 @@ struct Shift {
 
 impl Spi {
     pub fn defer(&mut self, n: u64) {
+        // A slave cannot finish a frame after missing external clock edges.
+        self.slave_tx = None;
         if let Some(t) = &mut self.timeout {
             t.at = t.at.saturating_add(n);
         }
