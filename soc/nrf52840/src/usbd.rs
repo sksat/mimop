@@ -342,6 +342,34 @@ impl UsbDevicePort for Device {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn set_address_waits_for_status_ack() {
+        let mut d = Device::default();
+        d.bus_reset(0);
+        let setup = Token {
+            address: 0,
+            ep: 0,
+            kind: Kind::Setup(Pid::Data0, [0, 5, 42, 0, 0, 0, 0, 0]),
+        };
+        assert_eq!(d.token(1, setup), Answer::Ack);
+        d.handshake(2, true);
+        let status = Token {
+            kind: Kind::In,
+            ..setup
+        };
+        for ack in [false, true] {
+            assert_eq!(d.access(3, 0x470, None), Some(0));
+            assert_eq!(
+                d.token(3, status),
+                Answer::Data(Pid::Data1, Packet::default())
+            );
+            d.handshake(4, ack);
+        }
+        assert_eq!(d.access(5, 0x470, None), Some(42));
+        assert_eq!(d.token(6, setup), Answer::Silent);
+    }
+
     #[test]
     fn out_ownership_and_interrupt() {
         let mut d = Device::default();
