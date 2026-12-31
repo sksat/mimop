@@ -6,13 +6,13 @@ fn default_header_and_payload_hash() {
     let bytes = NucleoG071rb::new().save_state().unwrap();
     let header = peek_state_header(&bytes).unwrap();
     assert_eq!(header.id, "nucleo-g071rb");
-    assert_eq!(header.schema_version, 15);
+    assert_eq!(header.schema_version, 16);
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "b56c8e6a535026bcc307915d1014c4d6e11270852de9b3cb2d44a1c0d6176a5a",
+        hash, "8b7ba335d472312a209213dcc9d851cad8faac7c971d8f17f977f07f67fe80b6",
         "payload layout changed; bump board schema before updating this hash"
     );
 }

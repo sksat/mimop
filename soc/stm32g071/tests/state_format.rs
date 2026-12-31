@@ -13,13 +13,13 @@ fn wfi_header_and_payload_hash() {
     let bytes = sys.save_state().unwrap();
     let header = peek_state_header(&bytes).unwrap();
     assert_eq!(header.id, "mimop-stm32g071");
-    assert_eq!(header.schema_version, 15);
+    assert_eq!(header.schema_version, 16);
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "3bca4da080c923b8e09c6a5211362258b68a194f7cf613334b9293fb791ec1af",
+        hash, "bc6b7c366b10f9600d47d8dc615e2fca4d0989154a6393c907d388b994d0a914",
         "payload layout changed; bump STM32G071_STATE_SCHEMA_VERSION before updating this hash"
     );
 }

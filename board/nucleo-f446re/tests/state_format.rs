@@ -25,7 +25,7 @@ fn check(board: &Board, expected: &str) {
 fn default_payload_hash() {
     check(
         &Board::new(),
-        "01fde10820bd54bf2c4745f4561c30897ac3684eb05a385629f6b63bda41e52f",
+        "72355fda93714af739ec71746bb243a505d4d9f33fc8298813ac2b3cd1c186e8",
     );
 }
 
@@ -66,7 +66,7 @@ fn exercised_payload_round_trips_and_continues() {
     assert!(board.snapshot().tim[1].output(0).is_some());
     check(
         &board,
-        "3bc0a147fdbe418878632bffd75292cad15512238f1ca59b96e1dacff3b2f100",
+        "6b39e9186aef6b9f09d483443d17abf6430bc4bdf41526c7fa635c3b7a72ee08",
     );
     let bytes = board.save_state().unwrap();
     let mut restored = Board::new();
