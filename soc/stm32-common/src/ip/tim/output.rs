@@ -2,7 +2,55 @@
 use super::{Tim, TimInstance, reg};
 use mimop::time::Tick;
 
+#[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(super) struct Bridge {
+    pub(super) until: [u64; 4],
+    pub(super) written: bool,
+    modes: [u32; 4],
+    enables: u32,
+}
 impl<I: TimInstance> Tim<I> {
+    pub(super) fn locked(&self, offset: u32) -> u32 {
+        let level = self.get(reg::BDTR) >> 8 & 3;
+        match offset {
+            reg::BDTR if self.bridge.as_ref().is_some_and(|b| b.written) => match level {
+                0 => 0x300,
+                1 => 0x73ff,
+                _ => 0x7fff,
+            },
+            reg::CR2 if level > 0 => 0x7f00,
+            reg::CCER if level >= 2 => (0..4)
+                .filter(|&i| self.output_mode(i))
+                .fold(0, |mask, i| mask | (10 << (4 * i))),
+            reg::CCMR1 | reg::CCMR2 if level == 3 => (0..2)
+                .filter(|&i| self.get(offset) >> (i * 8) & 3 == 0)
+                .fold(0, |mask, i| mask | (0x10078 << (8 * i))),
+            _ => 0,
+        }
+    }
+
+    pub(super) fn transfer_controls(&mut self) {
+        if self.get(reg::CR2) & 1 != 0 {
+            let modes = std::array::from_fn(|i| self.programmed_mode(i));
+            let enables = self.get(reg::CCER);
+            let bridge = self.bridge.get_or_insert_with(Default::default);
+            bridge.modes = modes;
+            bridge.enables = enables;
+        }
+        self.rebuild_ocref_mask();
+    }
+    pub(super) fn output_enables(&self) -> u32 {
+        let bits = self.get(reg::CCER);
+        if self.get(reg::CR2) & 1 != 0
+            && let Some(b) = &self.bridge
+        {
+            let mask = self.id.capabilities().ccer & 0x444;
+            let mask = mask | (mask >> 2);
+            return bits & !mask | b.enables & mask;
+        }
+        bits
+    }
+
     pub(super) fn rebuild_ocref_mask(&mut self) {
         self.compare_mask =
             (0..self.id.capabilities().channels as usize).fold(0, |mask, channel| {
@@ -19,7 +67,7 @@ impl<I: TimInstance> Tim<I> {
             (0..self.id.capabilities().channels as usize).fold(0, |mask, channel| {
                 let ccmr = self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 });
                 let bits = ccmr >> ((channel % 2) * 8);
-                if bits & 3 == 0 && matches!((bits >> 4) & 7, 1..=3) {
+                if bits & 3 == 0 && matches!(self.channel_mode(channel), 1..=3) {
                     mask | 1 << channel
                 } else {
                     mask
@@ -28,6 +76,15 @@ impl<I: TimInstance> Tim<I> {
     }
 
     pub(super) fn channel_mode(&self, channel: usize) -> u32 {
+        if self.get(reg::CR2) & 1 != 0
+            && self.id.capabilities().ccer & (4 << (4 * channel)) != 0
+            && let Some(b) = &self.bridge
+        {
+            return b.modes[channel];
+        }
+        self.programmed_mode(channel)
+    }
+    fn programmed_mode(&self, channel: usize) -> u32 {
         self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((channel % 2) * 8 + 4) & 7
     }
     fn output_mode(&self, channel: usize) -> bool {
@@ -52,7 +109,7 @@ impl<I: TimInstance> Tim<I> {
             return None;
         }
         let n = route >= 4;
-        let pair = self.get(reg::CCER) >> (4 * ch);
+        let pair = self.output_enables() >> (4 * ch);
         let shift = 2 * usize::from(n);
         let enabled = pair & (1 << shift) != 0;
         let polarity = pair & (2 << shift) != 0;
@@ -74,9 +131,9 @@ impl<I: TimInstance> Tim<I> {
         let blocked = both
             && bdtr & 255 != 0
             && self
-                .dead_until
+                .bridge
                 .as_ref()
-                .is_some_and(|d| d[ch] > self.anchor.0);
+                .is_some_and(|d| d.until[ch] > self.anchor.0);
         Some((!blocked && (self.reference(ch) ^ (both && n))) ^ polarity)
     }
 
@@ -90,8 +147,8 @@ impl<I: TimInstance> Tim<I> {
         };
         let delay = (cycles << (self.get(reg::CR1) >> 8 & 3)) * self.divider;
         for (i, old) in before.into_iter().enumerate().take(3) {
-            if self.get(reg::CCER) >> (4 * i) & 5 == 5 && (start || old != self.reference(i)) {
-                self.dead_until.get_or_insert_with(Default::default)[i] =
+            if self.output_enables() >> (4 * i) & 5 == 5 && (start || old != self.reference(i)) {
+                self.bridge.get_or_insert_with(Default::default).until[i] =
                     self.anchor.0.saturating_add(delay);
             }
         }
@@ -104,7 +161,7 @@ impl<I: TimInstance> Tim<I> {
         if self.anchor < start {
             changed = self.advance_counter(start);
         }
-        let routed = std::array::from_fn(|i| self.get(reg::CCER) >> (4 * i) & 5 == 5);
+        let routed = std::array::from_fn(|i| self.output_enables() >> (4 * i) & 5 == 5);
         while self.anchor < now {
             let next = self
                 .transition_deadline(&routed, true)
@@ -127,11 +184,12 @@ impl<I: TimInstance> Tim<I> {
     /// Next transition of a routed channel. No work is done for unrouted timers.
     pub fn output_deadline(&self, routed: &[bool; 4]) -> Option<Tick> {
         let edge = self.transition_deadline(routed, false);
-        if let Some(dead) = &self.dead_until
+        if let Some(dead) = &self.bridge
             && self.enabled
             && self.get(reg::BDTR) & 0x80ff > 0x8000
         {
             return dead
+                .until
                 .iter()
                 .enumerate()
                 .filter(|&(i, &d)| routed[i] && d > self.anchor.0)
@@ -145,12 +203,10 @@ impl<I: TimInstance> Tim<I> {
         let level = |t: &Self, i| {
             if internal {
                 (t.compare_mask & (1u8 << i) != 0).then(|| t.reference(i))
+            } else if t.output_enables() >> (4 * i) & 4 != 0 && t.get(reg::BDTR) & 0x8000 != 0 {
+                Some(t.reference(i))
             } else {
-                if t.get(reg::CCER) >> (4 * i) & 4 != 0 && t.get(reg::BDTR) & 0x8000 != 0 {
-                    Some(t.reference(i))
-                } else {
-                    t.output(i)
-                }
+                t.output(i)
             }
         };
         if !self.counting() {

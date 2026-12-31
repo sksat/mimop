@@ -90,6 +90,10 @@ impl<I: TimInstance> Tim<I> {
         if !active && sms != 5 {
             return false;
         }
+        if active && self.get(reg::CR2) & 5 == 5 {
+            self.transfer_controls();
+            self.set(reg::SR, self.get(reg::SR) | 32);
+        }
         self.set(reg::SR, self.get(reg::SR) | 64);
         if matches!(sms, 6 | 8) {
             self.set(reg::CR1, self.get(reg::CR1) | 1);

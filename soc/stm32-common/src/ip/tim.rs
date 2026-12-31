@@ -152,7 +152,7 @@ pub struct Tim<I> {
     input_mask: u8,
     ti_levels: [bool; 4],
     filter_due: Option<Box<[u64; 4]>>,
-    dead_until: Option<Box<[u64; 4]>>,
+    bridge: Option<Box<output::Bridge>>,
     ic_prescaler: [u8; 4],
 }
 impl<I: TimInstance> Tim<I> {
@@ -190,7 +190,7 @@ impl<I: TimInstance> Tim<I> {
             input_mask: 0,
             ti_levels: [false; 4],
             filter_due: None,
-            dead_until: None,
+            bridge: None,
             ic_prescaler: [0; 4],
         }
     }
@@ -291,8 +291,8 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Preserve both divider phases across a stopped HCLK interval.
     pub fn resume_clock(&mut self, now: Tick) {
-        if let Some(dead) = self.dead_until.as_mut() {
-            for d in dead.iter_mut().filter(|d| **d > self.anchor.0) {
+        if let Some(dead) = self.bridge.as_mut() {
+            for d in dead.until.iter_mut().filter(|d| **d > self.anchor.0) {
                 *d = d.saturating_add(now.0.saturating_sub(self.anchor.0));
             }
         }
@@ -489,7 +489,8 @@ impl<I: TimInstance> Tim<I> {
         self.sync_counter(now)
     }
     fn sync_counter(&mut self, now: Tick) -> bool {
-        if self.get(reg::BDTR) & 255 != 0 && self.get(reg::CCER) & 0x444 != 0 && self.anchor < now {
+        if self.get(reg::BDTR) & 255 != 0 && self.output_enables() & 0x444 != 0 && self.anchor < now
+        {
             return self.advance_bridge(now);
         }
         self.advance_counter(now)
@@ -577,14 +578,25 @@ impl<I: TimInstance> Tim<I> {
             return None;
         }
         let old = self.get(offset);
-        let n = merge(old, value, lanes, self.mask(offset));
+        let n = merge(old, value, lanes & !self.locked(offset), self.mask(offset));
         let old_reference: [bool; 4] = std::array::from_fn(|i| self.reference(i));
         match offset {
+            reg::BDTR if self.id.capabilities().advanced => {
+                self.bridge.get_or_insert_with(Default::default).written = true;
+                self.set(offset, n);
+            }
+            reg::CR2 if (old ^ n) & 1 != 0 => {
+                self.set(offset, n);
+                self.transfer_controls();
+            }
             reg::DCR if (n & 31) + (n >> 8 & 31) > 17 => {
                 return Some("unsupported: TIM DMA burst outside CR1..BDTR");
             }
             reg::SR => self.set(offset, old & (value | !lanes)),
             reg::EGR => {
+                if n & 32 != 0 {
+                    self.transfer_controls();
+                }
                 if n & 128 != 0 {
                     self.set(reg::BDTR, self.get(reg::BDTR) & !0x8000);
                 }
@@ -675,7 +687,7 @@ impl<I: TimInstance> Tim<I> {
             }
             _ => self.set(offset, n),
         }
-        if self.get(reg::BDTR) & 255 != 0 && self.get(reg::CCER) & 0x444 != 0 {
+        if self.get(reg::BDTR) & 255 != 0 && self.output_enables() & 0x444 != 0 {
             self.bridge_edges(
                 old_reference,
                 offset == reg::BDTR && old & 0x8000 == 0 || offset == reg::CCER,
@@ -695,13 +707,8 @@ impl<I: TimInstance> Tim<I> {
         if !self.id.dma_supported() && offset == reg::DIER && value & lanes & 0x7f00 != 0 {
             return Some("unsupported: TIM DMA request");
         }
-        if self.id.capabilities().advanced {
-            if self.get(reg::BDTR) & (1 << 12) != 0 {
-                return Some("unsupported: TIM1 break enable");
-            }
-            if self.get(reg::CR2) & 0x5 != 0 {
-                return Some("unsupported: TIM1 commutation preload");
-            }
+        if self.get(reg::BDTR) & (1 << 12) != 0 {
+            return Some("unsupported: TIM1 break enable");
         }
         for i in 0..self.id.capabilities().channels as usize {
             let ccmr = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });

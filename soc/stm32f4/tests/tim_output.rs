@@ -438,3 +438,31 @@ fn complementary_non_overlap_and_software_break() {
     t.sync(Tick(20));
     assert_ne!(t.peek(tim::BDTR) & 0x8000, 0);
 }
+
+// RM0383 §§12.4.2, 12.4.6, 12.4.18. COMG transfers channel controls together.
+#[test]
+fn commutation_and_lock_are_independent() {
+    let mut t = Tim::new(TimId::One);
+    let write = |t: &mut Tim, r, v| assert_eq!(t.write(r, v, !0, Tick(0)), None);
+    write(&mut t, tim::CR2, 1);
+    write(&mut t, tim::BDTR, 0x8000);
+    write(&mut t, tim::CCER, 5);
+    write(&mut t, tim::CCMR1, 0x50);
+    assert_eq!(t.output(0), None);
+    write(&mut t, tim::EGR, 32);
+    assert_eq!(t.output(0), Some(true));
+    write(&mut t, tim::CCMR1, 0x40);
+    assert_eq!(t.output(0), Some(true));
+    write(&mut t, tim::EGR, 32);
+    assert_eq!(t.output(0), Some(false));
+    write(&mut t, tim::BDTR, 0x8300);
+    assert_eq!(t.peek(tim::BDTR), 0x8000);
+    t.reset(Tick(0));
+    write(&mut t, tim::BDTR, 0x8301);
+    write(&mut t, tim::CCMR1, 0x68);
+    write(&mut t, tim::CCER, 3);
+    write(&mut t, tim::BDTR, 0);
+    assert_eq!(t.peek(tim::CCMR1), 0);
+    assert_eq!(t.peek(tim::CCER), 1);
+    assert_eq!(t.peek(tim::BDTR), 0x301);
+}
