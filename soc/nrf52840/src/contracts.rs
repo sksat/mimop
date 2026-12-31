@@ -854,3 +854,34 @@ fn adc_input_bias_and_sampling_limits() {
         assert!(b.write32(&(), ADC, 1).is_err());
     }
 }
+
+// PS v1.1 §§4.4.1.3–12, 4.4.1.14–30, 4.4.1.38.
+#[test]
+fn factory_calibration_and_identity() {
+    let mut b = Bus::default();
+    let f = 0x10000000;
+    for (o, v) in [
+        (0x108, 0x2004),
+        (0x404, 0xfffff320),
+        (0x430, 0xffff3e10),
+        (0x444, 0xffffff50),
+        (0xc0c, 0x210),
+    ] {
+        assert_eq!(b.read32(&(), f + o).unwrap(), v);
+    }
+    let id = b.read32(&(), f + 0x60).unwrap();
+    assert_ne!(id, !0);
+    for (i, o) in (0x520..=0x534)
+        .step_by(4)
+        .chain((0x540..=0x554).step_by(4))
+        .chain((0x560..=0x570).step_by(4))
+        .enumerate()
+    {
+        let v = b.read32(&(), f + 0x404 + 4 * i as u32).unwrap();
+        b.write32(&(), TEMP + o, v).unwrap();
+        assert_eq!(b.read32(&(), TEMP + o).unwrap(), v);
+    }
+    b.pin_reset();
+    assert_eq!(b.read32(&(), f + 0x60).unwrap(), id);
+    assert!(b.write32(&(), f + 0x60, 0).is_err());
+}

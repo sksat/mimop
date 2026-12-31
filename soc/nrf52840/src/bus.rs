@@ -70,6 +70,7 @@ pub struct Bus {
     pub ram: Vec<u8>,
     pub analog: [Option<u32>; 8],
     uicr: Vec<u32>,
+    reset_pin: bool,
     nvmc: nvmc::Nvmc,
     adc: Box<saadc::Saadc>,
     temp: temp::Temp,
@@ -116,6 +117,7 @@ impl Default for Bus {
             flash: vec![255; Self::FLASH_SIZE as usize],
             ram: vec![0; SIZE as usize],
             analog: Default::default(),
+            reset_pin: false,
             uicr: vec![!0; 194],
             nvmc: Default::default(),
             adc: Default::default(),
@@ -190,11 +192,16 @@ impl Bus {
         self.device_due = self.earliest_device();
         self.schedule_serial()
     }
+    pub fn reset_held(&self) -> bool {
+        self.reset_pin && self.drive & !self.level & (1 << 18) != 0
+    }
     pub fn reset(&mut self) {
         let mut fresh = Self::default();
         std::mem::swap(&mut fresh.flash, &mut self.flash);
         std::mem::swap(&mut fresh.ram, &mut self.ram);
         std::mem::swap(&mut fresh.uicr, &mut self.uicr);
+        let pin = fresh.uicr[0x200 / 4];
+        fresh.reset_pin = pin == fresh.uicr[0x204 / 4] && pin & 0x8000003f == 18;
         fresh.nvmc.progress.clone_from(&self.nvmc.progress);
         fresh.now = self.now;
         fresh.inherit_usb(self);
@@ -328,12 +335,22 @@ impl Bus {
         }
         match a {
             // embassy-nrf 0.11.0 src/lib.rs:883-899 copies anomaly 66 coefficients.
-            FICR_TEMP_A0..=FICR_TEMP_T4 if w.is_none() => Some(0),
+            FICR_TEMP_A0..=FICR_TEMP_T4 if w.is_none() => {
+                Some(temp::FACTORY[((a - FICR_TEMP_A0) / 4) as usize])
+            }
+            // A repeatable virtual device identity for both board profiles.
+            0x10000060 | 0x100000a4 if w.is_none() => Some(0x00052840),
+            0x10000064 if w.is_none() => Some(u32::from_le_bytes(*b"MIMP")),
+            0x100000a0 if w.is_none() => Some(1),
+            0x100000a8 if w.is_none() => Some(0xffffc001),
+            0x10000108 if w.is_none() => Some(0x2004),
+            0x10000450 if w.is_none() => Some(0xffffff5f),
+            0x10000c0c if w.is_none() => Some(0x210),
             0x10000010 if w.is_none() => Some(4096),
             0x10000014 | 0x1000010c if w.is_none() => Some(256),
             0x10000100 if w.is_none() => Some(0x52840),
             0x10000110 if w.is_none() => Some(1024),
-            FICR_VARIANT if w.is_none() => Some(u32::from_be_bytes(*b"AAFA")),
+            FICR_VARIANT if w.is_none() => Some(u32::from_be_bytes(*b"AACA")),
             // FICR is flash. Words the product specification leaves out read as erased.
             0x10000000..=0x10000fff if w.is_none() && a & 3 == 0 => Some(!0),
             0..=0xfffff | 0x10001000..=0x10001fff | 0x4001e000..=0x4001efff => {

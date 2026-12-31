@@ -769,7 +769,7 @@ because the bootloader and UF2 files are not supported.
 | GPIO with SENSE, GPIOTE | ✅ | |
 | PPI between the emulated peripherals | ✅ | |
 | RTC, TIMER | ✅ | |
-| Clock, power, FICR and UICR | 🟡 | Partial factory and configuration registers |
+| Clock, power, FICR and UICR | 🟡 | Shared virtual chip identity. No access protection or regulator effects |
 | System OFF with reset, GPIO and USB wake, selective RAM retention | 🟡 | LPCOMP and NFC wake. RAM power switching in System ON |
 | GDB and LLDB | ✅ | Software watchpoints only |
 | probe-rs | 🟡 | Unlocked CTRL-AP only. No access protection, CTRL-AP mass erase or trace |

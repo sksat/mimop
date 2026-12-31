@@ -288,8 +288,12 @@ impl<W: Wiring> BoardInput for Board<W> {
         }
         let bit = 1 << pin;
         let bus = &mut self.system.bus;
+        let held = bus.reset_held();
         bus.drive = (bus.drive & !bit) | (u64::from(level.is_some()) << pin);
         bus.level = (bus.level & !bit) | (u64::from(level == Some(true)) << pin);
+        if !held && bus.reset_held() {
+            return self.reset();
+        }
         self.apply();
         Ok(())
     }
@@ -611,6 +615,34 @@ mod target_replay {
     }
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(8))]
+        // PS v1.1 §§4.3.3, 4.5.1.4, 5.3.6.2.
+        #[test]
+        fn reset_pin_replay(delay in 1..100u64){
+            use mimop::board_io::BoardInput;
+            let mut a=Board::<TestBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.load_flash(0,&[0,0,4,32,9,0,0,0,0xfe,0xe7]);
+            for addr in [0x10001200,0x10001204]{
+                let bus=&mut a.system.bus;
+                bus.write32(&(),0x4001e504,1).unwrap();
+                bus.write32(&(),addr,18).unwrap();
+                a.run_until(Tick(a.current_tick().0+2624));
+                a.reset().unwrap();
+                a.drive_gpio(18,Some(false)).unwrap();
+                let count=a.system.executed;
+                a.run_until(Tick(a.current_tick().0+1));
+                prop_assert_eq!(a.system.executed==count,addr==0x10001204);
+                if addr==0x10001200 {a.drive_gpio(18,None).unwrap();}
+            }
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            let end=Tick(a.current_tick().0+delay);
+            while a.current_tick()<end {assert!(a.step_one())}
+            b.run_until(end);
+            for board in [&mut a,&mut b]{board.drive_gpio(18,None).unwrap();prop_assert!(board.step_one());}
+            prop_assert!(save(&a)==save(&b));
+        }
         // PS v1.1 §§6.23.5–6.
         #[test]
         fn adc_timer_replay(cut in 400..630u64,cc in 80..250u32){

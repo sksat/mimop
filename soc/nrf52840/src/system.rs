@@ -67,7 +67,7 @@ impl System {
             self.boot();
         }
         self.bus.set_now(self.tick);
-        if self.bus.powered_down() {
+        if self.bus.powered_down() || self.bus.reset_held() {
             return;
         }
         if let Some(reason) = self.bus.failure.take() {
@@ -87,7 +87,7 @@ impl System {
         self.sleep.observe_pending(&self.scs);
     }
     pub fn idle_deadline(&self) -> Option<u64> {
-        if self.bus.powered_down() {
+        if self.bus.powered_down() || self.bus.reset_held() {
             return Some(u64::MAX);
         }
         if self.sleep.clone().wake(&self.cpu, &self.scs) {
@@ -120,6 +120,10 @@ impl System {
         }
     }
     fn batch<const DEBUG: bool>(&mut self, end: Tick) -> Result<(), String> {
+        if self.bus.reset_held() {
+            self.tick = end;
+            return Ok(());
+        }
         if self.bus.powered_down() {
             if DEBUG {
                 self.sync_mode(true)

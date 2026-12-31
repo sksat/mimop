@@ -1,4 +1,9 @@
 use super::*;
+pub(super) const FACTORY: [u32; 17] = [
+    0xfffff320, 0xfffff343, 0xfffff35d, 0xfffff400, 0xfffff452, 0xfffff37b, 0xffff3fcc, 0xffff3f98,
+    0xffff3f98, 0xffff0012, 0xffff004d, 0xffff3e10, 0xffffffe2, 0xffffff00, 0xffffff14, 0xffffff19,
+    0xffffff50,
+];
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Temp {
     pub signal: Signal,
@@ -7,7 +12,13 @@ pub(super) struct Temp {
 }
 impl Temp {
     pub fn valid(&self) -> bool {
-        self.signal.valid(1) && matches!(self.value, 0 | 100) && self.coeff == [0; 17]
+        self.signal.valid(1)
+            && matches!(self.value, 0 | 100)
+            && self
+                .coeff
+                .iter()
+                .zip(FACTORY)
+                .all(|(&v, f)| v == 0 || v == f)
     }
     pub fn advance(&mut self, _now: u64) {
         self.signal.due = None;
@@ -32,10 +43,10 @@ impl Temp {
                     0x560..=0x570 => 12 + (o - 0x560) / 4,
                     _ => return None,
                 };
-                if w.is_some_and(|v| v != 0) {
+                if w.is_some_and(|v| v != 0 && v != FACTORY[i as usize]) {
                     return None;
                 }
-                register(&mut self.coeff[i as usize], w, 0)
+                register(&mut self.coeff[i as usize], w, !0)
             }
         }
     }
