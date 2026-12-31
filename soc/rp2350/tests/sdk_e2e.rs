@@ -473,3 +473,52 @@ fn sdk_pwm_led_fade_wrap_irq_updates_gpio25() {
     assert_eq!(levels, [true, true]);
     assert_leniencies(&sys);
 }
+
+#[test]
+fn low_power_examples_resume_or_reboot() {
+    use mimop_testkit::firmware::build_sdk_fixture;
+    for mode in ["sleep", "dormant", "pstate"] {
+        for source in ["gpio", "timer"] {
+            let name = format!("low_power_{mode}_{source}");
+            let Some(elf) = build_sdk_fixture(env!("CARGO_MANIFEST_DIR"), "pico2", &name) else {
+                return;
+            };
+            let mut sys = Rp2350System::new();
+            sys.load_elf(&elf).unwrap();
+            let gpio = source == "gpio";
+            advance(&mut sys, if gpio { 5_000_000 } else { 1_550_000_000 });
+            assert_eq!(sys.is_dormant(), mode != "sleep", "{name}");
+            let first = sys.periph.uart0.drain_tx();
+            let reboot = mode == "pstate";
+            assert!(
+                String::from_utf8_lossy(&first).contains(if reboot {
+                    "Wake up, test run: 0"
+                } else {
+                    "Wake up, test run: 1"
+                }),
+                "{name}"
+            );
+            let mut sys = sys.fork().unwrap();
+            if gpio {
+                sys.set_external_gpio_input(1 << 15);
+            }
+            advance(&mut sys, if gpio { 10_000_000 } else { 3_100_000_000 });
+            let output = sys.periph.uart0.drain_tx();
+            let output = String::from_utf8_lossy(&output);
+            assert!(
+                output.contains(if reboot {
+                    "Wake up, test run: 1"
+                } else {
+                    "Wake up, test run: 2"
+                }),
+                "{name}: {output}"
+            );
+            if reboot {
+                assert_eq!(
+                    sys.periph.sysctrl.rom.powman.read(0xa0),
+                    if gpio { 2 } else { 64 }
+                );
+            }
+        }
+    }
+}
