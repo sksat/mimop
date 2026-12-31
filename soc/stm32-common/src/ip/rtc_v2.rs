@@ -403,6 +403,9 @@ impl Rtc {
     pub fn clear_events(&mut self, mask: u32) {
         self.flags &= !(mask & 0xf00);
     }
+    pub fn unlocked(&self) -> bool {
+        self.key == 0x53
+    }
     pub fn watching_pins(&self) -> bool {
         self.cr & TSE != 0 || self.tamp & 0x29 != 0
     }

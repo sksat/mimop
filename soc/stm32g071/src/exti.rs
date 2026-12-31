@@ -10,6 +10,7 @@ pub struct Exti {
     imr: u32,
     emr: u32,
     prev: [u16; 5],
+    direct: u32,
     event: bool,
 }
 impl Default for Exti {
@@ -28,6 +29,7 @@ impl Exti {
             imr: 0xfff8_0000,
             emr: 0,
             prev: [0; 5],
+            direct: 0,
             event: false,
         }
     }
@@ -96,6 +98,11 @@ impl Exti {
         }
         self.prev = levels;
         edge
+    }
+    pub(crate) fn direct_rtc(&mut self, lines: u32) -> bool {
+        self.event |= lines & !self.direct & self.emr != 0;
+        self.direct = lines;
+        self.imr & lines != 0
     }
     pub fn irq_lines(&self) -> [bool; 3] {
         let pending = (self.rpr | self.fpr) & self.imr;

@@ -4544,3 +4544,10 @@ Stop 0/1/2 でも LSE と LSI の起動完了と RTC の期限を比較する。
 EXTI 18/19/20 を IRQ 41/2/3 に接続し、PC13 と PA0 のタンパーを扱う。
 L4 HAL の rtc と rtc_alarm はテスト側で冒頭のセミホスティング呼び出しに応答し、
 3 秒後の時刻出力と 15 秒後の IRQ 3 内の出力要求を確認した。
+
+### STM32G071 の RTC と TAMP
+
+RTC v3 の ICSR と SR/MISR/SCR は別々に扱い、RTC v2 の暦と分周処理を再利用する。
+TAMP は PC13 と PA0 を監視し、保持用の 5 ワードを消去する。NOER とマスクを反映する。
+RTC は EXTI 19、TAMP は 21 の直接入力で IRQ 2 を共有する。内部タンパー源の設定は停止する。
+stm32g0xx-hal の rtic は日付と時刻を設定して WFI に到達した。

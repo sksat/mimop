@@ -22,7 +22,7 @@ pub mod reg {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Rcc {
     regs: [u32; 25],
-    hse_hz: Option<u32>,
+    pub(crate) hse_hz: Option<u32>,
     #[serde(skip)]
     unsupported: Option<&'static str>,
 }
@@ -146,6 +146,11 @@ impl Rcc {
             self.unsupported = Some("RCC CCIPR USART kernel clock source");
         }
         if off == reg::BDCR {
+            if next & 65536 != 0 {
+                next = 65536;
+            } else if old & 0x300 != 0 {
+                next = next & !0x300 | old & 0x300;
+            }
             if next & 1 != 0 { next |= 2 } else { next &= !2 }
         }
         if off == reg::CSR {

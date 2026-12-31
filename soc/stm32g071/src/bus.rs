@@ -1,4 +1,5 @@
 //! STM32G071 memory and strict MMIO routing (RM0444 memory map).
+mod rtc;
 mod spi_i2c;
 use crate::{
     adc::Adc,
@@ -62,6 +63,7 @@ enum Target {
     FlashIf(u32),
     Pwr(u32),
     Syscfg(u32),
+    Rtc,
     Crc,
     Iwdg(u32),
     Wwdg(u32),
@@ -81,6 +83,7 @@ pub struct Stm32g071Bus {
     debug_hold: bool,
     #[serde(skip)]
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
+    rtc: Box<rtc::Backup>,
     crc: mimop_stm32_common::ip::crc::Crc,
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
@@ -215,9 +218,12 @@ impl Stm32g071Bus {
             && self.dmamux.valid_saved_state()
             && self.timer_requests.valid_for(TimId::ALL)
             && self.timer_requests.is_valid()
+            && self.rtc.domain.clock.valid(self.tick)
+            && self.rtc.domain.rtc.valid()
             && self.adc.valid_saved_state()
     }
     pub(crate) fn restore_caches(&mut self) {
+        self.update_rtc();
         self.invalidate_event_cache();
         self.serial.rebuild_caches();
         self.refresh_links();
@@ -339,6 +345,7 @@ impl Stm32g071Bus {
             sram: vec![0; m::SRAM_SIZE],
             debug_hold: false,
             last_watchdog_reset: None,
+            rtc: Default::default(),
             crc: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::G0),
             wwdg: mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::G0),
@@ -433,6 +440,10 @@ impl Stm32g071Bus {
             fresh.usart[id.index()].inherit_wire_input(&mut self.usart[id.index()]);
         }
         fresh.tick = now;
+        self.rtc.domain.advance(now, true);
+        fresh.rtc = std::mem::take(&mut self.rtc);
+        fresh.rtc.domain.rtc.system_reset();
+        fresh.bind_rtc();
         fresh.serial.inherit(&mut self.serial, now);
         fresh.refresh_links();
         fresh.serial.select(&fresh.gpio);
@@ -465,6 +476,9 @@ impl Stm32g071Bus {
             return;
         }
         self.pad_dirty = false;
+        if self.rtc.domain.rtc.watching_pins() {
+            self.sample_rtc();
+        }
         let edge = self
             .exti
             .sample(self.gpio.each_ref().map(GpioPort::pad_levels));
@@ -648,6 +662,9 @@ impl Stm32g071Bus {
         }
     }
     fn service_due(&mut self, now: Tick) {
+        if self.rtc.domain.clock.next.is_some_and(|t| t <= now) {
+            self.sync_rtc();
+        }
         self.programmer.complete(now, &mut self.flash);
         self.sync_watchdogs(now);
         if let Some(src) = self.adc.trigger()
@@ -881,6 +898,7 @@ impl Stm32g071Bus {
             .next()
             .into_iter()
             .chain(self.tim_events.next())
+            .chain(self.rtc.domain.clock.next)
             .chain(self.programmer.deadline())
             .chain(self.iwdg.deadline().map(Tick))
             .chain(self.wwdg.deadline().map(Tick))
@@ -1033,6 +1051,9 @@ impl Stm32g071Bus {
         const WWDG: u32 = 0x4000_2c00;
         if address.wrapping_sub(WWDG) < 12 {
             return Some(Target::Wwdg(address - WWDG));
+        }
+        if matches!(address & !1023, 0x4000_2800 | 0x4000_b000) {
+            return Some(Target::Rtc);
         }
         if address & !1023 == 0x4002_3000 {
             return Some(Target::Crc);
@@ -1262,6 +1283,7 @@ impl Stm32g071Bus {
                 },
                 (o & 3) * 8,
             ),
+            Target::Rtc => (self.rtc_access(address, size, None), 0),
             Target::Crc => (
                 if self.rcc.gate(rcc::reg::AHBENR, 12) {
                     self.crc
@@ -1321,7 +1343,12 @@ impl Stm32g071Bus {
             Target::Factory(_) => self
                 .attention
                 .set_unsupported("unsupported STM32G071 factory calibration write".into()),
-            Target::Exti(o) => self.exti.write(o & !3, shifted, lanes),
+            Target::Exti(o) => {
+                self.exti.write(o & !3, shifted, lanes);
+                if o & !3 == 0x80 {
+                    self.update_rtc();
+                }
+            }
             Target::Adc(o) => {
                 if self.rcc.gate(rcc::reg::APBENR2, 20) {
                     let old = self.adc_timer();
@@ -1354,7 +1381,16 @@ impl Stm32g071Bus {
                 if o & !3 == crate::rcc::reg::AHBRSTR && shifted & lanes & 4096 != 0 {
                     self.crc = Default::default();
                 }
+                if o & !3 == rcc::reg::BDCR && self.pwr[0] & 256 == 0 {
+                    return Ok(());
+                }
+                self.sync_rtc();
                 self.rcc.write(o & !3, shifted, lanes);
+                if o & !3 == rcc::reg::BDCR && self.rcc.read(rcc::reg::BDCR) & 65536 != 0 {
+                    self.rtc = Default::default();
+                    self.rtc.domain.advance(self.tick, true);
+                }
+                self.bind_rtc();
                 self.sync_watchdogs(self.tick);
                 if matches!(
                     o & !3,
@@ -1729,6 +1765,9 @@ impl Stm32g071Bus {
                     }
                 }
             }
+            Target::Rtc => {
+                self.rtc_access(address, size, Some(shifted));
+            }
             Target::Crc => {
                 if self.rcc.gate(rcc::reg::AHBENR, 12)
                     && let Err(reason) = self.crc.write(
@@ -1864,6 +1903,7 @@ impl Stm32g071Bus {
                     0
                 }
             }
+            Target::Rtc => self.rtc_peek(address)?,
             Target::Crc => {
                 if self.rcc.gate(rcc::reg::AHBENR, 12) {
                     self.crc

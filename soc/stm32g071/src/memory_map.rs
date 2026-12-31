@@ -70,24 +70,24 @@ pub const MODELLED: &[(&str, u32)] = &[
     ("GPIOC", GPIOC_BASE),
     ("GPIOD", GPIOD_BASE),
     ("GPIOF", GPIOF_BASE),
+    ("CRC", 0x4002_3000),
+    ("TAMP", 0x4000_b000),
+    ("RTC", 0x4000_2800),
     ("IWDG", 0x4000_3000),
     ("WWDG", 0x4000_2c00),
     ("EXTI", EXTI_BASE),
 ];
 
 pub const UNIMPLEMENTED: &[(&str, u32)] = &[
-    ("CRC", 0x4002_3000),
     ("USART3", USART3_BASE),
     ("USART4", USART4_BASE),
     ("COMP", 0x4001_0200),
-    ("TAMP", 0x4000_b000),
     ("UCPD1", 0x4000_a000),
     ("UCPD2", 0x4000_a400),
     ("LPTIM1", 0x4000_7c00),
     ("LPTIM2", 0x4000_9400),
     ("HDMI_CEC", 0x4000_7800),
     ("DAC", 0x4000_7400),
-    ("RTC", 0x4000_2800),
     ("VREFBUF", 0x4001_0030),
 ];
 
