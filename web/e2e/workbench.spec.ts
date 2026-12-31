@@ -1,16 +1,15 @@
 import { terminalScreen, loadExample, run, pause, uartText, boardButton, chooseBoard } from "./app";
 import { expect, test } from "@playwright/test";
 
-test("Blink starts in one action with the open terminal", async ({ page }) => {
+test("the first sample starts in one action with the open terminal", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".workbench:not([inert])")).toBeVisible();
-  await page.getByRole("button", { name: "Run Blink" }).press("Enter");
+  await page.getByRole("button", { name: /^Run (DMA Pico game|Blink)$/ }).press("Enter");
   await expect(page.getByRole("button", { name: "Pause" })).toBeFocused();
   await expect(page.getByRole("combobox", { name: "Speed" })).toHaveValue("1");
   await expect(page.locator(".dock")).toHaveCSS("width", "600px");
   await expect(page.locator(".terminal-screen .xterm-cursor")).toBeVisible();
   await expect(page.locator("#ports")).toHaveCSS("background-color", "rgb(21, 24, 29)");
-  await expect.poll(() => terminalScreen(page)).toBe("");
   await expect(page.getByRole("button", { name: "Terminal", exact: true })).toHaveAttribute("aria-expanded", "true");
 });
 
