@@ -331,10 +331,44 @@ impl Rp2350System {
             self.decode_cache = DecodeCache::new();
             self.clear_block_cache();
         }
-        if proc0 && let CpuCore::RiscV(h) = &self.core0 {
-            self.halt_riscv(0, h.pc(), "watchdog ROM boot unsupported");
-        } else if proc1 && let CpuCore::RiscV(h) = &self.core1 {
-            self.halt_riscv(1, h.pc(), "core1 reset release unsupported");
+        if proc1 && matches!(self.core1, CpuCore::RiscV(_)) {
+            self.core1 = riscv::core(1, &self.errata);
+            self.core1_running = false;
+            self.boot_protocol = Core1BootProtocol::new();
+            self.wfi_sleeping[1] = false;
+            self.wfe_sleeping[1] = false;
+            self.nvic1 = Nvic::new();
+        }
+        if proc0 && matches!(self.core0, CpuCore::RiscV(_)) {
+            self.core0 = riscv::core(0, &self.errata);
+            self.wfi_sleeping[0] = false;
+            self.wfe_sleeping[0] = false;
+            self.nvic0 = Nvic::new();
+            self.halted = false;
+            self.halt_reason = None;
+            let w = &mut self.periph.sysctrl.watchdog;
+            let magic = w.scratch(4) == 0xb007_c0d3;
+            if magic {
+                w.set_scratch(4, 0);
+            }
+            let vector = magic && w.scratch(5) == w.scratch(7) ^ 0x4ff8_3f2d;
+            let entry = if vector && w.scratch(7) != 0xb007_c0d3 {
+                Some((w.scratch(7), w.scratch(6)))
+            } else if vector && w.scratch(6) != 4 {
+                None
+            } else {
+                self.boot_target.map(|t| (t.pc, t.sp))
+            };
+            let CpuCore::RiscV(h) = &mut self.core0 else {
+                unreachable!()
+            };
+            if let Some((pc, sp)) = entry.filter(|(pc, _)| pc & 1 == 0) {
+                h.set_pc(pc);
+                h.set_reg(2, sp);
+            } else {
+                let pc = h.pc();
+                self.halt_riscv(0, pc, "unsupported watchdog boot target");
+            }
         }
         // SRAM0-9 and external flash storage survive subsystem reset.
         self.irq_lines = [0; 2];

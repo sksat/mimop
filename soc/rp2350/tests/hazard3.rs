@@ -182,8 +182,6 @@ fn faults_and_stage_boundaries() {
         ),
         ("li t0,0x7df6\nlhu a0,0(t0)", "ROM"),
         ("jalr zero,128(zero)", "ROM"),
-        (".word 0x2033", "block"),
-        (".word 0x102033", "unblock"),
         ("ecall", "mcause=11"),
     ] {
         let Some(mut s) = load(RAM, code) else { return };
@@ -196,7 +194,7 @@ fn faults_and_stage_boundaries() {
     }
 }
 #[test]
-fn reject_debug_and_second_hart() {
+fn debug_reset_and_second_hart() {
     let Some(mut s) = load(RAM, "nop") else {
         return;
     };
@@ -206,7 +204,7 @@ fn reject_debug_and_second_hart() {
         return;
     };
     s.launch_core1(RAM, 0, 0);
-    assert!(s.halt_reason().unwrap().contains("core1"));
+    assert!(s.core1_is_running());
 }
 
 #[test]
@@ -314,7 +312,7 @@ fn rom_flash_rejects_riscv() {
     assert!(s.load_elf(&elf).unwrap_err().to_string().contains("RISC-V"));
 }
 #[test]
-fn watchdog_and_core1_release_stop_at_rom_boundary() {
+fn watchdog_and_core1_release_restart_selected_processor() {
     for (code, reason) in [
         ("li t0,0x40018000\nli t1,0x800000\nsw t1,8(t0)", "ROM"),
         (
@@ -327,11 +325,11 @@ fn watchdog_and_core1_release_stop_at_rom_boundary() {
         if reason == "ROM" {
             s.inject_watchdog_reset();
         }
-        assert!(
-            s.halt_reason().is_some_and(|msg| msg.contains(reason)),
-            "{:?}",
-            s.halt_reason()
-        );
+        assert!(!s.is_halted(), "{:?}", s.halt_reason());
+        assert!(!s.core1_is_running());
+        if reason == "ROM" {
+            reg(&s, "pc", RAM);
+        }
     }
 }
 
@@ -493,15 +491,15 @@ fn mixed_arm_core0_uses_reference_even_with_dormant_hart() {
 }
 
 #[test]
-fn peer_sev_stops_instead_of_silently_losing_unblock() {
-    let Some(mut s) = load(RAM, "nop") else {
+fn peer_sev_wakes_block() {
+    let Some(mut s) = load(RAM, ".word 0x2033\nli a0,42") else {
         return;
     };
     s.core1 = CpuCore::Arm(Default::default());
     s.bus.sram_mut().load(RAM + 256, &[0x40, 0xbf, 0xfe, 0xe7]);
     s.launch_core1(RAM + 257, RAM + 4096, 0);
     s.run_until(Tick(4));
-    assert!(s.halt_reason().is_some_and(|msg| msg.contains("unblock")));
+    reg(&s, "a0", 42);
 }
 
 #[test]
@@ -796,4 +794,90 @@ csrrs a6,0xbe1,t1",
         reg(&s, name, v);
     }
     assert_eq!(s.periph.sio_debug_read(1, 0x1bc), u32::MAX);
+}
+
+#[test]
+fn restore_fifo_launch_and_wake_second_hart() {
+    let Some(mut s) = load(
+        RAM,
+        "j .\n.org 256\n.word 0x2033\ncsrr a0,mhartid\ncsrr a1,mtvec",
+    ) else {
+        return;
+    };
+    for word in [0, 0, 1, RAM + 512] {
+        s.dispatch_sio_fifo_write_for_test(0, word);
+        assert_eq!(s.periph.sio.read(0, 0x58), word);
+    }
+    let mut other = Rp2350System::new();
+    other.restore_state(&s.save_state().unwrap()).unwrap();
+    for sys in [&mut s, &mut other] {
+        for word in [RAM + 4096, RAM + 256] {
+            sys.dispatch_sio_fifo_write_for_test(0, word);
+            assert_eq!(sys.periph.sio.read(0, 0x58), word);
+        }
+        sys.run_until(Tick(6));
+        let CpuCore::RiscV(h) = &sys.core1 else {
+            panic!()
+        };
+        assert_eq!(h.pc(), RAM + 260);
+        sys.dispatch_sio_fifo_write_for_test(0, 42);
+        sys.run_until(Tick(12));
+        let CpuCore::RiscV(h) = &sys.core1 else {
+            panic!()
+        };
+        assert_eq!((h.reg(2), h.reg(10), h.reg(11)), (RAM + 4096, 1, RAM + 512));
+        assert_eq!(h.irq_levels(), 1 << 25);
+    }
+}
+
+#[test]
+fn arm_launches_hart_and_wakes_wfi_with_msip() {
+    use mimop_rp2350::system::ArchSel;
+    let Some(code) = load(RAM, "csrsi mie,8\nwfi\nli a0,42") else {
+        return;
+    };
+    let mut s = Rp2350System::with_arch(ArchSel {
+        core0: Arch::Arm,
+        core1: Arch::RiscV,
+    });
+    for off in (0..16).step_by(4) {
+        s.bus
+            .sram_mut()
+            .write32(RAM + off, code.bus.sram().read32(RAM + off).unwrap());
+    }
+    s.bus.sram_mut().load(RAM + 256, &[0xfe, 0xe7]);
+    let CpuCore::Arm(cpu) = &mut s.core0 else {
+        panic!()
+    };
+    cpu.reg.set_pc(RAM + 256);
+    s.launch_core1(RAM, RAM + 4096, RAM);
+    s.run_until(Tick(8));
+    s.signal_event(1);
+    s.run_until(Tick(12));
+    let CpuCore::RiscV(h) = &s.core1 else {
+        panic!()
+    };
+    assert_eq!(h.reg(10), 0);
+    s.periph.sio.write(0, 0x1a0, 2);
+    s.run_until(Tick(20));
+    let CpuCore::RiscV(h) = &s.core1 else {
+        panic!()
+    };
+    assert_eq!(h.reg(10), 42);
+}
+
+#[test]
+fn processor_reset_discards_partial_launch() {
+    let Some(mut s) = load(RAM, "li t0,0x40018000\nli t1,0x1000000\nsw t1,8(t0)") else {
+        return;
+    };
+    s.run_until(Tick(10));
+    for word in [0, 0, 1, RAM, RAM + 4096] {
+        s.dispatch_sio_fifo_write_for_test(0, word);
+        s.periph.sio.read(0, 0x58);
+    }
+    s.inject_watchdog_reset();
+    s.dispatch_sio_fifo_write_for_test(0, RAM);
+    assert!(!s.core1_is_running());
+    assert_eq!(s.periph.sio.read(0, 0x58), 0);
 }

@@ -3637,9 +3637,22 @@ impl Rp2350System {
     /// any stale event/WFE/exception state — matching the SDK's
     /// `multicore_launch_core1()` contract.
     pub fn launch_core1(&mut self, entry: u32, sp: u32, vtor: u32) {
-        // Reset CPU1 → fresh M33 reset state with the supplied PC/SP.
         let CpuCore::Arm(state) = &mut self.core1 else {
-            self.halt_riscv(1, entry, "core1 launch unsupported");
+            if entry & 1 != 0 {
+                self.halt_riscv(1, entry, "odd core1 entry");
+                return;
+            }
+            self.core1 = riscv::core(1, &self.errata);
+            let CpuCore::RiscV(h) = &mut self.core1 else {
+                unreachable!()
+            };
+            h.set_pc(entry);
+            h.csr_write_debug(0x305, vtor);
+            h.set_reg(2, sp);
+            self.global_monitor.clear_core(1);
+            self.wfe_sleeping[1] = false;
+            self.wfi_sleeping[1] = false;
+            self.core1_running = true;
             return;
         };
         let observe = state.observe.take();
@@ -3742,7 +3755,15 @@ impl Rp2350System {
 
     /// Wake a core sleeping in WFE and latch the event until its next WFE.
     pub fn signal_event(&mut self, core_id: u32) {
-        self.global_monitor.signal_event(core_id);
+        if let CpuCore::RiscV(h) = if core_id == 0 {
+            &mut self.core0
+        } else {
+            &mut self.core1
+        } {
+            h.post_unblock();
+        } else {
+            self.global_monitor.signal_event(core_id);
+        }
         self.wfe_sleeping[core_id as usize] = false;
     }
 
@@ -4391,9 +4412,9 @@ impl Rp2350System {
         it_before: u8,
     ) -> bool {
         let (state, peer) = if core_id == 0 {
-            (&mut self.core0, &self.core1)
+            (&mut self.core0, &mut self.core1)
         } else {
-            (&mut self.core1, &self.core0)
+            (&mut self.core1, &mut self.core0)
         };
         let CpuCore::Arm(state) = state else {
             unreachable!("checked above")
@@ -4425,8 +4446,7 @@ impl Rp2350System {
         if state.sev_requested {
             state.sev_requested = false;
             if let CpuCore::RiscV(h) = peer {
-                let pc = h.pc();
-                return self.halt_riscv(1 - core_id, pc, "SEV to h3.unblock unsupported");
+                h.post_unblock();
             }
             self.global_monitor.signal_event(0);
             self.global_monitor.signal_event(1);

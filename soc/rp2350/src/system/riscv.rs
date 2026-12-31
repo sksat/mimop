@@ -89,12 +89,12 @@ impl Rp2350System {
 
     #[inline(never)]
     pub(super) fn step_riscv(&mut self, id: u32) -> bool {
-        if id == 1
-            && let CpuCore::RiscV(h) = &self.core1
-        {
-            return self.halt_riscv(id, h.pc(), "core1 execution unsupported");
-        }
-        let CpuCore::RiscV(h) = &mut self.core0 else {
+        let (core, nvic, scs) = if id == 0 {
+            (&mut self.core0, &mut self.nvic0, &mut self.scs0)
+        } else {
+            (&mut self.core1, &mut self.nvic1, &mut self.scs1)
+        };
+        let CpuCore::RiscV(h) = core else {
             unreachable!()
         };
         let pc = h.pc();
@@ -114,8 +114,8 @@ impl Rp2350System {
                 tick: self.current_tick,
                 local: CoreBusBinding {
                     arm_privileged: None,
-                    nvic: &mut self.nvic0,
-                    scs: &mut self.scs0,
+                    nvic,
+                    scs,
                     irq_mask: Default::default(),
                     core_id: id,
                 },
@@ -160,11 +160,11 @@ impl Rp2350System {
         }
         match h.sleep_state().mode {
             SleepMode::Wfi => self.wfi_sleeping[id as usize] = true,
-            SleepMode::Block => return self.halt_riscv(id, pc, "h3.block"),
+            SleepMode::Block => self.wfe_sleeping[id as usize] = true,
             SleepMode::Awake => {}
         }
         if h.take_unblock_out() {
-            return self.halt_riscv(id, pc, "h3.unblock");
+            self.signal_event(1 - id);
         }
         if effects.deferred.is_some() || effects.fifo_drained {
             self.handle_deferred_side_effects(id, effects.deferred, effects.fifo_drained);
@@ -195,6 +195,7 @@ impl Rp2350System {
         }
         if h.csr_read_debug(0x344).unwrap() & h.csr_read_debug(0x304).unwrap() != 0 {
             self.wfi_sleeping[id as usize] = false;
+            self.wfe_sleeping[id as usize] = false;
         }
     }
 }
