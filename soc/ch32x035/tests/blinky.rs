@@ -315,11 +315,26 @@ fn xw() {
 
 // CH32X035 RM §§12.2.3, 12.4.1, 12.4.13.
 #[test]
-fn repeated_down_pulse() {
+fn repeated_down_pulse_and_encoder() {
     let Some(mut s) = firmware("timer_modes") else {
         return;
     };
     s.run_until(200_000).unwrap();
     assert_eq!(s.peek(0x20003000, 2), Some(127));
     assert_eq!(s.peek(0x20003002, 2).unwrap() & 1, 1);
+    // RM table 12-1. Resume between quadrature transitions.
+    s.drive_pad(PortId::B, 9, Drive::High).unwrap();
+    let mut replay = System::from_state(&s.save_state().unwrap()).unwrap();
+    let mut seed = 0x312bu32;
+    for (pin, d) in [(10, Drive::High), (9, Drive::Low), (10, Drive::Low)] {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        s.drive_pad(PortId::B, pin, d).unwrap();
+        replay.drive_pad(PortId::B, pin, d).unwrap();
+        for _ in 0..100 + seed % 512 {
+            s.step_one().unwrap();
+        }
+        replay.run_until(s.now).unwrap();
+        assert_eq!(s, replay);
+    }
+    assert_eq!(s.peek(0x20003004, 2), Some(4));
 }

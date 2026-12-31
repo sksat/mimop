@@ -21,9 +21,14 @@ const SWEVGR: u32 = 0x14;
 const CNT: u32 = 0x24;
 const PSC: u32 = 0x28;
 const ATRLR: u32 = 0x2c;
+const TIF: u32 = 64;
+const ECE: u32 = 1 << 14;
 const UG: u32 = 1;
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Timer {
+    slave: u32,
+    levels: [bool; 3],
+    etr_count: u8,
     mode: [u32; 2],
     ccer: u32,
     bdtr: u32,
@@ -35,6 +40,7 @@ pub struct Timer {
     psc: u32,
     div: u64,
     phase: u64,
+    until_event: u64,
     count: u32,
     arr: u32,
     compare: [u32; 4],
@@ -45,6 +51,9 @@ pub struct Timer {
 impl Default for Timer {
     fn default() -> Self {
         Self {
+            slave: 0,
+            levels: [false; 3],
+            etr_count: 0,
             mode: [0; 2],
             ccer: 0,
             bdtr: 0,
@@ -56,6 +65,7 @@ impl Default for Timer {
             psc: 0,
             div: 1,
             phase: 0,
+            until_event: 0,
             count: 0,
             arr: 65535,
             compare: [0; 4],
@@ -106,6 +116,7 @@ impl Timer {
                 self.flags |= bit << 8;
             }
             self.flags |= bit;
+            self.until_event = 0;
             self.compare[c] = self.count;
             self.shadow[c] = self.count;
         }
@@ -124,6 +135,85 @@ impl Timer {
             self.count < self.compare[c] || self.ctl & DIR != 0 && self.count == self.compare[c];
         Some(active ^ (m == 7) ^ (flags & 2 != 0))
     }
+    fn supported_slave(v: u32, general: bool) -> bool {
+        let ts = v >> 4 & 7;
+        let sms = v & 7;
+        if v & !0x7077 != 0 || general && (v & !0x77 != 0 || ts == 7 || matches!(sms, 1..=3)) {
+            return false;
+        }
+        if v & ECE != 0 && (matches!(sms, 1..=3) || ts == 7 && matches!(sms, 4..=6)) {
+            return false;
+        }
+        sms < 4 || ts >= 4 && !(sms == 5 && (ts == 4 || ts == 7 && v & 0x3000 != 0))
+    }
+    pub fn sampling(&self) -> bool {
+        self.slave != 0
+    }
+
+    fn input_level(&self, c: usize) -> bool {
+        self.levels[c] ^ (c < 2 && self.ccer & (2 << (4 * c)) != 0)
+    }
+    fn gated(&self) -> bool {
+        self.slave & 7 == 5 && !self.input_level(((self.slave >> 4 & 7) - 5) as usize)
+    }
+    fn internal(&self) -> bool {
+        self.slave == 0
+            || self.slave & ECE == 0 && matches!(self.slave & 7, 0 | 4..=6) && !self.gated()
+    }
+    fn initialize(&mut self) {
+        self.phase = 0;
+        self.update(true);
+        if self.ctl & CMS != 0 {
+            self.ctl &= !DIR;
+        }
+        self.count = if self.ctl & DIR != 0 { self.arr } else { 0 };
+    }
+    fn clock_edge(&mut self, general: bool) {
+        if !self.gated() {
+            self.count_cycles(1, general);
+        }
+    }
+    pub fn sample(&mut self, levels: [bool; 3], general: bool) {
+        let sms = self.slave & 7;
+        let ts = self.slave >> 4 & 7;
+        for (c, high) in levels.into_iter().enumerate() {
+            if self.levels[c] == high {
+                continue;
+            }
+            self.until_event = 0;
+            self.levels[c] = high;
+            let rising = self.input_level(c);
+            if (1..=3).contains(&sms) {
+                if c < 2 && (sms == 3 || sms == 2 - c as u32) {
+                    let down = (self.input_level(0) == self.input_level(1)) ^ (c == 1);
+                    self.ctl = (self.ctl & !DIR) | if down { DIR } else { 0 };
+                    self.clock_edge(general);
+                }
+                continue;
+            }
+            if c == 2 && rising {
+                let mask = (1 << (self.slave >> 12 & 3)) - 1;
+                self.etr_count = (self.etr_count + 1) & mask;
+                if self.etr_count != 0 {
+                    continue;
+                }
+                if self.slave & ECE != 0 {
+                    self.clock_edge(general);
+                }
+            }
+            if sms < 4 || !((ts == 4 && c == 0) || (ts == 5 + c as u32 && (rising || sms == 5))) {
+                continue;
+            }
+            self.flags |= TIF;
+            match sms {
+                4 => self.initialize(),
+                6 => self.ctl |= CEN,
+                7 if self.slave & ECE == 0 => self.clock_edge(general),
+                _ => {}
+            }
+        }
+    }
+
     fn boundary(&self) -> u32 {
         let distance = if self.ctl & DIR != 0 {
             self.count
@@ -139,6 +229,20 @@ impl Timer {
 
     /// HCLK cycles until the next counter event, or u64::MAX if idle.
     pub fn next(&self) -> u64 {
+        if self.internal() {
+            self.counter_next()
+        } else {
+            u64::MAX
+        }
+    }
+    fn counter_next(&self) -> u64 {
+        if self.until_event != 0 {
+            self.until_event
+        } else {
+            self.distance()
+        }
+    }
+    fn distance(&self) -> u64 {
         if self.ctl & CEN == 0 || self.arr == 0 {
             return u64::MAX;
         }
@@ -160,14 +264,16 @@ impl Timer {
     }
 
     /// Apply elapsed HCLK cycles.
-    pub fn advance(&mut self, mut cycles: u64, general: bool) {
+    pub fn advance(&mut self, cycles: u64, general: bool) {
+        if self.internal() {
+            self.count_cycles(cycles, general)
+        }
+    }
+    fn count_cycles(&mut self, mut cycles: u64, general: bool) {
         while cycles > 0 && self.ctl & CEN != 0 && self.arr != 0 {
-            if cycles < self.div - self.phase {
-                self.phase += cycles;
-                return;
-            }
-            let due = self.next();
+            let due = self.counter_next();
             let span = cycles.min(due);
+            self.until_event = due - span;
             cycles -= span;
             self.phase += span;
             let ticks = (self.phase / self.div) as u32;
@@ -201,6 +307,9 @@ impl Timer {
         }
     }
 
+    pub fn trigger_irq(&self) -> bool {
+        self.flags & self.enable & TIF != 0
+    }
     pub fn irqs(&self) -> (bool, bool) {
         let pending = self.flags & self.enable;
         (pending & UIF != 0, pending & CC_FLAGS != 0)
@@ -208,10 +317,13 @@ impl Timer {
 
     /// Read or write a register or memory location in little-endian order.
     pub fn access(&mut self, i: usize, a: u32, w: Option<u32>) -> Result<u32, String> {
+        if w.is_some() {
+            self.until_event = 0;
+        }
         let v = w.unwrap_or(0);
         let general = i == 2;
         let channels = if general { 0x33 } else { 0x3333 };
-        let mask = if general { 7 } else { 31 };
+        let mask = TIF | if general { 7 } else { 31 };
         let reg = match a {
             24 | 28
                 if (!general || a == 24)
@@ -225,6 +337,14 @@ impl Timer {
             32 if v & !channels == 0 => &mut self.ccer,
             68 if !general && v & !0x8000 == 0 => &mut self.bdtr,
 
+            8 if Self::supported_slave(v, general)
+                && !(matches!(v & 7, 1..=3) && self.ctl & CMS != 0) =>
+            {
+                if w.is_some() {
+                    self.etr_count = 0;
+                }
+                &mut self.slave
+            }
             RPTCR if !general && v <= 255 => &mut self.repeat,
             CTLR1 if v & !(if general { 0x8f } else { OE_MODE | 0xff }) == 0 => {
                 if let Some(mut val) = w {
@@ -234,7 +354,10 @@ impl Timer {
                             i + 1
                         ));
                     }
-                    if val & CMS != 0 {
+                    if matches!(self.slave & 7, 1..=3) && val & CMS != 0 {
+                        return Err("encoder requires edge alignment".into());
+                    }
+                    if val & CMS != 0 || matches!(self.slave & 7, 1..=3) {
                         val = (val & !DIR) | (self.ctl & DIR);
                     }
                     self.ctl = val;
@@ -249,12 +372,7 @@ impl Timer {
                 return Ok(self.flags);
             }
             SWEVGR if v == UG => {
-                self.phase = 0;
-                self.update(true);
-                if self.ctl & CMS != 0 {
-                    self.ctl &= !DIR;
-                }
-                self.count = if self.ctl & DIR != 0 { self.arr } else { 0 };
+                self.initialize();
                 return Ok(0);
             }
             CNT if v <= self.arr => &mut self.count,
@@ -288,11 +406,16 @@ impl Timer {
 }
 
 impl Timer {
-    pub(crate) fn valid_state(&self) -> bool {
+    pub(crate) fn valid_state(&self, general: bool) -> bool {
         self.ctl & !(0xff | OE_MODE) == 0
+            && Self::supported_slave(self.slave, general)
+            && (!general
+                || self.ctl & (CMS | DIR | OE_MODE) == 0 && self.repeat == 0 && self.remaining == 0)
+            && (self.ctl & CMS == 0 || !matches!(self.slave & 7, 1..=3))
+            && self.etr_count < 8
             && self.repeat <= 255
-            && self.flags & !(UIF | CC_FLAGS | (CC_FLAGS << 8)) == 0
-            && self.enable & !(UIF | CC_FLAGS) == 0
+            && self.flags & !(TIF | UIF | CC_FLAGS | (CC_FLAGS << 8)) == 0
+            && self.enable & !(TIF | UIF | CC_FLAGS) == 0
             && self.count <= self.arr
             && self.arr <= 65535
             && self.reload <= 65535
@@ -301,5 +424,6 @@ impl Timer {
             && self.compare.iter().all(|&v| v <= 65535)
             && (1..=65536).contains(&self.div)
             && self.phase < self.div
+            && (self.until_event == 0 || self.until_event == self.distance())
     }
 }

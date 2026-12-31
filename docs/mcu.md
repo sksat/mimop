@@ -687,7 +687,7 @@ CPU cycle when the divider changes.
 | probe-rs | 🟡 | Experimental virtual JTAG through BMP. No WCH-Link detection or flash algorithm support |
 | QingKe V4C core with the XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
 | GPIO | ✅ | |
-| TIM1, TIM2, TIM3 | 🟡 | Complementary outputs, dead time, break, lock, encoder and external clocks, slave modes, input filters and DMA requests |
+| TIM1, TIM2, TIM3 | 🟡 | Complementary outputs, dead time, break, lock, internal triggers, master synchronization, input filters and DMA requests |
 | USART1–4 | 🟡 | Synchronous mode, 0.5 and 1.5 stop bits |
 | SPI1 | 🟡 | Slave mode, hardware NSS |
 | I2C1 | 🟡 | Slave mode, 10-bit addresses |
@@ -700,6 +700,9 @@ CPU cycle when the divider changes.
 TIM1 and TIM2 support down-counting, centre-aligned counting and repetition.
 All three timers support one-pulse mode. TIM3 follows RM §13.4.1, which reserves
 DIR and CMS despite the counting modes listed in the chapter overview.
+TI1 and TI2 can reset, gate, start or clock the counter. TIM1 and TIM2 also
+accept quadrature input and prescaled ETR clocks. ETR inversion and gating on
+a divided ETR are unsupported. TIM3 has no PD2 pad for the ETR route in the RM.
 
 An ELF starts at its entry point. The 62 KiB of flash start at address 0 and also appear
 at `0x08000000`. The 20 KiB of SRAM start at `0x20000000`.

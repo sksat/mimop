@@ -159,6 +159,22 @@ impl Fabric {
                 }
             }
         }
+        for i in 0..3 {
+            if self.tim[i].sampling() && self.running(i) {
+                let [a, b, ..] = self.timer_routes(i);
+                let etr = match i {
+                    0 => [65, 65, 66, 66, 63, 63, 63, 63][(self.pcfr >> 15 & 7) as usize],
+                    1 => [19, 18, 19, 18, 52, 2, 2, 2][(self.pcfr >> 18 & 7) as usize],
+                    _ => 72,
+                };
+                let levels = [a, b, etr].map(|pad| {
+                    pad < 72
+                        && self.gpio[pad / 24].input(pad % 24)
+                        && self.pads[pad / 24][pad % 24].high
+                });
+                self.tim[i].sample(levels, i == 2);
+            }
+        }
         self.sample_inputs();
         self.links();
         Ok(())

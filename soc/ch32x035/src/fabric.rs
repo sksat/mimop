@@ -199,9 +199,11 @@ impl Fabric {
             .enumerate()
         {
             let (u, c) = self.tim[i].irqs();
-            p.line(up, self.running(i) && (u || i == 2 && c));
+            let trigger = self.tim[i].trigger_irq();
+            p.line(up, self.running(i) && (u || i == 2 && (c || trigger)));
             if i != 2 {
                 p.line(cc, self.running(i) && c);
+                p.line([36, 52][i], self.running(i) && trigger);
             }
         }
     }
@@ -441,7 +443,11 @@ impl Fabric {
             && self.exti.valid()
             && self.actlr <= LATENCY_MAX
             && self.stk.valid_state()
-            && self.tim.iter().all(Timer::valid_state)
+            && self
+                .tim
+                .iter()
+                .enumerate()
+                .all(|(i, t)| t.valid_state(i == 2))
             && self.gpio.iter().all(|p| p.out < 1 << 24)
             && self
                 .edges

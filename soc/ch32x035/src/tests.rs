@@ -909,3 +909,63 @@ fn timer_replay() {
         }
     }
 }
+
+// CH32X035 RM table 12-1, §§12.4.3, 13.4.2.
+#[test]
+fn encoder_edges_and_slave_clock() {
+    for (sms, steps) in [(1, 2), (2, 2), (3, 4), (0x57, 1), (0x47, 2)] {
+        let mut s = System::default();
+        s.bus.access(0x40021018, 4, Some(2048)).unwrap();
+        for (a, v) in [(24, 0x101), (8, sms), (0, 1)] {
+            s.bus.access(0x40012c00 + a, 2, Some(v)).unwrap();
+        }
+        s.bus.cycles = 20;
+        for (pin, d) in [
+            (9, Drive::High),
+            (10, Drive::High),
+            (9, Drive::Low),
+            (10, Drive::Low),
+        ] {
+            s.drive_pad(PortId::B, pin, d).unwrap();
+        }
+        assert_eq!(s.bus.access(0x40012c24, 2, None).unwrap(), steps);
+        if sms < 4 {
+            for (pin, d) in [
+                (10, Drive::High),
+                (9, Drive::High),
+                (10, Drive::Low),
+                (9, Drive::Low),
+            ] {
+                s.drive_pad(PortId::B, pin, d).unwrap();
+            }
+            assert_eq!(s.bus.access(0x40012c24, 2, None).unwrap(), 0);
+            assert_ne!(s.bus.access(0x40012c00, 2, None).unwrap() & 16, 0);
+        }
+    }
+}
+
+// CH32X035 RM §§12.4.3, 13.4.2 and AFIO_PCFR1.
+#[test]
+fn external_prescaler_and_slave_modes() {
+    let mut s = System::default();
+    s.bus.access(0x4002101c, 4, Some(3)).unwrap();
+    s.bus.access(0x40000008, 2, Some(0x5000)).unwrap();
+    s.bus.access(0x40000000, 2, Some(1)).unwrap();
+    for i in 1..=4 {
+        s.bus.cycles += 10;
+        s.drive_pad(PortId::A, 19, Drive::High).unwrap();
+        s.drive_pad(PortId::A, 19, Drive::Low).unwrap();
+        assert_eq!(s.bus.access(0x40000024, 2, None).unwrap(), i / 2);
+    }
+    for (sms, cen, expected) in [(4, 1, 16), (5, 1, 9), (6, 0, 16)] {
+        s.bus.access(0x40000408, 2, Some(0x50 | sms)).unwrap();
+        s.bus.access(0x40000400, 2, Some(cen)).unwrap();
+        s.bus.access(0x40000424, 2, Some(0)).unwrap();
+        s.bus.cycles += 5;
+        s.drive_pad(PortId::A, 6, Drive::High).unwrap();
+        s.bus.cycles += 9;
+        s.drive_pad(PortId::A, 6, Drive::Low).unwrap();
+        s.bus.cycles += 7;
+        assert_eq!(s.bus.access(0x40000424, 2, None).unwrap(), expected);
+    }
+}

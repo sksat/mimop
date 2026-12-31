@@ -21,8 +21,13 @@ fn main() -> ! {
         while read_volatile(reg(0)) & 1 != 0 {}
         write_volatile(0x20003000 as *mut u16, read_volatile(reg(36)));
         write_volatile(0x20003002 as *mut u16, read_volatile(reg(16)));
-    }
-    loop {
-        core::hint::spin_loop();
+        write_volatile(reg(0), 0);
+        write_volatile(reg(36), 0);
+        write_volatile(reg(24), 0x101);
+        write_volatile(reg(8), 3);
+        timer.start();
+        loop {
+            write_volatile(0x20003004 as *mut u16, read_volatile(reg(36)));
+        }
     }
 }
