@@ -38,11 +38,14 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub(super) fn sample_rtc(&mut self) {
         self.sync_rtc();
         let old = self.rtc_lines();
-        let c = self.gpio(PortId::C);
-        let pin = |i: usize| {
+        let pin = |port, i: usize| {
+            let c = self.gpio(port);
             u8::from(c.external_inputs()[i].unwrap_or_else(|| c.pad_levels() & (1 << i) != 0))
         };
-        self.rtc.rtc.inputs(F411, pin(13) | (pin(1) << 1));
+        let second = if C::RTC_AF2 { pin(PortId::A, 0) } else { 0 };
+        self.rtc
+            .rtc
+            .inputs(F411, pin(PortId::C, 13) | (second << 1));
         self.update_rtc(old);
     }
     pub(super) fn rtc_access(&mut self, address: u32, lanes: u32, write: Option<u32>) -> u32 {
@@ -50,6 +53,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if self.rcc.read(BDCR) & 65536 != 0
             || (write.is_some() && self.pwr.read(0, false) & 256 == 0)
         {
+            return 0;
+        }
+        if !C::RTC_AF2 && off == TAMPCR && write.is_some_and(|v| v & 8 != 0) {
+            self.attention
+                .set_unsupported("unsupported STM32F411 RTC_TAFCR TAMP2 input".into());
             return 0;
         }
         if off == TAMPCR && write.is_some_and(|v| v & 0x7_0000 != 0) {

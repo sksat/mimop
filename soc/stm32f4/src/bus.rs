@@ -358,7 +358,9 @@ impl<C: F4Chip> Drop for GpioMut<'_, C> {
             self.bus.invalidate_all_tim_deadlines();
         }
         self.bus.sample_capture_port(self.index);
-        if self.index == PortId::C.index() && self.bus.rtc.rtc.watching_pins() {
+        if (self.index == PortId::C.index() || (C::RTC_AF2 && self.index == PortId::A.index()))
+            && self.bus.rtc.rtc.watching_pins()
+        {
             self.bus.sample_rtc();
         }
     }

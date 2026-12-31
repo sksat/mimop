@@ -91,3 +91,25 @@ fn shift_completes_on_the_next_async_divider_edge() {
     b.rcc_mut().write(0x70, 1 << 16, u32::MAX);
     assert_eq!(b.read32(&(), T + 0x50).unwrap(), 0);
 }
+
+#[test]
+fn tamper_two_is_bonded_only_on_f446_pa0() {
+    use mimop_stm32f4::{f446::Stm32f446Bus, gpio::PortId};
+    let mut a = Stm32f411Bus::new(None);
+    let mut b = Stm32f446Bus::new(None);
+    b.gpio_mut(PortId::A).set_external(0, Some(false));
+    for (addr, value) in [
+        (R + 0x40, 1 << 28),
+        (P, 256),
+        (R + 0x70, 0x8101),
+        (T + 0x50, 42),
+        (T + 0x40, 8),
+    ] {
+        a.write32(&(), addr, value).unwrap();
+        b.write32(&(), addr, value).unwrap();
+    }
+    assert!(a.take_unsupported().unwrap().contains("TAMP2"));
+    assert_eq!(b.take_unsupported(), None);
+    b.gpio_mut(PortId::A).set_external(0, Some(true));
+    assert_eq!(b.read32(&(), T + 0x50).unwrap(), 0);
+}
