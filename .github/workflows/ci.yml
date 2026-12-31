@@ -214,7 +214,7 @@ jobs:
           git -C lib/tinyusb checkout -q FETCH_HEAD
       - uses: taiki-e/install-action@v2.91.13
         with:
-          tool: cargo-nextest@0.9.154
+          tool: cargo-nextest@0.9.155
       # nextest runs tests of different binaries at the same time; `cargo test` ran one binary after another.
       - run: cargo nextest run --locked ${{ matrix.packages }} --no-fail-fast --config .github/cargo-test.toml
         env:
