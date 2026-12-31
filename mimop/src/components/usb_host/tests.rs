@@ -75,7 +75,7 @@ fn config(n: u8) -> Vec<u8> {
     c[2] = c.len() as u8;
     c
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub(crate) struct Script {
     config: Vec<u8>,
     plugged: bool,

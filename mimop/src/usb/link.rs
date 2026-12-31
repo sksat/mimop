@@ -2,13 +2,13 @@
 use crate::components::usb_host::Host;
 use crate::{
     time::Tick,
-    usb::{Status, UsbDevicePort},
+    usb::{Status, UsbDevicePort, UsbHost},
 };
 const BIT_HZ: u128 = 12_000_000;
 
 /// CPU ticks to USB bit times. The host counts bits, so a clock change restarts the
 /// conversion at the bit already reached instead of rescaling the past.
-#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 struct Timebase {
     tick: u64,
     bit: u64,
@@ -41,7 +41,7 @@ impl Timebase {
     }
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Link<D> {
     pub device: D,
     pub host: Host,
@@ -95,6 +95,45 @@ impl<D: UsbDevicePort> Link<D> {
     }
 }
 
+/// The controller owns cable sensing and the SoC event minimum.
+pub trait Controller {
+    type Device: UsbDevicePort;
+    fn link(&self) -> &Link<Self::Device>;
+    fn link_mut(&mut self) -> &mut Link<Self::Device>;
+    fn change_cable(&mut self, plugged: bool);
+    fn schedule_usb(&mut self);
+}
+impl<T: Controller> UsbHost for T {
+    fn cable_plugged(&self) -> bool {
+        self.link().cable
+    }
+    fn set_cable(&mut self, plugged: bool) {
+        self.change_cable(plugged);
+        self.schedule_usb();
+    }
+    fn send_capacity(&self) -> usize {
+        self.link().host.send_capacity()
+    }
+    fn send(&mut self, b: &[u8]) -> usize {
+        let accepted = self.link_mut().host.send(b);
+        self.schedule_usb();
+        accepted
+    }
+    fn receive(&mut self) -> Vec<u8> {
+        self.link_mut().host.receive().collect()
+    }
+    fn set_dtr(&mut self, high: bool) {
+        self.link_mut().host.set_dtr(high);
+        self.schedule_usb();
+    }
+    fn status(&self) -> Status {
+        self.link().host.status()
+    }
+    fn extra_functions(&self) -> u8 {
+        self.link().host.extra_functions()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -121,6 +160,21 @@ mod tests {
         new.inherit(&mut old);
         assert_eq!(new.time.bit(16_000), 12_000);
         assert_eq!(new.time.tick(24_000), 16_000 + 96_000);
+    }
+
+    #[test]
+    fn restore_recomputes_the_pending_exchange() {
+        let mut link = Link::new(crate::components::usb_host::tests::Script::new(1), true);
+        link.cable = true;
+        link.schedule(Tick(0), 64_000_000);
+        link.step();
+        link.schedule(Tick(0), 64_000_000);
+        let bytes = postcard::to_allocvec(&link).unwrap();
+        let mut restored: Link<crate::components::usb_host::tests::Script> =
+            postcard::from_bytes(&bytes).unwrap();
+        assert_eq!(restored.due, None);
+        restored.schedule(Tick(500), 64_000_000);
+        assert_eq!(link, restored);
     }
 
     #[test]
