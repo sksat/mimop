@@ -61,8 +61,13 @@ impl System {
         if self.scs.systick_deadline() <= self.tick.0 {
             self.scs.consume_systick(self.tick.0)
         }
-        if self.bus.sample(&mut self.scs.nvic) {
-            self.cache = DecodeCache::new();
+        match self.bus.sample(&mut self.scs.nvic) {
+            crate::bus::Action::None => {}
+            crate::bus::Action::Flush => self.cache = DecodeCache::new(),
+            crate::bus::Action::Reset => {
+                self.bus.dog_reset();
+                self.boot()
+            }
         }
         self.sleep.observe_pending(&self.scs);
     }
@@ -87,13 +92,18 @@ impl System {
         }
     }
     fn batch(&mut self, end: Tick) -> Result<(), String> {
+        let was_sleeping = self.sleep.kind.is_some();
+        let awake = self.sleep.wake(&self.cpu, &self.scs);
+        if awake && was_sleeping {
+            self.bus.watchdog_sleep(false);
+        }
         let until = self
             .bus
             .next_event()
             .unwrap_or(end)
             .min(end)
             .min(Tick(self.scs.systick_deadline()));
-        if !self.sleep.wake(&self.cpu, &self.scs) {
+        if !awake {
             self.tick = until;
             return Ok(());
         }
@@ -164,6 +174,9 @@ impl System {
             }
             Some(Exit::Halt(reason)) => return Err(reason),
             None => {}
+        }
+        if self.sleep.kind.is_some() {
+            self.bus.watchdog_sleep(true);
         }
         Ok(())
     }

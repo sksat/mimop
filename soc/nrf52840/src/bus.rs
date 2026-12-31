@@ -1,3 +1,10 @@
+mod wdt;
+const WDT: u32 = 0x40010000;
+pub enum Action {
+    None,
+    Flush,
+    Reset,
+}
 mod pwm;
 use pwm::PWM;
 mod devices;
@@ -61,6 +68,8 @@ pub struct Bus {
     uicr: Vec<u32>,
     nvmc: nvmc::Nvmc,
     adc: Box<saadc::Saadc>,
+    wdt: wdt::Watchdog,
+    resetreas: u32,
     pwm: Box<[pwm::Pwm; 4]>,
     pwm_output: (u64, u64),
     pub ports: [Port; 2],
@@ -95,6 +104,8 @@ impl Default for Bus {
             uicr: vec![!0; 194],
             nvmc: Default::default(),
             adc: Default::default(),
+            wdt: Default::default(),
+            resetreas: 0,
             pwm: Default::default(),
             pwm_output: (0, 0),
             ports: Default::default(),
@@ -127,7 +138,7 @@ impl Bus {
         self.serial_due
             .iter()
             .copied()
-            .chain([self.nvmc.due, self.adc.signal.due])
+            .chain([self.nvmc.due, self.adc.signal.due, self.wdt.signal.due])
             .chain(self.pwm.iter().map(|p| p.signal.due))
             .flatten()
             .min()
@@ -142,6 +153,7 @@ impl Bus {
         std::mem::swap(&mut fresh.uicr, &mut self.uicr);
         fresh.nvmc.progress.clone_from(&self.nvmc.progress);
         fresh.now = self.now;
+        fresh.resetreas = self.resetreas;
         fresh.analog = self.analog;
         fresh.pullups = self.pullups;
         fresh.pressed = self.pressed;
@@ -151,8 +163,8 @@ impl Bus {
         fresh.resolve();
         *self = fresh;
     }
-    pub fn sample(&mut self, nvic: &mut Nvic<Chip>) -> bool {
-        let mut changed = false;
+    pub fn sample(&mut self, nvic: &mut Nvic<Chip>) -> Action {
+        let mut changed = Action::None;
         nvic.set_line(0, self.clock.events.irq());
         nvic.set_line(6, self.gpiote.events.irq());
         for (i, irq) in [11, 17, 36].into_iter().enumerate() {
@@ -168,12 +180,19 @@ impl Bus {
                 nvic.set_line([28, 33, 34, 45][i - 7], self.pwm[i - 7].signal.events.irq());
                 continue;
             }
+            if i == 11 {
+                nvic.set_line(16, self.wdt.signal.events.irq());
+                continue;
+            }
+            if i == 14 {
+                return Action::Reset;
+            }
             if i == 6 {
                 nvic.set_line(7, self.adc.signal.events.irq());
                 continue;
             }
             if i == 15 {
-                changed = true;
+                changed = Action::Flush;
                 continue;
             }
             if i >= 2 {
@@ -207,7 +226,7 @@ impl Bus {
             return t.access(o, w, channels(i));
         }
         match base {
-            ADC => return self.device(base, o, w),
+            ADC | WDT => return self.device(base, o, w),
             _ if PWM.contains(&base) => return self.device(base, o, w),
             PPI => {
                 if let (Some(addr), Some(task)) = (w, Ppi::endpoints(o))
@@ -220,6 +239,12 @@ impl Bus {
                     return None;
                 }
                 return self.ppi.access(o, w);
+            }
+            CLOCK_POWER if o == 0x400 => {
+                if let Some(v) = w {
+                    self.resetreas &= !v;
+                }
+                return Some(self.resetreas);
             }
             CLOCK_POWER => return self.clock.access(self.now, o, w),
             GPIOTE => {
