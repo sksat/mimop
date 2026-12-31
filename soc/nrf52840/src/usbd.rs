@@ -4,11 +4,20 @@ use mimop::usb::{Answer, Kind, Packet, Pid, Token, UsbDevicePort};
 use serde::{Deserialize, Serialize};
 
 const SETUP: u32 = 1 << 23;
+const ENDOUT0: u32 = 1 << 12;
 const DONE: u32 = 1 << 10;
 const DATA: u32 = 1 << 24;
 const EVENT: u32 = 1 << 22;
 const READY: u32 = 1 << 11;
 const SUPPORTED: u32 = 0x1ffffff & !(1 << 11 | 1 << 20);
+
+pub fn endpoint(o: u32, task: bool) -> bool {
+    if task {
+        matches!(o, 4..=0x20 | 0x28..=0x44 | 0x4c..=0x54)
+    } else {
+        (0x100..=0x160).contains(&o) && SUPPORTED & (1 << ((o - 0x100) / 4)) != 0
+    }
+}
 
 #[derive(Default, Copy, Clone, Serialize, Deserialize)]
 struct Endpoint {
@@ -23,6 +32,9 @@ struct Endpoint {
 #[derive(Default, Serialize, Deserialize)]
 pub struct Device {
     pub events: Events,
+    // Each pulse reaches PPI before the next instruction, even if EVENTS is still set.
+    #[serde(skip)]
+    pub pulses: u32,
     pub powered: bool,
     enabled: bool,
     pullup: bool,
@@ -44,7 +56,8 @@ pub struct Device {
 }
 impl Device {
     pub fn valid(&self) -> bool {
-        self.mask.iter().all(|&m| m <= 255)
+        self.shorts & !31 == 0
+            && self.mask.iter().all(|&m| m <= 255)
             && self
                 .ep
                 .iter()
@@ -67,9 +80,33 @@ impl Device {
         }
         Some(0)
     }
+    fn raise(&mut self, flags: u32) {
+        self.events.flags |= flags;
+        self.pulses |= flags;
+    }
+    pub fn apply_shortcuts(&mut self, now: u64) -> Result<(), &'static str> {
+        if self.shorts == 0 {
+            return Ok(());
+        }
+        for (bit, (event, task, name)) in [
+            (DONE, 4, "STARTEPIN0"),
+            (DONE, 0x28, "STARTEPOUT0"),
+            (DONE, 0x50, "EP0STATUS"),
+            (ENDOUT0, 0x50, "EP0STATUS"),
+            (ENDOUT0, 0x4c, "EP0RCVOUT"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if self.pulses & event != 0 && self.shorts & (1 << bit) != 0 {
+                self.access(now, task, Some(1)).ok_or(name)?;
+            }
+        }
+        Ok(())
+    }
     fn signal(&mut self, cause: u32) {
         self.cause |= cause;
-        self.events.flags |= EVENT;
+        self.raise(EVENT);
     }
     fn range(e: &Endpoint) -> Option<std::ops::Range<usize>> {
         if e.max == 0 {
@@ -96,7 +133,7 @@ impl Device {
         self.dma = (d, i);
         self.dma_due = Some(now.saturating_add(1 + u64::from(e.max)));
         self.started |= 1 << (16 * d + i);
-        self.events.flags |= 2;
+        self.raise(2);
         Some(0)
     }
     pub fn complete(&mut self, ram: &mut [u8]) -> Option<()> {
@@ -114,7 +151,7 @@ impl Device {
             bytes.copy_from_slice(p.bytes());
         }
         e.amount = e.max;
-        self.events.flags |= 1 << (2 + 10 * d + i);
+        self.raise(1 << (2 + 10 * d + i));
         Some(())
     }
     pub fn access(&mut self, now: u64, o: u32, w: Option<u32>) -> Option<u32> {
@@ -159,7 +196,7 @@ impl Device {
                 }
             }
             0x100..=0x160 if v <= 1 => return self.events.access(o, Some((o - 0x100) / 4), w),
-            0x200 if v & !4 == 0 => self.shorts = v,
+            0x200 if v & !31 == 0 => self.shorts = v,
             0x300 if v & !SUPPORTED == 0 => self.events.enabled = v,
             0x304 if v & !SUPPORTED == 0 => self.events.enabled |= v,
             0x308 => self.events.enabled &= !v,
@@ -247,11 +284,12 @@ impl UsbDevicePort for Device {
         self.dma_due = None;
         self.data = 0;
         self.started = 0;
-        self.events.flags = 1;
+        self.events.flags = 0;
+        self.raise(1);
     }
     fn sof(&mut self, _: u64, frame: u16) {
         self.frame = frame;
-        self.events.flags |= 1 << 21
+        self.raise(1 << 21)
     }
     fn suspend(&mut self, _: u64) {
         self.signal(1 << 8)
@@ -306,7 +344,8 @@ impl UsbDevicePort for Device {
             if self.dma.1 == 0 {
                 self.dma_due = None
             }
-            self.events.flags = (self.events.flags & !DONE) | SETUP;
+            self.events.flags &= !DONE;
+            self.raise(SETUP);
             self.status = s[..2] == [0, 5];
             return;
         }
@@ -330,11 +369,10 @@ impl UsbDevicePort for Device {
             None
         };
         if i == 0 {
-            self.events.flags |= DONE;
-            self.status = self.shorts & 4 != 0;
+            self.raise(DONE);
         } else {
             self.data |= 1 << (16 * d + i);
-            self.events.flags |= DATA;
+            self.raise(DATA);
         }
     }
 }
@@ -342,6 +380,49 @@ impl UsbDevicePort for Device {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ep0_shortcuts_follow_pulses_even_with_events_latched() {
+        for last in [8, 16] {
+            let mut d = Device::default();
+            d.bus_reset(0);
+            for (o, v) in [
+                (0x500, 1),
+                (0x700, RAM),
+                (0x704, 1),
+                (0x4c, 1),
+                (0x200, 2 | last),
+            ] {
+                d.access(0, o, Some(v)).unwrap();
+            }
+            let out = Token {
+                address: 0,
+                ep: 0,
+                kind: Kind::Out(Pid::Data0, Packet::new(b"x").unwrap()),
+            };
+            assert_eq!(d.token(1, out), Answer::Ack);
+            d.handshake(2, true);
+            d.apply_shortcuts(2).unwrap();
+            assert_eq!(d.dma_due, Some(4));
+            d.pulses = 0;
+            let mut ram = [0];
+            d.complete(&mut ram).unwrap();
+            d.apply_shortcuts(4).unwrap();
+            assert_eq!(ram, *b"x");
+            assert_eq!(d.status, last == 8);
+            assert_eq!(d.ep[1][0].armed, last == 16);
+        }
+        for first in [1, 4] {
+            let mut d = Device::default();
+            d.bus_reset(0);
+            d.access(0, 0x500, Some(1)).unwrap();
+            d.access(0, 0x200, Some(first)).unwrap();
+            d.raise(DONE);
+            d.apply_shortcuts(1).unwrap();
+            assert_eq!(d.status, first == 4);
+            assert_eq!(d.dma_due.is_some(), first == 1);
+        }
+    }
 
     #[test]
     fn set_address_waits_for_status_ack() {

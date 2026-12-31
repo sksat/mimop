@@ -496,3 +496,69 @@ fn replay_tied_device_deadlines_from_sleep() {
     assert_eq!(a.system.bus.peek(RAM + 4, 2), Some(512));
     assert_eq!(a.system.bus.peek(0x8000, 4), Some(0x55));
 }
+
+#[test]
+fn usb_ppi_across_restore() {
+    use mimop::bus::BusAccessor;
+    use mimop_cortex_m::v7m::elf::ElfTarget;
+    struct UsbBoard;
+    impl Wiring for UsbBoard {
+        const ID: &'static str = "nrf52840-dk";
+        const USB: bool = true;
+        fn leds(_: u64) -> LedStates {
+            LedStates::Quad([false; 4])
+        }
+    }
+    const TIMER: u32 = 0x40008000;
+    const USB: u32 = 0x40027000;
+    const POWER: u32 = 0x40000000;
+    const PPI: u32 = 0x4001f000;
+    let mut a = Board::<UsbBoard>::new();
+    let bus = &mut a.system.bus;
+    bus.load_flash(0, &[0x30, 0xbf]);
+    for (o, v) in [
+        (TIMER + 0x504, 1),
+        (TIMER, 1),
+        (USB + 0x500, 1),
+        (USB + 0x510, 3),
+        (USB + 0x614, RAM),
+        (USB + 0x618, 4),
+    ] {
+        bus.write32(&(), o, v).unwrap();
+    }
+    for (i, (event, task)) in [
+        (POWER + 0x11c, TIMER + 8),
+        (POWER + 0x120, TIMER + 8),
+        (POWER + 0x124, USB + 8),
+        (USB + 0x104, TIMER + 8),
+        (USB + 0x10c, TIMER + 8),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ch = PPI + 0x510 + 8 * i as u32;
+        bus.write32(&(), ch, event).unwrap();
+        bus.write32(&(), ch + 4, task).unwrap();
+    }
+    bus.write32(&(), PPI + 0x500, 31).unwrap();
+    a.usb().unwrap().set_cable(true);
+    let save = |b: &Board<UsbBoard>| b.save_state_with(StateCodec::Postcard).unwrap();
+    for (tick, count) in [(100, 1), (641, 2), (646, 3)] {
+        let mut b = Board::<UsbBoard>::new();
+        b.restore_state(&save(&a)).unwrap();
+        a.run_until(Tick(tick));
+        while b.current_tick() < Tick(tick) {
+            assert!(b.step_one());
+        }
+        assert!(save(&a) == save(&b));
+        let bus = &mut a.system.bus;
+        bus.write32(&(), TIMER + 0x40, 1).unwrap();
+        assert_eq!(bus.read32(&(), TIMER + 0x540).unwrap(), count);
+    }
+    assert_eq!(a.system.bus.read32(&(), USB + 0x61c).unwrap(), 4);
+    a.usb().unwrap().set_cable(false);
+    a.usb().unwrap().set_cable(true);
+    let bus = &mut a.system.bus;
+    bus.write32(&(), TIMER + 0x40, 1).unwrap();
+    assert_eq!(bus.read32(&(), TIMER + 0x540).unwrap(), 5);
+}

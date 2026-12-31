@@ -166,9 +166,10 @@ impl Controller for Bus {
     fn change_cable(&mut self, plugged: bool) {
         if self.usb.cable != plugged {
             self.usb.cable = plugged;
-            self.clock.events.flags |= if plugged { 1 << 7 } else { 1 << 8 };
             self.clock.vbus = u32::from(plugged);
             self.clock.ready = plugged.then(|| self.now.saturating_add(640));
+            self.power_event(if plugged { 7 } else { 8 });
+            self.propagate();
         }
     }
     fn schedule_usb(&mut self) {
@@ -187,6 +188,19 @@ impl Controller for Bus {
     }
 }
 impl Bus {
+    fn power_event(&mut self, bit: u32) {
+        self.clock.events.flags |= 1 << bit;
+        self.events.push(CLOCK_POWER + 0x100 + 4 * bit);
+    }
+    fn emit_usb(&mut self) {
+        events::emit(
+            &mut self.events,
+            USBD + 0x100,
+            std::mem::take(&mut self.usb.device.pulses),
+        );
+        self.irq_dirty |= 1 << 16;
+        self.schedule_usb();
+    }
     pub fn inherit_usb(&mut self, old: &mut Self) {
         self.usb.inherit(&mut old.usb);
         if std::mem::take(&mut self.usb.cable) {
@@ -210,8 +224,7 @@ impl Bus {
                 USBD + o
             ));
         } else if w.is_some() {
-            self.irq_dirty |= 1 << 16;
-            self.schedule_usb()
+            self.emit_usb()
         }
         r
     }
@@ -219,7 +232,7 @@ impl Bus {
         if self.clock.ready == Some(now) {
             self.clock.ready = None;
             self.clock.vbus = 3;
-            self.clock.events.flags |= 1 << 9;
+            self.power_event(9);
         }
         if self.usb.device.dma_due == Some(now) && self.usb.device.complete(&mut self.ram).is_none()
         {
@@ -228,7 +241,11 @@ impl Bus {
         if self.usb.due == Some(Tick(now)) {
             self.usb.step()
         }
-        self.irq_dirty |= 1 << 16;
-        self.schedule_usb();
+        if let Err(task) = self.usb.device.apply_shortcuts(now) {
+            self.failure = Some(format!(
+                "USBD SHORTS {task}: invalid EasyDMA buffer or ownership"
+            ));
+        }
+        self.emit_usb();
     }
 }

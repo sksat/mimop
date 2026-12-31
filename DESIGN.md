@@ -2322,7 +2322,8 @@ nrf-usbd と embassy-nrf の異常対策 171、187 の操作を受け付ける�
 EP0〜7 の EasyDMA は同時に 1 件を扱い、転送長に 1 を加えた tick 数で完了すると仮定する。
 IN の END で RAM を解放し、ACK までデータを保持する。OUT は受信後に SIZE と MAXCNT が
 一致したときだけ RAM に転送する。SET_ADDRESS はステータス段階の ACK で反映する。
-EP0DATADONE から EP0STATUS への短絡を扱う。
+EP0DATADONE と ENDEPOUT0 からの 5 通りの SHORTS を PPI より先に処理する。
+USBD と POWER の USB イベントは、フラグが既に立っていても発生ごとに PPI にパルスを渡す。
 
 STM32 と §10.22 を含む共通の `mimop::usb::link::Link` が 12 MHz のビット時刻と
 各 MCU の時刻を変換する。ケーブル、ホストのキュー、処理中の転送と時刻の基準を保存し、

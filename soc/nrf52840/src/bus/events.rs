@@ -68,11 +68,12 @@ pub(super) fn valid(a: u32, task: bool) -> bool {
         };
     }
     match base {
+        devices::USBD => crate::usbd::endpoint(o, task),
         CLOCK_POWER => {
             if task {
                 o <= 12
             } else {
-                matches!(o, 0x100 | 0x104)
+                matches!(o, 0x100 | 0x104 | 0x11c..=0x124)
             }
         }
         GPIOTE => {
@@ -216,5 +217,21 @@ impl Bus {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn usb_endpoint_kinds() {
+    for o in [4, 0x20, 0x28, 0x44, 0x4c, 0x50, 0x54] {
+        assert!(valid(devices::USBD + o, true));
+        assert!(!valid(devices::USBD + o, false));
+    }
+    for o in [0x100, 0x128, 0x130, 0x154, 0x158, 0x15c, 0x160] {
+        assert!(valid(devices::USBD + o, false));
+        assert!(!valid(devices::USBD + o, true));
+    }
+    for o in [0x24, 0x48, 0x58, 0x5c, 0x12c, 0x150, 0x200] {
+        assert!(!valid(devices::USBD + o, true));
+        assert!(!valid(devices::USBD + o, false));
     }
 }

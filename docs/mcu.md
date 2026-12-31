@@ -559,7 +559,7 @@ because the bootloader and UF2 files are not supported.
 | Feature | Mark | Missing |
 |---|:-:|---|
 | GPIO with SENSE, GPIOTE | ✅ | |
-| PPI between the emulated peripherals | 🟡 | USBD and USB power events |
+| PPI between the emulated peripherals | ✅ | |
 | RTC, TIMER | ✅ | |
 | Clock, power, FICR and UICR | 🟡 | Debug port |
 | UART0, UARTE0/1 | 🟡 | Timing within a frame |
@@ -572,7 +572,7 @@ because the bootloader and UF2 files are not supported.
 | RNG | ✅ | |
 | TEMP | 🟡 | Always 25 °C |
 | SPIS, TWIS | ❌ | |
-| USBD, CDC ACM with EasyDMA | 🟡 | Isochronous transfers, remote wakeup, low power mode, PPI and most shortcuts |
+| USBD, CDC ACM with EasyDMA | 🟡 | Isochronous transfers, remote wakeup, low power mode |
 | Radio | ❌ | |
 
 Link an ELF for 1 MiB of flash at address 0 and 256 KiB of RAM at `0x20000000`, without

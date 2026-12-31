@@ -241,7 +241,7 @@ The Pico and Pico 2 have a **USB serial** sample to try it with.
 
 | Board | USB |
 |---|---|
-| Pico, Pico 2, XIAO RP2040, XIAO RP2350, Blue Pill, both Nucleo-144, nRF52840 DK, XIAO nRF52840, XIAO CH32X035 | CDC ACM |
+| Pico, Pico 2, XIAO RP2040, XIAO RP2350, Blue Pill, both Nucleo-144, nRF52840 DK, XIAO nRF52840, XIAO CH32X035 | ✅ |
 | Nucleo-F411RE, F446RE, L476RG | The board has no connector for the USB pins of the MCU. Rust tests can add one with `board.wire_usb_pa11_pa12()` |
 
 Limits:
