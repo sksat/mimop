@@ -138,3 +138,20 @@ pub(crate) fn bus_linked(
         Reserved => Err(Config("CNF/MODE=reserved, needs AF output")),
     }
 }
+
+pub(crate) fn timer_drives(
+    id: crate::tim::TimId,
+    afio: &Afio,
+) -> impl Iterator<Item = (PortId, usize)> {
+    use PortId::*;
+    let extra = match afio.read(MAPR) >> 6 & 3 {
+        1 => [(A, 7), (B, 0), (B, 1)],
+        3 => [(E, 8), (E, 10), (E, 12)],
+        _ => [(B, 13), (B, 14), (B, 15)],
+    };
+    timer_pins(id, afio).into_iter().chain(
+        extra
+            .into_iter()
+            .take(if id == crate::tim::TimId::One { 3 } else { 0 }),
+    )
+}

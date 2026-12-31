@@ -113,10 +113,11 @@ fn tim1_output_control_rows_and_unsupported_features() {
     assert_eq!(t.output(0), Some(true));
     t.write(tim::BDTR, 0, !0, Tick(0));
     assert_eq!(t.output(0), None);
-    assert_eq!(
-        t.write(tim::CCER, 1 << 2, !0, Tick(0)),
-        Some("unsupported: TIM complementary output")
-    );
+    assert_eq!(t.write(tim::CCER, 4, !0, Tick(0)), None);
+    t.write(tim::BDTR, 1 << 15, !0, Tick(0));
+    assert_eq!(t.output(4), Some(true));
+    t.write(tim::CCER, 5, !0, Tick(0));
+    assert_eq!(t.output(4), Some(false));
     assert_eq!(
         t.write(tim::BDTR, 1 << 12, !0, Tick(0)),
         Some("unsupported: TIM1 break enable")
@@ -405,4 +406,35 @@ fn gpio_mut_route_uses_current_timer_phase() {
         gpio.write(gpio::MODER, 2 << 10, !0);
     }
     assert_eq!(bus.next_event(), Some(Tick(30)));
+}
+
+// RM0383 §§12.3.11–12, 12.4.18. Delay only turn-on, including the N side.
+#[test]
+fn complementary_non_overlap_and_software_break() {
+    let mut t = Tim::new(TimId::One);
+    t.set_clock(true, 1, Tick(0));
+    for (r, v) in [
+        (tim::ARR, 9),
+        (tim::CCR1, 4),
+        (tim::CCMR1, 0x60),
+        (tim::CCER, 5),
+        (tim::BDTR, 0xc402),
+        (tim::CR1, 1),
+    ] {
+        assert_eq!(t.write(r, v, !0, Tick(0)), None);
+    }
+    for (tick, a, b) in [
+        (2, true, false),
+        (4, false, false),
+        (6, false, true),
+        (10, false, false),
+        (12, true, false),
+    ] {
+        t.sync(Tick(tick));
+        assert_eq!((t.output(0), t.output(4)), (Some(a), Some(b)));
+    }
+    t.write(tim::EGR, 128, !0, Tick(12));
+    assert_eq!(t.output(0), Some(false));
+    t.sync(Tick(20));
+    assert_ne!(t.peek(tim::BDTR) & 0x8000, 0);
 }

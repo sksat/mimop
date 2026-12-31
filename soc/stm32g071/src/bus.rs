@@ -830,7 +830,12 @@ impl Stm32g071Bus {
                     if let Some((timer, channel)) = Self::timer_route(port, pin, af) {
                         routes.push((
                             format!("P{}{pin}", port.letter()),
-                            format!("{}_CH{}", TimId::ALL[timer].name(), channel + 1),
+                            format!(
+                                "{}_CH{}{}",
+                                TimId::ALL[timer].name(),
+                                channel % 4 + 1,
+                                if channel >= 4 { "N" } else { "" }
+                            ),
                         ));
                     }
                 }
@@ -841,8 +846,22 @@ impl Stm32g071Bus {
     fn timer_route(port: PortId, pin: usize, af: u32) -> Option<(usize, usize)> {
         // RM0444 timer channels on the STM32G071RB LQFP64 alternate-function table
         // (cross-checked against stm32-metapac 21.0.0 STM32G071RB pin metadata).
-        // Complementary (CHxN) outputs are not routed.
         match (port, pin, af) {
+            (PortId::A, 7, 2) => Some((0, 4)),
+            (PortId::B, 0, 2) => Some((0, 5)),
+            (PortId::B, 1, 2) => Some((0, 6)),
+            (PortId::B, 13, 2) => Some((0, 4)),
+            (PortId::B, 14, 2) => Some((0, 5)),
+            (PortId::B, 15, 2) => Some((0, 6)),
+            (PortId::D, 2, 2) => Some((0, 4)),
+            (PortId::D, 3, 2) => Some((0, 5)),
+            (PortId::D, 4, 2) => Some((0, 6)),
+            (PortId::A, 1, 5) => Some((6, 4)),
+            (PortId::B, 13, 5) => Some((6, 4)),
+            (PortId::B, 15, 4) => Some((6, 4)),
+            (PortId::F, 1, 2) => Some((6, 4)),
+            (PortId::B, 6, 2) => Some((7, 4)),
+            (PortId::B, 7, 2) => Some((8, 4)),
             (PortId::A, 8, 2) | (PortId::C, 8, 2) => Some((0, 0)),
             (PortId::A, 9, 2) | (PortId::B, 3, 1) | (PortId::C, 9, 2) => Some((0, 1)),
             (PortId::A, 10, 2) | (PortId::B, 6, 1) | (PortId::C, 10, 2) => Some((0, 2)),

@@ -1299,7 +1299,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 if let Some((id, channel)) = self.routed_timer(port, pin) {
                     self.timer_routes[i][pin] = Some((id.index(), channel));
                     self.timer_pin_masks[i] |= 1 << pin;
-                    self.timer_channel_masks[id.index()] |= 1 << channel;
+                    self.timer_channel_masks[id.index()] |= 1 << (channel % 4);
                     self.timer_routed_mask |= 1 << id.index();
                 }
             }
@@ -1367,7 +1367,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     fn timer_output_deadline_for_port(&self, index: usize) -> Option<Tick> {
         let mut masks = [0u8; 8];
         for route in self.timer_routes[index].iter().flatten() {
-            masks[route.0] |= 1 << route.1;
+            masks[route.0] |= 1 << (route.1 % 4);
         }
         masks
             .iter()

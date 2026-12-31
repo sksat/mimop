@@ -119,7 +119,7 @@ pub struct Stm32f103Bus {
     pub(crate) tim: [Tim; 4],
     timer_requests: mimop_stm32_common::ip::tim::TimDmaRequests<4>,
     #[serde(skip)]
-    timer_outputs: [[bool; 4]; 4],
+    timer_outputs: [[bool; 7]; 4],
     #[serde(skip)]
     timer_due: Cell<Option<Tick>>,
     #[serde(skip)]
@@ -822,10 +822,7 @@ impl Stm32f103Bus {
             if !self.timer_outputs[i].contains(&true) {
                 continue;
             }
-            for (ch, (p, pin)) in crate::af::timer_pins(id, &self.afio)
-                .into_iter()
-                .enumerate()
-            {
+            for (ch, (p, pin)) in crate::af::timer_drives(id, &self.afio).enumerate() {
                 if p == port
                     && self.timer_outputs[i][ch]
                     && let Some(level) = self.tim[i].output(ch)

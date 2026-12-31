@@ -28,6 +28,12 @@ pub fn timer_route(port: PortId, pin: usize, af: u32) -> Option<(crate::tim::Tim
     use crate::tim::TimId;
     use PortId::*;
     match (port, pin, af) {
+        (A, 7, 1) => Some((TimId::One, 4)),
+        (B, 0, 1) => Some((TimId::One, 5)),
+        (B, 1, 1) => Some((TimId::One, 6)),
+        (B, 13, 1) => Some((TimId::One, 4)),
+        (B, 14, 1) => Some((TimId::One, 5)),
+        (B, 15, 1) => Some((TimId::One, 6)),
         (A, 8, 1) | (E, 9, 1) => Some((TimId::One, 0)),
         (A, 9, 1) | (E, 11, 1) => Some((TimId::One, 1)),
         (A, 10, 1) | (E, 13, 1) => Some((TimId::One, 2)),

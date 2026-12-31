@@ -79,7 +79,7 @@ impl Stm32h743Bus {
         for &(port, pin, af, id, ch) in tim::PINS {
             if self.alternate(port, pin, af) {
                 self.routes.pins.push((port as usize, pin, id as usize, ch));
-                self.routes.channels[id as usize][ch] = true;
+                self.routes.channels[id as usize][ch % 4] = true;
             }
         }
         self.routes.cts.clear();
@@ -268,7 +268,7 @@ impl Stm32h743Bus {
                 continue;
             }
             for &(p, pin, i, ch) in &self.routes.pins {
-                if p != port {
+                if p != port || ch >= 4 {
                     continue;
                 }
                 self.timer_lines_dirty |= TimId::ALL[i].irq_mask();

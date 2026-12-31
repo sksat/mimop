@@ -152,6 +152,7 @@ pub struct Tim<I> {
     input_mask: u8,
     ti_levels: [bool; 4],
     filter_due: Option<Box<[u64; 4]>>,
+    dead_until: Option<Box<[u64; 4]>>,
     ic_prescaler: [u8; 4],
 }
 impl<I: TimInstance> Tim<I> {
@@ -189,6 +190,7 @@ impl<I: TimInstance> Tim<I> {
             input_mask: 0,
             ti_levels: [false; 4],
             filter_due: None,
+            dead_until: None,
             ic_prescaler: [0; 4],
         }
     }
@@ -289,6 +291,11 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Preserve both divider phases across a stopped HCLK interval.
     pub fn resume_clock(&mut self, now: Tick) {
+        if let Some(dead) = self.dead_until.as_mut() {
+            for d in dead.iter_mut().filter(|d| **d > self.anchor.0) {
+                *d = d.saturating_add(now.0.saturating_sub(self.anchor.0));
+            }
+        }
         if let Some(due) = self.filter_due.as_mut() {
             for d in due.iter_mut().filter(|d| **d != 0) {
                 *d = d.saturating_add(now.0.saturating_sub(self.anchor.0));
@@ -409,6 +416,9 @@ impl<I: TimInstance> Tim<I> {
                 steps -= cycles * period;
                 if self.get(reg::CR1) & 2 == 0 {
                     self.set(reg::SR, self.get(reg::SR) | 1);
+                    if self.get(reg::BDTR) & 0x4000 != 0 {
+                        self.set(reg::BDTR, self.get(reg::BDTR) | 0x8000);
+                    }
                 }
                 for i in 0..self.id.capabilities().channels as usize {
                     let mode = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
@@ -479,6 +489,12 @@ impl<I: TimInstance> Tim<I> {
         self.sync_counter(now)
     }
     fn sync_counter(&mut self, now: Tick) -> bool {
+        if self.get(reg::BDTR) & 255 != 0 && self.get(reg::CCER) & 0x444 != 0 && self.anchor < now {
+            return self.advance_bridge(now);
+        }
+        self.advance_counter(now)
+    }
+    fn advance_counter(&mut self, now: Tick) -> bool {
         if now <= self.anchor {
             return false;
         }
@@ -569,6 +585,9 @@ impl<I: TimInstance> Tim<I> {
             }
             reg::SR => self.set(offset, old & (value | !lanes)),
             reg::EGR => {
+                if n & 128 != 0 {
+                    self.set(reg::BDTR, self.get(reg::BDTR) & !0x8000);
+                }
                 if value & lanes & 1 != 0 {
                     self.psc_phase = 0;
                     self.update(true);
@@ -656,6 +675,12 @@ impl<I: TimInstance> Tim<I> {
             }
             _ => self.set(offset, n),
         }
+        if self.get(reg::BDTR) & 255 != 0 && self.get(reg::CCER) & 0x444 != 0 {
+            self.bridge_edges(
+                old_reference,
+                offset == reg::BDTR && old & 0x8000 == 0 || offset == reg::CCER,
+            );
+        }
         let sm = self.get(reg::SMCR);
         if sm & (1 << 14) != 0 || self.sms() >= 4 && !matches!(sm >> 4 & 7, 4..=6) || self.sms() > 8
         {
@@ -680,9 +705,6 @@ impl<I: TimInstance> Tim<I> {
         }
         for i in 0..self.id.capabilities().channels as usize {
             let ccmr = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
-            if self.get(reg::CCER) & (1 << (i * 4 + 2)) != 0 {
-                return Some("unsupported: TIM complementary output");
-            }
             if self.get(reg::CCER) & (1 << (i * 4)) != 0
                 && ccmr & (1 << ((i % 2) * 8 + 7)) != 0
                 && ccmr >> ((i % 2) * 8) & 3 == 0
@@ -835,7 +857,7 @@ impl<I: TimInstance> Tim<I> {
             && self.active_arr != 0
             && self.get(reg::BDTR) & (1 << 14) != 0
             && self.get(reg::BDTR) & (1 << 15) == 0
-            && self.get(reg::CCER) & 0x1111 != 0
+            && self.get(reg::CCER) & 0x1555 != 0
         {
             self.deadline_for_steps(self.steps_to_update()).ok()
         } else {

@@ -42,7 +42,9 @@ impl Stm32f103Bus {
                 return None;
             }
             let output = if routes.contains(&true) {
-                timer.output_deadline(routes)
+                timer.output_deadline(&std::array::from_fn(|ch| {
+                    routes[ch] || ch < 3 && routes[ch + 4]
+                }))
             } else {
                 None
             };
@@ -69,11 +71,12 @@ impl Stm32f103Bus {
         for id in TimId::ALL {
             let i = id.index();
             let pins = timer_pins(id, &self.afio);
-            self.timer_outputs[i] = pins.map(|(port, pin)| {
-                port.capabilities().pads & (1 << pin) != 0
+            self.timer_outputs[i] = [false; 7];
+            for (ch, (port, pin)) in crate::af::timer_drives(id, &self.afio).enumerate() {
+                self.timer_outputs[i][ch] = port.capabilities().pads & (1 << pin) != 0
                     && self.afio.debug_drive(port, pin).is_none()
-                    && matches!(self.gpio(port).pin_mode(pin), PinMode::OutputAf { .. })
-            });
+                    && matches!(self.gpio(port).pin_mode(pin), PinMode::OutputAf { .. });
+            }
             for (source, (port, pin)) in pins.into_iter().enumerate() {
                 if !self.tim[i].uses_input(source) {
                     continue;
@@ -171,7 +174,7 @@ impl Stm32f103Bus {
             if !self.timer_outputs[i].contains(&true) {
                 continue;
             }
-            for (ch, (port, pin)) in timer_pins(id, &self.afio).into_iter().enumerate() {
+            for (ch, (port, pin)) in crate::af::timer_drives(id, &self.afio).enumerate() {
                 if self.timer_outputs[i][ch]
                     && let Some(level) = self.tim[i].output(ch)
                 {

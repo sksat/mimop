@@ -18,6 +18,22 @@ pub const SERIAL: [(UsartId, PortId, usize, usize, u32); 8] = [
 use TimId::*;
 /// Port, pin, AF, timer and zero-based output channel.
 pub const TIMERS: &[(PortId, usize, u32, TimId, usize)] = &[
+    (A, 7, 1, One, 4),
+    (B, 0, 1, One, 5),
+    (B, 1, 1, One, 6),
+    (B, 13, 1, One, 4),
+    (B, 14, 1, One, 5),
+    (B, 15, 1, One, 6),
+    (A, 1, 14, Fifteen, 4),
+    (B, 13, 14, Fifteen, 4),
+    (B, 6, 14, Sixteen, 4),
+    (B, 7, 14, Seventeen, 4),
+    (A, 5, 3, Eight, 4),
+    (A, 7, 3, Eight, 4),
+    (B, 0, 3, Eight, 5),
+    (B, 1, 3, Eight, 6),
+    (B, 14, 3, Eight, 5),
+    (B, 15, 3, Eight, 6),
     (A, 8, 1, One, 0),
     (A, 9, 1, One, 1),
     (A, 10, 1, One, 2),

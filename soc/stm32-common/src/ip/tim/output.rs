@@ -45,31 +45,77 @@ impl<I: TimInstance> Tim<I> {
             _ => self.ocref[channel],
         }
     }
-    /// Driven channel level, after polarity and TIM1 output control.
-    pub fn output(&self, channel: usize) -> Option<bool> {
-        if channel >= self.id.capabilities().channels as usize || !self.output_mode(channel) {
+    /// Pad routes 0..4 select CH1–4 and 4..7 select CH1N–3N.
+    pub fn output(&self, route: usize) -> Option<bool> {
+        let ch = route % 4;
+        if route >= 7 || ch >= self.id.capabilities().channels as usize || !self.output_mode(ch) {
             return None;
         }
-        let ccer = self.get(reg::CCER);
-        let enabled = ccer & (1 << (channel * 4)) != 0;
-        let polarity = ccer & (1 << (channel * 4 + 1)) != 0;
+        let n = route >= 4;
+        let pair = self.get(reg::CCER) >> (4 * ch);
+        let shift = 2 * usize::from(n);
+        let enabled = pair & (1 << shift) != 0;
+        let polarity = pair & (2 << shift) != 0;
         if !self.id.capabilities().advanced {
-            return enabled.then_some(self.reference(channel) ^ polarity);
-        }
-        if !enabled {
-            return None;
+            return (enabled && !n).then(|| self.reference(ch) ^ polarity);
         }
         let bdtr = self.get(reg::BDTR);
-        if bdtr & (1 << 15) == 0 {
-            return (bdtr & (1 << 10) != 0)
-                .then_some(self.get(reg::CR2) & (1 << (8 + channel * 2)) != 0);
+        if pair & 5 == 0 {
+            return None;
         }
-        if enabled {
-            Some(self.reference(channel) ^ polarity)
-        } else {
-            (bdtr & (1 << 11) != 0).then_some(polarity)
+        if bdtr & 0x8000 == 0 {
+            return (bdtr & 0x400 != 0 && (enabled || ch < 3))
+                .then_some(self.get(reg::CR2) & (1 << (8 + ch * 2 + usize::from(n))) != 0);
+        }
+        if !enabled {
+            return (bdtr & 0x800 != 0 && ch < 3).then_some(polarity);
+        }
+        let both = pair & 5 == 5;
+        let blocked = both
+            && bdtr & 255 != 0
+            && self
+                .dead_until
+                .as_ref()
+                .is_some_and(|d| d[ch] > self.anchor.0);
+        Some((!blocked && (self.reference(ch) ^ (both && n))) ^ polarity)
+    }
+
+    pub(super) fn bridge_edges(&mut self, before: [bool; 4], start: bool) {
+        let code = u64::from(self.get(reg::BDTR) & 255);
+        let cycles = match code {
+            0..=127 => code,
+            128..=191 => (64 + (code & 63)) * 2,
+            192..=223 => (32 + (code & 31)) * 8,
+            _ => (32 + (code & 31)) * 16,
+        };
+        let delay = (cycles << (self.get(reg::CR1) >> 8 & 3)) * self.divider;
+        for (i, old) in before.into_iter().enumerate().take(3) {
+            if self.get(reg::CCER) >> (4 * i) & 5 == 5 && (start || old != self.reference(i)) {
+                self.dead_until.get_or_insert_with(Default::default)[i] =
+                    self.anchor.0.saturating_add(delay);
+            }
         }
     }
+
+    pub(super) fn advance_bridge(&mut self, now: Tick) -> bool {
+        // Only transitions within the longest possible dead time affect the final pad state.
+        let mut changed = false;
+        let start = Tick(now.0.saturating_sub(4032 * self.divider));
+        if self.anchor < start {
+            changed = self.advance_counter(start);
+        }
+        let routed = std::array::from_fn(|i| self.get(reg::CCER) >> (4 * i) & 5 == 5);
+        while self.anchor < now {
+            let next = self
+                .transition_deadline(&routed, true)
+                .map_or(now, |t| t.min(now));
+            let before = std::array::from_fn(|i| self.reference(i));
+            changed |= self.advance_counter(next);
+            self.bridge_edges(before, false);
+        }
+        changed
+    }
+
     pub(super) fn compare_reference(&mut self, channel: usize) {
         match self.channel_mode(channel) {
             1 => self.ocref[channel] = true,
@@ -80,14 +126,31 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Next transition of a routed channel. No work is done for unrouted timers.
     pub fn output_deadline(&self, routed: &[bool; 4]) -> Option<Tick> {
-        self.transition_deadline(routed, false)
+        let edge = self.transition_deadline(routed, false);
+        if let Some(dead) = &self.dead_until
+            && self.enabled
+            && self.get(reg::BDTR) & 0x80ff > 0x8000
+        {
+            return dead
+                .iter()
+                .enumerate()
+                .filter(|&(i, &d)| routed[i] && d > self.anchor.0)
+                .map(|(_, &d)| Tick(d))
+                .chain(edge)
+                .min();
+        }
+        edge
     }
     pub(super) fn transition_deadline(&self, routed: &[bool; 4], internal: bool) -> Option<Tick> {
         let level = |t: &Self, i| {
             if internal {
                 (t.compare_mask & (1u8 << i) != 0).then(|| t.reference(i))
             } else {
-                t.output(i)
+                if t.get(reg::CCER) >> (4 * i) & 4 != 0 && t.get(reg::BDTR) & 0x8000 != 0 {
+                    Some(t.reference(i))
+                } else {
+                    t.output(i)
+                }
             }
         };
         if !self.counting() {
@@ -180,7 +243,7 @@ impl<I: TimInstance> Tim<I> {
                 }
             }
             let due = future.deadline_for_steps(steps).ok()?;
-            future.sync(due);
+            future.advance_counter(due);
             if (0..future.id.capabilities().channels as usize)
                 .any(|i| routed[i] && level(&future, i) != before[i])
             {

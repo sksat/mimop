@@ -43,6 +43,9 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Whether a pad feeds a capture, encoder or slave trigger.
     pub fn uses_input(&self, source: usize) -> bool {
+        if source >= 4 {
+            return false;
+        }
         match self.sms() {
             1..=3 if source < 2 => true,
             4..=8 if self.trigger_pin() == Some(source) => true,
@@ -285,10 +288,8 @@ impl<I: TimInstance> Tim<I> {
             if ccmr & 3 == 2 && (ch ^ 1) >= self.id.capabilities().channels as usize {
                 return Some("unsupported: TIM indirect input without neighbour TI");
             }
-            if ccmr & 3 != 0 {
-                if self.get(reg::CCER) >> (ch * 4) & 0xa == 8 {
-                    return Some("unsupported: TIM reserved input polarity");
-                }
+            if ccmr & 3 != 0 && self.get(reg::CCER) >> (ch * 4) & 0xa == 8 {
+                return Some("unsupported: TIM reserved input polarity");
             }
         }
         None

@@ -126,7 +126,7 @@ impl Stm32l476Bus {
                 self.timer_cache.pads.push((p, pin, id, ch));
                 if self.timer_cache.enabled.contains(id) {
                     self.timer_cache.has_outputs = true;
-                    self.timer_cache.outputs[id.index()][ch] = true;
+                    self.timer_cache.outputs[id.index()][ch % 4] = true;
                 }
             }
         }
@@ -196,6 +196,9 @@ impl Stm32l476Bus {
         // Multiple pads can feed one TI, and one TI can feed two channels.
         let mut levels = [[false; 4]; TimId::ALL.len()];
         for &(p, pin, id, ch) in &self.timer_cache.pads {
+            if ch >= 4 {
+                continue;
+            }
             levels[id.index()][ch] |= self.gpio(p).pad_levels() & (1 << pin) != 0;
         }
         for &(id, ch) in &self.timer_cache.inputs {
