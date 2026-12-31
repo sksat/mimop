@@ -357,7 +357,10 @@ impl Line {
                 let mut choice = self.host_event;
                 for master in self.masters.iter().flatten() {
                     if let Some(next) = master.next {
-                        choice = Some(Self::arbitrate(choice, next)?);
+                        choice = Some(match choice {
+                            None => next,
+                            Some(prev) => prev.arbitrate(next)?,
+                        });
                     }
                 }
                 event = choice.unwrap_or(event);
@@ -432,22 +435,6 @@ impl Line {
             }
         }
         hold
-    }
-    fn arbitrate(choice: Option<Event>, next: Event) -> Result<Event, &'static str> {
-        Ok(match (choice, next) {
-            (None, _) => next,
-            (Some(prev), _) if prev == next => prev,
-            (Some(Address(a, r)), Address(b, s)) => {
-                if (a, r) < (b, s) {
-                    Address(a, r)
-                } else {
-                    next
-                }
-            }
-            (Some(Write(a)), Write(b)) => Write(a.min(b)),
-            (Some(Ack(_)), Ack(_)) => Ack(true),
-            _ => return Err("I2C arbitration between STOP, RESTART and data"),
-        })
     }
     fn wait_for_clock(&mut self, now: u64) {
         if self.external.is_some() {
