@@ -119,7 +119,7 @@ impl Adc {
             && self.status & !31 == 0
             && self.ctl & !0xc0ffef == 0
             && self.config & !0x1ef903 == 0
-            && self.clock & !0x101ff == 0
+            && self.clock & !0x111ff == 0
             && self.high <= 4095
             && self.low <= 4095
             && self.offset.iter().all(|&v| v <= 4095)
@@ -223,10 +223,10 @@ impl Fabric {
         }
         self.adc_begin(g, false);
     }
-    pub(super) fn adc_event(&mut self) {
+    pub(super) fn adc_event(&mut self) -> bool {
         let a = &mut self.adc;
         if a.due() > self.cycles {
-            return;
+            return false;
         }
         let (_, value) = a.pending.take().unwrap();
         let g = a.group;
@@ -236,6 +236,9 @@ impl Fabric {
         {
             a.status |= 1;
             a.clock |= 1 << 16;
+            if a.clock & 4096 != 0 {
+                return true;
+            }
         }
         if g == 0 {
             a.result = if a.config & 2048 != 0 {
@@ -256,7 +259,7 @@ impl Fabric {
             a.status |= if g == 1 { JEOC | EOC } else { EOC };
         } else if !disc || !a.rank[g].is_multiple_of(1 + ((a.ctl >> 13) & 7) as usize) {
             self.adc_begin(g, false);
-            return;
+            return false;
         }
         if g == 0 && a.ctl & AUTO != 0 {
             a.resume = a.config & CONT != 0;
@@ -267,6 +270,7 @@ impl Fabric {
         } else if a.config & CONT != 0 && (g == 0 || a.ctl & AUTO == 0) {
             self.adc_begin(g, false);
         }
+        false
     }
     pub(super) fn adc_access(&mut self, a: u32, w: Option<u32>) -> Result<u32, String> {
         let v = w.unwrap_or_default();
@@ -356,9 +360,9 @@ impl Fabric {
             }
             60 | 64 | 68 | 72 if w.is_none() => return Ok(adc.data[((a - 60) / 4) as usize]),
             76 if w.is_none() => return Ok(adc.read_data()),
-            80 if v & !0x101ff == 0 && (v & 511 == 3 || DIVIDERS.contains(&(v & 511))) => {
+            80 if v & !0x111ff == 0 && (v & 511 == 3 || DIVIDERS.contains(&(v & 511))) => {
                 if w.is_some() {
-                    adc.clock = v & 511 | adc.clock & v & 0x10000;
+                    adc.clock = v & 0x11ff | adc.clock & v & 0x10000;
                 }
                 return Ok(adc.clock);
             }

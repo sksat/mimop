@@ -1646,3 +1646,29 @@ fn timer_dma_to_gpio() {
     assert_eq!(s, r);
     assert!(!s.pad(PortId::A, 0).unwrap().high);
 }
+
+// RM §§3.2.2 and 10.3.15. Watchdog 0 resets the MCU on an out-of-range sample.
+#[test]
+fn adc_watchdog_reset() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.set_adc_mv(0, 3300).unwrap();
+    for (a, v) in [
+        (0x40021018, 512),
+        (0x40012404, 0x800000),
+        (0x40012424, 3000),
+        (0x40012450, 0x1013),
+        (0x40012408, 0x5e0001),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    s.step_one().unwrap();
+    let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+    for _ in 0..128 {
+        s.step_one().unwrap();
+    }
+    r.run_until(s.now).unwrap();
+    assert_eq!(s, r);
+    assert_eq!(s.bus.access(0x40021018, 4, None).unwrap() & 512, 0);
+    assert!(s.hart.sleeping());
+}

@@ -170,3 +170,7 @@ path = "usb_ep4.rs"
 [[bin]]
 name = "uart_card"
 path = "uart_card.rs"
+
+[[bin]]
+name = "adc_reset"
+path = "adc_reset.rs"

@@ -691,7 +691,7 @@ CPU cycle when the divider changes.
 | USART1–4 | 🟡 | Full LIN frames, low-power IrDA and optical pulses |
 | SPI1 | 🟡 | Half-duplex slave, CRC and pin-level clocks |
 | I2C1 | 🟡 | Multi-master arbitration, ARP and PEC with POS set |
-| ADC1 | 🟡 | Extra watchdog scan and reset outputs |
+| ADC1 | 🟡 | Watchdog scan and reset outputs 1–3 |
 | DMA1 | 🟡 | Address increments on serial and ADC data registers, timer DMA bursts |
 | Watchdogs (IWDG, WWDG) | ✅ | |
 | Sleep, Stop and Standby | 🟡 | Wake latency, voltage detection, software flash sleep and AWU counter phase across restarts |
@@ -728,7 +728,7 @@ The slave supports a second address, general call, clock stretching and PEC.
 
 ADC1 scans up to 16 regular and four injected ranks. It supports continuous,
 discontinuous and automatic injected conversions, timer and EXTI triggers,
-signed offsets, the analog watchdog and regular DMA. VREFINT uses the typical
+signed offsets, watchdog 0 interrupt and reset, and regular DMA. VREFINT uses the typical
 1.2 V value. The register encoding for DISCNUM takes precedence over the
 conflicting examples in RM §10.2.4.
 

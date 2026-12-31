@@ -619,3 +619,16 @@ fn uart_card() {
     s.run_until(s.now + 10000).unwrap();
     assert_eq!(s.peek(0x20003002, 2), Some(0xa6));
 }
+
+// RM §§3.2.2 and 10.3.15.
+#[test]
+fn adc_reset() {
+    for (mv, boots) in [(1650, 1), (3300, 2)] {
+        let Some(mut s) = firmware("adc_reset") else {
+            return;
+        };
+        s.set_adc_mv(0, mv).unwrap();
+        s.run_until(200000).unwrap();
+        assert_eq!(s.peek(0x20003000, 4), Some(boots));
+    }
+}

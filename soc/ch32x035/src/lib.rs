@@ -88,7 +88,11 @@ impl System {
             }
             self.bus.flash_event();
             self.bus.awu_event();
-            self.bus.peripheral_events()?;
+            if self.bus.peripheral_events()? {
+                self.hart = Hart::default();
+                self.hart.pc = self.entry;
+                self.bus.reset()?;
+            }
             self.bus.serial_events()?;
             self.bus.schedule(&mut self.hart.pfic)?
         }

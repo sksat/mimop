@@ -169,9 +169,9 @@ impl Fabric {
         }
     }
 
-    pub(crate) fn peripheral_events(&mut self) -> Result<(), String> {
-        if self.apb2 & ADC != 0 {
-            self.adc_event();
+    pub(crate) fn peripheral_events(&mut self) -> Result<bool, String> {
+        if self.apb2 & ADC != 0 && self.adc_event() {
+            return Ok(true);
         }
         let selected = self.host_select();
         self.buses.events(
@@ -183,7 +183,7 @@ impl Fabric {
         if selected.is_some() && self.host_select().is_none() {
             self.resolve()?
         }
-        Ok(())
+        Ok(false)
     }
 
     pub fn schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
