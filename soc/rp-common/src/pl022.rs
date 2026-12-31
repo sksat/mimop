@@ -1,7 +1,7 @@
 //! ARM PL022 SSP (PrimeCell Synchronous Serial Port, revision r1p4).
 //!
 //! Industry-standard SPI/SSP IP used in RP2040 (SPI0/SPI1), RP2350, and
-//! many other SoCs. Models Motorola master and TI loopback with programmable 4-16 bit data size.
+//! many other SoCs. Frames contain 4–16 data bits.
 //!
 //! This module provides a pure register-level model: TX/RX FIFO state,
 //! status flags, IRQ status, DREQ signaling, and a loopback path. SoC
@@ -85,11 +85,32 @@ pub struct Spi {
     ris_latched: u32,
     dmacr: u32,
     shift: Option<Shift>,
+    timeout: Option<Countdown>,
+    slave_tx: Option<Option<u16>>,
+    external_hz: u64,
     pub unsupported: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Countdown {
+    remaining: u64,
+    at: u64,
+    hz: u64,
+}
+impl Countdown {
+    fn due(&self) -> u64 {
+        if self.hz == 0 {
+            u64::MAX
+        } else {
+            self.at.saturating_add(self.remaining.div_ceil(self.hz))
+        }
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct Shift {
+    half: u8,
+    halves: u8,
     word: u16,
     bits: u8,
     loopback: bool,
@@ -101,6 +122,9 @@ struct Shift {
 
 impl Spi {
     pub fn defer(&mut self, n: u64) {
+        if let Some(t) = &mut self.timeout {
+            t.at = t.at.saturating_add(n);
+        }
         if let Some(s) = &mut self.shift {
             s.at = s.at.saturating_add(n);
         }
@@ -279,7 +303,7 @@ impl Spi {
             sr |= SR_RFF;
         }
         // BSY: busy whenever TX FIFO is not empty (a frame is in flight).
-        if !self.tx_fifo.is_empty() || self.shift.is_some() {
+        if !self.tx_fifo.is_empty() || self.shift.is_some() || self.slave_tx.is_some() {
             sr |= SR_BSY;
         }
         sr
@@ -287,7 +311,12 @@ impl Spi {
 
     /// Read SSPDR, popping from the RX FIFO.
     pub fn read_dr(&mut self) -> u32 {
-        self.rx_fifo.pop_front().unwrap_or(0) as u32
+        self.timeout = None;
+        let word = self.rx_fifo.pop_front().unwrap_or(0);
+        if !self.rx_available() {
+            self.ris_latched &= !INT_RT;
+        }
+        word.into()
     }
 
     /// Write a register.
@@ -302,6 +331,10 @@ impl Spi {
             }
             0x04 => {
                 self.cr1 = value & CR1_MASK;
+                if !self.is_enabled() {
+                    self.timeout = None;
+                    self.slave_tx = None;
+                }
                 None
             }
             0x08 => self.write_dr(value),
@@ -329,7 +362,12 @@ impl Spi {
 
     /// Write a frame to the TX FIFO.
     fn write_dr(&mut self, value: u32) -> Option<u16> {
-        let frame = (value as u16) & self.frame_mask();
+        let frame = (value as u16)
+            & if self.frame_format() == 2 && !self.is_slave() {
+                255
+            } else {
+                self.frame_mask()
+            };
         if self.tx_fifo.len() < FIFO_DEPTH {
             self.tx_fifo.push_back(frame);
             Some(frame)
@@ -339,19 +377,49 @@ impl Spi {
         }
     }
 
-    pub fn check_access(&mut self, off: u32, value: Option<u32>) -> bool {
+    pub fn check_access(&mut self, off: u32, _value: Option<u32>) -> bool {
         if !matches!(
             off,
             0 | 4 | 8 | 12 | 16 | 20 | 24 | 28 | 32 | 36 | 0xfe0..=0xffc
         ) {
             self.unsupported = Some(format!("unsupported: PL022 register {off:#x}"));
-        } else if off == 20 && value.is_some_and(|v| v & INT_RT != 0) {
-            self.unsupported = Some("unsupported: PL022 receive timeout interrupt".into());
         }
         self.unsupported.is_none()
     }
 
+    fn timer(&mut self, now: u64, sys: u64, hz: u64) {
+        if !self.is_enabled() || !self.rx_available() || self.ris_latched & INT_RT != 0 {
+            self.timeout = None;
+            return;
+        }
+        let (cycles, rate) = if self.is_slave() {
+            (32, self.external_hz)
+        } else {
+            (32 * u64::from(self.bit_cycles().unwrap_or(0)), hz)
+        };
+        if cycles == 0 {
+            return;
+        }
+        let t = self.timeout.get_or_insert(Countdown {
+            at: now,
+            remaining: cycles * sys,
+            hz: rate,
+        });
+        t.remaining = t
+            .remaining
+            .saturating_sub(now.saturating_sub(t.at).saturating_mul(t.hz));
+        t.at = now;
+        t.hz = rate;
+        if t.remaining == 0 {
+            self.timeout = None;
+            self.set_rx_timeout();
+        }
+    }
     pub fn due(&self) -> u64 {
+        self.shift_due()
+            .min(self.timeout.as_ref().map_or(u64::MAX, Countdown::due))
+    }
+    fn shift_due(&self) -> u64 {
         if self.unsupported.is_some() {
             return 0;
         }
@@ -363,22 +431,86 @@ impl Spi {
             })
     }
     pub fn next_event(&self, stable: Option<u64>) -> u64 {
-        if let Some(s) = &self.shift
-            && let Some(t) = stable.filter(|t| *t > s.at)
+        if let Some(t) = stable
+            && (self.shift.as_ref().is_some_and(|s| t > s.at)
+                || self.timeout.as_ref().is_some_and(|s| t > s.at))
         {
             return self.due().min(t);
         }
         self.due()
     }
     pub fn tx_msb(&self) -> bool {
-        self.shift
-            .as_ref()
-            .is_some_and(|s| s.word & (1 << (s.bits - 1)) != 0)
+        if let Some(Some(word)) = self.slave_tx {
+            return word & (1 << (self.frame_bits() - 1)) != 0;
+        }
+        let Some(s) = &self.shift else { return false };
+        let bit = match self.frame_format() {
+            1 => s.bits.saturating_sub((s.halves - s.half).div_ceil(2)),
+            2 => s.half / 2,
+            _ => 0,
+        };
+        bit < s.bits && s.word & (1 << (s.bits - 1 - bit)) != 0
+    }
+    pub fn signals(&self) -> (bool, bool, bool) {
+        let active = self.shifting();
+        let Some(s) = &self.shift else {
+            return (
+                self.frame_format() == 0 && self.clock_polarity(),
+                self.frame_format() != 1,
+                self.frame_format() == 0,
+            );
+        };
+        match self.frame_format() {
+            1 => {
+                let left = s.halves - s.half;
+                (
+                    s.half % 2 == 0,
+                    left > 2 * s.bits || (left <= 2 && !self.tx_fifo.is_empty()),
+                    left <= 2 * s.bits,
+                )
+            }
+            2 => (s.half % 2 == 1, false, s.half < 16),
+            _ => (self.clock_polarity() != active, !active, true),
+        }
+    }
+    pub(crate) fn selected(&self) -> bool {
+        self.slave_tx.is_some()
+    }
+    pub(crate) fn slave_driving(&self) -> bool {
+        self.slave_tx.flatten().is_some() && !self.slave_output_disabled()
+    }
+    pub(crate) fn select_slave(&mut self, hz: u64, peri: u64) {
+        if !self.is_slave()
+            || !self.is_enabled()
+            || self.frame_format() == 3
+            || self.frame_bits() < 4
+            || hz == 0
+            || hz.saturating_mul(12) > peri
+        {
+            self.unsupported =
+                Some("unsupported: PL022 slave configuration or SSPCLK < 12 * SSPCLKIN".into());
+            return;
+        }
+        self.external_hz = hz;
+        self.slave_tx = Some(self.tx_fifo.pop_front());
+    }
+    pub(crate) fn finish_slave(&mut self, word: u16) -> Option<u16> {
+        let tx = self.slave_tx.take()?;
+        self.push_rx(
+            word & if self.frame_format() == 2 {
+                255
+            } else {
+                self.frame_mask()
+            },
+        );
+        tx.filter(|_| !self.slave_output_disabled())
     }
     pub fn shifting(&self) -> bool {
         self.shift.is_some()
     }
     pub fn sync(&mut self, now: u64, sys: u64, hz: u64, mut exchange: impl FnMut(u16, u8) -> u16) {
+        self.timer(now, sys, hz);
+        let period = u64::from(self.bit_cycles().unwrap_or(0)) * sys;
         let mut continuous = false;
         let mut credit = 0;
         if let Some(s) = &mut self.shift {
@@ -390,22 +522,25 @@ impl Spi {
                 return;
             }
             credit = elapsed - s.remaining;
+            if s.halves > 0 && s.half + 1 < s.halves {
+                s.half += 1;
+                s.remaining = (period / 2).saturating_sub(credit).max(1);
+                return;
+            }
             let rx = if s.loopback {
                 s.word
             } else {
                 exchange(s.word, s.bits)
             };
             self.shift = None;
-            self.push_rx(rx);
+            self.push_rx(rx & self.frame_mask());
+            self.timer(now, sys, hz);
             continuous = true;
         }
-        if !self.is_enabled() || self.tx_fifo.is_empty() {
+        if !self.is_enabled() || self.is_slave() || self.tx_fifo.is_empty() {
             return;
         }
         let reason = match self.frame_format() {
-            _ if self.is_slave() => Some("slave mode"),
-            1 if !self.is_loopback() => Some("external TI format"),
-            2 => Some("Microwire"),
             3 => Some("reserved format"),
             _ if self.frame_bits() < 4 => Some("invalid DSS"),
             _ if self.cpsr == 0 => Some("invalid CPSDVSR"),
@@ -416,19 +551,37 @@ impl Spi {
             return;
         }
         // RP2040 §§4.4.3.8–13: TI initial sync, Motorola SPH=0 FSS pulse between words.
-        let extra = if self.frame_format() == 1 {
+        let extra = if self.frame_format() == 2 {
+            false
+        } else if self.frame_format() == 1 {
             !continuous
         } else {
             continuous && !self.clock_phase()
         };
         let cycles = self.frame_cycles().unwrap() + u32::from(extra) * self.bit_cycles().unwrap();
+        let micro = self.frame_format() == 2;
+        let halves = if micro {
+            2 * (9 + self.frame_bits() as u8)
+        } else if self.frame_format() == 1 && !self.is_loopback() {
+            2 * (self.frame_bits() as u8 + u8::from(extra))
+        } else {
+            0
+        };
         self.shift = Some(Shift {
-            word: self.tx_fifo.pop_front().unwrap() & self.frame_mask(),
-            bits: self.frame_bits() as u8,
+            half: 0,
+            halves,
+            word: self.tx_fifo.pop_front().unwrap() & if micro { 255 } else { self.frame_mask() },
+            bits: if micro { 8 } else { self.frame_bits() as u8 },
             loopback: self.is_loopback(),
             at: now,
             hz,
-            remaining: (u64::from(cycles) * sys).saturating_sub(credit).max(1),
+            remaining: (if halves > 0 {
+                period / 2
+            } else {
+                u64::from(cycles) * sys
+            })
+            .saturating_sub(credit)
+            .max(1),
         });
     }
 
@@ -498,6 +651,7 @@ impl mimop::state::RestoreState for Spi {
             && self.imsc & !INT_MASK == 0
             && self.shift.as_ref().is_none_or(|s| {
                 (4..=16).contains(&s.bits)
+                    && (s.halves == 0 && s.half == 0 || s.half < s.halves && s.halves <= 50)
                     && s.remaining > 0
                     && s.remaining <= 17 * 254 * 256 * 150_000_000u64
                     && u32::from(s.word) < 1 << s.bits
@@ -575,10 +729,7 @@ mod tests {
             assert_eq!(s.read_dr(), 22);
             assert_eq!(s.due(), u64::MAX);
         }
-        for (cr0, cr1, reason) in [
-            (0x37, 2, "reserved"),
-            (0, 2, "DSS"),
-        ] {
+        for (cr0, cr1, reason) in [(0x37, 2, "reserved"), (0, 2, "DSS")] {
             let mut s = Spi::new();
             s.write(0, cr0);
             s.write(4, cr1);
@@ -904,26 +1055,30 @@ mod irq_enabled_tests {
 
 // RP2040 §4.4.3, SSPIMSC.RTIM and SSPICR.RTIC.
 #[test]
-fn timeout_follows_reads_and_leaves_dma_level(){
-    let mut s=Spi::new();
-    for (off,value) in [(0,7),(4,3),(16,2),(36,1),(8,1),(8,2)]{s.write(off,value);}
-    for t in [0,16,34,79]{s.sync(t,1,1,|_,_|0);}
-    assert_eq!(s.ris()&2,0);
-    s.sync(80,1,1,|_,_|0);
-    assert_eq!(s.ris()&2,2);
-    assert_eq!(s.mis(),0);
-    s.write(20,2);
-    assert_eq!(s.mis(),2);
-    s.write(32,2);
+fn timeout_follows_reads_and_leaves_dma_level() {
+    let mut s = Spi::new();
+    for (off, value) in [(0, 7), (4, 3), (16, 2), (36, 1), (8, 1), (8, 2)] {
+        s.write(off, value);
+    }
+    for t in [0, 16, 34, 79] {
+        s.sync(t, 1, 1, |_, _| 0);
+    }
+    assert_eq!(s.ris() & 2, 0);
+    s.sync(80, 1, 1, |_, _| 0);
+    assert_eq!(s.ris() & 2, 2);
+    assert_eq!(s.mis(), 0);
+    s.write(20, 2);
+    assert_eq!(s.mis(), 2);
+    s.write(32, 2);
     assert!(s.rx_dreq());
-    s.sync(80,1,1,|_,_|0);
-    s.sync(90,1,1,|_,_|0);
+    s.sync(80, 1, 1, |_, _| 0);
+    s.sync(90, 1, 1, |_, _| 0);
     s.read_dr();
-    s.sync(90,1,1,|_,_|0);
-    assert_eq!(s.due(),154);
-    s.sync(154,1,1,|_,_|0);
-    assert_eq!(s.mis(),2);
+    s.sync(90, 1, 1, |_, _| 0);
+    assert_eq!(s.due(), 154);
+    s.sync(154, 1, 1, |_, _| 0);
+    assert_eq!(s.mis(), 2);
     s.read_dr();
-    assert_eq!(s.mis(),0);
+    assert_eq!(s.mis(), 0);
     assert!(!s.rx_dreq());
 }

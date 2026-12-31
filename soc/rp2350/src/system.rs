@@ -1459,18 +1459,22 @@ impl Peripherals {
         self.i2c_bus.set_spi_due(
             self.spi0
                 .next_event(stable)
-                .min(self.spi1.next_event(stable)),
+                .min(self.spi1.next_event(stable))
+                .min(self.spi_bus.due()),
         );
     }
     pub(crate) fn sync_spi(&mut self, now: u64) {
         let hz = self.sysctrl.clk_peri_hz(now).unwrap_or(0);
         let levels = raw_pad_levels(self);
-        for (index, spi) in [&mut self.spi0, &mut self.spi1].into_iter().enumerate() {
-            spi.sync(now, crate::timer::SYS_CLK_HZ, hz, |tx, bits| {
-                self.spi_bus
-                    .exchange(index, &self.io_bank0, levels, tx, bits)
-            });
-        }
+        self.spi_bus.sync(
+            &self.io_bank0,
+            levels,
+            &mut self.spi0,
+            &mut self.spi1,
+            now,
+            crate::timer::SYS_CLK_HZ,
+            hz,
+        );
         self.refresh_spi_due();
     }
     fn i2c_pins(&self) -> u64 {

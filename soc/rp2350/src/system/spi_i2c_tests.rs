@@ -513,27 +513,35 @@ fn spi_clock_change_and_reset_during_shift() {
 // RP2040 §§4.4.3.8–14, SSPIMSC.RTIM. Split inside the first word.
 #[test]
 fn serial_deadlines_survive_snapshot_and_random_windows() {
-    let mut seed=42u32;
-    for format in [0,1,2] {
-        let mut reference=parked_system();
-        let p=&mut reference.periph;
-        p.spi0.write(0,7 | format<<4);
-        p.spi0.write(4,2);
-        p.spi0.write(20,2);
-        p.spi0.write(8,42);
-        p.spi0.write(8,43);
+    use mimop::state::SaveState;
+    let mut seed = 42u32;
+    for format in [0, 1, 2] {
+        let mut reference = parked_system();
+        let p = &mut reference.periph;
+        p.spi0.write(0, 7 | format << 4);
+        p.spi0.write(4, 2);
+        p.spi0.write(20, 2);
+        p.spi0.write(8, 42);
+        p.spi0.write(8, 43);
         p.sync_spi(0);
-        for _ in 0..5 {reference.step_one();}
-        let mut fast=parked_system();
-        fast.restore_state(&reference.save_state().unwrap()).unwrap();
-        while reference.current_tick().0<200 {
-            seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            for _ in 0..1+seed%27 {assert!(reference.step_one());}
-            fast.run_until(reference.current_tick());
-            assert_eq!(reference.current_tick(),fast.current_tick());
-            for off in [8,12,24,28] {assert_eq!(reference.periph.spi0.read(off),fast.periph.spi0.read(off));}
-            assert_eq!(reference.nvic0.pending_word(0),fast.nvic0.pending_word(0));
+        for _ in 0..5 {
+            reference.step_one();
         }
-        assert_eq!(reference.periph.spi0.mis(),2);
+        let mut fast = parked_system();
+        fast.restore_state(&reference.save_state().unwrap())
+            .unwrap();
+        while reference.current_tick().0 < 200 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for _ in 0..1 + seed % 27 {
+                assert!(reference.step_one());
+            }
+            fast.run_until(reference.current_tick());
+            assert_eq!(reference.current_tick(), fast.current_tick());
+            for off in [8, 12, 24, 28] {
+                assert_eq!(reference.periph.spi0.read(off), fast.periph.spi0.read(off));
+            }
+            assert_eq!(reference.nvic0.pending_word(0), fast.nvic0.pending_word(0));
+        }
+        assert_eq!(reference.periph.spi0.mis(), 2);
     }
 }

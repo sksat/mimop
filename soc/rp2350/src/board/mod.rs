@@ -306,6 +306,20 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
             .map_err(mimop::board_io::InputError::InvalidArgument)
     }
 
+    fn spi_transfer(
+        &mut self,
+        x: mimop::board_io::SpiTransfer,
+    ) -> Result<(), mimop::board_io::InputError> {
+        let p = &mut self.system.periph;
+        p.spi_bus.input(self.system.current_tick.0, x)?;
+        p.mark_apb_active();
+        p.refresh_spi_due();
+        Ok(())
+    }
+    fn take_spi_result(&mut self) -> Option<mimop::board_io::SpiResult> {
+        self.system.periph.spi_bus.result()
+    }
+
     fn i2c_transfer(
         &mut self,
         x: mimop::board_io::I2cTransfer,

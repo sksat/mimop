@@ -50,7 +50,13 @@ impl Peripherals {
                     return Some(0);
                 }
                 Some(if offset == SPI_DR_OFFSET {
-                    spi.read_dr()
+                    let value = spi.read_dr();
+                    if spi.rx_available() {
+                        self.sync_spi(tick.0)
+                    } else {
+                        self.refresh_spi_due()
+                    }
+                    value
                 } else {
                     spi.read(offset)
                 })
@@ -97,7 +103,7 @@ impl Peripherals {
                     return true;
                 }
                 spi.write(offset, effective);
-                if !spi.shifting() {
+                if offset != SPI_DR_OFFSET || !spi.shifting() {
                     self.sync_spi(tick.0);
                     self.apb_pads_dirty = true;
                 }
