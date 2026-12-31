@@ -56,14 +56,7 @@ jobs:
           "$RUNNER_TEMP/zephyr-venv/bin/pip" install -r scripts/zephyr-requirements.txt
           echo "MIMOP_ZEPHYR_SDK=$HOME/.cache/mimop/zephyr-sdk-1.0.1" >> "$GITHUB_ENV"
           echo "MIMOP_ZEPHYR_PYTHON=$RUNNER_TEMP/zephyr-venv/bin/python" >> "$GITHUB_ENV"
-      - name: Read rust-toolchain.toml
-        id: rust-toolchain
-        run: |
-          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
-        with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: zephyr

@@ -16,21 +16,14 @@ jobs:
       - uses: ./.github/actions/free-disk
       - name: Fetch the Hubris submodule
         run: git submodule update --init --depth 1 third_party/hubris
-      - name: Read rust-toolchain.toml
-        id: rust-toolchain
-        run: |
-          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
-        with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: e2e-hubris
-      - uses: ./.github/actions/rust-tree-toolchain
+      - uses: ./.github/actions/rust
         with:
           tree: third_party/hubris
-          args: --target thumbv7em-none-eabihf
+          targets: thumbv7em-none-eabihf
       - name: Fingerprint the Hubris gitlink
         id: pins
         run: echo "hubris=$(git rev-parse HEAD:third_party/hubris)" >> "$GITHUB_OUTPUT"

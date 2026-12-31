@@ -19,25 +19,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Fetch Tock submodules
         run: git submodule update --init --depth 1 third_party/tock third_party/libtock-rs
-      - name: Read rust-toolchain.toml
-        id: rust-toolchain
-        run: |
-          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
-          echo "channel=$channel" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
-        with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - uses: ./.github/actions/rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: e2e-tock
-      - uses: ./.github/actions/rust-tree-toolchain
+      - uses: ./.github/actions/rust
         with:
           tree: third_party/tock
-          args: --component llvm-tools,rust-src --target thumbv6m-none-eabi,thumbv7em-none-eabi,thumbv8m.main-none-eabi
-      - uses: ./.github/actions/rust-tree-toolchain
+          components: llvm-tools rust-src
+          targets: thumbv6m-none-eabi thumbv7em-none-eabi thumbv8m.main-none-eabi
+      - uses: ./.github/actions/rust
         with:
           tree: third_party/libtock-rs
-          args: --target thumbv6m-none-eabi,thumbv7em-none-eabi,thumbv8m.main-none-eabi
+          targets: thumbv6m-none-eabi thumbv7em-none-eabi thumbv8m.main-none-eabi
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: elf2tab
         with:
