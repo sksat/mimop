@@ -160,9 +160,13 @@ impl Timer8 {
         }
     }
 
+    pub(crate) fn held(&self) -> bool {
+        self.gtccr & 2 != 0
+    }
     pub fn tick(&mut self) -> bool {
         self.advance(1)
     }
+    #[inline(always)]
     pub fn advance(&mut self, n: u64) -> bool {
         if self.asynchronous() {
             return self.advance_async(n);
@@ -189,6 +193,30 @@ impl Timer8 {
         }
     }
     fn count(&mut self, n: u64) {
+        // Most interrupt-only CTC spans fit before the second clear.
+        if self.tccra == 2
+            && self.tccrb & 8 == 0
+            && !self.wave.inhibit
+            && self.tcnt <= self.ocra
+            && self.ocra != u8::MAX
+        {
+            let end = u64::from(self.tcnt) + n;
+            let period = u64::from(self.ocra) + 1;
+            if end < 2 * period {
+                if self.ocrb <= self.ocra
+                    && end > u64::from(self.ocrb) + if self.ocrb < self.tcnt { period } else { 0 }
+                {
+                    self.tifr |= 4;
+                }
+                self.tcnt = if end >= period {
+                    self.tifr |= 2;
+                    (end - period) as u8
+                } else {
+                    end as u8
+                };
+                return;
+            }
+        }
         self.tcnt = self.wave.advance(
             self.mode(),
             u8::MAX as u16,
@@ -435,6 +463,7 @@ impl Timer16 {
     pub fn tick(&mut self) -> bool {
         self.advance(1)
     }
+    #[inline(always)]
     pub fn advance(&mut self, n: u64) -> bool {
         if self.wave.held {
             return false;
@@ -458,6 +487,30 @@ impl Timer16 {
         }
     }
     fn count(&mut self, n: u64) {
+        // Most interrupt-only CTC spans fit before the second clear.
+        if self.tccra == 0
+            && self.tccrb & 24 == 8
+            && !self.wave.inhibit
+            && self.tcnt <= self.ocra
+            && self.ocra != u16::MAX
+        {
+            let end = u64::from(self.tcnt) + n;
+            let period = u64::from(self.ocra) + 1;
+            if end < 2 * period {
+                if self.ocrb <= self.ocra
+                    && end > u64::from(self.ocrb) + if self.ocrb < self.tcnt { period } else { 0 }
+                {
+                    self.tifr |= 4;
+                }
+                self.tcnt = if end >= period {
+                    self.tifr |= 2;
+                    (end - period) as u16
+                } else {
+                    end as u16
+                };
+                return;
+            }
+        }
         self.tcnt = self.wave.advance(
             self.mode(),
             u16::MAX,
@@ -605,7 +658,7 @@ impl Timer16 {
             }
             0x88 => {
                 self.wave.buffer(self.mode(), self.ocr());
-                self.ocra = (self.temp as u16) << 8 | value as u16;
+                self.ocra = self.mode().mask_ocr(u16::from_be_bytes([self.temp, value]));
                 true
             }
             0x89 => {
@@ -614,7 +667,7 @@ impl Timer16 {
             }
             0x8A => {
                 self.wave.buffer(self.mode(), self.ocr());
-                self.ocrb = (self.temp as u16) << 8 | value as u16;
+                self.ocrb = self.mode().mask_ocr(u16::from_be_bytes([self.temp, value]));
                 true
             }
             0x8B => {

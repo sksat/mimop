@@ -23,6 +23,12 @@ impl Mode {
     fn icr(self) -> bool {
         matches!(self.0, 8 | 10 | 12 | 14)
     }
+    pub fn mask_ocr(self, v: u16) -> u16 {
+        match self.0 {
+            1..=3 | 5..=7 => v & self.top(u16::MAX, 0, 0),
+            _ => v,
+        }
+    }
     fn top(self, max: u16, a: u16, icr: u16) -> u16 {
         match self.0 {
             1 | 5 => 255,
@@ -70,6 +76,9 @@ impl Wave {
         self.samples & 7 != if level { 7 } else { 0 }
     }
     pub fn sample(&mut self, level: bool, cs: u8) -> bool {
+        if self.samples & 1 != u8::from(level) && matches!(self.samples & 3, 1 | 2) {
+            eprintln!("warning: T0/T1 half-period must exceed one I/O cycle");
+        }
         self.samples = (self.samples << 1 | u8::from(level)) & 15;
         let pair = self.samples >> 2;
         !self.held && ((cs == 7 && pair == 1) || (cs == 6 && pair == 2))
@@ -119,7 +128,7 @@ impl Wave {
                 d = d.min(limit - c + 2 + v);
             }
         }
-        if self.inhibit || m.pwm() && c == 0 {
+        if self.inhibit || m.pwm() && c == 0 || m.dual() && c == top as u64 {
             1
         } else {
             d
@@ -140,6 +149,19 @@ impl Wave {
             self.down = false;
         }
         while n != 0 {
+            // At BOTTOM two complete periods reproduce the OC latch even
+            // for toggle mode. Keep one pair to establish sticky flags.
+            if n > 8 && c == 0 && !self.inhibit && self.active.is_none() && !self.down {
+                let top = u64::from(m.top(max, ocr[0], icr));
+                let pair = if m.dual() && top != 0 {
+                    4 * top
+                } else {
+                    2 * (top + 1)
+                };
+                if n >= 2 * pair {
+                    n = pair + n % pair;
+                }
+            }
             if n > 1 {
                 let skip = n.min(self.distance(m, max, c, ocr, icr, 39) - 1);
                 c = if self.down {
@@ -164,8 +186,11 @@ impl Wave {
             let allow = !std::mem::take(&mut self.inhibit);
             let hit = c == top && (allow || !matches!(m.0, 4 | 9 | 11 | 15));
             let wrap = !self.down && (hit || c == max);
-            if hit && !dual && m.icr() {
+            if hit && m.icr() {
                 *flags |= 32;
+            }
+            if dual && hit && !at_bottom {
+                self.active = None;
             }
             let connected = m.connected(com);
             for (i, v) in ab.into_iter().enumerate() {
@@ -185,6 +210,10 @@ impl Wave {
                     if wrap || matched {
                         self.action(i as u8, code, wrap);
                     }
+                } else if hit && !at_bottom {
+                    // Re-establish the up-counting level if the previous
+                    // duty was 100% or a counter write skipped the match.
+                    self.action(i as u8, code, ocr[i] >= m.top(max, ocr[0], icr));
                 } else if matched || c == 0 && v != 0 {
                     self.action(i as u8, code, v != 0 && (self.down || v >= top || c == 0));
                 }
@@ -208,12 +237,6 @@ impl Wave {
                     self.down = false;
                 }
                 if c == top && !self.down {
-                    if m.icr() {
-                        *flags |= 32;
-                    }
-                    if !at_bottom {
-                        self.active = None;
-                    }
                     self.down = c != 0;
                 }
             } else {

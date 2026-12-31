@@ -485,6 +485,19 @@ impl Atmega328pSystem {
 
         let i_flag_before = self.cpu.flag(crate::cpu::state::SREG_I);
 
+        // PINx bit strobes need no read or peripheral mirror, even when an OC
+        // override hides the PORT latch that the instruction toggles.
+        if let DecodedInsn::Sbi {
+            a: a @ (3 | 6 | 9),
+            b,
+        } = insn
+        {
+            self.current_tick.0 += 2;
+            self.advance_peripherals(2);
+            self.gpio.io_write(32 + u32::from(a), 1 << b);
+            self.finish_step(i_flag_before);
+            return (!self.halted).then_some(self.current_tick);
+        }
         // Sync CPU registers → bus register shadow, and peripheral state → I/O regs
         if !fast {
             self.bus.reg_shadow = self.cpu.r;
@@ -1157,9 +1170,18 @@ impl Atmega328pSystem {
             self.advance_gated(n, Clocks::active(self.power.prr));
             return;
         }
-        self.timer0.advance(n);
-        self.timer1.advance(n);
-        self.timer2.advance(n);
+        if (self.timer0.tccrb | self.timer1.tccrb | self.timer2.tccrb) & 7 == 0
+            && !self.timer0.wave.held
+            && !self.timer2.held()
+        {
+            self.timer0.prescaler_count = (self.timer0.prescaler_count + n as u32) & 1023;
+            self.timer1.prescaler_count = (self.timer1.prescaler_count + n as u32) & 1023;
+            self.timer2.prescaler_count = (self.timer2.prescaler_count + n as u32) & 1023;
+        } else {
+            self.timer0.advance(n);
+            self.timer1.advance(n);
+            self.timer2.advance(n);
+        }
         if !self.adc.tick_idle() {
             self.adc.advance(n);
         }
@@ -1167,11 +1189,19 @@ impl Atmega328pSystem {
             let adc_mv = self.adc.selected_channel_mv();
             self.ac.advance(n, self.adc.acme(), self.adc.aden(), adc_mv);
         }
-        self.spi.advance(n);
-        self.twi.advance(n, self.twi_bus.as_mut());
+        if !self.spi.tick_idle() {
+            self.spi.advance(n);
+        }
+        if !self.twi.tick_idle() {
+            self.twi.advance(n, self.twi_bus.as_mut());
+        }
         self.eeprom.advance(n);
-        self.usart0.advance(n);
-        self.wdt.advance(n);
+        if !self.usart0.tick_idle() {
+            self.usart0.advance(n);
+        }
+        if !self.wdt.tick_idle() {
+            self.wdt.advance(n);
+        }
         self.flash_controller
             .advance(self.current_tick.0, &mut self.flash);
     }

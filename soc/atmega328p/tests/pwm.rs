@@ -196,3 +196,94 @@ fn firmware_edges() {
         }
     }
 }
+
+// §§15.7, 16.9 and 18.7. OCR writes remain readable while the comparator
+// finishes the active slope. The extreme phase duties have no pulses.
+#[test]
+fn update_points_and_extremes() {
+    let mut s = system();
+    s.timer0.tccra = 0xb3;
+    s.timer0.tccrb = 1;
+    s.timer0.ocra = 0;
+    s.timer0.ocrb = 255;
+    s.gpio.portd.ddr = 96;
+    s.run_until(Tick(256));
+    assert_eq!(s.gpio.portd.read_pin(), 64);
+    s.step_one();
+    assert_eq!(s.gpio.portd.read_pin(), 0);
+    s.timer0.io_write(Timer0, 0x47, 8);
+    assert_eq!(s.timer0.io_read(Timer0, 0x47), Some(8));
+    s.timer0.tifr = 0;
+    s.run_until(Tick(511));
+    assert_eq!(s.timer0.tifr & 2, 0);
+    s.run_until(Tick(520));
+    assert_eq!(s.gpio.portd.read_pin(), 64);
+    s.step_one();
+    assert_eq!(s.gpio.portd.read_pin(), 0);
+
+    let mut s = system();
+    s.gpio.portb.ddr = 6;
+    s.timer1.tccra = 0xa1;
+    s.timer1.tccrb = 1;
+    s.timer1.ocrb = 255;
+    s.run_until(Tick(510));
+    for _ in 0..510 {
+        s.step_one();
+        assert_eq!(s.gpio.portb.read_pin(), 4);
+    }
+    s.timer1.io_write(0x89, 255);
+    s.timer1.io_write(0x88, 12);
+    assert_eq!(s.timer1.ocra, 12);
+    s.run_until(Tick(1276));
+    assert_eq!(s.gpio.portb.read_pin(), 4);
+    s.run_until(Tick(1519));
+    assert_eq!(s.gpio.portb.read_pin(), 6);
+}
+
+// §17. TSM releases both synchronous dividers on the same cycle.
+#[test]
+fn shared_prescaler_and_external_falling() {
+    let mut s = system();
+    s.cpu.r[16] = 129;
+    s.load_flash(0, &0xbd03u16.to_le_bytes());
+    s.load_flash(20, &0xbd13u16.to_le_bytes());
+    s.timer0.tccrb = 2;
+    s.timer1.tccrb = 2;
+    s.run_until(Tick(10));
+    assert_eq!(s.timer2.io_read(Timer2, 0x43), Some(129));
+    s.run_until(Tick(18));
+    assert_eq!((s.timer0.tcnt, s.timer1.tcnt), (0, 0));
+    s.step_one();
+    assert_eq!((s.timer0.tcnt, s.timer1.tcnt), (1, 1));
+    s.timer0.tccrb = 6;
+    s.timer1.tccrb = 6;
+    s.gpio.portd.set_pin_input(48);
+    s.run_until(Tick(24));
+    s.gpio.portd.set_pin_input(0);
+    s.run_until(Tick(26));
+    assert_eq!((s.timer0.tcnt, s.timer1.tcnt), (1, 1));
+    s.step_one();
+    assert_eq!((s.timer0.tcnt, s.timer1.tcnt), (2, 2));
+}
+
+// §18.9. The pin belongs to the timer domain, independently of flag delivery.
+#[test]
+fn asynchronous_oc_and_pin_interrupt() {
+    let mut s = system();
+    s.gpio.portb.ddr = 8;
+    s.extint.io_write(0x6b, 8);
+    s.timer2.connect_external_clock(1_000_000).unwrap();
+    for (a, v) in [(0xb6, 64), (0xb6, 96), (0xb0, 0x42), (0xb1, 1), (0xb3, 3)] {
+        s.timer2.io_write(Timer2, a, v);
+    }
+    s.run_until(Tick(95));
+    assert_eq!(s.gpio.portb.read_pin(), 0);
+    s.step_one();
+    assert_eq!(s.gpio.portb.read_pin(), 8);
+    assert_ne!(s.extint.io_read_raw(0x3b).unwrap() & 1, 0);
+    assert_eq!(s.timer2.tifr & 2, 0);
+    s.run_until(Tick(115));
+    assert_eq!(s.timer2.tifr & 2, 2);
+    s.run_until(Tick(160));
+    assert_eq!(s.gpio.portb.read_pin(), 0);
+}
