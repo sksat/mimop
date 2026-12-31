@@ -225,6 +225,8 @@ software NSS or the master's hardware NSS output.
 board.soc_mut().bus_mut().wire_spi((1, [5, 7, 6]), (2, [29, 31, 30]))?;
 ```
 
+For I2C, see [I2C targets](#i2c-targets) for pin order and bus numbers.
+
 To connect both ports of one RP chip in Rust, use the following pin order.
 Select the corresponding GPIO functions in firmware. Each TX connects to
 the other RX, and each RTS connects to the other CTS. SPI shares SCK and FSS.
@@ -265,7 +267,7 @@ the set of pairs. Use one master per bus. Driving the TWIM SCL pin low also paus
 
 ## I2C targets
 
-On the UNO, Pico, Pico 2, both XIAO RP boards, nRF52840 DK and XIAO nRF52840, an external master can talk to
+On every board except the XIAO CH32X035, an external master can talk to
 firmware that acts as an I2C target. This [input file](testing.md#timed-input) writes
 register number 3 to address 0x17 on I2C0, then reads two bytes at 100 kHz:
 
@@ -286,6 +288,27 @@ firmware prepares data.
 On both nRF52840 boards, use bus 0 or 1 for TWIS0 or TWIS1. Either enabled
 address can match. PREPARERX or PREPARETX supplies the buffer. If firmware
 suspends the target, it must also issue RESUME.
+
+Host transfers use 7-bit addresses. On RP and STM32 boards, address 0 sends
+a general call write to targets that enable it. Rust components can opt in
+with `I2cTarget::accepts_general_call` and hold SCL low by returning extra
+peripheral clock cycles from `I2cTarget::stretch_cycles`.
+
+On STM32 boards, use bus 1 for I2C1, 2 for I2C2 and so on. For example,
+use `s.i2c({ bus: 1, address: 0x17, write: [3], read: 2, restart: true, hz: 100000 })`
+in a TypeScript scenario. Submit one request at a time per bus.
+For SMBus, drive the alert input with `bus.set_i2c_smba(id, low)` and
+sample the device's output with `bus.i2c_smba_low(id)`. These use the
+SoC's `I2cId` and bypass GPIO routing.
+
+To use a firmware master, including for 10-bit addresses, wire one pair
+of STM32 controllers. Each tuple gives the controller number and the
+SCL and SDA pins as port × 16 + pin. This F411 example connects PB6 to
+PB10 and PB7 to PB9. Select AF4 on PB6, PB7 and PB10 and AF9 on PB9.
+
+```rust,ignore
+board.soc_mut().bus_mut().wire_i2c((1, [22, 23]), (2, [26, 25]))?;
+```
 
 The UNO accepts bus 0. Use address 8 for the Arduino Wire slave examples.
 Address 0 sends a general call write when the firmware enables TWGCE.

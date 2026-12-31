@@ -43,9 +43,9 @@ sleep modes also stop clocks or power:
 | RP2350 | [DORMANT, POWMAN P0 and P1](#deep-sleep-on-the-rp2040-and-rp2350) | Pins, AON timer | `SLEEP_EN` clock gates |
 | STM32 F103 | Stop, Standby | EXTI pins and RTC. Standby: PA0, RTC alarm | Stop during SPI, I2C or USB transfers |
 | STM32 F411 / F446 | Stop, Standby | EXTI pins and RTC. Standby: PA0 (also PC13 on the F446), RTC | Stop during SPI, I2C or USB transfers |
-| STM32 G071 | Stop 0 and 1, Standby, Shutdown | EXTI pins, RTC, UART. Standby: PA0, PC13, PA2, PC5, PB5, RTC | Stop during SPI or I2C transfers, wake-up by I2C or UART address, `SLEEPONEXIT` |
-| STM32 L476 | Stop 0, 1 and 2, Standby, Shutdown | EXTI pins, RTC, UART. Standby: PA0, PC13, PA2, PC5, RTC | Wake-up by I2C or UART address, Stop 2 from low-power Run |
-| STM32 H743 / H753 | Stop, Standby | EXTI pins, RTC, UART. Standby: `WKUP` pins, RTC | Domains in different power modes |
+| STM32 G071 | Stop 0 and 1, Standby, Shutdown | EXTI pins, RTC, UART, I2C1 address. Standby: PA0, PC13, PA2, PC5, PB5, RTC | Stop during SPI or I2C transfers, wake-up by UART address, `SLEEPONEXIT` |
+| STM32 L476 | Stop 0, 1 and 2, Standby, Shutdown | EXTI pins, RTC, UART, I2C address (only I2C3 in Stop 2). Standby: PA0, PC13, PA2, PC5, RTC | Wake-up by UART address, Stop 2 from low-power Run |
+| STM32 H743 / H753 | Stop, Standby | EXTI pins, RTC, UART, I2C address. Standby: `WKUP` pins, RTC | Domains in different power modes |
 
 On the STM32, the firmware goes on after Stop and restarts after Standby or Shutdown.
 The oscillators start without a delay. The emulator halts with a message when the firmware
@@ -322,14 +322,24 @@ reports a broken operating condition.
 | SPI hardware CRC | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | I2S | ❌ | · | ❌ | · | ❌ |
 | **I2C**: 7-bit master, DMA, interrupts | ✅ | ✅ | ✅ | ✅ | ✅ |
-| I2C slave, 10-bit addresses | ❌ | ❌ | ❌ | ❌ | ❌ |
-| I2C SMBus, PEC | ❌ | ❌ | ❌ | ❌ | ❌ |
+| I2C slave, 10-bit addresses, general call, arbitration | ✅ | ✅ | ✅ | ✅ | ✅ |
+| I2C SMBus, PEC | ✅ | ✅ | ✅ | ✅ | ✅ |
+| I2C address wake-up from Stop | ✅ | · | · | ✅ | ✅ |
 | **USB device**: full speed, CPU transfers | · | ✅ | ✅ | ✅ | ✅ |
 | USB isochronous transfers, remote wakeup | · | ❌ | ❌ | ❌ | ❌ |
 | USB DMA, high speed | · | · | · / ❌ | · | ❌ |
 | USB host | · | · | ❌ | ❌ | ❌ |
 | CAN | · | ❌ | · / ❌ | ❌ | ❌ |
 | Ethernet | · | · | · | · | ✅ |
+
+[STM32 I2C targets](connecting.md#i2c-targets) support clock stretching,
+interrupts and DMA. G071 I2C2 lacks SMBus and address wake-up (· for both).
+For wake-up, enable address interrupts and WUPEN with the digital filter
+disabled. Select HSI16 on G071 and L476, or HSI or CSI on H7.
+The model compares transmitted bits in wire order and reports arbitration
+at transfer boundaries. It models SCL holds and bus idle time for SMBus
+timeouts. It does not simulate analog filtering, glitches or individual
+SCL edges.
 
 [STM32 SPI wiring](connecting.md#rp-and-stm32-serial-wiring) supports an
 external master and one pair of controllers per chip. SPI operates at frame

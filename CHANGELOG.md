@@ -22,8 +22,10 @@ All crates in the workspace share one version and are released together.
   I2C: 10-bit addresses, general calls, START bytes, several masters on one bus, and
   clock stretching by targets written in Rust.
 - STM32: SPI slave mode, half-duplex, receive-only and transmit-only modes, and the
-  hardware CRC. The H743 and H753 also send their underrun patterns. Saved states have a
-  new format.
+  hardware CRC. The H743 and H753 also send their underrun patterns.
+  I2C adds slave mode, 10-bit addresses, arbitration, general calls, SMBus and PEC.
+  Scenarios can drive a slave with `s.i2c()`. G0, L4 and H7 support wake-up on an
+  I2C address match. Saved states have a new format.
 - STM32H743 and H753: the software lock of the DWT (`DWT_LAR`, `DWT_LSR`).
 
 ## [0.1.0] - 2026-12-31
