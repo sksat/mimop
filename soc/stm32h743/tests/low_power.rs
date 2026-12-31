@@ -733,3 +733,29 @@ fn halted_timer_irq_enters_on_first_step() {
     s.single_step(0);
     assert_eq!(s.cpu().pc(), 0x0800_0200);
 }
+
+// RM0433 §43, LPTIM kernel clocks and wake-up from Stop.
+#[test]
+fn lptim1_lsi_wakes_stop() {
+    let mut s = program(&[0xbf30, 0x2001, 0xe7fe]);
+    s.cpu_mut().primask = true;
+    let t = 0x40002400;
+    for (a, v) in [
+        (R + 0xe8, 1 << 9),
+        (R + 0x74, 1),
+        (R + 0x54, 4 << 28),
+        (t + 8, 2),
+        (t + 16, 1),
+        (t + 24, 10),
+        (t + 16, 5),
+        (NVIC_ISER0 + 8, 1 << 29),
+        (SCR, 4),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(100));
+    assert!(s.is_sleeping(), "{:?}", s.halt_reason());
+    s.run_until(Tick(50000));
+    assert!(!s.is_sleeping(), "{:?}", s.halt_reason());
+    assert_eq!(s.cpu_read32(t).unwrap() & 2, 2);
+}

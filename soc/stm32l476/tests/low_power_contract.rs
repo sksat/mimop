@@ -506,3 +506,27 @@ fn stop_wakes_only_on_matching_i2c_address() {
         assert_eq!(s.is_sleeping(), addr != 40, "{:?}", s.halt_reason());
     }
 }
+
+// RM0351 §34.4.3. The LPTIM kernel can continue on LSI during Stop.
+#[test]
+fn lptim1_lsi_wakes_stop() {
+    let mut s = deep(0xbf30, 1);
+    let t = LPTIM1_BASE;
+    for (a, v) in [
+        (RCC_BASE + 0x58, 1 << 31 | 1 << 28),
+        (RCC_BASE + 0x94, 6 << 8 | 1),
+        (RCC_BASE + 0x88, 1 << 18),
+        (t + 8, 2),
+        (t + 16, 1),
+        (t + 24, 10),
+        (t + 16, 5),
+        (0xe000e108, 2),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(100));
+    assert!(s.is_sleeping(), "{:?}", s.halt_reason());
+    s.run_until(Tick(4000));
+    assert!(!s.is_sleeping(), "{:?}", s.halt_reason());
+    assert_eq!(s.cpu_read32(t).unwrap() & 2, 2);
+}
