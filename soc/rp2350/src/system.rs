@@ -70,6 +70,7 @@ mod apb;
 pub mod debug;
 mod direct_flash;
 mod dma_master;
+mod power;
 #[path = "system/reset.rs"]
 mod reset;
 mod usb;
@@ -1284,6 +1285,8 @@ pub struct Peripherals {
     // sampling every tick, otherwise sleep until a link event or forced IRQ.
     #[serde(skip)]
     irq_poll: u64,
+    #[serde(skip)]
+    window_due: u64,
     /// A PWM or SPI register write changed pad levels since the last APB settle.
     /// Kept here rather than in `DmaStepOutcome` so DMA memory transfers do
     /// not carry the hint (a third outcome flag cost ~4 insn per transfer).
@@ -1341,6 +1344,7 @@ impl mimop::state::RestoreState for Peripherals {
         let Self {
             apb_active: _,
             irq_poll: _,
+            window_due: _,
             apb_pads_dirty: _,
             pio_config: _,
             quiet_pwm: _,
@@ -1384,6 +1388,7 @@ impl mimop::state::RestoreState for Peripherals {
         let Self {
             apb_active: _,
             irq_poll: _,
+            window_due: _,
             apb_pads_dirty: _,
             pio_config: _,
             quiet_pwm,
@@ -2838,6 +2843,10 @@ impl Rp2350System {
             .external(mask & ((1 << 48) - 1), levels);
         let levels = self.periph.io_bank0.pads.floating(previous);
         self.periph.sio.set_host_input(levels);
+        let p = &mut self.periph.sysctrl.rom.powman;
+        p.advance(self.current_tick.0);
+        p.sample(levels);
+        self.periph.refresh_irq_poll();
         self.resolved_gpio.set_input(levels as u32);
         self.resolved_gpio_hi.set_input((levels >> 32) as u32);
         if self.periph.io_bank0.irq_enabled() {
@@ -2895,6 +2904,7 @@ impl Rp2350System {
             periph: Peripherals {
                 apb_active: false,
                 irq_poll: u64::MAX,
+                window_due: u64::MAX,
                 apb_pads_dirty: false,
                 sysctrl: periph_sysctrl,
                 qmi: Some(crate::qmi::Qmi::with_capacity(RP2350_MEMORY_MAP.xip_size)),
@@ -3923,6 +3933,18 @@ impl Rp2350System {
 
     #[inline(never)]
     fn settle_peripheral_irqs(&mut self) {
+        let p = &mut self.periph.sysctrl.rom.powman;
+        if p.due() <= self.current_tick.0 {
+            p.advance(self.current_tick.0);
+            let irq = p.read(0xec);
+            if irq & 13 != 0 {
+                self.pend_level_irq(44);
+            }
+            if irq & 2 != 0 {
+                self.pend_level_irq(45);
+            }
+            self.periph.refresh_irq_poll();
+        }
         self.settle_usb();
         if self.periph.i2c_bus.due() <= self.current_tick.0 {
             self.periph.sync_spi(self.current_tick.0);
@@ -6493,7 +6515,7 @@ impl Rp2350System {
         }
         let mut due = limit
             .0
-            .min(self.periph.sysctrl.usb.due)
+            .min(self.periph.window_due)
             .min(self.periph.i2c_bus.due());
         if self.periph.apb_active {
             // An APB write can leave the pads stale until the first full
@@ -16179,6 +16201,7 @@ impl Rp2350System {
         } = self;
         let Peripherals {
             irq_poll: _,
+            window_due: _,
             pio_config: _,
             apb_active,
             apb_pads_dirty,

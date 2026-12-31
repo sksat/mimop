@@ -371,6 +371,9 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             sha.write_at(now, off, kind.apply(sha.read(off), value));
         } else {
             periph.sysctrl.rom.write(addr, value, kind);
+            if addr & !0xfff == 0x40100000 {
+                periph.refresh_irq_poll();
+            }
         }
         if addr == 0x400e8010 && periph.sysctrl.rom.rosc.read(16) == 0x636f6d61 {
             periph.sysctrl.xosc.power = mimop_rp_common::Dormant::Rosc;

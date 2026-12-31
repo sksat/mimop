@@ -15,6 +15,7 @@ impl Peripherals {
     }
     pub(crate) fn refresh_irq_poll(&mut self) {
         let s = &self.sysctrl;
+        self.window_due = s.usb.due.min(s.rom.powman.due());
         self.irq_poll = if self.apb_active
             || s.usb.irq
             || self.io_bank0.irq_enabled()
@@ -22,7 +23,7 @@ impl Peripherals {
         {
             0
         } else {
-            s.usb.due
+            self.window_due
         };
     }
 }

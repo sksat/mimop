@@ -61,6 +61,43 @@ impl Default for Powman {
     }
 }
 impl Powman {
+    pub(crate) fn sample(&mut self, pins: u64) {
+        let pin = [12, 20, 14, 22][(self.config[19] & 3) as usize];
+        if self.timer & 2 != 0 && pins & !self.pins & (1 << pin) != 0 {
+            if self.source == Source::Gpio {
+                self.increment(1);
+            } else if self.timer & 0x2000 != 0 {
+                self.increment(1000 - self.ms % 1000);
+                self.phase = 0;
+            }
+        }
+        for w in &mut self.pwrup {
+            let input = 1u64 << (*w & 63);
+            let high = pins & input != 0;
+            let active = high == (*w & 128 != 0);
+            let edge = *w & 256 != 0;
+            let status =
+                active && (!edge || (pins ^ self.pins) & input != 0) || edge && *w & 512 != 0;
+            *w = (*w & 511) | ((high as u32) << 10) | ((status as u32) << 9);
+        }
+        self.pins = pins;
+    }
+    pub(crate) fn wake(&self) -> u32 {
+        let mut bits = if self.timer & 0x70 == 0x70 { 64 } else { 0 };
+        for (i, w) in self.pwrup.iter().enumerate() {
+            if w & 0x240 == 0x240 {
+                bits |= 2 << i;
+            }
+        }
+        bits
+    }
+    pub(crate) fn due(&self) -> u64 {
+        if self.read(0xec) != 0 {
+            0
+        } else {
+            self.deadline()
+        }
+    }
     pub(super) fn image_handoff(&mut self) {
         self.bootdis = 1;
         self.state = 0;
@@ -137,6 +174,7 @@ impl Powman {
                     }
             }
             0x8c..=0x98 => self.pwrup[i - 35],
+            0x9c => self.wake(),
             0xa0 => self.last,
             0xa4 => self.debug,
             0xa8 => self.bootdis,
@@ -216,6 +254,10 @@ impl Powman {
                     self.timer |= 64;
                 }
             }
+            0x8c..=0x98 => {
+                self.pwrup[i - 35] = v & 511 | self.pwrup[i - 35] & 512 & !data;
+                self.sample(self.pins);
+            }
             0xa4 => self.debug = v & 1,
             0xa8 => self.bootdis = v & 2 | self.bootdis & 1 & !data,
             0xac => self.instid = v & 15,
@@ -264,5 +306,19 @@ mod tests {
         assert_eq!(p.read(0xe0), 2);
         p.write(0x88, 0x5afe0040, WriteKind::Clr);
         assert_eq!(p.read(0xe0), 0);
+    }
+    #[test]
+    fn gpio_clock_and_wake() {
+        let mut p = Powman::default();
+        p.write(0x88, 0x5afe0402, WriteKind::Normal);
+        for i in 0..4 {
+            p.write(0x8c + 4 * i, 0x5afe01cc, WriteKind::Normal);
+        }
+        p.sample(1 << 12);
+        p.sample(0);
+        assert_eq!(p.read(0x74), 1);
+        assert_eq!(p.read(0x9c), 30);
+        p.write(0x8c, 0x5afe0200, WriteKind::Clr);
+        assert_eq!(p.read(0x9c), 28);
     }
 }
