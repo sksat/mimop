@@ -10763,3 +10763,33 @@ j 2b",
     s.load_elf(&elf).unwrap();
     check_awake_clock_windows(s);
 }
+
+// RP2350 §§6.5.1–2, 8.1.3.5. The last WFI switches the PWM clock.
+#[test]
+fn pwm_sleep_window_boundary() {
+    for stop in [true, false] {
+        let mut s = parked_loop();
+        s.periph.pwm_mut().write(0, 1);
+        s.periph.sysctrl.clocks.write(
+            0xb4,
+            if stop { 1 << 25 } else { 1 << 18 },
+            WriteKind::Clr,
+            0,
+        );
+        let code = [0x2040u16, 0x3801, 0xd1fd, 0xbf30, 0xe7fe];
+        s.bus.sram_mut().load(
+            0x20000000,
+            &code
+                .into_iter()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>(),
+        );
+        let mut fast = s.fork().unwrap();
+        for _ in 0..1000 {
+            assert!(s.step_one());
+        }
+        fast.run_until(Tick(1000));
+        assert_same(&s, &fast, "PWM across WFI");
+        assert!(fast.asleep_skipped_ticks() > 800);
+    }
+}

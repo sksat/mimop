@@ -7612,3 +7612,24 @@ fn awake_clock_windows() {
     }
     assert!(fast.batched_ticks() * 10 > (fast.current_tick.0 - 1020) * 9);
 }
+
+// RP2040 §§2.11.2, 2.15. WAKE_EN can stop a running PWM mid-window.
+#[test]
+fn pwm_wake_window_boundary() {
+    let mut s = parked_loop();
+    s.periph.pwm.write(0, 1);
+    load(
+        &[0x2240, 0x3a01, 0xd1fd, 0x6008, 0xe7fe],
+        0x20000000,
+        &mut s,
+    );
+    s.core0.cpu.r[0] = 1 << 17;
+    s.core0.cpu.r[1] = 0x4000b0a0;
+    let mut fast = s.fork().unwrap();
+    for _ in 0..1000 {
+        s.step_one().unwrap();
+    }
+    fast.run_until(Tick(1000));
+    assert_eq!(s.periph.pwm.read(8), fast.periph.pwm.read(8));
+    assert!(fast.batched_ticks() > 900);
+}
