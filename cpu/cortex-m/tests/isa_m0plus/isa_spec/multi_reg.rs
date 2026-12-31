@@ -7,7 +7,7 @@ use super::*;
 // PUSH / POP / LDM / STM all use an 8-bit `register_list` operand
 // (bitmap of r0..r7). The shared helpers in this file are
 // module-local; the framework's `PropertyCheck` enum stays focused on
-// generic patterns. (Decision recorded after consulting nice-friend on
+// generic patterns. (Decision recorded after consulting smart-friend on
 // 2026-05-02; alternatives A — 4 independent specs — and C — adding
 // list-aware enum variants — were rejected.)
 //

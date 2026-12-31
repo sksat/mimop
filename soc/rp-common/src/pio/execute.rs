@@ -2570,7 +2570,7 @@ mod tests {
     }
 
     // =====================================================================
-    // Defensive tests: contract verification (nice-friend review findings)
+    // Defensive tests: contract verification (smart-friend review findings)
     // =====================================================================
 
     // --- P1: PC contract — all instructions advance PC on success ---

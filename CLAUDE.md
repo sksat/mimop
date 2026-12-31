@@ -13,7 +13,7 @@ mimop is a browser-based multi-architecture microcontroller emulator written in 
 - **Virtual time model**: All timing uses virtual time, not wall-clock. This ensures deterministic execution and enables deterministic replay for debugging and testing.
 - **AI Agent workflow**: The project is designed for Coding AI Agents. Small, well-specified test fixtures guide implementation. Break work into small diffs verifiable against existing tests.
 - **Phased implementation**: Implementation phases are organized by dependency, not serial order. See DESIGN.md §14 for the dependency graph and which phases can be worked on in parallel.
-- **Design review with nice-friend**: When planning architecture or test design, use the nice-friend skill to get an independent review from an external AI before proceeding. Don't make major design decisions in isolation.
+- **Design review with smart-friend**: When planning architecture or test design, use the smart-friend skill to get an independent review from an external AI before proceeding. Don't make major design decisions in isolation.
 - **Use latest library versions**: When adding new dependencies, research and use the latest stable version. Don't default to older versions from training data.
 
 ## Architecture

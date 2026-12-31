@@ -1,13 +1,12 @@
 ---
-name: nice-friend
+name: smart-friend
 description: |
-  Consult with an external AI (OpenAI Codex CLI with gpt-5.4) for architecture design review and test strategy review.
-  Use this skill when the user wants a second opinion on design decisions, asks for review of their approach,
-  says "別の視点が欲しい", "レビューしてほしい", "設計を相談したい", "相談", "nice-friend に聞いて",
-  or wants feedback on architecture or test strategy from another model.
+  A knowledgeable neighbor who offers a fresh perspective on architecture, design decisions, and test strategy.
+  Use proactively when a second opinion would improve quality, or when the user says "別の視点が欲しい",
+  "設計を相談したい", "相談", "smart-friend に聞いて", or asks for feedback on their approach.
 ---
 
-# nice-friend: External AI Design Reviewer
+# smart-friend: External AI Design Reviewer
 
 Codex CLI (`codex exec`) を使って、設計やテスト戦略について外部 AI から独立したレビューを得る。
 Claude 単独では得られない「別の視点」を提供することが目的。
@@ -15,12 +14,12 @@ Claude 単独では得られない「別の視点」を提供することが目�
 ## 使い方
 
 ```bash
-codex exec --sandbox read-only -m gpt-5.4 "<prompt>"
+codex exec --sandbox read-only -m gpt-6-sol "<prompt>"
 ```
 
 プロンプトが長い場合や `$` やバッククォートを含む場合は、heredoc で stdin から渡す:
 ```bash
-cat <<'EOF' | codex exec --sandbox read-only -m gpt-5.4 -
+cat <<'EOF' | codex exec --sandbox read-only -m gpt-6-sol -
 <prompt>
 EOF
 ```
