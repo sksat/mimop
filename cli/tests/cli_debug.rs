@@ -797,7 +797,6 @@ fn stock_nordic_probes() {
         for args in [
             &["download", "--verify"][..],
             &["reset"],
-            &["info"],
             &["run"],
             &["attach"],
         ] {

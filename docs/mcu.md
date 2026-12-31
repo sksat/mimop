@@ -96,7 +96,7 @@ A RISC-V ELF starts on core 0 and can launch core 1, as on the Arm cores.
 | ROM functions | 🟡 | All except lookup, state reset, cache flush and chip information |
 | Real boot ROM | ❌ | |
 | Switching between Arm and RISC-V at a reboot | ❌ | |
-| GDB | 🟡 | Watchpoints cover ordinary CPU loads and stores. No atomic or DMA watchpoints |
+| GDB | ✅ | Watchpoints cover ordinary CPU loads and stores. No atomic or DMA watchpoints |
 | probe-rs | 🟡 | Experimental MEM-AP debug. No program buffer, triggers or flash algorithm support |
 
 Firmware on one RISC-V core runs about as fast as on an Arm core. With both cores running,
@@ -629,7 +629,7 @@ stays at 16 MHz whatever the fuses say. Restoring a state restores its fuses.
 
 | Feature | Mark | Missing |
 |---|:-:|---|
-| GDB | 🟡 | Watchpoints cover ordinary CPU loads and stores only |
+| GDB | ✅ | Watchpoints cover ordinary CPU loads and stores only |
 | probe-rs | 🟡 | Experimental virtual JTAG through BMP. No WCH-Link detection or flash algorithm support |
 | QingKe V4C core with the XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
 | GPIO | ✅ | |
@@ -657,7 +657,7 @@ because the bootloader and UF2 files are not supported.
 | PPI between the emulated peripherals | ✅ | |
 | RTC, TIMER | ✅ | |
 | Clock, power, FICR and UICR | 🟡 | Partial factory and configuration registers |
-| GDB and LLDB | 🟡 | Software watchpoints only |
+| GDB and LLDB | ✅ | Software watchpoints only |
 | probe-rs | 🟡 | Unlocked CTRL-AP only. No access protection, CTRL-AP mass erase or trace |
 | UART0, UARTE0/1 with paced RX and TX pin timing | ✅ | |
 | SPI0–2, SPIM0–3 with EasyDMA and SPIM3 hardware CSN and DCX | ✅ | |

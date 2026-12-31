@@ -49,7 +49,7 @@ ELF for both. The server waits before the first instruction.
 | ATmega328P | `mimop run fw.elf --board arduino-uno --gdb 1234` | `avr-gdb fw.elf -ex 'target remote :1234'` |
 
 Substitute `xiao-nrf52840` or `xiao-rp2350` for the corresponding XIAO board.
-For LLDB on nRF52840, use `lldb fw.elf -o 'gdb-remote 127.0.0.1:1234'`.
+For LLDB on the Arm boards, use `lldb fw.elf -o 'gdb-remote 127.0.0.1:1234'`.
 For RP2040, Arm RP2350 and STM32, use the first example with the desired
 [`--board` name](boards.md). The RP2350 selects its architecture from the ELF.
 Use `info threads` and `thread 2` to inspect the second core on either RP chip.
@@ -107,7 +107,6 @@ ELF with the matching symbols and leave mimop's own `--rtt` off.
 
 ```sh
 probe=20b7:9db1:tcp:127.0.0.1:2345
-probe-rs info --probe "$probe" --protocol swd
 probe-rs download --probe "$probe" --chip nRF52840_xxAA --verify next.elf
 probe-rs run --probe "$probe" --chip nRF52840_xxAA next.elf
 probe-rs attach --probe "$probe" --chip nRF52840_xxAA current.elf

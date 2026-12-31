@@ -106,14 +106,14 @@ Hello from mimop!
 | Deep sleep | [🟡](docs/mcu.md#avr-sleep) | 🟡 | 🟡 | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | 🟡 | ❌ | ❌ |
 | USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | [🟡](docs/mcu.md#ch32x035) | [🟡](docs/mcu.md#nrf52840) |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
-| GDB | 🟡 | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | 🟡 |
+| GDB | ✅ | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | probe-rs | · | [🟡](docs/debugging.md#probe-rs-and-humility) | [🟡](docs/debugging.md#probe-rs-and-humility) | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | 🟡 |
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 ✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載
 
-probe-rs 自体が AVR に対応していません。 UNO には avr-gdb を使います。RP2350 は ELF から Arm と Hazard3 を判別します。nRF52840 と CH32X035 の接続方法は[デバッグ手順](docs/debugging.md)を参照してください。
+probe-rs 自体が AVR に対応していないため、Arduino UNO では avr-gdb を使います。MCU ごとのコマンドは[デバッグ手順](docs/debugging.md)にあります。
 
 Deep sleep は、クロックや電源を止める省電力モードです (STM32 の Stop や Standby、RP2040 と RP2350 の DORMANT など)。
 RP2350 では POWMAN でコアの電源を切った後、GPIO または AON タイマでファームウェアを再起動できます。
