@@ -4,6 +4,7 @@
 
 pub mod adc;
 pub mod bus;
+pub mod clock_gates;
 pub mod dma;
 pub mod elf;
 pub mod errata;

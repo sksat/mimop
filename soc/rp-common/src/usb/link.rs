@@ -14,6 +14,7 @@ pub struct Link<const MHZ: u64> {
     device: Box<Controller>,
     pub host: Host,
     pub cable: bool,
+    stopped: u64,
     #[serde(skip)]
     pub due: u64,
     #[serde(skip)]
@@ -25,6 +26,7 @@ impl<const MHZ: u64> Default for Link<MHZ> {
             device: Box::new(Controller::new(Self::VARIANT)),
             host: Host::default(),
             cable: false,
+            stopped: 0,
             due: u64::MAX,
             irq: false,
         }
@@ -52,6 +54,10 @@ impl<const MHZ: u64> Link<MHZ> {
         150 => Variant::Rp2350,
         _ => panic!("unsupported RP system clock"),
     };
+    pub fn defer(&mut self, n: u64) {
+        self.stopped += n;
+        self.due = self.due.saturating_add(n);
+    }
     pub fn reset(&mut self) {
         self.device.reset();
     }
@@ -94,6 +100,7 @@ impl<const MHZ: u64> Link<MHZ> {
         true
     }
     pub fn read(&mut self, addr: u32, now: u64) -> u32 {
+        let now = now.saturating_sub(self.stopped);
         let result = self
             .device
             .read((addr - REGS.start) as usize, Self::first_bit(now));
@@ -109,6 +116,8 @@ impl<const MHZ: u64> Link<MHZ> {
     }
 
     pub fn schedule(&mut self, now: u64, clock: bool, stable_at: Option<u64>) {
+        let now = now.saturating_sub(self.stopped);
+        let stable_at = stable_at.map(|t| t.saturating_sub(self.stopped));
         self.device.set_link(self.cable, clock, false);
         if !self.device.pull_up() && self.host.status() != Status::Detached {
             self.host.step(&mut *self.device, Self::first_bit(now));
@@ -121,9 +130,11 @@ impl<const MHZ: u64> Link<MHZ> {
                 .min(stable_at.filter(|&t| t > now).unwrap_or(u64::MAX))
         } else {
             u64::MAX
-        };
+        }
+        .saturating_add(self.stopped);
     }
     pub fn step(&mut self, now: u64) {
+        let now = now.saturating_sub(self.stopped);
         if let Some(bit) = self.next(now)
             && Self::tick(bit) <= now
         {

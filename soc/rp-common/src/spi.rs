@@ -206,6 +206,27 @@ impl SpiBus {
     pub fn result(&mut self) -> Option<SpiResult> {
         self.results.pop_front()
     }
+    pub fn running_due(&self, spis: [&Spi; 2], stopped: [bool; 2], stable: Option<u64>) -> u64 {
+        spis.into_iter()
+            .enumerate()
+            .filter(|(i, _)| !stopped[*i])
+            .map(|(i, spi)| {
+                spi.next_event(stable)
+                    .min(self.host[i].as_ref().map_or(u64::MAX, |h| h.due))
+            })
+            .min()
+            .unwrap_or(u64::MAX)
+    }
+    pub fn defer(&mut self, spis: [&mut Spi; 2], stopped: [bool; 2], n: u64) {
+        for (i, spi) in spis.into_iter().enumerate() {
+            if stopped[i] {
+                spi.defer(n);
+                if let Some(h) = &mut self.host[i] {
+                    h.due = h.due.saturating_add(n);
+                }
+            }
+        }
+    }
     pub fn due(&self) -> u64 {
         self.host
             .iter()
@@ -275,7 +296,21 @@ impl SpiBus {
         sys: u64,
         hz: u64,
     ) {
+        self.sync_clocked(io, levels, a, b, now, sys, hz, [false; 2]);
+    }
+    pub fn sync_clocked(
+        &mut self,
+        io: &IoBank0,
+        levels: u64,
+        a: &mut Spi,
+        b: &mut Spi,
+        now: u64,
+        sys: u64,
+        hz: u64,
+        stopped: [bool; 2],
+    ) {
         if let Some(w) = self.wire
+            && !stopped.contains(&true)
             && a.is_slave() != b.is_slave()
         {
             let (m, s, i) = if a.is_slave() { (b, a, 4) } else { (a, b, 0) };
@@ -339,6 +374,9 @@ impl SpiBus {
             return;
         }
         for (index, s) in [a, b].into_iter().enumerate() {
+            if stopped[index] {
+                continue;
+            }
             self.external(index, s, now, sys, hz);
             let micro = s.frame_format() == 2;
             let width = s.frame_bits() as u8;

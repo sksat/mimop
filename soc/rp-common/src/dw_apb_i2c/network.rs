@@ -33,6 +33,27 @@ struct Line {
     reading: bool,
 }
 impl Network {
+    pub fn running_due(&self, stopped: [bool; 2]) -> u64 {
+        self.lines
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !stopped[*i])
+            .filter_map(|(_, line)| line.bus.next_event())
+            .min()
+            .unwrap_or(u64::MAX)
+    }
+    pub fn defer_controllers(&mut self, stopped: [bool; 2], n: u64) {
+        for (i, line) in self.lines.iter_mut().enumerate() {
+            if stopped[i]
+                || (0..2).any(|j| {
+                    stopped[j] && (line.masters[j].is_some() || line.addressed & (1 << j) != 0)
+                })
+            {
+                line.bus.defer(n);
+            }
+        }
+        self.refresh();
+    }
     pub fn defer(&mut self, n: u64) {
         for line in &mut self.lines {
             line.bus.defer(n);
@@ -132,10 +153,20 @@ impl Network {
         self.results.pop_front()
     }
     pub fn sync(&mut self, now: u64, mask: u64, a: &mut I2c, b: &mut I2c) {
-        self.advance(now, mask, a, b);
+        self.sync_clocked(now, mask, a, b, [false; 2]);
+    }
+    pub fn sync_clocked(
+        &mut self,
+        now: u64,
+        mask: u64,
+        a: &mut I2c,
+        b: &mut I2c,
+        stopped: [bool; 2],
+    ) {
+        self.advance(now, mask, a, b, stopped);
         self.refresh();
     }
-    fn advance(&mut self, now: u64, mask: u64, a: &mut I2c, b: &mut I2c) {
+    fn advance(&mut self, now: u64, mask: u64, a: &mut I2c, b: &mut I2c, stopped: [bool; 2]) {
         let joined = self.joined(mask);
         let mut chips = [a, b];
         if joined && self.lines.iter().all(|l| l.bus.owner().is_some()) {
@@ -153,15 +184,16 @@ impl Network {
             host.masters = std::mem::take(&mut controller.masters);
             controller.bus.release();
         }
-        self.start_masters(now, joined, &mut chips);
+        self.start_masters(now, joined, &mut chips, stopped);
         let mut released = false;
         for i in 0..2 {
             let [a, b] = &mut self.lines;
             let (line, other) = if i == 0 { (a, b) } else { (b, a) };
-            if line.bus.owner().is_none() {
+            if stopped[i] || line.bus.owner().is_none() {
                 continue;
             }
-            let connected = if joined { 3 } else { 1 << i };
+            let connected = (if joined { 3 } else { 1 << i })
+                & !(u8::from(stopped[0]) | u8::from(stopped[1]) << 1);
             if !joined && line.masters[1 - i].is_some() {
                 self.unsupported = Some("I2C disconnected during arbitration".into());
                 return;
@@ -180,13 +212,19 @@ impl Network {
             released |= line.bus.owner().is_none();
         }
         if released {
-            self.start_masters(now, joined, &mut chips);
+            self.start_masters(now, joined, &mut chips, stopped);
         }
     }
-    fn start_masters(&mut self, now: u64, joined: bool, chips: &mut [&mut I2c; 2]) {
+    fn start_masters(
+        &mut self,
+        now: u64,
+        joined: bool,
+        chips: &mut [&mut I2c; 2],
+        stopped: [bool; 2],
+    ) {
         for i in 0..2 {
             let c = &chips[i];
-            if !c.is_enabled() || !c.is_master() {
+            if stopped[i] || !c.is_enabled() || !c.is_master() {
                 continue;
             }
             let abort = c.enable & ENABLE_ABORT != 0;
@@ -205,7 +243,7 @@ impl Network {
                 i
             };
             let line = &mut self.lines[index];
-            if line.bus.owner().is_none() {
+            if stopped[i] || line.bus.owner().is_none() {
                 line.bus
                     .claim(Owner::Controller(i as u8), period / 9, 1)
                     .unwrap();
