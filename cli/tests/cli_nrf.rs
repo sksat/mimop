@@ -129,3 +129,61 @@ await s.wait(s.uart(1).line("ok"), {within: "5ms"});
         .unwrap();
     assert!(out.status.success(), "{out:?}");
 }
+
+#[test]
+fn analog_input_and_scenario_drive_the_same_pwm_edges() {
+    let Some(elf) = build_nrf(env!("CARGO_MANIFEST_DIR"), "firmware-embassy", "analog") else {
+        return;
+    };
+    let dir = ScratchDir::new("nrf-analog");
+    let path = dir.join("analog.elf");
+    std::fs::write(&path, elf).unwrap();
+    let mut traces = vec![];
+    for (option, file, script) in [
+        (
+            "--input",
+            "inputs.toml",
+            "version = 1\n[[event]]\ntick = 64000\nadc = 0\nvolts = 1.8\n",
+        ),
+        (
+            "--scenario",
+            "inputs.ts",
+            r#"export default async function(s) {
+await s.sleep("1ms");
+s.adc(0).setMillivolts(1800);
+await s.sleep("12ms");
+}"#,
+        ),
+    ] {
+        let input = dir.join(file);
+        std::fs::write(&input, script).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_mimop"))
+            .arg("check")
+            .arg(&path)
+            .args([
+                "--board",
+                "nrf52840-dk",
+                "--timeout",
+                "13ms",
+                "--verbose",
+                option,
+            ])
+            .arg(input)
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{log}");
+        let edges: Vec<u64> = log
+            .lines()
+            .filter(|l| l.starts_with("tick ") && l.contains("LED1"))
+            .filter_map(|l| l.split_whitespace().nth(1)?.parse().ok())
+            .filter(|&t| t > 720000)
+            .collect();
+        assert!(
+            edges.len() >= 8 && edges.windows(2).all(|w| w[1] - w[0] == 8192),
+            "{log}"
+        );
+        traces.push(edges);
+    }
+    assert_eq!(traces[0], traces[1]);
+}

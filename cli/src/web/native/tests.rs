@@ -308,3 +308,34 @@ fn nrf_server_echo() {
     n.emu.run_slice(50000);
     assert_eq!(n.emu.drain_uart_tx(1), b"ABC");
 }
+
+#[test]
+fn nrf_adc_matches_browser_bridge() {
+    let Some(elf) = mimop_testkit::firmware::build_nrf(
+        env!("CARGO_MANIFEST_DIR"),
+        "firmware-embassy",
+        "analog",
+    ) else {
+        return;
+    };
+    let mut n = Native::new("nrf52840-dk").unwrap();
+    let _rx = n.join(1);
+    n.command(1, &begin("load_elf", elf.len(), 1)).unwrap();
+    for part in elf.chunks(LIMIT) {
+        n.chunk(1, part)
+    }
+    n.command(1, &end(1)).unwrap();
+    let mut browser = Emulator::new("nrf52840-dk").unwrap();
+    browser.load_elf(&elf).unwrap();
+    browser.run_slice(64000);
+    n.emu.run_slice(64000);
+    browser.set_adc_millivolts(0, 1800).unwrap();
+    n.command(1,&json!({"epoch":2,"type":"board_input","action":{"kind":"adc","channel":0,"millivolts":1800}})).unwrap();
+    for ticks in [656000, 8192, 8192] {
+        browser.run_slice(ticks);
+        n.emu.run_slice(ticks);
+        assert_eq!(browser.halt_reason(), None);
+        assert_eq!(n.emu.gpio_snapshot_json(), browser.gpio_snapshot_json());
+        assert!(n.emu.save_state(false).unwrap() == browser.save_state(false).unwrap());
+    }
+}
