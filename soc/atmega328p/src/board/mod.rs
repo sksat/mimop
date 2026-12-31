@@ -2,7 +2,7 @@
 //!
 //! This crate provides `ArduinoUno`, a board-level wrapper around
 //! `Atmega328pSystem` with UNO-specific fixed wiring: LED on D13 (PB5),
-//! 16 MHz clock, and Arduino pin mapping.
+//! 16 MHz resonator, and Arduino pin mapping.
 
 pub mod state;
 

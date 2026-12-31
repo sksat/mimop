@@ -38,7 +38,7 @@ sleep modes also stop clocks or power:
 
 | MCU | Modes | Wakes up from | Missing |
 |---|---|---|---|
-| ATmega328P | [Six modes](#avr-sleep) | see [AVR sleep](#avr-sleep) | Oscillator startup |
+| ATmega328P | [Six modes](#avr-sleep) | see [AVR sleep](#avr-sleep) | · |
 | RP2040 | [SLEEP, DORMANT](#deep-sleep-on-the-rp2040-and-rp2350) | Pins, RTC | The CLI cannot set the external clock that the RTC needs in DORMANT |
 | RP2350 | [DORMANT, POWMAN P0 and P1](#deep-sleep-on-the-rp2040-and-rp2350) | Pins, AON timer | `SLEEP_EN` clock gates |
 | STM32 F103 | Stop, Standby | EXTI pins and RTC. Standby: PA0, RTC alarm | Stop during SPI, I2C or USB transfers |
@@ -203,7 +203,7 @@ before each data byte. The default is zero.
 | DMA MPU, security levels of channels and interrupts | · | ✅ |
 | **PIO**: all blocks | ✅ | ✅ |
 | PIO version 1: new instructions, interrupts between blocks, random FIFO access, `GPIOBASE` | · | ✅ |
-| PIO sticky output and output-enable (`EXECCTRL`) | ❌ | ❌ |
+| PIO sticky output and output-enable (`EXECCTRL`) | ✅ | ✅ |
 
 DMA reaches the same peripheral registers as the CPU, including the atomic aliases. An
 access to SIO or the PPB is a DMA bus error. The timing is simplified: overlapping bus
@@ -215,7 +215,12 @@ channel holds up to 63 requests and drops them when a new sequence or an abort s
 The XIP stream of the RP2350 refills its two-word FIFO at once. A channel that waits for
 CoreSight (DREQ 53) stalls and reports it.
 
-The sticky options of PIO have no effect.
+With `OUT_STICKY`, the most recent OUT or SET to pins or directions keeps
+competing with writes from other state machines. The highest numbered machine
+wins per pin, independently for level and direction. Side-set wins within one
+machine. With `INLINE_OUT_EN`, a zero at `OUT_EN_SEL` in the OUT data releases
+the write. SM_RESTART also releases it. Without another writer the pad latch
+keeps its value. The RP2350 still lacks [access checks between PIO blocks](#security-on-the-rp2350).
 
 ### Security on the RP2350
 
@@ -502,14 +507,14 @@ Arduino sketches built with PlatformIO run unmodified.
 | Timer2 from a watch crystal or external clock (`ASSR`) | ✅ |
 | UART, SPI | ✅ |
 | TWI (I2C) 7-bit master and slave transmit and receive, general call writes, address masking, interrupts and clock stretching, wake on address match | ✅ |
-| Electrical bus arbitration | ❌ |
+| Electrical bus arbitration | ✅ |
 | ADC: single conversions, free running mode | ✅ |
 | ADC: all seven interrupt flag triggers | ✅ |
 | Analog comparator, external interrupts, watchdog | ✅ |
 | EEPROM | ✅ |
 | Flash writing with SPM, lock bits, boot fuses | ✅ |
-| Clock fuses | ❌ |
-| `SLEEP`, SMCR, BODS and PRR | 🟡 |
+| Clock fuses | ✅ |
+| `SLEEP`, SMCR, BODS and PRR | ✅ |
 
 ### AVR timers and PWM
 
@@ -583,8 +588,11 @@ synchronous Timer2.
 The table uses the UNO low fuse 0xFF. Add four halted cycles, then four for
 interrupt entry if SREG.I is set. The handler runs before the instruction
 following `SLEEP`. With I clear, execution resumes there without an ISR.
-A timed MCUCR.BODS/BODSE sequence adds about 60 µs in the four deepest modes.
-Supply voltage, alternate oscillator settings and reset delays are unmodeled.
+A timed MCUCR.BODS/BODSE sequence adds about 60 µs in the four deepest modes
+when BOD is enabled. BODLEVEL selects 4.3, 2.7 or 1.8 V or disables detection.
+The supply stays at 5 V. Standby and Extended Standby require the resonator.
+Power-down and Power-save use the oscillator start-up counts in DS40002061B
+Tables 9-4, 9-6, 9-12 and 9-14. Internal RC sources take six oscillator cycles.
 
 ### TWI
 
@@ -593,8 +601,13 @@ The master clock follows `TWBR` and `TWPS`. Each address or data byte takes nine
 clocks including ACK. START, repeated START and STOP each take one clock.
 A pending `TWINT` pauses the next phase until firmware clears the flag.
 The model works at byte boundaries. It has no pin waveforms, rise times or
-shorts. A second host request on a busy bus returns an error. Rust callers
-can inject arbitration loss and illegal START/STOP conditions.
+shorts. Submit `I2cTransfer` requests at the same tick as each other or the
+firmware START to compete. Later host requests return a busy error. The first
+differing address, direction, data or reader ACK bit decides the winner. Zero
+wins. Losing hosts return their partial results. AVR loss gives `0x38` or, if
+the winning address selects the AVR, `0x68`, `0x78` or `0xB0`. The clock
+model uses symmetric periods rounded to CPU cycles during contention.
+Conflicting STOP, repeated START and data phases warn and abort the transfer.
 
 ### Flash writing
 
@@ -622,8 +635,23 @@ mimop run combined.hex --board arduino-uno --hfuse 0xDE
 | `--lock-bits` | `0xFF` |
 
 Pass the actual bytes, with zero for a programmed bit. BOOTSZ, BOOTRST and the boot lock
-bits control execution and access, and software can read the bytes with LPM. The clock
-stays at 16 MHz whatever the fuses say. Restoring a state restores its fuses.
+bits control execution and access, and software can read the bytes with LPM.
+Restoring a state restores its fuses.
+
+The UNO has a 16 MHz resonator. Use `--lfuse 0xE2` for 8 MHz internal RC,
+`0x62` for the same source divided by eight or `0xE3` for 128 kHz. Missing
+sources, incompatible resonator ranges and reserved settings halt execution.
+CKDIV8 sets the initial divider. Write 0x80 to CLKPR, then write CLKPS within
+four CPU cycles. The divider changes at the write boundary. The model omits
+the ripple counter phase uncertainty. CKOUT drives PB0 (D8) even during reset.
+With CKOUT enabled the board counts two ticks per CPU cycle to capture both
+edges in VCD. The SoC always counts CPU cycles.
+
+Firmware loading starts at reset release. External and watchdog resets hold
+execution for oscillator start-up plus 14 oscillator cycles and the selected
+5 V delay (65 ms on the default UNO). EEPROM programming takes 3.4 ms for an
+atomic write or 1.8 ms for either half. Independent deadlines round up to a
+CPU cycle when the divider changes.
 
 ## CH32X035
 

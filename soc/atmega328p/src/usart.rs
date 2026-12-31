@@ -51,18 +51,7 @@ const RX_FIFO_CAPACITY: usize = 2;
 /// Kept in lockstep with the PL011 side (`pl011::RX_PENDING_CAP`).
 const RX_PENDING_CAP: usize = 512;
 
-/// System clock the USART's cycle counts are expressed in.
-///
-/// UBRR0-derived frame times are already in system clocks, so this constant
-/// is only needed by the baud *override* path, which starts from a bit rate
-/// in Hz. Matches `ArduinoUno::sys_clk_hz()`.
-///
-/// Hard-coded rather than plumbed per instance (PL011 carries its own
-/// `sys_clk_hz` because RP2040 and RP2350 differ): every ATmega328P board
-/// modelled today runs at 16 MHz. A board at another crystal — an 8 MHz
-/// 3.3 V variant is the realistic one — would need this threaded through
-/// from the board, or its overridden RX would pace at 2× the requested
-/// rate. Register-derived pacing is unaffected either way.
+/// Default clock for converting a host baud override to cycles before fuse setup.
 const SYS_CLK_HZ: u64 = 16_000_000;
 
 /// Outcome of a paced RX injection ([`AvrUsart::inject_rx_after_frame`]).

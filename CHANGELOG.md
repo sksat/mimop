@@ -17,12 +17,14 @@ All crates in the workspace share one version and are released together.
   TWIM clock stretching, SPIM3 hardware CSN and DCX, and UART frame timing.
   Saved states now use schema 6.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
-  sources, and asynchronous Timer2 with `--timer2-clock`. Saved states of the UNO have a
-  new format.
+  sources, and asynchronous Timer2 with `--timer2-clock`. TWI masters arbitrate
+  simultaneous transfers. Clock fuses and CLKPR control timing, including
+  reset and sleep recovery. UNO saved states use schema 7.
 - RP2040 and RP2350: UART flow control, SPI slave mode, TI and Microwire frames, and the
   SPI receive timeout. Scenarios can act as an SPI master with `s.spi()`.
   I2C: 10-bit addresses, general calls, START bytes, several masters on one bus, and
-  clock stretching by targets written in Rust.
+  clock stretching by targets written in Rust. PIO supports sticky pin writes
+  and inline output enable.
 - STM32: SPI slave mode, half-duplex, receive-only and transmit-only modes, and the
   hardware CRC. The H743 and H753 also send their underrun patterns.
   I2C adds slave mode, 10-bit addresses, arbitration, general calls, SMBus and PEC.

@@ -326,7 +326,9 @@ RP2350 の 3 ブロックは PIO version 1 である。命令と register が増
 
 **NVIC への配線。** IRQ 15〜20 を level として両 core に渡す。いずれかのブロックの INTE か INTF が立っている間は、PIO の期限が batch window の境界になり、その tick は `step_one` と同じ settle を通る。他のブロックの SM も flag を変えられるので、期限は 3 ブロックの最小値を取る。すでに立っている線があれば window を開かない。
 
-**再現しないもの。** ACCESSCTRL の権限が異なるブロックの切り離しと、Secure な GPIO を 0 と読ませる mask は扱わない。ACCESSCTRL の権限は、ほかの周辺回路でも強制していない (leniency として報告する)。HSTX の coupled mode も無い。`OUT_STICKY`、`INLINE_OUT_EN`、`OUT_EN_SEL` は両 version とも未実装である。DMA が届く PIO の register は FIFO と PUTGET だけである。Appendix D に PIO 固有のエラッタは無い。
+両版の PIO は `OUT_STICKY` で直前の OUT/SET を保持し、ピンの値と方向ごとに番号の大きい SM を優先する。`INLINE_OUT_EN` で `OUT_EN_SEL` のビットが 0 のときと SM_RESTART で保持を解く。
+
+**再現しないもの。** ACCESSCTRL の権限が異なるブロックの切り離しと、Secure な GPIO を 0 と読ませる mask は扱わない。ACCESSCTRL の権限は、ほかの周辺回路でも強制していない (leniency として報告する)。HSTX の coupled mode も無い。DMA が届く PIO の register は FIFO と PUTGET だけである。Appendix D に PIO 固有のエラッタは無い。
 
 **検証。** 1 命令ずつの単体テストのほか、proptest で次の一致を調べる。ランダムなプログラムと設定での `step` と `step_reference`、3 ブロックの処理順を入れ替えた参照実装との一致、CPU と DMA の FIFO access と PIO の IRQ を混ぜて `run_until` をランダムに区切った場合と `step_one` の一致である。`tests/pio_sdk.rs` は、無改変の pico-examples の `uart_rx_intr` (Pico 2)、pioasm で組み立てた version 1 のプログラム、RP2350B の board header で build した GPIO 32〜47 のプログラムを動かす。UART の TX は pad の波形を作らないので、`uart_rx_intr` のテストは UART1 が送った byte を GPIO3 の波形として与える。
 
@@ -505,7 +507,7 @@ RP2350-E8 はゼロ長 DMA の CHAIN_TO を最後の書き込みチャネルに�
 
 DMA bus-error fault は RP2040 §2.5 / RP2350 §12.6 の CHx_CTRL_TRIG.READ_ERROR / WRITE_ERROR / AHB_ERROR に対応する。入力境界で BUSY のチャネルだけを即座に halt し、READ_ERROR または WRITE_ERROR を latch、AHB_ERROR をその OR として読み、IRQ_QUIET に関係なく INTR のチャネル bit を立てる。CTRL への 1 書き込みで各 error bit を clear でき、再 trigger は reload count から始める。TRANS_COUNT は error 発生時の残数を W1C 後も再 trigger まで保ち、READ_ADDR / WRITE_ADDR は注入直前の live pointer を保つ。datasheet は error address が read で最大 3 転送、write で最大 5 転送先に見える可能性を記すが、入力境界には実バス失敗の時点が無いため遅延を合成しない。CHAIN_TO は「channel completes」で発火すると記載される一方、bus error は「channel halts」と記載されるため、error halt は完了でも CHAN_ABORT でもなく、E5/E8 が有効でも chain を発火させない。error 発生後の TRANS_COUNT の読み出し値は資料が明示しないため、モデルでは残数を保持する。根拠は同梱 pico-sdk の RP2040 / RP2350 `hardware/regs/dma.h` にある datasheet 由来の register descriptions である。
 
-ATmega328P の reset cause は power-on、RESET pin (外部リセット) と WATCHDOG である。brown-out は未モデル化。データシート §11 は、リセット中にすべての I/O register を初期値に戻し、reset vector から実行を始めると定める。SRAM と r0〜r31 は初期化しない。各 cause の保持状態は次の通り。
+ATmega328P の reset cause は power-on、RESET pin (外部リセット) と WATCHDOG である。電源は 5 V 固定。データシート §11 は、リセット中にすべての I/O register を初期値に戻し、reset vector から実行を始めると定める。SRAM と r0〜r31 は初期化しない。各 cause の保持状態は次の通り。
 
 | 状態 | power-on | RESET pin | WATCHDOG |
 | --- | --- | --- | --- |
@@ -525,7 +527,7 @@ MCU の reset では TWI の進行中の転送を破棄し、STOP は送らな�
 
 MCUSR の flag は power-on か firmware の書き込みでしか消えない。WDTCSR.WDE は WDRF が立っている間 1 に固定されるので、WDT reset の後に firmware が WDRF を消さなければ、RESET pin で reset しても WDT は 16 ms 周期 (WDP=0) で reset を繰り返す。データシートは「書き込み中に reset が起きても、電源電圧が十分なら書き込みは完了する」と定めるので、EEPROM の書き込みは仮想時間で完了まで進み、その間 EECR は EEPE と書き込み中の EEPM を返す。EERIE は 0 に戻るので、firmware が設定し直さない限り完了で EE_READY は立たない。EEAR の初期値はデータシートで不定であり、モデルは値を保持する。power-on の MCUSR は PORF を返す (以前は 0 だった)。
 
-リセットの間に経過する時間 tTOUT はモデル化しない。UNO の fuse (low 0xFF: 低消費電力 crystal、SUT=11) では 14CK + 65 ms だが、power-on も tick 0 を reset 解除の時点とするので、warm reset もリセットした tick を解除の時点とする。reset vector は既定で 0、BOOTRST=0 では BOOTSZ が決めるブート先頭になる。UNO の DTR による auto-reset は扱わない。host の reset (`BoardInput::reset`、record・scenario の `reset` event) は RESET pin の pulse で、入力の適用境界で即時に適用する。WATCHDOG reset は timeout した step の末尾で、ほかの割り込みより先に適用する。
+電源投入時は tick 0 をリセット解除とする。外部・WDT リセットは CKSEL と SUT から発振待ちと追加遅延を求める。reset vector は既定で 0、BOOTRST=0 では BOOTSZ が決めるブート先頭になる。UNO の DTR による auto-reset は扱わない。host の reset (`BoardInput::reset`、record・scenario の `reset` event) は RESET pin の pulse で、入力の適用境界で即時に適用する。WATCHDOG reset は timeout した step の末尾で、ほかの割り込みより先に適用する。
 
 実装は `soc/atmega328p/src/reset.rs` にある。各ペリフェラルの `reset()` は `Self { 保持するフィールド, ..Self::new() }` と書き、残す状態 (物理入力と host・test の設定) だけを列挙する。新しい register のフィールドは自動的に初期値に戻る。テストは、warm reset 後の I/O 空間が同じ host 入力を持つ新しい system と MCUSR 以外一致すること、firmware の UART・GPIO の trace が reset tick だけずれて新しい board と一致すること (`board/arduino-uno/tests/reset_contract.rs`)、`run_until` と `step_one_reference` の差分 (`api_differential` の `Reset` と `ArmWatchdog`) を確かめる。リセットの本体は `#[cold]`・`#[inline(never)]` の関数で、step ごとの処理は増やしていない。icount gate (ubuntu:24.04 の container、Zen 2) の AVR の 6 workload は Callgrind の Ir が変更前と完全に一致した。実時間 (Zen 2、native の CLI、ユーザー CPU 時間、変更前と後を交互に 5 回の中央値) は `run_until` の blink (1e9 tick) が 3.74 → 3.60 s、timer0_irq が 26.38 → 25.94 s、adc_compute が 8.08 → 8.25 s (+2.2%)、`--steps 30000000` の blink が 2.94 → 3.07 s (+4.6%) だった。命令数が同じで符号が workload ごとに変わるので、コード配置の差と判断した。`finish_step` の変更を戻しても `--steps` の値は戻らなかった。
 
@@ -1030,18 +1032,20 @@ ARM Cortex-M0+ と AVR は根本的に異なる (命令フェッチ方式、例�
 - サイクルカウントは条件依存: 分岐成立/不成立、skip 命令の次命令サイズ (16-bit vs 32-bit)、メモリアクセスで異なる。
 - **Decoder reserved bit narrowing**: BLD/BST/SBRC/SBRS の `1111_1xxd_dddd_0bbb` における bit 3、および BSET/BCLR の `1001_0100_xsss_1000` における bit 8 はいずれも ISA reference が `0` を要求する reserved bit。decoder mask は ISA 準拠で narrow に書かれており、bit が 1 の encoding は Unknown 扱い (decoder permissive ではない)。matcher の `CoverageGapReason::DecoderPermissive { reserved_bit }` annotation はこの種の gap を documented にするために用意されている (現状の AVR では該当 spec なし、将来 issue が出た際の枠組みとして保持)。
 
+CKDIV8 と CLKPR で CPU と同期周辺を分周する。WDT、EEPROM、SPM と外部入力の残り時間は周波数変更時に換算する。CKOUT 時は PB0 の両エッジを記録するため、ボードの 1 tick を半周期にする。
+
 #### SLEEP と復帰
 
 `SLEEP` の 1 サイクルを周辺に反映してから、SMCR.SE が立っていれば SoC が休止する。予約値 4 と 5 は停止する。
 `run_until` はウィンドウの入口で休止を判定し、休止中は次のイベント、起動完了、実行期限のうち最も早い時刻まで進める。
-命令の完了は休止中に記録しない。保存形式 v5 はモード、PRR、BOD の保護期間、起動期限、復帰要因のベクタ番号を保持する。
+命令の完了は休止中に記録しない。保存形式 v7 はクロック、モード、PRR、BOD の保護期間、起動期限、復帰要因のベクタ番号を保持する。
 
 全モードで INT0/1 の Low レベル、PCINT、TWI のアドレス一致、WDT が復帰要因になる。エッジ検出は Idle に限る。
 Idle では全割り込みが有効で、ADC Noise Reduction では ADC と EEPROM/SPM 完了も使える。両モードとも有効な ADC が空いていれば変換を始める。
 Power-save と Extended Standby は同期 Timer2 も動かす。PRR で止めた周辺は通常時も休止中も進めない。非同期 Timer2 は ADC Noise Reduction でも復帰要因になる。TOSC の位相は整数で保持し、各レジスタへの書き込みは立ち上がり 2 回で反映する。
 
-UNO の下位ヒューズ 0xFF に合わせ、Power-down と Power-save は 16384、Standby と Extended Standby は 6 サイクルの起動時間を置く。
-この 4 モードでは MCUCR の BODSE 設定後 4 サイクル以内に BODS を確定し、続く 3 サイクル以内に休止すると 960 サイクルを加える。電圧変化は扱わない。
+CKSEL と SUT に従い、既定の 0xFF では Power-down と Power-save は 16384、Standby と Extended Standby は 6 サイクルの起動時間を置く。
+この 4 モードでは MCUCR の BODSE 設定後 4 サイクル以内に BODS を確定し、続く 3 サイクル以内に休止すると BOD 有効時に約 60 µs を加える。
 全モードでさらに 4 サイクル待ち、SREG.I が立っていれば次命令の PC を積んで割り込みに入る。I が 0 なら次命令から再開する。
 
 #### ペリフェラル (段階的実装)
@@ -1066,7 +1070,7 @@ GPIO、USART0 (TX/RX)、Timer0/1/2、割り込み、ADC、SPI、TWI は実装済
 
 TWI は PC4 (SDA) と PC5 (SCL) に共通の `I2cBus` と `I2cPort` を接続する。マスタの 1 周期は `16 + 2 × TWBR × 4^TWPS` CPU サイクル、ホスト側は `I2cTransfer.hz` から求め、端数を次の区間へ繰り越す。START、再 START、STOP を各 1 周期、アドレスとデータを ACK 込みで各 9 周期とする。TWINT が立つと次の区間の開始を保留する。残り時間を window の上限に使い、待機中はバスを参照しない。
 
-スレーブは TWAR、TWAMR、TWGCE と TWEA で応答を決め、受信・送信の状態と TWWC を管理する。違法な START/STOP と調停負けは Rust から `bus_error` と `arbitration_lost` で与える。複数マスタのビット単位の競合、ピン波形は扱わない。GPIO のプルアップ設定は ACK に影響しない。ATmega328P と UNO の保存形式 v4 はレジスタ、転送の所有者、進行中または保留中のイベント、残り時間、端数、ホストの要求と結果、部品と配線を含む。従来の `set_twi_bus` で注入したモデルは保存対象外。
+スレーブは TWAR、TWAMR、TWGCE と TWEA で応答を決め、受信・送信の状態と TWWC を管理する。違法な START/STOP と調停負けは Rust から `bus_error` と `arbitration_lost` で与える。同時 START は最初に異なるビットで 0 を送った側が勝つ。ピン波形は扱わない。GPIO のプルアップ設定は ACK に影響しない。ATmega328P と UNO の保存形式 v7 はレジスタ、転送の所有者、進行中または保留中のイベント、残り時間、端数、ホストの要求と結果、部品と配線を含む。従来の `set_twi_bus` で注入したモデルは保存対象外。
 
 `board/arduino-uno/tests/wire.rs` は Arduino AVR core の Wire の例を変更せずにビルドする。ホストから `slave_receiver` に書いて UART 出力を、`slave_sender` から読んで応答を確認する。`master_reader` はホストが設定したレジスタファイルを読み、`wire_sensor` は 24C02 を読む。
 
