@@ -485,6 +485,20 @@ fn i2c_slave() {
     let end = b.soc_mut().now + 25000;
     b.soc_mut().run_until(end).unwrap();
     assert_eq!(b.take_i2c_result().unwrap().bytes, [0x12, 0x34]);
+    // RM §15.9.1. POS delays PEC until the second byte.
+    b.i2c_transfer(I2cTransfer {
+        bus: 1,
+        address: 0x7a,
+        write: vec![0x34, 0x12, 20],
+        read: 0,
+        hz: 100000,
+        restart: false,
+    })
+    .unwrap();
+    let end = b.soc_mut().now + 50000;
+    b.soc_mut().run_until(end).unwrap();
+    assert_eq!(b.take_i2c_result().unwrap().acks, [true; 4]);
+    assert_eq!(b.soc_mut().peek(0x20003004, 2), Some(0x1412));
 }
 
 // CH32X035 RM §14.10.5. Nine data/parity bits plus start and a half stop.

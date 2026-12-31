@@ -218,8 +218,11 @@ impl Buses {
                         self.sr &= !16;
                         self.slave.stop_seen = false;
                     }
-                    if v & 0x1000 != 0 && v & 0x820 != 0x20 {
-                        return Err("I2C1 PEC requires ENPEC and POS=0".into());
+                    if v & 0x1000 != 0 && v & 0x20 == 0 {
+                        return Err("I2C1 PEC requires ENPEC".into());
+                    }
+                    if v & 4096 == 0 || self.cr & 4096 == 0 {
+                        self.slave.defer_pec = v & 0x1800 == 0x1800;
                     }
                     self.cr = v;
                     if v & 0x1000 != 0 && self.status & 7 == 7 && self.event.is_none() {
@@ -425,7 +428,7 @@ impl Buses {
                 Event::Read => {
                     if let Reply::Byte(b) = reply {
                         self.pec_byte(b);
-                        let check = self.cr & 0x1020 == 0x1020;
+                        let check = self.check_pec_now();
                         if check {
                             self.cr &= !4096;
                         }

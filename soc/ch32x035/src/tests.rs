@@ -1308,7 +1308,7 @@ fn i2c_master_ten_and_pec() {
 #[test]
 fn i2c_slave_ten_and_pec() {
     use mimop::board_io::I2cTransfer;
-    for pec in [20, 21] {
+    for (pos, pec) in [(false, 20), (false, 21), (true, 20), (true, 21)] {
         let mut s = System::default();
         s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
         for (a, v) in [
@@ -1331,9 +1331,14 @@ fn i2c_slave_ten_and_pec() {
         s.run_until(950).unwrap();
         assert_eq!(s.bus.access(0x40005414, 4, None).unwrap(), 2);
         s.bus.access(0x40005418, 4, None).unwrap();
+        if pos {
+            s.bus.access(0x40005400, 4, Some(0x1c21)).unwrap();
+        }
         s.run_until(1450).unwrap();
         assert_eq!(s.bus.access(0x40005410, 4, None).unwrap(), 0x12);
-        s.bus.access(0x40005400, 4, Some(0x1421)).unwrap();
+        if !pos {
+            s.bus.access(0x40005400, 4, Some(0x1421)).unwrap();
+        }
         s.run_until(2100).unwrap();
         assert_eq!(
             s.bus.i2c_result().unwrap().acks,

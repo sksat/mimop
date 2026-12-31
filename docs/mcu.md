@@ -690,7 +690,7 @@ CPU cycle when the divider changes.
 | TIM1, TIM2, TIM3 | 🟡 | MSM delay, circular triggers, CSS break, commutation and DMA bursts |
 | USART1–4 | 🟡 | Full LIN frames, low-power IrDA and optical pulses |
 | SPI1 | 🟡 | Half-duplex slave, CRC and pin-level clocks |
-| I2C1 | 🟡 | Multi-master arbitration, ARP and PEC with POS set |
+| I2C1 | 🟡 | Multi-master arbitration and ARP |
 | ADC1 | 🟡 | Watchdog scan and reset outputs 1–3 |
 | DMA1 | 🟡 | Address increments on serial and ADC data registers, timer DMA bursts |
 | Watchdogs (IWDG, WWDG) | ✅ | |
@@ -724,7 +724,7 @@ I2C1 uses the shared host master on bus 1. For a 10-bit address, use the
 7-bit header `0x78 | (address >> 8)` and put the low address byte first in
 the write buffer. Set `restart` for a subsequent read. A wired component
 receives that same byte sequence and must recognize the low address byte.
-The slave supports a second address, general call, clock stretching and PEC.
+The slave supports a second address, general call, clock stretching and PEC. POS selects the second byte for a two-byte PEC receive.
 
 ADC1 scans up to 16 regular and four injected ranks. It supports continuous,
 discontinuous and automatic injected conversions, timer and EXTI triggers,

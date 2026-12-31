@@ -15,6 +15,7 @@ pub(super) struct Slave {
     ten: bool,
     pub(super) stop_seen: bool,
     pub(super) pec: u8,
+    pub(super) defer_pec: bool,
 }
 
 impl Fabric {
@@ -37,6 +38,9 @@ impl Fabric {
     }
 }
 impl Buses {
+    pub(super) fn check_pec_now(&mut self) -> bool {
+        self.cr & 0x1020 == 0x1020 && !std::mem::take(&mut self.slave.defer_pec)
+    }
     pub(super) fn pec_byte(&mut self, b: u8) {
         if self.cr & 32 == 0 {
             return;
@@ -105,7 +109,7 @@ impl Buses {
                 if self.cr & 1024 == 0 {
                     return Reply::Nack;
                 }
-                if self.cr & 0x1020 == 0x1020 {
+                if self.check_pec_now() {
                     self.cr &= !4096;
                     if self.slave.pec != 0 {
                         self.sr |= 4096;

@@ -25,6 +25,7 @@ fn main() -> ! {
         match cmd.kind {
             SlaveCommandKind::Read => {
                 bus.blocking_respond_to_read(&[0x12, 0x34]).unwrap();
+                break;
             }
             _ => {
                 let mut buf = [0u8; 4];
@@ -34,5 +35,26 @@ fn main() -> ! {
                 }
             }
         }
+    }
+
+    unsafe {
+        use core::ptr::{read_volatile, write_volatile};
+        let i = 0x40005400 as *mut u32;
+        write_volatile(i, 0);
+        write_volatile(i.add(2), 0x8234);
+        write_volatile(i, 0xc21);
+        while read_volatile(i.add(5)) & 2 == 0 {}
+        write_volatile(i, 0x1c21);
+        read_volatile(i.add(6));
+        for n in 0..2 {
+            while read_volatile(i.add(5)) & 64 == 0 {}
+            write_volatile(
+                (0x20003004 as *mut u8).add(n),
+                read_volatile(i.add(4)) as u8,
+            );
+        }
+    }
+    loop {
+        core::hint::spin_loop()
     }
 }

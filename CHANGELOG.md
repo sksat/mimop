@@ -17,7 +17,7 @@ All crates in the workspace share one version and are released together.
   memory copies, timer-driven GPIO transfers and independent 8-, 16- and 32-bit transfer widths. ADC1 adds
   regular and injected scans, continuous and discontinuous modes, hardware
   triggers and analog watchdog interrupts and resets. SPI1 supports slave transfers and hardware NSS.
-  I2C1 adds slave mode, 10-bit address sequences, general call and PEC.
+  I2C1 adds slave mode, 10-bit address sequences, general call and PEC with either POS setting.
   USART1–4 add synchronous clocks, half duplex, fractional stop bits,
   CTS/RTS, break detection, mute, smart-card timing and IrDA logic levels.
   Flash adds sector erase, option bytes, hardware watchdog startup and write protection.
