@@ -137,3 +137,19 @@ fn internal_adc_bias() {
     };
     led(&mut b, 900_000, true);
 }
+
+// PS v1.1 §6.18.1, table 76.
+#[test]
+fn encoder_turn() {
+    let Some(mut b) = boot("firmware-hal", "encoder") else {
+        return;
+    };
+    led(&mut b, 100_000, false);
+    for (i, (pin, level)) in [(3, true), (2, true), (3, false), (2, false)]
+        .into_iter()
+        .enumerate()
+    {
+        b.drive_gpio(pin, Some(level)).unwrap();
+        led(&mut b, 110_000 + i as u64 * 10_000, i == 3);
+    }
+}

@@ -14,8 +14,10 @@ mod pwm;
 use pwm::PWM;
 mod devices;
 use mimop::usb::link::{Controller, Link};
+mod qdec;
 mod saadc;
 use devices::{ADC, Signal};
+use qdec::QDEC;
 mod events;
 mod host;
 mod master;
@@ -75,6 +77,7 @@ pub struct Bus {
     adc: Box<saadc::Saadc>,
     temp: temp::Temp,
     egu: [Signal; 6],
+    qdec: qdec::Qdec,
     rng: rng::Rng,
     wdt: wdt::Watchdog,
     resetreas: u32,
@@ -124,6 +127,7 @@ impl Default for Bus {
             adc: Default::default(),
             temp: Default::default(),
             egu: Default::default(),
+            qdec: Default::default(),
             rng: Default::default(),
             wdt: Default::default(),
             resetreas: 0,
@@ -172,6 +176,7 @@ impl Bus {
             self.wdt.signal.due,
             self.rng.signal.due,
             self.temp.signal.due,
+            self.qdec.signal.due,
         ]
         .into_iter()
         .chain(self.pwm.iter().map(|p| p.signal.due))
@@ -241,6 +246,7 @@ impl Bus {
                 15 => changed = Action::Flush,
                 16 => nvic.set_line(39, self.usb.device.events.irq()),
                 17..=22 => nvic.set_line(i + 3, self.egu[i - 17].events.irq()),
+                23 => nvic.set_line(18, self.qdec.signal.events.irq()),
                 _ => unreachable!(),
             }
         }
@@ -269,7 +275,7 @@ impl Bus {
         }
         match base {
             0x40014000..=0x40019000 => return self.device(base, o, w),
-            ADC | WDT | RNG | TEMP => return self.device(base, o, w),
+            ADC | WDT | RNG | TEMP | QDEC => return self.device(base, o, w),
             PPI => {
                 if let (Some(addr), Some(task)) = (w, Ppi::endpoints(o))
                     && !events::valid(addr, task)
@@ -508,6 +514,7 @@ impl Bus {
             && self.nvmc.valid()
             && self.adc.valid()
             && self.temp.valid()
+            && self.qdec.valid()
             && self.egu.iter().all(|s| s.valid(0xffff) && s.due.is_none())
             && self.rng.valid()
             && self.wdt.valid()

@@ -788,7 +788,8 @@ because the bootloader and UF2 files are not supported.
 | I2S | ❌ | |
 | Radio, and the CCM and AAR accelerators it uses | ❌ | |
 | EGU0–5 | ✅ | |
-| ECB, QSPI, PDM, QDEC, COMP and LPCOMP, NFC, CryptoCell | ❌ | |
+| QDEC with debounce and LED output | ✅ | |
+| ECB, QSPI, PDM, COMP and LPCOMP, NFC, CryptoCell | ❌ | |
 
 Link an ELF for 1 MiB of flash at address 0 and 256 KiB of RAM at `0x20000000`, without
 SoftDevice or a bootloader.

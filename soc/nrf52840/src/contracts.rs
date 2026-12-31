@@ -911,3 +911,82 @@ fn egu_trigger_and_interrupt_mask() {
         assert!(b.write32(&(), base + 64, 1).is_err());
     }
 }
+
+// PS v1.1 §§6.18.1–4, table 76, §§6.18.7.11, 6.18.7.26.
+#[test]
+fn qdec_direction_reports_and_double_overflow() {
+    let mut b = Bus::default();
+    let q = 0x40012000;
+    writes(
+        &mut b,
+        q,
+        &[
+            (0x520, 1),
+            (0x524, 0),
+            (0x510, 8),
+            (0x304, 2),
+            (0x500, 1),
+            (0, 1),
+        ],
+    );
+    let step = |b: &mut Bus, pair: u64| {
+        b.drive = 3;
+        b.level = pair;
+        b.inputs();
+        next(b);
+        b.read32(&(), q + 0x50c).unwrap()
+    };
+    assert_eq!(step(&mut b, 0), 0);
+    for p in [1, 3, 2, 0] {
+        assert_eq!(step(&mut b, p), 1)
+    }
+    let mut nvic = mimop_cortex_m::v7m::nvic::Nvic::new();
+    b.sample(&mut nvic);
+    assert!(nvic.line_level(18));
+    writes(&mut b, q, &[(12, 1), (0x104, 0), (0x200, 4)]);
+    assert_eq!(b.read32(&(), q + 0x518).unwrap(), 4);
+    assert_eq!(step(&mut b, 2), !0);
+    assert_eq!(b.read32(&(), q + 0x518).unwrap(), !0);
+    for i in 0..16 {
+        assert_eq!(step(&mut b, if i % 2 == 0 { 1 } else { 2 }), 2);
+    }
+    writes(&mut b, q, &[(16, 1), (4, 1)]);
+    for (o, v) in [(0x108, 1), (0x10c, 1), (0x110, 1), (0x544, 0), (0x548, 15)] {
+        assert_eq!(b.read32(&(), q + o).unwrap(), v);
+    }
+    assert_eq!(b.next_event(), None);
+}
+
+// PS v1.1 §§6.18.2–3.
+#[test]
+fn qdec_led_and_debounce() {
+    let mut b = Bus::default();
+    let q = 0x40012000;
+    writes(
+        &mut b,
+        q,
+        &[
+            (0x520, 1),
+            (0x524, 0),
+            (0x51c, 13),
+            (0x504, 1),
+            (0x500, 1),
+            (0, 1),
+        ],
+    );
+    assert_eq!(b.next_event(), Some(Tick(112 * 64)));
+    next(&mut b);
+    assert_ne!(b.pads & 8192, 0);
+    next(&mut b);
+    assert_eq!(b.pads & 8192, 0);
+    writes(&mut b, q, &[(4, 1), (0x528, 1), (0, 1)]);
+    b.drive = 1;
+    b.set_now(Tick(9000));
+    b.level = 1;
+    b.inputs();
+    b.set_now(Tick(3 * 8192));
+    assert_eq!(b.read32(&(), q + 0x514).unwrap(), 0);
+    b.set_now(Tick(4 * 8192));
+    assert_eq!(b.read32(&(), q + 0x514).unwrap(), 1);
+    assert_ne!(b.pads & 8192, 0);
+}

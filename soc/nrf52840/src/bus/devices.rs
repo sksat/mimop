@@ -43,6 +43,7 @@ fn layout(base: u32) -> Option<(usize, u32, u32)> {
         0x40014000..=0x40019000 => {
             Some((17 + ((base - 0x40014000) >> 12) as usize, 0xffff, 0xffff))
         }
+        QDEC => Some((23, 31, 31)),
         ADC => Some((6, 15, 0x3fffff)),
         TEMP => Some((13, 3, 1)),
         RNG => Some((12, 3, 1)),
@@ -67,6 +68,7 @@ impl Bus {
             11 => &mut self.wdt.signal,
             7..=10 => &mut self.pwm[i - 7].signal,
             17..=22 => &mut self.egu[i - 17],
+            23 => &mut self.qdec.signal,
             _ => unreachable!(),
         }
     }
@@ -74,6 +76,9 @@ impl Bus {
         let pulses = std::mem::take(&mut self.signal(i).pulses);
         events::emit(&mut self.events, base + 0x100, pulses);
         self.irq_dirty |= 1 << i;
+        if i == 23 {
+            self.resolve();
+        }
         if (7..=10).contains(&i) {
             self.pwm_pads();
         }
@@ -91,6 +96,7 @@ impl Bus {
                     }
                     Some(0)
                 }
+                QDEC => self.qdec.access(self.now, self.pads, o, w),
                 ADC => self.adc.access(self.now, o, w),
                 TEMP => self.temp.access(self.now, o, w),
                 RNG => self.rng.access(self.now, o, w),
@@ -129,6 +135,10 @@ impl Bus {
         result
     }
     pub(super) fn devices_advance(&mut self, now: u64) {
+        if self.qdec.signal.due == Some(now) {
+            self.qdec.advance(now, self.pads);
+            self.finish_device(23, QDEC);
+        }
         if self.temp.signal.due == Some(now) {
             self.temp.advance(now);
             self.finish_device(13, TEMP);
