@@ -565,18 +565,25 @@ impl Stm32f103System {
         self.path_counters.batched_ticks += skipped;
     }
 
+    /// A reset wake bypasses normal exception delivery.
+    #[cold]
+    fn advance_deep_sleep(&mut self) -> bool {
+        self.scs.skip_dwt_ticks(self.tick.0 - self.bus.now().0);
+        let wake = self.bus.advance_stop(self.tick);
+        if !self.bus.standby() {
+            return false;
+        }
+        if let Some(cause) = mimop_stm32_common::power::reset(self.bus.iwdg.expired, wake)
+            && let Err(e) = self.system_reset(cause)
+        {
+            self.halt = Some(e);
+        }
+        true
+    }
+
     fn service_boundary(&mut self) {
-        if self.bus.stopped {
-            self.scs.skip_dwt_ticks(self.tick.0 - self.bus.now().0);
-            let wake = self.bus.advance_stop(self.tick);
-            if self.bus.standby() {
-                if let Some(cause) = mimop_stm32_common::power::reset(self.bus.iwdg.expired, wake)
-                    && let Err(e) = self.system_reset(cause)
-                {
-                    self.halt = Some(e);
-                }
-                return;
-            }
+        if self.bus.stopped && self.advance_deep_sleep() {
+            return;
         }
         // Tails consume deadlines through the current tick. A masked pending
         // exception still needs arbitration after a register-only CPSIE.

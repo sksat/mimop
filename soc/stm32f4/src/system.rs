@@ -544,6 +544,23 @@ impl<C: F4Chip> Stm32f4System<C> {
         self.path_counters.batched_ticks += skipped;
     }
 
+    /// A reset wake bypasses normal exception delivery.
+    #[cold]
+    fn advance_deep_sleep(&mut self) -> bool {
+        self.scs.skip_dwt_ticks(self.tick.0 - self.bus.now().0);
+        let wake = self.bus.advance_stop(self.tick);
+        if !self.bus.standby() {
+            return false;
+        }
+        if let Some(cause) = mimop_stm32_common::power::reset(self.bus.iwdg.expired, wake)
+            && let Err(e) = self.system_reset(cause)
+        {
+            self.halt = Some(e);
+        }
+        true
+    }
+
+    #[inline(always)]
     fn service_boundary(&mut self) -> Option<Tick> {
         let mut deadline = self.bus.next_event();
         if !self.boundary_dirty
@@ -556,14 +573,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         }
         self.boundary_dirty = false;
         if self.bus.stopped {
-            self.scs.skip_dwt_ticks(self.tick.0 - self.bus.now().0);
-            let wake = self.bus.advance_stop(self.tick);
-            if self.bus.standby() {
-                if let Some(cause) = mimop_stm32_common::power::reset(self.bus.iwdg.expired, wake)
-                    && let Err(e) = self.system_reset(cause)
-                {
-                    self.halt = Some(e);
-                }
+            if self.advance_deep_sleep() {
                 return self.bus.next_event();
             }
             deadline = self.bus.next_event();

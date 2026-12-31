@@ -1130,6 +1130,7 @@ impl Stm32g071System {
         self.service_boundary_with(|_, _| {})
     }
 
+    #[inline]
     fn service_boundary_with(&mut self, invalid: impl FnOnce(u8, u32)) -> bool {
         if self.halt.is_some() {
             return false;
@@ -1143,6 +1144,11 @@ impl Stm32g071System {
             self.bus.set_quiet_tick(self.tick);
             return false;
         }
+        self.arbitrate_boundary(invalid)
+    }
+
+    #[inline(never)]
+    fn arbitrate_boundary(&mut self, invalid: impl FnOnce(u8, u32)) -> bool {
         self.boundary_dirty = false;
         if self.scs.scb.scr() & 0x02 != 0 {
             self.halt = Some("unsupported STM32G071 SCB SCR.SLEEPONEXIT".into());
