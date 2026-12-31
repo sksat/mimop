@@ -246,6 +246,9 @@ impl Hart {
             self.x[i] = v
         }
     }
+    pub fn irq_levels(&self) -> u64 {
+        self.irq.lines()
+    }
     pub fn set_irq(&mut self, n: usize, level: bool) {
         self.irq.set(n, level);
         self.refresh_irq();

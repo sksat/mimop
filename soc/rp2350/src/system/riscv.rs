@@ -168,20 +168,6 @@ impl Rp2350System {
         if h.take_unblock_out() {
             return self.halt_riscv(id, pc, "h3.unblock");
         }
-        let mie = h.csr_read_debug(0x304).unwrap();
-        if h.csr_read_debug(0x300).unwrap() & 8 != 0
-            && mie != 0
-            && (mie != 0x800 || h.csr_read_debug(0x305) == Some(h.config().mtvec_reset))
-        {
-            let reason = if mie & 128 != 0 {
-                "MTIME interrupt"
-            } else if mie & 8 != 0 {
-                "software interrupt"
-            } else {
-                "external interrupt"
-            };
-            return self.halt_riscv(id, pc, reason);
-        }
         if effects.deferred.is_some() || effects.fifo_drained {
             self.handle_deferred_side_effects(id, effects.deferred, effects.fifo_drained);
         }
@@ -191,25 +177,22 @@ impl Rp2350System {
     #[cold]
     pub(super) fn check_riscv_interrupt(&mut self, id: u32) {
         let lines = self.irq_lines[id as usize];
-        if lines == 0 {
-            return;
+        let core = if id == 0 {
+            &mut self.core0
+        } else {
+            &mut self.core1
+        };
+        let CpuCore::RiscV(h) = core else {
+            unreachable!()
+        };
+        let mut changed = h.irq_levels() ^ lines;
+        while changed != 0 {
+            let n = changed.trailing_zeros();
+            h.set_irq(n as usize, lines & (1 << n) != 0);
+            changed &= changed - 1;
         }
-        if self.wfi_sleeping[id as usize]
-            && let CpuCore::RiscV(h) = &self.core0
-            && h.csr_read_debug(0x344).unwrap() & h.csr_read_debug(0x304).unwrap() != 0
-        {
+        if h.csr_read_debug(0x344).unwrap() & h.csr_read_debug(0x304).unwrap() != 0 {
             self.wfi_sleeping[id as usize] = false;
-        }
-        let lines = lines & !(3 << 44);
-        if lines != 0
-            && let CpuCore::RiscV(h) = &self.core0
-        {
-            let pc = h.pc();
-            self.halt_riscv(
-                id,
-                pc,
-                format_args!("external interrupt {}", lines.trailing_zeros()),
-            );
         }
     }
 }

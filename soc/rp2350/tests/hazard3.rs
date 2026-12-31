@@ -189,7 +189,6 @@ fn faults_and_stage_boundaries() {
         ("jalr zero,128(zero)", "ROM"),
         (".word 0x2033", "block"),
         (".word 0x102033", "unblock"),
-        ("li t0,0x800\ncsrw mie,t0\ncsrsi mstatus,8", "interrupt"),
         ("ecall", "mcause=11"),
     ] {
         let Some(mut s) = load(RAM, code) else { return };
@@ -262,15 +261,48 @@ fn configuration_without_delivery() {
     reg(&s, "a0", 0x888);
 }
 #[test]
-fn pending_dma_interrupt_stops_execution() {
+fn dma_tie_and_return() {
     let Some(mut s) = load(
         RAM,
-        "li t0,0x50000000\nli t1,1\nsw t1,0x404(t0)\nsw t1,0x408(t0)",
+        "la t0,handler
+csrw mtvec,t0
+li t0,0xc000000
+csrw 0xbe0,t0
+li t0,2048
+csrw mie,t0
+li t0,0x50000000
+li t1,1
+sw t1,0x404(t0)
+sw t1,0x414(t0)
+sw t1,0x418(t0)
+sw t1,0x408(t0)
+csrsi mstatus,8
+li a2,42
+j .
+.balign 4
+handler:
+csrr a0,0xbe4
+sw zero,0x408(t0)
+csrr a1,0xbe4
+sw zero,0x418(t0)
+mret",
     ) else {
         return;
     };
-    s.run_until(Tick(20));
-    assert!(s.halt_reason().unwrap().contains("interrupt 10"));
+    for _ in 0..32 {
+        assert!(s.step_one());
+        if s.cpu_registers().get("a0") == Some(RegValue::U32(40)) {
+            break;
+        }
+    }
+    reg(&s, "a0", 40);
+    let mut other = Rp2350System::new();
+    other.restore_state(&s.save_state().unwrap()).unwrap();
+    for sys in [&mut s, &mut other] {
+        sys.run_until(Tick(80));
+        reg(sys, "a1", 44);
+        reg(sys, "a2", 42);
+    }
 }
 #[test]
 fn rom_flash_rejects_riscv() {
@@ -676,4 +708,51 @@ j .",
     };
     s.run_until(Tick(100));
     reg(&s, "a0", 42);
+}
+
+#[test]
+fn higher_priority_dma_preempts_handler() {
+    let Some(mut s) = load(
+        RAM,
+        "la t0,handler
+csrw mtvec,t0
+li t0,0xc000000
+csrw 0xbe0,t0
+li t0,0x80000002
+csrw 0xbe3,t0
+li t0,2048
+csrw mie,t0
+li t0,0x50000000
+li t1,1
+sw t1,0x404(t0)
+sw t1,0x414(t0)
+csrsi mstatus,8
+sw t1,0x408(t0)
+li a2,42
+j .
+.balign 4
+handler:
+bnez a0,nested
+csrr a0,0xbe4
+csrr s0,mepc
+csrr s1,mstatus
+csrr s2,0xbe5
+csrsi mstatus,8
+sw t1,0x418(t0)
+sw zero,0x408(t0)
+csrw 0xbe5,s2
+csrw mstatus,s1
+csrw mepc,s0
+mret
+nested:
+csrr a1,0xbe4
+sw zero,0x418(t0)
+mret",
+    ) else {
+        return;
+    };
+    s.run_until(Tick(100));
+    reg(&s, "a0", 40);
+    reg(&s, "a1", 44);
+    reg(&s, "a2", 42);
 }

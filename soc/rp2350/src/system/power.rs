@@ -151,10 +151,6 @@ impl Rp2350System {
         let p = &mut self.periph.sysctrl.rom.powman;
         let irq = p.read(0xec);
         p.irq_changed = false;
-        if let CpuCore::RiscV(h) = &mut self.core0 {
-            h.set_irq(44, irq & 13 != 0);
-            h.set_irq(45, irq & 2 != 0);
-        }
         if irq & 13 != 0 {
             self.pend_level_irq(44);
         }
