@@ -86,27 +86,21 @@ impl Bus {
             }
         }
     }
-    fn peer(&self, i: usize) -> Option<usize> {
+    fn connected(&self, i: usize, j: usize) -> bool {
         let m = &self.master[i];
-        if m.pins[0] >= 48 {
-            return None;
+        let t = &self.master[j];
+        match (m.mode, t.mode) {
+            (7, 2) => t.selected() && self.linked(m.pins[0], t.pins[0]),
+            (6, 9) => self.linked(m.pins[0], t.pins[0]) && self.linked(m.pins[1], t.pins[1]),
+            _ => false,
         }
-        self.master.iter().position(|t| {
-            matches!(t.mode, 2 | 9)
-                && self.linked(m.pins[0], t.pins[0])
-                && match (m.mode, t.mode) {
-                    (7, 2) => t.selected(),
-                    (6, 9) => self.linked(m.pins[1], t.pins[1]),
-                    _ => false,
-                }
-        })
     }
     pub(super) fn sync_twi(&mut self, i: usize) {
         if self.master[i].mode != 6 {
             return;
         }
         let j = 1 - i;
-        let wired = self.peer(i) == Some(j) && !self.host.busy(j);
+        let wired = self.connected(i, j) && !self.host.busy(j);
         if wired && !self.master[i].selected() && self.master[j].selected() {
             self.with_master(j, None, |t, c| {
                 t.end_command(c);
@@ -124,15 +118,21 @@ impl Bus {
         }
     }
     pub(super) fn advance_port(&mut self, i: usize) {
-        let Some(j) = self.peer(i) else {
+        let mut peers = (0..3).filter(|&j| self.connected(i, j));
+        let Some(j) = peers.next() else {
             self.with_master(i, None, |m, c| m.advance(c, None));
             return;
         };
+        if peers.next().is_some() {
+            self.failure = Some(format!("multiple SPIS targets selected on SPIM{i}"));
+            return;
+        }
         if self.host.busy(j) {
             self.failure = Some("simultaneous serial masters".into());
             return;
         }
         let [a, b, c] = self.master[i].pins;
+        // SPIS.PSEL puts MISO before MOSI, opposite to SPIM.PSEL.
         let [_, miso, mosi] = self.master[j].pins;
         let spi = self.master[i].mode == 7;
         let links = (self.linked(b, mosi), self.linked(c, miso));

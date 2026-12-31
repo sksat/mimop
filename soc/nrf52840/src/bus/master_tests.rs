@@ -705,3 +705,34 @@ fn host_clock_does_not_round_each_byte() {
     finish(&mut b);
     assert_eq!(b.now, 512);
 }
+
+// nRF52840 PS, SPIS — Pin configuration and transaction sequence.
+#[test]
+fn reject_contention_instead_of_choosing_a_responder() {
+    let mut b = Bus {
+        drive: 1 << 5,
+        level: 1 << 5,
+        ..Default::default()
+    };
+    b.inputs();
+    for base in [MASTER[1], MASTER[2]] {
+        for (o, v) in [(0x508, 2), (0x50c, 4), (0x514, 5), (0x500, 2)] {
+            b.write32(&(), base + o, v).unwrap();
+        }
+    }
+    b.level = 0;
+    b.inputs();
+    program(
+        &mut b,
+        &[
+            (0x508, 2),
+            (0x510, 4),
+            (0x500, 7),
+            (0x534, RAM),
+            (0x538, 1),
+            (16, 1),
+        ],
+    );
+    b.advance(2048);
+    assert!(b.failure.unwrap().contains("multiple SPIS"));
+}
