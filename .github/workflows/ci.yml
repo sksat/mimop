@@ -351,7 +351,7 @@ jobs:
           tool: probe-rs-tools@0.32.0
       - name: Verify probe-rs flash downloads
         if: matrix.part == 'STM32H7'
-        run: cargo test --release --locked -p mimop-cli --test cli_debug -- --exact mb1364_bmp_download stm32_bmp_download
+        run: cargo test --release --locked -p mimop-cli --test cli_debug -- --exact mb1364_bmp_download stm32_bmp_download stock_nordic_probes
       - name: SoC equivalence suites + public-API differential (release, profile)
         if: matrix.part == 'RP and AVR'
         run: >-

@@ -784,6 +784,10 @@ fn probe_032() -> bool {
         .is_ok_and(|o| o.stdout.starts_with(b"probe-rs 0.32."))
 }
 #[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "flash operations can exceed the probe-rs timeout in debug builds"
+)]
 fn stock_nordic_probes() {
     if !probe_032() || std::net::TcpListener::bind("127.0.0.1:0").is_err() {
         return;
