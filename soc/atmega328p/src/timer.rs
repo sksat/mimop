@@ -283,6 +283,7 @@ impl Timer8 {
         match irq {
             TimerIrq::CompareA => self.tifr &= !(1 << OCFA),
             TimerIrq::CompareB => self.tifr &= !(1 << OCFB),
+            TimerIrq::Capture => self.tifr &= !32,
             TimerIrq::Overflow => self.tifr &= !(1 << TOV),
         }
     }
@@ -353,6 +354,7 @@ pub enum TimerIrq {
     Overflow,
     CompareA,
     CompareB,
+    Capture,
 }
 
 /// ATmega328P Timer0 interrupt vector numbers.
@@ -367,6 +369,7 @@ pub fn timer0_vector(irq: TimerIrq) -> u32 {
     match irq {
         TimerIrq::CompareA => TIMER0_COMPA_VECT,
         TimerIrq::CompareB => TIMER0_COMPB_VECT,
+        TimerIrq::Capture => unreachable!(),
         TimerIrq::Overflow => TIMER0_OVF_VECT,
     }
 }
@@ -381,6 +384,7 @@ pub fn timer1_vector(irq: TimerIrq) -> u32 {
     match irq {
         TimerIrq::CompareA => TIMER1_COMPA_VECT,
         TimerIrq::CompareB => TIMER1_COMPB_VECT,
+        TimerIrq::Capture => 10,
         TimerIrq::Overflow => TIMER1_OVF_VECT,
     }
 }
@@ -395,6 +399,7 @@ pub fn timer2_vector(irq: TimerIrq) -> u32 {
     match irq {
         TimerIrq::CompareA => TIMER2_COMPA_VECT,
         TimerIrq::CompareB => TIMER2_COMPB_VECT,
+        TimerIrq::Capture => unreachable!(),
         TimerIrq::Overflow => TIMER2_OVF_VECT,
     }
 }
@@ -415,6 +420,8 @@ pub struct Timer16 {
     pub ocra: u16,
     pub ocrb: u16,
     pub icr: u16,
+    pub(crate) capture_level: bool,
+    capture_samples: u8,
     pub timsk: u8,
     pub tifr: u8,
     prescaler_count: u32,
@@ -560,7 +567,28 @@ impl Timer16 {
         true
     }
 
+    pub(crate) fn capture(&mut self, level: bool) {
+        if self.capture_level == level {
+            self.capture_samples = 0;
+            return;
+        }
+        self.capture_samples += 1;
+        if self.tccrb & 128 != 0 && self.capture_samples < 4 {
+            return;
+        }
+        self.capture_samples = 0;
+        self.capture_level = level;
+        let mode = (self.tccra & 3) | ((self.tccrb & 24) >> 1);
+        if level == (self.tccrb & 64 != 0) && !matches!(mode, 8 | 10 | 12 | 14) {
+            self.icr = self.tcnt;
+            self.tifr |= 32;
+        }
+    }
+
     pub fn pending_irq(&self) -> Option<TimerIrq> {
+        if self.timsk & self.tifr & 32 != 0 {
+            return Some(TimerIrq::Capture);
+        }
         if self.timsk & (1 << OCIEA) != 0 && self.tifr & (1 << OCFA) != 0 {
             return Some(TimerIrq::CompareA);
         }
@@ -577,6 +605,7 @@ impl Timer16 {
         match irq {
             TimerIrq::CompareA => self.tifr &= !(1 << OCFA),
             TimerIrq::CompareB => self.tifr &= !(1 << OCFB),
+            TimerIrq::Capture => self.tifr &= !32,
             TimerIrq::Overflow => self.tifr &= !(1 << TOV),
         }
     }

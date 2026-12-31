@@ -27,9 +27,7 @@
 //!   With ACIE=1 and ACI=1, the ANALOG_COMP vector (vector 23 zero-indexed) is
 //!   taken. ACI is write-1-to-clear and auto-cleared on interrupt entry.
 //!
-//! ACIC (bit 2): when set, AC output triggers Timer1 input capture. The flag is
-//! preserved and exposed via `acic_enabled()` for future Timer1 wiring; this
-//! peripheral does not directly modify Timer1 state.
+//! ACIC routes the comparator output to Timer1 input capture.
 
 /// Analog Comparator interrupt vector (0-indexed).
 /// PC = 23 * 2 = 0x2E (word) for the JMP at flash byte 0x5C.

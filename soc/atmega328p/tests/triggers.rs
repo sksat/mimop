@@ -16,6 +16,7 @@ fn masked_flags_trigger_once() {
         match i {
             1 => s.ac.set_ain0_mv(2000),
             2 => {
+                s.extint.prime_pins(0, 0, 0);
                 s.extint.io_write(0x69, 3);
                 s.gpio.portd.set_pin_input(4);
             }

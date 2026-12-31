@@ -85,6 +85,9 @@ pub struct AvrAdc {
     convert_countdown: u32,
     /// Whether the first conversion after enable has happened.
     first_done: bool,
+    trigger_high: bool,
+    sample_at: u32,
+    held: Option<u16>,
     /// Atomic-read lock: high byte of `result` latched when ADCL was read,
     /// preventing ADCH update until ADCH is read.
     read_high_latch: Option<u16>,
@@ -106,7 +109,7 @@ impl AvrAdc {
         };
         self.refresh_voltage_codes();
     }
-    /// Conversion completion is the only timed scheduler event.
+    /// Include sample-and-hold so bulk advances cannot skip it.
     pub fn next_event_in(&self) -> u64 {
         if self.convert_countdown == 0 {
             u64::MAX
@@ -115,7 +118,7 @@ impl AvrAdc {
         }
         // aborts on the next tick
         else {
-            u64::from(self.convert_countdown)
+            u64::from(self.convert_countdown - self.sample_at)
         }
     }
     /// True when clocking cannot change this peripheral.
@@ -163,6 +166,9 @@ impl AvrAdc {
             voltage_channels: 0,
             convert_countdown: 0,
             first_done: false,
+            trigger_high: false,
+            sample_at: 0,
+            held: None,
             read_high_latch: None,
         }
     }
@@ -296,6 +302,23 @@ impl AvrAdc {
         }
     }
 
+    pub(crate) fn source(&self) -> u8 {
+        if self.adcsra & 0xa0 == 0xa0 {
+            self.adcsrb & ADTS_MASK
+        } else {
+            0
+        }
+    }
+    pub(crate) fn observe_trigger(&mut self, high: bool) {
+        if high && !self.trigger_high && !self.is_converting() {
+            let half = self.prescaler() / 2;
+            self.adcsra |= 1 << ADSC;
+            self.convert_countdown = 3 + 27 * half;
+            self.sample_at = 23 * half;
+        }
+        self.trigger_high = high;
+    }
+
     fn start_conversion(&mut self) {
         let adc_clocks = if self.first_done {
             NORMAL_CONVERSION_ADC_CLOCKS
@@ -317,15 +340,17 @@ impl AvrAdc {
             return false;
         }
         self.convert_countdown -= 1;
+        if self.convert_countdown == self.sample_at && self.sample_at != 0 {
+            self.held = Some(self.sample());
+            self.sample_at = 0;
+        }
         if self.convert_countdown == 0 {
-            // Conversion complete: latch the sampled result.
-            self.result = self.sample();
+            self.result = self.held.take().unwrap_or_else(|| self.sample());
             self.first_done = true;
             self.adcsra |= 1 << ADIF; // set interrupt flag
             self.adcsra &= !(1 << ADSC); // auto-clear start bit
             // Auto-trigger: in Free Running Mode (ADATE=1 && ADTS=0), the
-            // completion of one conversion immediately starts the next. Other
-            // ADTS sources (Timer/Comparator/External etc.) are not modeled.
+            // completion of one conversion immediately starts the next.
             if self.adcsra & (1 << ADATE) != 0 && (self.adcsrb & ADTS_MASK) == ADTS_FREE_RUNNING {
                 self.adcsra |= 1 << ADSC;
                 self.start_conversion();
@@ -460,10 +485,15 @@ impl AvrAdc {
                 let aden_now = new & (1 << ADEN) != 0;
                 let aden_before = self.adcsra & (1 << ADEN) != 0;
                 self.adcsra = new;
+                if self.source() == 0 {
+                    self.trigger_high = false;
+                }
 
                 // Disabling ADC resets the first-conversion state.
                 if !aden_now {
                     self.convert_countdown = 0;
+                    self.sample_at = 0;
+                    self.held = None;
                     self.first_done = false;
                     return true;
                 }
@@ -479,6 +509,9 @@ impl AvrAdc {
             }
             0x7B => {
                 self.adcsrb = value;
+                if self.source() == 0 {
+                    self.trigger_high = false;
+                }
                 true
             }
             0x7C => {

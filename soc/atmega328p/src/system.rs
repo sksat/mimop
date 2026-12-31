@@ -825,7 +825,38 @@ impl Atmega328pSystem {
 
     /// First cycle on which the ordinary step tail could have work to do.
     /// Predictions are recomputed because callers can mutate public peripheral state.
+    fn capture_input(&self) -> bool {
+        if self.ac.acic_enabled() {
+            self.ac.compute_aco(
+                self.adc.acme(),
+                self.adc.aden(),
+                self.adc.selected_channel_mv(),
+            )
+        } else {
+            self.gpio.portb.read_pin() & 1 != 0
+        }
+    }
+    fn coupled(&self) -> bool {
+        self.adc.source() != 0 || self.timer1.capture_level != self.capture_input()
+    }
+    #[cold]
+    fn observe_trigger(&mut self) {
+        let high = match self.adc.source() {
+            1 => self.peripheral_io_view(0x50).unwrap() & 16 != 0,
+            2 => self.extint.io_read_raw(0x3c).unwrap() & 1 != 0,
+            3 => self.timer0.tifr & 2 != 0,
+            4 => self.timer0.tifr & 1 != 0,
+            5 => self.timer1.tifr & 4 != 0,
+            6 => self.timer1.tifr & 1 != 0,
+            7 => self.timer1.tifr & 32 != 0,
+            _ => return,
+        };
+        self.adc.observe_trigger(high);
+    }
     fn window_budget(&self) -> u64 {
+        if self.coupled() {
+            return 0;
+        }
         if self.any_pending_irq() || self.wdt.reset_pending() || self.cpu.wdr_pending {
             return 0;
         }
@@ -1083,7 +1114,7 @@ impl Atmega328pSystem {
     }
 
     fn tick_peripherals_per_cycle(&mut self, n: u64) {
-        if self.power.prr != 0 {
+        if self.power.prr != 0 || self.coupled() {
             self.advance_gated(n, Clocks::active(self.power.prr));
             return;
         }
@@ -1104,12 +1135,9 @@ impl Atmega328pSystem {
             .advance(self.current_tick.0, &mut self.flash);
     }
 
-    /// Bulk-advance every peripheral by `n` cycles. The peripherals are
-    /// independent over a window: the analog comparator only reads ADMUX /
-    /// ADCSRA.ADEN / ADCSRB.ACME and the input voltages, none of which an ADC
-    /// conversion changes, and comparator-triggered ADC starts are not modeled.
+    /// Bulk-advance independent peripherals between CPU accesses.
     fn advance_peripherals(&mut self, n: u64) {
-        if self.power.prr != 0 {
+        if self.power.prr != 0 || self.coupled() {
             self.advance_gated(n, Clocks::active(self.power.prr));
             return;
         }
@@ -1205,6 +1233,9 @@ impl Atmega328pSystem {
         let pinc = self.gpio.portc.read_pin();
         let pind = self.gpio.portd.read_pin();
         self.extint.observe_ports(pinb, pinc, pind);
+        if self.adc.source() != 0 {
+            self.observe_trigger();
+        }
     }
 
     /// Inject a received byte into USART0's RX buffer immediately.

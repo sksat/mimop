@@ -15,7 +15,7 @@ use crate::{
 };
 use mimop::time::Tick;
 
-pub const ATMEGA328P_STATE_SCHEMA_VERSION: u32 = 4;
+pub const ATMEGA328P_STATE_SCHEMA_VERSION: u32 = 5;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Atmega328pState {

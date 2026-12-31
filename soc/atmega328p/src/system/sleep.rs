@@ -179,25 +179,52 @@ impl Atmega328pSystem {
 
     #[cold]
     pub(super) fn advance_gated(&mut self, n: u64, c: Clocks) {
-        if c.live(TIMER0) {
-            self.timer0.advance(n);
-        }
-        if c.live(TIMER1) {
-            self.timer1.advance(n);
+        if c.io && self.coupled() {
+            if c.live(ADC) {
+                self.observe_trigger();
+            }
+            for _ in 0..n {
+                if c.live(TIMER0) {
+                    self.timer0.tick();
+                }
+                if c.live(TIMER1) {
+                    self.timer1.tick();
+                    self.timer1.capture(self.capture_input());
+                }
+                if c.live(ADC) {
+                    self.adc.tick();
+                }
+                self.ac.tick(
+                    self.adc.acme(),
+                    self.adc.aden(),
+                    self.adc.selected_channel_mv(),
+                );
+                if c.live(ADC) {
+                    self.observe_trigger();
+                }
+            }
+        } else {
+            if c.live(TIMER0) {
+                self.timer0.advance(n);
+            }
+            if c.live(TIMER1) {
+                self.timer1.advance(n);
+            }
+
+            if c.live(ADC) {
+                self.adc.advance(n);
+            }
+            if c.io {
+                self.ac.advance(
+                    n,
+                    self.adc.acme(),
+                    self.adc.aden(),
+                    self.adc.selected_channel_mv(),
+                );
+            }
         }
         if c.live(TIMER2) {
             self.timer2.advance(n);
-        }
-        if c.live(ADC) {
-            self.adc.advance(n);
-        }
-        if c.io {
-            self.ac.advance(
-                n,
-                self.adc.acme(),
-                self.adc.aden(),
-                self.adc.selected_channel_mv(),
-            );
         }
         if c.live(SPI) {
             self.spi.advance(n);
@@ -264,6 +291,9 @@ impl Atmega328pSystem {
         let m = self.power.mode?;
         let c = Clocks::sleeping(self.power.prr, m);
         let now = self.current_tick.0;
+        if c.io && self.coupled() {
+            return Some(Tick(now + 1));
+        }
         if c.io
             && self.ac.observation_would_change(
                 self.adc.acme(),
