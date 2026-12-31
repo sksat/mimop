@@ -53,11 +53,11 @@ target/profiling/mimop-icount gate --fw-dir target/icount-fw --baseline perf/ico
 Exact baseline parity requires the CI Valgrind, glibc, Rust compiler, and
 firmware toolchains. Each workload records a fingerprint of loaded firmware
 bytes; a mismatch means the firmware must be built with the CI toolchains too.
-Use ubuntu:24.04 with the worktree mounted:
+Use ubuntu:26.04 with the worktree mounted:
 
 ```sh
 cargo build --locked --profile profiling -p mimop-icount
-podman run --rm -v "$PWD:$PWD" -w "$PWD" ubuntu:24.04 bash -c '
+podman run --rm -v "$PWD:$PWD" -w "$PWD" ubuntu:26.04 bash -c '
   apt-get update -qq &&
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq valgrind binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr clang >/dev/null &&
   target/profiling/mimop-icount build-firmware --out target/icount-fw &&

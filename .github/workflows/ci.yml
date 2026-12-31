@@ -432,9 +432,9 @@ jobs:
     runs-on: ubuntu-26.04 # pinned image — see the note above `jobs:`
     timeout-minutes: 30
     # The Ir comparison is non-blocking while the baseline is being
-    # calibrated on hosted runners: perf/icount-baseline.toml was first
-    # generated in a local ubuntu:24.04 container on an AMD Ryzen host, and
-    # runner CPUs vary (glibc memcpy IFUNC choice can shift Callgrind Ir).
+    # calibrated on hosted runners: perf/icount-baseline.toml comes from one
+    # run on an Intel Xeon runner, and runner CPUs vary (glibc memcpy IFUNC
+    # choice can shift Callgrind Ir).
     # That is why `continue-on-error` sits on the `gate` step, not on the job.
     # Path guards (did each workload take its intended fast path?) do not
     # depend on the host CPU, so the `Path guards` step is blocking. The
