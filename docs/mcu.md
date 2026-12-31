@@ -538,7 +538,7 @@ because the bootloader and UF2 files are not supported.
 | Clock, power, FICR and UICR | 🟡 | Startup registers, synthetic factory data, DOG reset cause. No debug port |
 | NVMC | 🟡 | Firmware in flash or RAM can program aligned words and erase pages, UICR or all user memory. Changes are visible immediately. READY and READYNEXT share a delay of 41 µs per word, 85 ms per page or UICR, 173 ms for all. Partial erase accumulates milliseconds per page. Cache controls and overlapping program or erase operations halt |
 | SAADC | 🟡 | Inject 0–3.3 V on AIN0–7 (P0.02–05, P0.28–31). Single-ended or differential, scan, limits, calibration and RAM EasyDMA. Oversampling and timer sampling require one channel. Resistor modes halt. No noise or DMA contention |
-| PWM0–3 | 🟡 | Two RAM sequences, four decoder layouts, up or up/down, refresh, end delay, NEXTSTEP, loops and shortcuts. Pin edges use PSEL. Sequence starts are immediate. Invalid buffers and conflicting LOOPSDONE shortcuts halt |
+| PWM0–3 | 🟡 | Two RAM sequences, four decoder layouts, up or up/down, refresh, end delay, NEXTSTEP, loops and shortcuts. Pin edges use PSEL. Sequence starts are immediate. Invalid buffers, live MODE or PRESCALER writes and conflicting LOOPSDONE shortcuts halt |
 | WDT | 🟡 | Eight reload requests, sleep pause, TIMEOUT and reset. Nominal 32768 Hz, no debug halt |
 | RNG | 🟡 | Reproducible bytes, VALRDY and STOP shortcut. Bias correction changes the delay only. No physical entropy |
 | TEMP | 🟡 | Fixed 25 °C after 36 µs. Accepts startup copies of zero factory coefficients. Other coefficients halt |

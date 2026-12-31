@@ -2384,6 +2384,14 @@ SPI と I2C の部品指定は共通の PinWiring に合わせて 1 始まりと
 
 **検証**　Embassy の blinky は DK で P0.13、XIAO で P0.26 を使う。初期化直後の短い点灯を除き、LED の変化は 32000000 tick 間隔で、defmt の文字列と負論理 LED の状態は逆になる。RTC1 の待機中に保存・復元し、起床をまたいで逐次実行と一括実行の保存結果を比較する。nrf-hal の monotonic-blinky は RTC0 と TIMER0 の両方で 1 秒間隔を検査する。gpiote-demo は B2 から PPI で直接 LED を変え、B1 と B3 は割り込みと遅延処理を経る。ppi-demo は RADIO タスクの指定で停止することを検査する。blinky-button-demo は nrf52832_hal という依存名で nrf52840-hal を使い、原文の入力 P0.13 と出力 P0.17 を検査する。DK 実装ボタンと LED の対応は別の Embassy テストでも確認する。
 
+| 検証に使ったファームウェア | 確認点 |
+|---|---|
+| nrf-hal の pwm-blinky-demo、wdt-demo | 原文のままビルドし、P0.13 の両レベルと B1 解放後の再装填要求の状態を LED で検査する。 |
+| nrf-hal の measurements テスト | SAADC と TEMP は独立したデモがないため、ドライバの使用例に沿って AIN0 の 1.65 V が 8192、温度が 25 ℃ になることと RNG の連続読み出しを検査する。 |
+| embassy-nrf 0.11.0 の analog テスト | UICR の書き込み、RNG、TEMP の割り込み、SAADC の校正と変換、PWM、WDT を順に使う。入力 1.8 V で周期 16384 tick のうち 8192 tick が High になり、再起動後に DOG を検出する。 |
+| 別途実行した nrf-hal の nvmc-demo、ccm-demo | nvmc-demo は最終ページ先頭の 0x03020100 と消去後の 0xFFFFFFFF を確認した。ccm-demo は RNG で 8 バイトを取得し、未対応の CCM/AAR（0x4000F500）で停止した。 |
+| 別途実行した probe-rs 0.32.0 の nRF52_Series.yaml | nrf52 の命令列を RAM に置き、flash と UICR の書き込み、セクタ消去、全消去を確認した。デバッグポートは介さない。 |
+
 ### 10.22 CH32X035F7P6・G8U6 と QingKe V4C
 
 対象は ch32-hal の `examples/ch32x035` が選ぶ F7P6。ボードを介さず ELF32 の
