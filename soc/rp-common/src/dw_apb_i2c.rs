@@ -60,7 +60,7 @@ const CON_IC_RESTART_EN: u32 = 1 << 5;
 const CON_IC_SLAVE_DISABLE: u32 = 1 << 6;
 /// Writable / readable IC_CON bits (RP2040 reset value is 0x65: MASTER_MODE,
 /// SPEED=fast, IC_SLAVE_DISABLE, IC_RESTART_EN).
-const CON_MASK: u32 = 0x7FF;
+const CON_MASK: u32 = 0x3FF;
 const CON_RESET: u32 =
     CON_MASTER_MODE | (2 << CON_SPEED_SHIFT) | CON_IC_RESTART_EN | CON_IC_SLAVE_DISABLE;
 

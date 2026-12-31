@@ -302,14 +302,18 @@ impl Line {
                 self.set_period(period / 9);
             }
             let reply = self.deliver(event, mask, connected, chips, other);
-            for (m, c) in self.masters.iter_mut().zip(chips.iter_mut()) {
+            for (i, (m, c)) in self.masters.iter_mut().zip(chips.iter_mut()).enumerate() {
                 if let Some(d) = m {
                     d.next = d.controller(c, event, reply);
                     if event == Stop && d.next.is_none() {
                         *m = None;
                     }
-                } else if event == Stop && c.is_enabled() && c.is_master() && connected == 3 {
-                    c.set_stop_det()
+                } else if connected & (1 << i) != 0 && c.is_enabled() && c.is_master() {
+                    match event {
+                        Start | Restart => c.raw_latched |= INT_START_DET | INT_ACTIVITY,
+                        Stop => c.set_stop_det(),
+                        _ => {}
+                    }
                 }
             }
             if let Some(host) = self.external.as_mut() {

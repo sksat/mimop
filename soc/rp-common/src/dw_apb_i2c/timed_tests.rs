@@ -465,3 +465,27 @@ fn late_master_waits_for_stop() {
     assert_eq!(b.read_data_cmd(), 1);
     assert_eq!(b.read_data_cmd(), 2);
 }
+
+// RP2040 §§4.3.8, 4.3.17 and RP2350 §§12.2.8, 12.2.17.
+// STOP_DET_IF_MASTER_ACTIVE is tied low even after losing the reader ACK.
+#[test]
+fn reader_nack_loses_to_ack_then_observes_stop() {
+    let mut n = Network::default();
+    n.port(0)
+        .attach(mimop::components::i2c_target::I2cComponent::register_file(
+            85,
+        ));
+    let (mut a, mut b) = (I2c::new(), I2c::new());
+    a.write(IC_CON, CON_RESET | (1 << 10));
+    assert_eq!(a.read(IC_CON), CON_RESET);
+    a.write(IC_ENABLE, 1);
+    a.write(IC_DATA_CMD, CMD_READ | CMD_STOP);
+    n.input(0, 1900, request(vec![], 2)).unwrap();
+    n.sync(0, 0, &mut a, &mut b);
+    n.sync(19 * 19, 0, &mut a, &mut b);
+    assert_eq!(a.tx_abrt_source, ARB_LOST);
+    assert_eq!(a.read_clear(IC_CLR_STOP_DET), 0);
+    n.sync(29 * 19, 0, &mut a, &mut b);
+    assert_eq!(a.read_clear(IC_CLR_STOP_DET), 1);
+    assert_eq!(n.result().unwrap().bytes.len(), 2);
+}
