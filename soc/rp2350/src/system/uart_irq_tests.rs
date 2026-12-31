@@ -198,3 +198,58 @@ fn cts_resamples_when_input_enable_changes() {
     sys.periph.configure_pad(12, 0);
     assert_eq!(sys.periph.uart0.read(24) & 1, 1);
 }
+
+// RP2040 §4.2.4.2. A CTS transition only gates the next character.
+#[test]
+fn restore_tx_with_cts_high_in_random_windows() {
+    use mimop::state::SaveState;
+    let mut reference = parked_system();
+    reference
+        .periph
+        .io_bank0
+        .write(super::IO_BANK0_BASE + 20, 2);
+    reference.periph.configure_pad(12, 0x40);
+    reference.set_gpio_drive(4, 0);
+    let uart = &mut reference.periph.uart0;
+    uart.write(0x24, 1);
+    uart.write(0x2c, 0x70);
+    uart.write(0x30, 0x8301);
+    uart.write(0x38, 2);
+    uart.write(0, 41);
+    uart.write(0, 42);
+    for _ in 0..10 {
+        reference.step_one();
+    }
+    let frame = reference.periph.uart0.next_wire_due();
+    assert!((11..10000).contains(&frame), "{frame}");
+    reference.set_gpio_drive(4, 4);
+    let mut fast = parked_system();
+    fast.restore_state(&reference.save_state().unwrap())
+        .unwrap();
+    let mut seed = 64u32;
+    for high in [true, false] {
+        if !high {
+            reference.set_gpio_drive(4, 0);
+            fast.set_gpio_drive(4, 0);
+        }
+        let end = reference.current_tick().0 + frame + 32;
+        while reference.current_tick().0 < end {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for _ in 0..1 + seed % 31 {
+                assert!(reference.step_one());
+            }
+            fast.run_until(reference.current_tick());
+            assert_eq!(reference.current_tick(), fast.current_tick());
+            for off in [0x18, 0x3c, 0x40] {
+                assert_eq!(
+                    reference.periph.uart0.read(off),
+                    fast.periph.uart0.read(off)
+                );
+            }
+            assert_eq!(reference.nvic0.pending_word(1), fast.nvic0.pending_word(1));
+        }
+        for sys in [&mut reference, &mut fast] {
+            assert_eq!(sys.periph.uart0.drain_tx(), [if high { 41 } else { 42 }]);
+        }
+    }
+}
