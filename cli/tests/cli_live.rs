@@ -1354,3 +1354,67 @@ fn usb_pty_echo() {
     let record = fs::read_to_string(dir.join("usb.jsonl")).unwrap();
     assert!(record.contains("\"dtr\":false"), "{record}");
 }
+
+#[test]
+fn usb_board_connectors() {
+    for (board, fixture, bin) in [
+        ("nrf52840-dk", "firmware-embassy", "nrf-cdc"),
+        ("xiao-nrf52840", "firmware-hal", "nrf-serial"),
+    ] {
+        let Some(elf) =
+            mimop_testkit::firmware::build_nrf(env!("CARGO_MANIFEST_DIR"), fixture, bin)
+        else {
+            return;
+        };
+        check_usb_echo(board, &elf);
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    if root.join("third_party/ch32-hal/Cargo.toml").exists() {
+        assert!(
+            Command::new("sh")
+                .arg(root.join("soc/ch32x035/tests/firmware/check.sh"))
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        check_usb_echo(
+            "xiao-ch32x035",
+            &fs::read(root.join("target/riscv32imc-unknown-none-elf/debug/usbd")).unwrap(),
+        );
+    }
+}
+
+fn check_usb_echo(board: &str, elf: &[u8]) {
+    let dir = ScratchDir::new("usb-echo");
+    fs::write(dir.join("serial.elf"), elf).unwrap();
+    fs::write(
+        dir.join("input.jsonl"),
+        r#"{"tick":13000000,"usb":"serial","text":"USB"}"#,
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_mimop"))
+        .current_dir(dir.path())
+        .args([
+            "check",
+            "serial.elf",
+            "--board",
+            board,
+            "--usb",
+            "file:out",
+            "--input",
+            "input.jsonl",
+            "--timeout",
+            "15000000tick",
+            "--expect-usb",
+            "USB",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{board} {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read(dir.join("out")).unwrap(), b"USB");
+}

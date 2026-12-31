@@ -1043,6 +1043,14 @@ mod tests {
 
 #[test]
 fn usb_actions_and_recording() {
+    for name in ["nrf52840-dk", "xiao-nrf52840", "xiao-ch32x035"] {
+        let mut b = EmulatorBridge::new(name).unwrap();
+        assert!(b.input_capabilities_json().contains("\"usb\":true"));
+        b.usb_cable(true).unwrap();
+        b.usb_dtr(true).unwrap();
+        assert_eq!(b.usb_serial(b"abc").unwrap(), 3);
+        assert!(b.usb_state_json().unwrap().contains("\"cable\":true"));
+    }
     let mut b = EmulatorBridge::new("pico").unwrap();
     assert!(b.input_capabilities_json().contains("\"usb\":true"));
     assert!(b.usb_state_json().unwrap().contains("detached"));

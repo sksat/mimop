@@ -1,3 +1,4 @@
+import { EmulatorBridge } from "../bindings/pkg-node/mimop_wasm";
 import { BOARD_MEMORY } from "./memory/regions";
 import { describe, it, expect, beforeEach } from "vitest";
 import type { Board } from "./wasm";
@@ -17,6 +18,22 @@ import {
 const STORAGE_KEY = "mimop:board";
 
 describe("BOARDS registry", () => {
+  it("exposes USB controls on boards with a wired device connector", () => {
+    const connected = new Set([
+      "pico", "pico2", "xiao-rp2040", "xiao-rp2350", "blue-pill",
+      "nucleo-h743zi2", "nucleo-h753zi", "nrf52840-dk", "xiao-nrf52840", "xiao-ch32x035",
+    ]);
+    for (const { id } of BOARDS) {
+      const bridge = new EmulatorBridge(id);
+      try {
+        expect(JSON.parse(bridge.input_capabilities_json()).usb, id).toBe(connected.has(id));
+        expect(bridge.usb_state_json() != null, id).toBe(connected.has(id));
+      } finally {
+        bridge.free();
+      }
+    }
+  });
+
   it("has unique ids and non-empty display names", () => {
     const ids = BOARDS.map((b) => b.id);
     expect(new Set(ids).size).toBe(ids.length);

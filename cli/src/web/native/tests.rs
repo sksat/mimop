@@ -174,28 +174,32 @@ fn usb_tail_for_late_reader() {
 
 #[test]
 fn usb_control_release() {
-    let mut n = Native::new("pico").unwrap();
-    n.loaded = true;
-    let _first = n.join(1);
-    let _second = n.join(2);
-    for cmd in [
-        json!({"type":"usb_cable","plugged":true,"epoch":1}),
-        json!({"type":"usb_dtr","high":true,"epoch":1}),
-        json!({"type":"usb_serial","data":[42],"epoch":1}),
-    ] {
-        let result = n.command(1, &cmd).unwrap();
-        assert_eq!(result["event"]["entry"]["tick"], 0);
+    for board in ["pico", "xiao-nrf52840", "nrf52840-dk", "xiao-ch32x035"] {
+        let mut n = Native::new(board).unwrap();
+        assert_eq!(n.state()["inputs"]["usb"], true);
+        assert_eq!(n.state()["usb"]["cable"], false);
+        n.loaded = true;
+        let _first = n.join(1);
+        let _second = n.join(2);
+        for cmd in [
+            json!({"type":"usb_cable","plugged":true,"epoch":1}),
+            json!({"type":"usb_dtr","high":true,"epoch":1}),
+            json!({"type":"usb_serial","data":[42],"epoch":1}),
+        ] {
+            let result = n.command(1, &cmd).unwrap();
+            assert_eq!(result["event"]["entry"]["tick"], 0);
+        }
+        n.command(2, &json!({"type":"take_control","epoch":1}))
+            .unwrap();
+        assert_eq!(n.state()["usb"]["cable"], true);
+        assert!(!n.dtr);
+        assert!(
+            n.emu
+                .drain_usb_recording()
+                .unwrap()
+                .contains("\"dtr\":false")
+        );
     }
-    n.command(2, &json!({"type":"take_control","epoch":1}))
-        .unwrap();
-    assert_eq!(n.state()["usb"]["cable"], true);
-    assert!(!n.dtr);
-    assert!(
-        n.emu
-            .drain_usb_recording()
-            .unwrap()
-            .contains("\"dtr\":false")
-    );
 }
 
 #[test]
