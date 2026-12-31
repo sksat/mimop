@@ -15,3 +15,26 @@ fn crc_clock_and_reset() {
     bus.write32(&(), rcc + 40, 0).unwrap();
     assert_eq!(bus.read32(&(), dr).unwrap(), u32::MAX);
 }
+
+#[test]
+fn resume_crc32_between_word_and_halfword_feeds() {
+    use mimop::state::SaveState;
+    use mimop_stm32g071::system::Stm32g071System;
+
+    let dr = 0x4002_3000;
+    let mut original = Stm32g071System::new(None);
+    original.cpu_write32(0x4002_1038, 1 << 12).unwrap();
+    original.cpu_write32(dr + 8, 0xa1).unwrap();
+    original.cpu_write32(dr, 0x3132_3334).unwrap();
+    let mut restored = Stm32g071System::new(None);
+    restored
+        .restore_state(&original.save_state().unwrap())
+        .unwrap();
+    for system in [&mut original, &mut restored] {
+        let bus = system.bus_mut();
+        bus.write16(&(), dr, 0x3536).unwrap();
+        bus.write16(&(), dr, 0x3738).unwrap();
+        bus.write8(&(), dr, b'9').unwrap();
+        assert_eq!(!bus.read32(&(), dr).unwrap(), 0xcbf4_3926);
+    }
+}
