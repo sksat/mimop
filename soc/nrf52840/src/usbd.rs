@@ -1,0 +1,367 @@
+//! EasyDMA and bus ownership are separate. END releases RAM, EPDATA releases the endpoint.
+use crate::{bus::RAM, ip::Events};
+use mimop::usb::{Answer, Kind, Packet, Pid, Token, UsbDevicePort};
+use serde::{Deserialize, Serialize};
+
+const SETUP: u32 = 1 << 23;
+const DONE: u32 = 1 << 10;
+const DATA: u32 = 1 << 24;
+const EVENT: u32 = 1 << 22;
+const READY: u32 = 1 << 11;
+const SUPPORTED: u32 = 0x1ffffff & !(1 << 11 | 1 << 20);
+
+#[derive(Default, Copy, Clone, Serialize, Deserialize)]
+struct Endpoint {
+    ptr: u32,
+    max: u32,
+    amount: u32,
+    packet: Option<Packet>,
+    pid: Pid,
+    stall: bool,
+    armed: bool,
+}
+#[derive(Default, Serialize, Deserialize)]
+pub struct Device {
+    pub events: Events,
+    pub powered: bool,
+    enabled: bool,
+    pullup: bool,
+    cause: u32,
+    shorts: u32,
+    started: u32,
+    data: u32,
+    frame: u16,
+    address: u8,
+    setup: [u8; 8],
+    status: bool,
+    mask: [u32; 2],
+    ep: [[Endpoint; 8]; 2],
+    pending: Option<Token>,
+    unlocked: bool,
+    workaround: [bool; 2],
+    pub dma_due: Option<u64>,
+    dma: (usize, usize),
+}
+impl Device {
+    pub fn magic(&mut self, o: u32, w: Option<u32>) -> Option<u32> {
+        match (o, w) {
+            (0xc00, None) => return Some(if self.unlocked { 0x9375 } else { 0 }),
+            (0xc00, Some(0x9375)) => self.unlocked = !self.unlocked,
+            (0xc14, Some(v @ (0 | 0xc0))) if self.unlocked => self.workaround[0] = v != 0,
+            (0xd14, Some(v @ (0 | 3))) if self.unlocked => self.workaround[1] = v != 0,
+            _ => return None,
+        }
+        Some(0)
+    }
+    fn signal(&mut self, cause: u32) {
+        self.cause |= cause;
+        self.events.flags |= EVENT;
+    }
+    fn range(e: &Endpoint) -> Option<std::ops::Range<usize>> {
+        if e.max == 0 {
+            return Some(0..0);
+        }
+        let start = e.ptr.checked_sub(RAM)? as usize;
+        let end = start.checked_add(e.max as usize)?;
+        (end <= crate::bus::SIZE as usize).then_some(start..end)
+    }
+    fn start(&mut self, now: u64, d: usize, i: usize) -> Option<u32> {
+        let e = &self.ep[d][i];
+        if !self.enabled
+            || self.mask[d] & (1 << i) == 0
+            || self.dma_due.is_some()
+            || if d == 0 {
+                e.packet.is_some()
+            } else {
+                e.packet?.bytes().len() != e.max as usize
+            }
+        {
+            return None;
+        }
+        Self::range(e)?;
+        self.dma = (d, i);
+        self.dma_due = Some(now.saturating_add(1 + u64::from(e.max)));
+        self.started |= 1 << (16 * d + i);
+        self.events.flags |= 2;
+        Some(0)
+    }
+    pub fn complete(&mut self, ram: &mut [u8]) -> Option<()> {
+        self.dma_due = None;
+        let (d, i) = self.dma;
+        let e = self.ep.get_mut(d)?.get_mut(i)?;
+        let bytes = ram.get_mut(Self::range(e)?)?;
+        if d == 0 {
+            e.packet = Some(Packet::new(bytes)?);
+        } else {
+            let p = e.packet.take()?;
+            if p.bytes().len() != bytes.len() {
+                return None;
+            }
+            bytes.copy_from_slice(p.bytes());
+        }
+        e.amount = e.max;
+        self.events.flags |= 1 << (2 + 10 * d + i);
+        Some(())
+    }
+    pub fn access(&mut self, now: u64, o: u32, w: Option<u32>) -> Option<u32> {
+        let v = w.unwrap_or_default();
+        if w.is_none() {
+            return Some(match o {
+                0x100..=0x160 | 0x304 | 0x308 => {
+                    return self
+                        .events
+                        .access(o, o.checked_sub(0x100).map(|n| n / 4), None);
+                }
+                0x200 => self.shorts,
+                0x300 => self.events.enabled,
+                0x400 => self.cause,
+                0x420..=0x43c => self.ep[0][((o - 0x420) / 4) as usize].stall.into(),
+                0x444..=0x460 => self.ep[1][((o - 0x444) / 4) as usize].stall.into(),
+                0x468 => self.started,
+                0x46c => self.data,
+                0x470 => self.address.into(),
+                0x480..=0x49c => self.setup[((o - 0x480) / 4) as usize].into(),
+                0x4a0..=0x4bc => self.ep[1][((o - 0x4a0) / 4) as usize]
+                    .packet
+                    .map_or(0, |p| p.bytes().len() as u32),
+                0x500 => self.enabled.into(),
+                0x504 => self.pullup.into(),
+                0x510 => self.mask[0],
+                0x514 => self.mask[1],
+                0x520 => self.frame.into(),
+                0x52c => 0,
+                0x600..=0x79f => return self.descriptor(o, w),
+                _ => return None,
+            });
+        }
+        match o {
+            4..=0x20 if v == 1 => return self.start(now, 0, ((o - 4) / 4) as usize),
+            0x28..=0x44 if v == 1 => return self.start(now, 1, ((o - 0x28) / 4) as usize),
+            0x4c if v == 1 => self.ep[1][0].armed = true,
+            0x50 if v == 1 => self.status = true,
+            0x54 if v <= 1 => {
+                for ep in &mut self.ep {
+                    ep[0].stall = v != 0
+                }
+            }
+            0x100..=0x160 if v <= 1 => return self.events.access(o, Some((o - 0x100) / 4), w),
+            0x200 if v & !4 == 0 => self.shorts = v,
+            0x300 if v & !SUPPORTED == 0 => self.events.enabled = v,
+            0x304 if v & !SUPPORTED == 0 => self.events.enabled |= v,
+            0x308 => self.events.enabled &= !v,
+            0x400 => self.cause &= !v,
+            0x468 => self.started &= !v,
+            0x46c => self.data &= !v,
+            0x4a0..=0x4bc if v == 0 => {
+                let e = &mut self.ep[1][((o - 0x4a0) / 4) as usize];
+                if e.packet.is_some() {
+                    return None;
+                }
+                e.armed = o != 0x4a0;
+            }
+            0x500 if v == 1 => {
+                self.enabled = true;
+                self.signal(READY)
+            }
+            0x500 if v == 0 => {
+                *self = Self {
+                    powered: self.powered,
+                    ..Default::default()
+                }
+            }
+            0x504 if v <= 1 => self.pullup = v != 0,
+            0x510 | 0x514 if v <= 255 => {
+                let d = ((o - 0x510) / 4) as usize;
+                for i in 0..8 {
+                    if v & (1 << i) == 0 {
+                        if self.dma_due.is_some() && self.dma == (d, i) {
+                            return None;
+                        }
+                        self.ep[d][i] = Endpoint::default();
+                    }
+                }
+                self.mask[d] = v;
+            }
+            0x518 | 0x50c if v & !0x387 == 0 => {
+                let e = &mut self.ep[usize::from(v & 128 == 0)][(v & 7) as usize];
+                match (o, v >> 8) {
+                    (0x518, 0 | 1) => {
+                        e.stall = v & 256 != 0;
+                        if !e.stall {
+                            e.pid = Pid::Data0
+                        }
+                    }
+                    (0x50c, 1) => e.pid = Pid::Data0,
+                    (0x50c, 2) => e.pid = Pid::Data1,
+                    _ => return None,
+                }
+            }
+            0x600..=0x79f => return self.descriptor(o, w),
+            _ => return None,
+        }
+        Some(0)
+    }
+    fn descriptor(&mut self, o: u32, w: Option<u32>) -> Option<u32> {
+        let d = usize::from(o >= 0x700);
+        let i = (o as usize & 255) / 20;
+        if w.is_some() && self.dma_due.is_some() && self.dma == (d, i) {
+            return None;
+        }
+        let e = self.ep[d].get_mut(i)?;
+        let reg = match (o & 255) % 20 {
+            0 => &mut e.ptr,
+            4 if w.unwrap_or(0) <= 64 => &mut e.max,
+            8 if w.is_none() => &mut e.amount,
+            _ => return None,
+        };
+        if let Some(v) = w {
+            *reg = v
+        }
+        Some(*reg)
+    }
+}
+impl UsbDevicePort for Device {
+    fn pull_up(&self) -> bool {
+        self.powered && self.enabled && self.pullup
+    }
+    fn bus_reset(&mut self, _: u64) {
+        self.ep = Default::default();
+        self.mask = [1; 2];
+        self.address = 0;
+        self.pending = None;
+        self.status = false;
+        self.dma_due = None;
+        self.data = 0;
+        self.started = 0;
+        self.events.flags = 1;
+    }
+    fn sof(&mut self, _: u64, frame: u16) {
+        self.frame = frame;
+        self.events.flags |= 1 << 21
+    }
+    fn suspend(&mut self, _: u64) {
+        self.signal(1 << 8)
+    }
+    fn resume(&mut self, _: u64) {
+        self.signal(1 << 9)
+    }
+    fn token(&mut self, _: u64, t: Token) -> Answer {
+        let i = t.ep as usize;
+
+        if t.address != self.address || i >= 8 {
+            return Answer::Silent;
+        }
+        let d = usize::from(!matches!(t.kind, Kind::In));
+        let e = &self.ep[d][i];
+        let a = match t.kind {
+            Kind::Setup(Pid::Data0, _) if i == 0 => Answer::Ack,
+            _ if e.stall => Answer::Stall,
+            _ if self.mask[d] & (1 << i) == 0 => Answer::Nak,
+            Kind::In if i == 0 && self.status && self.setup[0] & 128 == 0 => {
+                Answer::Data(Pid::Data1, Packet::default())
+            }
+            Kind::Out(Pid::Data1, p)
+                if i == 0 && self.status && self.setup[0] & 128 != 0 && p.bytes().is_empty() =>
+            {
+                Answer::Ack
+            }
+            Kind::In => e.packet.map_or(Answer::Nak, |p| Answer::Data(e.pid, p)),
+            Kind::Out(pid, _) if pid != e.pid => return Answer::Ack,
+            Kind::Out(..) if e.armed && e.packet.is_none() => Answer::Ack,
+            _ => Answer::Nak,
+        };
+        if matches!(a, Answer::Ack | Answer::Data(..)) {
+            self.pending = Some(t)
+        }
+        a
+    }
+    fn handshake(&mut self, _: u64, ack: bool) {
+        let Some(t) = self.pending.take() else { return };
+        let i = t.ep as usize;
+        if i >= 8 {
+            return;
+        }
+        if let Kind::Setup(_, s) = t.kind {
+            self.setup = s;
+            for ep in &mut self.ep {
+                ep[0] = Endpoint {
+                    pid: Pid::Data1,
+                    ..Default::default()
+                }
+            }
+            if self.dma.1 == 0 {
+                self.dma_due = None
+            }
+            self.events.flags = (self.events.flags & !DONE) | SETUP;
+            self.status = s[..2] == [0, 5];
+            return;
+        }
+        if !ack && t.kind == Kind::In {
+            return;
+        }
+        if i == 0 && self.status {
+            if self.setup[..2] == [0, 5] {
+                self.address = self.setup[2] & 127
+            }
+            self.status = false;
+            return;
+        }
+        let d = usize::from(t.kind != Kind::In);
+        let e = &mut self.ep[d][i];
+        e.pid = e.pid.toggle();
+        e.armed = false;
+        e.packet = if let Kind::Out(_, p) = t.kind {
+            Some(p)
+        } else {
+            None
+        };
+        if i == 0 {
+            self.events.flags |= DONE;
+            self.status = self.shorts & 4 != 0;
+        } else {
+            self.data |= 1 << (16 * d + i);
+            self.events.flags |= DATA;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn out_ownership_and_interrupt() {
+        let mut d = Device::default();
+        let mut ram = [0; 8];
+        for (o, v) in [
+            (0x500, 1),
+            (0x514, 3),
+            (0x304, DATA),
+            (0x714, RAM),
+            (0x718, 2),
+        ] {
+            d.access(0, o, Some(v)).unwrap();
+        }
+        let t = Token {
+            address: 0,
+            ep: 1,
+            kind: Kind::Out(Pid::Data0, Packet::new(b"usb").unwrap()),
+        };
+        assert_eq!(d.token(0, t), Answer::Nak);
+        d.access(0, 0x4a4, Some(0)).unwrap();
+        assert_eq!(d.token(0, t), Answer::Ack);
+        d.handshake(1, true);
+        assert!(d.events.irq());
+        assert_eq!(d.access(0, 0x4a4, None), Some(3));
+        assert_eq!(d.access(0, 0x2c, Some(1)), None);
+        d.access(0, 0x718, Some(3)).unwrap();
+        d.access(0, 0x2c, Some(1)).unwrap();
+        assert_eq!(d.access(0, 0x714, Some(RAM + 1)), None);
+        d.complete(&mut ram).unwrap();
+        assert_eq!(&ram[..3], b"usb");
+        assert_eq!(d.access(0, 0x71c, None), Some(3));
+        assert_eq!(d.access(0, 0x2c, Some(1)), None);
+        d.access(0, 0x510, Some(3)).unwrap();
+        d.access(0, 0x618, Some(3)).unwrap();
+        assert_eq!(d.access(0, 8, Some(1)), None);
+    }
+}

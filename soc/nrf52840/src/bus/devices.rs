@@ -151,3 +151,84 @@ impl Bus {
         }
     }
 }
+
+use crate::usbd::Device;
+use mimop::usb::link::{Controller, Link};
+pub(super) const USBD: u32 = 0x40027000;
+impl Controller for Bus {
+    type Device = Device;
+    fn link(&self) -> &Link<Device> {
+        &self.usb
+    }
+    fn link_mut(&mut self) -> &mut Link<Device> {
+        &mut self.usb
+    }
+    fn change_cable(&mut self, plugged: bool) {
+        if self.usb.cable != plugged {
+            self.usb.cable = plugged;
+            self.clock.events.flags |= if plugged { 1 << 7 } else { 1 << 8 };
+            self.clock.vbus = u32::from(plugged);
+            self.clock.ready = plugged.then(|| self.now.saturating_add(640));
+        }
+    }
+    fn schedule_usb(&mut self) {
+        self.usb.device.powered = self.usb.wired && self.clock.vbus == 3 && self.clock.active[0];
+        self.usb.schedule(Tick(self.now), 64_000_000);
+        self.usb_due = [
+            self.clock.ready,
+            self.clock.due[0],
+            self.usb.device.dma_due,
+            self.usb.due.map(|t| t.0),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        self.schedule()
+    }
+}
+impl Bus {
+    pub fn inherit_usb(&mut self, old: &mut Self) {
+        self.usb.inherit(&mut old.usb);
+        if std::mem::take(&mut self.usb.cable) {
+            self.change_cable(true);
+            self.schedule_usb()
+        }
+    }
+    pub(super) fn usbd(&mut self, o: u32, w: Option<u32>) -> Option<u32> {
+        let r = self.usb.device.access(self.now, o, w);
+        if r.is_none() {
+            let name = match o {
+                4..=0x20 => "STARTEPIN EasyDMA pointer, length or ownership",
+                0x28..=0x44 => "STARTEPOUT EasyDMA pointer, SIZE/MAXCNT or ownership",
+                0x24 | 0x48 | 0x51c | 0x530 => "isochronous transfer",
+                0x58 | 0x5c | 0x508 => "remote wakeup",
+                0x600..=0x79f => "EasyDMA PTR, MAXCNT or AMOUNT",
+                _ => "register or value",
+            };
+            self.failure = Some(format!(
+                "unsupported USBD {name} at {:#010x} ({w:?})",
+                USBD + o
+            ));
+        } else if w.is_some() {
+            self.irq_dirty |= 1 << 16;
+            self.schedule_usb()
+        }
+        r
+    }
+    pub(super) fn advance_usb(&mut self, now: u64) {
+        if self.clock.ready == Some(now) {
+            self.clock.ready = None;
+            self.clock.vbus = 3;
+            self.clock.events.flags |= 1 << 9;
+        }
+        if self.usb.device.dma_due == Some(now) && self.usb.device.complete(&mut self.ram).is_none()
+        {
+            self.failure = Some("invalid USBD EasyDMA completion".into())
+        }
+        if self.usb.due == Some(Tick(now)) {
+            self.usb.step()
+        }
+        self.irq_dirty |= 1 << 16;
+        self.schedule_usb();
+    }
+}

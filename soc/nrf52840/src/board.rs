@@ -16,6 +16,7 @@ use mimop::{
 use mimop_cortex_m::v7m::{bus::PollBus, elf};
 use std::marker::PhantomData;
 pub trait Wiring: Sized {
+    const USB: bool = false;
     fn connect(_board: &mut Board<Self>) {}
     const ID: &'static str;
     const BUTTONS: &'static [u8] = &[];
@@ -33,6 +34,7 @@ pub struct Board<W> {
 impl<W: Wiring> Default for Board<W> {
     fn default() -> Self {
         let mut system = System::default();
+        system.bus.usb.wired = W::USB;
         system.bus.pullups = W::BUTTONS.iter().fold(0, |mask, p| mask | (1 << p));
         system.bus.inputs();
         let mut board = Self {
@@ -86,6 +88,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
         let l = elf::load_elf(&mut system.bus, data).map_err(|e| e.to_string())?;
         system.bus.analog = self.system.bus.analog;
         system.bus.pullups = self.system.bus.pullups;
+        system.bus.inherit_usb(&mut self.system.bus);
         system.bus.keep_components(&mut self.system.bus);
         system.bus.drive = self.system.bus.drive;
         system.bus.level = self.system.bus.level;
@@ -205,6 +208,9 @@ impl<W: Wiring> Board<W> {
     }
 }
 impl<W: Wiring> BoardInput for Board<W> {
+    fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
+        W::USB.then_some(&mut self.system.bus)
+    }
     fn push_uart_rx(&mut self, i: u8, b: u8) {
         self.system.bus.receive(i, b, false);
         self.system.sync()
@@ -227,6 +233,7 @@ impl<W: Wiring> BoardInput for Board<W> {
     fn input_capabilities(&self) -> InputCapabilities {
         InputCapabilities {
             paced_uart_ports: 3,
+            usb: W::USB,
             adc_channels: 255,
             gpio_drive_mask: (1 << 48) - 1,
             buttons: (1..=W::BUTTONS.len()).map(|i| format!("B{i}")).collect(),
@@ -361,7 +368,7 @@ impl<W: Wiring> BoardSignals for Board<W> {
 }
 
 use mimop::state::{SaveState, StateCodec, StateError, StateMeta, decode_state, encode_state_with};
-const SCHEMA: u32 = 4;
+const SCHEMA: u32 = 5;
 impl<W: Wiring> SaveState for Board<W> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         encode_state_with(
@@ -376,10 +383,14 @@ impl<W: Wiring> SaveState for Board<W> {
         )
     }
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
-        let (header, system) = decode_state::<System>(bytes, W::ID, SCHEMA)?;
-        if !header.variant.is_empty() || system.bus.pullups != self.system.bus.pullups {
+        let (header, mut system) = decode_state::<System>(bytes, W::ID, SCHEMA)?;
+        if system.bus.usb.wired != W::USB
+            || !header.variant.is_empty()
+            || system.bus.pullups != self.system.bus.pullups
+        {
             return Err(StateError::InvalidState("nRF board wiring".into()));
         }
+        mimop::usb::link::Controller::schedule_usb(&mut system.bus);
         system.validate()?;
         for port in system.bus.master.iter() {
             use mimop::state::RestoreState;

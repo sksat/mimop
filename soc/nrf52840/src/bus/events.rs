@@ -173,6 +173,9 @@ impl Bus {
         if self.next_due == Some(now) {
             if self.device_due == Some(now) {
                 self.devices_advance(now);
+                if self.usb_due == Some(now) {
+                    self.advance_usb(now);
+                }
                 if self.nvmc.due == Some(now) {
                     self.nvmc.due = None;
                     self.schedule();

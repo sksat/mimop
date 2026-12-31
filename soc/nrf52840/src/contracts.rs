@@ -460,3 +460,34 @@ fn pwm_latches_the_sequence_and_defers_period_changes() {
     b.set_now(Tick(40));
     assert_eq!(b.next_event(), Some(Tick(60)));
 }
+
+#[test]
+fn usb_power_and_hfxo_gate_attach() {
+    use mimop::usb::{Status, UsbHost};
+    let mut b = Bus::default();
+    b.usb.wired = true;
+    b.set_cable(true);
+    assert_eq!(b.read32(&(), 0x4000011c).unwrap(), 1);
+    assert_eq!(b.read32(&(), 0x40000438).unwrap(), 1);
+    for (a, v) in [
+        (0x4006ec00, 0x9375),
+        (0x4006ed14, 3),
+        (0x4006ec00, 0x9375),
+        (0x40027500, 1),
+        (0x40027504, 1),
+    ] {
+        b.write32(&(), a, v).unwrap();
+    }
+    assert_eq!(b.read32(&(), 0x40027400).unwrap(), 1 << 11);
+    b.set_now(Tick(640));
+    assert_eq!(b.read32(&(), 0x40000124).unwrap(), 1);
+    assert_eq!(b.status(), Status::Detached);
+    b.write32(&(), 0x40000000, 1).unwrap();
+    b.set_now(Tick(650));
+    assert_eq!(b.status(), Status::Debounce);
+    b.set_cable(false);
+    assert_eq!(b.read32(&(), 0x40000120).unwrap(), 1);
+    assert_eq!(b.status(), Status::Detached);
+    assert_eq!(b.next_event(), None);
+    assert!(b.write32(&(), 0x4006ed14, 3).is_err());
+}

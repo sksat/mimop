@@ -4,6 +4,7 @@ mod board;
 mod bus;
 mod clock;
 mod system;
+mod usbd;
 pub use board::{Board, Wiring};
 
 use mimop_cortex_m::v7m::{V7mChip, nvic::NvicGeometry, scs::CortexM4r0p1Scs};

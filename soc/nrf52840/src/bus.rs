@@ -12,6 +12,7 @@ pub enum Action {
 mod pwm;
 use pwm::PWM;
 mod devices;
+use mimop::usb::link::{Controller, Link};
 mod saadc;
 use devices::{ADC, Signal};
 mod events;
@@ -77,6 +78,7 @@ pub struct Bus {
     pwm_output: (u64, u64),
     pub ports: [Port; 2],
     clock: Clock,
+    pub usb: Box<Link<crate::usbd::Device>>,
     rtc: [Rtc; 3],
     pub gpiote: Gpiote,
     pub timers: [Timer; 5],
@@ -94,9 +96,11 @@ pub struct Bus {
     pub wired: Vec<(mimop::bus_component::BusComponentSpec, u8)>,
     serial_due: [Option<u64>; 6],
     next_due: Option<u64>,
+    #[serde(skip)]
+    usb_due: Option<u64>,
     device_due: Option<u64>,
     hwfc: u8,
-    irq_dirty: u16,
+    irq_dirty: u32,
     now: u64,
 }
 impl Default for Bus {
@@ -116,6 +120,7 @@ impl Default for Bus {
             pwm_output: (0, 0),
             ports: Default::default(),
             clock: Clock::default(),
+            usb: Box::new(Link::new(Default::default(), false)),
             rtc: Default::default(),
             gpiote: Default::default(),
             timers: Default::default(),
@@ -133,6 +138,7 @@ impl Default for Bus {
             wired: vec![],
             serial_due: [None; 6],
             next_due: None,
+            usb_due: None,
             device_due: None,
             hwfc: 0,
             irq_dirty: 0,
@@ -144,6 +150,7 @@ impl Bus {
     fn earliest_device(&self) -> Option<u64> {
         [
             self.nvmc.due,
+            self.usb_due,
             self.adc.signal.due,
             self.wdt.signal.due,
             self.rng.signal.due,
@@ -176,6 +183,7 @@ impl Bus {
         std::mem::swap(&mut fresh.uicr, &mut self.uicr);
         fresh.nvmc.progress.clone_from(&self.nvmc.progress);
         fresh.now = self.now;
+        fresh.inherit_usb(self);
         fresh.resetreas = self.resetreas;
         fresh.analog = self.analog;
         fresh.pullups = self.pullups;
@@ -208,6 +216,7 @@ impl Bus {
                 ),
                 14 => return Action::Reset,
                 15 => changed = Action::Flush,
+                16 => nvic.set_line(39, self.usb.device.events.irq()),
                 _ => unreachable!(),
             }
         }
@@ -254,7 +263,15 @@ impl Bus {
                 }
                 return Some(self.resetreas);
             }
-            CLOCK_POWER => return self.clock.access(self.now, o, w),
+            CLOCK_POWER => {
+                let r = self.clock.access(self.now, o, w);
+                if w == Some(1) && o <= 4 {
+                    self.schedule_usb()
+                }
+                return r;
+            }
+            devices::USBD => return self.usbd(o, w),
+            0x4006e000 => return self.usb.device.magic(o, w),
             GPIOTE => {
                 let r = self.gpiote.access(o, w)?;
                 if w.is_some() {

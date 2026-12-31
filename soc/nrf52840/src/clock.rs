@@ -17,6 +17,8 @@ const APPROTECT_DISABLE: u32 = 0x558;
 #[derive(Default, Serialize, Deserialize)]
 pub struct Clock {
     pub events: Events,
+    pub vbus: u32,
+    pub ready: Option<u64>,
     pub due: [Option<u64>; 2],
     pub active: [bool; 2],
     source: u32,
@@ -54,6 +56,8 @@ impl Clock {
                 }
                 return Some(0);
             }
+            0x438 if w.is_none() => return Some(self.vbus),
+            0x11c | 0x120 | 0x124 => return self.events.access(o, Some((o - 0x100) / 4), w),
             HFCLKRUN | LFCLKRUN => {
                 let i = usize::from(o == LFCLKRUN);
                 return Some((self.active[i] || self.due[i].is_some()).into());
