@@ -25,13 +25,13 @@ fn target_stretches_until_clear_and_data() {
     let (mut t, mut other) = (target(), I2c::new());
     n.input(0, 100, request(vec![7], 1)).unwrap();
     n.sync(29, 0, &mut t, &mut other);
-    assert_eq!(n.due(), u64::MAX);
+    assert_eq!(n.due(), 29 + network::HOST_TIMEOUT);
     assert_eq!(t.read(IC_STATUS) & STATUS_SLV_ACTIVITY, STATUS_SLV_ACTIVITY);
     assert_eq!(t.read_data_cmd(), 7);
     assert_eq!(t.read_clear(IC_CLR_RESTART_DET), 1);
     assert_eq!(t.read_clear(IC_CLR_RD_REQ), 1);
     n.sync(40, 0, &mut t, &mut other);
-    assert_eq!(n.due(), u64::MAX);
+    assert_eq!(n.due(), 29 + network::HOST_TIMEOUT);
     t.write(IC_DATA_CMD, 42);
     t.write(IC_DATA_CMD, 43);
     n.sync(50, 0, &mut t, &mut other);
@@ -61,7 +61,7 @@ fn full_target_holds_until_fifo_pop() {
     n.input(0, 100, request(vec![9; 17], 0)).unwrap();
     n.sync(200, 0, &mut t, &mut other);
     assert_eq!(t.rx_level(), 16);
-    assert_eq!(n.due(), u64::MAX);
+    assert_eq!(n.due(), 154 + network::HOST_TIMEOUT);
     t.read_data_cmd();
     n.sync(200, 0, &mut t, &mut other);
     n.sync(210, 0, &mut t, &mut other);
@@ -488,4 +488,71 @@ fn reader_nack_loses_to_ack_then_observes_stop() {
     n.sync(29 * 19, 0, &mut a, &mut b);
     assert_eq!(a.read_clear(IC_CLR_STOP_DET), 1);
     assert_eq!(n.result().unwrap().bytes.len(), 2);
+}
+
+#[test]
+fn missed_start_cannot_ack_after_wake() {
+    let mut n = Network::default();
+    let (mut t, mut b) = (target(), I2c::new());
+    n.input(0, 100, request(vec![1], 0)).unwrap();
+    n.sync_clocked(1, 0, &mut t, &mut b, [true, false]);
+    n.sync(20, 0, &mut t, &mut b);
+    assert_eq!(n.result().unwrap().acks, [false]);
+}
+
+#[test]
+fn gated_stretch_has_host_timeout() {
+    let mut n = Network::default();
+    let (mut t, mut b) = (target(), I2c::new());
+    n.input(0, 100, request(vec![], 1)).unwrap();
+    n.sync(10, 0, &mut t, &mut b);
+    assert_ne!(t.raw_latched & INT_RD_REQ, 0);
+    n.defer_controllers([true, false], 10_000_000);
+    n.sync_clocked(10_000_010, 0, &mut t, &mut b, [true, false]);
+    let result = n.result().unwrap();
+    assert_eq!(result.acks, [true]);
+    assert!(result.bytes.is_empty());
+}
+
+#[test]
+fn gated_co_master_cannot_win_a_pending_address() {
+    let (mut n, mut a, mut b) = pair(CON_RESET, 84, 85);
+    a.write(IC_DATA_CMD, CMD_STOP | 2);
+    n.input(0, 100, request(vec![1], 0)).unwrap();
+    n.sync(0, 240, &mut a, &mut b);
+    n.sync(1, 240, &mut a, &mut b);
+    n.sync_clocked(20, 240, &mut a, &mut b, [true, false]);
+    assert_eq!(n.result().unwrap().acks, [true, true]);
+    assert_eq!(b.read_data_cmd(), 1);
+}
+
+#[test]
+fn host_times_out_when_co_master_waits_for_a_command() {
+    let (mut n, mut a, mut b) = pair(CON_RESET, 85, 85);
+    a.write(IC_DATA_CMD, 1);
+    n.input(0, 100, request(vec![1, 2], 0)).unwrap();
+    n.sync(0, 240, &mut a, &mut b);
+    n.sync(19, 240, &mut a, &mut b);
+    assert_eq!(n.running_due([true, false]), 19 + network::HOST_TIMEOUT);
+    n.sync_clocked(n.due(), 240, &mut a, &mut b, [true, false]);
+    assert_eq!(n.result().unwrap().acks, [true, true]);
+}
+
+#[test]
+fn gated_listener_cannot_extend_a_peers_stretch() {
+    let mut n = Network::default();
+    n.wire([4, 5, 6, 7]).unwrap();
+    let (mut a, mut b) = (target(), target());
+    for _ in 0..FIFO_DEPTH {
+        b.inject_rx(0);
+    }
+    n.input(0, 100, request(vec![1], 0)).unwrap();
+    n.sync(10, 240, &mut a, &mut b);
+    assert_eq!(n.due(), 10 + network::HOST_TIMEOUT);
+    b.read_data_cmd();
+    n.sync_clocked(11, 240, &mut a, &mut b, [true, false]);
+    n.sync_clocked(21, 240, &mut a, &mut b, [true, false]);
+    assert_eq!(n.result().unwrap().acks, [true, true]);
+    assert_eq!(a.rx_level(), 0);
+    assert_eq!(b.rx_level(), FIFO_DEPTH);
 }

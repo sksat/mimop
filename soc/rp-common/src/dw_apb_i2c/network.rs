@@ -24,6 +24,8 @@ struct Line {
     bus: I2cBus,
     external: Option<External>,
     addressed: u8,
+    missed: u8,
+    timeout: Option<u64>,
     high: u8,
     ten: u8,
     general: bool,
@@ -32,24 +34,27 @@ struct Line {
     started: u64,
     reading: bool,
 }
+pub(super) const HOST_TIMEOUT: u64 = 5_000_000;
+
+fn gated(stopped: [bool; 2]) -> u8 {
+    u8::from(stopped[0]) | u8::from(stopped[1]) << 1
+}
+
 impl Network {
     pub fn running_due(&self, stopped: [bool; 2]) -> u64 {
         self.lines
             .iter()
-            .enumerate()
-            .filter(|(i, _)| !stopped[*i])
-            .filter_map(|(_, line)| line.bus.next_event())
+            .filter(|line| !line.paused(stopped))
+            .filter_map(Line::due)
             .min()
             .unwrap_or(u64::MAX)
     }
     pub fn defer_controllers(&mut self, stopped: [bool; 2], n: u64) {
-        for (i, line) in self.lines.iter_mut().enumerate() {
-            if stopped[i]
-                || (0..2).any(|j| {
-                    stopped[j] && (line.masters[j].is_some() || line.addressed & (1 << j) != 0)
-                })
-            {
+        for line in &mut self.lines {
+            if line.paused(stopped) {
                 line.bus.defer(n);
+            } else if line.bus.next_event().is_some() {
+                line.missed |= gated(stopped);
             }
         }
         self.refresh();
@@ -57,6 +62,9 @@ impl Network {
     pub fn defer(&mut self, n: u64) {
         for line in &mut self.lines {
             line.bus.defer(n);
+            if let Some(due) = &mut line.timeout {
+                *due = due.saturating_add(n);
+            }
         }
         for d in [&mut self.spi_due, &mut self.deadline]
             .into_iter()
@@ -88,8 +96,9 @@ impl Network {
                 line.bus.release();
                 line.addressed = 0;
             }
-            if line.addressed & (1 << index) != 0 {
+            if line.addressed & (1 << index) != 0 && line.bus.held().is_some() {
                 line.bus.resume(now);
+                line.timeout = None;
             }
             line.addressed &= !(1 << index);
             line.high &= !(1 << index);
@@ -121,7 +130,7 @@ impl Network {
         } else {
             self.lines
                 .iter()
-                .filter_map(|l| l.bus.next_event())
+                .filter_map(Line::due)
                 .chain(self.spi_due)
                 .min()
         };
@@ -134,6 +143,7 @@ impl Network {
             .ok_or_else(|| InputError::InvalidArgument("I2C bus".into()))?;
         if line.bus.owner().is_none() {
             line.started = now;
+            line.missed = 0;
             line.bus
                 .claim(Owner::External, hz, x.hz)
                 .map_err(|e| InputError::Unsupported(e.into()))?;
@@ -189,11 +199,10 @@ impl Network {
         for i in 0..2 {
             let [a, b] = &mut self.lines;
             let (line, other) = if i == 0 { (a, b) } else { (b, a) };
-            if stopped[i] || line.bus.owner().is_none() {
+            if line.bus.owner().is_none() || line.paused(stopped) {
                 continue;
             }
-            let connected = (if joined { 3 } else { 1 << i })
-                & !(u8::from(stopped[0]) | u8::from(stopped[1]) << 1);
+            let connected = if joined { 3 } else { 1 << i };
             if !joined && line.masters[1 - i].is_some() {
                 self.unsupported = Some("I2C disconnected during arbitration".into());
                 return;
@@ -201,7 +210,7 @@ impl Network {
             if let Err(e) = line.run(
                 now,
                 mask,
-                connected,
+                (connected, gated(stopped)),
                 &mut chips,
                 &mut other.bus,
                 &mut self.results,
@@ -243,11 +252,12 @@ impl Network {
                 i
             };
             let line = &mut self.lines[index];
-            if stopped[i] || line.bus.owner().is_none() {
+            if line.bus.owner().is_none() {
                 line.bus
                     .claim(Owner::Controller(i as u8), period / 9, 1)
                     .unwrap();
                 line.started = now;
+                line.missed = 0;
                 line.bus.schedule(now, if abort { Stop } else { Start });
             } else if line.started != now || line.bus.phase() != Some(Start) || abort {
                 continue;
@@ -270,6 +280,19 @@ impl Network {
 }
 
 impl Line {
+    fn due(&self) -> Option<u64> {
+        self.bus.next_event().or(self.timeout)
+    }
+    fn paused(&self, stopped: [bool; 2]) -> bool {
+        self.external.is_none()
+            && self.masters.iter().any(Option::is_some)
+            && self
+                .masters
+                .iter()
+                .enumerate()
+                .all(|(i, m)| m.is_none() || stopped[i])
+    }
+
     fn set_period(&mut self, period: u32) {
         let owner = self.bus.owner().unwrap();
         self.bus.release();
@@ -279,12 +302,30 @@ impl Line {
         &mut self,
         now: u64,
         mask: u64,
-        connected: u8,
+        (connected, stopped): (u8, u8),
         chips: &mut [&mut I2c; 2],
         other: &mut I2cBus,
         results: &mut VecDeque<I2cResult>,
     ) -> Result<(), &'static str> {
+        if self.timeout.is_some_and(|due| now >= due) {
+            self.timeout = None;
+            self.host_event = None;
+            results.push_back(self.external.take().unwrap().output);
+        }
+        // The datasheets leave gated outputs unspecified. Hold their byte-boundary
+        // levels so only a stretch already in progress keeps SCL low.
+        let held = self.bus.held().is_some();
         for (i, c) in chips.iter_mut().enumerate() {
+            let bit = 1 << i;
+            if (stopped | self.missed) & bit != 0 {
+                self.masters[i] = None;
+            }
+            if stopped & bit != 0 {
+                if !held {
+                    self.addressed &= !bit;
+                }
+                continue;
+            }
             if self.addressed & (1 << i) != 0 && (connected & (1 << i) == 0 || !c.is_enabled()) {
                 self.addressed &= !(1 << i);
                 c.activity = false;
@@ -303,13 +344,24 @@ impl Line {
         if let Some(event) = self.bus.held()
             && !self.stretch(chips, event, false)
         {
+            self.timeout = None;
             self.bus.resume(now)
         }
         if self.bus.phase().is_none() {
             self.schedule(now, chips, other, connected)?;
         }
         while let Some(at) = self.bus.next_event().filter(|at| *at <= now) {
-            let event = self.bus.take_due(at).unwrap();
+            let mut event = self.bus.take_due(at).unwrap();
+            // Keep the phase deadline but exclude drivers that lost their clock.
+            if stopped != 0 || self.missed != 0 {
+                let mut choice = self.host_event;
+                for master in self.masters.iter().flatten() {
+                    if let Some(next) = master.next {
+                        choice = Some(Self::arbitrate(choice, next)?);
+                    }
+                }
+                event = choice.unwrap_or(event);
+            }
             let mut lost = false;
             // The first differing bit decides the byte. Equal drivers continue together.
             for (m, c) in self.masters.iter_mut().zip(chips.iter_mut()) {
@@ -333,6 +385,14 @@ impl Line {
             {
                 self.set_period(period / 9);
             }
+            if matches!(event, Start | Restart) {
+                self.missed = stopped;
+            } else {
+                self.missed |= stopped;
+            }
+            self.addressed &= !self.missed;
+            self.high &= !self.missed;
+            self.ten &= !self.missed;
             let reply = self.deliver(event, mask, connected, chips, other);
             for (i, (m, c)) in self.masters.iter_mut().zip(chips.iter_mut()).enumerate() {
                 if let Some(d) = m {
@@ -340,7 +400,8 @@ impl Line {
                     if event == Stop && d.next.is_none() {
                         *m = None;
                     }
-                } else if connected & (1 << i) != 0 && c.is_enabled() && c.is_master() {
+                } else if (connected & !stopped) & (1 << i) != 0 && c.is_enabled() && c.is_master()
+                {
                     match event {
                         Start | Restart => c.raw_latched |= INT_START_DET | INT_ACTIVITY,
                         Stop => c.set_stop_det(),
@@ -372,6 +433,27 @@ impl Line {
         }
         hold
     }
+    fn arbitrate(choice: Option<Event>, next: Event) -> Result<Event, &'static str> {
+        Ok(match (choice, next) {
+            (None, _) => next,
+            (Some(prev), _) if prev == next => prev,
+            (Some(Address(a, r)), Address(b, s)) => {
+                if (a, r) < (b, s) {
+                    Address(a, r)
+                } else {
+                    next
+                }
+            }
+            (Some(Write(a)), Write(b)) => Write(a.min(b)),
+            (Some(Ack(_)), Ack(_)) => Ack(true),
+            _ => return Err("I2C arbitration between STOP, RESTART and data"),
+        })
+    }
+    fn wait_for_clock(&mut self, now: u64) {
+        if self.external.is_some() {
+            self.timeout.get_or_insert(now.saturating_add(HOST_TIMEOUT));
+        }
+    }
     fn schedule(
         &mut self,
         now: u64,
@@ -385,7 +467,10 @@ impl Line {
             if d.next.is_none() {
                 d.next = d.command(c)
             }
-            let Some(next) = d.next else { return Ok(()) };
+            let Some(next) = d.next else {
+                self.wait_for_clock(now);
+                return Ok(());
+            };
             choice = Some(match choice {
                 None => next,
                 Some(prev) => prev.arbitrate(next)?,
@@ -393,8 +478,10 @@ impl Line {
         }
         if let Some(event) = choice {
             if self.stretch(chips, event, true) {
+                self.wait_for_clock(now);
                 self.bus.hold(event)
             } else {
+                self.timeout = None;
                 let mut delay = 0;
                 if matches!(event, Read | Write(_)) {
                     delay = self.bus.port.stretch_cycles();
@@ -436,7 +523,7 @@ impl Line {
         let mut sent = [None; 2];
         for (i, t) in chips.iter_mut().enumerate() {
             let bit = 1 << i;
-            if connected & bit == 0
+            if connected & !self.missed & bit == 0
                 || !t.is_enabled()
                 || t.is_master()
                 || t.con & CON_IC_SLAVE_DISABLE != 0
@@ -539,7 +626,8 @@ impl mimop::state::RestoreState for Network {
             }) || l.host_event.is_some() != l.external.is_some()
                 || l.bus.owner().is_some()
                     != (l.external.is_some() || l.masters.iter().any(Option::is_some))
-                || (l.addressed | l.high | l.ten) > 3
+                || (l.addressed | l.high | l.ten | l.missed) > 3
+                || l.timeout.is_some() != (l.bus.next_event().is_none() && l.external.is_some())
                 || (l.addressed != 0 && l.bus.owner().is_none())
                 || (l.bus.held().is_some() && l.addressed == 0)
                 || matches!(l.bus.owner(),Some(Owner::Controller(n)) if n as usize!=i)
