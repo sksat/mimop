@@ -431,3 +431,56 @@ fn connects_custom_wiring() {
     }
     assert!(Board::<Panel>::new().led_observer.is_some());
 }
+
+#[test]
+fn replay_tied_device_deadlines_from_sleep() {
+    use mimop::bus::BusAccessor;
+    use mimop_cortex_m::v7m::elf::ElfTarget;
+    struct TestBoard;
+    impl Wiring for TestBoard {
+        const ID: &'static str = "nrf52840-dk";
+        fn leds(_: u64) -> LedStates {
+            LedStates::Quad([false; 4])
+        }
+    }
+    let mut a = Board::<TestBoard>::new();
+    let bus = &mut a.system.bus;
+    bus.load_flash(0, &[0x30, 0xbf]);
+    for (address, value) in [
+        (0x4001e504, 1),
+        (0x8000, 0x55),
+        (0x4000d000, 1),
+        (0x4000c000, 1),
+        (0x40010504, 15),
+        (0x40010000, 1),
+        (RAM, 0x8100),
+        (0x4001c500, 1),
+        (0x4001c508, 512),
+        (0x4001c560, 13),
+        (0x4001c520, RAM),
+        (0x4001c524, 1),
+        (0x4001c008, 1),
+        (0x40007500, 1),
+        (0x40007510, 1),
+        (0x4000762c, RAM + 4),
+        (0x40007630, 1),
+        (0x40007000, 1),
+        (0x40007004, 1),
+    ] {
+        bus.write32(&(), address, value).unwrap()
+    }
+    a.set_adc_voltage(0, 1.8).unwrap();
+    a.run_until(Tick(100));
+    let save = |b: &Board<TestBoard>| b.save_state_with(StateCodec::Postcard).unwrap();
+    let mut b = Board::<TestBoard>::new();
+    b.restore_state(&save(&a)).unwrap();
+    for t in [2048, 2624, 10000] {
+        while a.current_tick() < Tick(t) {
+            assert!(a.step_one(), "{}", a.debug_summary());
+        }
+        b.run_until(Tick(t));
+        assert!(save(&a) == save(&b));
+    }
+    assert_eq!(a.system.bus.peek(RAM + 4, 2), Some(512));
+    assert_eq!(a.system.bus.peek(0x8000, 4), Some(0x55));
+}
