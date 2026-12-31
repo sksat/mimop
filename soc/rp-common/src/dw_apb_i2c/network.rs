@@ -4,7 +4,7 @@ use master::Master;
 use mimop::board_io::{I2cResult, I2cTransfer, InputError};
 use mimop::components::i2c_bus::{
     Event::{self, *},
-    External, I2cBus, Owner, Reply,
+    HostMaster, I2cBus, Owner, Reply,
 };
 use serde::{Deserialize, Serialize};
 
@@ -22,15 +22,13 @@ pub struct Network {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Line {
     bus: I2cBus,
-    external: Option<External>,
+    external: Option<HostMaster>,
     addressed: u8,
     high: u8,
     ten: u8,
     general: bool,
     masters: [Option<Master>; 2],
-    host_event: Option<Event>,
     started: u64,
-    reading: bool,
 }
 impl Network {
     pub fn defer(&mut self, n: u64) {
@@ -121,16 +119,7 @@ impl Network {
         {
             return Err(InputError::Unsupported("I2C bus busy".into()));
         }
-        line.host_event = Some(Start);
-        line.reading = x.write.is_empty() && x.read > 0;
-        line.external = Some(External {
-            output: I2cResult {
-                bus: x.bus,
-                ..Default::default()
-            },
-            request: x,
-            written: 0,
-        });
+        line.external = Some(HostMaster::new(x));
         self.refresh();
         Ok(())
     }
@@ -289,9 +278,8 @@ impl Line {
                     *m = None;
                 }
             }
-            if self.host_event.is_some_and(|e| e != event) {
-                results.push_back(self.external.take().unwrap().output);
-                self.host_event = None;
+            if self.external.as_ref().is_some_and(|h| h.next != event) {
+                results.push_back(self.external.take().unwrap().transfer.output);
                 lost = true;
             }
             if lost
@@ -317,9 +305,8 @@ impl Line {
                 }
             }
             if let Some(host) = self.external.as_mut() {
-                self.host_event = host.advance(&mut self.reading, event, reply);
-                if self.host_event.is_none() {
-                    results.push_back(self.external.take().unwrap().output);
+                if !host.advance(event, reply) {
+                    results.push_back(self.external.take().unwrap().transfer.output);
                 }
             }
             if event == Stop && self.external.is_none() && self.masters.iter().all(Option::is_none)
@@ -347,26 +334,16 @@ impl Line {
         other: &mut I2cBus,
         connected: u8,
     ) -> Result<(), &'static str> {
-        let mut choice = self.host_event;
+        let mut choice = self.external.as_ref().map(|h| h.next);
         for (m, c) in self.masters.iter_mut().zip(chips.iter()) {
             let Some(d) = m else { continue };
             if d.next.is_none() {
                 d.next = d.command(c)
             }
             let Some(next) = d.next else { return Ok(()) };
-            choice = Some(match (choice, next) {
-                (None, _) => next,
-                (Some(prev), _) if prev == next => prev,
-                (Some(Address(a, r)), Address(b, s)) => {
-                    if (a, r) < (b, s) {
-                        Address(a, r)
-                    } else {
-                        next
-                    }
-                }
-                (Some(Write(a)), Write(b)) => Write(a.min(b)),
-                (Some(Ack(_)), Ack(_)) => Ack(true),
-                _ => return Err("I2C arbitration between STOP, RESTART and data"),
+            choice = Some(match choice {
+                None => next,
+                Some(prev) => prev.arbitrate(next)?,
             });
         }
         if let Some(event) = choice {
@@ -514,14 +491,14 @@ impl mimop::state::RestoreState for Network {
                 pins.iter()
                     .enumerate()
                     .any(|(i, p)| *p >= 48 || *p % 4 != i as u8)
-            }) || l.host_event.is_some() != l.external.is_some()
-                || l.bus.owner().is_some()
-                    != (l.external.is_some() || l.masters.iter().any(Option::is_some))
+            }) || l.bus.owner().is_some()
+                != (l.external.is_some() || l.masters.iter().any(Option::is_some))
                 || (l.addressed | l.high | l.ten) > 3
                 || (l.addressed != 0 && l.bus.owner().is_none())
                 || (l.bus.held().is_some() && l.addressed == 0)
                 || matches!(l.bus.owner(),Some(Owner::Controller(n)) if n as usize!=i)
-                || l.external.as_ref().is_some_and(|e| {
+                || l.external.as_ref().is_some_and(|host| {
+                    let e = &host.transfer;
                     e.request.bus as usize != i
                         || e.request.validate().is_err()
                         || e.written > e.request.write.len()

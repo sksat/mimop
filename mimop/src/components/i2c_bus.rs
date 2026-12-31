@@ -181,4 +181,4 @@ impl crate::state::RestoreState for I2cBus {
 mod tests;
 
 mod external;
-pub use external::External;
+pub use external::{External, HostMaster};

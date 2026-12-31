@@ -45,3 +45,56 @@ impl External {
         }
     }
 }
+
+impl Event {
+    /// MSB first, a driver releasing SDA loses at the first dominant zero.
+    pub fn arbitrate(self, other: Self) -> Result<Self, &'static str> {
+        Ok(match (self, other) {
+            (a, b) if a == b => a,
+            (Address(a, r), Address(b, s)) => {
+                if (a, r) < (b, s) {
+                    self
+                } else {
+                    other
+                }
+            }
+            (Write(a), Write(b)) => Write(a.min(b)),
+            (Ack(_), Ack(_)) => Ack(true),
+            _ => return Err("I2C arbitration between STOP, RESTART and data"),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HostMaster {
+    pub transfer: External,
+    pub next: Event,
+    pub reading: bool,
+}
+
+impl HostMaster {
+    pub fn new(request: I2cTransfer) -> Self {
+        Self {
+            reading: request.write.is_empty() && request.read > 0,
+            next: Start,
+            transfer: External {
+                output: I2cResult {
+                    bus: request.bus,
+                    ..Default::default()
+                },
+                request,
+                written: 0,
+            },
+        }
+    }
+    pub fn advance(&mut self, event: Event, reply: Reply) -> bool {
+        if self.next == event
+            && let Some(next) = self.transfer.advance(&mut self.reading, event, reply)
+        {
+            self.next = next;
+            true
+        } else {
+            false
+        }
+    }
+}
