@@ -21,6 +21,7 @@ pub struct Clock {
     pub ready: Option<u64>,
     pub due: [Option<u64>; 2],
     pub active: [bool; 2],
+    debounce: Option<u8>,
     source: u32,
     copy: u32,
     dcdc: [u32; 2],
@@ -31,6 +32,11 @@ impl Clock {
         let mut flags = 0;
         for i in 0..2 {
             if self.due[i].is_some_and(|t| t <= now) {
+                if i == 1 && self.copy & 3 == 1 && !self.active[1] {
+                    self.active[1] = true;
+                    self.due[1] = Some(now.saturating_add(249000 * 64));
+                    continue;
+                }
                 self.due[i] = None;
                 self.active[i] = true;
                 flags |= 1 << i;
@@ -45,7 +51,19 @@ impl Clock {
                 if w == Some(1) {
                     let i = (o / 8) as usize;
                     if o & 4 == 0 {
-                        self.due[i] = Some(now.saturating_add(1));
+                        if self.active[i] || self.due[i].is_some() {
+                            return Some(0);
+                        }
+                        let delay = if i == 0 {
+                            (50 + 16 * u64::from(self.debounce.unwrap_or(16))) * 64
+                        } else {
+                            match self.source & 3 {
+                                0 | 1 => 64000,
+                                2 => 1,
+                                _ => return None,
+                            }
+                        };
+                        self.due[i] = Some(now.saturating_add(delay));
                         if i == 1 {
                             self.copy = self.source
                         }
@@ -63,8 +81,25 @@ impl Clock {
                 return Some((self.active[i] || self.due[i].is_some()).into());
             }
             HFCLKSTAT => return Some(STATE | u32::from(self.active[0])),
-            LFCLKSTAT => return Some((self.copy & 3) | if self.active[1] { STATE } else { 0 }),
+            LFCLKSTAT => {
+                return Some(
+                    (if self.due[1].is_some() {
+                        0
+                    } else {
+                        self.copy & 3
+                    }) | if self.active[1] { STATE } else { 0 },
+                );
+            }
             LFCLKSRCCOPY => return Some(self.copy),
+            0x528 => {
+                if let Some(v) = w {
+                    if self.due[0].is_some() || v as u8 == 0 {
+                        return None;
+                    }
+                    self.debounce = Some(v as u8);
+                }
+                return Some(self.debounce.unwrap_or(16).into());
+            }
             LFCLKSRC => &mut self.source,
             DCDCEN => &mut self.dcdc[0],
             DCDCEN0 => &mut self.dcdc[1],

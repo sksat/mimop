@@ -35,7 +35,7 @@ impl Rtc {
         }
         Some(self.phase.until(steps, self.period()))
     }
-    pub fn advance(&mut self, ticks: u64) -> u32 {
+    pub fn advance(&mut self, ticks: u64, instance: usize) -> u32 {
         if !self.running {
             return 0;
         }
@@ -48,7 +48,7 @@ impl Rtc {
         if self.counter == 0 {
             flags |= OVERFLOW
         }
-        for (i, &value) in self.cc.iter().enumerate() {
+        for (i, &value) in self.cc[..Self::channels(instance)].iter().enumerate() {
             if value == self.counter {
                 flags |= 1 << (16 + i)
             }
@@ -56,13 +56,26 @@ impl Rtc {
         self.events.flags |= flags;
         flags & self.evten
     }
-    pub fn access(&mut self, o: u32, w: Option<u32>, channels: usize) -> Option<u32> {
+    fn channels(instance: usize) -> usize {
+        if instance == 0 { 3 } else { 4 }
+    }
+    pub fn access(&mut self, o: u32, w: Option<u32>, instance: usize) -> Option<u32> {
+        let channels = Self::channels(instance);
+        let mask = 3 | (((1 << channels) - 1) << 16);
+        let w = if matches!(o, EVTEN | EVTENSET | EVTENCLR | INTENSET | INTENCLR) {
+            w.map(|v| v & mask)
+        } else {
+            w
+        };
         let v = w.unwrap_or(0);
         match o {
             START | STOP | CLEAR | TRIGOVRFLW => {
                 if v & 1 != 0 {
                     match o {
-                        START => self.running = true,
+                        START => {
+                            self.phase = Phase::default();
+                            self.running = true;
+                        }
                         STOP => self.running = false,
                         _ => {
                             self.counter = if o == CLEAR { 0 } else { MASK - 15 };
@@ -74,7 +87,7 @@ impl Rtc {
             }
             COUNTER if w.is_none() => Some(self.counter),
             PRESCALER => {
-                if w.is_some() {
+                if !self.running && w.is_some() {
                     self.prescaler = v & 4095;
                     self.phase = Phase::default()
                 }

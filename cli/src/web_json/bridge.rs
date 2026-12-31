@@ -2495,9 +2495,9 @@ mod tests {
         };
         let mut sys = Emulator::new("xiao-nrf52840").unwrap();
         sys.load_elf(&elf).unwrap();
-        sys.step_batch(50000);
+        sys.step_batch(120000);
         sys.push_uart_rx_bytes(1, b"abc");
-        sys.step_batch(50000);
+        sys.step_batch(120000);
         assert_eq!(sys.drain_uart_tx(1), b"abc");
         assert!(sys.drain_uart_tx(0).is_empty());
     }

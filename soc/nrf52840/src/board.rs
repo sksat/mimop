@@ -610,6 +610,24 @@ mod target_replay {
     }
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(8))]
+        // PS v1.1 §§5.4.4, 6.21.4.1.
+        #[test]
+        fn oscillator_and_rng_replay(cut in 1..10000u64, corrected in 0..2u32) {
+            let mut a=Board::<TestBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.load_flash(0,&[0x30,0xbf]);
+            for (addr,v) in [(0x40000000,1),(0x4000d504,corrected),(0x4000d000,1)]{
+                bus.write32(&(),addr,v).unwrap();
+            }
+            a.run_until(Tick(cut));
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            let end=Tick(20000+cut);
+            while a.current_tick()<end {assert!(a.step_one())}
+            b.run_until(end);
+            prop_assert!(save(&a)==save(&b));
+        }
         #[test]
         fn replay(hz in 500_000..2_000_000u32, offset in 0..200u64, data in any::<[u8;4]>()){
             let mut a=Board::<TestBoard>::new();

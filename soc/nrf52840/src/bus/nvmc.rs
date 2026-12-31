@@ -81,7 +81,7 @@ impl Bus {
                 if a == 0x4001e50c {
                     self.flash.fill(255);
                     n.progress.fill(0);
-                    us = 173000;
+                    us = 169000;
                     code = true;
                 }
             }

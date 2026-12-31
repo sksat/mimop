@@ -809,7 +809,4 @@ SoftDevice or a bootloader.
 - **Analog inputs** AIN0 to AIN7 accept 0 to 3.3 V.
 - **RNG** returns the same bytes in every run, so that a run can be repeated.
 - **Flash writes** are visible at once, and `READY` follows after the time the chip needs.
-
-Clock startup times, the order of simultaneous events and the fixed PPI channels are
-based on Nordic's register descriptions and example firmware. They still have to be
-checked against the Product Specification.
+- **Timing** uses fixed oscillator startup times and a deterministic order for simultaneous events.

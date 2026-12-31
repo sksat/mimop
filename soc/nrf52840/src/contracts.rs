@@ -28,6 +28,7 @@ fn clear_before_ppi_capture_and_fork() {
     b.write32(&(), PPI + 4, 1).unwrap();
     assert_eq!(b.read32(&(), PPI + 0x500).unwrap(), 0);
 }
+// PS v1.1 §6.16.1, table 69.
 #[test]
 fn fixed_channel_starts_timer() {
     let mut b = Bus::default();
@@ -35,16 +36,16 @@ fn fixed_channel_starts_timer() {
         (0x40000008, 1),
         (RTC + 0x540, 1),
         (RTC + 0x340, 1 << 16),
-        (PPI + 0x500, 1 << 30),
+        (PPI + 0x500, 1 << 31),
         (TIMER + 0x510, 0),
         (TIMER + 0x540, 2),
         (RTC, 1),
     ] {
         b.write32(&(), a, v).unwrap()
     }
-    b.set_now(Tick(1));
-    b.set_now(Tick(1955));
-    assert_eq!(b.next_event(), Some(Tick(1963)));
+    b.set_now(Tick(64000));
+    b.set_now(Tick(65954));
+    assert_eq!(b.next_event(), Some(Tick(65962)));
 }
 #[test]
 fn counter_loop_stops() {
@@ -87,6 +88,7 @@ fn startup_registers() {
     assert_eq!(b.read32(&(), 0x4001e504).unwrap(), 0);
 }
 #[test]
+// PS v1.1 §§5.4.2, 5.4.4.
 fn lfclk_sources_and_irq() {
     use mimop_cortex_m::v7m::nvic::Nvic;
     for source in 0..=2 {
@@ -96,7 +98,10 @@ fn lfclk_sources_and_irq() {
         b.write32(&(), clock + 0x518, source).unwrap();
         b.write32(&(), clock + 8, 1).unwrap();
         assert_eq!(b.read32(&(), clock + 0x104).unwrap(), 0);
-        b.set_now(Tick(1));
+        if source == 1 {
+            next(&mut b);
+        }
+        b.set_now(Tick([64000, 16000000, 1][source as usize]));
         assert_eq!(b.read32(&(), clock + 0x418).unwrap(), source | 1 << 16);
         b.write32(&(), clock + 0x304, 2).unwrap();
         b.sample(&mut nvic);
@@ -341,10 +346,10 @@ fn equal_deadlines_latch_before_ppi_stops_rng() {
         PPI,
         &[(0x510, TEMP + 0x100), (0x514, RNG + 4), (0x500, 1)],
     );
-    writes(&mut b, TEMP, &[(0, 1)]);
-    b.set_now(Tick(256));
     writes(&mut b, RNG, &[(0, 1)]);
-    b.set_now(Tick(2304));
+    b.set_now(Tick(122 * 64));
+    writes(&mut b, TEMP, &[(0, 1)]);
+    b.set_now(Tick(158 * 64));
     assert_eq!(b.read32(&(), RNG + 0x100).unwrap(), 1);
     assert_eq!(b.next_event(), None);
 }
@@ -489,7 +494,7 @@ fn usb_power_and_hfxo_gate_attach() {
     assert_eq!(b.read32(&(), 0x40000124).unwrap(), 1);
     assert_eq!(b.status(), Status::Detached);
     b.write32(&(), 0x40000000, 1).unwrap();
-    b.set_now(Tick(650));
+    b.set_now(Tick(640 + 306 * 64 + 9));
     assert_eq!(b.status(), Status::Debounce);
     b.set_cable(false);
     assert_eq!(b.read32(&(), 0x40000120).unwrap(), 1);
@@ -512,4 +517,80 @@ fn chip_identity() {
     assert_eq!(id, [2, 0x08, 0x40, 0x0c]);
     // The components it lists are still Arm's.
     assert_eq!(word(0xe000_efd0), 4);
+}
+
+// PS v1.1 §§6.22.10, 6.29.8.
+#[test]
+fn compare_channels_by_instance() {
+    for (base, n) in [
+        (RTC, 3),
+        (0x40011000, 4),
+        (0x40024000, 4),
+        (TIMER, 4),
+        (0x4001a000, 6),
+    ] {
+        let mut b = Bus::default();
+        assert!(b.write32(&(), base + 0x540 + 4 * (n - 1), 1).is_ok());
+        assert!(b.write32(&(), base + 0x540 + 4 * n, 1).is_err());
+    }
+}
+
+// PS v1.1 §6.21.4.1 and §4.3.10.1.
+#[test]
+fn startup_once_per_rng_run_and_full_erase() {
+    for (config, period) in [(0, 30), (1, 120)] {
+        let mut b = Bus::default();
+        writes(&mut b, RNG, &[(0x504, config), (0, 1)]);
+        assert_eq!(b.next_event(), Some(Tick(64 * (128 + period))));
+        next(&mut b);
+        assert_eq!(b.next_event(), Some(Tick(64 * (128 + 2 * period))));
+    }
+    let mut b = Bus::default();
+    writes(&mut b, NVMC, &[(0x504, 2), (0x50c, 1)]);
+    assert_eq!(b.next_event(), Some(Tick(169000 * 64)));
+}
+
+// PS v1.1 §§5.4.1, 5.4.3.22, 5.4.4, TSX-3225.
+#[test]
+fn crystal_debounce_and_rc_fallback() {
+    let mut b = Bus::default();
+    let c = 0x40000000;
+    assert_eq!(b.read32(&(), c + 0x528).unwrap(), 16);
+    writes(&mut b, c, &[(0x528, 20), (0, 1), (0x518, 1), (8, 1)]);
+    assert_eq!(b.next_event(), Some(Tick(370 * 64)));
+    b.set_now(Tick(64000));
+    assert_eq!(b.read32(&(), c + 0x418).unwrap(), 1 << 16);
+    assert_eq!(b.read32(&(), c + 0x104).unwrap(), 0);
+}
+
+// PS v1.1 §§6.9, 6.10.
+#[test]
+fn latched_sense_reasserts_port_and_pin_ownership_is_exclusive() {
+    let mut b = Bus::default();
+    let g = 0x40006000;
+    writes(&mut b, 0x50000000, &[(0x524, 1), (0x700, 3 << 16)]);
+    assert_eq!(b.read32(&(), g + 0x17c).unwrap(), 1);
+    writes(&mut b, g, &[(0x17c, 0)]);
+    writes(&mut b, 0x50000300, &[(0x524, 1), (0x520, 1)]);
+    assert_eq!(b.read32(&(), g + 0x17c).unwrap(), 0);
+    writes(&mut b, 0x50000000, &[(0x520, 1)]);
+    assert_eq!(b.read32(&(), g + 0x17c).unwrap(), 1);
+    writes(&mut b, g, &[(0x510, 3)]);
+    assert!(b.write32(&(), g + 0x514, 1).is_err());
+}
+
+// PS v1.1 §6.22.2.
+#[test]
+fn rtc_restart_reloads_prescaler() {
+    let mut b = Bus::default();
+    writes(&mut b, 0x40000000, &[(8, 1)]);
+    next(&mut b);
+    writes(&mut b, RTC, &[(0x508, 1), (0, 1), (0x508, 0)]);
+    assert_eq!(b.read32(&(), RTC + 0x508).unwrap(), 1);
+    b.set_now(Tick(67000));
+    writes(&mut b, RTC, &[(4, 1), (0, 1)]);
+    b.set_now(Tick(70000));
+    assert_eq!(b.read32(&(), RTC + 0x504).unwrap(), 0);
+    b.set_now(Tick(70907));
+    assert_eq!(b.read32(&(), RTC + 0x504).unwrap(), 1);
 }

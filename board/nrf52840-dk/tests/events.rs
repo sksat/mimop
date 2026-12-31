@@ -28,7 +28,7 @@ fn monotonic() {
             return;
         };
         for n in 0..3 {
-            led(&mut b, n * 64_000_000 + 50_000, n % 2 == 0);
+            led(&mut b, n * 64_000_000 + 120_000, n % 2 == 0);
             led(&mut b, (n + 1) * 64_000_000 - 5000, n % 2 == 0);
         }
         assert!(b.executed() < 100_000);
@@ -39,11 +39,11 @@ fn button() {
     let Some(mut b) = boot("firmware-embassy", "button") else {
         return;
     };
-    led(&mut b, 50_000, false);
+    led(&mut b, 64_000 + 50_000, false);
     b.set_button("B1", true).unwrap();
-    led(&mut b, 100_000, true);
+    led(&mut b, 64_000 + 100_000, true);
     b.set_button("B1", false).unwrap();
-    led(&mut b, 150_000, false);
+    led(&mut b, 64_000 + 150_000, false);
     b.drive_gpio(47, Some(true)).unwrap();
     assert_ne!(b.gpio_pad_levels().unwrap() & (1 << 47), 0);
 }

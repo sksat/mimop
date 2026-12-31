@@ -38,6 +38,9 @@ impl Default for Port {
     }
 }
 impl Port {
+    pub fn clearing_latch(&self, offset: u32, value: u32) -> bool {
+        self.latched && offset == LATCH && value != 0
+    }
     pub fn access(&mut self, o: u32, w: Option<u32>, count: usize) -> Option<u32> {
         let mask = u32::MAX >> (32 - count);
         let v = w.unwrap_or(0) & mask;

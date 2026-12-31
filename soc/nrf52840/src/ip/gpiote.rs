@@ -62,7 +62,13 @@ impl Gpiote {
     pub fn access(&mut self, o: u32, w: Option<u32>) -> Option<u32> {
         if let Some(i) = index(o, CONFIG, 8) {
             if let Some(c) = w {
-                if c & MODE != 0 && pin(c) >= 1 << 48 {
+                if c & MODE == 2
+                    || (c & MODE != 0
+                        && (pin(c) >= 1 << 48
+                            || self.config.iter().enumerate().any(|(j, &other)| {
+                                j != i && other & MODE != 0 && pin(c) == pin(other)
+                            })))
+                {
                     return None;
                 }
                 self.config[i] = c;

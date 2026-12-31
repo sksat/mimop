@@ -28,7 +28,7 @@ fn echo() {
     };
     let mut b = XiaoNrf52840::default();
     b.load_elf(&elf).unwrap();
-    b.run_until(Tick(50000));
+    b.run_until(Tick(120000));
     for byte in b"abc" {
         assert!(
             matches!(
@@ -39,13 +39,13 @@ fn echo() {
             b.debug_summary()
         )
     }
-    b.run_until(Tick(50500));
+    b.run_until(Tick(120500));
     let mut a = XiaoNrf52840::default();
     a.load_elf(&elf).unwrap();
     a.restore_state(&b.save_state().unwrap()).unwrap();
-    b.run_until(Tick(58000));
-    b.run_until(Tick(100000));
-    while a.current_tick() < Tick(100000) {
+    b.run_until(Tick(128000));
+    b.run_until(Tick(170000));
+    while a.current_tick() < Tick(170000) {
         assert!(a.step_one(), "{}", a.debug_summary())
     }
     assert_eq!(b.drain_uart_tx(1), b"abc", "{}", b.debug_summary());

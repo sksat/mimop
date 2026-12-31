@@ -28,7 +28,7 @@ impl Rng {
     }
     fn start(&mut self, now: u64) {
         self.signal.due =
-            Some(now.saturating_add(if self.config == 0 { 64 * 32 } else { 64 * 128 }));
+            Some(now.saturating_add(if self.config == 0 { 64 * 30 } else { 64 * 120 }));
     }
     pub fn advance(&mut self, now: u64) {
         self.state ^= self.state << 13;
@@ -45,7 +45,7 @@ impl Rng {
     pub fn access(&mut self, now: u64, o: u32, w: Option<u32>) -> Option<u32> {
         match o {
             0 if w == Some(1) => {
-                self.start(now);
+                self.start(now.saturating_add(128 * 64));
                 Some(0)
             }
             4 if w == Some(1) => {

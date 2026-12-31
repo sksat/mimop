@@ -89,7 +89,7 @@ pub struct Bus {
     pub pressed: u64,
     pub drive: u64,
     pub level: u64,
-    pub detect: bool,
+    pub detect: u8,
     pub events: Vec<u32>,
     pub failure: Option<String>,
     pub uart: Box<[crate::ip::uart::Uart; 2]>,
@@ -236,7 +236,7 @@ impl Bus {
         let base = a & !4095;
         let o = a - base;
         if let Some(i) = RTC.iter().position(|&b| b == base) {
-            return self.rtc[i].access(o, w, 4);
+            return self.rtc[i].access(o, w, i);
         }
         if let Some(i) = TIMER.iter().position(|&b| b == base) {
             let t = &mut self.timers[i];
@@ -287,6 +287,9 @@ impl Bus {
             }
             P0 => {
                 let i = usize::from(a >= P1 + 0x504);
+                if self.ports[i].clearing_latch(a - [P0, P1][i], w.unwrap_or(0)) {
+                    self.detect &= !(1 << i);
+                }
                 let r = self.ports[i].access(a - [P0, P1][i], w, 32 >> i)?;
                 if w.is_some() {
                     self.resolve()

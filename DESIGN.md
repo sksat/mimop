@@ -2417,20 +2417,13 @@ SPI と I2C の部品指定は共通の PinWiring に合わせて 1 始まりと
 
 同ファイル 732〜736 行は UICR の PSELRESET[0,1]、NFCPINS、APPROTECT、REGOUT0 の直接参照を定義する。916 行が FICR.INFO.VARIANT (0x10000104) を読み、ビルドコード F の経路では 930 行が APPROTECT.DISABLE (0x40000558) に 0x5A を書く。これらの操作で CPU の読み出し権限は変更しない。デバッグポートの保護判定は未実装。
 
-#### to check against the Product Specification
+#### 時間と電気特性の近似
 
-以下は再現性のために選んだ仮定であり、実機の仕様としては未確認。
+HFXO は TSX-3225 の代表値とデバウンス時間を使う。LFXO の起動中は LFRC で動かす。合成クロックの起動は 1 tick とし、校正、発振のばらつき、RTC の同期遅延は省く。SysTick の外部基準は HCLK と同周期。RNG の生成時間は補正の有無ごとに代表値で固定する。
 
-| 項目 | 現在のモデルと確認点 |
-|---|---|
-| CLOCK | HFINT は起動済みとし HFCLKSTAT.STATE は 1。HFCLKSTART と LFCLKSTART は 1 tick 後に完了。LFRC、LFXO、合成クロックは同じ公称周波数で、校正と発振のばらつきは省略する。SysTick の外部基準は HCLK と同じ周期とする。 |
-| RTC、TIMER | 各インスタンスが独立した位相を持つ。停止中は保持し、CLEAR で位相も初期化する。CC 書き換えと比較の遅延は 0。共通 SVD の TIMER は CC が 6 個だが、Embassy の chips/nrf52840.rs の extended 指定に従い TIMER0〜2 は 4 個、3〜4 は 6 個とする。RTC は各 4 個。 |
-| 同時イベント | 期限到達時は RTC、CLOCK、TIMER、TEMP、RNG、WDT、PWM、SAADC、NVMC、シリアルの順、各 IP 内はインスタンス、イベント番号の順。PPI はチャネル昇順で主タスク、FORK の順に配送し、同じ回の配送先を先に確定する。伝搬遅延は 0。1 回の伝搬が 4096 タスクを超えるとループとみなして停止する。 |
-| 固定 PPI | 20、21 は TIMER0.COMPARE0 → RADIO TXEN、RXEN、22 は COMPARE1 → DISABLE。23〜27 は RADIO から AAR、CCM、TIMER0 への予約経路で、無線イベントは発生しない。28〜31 は RTC0.COMPARE0 → RADIO TXEN、RXEN、TIMER0 START、CLEAR の順。無線タスクに到達すると停止する。 |
-| GPIO | GPIOTE 出力を OUT より優先し、同じ端子の複数の出力チャネルは論理和。開放時は外部入力、プルアップの順で決め、浮いた端子は 0。入力接続時の SENSE 一致を LATCH に蓄積し、両ポートの DETECT の論理和が立つと PORT を発生させる。電流、衝突、接点の跳ねは模擬しない。 |
-| 不揮発領域と電源 | VARIANT は仮の AAFA。RAM、flash、UICR はリセットで保持する。変更は即時、READY と READYNEXT は同時に復帰する。書き込み 41 µs、ページと UICR の消去 85 ms、全消去 173 ms。部分消去はページ別に時間を累積する。CPU の停止、保護遷移、DCDC の電気的効果は再現しない。 |
-| 計測と波形 | SAADC は起動 1 µs、校正 10 ms、変換は取得時間に 2 µs を加算する。VDD と VDDH は 3.3 V。PWM の SEQSTART は即時。RNG は 32 µs、補正有効時 128 µs、TEMP は 36 µs。WDT は公称 32768 Hz で期限を切り上げる。 |
-| シリアル | フレームごとに tick を切り上げる。STOPRX から RXTO までは 1 フレーム。SPI のクロック位相、停止と再開の端数時間、I2C のクロックストレッチ、DMA のバス競合は再現しない。 |
+同時刻のイベントは周辺機器ごとに決めた順に処理する。PPI の伝搬遅延は省く。GPIO の浮いた端子は 0 とし、出力の衝突や接点の跳ねは扱わない。同じ端子への GPIOTE の重複割り当ては停止する。
+
+flash の変更は即時で CPU は停止しない。VARIANT は仮の AAFA。SAADC は起動 1 µs、校正 10 ms、変換は取得時間に 2 µs を加算し、VDD と VDDH は 3.3 V とする。STOPRX から RXTO までは 1 フレームとし、DMA のバス競合は省く。
 
 **検証**　Embassy の blinky は DK で P0.13、XIAO で P0.26 を使う。初期化直後の短い点灯を除き、LED の変化は 32000000 tick 間隔で、defmt の文字列と負論理 LED の状態は逆になる。RTC1 の待機中に保存・復元し、起床をまたいで逐次実行と一括実行の保存結果を比較する。nrf-hal の monotonic-blinky は RTC0 と TIMER0 の両方で 1 秒間隔を検査する。gpiote-demo は B2 から PPI で直接 LED を変え、B1 と B3 は割り込みと遅延処理を経る。ppi-demo は RADIO タスクの指定で停止することを検査する。blinky-button-demo は nrf52832_hal という依存名で nrf52840-hal を使い、原文の入力 P0.13 と出力 P0.17 を検査する。DK 実装ボタンと LED の対応は別の Embassy テストでも確認する。
 

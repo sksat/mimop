@@ -18,7 +18,6 @@ const TIMER_CAPTURE1: u32 = TIMER[0] + 0x44;
 const TIMER_CAPTURE2: u32 = TIMER[0] + 0x48;
 const TIMER_CLEAR: u32 = TIMER[0] + 12;
 const MAX_TASKS: usize = 4096;
-// Provisional routes, see DESIGN.md.
 const FIXED: [[u32; 2]; 12] = [
     [COMPARE0, RADIO_TXEN],
     [COMPARE0, RADIO_RXEN],
@@ -30,8 +29,8 @@ const FIXED: [[u32; 2]; 12] = [
     [RADIO_END, TIMER_CAPTURE2],
     [RTC_COMPARE0, RADIO_TXEN],
     [RTC_COMPARE0, RADIO_RXEN],
-    [RTC_COMPARE0, TIMER[0]],
     [RTC_COMPARE0, TIMER_CLEAR],
+    [RTC_COMPARE0, TIMER[0]],
 ];
 pub(super) fn channels(i: usize) -> usize {
     if i < 3 { 4 } else { 6 }
@@ -64,7 +63,7 @@ pub(super) fn valid(a: u32, task: bool) -> bool {
         return if task {
             o <= 12
         } else {
-            matches!(o, 0x100 | 0x104 | 0x140..=0x14c)
+            matches!(o, 0x100 | 0x104 | 0x140..=0x14c) && (base != RTC[0] || o != 0x14c)
         };
     }
     match base {
@@ -156,7 +155,7 @@ impl Bus {
             }
         }
         let mut pads = 0;
-        let mut detect = false;
+        let mut detect = 0;
         for (i, port) in self.ports.iter_mut().enumerate() {
             let word = |v: u64| (v >> (32 * i)) as u32;
             let (levels, sense) = port.resolve(
@@ -167,9 +166,11 @@ impl Bus {
                 word(self.pullups),
             );
             pads |= u64::from(levels) << (32 * i);
-            detect |= sense;
+            detect |= u8::from(sense) << i;
         }
-        let flags = self.gpiote.edges(self.pads, pads, detect && !self.detect);
+        let flags = self
+            .gpiote
+            .edges(self.pads, pads, detect != 0 && self.detect == 0);
         emit(&mut self.events, GPIOTE + 0x100, flags);
 
         self.detect = detect;
@@ -196,7 +197,7 @@ impl Bus {
         self.now = now;
         if self.clock.active[1] {
             for (i, r) in self.rtc.iter_mut().enumerate() {
-                emit(&mut self.events, RTC[i] + 0x100, r.advance(elapsed));
+                emit(&mut self.events, RTC[i] + 0x100, r.advance(elapsed, i));
             }
         }
         emit(

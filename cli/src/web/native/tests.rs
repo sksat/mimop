@@ -303,7 +303,7 @@ fn nrf_server_echo() {
         n.chunk(1, part)
     }
     n.command(1, &end(1)).unwrap();
-    n.emu.run_slice(50000);
+    n.emu.run_slice(120000);
     n.command(
         1,
         &json!({"epoch":2,"type":"push_uart_rx","port":1,"data":[65,66,67]}),

@@ -78,8 +78,8 @@ fn replay_sleep() {
     let state = a.save_state().unwrap();
     assert!(XiaoNrf52840::default().restore_state(&state).is_err());
     b.restore_state(&state).unwrap();
-    a.run_until(Tick(31_999_000));
-    b.run_until(Tick(32_020_000));
+    a.run_until(Tick(32_063_000));
+    b.run_until(Tick(32_084_000));
     for _ in 0..21_000 {
         assert!(a.step_one())
     }
