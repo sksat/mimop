@@ -35,7 +35,7 @@ clocks or power depend on the MCU:
 | MCU | Deep sleep |
 |---|---|
 | STM32 H743 / H753 | Stop and Standby |
-| STM32 L476 | Stop 0, 1 and 2, with wake-up from pins, UARTs and the RTC. Standby requires the IWDG running and the RTC disabled. No Shutdown |
+| STM32 L476 | Stop 0, 1 and 2, with wake-up from pins, UARTs and the RTC. Standby only while the IWDG runs and the RTC does not. No Shutdown |
 | Other STM32 | Halts the emulator |
 | RP2040 | SLEEP with `SLEEP_EN` clock gates, and DORMANT. See [below](#deep-sleep-on-the-rp2040-and-rp2350) |
 | RP2350 | DORMANT on the Arm cores. No POWMAN power states |
@@ -357,7 +357,7 @@ DMA, wave generation, calibration and sample-and-hold halt.
 | Write protection | ❌ | ❌ | ❌ | ❌ | ✅ |
 | Other option bytes | ❌ | ❌ | ❌ | ❌ | ❌ |
 | ECC errors | ❌ | · | · | ❌ | ✅ |
-| Bank swap, CRC unit | · | · | · | ❌ | ❌ |
+| Bank swap, CRC of the flash | · | · | · | ❌ | ❌ |
 
 | | Programs | Erases |
 |---|---|---|
@@ -381,25 +381,12 @@ flash or from a busy bank halts.
 | QUADSPI | · | · | · / ❌ | ❌ | 🟡 |
 | External memory (FMC) | · | · | · / ❌ | ❌ | ❌ |
 | SDIO, SDMMC | · | · | ❌ | ❌ | ❌ |
-| RTC calendar, alarms, wakeup timer, timestamps, tamper | 🟡 | · | 🟡 | 🟡 | ✅ |
-| RTC counter, second, alarm and overflow interrupts | · | ✅ | · | · | · |
-| RTC clock sources | LSE, LSI, HSE/32 | LSE, LSI, HSE/128 | LSE, LSI, HSE/RTCPRE | LSE, LSI, HSE/32 | LSE, LSI, HSE/RTCPRE |
-| Tamper inputs | PC13, PA0 | PC13 | PC13 / PC13, PA0 | PC13, PA0 | PC13, PI8 where bonded, PC1 |
-| Backup register write gates | RTCAPBEN, DBP | BKPEN, DBP | DBP | RTCAPBEN, DBP | RTCAPBEN, DBP |
-| Backup domain reset | BDRST | BDRST | BDRST | BDRST | VSWRST |
-| RTC alarm, tamper, wakeup EXTI lines | 19, 21, 19 | 17, ·, · | 17, 21, 22 | 18, 19, 20 | 17, 18, 19 |
-| RTC clock in Stop | ❌ | ❌ | ❌ | LSE, LSI | LSE, LSI |
-| RTC clock in Standby | ❌ | ❌ | ❌ | ❌ | LSE, LSI |
-| RTC tamper inputs that halt | · | · | TAMP2 and alternate pins / alternate pins | TAMP3 | · |
-| Internal tamper sources | ❌ | · | · | · | · |
-| RTC and calibration outputs, reference clock input | ❌ | ❌ | ❌ | ❌ | ❌ |
+| RTC: calendar, alarms, wakeup timer, timestamps | ✅ | · | ✅ | ✅ | ✅ |
+| RTC: counter with second, alarm and overflow interrupts | · | ✅ | · | · | · |
+| RTC: tamper inputs | 🟡 | ✅ | 🟡 | 🟡 | ✅ |
+| RTC: clock and calibration outputs, reference clock input | ❌ | ❌ | ❌ | ❌ | ❌ |
 | RTC backup registers | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Backup register count and width | 5 × 32 | 10 × 16 | 20 × 32 | 32 × 32 | 32 × 32 |
-| RTC calibration via BKP_RTCCR | · | ❌ | · | · | · |
-| CRC independent data register width | 32 | 8 | 8 | 8 | 32 |
-| CRC unit, 32-bit words | ✅ | ✅ | ✅ | ✅ | ✅ |
-| CRC byte and halfword feeds, programmable polynomial and bit reversal | 🟡 | · | · | 🟡 | 🟡 |
-| Even CRC polynomial | ❌ | · | · | ❌ | ❌ |
+| CRC unit | ✅ | ✅ | ✅ | ✅ | ✅ |
 | RNG | · | · | · | ❌ | ✅ |
 | RAMECC | · | · | · | · | 🟡 |
 | HASH and CRYP (H753 only) | · | · | · | · | ✅ |
@@ -412,12 +399,22 @@ In a column for two MCUs, `· / ❌` means that only the F446 has the peripheral
 caches hold no data of their own, so a missing cache flush before a DMA transfer goes
 unnoticed.
 
-**RTC.** The clock follows virtual time. After reset, wait for `RSF` or use
-`BYPSHAD` before reading a calendar. Backup registers survive system reset.
-A tamper can erase them even with write protection enabled.
+**RTC.** The clock follows virtual time and runs from the LSE, the LSI or the HSE. In Stop
+and Standby, use the LSE or LSI. After a system reset, wait for `RSF` or set `BYPSHAD`
+before reading the calendar. The backup registers survive a system reset.
 
-**H743 and H753 backup SRAM.** The 4 KiB survive `VSWRST`. An unmasked tamper
-without `NOERASE` blocks access until firmware writes a zero word.
+| | Tamper inputs | Missing |
+|---|---|---|
+| G071 | PC13, PA0 | Internal tampers |
+| F103 | PC13 | |
+| F411 | PC13 | Alternate pins |
+| F446 | PC13, PA0 | Alternate pins |
+| L476 | PC13, PA0 | TAMP3 |
+| H743, H753 | PC13, PC1, and PI8 where the package has it | |
+
+A tamper clears the backup registers unless the firmware disables that. On the H743 and
+H753 it also blocks the 4 KiB of backup SRAM, until the firmware writes a zero word there.
+Changes of supply, voltage and temperature do not count as tampers.
 
 **RAMECC on the H743 and H753.** The monitors of the three domains share IRQ 145. RAM
 never fails on its own. Reported errors latch the flags and can capture the address and
