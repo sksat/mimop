@@ -147,24 +147,106 @@ fn unmatched_address_and_overflow_without_hold() {
     assert_eq!(t.read_clear(IC_CLR_STOP_DET), 1);
 }
 
+// RP2040 §§4.3.6.2–4, 4.3.17 and RP2350 §§12.2.6.2–4, 12.2.17.
+fn pair(con: u32, tar: u32, sar: u32) -> (Network, I2c, I2c) {
+    let mut n = Network::default();
+    n.wire([4, 5, 6, 7]).unwrap();
+    let mut a = I2c::new();
+    a.write(IC_CON, con);
+    a.write(IC_TAR, tar);
+    a.write(IC_ENABLE, 1);
+    let mut b = target();
+    b.write(IC_ENABLE, 0);
+    b.write(
+        IC_CON,
+        CON_STOP_DET_IFADDRESSED | if sar > 127 { 8 } else { 0 },
+    );
+    b.write(IC_SAR, sar);
+    b.write(IC_ENABLE, 1);
+    (n, a, b)
+}
 #[test]
-fn no_silent_arbitration_or_special_address() {
-    for (reg, value, reason) in [
-        (IC_CON, CON_RESET | CON_10BIT_MASTER, "10-bit"),
-        (IC_TAR, TAR_SPECIAL, "general call"),
-        (IC_TAR, TAR_SPECIAL | TAR_GC_OR_START, "START byte"),
-        (IC_TAR, 23, "multiple masters"),
-    ] {
-        let mut n = Network::default();
-        n.wire([4, 5, 6, 7]).unwrap();
-        let (mut a, mut b) = (I2c::new(), I2c::new());
-        a.write(reg, value);
-        for m in [&mut a, &mut b] {
-            m.write(IC_ENABLE, ENABLE_EN);
-            m.write(IC_DATA_CMD, 1);
+fn ten_bit_scan_and_combined_read() {
+    for addr in 0..1024 {
+        let (mut n, mut a, mut b) = pair(CON_RESET | 16, addr, 0x255);
+        a.write(IC_DATA_CMD, 7);
+        a.write(IC_DATA_CMD, CMD_READ | CMD_STOP);
+        n.sync(0, 240, &mut a, &mut b);
+        a.write(IC_TAR, 0x155);
+        assert_eq!(a.read(IC_TAR), addr);
+        n.sync(38 * 19, 240, &mut a, &mut b);
+        if addr == 0x255 {
+            assert_eq!(b.read_data_cmd(), 7);
+            assert_eq!(b.read_clear(IC_CLR_RD_REQ), 1);
+            b.write(IC_DATA_CMD, 42);
+            n.sync(722, 240, &mut a, &mut b);
+            n.sync(912, 240, &mut a, &mut b);
+            assert_eq!(a.read_data_cmd(), 42);
+            assert_eq!(a.read_clear(IC_CLR_STOP_DET), 1);
+        } else {
+            assert_eq!(
+                a.tx_abrt_source & 0xffff,
+                if addr >> 8 == 2 { 4 } else { 2 }
+            );
         }
-        n.sync(0, 0xf0, &mut a, &mut b);
-        assert!(n.unsupported.unwrap().contains(reason));
+    }
+}
+#[test]
+fn special_addresses_and_restart_errors() {
+    for (con, tar, cmd, ack, source) in [
+        (0x65, 0x800, 3, 1, 0),
+        (0x65, 0x800, 3, 0, 16),
+        (0x65, 0x800, 256, 1, 32),
+        (0x65, 0xc55, 3, 1, 0),
+        (0x45, 0xc55, 3, 1, 512),
+        (0x55, 0x255, 256, 1, 1024),
+    ] {
+        let (mut n, mut a, mut b) = pair(con, tar, 85);
+        assert_eq!(b.read(0x98), 1);
+        b.write(0x98, ack);
+        a.write(IC_DATA_CMD, cmd | CMD_STOP);
+        n.sync(0, 240, &mut a, &mut b);
+        n.sync(2000, 240, &mut a, &mut b);
+        assert_eq!(a.tx_abrt_source, source);
+        if source == 0 {
+            assert_eq!(b.read_data_cmd(), 3);
+            assert_eq!(b.read_clear(IC_CLR_GEN_CALL), u32::from(tar == 0x800));
+            assert_eq!(b.read_clear(IC_CLR_STOP_DET), u32::from(tar != 0x800));
+        }
+    }
+}
+// RP2040 §4.3.8 and RP2350 §12.2.8. A shared prefix must reach the target only once.
+#[test]
+fn arbitration_continues_through_data() {
+    use mimop::components::i2c_target::I2cComponent;
+    for host in [false, true] {
+        let (mut n, mut a, _) = pair(CON_RESET, 85, 85);
+        let mut b = I2c::new();
+        n.port(0).attach(I2cComponent::register_file(85));
+        a.write(IC_DATA_CMD, 4);
+        a.write(IC_DATA_CMD, CMD_STOP | 0x80);
+        if host {
+            n.input(0, 1900, request(vec![4, 127], 0)).unwrap();
+        } else {
+            b.write(IC_ENABLE, 1);
+            b.write(IC_DATA_CMD, 4);
+            b.write(IC_DATA_CMD, CMD_STOP | 127);
+        }
+        n.sync(0, 240, &mut a, &mut b);
+        n.sync(19 * 19, 240, &mut a, &mut b);
+        assert_eq!(a.tx_abrt_source, 0);
+        n.sync(28 * 19, 240, &mut a, &mut b);
+        assert_eq!(a.tx_abrt_source & 0xffff, 4096);
+        n.sync(29 * 19, 240, &mut a, &mut b);
+        if host {
+            assert_eq!(n.result().unwrap().acks, [true; 3]);
+        } else {
+            assert_eq!(b.tx_abrt_source, 0);
+        }
+        let I2cComponent::RegisterFile { regs, .. } = &n.port(0).components()[0] else {
+            panic!()
+        };
+        assert_eq!(regs[4], 127);
     }
 }
 
