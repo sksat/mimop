@@ -530,26 +530,40 @@ because the bootloader and UF2 files are not supported.
 
 ## nRF52840
 
-| Peripheral | Support | Behavior and limits |
+| | | Missing |
 |---|:-:|---|
-| GPIO with SENSE, GPIOTE | 🟡 | 48 pads, two ports, no electrical contention |
-| PPI | 🟡 | Implemented task and event addresses, groups and forks. Unsupported endpoints halt |
-| RTC, TIMER | 🟡 | RTC0–2 and TIMER0–4, nominal clock rates |
-| Clock, power, FICR and UICR | 🟡 | Startup registers, synthetic factory data, DOG reset cause. No debug port |
-| NVMC | 🟡 | Firmware in flash or RAM can program aligned words and erase pages, UICR or all user memory. Changes are visible immediately. READY and READYNEXT share a delay of 41 µs per word, 85 ms per page or UICR, 173 ms for all. Partial erase accumulates milliseconds per page. Cache controls and overlapping program or erase operations halt |
-| SAADC | 🟡 | Inject 0–3.3 V on AIN0–7 (P0.02–05, P0.28–31). Single-ended or differential, scan, limits, calibration and RAM EasyDMA. Oversampling and timer sampling require one channel. Resistor modes halt. No noise or DMA contention |
-| PWM0–3 | 🟡 | Two RAM sequences, four decoder layouts, up or up/down, refresh, end delay, NEXTSTEP, loops and shortcuts. Pin edges use PSEL. Sequence starts are immediate. Invalid buffers, live MODE or PRESCALER writes and conflicting LOOPSDONE shortcuts halt |
-| WDT | 🟡 | Eight reload requests, sleep pause, TIMEOUT and reset. Nominal 32768 Hz, no debug halt |
-| RNG | 🟡 | Reproducible bytes, VALRDY and STOP shortcut. Bias correction changes the delay only. No physical entropy |
-| TEMP | 🟡 | Fixed 25 °C after 36 µs. Accepts startup copies of zero factory coefficients. Other coefficients halt |
-| UART0, UARTE0/1 | 🟡 | Terminal 0 follows UART0 (byte registers) or UARTE0, terminal 1 follows UARTE1. Connect TXD and RXD in PSEL. UARTE latches RAM buffers at START. CTS and RTS are active low |
-| SPI0–2, SPIM0–3, TWI0/1, TWIM0/1 | 🟡 | Component number = controller number + 1. Use GPIO for chip select and display control. Disable before changing PSEL or modes. EasyDMA lists and SPIM3 hardware CSN and DCX halt |
-| Serial timing | 🟡 | Whole frames rounded up to ticks. Approximate stop and suspend. No individual wire edges, clock stretching or DMA arbitration |
-| SPIS, TWIS, USB, radio | ❌ | Unsupported accesses halt |
+| GPIO with SENSE, GPIOTE | ✅ | |
+| PPI between the emulated peripherals | ✅ | |
+| RTC, TIMER | ✅ | |
+| Clock, power, FICR and UICR | 🟡 | Debug port |
+| UART0, UARTE0/1 | 🟡 | Timing within a frame |
+| SPI0–2, SPIM0–3 | 🟡 | EasyDMA lists, hardware CSN and DCX of SPIM3 |
+| TWI0/1, TWIM0/1 | 🟡 | EasyDMA lists, clock stretching |
+| SAADC | 🟡 | Resistor modes. Oversampling and the sample timer work with one channel |
+| PWM0–3 | 🟡 | Changes of `MODE` and `PRESCALER` while running |
+| Flash writing (NVMC) | 🟡 | Cache controls, writes during an erase |
+| Watchdog | 🟡 | Halt in the debugger |
+| RNG | ✅ | |
+| TEMP | 🟡 | Always 25 °C |
+| SPIS, TWIS | ❌ | |
+| USB | ❌ | |
+| Radio | ❌ | |
 
 Link an ELF for 1 MiB of flash at address 0 and 256 KiB of RAM at `0x20000000`, without
 SoftDevice or a bootloader.
 
-Use P0.06 and P0.08 for the DK console or P1.11 and P1.12 for XIAO D6 and D7.
+| | nRF52840 DK | XIAO nRF52840 |
+|---|---|---|
+| Terminal 0: UART0 or UARTE0 | TX P0.06, RX P0.08 | TX D6 (P1.11), RX D7 (P1.12) |
+| Terminal 1: UARTE1 | any pins | any pins |
 
-Timings, simultaneous events and fixed PPI routes are approximations.
+- **Terminals** follow the controller, even if the firmware connects it to other pins.
+- **SPI and I2C components** use the number of the controller plus one: SPI3 is SPIM2. Their
+  pins must match `PSEL`. Drive the chip select and the display control pins with GPIO.
+- **Analog inputs** AIN0 to AIN7 accept 0 to 3.3 V.
+- **RNG** returns the same bytes in every run, so that a run can be repeated.
+- **Flash writes** are visible at once, and `READY` follows after the time the chip needs.
+
+Clock startup times, the order of simultaneous events and the fixed PPI channels are
+based on Nordic's register descriptions and example firmware. They still have to be
+checked against the Product Specification.
