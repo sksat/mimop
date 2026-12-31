@@ -25,7 +25,8 @@ pub struct Target {
     limit: u64,
 }
 impl Target {
-    pub fn new(sys: Rp2350System, limit: u64) -> Self {
+    pub fn new(mut sys: Rp2350System, limit: u64) -> Self {
+        sys.periph.sysctrl.rom.powman.debug_request = true;
         Self {
             sys,
             limit,
@@ -136,6 +137,13 @@ impl DebugTarget for Target {
         self.restart()
     }
     fn single_step(&mut self, c: u8) -> StopReason {
+        if self.sys.is_dormant() {
+            self.sys.step_one();
+            return self
+                .sys
+                .halt_reason()
+                .map_or(StopReason::SingleStep, |s| StopReason::Error(s.into()));
+        }
         if c > 1 {
             return StopReason::Error("invalid core".into());
         }

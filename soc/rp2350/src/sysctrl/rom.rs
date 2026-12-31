@@ -152,7 +152,7 @@ impl RomMmio {
 }
 impl mimop::state::RestoreState for RomMmio {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
-        Ok(())
+        self.powman.validate_restored()
     }
     fn rebuild_caches(&mut self) {
         self.pending_action = PendingRomAction::default();

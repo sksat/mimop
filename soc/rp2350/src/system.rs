@@ -3094,7 +3094,7 @@ impl Rp2350System {
             Dormant::PowerDown => Some(p.deadline()),
             _ if self.periph.io_bank0.pending_pins(2) == 0
                 && self.periph.sysctrl.io_qspi.pins.bank.pending_pins(2) == 0
-                && p.read(0xec) & 2 == 0 =>
+                && !p.alarm_wake() =>
             {
                 Some(p.deadline())
             }
@@ -3122,7 +3122,7 @@ impl Rp2350System {
         if self.periph.sysctrl.xosc.power.waiting() {
             self.sample_gpio_irq();
             if self.periph.io_bank0.pending_pins(2) != 0
-                || self.periph.sysctrl.rom.powman.read(0xec) & 2 != 0
+                || self.periph.sysctrl.rom.powman.alarm_wake()
                 || self.periph.sysctrl.io_qspi.pins.bank.pending_pins(2) != 0
             {
                 let ready = if self.periph.sysctrl.xosc.power == Dormant::Xosc {
@@ -3180,7 +3180,7 @@ impl Rp2350System {
         if p.powered_down() {
             return p.wake() == 0 && p.deadline() == u64::MAX;
         }
-        if p.deadline() != u64::MAX || p.read(0xec) & 2 != 0 {
+        if p.deadline() != u64::MAX || p.alarm_wake() {
             return false;
         }
         self.periph.sysctrl.xosc.power.waiting()
@@ -3966,10 +3966,15 @@ impl Rp2350System {
 
     #[inline(never)]
     fn settle_peripheral_irqs(&mut self) {
-        if self.periph.sysctrl.rom.powman.due() <= self.current_tick.0 {
-            self.settle_power();
+        if self.periph.window_due <= self.current_tick.0 {
+            if self.periph.sysctrl.rom.powman.due() <= self.current_tick.0 {
+                self.settle_power();
+            }
+            self.settle_usb();
         }
-        self.settle_usb();
+        if self.periph.sysctrl.usb.irq {
+            self.pend_level_irq(14);
+        }
         if self.periph.i2c_bus.due() <= self.current_tick.0 {
             self.periph.sync_spi(self.current_tick.0);
             self.resolve_dirty_gpio();

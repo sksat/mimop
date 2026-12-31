@@ -123,6 +123,11 @@ impl mimop::state::RestoreState for SysCtrl {
             uart_clock_refresh_at: _,
         } = self;
         macro_rules! check { ($($item:expr),+ $(,)?) => { $(mimop::state::RestoreState::validate_restored($item)?;)+ }; }
+        if rom.powman.powered_down() != (xosc.power == mimop_rp_common::Dormant::PowerDown) {
+            return Err(mimop::state::StateError::InvalidState(
+                "POWMAN power domain".into(),
+            ));
+        }
         check!(
             rom, clocks, resets, xosc, pll_sys, pll_usb, ticks, pads, io_qspi, bootram, sysinfo,
             syscfg, watchdog, psm, usb, leniency
@@ -372,6 +377,20 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
         } else {
             periph.sysctrl.rom.write(addr, value, kind);
             if addr & !0xfff == 0x40100000 {
+                let s = &mut periph.sysctrl;
+                let pulse = kind.apply(0, value);
+                if value >> 16 == 0x5afe && addr == 0x40100088 && (pulse & 0x700).count_ones() > 1 {
+                    s.rom
+                        .schedule_halt("POWMAN TIMER multiple tick sources requested");
+                } else if value >> 16 == 0x5afe
+                    && matches!(addr, 0x40100044 | 0x40100048)
+                    && pulse & 256 != 0
+                {
+                    s.rom
+                        .schedule_halt("POWMAN EXT_CTRL GPIO sequencer unsupported");
+                } else if let Some(reason) = s.rom.powman.check_sources(s.xosc.stable(now), false) {
+                    s.rom.schedule_halt(reason);
+                }
                 periph.refresh_irq_poll();
             }
         }
@@ -518,6 +537,9 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
         }
         xosc::BASE => {
             s.xosc.write(off, value, kind, now);
+            if let Some(reason) = s.rom.powman.check_sources(s.xosc.stable(now), false) {
+                s.rom.schedule_halt(reason);
+            }
             true
         }
         pll::SYS_BASE | pll::USB_BASE => {

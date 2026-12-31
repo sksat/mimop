@@ -37,9 +37,6 @@ impl Rp2350System {
             self.periph.sysctrl.usb.step(now);
             self.periph.schedule_usb(now);
         }
-        if self.periph.sysctrl.usb.irq {
-            self.pend_level_irq(14);
-        }
     }
 }
 impl UsbHost for Rp2350System {

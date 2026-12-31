@@ -16,6 +16,8 @@ pub struct Powman {
     scratch: [u32; 8],
     boot: [u32; 4],
     debug: u32,
+    #[serde(skip)]
+    pub(crate) debug_request: bool,
     bootdis: u32,
     instid: u32,
     state: u32,
@@ -42,6 +44,7 @@ impl Default for Powman {
             scratch: [0; 8],
             boot: [0; 4],
             debug: 0,
+            debug_request: false,
             bootdis: 0,
             instid: 0,
             state: 0,
@@ -61,6 +64,29 @@ impl Default for Powman {
     }
 }
 impl Powman {
+    pub(crate) fn check_sources(&self, xosc: bool, low_power: bool) -> Option<&'static str> {
+        if self.config[19] & 16 != 0 {
+            return Some("POWMAN EXT_TIME_REF GPIO 32 kHz LPCK unsupported");
+        }
+        if self.pwrup.iter().any(|w| w & 64 != 0 && w & 63 >= 48) {
+            return Some("POWMAN PWRUP source outside GPIO 0..47");
+        }
+        if self.timer & 2 == 0 {
+            return None;
+        }
+        match self.source {
+            Source::Xosc if !xosc || low_power => Some("POWMAN TIMER XOSC unavailable"),
+            Source::Lposc if low_power && self.config[13] & 256 == 0 => {
+                Some("POWMAN TIMER LPOSC disabled in P1")
+            }
+            Source::Lposc if self.config[20] == 0 => Some("POWMAN LPOSC divider below one"),
+            Source::Xosc if self.config[22] == 0 => Some("POWMAN XOSC divider below one"),
+            Source::Gpio if self.timer & 0x2000 != 0 => {
+                Some("POWMAN GPIO 1 kHz and 1 Hz share a single input")
+            }
+            _ => None,
+        }
+    }
     pub(crate) fn ns_allowed(&self, address: u32, write: bool) -> bool {
         (0x4c..=0x8b).contains(&(address & 4095)) && (!write || self.timer & 1 != 0)
     }
@@ -106,6 +132,9 @@ impl Powman {
         self.state = self.state & 0x3f0 | off;
         Some(off)
     }
+    pub(crate) fn alarm_wake(&self) -> bool {
+        self.read(0xec) & 2 != 0 || self.timer & 0x70 == 0x70
+    }
     pub(crate) fn powered_down(&self) -> bool {
         self.state & 8 != 0
     }
@@ -120,6 +149,10 @@ impl Powman {
             }
         }
         for w in &mut self.pwrup {
+            if *w & 64 == 0 {
+                *w &= 511;
+                continue;
+            }
             let input = 1u64 << (*w & 63);
             let high = pins & input != 0;
             let active = high == (*w & 128 != 0);
@@ -132,6 +165,9 @@ impl Powman {
     }
     pub(crate) fn wake(&self) -> u32 {
         let mut bits = if self.timer & 0x70 == 0x70 { 64 } else { 0 };
+        if self.debug_request && self.debug == 0 {
+            bits |= 32;
+        }
         for (i, w) in self.pwrup.iter().enumerate() {
             if w & 0x240 == 0x240 {
                 bits |= 2 << i;
@@ -155,6 +191,8 @@ impl Powman {
     }
     pub fn reset_keep_scratch_boot(&mut self) {
         *self = Self {
+            pins: self.pins,
+            debug_request: self.debug_request,
             scratch: self.scratch,
             boot: self.boot,
             ..Self::default()
@@ -323,6 +361,14 @@ impl Powman {
 }
 impl mimop::state::RestoreState for Powman {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
+        if self.phase as u128 >= self.rate().1
+            || self.state & !0x3fff != 0
+            || self.timer & !0x2073 != 0
+        {
+            return Err(mimop::state::StateError::InvalidState(
+                "POWMAN timer or power state".into(),
+            ));
+        }
         Ok(())
     }
     fn rebuild_caches(&mut self) {}
@@ -373,5 +419,31 @@ mod tests {
         assert_eq!(p.read(0x9c), 30);
         p.write(0x8c, 0x5afe0200, WriteKind::Clr);
         assert_eq!(p.read(0x9c), 28);
+    }
+    #[test]
+    fn pending_wake_blocks_or_cancels_sleep() {
+        let mut p = Powman::default();
+        p.debug_request = true;
+        p.write(0x38, 0x5afe00f0, WriteKind::Normal);
+        assert_eq!(p.read(0x38), 256);
+        p.write(0xa4, 0x5afe0001, WriteKind::Normal);
+        p.write(0x38, 0x5afe01f0, WriteKind::Normal);
+        assert_eq!(p.read(0x38), 0x10f0);
+        p.write(0x8c, 0x5afe0040, WriteKind::Normal);
+        assert_eq!(p.transition(true), None);
+        assert_eq!(p.read(0x38), 512);
+        assert_eq!(p.read(0xe0), 8);
+    }
+    #[test]
+    fn second_sync_preserves_oscillator_and_realigns_phase() {
+        let mut p = Powman::default();
+        p.write(0x88, 0x5afe2102, WriteKind::Normal);
+        p.advance(75000);
+        p.sample(1 << 12);
+        assert_eq!(p.read(0x74), 1000);
+        p.advance(224999);
+        assert_eq!(p.read(0x74), 1000);
+        p.advance(225000);
+        assert_eq!(p.read(0x74), 1001);
     }
 }

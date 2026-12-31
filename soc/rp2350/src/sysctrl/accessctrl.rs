@@ -1,6 +1,6 @@
 //! ACCESSCTRL configuration, RP2350 datasheet §10.6. Chip reset clears it;
 //! the CFGRESET command clears configuration without clearing LOCK.
-//! Hazard3 and DMA check fabric permissions. Arm checks USBCTRL.
+//! Hazard3 and DMA check fabric permissions. Arm checks USBCTRL and POWMAN.
 use mimop_rp_common::write_kind::WriteKind;
 const RESET: [u32; 64] = [
     0x04, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,

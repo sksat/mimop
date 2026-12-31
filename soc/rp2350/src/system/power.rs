@@ -43,9 +43,13 @@ impl Rp2350System {
             if p.wake() == 0 {
                 return;
             }
+        } else {
+            self.current_tick = Tick(limit.0.min(self.current_tick.0.saturating_add(1)));
+            p.advance(self.current_tick.0);
         }
         let lost = p.read(0x38) & 3;
         let [magic, check, sp, pc] = p.power_up();
+        self.periph.sysctrl.xosc.power = mimop_rp_common::Dormant::Running;
         let saved = self.boot_target;
         self.switch_ram();
         let p = &mut self.periph.sysctrl.rom.powman;
@@ -121,6 +125,13 @@ impl Rp2350System {
         let p = &mut self.periph.sysctrl.rom.powman;
         p.advance(self.current_tick.0);
         if let Some(off) = p.transition(stopped) {
+            if off & 8 != 0
+                && let Some(reason) = p.check_sources(false, true)
+            {
+                self.halted = true;
+                self.halt_reason = Some(format!("STATE {off:#x}: {reason}"));
+                return;
+            }
             self.switch_ram();
             if off & 12 != 0
                 && let Some(qmi) = &mut self.periph.qmi
