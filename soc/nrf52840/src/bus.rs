@@ -1,3 +1,5 @@
+mod rng;
+const RNG: u32 = 0x4000d000;
 mod wdt;
 const WDT: u32 = 0x40010000;
 pub enum Action {
@@ -68,6 +70,7 @@ pub struct Bus {
     uicr: Vec<u32>,
     nvmc: nvmc::Nvmc,
     adc: Box<saadc::Saadc>,
+    rng: rng::Rng,
     wdt: wdt::Watchdog,
     resetreas: u32,
     pwm: Box<[pwm::Pwm; 4]>,
@@ -104,6 +107,7 @@ impl Default for Bus {
             uicr: vec![!0; 194],
             nvmc: Default::default(),
             adc: Default::default(),
+            rng: Default::default(),
             wdt: Default::default(),
             resetreas: 0,
             pwm: Default::default(),
@@ -138,6 +142,7 @@ impl Bus {
         self.serial_due
             .iter()
             .copied()
+            .chain([self.rng.signal.due])
             .chain([self.nvmc.due, self.adc.signal.due, self.wdt.signal.due])
             .chain(self.pwm.iter().map(|p| p.signal.due))
             .flatten()
@@ -187,6 +192,10 @@ impl Bus {
             if i == 14 {
                 return Action::Reset;
             }
+            if i == 12 {
+                nvic.set_line(13, self.rng.signal.events.irq());
+                continue;
+            }
             if i == 6 {
                 nvic.set_line(7, self.adc.signal.events.irq());
                 continue;
@@ -226,6 +235,7 @@ impl Bus {
             return t.access(o, w, channels(i));
         }
         match base {
+            RNG => return self.device(base, o, w),
             ADC | WDT => return self.device(base, o, w),
             _ if PWM.contains(&base) => return self.device(base, o, w),
             PPI => {

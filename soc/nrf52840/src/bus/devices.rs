@@ -38,6 +38,7 @@ impl Signal {
 fn layout(base: u32) -> Option<(usize, u32, u32)> {
     match base {
         ADC => Some((6, 15, 0x3fffff)),
+        RNG => Some((12, 3, 1)),
         WDT => Some((11, 1, 1)),
         _ if PWM.contains(&base) => Some((7 + PWM.iter().position(|&b| b == base)?, 30, 254)),
         _ => None,
@@ -54,6 +55,7 @@ impl Bus {
     fn signal(&mut self, i: usize) -> &mut Signal {
         match i {
             6 => &mut self.adc.signal,
+            12 => &mut self.rng.signal,
             11 => &mut self.wdt.signal,
             7..=10 => &mut self.pwm[i - 7].signal,
             _ => unreachable!(),
@@ -75,6 +77,7 @@ impl Bus {
         } else {
             match base {
                 ADC => self.adc.access(self.now, o, w),
+                RNG => self.rng.access(self.now, o, w),
                 WDT => self.wdt.access(self.now, o, w),
                 _ if PWM.contains(&base) => self.pwm[i - 7].access(self.now, &self.ram, o, w),
                 _ => None,
@@ -93,6 +96,10 @@ impl Bus {
         result
     }
     pub(super) fn devices_advance(&mut self, now: u64) {
+        if self.rng.signal.due == Some(now) {
+            self.rng.advance(now);
+            self.finish_device(12, RNG);
+        }
         if self.wdt.signal.due == Some(now) {
             if self.wdt.advance(now) {
                 self.irq_dirty |= 1 << 14;
