@@ -11,7 +11,7 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "557be1db70473ccd6c13508ed97c0023eb91f157d7496033b241576b658766ec",
+        hash, "1798b7f6cc849e6b0db324e119bb00cf413c376341dd867dc41a9ab0bb792719",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump ATMEGA328P_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }
@@ -30,7 +30,7 @@ fn exercised_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "c5694ed260e3b6f7c2361d8d5f4a861700eeb02842080624ffbe33ea83ab85a5",
+        hash, "922a321523d64143524a6201fd9cc55d619596ad4f69a2b7f5b4a4bebb124f15",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump ATMEGA328P_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }

@@ -36,7 +36,7 @@ impl Power {
         let mask = match addr {
             0x35 | 0x44..=0x48 | 0x6e => TIMER0,
             0x36 | 0x80..=0x8b | 0x6f => TIMER1,
-            0x37 | 0xb0..=0xb4 | 0x70 => TIMER2,
+            0x37 | 0xb6 | 0xb0..=0xb4 | 0x70 => TIMER2,
             0x78..=0x7e => ADC,
             0xc0..=0xc6 => USART,
             0x4c..=0x4e => SPI,
@@ -101,9 +101,10 @@ impl Clocks {
     fn live(self, bit: u8) -> bool {
         self.stopped & bit == 0
     }
-    fn sleeping(prr: u8, m: SleepMode) -> Self {
+    fn sleeping(prr: u8, m: SleepMode, asynchronous: bool) -> Self {
         let running = match m {
             Idle => return Self::active(prr),
+            AdcNoiseReduction if asynchronous => ADC | TIMER2,
             AdcNoiseReduction => ADC,
             PowerSave | ExtendedStandby => TIMER2,
             _ => 0,
@@ -265,7 +266,7 @@ impl Atmega328pSystem {
         self.power.wake_vector = None;
         self.power.bod_off =
             !matches!(m, Idle | AdcNoiseReduction) && self.current_tick.0 <= self.power.bod_active;
-        let c = Clocks::sleeping(self.power.prr, m);
+        let c = Clocks::sleeping(self.power.prr, m, self.timer2.asynchronous());
         if c.live(ADC) {
             self.adc.sleep_trigger();
         }
@@ -289,7 +290,7 @@ impl Atmega328pSystem {
 
     pub fn next_sleep_deadline(&self) -> Option<Tick> {
         let m = self.power.mode?;
-        let c = Clocks::sleeping(self.power.prr, m);
+        let c = Clocks::sleeping(self.power.prr, m, self.timer2.asynchronous());
         let now = self.current_tick.0;
         if c.io && self.coupled() {
             return Some(Tick(now + 1));
@@ -338,7 +339,7 @@ impl Atmega328pSystem {
     #[cold]
     pub(super) fn advance_sleep_to(&mut self, limit: u64) {
         let m = self.power.mode.unwrap();
-        let c = Clocks::sleeping(self.power.prr, m);
+        let c = Clocks::sleeping(self.power.prr, m, self.timer2.asynchronous());
         loop {
             self.extint.sample(
                 self.gpio.portb.read_pin(),

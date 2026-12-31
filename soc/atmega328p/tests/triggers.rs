@@ -16,8 +16,8 @@ fn masked_flags_trigger_once() {
         match i {
             1 => s.ac.set_ain0_mv(2000),
             2 => {
-                s.extint.prime_pins(0, 0, 0);
                 s.extint.io_write(0x69, 3);
+                s.extint.prime_pins(0, 0, 0);
                 s.gpio.portd.set_pin_input(4);
             }
             3 => {
@@ -47,7 +47,7 @@ fn masked_flags_trigger_once() {
         s.run_until(Tick(12));
         s.adc.set_channel_raw(0, 456);
         s.run_until(Tick(57));
-        assert!(s.adc.is_converting());
+        assert!(s.adc.is_converting(), "ADTS {i}");
         s.run_until(Tick(58));
         assert_eq!(s.adc.observable_result(), 123);
         s.adc.clear_irq();

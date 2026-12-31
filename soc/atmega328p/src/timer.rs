@@ -14,6 +14,8 @@
 //!   TCCR2A=0xB0, TCCR2B=0xB1, TCNT2=0xB2, OCR2A=0xB3, OCR2B=0xB4
 //!   TIMSK2=0x70, TIFR2=0x37
 
+mod asynchronous;
+
 /// Prescaler table for Timer0 and Timer1: CS → divisor.
 /// Index by CS bits (0..7). 0 = stopped, 6/7 = external clock (not emulated).
 const PRESCALER_01: [u32; 8] = [0, 1, 8, 64, 256, 1024, 0, 0];
@@ -57,6 +59,8 @@ fn ctc_event_edges(count: u64, top: u64, compare_b: u64, needed: u8) -> u64 {
 /// 8-bit Timer/Counter (Timer0 or Timer2).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Timer8 {
+    tosc: Option<Box<asynchronous::Tosc>>,
+    gtccr: u8,
     /// TCCR0A: WGM bits `[1:0]` + COM bits
     pub tccra: u8,
     /// TCCR0B: WGM bit `[2]` + CS bits `[2:0]`
@@ -99,14 +103,25 @@ impl Default for Timer8 {
 
 impl Timer8 {
     pub fn reset(&mut self) {
+        let tosc = self.tosc.take().map(|mut t| {
+            t.reset();
+            t
+        });
         *self = Self {
             prescaler_table: self.prescaler_table,
+            tosc,
             ..Self::new()
         };
     }
     /// First cycle that can set an enabled, currently clear flag. In the
     /// simplified normal/PWM model every edge increments modulo 256.
     pub fn next_irq_event_in(&self) -> u64 {
+        if self.asynchronous() {
+            return self.tosc.as_ref().unwrap().next();
+        }
+        if self.gtccr & 2 != 0 {
+            return u64::MAX;
+        }
         let divisor = self.prescaler_table[(self.tccrb & 7) as usize];
         let needed = self.timsk & !self.tifr & 7;
         if divisor == 0 || needed == 0 {
@@ -154,6 +169,8 @@ impl Timer8 {
             timsk: 0,
             tifr: 0,
             prescaler_count: 0,
+            tosc: None,
+            gtccr: 0,
             prescaler_table: &PRESCALER_01,
         }
     }
@@ -169,6 +186,12 @@ impl Timer8 {
     /// Advance the timer by one system clock cycle.
     /// Returns true if the timer ticked (counter incremented).
     pub fn tick(&mut self) -> bool {
+        if self.asynchronous() {
+            return self.advance_async(1);
+        }
+        if self.gtccr & 2 != 0 {
+            return false;
+        }
         let divisor = self.prescaler_table[(self.tccrb & 0x07) as usize];
         if divisor == 0 {
             return false;
@@ -183,6 +206,12 @@ impl Timer8 {
 
     /// Exact advance over system clock cycles, skipping prescaler-only cycles.
     pub fn advance(&mut self, mut n: u64) -> bool {
+        if self.asynchronous() {
+            return self.advance_async(n);
+        }
+        if self.gtccr & 2 != 0 {
+            return false;
+        }
         let divisor = self.prescaler_table[(self.tccrb & 0x07) as usize];
         if divisor == 0 {
             return false;
@@ -291,6 +320,17 @@ impl Timer8 {
     /// Handle I/O register read.
     /// Timer0: 0x44-0x48, 0x35, 0x6E. Timer2: 0xB0-0xB4, 0x37, 0x70.
     pub fn io_read(&self, base: TimerBase, addr: u32) -> Option<u8> {
+        if matches!(base, TimerBase::Timer2) {
+            if addr == 0x43 {
+                return Some(self.gtccr);
+            }
+            if let Some(v) = self.async_read(addr) {
+                return Some(v);
+            }
+            if addr == 0xb6 {
+                return Some(0);
+            }
+        }
         match (base, addr) {
             (TimerBase::Timer0, 0x44) | (TimerBase::Timer2, 0xB0) => Some(self.tccra),
             (TimerBase::Timer0, 0x45) | (TimerBase::Timer2, 0xB1) => Some(self.tccrb),
@@ -305,6 +345,9 @@ impl Timer8 {
 
     /// Handle I/O register write. Returns true if handled.
     pub fn io_write(&mut self, base: TimerBase, addr: u32, value: u8) -> bool {
+        if matches!(base, TimerBase::Timer2) && self.async_write(addr, value) {
+            return true;
+        }
         match (base, addr) {
             (TimerBase::Timer0, 0x44) | (TimerBase::Timer2, 0xB0) => {
                 self.tccra = value;
@@ -729,6 +772,11 @@ impl Timer16 {
 
 impl mimop::state::RestoreState for Timer8 {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
+        if self.tosc.as_ref().is_some_and(|t| !t.valid()) {
+            return Err(mimop::state::StateError::InvalidState(
+                "Timer2 clock".into(),
+            ));
+        }
         Ok(())
     }
     fn rebuild_caches(&mut self) {}

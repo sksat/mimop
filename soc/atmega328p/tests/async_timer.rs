@@ -26,9 +26,11 @@ fn independent_transfers_and_psrasy() {
     assert_eq!(t.tcnt, 77);
     t.advance(2000);
     t.io_write(Timer2, 0x43, 2);
+    assert_eq!(t.io_read(Timer2, 0x43), Some(2));
     t.advance(2000);
+    assert_eq!(t.io_read(Timer2, 0x43), Some(0));
     assert_eq!(t.tcnt, 77);
-    t.advance(2000);
+    t.advance(2500);
     assert_eq!(t.tcnt, 78);
 }
 #[test]
