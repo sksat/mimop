@@ -38,6 +38,29 @@ fn discovery_locked_array_and_sram_bkpt() {
 }
 
 #[test]
+fn dhcsr_reports_sleep_until_the_core_halts() {
+    let mut sys = System::new(INIT);
+    // WFI, then a branch to itself.
+    sys.bus_mut()
+        .load_flash(0, &[0, 16, 0, 32, 9, 0, 0, 8, 0x30, 0xbf, 254, 231]);
+    sys.reset().unwrap();
+    let mut t = Target::new(sys);
+    let status = |t: &mut Target<System>| {
+        let mut b = [0; 4];
+        assert!(t.read(0, DHCSR_ADDR, &mut b));
+        u32::from_le_bytes(b) & (dhcsr::S_SLEEP | dhcsr::S_HALT)
+    };
+    let control = |t: &mut Target<System>, v: u32| {
+        assert!(t.write(0, DHCSR_ADDR, &(DHCSR_DBGKEY | v).to_le_bytes()))
+    };
+    control(&mut t, 1);
+    t.poll();
+    assert_eq!(status(&mut t), dhcsr::S_SLEEP);
+    control(&mut t, 3);
+    assert_eq!(status(&mut t), dhcsr::S_HALT);
+}
+
+#[test]
 #[ignore = "set STM32_ALGORITHMS to the directory of probe-rs 0.31 main array loader binaries"]
 fn cmsis_loader() {
     let mut sys = System::new(INIT);

@@ -24,7 +24,10 @@ impl Target {
             core_debug::DFSR_ADDR => self.dfsr[self.selected],
             core_debug::DHCSR_ADDR => {
                 let halted = DebugTarget::is_halted(&self.sys, self.selected as u8);
-                self.sys.core_debug[self.selected].read_dhcsr(halted, false)
+                // Before its launch, core 1 sleeps in the boot ROM.
+                let sleeping = self.sys.is_sleeping(self.selected)
+                    || self.selected == 1 && !self.sys.core1.is_running();
+                self.sys.core_debug[self.selected].read_dhcsr(halted, sleeping)
             }
             core_debug::DCRDR_ADDR => self.sys.core_debug[self.selected].read_dcrdr(),
             core_debug::DEMCR_ADDR => self.sys.core_debug[self.selected].read_demcr(),

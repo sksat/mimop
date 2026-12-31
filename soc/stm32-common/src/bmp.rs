@@ -13,6 +13,7 @@ pub trait Machine: DebugTarget {
     fn tick(&self) -> u64;
     fn hz(&self) -> u32;
     fn failed(&self) -> bool;
+    fn sleeping(&self) -> bool;
     fn software_reset(&mut self) -> bool;
     fn run(&mut self, end: Tick);
     fn warnings(&self) -> Vec<String>;
@@ -155,9 +156,10 @@ impl<S: Machine> Target<S> {
             return self.system.mapped(ap, a);
         }
         Some(match a {
-            DHCSR_ADDR => self
-                .regs
-                .read_dhcsr(DebugTarget::is_halted(&self.system, 0), false),
+            DHCSR_ADDR => self.regs.read_dhcsr(
+                DebugTarget::is_halted(&self.system, 0),
+                self.system.sleeping(),
+            ),
             DCRDR_ADDR => self.regs.read_dcrdr(),
             DEMCR_ADDR => {
                 self.regs.read_demcr() & !DEMCR_TRCENA
@@ -376,6 +378,7 @@ macro_rules! impl_bmp_machine {
             fn tick(&self) -> u64 { self.current_tick().0 }
             fn hz(&self) -> u32 { self.sys_clk_hz() }
             fn failed(&self) -> bool { self.halt_reason().is_some() }
+            fn sleeping(&self) -> bool { self.is_sleeping() }
             fn warnings(&self) -> Vec<String> { self.lenient_mmio_warnings() }
             fn software_reset(&mut self) -> bool {
                 if let Err(e) = self.system_reset($crate::ip::ResetCause::Software) {

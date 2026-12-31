@@ -97,6 +97,7 @@ impl CoreDebugRegs {
     }
 
     /// Read DHCSR. Status bits are derived from caller-provided state.
+    /// Entering Debug state ends a sleep, so a halted core is not asleep.
     pub fn read_dhcsr(&self, halted: bool, sleeping: bool) -> u32 {
         let mut val = 0u32;
         if self.c_debugen {
@@ -114,7 +115,7 @@ impl CoreDebugRegs {
         if halted {
             val |= dhcsr::S_HALT;
         }
-        if sleeping {
+        if sleeping && !halted {
             val |= dhcsr::S_SLEEP;
         }
         if self.s_regrdy {
@@ -358,12 +359,15 @@ mod tests {
     #[test]
     fn dhcsr_status_bits() {
         let regs = CoreDebugRegs::new();
-        let val = regs.read_dhcsr(true, true);
-        assert!(val & dhcsr::S_HALT != 0);
-        assert!(val & dhcsr::S_SLEEP != 0);
-        let val = regs.read_dhcsr(false, false);
-        assert!(val & dhcsr::S_HALT == 0);
-        assert!(val & dhcsr::S_SLEEP == 0);
+        for (halted, sleeping, expected) in [
+            (false, false, 0),
+            (false, true, dhcsr::S_SLEEP),
+            (true, false, dhcsr::S_HALT),
+            (true, true, dhcsr::S_HALT),
+        ] {
+            let val = regs.read_dhcsr(halted, sleeping);
+            assert_eq!(val & (dhcsr::S_HALT | dhcsr::S_SLEEP), expected);
+        }
     }
 
     #[test]

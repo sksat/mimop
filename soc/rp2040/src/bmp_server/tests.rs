@@ -219,3 +219,16 @@ fn reset_follows_programmed_vectors() {
     t.write_debug_reg(0xe000ed0c, 0x05fa0004);
     assert_eq!(t.sys.core0.cpu.pc, 0x10000040);
 }
+
+#[test]
+fn an_unlaunched_core1_reports_sleep() {
+    use core_debug::dhcsr;
+    let mut t = Target::new(Rp2040System::new(), false, u64::MAX);
+    let status = |t: &mut Target| {
+        t.read_debug_reg(core_debug::DHCSR_ADDR) & (dhcsr::S_SLEEP | dhcsr::S_HALT)
+    };
+    t.select_dp(1);
+    assert_eq!(status(&mut t), dhcsr::S_SLEEP);
+    t.write_debug_reg(core_debug::DHCSR_ADDR, 0xa05f_0003);
+    assert_eq!(status(&mut t), dhcsr::S_HALT);
+}

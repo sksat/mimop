@@ -318,7 +318,11 @@ impl Target {
                 .watchdog
                 .scratch(((a - 0x400d800c) / 4) as usize),
             0xe000ed00 => 0x411f_d210,
-            DHCSR_ADDR => c.regs.read_dhcsr(c.halted, self.sys.is_asleep(i)),
+            DHCSR_ADDR => {
+                // Before its launch, core 1 sleeps in the boot ROM.
+                let sleeping = self.sys.is_asleep(i) || i == 1 && !self.sys.core1_running;
+                c.regs.read_dhcsr(c.halted, sleeping)
+            }
             DFSR_ADDR => c.dfsr,
             DEMCR_ADDR => c.regs.read_demcr(),
             DCRDR_ADDR => c.regs.read_dcrdr(),
@@ -424,6 +428,14 @@ mod tests {
             t.run_until_stop(Tick(8)),
             StopReason::Breakpoint(0x20000002)
         );
+    }
+    #[test]
+    fn an_unlaunched_core1_reports_sleep() {
+        let mut t = Target::new(Rp2350System::new(), u64::MAX);
+        assert_eq!(t.word(0, DHCSR_ADDR) & dhcsr::S_SLEEP, 0);
+        assert_ne!(t.word(1, DHCSR_ADDR) & dhcsr::S_SLEEP, 0);
+        t.write_word(1, DHCSR_ADDR, 0xa05f_0003);
+        assert_eq!(t.word(1, DHCSR_ADDR) & dhcsr::S_SLEEP, 0);
     }
     #[test]
     fn private_banks() {
