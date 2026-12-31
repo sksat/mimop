@@ -10,4 +10,5 @@ pub mod v7m;
 pub mod observe_frame;
 pub mod pmsa;
 
+pub mod bmp;
 pub mod debug;

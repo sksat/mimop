@@ -31,3 +31,5 @@ impl NvicGeometry for Chip {
 #[cfg(test)]
 mod contracts;
 mod ip;
+
+pub use mimop_cortex_m::bmp::Target;

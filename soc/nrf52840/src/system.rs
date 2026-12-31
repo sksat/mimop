@@ -317,7 +317,7 @@ mod debug {
         fn peek(&self, a: u32, w: usize) -> Option<u32> {
             self.bus.peek(a, w)
         }
-        fn debug_read_word(&mut self, a: u32) -> Option<u32> {
+        pub(super) fn debug_read_word(&mut self, a: u32) -> Option<u32> {
             if (0xe000e010..=0xe000e018).contains(&a) {
                 return Some(self.scs.systick_at(self.tick.0).peek(a - 0xe000e000));
             }
@@ -325,7 +325,7 @@ mod debug {
             b.tick = self.tick;
             b.read32(&(), a).ok()
         }
-        fn cpu_write_sized(&mut self, a: u32, d: &[u8]) -> Result<(), BusError> {
+        pub(super) fn cpu_write_sized(&mut self, a: u32, d: &[u8]) -> Result<(), BusError> {
             let mut b = CpuBus::new(&mut self.bus, &mut self.scs, true);
             b.tick = self.tick;
             Self::write_bus(&mut b, a, d)
@@ -359,5 +359,93 @@ mod debug {
                 s.halt.is_none()
             }
         }
+    }
+}
+
+// nRF52840 PS v4.0, CTRL-AP, FICR and NVMC. ADIv5 IHI0031 MEM-AP.
+#[test]
+fn probe_contract() {
+    use mimop_cortex_m::{bmp::Target, debug::DapTarget};
+    let mut t = Target::new(System::default());
+    assert_eq!(Target::<System>::ap(1).unwrap().idr, 0x02880000);
+    assert_eq!(t.ap_register(1, 12, None), Some(Ok(1)));
+    let mut v = [0; 4];
+    for (a, x) in [
+        (0x10000010, 4096),
+        (0x10000014, 256),
+        (0x10000100, 0x52840),
+        (0x4001e400, 1),
+    ] {
+        assert!(t.read(0, a, &mut v));
+        assert_eq!(u32::from_le_bytes(v), x);
+    }
+    assert!(t.write(0, 0x4001e504, &1u32.to_le_bytes()));
+    assert!(t.write(0, 0, &[1, 2, 3, 4]));
+    assert!(t.read(0, 0, &mut v));
+    assert_eq!(v, [1, 2, 3, 4]);
+}
+
+use mimop_cortex_m::{bmp, debug::Ap};
+impl bmp::Machine for System {
+    const DEVICE: u32 = 0;
+    const CORE: u32 = 4;
+    fn tick(&self) -> u64 {
+        self.tick.0
+    }
+    fn hz(&self) -> u32 {
+        64_000_000
+    }
+    fn failed(&self) -> bool {
+        self.halt.is_some()
+    }
+    fn sleeping(&self) -> bool {
+        self.sleep.kind.is_some()
+    }
+    fn warnings(&self) -> Vec<String> {
+        self.halt.iter().cloned().collect()
+    }
+    fn software_reset(&mut self) -> bool {
+        mimop::debug::DebugTarget::reset(self);
+        true
+    }
+    fn run(&mut self, end: Tick) {
+        self.run(end, |_| {})
+    }
+    fn mapped(&mut self, _: u8, a: u32) -> Option<u32> {
+        bmp::component(4, a).or_else(|| self.debug_read_word(a))
+    }
+    fn bus_write(&mut self, a: u32, b: &[u8]) -> bool {
+        self.cpu_write_sized(a, b).is_ok()
+    }
+    fn ap(i: u8) -> Option<Ap> {
+        match i {
+            0 => Some(Ap {
+                idr: 0x24770011,
+                base: 0xe00ff003,
+                cfg: 0,
+            }),
+            1 => Some(Ap {
+                idr: 0x02880000,
+                base: 0,
+                cfg: 0,
+            }),
+            _ => None,
+        }
+    }
+    fn ap_register(&mut self, i: u8, a: u16, w: Option<u32>) -> Option<Result<u32, ()>> {
+        if i != 1 {
+            return None;
+        }
+        Some(match (a, w) {
+            (0xfc, None) => Ok(0x02880000),
+            (0 | 4 | 8, None) => Ok(0),
+            (12, None) => Ok(1),
+            _ => Err(()),
+        })
+    }
+}
+impl System {
+    pub fn sys_clk_hz(&self) -> u32 {
+        64_000_000
     }
 }

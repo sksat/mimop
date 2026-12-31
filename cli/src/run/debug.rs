@@ -126,6 +126,7 @@ impl<'a> Endpoint<'a> {
         };
         let command = format!("probe-rs run --probe {selector}:127.0.0.1:{port} --protocol swd");
         let chip = match self.board {
+            Board::Nrf52840Dk | Board::XiaoNrf52840 => "nRF52840_xxAA",
             Board::NucleoF411re => "STM32F411RETx",
             Board::NucleoF446re => "STM32F446RETx",
             Board::BluePill => "STM32F103C8Tx",

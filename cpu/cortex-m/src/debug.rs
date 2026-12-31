@@ -240,6 +240,9 @@ pub struct Ap {
 pub trait DapTarget: Sized {
     const DPIDR: u32;
     const TARGETID: u32;
+    fn ap_register(&mut self, _i: u8, _a: u16, _w: Option<u32>) -> Option<Result<u32, ()>> {
+        None
+    }
     fn ap(index: u8) -> Option<Ap>;
     /// Map a CoreSight component base to a MEM-AP.
     fn mem_ap(_base: u64) -> Option<u8> {

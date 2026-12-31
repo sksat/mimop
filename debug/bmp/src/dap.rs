@@ -120,6 +120,13 @@ impl<T: DapTarget> Dap<T> {
     pub(super) fn ap_read(&mut self, i: u32, a: u16) -> u32 {
         let i = i as u8;
         let Some(ap) = T::ap(i) else { return 0 };
+        if let Some(r) = self.sys.ap_register(i, a, None) {
+            self.dap.rdbuff = r.unwrap_or_else(|_| {
+                self.fail();
+                0
+            });
+            return self.dap.rdbuff;
+        }
         let p = self.dap.ports[i as usize];
         self.dap.rdbuff = match a {
             AP_CSW => p.csw,
@@ -135,6 +142,12 @@ impl<T: DapTarget> Dap<T> {
     pub(super) fn ap_write(&mut self, i: u32, a: u16, v: u32) {
         // An absent AP reads as zero (so IDR = 0 ends AP discovery) and ignores writes.
         if T::ap(i as u8).is_none() {
+            return;
+        }
+        if let Some(r) = self.sys.ap_register(i as u8, a, Some(v)) {
+            if r.is_err() {
+                self.fail()
+            }
             return;
         }
         let p = &mut self.dap.ports[i as usize];

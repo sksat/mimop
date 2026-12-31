@@ -315,6 +315,10 @@ impl Bus {
         match a {
             // embassy-nrf 0.11.0 src/lib.rs:883-899 copies anomaly 66 coefficients.
             FICR_TEMP_A0..=FICR_TEMP_T4 if w.is_none() => Some(0),
+            0x10000010 if w.is_none() => Some(4096),
+            0x10000014 | 0x1000010c if w.is_none() => Some(256),
+            0x10000100 if w.is_none() => Some(0x52840),
+            0x10000110 if w.is_none() => Some(1024),
             FICR_VARIANT if w.is_none() => Some(u32::from_be_bytes(*b"AAFA")),
             0..=0xfffff | 0x10001000..=0x10001fff | 0x4001e000..=0x4001efff => {
                 self.nonvolatile(a, w).or_else(|| {

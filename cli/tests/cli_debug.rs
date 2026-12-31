@@ -816,3 +816,47 @@ fn rp2350_gdb_in_memory() {
         assert!(log.contains(reply), "missing {reply} in {log}");
     }
 }
+
+#[test]
+fn stock_nordic_probes() {
+    if Command::new("probe-rs").arg("--version").output().is_err()
+        || std::net::TcpListener::bind("127.0.0.1:0").is_err()
+    {
+        return;
+    }
+    let (_workspace, path) = debug_logger(0);
+    for (board, chip) in [
+        ("nrf52840-dk", "nRF52840_xxAA"),
+        ("xiao-nrf52840", "nRF52840_xxAA"),
+    ] {
+        let (_dir, boot) = write_elf(0);
+        for args in [
+            &["download", "--verify"][..],
+            &["reset"],
+            &["info"],
+            &["run"],
+            &["attach"],
+        ] {
+            let log = matches!(args[0], "run" | "attach");
+            let (_server, probe) =
+                bmp::start_transport(if args[0] == "attach" { &path } else { &boot }, board, true);
+            let mut cmd = Command::new("timeout");
+            cmd.args(["-k", "2", "15", "probe-rs"])
+                .args(args)
+                .args(["--chip", chip, "--probe", &probe]);
+            if log || args[0] == "download" {
+                cmd.arg(&path);
+            }
+            let out = cmd.output().unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                if log {
+                    stdout.contains("Hello defmt!")
+                } else {
+                    out.status.success()
+                },
+                "{board} {args:?} {out:?}"
+            );
+        }
+    }
+}

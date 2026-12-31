@@ -612,9 +612,36 @@ pub trait CliBoard: BoardTrait + BoardInput + BoardSignals + SaveState {
     }
 }
 
+macro_rules! cortex_m_bmp_session {
+    ($fresh:expr, $bmp:path) => {
+        fn bmp_session(
+            &mut self,
+            endpoint: debug::Endpoint<'_>,
+            keep_alive: bool,
+            until: Limit,
+        ) -> Result<(), String> {
+            let loaded = std::mem::replace(self.soc_mut(), ($fresh)());
+            let mut clock = mimop::record::time::Timeline::new(0, u64::from(loaded.sys_clk_hz()));
+            let limit = until.due(&clock);
+            let deadline = match until {
+                Limit::Tick(_) => None,
+                Limit::Duration(_) => Some(Box::new(move |tick, hz| {
+                    clock.note(tick, hz);
+                    until.due(&clock)
+                }) as Box<dyn FnMut(u64, u64) -> u64>),
+            };
+            *self.soc_mut() =
+                debug::listen_bmp($bmp(loaded, limit, deadline), endpoint, keep_alive)?
+                    .into_system();
+            Ok(())
+        }
+    };
+}
+
 macro_rules! nrf_cli_board {
     ($board:ty) => {
         impl<W: mimop_nrf52840::Wiring> CliBoard for $board {
+            cortex_m_bmp_session!(Default::default, mimop_nrf52840::Target::with_limit);
             fn gdb_session(&mut self, endpoint: debug::Endpoint<'_>) -> Result<(), String> {
                 run_gdb_server(self.soc_mut(), Default::default, endpoint)
             }
@@ -905,32 +932,6 @@ impl<W: mimop_atmega328p::Wiring> CliBoard for mimop_atmega328p::Board<W> {
     }
 }
 
-macro_rules! stm32_bmp_session {
-    ($fresh:expr, $bmp:path) => {
-        fn bmp_session(
-            &mut self,
-            endpoint: debug::Endpoint<'_>,
-            keep_alive: bool,
-            until: Limit,
-        ) -> Result<(), String> {
-            let loaded = std::mem::replace(self.soc_mut(), ($fresh)());
-            let mut clock = mimop::record::time::Timeline::new(0, u64::from(loaded.sys_clk_hz()));
-            let limit = until.due(&clock);
-            let deadline = match until {
-                Limit::Tick(_) => None,
-                Limit::Duration(_) => Some(Box::new(move |tick, hz| {
-                    clock.note(tick, hz);
-                    until.due(&clock)
-                }) as Box<dyn FnMut(u64, u64) -> u64>),
-            };
-            *self.soc_mut() =
-                debug::listen_bmp($bmp(loaded, limit, deadline), endpoint, keep_alive)?
-                    .into_system();
-            Ok(())
-        }
-    };
-}
-
 macro_rules! stm32_cli_board {
     ($( @ <$w:ident:$bound:path>)? $board:ty, $name:expr, $fresh:expr, $bmp:path $(,$idle:ident)?) => {
         impl$(<$w:$bound>)? CliBoard for $board {
@@ -941,7 +942,7 @@ macro_rules! stm32_cli_board {
             fn gdb_session(&mut self, endpoint: debug::Endpoint<'_>) -> Result<(), String> {
                 run_gdb_server(self.soc_mut(), $fresh, endpoint)
             }
-            stm32_bmp_session!($fresh, $bmp);
+            cortex_m_bmp_session!($fresh, $bmp);
 
             fn print_trace_line(&self, regs: bool) {
                 let cpu = self.soc().cpu();
@@ -990,7 +991,7 @@ impl<W: mimop_stm32g071::Wiring> CliBoard for mimop_stm32g071::Board<W> {
     fn idle_deadline(&self) -> Option<u64> {
         self.soc().deep_sleep_deadline()
     }
-    stm32_bmp_session!(
+    cortex_m_bmp_session!(
         || mimop_stm32g071::system::Stm32g071System::new(None),
         mimop_stm32g071::system::bmp::Target::with_limit
     );
