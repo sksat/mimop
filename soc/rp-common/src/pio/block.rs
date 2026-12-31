@@ -1327,6 +1327,7 @@ mod tests {
         fn fast_span_matches_reference(
             program in prop::array::uniform32((0u8..16, any::<u16>())),
             i in 0usize..4,
+            control in 0u8..128,
             (pc, top, bottom) in (0u8..32, 0u8..32, 0u8..32),
             (base, count) in (0u8..32, 0u8..=5),
             side in prop_oneof![Just(0u8), 1u8..=5],
@@ -1349,7 +1350,7 @@ mod tests {
                     11 => bits & 0xff, // JMP
                     12 => 0x2000 | (bits & 0x9f), // WAIT GPIO
                     13 => 0x4000 | data, // IN PINS
-                    14 => 0x6020 | data, // OUT X
+                    14 => 0x6000 | (bits & 63), // OUT PINS or X
                     _ => 0xa042, // NOP
                 };
                 block.instr_mem[addr] = word;
@@ -1358,11 +1359,15 @@ mod tests {
                 }
             }
             block.sm[i].pc = pc;
+            block.sm[i].set_output_control(control);
+            block.refresh_sticky();
             let cfg = &mut block.sm_config[i];
             cfg.wrap_top = top;
             cfg.wrap_bottom = bottom;
             cfg.set_base = base;
             cfg.set_count = count;
+            cfg.out_count = count;
+            cfg.out_base = base;
             cfg.side_set = side_set;
             cfg.side_set_pindirs = pindirs;
             cfg.autopull = autopull;
@@ -1386,7 +1391,7 @@ mod tests {
             let spans = |b: &PioBlock| {
                 let sm = &b.sm[i];
                 let opcode = b.instr_mem[usize::from(sm.pc & 31)] >> 13;
-                sm.delay_remaining == 0 && opcode != 3 && b.clone().try_fast_op(i)
+                control & 1 == 0 && sm.delay_remaining == 0 && opcode != 3 && b.clone().try_fast_op(i)
             };
             while reference.next_due_or_max() <= end.0 {
                 let mut expected = 0;
@@ -1398,9 +1403,10 @@ mod tests {
                 prop_assert_eq!(format!("{block:?}"), format!("{reference:?}"));
                 if reference.next_due_or_max() <= end.0 {
                     step(&mut reference);
-                    step(&mut block);
+                    block.step(block.next_due().unwrap(), pins(block.gpio_out(), block.gpio_oe()));
                 }
             }
+            prop_assert_eq!(format!("{block:?}"), format!("{reference:?}"));
         }
 
         #[test]
