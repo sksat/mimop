@@ -43,6 +43,7 @@ impl Fabric {
     pub(super) fn rcc(&mut self, a: u32, w: Option<u32>) -> Result<u32, String> {
         let v = w.unwrap_or(0);
         let reg = match a {
+            36 => return self.watch.flags(w),
             CTLR if w.is_none() || v == CTLR_RESET => return Ok(CTLR_RESET),
             CFGR0 if v & !HPRE == 0 => &mut self.cfgr,
             APB2PRSTR if v & !(GPIO_GATES | AFIOEN | USART1EN | ADC | SPI | TIM1EN) == 0 => {
@@ -70,11 +71,14 @@ impl Fabric {
                 }
                 &mut self.rst2
             }
-            APB1PRSTR if v & !(TIM2EN | I2C | TIM3EN | SERIAL_APB1) == 0 => {
+            APB1PRSTR if v & !(TIM2EN | WWDG | I2C | TIM3EN | SERIAL_APB1) == 0 => {
                 for (i, uart) in self.serial.iter_mut().enumerate().skip(1) {
                     if v & (1 << (16 + i)) != 0 {
                         *uart = Default::default()
                     }
+                }
+                if v & WWDG != 0 {
+                    self.watch.reset_window();
                 }
                 if v & I2C != 0 {
                     self.buses.reset_i2c();
@@ -91,7 +95,12 @@ impl Fabric {
             APB2PCENR if v & !(GPIO_GATES | AFIOEN | USART1EN | ADC | SPI | TIM1EN) == 0 => {
                 &mut self.apb2
             }
-            APB1PCENR if v & !(TIM2EN | I2C | TIM3EN | SERIAL_APB1) == 0 => &mut self.apb1,
+            APB1PCENR if v & !(TIM2EN | WWDG | I2C | TIM3EN | SERIAL_APB1) == 0 => {
+                if w.is_some() {
+                    self.watch.gate(self.cycles, v & WWDG != 0)
+                }
+                &mut self.apb1
+            }
             _ => return Err(format!("unsupported RCC +{a:#x} bits {v:#x}")),
         };
         if w.is_some() {
@@ -128,7 +137,7 @@ impl Fabric {
             && self.pcfr & !AF_REMAP == 0
             && self.afio_ctl == AFIO_RESET
             && self.ahb & !(AHB_RESET | DMA1EN) == 0
-            && (self.rst1 | self.apb1) & !(TIM2EN | I2C | TIM3EN | SERIAL_APB1) == 0
+            && (self.rst1 | self.apb1) & !(TIM2EN | WWDG | I2C | TIM3EN | SERIAL_APB1) == 0
             && (self.rst2 | self.apb2) & !(GPIO_GATES | AFIOEN | USART1EN | ADC | SPI | TIM1EN) == 0
     }
 }

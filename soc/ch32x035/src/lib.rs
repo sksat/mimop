@@ -71,6 +71,11 @@ impl System {
         self.bus.fallback.pc = self.hart.pc;
         if self.bus.cycles >= self.bus.due {
             self.bus.sync();
+            if self.bus.watchdog_event() {
+                self.hart = Hart::default();
+                self.hart.pc = self.entry;
+                self.bus.reset()?;
+            }
             self.bus.flash_event();
             self.bus.adc.event(self.bus.cycles);
             self.bus.buses.events(self.bus.cycles);

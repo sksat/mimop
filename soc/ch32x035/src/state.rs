@@ -3,7 +3,7 @@ use super::*;
 use mimop::state::{StateError, StateMeta, decode_state, encode_state};
 
 const ID: &str = "ch32x035f7p6";
-const SCHEMA: u32 = 10;
+const SCHEMA: u32 = 11;
 
 impl System {
     /// Encode a self-contained checkpoint including flash and pending observations.

@@ -633,3 +633,16 @@ fn battery_divider() {
         assert_eq!(s.bus.access(0x4001244c, 4, None).unwrap(), expected);
     }
 }
+
+#[test]
+fn watchdog_window() {
+    let mut b = Fabric::default();
+    for (a, v) in [(0x4002101c, 2048), (0x40002c04, 0x250), (0x40002c00, 0xc1)] {
+        b.access(a, 4, Some(v)).unwrap();
+    }
+    b.cycles = 4096;
+    assert!(!b.watchdog_event());
+    assert_eq!(b.access(0x40002c08, 2, None).unwrap(), 1);
+    b.cycles += 4096;
+    assert!(b.watchdog_event());
+}

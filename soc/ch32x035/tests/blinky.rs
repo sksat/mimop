@@ -254,3 +254,12 @@ fn flash() {
         }
     }
 }
+
+#[test]
+fn watchdogs() {
+    let Some(mut s) = firmware("watchdogs") else {
+        return;
+    };
+    s.run_until(600000).unwrap();
+    assert_eq!(s.peek(0x20003000, 4).unwrap() >> 29 & 3, 3);
+}

@@ -1,3 +1,5 @@
+mod watch;
+use watch::*;
 mod adc;
 mod flash;
 use adc::*;
@@ -62,6 +64,7 @@ pub struct Fabric {
     cfgr: u32,
     actlr: u32,
     program: flash::Flash,
+    watch: Watch,
     tim: [Timer; 3],
     stk: SysTick,
 }
@@ -102,6 +105,7 @@ impl Default for Fabric {
             cfgr: CFGR_RESET,
             actlr: 0,
             program: Default::default(),
+            watch: Default::default(),
             tim: [Timer::default(), Timer::default(), Timer::general()],
             stk: SysTick::default(),
         }
@@ -115,6 +119,7 @@ impl Fabric {
         std::mem::swap(&mut fresh.ram, &mut self.ram);
         fresh.now = self.now;
         fresh.g8u6 = self.g8u6;
+        fresh.watch.cause = self.watch.cause;
         fresh.analog = self.analog;
         fresh.buses = std::mem::take(&mut self.buses);
         fresh.buses.reset_spi();
@@ -151,6 +156,7 @@ impl Fabric {
 
     pub fn schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
         p.line(29, self.apb2 & ADC != 0 && self.adc.irq());
+        p.line(16, self.watch_irq());
         self.bus_lines(p);
         self.dma_schedule(p)?;
         self.exti.lines(p);
@@ -192,6 +198,7 @@ impl Fabric {
             .min(self.buses.due())
             .min(self.adc.due())
             .min(self.flash_due())
+            .min(self.watchdog_due())
     }
 
     fn mmio(&mut self, a: u32, n: usize, w: Option<u32>) -> Result<u32, String> {
@@ -222,6 +229,7 @@ impl Fabric {
             return self.serial[i].access(self.cycles, a - usart::BASE[i], w);
         }
         let reg = match a {
+            0x40002c00..=0x400033ff if matches!(n, 2 | 4) => return self.watchdog(a, w),
             0x40012400..=0x400127ff if n == 4 && self.apb2 & !self.rst2 & ADC != 0 => {
                 return self.adc_access(a & 1023, w);
             }
