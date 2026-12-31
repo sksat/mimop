@@ -67,7 +67,7 @@ impl System {
             self.boot();
         }
         self.bus.set_now(self.tick);
-        if self.bus.powered_down() || self.bus.reset_held() {
+        if !self.bus.running() && (self.bus.powered_down() || self.bus.reset_held()) {
             return;
         }
         if let Some(reason) = self.bus.failure.take() {
@@ -119,18 +119,26 @@ impl System {
             observe(self);
         }
     }
-    fn batch<const DEBUG: bool>(&mut self, end: Tick) -> Result<(), String> {
+    /// Pass the time in reset or System OFF. False if a debugger keeps the CPU running.
+    #[cold]
+    fn stay_off<const DEBUG: bool>(&mut self, end: Tick) -> bool {
         if self.bus.reset_held() {
             self.tick = end;
-            return Ok(());
+            return true;
         }
-        if self.bus.powered_down() {
-            if DEBUG {
-                self.sync_mode(true)
-            } else {
-                self.tick = end.min(Tick(self.bus.analog_wake.unwrap_or(u64::MAX)));
-                return Ok(());
-            }
+        if !self.bus.powered_down() {
+            return false;
+        }
+        if DEBUG {
+            self.sync_mode(true);
+            return false;
+        }
+        self.tick = end.min(Tick(self.bus.analog_wake.unwrap_or(u64::MAX)));
+        true
+    }
+    fn batch<const DEBUG: bool>(&mut self, end: Tick) -> Result<(), String> {
+        if !self.bus.running() && self.stay_off::<DEBUG>(end) {
+            return Ok(());
         }
         let was_sleeping = self.sleep.kind.is_some();
         let awake = self.sleep.wake(&self.cpu, &self.scs);

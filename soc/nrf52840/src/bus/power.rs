@@ -99,10 +99,16 @@ impl Bus {
         self.reset();
         self.resetreas |= 1;
     }
+    /// Whether the system is on and out of reset, so that the CPU can run.
+    pub fn running(&self) -> bool {
+        self.power.state == State::On && !self.reset_held()
+    }
+    #[inline]
     pub fn power_transition(&mut self, debug: bool, tick: u64) -> bool {
-        if self.power.state == State::On {
-            return false;
-        }
+        self.power.state != State::On && self.leave_or_enter_off(debug, tick)
+    }
+    #[cold]
+    fn leave_or_enter_off(&mut self, debug: bool, tick: u64) -> bool {
         if self.power.state == State::Requested {
             if debug {
                 self.power.state = State::Emulated;
