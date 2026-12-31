@@ -200,7 +200,8 @@ directly and follows its frame format, clock mode and word width. On RP, use bus
 one twelfth of clk_peri and supply an eight-bit command for each Microwire word.
 On STM32, use the peripheral number (1 for SPI1 through 6 for SPI6 where
 present). For example, `s.spi({bus: 2, words: [0x58, 0], hz: 10000})`
-clocks two frames on SPI2. Collect the result before submitting another
+clocks two 8-bit frames on SPI2. For H7 frames wider than 16 bits,
+provide two words per frame, high word first. Results use the same layout. Collect the result before submitting another
 transfer on the same bus.
 `BoardInput::take_spi_result` returns a completed transaction.
 The result contains `bus` and `words`, with `None` for disabled output or an

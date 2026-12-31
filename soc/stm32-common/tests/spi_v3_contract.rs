@@ -564,3 +564,33 @@ fn crc_phase_delays_eot() {
     assert_eq!(sr(&s) & (SR_CRCE | SR_EOT), SR_EOT);
     assert_eq!(s.read(RXDR, Tick(32)), 1);
 }
+
+// RM0433 §50.5. SPI1..3 shift all 32 bits before the RX FIFO changes.
+#[test]
+fn external_wide_frame() {
+    use mimop_stm32_common::ip::spi::External;
+    let mut s = SpiV3::new(Caps::FULL);
+    s.write(CFG1, 31, !0, Tick(0));
+    s.write(CR1, CR1_SPE, !0, Tick(0));
+    s.write(TXDR, 0x87654321, !0, Tick(0));
+    s.external = Some(
+        External::new(
+            mimop::board_io::SpiTransfer {
+                bus: 1,
+                words: vec![0x1234, 0x5678],
+                hz: 1,
+            },
+            Tick(0),
+            1,
+            32,
+        )
+        .unwrap(),
+    );
+    assert_eq!(s.next_event(), Some(Tick(32)));
+    s.sync(Tick(32), &mut Trace::default());
+    assert_eq!(s.read(RXDR, Tick(32)), 0x12345678);
+    assert_eq!(
+        External::take(&mut s.external).unwrap().words,
+        [Some(0x8765), Some(0x4321)]
+    );
+}

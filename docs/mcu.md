@@ -336,8 +336,7 @@ external master and one pair of controllers per chip. SPI operates at frame
 boundaries. Receive-only masters generate clocks without writes to the data
 register. CRC uses CRCNEXT or the DMA count on F1/F4/G0/L4 and TSIZE on H7.
 The model does not reproduce individual clock edges, asynchronous NSS
-changes within a frame or the H7 underrun detection point. Host input is
-limited to 16-bit words. TSER reload on H7 remains unsupported.
+changes within a frame or the H7 underrun detection point. TSER reload on H7 remains unsupported.
 
 The F103, F411 and F446 ignore the UART modes marked ❌. USART3 and USART4 of
 the G071 are not emulated.

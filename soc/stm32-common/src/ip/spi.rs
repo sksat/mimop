@@ -482,7 +482,17 @@ impl<I: Generation> Controller<I> {
     }
     pub fn sync(&mut self, now: Tick, peer: &mut impl SpiBus) {
         if let Some(mut external) = self.external.take() {
-            external.advance(now, self.bits(), |w, b| self.slave_frame(w, b));
+            external.advance(now, |w, b, drain| {
+                let old = self.cr1;
+                if drain {
+                    self.cr1 |= CR1_SPE;
+                }
+                let reply = self.slave_frame(w, b);
+                if drain {
+                    self.cr1 = old;
+                }
+                (reply, self.bits())
+            });
             self.external = Some(external);
         }
         while self.active.as_ref().is_some_and(|f| f.end <= now) {
@@ -554,6 +564,13 @@ impl<I: Generation> Controller<I> {
                     self.rx_crc = 0;
                     self.crc_left = 0;
                 }
+                if self.cr1 & (CR1_SPE | CR1_MSTR) == CR1_SPE
+                    && update(self.cr1) & CR1_SPE == 0
+                    && let Some(host) = &mut self.external
+                    && host.due().is_some()
+                {
+                    host.drain = true;
+                }
                 self.cr1 = update(self.cr1);
                 if self.modf_sr_read {
                     self.errors &= !SR_MODF;
@@ -593,6 +610,11 @@ impl<I: Generation> Controller<I> {
 
 impl<I: Generation> mimop::state::RestoreState for Controller<I> {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
+        if self.external.as_ref().is_some_and(|x| !x.valid()) {
+            return Err(mimop::state::StateError::InvalidState(
+                "SPI host transfer".into(),
+            ));
+        }
         let regs = [
             (CR1, self.cr1),
             (CR2, self.cr2),

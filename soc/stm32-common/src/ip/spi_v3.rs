@@ -438,6 +438,9 @@ impl<I: SpiV3Instance> SpiV3<I> {
             self.cfg2 &= !CFG2_MASTER;
             self.cr1 &= !CR1_SPE;
         }
+        if self.cfg2 & CFG2_MASTER == 0 {
+            self.cr1 &= !(CR1_CSTART | CR1_CSUSP);
+        }
         if self.cr1 & CR1_SPE == 0 {
             self.cr1 &= !(CR1_CSTART | CR1_CSUSP);
             self.crc_phase = false;
@@ -750,7 +753,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
     }
     pub fn sync(&mut self, now: Tick, peer: &mut impl SpiBus) {
         if let Some(mut external) = self.external.take() {
-            external.advance(now, self.bits(), |w, b| self.slave_frame(w, b));
+            external.advance(now, |w, b, _| (self.slave_frame(w, b), self.frame_bits()));
             self.external = Some(external);
         }
         while self.clock_enabled && self.active.as_ref().is_some_and(|f| f.end <= now) {
@@ -834,6 +837,11 @@ impl<I: SpiV3Instance> SpiV3<I> {
 
 impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
     fn validate_restored(&self) -> Result<(), StateError> {
+        if self.external.as_ref().is_some_and(|x| !x.valid()) {
+            return Err(mimop::state::StateError::InvalidState(
+                "SPI host transfer".into(),
+            ));
+        }
         let regs = [
             (CR1, self.cr1),
             (CR2, self.cr2),

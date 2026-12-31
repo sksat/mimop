@@ -9,7 +9,10 @@ pub struct External {
     request: SpiTransfer,
     result: SpiResult,
     start: Tick,
-    period: u64,
+    clock: u64,
+    cycles: u64,
+    bits: u8,
+    pub(crate) drain: bool,
 }
 
 impl External {
@@ -20,9 +23,9 @@ impl External {
         bits: u8,
     ) -> Result<Box<Self>, InputError> {
         request.validate()?;
-        if bits > 16 {
+        if !(4..=32).contains(&bits) || bits > 16 && !request.words.len().is_multiple_of(2) {
             return Err(InputError::Unsupported(
-                "SPI host frames above 16 bits".into(),
+                "SPI frame width or incomplete wide frame".into(),
             ));
         }
         Ok(Box::new(Self {
@@ -32,27 +35,53 @@ impl External {
             },
             request,
             start: now,
-            period: hz.saturating_mul(bits.into()),
+            clock: hz,
+            cycles: 0,
+            bits,
+            drain: false,
         }))
     }
     pub fn due(&self) -> Option<Tick> {
-        let n = self.result.words.len();
-        (n < self.request.words.len()).then(|| {
-            Tick(
-                self.start.0.saturating_add(
-                    self.period
-                        .saturating_mul(n as u64 + 1)
-                        .div_ceil(u64::from(self.request.hz.max(1))),
-                ),
-            )
-        })
+        if self.result.words.len() >= self.request.words.len() {
+            return None;
+        }
+        let cycles = self.cycles.saturating_add(self.bits.into());
+        let ticks = cycles
+            .saturating_mul(self.clock)
+            .div_ceil(self.request.hz.max(1).into());
+        Some(Tick(self.start.0.saturating_add(ticks)))
     }
-    pub fn advance(&mut self, now: Tick, bits: u8, mut shift: impl FnMut(u32, u8) -> Option<u32>) {
+    pub(crate) fn valid(&self) -> bool {
+        self.request.validate().is_ok()
+            && self.request.bus == self.result.bus
+            && self.clock != 0
+            && (4..=32).contains(&self.bits)
+            && self.result.words.len() <= self.request.words.len()
+    }
+    pub(crate) fn advance(
+        &mut self,
+        now: Tick,
+        mut shift: impl FnMut(u32, u8, bool) -> (Option<u32>, u8),
+    ) {
         while self.due().is_some_and(|t| t <= now) {
-            let word = self.request.words[self.result.words.len()];
-            self.result
-                .words
-                .push(shift(word.into(), bits).map(|v| v as u16));
+            let rest = &self.request.words[self.result.words.len()..];
+            let wide = self.bits > 16;
+            let word = if wide {
+                let Some(&lo) = rest.get(1) else {
+                    self.result.words.push(None);
+                    break;
+                };
+                (u32::from(rest[0]) << 16) | u32::from(lo)
+            } else {
+                rest[0].into()
+            };
+            let (reply, bits) = shift(word, self.bits, std::mem::take(&mut self.drain));
+            if wide {
+                self.result.words.push(reply.map(|v| (v >> 16) as u16));
+            }
+            self.result.words.push(reply.map(|v| v as u16));
+            self.cycles = self.cycles.saturating_add(self.bits.into());
+            self.bits = bits;
         }
     }
     pub fn take(slot: &mut Option<Box<Self>>) -> Option<SpiResult> {
