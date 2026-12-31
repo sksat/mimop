@@ -158,10 +158,10 @@ fn restored_cr2_must_have_a_valid_frame_size() {
 }
 
 #[test]
-fn ti_mode_requires_halt_when_enabled() {
+fn ti_mode_enabled() {
     let mut spi = SpiV2::new(Caps::BASIC);
     spi.write(CR2, CR2_FRF, CR2_FRF, Tick(0));
     assert_eq!(spi.unsupported(), None);
     spi.write(CR1, MASTER, !0, Tick(0));
-    assert_eq!(spi.unsupported(), Some("SPI TI mode"));
+    assert_eq!(spi.unsupported(), None);
 }

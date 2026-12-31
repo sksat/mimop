@@ -1,11 +1,10 @@
-//! SPI master (RM0383 §20, RM0008 §25) and common frame scheduler.
-//! The SoC must sync at next_event and before every MMIO or clock change.
-//! Exchange occurs at the last tick. SPE clear and RCC gating let the active
-//! frame finish and hold queued data until re-enabled. CPOL/CPHA and NSS
-//! signalling are stored only. GPIO selection belongs to the SoC.
+//! Frame scheduler for RM0383 §20 and RM0008 §25.
+mod transfer;
 use crate::ip::merge;
 use mimop::time::Tick;
 use serde::{Deserialize, Serialize};
+pub use transfer::External;
+pub(crate) use transfer::crc;
 
 pub(crate) mod engine;
 
@@ -159,6 +158,10 @@ struct Frame {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Controller<I> {
     pub(crate) id: I,
+    pub external: Option<Box<External>>,
+    tx_crc: u32,
+    rx_crc: u32,
+    crc_left: u8,
     cr1: u32,
     cr2: u32,
     crcpr: u32,
@@ -180,6 +183,10 @@ impl<I: Generation> Controller<I> {
     pub(crate) fn init(id: I) -> Self {
         Self {
             id,
+            external: None,
+            tx_crc: 0,
+            rx_crc: 0,
+            crc_left: 0,
             cr1: 0,
             cr2: I::normalize_cr2(0),
             crcpr: 7,
@@ -218,7 +225,9 @@ impl<I: Generation> Controller<I> {
     fn status(&self) -> u32 {
         // A queued frame needs SPE, but an active frame drains even after an invalid
         // mid-frame disable (RM0383).
-        let busy = if self.active.is_some() || (self.cr1 & CR1_SPE != 0 && !self.tx.is_empty()) {
+        let busy = if self.active.is_some()
+            || (self.cr1 & (CR1_SPE | CR1_MSTR) == CR1_SPE | CR1_MSTR && !self.tx.is_empty())
+        {
             SR_BSY
         } else {
             0
@@ -228,7 +237,7 @@ impl<I: Generation> Controller<I> {
 
     /// An SR read can complete DR→SR overrun clearing or arm SR→CR1 mode-fault clearing.
     pub fn poll_status(&self) -> Option<u32> {
-        (!self.ovr_dr_read && self.errors & SR_MODF == 0 && !self.modf_sr_read)
+        (!self.ovr_dr_read && self.errors & (SR_MODF | SR_FRE) == 0 && !self.modf_sr_read)
             .then(|| self.status())
     }
 
@@ -250,16 +259,8 @@ impl<I: Generation> Controller<I> {
     pub fn unsupported(&self) -> Option<&'static str> {
         if self.i2scfgr & I2SCFGR_I2SMOD != 0 {
             Some("I2S")
-        } else if self.cr1 & CR1_SPE == 0 {
-            None
-        } else if self.cr1 & CR1_MSTR == 0 {
-            Some("SPI slave")
-        } else if self.cr1 & (CR1_RXONLY | CR1_BIDIMODE) != 0 {
-            Some("SPI half-duplex or receive-only")
-        } else if self.cr2 & CR2_FRF != 0 {
-            Some("SPI TI mode")
-        } else if self.cr1 & CR1_CRCEN != 0 {
-            Some("SPI CRC")
+        } else if self.cr1 & (CR1_SPE | CR1_CRCEN) == CR1_SPE | CR1_CRCEN && self.crcpr & 1 == 0 {
+            Some("SPI even CRC polynomial")
         } else {
             None
         }
@@ -276,7 +277,12 @@ impl<I: Generation> Controller<I> {
     }
 
     pub fn next_event(&self) -> Option<Tick> {
-        self.active.as_ref().map(|frame| frame.end)
+        let active = self.active.as_ref().map(|frame| frame.end);
+        if let Some(due) = self.external.as_ref().and_then(|e| e.due()) {
+            Some(active.map_or(due, |t| t.min(due)))
+        } else {
+            active
+        }
     }
 
     fn width(bits: u8) -> usize {
@@ -287,12 +293,101 @@ impl<I: Generation> Controller<I> {
         if I::FIFO { 4 } else { 2 }
     }
 
+    pub fn bits(&self) -> u8 {
+        I::bits(self.cr1, self.cr2)
+    }
+    fn receiving_only(&self) -> bool {
+        if self.cr1 & CR1_BIDIMODE != 0 {
+            self.cr1 & CR1_BIDIOE == 0
+        } else {
+            self.cr1 & CR1_RXONLY != 0
+        }
+    }
+    fn crc_width(&self) -> u8 {
+        if self.cr1 & CR1_DFF != 0 { 16 } else { 8 }
+    }
+    fn outgoing(&mut self, bits: u8) -> u16 {
+        if self.receiving_only() {
+            0
+        } else if self.crc_left != 0 {
+            (self.tx_crc >> self.crc_left.saturating_sub(bits)) as u16
+        } else {
+            self.tx.pop_word(Self::width(bits)) as u16
+        }
+    }
+    fn finish(&mut self, word: u16, response: u16, bits: u8) {
+        let receive = self.cr1 & (CR1_BIDIMODE | CR1_BIDIOE) != CR1_BIDIMODE | CR1_BIDIOE;
+        if self.cr1 & CR1_CRCEN != 0 {
+            if self.crc_left != 0 {
+                self.crc_left = self.crc_left.saturating_sub(bits);
+                if receive
+                    && engine::wire_order(self.rx_crc >> self.crc_left, bits, false)
+                        != u32::from(response)
+                {
+                    self.errors |= SR_CRCERR;
+                }
+            } else {
+                let width = self.crc_width();
+                let update = |state, data| {
+                    crc(
+                        state,
+                        self.crcpr,
+                        width,
+                        data,
+                        bits,
+                        self.cr1 & CR1_LSBFIRST != 0,
+                    )
+                };
+                if !self.receiving_only() {
+                    self.tx_crc = update(self.tx_crc, word.into());
+                }
+                if receive {
+                    self.rx_crc = update(self.rx_crc, response.into());
+                }
+                if self.cr1 & CR1_CRCNEXT != 0 && self.tx.is_empty() {
+                    self.cr1 &= !CR1_CRCNEXT;
+                    self.crc_left = width;
+                }
+            }
+        }
+        if receive {
+            let width = Self::width(bits);
+            if self.rx.len() + width > Self::capacity() {
+                self.errors |= SR_OVR;
+                self.ovr_dr_read = false;
+            } else {
+                self.rx.push_word(response.into(), width);
+            }
+        }
+    }
+
+    pub fn slave_frame(&mut self, wire: u32, bits: u8) -> Option<u32> {
+        if !self.clock_enabled
+            || self.cr1 & (CR1_MSTR | CR1_SPE) != CR1_SPE
+            || self.cr1 & (CR1_SSM | CR1_SSI) == CR1_SSM | CR1_SSI
+            || self.unsupported().is_some()
+        {
+            return None;
+        }
+        if bits != self.bits() {
+            if self.cr2 & CR2_FRF != 0 {
+                self.errors |= SR_FRE;
+            }
+            return None;
+        }
+        let lsb = self.cr1 & CR1_LSBFIRST != 0;
+        let drive = !self.receiving_only() && (!self.tx.is_empty() || self.crc_left != 0);
+        let word = self.outgoing(bits);
+        self.finish(word, engine::wire_order(wire, bits, lsb) as u16, bits);
+        drive.then(|| engine::wire_order(word.into(), bits, lsb))
+    }
+
     fn start(&mut self, now: Tick) {
         if self.active.is_some()
             || !self.clock_enabled
-            || self.cr1 & CR1_SPE == 0
+            || self.cr1 & (CR1_SPE | CR1_MSTR) != CR1_SPE | CR1_MSTR
             || self.unsupported().is_some()
-            || self.tx.is_empty()
+            || self.tx.is_empty() && self.crc_left == 0 && !self.receiving_only()
         {
             return;
         }
@@ -302,21 +397,22 @@ impl<I: Generation> Controller<I> {
         self.active = Some(Frame {
             end: Tick(now.0.saturating_add(duration)),
             bits,
-            word: self.tx.pop_word(Self::width(bits)) as u16,
+            word: self.outgoing(bits),
             lsb: self.cr1 & CR1_LSBFIRST != 0,
         });
     }
 
     pub fn sync(&mut self, now: Tick, peer: &mut impl SpiBus) {
-        while self.next_event().is_some_and(|end| end <= now) {
+        if let Some(mut external) = self.external.take() {
+            external.advance(now, self.bits(), |w, b| self.slave_frame(w, b));
+            self.external = Some(external);
+        }
+        while self.active.as_ref().is_some_and(|f| f.end <= now) {
             let frame = self.active.take().unwrap();
             let response = engine::exchange(peer, frame.word, frame.bits, frame.lsb);
-            let width = Self::width(frame.bits);
-            if self.rx.len() + width > Self::capacity() {
-                self.errors |= SR_OVR;
-                self.ovr_dr_read = false;
-            } else {
-                self.rx.push_word(u32::from(response), width);
+            self.finish(frame.word, response, frame.bits);
+            if frame.end.0 == u64::MAX {
+                break;
             }
             self.start(frame.end);
         }
@@ -332,6 +428,8 @@ impl<I: Generation> Controller<I> {
             CR1 => self.cr1,
             CR2 => self.cr2,
             CRCPR => self.crcpr,
+            TXCRCR => self.tx_crc,
+            RXCRCR => self.rx_crc,
             I2SCFGR => self.i2scfgr,
             I2SPR => self.i2spr,
             SR => {
@@ -340,7 +438,9 @@ impl<I: Generation> Controller<I> {
                     self.ovr_dr_read = false;
                 }
                 self.modf_sr_read = self.errors & SR_MODF != 0;
-                self.status()
+                let sr = self.status();
+                self.errors &= !SR_FRE;
+                sr
             }
             DR if lanes & HALFWORD_WRITABLE != 0 => {
                 self.ovr_dr_read = self.errors & SR_OVR != 0;
@@ -368,6 +468,11 @@ impl<I: Generation> Controller<I> {
         let update = |old| merge(old, value, lanes, mask);
         match offset {
             CR1 => {
+                if (self.cr1 ^ update(self.cr1)) & CR1_CRCEN != 0 {
+                    self.tx_crc = 0;
+                    self.rx_crc = 0;
+                    self.crc_left = 0;
+                }
                 self.cr1 = update(self.cr1);
                 if self.modf_sr_read {
                     self.errors &= !SR_MODF;
@@ -381,6 +486,7 @@ impl<I: Generation> Controller<I> {
                 }
             }
             CR2 => self.cr2 = I::normalize_cr2(update(self.cr2)),
+            SR => self.errors &= update(SR_CRCERR) | !SR_CRCERR,
             CRCPR => self.crcpr = update(self.crcpr),
             I2SCFGR => self.i2scfgr = update(self.i2scfgr),
             I2SPR => self.i2spr = update(self.i2spr),
@@ -414,7 +520,8 @@ impl<I: Generation> mimop::state::RestoreState for Controller<I> {
         ];
         if self.apb == 0
             || self.cr2 != I::normalize_cr2(self.cr2)
-            || self.errors & !(SR_MODF | SR_OVR) != 0
+            || self.errors & !(SR_MODF | SR_OVR | SR_CRCERR | SR_FRE) != 0
+            || self.crc_left > 16
             || regs
                 .iter()
                 .any(|&(offset, value)| value & !self.writable_mask(offset) != 0)
@@ -480,15 +587,15 @@ mod tests {
         check_state(
             Spi::new(),
             &[
-                1, 1, 196, 1, 0, 7, 0, 2, 96, 0, 0, 1, 1, 1, 116, 205, 215, 2, 8, 1, 2, 52, 18, 2,
-                86, 120,
+                1, 1, 0, 0, 0, 0, 196, 1, 0, 7, 0, 2, 96, 0, 0, 1, 1, 1, 116, 205, 215, 2, 8, 1, 2,
+                52, 18, 2, 86, 120,
             ],
         );
         check_state(
             SpiV2::new(SpiV2Capabilities::BASIC),
             &[
-                0, 196, 1, 128, 14, 7, 0, 0, 96, 0, 0, 1, 1, 1, 116, 205, 1, 8, 1, 3, 171, 52, 18,
-                2, 86, 120,
+                0, 0, 0, 0, 0, 196, 1, 128, 14, 7, 0, 0, 96, 0, 0, 1, 1, 1, 116, 205, 1, 8, 1, 3,
+                171, 52, 18, 2, 86, 120,
             ],
         );
     }

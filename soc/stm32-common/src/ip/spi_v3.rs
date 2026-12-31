@@ -1,9 +1,12 @@
-//! STM32H743 master SPI (RM0433, SPI chapter). Sync before MMIO, clock
+//! STM32H743 SPI (RM0433, SPI chapter). Sync before MMIO, clock
 //! changes and at next_event. Pin routing and hardware NSS belong to the SoC.
 //! Unlike V1/V2, clearing SPE aborts even the active frame and flushes both
 //! FIFOs. IFCR owns the latched status flags independently of that reset.
 pub use crate::ip::spi::SpiBus;
-use crate::ip::{merge, spi::engine};
+use crate::ip::{
+    merge,
+    spi::{External, crc, engine},
+};
 use mimop::{
     state::{RestoreState, StateError},
     time::Tick,
@@ -179,6 +182,10 @@ pub struct SpiV3<I = SpiV3Capabilities> {
     crc_poly: u32,
     tx_crc: u32,
     rx_crc: u32,
+    pub external: Option<Box<External>>,
+    last_rx: u32,
+    last_tx: u32,
+    crc_phase: bool,
     udrdr: u32,
     i2scfgr: u32,
     flags: u32,
@@ -206,6 +213,10 @@ impl<I: SpiV3Instance> SpiV3<I> {
             crc_poly: 0x107,
             tx_crc: 0,
             rx_crc: 0,
+            external: None,
+            last_rx: 0,
+            last_tx: 0,
+            crc_phase: false,
             udrdr: 0,
             i2scfgr: 0,
             flags: 0,
@@ -250,7 +261,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         }
     }
 
-    fn bits(&self) -> u8 {
+    pub fn bits(&self) -> u8 {
         (self.cfg1 & CFG1_DSIZE_MASK) as u8 + 1
     }
 
@@ -281,25 +292,16 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if self.cr1 & CR1_SPE == 0 {
             return None;
         }
-        if self.cfg2 & CFG2_MASTER == 0 {
-            return Some("SPI slave");
-        }
-        if self.cfg2 & CFG2_SSM == 0 {
-            if self.cfg2 & CFG2_SSOE == 0 {
-                return Some("SPI master with NSS input");
-            }
-            if self.cfg2 & CFG2_SSOM != 0 {
-                return Some("SPI SSOM NSS pulse");
-            }
-        }
-        match (self.cfg2 & CFG2_COMM_MASK) >> CFG2_COMM_SHIFT {
-            2 => return Some("SPI receive-only"),
-            3 => return Some("SPI half-duplex"),
-            _ => {}
-        }
-        if self.cfg1 & CFG1_CRCEN != 0 {
-            Some("SPI CRC")
-        } else if self.cfg2 & CFG2_SP_MASK != 0 {
+        if self.cfg1 & CFG1_CRCEN != 0
+            && (self.size() == 0
+                || self.size() == u16::MAX
+                || self.crc_size() > self.id.capabilities().max_bits
+                || !self.crc_size().is_multiple_of(self.bits())
+                || self.crc_poly & 1 == 0
+                || self.poly_width() == 0)
+        {
+            Some("SPI CRC configuration")
+        } else if self.cfg2 & CFG2_SP_MASK > 1 << 19 {
             Some("SPI TI mode")
         } else if self.cr2 & CR2_TSER_MASK != 0 {
             Some("SPI TSER reload")
@@ -349,7 +351,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
     }
 
     pub fn tx_dma_request(&self) -> bool {
-        self.cfg1 & CFG1_TXDMAEN != 0
+        self.transmit()
+            && self.cfg1 & CFG1_TXDMAEN != 0
             && self.status() & SR_TXP != 0
             && !self.filled()
             && (self.size() == 0 || self.flags & SR_EOT == 0)
@@ -429,6 +432,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         }
         if self.cr1 & CR1_SPE == 0 {
             self.cr1 &= !(CR1_CSTART | CR1_CSUSP);
+            self.crc_phase = false;
             self.active = None;
             self.gated_at = None;
             self.tx.clear();
@@ -439,6 +443,11 @@ impl<I: SpiV3Instance> SpiV3<I> {
         } else if !enabled || self.cr1 & CR1_CSTART != 0 && self.remaining == 0 && self.size() != 0
         {
             self.remaining = self.size();
+            if self.cfg1 & CFG1_CRCEN != 0 && self.poly_width() != 0 {
+                let ones = u32::MAX >> (32 - self.poly_width());
+                self.tx_crc = if self.cr1 & CR1_TCRCI != 0 { ones } else { 0 };
+                self.rx_crc = if self.cr1 & CR1_RCRCI != 0 { ones } else { 0 };
+            }
             if self.remaining != 0 {
                 self.tx.truncate(usize::from(self.remaining) * self.width());
             }
@@ -535,7 +544,12 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if !self.clock_enabled {
             return None;
         }
-        self.active.as_ref().map(|f| f.end)
+        let active = self.active.as_ref().map(|f| f.end);
+        if let Some(due) = self.external.as_ref().and_then(|e| e.due()) {
+            Some(active.map_or(due, |t| t.min(due)))
+        } else {
+            active
+        }
     }
 
     fn stop(&mut self, flag: u32) {
@@ -545,8 +559,89 @@ impl<I: SpiV3Instance> SpiV3<I> {
         self.rounding = 0;
     }
 
-    fn duplex(&self) -> bool {
-        self.cfg2 & CFG2_COMM_MASK == 0
+    fn comm(&self) -> u32 {
+        (self.cfg2 & CFG2_COMM_MASK) >> CFG2_COMM_SHIFT
+    }
+    fn receive(&self) -> bool {
+        match self.comm() {
+            1 => false,
+            3 => self.cr1 & CR1_HDDIR == 0,
+            _ => true,
+        }
+    }
+    fn transmit(&self) -> bool {
+        match self.comm() {
+            2 => false,
+            3 => self.cr1 & CR1_HDDIR != 0,
+            _ => true,
+        }
+    }
+    fn crc_size(&self) -> u8 {
+        ((self.cfg1 & CFG1_CRCSIZE_MASK) >> CFG1_CRCSIZE_SHIFT) as u8 + 1
+    }
+    fn poly_width(&self) -> u8 {
+        if self.cr1 & CR1_CRC33_17 != 0 {
+            self.id.capabilities().max_bits
+        } else {
+            31u8.saturating_sub(self.crc_poly.leading_zeros() as u8)
+        }
+    }
+    fn pattern(&self, value: u32) -> u32 {
+        let size = self.crc_size();
+        let width = self.poly_width();
+        (value >> width.saturating_sub(size)) << size.saturating_sub(width)
+    }
+    fn frame_bits(&self) -> u8 {
+        if self.crc_phase {
+            self.crc_size()
+        } else {
+            self.bits()
+        }
+    }
+    fn outgoing(&mut self) -> u32 {
+        if !self.transmit() {
+            return 0;
+        }
+        if self.crc_phase {
+            return self.pattern(self.tx_crc);
+        }
+        if self.tx.len() < self.width() {
+            self.flags |= SR_UDR;
+            return match (self.cfg1 & CFG1_UDRCFG_MASK) >> CFG1_UDRCFG_SHIFT {
+                1 => {
+                    if self.receive() {
+                        self.last_rx
+                    } else {
+                        0
+                    }
+                }
+                2 => self.last_tx,
+                _ => self.udrdr,
+            };
+        }
+        self.tx.pop_word(self.width())
+    }
+    pub fn slave_frame(&mut self, wire: u32, bits: u8) -> Option<u32> {
+        if self.cr1 & CR1_SPE == 0
+            || self.cfg2 & CFG2_MASTER != 0
+            || !self.clock_enabled
+            || self.unsupported().is_some()
+            || self.cfg2 & CFG2_SSM != 0
+                && (self.cr1 & CR1_SSI != 0) != (self.cfg2 & CFG2_SSIOP != 0)
+            || self.size() != 0 && self.remaining == 0 && !self.crc_phase
+        {
+            return None;
+        }
+        if self.frame_bits() != bits {
+            if self.cfg2 & CFG2_SP_MASK != 0 {
+                self.flags |= SR_TIFRE;
+            }
+            return None;
+        }
+        let word = self.outgoing();
+        let lsb = self.cfg2 & CFG2_LSBFRST != 0;
+        self.finish(word, engine::wire_order(wire, bits, lsb));
+        self.transmit().then(|| engine::wire_order(word, bits, lsb))
     }
 
     fn start(&mut self, now: Tick) {
@@ -557,15 +652,23 @@ impl<I: SpiV3Instance> SpiV3<I> {
             self.stop(SR_SUSP);
             return;
         }
-        if self.cr1 & CR1_CSTART == 0 || !self.clock_enabled || self.unsupported().is_some() {
+        if self.cfg2 & CFG2_MASTER == 0
+            || self.cr1 & CR1_CSTART == 0
+            || !self.clock_enabled
+            || self.unsupported().is_some()
+        {
             return;
         }
         let width = self.width();
-        if self.duplex() && self.cr1 & CR1_MASRX != 0 && self.rx.len() + width > self.capacity() {
+        if !self.crc_phase
+            && self.receive()
+            && self.cr1 & CR1_MASRX != 0
+            && self.rx.len() + width > self.capacity()
+        {
             self.stop(SR_SUSP);
             return;
         }
-        if self.tx.len() < width {
+        if !self.crc_phase && self.transmit() && self.tx.len() < width {
             return;
         }
         let br = self.cfg1 >> CFG1_MBR_SHIFT;
@@ -582,7 +685,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         let den = u128::from(self.den);
         let elapsed = u128::from(now.0.saturating_sub(self.end.unwrap_or(now).0)) * den;
         let credit = u128::from(self.rounding);
-        let delay = scaled(idle as u8) + scaled(self.bits());
+        let delay = scaled(idle as u8) + scaled(self.frame_bits());
         // A burst can complete several frames on the same CPU tick.
         // Keep unused rounding credit even when it covers the entire frame.
         let ticks = if elapsed == 0 && credit >= delay {
@@ -592,7 +695,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             let duration = if elapsed == 0 {
                 delay - credit
             } else {
-                scaled(self.bits()) + scaled(idle as u8).saturating_sub(elapsed + credit)
+                scaled(self.frame_bits()) + scaled(idle as u8).saturating_sub(elapsed + credit)
             };
             let ticks = duration.div_ceil(den);
             self.rounding = (ticks * den - duration) as u64;
@@ -605,16 +708,62 @@ impl<I: SpiV3Instance> SpiV3<I> {
         self.end = Some(end);
         self.active = Some(Frame {
             end,
-            word: self.tx.pop_word(width),
+            word: self.outgoing(),
         });
     }
 
     pub fn sync(&mut self, now: Tick, peer: &mut impl SpiBus) {
-        while self.next_event().is_some_and(|end| end <= now) {
+        if let Some(mut external) = self.external.take() {
+            external.advance(now, self.bits(), |w, b| self.slave_frame(w, b));
+            self.external = Some(external);
+        }
+        while self.clock_enabled && self.active.as_ref().is_some_and(|f| f.end <= now) {
             let frame = self.active.take().unwrap();
-            let reply =
-                engine::exchange_word(peer, frame.word, self.bits(), self.cfg2 & CFG2_LSBFRST != 0);
-            if self.duplex() {
+            let reply = engine::exchange_word(
+                peer,
+                frame.word,
+                self.frame_bits(),
+                self.cfg2 & CFG2_LSBFRST != 0,
+            );
+            self.finish(frame.word, reply);
+            if frame.end.0 == u64::MAX {
+                break;
+            }
+            self.start(frame.end);
+        }
+    }
+
+    fn finish(&mut self, word: u32, reply: u32) {
+        if self.crc_phase {
+            if self.receive() && reply != self.pattern(self.rx_crc) {
+                self.flags |= SR_CRCE;
+            }
+            self.crc_phase = false;
+        } else {
+            if self.cfg2 & CFG2_MASTER == 0 {
+                self.last_rx = reply;
+                self.last_tx = word;
+            }
+            if self.cfg1 & CFG1_CRCEN != 0 {
+                let (width, bits) = (self.poly_width(), self.bits());
+                let update = |state, data| {
+                    crc(
+                        state,
+                        self.crc_poly,
+                        width,
+                        data,
+                        bits,
+                        self.cfg2 & CFG2_LSBFRST != 0,
+                    )
+                };
+                if self.transmit() {
+                    self.tx_crc = update(self.tx_crc, word);
+                }
+                if self.receive() {
+                    self.rx_crc = update(self.rx_crc, reply);
+                }
+            }
+            if self.receive() {
                 let width = self.width();
                 if self.rx.len() + width > self.capacity() {
                     self.flags |= SR_OVR
@@ -622,20 +771,22 @@ impl<I: SpiV3Instance> SpiV3<I> {
                     self.rx.push_word(reply, width);
                 }
             }
-            if self.remaining != 0 {
-                self.remaining -= 1;
-                if self.remaining == 0 {
-                    // A pending suspend and the final wire completion
-                    // share a boundary. Both events remain visible to IFCR.
-                    if self.cr1 & CR1_CSUSP != 0 {
-                        self.flags |= SR_SUSP;
-                    }
-                    self.stop(SR_EOT);
-                    break;
-                }
+            if self.remaining == 0 {
+                return;
             }
-            self.start(frame.end);
+            self.remaining -= 1;
+            if self.remaining != 0 {
+                return;
+            }
+            if self.cfg1 & CFG1_CRCEN != 0 {
+                self.crc_phase = true;
+                return;
+            }
         }
+        if self.cr1 & CR1_CSUSP != 0 {
+            self.flags |= SR_SUSP;
+        }
+        self.stop(SR_EOT);
     }
 }
 
@@ -654,7 +805,9 @@ impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
             || self.end.is_none() && self.rounding != 0
             || self.gated_at.is_some() != (!self.clock_enabled && self.active.is_some())
             || regs.iter().any(|&(r, v)| v & !self.writable_mask(r) != 0)
-            || self.flags & !(SR_EOT | SR_TXTF | SR_OVR | SR_MODF | SR_SUSP) != 0
+            || self.flags
+                & !(SR_EOT | SR_TXTF | SR_OVR | SR_MODF | SR_SUSP | SR_CRCE | SR_UDR | SR_TIFRE)
+                != 0
             || self.tx.len() > self.capacity()
             || self.rx.len() > self.capacity()
             || self.remaining > self.size()
@@ -669,7 +822,7 @@ impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
                 self.end != Some(f.end)
                     || self.cr1 & CR1_CSTART == 0
                     || self.unsupported().is_some()
-                    || self.size() != 0 && self.remaining == 0
+                    || self.size() != 0 && self.remaining == 0 && !self.crc_phase
             })
         {
             return Err(StateError::InvalidState("SPI v3 state".into()));

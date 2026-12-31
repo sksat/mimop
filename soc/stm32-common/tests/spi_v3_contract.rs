@@ -373,10 +373,6 @@ fn unsupported_modes_and_limits() {
         (CFG1, 2, "DSIZE"),
         (CFG1, 7 | (8 << 5), "FTHLV"),
         (CFG1, 7 | CFG1_CRCEN, "CRC"),
-        (CFG2, 0, "slave"),
-        (CFG2, CFG2_MASTER | CFG2_SSM | (2 << 17), "receive"),
-        (CFG2, CFG2_MASTER | CFG2_SSM | (3 << 17), "half"),
-        (CFG2, CFG2_MASTER | CFG2_SSM | (1 << 19), "TI"),
         (CR2, 65536, "TSER"),
     ] {
         let mut s = SpiV3::new(Caps::BASIC);
@@ -520,8 +516,8 @@ fn software_nss_faults_only_at_active_level() {
 #[test]
 fn master_nss_modes_require_enabled_hardware_nss() {
     for (mode, reason) in [
-        (0, Some("SPI master with NSS input")),
-        (CFG2_SSOE | CFG2_SSOM, Some("SPI SSOM NSS pulse")),
+        (0, None),
+        (CFG2_SSOE | CFG2_SSOM, None),
         (CFG2_SSM | CFG2_SSOE | CFG2_SSOM, None),
         (CFG2_SSOE, None),
     ] {
@@ -536,13 +532,18 @@ fn master_nss_modes_require_enabled_hardware_nss() {
 // RM0433 §50.5 and SPI_CFG1. UDRCFG selects the source of the missing frame.
 #[test]
 fn underrun_patterns() {
- for (mode,expected) in [(0,0x42),(1,0x12),(2,0x34)] {
- let mut s=SpiV3::new(Caps::FULL);
- for (r,v) in [(CFG1,7|(mode<<9)),(UDRDR,0x42),(CR1,CR1_SPE),(TXDR,0x34)] {
- s.write(r,v,if r==TXDR {255} else {!0},Tick(0));
- }
- assert_eq!(s.slave_frame(0x12,8),Some(0x34));
- assert_eq!(s.slave_frame(0x13,8),Some(expected));
- assert_ne!(sr(&s)&SR_UDR,0);
- }
+    for (mode, expected) in [(0, 0x42), (1, 0x12), (2, 0x34)] {
+        let mut s = SpiV3::new(Caps::FULL);
+        for (r, v) in [
+            (CFG1, 7 | (mode << 9)),
+            (UDRDR, 0x42),
+            (CR1, CR1_SPE),
+            (TXDR, 0x34),
+        ] {
+            s.write(r, v, if r == TXDR { 255 } else { !0 }, Tick(0));
+        }
+        assert_eq!(s.slave_frame(0x12, 8), Some(0x34));
+        assert_eq!(s.slave_frame(0x13, 8), Some(expected));
+        assert_ne!(sr(&s) & SR_UDR, 0);
+    }
 }

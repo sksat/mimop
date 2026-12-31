@@ -138,7 +138,7 @@ pub fn unsupported_modes<I: Generation>(mut spi: Controller<I>) {
         MASTER | CR1_CRCEN,
     ] {
         spi.write(CR1, cr, !0, now);
-        assert!(spi.unsupported().is_some());
+        assert!(spi.unsupported().is_none());
     }
     spi.write(CR1, CR1_CRCEN, !0, now);
     assert!(spi.unsupported().is_none());
