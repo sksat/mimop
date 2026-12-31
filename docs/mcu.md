@@ -163,7 +163,7 @@ an edge or level interrupt that depends on it halts, or prints a warning with
 | I2C SMBus, PMBus, hardware bus clear | · | · |
 
 RTS and CTS are active low. The terminal paces input against the RX watermark
-when RTSEN is set. See [RP serial wiring](connecting.md#rp-serial-wiring) for
+when RTSEN is set. See [RP and STM32 serial wiring](connecting.md#rp-and-stm32-serial-wiring) for
 connections between ports and external SPI masters. Motorola SPI is timed by
 frame, so a VCD does not show individual Motorola bits. Microwire and slave
 internal loopback are unsupported.
@@ -317,9 +317,9 @@ reports a broken operating condition.
 | UART LIN, IrDA, smartcard | 🟡 | ❌ | ❌ | 🟡 | 🟡 |
 | UART RS-485 driver enable, auto baud rate | 🟡 | · | · | 🟡 | 🟡 |
 | **SPI**: master, DMA, interrupts | ✅ | ✅ | ✅ | ✅ | ✅ |
-| SPI slave | ❌ | ❌ | ❌ | ❌ | ❌ |
-| SPI half-duplex, receive-only | ❌ | ❌ | ❌ | ❌ | ❌ |
-| SPI hardware CRC | ❌ | ❌ | ❌ | ❌ | ❌ |
+| SPI slave | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
+| SPI half-duplex, receive-only | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
+| SPI hardware CRC | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | I2S | ❌ | · | ❌ | · | ❌ |
 | **I2C**: 7-bit master, DMA, interrupts | ✅ | ✅ | ✅ | ✅ | ✅ |
 | I2C slave, 10-bit addresses | ❌ | ❌ | ❌ | ❌ | ❌ |
@@ -330,6 +330,14 @@ reports a broken operating condition.
 | USB host | · | · | ❌ | ❌ | ❌ |
 | CAN | · | ❌ | · / ❌ | ❌ | ❌ |
 | Ethernet | · | · | · | · | ✅ |
+
+[STM32 SPI wiring](connecting.md#rp-and-stm32-serial-wiring) supports an
+external master and one pair of controllers per chip. SPI operates at frame
+boundaries. Receive-only masters generate clocks without writes to the data
+register. CRC uses CRCNEXT or the DMA count on F1/F4/G0/L4 and TSIZE on H7.
+The model does not reproduce individual clock edges, asynchronous NSS
+changes within a frame or the H7 underrun detection point. Host input is
+limited to 16-bit words. TSER reload on H7 remains unsupported.
 
 The F103, F411 and F446 ignore the UART modes marked ❌. USART3 and USART4 of
 the G071 are not emulated.

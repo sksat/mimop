@@ -11,6 +11,11 @@ All crates in the workspace share one version and are released together.
 
 ## [Unreleased]
 
+- STM32F103: SPI slave transfers, half-duplex, receive-only clocks and CRC. Saved states changed.
+- STM32F411 and F446: SPI slave transfers, half-duplex, receive-only clocks and CRC. Saved states changed.
+- STM32G071: SPI slave transfers, half-duplex, receive-only clocks and CRC. Saved states changed.
+- STM32L476: SPI slave transfers, half-duplex, receive-only clocks and CRC. Saved states changed.
+- STM32H743 and H753: SPI slave transfers, underrun patterns, simplex and half-duplex modes and CRC. Saved states changed.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
   sources, and asynchronous Timer2 with `--timer2-clock`. Saved states of the UNO have a
   new format.
