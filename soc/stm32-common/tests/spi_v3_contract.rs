@@ -532,3 +532,17 @@ fn master_nss_modes_require_enabled_hardware_nss() {
         assert_eq!(s.unsupported(), reason);
     }
 }
+
+// RM0433 §50.5 and SPI_CFG1. UDRCFG selects the source of the missing frame.
+#[test]
+fn underrun_patterns() {
+ for (mode,expected) in [(0,0x42),(1,0x12),(2,0x34)] {
+ let mut s=SpiV3::new(Caps::FULL);
+ for (r,v) in [(CFG1,7|(mode<<9)),(UDRDR,0x42),(CR1,CR1_SPE),(TXDR,0x34)] {
+ s.write(r,v,if r==TXDR {255} else {!0},Tick(0));
+ }
+ assert_eq!(s.slave_frame(0x12,8),Some(0x34));
+ assert_eq!(s.slave_frame(0x13,8),Some(expected));
+ assert_ne!(sr(&s)&SR_UDR,0);
+ }
+}

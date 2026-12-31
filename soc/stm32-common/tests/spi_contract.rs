@@ -109,3 +109,39 @@ fn ti_mode_requires_halt_when_enabled() {
     spi.write(CR1, MASTER, !0, Tick(0));
     assert_eq!(spi.unsupported(), Some("SPI TI mode"));
 }
+
+// RM0383 §20.3, RM0008 §25.3. A selected slave shifts only on external clocks.
+#[test]
+fn slave_selection_and_receive_clock() {
+ let mut s=Spi::new();
+ let t=Tick(0);
+ s.write(CR1,CR1_SPE|CR1_SSM|CR1_SSI,!0,t);
+ s.write(DR,0x34,!0,t);
+ assert_eq!(s.slave_frame(0x56,8),None);
+ s.write(CR1,CR1_SPE|CR1_SSM,!0,t);
+ assert_eq!(s.slave_frame(0x56,8),Some(0x34));
+ assert_eq!(s.read(DR,t),0x56);
+ s.reset();
+ s.write(CR1,spi_common::MASTER|CR1_RXONLY,!0,t);
+ assert_eq!(s.next_event(),Some(Tick(16)));
+ s.sync(Tick(16), &mut spi_common::loopback());
+ assert_ne!(s.read(SR,t)&SR_RXNE,0);
+ assert_eq!(s.next_event(),Some(Tick(32)));
+}
+
+// RM0383 §20.3.9. CRC-8 polynomial x^8 + x^2 + x + 1.
+#[test]
+fn crcnext_after_dr() {
+ let mut s=Spi::new();
+ let t=Tick(0);
+ s.write(CR1,spi_common::MASTER|CR1_CRCEN,!0,t);
+ s.write(DR,1,!0,t);
+ s.write(CR1,CR1_CRCNEXT,CR1_CRCNEXT,t);
+ let mut port=spi_common::loopback();
+ s.sync(Tick(16),&mut port);
+ assert_eq!(s.read(DR,t),1);
+ assert_eq!(s.read(TXCRCR,t),7);
+ s.sync(Tick(32),&mut port);
+ assert_eq!(s.read(DR,t),7);
+ assert_eq!(s.read(SR,t)&SR_CRCERR,0);
+}
