@@ -464,3 +464,26 @@ fn ten_bit_write_stretches_then_stops() {
     s.write(CR1, CR1_PE, !0, Tick(100));
     assert!(!s.ev_irq_line());
 }
+
+// RM0383 §18.3.2 and I2C_SR1. Overrun drops the incoming byte.
+#[test]
+fn general_call_overrun_and_smbus_headers() {
+    use mimop_stm32_common::ip::i2c::I2cBus;
+    let mut s = I2c::new(true);
+    s.write(
+        CR1,
+        CR1_PE | CR1_ACK | CR1_ENGC | CR1_NOSTRETCH | CR1_SMBUS | CR1_ENARP | CR1_SMBTYPE,
+        !0,
+        Tick(0),
+    );
+    for (a, flag) in [(8, SR2_SMBHOST), (0x61, SR2_SMBDEFAULT), (0, SR2_GENCALL)] {
+        s.start();
+        assert!(s.address(a, false));
+        assert_ne!(s.read(SR1, Tick(0)) & SR1_ADDR, 0);
+        assert_eq!(s.read(SR2, Tick(0)), flag | SR2_BUSY);
+    }
+    assert!(I2cBus::write(&mut s, 3));
+    assert!(I2cBus::write(&mut s, 7));
+    assert_ne!(s.read(SR1, Tick(0)) & SR1_OVR, 0);
+    assert_eq!(s.read(DR, Tick(0)), 3);
+}

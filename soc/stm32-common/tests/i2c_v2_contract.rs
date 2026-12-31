@@ -565,3 +565,40 @@ fn arbitration_follows_sda() {
         assert_eq!(ips[1 - loser].isr() & ISR_ARLO, 0);
     }
 }
+
+// RM0444 §32.4.8. A nonzero OA2MSK excludes both reserved ranges.
+#[test]
+fn mask_excludes_reserved_and_bad_pec_is_nacked() {
+    use mimop_stm32_common::ip::i2c::I2cBus;
+    let mut s = I2cV2::new();
+    s.write(OAR2, 0x8700, !0, Tick(0));
+    s.write(CR1, CR1_PE | CR1_SBC | CR1_PECEN | CR1_ERRIE, !0, Tick(0));
+    for a in [1, 7, 120, 127] {
+        s.start();
+        assert!(!s.address(a, false));
+        s.stop()
+    }
+    s.start();
+    assert!(s.address(0x61, false));
+    s.write(CR2, CR2_PECBYTE | (2 * ONE_BYTE), !0, Tick(0));
+    s.write(ICR, ICR_ADDRCF, !0, Tick(0));
+    assert!(I2cBus::write(&mut s, 42));
+    s.read(RXDR, Tick(0));
+    assert!(!I2cBus::write(&mut s, 0));
+    assert_ne!(s.isr() & ISR_PECERR, 0);
+    assert!(s.er_irq_line());
+}
+
+// RM0351 §39.4.9. The controller retries an unacknowledged ten-bit header.
+#[test]
+fn ten_bit_retry_can_be_cancelled() {
+    let mut m = I2cV2::new();
+    let mut port = I2cPort::default();
+    m.write(CR1, CR1_PE, !0, Tick(0));
+    m.write(CR2, CR2_ADD10 | CR2_START | 0x155, !0, Tick(0));
+    m.sync(Tick(40), &mut port);
+    assert_ne!(m.isr() & ISR_BUSY, 0);
+    m.write(ICR, ICR_ADDRCF, !0, Tick(40));
+    m.sync(Tick(64), &mut port);
+    assert_eq!(m.isr() & ISR_BUSY, 0);
+}

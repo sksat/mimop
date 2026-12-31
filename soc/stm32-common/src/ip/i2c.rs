@@ -595,9 +595,13 @@ impl I2cBus for I2c {
         let ten = self.oar1 & 0x8000 != 0;
         let flag = match a {
             0 if !r && self.cr1 & CR1_ENGC != 0 => SR2_GENCALL,
-            8 if self.cr1 & 0x1a == 0x1a => SR2_SMBHOST,
-            0x61 if self.cr1 & 0x12 == 0x12 => SR2_SMBDEFAULT,
-            12 if r && self.cr1 & (CR1_SMBUS | CR1_ALERT) == CR1_SMBUS | CR1_ALERT => {
+            8 if self.cr1 & (CR1_SMBUS | CR1_ENARP | CR1_SMBTYPE)
+                == CR1_SMBUS | CR1_ENARP | CR1_SMBTYPE =>
+            {
+                SR2_SMBHOST
+            }
+            0x61 if self.cr1 & (CR1_SMBUS | CR1_ENARP) == CR1_SMBUS | CR1_ENARP => SR2_SMBDEFAULT,
+            12 if r && self.drives_smba() => {
                 self.sr1 |= SR1_SMBALERT;
                 0
             }

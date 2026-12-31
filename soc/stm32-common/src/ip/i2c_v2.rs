@@ -325,6 +325,12 @@ impl I2cV2 {
                 Address(address) => {
                     self.feed(address);
                     if !peer.address(address >> 1, address & 1 != 0) {
+                        if self.cr2 & CR2_ADD10 != 0 && address & 1 == 0 && self.cr2 & CR2_STOP == 0
+                        {
+                            self.phase = Some(Start);
+                            self.schedule(at);
+                            continue;
+                        }
                         self.cr2 &= !CR2_START;
                         self.nack()
                     } else if self.cr2 & CR2_ADD10 != 0 && address & 1 == 0 {
@@ -493,6 +499,14 @@ impl I2cV2 {
             ICR => {
                 self.isr &= !update(0);
                 if update(0) & ICR_ADDRCF != 0 {
+                    if self.cr2 & (CR2_START | CR2_ADD10) == CR2_START | CR2_ADD10
+                        && self.isr & ISR_BUSY != 0
+                    {
+                        self.cr2 &= !CR2_START;
+                        self.line.low = false;
+                        self.due = None;
+                        self.nack();
+                    }
                     self.request_tx()
                 }
             }
@@ -566,6 +580,7 @@ impl I2cV2 {
     fn request_tx(&mut self) {
         if self.line.selected
             && self.isr & (ISR_DIR | ISR_TXE | ISR_ADDR | ISR_TCR) == ISR_DIR | ISR_TXE
+            && (self.cr1 & CR1_SBC == 0 || self.remaining != 0)
             && !self.pec_due()
         {
             self.isr |= ISR_TXIS
@@ -573,6 +588,8 @@ impl I2cV2 {
     }
     fn matched(&mut self, a: u8, r: bool) {
         self.line.selected = true;
+        self.line.pending_ack = false;
+        self.line.held = false;
         self.isr = (self.isr & !(ISR_DIR | ISR_ADDCODE | ISR_TXIS | ISR_TCR))
             | ISR_ADDR
             | ISR_BUSY
@@ -681,7 +698,9 @@ impl I2cBus for I2cV2 {
             12 if self.drives_smba() => true,
             _ => {
                 self.oar1 & 0x8400 == 0x8000 && self.oar1 & 0xfe == byte
-                    || self.oar2 & 0x8000 != 0 && (self.oar2 ^ byte) & mask == 0
+                    || self.oar2 & 0x8000 != 0
+                        && (mask == 0xfe || (8..120).contains(&a))
+                        && (self.oar2 ^ byte) & mask == 0
             }
         } {
             return false;
@@ -740,6 +759,12 @@ impl I2cBus for I2cV2 {
     fn read(&mut self) -> u8 {
         if !self.line.selected {
             return 255;
+        }
+        if self.cr1 & CR1_SBC != 0 && self.remaining == 0 {
+            return 255;
+        }
+        if self.cr1 & CR1_NOSTRETCH != 0 && self.isr & ISR_STOPF != 0 {
+            self.isr |= ISR_OVR
         }
         let byte = if self.pec_due() {
             self.line.pec
