@@ -199,8 +199,8 @@ fn check_registers(doc: &roxmltree::Document<'_>, block: &str, base: u32, layout
             reset_bus.usart(id).writable_mask(off)
         } else if block.starts_with("GPIO") && matches!(name, "BSRR" | "BRR" | "LCKR") {
             GpioPort::writable_mask(off)
-        } else if block == "RCC" && matches!(off, CR | CSR | CICR) {
-            // All-ones range encodings are illegal and CICR is write-only.
+        } else if block == "RCC" && matches!(off, CR | CSR | CICR | BDCR) {
+            // All ones would request backup reset or an illegal range. CICR is write-only.
             mimop_stm32l476::rcc::writable(off)
         } else {
             let mut b = reset_bus.clone();
