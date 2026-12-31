@@ -145,3 +145,19 @@ fn crcnext_after_dr() {
     assert_eq!(s.read(DR, t), 7);
     assert_eq!(s.read(SR, t) & SR_CRCERR, 0);
 }
+
+// RM0383 §20.3.10. An external select faults a master only with NSS as input.
+#[test]
+fn hardware_select_fault_and_ti_sync() {
+    let mut s = Spi::new();
+    let t = Tick(0);
+    s.write(CR1, CR1_SPE | CR1_MSTR, !0, t);
+    s.slave_frame(0, 8);
+    assert_ne!(s.read(SR, t) & SR_MODF, 0);
+    s.write(CR2, CR2_FRF | CR2_ERRIE, !0, t);
+    s.write(CR1, CR1_SPE | CR1_SSI | CR1_SSM, !0, t);
+    s.slave_frame(0, 4);
+    assert!(s.irq_line());
+    assert_ne!(s.read(SR, t) & SR_FRE, 0);
+    assert!(!s.irq_line());
+}

@@ -114,7 +114,7 @@ impl SerialBuses {
                 if let Some((master, slave, j)) =
                     self.wire.as_ref().and_then(|w| w.pair(&mut self.spi, i))
                 {
-                    master.sync(now, slave);
+                    master.sync_wired(now, slave);
                     self.dirty |= 1 << j;
                 } else {
                     self.spi[i].sync(now, &mut self.spi_ports[i]);

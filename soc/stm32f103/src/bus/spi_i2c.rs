@@ -397,7 +397,7 @@ impl Stm32f103Bus {
                     .as_ref()
                     .and_then(|w| w.pair(&mut self.devices.spi, n))
                 {
-                    master.sync(self.now, slave);
+                    master.sync_wired(self.now, slave);
                     self.devices.irq_dirty |= 1 << j;
                 } else {
                     self.devices.spi[n].sync(self.now, &mut self.devices.spi_ports[n]);

@@ -291,7 +291,7 @@ impl Stm32l476Bus {
             .as_ref()
             .and_then(|w| w.pair(&mut self.links.spi, i))
         {
-            master.sync(now, slave);
+            master.sync_wired(now, slave);
             self.dirty.links |= 1 << j;
         } else {
             self.links.spi[i].sync(now, &mut self.links.spi_ports[i]);

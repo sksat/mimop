@@ -547,3 +547,20 @@ fn underrun_patterns() {
         assert_ne!(sr(&s) & SR_UDR, 0);
     }
 }
+
+// RM0433 §50.5. CRC occupies wire time after TSIZE, without a FIFO entry.
+#[test]
+fn crc_phase_delays_eot() {
+    let mut s = setup(Caps::FULL, 7 | CFG1_CRCEN | (7 << 16), CFG2_SSM, 1);
+    let mut p = Trace::default();
+    s.write(TXDR, 1, 255, Tick(0));
+    s.write(CR1, GO, !0, Tick(0));
+    s.sync(Tick(16), &mut p);
+    assert_eq!(sr(&s) & SR_EOT, 0);
+    assert_eq!(s.next_event(), Some(Tick(32)));
+    s.validate_restored().unwrap();
+    s.sync(Tick(32), &mut p);
+    assert_eq!(p.0, [(1, 8), (7, 8)]);
+    assert_eq!(sr(&s) & (SR_CRCE | SR_EOT), SR_EOT);
+    assert_eq!(s.read(RXDR, Tick(32)), 1);
+}

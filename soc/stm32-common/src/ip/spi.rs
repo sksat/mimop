@@ -59,8 +59,16 @@ pub mod bit {
     pub const I2SPR_WRITABLE: u32 = 0x3ff;
 }
 use bit::*;
+pub(crate) struct Disconnected;
+impl SpiBus for Disconnected {
+    fn exchange(&mut self, _: u16, _: u8) -> u16 {
+        0
+    }
+}
 /// A frame in MSB-first wire order, independent of the controller bit order.
 pub trait SpiBus {
+    fn pulse(&mut self) {}
+
     fn exchange(&mut self, mosi: u16, bits: u8) -> u16;
     fn exchange_wide(&mut self, wire: u32, bits: u8) -> u32 {
         let high = u32::from(self.exchange((wire >> 16) as u16, bits - 16)) << 16;
@@ -69,6 +77,16 @@ pub trait SpiBus {
 }
 
 impl SpiBus for mimop::components::spi_target::SpiPort {
+    fn pulse(&mut self) {
+        for i in 0..self.components().len() {
+            if self.components()[i].selected {
+                let target = self.component_mut(i).unwrap();
+                target.select(false);
+                target.select(true);
+            }
+        }
+    }
+
     fn exchange(&mut self, mosi: u16, bits: u8) -> u16 {
         self.exchange(mosi, bits)
     }
@@ -77,6 +95,9 @@ impl SpiBus for mimop::components::spi_target::SpiPort {
 /// Differences in register layout and buffer occupancy between SPI generations.
 pub trait Generation: Copy {
     const FIFO: bool;
+    fn pulse(_: u32, _: u32) -> bool {
+        false
+    }
     fn normalize_cr2(value: u32) -> u32 {
         value
     }
@@ -237,7 +258,11 @@ impl<I: Generation> Controller<I> {
     fn status(&self) -> u32 {
         // A queued frame needs SPE, but an active frame drains even after an invalid
         // mid-frame disable (RM0383).
-        let busy = if self.active.is_some()
+        let busy = if !I::FIFO
+            && self.cr1 & (CR1_MSTR | CR1_BIDIMODE | CR1_BIDIOE) == CR1_MSTR | CR1_BIDIMODE
+        {
+            0
+        } else if self.active.is_some()
             || (self.cr1 & (CR1_SPE | CR1_MSTR) == CR1_SPE | CR1_MSTR && !self.tx.is_empty())
         {
             SR_BSY
@@ -390,9 +415,18 @@ impl<I: Generation> Controller<I> {
     }
 
     pub fn slave_frame(&mut self, wire: u32, bits: u8) -> Option<u32> {
+        if self.clock_enabled
+            && self.cr2 & (CR2_SSOE | CR2_FRF) == 0
+            && self.cr1 & (CR1_MSTR | CR1_SPE | CR1_SSM) == CR1_MSTR | CR1_SPE
+        {
+            self.errors |= SR_MODF;
+            self.cr1 &= !(CR1_SPE | CR1_MSTR);
+            self.active = None;
+            return None;
+        }
         if !self.clock_enabled
             || self.cr1 & (CR1_MSTR | CR1_SPE) != CR1_SPE
-            || self.cr1 & (CR1_SSM | CR1_SSI) == CR1_SSM | CR1_SSI
+            || self.cr2 & CR2_FRF == 0 && self.cr1 & (CR1_SSM | CR1_SSI) == CR1_SSM | CR1_SSI
             || self.unsupported().is_some()
         {
             return None;
@@ -430,6 +464,22 @@ impl<I: Generation> Controller<I> {
         });
     }
 
+    pub fn sync_wired(&mut self, now: Tick, slave: &mut Self) {
+        let ti = self.cr2 & CR2_FRF != 0;
+        let peer_ti = slave.cr2 & CR2_FRF != 0;
+        let selected =
+            slave.cr1 & CR1_SSM != 0 || self.cr2 & CR2_SSOE != 0 && self.cr1 & CR1_SSM == 0;
+        if ti && peer_ti
+            || !ti && !peer_ti && selected && (self.cr1 ^ slave.cr1) & (CR1_CPOL | CR1_CPHA) == 0
+        {
+            self.sync(now, slave);
+        } else {
+            if peer_ti && self.active.as_ref().is_some_and(|f| f.end <= now) {
+                slave.errors |= SR_FRE;
+            }
+            self.sync(now, &mut Disconnected);
+        }
+    }
     pub fn sync(&mut self, now: Tick, peer: &mut impl SpiBus) {
         if let Some(mut external) = self.external.take() {
             external.advance(now, self.bits(), |w, b| self.slave_frame(w, b));
@@ -439,6 +489,9 @@ impl<I: Generation> Controller<I> {
             let frame = self.active.take().unwrap();
             let response = engine::exchange(peer, frame.word, frame.bits, frame.lsb);
             self.finish(frame.word, response, frame.bits);
+            if self.cr2 & CR2_FRF != 0 || I::pulse(self.cr1, self.cr2) {
+                peer.pulse();
+            }
             if frame.end.0 == u64::MAX {
                 break;
             }
@@ -506,8 +559,9 @@ impl<I: Generation> Controller<I> {
                     self.errors &= !SR_MODF;
                     self.modf_sr_read = false;
                 }
-                if self.cr1 & (CR1_SSM | CR1_SSI | CR1_MSTR | CR1_SPE)
-                    == (CR1_SSM | CR1_MSTR | CR1_SPE)
+                if self.cr2 & CR2_FRF == 0
+                    && self.cr1 & (CR1_SSM | CR1_SSI | CR1_MSTR | CR1_SPE)
+                        == (CR1_SSM | CR1_MSTR | CR1_SPE)
                 {
                     self.errors |= SR_MODF;
                     self.cr1 &= !(CR1_MSTR | CR1_SPE);

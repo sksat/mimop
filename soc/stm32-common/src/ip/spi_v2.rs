@@ -64,6 +64,9 @@ impl<I: SpiV2Instance> SpiV2<I> {
 
 impl<I: SpiV2Instance> Generation for V2<I> {
     const FIFO: bool = true;
+    fn pulse(cr1: u32, cr2: u32) -> bool {
+        cr1 & (CR1_CPHA | CR1_SSM) == 0 && cr2 & (CR2_SSOE | CR2_NSSP) == CR2_SSOE | CR2_NSSP
+    }
     fn cr2_mask(self) -> u32 {
         CR2_WRITABLE
     }

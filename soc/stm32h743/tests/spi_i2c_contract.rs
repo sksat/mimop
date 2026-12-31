@@ -288,11 +288,14 @@ fn cs_and_devices_survive_restore_and_reset() {
 #[test]
 fn unsupported_modes_halt() {
     for (addr, value, reason) in [
-        (SpiId::Spi6.base() + 80, 1, "SPI6 I2S"),
+        (SpiId::Spi6.base(), 1, "SPI6 SPI DSIZE"),
         (I2cId::I2c4.base() + 4, 1 << 13, "I2C4 I2C START"),
     ] {
         let mut s = program(&[0x6008]);
         s.cpu_write32(R + 244, 160).unwrap();
+        if addr == SpiId::Spi6.base() {
+            s.cpu_write32(addr + 8, 1).unwrap();
+        }
         s.cpu_mut().r[..2].copy_from_slice(&[value, addr]);
         assert!(!s.step_one());
         assert!(

@@ -630,6 +630,14 @@ impl<I: SpiV3Instance> SpiV3<I> {
         self.tx.pop_word(self.width())
     }
     pub fn slave_frame(&mut self, wire: u32, bits: u8) -> Option<u32> {
+        if self.cr1 & CR1_SPE != 0
+            && self.cfg2 & (CFG2_MASTER | CFG2_SSM | CFG2_SSOE | CFG2_SP_MASK) == CFG2_MASTER
+        {
+            self.flags |= SR_MODF;
+            self.cfg2 &= !CFG2_MASTER;
+            self.control(self.cr1 & !CR1_SPE);
+            return None;
+        }
         if self.cr1 & CR1_SPE == 0
             || self.cfg2 & CFG2_MASTER != 0
             || !self.clock_enabled
@@ -720,6 +728,26 @@ impl<I: SpiV3Instance> SpiV3<I> {
         });
     }
 
+    pub fn sync_wired(&mut self, now: Tick, slave: &mut Self) {
+        let ti = self.cfg2 & CFG2_SP_MASK != 0;
+        let peer_ti = slave.cfg2 & CFG2_SP_MASK != 0;
+        let selected = slave.cfg2 & CFG2_SSM != 0
+            || self.cfg2 & (CFG2_SSOE | CFG2_SSM) == CFG2_SSOE
+                && (self.cfg2 ^ slave.cfg2) & CFG2_SSIOP == 0;
+        if ti && peer_ti
+            || !ti
+                && !peer_ti
+                && selected
+                && (self.cfg2 ^ slave.cfg2) & (CFG2_CPOL | CFG2_CPHA) == 0
+        {
+            self.sync(now, slave);
+        } else {
+            if peer_ti && self.active.as_ref().is_some_and(|f| f.end <= now) {
+                slave.flags |= SR_TIFRE;
+            }
+            self.sync(now, &mut crate::ip::spi::Disconnected);
+        }
+    }
     pub fn sync(&mut self, now: Tick, peer: &mut impl SpiBus) {
         if let Some(mut external) = self.external.take() {
             external.advance(now, self.bits(), |w, b| self.slave_frame(w, b));
@@ -734,6 +762,12 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 self.cfg2 & CFG2_LSBFRST != 0,
             );
             self.finish(frame.word, reply);
+            if self.cfg2 & CFG2_SP_MASK != 0
+                || self.cfg2 & (CFG2_SSOE | CFG2_SSM | CFG2_SSOM) == CFG2_SSOE | CFG2_SSOM
+                    && self.cr1 & CR1_CSTART != 0
+            {
+                peer.pulse();
+            }
             if frame.end.0 == u64::MAX {
                 break;
             }
