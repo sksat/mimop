@@ -318,6 +318,15 @@ impl Peripherals {
     #[cold]
     #[inline(never)]
     fn defer(&mut self, off: u64, now: u64, ticks: u64) {
+        gate::SERIAL.defer(
+            off,
+            ticks,
+            self.xosc.stable_at(),
+            [&mut self.spi0, &mut self.spi1],
+            &mut self.spi_bus,
+            &mut self.i2c_bus,
+            &mut self.usb,
+        );
         if off & gate::ADC != 0 {
             self.adc.defer(ticks);
         }
@@ -387,6 +396,16 @@ impl Peripherals {
         let (rts, enable) = self.io_bank0.rts_outputs(&self.uart0, &self.uart1);
         (out | rts, oe | enable)
     }
+    fn running_serial_due(&self, off: u64) -> u64 {
+        gate::SERIAL.running_due(
+            off,
+            self.xosc.stable_at(),
+            [&self.spi0, &self.spi1],
+            &self.spi_bus,
+            &self.i2c_bus,
+            self.usb.due,
+        )
+    }
     pub(crate) fn refresh_spi_due(&mut self) {
         let stable = self.xosc.stable_at();
         self.i2c_bus.set_spi_due(
@@ -405,7 +424,8 @@ impl Peripherals {
                 .unwrap_or(0)
         };
         let levels = self.sio.gpio.input().into();
-        self.spi_bus.sync(
+        let off = self.clocks.off;
+        self.spi_bus.sync_clocked(
             &self.io_bank0,
             levels,
             &mut self.spi0,
@@ -413,6 +433,7 @@ impl Peripherals {
             now,
             crate::timer::SYS_CLK_HZ,
             hz,
+            [off & gate::SPI0 != 0, off & gate::SPI1 != 0],
         );
         self.refresh_spi_due();
     }
@@ -420,8 +441,16 @@ impl Peripherals {
         self.io_bank0.i2c_pins(self.sio.gpio.input().into())
     }
     fn sync_i2c(&mut self, now: u64) {
-        self.i2c_bus
-            .sync(now, self.i2c_pins(), &mut self.i2c0, &mut self.i2c1);
+        self.i2c_bus.sync_clocked(
+            now,
+            self.i2c_pins(),
+            &mut self.i2c0,
+            &mut self.i2c1,
+            [
+                self.clocks.off & gate::I2C0 != 0,
+                self.clocks.off & gate::I2C1 != 0,
+            ],
+        );
     }
 
     fn update_uart_clock(&mut self, now: u64) {
@@ -3763,7 +3792,7 @@ impl Rp2040System {
         if self.periph.usb.due <= current_tick.0 {
             self.periph.step_usb(current_tick.0);
         }
-        if self.periph.usb.irq {
+        if self.periph.usb.irq && !gated(self, gate::USB) {
             self.set_irq_pending_both(usb::USBCTRL_IRQ);
         }
         self.settle_pwm_irqs();
@@ -4930,10 +4959,12 @@ impl Rp2040System {
             end = end.min(now.saturating_add(steps.saturating_sub(1)));
         }
 
-        end = end
-            .min(self.next_system_deadline)
-            .min(self.periph.usb.due)
-            .min(self.periph.i2c_bus.due());
+        let serial = if GATED {
+            self.periph.running_serial_due(off)
+        } else {
+            self.periph.usb.due.min(self.periph.i2c_bus.due())
+        };
+        end = end.min(self.next_system_deadline).min(serial);
         let pio_irq_routed =
             self.periph.pio0.has_irq_enabled() || self.periph.pio1.has_irq_enabled();
         let pio_due = [self.periph.pio0.next_due(), self.periph.pio1.next_due()];
@@ -4995,17 +5026,17 @@ impl Rp2040System {
     fn any_irq_line_asserted(&self) -> bool {
         let p = &self.periph;
         self.fifo_settle_requested()
-            || p.usb.irq
+            || (p.usb.irq && p.clocks.off & gate::USB == 0)
             || (p.timer.has_irq_enabled() && p.timer.debug_read(self.current_tick, 0x40) != 0)
             || (self.dma.has_irq_enabled() && (self.dma.ints0() | self.dma.ints1()) != 0)
             || (p.pio0.has_irq_enabled() && (p.pio0.read_reg(0x134) | p.pio0.read_reg(0x140)) != 0)
             || (p.pio1.has_irq_enabled() && (p.pio1.read_reg(0x134) | p.pio1.read_reg(0x140)) != 0)
-            || p.spi0.has_pending_interrupt()
-            || p.spi1.has_pending_interrupt()
+            || (p.spi0.has_pending_interrupt() && p.clocks.off & gate::SPI0 == 0)
+            || (p.spi1.has_pending_interrupt() && p.clocks.off & gate::SPI1 == 0)
             || p.uart0.has_pending_interrupt()
             || p.uart1.has_pending_interrupt()
-            || p.i2c0.has_pending_interrupt()
-            || p.i2c1.has_pending_interrupt()
+            || (p.i2c0.has_pending_interrupt() && p.clocks.off & gate::I2C0 == 0)
+            || (p.i2c1.has_pending_interrupt() && p.clocks.off & gate::I2C1 == 0)
             || (p.adc.has_irq_enabled() && p.adc.debug_read(0x20) != 0)
             || (p.pwm.has_irq_enabled() && p.pwm.read(0xB0) != 0)
             || (p.rtc.has_irq_enabled() && p.rtc.debug_read(0x2C) != 0)
@@ -6250,10 +6281,10 @@ impl Rp2040System {
     /// is high while any masked interrupt is pending. Routing across cores is
     /// controlled by each core's NVIC enable, so the line is broadcast to both.
     fn settle_spi_irqs(&mut self) {
-        if self.periph.spi0.has_pending_interrupt() {
+        if self.periph.spi0.has_pending_interrupt() && self.periph.clocks.off & gate::SPI0 == 0 {
             self.set_irq_pending_both(18);
         }
-        if self.periph.spi1.has_pending_interrupt() {
+        if self.periph.spi1.has_pending_interrupt() && self.periph.clocks.off & gate::SPI1 == 0 {
             self.set_irq_pending_both(19);
         }
     }
@@ -6275,10 +6306,10 @@ impl Rp2040System {
     /// line is high while any masked interrupt is pending. Routing across cores
     /// is controlled by each core's NVIC enable, so the line is broadcast.
     fn settle_i2c_irqs(&mut self) {
-        if self.periph.i2c0.has_pending_interrupt() {
+        if self.periph.i2c0.has_pending_interrupt() && self.periph.clocks.off & gate::I2C0 == 0 {
             self.set_irq_pending_both(23);
         }
-        if self.periph.i2c1.has_pending_interrupt() {
+        if self.periph.i2c1.has_pending_interrupt() && self.periph.clocks.off & gate::I2C1 == 0 {
             self.set_irq_pending_both(24);
         }
     }
@@ -6703,9 +6734,7 @@ impl Rp2040System {
         self.core0.scs.systick.defer(n);
         self.core1.scs.systick.defer(n);
         self.periph.watchdog.defer(n);
-        self.periph.spi0.defer(n);
-        self.periph.spi1.defer(n);
-        self.periph.i2c_bus.defer(n);
+
         self.current_tick = Tick(end);
         if self.periph.xosc.power == Dormant::Starting(end) {
             self.periph.xosc.power = Dormant::Running;
@@ -7518,6 +7547,11 @@ impl<'a> SystemBus<'a> {
                 true
             }
             // SSPDR: side-effect FIFO write (raw, no RMW).
+            _ if self.periph.clocks.off != 0
+                && self.periph.clocks.off & gate::endpoint(address) != 0 =>
+            {
+                false
+            }
             MmioRegion::Spi {
                 index,
                 offset: SPI_DR_OFFSET,
@@ -7657,6 +7691,11 @@ impl<'a> SystemBus<'a> {
                 } else {
                     Some(uart.read(offset))
                 }
+            }
+            _ if self.periph.clocks.off != 0
+                && self.periph.clocks.off & gate::endpoint(address) != 0 =>
+            {
+                None
             }
             MmioRegion::Spi { index, offset, .. } => {
                 let spi = if index == 0 {
@@ -7846,6 +7885,11 @@ impl<'a> SystemBus<'a> {
                     self.periph.sample_modem();
                 }
                 true
+            }
+            _ if self.periph.clocks.off != 0
+                && self.periph.clocks.off & gate::endpoint(address) != 0 =>
+            {
+                false
             }
             MmioRegion::Spi {
                 index,

@@ -20,7 +20,7 @@ impl Leniency {
                 "RTC stopped because CLK_GPIN has no host frequency. Use Rp2040System::set_gpin_hz"
             }
             Self::ClockGate => {
-                "Only DMA, ADC, PIO, PWM, RTC, TIMER and UART execution gates are modelled. Register access remains available"
+                "Clock gates outside DMA, ADC, PIO, PWM, RTC, TIMER, UART, SPI, I2C and USB are unmodelled"
             }
             Self::UartFallbackClock => "UART uses 48 MHz fallback because clk_peri is unavailable",
             Self::TimerWithoutWatchdogTick => {

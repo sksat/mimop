@@ -21,7 +21,41 @@ pub(crate) mod gate {
     pub const TIMER: u64 = 1 << 37;
     pub const UART0: u64 = 3 << 38;
     pub const UART1: u64 = 3 << 40;
-    pub const MODELLED: u64 = ADC | DMA | PIO0 | PIO1 | PWM | RTC | TIMER | UART0 | UART1;
+    pub const SPI0: u64 = 3 << 24;
+    pub const SPI1: u64 = 3 << 26;
+    pub const I2C0: u64 = 1 << 6;
+    pub const I2C1: u64 = 1 << 7;
+    pub const USB: u64 = 3 << 42;
+    pub const SERIAL: mimop_rp_common::clock_gates::SerialGates =
+        mimop_rp_common::clock_gates::SerialGates {
+            spi: [SPI0, SPI1],
+            i2c: [I2C0, I2C1],
+            usb: USB,
+        };
+    pub const MODELLED: u64 = ADC
+        | DMA
+        | PIO0
+        | PIO1
+        | PWM
+        | RTC
+        | TIMER
+        | UART0
+        | UART1
+        | SPI0
+        | SPI1
+        | I2C0
+        | I2C1
+        | USB;
+    pub fn endpoint(address: u32) -> u64 {
+        match address & !0x3fff {
+            0x4003_c000 => SPI0,
+            0x4004_0000 => SPI1,
+            0x4004_4000 => I2C0,
+            0x4004_8000 => I2C1,
+            0x5010_0000 | 0x5011_0000 => USB,
+            _ => 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]

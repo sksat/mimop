@@ -7535,3 +7535,43 @@ fn rtc_sleep_irq_preserves_timer_phase() {
     s.step_one();
     assert_eq!(s.periph.timer.debug_read(s.current_tick, 0x28), 1);
 }
+
+// RP2040 §§2.11, 2.15 and 4.4.3. A gated loopback frame keeps its remaining bit time.
+#[test]
+fn spi_retains_shift_across_sleep() {
+    for gate in [1 << 24, 1 << 25] {
+        let mut s = parked_loop();
+        deep_wait(&mut s, 0xbf30);
+        s.periph.clocks.write(0x48, 2048, WriteKind::Normal);
+        s.periph.clocks.write(0xa8, gate, WriteKind::Clr);
+        let spi = &mut s.periph.spi0;
+        spi.write(0, 7);
+        spi.write(4, 3);
+        spi.write(16, 2);
+        spi.write(8, 0xa5);
+        spi.sync(0, 125000000, 125000000, |_, _| 0);
+        let due = spi.due();
+        assert_ne!(due, u64::MAX);
+        s.run_until(Tick(37));
+        assert!(
+            s.in_deep_sleep(),
+            "{:?} {:?} {:?}",
+            s.halt_reason(),
+            s.current_tick,
+            s.core0.cpu.pc
+        );
+        let mut copy = s.fork().unwrap();
+        for _ in 37..513 {
+            assert!(s.step_one().is_some());
+        }
+        copy.run_until(Tick(513));
+        assert_eq!(s.periph.spi0.due(), due + 513);
+        use mimop::state::SaveState;
+        assert!(s.save_state().unwrap() == copy.save_state().unwrap());
+        for sys in [&mut s, &mut copy] {
+            sys.periph.clocks.write(0xa8, gate, WriteKind::Set);
+            sys.run_until(Tick(514 + due));
+            assert_eq!(sys.periph.spi0.read_dr(), 0xa5);
+        }
+    }
+}
