@@ -3,6 +3,9 @@ use mimop::{board::*, state::SaveState, time::Tick};
 use mimop_xiao_ch32x035::XiaoCh32x035 as Board;
 
 fn boot() -> Option<Board> {
+    firmware("xiao")
+}
+fn firmware(name: &str) -> Option<Board> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     if !root.join("third_party/ch32-hal/Cargo.toml").exists() {
         mimop_testkit::toolchain::require_toolchain_or_skip("missing ch32-hal");
@@ -20,8 +23,14 @@ fn boot() -> Option<Board> {
         )
     });
     let mut b = Board::new();
-    b.load_elf(&std::fs::read(root.join("target/riscv32imc-unknown-none-elf/debug/xiao")).unwrap())
-        .unwrap();
+    b.load_elf(
+        &std::fs::read(
+            root.join("target/riscv32imc-unknown-none-elf/debug")
+                .join(name),
+        )
+        .unwrap(),
+    )
+    .unwrap();
     Some(b)
 }
 
@@ -181,4 +190,91 @@ fn components_and_voltage_survive_restore() {
     copy.restore_state(&board.save_state().unwrap()).unwrap();
     assert_eq!(copy.bus_components().len(), 2);
     assert_eq!(copy.host_adc_millivolts(10), Some(3800));
+}
+
+#[test]
+fn hid_enumerates_without_a_serial_port() {
+    for bin in ["embassy_hid_key", "embassy_hid_composite"] {
+        let Some(mut b) = firmware(bin) else { return };
+        b.usb().unwrap().set_cable(true);
+        b.run_until(Tick(14_000_000));
+        assert!(
+            !b.is_halted(),
+            "{bin} {} {:?}",
+            b.debug_summary(),
+            b.halt_reason()
+        );
+        assert_eq!(
+            b.usb().unwrap().status(),
+            mimop::usb::Status::NoCdc,
+            "{bin} {}",
+            b.debug_summary()
+        );
+    }
+}
+
+#[test]
+fn usb_devices() {
+    use mimop::usb::Status;
+    for bin in ["usbd", "wch_cdc"] {
+        let Some(mut b) = firmware(bin) else { return };
+        b.usb().unwrap().set_cable(true);
+        for end in [10_000_000, 21_000_000, 32_000_000] {
+            b.run_until(Tick(end));
+            assert!(
+                !b.is_halted(),
+                "{bin} {} {:?}",
+                b.debug_summary(),
+                b.halt_reason()
+            );
+            assert_eq!(
+                b.usb().unwrap().status(),
+                Status::Ready,
+                "{bin} {}",
+                b.debug_summary()
+            );
+            b.usb().unwrap().set_dtr(false);
+            b.run_until(Tick(end + 200_000));
+            let data: Vec<u8> = (0..if end == 21_000_000 { 64 } else { 193 }).collect();
+            assert_eq!(b.usb().unwrap().send(&data), data.len());
+            if bin == "wch_cdc" {
+                b.run_until(Tick(end + 250_000));
+                assert!(b.usb().unwrap().receive().is_empty());
+            }
+            b.usb().unwrap().set_dtr(true);
+            let state = b.save_state().unwrap();
+            let mut other = Board::new();
+            other.restore_state(&state).unwrap();
+            let start = b.current_tick().0;
+            b.run_until(Tick(end + 800_000));
+            for _ in 0..60_000 {
+                assert!(other.step_one())
+            }
+            for tick in (start + 60_000..end + 800_000).step_by(17011) {
+                other.run_until(Tick(tick))
+            }
+            other.run_until(Tick(end + 800_000));
+            assert!(
+                !b.is_halted(),
+                "{bin} {} {:?}",
+                b.debug_summary(),
+                b.halt_reason()
+            );
+            assert!(b.save_state().unwrap() == other.save_state().unwrap());
+            assert_eq!(
+                b.usb().unwrap().receive(),
+                data,
+                "{bin} {}",
+                b.debug_summary()
+            );
+            if end == 10_000_000 {
+                b.usb().unwrap().set_cable(false);
+                assert_eq!(b.usb().unwrap().status(), Status::Detached);
+                b.run_until(Tick(end + 900_000));
+                b.usb().unwrap().set_cable(true);
+            } else if end == 21_000_000 {
+                b.soc_mut().hart.pfic.reset_requested = true;
+            }
+        }
+    }
 }
