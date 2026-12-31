@@ -7,6 +7,8 @@ export function describeAction(action: RecordedAction, board: Board): string {
   switch (action.kind) {
     case "gpio":
       return `${pinLabel(board, action.pin) ?? `GPIO${action.pin}`} ${action.level}`;
+    case "spi":
+      return `SPI${action.transfer.bus} (${action.transfer.words.length} words)`;
     case "i2c":
       return `I2C${action.transfer.bus} at 0x${action.transfer.address.toString(16)}`;
     case "adc":

@@ -98,6 +98,7 @@ pub enum UsbInput {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Usb(UsbInput),
+    Spi(crate::board_io::SpiTransfer),
     I2c(crate::board_io::I2cTransfer),
     Ethernet(EthernetInput),
     Gpio {
@@ -167,6 +168,8 @@ struct RawEvent {
     bytes: Option<Vec<u8>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     baud: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spi: Option<crate::board_io::SpiTransfer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     i2c: Option<crate::board_io::I2cTransfer>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -241,6 +244,7 @@ impl InputScript {
                     + usize::from(r.ethernet.is_some())
                     + usize::from(r.button.is_some())
                     + usize::from(r.uart.is_some() && r.fault.is_none())
+                    + usize::from(r.spi.is_some())
                     + usize::from(r.i2c.is_some())
                     + usize::from(r.adc.is_some())
                     + usize::from(r.reset.is_some())
@@ -277,6 +281,18 @@ impl InputScript {
  ("dtr",None,None,Some(v))=>UsbInput::Dtr(v),
  _=>return Err("expected usb plug, unplug, serial with bytes or text, or dtr with a boolean".into())
  })
+                } else if let Some(x) = r.spi {
+                    if r.level.is_some()
+                        || r.pressed.is_some()
+                        || r.text.is_some()
+                        || r.bytes.is_some()
+                        || r.baud.is_some()
+                        || r.volts.is_some()
+                    {
+                        return Err("unexpected fields for spi".into());
+                    }
+                    x.validate().map_err(|e| e.to_string())?;
+                    Action::Spi(x)
                 } else if let Some(x) = r.i2c {
                     if r.level.is_some()
                         || r.pressed.is_some()
@@ -555,6 +571,7 @@ impl InputScript {
                     text: None,
                     bytes: None,
                     baud: None,
+                    spi: None,
                     i2c: None,
                     adc: None,
                     volts: None,
@@ -640,6 +657,7 @@ impl InputScript {
                         r.adc = Some(*channel);
                         r.volts = Some(*volts)
                     }
+                    Action::Spi(x) => r.spi = Some(x.clone()),
                     Action::I2c(x) => r.i2c = Some(x.clone()),
                     Action::Reset => r.reset = Some(true),
                     Action::Fault(fault) => match fault {

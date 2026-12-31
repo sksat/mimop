@@ -312,6 +312,12 @@ impl Host {
         let caps = self.shared.capabilities();
         let fault_caps = self.shared.fault_capabilities();
         let action = match str_field(v, "kind")? {
+            "spi" => {
+                let x = mimop::board_io::SpiTransfer::deserialize(field(v, "transfer")?)
+                    .map_err(|e| e.to_string())?;
+                x.validate().map_err(|e| e.to_string())?;
+                Action::Spi(x)
+            }
             "i2c" => {
                 let x = mimop::board_io::I2cTransfer::deserialize(field(v, "transfer")?)
                     .map_err(|e| e.to_string())?;

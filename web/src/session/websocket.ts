@@ -190,6 +190,7 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
       }
       if (v.type === "ack") {
         const r = v.result;
+        if (pending.get(v.id)?.type === "take_spi_result") emit({ type: "spi_result", epoch: generation, result: r });
         if (pending.get(v.id)?.type === "take_i2c_result") emit({ type: "i2c_result", epoch: generation, result: r });
         const usb = pending.get(v.id)?.type.startsWith("usb_");
         // serve also sends the applied USB inputs in usbRecording.

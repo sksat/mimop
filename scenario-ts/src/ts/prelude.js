@@ -105,6 +105,7 @@ const s = {
     dmaBusError: (channel, access) => invoke('input', { kind: 'fault', fault: 'dma-bus-error', channel, access, site: site() })
   },
   reset: () => invoke('input', { kind: 'reset', site: site() }),
+  spi: transfer => invoke('input', { kind: 'spi', transfer, site: site() }),
   i2c: transfer => invoke('input', { kind: 'i2c', transfer, site: site() }),
   button: name => ({ press: () => invoke('input', { kind: 'button', name, pressed: true, site: site() }), release: () => invoke('input', { kind: 'button', name, pressed: false, site: site() }) }),
   adc: channel => ({ setVolts: volts => invoke('input', { kind: 'adc', channel, volts, site: site() }), setMillivolts: mv => invoke('input', { kind: 'adc', channel, volts: mv / 1000, site: site() }) }),

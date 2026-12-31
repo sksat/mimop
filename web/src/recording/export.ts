@@ -19,6 +19,9 @@ export function toInputScriptToml(entries: RecordedInput[], opts: { board: strin
     lines.push("[[event]]", `tick = ${tick}`);
     switch (action.kind) {
       case "gpio": lines.push(`gpio = ${action.pin}`, `level = ${quoted(action.level)}`); break;
+      case "spi":
+        lines.push(`spi = { ${Object.entries(action.transfer).filter(([, v]) => v !== undefined).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(", ")} }`);
+        break;
       case "i2c":
         lines.push(`i2c = { ${Object.entries(action.transfer).filter(([, v]) => v !== undefined).map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(", ")} }`);
         break;
@@ -74,6 +77,7 @@ export function toScenarioTs(entries: RecordedInput[], opts: { board: string; sy
     if (tick !== lastTick && tick > 0) lines.push(`  await at(${tick}n); // ${formatTick(tick, opts.sysClkHz)}`);
     lastTick = tick;
     switch (action.kind) {
+      case "spi": lines.push(`  s.spi(${JSON.stringify(action.transfer)});`); break;
       case "i2c": lines.push(`  s.i2c(${JSON.stringify(action.transfer)});`); break;
       case "gpio": {
         const call = action.level === "release" ? "release()" : `set(${action.level === "high"})`;

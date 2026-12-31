@@ -183,6 +183,15 @@ impl Scenario {
         })
     }
     #[track_caller]
+    pub fn spi(&self, transfer: crate::board_io::SpiTransfer) -> Result<(), Failure> {
+        transfer.validate().map_err(|e| self.error(e.to_string()))?;
+        self.shared
+            .borrow_mut()
+            .engine
+            .queue_input(Action::Spi(transfer));
+        Ok(())
+    }
+    #[track_caller]
     pub fn i2c(&self, transfer: crate::board_io::I2cTransfer) -> Result<(), Failure> {
         transfer.validate().map_err(|e| self.error(e.to_string()))?;
         self.shared

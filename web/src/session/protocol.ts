@@ -2,7 +2,7 @@ import type { BusComponentInfo } from "../connected/busComponents";
 /** Target emulation speed: a multiplier (e.g. 1.0 = realtime) or "unlimited". */
 import type { InputCapabilities, RecordedAction, RecordedInput } from "../recording/types";
 import type { BootConfig, LiveBoot, MmioPolicy } from "../boot/bootConfig";
-export type BoardInputAction = Extract<RecordedAction, { kind: "gpio" | "button" | "reset" | "adc" | "ethernet" | "i2c" }>;
+export type BoardInputAction = Extract<RecordedAction, { kind: "gpio" | "button" | "reset" | "adc" | "ethernet" | "spi" | "i2c" }>;
 export type SpeedTarget = number | "unlimited";
 
 /** Commands sent from the main thread to the emulator worker. */
@@ -28,6 +28,7 @@ export type SessionCommand =
   | { type: "set_components"; specs: string[] }
   | { type: "set_mmio_policy"; policy: MmioPolicy }
   | { type: "reset" }
+  | { type: "take_spi_result" }
   | { type: "take_i2c_result" }
   | { type: "board_input"; action: BoardInputAction }
   | { type: "scenario_run"; source: string; seed: string; limitTicks?: number }
@@ -156,6 +157,7 @@ export type EventPayload =
   | { type: "bus_components"; epoch: number; supported: boolean; componentStatus: BusComponentInfo[] }
   | { type: "boot_config"; epoch?: number; config: BootConfig; live: LiveBoot }
   | { type: "mmio_warnings"; epoch: number; start: number; warnings: string[] }
+  | { type: "spi_result"; epoch: number; result: { bus: number; words: (number | null)[] } | null }
   | { type: "i2c_result"; epoch: number; result: { bus: number; acks: boolean[]; bytes: number[] } | null }
   | { type: "input_applied"; epoch: number; entry: RecordedInput }
   | { type: "usb_state"; epoch: number; usb: UsbState }

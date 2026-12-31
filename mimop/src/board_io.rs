@@ -46,6 +46,30 @@ impl std::error::Error for InputError {}
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct SpiTransfer {
+    pub bus: u8,
+    pub words: Vec<u16>,
+    pub hz: u32,
+}
+impl SpiTransfer {
+    pub fn validate(&self) -> Result<(), InputError> {
+        if self.hz == 0 || self.words.is_empty() || self.bus > 1 {
+            return Err(InputError::InvalidArgument(
+                "invalid SPI bus, word count or clock".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+#[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SpiResult {
+    pub bus: u8,
+    /// None denotes an undriven response or transmit underrun.
+    pub words: Vec<Option<u16>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct I2cTransfer {
     pub bus: u8,
     pub address: u8,
@@ -141,6 +165,13 @@ pub trait BoardInput {
 
     fn button_gpio_mask(&self) -> u64 {
         0
+    }
+
+    fn spi_transfer(&mut self, _transfer: SpiTransfer) -> Result<(), InputError> {
+        Err(InputError::Unsupported("SPI master input".into()))
+    }
+    fn take_spi_result(&mut self) -> Option<SpiResult> {
+        None
     }
 
     fn i2c_transfer(&mut self, _transfer: I2cTransfer) -> Result<(), InputError> {

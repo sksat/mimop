@@ -441,6 +441,12 @@ impl Emulator {
         Ok(())
     }
 
+    pub fn spi_transfer(&mut self, transfer: mimop::board_io::SpiTransfer) -> Result<(), String> {
+        self.board.spi_transfer(transfer).map_err(|e| e.to_string())
+    }
+    pub fn take_spi_result(&mut self) -> Option<mimop::board_io::SpiResult> {
+        self.board.take_spi_result()
+    }
     pub fn i2c_transfer(&mut self, transfer: mimop::board_io::I2cTransfer) -> Result<(), String> {
         self.board.i2c_transfer(transfer).map_err(|e| e.to_string())
     }
