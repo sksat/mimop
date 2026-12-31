@@ -390,6 +390,7 @@ impl<W: Wiring> SaveState for Board<W> {
         {
             return Err(StateError::InvalidState("nRF board wiring".into()));
         }
+        mimop::state::RestoreState::validate_restored(&system.bus.usb.host)?;
         mimop::usb::link::Controller::schedule_usb(&mut system.bus);
         system.validate()?;
         for port in system.bus.master.iter() {

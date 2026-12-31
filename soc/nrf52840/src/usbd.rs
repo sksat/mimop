@@ -43,6 +43,20 @@ pub struct Device {
     dma: (usize, usize),
 }
 impl Device {
+    pub fn valid(&self) -> bool {
+        self.mask.iter().all(|&m| m <= 255)
+            && self
+                .ep
+                .iter()
+                .flatten()
+                .all(|e| e.max <= 64 && e.amount <= 64 && e.packet.is_none_or(|p| p.valid()))
+            && self.pending.is_none_or(|t| t.ep < 8)
+            && self.dma_due.is_none_or(|_| {
+                self.dma.0 < 2
+                    && self.dma.1 < 8
+                    && Self::range(&self.ep[self.dma.0][self.dma.1]).is_some()
+            })
+    }
     pub fn magic(&mut self, o: u32, w: Option<u32>) -> Option<u32> {
         match (o, w) {
             (0xc00, None) => return Some(if self.unlocked { 0x9375 } else { 0 }),

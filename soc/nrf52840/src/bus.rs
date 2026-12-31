@@ -429,6 +429,13 @@ impl BusAccessor<()> for Bus {
 impl Bus {
     pub fn valid(&self, tick: u64) -> bool {
         self.now == tick
+            && self.usb.device.valid()
+            && self.clock.vbus
+                == if self.usb.cable {
+                    if self.clock.ready.is_some() { 1 } else { 3 }
+                } else {
+                    0
+                }
             && self.master.iter().enumerate().all(|(i, m)| {
                 (m.mode == 0 || crate::ip::master::modes(i).contains(&m.mode))
                     && m.valid()
