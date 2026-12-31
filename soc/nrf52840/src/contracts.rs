@@ -247,3 +247,146 @@ fn entropy_starts_temperature() {
     assert_eq!(b.read32(&(), TEMP + 0x508).unwrap(), 100);
     assert_eq!(b.next_event(), None);
 }
+
+#[test]
+fn ram_programmer_replaces_cached_code() {
+    use crate::system::System;
+    use mimop_cortex_m::v7m::elf::ElfTarget;
+    let mut s = System::default();
+    let target = 0x8000;
+    let ram = 0x20000000;
+    // Return a different constant after clearing one bit of MOVS.
+    s.bus.load_flash(target as usize, &[3, 0x20, 0x70, 0x47]);
+    s.cpu.set_pc(target);
+    s.run(Tick(1), |_| {});
+    assert_eq!(s.cpu.read_reg(0), 3);
+    writes(&mut s.bus, NVMC, &[(0x504, 1)]);
+    // Store the word, poll READY, then jump to the programmed address.
+    s.bus.load_sram(
+        0,
+        &[0x08, 0x60, 0x13, 0x68, 0, 0x2b, 0xfc, 0xd0, 0x20, 0x47],
+    );
+    s.cpu.set_pc(ram);
+    s.cpu.write_reg(0, 0x47702001);
+    s.cpu.write_reg(1, target);
+    s.cpu.write_reg(2, NVMC + 0x400);
+    s.cpu.write_reg(4, target + 1);
+    s.cpu.set_lr(ram + 11);
+    s.bus.load_sram(10, &[0x30, 0xbf]);
+    s.run(Tick(5000), |_| {});
+    assert_eq!(s.halt, None);
+    assert_eq!(s.cpu.read_reg(0), 1);
+    assert_eq!(s.cpu.pc(), ram + 12);
+}
+
+#[test]
+fn partial_erase_and_uicr_are_independent() {
+    let mut b = Bus::default();
+    let customer = 0x10001080;
+    writes(&mut b, NVMC, &[(0x504, 1)]);
+    for a in [customer, 8192] {
+        b.write32(&(), a, 0).unwrap();
+        next(&mut b)
+    }
+    writes(&mut b, NVMC, &[(0x504, 2), (0x51c, 43), (0x518, 8192)]);
+    next(&mut b);
+    assert_eq!(b.peek(8192, 4), Some(0));
+    writes(&mut b, NVMC, &[(0x518, 8192)]);
+    next(&mut b);
+    assert_eq!(b.peek(8192, 4), Some(!0));
+    assert_eq!(b.read32(&(), customer).unwrap(), 0);
+    writes(&mut b, NVMC, &[(0x514, 1)]);
+    next(&mut b);
+    assert_eq!(b.read32(&(), customer).unwrap(), !0);
+}
+
+#[test]
+fn timer_averages_before_end_and_latches_pointer() {
+    let mut b = Bus::default();
+    b.analog[0] = Some(900);
+    writes(
+        &mut b,
+        ADC,
+        &[
+            (0x500, 1),
+            (0x510, 1),
+            (0x518, 0),
+            (0x5f4, 1),
+            (0x5f8, 4096 + 160),
+            (0x62c, 0x20000000),
+            (0x630, 1),
+            (0, 1),
+            (4, 1),
+        ],
+    );
+    writes(&mut b, ADC, &[(0x62c, 0x20000004)]);
+    b.set_now(Tick(384));
+    assert_eq!(b.read32(&(), ADC + 0x634).unwrap(), 0);
+    b.analog[0] = Some(2700);
+    b.set_now(Tick(1024));
+    assert_eq!(b.peek(0x20000000, 4), Some(512));
+    assert_eq!(b.next_event(), None);
+}
+#[test]
+fn equal_deadlines_latch_before_ppi_stops_rng() {
+    let mut b = Bus::default();
+    writes(
+        &mut b,
+        PPI,
+        &[(0x510, TEMP + 0x100), (0x514, RNG + 4), (0x500, 1)],
+    );
+    writes(&mut b, TEMP, &[(0, 1)]);
+    b.set_now(Tick(256));
+    writes(&mut b, RNG, &[(0, 1)]);
+    b.set_now(Tick(2304));
+    assert_eq!(b.read32(&(), RNG + 0x100).unwrap(), 1);
+    assert_eq!(b.next_event(), None);
+}
+#[test]
+fn pwm_loops_both_sequences_then_releases_pin() {
+    let mut b = Bus::default();
+    b.write32(&(), 0x20000000, 0x80050005).unwrap();
+    writes(
+        &mut b,
+        PWM,
+        &[
+            (0x560, 47),
+            (0x508, 10),
+            (0x520, 0x20000000),
+            (0x524, 1),
+            (0x540, 0x20000002),
+            (0x544, 1),
+            (0x514, 2),
+            (0x500, 1),
+            (0x200, 16),
+            (8, 1),
+        ],
+    );
+    for (t, high) in [(0, false), (40, true), (80, false), (120, true)] {
+        b.set_now(Tick(t));
+        assert_eq!(b.pads >> 47 != 0, high);
+    }
+    b.set_now(Tick(160));
+    assert_eq!(b.read32(&(), PWM + 0x11c).unwrap(), 1);
+    assert_eq!(b.outputs().0, 0);
+    assert_eq!(b.next_event(), None);
+}
+#[test]
+fn unsupported_peripheral_modes_fail_at_the_register() {
+    for (base, o, v, label) in [
+        (ADC, 0x518, 1, "SAADC"),
+        (PWM, 0x560, 48, "PWM0"),
+        (RNG, 0x504, 2, "RNG"),
+        (TEMP, 0x520, 1, "TEMP"),
+        (WDT, 0x50c, 2, "WDT"),
+        (NVMC, 0x504, 3, "NVMC"),
+    ] {
+        let mut b = Bus::default();
+        assert!(b.write32(&(), base + o, v).is_err());
+        let reason = b.failure.unwrap();
+        assert!(
+            reason.contains(label) && reason.contains(&format!("{:#010x}", base + o)),
+            "{reason}"
+        );
+    }
+}
