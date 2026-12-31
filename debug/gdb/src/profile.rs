@@ -182,7 +182,9 @@ macro_rules! profile {
         }
     };
 }
-profile!(ArmV6M, "armv6m", V6, false);
+// LLDB 23.1.7 never finishes connecting with an ELF file when an Armv7-M triple
+// names the environment, and shows Armv6-M code as Arm instructions when it does not.
+profile!(ArmV6M, "armv6m-none-eabi", V6, false);
 profile!(ArmV7M, "armv7m", V7, false);
 profile!(ArmV7EMFpu, "armv7em", V7, true);
 

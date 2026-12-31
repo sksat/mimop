@@ -373,8 +373,6 @@ impl<T: GdbDebuggee> target::ext::process_info::ProcessInfo for GdbTarget<T> {
         // qProcessInfo takes precedence over the ELF and XML triples in LLDB.
         // LLDB 22.1.1 selects Thumb mode for armv* M-profile triples via
         // IsAlwaysThumbInstructions, but fails to disassemble with thumbv*.
-        // LLDB 23.1.7 never finishes connecting when the environment differs
-        // from the one it derives from the ELF file, so only name the CPU.
         write_item(&ProcessInfoResponse::Triple(T::Profile::TRIPLE));
         write_item(&ProcessInfoResponse::Endianness(Endianness::Little));
         write_item(&ProcessInfoResponse::PointerSize(4));

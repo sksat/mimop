@@ -69,7 +69,7 @@ fn h743_rsp() {
         .unwrap();
     let r = conn.responses();
     assert!(r[1].contains("org.gnu.gdb.arm.vfp"));
-    assert!(r[2].contains("61726d7637656d2d6e6f6e652d65616269"));
+    assert!(r[2].contains("triple:61726d7637656d;"));
     assert_eq!(r[3].len(), 448);
     assert_eq!(&r[3][184..200], "7856341201efcdab");
     assert_eq!(r[4], "7856341201efcdab");
