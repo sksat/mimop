@@ -89,11 +89,13 @@ A RISC-V ELF starts on core 0 and can launch core 1, as on the Arm cores.
 | Both cores, also one Arm and one RISC-V core | ✅ | |
 | Peripheral, timer and software interrupts, nesting | ✅ | |
 | FIFO, doorbells, spinlocks, `h3.block` and `h3.unblock` | ✅ | |
-| Fast-forward during timer polling and sleep | 🟡 | Mixed cores and loops with side effects run instruction by instruction |
 | ROM functions | 🟡 | All except lookup, state reset, cache flush and chip information |
 | Real boot ROM | ❌ | |
 | Switching between Arm and RISC-V at a reboot | ❌ | |
 | GDB and probe-rs | ❌ | |
+
+Firmware on one RISC-V core runs about as fast as on an Arm core. With both cores running,
+it is several times slower.
 
 ### GPIO
 
