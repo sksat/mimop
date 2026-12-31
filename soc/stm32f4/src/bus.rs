@@ -249,6 +249,7 @@ pub struct Stm32f4Bus<C: F4Chip> {
     dbg: F4Dbgmcu<C>,
     syscfg: Syscfg,
     exti: Exti,
+    pub(crate) stopped: bool,
     pwr: F4Pwr<C>,
     tim: [Tim; 8],
     timer_requests: mimop_stm32_common::ip::tim::TimDmaRequests<8>,
@@ -320,7 +321,7 @@ pub struct GpioMut<'a, C: F4Chip = Stm32f411> {
     bus: &'a mut Stm32f4Bus<C>,
     index: usize,
     routing_before: [u32; 3],
-    // Only SPI chip selects observe host-side pad changes; pad-edge recording stays MMIO-driven.
+    before: u16,
     cs_levels_before: Option<u16>,
 }
 impl<C: F4Chip> Deref for GpioMut<'_, C> {
@@ -337,6 +338,13 @@ impl<C: F4Chip> DerefMut for GpioMut<'_, C> {
 impl<C: F4Chip> Drop for GpioMut<'_, C> {
     fn drop(&mut self) {
         let port = &self.bus.gpio[self.index];
+        let rising = port.pad_levels() & !self.before;
+        let enabled = self.bus.pwr.read(4, false);
+        if (self.index == PortId::A.index() && rising & 1 != 0 && enabled & 256 != 0)
+            || (self.index == PortId::C.index() && rising & (1 << 13) != 0 && enabled & 128 != 0)
+        {
+            self.bus.pwr.wake();
+        }
         let routing_after = [
             port.config(crate::gpio::reg::MODER),
             port.config(crate::gpio::reg::AFRL),
@@ -458,7 +466,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.refresh_gates();
         self.rebuild_port_events();
         self.auxiliary = Default::default();
-        self.rtc.schedule(true);
+        self.rtc.schedule(!self.stopped);
         self.refresh_watchdog_events();
         self.refresh_cs();
         self.rebuild_timer_routes();
@@ -637,8 +645,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         const DBG_WWDG_STOP: u32 = 1 << 11;
         let freeze_i =
             self.debug_hold && self.dbg.read(crate::dbgmcu::reg::APB1FZ) & DBG_IWDG_STOP != 0;
-        let freeze_w =
-            self.debug_hold && self.dbg.read(crate::dbgmcu::reg::APB1FZ) & DBG_WWDG_STOP != 0;
+        let freeze_w = self.stopped
+            || self.debug_hold && self.dbg.read(crate::dbgmcu::reg::APB1FZ) & DBG_WWDG_STOP != 0;
 
         let pclk = if !freeze_w && self.wwdg_enabled() {
             self.rcc.clocks().pclk1_hz
@@ -736,6 +744,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             dbg: F4Dbgmcu::new(),
             syscfg: Syscfg::new(),
             exti: Exti::new(),
+            stopped: false,
             pwr: F4Pwr::new(),
             timer_requests: Default::default(),
             tim: std::array::from_fn(|i| Tim::new(TimId::ALL[i])),
@@ -788,7 +797,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         fresh.inherit_usb(self);
         fresh.rcc.inherit(&self.rcc, cause);
         std::mem::swap(&mut fresh.dbg, &mut self.dbg);
-        fresh.sram = std::mem::take(&mut self.sram);
+        if self.standby() {
+            fresh.pwr.standby_reset(&self.pwr);
+        } else {
+            fresh.sram = std::mem::take(&mut self.sram);
+        }
         fresh.flash = std::mem::take(&mut self.flash);
         fresh.adc.host = self.adc.host;
         fresh.adc.vref_mv = self.adc.vref_mv;
@@ -811,7 +824,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         fresh.refresh_cs();
         fresh.invalidate_usarts(7);
         fresh.set_now(now);
-        self.rtc.advance(now, true);
+        self.rtc.advance(now, !self.stopped);
         fresh.rtc = std::mem::take(&mut self.rtc);
         fresh.rtc.rtc.system_reset();
         fresh.bind_rtc();
@@ -920,6 +933,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 
     #[cold]
     fn refresh_event_cache(&self) -> Option<Tick> {
+        if self.stopped {
+            let due =
+                mimop_stm32_common::power::deadline(self.rtc.clock.next, self.iwdg.deadline());
+            self.next_event.set(due);
+            self.events_dirty.set(false);
+            return due;
+        }
         self.usart_events.refresh(|i| self.usart[i].next_event());
         if self.tim_events.refresh(|index| {
             let trigger = self
@@ -1100,6 +1120,62 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             }
         }
         self.next_event();
+    }
+    pub(crate) fn standby(&self) -> bool {
+        self.stopped && self.pwr.read(0, false) & 2 != 0
+    }
+    pub(crate) fn enter_stop(&mut self) -> Result<(), String> {
+        if self.flash_if.deadline().is_some() {
+            return Err(format!("{} SLEEPDEEP during FLASH_SR.BSY", C::NAME));
+        }
+        if self.ports.deadlines.next().is_some() || self.usb.due.is_some() {
+            return Err(format!(
+                "{} SLEEPDEEP with active SPI/I2C or USB transfer",
+                C::NAME
+            ));
+        }
+        self.canonicalize_state();
+        self.sync_adc_before_pad_change();
+        for t in &mut self.tim {
+            t.sync(self.now);
+        }
+        self.sync_rtc();
+        self.stopped = true;
+        self.bind_rtc();
+        self.sync_watchdogs(self.now);
+        Ok(())
+    }
+    pub(crate) fn advance_stop(&mut self, now: Tick) -> bool {
+        let dt = now.0 - self.now.0;
+        self.now = now;
+        for u in &mut self.usart {
+            u.skip_gated_interval(now);
+        }
+        for t in &mut self.tim {
+            t.resume_clock(now);
+        }
+        self.adc.freeze(dt);
+        if self.rtc.clock.next.is_some_and(|t| t <= now) {
+            self.sync_rtc();
+        }
+        if self.rtc_lines() != 0 {
+            self.pwr.wake();
+        }
+        if self.iwdg.deadline().is_some_and(|t| t <= now.0) {
+            self.sync_watchdogs(now);
+        }
+        self.pwr.read(4, false) & 1 != 0
+    }
+    pub(crate) fn resume_stop(&mut self) {
+        self.sync_rtc();
+        self.stopped = false;
+        self.rcc.wake();
+        self.bind_rtc();
+        self.sync_watchdogs(self.now);
+        self.invalidate_all_tim_deadlines();
+        self.usart_events.invalidate_all();
+        self.invalidate_adc_deadline();
+        self.refresh_rcc();
     }
     pub(crate) fn now(&self) -> Tick {
         self.now
@@ -1638,6 +1714,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             port.config(crate::gpio::reg::AFRH),
         ];
         GpioMut {
+            before: port.pad_levels(),
             cs_levels_before: (self.ports.cs[id.index()] != 0)
                 .then(|| self.gpio[id.index()].cs_levels()),
             bus: self,
@@ -1674,7 +1751,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         if offset == crate::rcc::reg::BDCR && self.rcc.read(crate::rcc::reg::BDCR) & 65536 != 0 {
             let old = self.rtc_lines();
             *self.rtc = Default::default();
-            self.rtc.advance(self.now, true);
+            self.rtc.advance(self.now, !self.stopped);
             self.update_rtc(old);
         }
         self.sync_watchdogs(self.now);
@@ -2552,6 +2629,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             dbg,
             syscfg,
             exti,
+            stopped: _,
             pwr,
             tim,
             timer_requests: _,
@@ -2626,6 +2704,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             dbg,
             syscfg,
             exti,
+            stopped: _,
             pwr,
             tim,
             timer_requests: _,

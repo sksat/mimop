@@ -46,7 +46,7 @@ fn board_identity_and_sram() {
     let bytes = board.save_state().unwrap();
     let header = peek_state_header(&bytes).unwrap();
     assert_eq!(header.id, board.board_name());
-    assert_eq!(header.schema_version, 12);
+    assert_eq!(header.schema_version, 13);
     assert_eq!(board.fork().unwrap().save_state().unwrap(), bytes);
     let mut other = mimop_nucleo_f411re::NucleoF411re::new();
     assert!(other.restore_state(&bytes).is_err());

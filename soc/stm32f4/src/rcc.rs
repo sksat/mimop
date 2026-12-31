@@ -333,6 +333,11 @@ pub struct F4Rcc<C: F4Chip> {
 }
 
 impl<C: F4Chip> F4Rcc<C> {
+    // HSI restart has zero virtual latency.
+    pub(crate) fn wake(&mut self) {
+        self.regs[0] = (self.regs[0] & !0x3f0b0000) | 3;
+        self.regs[2] &= !15;
+    }
     /// Power-on state; `None` leaves HSERDY low.
     pub fn new(hse_hz: Option<u32>) -> Self {
         Self {

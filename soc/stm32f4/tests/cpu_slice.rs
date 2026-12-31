@@ -253,8 +253,7 @@ fn sysresetreq_keeps_undrained_pin_output_and_wire_input() {
 
 #[test]
 fn halted_run_until_does_not_advance_future_frames() {
-    let mut sys = program(&[0xbf30]);
-    sys.cpu_write32(0xe000_ed10, 1 << 2).unwrap();
+    let mut sys = program(&[0xbe00]);
     assert!(!sys.step_one());
     assert_eq!(sys.current_tick(), Tick(1));
     sys.cpu_write32(m::RCC_BASE + 0x30, 1).unwrap();
@@ -315,14 +314,15 @@ fn cpu_firmware_enables_gpio_and_toggles_pa5() {
     }
     assert_eq!(sys.bus().gpio(PortId::A).drive()[5], PinDrive::Low);
     assert_eq!(sys.current_tick().0, sys.executed_instructions());
-    assert!(!sys.step_one());
+    assert!(sys.step_one());
+    assert!(sys.is_sleeping());
     for chunk in [1, 7, 1000, 10_000] {
         let mut batched = Stm32f411System::new(None);
         batched.bus_mut().load_flash(0, &image);
         batched.reset().unwrap();
         batched.cpu_write32(0xe000_ed10, 1 << 2).unwrap();
-        while !batched.is_halted() {
-            batched.run_until(Tick(batched.current_tick().0 + chunk));
+        while batched.current_tick() < sys.current_tick() {
+            batched.run_until(Tick(batched.current_tick().0 + chunk).min(sys.current_tick()));
         }
         assert_eq!(batched.current_tick(), sys.current_tick());
         assert_eq!(batched.cpu(), sys.cpu());
@@ -400,21 +400,7 @@ fn firmware_sends_hi_on_usart2_pa2_with_exact_ticks() {
     sys.reset().unwrap();
     sys.cpu_write32(0xe000_ed10, 1 << 2).unwrap();
     sys.run_until(Tick(10_000));
-    let sr = sys.cpu_read32(m::USART2_BASE).unwrap();
-    assert!(
-        sys.is_halted(),
-        "firmware did not halt pc={:#x} r0={:#x} r3={:#x} sr={:#x} tick={:?}",
-        sys.cpu().pc(),
-        sys.cpu().r[0],
-        sys.cpu().r[3],
-        sr,
-        sys.current_tick()
-    );
-    assert!(
-        sys.halt_reason().unwrap().contains("SLEEPDEEP"),
-        "{:?}",
-        sys.halt_reason()
-    );
+    assert!(sys.is_sleeping());
     let frames = sys.bus_mut().take_tx_on_pin(PortId::A, 2);
     assert_eq!(
         frames.iter().map(|f| f.data as u8).collect::<Vec<_>>(),
@@ -424,8 +410,10 @@ fn firmware_sends_hi_on_usart2_pa2_with_exact_ticks() {
         frames.iter().map(|f| f.end).collect::<Vec<_>>(),
         [Tick(2797), Tick(4187), Tick(5577), Tick(6967)]
     );
-    assert_eq!(sys.current_tick().0, sys.executed_instructions());
-    while stepped.step_one() {}
+    assert!(sys.sleep_ff_ticks() > 0);
+    while stepped.current_tick() < sys.current_tick() {
+        assert!(stepped.step_one());
+    }
     assert_eq!(stepped.current_tick(), sys.current_tick());
     assert_eq!(stepped.cpu().pc(), sys.cpu().pc());
     assert_eq!(stepped.bus_mut().take_tx_on_pin(PortId::A, 2), frames);
@@ -434,8 +422,8 @@ fn firmware_sends_hi_on_usart2_pa2_with_exact_ticks() {
         batched.bus_mut().load_flash(0, &image);
         batched.reset().unwrap();
         batched.cpu_write32(0xe000_ed10, 1 << 2).unwrap();
-        while !batched.is_halted() {
-            batched.run_until(Tick(batched.current_tick().0 + chunk));
+        while batched.current_tick() < sys.current_tick() {
+            batched.run_until(Tick(batched.current_tick().0 + chunk).min(sys.current_tick()));
         }
         assert_eq!(batched.current_tick(), stepped.current_tick());
         assert_eq!(batched.cpu(), stepped.cpu());
@@ -471,9 +459,8 @@ fn wrong_pin_mode_blocks_tx_and_rx_routing() {
 fn frame_due_at_halt_tick_is_kept_when_run_until_is_called_again() {
     use mimop_stm32f4::gpio::PortId;
     let mut insns = vec![0xbf00; 19];
-    insns.push(0xbf30);
+    insns.push(0xbe00);
     let mut sys = program(&insns);
-    sys.cpu_write32(0xe000_ed10, 1 << 2).unwrap();
     sys.cpu_write32(m::RCC_BASE + 0x30, 1).unwrap();
     sys.cpu_write32(m::GPIOA_BASE, 0xa800_0020).unwrap();
     sys.cpu_write32(m::GPIOA_BASE + 0x20, 7 << 8).unwrap();
@@ -491,7 +478,6 @@ fn frame_due_at_halt_tick_is_kept_when_run_until_is_called_again() {
 
 fn configured_usart_program(words: &[u16]) -> Stm32f411System {
     let mut sys = program(words);
-    sys.cpu_write32(0xe000_ed10, 1 << 2).unwrap();
     sys.cpu_write32(m::RCC_BASE + 0x30, 1).unwrap();
     sys.cpu_write32(m::GPIOA_BASE, 0xa800_0020).unwrap();
     sys.cpu_write32(m::GPIOA_BASE + 0x20, 7 << 8).unwrap();
@@ -508,7 +494,7 @@ fn txe_and_tc_polling_match_step_one_with_queued_frames() {
     let words = [
         0x6810, 0x0600, 0xd5fc, 0x6051, // first byte
         0x2159, 0x6810, 0x0600, 0xd5fc, 0x6051, // second byte
-        0x6810, 0x0640, 0xd5fc, 0xbf30, // TC then WFI
+        0x6810, 0x0640, 0xd5fc, 0xbe00, // TC then BKPT
     ];
     let make = || {
         let mut sys = configured_usart_program(&words);

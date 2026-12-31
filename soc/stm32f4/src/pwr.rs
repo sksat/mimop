@@ -13,6 +13,12 @@ pub struct F4Pwr<C: F4Chip> {
 }
 
 impl<C: F4Chip> F4Pwr<C> {
+    pub(crate) fn wake(&mut self) {
+        self.csr |= 1;
+    }
+    pub(crate) fn standby_reset(&mut self, old: &Self) {
+        self.csr = 2 | (old.csr & 1);
+    }
     /// Create reset power control registers.
     pub fn new() -> Self {
         Self {

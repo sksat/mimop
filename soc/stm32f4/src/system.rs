@@ -546,6 +546,19 @@ impl<C: F4Chip> Stm32f4System<C> {
             return deadline;
         }
         self.boundary_dirty = false;
+        if self.bus.stopped {
+            self.scs.skip_dwt_ticks(self.tick.0 - self.bus.now().0);
+            let wake = self.bus.advance_stop(self.tick);
+            if self.bus.standby() {
+                if let Some(cause) = mimop_stm32_common::power::reset(self.bus.iwdg.expired, wake)
+                    && let Err(e) = self.system_reset(cause)
+                {
+                    self.halt = Some(e);
+                }
+                return self.bus.next_event();
+            }
+            deadline = self.bus.next_event();
+        }
         if self.bus.now() != self.tick && self.bus.set_now_with_deadline(self.tick, deadline) {
             deadline = self.bus.next_event();
         }
@@ -556,6 +569,11 @@ impl<C: F4Chip> Stm32f4System<C> {
         self.sleep.observe_pending(&self.scs);
         if !self.sleep.wake(&self.cpu, &self.scs) {
             return self.bus.next_event_if_dirty(deadline);
+        }
+        if self.bus.stopped {
+            self.bus.resume_stop();
+            self.scs.resume_systick(self.tick.0);
+            deadline = self.bus.next_event();
         }
         if !self.scs.any_pending() {
             return self.bus.next_event_if_dirty(deadline);
@@ -802,6 +820,21 @@ impl<C: F4Chip> Stm32f4System<C> {
             None => {}
             Some(Exit::Halt(reason)) => self.halt = Some(reason),
             Some(Exit::Reset) => self.handle_reset_exit(),
+        }
+        if self.sleep.kind.is_some() && self.scs.scr() & 4 != 0 && self.halt.is_none() {
+            self.bus.set_now(self.tick);
+            self.scs.consume_systick(self.tick.0);
+            self.sample_irq_lines();
+            self.sleep.observe_pending(&self.scs);
+            if !self.sleep.wake(&self.cpu, &self.scs) {
+                match self.bus.enter_stop() {
+                    Ok(()) => self.scs.pause_systick(self.tick.0),
+                    Err(e) => {
+                        self.sleep.kind = None;
+                        self.halt = Some(e);
+                    }
+                }
+            }
         }
     }
 
@@ -1202,6 +1235,9 @@ impl<C: F4Chip> Stm32f4System<C> {
         state: crate::state::Stm32f4State<C>,
     ) -> Result<Self, mimop::state::StateError> {
         use mimop::state::StateError;
+        if state.bus.stopped && (state.sleep.kind.is_none() || state.scs.scr() & 4 == 0) {
+            return Err(StateError::InvalidState("F4 Stop".into()));
+        }
         if state.hse_hz != state.bus.rcc().hse_hz() {
             return Err(StateError::InvalidState(
                 "inconsistent HSE frequency".into(),
@@ -1333,7 +1369,8 @@ mod tests {
                     sys.cpu.set_pc(0x2000_0000);
                     sys.cpu_write32(0xe000_ed10, 4).unwrap();
                     sys.run_until(Tick(2));
-                    assert!(sys.halt_reason().unwrap().contains("SLEEPDEEP"));
+                    assert!(sys.is_sleeping());
+                    sys.reset().unwrap();
                 }
                 16 => write(m::FLASH_INTERFACE_BASE + 4, 0x4567_0123),
                 17 => write(m::FLASH_INTERFACE_BASE + 4, 0xcdef_89ab),

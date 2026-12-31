@@ -96,6 +96,9 @@ pub struct Adc {
     dma_stopped: bool,
 }
 impl Adc {
+    pub(crate) fn freeze(&mut self, dt: u64) {
+        self.last_tick.0 = self.last_tick.0.saturating_add(dt);
+    }
     pub fn new() -> Self {
         let mut regs = [0; 20];
         regs[reg::HTR as usize / 4] = 0xfff;

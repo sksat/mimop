@@ -12,6 +12,7 @@ use mimop_cortex_m::v7m::V7mChip;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Stm32f446;
 impl V7mChip for Stm32f446 {
+    const SUPPORTS_DEEP_SLEEP: bool = true;
     type Profile = mimop_cortex_m::v7m::CortexM4F;
     type Irqs = crate::f446::nvic::Stm32f446Irqs;
     type Core = mimop_cortex_m::v7m::scs::CortexM4r0p1Scs;

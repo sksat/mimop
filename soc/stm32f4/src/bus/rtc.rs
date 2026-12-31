@@ -9,13 +9,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let (hz, divisor) = match bd & 0x18300 {
             0x8100 if bd & 2 != 0 => (32768, 1),
             0x8200 if self.rcc.read(CSR) & 2 != 0 => (32000, 1),
-            0x8300 if div >= 2 && self.rcc.read(CR) & (1 << 17) != 0 => {
+            0x8300 if !self.stopped && div >= 2 && self.rcc.read(CR) & (1 << 17) != 0 => {
                 (self.rcc.hse_hz().unwrap_or(0), div)
             }
             _ => (0, 1),
         };
         self.rtc.clock.bind(hz, self.rcc.clocks().hclk_hz, divisor);
-        self.rtc.schedule(true);
+        self.rtc.schedule(!self.stopped);
         self.refresh_auxiliary(0);
     }
     pub(super) fn rtc_lines(&self) -> u32 {
@@ -27,12 +27,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             self.exti.rtc(old, new);
             self.invalidate_exti_irq();
         }
-        self.rtc.schedule(true);
+        self.rtc.schedule(!self.stopped);
         self.refresh_auxiliary(0);
     }
     pub(super) fn sync_rtc(&mut self) {
         let old = self.rtc_lines();
-        self.rtc.advance(self.now, true);
+        self.rtc.advance(self.now, !self.stopped);
         self.update_rtc(old);
     }
     pub(super) fn sample_rtc(&mut self) {

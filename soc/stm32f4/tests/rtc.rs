@@ -113,3 +113,38 @@ fn tamper_two_is_bonded_only_on_f446_pa0() {
     b.gpio_mut(PortId::A).set_external(0, Some(true));
     assert_eq!(b.read32(&(), T + 0x50).unwrap(), 0);
 }
+
+#[test]
+fn stop_resumes_at_wakeup_timer_edge() {
+    let mut s = Stm32f446System::new(None);
+    s.bus_mut()
+        .load_flash(0, &[0, 0, 2, 32, 9, 0, 0, 8, 48, 191, 254, 231]);
+    s.reset().unwrap();
+    s.cpu_mut().primask = true;
+    for (a, v) in [
+        (0xe000ed10, 4),
+        (0xe000e100, 8),
+        (R + 0x40, 1 << 28),
+        (P, 256),
+        (R + 0x74, 1),
+        (R + 0x70, 0x8200),
+        (T + 36, 202),
+        (T + 36, 83),
+        (T + 20, 1),
+        (E, 1 << 22),
+        (E + 8, 1 << 22),
+        (T + 8, 0x4403),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(1999));
+    assert!(s.is_sleeping());
+    let mut fork = s.fork().unwrap();
+    s.run_until(Tick(2000));
+    assert!(fork.step_one());
+    for m in [&mut s, &mut fork] {
+        assert!(!m.is_sleeping());
+        assert_eq!(m.cpu_read32(E + 20), Ok(1 << 22));
+        assert_eq!(m.cpu_read32(P + 4).unwrap() & 1, 1);
+    }
+}
