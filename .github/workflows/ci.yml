@@ -257,14 +257,17 @@ jobs:
       # The multicore launch firmware includes its headers.
       - name: Initialise pico-sdk
         run: git submodule update --init third_party/pico-sdk
+      # They stand for projects outside this repository, and have no lock file of their own.
+      - name: Give the examples the dependencies of this repository
+        run: for e in custom-board library; do cp Cargo.lock "examples/$e/"; done
       - name: Test the custom board CLI
         working-directory: examples/custom-board
-        run: cargo test --locked
+        run: cargo test
       - name: Run the Rust library example without the CLI
         working-directory: examples/library
         run: |
           ./build.sh
-          cargo run --locked
+          cargo run
       - name: Build RP2040 test firmware ELFs
         run: make -j -C soc/rp2040/tests/firmware
       - name: Build AVR test firmware ELFs

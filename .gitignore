@@ -1,5 +1,8 @@
 /target
 /examples/library/target/
+# These stand for projects outside this repository. CI gives them the lock file of this one.
+/examples/custom-board/Cargo.lock
+/examples/library/Cargo.lock
 soc/rp2040/tests/firmware-rs/target
 soc/rp2040/tests/firmware-rtt/target/
 soc/rp2040/tests/firmware-defmt/target/
