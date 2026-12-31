@@ -530,37 +530,26 @@ because the bootloader and UF2 files are not supported.
 
 ## nRF52840
 
-| | |
-|---|:-:|
-| GPIO with SENSE, GPIOTE | ✅ |
-| PPI between the emulated peripherals | ✅ |
-| RTC, TIMER | ✅ |
-| Clock, power, FICR and UICR at startup | ✅ |
-| Flash writing (NVMC) | ❌ |
-| UART0, UARTE0/1 | 🟡 |
-| SPI0–2, SPIM0–3, TWI0/1, TWIM0/1 | 🟡 |
-| SPIS, TWIS, USB | ❌ |
-| SAADC, PWM, watchdog | ❌ |
-| RNG, TEMP | ❌ |
-| Radio | ❌ |
+| Peripheral | Support | Behavior and limits |
+|---|:-:|---|
+| GPIO with SENSE, GPIOTE | 🟡 | 48 pads, two ports, no electrical contention |
+| PPI | 🟡 | Implemented task and event addresses, groups and forks. Unsupported endpoints halt |
+| RTC, TIMER | 🟡 | RTC0–2 and TIMER0–4, nominal clock rates |
+| Clock, power, FICR and UICR | 🟡 | Startup registers, synthetic factory data, DOG reset cause. No debug port |
+| NVMC | 🟡 | Firmware in flash or RAM can program aligned words and erase pages, UICR or all user memory. Changes are visible immediately. READY and READYNEXT share a delay of 41 µs per word, 85 ms per page or UICR, 173 ms for all. Partial erase accumulates milliseconds per page. Cache controls and overlapping program or erase operations halt |
+| SAADC | 🟡 | Inject 0–3.3 V on AIN0–7 (P0.02–05, P0.28–31). Single-ended or differential, scan, limits, calibration and RAM EasyDMA. Oversampling and timer sampling require one channel. Resistor modes halt. No noise or DMA contention |
+| PWM0–3 | 🟡 | Two RAM sequences, four decoder layouts, up or up/down, refresh, end delay, NEXTSTEP, loops and shortcuts. Pin edges use PSEL. Sequence starts are immediate. Invalid buffers and conflicting LOOPSDONE shortcuts halt |
+| WDT | 🟡 | Eight reload requests, sleep pause, TIMEOUT and reset. Nominal 32768 Hz, no debug halt |
+| RNG | 🟡 | Reproducible bytes, VALRDY and STOP shortcut. Bias correction changes the delay only. No physical entropy |
+| TEMP | 🟡 | Fixed 25 °C after 36 µs. Accepts startup copies of zero factory coefficients. Other coefficients halt |
+| UART0, UARTE0/1 | 🟡 | Terminal 0 follows UART0 (byte registers) or UARTE0, terminal 1 follows UARTE1. Connect TXD and RXD in PSEL. UARTE latches RAM buffers at START. CTS and RTS are active low |
+| SPI0–2, SPIM0–3, TWI0/1, TWIM0/1 | 🟡 | Component number = controller number + 1. Use GPIO for chip select and display control. Disable before changing PSEL or modes. EasyDMA lists and SPIM3 hardware CSN and DCX halt |
+| Serial timing | 🟡 | Whole frames rounded up to ticks. Approximate stop and suspend. No individual wire edges, clock stretching or DMA arbitration |
+| SPIS, TWIS, USB, radio | ❌ | Unsupported accesses halt |
 
 Link an ELF for 1 MiB of flash at address 0 and 256 KiB of RAM at `0x20000000`, without
 SoftDevice or a bootloader.
 
-On the DK and XIAO, terminal 0 follows UART0 or UARTE0 and terminal 1
-follows UARTE1. Connect TXD and RXD in PSEL. The DK console uses P0.06
-and P0.08, and XIAO D6 and D7 are P1.11 and P1.12. The terminal follows
-the controller even if firmware chooses other pins. CTS and RTS are active low.
-UART0 uses byte registers. UARTE latches Data RAM buffers at START.
+Use P0.06 and P0.08 for the DK console or P1.11 and P1.12 for XIAO D6 and D7.
 
-For SPI and I2C components, specify the controller number **plus one**
-(e.g. SPI3 for SPIM2) and match the PSEL pins. Use GPIO for chip select
-and display control. Disable the slot before changing PSEL or switching modes.
-Unsupported accesses including EasyDMA lists and SPIM3 hardware CSN and DCX
-halt execution. The model schedules whole frames, rounds durations up to
-ticks and approximates stop and suspend timing. It does not simulate individual
-wire edges, clock stretching, electrical contention or DMA arbitration.
-
-Clock startup times, the order of simultaneous events and the fixed PPI channels are
-based on Nordic's register descriptions and example firmware. They still have to be
-checked against the Product Specification.
+Timings, simultaneous events and fixed PPI routes are approximations.
