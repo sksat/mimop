@@ -362,7 +362,7 @@ impl Fabric {
                 changed |= u.event(self.cycles)
             }
         }
-        if changed {
+        if changed || self.tim.iter().any(Timer::enabled) {
             self.resolve()?
         }
         Ok(())

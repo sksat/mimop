@@ -32,7 +32,19 @@ impl System {
         self.bus.fallback.policy = policy
     }
 
+    /// Acknowledge a pending SDI print packet as an attached debugger.
+    pub fn take_sdi(&mut self) -> Option<Vec<u8>> {
+        let [first, last] = self.bus.sdi;
+        let n = first as u8;
+        if !(1..=7).contains(&n) {
+            return None;
+        }
+        self.bus.sdi[0] = 0;
+        Some((first as u64 | (last as u64) << 32).to_le_bytes()[1..=n as usize].to_vec())
+    }
+
     /// Diagnostics collected by lenient MMIO.
+
     pub fn warnings(&self) -> &[LenientMmioWarning] {
         self.bus.fallback.store.warnings()
     }

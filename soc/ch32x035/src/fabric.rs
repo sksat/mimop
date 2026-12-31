@@ -18,7 +18,8 @@ const TIM2_CC: u8 = 51;
 const TIM2EN: u32 = 1;
 const RCC: u32 = 0x40021000;
 const GPIOA: u32 = 0x40010800;
-const TIM2: u32 = 0x40000000;
+const TIM1EN: u32 = 2048;
+const TIM3EN: u32 = 2;
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Fabric {
     pub g8u6: bool,
@@ -27,7 +28,7 @@ pub struct Fabric {
     pub fallback: crate::mmio::Fallback,
     pub flash: Vec<u8>,
     pub ram: Vec<u8>,
-    sdi: [u32; 2],
+    pub sdi: [u32; 2],
     /// Virtual time in 48 MHz ticks.
     pub now: u64,
     pub cycles: u64,
@@ -51,7 +52,7 @@ pub struct Fabric {
     rst2: u32,
     cfgr: u32,
     actlr: u32,
-    tim: Timer,
+    tim: [Timer; 3],
     stk: SysTick,
 }
 
@@ -86,7 +87,7 @@ impl Default for Fabric {
             rst2: 0,
             cfgr: CFGR_RESET,
             actlr: 0,
-            tim: Timer::default(),
+            tim: [Timer::default(), Timer::default(), Timer::general()],
             stk: SysTick::default(),
         }
     }
@@ -109,26 +110,38 @@ impl Fabric {
         Ok(())
     }
 
-    fn running(&self) -> bool {
-        self.apb1 & !self.rst1 & TIM2EN != 0
+    fn running(&self, i: usize) -> bool {
+        if i == 0 {
+            self.apb2 & !self.rst2 & TIM1EN != 0
+        } else {
+            self.apb1 & !self.rst1 & (1 << (i - 1)) != 0
+        }
     }
 
     pub fn sync(&mut self) {
         let delta = self.cycles - self.last;
         self.last = self.cycles;
         self.stk.advance(delta);
-        if self.running() {
-            self.tim.advance(delta)
+        for i in 0..3 {
+            if self.running(i) {
+                self.tim[i].advance(delta, i == 2)
+            }
         }
     }
 
     pub fn schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
         self.dma_schedule(p)?;
-        let running = self.running();
         self.exti.lines(p);
-        let (update, cc) = self.tim.irqs();
-        p.line(TIM2_UP, running && update);
-        p.line(TIM2_CC, running && cc);
+        for (i, (up, cc)) in [(35, 37), (TIM2_UP, TIM2_CC), (54, 54)]
+            .into_iter()
+            .enumerate()
+        {
+            let (u, c) = self.tim[i].irqs();
+            p.line(up, self.running(i) && (u || i == 2 && c));
+            if i != 2 {
+                p.line(cc, self.running(i) && c);
+            }
+        }
         p.line(12, self.stk.irq());
         p.line(14, self.stk.software());
         self.serial_schedule(p);
@@ -138,11 +151,12 @@ impl Fabric {
     }
 
     fn deadline(&self) -> u64 {
-        let timer = if self.running() {
-            self.tim.next()
-        } else {
-            u64::MAX
-        };
+        let mut timer = u64::MAX;
+        for i in 0..3 {
+            if self.running(i) {
+                timer = timer.min(self.tim[i].next());
+            }
+        }
         let serial = self
             .serial
             .iter()
@@ -190,14 +204,19 @@ impl Fabric {
             }
             0x40021000..=0x400210ff if n == 4 => return self.rcc(a - RCC, w),
             FLASH_ACTLR if v <= LATENCY_MAX => &mut self.actlr,
-            0x40000000..=0x400000ff
-                if self.running()
-                    && (n == 2
-                        || n == 4
-                            && (crate::timer::CH1CVR..=crate::timer::CH4CVR)
-                                .contains(&(a - TIM2))) =>
-            {
-                return self.tim.access(a - TIM2, w);
+            0x40000000..=0x400007ff | 0x40012c00..=0x40012fff => {
+                let i = if a >= 0x40012c00 {
+                    0
+                } else if a < 0x40000400 {
+                    1
+                } else {
+                    2
+                };
+                let off = a & 1023;
+                if !self.running(i) || !(n == 2 || n == 4 && (52..=64).contains(&off)) {
+                    return Err(format!("TIM{} clock/reset or width {n}", i + 1));
+                }
+                return self.tim[i].access(i, off, w);
             }
             0x40010800..=0x400113ff => {
                 let i = ((a - GPIOA) / 1024) as usize;
@@ -272,7 +291,7 @@ impl Bus for Fabric {
                 .mmio(a, n, w)
                 .or_else(|e| self.fallback.access(a, n, w, self.now, e))?;
             if w.is_some()
-                && matches!(a, 0x40010004 | 0x40010800..=0x400113ff | 0x4002100c..=0x4002101c | 0x40004400..=0x40004c14 | 0x40013800..=0x40013814)
+                && matches!(a, 0x40000000..=0x400007ff|0x40012c00..=0x40012fff|0x40010004 | 0x40010800..=0x400113ff | 0x4002100c..=0x4002101c | 0x40004400..=0x40004c14 | 0x40013800..=0x40013814)
             {
                 self.resolve()?;
             }
@@ -305,7 +324,7 @@ impl Fabric {
             && self.exti.valid()
             && self.actlr <= LATENCY_MAX
             && self.stk.valid_state()
-            && self.tim.valid_state()
+            && self.tim.iter().all(Timer::valid_state)
             && self.gpio.iter().all(|p| p.out < 1 << 24)
             && self.edges.iter().all(|e| e.pin < 24 && e.tick <= now)
             && self.edges.is_sorted_by_key(|e| e.tick)

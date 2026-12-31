@@ -74,16 +74,16 @@ fn wrap() {
         (12, 7),
         (0, 1),
     ] {
-        t.access(a, Some(v)).unwrap();
+        t.access(1, a, Some(v)).unwrap();
     }
     assert_eq!(t.next(), 96);
-    t.advance(96);
+    t.advance(96, false);
     assert_eq!(t.irqs(), (false, true));
-    t.access(16, Some(!4)).unwrap();
+    t.access(1, 16, Some(!4)).unwrap();
     assert_eq!(t.irqs(), (false, false));
-    t.advance((32768 - 12) * 8);
+    t.advance((32768 - 12) * 8, false);
     assert_eq!(t.irqs(), (false, true));
-    t.advance(32768 * 8);
+    t.advance(32768 * 8, false);
     assert_eq!(t.irqs(), (true, true));
 }
 
@@ -553,4 +553,38 @@ fn invalid_entry_and_deadline() {
     s.entry = 0;
     s.bus.due = 99;
     assert!(System::from_state(&s.save_state().unwrap()).is_err());
+}
+
+#[test]
+fn timer_profiles() {
+    let mut b = Fabric::default();
+    for (i, base) in [0x40012c00, 0x40000000, 0x40000400].into_iter().enumerate() {
+        assert!(b.access(base, 2, None).is_err());
+        let (gate, bit) = [(24, 2048), (28, 1), (28, 2)][i];
+        b.access(0x40021000 + gate, 4, Some(bit)).unwrap();
+        assert_eq!(b.access(base + 0x2c, 2, None).unwrap(), 65535);
+        assert_eq!(b.access(base + 0x40, 4, None).is_ok(), i != 2);
+        b.access(base + 0x2c, 2, Some(9)).unwrap();
+        b.access(base, 2, Some(1)).unwrap();
+        b.cycles += 10;
+        assert_eq!(b.access(base + 16, 2, None).unwrap() & 1, 1);
+        b.access(0x40021000 + gate - 12, 4, Some(bit)).unwrap();
+        assert!(b.access(base, 2, None).is_err());
+    }
+}
+
+#[test]
+fn capture_on_pa6() {
+    let mut s = System::default();
+    for (a, n, v) in [
+        (0x4002101c, 4, 2),
+        (0x40000418, 2, 1),
+        (0x40000420, 2, 1),
+        (0x40000400, 2, 1),
+    ] {
+        s.bus.access(a, n, Some(v)).unwrap();
+    }
+    s.bus.cycles = 33;
+    s.drive_pad(PortId::A, 6, Drive::High).unwrap();
+    assert_eq!(s.bus.access(0x40000434, 4, None).unwrap(), 33);
 }

@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 target=../../../../target
 arch=riscv32imc-unknown-none-elf
-cargo build -j4 --locked --target "$arch" --target-dir "$target"
+cargo build -j3 --locked --target "$arch" --target-dir "$target"
 # Tests of several processes run this script at the same time.
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT

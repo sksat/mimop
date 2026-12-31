@@ -97,7 +97,8 @@ impl Port {
 
 impl Fabric {
     pub(crate) fn resolve(&mut self) -> Result<(), String> {
-        let af = self.serial_drives();
+        let mut af = self.serial_drives();
+        self.timer_drives(&mut af)?;
         for port in [PortId::A, PortId::B, PortId::C] {
             let bank = port as usize;
             for pin in 0..24 {
@@ -131,7 +132,20 @@ impl Fabric {
                 };
                 if self.pads[bank][pin] != state {
                     if self.pads[bank][pin].high != high {
-                        self.exti.edge(bank, pin, high)
+                        self.exti.edge(bank, pin, high);
+                        if self.gpio[bank].input(pin) {
+                            for i in 0..3 {
+                                if self.tim[i].enabled()
+                                    && self.running(i)
+                                    && let Some(c) = self
+                                        .timer_routes(i)
+                                        .iter()
+                                        .position(|&n| n == bank * 24 + pin)
+                                {
+                                    self.tim[i].capture(c, high);
+                                }
+                            }
+                        }
                     }
                     self.pads[bank][pin] = state;
                     self.edges.push(PadEdge {
@@ -145,6 +159,51 @@ impl Fabric {
             }
         }
         self.sample_inputs();
+        Ok(())
+    }
+}
+
+impl Fabric {
+    fn timer_routes(&self, i: usize) -> [usize; 4] {
+        match i {
+            0 => match self.pcfr >> 15 & 7 {
+                0 | 1 => [33, 34, 35, 64],
+                2 => [33, 34, 35, 36],
+                3 => [48, 49, 50, 51],
+                _ => [72, 72, 62, 72],
+            },
+            1 => match self.pcfr >> 18 & 7 {
+                0 => [0, 1, 2, 3],
+                1 => [45, 39, 2, 3],
+                2 => [0, 1, 27, 28],
+                3 => [45, 39, 27, 28],
+                4 => [40, 41, 42, 43],
+                5 => [67, 12, 13, 48],
+                _ => [67, 62, 63, 48],
+            },
+            _ => {
+                let [a, b] = [[6, 7], [28, 29], [67, 66], [3, 4]][(self.pcfr >> 21 & 3) as usize];
+                [a, b, 72, 72]
+            }
+        }
+    }
+    fn timer_drives(&self, af: &mut [[Option<bool>; 24]; 3]) -> Result<(), String> {
+        for (i, t) in self.tim.iter().enumerate() {
+            if !t.enabled() || !self.running(i) {
+                continue;
+            }
+            for (c, pad) in self.timer_routes(i).into_iter().enumerate() {
+                if let Some(level) = t.output(c, i != 2) {
+                    if pad >= 72 {
+                        return Err(format!("TIM{} unavailable channel {}", i + 1, c + 1));
+                    }
+                    let (bank, pin) = (pad / 24, pad % 24);
+                    if self.gpio[bank].af_output(pin) && af[bank][pin].replace(level).is_some() {
+                        return Err(format!("TIM{} conflicting alternate output", i + 1));
+                    }
+                }
+            }
+        }
         Ok(())
     }
 }

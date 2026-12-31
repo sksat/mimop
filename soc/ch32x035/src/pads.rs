@@ -64,6 +64,7 @@ impl System {
             .get_mut(pin)
             .ok_or("invalid GPIO pin")? = drive;
         self.bus.now = self.now;
+        self.bus.sync();
         self.bus.resolve()?;
         self.bus.external_change(&mut self.hart.pfic);
         Ok(())

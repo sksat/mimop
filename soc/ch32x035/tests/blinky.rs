@@ -180,3 +180,26 @@ fn uart_firmware() {
         assert!((pair[1][0].0 - pair[0][0].0).abs_diff(48_000_000) < 150_000);
     }
 }
+
+#[test]
+fn pwm() {
+    let Some(mut s) = firmware("blinky_pwm") else {
+        return;
+    };
+    let mut log = Vec::new();
+    for tick in (10000..=2500000).step_by(10000) {
+        s.run_until(tick).unwrap();
+        if let Some(bytes) = s.take_sdi() {
+            log.extend(bytes)
+        }
+    }
+    assert!(String::from_utf8(log).unwrap().contains("max duty"));
+    let rising: Vec<_> = s
+        .pad_edges()
+        .iter()
+        .filter(|e| e.port == PortId::B && e.pin == 12 && e.state.high)
+        .map(|e| e.tick)
+        .collect();
+    assert!(rising.len() > 10, "{rising:?}");
+    assert_eq!(rising[5] - rising[4], 48000);
+}
