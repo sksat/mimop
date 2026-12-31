@@ -140,12 +140,18 @@ impl Devices {
 }
 
 impl Stm32f103Bus {
-    pub(super) fn spi_dma_complete(&mut self, address: u32, tx: bool) {
+    pub(super) fn serial_dma_complete(&mut self, address: u32, tx: bool) {
         if let Some(id) = SpiId::ALL
             .into_iter()
             .find(|id| id.base() + spi::reg::DR == address)
         {
             self.devices.spi[id.index()].dma_complete(tx);
+        } else if tx
+            && let Some(id) = I2cId::ALL
+                .into_iter()
+                .find(|id| id.base() + i2c::reg::DR == address)
+        {
+            self.devices.i2c[id.index()].dma_tx_complete();
         }
     }
     pub fn set_i2c_smba(&mut self, id: I2cId, low: bool) {

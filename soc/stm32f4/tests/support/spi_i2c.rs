@@ -551,3 +551,39 @@ fn wired_i2c_dual_address() {
     assert_eq!(r(sys.bus_mut(), s + 20), 0x50);
     assert_eq!(r(sys.bus_mut(), s + 16), 0x42);
 }
+
+// RM0383 §18.3.9 and RM0390 I2C packet error checking.
+#[test]
+fn tx_dma_appends_pec_on_eot() {
+    let mut bus = Bus::new(None);
+    bus.attach_i2c_component(I2cId::One, I2cComponent::eeprom24(0x50, 256, 8, 1));
+    let i = I2cId::One.base();
+    w(&mut bus, RCC + 48, 1 << 21);
+    w(&mut bus, RCC + 64, 1 << 21);
+    w(&mut bus, RCC + 8, 4 << 10);
+    w(&mut bus, 0x20000000, 0x5a02);
+    let s = 0x40026010 + 6 * 24;
+    w(&mut bus, s + 4, 2);
+    w(&mut bus, s + 8, i + 16);
+    w(&mut bus, s + 12, 0x20000000);
+    w(&mut bus, s, 0x2000441);
+    w(&mut bus, i + 28, 1);
+    w(&mut bus, i + 4, 0x1808);
+    w(&mut bus, i, 0x123);
+    bus.set_now(Tick(4));
+    assert_eq!(r(&mut bus, i + 20), 1);
+    w(&mut bus, i + 16, 160);
+    bus.set_now(Tick(40));
+    assert_eq!(r(&mut bus, i + 20), 2);
+    assert_eq!(r(&mut bus, s + 4), 2);
+    r(&mut bus, i + 24);
+    assert_eq!(r(&mut bus, s + 4), 0);
+    bus.set_now(Tick(112));
+    assert_eq!(r(&mut bus,i+20) & 4,0);
+    bus.set_now(Tick(148));
+    assert_ne!(r(&mut bus,i+20) & 4,0);
+    w(&mut bus,i,0x223);
+    bus.set_now(Tick(152));
+    let I2cComponent::Eeprom24 { memory, .. } = &bus.i2c_port(I2cId::One).components()[0] else {panic!()};
+    assert_eq!(memory[2..4],[0x5a,0xe3]);
+}

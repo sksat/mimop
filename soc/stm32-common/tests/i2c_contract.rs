@@ -487,3 +487,32 @@ fn general_call_overrun_and_smbus_headers() {
     assert_ne!(s.read(SR1, Tick(0)) & SR1_OVR, 0);
     assert_eq!(s.read(DR, Tick(0)), 3);
 }
+
+// RM0383 §18.3.9 and RM0008 packet error checking. EOT_1 selects
+// the next byte for checking and the DMA still receives it.
+#[test]
+fn slave_dma_checks_pec() {
+    use mimop_stm32_common::ip::i2c::I2cBus;
+    for pec in [0x11, 0x10] {
+        let mut s = I2c::new(true);
+        s.write(
+            CR1,
+            CR1_PE | CR1_ACK | CR1_ENPEC | CR1_SMBUS | CR1_ENARP,
+            !0,
+            Tick(0),
+        );
+        s.write(CR2, CR2_DMAEN | CR2_LAST | CR2_ITERREN, !0, Tick(0));
+        s.start();
+        assert!(s.address(0x61, false));
+        s.read_status();
+        s.read(SR2, Tick(0));
+        s.set_dma_remaining(2);
+        assert!(I2cBus::write(&mut s, 42));
+        assert_eq!(s.read(DR, Tick(0)), 42);
+        s.set_dma_remaining(1);
+        assert_eq!(I2cBus::write(&mut s, pec), pec == 0x11);
+        assert_eq!(s.er_irq_line(), pec != 0x11);
+        assert!(s.rx_dma_request());
+        assert_eq!(s.read(DR, Tick(0)), u32::from(pec));
+    }
+}

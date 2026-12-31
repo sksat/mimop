@@ -224,7 +224,7 @@ impl ChannelDmaPort<7> for Stm32f103Bus {
         let base = CHANNEL_BASE + CHANNEL_STRIDE * ch as u32;
         let config = self.dma.read(base);
         if config & MEM2MEM == 0 {
-            self.spi_dma_complete(self.dma.read(base + 8), config & DIR != 0);
+            self.serial_dma_complete(self.dma.read(base + 8), config & DIR != 0);
         }
     }
 }

@@ -240,6 +240,14 @@ impl I2c {
         let buffered = u32::from(self.rx.is_some()) + u32::from(self.second.is_some());
         self.dma_remaining = count.saturating_sub(buffered);
     }
+    fn dma_pec(&self) -> bool {
+        self.cr1 & CR1_ENPEC != 0 && self.cr2 & (CR2_DMAEN | CR2_LAST) == CR2_DMAEN | CR2_LAST
+    }
+    pub fn dma_tx_complete(&mut self) {
+        if self.dma_pec() {
+            self.cr1 |= CR1_PEC;
+        }
+    }
     pub fn next_event(&self) -> Option<Tick> {
         self.line.deadline(self.due)
     }
@@ -342,7 +350,7 @@ impl I2c {
                         self.sr1 |= SR1_AF;
                         self.tx = None;
                         self.sr1 &= !SR1_TXE;
-                    } else if self.tx.is_none() {
+                    } else if self.tx.is_none() && !self.pec_requested() {
                         self.sr1 |= SR1_BTF | SR1_TXE;
                     }
                 }
@@ -350,6 +358,9 @@ impl I2c {
                     let byte = peer.read();
                     let dma = self.cr2 & CR2_DMAEN != 0;
                     let last = dma && self.cr2 & CR2_LAST != 0 && self.dma_remaining == 1;
+                    if last && self.dma_pec() {
+                        self.cr1 |= CR1_PEC;
+                    }
                     if dma {
                         self.dma_remaining = self.dma_remaining.saturating_sub(1);
                     }
@@ -663,6 +674,9 @@ impl I2cBus for I2c {
             self.second = Some(b);
             self.sr1 |= SR1_BTF
         }
+        if self.dma_pec() && self.dma_remaining == 1 {
+            self.cr1 |= CR1_PEC;
+        }
         self.check(b) && self.cr1 & CR1_ACK != 0
     }
     fn read(&mut self) -> u8 {
@@ -685,8 +699,14 @@ impl I2cBus for I2c {
             return;
         }
         if ack {
-            self.sr1 |= SR1_BTF | SR1_TXE
+            if !self.pec_requested() {
+                self.sr1 |= SR1_TXE;
+                if self.cr1 & CR1_NOSTRETCH == 0 {
+                    self.sr1 |= SR1_BTF;
+                }
+            }
         } else {
+            self.line.selected = false;
             self.sr1 |= SR1_AF;
             self.sr1 &= !(SR1_BTF | SR1_TXE);
             self.tx = None
