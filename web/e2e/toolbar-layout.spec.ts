@@ -52,7 +52,7 @@ for (const board of ["pico", "nucleo-h743zi2"]) {
     expect(await page.locator(".share").evaluate(el => el.scrollWidth <= el.clientWidth && el.clientHeight < 44)).toBe(true);
     await firmwareMenu(page);
     await expect(page.locator("#firmware-menu .elf-sample-row[aria-current=true]")).toHaveAttribute("aria-label", title!);
-    await expect(page.locator('.elf-sample-row:not([aria-disabled=true])')).toHaveCount(0);
+    await expect(page.locator(".elf-sample-row[aria-disabled=true]")).toHaveCount(0);
     await shareMenu(page);
     await expect(page.getByRole("button", { name: "Save snapshot" })).toBeInViewport();
   });
@@ -76,6 +76,12 @@ for (const width of [390, 820, 1440]) {
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
     await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Running");
+    let release = () => {};
+    const released = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/firmware/**", async (route) => { await released; await route.continue(); });
+    await firmwareMenu(page);
+    await page.locator("#firmware-menu .elf-sample-row").nth(1).click();
+    await page.keyboard.press("Escape");
     await page.evaluate(() => {
       const transfer = new DataTransfer();
       transfer.items.add(new File(["drop"], "dropped.elf"));
@@ -83,5 +89,7 @@ for (const width of [390, 820, 1440]) {
     });
     await expect(page.locator(".elf-drop-message")).toBeInViewport({ ratio: 1 });
     expect(await toolbarCollisions(page)).toEqual([]);
+    release();
+    await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
   });
 }
