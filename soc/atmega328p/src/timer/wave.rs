@@ -1,17 +1,17 @@
 //! Use Timer1's WGM numbering internally for all three counters.
 
 #[derive(Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub(super) struct Wave {
+pub(crate) struct Wave {
     active: Option<[u16; 2]>,
     down: bool,
     pub(super) inhibit: bool,
     pub(super) output: u8,
-    pub(super) held: bool,
+    pub(crate) held: bool,
     samples: u8,
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Mode(pub u8);
+pub(crate) struct Mode(pub u8);
 
 impl Mode {
     pub fn pwm(self) -> bool {
@@ -46,7 +46,10 @@ impl Wave {
         if m.0 == 13 {
             eprintln!("warning: reserved timer waveform mode");
         }
-        if !m.dual() {self.down=false;} if !m.pwm() {
+        if !m.dual() {
+            self.down = false;
+        }
+        if !m.pwm() {
             self.down = false;
             self.active = None;
             for i in 0..2 {
@@ -62,6 +65,9 @@ impl Wave {
         if m.pwm() {
             self.active.get_or_insert(old);
         }
+    }
+    pub fn unstable(&self, level: bool) -> bool {
+        self.samples & 7 != if level { 7 } else { 0 }
     }
     pub fn sample(&mut self, level: bool, cs: u8) -> bool {
         self.samples = (self.samples << 1 | u8::from(level)) & 15;
@@ -130,6 +136,7 @@ impl Wave {
         flags: &mut u8,
         mut n: u64,
     ) -> u16 {
+        if !m.dual(){self.down=false;}
         while n != 0 {
             if n > 1 {
                 let skip = n.min(self.distance(m, max, c, ocr, icr, 39) - 1);
@@ -155,7 +162,7 @@ impl Wave {
             let allow = !std::mem::take(&mut self.inhibit);
             let hit = c == top && (allow || !matches!(m.0, 4 | 9 | 11 | 15));
             let wrap = !self.down && (hit || c == max);
-            if hit && m.icr() {
+            if hit && !dual && m.icr() {
                 *flags |= 32;
             }
             let connected = m.connected(com);
@@ -198,7 +205,8 @@ impl Wave {
                     *flags |= 1;
                     self.down = false;
                 }
-                if c == top && !self.down || top == 0 {
+                if c == top && !self.down {
+                    if m.icr(){*flags|=32;}
                     if !at_bottom {
                         self.active = None;
                     }

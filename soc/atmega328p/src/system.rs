@@ -193,6 +193,7 @@ pub struct Atmega328pSystem {
     /// SEI/RETI. This flag suppresses IRQ check for one step after I flag is set.
     pub(crate) irq_inhibit: bool,
     /// CPU cycles not yet applied to peripherals. Zero at every public boundary.
+    pub(crate) pin_edges: Option<Vec<(u64, u64, u64)>>,
     pub(crate) periph_lag: u64,
     /// Instructions executed inside run_until windows (diagnostic only).
     window_insns: u64,
@@ -282,6 +283,7 @@ impl Atmega328pSystem {
             power: Power::default(),
             irq_inhibit: false,
             periph_lag: 0,
+            pin_edges: None,
             window_insns: 0,
             window_io_accesses: 0,
             timer1_tcnt_h_snap: 0,
@@ -530,10 +532,6 @@ impl Atmega328pSystem {
 
                 // Tick timers BEFORE syncing register writes, so that writes from
                 // this instruction (e.g. OUT TCCR0B) don't affect elapsed cycles.
-                // Peripheral ticks don't touch GPIO pins, so pin-change observation
-                // is deferred until after `sync_bus_to_peripherals()` below — that
-                // way an OUT PORTx / DDRx in this same instruction is visible to
-                // the pin-change / external-interrupt sampler in the same step.
                 self.advance_peripherals(step_cycles);
 
                 if !fast {
@@ -877,7 +875,7 @@ impl Atmega328pSystem {
         {
             return 0;
         }
-        let timer_deadline = if self.timer0.timsk | self.timer1.timsk | self.timer2.timsk == 0 {
+        let mut timer_deadline = if self.timer0.timsk | self.timer1.timsk | self.timer2.timsk == 0 {
             u64::MAX
         } else {
             self.timer0
@@ -885,6 +883,9 @@ impl Atmega328pSystem {
                 .min(self.timer1.next_irq_event_in())
                 .min(self.timer2.next_irq_event_in())
         };
+        if self.timer_pins() {
+            timer_deadline = timer_deadline.min(self.pin_deadline(Clocks::active(self.power.prr)));
+        }
         // No instruction window fits before this interrupt.
         if timer_deadline <= MAX_INSN_CYCLES {
             return 1;
@@ -1122,11 +1123,14 @@ impl Atmega328pSystem {
             }
             ReadOnly | Slow => unreachable!(),
         }
+        if matches!(io.register, Timer0 | Timer1 | Timer2) {
+            self.refresh_oc();
+        }
         self.window_budget()
     }
 
     fn tick_peripherals_per_cycle(&mut self, n: u64) {
-        if self.power.prr != 0 || self.coupled() {
+        if self.power.prr != 0 || self.coupled() || self.timer_pins() {
             self.advance_gated(n, Clocks::active(self.power.prr));
             return;
         }
@@ -1149,19 +1153,13 @@ impl Atmega328pSystem {
 
     /// Bulk-advance independent peripherals between CPU accesses.
     fn advance_peripherals(&mut self, n: u64) {
-        if self.power.prr != 0 || self.coupled() {
+        if self.power.prr != 0 || self.coupled() || self.timer_pins() {
             self.advance_gated(n, Clocks::active(self.power.prr));
             return;
         }
-        if self.timer0.tccrb & 7 != 0 {
-            self.timer0.advance(n);
-        }
-        if self.timer1.tccrb & 7 != 0 {
-            self.timer1.advance(n);
-        }
-        if self.timer2.tccrb & 7 != 0 || self.timer2.asynchronous() {
-            self.timer2.advance(n);
-        }
+        self.timer0.advance(n);
+        self.timer1.advance(n);
+        self.timer2.advance(n);
         if !self.adc.tick_idle() {
             self.adc.advance(n);
         }
@@ -1539,6 +1537,18 @@ impl Atmega328pSystem {
             }
         }
 
+        if self.bus.is_io_dirty(0x43) {
+            let v = io[0x23];
+            if v & 1 != 0 {
+                self.timer0.prescaler_count = 0;
+                self.timer1.prescaler_count = 0;
+            }
+            self.timer0.wave.held = v & 129 == 129;
+            self.timer1.wave.held = v & 129 == 129;
+        }
+        if self.timer_pins() || self.gpio.portb.override_mask | self.gpio.portd.override_mask != 0 {
+            self.refresh_oc();
+        }
         // ADC: drive the atomic-read latch from ADCL/ADCH reads.
         // Reading ADCL arms the latch; reading ADCH releases it. Done before
         // dirty writes so a write in the same instruction sees the updated state.
@@ -1639,8 +1649,6 @@ impl Atmega328pSystem {
             } else {
                 self.tick_peripherals_per_cycle(ee_stall);
             }
-            // Pins don't change during EEPROM stall (no peripheral drives GPIO);
-            // a single observation at the end keeps the snapshot in sync.
             self.observe_extint_pins();
         }
 
@@ -1839,6 +1847,7 @@ impl Atmega328pSystem {
             power,
             irq_inhibit,
             periph_lag,
+            pin_edges: _,
             window_insns: _,       // diagnostic counter
             window_io_accesses: _, // diagnostic counter
             timer1_tcnt_h_snap,

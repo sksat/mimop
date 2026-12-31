@@ -178,8 +178,86 @@ impl Atmega328pSystem {
         None
     }
 
+    pub(super) fn timer_pins(&self) -> bool {
+        (self.timer0.tccra | self.timer1.tccra | self.timer2.tccra) & 240 != 0
+            || self.timer0.tccrb & 6 == 6
+            || self.timer1.tccrb & 6 == 6
+            || self.timer2.asynchronous()
+    }
+    pub(super) fn refresh_oc(&mut self) {
+        let (m0, v0) = self.timer0.pins();
+        let (m1, v1) = self.timer1.pins();
+        let (m2, v2) = self.timer2.pins();
+        let pb = |a, b| a << 1 | (b & 1) << 3;
+        let pd = |a, b| (a & 1) << 6 | (a & 2) << 4 | (b & 2) << 2;
+        self.gpio.portb.override_mask = pb(m1, m2);
+        self.gpio.portb.override_value = pb(v1, v2) & self.gpio.portb.override_mask;
+        self.gpio.portd.override_mask = pd(m0, m2);
+        self.gpio.portd.override_value = pd(v0, v2) & self.gpio.portd.override_mask;
+    }
+    pub(super) fn pin_deadline(&self, c: Clocks) -> u64 {
+        let mut d = u64::MAX;
+        let pd = self.gpio.portd.read_pin();
+        if c.live(TIMER0) {
+            if self.timer0.tccrb & 6 == 6 && self.timer0.wave.unstable(pd & 16 != 0) {
+                return 1;
+            }
+            if self.timer0.tccra & 240 != 0 {
+                d = d.min(self.timer0.next_pin_event());
+            }
+        }
+        if c.live(TIMER1) {
+            if self.timer1.tccrb & 6 == 6 && self.timer1.wave.unstable(pd & 32 != 0) {
+                return 1;
+            }
+            if self.timer1.tccra & 240 != 0 {
+                d = d.min(self.timer1.next_pin_event());
+            }
+        }
+        if c.live(TIMER2) && (self.timer2.tccra & 240 != 0 || self.timer2.asynchronous()) {
+            d = d.min(self.timer2.next_pin_event());
+        }
+        d
+    }
     #[cold]
-    pub(super) fn advance_gated(&mut self, n: u64, c: Clocks) {
+    pub(super) fn advance_gated(&mut self, mut n: u64, c: Clocks) {
+        if !self.timer_pins() {
+            self.advance_domains(n, c);
+            return;
+        }
+        self.refresh_oc();
+        while n > 0 {
+            let step = n.min(self.pin_deadline(c));
+            let old = self.gpio.pads();
+            let pd = self.gpio.portd.read_pin();
+            if c.live(TIMER0) && self.timer0.tccrb & 6 == 6 {
+                self.timer0.external(pd & 16 != 0);
+            }
+            if c.live(TIMER1) && self.timer1.tccrb & 6 == 6 {
+                self.timer1.external(pd & 32 != 0);
+            }
+            self.advance_domains(step, c);
+            self.refresh_oc();
+            n -= step;
+            let pads = self.gpio.pads();
+            if old != pads {
+                self.extint.sample(
+                    self.gpio.portb.read_pin(),
+                    self.gpio.portc.read_pin(),
+                    self.gpio.portd.read_pin(),
+                    c.io,
+                );
+                if let Some(edges) = &mut self.pin_edges {
+                    edges.push((
+                        self.current_tick.0 - n,
+                        pads,
+                        self.gpio.output_enable_bitmask() as u64,
+                    ));
+                }
+            }
+        }
+    }
+    fn advance_domains(&mut self, n: u64, c: Clocks) {
         if c.io && self.coupled() {
             if c.live(ADC) {
                 self.observe_trigger();
@@ -312,6 +390,9 @@ impl Atmega328pSystem {
             .next_event_in()
             .min(self.eeprom.next_event_in())
             .min(self.flash_controller.next_event_in(now).max(1));
+        if self.timer_pins() {
+            n = n.min(self.pin_deadline(c));
+        }
         if c.live(TIMER0) {
             n = n.min(self.timer0.next_irq_event_in());
         }

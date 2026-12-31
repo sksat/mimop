@@ -22,6 +22,8 @@ pub struct GpioPort {
     /// Host-driven inputs; released inputs sample the internal pull-up.
     host_drive: u8,
     effective_input: u8,
+    pub(crate) override_mask: u8,
+    pub(crate) override_value: u8,
 }
 
 impl Default for GpioPort {
@@ -32,6 +34,8 @@ impl Default for GpioPort {
             pin_input: 0,
             host_drive: u8::MAX,
             effective_input: 0,
+            override_mask: 0,
+            override_value: 0,
         }
     }
 }
@@ -45,11 +49,12 @@ impl GpioPort {
         };
         self.refresh_input();
     }
-    /// Read PINx: for output pins returns PORTx value, for input pins returns pin_input.
+    /// Read PINx: for output pins returns the driven level, for input pins returns pin_input.
     ///
     /// Released input pins sample the PORT pull-up; a driven input overrides it.
     pub fn read_pin(&self) -> u8 {
-        (self.port & self.ddr) | (self.effective_input & !self.ddr)
+        ((self.port & !self.override_mask | self.override_value) & self.ddr)
+            | (self.effective_input & !self.ddr)
     }
 
     fn refresh_input(&mut self) {
@@ -161,13 +166,18 @@ impl AvrGpio {
         }
     }
 
+    pub(crate) fn pads(&self) -> u64 {
+        self.portb.read_pin() as u64
+            | ((self.portc.read_pin() as u64 & 127) << 8)
+            | ((self.portd.read_pin() as u64) << 15)
+    }
     /// Compute GPIO output state as a linear bitmask (PB=0-7, PC=8-14, PD=15-22).
     /// Only output-enabled pins are reflected.
     pub fn output_bitmask(&self) -> u32 {
-        let pb = (self.portb.port() & self.portb.ddr) as u32;
+        let pb = (self.portb.read_pin() & self.portb.ddr) as u32;
         // PORTC has only 7 pins (PC0-PC6), mask off bit 7
         let pc = ((self.portc.port() & self.portc.ddr & 0x7F) as u32) << 8;
-        let pd = ((self.portd.port() & self.portd.ddr) as u32) << 15;
+        let pd = ((self.portd.read_pin() & self.portd.ddr) as u32) << 15;
         pb | pc | pd
     }
 
