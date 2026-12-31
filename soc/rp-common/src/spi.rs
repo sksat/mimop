@@ -11,6 +11,14 @@ struct Master {
     start: u64,
     due: u64,
     cycles: u64,
+    phase: Phase,
+}
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+enum Phase {
+    Start,
+    Control,
+    Turnaround,
+    Data,
 }
 fn valid_wire(w: &[u8; 8]) -> bool {
     w.iter()
@@ -187,6 +195,7 @@ impl SpiBus {
             start: now,
             due: now,
             cycles: 0,
+            phase: Phase::Start,
         });
         Ok(())
     }
@@ -208,23 +217,46 @@ impl SpiBus {
         if now < h.due {
             return;
         }
-        if h.cycles != 0 {
-            let word = h.request.words[h.result.words.len()];
+        let rate = u64::from(h.request.hz);
+        let word = h.request.words[h.result.words.len()];
+        if matches!(h.phase, Phase::Data) {
             h.result.words.push(s.finish_slave(word));
             if h.result.words.len() == h.request.words.len() {
                 self.results
                     .push_back(self.host[index].take().unwrap().result);
                 return;
             }
+            h.phase = Phase::Start;
         }
-        let rate = u64::from(h.request.hz);
-        s.select_slave(rate, hz);
-        let extra = match s.frame_format() {
-            2 => 9,
-            1 => u32::from(h.cycles == 0),
-            _ => u32::from(h.cycles != 0 && !s.clock_phase()),
+        let clocks = match h.phase {
+            Phase::Control => {
+                s.control(word);
+                h.phase = Phase::Turnaround;
+                1
+            }
+            Phase::Turnaround => {
+                s.turnaround();
+                h.phase = Phase::Data;
+                s.frame_bits()
+            }
+            Phase::Start => {
+                s.select_slave(rate, hz);
+                if s.frame_format() == 2 {
+                    h.phase = Phase::Control;
+                    8
+                } else {
+                    h.phase = Phase::Data;
+                    let extra = if s.frame_format() == 1 {
+                        h.cycles == 0
+                    } else {
+                        h.cycles != 0 && !s.clock_phase()
+                    };
+                    s.frame_bits() + u32::from(extra)
+                }
+            }
+            Phase::Data => unreachable!(),
         };
-        h.cycles += u64::from(s.frame_bits() + extra);
+        h.cycles = h.cycles.saturating_add(u64::from(clocks));
         h.due = h
             .start
             .saturating_add(h.cycles.saturating_mul(sys).div_ceil(rate));
@@ -264,6 +296,7 @@ impl SpiBus {
                 (if level(false) { !word } else { 0 }) | if level(true) { word } else { 0 }
             };
             let ready = linked && transfer(i + 1, j + 1, 1) == 1 && transfer(i + 2, j + 2, 1) == 1;
+            let phase = m.microwire_phase();
             let mut finished = false;
             m.sync(now, sys, hz, |word, _| {
                 finished = true;
@@ -279,6 +312,13 @@ impl SpiBus {
                     |v| transfer(j + 3, i, v),
                 )
             });
+            if phase != m.microwire_phase() {
+                match m.microwire_phase() {
+                    Some((16, word)) => s.control(transfer(i + 3, j, word)),
+                    Some((18, _)) => s.turnaround(),
+                    _ => (),
+                }
+            }
             if m.shifting() && (finished || !s.selected()) && s.is_enabled() && ready {
                 if m.frame_format() != s.frame_format()
                     || m.frame_bits() != s.frame_bits()
@@ -524,11 +564,16 @@ mod serial_contract {
             s.write(4, 6);
             m.write(8, 0xabc);
             s.write(8, 0x456);
-            let end = 12 * [12, 13, 21][format as usize];
+            let end = 12 * [12, 13, 21][format as usize] + if format == 2 { 6 } else { 0 };
             for t in 0..=end {
                 bus.sync(&io, 0, &mut m, &mut s, t, 120, 120);
                 if format == 1 && t < end {
                     assert_eq!(outputs(&io, &m, &s).0 & 2 != 0, t < 12);
+                }
+                if format == 2 {
+                    assert_eq!(s.rx_available(), t >= 96);
+                    assert_eq!(outputs(&io, &m, &s).0 & 2 != 0, t == end);
+                    assert_eq!(s.slave_driving(), (108..end).contains(&t));
                 }
                 assert_eq!(m.rx_available(), t == end);
             }

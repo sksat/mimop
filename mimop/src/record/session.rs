@@ -1257,7 +1257,7 @@ mod tests {
     }
 
     #[test]
-    fn scenario_i2c_replays_at_original_tick() {
+    fn scenario_bus_requests_replay_at_original_tick() {
         let mut b = board(100);
         let mut s = Session::new(SessionOptions { step_mode: true });
         s.run_until(&mut b, 7).unwrap();
@@ -1269,6 +1269,13 @@ mod tests {
             restart: true,
             hz: 100000,
         };
+        let spi = crate::board_io::SpiTransfer {
+            bus: 1,
+            hz: 1_000_000,
+            words: vec![0x1234],
+        };
+        s.push_scenario_input(&mut b, Action::Spi(spi.clone()))
+            .unwrap();
         s.push_scenario_input(&mut b, Action::I2c(request.clone()))
             .unwrap();
         s.run_until(&mut b, 10).unwrap();
@@ -1279,8 +1286,10 @@ mod tests {
         let mut other = board(100);
         replay.run_until(&mut other, 10).unwrap();
         assert_eq!(other.i2c, [(8, request)]);
+        assert_eq!(other.spi, [(8, spi)]);
     }
     struct Fake {
+        spi: Vec<(u64, crate::board_io::SpiTransfer)>,
         i2c: Vec<(u64, crate::board_io::I2cTransfer)>,
         rx: Vec<(u64, u8, u8)>,
         stops: bool,
@@ -1318,6 +1327,10 @@ mod tests {
             UartRxAccept::Accepted { due_tick: None }
         }
 
+        fn spi_transfer(&mut self, x: crate::board_io::SpiTransfer) -> Result<(), InputError> {
+            self.spi.push((self.tick, x));
+            Ok(())
+        }
         fn i2c_transfer(&mut self, x: crate::board_io::I2cTransfer) -> Result<(), InputError> {
             self.i2c.push((self.tick, x));
             Ok(())
@@ -1470,6 +1483,7 @@ mod tests {
             halt,
             samples: Cell::new(0),
             tx: Vec::new(),
+            spi: vec![],
             i2c: vec![],
         }
     }

@@ -545,3 +545,38 @@ fn serial_deadlines_survive_snapshot_and_random_windows() {
         assert_eq!(reference.periph.spi0.mis(), 2);
     }
 }
+
+// RP2040 §4.4.3.14. The command precedes the slave's data phase.
+#[test]
+fn restore_external_master_in_turnaround() {
+    use mimop::state::SaveState;
+    let mut sys = parked_system();
+    let p = &mut sys.periph;
+    p.spi1.write(0, 0x2b);
+    p.spi1.write(4, 6);
+    p.spi_bus
+        .input(
+            0,
+            mimop::board_io::SpiTransfer {
+                bus: 1,
+                hz: 1_000_000,
+                words: vec![0xf1],
+            },
+        )
+        .unwrap();
+    p.sync_spi(0);
+    sys.run_until(Tick(1250));
+    assert_eq!(sys.periph.spi1.read_dr(), 0xf1);
+    let mut copy = parked_system();
+    copy.restore_state(&sys.save_state().unwrap()).unwrap();
+    for s in [&mut sys, &mut copy] {
+        s.periph.spi1.write(8, 0xabc);
+    }
+    sys.run_until(Tick(3200));
+    while copy.current_tick() < sys.current_tick() {
+        assert!(copy.step_one());
+    }
+    let result = sys.periph.spi_bus.result().unwrap();
+    assert_eq!(result.words, [Some(0xabc)]);
+    assert_eq!(copy.periph.spi_bus.result(), Some(result));
+}

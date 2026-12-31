@@ -330,6 +330,9 @@ impl Spi {
                 None
             }
             0x04 => {
+                if self.is_enabled() && (self.cr1 ^ value) & CR1_MS != 0 {
+                    self.unsupported = Some("unsupported: PL022 MS change while enabled".into());
+                }
                 self.cr1 = value & CR1_MASK;
                 if !self.is_enabled() {
                     self.timeout = None;
@@ -464,12 +467,12 @@ impl Spi {
             1 => {
                 let left = s.halves - s.half;
                 (
-                    s.half % 2 == 0,
+                    s.half.is_multiple_of(2),
                     left > 2 * s.bits || (left <= 2 && !self.tx_fifo.is_empty()),
                     left <= 2 * s.bits,
                 )
             }
-            2 => (s.half % 2 == 1, false, s.half < 16),
+            2 => (!s.half.is_multiple_of(2), false, s.half < 16),
             _ => (self.clock_polarity() != active, !active, true),
         }
     }
@@ -492,17 +495,33 @@ impl Spi {
             return;
         }
         self.external_hz = hz;
-        self.slave_tx = Some(self.tx_fifo.pop_front());
+        self.slave_tx = Some(if self.frame_format() == 2 {
+            None
+        } else {
+            self.tx_fifo.pop_front()
+        });
+    }
+    pub(crate) fn microwire_phase(&self) -> Option<(u8, u16)> {
+        self.shift
+            .as_ref()
+            .filter(|_| self.frame_format() == 2)
+            .map(|s| (s.half, s.word))
+    }
+    pub(crate) fn control(&mut self, word: u16) {
+        if self.selected() {
+            self.push_rx(word & 255);
+        }
+    }
+    pub(crate) fn turnaround(&mut self) {
+        if self.selected() {
+            self.slave_tx = Some(self.tx_fifo.pop_front());
+        }
     }
     pub(crate) fn finish_slave(&mut self, word: u16) -> Option<u16> {
         let tx = self.slave_tx.take()?;
-        self.push_rx(
-            word & if self.frame_format() == 2 {
-                255
-            } else {
-                self.frame_mask()
-            },
-        );
+        if self.frame_format() != 2 {
+            self.push_rx(word & self.frame_mask());
+        }
         tx.filter(|_| !self.slave_output_disabled())
     }
     pub fn shifting(&self) -> bool {
@@ -511,6 +530,8 @@ impl Spi {
     pub fn sync(&mut self, now: u64, sys: u64, hz: u64, mut exchange: impl FnMut(u16, u8) -> u16) {
         self.timer(now, sys, hz);
         let period = u64::from(self.bit_cycles().unwrap_or(0)) * sys;
+        let micro = self.frame_format() == 2;
+        let last = self.tx_fifo.is_empty();
         let mut continuous = false;
         let mut credit = 0;
         if let Some(s) = &mut self.shift {
@@ -522,6 +543,11 @@ impl Spi {
                 return;
             }
             credit = elapsed - s.remaining;
+            // §4.4.3.14: continuous frames turn around at the falling edge.
+            // A single FSS rises a full period after the last rising edge.
+            if micro && last && s.half + 1 == s.halves && s.halves.is_multiple_of(2) {
+                s.halves += 1;
+            }
             if s.halves > 0 && s.half + 1 < s.halves {
                 s.half += 1;
                 s.remaining = (period / 2).saturating_sub(credit).max(1);
@@ -537,11 +563,18 @@ impl Spi {
             self.timer(now, sys, hz);
             continuous = true;
         }
+        if self.is_enabled()
+            && self.is_slave()
+            && (self.is_loopback() || self.frame_format() == 3 || self.frame_bits() < 4)
+        {
+            self.unsupported = Some("unsupported: PL022 slave loopback, format or DSS".into());
+        }
         if !self.is_enabled() || self.is_slave() || self.tx_fifo.is_empty() {
             return;
         }
         let reason = match self.frame_format() {
             3 => Some("reserved format"),
+            2 if self.is_loopback() => Some("Microwire internal loopback"),
             _ if self.frame_bits() < 4 => Some("invalid DSS"),
             _ if self.cpsr == 0 => Some("invalid CPSDVSR"),
             _ => None,
@@ -559,7 +592,6 @@ impl Spi {
             continuous && !self.clock_phase()
         };
         let cycles = self.frame_cycles().unwrap() + u32::from(extra) * self.bit_cycles().unwrap();
-        let micro = self.frame_format() == 2;
         let halves = if micro {
             2 * (9 + self.frame_bits() as u8)
         } else if self.frame_format() == 1 && !self.is_loopback() {
@@ -651,7 +683,7 @@ impl mimop::state::RestoreState for Spi {
             && self.imsc & !INT_MASK == 0
             && self.shift.as_ref().is_none_or(|s| {
                 (4..=16).contains(&s.bits)
-                    && (s.halves == 0 && s.half == 0 || s.half < s.halves && s.halves <= 50)
+                    && (s.halves == 0 && s.half == 0 || s.half < s.halves && s.halves <= 51)
                     && s.remaining > 0
                     && s.remaining <= 17 * 254 * 256 * 150_000_000u64
                     && u32::from(s.word) < 1 << s.bits
