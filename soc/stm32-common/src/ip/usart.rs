@@ -7,14 +7,15 @@
 //! both at frame start and at frame end.
 //! A frame duration is floored to whole ticks after computing half-bit units.
 //! BRR zero stalls starts; existing frames retain their latched end tick when
-//! APB or USART configuration changes. Parity is not synthesized, and break,
-//! LIN, smartcard, IrDA, half-duplex, and hardware flow control have no wire
-//! effects yet. CTS and LBD are never raised by this model.
+//! APB or USART configuration changes.
 //! Clearing TE during a frame aborts it (RM0383 §19.3.2), including an idle
 //! preamble; TC remains low after an abort until a later frame completes.
 //! Clearing UE lets the current byte finish but starts no next byte until
 //! re-enabled (RM0383 §19.6.4). TDR remains pending across either change.
+pub use super::serial::WireEvent;
+use super::serial::{Action, Timing};
 use crate::ip::merge;
+mod wire;
 
 /// Register offsets (RM0383).
 pub mod reg {
@@ -38,6 +39,12 @@ use mimop::time::Tick;
 use std::collections::VecDeque;
 /// USART control and status fields (RM0383 §19.6).
 pub mod bit {
+    pub use crate::ip::usart_v2::bit::{
+        CR1_WAKE, CR2_CLKEN, CR2_CPHA, CR2_CPOL, CR2_LBCL, CR2_LBDIE, CR2_LINEN, CR3_CTSE,
+        CR3_CTSIE, CR3_HDSEL, CR3_IREN, CR3_IRLP, CR3_NACK, CR3_ONEBIT, CR3_RTSE, CR3_SCEN,
+    };
+    pub const CR1_RWU: u32 = 2;
+    pub const CR2_LBDL: u32 = 32;
     pub const CR1_PEIE: u32 = 1 << 8;
     pub const CR1_PCE: u32 = 1 << 10;
     pub const CR1_SBK: u32 = 1;
@@ -113,6 +120,9 @@ pub struct Usart {
     rx_shift: Option<Rx>,
     idle_due: Option<Tick>,
     sr_read: bool,
+    cts_high: bool,
+    timing: Option<Box<Timing>>,
+    host_period: Option<u32>,
 }
 
 impl Default for Usart {
@@ -126,6 +136,7 @@ impl Usart {
     pub fn valid_saved_state(&self) -> bool {
         const ERROR_MASK: u8 = (bit::SR_PE | bit::SR_FE | bit::SR_NF) as u8;
         self.apb != 0
+            && self.timing.as_ref().is_none_or(|w| w.valid(self.now))
             && self
                 .rx
                 .iter()
@@ -166,6 +177,9 @@ impl Usart {
             rx_shift: None,
             idle_due: None,
             sr_read: false,
+            cts_high: false,
+            timing: None,
+            host_period: None,
         }
     }
 
@@ -185,12 +199,16 @@ impl Usart {
         }
     }
 
-    fn duration(&self) -> Option<u64> {
+    fn period(&self) -> u64 {
         let bit = if self.cr1 & (bit::CR1_OVER8) != 0 {
             ((self.brr >> 4) << 3) | (self.brr & 7)
         } else {
             self.brr & 0xffff
         };
+        u64::from(bit) * u64::from(self.apb)
+    }
+    fn duration(&self) -> Option<u64> {
+        let bit = self.period();
         if bit == 0 {
             return None;
         }
@@ -201,7 +219,7 @@ impl Usart {
                 2 => 4,
                 _ => 3,
             };
-        Some(bit as u64 * self.apb as u64 * half / 2)
+        Some(bit * half / 2)
     }
 
     fn start(&mut self, at: Tick) {
@@ -218,7 +236,34 @@ impl Usart {
             });
             return;
         }
+        if self.cts_high && self.cr3 & bit::CR3_CTSE != 0
+            || self.timing.as_ref().is_some_and(|w| w.guard)
+        {
+            return;
+        }
+        if self.cr1 & bit::CR1_SBK != 0 {
+            let low = self.period()
+                * if self.cr2 & bit::CR2_LINEN != 0 {
+                    13
+                } else {
+                    u64::from(self.data_mask().count_ones()) + 2
+                };
+            let w = self.wire();
+            w.break_active = true;
+            w.emit(WireEvent::Tx(at, false));
+            w.schedule(Tick(at.0 + low), Action::BreakStop);
+            w.emit(WireEvent::Break { at, low });
+            self.sr &= !bit::SR_TC;
+            self.shift = Some(Shift {
+                data: None,
+                end: Tick(at.0 + low + self.period()),
+            });
+            return;
+        }
         if let Some(data) = self.tdr.take() {
+            if self.timing.is_some() || self.cr2 & bit::CR2_CLKEN != 0 || self.single_wire() {
+                self.drive(at, data);
+            }
             self.sr |= bit::SR_TXE;
             self.shift = Some(Shift {
                 data: Some(data & self.data_mask()),
@@ -232,7 +277,21 @@ impl Usart {
             return;
         }
         let Some(d) = self.duration() else { return };
-        let pending = self.rx.pop_front().unwrap();
+        let d = self.host_duration().unwrap_or(d);
+        let mut pending = self.rx.pop_front().unwrap();
+        if self.single_wire()
+            && let Some(word) = self.shift.and_then(|s| s.data)
+        {
+            pending.data &= super::serial::overlap(
+                word,
+                self.shift.unwrap().end,
+                Tick(at.0 + d),
+                self.period(),
+                self.data_mask().count_ones(),
+            );
+            pending.errors |= bit::SR_NF as u8;
+            self.wire().emit(WireEvent::Collision(at));
+        }
         self.rx_shift = Some(Rx {
             data: pending.data & self.data_mask(),
             errors: pending.errors,
@@ -255,7 +314,7 @@ impl Usart {
             } else {
                 None
             };
-            let due = [tx, rx, rx_start, self.idle_due]
+            let due = [tx, rx, rx_start, self.idle_due, self.wire_due()]
                 .into_iter()
                 .flatten()
                 .min();
@@ -264,12 +323,25 @@ impl Usart {
                 break;
             }
             self.now = t;
+            if self.wire_due() == Some(t) {
+                self.service_wire(t);
+            }
             if tx == Some(t) {
                 let completed = self.shift.take().unwrap();
                 if let Some(data) = completed.data {
                     self.tx.push(TxFrame { data, end: t });
+                    if self.timing.is_some() {
+                        self.release(t, data);
+                    }
+                } else if self
+                    .timing
+                    .as_mut()
+                    .is_some_and(|w| std::mem::take(&mut w.break_active))
+                {
+                    self.cr1 &= !bit::CR1_SBK;
+                    self.wire().emit(WireEvent::Release(t));
                 }
-                if self.tdr.is_none() {
+                if self.tdr.is_none() && !self.timing.as_ref().is_some_and(|w| w.guard) {
                     self.sr |= bit::SR_TC;
                 }
                 self.start(t);
@@ -277,12 +349,16 @@ impl Usart {
             if rx == Some(t) {
                 let received = self.rx_shift.take().unwrap();
                 if received.enabled_at_start && self.enabled_rx() {
-                    if self.sr & (bit::SR_RXNE) != 0 {
-                        self.sr |= bit::SR_ORE;
-                    } else {
-                        self.dr = received.data;
-                        self.sr |= bit::SR_RXNE | u32::from(received.errors);
+                    if received.errors & bit::SR_PE as u8 != 0
+                        && self.cr3 & (bit::CR3_SCEN | bit::CR3_NACK)
+                            == bit::CR3_SCEN | bit::CR3_NACK
+                        && self.cr2 & (1 << 12) != 0
+                    {
+                        let end = Tick(t.0 + self.period());
+                        self.wire().emit(WireEvent::Tx(t, false));
+                        self.wire().schedule(end, Action::Tx(true));
                     }
+                    self.deliver(received.data, received.errors);
                     self.idle_due = self.duration().map(|d| Tick(t.0 + d));
                 }
             }
@@ -290,7 +366,11 @@ impl Usart {
             if self.idle_due == Some(t) {
                 self.idle_due = None;
                 if self.rx_shift.is_none() {
-                    self.sr |= bit::SR_IDLE;
+                    if self.cr1 & bit::CR1_RWU == 0 {
+                        self.sr |= bit::SR_IDLE;
+                    } else if self.cr1 & bit::CR1_WAKE == 0 {
+                        self.cr1 &= !bit::CR1_RWU;
+                    }
                 }
             }
         }
@@ -305,6 +385,9 @@ impl Usart {
             return;
         }
         let dt = now.0 - self.now.0;
+        if let Some(w) = &mut self.timing {
+            w.delay(dt);
+        }
         for end in [
             self.shift.as_mut().map(|s| &mut s.end),
             self.rx_shift.as_mut().map(|s| &mut s.end),
@@ -331,6 +414,7 @@ impl Usart {
                 None
             },
             self.idle_due,
+            self.wire_due(),
         ]
         .into_iter()
         .flatten()
@@ -392,11 +476,26 @@ impl Usart {
             }
             reg::CR1 => {
                 let old = self.cr1;
-                self.cr1 = merge(self.cr1, value, lanes, CR1_WRITABLE) & !bit::CR1_SBK;
+                self.cr1 = merge(self.cr1, value, lanes, CR1_WRITABLE);
+                if self.cr1 & bit::CR1_RWU != 0
+                    && self.cr1 & bit::CR1_WAKE == 0
+                    && self.enabled_rx()
+                {
+                    self.idle_due = self.duration().map(|d| Tick(now.0 + d));
+                }
                 // RM0383 §19.3.2: TE clear loses the current frame; TC stays low
                 // until a later frame completes. An idle line keeps its TC.
                 if old & bit::CR1_TE != 0 && self.cr1 & bit::CR1_TE == 0 {
                     if self.shift.take().is_some() {
+                        if let Some(w) = &mut self.timing {
+                            w.pending
+                                .retain(|(_, a)| !matches!(a, Action::Tx(_) | Action::Edge(..)));
+                            w.pending.retain(|v| !matches!(v.1, Action::BreakStop));
+                            w.break_active = false;
+                            w.received = None;
+                            w.tx = None;
+                            w.emit(WireEvent::Release(now));
+                        }
                         self.sr &= !bit::SR_TC;
                     }
                     self.idle_pending = false;
@@ -413,9 +512,15 @@ impl Usart {
                 self.cr2 = merge(self.cr2, value, lanes, CR2_WRITABLE);
                 self.start_rx(now);
             }
-            reg::CR3 => self.cr3 = merge(self.cr3, value, lanes, CR3_WRITABLE),
+            reg::CR3 => {
+                self.cr3 = merge(self.cr3, value, lanes, CR3_WRITABLE);
+                self.start(now);
+            }
             reg::GTPR => self.gtpr = merge(self.gtpr, value, lanes, 0xffff),
             _ => {}
+        }
+        if self.timing.is_some() && matches!(offset, reg::CR1 | reg::CR2 | reg::CR3 | reg::GTPR) {
+            self.update_card_clock();
         }
     }
 
@@ -431,6 +536,7 @@ impl Usart {
     pub fn set_clock_enabled(&mut self, enabled: bool, now: Tick) {
         self.sync(now);
         self.clock_enabled = enabled;
+        self.update_card_clock();
         if enabled {
             self.start(now);
             self.start_rx(now);
@@ -451,15 +557,19 @@ impl Usart {
     pub fn reset(&mut self) {
         let tx = std::mem::take(&mut self.tx);
         let rx = std::mem::take(&mut self.rx);
+        let host_period = self.host_period;
         let now = self.now;
         let apb = self.apb;
         let clock_enabled = self.clock_enabled;
+        let cts = self.cts_high;
         *self = Self::new();
         self.tx = tx;
         self.rx = rx;
+        self.host_period = host_period;
         self.now = now;
         self.apb = apb;
         self.clock_enabled = clock_enabled;
+        self.cts_high = cts;
     }
 
     /// SoC integration: transfer queued wire input from the previous instance during peripheral reset.
@@ -486,11 +596,24 @@ impl Usart {
             reg::BRR => self.brr,
             reg::CR1 => self.cr1,
             reg::CR2 => self.cr2,
+            reg::CR3 => self.cr3,
+            reg::GTPR => self.gtpr,
             _ => return None,
         })
     }
 
-    /// Current frame duration in HCLK ticks, if BRR is configured.
+    pub fn set_rx_baud(&mut self, hz: u32, baud: Option<u32>) {
+        self.host_period = baud.filter(|v| *v != 0).map(|b| (hz / b).max(1));
+    }
+    fn host_duration(&self) -> Option<u64> {
+        let period = u64::from(self.host_period?);
+        let half =
+            2 * (1 + self.data_mask().count_ones()) + [2, 1, 4, 3][(self.cr2 >> 12 & 3) as usize];
+        Some(period * u64::from(half) / 2)
+    }
+    pub fn rx_frame_ticks(&self) -> Option<u64> {
+        self.duration().map(|d| self.host_duration().unwrap_or(d))
+    }
     pub fn frame_ticks(&self) -> Option<u64> {
         self.duration()
     }
@@ -508,12 +631,7 @@ impl Usart {
         {
             return;
         }
-        if self.sr & (bit::SR_RXNE) != 0 {
-            self.sr |= bit::SR_ORE
-        } else {
-            self.dr = data & self.data_mask();
-            self.sr |= bit::SR_RXNE
-        }
+        self.deliver(data & self.data_mask(), 0);
     }
 
     /// Queue a paced wire frame; at most 512 outstanding frames are held.
@@ -570,7 +688,9 @@ impl Usart {
 
     /// Combined interrupt output.
     pub fn irq_line(&self) -> bool {
-        (self.cr1 & bit::CR1_TXEIE != 0 && self.sr & bit::SR_TXE != 0)
+        (self.cr3 & bit::CR3_CTSIE != 0 && self.sr & bit::SR_CTS != 0)
+            || (self.cr2 & bit::CR2_LBDIE != 0 && self.sr & bit::SR_LBD != 0)
+            || (self.cr1 & bit::CR1_TXEIE != 0 && self.sr & bit::SR_TXE != 0)
             || (self.cr1 & bit::CR1_TCIE != 0 && self.sr & bit::SR_TC != 0)
             || (self.cr1 & bit::CR1_RXNEIE != 0 && self.sr & (bit::SR_RXNE | bit::SR_ORE) != 0)
             || (self.cr1 & bit::CR1_IDLEIE != 0 && self.sr & bit::SR_IDLE != 0)
@@ -660,5 +780,115 @@ mod line_error_tests {
         uart.sync(due);
         assert_eq!(uart.read(reg::SR, due) & bit::SR_PE, 0);
         assert_eq!(uart.read(reg::DR, due), 0x51);
+    }
+}
+
+#[cfg(test)]
+mod mode_contract {
+    use super::{bit::*, reg::*, *};
+    fn port(a: u32, b: u32, c: u32) -> Usart {
+        let mut u = Usart::new();
+        u.observe_wire();
+        for (r, v) in [(BRR, 16), (CR2, b), (CR3, c), (CR1, CR1_UE | CR1_RE | a)] {
+            u.write(r, v, !0, Tick(0));
+        }
+        u
+    }
+    // RM0383 §19.3 hardware flow control and §19.6.1 SR.
+    #[test]
+    fn cts_holds_pending_word_and_rts_tracks_unread_data() {
+        let mut u = port(CR1_TE, 0, CR3_RTSE | CR3_CTSE | CR3_CTSIE);
+        u.sample_cts(true, Tick(1));
+        assert!(u.irq_line());
+        u.write(SR, !SR_CTS, !0, Tick(2));
+        assert!(!u.irq_line());
+        u.write(DR, 65, !0, Tick(3));
+        u.sync(Tick(500));
+        assert!(u.take_tx().is_empty());
+        u.sample_cts(false, Tick(501));
+        u.inject_rx(7, Tick(502));
+        assert_eq!(u.rts_high(), Some(true));
+        assert_eq!(u.read(DR, Tick(661)), 7);
+        assert_eq!(u.rts_high(), Some(false));
+        assert_eq!(u.take_tx()[0].end, Tick(661));
+    }
+    // RM0008 §27.3 LIN, multiprocessor communication, synchronous transmission.
+    #[test]
+    fn break_threshold_and_address_wake() {
+        let mut u = port(0, CR2_LINEN | CR2_LBDIE | 32, 0);
+        u.push_break(Tick(5), 176);
+        u.sync(Tick(180));
+        assert!(!u.irq_line());
+        u.sync(Tick(181));
+        assert!(u.irq_line());
+        let mut u = port(CR1_M | CR1_WAKE | CR1_RWU, 3, 0);
+        u.inject_rx(0x102, Tick(1));
+        assert_eq!(u.read(SR, Tick(1)) & SR_RXNE, 0);
+        u.inject_rx(0x103, Tick(2));
+        assert_eq!(u.read(DR, Tick(2)), 0x103);
+    }
+    // RM0383 §19.3 synchronous mode. Host observation is rebound on restore.
+    #[test]
+    fn clock_resume() {
+        let mut u = port(CR1_TE, CR2_CLKEN | CR2_LBCL, 0);
+        u.write(DR, 0xa5, !0, Tick(1));
+        u.sync(Tick(215));
+        let mut v: Usart = postcard::from_bytes(&postcard::to_allocvec(&u).unwrap()).unwrap();
+        v.observe_wire();
+        let first = u.take_wire_events();
+        for t in 216..=330 {
+            u.sync(Tick(t));
+        }
+        v.sync(Tick(330));
+        let rest = v.take_wire_events();
+        assert_eq!(rest, u.take_wire_events());
+        assert_eq!(
+            first
+                .iter()
+                .chain(&rest)
+                .filter(|e| matches!(e, WireEvent::Ck(..)))
+                .count(),
+            16
+        );
+    }
+}
+
+#[cfg(test)]
+mod wire_contract {
+    use super::{bit::*, reg::*, *};
+    // RM0383 §19.3 smartcard mode and §19.6.6 CR3.NACK.
+    #[test]
+    fn parity_rejection_drives_nack_for_one_bit() {
+        let mut u = Usart::new();
+        u.observe_wire();
+        for (r, v) in [
+            (BRR, 16),
+            (CR3, CR3_SCEN | CR3_NACK),
+            (CR2, 1 << 12),
+            (CR1, CR1_PCE | CR1_M | CR1_RE | CR1_UE),
+        ] {
+            u.write(r, v, !0, Tick(0));
+        }
+        u.push_rx_error(0, mimop::fault::UartLineError::Parity, Tick(0));
+        u.sync(Tick(184));
+        let events = u.take_wire_events();
+        assert!(events.contains(&WireEvent::Tx(Tick(168), false)));
+        assert!(events.contains(&WireEvent::Tx(Tick(184), true)));
+    }
+    // RM0383 §19.3 LIN mode and §19.6.4 SBK.
+    #[test]
+    fn lin_break_includes_high_delimiter() {
+        let mut u = Usart::new();
+        u.observe_wire();
+        for (r, v) in [
+            (BRR, 16),
+            (CR2, CR2_LINEN),
+            (CR1, CR1_TE | CR1_UE | CR1_SBK),
+        ] {
+            u.write(r, v, !0, Tick(0));
+        }
+        assert_eq!(u.read(CR1, Tick(368)) & CR1_SBK, 0);
+        assert_eq!(u.read(SR, Tick(383)) & SR_TC, 0);
+        assert_ne!(u.read(SR, Tick(384)) & SR_TC, 0);
     }
 }

@@ -1,0 +1,230 @@
+use super::{bit::*, *};
+
+impl Usart {
+    pub(super) fn wire(&mut self) -> &mut Timing {
+        self.timing.get_or_insert_with(Default::default)
+    }
+    pub(super) fn wire_due(&self) -> Option<Tick> {
+        Some(self.timing.as_ref()?.pending.front()?.0)
+    }
+    pub(super) fn update_card_clock(&mut self) {
+        if self.timing.is_none() {
+            return;
+        }
+        let half = if self.tx_enabled() && self.cr3 & CR3_SCEN != 0 && self.cr2 & CR2_CLKEN != 0 {
+            u64::from(self.gtpr & 255) * u64::from(self.apb)
+        } else {
+            0
+        };
+        let now = self.now;
+        self.wire().card_clock(now, half);
+    }
+    pub fn observe_wire(&mut self) {
+        self.wire().trace.get_or_insert_default();
+        self.update_card_clock();
+    }
+    pub fn take_wire_events(&mut self) -> Vec<WireEvent> {
+        self.timing
+            .as_mut()
+            .and_then(|w| w.trace.as_mut())
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+    pub fn single_wire(&self) -> bool {
+        self.cr3 & (CR3_HDSEL | CR3_SCEN) != 0
+    }
+    pub fn sample_cts(&mut self, high: bool, now: Tick) -> bool {
+        if high == self.cts_high {
+            return false;
+        }
+        self.sync(now);
+        self.cts_high = high;
+        if self.cr3 & CR3_CTSE == 0 {
+            return false;
+        }
+        self.sr |= SR_CTS;
+        self.start(now);
+        true
+    }
+    pub fn rts_high(&self) -> Option<bool> {
+        (self.cr3 & CR3_RTSE != 0 && self.enabled_rx()).then_some(self.sr & SR_RXNE != 0)
+    }
+    pub fn push_break(&mut self, at: Tick, low: u64) {
+        let t = at.max(self.now);
+        self.wire().schedule(t, Action::Break(low));
+    }
+    pub fn push_timed_rx(&mut self, data: u16, period: u64, at: Tick) {
+        let t = at.max(self.now);
+        self.wire().schedule(t, Action::Start(data, period));
+    }
+    pub fn clock_reply(&mut self, data: u16) {
+        self.wire().reply = Some(data);
+    }
+    pub fn clock_peer(&mut self, peer: fn(Tick, bool) -> bool) {
+        self.wire().peer = Some(peer);
+    }
+    pub fn nack_at(&mut self, at: Tick) {
+        let t = at.max(self.now);
+        self.wire().schedule(t, Action::Nack);
+    }
+    pub(super) fn deliver(&mut self, data: u16, errors: u8) {
+        if self.cr1 & CR1_WAKE != 0 {
+            let mark = (self.data_mask() + 1) >> (1 + u32::from(self.cr1 & CR1_PCE != 0));
+            if data & mark != 0 {
+                if (u32::from(data) ^ self.cr2) & 15 == 0 {
+                    self.cr1 &= !CR1_RWU;
+                } else {
+                    self.cr1 |= CR1_RWU;
+                }
+            }
+        }
+        if self.cr1 & CR1_RWU != 0 {
+            return;
+        }
+        self.sr |= u32::from(errors);
+        if self.sr & SR_RXNE != 0 {
+            self.sr |= SR_ORE;
+        } else {
+            self.dr = data;
+            self.sr |= SR_RXNE;
+        }
+    }
+    pub(super) fn drive(&mut self, at: Tick, data: u16) {
+        let mask = self.data_mask();
+        let mut word = data & mask;
+        if self.cr1 & CR1_PCE != 0 {
+            word &= mask >> 1;
+            word |= (((word.count_ones() ^ (self.cr1 >> 9)) & 1) as u16) * ((mask + 1) >> 1);
+        }
+        if self.single_wire()
+            && let Some(r) = &self.rx_shift
+        {
+            let local = crate::ip::serial::overlap(
+                word,
+                Tick(at.0 + self.duration().unwrap_or_default()),
+                r.end,
+                self.period(),
+                mask.count_ones(),
+            );
+            let r = self.rx_shift.as_mut().unwrap();
+            r.data &= local;
+            r.errors |= SR_NF as u8;
+            self.wire().emit(WireEvent::Collision(at));
+        }
+        let period = self.period();
+        let pulse = (self.cr3 & CR3_IREN != 0).then(|| {
+            if self.cr3 & CR3_IRLP != 0 {
+                3 * u64::from(self.apb) * u64::from(self.gtpr & 255)
+            } else {
+                period * 3 / 16
+            }
+        });
+        let cr2 = self.cr2;
+        let clock = cr2 & CR2_CLKEN != 0 && self.cr3 & CR3_SCEN == 0;
+        let w = self.wire();
+        w.emit(WireEvent::Drive(at, word));
+        w.edges(at, word, mask.count_ones(), cr2, clock, pulse, |n, d| {
+            period * n / d
+        });
+    }
+    pub(super) fn release(&mut self, t: Tick, data: u16) {
+        let w = self.wire();
+        w.tx = None;
+        w.emit(WireEvent::Release(t));
+        let received = w.received.take();
+        if self.enabled_rx() {
+            if let Some(word) = received {
+                self.deliver(word, 0);
+            } else if self.cr3 & CR3_HDSEL != 0 && self.rx_shift.is_none() {
+                self.deliver(data, 0);
+            }
+        }
+        if self.cr3 & CR3_SCEN != 0 && self.gtpr >> 8 != 0 {
+            let end = Tick(t.0 + self.period() * u64::from(self.gtpr >> 8));
+            self.wire().guard = true;
+            self.wire().schedule(end, Action::Guard);
+        }
+    }
+    pub(super) fn service_wire(&mut self, t: Tick) {
+        while self.wire_due() == Some(t) {
+            match self.wire().pending.pop_front().unwrap().1 {
+                Action::Edge(level, sample, i, tx) => {
+                    self.wire().clock_edge(t, level, sample, i, tx)
+                }
+                Action::BreakStop => {
+                    self.cr1 &= !CR1_SBK;
+                    self.wire().emit(WireEvent::Tx(t, true));
+                }
+                Action::CardClock(half) => self.wire().toggle_card(t, half),
+                Action::Tx(level) => {
+                    self.wire().tx = Some(level);
+                    self.wire().emit(WireEvent::Tx(t, level));
+                }
+                Action::Break(low) if self.enabled_rx() => {
+                    let threshold = self.period() * (10 + u64::from(self.cr2 & CR2_LBDL != 0));
+                    if self.cr2 & CR2_LINEN != 0 && threshold > 0 && low >= threshold {
+                        self.wire().schedule(Tick(t.0 + threshold), Action::Detect);
+                    }
+                    if self.duration().is_some_and(|d| low >= d) {
+                        self.push_rx_with_errors(0, SR_FE as u8, t);
+                    }
+                }
+                Action::Detect if self.enabled_rx() && self.cr2 & CR2_LINEN != 0 => {
+                    self.sr |= SR_LBD
+                }
+                Action::Guard => {
+                    self.wire().guard = false;
+                    if self.tdr.is_none() {
+                        self.sr |= SR_TC;
+                    }
+                    self.start(t);
+                }
+                Action::Nack
+                    if self.cr3 & CR3_SCEN != 0
+                        && self.shift.is_some_and(|s| {
+                            s.data.is_some() && s.end.0 - t.0 <= self.period() * 3 / 2
+                        }) =>
+                {
+                    self.sr |= SR_FE
+                }
+                Action::Start(data, period) if self.enabled_rx() => {
+                    let (data, errors) = super::super::serial::sample(
+                        data,
+                        self.data_mask().count_ones(),
+                        period,
+                        self.period(),
+                        self.cr1 & CR1_OVER8 != 0,
+                        self.cr3 & CR3_ONEBIT != 0,
+                    );
+                    self.push_rx_with_errors(data, errors, t);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+impl Usart {
+    pub fn clock_level(&self) -> Option<bool> {
+        (self.tx_enabled() && self.cr2 & CR2_CLKEN != 0).then(|| {
+            self.timing
+                .as_ref()
+                .and_then(|w| w.ck)
+                .unwrap_or(self.cr2 & CR2_CPOL != 0)
+        })
+    }
+    pub fn flow_enabled(&self) -> bool {
+        self.cr3 & (CR3_RTSE | CR3_CTSE) != 0
+    }
+    pub fn unsupported(&self) -> Option<&'static str> {
+        if self.cr1 & CR1_UE == 0 {
+            return None;
+        }
+        if self.cr1 & CR1_OVER8 != 0 && self.brr & 8 != 0 {
+            return Some("USART_CR1.OVER8 with BRR bit 3");
+        }
+        if self.cr3 & CR3_IREN != 0 && self.cr3 & CR3_IRLP != 0 && self.gtpr & 255 == 0 {
+            return Some("USART_CR3.IRLP with zero GTPR.PSC");
+        }
+        None
+    }
+}
