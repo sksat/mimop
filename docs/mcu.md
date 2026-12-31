@@ -27,6 +27,10 @@ Flash wait states, caches and exception entry add no time. A delay loop tuned on
 board therefore has a different length. AVR instructions take the cycles given in the
 datasheet.
 
+The DWT cycle counter (`CYCCNT`) counts at the CPU clock. On the STM32H743 and H753 the DWT
+is locked after power-on, and firmware must write `0xC5ACCE55` to `DWT_LAR`
+(`DWT::unlock()` in the `cortex-m` crate) before it can start the counter.
+
 ## Sleep modes
 
 On the Arm and RISC-V cores, `WFI` and `WFE` sleep until the next interrupt or event. Deep

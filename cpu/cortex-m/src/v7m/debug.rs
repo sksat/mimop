@@ -10,6 +10,8 @@ macro_rules! impl_v7m_debug {
                     0xe000e010..=0xe000e018 => {
                         Some(self.scs.systick_at(self.tick.0).peek(a - 0xe000e000))
                     }
+                    // The software lock is invisible to a debugger (DDI 0553B D1.2.65).
+                    0xe0001fb4 => Some(0),
                     0xe0001004 => self.scs.read_at(a, self.tick.0).ok(),
                     0xe000e100..=0xe000e7ff | 0xe000ef00 => self.scs.nvic.read(a).ok(),
                     0xe0001000..=0xe0001fff | 0xe000e000..=0xe000efff => self.scs.read(a).ok(),

@@ -273,9 +273,23 @@ impl Stm32h743System {
     }
     /// Write a word through the CPU memory view.
     pub fn cpu_write32(&mut self, address: u32, value: u32) -> Result<(), BusError> {
-        self.cpu_write_sized(address, &value.to_le_bytes())
+        self.write_cpu_view(address, &value.to_le_bytes(), false)
     }
+    /// Write for a debugger, which the DWT lock does not stop.
     pub(super) fn cpu_write_sized(&mut self, address: u32, data: &[u8]) -> Result<(), BusError> {
+        self.write_cpu_view(address, data, true)
+    }
+    fn write_cpu_view(
+        &mut self,
+        address: u32,
+        data: &[u8],
+        debugger: bool,
+    ) -> Result<(), BusError> {
+        if debugger && let Some(locked) = self.scs.pass_dwt_lock() {
+            let result = self.write_cpu_view(address, data, false);
+            self.scs.restore_dwt_lock(locked);
+            return result;
+        }
         self.boundary_dirty = true;
         let context = AccessContext::fixed(true, self.negative_priority());
         let part = self.bus.part();

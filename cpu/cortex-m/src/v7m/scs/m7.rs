@@ -18,6 +18,7 @@ pub struct CortexM7r1p1Scs {
     cacr: u32,
     ahbscr: u32,
     mpu: Pmsa<16>,
+    dwt_locked: bool,
 }
 
 impl Default for CortexM7r1p1Scs {
@@ -32,6 +33,8 @@ impl Default for CortexM7r1p1Scs {
             // PM0253 Rev 6 §4.9.4 Table 108 p.250. INITCOUNT resets to one.
             ahbscr: 0x800,
             mpu: Pmsa::default(),
+            // DDI 0489 r1p1 lists DWT_LAR. A cold reset sets the lock (DDI 0553B D1.2.65).
+            dwt_locked: true,
         }
     }
 }
@@ -59,6 +62,12 @@ impl CoreScs for CortexM7r1p1Scs {
     const SUPPORTS_BFHFNMIGN: bool = true;
     const CCR_RESET: u32 = 0x0004_0200;
     const VTOR_MASK: u32 = 0xffff_ff80; // PM0253 TBLOFF[31:7]
+    fn dwt_locked(&self) -> Option<bool> {
+        Some(self.dwt_locked)
+    }
+    fn lock_dwt(&mut self, locked: bool) {
+        self.dwt_locked = locked;
+    }
     fp_context!();
 
     fn extra_ccr_bits(value: u32) -> u32 {

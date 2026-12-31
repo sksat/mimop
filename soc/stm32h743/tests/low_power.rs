@@ -170,6 +170,7 @@ fn standby(enable: u32) -> System {
 fn standby_reset_retains_flags_and_replays() {
     let mut s = standby(1);
     s.cpu_write32(0x24000000, 0x12345678).unwrap();
+    s.cpu_write32(0xe000_1fb0, 0xc5ac_ce55).unwrap();
     s.run_until(Tick(500));
     assert_eq!(s.current_tick(), Tick(500));
     assert_eq!(s.executed_instructions(), 4);
@@ -181,6 +182,7 @@ fn standby_reset_retains_flags_and_replays() {
         assert_eq!(m.cpu().reg.r[1], 0x1c0);
         assert_eq!(m.cpu().reg.r[2], 1);
         assert_eq!(m.cpu_read32(0x24000000), Ok(0x12345678));
+        assert_eq!(m.cpu_read32(0xe000_1fb4), Ok(3), "DWT lock");
         m.cpu_write32(P + 0x20, 1).unwrap();
         assert_eq!(m.cpu_read32(PWR_WKUPFR), Ok(0));
         m.cpu_write32(PWR_CPUCR, 512).unwrap();

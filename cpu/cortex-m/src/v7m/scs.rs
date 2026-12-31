@@ -103,6 +103,11 @@ pub trait CoreScs:
     fn unsupported_write(_offset: u32, _value: u32) -> Option<&'static str> {
         None
     }
+    /// Software lock of the DWT, or `None` on a core without one.
+    fn dwt_locked(&self) -> Option<bool> {
+        None
+    }
+    fn lock_dwt(&mut self, _locked: bool) {}
     const REQUIRES_STKALIGN: bool;
     const SUPPORTS_BFHFNMIGN: bool = false;
     /// Whether the core can enter lazy FP state preservation (and therefore
@@ -506,6 +511,21 @@ impl<C: V7mChip> Scs<C> {
         *self = Self::new();
         self.systick.advance(now);
     }
+    #[doc(hidden)]
+    pub fn dwt_locked(&self) -> bool {
+        self.core.dwt_locked() == Some(true)
+    }
+    /// Open the DWT lock for a debugger access, which can neither see nor change it.
+    #[doc(hidden)]
+    pub fn pass_dwt_lock(&mut self) -> Option<bool> {
+        let locked = self.core.dwt_locked();
+        self.core.lock_dwt(false);
+        locked
+    }
+    #[doc(hidden)]
+    pub fn restore_dwt_lock(&mut self, locked: bool) {
+        self.core.lock_dwt(locked);
+    }
     /// Stop starts after the retiring instruction's last HCLK edge.
     pub fn pause_systick(&mut self, now: u64) {
         self.systick.advance(now);
@@ -562,6 +582,9 @@ impl<C: V7mChip> Scs<C> {
         let offset = address.wrapping_sub(BASE);
         if (0x10..=0x1c).contains(&offset) && offset & 3 == 0 {
             self.systick.write_on_tick(offset, value, now);
+            return Ok(());
+        }
+        if matches!(address, 0xe000_1000 | 0xe000_1004) && self.dwt_locked() {
             return Ok(());
         }
         if matches!(address, 0xe000_1000 | 0xe000_1004 | 0xe000_edfc) {
@@ -918,6 +941,10 @@ impl<C: V7mChip> Scs<C> {
             }
             // DWT sits outside the SCS window; its arms stay last so SCS accesses skip them.
             _ if address == 0xe000_1fb0 => 0,
+            _ if address == 0xe000_1fb4 => match self.core.dwt_locked() {
+                Some(locked) => 1 | u32::from(locked) << 1,
+                None => 0,
+            },
             _ if address == 0xe000_1000 => self.dwt_ctrl,
             _ if address == 0xe000_1004 => self.dwt_cycle_base,
             _ => return Err(BusError::Unmapped { address }),
@@ -1000,7 +1027,8 @@ impl<C: V7mChip> Scs<C> {
                 }
             }
             _ if self.core.write(offset, value) => {}
-            _ if address == 0xe000_1fb0 => {}
+            _ if address == 0xe000_1fb0 => self.core.lock_dwt(value != 0xc5ac_ce55),
+            _ if matches!(address, 0xe000_1000..=0xe000_1fff) && self.dwt_locked() => {}
             _ if address == 0xe000_1000 => self.dwt_ctrl = value & 1,
             _ if address == 0xe000_1004 => self.dwt_cycle_base = value,
             _ => {

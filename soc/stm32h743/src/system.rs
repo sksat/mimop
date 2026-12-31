@@ -158,9 +158,12 @@ impl Stm32h743System {
             mimop_stm32_common::ip::ResetCause::Wwdg => Some(("WWDG", self.tick)),
             _ => self.bus.last_watchdog_reset,
         };
+        // Standby removes the core supply, so its exit is a cold reset.
+        let dwt_locked = self.bus.power == PowerState::Standby || self.scs.dwt_locked();
         self.reset_hardware(cause);
         self.bus.last_watchdog_reset = event;
         self.reset_core();
+        self.scs.restore_dwt_lock(dwt_locked);
         self.boot_vectors()?;
         self.sample_irq_lines(self.cpu.pc());
         self.sleep.observe_pending(&self.scs);
