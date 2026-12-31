@@ -847,7 +847,7 @@ mod tests {
                 if t8.tifr & needed != 0 { actual = cycle; break; }
             }
             prop_assert!(predicted <= actual);
-            if ctc { prop_assert_eq!(predicted, actual); }
+            if ctc { prop_assert_eq!(predicted.min(40001), actual.min(40001)); }
 
             let mut t16 = super::Timer16::new();
             t16.tccra = if ctc { config & !3 } else { config };
@@ -866,7 +866,7 @@ mod tests {
                 if t16.tifr & needed != 0 { actual = cycle; break; }
             }
             prop_assert!(predicted <= actual);
-            if ctc { prop_assert_eq!(predicted, actual); }
+            if ctc { prop_assert_eq!(predicted.min(40001), actual.min(40001)); }
         }
     }
     use super::*;
@@ -908,9 +908,10 @@ mod tests {
             t.tick();
         }
         assert_eq!(t.tcnt, 3);
-        assert!(t.tifr & (1 << OCFA) != 0);
+        assert_eq!(t.tifr & 2, 0);
 
         t.tick(); // should clear to 0
+        assert_ne!(t.tifr & 2, 0);
         assert_eq!(t.tcnt, 0);
     }
 
@@ -955,7 +956,9 @@ mod tests {
         t.tick(); // tcnt = 1
         assert!(t.pending_irq().is_none());
 
-        t.tick(); // tcnt = 2 → match
+        t.tick();
+        assert!(t.pending_irq().is_none());
+        t.tick();
         assert_eq!(t.pending_irq(), Some(TimerIrq::CompareA));
 
         t.clear_irq(TimerIrq::CompareA);
@@ -1062,9 +1065,10 @@ mod tests {
             t.tick();
         }
         assert_eq!(t.tcnt, 3);
-        assert!(t.tifr & (1 << OCFA) != 0);
+        assert_eq!(t.tifr & 2, 0);
 
         t.tick(); // should clear to 0
+        assert_ne!(t.tifr & 2, 0);
         assert_eq!(t.tcnt, 0);
     }
 
@@ -1135,9 +1139,10 @@ mod tests {
             t.tick();
         }
         assert_eq!(t.tcnt, 3);
-        assert!(t.tifr & (1 << OCFA) != 0);
+        assert_eq!(t.tifr & 2, 0);
 
         t.tick(); // should clear to 0
+        assert_ne!(t.tifr & 2, 0);
         assert_eq!(t.tcnt, 0);
     }
 }

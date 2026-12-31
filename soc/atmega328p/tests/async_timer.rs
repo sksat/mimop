@@ -42,6 +42,7 @@ fn external_clock_and_synchronization() {
     t.io_write(Timer2, 0xb6, 0x60);
     t.io_write(Timer2, 0xb1, 1);
     t.io_write(Timer2, 0xb2, 255);
+    // §18.9 Asynchronous Operation: "3 processor cycles plus one timer cycle".
     t.advance(66);
     assert_eq!(t.tifr & 1, 0);
     t.tick();

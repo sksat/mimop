@@ -21,7 +21,7 @@ fn masked_flags_trigger_once() {
                 s.gpio.portd.set_pin_input(4);
             }
             3 => {
-                s.timer0.ocra = 1;
+                s.timer0.ocra = 0;
                 s.timer0.tccrb = 1;
             }
             4 => {
@@ -29,7 +29,7 @@ fn masked_flags_trigger_once() {
                 s.timer0.tccrb = 1;
             }
             5 => {
-                s.timer1.ocrb = 1;
+                s.timer1.ocrb = 0;
                 s.timer1.tccrb = 1;
             }
             6 => {
