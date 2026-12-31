@@ -173,6 +173,7 @@ fn examples_pass() {
         ("s2", "s2_debounce.ts"),
         ("s3", "s3_adc_uart.ts"),
         ("s6", "s6_mirror_monitor.ts"),
+        ("s7", "fault_watchdog.ts"),
         ("uno", "uno_button_led.ts"),
     ] {
         let Some((_fw_dir, fw)) = build(name) else {

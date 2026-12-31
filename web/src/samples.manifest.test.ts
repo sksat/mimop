@@ -89,7 +89,7 @@ it.skipIf(!available && !process.env.CI)("built sample manifest and ELFs match",
     expect(entries.some((sample) => sample.id.includes("uart")), family.join(","))
       .toBe(true);
   }
-  for (const id of ["scenario-s1", "scenario-s2", "scenario-s3", "scenario-s6", "scenario-uno", "f446-uart-irq", "g071-uart-exti", "h743-hello", "h743-blink", "h743-uart-exti", "bluepill-blink", "bluepill-adc", "bluepill-uart-irq"]) {
+  for (const id of ["scenario-s1", "scenario-s2", "scenario-s3", "scenario-s6", "scenario-s7", "scenario-uno", "f446-uart-irq", "g071-uart-exti", "h743-hello", "h743-blink", "h743-uart-exti", "bluepill-blink", "bluepill-adc", "bluepill-uart-irq"]) {
     expect(manifest.samples.map((sample) => sample.id)).toContain(id);
   }
 });

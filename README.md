@@ -366,6 +366,8 @@ s.fault.watchdogReset();                 // a watchdog reset
 ```
 
 The available faults depend on the board; `mimop faults --board pico` lists them.
+[fault_watchdog.ts](https://github.com/sksat/mimop/blob/main/examples/scenarios/fault_watchdog.ts)
+resets a Pico through the watchdog and checks that the firmware recovers.
 
 [Test firmware](https://github.com/sksat/mimop/blob/main/docs/testing.md#scenarios)
 explains how to write them, and

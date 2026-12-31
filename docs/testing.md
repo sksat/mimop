@@ -164,6 +164,26 @@ t = "6ms"
 fault = "watchdog-reset"
 ```
 
+A [scenario](#scenarios) has the same faults as functions, so it can wait for the right
+moment and then check that the firmware recovers:
+
+```ts
+s.fault.sramXor(0x20000100, 0x04);
+s.fault.regXor(0, "sp", 0x10);           // core 0
+s.fault.uartRxError(0, "A", "framing");
+s.fault.dmaBusError(0, "read");
+s.fault.watchdogReset();
+```
+
+- [fault_watchdog.ts](../examples/scenarios/fault_watchdog.ts) resets a Pico through
+  the watchdog, then waits until the firmware works again and has reported the cause.
+- [fault_noise.ts](../examples/scenarios/fault_noise.ts) sends broken UART bytes and
+  flips bits in RAM, and checks that the firmware still answers a button.
+
+On RP2040 and RP2350 a watchdog reset restarts only what the firmware selected in
+`PSM.WDSEL`, as on the chip. `watchdog_enable()` of the Pico SDK selects it. Firmware
+that never set it keeps running.
+
 ## Scenarios
 
 Scenarios are written in TypeScript. They wait for UART output or a pin change, give

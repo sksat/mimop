@@ -40,6 +40,7 @@ const cases = [
   ['s2', 's2_debounce.ts', 'pico', '7', undefined],
   ['s3', 's3_adc_uart.ts', 'pico', '9', undefined],
   ['s6', 's6_mirror_monitor.ts', 'pico', '11', undefined],
+  ['s7', 'fault_watchdog.ts', 'pico', '17', undefined],
   ['uno', 'uno_button_led.ts', 'arduino-uno', '5', undefined],
   ['irq_demo', 'nucleo_irq_echo_b1.ts', 'nucleo-f411re', '13', undefined],
   ['generic', { name: 'pico2 sleep', source: 'export default async function(s) { await s.sleep("1us"); }' }, 'pico2', '42', undefined],

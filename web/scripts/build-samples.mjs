@@ -279,7 +279,7 @@ const catalog = [
   zephyr("nucleo-f411re", "nucleo_f411re", true),
   // Firmware paired with the scenario examples; listed last so the
   // general-purpose samples stay first in the picker.
-  ...["s1", "s2", "s3", "s6"].map(name => ({
+  ...["s1", "s2", "s3", "s6", "s7"].map(name => ({
     id: `scenario-${name}`,
     source: [scenario + `${name}.c`, scenario + "_startup.s", rp0 + "minimal.ld"],
     recipe: "rp2040-c",

@@ -332,6 +332,7 @@ s.fault.watchdogReset();                 // watchdog によるリセット
 ```
 
 使用できる障害の種類はボードによって異なります。`mimop faults --board pico` で一覧を表示します。
+[fault_watchdog.ts](examples/scenarios/fault_watchdog.ts) は、Pico を watchdog でリセットし、ファームウェアが復帰することを確かめる例です。
 
 書き方は [Test firmware](docs/testing.md#scenarios)、例は [examples/scenarios](examples/scenarios) を参照してください。
 [ブラウザクライアント](#ブラウザクライアント) でも同じファイルを編集、実行できます。
