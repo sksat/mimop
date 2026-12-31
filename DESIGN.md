@@ -1288,17 +1288,23 @@ RTL/RP2350 との差異と接続時の契約: `mcycle`/`minstret` は稼働中�
 
 性能 (callgrind、`examples/step_loop`、Ir/step): R-1.5 前半の最後の commit では alu32 136、mixed16 117、loadstore 160、trap 160、amo 191 だった。後半の完了時は alu32 149、rp2350 (固定 PMP 領域あり) 152、mixed16 125、loadstore 174、trap 203、amo 207、bitmanip 160、zcmp 182、irq (割り込み受付、MEINEXT claim、mret) 439 である。alu32 の増分のうち約 5 Ir は fetch 側の PMP 判定、残りは hart 状態が大きくなったことによる生成コードの変化である。M-mode の高速経路は、特権と PMP CSR が変わったときにだけ更新する要約 flag を 1 回見るだけにした。固定領域があっても、32 bit 命令が grain 境界をまたぐ可能性がある pc でだけ PMP を引く。Xh3irq は優先度ごとの bit mask から `mip.meip` と MEINEXT 候補を求め、入力、enable、force、優先度、preempt 水準が変わったときにだけ再計算する。
 
-#### R-3 段階 A — DirectElf による単一コア実行
+#### R-3 Hazard3 の DirectElf 起動とマルチコア実行
 
 `DirectElf` では ELF の `e_machine` で両コアの種類を決める。`EM_ARM` は Cortex-M33、`EM_RISCV` は Hazard3 とし、その他はロード時にエラーとする。Hazard3 では core 0 だけを M-mode で起動する。SRAM または XIP にロードしたイメージの先頭 4 KiB からブロックループを探し、RP2350 の RISC-V 用 `IMAGE_DEF` に `ENTRY_POINT` があれば初期 PC と SP を採る。なければ最も低いロード先アドレスから実行し、SP の初期化はプログラムに委ねる。ELF の `e_entry` と Arm のベクタテーブルは参照しない (データシート §5.9.3、§5.9.5)。実 ROM の処理は省略するため、指定のない汎用レジスタは 0、CSR はリセット値とする (`mtvec` は表 394 より `0x7ffc`)。
 
-命令フェッチには実行時の特権、データアクセスには `mstatus.MPRV` を反映した特権を用いる。ACCESSCTRL では CORE0 と、M-mode なら SP、U-mode なら NSP と NSU の許可を要する (§10.6.2)。Arm の PPB にはアクセスできない。排他アクセスは Arm と共通のグローバルモニタを経由する (§2.1.6)。SRAM の予約単位は 16 バイトであり、他コアや DMA の書き込みで予約が失われる。AMO は排他読み出しと排他書き込みの組であり、書き込み失敗時は次の step で再試行する。排他読み出しに対応しない領域では Store/AMO access fault (`mcause = 7`) となる。
+命令フェッチには実行時の特権、データアクセスには `mstatus.MPRV` を反映した特権を用いる。ACCESSCTRL では実行中のコアの許可と、M-mode なら SP、U-mode なら NSP と NSU の許可を要する (§10.6.2)。Arm の PPB にはアクセスできない。排他アクセスは Arm と共通のグローバルモニタを経由する (§2.1.6)。SRAM の予約単位は 16 バイトであり、他コアや DMA の書き込みで予約が失われる。AMO は排他読み出しと排他書き込みの組であり、書き込み失敗時は次の step で再試行する。排他読み出しに対応しない領域では Store/AMO access fault (`mcause = 7`) となる。
 
 不正命令や `ebreak` を含む同期例外は `mtvec` の指すハンドラに配送する。DirectElf では ROM がないため、配送先がリセット時の `0x7ffc` のままの場合や、M-mode でハンドラの先頭命令をフェッチできない場合は、元の例外の原因と PC を示して停止する。実機が備える `tselect`、`tdata1`、`tdata2` への M-mode からのアクセスは、trigger が未実装のため理由を示して停止する。
 
 いずれかのコアが Hazard3 なら `run_until` の入口で `step_one` の反復を選ぶ。1 命令 1 tick は近似であり、実機のバス競合や AMO の所要クロック数は再現しない。SoC と両ボードの保存形式には、コア種別、汎用レジスタ、CSR、排他予約を保存する。復元時に PMP の照合条件と割り込み優先順位を再構築する。
 
-POWMAN の割り込みは Xh3irq に渡す。WFI と DORMANT は AON の期限で復帰できる。その他の割り込み、MTIME、doorbell、コア間イベント、RISC-V の core 1 起動、ROM 経由の起動と関数呼び出し、デバッガによる制御には対応せず、理由を示して停止または拒否する。段階 A の試験では clang と ld.lld で組み立てた ELF を用い、SRAM と XIP からの実行、自己書き換え、排他アクセス、状態復元、Pico 2 の UART 出力を検証する。
+各 tick で core 0、起動済みの core 1 の順に実行し、watchdog を確認して時刻を進める。DMA と周辺機器を処理した後、各コアの 52 本の割り込み線の変化を Xh3irq に渡す。優先順位、同順位の選択、ネストは hart 側が扱う。FIFO の受信とエラーは IRQ 25、doorbell は IRQ 26、MTIME の比較結果は IRQ 29 にも届く。比較値はコア別で、MTIME は共有する。通常はシステムの 1 µs 境界、FULLSPEED では毎 tick 進める。デバッグ停止を扱わないため DBGPAUSE の対象はない。同じ tick の MSIP の set と clear は set が優先する。E2 が有効な個体では上位レジスタへの書き込みで対応する spinlock も解放する。
+
+起動前の FIFO 交換では pico-sdk の multicore.c に合わせ、RISC-V のベクタ引数を mtvec に設定する。core 1 のリセットで交換をやり直す。SEV と FIFO イベントで相手の h3.block を解除できる。WFI の解除には有効な割り込みを要する。保存形式 21 は SIO の時刻と基準 tick、比較値、割り込み状態を含む。
+
+DirectElf の合成 ROM は RISC-V の関数とデータの検索口を分ける。呼び出しは復帰命令の実行時に処理する。SR は BOOTLOCK の解放、FC はキャッシュなしのため即時完了、GS は CHIP_INFO のみを扱う。GR と PT は合成 ROM に対応する版情報と常駐テーブルがないため 0 を返す。未知のタグや未対応の照会は停止する。
+
+変更前に rp235x-hal の 33 本を各 1100 万 tick まで実行した。i2c は IRQ 37 (PC 0x1000062e)、i2c-async と i2c-async-cancelled は IRQ 36 (0x10000850、0x100005fc)、powman-test は MTIME (0x10001e58)、rom-funcs は ROM 読み出し (0x10003e1e) で停止した。残り 28 本は上限まで停止しなかった。Pico 2 の試験では全 33 本を一括ビルドし、GPIO、UART、USB 列挙、DMA 転送、I²C の書き込み、defmt などを検証する。arch-flip はアーキテクチャ切り替え前、rom-funcs は未対応の照会前の出力までを対象とする。手元の embassy-rp 0.10 は起動処理が Cortex-M 用である。
 
 ### 10.13 Cortex-M コアの共有 crate (`mimop-cortex-m`)
 
