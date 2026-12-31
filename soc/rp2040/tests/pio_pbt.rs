@@ -383,18 +383,18 @@ mod pio_execute {
             any::<bool>(), // osr_loaded
         )
             .prop_map(
-                |(pc, x, y, isr, osr, isr_shift_count, osr_shift_count, osr_loaded)| SmState {
-                    pc,
-                    x,
-                    y,
-                    isr,
-                    osr,
-                    isr_shift_count,
-                    osr_shift_count,
-                    osr_loaded,
-                    delay_remaining: 0,
-                    enabled: true,
-                    stall: None,
+                |(pc, x, y, isr, osr, isr_shift_count, osr_shift_count, osr_loaded)| {
+                    let mut sm = SmState::new();
+                    sm.pc = pc;
+                    sm.x = x;
+                    sm.y = y;
+                    sm.isr = isr;
+                    sm.osr = osr;
+                    sm.isr_shift_count = isr_shift_count;
+                    sm.osr_shift_count = osr_shift_count;
+                    sm.osr_loaded = osr_loaded;
+                    sm.enabled = true;
+                    sm
                 },
             )
     }
