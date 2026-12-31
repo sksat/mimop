@@ -212,6 +212,8 @@ build and run applications for Zephyr, F Prime, C2A and Hubris.
 skips to the next event. For firmware that computes all the time, the number
 depends on the clock it sets: twice the clock gives half the number.
 
+On Pico 2, Hazard3 firmware can skip repeated timer reads and sleep until the next event with `wfi` or `h3.block`.
+
 Measured with
 [`perf/speed.mjs`](https://github.com/sksat/mimop/blob/main/perf/speed.mjs) on a
 Ryzen 7 7840U laptop, with Chromium 145 as the browser.
