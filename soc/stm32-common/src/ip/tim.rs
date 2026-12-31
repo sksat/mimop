@@ -151,6 +151,7 @@ pub struct Tim<I> {
     #[serde(skip)]
     input_mask: u8,
     ti_levels: [bool; 4],
+    filter_due: Option<Box<[u64; 4]>>,
     ic_prescaler: [u8; 4],
 }
 impl<I: TimInstance> Tim<I> {
@@ -187,6 +188,7 @@ impl<I: TimInstance> Tim<I> {
             compare_mask: (1 << id.capabilities().channels as usize) - 1,
             input_mask: 0,
             ti_levels: [false; 4],
+            filter_due: None,
             ic_prescaler: [0; 4],
         }
     }
@@ -287,6 +289,11 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Preserve both divider phases across a stopped HCLK interval.
     pub fn resume_clock(&mut self, now: Tick) {
+        if let Some(due) = self.filter_due.as_mut() {
+            for d in due.iter_mut().filter(|d| **d != 0) {
+                *d = d.saturating_add(now.0.saturating_sub(self.anchor.0));
+            }
+        }
         self.anchor = now;
     }
     /// Set the timer kernel clock gate and HCLK divider.
@@ -466,6 +473,12 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Advance timer state through the given tick.
     pub fn sync(&mut self, now: Tick) -> bool {
+        if self.filter_due.is_some() {
+            return self.sync_filtered(now);
+        }
+        self.sync_counter(now)
+    }
+    fn sync_counter(&mut self, now: Tick) -> bool {
         if now <= self.anchor {
             return false;
         }
@@ -721,6 +734,13 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Tick of the next enabled interrupt or one-pulse stop.
     pub fn next_event(&self) -> Option<Tick> {
+        let counter = self.counter_event();
+        match self.filter_deadline() {
+            Some(t) => Some(counter.map_or(t, |c| c.min(t))),
+            None => counter,
+        }
+    }
+    fn counter_event(&self) -> Option<Tick> {
         if !self.counting() {
             return None;
         }
@@ -764,7 +784,7 @@ impl<I: TimInstance> Tim<I> {
                 return Some(Tick(due));
             }
             // The first update transfers every pending preload, so this recurses at most once.
-            return future.next_event();
+            return future.counter_event();
         }
         let mut steps = if self.get(reg::CR1) & 2 == 0
             && (self.get(reg::DIER) & 1 != 0 || self.get(reg::CR1) & 8 != 0)
@@ -826,6 +846,13 @@ impl<I: TimInstance> Tim<I> {
     /// First counter clock that may set SR, irrespective of DIER (RM0383 §13.4.5).
     /// This is local to polling; an unmasked status flag must not wake the bus.
     pub fn flag_deadline(&self) -> Result<Option<Tick>, DeadlineOverflow> {
+        if let Some(due) = self.filter_deadline() {
+            return Ok(Some(
+                self.counter_event()
+                    .map_or(due, |t| t.min(due))
+                    .min(self.candidate_flag_deadline()?.unwrap_or(due)),
+            ));
+        }
         let possible = 1 | (u32::from(self.compare_mask) << 1);
         if self.get(reg::SR) & possible == possible {
             return Ok(None);

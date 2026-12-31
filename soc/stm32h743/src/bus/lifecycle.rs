@@ -139,7 +139,7 @@ impl Stm32h743Bus {
         self.usart_events.refresh(|i| self.usart[i].next_event());
         self.timer_events.refresh(|i| {
             let t = &self.tim[i];
-            if !t.counting() {
+            if !t.counting() && t.filter_deadline().is_none() {
                 return None;
             }
             let mask = &self.routes.channels[i];

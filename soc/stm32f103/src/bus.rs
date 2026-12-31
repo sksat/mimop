@@ -1477,6 +1477,13 @@ impl Stm32f103Bus {
                 }
             }
             Target::Tim(i, o) => {
+                if o & !3 == tim_reg::DIER
+                    && value & lanes & 0x4000 != 0
+                    && matches!(TimId::ALL[i], TimId::Two | TimId::Four)
+                {
+                    self.attention
+                        .set_unsupported("unsupported: TIM DMA request without DMA1 route".into());
+                }
                 let affects_pads = !matches!(o & !3, tim_reg::SR | tim_reg::DIER);
                 let before = affects_pads.then(|| self.snapshot());
                 let levels = self.watches(i).then(|| {

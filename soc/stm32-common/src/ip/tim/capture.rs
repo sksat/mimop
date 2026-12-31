@@ -111,6 +111,7 @@ impl<I: TimInstance> Tim<I> {
     /// SoC integration: seed a TI source in 0..4 before sampling routed edges.
     pub fn prime_input(&mut self, source: usize, level: bool) {
         self.ti_levels[source] = level;
+        self.cancel_filter(source);
     }
 
     /// SoC integration: sample a routed TI source in 0..4 at the current SoC tick; returns whether capture state changed.
@@ -126,10 +127,96 @@ impl<I: TimInstance> Tim<I> {
 
     /// Returns the channels that captured and whether TI1FP1 reset mode fired.
     pub(super) fn sample_edges(&mut self, source: usize, level: bool, now: Tick) -> (u8, bool) {
-        if self.ti_levels[source] == level || !self.uses_input(source) {
+        if (self.filter_due.is_none() && self.ti_levels[source] == level)
+            || !self.uses_input(source)
+        {
             return (0, false);
         }
         self.sync(now);
+        if self.ti_levels[source] == level {
+            self.cancel_filter(source);
+            return (0, false);
+        }
+        let config =
+            self.get(if source < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((source % 2) * 8);
+        if self.enabled && config & 3 != 0 && config & 0xf0 != 0 {
+            let code = (config >> 4 & 15) as usize;
+            let (period, n) = [
+                (0, 0),
+                (1, 2),
+                (1, 4),
+                (1, 8),
+                (2, 6),
+                (2, 8),
+                (4, 6),
+                (4, 8),
+                (8, 6),
+                (8, 8),
+                (16, 5),
+                (16, 6),
+                (16, 8),
+                (32, 5),
+                (32, 6),
+                (32, 8),
+            ][code];
+            let ckd = if code < 4 {
+                0
+            } else {
+                self.get(reg::CR1) >> 8 & 3
+            };
+            let period = (period << ckd) * self.divider;
+            let due = &mut self.filter_due.get_or_insert_with(Default::default)[source];
+            if *due == 0 {
+                *due = (now.0 / period + n).saturating_mul(period);
+            }
+            return (0, false);
+        }
+        self.accept_edge(source, level)
+    }
+
+    fn cancel_filter(&mut self, source: usize) {
+        if let Some(due) = self.filter_due.as_mut() {
+            due[source] = 0;
+            if **due == [0; 4] {
+                self.filter_due = None;
+            }
+        }
+    }
+
+    /// Input sampling continues while the counter is stopped or externally clocked.
+    pub fn filter_deadline(&self) -> Option<Tick> {
+        if !self.enabled {
+            return None;
+        }
+        self.filter_due
+            .as_ref()?
+            .iter()
+            .copied()
+            .filter(|&d| d != 0)
+            .min()
+            .map(Tick)
+    }
+
+    pub(super) fn sync_filtered(&mut self, now: Tick) -> bool {
+        if !self.enabled {
+            self.resume_clock(now);
+            return false;
+        }
+        let mut changed = false;
+        while let Some(due) = self.filter_deadline().filter(|&d| d <= now) {
+            self.sync_counter(due);
+            for i in 0..4 {
+                if self.filter_due.as_ref().is_some_and(|d| d[i] == due.0) {
+                    self.cancel_filter(i);
+                    self.accept_edge(i, !self.ti_levels[i]);
+                    changed = true;
+                }
+            }
+        }
+        self.sync_counter(now) || changed
+    }
+
+    fn accept_edge(&mut self, source: usize, level: bool) -> (u8, bool) {
         self.ti_levels[source] = level;
         if !self.enabled {
             return (0, false);
@@ -199,9 +286,6 @@ impl<I: TimInstance> Tim<I> {
                 return Some("unsupported: TIM indirect input without neighbour TI");
             }
             if ccmr & 3 != 0 {
-                if ccmr & 0xf0 != 0 {
-                    return Some("unsupported: TIM input filter");
-                }
                 if self.get(reg::CCER) >> (ch * 4) & 0xa == 8 {
                     return Some("unsupported: TIM reserved input polarity");
                 }

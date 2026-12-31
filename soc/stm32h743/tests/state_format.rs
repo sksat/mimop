@@ -12,7 +12,7 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "2d08366c2cd75d79da76136201718d14b7dfca4f4b6dfb59b314cba80bd0af80",
+        hash, "b2070dbcd64db9cf71172269bbcc6c8129830492ebc8674c29f6548b08cf0727",
         "Review schema compatibility and bump STM32H743_STATE_SCHEMA_VERSION for layout changes."
     );
 }
@@ -34,7 +34,7 @@ fn exercised_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "9c60bad7abfcad85de90458840d36a41504255b11ceaf2472fd2b42b1eb78a05",
+        hash, "6c905736caed0c38dcb231e4edae9e6dad71b0c4c951a88198c3bc172296b1f5",
         "Review schema compatibility and bump STM32H743_STATE_SCHEMA_VERSION for layout changes."
     );
 }

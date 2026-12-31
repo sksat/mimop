@@ -38,7 +38,7 @@ impl Stm32f103Bus {
         self.tim_events.refresh(|i| {
             let timer = &self.tim[i];
             let routes = &self.timer_outputs[i];
-            if !timer.counting() {
+            if !timer.counting() && timer.filter_deadline().is_none() {
                 return None;
             }
             let output = if routes.contains(&true) {
@@ -113,7 +113,8 @@ impl Stm32f103Bus {
                 let pulses =
                     self.timer_requests
                         .capture(i, &mut self.tim[i], source, level, self.now);
-                if pulses != 0 {
+                if pulses != 0 || self.tim[i].uses_input(source) {
+                    self.invalidate_timer(i);
                     self.events_dirty.set(true);
                     self.mark_timer_lines(i);
                     self.timer_edges(i, self.tim[i].capture_edges(pulses));
@@ -151,7 +152,7 @@ impl Stm32f103Bus {
             self.tim[0].sync(Tick(self.now.0 - 1));
         }
         for i in 0..self.tim.len() {
-            if self.tim[i].counting() {
+            if self.tim[i].counting() || self.tim[i].filter_deadline().is_some() {
                 self.sync_timer(i);
             }
         }

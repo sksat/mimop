@@ -957,7 +957,7 @@ impl Stm32g071Bus {
         let dma_due = (dma_due || self.timer_requests.pending()).then_some(Tick(self.tick.0 + 1));
         self.tim_events.refresh(|i| {
             let t = &self.tim[i];
-            if !t.counting() {
+            if !t.counting() && t.filter_deadline().is_none() {
                 return None;
             }
             mimop_stm32_common::boundary::earliest(

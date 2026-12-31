@@ -207,7 +207,7 @@ impl Stm32l476Bus {
                 continue;
             }
             let captured = self.timer_requests.capture(i, t, ch, high, self.now);
-            if captured != 0 {
+            if captured != 0 || t.uses_input(ch) {
                 self.adc.timer_edges(i, t.capture_edges(captured), self.now);
                 self.timer_cache.events.invalidate(1 << id.index());
                 self.dirty.tim.insert(id);

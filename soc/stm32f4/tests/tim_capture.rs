@@ -136,13 +136,6 @@ fn every_input_prescaler_division_selects_its_nth_edge() {
 #[test]
 fn unsupported_input_features_have_specific_reasons() {
     let mut t = Tim::new(TimId::Two);
-    t.write(tim::CCMR1, 1 | (1 << 4), !0, Tick(0));
-    assert!(
-        t.write(tim::CCER, 1, !0, Tick(0))
-            .unwrap()
-            .contains("filter")
-    );
-    let mut t = Tim::new(TimId::Two);
     t.write(tim::CCMR1, 3, !0, Tick(0));
     assert!(t.write(tim::CCER, 1, !0, Tick(0)).unwrap().contains("TRC"));
     let mut t = Tim::new(TimId::Two);
@@ -374,4 +367,25 @@ fn ti_slave_edges_control_internal_and_external_clocks() {
         t.sample_input(0, false, Tick(8));
         assert_eq!(t.read(tim::CNT, Tick(12)), [7, 3, 7, 1][sms as usize - 4]);
     }
+}
+
+// RM0383 §13.4.7 IC1F. Six fDTS/2 samples with CKD=2 and a divided kernel clock.
+#[test]
+fn input_filter_rejects_short_pulses_and_schedules_qualified_capture() {
+    let mut t = Tim::new(TimId::Two);
+    t.set_clock(true, 2, Tick(0));
+    for (r, v) in [
+        (tim::ARR, 1000),
+        (tim::CCMR1, 0x41),
+        (tim::CCER, 1),
+        (tim::CR1, 0x101),
+    ] {
+        assert_eq!(t.write(r, v, !0, Tick(0)), None);
+    }
+    t.sample_input(0, true, Tick(0));
+    assert_eq!(t.next_event(), Some(Tick(48)));
+    t.sample_input(0, false, Tick(47));
+    t.sample_input(0, true, Tick(56));
+    assert_eq!(t.read(tim::SR, Tick(103)) & 2, 0);
+    assert_eq!(t.read(tim::CCR1, Tick(104)), 52);
 }

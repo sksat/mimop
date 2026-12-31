@@ -1357,7 +1357,6 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     levels & (1 << pin) != 0,
                     self.now,
                 )
-                && (captured != 0 || self.tim[timer].peek(crate::tim::reg::SMCR) & 0x10007 != 0)
             {
                 self.adc_timer_edges(timer, self.tim[timer].capture_edges(captured));
                 self.invalidate_tim_deadline(timer);
