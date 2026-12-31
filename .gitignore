@@ -3,27 +3,7 @@
 # These stand for projects outside this repository. CI gives them the lock file of this one.
 /examples/custom-board/Cargo.lock
 /examples/library/Cargo.lock
-soc/rp2040/tests/firmware-rs/target
-soc/rp2040/tests/firmware-rtt/target/
-soc/rp2040/tests/firmware-defmt/target/
-soc/rp2040/tests/firmware-embassy/target/
-board/nucleo-f411re/tests/firmware-hal/target/
-board/nucleo-f411re/tests/firmware-hal-bus/target/
-board/nucleo-f446re/tests/firmware-hal/target/
-board/nucleo-f411re/tests/firmware-embassy/target/
-board/nucleo-h743zi2/tests/firmware-embassy/target/
-board/nucleo-f446re/tests/firmware-embassy/target/
-board/nucleo-g071rb/tests/firmware-hal/target/
-board/nucleo-g071rb/tests/firmware-embassy/target/
-board/nucleo-l476rg/tests/firmware-hal/target/
-board/nucleo-l476rg/tests/firmware-hal-bus/target/
-board/nucleo-l476rg/tests/firmware-embassy/target/
-board/nucleo-h743zi2/tests/firmware-hal/target/
-board/nucleo-h743zi2/tests/firmware-embassy-eth/target/
-board/nucleo-h753zi/tests/firmware-embassy-crypto/target/
-board/nucleo-h743zi2/tests/firmware-hal-eth/target/
-board/blue-pill/tests/firmware-hal/target/
-board/blue-pill/tests/firmware-embassy/target/
+/*/*/tests/firmware*/target/
 
 # Firmware build artifacts (rebuilt from .s sources by tests)
 soc/rp2040/tests/firmware/*.o
