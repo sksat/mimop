@@ -7435,7 +7435,7 @@ fn gpin_alarm_restarts_rosc() {
 }
 
 #[test]
-fn wake_gates_preserve_inflight_work() {
+fn wake_gates_pause_internal_work_but_not_uart_input() {
     let mut s = parked_loop();
     pio_program(&mut s, 0, &[0xe001, 0xe000], 16);
     s.periph.adc.write(Tick(0), 0, 9);
@@ -7445,9 +7445,16 @@ fn wake_gates_preserve_inflight_work() {
     uart.write(0x2c, 0x70);
     uart.write(0x30, 0x301);
     s.push_uart_rx_paced(0, 42);
+    s.push_uart_rx_paced(0, 43);
+    let mimop::board::UartRxAccept::Accepted {
+        due_tick: Some(last),
+    } = s.push_uart_rx_paced(0, 44)
+    else {
+        panic!()
+    };
     s.run_until(Tick(7));
     let p = &mut s.periph;
-    let frame = p.uart0.next_wire_due();
+    assert!(p.uart0.next_wire_due() < 1007 && last > 1007);
     let adc = p.adc.next_due().unwrap().0;
     let pio = p.pio0.next_due().unwrap().0;
     let ctr = p.pwm.read(8);
@@ -7455,17 +7462,17 @@ fn wake_gates_preserve_inflight_work() {
     p.clocks.write(0xa4, 0x60, WriteKind::Clr);
     s.run_until(Tick(1007));
     let p = &mut s.periph;
-    assert_eq!(p.uart0.next_wire_due(), frame + 1000);
+    assert_eq!(p.uart0.next_wire_due(), last);
     assert_eq!(p.adc.next_due().unwrap().0, adc + 1000);
     assert_eq!(p.pio0.next_due().unwrap().0, pio + 1000);
     assert_eq!(p.pwm.read(8), ctr);
     assert_eq!(p.timer.debug_read(s.current_tick, 0x28), 0);
     p.clocks.write(0xa0, u32::MAX, WriteKind::Normal);
     p.clocks.write(0xa4, 0x7fff, WriteKind::Normal);
-    s.run_until(Tick(frame + 1000));
+    s.run_until(Tick(last));
     assert!(!s.periph.uart0.rx_available());
     s.step_one();
-    assert!(s.periph.uart0.rx_available());
+    assert_eq!(s.periph.uart0.read_dr() & 255, 44);
 }
 
 #[test]
