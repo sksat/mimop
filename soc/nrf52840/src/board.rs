@@ -209,7 +209,7 @@ impl<W: Wiring> Board<W> {
 }
 impl<W: Wiring> BoardInput for Board<W> {
     fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
-        W::USB.then_some(&mut self.system.bus)
+        W::USB.then_some(&mut self.system)
     }
     fn push_uart_rx(&mut self, i: u8, b: u8) {
         self.system.bus.receive(i, b, false);

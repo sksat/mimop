@@ -215,3 +215,35 @@ impl System {
         Ok(())
     }
 }
+
+impl mimop::usb::link::Controller for System {
+    type Device = crate::usbd::Device;
+
+    fn link(&self) -> &mimop::usb::link::Link<Self::Device> {
+        self.bus.link()
+    }
+    fn link_mut(&mut self) -> &mut mimop::usb::link::Link<Self::Device> {
+        self.bus.link_mut()
+    }
+    fn change_cable(&mut self, plugged: bool) {
+        self.bus.change_cable(plugged);
+        // A POWER interrupt can wake the core even when unplugging cancels its last deadline.
+        self.sync();
+    }
+    fn schedule_usb(&mut self) {
+        self.bus.schedule_usb()
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn unplug_pends_power_without_another_instruction() {
+    use mimop::bus::BusAccessor;
+    use mimop::usb::UsbHost;
+    let mut s = System::default();
+    s.bus.usb.wired = true;
+    s.set_cable(true);
+    s.bus.write32(&(), 0x40000304, 1 << 8).unwrap();
+    s.set_cable(false);
+    assert!(s.scs.nvic.is_pending(0));
+}
