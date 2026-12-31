@@ -12,6 +12,7 @@ pub(super) struct Pwm {
     shorts: u32,
     pin: [u32; 4],
     seq: [[u32; 4]; 2],
+    active: [u32; 4],
     current: usize,
     offset: u32,
     remaining: u32,
@@ -38,6 +39,7 @@ impl Default for Pwm {
             shorts: 0,
             pin: [1 << 31; 4],
             seq: [[0; 4]; 2],
+            active: [0; 4],
             current: 0,
             offset: 0,
             remaining: 0,
@@ -54,8 +56,17 @@ impl Default for Pwm {
     }
 }
 impl Pwm {
-    pub fn valid(&self) -> bool {
+    pub fn valid(&self, tick: u64) -> bool {
         self.current < 2
+            && self.active[1] <= 32767
+            && self.active[2] <= 0xffffff
+            && self.active[3] <= 0xffffff
+            && self.start <= tick
+            && self.mask >> 48 == 0
+            && self.high & !self.mask == 0
+            && self.signal.due.is_none_or(|d| {
+                self.enabled == 1 && self.period > 0 && d <= self.start.saturating_add(self.period)
+            })
             && self.div <= 7
             && self.mode <= 1
             && self.decoder <= 7
@@ -68,7 +79,10 @@ impl Pwm {
                 .all(|s| s[1] <= 32767 && s[2] <= 0xffffff && s[3] <= 0xffffff)
     }
     fn load(&mut self, ram: &[u8]) -> Option<()> {
-        let [ptr, count, refresh, delay] = self.seq[self.current];
+        if self.offset == 0 {
+            self.active = self.seq[self.current];
+        }
+        let [ptr, count, refresh, delay] = self.active;
         let mode = (self.decoder & 3) as usize;
         let words = [1, 2, 4, 4][mode];
         if ptr & 1 != 0 || count < self.offset + words || !count.is_multiple_of(words) {
@@ -108,8 +122,10 @@ impl Pwm {
             return None;
         }
         let unit = 4u64 << self.div;
-        let top = u64::from(self.top) * unit;
-        self.period = top << self.mode;
+        if now == self.start {
+            self.period = (u64::from(self.top) * unit) << self.mode;
+        }
+        let top = self.period >> self.mode;
         let elapsed = now - self.start;
         let mut next = self.period;
         self.mask = 0;
@@ -163,7 +179,7 @@ impl Pwm {
                 self.step = false;
                 if self.wait != 0 && self.decoder & 4 == 0 {
                     self.wait -= 1;
-                } else if self.offset < self.seq[self.current][1] {
+                } else if self.offset < self.active[1] {
                     self.load(ram)?
                 } else if self.remaining == 0 {
                     self.playing = false;
@@ -220,8 +236,9 @@ impl Pwm {
                 }
                 register(&mut self.enabled, w, 1)
             }
+            0x504 | 0x50c if self.signal.due.is_some() && w.is_some() => None,
             0x504 => register(&mut self.mode, w, 1),
-            0x508 => register(&mut self.top, w, 32767),
+            0x508 if w.is_none_or(|v| v >= 3) => register(&mut self.top, w, 32767),
             0x50c => register(&mut self.div, w, 7),
             0x510 => register(&mut self.decoder, w, 7),
             0x514 => register(&mut self.loops, w, 65535),
@@ -241,14 +258,17 @@ impl Pwm {
     }
 }
 impl Bus {
-    pub(super) fn pwm_pads(&mut self) {
+    pub(super) fn pwm_levels(&self) -> (u64, u64) {
         let mut mask = 0;
         let mut high = 0;
         for p in self.pwm.iter() {
             mask |= p.mask;
             high |= p.high;
         }
-        self.pwm_output = (mask, high);
+        (mask, high)
+    }
+    pub(super) fn pwm_pads(&mut self) {
+        self.pwm_output = self.pwm_levels();
         self.resolve()
     }
 }
