@@ -400,7 +400,6 @@ fn sdk_hello_timer_full() {
         sys.leniencies(),
         vec![
             Leniency::RomLookupIgnoresSecurity,
-            Leniency::HostDrainBypassedWire,
             Leniency::ResetsAccessUngated,
             Leniency::PllInstantLock,
         ]
