@@ -97,3 +97,7 @@
 [submodule "third_party/pico-boot"]
 	path = third_party/pico-boot
 	url = https://github.com/sksat/pico-boot
+[submodule "third_party/rp-hal"]
+	path = third_party/rp-hal
+	url = https://github.com/rp-rs/rp-hal.git
+	shallow = true
