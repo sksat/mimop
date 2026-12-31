@@ -77,6 +77,12 @@ impl Default for I2s {
     }
 }
 impl I2s {
+    pub fn pins(&self) -> u64 {
+        if self.enable == 0 {
+            return 0;
+        }
+        pin_functions::pin_mask(self.pins)
+    }
     fn width(&self) -> u32 {
         8 * (self.width + 1)
     }

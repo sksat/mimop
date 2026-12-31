@@ -19,6 +19,7 @@ use comparator::COMP;
 mod ecb;
 mod i2s;
 const I2S: u32 = 0x40025000;
+pub(crate) mod pin_functions;
 mod qdec;
 const ECB: u32 = 0x4000e000;
 mod saadc;

@@ -58,6 +58,12 @@ impl Default for Pwm {
     }
 }
 impl Pwm {
+    pub fn pins(&self) -> u64 {
+        if self.enabled == 0 {
+            return 0;
+        }
+        pin_functions::pin_mask(self.pin)
+    }
     pub fn valid(&self, tick: u64) -> bool {
         self.current < 2
             && self.signal.valid(0xfe)

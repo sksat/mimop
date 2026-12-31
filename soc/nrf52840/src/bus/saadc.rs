@@ -53,6 +53,17 @@ impl Default for Saadc {
     }
 }
 impl Saadc {
+    /// Analog inputs that the channels select, bit 0 for AIN0.
+    pub fn inputs(&self) -> u32 {
+        if self.enabled == 0 {
+            return 0;
+        }
+        self.channels
+            .iter()
+            .flat_map(|&[positive, negative, ..]| [positive, negative])
+            .filter(|input| (1..=8).contains(input))
+            .fold(0, |mask, input| mask | 1 << (input - 1))
+    }
     pub fn uses(&self, pins: u32) -> bool {
         self.enabled != 0
             && self.channels.iter().any(|c| {

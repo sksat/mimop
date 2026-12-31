@@ -53,6 +53,12 @@ impl Default for Qdec {
     }
 }
 impl Qdec {
+    pub fn pins(&self) -> u64 {
+        if self.enable == 0 {
+            return 0;
+        }
+        pin_functions::pin_mask(self.pins)
+    }
     pub fn valid(&self) -> bool {
         self.signal.valid(31)
             && self.enable <= 1

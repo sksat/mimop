@@ -45,6 +45,10 @@ impl Control {
     }
 }
 impl Master {
+    /// PSEL.CSN and PSELDCX of SPIM3.
+    pub fn control_pins(&self) -> [u32; 2] {
+        [self.control.csn, self.control.dcx]
+    }
     pub fn control_lines(&self) -> (u64, u64) {
         let mut mask = 0;
         let mut levels = 0;

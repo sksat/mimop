@@ -357,6 +357,18 @@ impl<W: Wiring> BoardSignals for Board<W> {
                 _ => None,
             })
     }
+    fn pin_functions(&self, pin: u8) -> Vec<mimop::board_io::PinFunction> {
+        if pin >= 48 {
+            return Vec::new();
+        }
+        crate::bus::pin_functions::functions(pin)
+    }
+    fn selected_pin_functions(&self, pin: u8) -> u32 {
+        if pin >= 48 {
+            return 0;
+        }
+        self.system.bus.selected_functions(pin)
+    }
     fn gpio_output_state(&self) -> GpioSnapshot {
         let (output_enable, output) = self.system.bus.outputs();
         GpioSnapshot {

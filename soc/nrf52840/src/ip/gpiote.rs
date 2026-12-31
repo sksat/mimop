@@ -25,6 +25,13 @@ pub struct Gpiote {
     pub events: Events,
 }
 impl Gpiote {
+    /// Pins of the channels in event or task mode.
+    pub fn pins(&self) -> u64 {
+        self.config
+            .iter()
+            .filter(|&&c| c & MODE != 0)
+            .fold(0, |mask, &c| mask | pin(c))
+    }
     pub fn is_task(o: u32) -> bool {
         [TASKS_OUT, TASKS_SET, TASKS_CLR]
             .iter()

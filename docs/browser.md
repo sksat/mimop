@@ -33,8 +33,8 @@ The board shows its LEDs and responds to clicks:
   **RESET** (**RUN** on the Pico) resets the chip.
 - **Pins** open a panel. Switch the pin between high and low, and select
   **Release** to stop driving it. ADC inputs also have a slider for the voltage.
-  On the Arduino UNO, RP2040, RP2350 and STM32 boards, the panel also lists the functions of the
-  pin and marks the one that firmware selected.
+  The panel also lists the functions of the pin and marks the one that firmware
+  selected.
 - **USB and Ethernet connectors** open a panel to plug in a virtual cable. For
   Ethernet it also lists the frames and saves them as a pcap file.
 
