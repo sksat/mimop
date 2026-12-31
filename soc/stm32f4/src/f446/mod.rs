@@ -2,6 +2,7 @@
 mod chip;
 mod lenient_reset_values;
 pub mod nvic;
+pub(crate) mod pin_functions;
 pub mod rcc;
 pub mod silicon_map;
 

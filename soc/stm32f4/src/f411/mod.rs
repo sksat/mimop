@@ -23,8 +23,11 @@ impl V7mChip for Stm32f411 {
     const MPU_RAZ_WI: bool = false;
 }
 
+mod pin_functions;
+
 impl F4Chip for Stm32f411 {
     const NAME: &'static str = "Stm32f411";
+    const PIN_SIGNALS: &'static mimop_stm32_common::pin_functions::Signals = pin_functions::SIGNALS;
     const STATE_ID: &'static str = "mimop-stm32f411";
     const STATE_SCHEMA_VERSION: u32 = crate::state::STM32F411_STATE_SCHEMA_VERSION;
     const FLASH_SIZE: u32 = crate::memory_map::FLASH_SIZE;

@@ -2677,10 +2677,41 @@ mod tests {
             "nucleo-h753zi",
         ] {
             let sys = Emulator::new(name).unwrap();
+            let json = sys.gpio_snapshot_json();
+            let (functions, levels) = json.split_once("],").unwrap();
+            assert!(functions.starts_with(r#"{"functions":["#), "{name}: {json}");
             assert_eq!(
-                sys.gpio_snapshot_json(),
-                r#"{"outputEnableHi":0,"outputEnableLo":0,"outputHi":0,"outputLo":0,"pinCount":64}"#,
+                levels,
+                r#""outputEnableHi":0,"outputEnableLo":0,"outputHi":0,"outputLo":0,"pinCount":64}"#,
             );
+        }
+    }
+
+    #[test]
+    fn nucleo_reset_state_selects_the_debug_port() {
+        for name in [
+            "nucleo-f411re",
+            "nucleo-f446re",
+            "nucleo-g071rb",
+            "nucleo-l476rg",
+            "nucleo-h743zi2",
+            "nucleo-h753zi",
+        ] {
+            let sys = Emulator::new(name).unwrap();
+            let caps: serde_json::Value =
+                serde_json::from_str(&sys.input_capabilities_json()).unwrap();
+            let gpio: serde_json::Value = serde_json::from_str(&sys.gpio_snapshot_json()).unwrap();
+            let selected = |pin: usize| {
+                let mask = gpio["functions"][pin].as_u64().unwrap();
+                assert_eq!(mask.count_ones(), 1, "{name}: pin {pin}");
+                caps["pinFunctions"][pin][mask.trailing_zeros() as usize]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            };
+            assert!(selected(14).contains("SWCLK"), "{name}: {}", selected(14));
+            let analog_after_reset = !name.starts_with("nucleo-f");
+            assert_eq!(selected(0) != "GPIO", analog_after_reset, "{name}");
         }
     }
 

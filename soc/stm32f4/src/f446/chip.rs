@@ -31,6 +31,8 @@ impl F4Chip for Stm32f446 {
     const OTG_FS: crate::chip::Instance = crate::chip::Instance::F446Fs;
     const RTC_AF2: bool = true;
     const NAME: &'static str = "Stm32f446";
+    const PIN_SIGNALS: &'static mimop_stm32_common::pin_functions::Signals =
+        crate::f446::pin_functions::SIGNALS;
     const STATE_ID: &'static str = "mimop-stm32f446";
     const STATE_SCHEMA_VERSION: u32 = crate::f446::state::STM32F446_STATE_SCHEMA_VERSION;
     // RM0390 §2.3, F446RE memory map. SRAM2 immediately follows SRAM1.

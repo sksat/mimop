@@ -163,11 +163,24 @@ def write(out: str, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def pin_data_notice() -> str:
+    """The license of STM32_open_pin_data, from the header of a generated table."""
+    header = required_text(REPO / "soc/stm32g071/src/pin_functions.rs").split("\n\n", 1)[0]
+    lines = [line.removeprefix("//").removeprefix(" ") for line in header.splitlines()]
+    try:
+        start = lines.index("BSD 3-Clause License")
+    except ValueError:
+        raise LicenseError("missing STM32_open_pin_data notice in the pin function table") from None
+    return "\n".join(["", "", "", "STM32_open_pin_data (BSD-3-Clause)", "==================================",
+                      "", *lines[start:], ""])
+
+
 def cmd_cli(args) -> int:
     text = (
         "npm packages bundled into the browser client\n"
         + "===========================================\n\n"
         + render_npm(npm_licenses(REPO / "web"))
+        + pin_data_notice()
     )
     write(args.out, text)
     return 0
@@ -258,6 +271,7 @@ def cmd_web(args) -> int:
         + "\n\n\nFreeRTOS-Kernel (MIT)\n"
         + "=====================\n\n"
         + kernel_license.read_text(encoding="utf-8")
+        + pin_data_notice()
         + "\n\n" + firmware
     )
     write(args.out, text)

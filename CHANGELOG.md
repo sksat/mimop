@@ -11,8 +11,9 @@ All crates in the workspace share one version and are released together.
 
 ## [Unreleased]
 
-- The pin panel of the browser client lists the functions of RP2040 and RP2350 pins and marks
-  the one that firmware selected (`BoardSignals::pin_functions`).
+- The pin panel of the browser client lists the functions of each pin and marks the one that
+  firmware selected, on the RP2040, RP2350 and STM32 F4, G0, L4 and H7 boards
+  (`BoardSignals::pin_functions`).
 - CH32X035: the remaining timer modes (one-pulse, encoder, external clock, complementary PWM
   with dead time and break), ADC scans with hardware triggers and the analog watchdog, DMA
   memory copies and timer requests, SPI and I2C slaves, synchronous, half-duplex, smart-card

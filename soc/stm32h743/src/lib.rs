@@ -20,6 +20,7 @@ pub mod lenient_policy;
 pub mod lenient_reset_values;
 pub mod memory_map;
 pub mod nvic;
+mod pin_functions;
 mod poll_ff;
 pub mod pwr;
 pub mod rcc;

@@ -14,6 +14,8 @@ pub trait F4Chip:
         mimop_stm32_common::ip::dwc2::Instance::F411Fs;
     const RTC_AF2: bool = false;
     const NAME: &'static str;
+    /// Signals of each pin's alternate functions.
+    const PIN_SIGNALS: &'static mimop_stm32_common::pin_functions::Signals;
     const STATE_ID: &'static str;
     const STATE_SCHEMA_VERSION: u32;
     const FLASH_SIZE: u32;

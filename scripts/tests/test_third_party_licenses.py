@@ -147,7 +147,7 @@ class FirmwareTest(unittest.TestCase):
 
 
 class CliNoticeTest(unittest.TestCase):
-    def test_cli_only_stages_npm(self):
+    def test_cli_stages_npm_and_pin_data(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -158,6 +158,7 @@ class CliNoticeTest(unittest.TestCase):
                     patch.object(tpl, "cargo_about", side_effect=AssertionError):
                 self.assertEqual(tpl.main(["cli", str(out)]), 0)
             self.assertIn("React license", out.read_text())
+            self.assertIn("2020, STMicroelectronics", out.read_text())
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ pub mod i2c;
 mod lenient_policy;
 mod lenient_reset_values;
 pub mod memory_map;
+mod pin_functions;
 pub mod rcc;
 pub mod snapshot;
 pub mod spi;
