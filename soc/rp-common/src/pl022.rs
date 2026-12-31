@@ -391,7 +391,13 @@ impl Spi {
     }
 
     fn timer(&mut self, now: u64, sys: u64, hz: u64) {
-        if !self.is_enabled() || !self.rx_available() || self.ris_latched & INT_RT != 0 {
+        // RP2040 §4.4.3.7: it counts while SSPCLK is idle.
+        if !self.is_enabled()
+            || !self.rx_available()
+            || self.shift.is_some()
+            || self.slave_tx.is_some()
+            || self.ris_latched & INT_RT != 0
+        {
             self.timeout = None;
             return;
         }
@@ -628,6 +634,7 @@ impl Spi {
         self.push_rx(frame & self.frame_mask());
     }
     fn push_rx(&mut self, frame: u16) {
+        self.timeout = None;
         if self.rx_fifo.len() < FIFO_DEPTH {
             self.rx_fifo.push_back(frame);
         } else {
@@ -1092,25 +1099,48 @@ fn timeout_follows_reads_and_leaves_dma_level() {
     for (off, value) in [(0, 7), (4, 3), (16, 2), (36, 1), (8, 1), (8, 2)] {
         s.write(off, value);
     }
-    for t in [0, 16, 34, 79] {
+    // The second frame ends at 34 and starts the period again.
+    for t in [0, 16, 34, 80, 97] {
         s.sync(t, 1, 1, |_, _| 0);
     }
     assert_eq!(s.ris() & 2, 0);
-    s.sync(80, 1, 1, |_, _| 0);
+    s.sync(98, 1, 1, |_, _| 0);
     assert_eq!(s.ris() & 2, 2);
     assert_eq!(s.mis(), 0);
     s.write(20, 2);
     assert_eq!(s.mis(), 2);
     s.write(32, 2);
     assert!(s.rx_dreq());
-    s.sync(80, 1, 1, |_, _| 0);
-    s.sync(90, 1, 1, |_, _| 0);
+    s.sync(98, 1, 1, |_, _| 0);
+    s.sync(110, 1, 1, |_, _| 0);
     s.read_dr();
-    s.sync(90, 1, 1, |_, _| 0);
-    assert_eq!(s.due(), 154);
-    s.sync(154, 1, 1, |_, _| 0);
+    s.sync(110, 1, 1, |_, _| 0);
+    assert_eq!(s.due(), 174);
+    s.sync(174, 1, 1, |_, _| 0);
     assert_eq!(s.mis(), 2);
     s.read_dr();
     assert_eq!(s.mis(), 0);
     assert!(!s.rx_dreq());
+}
+
+// RP2040 §4.4.3.7: SSPCLK runs during the frame, so no timeout can expire in it.
+#[test]
+fn a_frame_stops_the_receive_timeout() {
+    let mut s = Spi::new();
+    for (off, value) in [(0, 15), (4, 3), (16, 2), (8, 1)] {
+        s.write(off, value);
+    }
+    s.sync(0, 1, 1, |_, _| 0);
+    s.sync(32, 1, 1, |_, _| 0);
+    assert_eq!(s.due(), 96);
+    s.sync(90, 1, 1, |_, _| 0);
+    s.write(8, 2);
+    s.sync(90, 1, 1, |_, _| 0);
+    s.sync(96, 1, 1, |_, _| 0);
+    assert_eq!(s.due(), 122);
+    s.sync(122, 1, 1, |_, _| 0);
+    assert_eq!(s.ris() & 2, 0);
+    assert_eq!(s.due(), 186);
+    s.sync(186, 1, 1, |_, _| 0);
+    assert_eq!(s.ris() & 2, 2);
 }
