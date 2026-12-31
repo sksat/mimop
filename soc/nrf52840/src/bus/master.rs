@@ -18,8 +18,8 @@ impl Bus {
         let m = &mut self.master[i];
         let r = f(m, &mut c);
         self.serial_due[i + 2] = m.due;
-        self.serial_next = self.serial_due.iter().flatten().copied().min();
-        self.serial_dirty |= 4 << i;
+        self.next_due = self.serial_due.iter().flatten().copied().min();
+        self.irq_dirty |= 4 << i;
         if r.is_none() {
             let reason = match offset {
                 Some(0x514 | 0x560..=0x570) if i == 3 => "SPIM3 hardware CSN, timing or DCX",

@@ -67,9 +67,9 @@ pub struct Bus {
     pub master: Box<[crate::ip::master::Master; 4]>,
     pub wired: Vec<(mimop::bus_component::BusComponentSpec, u8)>,
     serial_due: [Option<u64>; 6],
-    serial_next: Option<u64>,
+    next_due: Option<u64>,
     hwfc: u8,
-    serial_dirty: u8,
+    irq_dirty: u8,
     now: u64,
 }
 impl Default for Bus {
@@ -97,9 +97,9 @@ impl Default for Bus {
             master: Default::default(),
             wired: vec![],
             serial_due: [None; 6],
-            serial_next: None,
+            next_due: None,
             hwfc: 0,
-            serial_dirty: 0,
+            irq_dirty: 0,
             now: 0,
         }
     }
@@ -128,9 +128,9 @@ impl Bus {
         for (i, irq) in [8, 9, 10, 26, 27].into_iter().enumerate() {
             nvic.set_line(irq, self.timers[i].events.irq())
         }
-        while self.serial_dirty != 0 {
-            let i = self.serial_dirty.trailing_zeros() as usize;
-            self.serial_dirty &= self.serial_dirty - 1;
+        while self.irq_dirty != 0 {
+            let i = self.irq_dirty.trailing_zeros() as usize;
+            self.irq_dirty &= self.irq_dirty - 1;
             if i >= 2 {
                 let m = &self.master[i - 2];
                 nvic.set_line([3, 4, 35, 47][i - 2], m.irq());
@@ -274,7 +274,7 @@ impl PollBus for Bus {
             .filter_map(|(i, t)| t.deadline(channels(i)))
             .map(|d| self.now.saturating_add(d));
         rtc.chain(timers)
-            .chain(self.serial_next)
+            .chain(self.next_due)
             .chain(self.clock.due.into_iter().flatten())
             .min()
             .map(Tick)
@@ -358,9 +358,9 @@ impl Bus {
             && self.uart.iter().all(|u| u.valid())
             && self.uart[1].mode != 4
             && self.hwfc < 4
-            && self.serial_next.is_none_or(|d| d > tick)
-            && self.serial_next == self.serial_due.iter().flatten().copied().min()
-            && self.serial_dirty == 0
+            && self.next_due.is_none_or(|d| d > tick)
+            && self.next_due == self.serial_due.iter().flatten().copied().min()
+            && self.irq_dirty == 0
             && self
                 .uart
                 .iter()

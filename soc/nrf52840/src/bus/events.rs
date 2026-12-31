@@ -143,7 +143,7 @@ impl Bus {
         }
     }
     pub(super) fn advance(&mut self, now: u64) {
-        while let Some(d) = self.serial_next.filter(|&d| d < now) {
+        while let Some(d) = self.next_due.filter(|&d| d < now) {
             self.advance_to(d);
             if self.failure.is_some() {
                 return;
@@ -168,7 +168,7 @@ impl Bus {
             let matches = timer.advance(elapsed, channels(i));
             emit(&mut self.events, TIMER[i] + EVENTS_COMPARE, matches)
         }
-        if self.serial_next == Some(now) {
+        if self.next_due == Some(now) {
             self.serial_advance()
         }
         self.propagate()

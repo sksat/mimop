@@ -13,8 +13,8 @@ impl Bus {
         let u = &mut self.uart[i];
         let result = f(u, &mut c);
         self.serial_due[i] = u.deadline();
-        self.serial_next = self.serial_due.iter().flatten().copied().min();
-        self.serial_dirty |= 1 << i;
+        self.next_due = self.serial_due.iter().flatten().copied().min();
+        self.irq_dirty |= 1 << i;
         result
     }
     pub(super) fn uart_access(&mut self, i: usize, o: u32, w: Option<u32>) -> Option<u32> {
