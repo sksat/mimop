@@ -478,3 +478,40 @@ fn restore_and_fork_across_timer_wake() {
         }
     }
 }
+
+// RP2350 §§6.5.1–2, 8.1.3.5. TIMER1 retains its alarm while TIMER0 wakes both clocks.
+#[test]
+fn sleep_gates_preserve_alarm_across_random_windows() {
+    use mimop_rp_common::write_kind::WriteKind;
+    let mut s = machine(0, &[0xbf30, 0xe7fe]);
+    s.nvic0.write_reg(0x100, 1);
+    let c = &mut s.periph.sysctrl.clocks;
+    assert_eq!(c.read(0xbc, 0), u32::MAX);
+    c.write(0xb8, 1 << 20, WriteKind::Clr, 0);
+    assert_eq!(c.read(0xc0, 0), 0x7fff_ffff);
+    s.periph.timer0.write(Tick(0), 0x40, 1);
+    s.periph.timer0.write(Tick(0), 0x10, 20);
+    s.periph.timer1.write(Tick(0), 0x10, 3);
+    for _ in 0..211 {
+        assert!(s.step_one());
+    }
+    assert_eq!(s.periph.sysctrl.clocks.read(0xc0, 211), 0x7fef_ffff);
+    let mut fast = Rp2350System::new();
+    fast.restore_state(&s.save_state().unwrap()).unwrap();
+    let mut seed = 37u32;
+    while s.current_tick().0 < 3800 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let t = Tick(s.current_tick().0 + 1 + u64::from(seed % 500));
+        while s.current_tick() < t {
+            assert!(s.step_one());
+        }
+        fast.run_until(t);
+        assert!(
+            fast.save_state().unwrap() == s.save_state().unwrap(),
+            "{t:?}"
+        );
+    }
+    assert!(fast.asleep_skipped_ticks() > 0);
+    assert_eq!(s.periph.sysctrl.clocks.read(0xc0, 4000), 0x7fff_ffff);
+    assert_eq!(s.periph.timer1.read(s.current_tick(), 0x3c), 1);
+}

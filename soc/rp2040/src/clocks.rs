@@ -147,3 +147,16 @@ mod tests {
         );
     }
 }
+
+// RP2040 §2.15 WAKE_EN and SLEEP_EN, §2.11.2 clock gates.
+#[test]
+fn serial_gates_are_modelled() {
+    let mut c = Clocks::new();
+    for (offset, mask) in [(0xa8, 0x0f00_00c0), (0xac, 0xc00)] {
+        c.write(offset, mask, WriteKind::Clr);
+        assert!(!c.unsupported_gate(offset));
+        assert_eq!(c.off, 0);
+    }
+    c.select(true);
+    assert_eq!(c.off, 0xc00_0f00_00c0);
+}
