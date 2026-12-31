@@ -102,3 +102,7 @@ path = "watchdogs.rs"
 [[bin]]
 name = "uart_format"
 path = "uart_format.rs"
+
+[[bin]]
+name = "capture_dma"
+path = "capture_dma.rs"

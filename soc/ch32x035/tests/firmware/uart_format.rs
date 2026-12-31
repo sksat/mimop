@@ -1,6 +1,6 @@
 #![no_std]
 #![no_main]
-use ch32_hal::usart::{Uart, Parity, StopBits, DataBits, Config};
+use ch32_hal::usart::{Config, DataBits, Parity, StopBits, Uart};
 use panic_halt as _;
 
 #[qingke_rt::entry]
@@ -12,5 +12,7 @@ fn main() -> ! {
     cfg.data_bits = DataBits::DataBits9;
     let mut uart = Uart::new_blocking::<0>(p.USART1, p.PB11, p.PB10, cfg).unwrap();
     uart.blocking_write(&[0x80, 0x80]).unwrap();
-    loop { core::hint::spin_loop() }
+    loop {
+        core::hint::spin_loop()
+    }
 }

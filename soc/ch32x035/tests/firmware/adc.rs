@@ -9,5 +9,7 @@ fn main() -> ! {
     let mut adc = Adc::new(p.ADC1, Default::default());
     let value = adc.convert(&mut p.PA0, SampleTime::CYCLES4);
     unsafe { core::ptr::write_volatile(0x20003000 as *mut u16, value) }
-    loop { core::hint::spin_loop() }
+    loop {
+        core::hint::spin_loop()
+    }
 }

@@ -11,5 +11,7 @@ fn main() -> ! {
     let mut data = [0; 3];
     bus.blocking_write_read(0x50, &[3], &mut data).unwrap();
     unsafe { core::ptr::write_volatile(0x20003000 as *mut u8, data[0]) }
-    loop { core::hint::spin_loop() }
+    loop {
+        core::hint::spin_loop()
+    }
 }

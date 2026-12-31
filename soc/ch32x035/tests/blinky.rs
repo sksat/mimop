@@ -287,3 +287,19 @@ fn uart_format() {
             .any(|e| e.state.high && e.tick == falling[0].tick + 8 * bit)
     );
 }
+
+#[test]
+fn capture_dma() {
+    use mimop::components::{i2c_target::I2cComponent, spi_target::SpiComponent};
+    let Some(mut s) = firmware("capture_dma") else {
+        return;
+    };
+    s.spi1().attach(SpiComponent::Loopback, None);
+    s.i2c1().attach(I2cComponent::register_file(0x50));
+    s.run_until(500000).unwrap();
+    s.drive_pad(PortId::B, 9, Drive::High).unwrap();
+    s.run_until(550000).unwrap();
+    assert_eq!(s.peek(0x20003000, 4), Some(0x2c21160b));
+    assert_eq!(s.peek(0x20003004, 4), Some(0x2c21160b));
+    assert_ne!(s.peek(0x20003008, 4), Some(0));
+}

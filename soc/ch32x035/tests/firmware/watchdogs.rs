@@ -13,5 +13,7 @@ fn main() -> ! {
     } else {
         let _watchdog = WindowWatchdog::new(p.WWDG, 5000, 2000);
     }
-    loop { core::hint::spin_loop() }
+    loop {
+        core::hint::spin_loop()
+    }
 }
