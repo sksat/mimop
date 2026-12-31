@@ -1,3 +1,5 @@
+mod pwm;
+use pwm::PWM;
 mod devices;
 mod saadc;
 use devices::{ADC, Signal};
@@ -59,6 +61,8 @@ pub struct Bus {
     uicr: Vec<u32>,
     nvmc: nvmc::Nvmc,
     adc: Box<saadc::Saadc>,
+    pwm: Box<[pwm::Pwm; 4]>,
+    pwm_output: (u64, u64),
     pub ports: [Port; 2],
     clock: Clock,
     rtc: [Rtc; 3],
@@ -91,6 +95,8 @@ impl Default for Bus {
             uicr: vec![!0; 194],
             nvmc: Default::default(),
             adc: Default::default(),
+            pwm: Default::default(),
+            pwm_output: (0, 0),
             ports: Default::default(),
             clock: Clock::default(),
             rtc: Default::default(),
@@ -122,6 +128,7 @@ impl Bus {
             .iter()
             .copied()
             .chain([self.nvmc.due, self.adc.signal.due])
+            .chain(self.pwm.iter().map(|p| p.signal.due))
             .flatten()
             .min()
     }
@@ -157,6 +164,10 @@ impl Bus {
         while self.irq_dirty != 0 {
             let i = self.irq_dirty.trailing_zeros() as usize;
             self.irq_dirty &= self.irq_dirty - 1;
+            if (7..=10).contains(&i) {
+                nvic.set_line([28, 33, 34, 45][i - 7], self.pwm[i - 7].signal.events.irq());
+                continue;
+            }
             if i == 6 {
                 nvic.set_line(7, self.adc.signal.events.irq());
                 continue;
@@ -197,6 +208,7 @@ impl Bus {
         }
         match base {
             ADC => return self.device(base, o, w),
+            _ if PWM.contains(&base) => return self.device(base, o, w),
             PPI => {
                 if let (Some(addr), Some(task)) = (w, Ppi::endpoints(o))
                     && !events::valid(addr, task)
@@ -385,6 +397,7 @@ impl Bus {
             && self.next_due == self.earliest()
             && self.nvmc.valid()
             && self.adc.valid()
+            && self.pwm.iter().all(pwm::Pwm::valid)
             && self.uicr.len() == 194
             && self.irq_dirty == 0
             && self

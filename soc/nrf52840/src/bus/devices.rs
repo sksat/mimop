@@ -12,6 +12,11 @@ impl Signal {
         self.events.flags |= bits;
     }
     fn access(&mut self, o: u32, w: Option<u32>, mask: u32) -> Option<u32> {
+        let w = if o == 0x308 && w == Some(!0) {
+            Some(mask)
+        } else {
+            w
+        };
         if o == 0x300 && mask != 1 {
             if w.is_some_and(|v| v & !mask != 0) {
                 return None;
@@ -33,6 +38,7 @@ impl Signal {
 fn layout(base: u32) -> Option<(usize, u32, u32)> {
     match base {
         ADC => Some((6, 15, 0x3fffff)),
+        _ if PWM.contains(&base) => Some((7 + PWM.iter().position(|&b| b == base)?, 30, 254)),
         _ => None,
     }
 }
@@ -47,6 +53,7 @@ impl Bus {
     fn signal(&mut self, i: usize) -> &mut Signal {
         match i {
             6 => &mut self.adc.signal,
+            7..=10 => &mut self.pwm[i - 7].signal,
             _ => unreachable!(),
         }
     }
@@ -54,6 +61,9 @@ impl Bus {
         let pulses = std::mem::take(&mut self.signal(i).pulses);
         events::emit(&mut self.events, base + 0x100, pulses);
         self.irq_dirty |= 1 << i;
+        if (7..=10).contains(&i) {
+            self.pwm_pads();
+        }
         self.schedule()
     }
     pub(super) fn device(&mut self, base: u32, o: u32, w: Option<u32>) -> Option<u32> {
@@ -63,6 +73,7 @@ impl Bus {
         } else {
             match base {
                 ADC => self.adc.access(self.now, o, w),
+                _ if PWM.contains(&base) => self.pwm[i - 7].access(self.now, &self.ram, o, w),
                 _ => None,
             }
         };
@@ -79,6 +90,19 @@ impl Bus {
         result
     }
     pub(super) fn devices_advance(&mut self, now: u64) {
+        for (j, base) in PWM.into_iter().enumerate() {
+            let p = &mut self.pwm[j];
+            if p.signal.due == Some(now) {
+                if p.advance(now, &self.ram).is_none() {
+                    p.signal.due = None;
+                    self.failure = Some(format!(
+                        "PWM{j} invalid sequence or EasyDMA at {:#010x}",
+                        base + 0x520
+                    ));
+                }
+                self.finish_device(7 + j, base);
+            }
+        }
         if self.adc.signal.due == Some(now) {
             if self.adc.advance(now, &self.analog, &mut self.ram).is_none() {
                 self.failure = Some("SAADC invalid conversion or EasyDMA at 0x4000762c".into())

@@ -96,6 +96,8 @@ impl Bus {
     pub fn outputs(&self) -> (u64, u64) {
         let [a, b] = &self.ports;
         let (mut mask, mut high) = self.gpiote.outputs();
+        mask |= self.pwm_output.0;
+        high = (high & !self.pwm_output.0) | self.pwm_output.1;
         if self.hwfc != 0 {
             for u in self.uart.iter() {
                 let (m, h) = u.rts();
