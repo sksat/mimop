@@ -194,7 +194,7 @@ fn unsupported_and_side_effecting_status() {
     for (en, bit, base, mode) in [(24, 12, S, 64), (28, 21, I, 3)] {
         b.write32(&(), RCC_BASE + en, 1 << bit).unwrap();
         b.write32(&(), base, mode).unwrap();
-        assert_eq!(b.take_unsupported().is_some(), base == I);
+        assert!(b.take_unsupported().is_none());
     }
 }
 

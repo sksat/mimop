@@ -163,12 +163,12 @@ fn nack_zero_length_and_unsupported() {
     for bit in [CR1_SBC, CR1_GCEN, CR1_SMBDEN, CR1_PECEN] {
         bus.controller.reset();
         bus.write(CR1, bit);
-        assert!(bus.controller.unsupported().is_some());
+        assert!(bus.controller.unsupported().is_none());
     }
     for value in [CR2_START, CR2_ADD10] {
         bus.controller.reset();
         bus.write(CR2, value);
-        assert!(bus.controller.unsupported().is_some());
+        assert_eq!(bus.controller.unsupported().is_some(), value == CR2_START);
     }
 }
 
@@ -411,4 +411,58 @@ fn h743_fractional_kernel_write() {
     b.advance(1);
     assert_eq!(b.controller.isr() & (ISR_BUSY | ISR_STOPF), ISR_STOPF);
     assert_eq!(b.controller.isr(), b.read(ISR));
+}
+
+// RM0444 §32.4, figures 290–295. TCR holds the ninth clock for the ACK decision.
+#[test]
+fn masked_match_and_software_nack() {
+    let mut m = I2cV2::new();
+    let mut s = I2cV2::new();
+    s.write(OAR2, 0x82a0, !0, Tick(0));
+    s.write(
+        CR1,
+        CR1_PE | CR1_SBC | CR1_RXDMAEN | CR1_ADDRIE,
+        !0,
+        Tick(0),
+    );
+    m.write(CR1, CR1_PE, !0, Tick(0));
+    m.write(TXDR, 42, !0, Tick(0));
+    m.write(CR2, CR2_START | 0xa6 | ONE_BYTE | CR2_AUTOEND, !0, Tick(0));
+    m.sync(Tick(20), &mut s);
+    assert!(s.ev_irq_line());
+    assert_eq!(s.isr() >> 16, 0xa6);
+    s.write(CR2, CR2_RELOAD | ONE_BYTE, !0, Tick(20));
+    s.write(ICR, ICR_ADDRCF, !0, Tick(20));
+    m.sync(Tick(40), &mut s);
+    assert!(s.rx_dma_request());
+    assert_ne!(s.isr() & ISR_TCR, 0);
+    assert_eq!(s.read(RXDR, Tick(40)), 42);
+    s.write(CR2, CR2_NACK | ONE_BYTE, !0, Tick(40));
+    m.sync(Tick(64), &mut s);
+    assert_ne!(m.isr() & ISR_NACKF, 0);
+    assert_ne!(s.isr() & ISR_STOPF, 0);
+}
+
+// RM0351 §39.4, RM0433 §47.4. PEC includes the address and is counted in NBYTES.
+#[test]
+fn smbus_default_pec() {
+    let mut m = I2cV2::new();
+    let mut s = I2cV2::new();
+    s.write(CR1, CR1_PE | CR1_SBC | CR1_SMBDEN | CR1_PECEN, !0, Tick(0));
+    m.write(CR1, CR1_PE | CR1_PECEN, !0, Tick(0));
+    m.write(TXDR, 42, !0, Tick(0));
+    m.write(
+        CR2,
+        CR2_START | 0xc2 | 2 * ONE_BYTE | CR2_AUTOEND | CR2_PECBYTE,
+        !0,
+        Tick(0),
+    );
+    m.sync(Tick(20), &mut s);
+    s.write(CR2, CR2_PECBYTE | 2 * ONE_BYTE, !0, Tick(20));
+    s.write(ICR, ICR_ADDRCF, !0, Tick(20));
+    m.sync(Tick(38), &mut s);
+    assert_eq!(s.read(RXDR, Tick(38)), 42);
+    m.sync(Tick(58), &mut s);
+    assert_eq!(s.read(RXDR, Tick(58)), 0x11);
+    assert_eq!(s.isr() & (ISR_PECERR | ISR_STOPF), ISR_STOPF);
 }

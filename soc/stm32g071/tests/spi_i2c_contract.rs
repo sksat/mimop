@@ -179,7 +179,7 @@ fn cs_follows_mode_odr_and_reset_and_keeps_attachments() {
 
 #[test]
 fn unsupported_i2c_modes_halt() {
-    for (addr, value) in [(RCC + 84, 3 << 12), (I2C, 1 | (1 << 16))] {
+    for (addr, value) in [(RCC + 84, 3 << 12), (I2C, 1 | (3 << 16))] {
         let mut b = Stm32g071Bus::new(None);
         b.write32(&(), RCC + 60, 1 << 21).unwrap();
         b.write32(&(), addr, value).unwrap();
@@ -330,4 +330,42 @@ fn routed_spi_frame_boundary() {
         };
         assert_eq!(actual, previous);
     }
+}
+
+// RM0444 §32.3 table 165 and §32.4 target reception, NOSTRETCH.
+#[test]
+fn host_write_survives_restore_and_random_run_boundaries() {
+    let mut a = machine();
+    a.cpu_write32(RCC + 60, 3 << 21).unwrap();
+    a.cpu_write32(I2C + 0x400, 0xf40001).unwrap();
+    assert_eq!(a.cpu_read32(I2C + 0x400).unwrap(), 1);
+    a.cpu_write32(I2C + 8, 0x8050).unwrap();
+    a.cpu_write32(I2C, 0x20001).unwrap();
+    a.bus_mut()
+        .i2c_transfer(
+            mimop::board_io::I2cTransfer {
+                bus: 1,
+                address: 40,
+                write: vec![37],
+                read: 0,
+                restart: false,
+                hz: 100_000,
+            },
+            1_000_000,
+        )
+        .unwrap();
+    a.run_until(Tick(123));
+    let mut b = machine();
+    b.restore_state(&a.save_state().unwrap()).unwrap();
+    let mut seed = 123u32;
+    while a.current_tick() < Tick(300) {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        for _ in 0..=seed % 17 {
+            assert!(a.step_one());
+        }
+        b.run_until(a.current_tick());
+        assert!(a.save_state().unwrap() == b.save_state().unwrap());
+    }
+    assert_eq!(a.bus_mut().take_i2c_result().unwrap().acks, [true, true]);
+    assert_eq!(a.cpu_read32(I2C + 36).unwrap(), 37);
 }

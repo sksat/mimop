@@ -205,7 +205,7 @@ fn f1_pipeline_restore() {
 }
 
 #[test]
-fn nack_and_unsupported() {
+fn nack_and_extended_modes() {
     let mut bus = Bus::new();
     bus.address(42);
     assert!(bus.controller.er_irq_line());
@@ -216,13 +216,13 @@ fn nack_and_unsupported() {
     bus.stopped();
     bus.address(u32::from(DR_TEN_BIT_PREFIX));
     assert_eq!(bus.read(SR1) & (SR1_ADD10 | SR1_STOPF), 0);
-    assert!(bus.controller.unsupported().is_some());
+    assert!(bus.controller.unsupported().is_none());
     for bit in [CR1_SMBUS, CR1_ENPEC, CR1_ENGC, CR1_PEC] {
         bus.write(CR1, CR1_SWRST);
         assert_eq!(bus.read(CCR), 0);
         assert!(bus.controller.unsupported().is_none());
         bus.write(CR1, bit | CR1_PE);
-        assert!(bus.controller.unsupported().is_some());
+        assert!(bus.controller.unsupported().is_none());
     }
 }
 
@@ -398,7 +398,7 @@ fn dma_refresh_accounts_for_the_already_buffered_second_byte() {
 }
 
 #[test]
-fn master_state_rejects_stopf_and_add10() {
+fn disabled_state_rejects_stopf_and_add10() {
     for flag in [SR1_STOPF, SR1_ADD10] {
         let mut state = serde_json::to_value(I2c::new(true)).unwrap();
         state["sr1"] = flag.into();
@@ -430,4 +430,37 @@ fn software_reset_holds_until_cleared() {
     bus.write(CR2, CR2_ITEVTEN);
     bus.address(TARGET);
     assert_eq!(bus.read(SR1), SR1_ADDR);
+}
+
+// RM0008 §26.3.2–3, RM0383 §18.3.2–3. EV9 precedes the low address.
+#[test]
+fn ten_bit_write_stretches_then_stops() {
+    let mut m = I2c::new(false);
+    let mut s = I2c::new(false);
+    s.write(OAR1, 0x82ab, !0, Tick(0));
+    s.write(CR1, CR1_PE | CR1_ACK, !0, Tick(0));
+    s.write(CR2, CR2_DMAEN | CR2_ITEVTEN, !0, Tick(0));
+    m.write(CCR, 1, !0, Tick(0));
+    m.write(CR1, CR1_PE | CR1_START, !0, Tick(0));
+    m.sync(Tick(2), &mut s);
+    assert_eq!(m.read(SR1, Tick(2)), SR1_SB);
+    m.write(DR, 0xf4, !0, Tick(2));
+    m.sync(Tick(20), &mut s);
+    assert_eq!(m.read(SR1, Tick(20)), SR1_ADD10);
+    m.write(DR, 0xab, !0, Tick(20));
+    m.sync(Tick(38), &mut s);
+    assert_eq!(m.read(SR1, Tick(38)), SR1_ADDR);
+    m.read(SR2, Tick(38));
+    m.write(DR, 42, !0, Tick(38));
+    m.write(CR1, CR1_PE | CR1_STOP, !0, Tick(38));
+    m.sync(Tick(60), &mut s);
+    assert!(s.ev_irq_line());
+    assert_eq!(s.read(SR1, Tick(60)), SR1_ADDR);
+    assert_eq!(s.read(SR2, Tick(60)), SR2_BUSY);
+    m.sync(Tick(100), &mut s);
+    assert!(s.rx_dma_request());
+    assert_eq!(s.read(DR, Tick(100)), 42);
+    assert_eq!(s.read(SR1, Tick(100)), SR1_STOPF);
+    s.write(CR1, CR1_PE, !0, Tick(100));
+    assert!(!s.ev_irq_line());
 }
