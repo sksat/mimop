@@ -288,6 +288,9 @@ fn check_part(part: Part) {
                 assert_eq!(r(&mut b, a + 0x10), 1 << 31);
             }
             continue;
+        } else if n == "CRC" {
+            assert_eq!(part.decode(a), None);
+            w(&mut b, R + 0xe0, 1 << 19);
         } else if n == "IWDG" {
             assert_eq!(part.decode(a), None);
             for (off, expected) in [(4, 0), (8, 0xfff), (12, 0), (16, 0xfff)] {
@@ -568,8 +571,14 @@ fn check_part(part: Part) {
     let ramecc_registers = 3 + 12 * 5 + 2;
     let dac_registers = 15;
     let rtc_registers = 19 + 32;
+    let crc_registers = 5;
     assert_eq!(
-        count - security_registers - ramecc_registers - dac_registers - rtc_registers,
+        count
+            - security_registers
+            - ramecc_registers
+            - dac_registers
+            - rtc_registers
+            - crc_registers,
         47 + 647 + 104 + 28 + 24 + 3 + 1 + 42 + 20 + 12 + 209 + 1 + 6 * 14 + 4 * 11 + 13 + 107
     );
 }
