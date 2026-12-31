@@ -214,7 +214,7 @@ fn an_empty_transfer_probes_the_address() {
 // nRF52840 PS, SPIS — Semaphore, EasyDMA and STATUS.
 #[test]
 fn spis_handover_and_ignored_frame() {
-    use mimop::board_io::SpiTransfer;
+    use mimop::board_io::{InputError, SpiTransfer};
     for config in 0..8 {
         let mut b = Bus::default();
         b.ram[0] = 0x12;
@@ -236,6 +236,13 @@ fn spis_handover_and_ignored_frame() {
             words: vec![0x31, 0x32],
             hz: 1_000_000,
         };
+        for bus in 3..=6 {
+            let x = SpiTransfer { bus, ..x.clone() };
+            assert!(matches!(
+                b.spi_transfer(x),
+                Err(InputError::InvalidArgument(_))
+            ));
+        }
         b.spi_transfer(x.clone()).unwrap();
         finish(&mut b);
         assert_eq!(b.host.spi.pop_front().unwrap().words, [Some(0xaa); 2]);

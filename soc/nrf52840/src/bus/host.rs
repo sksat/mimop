@@ -39,6 +39,9 @@ impl Bus {
         x.validate()?;
         let bus = x.bus;
         let i = bus as usize;
+        if i > 2 {
+            return Err(InputError::InvalidArgument("SPIS0, 1 or 2".into()));
+        }
         if x.hz > 512_000_000 {
             return Err(InputError::Unsupported(
                 "SPI word shorter than one tick".into(),
