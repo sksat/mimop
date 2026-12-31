@@ -64,7 +64,7 @@ podman run --rm -v "$PWD:$PWD" -w "$PWD" ubuntu:26.04 bash -c '
   target/profiling/mimop-icount gate --fw-dir target/icount-fw --baseline perf/icount-baseline.toml --out-dir target/icount-out'
 ```
 
-The host-built binary works in this container when it needs glibc <= 2.39.
+The host-built binary works in this container when it needs glibc <= 2.43.
 When the gate fails, download the
 `icount-report` artifact, inspect each `.log` and `.callgrind` file with
 `callgrind_annotate --inclusive=yes <file>`, and compare the same workload on
