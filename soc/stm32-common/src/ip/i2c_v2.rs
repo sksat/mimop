@@ -261,6 +261,9 @@ impl I2cV2 {
             return;
         }
         if self.remaining == 0 {
+            if self.mode & CR2_RELOAD == 0 {
+                self.cr2 &= !CR2_PECBYTE
+            }
             if self.mode & CR2_RELOAD != 0 {
                 self.isr |= ISR_TCR;
             } else if self.mode & CR2_AUTOEND != 0 {
@@ -295,6 +298,7 @@ impl I2cV2 {
         if self.line.has_host() {
             i2c_line::host(self, now)
         }
+        self.timing(now);
         while let Some(at) = self.due.filter(|t| *t <= now) {
             if peer.stretched() {
                 self.due = now.0.checked_add(1).map(Tick);
@@ -334,6 +338,7 @@ impl I2cV2 {
                 Send(byte) => {
                     let ack = peer.write(byte);
                     if peer.defer_ack() {
+                        peer.timing(at);
                         self.phase = Some(Send(byte));
                         self.due = now.0.checked_add(1).map(Tick);
                         break;
@@ -395,6 +400,8 @@ impl I2cV2 {
                 self.phase = Some(Stop);
             }
             self.schedule(at);
+            peer.timing(at);
+            self.timing(at);
             if let Some(d) = &mut self.due {
                 let (h, k) = self.ratio.unwrap_or((self.div, 1));
                 d.0 = d.0.saturating_add(
@@ -426,6 +433,7 @@ impl I2cV2 {
                 } else {
                     self.isr &= !ISR_RXNE;
                 }
+                self.timing(now);
                 byte.into()
             }
             TXDR => self.tx.into(),
@@ -457,6 +465,7 @@ impl I2cV2 {
                         self.load_count();
                         self.request_tx()
                     }
+                    self.timing(now);
                     return;
                 }
                 if value & lanes & CR2_START != 0 {
@@ -480,9 +489,6 @@ impl I2cV2 {
             OAR1 => self.oar1 = update(self.oar1),
             OAR2 => self.oar2 = update(self.oar2),
             TIMINGR => self.timing = update(self.timing),
-            // RM0433 I2C_TIMEOUTR: peers never stretch SCL, so neither low
-            // timeout A nor cumulative stretch timeout B (TEXTEN) can expire.
-            // Bus-idle timing (TIDLE=1) is not simulated.
             TIMEOUTR => self.timeout = update(self.timeout),
             ICR => {
                 self.isr &= !update(0);
@@ -510,7 +516,8 @@ impl I2cV2 {
             }
             _ => {}
         }
-        self.schedule(now)
+        self.schedule(now);
+        self.timing(now)
     }
     pub fn tx_dma_request(&self) -> bool {
         self.enabled && self.cr1 & CR1_TXDMAEN != 0 && self.isr & ISR_TXIS != 0
@@ -590,13 +597,57 @@ impl I2cV2 {
             }
         }
     }
+    pub fn drives_smba(&self) -> bool {
+        self.cr1 & (CR1_PE | CR1_SMBHEN | CR1_ALERTEN) == CR1_PE | CR1_ALERTEN
+    }
     pub fn smba(&mut self, low: bool) {
-        if low && self.cr1 & (CR1_PE | CR1_ALERTEN) == CR1_PE | CR1_ALERTEN {
+        let active = low
+            && self.cr1 & (CR1_PE | CR1_SMBHEN | CR1_ALERTEN) == CR1_PE | CR1_SMBHEN | CR1_ALERTEN;
+        if active && !self.line.alert_low {
             self.isr |= ISR_ALERT
         }
+        self.line.alert_low = active;
     }
 }
 impl I2cBus for I2cV2 {
+    fn timing(&mut self, now: Tick) {
+        let stretch = self.stretched();
+        if !stretch {
+            self.line.resume(now)
+        }
+        if self.timeout & 0x80008000 == 0 || self.cr1 & CR1_PE == 0 {
+            return;
+        }
+        let (h, k) = self.ratio.unwrap_or((self.div, 1));
+        let ticks = |n: u32| (u64::from(n) * u64::from(h)).div_ceil(u64::from(k));
+        let idle = self.timeout & 4096 != 0;
+        let a = (self.timeout & 0x8000 != 0)
+            .then(|| ticks(((self.timeout & 4095) + 1) * if idle { 4 } else { 2048 }));
+        let b =
+            (self.timeout >> 31 != 0).then(|| ticks((((self.timeout >> 16) & 4095) + 1) * 2048));
+        let busy = self.isr & ISR_BUSY != 0;
+        let master = busy && !self.line.selected;
+        let waiting = master
+            && (self.phase.is_none() && self.isr & (ISR_TC | ISR_TCR | ISR_TXIS) != 0
+                || matches!(self.phase, Some(Receive(Rx::Held(_)))));
+        if self
+            .line
+            .timer(now, busy, stretch || waiting, master, a, b, idle)
+        {
+            self.isr |= ISR_TIMEOUT;
+            if master {
+                self.phase = Some(Stop);
+                self.due = None;
+                self.schedule(now)
+            } else if busy {
+                self.line.selected = false;
+                self.line.pending_ack = false;
+                self.line.held = false;
+                self.isr &= !(ISR_ADDR | ISR_TCR | ISR_TXIS);
+                self.line.resume(now)
+            }
+        }
+    }
     fn start(&mut self) {
         if self.isr & ISR_BUSY == 0 {
             self.line.pec = 0
@@ -627,7 +678,7 @@ impl I2cBus for I2cV2 {
             0 => !r && self.cr1 & CR1_GCEN != 0,
             8 if self.cr1 & CR1_SMBHEN != 0 => true,
             0x61 if self.cr1 & CR1_SMBDEN != 0 => true,
-            12 if self.cr1 & CR1_ALERTEN != 0 => true,
+            12 if self.drives_smba() => true,
             _ => {
                 self.oar1 & 0x8400 == 0x8000 && self.oar1 & 0xfe == byte
                     || self.oar2 & 0x8000 != 0 && (self.oar2 ^ byte) & mask == 0
@@ -718,6 +769,8 @@ impl I2cBus for I2cV2 {
         if self.line.selected {
             self.isr |= ISR_STOPF
         }
+        self.line.held = false;
+        self.line.pending_ack = false;
         self.isr &= !(ISR_BUSY | ISR_TXIS | ISR_TCR);
         self.cr2 &= !(CR2_NACK | CR2_PECBYTE);
         self.line.selected = false;

@@ -9,6 +9,7 @@ use mimop::{
 use serde::{Deserialize, Serialize};
 
 pub trait I2cBus {
+    fn timing(&mut self, _now: Tick) {}
     fn stretched(&self) -> bool {
         false
     }
@@ -282,6 +283,7 @@ impl I2c {
         if self.line.has_host() {
             i2c_line::host(self, now)
         }
+        self.timing(now);
         while let Some(at) = self.due.filter(|t| *t <= now) {
             if peer.stretched() {
                 self.due = now.0.checked_add(1).map(Tick);
@@ -322,6 +324,7 @@ impl I2c {
                 Send(byte) => {
                     let ack = peer.write(byte);
                     if peer.defer_ack() {
+                        peer.timing(at);
                         self.phase = Some(Send(byte));
                         self.due = now.0.checked_add(1).map(Tick);
                         break;
@@ -377,11 +380,17 @@ impl I2c {
                 }
             }
             self.schedule(at);
+            peer.timing(at);
+            self.timing(at);
             if let Some(d) = &mut self.due {
                 d.0 =
                     d.0.saturating_add(u64::from(peer.stretch_cycles()) * u64::from(self.div));
             }
         }
+    }
+    pub fn read_status(&mut self) -> u32 {
+        self.seen = self.sr1 & (SR1_SB | SR1_ADDR | SR1_STOPF | SR1_ADD10);
+        self.sr1
     }
     pub fn read(&mut self, offset: u32, now: Tick) -> u32 {
         match offset {
@@ -392,10 +401,7 @@ impl I2c {
             CCR => self.ccr,
             TRISE => self.trise,
             FLTR => self.fltr,
-            SR1 => {
-                self.seen = self.sr1 & (SR1_SB | SR1_ADDR | SR1_STOPF | SR1_ADD10);
-                self.sr1
-            }
+            SR1 => self.read_status(),
             SR2 => {
                 if self.seen & SR1_ADDR != 0 && self.sr1 & SR1_ADDR != 0 {
                     self.seen &= !SR1_ADDR;
@@ -408,6 +414,7 @@ impl I2c {
                         self.schedule(now);
                     }
                 }
+                self.timing(now);
                 self.sr2 | u32::from(self.line.pec) << 8
             }
             DR => {
@@ -418,6 +425,7 @@ impl I2c {
                     self.sr1 &= !SR1_RXNE;
                 }
                 self.schedule(now);
+                self.timing(now);
                 byte.into()
             }
             _ => 0,
@@ -481,6 +489,7 @@ impl I2c {
             _ => {}
         }
         self.schedule(now);
+        self.timing(now);
     }
     pub fn tx_dma_request(&self) -> bool {
         self.enabled && self.cr2 & CR2_DMAEN != 0 && self.sr1 & SR1_TXE != 0
@@ -521,14 +530,52 @@ impl I2c {
         }
         true
     }
+    pub fn drives_smba(&self) -> bool {
+        self.cr1 & (CR1_PE | CR1_SMBUS | CR1_SMBTYPE | CR1_ALERT) == CR1_PE | CR1_SMBUS | CR1_ALERT
+    }
     pub fn smba(&mut self, low: bool) {
-        if low && self.cr1 & (CR1_PE | CR1_SMBUS | CR1_SMBTYPE) == CR1_PE | CR1_SMBUS | CR1_SMBTYPE
-        {
+        let active = low
+            && self.cr1 & (CR1_PE | CR1_SMBUS | CR1_SMBTYPE) == CR1_PE | CR1_SMBUS | CR1_SMBTYPE;
+        if active && !self.line.alert_low {
             self.sr1 |= SR1_SMBALERT
         }
+        self.line.alert_low = active;
     }
 }
 impl I2cBus for I2c {
+    fn timing(&mut self, now: Tick) {
+        let stretch = self.stretched();
+        if !stretch {
+            self.line.resume(now)
+        }
+        if self.cr1 & CR1_SMBUS == 0 || self.cr1 & CR1_PE == 0 {
+            return;
+        }
+        let master = self.sr2 & SR2_MSL != 0;
+        let busy = self.sr2 & SR2_BUSY != 0;
+        let ms = u64::from((self.cr2 & 63).max(1)) * 1000 * u64::from(self.div);
+        if self.line.timer(
+            now,
+            busy,
+            stretch || master && self.phase.is_none(),
+            master,
+            Some(ms * 25),
+            Some(ms * if master { 10 } else { 25 }),
+            false,
+        ) {
+            self.sr1 |= SR1_TIMEOUT;
+            if master {
+                self.phase = Some(Stop);
+                self.due = None;
+                self.tx = None;
+                self.schedule(now)
+            } else {
+                self.line.selected = false;
+                self.sr1 &= !(SR1_ADDR | SR1_TXE);
+                self.line.resume(now)
+            }
+        }
+    }
     fn start(&mut self) {
         if self.sr2 & SR2_BUSY == 0 {
             self.line.pec = 0

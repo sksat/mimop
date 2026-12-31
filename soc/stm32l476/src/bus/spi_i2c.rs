@@ -79,6 +79,15 @@ impl Links {
     }
 }
 impl Stm32l476Bus {
+    pub fn set_i2c_smba(&mut self, id: I2cId, low: bool) {
+        let i = id.index();
+        self.links.i2c[i].smba(low);
+        self.dirty.links |= 1 << (3 + i);
+        self.deadline.set(None);
+    }
+    pub fn i2c_smba_low(&self, id: I2cId) -> bool {
+        self.links.i2c[id.index()].drives_smba()
+    }
     pub fn wire_i2c(
         &mut self,
         master: (u8, [u16; 2]),

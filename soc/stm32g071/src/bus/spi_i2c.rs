@@ -210,6 +210,15 @@ impl Stm32g071Bus {
             self.serial.spi[id.index()].dma_complete(tx);
         }
     }
+    pub fn set_i2c_smba(&mut self, id: I2cId, low: bool) {
+        let i = id.index();
+        self.serial.i2c[i].smba(low);
+        self.serial.dirty |= 1 << (2 + i);
+        self.invalidate_event_cache();
+    }
+    pub fn i2c_smba_low(&self, id: I2cId) -> bool {
+        self.serial.i2c[id.index()].drives_smba()
+    }
     pub fn wire_i2c(
         &mut self,
         master: (u8, [u16; 2]),
@@ -449,6 +458,21 @@ impl Stm32g071Bus {
         lanes: u32,
         value: Option<u32>,
     ) -> u32 {
+        if let I2c(bus) = id
+            && value.is_none()
+            && o & !3 == i2c::reg::ISR
+            && self
+                .serial
+                .events
+                .at(2 + bus.index())
+                .is_none_or(|d| d > self.tick)
+        {
+            return if id.enabled(&self.rcc) {
+                self.serial.i2c[bus.index()].isr()
+            } else {
+                0
+            };
+        }
         // A pure SR poll cannot move the shifter deadline or change an IRQ.
         if let Spi(bus) = id
             && value.is_none()

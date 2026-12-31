@@ -453,16 +453,115 @@ fn smbus_default_pec() {
     m.write(TXDR, 42, !0, Tick(0));
     m.write(
         CR2,
-        CR2_START | 0xc2 | 2 * ONE_BYTE | CR2_AUTOEND | CR2_PECBYTE,
+        CR2_START | 0xc2 | (2 * ONE_BYTE) | CR2_AUTOEND | CR2_PECBYTE,
         !0,
         Tick(0),
     );
     m.sync(Tick(20), &mut s);
-    s.write(CR2, CR2_PECBYTE | 2 * ONE_BYTE, !0, Tick(20));
+    s.write(CR2, CR2_PECBYTE | (2 * ONE_BYTE), !0, Tick(20));
     s.write(ICR, ICR_ADDRCF, !0, Tick(20));
     m.sync(Tick(38), &mut s);
     assert_eq!(s.read(RXDR, Tick(38)), 42);
     m.sync(Tick(58), &mut s);
     assert_eq!(s.read(RXDR, Tick(58)), 0x11);
     assert_eq!(s.isr() & (ISR_PECERR | ISR_STOPF), ISR_STOPF);
+}
+
+// RM0444 §32.4.12–13. Idle counts four clocks, extension counts 2048.
+#[test]
+fn smbus_timers_and_alert() {
+    let mut s = I2cV2::new();
+    let mut port = I2cPort::default();
+    s.write(TIMEOUTR, 0x9001, !0, Tick(0));
+    s.write(
+        CR1,
+        CR1_PE | CR1_ERRIE | CR1_ALERTEN | CR1_SMBHEN,
+        !0,
+        Tick(0),
+    );
+    assert_eq!(s.next_event(), Some(Tick(8)));
+    s.sync(Tick(8), &mut port);
+    assert_ne!(s.isr() & ISR_TIMEOUT, 0);
+    s.write(ICR, ISR_TIMEOUT, !0, Tick(8));
+    s.smba(true);
+    assert_ne!(s.isr() & ISR_ALERT, 0);
+    assert!(s.er_irq_line());
+    s.reset();
+    s.write(TIMEOUTR, 1 << 31, !0, Tick(0));
+    s.write(CR1, CR1_PE | CR1_GCEN, !0, Tick(0));
+    mimop_stm32_common::ip::i2c_line::submit(
+        std::slice::from_mut(&mut s),
+        mimop::board_io::I2cTransfer {
+            bus: 1,
+            address: 0,
+            hz: 1,
+            write: vec![5],
+            read: 0,
+            restart: false,
+        },
+        Tick(0),
+        1,
+    )
+    .unwrap();
+    s.sync(Tick(10), &mut port);
+    assert_ne!(s.isr() & ISR_ADDR, 0);
+    s.sync(Tick(2057), &mut port);
+    assert_eq!(s.isr() & ISR_TIMEOUT, 0);
+    s.sync(Tick(2058), &mut port);
+    assert_ne!(s.isr() & ISR_TIMEOUT, 0);
+}
+
+// RM0433 §47.4. The read header follows a write header and both address bytes.
+#[test]
+fn ten_bit_read_with_restart() {
+    let mut m = I2cV2::new();
+    let mut s = I2cV2::new();
+    s.write(OAR1, 0x86ab, !0, Tick(0));
+    s.write(CR1, CR1_PE | CR1_TXDMAEN, !0, Tick(0));
+    m.write(CR1, CR1_PE, !0, Tick(0));
+    m.write(
+        CR2,
+        0x2ab | CR2_ADD10 | CR2_RD_WRN | CR2_START | ONE_BYTE | CR2_AUTOEND,
+        !0,
+        Tick(0),
+    );
+    m.sync(Tick(38), &mut s);
+    assert_eq!(s.isr() >> 16, 0xf4);
+    s.write(ICR, ICR_ADDRCF, !0, Tick(38));
+    m.sync(Tick(58), &mut s);
+    assert_eq!(s.isr() >> 16, 0xf5);
+    s.write(ICR, ICR_ADDRCF, !0, Tick(58));
+    assert!(s.tx_dma_request());
+    s.write(TXDR, 0x65, !0, Tick(58));
+    m.sync(Tick(78), &mut s);
+    assert_eq!(m.read(RXDR, Tick(78)), 0x65);
+    assert_eq!(s.isr() & (ISR_NACKF | ISR_STOPF), ISR_NACKF | ISR_STOPF);
+}
+
+// RM0351 §39.4, arbitration lost. The first zero wins even on the higher-numbered bus.
+#[test]
+fn arbitration_follows_sda() {
+    use mimop_stm32_common::ip::i2c_line::{Wire, sync};
+    let mut wire = Wire::new((1, [1, 2]), (2, [3, 4]), 2).unwrap();
+    wire.refresh(|_, _, _| true);
+    for loser in [0, 1] {
+        let mut ips = [I2cV2::new(), I2cV2::new()];
+        let mut port = I2cPort::default();
+        for (i, ip) in ips.iter_mut().enumerate() {
+            ip.write(CR1, CR1_PE, !0, Tick(0));
+            ip.write(
+                CR2,
+                CR2_START | if i == loser { 0x82 } else { 0x7e },
+                !0,
+                Tick(0),
+            );
+        }
+        for at in [2, 20] {
+            for i in 0..2 {
+                sync(&mut ips, i, Tick(at), &mut port, Some(&wire));
+            }
+        }
+        assert_ne!(ips[loser].isr() & ISR_ARLO, 0);
+        assert_eq!(ips[1 - loser].isr() & ISR_ARLO, 0);
+    }
 }

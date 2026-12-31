@@ -311,18 +311,19 @@ fn gating_completes_only_the_active_spi_frame() {
 #[test]
 fn held_spi_irq_repends_until_disabled() {
     let mut sys = System::new(None);
-    sys.bus_mut().load_flash(0, &[0, 0, 2, 32, 9, 0, 0, 8, 254, 231]);
+    sys.bus_mut()
+        .load_flash(0, &[0, 0, 2, 32, 9, 0, 0, 8, 254, 231]);
     sys.reset().unwrap();
     w(sys.bus_mut(), RCC + 68, 1 << 12);
     w(sys.bus_mut(), SPI, 0x354);
     w(sys.bus_mut(), SPI + 4, 128);
-    for (tick, expected) in [(4,true),(8,true),(12,false)] {
+    for (tick, expected) in [(4, true), (8, true), (12, false)] {
         if !expected {
             w(sys.bus_mut(), SPI + 4, 0);
         }
         sys.cpu_write32(0xe000_e284, 1 << 3).unwrap();
         sys.run_until(Tick(tick));
-        assert_eq!(sys.scs().nvic.is_pending(35),expected);
+        assert_eq!(sys.scs().nvic.is_pending(35), expected);
     }
 }
 
@@ -333,13 +334,13 @@ fn memory_access_preserves_in_flight_deadline() {
     bus.write32(&(), 0x40013000, 0x344).unwrap();
     bus.write32(&(), 0x4001300c, 42).unwrap();
     let deadline = bus.next_event().unwrap();
-    bus.load_flash(0, &[1,2,3,4]);
-    bus.load_sram(0, &[1,2,3,4]);
-    for base in [0,0x08000000,0x20000000] {
-        assert_eq!(bus.read32(&(),base),Ok(0x04030201));
-        assert_eq!(bus.read16(&(),base+2),Ok(0x0403));
-        assert!(bus.read32(&(),base+2).is_err());
-        assert_eq!(bus.next_event(),Some(deadline));
+    bus.load_flash(0, &[1, 2, 3, 4]);
+    bus.load_sram(0, &[1, 2, 3, 4]);
+    for base in [0, 0x08000000, 0x20000000] {
+        assert_eq!(bus.read32(&(), base), Ok(0x04030201));
+        assert_eq!(bus.read16(&(), base + 2), Ok(0x0403));
+        assert!(bus.read32(&(), base + 2).is_err());
+        assert_eq!(bus.next_event(), Some(deadline));
     }
 }
 
@@ -503,4 +504,49 @@ fn host_completion_order() {
         assert_eq!(result.words, [None]);
     }
     assert!(sys.bus_mut().take_spi_result().is_none());
+}
+
+// RM0383 §18.3 and RM0390 I2C slave receiver. PB6/7 to PB10/3.
+#[test]
+fn wired_i2c_dual_address() {
+    let mut sys = System::new(None);
+    sys.bus_mut()
+        .load_flash(0, &[0, 0, 2, 32, 9, 0, 0, 8, 254, 231]);
+    sys.reset().unwrap();
+    let b = sys.bus_mut();
+    let pb = PA + 1024;
+    let m = I2cId::One.base();
+    let s = I2cId::Two.base();
+    b.wire_i2c((1, [22, 23]), (2, [26, 19])).unwrap();
+    for (a, v) in [
+        (RCC + 48, 2),
+        (RCC + 64, 3 << 21),
+        (pb, 2 << 6 | 2 << 12 | 2 << 14 | 2 << 20),
+        (
+            pb + 32,
+            Chip::bus_af(PortId::B, 3, mimop::bus_component::BusSignal::Sda, 2).unwrap() << 12
+                | 0x44 << 24,
+        ),
+        (pb + 36, 4 << 8),
+        (s + 12, 0x51),
+        (s, 0x401),
+        (m + 28, 1),
+        (m, 0x101),
+    ] {
+        w(b, a, v)
+    }
+    sys.run_until(Tick(2));
+    assert_eq!(r(sys.bus_mut(), m + 20), 1);
+    w(sys.bus_mut(), m + 16, 0x50);
+    sys.run_until(Tick(20));
+    let b = sys.bus_mut();
+    assert_eq!(r(b, s + 20), 2);
+    assert_eq!(r(b, s + 24), 0x82);
+    assert_eq!(r(b, m + 20), 2);
+    r(b, m + 24);
+    w(b, m + 16, 0x42);
+    w(b, m, 0x201);
+    sys.run_until(Tick(40));
+    assert_eq!(r(sys.bus_mut(), s + 20), 0x50);
+    assert_eq!(r(sys.bus_mut(), s + 16), 0x42);
 }

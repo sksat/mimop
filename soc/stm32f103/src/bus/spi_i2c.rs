@@ -148,6 +148,15 @@ impl Stm32f103Bus {
             self.devices.spi[id.index()].dma_complete(tx);
         }
     }
+    pub fn set_i2c_smba(&mut self, id: I2cId, low: bool) {
+        let i = id.index();
+        self.devices.i2c[i].smba(low);
+        self.devices.irq_dirty |= 1 << (2 + i);
+        self.events_dirty.set(true);
+    }
+    pub fn i2c_smba_low(&self, id: I2cId) -> bool {
+        self.devices.i2c[id.index()].drives_smba()
+    }
     pub fn wire_i2c(
         &mut self,
         master: (u8, [u16; 2]),

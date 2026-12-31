@@ -20,7 +20,10 @@ pub struct Line {
     pub(crate) pec: u8,
     pub(crate) pending_ack: bool,
     pub(crate) held: bool,
-    pub(crate) timeout: Option<Tick>,
+    pub(crate) alert_low: bool,
+    timeout: Option<Tick>,
+    stretch_start: Option<Tick>,
+    extended: u64,
     host: Option<Box<Host>>,
 }
 impl Line {
@@ -39,21 +42,69 @@ impl Line {
             ..Self::default()
         };
     }
-    pub(crate) fn deadline(&self, mut d: Option<Tick>) -> Option<Tick> {
-        for t in [self.timeout, self.host.as_ref().and_then(|h| h.deadline())]
-            .into_iter()
-            .flatten()
-        {
-            d = Some(d.map_or(t, |x| x.min(t)))
+    #[inline]
+    pub(crate) fn deadline(&self, d: Option<Tick>) -> Option<Tick> {
+        let mut next = d;
+        if let Some(t) = self.timeout {
+            next = Some(next.map_or(t, |x| x.min(t)))
         }
-        d
+        if let Some(t) = self.external_due() {
+            next = Some(next.map_or(t, |x| x.min(t)))
+        }
+        next
+    }
+    pub(crate) fn timer(
+        &mut self,
+        now: Tick,
+        busy: bool,
+        low: bool,
+        master: bool,
+        a: Option<u64>,
+        b: Option<u64>,
+        idle: bool,
+    ) -> bool {
+        if self.timeout.is_some_and(|d| d <= now) {
+            self.timeout = None;
+            self.stretch_start = None;
+            return true;
+        }
+        if !low {
+            if let Some(t) = self.stretch_start.take() {
+                self.extended = self.extended.saturating_add(now.0.saturating_sub(t.0));
+                self.timeout = None;
+            }
+            if master || !busy {
+                self.extended = 0
+            }
+            if idle && !busy {
+                if self.timeout.is_none() {
+                    self.timeout = a.and_then(|n| now.0.checked_add(n).map(Tick))
+                }
+            } else {
+                self.timeout = None
+            }
+        } else {
+            let start = *self.stretch_start.get_or_insert(now);
+            self.timeout = a
+                .filter(|_| !idle)
+                .into_iter()
+                .chain(b.map(|n| n.saturating_sub(self.extended)))
+                .min()
+                .and_then(|n| start.0.checked_add(n).map(Tick));
+        }
+        false
+    }
+    pub(crate) fn resume(&mut self, now: Tick) {
+        if let Some(h) = &mut self.host {
+            h.clock.resume(now.0.saturating_add(h.offset))
+        }
     }
     pub(crate) fn validate(&self) -> Result<(), StateError> {
         if let Some(h) = &self.host {
             h.clock.validate_restored()?;
             if h.x.request.validate().is_err()
                 || h.x.written > h.x.request.write.len()
-                || h.clock.next_event().is_some() == h.done.is_some()
+                || h.clock.phase().is_some() == h.done.is_some()
             {
                 return Err(StateError::InvalidState("I2C transfer".into()));
             }
@@ -66,6 +117,7 @@ struct Host {
     clock: Clock,
     x: External,
     reading: bool,
+    retry: Option<Event>,
     done: Option<Tick>,
     offset: u64,
 }
@@ -113,6 +165,7 @@ pub fn submit<T: Endpoint>(
     clock.schedule(now.0, Start);
     ip.line().host = Some(Box::new(Host {
         clock,
+        retry: None,
         reading: x.write.is_empty() && x.read > 0,
         x: External {
             output: I2cResult {
@@ -140,9 +193,9 @@ pub(crate) fn host(ip: &mut impl Endpoint, now: Tick) {
     };
     let now = Tick(now.0.saturating_add(h.offset));
     while let Some(at) = h.clock.next_event().filter(|t| *t <= now.0) {
-        let event = h.clock.phase().unwrap();
+        let event = h.retry.take().unwrap_or_else(|| h.clock.phase().unwrap());
         if ip.stretched() && !matches!(event, Ack(_)) {
-            h.clock.defer(now.0 - at + 1);
+            h.clock.hold(event);
             break;
         }
         h.clock.take_due(at);
@@ -164,10 +217,10 @@ pub(crate) fn host(ip: &mut impl Endpoint, now: Tick) {
             }
         };
         if matches!(event, Write(_)) && ip.defer_ack() {
-            h.clock.hold(event);
-            h.clock.resume(at);
-            h.clock.defer(1);
-            continue;
+            h.retry = Some(event);
+            h.clock.hold(Ack(true));
+            ip.timing(Tick(at.saturating_sub(h.offset)));
+            break;
         }
         let reply = if event == Read {
             Reply::Byte(ip.read())
@@ -177,6 +230,11 @@ pub(crate) fn host(ip: &mut impl Endpoint, now: Tick) {
             Reply::Nack
         };
         if let Some(next) = h.x.advance(&mut h.reading, event, reply) {
+            ip.timing(Tick(at.saturating_sub(h.offset)));
+            if ip.stretched() && !matches!(next, Ack(_)) {
+                h.clock.hold(next);
+                break;
+            }
             h.clock.schedule(at, next)
         } else {
             h.done = Some(Tick(at));

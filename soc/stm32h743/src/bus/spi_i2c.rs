@@ -73,6 +73,16 @@ impl Links {
     }
 }
 impl Stm32h743Bus {
+    pub fn set_i2c_smba(&mut self, id: I2cId, low: bool) {
+        let i = id.index();
+        self.links.i2c[i].smba(low);
+        self.links.dirty |= 1 << (6 + i);
+        self.links_dirty = true;
+        self.deadline.set(None);
+    }
+    pub fn i2c_smba_low(&self, id: I2cId) -> bool {
+        self.links.i2c[id.index()].drives_smba()
+    }
     pub fn wire_i2c(
         &mut self,
         master: (u8, [u16; 2]),
@@ -528,6 +538,9 @@ impl Stm32h743Bus {
         value: Option<u32>,
     ) -> u32 {
         let now = self.now;
+        if value.is_none() && off == crate::i2c::reg::ISR {
+            return self.links.i2c[id.index()].isr();
+        }
         if value.is_none() && off == crate::i2c::reg::RXDR && lanes & 0xff == 0 {
             return 0;
         }

@@ -191,6 +191,15 @@ impl RestoreState for SerialPorts {
     }
 }
 impl<C: F4Chip> Stm32f4Bus<C> {
+    pub fn set_i2c_smba(&mut self, id: I2cId, low: bool) {
+        let i = id.index();
+        self.ports.i2c[i].smba(low);
+        self.ports.update(5 + i, true);
+        self.invalidate_ports();
+    }
+    pub fn i2c_smba_low(&self, id: I2cId) -> bool {
+        self.ports.i2c[id.index()].drives_smba()
+    }
     pub fn wire_i2c(
         &mut self,
         master: (u8, [u16; 2]),
@@ -523,6 +532,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 (i, value, spi.unsupported())
             }
             Target::I2c(i, o) => {
+                if write.is_none()
+                    && o & !3 == crate::i2c::reg::SR1
+                    && self.ports.deadlines.at(5 + i).is_none_or(|d| d > now)
+                {
+                    return self.ports.i2c[i].read_status();
+                }
                 if self.ports.i2c_wire.is_some() {
                     self.ports.sync(now, self.enabled_mask);
                 } else {
