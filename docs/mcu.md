@@ -38,7 +38,7 @@ clocks or power depend on the MCU:
 | STM32 L476 | Stop 0, 1 and 2, with wake-up from pins, UARTs and the RTC. Standby only while the IWDG runs and the RTC does not. No Shutdown |
 | Other STM32 | Halts the emulator |
 | RP2040 | SLEEP with `SLEEP_EN` clock gates, and DORMANT. See [below](#deep-sleep-on-the-rp2040-and-rp2350) |
-| RP2350 | DORMANT on the Arm cores. No POWMAN power states |
+| RP2350 | DORMANT and [POWMAN](#deep-sleep-on-the-rp2040-and-rp2350) on Arm and Hazard3 |
 | ATmega328P | [Six sleep modes](#avr-sleep), with the synchronous clock of Timer2 only |
 
 ## RP2040 and RP2350
@@ -70,8 +70,8 @@ ROM. The ROM functions available in this mode are:
 
 For everything else, run the [real boot ROM](debugging.md#boot-roms).
 
-A RISC-V ELF runs on one Hazard3 core. It halts when it needs an interrupt, sleep, the
-machine timer, a boot ROM function or the second core.
+A RISC-V ELF runs on one Hazard3 core. It supports WFI and POWMAN interrupts.
+Other interrupts, the machine timer, ROM calls and core 1 execution halt it.
 
 On the RP2040, `SLEEPONEXIT` and `SEVONPEND` have no effect, `AIRCR.SYSRESETREQ` resets
 only the core that requests it, and a bus error on an address without a peripheral halts
@@ -189,22 +189,17 @@ denied read or write is a DMA bus error.
 
 ### Deep sleep on the RP2040 and RP2350
 
-| | RP2040 | RP2350 |
-|---|:-:|:-:|
-| SLEEP: `SLEEP_EN` gates while both cores sleep | ✅ | ❌ |
-| DORMANT: XOSC or ROSC stops, a GPIO or QSPI pin wakes the chip | ✅ | ✅ |
-| Wake-up by the RTC (RP2040) or the AON timer (RP2350) | 🟡 | ❌ |
-| POWMAN power states | · | ❌ |
+| Feature | Mark | Missing |
+|---|:-:|---|
+| RP2040 SLEEP clock gates | ✅ | |
+| RP2040 DORMANT and RTC wake | 🟡 | RTC wake needs an external clock configured in Rust |
+| RP2350 SLEEP clock gates | ❌ | `SLEEPDEEP` uses ordinary sleep |
+| RP2350 DORMANT on Arm and Hazard3 | 🟡 | Debugger wake and Hazard3 GPIO interrupt handlers |
+| RP2350 AON timer and alarm | 🟡 | External low-power clock replacement and oscillator drift |
+| RP2350 POWMAN P0 and P1 | 🟡 | External power sequencing, analog regulation and Hazard3 ROM boot |
 
-- **SLEEP** starts when `SLEEPDEEP` is set, both cores sleep and the DMA is idle. A core
-  that was never launched counts as asleep. The gates cover TIMER, PWM, PIO, DMA, ADC,
-  UART and RTC. UART input that arrives while the clock is stopped is lost. On the
-  RP2350, `SLEEPDEEP` is an ordinary sleep.
-- **DORMANT** ends with an edge or level selected in `DORMANT_WAKE`, and execution goes on
-  after the oscillator has restarted. The watchdog stands still meanwhile, and a debugger
-  cannot wake the chip.
-- **RTC wake-up** from DORMANT needs an external clock on `CLK_GPIN0` or `CLK_GPIN1`. Its
-  frequency can be set only from Rust, with `Rp2040System::set_gpin_hz`.
+DORMANT resumes after a GPIO or QSPI wake, or a timer alarm. P1 restarts
+firmware from ROM, flash or retained RAM. SRAM loses its contents when powered off.
 
 When nothing inside the chip can wake it, the run goes on to its timeout and reports that
 it waits for external input. Change a pin with a scenario, `--input`, the browser or

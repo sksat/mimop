@@ -118,7 +118,8 @@ For pinouts, LEDs, buttons and serial ports, see
 probe-rs itself does not support AVR.
 
 Deep sleep means the modes that stop clocks or power, such as Stop and Standby on
-the STM32 and DORMANT on the RP2040.
+the STM32 and DORMANT on the RP2040 and RP2350. On RP2350, a GPIO or the AON
+timer can also restart firmware after POWMAN switches off the cores.
 
 For what exactly is missing in each MCU, see
 [MCU support](https://github.com/sksat/mimop/blob/main/docs/mcu.md).

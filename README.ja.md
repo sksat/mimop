@@ -107,7 +107,8 @@ Hello from mimop!
 
 probe-rs 自体が AVR に対応していません。
 
-Deep sleep は、クロックや電源を止める省電力モードです (STM32 の Stop や Standby、RP2040 の DORMANT など)。
+Deep sleep は、クロックや電源を止める省電力モードです (STM32 の Stop や Standby、RP2040 と RP2350 の DORMANT など)。
+RP2350 では POWMAN でコアの電源を切った後、GPIO または AON タイマでファームウェアを再起動できます。
 
 MCU ごとの制限の詳細は [MCU support](docs/mcu.md) を参照してください。
 
