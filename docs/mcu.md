@@ -524,7 +524,8 @@ stays at 16 MHz whatever the fuses say. Restoring a state restores its fuses.
 | SPI and I2C slave modes, USB | ❌ |
 | ADC1 · single software-triggered 12-bit conversions on AIN0–13, 3.3 V reference | 🟡 |
 | XIAO ADC channel 10 · battery voltage divided by two when PB9 is high, zero otherwise | 🟡 |
-| ADC injected sequences, analog watchdog and DMA | ❌ |
+| DMA1 halfword transfers · ADC1 (CH1), SPI1 and USART1–4 | 🟡 |
+| ADC injected sequences and analog watchdog | ❌ |
 | Flash · fast 256-byte page program (1.5 ms) and erase (2.5 ms) | 🟡 |
 | Flash option-byte programming and write protection | ❌ |
 

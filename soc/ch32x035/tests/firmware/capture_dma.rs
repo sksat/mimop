@@ -36,6 +36,9 @@ async fn main(_spawner: embassy_executor::Spawner) -> ! {
     let mut data = [11u8, 22, 33, 44];
     spi.transfer_in_place(&mut data).await.unwrap();
     unsafe { core::ptr::write_volatile(0x20003000 as *mut u32, u32::from_le_bytes(data)) }
+    let mut words = [0x89abu16, 0xfedc];
+    spi.transfer_in_place(&mut words).await.unwrap();
+    unsafe { core::ptr::write_volatile(0x2000300c as *mut [u16; 2], words) }
     let mut bus = i2c::I2c::new(
         p.I2C1,
         p.PA10,

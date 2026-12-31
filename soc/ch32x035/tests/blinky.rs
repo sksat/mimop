@@ -302,4 +302,5 @@ fn capture_dma() {
     assert_eq!(s.peek(0x20003000, 4), Some(0x2c21160b));
     assert_eq!(s.peek(0x20003004, 4), Some(0x2c21160b));
     assert_ne!(s.peek(0x20003008, 4), Some(0));
+    assert_eq!(s.peek(0x2000300c, 4), Some(0xfedc89ab));
 }

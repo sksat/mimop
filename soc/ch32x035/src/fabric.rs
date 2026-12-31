@@ -164,9 +164,9 @@ impl Fabric {
     }
 
     pub fn schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
-        p.line(29, self.apb2 & ADC != 0 && self.adc.irq());
         p.line(16, self.watch_irq());
         self.dma_schedule(p)?;
+        p.line(29, self.apb2 & ADC != 0 && self.adc.irq());
         self.bus_lines(p);
         self.exti.lines(p);
         for (i, (up, cc)) in [(35, 37), (TIM2_UP, TIM2_CC), (54, 54)]

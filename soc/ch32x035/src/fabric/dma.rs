@@ -1,4 +1,4 @@
-//! DMA1 byte transfers between USART, SPI1 or I2C1 DATAR and memory, RM §§9.2.3, 9.3.
+//! DMA1 transfers between ADC1, USART, SPI1 or I2C1 DATAR and memory, RM §§9.2.3, 9.3.
 use super::*;
 
 const INTFR: u32 = 0;
@@ -19,7 +19,9 @@ const TCIF: u32 = 2;
 const HTIF: u32 = 4;
 const TEIF: u32 = 8;
 const FLAGS: u32 = TCIF | HTIF | TEIF;
-const CONFIG: u32 = EN | FLAGS | DIR | CIRC | MINC | PL;
+const ADC_DR: u32 = 0x4001244c;
+const HALF: u32 = 0x500;
+const CONFIG: u32 = HALF | EN | FLAGS | DIR | CIRC | MINC | PL;
 const IRQ: [u8; 8] = [22, 23, 24, 25, 26, 27, 28, 44];
 // Channel order, (USART index, memory to peripheral).
 const REQUEST: [(usize, bool); 8] = [
@@ -50,6 +52,7 @@ impl Channel {
 
     fn valid(&self, i: usize) -> bool {
         self.cfg & !CONFIG == 0
+            && matches!(self.cfg & HALF, 0 | HALF)
             && self.count <= self.initial
             && self.initial <= 65535
             && self.flags & !FLAGS == 0
@@ -58,13 +61,19 @@ impl Channel {
 
     fn supported(&self, i: usize) -> bool {
         let (uart, tx) = REQUEST[i];
+        if self.peripheral == ADC_DR {
+            return i == 0 && self.cfg & (DIR | HALF) == HALF;
+        }
+        if self.peripheral == I2C_DR && self.cfg & HALF != 0 {
+            return false;
+        }
         matches!(
             (self.peripheral, i, self.cfg & DIR != 0),
             (SPI_DR, 1, false) | (SPI_DR, 2, true) | (I2C_DR, 5, true) | (I2C_DR, 6, false)
         ) || self.peripheral == usart::BASE[uart] + usart::DATAR && (self.cfg & DIR != 0) == tx
     }
 
-    fn complete_byte(&mut self) {
+    fn complete_transfer(&mut self) {
         self.count -= 1;
         if self.count == self.initial / 2 {
             self.flags |= HTIF
@@ -151,30 +160,38 @@ impl Fabric {
             let (uart, _) = REQUEST[i];
             let c = &mut self.dma[i];
             let tx = c.cfg & DIR != 0;
+            let width = if c.cfg & HALF == 0 { 1usize } else { 2 };
             let addr = c.memory.wrapping_add(if c.cfg & MINC != 0 {
-                c.initial - c.count
+                (c.initial - c.count) * width as u32
             } else {
                 0
             });
-            let ram = self.ram.get_mut(addr.wrapping_sub(SRAM) as usize);
-            let byte = if tx {
-                ram.as_deref()
-                    .copied()
-                    .or_else(|| flash_offset(addr).map(|off| self.flash[off]))
-            } else {
-                ram.as_ref().map(|_| 0)
-            };
-            if let Some(value) = byte {
-                let w = tx.then_some(value as u32);
+            let index = addr.wrapping_sub(SRAM) as usize;
+            let ram = self.ram.get_mut(index..index + width);
+            let memory = ram.as_deref().or_else(|| {
+                if tx {
+                    let i = flash_offset(addr)?;
+                    self.flash.get(i..i + width)
+                } else {
+                    None
+                }
+            });
+            if let Some(src) = memory
+                && addr.is_multiple_of(width as u32)
+            {
+                let mut buf = [0; 4];
+                buf[..width].copy_from_slice(src);
+                let w = tx.then_some(u32::from_le_bytes(buf));
                 let data = match c.peripheral {
+                    ADC_DR => self.adc.read_data(),
                     SPI_DR => self.buses.spi_access(self.cycles, 12, w)?,
                     I2C_DR => self.buses.i2c_access(self.cycles, 16, w)?,
                     _ => self.serial[uart].access(self.cycles, usart::DATAR, w)?,
                 };
                 if !tx && let Some(dst) = ram {
-                    *dst = data as u8
+                    dst.copy_from_slice(&data.to_le_bytes()[..width])
                 }
-                c.complete_byte();
+                c.complete_transfer();
                 if tx {
                     self.resolve()?
                 }
@@ -206,6 +223,7 @@ impl Fabric {
                 let c = &self.dma[i];
                 c.enabled()
                     && match c.peripheral {
+                        ADC_DR => self.apb2 & ADC != 0 && self.adc.request(),
                         SPI_DR => {
                             self.apb2 & SPI != 0 && self.buses.request(SPI_DR, c.cfg & DIR != 0)
                         }

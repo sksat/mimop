@@ -761,3 +761,24 @@ fn gated_spi_and_adc_resume_at_saved_boundaries() {
     assert_eq!(s.spi_frames(), 1);
     assert_eq!(s.bus.access(0x4001244c, 4, None).unwrap(), 4095);
 }
+
+#[test]
+fn adc_dma_halfword() {
+    let mut s = System::default();
+    s.set_adc_mv(0, 1650).unwrap();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    for (a, v) in [
+        (0x40021014, 1),
+        (0x40021018, 512),
+        (0x4002000c, 1),
+        (0x40020010, 0x4001244c),
+        (0x40020014, 0x20000000),
+        (0x40020008, 0x501),
+        (0x40012408, 0x5e0101),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    s.run_until(420).unwrap();
+    assert_eq!(s.peek(0x20000000, 2), Some(2048));
+    assert_eq!(s.bus.access(0x40012400, 4, None).unwrap() & 2, 0);
+}

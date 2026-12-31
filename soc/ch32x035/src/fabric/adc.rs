@@ -34,6 +34,13 @@ impl Adc {
     pub(super) fn due(&self) -> u64 {
         self.pending.map_or(u64::MAX, |p| p.0)
     }
+    pub(super) fn request(&self) -> bool {
+        self.config & 256 != 0 && self.status & 2 != 0
+    }
+    pub(super) fn read_data(&mut self) -> u32 {
+        self.status &= !2;
+        self.result
+    }
     pub(super) fn irq(&self) -> bool {
         self.status & 2 != 0 && self.ctl & 32 != 0
     }
@@ -59,7 +66,7 @@ impl Fabric {
                 return Ok(adc.status);
             }
             4 if v & !32 == 0 => &mut adc.ctl,
-            8 if v & !(0x1e0801 | START) == 0 => {
+            8 if v & !(0x1e0901 | START) == 0 => {
                 if v & START != 0 {
                     if v & 0x1e0001 != 0x1e0001 || adc.pending.is_some() {
                         return Err(format!("ADC1 software trigger {v:#x}"));
@@ -97,8 +104,7 @@ impl Fabric {
             44 | 48 if v == 0 => return Ok(0),
             52 if v < 14 => &mut adc.channel,
             76 if w.is_none() => {
-                adc.status &= !2;
-                return Ok(adc.result);
+                return Ok(adc.read_data());
             }
             80 if v == 3 || DIVIDERS.contains(&v) => &mut adc.clock,
             _ => return Err(format!("unsupported ADC1 +{a:#x} {w:x?}")),
@@ -116,7 +122,7 @@ impl Adc {
             && (self.clock == 3 || DIVIDERS.contains(&self.clock))
             && self.status & !18 == 0
             && self.ctl & !32 == 0
-            && self.config & !0x1e0801 == 0
+            && self.config & !0x1e0901 == 0
             && self.result <= 65535
     }
 }
