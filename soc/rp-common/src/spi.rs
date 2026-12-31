@@ -4,7 +4,21 @@ use crate::pl022::Spi;
 use mimop::board_io::{InputError, SpiResult, SpiTransfer};
 use std::collections::VecDeque;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+use mimop::components::{
+    bus_wiring::PinWiring,
+    i2c_target::{I2cComponent, I2cPort},
+    spi_target::{SpiComponent, SpiLinks, SpiPort, SpiRoute},
+};
+use mimop::{
+    bus_component::{
+        BusComponentInfo, BusComponentSpec,
+        BusSignal::{self, *},
+    },
+    state::{RestoreState, StateError},
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Master {
     request: SpiTransfer,
     result: SpiResult,
@@ -25,19 +39,6 @@ fn valid_wire(w: &[u8; 8]) -> bool {
         .enumerate()
         .all(|(i, &p)| p < 48 && (RX[i / 4] << (i % 4)) & (1u64 << p) != 0)
 }
-use mimop::components::{
-    bus_wiring::PinWiring,
-    i2c_target::{I2cComponent, I2cPort},
-    spi_target::{SpiComponent, SpiLinks, SpiPort, SpiRoute},
-};
-use mimop::{
-    bus_component::{
-        BusComponentInfo, BusComponentSpec,
-        BusSignal::{self, *},
-    },
-    state::{RestoreState, StateError},
-};
-use serde::{Deserialize, Serialize};
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub struct SpiBus {

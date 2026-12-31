@@ -950,6 +950,7 @@ impl Peripherals {
         self.io_bank0.write(addr, effective);
         self.sample_modem();
     }
+    #[inline(never)]
     fn sample_modem(&mut self) {
         let levels = self.sio.gpio.input().into();
         self.io_bank0

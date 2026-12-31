@@ -1454,6 +1454,10 @@ impl Peripherals {
         if !self.io_bank0.has_serial_outputs() {
             return (0, 0);
         }
+        self.active_serial_outputs()
+    }
+    #[inline(never)]
+    fn active_serial_outputs(&self) -> (u64, u64) {
         let (out, oe) = mimop_rp_common::spi::outputs(&self.io_bank0, &self.spi0, &self.spi1);
         let (rts, enable) = self.io_bank0.rts_outputs(&self.uart0, &self.uart1);
         (out | rts, oe | enable)
@@ -1809,6 +1813,7 @@ impl Peripherals {
             .pads
             .configure(off / 4 - 1, cfg, out, oe, previous);
         self.refresh_pad_input(previous);
+        self.sample_modem();
     }
     fn refresh_pad_input(&mut self, previous: u64) {
         let input = self.io_bank0.pads.floating(previous);
@@ -1838,6 +1843,7 @@ impl Peripherals {
         self.io_bank0.write(addr, effective);
         self.sample_modem();
     }
+    #[inline(never)]
     fn sample_modem(&mut self) {
         let levels = raw_pad_levels(self);
         self.io_bank0
@@ -4073,7 +4079,6 @@ impl Rp2350System {
     fn step_uart(&mut self, now: u64) {
         if self.periph.io_bank0.modem_active() {
             let pads = raw_pad_levels(&self.periph);
-
             let p = &mut self.periph;
             p.io_bank0
                 .wire_boundary(now, pads, &mut p.uart0, &mut p.uart1);

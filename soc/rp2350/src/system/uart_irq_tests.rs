@@ -185,3 +185,16 @@ fn direct_mask_write_reaches_nvic_before_first_batch_window() {
         assert_ne!(sys.nvic0.pending_word(1) & 2, 0);
     }
 }
+
+// RP2350 §9.4 and PADS_BANK0.GPIO2. Releasing isolation can change CTS.
+#[test]
+fn cts_resamples_when_input_enable_changes() {
+    let mut sys = Rp2350System::new();
+    sys.periph.io_bank0.write(super::IO_BANK0_BASE + 20, 2);
+    sys.set_gpio_drive(4, 4);
+    assert_eq!(sys.periph.uart0.read(24) & 1, 1);
+    sys.periph.configure_pad(12, 0x40);
+    assert_eq!(sys.periph.uart0.read(24) & 1, 0);
+    sys.periph.configure_pad(12, 0);
+    assert_eq!(sys.periph.uart0.read(24) & 1, 1);
+}

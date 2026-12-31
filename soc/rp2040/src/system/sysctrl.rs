@@ -195,6 +195,9 @@ pub(super) fn write(
             effects.batch_break = true;
         }
         stub.write(addr, cfg);
+        if effects.gpio_dirty {
+            periph.sample_modem();
+        }
         return true;
     }
     if super::usb::REGS.contains(&addr) || super::usb::DPRAM.contains(&addr) {
