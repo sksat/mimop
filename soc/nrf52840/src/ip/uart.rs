@@ -2,6 +2,83 @@ use super::{serial::*, *};
 use mimop::board_io::{UartLineConfig, UartParity};
 use std::collections::VecDeque;
 #[derive(Serialize, Deserialize)]
+pub struct Frame {
+    start: u64,
+    num: u64,
+    den: u64,
+    bits: u16,
+    index: u8,
+    count: u8,
+    pub end: u64,
+    due: u64,
+}
+impl Frame {
+    fn new(start: u64, byte: u8, line: UartLineConfig) -> Self {
+        let parity = line.parity != UartParity::None;
+        let stop = 9 + u8::from(parity);
+        let count = stop + line.stop_bits;
+        let mut bits = (u16::from(byte) << 1) | (u16::MAX << stop);
+        if parity && byte.count_ones() % 2 == 1 {
+            bits |= 1 << 9
+        }
+        let mut frame = Self {
+            start,
+            num: line.bit_ticks_num,
+            den: line.bit_ticks_den,
+            bits,
+            index: 0,
+            count,
+            end: 0,
+            due: 0,
+        };
+        frame.end = frame.at(count);
+        frame.schedule();
+        frame
+    }
+    fn at(&self, index: u8) -> u64 {
+        self.start + (index as u64 * self.num).div_ceil(self.den)
+    }
+    fn high(&self) -> bool {
+        self.bits & (1 << self.index) != 0
+    }
+    fn byte(&self) -> u8 {
+        (self.bits >> 1) as u8
+    }
+    fn schedule(&mut self) {
+        // Schedule transitions and the frame boundary on the original baud clock.
+        let remaining = self.bits >> self.index;
+        let run = if self.high() {
+            remaining.trailing_ones()
+        } else {
+            remaining.trailing_zeros()
+        };
+        self.due = self.at(self.count.min(self.index + run as u8));
+    }
+    fn complete(&mut self, now: u64) -> bool {
+        if now == self.end {
+            return true;
+        }
+        if now == self.due {
+            self.index = (((now - self.start) as u128 * self.den as u128) / self.num as u128) as u8;
+            self.schedule()
+        }
+        false
+    }
+    fn valid(&self) -> bool {
+        self.num > 0
+            && self.num <= 4 << 32
+            && self.den > 0
+            && self.den <= u32::MAX as u64
+            && (10..=12).contains(&self.count)
+            && self.index < self.count
+            && self.start <= u64::MAX - 12 * self.num
+            && self.end == self.at(self.count)
+            && self.due > self.start
+            && self.due <= self.end
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 pub struct Uart {
     pub mode: u32,
     pub events: Events,
@@ -17,12 +94,12 @@ pub struct Uart {
     sending: bool,
     blocked: bool,
     stopping: bool,
-    tx_due: Option<u64>,
+    shifting: Option<Frame>,
     rx_due: Option<u64>,
     timeout: Option<u64>,
     holding: Option<u8>,
     fifo: VecDeque<u8>,
-    pub wire: VecDeque<(u64, u8)>,
+    pub wire: VecDeque<Frame>,
     pub output: Vec<u8>,
 }
 impl Default for Uart {
@@ -42,7 +119,7 @@ impl Default for Uart {
             sending: false,
             blocked: false,
             stopping: false,
-            tx_due: None,
+            shifting: None,
             rx_due: None,
             timeout: None,
             holding: None,
@@ -72,18 +149,21 @@ impl Uart {
                 .wire
                 .iter()
                 .zip(self.wire.iter().skip(1))
-                .all(|(a, b)| a.0 < b.0)
+                .all(|(a, b)| a.end == b.start)
+            && self.wire.iter().all(Frame::valid)
             && self.rx_due.is_none_or(|_| {
                 self.mode == 8 && self.receiving && !self.fifo.is_empty() && self.rx.pending()
             })
-            && self.tx_due.is_none_or(|_| {
-                self.sending
+            && self.shifting.as_ref().is_none_or(|frame| {
+                frame.valid()
+                    && self.sending
                     && (if self.mode == 8 {
                         self.tx.pending()
                     } else {
                         self.holding.is_some()
                     })
             })
+            && (!self.sending || self.mode != 8 || self.tx.pending())
             && self.rx.valid()
             && self.tx.valid()
             && self.baud != 0
@@ -102,20 +182,52 @@ impl Uart {
             stop_bits: 1 + ((self.config >> 4) & 1) as u8,
         }
     }
-    pub fn frame(&self, input: bool) -> u64 {
-        let l = self.line();
-        let bits = 9 + u64::from(l.stop_bits) + u64::from(l.parity != UartParity::None);
-        if input && let Some(rate) = self.rate {
-            return (bits * 64000000).div_ceil(u64::from(rate.max(1)));
+    pub fn enqueue(&mut self, now: u64, b: u8) -> u64 {
+        let mut line = self.line();
+        if let Some(rate) = self.rate {
+            line.bit_ticks_num = 64_000_000;
+            line.bit_ticks_den = rate.max(1) as u64;
         }
-        (bits * l.bit_ticks_num).div_ceil(l.bit_ticks_den)
+        let start = self.wire.back().map_or(now, |v| v.end);
+        let frame = Frame::new(start, b, line);
+        let end = frame.end;
+        self.wire.push_back(frame);
+        end
+    }
+    pub fn tx_line(&self) -> (u64, u64) {
+        if self.mode == 0 || self.pins[1] >= 48 {
+            return (0, 0);
+        }
+        let mask = 1 << self.pins[1];
+        (
+            mask,
+            if self.shifting.as_ref().is_none_or(Frame::high) {
+                mask
+            } else {
+                0
+            },
+        )
+    }
+    pub fn rx_line(&self) -> (u64, u64) {
+        if !self.accept() {
+            return (0, 0);
+        }
+        let mask = 1 << self.pins[3];
+        (
+            mask,
+            if self.wire.front().is_none_or(Frame::high) {
+                mask
+            } else {
+                0
+            },
+        )
     }
     pub fn deadline(&self) -> Option<u64> {
         [
-            self.tx_due,
+            self.shifting.as_ref().map(|f| f.due),
             self.rx_due,
             self.timeout,
-            self.wire.front().map(|v| v.0),
+            self.wire.front().map(|v| v.due),
         ]
         .into_iter()
         .flatten()
@@ -138,13 +250,18 @@ impl Uart {
     fn emit(&mut self, c: &mut Context, o: u32) {
         signal(&mut self.events, c.out, c.base, o)
     }
-    fn resume(&mut self, now: u64) {
+    fn resume(&mut self, c: &Context) {
         if self.sending
             && !self.blocked
-            && self.tx_due.is_none()
+            && self.shifting.is_none()
             && (self.mode == 8 || self.holding.is_some())
         {
-            self.tx_due = Some(now + self.frame(false))
+            let byte = if self.mode == 8 {
+                c.ram[self.tx.start + self.tx.amount]
+            } else {
+                self.holding.unwrap()
+            };
+            self.shifting = Some(Frame::new(c.now, byte, self.line()))
         }
     }
     pub fn flow(&mut self, c: &mut Context) -> Option<()> {
@@ -159,7 +276,7 @@ impl Uart {
                 self.task(c, if blocked { 4 } else { 0 })?
             }
         }
-        self.resume(c.now);
+        self.resume(c);
         Some(())
     }
     fn start_rx(&mut self, c: &mut Context) -> Option<()> {
@@ -183,7 +300,7 @@ impl Uart {
         }
         self.receiving = false;
         self.rx_due = None;
-        self.timeout = Some(c.now + self.frame(false))
+        self.timeout = Some(Frame::new(c.now, 0, self.line()).end)
     }
     fn stop_tx(&mut self, c: &mut Context) {
         if self.mode == 8 {
@@ -194,7 +311,7 @@ impl Uart {
         }
         self.sending = false;
         self.stopping = false;
-        self.tx_due = None
+        self.shifting = None
     }
     fn task(&mut self, c: &mut Context, o: u32) -> Option<()> {
         match o {
@@ -213,10 +330,10 @@ impl Uart {
                     }
                 }
                 self.sending = true;
-                self.resume(c.now)
+                self.resume(c)
             }
             12 => {
-                if self.tx_due.is_some() {
+                if self.shifting.is_some() {
                     self.stopping = true
                 } else {
                     self.stop_tx(c)
@@ -253,13 +370,13 @@ impl Uart {
         }
     }
     pub fn advance(&mut self, c: &mut Context) -> Option<()> {
-        if self.tx_due == Some(c.now) {
-            self.tx_due = None;
-            let byte = if self.mode == 8 {
-                c.ram[self.tx.next()?]
+        if self.shifting.as_mut().is_some_and(|f| f.complete(c.now)) {
+            let byte = self.shifting.take()?.byte();
+            if self.mode == 8 {
+                self.tx.next()?;
             } else {
-                self.holding.take()?
-            };
+                self.holding = None
+            }
             if self.pins[1] < 48 {
                 self.output.push(byte)
             }
@@ -270,7 +387,7 @@ impl Uart {
                 self.sending = false;
                 self.emit(c, 0x120)
             } else {
-                self.resume(c.now)
+                self.resume(c)
             }
         }
         if self.rx_due == Some(c.now) {
@@ -292,8 +409,8 @@ impl Uart {
             self.timeout = None;
             self.emit(c, 0x144)
         }
-        if self.wire.front().is_some_and(|v| v.0 == c.now) {
-            let (_, b) = self.wire.pop_front()?;
+        if self.wire.front_mut().is_some_and(|f| f.complete(c.now)) {
+            let b = self.wire.pop_front()?.byte();
             if self.accept() {
                 self.arrival(c, b)
             }
@@ -318,7 +435,7 @@ impl Uart {
                         self.sending = false;
                         self.receiving = false;
                         self.timeout = None;
-                        self.tx_due = None;
+                        self.shifting = None;
                         self.rx_due = None;
                         self.stopping = false;
                         self.fifo.clear();
@@ -358,7 +475,7 @@ impl Uart {
             }
             0x51c if self.mode == 4 && self.holding.is_none() => {
                 self.holding = Some(w? as u8);
-                self.resume(c.now);
+                self.resume(c);
                 Some(0)
             }
             0x534..=0x53c if self.mode != 4 => self.rx.access(o - 0x534, w),

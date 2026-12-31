@@ -12,8 +12,11 @@ impl Bus {
         };
         let u = &mut self.uart[i];
         let result = f(u, &mut c);
-        self.serial_due[i] = u.deadline();
-        self.schedule_serial();
+        let due = u.deadline();
+        if self.serial_due[i] != due {
+            self.serial_due[i] = due;
+            self.schedule_serial();
+        }
         self.irq_dirty |= 1 << i;
         result
     }
@@ -39,17 +42,24 @@ impl Bus {
             let u = &self.uart[i];
             self.hwfc = (self.hwfc & !(1 << i)) | (u8::from(u.mode != 0 && u.config & 1 != 0) << i);
         }
-        if w.is_some() || o == 0x518 {
+        if w.is_some() && matches!(o, 0..=0x2c | 0x500 | 0x51c | 0x56c) || o == 0x518 {
             self.resolve()
         }
         Some(r)
     }
-    pub(super) fn uart_flow(&mut self) {
+    pub(super) fn uart_flow(&mut self) -> bool {
+        let mut changed = false;
         for i in 0..2 {
-            if self.hwfc & (1 << i) != 0 && self.with_uart(i, |u, c| u.flow(c)).is_none() {
+            if self.hwfc & (1 << i) == 0 {
+                continue;
+            }
+            let before = self.uart[i].tx_line();
+            if self.with_uart(i, |u, c| u.flow(c)).is_none() {
                 self.failure = Some(format!("UART{i} flow control task failed"))
             }
+            changed |= before != self.uart[i].tx_line();
         }
+        changed
     }
     pub(super) fn serial_advance(&mut self) {
         for i in 0..3 {
@@ -82,20 +92,18 @@ impl Bus {
         }
         if paced && u.wire.len() >= 4096 {
             return QueueFull {
-                retry_tick: u.wire[0].0,
+                retry_tick: u.wire[0].end,
             };
         }
         let due_tick = self.with_uart(i, |u, c| {
             if paced {
-                let due = u.wire.back().map_or(c.now, |v| v.0) + u.frame(true);
-                u.wire.push_back((due, b));
-                Some(due)
+                Some(u.enqueue(c.now, b))
             } else {
                 u.arrival(c, b);
                 None
             }
         });
-        if !paced {
+        if !paced || self.uart[i].wire.len() == 1 {
             self.inputs()
         }
         Accepted { due_tick }

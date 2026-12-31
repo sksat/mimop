@@ -106,6 +106,11 @@ impl Bus {
                 high = (high & !m) | h
             }
         }
+        for uart in self.uart.iter() {
+            let (m, h) = uart.tx_line();
+            mask |= m;
+            high = (high & !m) | h;
+        }
         let (m, h) = self.master[3].control_lines();
         mask |= m;
         high = (high & !m) | h;
@@ -118,9 +123,20 @@ impl Bus {
         self.propagate()
     }
     pub(super) fn resolve(&mut self) {
+        self.resolve_pins();
+        if self.hwfc != 0 && self.uart_flow() {
+            self.resolve_pins()
+        }
+    }
+    fn resolve_pins(&mut self) {
         let (dir, out) = self.outputs();
         let mut drive = self.drive | self.pressed;
         let mut level = self.level & !self.pressed;
+        for uart in self.uart.iter() {
+            let (m, h) = uart.rx_line();
+            level |= h & !drive;
+            drive |= m;
+        }
         for &[a, b] in &self.serial_wires {
             for (src, dst) in [(a, b), (b, a)] {
                 let bit = 1 << src;
@@ -156,9 +172,6 @@ impl Bus {
                 m.pads(pads)
             }
             self.pads = pads;
-        }
-        if self.hwfc != 0 {
-            self.uart_flow();
         }
     }
     pub(super) fn advance(&mut self, now: u64) {

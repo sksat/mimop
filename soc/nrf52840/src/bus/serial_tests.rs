@@ -51,7 +51,8 @@ fn dma_and_cts() {
     assert_eq!(b.next_event(), None);
     b.level = 0;
     b.inputs();
-    assert_eq!(b.next_event(), Some(Tick(640)));
+    assert_eq!(b.pads & 64, 0);
+    assert_eq!(b.next_event(), Some(Tick(576)));
     b.advance(640);
     assert_eq!(read(&mut b, 0x54c), 1);
     b.advance(1280);
@@ -151,7 +152,7 @@ fn parity_stop_bits_and_rts() {
     }
     assert_eq!(b.pads & 32, 0);
     b.receive(0, 17, true);
-    assert_eq!(b.next_event(), Some(Tick(768)));
+    assert_eq!(b.next_event(), Some(Tick(64)));
     b.advance(769);
     assert_ne!(b.pads & 32, 0);
     assert_eq!(b.ram[0], 17);
@@ -178,4 +179,54 @@ fn shared_irq_level() {
     write(&mut b, 0x500, 4);
     b.sample(&mut n);
     assert!(!n.line_level(2));
+}
+
+// nRF52840 PS, UARTE — Transmission and reception, CONFIG and BAUDRATE.
+#[test]
+fn line_bits_and_dma_sampling() {
+    let mut b = uart();
+    b.ram[0] = 0x83;
+    for (o, v) in [
+        (0x56c, 30),
+        (0x544, RAM),
+        (0x548, 1),
+        (0x534, RAM + 1),
+        (0x538, 1),
+        (0, 1),
+        (8, 1),
+    ] {
+        write(&mut b, o, v)
+    }
+    b.receive(0, 0x42, true);
+    b.ram[0] = 0;
+    for (i, (tx, rx)) in [
+        (0, 0),
+        (1, 0),
+        (1, 1),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+        (0, 0),
+        (0, 1),
+        (1, 0),
+        (1, 0),
+        (1, 1),
+        (1, 1),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        b.advance(i as u64 * 64);
+        assert_eq!((b.pads >> 6) & 1, tx, "TX bit {i}");
+        assert_eq!((b.pads >> 8) & 1, rx, "RX bit {i}");
+        assert_eq!(read(&mut b, 0x11c), 0);
+        assert_eq!(read(&mut b, 0x108), 0);
+    }
+    b.advance(768);
+    assert_eq!(read(&mut b, 0x11c), 1);
+    assert_eq!(read(&mut b, 0x108), 1);
+    assert_eq!(b.uart[0].output, [0x83]);
+    b.advance(769);
+    assert_eq!(b.ram[1], 0x42);
+    assert!(b.write32(&(), U + 0x540, 1).is_err());
 }
