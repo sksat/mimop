@@ -574,7 +574,7 @@ fn usb_ppi_across_restore() {
     bus.write32(&(), PPI + 0x500, 31).unwrap();
     a.usb().unwrap().set_cable(true);
     let save = |b: &Board<UsbBoard>| b.save_state_with(StateCodec::Postcard).unwrap();
-    for (tick, count) in [(100, 1), (641, 2), (646, 3)] {
+    for (tick, count) in [(100, 1), (641, 1), (648, 2), (658, 3)] {
         let mut b = Board::<UsbBoard>::new();
         b.restore_state(&save(&a)).unwrap();
         a.run_until(Tick(tick));
@@ -589,6 +589,7 @@ fn usb_ppi_across_restore() {
     assert_eq!(a.system.bus.read32(&(), USB + 0x61c).unwrap(), 4);
     a.usb().unwrap().set_cable(false);
     a.usb().unwrap().set_cable(true);
+    a.run_until(Tick(664));
     let bus = &mut a.system.bus;
     bus.write32(&(), TIMER + 0x40, 1).unwrap();
     assert_eq!(bus.read32(&(), TIMER + 0x540).unwrap(), 5);
@@ -610,15 +611,16 @@ mod target_replay {
     }
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(8))]
-        // PS v1.1 §§5.4.4, 6.21.4.1.
+        // PS v1.1 §§5.4.4, 6.16, 6.21.4.1.
         #[test]
-        fn oscillator_and_rng_replay(cut in 1..10000u64, corrected in 0..2u32) {
+        fn oscillator_and_rng_replay(cut in 0..4u64, corrected in 0..2u32) {
             let mut a=Board::<TestBoard>::new();
             let bus=&mut a.system.bus;
             bus.load_flash(0,&[0x30,0xbf]);
-            for (addr,v) in [(0x40000000,1),(0x4000d504,corrected),(0x4000d000,1)]{
+            for (addr,v) in [(0x40000000,1),(0x4000d504,corrected),(0x4001f510,0x4000d100),(0x4001f514,0x4000c000),(0x4001f500,1),(0x4000d000,1)]{
                 bus.write32(&(),addr,v).unwrap();
             }
+            let cut=64*(128+if corrected==0 {30}else{120})+cut;
             a.run_until(Tick(cut));
             let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
             let mut b=Board::<TestBoard>::new();

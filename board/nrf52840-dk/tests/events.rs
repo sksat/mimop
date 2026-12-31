@@ -54,7 +54,7 @@ fn gpiote() {
     };
     led(&mut b, 50_000, false);
     b.set_button("B2", true).unwrap();
-    led(&mut b, 50_001, true);
+    led(&mut b, 50_005, true);
     b.set_button("B1", true).unwrap();
     led(&mut b, 3_500_000, false);
     b.set_button("B1", false).unwrap();

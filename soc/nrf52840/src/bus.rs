@@ -84,6 +84,8 @@ pub struct Bus {
     pub gpiote: Gpiote,
     pub timers: [Timer; 5],
     pub ppi: Ppi,
+    ppi_tasks: Vec<u32>,
+    ppi_due: Option<u64>,
     pub pads: u64,
     pub pullups: u64,
     pub pressed: u64,
@@ -128,6 +130,8 @@ impl Default for Bus {
             gpiote: Default::default(),
             timers: Default::default(),
             ppi: Default::default(),
+            ppi_tasks: Vec::new(),
+            ppi_due: None,
             pads: Default::default(),
             pullups: Default::default(),
             pressed: Default::default(),
@@ -155,6 +159,7 @@ impl Bus {
     fn earliest_device(&self) -> Option<u64> {
         [
             self.nvmc.due,
+            self.ppi_due,
             self.usb_due,
             self.adc.signal.due,
             self.wdt.signal.due,
@@ -496,6 +501,11 @@ impl Bus {
             && self.ram.len() == SIZE as usize
             && self.analog.iter().flatten().all(|&mv| mv <= 3300)
             && self.events.is_empty()
+            && self.ppi_tasks.is_empty() == self.ppi_due.is_none()
+            && self
+                .ppi_tasks
+                .iter()
+                .all(|&a| a != 0 && events::valid(a, true))
             && self.failure.is_none()
             && self.drive >> 48 == 0
             && self.level & !self.drive == 0

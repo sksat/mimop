@@ -4,6 +4,7 @@ use mimop_cortex_m::v7m::bus::{PollBus, V7mBus};
 const TIMER: u32 = 0x40008000;
 const PPI: u32 = 0x4001f000;
 const RTC: u32 = 0x4000b000;
+// PS v1.1 §6.16. SHORTS bypass the PPI synchronizer.
 #[test]
 fn clear_before_ppi_capture_and_fork() {
     let mut b = Bus::default();
@@ -23,7 +24,9 @@ fn clear_before_ppi_capture_and_fork() {
     assert_eq!(b.next_event(), Some(Tick(8)));
     b.set_now(Tick(8));
     assert_eq!(b.read32(&(), TIMER + 0x140).unwrap(), 1);
-    assert_eq!(b.read32(&(), TIMER + 0x544).unwrap(), 0);
+    assert_eq!(b.next_event(), Some(Tick(12)));
+    next(&mut b);
+    assert_eq!(b.read32(&(), TIMER + 0x544).unwrap(), 1);
     assert_eq!(b.next_event(), None);
     b.write32(&(), PPI + 4, 1).unwrap();
     assert_eq!(b.read32(&(), PPI + 0x500).unwrap(), 0);
@@ -45,10 +48,12 @@ fn fixed_channel_starts_timer() {
     }
     b.set_now(Tick(64000));
     b.set_now(Tick(65954));
-    assert_eq!(b.next_event(), Some(Tick(65962)));
+    assert_eq!(b.next_event(), Some(Tick(65956)));
+    next(&mut b);
+    assert_eq!(b.next_event(), Some(Tick(65964)));
 }
 #[test]
-fn counter_loop_stops() {
+fn ppi_feedback_advances_one_clock_at_a_time() {
     let mut b = Bus::default();
     for (a, v) in [
         (TIMER + 0x504, 1),
@@ -62,7 +67,10 @@ fn counter_loop_stops() {
     ] {
         let _ = b.write32(&(), a, v);
     }
-    assert!(b.failure.unwrap().contains("TIMER0"));
+    for tick in (4..=40).step_by(4) {
+        assert_eq!(b.next_event(), Some(Tick(tick)));
+        next(&mut b);
+    }
 }
 
 #[test]
@@ -253,6 +261,7 @@ fn entropy_starts_temperature() {
     assert!(nvic.line_level(13));
     assert!(!nvic.line_level(12));
     next(&mut b);
+    next(&mut b);
     b.sample(&mut nvic);
     assert!(nvic.line_level(12));
     assert_eq!(b.read32(&(), TEMP + 0x508).unwrap(), 100);
@@ -351,6 +360,7 @@ fn equal_deadlines_latch_before_ppi_stops_rng() {
     writes(&mut b, TEMP, &[(0, 1)]);
     b.set_now(Tick(158 * 64));
     assert_eq!(b.read32(&(), RNG + 0x100).unwrap(), 1);
+    next(&mut b);
     assert_eq!(b.next_event(), None);
 }
 #[test]
@@ -593,4 +603,27 @@ fn rtc_restart_reloads_prescaler() {
     assert_eq!(b.read32(&(), RTC + 0x504).unwrap(), 0);
     b.set_now(Tick(70907));
     assert_eq!(b.read32(&(), RTC + 0x504).unwrap(), 1);
+}
+
+// PS v1.1 §6.16. Simultaneous group enable wins regardless of channel order.
+#[test]
+fn group_enable_wins_over_fork_disable() {
+    let mut b = Bus::default();
+    writes(
+        &mut b,
+        PPI,
+        &[
+            (0x800, 2),
+            (0x808, 2),
+            (0x510, TEMP + 0x100),
+            (0x514, PPI),
+            (0x910, PPI + 12),
+            (0x500, 1),
+        ],
+    );
+    writes(&mut b, TEMP, &[(0, 1)]);
+    next(&mut b);
+    assert_eq!(b.read32(&(), PPI + 0x500).unwrap(), 1);
+    next(&mut b);
+    assert_eq!(b.read32(&(), PPI + 0x500).unwrap(), 3);
 }

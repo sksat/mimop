@@ -17,7 +17,6 @@ const CCM_CRYPT: u32 = CCM_AAR + 4;
 const TIMER_CAPTURE1: u32 = TIMER[0] + 0x44;
 const TIMER_CAPTURE2: u32 = TIMER[0] + 0x48;
 const TIMER_CLEAR: u32 = TIMER[0] + 12;
-const MAX_TASKS: usize = 4096;
 const FIXED: [[u32; 2]; 12] = [
     [COMPARE0, RADIO_TXEN],
     [COMPARE0, RADIO_RXEN],
@@ -224,29 +223,13 @@ impl Bus {
                 self.serial_advance()
             }
         }
-        self.propagate()
-    }
-    pub(super) fn propagate(&mut self) {
-        let mut count = 0;
-        while !self.events.is_empty() {
-            let mut tasks = Vec::new();
-            for event in self.events.drain(..) {
-                let base = event & !4095;
-                if let Some(i) = TIMER.iter().position(|&b| b == base) {
-                    self.timers[i].shortcuts(1 << ((event - base - EVENTS_COMPARE) / 4));
-                }
-                self.ppi.route(event, &FIXED, &mut tasks);
-            }
-            for task in tasks {
-                count += 1;
-                if count > MAX_TASKS {
-                    self.failure = Some(format!(
-                        "PPI task/event loop at {} {task:#010x}",
-                        name(task)
-                    ));
-                    self.events.clear();
-                    return;
-                }
+        if self.ppi_due == Some(now) {
+            self.ppi_due = None;
+            self.schedule();
+            let mut tasks = std::mem::take(&mut self.ppi_tasks);
+            // Apply group enables last so overlapping disables cannot override them.
+            tasks.sort_by_key(|&a| (PPI..PPI + 48).contains(&a) && a & 4 == 0);
+            for task in tasks.drain(..) {
                 if self.access(task, Some(1)).is_none() {
                     self.failure.get_or_insert_with(|| {
                         format!("unsupported PPI task {} {task:#010x}", name(task))
@@ -254,6 +237,21 @@ impl Bus {
                     return;
                 }
             }
+            self.ppi_tasks = tasks;
+        }
+        self.propagate()
+    }
+    pub(super) fn propagate(&mut self) {
+        for event in self.events.drain(..) {
+            let base = event & !4095;
+            if let Some(i) = TIMER.iter().position(|&b| b == base) {
+                self.timers[i].shortcuts(1 << ((event - base - EVENTS_COMPARE) / 4));
+            }
+            self.ppi.route(event, &FIXED, &mut self.ppi_tasks);
+        }
+        if !self.ppi_tasks.is_empty() && self.ppi_due.is_none() {
+            self.ppi_due = Some((self.now & !3).saturating_add(4));
+            self.schedule();
         }
     }
 }

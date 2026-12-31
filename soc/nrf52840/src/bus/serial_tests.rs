@@ -82,8 +82,9 @@ fn ppi_start_and_capture() {
     }
     let t = b.next_event().unwrap().0;
     b.advance(t);
+    b.advance(t + 4);
     assert_eq!(read(&mut b, 0x150), 1);
-    b.advance(t + 640);
+    b.advance(t + 648);
     assert!(b.read32(&(), TIMER[0] + 0x544).unwrap() > 1);
 }
 #[test]
