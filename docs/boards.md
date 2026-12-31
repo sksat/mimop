@@ -83,6 +83,7 @@ LED, UARTs and USB are the same as on the Pico.
 | LED | PA4, active low; the data line of the WS2812 is PB8 (its colour is not decoded) |
 | Buttons | R pulls PB12 low; B pulls the USB D+ line high (PC17) |
 | UART 0 | USART1 on D6 (TX, PB10) and D7 (RX, PB11) |
+| Battery voltage | ADC channel 10 reads half of it while PB9 is high |
 
 `--input` and scenarios take pad names, D0–D17, or a number: PA0 is 0, PB0 is 16 and
 PC0 is 32. The pads behind D0–D17 are:

@@ -508,26 +508,19 @@ stays at 16 MHz whatever the fuses say. Restoring a state restores its fuses.
 
 ## CH32X035
 
-| | |
-|---|:-:|
-| QingKe V4C core, interrupts (PFIC, EXTI), SysTick | 🟡 |
-| XW compressed byte and halfword loads and stores, including SP-relative forms | ✅ |
-| GPIO | 🟡 |
-| TIM1/2 (4 channels), TIM3 (2 channels) · upcount, compare, edge-aligned PWM, direct input capture | 🟡 |
-| TIM complementary outputs, dead time and center-aligned modes | ❌ |
-| IWDG (HSI/1024), WWDG (HCLK/4096), early wakeup and reset flags | 🟡 |
-| USART1–4 · asynchronous 8/9-bit words including optional even or odd parity, 1 or 2 stop bits | 🟡 |
-| USART fractional stop bits and synchronous operation | ❌ |
-| SPI1 master · 8/16-bit frames, software NSS, full duplex or transmit only | 🟡 |
-| I2C1 master · 7-bit addresses, byte transfers and NACK | 🟡 |
-| DMA1 byte transfers · USART1–4, SPI1 (RX2/TX3), I2C1 (TX6/RX7) | 🟡 |
-| SPI and I2C slave modes, USB | ❌ |
-| ADC1 · single software-triggered 12-bit conversions on AIN0–13, 3.3 V reference | 🟡 |
-| XIAO ADC channel 10 · battery voltage divided by two when PB9 is high, zero otherwise | 🟡 |
-| DMA1 halfword transfers · ADC1 (CH1), SPI1 and USART1–4 | 🟡 |
-| ADC injected sequences and analog watchdog | ❌ |
-| Flash · fast 256-byte page program (1.5 ms) and erase (2.5 ms) | 🟡 |
-| Flash option-byte programming and write protection | ❌ |
+| | | Missing |
+|---|:-:|---|
+| QingKe V4C core with the XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
+| GPIO | ✅ | |
+| TIM1, TIM2, TIM3 | 🟡 | Complementary outputs, dead time, down and center-aligned counting, one-pulse, encoder and external clock modes |
+| USART1–4 | 🟡 | Synchronous mode, 0.5 and 1.5 stop bits |
+| SPI1 | 🟡 | Slave mode, hardware NSS |
+| I2C1 | 🟡 | Slave mode, 10-bit addresses |
+| ADC1 | 🟡 | Sequences, continuous and injected conversions, hardware triggers, analog watchdog |
+| DMA1 | 🟡 | Timer requests, memory-to-memory transfers, 32-bit transfers |
+| Watchdogs (IWDG, WWDG) | ✅ | |
+| Flash writing | 🟡 | Only pages of 256 bytes. No option bytes or write protection |
+| USB | ❌ | |
 
 An ELF starts at its entry point. The 62 KiB of flash start at address 0 and also appear
 at `0x08000000`. The 20 KiB of SRAM start at `0x20000000`.
