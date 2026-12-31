@@ -111,13 +111,6 @@ Hello from mimop!
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-[CH32X035](docs/mcu.md#ch32x035) の全タイマが単発動作に対応します。
-TIM1 と TIM2 は下り計数、中央揃え、反復計数、カスケード接続も扱えます。
-DMA1 は 8・16・32 ビットのメモリ転送に対応します。タイマと EXTI から ADC1 の
-スキャンを開始できます。SPI1 と I2C1 はスレーブ動作、USART1〜4 は同期通信と
-小数停止ビットに対応します。フラッシュは 1 KiB 単位の消去と 2 KiB 単位の書込保護、
-USBFS は EP4 のバッファ共有と等時転送に対応します。
-
 STM32 ボードはボーレートに合わせた UART 入力と [RTS / CTS](docs/connecting.md#uart-flow-control) に対応しています。
 
 ✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載

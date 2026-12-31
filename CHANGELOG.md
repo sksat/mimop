@@ -11,19 +11,11 @@ All crates in the workspace share one version and are released together.
 
 ## [Unreleased]
 
-- CH32X035: one-pulse timers, external clocks, filtered inputs and pin-triggered slave modes,
-  plus TIM1/2 cascades, down-counting, centre alignment, repetition, quadrature input,
-  complementary PWM, dead time, break input, locks and DMA requests. DMA1 supports
-  memory copies, timer-driven GPIO transfers and independent 8-, 16- and 32-bit transfer widths. ADC1 adds
-  regular and injected scans, continuous and discontinuous modes, hardware
-  triggers and analog watchdog interrupts and resets. SPI1 supports slave transfers and hardware NSS.
-  I2C1 adds slave mode, 10-bit address sequences, general call and PEC with either POS setting.
-  USART1–4 add synchronous clocks, half duplex, fractional stop bits,
-  CTS/RTS, break detection, mute, smart-card timing and IrDA logic levels.
-  Flash adds sector erase, option bytes, hardware watchdog startup and write protection.
-  Stop and Standby retain state and support EXTI and timer wakeup.
-  USBFS adds shared EP4, isochronous packets and remote wake signalling.
-
+- CH32X035: the remaining timer modes (one-pulse, encoder, external clock, complementary PWM
+  with dead time and break), ADC scans with hardware triggers and the analog watchdog, DMA
+  memory copies and timer requests, SPI and I2C slaves, synchronous, half-duplex, smart-card
+  and RTS/CTS serial modes, flash sector erase, option bytes and write protection, Stop and
+  Standby, and isochronous USB transfers.
 - Debugging now covers the ATmega328P with avr-gdb, RP2350 Hazard3 and CH32X035
   with GDB, and nRF52840 with GDB, LLDB and probe-rs. RISC-V probe access is experimental.
 - nRF52840: SPIS and TWIS for wired and host transactions, EasyDMA array lists,
