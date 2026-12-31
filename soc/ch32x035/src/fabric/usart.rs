@@ -12,6 +12,9 @@ const CLKEN: u32 = 2048;
 const CPOL: u32 = 1024;
 const CPHA: u32 = 512;
 const LBCL: u32 = 256;
+const SCEN: u32 = 32;
+const NACK: u32 = 16;
+const IREN: u32 = 2;
 const HDSEL: u32 = 8;
 const STATR: u32 = 0;
 pub(super) const DATAR: u32 = 4;
@@ -53,6 +56,10 @@ pub(super) struct Usart {
     seen: u32,
     ctl: u32,
     ctl3: u32,
+    gpr: u32,
+    clock_edge: Option<u64>,
+    ck_high: bool,
+    nack_end: Option<u64>,
     baud: u32,
     tdr: Option<u16>,
     rdr: u16,
@@ -77,6 +84,10 @@ impl Default for Usart {
             seen: 0,
             ctl: 0,
             ctl3: 0,
+            gpr: 0,
+            clock_edge: None,
+            ck_high: false,
+            nack_end: None,
             baud: 0,
             tdr: None,
             rdr: 0,
@@ -123,14 +134,23 @@ impl Usart {
         if now > cycles
             || self.paused.is_some()
                 != (!clock
-                    && (self.tx.is_some() || self.preamble.is_some() || self.break_end.is_some()))
+                    && (self.tx.is_some()
+                        || self.preamble.is_some()
+                        || self.break_end.is_some()
+                        || self.clock_edge.is_some()
+                        || self.nack_end.is_some()))
         {
             return false;
         }
 
         self.ctl & !CONTROL == 0
+            && self.gpr <= 65535
+            && self
+                .clock_edge
+                .is_none_or(|t| t >= now && self.gpr & 31 != 0 && t - now <= 31)
+            && self.nack_end.is_none_or(|t| t >= now && t - now <= 65535)
             && self.ctl2 & !0x7f6f == 0
-            && self.ctl3 & !(EIE | DMAT | DMAR | HDSEL | 0x700) == 0
+            && self.ctl3 & !(EIE | DMAT | DMAR | HDSEL | 0x700 | SCEN | NACK | IREN) == 0
             && (self.baud == 0 || (16..=65535).contains(&self.baud))
             && (self.status | self.seen) & !(IRQ_MASK | PE | FE | ORE | CTS | LBD) == 0
             && self.tdr.is_none() == (self.status & TXE != 0)
@@ -140,7 +160,9 @@ impl Usart {
                     && f.next >= now
                     && f.next - now <= f.period
             })
-            && self.preamble.is_none_or(|t| t >= now && t - now <= 786420)
+            && self
+                .preamble
+                .is_none_or(|t| t >= now && t - now <= 267 * 65535)
             && self.idle.is_none_or(|t| t >= now && t - now <= 786420)
     }
 
@@ -151,6 +173,12 @@ impl Usart {
                 if let Some(f) = &mut self.tx {
                     f.next += elapsed
                 }
+                for t in [&mut self.clock_edge, &mut self.nack_end]
+                    .into_iter()
+                    .flatten()
+                {
+                    *t += elapsed
+                }
                 if let Some(t) = &mut self.break_end {
                     *t += elapsed;
                 }
@@ -158,7 +186,12 @@ impl Usart {
                     *t += elapsed
                 }
             }
-        } else if self.tx.is_some() || self.preamble.is_some() || self.break_end.is_some() {
+        } else if self.tx.is_some()
+            || self.preamble.is_some()
+            || self.break_end.is_some()
+            || self.clock_edge.is_some()
+            || self.nack_end.is_some()
+        {
             self.paused.get_or_insert(cycles);
         }
     }
@@ -173,6 +206,8 @@ impl Usart {
             .map(|f| f.next)
             .chain(self.break_end)
             .chain(self.low_due)
+            .chain(self.clock_edge)
+            .chain(self.nack_end)
             .chain(self.idle)
             .chain(self.preamble)
             .min()
@@ -227,6 +262,9 @@ impl Usart {
         if self.ctl2 & CLKEN == 0 || self.ctl & (UE | TE) != UE | TE {
             return None;
         }
+        if self.ctl3 & SCEN != 0 {
+            return self.clock_edge.map(|_| self.ck_high);
+        }
         let pulse = self.tx.as_ref().is_some_and(|f| {
             f.bit > 0
                 && f.bit < self.format().stop() - u8::from(self.ctl2 & LBCL != 0)
@@ -235,7 +273,7 @@ impl Usart {
         Some((self.ctl2 & CPOL != 0) ^ pulse)
     }
     fn output(&self) -> Option<bool> {
-        if self.break_end.is_some() {
+        if self.break_end.is_some() || self.nack_end.is_some() {
             return Some(false);
         }
         if let Some(f) = &self.tx {
@@ -257,7 +295,11 @@ impl Usart {
                 self.low_due =
                     Some(now + u64::from(self.baud) * (10 + u64::from(self.ctl2 & 32 != 0)));
             }
-            if self.ctl2 & CLKEN == 0 && self.last_high && !high && self.rx.is_none() {
+            if (self.ctl2 & CLKEN == 0 || self.ctl3 & SCEN != 0)
+                && self.last_high
+                && !high
+                && self.rx.is_none()
+            {
                 let period = self.baud as u64;
                 self.idle = None;
                 self.rx = Some(Frame {
@@ -278,6 +320,16 @@ impl Usart {
 
     fn event(&mut self, now: u64) -> bool {
         let fmt = self.format();
+        let mut changed = false;
+        if self.clock_edge == Some(now) {
+            self.ck_high = !self.ck_high;
+            self.clock_edge = Some(now + u64::from(self.gpr & 31));
+            changed = true;
+        }
+        if self.nack_end == Some(now) {
+            self.nack_end = None;
+            changed = true
+        }
         if self.low_due == Some(now) {
             self.low_due = None;
             self.status |= LBD;
@@ -327,6 +379,10 @@ impl Usart {
                     } else {
                         if fmt.encode(f.data) != f.data {
                             self.status |= PE;
+                            if self.ctl3 & (SCEN | NACK) == SCEN | NACK {
+                                self.nack_end = Some(now + f.period);
+                                changed = true;
+                            }
                         }
                         self.rdr = f.data & ((1 << fmt.data) - 1);
                         self.status |= RXNE
@@ -349,7 +405,7 @@ impl Usart {
         if let Some(f) = &mut self.tx
             && f.next == now
         {
-            if self.ctl2 & CLKEN != 0 && f.bit < fmt.stop() {
+            if self.ctl3 & SCEN == 0 && self.ctl2 & CLKEN != 0 && f.bit < fmt.stop() {
                 if f.bit == 0 || self.half {
                     f.bit += 1;
                     self.half = false;
@@ -388,6 +444,10 @@ impl Usart {
             }
             if f.bit + 1 == fmt.len() {
                 self.tx = None;
+                if self.ctl3 & SCEN != 0 && self.gpr >> 8 != 0 {
+                    self.preamble = Some(now + u64::from(self.gpr >> 8) * u64::from(self.baud));
+                    return true;
+                }
                 self.start(now);
                 if self.tx.is_none() && self.tdr.is_none() && self.break_end.is_none() {
                     self.status |= TC
@@ -402,7 +462,7 @@ impl Usart {
             }
             return true;
         }
-        self.ctl3 & RTSE != 0
+        changed || self.ctl3 & RTSE != 0
     }
 
     pub(super) fn access(&mut self, now: u64, a: u32, w: Option<u32>) -> Result<u32, String> {
@@ -414,7 +474,19 @@ impl Usart {
         {
             return Err("USART format changed during frame".into());
         }
+        if let Some(v) = w {
+            let ctl2 = if a == CTLR2 { v } else { self.ctl2 };
+            let ctl3 = if a == CTLR3 { v } else { self.ctl3 };
+            let gpr = if a == 24 { v } else { self.gpr };
+            if (ctl3 & (IREN | HDSEL | SCEN)).count_ones() > 1
+                || ctl3 & SCEN != 0 && ctl2 & LIN != 0
+                || ctl3 & IREN != 0 && (ctl2 & (LIN | CLKEN | 0x3000) != 0 || gpr & 255 > 1)
+            {
+                return Err("unsupported smart card or IrDA configuration".into());
+            }
+        }
         let reg = match a {
+            24 if v <= 65535 => &mut self.gpr,
             STATR if v <= 0xffff => {
                 if w.is_none() {
                     self.seen = self.status
@@ -446,7 +518,7 @@ impl Usart {
                 &mut self.ctl2
             }
             CTLR3
-                if v & !(EIE | DMAT | DMAR | HDSEL | 0x700) == 0
+                if v & !(EIE | DMAT | DMAR | HDSEL | 0x700 | SCEN | NACK | IREN) == 0
                     && (v & HDSEL == 0 || self.ctl2 & (CLKEN | LIN) == 0) =>
             {
                 &mut self.ctl3
@@ -457,6 +529,20 @@ impl Usart {
             *reg = value
         }
         let result = *reg;
+        if w.is_some() && matches!(a, CTLR1 | CTLR2 | CTLR3 | 24) {
+            if self.ctl3 & SCEN != 0
+                && self.ctl2 & CLKEN != 0
+                && self.ctl & UE != 0
+                && self.gpr & 31 != 0
+            {
+                if self.clock_edge.is_none() || a == 24 {
+                    self.clock_edge = Some(now + u64::from(self.gpr & 31));
+                }
+            } else {
+                self.clock_edge = None;
+                self.ck_high = false;
+            }
+        }
         if !enabled && self.ctl & (UE | TE) == UE | TE && self.baud >= 16 && self.tx.is_none() {
             self.preamble = Some(now + self.format().duration(self.baud as u64));
             self.status &= !TC;
@@ -469,6 +555,9 @@ impl Usart {
 }
 
 impl Fabric {
+    pub(super) fn serial_clocked(&self) -> bool {
+        self.apb2 & rcc_afio::USART1EN != 0 || self.apb1 & (7 << 17) != 0
+    }
     pub(super) fn clocked(&self, i: usize) -> bool {
         if i == 0 {
             self.apb2 & !self.rst2 & rcc_afio::USART1EN != 0
@@ -572,7 +661,9 @@ impl Fabric {
             }
             let (b, p, _, _) = self.pins(i);
             if self.connected(i, b) && self.gpio[b].af_output(p) {
-                drives[b][p] = self.serial[i].output()
+                drives[b][p] = self.serial[i]
+                    .output()
+                    .filter(|&high| !high || self.gpio[b].mode(p) & 4 == 0)
             }
         }
         Ok(drives)
@@ -582,14 +673,27 @@ impl Fabric {
         let mut started = false;
         for i in 0..4 {
             let (tb, tp, b, p) = self.pins(i);
-            let half = self.serial[i].ctl3 & HDSEL != 0;
+            let half = self.serial[i].ctl3 & (HDSEL | SCEN) != 0;
             let (b, p) = if half { (tb, tp) } else { (b, p) };
             let level = (self.connected(i, b)
                 && (self.gpio[b].input(p) || half && self.gpio[b].af_output(p)))
             .then_some(self.pads[b][p].high);
             let clock = self.clocked(i);
             self.serial[i].gate(self.cycles, clock);
-            self.serial[i].input(self.cycles, level);
+            let u = &mut self.serial[i];
+            let ir = u.ctl3 & IREN != 0;
+            if u.ctl3 & SCEN != 0
+                && level == Some(false)
+                && u.tx.as_ref().is_some_and(|f| f.bit >= u.format().stop())
+            {
+                u.status |= FE
+            }
+            let level = if (half || ir) && (u.tx.is_some() || u.nack_end.is_some()) {
+                None
+            } else {
+                level.map(|v| v ^ ir)
+            };
+            u.input(self.cycles, level);
             if self.serial[i].ctl3 & CTSE != 0 && clock {
                 let pad = self.flow_pads(i).0;
                 let high = self.pads[pad / 24][pad % 24].high;
@@ -610,9 +714,11 @@ impl Fabric {
 
     pub(crate) fn serial_events(&mut self) -> Result<(), String> {
         let mut changed = false;
-        for u in &mut self.serial {
-            if u.paused.is_none() {
-                changed |= u.event(self.cycles)
+        if self.serial_clocked() {
+            for u in &mut self.serial {
+                if u.paused.is_none() {
+                    changed |= u.event(self.cycles)
+                }
             }
         }
         if changed || self.tim.iter().any(|t| t.enabled() || t.braking()) {

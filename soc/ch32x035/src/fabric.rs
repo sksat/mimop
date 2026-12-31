@@ -229,12 +229,15 @@ impl Fabric {
                 timer = timer.min(self.tim[i].next());
             }
         }
-        let serial = self
-            .serial
-            .iter()
-            .map(usart::Usart::due)
-            .min()
-            .unwrap_or(u64::MAX);
+        let serial = if self.serial_clocked() {
+            self.serial
+                .iter()
+                .map(usart::Usart::due)
+                .min()
+                .unwrap_or(u64::MAX)
+        } else {
+            u64::MAX
+        };
         self.last
             .saturating_add(timer.min(self.stk.next()))
             .min(self.usb_due)
@@ -428,7 +431,7 @@ impl Bus for Fabric {
                 .mmio(a, n, w)
                 .or_else(|e| self.fallback.access(a, n, w, self.now, e))?;
             if w.is_some()
-                && matches!(a, 0x40013000|0x40013004|0x40000000..=0x400007ff|0x40012c00..=0x40012fff|0x40010004 | 0x40010800..=0x400113ff | 0x4002100c..=0x4002101c | 0x40004400..=0x40004c14 | 0x40013800..=0x40013814)
+                && matches!(a, 0x40013000|0x40013004|0x40000000..=0x400007ff|0x40012c00..=0x40012fff|0x40010004 | 0x40010800..=0x400113ff | 0x4002100c..=0x4002101c | 0x40004400..=0x40004c18 | 0x40013800..=0x40013818)
             {
                 self.resolve()?;
             }

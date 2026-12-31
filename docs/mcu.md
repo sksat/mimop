@@ -688,7 +688,7 @@ CPU cycle when the divider changes.
 | QingKe V4C core with the XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
 | GPIO | ✅ | |
 | TIM1, TIM2, TIM3 | 🟡 | MSM delay, circular triggers, CSS break, commutation and DMA bursts |
-| USART1–4 | 🟡 | Full LIN frames, smart card and IrDA |
+| USART1–4 | 🟡 | Full LIN frames, low-power IrDA and optical pulses |
 | SPI1 | 🟡 | Half-duplex slave, CRC and pin-level clocks |
 | I2C1 | 🟡 | Multi-master arbitration, ARP and PEC with POS set |
 | ADC1 | 🟡 | Extra watchdog scan and reset outputs |
@@ -713,7 +713,9 @@ events can request DMA transfers to or from registers of the requesting timer. T
 USART1–4 support CTS/RTS, break, mute, synchronous CK, single-wire half duplex and all four stop
 lengths. Half cycles round up to an HCLK boundary. The board UART metadata
 reports whole stop bits rounded up. LBCL follows RM §14.10.5 (1 suppresses
-the last clock pulse).
+the last clock pulse). Smart-card mode uses TX for both directions, supports
+parity NACK, delays TC by GT and divides CK by twice PSC. IrDA models
+the normal-mode NRZ interface to the SIR transceiver, up to its pins.
 
 SPI1 accepts 8- and 16-bit host transfers on bus 1, with hardware NSS or
 software selection. Master hardware NSS follows SPE with SSOE enabled.

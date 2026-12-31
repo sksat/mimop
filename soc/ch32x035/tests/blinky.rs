@@ -590,3 +590,31 @@ fn usb_ep4() {
     s.run_until(s.now + 512).unwrap();
     assert!(!s.usb_wakeup_asserted());
 }
+
+// RM §§14.6–7, 14.10.7.
+#[test]
+fn uart_card() {
+    let Some(mut s) = firmware("uart_card") else {
+        return;
+    };
+    s.drive_pad(PortId::B, 10, Drive::PullUp).unwrap();
+    s.run_until(200000).unwrap();
+    assert_eq!(s.peek(0x20003000, 2), Some(192));
+    assert!(
+        s.pad_edges()
+            .iter()
+            .filter(|e| e.port == PortId::B && e.pin == 9)
+            .count()
+            > 140
+    );
+    for bit in 0..10 {
+        let low = bit == 9 || (bit > 0 && 0xa6 & (1 << (bit - 1)) != 0);
+        s.drive_pad(PortId::B, 11, if low { Drive::Low } else { Drive::High })
+            .unwrap();
+        for _ in 0..32 {
+            s.step_one().unwrap();
+        }
+    }
+    s.run_until(s.now + 10000).unwrap();
+    assert_eq!(s.peek(0x20003002, 2), Some(0xa6));
+}

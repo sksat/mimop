@@ -2523,6 +2523,7 @@ CTS は語の開始を制御し、ミュート中はアドレスまたはアイ�
 Stop と Standby は HCLK を止め、AWU と IWDG の期限だけを 48 MHz の時刻で管理する。
 USBFS の EP4 は EP0 の直後を使う。等時転送はホスト側が明示し、ACK を待たない。
 TIM1 と TIM2 の TRGO は相手の ITR と ADC に同じ時刻で伝える。
+スマートカードの CK は送信とは独立に分周し、保護時間中は TC を保留する。IrDA は SIR 側の論理レベルまで扱う。
 SPI1 のスレーブは BoardInput の転送単位で NSS を下げ、各フレーム境界で DMA を調停する。
 I2C1 は共有の HostMaster と I2cBus を使い、ADDR 解除やデータ待ちの間は SCL を延長する。
 TIM1/2 の DMA 要求は割り込みフラグと分け、未クリアでも次のイベントで再発行する。

@@ -1558,3 +1558,58 @@ fn cascaded_timer_clocks() {
     assert_eq!(s.bus.access(0x40000024, 2, None).unwrap(), 100);
     assert_ne!(s.bus.access(0x40000010, 2, None).unwrap() & 64, 0);
 }
+
+// RM §§14.6–7, 14.10.7. CK is independent of the smart card data stream.
+#[test]
+fn smart_clock_guard_and_ir() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.drive_pad(PortId::B, 10, Drive::PullUp).unwrap();
+    for (a, v) in [
+        (0x40021018, 0x4009),
+        (0x40010c04, 0x44444fb4),
+        (0x40013808, 16),
+        (0x40013818, 0x203),
+        (0x40013814, 0x30),
+        (0x40013810, 0x3800),
+        (0x4001380c, 0x340c),
+        (0x40013804, 0x35),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    for _ in 0..200 {
+        s.step_one().unwrap();
+    }
+    let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+    let mut seed = 23u32;
+    while s.bus.cycles < 400 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        for _ in 0..(1 + seed % 23).min(400 - s.bus.cycles as u32) {
+            s.step_one().unwrap();
+        }
+        r.run_until(s.now).unwrap();
+        assert_eq!(s, r);
+    }
+    assert_eq!(s.bus.access(0x40013800, 2, None).unwrap() & 64, 0);
+    s.step_one().unwrap();
+    assert_ne!(s.bus.access(0x40013800, 2, None).unwrap() & 64, 0);
+    let edges: Vec<_> = s
+        .pad_edges()
+        .iter()
+        .filter(|e| e.port == PortId::B && e.pin == 9 && e.state.output_enabled)
+        .collect();
+    assert_eq!(edges.len(), 134);
+    assert_eq!(s.bus.access(0x40013800, 2, None).unwrap() & 32, 0);
+    for (a, v) in [(12, 0), (16, 0), (20, 0), (24, 1), (20, 2), (12, 0x2004)] {
+        s.bus.access(0x40013800 + a, 2, Some(v)).unwrap();
+    }
+    for bit in 0..10 {
+        let low = bit == 9 || (bit > 0 && 0x5a & (1 << (bit - 1)) != 0);
+        s.drive_pad(PortId::B, 11, if low { Drive::Low } else { Drive::High })
+            .unwrap();
+        for _ in 0..16 {
+            s.step_one().unwrap();
+        }
+    }
+    assert_eq!(s.bus.access(0x40013804, 2, None).unwrap(), 0x5a);
+}

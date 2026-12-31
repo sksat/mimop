@@ -166,3 +166,7 @@ path = "standby.rs"
 [[bin]]
 name = "usb_ep4"
 path = "usb_ep4.rs"
+
+[[bin]]
+name = "uart_card"
+path = "uart_card.rs"
