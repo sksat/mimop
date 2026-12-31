@@ -106,7 +106,7 @@ impl<I: TimInstance> Tim<I> {
         };
         refs << 1 | u8::from(master)
     }
-    fn edges(&self, before: u8, flags: u32, reset: bool) -> Edges {
+    pub(super) fn edges(&self, before: u8, flags: u32, reset: bool) -> Edges {
         let after = self.trigger_levels();
         let master = match self.mms() {
             0 => reset,

@@ -77,6 +77,54 @@ impl TimId {
     }
 }
 impl TimInstance for TimId {
+    fn itr(self, ts: usize) -> Option<(usize, bool)> {
+        let row = match self {
+            Self::One => [
+                Some((Self::Fifteen as usize, false)),
+                Some((Self::Two as usize, false)),
+                Some((Self::Three as usize, false)),
+                Some((Self::Four as usize, false)),
+            ],
+            Self::Eight => [
+                Some((Self::One as usize, false)),
+                Some((Self::Two as usize, false)),
+                Some((Self::Four as usize, false)),
+                Some((Self::Five as usize, false)),
+            ],
+            Self::Two => [
+                Some((Self::One as usize, false)),
+                Some((Self::Eight as usize, false)),
+                Some((Self::Three as usize, false)),
+                Some((Self::Four as usize, false)),
+            ],
+            Self::Three => [
+                Some((Self::One as usize, false)),
+                Some((Self::Two as usize, false)),
+                Some((Self::Fifteen as usize, false)),
+                Some((Self::Four as usize, false)),
+            ],
+            Self::Four => [
+                Some((Self::One as usize, false)),
+                Some((Self::Two as usize, false)),
+                Some((Self::Three as usize, false)),
+                Some((Self::Eight as usize, false)),
+            ],
+            Self::Five => [
+                Some((Self::Two as usize, false)),
+                Some((Self::Three as usize, false)),
+                Some((Self::Four as usize, false)),
+                Some((Self::Eight as usize, false)),
+            ],
+            Self::Fifteen => [
+                Some((Self::One as usize, false)),
+                Some((Self::Three as usize, false)),
+                Some((Self::Sixteen as usize, true)),
+                Some((Self::Seventeen as usize, true)),
+            ],
+            _ => return None,
+        };
+        row[ts]
+    }
     fn dma_supported(self) -> bool {
         true
     }

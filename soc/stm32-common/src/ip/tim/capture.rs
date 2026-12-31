@@ -37,6 +37,7 @@ impl<I: TimInstance> Tim<I> {
             return false;
         }
         match self.sms() {
+            5 if self.get(reg::SMCR) & 0x70 < 0x40 => self.bridge.as_ref().is_some_and(|b| b.gate),
             5 if self.get(reg::SMCR) & 0x70 == 0x70 => {
                 self.bridge.as_ref().is_some_and(|b| b.aux[0])
             }
@@ -95,7 +96,15 @@ impl<I: TimInstance> Tim<I> {
             || level ^ self.inverted(source);
         self.trigger(active)
     }
-    fn trigger(&mut self, active: bool) -> bool {
+    pub(super) fn itr(&self) -> Option<(usize, bool)> {
+        let ts = (self.get(reg::SMCR) >> 4 & 7) as usize;
+        if ts < 4 && self.sms() >= 4 {
+            self.id.itr(ts)
+        } else {
+            None
+        }
+    }
+    pub(super) fn trigger(&mut self, active: bool) -> bool {
         let sms = self.sms();
         if !active && sms != 5 {
             return false;

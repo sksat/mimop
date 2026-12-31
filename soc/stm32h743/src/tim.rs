@@ -79,6 +79,60 @@ impl TimId {
 }
 
 impl TimInstance for TimId {
+    fn itr(self, ts: usize) -> Option<(usize, bool)> {
+        let row = match self {
+            Self::Tim1 => [
+                Some((Self::Tim15 as usize, false)),
+                Some((Self::Tim2 as usize, false)),
+                Some((Self::Tim3 as usize, false)),
+                Some((Self::Tim4 as usize, false)),
+            ],
+            Self::Tim8 => [
+                Some((Self::Tim1 as usize, false)),
+                Some((Self::Tim2 as usize, false)),
+                Some((Self::Tim4 as usize, false)),
+                Some((Self::Tim5 as usize, false)),
+            ],
+            Self::Tim2 => [
+                Some((Self::Tim1 as usize, false)),
+                Some((Self::Tim8 as usize, false)),
+                Some((Self::Tim3 as usize, false)),
+                Some((Self::Tim4 as usize, false)),
+            ],
+            Self::Tim3 => [
+                Some((Self::Tim1 as usize, false)),
+                Some((Self::Tim2 as usize, false)),
+                Some((Self::Tim15 as usize, false)),
+                Some((Self::Tim4 as usize, false)),
+            ],
+            Self::Tim4 => [
+                Some((Self::Tim1 as usize, false)),
+                Some((Self::Tim2 as usize, false)),
+                Some((Self::Tim3 as usize, false)),
+                Some((Self::Tim8 as usize, false)),
+            ],
+            Self::Tim5 => [
+                Some((Self::Tim1 as usize, false)),
+                Some((Self::Tim8 as usize, false)),
+                Some((Self::Tim3 as usize, false)),
+                Some((Self::Tim4 as usize, false)),
+            ],
+            Self::Tim15 => [
+                Some((Self::Tim1 as usize, false)),
+                Some((Self::Tim3 as usize, false)),
+                Some((Self::Tim16 as usize, true)),
+                Some((Self::Tim17 as usize, true)),
+            ],
+            Self::Tim12 => [
+                Some((Self::Tim4 as usize, false)),
+                Some((Self::Tim5 as usize, false)),
+                Some((Self::Tim13 as usize, true)),
+                Some((Self::Tim14 as usize, true)),
+            ],
+            _ => return None,
+        };
+        row[ts]
+    }
     fn dma_supported(self) -> bool {
         !matches!(self, Self::Tim12 | Self::Tim13 | Self::Tim14)
     }

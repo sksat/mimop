@@ -74,24 +74,108 @@ impl<I: TimInstance> Tim<I> {
 
 /// Pulses remain visible to every DMA controller until the service pass ends.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(
-    transparent,
-    bound(
-        serialize = "[u8; N]: serde::Serialize",
-        deserialize = "[u8; N]: serde::Deserialize<'de>"
-    )
-)]
-pub struct TimDmaRequests<const N: usize>([u8; N]);
+#[serde(bound(
+    serialize = "[u8; N]: serde::Serialize",
+    deserialize = "[u8; N]: serde::Deserialize<'de>"
+))]
+pub struct TimDmaRequests<const N: usize>([u8; N], Option<Box<Links>>);
+
+#[derive(Default, Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct Links {
+    routes: [Option<(usize, bool)>; 16],
+    pending: [u8; 16],
+    prime: Option<usize>,
+}
 
 impl<const N: usize> Default for TimDmaRequests<N> {
     fn default() -> Self {
-        Self([0; N])
+        Self([0; N], None)
     }
 }
 
 impl<const N: usize> TimDmaRequests<N> {
+    /// Whether a timer consumes another timer's output.
+    pub fn linked(&self) -> bool {
+        self.1.is_some()
+    }
+
+    /// Include internal signals even when neither DMA nor interrupts are enabled.
+    pub fn next_event<I: TimInstance>(&self, i: usize, t: &Tim<I>) -> Option<Tick> {
+        let due = t.next_event_with_dma();
+        let Some(links) = &self.1 else { return due };
+        links
+            .routes
+            .iter()
+            .flatten()
+            .filter(|(m, _)| *m == i)
+            .filter_map(|(_, cc)| t.trigger_deadline(cc.then_some(0)))
+            .chain(due)
+            .min()
+    }
+
+    fn publish(&mut self, i: usize, e: super::trgo::Edges) {
+        if let Some(links) = self.1.as_mut() {
+            for (route, pending) in links.routes.iter().zip(&mut links.pending) {
+                if let Some((m, cc)) = route
+                    && *m == i
+                {
+                    *pending |= if *cc { e.cc(0) } else { e.trgo() } as u8;
+                }
+            }
+        }
+    }
+
+    /// Resolve cascades at one scheduler tick, including synchronized masters.
+    pub fn propagate<I: TimInstance>(&mut self, timers: &mut [Tim<I>], now: Tick) -> bool {
+        if !self.linked() {
+            return false;
+        }
+        let mut changed = false;
+        if let Some(i) = self.1.as_mut().unwrap().prime.take()
+            && let Some((m, cc)) = timers[i].itr()
+        {
+            timers[m].sync(now);
+            let level = timers[m].trigger_levels() & (1 << usize::from(cc)) != 0;
+            timers[i].bridge.get_or_insert_with(Default::default).gate = level;
+        }
+        for _ in 0..N {
+            let mut any = false;
+            for (i, t) in timers.iter_mut().enumerate() {
+                let links = self.1.as_mut().unwrap();
+                let edge = std::mem::take(&mut links.pending[i]);
+                if edge == 0 {
+                    continue;
+                }
+                any = true;
+                changed = true;
+                self.sync(i, t, now);
+                let before = t.trigger_levels();
+                let saved = t.get(SR);
+                t.set(SR, saved & !127);
+                let mut reset = false;
+                for (bit, active) in [(1, true), (2, false)] {
+                    if edge & bit != 0 {
+                        t.bridge.get_or_insert_with(Default::default).gate = active;
+                        reset |= t.trigger(active);
+                    }
+                }
+                let flags = t.get(SR) & 127;
+                t.set(SR, saved | t.get(SR));
+                self.latch(i, t.dma_pulses(flags));
+                self.publish(i, t.edges(before, flags, reset));
+            }
+            if !any {
+                break;
+            }
+        }
+        changed
+    }
+
     /// Preserve lazy synchronization when no request is enabled.
     pub fn sync<I: TimInstance>(&mut self, i: usize, t: &mut Tim<I>, now: Tick) -> bool {
+        if self.linked() {
+            return self.sync_edges(i, t, now).0;
+        }
         if t.dma_requests() == 0 {
             return t.sync(now);
         }
@@ -108,6 +192,7 @@ impl<const N: usize> TimDmaRequests<N> {
         now: Tick,
     ) -> (bool, super::trgo::Edges) {
         let (flags, edges) = t.sync_edges(now);
+        self.publish(i, edges);
         self.latch(i, t.dma_pulses(flags));
         (flags != 0, edges)
     }
@@ -122,7 +207,28 @@ impl<const N: usize> TimDmaRequests<N> {
         lanes: u32,
         now: Tick,
     ) -> Option<&'static str> {
+        let before = self.linked().then(|| t.trigger_levels());
         let reason = t.write(offset, value, lanes, now);
+        if let Some(levels) = before {
+            self.publish(i, t.write_edges(levels, offset, value & lanes));
+        }
+        if offset == SMCR && (self.linked() || t.itr().is_some()) {
+            let links = self.1.get_or_insert_with(Default::default);
+            links.pending[i] = 0;
+            let mut parent = t.itr();
+            for _ in 0..N {
+                let Some((m, _)) = parent else { break };
+                if m == i || m >= N {
+                    return Some("unsupported: cyclic TIM trigger route");
+                }
+                parent = links.routes[m];
+            }
+            links.routes[i] = t.itr();
+            links.prime = t.itr().map(|_| i);
+            if links.routes.iter().all(Option::is_none) {
+                self.1 = None
+            }
+        }
         if offset == EGR && t.dma_requests() != 0 {
             self.latch(i, t.egr_dma_pulses(value & lanes));
         }
@@ -138,6 +244,7 @@ impl<const N: usize> TimDmaRequests<N> {
         level: bool,
         now: Tick,
     ) -> u8 {
+        let before = self.linked().then(|| t.trigger_levels());
         let saved = t.get(SR);
         let transient = CONTROL | UPDATE | (u32::from(t.compare_mask) << 1);
         t.set(SR, saved & !transient);
@@ -145,6 +252,9 @@ impl<const N: usize> TimDmaRequests<N> {
         let flags = (t.get(SR) & transient) | (u32::from(captured) << 1);
         t.set(SR, t.get(SR) | saved);
         self.latch(i, t.dma_pulses(flags));
+        if let Some(levels) = before {
+            self.publish(i, t.edges(levels, flags, false));
+        }
         captured
     }
 
@@ -159,6 +269,12 @@ impl<const N: usize> TimDmaRequests<N> {
 
     /// A pulse may outlive its DIER enable, but must identify an implemented source.
     pub fn valid_for<I: TimInstance>(&self, ids: [I; N]) -> bool {
+        if let Some(links) = &self.1
+            && (links.prime.is_some_and(|i| i >= N)
+                || links.routes.iter().flatten().any(|(m, _)| *m >= N))
+        {
+            return false;
+        }
         self.0.iter().zip(ids).all(|(&r, id)| {
             r == 0
                 || (id.dma_supported()
@@ -186,6 +302,10 @@ impl<const N: usize> TimDmaRequests<N> {
     /// Discard pulses on peripheral reset.
     pub fn reset(&mut self, i: usize) {
         self.0[i] = 0;
+        if let Some(l) = self.1.as_mut() {
+            l.routes[i] = None;
+            l.pending[i] = 0;
+        }
     }
 
     /// Expire all pulses after DMA service.

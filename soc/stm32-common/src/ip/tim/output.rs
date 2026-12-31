@@ -8,6 +8,7 @@ pub(super) struct Bridge {
     pub(super) written: bool,
     modes: [u32; 4],
     enables: u32,
+    pub(super) gate: bool,
     pub(super) triggered: bool,
     pub(super) aux: [bool; 3],
     pub(super) etr_phase: u8,

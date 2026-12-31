@@ -952,8 +952,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             let trigger = self
                 .adc_timer(index)
                 .and_then(|ch| self.tim[index].trigger_deadline(ch));
-            let irq = self.tim[index]
-                .next_event_with_dma()
+            let irq = self
+                .timer_requests
+                .next_event(index, &self.tim[index])
                 .into_iter()
                 .chain(trigger)
                 .min();
@@ -1065,6 +1066,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                         due_mask |= 1 << index;
                         self.invalidate_tim_deadline(index);
                     }
+                }
+                if self.timer_requests.propagate(&mut self.tim, due) {
+                    self.invalidate_all_tim_deadlines();
+                    due_mask = u8::MAX;
                 }
                 timer_serviced = true;
             }
@@ -2480,6 +2485,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                         | crate::tim::reg::CCMR2
                 ) {
                     self.rebuild_capture_routes(self.timer_routes);
+                }
+                if self.timer_requests.propagate(&mut self.tim, self.now) || offset & !3 == 8 {
+                    self.invalidate_all_tim_deadlines();
                 }
                 if matches!(offset & !3, 8 | 68) {
                     self.timer_aux();

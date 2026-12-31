@@ -73,6 +73,35 @@ impl TimId {
 }
 
 impl TimInstance for TimId {
+    fn itr(self, ts: usize) -> Option<(usize, bool)> {
+        let row = match self {
+            Self::One => [
+                None,
+                Some((Self::Two as usize, false)),
+                Some((Self::Three as usize, false)),
+                Some((Self::Four as usize, false)),
+            ],
+            Self::Two => [
+                Some((Self::One as usize, false)),
+                None,
+                Some((Self::Three as usize, false)),
+                Some((Self::Four as usize, false)),
+            ],
+            Self::Three => [
+                Some((Self::One as usize, false)),
+                Some((Self::Two as usize, false)),
+                None,
+                Some((Self::Four as usize, false)),
+            ],
+            Self::Four => [
+                Some((Self::One as usize, false)),
+                Some((Self::Two as usize, false)),
+                Some((Self::Three as usize, false)),
+                None,
+            ],
+        };
+        row[ts]
+    }
     fn reversed_encoder_modes(self) -> bool {
         true
     }

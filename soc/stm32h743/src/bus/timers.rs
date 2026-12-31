@@ -216,6 +216,14 @@ impl Stm32h743Bus {
                 self.timer_events.invalidate(1 << i);
             }
         }
+        if self.timer_requests.propagate(&mut self.tim, now) {
+            self.timer_events.invalidate_all();
+            self.lines_dirty = true;
+            self.deadline.set(None);
+            for id in TimId::ALL {
+                self.timer_lines_dirty |= id.irq_mask();
+            }
+        }
         if self.adc.watched != 0 {
             self.adc_changed();
         }
@@ -369,6 +377,14 @@ impl Stm32h743Bus {
             return Err(reason.trim_start_matches("unsupported: "));
         }
 
+        if self.timer_requests.propagate(&mut self.tim, self.now) || offset == 8 {
+            self.timer_events.invalidate_all();
+            self.lines_dirty = true;
+            self.deadline.set(None);
+            for id in TimId::ALL {
+                self.timer_lines_dirty |= id.irq_mask();
+            }
+        }
         if matches!(offset, 8 | 68) {
             self.timer_aux();
         }

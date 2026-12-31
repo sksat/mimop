@@ -50,7 +50,7 @@ impl Stm32l476Bus {
             }
             let t = self.tim(id);
             let route = &self.timer_cache.outputs[id.index()];
-            let due = t.next_event_with_dma();
+            let due = self.timer_requests.next_event(i, t);
             let output = if route.contains(&true) {
                 t.output_deadline(route)
             } else {
@@ -84,6 +84,12 @@ impl Stm32l476Bus {
                 self.timer_cache.events.invalidate(1 << i);
             }
             if changed && t.peek(DIER) & 0xff != 0 {
+                self.dirty.tim.insert(id);
+            }
+        }
+        if self.timer_requests.propagate(&mut self.tim, self.now) {
+            self.timer_cache.events.invalidate_all();
+            for id in TimId::ALL {
                 self.dirty.tim.insert(id);
             }
         }
@@ -173,6 +179,12 @@ impl Stm32l476Bus {
         if let Some(before) = before {
             self.adc
                 .timer_edges(i, t.write_edges(before, off, v & lanes), self.now);
+        }
+        if self.timer_requests.propagate(&mut self.tim, self.now) || off == 8 {
+            self.timer_cache.events.invalidate_all();
+            for id in TimId::ALL {
+                self.dirty.tim.insert(id);
+            }
         }
         if matches!(off, CCMR1 | CCMR2 | CCER | SMCR) {
             self.rebuild_timer_inputs();

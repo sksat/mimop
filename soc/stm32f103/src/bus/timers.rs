@@ -73,7 +73,7 @@ impl Stm32f103Bus {
             } else {
                 None
             };
-            earliest(timer.next_event_with_dma(), output)
+            earliest(self.timer_requests.next_event(i, timer), output)
         });
         let auto = self.tim[0]
             .auto_enable_deadline()
@@ -182,6 +182,13 @@ impl Stm32f103Bus {
         for i in 0..self.tim.len() {
             if self.tim[i].counting() || self.tim[i].filter_deadline().is_some() {
                 self.sync_timer(i);
+            }
+        }
+        if self.timer_requests.propagate(&mut self.tim, self.now) {
+            self.invalidate_timers();
+            self.events_dirty.set(true);
+            for i in 0..self.tim.len() {
+                self.mark_timer_lines(i);
             }
         }
         if !self.timer_outputs.iter().any(|r| r.contains(&true)) {

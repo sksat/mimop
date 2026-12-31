@@ -117,6 +117,10 @@ impl TimCapabilities {
 pub trait TimInstance:
     Copy + Eq + core::fmt::Debug + serde::Serialize + serde::de::DeserializeOwned
 {
+    /// Master index and whether ITR selects OC1 instead of TRGO.
+    fn itr(self, _ts: usize) -> Option<(usize, bool)> {
+        None
+    }
     /// Static capability table of this instance.
     fn capabilities(self) -> TimCapabilities;
     /// Only integrations that consume request pulses may enable UDE/CCxDE.
@@ -770,11 +774,11 @@ impl<I: TimInstance> Tim<I> {
             );
         }
         let sm = self.get(reg::SMCR);
-        if self.sms() >= 4 && !matches!(sm >> 4 & 7, 4..=7) || self.sms() > 8 {
+        if self.sms() >= 4 && sm & 0x70 < 0x40 && self.itr().is_none() || self.sms() > 8 {
             return Some("unsupported: TIM slave mode trigger source");
         }
-        if sm & 128 != 0 {
-            return Some("unsupported: TIM master/slave synchronization");
+        if offset == reg::SMCR && value & lanes & 0x300000 != 0 {
+            return Some("unsupported: TIM extended trigger selection");
         }
         if (1..=3).contains(&self.sms()) && self.mask(reg::CR1) & 16 == 0 {
             return Some("unsupported: TIM encoder on upcounter");

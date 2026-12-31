@@ -805,7 +805,7 @@ impl Stm32g071Bus {
         if due.is_none_or(|due| due > now) {
             return;
         }
-        if self.adc.trigger().is_some() {
+        if self.timer_requests.linked() || self.adc.trigger().is_some() {
             let mut next = due;
             while let Some(t) = next.filter(|t| *t <= now) {
                 self.tick = t;
@@ -827,7 +827,7 @@ impl Stm32g071Bus {
             && let Some((i, _)) = src.timer()
         {
             self.invalidate_timer(i);
-            let (_, edges) = self.tim[i].sync_edges(now);
+            let (_, edges) = self.timer_requests.sync_edges(i, &mut self.tim[i], now);
             self.adc_edge(src.edges(i, edges));
         }
         for i in 0..self.tim.len() {
@@ -836,6 +836,9 @@ impl Stm32g071Bus {
             {
                 self.invalidate_timer(i);
             }
+        }
+        if self.timer_requests.propagate(&mut self.tim, now) {
+            self.invalidate_event_cache();
         }
         // A frame ending on a PWM edge belongs to the old selection.
         self.serial.sync(now);
@@ -1108,7 +1111,7 @@ impl Stm32g071Bus {
                 return None;
             }
             mimop_stm32_common::boundary::earliest(
-                t.next_event_with_dma(),
+                self.timer_requests.next_event(i, t),
                 t.output_deadline(&[true; 4]),
             )
         });
@@ -1867,6 +1870,9 @@ impl Stm32g071Bus {
                             self.tick,
                         ) {
                             self.attention.set_unsupported(reason.into());
+                        }
+                        if self.timer_requests.propagate(&mut self.tim, self.tick) || off == 8 {
+                            self.invalidate_event_cache();
                         }
                         if matches!(off, 8 | 68) {
                             self.timer_aux();

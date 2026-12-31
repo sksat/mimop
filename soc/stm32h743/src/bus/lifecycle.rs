@@ -149,7 +149,7 @@ impl Stm32h743Bus {
             } else {
                 None
             };
-            mimop_stm32_common::boundary::earliest(t.next_event_with_dma(), output)
+            mimop_stm32_common::boundary::earliest(self.timer_requests.next_event(i, t), output)
         });
         self.usart_events
             .next()

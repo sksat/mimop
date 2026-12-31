@@ -202,6 +202,36 @@ impl TimId {
     }
 }
 impl TimInstance for TimId {
+    fn itr(self, ts: usize) -> Option<(usize, bool)> {
+        let row = match self {
+            Self::One => [
+                Some((Self::Fifteen as usize, false)),
+                Some((Self::Two as usize, false)),
+                Some((Self::Three as usize, false)),
+                Some((Self::Seventeen as usize, true)),
+            ],
+            Self::Two => [
+                Some((Self::One as usize, false)),
+                Some((Self::Fifteen as usize, false)),
+                Some((Self::Three as usize, false)),
+                Some((Self::Fourteen as usize, true)),
+            ],
+            Self::Three => [
+                Some((Self::One as usize, false)),
+                Some((Self::Two as usize, false)),
+                Some((Self::Fifteen as usize, false)),
+                Some((Self::Fourteen as usize, true)),
+            ],
+            Self::Fifteen => [
+                Some((Self::Two as usize, false)),
+                Some((Self::Three as usize, false)),
+                Some((Self::Sixteen as usize, true)),
+                Some((Self::Seventeen as usize, true)),
+            ],
+            _ => return None,
+        };
+        row[ts]
+    }
     fn dma_supported(self) -> bool {
         !matches!(self, Self::Fourteen)
     }

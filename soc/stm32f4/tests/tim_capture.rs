@@ -162,7 +162,7 @@ fn unsupported_input_features_have_specific_reasons() {
     assert!(t.write(tim::OR, 1, !0, Tick(0)).unwrap().contains("remap"));
     let mut t = Tim::new(TimId::Two);
     assert!(
-        t.write(tim::SMCR, 4, !0, Tick(0))
+        t.write(tim::SMCR, 0x14, !0, Tick(0))
             .unwrap()
             .contains("slave")
     );
@@ -388,4 +388,46 @@ fn input_filter_rejects_short_pulses_and_schedules_qualified_capture() {
     t.sample_input(0, true, Tick(56));
     assert_eq!(t.read(tim::SR, Tick(103)) & 2, 0);
     assert_eq!(t.read(tim::CCR1, Tick(104)), 52);
+}
+
+// RM0383 §§12–13, timer synchronization and TIMx internal trigger connection.
+#[test]
+fn itr_chain_clocks_from_update_without_interrupts() {
+    let mut b = Stm32f411Bus::new(None);
+    b.write32(&(), m::RCC_BASE + 0x40, 7).unwrap();
+    for (base, arr, smcr) in [
+        (m::TIM4_BASE, 99, 0x27),
+        (m::TIM3_BASE, 2, 0x97),
+        (m::TIM2_BASE, 3, 0),
+    ] {
+        for (off, val) in [
+            (tim::ARR, arr),
+            (tim::CR2, 32),
+            (tim::SMCR, smcr),
+            (tim::CR1, 1),
+        ] {
+            b.write32(&(), base + off, val).unwrap();
+        }
+    }
+    assert_eq!(b.take_unsupported(), None);
+    b.set_now(Tick(41));
+    assert_eq!(b.read32(&(), m::TIM3_BASE + tim::CNT).unwrap(), 1);
+    assert_eq!(b.read32(&(), m::TIM4_BASE + tim::CNT).unwrap(), 3);
+}
+
+// RM0383 §13, gated mode samples the level of TRGI.
+#[test]
+fn itr_gate_starts_with_an_already_enabled_master() {
+    let mut b = Stm32f411Bus::new(None);
+    b.write32(&(), m::RCC_BASE + 0x40, 3).unwrap();
+    write(&mut b, tim::CR2, 16);
+    write(&mut b, tim::CR1, 1);
+    b.set_now(Tick(17));
+    b.write32(&(),m::TIM3_BASE+tim::ARR,99).unwrap();
+    b.write32(&(), m::TIM3_BASE + tim::SMCR, 0x15).unwrap();
+    b.write32(&(), m::TIM3_BASE + tim::CR1, 1).unwrap();
+    b.set_now(Tick(23));
+    write(&mut b, tim::CR1, 0);
+    b.set_now(Tick(28));
+    assert_eq!(b.read32(&(), m::TIM3_BASE + tim::CNT).unwrap(), 6);
 }

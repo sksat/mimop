@@ -1499,6 +1499,13 @@ impl Stm32f103Bus {
                 if let Some(levels) = levels {
                     self.timer_edges(i, self.tim[i].write_edges(levels, o & !3, value & lanes));
                 }
+                if self.timer_requests.propagate(&mut self.tim, self.now) || o & !3 == 8 {
+                    self.invalidate_timers();
+                    self.events_dirty.set(true);
+                    for i in 0..self.tim.len() {
+                        self.mark_timer_lines(i);
+                    }
+                }
                 if matches!(o & !3, tim_reg::SMCR | tim_reg::BDTR) {
                     self.timer_aux();
                 }
