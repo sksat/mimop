@@ -45,6 +45,9 @@ impl Default for Pwr {
     }
 }
 impl Pwr {
+    pub(crate) fn standby_flags(&mut self, old: &Self) {
+        *self.word(SR1) = old.read(SR1) | 256;
+    }
     fn word(&mut self, off: u32) -> &mut u32 {
         &mut self.regs[off as usize / 4]
     }
@@ -88,7 +91,7 @@ impl Pwr {
     pub(crate) fn valid(&self, now: Tick) -> bool {
         self.regs.iter().enumerate().all(|(i, v)| {
             let mask = if i as u32 * 4 == SR1 {
-                WUF
+                WUF | 256
             } else if i as u32 * 4 == SR2 {
                 VOSF | REGLPF
             } else {
@@ -102,7 +105,7 @@ impl Pwr {
     }
     pub(crate) fn write(&mut self, off: u32, v: u32, lanes: u32, now: Tick) {
         if off == SCR {
-            *self.word(SR1) &= !(v & lanes & WUF);
+            *self.word(SR1) &= !(v & lanes & (WUF | 256));
             return;
         }
         let mask = Self::mask(off);

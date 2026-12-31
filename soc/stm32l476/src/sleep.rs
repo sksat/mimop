@@ -8,6 +8,7 @@ pub enum StopMode {
     Stop1,
     Stop2,
     Standby,
+    Shutdown,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PowerState {
@@ -16,6 +17,23 @@ pub enum PowerState {
     Stop { mode: StopMode },
 }
 impl PowerState {
+    pub fn shutdown(self) -> bool {
+        matches!(
+            self,
+            Self::Stop {
+                mode: StopMode::Shutdown
+            }
+        )
+    }
+    pub fn resets(self) -> bool {
+        self.shutdown()
+            || matches!(
+                self,
+                Self::Stop {
+                    mode: StopMode::Standby
+                }
+            )
+    }
     pub fn stopped(self) -> bool {
         matches!(self, Self::Stop { .. })
     }

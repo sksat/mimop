@@ -181,6 +181,9 @@ impl Rcc {
         let csr = &mut self.regs[reg::CSR as usize / 4];
         *csr = (*csr & !FLAGS) | (old.read(reg::CSR) & FLAGS) | cause.csr();
     }
+    pub(crate) fn power_on_flags(&mut self) {
+        *self.word(reg::CSR) |= 3 << 26;
+    }
     pub(crate) fn force_lsi(&mut self) {
         const LSION_LSIRDY: u32 = 3;
         self.regs[reg::CSR as usize / 4] |= LSION_LSIRDY;

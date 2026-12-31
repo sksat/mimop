@@ -230,9 +230,23 @@ impl Stm32l476Bus {
         bus.adc.inputs = self.adc.inputs;
         bus.inherit_usb(self);
         bus.rcc.inherit(&self.rcc, cause);
+        if self.power.shutdown() {
+            bus.rcc.power_on_flags();
+        }
         std::mem::swap(&mut bus.dbg, &mut self.dbg);
         bus.flash = std::mem::take(&mut self.flash);
         bus.sram = std::mem::take(&mut self.sram);
+        if self.power.resets() {
+            bus.sram[..m::SRAM1_SIZE as usize].fill(0);
+            if self.power.shutdown()
+                || self.pwr.read(crate::pwr::reg::CR3) & crate::pwr::bit::RRS == 0
+            {
+                bus.sram[m::SRAM1_SIZE as usize..].fill(0);
+            }
+            if !self.power.shutdown() {
+                bus.pwr.standby_flags(&self.pwr);
+            }
+        }
         bus.links.inherit_ports(&mut self.links);
         bus.refresh_links();
         bus.pin_tx = std::mem::take(&mut self.pin_tx);
@@ -539,7 +553,7 @@ impl Stm32l476Bus {
             } else {
                 IWDG_STOP
             };
-            freeze_i |= self.watchdog_options & bit == 0;
+            freeze_i |= self.power.shutdown() || self.watchdog_options & bit == 0;
         }
 
         let pclk = if !freeze_w && self.wwdg_enabled() {

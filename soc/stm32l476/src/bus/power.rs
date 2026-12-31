@@ -9,10 +9,17 @@ use crate::{
 };
 
 impl Stm32l476Bus {
+    pub(crate) fn reset_wake(&self) -> bool {
+        self.pwr.read(crate::pwr::reg::SR1) & WUF != 0
+            || (self.pwr.read(crate::pwr::reg::CR3) & EIWUL != 0 && self.rtc_lines() != 0)
+    }
     pub(crate) fn enter_sleep(&mut self, deep: bool) -> Result<(), &'static str> {
         if !deep {
             self.power = PowerState::Sleep;
             return Ok(());
+        }
+        if self.programmer.deadline().is_some() {
+            return Err("STM32L476 SLEEPDEEP during FLASH_SR.BSY");
         }
         let cr = self.pwr.read(CR1);
         let rtc_enabled = self.rcc.read(BDCR) & (1 << 15) != 0;
@@ -21,12 +28,9 @@ impl Stm32l476Bus {
             1 => StopMode::Stop1,
             2 if cr & LPR != 0 => return Err("unsupported STM32L476 Stop2 while LPR is set"),
             2 => StopMode::Stop2,
-            3 if rtc_enabled => {
-                return Err("unsupported STM32L476 Standby with RTC enabled");
-            }
-            3 if self.iwdg.running => StopMode::Standby,
-            3 => return Err("unsupported STM32L476 low-power mode Standby"),
-            _ => return Err("unsupported STM32L476 low-power mode Shutdown"),
+            3 => StopMode::Standby,
+            4 => StopMode::Shutdown,
+            _ => return Err("STM32L476 SLEEPDEEP reserved PWR_CR1.LPMS"),
         };
         self.sync(self.now);
         if rtc_enabled {
@@ -65,7 +69,7 @@ impl Stm32l476Bus {
         let PowerState::Stop { mode } = self.power else {
             return false;
         };
-        if mode == StopMode::Standby {
+        if self.power.resets() {
             return false;
         }
         let (en, b) = id.gate();

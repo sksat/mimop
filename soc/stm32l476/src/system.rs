@@ -515,6 +515,16 @@ impl Stm32l476System {
         // Tails consume deadlines through the current tick. A masked pending
         // exception still needs arbitration after a register-only CPSIE.
         self.bus.set_now(self.tick);
+        if self.bus.power.resets() {
+            if let Some(cause) =
+                mimop_stm32_common::power::reset(self.bus.iwdg.expired, self.bus.reset_wake())
+            {
+                if let Err(e) = self.system_reset(cause) {
+                    self.halt = Some(e);
+                }
+            }
+            return;
+        }
         if self.scs.systick_deadline() <= self.tick.0 {
             self.scs.consume_systick(self.tick.0);
         }

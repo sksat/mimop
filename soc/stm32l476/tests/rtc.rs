@@ -4,7 +4,7 @@ use mimop_stm32l476::{memory_map::*, system::Stm32l476System};
 
 #[test]
 fn wake_from_stop_on_the_last_lse_cycle() {
-    for mode in 0..=2 {
+    for mode in 0..=4 {
         let mut s = common::program(&[0xbf30, 0x2001, 0xe7fe]);
         s.cpu_mut().primask = true;
         for (a, v) in [
@@ -35,6 +35,15 @@ fn wake_from_stop_on_the_last_lse_cycle() {
             assert!(b.step_one());
         }
         for m in [&mut s, &mut b] {
+            if mode >= 3 {
+                m.cpu_write32(RCC_BASE + 0x58, 1 << 28 | 1024).unwrap();
+                assert_eq!(m.cpu_read32(RTC_BASE + 0xcc), Ok(42));
+                assert_eq!(
+                    m.cpu_read32(PWR_BASE + 16).unwrap() & 256,
+                    if mode == 3 { 256 } else { 0 }
+                );
+                continue;
+            }
             assert_eq!(m.cpu().r[0], 1);
             assert_eq!(m.cpu_read32(EXTI_BASE + 20), Ok(1 << 20));
             assert_eq!(m.cpu_read32(0xe000e200).unwrap() & 8, 8);
@@ -76,5 +85,5 @@ fn watchdog_does_not_turn_standby_into_rtc_stop() {
         s.cpu_write32(a, v).unwrap();
     }
     s.run_until(Tick(10));
-    assert!(s.halt_reason().unwrap().contains("Standby with RTC"));
+    assert!(s.is_sleeping());
 }

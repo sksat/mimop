@@ -95,7 +95,7 @@ fn pending_wfi_and_event_register_skip_stop() {
 }
 #[test]
 fn unsupported_modes() {
-    for (mode, label) in [(3, "Standby"), (4, "Shutdown"), (2, "LPR")] {
+    for (mode, label) in [(5, "LPMS"), (7, "LPMS"), (2, "LPR")] {
         let mut s = deep(0xbf30, mode);
         if mode == 2 {
             s.cpu_write32(RCC_BASE, 0x59).unwrap();
@@ -435,4 +435,29 @@ fn option_byte_freezes_independent_watchdog_in_stop() {
     }
     s.run_until(Tick(50000));
     assert_eq!(s.cpu_read32(RCC_BASE + 0x94).unwrap() & (1 << 29), 0);
+}
+
+#[test]
+fn reset_on_wkup2() {
+    for mode in [3, 4] {
+        let mut s = deep(0xbf30, mode);
+        s.cpu_write32(PWR_BASE + 8, 2).unwrap();
+        s.cpu_write32(PWR_BASE + 12, 2).unwrap();
+        s.cpu_write32(SRAM_BASE, 42).unwrap();
+        s.run_until(Tick(1_000_000_000));
+        assert!(s.is_sleeping());
+        let mut replay = s.fork().unwrap();
+        for m in [&mut s, &mut replay] {
+            edge(m);
+            assert!(m.step_one(), "{:?}", m.halt_reason());
+            assert_eq!(m.cpu_read32(SRAM_BASE), Ok(0));
+            m.cpu_write32(RCC_BASE + 0x58, 1 << 28).unwrap();
+            assert_eq!(
+                m.cpu_read32(PWR_BASE + 16),
+                Ok(if mode == 3 { 258 } else { 0 })
+            );
+            m.cpu_write32(PWR_BASE + 24, 258).unwrap();
+            assert_eq!(m.cpu_read32(PWR_BASE + 16), Ok(0));
+        }
+    }
 }

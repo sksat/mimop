@@ -66,5 +66,5 @@ and discontinuous conversions halt on use.
 
 UART4/5 and other unimplemented device blocks halt
 in strict mode. Lenient MMIO supplies SVD reset values and records access
-warnings. Flash programming, SAI and CLK48 consumers, memory remapping and
-Standby/Shutdown are outside this stage.
+warnings. Flash programming, SAI and CLK48 consumers and memory remapping
+are outside this stage.

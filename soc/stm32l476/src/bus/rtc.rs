@@ -8,7 +8,7 @@ impl Stm32l476Bus {
 
         let (hz, divisor) = match bd & 0x18300 {
             0x8100 if bd & 2 != 0 => (32768, 1),
-            0x8200 if self.rcc.read(CSR) & 2 != 0 => (32000, 1),
+            0x8200 if !self.power.shutdown() && self.rcc.read(CSR) & 2 != 0 => (32000, 1),
             0x8300 if !self.power.stopped() && self.rcc.read(CR) & (1 << 17) != 0 => {
                 (self.rcc.hse_hz.unwrap_or(0), 32)
             }
