@@ -1,4 +1,5 @@
 //! Full-speed device bus. Absolute virtual times count 12 MHz bit periods.
+pub mod link;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

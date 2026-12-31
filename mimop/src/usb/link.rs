@@ -1,6 +1,6 @@
 //! Full-speed host timing. Only the next scheduled exchange enters the SoC event minimum.
-use mimop::components::usb_host::Host;
-use mimop::{
+use crate::components::usb_host::Host;
+use crate::{
     time::Tick,
     usb::{Status, UsbDevicePort},
 };
@@ -114,10 +114,10 @@ mod tests {
 
     #[test]
     fn a_core_reset_keeps_the_timebase_of_the_inherited_host() {
-        let mut old = Link::new(crate::ip::usb_fs::Device::default(), true);
+        let mut old = Link::new(crate::components::usb_host::tests::Script::new(1), true);
         old.time.set_hz(0, 16_000_000);
         old.time.set_hz(16_000, 96_000_000);
-        let mut new = Link::new(crate::ip::usb_fs::Device::default(), true);
+        let mut new = Link::new(crate::components::usb_host::tests::Script::new(1), true);
         new.inherit(&mut old);
         assert_eq!(new.time.bit(16_000), 12_000);
         assert_eq!(new.time.tick(24_000), 16_000 + 96_000);

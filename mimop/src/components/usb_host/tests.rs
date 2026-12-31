@@ -76,7 +76,7 @@ fn config(n: u8) -> Vec<u8> {
     c
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Script {
+pub(crate) struct Script {
     config: Vec<u8>,
     plugged: bool,
     stall: bool,
@@ -91,7 +91,7 @@ struct Script {
     zlp: bool,
 }
 impl Script {
-    fn new(n: u8) -> Self {
+    pub(crate) fn new(n: u8) -> Self {
         Self {
             config: config(n),
             plugged: true,

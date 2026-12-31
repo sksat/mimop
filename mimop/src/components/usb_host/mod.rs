@@ -17,7 +17,7 @@ use descriptor::Cdc;
 mod control;
 use control::*;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 // 100 ms attach debounce, 10 ms reset, 10 ms recovery. SOF starts
 // after reset. Address recovery occupies two whole frames.

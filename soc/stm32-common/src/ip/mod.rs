@@ -33,7 +33,7 @@ pub mod tim;
 pub mod usart;
 pub mod usart_v2;
 pub mod usb_fs;
-pub mod usb_link;
+pub use mimop::usb::link as usb_link;
 pub mod wwdg;
 
 /// SoC integration: merge byte lanes with writable bits; callers supply the register's writable mask.
