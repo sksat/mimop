@@ -1,4 +1,4 @@
-# Used by `cargo test --workspace --config` in ci.yml: these crates run nearly
+# Used by the `rust-test` jobs in ci.yml: these crates run nearly
 # all the emulated instructions, and optimising them costs less than it saves.
 # Assertions and overflow checks stay on.
 [profile.dev.package."*"]

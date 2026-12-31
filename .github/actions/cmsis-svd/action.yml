@@ -1,0 +1,17 @@
+name: Fetch the STM32 SVD files
+description: >-
+  The archive checks out to about 760 MB for every STM32 family. Clippy and the tests read only the files of the
+  emulated MCUs.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        p=third_party/cmsis-svd-stm32
+        sha=$(git rev-parse "HEAD:$p")
+        url=$(git config -f .gitmodules "submodule.$p.url")
+        git -C "$p" init -q
+        git -C "$p" remote add origin "$url"
+        git -C "$p" sparse-checkout set --no-cone /stm32f4/STM32F411.svd /stm32f4/STM32F446.svd /stm32f1/STM32F103.svd /stm32g0/STM32G071.svd /stm32l4/STM32L476.svd /stm32h7/STM32H743.svd /stm32h7/STM32H753.svd /LICENSE.md /README.md
+        git -C "$p" fetch -q --depth 1 --filter=blob:none origin "$sha"
+        git -C "$p" checkout -q FETCH_HEAD

@@ -12,8 +12,8 @@ env:
 # Runner image pin: every job below says `ubuntu-24.04`, not `ubuntu-latest`.
 # `ubuntu-latest` is a moving label — GitHub repoints it at the next LTS image
 # (24.04 -> 26.04 -> ...) on their own schedule, and that swap changes the whole
-# toolchain underneath this workflow at once: the apt packages the `rust` job
-# installs (binutils-arm-none-eabi, gcc-arm-none-eabi,
+# toolchain underneath this workflow at once: the apt packages the `rust-test` jobs
+# install (binutils-arm-none-eabi, gcc-arm-none-eabi,
 # libstdc++-arm-none-eabi-newlib, gdb-multiarch, binutils-avr, clang, lld,
 # lldb, clang-20, lld-20) feed the firmware ELF builds and the
 # gdb/lldb-backed tests, and the
@@ -26,12 +26,55 @@ env:
 # label before that; Dependabot does NOT track runner images (it only reads
 # `uses:`), so this bump is manual. When bumping, re-verify the apt package names
 # above, the `valgrind` apt package in `icount-gate`, and the `python-version`
-# pin in the `rust` job still resolve. Regenerate perf/icount-baseline.toml
+# pin in the `rust-test` jobs still resolve. Regenerate perf/icount-baseline.toml
 # with the new image in the same PR.
 jobs:
-  rust:
-    name: Rust (fmt, clippy, test)
+  rust-lint:
+    name: Rust lint (fmt, clippy, rustdoc)
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Read rust-toolchain.toml
+        id: rust-toolchain
+        run: |
+          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2.9.3
+      # Some tests include them, so clippy needs them to compile.
+      - uses: ./.github/actions/cmsis-svd
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::too_many_arguments
+      # Every crate is documented; the only carve-out is the `allow` on the
+      # RP2040 / RP2350 `mod cpu` declarations (doc fixes deferred until the
+      # CPU modules move into the shared Cortex-M crate).
+      - name: rustdoc (deny warnings)
+        run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  # Each part compiles and tests its own packages. The last one takes whatever
+  # the others leave, so a new crate is always tested.
+  rust-test:
+    name: Rust tests (${{ matrix.part }})
+    runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: RP2040 and RP2350
+            key: rp
+            packages: -p 'mimop-rp*' -p 'mimop-pico*' -p 'mimop-xiao-rp*'
+          - part: STM32
+            key: stm32
+            packages: -p 'mimop-stm32*' -p 'mimop-nucleo-*' -p mimop-blue-pill
+          - part: CLI, CPUs and other MCUs
+            key: other
+            packages: --workspace --exclude 'mimop-rp*' --exclude 'mimop-pico*' --exclude 'mimop-xiao-rp*' --exclude 'mimop-stm32*' --exclude 'mimop-nucleo-*' --exclude mimop-blue-pill
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/free-disk
@@ -42,18 +85,7 @@ jobs:
           git submodule update --init third_party/ch32-hal third_party/nrf-hal third_party/rp-hal third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal third_party/cmsis-device-h7 third_party/cmsis-6
           git submodule update --init --recursive cpu/riscv/tests/riscv-tests
       - uses: ./.github/actions/cube-h7
-      # The SVD archive checks out to ~760 MB for every STM32 family;
-      # the tests read only the F411, F446, F103, G071, L476, H743 and H753 files.
-      - name: Fetch cmsis-svd-stm32 (sparse)
-        run: |
-          p=third_party/cmsis-svd-stm32
-          sha=$(git rev-parse "HEAD:$p")
-          url=$(git config -f .gitmodules "submodule.$p.url")
-          git -C "$p" init -q
-          git -C "$p" remote add origin "$url"
-          git -C "$p" sparse-checkout set --no-cone /stm32f4/STM32F411.svd /stm32f4/STM32F446.svd /stm32f1/STM32F103.svd /stm32g0/STM32G071.svd /stm32l4/STM32L476.svd /stm32h7/STM32H743.svd /stm32h7/STM32H753.svd /LICENSE.md /README.md
-          git -C "$p" fetch -q --depth 1 --filter=blob:none origin "$sha"
-          git -C "$p" checkout -q FETCH_HEAD
+      - uses: ./.github/actions/cmsis-svd
       # Pin-data tests need a few packages, GPIO IP tables and board configurations, not the archive.
       - name: Fetch stm32-open-pin-data (sparse)
         run: |
@@ -110,11 +142,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-          components: rustfmt, clippy
       # The thumbv6m firmware crates are standalone workspaces with their own
       # target/; without listing them every run rebuilds their dependencies.
       - uses: Swatinem/rust-cache@v2.9.3
         with:
+          key: ${{ matrix.key }}
           workspaces: |
             . -> target
             soc/rp2040/tests/firmware-rs -> target
@@ -168,15 +200,6 @@ jobs:
         uses: taiki-e/install-action@v2.91.13
         with:
           tool: probe-rs-tools@0.32.0
-      - run: cargo fmt --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings -A clippy::too_many_arguments
-      # Every crate is documented; the only carve-out is the `allow` on the
-      # RP2040 / RP2350 `mod cpu` declarations (doc fixes deferred until the
-      # CPU modules move into the shared Cortex-M crate).
-      - name: rustdoc (deny warnings)
-        run: cargo doc --workspace --no-deps
-        env:
-          RUSTDOCFLAGS: -D warnings
       - name: Initialise pico-sdk / pico-examples submodules
         run: git submodule update --init third_party/pico-sdk third_party/pico-examples
       - name: Initialise pinned TinyUSB for RP2040 CDC firmware
@@ -189,15 +212,11 @@ jobs:
           git -C lib/tinyusb sparse-checkout set src hw/bsp/rp2040 examples/device/cdc_dual_ports
           git -C lib/tinyusb fetch -q --depth 1 --filter=blob:none origin "$sha"
           git -C lib/tinyusb checkout -q FETCH_HEAD
-      - name: Test the custom board CLI
-        working-directory: examples/custom-board
-        run: cargo test --locked
-      - name: Run the Rust library example without the CLI
-        working-directory: examples/library
-        run: |
-          ./build.sh
-          cargo run --locked
-      - run: cargo test --workspace --config .github/cargo-test.toml
+      - uses: taiki-e/install-action@v2.91.13
+        with:
+          tool: cargo-nextest@0.9.154
+      # nextest runs tests of different binaries at the same time; `cargo test` ran one binary after another.
+      - run: cargo nextest run --locked ${{ matrix.packages }} --no-fail-fast --config .github/cargo-test.toml
         env:
           # Full debug info made the test build the largest user of runner
           # disk; line tables keep panic backtraces readable.
@@ -208,13 +227,51 @@ jobs:
           MIMOP_REQUIRE_PIN_DATA: "1"
           # Default clang 18 cannot assemble ACT4; signatures need stable ELF layout.
           MIMOP_ACT_CLANG: clang-20
+      - name: Doc tests
+        run: cargo test --locked --doc ${{ matrix.packages }} --config .github/cargo-test.toml
+        env:
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+          CARGO_PROFILE_TEST_DEBUG: line-tables-only
+
+  # The examples outside the workspace, and the firmware that Playwright loads.
+  rust-examples:
+    name: Rust examples and test firmware
+    runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Read rust-toolchain.toml
+        id: rust-toolchain
+        run: |
+          channel=$(grep '^channel' rust-toolchain.toml | sed 's/.*= *"\(.*\)"/\1/')
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
+        with:
+          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: |
+            examples/custom-board -> target
+            examples/library -> target
+            soc/rp2040/tests/firmware-rtt -> target
+            soc/rp2040/tests/firmware-defmt -> target
+      - name: Install ARM and AVR toolchains
+        uses: ./.github/actions/apt-install
+        with:
+          packages: binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr clang lld
+      - name: Install the Cortex-M0+ target
+        run: rustup target add thumbv6m-none-eabi
+      - name: Test the custom board CLI
+        working-directory: examples/custom-board
+        run: cargo test --locked
+      - name: Run the Rust library example without the CLI
+        working-directory: examples/library
+        run: |
+          ./build.sh
+          cargo run --locked
       - name: Build RP2040 test firmware ELFs
         run: make -j -C soc/rp2040/tests/firmware
       - name: Build AVR test firmware ELFs
         run: make -j -C soc/atmega328p/tests/firmware
-      # The tests above already built these (a no-op here); building them
-      # explicitly keeps the Playwright RTT/defmt specs independent of which
-      # Rust tests happen to build which binary.
       - name: Build RTT firmware ELF
         working-directory: soc/rp2040/tests/firmware-rtt
         run: cargo build --release --locked --bin rtt_hello
@@ -242,7 +299,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Release-mode correctness of the fast paths. `cargo test --workspace` above
+  # Release-mode correctness of the fast paths. `rust-test` above
   # runs in debug, where `debug_assert!` guards are live and the optimised
   # codegen that actually ships is never executed; `--features profile` also
   # turns on the path-counter equality checks inside batch_equivalence. This
@@ -627,7 +684,7 @@ jobs:
   playwright:
     name: Playwright E2E
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
-    needs: [wasm-build, rust, third-party-licenses]
+    needs: [wasm-build, rust-examples, third-party-licenses]
     defaults:
       run:
         working-directory: web
@@ -795,7 +852,9 @@ jobs:
       github.ref == 'refs/heads/main' &&
       vars.SITE_DEPLOY_ENABLED == 'true'
     needs:
-      - rust
+      - rust-lint
+      - rust-test
+      - rust-examples
       - release-equivalence
       - e2e-zephyr
       - e2e-tock
