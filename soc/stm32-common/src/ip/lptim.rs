@@ -20,6 +20,8 @@ struct Timer {
     skip: u8,
     set: bool,
     pins: [bool; 3],
+    raw: [bool; 3],
+    filter: [u8; 3],
     phase: u64,
     prescale: u64,
     anchor: u64,
@@ -99,10 +101,17 @@ impl Lptim {
             8 => t.ier = merge(t.ier, v, lanes, 127),
             12 if t.cr & 1 == 0 => {
                 t.cfgr = merge(t.cfgr, v, lanes, 0x01fe_eedf);
-                if t.cfgr & 0xd8 != 0 {
+                if t.cfgr & 1 != 0 && t.cfgr & 0xd8 != 0 {
                     return Err("unsupported: LPTIM input filter");
                 }
-                if t.cfgr & (3 << 17) != 0 && t.cfgr & (7 << 13) != 0 {
+                let sel = (t.cfgr >> 13 & 7) as usize;
+                if t.cfgr & (3 << 17) != 0
+                    && (if i < 2 {
+                        sel > 5
+                    } else {
+                        sel >= 4 || sel + 1 == i
+                    })
+                {
                     return Err("unsupported: LPTIM internal trigger");
                 }
             }
@@ -160,55 +169,99 @@ impl Lptim {
         let t = &self.0.as_ref()?[i];
         (t.cr & 1 != 0).then_some(t.set ^ (t.cfgr & (1 << 21) != 0))
     }
+    /// RM0433 tables 360–362 connect LPTIM3..5 to the other timer outputs.
+    pub fn cascade(&mut self, now: Tick) {
+        let Some(a) = self.0.as_mut() else { return };
+        for t in a.iter_mut() {
+            t.sync(now);
+        }
+        for i in 2..5 {
+            let source = 1 + (a[i].cfgr >> 13 & 7) as usize;
+            if a[i].cfgr & (3 << 17) == 0 || source >= 5 || source == i {
+                continue;
+            }
+            a[source].routed = true;
+            let high = a[source].cr & 1 != 0 && a[source].set ^ (a[source].cfgr & (1 << 21) != 0);
+            a[i].sample(2, high);
+        }
+    }
+    /// RTC alarm and tamper signals use the same trigger mux on LPTIM1 and 2.
+    pub fn rtc(&mut self, levels: u32, now: Tick) {
+        let Some(a) = self.0.as_mut() else { return };
+        for t in &mut a[..2] {
+            let sel = t.cfgr >> 13 & 7;
+            if sel != 0 {
+                t.sync(now);
+                t.sample(2, levels & (1 << (sel - 1)) != 0);
+            }
+        }
+    }
     /// Sample IN1, IN2 or ETR, indexed from zero.
     pub fn input(&mut self, i: usize, pin: usize, high: bool, now: Tick) {
         let Some(t) = self.0.as_mut().map(|a| &mut a[i]) else {
             return;
         };
         t.sync(now);
-        if std::mem::replace(&mut t.pins[pin], high) == high || t.cr & 1 == 0 {
-            return;
-        }
-        let edge = if high { 1 } else { 2 };
-        let polarity = t.cfgr >> 1 & 3;
-        if pin == 0 && t.cfgr & 1 != 0 && (polarity == 0) == high && t.skip > 0 {
-            t.skip -= 1;
-            return;
-        }
-        if pin == 2 {
-            if (t.cfgr >> 17) & edge != 0 && (!t.running || t.cfgr & (1 << 19) != 0) {
-                t.running = true;
-                t.isr |= 4;
-                t.counter = 0;
-                t.prescale = 0;
-            }
-        } else if t.running {
-            if t.cfgr & (1 << 24) != 0 {
-                if polarity == 2 || (polarity == 0 && high) || (polarity == 1 && !high) {
-                    let down = (t.pins[0] == t.pins[1]) ^ (pin == 1);
-                    if down != t.down {
-                        t.isr |= if down { 64 } else { 32 };
-                        t.down = down;
-                    }
-                    if down {
-                        if t.counter == 0 {
-                            t.counter = t.active[1];
-                            t.isr |= 2;
-                        } else {
-                            t.counter -= 1;
-                        }
-                    } else {
-                        t.advance(1);
-                    }
-                }
-            } else if pin == 0 && t.external() && (polarity == 2 || (polarity == 0) == high) {
-                t.count(1);
-            }
+        if pin != 2 || (i < 2 && t.cfgr & (7 << 13) == 0) {
+            t.sample(pin, high);
         }
     }
 }
 
 impl Timer {
+    fn sample(&mut self, pin: usize, high: bool) {
+        if std::mem::replace(&mut self.raw[pin], high) == high {
+            return;
+        }
+        let filter = self.cfgr >> (if pin == 2 { 6 } else { 3 }) & 3;
+        self.filter[pin] = 0;
+        if self.cr & 1 != 0 && filter != 0 && high != self.pins[pin] {
+            self.filter[pin] = 1 << filter;
+        } else {
+            self.accept(pin, high);
+        }
+    }
+    fn accept(&mut self, pin: usize, high: bool) {
+        if std::mem::replace(&mut self.pins[pin], high) == high || self.cr & 1 == 0 {
+            return;
+        }
+        let edge = if high { 1 } else { 2 };
+        let polarity = self.cfgr >> 1 & 3;
+        if pin == 0 && self.cfgr & 1 != 0 && (polarity == 0) == high && self.skip > 0 {
+            self.skip -= 1;
+            return;
+        }
+        if pin == 2 {
+            if (self.cfgr >> 17) & edge != 0 && (!self.running || self.cfgr & (1 << 19) != 0) {
+                self.running = true;
+                self.isr |= 4;
+                self.counter = 0;
+                self.prescale = 0;
+            }
+        } else if self.running {
+            if self.cfgr & (1 << 24) != 0 {
+                if polarity == 2 || (polarity == 0 && high) || (polarity == 1 && !high) {
+                    let down = (self.pins[0] == self.pins[1]) ^ (pin == 1);
+                    if down != self.down {
+                        self.isr |= if down { 64 } else { 32 };
+                        self.down = down;
+                    }
+                    if down {
+                        if self.counter == 0 {
+                            self.counter = self.active[1];
+                            self.isr |= 2;
+                        } else {
+                            self.counter -= 1;
+                        }
+                    } else {
+                        self.advance(1);
+                    }
+                }
+            } else if pin == 0 && self.external() && (polarity == 2 || (polarity == 0) == high) {
+                self.count(1);
+            }
+        }
+    }
     fn external(&self) -> bool {
         self.cfgr & (1 | 1 << 23 | 1 << 24) != 0
     }
@@ -244,6 +297,24 @@ impl Timer {
                 self.counter = 0;
                 self.cr &= !8;
                 clocks -= n;
+            }
+        }
+        while let Some(n) = self.filter.iter().copied().filter(|n| *n != 0).min() {
+            let take = clocks.min(u64::from(n));
+            if self.running && !self.external() {
+                self.count(take);
+            }
+            for pin in 0..3 {
+                if self.filter[pin] != 0 {
+                    self.filter[pin] -= take as u8;
+                    if self.filter[pin] == 0 {
+                        self.accept(pin, self.raw[pin]);
+                    }
+                }
+            }
+            clocks -= take;
+            if clocks == 0 {
+                return;
             }
         }
         if self.running && !self.external() {
@@ -334,11 +405,66 @@ impl Timer {
                 clocks = clocks.min(steps * self.divisor() - self.prescale);
             }
         }
+        for n in self.filter {
+            if n != 0 {
+                clocks = clocks.min(u64::from(n));
+            }
+        }
         if clocks == u64::MAX {
             return None;
         }
         let dt = (u128::from(clocks) * u128::from(self.cpu) - u128::from(self.phase))
             .div_ceil(u128::from(self.rate));
         self.anchor.checked_add(u64::try_from(dt).ok()?).map(Tick)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // RM0444 §26.7 LPTIM_CFGR.TRGFLT and CKFLT require consecutive equal samples.
+    #[test]
+    fn filtered_trigger_then_external_count() {
+        let mut p = Lptim::default();
+        p.clock(0, Tick(0), 1, 1, true, false);
+        for (off, v) in [
+            (12, 1 << 23 | 1 << 17 | 1 << 6 | 2 << 3),
+            (16, 1),
+            (24, 99),
+            (16, 5),
+        ] {
+            p.write(0, off, v, !0, Tick(0)).unwrap();
+        }
+        p.input(0, 2, true, Tick(1));
+        p.input(0, 2, false, Tick(2));
+        assert_eq!(p.read(0, 0, Tick(5)) & 4, 0);
+        p.input(0, 2, true, Tick(5));
+        assert_eq!(p.deadline(), Some(Tick(7)));
+        p.input(0, 0, true, Tick(8));
+        assert_eq!(p.read(0, 28, Tick(11)), 0);
+        assert_eq!(p.read(0, 28, Tick(12)), 1);
+    }
+
+    // RM0433 LPTIM external trigger connections, tables 360–362.
+    #[test]
+    fn lptim2_output_triggers_lptim3() {
+        let mut p = Lptim::default();
+        for i in 1..=2 {
+            p.clock(i, Tick(0), 1, 1, true, false);
+            for (off, v) in [
+                (12, if i == 2 { 1 << 17 } else { 0 }),
+                (16, 1),
+                (20, 2),
+                (24, 9),
+                (16, 5),
+            ] {
+                p.write(i, off, v, !0, Tick(0)).unwrap();
+            }
+        }
+        p.cascade(Tick(1));
+        assert_eq!(p.deadline(), Some(Tick(3)));
+        p.cascade(Tick(3));
+        assert_eq!(p.read(2, 28, Tick(5)), 2);
     }
 }

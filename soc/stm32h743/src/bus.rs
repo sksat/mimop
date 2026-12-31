@@ -747,6 +747,7 @@ impl Stm32h743Bus {
                 self.lptim.input(i, pin, high, at);
             }
         }
+        self.lptim.cascade(at);
         self.deadline.set(None);
     }
     fn sync_lptim(&mut self, at: Tick) {

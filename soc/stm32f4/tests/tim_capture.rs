@@ -423,7 +423,7 @@ fn itr_gate_starts_with_an_already_enabled_master() {
     write(&mut b, tim::CR2, 16);
     write(&mut b, tim::CR1, 1);
     b.set_now(Tick(17));
-    b.write32(&(),m::TIM3_BASE+tim::ARR,99).unwrap();
+    b.write32(&(), m::TIM3_BASE + tim::ARR, 99).unwrap();
     b.write32(&(), m::TIM3_BASE + tim::SMCR, 0x15).unwrap();
     b.write32(&(), m::TIM3_BASE + tim::CR1, 1).unwrap();
     b.set_now(Tick(23));

@@ -769,3 +769,10 @@ impl Rtc {
         [irq & 0x300 != 0, tamp || irq & TSF != 0, irq & WUTF != 0]
     }
 }
+
+impl Rtc {
+    /// Alarm A/B and tamper 1..3 before interrupt masking.
+    pub fn timer_triggers(&self) -> u32 {
+        (self.flags >> 8 & 3) | (self.flags >> 11 & 28)
+    }
+}

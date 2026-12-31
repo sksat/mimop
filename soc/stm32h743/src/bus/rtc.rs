@@ -135,6 +135,10 @@ impl Stm32h743Bus {
         }
     }
     fn update_rtc(&mut self, old: u32) {
+        if self.lptim.configured() {
+            self.lptim
+                .rtc(self.rtc.registers.timer_triggers(), Tick(self.rtc.at));
+        }
         if self.rtc.registers.take_sram_protection() {
             self.rtc.sram_locked = true;
             // Reads return zero until the mass erase, so loads need no check of the lock.
