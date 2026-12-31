@@ -154,6 +154,7 @@ impl Fabric {
                         pin,
                         state,
                         uart_bit_ticks: self.uart_period(bank, pin, true),
+                        format: self.console_format(),
                     });
                 }
             }

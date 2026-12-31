@@ -42,6 +42,7 @@ pub struct Pad {
 pub struct PadEdge {
     /// Routed transmitter bit period at this edge.
     pub uart_bit_ticks: Option<u64>,
+    pub(crate) format: Format,
     /// Time in 48 MHz ticks.
     pub tick: u64,
     /// GPIO bank.
@@ -78,5 +79,28 @@ impl System {
     /// Drain the observation buffer.
     pub fn take_pad_edges(&mut self) -> Vec<PadEdge> {
         std::mem::take(&mut self.bus.edges)
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Format {
+    pub data: u8,
+    pub odd: Option<bool>,
+    pub stops: u8,
+}
+impl Format {
+    pub fn stop(self) -> u8 {
+        1 + self.data + u8::from(self.odd.is_some())
+    }
+    pub fn len(self) -> u8 {
+        self.stop() + self.stops
+    }
+    pub fn encode(self, data: u16) -> u16 {
+        let data = data & ((1 << self.data) - 1);
+        if let Some(odd) = self.odd {
+            data | (((data.count_ones() as u16 & 1) ^ u16::from(odd)) << self.data)
+        } else {
+            data
+        }
     }
 }

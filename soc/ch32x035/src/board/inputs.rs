@@ -95,11 +95,12 @@ impl<W: Wiring> BoardInput for Board<W> {
         };
         let q = &mut self.io.console.rx;
         let start = q.back().map_or(self.soc.now, |e| e.0);
-        let bits = (u16::from(byte) << 1) | (1 << 9);
-        for i in 0..10 {
+        let fmt = self.soc.bus.console_format();
+        let bits = (fmt.encode(byte.into()) << 1) | (3 << fmt.stop());
+        for i in 0..u64::from(fmt.len()) {
             q.push_back((start + i * cfg.bit_ticks_num, Some(bits >> i & 1 != 0)))
         }
-        let end = start + 10 * cfg.bit_ticks_num;
+        let end = start + u64::from(fmt.len()) * cfg.bit_ticks_num;
         q.push_back((end, None));
         UartRxAccept::Accepted {
             due_tick: Some(end),

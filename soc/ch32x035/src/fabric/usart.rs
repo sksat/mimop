@@ -1,4 +1,4 @@
-//! Asynchronous 8N1, RM §§14.2–14.3 and 14.10. Deadlines are absolute HCLK cycles.
+//! Asynchronous USART, RM §§14.2–14.3 and 14.10. Deadlines are absolute HCLK cycles.
 use super::*;
 const STATR: u32 = 0;
 pub(super) const DATAR: u32 = 4;
@@ -20,7 +20,9 @@ const DMAR: u32 = 64;
 const EIE: u32 = 1;
 const RXNEIE: u32 = 32;
 const IRQ_MASK: u32 = TXE | TC | RXNE | IDLE;
-const CONTROL: u32 = UE | TE | RE | IRQ_MASK;
+const PE: u32 = 1;
+const FORMAT: u32 = 0x1600;
+const CONTROL: u32 = FORMAT | 256 | UE | TE | RE | IRQ_MASK;
 pub(super) const BASE: [u32; 4] = [0x40013800, 0x40004400, 0x40004800, 0x40004c00];
 const IRQ: [u8; 4] = [32, 39, 42, 43];
 
@@ -28,7 +30,7 @@ const IRQ: [u8; 4] = [32, 39, 42, 43];
 struct Frame {
     next: u64,
     bit: u8,
-    data: u8,
+    data: u16,
     period: u64,
 }
 
@@ -39,8 +41,9 @@ pub(super) struct Usart {
     ctl: u32,
     ctl3: u32,
     baud: u32,
-    tdr: Option<u8>,
-    rdr: u8,
+    tdr: Option<u16>,
+    rdr: u16,
+    ctl2: u32,
     tx: Option<Frame>,
     rx: Option<Frame>,
     paused: Option<u64>,
@@ -59,6 +62,7 @@ impl Default for Usart {
             baud: 0,
             tdr: None,
             rdr: 0,
+            ctl2: 0,
             tx: None,
             rx: None,
             paused: None,
@@ -70,6 +74,15 @@ impl Default for Usart {
 }
 
 impl Usart {
+    fn format(&self) -> Format {
+        let parity = self.ctl & 1024 != 0;
+        Format {
+            data: 8 + u8::from(self.ctl & 4096 != 0) - u8::from(parity),
+            odd: parity.then_some(self.ctl & 512 != 0),
+            stops: 1 + u8::from(self.ctl2 != 0),
+        }
+    }
+
     pub(super) fn request(&self, tx: bool) -> bool {
         self.ctl & UE != 0
             && if tx {
@@ -90,16 +103,16 @@ impl Usart {
         self.ctl & !CONTROL == 0
             && self.ctl3 & !(EIE | DMAT | DMAR) == 0
             && (self.baud == 0 || (16..=65535).contains(&self.baud))
-            && (self.status | self.seen) & !(IRQ_MASK | FE | ORE) == 0
+            && (self.status | self.seen) & !(IRQ_MASK | PE | FE | ORE) == 0
             && self.tdr.is_none() == (self.status & TXE != 0)
             && self.tx.iter().chain(&self.rx).all(|f| {
-                f.bit <= 9
+                f.bit < self.format().len()
                     && (16..=65535).contains(&f.period)
                     && f.next >= now
                     && f.next - now <= f.period
             })
-            && self.preamble.is_none_or(|t| t >= now && t - now <= 655350)
-            && self.idle.is_none_or(|t| t >= now && t - now <= 655350)
+            && self.preamble.is_none_or(|t| t >= now && t - now <= 786420)
+            && self.idle.is_none_or(|t| t >= now && t - now <= 786420)
     }
 
     fn gate(&mut self, cycles: u64, clock: bool) {
@@ -135,6 +148,7 @@ impl Usart {
     fn irq(&self) -> bool {
         self.ctl & UE != 0
             && (self.status & self.ctl & IRQ_MASK != 0
+                || self.status & PE != 0 && self.ctl & 256 != 0
                 || self.status & ORE != 0 && self.ctl & RXNEIE != 0
                 || self.status & (ORE | FE) != 0 && self.ctl3 & EIE != 0)
     }
@@ -149,7 +163,7 @@ impl Usart {
             self.status |= TXE;
             self.status &= !TC;
             self.tx = Some(Frame {
-                data,
+                data: self.format().encode(data),
                 bit: 0,
                 next: now + self.baud as u64,
                 period: self.baud as u64,
@@ -159,7 +173,7 @@ impl Usart {
 
     fn output(&self) -> Option<bool> {
         if let Some(f) = &self.tx {
-            Some(((f.data as u16) << 1 | 1 << 9) & (1 << f.bit) != 0)
+            Some(f.bit >= self.format().stop() || (f.data << 1) & (1 << f.bit) != 0)
         } else {
             (self.ctl & (UE | TE) == UE | TE).then_some(true)
         }
@@ -189,6 +203,7 @@ impl Usart {
     }
 
     fn event(&mut self, now: u64) -> bool {
+        let fmt = self.format();
         if self.preamble == Some(now) {
             self.preamble = None;
             self.start(now);
@@ -206,17 +221,20 @@ impl Usart {
         {
             if f.bit == 0 && self.last_high {
                 self.rx = None
-            } else if f.bit == 9 {
+            } else if f.bit == fmt.stop() {
                 if !self.last_high {
                     self.status |= FE
                 }
                 if self.status & RXNE != 0 {
                     self.status |= ORE
                 } else {
-                    self.rdr = f.data;
+                    if fmt.encode(f.data) != f.data {
+                        self.status |= PE;
+                    }
+                    self.rdr = f.data & ((1 << fmt.data) - 1);
                     self.status |= RXNE
                 }
-                self.idle = Some(now + 10 * f.period);
+                self.idle = Some(now + u64::from(fmt.len()) * f.period);
                 self.rx = None;
             } else {
                 if f.bit > 0 && self.last_high {
@@ -229,7 +247,7 @@ impl Usart {
         if let Some(f) = &mut self.tx
             && f.next == now
         {
-            if f.bit == 9 {
+            if f.bit + 1 == fmt.len() {
                 self.tx = None;
                 self.start(now);
                 if self.tx.is_none() && self.tdr.is_none() {
@@ -247,6 +265,12 @@ impl Usart {
     pub(super) fn access(&mut self, now: u64, a: u32, w: Option<u32>) -> Result<u32, String> {
         let v = w.unwrap_or(0);
         let enabled = self.ctl & (UE | TE) == UE | TE;
+        if w.is_some()
+            && (self.tx.is_some() || self.rx.is_some())
+            && (a == CTLR1 && (v ^ self.ctl) & FORMAT != 0 || a == CTLR2 && v != self.ctl2)
+        {
+            return Err("USART format changed during frame".into());
+        }
         let reg = match a {
             STATR if v <= 0xffff => {
                 if w.is_none() {
@@ -256,20 +280,20 @@ impl Usart {
                 }
                 return Ok(self.status);
             }
-            DATAR if v <= 255 => {
+            DATAR if v < (1 << self.format().data.max(8)) => {
                 if w.is_some() {
-                    self.tdr = Some(v as u8);
+                    self.tdr = Some(v as u16);
                     self.status &= !(TXE | (self.seen & TC));
                     self.start(now);
                 } else {
-                    self.status &= !(RXNE | (self.seen & (FE | ORE | IDLE)))
+                    self.status &= !(RXNE | (self.seen & (PE | FE | ORE | IDLE)))
                 }
                 self.seen = 0;
                 return Ok(self.rdr as u32);
             }
             BRR if v == 0 || (16..=65535).contains(&v) => &mut self.baud,
             CTLR1 if v & !CONTROL == 0 => &mut self.ctl,
-            CTLR2 if v == 0 => return Ok(0),
+            CTLR2 if v & !8192 == 0 => &mut self.ctl2,
             CTLR3 if v & !(EIE | DMAT | DMAR) == 0 => &mut self.ctl3,
             _ => return Err(format!("unsupported USART +{a:#x} bits {v:#x}")),
         };
@@ -278,7 +302,7 @@ impl Usart {
         }
         let result = *reg;
         if !enabled && self.ctl & (UE | TE) == UE | TE && self.baud >= 16 && self.tx.is_none() {
-            self.preamble = Some(now + 10 * self.baud as u64);
+            self.preamble = Some(now + u64::from(self.format().len()) * self.baud as u64);
             self.status &= !TC;
         }
         if w.is_some() {
@@ -376,6 +400,9 @@ impl Fabric {
 }
 
 impl Fabric {
+    pub(crate) fn console_format(&self) -> Format {
+        self.serial[0].format()
+    }
     pub(crate) fn uart_period(&self, bank: usize, pin: usize, tx: bool) -> Option<u64> {
         self.serial.iter().enumerate().find_map(|(i, u)| {
             let (tb, tp, rb, rp) = self.pins(i);

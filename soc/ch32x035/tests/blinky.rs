@@ -263,3 +263,26 @@ fn watchdogs() {
     s.run_until(600000).unwrap();
     assert_eq!(s.peek(0x20003000, 4).unwrap() >> 29 & 3, 3);
 }
+
+#[test]
+fn uart_format() {
+    let Some(mut s) = firmware("uart_format") else {
+        return;
+    };
+    s.run_until(200000).unwrap();
+    let edges: Vec<_> = s
+        .pad_edges()
+        .iter()
+        .filter(|e| e.port == PortId::B && e.pin == 10 && e.uart_bit_ticks.is_some())
+        .collect();
+    let falling: Vec<_> = edges.iter().filter(|e| !e.state.high).collect();
+    assert_eq!(falling.len(), 2);
+    let bit = falling[0].uart_bit_ticks.unwrap();
+    let gap = falling[1].tick - falling[0].tick;
+    assert!((12 * bit..13 * bit).contains(&gap));
+    assert!(
+        edges
+            .iter()
+            .any(|e| e.state.high && e.tick == falling[0].tick + 8 * bit)
+    );
+}

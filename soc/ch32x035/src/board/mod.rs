@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 pub trait Wiring: Sized {
     const ID: &'static str;
     const LED_PIN: u8;
-    const SCHEMA_VERSION: u32 = 1;
+    const SCHEMA_VERSION: u32 = 2;
     fn connect(_board: &mut Board<Self>) {}
 }
 
@@ -83,7 +83,7 @@ impl<W: Wiring> Board<W> {
             } else {
                 self.soc.step_one()
             };
-            self.observe_tx();
+            self.observe_tx()?;
             result?;
             if end.is_none() {
                 return self.receive();

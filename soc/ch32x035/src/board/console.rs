@@ -17,7 +17,8 @@ struct Frame {
     next: u64,
     period: u64,
     bit: u8,
-    byte: u8,
+    byte: u16,
+    format: crate::Format,
 }
 
 impl Console {
@@ -27,11 +28,11 @@ impl Console {
             && self
                 .frame
                 .as_ref()
-                .is_none_or(|f| f.bit <= 9 && f.next > now && f.period > 0)
+                .is_none_or(|f| f.bit <= f.format.stop() && f.next > now && f.period > 0)
     }
 
     // Sample D6 at bit centres, including across run and snapshot boundaries.
-    fn sample(&mut self, now: u64) {
+    fn sample(&mut self, now: u64) -> Result<(), String> {
         while let Some(f) = &mut self.frame {
             if f.next > now {
                 break;
@@ -41,10 +42,13 @@ impl Console {
                     self.frame = None;
                     break;
                 }
-                1..=8 if self.high => f.byte |= 1 << (f.bit - 1),
-                9 => {
-                    if self.high {
-                        self.output.push(f.byte)
+                i if i < f.format.stop() && self.high => f.byte |= 1 << (f.bit - 1),
+                i if i == f.format.stop() => {
+                    if self.high && f.format.encode(f.byte) == f.byte {
+                        self.output.push(
+                            u8::try_from(f.byte & ((1 << f.format.data) - 1))
+                                .map_err(|_| "console cannot represent nine-bit USART data")?,
+                        )
                     }
                     self.frame = None;
                     break;
@@ -54,6 +58,7 @@ impl Console {
             f.bit += 1;
             f.next = f.next.saturating_add(f.period);
         }
+        Ok(())
     }
 }
 
@@ -67,22 +72,27 @@ impl<W: Wiring> Board<W> {
             let rate = u64::from(baud.get());
             period = ((self.sys_clk_hz() + rate / 2) / rate).max(1);
         }
+        let fmt = self.soc.bus.console_format();
         Some(UartLineConfig {
             bit_ticks_num: period,
             bit_ticks_den: 1,
-            data_bits: 8,
-            parity: UartParity::None,
-            stop_bits: 1,
+            data_bits: fmt.data,
+            parity: match fmt.odd {
+                None => UartParity::None,
+                Some(true) => UartParity::Odd,
+                Some(false) => UartParity::Even,
+            },
+            stop_bits: fmt.stops,
         })
     }
 
-    pub(super) fn observe_tx(&mut self) {
+    pub(super) fn observe_tx(&mut self) -> Result<(), String> {
         let c = &mut self.io.console;
         for e in self.soc.take_pad_edges() {
             if (e.port, e.pin) != (B, 10) {
                 continue;
             }
-            c.sample(e.tick);
+            c.sample(e.tick)?;
             if let Some(period) = e.uart_bit_ticks {
                 if c.high && !e.state.high && c.frame.is_none() {
                     c.frame = Some(Frame {
@@ -90,6 +100,7 @@ impl<W: Wiring> Board<W> {
                         period,
                         bit: 0,
                         byte: 0,
+                        format: e.format,
                     })
                 }
             } else {

@@ -646,3 +646,43 @@ fn watchdog_window() {
     b.cycles += 4096;
     assert!(b.watchdog_event());
 }
+
+#[test]
+fn nine_bit_receive_and_restore() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    for (a, v) in [
+        (0x40021018, 17),
+        (0x4002101c, 1 << 19),
+        (0x40010004, 5 << 12),
+        (0x4001101c, 0x444444b4),
+        (0x40004c08, 32),
+        (0x40004c10, 8192),
+        (0x40004c0c, 0x300c),
+        (0x40004c04, 0x1a5),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    s.drive_pad(PortId::C, 16, Drive::High).unwrap();
+    for bit in 0..=10 {
+        s.run_until(192 * (bit + 1)).unwrap();
+        s.drive_pad(
+            PortId::C,
+            16,
+            if (0x1a5 << 1 | 1 << 10) & (1 << bit) != 0 {
+                Drive::High
+            } else {
+                Drive::Low
+            },
+        )
+        .unwrap();
+    }
+    s.run_until(3000).unwrap();
+    let mut replay = System::from_state(&s.save_state().unwrap()).unwrap();
+    s.run_until(5004).unwrap();
+    while replay.now < 5004 {
+        replay.step_one().unwrap();
+    }
+    assert_eq!(s, replay);
+    assert_eq!(s.bus.access(0x40004c04, 2, None).unwrap(), 0x1a5);
+}
