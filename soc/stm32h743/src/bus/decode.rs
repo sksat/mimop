@@ -35,9 +35,13 @@ pub(super) enum Block {
     Axi,
     Signature,
     Crc,
+    Wwdg,
+    Iwdg,
+    Usb(usize),
 }
 
 impl Block {
+    #[inline(always)]
     pub(super) fn lookup(address: u32) -> Self {
         use Block::*;
         static D2: [Block; 256] = page(0x4000_0000);
@@ -45,6 +49,9 @@ impl Block {
         let slot = ((address >> 10) & 255) as usize;
         match address & !0x3ff {
             0x4000_0000..=0x4003_ffff => D2[slot],
+            0x4004_0000..=0x4004_ffff => Usb(0),
+            0x4008_0000..=0x4008_ffff => Usb(1),
+            0x5000_3000 => Wwdg,
             0x5200_9000 => Ramecc(0),
             0x4802_3000 => Ramecc(1),
             0x5802_7000 => Ramecc(2),
@@ -89,6 +96,7 @@ const fn page(start: u32) -> [Block; 256] {
             0x4001_4800 => Tim(TimId::Tim17),
             0x4000_7400 => Dac,
             0x5802_4c00 => Crc,
+            0x5800_4800 => Iwdg,
             SPI1_BASE => Spi(SpiId::Spi1),
             SPI2_BASE => Spi(SpiId::Spi2),
             SPI3_BASE => Spi(SpiId::Spi3),
@@ -154,21 +162,11 @@ impl Stm32h743Bus {
     #[inline(always)]
     pub(super) fn check_peripheral(&self, address: u32, len: u32) -> Result<Target, BusError> {
         let offset = address & 0x3fc;
-        for (i, base) in [0x40040000, 0x40080000].into_iter().enumerate() {
-            if address.wrapping_sub(base) < 65536 {
-                return Ok(Target::Usb(i, address - base));
-            }
-        }
-        const WWDG: u32 = 0x5000_3000;
-        if address.wrapping_sub(WWDG) < 12 {
-            return Ok(Target::Wwdg);
-        }
-        const IWDG: u32 = 0x5800_4800;
-        if address.wrapping_sub(IWDG) < 20 {
-            return Ok(Target::Iwdg);
-        }
         let unmapped = BusError::Unmapped { address };
         Ok(match Block::lookup(address) {
+            Block::Usb(i) => Target::Usb(i, address & 65535),
+            Block::Wwdg if offset < 12 => Target::Wwdg,
+            Block::Iwdg if offset < 20 => Target::Iwdg,
             Block::Crc => Target::Crc,
             Block::Tim(id) if offset <= 0x68 => Target::Tim(id),
             Block::Spi(id) if offset <= crate::spi::reg::I2SCFGR => Target::Spi(id),
@@ -267,7 +265,7 @@ fn apb_decode_matches_only_instance_bases() {
 #[test]
 fn peripheral_decode_sweep() {
     // FNV-1a fingerprints from the original chained decoder, plus the
-    // ADCs, DAC, RTC, RAMECC, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
+    // ADCs, CRC, DAC, RTC, RAMECC, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
     // width and full target, so holes and aliases matter.
     let bus = Stm32h743Bus::new(None, false);
     let hashes = [0x1ff, 0x400, 0x480, 0x500, 0x510, 0x520, 0x580, 0x5c0].map(|window| {
@@ -301,7 +299,7 @@ fn peripheral_decode_sweep() {
             9166050843357416291,
             9822214828889278748,
             15560633511522575131,
-            15790318329872406851,
+            8297411791638905019,
             5475700978508926192
         ]
     );

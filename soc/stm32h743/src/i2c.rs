@@ -21,6 +21,7 @@ impl I2cId {
     pub const fn base(self) -> u32 {
         [I2C1_BASE, I2C2_BASE, I2C3_BASE, I2C4_BASE][self.index()]
     }
+    #[inline(always)]
     pub const fn gate(self) -> (u32, u32) {
         [(APB1LENR, 21), (APB1LENR, 22), (APB1LENR, 23), (APB4ENR, 7)][self.index()]
     }

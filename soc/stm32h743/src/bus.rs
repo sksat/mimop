@@ -83,7 +83,6 @@ enum Target {
     Rcc,
     Pwr,
     Flash,
-    Crc,
     Iwdg,
     Wwdg,
     Dbg,
@@ -96,6 +95,7 @@ enum Target {
     Spi(SpiId),
     I2c(I2cId),
     Usart(UsartId),
+    Crc,
 }
 
 /// Keeps a table that every fetch and data access reads at a fixed offset within a host cache line.
@@ -771,6 +771,26 @@ impl Stm32h743Bus {
         &mut self.attention
     }
 
+    #[inline(never)]
+    fn crc_access(&mut self, address: u32, write: Option<(u32, u32)>) -> u32 {
+        use mimop_stm32_common::ip::crc::Version::G0H7;
+        if !self.rcc.link_enabled((crate::rcc::registers::AHB4ENR, 19)) {
+            return 0;
+        }
+        let offset = address & 0x3fc;
+        match write {
+            Some((value, lanes)) => self.crc.write(G0H7, offset, value, lanes).map(|_| 0),
+            None => self.crc.read(G0H7, offset),
+        }
+        .unwrap_or_else(|reason| {
+            self.lines_dirty = true;
+            self.attention.set_unsupported_if_absent(|| {
+                format!("unsupported STM32H7 {reason} at {address:#x}")
+            });
+            0
+        })
+    }
+
     fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         let stall = self.flash_if.replace_stall(0);
         let result = self.read_impl::<true>(address, width);
@@ -853,20 +873,7 @@ impl Stm32h743Bus {
             Target::Usb(i, a) => self.usb_access(i, a, lanes, None),
             Target::Eth(off) if self.eth.enabled() => self.read_eth(off, lanes),
             Target::Axi(r) => self.axi.read(r),
-            Target::Crc => {
-                if self.rcc.link_enabled((crate::rcc::registers::AHB4ENR, 19)) {
-                    self.crc
-                        .read(mimop_stm32_common::ip::crc::Version::G0H7, offset)
-                        .unwrap_or_else(|reason| {
-                            self.attention.set_unsupported_if_absent(|| {
-                                format!("unsupported STM32H743 {reason} at {address:#x}")
-                            });
-                            0
-                        })
-                } else {
-                    0
-                }
-            }
+            Target::Crc => self.crc_access(address, None),
             Target::Iwdg => self.iwdg.read(offset),
             Target::Wwdg => self.read_wwdg(offset),
             Target::Dbg => self.dbg.read(offset).unwrap(),
@@ -1058,18 +1065,7 @@ impl Stm32h743Bus {
                 Ok(())
             }
             Target::Crc => {
-                if self.rcc.link_enabled((crate::rcc::registers::AHB4ENR, 19))
-                    && let Err(reason) = self.crc.write(
-                        mimop_stm32_common::ip::crc::Version::G0H7,
-                        offset,
-                        shifted,
-                        lanes,
-                    )
-                {
-                    self.attention.set_unsupported_if_absent(|| {
-                        format!("unsupported STM32H743 {reason} at {address:#x}")
-                    });
-                }
+                self.crc_access(address, Some((shifted, lanes)));
                 Ok(())
             }
             Target::Iwdg => {

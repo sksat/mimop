@@ -37,6 +37,7 @@ impl SpiId {
             SPI1_BASE, SPI2_BASE, SPI3_BASE, SPI4_BASE, SPI5_BASE, SPI6_BASE,
         ][self.index()]
     }
+    #[inline(always)]
     pub const fn gate(self) -> (u32, u32) {
         [
             (APB2ENR, 12),

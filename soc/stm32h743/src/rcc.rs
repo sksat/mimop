@@ -517,6 +517,7 @@ impl Rcc {
         self.reg(AHB4RSTR) & (1 << i) != 0
     }
 
+    #[inline(always)]
     pub(crate) fn usart_enabled(&self, id: UsartId) -> bool {
         let (en, rst, bit) = id.gate();
         self.reg(en) & !self.reg(rst) & bit != 0
@@ -622,6 +623,7 @@ impl Rcc {
     pub(crate) fn sleep_gate(&self, (en, bit): (u32, u32)) -> bool {
         self.reg(en + (AHB1LPENR - AHB1ENR)) & (1 << bit) != 0
     }
+    #[inline(always)]
     pub(crate) fn link_enabled(&self, gate: (u32, u32)) -> bool {
         self.reg(gate.0) & (1 << gate.1) != 0 && !self.link_reset(gate)
     }
