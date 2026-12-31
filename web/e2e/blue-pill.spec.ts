@@ -39,6 +39,8 @@ test.describe("Blue Pill blink", () => {
 
   test("switches between three terminals at 390 px", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
+    // The narrow layout starts with the terminal closed, some time after the resize.
+    await expect(page.locator("#ports")).toBeHidden();
     await showTerminal(page);
     for (const port of [0, 1, 2]) {
       await showLine(page, port);
