@@ -16480,10 +16480,10 @@ impl Rp2350System {
                     .qmi
                     .as_ref()
                     .is_none_or(|q| q.flash_size(&system.bus) != map.xip_size))
-            || system.bus.sram().size() != map.sram_size
+            || system.bus.sram().size() != system.powered_ram().1
             || system.bus.rom().base() != map.rom_base
             || system.bus.xip().base() != map.xip_base
-            || system.bus.sram().base() != map.sram_base
+            || system.bus.sram().base() != system.powered_ram().0
             || !system.bus.rom().is_read_only()
             || !system.bus.xip().is_read_only()
             || system.bus.sram().is_read_only()

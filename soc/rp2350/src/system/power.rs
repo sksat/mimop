@@ -1,5 +1,37 @@
 use super::*;
 impl Rp2350System {
+    // The two SRAM domains leave at most one contiguous bus mapping.
+    pub(super) fn powered_ram(&self) -> (u32, usize) {
+        let state = self.periph.sysctrl.rom.powman.read(0x38);
+        let lo = if state & 2 == 0 { 0x40000 } else { 0 };
+        let hi = if state & 1 == 0 {
+            RP2350_MEMORY_MAP.sram_size - 0x40000
+        } else {
+            0
+        };
+        (0x20040000 - lo as u32, lo + hi)
+    }
+    fn switch_ram(&mut self) {
+        let (base, size) = self.powered_ram();
+        let old = self.bus.sram();
+        if (old.base(), old.size()) == (base, size) {
+            return;
+        }
+        let mut new = mimop_rp_common::memory::FlatMemory::new(base, size, false);
+        let first = base.max(old.base());
+        let end = (base + size as u32).min(old.base() + old.size() as u32);
+        if first < end {
+            new.load(
+                first,
+                &old.as_slice()[(first - old.base()) as usize..(end - old.base()) as usize],
+            );
+        }
+        *self.bus.sram_mut() = new;
+        self.decode_cache = DecodeCache::new();
+        self.clear_block_cache();
+        self.global_monitor.clear_core(0);
+        self.global_monitor.clear_core(1);
+    }
     pub(super) fn wait_power(&mut self, limit: Tick) {
         let p = &mut self.periph.sysctrl.rom.powman;
         if p.wake() == 0 {
@@ -15,14 +47,8 @@ impl Rp2350System {
         let lost = p.read(0x38) & 3;
         let [magic, check, sp, pc] = p.power_up();
         let saved = self.boot_target;
-        if p.read(0x38) & 3 != 0 {
-            self.halted = true;
-            self.halt_reason = Some(format!(
-                "POWMAN wake STATE {:#x}: live SRAM isolation unsupported",
-                p.read(0x38)
-            ));
-            return;
-        }
+        self.switch_ram();
+        let p = &mut self.periph.sysctrl.rom.powman;
         if matches!(self.boot_mode, bootrom::BootMode::DirectElf) {
             let retained = |addr| {
                 self.bus.sram().contains(addr) && lost & if addr < 0x20040000 { 2 } else { 1 } == 0
@@ -50,7 +76,7 @@ impl Rp2350System {
                     vtor: 0,
                 });
             } else if let Some(t) = saved
-                && self.bus.sram().contains(t.pc)
+                && (0x20000000..0x20082000).contains(&t.pc)
                 && !retained(t.pc)
             {
                 self.halted = true;
@@ -95,20 +121,7 @@ impl Rp2350System {
         let p = &mut self.periph.sysctrl.rom.powman;
         p.advance(self.current_tick.0);
         if let Some(off) = p.transition(stopped) {
-            if off & 8 == 0 && off & 3 != 0 {
-                self.halted = true;
-                self.halt_reason = Some(format!(
-                    "POWMAN STATE {off:#x}: live SRAM bank isolation unsupported"
-                ));
-                return;
-            }
-            let (lo, hi) = self.bus.sram_mut().as_mut_slice().split_at_mut(0x40000);
-            if off & 2 != 0 {
-                lo.fill(0);
-            }
-            if off & 1 != 0 {
-                hi.fill(0);
-            }
+            self.switch_ram();
             if off & 12 != 0
                 && let Some(qmi) = &mut self.periph.qmi
             {
@@ -156,7 +169,7 @@ mod tests {
         s.wfi_sleeping[1] = true;
         s.settle_peripheral_irqs();
         assert!(s.is_dormant());
-        assert_eq!(s.bus.sram().read8(0x20000000), Some(0));
+        assert_eq!(s.bus.sram().read8(0x20000000), None);
         assert_eq!(s.bus.sram().read8(0x20040000), Some(42));
     }
     #[test]
@@ -183,5 +196,24 @@ mod tests {
                 assert_eq!(c.pc(), pc - 1);
             }
         }
+    }
+    #[test]
+    fn live_sram_banks_follow_power_and_restore() {
+        let mut s = Rp2350System::new();
+        s.bus.sram_mut().as_mut_slice().fill(42);
+        for state in [2, 0, 1, 0] {
+            sysctrl::write(
+                &mut s.periph,
+                0x40100038,
+                0x5afe0000 | (state << 4),
+                WriteKind::Normal,
+                0,
+            );
+            s.settle_power();
+            s = s.fork().unwrap();
+            assert_eq!(s.bus.sram().read8(0x20000000), (state != 2).then_some(0));
+            assert_eq!(s.bus.sram().contains(0x20081fff), state != 1);
+        }
+        assert_eq!(s.bus.sram().read8(0x20081fff), Some(0));
     }
 }
