@@ -5,10 +5,13 @@
   </picture>
 </h1>
 
-[English](README.md) | 日本語
-
 [![CI](https://github.com/sksat/mimop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sksat/mimop/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/mimop-cli.svg)](https://crates.io/crates/mimop-cli)
+[![docs.rs](https://img.shields.io/docsrs/mimop)](https://docs.rs/mimop)
+[![Browser: mimop.dev](https://img.shields.io/badge/browser-mimop.dev-blue.svg)](https://mimop.dev)
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
+
+[English](README.md) | 日本語
 
 mimop (*mimic* + *operation*) は、Raspberry Pi Pico、Arduino UNO、STM32 Nucleo などのファームウェアを、コマンドラインやブラウザで実行できるマイコンエミュレータです。
 CPU だけでなく、チップのペリフェラルと、ボード上の LED やボタンもエミュレートします。

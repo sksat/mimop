@@ -5,10 +5,13 @@
   </picture>
 </h1>
 
-English | [日本語](https://github.com/sksat/mimop/blob/main/README.ja.md)
-
 [![CI](https://github.com/sksat/mimop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sksat/mimop/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/mimop-cli.svg)](https://crates.io/crates/mimop-cli)
+[![docs.rs](https://img.shields.io/docsrs/mimop)](https://docs.rs/mimop)
+[![Browser: mimop.dev](https://img.shields.io/badge/browser-mimop.dev-blue.svg)](https://mimop.dev)
 [![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](https://github.com/sksat/mimop/blob/main/LICENSE)
+
+English | [日本語](https://github.com/sksat/mimop/blob/main/README.ja.md)
 
 mimop (*mimic* + *operation*) is a microcontroller emulator that runs firmware for
 boards such as the Raspberry Pi Pico, Arduino UNO and STM32 Nucleo, on the command
