@@ -158,14 +158,17 @@ impl<M: Reset> RvProbe<M> {
                 return;
             }
         };
+        // Accessing an absent CSR traps (Debug 0.13.2 §3.12.6, cmderr 3).
+        // Reporting it as unsupported makes a debugger fall back to the
+        // program buffer, which this module does not have.
         if write {
             if !self.machine.put(i as u8, id, self.data) {
-                self.error = 2
+                self.error = 3
             }
         } else if let Some(x) = self.machine.reg(i as u8, id) {
             self.data = x
         } else {
-            self.error = 2
+            self.error = 3
         }
     }
     fn bus(&mut self, write: bool) {
