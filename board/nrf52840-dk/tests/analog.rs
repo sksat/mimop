@@ -79,3 +79,21 @@ fn hal() {
         }
     }
 }
+
+#[test]
+fn hal_measurements() {
+    let Some(elf) = build_nrf(env!("CARGO_MANIFEST_DIR"), "firmware-hal", "measurements") else {
+        return;
+    };
+    let mut b = Nrf52840Dk::default();
+    b.load_elf(&elf).unwrap();
+    b.set_adc_voltage(0, 1.65).unwrap();
+    b.run_until(Tick(900000));
+    assert!(!b.is_halted(), "{}", b.debug_summary());
+    assert_ne!(
+        b.gpio_output_state().output & 8192,
+        0,
+        "{}",
+        b.debug_summary()
+    );
+}
