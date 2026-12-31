@@ -400,8 +400,11 @@ fn apb2_timer_masks() {
         // RM0351 specifies a full REP field and a second TIM15 channel missing in the SVD.
         if matches!(base, TIM1_BASE | TIM8_BASE) {
             masks[RCR as usize / 4] = 0xffff;
+            // RM0351 §§30.4.3, 32.6.3 place SMS[3] at bit 16.
+            masks[SMCR as usize / 4] |= 1 << 16;
         }
         if base == TIM15_BASE {
+            masks[SMCR as usize / 4] = 0x100f7;
             for (off, bits) in [
                 (CR2, 1 << 10),
                 (DIER, 0x404),

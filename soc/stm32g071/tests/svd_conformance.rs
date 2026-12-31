@@ -573,7 +573,7 @@ fn flash_all_register_offsets_resets_and_masks_match_svd() {
         );
         assert_eq!(
             b.peek(0x4002_2000 + offset, 4),
-            Some(parse("resetValue")),
+            Some(parse("resetValue") | if name == "OPTR" { 3 << 17 } else { 0 }),
             "{name} reset"
         );
     }

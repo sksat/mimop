@@ -1560,7 +1560,15 @@ impl Stm32g071Bus {
                 },
                 (address & 3) * 8,
             ),
-            Target::Lptim(i, o) => (self.lptim.read(i, o & !3, self.tick), (o & 3) * 8),
+            Target::Lptim(i, o) => (
+                {
+                    if !self.lptim.configured() {
+                        self.sync_lptim(self.tick);
+                    }
+                    self.lptim.read(i, o & !3, self.tick)
+                },
+                (o & 3) * 8,
+            ),
             Target::Iwdg(o) => (self.iwdg.read(o & !3), (o & 3) * 8),
             Target::Wwdg(o) => (self.read_wwdg(o & !3), (o & 3) * 8),
             Target::Dbg(o) => (self.dbgmcu[(o / 4) as usize], (o & 3) * 8),

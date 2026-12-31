@@ -52,6 +52,9 @@ fn watchdog_options_survive_reset_and_sleep_snapshot() {
 // RM0444 §§26.4.10, 26.7.1–8. The counter inherits the selected kernel rate.
 #[test]
 fn lptim_sync_and_wrap() {
+    let mut reset = system();
+    reset.cpu_write32(APB_ENR, 1 << 31).unwrap();
+    assert_eq!(reset.cpu_read32(0x4000_7c18), Ok(1));
     let mut s = system();
     let base = 0x4000_7c00;
     for (addr, value) in [

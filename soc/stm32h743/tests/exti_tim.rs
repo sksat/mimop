@@ -136,7 +136,8 @@ fn compare_wrap_and_prescaler() {
     w(&mut b, R + 0x90, 0);
     assert_eq!(r(&mut b, T + 44), 0);
     w(&mut b, T + 12, 1 << 14);
-    halt(&mut b, "DMA");
+    assert_eq!(r(&mut b, T + 12), 1 << 14);
+    assert_eq!(b.take_unsupported(), None);
 }
 #[test]
 fn wfi_timer_batch_equivalence() {

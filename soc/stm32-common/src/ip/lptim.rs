@@ -41,12 +41,14 @@ impl Lptim {
     }
     /// Synchronize before changing the kernel source or entering Stop.
     pub fn clock(&mut self, i: usize, now: Tick, cpu: u32, rate: u32, gate: bool, reset: bool) {
-        let t = &mut self.0.get_or_insert_with(Default::default)[i];
+        let t = &mut self
+            .0
+            .get_or_insert_with(|| Box::new(std::array::from_fn(|_| Timer::reset())))[i];
         t.sync(now);
         if reset {
             *t = Timer {
                 anchor: now.0,
-                ..Default::default()
+                ..Timer::reset()
             };
         }
         if cpu != t.cpu || rate != t.rate {
@@ -91,7 +93,9 @@ impl Lptim {
         lanes: u32,
         now: Tick,
     ) -> Result<(), &'static str> {
-        let t = &mut self.0.get_or_insert_with(Default::default)[i];
+        let t = &mut self
+            .0
+            .get_or_insert_with(|| Box::new(std::array::from_fn(|_| Timer::reset())))[i];
         t.sync(now);
         if !t.gate {
             return Ok(());
@@ -209,6 +213,13 @@ impl Lptim {
 }
 
 impl Timer {
+    fn reset() -> Self {
+        Self {
+            programmed: [0, 1],
+            active: [0, 1],
+            ..Default::default()
+        }
+    }
     fn sample(&mut self, pin: usize, high: bool) {
         if std::mem::replace(&mut self.raw[pin], high) == high {
             return;

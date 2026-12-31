@@ -194,7 +194,7 @@ impl TimInstance for TimId {
             Self::Tim12 => TimCapabilities {
                 channels: 2,
                 cr1: 0x38f,
-                smcr: 0xf7,
+                smcr: 0x100f7,
                 dier: 0x47,
                 sr: 0x647,
                 egr: 0x47,
@@ -218,7 +218,7 @@ impl TimInstance for TimId {
                 channels: 2,
                 cr1: 0x38f,
                 cr2: 0x7fd,
-                smcr: 0xf7,
+                smcr: 0x100f7,
                 dier: 0x67e7,
                 sr: 0x6e7,
                 egr: 0xe7,

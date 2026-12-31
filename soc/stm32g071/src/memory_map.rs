@@ -84,8 +84,6 @@ pub const UNIMPLEMENTED: &[(&str, u32)] = &[
     ("COMP", 0x4001_0200),
     ("UCPD1", 0x4000_a000),
     ("UCPD2", 0x4000_a400),
-    ("LPTIM1", 0x4000_7c00),
-    ("LPTIM2", 0x4000_9400),
     ("HDMI_CEC", 0x4000_7800),
     ("DAC", 0x4000_7400),
     ("VREFBUF", 0x4001_0030),

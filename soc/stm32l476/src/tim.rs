@@ -183,6 +183,7 @@ impl TimInstance for TimId {
             },
             // The pinned TIM15 SVD omits CH2, bonded on PA3 and PB15.
             Self::Fifteen => TimCapabilities {
+                smcr: 0x100f7,
                 channels: 2,
                 cr2: 0x70d,
                 dier: 0x67e7,

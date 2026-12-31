@@ -170,13 +170,14 @@ fn staged_and_external() {
 }
 
 #[test]
-fn trigger_and_commutation_requests_halt() {
+fn trigger_and_commutation_requests_wait_for_event() {
     for id in [16, 17, 28, 52, 53, 60, 107, 108] {
         let mut b = bus();
         w(&mut b, R + 0xd8, 1);
         w(&mut b, M, id);
         start(&mut b, D + 16, 0x40000034, AXI, 1, 64);
-        halt(&mut b, "TIM");
+        assert_eq!(b.take_unsupported(), None);
+        assert_eq!(r(&mut b, D + 20), 1);
     }
 }
 

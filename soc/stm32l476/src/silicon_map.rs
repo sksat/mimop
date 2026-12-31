@@ -93,6 +93,8 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
             base,
             m::ADC1_BASE
                 | m::IWDG_BASE
+                | m::LPTIM1_BASE
+                | m::LPTIM2_BASE
                 | m::RTC_BASE
                 | m::CRC_BASE
                 | m::WWDG_BASE

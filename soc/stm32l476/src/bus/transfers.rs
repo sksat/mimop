@@ -202,7 +202,12 @@ impl Stm32l476Bus {
                     0
                 }
             }
-            Target::Lptim(i) => self.lptim.read(i, off, self.now),
+            Target::Lptim(i) => {
+                if !self.lptim.configured() {
+                    self.sync_lptim(self.now);
+                }
+                self.lptim.read(i, off, self.now)
+            }
             Target::Iwdg => self.iwdg.read(off),
             Target::Usb(a) => self.usb_access(a, lanes, None),
             Target::Wwdg => self.read_wwdg(off),

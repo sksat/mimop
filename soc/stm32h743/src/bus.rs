@@ -975,7 +975,12 @@ impl Stm32h743Bus {
             Target::Eth(off) if self.eth.enabled() => self.read_eth(off, lanes),
             Target::Axi(r) => self.axi.read(r),
             Target::Crc => self.crc_access(address, None),
-            Target::Lptim(i) => self.lptim.read(i, offset, self.now),
+            Target::Lptim(i) => {
+                if !self.lptim.configured() {
+                    self.sync_lptim(self.now);
+                }
+                self.lptim.read(i, offset, self.now)
+            }
             Target::Iwdg => self.iwdg.read(offset),
             Target::Wwdg => self.read_wwdg(offset),
             Target::Dbg => self.dbg.read(offset).unwrap(),

@@ -181,6 +181,7 @@ impl crate::Part {
                 || n.starts_with("SPI")
                 || n.starts_with("I2C")
                 || n.starts_with("TIM")
+                || n.starts_with("LPTIM")
                 || n.starts_with("GPIO")
                 || n.starts_with("USART")
                 || n.starts_with("UART") =>
