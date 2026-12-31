@@ -1380,7 +1380,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     fn sample_capture_port(&mut self, index: usize) {
         self.timer_aux();
         let mask = self.capture_pin_masks[index];
-        if mask == 0 {
+        if mask == 0 && !self.timer_requests.linked() {
             return;
         }
         let levels = self.gpio[index].pad_levels();
@@ -1400,6 +1400,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.adc_timer_edges(timer, self.tim[timer].capture_edges(captured));
                 self.invalidate_tim_deadline(timer);
             }
+        }
+        if self.timer_requests.propagate(&mut self.tim, self.now) {
+            self.invalidate_all_tim_deadlines();
+            self.refresh_timer_outputs(self.now, u8::MAX);
         }
     }
 

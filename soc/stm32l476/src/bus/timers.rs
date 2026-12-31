@@ -268,5 +268,11 @@ impl Stm32l476Bus {
                 self.dirty.tim.insert(id);
             }
         }
+        if self.timer_requests.propagate(&mut self.tim, self.now) {
+            self.timer_cache.events.invalidate_all();
+            for id in TimId::ALL {
+                self.dirty.tim.insert(id);
+            }
+        }
     }
 }

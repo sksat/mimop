@@ -127,7 +127,10 @@ impl<const N: usize> TimDmaRequests<N> {
         t.set(SR, saved | t.get(SR));
         self.latch(i, t.dma_pulses(flags));
         if let Some(levels) = before {
-            self.publish(i, t.edges(levels, flags, false));
+            self.publish(
+                i,
+                t.edges(levels, flags, flags & 64 != 0 && matches!(t.sms(), 4 | 8)),
+            );
         }
         changed
     }
@@ -185,6 +188,9 @@ impl<const N: usize> TimDmaRequests<N> {
                     continue;
                 }
                 any = true;
+                if !t.enabled {
+                    continue;
+                }
                 changed = true;
                 self.sync(i, t, now);
                 let before = t.trigger_levels();
@@ -294,12 +300,12 @@ impl<const N: usize> TimDmaRequests<N> {
         let saved = t.get(SR);
         let transient = CONTROL | UPDATE | (u32::from(t.compare_mask) << 1);
         t.set(SR, saved & !transient);
-        let captured = t.capture_events(source, level, now);
+        let (captured, reset) = t.sample_edges(source, level, now);
         let flags = (t.get(SR) & transient) | (u32::from(captured) << 1);
         t.set(SR, t.get(SR) | saved);
         self.latch(i, t.dma_pulses(flags));
         if let Some(levels) = before {
-            self.publish(i, t.edges(levels, flags, false));
+            self.publish(i, t.edges(levels, flags, reset));
         }
         captured
     }

@@ -352,6 +352,14 @@ impl Stm32h743Bus {
         if self.adc.watched != 0 {
             self.adc_changed()
         }
+        if self.timer_requests.propagate(&mut self.tim, self.now) {
+            self.timer_events.invalidate_all();
+            self.lines_dirty = true;
+            self.deadline.set(None);
+            for id in TimId::ALL {
+                self.timer_lines_dirty |= id.irq_mask();
+            }
+        }
     }
     pub(crate) fn take_line_change(&mut self) -> bool {
         self.sample_ports();

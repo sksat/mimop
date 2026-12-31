@@ -160,6 +160,13 @@ impl Stm32f103Bus {
                 }
             }
         }
+        if self.timer_requests.propagate(&mut self.tim, self.now) {
+            self.invalidate_timers();
+            self.events_dirty.set(true);
+            for i in 0..self.tim.len() {
+                self.mark_timer_lines(i);
+            }
+        }
     }
 
     pub(super) fn sync_timers(&mut self) {

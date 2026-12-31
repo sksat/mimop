@@ -436,7 +436,9 @@ fn tim15_combined_trigger_starts_and_restarts_from_pa2() {
     let t = TimId::Fifteen.base();
     for (a, v) in [
         (RCC + 0x34, 1),
-        (RCC + 0x40, 1 << 16),
+        (RCC + 0x40, 1 << 16 | 1 << 11),
+        (TimId::One.base() + reg::SMCR, 7),
+        (TimId::One.base() + reg::CR1, 1),
         (0x50000020, 5 << 8),
         (0x50000000, 2 << 4),
         (t + reg::ARR, 100),
@@ -444,11 +446,12 @@ fn tim15_combined_trigger_starts_and_restarts_from_pa2() {
     ] {
         b.write32(&(), a, v).unwrap();
     }
-    for tick in [4, 18] {
+    for (count, tick) in [(1, 4), (2, 18)] {
         b.set_external(PortId::A, 2, Some(false));
         b.set_tick(Tick(tick));
         b.set_external(PortId::A, 2, Some(true));
         assert_eq!(b.read32(&(), t + reg::CNT), Ok(0));
+        assert_eq!(b.read32(&(), TimId::One.base() + reg::CNT), Ok(count));
         b.set_tick(Tick(tick + 5));
         assert_eq!(b.read32(&(), t + reg::CNT), Ok(5));
     }

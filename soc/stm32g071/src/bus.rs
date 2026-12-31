@@ -848,10 +848,14 @@ impl Stm32g071Bus {
         }
         // A frame ending on a PWM edge belongs to the old selection.
         self.serial.sync(now);
-        self.route_timer_outputs();
+        if self.timer_pads_configured {
+            self.route_timer_outputs();
+        }
         self.pad_dirty = true;
         self.serial.select(&self.gpio);
-        self.sample_timer_inputs();
+        if self.timer_pads_configured {
+            self.sample_timer_inputs();
+        }
         if self.adc.trigger() == Some(mimop_stm32_common::ip::tim::trgo::Source::Exti11) {
             self.sample_exti_edges();
         }
@@ -1048,13 +1052,19 @@ impl Stm32g071Bus {
         }
     }
     fn sample_pad_inputs(&mut self) {
-        self.timer_aux();
-        self.route_lptim(self.tick);
+        if self.timer_requests.auxiliary_inputs() {
+            self.timer_aux();
+        }
+        if self.lptim.configured() {
+            self.route_lptim(self.tick);
+        }
         self.serial_flow(false);
-        self.sample_timer_inputs();
+        if self.timer_pads_configured || self.timer_requests.linked() {
+            self.sample_timer_inputs();
+        }
     }
     fn sample_timer_inputs(&mut self) {
-        if !self.timer_pads_configured {
+        if !self.timer_pads_configured && !self.timer_requests.linked() {
             return;
         }
         for port in PortId::ALL {
@@ -1085,6 +1095,9 @@ impl Stm32g071Bus {
                     }
                 }
             }
+        }
+        if self.timer_requests.propagate(&mut self.tim, self.tick) {
+            self.invalidate_event_cache();
         }
     }
     fn update_timer_pads_configured(&mut self) {
