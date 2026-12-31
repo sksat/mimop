@@ -3153,6 +3153,7 @@ impl Rp2350System {
         let p = &mut self.periph;
         p.timer0.stopped += n;
         p.timer1.stopped += n;
+        p.sysctrl.usb.due = p.sysctrl.usb.due.saturating_add(n);
         p.adc.defer(n);
         p.uart0.defer(n);
         p.uart1.defer(n);
@@ -3171,6 +3172,7 @@ impl Rp2350System {
         }
         if self.periph.sysctrl.xosc.power == Dormant::Starting(end) {
             self.periph.sysctrl.xosc.power = Dormant::Running;
+            self.periph.schedule_usb(end);
         }
 
         n != 0
@@ -3190,7 +3192,11 @@ impl Rp2350System {
     pub fn halt_reason(&self) -> Option<&str> {
         self.halt_reason.as_deref().or_else(|| {
             self.waiting_external()
-                .then_some(mimop_rp_common::Dormant::EXTERNAL_WAIT)
+                .then_some(if self.periph.sysctrl.rom.powman.powered_down() {
+                    "POWMAN P1 waiting for external input"
+                } else {
+                    mimop_rp_common::Dormant::EXTERNAL_WAIT
+                })
         })
     }
 

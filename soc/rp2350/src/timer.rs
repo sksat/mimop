@@ -118,10 +118,13 @@ impl Timer {
         Self::default()
     }
 
-    /// The counter restarts in the current global microsecond cell.
+    /// Resetting the counter leaves the shared clock phase intact.
     pub fn reset_at(&mut self, now: Tick) {
-        *self = Self::new();
-        self.offset = -(Self::tick_to_us(now) as i64);
+        *self = Self {
+            stopped: self.stopped,
+            offset: -(Self::tick_to_us(Tick(now.0.saturating_sub(self.stopped))) as i64),
+            ..Self::new()
+        };
     }
 
     fn tick_to_us(tick: Tick) -> u64 {

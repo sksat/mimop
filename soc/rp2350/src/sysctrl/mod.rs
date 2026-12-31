@@ -283,7 +283,7 @@ pub fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
         syscfg::BASE => s.syscfg.read(off),
         watchdog::BASE => s.watchdog.read(off, now),
         psm::BASE => s.psm.read(off),
-        USB_REGS => s.usb.clone().read(addr, now),
+        USB_REGS => s.usb.clone().read(addr, periph.active_tick(now)),
         USB_DPRAM => s.usb.word(addr)?,
         clocks::BASE => s.clocks.read(off, now),
         resets::BASE => s.resets.read(off),
@@ -325,7 +325,7 @@ pub fn read_mut(periph: &mut Peripherals, addr: u32, now: u64) -> Option<u32> {
         return Some(periph.sysctrl.rom.read(addr));
     }
     if addr & !0xfff == USB_REGS {
-        let value = periph.sysctrl.usb.read(addr, now);
+        let value = periph.sysctrl.usb.read(addr, periph.active_tick(now));
         periph.schedule_usb(now);
         return Some(value);
     }
@@ -925,6 +925,12 @@ mod tests {
             sys.run_until(Tick(4100));
             let due = sys.periph.sysctrl.usb.due;
             assert_eq!(due, 15_004_063);
+            let mut asleep = sys.fork().unwrap();
+            asleep.periph.sysctrl.xosc.power = mimop_rp_common::Dormant::Rosc;
+            asleep.run_until(Tick(4100 + due));
+            assert_eq!(asleep.status(), Status::Debounce);
+            assert_eq!(asleep.periph.sysctrl.usb.due, due * 2);
+            assert_eq!(asleep.fork().unwrap().periph.sysctrl.usb.due, due * 2);
             // Skip the quiet part of debounce, retaining a full paired window.
             sys.current_tick = Tick(due - 4096);
             let mut reference = sys.fork().unwrap();
