@@ -279,7 +279,7 @@ impl Bus {
                 0x28..=0x44 => "STARTEPOUT EasyDMA pointer, SIZE/MAXCNT or ownership",
                 0x24 | 0x48 | 0x51c | 0x530 => "isochronous transfer",
                 0x58 | 0x5c | 0x508 => "remote wakeup",
-                0x600..=0x79f => "EasyDMA PTR, MAXCNT or AMOUNT",
+                0x600..=0x7a8 => "EasyDMA PTR, MAXCNT or AMOUNT",
                 _ => "register or value",
             };
             self.failure = Some(format!(

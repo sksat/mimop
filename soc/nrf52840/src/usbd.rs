@@ -9,11 +9,11 @@ const DONE: u32 = 1 << 10;
 const DATA: u32 = 1 << 24;
 const EVENT: u32 = 1 << 22;
 const READY: u32 = 1 << 11;
-const SUPPORTED: u32 = 0x1ffffff & !(1 << 11 | 1 << 20);
+const SUPPORTED: u32 = 0x1ffffff;
 
 pub fn endpoint(o: u32, task: bool) -> bool {
     if task {
-        matches!(o, 4..=0x20 | 0x28..=0x44 | 0x4c..=0x54)
+        matches!(o, 4..=0x54)
     } else {
         (0x100..=0x160).contains(&o) && SUPPORTED & (1 << ((o - 0x100) / 4)) != 0
     }
@@ -47,7 +47,14 @@ pub struct Device {
     setup: [u8; 8],
     status: bool,
     mask: [u32; 2],
-    ep: [[Endpoint; 8]; 2],
+    ep: [[Endpoint; 9]; 2],
+    split: u32,
+    zero: bool,
+    iso: [Option<Vec<u8>>; 2],
+    crc_error: bool,
+    received: bool,
+    crossed_sof: bool,
+    iso_size: Option<u32>,
     pending: Option<Token>,
     unlocked: bool,
     workaround: [bool; 2],
@@ -57,16 +64,23 @@ pub struct Device {
 impl Device {
     pub fn valid(&self) -> bool {
         self.shorts & !31 == 0
-            && self.mask.iter().all(|&m| m <= 255)
+            && self.mask.iter().all(|&m| m <= 511)
+            && self.ep.iter().all(|row| {
+                row.iter().enumerate().all(|(i, e)| {
+                    let limit = if i == 8 { 1023 } else { 64 };
+                    e.max <= limit && e.amount <= limit && e.packet.is_none_or(|p| p.valid())
+                })
+            })
             && self
-                .ep
+                .iso
                 .iter()
                 .flatten()
-                .all(|e| e.max <= 64 && e.amount <= 64 && e.packet.is_none_or(|p| p.valid()))
+                .all(|v| v.len() <= self.capacity())
+            && matches!(self.split, 0 | 128)
             && self.pending.is_none_or(|t| t.ep < 8)
             && self.dma_due.is_none_or(|_| {
                 self.dma.0 < 2
-                    && self.dma.1 < 8
+                    && self.dma.1 < 9
                     && Self::range(&self.ep[self.dma.0][self.dma.1]).is_some()
             })
     }
@@ -85,6 +99,9 @@ impl Device {
         self.pulses |= flags;
     }
     pub fn apply_shortcuts(&mut self, now: u64) -> Result<(), &'static str> {
+        if self.crossed_sof {
+            return Err("ISO DMA crossed SOF");
+        }
         if self.shorts == 0 {
             return Ok(());
         }
@@ -116,12 +133,44 @@ impl Device {
         let end = start.checked_add(e.max as usize)?;
         (end <= crate::bus::SIZE as usize).then_some(start..end)
     }
+    fn capacity(&self) -> usize {
+        if self.split == 0 { 1023 } else { 512 }
+    }
+    fn iso_in(&mut self) -> Option<Vec<u8>> {
+        if self.mask[0] & 256 == 0 {
+            return None;
+        }
+        self.iso[0].take().or_else(|| self.zero.then(Vec::new))
+    }
+    fn iso_out(&mut self, data: &[u8], crc_ok: bool) -> Result<(), String> {
+        if self.mask[1] & 256 == 0 {
+            return Ok(());
+        }
+        if data.len() > self.capacity() || self.dma_due.is_some() && self.dma == (1, 8) {
+            return Err("ISO OUT buffer capacity or DMA conflict".into());
+        }
+        self.iso_size = Some(if data.is_empty() {
+            1 << 16
+        } else {
+            data.len() as u32
+        });
+        self.iso[1] = Some(data.to_vec());
+        self.received = true;
+        self.crc_error = !crc_ok;
+        Ok(())
+    }
     fn start(&mut self, now: u64, d: usize, i: usize) -> Option<u32> {
         let e = &self.ep[d][i];
         if !self.enabled
             || self.mask[d] & (1 << i) == 0
             || self.dma_due.is_some()
-            || if d == 0 {
+            || if i == 8 {
+                if d == 0 {
+                    e.max as usize > self.capacity() || self.iso[0].is_some()
+                } else {
+                    self.iso[1].as_ref()?.len() > e.max as usize
+                }
+            } else if d == 0 {
                 e.packet.is_some()
             } else {
                 e.packet?.bytes().len() != e.max as usize
@@ -141,6 +190,18 @@ impl Device {
         let (d, i) = self.dma;
         let e = self.ep.get_mut(d)?.get_mut(i)?;
         let bytes = ram.get_mut(Self::range(e)?)?;
+        if i == 8 {
+            e.amount = if d == 0 {
+                self.iso[0] = Some(bytes.to_vec());
+                e.max
+            } else {
+                let data = self.iso[1].take()?;
+                bytes.get_mut(..data.len())?.copy_from_slice(&data);
+                data.len() as u32
+            };
+            self.raise(if d == 0 { 1 << 11 } else { 1 << 20 });
+            return Some(());
+        }
         if d == 0 {
             e.packet = Some(Packet::new(bytes)?);
         } else {
@@ -175,19 +236,22 @@ impl Device {
                 0x4a0..=0x4bc => self.ep[1][((o - 0x4a0) / 4) as usize]
                     .packet
                     .map_or(0, |p| p.bytes().len() as u32),
+                0x4c0 => self.iso_size.unwrap_or(1 << 16),
+                0x51c => self.split,
+                0x530 => self.zero.into(),
                 0x500 => self.enabled.into(),
                 0x504 => self.pullup.into(),
                 0x510 => self.mask[0],
                 0x514 => self.mask[1],
                 0x520 => self.frame.into(),
                 0x52c => 0,
-                0x600..=0x79f => return self.descriptor(o, w),
+                0x600..=0x7a8 => return self.descriptor(o, w),
                 _ => return None,
             });
         }
         match o {
-            4..=0x20 if v == 1 => return self.start(now, 0, ((o - 4) / 4) as usize),
-            0x28..=0x44 if v == 1 => return self.start(now, 1, ((o - 0x28) / 4) as usize),
+            4..=0x24 if v == 1 => return self.start(now, 0, ((o - 4) / 4) as usize),
+            0x28..=0x48 if v == 1 => return self.start(now, 1, ((o - 0x28) / 4) as usize),
             0x4c if v == 1 => self.ep[1][0].armed = true,
             0x50 if v == 1 => self.status = true,
             0x54 if v <= 1 => {
@@ -221,14 +285,29 @@ impl Device {
                 }
             }
             0x504 if v <= 1 => self.pullup = v != 0,
-            0x510 | 0x514 if v <= 255 => {
+            0x530 if v <= 1 => self.zero = v == 1,
+            0x51c
+                if matches!(v, 0 | 128)
+                    && self.dma_due.is_none()
+                    && self.iso.iter().all(Option::is_none)
+                    && (v != 0 || self.mask[0] & self.mask[1] & 256 == 0) =>
+            {
+                self.split = v
+            }
+            0x510 | 0x514 if v <= 511 => {
                 let d = ((o - 0x510) / 4) as usize;
-                for i in 0..8 {
+                if self.split == 0 && self.mask[d ^ 1] & v & 256 != 0 {
+                    return None;
+                }
+                if self.dma_due.is_some() && self.dma.0 == d && v & (1 << self.dma.1) == 0 {
+                    return None;
+                }
+                if v & 256 == 0 {
+                    self.iso[d] = None
+                }
+                for (i, ep) in self.ep[d].iter_mut().enumerate() {
                     if v & (1 << i) == 0 {
-                        if self.dma_due.is_some() && self.dma == (d, i) {
-                            return None;
-                        }
-                        self.ep[d][i] = Endpoint::default();
+                        *ep = Endpoint::default();
                     }
                 }
                 self.mask[d] = v;
@@ -247,7 +326,7 @@ impl Device {
                     _ => return None,
                 }
             }
-            0x600..=0x79f => return self.descriptor(o, w),
+            0x600..=0x7a8 => return self.descriptor(o, w),
             _ => return None,
         }
         Some(0)
@@ -261,7 +340,7 @@ impl Device {
         let e = self.ep[d].get_mut(i)?;
         let reg = match (o & 255) % 20 {
             0 => &mut e.ptr,
-            4 if w.unwrap_or(0) <= 64 => &mut e.max,
+            4 if w.unwrap_or(0) <= if i == 8 { 1023 } else { 64 } => &mut e.max,
             8 if w.is_none() => &mut e.amount,
             _ => return None,
         };
@@ -277,6 +356,11 @@ impl UsbDevicePort for Device {
     }
     fn bus_reset(&mut self, _: u64) {
         self.ep = Default::default();
+        self.iso = Default::default();
+        self.iso_size = None;
+        self.received = false;
+        self.crossed_sof = false;
+        self.crc_error = false;
         self.mask = [1; 2];
         self.address = 0;
         self.pending = None;
@@ -289,6 +373,16 @@ impl UsbDevicePort for Device {
     }
     fn sof(&mut self, _: u64, frame: u16) {
         self.frame = frame;
+        if std::mem::take(&mut self.crc_error) {
+            self.signal(1)
+        }
+        if self.dma_due.is_some() && self.dma.1 == 8 {
+            self.crossed_sof = true
+        }
+        if !std::mem::take(&mut self.received) {
+            self.iso[1] = None;
+            self.iso_size = Some(0)
+        }
         self.raise(1 << 21)
     }
     fn suspend(&mut self, _: u64) {
@@ -374,6 +468,27 @@ impl UsbDevicePort for Device {
             self.data |= 1 << (16 * d + i);
             self.raise(DATA);
         }
+    }
+}
+
+impl crate::System {
+    /// Deliver a full-speed IN token on endpoint 8. None means no response.
+    pub fn usb_iso_in(&mut self, address: u8) -> Option<Vec<u8>> {
+        self.sync();
+        let d = &mut self.bus.usb.device;
+        if d.address != address || !d.pull_up() {
+            return None;
+        }
+        d.iso_in()
+    }
+    /// Deliver endpoint 8 data without a handshake, including a possible CRC error.
+    pub fn usb_iso_out(&mut self, address: u8, data: &[u8], crc_ok: bool) -> Result<(), String> {
+        self.sync();
+        let d = &mut self.bus.usb.device;
+        if d.address != address || !d.pull_up() {
+            return Ok(());
+        }
+        d.iso_out(data, crc_ok)
     }
 }
 
@@ -487,4 +602,43 @@ mod tests {
         d.access(0, 0x618, Some(3)).unwrap();
         assert_eq!(d.access(0, 8, Some(1)), None);
     }
+}
+
+// PS v1.1 §6.35.11. ISO packets have no handshake or data toggle.
+#[test]
+fn iso_frames() {
+    let mut d = Device::default();
+    let mut ram = vec![0x55; 2048];
+    for (o, v) in [
+        (0x500, 1),
+        (0x510, 256),
+        (0x6a0, RAM),
+        (0x6a4, 1023),
+        (0x24, 1),
+    ] {
+        d.access(0, o, Some(v)).unwrap();
+    }
+    assert_eq!(d.started, 256);
+    d.complete(&mut ram).unwrap();
+    assert_ne!(d.events.flags & (1 << 11), 0);
+    assert_eq!(d.iso_in(), Some(vec![0x55; 1023]));
+    assert_eq!(d.iso_in(), None);
+    d.access(0, 0x530, Some(1)).unwrap();
+    assert_eq!(d.iso_in(), Some(vec![]));
+    assert_eq!(d.access(0, 0x514, Some(256)), None);
+    d.access(0, 0x51c, Some(128)).unwrap();
+    d.access(0, 0x514, Some(256)).unwrap();
+    assert!(d.iso_out(&[0; 513], true).is_err());
+    d.iso_out(&[42; 512], false).unwrap();
+    d.sof(0, 1);
+    assert_eq!(d.cause & 1, 1);
+    assert_eq!(d.access(0, 0x4c0, None), Some(512));
+    for (o, v) in [(0x7a0, RAM), (0x7a4, 512), (0x48, 1)] {
+        d.access(0, o, Some(v)).unwrap();
+    }
+    d.complete(&mut ram).unwrap();
+    assert_eq!(&ram[..512], &[42; 512]);
+    assert_ne!(d.events.flags & (1 << 20), 0);
+    d.iso_out(&[], true).unwrap();
+    assert_eq!(d.access(0, 0x4c0, None), Some(1 << 16));
 }

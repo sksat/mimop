@@ -2340,7 +2340,8 @@ USBDETECTED と USBREMOVED を立てる。接続から 640 tick 後に USBPWRRDY
 HFXO、ENABLE、USBPULLUP がそろうと列挙を始める。割り込みは POWER が 0、USBD が 39。
 nrf-usbd と embassy-nrf の異常対策 171、187 の操作を受け付ける。異常自体は再現しない。
 
-EP0〜7 の EasyDMA は同時に 1 件を扱い、転送長に 1 を加えた tick 数で完了すると仮定する。
+EP8 の等時転送は `System::usb_iso_in` と `usb_iso_out` で渡す。ACK は使わず、OUT の CRC エラーは次の SOF で通知する。
+EP0〜8 の EasyDMA は同時に 1 件を扱い、転送長に 1 を加えた tick 数で完了すると仮定する。
 IN の END で RAM を解放し、ACK までデータを保持する。OUT は受信後に SIZE と MAXCNT が
 一致したときだけ RAM に転送する。SET_ADDRESS はステータス段階の ACK で反映する。
 EP0DATADONE と ENDEPOUT0 からの 5 通りの SHORTS を PPI より先に処理する。

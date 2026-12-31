@@ -27,7 +27,7 @@ All crates in the workspace share one version and are released together.
   PWM supports live mode and divider changes at counter boundaries while counting up.
   SAADC supports input bias and timed oversampling. Added factory calibration data and
   reset pin mapping. EGU0–5, QDEC, COMP, LPCOMP and AES-128 ECB support interrupts and PPI.
-  I2S streams samples in master and slave mode.
+  I2S streams samples in master and slave mode. USBD supports isochronous transfers.
   LPCOMP can also wake the chip from System OFF.
   Saved states now use schema 6.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger

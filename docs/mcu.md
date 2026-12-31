@@ -784,7 +784,7 @@ because the bootloader and UF2 files are not supported.
 | Watchdog | ✅ | |
 | RNG | ✅ | |
 | TEMP | 🟡 | Always 25 °C |
-| USBD, CDC ACM with EasyDMA | 🟡 | Isochronous transfers, remote wakeup, low power mode |
+| USBD, CDC ACM and isochronous transfers | 🟡 | Remote wakeup, low power mode |
 | I2S master and slave | ✅ | |
 | Radio, and the CCM and AAR accelerators it uses | ❌ | |
 | EGU0–5 | ✅ | |

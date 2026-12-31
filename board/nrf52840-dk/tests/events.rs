@@ -181,3 +181,11 @@ fn i2s_stream() {
         led(&mut b, 100_000, true)
     }
 }
+
+// PS v1.1 §6.35.11.1.
+#[test]
+fn iso_dma() {
+    if let Some(mut b) = boot("firmware-hal", "iso") {
+        led(&mut b, 100_000, true)
+    }
+}
