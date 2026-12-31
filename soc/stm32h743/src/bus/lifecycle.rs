@@ -105,6 +105,7 @@ impl Stm32h743Bus {
                 .filter_map(Usart::next_event)
                 .chain(self.links.i2c.iter().filter_map(|ip| ip.host_deadline()))
                 .chain(self.iwdg.deadline().map(Tick))
+                .chain(self.lptim.deadline())
                 .chain(self.rtc.next)
                 .min();
             if self.power == PowerState::StopRunD3 {
@@ -157,6 +158,7 @@ impl Stm32h743Bus {
             .chain(self.timer_requests.deadline(self.now))
             .chain(self.links.deadline())
             .chain(self.iwdg.deadline().map(Tick))
+            .chain(self.lptim.deadline())
             .chain(self.rtc.next)
             .chain(self.wwdg.deadline().map(Tick))
             .chain(self.usb[1].due)

@@ -84,6 +84,7 @@ enum Target {
     Pwr,
     Flash,
     Iwdg,
+    Lptim(usize),
     Wwdg,
     Dbg,
     Axi(crate::axi::Register),
@@ -146,6 +147,7 @@ pub struct Stm32h743Bus {
     #[serde(skip)]
     pub(crate) reload_tick: Option<Tick>,
     crc: mimop_stm32_common::ip::crc::Crc,
+    pub(crate) lptim: mimop_stm32_common::ip::lptim::Lptim,
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
     pwr: Pwr,
@@ -303,6 +305,7 @@ impl Stm32h743Bus {
             last_watchdog_reset: None,
             reload_tick: None,
             crc: Default::default(),
+            lptim: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::H7),
             wwdg: mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::H7),
             rcc,
@@ -605,6 +608,10 @@ impl Stm32h743Bus {
             || (irq == 4 && self.flash_if.irq())
             || self.exti.irq(irq)
             || self.tim_irq(irq)
+            || [93, 138, 139, 140, 141]
+                .into_iter()
+                .position(|n| n == irq)
+                .is_some_and(|i| self.lptim.irq(i))
             || (matches!(irq, 79 | 80) && self.security_line(irq))
             || (irq == 92 && self.qspi.line())
             || (irq == 61 && self.eth_line())
@@ -697,7 +704,53 @@ impl Stm32h743Bus {
         self.debug_hold = hold;
         self.sync_watchdogs(at);
     }
+    fn sync_lptim(&mut self, at: Tick) {
+        let c = self.rcc.clocks();
+        for (i, (en, rst, bit, mux, shift)) in [
+            (0xe8, 0x90, 9, 0x54, 28),
+            (0xf4, 0x9c, 9, 0x58, 10),
+            (0xf4, 0x9c, 10, 0x58, 13),
+            (0xf4, 0x9c, 11, 0x58, 13),
+            (0xf4, 0x9c, 12, 0x58, 13),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let read = |r| self.rcc.read(r).unwrap_or(0);
+            let gate = read(en) & (1 << bit) != 0;
+            let reset = read(rst) & (1 << bit) != 0;
+            let rate = match read(mux) >> shift & 7 {
+                0 if !self.power.deep() => {
+                    if i == 0 {
+                        c.pclk1_hz
+                    } else {
+                        c.pclk4_hz
+                    }
+                }
+                3 if read(0x70) & 2 != 0 => 32768,
+                4 if read(0x74) & 2 != 0 => 32000,
+                1 | 2 | 5..=7 if gate => {
+                    self.attention
+                        .set_unsupported_if_absent(|| "unsupported: LPTIM kernel clock".into());
+                    0
+                }
+                _ => 0,
+            };
+            self.lptim
+                .clock(i, at, c.cpu_hz, if gate { rate } else { 0 }, gate, reset);
+        }
+        self.deadline.set(None);
+    }
+    fn write_lptim(&mut self, i: usize, off: u32, v: u32, lanes: u32) {
+        self.sync_lptim(self.now);
+        if let Err(reason) = self.lptim.write(i, off, v, lanes, self.now) {
+            self.attention.set_unsupported_if_absent(|| reason.into());
+        }
+    }
     fn sync_watchdogs(&mut self, at: Tick) {
+        if self.lptim.configured() {
+            self.sync_lptim(at);
+        }
         const DBG_IWDG_STOP: u32 = 1 << 18;
         const DBG_WWDG_STOP: u32 = 1 << 6;
         let mut freeze_i = self.debug_hold && self.dbg.read(0x54).unwrap() & DBG_IWDG_STOP != 0;
@@ -874,6 +927,7 @@ impl Stm32h743Bus {
             Target::Eth(off) if self.eth.enabled() => self.read_eth(off, lanes),
             Target::Axi(r) => self.axi.read(r),
             Target::Crc => self.crc_access(address, None),
+            Target::Lptim(i) => self.lptim.read(i, offset, self.now),
             Target::Iwdg => self.iwdg.read(offset),
             Target::Wwdg => self.read_wwdg(offset),
             Target::Dbg => self.dbg.read(offset).unwrap(),
@@ -1066,6 +1120,10 @@ impl Stm32h743Bus {
             }
             Target::Crc => {
                 self.crc_access(address, Some((shifted, lanes)));
+                Ok(())
+            }
+            Target::Lptim(i) => {
+                self.write_lptim(i, offset, shifted, lanes);
                 Ok(())
             }
             Target::Iwdg => {

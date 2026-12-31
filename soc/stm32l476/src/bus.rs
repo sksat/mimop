@@ -50,6 +50,7 @@ pub struct Stm32l476Bus {
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
     rtc: Box<mimop_stm32_common::ip::rtc_clock::Domain>,
     crc: mimop_stm32_common::ip::crc::Crc,
+    pub(crate) lptim: mimop_stm32_common::ip::lptim::Lptim,
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     usb: Box<Link<Device>>,
     pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
@@ -185,6 +186,7 @@ impl Stm32l476Bus {
             last_watchdog_reset: None,
             rtc: Default::default(),
             crc: Default::default(),
+            lptim: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::L4),
             usb: Box::new(Link::new(Device::new(Instance::L476Fs), false)),
             wwdg: mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::L4),
@@ -351,6 +353,7 @@ impl Stm32l476Bus {
             .into_iter()
             .chain(self.programmer.deadline())
             .chain(self.iwdg.deadline().map(Tick))
+            .chain(self.lptim.deadline())
             .chain(self.usb.due)
             .chain(self.wwdg.deadline().map(Tick))
             .chain(self.pwr.next_event())
@@ -544,7 +547,42 @@ impl Stm32l476Bus {
         self.debug_hold = hold;
         self.sync_watchdogs(at);
     }
+    fn sync_lptim(&mut self, at: Tick) {
+        use crate::rcc::reg::*;
+        for (i, (en, rst, bit)) in [(APB1ENR1, APB1RSTR1, 31), (APB1ENR2, APB1RSTR2, 5)]
+            .into_iter()
+            .enumerate()
+        {
+            let gate = self.rcc.gate(en, bit);
+            let reset = self.rcc.read(rst) & (1 << bit) != 0;
+            let rate = match self.rcc.read(CCIPR) >> (18 + i * 2) & 3 {
+                0 if !self.power.stopped() => self.rcc.pclk1_hz(),
+                1 if self.rcc.read(CSR) & 2 != 0 => 32000,
+                2 if !self.power.stopped() => 16000000,
+                3 if self.rcc.read(BDCR) & 2 != 0 => 32768,
+                _ => 0,
+            };
+            self.lptim.clock(
+                i,
+                at,
+                self.rcc.hclk_hz(),
+                if gate { rate } else { 0 },
+                gate,
+                reset,
+            );
+        }
+        self.deadline.set(None);
+    }
+    fn write_lptim(&mut self, i: usize, off: u32, v: u32, lanes: u32) {
+        self.sync_lptim(self.now);
+        if let Err(reason) = self.lptim.write(i, off, v, lanes, self.now) {
+            self.attention.set_unsupported(reason.into());
+        }
+    }
     fn sync_watchdogs(&mut self, at: Tick) {
+        if self.lptim.configured() {
+            self.sync_lptim(at);
+        }
         const DBG_IWDG_STOP: u32 = 1 << 12;
         const DBG_WWDG_STOP: u32 = 1 << 11;
         let mut freeze_i = self.debug_hold && self.dbg[1] & DBG_IWDG_STOP != 0;

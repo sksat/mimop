@@ -37,6 +37,7 @@ pub(super) enum Block {
     Crc,
     Wwdg,
     Iwdg,
+    Lptim(usize),
     Usb(usize),
 }
 
@@ -96,6 +97,11 @@ const fn page(start: u32) -> [Block; 256] {
             0x4001_4800 => Tim(TimId::Tim17),
             0x4000_7400 => Dac,
             0x5802_4c00 => Crc,
+            0x4000_2400 => Lptim(0),
+            0x5800_2400 => Lptim(1),
+            0x5800_2800 => Lptim(2),
+            0x5800_2c00 => Lptim(3),
+            0x5800_3000 => Lptim(4),
             0x5800_4800 => Iwdg,
             SPI1_BASE => Spi(SpiId::Spi1),
             SPI2_BASE => Spi(SpiId::Spi2),
@@ -166,6 +172,7 @@ impl Stm32h743Bus {
         Ok(match Block::lookup(address) {
             Block::Usb(i) => Target::Usb(i, address & 65535),
             Block::Wwdg if offset < 12 => Target::Wwdg,
+            Block::Lptim(i) if offset < 36 => Target::Lptim(i),
             Block::Iwdg if offset < 20 => Target::Iwdg,
             Block::Crc => Target::Crc,
             Block::Tim(id) if offset <= 0x68 => Target::Tim(id),

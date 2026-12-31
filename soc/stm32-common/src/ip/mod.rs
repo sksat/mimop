@@ -22,6 +22,7 @@ pub mod i2c;
 pub mod i2c_line;
 pub mod i2c_v2;
 pub mod iwdg;
+pub mod lptim;
 pub mod quadspi;
 pub mod rtc_clock;
 pub mod rtc_v2;

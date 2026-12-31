@@ -84,6 +84,7 @@ enum Target {
     Rtc,
     Crc,
     Iwdg(u32),
+    Lptim(usize, u32),
     Wwdg(u32),
     Dbg(u32),
     Adc(u32),
@@ -103,6 +104,7 @@ pub struct Stm32g071Bus {
     pub(crate) last_watchdog_reset: Option<(&'static str, Tick)>,
     rtc: Box<rtc::Backup>,
     crc: mimop_stm32_common::ip::crc::Crc,
+    pub(crate) lptim: mimop_stm32_common::ip::lptim::Lptim,
     pub(crate) iwdg: mimop_stm32_common::ip::iwdg::Iwdg,
     pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
     pub gpio: [GpioPort; 5],
@@ -384,6 +386,7 @@ impl Stm32g071Bus {
             last_watchdog_reset: None,
             rtc: Default::default(),
             crc: Default::default(),
+            lptim: Default::default(),
             iwdg: mimop_stm32_common::ip::iwdg::Iwdg::new(mimop_stm32_common::ip::iwdg::G0),
             wwdg: mimop_stm32_common::ip::wwdg::Wwdg::new(mimop_stm32_common::ip::wwdg::G0),
             rcc: Rcc::new(hse_hz),
@@ -632,7 +635,43 @@ impl Stm32g071Bus {
         self.flash_if[8] =
             (self.flash_if[8] & !(3 << 17)) | (u32::from(stop) << 17) | (u32::from(standby) << 18);
     }
+    fn sync_lptim(&mut self, at: Tick) {
+        use crate::rcc::reg::*;
+        for (i, (en, rst, bit)) in [(APBENR1, APBRSTR1, 31), (APBENR1, APBRSTR1, 30)]
+            .into_iter()
+            .enumerate()
+        {
+            let gate = self.rcc.gate(en, bit);
+            let reset = self.rcc.read(rst) & (1 << bit) != 0;
+            let rate = match self.rcc.read(CCIPR) >> (18 + i * 2) & 3 {
+                0 if !self.stopped => self.rcc.pclk_hz(),
+                1 if self.rcc.read(CSR) & 2 != 0 => 32000,
+                2 if !self.stopped => 16000000,
+                3 if self.rcc.read(BDCR) & 2 != 0 => 32768,
+                _ => 0,
+            };
+            self.lptim.clock(
+                i,
+                at,
+                self.rcc.hclk_hz(),
+                if gate { rate } else { 0 },
+                gate,
+                reset,
+            );
+        }
+        self.irq_dirty |= 0x30;
+        self.next_due.set(None);
+    }
+    fn write_lptim(&mut self, i: usize, off: u32, v: u32, lanes: u32) {
+        self.sync_lptim(self.tick);
+        if let Err(reason) = self.lptim.write(i, off, v, lanes, self.tick) {
+            self.attention.set_unsupported(reason.into());
+        }
+    }
     fn sync_watchdogs(&mut self, at: Tick) {
+        if self.lptim.configured() {
+            self.sync_lptim(at);
+        }
         const DBG_IWDG_STOP: u32 = 1 << 12;
         const DBG_WWDG_STOP: u32 = 1 << 11;
         let run_bit = if self.resets() { 18 } else { 17 };
@@ -996,6 +1035,7 @@ impl Stm32g071Bus {
             .chain(self.tim_events.next())
             .chain(self.programmer.deadline())
             .chain(self.iwdg.deadline().map(Tick))
+            .chain(self.lptim.deadline())
             .chain(self.wwdg.deadline().map(Tick))
             .chain(self.serial.events.next())
             .chain(dma_due)
@@ -1076,6 +1116,7 @@ impl Stm32g071Bus {
                     || self.tim[0].trigger_commutation_irq()
             }
             1 => self.tim[0].compare_irq(),
+            4 | 5 => self.tim[i - 1].irq() || self.lptim.irq(i - 4),
             _ => self.tim[i - 1].irq(),
         }
     }
@@ -1155,6 +1196,12 @@ impl Stm32g071Bus {
         const WWDG: u32 = 0x4000_2c00;
         if address.wrapping_sub(WWDG) < 12 {
             return Some(Target::Wwdg(address - WWDG));
+        }
+        if matches!(address & !1023, 0x4000_7c00 | 0x4000_9400) && address & 1023 < 36 {
+            return Some(Target::Lptim(
+                usize::from(address >= 0x4000_9400),
+                address & 1023,
+            ));
         }
         const IWDG: u32 = 0x4000_3000;
         if address.wrapping_sub(IWDG) < 20 {
@@ -1412,6 +1459,7 @@ impl Stm32g071Bus {
                 },
                 (address & 3) * 8,
             ),
+            Target::Lptim(i, o) => (self.lptim.read(i, o & !3, self.tick), (o & 3) * 8),
             Target::Iwdg(o) => (self.iwdg.read(o & !3), (o & 3) * 8),
             Target::Wwdg(o) => (self.read_wwdg(o & !3), (o & 3) * 8),
             Target::Dbg(o) => (self.dbgmcu[(o / 4) as usize], (o & 3) * 8),
@@ -1871,6 +1919,7 @@ impl Stm32g071Bus {
                         .set_unsupported(format!("unsupported STM32G071 {reason} at {address:#x}"));
                 }
             }
+            Target::Lptim(i, o) => self.write_lptim(i, o & !3, shifted, lanes),
             Target::Iwdg(o) => self.write_iwdg(o & !3, shifted, lanes),
             Target::Wwdg(o) => self.write_wwdg(o & !3, shifted, lanes),
             Target::Dbg(o) => {
@@ -2003,6 +2052,7 @@ impl Stm32g071Bus {
                     0
                 }
             }
+            Target::Lptim(i, o) => self.lptim.read(i, o & !3, self.tick),
             Target::Iwdg(o) => self.iwdg.read(o & !3),
             Target::Wwdg(o) => self.read_wwdg(o & !3),
             Target::Dbg(o) => self.dbgmcu[(o / 4) as usize],

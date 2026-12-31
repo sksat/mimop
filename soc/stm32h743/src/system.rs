@@ -727,6 +727,11 @@ impl Stm32h743System {
             }
             return;
         }
+        if self.bus.lptim.configured() {
+            for (i, irq) in [93, 138, 139, 140, 141].into_iter().enumerate() {
+                self.scs.nvic.set_line(irq, self.bus.lptim.irq(i));
+            }
+        }
         const WWDG_IRQ: usize = 0;
         if self.bus.wwdg.read(mimop_stm32_common::ip::wwdg::CR) & mimop_stm32_common::ip::wwdg::WDGA
             != 0

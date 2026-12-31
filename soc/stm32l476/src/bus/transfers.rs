@@ -24,6 +24,7 @@ enum Target {
     Rtc,
     Crc,
     Iwdg,
+    Lptim(usize),
     Wwdg,
     Usb(u32),
     Dbg(usize),
@@ -55,6 +56,9 @@ impl Stm32l476Bus {
             m::WWDG_BASE if off <= 8 => Target::Wwdg,
             m::RTC_BASE => Target::Rtc,
             m::CRC_BASE => Target::Crc,
+            m::LPTIM1_BASE | m::LPTIM2_BASE if off < 32 => {
+                Target::Lptim(usize::from(a >= m::LPTIM2_BASE))
+            }
             m::IWDG_BASE if off <= 16 => Target::Iwdg,
             m::ADC1_BASE => Target::Adc,
             m::DMA1_BASE => Target::Dma(0),
@@ -198,6 +202,7 @@ impl Stm32l476Bus {
                     0
                 }
             }
+            Target::Lptim(i) => self.lptim.read(i, off, self.now),
             Target::Iwdg => self.iwdg.read(off),
             Target::Usb(a) => self.usb_access(a, lanes, None),
             Target::Wwdg => self.read_wwdg(off),
@@ -302,6 +307,7 @@ impl Stm32l476Bus {
                         .set_unsupported(format!("unsupported STM32L476 {reason} at {address:#x}"));
                 }
             }
+            Target::Lptim(i) => self.write_lptim(i, off, v, lanes),
             Target::Iwdg => self.write_iwdg(off, v, lanes),
             Target::Usb(a) => {
                 self.usb_access(a, lanes, Some(v));

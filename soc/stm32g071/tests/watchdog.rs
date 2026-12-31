@@ -49,3 +49,33 @@ fn watchdog_options_survive_reset_and_sleep_snapshot() {
         assert_eq!(replay.last_watchdog_reset(), None);
     }
 }
+// RM0444 §§26.4.10, 26.7.1–8. The counter inherits the selected kernel rate.
+#[test]
+fn lptim_sync_and_wrap() {
+    let mut s = system();
+    let base = 0x4000_7c00;
+    for (addr, value) in [
+        (APB_ENR, 1 << 31),
+        (base + 8, 2),
+        (base + 16, 1),
+        (base + 24, 15),
+        (base + 20, 6),
+    ] {
+        s.cpu_write32(addr, value).unwrap();
+    }
+    assert_eq!(s.cpu_read32(base).unwrap() & 0x18, 0);
+    s.run_until(Tick(8));
+    assert_eq!(s.cpu_read32(base).unwrap() & 0x18, 0x18);
+    s.cpu_write32(base + 16, 5).unwrap();
+    s.run_until(Tick(13));
+    let mut copy = s.fork().unwrap();
+    s.run_until(Tick(45));
+    while copy.current_tick() < Tick(45) {
+        assert!(copy.step_one());
+    }
+    for m in [&mut s, &mut copy] {
+        assert_eq!(m.cpu_read32(base + 28), Ok(5));
+        assert_eq!(m.cpu_read32(base).unwrap() & 3, 3);
+        assert_ne!(m.cpu_read32(0xe000_e200).unwrap() & (1 << 17), 0);
+    }
+}

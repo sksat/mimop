@@ -139,6 +139,7 @@ impl Stm32g071Bus {
                         .filter(|u| u.stop_mode())
                         .filter_map(Usart::next_event),
                 )
+                .chain(self.lptim.deadline())
                 .chain(self.serial.i2c.iter().filter_map(|ip| ip.host_deadline()))
                 .min();
         self.next_due.set(Some(next));
@@ -165,7 +166,7 @@ impl Stm32g071Bus {
         if self.rtc.domain.clock.next.is_some_and(|t| t <= now) {
             self.sync_rtc();
         }
-        if self.iwdg.deadline().is_some_and(|t| t <= now.0) {
+        if self.lptim.configured() || self.iwdg.deadline().is_some_and(|t| t <= now.0) {
             self.sync_watchdogs(now);
         }
         for (i, u) in self.usart.iter_mut().enumerate() {

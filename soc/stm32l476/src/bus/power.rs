@@ -134,6 +134,7 @@ impl Stm32l476Bus {
                     .map(|d| Tick(d.0.saturating_add(self.links.stopped_ticks)))
             }))
             .chain(self.iwdg.deadline().map(Tick))
+            .chain(self.lptim.deadline())
             .chain(self.rtc.clock.next)
             .chain(self.rcc.stop_deadline())
             .min()
