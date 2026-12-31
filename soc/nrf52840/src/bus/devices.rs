@@ -53,7 +53,7 @@ pub(super) fn endpoint(base: u32, o: u32, task: bool) -> bool {
     crate::ip::index(o, offset, 32).is_some_and(|bit| mask & (1 << bit) != 0)
 }
 impl Bus {
-    fn signal(&mut self, i: usize) -> &mut Signal {
+    pub(super) fn signal(&mut self, i: usize) -> &mut Signal {
         match i {
             6 => &mut self.adc.signal,
             13 => &mut self.temp.signal,

@@ -40,7 +40,7 @@ impl Bus {
                 self.failure = Some(err.clone())
             }
         }
-        self.schedule();
+        self.schedule_serial();
         r
     }
     pub fn keep_components(&mut self, old: &mut Self) {

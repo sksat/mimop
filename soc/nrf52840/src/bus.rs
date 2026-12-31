@@ -94,6 +94,7 @@ pub struct Bus {
     pub wired: Vec<(mimop::bus_component::BusComponentSpec, u8)>,
     serial_due: [Option<u64>; 6],
     next_due: Option<u64>,
+    device_due: Option<u64>,
     hwfc: u8,
     irq_dirty: u16,
     now: u64,
@@ -132,6 +133,7 @@ impl Default for Bus {
             wired: vec![],
             serial_due: [None; 6],
             next_due: None,
+            device_due: None,
             hwfc: 0,
             irq_dirty: 0,
             now: 0,
@@ -139,19 +141,33 @@ impl Default for Bus {
     }
 }
 impl Bus {
+    fn earliest_device(&self) -> Option<u64> {
+        [
+            self.nvmc.due,
+            self.adc.signal.due,
+            self.wdt.signal.due,
+            self.rng.signal.due,
+            self.temp.signal.due,
+        ]
+        .into_iter()
+        .chain(self.pwm.iter().map(|p| p.signal.due))
+        .flatten()
+        .min()
+    }
     fn earliest(&self) -> Option<u64> {
         self.serial_due
             .iter()
             .copied()
-            .chain([self.rng.signal.due])
-            .chain([self.temp.signal.due])
-            .chain([self.nvmc.due, self.adc.signal.due, self.wdt.signal.due])
-            .chain(self.pwm.iter().map(|p| p.signal.due))
             .flatten()
+            .chain(self.device_due)
             .min()
     }
-    fn schedule(&mut self) {
+    fn schedule_serial(&mut self) {
         self.next_due = self.earliest()
+    }
+    fn schedule(&mut self) {
+        self.device_due = self.earliest_device();
+        self.schedule_serial()
     }
     pub fn reset(&mut self) {
         let mut fresh = Self::default();
@@ -183,39 +199,17 @@ impl Bus {
         while self.irq_dirty != 0 {
             let i = self.irq_dirty.trailing_zeros() as usize;
             self.irq_dirty &= self.irq_dirty - 1;
-            if (7..=10).contains(&i) {
-                nvic.set_line([28, 33, 34, 45][i - 7], self.pwm[i - 7].signal.events.irq());
-                continue;
+            match i {
+                0..=1 => nvic.set_line([2, 40][i], self.uart[i].irq()),
+                2..=5 => nvic.set_line([3, 4, 35, 47][i - 2], self.master[i - 2].irq()),
+                6..=13 => nvic.set_line(
+                    [7, 28, 33, 34, 45, 16, 13, 12][i - 6],
+                    self.signal(i).events.irq(),
+                ),
+                14 => return Action::Reset,
+                15 => changed = Action::Flush,
+                _ => unreachable!(),
             }
-            if i == 11 {
-                nvic.set_line(16, self.wdt.signal.events.irq());
-                continue;
-            }
-            if i == 14 {
-                return Action::Reset;
-            }
-            if i == 12 {
-                nvic.set_line(13, self.rng.signal.events.irq());
-                continue;
-            }
-            if i == 13 {
-                nvic.set_line(12, self.temp.signal.events.irq());
-                continue;
-            }
-            if i == 6 {
-                nvic.set_line(7, self.adc.signal.events.irq());
-                continue;
-            }
-            if i == 15 {
-                changed = Action::Flush;
-                continue;
-            }
-            if i >= 2 {
-                let m = &self.master[i - 2];
-                nvic.set_line([3, 4, 35, 47][i - 2], m.irq());
-                continue;
-            }
-            nvic.set_line([2, 40][i], self.uart[i].irq())
         }
         nvic.repend_held();
         changed
@@ -241,10 +235,7 @@ impl Bus {
             return t.access(o, w, channels(i));
         }
         match base {
-            RNG => return self.device(base, o, w),
-            TEMP => return self.device(base, o, w),
-            ADC | WDT => return self.device(base, o, w),
-            _ if PWM.contains(&base) => return self.device(base, o, w),
+            ADC | WDT | RNG | TEMP => return self.device(base, o, w),
             PPI => {
                 if let (Some(addr), Some(task)) = (w, Ppi::endpoints(o))
                     && !events::valid(addr, task)
@@ -279,6 +270,7 @@ impl Bus {
                 }
                 return Some(r);
             }
+            _ if PWM.contains(&base) => return self.device(base, o, w),
             _ => {
                 if let Some(i) = UART.iter().position(|&b| b == base) {
                     return self.uart_access(i, o, w);
@@ -429,6 +421,7 @@ impl Bus {
             && self.uart[1].mode != 4
             && self.hwfc < 4
             && self.next_due.is_none_or(|d| d > tick)
+            && self.device_due == self.earliest_device()
             && self.next_due == self.earliest()
             && self.nvmc.valid()
             && self.adc.valid()
