@@ -587,11 +587,17 @@ fn elf_selection_keeps_e6_override() {
 
 #[test]
 fn wfi_and_dormant_wait_for_aon() {
-    for sleep in ["wfi", "li t0,0x400e8000\nli t1,0x636f6d61\nsw t1,16(t0)"] {
+    const DORMANT: &str = "li t0,0x400e8000\nli t1,0x636f6d61\nsw t1,16(t0)";
+    // An interrupt ends WFI. DORMANT ends only with PWRUP_ON_ALARM (bit 5).
+    for (sleep, timer, wakes) in [
+        ("wfi", 0x112, true),
+        (DORMANT, 0x132, true),
+        (DORMANT, 0x112, false),
+    ] {
         let Some(mut s) = load(
             FLASH,
             &format!(
-                "li t0,0x20000002\ncsrw 0xbe0,t0\nli t0,2048\ncsrw mie,t0\nli t0,0x40100000\nli t1,0x5afe0001\nsw t1,132(t0)\nli t1,0x5afe0002\nsw t1,228(t0)\nli t1,0x5afe0112\nsw t1,136(t0)\n{sleep}\nli a0,42"
+                "li t0,0x20000002\ncsrw 0xbe0,t0\nli t0,2048\ncsrw mie,t0\nli t0,0x40100000\nli t1,0x5afe0001\nsw t1,132(t0)\nli t1,0x5afe0002\nsw t1,228(t0)\nli t1,0x5afe0000+{timer}\nsw t1,136(t0)\n{sleep}\nli a0,42"
             ),
         ) else {
             return;
@@ -607,7 +613,10 @@ fn wfi_and_dormant_wait_for_aon() {
         while restored.current_tick() < Tick(151000) {
             assert!(restored.step_one(), "{:?}", restored.halt_reason());
         }
-        reg(&s, "a0", 42);
+        assert_eq!(s.is_dormant(), !wakes);
+        if wakes {
+            reg(&s, "a0", 42);
+        }
         assert_eq!(s.save_state().unwrap(), restored.save_state().unwrap());
     }
 }

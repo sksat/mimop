@@ -135,8 +135,9 @@ impl Powman {
         self.state = self.state & 0x3f0 | off;
         Some(off)
     }
+    /// The interrupt enable alone does not wake the oscillator.
     pub(crate) fn alarm_wake(&self) -> bool {
-        self.read(0xec) & 2 != 0 || self.timer & 0x70 == 0x70
+        self.timer & 0x70 == 0x70
     }
     pub(crate) fn powered_down(&self) -> bool {
         self.state & 8 != 0
