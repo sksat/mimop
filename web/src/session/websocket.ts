@@ -289,7 +289,7 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
         const ws = socket;
         uploads.set(id, () => {
           for (const bytes of [data, attachment?.bytes]) {
-            if (bytes) for (let i=0; i<bytes.length; i+=16384) ws.send(bytes.subarray(i,i+16384));
+            if (bytes) for (let i=0; i<bytes.length; i+=16384) ws.send(bytes.slice(i,i+16384));
           }
           send({type:"end"});
         });

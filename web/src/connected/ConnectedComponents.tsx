@@ -12,6 +12,8 @@ const keys = [
   ["arrowup", "arrowdown", "arrowleft", "arrowright", "enter"],
   ["w", "s", "a", "d", "f"],
 ];
+const fieldsOf = (spec: string): Record<string, string> =>
+  Object.fromEntries(spec.split(",").slice(1).map((field) => field.split("=")));
 export interface ComponentsLayout {
   /** The sample that arranges the components. What the user moved belongs to it. */
   id?: string;
@@ -64,21 +66,27 @@ export function ConnectedComponents({ gpio, board, componentStatus, config, canv
   useLayoutEffect(() => {
     if (!running || !input.enabled) clear();
   }, [running, input.enabled, clear]);
-  const bindings = new Map<string, () => void>();
-  let stick = 0;
-  function control(kind: string, values: Record<string, string>) {
+  // Specs may repeat, so a component is identified by its position.
+  const countBefore = (index: number, matches: (spec: string) => boolean) => config.components.slice(0, index).filter(matches).length;
+  const joysticks = config.components.filter((spec) => spec.startsWith("joystick,"));
+  function runKey(key: string) {
+    for (const [stick, spec] of joysticks.entries()) {
+      const values = fieldsOf(spec);
+      const index = keys[stick]?.indexOf(key === " " ? "enter" : key) ?? -1;
+      const pin = config.controlPins?.[values[directions[index]]];
+      if (pin !== undefined) return () => press(key, pin, values.active === "high");
+    }
+  }
+  function control(index: number, kind: string, values: Record<string, string>) {
     const joystick = kind === "joystick";
-    const mapping = joystick ? keys[stick++] : undefined;
+    const mapping = joystick ? keys[countBefore(index, (spec) => spec.startsWith("joystick,"))] : undefined;
     const labels: Record<string, string> = {};
     const pressed = new Set<string>();
-    (joystick ? directions : ["pin"]).forEach((dir, i) => {
+    (joystick ? directions : ["pin"]).forEach((dir) => {
       const pin = config.controlPins?.[values[dir]];
       if (pin === undefined) return;
       labels[dir] = values[dir];
       if (input.driven.has(pin)) pressed.add(dir);
-      const key = mapping?.[i];
-      if (key) bindings.set(key, () => press(key, pin, values.active === "high"));
-      if (key === "enter") bindings.set(" ", () => press(" ", pin, values.active === "high"));
     });
     const Control = joystick ? Joystick : PushButton;
     return <Control name={values.name} labels={labels} pressed={pressed}
@@ -87,15 +95,15 @@ export function ConnectedComponents({ gpio, board, componentStatus, config, canv
       onFocusGroup={() => group.current?.focus({ preventScroll: true })}
       onChange={(dir, down, id) => down ? press(id, config.controlPins![values[dir]], values.active === "high") : release(id)} />;
   }
-  let bus = 0;
-  let screen = false;
-  const components = config.components.map((spec) => {
-    const [kind, ...fields] = spec.split(",");
-    const live = isControl(spec) ? undefined : componentStatus[bus++];
+  // The emulator sends the frames of the first display only.
+  const screen = config.components.findIndex((spec) => spec.startsWith("st7789,"));
+  const components = config.components.map((spec, index) => {
+    const [kind] = spec.split(",");
+    const live = isControl(spec) ? undefined : componentStatus[countBefore(index, (other) => !isControl(other))];
     let name = kind.toUpperCase();
     let body: ReactNode = <span className="component-chip" />;
     if (isControl(spec)) {
-      const values = Object.fromEntries(fields.map((f) => f.split("=")));
+      const values = fieldsOf(spec);
       name = values.name;
       if (kind === "led") {
         const pin = config.controlPins?.[values.pin];
@@ -107,15 +115,13 @@ export function ConnectedComponents({ gpio, board, componentStatus, config, canv
         const on = known && high !== (values.active === "low");
         body = <Led name={name} on={on} />;
       } else {
-        body = control(kind, values);
+        body = control(index, kind, values);
       }
-    } else if (kind === "st7789" && !screen) {
-      // The emulator sends the frames of the first display only.
-      screen = true;
+    } else if (index === screen) {
       body = <Display ref={canvas} />;
     }
     return (
-      <div key={spec} className="component" data-component={spec} data-control={isControl(spec) || undefined} data-x={layout?.at[spec]?.x} data-y={layout?.at[spec]?.y}>
+      <div key={`${spec}#${countBefore(index, (other) => other === spec)}`} className="component" data-component={spec} data-control={isControl(spec) || undefined} data-x={layout?.at[spec]?.x} data-y={layout?.at[spec]?.y}>
         <ul className="component-pins" aria-label={`${name} pins`}>
           {modulePins(spec, live, board).map(({ signal, pin, linked, reason }) => (
             <li key={signal} data-pin={pin} data-linked={linked} title={reason ?? `${signal.toUpperCase()}: ${pin}`}>
@@ -151,7 +157,7 @@ export function ConnectedComponents({ gpio, board, componentStatus, config, canv
           (e.shiftKey && e.key.startsWith("Arrow"))
         )
           return;
-        const run = bindings.get(e.key.toLowerCase());
+        const run = runKey(e.key.toLowerCase());
         if (run) {
           e.preventDefault();
           e.stopPropagation();

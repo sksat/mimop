@@ -13,7 +13,7 @@
   "type": "module",
   "files": ["dist", "LICENSE", "NOTICE.md"],
   "scripts": {
-    "build": "vite build && tsc -p tsconfig.build.json && cp src/component-view.css dist/",
+    "build": "vite build && tsc -p tsconfig.build.json && cp src/component-view.css src/component-view.css.d.ts dist/",
     "prepack": "pnpm run build"
   },
   "exports": {
@@ -28,7 +28,10 @@
         "types": "./dist/index.d.ts",
         "import": "./dist/index.js"
       },
-      "./component-view.css": "./dist/component-view.css"
+      "./component-view.css": {
+        "types": "./dist/component-view.css.d.ts",
+        "default": "./dist/component-view.css"
+      }
     }
   },
   "sideEffects": ["*.css"],

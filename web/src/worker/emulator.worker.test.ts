@@ -799,7 +799,9 @@ describe("emulator worker message handler", () => {
   it("transfers raw buffers and keeps decoded defmt separate", () => {
     const sent: WorkerEvent[] = [];
     const handle = createHandler((event, transfer) => {
-      sent.push(structuredClone(event, { transfer }));
+      const copy = structuredClone(event, { transfer });
+      // The clone's array belongs to another realm than the test's Uint8Array.
+      sent.push("data" in copy && typeof copy.data === "object" ? { ...copy, data: Uint8Array.from(copy.data) } as WorkerEvent : copy);
     }, mockCreateEmulator);
     handle({ type: "init", board: "pico" });
     const uart = Uint8Array.of(0, 128, 255);

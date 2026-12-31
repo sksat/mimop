@@ -53,7 +53,7 @@ export function ScenarioPanel(props: Props) {
   const editorRef = useRef<ScenarioEditor | null>(null);
   const bindingRef = useRef<EditorBinding | null>(null);
   const sourceRef = useRef(source);
-  const runSourceRef = useRef<string | null>(null);
+  const [runSource, setRunSource] = useState<string | null>(null);
   const { compileScenario, requestScenarioTypes } = props;
   const [available, setAvailable] = useState<ScenarioExample[]>([]);
   const outcome = props.scenario.result?.outcome as {
@@ -69,7 +69,7 @@ export function ScenarioPanel(props: Props) {
   const diagnostics = useMemo(() => source.trim() ? props.scenario.diagnostics : [], [props.scenario.diagnostics, source]);
   const markers = useMemo(() => {
     const items = diagnosticsOf(diagnostics);
-    if (source === runSourceRef.current && failure?.site) {
+    if (source === runSource && failure?.site) {
       items.push({
         line: failure.site.line,
         column: failure.site.column,
@@ -77,20 +77,18 @@ export function ScenarioPanel(props: Props) {
       });
     }
     return items;
-  }, [diagnostics, failure, source]);
+  }, [diagnostics, failure, runSource, source]);
 
   useEffect(() => {
     sourceRef.current = source;
     bindingRef.current?.show(source);
   }, [source]);
 
-  useEffect(() => { if (props.openRequest) { setEdited(true); } }, [props.openRequest]);
-
-  useEffect(() => {
-    if (props.openShared) {
-      setEdited(true);
-    }
-  }, [props.openShared]);
+  const [opened, setOpened] = useState<{ request?: number; shared?: boolean }>({});
+  if (opened.request !== props.openRequest || opened.shared !== props.openShared) {
+    setOpened({ request: props.openRequest, shared: props.openShared });
+    if ((props.openRequest && props.openRequest !== opened.request) || (props.openShared && !opened.shared)) setEdited(true);
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -198,7 +196,7 @@ export function ScenarioPanel(props: Props) {
         <input id="scenario-seed" inputMode="numeric" value={seed} onChange={(event) => setSeed(event.target.value)} aria-invalid={seedValue === null} />
         <label htmlFor="scenario-limit">Limit</label>
         <input id="scenario-limit" placeholder="10s default" value={limit} onChange={(event) => setLimit(event.target.value)} aria-invalid={limitTicks === null} />
-        {!busy && <button type="button" className="btn" title="Runs from reset and stops the board at the end" disabled={runDisabled} onClick={() => { runSourceRef.current = source; props.runScenario(source, { seed: seedValue!, limitTicks: limitTicks ?? undefined }); }}>Run scenario</button>}
+        {!busy && <button type="button" className="btn" title="Runs from reset and stops the board at the end" disabled={runDisabled} onClick={() => { setRunSource(source); props.runScenario(source, { seed: seedValue!, limitTicks: limitTicks ?? undefined }); }}>Run scenario</button>}
       </div>
       {seedValue === null && <p role="alert">Seed must be a decimal u64.</p>}
       {limitTicks === null && <p role="alert">Limit must be a nonnegative time in ms or s.</p>}

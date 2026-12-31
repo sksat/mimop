@@ -4,7 +4,6 @@
     "noEmit": true,
     "target": "ES2020",
     "module": "ESNext",
-    "baseUrl": ".",
     "paths": { "mimop-scenario": ["../../scenario-ts/mimop-scenario.d.ts"] }
   },
   "include": ["*.ts", "../../scenario-ts/tests/types/*.ts"]

@@ -33,7 +33,8 @@ for (const [board, sample, pinName, reset] of [
     expect(await gap()).toBeCloseTo(attached, 0);
     await expect(pin).toHaveAttribute("aria-label", /released/);
     await expect(page.getByRole("dialog")).toHaveCount(0);
-    const pinSize = async () => (await pin.boundingBox())!.height;
+    // The browser rounds the height of the label with the scale, so measure the box around it.
+    const pinSize = async () => (await pin.locator("rect").first().boundingBox())!.height;
     const sizeBefore = await pinSize();
     await page.setViewportSize({ width: 1280, height: 720 });
     await expect.poll(pinSize).toBeCloseTo(sizeBefore, 0);

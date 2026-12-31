@@ -205,6 +205,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     const transport = factory();
     const pendingSaves = pendingSavesRef.current;
     transportRef.current = transport;
+    // The transport starts here, so its first status is known only now.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setStatus(transport.status);
     setJoinedBoard(undefined);
     setUsb(undefined);

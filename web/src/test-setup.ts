@@ -8,3 +8,8 @@ if (!globalThis.CompressionStream) {
 if (!globalThis.DecompressionStream) {
   Object.defineProperty(globalThis, "DecompressionStream", { value: NodeDecompressionStream });
 }
+
+// Events made by a test have no active pointer, which jsdom refuses to capture.
+Element.prototype.setPointerCapture = () => {};
+Element.prototype.releasePointerCapture = () => {};
+Element.prototype.hasPointerCapture = () => false;

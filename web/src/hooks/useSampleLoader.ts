@@ -1,6 +1,6 @@
 import { Arrangement, type Layout } from "../workbench/arrangement";
 import { nativeToken } from "../session/websocket";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Board } from "../wasm";
 import { getSamplesForBoard, isSampleProject, loadSample, loadSampleScenario, type Sample } from "../samples";
 import type { OpenedProject } from "../projectState";
@@ -25,7 +25,11 @@ export function useSampleLoader(
   opened?: OpenedProject,
 ) {
   const [arrangement,setArrangement] = useState(() => new Arrangement(shared ?? {at:opened?.project.at}));
-  useEffect(() => { if (callbacks.remoteProject) setArrangement(new Arrangement(callbacks.remoteProject)); }, [callbacks.remoteProject]);
+  const [remote, setRemote] = useState<LoaderCallbacks["remoteProject"]>();
+  if (remote !== callbacks.remoteProject) {
+    setRemote(callbacks.remoteProject);
+    if (callbacks.remoteProject) setArrangement(new Arrangement(callbacks.remoteProject));
+  }
   const [source, setSource] = useState<
     { kind: "sample"; sample: Sample; bytes?:Uint8Array } | { kind: "file"; name: string; bytes: Uint8Array } | null
   >(() => !opened ? null : opened.sample
@@ -38,7 +42,7 @@ export function useSampleLoader(
   const failedSample = useRef<Sample | null>(null);
   const { beginSampleLoad, failSampleLoad, loadElf, loadProject, retryLoad, loadError } = callbacks;
   const components = useRef<string[]>([]);
-  components.current = callbacks.components ?? [];
+  useLayoutEffect(() => { components.current = callbacks.components ?? []; });
   const [projects,setProjects] = useState<Sample[]>([]);
 
   useEffect(() => {

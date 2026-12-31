@@ -20,9 +20,9 @@ React and TypeScript and built with Vite.
 You need:
 
 - Rust, as set in `rust-toolchain.toml`
-- [wasm-pack](https://github.com/rustwasm/wasm-pack) 0.14
+- [wasm-pack](https://github.com/rustwasm/wasm-pack) 0.15
 - clang with the wasm32 target
-- Node.js 24 or later and pnpm 10
+- Node.js 24 or later and pnpm 12
 
 From the root of the repository:
 

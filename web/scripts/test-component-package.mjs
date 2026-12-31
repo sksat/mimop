@@ -32,7 +32,7 @@ try {
   assert.deepEqual(Object.keys(pkg.exports), [".", "./component-view.css"]);
   assert.equal(pkg.exports["."].types, "./dist/index.d.ts");
   assert.equal(pkg.exports["."].import, "./dist/index.js");
-  assert.equal(pkg.exports["./component-view.css"], "./dist/component-view.css");
+  assert.deepEqual(pkg.exports["./component-view.css"], { types: "./dist/component-view.css.d.ts", default: "./dist/component-view.css" });
   assert.equal(pkg.license, "MPL-2.0");
   assert.equal(pkg.publishConfig.access, "public");
   assert.equal(read(join(installed, "LICENSE")), read(join(web, "../LICENSE")));

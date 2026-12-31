@@ -82,3 +82,13 @@ it("keeps an active-low LED off until its pin level is known", () => {
   v.rerender(<ConnectedComponents {...props} config={{ ...props.config, controlPins: {} }} gpio={{ pinCount: 30, outputLo: 0, outputEnableLo: 4 }} />);
   expect(text()).toBe("off");
 });
+
+it("tells repeated components apart", () => {
+  const screen = "st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21";
+  const stick = "joystick,up=GP3,name=A";
+  const v = render(<ConnectedComponents board="pico" componentStatus={[]} running input={{ onDrive: vi.fn(), driven: new Map(), enabled: true }}
+    canvas={{ current: null }} config={{ components: [screen, screen, stick, stick], controlPins: { GP3: 3 } }} />);
+  expect(v.getAllByLabelText("ST7789")).toHaveLength(1);
+  expect(v.getByText("Arrows · Enter / Space")).toBeInTheDocument();
+  expect(v.getByText("WASD · F")).toBeInTheDocument();
+});

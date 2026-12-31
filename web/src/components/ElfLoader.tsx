@@ -68,9 +68,13 @@ export function ElfLoader({
     loadInProgress || state === "loading" || readingName !== null
       ? "Wait for firmware to finish loading"
       : "Pause the emulator to load other firmware";
+  const [messageFor, setMessageFor] = useState({ blocked, state });
+  if (messageFor.blocked !== blocked || messageFor.state !== state) {
+    setMessageFor({ blocked, state });
+    setDropMessage(null);
+  }
   useEffect(() => {
     if (dropTimer.current) clearTimeout(dropTimer.current);
-    setDropMessage(null);
   }, [blocked, state]);
 
   const notifyBlocked = useCallback(() => {

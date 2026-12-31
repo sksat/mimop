@@ -7,7 +7,6 @@
     "module": "ESNext",
     "types": ["vite/client", "vitest/globals"],
     "skipLibCheck": true,
-    "baseUrl": ".",
     "paths": {
       "mimop-wasm": ["./bindings/pkg/mimop_wasm.d.ts"],
       "mimop-wasm-scenario": ["./bindings/pkg-scenario/mimop_wasm_scenario.d.ts"]
