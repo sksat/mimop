@@ -338,7 +338,9 @@ impl<C: F4Chip> DerefMut for GpioMut<'_, C> {
 impl<C: F4Chip> Drop for GpioMut<'_, C> {
     fn drop(&mut self) {
         let port = &self.bus.gpio[self.index];
-        let rising = port.pad_levels() & !self.before;
+        let rising =
+            mimop_stm32_common::power::wake_levels(port.pad_levels(), port.external_inputs())
+                & !self.before;
         let enabled = self.bus.pwr.read(4, false);
         if (self.index == PortId::A.index() && rising & 1 != 0 && enabled & 256 != 0)
             || (self.index == PortId::C.index() && rising & (1 << 13) != 0 && enabled & 128 != 0)
@@ -1213,6 +1215,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
             return false;
         };
+        if self.stopped {
+            return true;
+        }
+
         self.usart[id.index()].inject_rx(data, now);
         self.invalidate_usarts(1 << id.index());
         self.service_dma();
@@ -1718,7 +1724,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             port.config(crate::gpio::reg::AFRH),
         ];
         GpioMut {
-            before: port.pad_levels(),
+            before: mimop_stm32_common::power::wake_levels(
+                port.pad_levels(),
+                port.external_inputs(),
+            ),
             cs_levels_before: (self.ports.cs[id.index()] != 0)
                 .then(|| self.gpio[id.index()].cs_levels()),
             bus: self,

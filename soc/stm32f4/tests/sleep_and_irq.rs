@@ -382,3 +382,51 @@ fn standby_wakeup_pins() {
     check!(Stm32f411System, PortId::A, 0, 256);
     check!(mimop_stm32f4::f446::Stm32f446System, PortId::C, 13, 128);
 }
+
+#[test]
+fn stop_freezes_tx_dma_until_unmasked_exti() {
+    use mimop_stm32f4::memory_map::*;
+    let mut s = machine(&[0xbf30, 0xe7fe]);
+    let stream = DMA1_BASE + 0x10 + 6 * 0x18;
+    s.cpu_mut().primask = true;
+    for (a, v) in [
+        (0xe000_ed10, 4),
+        (0xe000_e100, 3 << 6),
+        (EXTI_BASE, 1),
+        (EXTI_BASE + 8, 3),
+        (RCC_BASE + 0x30, (1 << 21) | 1),
+        (RCC_BASE + 0x40, 1 << 17),
+        (GPIOA_BASE, 0xa800_0020),
+        (GPIOA_BASE + 0x20, 7 << 8),
+        (USART2_BASE + 8, 10),
+        (USART2_BASE + 12, 0x2008),
+        (USART2_BASE + 20, 1 << 7),
+        (SRAM_BASE, 0x44434241),
+        (stream + 4, 4),
+        (stream + 8, USART2_BASE + 4),
+        (stream + 12, SRAM_BASE),
+        (stream, 4 << 25 | 1 << 6 | 1 << 10 | 1),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(10));
+    assert!(s.is_sleeping(), "{:?}", s.halt_reason());
+    let left = s.cpu_read32(stream + 4).unwrap();
+    assert!((1..4).contains(&left));
+    s.bus_mut().gpio_mut(PortId::A).set_external(1, Some(true));
+    let mut chunked = s.fork().unwrap();
+    chunked.run_until(Tick(123));
+    for m in [&mut s, &mut chunked] {
+        m.run_until(Tick(1_000_000_000));
+        assert!(m.is_sleeping());
+        assert_eq!(m.cpu_read32(stream + 4), Ok(left));
+        assert!(m.bus_mut().take_tx_on_pin(PortId::A, 2).is_empty());
+        m.bus_mut().gpio_mut(PortId::A).set_external(0, Some(true));
+        m.run_until(Tick(1_000_001_000));
+        assert!(!m.is_sleeping());
+        assert_eq!(m.cpu_read32(EXTI_BASE + 20).unwrap() & 1, 1);
+        assert_eq!(m.cpu_read32(stream + 4), Ok(0));
+        assert_eq!(m.bus_mut().take_tx_on_pin(PortId::A, 2).len(), 4);
+    }
+    assert_eq!(s.snapshot(), chunked.snapshot());
+}

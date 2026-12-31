@@ -173,6 +173,7 @@ pub struct GpioMut<'a> {
     bus: &'a mut Stm32f103Bus,
     index: usize,
     before: PadState,
+    pa0_high: bool,
     modes: [u32; 2],
 }
 
@@ -191,6 +192,13 @@ impl DerefMut for GpioMut<'_> {
 
 impl Drop for GpioMut<'_> {
     fn drop(&mut self) {
+        if self.index == PortId::A.index()
+            && !self.pa0_high
+            && self.bus.pwr.read(4) & 256 != 0
+            && self.bus.pa0_high()
+        {
+            self.bus.pwr.wake();
+        }
         let mode_change = self.modes != self.bus.gpio_modes(self.index);
         self.bus.finish_gpio(self.index, self.before, mode_change);
     }
@@ -633,6 +641,10 @@ impl Stm32f103Bus {
         let Some(id) = self.routed(port, pin, crate::af::Signal::Rx) else {
             return false;
         };
+        if self.stopped {
+            return true;
+        }
+
         self.set_now(now);
         self.usart_mut(id).inject_rx(data, now);
         self.service_dma(false);
@@ -737,9 +749,6 @@ impl Stm32f103Bus {
     fn sample_port(&mut self, i: usize, before: PadState, mode_change: bool) {
         let levels = self.gpio[i].pad_levels();
         let changed = self.levels[i] ^ levels;
-        if i == PortId::A.index() && changed & levels & 1 != 0 && self.pwr.read(4) & 256 != 0 {
-            self.pwr.wake();
-        }
         self.levels[i] = levels;
         if mode_change || changed != 0 {
             self.capture_inputs(i, (!mode_change).then_some(changed), false);
@@ -916,10 +925,15 @@ impl Stm32f103Bus {
         let index = id.index();
         GpioMut {
             before: self.pad_snapshot(index),
+            pa0_high: id == PortId::A && self.pa0_high(),
             modes: self.gpio_modes(index),
             bus: self,
             index,
         }
+    }
+    fn pa0_high(&self) -> bool {
+        let port = self.gpio(PortId::A);
+        port.external_inputs()[0].unwrap_or(self.levels[PortId::A.index()] & 1 != 0)
     }
     /// Inspect a GPIO port.
     pub fn gpio(&self, id: PortId) -> &GpioPort {
