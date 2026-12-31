@@ -125,3 +125,53 @@ mod tests {
         }
     }
 }
+
+use mimop::bus_component::BusSignal;
+
+/// Both ends list SCK, MOSI and MISO in that order.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Wire {
+    ends: [(u8, [u16; 3]); 2],
+    #[serde(skip)]
+    connected: bool,
+}
+impl Wire {
+    pub fn new(
+        master: (u8, [u16; 3]),
+        slave: (u8, [u16; 3]),
+        count: usize,
+    ) -> Result<Box<Self>, mimop::board_io::InputError> {
+        let ends = [master, slave];
+        if master.0 == slave.0 || ends.iter().any(|&(n, _)| n == 0 || n as usize > count) {
+            return Err(mimop::board_io::InputError::InvalidArgument(
+                "SPI wiring".into(),
+            ));
+        }
+        Ok(Box::new(Self {
+            ends,
+            connected: false,
+        }))
+    }
+    pub fn refresh(&mut self, linked: impl Fn(usize, u16, BusSignal) -> bool) {
+        use BusSignal::*;
+        self.connected = self.ends.iter().all(|&(bus, pins)| {
+            bus != 0
+                && pins
+                    .into_iter()
+                    .zip([Sck, Mosi, Miso])
+                    .all(|(pin, signal)| linked(bus as usize - 1, pin, signal))
+        });
+    }
+    pub fn pair<'a, T>(
+        &self,
+        controllers: &'a mut [T],
+        i: usize,
+    ) -> Option<(&'a mut T, &'a mut T, usize)> {
+        if !self.connected || self.ends[0].0 as usize != i + 1 {
+            return None;
+        }
+        let j = self.ends[1].0 as usize - 1;
+        let [master, slave] = controllers.get_disjoint_mut([i, j]).ok()?;
+        Some((master, slave, j))
+    }
+}

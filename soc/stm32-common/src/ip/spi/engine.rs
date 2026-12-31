@@ -22,13 +22,12 @@ pub(crate) fn exchange(peer: &mut impl SpiBus, word: u16, bits: u8, lsb: bool) -
 /// after full-frame reversal so even a one-bit prefix goes out first.
 pub(crate) fn exchange_word(peer: &mut impl SpiBus, word: u32, bits: u8, lsb: bool) -> u32 {
     let wire = wire_order(word, bits, lsb);
-    let high = if bits > 16 {
-        u32::from(peer.exchange((wire >> 16) as u16, bits - 16)) << 16
+    let reply = if bits > 16 {
+        peer.exchange_wide(wire, bits)
     } else {
-        0
+        u32::from(peer.exchange(wire as u16, bits))
     };
-    let low = u32::from(peer.exchange(wire as u16, bits.min(16)));
-    wire_order(high | low, bits, lsb)
+    wire_order(reply, bits, lsb)
 }
 
 const CAPACITY: usize = 16;

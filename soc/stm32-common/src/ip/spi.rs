@@ -62,6 +62,10 @@ use bit::*;
 /// A frame in MSB-first wire order, independent of the controller bit order.
 pub trait SpiBus {
     fn exchange(&mut self, mosi: u16, bits: u8) -> u16;
+    fn exchange_wide(&mut self, wire: u32, bits: u8) -> u32 {
+        let high = u32::from(self.exchange((wire >> 16) as u16, bits - 16)) << 16;
+        high | u32::from(self.exchange(wire as u16, 16))
+    }
 }
 
 impl SpiBus for mimop::components::spi_target::SpiPort {
@@ -179,6 +183,14 @@ pub struct Controller<I> {
     rx: engine::ByteFifo,
 }
 
+impl<I: Generation> SpiBus for Controller<I> {
+    fn exchange(&mut self, word: u16, bits: u8) -> u16 {
+        self.slave_frame(word.into(), bits).unwrap_or(0) as u16
+    }
+    fn exchange_wide(&mut self, word: u32, bits: u8) -> u32 {
+        self.slave_frame(word, bits).unwrap_or(0)
+    }
+}
 impl<I: Generation> Controller<I> {
     pub(crate) fn init(id: I) -> Self {
         Self {

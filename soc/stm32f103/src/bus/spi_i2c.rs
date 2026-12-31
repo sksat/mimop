@@ -71,6 +71,7 @@ pub(super) struct Devices {
     has_routes: bool,
     #[serde(skip)]
     cs: mimop_stm32_common::ip::spi_cs::ChipSelects,
+    wire: Option<Box<mimop_stm32_common::ip::spi_cs::Wire>>,
     spi_ports: [SpiPort; 2],
     i2c_ports: [I2cPort; 2],
 }
@@ -83,13 +84,15 @@ impl Devices {
             irq_dirty: 15,
             has_routes: false,
             cs: Default::default(),
+            wire: None,
             spi_ports: Default::default(),
             i2c_ports: Default::default(),
         }
     }
     pub(super) fn rebuild_caches(&mut self) {
         self.refresh_deadline();
-        self.has_routes = self.spi_ports.iter().any(SpiPort::has_routes)
+        self.has_routes = self.wire.is_some()
+            || self.spi_ports.iter().any(SpiPort::has_routes)
             || self.i2c_ports.iter().any(I2cPort::has_routes);
         self.cs.rebuild(&self.spi_ports);
     }
@@ -134,6 +137,16 @@ impl Devices {
 }
 
 impl Stm32f103Bus {
+    pub fn wire_spi(
+        &mut self,
+        master: (u8, [u16; 3]),
+        slave: (u8, [u16; 3]),
+    ) -> Result<(), mimop::board_io::InputError> {
+        self.devices.wire = Some(mimop_stm32_common::ip::spi_cs::Wire::new(master, slave, 2)?);
+        self.devices.has_routes = true;
+        self.refresh_links();
+        Ok(())
+    }
     pub fn spi_transfer(
         &mut self,
         x: mimop::board_io::SpiTransfer,
@@ -158,6 +171,7 @@ impl Stm32f103Bus {
             spi.bits(),
         )?);
         self.devices.refresh_deadline();
+        self.events_dirty.set(true);
         Ok(())
     }
     pub fn take_spi_result(&mut self) -> Option<mimop::board_io::SpiResult> {
@@ -320,6 +334,9 @@ impl Stm32f103Bus {
         let linked = |id: usize, key: u16, signal| {
             Self::bus_route(&self.gpio, &self.afio, key, signal, id as u8 + 1).is_ok()
         };
+        if let Some(wire) = &mut self.devices.wire {
+            wire.refresh(linked);
+        }
         for (i, port) in self.devices.spi_ports.iter_mut().enumerate() {
             if port.has_routes() {
                 port.refresh_links(|r| SpiLinks {
@@ -343,6 +360,7 @@ impl Stm32f103Bus {
         &self.devices.i2c_ports[id.index()]
     }
     pub(super) fn inherit_devices(&mut self, old: &mut Self) {
+        self.devices.wire = old.devices.wire.take();
         self.devices.spi_ports = std::mem::take(&mut old.devices.spi_ports);
         self.devices.i2c_ports = std::mem::take(&mut old.devices.i2c_ports);
         self.devices.rebuild_caches();
@@ -365,7 +383,17 @@ impl Stm32f103Bus {
         match id {
             Instance::Spi(id) => {
                 let n = id.index();
-                self.devices.spi[n].sync(self.now, &mut self.devices.spi_ports[n]);
+                if let Some((master, slave, j)) = self
+                    .devices
+                    .wire
+                    .as_ref()
+                    .and_then(|w| w.pair(&mut self.devices.spi, n))
+                {
+                    master.sync(self.now, slave);
+                    self.devices.irq_dirty |= 1 << j;
+                } else {
+                    self.devices.spi[n].sync(self.now, &mut self.devices.spi_ports[n]);
+                }
             }
             Instance::I2c(id) => {
                 let n = id.index();

@@ -17,6 +17,7 @@ pub(super) struct Links {
     has_routes: bool,
     #[serde(skip)]
     cs: mimop_stm32_common::ip::spi_cs::ChipSelects,
+    wire: Option<Box<mimop_stm32_common::ip::spi_cs::Wire>>,
     spi_ports: [SpiPort; 3],
     i2c_ports: [I2cPort; 3],
     // The IP latches each phase deadline. Stop freezes HCLK even mid-phase.
@@ -30,12 +31,14 @@ impl Links {
             events: Default::default(),
             cs: Default::default(),
             has_routes: false,
+            wire: None,
             spi_ports: Default::default(),
             i2c_ports: Default::default(),
             stopped_ticks: 0,
         }
     }
     pub(super) fn inherit_ports(&mut self, old: &mut Self) {
+        self.wire = old.wire.take();
         self.spi_ports = std::mem::take(&mut old.spi_ports);
         self.i2c_ports = std::mem::take(&mut old.i2c_ports);
         self.rebuild_port_caches();
@@ -65,12 +68,23 @@ impl Links {
             .map(Tick)
     }
     pub(super) fn rebuild_port_caches(&mut self) {
-        self.has_routes = self.spi_ports.iter().any(SpiPort::has_routes)
+        self.has_routes = self.wire.is_some()
+            || self.spi_ports.iter().any(SpiPort::has_routes)
             || self.i2c_ports.iter().any(I2cPort::has_routes);
         self.cs.rebuild(&self.spi_ports);
     }
 }
 impl Stm32l476Bus {
+    pub fn wire_spi(
+        &mut self,
+        master: (u8, [u16; 3]),
+        slave: (u8, [u16; 3]),
+    ) -> Result<(), mimop::board_io::InputError> {
+        self.links.wire = Some(mimop_stm32_common::ip::spi_cs::Wire::new(master, slave, 3)?);
+        self.links.has_routes = true;
+        self.refresh_links();
+        Ok(())
+    }
     pub fn spi_transfer(
         &mut self,
         x: mimop::board_io::SpiTransfer,
@@ -245,6 +259,9 @@ impl Stm32l476Bus {
         let linked = |id: usize, key: u16, signal| {
             Self::bus_route(&self.gpio, key, signal, id as u8 + 1).is_ok()
         };
+        if let Some(wire) = &mut self.links.wire {
+            wire.refresh(linked);
+        }
         for (i, port) in self.links.spi_ports.iter_mut().enumerate() {
             if port.has_routes() {
                 port.refresh_links(|r| SpiLinks {
@@ -268,7 +285,17 @@ impl Stm32l476Bus {
     }
     fn sync_spi(&mut self, i: usize) {
         let now = self.link_time();
-        self.links.spi[i].sync(now, &mut self.links.spi_ports[i]);
+        if let Some((master, slave, j)) = self
+            .links
+            .wire
+            .as_ref()
+            .and_then(|w| w.pair(&mut self.links.spi, i))
+        {
+            master.sync(now, slave);
+            self.dirty.links |= 1 << j;
+        } else {
+            self.links.spi[i].sync(now, &mut self.links.spi_ports[i]);
+        }
     }
     fn sync_i2c(&mut self, i: usize) {
         let now = self.link_time();

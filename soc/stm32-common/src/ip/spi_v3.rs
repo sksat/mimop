@@ -201,6 +201,14 @@ pub struct SpiV3<I = SpiV3Capabilities> {
     end: Option<Tick>,
     rounding: u64,
 }
+impl<I: SpiV3Instance> SpiBus for SpiV3<I> {
+    fn exchange(&mut self, word: u16, bits: u8) -> u16 {
+        self.slave_frame(word.into(), bits).unwrap_or(0) as u16
+    }
+    fn exchange_wide(&mut self, word: u32, bits: u8) -> u32 {
+        self.slave_frame(word, bits).unwrap_or(0)
+    }
+}
 impl<I: SpiV3Instance> SpiV3<I> {
     pub fn new(id: I) -> Self {
         Self {

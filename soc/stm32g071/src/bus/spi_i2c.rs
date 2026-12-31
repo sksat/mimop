@@ -23,6 +23,7 @@ pub(super) struct SerialBuses {
     pub(super) has_routes: bool,
     #[serde(skip)]
     cs: mimop_stm32_common::ip::spi_cs::ChipSelects,
+    wire: Option<Box<mimop_stm32_common::ip::spi_cs::Wire>>,
     spi_ports: [SpiPort; 2],
     i2c_ports: [I2cPort; 2],
 }
@@ -64,6 +65,7 @@ impl SerialBuses {
             dirty: 15,
             cs: Default::default(),
             has_routes: false,
+            wire: None,
             spi_ports: Default::default(),
             i2c_ports: Default::default(),
         }
@@ -109,7 +111,14 @@ impl SerialBuses {
                 continue;
             }
             let next = if i < 2 {
-                self.spi[i].sync(now, &mut self.spi_ports[i]);
+                if let Some((master, slave, j)) =
+                    self.wire.as_ref().and_then(|w| w.pair(&mut self.spi, i))
+                {
+                    master.sync(now, slave);
+                    self.dirty |= 1 << j;
+                } else {
+                    self.spi[i].sync(now, &mut self.spi_ports[i]);
+                }
                 self.spi[i].next_event()
             } else {
                 let j = i - 2;
@@ -150,6 +159,7 @@ impl SerialBuses {
     }
     pub(super) fn inherit(&mut self, old: &mut Self, now: Tick) {
         old.sync(now);
+        self.wire = old.wire.take();
         self.spi_ports = std::mem::take(&mut old.spi_ports);
         self.i2c_ports = std::mem::take(&mut old.i2c_ports);
         self.has_routes = old.has_routes;
@@ -157,7 +167,8 @@ impl SerialBuses {
     }
     pub(super) fn rebuild_caches(&mut self) {
         self.refresh_deadline();
-        self.has_routes = self.spi_ports.iter().any(SpiPort::has_routes)
+        self.has_routes = self.wire.is_some()
+            || self.spi_ports.iter().any(SpiPort::has_routes)
             || self.i2c_ports.iter().any(I2cPort::has_routes);
         self.cs.rebuild(&self.spi_ports);
     }
@@ -178,6 +189,16 @@ impl SerialBuses {
 }
 
 impl Stm32g071Bus {
+    pub fn wire_spi(
+        &mut self,
+        master: (u8, [u16; 3]),
+        slave: (u8, [u16; 3]),
+    ) -> Result<(), mimop::board_io::InputError> {
+        self.serial.wire = Some(mimop_stm32_common::ip::spi_cs::Wire::new(master, slave, 2)?);
+        self.serial.has_routes = true;
+        self.refresh_links();
+        Ok(())
+    }
     pub fn spi_transfer(
         &mut self,
         x: mimop::board_io::SpiTransfer,
@@ -339,6 +360,9 @@ impl Stm32g071Bus {
         let linked = |id: usize, key: u16, signal| {
             Self::bus_route(&self.gpio, key, signal, id as u8 + 1).is_ok()
         };
+        if let Some(wire) = &mut self.serial.wire {
+            wire.refresh(linked);
+        }
         for (i, port) in self.serial.spi_ports.iter_mut().enumerate() {
             if port.has_routes() {
                 port.refresh_links(|r| SpiLinks {
