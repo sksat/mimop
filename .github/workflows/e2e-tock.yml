@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Fetch Tock submodules
         run: git submodule update --init --depth 1 third_party/tock third_party/libtock-rs
       - name: Read rust-toolchain.toml
@@ -27,7 +27,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-      - uses: Swatinem/rust-cache@v2.9.3
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: e2e-tock
       - uses: ./.github/actions/rust-tree-toolchain
@@ -38,7 +38,7 @@ jobs:
         with:
           tree: third_party/libtock-rs
           args: --target thumbv6m-none-eabi,thumbv7em-none-eabi,thumbv8m.main-none-eabi
-      - uses: actions/cache@v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: elf2tab
         with:
           path: ~/.cargo/bin/elf2tab
@@ -50,7 +50,7 @@ jobs:
         run: |
           pins=$(git rev-parse HEAD:third_party/tock HEAD:third_party/libtock-rs | sha256sum)
           echo "tock=${pins%% *}" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6.1.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/tock
           key: tock-${{ inputs.smoke && 'smoke' || 'full' }}-${{ steps.pins.outputs.tock }}-${{ hashFiles('cli/tests/tock/**', 'testkit/src/tock.rs', 'testkit/src/os_layer.rs') }}
