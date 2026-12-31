@@ -2137,13 +2137,11 @@ describe("bus components with the wasm bridge", () => {
     expect(events.at(-1)).toMatchObject({ type: "error", message: expect.stringMatching(/Attach firmware/) });
   });
 
-  it("reports unsupported boards at init", () => {
+  it.each([true, false])("reports at init whether the board accepts components: %s", supported => {
     const events: WorkerEvent[] = [];
-    const bridge = new EmulatorBridge("arduino-uno");
-    try {
-      createHandler(event => events.push(event), () => bridge)({ type: "init", board: "arduino-uno" });
-      expect(events).toContainEqual({ type: "bus_components", supported: false, componentStatus: [], epoch: 0 });
-    } finally { bridge.free(); }
+    const bridge = { ...createMockBridge(), bus_component_support: () => supported };
+    createHandler(event => events.push(event), () => bridge as unknown as ScenarioBridgeLike)({ type: "init", board: "arduino-uno" });
+    expect(events).toContainEqual({ type: "bus_components", supported, componentStatus: [], epoch: 0 });
   });
 });
 
