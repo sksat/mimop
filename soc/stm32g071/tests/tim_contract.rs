@@ -427,3 +427,29 @@ fn software_break_two_clears_moe_and_asserts_bie() {
     assert_eq!(t.peek(reg::BDTR) & 0x8000, 0);
     assert_eq!(t.peek(reg::SR), 256);
 }
+
+// RM0444 §25.5.3, combined reset and trigger. DS12232 GPIOA AF5 routes TIM15_CH1.
+#[test]
+fn tim15_combined_trigger_starts_and_restarts_from_pa2() {
+    use mimop_stm32g071::{gpio::PortId, tim::reg};
+    let mut b = Stm32g071Bus::new(None);
+    let t = TimId::Fifteen.base();
+    for (a, v) in [
+        (RCC + 0x34, 1),
+        (RCC + 0x40, 1 << 16),
+        (0x50000020, 5 << 8),
+        (0x50000000, 2 << 4),
+        (t + reg::ARR, 100),
+        (t + reg::SMCR, 0x10050),
+    ] {
+        b.write32(&(), a, v).unwrap();
+    }
+    for tick in [4, 18] {
+        b.set_external(PortId::A, 2, Some(false));
+        b.set_tick(Tick(tick));
+        b.set_external(PortId::A, 2, Some(true));
+        assert_eq!(b.read32(&(), t + reg::CNT), Ok(0));
+        b.set_tick(Tick(tick + 5));
+        assert_eq!(b.read32(&(), t + reg::CNT), Ok(5));
+    }
+}

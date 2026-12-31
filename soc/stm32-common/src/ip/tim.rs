@@ -858,7 +858,12 @@ impl<I: TimInstance> Tim<I> {
         self.set(reg::SR, saved | flags);
         flags
     }
-    /// A stopped or gated timer has no deadline of any kind, so schedulers can skip it.
+    /// Only enabled counters and pending filter transitions need scheduler work.
+    #[inline]
+    pub fn scheduled(&self) -> bool {
+        self.enabled && (self.filter_due.is_some() || self.counting())
+    }
+    /// Whether the counter advances on the internal clock.
     pub fn counting(&self) -> bool {
         self.enabled && self.get(reg::CR1) & 1 != 0 && self.active_arr != 0 && self.internal_clock()
     }

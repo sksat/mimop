@@ -831,15 +831,20 @@ impl Stm32g071Bus {
             let (_, edges) = self.timer_requests.sync_edges(i, &mut self.tim[i], now);
             self.adc_edge(src.edges(i, edges));
         }
-        for i in 0..self.tim.len() {
-            if self.timer_requests.sync(i, &mut self.tim[i], now)
-                || self.tim_events.at(i).is_some_and(|t| t <= now)
-            {
-                self.invalidate_timer(i);
+        // A disabled timer is rebased when its RCC gate opens.
+        if self.rcc.read(rcc::reg::APBENR1) & 0x33 != 0
+            || self.rcc.read(rcc::reg::APBENR2) & 0x78800 != 0
+        {
+            for i in 0..self.tim.len() {
+                if self.timer_requests.sync(i, &mut self.tim[i], now)
+                    || self.tim_events.at(i).is_some_and(|t| t <= now)
+                {
+                    self.invalidate_timer(i);
+                }
             }
-        }
-        if self.timer_requests.propagate(&mut self.tim, now) {
-            self.invalidate_event_cache();
+            if self.timer_requests.propagate(&mut self.tim, now) {
+                self.invalidate_event_cache();
+            }
         }
         // A frame ending on a PWM edge belongs to the old selection.
         self.serial.sync(now);
@@ -948,6 +953,8 @@ impl Stm32g071Bus {
             (PortId::D, 2, 2) => Some((0, 4)),
             (PortId::D, 3, 2) => Some((0, 5)),
             (PortId::D, 4, 2) => Some((0, 6)),
+            (PortId::A, 2, 5) | (PortId::B, 14, 5) | (PortId::C, 1, 2) => Some((6, 0)),
+            (PortId::A, 3, 5) | (PortId::B, 15, 5) | (PortId::C, 2, 2) => Some((6, 1)),
             (PortId::A, 1, 5) => Some((6, 4)),
             (PortId::B, 13, 5) => Some((6, 4)),
             (PortId::B, 15, 4) => Some((6, 4)),
@@ -1117,7 +1124,7 @@ impl Stm32g071Bus {
         let dma_due = (dma_due || self.timer_requests.pending()).then_some(Tick(self.tick.0 + 1));
         self.tim_events.refresh(|i| {
             let t = &self.tim[i];
-            if !t.counting() && t.filter_deadline().is_none() {
+            if !t.scheduled() {
                 return None;
             }
             mimop_stm32_common::boundary::earliest(
