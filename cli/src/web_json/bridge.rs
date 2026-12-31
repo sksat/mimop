@@ -2398,8 +2398,8 @@ mod tests {
     }
 
     #[test]
-    fn lenient_mmio_warning_for_h743_lptim1() {
-        check_stm32_warning("nucleo-h743zi2", 0x4000_2400);
+    fn lenient_mmio_warning_for_h743_hrtim() {
+        check_stm32_warning("nucleo-h743zi2", 0x4001_7400);
     }
 
     #[test]
