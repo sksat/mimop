@@ -823,3 +823,16 @@ fn i2c_dma_last_stops_receiving() {
     assert_eq!(b.ram[0], 0xab);
     assert_eq!(b.due, u64::MAX);
 }
+
+#[test]
+fn stopped_pwm_output_mode() {
+    let mut timer = timer::Timer::default();
+    for (a, v) in [(24, 0x60), (32, 1), (52, 8), (68, 0x8000), (0, 0x2001)] {
+        timer.access(0, a, Some(v)).unwrap();
+    }
+    assert_eq!(timer.output(0, true), Some(true));
+    timer.access(0, 0, Some(0x2000)).unwrap();
+    assert_eq!(timer.output(0, true), None);
+    timer.access(0, 0, Some(0)).unwrap();
+    assert_eq!(timer.output(0, true), Some(true));
+}

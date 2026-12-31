@@ -89,7 +89,11 @@ impl Timer {
     pub fn output(&self, c: usize, advanced: bool) -> Option<bool> {
         let flags = self.ccer >> (4 * c);
         let m = self.mode(c) >> 4;
-        if flags & 1 == 0 || advanced && self.bdtr & 0x8000 == 0 || m < 6 {
+        if self.ctl & (CEN | OE_MODE) == OE_MODE
+            || flags & 1 == 0
+            || advanced && self.bdtr & 0x8000 == 0
+            || m < 6
+        {
             return None;
         }
         Some((self.count < self.compare[c]) ^ (m == 7) ^ (flags & 2 != 0))
