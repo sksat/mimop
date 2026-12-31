@@ -9,6 +9,9 @@ edition = "2021"
 opt-level = "s"
 
 [dependencies]
+panic-semihosting = "0.6"
+usb-device = "0.3"
+usbd-serial = "0.2"
 cortex-m = { version = "0.7.7", features = ["critical-section-single-core"] }
 cortex-m-rt = "0.7.7"
 embedded-hal = "1.0.0"
@@ -61,3 +64,7 @@ path = "../../../../third_party/nrf-hal/examples/pwm-blinky-demo/src/main.rs"
 [[bin]]
 name = "wdt-demo"
 path = "../../../../third_party/nrf-hal/examples/wdt-demo/src/main.rs"
+
+[[bin]]
+name = "nrf-serial"
+path = "../../../../third_party/nrf-hal/examples/usb/src/bin/serial.rs"
