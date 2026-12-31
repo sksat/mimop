@@ -304,6 +304,9 @@ impl Bus {
                         self.sync_twi(i);
                         self.sync_twi(1 - i)
                     }
+                    if i == 3 && w.is_some() {
+                        self.resolve()
+                    }
                     return result;
                 }
             }

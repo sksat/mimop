@@ -318,10 +318,12 @@ fn twis_repeated_start_stretches() {
 #[test]
 fn csn_frames_wired_spi() {
     for mode in 0..8 {
-        let mut b = Bus::default();
-        b.serial_wires = vec![[2, 12], [3, 13], [4, 14], [5, 15]];
-        b.drive = 32;
-        b.level = 32;
+        let mut b = Bus {
+            serial_wires: vec![[2, 12], [3, 13], [4, 14], [5, 15]],
+            drive: 32,
+            level: 32,
+            ..Default::default()
+        };
         b.inputs();
         b.ram[0] = 0x12;
         b.ram[1] = 0x34;
@@ -371,8 +373,10 @@ fn csn_frames_wired_spi() {
 // nRF52840 PS, TWIS — Clock stretching, TWIM — ERRORSRC.DNACK.
 #[test]
 fn twim_waits_for_twis() {
-    let mut b = Bus::default();
-    b.serial_wires = vec![[2, 12], [3, 13]];
+    let mut b = Bus {
+        serial_wires: vec![[2, 12], [3, 13]],
+        ..Default::default()
+    };
     b.ram[0] = 42;
     for (o, v) in [
         (0x508, 12),
@@ -492,4 +496,41 @@ fn delayed_ack_extends_the_byte_deadline() {
     assert_eq!(b.next_event(), Some(Tick(4708)));
     finish(&mut b);
     assert_eq!(b.ram[0], 42);
+}
+// nRF52840 PS, SPIM — Hardware chip select, IFTIMING.CSNDUR and DCXCNT.
+#[test]
+fn command_then_data_and_csn_hold() {
+    for pol in 0..2 {
+        let mut b = Bus::default();
+        let base = MASTER[3];
+        for (o, v) in [
+            (0x514, 4),
+            (0x56c, 5),
+            (0x570, 1),
+            (0x564, 6),
+            (0x568, pol),
+            (0x524, 0x14000000),
+            (0x544, RAM),
+            (0x548, 2),
+            (0x500, 7),
+        ] {
+            b.write32(&(), base + o, v).unwrap();
+        }
+        let active = (pol as u64) << 4;
+        assert_eq!(b.pads & 16, active ^ 16);
+        b.write32(&(), base + 16, 1).unwrap();
+        assert_eq!(b.pads & 48, active);
+        b.advance(21);
+        assert_eq!(b.pads & 48, active);
+        b.advance(22);
+        assert_eq!(b.pads & 48, active | 32);
+        b.advance(38);
+        assert_eq!(b.pads & 16, active);
+        b.advance(44);
+        assert_eq!(b.pads & 16, active ^ 16);
+        b.write32(&(), base + 16, 1).unwrap();
+        assert_eq!(b.pads & 16, active ^ 16);
+        b.advance(50);
+        assert_eq!(b.pads & 48, active);
+    }
 }

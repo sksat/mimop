@@ -106,6 +106,9 @@ impl Bus {
                 high = (high & !m) | h
             }
         }
+        let (m, h) = self.master[3].control_lines();
+        mask |= m;
+        high = (high & !m) | h;
         let dir = u64::from(a.dir) | (u64::from(b.dir) << 32);
         let out = u64::from(a.out) | (u64::from(b.out) << 32);
         (dir | mask, (out & !mask) | high)

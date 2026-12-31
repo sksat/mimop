@@ -1,3 +1,4 @@
+mod control;
 mod target;
 use super::{serial::*, *};
 use mimop::components::{i2c_target::*, spi_target::*};
@@ -11,6 +12,7 @@ pub struct Master {
     pub due: Option<u64>,
     pub pins: [u32; 3],
     pub csn: u32,
+    control: control::Control,
     target: target::Target,
     freq: u32,
     shorts: u32,
@@ -40,6 +42,7 @@ impl Default for Master {
             due: None,
             pins: [!0; 3],
             csn: !0,
+            control: Default::default(),
             target: target::Target {
                 sem: 1,
                 ..Default::default()
@@ -190,6 +193,7 @@ impl Master {
             if !self.rx.pending() && !self.tx.pending() {
                 return None;
             }
+            return self.clock_spi(c);
         } else {
             self.addressing = true;
             if self.mode == 6 {
@@ -206,6 +210,7 @@ impl Master {
         self.schedule(c)
     }
     fn stop(&mut self, c: &mut Context) {
+        self.release_csn(c.now);
         if matches!(self.mode, 5 | 6) {
             self.i2c.stop()
         }
@@ -270,12 +275,7 @@ impl Master {
         if self.tx.pending() || self.rx.pending() {
             self.schedule(c)?
         } else {
-            self.parked = false;
-            self.active = false;
-            self.emit(c, 0x118);
-            if self.shorts & 0x20000 != 0 {
-                self.start(c, false)?
-            }
+            self.finish_spi(c)?
         }
         Some(())
     }
@@ -286,7 +286,7 @@ impl Master {
     pub fn advance(&mut self, c: &mut Context, mut peer: Option<Peer>) -> Option<()> {
         self.due = None;
         if matches!(self.mode, 1 | 7) {
-            return self.shift(c, peer);
+            return self.advance_spi(c, peer);
         }
         let read = self.reading;
         if self.addressing {
@@ -415,6 +415,7 @@ impl Master {
                 if let Some(mode) = w {
                     if mode == 0 {
                         self.disable_target();
+                        self.release_csn(c.now);
                         if matches!(m, 5 | 6) {
                             self.i2c.stop()
                         }
@@ -438,7 +439,8 @@ impl Master {
                 self.target.status &= !v;
                 Some(self.target.status)
             }
-            0x514 if i < 3 && matches!(m, 0 | 2) => psel(&mut self.csn, w, m != 0),
+            0x560..=0x570 if i == 3 => self.control_access(o, w),
+            0x514 if i == 3 || matches!(m, 0 | 2) => psel(&mut self.csn, w, m != 0),
             0x55c if i < 3 && matches!(m, 0 | 2) && v < 256 => reg(&mut self.target.def, w),
             0x4d0 if i < 2 && matches!(m, 0 | 9) => {
                 self.target.errors &= !v;
