@@ -3,6 +3,7 @@
 use crate::ip::merge;
 use mimop::time::Tick;
 mod capture;
+mod direction;
 /// Timer DMA sources and pulse latches.
 pub mod dma_request;
 pub use dma_request::TimDmaRequests;
@@ -321,6 +322,15 @@ impl<I: TimInstance> Tim<I> {
     fn steps_to_update(&self) -> u64 {
         let cnt = self.get(reg::CNT) as u64;
         let arr = self.active_arr as u64;
+        if self.get(reg::CR1) & 0x70 != 0 {
+            let span = arr + u64::from(self.get(reg::CR1) & 0x60 == 0);
+            return self.boundary()
+                + if self.get(reg::CR1) & 2 == 0 {
+                    span * u64::from(self.repetition)
+                } else {
+                    0
+                };
+        }
         let first = if cnt > arr {
             self.id.capabilities().width() as u64 - cnt + 1 + arr + 1
         } else {
@@ -339,6 +349,9 @@ impl<I: TimInstance> Tim<I> {
         }
         let cnt = self.get(reg::CNT) as u64;
         let arr = self.active_arr as u64;
+        if self.get(reg::CR1) & 0x70 != 0 {
+            return self.directional_compare(channel);
+        }
         let c = self.active_ccr[channel] as u64;
         if cnt > arr {
             if c > cnt {
@@ -364,6 +377,9 @@ impl<I: TimInstance> Tim<I> {
                 }))
     }
     fn advance_steps(&mut self, mut steps: u64) {
+        if self.get(reg::CR1) & 0x70 != 0 {
+            return self.advance_directional(steps);
+        }
         // A null shadow ARR blocks the counter (RM0383 TIMx_ARR), also after an
         // update inside this loop loads one.
         while steps > 0 && self.get(reg::CR1) & 1 != 0 && self.active_arr != 0 {
@@ -466,7 +482,10 @@ impl<I: TimInstance> Tim<I> {
         // Both preload cases below need the update inside this sync; polling
         // syncs rarely reach it, so test that first.
         let reaches_update = kernel >= first;
-        if reaches_update && self.get(reg::ARR) == 0 && self.get(reg::CR1) & 2 == 0 {
+        if reaches_update
+            && (self.get(reg::ARR) == 0 || self.get(reg::CR1) & 8 != 0)
+            && self.get(reg::CR1) & 2 == 0
+        {
             // RM0383 TIMx_ARR: clocks after the update loading zero cannot advance the phase.
             self.psc_phase = 0;
             self.hclk_phase = 0;
@@ -529,9 +548,13 @@ impl<I: TimInstance> Tim<I> {
             reg::SR => self.set(offset, old & (value | !lanes)),
             reg::EGR => {
                 if value & lanes & 1 != 0 {
-                    self.set(reg::CNT, 0);
                     self.psc_phase = 0;
                     self.update(true);
+                    let cr = self.get(reg::CR1);
+                    if cr & 0x60 != 0 {
+                        self.set(reg::CR1, cr & !16);
+                    }
+                    self.set(reg::CNT, if cr & 0x70 == 16 { self.active_arr } else { 0 });
                 }
                 for i in 0..self.id.capabilities().channels as usize {
                     if value & lanes & (1 << (i + 1)) != 0 {
@@ -588,6 +611,11 @@ impl<I: TimInstance> Tim<I> {
                 self.set(offset, n);
             }
             reg::CR1 => {
+                let n = if n & 0x60 != 0 {
+                    (n & !16) | (old & 16)
+                } else {
+                    n
+                };
                 self.set(offset, n);
                 if old & 1 == 0 && n & 1 != 0 {
                     self.hclk_phase = 0;
@@ -605,9 +633,6 @@ impl<I: TimInstance> Tim<I> {
                 }
             }
             _ => self.set(offset, n),
-        }
-        if self.get(reg::CR1) & 0x70 != 0 {
-            return Some("unsupported: TIM down-counting or center-aligned mode");
         }
         if self.get(reg::SMCR) & 7 != 0
             && !(self.id.ti1_reset_mode() && self.get(reg::SMCR) & 0x77 == 0x54)
@@ -712,7 +737,12 @@ impl<I: TimInstance> Tim<I> {
             }
             let mut future = self.clone();
             future.sync(Tick(due));
-            if self.get(reg::DIER) & 1 != 0
+            if self.get(reg::CR1) & 0x70 != 0
+                && (0..4).any(|i| {
+                    self.get(reg::DIER) & (2 << i) != 0
+                        && self.steps_to_compare(i) == Some(to_update)
+                })
+                || self.get(reg::DIER) & 1 != 0
                 || self.get(reg::CR1) & 8 != 0
                 || (0..self.id.capabilities().channels as usize).any(|i| {
                     self.get(reg::DIER) & (1 << (i + 1)) != 0

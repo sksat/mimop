@@ -314,7 +314,7 @@ fn shared_irq_sources_and_unsupported_modes() {
     assert!(b.tim_irq(25));
     b.write32(&(), TimId::One.base() + reg::CR1, 1 << 4)
         .unwrap();
-    assert!(b.take_unsupported().unwrap().contains("down-counting"));
+    assert!(b.take_unsupported().is_none());
     b.write32(&(), TimId::One.base() + reg::CR1, 0).unwrap();
     b.write32(&(), TimId::One.base() + reg::DIER, 1 << 13)
         .unwrap();
@@ -525,5 +525,66 @@ fn tim1_software_events_reach_nvic_lines_at_system_boundary() {
         s.cpu_write32(TimId::One.base() + reg::SR, !flag).unwrap();
         assert!(s.step_one());
         assert_eq!(s.snapshot().scs.nvic_line[irq / 32] & (1 << (irq % 32)), 0);
+    }
+}
+
+// RM0383 §§12.3.2–3, 12.4.1. CMS qualifies CC flags independently of UEV.
+#[test]
+fn directional_matches_and_repeated_one_pulse() {
+    for (mode, first, stop) in [(16, 3, 12), (32, 8, 10), (64, 2, 10), (96, 2, 10)] {
+        let mut t = Tim::new(TimId::One);
+        t.set_clock(true, 1, Tick(0));
+        for (r, v) in [
+            (reg::CR1, mode | 8),
+            (reg::ARR, 5),
+            (reg::CCR1, 2),
+            (reg::RCR, 1),
+            (reg::EGR, 1),
+            (reg::SR, 0),
+            (reg::DIER, 3),
+            (reg::CR1, mode | 9),
+        ] {
+            assert_eq!(t.write(r, v, !0, Tick(0)), None);
+        }
+        assert_eq!(t.next_event(), Some(Tick(first)));
+        t.sync(Tick(first));
+        assert_eq!(t.peek(reg::SR) & 3, 2);
+        t.sync(Tick(stop - 1));
+        assert_eq!(t.peek(reg::CR1) & 1, 1);
+        t.sync(Tick(stop));
+        assert_eq!(t.peek(reg::CR1) & 1, 0);
+        assert_eq!(t.peek(reg::SR) & 1, 1);
+    }
+}
+
+// RM0383 §12.3.2. Splitting elapsed clocks cannot change the counter phase.
+#[test]
+fn directional_batch_matches_single_ticks() {
+    let mut seed = 123u32;
+    for i in 0..128 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let mut t = Tim::new(TimId::One);
+        t.set_clock(true, 2, Tick(0));
+        let mode = [16, 32, 64, 96][i % 4];
+        for (r, v) in [
+            (reg::CR1, mode),
+            (reg::ARR, 1 + seed % 23),
+            (reg::CCR1, seed % 13),
+            (reg::CCMR1, 0x30),
+            (reg::PSC, seed % 5),
+            (reg::RCR, seed % 7),
+            (reg::EGR, 1),
+            (reg::SR, 0),
+            (reg::CR1, mode | 1),
+        ] {
+            t.write(r, v, !0, Tick(0));
+        }
+        let mut slow = t.clone();
+        let end = 500 + u64::from(seed % 2000);
+        for tick in 1..=end {
+            slow.sync(Tick(tick));
+        }
+        t.sync(Tick(end));
+        assert_eq!(slow, t);
     }
 }

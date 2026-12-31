@@ -253,14 +253,26 @@ fn firmware_polling_idr_tracks_pwm_in_step_and_batch_modes() {
         s.cpu_write32(m::TIM2_BASE + tim::CR1, 1).unwrap();
         s
     };
-    for end in [3, 5, 9, 11, 15, 20, 31, 100] {
-        let mut a = setup();
-        let mut b = setup();
-        while a.current_tick().0 < end {
-            a.step_one();
+    // RM0383 §§13.3.2, 13.3.9. Resume on either slope of a PWM period.
+    use mimop::state::SaveState;
+    let mut seed = 37u32;
+    for mode in [0, 16, 32, 64, 96] {
+        for _ in 0..10 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let end = 20 + u64::from(seed % 200);
+            let mut a = setup();
+            a.cpu_write32(m::TIM2_BASE + tim::CR1, 0).unwrap();
+            a.cpu_write32(m::TIM2_BASE + tim::CR1, mode | 1).unwrap();
+            a.cpu_write32(m::TIM2_BASE + tim::EGR, 1).unwrap();
+            a.run_until(Tick(end / 2));
+            let mut b = setup();
+            b.restore_state(&a.save_state().unwrap()).unwrap();
+            while a.current_tick().0 < end {
+                assert!(a.step_one());
+            }
+            b.run_until(Tick(end));
+            assert_eq!(a.snapshot(), b.snapshot(), "mode={mode} end={end}");
         }
-        b.run_until(Tick(end));
-        assert_eq!(a.snapshot(), b.snapshot(), "end={end}");
     }
 }
 

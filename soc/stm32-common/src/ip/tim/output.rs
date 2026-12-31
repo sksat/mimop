@@ -37,8 +37,11 @@ impl<I: TimInstance> Tim<I> {
         match self.channel_mode(channel) {
             4 => false,
             5 => true,
-            6 => self.get(reg::CNT) < self.active_ccr[channel],
-            7 => self.get(reg::CNT) >= self.active_ccr[channel],
+            mode @ (6 | 7) => {
+                let cnt = self.get(reg::CNT);
+                let c = self.active_ccr[channel];
+                (cnt < c || cnt == c && self.get(reg::CR1) & 16 != 0) ^ (mode == 7)
+            }
             _ => self.ocref[channel],
         }
     }
@@ -97,7 +100,10 @@ impl<I: TimInstance> Tim<I> {
         }
         // With stable PWM shadows, each driven channel changes at either its
         // compare match or the next counter wrap. No timer copy is needed.
-        if !self.preload_pending() && self.get(reg::CNT) <= self.active_arr {
+        if self.get(reg::CR1) & 0x70 == 0
+            && !self.preload_pending()
+            && self.get(reg::CNT) <= self.active_arr
+        {
             let cnt = self.get(reg::CNT) as u64;
             let arr = self.active_arr as u64;
             let mut steps = None;
@@ -124,7 +130,8 @@ impl<I: TimInstance> Tim<I> {
                 return self.deadline_for_steps(steps).ok();
             }
         }
-        if !self.preload_pending()
+        if self.get(reg::CR1) & 0x70 == 0
+            && !self.preload_pending()
             && self.get(reg::CNT) <= self.active_arr
             && !(0..self.id.capabilities().channels as usize).any(|i| {
                 if !routed[i] || before[i].is_none() {
@@ -149,7 +156,9 @@ impl<I: TimInstance> Tim<I> {
         for _ in 0..2048 {
             let cnt = future.get(reg::CNT) as u64;
             let arr = future.active_arr as u64;
-            let mut steps = if cnt > arr {
+            let mut steps = if future.get(reg::CR1) & 0x70 != 0 {
+                future.boundary()
+            } else if cnt > arr {
                 future.id.capabilities().width() as u64 - cnt + 1
             } else {
                 arr - cnt + 1
@@ -161,7 +170,11 @@ impl<I: TimInstance> Tim<I> {
             {
                 if route
                     && level(&future, i).is_some()
-                    && let Some(d) = future.steps_to_compare(i)
+                    && let Some(d) = if future.get(reg::CR1) & 0x70 != 0 {
+                        future.matches_in_cycle(i).into_iter().flatten().min()
+                    } else {
+                        future.steps_to_compare(i)
+                    }
                 {
                     steps = steps.min(d);
                 }
