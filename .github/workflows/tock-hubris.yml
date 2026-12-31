@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@v7.0.1
       # Hubris dist uses about 7 GB before the staging directory is removed.
       - name: Free runner disk
         if: ${{ !inputs.smoke }}
@@ -37,7 +37,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-      - uses: Swatinem/rust-cache@v2.9.1
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           key: tock-hubris
       - name: Install pinned toolchains and targets

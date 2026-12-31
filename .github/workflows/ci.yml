@@ -33,7 +33,7 @@ jobs:
     name: Rust (fmt, clippy, test)
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/free-disk
       # Test inputs pinned as submodules. FreeRTOS-Kernel's own nested
       # submodules (partner/community ports) are not needed.
@@ -113,7 +113,7 @@ jobs:
           components: rustfmt, clippy
       # The thumbv6m firmware crates are standalone workspaces with their own
       # target/; without listing them every run rebuilds their dependencies.
-      - uses: Swatinem/rust-cache@v2.9.1
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: |
             . -> target
@@ -149,7 +149,7 @@ jobs:
       - name: Install Cortex-M and RISC-V firmware targets
         run: rustup target add thumbv6m-none-eabi thumbv7m-none-eabi thumbv7em-none-eabihf riscv32imc-unknown-none-elf riscv32imac-unknown-none-elf
       - name: Install uv (for PlatformIO-driven Arduino firmware tests)
-        uses: astral-sh/setup-uv@v8.2.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           # Pin: `version: latest` resolved the newest uv on every run, i.e. the
           # same "upstream release lands, CI breaks the same day" pattern that
@@ -169,7 +169,7 @@ jobs:
       - name: Sync PlatformIO env (warm uv cache before tests)
         run: uv sync --project soc/atmega328p/tests/firmware-pio
       - name: Install probe-rs (for BMP E2E tests)
-        uses: taiki-e/install-action@v2.52.5
+        uses: taiki-e/install-action@v2.91.13
         with:
           # Pin: 0.32.0+ broke chip auto-detect in `probe-rs info`, causing
           # soc/rp2040/tests/bmp_e2e.rs::probe_rs_info_discovers_dp_and_ap
@@ -230,19 +230,19 @@ jobs:
       - name: Build defmt firmware ELF
         working-directory: soc/rp2040/tests/firmware-defmt
         run: cargo build --release --locked --bin defmt_hello
-      - uses: actions/upload-artifact@v7.0.0
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: test-firmware
           path: soc/rp2040/tests/firmware/*.elf
           retention-days: 1
-      - uses: actions/upload-artifact@v7.0.0
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: test-firmware-avr
           path: soc/atmega328p/tests/firmware/*.elf
           retention-days: 1
       # Common ancestor is soc/rp2040/tests, so downloading there restores
       # the paths web/e2e/rtt-defmt.spec.ts reads.
-      - uses: actions/upload-artifact@v7.0.0
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: test-firmware-rtt
           path: |
@@ -269,7 +269,7 @@ jobs:
       PROPTEST_CASES: "256"
       MIMOP_REQUIRE_FIRMWARE: "1"
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/free-disk
       - name: Initialise pico-boot, FreeRTOS-Kernel and HAL submodules
         run: git submodule update --init third_party/pico-boot third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal third_party/cmsis-device-h7 third_party/cmsis-6
@@ -283,7 +283,7 @@ jobs:
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           targets: thumbv6m-none-eabi,thumbv7m-none-eabi,thumbv7em-none-eabihf
-      - uses: Swatinem/rust-cache@v2.9.1
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           key: release-equivalence
           workspaces: |
@@ -311,7 +311,7 @@ jobs:
         with:
           packages: binutils-arm-none-eabi gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib clang lld binutils-avr
       - name: Install uv (for PlatformIO-backed AVR firmware)
-        uses: astral-sh/setup-uv@v8.2.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version: "0.12.1"
           python-version: "3.12"
@@ -320,7 +320,7 @@ jobs:
       - name: Initialise pico-sdk / pico-examples and FreeRTOS-Kernel submodules
         run: git submodule update --init third_party/pico-sdk third_party/pico-examples third_party/freertos-kernel
       - name: Install probe-rs (for BMP E2E tests)
-        uses: taiki-e/install-action@v2.52.5
+        uses: taiki-e/install-action@v2.91.13
         with:
           tool: probe-rs-tools@0.31.0
       - name: Verify probe-rs flash downloads
@@ -406,7 +406,7 @@ jobs:
     # the baseline with the `icount-report` artifact and drop the step-level
     # `continue-on-error` to make the whole gate blocking.
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@v7.0.1
       - name: Initialise firmware submodules
         run: git submodule update --init third_party/freertos-kernel third_party/stm32f4xx-hal third_party/stm32f1xx-hal third_party/stm32g0xx-hal third_party/stm32l4xx-hal third_party/stm32h7xx-hal third_party/cmsis-device-h7 third_party/cmsis-6
       - name: Read rust-toolchain.toml
@@ -418,7 +418,7 @@ jobs:
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           targets: thumbv6m-none-eabi,thumbv7m-none-eabi,thumbv7em-none-eabihf
-      - uses: Swatinem/rust-cache@v2.9.1
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           key: icount
           workspaces: |
@@ -471,7 +471,7 @@ jobs:
             exit 1
           fi
           echo "All workloads took their intended paths."
-      - uses: actions/upload-artifact@v7.0.0
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: icount-report
@@ -482,7 +482,7 @@ jobs:
     name: WASM build
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@v7.0.1
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |
@@ -492,20 +492,20 @@ jobs:
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
           targets: wasm32-unknown-unknown,thumbv7em-none-eabihf
-      - uses: Swatinem/rust-cache@v2.9.1
+      - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: |
             . -> target
             board/nucleo-h743zi2/tests/firmware-embassy-eth -> target
-      - uses: taiki-e/install-action@v2.52.5
+      - uses: taiki-e/install-action@v2.91.13
         with:
           tool: wasm-pack@0.14.0
       - run: clang --version
       - run: ./web/bindings/build-wasm.sh
-      - uses: pnpm/action-setup@v4.4.0
+      - uses: pnpm/action-setup@v6.1.1
         with:
           version: 10.34.5
-      - uses: actions/setup-node@v6.3.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: web/package.json
       - uses: ./.github/actions/apt-install
@@ -525,7 +525,7 @@ jobs:
           MIMOP_REQUIRE_FIRMWARE: "1"
           MIMOP_BIN: ${{ github.workspace }}/target/debug/mimop
         working-directory: web
-      - uses: actions/upload-artifact@v7.0.0
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: wasm-pkg
           path: |
@@ -535,7 +535,7 @@ jobs:
           retention-days: 1
 
       - run: strip target/debug/mimop
-      - uses: actions/upload-artifact@v7.0.0
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: sample-cli
           path: target/debug/mimop
@@ -552,8 +552,8 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v6.0.2
-      - uses: pnpm/action-setup@v4.4.0
+      - uses: actions/checkout@v7.0.1
+      - uses: pnpm/action-setup@v6.1.1
         with:
           # Pin: `version: 10` is a major-only spec that floated to the newest
           # pnpm 10.x on every run — the `uses: foo@v6` anti-pattern moved into a
@@ -561,13 +561,13 @@ jobs:
           # it stops a pnpm resolver/lockfile change from breaking
           # `--frozen-lockfile`. (memory: feedback_github_actions_pinning)
           version: 10.34.5
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: web/package.json
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v8.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: wasm-pkg
           path: web/bindings
@@ -575,7 +575,7 @@ jobs:
       - run: pnpm test:component-package
       - run: pnpm exec tsc -p ../examples/scenarios/tsconfig.json
       # samples.manifest.test.ts requires the built samples under CI.
-      - uses: actions/download-artifact@v8.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: web-samples
           path: web/public/firmware
@@ -585,13 +585,13 @@ jobs:
         env:
           # Shows the "Licenses" link to the file downloaded below.
           VITE_THIRD_PARTY_LICENSES: "1"
-      - uses: actions/download-artifact@v8.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: web-licenses
           path: web/dist
       - run: npm ci && cp _headers ../dist/_headers && npm run check
         working-directory: web/deploy
-      - uses: actions/upload-artifact@v7.0.0
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: site
           path: web/dist
@@ -619,13 +619,13 @@ jobs:
       name: staging
       url: ${{ steps.deploy.outputs.preview-url }}
     steps:
-      - uses: actions/checkout@v6.0.2
-      - uses: actions/setup-node@v6.3.0
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: web/package.json
       - run: npm ci
         working-directory: web/deploy
-      - uses: actions/download-artifact@v8.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: site
           path: web/dist
@@ -645,8 +645,8 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v6.0.2
-      - uses: pnpm/action-setup@v4.4.0
+      - uses: actions/checkout@v7.0.1
+      - uses: pnpm/action-setup@v6.1.1
         with:
           # Pin: `version: 10` is a major-only spec that floated to the newest
           # pnpm 10.x on every run — the `uses: foo@v6` anti-pattern moved into a
@@ -654,31 +654,31 @@ jobs:
           # it stops a pnpm resolver/lockfile change from breaking
           # `--frozen-lockfile`. (memory: feedback_github_actions_pinning)
           version: 10.34.5
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: web/package.json
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@v8.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: wasm-pkg
           path: web/bindings
-      - uses: actions/download-artifact@v8.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: test-firmware
           path: soc/rp2040/tests/firmware
-      - uses: actions/download-artifact@v8.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: test-firmware-rtt
           path: soc/rp2040/tests
       - name: Install Playwright browsers
         run: pnpm exec playwright install --with-deps chromium
-      - uses: actions/download-artifact@v8.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: web-samples
           path: web/public/firmware
-      - uses: actions/download-artifact@v8.0.1
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: sample-cli
           path: target
@@ -686,7 +686,7 @@ jobs:
         env:
           MIMOP_BIN: ../target/mimop
       - run: pnpm test:e2e
-      - uses: actions/upload-artifact@v7.0.0
+      - uses: actions/upload-artifact@v7.0.2
         if: failure()
         with:
           name: playwright-report
@@ -704,7 +704,7 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@v7.0.1
       - name: Read rust-toolchain.toml
         id: rust-toolchain
         run: |
@@ -713,7 +713,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-      - uses: Swatinem/rust-cache@v2.9.1
+      - uses: Swatinem/rust-cache@v2.9.3
       - name: Release tooling unit tests
         run: python3 -m unittest discover -s scripts/tests
       - name: crates.io metadata lint
@@ -737,7 +737,7 @@ jobs:
     name: Web samples and third-party license notices
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     steps:
-      - uses: actions/checkout@v6.0.2
+      - uses: actions/checkout@v7.0.1
       - uses: ./.github/actions/free-disk
       - name: Read rust-toolchain.toml
         id: rust-toolchain
@@ -747,13 +747,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
-      - uses: taiki-e/install-action@v2.52.5
+      - uses: taiki-e/install-action@v2.91.13
         with:
           tool: cargo-about@0.9.0
-      - uses: pnpm/action-setup@v4.4.0
+      - uses: pnpm/action-setup@v6.1.1
         with:
           version: 10.34.5
-      - uses: actions/setup-node@v6.3.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: web/package.json
           cache: pnpm
@@ -761,7 +761,7 @@ jobs:
       - run: pnpm -C web install --frozen-lockfile
       - run: node --test web/scripts/test-sample-checks.mjs
       - uses: ./.github/actions/web-samples
-      - uses: actions/upload-artifact@v7.0.0
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: web-samples
           path: web/public/firmware
@@ -784,7 +784,7 @@ jobs:
           grep '^react ' "$RUNNER_TEMP/cli.txt"
       - name: Web notices
         run: python3 scripts/third_party_licenses.py web --embassy-cache target/embassy-notices "$RUNNER_TEMP/THIRD-PARTY-LICENSES.txt"
-      - uses: actions/upload-artifact@v7.0.0
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: web-licenses
           path: ${{ runner.temp }}/THIRD-PARTY-LICENSES.txt
@@ -795,7 +795,7 @@ jobs:
     name: cargo-deny (licenses, advisories, bans, sources)
     runs-on: ubuntu-24.04 # pinned image — see the note above `jobs:`
     steps:
-      - uses: actions/checkout@v6.0.2
-      - uses: EmbarkStudios/cargo-deny-action@v2.0.20
+      - uses: actions/checkout@v7.0.1
+      - uses: EmbarkStudios/cargo-deny-action@v2.1.5
         with:
           command: check all
