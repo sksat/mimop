@@ -1486,3 +1486,41 @@ fn option_reload_and_sector_protection() {
     assert_eq!(s.bus.access(F + 12, 4, None).unwrap() & 17, 16);
     assert_eq!(s.bus.flash[3072], 0);
 }
+
+// RM §§2.3.2–5, 4.2, 7.4 and QingKe V4 §PFIC_SCTLR.
+#[test]
+fn stop_standby_wake() {
+    for pdds in [0, 2] {
+        let mut s = System::default();
+        s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+        s.bus.flash[4..8].copy_from_slice(&0x0000006fu32.to_le_bytes());
+        s.hart.pfic.access(0xd10, 4, Some(12)).unwrap();
+        for (a, v) in [
+            (0x40021004, 0),
+            (0x4002101c, 1 << 28),
+            (0x40007000, 0x400 | pdds),
+            (0x40010404, 1 << 27),
+            (0x40010408, 1 << 27),
+            (0x40026404, 3),
+            (0x40026400, 2),
+        ] {
+            s.bus.access(a, 4, Some(v)).unwrap();
+        }
+        s.run_until(256).unwrap();
+        let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+        let mut seed = 999u32;
+        while s.now < 4096 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for _ in 0..(1 + seed % 233).min((4096 - s.now) as u32) {
+                s.step_one().unwrap();
+            }
+            r.run_until(s.now).unwrap();
+            assert_eq!(s, r);
+        }
+        assert_eq!(s.bus.cycles, 1);
+        assert!(s.hart.sleeping());
+        s.step_one().unwrap();
+        assert!(!s.hart.sleeping());
+        assert_eq!(s.bus.access(0x40010414, 4, None).unwrap(), 1 << 27);
+    }
+}

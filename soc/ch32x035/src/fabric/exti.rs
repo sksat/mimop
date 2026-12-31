@@ -7,7 +7,8 @@ const RTENR: u32 = 8;
 const FTENR: u32 = 12;
 const SWIEVR: u32 = 16;
 const INTFR: u32 = 20;
-const GPIO_LINES: u32 = 0xffffff;
+const AWU: u32 = 1 << 27;
+const LINES: u32 = 0xffffff | AWU;
 
 #[derive(Default, Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Exti {
@@ -22,9 +23,14 @@ pub(super) struct Exti {
 }
 
 impl Exti {
+    pub(super) fn awu(&mut self) {
+        let edge = (self.rising | self.falling) & AWU;
+        self.pending |= edge;
+        self.pulses |= edge & self.events;
+    }
     pub(super) fn valid(&self) -> bool {
         (self.events | self.enabled | self.rising | self.falling | self.software | self.pending)
-            & !GPIO_LINES
+            & !LINES
             == 0
             && self.sources[1] <= 0xffff
             && self.sources.iter().all(|v| v & (v >> 1) & 0x55555555 == 0)
@@ -40,6 +46,7 @@ impl Exti {
     }
 
     pub(super) fn lines(&self, p: &mut Pfic) {
+        p.line(21, self.pending & self.enabled & AWU != 0);
         for (irq, mask) in [(20, 0xff), (40, 0xff00), (41, 0xff0000)] {
             p.line(irq, self.pending & self.enabled & mask != 0)
         }
@@ -47,12 +54,12 @@ impl Exti {
 
     pub(super) fn access(&mut self, a: u32, w: Option<u32>) -> Result<u32, String> {
         let v = w.unwrap_or(0);
-        if v & !GPIO_LINES != 0 {
+        if v & !LINES != 0 {
             return Err(format!("unsupported EXTI lines {v:#x}"));
         }
         let reg = match a {
             INTENR => &mut self.enabled,
-            EVENR if v & !0x8800 == 0 => &mut self.events,
+            EVENR => &mut self.events,
             RTENR => &mut self.rising,
             FTENR => &mut self.falling,
             SWIEVR => {
@@ -76,6 +83,9 @@ impl Exti {
 
 impl Fabric {
     pub(crate) fn external_change(&mut self, p: &mut Pfic) {
+        if self.exti.pulses != 0 {
+            p.signal_event()
+        }
         self.adc_triggers();
         self.due = self.deadline();
         self.timer_lines(p);

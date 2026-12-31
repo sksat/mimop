@@ -16,7 +16,7 @@ const EOP: u32 = 32;
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Flash {
     pub(super) options: [u8; 16],
-    obr: u32,
+    pub(super) obr: u32,
     wpr: u32,
     ctl: u32,
     key: Option<u32>,

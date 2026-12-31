@@ -68,6 +68,17 @@ impl System {
         self.now = self.next_cpu;
         self.bus.now = self.now;
         self.bus.fallback.pc = self.hart.pc;
+        if self.hart.deep_sleeping() && self.bus.deep_until() != 0 {
+            if self.bus.reset_on_sleep() {
+                self.hart.pfic.reset_requested = true;
+            }
+            if self.hart.idle_until_event() && self.now < self.bus.deep_until() {
+                self.next_cpu += self.bus.div();
+                self.now = self.next_cpu;
+                return Ok(());
+            }
+            self.bus.due = self.bus.cycles;
+        }
         if self.bus.cycles >= self.bus.due {
             self.bus.sync();
             if self.bus.watchdog_event() {
@@ -76,6 +87,7 @@ impl System {
                 self.bus.reset()?;
             }
             self.bus.flash_event();
+            self.bus.awu_event();
             self.bus.peripheral_events()?;
             self.bus.serial_events()?;
             self.bus.schedule(&mut self.hart.pfic)?
@@ -106,6 +118,21 @@ impl System {
         while self.next_cpu < end {
             if self.hart.idle_until_event() && self.bus.cycles < self.bus.due && !self.bus.dirty {
                 let div = self.bus.div();
+                if self.hart.deep_sleeping() && self.bus.deep_until() != 0 {
+                    if self.bus.reset_on_sleep() {
+                        self.step_one()?;
+                        continue;
+                    }
+                    let until = end.min(self.bus.deep_until());
+                    if until > self.next_cpu {
+                        self.next_cpu += (until - self.next_cpu).div_ceil(div) * div;
+                        self.bus.now = self.next_cpu - div;
+                        self.bus.fallback.pc = self.hart.pc;
+                        continue;
+                    }
+                    self.step_one()?;
+                    continue;
+                }
                 let skip =
                     (self.bus.due - self.bus.cycles).min((end - self.next_cpu).div_ceil(div));
                 self.bus.cycles += skip;

@@ -11,6 +11,7 @@ use buses::*;
 mod dma;
 mod exti;
 mod gpio;
+mod power;
 mod rcc_afio;
 mod usart;
 use gpio::Port;
@@ -71,6 +72,7 @@ pub struct Fabric {
     cfgr: u32,
     actlr: u32,
     program: flash::Flash,
+    power: power::Power,
     watch: Watch,
     tim: [Timer; 3],
     stk: SysTick,
@@ -115,6 +117,7 @@ impl Default for Fabric {
             cfgr: CFGR_RESET,
             actlr: 0,
             program: Default::default(),
+            power: Default::default(),
             watch: Default::default(),
             tim: [Timer::default(), Timer::default(), Timer::general()],
             stk: SysTick::default(),
@@ -186,6 +189,9 @@ impl Fabric {
     pub fn schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
         p.line(45, self.usb_irq());
         p.line(16, self.watch_irq());
+        if self.exti.pulses != 0 {
+            p.signal_event()
+        }
         self.adc_triggers();
         self.dma_schedule(p)?;
         p.line(29, self.apb2 & ADC != 0 && self.adc.irq());
@@ -241,6 +247,7 @@ impl Fabric {
                 u64::MAX
             })
             .min(self.flash_due())
+            .min(self.awu_due())
             .min(self.watchdog_due())
     }
 
@@ -294,6 +301,11 @@ impl Fabric {
             return Ok(value);
         }
         let reg = match a {
+            0x40007000 | 0x40007004 | 0x40026400 | 0x40026404 | 0x40026408
+                if matches!(n, 2 | 4) =>
+            {
+                return self.power_access(a, w);
+            }
             0x40002c00..=0x400033ff if matches!(n, 2 | 4) => return self.watchdog(a, w),
             0x40012400..=0x400127ff if n == 4 && self.apb2 & !self.rst2 & ADC != 0 => {
                 return self.adc_access(a & 1023, w);
@@ -459,6 +471,7 @@ impl Fabric {
             && self.adc.valid()
             && self.buses.valid()
             && self.watch.valid()
+            && self.power.valid()
             && self.program.valid()
             && self.valid_dma()
             && self.dma_ready <= self.cycles.saturating_add(1)

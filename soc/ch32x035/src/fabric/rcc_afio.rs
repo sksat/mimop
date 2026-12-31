@@ -77,7 +77,10 @@ impl Fabric {
                 }
                 &mut self.rst2
             }
-            APB1PRSTR if v & !(TIM2EN | WWDG | I2C | TIM3EN | SERIAL_APB1) == 0 => {
+            APB1PRSTR if v & !(TIM2EN | WWDG | I2C | TIM3EN | SERIAL_APB1 | power::PWREN) == 0 => {
+                if v & power::PWREN != 0 {
+                    self.power.ctl = 1024
+                }
                 for (i, uart) in self.serial.iter_mut().enumerate().skip(1) {
                     if v & (1 << (16 + i)) != 0 {
                         *uart = Default::default()
@@ -105,7 +108,7 @@ impl Fabric {
                 }
                 &mut self.apb2
             }
-            APB1PCENR if v & !(TIM2EN | WWDG | I2C | TIM3EN | SERIAL_APB1) == 0 => {
+            APB1PCENR if v & !(TIM2EN | WWDG | I2C | TIM3EN | SERIAL_APB1 | power::PWREN) == 0 => {
                 if w.is_some() {
                     gate_deadline(&mut self.buses.event, self.cycles, self.apb1, v, I2C);
                     self.watch.gate(self.cycles, v & WWDG != 0)
@@ -150,7 +153,9 @@ impl Fabric {
             && self.pcfr & !AF_REMAP == 0
             && self.afio_ctl & !0xcf == 0
             && self.ahb & !(AHB_RESET | DMA1EN) == 0
-            && (self.rst1 | self.apb1) & !(TIM2EN | WWDG | I2C | TIM3EN | SERIAL_APB1) == 0
+            && (self.rst1 | self.apb1)
+                & !(TIM2EN | WWDG | I2C | TIM3EN | SERIAL_APB1 | power::PWREN)
+                == 0
             && (self.rst2 | self.apb2) & !(GPIO_GATES | AFIOEN | USART1EN | ADC | SPI | TIM1EN) == 0
     }
 }

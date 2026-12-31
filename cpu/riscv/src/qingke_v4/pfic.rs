@@ -3,6 +3,7 @@ const HWSTKEN: u32 = 1;
 const INESTEN: u32 = 2;
 const GIHWSTKNEN: u32 = 32;
 pub(super) const INTSYSCR_MASK: u32 = HWSTKEN | INESTEN | GIHWSTKNEN;
+const SLEEPDEEP: u32 = 4;
 const SLEEPONEXIT: u32 = 2;
 const WFITOWFE: u32 = 8;
 const SEVONPEND: u32 = 16;
@@ -61,6 +62,10 @@ impl Default for Pfic {
 }
 
 impl Pfic {
+    /// Latch an external event for WFE.
+    pub fn signal_event(&mut self) {
+        self.event = true
+    }
     fn latch(&mut self, bits: u128) {
         if bits & !self.pending != 0 && self.control & SEVONPEND != 0 {
             self.event = true
@@ -153,7 +158,7 @@ impl Pfic {
             0xd10 => {
                 self.reset_requested |= v >> 31 != 0;
                 let c = merge(self.control) & 0x7fffffff;
-                if c & !(SLEEPONEXIT | WFITOWFE | SEVONPEND | SETEVENT) != 0 {
+                if c & !(SLEEPDEEP | SLEEPONEXIT | WFITOWFE | SEVONPEND | SETEVENT) != 0 {
                     return Err(format!("PFIC SCTLR unsupported {c:#x}"));
                 }
                 self.event |= c & SETEVENT != 0;
@@ -195,6 +200,10 @@ impl Pfic {
 }
 
 impl Hart {
+    /// Whether a wait instruction has requested clock gating.
+    pub fn deep_sleeping(&self) -> bool {
+        self.pfic.control & SLEEPDEEP != 0 && self.sleeping()
+    }
     /// Whether the hart is waiting for an interrupt or event.
     pub fn sleeping(&self) -> bool {
         self.pfic.sleep.is_some()
@@ -315,7 +324,7 @@ impl Hart {
         active == p.active
             && p.stack.len() <= 2
             && p.enabled & 12 == 12
-            && p.control & !(SLEEPONEXIT | WFITOWFE | SEVONPEND) == 0
+            && p.control & !(SLEEPDEEP | SLEEPONEXIT | WFITOWFE | SEVONPEND) == 0
             && p.priority.iter().all(|v| v & 31 == 0)
             && p.threshold & 31 == 0
             && self.pc & 1 == 0

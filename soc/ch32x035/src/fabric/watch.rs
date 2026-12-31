@@ -7,7 +7,7 @@ pub(super) struct Watch {
     pr: u32,
     reload: u32,
     loaded: u32,
-    expiry: Option<u64>,
+    pub(super) expiry: Option<u64>,
     control: u32,
     config: u32,
     early: bool,

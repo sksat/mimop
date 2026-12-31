@@ -537,3 +537,13 @@ fn sector() {
     s.run_until(2_000_000).unwrap();
     assert_eq!(s.peek(0x20003000, 4), Some(0xb020));
 }
+
+// RM §§2.3.4–5 and 4.2.
+#[test]
+fn standby() {
+    let Some(mut s) = firmware("standby") else {
+        return;
+    };
+    s.run_until(2_000_000).unwrap();
+    assert_eq!(s.peek(0x20003000, 4), Some(1 << 27));
+}
