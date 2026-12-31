@@ -222,7 +222,7 @@ fn reset_and_watchdog_fire_inside_run_windows() {
         &[
             Op::Run(123),
             Op::Ext(Ext::Reset),
-            Op::RunSplit(1_000, vec![137, 503]),
+            Op::RunSplit(1_057_398, vec![137, 503]),
             Op::Ext(Ext::ArmWatchdog {
                 wdp_cycles: 200,
                 interrupt: true,

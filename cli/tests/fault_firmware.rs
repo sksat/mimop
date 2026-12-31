@@ -81,8 +81,8 @@ fn uno_watchdog_recovers_guard_corruption_after_its_period_and_replays() {
     .unwrap();
     let early = run(&elf, "arduino-uno", &input, "265000", None);
     assert_eq!(early.stdout, b"boot\nrunning\n");
-    let first = run(&elf, "arduino-uno", &input, "280000", Some(&record));
+    let first = run(&elf, "arduino-uno", &input, "1340000", Some(&record));
     assert_eq!(first.stdout, b"boot\nrunning\nwdt reset\nrunning\n");
-    let replay = run(&elf, "arduino-uno", &record, "280000", None);
+    let replay = run(&elf, "arduino-uno", &record, "1340000", None);
     assert_eq!(first.stdout, replay.stdout);
 }

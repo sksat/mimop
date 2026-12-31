@@ -51,6 +51,8 @@ fn reset_translates_firmware_uart_and_gpio_traces() {
                 }
                 let origin = restarted.current_tick().0;
                 restarted.reset().unwrap();
+                let origin = origin + 1_056_398;
+                advance(&mut restarted, origin, fast);
                 restarted.drain_uart_tx(0);
 
                 let mut fresh = ArduinoUno::new();

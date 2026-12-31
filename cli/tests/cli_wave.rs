@@ -454,7 +454,7 @@ fn run_input_reset_restarts_rp2040_and_avr_boards_and_rejects_others() {
             "--input",
             script.to_str().unwrap(),
             "--timeout",
-            "200000tick",
+            "80ms",
         ]);
         assert!(
             out.status.success(),

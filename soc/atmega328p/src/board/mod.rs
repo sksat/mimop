@@ -27,7 +27,7 @@ const LED_PIN: u8 = 5;
 pub trait Wiring: Sized {
     const ID: &'static str;
     const LED_PIN: u8;
-    const SCHEMA_VERSION: u32 = 6;
+    const SCHEMA_VERSION: u32 = 7;
     fn connect(_board: &mut Board<Self>) {}
 }
 
@@ -42,7 +42,7 @@ impl Wiring for TestWiring {
 type ArduinoUno = Board<TestWiring>;
 
 /// Board-level wrapper around [`Atmega328pSystem`] with UNO fixed wiring
-/// (D13 LED on PB5). The 16 MHz clock is fixed by the SoC crate.
+/// (D13 LED on PB5).
 pub struct Board<W> {
     wiring: std::marker::PhantomData<W>,
     system: Atmega328pSystem,
@@ -75,6 +75,51 @@ impl<W: Wiring> Board<W> {
         board.apply_host_drive();
         W::connect(&mut board);
         board
+    }
+
+    // CLKO requires two samples per CPU period, including during reset.
+    fn ticks_per_cycle(&self) -> u64 {
+        1 + u64::from(self.system.clock_output())
+    }
+    fn step_pins(&mut self, step: impl FnOnce(&mut Atmega328pSystem) -> Option<Tick>) -> bool {
+        let s = &mut self.system;
+        s.pin_edges.get_or_insert_default().clear();
+        if !s.clock_output() {
+            return step(s).is_some();
+        }
+        let start = s.current_tick.0;
+        let mut pads = s.gpio.pads();
+        let mut oe = u64::from(s.gpio.output_enable_bitmask());
+        let running = matches!(s.sleep_mode(), None | Some(crate::system::SleepMode::Idle));
+        let ok = step(s).is_some();
+        let events = s.pin_edges.take().unwrap_or_default();
+        let edges = s.pin_edges.get_or_insert_default();
+        let mut events = events.into_iter().peekable();
+        for cycle in start..s.current_tick.0 {
+            if let Some((_, p, d)) = events.next_if(|e| e.0 == cycle) {
+                pads = p;
+                oe = d;
+            }
+            if cycle != start {
+                edges.push((2 * cycle, pads, oe));
+            }
+            if running {
+                edges.push((2 * cycle + 1, pads | 1, oe));
+            }
+        }
+        ok
+    }
+    fn paced(&self, result: UartRxAccept) -> UartRxAccept {
+        let scale = self.ticks_per_cycle();
+        match result {
+            UartRxAccept::Accepted { due_tick } => UartRxAccept::Accepted {
+                due_tick: due_tick.map(|n| n * scale),
+            },
+            UartRxAccept::QueueFull { retry_tick } => UartRxAccept::QueueFull {
+                retry_tick: retry_tick * scale,
+            },
+            other => other,
+        }
     }
 
     fn fresh_system(&mut self) {
@@ -144,21 +189,28 @@ impl<W: Wiring> BoardTrait for Board<W> {
     }
 
     fn step_one(&mut self) -> bool {
-        self.system.pin_edges.get_or_insert_default().clear();
-        self.system.step_one().is_some()
+        self.step_pins(Atmega328pSystem::step_one)
     }
 
     fn step_one_observed(
         &mut self,
         obs: &mut dyn mimop::exec_observe::ExecObserver,
     ) -> Result<bool, String> {
-        self.system.pin_edges.get_or_insert_default().clear();
-        Ok(self.system.step_one_observed(obs).is_some())
+        Ok(self.step_pins(|s| s.step_one_observed(obs)))
     }
 
     fn run_until(&mut self, limit: Tick) {
         self.system.pin_edges = None;
-        self.system.run_until(limit);
+        self.system
+            .run_until(Tick(limit.0.div_ceil(self.ticks_per_cycle())));
+    }
+    fn stops_at_clock_changes(&self) -> bool {
+        true
+    }
+    fn run_until_clock_change(&mut self, limit: Tick) {
+        self.system.pin_edges = None;
+        self.system
+            .run_cycles::<true>(Tick(limit.0.div_ceil(self.ticks_per_cycle())));
     }
 
     fn is_halted(&self) -> bool {
@@ -170,11 +222,11 @@ impl<W: Wiring> BoardTrait for Board<W> {
     }
 
     fn current_tick(&self) -> Tick {
-        self.system.current_tick
+        Tick(self.system.current_tick.0 * self.ticks_per_cycle())
     }
 
     fn sys_clk_hz(&self) -> u64 {
-        16_000_000 // 16 MHz
+        u64::from(self.system.sys_clk_hz()) * self.ticks_per_cycle()
     }
 
     fn debug_summary(&self) -> String {
@@ -494,7 +546,8 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
 
     fn push_uart_rx_paced(&mut self, index: u8, byte: u8) -> UartRxAccept {
         if index == 0 {
-            self.system.push_uart_rx_timed(byte)
+            let result = self.system.push_uart_rx_timed(byte);
+            self.paced(result)
         } else {
             UartRxAccept::UnknownPort
         }
@@ -506,7 +559,8 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         error: mimop::fault::UartLineError,
     ) -> UartRxAccept {
         if index == 0 {
-            self.system.push_uart_rx_error_timed(byte, error)
+            let result = self.system.push_uart_rx_error_timed(byte, error);
+            self.paced(result)
         } else {
             UartRxAccept::UnknownPort
         }
@@ -653,7 +707,7 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
 
     fn gpio_step_edges(&self) -> &[(u64, u64, u64)] {
         let edges = self.system.pin_edges.as_deref().unwrap_or_default();
-        &edges[..edges.partition_point(|e| e.0 < self.system.current_tick.0)]
+        &edges[..edges.partition_point(|e| e.0 < self.current_tick().0)]
     }
     fn gpio_pad_levels(&self) -> Option<u64> {
         Some(self.system.gpio.pads())
@@ -668,11 +722,19 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
         (port == 0)
             .then(|| self.system.usart0.tx_line_config())
             .flatten()
+            .map(|mut line| {
+                line.bit_ticks_num *= self.ticks_per_cycle();
+                line
+            })
     }
     fn uart_rx_line_config(&self, port: u8) -> Option<mimop::board_io::UartLineConfig> {
         (port == 0)
             .then(|| self.system.usart0.rx_line_config())
             .flatten()
+            .map(|mut line| {
+                line.bit_ticks_num *= self.ticks_per_cycle();
+                line
+            })
     }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
         if let Some(pin) = mimop::board_io::default_pin_by_name(name) {

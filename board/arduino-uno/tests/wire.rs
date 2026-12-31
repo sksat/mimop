@@ -75,3 +75,29 @@ fn wire_sensor_reads_eeprom() {
     b.run_until(Tick(300_000));
     assert_eq!(b.drain_uart_tx(0), b"ABCD\r\n");
 }
+
+// DS40002061B §§9.9, 9.11. Stop exactly at each clock_prescale_set.
+#[test]
+fn prescaler_and_clko() {
+    let Some(mut b) = sketch("prescale") else {
+        return;
+    };
+    for hz in [2_000_000, 16_000_000] {
+        b.run_until_clock_change(Tick(100000));
+        assert_eq!(b.sys_clk_hz(), hz);
+    }
+    let mut b = ArduinoUno::new();
+    b.soc_mut().flash_controller.fuses.low = 0xbf;
+    b.soc_mut().load_flash(0, &0xcfffu16.to_le_bytes());
+    assert!(b.step_one());
+    assert_eq!(b.current_tick(), Tick(4));
+    assert_eq!(b.sys_clk_hz(), 32_000_000);
+    assert_eq!(b.gpio_output_state().output_enable & 1, 1);
+    assert_eq!(
+        b.gpio_step_edges()
+            .iter()
+            .map(|e| (e.0, e.1 & 1))
+            .collect::<Vec<_>>(),
+        [(1, 1), (2, 0), (3, 1)]
+    );
+}
