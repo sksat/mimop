@@ -43,6 +43,7 @@ impl Stm32h743Bus {
         self.rebuild_mux(false);
     }
     pub(crate) fn rebuild_routes_restored(&mut self) {
+        self.timer_requests.rebuild_inputs(&self.tim);
         self.rebuild_mux(true);
     }
     fn rebuild_mux(&mut self, restore: bool) {
@@ -231,6 +232,9 @@ impl Stm32h743Bus {
         self.sample_ports();
     }
     pub(super) fn timer_aux(&mut self) {
+        if !self.timer_requests.auxiliary_inputs() {
+            return;
+        }
         for (port, pin, af, id, signal) in [
             (PortId::A, 12, 1, TimId::Tim1, 0),
             (PortId::A, 6, 1, TimId::Tim1, 1),
@@ -263,7 +267,10 @@ impl Stm32h743Bus {
             let i = id as usize;
             if self.tim[i].uses_aux(signal) && self.alternate(port, pin, af) {
                 let high = self.gpio[index].pad_levels() & (1 << pin) != 0;
-                if self.tim[i].sample_aux(signal, high, self.now) {
+                if self
+                    .timer_requests
+                    .auxiliary(i, &mut self.tim[i], signal, high, self.now)
+                {
                     self.timer_lines_dirty |= id.irq_mask();
                     self.timer_events.invalidate(1 << i);
                     self.deadline.set(None);

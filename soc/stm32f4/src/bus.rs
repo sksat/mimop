@@ -1345,6 +1345,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn timer_aux(&mut self) {
+        if !self.timer_requests.auxiliary_inputs() {
+            return;
+        }
         for (port, pin, af, id, signal) in [
             (PortId::A, 12, 1, TimId::One, 0),
             (PortId::A, 6, 1, TimId::One, 1),
@@ -1358,7 +1361,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             let i = id.index();
             if self.tim[i].uses_aux(signal) && Self::pad_af(&self.gpio[index], pin) == Some(af) {
                 let high = self.gpio[index].pad_levels() & (1 << pin) != 0;
-                if self.tim[i].sample_aux(signal, high, self.now) {
+                if self
+                    .timer_requests
+                    .auxiliary(i, &mut self.tim[i], signal, high, self.now)
+                {
                     self.invalidate_tim_deadline(i);
                     self.refresh_timer_outputs(self.now, 1 << i);
                 }
@@ -2803,6 +2809,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
+        self.timer_requests.rebuild_inputs(&self.tim);
         let Self {
             enabled_mask: _,
             auxiliary: _,

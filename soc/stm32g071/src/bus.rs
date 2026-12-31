@@ -260,6 +260,7 @@ impl Stm32g071Bus {
             && self.adc.valid_saved_state()
     }
     pub(crate) fn restore_caches(&mut self) {
+        self.timer_requests.rebuild_inputs(&self.tim);
         self.update_rtc();
         self.invalidate_event_cache();
         self.serial.rebuild_caches();
@@ -996,6 +997,9 @@ impl Stm32g071Bus {
         }
     }
     fn timer_aux(&mut self) {
+        if !self.timer_requests.auxiliary_inputs() {
+            return;
+        }
         for (port, pin, af, id, signal) in [
             (PortId::A, 12, 2, TimId::One, 0),
             (PortId::A, 0, 2, TimId::Two, 0),
@@ -1026,7 +1030,10 @@ impl Stm32g071Bus {
                     == af
             {
                 let high = self.gpio[index].pad_levels() & (1 << pin) != 0;
-                if self.tim[i].sample_aux(signal, high, self.tick) {
+                if self
+                    .timer_requests
+                    .auxiliary(i, &mut self.tim[i], signal, high, self.tick)
+                {
                     self.invalidate_timer(i);
                     self.next_due.set(None);
                 }

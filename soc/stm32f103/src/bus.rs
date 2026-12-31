@@ -802,7 +802,7 @@ impl Stm32f103Bus {
         let changed = self.levels[i] ^ levels;
         self.levels[i] = levels;
         if mode_change || changed != 0 {
-            if self.tim[0].uses_aux(0) || self.tim[0].uses_aux(1) || self.tim[1].uses_aux(0) {
+            if self.timer_requests.auxiliary_inputs() {
                 self.timer_aux();
             }
             self.capture_inputs(i, (!mode_change).then_some(changed), false);
@@ -1738,6 +1738,7 @@ impl mimop::state::RestoreState for Stm32f103Bus {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
+        self.timer_requests.rebuild_inputs(&self.tim);
         self.rtc.schedule();
         self.usart_rtc_events
             .update(self.usart.len(), self.rtc.clock.next);

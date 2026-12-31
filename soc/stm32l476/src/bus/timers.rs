@@ -192,6 +192,9 @@ impl Stm32l476Bus {
         self.route_timers();
     }
     fn timer_aux(&mut self) {
+        if !self.timer_requests.auxiliary_inputs() {
+            return;
+        }
         for (port, pin, af, id, signal) in [
             (PortId::A, 11, 2, TimId::One, 2),
             (PortId::A, 12, 1, TimId::One, 0),
@@ -216,7 +219,10 @@ impl Stm32l476Bus {
             let i = id.index();
             if self.tim[i].uses_aux(signal) && self.alternate(port, pin, af) {
                 let high = self.gpio[index].pad_levels() & (1 << pin) != 0;
-                if self.tim[i].sample_aux(signal, high, self.now) {
+                if self
+                    .timer_requests
+                    .auxiliary(i, &mut self.tim[i], signal, high, self.now)
+                {
                     self.timer_cache.events.invalidate(1 << i);
                     self.dirty.tim.insert(id);
                     self.deadline.set(None);

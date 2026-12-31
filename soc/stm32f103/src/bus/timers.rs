@@ -5,12 +5,16 @@ use crate::af::timer_pins;
 // and indirect channels both listen to it (RM0008 §15.3.6).
 #[derive(Clone, Default)]
 pub(super) struct CaptureRoutes {
+    drives: Vec<(usize, usize, usize, usize)>,
     ports: [u16; 5],
     pins: [u16; 16],
 }
 
 impl Stm32f103Bus {
     pub(super) fn timer_aux(&mut self) {
+        if !self.timer_requests.auxiliary_inputs() {
+            return;
+        }
         use PortId::*;
         let remap = self.afio.read(crate::afio::reg::MAPR) >> 6 & 3;
         let (bp, bn) = match remap {
@@ -28,7 +32,10 @@ impl Stm32f103Bus {
                 )
             {
                 let high = self.gpio(port).pad_levels() & (1 << pin) != 0;
-                if self.tim[i].sample_aux(signal, high, self.now) {
+                if self
+                    .timer_requests
+                    .auxiliary(i, &mut self.tim[i], signal, high, self.now)
+                {
                     self.invalidate_timer(i);
                     self.mark_timer_lines(i);
                 }
@@ -101,6 +108,9 @@ impl Stm32f103Bus {
                 self.timer_outputs[i][ch] = port.capabilities().pads & (1 << pin) != 0
                     && self.afio.debug_drive(port, pin).is_none()
                     && matches!(self.gpio(port).pin_mode(pin), PinMode::OutputAf { .. });
+                if self.timer_outputs[i][ch] {
+                    self.captures.drives.push((i, ch, port.index(), pin));
+                }
             }
             for (source, (port, pin)) in pins.into_iter().enumerate() {
                 if !self.tim[i].uses_input(source) {
@@ -191,7 +201,7 @@ impl Stm32f103Bus {
                 self.mark_timer_lines(i);
             }
         }
-        if !self.timer_outputs.iter().any(|r| r.contains(&true)) {
+        if self.captures.drives.is_empty() {
             return;
         }
         // AOE can give TIM1 ownership of a pad at update without an MMIO write.
@@ -201,22 +211,13 @@ impl Stm32f103Bus {
         }
         let mut ports = 0u8;
         let mut before = [None; 5];
-        for id in TimId::ALL {
-            let i = id.index();
-            if !self.timer_outputs[i].contains(&true) {
-                continue;
-            }
-            for (ch, (port, pin)) in crate::af::timer_drives(id, &self.afio).enumerate() {
-                if self.timer_outputs[i][ch]
-                    && let Some(level) = self.tim[i].output(ch)
-                {
-                    let p = port.index();
-                    if ports & (1 << p) == 0 {
-                        before[p] = self.pad_snapshot(p);
-                        ports |= 1 << p;
-                    }
-                    self.gpio[p].set_af_output(pin, Some(level));
+        for &(i, ch, p, pin) in &self.captures.drives {
+            if let Some(level) = self.tim[i].output(ch) {
+                if ports & (1 << p) == 0 {
+                    before[p] = self.pad_snapshot(p);
+                    ports |= 1 << p;
                 }
+                self.gpio[p].set_af_output(pin, Some(level));
             }
         }
         // EXTI observes all simultaneous output changes on a port together.

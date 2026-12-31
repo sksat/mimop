@@ -828,6 +828,7 @@ impl RestoreState for Stm32l476Bus {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
+        self.timer_requests.rebuild_inputs(&self.tim);
         self.rtc.schedule(!self.power.stopped());
         self.usart_rtc_events
             .update(self.usart.len(), self.rtc.clock.next);
