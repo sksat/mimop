@@ -21,3 +21,31 @@ const STANDBY: u32 = 0x203;
 const STATUS: u32 = 16;
 const SBF: u32 = 256;
 include!("../../tests/stm32_deep_watchdog.rs");
+
+// RM0444 §3.7.8 FLASH_OPTR.IWDG_STOP and IWDG_STDBY are independent.
+#[test]
+fn watchdog_options_survive_reset_and_sleep_snapshot() {
+    for mode in [0, 1, 3] {
+        let mut s = system();
+        s.bus_mut().set_watchdog_options(mode == 3, mode != 3);
+        s.reset().unwrap();
+        s.bus_mut().load_flash(64, &0xbf30u16.to_le_bytes());
+        for (addr, value) in [
+            (APB_ENR, 1 << 28),
+            (0x4000_7000, mode),
+            (0xe000_ed10, 4),
+            (KR, 0xcccc),
+            (KR, 0x5555),
+            (KR + 8, 3),
+            (KR, 0xaaaa),
+        ] {
+            s.cpu_write32(addr, value).unwrap();
+        }
+        s.run_until(Tick(137));
+        assert!(s.is_sleeping());
+        let mut replay = s.fork().unwrap();
+        replay.run_until(Tick(40000));
+        assert!(replay.is_sleeping());
+        assert_eq!(replay.last_watchdog_reset(), None);
+    }
+}

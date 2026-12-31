@@ -354,6 +354,7 @@ impl Stm32g071Bus {
         regs[0] = 0x600;
         regs[5] = 0xc000_0000;
         regs[8..=14].fill(0xf000_0000);
+        regs[8] |= 3 << 17;
         regs[32] = 0xf000_0000;
         regs
     }
@@ -460,6 +461,7 @@ impl Stm32g071Bus {
         cause: mimop_stm32_common::ip::ResetCause,
     ) -> Self {
         let mut fresh = Self::new(hse_hz);
+        fresh.flash_if[8] = self.flash_if[8];
         fresh.rcc.inherit(&self.rcc, cause);
         std::mem::swap(&mut fresh.dbgmcu, &mut self.dbgmcu);
         fresh.flash = std::mem::take(&mut self.flash);
@@ -627,10 +629,18 @@ impl Stm32g071Bus {
         self.debug_hold = hold;
         self.sync_watchdogs(at);
     }
+    /// Set FLASH_OPTR.IWDG_STOP and IWDG_STDBY before sleep (RM0444 §3.7.8).
+    pub fn set_watchdog_options(&mut self, stop: bool, standby: bool) {
+        self.flash_if[8] =
+            (self.flash_if[8] & !(3 << 17)) | (u32::from(stop) << 17) | (u32::from(standby) << 18);
+    }
     fn sync_watchdogs(&mut self, at: Tick) {
         const DBG_IWDG_STOP: u32 = 1 << 12;
         const DBG_WWDG_STOP: u32 = 1 << 11;
-        let freeze_i = self.shutdown() || self.debug_hold && self.dbgmcu[2] & DBG_IWDG_STOP != 0;
+        let run_bit = if self.resets() { 18 } else { 17 };
+        let freeze_i = self.shutdown()
+            || self.stopped && self.flash_if[8] & (1 << run_bit) == 0
+            || self.debug_hold && self.dbgmcu[2] & DBG_IWDG_STOP != 0;
         let freeze_w = self.stopped || self.debug_hold && self.dbgmcu[2] & DBG_WWDG_STOP != 0;
 
         let pclk = if !freeze_w && self.wwdg_enabled() {
@@ -1500,7 +1510,9 @@ impl Stm32g071Bus {
                         self.dmamux = Dmamux::new()
                     }
                     if o & !3 == rcc::reg::AHBRSTR && asserted & (1 << 8) != 0 {
+                        let options = self.flash_if[8];
                         self.flash_if = Self::fresh_flash_if();
+                        self.flash_if[8] = options;
                         self.programmer = Default::default();
                     }
                     if o & !3 == rcc::reg::APBRSTR1 {
