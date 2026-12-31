@@ -259,6 +259,21 @@ ticks = 2000000
 ir = 59045480
 firmware = "c871b8b220ff5ff1"
 
+[workloads."rp2350/h3_compute/run_until"]
+ticks = 2000000
+ir = 146332513
+firmware = "6451bc80b8dcaf4c"
+
+[workloads."rp2350/h3_poll/run_until"]
+ticks = 2000000
+ir = 24618260
+firmware = "42ae9a63b377aba8"
+
+[workloads."rp2350/h3_wfi/run_until"]
+ticks = 2000000
+ir = 120508
+firmware = "0afadc5ab483aee6"
+
 [workloads."rp2350/multiword_loop/run_until"]
 ticks = 2000000
 ir = 160907820

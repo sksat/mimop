@@ -309,7 +309,7 @@ jobs:
       - name: Install ARM toolchain + AVR clang/binutils
         uses: ./.github/actions/apt-install
         with:
-          packages: binutils-arm-none-eabi gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib clang binutils-avr
+          packages: binutils-arm-none-eabi gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib clang lld binutils-avr
       - name: Install uv (for PlatformIO-backed AVR firmware)
         uses: astral-sh/setup-uv@v8.2.0
         with:
@@ -438,7 +438,7 @@ jobs:
       - name: Install firmware toolchains and Valgrind
         uses: ./.github/actions/apt-install
         with:
-          packages: binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr valgrind
+          packages: binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr clang lld valgrind
       - run: valgrind --version
       - run: cargo build --locked --profile profiling -p mimop-icount
       - run: target/profiling/mimop-icount build-firmware --out "$RUNNER_TEMP/icount-fw"

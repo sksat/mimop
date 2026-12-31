@@ -294,6 +294,27 @@ const SPECS: &[(&str, &str, &str, &str, Path)] = &[
         "m33_asm",
         Path::Fused(90.0),
     ),
+    (
+        "rp2350",
+        "h3_compute",
+        "run_until",
+        "hazard3",
+        Path::Batched(95.0),
+    ),
+    (
+        "rp2350",
+        "h3_poll",
+        "run_until",
+        "hazard3",
+        Path::PollFastForward(75.0),
+    ),
+    (
+        "rp2350",
+        "h3_wfi",
+        "run_until",
+        "hazard3",
+        Path::SleepFastForward(95.0),
+    ),
     // RP2350 arithmetic decode and execution.
     (
         "rp2350",
@@ -960,6 +981,13 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
         let elf = std::panic::catch_unwind(|| match kind {
             "asm" => firmware::build_asm(manifest, name),
             "c" => firmware::build_c(manifest, name),
+            "hazard3" => {
+                let code = std::fs::read_to_string(
+                    FilePath::new(manifest).join(format!("../firmware/hazard3/{name}.s")),
+                )
+                .unwrap();
+                mimop_testkit::hazard3::assemble(0x10000000, &code)
+            }
             "m33_asm" => firmware::build_m33_asm(manifest, name),
             "m33_c" => firmware::build_m33_c(manifest, name),
             "m33_c_hardfp" => firmware::build_m33_c_hardfp(manifest, name),
@@ -1020,6 +1048,8 @@ pub fn build_all(out: &FilePath) -> Result<(), String> {
                 "missing toolchain for {soc}/{name}: {}",
                 if soc == "atmega328p" {
                     "clang with AVR target and avr-ld"
+                } else if kind == "hazard3" {
+                    "clang with RISC-V target and ld.lld"
                 } else if kind == "m3_asm" {
                     "arm-none-eabi GCC, assembler and linker for Cortex-M3"
                 } else if matches!(
@@ -1098,6 +1128,9 @@ impl WorkloadState {
             (System::Rp2040(s), Path::Fused(_)) => ("fused_ticks/ticks", s.fused_ticks()),
             (System::Rp2040(s), Path::PollFastForward(_)) => {
                 ("poll_ff_ticks/ticks", s.poll_ff_ticks())
+            }
+            (System::Rp2350(s), Path::SleepFastForward(_)) => {
+                ("asleep_skipped_ticks/ticks", s.asleep_skipped_ticks())
             }
             (System::Rp2350(s), Path::FusedDual(_)) => {
                 ("fused_dual_ticks/ticks", s.fused_dual_ticks())

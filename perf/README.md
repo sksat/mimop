@@ -11,6 +11,9 @@ improvements are reported so the lower baseline can be locked in. The
 Valgrind installation, crate build, firmware build, and path guards remain
 blocking. The previous `perf_event` counts in DESIGN.md are a different metric.
 
+The RP2350 Hazard3 fixtures use Clang and LLD. `h3_compute` checks batching,
+`h3_poll` checks TIMER0 fast-forwarding, and `h3_wfi` checks repeated MTIME wakes.
+
 Path guards also require the expected emulator fast path: single-core RP
 `run_until` workloads use fused quiet ticks, including RP2040 and RP2350
 `pwm_fade` between PWM output and wrap IRQ deadlines.
