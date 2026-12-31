@@ -167,12 +167,13 @@ impl Bus {
         .min()
     }
     fn earliest(&self) -> Option<u64> {
-        self.serial_due
-            .iter()
-            .copied()
-            .flatten()
-            .chain(self.device_due)
-            .min()
+        let mut next = self.device_due;
+        for &due in &self.serial_due {
+            if due.is_some() && (next.is_none() || due < next) {
+                next = due
+            }
+        }
+        next
     }
     fn schedule_serial(&mut self) {
         self.next_due = self.earliest()

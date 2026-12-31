@@ -17,6 +17,7 @@ impl Bus {
         };
         let m = &mut self.master[i];
         let r = f(m, &mut c);
+        let changed = self.serial_due[i + 2] != m.due;
         self.serial_due[i + 2] = m.due;
         self.irq_dirty |= 4 << i;
         if r.is_none() {
@@ -40,7 +41,9 @@ impl Bus {
                 self.failure = Some(err.clone())
             }
         }
-        self.schedule_serial();
+        if changed {
+            self.schedule_serial()
+        }
         r
     }
     pub fn keep_components(&mut self, old: &mut Self) {
@@ -81,8 +84,12 @@ impl Bus {
     }
     fn peer(&self, i: usize) -> Option<usize> {
         let m = &self.master[i];
+        if m.pins[0] >= 48 {
+            return None;
+        }
         self.master.iter().position(|t| {
-            self.linked(m.pins[0], t.pins[0])
+            matches!(t.mode, 2 | 9)
+                && self.linked(m.pins[0], t.pins[0])
                 && match (m.mode, t.mode) {
                     (7, 2) => t.selected(),
                     (6, 9) => self.linked(m.pins[1], t.pins[1]),

@@ -67,19 +67,24 @@ impl Bus {
                 self.host_advance(i)
             }
         }
+        let mut pins = false;
         for i in 0..4 {
             if self.serial_due[i + 2] == Some(self.now) {
+                pins |= i == 3;
                 self.advance_port(i);
             }
         }
         for i in 0..2 {
-            if self.serial_due[i] == Some(self.now)
-                && self.with_uart(i, |u, c| u.advance(c)).is_none()
-            {
-                self.failure = Some(format!("UARTE{i} invalid EasyDMA transfer"))
+            if self.serial_due[i] == Some(self.now) {
+                pins = true;
+                if self.with_uart(i, |u, c| u.advance(c)).is_none() {
+                    self.failure = Some(format!("UARTE{i} invalid EasyDMA transfer"))
+                }
             }
         }
-        self.resolve()
+        if pins {
+            self.resolve()
+        }
     }
     pub fn receive(&mut self, i: u8, b: u8, paced: bool) -> UartRxAccept {
         use UartRxAccept::*;

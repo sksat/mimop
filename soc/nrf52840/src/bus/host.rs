@@ -93,6 +93,7 @@ impl Bus {
     }
     pub(super) fn host_advance(&mut self, i: usize) {
         self.serial_due[6 + i] = None;
+        self.schedule_serial();
         let Some(mut t) = self.host.slots[i].take() else {
             return;
         };
