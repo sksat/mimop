@@ -1,5 +1,6 @@
 //! Shared byte boundaries for firmware and scenario masters.
 use super::i2c::I2cBus;
+use mimop::components::i2c_target::I2cPort;
 use mimop::{
     board_io::{I2cResult, I2cTransfer, InputError},
     bus_component::BusSignal,
@@ -140,6 +141,7 @@ impl Line {
 }
 pub trait Endpoint: I2cBus {
     fn line(&mut self) -> &mut Line;
+    fn due(&mut self) -> &mut Option<Tick>;
     fn drive(&self) -> Option<Event>;
     fn lose(&mut self, error: bool);
     fn sync_port(&mut self, now: Tick, port: &mut impl I2cBus);
@@ -282,41 +284,160 @@ fn bits(e: Event) -> Option<u8> {
         _ => None,
     }
 }
+
+// Both contenders observe one transfer. Deliver each component callback only once.
+struct Targets<'a, T> {
+    ports: [&'a mut I2cPort; 2],
+    slave: Option<&'a mut T>,
+    reply: Reply,
+}
+impl<T: I2cBus> Targets<'_, T> {
+    fn ack(&mut self, ack: bool) -> bool {
+        self.reply = if ack { Reply::Ack } else { Reply::Nack };
+        ack
+    }
+}
+impl<T: I2cBus> I2cBus for Targets<'_, T> {
+    fn start(&mut self) {
+        for p in &mut self.ports {
+            p.start()
+        }
+        if let Some(s) = &mut self.slave {
+            s.start()
+        }
+    }
+    fn address(&mut self, a: u8, r: bool) -> bool {
+        let ack = self.ports[0].address(a, r)
+            | self.ports[1].address(a, r)
+            | self.slave.as_mut().is_some_and(|s| s.address(a, r));
+        self.ack(ack)
+    }
+    fn write(&mut self, b: u8) -> bool {
+        let ack = self.slave.as_mut().is_some_and(|s| s.write(b));
+        if self.defer_ack() {
+            return false;
+        }
+        let ack = ack | self.ports[0].write(b) | self.ports[1].write(b);
+        self.ack(ack)
+    }
+    fn read(&mut self) -> u8 {
+        let b = self.ports[0].read()
+            & self.ports[1].read()
+            & self.slave.as_mut().map_or(255, |s| s.read());
+        self.reply = Reply::Byte(b);
+        b
+    }
+    fn master_ack(&mut self, ack: bool) {
+        for p in &mut self.ports {
+            p.master_ack(ack)
+        }
+        if let Some(s) = &mut self.slave {
+            s.master_ack(ack)
+        }
+    }
+    fn stop(&mut self) {
+        for p in &mut self.ports {
+            p.stop()
+        }
+        if let Some(s) = &mut self.slave {
+            s.stop()
+        }
+    }
+    fn stretched(&self) -> bool {
+        self.slave.as_ref().is_some_and(|s| s.stretched())
+    }
+    fn defer_ack(&self) -> bool {
+        self.slave.as_ref().is_some_and(|s| s.defer_ack())
+    }
+    fn timing(&mut self, now: Tick) {
+        if let Some(s) = &mut self.slave {
+            s.timing(now)
+        }
+    }
+    fn stretch_cycles(&mut self) -> u32 {
+        self.ports[0]
+            .stretch_cycles()
+            .max(self.ports[1].stretch_cycles())
+    }
+}
+impl I2cBus for Reply {
+    fn start(&mut self) {}
+    fn address(&mut self, _: u8, _: bool) -> bool {
+        *self == Reply::Ack
+    }
+    fn write(&mut self, _: u8) -> bool {
+        *self == Reply::Ack
+    }
+    fn read(&mut self) -> u8 {
+        if let Reply::Byte(b) = self { *b } else { 255 }
+    }
+    fn master_ack(&mut self, _: bool) {}
+    fn stop(&mut self) {}
+}
 pub fn sync<T: Endpoint>(
     ips: &mut [T],
     i: usize,
     now: Tick,
-    port: &mut impl I2cBus,
+    ports: &mut [I2cPort],
     wire: Option<&Wire>,
 ) -> Option<usize> {
     if let Some(w) = wire.filter(|w| w.connected)
         && let Some(k) = w.ends.iter().position(|e| e.0 as usize == i + 1)
         && let Some(j) = usize::from(w.ends[1 - k].0).checked_sub(1)
         && let Ok([m, s]) = ips.get_disjoint_mut([i, j])
+        && let Ok(ports) = ports.get_disjoint_mut([i, j])
     {
-        if let (Some(a), Some(b)) = (m.drive(), s.drive()) {
+        if m.due().is_some_and(|d| d <= now)
+            && let (Some(a), Some(b)) = (m.drive(), s.drive())
+            && let (Some(t), Some(u)) = (*m.due(), *s.due())
+        {
+            let at = t.max(u);
+            *m.due() = Some(at);
+            *s.due() = Some(at);
+            if at > now {
+                return Some(j);
+            }
+            if a == b {
+                let mut bus = Targets::<T> {
+                    ports,
+                    slave: None,
+                    reply: Reply::Ack,
+                };
+                m.sync_port(at, &mut bus);
+                s.sync_port(at, &mut bus.reply);
+                return Some(j);
+            }
             if let (Some(x), Some(y)) = (bits(a), bits(b)) {
                 // The first differing MSB driven high loses to SDA low.
                 if x > y {
                     m.lose(false);
+                    s.sync_port(
+                        at,
+                        &mut Targets {
+                            ports,
+                            slave: Some(m),
+                            reply: Reply::Ack,
+                        },
+                    );
                     return Some(j);
                 }
-                if y > x {
-                    s.lose(false)
-                }
-            } else if a != b && !matches!((a, b), (Start, Address(..)) | (Address(..), Start)) {
+                s.lose(false);
+            } else {
                 m.lose(true);
                 s.lose(true);
                 return Some(j);
             }
         }
-        if s.drive().is_some() {
-            m.sync_port(now, port)
-        } else {
-            m.sync_port(now, s)
-        }
+        m.sync_port(
+            now,
+            &mut Targets {
+                ports,
+                slave: Some(s),
+                reply: Reply::Ack,
+            },
+        );
         return Some(j);
     }
-    ips[i].sync_port(now, port);
+    ips[i].sync_port(now, &mut ports[i]);
     None
 }

@@ -128,7 +128,7 @@ impl SerialBuses {
                     &mut self.i2c,
                     j,
                     now,
-                    &mut self.i2c_ports[j],
+                    &mut self.i2c_ports,
                     self.i2c_wire.as_deref(),
                 ) {
                     self.dirty |= 1 << (2 + k);

@@ -334,7 +334,7 @@ impl Stm32l476Bus {
             &mut self.links.i2c,
             i,
             now,
-            &mut self.links.i2c_ports[i],
+            &mut self.links.i2c_ports,
             self.links.i2c_wire.as_deref(),
         ) {
             self.dirty.links |= 1 << (3 + k);

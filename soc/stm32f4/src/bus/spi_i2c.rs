@@ -108,7 +108,7 @@ impl SerialPorts {
                         &mut self.i2c,
                         j,
                         now,
-                        &mut self.i2c_ports[j],
+                        &mut self.i2c_ports,
                         self.i2c_wire.as_deref(),
                     ) {
                         self.update(5 + k, true);

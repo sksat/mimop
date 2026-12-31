@@ -732,6 +732,9 @@ impl i2c_line::Endpoint for I2c {
     fn line(&mut self) -> &mut Line {
         &mut self.line
     }
+    fn due(&mut self) -> &mut Option<Tick> {
+        &mut self.due
+    }
     fn drive(&self) -> Option<mimop::components::i2c_bus::Event> {
         self.phase.map(Phase::event)
     }

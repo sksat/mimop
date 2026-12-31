@@ -389,7 +389,7 @@ impl Stm32h743Bus {
             &mut self.links.i2c,
             i,
             now,
-            &mut self.links.i2c_ports[i],
+            &mut self.links.i2c_ports,
             self.links.i2c_wire.as_deref(),
         ) {
             self.links.dirty |= 1 << (6 + k);

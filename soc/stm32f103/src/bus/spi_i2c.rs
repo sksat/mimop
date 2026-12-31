@@ -462,7 +462,7 @@ impl Stm32f103Bus {
                     &mut self.devices.i2c,
                     n,
                     self.now,
-                    &mut self.devices.i2c_ports[n],
+                    &mut self.devices.i2c_ports,
                     self.devices.i2c_wire.as_deref(),
                 ) {
                     self.devices.irq_dirty |= 1 << (2 + k);

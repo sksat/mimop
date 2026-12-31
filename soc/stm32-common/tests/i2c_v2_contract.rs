@@ -546,7 +546,7 @@ fn arbitration_follows_sda() {
     wire.refresh(|_, _, _| true);
     for loser in [0, 1] {
         let mut ips = [I2cV2::new(), I2cV2::new()];
-        let mut port = I2cPort::default();
+        let mut port = [I2cPort::default(), I2cPort::default()];
         for (i, ip) in ips.iter_mut().enumerate() {
             ip.write(CR1, CR1_PE, !0, Tick(0));
             ip.write(
@@ -601,4 +601,27 @@ fn ten_bit_retry_can_be_cancelled() {
     m.write(ICR, ICR_ADDRCF, !0, Tick(40));
     m.sync(Tick(64), &mut port);
     assert_eq!(m.isr() & ISR_BUSY, 0);
+}
+
+// RM0444 §32.4 arbitration continues through data, after an identical address.
+#[test]
+fn simultaneous_masters_share_ack_until_first_differing_data_bit() {
+    use mimop_stm32_common::ip::i2c_line::{Wire, sync};
+    let mut wire = Wire::new((1, [1, 2]), (2, [3, 4]), 2).unwrap();
+    wire.refresh(|_, _, _| true);
+    let mut ips = [I2cV2::new(), I2cV2::new()];
+    let mut ports = [I2cPort::default(), I2cPort::default()];
+    ports[1].attach(I2cComponent::register_file(0x50));
+    for (i, ip) in ips.iter_mut().enumerate() {
+        ip.write(CR1, CR1_PE, !0, Tick(0));
+        ip.write(TXDR, [0x71, 0x6f][i], !0, Tick(0));
+        ip.write(CR2, CR2_START | 0xa0 | ONE_BYTE | CR2_AUTOEND, !0, Tick(0));
+    }
+    for at in [2, 20, 38, 40] {
+        for i in 0..2 {
+            sync(&mut ips, i, Tick(at), &mut ports, Some(&wire));
+        }
+    }
+    assert_eq!(ips[0].isr() & (ISR_ARLO | ISR_BUSY), ISR_ARLO);
+    assert_eq!(ips[1].isr() & (ISR_ARLO | ISR_NACKF | ISR_STOPF), ISR_STOPF);
 }
