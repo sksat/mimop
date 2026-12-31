@@ -3,6 +3,8 @@ pub(super) const CH1CVR: u32 = 52;
 pub(super) const CH2CVR: u32 = 56;
 pub(super) const CH3CVR: u32 = 60;
 pub(super) const CH4CVR: u32 = 64;
+mod output;
+const BIF: u32 = 128;
 const CC1IF: u32 = 2;
 const CC_FLAGS: u32 = 0x1e;
 const CEN: u32 = 1;
@@ -36,6 +38,7 @@ pub struct Timer {
     mode: [u32; 2],
     ccer: u32,
     bdtr: u32,
+    out: output::Output,
     shadow: [u32; 4],
     reload: u32,
     ctl: u32,
@@ -65,6 +68,7 @@ impl Default for Timer {
             mode: [0; 2],
             ccer: 0,
             bdtr: 0,
+            out: Default::default(),
             shadow: [0; 4],
             reload: 65535,
             ctl: OE_MODE,
@@ -101,6 +105,7 @@ impl Timer {
             self.remaining -= 1;
             return;
         }
+        self.auto_output();
         self.remaining = self.repeat as u8;
         if !software || self.ctl & URS == 0 {
             self.flags |= UIF;
@@ -114,7 +119,7 @@ impl Timer {
         self.div = self.psc as u64 + 1;
     }
     pub fn enabled(&self) -> bool {
-        self.ccer & 0x1111 != 0
+        self.ccer & 0x1555 != 0
     }
     pub fn capture(&mut self, c: usize, high: bool) {
         if self.filter(c) == 0 {
@@ -133,21 +138,6 @@ impl Timer {
             self.compare[c] = self.count;
             self.shadow[c] = self.count;
         }
-    }
-    pub fn output(&self, c: usize, advanced: bool) -> Option<bool> {
-        let flags = self.ccer >> (4 * c);
-        let m = self.mode(c) >> 4;
-        if self.ctl & (CEN | OE_MODE) == OE_MODE
-            || flags & 1 == 0
-            || advanced && self.bdtr & 0x8000 == 0
-            || self.mode(c) & 3 != 0
-            || m < 6
-        {
-            return None;
-        }
-        let active =
-            self.count < self.compare[c] || self.ctl & DIR != 0 && self.count == self.compare[c];
-        Some(active ^ (m == 7) ^ (flags & 2 != 0))
     }
     fn supported_slave(v: u32, general: bool) -> bool {
         let ts = v >> 4 & 7;
@@ -234,6 +224,9 @@ impl Timer {
                 }
             }
         }
+        if self.timed() {
+            self.refresh();
+        }
     }
     fn transition(&mut self, c: usize, high: bool, general: bool) {
         let sms = self.slave & 7;
@@ -298,6 +291,11 @@ impl Timer {
         } else {
             u64::MAX
         };
+        let counter = if self.timed() {
+            counter.min(self.output_due())
+        } else {
+            counter
+        };
         if self.filtering {
             counter.min(self.sample_due())
         } else {
@@ -334,6 +332,32 @@ impl Timer {
 
     /// Apply elapsed HCLK cycles.
     pub fn advance(&mut self, cycles: u64, general: bool) {
+        if self.slave == 0 && !self.filtering && !self.timed() && cycles < self.until_event {
+            self.until_event -= cycles;
+            self.phase += cycles;
+            let steps = (self.phase / self.div) as u32;
+            self.phase %= self.div;
+            if self.ctl & DIR == 0 {
+                self.count += steps;
+            } else {
+                self.count -= steps;
+            }
+            return;
+        }
+        if !self.timed() {
+            self.advance_inputs(cycles, general);
+            return;
+        }
+        let mut left = cycles;
+        while left != 0 {
+            let span = left.min(self.next());
+            self.elapse(span);
+            self.advance_inputs(span, general);
+            self.refresh();
+            left -= span;
+        }
+    }
+    fn advance_inputs(&mut self, cycles: u64, general: bool) {
         if !self.filtering {
             if self.internal() {
                 self.count_cycles(cycles, general);
@@ -421,8 +445,13 @@ impl Timer {
         }
         let v = w.unwrap_or(0);
         let general = i == 2;
-        let channels = if general { 0x33 } else { 0x3333 };
-        let mask = TIF | if general { 7 } else { 31 };
+        let channels = if general { 0x33 } else { 0x3fff };
+        let w = if !general && v <= 65535 {
+            w.map(|value| self.protected_write(a, value))
+        } else {
+            w
+        };
+        let mask = TIF | if general { 7 } else { 31 | BIF };
         let reg = match a {
             24 | 28
                 if (!general || a == 24)
@@ -434,7 +463,12 @@ impl Timer {
                 &mut self.mode[((a - 24) / 4) as usize]
             }
             32 if v & !channels == 0 => &mut self.ccer,
-            68 if !general && v & !0x8000 == 0 => &mut self.bdtr,
+            4 if !general && v & !0x7f00 == 0 => &mut self.out.idle,
+            68 if !general && v <= 65535 => &mut self.bdtr,
+            SWEVGR if !general && v == BIF => {
+                self.trip();
+                return Ok(0);
+            }
 
             8 if Self::supported_slave(v, general)
                 && !(matches!(v & 7, 1..=3) && self.ctl & CMS != 0) =>
@@ -475,6 +509,9 @@ impl Timer {
             }
             SWEVGR if v == UG => {
                 self.initialize();
+                if self.timed() {
+                    self.refresh()
+                }
                 return Ok(0);
             }
             CNT if v <= self.arr => &mut self.count,
@@ -512,6 +549,9 @@ impl Timer {
                 _ => self.samples[2..4].fill(0),
             }
         }
+        if w.is_some() && self.timed() {
+            self.refresh()
+        }
         Ok(value)
     }
 }
@@ -527,9 +567,10 @@ impl Timer {
                 || self.ctl & (CMS | DIR | OE_MODE) == 0 && self.repeat == 0 && self.remaining == 0)
             && (self.ctl & CMS == 0 || !matches!(self.slave & 7, 1..=3))
             && self.etr_count < 8
+            && self.output_valid(general)
             && self.repeat <= 255
-            && self.flags & !(TIF | UIF | CC_FLAGS | (CC_FLAGS << 8)) == 0
-            && self.enable & !(TIF | UIF | CC_FLAGS) == 0
+            && self.flags & !(BIF | TIF | UIF | CC_FLAGS | (CC_FLAGS << 8)) == 0
+            && self.enable & !(BIF | TIF | UIF | CC_FLAGS) == 0
             && self.count <= self.arr
             && self.arr <= 65535
             && self.reload <= 65535

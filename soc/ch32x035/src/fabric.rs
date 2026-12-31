@@ -203,6 +203,7 @@ impl Fabric {
             p.line(up, self.running(i) && (u || i == 2 && (c || trigger)));
             if i != 2 {
                 p.line(cc, self.running(i) && c);
+                p.line([34, 53][i], self.running(i) && self.tim[i].brake_irq());
                 p.line([36, 52][i], self.running(i) && trigger);
             }
         }

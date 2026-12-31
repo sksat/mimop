@@ -23,6 +23,14 @@ fn main() -> ! {
         write_volatile(0x20003002 as *mut u16, read_volatile(reg(16)));
         write_volatile(reg(0), 0);
         write_volatile(reg(36), 0);
+        let ch = ch32_hal::timer::Channel::Ch1;
+        timer.set_dead_time_value(3);
+        timer.enable_complementary_channel(ch, true);
+        timer.set_moe(true);
+        write_volatile(0x20003006 as *mut u16, read_volatile(reg(68)));
+        write_volatile(0x20003008 as *mut u16, read_volatile(reg(32)));
+        timer.enable_complementary_channel(ch, false);
+        timer.set_moe(false);
         write_volatile(reg(24), 0x101);
         timer.set_input_capture_filter(
             ch32_hal::timer::Channel::Ch1,

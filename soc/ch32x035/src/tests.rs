@@ -1013,3 +1013,53 @@ fn divided_etr_filter() {
     s.bus.cycles = 48;
     assert_eq!(s.bus.access(0x40000024, 2, None).unwrap(), 1);
 }
+
+// CH32X035 RM §§12.3.7–8, 12.4.9, 12.4.18.
+#[test]
+fn complementary_dead_time_and_break() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    for (a, v) in [
+        (0x40021018, 2056),
+        (0x40010c00, 0x4b444444),
+        (0x40010c04, 0x444444b4),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    for (a, v) in [
+        (44, 15),
+        (52, 8),
+        (24, 0x60),
+        (32, 5),
+        (12, 128),
+        (68, 0xf303),
+        (0, 1),
+    ] {
+        s.bus.access(0x40012c00 + a, 2, Some(v)).unwrap();
+    }
+    let pins = |s: &System| [9, 6].map(|p| s.pad(PortId::B, p).unwrap().high);
+    for _ in 0..9 {
+        s.step_one().unwrap();
+    }
+    assert_eq!(pins(&s), [false, false]);
+    let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+    for _ in 0..3 {
+        s.step_one().unwrap();
+    }
+    r.run_until(s.now).unwrap();
+    assert_eq!(s, r);
+    assert_eq!(pins(&s), [false, true]);
+    s.drive_pad(PortId::B, 5, Drive::High).unwrap();
+    assert_eq!(s.bus.access(0x40012c44, 2, None).unwrap(), 0x7303);
+    assert_ne!(s.bus.access(0x40012c10, 2, None).unwrap() & 128, 0);
+    assert_ne!(s.hart.pfic.access(0x24, 4, None).unwrap() & 4, 0);
+    s.drive_pad(PortId::B, 5, Drive::Low).unwrap();
+    s.bus.access(0x40012c44, 2, Some(0)).unwrap();
+    s.bus.access(0x40012c18, 2, Some(0x70)).unwrap();
+    assert_eq!(s.bus.access(0x40012c18, 2, None).unwrap(), 0x60);
+    for _ in 0..9 {
+        s.step_one().unwrap();
+    }
+    assert_eq!(pins(&s), [true, false]);
+    assert_eq!(s.bus.access(0x40012c44, 2, None).unwrap(), 0xf303);
+}

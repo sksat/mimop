@@ -175,6 +175,19 @@ impl Fabric {
                 self.tim[i].sample(levels, i == 2);
             }
         }
+        let mut tripped = false;
+        for i in 0..2 {
+            if self.running(i) && self.tim[i].braking() {
+                let pad = self.aux_routes(i)[0];
+                if pad >= 72 {
+                    return Err("TIM1 break pin unavailable".into());
+                }
+                tripped |= self.tim[i].brake_pin(self.pads[pad / 24][pad % 24].high);
+            }
+        }
+        if tripped {
+            return self.resolve();
+        }
         self.sample_inputs();
         self.links();
         Ok(())
@@ -205,13 +218,44 @@ impl Fabric {
             }
         }
     }
+    // AFIO_PCFR1 routes BKIN and CH1N through CH3N separately from the main outputs.
+    fn aux_routes(&self, i: usize) -> [usize; 4] {
+        match i {
+            0 => match self.pcfr >> 15 & 7 {
+                0 | 2 => [29, 30, 31, 32],
+                1 => [6, 7, 24, 25],
+                3 => [52, 53, 54, 55],
+                _ => [72; 4],
+            },
+            1 => match self.pcfr >> 18 & 7 {
+                0 => [20, 21, 22, 23],
+                1 | 3 => [9, 12, 13, 14],
+                2 => [20, 51, 22, 23],
+                4 => [48, 49, 50, 51],
+                5 => [28, 66, 36, 27],
+                _ => [28, 35, 36, 27],
+            },
+            _ => [72; 4],
+        }
+    }
     fn timer_drives(&self, af: &mut [[Option<bool>; 24]; 3]) -> Result<(), String> {
         for (i, t) in self.tim.iter().enumerate() {
             if !t.enabled() || !self.running(i) {
                 continue;
             }
-            for (c, pad) in self.timer_routes(i).into_iter().enumerate() {
-                if let Some(level) = t.output(c, i != 2) {
+            let main = self
+                .timer_routes(i)
+                .into_iter()
+                .enumerate()
+                .map(|(c, p)| (c, p, t.output(c, i != 2)));
+            let extra = self
+                .aux_routes(i)
+                .into_iter()
+                .skip(1)
+                .enumerate()
+                .map(|(c, p)| (c, p, t.pin_output(c, true, true)));
+            for (c, pad, output) in main.chain(extra) {
+                if let Some(level) = output {
                     if pad >= 72 {
                         return Err(format!("TIM{} unavailable channel {}", i + 1, c + 1));
                     }
