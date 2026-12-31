@@ -304,3 +304,11 @@ fn capture_dma() {
     assert_ne!(s.peek(0x20003008, 4), Some(0));
     assert_eq!(s.peek(0x2000300c, 4), Some(0xfedc89ab));
 }
+
+#[test]
+fn xw() {
+    let Some(mut s) = firmware("xw") else { return };
+    s.run_until(200000).unwrap();
+    assert_eq!(s.peek(0x20003000, 4), Some(0xab));
+    assert_eq!(s.peek(0x20003004, 4), Some(0x89ab));
+}

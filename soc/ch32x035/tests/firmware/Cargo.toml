@@ -106,3 +106,7 @@ path = "uart_format.rs"
 [[bin]]
 name = "capture_dma"
 path = "capture_dma.rs"
+
+[[bin]]
+name = "xw"
+path = "xw.rs"
