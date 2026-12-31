@@ -141,6 +141,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          targets: thumbv6m-none-eabi,thumbv7m-none-eabi,thumbv7em-none-eabihf,riscv32imc-unknown-none-elf,riscv32imac-unknown-none-elf
       # The thumbv6m firmware crates are standalone workspaces with their own
       # target/; without listing them every run rebuilds their dependencies.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -177,8 +178,6 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: binutils-arm-none-eabi gcc-arm-none-eabi libstdc++-arm-none-eabi-newlib gdb-multiarch binutils-avr llvm clang lld lldb clang-20 lld-20
-      - name: Install Cortex-M and RISC-V firmware targets
-        run: rustup target add thumbv6m-none-eabi thumbv7m-none-eabi thumbv7em-none-eabihf riscv32imc-unknown-none-elf riscv32imac-unknown-none-elf
       - name: Install uv (for PlatformIO-driven Arduino firmware tests)
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -246,6 +245,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          targets: thumbv6m-none-eabi
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
@@ -257,8 +257,6 @@ jobs:
         uses: ./.github/actions/apt-install
         with:
           packages: binutils-arm-none-eabi gcc-arm-none-eabi binutils-avr clang lld
-      - name: Install the Cortex-M0+ target
-        run: rustup target add thumbv6m-none-eabi
       # The multicore launch firmware includes its headers.
       - name: Initialise pico-sdk
         run: git submodule update --init third_party/pico-sdk
@@ -834,6 +832,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@efa25f7f19611383d5b0ccf2d1c8914531636bf9
         with:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+          targets: riscv32imc-unknown-none-elf,thumbv6m-none-eabi,thumbv7m-none-eabi,thumbv7em-none-eabihf,thumbv8m.main-none-eabihf
       - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2.91.13
         with:
           tool: cargo-about@0.9.3

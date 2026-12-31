@@ -1,5 +1,5 @@
 name: Build web samples
-description: Build firmware and prepare the SDK and source trees for license notices
+description: Build firmware and prepare the SDK and source trees for license notices. The caller installs the Rust targets.
 runs:
   using: composite
   steps:
@@ -65,5 +65,4 @@ runs:
         CARGO_PROFILE_DEV_DEBUG: "0"
         CARGO_PROFILE_RELEASE_DEBUG: "0"
       run: |
-        rustup target add riscv32imc-unknown-none-elf thumbv6m-none-eabi thumbv7m-none-eabi thumbv7em-none-eabihf thumbv8m.main-none-eabihf
         pnpm -C web build:samples
