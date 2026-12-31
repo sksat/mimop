@@ -116,3 +116,69 @@ fn bitrate_and_prescaler_set_phase_lengths() {
         }
     }
 }
+
+// DS40002061B §22.8 and §22.7, slave receiver and transmitter status tables.
+#[test]
+fn simultaneous_masters() {
+    for (address, read, status) in [(16, 0, 0x68), (0, 0, 0x78), (16, 1, 0xb0), (18, 0, 0x38)] {
+        for host_first in [false, true] {
+            let mut t = listener();
+            let host = |t: &mut AvrTwi| {
+                t.i2c_transfer(mimop::board_io::I2cTransfer {
+                    bus: 0,
+                    address,
+                    read,
+                    write: vec![],
+                    restart: false,
+                    hz: 100_000,
+                })
+                .unwrap()
+            };
+            if host_first {
+                host(&mut t);
+            }
+            t.io_write(0xbc, 0xe5);
+            if !host_first {
+                host(&mut t);
+            }
+            t.advance(t.next_event_in(), &mut EmptyBus);
+            check(&t, 8);
+            t.io_write(0xbb, 0x80);
+            t.io_write(0xbc, 0xc5);
+            t.advance(3, &mut EmptyBus);
+            let mut sys = crate::system::Atmega328pSystem::new();
+            sys.twi = t;
+            let mut t = sys.fork().unwrap().twi;
+            t.advance(t.next_event_in(), &mut EmptyBus);
+            check(&t, status);
+        }
+    }
+}
+
+// DS40002061B §22.8. The losing data byte never reaches the target.
+#[test]
+fn data_arbitration() {
+    for (avr, host, lost) in [(0x80, 0x7f, true), (0x7f, 0x80, false)] {
+        let mut t = listener();
+        let mut target = MemSlave::new(42, vec![0; 256]);
+        t.io_write(0xbc, 0xe5);
+        t.i2c_transfer(mimop::board_io::I2cTransfer {
+            bus: 0,
+            address: 42,
+            write: vec![host],
+            read: 0,
+            restart: false,
+            hz: 100000,
+        })
+        .unwrap();
+        for (byte, status) in [(84, 8), (avr, 0x18)] {
+            t.advance(t.next_event_in(), &mut target);
+            check(&t, status);
+            t.io_write(0xbb, byte);
+            t.io_write(0xbc, 0xc5);
+        }
+        t.advance(t.next_event_in(), &mut target);
+        check(&t, if lost { 0x38 } else { 0x28 });
+        assert_eq!(target.written, [0x7f]);
+    }
+}

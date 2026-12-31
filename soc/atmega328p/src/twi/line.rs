@@ -4,7 +4,7 @@ use mimop::{
     bus_component::{BusComponentSpec, BusSignal},
     components::{
         bus_wiring::PinWiring,
-        i2c_bus::{External, I2cBus as Bus},
+        i2c_bus::{HostMaster, I2cBus as Bus},
         i2c_target::{I2cComponent, I2cPort, I2cRoute},
         spi_target::{SpiComponent, SpiPort},
     },
@@ -16,8 +16,7 @@ pub(crate) struct Line {
     pub(super) slave: Slave,
     pub(super) action_cycles: Option<u32>,
     pub(super) bus: Bus,
-    pub(super) host: Option<External>,
-    pub(super) reading: bool,
+    pub(super) hosts: Vec<HostMaster>,
     results: VecDeque<I2cResult>,
     wired: Vec<(BusComponentSpec, u8)>,
 }
@@ -28,23 +27,85 @@ impl AvrTwi {
         if x.bus != 0 {
             return Err(InputError::InvalidArgument("UNO has only I2C bus 0".into()));
         }
+        if self.line.bus.owner().is_none() {
+            self.claim_host(x.hz);
+            self.schedule(Event::Start);
+        } else if !self.starting() {
+            return Err(InputError::Unsupported("I2C bus busy".into()));
+        }
+        self.line.hosts.push(HostMaster::new(x));
+        Ok(())
+    }
+    pub(super) fn starting(&self) -> bool {
+        self.line.bus.phase() == Some(Event::Start)
+            && self.line.bus.next_event() == Some(self.countdown)
+    }
+    fn claim_host(&mut self, hz: u32) {
+        self.line.bus.release();
         self.line
             .bus
-            .claim(Owner::External, 16_000_000, x.hz)
-            .map_err(|e| InputError::Unsupported(e.into()))?;
-        self.line.reading = x.write.is_empty() && x.read > 0;
-        self.line.host = Some(External {
-            request: x,
-            output: I2cResult::default(),
-            written: 0,
+            .claim(Owner::External, 16_000_000, hz)
+            .unwrap();
+    }
+    pub(super) fn advance_hosts(&mut self, event: Event, reply: Reply) {
+        let line = &mut *self.line;
+        line.hosts.retain_mut(|h| {
+            if h.advance(event, reply) {
+                true
+            } else {
+                line.results
+                    .push_back(std::mem::take(&mut h.transfer.output));
+                false
+            }
         });
-        self.schedule(Event::Start);
-        Ok(())
+    }
+    pub(super) fn winner(&mut self, first: Event) -> Option<Event> {
+        match self
+            .line
+            .hosts
+            .iter()
+            .try_fold(first, |a, h| a.arbitrate(h.next))
+        {
+            Ok(e) => Some(e),
+            Err(msg) => {
+                eprintln!("warning: {msg}");
+                self.abort();
+                if self.enabled() {
+                    self.signal(0)
+                }
+                None
+            }
+        }
+    }
+    pub(super) fn compete(&mut self, event: Event, model: &mut dyn I2cBus) {
+        let Some(wire) = self.winner(event) else {
+            return;
+        };
+        if event != wire {
+            self.claim_host(
+                self.line
+                    .hosts
+                    .iter()
+                    .find(|h| h.next == wire)
+                    .unwrap()
+                    .transfer
+                    .request
+                    .hz,
+            );
+            self.host_event(wire, model);
+            if self.twint {
+                self.status += 8;
+            } else {
+                self.signal(0x38);
+            }
+        } else {
+            self.master_event(event, model);
+        }
     }
     pub fn take_i2c_result(&mut self) -> Option<I2cResult> {
         self.line.results.pop_front()
     }
-    pub(super) fn host_event(&mut self, event: Event) {
+    pub(super) fn host_event(&mut self, event: Event, model: &mut dyn I2cBus) {
         let reply = match event {
             Event::Start | Event::Restart | Event::Stop => {
                 self.line.bus.exchange(event);
@@ -55,23 +116,24 @@ impl AvrTwi {
                 if response == Reply::Ack {
                     response
                 } else {
-                    self.line.bus.exchange(event)
+                    self.exchange(event, model, true)
                 }
             }
             _ if self.line.slave != Slave::Idle => self.slave_event(event),
-            _ => self.line.bus.exchange(event),
+            _ => self.exchange(event, model, true),
         };
-        let line = &mut *self.line;
-        let host = line.host.as_mut().unwrap();
-        if let Some(next) = host.advance(&mut line.reading, event, reply) {
-            if self.twint {
-                line.bus.hold(next)
+        self.advance_hosts(event, reply);
+        if let Some(h) = self.line.hosts.first() {
+            let Some(next) = self.winner(h.next) else {
+                return;
+            };
+            if self.twint && self.status != 0x38 {
+                self.line.bus.hold(next)
             } else {
                 self.schedule(next)
             }
         } else {
-            line.bus.release();
-            line.results.push_back(line.host.take().unwrap().output);
+            self.line.bus.release();
         }
     }
 }
@@ -132,7 +194,8 @@ impl mimop::state::RestoreState for Line {
         self.bus.validate_restored()?;
         self.validate_wired().map_err(StateError::InvalidState)?;
         if self.bus.owner() == Some(Owner::Controller(1))
-            || (self.bus.owner() == Some(Owner::External)) != self.host.is_some()
+            || (self.bus.owner() == Some(Owner::External) && self.hosts.is_empty())
+            || (self.bus.owner().is_none() && !self.hosts.is_empty())
             || self
                 .bus
                 .port
@@ -140,7 +203,8 @@ impl mimop::state::RestoreState for Line {
                 .iter()
                 .any(|r| !r.linked || r.route.is_none())
             || self.results.iter().any(|r| r.bus != 0)
-            || self.host.as_ref().is_some_and(|h| {
+            || self.hosts.iter().any(|host| {
+                let h = &host.transfer;
                 let x = &h.request;
                 x.validate().is_err()
                     || x.bus != 0
@@ -148,18 +212,14 @@ impl mimop::state::RestoreState for Line {
                     || h.written > x.write.len()
                     || h.output.bytes.len() > x.read as usize
                     || h.output.acks.len() > x.write.len() + 2
-                    || !self.bus.valid_relative_timing(16_000_000, x.hz)
-                    || !match self.bus.phase() {
-                        Some(Event::Address(addr, read)) => {
-                            addr == x.address && read == self.reading
+                    || !match host.next {
+                        Event::Address(addr, read) => addr == x.address && read == host.reading,
+                        Event::Write(b) => {
+                            !host.reading && h.written > 0 && x.write[h.written - 1] == b
                         }
-                        Some(Event::Write(b)) => {
-                            !self.reading && h.written > 0 && x.write[h.written - 1] == b
-                        }
-                        Some(Event::Read) => self.reading && h.output.bytes.len() < x.read as usize,
-                        Some(Event::Restart) => self.reading && x.restart && x.read > 0,
-                        Some(Event::Start | Event::Stop) => true,
-                        _ => false,
+                        Event::Read => host.reading && h.output.bytes.len() < x.read as usize,
+                        Event::Restart => host.reading && x.restart && x.read > 0,
+                        Event::Start | Event::Stop | Event::Ack(_) => true,
                     }
             })
         {

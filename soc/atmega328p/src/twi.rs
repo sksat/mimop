@@ -266,13 +266,13 @@ impl AvrTwi {
     fn abort(&mut self) {
         self.line.bus.port.start();
         self.line.bus.release();
-        self.line.host = None;
+        self.line.hosts.clear();
         self.line.slave = Slave::Idle;
         self.countdown = u64::MAX;
     }
     #[inline]
     pub(crate) fn external_transfer(&self) -> bool {
-        self.line.host.is_some()
+        !self.line.hosts.is_empty()
     }
     pub fn next_event_in(&self) -> u64 {
         self.countdown
@@ -434,8 +434,8 @@ impl AvrTwi {
             let bus = &mut self.line.bus;
             let event = bus.take_due(bus.next_event().unwrap()).unwrap();
             if bus.owner() == Some(Owner::External) {
-                self.host_event(event);
-                if self.line.host.is_none()
+                self.host_event(event, model);
+                if self.line.hosts.is_empty()
                     && !self.twint
                     && self.twcr_ctrl & (1 << TWSTA) != 0
                     && self.enabled()
@@ -443,7 +443,7 @@ impl AvrTwi {
                     self.master(Event::Start)
                 }
             } else {
-                self.master_event(event, model)
+                self.compete(event, model)
             }
             raised |= self.twint;
         }
@@ -452,26 +452,32 @@ impl AvrTwi {
         }
         raised
     }
+    fn exchange(&mut self, event: Event, model: &mut dyn I2cBus, ack: bool) -> Reply {
+        use Event::*;
+        if !self.line.bus.port.is_empty() {
+            return self.line.bus.exchange(event);
+        }
+        let response = match event {
+            Address(addr, true) => model.on_address_read(addr),
+            Address(addr, false) => model.on_address_write(addr),
+            Write(b) => model.on_data_write(b),
+            Read => return Reply::Byte(model.on_data_read(ack)),
+            _ => return Reply::Ack,
+        };
+        if response == TwiResponse::Ack {
+            Reply::Ack
+        } else {
+            Reply::Nack
+        }
+    }
     fn master_event(&mut self, event: Event, model: &mut dyn I2cBus) {
         use Event::*;
         let ack = self.ack();
-        let bus = &mut self.line.bus;
-        let shared = !bus.port.is_empty();
-        let reply = if shared {
-            bus.exchange(event)
-        } else {
-            let response = match event {
-                Address(addr, true) => model.on_address_read(addr),
-                Address(addr, false) => model.on_address_write(addr),
-                Write(b) => model.on_data_write(b),
-                _ => TwiResponse::Nack,
-            };
-            if response == TwiResponse::Ack {
-                Reply::Ack
-            } else {
-                Reply::Nack
-            }
-        };
+        let more = self.line.hosts.iter().any(|h| {
+            h.next == Read && h.transfer.output.bytes.len() + 1 < h.transfer.request.read as usize
+        });
+        let reply = self.exchange(event, model, ack || more);
+        self.advance_hosts(event, reply);
         let status = match event {
             Start => TW_START,
             Restart => TW_REP_START,
@@ -497,16 +503,27 @@ impl AvrTwi {
                 }
             }
             Read => {
-                self.twdr = if let Reply::Byte(b) = reply {
-                    bus.exchange(Ack(ack));
-                    b
-                } else {
-                    model.on_data_read(ack)
+                let Reply::Byte(byte) = reply else {
+                    unreachable!()
                 };
+                self.twdr = byte;
+                if !ack && more {
+                    self.compete(Ack(false), model);
+                    return;
+                }
+                self.line.bus.exchange(Ack(ack));
+                self.advance_hosts(Ack(ack), Reply::Ack);
                 if ack { TW_MR_DATA_ACK } else { TW_MR_DATA_NACK }
             }
             Stop => {
-                bus.release();
+                self.line.bus.release();
+                if let Some(host) = self.line.hosts.first() {
+                    self.line
+                        .bus
+                        .claim(Owner::External, 16_000_000, host.transfer.request.hz)
+                        .unwrap();
+                    self.schedule(Start);
+                }
                 self.twcr_ctrl &= !(1 << TWSTO);
                 return;
             }
@@ -574,7 +591,7 @@ impl AvrTwi {
         let previous = self.status;
         let clear = value & (1 << TWINT) != 0;
         self.twcr_ctrl = (value & 0x75) | (self.twcr_ctrl & (1 << TWWC));
-        let external = self.line.host.is_some();
+        let external = self.line.bus.owner() == Some(Owner::External);
         if !self.enabled() {
             if !external {
                 self.abort()
@@ -597,7 +614,7 @@ impl AvrTwi {
                 self.twcr_ctrl &= !(1 << TWSTO);
                 self.line.slave = Slave::Idle;
             }
-            if !external {
+            if !external || (self.starting() && self.twcr_ctrl & (1 << TWSTA) != 0) {
                 if self.twcr_ctrl & (1 << TWSTA) != 0 {
                     self.master(if owned { Event::Restart } else { Event::Start });
                 } else if owned {
@@ -1014,8 +1031,8 @@ impl mimop::state::RestoreState for AvrTwi {
             && bus.next_event().is_none_or(|d| {
                 self.countdown <= d.max(u64::from(self.line.action_cycles.unwrap_or(0)))
             })
-            && (bus.held().is_none() || (self.twint && self.line.host.is_some()))
-            && (!self.twint || !active || bus.phase() == Some(Event::Start))
+            && (bus.held().is_none() || (self.twint && !self.line.hosts.is_empty()))
+            && (!self.twint || !active || self.status == 0x38 || bus.phase() == Some(Event::Start))
             && match self.line.slave {
                 Slave::Idle => true,
                 Slave::Receiver => {

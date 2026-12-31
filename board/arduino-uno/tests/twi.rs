@@ -27,6 +27,7 @@ fn request() -> I2cTransfer {
 fn stretch_restart_and_stop() {
     let mut b = board();
     b.i2c_transfer(request()).unwrap();
+    b.run_until(Tick(2));
     assert!(b.i2c_transfer(request()).is_err());
     for (at, status) in [
         (1598, 0xf8),
@@ -160,4 +161,27 @@ fn master_page_program_survives_restore_before_stop() {
     b.i2c_transfer(read).unwrap();
     b.run_until(Tick(6704));
     assert_eq!(b.take_i2c_result().unwrap().bytes, [42]);
+}
+
+// DS40002061B §22.8. Equal SLA and data prefixes reach the target once.
+#[test]
+fn host_data_arbitration() {
+    let mut b = board();
+    for v in [0x88, 0x7f] {
+        b.i2c_transfer(I2cTransfer {
+            write: vec![1, v],
+            read: 0,
+            ..request()
+        })
+        .unwrap();
+    }
+    for (tick, data) in [(1600, 16), (3040, 1), (4480, 0x7f)] {
+        b.run_until(Tick(tick));
+        assert_eq!(b.soc().twi.io_read(0xbb), Some(data));
+        b = b.fork().unwrap();
+        b.soc_mut().twi.io_write(0xbc, 0xc4);
+    }
+    b.run_until(Tick(4640));
+    assert_eq!(b.take_i2c_result().unwrap().acks, [true; 2]);
+    assert_eq!(b.take_i2c_result().unwrap().acks, [true; 3]);
 }
