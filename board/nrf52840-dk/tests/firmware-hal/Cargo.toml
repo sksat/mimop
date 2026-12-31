@@ -23,6 +23,7 @@ systick-monotonic = "1.0.0"
 default = ["52840"]
 52840 = []
 51 = []
+9160 = []
 52805 = []
 52810 = []
 52811 = []
@@ -52,3 +53,11 @@ path = "../../../../third_party/nrf-hal/examples/hello-world/src/main.rs"
 [[bin]]
 name = "twim-demo"
 path = "../../../../third_party/nrf-hal/examples/twim-demo/src/main.rs"
+
+[[bin]]
+name = "pwm-blinky-demo"
+path = "../../../../third_party/nrf-hal/examples/pwm-blinky-demo/src/main.rs"
+
+[[bin]]
+name = "wdt-demo"
+path = "../../../../third_party/nrf-hal/examples/wdt-demo/src/main.rs"
