@@ -262,6 +262,9 @@ impl Atmega328pSystem {
                 return;
             }
         };
+        if matches!(m, PowerSave | ExtendedStandby | AdcNoiseReduction) {
+            self.timer2.sleep_async(m != AdcNoiseReduction);
+        }
         self.power.mode = Some(m);
         self.power.wake_vector = None;
         self.power.bod_off =
@@ -355,6 +358,7 @@ impl Atmega328pSystem {
             if self.power.ready == Some(self.current_tick.0) {
                 self.power.ready = None;
                 self.power.mode = None;
+                self.timer2.resume_async();
                 let start = self.current_tick.0;
                 self.check_interrupts();
                 self.advance_peripherals(self.current_tick.0 - start);

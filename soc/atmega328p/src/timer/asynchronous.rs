@@ -5,8 +5,8 @@ const BUSY: [u8; 5] = [2, 1, 16, 8, 4];
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct Tosc {
-    pub(super) crystal: bool,
-    pub(super) external: u32,
+    crystal: bool,
+    external: u32,
     control: u8,
     phase: u32,
     buffer: [u8; 5],
@@ -15,6 +15,10 @@ pub(super) struct Tosc {
     pending: u8,
     syncing: u8,
     delay: u8,
+    sleeping: bool,
+    frozen_count: Option<u8>,
+    wake_flags: u8,
+    blocked: u8,
 }
 
 impl Tosc {
@@ -51,6 +55,32 @@ impl Tosc {
 }
 
 impl Timer8 {
+    pub(crate) fn sleep_async(&mut self, power_save: bool) {
+        let Some(t) = self.tosc.as_mut().filter(|t| t.control & 32 != 0) else {
+            return;
+        };
+        t.sleeping = true;
+        if power_save {
+            t.frozen_count.get_or_insert(self.tcnt);
+        }
+        self.tifr |= t.wake_flags;
+        if t.busy != 0 {
+            eprintln!("warning: entering sleep with pending Timer2 writes");
+            if t.busy & 24 != 0 {
+                t.blocked |= 2;
+            }
+            if t.busy & 20 != 0 {
+                t.blocked |= 4;
+            }
+        }
+    }
+    pub(crate) fn resume_async(&mut self) {
+        if let Some(t) = self.tosc.as_mut() {
+            t.sleeping = false;
+            t.blocked = 0;
+        }
+    }
+
     pub fn connect_crystal(&mut self) {
         self.tosc.get_or_insert_default().crystal = true;
     }
@@ -67,6 +97,7 @@ impl Timer8 {
     pub(super) fn async_read(&self, addr: u32) -> Option<u8> {
         let t = self.tosc.as_ref()?;
         match addr {
+            0xb2 => t.frozen_count,
             0xb6 => Some(t.control | t.busy),
             0xb0 | 0xb1 | 0xb3 | 0xb4 if t.busy & BUSY[(addr - 0xb0) as usize] != 0 => {
                 Some(t.buffer[(addr - 0xb0) as usize])
@@ -137,6 +168,9 @@ impl Timer8 {
             if t.delay != 0 {
                 t.delay -= step as u8;
                 if t.delay == 0 {
+                    if t.sleeping {
+                        t.wake_flags = t.syncing;
+                    }
                     self.tifr |= std::mem::take(&mut t.syncing);
                 }
             }
@@ -148,6 +182,10 @@ impl Timer8 {
                 continue;
             }
             t.phase -= CPU;
+            t.wake_flags = 0;
+            if !t.sleeping {
+                t.frozen_count = None;
+            }
             if self.gtccr & 2 != 0 {
                 self.prescaler_count = 0;
                 if self.gtccr & 128 == 0 {
@@ -165,7 +203,7 @@ impl Timer8 {
                     }
                     let old = std::mem::take(&mut self.tifr);
                     self.tick_edge();
-                    t.pending = self.tifr;
+                    t.pending = self.tifr & !t.blocked;
                     self.tifr = old;
                     if t.busy & 24 != 0 {
                         t.pending &= !2;
