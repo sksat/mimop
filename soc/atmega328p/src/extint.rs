@@ -109,6 +109,9 @@ impl Default for AvrExtInt {
 }
 
 impl AvrExtInt {
+    pub(crate) fn enabled(&self, int: u8) -> bool {
+        self.eimsk & (1 << int) != 0
+    }
     pub(crate) fn any_pending(&self) -> bool {
         (self.eifr & self.eimsk & 3) | (self.pcifr & self.pcicr & 7) != 0
     }

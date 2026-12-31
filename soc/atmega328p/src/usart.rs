@@ -174,6 +174,12 @@ impl Default for AvrUsart {
 }
 
 impl AvrUsart {
+    pub(crate) fn receiver_enabled(&self) -> bool {
+        self.ucsr0b & (1 << RXEN0) != 0
+    }
+    pub(crate) fn transmitter_enabled(&self) -> bool {
+        self.ucsr0b & (1 << TXEN0) != 0
+    }
     pub fn parity_enabled(&self) -> bool {
         self.ucsr0c & (1 << 5) != 0
     }

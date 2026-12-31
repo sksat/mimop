@@ -289,7 +289,7 @@ impl AvrTwi {
     pub fn set_action_cycles(&mut self, cycles: u32) {
         self.line.action_cycles = Some(cycles.max(1))
     }
-    fn enabled(&self) -> bool {
+    pub(crate) fn enabled(&self) -> bool {
         self.twcr_ctrl & (1 << TWEN) != 0
     }
     fn ack(&self) -> bool {

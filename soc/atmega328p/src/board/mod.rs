@@ -696,6 +696,12 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
     fn led_states(&self) -> LedStates {
         LedStates::Single { on: self.led_on() }
     }
+    fn pin_functions(&self, pin: u8) -> Vec<mimop::board_io::PinFunction> {
+        crate::pin_functions::functions(pin)
+    }
+    fn selected_pin_functions(&self, pin: u8) -> u32 {
+        crate::pin_functions::selected(&self.system, pin)
+    }
     fn gpio_output_state(&self) -> GpioSnapshot {
         GpioSnapshot::<u32> {
             output: self.system.gpio.output_bitmask(),

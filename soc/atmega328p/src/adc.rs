@@ -240,6 +240,11 @@ impl AvrAdc {
         }
     }
 
+    /// The input that conversions use while the ADC is enabled.
+    pub(crate) fn converting_channel(&self) -> Option<u8> {
+        (self.adcsra & (1 << ADEN) != 0).then_some(self.admux & MUX_MASK)
+    }
+
     /// Physical input voltage (mV) currently selected by `ADMUX.MUX[3:0]`. For
     /// ADC0-ADC5 the value comes from the injected per-channel mV. The internal
     /// 1.1V bandgap (0b1110) and GND (0b1111) sources resolve to fixed values.

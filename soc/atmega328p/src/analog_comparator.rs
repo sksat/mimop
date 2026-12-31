@@ -143,6 +143,14 @@ impl AvrAnalogComparator {
         self.acsr & (1 << ACD) == 0
     }
 
+    /// Whether firmware set up the comparator for the input AIN`n`. ACD alone
+    /// does not tell, because the comparator is on after reset.
+    pub(crate) fn uses_input(&self, n: u8) -> bool {
+        self.is_enabled()
+            && (self.acsr & (1 << ACIE | 1 << ACIC) != 0 || self.didr1 & (1 << n) != 0)
+            && (n != 0 || self.acsr & (1 << ACBG) == 0)
+    }
+
     /// Select the comparator as the Timer1 capture input.
     pub fn acic_enabled(&self) -> bool {
         self.acsr & (1 << ACIC) != 0

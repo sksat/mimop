@@ -1004,7 +1004,7 @@ impl Emulator {
         s.push('{');
         let functions = selected_pin_functions(self.board.as_ref());
         if !functions.is_empty() {
-            s.push_str(&format!("\"functions\":{functions:?},"));
+            s.push_str(&format!("\"functions\":{},", serde_json::json!(functions)));
         }
         // Alphabetical order: outputEnableHi, outputEnableLo, outputHi,
         // outputLo, pinCount. Hi fields elided when pin_count <= 32.
@@ -2651,7 +2651,9 @@ mod tests {
         // ATmega328P (23 pins): also lo-only, alphabetical.
         let sys = Emulator::new("arduino-uno").unwrap();
         let json = sys.gpio_snapshot_json();
-        assert_eq!(json, r#"{"outputEnableLo":0,"outputLo":0,"pinCount":23}"#,);
+        let (functions, levels) = json.split_once("],").unwrap();
+        assert!(functions.starts_with(r#"{"functions":[1,1,"#), "{json}");
+        assert_eq!(levels, r#""outputEnableLo":0,"outputLo":0,"pinCount":23}"#);
     }
 
     #[test]
