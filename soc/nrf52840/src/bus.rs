@@ -1,3 +1,6 @@
+mod devices;
+mod saadc;
+use devices::{ADC, Signal};
 mod events;
 mod master;
 #[cfg(test)]
@@ -55,6 +58,7 @@ pub struct Bus {
     pub analog: [Option<u32>; 8],
     uicr: Vec<u32>,
     nvmc: nvmc::Nvmc,
+    adc: Box<saadc::Saadc>,
     pub ports: [Port; 2],
     clock: Clock,
     rtc: [Rtc; 3],
@@ -86,6 +90,7 @@ impl Default for Bus {
             analog: Default::default(),
             uicr: vec![!0; 194],
             nvmc: Default::default(),
+            adc: Default::default(),
             ports: Default::default(),
             clock: Clock::default(),
             rtc: Default::default(),
@@ -116,7 +121,7 @@ impl Bus {
         self.serial_due
             .iter()
             .copied()
-            .chain([self.nvmc.due])
+            .chain([self.nvmc.due, self.adc.signal.due])
             .flatten()
             .min()
     }
@@ -152,6 +157,10 @@ impl Bus {
         while self.irq_dirty != 0 {
             let i = self.irq_dirty.trailing_zeros() as usize;
             self.irq_dirty &= self.irq_dirty - 1;
+            if i == 6 {
+                nvic.set_line(7, self.adc.signal.events.irq());
+                continue;
+            }
             if i == 15 {
                 changed = true;
                 continue;
@@ -187,6 +196,7 @@ impl Bus {
             return t.access(o, w, channels(i));
         }
         match base {
+            ADC => return self.device(base, o, w),
             PPI => {
                 if let (Some(addr), Some(task)) = (w, Ppi::endpoints(o))
                     && !events::valid(addr, task)
@@ -374,6 +384,7 @@ impl Bus {
             && self.next_due.is_none_or(|d| d > tick)
             && self.next_due == self.earliest()
             && self.nvmc.valid()
+            && self.adc.valid()
             && self.uicr.len() == 194
             && self.irq_dirty == 0
             && self

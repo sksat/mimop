@@ -1,0 +1,89 @@
+use super::*;
+pub(super) const ADC: u32 = 0x40007000;
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct Signal {
+    pub due: Option<u64>,
+    pub events: crate::ip::Events,
+    pulses: u32,
+}
+impl Signal {
+    pub fn raise(&mut self, bits: u32) {
+        self.pulses |= bits;
+        self.events.flags |= bits;
+    }
+    fn access(&mut self, o: u32, w: Option<u32>, mask: u32) -> Option<u32> {
+        if o == 0x300 && mask != 1 {
+            if w.is_some_and(|v| v & !mask != 0) {
+                return None;
+            }
+            return register(&mut self.events.enabled, w, !0);
+        }
+        if matches!(o, 0x304 | 0x308) && w.is_some_and(|v| v & !mask != 0) {
+            return None;
+        }
+        self.events.access(
+            o,
+            crate::ip::index(o, 0x100, 32)
+                .map(|i| i as u32)
+                .filter(|i| mask & (1 << i) != 0),
+            w,
+        )
+    }
+}
+fn layout(base: u32) -> Option<(usize, u32, u32)> {
+    match base {
+        ADC => Some((6, 15, 0x3fffff)),
+        _ => None,
+    }
+}
+pub(super) fn endpoint(base: u32, o: u32, task: bool) -> bool {
+    let Some((_, tasks, events)) = layout(base) else {
+        return false;
+    };
+    let (offset, mask) = if task { (0, tasks) } else { (0x100, events) };
+    crate::ip::index(o, offset, 32).is_some_and(|bit| mask & (1 << bit) != 0)
+}
+impl Bus {
+    fn signal(&mut self, i: usize) -> &mut Signal {
+        match i {
+            6 => &mut self.adc.signal,
+            _ => unreachable!(),
+        }
+    }
+    fn finish_device(&mut self, i: usize, base: u32) {
+        let pulses = std::mem::take(&mut self.signal(i).pulses);
+        events::emit(&mut self.events, base + 0x100, pulses);
+        self.irq_dirty |= 1 << i;
+        self.schedule()
+    }
+    pub(super) fn device(&mut self, base: u32, o: u32, w: Option<u32>) -> Option<u32> {
+        let (i, _, mask) = layout(base)?;
+        let result = if (0x100..0x180).contains(&o) || matches!(o, 0x300 | 0x304 | 0x308) {
+            self.signal(i).access(o, w, mask)
+        } else {
+            match base {
+                ADC => self.adc.access(self.now, o, w),
+                _ => None,
+            }
+        };
+        if result.is_none() {
+            self.failure = Some(format!(
+                "unsupported {} register, mode, task state or EasyDMA range at {:#010x} ({w:?})",
+                name(base),
+                base + o
+            ))
+        }
+        if w.is_some() {
+            self.finish_device(i, base)
+        }
+        result
+    }
+    pub(super) fn devices_advance(&mut self, now: u64) {
+        if self.adc.signal.due == Some(now) {
+            if self.adc.advance(now, &self.analog, &mut self.ram).is_none() {
+                self.failure = Some("SAADC invalid conversion or EasyDMA at 0x4000762c".into())
+            }
+            self.finish_device(6, ADC);
+        }
+    }
+}

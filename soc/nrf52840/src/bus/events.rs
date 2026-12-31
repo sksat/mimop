@@ -83,7 +83,7 @@ pub(super) fn valid(a: u32, task: bool) -> bool {
             }
         }
         PPI => task && o < 48,
-        _ => false,
+        _ => devices::endpoint(base, o, task),
     }
 }
 pub(super) fn emit(events: &mut Vec<u32>, base: u32, mut flags: u32) {
@@ -169,6 +169,7 @@ impl Bus {
             emit(&mut self.events, TIMER[i] + EVENTS_COMPARE, matches)
         }
         if self.next_due == Some(now) {
+            self.devices_advance(now);
             if self.nvmc.due == Some(now) {
                 self.nvmc.due = None;
                 self.schedule();

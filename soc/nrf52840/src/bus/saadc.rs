@@ -1,0 +1,247 @@
+use super::*;
+#[derive(Default, Serialize, Deserialize, PartialEq)]
+enum Phase {
+    #[default]
+    Idle,
+    Starting(bool),
+    Ready,
+    Convert,
+    Wait,
+    Calibrate,
+}
+#[derive(Serialize, Deserialize)]
+pub(super) struct Saadc {
+    pub signal: Signal,
+    phase: Phase,
+    enabled: u32,
+    power: u32,
+    channels: [[u32; 4]; 8],
+    resolution: u32,
+    oversample: u32,
+    rate: u32,
+    ptr: u32,
+    count: u32,
+    base: usize,
+    max: u32,
+    amount: u32,
+    channel: usize,
+    sum: i32,
+    samples: u32,
+    started: u64,
+}
+impl Default for Saadc {
+    fn default() -> Self {
+        Self {
+            signal: Default::default(),
+            phase: Phase::Idle,
+            enabled: 0,
+            power: 1,
+            channels: [[0, 0, 0x20000, 0x7fff8000]; 8],
+            resolution: 1,
+            oversample: 0,
+            rate: 0,
+            ptr: 0,
+            count: 0,
+            base: 0,
+            max: 0,
+            amount: 0,
+            channel: 0,
+            sum: 0,
+            samples: 0,
+            started: 0,
+        }
+    }
+}
+impl Saadc {
+    pub fn valid(&self) -> bool {
+        self.channel < 8
+            && self.resolution <= 3
+            && self.oversample <= 8
+            && self.max <= 32767
+            && self.amount <= self.max
+            && self.base <= SIZE as usize - 2 * self.max as usize
+            && self.samples <= 256
+            && self.sum.unsigned_abs() <= 256 * 16384
+            && self.channels.iter().all(|c| c[2] >> 16 & 7 <= 5)
+            && self.signal.due.is_some() == !matches!(self.phase, Phase::Idle | Phase::Ready)
+    }
+    fn first(&self, start: usize) -> Option<usize> {
+        (start..8).find(|&i| self.channels[i][0] != 0)
+    }
+    fn convert(&mut self, now: u64) {
+        self.phase = Phase::Convert;
+        let tacq = [3, 5, 10, 15, 20, 40][(self.channels[self.channel][2] >> 16 & 7) as usize];
+        self.signal.due = Some(now.saturating_add((tacq + 2) * 64));
+    }
+    fn sample(&mut self, now: u64) -> Option<()> {
+        self.channel = self.first(0)?;
+        self.started = now;
+        self.convert(now);
+        Some(())
+    }
+    pub fn access(&mut self, now: u64, o: u32, w: Option<u32>) -> Option<u32> {
+        match o {
+            0..=12 if w == Some(1) && self.enabled == 1 => {
+                match o {
+                    0 if self.phase == Phase::Idle => {
+                        if self.count == 0 || self.ptr & 1 != 0 {
+                            return None;
+                        }
+                        let n = self.channels.iter().filter(|c| c[0] != 0).count();
+                        if n == 0 || n > 1 && (self.rate & 4096 != 0 || self.oversample != 0) {
+                            return None;
+                        }
+                        self.base = Bus::sram_offset(self.ptr, 2 * self.count)?;
+                        self.max = self.count;
+                        self.amount = 0;
+                        self.samples = 0;
+                        self.sum = 0;
+                        self.phase = Phase::Starting(false);
+                        self.signal.due = Some(now.saturating_add(64));
+                    }
+                    4 => match self.phase {
+                        Phase::Starting(_) => self.phase = Phase::Starting(true),
+                        Phase::Ready => self.sample(now)?,
+                        _ => return None,
+                    },
+                    8 => {
+                        self.phase = Phase::Idle;
+                        self.signal.due = None;
+                        self.signal.raise(1 << 5);
+                    }
+                    12 if self.phase == Phase::Idle => {
+                        self.phase = Phase::Calibrate;
+                        self.signal.due = Some(now.saturating_add(640000));
+                    }
+                    _ => return None,
+                }
+                Some(0)
+            }
+            0x400 if w.is_none() => Some(u32::from(matches!(
+                self.phase,
+                Phase::Convert | Phase::Calibrate
+            ))),
+            0x500 if self.power == 1 => {
+                if w == Some(0) {
+                    self.phase = Phase::Idle;
+                    self.signal.due = None;
+                }
+                register(&mut self.enabled, w, 1)
+            }
+            0x62c => register(&mut self.ptr, w, !0),
+            0x630 => register(&mut self.count, w, 32767),
+            0x634 if w.is_none() => Some(self.amount),
+            0xffc => {
+                if w == Some(0) {
+                    *self = Self::default();
+                }
+                register(&mut self.power, w, 1)
+            }
+            _ if w.is_some() && self.phase != Phase::Idle => None,
+            0x510..=0x58c => {
+                let c = &mut self.channels[((o - 0x510) / 16) as usize];
+                match o & 15 {
+                    0 | 4 if w.is_none_or(|v| v <= 9 || v == 13) => {
+                        register(&mut c[((o & 15) / 4) as usize], w, 13)
+                    }
+                    8 if w.is_none_or(|v| v & !0x1171700 == 0 && v >> 16 & 7 <= 5) => {
+                        register(&mut c[2], w, !0)
+                    }
+                    12 => register(&mut c[3], w, !0),
+                    _ => None,
+                }
+            }
+            0x5f0 => register(&mut self.resolution, w, 3),
+            0x5f4 => register(&mut self.oversample, w, 8),
+            0x5f8 if w.is_none_or(|v| v <= 2047 || (4176..=6143).contains(&v)) => {
+                register(&mut self.rate, w, 6143)
+            }
+            _ => None,
+        }
+    }
+    pub fn advance(&mut self, now: u64, analog: &[Option<u32>; 8], ram: &mut [u8]) -> Option<()> {
+        self.signal.due = None;
+        match self.phase {
+            Phase::Starting(run) => {
+                self.signal.raise(1);
+                self.phase = Phase::Ready;
+                if run {
+                    self.sample(now)?
+                }
+            }
+            Phase::Calibrate => {
+                self.signal.raise(16);
+                self.phase = Phase::Idle;
+            }
+            Phase::Wait => self.sample(now)?,
+            Phase::Convert => {
+                let [pos, neg, c, limit] = self.channels[self.channel];
+                let voltage = |p| match p {
+                    1..=8 => analog[(p - 1) as usize].unwrap_or(0) as i32,
+                    9 => 3300,
+                    13 => 660,
+                    _ => 0,
+                };
+                let diff = c & (1 << 20) != 0;
+                let input = voltage(pos) - if diff { voltage(neg) } else { 0 };
+                let reference = if c & 4096 != 0 { 825 } else { 600 };
+                let (mul, div) = [
+                    (1, 6),
+                    (1, 5),
+                    (1, 4),
+                    (1, 3),
+                    (1, 2),
+                    (1, 1),
+                    (2, 1),
+                    (4, 1),
+                ][(c >> 8 & 7) as usize];
+                let scale = 1 << (8 + 2 * self.resolution - u32::from(diff));
+                self.sum += (input * mul * scale / (div * reference))
+                    .clamp(if diff { -scale } else { 0 }, scale - 1);
+                self.samples += 1;
+                self.signal.raise(4);
+                if self.samples == 1 << self.oversample {
+                    let result = (self.sum >> self.oversample) as i16;
+                    self.sum = 0;
+                    self.samples = 0;
+                    let i = self.base + 2 * self.amount as usize;
+                    ram.get_mut(i..i + 2)?
+                        .copy_from_slice(&result.to_le_bytes());
+                    self.amount += 1;
+                    self.signal.raise(8);
+                    if result >= (limit >> 16) as i16 {
+                        self.signal.raise(1 << (6 + 2 * self.channel))
+                    }
+                    if result <= limit as i16 {
+                        self.signal.raise(1 << (7 + 2 * self.channel))
+                    }
+                    if self.amount == self.max {
+                        self.signal.raise(2);
+                        self.phase = Phase::Idle;
+                        return Some(());
+                    }
+                    if let Some(i) = self.first(self.channel + 1) {
+                        self.channel = i;
+                        self.convert(now);
+                        return Some(());
+                    }
+                } else if c & (1 << 24) != 0 {
+                    self.convert(now);
+                    return Some(());
+                }
+                if self.rate & 4096 != 0 {
+                    self.phase = Phase::Wait;
+                    self.signal.due = Some(
+                        self.started
+                            .saturating_add(u64::from(self.rate & 2047) * 4)
+                            .max(now.saturating_add(1)),
+                    );
+                } else {
+                    self.phase = Phase::Ready
+                }
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+}
