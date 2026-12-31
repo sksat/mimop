@@ -154,21 +154,36 @@ an edge or level interrupt that depends on it halts, or prints a warning with
 | SPI in Microwire or TI format | ✅ | ✅ |
 | SPI receive timeout interrupt | ✅ | ✅ |
 | **I2C**: master and target with 7-bit addresses, DMA, interrupts | ✅ | ✅ |
-| I2C 10-bit addresses, general call, START byte | ❌ | ❌ |
-| I2C arbitration between masters, SMBus | ❌ | ❌ |
+| I2C 10-bit addresses, general call, START byte | ✅ | ✅ |
+| I2C arbitration between masters | ✅ | ✅ |
+| I2C SMBus, PMBus, hardware bus clear | · | · |
 
 RTS and CTS are active low. The terminal paces input against the RX watermark
 when RTSEN is set. See [RP serial wiring](connecting.md#rp-serial-wiring) for
 connections between ports and external SPI masters. Motorola SPI is timed by
 frame, so a VCD does not show individual Motorola bits. Microwire and slave
 internal loopback are unsupported.
-The I2C clock follows the programmed SCL counts.
+
+The I2C clock follows the programmed SCL counts. Both controllers support
+7-bit and 10-bit addresses. Disable the controller before changing `IC_TAR`.
+A host request uses a 7-bit address. Address zero sends a general call write.
+Masters starting on the same tick arbitrate on the address, data and read ACK.
+The first differing bit decides the winner. The loser sees the result at the
+byte boundary. A losing host receives only the ACKs and data completed before
+it lost. STOP or repeated START competing with data or each other halts execution
+(RP2040 §4.3.8, RP2350 §12.2.8).
+
+The Pico SDK register headers for both chips set `I2C_DYNAMIC_TAR_UPDATE`,
+`IC_SMBUS` and `IC_BUS_CLEAR_FEATURE` to zero. The generic bus clear procedure
+in RP2040 §4.3.13 and RP2350 §12.2.13 has no control or timeout registers on
+these chips. `IC_COMP_PARAM_1` reads as zero.
 
 To connect devices, see [SPI and I2C components](connecting.md#spi-and-i2c-components)
 and [I2C targets](connecting.md#i2c-targets). A
 [component written in Rust](connecting.md#components-written-in-rust) must be on
 GP0–GP29. The I2C master checks that both pins select I2C and read high, and a custom
-target cannot stretch the clock.
+target can return extra peripheral clock cycles from `I2cTarget::stretch_cycles`
+before each data byte. The default is zero.
 
 ### DMA and PIO
 

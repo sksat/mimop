@@ -16,6 +16,8 @@ All crates in the workspace share one version and are released together.
   new format.
 - RP2040 and RP2350: UART flow control, SPI slave mode, TI and Microwire frames, and the
   SPI receive timeout. Scenarios can act as an SPI master with `s.spi()`.
+  I2C: 10-bit addresses, general calls, START bytes, several masters on one bus, and
+  clock stretching by targets written in Rust.
 
 ## [0.1.0] - 2026-12-31
 
