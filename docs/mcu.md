@@ -340,9 +340,9 @@ reports a broken operating condition.
 | | G071 | F103 | F411 / F446 | L476 | H743 / H753 |
 |---|:-:|:-:|:-:|:-:|:-:|
 | **UART**: asynchronous mode, DMA, interrupts | ✅ | ✅ | ✅ | ✅ | ✅ |
-| UART flow control (RTS and CTS) | 🟡 | ❌ | ❌ | 🟡 | ✅ |
-| UART synchronous mode, half-duplex | 🟡 | ❌ | ❌ | 🟡 | 🟡 |
-| UART LIN, IrDA, smartcard | 🟡 | ❌ | ❌ | 🟡 | 🟡 |
+| UART flow control (RTS and CTS) | 🟡 | 🟡 | 🟡 | 🟡 | ✅ |
+| UART synchronous mode, half-duplex | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
+| UART LIN, IrDA, smartcard | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
 | UART RS-485 driver enable, auto baud rate | 🟡 | · | · | 🟡 | 🟡 |
 | **SPI**: master, DMA, interrupts | ✅ | ✅ | ✅ | ✅ | ✅ |
 | SPI slave | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 |
@@ -380,20 +380,24 @@ and uses the master's NSS output or the slave's software selection. It does
 not route a separate NSS input pad. TI framing errors are detected at frame
 boundaries. TSER reload on H7 remains unsupported.
 
-The F103, F411 and F446 ignore the UART modes marked ❌. USART3 and USART4 of
-the G071 are not emulated.
+The F103, F411 and F446 use the SR/DR register interface. They support
+8 or 9 slots including parity, fractional stop bits, mute with idle or address
+wake-up, LIN breaks, synchronous master mode and single-wire half-duplex.
+The F4 also supports 8× oversampling and single-sample reception. USART6
+flow-control pins are unavailable on the modeled F4 packages.
+G071 USART3 and USART4 use the basic feature set and share IRQ 29 with LPUART1.
 
-The G071, L476, H743 and H753 model each UART frame as one event, not as separate bits:
+Ordinary asynchronous transfers use frame deadlines. Wire observation adds
+edges within a frame. See [UART flow control](connecting.md#uart-flow-control).
 
 | Mode | Support |
 |---|---|
-| 7 to 9 data bits, parity, fractional stop bits, character match, mute mode | ✅ |
-| RS-485 driver enable, receiver timeout, auto baud rate | ✅ |
-| Half-duplex | 🟡 when two devices send at once, the result is a bitwise AND of the words |
-| Synchronous mode | 🟡 master only. Slave mode and NSS control halt |
-| Smartcard | 🟡 NACK, retries and guard time. The card clock is not generated |
-| IrDA | 🟡 frames only, without optical pulses |
-| `ONEBIT` sampling | 🟡 gives the same result as majority sampling |
+| RS-485 driver enable, receiver timeout, auto baud rate | On equipped v2 instances |
+| Half-duplex | 🟡 Open-drain overlap at data sample points for equal bit periods. No analog bus model |
+| Synchronous mode | Master CK edges. On v2, `slave_edge` supplies CK, NSS and RX through Rust. External clocks are not routed through GPIO |
+| Smartcard | 🟡 Guard time, observed CK edges and injected NACK. Automatic retries on v2 only |
+| IrDA | 🟡 TX pulse timing on the observed wire. RX accepts decoded frames |
+| Sampling | 🟡 `push_timed_rx` samples a sender with a different bit period. No analog noise or clock jitter |
 
 Some instances lack modes, as on the chip: LPUART has no receiver timeout, auto baud
 rate, LIN, synchronous mode, IrDA or smartcard mode, and UART4, UART5, UART7 and UART8 of

@@ -111,6 +111,8 @@ Hello from mimop!
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
+STM32 ボードはボーレートに合わせた UART 入力と [RTS / CTS](docs/connecting.md#uart-flow-control) に対応しています。
+
 ✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載
 
 probe-rs 自体が AVR に対応していないため、Arduino UNO では avr-gdb を使います。MCU ごとのコマンドは[デバッグ手順](docs/debugging.md)にあります。

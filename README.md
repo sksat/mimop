@@ -121,6 +121,8 @@ For pinouts, LEDs, buttons and serial ports, see
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
+STM32 boards support paced UART input and [RTS and CTS](https://github.com/sksat/mimop/blob/main/docs/connecting.md#uart-flow-control).
+
 ✅ emulated, 🟡 partly emulated, ❌ not emulated yet, · not on this MCU
 
 probe-rs itself does not support AVR; use avr-gdb for the Arduino UNO. The [debugging guide](https://github.com/sksat/mimop/blob/main/docs/debugging.md) has the commands for each MCU.

@@ -31,7 +31,10 @@ All crates in the workspace share one version and are released together.
   hardware CRC. The H743 and H753 also send their underrun patterns.
   I2C adds slave mode, 10-bit addresses, arbitration, general calls, SMBus and PEC.
   Scenarios can drive a slave with `s.i2c()`. G0, L4 and H7 support wake-up on an
-  I2C address match. Saved states have a new format.
+  I2C address match. USART adds RTS/CTS, half-duplex, synchronous clocks, LIN
+  breaks, IrDA pulses and smartcard timing on F1 and F4, external clock input
+  on supported v2 instances, and USART3 and USART4 on G071.
+  Saved states have a new format.
 - STM32H743 and H753: the software lock of the DWT (`DWT_LAR`, `DWT_LSR`).
 
 ## [0.1.0] - 2026-12-31

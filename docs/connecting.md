@@ -38,6 +38,19 @@ mimop run fw.elf --input rec.toml --timeout 250000tick    # use the value printe
   program that keeps retrying first: the old link can come to name another
   terminal.
 
+### UART flow control
+
+On STM32, enable `CR3.CTSE` and select the CTS pin in firmware. Drive CTS high
+with a GPIO input event to hold the next byte, then low to resume. For USART2
+on the Nucleo F411RE and F446RE, select AF7 on PA0 for CTS and PA1 for RTS.
+The Blue Pill's USART1 uses PA11 and PA12.
+
+With `CR3.RTSE`, paced board input returns `QueueFull` while a frame is on
+the wire or the receiver signals that it is full. Retry after advancing virtual
+time. `BoardInput::set_uart_rx_baud_override` sets the pacing rate at the
+current system clock. Pass `None` to resume register-derived timing.
+Immediate byte injection bypasses pacing. A PTY carries only bytes.
+
 ## Components
 
 `--component` connects a part to the pins of the board. Repeat it for more parts.
