@@ -3656,6 +3656,9 @@ impl Rp2040System {
         // normally open, and this function runs on every tick.
         let gated = |sys: &Self, block: u64| sys.periph.clocks.off & block != 0;
         if self.periph.clocks.off != 0 {
+            if gated(self, gate::PWM) {
+                self.periph.pwm.end_lazy(self.current_tick.0);
+            }
             self.periph
                 .defer(self.periph.clocks.off, self.current_tick.0, 1);
         }
@@ -3876,42 +3879,13 @@ impl Rp2040System {
                 continue;
             }
             if self.current_tick.0 >= retry_at {
-                let window = if stopped {
+                let window = if stopped && self.gated_activity() {
                     self.gated_window(limit)
                 } else {
-                    self.window_with::<false>(limit)
+                    self.try_batch::<false>(limit)
                 };
-                if let Some((end, inline_pio, inline_dma, spi_wired)) = window {
-                    let start = self.current_tick.0;
-                    if stopped && self.periph.clocks.off != 0 {
-                        self.periph
-                            .defer(self.periph.clocks.off, start, end.0 - start);
-                    }
-                    #[cfg(feature = "profile")]
-                    if self.periph.pwm.needs_stepping() {
-                        self.profile.begin_lazy_pwm_resolves(start);
-                    }
-                    if self.periph.pwm.has_any_enabled() {
-                        self.periph.pwm.begin_lazy(start);
-                    }
-                    self.effects.rtc_lazy = self.periph.rtc.is_active();
-                    let dma_escape = self.run_cpu_only(end, inline_pio, inline_dma);
-                    #[cfg(feature = "profile")]
-                    self.profile.end_lazy_pwm_resolves(self.current_tick.0);
-                    self.periph.pwm.end_lazy(self.current_tick.0);
-                    self.effects
-                        .sync_rtc(&mut self.periph.rtc, self.current_tick);
-                    if spi_wired {
-                        self.periph
-                            .spi_bus
-                            .pads(&self.periph.io_bank0, self.periph.sio.gpio.input().into());
-                    }
-                    debug_assert!(!self.periph.pwm.is_lazy());
-                    debug_assert!(!self.effects.rtc_lazy);
-                    if dma_escape
-                        && self.current_tick.0 - start <= Self::SHORT_BATCH_TICKS
-                        && self.current_tick < end
-                    {
+                if let Some(short_escape) = window {
+                    if short_escape {
                         short_streak += 1;
                         if short_streak >= Self::SHORT_BATCH_STREAK {
                             short_streak = 0;
@@ -4082,7 +4056,7 @@ impl Rp2040System {
                 }
                 continue;
             }
-            if self.run_generic_ticks::<INLINE_PIO, INLINE_DMA>(end) {
+            if self.run_generic_ticks::<INLINE_PIO, INLINE_DMA, false>(end) {
                 return;
             }
         }
@@ -4103,12 +4077,12 @@ impl Rp2040System {
             debug_assert_eq!(self.bus.attention() & !1, self.protection_bits());
             Some(done)
         } else {
-            Some(self.run_generic_ticks::<P, D>(end))
+            Some(self.run_generic_ticks::<P, D, false>(end))
         }
     }
 
     #[inline(never)]
-    fn run_generic_ticks<const INLINE_PIO: bool, const INLINE_DMA: bool>(
+    fn run_generic_ticks<const INLINE_PIO: bool, const INLINE_DMA: bool, const GATED: bool>(
         &mut self,
         end: Tick,
     ) -> bool {
@@ -4130,6 +4104,13 @@ impl Rp2040System {
                 for _ in 1..end.0 - self.current_tick.0 {
                     self.profile.inc_total_steps();
                     self.count_quiet_tick_probes();
+                }
+                if GATED {
+                    self.periph.defer(
+                        self.periph.clocks.off,
+                        self.current_tick.0,
+                        end.0 - self.current_tick.0,
+                    );
                 }
                 self.current_tick = end;
                 return true;
@@ -4158,13 +4139,18 @@ impl Rp2040System {
             // An instruction that breaks the batch took tick_body above,
             // including this tick's DMA and PIO steps. Only quiet ticks run
             // those steps inline.
+            if INLINE_DMA && self.dma.has_active_channels() && self.step_inline_dma().escape {
+                self.batch_dma_escaped = true;
+                self.batch_exits += 1;
+                self.tick_tail();
+                return true;
+            }
+            // A gate write takes the full tail with the new mask.
+            if GATED {
+                self.periph
+                    .defer(self.periph.clocks.off, self.current_tick.0, 1);
+            }
             if INLINE_PIO {
-                if INLINE_DMA && self.dma.has_active_channels() && self.step_inline_dma().escape {
-                    self.batch_dma_escaped = true;
-                    self.batch_exits += 1;
-                    self.tick_tail();
-                    return true;
-                }
                 self.step_due_pio();
                 self.settle_gpio();
             }
@@ -4842,10 +4828,78 @@ impl Rp2040System {
         self.profile.inc_irq_checks();
     }
 
+    // Only stopped clocks with work or a time base need a separate window.
+    #[cold]
+    fn gated_activity(&self) -> bool {
+        let p = &self.periph;
+        let off = p.clocks.off;
+        off & (gate::TIMER
+            | gate::RTC
+            | gate::USB
+            | gate::SPI0
+            | gate::SPI1
+            | gate::I2C0
+            | gate::I2C1)
+            != 0
+            || off & gate::DMA != 0 && self.dma.has_active_channels()
+            || off & gate::PWM != 0 && p.pwm.has_any_enabled()
+            || off & gate::ADC != 0 && p.adc.next_due().is_some()
+            || off & gate::PIO0 != 0 && p.pio0.next_due().is_some()
+            || off & gate::PIO1 != 0 && p.pio1.next_due().is_some()
+            || off & gate::UART0 != 0 && p.uart0.next_wire_due() != u64::MAX
+            || off & gate::UART1 != 0 && p.uart1.next_wire_due() != u64::MAX
+    }
+
     #[cold]
     #[inline(never)]
-    fn gated_window(&self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
-        self.window_with::<true>(limit)
+    fn gated_window(&mut self, limit: Tick) -> Option<bool> {
+        self.try_batch::<true>(limit)
+    }
+
+    /// Report a short DMA escape so the caller can back off between attempts.
+    #[inline(always)]
+    fn try_batch<const GATED: bool>(&mut self, limit: Tick) -> Option<bool> {
+        let (end, inline_pio, inline_dma, spi_wired) = self.window_with::<GATED>(limit)?;
+        let start = self.current_tick.0;
+        let off = if GATED { self.periph.clocks.off } else { 0 };
+        #[cfg(feature = "profile")]
+        if self.periph.pwm.needs_stepping() {
+            self.profile.begin_lazy_pwm_resolves(start);
+        }
+        if off & gate::PWM == 0 && self.periph.pwm.has_any_enabled() {
+            self.periph.pwm.begin_lazy(start);
+        }
+        self.effects.rtc_lazy = off & gate::RTC == 0 && self.periph.rtc.is_active();
+        let dma_escape = if !GATED {
+            self.run_cpu_only(end, inline_pio, inline_dma)
+        } else {
+            self.bus.reset_banks();
+            self.batch_dma_escaped = false;
+            if inline_dma {
+                self.run_generic_ticks::<true, true, true>(end);
+            } else {
+                self.run_generic_ticks::<false, false, true>(end);
+            }
+            self.batched_ticks += self.current_tick.0 - start;
+            self.batch_dma_escaped
+        };
+        #[cfg(feature = "profile")]
+        self.profile.end_lazy_pwm_resolves(self.current_tick.0);
+        self.periph.pwm.end_lazy(self.current_tick.0);
+        self.effects
+            .sync_rtc(&mut self.periph.rtc, self.current_tick);
+        if spi_wired {
+            self.periph
+                .spi_bus
+                .pads(&self.periph.io_bank0, self.periph.sio.gpio.input().into());
+        }
+        debug_assert!(!self.periph.pwm.is_lazy());
+        debug_assert!(!self.effects.rtc_lazy);
+        Some(
+            dma_escape
+                && self.current_tick.0 - start <= Self::SHORT_BATCH_TICKS
+                && self.current_tick < end,
+        )
     }
     /// Maximum ticks per CPU-only batch. Correctness does not depend on it
     /// (the window already stops before every deadline); it only bounds
@@ -4895,15 +4949,8 @@ impl Rp2040System {
     #[inline(always)]
     fn window_with<const GATED: bool>(&self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
         let off = if GATED { self.periph.clocks.off } else { 0 };
-        if off != 0
-            && (!self.periph.clocks.asleep
-                || self.periph.pwm.has_any_enabled()
-                || pio_next_due(&self.periph) != u64::MAX)
-        {
-            return None;
-        }
         let spi_wired = self.periph.spi_bus.has_components();
-        let inline_dma = self.dma.has_active_channels();
+        let inline_dma = self.dma.has_active_channels() && off & gate::DMA == 0;
         let sleeping_dma = inline_dma && self.dma_alone();
         // Sleeping DMA resolves pads after each PIO step. PWM and GPIO IRQ
         // sampling still require the full tick tail.
@@ -4943,13 +4990,14 @@ impl Rp2040System {
                     || nvic_busy(&self.core1.scs.nvic)
                     || self.core1.scs.scb.pending() != 0))
             || self.effects.gpio_dirty
-            || self.periph.pwm.has_enabled_b_pin_divmode()
+            || off & gate::PWM == 0 && self.periph.pwm.has_enabled_b_pin_divmode()
         {
             return None;
         }
         let now = self.current_tick.0;
         let mut end = limit.0.min(now.saturating_add(Self::BATCH_CAP));
-        if self.periph.pwm.has_any_enabled()
+        if off & gate::PWM == 0
+            && self.periph.pwm.has_any_enabled()
             && let Some(steps) = self
                 .periph
                 .pwm
@@ -4967,16 +5015,20 @@ impl Rp2040System {
         end = end.min(self.next_system_deadline).min(serial);
         let pio_irq_routed =
             self.periph.pio0.has_irq_enabled() || self.periph.pio1.has_irq_enabled();
-        let pio_due = [self.periph.pio0.next_due(), self.periph.pio1.next_due()];
-        if inline_dma && !sleeping_dma && !self.dma.can_inline() {
+        let mut pio_due = u64::MAX;
+        if off & gate::PIO0 == 0 {
+            pio_due = self.periph.pio0.next_due_or_max();
+        }
+        if off & gate::PIO1 == 0 {
+            pio_due = pio_due.min(self.periph.pio1.next_due_or_max());
+        }
+        if inline_dma && (GATED || !sleeping_dma) && !self.dma.can_inline() {
             return None;
         }
-        let inline_pio = inline_dma || (!pio_irq_routed && pio_due.iter().any(Option::is_some));
-        // With PIO IRQ routing, retain both PIO deadlines as batch barriers.
-        if pio_irq_routed || (sleeping_dma && pio_next_due(&self.periph) < now) {
-            for due in pio_due.into_iter().flatten() {
-                end = end.min(due.0);
-            }
+        let inline_pio = inline_dma || (!pio_irq_routed && pio_due != u64::MAX);
+        // Gated CPU-only windows leave running PIO steps to the full tail.
+        if (GATED && !inline_dma) || pio_irq_routed || (sleeping_dma && pio_due < now) {
+            end = end.min(pio_due);
         }
         if off & gate::UART0 == 0 {
             end = end.min(self.periph.uart0.next_wire_due());
@@ -4984,22 +5036,15 @@ impl Rp2040System {
         if off & gate::UART1 == 0 {
             end = end.min(self.periph.uart1.next_wire_due());
         }
-        for due in [
-            self.periph
-                .adc
-                .next_due()
-                .filter(|_| off & gate::ADC == 0)
-                .map(|t| t.0),
-            self.periph
-                .rtc
-                .irq_deadline()
-                .filter(|_| off & gate::RTC == 0)
-                .map(|t| t.0),
-        ]
-        .into_iter()
-        .flatten()
+        if off & gate::ADC == 0
+            && let Some(due) = self.periph.adc.next_due()
         {
-            end = end.min(due);
+            end = end.min(due.0);
+        }
+        if off & gate::RTC == 0
+            && let Some(due) = self.periph.rtc.irq_deadline()
+        {
+            end = end.min(due.0);
         }
         if end <= now.saturating_add(1) {
             return None;
