@@ -36,7 +36,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 23);
+        assert_eq!(SCHEMA_VERSION, 24);
         let bytes = Pico2::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -44,7 +44,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "fb5f43e00b2fb72a0eb6cd8c07ab06f3e81f2a04f2edde0a09c1a9d6abfe29c1",
+            hash, "987cc8cadd8a98c346431a4c337db231e19499c77708c3854c6627a8c69be1a3",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

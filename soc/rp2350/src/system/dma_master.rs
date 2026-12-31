@@ -27,7 +27,10 @@ impl Rp2350System {
         width: u32,
         write: Option<u32>,
     ) -> Result<u32, Option<String>> {
-        if address >= 0xd000_0000 || !self.dma.mpu_allows(ch, address) {
+        if self.periph.sysctrl.clocks.blocked(address)
+            || address >= 0xd000_0000
+            || !self.dma.mpu_allows(ch, address)
+        {
             return Err(None);
         }
         let access = &self.periph.sysctrl.rom.accessctrl;
@@ -132,13 +135,19 @@ impl Rp2350System {
         use mimop::fault::DmaBusErrorKind;
         // Use the same round-robin cursor as the inline loop for ordinary SP channels.
         let next = if self.dma.can_inline() {
-            self.dma.peek_inline(|n| dreq_asserted(&self.periph, n))
+            self.dma.peek_inline(|n| {
+                self.periph.sysctrl.clocks.off & gate::dreq_endpoint(n) == 0
+                    && dreq_asserted(&self.periph, n)
+            })
         } else {
             self.periph.sysctrl.rom.sha.sync(self.current_tick.0);
             self.dma.sample_timers(self.current_tick);
             self.dma.select_with_level(
                 |n| minimum(&self.periph, n),
-                |n| dreq_asserted(&self.periph, n),
+                |n| {
+                    self.periph.sysctrl.clocks.off & gate::dreq_endpoint(n) == 0
+                        && dreq_asserted(&self.periph, n)
+                },
             )
         };
         let Some((ch, t)) = next else {

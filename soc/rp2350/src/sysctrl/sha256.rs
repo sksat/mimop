@@ -52,6 +52,11 @@ impl Sha256 {
             _ => 0,
         };
     }
+    pub(crate) fn defer(&mut self, n: u64) {
+        if self.ready_at != 0 {
+            self.ready_at = self.ready_at.saturating_add(n);
+        }
+    }
     pub fn sync(&mut self, now: u64) {
         if self.ready_at != 0 && now >= self.ready_at {
             self.ready_at = 0;

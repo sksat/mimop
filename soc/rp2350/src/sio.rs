@@ -278,6 +278,11 @@ impl Interrupts {
     pub fn reset_at(&mut self, now: u64) {
         self.tick = now;
     }
+    pub fn defer_reference(&mut self, n: u64) {
+        if self.ctrl & 3 == 1 {
+            self.tick += n;
+        }
+    }
     pub fn advance(&mut self, now: u64) {
         // Reference pulses retain their phase across enable and rate changes.
         let delta = match self.ctrl & 3 {

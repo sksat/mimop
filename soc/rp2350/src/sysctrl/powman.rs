@@ -218,6 +218,9 @@ impl Powman {
             self.timer |= 64;
         }
     }
+    pub(crate) fn defer(&mut self, n: u64) {
+        self.epoch += n;
+    }
     pub(crate) fn advance(&mut self, now: u64) {
         if self.timer & 2 != 0 {
             let (rate, den) = self.rate();

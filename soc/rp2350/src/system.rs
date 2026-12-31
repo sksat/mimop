@@ -5,6 +5,7 @@
 
 mod block_bus;
 mod dual_quantum;
+pub(crate) mod gate;
 mod observe;
 mod pio_v1;
 mod riscv;
@@ -1462,6 +1463,16 @@ impl Peripherals {
         let (rts, enable) = self.io_bank0.rts_outputs(&self.uart0, &self.uart1);
         (out | rts, oe | enable)
     }
+    fn running_serial_due(&self, off: u64) -> u64 {
+        gate::SERIAL.running_due(
+            off,
+            self.sysctrl.xosc.stable_at(),
+            [&self.spi0, &self.spi1],
+            &self.spi_bus,
+            &self.i2c_bus,
+            self.sysctrl.usb.due,
+        )
+    }
     pub(crate) fn refresh_spi_due(&mut self) {
         let stable = self.sysctrl.xosc.stable_at();
         self.i2c_bus.set_spi_due(
@@ -1474,7 +1485,8 @@ impl Peripherals {
     pub(crate) fn sync_spi(&mut self, now: u64) {
         let hz = self.sysctrl.clk_peri_hz(now).unwrap_or(0);
         let levels = raw_pad_levels(self);
-        self.spi_bus.sync(
+        let off = self.sysctrl.clocks.off;
+        self.spi_bus.sync_clocked(
             &self.io_bank0,
             levels,
             &mut self.spi0,
@@ -1482,6 +1494,7 @@ impl Peripherals {
             now,
             crate::timer::SYS_CLK_HZ,
             hz,
+            [off & gate::SPI0 != 0, off & gate::SPI1 != 0],
         );
         self.refresh_spi_due();
     }
@@ -1489,8 +1502,16 @@ impl Peripherals {
         self.io_bank0.i2c_pins(raw_pad_levels(self))
     }
     fn sync_i2c(&mut self, now: u64) {
-        self.i2c_bus
-            .sync(now, self.i2c_pins(), &mut self.i2c0, &mut self.i2c1);
+        self.i2c_bus.sync_clocked(
+            now,
+            self.i2c_pins(),
+            &mut self.i2c0,
+            &mut self.i2c1,
+            [
+                self.sysctrl.clocks.off & gate::I2C0 != 0,
+                self.sysctrl.clocks.off & gate::I2C1 != 0,
+            ],
+        );
     }
 
     /// Declare direct SPI/I2C/ADC/PWM register mutation or I2C RX injection.
@@ -3108,7 +3129,9 @@ impl Rp2350System {
     }
 
     pub(crate) fn uart_stopped(&self, index: u8) -> bool {
-        index < 2 && self.is_dormant()
+        index < 2
+            && (self.is_dormant()
+                || self.periph.sysctrl.clocks.off & (gate::UART0 << (index * 2)) != 0)
     }
     pub fn sleep_deadline(&self) -> Option<u64> {
         use mimop_rp_common::Dormant;
@@ -3179,7 +3202,7 @@ impl Rp2350System {
         let p = &mut self.periph;
         p.timer0.stopped += n;
         p.timer1.stopped += n;
-        p.sysctrl.usb.due = p.sysctrl.usb.due.saturating_add(n);
+        p.sysctrl.usb.defer(n);
         p.adc.defer(n);
         p.uart0.defer(n);
         p.uart1.defer(n);
@@ -3663,6 +3686,7 @@ impl Rp2350System {
     /// any stale event/WFE/exception state — matching the SDK's
     /// `multicore_launch_core1()` contract.
     pub fn launch_core1(&mut self, entry: u32, sp: u32, vtor: u32) {
+        self.periph.sysctrl.clocks.select(false);
         let CpuCore::Arm(state) = &mut self.core1 else {
             if entry & 1 != 0 {
                 self.halt_riscv(1, entry, "odd core1 entry");
@@ -3799,6 +3823,9 @@ impl Rp2350System {
                 self.wfe_sleeping[1] = false;
             }
         }
+        if self.periph.sysctrl.clocks.asleep {
+            self.select_gates();
+        }
     }
 
     fn wake_after_losses(&mut self, lost: u8) {
@@ -3872,7 +3899,24 @@ impl Rp2350System {
 
     /// Post-CPU work for one virtual tick. The batch path calls this at the
     /// first event boundary or immediately after an MMIO/fault instruction.
+    #[inline(always)]
     fn settle_tick(&mut self) {
+        (self.periph.sysctrl.clocks.dispatch.settle)(self);
+    }
+    #[cold]
+    fn settle_gated(&mut self) {
+        self.select_gates();
+        self.defer_gates(1);
+        self.settle_with::<true>();
+        self.select_gates();
+    }
+    #[inline(always)]
+    fn settle_with<const GATED: bool>(&mut self) {
+        let off = if GATED {
+            self.periph.sysctrl.clocks.off
+        } else {
+            0
+        };
         #[cfg(feature = "profile")]
         self.profile.end_lazy_pwm_resolves(self.current_tick.0 - 1);
         // Subsystem order: DMA → PIO. Reversed from P1
@@ -3885,7 +3929,7 @@ impl Rp2350System {
         // The `next_due` guard keeps the DMA hot path free when no channel
         // is active (idle DMA == zero cost); `assemble_dreq` is reached
         // only via `step_dma`.
-        if self.dma.next_due(self.current_tick).is_some() {
+        if self.dma.next_due(self.current_tick).is_some() && off & gate::DMA == 0 {
             self.step_dma();
         }
 
@@ -3898,7 +3942,7 @@ impl Rp2350System {
         // not observable (no trace sample, pads hold), so skipping them is
         // exact. Pads only change on a shifted cycle → mark GPIO dirty only
         // when the end-of-cycle level actually moved.
-        if self.periph.hstx.is_active() {
+        if self.periph.hstx.is_active() && off & gate::HSTX == 0 {
             let before = self.periph.hstx.pad_n();
             self.periph.hstx.step_cycle(self.current_tick);
             if self.periph.hstx.pad_n() != before {
@@ -3942,10 +3986,10 @@ impl Rp2350System {
         //     non-zero INTS that must reach the NVIC. Routing only the
         //     fire-mask returned by `step` (the previous behaviour) silently
         //     dropped those cases. This mirrors RP2040's `settle_timer_irqs`.
-        if self.periph.timer0.has_armed_alarms() {
+        if self.periph.timer0.has_armed_alarms() && off & (gate::REF_TICKS | gate::TIMER0) == 0 {
             self.periph.timer0.step(self.current_tick);
         }
-        if self.periph.timer1.has_armed_alarms() {
+        if self.periph.timer1.has_armed_alarms() && off & (gate::REF_TICKS | gate::TIMER1) == 0 {
             self.periph.timer1.step(self.current_tick);
         }
 
@@ -3982,7 +4026,9 @@ impl Rp2350System {
         // simply preserves the existing "sample after all peripherals
         // settled" ordering; PIO's later consumption of pushed words does
         // not touch DMA INTR/INTE/INTF.
-        self.settle_dma_irqs();
+        if off & gate::DMA == 0 {
+            self.settle_dma_irqs();
+        }
 
         // Arbitrate pending IRQs after peripherals settle.
         self.check_pending_irqs(0);
@@ -4004,7 +4050,7 @@ impl Rp2350System {
             self.periph.adc.step(self.current_tick);
         }
         // Resolve after PWM advances so counter edges reach the pad this tick.
-        if self.periph.pwm.has_any_enabled() {
+        if self.periph.pwm.has_any_enabled() && self.periph.sysctrl.clocks.off & gate::PWM == 0 {
             // This tail steps the instruction tick after current_tick increments.
             self.periph.pwm.end_lazy(self.current_tick.0 - 1);
             self.observe_pwm_b_pins();
@@ -4024,7 +4070,9 @@ impl Rp2350System {
     fn settle_peripheral_irqs(&mut self) {
         if self.periph.window_due <= self.current_tick.0 {
             self.settle_sio_interrupts();
-            if self.periph.sysctrl.rom.powman.due() <= self.current_tick.0 {
+            if self.periph.sysctrl.rom.powman.due() <= self.current_tick.0
+                && self.periph.sysctrl.clocks.off & gate::REF_POWMAN == 0
+            {
                 self.settle_power();
             }
             self.settle_usb();
@@ -4126,7 +4174,7 @@ impl Rp2350System {
         }
     }
 
-    #[inline(always)]
+    #[inline(never)]
     fn resolve_dirty_gpio(&mut self) {
         if self.periph.io_bank0.pads.history_dependent() {
             let previous = banks(
@@ -4878,6 +4926,7 @@ impl Rp2350System {
     /// In the multicore MVP, both NVIC0 and NVIC1 see the same TIMER
     /// lines — this matches RP2350 hardware (peripheral IRQs are wired to
     /// both cores; firmware enables ISER on the core that should service).
+    #[inline(always)]
     fn settle_timer_irqs(&mut self) {
         // Profile: every settle pass counts, even if neither timer has
         // armed alarms — the settle phase is the "did any timer route an
@@ -4885,7 +4934,9 @@ impl Rp2350System {
         // baseline (one settle bump per step_one).
         self.profile.inc_timer_settles();
         let core1_running = self.core1_running;
-        if self.periph.timer0.has_irq_enabled() {
+        if self.periph.timer0.has_irq_enabled()
+            && self.periph.sysctrl.clocks.off & gate::TIMER0 == 0
+        {
             let ints = self.periph.timer0.read(self.current_tick, 0x48);
             self.irq_lines[0] |= (ints & 0xF) as u64;
             self.irq_lines[1] |= (ints & 0xF) as u64;
@@ -4900,7 +4951,9 @@ impl Rp2350System {
                 }
             }
         }
-        if self.periph.timer1.has_irq_enabled() {
+        if self.periph.timer1.has_irq_enabled()
+            && self.periph.sysctrl.clocks.off & gate::TIMER1 == 0
+        {
             let ints = self.periph.timer1.read(self.current_tick, 0x48);
             self.irq_lines[0] |= ((ints & 0xF) as u64) << 4;
             self.irq_lines[1] |= ((ints & 0xF) as u64) << 4;
@@ -4919,6 +4972,7 @@ impl Rp2350System {
     }
 
     /// RP2350 UARTINTR is PL011 MIS on IRQ 33/34, wired to both cores.
+    #[inline(always)]
     fn settle_uart_irqs(&mut self) {
         // With both masks clear, neither PL011 can drive a line. Direct IMSC
         // writes remain visible; the idle cost is two mask reads and a branch.
@@ -4977,6 +5031,11 @@ impl Rp2350System {
     }
 
     fn pend_level_irq(&mut self, irq: u8) {
+        if self.periph.sysctrl.clocks.off != 0
+            && self.periph.sysctrl.clocks.off & gate::irq_endpoint(irq) != 0
+        {
+            return;
+        }
         self.irq_lines[0] |= 1u64 << irq;
         self.irq_lines[1] |= 1u64 << irq;
         if !self.nvic0.is_active(irq) {
@@ -5006,6 +5065,7 @@ impl Rp2350System {
         }
     }
 
+    #[inline(always)]
     fn settle_sio_fifo_irqs(&mut self) {
         // Only a level transition relative to pending needs an NVIC update.
         #[inline(always)]
@@ -5143,6 +5203,7 @@ impl Rp2350System {
     ///
     /// `has_irq_enabled()` short-circuits the common case (no DMA interrupt
     /// armed) so this stays near-zero-cost on the `step_one` hot path.
+    #[inline(always)]
     fn settle_dma_irqs(&mut self) {
         if !self.dma.has_irq_enabled() {
             return;
@@ -5515,6 +5576,10 @@ impl Rp2350System {
         let mut short_streak = 0u32;
         while self.current_tick < limit && !self.halted {
             if self.is_dormant() && self.wait_dormant(limit) {
+                continue;
+            }
+            if self.periph.sysctrl.clocks.dispatch.configured {
+                self.gated_step::<true>(limit);
                 continue;
             }
             if self.current_tick.0 >= retry_at {
@@ -6608,6 +6673,17 @@ impl Rp2350System {
 
     #[inline(always)]
     fn quiet_window<const ARM: bool>(&mut self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
+        self.window_with::<ARM, false>(limit)
+    }
+    fn window_with<const ARM: bool, const GATED: bool>(
+        &mut self,
+        limit: Tick,
+    ) -> Option<(Tick, bool, bool, bool)> {
+        let off = if GATED {
+            self.periph.sysctrl.clocks.off
+        } else {
+            0
+        };
         let spi_wired = self.periph.spi_bus.has_components();
         if spi_wired
             && self
@@ -6644,7 +6720,7 @@ impl Rp2350System {
             self.gpio_dirty
                 || self.irq_lines[0] != 0
                 || (core1 && self.irq_lines[1] != 0)
-                || self.periph.hstx.is_active()
+                || (self.periph.hstx.is_active() && off & gate::HSTX == 0)
         } else if matches!(self.boot_mode, bootrom::BootMode::RomFlash(_)) {
             self.rom_flash_window_busy(core1)
         } else {
@@ -6663,19 +6739,33 @@ impl Rp2350System {
                         || nvic_busy(&self.nvic1)
                         || self.scs1.any_system_exception_pending()
                         || self.periph.sio.fifo.has_rx(1)))
-                || self.periph.hstx.is_active()
+                || (self.periph.hstx.is_active() && off & gate::HSTX == 0)
         };
         if busy {
             return None;
         }
         let now = self.current_tick.0;
-        if self.periph.sysctrl.usb.irq {
+        if self.periph.sysctrl.usb.irq && off & gate::USB == 0 {
             return None;
         }
-        let mut due = limit
-            .0
-            .min(self.periph.window_due)
-            .min(self.periph.i2c_bus.due());
+        let mut due = if GATED {
+            let p = &self.periph;
+            let power = if off & gate::REF_POWMAN == 0 {
+                p.sysctrl.rom.powman.due()
+            } else {
+                u64::MAX
+            };
+            limit
+                .0
+                .min(power)
+                .min(p.sio.interrupts.due())
+                .min(p.running_serial_due(off))
+        } else {
+            limit
+                .0
+                .min(self.periph.window_due)
+                .min(self.periph.i2c_bus.due())
+        };
         if self.periph.apb_active {
             // An APB write can leave the pads stale until the first full
             // settle. Lazy windows assume PIO can sample them before any edge.
@@ -6685,10 +6775,13 @@ impl Rp2350System {
             {
                 return None;
             }
-            if self.periph.pwm.has_enabled_b_pin_divmode() || self.periph.apb_irq_asserted() {
+            if !GATED
+                && (self.periph.pwm.has_enabled_b_pin_divmode() || self.periph.apb_irq_asserted())
+            {
                 return None;
             }
             if self.periph.pwm.has_any_enabled()
+                && off & gate::PWM == 0
                 && let Some(steps) = self.periph.pwm.next_event_with_dma(
                     self.dma.pwm_mask(),
                     self.periph.io_bank0.func_mask(FUNCSEL_PWM),
@@ -6696,12 +6789,20 @@ impl Rp2350System {
             {
                 due = due.min(now.saturating_add(steps));
             }
-            if let Some(adc_due) = self.periph.adc.next_due() {
+            if let Some(adc_due) = self.periph.adc.next_due()
+                && off & gate::ADC == 0
+            {
                 due = due.min(adc_due.0);
             }
         }
         due = due.min(self.periph.sysctrl.watchdog.watchdog_deadline());
-        for timer in [&mut self.periph.timer0, &mut self.periph.timer1] {
+        for (timer, mask) in [
+            (&mut self.periph.timer0, gate::TIMER0),
+            (&mut self.periph.timer1, gate::TIMER1),
+        ] {
+            if off & (gate::REF_TICKS | mask) != 0 {
+                continue;
+            }
             if timer.has_irq_enabled() && timer.read(self.current_tick, 0x48) != 0 {
                 return None;
             }
@@ -6720,20 +6821,30 @@ impl Rp2350System {
         if inline_dma && !self.periph.sysctrl.rom.accessctrl.dma_local_allowed() {
             return None;
         }
-        let next_pio = pio_next_due(&self.periph);
-        let mut inline_pio = inline_dma || next_pio != u64::MAX;
+        let next_pio = if GATED {
+            gate::next_pio(&self.periph, off)
+        } else {
+            pio_next_due(&self.periph)
+        };
+        if GATED {
+            due = due.min(next_pio);
+        }
+        let mut inline_pio = inline_dma || (!GATED && next_pio != u64::MAX);
         // Every window, including sleeping and dual-core runs, ends before
         // a routed PIO step. DMA can still escape on a FIFO access.
         if self.periph.pio_irq_enabled() {
-            if self.periph.pio_irq_lines() != 0 {
+            if !GATED && self.periph.pio_irq_lines() != 0 {
                 return None;
             }
             due = due.min(next_pio);
             inline_pio = inline_dma;
         }
-        due = due
-            .min(self.periph.uart0.next_wire_due())
-            .min(self.periph.uart1.next_wire_due());
+        if off & gate::UART0 == 0 {
+            due = due.min(self.periph.uart0.next_wire_due());
+        }
+        if off & gate::UART1 == 0 {
+            due = due.min(self.periph.uart1.next_wire_due());
+        }
         due = due.min(self.scs0.systick.next_fire());
         if core1 {
             due = due.min(self.scs1.systick.next_fire());
@@ -7516,6 +7627,9 @@ impl<'a, L> SystemBus<'a, L> {
     {
         let local = self.local.core_mut(ctx);
         if let Some(index) = Self::direct_pio_index(address) {
+            if self.periph.sysctrl.clocks.off & (gate::PIO0 << index) != 0 {
+                return None;
+            }
             let offset = address & 0xFFF;
             let pio = match index {
                 0 => &mut self.periph.pio0,
@@ -7586,6 +7700,7 @@ impl<'a, L> SystemBus<'a, L> {
                     Some(0)
                 }
             }
+            _ if self.periph.sysctrl.clocks.blocked(address) => None,
             region @ (MmioRegion::Spi { .. }
             | MmioRegion::I2c { .. }
             | MmioRegion::Adc { .. }
@@ -7731,6 +7846,7 @@ impl<'a, L> SystemBus<'a, L> {
                 }
                 true
             }
+            _ if self.periph.sysctrl.clocks.blocked(address) => false,
             region @ (MmioRegion::Spi { .. }
             | MmioRegion::I2c { .. }
             | MmioRegion::Adc { .. }
@@ -8100,6 +8216,9 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if self.periph.sysctrl.clocks.blocked(address) {
+            return Err(BusError::AccessViolation { address });
+        }
         if address & !0x3fff == 0x40100000 {
             let local = self.local.core(ctx);
             let rom = &self.periph.sysctrl.rom;
@@ -8133,8 +8252,9 @@ impl<'a, L> SystemBus<'a, L> {
     // Lenient MMIO may retry an unmapped access. A rejected USB access
     // has already reached a real slave and must fault in either policy.
     #[cold]
-    fn rejected_access(address: u32) -> BusError {
-        if address & !0x3fff == 0x40100000
+    fn rejected_access(&self, address: u32) -> BusError {
+        if self.periph.sysctrl.clocks.blocked(address)
+            || address & !0x3fff == 0x40100000
             || sysctrl::usb_address(address)
             || matches!(decode_mmio(address), MmioRegion::Dma { .. })
         {
@@ -8159,7 +8279,7 @@ impl<'a, L> SystemBus<'a, L> {
             let byte_idx = address & 3;
             return Ok((word >> (byte_idx * 8)) as u8);
         }
-        Err(Self::rejected_access(address))
+        Err(self.rejected_access(address))
     }
 
     #[inline(never)]
@@ -8167,6 +8287,9 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if self.periph.sysctrl.clocks.blocked(address) {
+            return Err(BusError::AccessViolation { address });
+        }
         if address == 0x400f_8004 {
             self.periph
                 .sysctrl
@@ -8211,7 +8334,7 @@ impl<'a, L> SystemBus<'a, L> {
                 return Ok(());
             }
         }
-        Err(Self::rejected_access(address))
+        Err(self.rejected_access(address))
     }
 
     #[inline(never)]
@@ -8241,7 +8364,7 @@ impl<'a, L> SystemBus<'a, L> {
             let hw_idx = (address >> 1) & 1;
             return Ok((word >> (hw_idx * 16)) as u16);
         }
-        Err(Self::rejected_access(address))
+        Err(self.rejected_access(address))
     }
 
     #[inline(never)]
@@ -8249,6 +8372,9 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        if self.periph.sysctrl.clocks.blocked(address) {
+            return Err(BusError::AccessViolation { address });
+        }
         if address == 0x400f_8004 {
             self.periph
                 .sysctrl
@@ -8297,7 +8423,7 @@ impl<'a, L> SystemBus<'a, L> {
                 return Ok(());
             }
         }
-        Err(Self::rejected_access(address))
+        Err(self.rejected_access(address))
     }
 
     #[inline(never)]
@@ -8312,7 +8438,9 @@ impl<'a, L> SystemBus<'a, L> {
                     width: AccessWidth::Word,
                 });
             }
-            if let Some(bytes) = self.read_xip_alias::<4>(address) {
+            if address >> 28 == 1
+                && let Some(bytes) = self.read_xip_alias::<4>(address)
+            {
                 return Ok(u32::from_le_bytes(bytes));
             }
         }
@@ -8322,7 +8450,7 @@ impl<'a, L> SystemBus<'a, L> {
             Err(_) => {}
         }
         self.route_read32(ctx, address)
-            .ok_or_else(|| Self::rejected_access(address))
+            .ok_or_else(|| self.rejected_access(address))
     }
 
     #[inline(never)]
@@ -8330,7 +8458,9 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
-        if let Some(qmi) = self.periph.qmi.as_mut() {
+        if address >> 28 == 1
+            && let Some(qmi) = self.periph.qmi.as_mut()
+        {
             if qmi.write_cache_ram(address, value.to_le_bytes()) {
                 return Ok(());
             }
@@ -8350,7 +8480,7 @@ impl<'a, L> SystemBus<'a, L> {
         if self.route_write32(ctx, address, value) {
             return Ok(());
         }
-        Err(Self::rejected_access(address))
+        Err(self.rejected_access(address))
     }
 
     #[inline(never)]

@@ -515,3 +515,95 @@ fn sleep_gates_preserve_alarm_across_random_windows() {
     assert_eq!(s.periph.sysctrl.clocks.read(0xc0, 4000), 0x7fff_ffff);
     assert_eq!(s.periph.timer1.read(s.current_tick(), 0x3c), 1);
 }
+
+// RP2350 §§8.1.3.5, 8.7. The reference generator runs with its APB interface off.
+#[test]
+fn timer_wakes_with_pico_extras_mask() {
+    use mimop_rp_common::write_kind::WriteKind;
+    let mut s = machine(0, &[0xbf30, 0xe7fe]);
+    s.nvic0.write_reg(0x100, 1);
+    s.periph.timer0.write(Tick(0), 0x40, 1);
+    s.periph.timer0.write(Tick(0), 0x10, 10);
+    s.periph.sysctrl.clocks.write(0xb4, 0, WriteKind::Normal, 0);
+    s.periph
+        .sysctrl
+        .clocks
+        .write(0xb8, 0xa0000, WriteKind::Normal, 0);
+    s.run_until(Tick(1499));
+    assert!(s.is_wfi_sleeping(0));
+    assert!(s.asleep_skipped_ticks() > 0);
+    assert!(s.step_one());
+    assert!(!s.is_wfi_sleeping(0));
+}
+
+// RP2350 §6.5.2 and table 371. Neither a light sleeper nor a pending DMA request releases the fabric.
+#[test]
+fn clock_request_blocks_sleep() {
+    use mimop_rp_common::write_kind::WriteKind;
+    for light in [true, false] {
+        let mut s = machine(0, &[0xbf30, 0xe7fe]);
+        s.periph.sysctrl.clocks.write(0xb4, 0, WriteKind::Normal, 0);
+        if light {
+            s.scs1.eppb_write(8, 1);
+        } else {
+            s.dma.write_reg(8, 1, WriteKind::Normal);
+            s.dma.write_reg(12, 1 | (53 << 17), WriteKind::Normal);
+        }
+        s.run_until(Tick(32));
+        assert_eq!(s.periph.sysctrl.clocks.read(0xbc, 32), u32::MAX);
+    }
+}
+
+// RP2350 §§6.5.1–2. A forced TIMER1 line stays local to its stopped block.
+#[test]
+fn stopped_force_does_not_wake() {
+    use mimop_rp_common::write_kind::WriteKind;
+    let mut s = machine(0, &[0xbf30, 0xe7fe]);
+    s.nvic0.write_reg(0x100, 1 << 4);
+    s.periph
+        .sysctrl
+        .clocks
+        .write(0xb8, 1 << 20, WriteKind::Clr, 0);
+    s.periph.timer1.write(Tick(0), 0x40, 1);
+    s.periph.timer1.write(Tick(0), 0x44, 1);
+    s.run_until(Tick(1000));
+    assert!(s.is_wfi_sleeping(0));
+    s.periph
+        .sysctrl
+        .clocks
+        .write(0xb8, 1 << 20, WriteKind::Set, 1000);
+    assert!(s.step_one());
+    assert!(!s.is_wfi_sleeping(0));
+}
+
+// RP2350 §6.5.2 uses UART0 as the sole wake source. A parked ROM core requires no launch.
+#[test]
+fn uart_wake_requires_both_endpoints() {
+    use mimop_rp_common::write_kind::WriteKind;
+    for enabled in [1 << 22, 1 << 23, 3 << 22] {
+        let mut s = Rp2350System::new();
+        s.bus
+            .sram_mut()
+            .load(0x2000_0000, &[0x30, 0xbf, 0xfe, 0xe7]);
+        cpu(&mut s, 0).reg.set_pc(0x2000_0000);
+        cpu(&mut s, 0).reg.primask = true;
+        s.nvic0.write_reg(0x104, 2);
+        s.periph.uart0.write(0x24, 1);
+        s.periph.uart0.write(0x2c, 0x60);
+        s.periph.uart0.write(0x30, 0x201);
+        s.periph.uart0.write(0x38, 1 << 4);
+        s.periph.sysctrl.clocks.write(0xb4, 0, WriteKind::Normal, 0);
+        s.periph
+            .sysctrl
+            .clocks
+            .write(0xb8, enabled, WriteKind::Normal, 0);
+        s.set_uart_rx_baud_override(0, Some(1_000_000));
+        s.run_until(Tick(100));
+        assert!(s.is_wfi_sleeping(0));
+        assert_eq!(s.periph.sysctrl.clocks.read(0xc0, 100), enabled);
+        s.push_uart_rx_paced(0, b'X');
+        s.run_until(Tick(3000));
+        assert_eq!(s.is_wfi_sleeping(0), enabled != 3 << 22);
+        assert!(s.asleep_skipped_ticks() > 0);
+    }
+}

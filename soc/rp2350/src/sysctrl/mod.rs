@@ -283,7 +283,7 @@ pub fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
         syscfg::BASE => s.syscfg.read(off),
         watchdog::BASE => s.watchdog.read(off, now),
         psm::BASE => s.psm.read(off),
-        USB_REGS => s.usb.clone().read(addr, periph.active_tick(now)),
+        USB_REGS => s.usb.clone().read(addr, now),
         USB_DPRAM => s.usb.word(addr)?,
         clocks::BASE => s.clocks.read(off, now),
         resets::BASE => s.resets.read(off),
@@ -325,7 +325,7 @@ pub fn read_mut(periph: &mut Peripherals, addr: u32, now: u64) -> Option<u32> {
         return Some(periph.sysctrl.rom.read(addr));
     }
     if addr & !0xfff == USB_REGS {
-        let value = periph.sysctrl.usb.read(addr, periph.active_tick(now));
+        let value = periph.sysctrl.usb.read(addr, now);
         periph.schedule_usb(now);
         return Some(value);
     }
@@ -488,6 +488,21 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
                 return false;
             }
             s.clocks.write(off, value, kind, now);
+            if (0xac..=0xb8).contains(&off) {
+                let shift = if matches!(off, 0xac | 0xb4) { 0 } else { 32 };
+                let mask = match off {
+                    0xac => !0x41,
+                    0xb4 => u32::MAX,
+                    _ => 0x7fff_ffff,
+                };
+                if !s.clocks.read(off, now)
+                    & mask
+                    & !((crate::system::gate::MODELLED >> shift) as u32)
+                    != 0
+                {
+                    s.leniency.record(crate::leniency::Leniency::ClockGate);
+                }
+            }
             if let Some(hz) = fc0_hz {
                 s.clocks.start_fc0(hz, now);
             }

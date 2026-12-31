@@ -1,0 +1,309 @@
+//! RP2350 §§6.5.1–2 and 8.1.3.5. The high word starts at SPI0.
+use super::*;
+pub const ADC: u64 = 3 << 2;
+pub const DMA: u64 = 1 << 7;
+pub const HSTX: u64 = 3 << 9;
+pub const I2C0: u64 = 1 << 11;
+pub const I2C1: u64 = 1 << 12;
+pub const PIO0: u64 = 1 << 18;
+pub const PIO1: u64 = 1 << 19;
+pub const PIO2: u64 = 1 << 20;
+pub const POWMAN: u64 = 3 << 23;
+pub const PWM: u64 = 1 << 25;
+pub const SHA: u64 = 1 << 30;
+pub const SPI0: u64 = 3 << 32;
+pub const SPI1: u64 = 3 << 34;
+pub const REF_TICKS: u64 = 1 << 49;
+pub const REF_POWMAN: u64 = 1 << 23;
+pub const TICKS: u64 = 3 << 49;
+pub const TIMER0: u64 = 1 << 51;
+pub const TIMER1: u64 = 1 << 52;
+pub const TRNG: u64 = 1 << 53;
+pub const UART0: u64 = 3 << 54;
+pub const UART1: u64 = 3 << 56;
+pub const USB: u64 = 3 << 58;
+pub const SERIAL: mimop_rp_common::clock_gates::SerialGates =
+    mimop_rp_common::clock_gates::SerialGates {
+        spi: [SPI0, SPI1],
+        i2c: [I2C0, I2C1],
+        usb: USB,
+    };
+pub const MODELLED: u64 = ADC
+    | DMA
+    | HSTX
+    | I2C0
+    | I2C1
+    | PIO0
+    | PIO1
+    | PIO2
+    | POWMAN
+    | PWM
+    | SHA
+    | SPI0
+    | SPI1
+    | TICKS
+    | TIMER0
+    | TIMER1
+    | TRNG
+    | UART0
+    | UART1
+    | USB;
+pub fn endpoint(address: u32) -> u64 {
+    match address & !0x3fff {
+        0x40070000 => UART0,
+        0x40078000 => UART1,
+        0x40080000 => SPI0,
+        0x40088000 => SPI1,
+        0x40090000 => I2C0,
+        0x40098000 => I2C1,
+        0x400a0000 => ADC,
+        0x400a8000 => PWM,
+        0x400b0000 => TIMER0,
+        0x400b8000 => TIMER1,
+        0x400c_0000 | 0x5060_0000 => HSTX,
+        0x400f_0000 => TRNG,
+        0x400f_8000 => SHA,
+        0x4010_0000 => POWMAN,
+        0x4010_8000 => TICKS,
+        0x5000_0000 => DMA,
+        0x5010_0000 | 0x5011_0000 => USB,
+        0x5020_0000 => PIO0,
+        0x5030_0000 => PIO1,
+        0x5040_0000 => PIO2,
+        _ => 0,
+    }
+}
+impl Peripherals {
+    fn defer_gates(&mut self, ticks: u64) {
+        let off = self.sysctrl.clocks.off;
+        gate::SERIAL.defer(
+            off,
+            ticks,
+            self.sysctrl.xosc.stable_at(),
+            [&mut self.spi0, &mut self.spi1],
+            &mut self.spi_bus,
+            &mut self.i2c_bus,
+            &mut self.sysctrl.usb,
+        );
+        if off & ADC != 0 {
+            self.adc.defer(ticks);
+        }
+        if off & PIO0 != 0 {
+            self.pio0.defer(ticks);
+        }
+        if off & PIO1 != 0 {
+            self.pio1.defer(ticks);
+        }
+        if off & PIO2 != 0 {
+            self.pio2.defer(ticks);
+        }
+        if off & UART0 != 0 {
+            self.uart0.defer(ticks);
+        }
+        if off & UART1 != 0 {
+            self.uart1.defer(ticks);
+        }
+        if off & (TIMER0 | REF_TICKS) != 0 {
+            self.timer0.stopped += ticks;
+        }
+        if off & (TIMER1 | REF_TICKS) != 0 {
+            self.timer1.stopped += ticks;
+        }
+        if off & REF_TICKS != 0 {
+            self.sysctrl.ticks.defer(ticks);
+            self.sysctrl.watchdog.defer(ticks);
+        }
+        if off & SHA != 0 {
+            self.sysctrl.rom.sha.defer(ticks);
+        }
+        if off & REF_POWMAN != 0 {
+            self.sysctrl.rom.powman.defer(ticks);
+        }
+        if off & (POWMAN | USB) != 0 {
+            self.refresh_irq_poll();
+        }
+    }
+}
+impl Rp2350System {
+    fn requests_sleep(&self, id: usize) -> bool {
+        if !self.is_asleep(id) {
+            return false;
+        }
+        match if id == 0 { &self.core0 } else { &self.core1 } {
+            CpuCore::Arm(_) => {
+                let scs = if id == 0 { &self.scs0 } else { &self.scs1 };
+                scs.eppb_read(8) & 1 == 0 || scs.scr() & 4 != 0
+            }
+            CpuCore::RiscV(h) => self.wfi_sleeping[id] || h.sleep_state().deepsleep,
+        }
+    }
+    pub(super) fn select_gates(&mut self) {
+        let sleep = self.requests_sleep(0)
+            && (!self.core1_running || self.requests_sleep(1))
+            && !self.dma.has_active_channels();
+        self.periph.sysctrl.clocks.select(sleep);
+    }
+    pub(super) fn defer_gates(&mut self, n: u64) {
+        self.periph.defer_gates(n);
+        if self.periph.sysctrl.clocks.off & REF_TICKS != 0 {
+            self.scs0.systick.defer_reference(n);
+            self.scs1.systick.defer_reference(n);
+            self.periph.sio.interrupts.defer_reference(n);
+            self.periph.refresh_irq_poll();
+        }
+    }
+}
+
+pub(super) fn irq_endpoint(irq: u8) -> u64 {
+    match irq {
+        8 | 9 => PWM,
+        14 => USB,
+        15..=20 => PIO0 << ((irq - 15) / 2),
+        31 => SPI0,
+        32 => SPI1,
+        33 => UART0,
+        34 => UART1,
+        35 => ADC,
+        36 => I2C0,
+        37 => I2C1,
+        44 | 45 => REF_POWMAN,
+        _ => 0,
+    }
+}
+pub(super) fn next_pio(p: &Peripherals, off: u64) -> u64 {
+    [&p.pio0, &p.pio1, &p.pio2]
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| off & (PIO0 << i) == 0)
+        .map(|(_, pio)| pio.next_due_or_max())
+        .min()
+        .unwrap_or(u64::MAX)
+}
+
+impl Rp2350System {
+    // Settle host changes and the sleep transition before trusting cached deadlines.
+    pub(super) fn gated_step<const ARM: bool>(&mut self, limit: Tick) {
+        if !self.step_one()
+            || self.current_tick >= limit
+            || !self.periph.sysctrl.clocks.asleep
+            || self.is_dormant()
+        {
+            return;
+        }
+        let p = &self.periph;
+        if p.pwm.has_any_enabled() && p.sysctrl.clocks.off & PWM == 0 {
+            return;
+        }
+        if let Some((end, false, false, _)) = self.window_with::<ARM, true>(limit) {
+            self.defer_gates(end.0 - self.current_tick.0);
+            self.skip_sleep(end, self.core1_running);
+            if !ARM {
+                self.periph.sio.interrupts.advance(end.0);
+            }
+        }
+    }
+}
+
+pub(super) fn dreq_endpoint(n: u8) -> u64 {
+    match n {
+        0..=23 => PIO0 << (n / 8),
+        24 | 25 => SPI0,
+        26 | 27 => SPI1,
+        28 | 29 => UART0,
+        30 | 31 => UART1,
+        32..=43 => PWM,
+        44 | 45 => I2C0,
+        46 | 47 => I2C1,
+        48 => ADC,
+        52 => HSTX,
+        54 => SHA,
+        _ => 0,
+    }
+}
+
+// Select the tick tail when firmware programs CLOCKS. The all-on step loop
+// retains a single call and never loads or tests a gate mask.
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(from = "bool", into = "bool")]
+pub(crate) struct Dispatch {
+    pub(crate) configured: bool,
+    pub(crate) settle: fn(&mut Rp2350System),
+}
+impl From<bool> for Dispatch {
+    fn from(configured: bool) -> Self {
+        Self {
+            configured,
+            settle: if configured {
+                Rp2350System::settle_gated
+            } else {
+                Rp2350System::settle_with::<false>
+            },
+        }
+    }
+}
+impl From<Dispatch> for bool {
+    fn from(dispatch: Dispatch) -> bool {
+        dispatch.configured
+    }
+}
+impl PartialEq for Dispatch {
+    fn eq(&self, other: &Self) -> bool {
+        self.configured == other.configured
+    }
+}
+impl Eq for Dispatch {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // RP2350 §§6.5.1 and 8.1.3.5. Neither an atomic alias nor a subword DMA beat can bypass a stopped endpoint.
+    #[test]
+    fn disabled_endpoints_reject_dma_access() {
+        let mut s = Rp2350System::new();
+        for (addr, mask) in [
+            (0x4007_0000, UART0),
+            (0x4007_8000, UART1),
+            (0x4008_0000, SPI0),
+            (0x4008_8000, SPI1),
+            (0x4009_0000, I2C0),
+            (0x4009_8000, I2C1),
+            (0x400a_0000, ADC),
+            (0x400a_8000, PWM),
+            (0x400b_0000, TIMER0),
+            (0x400b_8000, TIMER1),
+            (0x400c_0000, HSTX),
+            (0x5060_0000, HSTX),
+            (0x400f_0000, TRNG),
+            (0x400f_8000, SHA),
+            (0x4010_0000, POWMAN),
+            (0x4010_8000, TICKS),
+            (0x5000_0000, DMA),
+            (0x5010_0000, USB),
+            (0x5011_0000, USB),
+            (0x5020_0000, PIO0),
+            (0x5030_0000, PIO1),
+            (0x5040_0000, PIO2),
+        ] {
+            let mut bits = mask;
+            while bits != 0 {
+                let bit = bits.trailing_zeros();
+                let off = 0xac + 4 * (bit / 32);
+                s.periph
+                    .sysctrl
+                    .clocks
+                    .write(off, 1 << (bit % 32), WriteKind::Clr, 0);
+                assert!(s.periph.sysctrl.clocks.blocked(addr));
+                let mut port = s.make_dma_bus();
+                assert!(port.read32(addr).is_none());
+                assert!(!port.write8(addr, 1));
+                assert!(!port.write32(addr + 0x2000, 1));
+                s.periph
+                    .sysctrl
+                    .clocks
+                    .write(off, 1 << (bit % 32), WriteKind::Xor, 0);
+                assert!(!s.periph.sysctrl.clocks.blocked(addr));
+                bits &= bits - 1;
+            }
+        }
+    }
+}

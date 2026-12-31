@@ -126,6 +126,7 @@ impl Rp2350System {
         (h, bus)
     }
 
+    #[inline(never)]
     fn run_single_hart(&mut self, end: Tick) {
         let budget = end.0 - self.current_tick.0;
         let mut effects = BusEffects::default();
@@ -270,6 +271,10 @@ impl Rp2350System {
     pub(super) fn run_hazard3(&mut self, limit: Tick) {
         while self.current_tick < limit && !self.halted {
             if self.is_dormant() && self.wait_dormant(limit) {
+                continue;
+            }
+            if self.periph.sysctrl.clocks.dispatch.configured {
+                self.gated_step::<false>(limit);
                 continue;
             }
             // Sample host changes and reset edges before trusting deadlines.

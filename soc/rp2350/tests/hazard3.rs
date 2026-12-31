@@ -960,3 +960,74 @@ fn reference_timer_phase_survives_restore() {
         assert_eq!(sys.periph.sio_debug_read(1, 0x1b0), 1);
     }
 }
+
+// RP2350 §§3.8.6.3.1, 6.5.2 and MSLEEP table 433. Only deep h3.block drops the clock request.
+#[test]
+fn sleep_masks_distinguish_pipeline_stall() {
+    for (instruction, msleep, gated) in [
+        ("wfi", 0, true),
+        ("slt zero,zero,zero", 1, false),
+        ("slt zero,zero,zero", 5, true),
+    ] {
+        let Some(mut s) = load(
+            FLASH,
+            &format!(
+                "li t0,{msleep}\ncsrw 0xbf0,t0\nli t0,0x40010000\nsw zero,180(t0)\n{instruction}\nj ."
+            ),
+        ) else {
+            return;
+        };
+        s.run_until(Tick(300));
+        assert_eq!(
+            s.periph.sysctrl.clocks.read(0xbc, 300),
+            if gated { 0 } else { u32::MAX },
+            "{:?}",
+            s.halt_reason()
+        );
+    }
+}
+
+// RP2350 §§6.5.2 and 8.1.3.5. Only REF_TICKS and TIMER0 run between WFI and the alarm.
+#[test]
+fn gated_wfi_matches_steps_across_restore() {
+    let Some(mut reference) = load(
+        FLASH,
+        "li t0,0x40010000
+sw zero,180(t0)
+li t1,0xa0000
+sw t1,184(t0)
+li t0,0x10000
+csrw 0xbe0,t0
+li t0,2048
+csrw mie,t0
+li t0,0x400b0000
+li t1,1
+sw t1,64(t0)
+li t1,20
+sw t1,16(t0)
+wfi
+li a0,42
+j .",
+    ) else {
+        return;
+    };
+    reference.run_until(Tick(100));
+    assert!(reference.is_wfi_sleeping(0));
+    let mut fast = Rp2350System::new();
+    fast.restore_state(&reference.save_state().unwrap())
+        .unwrap();
+    let mut seed = 17_u32;
+    while reference.current_tick.0 < 3100 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let end = Tick(reference.current_tick.0 + 1 + u64::from(seed % 571));
+        while reference.current_tick < end {
+            assert!(reference.step_one());
+        }
+        fast.run_until(end);
+        assert!(
+            reference.save_state().unwrap() == fast.save_state().unwrap(),
+            "at {end:?}"
+        );
+    }
+    reg(&fast, "a0", 42);
+}

@@ -110,6 +110,7 @@ pub struct Scs {
     /// EPPB NMI_MASK0 / NMI_MASK1 (0xE008_0000 / 0xE008_0004): IRQs routed
     /// to this core's NMI input. Core-local like the rest of the SCS.
     nmi_mask: [u32; 2],
+    sleepctrl: u32,
     /// Latched SYSRESETREQ for the system layer's core-local reset path.
     pub sysresetreq: bool,
 }
@@ -360,6 +361,7 @@ impl Default for Scs {
             pend_edge: false,
             systick: crate::systick::SysTick::new(),
             nmi_mask: [0; 2],
+            sleepctrl: 2,
             sysresetreq: false,
         }
     }
@@ -676,11 +678,12 @@ impl Scs {
     }
 
     /// Read an EPPB register at `offset` (relative to 0xE008_0000).
-    /// NMI_MASK0/1 are implemented; SLEEPCTRL and the rest read 0.
+    /// WIC acknowledgement follows the request without synchronizer latency.
     pub fn eppb_read(&self, offset: u32) -> u32 {
         match offset {
             0x0 => self.nmi_mask[0],
             0x4 => self.nmi_mask[1],
+            0x8 => self.sleepctrl,
             _ => 0,
         }
     }
@@ -690,6 +693,7 @@ impl Scs {
         match offset {
             0x0 => self.nmi_mask[0] = value,
             0x4 => self.nmi_mask[1] = value & 0x000F_FFFF,
+            0x8 => self.sleepctrl = value & 3 | (value & 2) << 1,
             _ => {}
         }
     }
@@ -1327,7 +1331,8 @@ mod tests {
         assert_eq!(scs.eppb_read(0x0), 0xFFFF_FFFF);
         assert_eq!(scs.eppb_read(0x4), 0x000F_FFFF, "IRQ 32-51 only");
         assert_eq!(scs.nmi_mask(1), 0x000F_FFFF);
-        scs.eppb_write(0x8, 0x1234); // SLEEPCTRL: not modelled
+        assert_eq!(scs.eppb_read(8), 2);
+        scs.eppb_write(0x8, 0x1234);
         assert_eq!(scs.eppb_read(0x8), 0);
     }
 

@@ -4,7 +4,7 @@ mod state;
 pub trait Wiring: Sized {
     const ID: &'static str;
     const STATE_ID: &'static str = Self::ID;
-    const SCHEMA_VERSION: u32 = 23;
+    const SCHEMA_VERSION: u32 = crate::state::RP2350_STATE_SCHEMA_VERSION;
     const LED: u8 = 25;
     const PIXEL: Option<(u8, u8)> = None;
     fn connect(_board: &mut Board<Self>) {}

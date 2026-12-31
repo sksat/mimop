@@ -19,6 +19,7 @@ pub enum Leniency {
     XipCacheUnmodelled,
     DeterministicTrng,
     DeepSleepAsSleep,
+    ClockGate,
 }
 
 impl Leniency {
@@ -51,8 +52,9 @@ impl Leniency {
             Self::SauAccessEnforcement => "SAU attribution is not enforced on memory accesses",
             Self::XipCacheUnmodelled => "XIP reads bypass the hardware cache",
             Self::DeterministicTrng => "TRNG entropy words come from a deterministic generator",
+            Self::ClockGate => "Infrastructure clock gates are not modelled",
             Self::DeepSleepAsSleep => {
-                "SLEEPDEEP uses normal sleep. Clocks, SysTick and peripherals keep running with no wake-up latency, and SEVONPEND can still wake WFE"
+                "SLEEPDEEP uses normal sleep. SysTick keeps running with no wake-up latency, and SEVONPEND can still wake WFE"
             }
         }
     }
@@ -86,6 +88,7 @@ impl LeniencyBits {
             Leniency::XipCacheUnmodelled,
             Leniency::DeterministicTrng,
             Leniency::DeepSleepAsSleep,
+            Leniency::ClockGate,
         ]
         .into_iter()
         .filter(|item| self.has(*item))

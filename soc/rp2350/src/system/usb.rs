@@ -3,10 +3,6 @@ use super::{Peripherals, Rp2350System, sysctrl};
 use mimop::usb::{Status, UsbHost};
 
 impl Peripherals {
-    // USB and TIMER0 share the same pauses during oscillator DORMANT.
-    pub(crate) fn active_tick(&self, now: u64) -> u64 {
-        now.saturating_sub(self.timer0.stopped)
-    }
     pub(crate) fn schedule_usb(&mut self, now: u64) {
         let s = &mut self.sysctrl;
         let clock = s.usb.cable
@@ -14,13 +10,7 @@ impl Peripherals {
             && s.clocks
                 .frequency_hz(sysctrl::Clock::Usb, &s.pll_sys, &s.pll_usb, &s.xosc, now)
                 == Some(48_000_000);
-        let paused = self.timer0.stopped;
-        s.usb.schedule(
-            now.saturating_sub(paused),
-            clock,
-            s.xosc.stable_at().map(|t| t.saturating_sub(paused)),
-        );
-        s.usb.due = s.usb.due.saturating_add(paused);
+        s.usb.schedule(now, clock, s.xosc.stable_at());
         self.refresh_irq_poll();
     }
     pub(crate) fn refresh_irq_poll(&mut self) {
@@ -48,7 +38,7 @@ impl Rp2350System {
     pub(super) fn settle_usb(&mut self) {
         let now = self.current_tick.0;
         if self.periph.sysctrl.usb.due <= now {
-            self.periph.sysctrl.usb.step(self.periph.active_tick(now));
+            self.periph.sysctrl.usb.step(now);
             self.periph.schedule_usb(now);
         }
     }

@@ -138,6 +138,9 @@ pub const FC0_SLOW: u32 = 1 << 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
+    pub(crate) off: u64,
+    pub(crate) asleep: bool,
+    pub(crate) dispatch: crate::system::gate::Dispatch,
     #[serde(with = "mimop::state::array")]
     regs: [u32; 53],
     fc0_started_at: Option<u64>,
@@ -148,6 +151,9 @@ impl Default for Clocks {
     fn default() -> Self {
         Self {
             regs: RESET,
+            off: 0,
+            asleep: false,
+            dispatch: false.into(),
             fc0_started_at: None,
             fc0_result: 0,
             fc0_flags: 0,
@@ -163,7 +169,8 @@ impl Clocks {
             0x38 => 1 << (self.regs[12] & 3),
             0x44 => 1 << (self.regs[15] & 1),
             0x08 | 0x14 | 0x20 | 0x2c | 0x50 | 0x5c | 0x68 | 0x74 => 1,
-            0xbc | 0xc0 => 0, // ENABLED fanout is not modelled.
+            0xbc if !self.asleep => self.regs[43] | 0x41,
+            0xbc | 0xc0 => self.regs[((offset - if self.asleep { 8 } else { 16 }) / 4) as usize],
             0xa4 => match self.fc0_started_at {
                 None => 0,
                 Some(start) if now < start + self.fc0_duration() => FC0_RUNNING,
@@ -184,6 +191,10 @@ impl Clocks {
         }
         let i = (offset / 4) as usize;
         self.regs[i] = (self.regs[i] & !MASKS[i]) | (kind.apply(self.regs[i], value) & MASKS[i]);
+        if (0xac..=0xb8).contains(&offset) {
+            self.dispatch = (self.regs[43..47] != RESET[43..47]).into();
+            self.select(self.asleep && self.dispatch.configured);
+        }
         if offset == 0xa0 {
             self.fc0_started_at = (self.fc0_src() != 0).then_some(now);
             self.fc0_result = 0;
@@ -191,6 +202,14 @@ impl Clocks {
         }
     }
 
+    pub(crate) fn blocked(&self, address: u32) -> bool {
+        self.off != 0 && self.off & crate::system::gate::endpoint(address) != 0
+    }
+    pub(crate) fn select(&mut self, asleep: bool) {
+        self.asleep = asleep;
+        self.off = crate::system::gate::MODELLED
+            & !(u64::from(self.read(0xbc, 0)) | u64::from(self.read(0xc0, 0)) << 32);
+    }
     fn fc0_src(&self) -> u8 {
         (self.regs[40] & 0xff) as u8
     }
@@ -524,7 +543,11 @@ mod tests {
         for (i, &expected) in RESET.iter().enumerate() {
             // SELECTED is a live one-hot view of SRC; the header's reset
             // literal describes an earlier mux state than CTRL's reset SRC.
-            let expected = if i * 4 == 0x44 { 2 } else { expected };
+            let expected = match i * 4 {
+                0x44 => 2,
+                0xbc | 0xc0 => RESET[i - 4],
+                _ => expected,
+            };
             assert_eq!(
                 c.read((i * 4) as u32, 0),
                 expected,
