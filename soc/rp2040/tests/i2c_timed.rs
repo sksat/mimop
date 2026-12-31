@@ -9,3 +9,6 @@ fn spinning() -> System {
     s
 }
 include!("support/i2c_timed.rs");
+fn master(s: &mut System) -> &mut mimop_rp_common::dw_apb_i2c::I2c {
+    &mut s.periph.i2c0
+}

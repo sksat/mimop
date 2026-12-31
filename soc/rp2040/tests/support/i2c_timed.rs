@@ -109,10 +109,12 @@ fn restored_contention_matches_random_step_windows() {
                 },
             )
             .unwrap();
-        p.i2c0.write(0x6c, 1);
-        p.i2c0.write(0x10, 2);
-        p.i2c0.write(0x10, 512 | ((seed >> 8) & 255));
-        p.i2c_bus.sync(0, 0, &mut p.i2c0, &mut p.i2c1);
+        master(&mut s).write(0x6c, 1);
+        master(&mut s).write(0x10, 2);
+        master(&mut s).write(0x10, 512 | ((seed >> 8) & 255));
+        let mut bus = std::mem::take(&mut s.periph.i2c_bus);
+        bus.sync(0, 0, master(&mut s), &mut Default::default());
+        s.periph.i2c_bus = bus;
         let split = 1 + u64::from(seed % 530);
         s.run_until(Tick(split));
         let mut stepped = System::new();
@@ -121,8 +123,9 @@ fn restored_contention_matches_random_step_windows() {
             stepped.step_one();
         }
         s.run_until(Tick(600));
+        assert_eq!(s.current_tick, Tick(600));
         assert_eq!(
-            s.periph.i2c0.read(0x80) & 4096 != 0,
+            master(&mut s).read(0x80) & 4096 != 0,
             (seed >> 8) as u8 > seed as u8
         );
         assert!(

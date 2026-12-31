@@ -294,3 +294,137 @@ fn abort_blocked_queue_never_sends_address() {
     assert_eq!(m.read_clear(IC_CLR_STOP_DET), 1);
     assert_eq!(m.tx_abrt_source, ABRT_USER_ABRT | (1 << TX_FLUSH_SHIFT));
 }
+
+// RP2040 §§4.3.6.4, 4.3.17 and RP2350 §§12.2.6.4, 12.2.17.
+#[test]
+fn unexpected_start_ack_and_sticky_source() {
+    use mimop::components::i2c_target::I2cComponent;
+    for (con, source) in [(0x65, 128), (0x45, 512)] {
+        let (mut n, mut a, mut b) = pair(con, 0xc55, 85);
+        n.port(0).attach(I2cComponent::register_file(0));
+        a.write(IC_DATA_CMD, CMD_STOP | 77);
+        n.sync(0, 240, &mut a, &mut b);
+        n.sync(999, 240, &mut a, &mut b);
+        assert_eq!(a.tx_abrt_source, source);
+        a.read_clear(IC_CLR_TX_ABRT);
+        assert_eq!(a.tx_abrt_source, source & 512);
+        assert_eq!(b.rx_level(), 0);
+    }
+}
+
+// RP2040 §4.3.17 and RP2350 §12.2.17, IC_TX_ABRT_SOURCE[15:12].
+#[test]
+fn competing_target_transmitters() {
+    let mut n = Network::default();
+    n.wire([4, 5, 6, 7]).unwrap();
+    let (mut a, mut b) = (target(), target());
+    n.input(0, 100, request(vec![], 1)).unwrap();
+    n.sync(10, 240, &mut a, &mut b);
+    a.write(IC_DATA_CMD, CMD_READ);
+    assert_eq!(a.tx_abrt_source, 1 << 15);
+    a.read_clear(IC_CLR_TX_ABRT);
+    for t in [&mut a, &mut b] {
+        assert_eq!(t.read_clear(IC_CLR_RD_REQ), 1);
+    }
+    a.write(IC_DATA_CMD, 0x80);
+    b.write(IC_DATA_CMD, 0x7f);
+    n.sync(10, 240, &mut a, &mut b);
+    n.sync(20, 240, &mut a, &mut b);
+    assert_eq!(n.result().unwrap().bytes, [127]);
+    assert_eq!(a.tx_abrt_source, 0x5000);
+    assert_eq!(b.tx_abrt_source, 0);
+}
+
+#[test]
+fn general_call_broadcast_and_initial_ten_bit_read() {
+    let (mut n, mut a, mut b) = pair(0x75, 0x255, 0x255);
+    a.write(IC_DATA_CMD, CMD_READ | CMD_STOP);
+    n.sync(0, 240, &mut a, &mut b);
+    n.sync(29 * 19, 240, &mut a, &mut b);
+    assert_eq!(b.read_clear(IC_CLR_RD_REQ), 1);
+    assert_eq!(b.rx_level(), 0);
+    b.write(IC_DATA_CMD, 42);
+    n.sync(29 * 19, 240, &mut a, &mut b);
+    n.sync(39 * 19, 240, &mut a, &mut b);
+    assert_eq!(a.read_data_cmd(), 42);
+    a = target();
+    n.input(
+        800,
+        100,
+        I2cTransfer {
+            address: 0,
+            ..request(vec![1], 0)
+        },
+    )
+    .unwrap();
+    n.sync(820, 240, &mut a, &mut b);
+    for t in [&mut a, &mut b] {
+        assert_eq!(t.read_clear(IC_CLR_GEN_CALL), 1);
+        assert_eq!(t.read_data_cmd(), 1);
+    }
+}
+
+// RP2040 §4.3.8 and RP2350 §12.2.8. The host can join either end of the wire.
+#[test]
+fn host_loses_address_on_peer_port() {
+    let (mut n, mut a, mut b) = pair(CON_RESET, 0x54, 0x54);
+    a.write(IC_DATA_CMD, CMD_STOP | 77);
+    n.sync(0, 240, &mut a, &mut b);
+    n.input(
+        0,
+        1900,
+        I2cTransfer {
+            bus: 1,
+            ..request(vec![1], 0)
+        },
+    )
+    .unwrap();
+    n.sync(190, 240, &mut a, &mut b);
+    assert!(n.result().unwrap().acks.is_empty());
+    n.sync(380, 240, &mut a, &mut b);
+    assert_eq!(b.read_data_cmd(), 77);
+    assert_eq!(a.tx_abrt_source, 0);
+}
+
+#[test]
+fn custom_target_delays_data_once() {
+    use mimop::components::{
+        external::Component,
+        i2c_target::{I2cComponent, I2cTarget},
+    };
+    #[derive(Debug, Clone)]
+    struct Slow;
+    impl Component for Slow {
+        fn id(&self) -> &str {
+            "slow"
+        }
+        fn pins(&self) -> Vec<(mimop::bus_component::BusSignal, String)> {
+            vec![]
+        }
+    }
+    impl I2cTarget for Slow {
+        fn address(&self) -> u8 {
+            85
+        }
+        fn start(&mut self) {}
+        fn stop(&mut self) {}
+        fn write(&mut self, _: u8) -> bool {
+            true
+        }
+        fn read(&mut self) -> u8 {
+            42
+        }
+        fn stretch_cycles(&mut self) -> u32 {
+            100
+        }
+    }
+    let mut n = Network::default();
+    n.port(0).attach(I2cComponent::Custom(Box::new(Slow)));
+    let (mut a, mut b) = (I2c::new(), I2c::new());
+    n.input(0, 100, request(vec![], 1)).unwrap();
+    n.sync(10, 0, &mut a, &mut b);
+    n.sync(19, 0, &mut a, &mut b);
+    assert_eq!(n.due(), 119);
+    n.sync(120, 0, &mut a, &mut b);
+    assert_eq!(n.result().unwrap().bytes, [42]);
+}
