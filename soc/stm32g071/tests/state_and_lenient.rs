@@ -32,10 +32,10 @@ fn state_round_trip_at_reset() {
 fn lenient_unimplemented_and_unmapped_are_distinct() {
     let mut system = Stm32g071System::new(None);
     system.set_mmio_policy(MmioPolicy::Lenient);
-    assert_eq!(system.cpu_read32(0x4000_4800).unwrap(), 0);
+    assert_eq!(system.cpu_read32(0x4000_a000).unwrap(), 0);
     assert_eq!(system.cpu_read32(0x4000_3008).unwrap(), 0x0fff);
-    system.cpu_write32(0x4000_4800, 0x1234_5678).unwrap();
-    assert_eq!(system.cpu_read32(0x4000_4800).unwrap(), 0x1234_5678);
+    system.cpu_write32(0x4000_a000, 0x1234_5678).unwrap();
+    assert_eq!(system.cpu_read32(0x4000_a000).unwrap(), 0x1234_5678);
     assert!(system.cpu_read32(0x4002_0400).is_err());
     assert!(Stm32g071System::new(None).cpu_read32(0x4002_0400).is_err());
     assert!(system.lenient_mmio_warnings().is_empty());
@@ -45,11 +45,11 @@ fn lenient_unimplemented_and_unmapped_are_distinct() {
     flash[0x40..0x42].copy_from_slice(&0x6808u16.to_le_bytes()); // LDR r0,[r1]
     system.bus_mut().load_flash(0, &flash);
     system.reset().unwrap();
-    system.cpu_mut().r[1] = 0x4000_4800;
+    system.cpu_mut().r[1] = 0x4000_a000;
     system.step_one();
     assert_eq!(system.cpu().r[0], 0x1234_5678);
     assert_eq!(system.lenient_mmio_warnings().len(), 1);
-    assert!(system.lenient_mmio_warnings()[0].contains("USART3"));
+    assert!(system.lenient_mmio_warnings()[0].contains("UCPD1"));
     let state = system.save_state().unwrap();
     let mut restored = Stm32g071System::new(None);
     restored.restore_state(&state).unwrap();
@@ -95,4 +95,24 @@ fn continuation_and_cached_flash_fault() {
     system.inject_flash_xor(0x0800_0040, 1).unwrap(); // ADDS r0,#1 -> ADDS r0,#0
     system.run_until(Tick(20));
     assert_eq!(system.cpu().r[0], before);
+}
+
+// RM0444 §33.4 Tables 183–184, RCC_APBENR1 and Table 59.
+#[test]
+fn basic_usarts_share_irq_and_lack_full_extensions() {
+    use mimop_stm32g071::{
+        dma_map::usart_request,
+        memory_map::*,
+        usart::{bit::*, reg::*},
+    };
+    let mut s = Stm32g071System::new(None);
+    s.cpu_write32(RCC_BASE + 0x3c, 3 << 18).unwrap();
+    for (i, base) in [USART3_BASE, USART4_BASE].into_iter().enumerate() {
+        s.cpu_write32(base + CR2, CR2_LINEN | CR2_CLKEN).unwrap();
+        assert_eq!(s.cpu_read32(base + CR2).unwrap(), CR2_CLKEN);
+        s.cpu_write32(base + CR1, CR1_UE | CR1_TE | CR1_TXEIE)
+            .unwrap();
+        assert!(s.bus().irq_lines()[2]);
+        assert_eq!(usart_request(54 + i as u8 * 2), Some((3 + i, false)));
+    }
 }

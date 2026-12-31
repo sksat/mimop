@@ -41,6 +41,8 @@ pub const IRQ_I2C1: u8 = 23;
 pub const I2C2_BASE: u32 = 0x4000_5800;
 pub const IRQ_I2C2: u8 = 24;
 pub const MODELLED: &[(&str, u32)] = &[
+    ("USART3", USART3_BASE),
+    ("USART4", USART4_BASE),
     ("SPI1", SPI1_BASE),
     ("SPI2", SPI2_BASE),
     ("I2C1", I2C1_BASE),
@@ -79,8 +81,6 @@ pub const MODELLED: &[(&str, u32)] = &[
 ];
 
 pub const UNIMPLEMENTED: &[(&str, u32)] = &[
-    ("USART3", USART3_BASE),
-    ("USART4", USART4_BASE),
     ("COMP", 0x4001_0200),
     ("UCPD1", 0x4000_a000),
     ("UCPD2", 0x4000_a400),

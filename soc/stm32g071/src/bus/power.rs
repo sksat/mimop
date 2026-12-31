@@ -46,6 +46,9 @@ impl Stm32g071Bus {
         }
     }
     fn kernel(&self, id: UsartId) -> u32 {
+        if id.index() >= 3 {
+            return self.rcc.pclk_hz();
+        }
         let shift = [0, 2, 10][id.index()];
         match self.rcc.read(CCIPR) >> shift & 3 {
             0 if !self.stopped => self.rcc.pclk_hz(),

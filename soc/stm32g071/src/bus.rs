@@ -42,12 +42,29 @@ const USART_TX_ROUTES: &[(usize, PortId, usize, u32)] = &[
     (0, PortId::B, 6, 0),
     (1, PortId::A, 2, 1),
     (2, PortId::A, 2, 6),
+    (3, PortId::A, 5, 4),
+    (3, PortId::B, 10, 4),
+    (3, PortId::B, 2, 4),
+    (3, PortId::B, 8, 4),
+    (3, PortId::C, 10, 0),
+    (3, PortId::C, 4, 0),
+    (3, PortId::D, 8, 0),
+    (4, PortId::A, 0, 4),
+    (4, PortId::C, 10, 1),
 ];
 const USART_RX_ROUTES: &[(usize, PortId, usize, u32)] = &[
     (0, PortId::A, 10, 1),
     (0, PortId::B, 7, 0),
     (1, PortId::A, 3, 1),
     (2, PortId::A, 3, 6),
+    (3, PortId::B, 0, 4),
+    (3, PortId::B, 11, 4),
+    (3, PortId::B, 9, 4),
+    (3, PortId::C, 11, 0),
+    (3, PortId::C, 5, 0),
+    (3, PortId::D, 9, 0),
+    (4, PortId::A, 1, 4),
+    (4, PortId::C, 11, 1),
 ];
 
 #[derive(Clone, Copy)]
@@ -90,7 +107,7 @@ pub struct Stm32g071Bus {
     pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
     pub gpio: [GpioPort; 5],
     serial: SerialBuses,
-    pub usart: [Usart; 3],
+    pub usart: [Usart; 5],
     pub tim: [Tim; 9],
     timer_requests: mimop_stm32_common::ip::tim::TimDmaRequests<9>,
     tim_extra: [[u32; 7]; 9],
@@ -127,7 +144,7 @@ pub struct Stm32g071Bus {
     #[serde(skip)]
     tim_events: mimop_stm32_common::boundary::Deadlines<9>,
     #[serde(skip)]
-    usart_rtc_events: mimop_stm32_common::boundary::Deadlines<4>,
+    usart_rtc_events: mimop_stm32_common::boundary::Deadlines<6>,
     #[serde(skip)]
     irq_dirty: u16,
     #[serde(skip)]
@@ -167,6 +184,11 @@ impl Drop for GpioMut<'_> {
 }
 impl Stm32g071Bus {
     fn serial_flow(&mut self, restore: bool) {
+        if restore || self.usart.iter().any(Usart::modem_enabled) {
+            self.route_modem(restore);
+        }
+    }
+    fn route_modem(&mut self, restore: bool) {
         let changed = mimop_stm32_common::ip::usart_v2::route_flow(
             &mut self.usart,
             &mut self.gpio,
@@ -177,6 +199,9 @@ impl Stm32g071Bus {
                 (1, 3, 3, 0),
                 (2, 0, 6, 6),
                 (2, 1, 13, 1),
+                (3, 0, 6, 4),
+                (3, 1, 13, 4),
+                (4, 1, 7, 4),
             ],
             &[
                 (0, 0, 12, 1),
@@ -185,13 +210,18 @@ impl Stm32g071Bus {
                 (1, 3, 4, 0),
                 (2, 1, 1, 6),
                 (2, 1, 12, 1),
+                (3, 0, 15, 5),
+                (3, 1, 1, 4),
+                (3, 1, 14, 4),
+                (3, 3, 2, 0),
+                (4, 0, 15, 4),
             ],
             self.tick,
             restore,
         );
         if changed != 0 {
             self.next_due.set(None);
-            self.irq_dirty |= changed << 10;
+            self.irq_dirty |= ((changed & 3) | (u16::from(changed >= 4) << 2)) << 10;
             self.usart_rtc_events.invalidate(changed);
         }
     }
@@ -736,7 +766,9 @@ impl Stm32g071Bus {
                 (self.rcc.read(rcc::reg::CCIPR) >> 30) & 3,
             );
         }
-        self.route_tx();
+        if self.usart.iter().any(Usart::has_tx) {
+            self.route_tx();
+        }
         if now.0 > self.dma_last_tick {
             self.dma_last_tick = now.0;
             dma_channel::service(self, 0);
@@ -748,7 +780,7 @@ impl Stm32g071Bus {
         self.next_due.set(None);
     }
     fn route_tx(&mut self) {
-        for i in 0..3 {
+        for i in 0..self.usart.len() {
             for f in self.usart[i].take_tx() {
                 for &(_, port, pin, af) in (if self.usart[i].swapped() {
                     USART_RX_ROUTES
@@ -996,7 +1028,11 @@ impl Stm32g071Bus {
         )
     }
     pub fn irq_lines(&self) -> [bool; 3] {
-        self.usart.each_ref().map(Usart::irq_line)
+        [
+            self.usart[0].irq_line(),
+            self.usart[1].irq_line(),
+            self.usart[2..].iter().any(Usart::irq_line),
+        ]
     }
     fn invalidate_timer(&mut self, i: usize) {
         self.tim_events.invalidate(1 << i);
@@ -1004,7 +1040,7 @@ impl Stm32g071Bus {
     }
     fn invalidate_usart(&mut self, i: usize) {
         self.usart_rtc_events.invalidate(1 << i);
-        self.irq_dirty |= 1 << (10 + i);
+        self.irq_dirty |= 1 << (10 + i.min(2));
     }
     fn timer_irq(&self, i: usize) -> bool {
         match i {
@@ -1035,7 +1071,9 @@ impl Stm32g071Bus {
                     0..=9 => self.timer_irq(i),
                     10..=12 => {
                         let u = &self.usart[i - 10];
-                        (!self.stopped && u.irq_line())
+                        (!self.stopped
+                            && (u.irq_line()
+                                || i == 12 && self.usart[3..].iter().any(Usart::irq_line)))
                             || (u.wake_irq()
                                 && self.exti.read(0x80) & (1 << [25, 26, 28][i - 10]) != 0)
                     }
@@ -1467,8 +1505,7 @@ impl Stm32g071Bus {
                                 self.tim_g0_ccmr[i] = [0; 2];
                             }
                         }
-                        for (id, usart) in UsartId::ALL.iter().zip(&mut self.usart).skip(1).take(2)
-                        {
+                        for (id, usart) in UsartId::ALL.iter().zip(&mut self.usart).skip(1) {
                             let (g, b) = id.gate();
                             if g == rcc::reg::APBENR1 && asserted & (1 << b) != 0 {
                                 usart.reset()
@@ -1582,8 +1619,17 @@ impl Stm32g071Bus {
                 let (g, b) = u.gate();
                 if self.rcc.gate(g, b) {
                     self.invalidate_usart(i);
+                    let modem = o & !3 == crate::usart::reg::CR3;
+                    if modem {
+                        // Latch CTS before enabling edge detection.
+                        self.route_modem(false);
+                    }
                     self.usart[i].write(o & !3, shifted, lanes, self.tick);
-                    self.serial_flow(false);
+                    if modem {
+                        self.route_modem(false);
+                    } else {
+                        self.serial_flow(false);
+                    }
                     if let Some(s) = self.usart[i].unsupported() {
                         self.attention
                             .set_unsupported(format!("unsupported STM32G071 USART feature {s}"))

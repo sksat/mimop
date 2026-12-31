@@ -3,6 +3,10 @@ pub const USART1_RX: u8 = 50;
 pub const USART1_TX: u8 = 51;
 pub const USART2_RX: u8 = 52;
 pub const USART2_TX: u8 = 53;
+pub const USART3_RX: u8 = 54;
+pub const USART3_TX: u8 = 55;
+pub const USART4_RX: u8 = 56;
+pub const USART4_TX: u8 = 57;
 pub const LPUART1_RX: u8 = 14;
 pub const LPUART1_TX: u8 = 15;
 pub fn usart_request(id: u8) -> Option<(usize, bool)> {
@@ -11,6 +15,10 @@ pub fn usart_request(id: u8) -> Option<(usize, bool)> {
         USART1_TX => Some((0, true)),
         USART2_RX => Some((1, false)),
         USART2_TX => Some((1, true)),
+        USART3_RX => Some((3, false)),
+        USART3_TX => Some((3, true)),
+        USART4_RX => Some((4, false)),
+        USART4_TX => Some((4, true)),
         LPUART1_RX => Some((2, false)),
         LPUART1_TX => Some((2, true)),
         _ => None,

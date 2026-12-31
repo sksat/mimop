@@ -12,7 +12,7 @@ pub struct Snapshot {
     pub flash: Vec<u8>,
     pub sram: Vec<u8>,
     pub rcc: [u32; 25],
-    pub usart: [[u32; 12]; 3],
+    pub usart: [[u32; 12]; 5],
     pub dma: Vec<u32>,
     pub dmamux: Vec<u32>,
     pub adc: crate::adc::Adc,
