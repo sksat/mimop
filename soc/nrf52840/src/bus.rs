@@ -95,6 +95,7 @@ pub struct Bus {
     pub uart: Box<[crate::ip::uart::Uart; 2]>,
     pub master: Box<[crate::ip::master::Master; 4]>,
     pub wired: Vec<(mimop::bus_component::BusComponentSpec, u8)>,
+    pub serial_wires: Vec<[u8; 2]>,
     pub host: Box<host::Host>,
     serial_due: [Option<u64>; 9],
     next_due: Option<u64>,
@@ -138,6 +139,7 @@ impl Default for Bus {
             uart: Default::default(),
             master: Default::default(),
             wired: vec![],
+            serial_wires: vec![],
             host: Default::default(),
             serial_due: [None; 9],
             next_due: None,
@@ -298,7 +300,9 @@ impl Bus {
                 if let Some(i) = MASTER.iter().position(|&b| b == base) {
                     let result = self.with_master(i, Some(o), |m, c| m.access(i, c, o, w));
                     if i < 2 && w.is_some() && (o <= 0x34 || o == 0x500) {
-                        self.wake_target(i)
+                        self.wake_target(i);
+                        self.sync_twi(i);
+                        self.sync_twi(1 - i)
                     }
                     return result;
                 }
@@ -436,6 +440,7 @@ impl BusAccessor<()> for Bus {
 impl Bus {
     pub fn valid(&self, tick: u64) -> bool {
         self.now == tick
+            && self.serial_wires.iter().flatten().all(|p| *p < 48)
             && self.valid_host()
             && self.usb.device.valid()
             && self.clock.vbus

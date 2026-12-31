@@ -312,3 +312,98 @@ fn twis_repeated_start_stretches() {
         assert_eq!(b.read32(&(), M + o).unwrap(), v);
     }
 }
+
+// nRF52840 PS, SPIS — Transaction sequence and CONFIG, SPIM — Pin configuration.
+#[test]
+fn csn_frames_wired_spi() {
+    for mode in 0..8 {
+        let mut b = Bus::default();
+        b.serial_wires = vec![[2, 12], [3, 13], [4, 14], [5, 15]];
+        b.drive = 32;
+        b.level = 32;
+        b.inputs();
+        b.ram[0] = 0x12;
+        b.ram[1] = 0x34;
+        for (o, v) in [
+            (0x508, 12),
+            (0x50c, 14),
+            (0x510, 13),
+            (0x514, 15),
+            (0x554, mode),
+            (0x500, 2),
+            (0x200, 4),
+            (0x534, RAM + 2),
+            (0x538, 1),
+            (0x544, RAM + 1),
+            (0x548, 1),
+            (0x28, 1),
+        ] {
+            b.write32(&(), MASTER[1] + o, v).unwrap();
+        }
+        b.level = 0;
+        b.inputs();
+        program(
+            &mut b,
+            &[
+                (0x508, 2),
+                (0x50c, 3),
+                (0x510, 4),
+                (0x554, mode ^ 1),
+                (0x500, 7),
+                (0x534, RAM + 3),
+                (0x538, 1),
+                (0x544, RAM),
+                (0x548, 1),
+                (16, 1),
+            ],
+        );
+        finish(&mut b);
+        assert_eq!(&b.ram[2..4], &[0x48, 0x2c]);
+        assert_eq!(b.read32(&(), MASTER[1] + 0x104).unwrap(), 0);
+        b.level = 32;
+        b.inputs();
+        assert_eq!(b.read32(&(), MASTER[1] + 0x104).unwrap(), 1);
+        assert_eq!(b.read32(&(), MASTER[1] + 0x128).unwrap(), 1);
+    }
+}
+
+// nRF52840 PS, TWIS — Clock stretching, TWIM — ERRORSRC.DNACK.
+#[test]
+fn twim_waits_for_twis() {
+    let mut b = Bus::default();
+    b.serial_wires = vec![[2, 12], [3, 13]];
+    b.ram[0] = 42;
+    for (o, v) in [
+        (0x508, 12),
+        (0x50c, 13),
+        (0x588, 13),
+        (0x594, 1),
+        (0x500, 9),
+        (0x534, RAM + 2),
+        (0x538, 1),
+    ] {
+        b.write32(&(), MASTER[1] + o, v).unwrap();
+    }
+    program(
+        &mut b,
+        &[
+            (0x508, 2),
+            (0x50c, 3),
+            (0x500, 6),
+            (0x588, 13),
+            (0x544, RAM),
+            (0x548, 2),
+            (8, 1),
+        ],
+    );
+    finish(&mut b);
+    assert_eq!(b.read32(&(), MASTER[1] + 0x164).unwrap(), 1);
+    assert_eq!(b.read32(&(), M + 0x54c).unwrap(), 0);
+    b.write32(&(), MASTER[1] + 0x30, 1).unwrap();
+    finish(&mut b);
+    assert_eq!(b.ram[2], 42);
+    assert_eq!(b.read32(&(), MASTER[1] + 0x4d0).unwrap(), 5);
+    assert_eq!(b.read32(&(), M + 0x4c4).unwrap(), 4);
+    program(&mut b, &[(20, 1)]);
+    assert_eq!(b.read32(&(), MASTER[1] + 0x104).unwrap(), 1);
+}

@@ -25,6 +25,8 @@ pub struct Master {
     reading: bool,
     addressing: bool,
     stopping: bool,
+    wired_target: bool,
+    parked: bool,
     suspended: bool,
     active: bool,
 }
@@ -55,6 +57,8 @@ impl Default for Master {
             reading: false,
             addressing: false,
             stopping: false,
+            wired_target: false,
+            parked: false,
             suspended: false,
             active: false,
         }
@@ -82,7 +86,33 @@ pub fn modes(i: usize) -> &'static [u32] {
         _ => &[7],
     }
 }
+pub struct Peer<'a> {
+    pub port: &'a mut Master,
+    pub base: u32,
+    pub links: (bool, bool),
+}
+impl Peer<'_> {
+    fn apply<R>(&mut self, c: &mut Context, f: impl FnOnce(&mut Master, &mut Context) -> R) -> R {
+        let base = c.base;
+        c.base = self.base;
+        let r = f(self.port, c);
+        c.base = base;
+        r
+    }
+}
 impl Master {
+    pub fn stretch(&mut self, c: &Context, hold: bool) -> Option<()> {
+        if hold && self.due.take().is_some() {
+            self.parked = true
+        }
+        if !hold && self.parked {
+            self.parked = false;
+            if self.active && !self.suspended {
+                self.schedule(c)?
+            }
+        }
+        Some(())
+    }
     pub fn irq(&self) -> bool {
         self.mode != 0 && irq(self.events, |o| endpoint(self.mode, o, false))
     }
@@ -175,6 +205,7 @@ impl Master {
             self.i2c.stop()
         }
         self.due = None;
+        self.parked = false;
         self.active = false;
         self.suspended = false;
         self.addressing = false;
@@ -188,7 +219,7 @@ impl Master {
             self.emit(c, 0x148)
         }
     }
-    fn shift(&mut self, c: &mut Context) -> Option<()> {
+    fn shift(&mut self, c: &mut Context, peer: Option<Peer>) -> Option<()> {
         let byte = if self.mode == 1 {
             self.txd.take()?
         } else if self.tx.pending() {
@@ -207,7 +238,20 @@ impl Master {
                 b
             }
         };
-        self.rxd = order(self.spi.exchange(order(byte).into(), 8) as u8);
+        self.rxd = if let Some(mut p) = peer {
+            if (p.port.config ^ self.config) & 6 != 0 || !self.spi.is_empty() {
+                return None;
+            }
+            let reverse = (p.port.config ^ self.config) & 1 != 0;
+            let encode = |v: u8| if reverse { v.reverse_bits() } else { v };
+            let (mosi, miso) = p.links;
+            let b = p.apply(c, |t, c| {
+                t.exchange(c, if mosi { encode(byte) } else { 255 })
+            });
+            if miso { encode(b) } else { 255 }
+        } else {
+            order(self.spi.exchange(order(byte).into(), 8) as u8)
+        };
         if self.mode == 1 {
             self.emit(c, 0x108);
             return Some(());
@@ -221,6 +265,7 @@ impl Master {
         if self.tx.pending() || self.rx.pending() {
             self.schedule(c)?
         } else {
+            self.parked = false;
             self.active = false;
             self.emit(c, 0x118);
             if self.shorts & 0x20000 != 0 {
@@ -233,15 +278,23 @@ impl Master {
         self.errors |= error;
         self.emit(c, 0x124)
     }
-    pub fn advance(&mut self, c: &mut Context) -> Option<()> {
+    pub fn advance(&mut self, c: &mut Context, mut peer: Option<Peer>) -> Option<()> {
         self.due = None;
         if matches!(self.mode, 1 | 7) {
-            return self.shift(c);
+            return self.shift(c, peer);
         }
         let read = self.reading;
         if self.addressing {
             self.addressing = false;
-            if !self.i2c.address(self.address as u8, read) {
+            let component = self.i2c.address(self.address as u8, read);
+            let wired = peer
+                .as_mut()
+                .is_some_and(|p| p.apply(c, |t, c| t.command(c, self.address as u8, read)));
+            if component && wired {
+                return None;
+            }
+            self.wired_target = wired;
+            if !component && !wired {
                 self.nack(c, 2);
                 if self.stopping {
                     self.stop(c)
@@ -259,7 +312,11 @@ impl Master {
                 return self.schedule(c);
             }
         } else if read {
-            self.rxd = self.i2c.read();
+            self.rxd = if self.wired_target {
+                peer?.apply(c, |t, c| t.transmit(c))
+            } else {
+                self.i2c.read()
+            };
             if self.mode == 6 {
                 c.ram[self.rx.next()?] = self.rxd
             }
@@ -274,7 +331,12 @@ impl Master {
             } else {
                 c.ram[self.tx.next()?]
             };
-            if !self.i2c.write(b) {
+            let ack = if self.wired_target {
+                peer?.apply(c, |t, c| t.receive(c, b))
+            } else {
+                self.i2c.write(b)
+            };
+            if !ack {
                 self.nack(c, 4);
                 return Some(());
             }
@@ -351,6 +413,7 @@ impl Master {
                         if matches!(m, 5 | 6) {
                             self.i2c.stop()
                         }
+                        self.parked = false;
                         self.active = false;
                         self.due = None;
                         self.txd = None;

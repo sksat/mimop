@@ -241,9 +241,30 @@ An external UART peer can also drive a CTS GPIO high to pause transmission
 after the current character. On RP2350, UART_AUX selects TX and RX on the
 alternate pair. Use the regular UART function for CTS and RTS.
 
+## nRF52840 serial wiring
+
+On the nRF52840 DK and XIAO nRF52840, the same SPI input and result methods
+work with SPIS0, SPIS1 and SPIS2. Use bus 0, 1 or 2 and eight-bit words.
+The host follows the target's clock mode and bit order and selects it for the
+whole request. It receives DEF while the CPU owns the semaphore and ORC when
+the transmit buffer runs out.
+
+To connect peripherals on the same chip, call `wire_serial` on either Rust board.
+Each pair connects two pins. Use numbers 0–31 for P0 and 32–47 for P1.
+For example, connect SPIM0 to SPIS2 and drive CSN from P0.05.
+
+```rust,ignore
+// SCK, MOSI, MISO, CSN
+board.wire_serial(&[[2, 12], [3, 13], [4, 14], [5, 15]])?;
+```
+
+Select these pins with PSEL and use matching CPOL and CPHA. Start with CSN high.
+For TWIM0 and TWIS1 only the SCL and SDA pairs are needed. Each call replaces
+the set of pairs. Use one master per bus.
+
 ## I2C targets
 
-On the UNO, Pico, Pico 2 and the two XIAO RP boards, an external master can talk to
+On the UNO, Pico, Pico 2, both XIAO RP boards, nRF52840 DK and XIAO nRF52840, an external master can talk to
 firmware that acts as an I2C target. This [input file](testing.md#timed-input) writes
 register number 3 to address 0x17 on I2C0, then reads two bytes at 100 kHz:
 
@@ -260,6 +281,10 @@ fields. In Rust, submit an `I2cTransfer` with `BoardInput::i2c_transfer`; after 
 final STOP, `BoardInput::take_i2c_result` returns the bus number, an ACK flag for each
 address and written byte, and the bytes read. The target can hold SCL low while the
 firmware prepares data.
+
+On both nRF52840 boards, use bus 0 or 1 for TWIS0 or TWIS1. Either enabled
+address can match. PREPARERX or PREPARETX supplies the buffer. If firmware
+suspends the target, it must also issue RESUME.
 
 The UNO accepts bus 0. Use address 8 for the Arduino Wire slave examples.
 Address 0 sends a general call write when the firmware enables TWGCE.

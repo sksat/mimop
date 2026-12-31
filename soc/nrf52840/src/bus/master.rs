@@ -44,11 +44,103 @@ impl Bus {
         r
     }
     pub fn keep_components(&mut self, old: &mut Self) {
+        self.serial_wires = std::mem::take(&mut old.serial_wires);
         self.wired = std::mem::take(&mut old.wired);
         for (m, prev) in self.master.iter_mut().zip(old.master.iter_mut()) {
             m.spi = std::mem::take(&mut prev.spi);
             m.i2c = std::mem::take(&mut prev.i2c);
             m.links();
         }
+    }
+}
+
+impl Bus {
+    fn linked(&self, a: u32, b: u32) -> bool {
+        a < 48
+            && b < 48
+            && (a == b
+                || self.serial_wires.iter().any(|&[x, y]| {
+                    (x as u32, y as u32) == (a, b) || (x as u32, y as u32) == (b, a)
+                }))
+    }
+    pub(super) fn select_edges(&mut self, old: u64, new: u64) {
+        for i in 0..3 {
+            let port = &self.master[i];
+            if port.mode != 2 || port.csn >= 48 {
+                continue;
+            }
+            let bit = 1 << port.csn;
+            if (old ^ new) & bit != 0 {
+                if self.host.busy(i) {
+                    self.failure = Some("simultaneous host and pin CSN".into());
+                    return;
+                }
+                self.with_master(i, None, |m, c| m.select(new & bit == 0, c));
+            }
+        }
+    }
+    fn peer(&self, i: usize) -> Option<usize> {
+        let m = &self.master[i];
+        self.master.iter().position(|t| {
+            self.linked(m.pins[0], t.pins[0])
+                && match (m.mode, t.mode) {
+                    (7, 2) => t.selected(),
+                    (6, 9) => self.linked(m.pins[1], t.pins[1]),
+                    _ => false,
+                }
+        })
+    }
+    pub(super) fn sync_twi(&mut self, i: usize) {
+        let j = 1 - i;
+        if self.master[i].mode != 6 || self.peer(i) != Some(j) || self.host.busy(j) {
+            return;
+        }
+        if !self.master[i].selected() {
+            self.with_master(j, None, |t, c| {
+                t.end_command(c);
+                Some(())
+            });
+        }
+        let hold = self.master[j].stretching();
+        self.with_master(i, None, |m, c| m.stretch(c, hold));
+    }
+    pub(super) fn advance_port(&mut self, i: usize) {
+        let Some(j) = self.peer(i) else {
+            self.with_master(i, None, |m, c| m.advance(c, None));
+            return;
+        };
+        if self.host.busy(j) {
+            self.failure = Some("simultaneous serial masters".into());
+            return;
+        }
+        let [a, b, c] = self.master[i].pins;
+        let [_, miso, mosi] = self.master[j].pins;
+        let spi = self.master[i].mode == 7;
+        let links = (self.linked(b, mosi), self.linked(c, miso));
+        let [m, t] = self.master.get_disjoint_mut([i, j]).unwrap();
+        let mut ctx = Context {
+            base: MASTER[i],
+            now: self.now,
+            out: &mut self.events,
+            ram: &mut self.ram,
+            pads: self.pads,
+        };
+        let peer = crate::ip::master::Peer {
+            base: MASTER[j],
+            port: t,
+            links,
+        };
+        if m.advance(&mut ctx, Some(peer)).is_none() {
+            self.failure = Some(format!(
+                "unsupported serial transfer on {} PSEL {a}",
+                name(MASTER[i])
+            ));
+        }
+        self.serial_due[2 + i] = m.due;
+        self.irq_dirty |= (4 << i) | (4 << j);
+        if !spi {
+            self.sync_twi(i)
+        }
+        self.schedule_serial()
     }
 }

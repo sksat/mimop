@@ -116,6 +116,18 @@ impl Bus {
     }
     pub(super) fn resolve(&mut self) {
         let (dir, out) = self.outputs();
+        let mut drive = self.drive | self.pressed;
+        let mut level = self.level & !self.pressed;
+        for &[a, b] in &self.serial_wires {
+            for (src, dst) in [(a, b), (b, a)] {
+                let bit = 1 << src;
+                if (dir | self.drive) & bit != 0 {
+                    drive |= 1 << dst;
+                    level = (level & !(1 << dst))
+                        | ((((out & dir) | (self.level & !dir)) >> src & 1) << dst);
+                }
+            }
+        }
         let mut pads = 0;
         let mut detect = false;
         for (i, port) in self.ports.iter_mut().enumerate() {
@@ -123,8 +135,8 @@ impl Bus {
             let (levels, sense) = port.resolve(
                 word(dir),
                 word(out),
-                word(self.drive | self.pressed),
-                word(self.level & !self.pressed),
+                word(drive),
+                word(level),
                 word(self.pullups),
             );
             pads |= u64::from(levels) << (32 * i);
@@ -136,6 +148,7 @@ impl Bus {
         self.detect = detect;
 
         if pads != self.pads {
+            self.select_edges(self.pads, pads);
             for m in self.master.iter_mut() {
                 m.pads(pads)
             }

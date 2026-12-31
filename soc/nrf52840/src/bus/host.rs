@@ -195,3 +195,8 @@ impl Bus {
         })
     }
 }
+impl Host {
+    pub(super) fn busy(&self, i: usize) -> bool {
+        self.slots[i].is_some()
+    }
+}

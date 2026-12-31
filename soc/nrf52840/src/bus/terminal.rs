@@ -59,7 +59,7 @@ impl Bus {
         }
         for i in 0..4 {
             if self.serial_due[i + 2] == Some(self.now) {
-                self.with_master(i, None, |m, c| m.advance(c));
+                self.advance_port(i);
             }
         }
         for i in 0..2 {

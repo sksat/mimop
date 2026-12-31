@@ -61,6 +61,21 @@ impl<W: Wiring> Board<W> {
     pub fn observe_leds(&mut self, observer: fn(u64, &str, bool)) {
         self.led_observer = Some(observer)
     }
+    /// Connect pairs of PSEL pins, in P0.00 through P1.15 order.
+    pub fn wire_serial(&mut self, pairs: &[[u8; 2]]) -> Result<(), InputError> {
+        let mut seen = 0u64;
+        for &pin in pairs.iter().flatten() {
+            if pin >= 48 || seen & (1 << pin) != 0 {
+                return Err(InputError::InvalidArgument(
+                    "invalid or repeated serial pin".into(),
+                ));
+            }
+            seen |= 1 << pin;
+        }
+        self.system.bus.serial_wires = pairs.to_vec();
+        self.system.bus.inputs();
+        Ok(())
+    }
     pub fn idle_deadline(&self) -> Option<u64> {
         self.system.idle_deadline()
     }
