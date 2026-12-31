@@ -123,9 +123,15 @@ fn strict_endpoints_and_shared_modes() {
     let mut b = Bus::default();
     assert!(b.write32(&(), PPI + 0x514, TIMER + 0x540).is_err());
     assert!(b.failure.take().unwrap().contains("TIMER0"));
+    // nRF52840 PS, Peripheral interface — Shared resources.
     for (mode, name) in [(9, "TWIS"), (2, "SPIS")] {
+        b.write32(&(), 0x40003500, 7).unwrap();
         assert!(b.write32(&(), 0x40003500, mode).is_err());
         assert!(b.failure.take().unwrap().contains(name));
+        b.write32(&(), 0x40003500, 0).unwrap();
+        b.write32(&(), 0x40003500, mode).unwrap();
+        assert_eq!(b.read32(&(), 0x40003500).unwrap(), mode);
+        b.write32(&(), 0x40003500, 0).unwrap();
     }
 }
 

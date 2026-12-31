@@ -16,6 +16,7 @@ use mimop::usb::link::{Controller, Link};
 mod saadc;
 use devices::{ADC, Signal};
 mod events;
+mod host;
 mod master;
 #[cfg(test)]
 mod master_tests;
@@ -94,7 +95,8 @@ pub struct Bus {
     pub uart: Box<[crate::ip::uart::Uart; 2]>,
     pub master: Box<[crate::ip::master::Master; 4]>,
     pub wired: Vec<(mimop::bus_component::BusComponentSpec, u8)>,
-    serial_due: [Option<u64>; 6],
+    pub host: Box<host::Host>,
+    serial_due: [Option<u64>; 9],
     next_due: Option<u64>,
     #[serde(skip)]
     usb_due: Option<u64>,
@@ -136,7 +138,8 @@ impl Default for Bus {
             uart: Default::default(),
             master: Default::default(),
             wired: vec![],
-            serial_due: [None; 6],
+            host: Default::default(),
+            serial_due: [None; 9],
             next_due: None,
             usb_due: None,
             device_due: None,
@@ -293,7 +296,11 @@ impl Bus {
                     return self.uart_access(i, o, w);
                 }
                 if let Some(i) = MASTER.iter().position(|&b| b == base) {
-                    return self.with_master(i, Some(o), |m, c| m.access(i, c, o, w));
+                    let result = self.with_master(i, Some(o), |m, c| m.access(i, c, o, w));
+                    if i < 2 && w.is_some() && (o <= 0x34 || o == 0x500) {
+                        self.wake_target(i)
+                    }
+                    return result;
                 }
             }
         }
@@ -429,6 +436,7 @@ impl BusAccessor<()> for Bus {
 impl Bus {
     pub fn valid(&self, tick: u64) -> bool {
         self.now == tick
+            && self.valid_host()
             && self.usb.device.valid()
             && self.clock.vbus
                 == if self.usb.cable {

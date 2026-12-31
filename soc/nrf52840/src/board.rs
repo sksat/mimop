@@ -187,7 +187,8 @@ impl<W> RttMemory for Board<W> {
 }
 
 use mimop::board_io::{
-    BoardInput, BoardSignals, GpioDrive, InputCapabilities, InputError, default_pin_by_name,
+    BoardInput, BoardSignals, GpioDrive, I2cResult, I2cTransfer, InputCapabilities, InputError,
+    SpiResult, SpiTransfer, default_pin_by_name,
 };
 impl<W: Wiring> Board<W> {
     fn apply(&mut self) {
@@ -208,6 +209,18 @@ impl<W: Wiring> Board<W> {
     }
 }
 impl<W: Wiring> BoardInput for Board<W> {
+    fn spi_transfer(&mut self, x: SpiTransfer) -> Result<(), InputError> {
+        self.system.bus.spi_transfer(x)
+    }
+    fn take_spi_result(&mut self) -> Option<SpiResult> {
+        self.system.bus.host.spi.pop_front()
+    }
+    fn i2c_transfer(&mut self, x: I2cTransfer) -> Result<(), InputError> {
+        self.system.bus.i2c_transfer(x)
+    }
+    fn take_i2c_result(&mut self) -> Option<I2cResult> {
+        self.system.bus.host.i2c.pop_front()
+    }
     fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
         W::USB.then_some(&mut self.system)
     }
@@ -368,7 +381,7 @@ impl<W: Wiring> BoardSignals for Board<W> {
 }
 
 use mimop::state::{SaveState, StateCodec, StateError, StateMeta, decode_state, encode_state_with};
-const SCHEMA: u32 = 5;
+const SCHEMA: u32 = 6;
 impl<W: Wiring> SaveState for Board<W> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         encode_state_with(
@@ -561,4 +574,52 @@ fn usb_ppi_across_restore() {
     let bus = &mut a.system.bus;
     bus.write32(&(), TIMER + 0x40, 1).unwrap();
     assert_eq!(bus.read32(&(), TIMER + 0x540).unwrap(), 5);
+}
+
+// nRF52840 PS, SPIS — EasyDMA and TWIS — Clock stretching.
+#[cfg(test)]
+mod target_replay {
+    use super::*;
+    use mimop::bus::BusAccessor;
+    use mimop_cortex_m::v7m::elf::ElfTarget;
+    use proptest::prelude::*;
+    struct TestBoard;
+    impl Wiring for TestBoard {
+        const ID: &'static str = "nrf52840-dk";
+        fn leds(_: u64) -> LedStates {
+            LedStates::Quad([false; 4])
+        }
+    }
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(8))]
+        #[test]
+        fn replay(hz in 500_000..2_000_000u32, offset in 0..200u64, data in any::<[u8;4]>()){
+            let mut a=Board::<TestBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.load_flash(0,&[0x30,0xbf]);
+            for (base,mode) in [(0x40003000,2),(0x40004000,9)]{
+                for (o,v) in [(0x500,mode),(0x534,RAM+mode*4),(0x538,4)]{
+                    bus.write32(&(),base+o,v).unwrap()
+                }
+            }
+            bus.write32(&(),0x40003028,1).unwrap();
+            bus.write32(&(),0x40004588,17).unwrap();
+            bus.write32(&(),0x40004594,1).unwrap();
+            a.spi_transfer(SpiTransfer{bus:0,words:data.map(u16::from).to_vec(),hz}).unwrap();
+            a.i2c_transfer(I2cTransfer{bus:1,address:17,write:data.to_vec(),read:0,restart:false,hz}).unwrap();
+            let cut=576_000_000u64.div_ceil(hz.into())+offset;
+            a.run_until(Tick(cut));
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            for board in [&mut a,&mut b] {
+                board.system.bus.write32(&(),0x40004030,1).unwrap();
+            }
+            let end=Tick(cut+5000);
+            while a.current_tick()<end {assert!(a.step_one())}
+            b.run_until(end);
+            prop_assert!(save(&a)==save(&b));
+            for i in [8,36]{prop_assert_eq!(a.system.bus.peek(RAM+i,4),Some(u32::from_le_bytes(data)))}
+        }
+    }
 }

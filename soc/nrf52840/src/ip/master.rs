@@ -1,3 +1,4 @@
+mod target;
 use super::{serial::*, *};
 use mimop::components::{i2c_target::*, spi_target::*};
 
@@ -9,6 +10,8 @@ pub struct Master {
     pub events: Events,
     pub due: Option<u64>,
     pub pins: [u32; 3],
+    pub csn: u32,
+    target: target::Target,
     freq: u32,
     shorts: u32,
     config: u32,
@@ -34,6 +37,11 @@ impl Default for Master {
             events: Default::default(),
             due: None,
             pins: [!0; 3],
+            csn: !0,
+            target: target::Target {
+                sem: 1,
+                ..Default::default()
+            },
             freq: 0x04000000,
             shorts: 0,
             config: 0,
@@ -54,6 +62,10 @@ impl Default for Master {
 }
 pub fn endpoint(m: u32, o: u32, task: bool) -> bool {
     match (m, task) {
+        (2, true) => matches!(o, 0x24 | 0x28),
+        (2, false) => matches!(o, 0x104 | 0x110 | 0x128),
+        (9, true) => matches!(o, 0x14 | 0x1c | 0x20 | 0x30 | 0x34),
+        (9, false) => matches!(o, 0x104 | 0x124 | 0x14c | 0x150 | 0x164 | 0x168),
         (7, true) => matches!(o, 16 | 20 | 28 | 32),
         (5 | 6, true) => matches!(o, 0 | 8 | 20 | 28 | 32),
         (7, false) => matches!(o, 0x104 | 0x110 | 0x118 | 0x120 | 0x14c),
@@ -65,8 +77,8 @@ pub fn endpoint(m: u32, o: u32, task: bool) -> bool {
 }
 pub fn modes(i: usize) -> &'static [u32] {
     match i {
-        0 | 1 => &[1, 5, 6, 7],
-        2 => &[1, 7],
+        0 | 1 => &[1, 2, 5, 6, 7, 9],
+        2 => &[1, 2, 7],
         _ => &[7],
     }
 }
@@ -75,7 +87,11 @@ impl Master {
         self.mode != 0 && irq(self.events, |o| endpoint(self.mode, o, false))
     }
     pub fn valid(&self) -> bool {
-        self.tx.valid() && self.rx.valid() && self.pins.iter().all(|p| *p < 48 || p >> 31 != 0)
+        self.target.sem <= 3
+            && (self.csn < 48 || self.csn >> 31 != 0)
+            && self.tx.valid()
+            && self.rx.valid()
+            && self.pins.iter().all(|p| *p < 48 || p >> 31 != 0)
     }
     pub fn links(&mut self) {
         let [a, b, c] = self.pins;
@@ -292,6 +308,10 @@ impl Master {
         let m = self.mode;
         if endpoint(m, o, true) {
             if v == 1 {
+                if matches!(m, 2 | 9) {
+                    self.target_task(c, o)?;
+                    return Some(0);
+                }
                 match o {
                     0 | 8 | 16 => self.start(c, o == 0)?,
                     // The address byte on the wire is finished first, so that an empty
@@ -327,6 +347,7 @@ impl Master {
             0x500 => {
                 if let Some(mode) = w {
                     if mode == 0 {
+                        self.disable_target();
                         if matches!(m, 5 | 6) {
                             self.i2c.stop()
                         }
@@ -344,15 +365,41 @@ impl Master {
                 }
                 Some(self.mode)
             }
-            0x508..=0x510 if o != 0x510 || !matches!(m, 5 | 6) => {
+            0x400 if i < 3 && matches!(m, 0 | 2) && w.is_none() => Some(self.target.sem),
+            0x440 if i < 3 && matches!(m, 0 | 2) => {
+                self.target.status &= !v;
+                Some(self.target.status)
+            }
+            0x514 if i < 3 && matches!(m, 0 | 2) => psel(&mut self.csn, w, m != 0),
+            0x55c if i < 3 && matches!(m, 0 | 2) && v < 256 => reg(&mut self.target.def, w),
+            0x4d0 if i < 2 && matches!(m, 0 | 9) => {
+                self.target.errors &= !v;
+                Some(self.target.errors)
+            }
+            0x4d4 if i < 2 && matches!(m, 0 | 9) && w.is_none() => Some(self.target.matched),
+            0x58c if i < 2 && matches!(m, 0 | 9) && v < 128 => reg(&mut self.target.second, w),
+            0x594 if i < 2 && matches!(m, 0 | 9) && v < 4 => reg(&mut self.target.enabled, w),
+            0x508..=0x510 if o != 0x510 || !matches!(m, 5 | 6 | 9) => {
                 psel(&mut self.pins[((o - 0x508) / 4) as usize], w, m != 0)
             }
-            0x524 if !matches!(v, 0x0a000000 | 0x14000000) || i == 3 => reg(&mut self.freq, w),
-            0x534..=0x540 if matches!(m, 0 | 6 | 7) => self.rx.access(o - 0x534, w),
-            0x544..=0x550 if matches!(m, 0 | 6 | 7) => self.tx.access(o - 0x544, w),
-            0x554 if matches!(m, 0 | 1 | 7) && v < 8 => reg(&mut self.config, w),
-            0x5c0 if matches!(m, 0 | 7) && v < 256 => reg(&mut self.orc, w),
-            0x588 if i < 2 && matches!(m, 0 | 5 | 6) && v < 128 => reg(&mut self.address, w),
+            0x524 if !matches!(m, 2 | 9) && (!matches!(v, 0x0a000000 | 0x14000000) || i == 3) => {
+                reg(&mut self.freq, w)
+            }
+            0x534..=0x540
+                if matches!(m, 0 | 2 | 6 | 7 | 9)
+                    && (!o.is_multiple_of(16) || !matches!(m, 2 | 9)) =>
+            {
+                self.rx.access(o - 0x534, w)
+            }
+            0x544..=0x550
+                if matches!(m, 0 | 2 | 6 | 7 | 9)
+                    && (!o.is_multiple_of(16) || !matches!(m, 2 | 9)) =>
+            {
+                self.tx.access(o - 0x544, w)
+            }
+            0x554 if matches!(m, 0 | 1 | 2 | 7) && v < 8 => reg(&mut self.config, w),
+            0x5c0 if matches!(m, 0 | 2 | 7 | 9) && v < 256 => reg(&mut self.orc, w),
+            0x588 if i < 2 && matches!(m, 0 | 5 | 6 | 9) && v < 128 => reg(&mut self.address, w),
             0x4c4 if i < 2 && matches!(m, 0 | 5 | 6) => {
                 self.errors &= !v;
                 Some(self.errors)
@@ -367,16 +414,18 @@ impl Master {
             }
             0x200
                 if v & !match m {
+                    2 => 4,
+                    9 => 0x6000,
                     5 => 3,
                     6 => 0x1f80,
                     7 => 0x20000,
-                    0 => 0x21f83,
+                    0 => 0x27f87,
                     _ => return None,
                 } == 0 =>
             {
                 reg(&mut self.shorts, w)
             }
-            0x300 if i < 2 && matches!(m, 0 | 6) => reg(&mut self.events.enabled, w),
+            0x300 if i < 2 && matches!(m, 0 | 6 | 9) => reg(&mut self.events.enabled, w),
             0x304 | 0x308 => self.events.access(o, None, w),
             _ => None,
         }

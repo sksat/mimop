@@ -209,3 +209,106 @@ fn an_empty_transfer_probes_the_address() {
         }
     }
 }
+
+// nRF52840 PS, SPIS — Semaphore, EasyDMA and STATUS.
+#[test]
+fn spis_handover_and_ignored_frame() {
+    use mimop::board_io::SpiTransfer;
+    for config in 0..8 {
+        let mut b = Bus::default();
+        b.ram[0] = 0x12;
+        program(
+            &mut b,
+            &[
+                (0x554, config),
+                (0x55c, 0xaa),
+                (0x5c0, 0xbb),
+                (0x500, 2),
+                (0x534, RAM + 4),
+                (0x538, 1),
+                (0x544, RAM),
+                (0x548, 1),
+            ],
+        );
+        let x = SpiTransfer {
+            bus: 0,
+            words: vec![0x31, 0x32],
+            hz: 1_000_000,
+        };
+        b.spi_transfer(x.clone()).unwrap();
+        finish(&mut b);
+        assert_eq!(b.host.spi.pop_front().unwrap().words, [Some(0xaa); 2]);
+        assert_eq!(b.read32(&(), M + 0x104).unwrap(), 0);
+        program(&mut b, &[(0x28, 1)]);
+        b.spi_transfer(x).unwrap();
+        b.advance(b.now + 512);
+        assert_eq!(b.read32(&(), M + 0x110).unwrap(), 1);
+        program(&mut b, &[(0x24, 1)]);
+        assert_eq!(b.read32(&(), M + 0x400).unwrap(), 3);
+        finish(&mut b);
+        assert_eq!(
+            b.host.spi.pop_front().unwrap().words,
+            [Some(0x12), Some(0xbb)]
+        );
+        assert_eq!(b.ram[4], 0x31);
+        for (o, v) in [
+            (0x104, 1),
+            (0x128, 1),
+            (0x400, 1),
+            (0x440, 3),
+            (0x53c, 1),
+            (0x54c, 1),
+        ] {
+            assert_eq!(b.read32(&(), M + o).unwrap(), v);
+        }
+        program(&mut b, &[(0x440, 1), (0x500, 0), (0x500, 7)]);
+        assert!(b.write32(&(), M + 0x500, 2).is_err());
+    }
+}
+
+// nRF52840 PS, TWIS — Address matching, Read and write sequences, SHORTS and ERRORSRC.
+#[test]
+fn twis_repeated_start_stretches() {
+    use mimop::board_io::I2cTransfer;
+    let mut b = Bus::default();
+    program(
+        &mut b,
+        &[
+            (0x588, 22),
+            (0x58c, 23),
+            (0x594, 3),
+            (0x200, 1 << 14),
+            (0x500, 9),
+            (0x534, RAM),
+            (0x538, 1),
+            (0x544, RAM),
+            (0x548, 1),
+            (0x5c0, 0xee),
+        ],
+    );
+    b.i2c_transfer(I2cTransfer {
+        bus: 0,
+        address: 23,
+        write: vec![42],
+        read: 2,
+        restart: true,
+        hz: 100000,
+    })
+    .unwrap();
+    finish(&mut b);
+    assert_eq!(b.read32(&(), M + 0x4d4).unwrap(), 1);
+    assert_eq!(b.read32(&(), M + 0x164).unwrap(), 1);
+    program(&mut b, &[(0x30, 1)]);
+    finish(&mut b);
+    assert_eq!(b.read32(&(), M + 0x168).unwrap(), 1);
+    program(&mut b, &[(0x34, 1)]);
+    assert!(b.next_event().is_none());
+    program(&mut b, &[(32, 1)]);
+    finish(&mut b);
+    let r = b.host.i2c.pop_front().unwrap();
+    assert_eq!(r.acks, [true; 3]);
+    assert_eq!(r.bytes, [42, 0xee]);
+    for (o, v) in [(0x104, 1), (0x124, 1), (0x14c, 1), (0x150, 1), (0x4d0, 8)] {
+        assert_eq!(b.read32(&(), M + o).unwrap(), v);
+    }
+}
