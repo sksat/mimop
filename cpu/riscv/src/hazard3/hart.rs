@@ -391,6 +391,92 @@ impl Hart {
         Some(hw | ((high as u32) << 16))
     }
 
+    #[inline(always)]
+    fn register_op(&mut self, insn: Insn, mut next: u32) -> Option<u32> {
+        let oldpc = self.pc;
+        match insn {
+            Insn::Lui { rd, imm } => self.set_reg(rd as usize, imm),
+            Insn::Auipc { rd, imm } => self.set_reg(rd as usize, oldpc.wrapping_add(imm)),
+            Insn::Jal { rd, imm } => {
+                self.set_reg(rd as usize, next);
+                next = oldpc.wrapping_add(imm)
+            }
+            Insn::Jalr { rd, rs1, imm } => {
+                let target = self.reg(rs1 as usize).wrapping_add(imm) & !1;
+                self.set_reg(rd as usize, next);
+                next = target
+            }
+            Insn::Branch {
+                kind,
+                rs1,
+                rs2,
+                imm,
+            } => {
+                let a = self.reg(rs1 as usize);
+                let b = self.reg(rs2 as usize);
+                if exec::branch_taken(kind, a, b) {
+                    next = oldpc.wrapping_add(imm)
+                }
+            }
+            Insn::OpImm { kind, rd, rs1, imm } => {
+                let a = self.reg(rs1 as usize);
+                let v = exec::op_imm(kind, a, imm);
+                self.set_reg(rd as usize, v)
+            }
+            Insn::Op {
+                kind,
+                rd,
+                rs1,
+                rs2,
+                sub,
+            } => {
+                let a = self.reg(rs1 as usize);
+                let b = self.reg(rs2 as usize);
+                let v = exec::op(kind, sub, a, b);
+                self.set_reg(rd as usize, v)
+            }
+
+            _ => return None,
+        }
+        Some(next)
+    }
+
+    /// Run while instruction memory, permissions and interrupt inputs are stable.
+    /// The local PC tags expire before any store, CSR change or external event.
+    pub fn run_registers<B: BusAccessor<()>>(
+        &mut self,
+        bus: &mut B,
+        cache: &mut DecodeCache,
+        budget: u64,
+    ) -> u64 {
+        if self.sleeping != SleepMode::Awake || self.mie & self.mip != 0 && self.mstatus & 8 != 0 {
+            return 0;
+        }
+        let mut slots = [None; 64];
+        let mut count = 0;
+        while count < budget && self.pc >= 0x8000 {
+            let slot = &mut slots[(self.pc as usize >> 1) & 63];
+            let d = match *slot {
+                Some((pc, d)) if pc == self.pc => d,
+                _ => {
+                    let Some(raw) = self.fetch_instruction(bus, &()) else {
+                        break;
+                    };
+                    let d = cache.get(self.pc, raw);
+                    *slot = Some((self.pc, d));
+                    d
+                }
+            };
+            let Some(next) = self.register_op(d.insn, self.pc.wrapping_add(d.len as u32)) else {
+                break;
+            };
+            self.pc = next;
+            count += 1;
+        }
+        self.retire_repeated(count);
+        count
+    }
+
     /// Execute one instruction or take an enabled interrupt. An AMO with a
     /// failed exclusive write retries on the next call without committing.
     pub fn step<Ctx, B: BusAccessor<Ctx>>(
@@ -422,7 +508,7 @@ impl Hart {
             return o;
         };
         let d = cache.get(self.pc, raw);
-        let oldpc = self.pc;
+
         let mut next = self.pc.wrapping_add(d.len as u32);
         let mut written_counter = None;
         let old_cycle = self.mcycle;
@@ -430,6 +516,15 @@ impl Hart {
         let old_inhibit = self.inhibit;
         let result: Result<(), Fault> = (|| {
             match d.insn {
+                insn @ (Insn::Lui { .. }
+                | Insn::Auipc { .. }
+                | Insn::Jal { .. }
+                | Insn::Jalr { .. }
+                | Insn::Branch { .. }
+                | Insn::OpImm { .. }
+                | Insn::Op { .. }) => {
+                    next = self.register_op(insn, next).unwrap();
+                }
                 Insn::Illegal => return Err(Fault::Trap(2)),
                 Insn::Bit {
                     kind,
@@ -461,29 +556,6 @@ impl Hart {
                     } else {
                         self.set_reg(10, self.reg(reg(r1) as usize));
                         self.set_reg(11, self.reg(reg(r2) as usize));
-                    }
-                }
-                Insn::Lui { rd, imm } => self.set_reg(rd as usize, imm),
-                Insn::Auipc { rd, imm } => self.set_reg(rd as usize, oldpc.wrapping_add(imm)),
-                Insn::Jal { rd, imm } => {
-                    self.set_reg(rd as usize, next);
-                    next = oldpc.wrapping_add(imm)
-                }
-                Insn::Jalr { rd, rs1, imm } => {
-                    let target = self.reg(rs1 as usize).wrapping_add(imm) & !1;
-                    self.set_reg(rd as usize, next);
-                    next = target
-                }
-                Insn::Branch {
-                    kind,
-                    rs1,
-                    rs2,
-                    imm,
-                } => {
-                    let a = self.reg(rs1 as usize);
-                    let b = self.reg(rs2 as usize);
-                    if exec::branch_taken(kind, a, b) {
-                        next = oldpc.wrapping_add(imm)
                     }
                 }
                 Insn::Load { kind, rd, rs1, imm } => {
@@ -549,23 +621,6 @@ impl Hart {
                         StoreKind::Word => bus.write32(ctx, addr, v),
                     }
                     .map_err(|_| Fault::Trap(7))?;
-                }
-                Insn::OpImm { kind, rd, rs1, imm } => {
-                    let a = self.reg(rs1 as usize);
-                    let v = exec::op_imm(kind, a, imm);
-                    self.set_reg(rd as usize, v)
-                }
-                Insn::Op {
-                    kind,
-                    rd,
-                    rs1,
-                    rs2,
-                    sub,
-                } => {
-                    let a = self.reg(rs1 as usize);
-                    let b = self.reg(rs2 as usize);
-                    let v = exec::op(kind, sub, a, b);
-                    self.set_reg(rd as usize, v)
                 }
                 Insn::Atomic { kind, rd, rs1, rs2 } => {
                     if kind != AtomicKind::Sc {

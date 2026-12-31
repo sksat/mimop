@@ -10521,3 +10521,41 @@ j .",
     restored.run_until(Tick(36));
     assert!(restored.save_state().unwrap() == s.save_state().unwrap());
 }
+
+#[test]
+fn hazard3_rewritten_sram_and_mixed_cores() {
+    let Some(elf) = hazard3_firmware::assemble(
+        0x20000000,
+        "
+.option norvc
+la t0,patch
+li t1,0x00250513
+li t2,8
+patch: addi a0,a0,1
+bltu a0,t2,patch
+sw t1,0(t0)
+j patch
+.org 256
+.short 0x3101,0xe7fd",
+    ) else {
+        return;
+    };
+    for mixed in [false, true] {
+        let s = checked_run(
+            || {
+                let mut s = Rp2350System::new();
+                s.load_elf(&elf).unwrap();
+                if mixed {
+                    s.core1 = Rp2350System::new().core1;
+                    s.launch_core1(0x20000101, 0x20008000, 0x20000200);
+                }
+                s
+            },
+            48,
+        );
+        let CpuCore::RiscV(h) = &s.core0 else {
+            panic!()
+        };
+        assert!(h.reg(10) > 8 && h.reg(10).is_multiple_of(2));
+    }
+}

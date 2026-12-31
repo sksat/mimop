@@ -87,8 +87,12 @@ impl Rp2350System {
         false
     }
 
-    #[inline(never)]
-    pub(super) fn step_riscv(&mut self, id: u32) -> bool {
+    #[inline]
+    fn hart_bus<'a>(
+        &'a mut self,
+        id: u32,
+        effects: &'a mut BusEffects,
+    ) -> (&'a mut Hart, HartBus<'a>) {
         let (core, nvic, scs) = if id == 0 {
             (&mut self.core0, &mut self.nvic0, &mut self.scs0)
         } else {
@@ -97,12 +101,8 @@ impl Rp2350System {
         let CpuCore::RiscV(h) = core else {
             unreachable!()
         };
-        let pc = h.pc();
-        let mut effects = BusEffects {
-            gpio_dirty: self.gpio_dirty,
-            ..Default::default()
-        };
-        let mut bus = HartBus {
+
+        let bus = HartBus {
             fetch: h.privilege(),
             data: h.data_privilege(),
             unsupported: Default::default(),
@@ -119,9 +119,35 @@ impl Rp2350System {
                     irq_mask: Default::default(),
                     core_id: id,
                 },
-                effects: &mut effects,
+                effects,
             },
         };
+
+        (h, bus)
+    }
+
+    fn run_registers(&mut self, end: Tick) {
+        let budget = end.0 - self.current_tick.0;
+        let mut effects = BusEffects::default();
+        let (h, mut bus) = self.hart_bus(0, &mut effects);
+        let ticks = CACHE.with_borrow_mut(|cache| h.run_registers(&mut bus, cache, budget));
+        self.current_tick.0 += ticks;
+        self.periph.sio.interrupts.advance(self.current_tick.0);
+        self.batched_ticks += ticks;
+        self.profile.add_total_steps(ticks);
+        self.profile.add_cpu_steps(ticks);
+        self.profile.add_timer_settles(ticks);
+        self.profile.add_irq_checks(ticks);
+    }
+
+    #[inline(never)]
+    pub(super) fn step_riscv(&mut self, id: u32) -> bool {
+        let mut effects = BusEffects {
+            gpio_dirty: self.gpio_dirty,
+            ..Default::default()
+        };
+        let (h, mut bus) = self.hart_bus(id, &mut effects);
+        let pc = h.pc();
         let outcome = CACHE.with_borrow_mut(|cache| h.step(&mut bus, &(), cache));
         // Retire the synthetic c.jr ra before applying effects so a trap can preempt the call.
         if pc < 0x8000
@@ -130,7 +156,7 @@ impl Rp2350System {
         {
             return self.halt_riscv(id, pc, reason);
         }
-        self.gpio_dirty = bus.inner.effects.gpio_dirty;
+        let dirty = bus.inner.effects.gpio_dirty;
         if let Some((addr, reason)) = bus.unsupported.get() {
             return self.halt_riscv(id, pc, format_args!("unsupported {reason} at {addr:#010x}"));
         }
@@ -162,10 +188,13 @@ impl Rp2350System {
                 format_args!("{cause} mcause={mcause} mtvec target={target:#010x}"),
             );
         }
+        let sleep = h.sleep_state().mode;
+        let unblock = h.take_unblock_out();
+        self.gpio_dirty = dirty;
         if outcome == StepOutcome::Retired {
             self.profile.inc_cpu_steps();
         }
-        match h.sleep_state().mode {
+        match sleep {
             SleepMode::Wfi => self.wfi_sleeping[id as usize] = true,
             SleepMode::Block => self.wfe_sleeping[id as usize] = true,
             SleepMode::Awake => {}
@@ -174,8 +203,8 @@ impl Rp2350System {
             || effects.deferred.is_some()
             || effects.fifo_drained
             || outcome != StepOutcome::Retired
-            || h.sleep_state().mode != SleepMode::Awake;
-        if h.take_unblock_out() {
+            || sleep != SleepMode::Awake;
+        if unblock {
             self.batch_break = true;
             self.signal_event(1 - id);
         }
@@ -240,6 +269,12 @@ impl Rp2350System {
             }
             while self.current_tick < end {
                 let dual = self.core1_running;
+                if !dual && !self.is_asleep(0) {
+                    self.run_registers(end);
+                    if self.current_tick == end {
+                        break;
+                    }
+                }
                 let CpuCore::RiscV(h) = &self.core0 else {
                     unreachable!()
                 };

@@ -1308,6 +1308,12 @@ DirectElf の合成 ROM は RISC-V の関数とデータの検索口を分ける
 
 Arm の共通経路では SIO の比較期限を既存の周辺機器の期限に含める。FIFO の割り込みは受信とエラーの論理和を取り、pending を変更する必要がある時だけ NVIC を更新する。変更前の `6542611a` と変更後の `b4e5743c` で同じホスト、同じ ELF を用い、`perf/icount` の RP2350 全 22 件を Callgrind で比較した。全件でホスト命令数が減り、合計は 3,414,645,548 から 3,395,810,940 になった。CI の保存値とは glibc の版と一部の ELF が異なる。
 
+#### Hazard3 の実行速度
+
+Linux の release（シンボル保持）で Pico 2 を 3000 万 tick 実行した。変更前の所要時間は h3_compute 1.349 秒、h3_poll 1.574 秒、h3_wfi 0.558 秒、Arm arith_loop 0.146 秒、rp235x-hal の blinky 0.737 秒、uart 0.724 秒。別途 2000 万 tick を perf record（4 kHz）で測定した。計算では step_riscv が 43%、HartBus の check と fetch16 が計 41%。TIMER0 待ちは同じ順で 37%、33%。MTIME 割り込み待ちは run_until_reference が 52%、settle_tick が 23%、check_riscv_interrupt が 15% を占めた。DecodeCache は既に命令語を照合していたが、ヒット時にも半語ごとに権限判定とフェッチを繰り返していた。
+
+単一コアでレジスタ演算と分岐が続く間、検査済みの PC とデコード結果を再利用する。演算は step と共通で、カウンタと MTIME を区間末で進める。ストア、CSR 操作、例外、周辺機器の期限より先に PC の表を破棄するため、SRAM 書き換え、flash 書き込み、電源断、リセットをまたがない。Callgrind 3.22 の 200 万 tick で h3_compute は 490.86 → 74.17 Ir/tick、h3_poll は 619.00 → 630.67、h3_wfi は 300.04 → 300.04。
+
 ### 10.13 Cortex-M コアの共有 crate (`mimop-cortex-m`)
 
 STM32 (M0/M0+、M3、M4F、M7、M33) の追加と、FreeRTOS が使う例外 (SVC、PendSV、SysTick、HardFault への fault 配送) を RP2040 / RP2350 / STM32 で一度だけ実装するために、Cortex-M の CPU コアを `cpu/cortex-m` の `mimop-cortex-m` crate に移していく。ARMv6-M (`v6m`) と ARMv8-M Mainline (`v7m`) は統合せず、別実装のまま置く。RP2040 の decode cache は PC をタグにしてフェッチも省く。RP2350 の decode cache は毎回フェッチしてエンコーディングを照合する。両者は無効化、fault、fused loop の前提が異なるためである。tick、バス、poll 早送りと `run_*` の fused loop は SoC crate に残し、1 命令の実行と slow path を担う Mainline の fused-loop 入口は `mimop-cortex-m` の `v7m::fused` に置く (2026-12-07 までは macro `mainline_fused_entry!` を各 SoC crate で展開していた。下の「macro の撤去」)。RP2350 の DCP / RCP / GPIOC とその状態も SoC 側に残し、静的な (generic な) hook で渡す。ISA の差は静的な型と const generic で表し、hot path に `dyn` を入れない。
