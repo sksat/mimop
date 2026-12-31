@@ -3,6 +3,8 @@ use std::process::{Command, Output};
 
 #[path = "support/arm.rs"]
 mod arm;
+#[path = "support/stm32_reserved.rs"]
+mod stm32_reserved;
 use arm::arm_elf_image;
 
 const LOAD_ADDR: u32 = 0x2000_0000;
@@ -584,17 +586,7 @@ fn strict_state_rejects_explicit_lenient_policy() {
 fn stm32_reserved_rtc_and_crc_registers_halt_even_in_lenient_mode() {
     let dir = mimop_testkit::scratch::ScratchDir::new("cli-mmio-backup");
     let path = dir.join("reserved.elf");
-    for (address, reason) in [
-        (0x4000_28a0, "RTC reserved register"),
-        (0x4002_3010, "CRC reserved register"),
-    ] {
-        // Enable CRC on AHB1, then read just past the F411 register bank.
-        let image = arm_elf_image(
-            NUCLEO_LOAD_ADDR,
-            0x2002_0000,
-            &[0x4902, 0x4803, 0x6008, 0x4903, 0x6808, 0xe7fe],
-            &[0x4002_3830, 1 << 12, address],
-        );
+    for (image, reason) in stm32_reserved::firmware() {
         std::fs::write(&path, image).unwrap();
         for policy in ["strict", "lenient"] {
             let args = [

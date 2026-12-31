@@ -2013,8 +2013,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
                 value
             }
-            Target::Rtc => self.rtc_access(address, lanes, None),
+            Target::Rtc => {
+                self.bump_boundary_generation();
+                self.rtc_access(address, lanes, None)
+            }
             Target::Crc => {
+                self.bump_boundary_generation();
                 if self.rcc.read(crate::rcc::reg::AHB1ENR)
                     & !self.rcc.read(crate::rcc::reg::AHB1RSTR)
                     & 4096

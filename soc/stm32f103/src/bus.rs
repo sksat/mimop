@@ -1220,6 +1220,7 @@ impl Stm32f103Bus {
         // The decoded target already resolves bit-band aliases. A second decode at
         // every CPU boundary would charge unrelated reads for every serial window.
         let side_effect = match target {
+            Target::Rtc | Target::Crc => true,
             Target::Serial(..) => true,
             Target::Adc(_, o) => o & !3 == adc::reg::DR,
             Target::Usart(_, o) => o & !3 == usart::reg::DR,

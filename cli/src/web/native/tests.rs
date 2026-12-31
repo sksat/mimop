@@ -339,3 +339,28 @@ fn nrf_adc_matches_browser_bridge() {
         assert!(n.emu.save_state(false).unwrap() == browser.save_state(false).unwrap());
     }
 }
+
+#[path = "../../../tests/support/arm.rs"]
+mod arm;
+#[path = "../../../tests/support/stm32_reserved.rs"]
+mod stm32_reserved;
+
+#[test]
+fn stm32_reserved_registers_stop_server_and_browser_at_the_same_tick() {
+    for (elf, reason) in stm32_reserved::firmware() {
+        let mut server = Native::new("nucleo-f411re").unwrap();
+        let _rx = server.join(1);
+        server.command(1, &begin("load_elf", elf.len(), 1)).unwrap();
+        server.chunk(1, &elf);
+        server.command(1, &end(1)).unwrap();
+        server.emu.run_slice(10);
+        let mut browser = Emulator::new("nucleo-f411re").unwrap();
+        browser.set_mmio_policy(MmioPolicy::Lenient).unwrap();
+        browser.load_elf(&elf).unwrap();
+        browser.run_slice(10);
+        assert!(browser.halt_reason().unwrap().contains(reason));
+        assert_eq!(browser.lenient_mmio_warning_count(), 0);
+        assert_eq!(server.emu.halt_reason(), browser.halt_reason());
+        assert_eq!(server.emu.current_tick(), browser.current_tick());
+    }
+}
