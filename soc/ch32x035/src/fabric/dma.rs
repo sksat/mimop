@@ -77,19 +77,30 @@ impl Channel {
             && (!self.enabled() || self.supported(i))
     }
 
+    fn memory_endpoint(&self) -> bool {
+        (SRAM..SRAM + 20480).contains(&self.peripheral) || flash_offset(self.peripheral).is_some()
+    }
+    fn gpio_endpoint(&self) -> bool {
+        (GPIOA..GPIOA + 3072).contains(&self.peripheral)
+    }
     fn supported(&self, i: usize) -> bool {
         if self.cfg & MEM2MEM != 0 {
             return true;
         }
+        let (uart, tx) = REQUEST[i];
+        if self.memory_endpoint() {
+            return true;
+        }
+        if timer_index(self.peripheral).is_some() {
+            return (self.cfg & PSIZE == 256
+                || self.cfg & PSIZE == 512 && (52..=64).contains(&(self.peripheral & 1023)))
+                && self.peripheral & 3 == 0;
+        }
+        if self.gpio_endpoint() {
+            return self.cfg & PSIZE == 512 && self.peripheral & 3 == 0;
+        }
         if self.cfg & PINC != 0 {
             return false;
-        }
-        let (uart, tx) = REQUEST[i];
-        if let Some(t) = timer_index(self.peripheral) {
-            return TIMER_EVENTS[t][i] != 0
-                && (self.cfg & PSIZE == 256
-                    || self.cfg & PSIZE == 512 && (52..=64).contains(&(self.peripheral & 1023)))
-                && self.peripheral & 3 == 0;
         }
         if self.peripheral == ADC_DR {
             return i == 0 && self.cfg & (DIR | PSIZE) == 256;
@@ -242,7 +253,7 @@ impl Fabric {
             let pulses = self.tim[t].take_requests();
             if pulses != 0 && !gated {
                 for (i, c) in self.dma.iter_mut().enumerate() {
-                    if c.enabled() && map[i] & pulses != 0 && timer_index(c.peripheral) == Some(t) {
+                    if c.enabled() && map[i] & pulses != 0 && c.cfg & MEM2MEM == 0 {
                         c.requested = true;
                     }
                 }
@@ -253,15 +264,21 @@ impl Fabric {
             && let Some(i) = self.dma_winner()
         {
             self.dma_ready = self.cycles + 1;
-            if self.dma[i].cfg & MEM2MEM != 0 {
+            if self.dma[i].cfg & MEM2MEM != 0 || self.dma[i].memory_endpoint() {
+                self.dma[i].requested = false;
                 self.memory_copy(i);
             } else {
                 let (uart, _) = REQUEST[i];
+                let (peripheral, peripheral_width) = self.dma[i].endpoint(true);
+                if let Some(t) = timer_index(peripheral)
+                    && !self.running(t)
+                {
+                    return Err("DMA timer clock gated".into());
+                }
                 let c = &mut self.dma[i];
                 c.requested = false;
                 let tx = c.cfg & DIR != 0;
                 let (addr, width) = c.endpoint(false);
-                let (_, peripheral_width) = c.endpoint(true);
                 let index = addr.wrapping_sub(SRAM) as usize;
                 let ram = self.ram.get_mut(index..index + width);
                 let memory = ram.as_deref().or_else(|| {
@@ -279,15 +296,30 @@ impl Fabric {
                     let n = width.min(peripheral_width);
                     buf[..n].copy_from_slice(&src[..n]);
                     let w = tx.then_some(u32::from_le_bytes(buf));
-                    let data = match c.peripheral {
+                    let data = match peripheral {
+                        a if c.gpio_endpoint() && (GPIOA..GPIOA + 3072).contains(&a) => {
+                            let b = ((a - GPIOA) / 1024) as usize;
+                            if self.apb2 & !self.rst2 & (IOPAEN << b) == 0 {
+                                return Err("DMA GPIO clock gated".into());
+                            }
+                            self.gpio[b].access(a & 1023, w, &self.pads[b])?
+                        }
                         a if timer_index(a).is_some() => {
                             let t = timer_index(a).unwrap();
+                            if a & 3 != 0
+                                || peripheral_width == 4 && !(52..=64).contains(&(a & 1023))
+                            {
+                                return Err(format!("unsupported DMA timer offset {a:#x}"));
+                            }
                             self.tim[t].access(t, a & 1023, w)?
                         }
                         ADC_DR => self.adc.read_data(),
                         SPI_DR => self.buses.spi_access(self.cycles, 12, w)?,
                         I2C_DR => self.buses.i2c_access(self.cycles, 16, w, c.count == 1)?,
-                        _ => self.serial[uart].access(self.cycles, usart::DATAR, w)?,
+                        a if a == usart::BASE[uart] + usart::DATAR => {
+                            self.serial[uart].access(self.cycles, usart::DATAR, w)?
+                        }
+                        _ => return Err(format!("unsupported DMA endpoint {peripheral:#x}")),
                     };
                     if !tx && let Some(dst) = ram {
                         dst.fill(0);
@@ -327,9 +359,13 @@ impl Fabric {
                 let c = &self.dma[i];
                 c.enabled()
                     && (c.cfg & MEM2MEM != 0
+                        || c.requested
                         || match c.peripheral {
-                            a if timer_index(a).is_some() => {
-                                c.requested && self.running(timer_index(a).unwrap())
+                            a if timer_index(a).is_some()
+                                || c.memory_endpoint()
+                                || c.gpio_endpoint() =>
+                            {
+                                false
                             }
                             ADC_DR => self.apb2 & ADC != 0 && self.adc.request(),
                             SPI_DR => {

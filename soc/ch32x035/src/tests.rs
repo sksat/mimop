@@ -1613,3 +1613,36 @@ fn smart_clock_guard_and_ir() {
     }
     assert_eq!(s.bus.access(0x40013804, 2, None).unwrap(), 0x5a);
 }
+
+// RM §§9.2.1–3. TIM1_UP requests on channel 5 do not select PADDR.
+#[test]
+fn timer_dma_to_gpio() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.bus.ram[..8].copy_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
+    for (a, v) in [
+        (0x40021014, 1),
+        (0x40021018, 2052),
+        (0x40010800, 0x44444443),
+        (0x4002005c, 2),
+        (0x40020060, 0x40010810),
+        (0x40020064, elf::SRAM),
+        (0x40020058, 0xad1),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    for (a, v) in [(44, 7), (12, 256), (0, 1)] {
+        s.bus.access(0x40012c00 + a, 2, Some(v)).unwrap();
+    }
+    for _ in 0..10 {
+        s.step_one().unwrap();
+    }
+    assert!(s.pad(PortId::A, 0).unwrap().high);
+    let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+    for _ in 0..10 {
+        s.step_one().unwrap();
+    }
+    r.run_until(s.now).unwrap();
+    assert_eq!(s, r);
+    assert!(!s.pad(PortId::A, 0).unwrap().high);
+}

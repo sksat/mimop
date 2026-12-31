@@ -36,6 +36,12 @@ fn main() -> ! {
         );
         write_volatile(0x20003000 as *mut u16, read_volatile(reg(36)));
         write_volatile(0x20003002 as *mut u16, read_volatile(reg(16)));
+        write_volatile(0x40020058 as *mut u32, 0);
+        write_volatile(0x4002005c as *mut u32, 1);
+        write_volatile(0x40020060 as *mut u32, 0x20003014);
+        write_volatile(0x40020064 as *mut u32, 0x2000300c);
+        write_volatile(0x40020058 as *mut u32, 0xa11);
+        write_volatile(reg(20), 1);
         write_volatile(reg(0), 0);
         write_volatile(reg(36), 0);
         let ch = ch32_hal::timer::Channel::Ch1;

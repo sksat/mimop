@@ -14,7 +14,7 @@ All crates in the workspace share one version and are released together.
 - CH32X035: one-pulse timers, external clocks, filtered inputs and pin-triggered slave modes,
   plus TIM1/2 cascades, down-counting, centre alignment, repetition, quadrature input,
   complementary PWM, dead time, break input, locks and DMA requests. DMA1 supports
-  memory copies and independent 8-, 16- and 32-bit transfer widths. ADC1 adds
+  memory copies, timer-driven GPIO transfers and independent 8-, 16- and 32-bit transfer widths. ADC1 adds
   regular and injected scans, continuous and discontinuous modes, hardware
   triggers and an analog watchdog. SPI1 supports slave transfers and hardware NSS.
   I2C1 adds slave mode, 10-bit address sequences, general call and PEC.

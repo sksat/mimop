@@ -328,6 +328,7 @@ fn repeated_down_pulse_and_encoder() {
     assert_eq!(s.peek(0x20003002, 2).unwrap() & 1, 1);
     // RM table 12-2. Only the repetition update reaches TIM2.
     assert_eq!(s.peek(0x20003010, 2), Some(1));
+    assert_eq!(s.peek(0x20003014, 2), Some(127));
     // RM §9.2.3. TIM1_UP on DMA1 channel 5.
     assert_eq!(s.peek(0x2000300c, 2), Some(127));
     // RM §§12.4.9, 12.4.18.

@@ -692,7 +692,7 @@ CPU cycle when the divider changes.
 | SPI1 | 🟡 | Half-duplex slave, CRC and pin-level clocks |
 | I2C1 | 🟡 | Multi-master arbitration, ARP and PEC with POS set |
 | ADC1 | 🟡 | Extra watchdog scan and reset outputs |
-| DMA1 | 🟡 | Peripheral address increments outside memory copies, timer requests targeting other peripherals |
+| DMA1 | 🟡 | Address increments on serial and ADC data registers, timer DMA bursts |
 | Watchdogs (IWDG, WWDG) | ✅ | |
 | Sleep, Stop and Standby | 🟡 | Wake latency, voltage detection, software flash sleep and AWU counter phase across restarts |
 | Flash writing | 🟡 | Mass and 32 KiB erase, read protection transitions, option-controlled reset delay |
@@ -708,7 +708,7 @@ use the configured sample rate and stable sample count. ETR inversion and gating
 a divided ETR are unsupported. TIM1 and TIM2 drive complementary PWM with
 dead time, BKIN, automatic recovery and register locks. The transition to
 the idle level on break is immediate. Update, compare, capture and trigger
-events can request DMA transfers to or from registers of the requesting timer. TIM3 has no PD2 pad for the ETR route in the RM.
+events can request DMA transfers for timer registers, GPIO, memory or mapped serial and ADC data registers. TIM3 has no PD2 pad for the ETR route in the RM.
 
 USART1–4 support CTS/RTS, break, mute, synchronous CK, single-wire half duplex and all four stop
 lengths. Half cycles round up to an HCLK boundary. The board UART metadata
