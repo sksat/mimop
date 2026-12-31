@@ -889,6 +889,11 @@ fn settle_gpio_with(
     if effects.gpio_dirty {
         resolve_gpio_with(periph, resolved_gpio, profile);
         periph.sio.gpio.set_input(gpio_pin_level_of(resolved_gpio));
+        periph.io_bank0.sample_cts(
+            periph.sio.gpio.input().into(),
+            &mut periph.uart0,
+            &mut periph.uart1,
+        );
         periph
             .spi_bus
             .pads(&periph.io_bank0, periph.sio.gpio.input().into());
@@ -3645,17 +3650,28 @@ impl Rp2040System {
 
         // Wire transitions precede IRQ settle, so RX, TX, and RT changes
         // become visible to the NVIC on the same virtual tick.
-        if self.periph.io_bank0.modem_active() {
-            let pads = u64::from(self.gpio_pin_level());
-            let p = &mut self.periph;
-            p.io_bank0
-                .modem(self.current_tick.0, pads, &mut p.uart0, &mut p.uart1);
-        }
-        if self.periph.uart0.next_wire_due() <= current_tick.0 {
-            crate::uart::step_wire(&mut self.periph.uart0, current_tick.0);
-        }
-        if self.periph.uart1.next_wire_due() <= current_tick.0 {
-            crate::uart::step_wire(&mut self.periph.uart1, current_tick.0);
+        if self
+            .periph
+            .uart0
+            .next_wire_due()
+            .min(self.periph.uart1.next_wire_due())
+            <= self.current_tick.0
+        {
+            if self.periph.io_bank0.modem_active() {
+                let pads = u64::from(self.gpio_pin_level());
+                let p = &mut self.periph;
+                p.io_bank0
+                    .wire_boundary(self.current_tick.0, pads, &mut p.uart0, &mut p.uart1);
+            }
+            if self.periph.uart0.next_wire_due() <= current_tick.0 {
+                crate::uart::step_wire(&mut self.periph.uart0, current_tick.0);
+            }
+            if self.periph.uart1.next_wire_due() <= current_tick.0 {
+                crate::uart::step_wire(&mut self.periph.uart1, current_tick.0);
+            }
+            if self.periph.io_bank0.modem_active() {
+                self.effects.gpio_dirty = true;
+            }
         }
 
         // ADC: due when a conversion completes at or before current_tick.
@@ -6366,6 +6382,9 @@ impl Rp2040System {
         }
         let pin_levels = self.gpio_pin_level();
         self.periph.sio.gpio.set_input(pin_levels);
+        let p = &mut self.periph;
+        p.io_bank0
+            .sample_cts(pin_levels.into(), &mut p.uart0, &mut p.uart1);
         self.periph
             .spi_bus
             .pads(&self.periph.io_bank0, pin_levels.into());
@@ -6993,6 +7012,9 @@ impl DebugTarget for Rp2040System {
         self.resolve_gpio();
         let pin_levels = self.gpio_pin_level();
         self.periph.sio.gpio.set_input(pin_levels);
+        let p = &mut self.periph;
+        p.io_bank0
+            .sample_cts(pin_levels.into(), &mut p.uart0, &mut p.uart1);
         self.periph
             .spi_bus
             .pads(&self.periph.io_bank0, pin_levels.into());
@@ -7618,7 +7640,9 @@ impl<'a> SystemBus<'a> {
                     &mut self.periph.uart1
                 };
                 if offset == 0x000 {
-                    Some(uart.read_dr())
+                    let word = uart.read_dr();
+                    self.effects.gpio_dirty |= self.periph.io_bank0.modem_active();
+                    Some(word)
                 } else {
                     Some(uart.read(offset))
                 }
@@ -7806,6 +7830,9 @@ impl<'a> SystemBus<'a> {
                     write_kind.apply(uart.read(offset), value)
                 };
                 uart.write(offset, effective);
+                if offset != 0 {
+                    self.effects.gpio_dirty |= self.periph.io_bank0.modem_active();
+                }
                 true
             }
             MmioRegion::Spi {

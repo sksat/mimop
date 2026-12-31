@@ -3933,22 +3933,33 @@ impl Rp2350System {
         }
 
         // PL011 wire transitions complete frames before IRQ lines are sampled.
-        if self.periph.io_bank0.modem_active() {
-            let pads = raw_pad_levels(&self.periph);
-            self.gpio_dirty = true;
-            let p = &mut self.periph;
-            p.io_bank0
-                .modem(self.current_tick.0, pads, &mut p.uart0, &mut p.uart1);
-        }
-        if self.periph.uart0.next_wire_due() <= self.current_tick.0 {
-            self.periph.uart0.commit_due_rx(self.current_tick.0);
-            self.periph.uart0.commit_due_tx(self.current_tick.0);
-            self.periph.uart0.commit_due_rt(self.current_tick.0);
-        }
-        if self.periph.uart1.next_wire_due() <= self.current_tick.0 {
-            self.periph.uart1.commit_due_rx(self.current_tick.0);
-            self.periph.uart1.commit_due_tx(self.current_tick.0);
-            self.periph.uart1.commit_due_rt(self.current_tick.0);
+        if self
+            .periph
+            .uart0
+            .next_wire_due()
+            .min(self.periph.uart1.next_wire_due())
+            <= self.current_tick.0
+        {
+            if self.periph.io_bank0.modem_active() {
+                let pads = raw_pad_levels(&self.periph);
+
+                let p = &mut self.periph;
+                p.io_bank0
+                    .wire_boundary(self.current_tick.0, pads, &mut p.uart0, &mut p.uart1);
+            }
+            if self.periph.uart0.next_wire_due() <= self.current_tick.0 {
+                self.periph.uart0.commit_due_rx(self.current_tick.0);
+                self.periph.uart0.commit_due_tx(self.current_tick.0);
+                self.periph.uart0.commit_due_rt(self.current_tick.0);
+            }
+            if self.periph.uart1.next_wire_due() <= self.current_tick.0 {
+                self.periph.uart1.commit_due_rx(self.current_tick.0);
+                self.periph.uart1.commit_due_tx(self.current_tick.0);
+                self.periph.uart1.commit_due_rt(self.current_tick.0);
+            }
+            if self.periph.io_bank0.modem_active() {
+                self.resolve_dirty_gpio();
+            }
         }
 
         // SysTick: one compare per core per tick; the
@@ -4119,6 +4130,15 @@ impl Rp2350System {
         self.gpio_dirty = false;
     }
     fn sync_spi_pads(&mut self) {
+        let p = &mut self.periph;
+        p.io_bank0.sample_cts(
+            banks(
+                gpio_pin_level_lo_of(&self.resolved_gpio),
+                gpio_pin_level_lo_of(&self.resolved_gpio_hi),
+            ),
+            &mut p.uart0,
+            &mut p.uart1,
+        );
         self.periph.spi_bus.pads(
             &self.periph.io_bank0,
             banks(
@@ -7569,7 +7589,9 @@ impl<'a, L> SystemBus<'a, L> {
                     &mut self.periph.uart1
                 };
                 if offset == 0x000 {
-                    Some(uart.read_dr())
+                    let word = uart.read_dr();
+                    self.effects.gpio_dirty |= self.periph.io_bank0.modem_active();
+                    Some(word)
                 } else {
                     Some(uart.read(offset))
                 }
@@ -7723,6 +7745,9 @@ impl<'a, L> SystemBus<'a, L> {
                     write_kind.apply(uart.read(offset), value)
                 };
                 uart.write(offset, effective);
+                if offset != 0 {
+                    self.effects.gpio_dirty |= self.periph.io_bank0.modem_active();
+                }
                 true
             }
             MmioRegion::Timer {

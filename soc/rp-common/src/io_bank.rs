@@ -115,9 +115,11 @@ impl IoBank0 {
             mask
         }
     }
+    #[inline]
     pub fn modem_active(&self) -> bool {
         self.uart_wire.is_some() || self.func_mask(2) & 0xcccc_cccc_cccc != 0
     }
+    #[inline]
     pub fn rts_outputs(&self, a: &crate::pl011::Uart, b: &crate::pl011::Uart) -> (u64, u64) {
         let pins = self.func_mask(2) & 0x8888_8888_8888;
         if pins == 0 {
@@ -132,16 +134,26 @@ impl IoBank0 {
         }
         (out & pins, pins)
     }
-    pub fn modem(
+    pub fn wire_boundary(
         &self,
         now: u64,
-        mut pads: u64,
+        pads: u64,
         a: &mut crate::pl011::Uart,
         b: &mut crate::pl011::Uart,
     ) {
         if let Some(w) = self.uart_wire {
             self.deliver(now, &w, 0, a, b);
             self.deliver(now, &w, 4, b, a);
+        }
+        self.sample_cts(pads, a, b);
+    }
+    pub fn sample_cts(
+        &self,
+        mut pads: u64,
+        a: &mut crate::pl011::Uart,
+        b: &mut crate::pl011::Uart,
+    ) {
+        if let Some(w) = self.uart_wire {
             let (out, oe) = self.rts_outputs(a, b);
             let (out, oe) = self.drive(out, oe);
             let (out, oe) = self.pads.drive(out, oe);
@@ -658,5 +670,54 @@ mod qspi_tests {
                 assert!(!b.irq_enabled());
             }
         }
+    }
+}
+
+// RP2040 §§2.19, 4.2.4 and RP2350 §9.4. AUX moves only the data pair.
+#[test]
+fn flow_control_uses_muxed_pads() {
+    use crate::pl011::{RxEnqueue, Uart};
+    for (count, w, func, shift) in [
+        (30, [0, 1, 2, 3, 4, 5, 6, 7], 2, 8),
+        (48, [34, 35, 2, 3, 38, 39, 6, 7], 11, 12),
+    ] {
+        let mut io = IoBank0::new(0, count);
+        io.wire_uart(w).unwrap();
+        for (i, &pin) in w.iter().enumerate() {
+            io.write(4 + 8 * u32::from(pin), if i % 4 < 2 { func } else { 2 });
+        }
+        let (mut a, mut b) = (Uart::new().with_tx_wire_enabled(), Uart::new());
+        for u in [&mut a, &mut b] {
+            u.write(36, 1);
+            u.write(44, 0x70);
+            u.write(48, 0xc301);
+            u.write(52, 0);
+        }
+        for i in 0..5 {
+            a.write(0, i);
+        }
+        for _ in 0..5 {
+            let now = a.next_wire_due();
+            io.wire_boundary(now, 0, &mut a, &mut b);
+            a.commit_due_tx(now);
+        }
+        assert_eq!(io.rts_outputs(&a, &b), (128, 136));
+        assert_eq!(a.next_wire_due(), u64::MAX);
+        assert!(matches!(
+            b.enqueue_rx_paced(55, 10),
+            RxEnqueue::QueueFull { .. }
+        ));
+        assert_eq!(b.read_dr(), 0);
+        io.sample_cts(0, &mut a, &mut b);
+        assert_eq!(a.next_wire_due(), 0);
+        b.write(48, 0x301);
+        io.sample_cts(0, &mut a, &mut b);
+        assert_eq!(a.read(24) & 1, 0);
+        io.write(4 + 7 * 8, 2 | (1 << shift));
+        io.sample_cts(0, &mut a, &mut b);
+        assert_eq!(a.read(24) & 1, 1);
+        io.write(4 + 2 * 8, 2 | (1 << 16));
+        io.sample_cts(0, &mut a, &mut b);
+        assert_eq!(a.read(24) & 1, 0);
     }
 }

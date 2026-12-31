@@ -176,3 +176,18 @@ proptest! {
         );
     }
 }
+
+// RP2040 §§2.19, 4.2.4.2 and 4.2.6.1.
+#[test]
+fn external_cts_changes_are_visible_before_the_next_instruction() {
+    let mut sys = mimop_rp2040::system::Rp2040System::new();
+    sys.periph.io_bank0.write(0x4001_4014, 2);
+    sys.periph.uart0.write(0x38, 2);
+    sys.set_gpio_drive(4, 4);
+    assert_eq!(sys.periph.uart0.read(0x18) & 1, 0);
+    assert_eq!(sys.periph.uart0.read(0x40), 2);
+    sys.periph.uart0.write(0x44, 2);
+    sys.set_gpio_drive(4, 0);
+    assert_eq!(sys.periph.uart0.read(0x18) & 1, 1);
+    assert_eq!(sys.periph.uart0.read(0x40), 2);
+}
