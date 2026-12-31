@@ -125,7 +125,7 @@ number of executed instructions; [perf/README.md](perf/README.md) describes that
 - Keep commits focused; describe *why* in the commit message.
 - Update DESIGN.md when you change documented behaviour, limitations or the
   remaining-work lists.
-- Update `CHANGELOG.md` under `## [Unreleased]` for user-visible changes.
+- Describe user-visible changes at the top of `CHANGELOG.md`, as differences from the last release.
 - GitHub Actions in `.github/workflows/` must pin every `uses:` to a full
   `vX.Y.Z` version or a commit SHA, never a major-only tag such as `@v6`.
 
