@@ -183,7 +183,7 @@ impl SpiBus {
     }
     pub fn input(&mut self, now: u64, x: SpiTransfer) -> Result<(), InputError> {
         x.validate()?;
-        let slot = &mut self.host[x.bus as usize];
+        let slot = self.host.get_mut(x.bus as usize).ok_or_else(|| InputError::InvalidArgument("invalid RP SPI bus".into()))?;
         if self.wire.is_some() || slot.is_some() {
             return Err(InputError::Unsupported("SPI bus occupied".into()));
         }

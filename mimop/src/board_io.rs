@@ -53,7 +53,7 @@ pub struct SpiTransfer {
 }
 impl SpiTransfer {
     pub fn validate(&self) -> Result<(), InputError> {
-        if self.hz == 0 || self.words.is_empty() || self.bus > 1 {
+        if self.hz == 0 || self.words.is_empty() || self.bus > 6 {
             return Err(InputError::InvalidArgument(
                 "invalid SPI bus, word count or clock".into(),
             ));

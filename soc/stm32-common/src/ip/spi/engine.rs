@@ -6,7 +6,7 @@ pub(crate) fn frame_cycles(bits: u8, baud_rate_code: u32) -> u64 {
     u64::from(bits) * (2 << baud_rate_code)
 }
 
-fn wire_order(value: u32, bits: u8, lsb: bool) -> u32 {
+pub(crate) fn wire_order(value: u32, bits: u8, lsb: bool) -> u32 {
     if lsb {
         value.reverse_bits() >> (32 - bits)
     } else {
