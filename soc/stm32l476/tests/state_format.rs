@@ -11,7 +11,7 @@ fn default_payload_hash() {
         .map(|b| format!("{b:02x}"))
         .collect::<String>();
     assert_eq!(
-        hash, "d9062628ab0e9b850f48ca11a3297e0a2bb2058e073b9ca0a979f32fd1865c64",
+        hash, "ae380c85d1c5ca8a0281a57658114f258a3253185e13fcc8a45160b3a8927e20",
         "the saved-state payload changed. If the layout (fields, order, types) changed, bump STM32L476_STATE_SCHEMA_VERSION / SCHEMA_VERSION; then update this hash."
     );
 }

@@ -689,3 +689,28 @@ fn unexpected_start_during_address_sets_berr() {
     ip.write(ICR, ISR_BERR, !0, Tick(8));
     assert!(!ip.er_irq_line());
 }
+
+// RM0444 §32.4 figure 292 and §32.4.17 OVR. A late write is for the next byte.
+#[test]
+fn no_stretch_latches_tx_before_addr_interrupt() {
+    use mimop_stm32_common::ip::i2c::I2cBus;
+    for preload in [true, false] {
+        let mut s = I2cV2::new();
+        s.write(OAR1, 0x8050, !0, Tick(0));
+        s.write(CR1, CR1_PE | CR1_NOSTRETCH | CR1_TXDMAEN, !0, Tick(0));
+        if preload {
+            s.write(TXDR, 42, !0, Tick(0));
+        }
+        s.start();
+        assert!(s.address(40, true));
+        assert_eq!(s.isr() & ISR_OVR != 0, !preload);
+        assert!(s.tx_dma_request());
+        s.write(ICR, ICR_ADDRCF, !0, Tick(1));
+        s.write(TXDR, 7, !0, Tick(1));
+        assert_eq!(I2cBus::read(&mut s), if preload { 42 } else { 255 });
+        s.master_ack(true);
+        assert_eq!(I2cBus::read(&mut s), 7);
+        s.master_ack(false);
+        assert!(!s.tx_dma_request());
+    }
+}

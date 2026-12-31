@@ -119,6 +119,7 @@ pub struct I2cV2 {
     isr: u32,
     rx: u8,
     tx: u8,
+    shift: Option<u8>,
     remaining: u8,
     mode: u32,
     phase: Option<Phase<Rx>>,
@@ -142,6 +143,7 @@ impl Default for I2cV2 {
             isr: ISR_TXE,
             rx: 0,
             tx: 0,
+            shift: None,
             remaining: 0,
             mode: 0,
             phase: None,
@@ -460,6 +462,7 @@ impl I2cV2 {
                     self.due = None;
                     self.isr = ISR_TXE;
                     self.remaining = 0;
+                    self.shift = None;
                     self.line.clear();
                     self.cr2 &= !(CR2_START | CR2_STOP | CR2_PECBYTE | CR2_NACK);
                 }
@@ -592,6 +595,16 @@ impl I2cV2 {
             self.isr |= ISR_TXIS
         }
     }
+    // Without stretching, firmware services TXIS for the following byte.
+    fn shift_tx(&mut self) {
+        self.shift = Some(if self.isr & ISR_TXE == 0 {
+            self.tx
+        } else {
+            self.isr |= ISR_OVR;
+            255
+        });
+        self.isr |= ISR_TXE | ISR_TXIS;
+    }
     fn matched(&mut self, a: u8, r: bool) {
         self.line.selected = true;
         self.line.pending_ack = false;
@@ -602,6 +615,12 @@ impl I2cV2 {
             | u32::from(a) << 17
             | u32::from(r) << 16;
         self.cr2 &= !(CR2_NACK | CR2_PECBYTE);
+        if r && self.cr1 & CR1_NOSTRETCH != 0 {
+            if self.isr & ISR_STOPF != 0 {
+                self.isr |= ISR_OVR;
+            }
+            self.shift_tx();
+        }
         self.remaining = if self.cr1 & CR1_SBC != 0 {
             (self.cr2 >> 16) as u8
         } else {
@@ -672,6 +691,7 @@ impl I2cBus for I2cV2 {
         }
     }
     fn start(&mut self) {
+        self.shift = None;
         if self.isr & ISR_BUSY == 0 {
             self.line.pec = 0
         }
@@ -769,8 +789,9 @@ impl I2cBus for I2cV2 {
         if self.cr1 & CR1_SBC != 0 && self.remaining == 0 {
             return 255;
         }
-        if self.cr1 & CR1_NOSTRETCH != 0 && self.isr & ISR_STOPF != 0 {
-            self.isr |= ISR_OVR
+        if let Some(byte) = self.shift.take() {
+            self.feed(byte);
+            return byte;
         }
         let byte = if self.pec_due() {
             self.line.pec
@@ -789,7 +810,9 @@ impl I2cBus for I2cV2 {
         if !self.line.selected {
             return;
         }
-        if ack {
+        if ack && self.cr1 & CR1_NOSTRETCH != 0 {
+            self.shift_tx()
+        } else if ack {
             self.request_tx()
         } else {
             self.isr |= ISR_NACKF;
@@ -797,6 +820,7 @@ impl I2cBus for I2cV2 {
         }
     }
     fn stop(&mut self) {
+        self.shift = None;
         if self.line.selected {
             self.isr |= ISR_STOPF
         }
