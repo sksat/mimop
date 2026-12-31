@@ -62,3 +62,19 @@ fn pa0_tamper_erases_backup() {
     assert_eq!(s.cpu_read32(RTC_BASE + 0x50), Ok(0));
     assert_ne!(s.cpu_read32(RTC_BASE + 12).unwrap() & 0x4000, 0);
 }
+
+#[test]
+fn watchdog_does_not_turn_standby_into_rtc_stop() {
+    let mut s = common::program(&[0xbf30, 0xe7fe]);
+    for (a, v) in [
+        (0xe000ed10, 4),
+        (RCC_BASE + 0x58, 1 << 28 | 1 << 10),
+        (PWR_BASE, 0x303),
+        (RCC_BASE + 0x90, 0x8101),
+        (IWDG_BASE, 0xcccc),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.run_until(Tick(10));
+    assert!(s.halt_reason().unwrap().contains("Standby with RTC"));
+}

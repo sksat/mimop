@@ -20,6 +20,9 @@ impl Stm32l476Bus {
             1 => StopMode::Stop1,
             2 if cr & LPR != 0 => return Err("unsupported STM32L476 Stop2 while LPR is set"),
             2 => StopMode::Stop2,
+            3 if self.rcc.read(BDCR) & (1 << 15) != 0 => {
+                return Err("unsupported STM32L476 Standby with RTC enabled");
+            }
             3 if self.iwdg.running => StopMode::Standby,
             3 => return Err("unsupported STM32L476 low-power mode Standby"),
             _ => return Err("unsupported STM32L476 low-power mode Shutdown"),
