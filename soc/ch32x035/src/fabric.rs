@@ -155,11 +155,19 @@ impl Fabric {
         }
     }
 
+    pub(crate) fn peripheral_events(&mut self) -> Result<(), String> {
+        if self.apb2 & ADC != 0 {
+            self.adc.event(self.cycles);
+        }
+        self.buses
+            .events(self.cycles, self.apb2 & SPI != 0, self.apb1 & I2C != 0)
+    }
+
     pub fn schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
         p.line(29, self.apb2 & ADC != 0 && self.adc.irq());
         p.line(16, self.watch_irq());
-        self.bus_lines(p);
         self.dma_schedule(p)?;
+        self.bus_lines(p);
         self.exti.lines(p);
         for (i, (up, cc)) in [(35, 37), (TIM2_UP, TIM2_CC), (54, 54)]
             .into_iter()
@@ -196,8 +204,12 @@ impl Fabric {
             .saturating_add(timer.min(self.stk.next()))
             .min(serial)
             .min(self.dma_due())
-            .min(self.buses.due())
-            .min(self.adc.due())
+            .min(self.buses.due(self.apb2 & SPI != 0, self.apb1 & I2C != 0))
+            .min(if self.apb2 & ADC != 0 {
+                self.adc.due()
+            } else {
+                u64::MAX
+            })
             .min(self.flash_due())
             .min(self.watchdog_due())
     }
@@ -381,5 +393,18 @@ impl Fabric {
             && self.resolve().is_ok()
             && original == self.serial
             && self.edges.len() == count
+    }
+}
+
+// Keep remaining HCLK cycles while an APB gate is closed.
+fn gate_deadline<T>(pending: &mut Option<(u64, T)>, cycles: u64, old: u32, new: u32, bit: u32) {
+    if (old ^ new) & bit != 0
+        && let Some((due, _)) = pending
+    {
+        *due = if new & bit == 0 {
+            due.saturating_sub(cycles)
+        } else {
+            cycles.saturating_add(*due)
+        };
     }
 }

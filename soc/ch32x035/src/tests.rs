@@ -612,7 +612,7 @@ fn spi_dma_loopback() {
     b.schedule(&mut s.hart.pfic).unwrap();
     assert_eq!(b.due, 16);
     b.cycles = 16;
-    b.buses.events(16).unwrap();
+    b.peripheral_events().unwrap();
     b.schedule(&mut s.hart.pfic).unwrap();
     assert_eq!(b.ram[1], 0x5a);
 }
@@ -709,7 +709,7 @@ fn i2c_dma_write() {
     b.access(0x40005400, 4, Some(0x101)).unwrap();
     for tick in [16, 160, 304, 448] {
         b.cycles = tick;
-        b.buses.events(tick).unwrap();
+        b.peripheral_events().unwrap();
         if tick == 16 {
             b.access(0x40005410, 4, Some(0xa0)).unwrap();
         }
@@ -724,4 +724,40 @@ fn i2c_dma_write() {
         panic!()
     };
     assert_eq!(regs[3], 42);
+}
+
+#[test]
+fn gated_spi_and_adc_resume_at_saved_boundaries() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.set_adc_mv(0, 3300).unwrap();
+    for (a, v) in [
+        (0x40021018, 4608),
+        (0x40012408, 0x5e0001),
+        (0x40013000, 0x344),
+        (0x4001300c, 42),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    s.run_until(30).unwrap();
+    s.bus.now = s.now;
+    s.bus.access(0x40021018, 4, Some(0)).unwrap();
+    s.bus.schedule(&mut s.hart.pfic).unwrap();
+    assert_eq!(s.bus.due, u64::MAX);
+    s.run_until(600).unwrap();
+    let mut copy = System::from_state(&s.save_state().unwrap()).unwrap();
+    for sys in [&mut s, &mut copy] {
+        sys.bus.now = sys.now;
+        sys.bus.access(0x40021018, 4, Some(4608)).unwrap();
+        sys.bus.schedule(&mut sys.hart.pfic).unwrap();
+    }
+    for end in [666, 672, 978, 984] {
+        s.run_until(end).unwrap();
+        while copy.now < end {
+            copy.step_one().unwrap();
+        }
+        assert_eq!(s, copy);
+    }
+    assert_eq!(s.spi_frames(), 1);
+    assert_eq!(s.bus.access(0x4001244c, 4, None).unwrap(), 4095);
 }

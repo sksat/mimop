@@ -93,10 +93,15 @@ impl Fabric {
             }
             AHBPCENR if v & !(AHB_RESET | DMA1EN) == 0 => &mut self.ahb,
             APB2PCENR if v & !(GPIO_GATES | AFIOEN | USART1EN | ADC | SPI | TIM1EN) == 0 => {
+                if w.is_some() {
+                    gate_deadline(&mut self.adc.pending, self.cycles, self.apb2, v, ADC);
+                    gate_deadline(&mut self.buses.pending, self.cycles, self.apb2, v, SPI);
+                }
                 &mut self.apb2
             }
             APB1PCENR if v & !(TIM2EN | WWDG | I2C | TIM3EN | SERIAL_APB1) == 0 => {
                 if w.is_some() {
+                    gate_deadline(&mut self.buses.event, self.cycles, self.apb1, v, I2C);
                     self.watch.gate(self.cycles, v & WWDG != 0)
                 }
                 &mut self.apb1

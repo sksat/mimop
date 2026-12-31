@@ -20,7 +20,7 @@ pub(crate) struct Buses {
     rx: Option<u16>,
     overrun: bool,
     clear: bool,
-    pending: Option<(u64, u16)>,
+    pub(super) pending: Option<(u64, u16)>,
     cr: u32,
     cr2: u32,
     clock: u32,
@@ -29,7 +29,7 @@ pub(crate) struct Buses {
     seen: bool,
     data: u8,
     shift: Option<u8>,
-    event: Option<(u64, Event)>,
+    pub(super) event: Option<(u64, Event)>,
 }
 
 impl PartialEq for Buses {
@@ -40,10 +40,11 @@ impl PartialEq for Buses {
 impl Eq for Buses {}
 
 impl Buses {
-    pub(super) fn due(&self) -> u64 {
+    pub(super) fn due(&self, spi: bool, i2c: bool) -> u64 {
         self.pending
+            .filter(|_| spi)
             .map_or(u64::MAX, |x| x.0)
-            .min(self.event.map_or(u64::MAX, |x| x.0))
+            .min(self.event.filter(|_| i2c).map_or(u64::MAX, |x| x.0))
     }
     pub(super) fn reset_spi(&mut self) {
         self.pending = None;
@@ -243,8 +244,9 @@ impl Buses {
             self.cr2 & 2048 != 0 && self.sr & if tx { 128 } else { 64 } != 0
         }
     }
-    pub(crate) fn events(&mut self, now: u64) -> Result<(), String> {
+    pub(crate) fn events(&mut self, now: u64, spi: bool, i2c: bool) -> Result<(), String> {
         if let Some((due, word)) = self.pending
+            && spi
             && due <= now
         {
             self.pending = None;
@@ -257,6 +259,7 @@ impl Buses {
             }
         }
         if let Some((due, e)) = self.event
+            && i2c
             && due <= now
         {
             self.event = None;

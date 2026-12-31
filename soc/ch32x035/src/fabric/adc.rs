@@ -14,7 +14,7 @@ pub(crate) struct Adc {
     channel: u32,
     clock: u32,
     result: u32,
-    pending: Option<(u64, u32)>,
+    pub(super) pending: Option<(u64, u32)>,
 }
 impl Default for Adc {
     fn default() -> Self {

@@ -76,8 +76,7 @@ impl System {
                 self.bus.reset()?;
             }
             self.bus.flash_event();
-            self.bus.adc.event(self.bus.cycles);
-            self.bus.buses.events(self.bus.cycles)?;
+            self.bus.peripheral_events()?;
             self.bus.serial_events()?;
             self.bus.schedule(&mut self.hart.pfic)?
         }
