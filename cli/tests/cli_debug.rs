@@ -1151,3 +1151,113 @@ fn rv_hardware_stop() {
     );
     assert!(l.contains("hwbreak:") && l.contains("$02000000#"), "{l}");
 }
+
+// GDB's pipe transport exercises target-description negotiation without a listener.
+#[test]
+fn gdb_pipe() {
+    use mimop_gdb::{Avr, Hazard3, QingKe, Session};
+    use mimop_rp2350::system::{Arch, ArchSel, Rp2350System};
+    fn serve<T: mimop_gdb::GdbDebuggee>(mut sys: T, pc: u16, a: u32, code: &[u8]) {
+        use std::io::{Read, Write};
+        struct Pipe;
+        impl gdbstub::conn::Connection for Pipe {
+            type Error = std::io::Error;
+            fn write(&mut self, b: u8) -> std::io::Result<()> {
+                std::io::stdout().write_all(&[b])
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                std::io::stdout().flush()
+            }
+        }
+        impl gdbstub::conn::ConnectionExt for Pipe {
+            fn read(&mut self) -> std::io::Result<u8> {
+                let mut b = [0];
+                std::io::stdin().read_exact(&mut b)?;
+                Ok(b[0])
+            }
+            fn peek(&mut self) -> std::io::Result<Option<u8>> {
+                Ok(None)
+            }
+        }
+        assert_eq!(sys.write_memory(a, code), code.len());
+        assert!(sys.write_register(0, pc, a));
+        gdbstub::stub::GdbStub::new(Pipe)
+            .run_blocking::<mimop_gdb::EventLoop<_, _>>(&mut mimop_gdb::GdbTarget::new(sys))
+            .unwrap();
+    }
+    if let Ok(m) = std::env::var("MIMOP_GDB_PIPE") {
+        return match m.as_str() {
+            "avr" => serve(
+                Session::<_, Avr>::new(mimop_atmega328p::system::Atmega328pSystem::new()),
+                34,
+                0,
+                &[1, 224, 0x98, 0x95],
+            ),
+            "nrf" => serve(mimop_nrf52840::System::default(), 15, 0, &[1, 32, 0, 190]),
+            "rp" => serve(
+                Session::<_, Hazard3>::new(Rp2350System::with_arch(ArchSel {
+                    core0: Arch::RiscV,
+                    core1: Arch::RiscV,
+                })),
+                32,
+                0x20000000,
+                &[0x93, 0, 0x10, 0, 2, 0x90],
+            ),
+            _ => serve(
+                Session::<_, QingKe>::new(mimop_ch32x035::System::default()),
+                32,
+                0,
+                &[0x93, 0, 0x10, 0, 2, 0x90],
+            ),
+        };
+    }
+    for (m, arch, reg) in [
+        ("nrf", "arm", "r0"),
+        ("rp", "riscv:rv32", "ra"),
+        ("ch", "riscv:rv32", "ra"),
+        ("avr", "avr:5", "r16"),
+    ] {
+        let tool = if m == "avr" && Command::new("avr-gdb").arg("--version").output().is_ok() {
+            "avr-gdb"
+        } else {
+            "gdb"
+        };
+        if !Command::new(tool)
+            .args(["-nx", "-batch", "-ex", &format!("set architecture {arch}")])
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
+            continue;
+        }
+        let exe = std::env::current_exe().unwrap();
+        let o = Command::new("timeout")
+            .env("MIMOP_GDB_PIPE", m)
+            .args([
+                "12",
+                tool,
+                "-nx",
+                "-batch",
+                "-ex",
+                &format!("set architecture {arch}"),
+                "-ex",
+                &format!(
+                    "target remote | '{}' --exact gdb_pipe --nocapture",
+                    exe.display()
+                ),
+                "-ex",
+                "stepi",
+                "-ex",
+                &format!("printf \"RESULT=%d\\n\", ${reg}"),
+                "-ex",
+                "detach",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success()
+                && !String::from_utf8_lossy(&o.stderr).contains("Target-supplied registers")
+                && String::from_utf8_lossy(&o.stdout).contains("RESULT=1"),
+            "{m}: {o:?}"
+        );
+    }
+}

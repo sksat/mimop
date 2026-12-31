@@ -331,12 +331,8 @@ impl CortexMProfile for Avr {
         })
     }
     fn xml() -> &'static str {
-        static X: OnceLock<String> = OnceLock::new();
-        X.get_or_init(||{
-let mut x=String::from(r#"<target><architecture>avr:5</architecture><feature name="org.gnu.gdb.avr.core">"#);
-for r in Self::layout(){write!(x,r#"<reg name="{}" bitsize="{}"/>"#,r.name,r.width*8).unwrap()}
-x+"</feature></target>"
-})
+        // avr-tdep supplies the fixed register file and rejects XML register definitions.
+        "<target><architecture>avr:5</architecture></target>"
     }
     fn lldb_register_info(_: usize) -> Option<gdbstub::arch::lldb::RegisterInfo<'static>> {
         None
