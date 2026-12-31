@@ -490,3 +490,22 @@ fn uno_host_transfer_is_recorded() {
         json!({"bus":0,"acks":[false],"bytes":[]})
     );
 }
+
+#[test]
+fn xiao_ch32_adc_inputs() {
+    let b = mimop_xiao_ch32x035::XiaoCh32x035::new();
+    let adc = |channel: u8| {
+        action(
+            &json!({"kind":"adc","channel":channel,"millivolts":3800}),
+            &b,
+        )
+    };
+    assert!(matches!(
+        adc(10),
+        Ok(Action::Adc {
+            channel: 10,
+            volts: 3.8
+        })
+    ));
+    assert!(adc(15).is_err());
+}
