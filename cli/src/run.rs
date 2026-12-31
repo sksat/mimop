@@ -409,7 +409,7 @@ pub struct RunArgs {
 
     /// Start GDB RSP server on the given port (e.g. --gdb 1234).
     /// The emulator will wait for a GDB connection before executing.
-    /// Supported on pico, xiao-rp2040, pico2, xiao-rp2350, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi.
+    /// Supported on arduino-uno, xiao-ch32x035, nrf52840-dk, xiao-nrf52840, pico, xiao-rp2040, pico2, xiao-rp2350, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi.
     #[arg(long)]
     pub gdb: Option<u16>,
 
@@ -427,11 +427,11 @@ pub struct RunArgs {
 
     #[arg(
         long,
-        help = "Serve legacy Black Magic Probe clients. Supported on pico, xiao-rp2040, blue-pill, nucleo-g071rb, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-h743zi2 and nucleo-h753zi."
+        help = "Serve legacy Black Magic Probe clients. Supported on xiao-ch32x035 (JTAG), nrf52840-dk, xiao-nrf52840, pico, xiao-rp2040, blue-pill, nucleo-g071rb, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-h743zi2 and nucleo-h753zi."
     )]
     pub bmp: Option<u16>,
     /// Serve Glasgow SWD for stock probe-rs on localhost.
-    /// Supported on pico, xiao-rp2040, pico2, xiao-rp2350, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi.
+    /// Supported on nrf52840-dk, xiao-nrf52840, pico, xiao-rp2040, pico2, xiao-rp2350, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi.
     #[arg(long, conflicts_with_all=["bmp","gdb","rtt","semihosting"])]
     pub probe_port: Option<u16>,
 
@@ -553,9 +553,7 @@ pub trait CliBoard: BoardTrait + BoardInput + BoardSignals + SaveState {
         Vec::new()
     }
 
-    fn gdb_session(&mut self, _endpoint: debug::Endpoint<'_>) -> Result<(), String> {
-        Err("--gdb is only supported on pico, xiao-rp2040, pico2, xiao-rp2350, blue-pill, nucleo-f411re, nucleo-f446re, nucleo-l476rg, nucleo-g071rb, nucleo-h743zi2 and nucleo-h753zi".into())
-    }
+    fn gdb_session(&mut self, endpoint: debug::Endpoint<'_>) -> Result<(), String>;
 
     fn bmp_session(
         &mut self,
@@ -641,7 +639,10 @@ macro_rules! cortex_m_bmp_session {
 macro_rules! nrf_cli_board {
     ($board:ty) => {
         impl<W: mimop_nrf52840::Wiring> CliBoard for $board {
-            cortex_m_bmp_session!(Default::default, mimop_nrf52840::Target::with_limit);
+            cortex_m_bmp_session!(
+                || mimop_nrf52840::System::default(),
+                mimop_nrf52840::Target::with_limit
+            );
             fn gdb_session(&mut self, endpoint: debug::Endpoint<'_>) -> Result<(), String> {
                 run_gdb_server(self.soc_mut(), Default::default, endpoint)
             }
@@ -790,8 +791,14 @@ impl<W: mimop_rp2350::Wiring> CliBoard for mimop_rp2350::Board<W> {
         until: Limit,
     ) -> Result<(), String> {
         use mimop_rp2350::system::{CpuCore, debug::Target};
-        if !endpoint.glasgow || !matches!(self.soc().core0, CpuCore::Arm(_)) {
-            return Err("RP2350 requires --probe-port and Arm cores".into());
+        if !endpoint.glasgow {
+            return Err("RP2350 requires --probe-port".into());
+        }
+        if matches!(self.soc().core0, CpuCore::RiscV(_)) {
+            let limit = until.due(&mimop::record::time::Timeline::new(0, self.sys_clk_hz()));
+            let t = debug::RvProbe::new(std::mem::take(self.soc_mut()), limit);
+            *self.soc_mut() = debug::listen_bmp(t, endpoint, keep_alive)?.machine;
+            return Ok(());
         }
         let loaded = std::mem::take(self.soc_mut());
         let limit = until.due(&mimop::record::time::Timeline::new(0, self.sys_clk_hz()));
@@ -865,11 +872,17 @@ impl<W: mimop_ch32x035::Wiring> CliBoard for mimop_ch32x035::Board<W> {
 
     fn bmp_session(
         &mut self,
-        _endpoint: debug::Endpoint<'_>,
-        _keep_alive: bool,
-        _until: Limit,
+        endpoint: debug::Endpoint<'_>,
+        keep_alive: bool,
+        until: Limit,
     ) -> Result<(), String> {
-        Err("probe-rs debugging is unavailable for CH32X035".into())
+        if endpoint.glasgow {
+            return Err("CH32X035 requires --bmp and --protocol jtag".into());
+        }
+        let limit = until.due(&mimop::record::time::Timeline::new(0, self.sys_clk_hz()));
+        let t = debug::RvProbe::new(std::mem::take(self.soc_mut()), limit);
+        *self.soc_mut() = debug::listen_bmp(t, endpoint, keep_alive)?.machine;
+        Ok(())
     }
 }
 

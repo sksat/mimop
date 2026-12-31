@@ -9,6 +9,11 @@ impl<T: DapTarget, R: Read, W: Write> BmpServer<T, R, W> {
             return b"0".to_vec(); // Error response
         }
 
+        if (cmd[0] == b'J' || cmd.starts_with(b"HJ"))
+            && let Some(v) = self.sys.jtag(cmd)
+        {
+            return format!("{v:x}").into_bytes();
+        }
         match (cmd[0], cmd[1]) {
             // GA — Handshake: return version string
             (b'G', b'A') => b"mimop BMP emulator v0.1".to_vec(),

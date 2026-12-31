@@ -228,3 +228,10 @@ impl mimop::debug::DebugMachine for System {
         mimop_riscv::debug_access(raw, |i| self.hart.x[i as usize])
     }
 }
+impl System {
+    pub fn probe_reset(&mut self) -> Result<(), String> {
+        self.hart = Hart::default();
+        self.hart.pc = self.entry;
+        self.bus.reset()
+    }
+}

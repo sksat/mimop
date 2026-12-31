@@ -346,7 +346,8 @@ fn debug_client(board: &str, path: &std::path::Path, tool: &str) {
         .args(["--board", board, "--gdb", "0"]);
 
     let mut child = cmd.stderr(Stdio::piped()).spawn().unwrap();
-    let addr = BufReader::new(child.stderr.take().unwrap())
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    let addr = (&mut stderr)
         .lines()
         .map_while(Result::ok)
         .find_map(|l| {
@@ -925,6 +926,33 @@ fn rv_clients() {
         ] {
             debug_client(board, &path, tool)
         }
+        if Command::new("probe-rs").arg("--version").output().is_ok()
+            && std::net::TcpListener::bind("127.0.0.1:0").is_ok()
+        {
+            let rp = board == "pico2";
+            let (_server, probe) = bmp::start_transport(&path, board, rp);
+            let out = Command::new("timeout")
+                .args([
+                    "20",
+                    "probe-rs",
+                    "read",
+                    "--probe",
+                    &probe,
+                    "--chip",
+                    if rp { "RP235x_riscv" } else { "CH32X035G8U6" },
+                    "--protocol",
+                    if rp { "swd" } else { "jtag" },
+                    "b32",
+                    &format!("{:#x}", base + CODE_OFFSET),
+                    "1",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success() && String::from_utf8_lossy(&out.stdout).contains("00010001"),
+                "{out:?}"
+            );
+        }
     }
 }
 
@@ -967,4 +995,92 @@ fn avr_client() {
         std::fs::write(&path, elf).unwrap();
         debug_client("arduino-uno", &path, "avr-gdb");
     }
+}
+
+// Nordic PS v4.0 NVMC. Run the installed probe-rs 0.32 algorithm from RAM.
+#[test]
+fn nordic_flash_algorithm() {
+    use mimop::debug::{DebugTarget, StopReason};
+    use mimop::time::Tick;
+    use std::io::Write;
+    use std::process::Stdio;
+    let Some(home) = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")))
+    else {
+        return;
+    };
+    let Some(yaml) = std::fs::read_dir(home.join("registry/src"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .find_map(|e| {
+            std::fs::read_to_string(e.path().join("probe-rs-0.32.0/targets/nRF52_Series.yaml")).ok()
+        })
+    else {
+        return;
+    };
+    let data = yaml
+        .lines()
+        .find_map(|l| l.strip_prefix("  instructions: "))
+        .unwrap();
+    let Ok(mut cmd) = Command::new("base64")
+        .arg("-d")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+    else {
+        return;
+    };
+    cmd.stdin
+        .take()
+        .unwrap()
+        .write_all(data.as_bytes())
+        .unwrap();
+    let out = cmd.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let mut t = mimop_nrf52840::System::default();
+    let base = 0x20000000;
+    assert_eq!(t.write_memory(base, &out.stdout), out.stdout.len());
+    t.write_memory(base + 4096, &[1, 2, 3, 4]);
+    for (r, v) in [
+        (0, 0),
+        (1, 4),
+        (2, base + 4096),
+        (13, base + 8192),
+        (14, base + 1),
+        (15, base + 0x70),
+    ] {
+        assert!(t.write_register(0, r, v))
+    }
+    assert_eq!(t.run_until_stop(Tick(10000)), StopReason::Breakpoint(base));
+    let mut b = [0; 4];
+    assert_eq!(t.read_memory(0, &mut b), 4);
+    assert_eq!(b, [1, 2, 3, 4]);
+}
+
+// IHI 0031 ADIv5 AP selection and nRF52840 PS 4.0 CTRL-AP.
+#[test]
+fn nordic_packets() {
+    let mut t = mimop_nrf52840::System::default();
+    t.boot();
+    let l = rsp(
+        t,
+        &[
+            "?",
+            "P0=23010000",
+            "p0",
+            "M20000000,2:abcd",
+            "m20000000,2",
+            "D",
+        ],
+    );
+    assert!(l.contains("$23010000#") && l.contains("$abcd#"), "{l}");
+    let mut s = mimop_bmp::BmpServer::new(
+        mimop_nrf52840::Target::new(mimop_nrf52840::System::default()),
+        &[][..],
+        vec![],
+    );
+    assert_eq!(s.handle_command(b"Ha000100fc"), b"02880000");
+    assert_eq!(s.handle_command(b"Ha0001000c"), b"00000001");
 }

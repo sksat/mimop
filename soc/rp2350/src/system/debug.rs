@@ -495,6 +495,11 @@ impl mimop::debug::DebugMachine for Rp2350System {
         mimop_riscv::debug_access(raw, |i| self.reg(c, i.into()).unwrap_or(0))
     }
 }
+impl Rp2350System {
+    pub fn probe_reset(&mut self) {
+        self.apply_reset_domains(0x1ffffff, 0)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

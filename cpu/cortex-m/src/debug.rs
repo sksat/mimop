@@ -238,6 +238,9 @@ pub struct Ap {
 /// ADIv5 (IHI 0031, MEM-AP). Report failed transfers to the port.
 /// A transfer stays within one aligned word.
 pub trait DapTarget: Sized {
+    fn jtag(&mut self, _cmd: &[u8]) -> Option<u32> {
+        None
+    }
     const DPIDR: u32;
     const TARGETID: u32;
     fn ap_register(&mut self, _i: u8, _a: u16, _w: Option<u32>) -> Option<Result<u32, ()>> {

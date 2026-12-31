@@ -1,5 +1,7 @@
+mod rv;
 use super::{Board, is_elf};
 use mimop_bmp::{BmpServer, DapTarget, DebugExecution, serve};
+pub(super) use rv::RvProbe;
 use std::net::TcpListener;
 use std::path::Path;
 
@@ -97,6 +99,7 @@ pub struct Endpoint<'a> {
     port: u16,
     board: Board,
     pub(super) glasgow: bool,
+    riscv: bool,
     elf: Option<&'a str>,
 }
 
@@ -104,6 +107,7 @@ impl<'a> Endpoint<'a> {
     pub(super) fn new(port: u16, board: Board, path: Option<&'a Path>, data: &[u8]) -> Self {
         Self {
             glasgow: false,
+            riscv: data.get(18..20) == Some(&[243, 0]),
             port,
             board,
             elf: path.filter(|_| is_elf(data)).and_then(Path::to_str),
@@ -115,7 +119,12 @@ impl<'a> Endpoint<'a> {
     }
     fn gdb(&self, port: u16) -> Option<String> {
         let path = shell_path(self.elf?);
-        Some(format!("gdb-multiarch {path} -ex 'target remote :{port}'"))
+        let tool = if matches!(self.board, Board::ArduinoUno) {
+            "avr-gdb"
+        } else {
+            "gdb-multiarch"
+        };
+        Some(format!("{tool} {path} -ex 'target remote :{port}'"))
     }
     fn bmp(&self, port: u16) -> Option<String> {
         let path = shell_path(self.elf?);
@@ -124,6 +133,11 @@ impl<'a> Endpoint<'a> {
         } else {
             "1d50:6018"
         };
+        if matches!(self.board, Board::XiaoCh32x035) && !self.glasgow {
+            return Some(format!(
+                "probe-rs read --probe {selector}:127.0.0.1:{port} --protocol jtag --chip CH32X035G8U6 b32 0 1"
+            ));
+        }
         let command = format!("probe-rs run --probe {selector}:127.0.0.1:{port} --protocol swd");
         let chip = match self.board {
             Board::Nrf52840Dk | Board::XiaoNrf52840 => "nRF52840_xxAA",
@@ -134,6 +148,7 @@ impl<'a> Endpoint<'a> {
             Board::NucleoL476rg => "STM32L476RGTx",
             Board::NucleoH743zi2 => "STM32H743ZITx",
             Board::NucleoH753zi => "STM32H753ZITx",
+            Board::Pico2 | Board::XiaoRp2350 if self.glasgow && self.riscv => "RP235x_riscv",
             Board::Pico2 | Board::XiaoRp2350 if self.glasgow => "RP235x",
             Board::Pico | Board::XiaoRp2040 if self.glasgow => "RP2040",
             _ => return None,
@@ -154,6 +169,18 @@ fn shell_path(path: &str) -> String {
     }
 }
 
+pub(super) fn machine_session<
+    M: mimop::debug::DebugMachine + Default,
+    P: mimop_gdb::SessionProfile,
+>(
+    soc: &mut M,
+    endpoint: Endpoint<'_>,
+) -> Result<(), String> {
+    let mut t = mimop_gdb::Session::<M, P>::new(std::mem::take(soc));
+    let result = run_gdb_server(&mut t, || mimop_gdb::Session::new(M::default()), endpoint);
+    *soc = t.machine;
+    result
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,17 +246,4 @@ mod tests {
             assert!(ep.bmp(1).is_none() && ep.gdb(1).is_none());
         }
     }
-}
-
-pub(super) fn machine_session<
-    M: mimop::debug::DebugMachine + Default,
-    P: mimop_gdb::SessionProfile,
->(
-    soc: &mut M,
-    endpoint: Endpoint<'_>,
-) -> Result<(), String> {
-    let mut t = mimop_gdb::Session::<M, P>::new(std::mem::take(soc));
-    let result = run_gdb_server(&mut t, || mimop_gdb::Session::new(M::default()), endpoint);
-    *soc = t.machine;
-    result
 }

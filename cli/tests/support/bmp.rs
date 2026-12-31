@@ -18,11 +18,15 @@ pub fn start_transport(path: &Path, board: &str, glasgow: bool) -> (Server, Stri
         Command::new(env!("CARGO_BIN_EXE_mimop"))
             .arg("run")
             .arg(path)
+            .args(
+                (!board.contains("nrf52840"))
+                    .then_some(["--mmio", "lenient"])
+                    .into_iter()
+                    .flatten(),
+            )
             .args([
                 "--board",
                 board,
-                "--mmio",
-                "lenient",
                 if glasgow { "--probe-port" } else { "--bmp" },
                 "0",
             ])
