@@ -8,6 +8,8 @@ export default defineConfig({
   use: {
     baseURL: `http://localhost:${E2E_PORT}`,
     headless: true,
+    // Actions, console and network only: page captures make the run half as long again.
+    trace: { mode: "retain-on-failure", screenshots: false, snapshots: false, sources: false },
   },
   webServer: {
     command: `npx vite --port ${E2E_PORT} --strictPort`,

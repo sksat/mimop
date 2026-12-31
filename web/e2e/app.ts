@@ -104,5 +104,6 @@ export async function chooseBoard(page: Page, id: string, discard = false) {
   await boardButton(page).click();
   await page.getByRole("listbox", { name: "Boards" }).locator(`[data-board="${id}"]`).click();
   if (discard) await page.getByRole("dialog").getByRole("button",{name:"Discard"}).click();
-  await page.locator(`#board-select[data-board="${id}"]`).waitFor();
+  // Fail before the test itself times out, while the page can still be captured.
+  await page.locator(`#board-select[data-board="${id}"]`).waitFor({ timeout: 15_000 });
 }
