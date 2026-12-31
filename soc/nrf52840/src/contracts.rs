@@ -497,3 +497,19 @@ fn usb_power_and_hfxo_gate_attach() {
     assert_eq!(b.next_event(), None);
     assert!(b.write32(&(), 0x4006ed14, 3).is_err());
 }
+
+// Debug probes walk the FICR and the ROM table to recognise the chip.
+#[test]
+fn chip_identity() {
+    use crate::System;
+    use mimop_cortex_m::bmp::Machine;
+    let mut s = System::default();
+    let mut word = |a| s.mapped(0, a).unwrap();
+    assert_eq!(word(0x1000_0100), 0x52840);
+    assert_eq!(word(0x1000_005c), !0);
+    // Nordic Semiconductor (JEP106 bank 2, 0x44), part 8.
+    let id = [0xe00f_ffd0, 0xe00f_ffe0, 0xe00f_ffe4, 0xe00f_ffe8].map(&mut word);
+    assert_eq!(id, [2, 0x08, 0x40, 0x0c]);
+    // The components it lists are still Arm's.
+    assert_eq!(word(0xe000_efd0), 4);
+}

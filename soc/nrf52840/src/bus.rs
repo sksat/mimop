@@ -320,6 +320,8 @@ impl Bus {
             0x10000100 if w.is_none() => Some(0x52840),
             0x10000110 if w.is_none() => Some(1024),
             FICR_VARIANT if w.is_none() => Some(u32::from_be_bytes(*b"AAFA")),
+            // FICR is flash. Words the product specification leaves out read as erased.
+            0x10000000..=0x10000fff if w.is_none() && a & 3 == 0 => Some(!0),
             0..=0xfffff | 0x10001000..=0x10001fff | 0x4001e000..=0x4001efff => {
                 self.nonvolatile(a, w).or_else(|| {
                     self.failure = Some(format!(

@@ -412,7 +412,12 @@ impl bmp::Machine for System {
         self.run(end, |_| {})
     }
     fn mapped(&mut self, _: u8, a: u32) -> Option<u32> {
-        bmp::component(4, a).or_else(|| self.debug_read_word(a))
+        // As read from the ROM table of an nRF52840.
+        const CHIP: bmp::ChipIdentity = bmp::ChipIdentity {
+            manufacturer: (2, 0x44),
+            part: 8,
+        };
+        bmp::chip_component(CHIP, 4, a).or_else(|| self.debug_read_word(a))
     }
     fn bus_write(&mut self, a: u32, b: &[u8]) -> bool {
         self.cpu_write_sized(a, b).is_ok()

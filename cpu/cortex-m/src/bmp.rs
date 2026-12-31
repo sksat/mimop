@@ -340,31 +340,52 @@ impl<S: Machine> Target<S> {
         self.system
     }
 }
+/// Who made the chip and which one it is, as its ROM table states it.
+/// Debuggers use it to recognise the chip.
+#[derive(Clone, Copy)]
+pub struct ChipIdentity {
+    /// JEP106 bank (number of continuation codes) and code, without parity.
+    pub manufacturer: (u8, u8),
+    pub part: u16,
+}
+const ARM: (u8, u8) = (4, 0x3b);
+
 // ADIv5 ROM table with SCS, DWT and FPB/BPU discovery only.
 pub fn component(core: u32, a: u32) -> Option<u32> {
+    let part = match core {
+        0 => 0x4c0,
+        3 => 0x4c3,
+        _ => 0x4c4,
+    };
+    chip_component(
+        ChipIdentity {
+            manufacturer: ARM,
+            part,
+        },
+        core,
+        a,
+    )
+}
+/// [`component`] with the ROM table of a chip that carries its own identity.
+pub fn chip_component(chip: ChipIdentity, core: u32, a: u32) -> Option<u32> {
     let page = a & !4095;
     let (class, part) = match page {
-        0xe00ff000 => (
-            1,
-            match core {
-                0 => 0x4c0,
-                3 => 0x4c3,
-                _ => 0x4c4,
-            },
-        ),
+        0xe00ff000 => (1, chip.part as u32),
         0xe000e000 => (14, if core == 0 { 8 } else { 12 }),
         0xe0001000 => (14, if core == 0 { 10 } else { 2 }),
         0xe0002000 => (14, if core == 0 { 11 } else { 14 }),
         _ => return None,
     };
+    let (bank, code) = if class == 1 { chip.manufacturer } else { ARM };
+    let code = code as u32;
     Some(match a & 4095 {
         0..0xf00 if class == 1 => [0xe000e000u32, 0xe0001000, 0xe0002000]
             .get(((a & 4095) / 4) as usize)
             .map_or(0, |p| p.wrapping_sub(page) | 3),
-        0xfd0 => 4,
+        0xfd0 => bank as u32,
         0xfe0 => part & 255,
-        0xfe4 => 0xb0 | (part >> 8),
-        0xfe8 => 11,
+        0xfe4 => ((code & 15) << 4) | (part >> 8),
+        0xfe8 => 8 | (code >> 4),
         0xff0 => 13,
         0xff4 => class << 4,
         0xff8 => 5,
