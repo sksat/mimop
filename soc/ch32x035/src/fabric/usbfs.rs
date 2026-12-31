@@ -43,6 +43,7 @@ impl Device {
             && self.mode[1] & !0xcc == 0
             && self.mode[2] & !0x3f == 0
             && self.dma.iter().all(|a| a % 4 == 0 && *a < 20480)
+            && self.ctrl.iter().all(|c| c & 32 == 0 && c & 3 != 1)
             && self.tx.iter().all(|&n| n <= 64)
             && self
                 .pending
@@ -123,6 +124,9 @@ impl Device {
                 };
                 match o % 4 {
                     0 if v <= 64 => &mut self.tx[i],
+                    2 if v & 3 == 1 => {
+                        return Err(format!("USBFS UEP{i}_CTRL isochronous IN is unsupported"));
+                    }
                     2 if v & 32 == 0 => &mut self.ctrl[i],
                     _ => return Err(format!("USBFS UEP{i} unsupported length/control {v:#x}")),
                 }
@@ -182,13 +186,6 @@ impl UsbDevicePort for Device {
             match (if input { c } else { c >> 2 }) & 3 {
                 3 => return Answer::Stall,
                 2 => return Answer::Nak,
-                1 if !input => {}
-                1 => {
-                    self.error = Some(format!(
-                        "USBFS EP{i} NYET/isochronous transfer is unsupported at full speed"
-                    ));
-                    return Answer::Silent;
-                }
                 _ => {}
             }
         }
@@ -284,6 +281,9 @@ impl Fabric {
         if self.usb_reset {
             self.usb.device = Default::default()
         }
+        if self.afio_ctl & 0x80 != 0 && self.afio_ctl & 3 != 0 {
+            return Err("USBFS AFIO_CTLR.UDM_PUE low-speed pull-up is unsupported".into());
+        }
         if self.usb.device.base & 32 != 0 && self.ahb & GATE != 0 && self.div() != 1 {
             return Err("USBFS requires 48 MHz HCLK".into());
         }
@@ -352,6 +352,7 @@ mod tests {
         d.handshake(7, true);
         d.access(6, 1, Some(2)).unwrap();
         assert_eq!(d.token(8, out), Answer::Nak);
+        assert!(d.access(0x26, 1, Some(1)).is_err());
         assert!(d.access(0x14, 4, Some(20480)).is_err());
         assert!(d.access(0, 1, Some(0x80)).is_err());
         assert!(d.access(12, 1, Some(0x10)).is_err());
