@@ -615,6 +615,26 @@ mod target_replay {
     }
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(8))]
+        // PS v1.1 §§6.8, 6.16. Replay a firmware trigger in flight from EGU0 to EGU5.
+        #[test]
+        fn egu_replay(channel in 0..16u32,cut in 1..4u64){
+            let mut a=Board::<TestBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.load_flash(0,&[1,0x60,0x30,0xbf]);
+            a.system.cpu.write_reg(0,0x40014000+channel*4);
+            a.system.cpu.write_reg(1,1);
+            for (o,v) in [(0x510,0x40014100+channel*4),(0x514,0x4001903c),(0x500,1)]{
+                bus.write32(&(),0x4001f000+o,v).unwrap();
+            }
+            a.run_until(Tick(cut));
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick()<Tick(5) {assert!(a.step_one())}
+            b.run_until(Tick(5));
+            prop_assert!(save(&a)==save(&b));
+            prop_assert_eq!(a.system.bus.read32(&(),0x4001913c).unwrap(),1);
+        }
         // PS v1.1 §§4.3.3, 4.5.1.4, 5.3.6.2.
         #[test]
         fn reset_pin_replay(delay in 1..100u64){

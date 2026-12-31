@@ -247,6 +247,10 @@ impl Bus {
                 self.timers[i].shortcuts(1 << ((event - base - EVENTS_COMPARE) / 4));
             }
             self.ppi.route(event, &FIXED, &mut self.ppi_tasks);
+            if self.ppi_tasks.len() > 4096 {
+                self.failure = Some("PPI task overflow within one clock period".into());
+                return;
+            }
         }
         if !self.ppi_tasks.is_empty() && self.ppi_due.is_none() {
             self.ppi_due = Some((self.now & !3).saturating_add(4));

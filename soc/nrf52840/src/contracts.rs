@@ -885,3 +885,29 @@ fn factory_calibration_and_identity() {
     assert_eq!(b.read32(&(), f + 0x60).unwrap(), id);
     assert!(b.write32(&(), f + 0x60, 0).is_err());
 }
+
+// PS v1.1 §§6.8, 6.8.1. Each instance multiplexes sixteen flags onto its own IRQ.
+#[test]
+fn egu_trigger_and_interrupt_mask() {
+    let mut b = Bus::default();
+    let mut nvic = mimop_cortex_m::v7m::nvic::Nvic::new();
+    for i in 0..6 {
+        let base = 0x40014000 + i * 4096;
+        for n in 0..16 {
+            writes(&mut b, base, &[(4 * n, 1)]);
+            assert_eq!(b.read32(&(), base + 0x100 + 4 * n).unwrap(), 1);
+            b.sample(&mut nvic);
+            assert!(!nvic.line_level(20 + i as usize));
+            writes(&mut b, base, &[(0x304, 1 << n)]);
+            b.sample(&mut nvic);
+            assert!(nvic.line_level(20 + i as usize));
+            writes(&mut b, base, &[(0x308, 1 << n)]);
+            b.sample(&mut nvic);
+            assert!(!nvic.line_level(20 + i as usize));
+            writes(&mut b, base, &[(0x100 + 4 * n, 0)]);
+        }
+        writes(&mut b, base, &[(0x300, 65535)]);
+        assert_eq!(b.read32(&(), base + 0x304).unwrap(), 65535);
+        assert!(b.write32(&(), base + 64, 1).is_err());
+    }
+}

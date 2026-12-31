@@ -40,6 +40,9 @@ impl Signal {
 }
 fn layout(base: u32) -> Option<(usize, u32, u32)> {
     match base {
+        0x40014000..=0x40019000 => {
+            Some((17 + ((base - 0x40014000) >> 12) as usize, 0xffff, 0xffff))
+        }
         ADC => Some((6, 15, 0x3fffff)),
         TEMP => Some((13, 3, 1)),
         RNG => Some((12, 3, 1)),
@@ -63,6 +66,7 @@ impl Bus {
             12 => &mut self.rng.signal,
             11 => &mut self.wdt.signal,
             7..=10 => &mut self.pwm[i - 7].signal,
+            17..=22 => &mut self.egu[i - 17],
             _ => unreachable!(),
         }
     }
@@ -81,6 +85,12 @@ impl Bus {
             self.signal(i).access(o, w, mask)
         } else {
             match base {
+                0x40014000..=0x40019000 if o < 64 => {
+                    if w == Some(1) {
+                        self.signal(i).raise(1 << (o / 4));
+                    }
+                    Some(0)
+                }
                 ADC => self.adc.access(self.now, o, w),
                 TEMP => self.temp.access(self.now, o, w),
                 RNG => self.rng.access(self.now, o, w),

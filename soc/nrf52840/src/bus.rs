@@ -74,6 +74,7 @@ pub struct Bus {
     nvmc: nvmc::Nvmc,
     adc: Box<saadc::Saadc>,
     temp: temp::Temp,
+    egu: [Signal; 6],
     rng: rng::Rng,
     wdt: wdt::Watchdog,
     resetreas: u32,
@@ -122,6 +123,7 @@ impl Default for Bus {
             nvmc: Default::default(),
             adc: Default::default(),
             temp: Default::default(),
+            egu: Default::default(),
             rng: Default::default(),
             wdt: Default::default(),
             resetreas: 0,
@@ -238,6 +240,7 @@ impl Bus {
                 14 => return Action::Reset,
                 15 => changed = Action::Flush,
                 16 => nvic.set_line(39, self.usb.device.events.irq()),
+                17..=22 => nvic.set_line(i + 3, self.egu[i - 17].events.irq()),
                 _ => unreachable!(),
             }
         }
@@ -265,6 +268,7 @@ impl Bus {
             return t.access(o, w, channels(i));
         }
         match base {
+            0x40014000..=0x40019000 => return self.device(base, o, w),
             ADC | WDT | RNG | TEMP => return self.device(base, o, w),
             PPI => {
                 if let (Some(addr), Some(task)) = (w, Ppi::endpoints(o))
@@ -504,6 +508,7 @@ impl Bus {
             && self.nvmc.valid()
             && self.adc.valid()
             && self.temp.valid()
+            && self.egu.iter().all(|s| s.valid(0xffff) && s.due.is_none())
             && self.rng.valid()
             && self.wdt.valid()
             && self.pwm.iter().all(|p| p.valid(tick))
