@@ -15,3 +15,8 @@ const WWDGRSTF: u32 = 1 << 30;
 const RCC_GCR: Option<u32> = None;
 const DBG_FREEZE: u32 = 0x4001_5808;
 const DBG_WWDG: u32 = 1 << 11;
+
+const STANDBY: u32 = 0x203;
+const STATUS: u32 = 16;
+const SBF: u32 = 256;
+include!("../../tests/stm32_deep_watchdog.rs");
