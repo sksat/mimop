@@ -643,16 +643,17 @@ because the bootloader and UF2 files are not supported.
 | PPI between the emulated peripherals | ✅ | |
 | RTC, TIMER | ✅ | |
 | Clock, power, FICR and UICR | 🟡 | Debug port |
-| UART0, UARTE0/1 | 🟡 | Timing within a frame |
-| SPI0–2, SPIM0–3 | 🟡 | EasyDMA lists, hardware CSN and DCX of SPIM3 |
-| TWI0/1, TWIM0/1 | 🟡 | EasyDMA lists, clock stretching |
+| UART0, UARTE0/1 with paced RX and TX pin timing | ✅ | |
+| SPI0–2, SPIM0–3 with EasyDMA and SPIM3 hardware CSN and DCX | ✅ | |
+| SPIS0–2 with EasyDMA and semaphore | ✅ | |
+| TWI0/1, TWIM0/1 with EasyDMA and clock stretching | ✅ | |
+| TWIS0/1 with two addresses and clock stretching | ✅ | |
 | SAADC | 🟡 | Resistor modes. Oversampling and the sample timer work with one channel |
 | PWM0–3 | 🟡 | Changes of `MODE` and `PRESCALER` while running |
 | Flash writing (NVMC) | 🟡 | Cache controls, writes during an erase |
 | Watchdog | 🟡 | Halt in the debugger |
 | RNG | ✅ | |
 | TEMP | 🟡 | Always 25 °C |
-| SPIS, TWIS | ❌ | |
 | USBD, CDC ACM with EasyDMA | 🟡 | Isochronous transfers, remote wakeup, low power mode |
 | Radio | ❌ | |
 
@@ -666,7 +667,14 @@ SoftDevice or a bootloader.
 
 - **Terminals** follow the controller, even if the firmware connects it to other pins.
 - **SPI and I2C components** use the number of the controller plus one: SPI3 is SPIM2. Their
-  pins must match `PSEL`. Drive the chip select and the display control pins with GPIO.
+  pins must match `PSEL`. Drive chip select and display control with GPIO or use
+  SPIM3's CSN and DCX outputs.
+- **[SPI and I2C targets](connecting.md#nrf52840-serial-wiring)** use zero-based bus
+  numbers. Disable the current peripheral before changing the mode or pin assignments
+  of a shared instance. SPI transfers use matching clock modes. SPI and I2C exchange
+  whole bytes, so individual SCK and SCL edges and MISO sample delay are outside the model.
+- **EasyDMA** array lists advance by MAXCNT per buffer. UARTE has neither LIST nor
+  FRAMETIMEOUT on this chip. Paced input and TX follow the programmed frame format.
 - **Analog inputs** AIN0 to AIN7 accept 0 to 3.3 V.
 - **RNG** returns the same bytes in every run, so that a run can be repeated.
 - **Flash writes** are visible at once, and `READY` follows after the time the chip needs.

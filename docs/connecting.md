@@ -88,7 +88,8 @@ There are three ways to press a button:
 | Pico, Pico 2, XIAO RP2040, XIAO RP2350 | ✅ | ✅ | ❌ |
 | Nucleo, Blue Pill | ❌ | ✅ | ✅ |
 | Arduino UNO | ❌ | ❌ | ✅ |
-| XIAO CH32X035, both nRF52840 boards | ❌ | ❌ | ❌ |
+| nRF52840 DK, XIAO nRF52840 | ✅ | ✅ | ✅ |
+| XIAO CH32X035 | ❌ | ❌ | ❌ |
 
 On the UNO, use `--component 24c02@0x50,sda=A4,scl=A5` or
 `--component i2c-regs@0x08,sda=PC4,scl=PC5`. These are fixed connections.
@@ -260,7 +261,7 @@ board.wire_serial(&[[2, 12], [3, 13], [4, 14], [5, 15]])?;
 
 Select these pins with PSEL and use matching CPOL and CPHA. Start with CSN high.
 For TWIM0 and TWIS1 only the SCL and SDA pairs are needed. Each call replaces
-the set of pairs. Use one master per bus.
+the set of pairs. Use one master per bus. Driving the TWIM SCL pin low also pauses the transfer.
 
 ## I2C targets
 

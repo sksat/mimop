@@ -99,7 +99,9 @@ PC0 is 32. The pads behind D0–D17 are:
 | | |
 |---|---|
 | LEDs | red P0.26, green P0.30, blue P0.06, all active low |
-| UART | not emulated yet; read logs over RTT |
+| Terminal 0 | UART0 or UARTE0, TX D6, RX D7 |
+| Terminal 1 | UARTE1 |
+| [SPI and I2C targets](connecting.md#nrf52840-serial-wiring) | SPIS0–2 and TWIS0–1 |
 
 D0–D10 are P0.02, P0.03, P0.28, P0.29, P0.04, P0.05, P1.11, P1.12, P1.13, P1.14 and
 P1.15. `--input` numbers P0.00–P0.31 as 0–31 and P1.00–P1.15 as 32–47; VCD signals are
@@ -163,7 +165,9 @@ numbers of the analog inputs.
 |---|---|
 | LEDs | LED1–LED4 on P0.13–P0.16, active low |
 | Buttons | B1–B4 on P0.11, P0.12, P0.24 and P0.25, active low |
-| UART | not emulated yet; read logs over RTT |
+| Terminal 0 | UART0 or UARTE0, TX P0.06, RX P0.08 |
+| Terminal 1 | UARTE1 |
+| [SPI and I2C targets](connecting.md#nrf52840-serial-wiring) | SPIS0–2 and TWIS0–1 |
 
 Pins are numbered as on the XIAO nRF52840.
 

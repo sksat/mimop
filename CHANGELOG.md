@@ -11,6 +11,9 @@ All crates in the workspace share one version and are released together.
 
 ## [Unreleased]
 
+- nRF52840: SPIS and TWIS for wired and host transactions, EasyDMA array lists,
+  TWIM clock stretching, SPIM3 hardware CSN and DCX, and UART frame timing.
+  Saved states now use schema 6.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
   sources, and asynchronous Timer2 with `--timer2-clock`. Saved states of the UNO have a
   new format.
