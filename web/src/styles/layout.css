@@ -8,6 +8,7 @@
 }
 .workbench-toolbar { display: flex; align-items: center; gap: 8px; min-height: 54px; padding: 4px 16px; border-radius: 0; }
 .workbench-toolbar h1 { margin: 0 6px 0 0; flex: none; }
+.workbench-toolbar h1 a { display: block; }
 .workbench-toolbar h1 svg { display: block; width: 96px; }
 @media (max-width: 1319px) {
   .workbench-toolbar h1 { margin: 0; width: 22px; overflow: hidden; }

@@ -5,7 +5,7 @@ import { MAX_ARCHIVE } from "../projectZip";
 import type { Board } from "../wasm";
 import type { useSampleLoader } from "./useSampleLoader";
 
-export type Replace = (board: Board, project?: OpenedProject, snapshot?: Uint8Array) => Promise<void>;
+export type Replace = (board: Board, project?: OpenedProject, snapshot?: Uint8Array, home?: boolean) => Promise<void>;
 
 interface Options {
   board: Board;
@@ -22,7 +22,7 @@ interface Options {
 }
 
 type Request =
-  | { board: Board; snapshot?: Uint8Array }
+  | { board: Board; snapshot?: Uint8Array; home?: boolean }
   | { file: File }
   | { sample: Sample; run: boolean }
   | { id: string };
@@ -55,7 +55,7 @@ export function useProject({
   } : undefined;
 
   async function open(request: Request) {
-    if ("board" in request) return replace(request.board, undefined, request.snapshot);
+    if ("board" in request) return replace(request.board, undefined, request.snapshot, request.home);
     if ("file" in request) {
       const { file } = request;
       if (file.size > MAX_ARCHIVE) throw Error("Project is too large.");
@@ -105,6 +105,7 @@ export function useProject({
     open: (file: File) => ask({ file }),
     choose: (sample: Sample, run = false) => ask({ sample, run }),
     create: (board: Board, snapshot?: Uint8Array) => ask({ board, snapshot }),
+    home: () => ask({ board: "pico", home: true }),
     finish: pending ? (confirmed: boolean) => {
       setPending(undefined);
       if (confirmed) proceed(pending);

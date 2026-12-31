@@ -580,11 +580,18 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [board, factory, deferInit, transportRevision, setWarning, terminals, setLoadBusy, resetSessionOutput, forceStopScenario, clearCapture]);
 
+  const stopToLoad = useCallback(() => {
+    if (!running) return;
+    send({ type: "pause" });
+    setRunning(false);
+  }, [running, send]);
+
   const beginFileRead = useCallback(() => {
-    if (!allowed("firmware") || loadInProgressRef.current || running || scenarioBusy()) return false;
+    if (!allowed("firmware") || loadInProgressRef.current || scenarioBusy()) return false;
+    stopToLoad();
     setLoadBusy(true);
     return true;
-  }, [allowed, running, setLoadBusy]);
+  }, [allowed, stopToLoad, setLoadBusy]);
 
   const loadElf = useCallback((data: Uint8Array, name = "firmware", staged = false) => {
     if (!allowed("firmware") || loadingRef.current || scenarioBusy()) return;
@@ -657,11 +664,12 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
 
   const restoreState = useCallback((data: Uint8Array, firmware?: { name: string; bytes: Uint8Array }) => new Promise<{ firmware: string | null; tick: number }>((resolve, reject) => {
     if (pendingRestoreRef.current) { reject(new Error("A snapshot restore is already in progress.")); return; }
-    if (!allowed("saveState") || running || loadInProgressRef.current || scenarioBusy()) { reject(new Error("Pause the emulator before loading a snapshot.")); return; }
+    if (!allowed("saveState") || loadInProgressRef.current || scenarioBusy()) { reject(new Error("The emulator is busy. Try again when it is idle.")); return; }
+    stopToLoad();
     pendingRestoreRef.current = { resolve, reject };
     pendingRestoreFirmwareRef.current = firmware ? { data: firmware.bytes, name: firmware.name } : lastGoodLoadRef.current;
     send({ type: "restore_state", data, firmware });
-  }), [allowed, running, send]);
+  }), [allowed, stopToLoad, send]);
 
   const bootChangeAllowed = (forRestore = false, action: Action = "boot") => allowed(action) && !running && !scenarioBusy() && !loadInProgressRef.current && (!loaded || resetAvailable || forRestore);
   const bootChangeRejected = () => setError("Pause firmware with Reset available before changing Boot & MMIO settings.");
@@ -678,7 +686,8 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
   const dismissError = useCallback(() => setError(null), []);
 
   const beginSampleLoad = useCallback((name: string) => {
-    if (!allowed("firmware") || loadInProgressRef.current || running || scenarioBusy()) return false;
+    if (!allowed("firmware") || loadInProgressRef.current || scenarioBusy()) return false;
+    stopToLoad();
     setLoadBusy(true);
     samplePreviousRef.current = { loaded, fileName };
     setSampleError(null);
@@ -688,7 +697,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
     setLoadErrorKind(null);
     setLoaded(false);
     return true;
-  }, [allowed, running, setLoadBusy, loaded, fileName]);
+  }, [allowed, stopToLoad, setLoadBusy, loaded, fileName]);
 
   const failSampleLoad = useCallback((
     name: string,

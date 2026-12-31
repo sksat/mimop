@@ -585,13 +585,26 @@ describe("useEmulatorWorker", () => {
     expect(result.current.resetAvailable).toBe(false);
   });
 
+  it("pauses a running emulator before it loads other firmware", () => {
+    const { result } = renderHook(() => useEmulatorWorker("pico"));
+    act(() => result.current.loadElf(new Uint8Array([1])));
+    simulateEvent({ type: "load_done", rtt: false });
+    simulateEvent({ type: "state", tick: 1, halted: false, haltReason: undefined, running: true, ledOn: false, speed: 1, targetSpeed: 1 });
+    expect(result.current.running).toBe(true);
+    mockWorker.postMessage.mockClear();
+    act(() => { expect(result.current.beginSampleLoad("next.elf")).toBe(true); });
+    act(() => result.current.loadElf(new Uint8Array([2]), "next.elf"));
+    expect(mockWorker.postMessage.mock.calls.map(([message]) => message.type)).toEqual(["pause", "load_elf"]);
+    expect(result.current.running).toBe(false);
+  });
+
   it("rejects state requests during a file read and gives a pending restore its own error", async () => {
     const { result } = renderHook(() => useEmulatorWorker("pico"));
     act(() => result.current.loadElf(new Uint8Array([1])));
     simulateEvent({ type: "load_done", rtt: false });
     act(() => result.current.beginFileRead());
     await expect(result.current.saveState(true)).rejects.toThrow(/Pause a loaded emulator/);
-    await expect(result.current.restoreState(new Uint8Array([1]))).rejects.toThrow(/Pause the emulator/);
+    await expect(result.current.restoreState(new Uint8Array([1]))).rejects.toThrow(/emulator is busy/);
     act(() => result.current.failFileRead("next.elf", "read failed"));
     act(() => result.current.dismissError());
     let first!: Promise<unknown>;

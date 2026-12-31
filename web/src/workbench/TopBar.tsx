@@ -14,12 +14,10 @@ import type { useSavedState } from "../hooks/useSavedState";
 import type { useShareLink } from "../hooks/useShareLink";
 
 function toolbarHint(
-  running: boolean,
   loading: boolean,
   halted: boolean,
   haltReason?: string,
 ): string {
-  if (running) return "Pause the emulator to load other firmware";
   if (loading) return "Wait for firmware to finish loading";
   if (halted) {
     const detail = haltReason ? `: ${haltReason}` : "";
@@ -52,6 +50,7 @@ type TopBarProps = Pick<ReturnType<typeof useEmulatorWorker>,
   onFileChosen: () => void;
   scenarioBusy: boolean;
   onBoardChange: (board: Board) => void;
+  onHome?: () => void;
   stopScenario: () => void;
   theme: ReactNode;
   currentSample?: string;
@@ -68,7 +67,7 @@ type TopBarProps = Pick<ReturnType<typeof useEmulatorWorker>,
 
 export function TopBar({
   denied, board, showLoading, loadBusy, linkRomMissing, firmwareInputRef,
-  onToolbarLoad, onFileChosen, scenarioBusy, onBoardChange,
+  onToolbarLoad, onFileChosen, scenarioBusy, onBoardChange, onHome,
   theme, currentSample, retrySamples, onChooseSample, stopScenario, setReadingFile, runRef,
   retryRef, shareRef, savedState, onSnapshot, shareLink,
   uiState,
@@ -87,7 +86,13 @@ export function TopBar({
         role="group"
         aria-label="Emulator controls"
       >
-        <h1 aria-label="mimop"><Logo /></h1>
+        <h1 aria-label="mimop">{onHome
+          ? <a href={import.meta.env.BASE_URL} aria-label="mimop start page" title="Start page" onClick={event => {
+              if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+              event.preventDefault();
+              onHome();
+            }}><Logo /></a>
+          : <Logo />}</h1>
         <div className="toolbar-setup">
           {project}
           <BoardSelector
@@ -117,7 +122,8 @@ export function TopBar({
               fileName={fileName}
               loadError={loadError}
               loadErrorKind={loadErrorKind}
-              disabled={!!denied.firmware || !wasmReady || running || scenarioBusy || loadBusy || !!linkRomMissing}
+              disabled={!!denied.firmware || !wasmReady || scenarioBusy || loadBusy || !!linkRomMissing}
+              disabledReason={denied.firmware ?? (scenarioBusy ? "Stop the scenario to load other firmware" : linkRomMissing ? "Select the boot ROM first" : undefined)}
               loadInProgress={loadBusy}
               onBeginRead={beginFileRead}
               onReadingChange={setReadingFile}
@@ -163,16 +169,12 @@ export function TopBar({
             <ShareButton {...shareLink} downloadState={savedState.save} />
           </div>
         </div>
-        {(!loaded || halted || running || loadBusy) && (
+        {(!loaded || halted || loadBusy) && (
           <p
-            id={
-              !loaded || halted || loadBusy
-                ? "run-step-hint"
-                : undefined
-            }
+            id="run-step-hint"
             className="toolbar-hint visually-hidden"
           >
-            {toolbarHint(running, loadBusy, halted, haltReason)}
+            {toolbarHint(loadBusy, halted, haltReason)}
           </p>
         )}
       </div>

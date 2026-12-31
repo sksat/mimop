@@ -22,8 +22,8 @@ their own board, components and wiring.
 | **Reset** | Restart the firmware from the beginning |
 | Speed | The target, from `0.1x` to `Max`. While running, the speed actually reached appears beside it |
 
-Other firmware can be loaded only while the emulator is paused. The components and their
-wiring stay as they are.
+Opening other firmware or another project stops the current run. Firmware keeps the
+components and their wiring; a project replaces them.
 
 ## Board
 

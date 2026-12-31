@@ -29,3 +29,28 @@ test("native reset button repeats the UART banner", async ({ page }, info) => {
     throw Error("No native URL");
   } finally { child.kill(); }
 });
+
+test("another project opens while mimop serve runs one", async ({ page }) => {
+  test.skip(!process.env.MIMOP_NATIVE, "Set MIMOP_NATIVE to the mimop executable");
+  const child = spawn(process.env.MIMOP_NATIVE!, ["serve", "--web-root", "dist"]);
+  try {
+    for await (const line of createInterface({ input: child.stderr })) {
+      if (!line.startsWith("Open ")) continue;
+      const state = page.getByRole("status", { name: "Emulator state" });
+      const open = async (id: string) => {
+        await page.locator("#project-select").click();
+        await page.locator(`#project-menu [data-sample-id=${id}]`).click();
+      };
+      await page.goto(line.slice(5));
+      await open("press");
+      await expect(state).toHaveText("Ready");
+      await page.getByRole("button", { name: "Run", exact: true }).click();
+      await expect(state).toHaveText("Running");
+      await open("nucleo-eeprom");
+      await expect(page.locator("#project-select")).toHaveText(/EEPROM/);
+      await expect(state).toHaveText("Ready");
+      return;
+    }
+    throw Error("No native URL");
+  } finally { child.kill(); }
+});

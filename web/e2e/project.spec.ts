@@ -224,8 +224,25 @@ test("Welcome opens the project catalogue and starts the console", async ({page}
   await page.keyboard.press("Escape");
   const manifest = await (await page.request.get("/firmware/manifest.json")).json();
   if (manifest.samples.some((s:{id:string})=>s.id==="dma-cpu-gamepico")) {
-    await page.getByRole("button",{name:"Open game console"}).click();
+    await page.getByRole("button",{name:"Run DMA Pico game"}).click();
     await expect(page.getByRole("button",{name:"Pause"})).toBeVisible();
     await expect(page.locator(".component")).toHaveCount(3);
   }
+});
+
+test("another project opens while firmware runs, and the logo leads back to the start page", async ({page})=>{
+  await page.goto("/?board=pico");
+  await loadExample(page,"rp2040-uart-echo");
+  await run(page);
+  await page.locator("#project-select").click();
+  await page.locator("#project-menu [data-sample-id=press]").click();
+  const discard = page.getByRole("button",{name:"Discard"});
+  await discard.or(page.getByRole("button",{name:/^Project: (?!Untitled)/})).first().waitFor();
+  if (await discard.isVisible()) await discard.click();
+  await expect(page).toHaveURL(/project=press/);
+  await expect(page.getByRole("status",{name:"Emulator state"})).toHaveText("Ready");
+  await run(page);
+  await page.getByRole("link",{name:"mimop start page"}).click();
+  await expect(page.getByRole("heading",{name:/Run microcontroller/})).toBeVisible();
+  await expect(page.getByRole("status",{name:"Emulator state"})).toHaveText("No firmware");
 });

@@ -23,6 +23,7 @@ interface ElfLoaderProps {
   loadError: string | null;
   loadErrorKind: "read" | "load" | null;
   disabled: boolean;
+  disabledReason?: string;
   loadInProgress?: boolean;
   onBeginRead?: () => boolean;
   onReadingChange?: (reading: boolean) => void;
@@ -46,6 +47,7 @@ export function ElfLoader({
   loadError,
   loadErrorKind,
   disabled,
+  disabledReason,
   loadInProgress = false,
   onBeginRead,
   onReadingChange,
@@ -67,7 +69,7 @@ export function ElfLoader({
   const blockedReason =
     loadInProgress || state === "loading" || readingName !== null
       ? "Wait for firmware to finish loading"
-      : "Pause the emulator to load other firmware";
+      : disabledReason ?? "Wait for the emulator to load";
   const [messageFor, setMessageFor] = useState({ blocked, state });
   if (messageFor.blocked !== blocked || messageFor.state !== state) {
     setMessageFor({ blocked, state });

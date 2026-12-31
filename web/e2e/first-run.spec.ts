@@ -72,7 +72,7 @@ test("mobile toolbar, bounded board, and debug keyboard flow", async ({ page, is
 
 test("first run and persistent invalid file error", async ({ page }) => {
   await expect(page.getByRole("heading", { name: /Run microcontroller/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Run Blink" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Run (DMA Pico game|Blink)$/ })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Choose file" }),
   ).toBeEnabled();
@@ -163,7 +163,7 @@ test("loads a file dropped on the page", async ({ page }) => {
   );
 });
 
-test("rejects a drop while running", async ({ page }) => {
+test("a drop while running stops the run and loads the file", async ({ page }) => {
   await expect(
     page.getByRole("button", { name: "Choose file" }),
   ).toBeEnabled();
@@ -177,15 +177,9 @@ test("rejects a drop while running", async ({ page }) => {
   );
   await dropFirmware(page, "replacement.elf");
   await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText(
-    "Running",
+    "Ready",
   );
-  await expect(
-    page.getByRole("status").filter({
-      hasText: "Pause the emulator to load other firmware",
-    }),
-  ).toBeVisible();
-  await expect(page.getByText("blink_simple.elf", { exact: true })).toBeVisible();
-  await expect(page.getByText("replacement.elf", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".firmware-picker .elf-file-name")).toHaveText("replacement.elf");
 });
 
 test("the page and its worker share one download of the emulator", async ({ page }) => {

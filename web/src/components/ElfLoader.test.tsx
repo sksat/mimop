@@ -178,19 +178,19 @@ describe("ElfLoader", () => {
 
   it("rejects a drop while disabled and explains why", () => {
     const onLoad = vi.fn();
-    render(<ElfLoader {...base} disabled onLoad={onLoad} />);
+    render(<ElfLoader {...base} disabled disabledReason="Stop the scenario first" onLoad={onLoad} />);
     expect(screen.getByRole("button", { name: "Open file…" }))
       .toHaveAttribute("aria-disabled", "true");
     fireEvent.drop(document.body, { dataTransfer: { types: ["Files"], files: [new File(["x"], "x.elf")] } });
     expect(onLoad).not.toHaveBeenCalled();
-    expect(screen.getByRole("status")).toHaveTextContent("Pause the emulator to load other firmware");
+    expect(screen.getByRole("status")).toHaveTextContent("Stop the scenario first");
   });
   it("shows the blocked reason in the drop overlay and clears the message on state change", () => {
-    const { rerender } = render(<ElfLoader {...base} disabled />);
+    const { rerender } = render(<ElfLoader {...base} disabled disabledReason="Stop the scenario first" />);
     fireEvent.dragEnter(document.body, { dataTransfer: { types: ["Files"] } });
-    expect(screen.getByText("Pause the emulator to load other firmware")).toBeVisible();
+    expect(screen.getByText("Stop the scenario first")).toBeVisible();
     fireEvent.drop(document.body, { dataTransfer: { types: ["Files"], files: [new File(["x"], "x.elf")] } });
-    expect(screen.getByRole("status")).toHaveTextContent("Pause the emulator");
+    expect(screen.getByRole("status")).toHaveTextContent("Stop the scenario first");
     rerender(<ElfLoader {...base} state="loading" disabled />);
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });

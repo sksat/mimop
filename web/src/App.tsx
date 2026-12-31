@@ -54,7 +54,7 @@ function watchPhone(notify: () => void) {
 function Workbench({
   boardViews,
   board: requestedBoard,
-  replace, opened, linked, fresh, emu, takePendingSnapshot,
+  replace, opened, linked, fresh, home, emu, takePendingSnapshot,
   incomingShare,
   incomingError,
   onDismissIncomingError,
@@ -65,6 +65,7 @@ function Workbench({
   opened?: OpenedProject;
   linked: string|null;
   fresh: boolean;
+  home: boolean;
   emu: ReturnType<typeof useEmulatorWorker>;
   takePendingSnapshot: () => Uint8Array | undefined;
   boardViews: Map<string, BoardView>;
@@ -150,9 +151,9 @@ function Workbench({
   const shareRef = useRef<HTMLButtonElement>(null);
   const [views] = useState(() => opened ? new Map<string, BoardView>() : boardViews);
   const [welcome, setWelcome] = useState(() =>
-    !nativeToken && board === "pico" && !location.search && !location.hash && !incomingShare && !incomingError);
+    home || (!nativeToken && board === "pico" && !location.search && !location.hash && !incomingShare && !incomingError));
   const startAfterLoad = useRef(!!opened?.run);
-  const focusAfterEmptyLoad = useRef(false);
+  const focusAfterEmptyLoad = useRef(!!opened?.run);
   const emptyFileChooser = useRef(false);
   const savedState = useSavedState(board, emu.saveState, emu.restoreState, emu.bootConfig.bootRom?.sha256, !denied.saveState && !loadBusy && !emu.running && !scenarioBusy, project.create);
   const { load: loadSnapshot } = savedState;
@@ -248,8 +249,9 @@ function Workbench({
           }}
           scenarioBusy={scenarioBusy}
           onBoardChange={project.create}
+          onHome={nativeToken || loadBusy || scenarioBusy ? undefined : project.home}
           project={<ProjectPicker title={project.title} dirty={project.dirty} projects={projects} current={opened?.sample?.id}
-            denied={denied.firmware} disabled={!!denied.firmware || initializing || scenarioBusy || loadBusy || running || !!linkRomMissing}
+            denied={denied.firmware} disabled={!!denied.firmware || initializing || scenarioBusy || loadBusy || !!linkRomMissing}
             choose={project.choose} create={()=>project.create(board)} open={project.open} save={project.save}/>}
           openProject={file=>{emu.finishFileRead();project.open(file);}}
           stopScenario={emu.stopScenario}
@@ -470,6 +472,7 @@ interface Session {
   key: number;
   board: Board;
   opened?: OpenedProject;
+  home?: boolean;
   settings?: Pick<BootSession, "mmio" | "rom" | "speed">;
 }
 
@@ -566,12 +569,12 @@ export default function App() {
       next.reject(error);
       return;
     }
-    const {board, key, opened} = next;
+    const {board, key, opened, home} = next;
     pendingSnapshot.current = next.snapshot;
     saveBoard(board);
     consume();
     dismissError();
-    setActive({board, key, opened});
+    setActive({board, key, opened, home});
     next.resolve();
   }, [consume, dismissError]);
 
@@ -585,11 +588,12 @@ export default function App() {
         linked={active.key ? null : linked}
         fresh={active.key !== 0}
         opened={active.opened}
+        home={!!active.home}
         pendingLink={incoming.gate}
         board={active.board}
-        replace={(board, opened, snapshot) => new Promise<void>((resolve, reject) => {
+        replace={(board, opened, snapshot, home) => new Promise<void>((resolve, reject) => {
           const {speed, mmio, rom} = bootSession;
-          setPending({board, snapshot, key: active.key + 1, opened, settings: {speed, mmio, rom}, resolve, reject});
+          setPending({board, snapshot, key: active.key + 1, opened, home, settings: {speed, mmio, rom}, resolve, reject});
         })}
         takePendingSnapshot={takePendingSnapshot}
         incomingShare={incoming.stateToApply}
