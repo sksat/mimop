@@ -485,11 +485,17 @@ impl Stm32l476System {
 
     // Both execution paths must sample events at the retirement tick before
     // gating clocks, including on the last exception return with SLEEPONEXIT.
+    #[inline(always)]
     fn finish_sleep_entry(&mut self) {
-        const SLEEPDEEP: u32 = 1 << 2;
         if self.sleep.kind.is_none() || self.halt.is_some() {
             return;
         }
+        self.enter_sleep();
+    }
+
+    #[inline(never)]
+    fn enter_sleep(&mut self) {
+        const SLEEPDEEP: u32 = 1 << 2;
         self.sample_irq_lines();
         self.sleep.observe_pending(&self.scs);
         self.boundary_dirty = self.scs.any_pending();
