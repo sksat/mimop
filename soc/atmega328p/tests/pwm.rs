@@ -287,3 +287,69 @@ fn asynchronous_oc_and_pin_interrupt() {
     s.run_until(Tick(160));
     assert_eq!(s.gpio.portb.read_pin(), 0);
 }
+
+// §§15.9 and 18.11, COMnA toggle requires WGMn2 in PWM. COMnB=01
+// leaves the PORT latch in control.
+#[test]
+fn variable_top_toggle_and_reserved_b() {
+    for mode in [5, 7] {
+        let mut s = system();
+        s.gpio.portd.ddr = 96;
+        s.gpio.portd.set_port(32);
+        s.timer0.io_write(Timer0, 0x47, 7);
+        s.timer0.io_write(Timer0, 0x48, 3);
+        s.timer0.io_write(Timer0, 0x44, 0x50 | mode & 3);
+        s.timer0.io_write(Timer0, 0x45, 9);
+        let period = if mode == 5 { 14 } else { 8 };
+        for tick in 1..=60 {
+            s.step_one();
+            let high = tick >= 8 && ((tick - 8) / period) & 1 == 0;
+            assert_eq!(
+                s.gpio.portd.read_pin(),
+                32 | (u8::from(high) * 64),
+                "{mode} at {tick}"
+            );
+        }
+    }
+}
+
+// §16.9. ICR1 is live, OCR1A in mode 15 is buffered until BOTTOM.
+#[test]
+fn lowering_top() {
+    let mut t = mimop_atmega328p::timer::Timer16::new();
+    t.ocra = 15;
+    t.icr = 15;
+    t.tccra = 3;
+    t.tccrb = 25;
+    t.advance(8);
+    t.io_write(0x88, 4);
+    t.advance(7);
+    assert_eq!((t.tcnt, t.tifr & 3), (15, 0));
+    t.tick();
+    assert_eq!((t.tcnt, t.tifr & 3), (0, 3));
+    t.advance(5);
+    assert_eq!(t.tcnt, 0);
+    t.io_write(0x80, 2);
+    t.advance(8);
+    t.io_write(0x86, 4);
+    t.advance(8);
+    assert_eq!(t.tcnt, 16);
+    t.advance(65520);
+    assert_eq!(t.tcnt, 0);
+}
+
+// §17.2. Enabling the edge detector on a stable high T0 is not a rise.
+#[test]
+fn stable_high_clock_select() {
+    let mut s = system();
+    s.gpio.portd.set_pin_input(16);
+    s.cpu.r[16] = 7;
+    s.load_flash(0, &0xbd05u16.to_le_bytes());
+    s.run_until(Tick(10));
+    assert_eq!(s.timer0.tcnt, 0);
+    s.gpio.portd.set_pin_input(0);
+    s.run_until(Tick(15));
+    s.gpio.portd.set_pin_input(16);
+    s.run_until(Tick(18));
+    assert_eq!(s.timer0.tcnt, 1);
+}

@@ -55,7 +55,7 @@ pub struct Timer8 {
     pub timsk: u8,
     /// Interrupt flags (TOV, OCFA, OCFB)
     pub tifr: u8,
-    /// Prescaler counter (counts system clocks until next timer tick)
+    /// Free-running phase. Each prescaler tap uses only its low bits.
     pub(crate) prescaler_count: u32,
     pub(crate) wave: Wave,
     /// Prescaler lookup table (Timer0/1 and Timer2 have different divisors).
@@ -176,7 +176,7 @@ impl Timer8 {
         }
         let div = self.prescaler_table[(self.tccrb & 7) as usize];
         let phase = self.prescaler_count;
-        self.prescaler_count = (phase.wrapping_add(n as u32)) & 1023;
+        self.prescaler_count = phase.wrapping_add(n as u32);
         if div == 0 {
             return false;
         }
@@ -470,7 +470,7 @@ impl Timer16 {
         }
         let div = PRESCALER_01[(self.tccrb & 7) as usize];
         let phase = self.prescaler_count;
-        self.prescaler_count = (phase.wrapping_add(n as u32)) & 1023;
+        self.prescaler_count = phase.wrapping_add(n as u32);
         if div == 0 {
             return false;
         }

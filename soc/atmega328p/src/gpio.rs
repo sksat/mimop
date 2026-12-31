@@ -23,7 +23,7 @@ pub struct GpioPort {
     host_drive: u8,
     effective_input: u8,
     pub(crate) override_mask: u8,
-    pub(crate) override_value: u8,
+    driven: u8,
 }
 
 impl Default for GpioPort {
@@ -35,7 +35,7 @@ impl Default for GpioPort {
             host_drive: u8::MAX,
             effective_input: 0,
             override_mask: 0,
-            override_value: 0,
+            driven: 0,
         }
     }
 }
@@ -53,8 +53,7 @@ impl GpioPort {
     ///
     /// Released input pins sample the PORT pull-up; a driven input overrides it.
     pub fn read_pin(&self) -> u8 {
-        ((self.port & !self.override_mask | self.override_value) & self.ddr)
-            | (self.effective_input & !self.ddr)
+        (self.driven & self.ddr) | (self.effective_input & !self.ddr)
     }
 
     fn refresh_input(&mut self) {
@@ -69,7 +68,12 @@ impl GpioPort {
         self.pin_input
     }
 
+    pub(crate) fn override_port(&mut self, mask: u8, value: u8) {
+        self.override_mask = mask;
+        self.driven = (value & mask) | (self.port & !mask);
+    }
     pub fn set_port(&mut self, value: u8) {
+        self.driven = (self.driven & self.override_mask) | (value & !self.override_mask);
         self.port = value;
         self.refresh_input();
     }
@@ -87,8 +91,7 @@ impl GpioPort {
 
     /// Write to PINx: toggle corresponding PORTx bits (write-1-to-toggle).
     pub fn write_pin(&mut self, value: u8) {
-        self.port ^= value;
-        self.refresh_input();
+        self.set_port(self.port ^ value);
     }
 }
 
@@ -199,6 +202,7 @@ mod tests {
         let port = GpioPort {
             ddr: 0xFF,
             port: 0xAB,
+            driven: 0xAB,
             ..Default::default()
         };
         assert_eq!(port.read_pin(), 0xAB);

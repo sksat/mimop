@@ -190,10 +190,8 @@ impl Atmega328pSystem {
         let (m2, v2) = self.timer2.pins();
         let pb = |a, b| a << 1 | (b & 1) << 3;
         let pd = |a, b| (a & 1) << 6 | (a & 2) << 4 | (b & 2) << 2;
-        self.gpio.portb.override_mask = pb(m1, m2);
-        self.gpio.portb.override_value = pb(v1, v2) & self.gpio.portb.override_mask;
-        self.gpio.portd.override_mask = pd(m0, m2);
-        self.gpio.portd.override_value = pd(v0, v2) & self.gpio.portd.override_mask;
+        self.gpio.portb.override_port(pb(m1, m2), pb(v1, v2));
+        self.gpio.portd.override_port(pd(m0, m2), pd(v0, v2));
     }
     pub(super) fn pin_deadline(&self, c: Clocks) -> u64 {
         let mut d = u64::MAX;
@@ -202,7 +200,7 @@ impl Atmega328pSystem {
             if self.timer0.tccrb & 6 == 6 && self.timer0.wave.unstable(pd & 16 != 0) {
                 return 1;
             }
-            if self.timer0.tccra & 240 != 0 {
+            if self.timer0.tccra & 240 != 0 && self.gpio.portd.ddr & 96 != 0 {
                 d = d.min(self.timer0.next_pin_event());
             }
         }
@@ -210,11 +208,15 @@ impl Atmega328pSystem {
             if self.timer1.tccrb & 6 == 6 && self.timer1.wave.unstable(pd & 32 != 0) {
                 return 1;
             }
-            if self.timer1.tccra & 240 != 0 {
+            if self.timer1.tccra & 240 != 0 && self.gpio.portb.ddr & 6 != 0 {
                 d = d.min(self.timer1.next_pin_event());
             }
         }
-        if c.live(TIMER2) && (self.timer2.tccra & 240 != 0 || self.timer2.asynchronous()) {
+        if c.live(TIMER2)
+            && (self.timer2.tccra & 240 != 0
+                && (self.gpio.portb.ddr | self.gpio.portd.ddr) & 8 != 0
+                || self.timer2.asynchronous())
+        {
             d = d.min(self.timer2.next_pin_event());
         }
         d

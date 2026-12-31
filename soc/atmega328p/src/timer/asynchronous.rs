@@ -100,7 +100,7 @@ impl Timer8 {
             0xb2 => t.frozen_count,
             0xb6 => Some(t.control | t.busy),
             0xb0 | 0xb1 | 0xb3 | 0xb4 if t.busy & BUSY[(addr - 0xb0) as usize] != 0 => {
-                Some(t.buffer[(addr - 0xb0) as usize])
+                Some(t.buffer[(addr - 0xb0) as usize] & if addr == 0xb1 { 15 } else { 255 })
             }
             _ => None,
         }
@@ -189,7 +189,7 @@ impl Timer8 {
                     self.gtccr = 0;
                 }
             } else {
-                self.prescaler_count = (self.prescaler_count + 1) & 1023;
+                self.prescaler_count = self.prescaler_count.wrapping_add(1);
                 let divisor = PRESCALER_2[(self.tccrb & 7) as usize];
                 if divisor != 0 && self.prescaler_count.is_multiple_of(divisor) {
                     counted = true;

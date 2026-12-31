@@ -56,7 +56,6 @@ impl Wave {
             self.down = false;
         }
         if !m.pwm() {
-            self.down = false;
             self.active = None;
             for i in 0..2 {
                 if force & (128 >> i) != 0 {
@@ -71,6 +70,10 @@ impl Wave {
         if m.pwm() {
             self.active.get_or_insert(old);
         }
+    }
+    // §17.2 requires a stable pad before selecting an external clock.
+    pub fn prime(&mut self, level: bool) {
+        self.samples = if level { 15 } else { 0 };
     }
     pub fn unstable(&self, level: bool) -> bool {
         self.samples & 7 != if level { 7 } else { 0 }

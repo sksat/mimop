@@ -1034,8 +1034,10 @@ impl Atmega328pSystem {
     ) -> bool {
         let Decoded { insn, words } = decoded;
         let flash_len = self.flash.len();
-        self.flush_window_lag();
+        // A pure write needs only one advance, through the instruction's
+        // last cycle with the previous timer and pad configuration.
         if io.kind != AccessKind::Write && io.register != IoRegister::Gpior {
+            self.flush_window_lag();
             let byte = self.peripheral_io_view(io.addr).unwrap();
             self.bus.io_write(io.addr, byte);
         }
@@ -1117,13 +1119,22 @@ impl Atmega328pSystem {
             },
             Gpior => {}
             Timer0 => {
+                if addr == 0x45 {
+                    self.select_external_clock(addr, byte);
+                }
                 self.timer0.io_write(TimerBase::Timer0, addr, byte);
+                self.refresh_oc();
             }
             Timer1 => {
+                if addr == 0x81 {
+                    self.select_external_clock(addr, byte);
+                }
                 self.timer1.io_write(addr, byte);
+                self.refresh_oc();
             }
             Timer2 => {
                 self.timer2.io_write(TimerBase::Timer2, addr, byte);
+                self.refresh_oc();
             }
             Adc => {
                 self.adc.io_write(addr, byte);
@@ -1136,10 +1147,20 @@ impl Atmega328pSystem {
             }
             ReadOnly | Slow => unreachable!(),
         }
-        if matches!(io.register, Timer0 | Timer1 | Timer2) {
-            self.refresh_oc();
-        }
+
         self.window_budget()
+    }
+
+    fn select_external_clock(&mut self, addr: u32, v: u8) {
+        if v & 6 != 6 {
+            return;
+        }
+        let pd = self.gpio.portd.read_pin();
+        if addr == 0x45 && self.timer0.tccrb & 6 != 6 {
+            self.timer0.wave.prime(pd & 16 != 0);
+        } else if addr == 0x81 && self.timer1.tccrb & 6 != 6 {
+            self.timer1.wave.prime(pd & 32 != 0);
+        }
     }
 
     fn tick_peripherals_per_cycle(&mut self, n: u64) {
@@ -1165,22 +1186,28 @@ impl Atmega328pSystem {
     }
 
     /// Bulk-advance independent peripherals between CPU accesses.
+    #[inline(always)]
     fn advance_peripherals(&mut self, n: u64) {
-        if self.power.prr != 0 || self.coupled() || self.timer_pins() {
+        if self.power.prr != 0 || self.coupled() {
             self.advance_gated(n, Clocks::active(self.power.prr));
             return;
         }
-        if (self.timer0.tccrb | self.timer1.tccrb | self.timer2.tccrb) & 7 == 0
+        let control = self.timer0.tccrb | self.timer1.tccrb | self.timer2.tccrb;
+        let outputs = self.timer0.tccra | self.timer1.tccra | self.timer2.tccra;
+        if control & 7 == 0
+            && outputs & 240 == 0
+            && !self.timer2.asynchronous()
             && !self.timer0.wave.held
             && !self.timer2.held()
         {
-            self.timer0.prescaler_count = (self.timer0.prescaler_count + n as u32) & 1023;
-            self.timer1.prescaler_count = (self.timer1.prescaler_count + n as u32) & 1023;
-            self.timer2.prescaler_count = (self.timer2.prescaler_count + n as u32) & 1023;
+            self.timer0.prescaler_count = self.timer0.prescaler_count.wrapping_add(n as u32);
+            self.timer1.prescaler_count = self.timer1.prescaler_count.wrapping_add(n as u32);
+            self.timer2.prescaler_count = self.timer2.prescaler_count.wrapping_add(n as u32);
+        } else if self.timer_pins() {
+            self.advance_gated(n, Clocks::active(self.power.prr));
+            return;
         } else {
-            self.timer0.advance(n);
-            self.timer1.advance(n);
-            self.timer2.advance(n);
+            self.advance_counters(n);
         }
         if !self.adc.tick_idle() {
             self.adc.advance(n);
@@ -1204,6 +1231,13 @@ impl Atmega328pSystem {
         }
         self.flash_controller
             .advance(self.current_tick.0, &mut self.flash);
+    }
+
+    #[inline(never)]
+    fn advance_counters(&mut self, n: u64) {
+        self.timer0.advance(n);
+        self.timer1.advance(n);
+        self.timer2.advance(n);
     }
 
     /// Full state for differential tests, excluding bus I/O scratch and TWI bus model.
@@ -1278,6 +1312,7 @@ impl Atmega328pSystem {
     /// Sample the live PINB/PINC/PIND values into the external interrupt
     /// controller so it can detect edges / pin-change events. Called every
     /// system cycle by `step_one` (timer/peripheral tick loop).
+    #[inline(always)]
     fn observe_extint_pins(&mut self) {
         let pinb = self.gpio.portb.read_pin();
         let pinc = self.gpio.portc.read_pin();
@@ -1532,6 +1567,11 @@ impl Atmega328pSystem {
             self.usart0.consume_rx();
         }
 
+        for addr in [0x45, 0x81] {
+            if self.bus.is_io_dirty(addr) {
+                self.select_external_clock(addr, io[(addr - 32) as usize]);
+            }
+        }
         for addr in [0x44u32, 0x45, 0x46, 0x47, 0x48, 0x35, 0x6E] {
             if self.bus.is_io_dirty(addr) {
                 self.timer0
