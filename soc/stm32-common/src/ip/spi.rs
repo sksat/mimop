@@ -279,6 +279,9 @@ impl<I: Generation> Controller<I> {
     }
 
     pub fn irq_line(&self) -> bool {
+        if self.cr2 & (CR2_ERRIE | CR2_TXEIE | CR2_RXNEIE) == 0 {
+            return false;
+        }
         let sr = self.status();
         (self.cr2 & CR2_TXEIE != 0 && sr & SR_TXE != 0)
             || (self.cr2 & CR2_RXNEIE != 0 && sr & SR_RXNE != 0)
@@ -329,6 +332,7 @@ impl<I: Generation> Controller<I> {
         self.start(now);
     }
 
+    #[inline]
     pub fn next_event(&self) -> Option<Tick> {
         let active = self.active.as_ref().map(|frame| frame.end);
         if let Some(due) = self.external.as_ref().and_then(|e| e.due()) {
@@ -481,7 +485,8 @@ impl<I: Generation> Controller<I> {
         }
     }
     pub fn sync(&mut self, now: Tick, peer: &mut impl SpiBus) {
-        if let Some(mut external) = self.external.take() {
+        if self.external.is_some() {
+            let mut external = self.external.take().unwrap();
             external.advance(now, |w, b, drain| {
                 let old = self.cr1;
                 if drain {

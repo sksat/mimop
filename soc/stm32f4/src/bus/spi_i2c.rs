@@ -471,8 +471,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let now = self.now;
         let (index, result, unsupported) = match target {
             Target::Spi(i, o) => {
+                if self.ports.deadlines.at(i).is_some_and(|end| end <= now) {
+                    self.ports.sync(now, self.enabled_mask);
+                }
                 let spi = &mut self.ports.spi[i];
-                spi.sync(now, &mut self.ports.spi_ports[i]);
                 let offset = o & !3;
                 let value = if let Some(v) = write {
                     spi.write(offset, v, lanes, now);

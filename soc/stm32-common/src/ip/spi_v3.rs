@@ -300,6 +300,12 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if self.cr1 & CR1_SPE == 0 {
             return None;
         }
+        if self.cfg2 & CFG2_MASTER == 0
+            && (self.cfg1 & CFG1_UDRDET_MASK == CFG1_UDRDET_MASK
+                || self.cfg1 & CFG1_UDRCFG_MASK == CFG1_UDRCFG_MASK)
+        {
+            return Some("SPI reserved underrun mode");
+        }
         if self.cfg1 & CFG1_CRCEN != 0
             && (self.size() == 0
                 || self.size() == u16::MAX
@@ -354,6 +360,9 @@ impl<I: SpiV3Instance> SpiV3<I> {
     }
 
     pub fn irq_line(&self) -> bool {
+        if self.ier == 0 {
+            return false;
+        }
         let sr = self.status();
         self.ier & sr != 0 || self.ier & IER_EOTIE != 0 && sr & (SR_SUSP | SR_TXC) != 0
     }
@@ -551,6 +560,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             }
         }
     }
+    #[inline]
     pub fn next_event(&self) -> Option<Tick> {
         if !self.clock_enabled {
             return None;
@@ -616,7 +626,9 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if self.crc_phase {
             return self.pattern(self.tx_crc);
         }
-        if self.tx.len() < self.width() {
+        if self.cfg2 & CFG2_MASTER == 0
+            && (self.flags & SR_UDR != 0 || self.tx.len() < self.width())
+        {
             self.flags |= SR_UDR;
             return match (self.cfg1 & CFG1_UDRCFG_MASK) >> CFG1_UDRCFG_SHIFT {
                 1 => {
@@ -631,6 +643,16 @@ impl<I: SpiV3Instance> SpiV3<I> {
             };
         }
         self.tx.pop_word(self.width())
+    }
+    pub fn select_external(&mut self) {
+        if self.cfg2 & (CFG2_MASTER | CFG2_SSM) == 0
+            && self.cr1 & CR1_SPE != 0
+            && self.transmit()
+            && self.cfg1 & CFG1_UDRDET_MASK == 2 << CFG1_UDRDET_SHIFT
+            && self.tx.len() < self.width()
+        {
+            self.flags |= SR_UDR;
+        }
     }
     pub fn slave_frame(&mut self, wire: u32, bits: u8) -> Option<u32> {
         if self.cr1 & CR1_SPE != 0
@@ -657,10 +679,24 @@ impl<I: SpiV3Instance> SpiV3<I> {
             }
             return None;
         }
+        let detection = (self.cfg1 & CFG1_UDRDET_MASK) >> CFG1_UDRDET_SHIFT;
+        // RM0433 calls the extra frame at start-of-frame detection unpredictable.
+        let dummy = detection == 0
+            && self.flags & SR_UDR == 0
+            && !self.crc_phase
+            && self.tx.len() < self.width();
         let word = self.outgoing();
         let lsb = self.cfg2 & CFG2_LSBFRST != 0;
         self.finish(word, engine::wire_order(wire, bits, lsb));
-        self.transmit().then(|| engine::wire_order(word, bits, lsb))
+        if detection == 1
+            && self.transmit()
+            && !self.crc_phase
+            && self.tx.len() < self.width()
+            && (self.size() == 0 || self.remaining != 0)
+        {
+            self.flags |= SR_UDR;
+        }
+        (self.transmit() && !dummy).then(|| engine::wire_order(word, bits, lsb))
     }
 
     fn start(&mut self, now: Tick) {
@@ -752,7 +788,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
         }
     }
     pub fn sync(&mut self, now: Tick, peer: &mut impl SpiBus) {
-        if let Some(mut external) = self.external.take() {
+        if self.external.is_some() {
+            let mut external = self.external.take().unwrap();
             external.advance(now, |w, b, _| (self.slave_frame(w, b), self.frame_bits()));
             self.external = Some(external);
         }

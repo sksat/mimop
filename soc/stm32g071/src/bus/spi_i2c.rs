@@ -419,6 +419,19 @@ impl Stm32g071Bus {
         lanes: u32,
         value: Option<u32>,
     ) -> u32 {
+        // A pure SR poll cannot move the shifter deadline or change an IRQ.
+        if let Spi(bus) = id
+            && value.is_none()
+            && o & !3 == spi::reg::SR
+            && self
+                .serial
+                .events
+                .at(bus.index())
+                .is_none_or(|end| end > self.tick)
+            && let Some(sr) = self.serial.spi[bus.index()].poll_status()
+        {
+            return if id.enabled(&self.rcc) { sr } else { 0 };
+        }
         let result = self.access_register(id, o, lanes, value);
         let (i, due) = match id {
             Spi(id) => (id.index(), self.serial.spi[id.index()].next_event()),

@@ -535,7 +535,7 @@ fn underrun_patterns() {
     for (mode, expected) in [(0, 0x42), (1, 0x12), (2, 0x34)] {
         let mut s = SpiV3::new(Caps::FULL);
         for (r, v) in [
-            (CFG1, 7 | (mode << 9)),
+            (CFG1, 7 | (mode << 9) | (1 << 11)),
             (UDRDR, 0x42),
             (CR1, CR1_SPE),
             (TXDR, 0x34),
@@ -593,4 +593,19 @@ fn external_wide_frame() {
         External::take(&mut s.external).unwrap().words,
         [Some(0x8765), Some(0x4321)]
     );
+}
+
+// RM0433 §50.5, underrun flag. UDRDET=00 inserts an unpredictable frame.
+#[test]
+fn underrun_needs_acknowledgement() {
+    let mut s = SpiV3::new(Caps::FULL);
+    for (r, v) in [(UDRDR, 0xa5), (IER, IER_UDRIE), (CR1, CR1_SPE)] {
+        s.write(r, v, !0, Tick(0));
+    }
+    assert_eq!(s.slave_frame(0, 8), None);
+    assert!(s.irq_line());
+    s.write(TXDR, 0x11, 255, Tick(0));
+    assert_eq!(s.slave_frame(0, 8), Some(0xa5));
+    s.write(IFCR, IFCR_UDRC, !0, Tick(0));
+    assert_eq!(s.slave_frame(0, 8), Some(0x11));
 }

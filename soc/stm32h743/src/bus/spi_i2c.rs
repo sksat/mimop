@@ -102,6 +102,9 @@ impl Stm32h743Bus {
             hz,
             spi.bits(),
         )?);
+        spi.select_external();
+        self.links.dirty |= 1 << i;
+        self.links_dirty = true;
         self.links.events.invalidate(1 << i);
         self.refresh_link_deadline();
         self.deadline.set(None);
