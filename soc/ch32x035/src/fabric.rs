@@ -1,4 +1,5 @@
 mod adc;
+mod flash;
 use adc::*;
 mod buses;
 use buses::*;
@@ -40,6 +41,7 @@ pub struct Fabric {
     pub now: u64,
     pub cycles: u64,
     last: u64,
+    sync_tick: u64,
     pub due: u64,
     pub dirty: bool,
     pub edges: Vec<PadEdge>,
@@ -59,6 +61,7 @@ pub struct Fabric {
     rst2: u32,
     cfgr: u32,
     actlr: u32,
+    program: flash::Flash,
     tim: [Timer; 3],
     stk: SysTick,
 }
@@ -78,6 +81,7 @@ impl Default for Fabric {
             now: 0,
             cycles: 0,
             last: 0,
+            sync_tick: 0,
             due: u64::MAX,
             dirty: false,
             edges: vec![],
@@ -97,6 +101,7 @@ impl Default for Fabric {
             rst2: 0,
             cfgr: CFGR_RESET,
             actlr: 0,
+            program: Default::default(),
             tim: [Timer::default(), Timer::default(), Timer::general()],
             stk: SysTick::default(),
         }
@@ -135,6 +140,7 @@ impl Fabric {
     pub fn sync(&mut self) {
         let delta = self.cycles - self.last;
         self.last = self.cycles;
+        self.sync_tick = self.now;
         self.stk.advance(delta);
         for i in 0..3 {
             if self.running(i) {
@@ -185,6 +191,7 @@ impl Fabric {
             .min(self.dma_due())
             .min(self.buses.due())
             .min(self.adc.due())
+            .min(self.flash_due())
     }
 
     fn mmio(&mut self, a: u32, n: usize, w: Option<u32>) -> Result<u32, String> {
@@ -226,6 +233,7 @@ impl Fabric {
             }
             0x40021000..=0x400210ff if n == 4 => return self.rcc(a - RCC, w),
             FLASH_ACTLR if v <= LATENCY_MAX => &mut self.actlr,
+            0x40022004..=0x400220ff if n == 4 => return self.flash_access(a & 255, w),
             0x40000000..=0x400007ff | 0x40012c00..=0x40012fff => {
                 let i = if a >= 0x40012c00 {
                     0
@@ -293,8 +301,9 @@ impl Bus for Fabric {
         let mask = u32::MAX >> (32 - n * 8);
         let w = w.map(|v| v & mask);
         let bytes = if let Some(i) = flash_offset(a) {
-            if w.is_some() {
-                return Err(format!("unsupported Flash programming {a:#x}"));
+            if let Some(value) = w {
+                self.stage(i, n, value)?;
+                return Ok(0);
             }
             self.flash.get(i..i + n)
         } else if (SRAM..SRAM + 20480).contains(&a) {

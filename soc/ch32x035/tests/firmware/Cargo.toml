@@ -90,3 +90,7 @@ path = "hardware_i2c.rs"
 [[bin]]
 name = "adc"
 path = "adc.rs"
+
+[[bin]]
+name = "flash"
+path = "../../../../third_party/ch32-hal/examples/ch32x035/src/bin/flash.rs"

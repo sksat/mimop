@@ -240,3 +240,17 @@ fn adc() {
     s.run_until(200000).unwrap();
     assert_eq!(s.peek(0x20003000, 2), Some(2048));
 }
+
+#[test]
+fn flash() {
+    let Some(mut s) = firmware("flash") else {
+        return;
+    };
+    s.run_until(26_000_000).unwrap();
+    for addr in [0x8000, 0x08008000] {
+        for i in 0..256 {
+            assert_eq!(s.peek(addr + i, 1), Some(255));
+            assert_eq!(s.peek(addr + 256 + i, 1), Some(i as u64));
+        }
+    }
+}

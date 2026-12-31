@@ -71,6 +71,7 @@ impl System {
         self.bus.fallback.pc = self.hart.pc;
         if self.bus.cycles >= self.bus.due {
             self.bus.sync();
+            self.bus.flash_event();
             self.bus.adc.event(self.bus.cycles);
             self.bus.buses.events(self.bus.cycles);
             self.bus.serial_events()?;
