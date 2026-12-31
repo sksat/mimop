@@ -308,6 +308,39 @@ impl Hart {
         self.pc = (self.mtvec & !3) | vector;
         StepOutcome::Trap { mcause: cause }
     }
+    /// Recognize a completed word load followed by a branch back to it.
+    /// The system must prove the loaded value stays constant and observe the
+    /// branch being taken before skipping any repetitions.
+    pub fn poll_address(&self, pc: u32, load: u32, branch: u32) -> Option<u32> {
+        let decoded = crate::decode::decode(load);
+        let Insn::Load {
+            kind: LoadKind::Word,
+            rs1,
+            rd,
+            imm,
+        } = decoded.insn
+        else {
+            return None;
+        };
+        if rs1 == rd || self.mepc == pc || pc.wrapping_add(decoded.len as u32) != self.pc {
+            return None;
+        }
+        let Insn::Branch { imm: offset, .. } = crate::decode::decode(branch).insn else {
+            return None;
+        };
+        (self.pc.wrapping_add(offset) == pc).then(|| self.reg(rs1 as usize).wrapping_add(imm))
+    }
+
+    /// Account for already proven repetitions with no CSR writes.
+    pub fn retire_repeated(&mut self, count: u64) {
+        if self.inhibit & 1 == 0 {
+            self.mcycle = self.mcycle.wrapping_add(count);
+        }
+        if self.inhibit & 4 == 0 {
+            self.minstret = self.minstret.wrapping_add(count);
+        }
+    }
+
     fn cycle(&mut self) {
         if self.inhibit & 1 == 0 {
             self.mcycle = self.mcycle.wrapping_add(1)

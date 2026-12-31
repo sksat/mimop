@@ -53,7 +53,7 @@ fn split_fetch_gpio_and_reset() {
         };
         s.run_until(Tick(64));
         assert!(!s.is_halted(), "{:?}", s.halt_reason());
-        assert_eq!(s.batched_ticks(), 0);
+        assert!(s.batched_ticks() > 0);
         reg(&s, "a2", 8);
         reg(&s, "a3", 0x7ffc);
         reg(&s, "a4", 0);
@@ -913,4 +913,52 @@ jalr s0",
         "{:?}",
         s.halt_reason()
     );
+}
+
+#[test]
+fn simultaneous_soft_irq_set_wins_and_wfi_dispatches() {
+    let Some(mut s) = load(
+        RAM,
+        "la t0,handler
+csrw mtvec,t0
+csrsi mie,8
+csrsi mstatus,8
+wfi
+li a1,42
+j .
+.balign 4
+handler:
+csrr a0,mcause
+li t0,0xd0000000
+li t1,256
+sw t1,0x1a0(t0)
+mret",
+    ) else {
+        return;
+    };
+    s.run_until(Tick(20));
+    assert!(s.is_wfi_sleeping(0));
+    s.periph.sio.write(0, 0x1a0, 1);
+    s.periph.sio.write(1, 0x1a0, 256);
+    assert_eq!(s.periph.sio_debug_read(1, 0x1a0), 0x101);
+    s.run_until(Tick(40));
+    reg(&s, "a0", 0x80000003);
+    reg(&s, "a1", 42);
+    assert_eq!(s.periph.sio_debug_read(1, 0x1a0), 0);
+}
+
+#[test]
+fn reference_timer_phase_survives_restore() {
+    let Some(mut s) = load(RAM, "nop") else {
+        return;
+    };
+    s.run_until(Tick(149));
+    let mut other = Rp2350System::new();
+    other.restore_state(&s.save_state().unwrap()).unwrap();
+    for sys in [&mut s, &mut other] {
+        assert_eq!(sys.periph.sio_debug_read(0, 0x1a4), 13);
+        assert_eq!(sys.periph.sio_debug_read(0, 0x1b0), 0);
+        sys.step_one();
+        assert_eq!(sys.periph.sio_debug_read(1, 0x1b0), 1);
+    }
 }

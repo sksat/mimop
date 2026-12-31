@@ -170,7 +170,13 @@ impl Rp2350System {
             SleepMode::Block => self.wfe_sleeping[id as usize] = true,
             SleepMode::Awake => {}
         }
+        self.batch_break = effects.mmio_accessed
+            || effects.deferred.is_some()
+            || effects.fifo_drained
+            || outcome != StepOutcome::Retired
+            || h.sleep_state().mode != SleepMode::Awake;
         if h.take_unblock_out() {
+            self.batch_break = true;
             self.signal_event(1 - id);
         }
         if effects.deferred.is_some() || effects.fifo_drained {
@@ -204,5 +210,102 @@ impl Rp2350System {
             self.wfi_sleeping[id as usize] = false;
             self.wfe_sleeping[id as usize] = false;
         }
+    }
+
+    pub(super) fn run_hazard3(&mut self, limit: Tick) {
+        while self.current_tick < limit && !self.halted {
+            if self.is_dormant() && self.wait_dormant(limit) {
+                continue;
+            }
+            let CpuCore::RiscV(h) = &self.core0 else {
+                unreachable!()
+            };
+            let pc = h.pc();
+            // Sample host changes and reset edges before trusting deadlines.
+            if !self.step_one()
+                || self.current_tick >= limit
+                || self.is_dormant()
+                || self.periph.apb_active
+                || self.periph.irq_poll <= self.current_tick.0
+                || self.core1_running && matches!(self.core1, CpuCore::Arm(_))
+            {
+                continue;
+            }
+            let Some((end, false, false, false)) = self.cpu_only_window(limit) else {
+                continue;
+            };
+            self.batch_windows += 1;
+            if self.batch_break && !self.core1_running && self.try_xosc_poll(pc, end) {
+                continue;
+            }
+            while self.current_tick < end {
+                let dual = self.core1_running;
+                let CpuCore::RiscV(h) = &self.core0 else {
+                    unreachable!()
+                };
+                let before = h.pc();
+                self.profile.inc_total_steps();
+                if !self.step_core::<0>() {
+                    return;
+                }
+                let mut stop = self.batch_break;
+                if self.core1_running {
+                    if !self.step_core::<1>() {
+                        return;
+                    }
+                    stop |= self.batch_break;
+                }
+                if stop || dual != self.core1_running || self.gpio_dirty {
+                    if self.finish_tick() && !dual && !self.core1_running && stop {
+                        self.try_xosc_poll(before, end);
+                    }
+                    break;
+                }
+                self.current_tick.0 += 1;
+                self.batched_ticks += 1;
+                self.count_quiet_tick_probes(dual);
+                self.periph.sio.interrupts.advance(self.current_tick.0);
+            }
+        }
+    }
+
+    fn try_xosc_poll(&mut self, pc: u32, end: Tick) -> bool {
+        let Some(stable) = self.periph.sysctrl.xosc.stable_at() else {
+            return false;
+        };
+        let bound = end.0.min(stable);
+        if bound <= self.current_tick.0 + 3 {
+            return false;
+        }
+        let CpuCore::RiscV(h) = &self.core0 else {
+            unreachable!()
+        };
+        let flash = self.bus.xip();
+        let (Some(load), Some(branch)) = (flash.read32(pc), flash.read32(h.pc())) else {
+            return false;
+        };
+        if h.poll_address(pc, load, branch) != Some(0x4004_8004) {
+            return false;
+        }
+        // Execute one complete iteration with normal access and interrupt checks.
+        if !self.step_one() || self.batch_break {
+            return true;
+        }
+        let CpuCore::RiscV(h) = &mut self.core0 else {
+            unreachable!()
+        };
+        if h.pc() != pc {
+            return true;
+        }
+        let ticks = (bound - self.current_tick.0) & !1;
+        h.retire_repeated(ticks);
+        self.current_tick.0 += ticks;
+        self.periph.sio.interrupts.advance(self.current_tick.0);
+        self.batched_ticks += ticks;
+        self.profile.add_total_steps(ticks);
+        self.profile.add_cpu_steps(ticks);
+        self.profile.add_timer_settles(ticks);
+        self.profile.add_irq_checks(ticks);
+        true
     }
 }

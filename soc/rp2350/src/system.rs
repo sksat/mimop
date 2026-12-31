@@ -5414,6 +5414,9 @@ impl Rp2350System {
     #[cold]
     #[inline(never)]
     fn run_until_reference(&mut self, limit: Tick) {
+        if self.lenient_mmio.is_none() && matches!(self.core0, CpuCore::RiscV(_)) {
+            return self.run_hazard3(limit);
+        }
         while self.current_tick < limit && !self.halted {
             if self.is_dormant() && self.wait_dormant(limit) {
                 continue;
@@ -6536,6 +6539,7 @@ impl Rp2350System {
     /// After a DMA transfer, readiness is checked on the next tick: with no
     /// channel ready, only a due PIO step can assert DREQ in the window and
     /// DMA rechecks on the following tick.
+    #[inline(always)]
     fn cpu_only_window(&mut self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
         let spi_wired = self.periph.spi_bus.has_components();
         if spi_wired

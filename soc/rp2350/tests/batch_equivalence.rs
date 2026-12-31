@@ -10361,3 +10361,164 @@ fn rosc_dormant_replay_after_gpio() {
         }
     }
 }
+
+#[path = "hazard3/firmware.rs"]
+mod hazard3_firmware;
+
+#[test]
+fn hazard3_windows_at_every_tick() {
+    let Some(elf) = hazard3_firmware::assemble(
+        0x10000000,
+        "li t0,0xd0000000
+li t1,3
+sw t1,0x1a4(t0)
+li t1,22
+sw t1,0x1b8(t0)
+sw zero,0x1bc(t0)
+li t1,128
+csrw mie,t1
+li t1,1
+sw t1,0x10(t0)
+wfi
+csrr a0,mip
+li t1,-1
+sw t1,0x1bc(t0)
+sw t1,0x180(t0)
+addi a1,a1,1
+j .
+.org 256
+li t0,0xd0000000
+li t1,0x4000001
+csrw 0xbe0,t1
+li t1,2048
+csrw mie,t1
+wfi
+csrr a0,mip
+li t1,255
+sw t1,0x18c(t0)
+li t1,42
+sw t1,0x54(t0)",
+    ) else {
+        return;
+    };
+    for dual in [false, true] {
+        let make = || {
+            let mut sys = Rp2350System::new();
+            sys.load_elf(&elf).unwrap();
+            if dual {
+                sys.launch_core1(0x10000100, 0x20008000, 0x10000200);
+            }
+            sys
+        };
+        let s = checked_run(make, 48);
+        assert!(s.batched_ticks() > 0);
+        let CpuCore::RiscV(h) = &s.core0 else {
+            panic!()
+        };
+        assert_eq!(h.reg(10), 128);
+        if dual {
+            assert_eq!(s.periph.sio_debug_read(0, 0x58), 42);
+        }
+        let mut mid = make();
+        mid.run_until(Tick(18));
+        let mut restored = Rp2350System::new();
+        restored.restore_state(&mid.save_state().unwrap()).unwrap();
+        restored.run_until(Tick(48));
+        assert!(restored.save_state().unwrap() == s.save_state().unwrap());
+    }
+}
+
+#[test]
+fn hazard3_xosc_poll_boundaries() {
+    let Some(elf) = hazard3_firmware::assemble(
+        0x10000000,
+        "li a0,0x40048000
+li a1,1
+sw a1,12(a0)
+li a1,0xfabaa0
+sw a1,0(a0)
+poll: lw a2,4(a0)
+bgez a2,poll
+li a3,42",
+    ) else {
+        return;
+    };
+    let make = || {
+        let mut sys = Rp2350System::new();
+        sys.load_elf(&elf).unwrap();
+        sys
+    };
+    checked_run(make, 40);
+    let mut reference = make();
+    for tick in 3198..3220 {
+        while reference.current_tick().0 < tick {
+            assert!(reference.step_one());
+        }
+        let mut fast = make();
+        fast.run_until(Tick(tick));
+        assert_same(&reference, &fast, "XOSC startup");
+        assert!(fast.batched_ticks() > 3100);
+    }
+}
+
+#[test]
+fn hazard3_unblock_and_doorbell_handler() {
+    let Some(elf) = hazard3_firmware::assemble(
+        0x10000000,
+        "la t0,handler
+csrw mtvec,t0
+li t0,0x4000001
+csrw 0xbe0,t0
+li t0,2048
+csrw mie,t0
+csrsi mstatus,8
+.word 0x2033
+li a0,42
+j .
+.balign 4
+handler:
+csrr a1,0xbe4
+li t0,0xd0000000
+li t1,1
+sw t1,0x18c(t0)
+mret
+.org 256
+.rept 14
+nop
+.endr
+.word 0x102033
+li t0,0xd0000000
+li t1,1
+sw t1,0x180(t0)
+j .",
+    ) else {
+        return;
+    };
+    let make = || {
+        let mut sys = Rp2350System::new();
+        sys.load_elf(&elf).unwrap();
+        sys.launch_core1(0x10000100, 0x20008000, 0x10000200);
+        sys
+    };
+    let s = checked_run(make, 36);
+    let CpuCore::RiscV(h) = &s.core0 else {
+        panic!()
+    };
+    assert_eq!((h.reg(10), h.reg(11)), (42, 26 * 4));
+    assert_eq!(h.irq_levels(), 0);
+    let mut mid = make();
+    mid.run_until(Tick(16));
+    let CpuCore::RiscV(h) = &mid.core0 else {
+        panic!()
+    };
+    assert_eq!(h.reg(10), 42);
+    mid.run_until(Tick(21));
+    let CpuCore::RiscV(h) = &mid.core0 else {
+        panic!()
+    };
+    assert_eq!(h.irq_levels(), 1 << 26);
+    let mut restored = Rp2350System::new();
+    restored.restore_state(&mid.save_state().unwrap()).unwrap();
+    restored.run_until(Tick(36));
+    assert!(restored.save_state().unwrap() == s.save_state().unwrap());
+}
