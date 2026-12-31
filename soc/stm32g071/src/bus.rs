@@ -1324,22 +1324,6 @@ impl Stm32g071Bus {
         }
     }
     fn decode(address: u32, size: usize) -> Option<Target> {
-        const WWDG: u32 = 0x4000_2c00;
-        if address.wrapping_sub(WWDG) < 12 {
-            return Some(Target::Wwdg(address - WWDG));
-        }
-        if matches!(address & !1023, 0x4000_7c00 | 0x4000_9400)
-            && (address & 1023 < 32 || (36..40).contains(&(address & 1023)))
-        {
-            return Some(Target::Lptim(
-                usize::from(address >= 0x4000_9400),
-                address & 1023,
-            ));
-        }
-        const IWDG: u32 = 0x4000_3000;
-        if address.wrapping_sub(IWDG) < 20 {
-            return Some(Target::Iwdg(address - IWDG));
-        }
         let range = |base: u32, len: u32| {
             address
                 .checked_sub(base)
@@ -1404,6 +1388,22 @@ impl Stm32g071Bus {
             if let Some(o) = range(id.base(), 0x6c) {
                 return Some(Target::Tim(i, o));
             }
+        }
+        const WWDG: u32 = 0x4000_2c00;
+        if address.wrapping_sub(WWDG) < 12 {
+            return Some(Target::Wwdg(address - WWDG));
+        }
+        if matches!(address & !1023, 0x4000_7c00 | 0x4000_9400)
+            && (address & 1023 < 32 || (36..40).contains(&(address & 1023)))
+        {
+            return Some(Target::Lptim(
+                usize::from(address >= 0x4000_9400),
+                address & 1023,
+            ));
+        }
+        const IWDG: u32 = 0x4000_3000;
+        if address.wrapping_sub(IWDG) < 20 {
+            return Some(Target::Iwdg(address - IWDG));
         }
         if let Some(o) = range(m::FLASH_IF_BASE, 0x84) {
             return Some(Target::FlashIf(o));
