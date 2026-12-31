@@ -1,6 +1,7 @@
 import { validComponentSpecs } from "./connected/specs";
 import type { Board } from "./wasm";
 import { isKnownBoard } from "./boards";
+import { readProjectFile } from "./session/worker";
 
 export interface Sample {
   components?: string[];
@@ -31,9 +32,7 @@ const text = (value: unknown): value is string => typeof value === "string" && v
 const projects = import.meta.glob<string>("../samples/**/mimop.toml", { query: "?raw", import: "default", eager: true });
 
 export async function readProject(source: string) {
-  const {initWasm, parse_project} = await import("./wasm");
-  await initWasm();
-  const project = JSON.parse(parse_project(source)) as Required<Pick<Sample, "title"|"description"|"boards"|"components"|"at"|"file">> & {scenario:string|null;seed:string|null};
+  const project = JSON.parse(await readProjectFile(source)) as Required<Pick<Sample, "title"|"description"|"boards"|"components"|"at"|"file">> & {scenario:string|null;seed:string|null};
   if (!isKnownBoard(project.boards[0]) || !validComponentSpecs(project.components)) throw Error("Unsupported board or components.");
   return {...project, scenario:project.scenario ?? undefined, seed:project.seed ?? undefined};
 }

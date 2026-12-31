@@ -5,7 +5,8 @@ import App from "./App";
 import { Unsaved } from "./workbench/ProjectPicker";
 
 const workers: FakeTransport[] = [];
-vi.mock("./session/worker", () => ({
+vi.mock("./session/worker", async () => ({
+  readProjectFile: async (source: string) => (await import("../bindings/pkg-node/mimop_wasm")).parse_project(source),
   createWorkerTransport: () => {
     const worker = new FakeTransport();
     workers.push(worker);
@@ -15,11 +16,6 @@ vi.mock("./session/worker", () => ({
 vi.mock("./terminal/mount", () => ({
   keyboardHelp:"Tab", mountTerminal:()=>({dispose:vi.fn(),follow:vi.fn()}),
 }));
-vi.mock("./wasm", async () => ({
-  initWasm: async () => {},
-  parse_project: (await import("../bindings/pkg-node/mimop_wasm")).parse_project,
-}));
-
 const inputs = {gpioDriveLo:0,gpioDriveHi:0,buttons:[],adcChannels:0,uartPorts:1,ethernet:false,reset:false};
 function wiring(worker:FakeTransport, components:string[]) {
   act(()=>worker.emit({type:"boot_config",epoch:components.length ? 1 : 0,config:{mmio:"strict",bootRom:null,components},live:{mode:"direct",mmio:"strict"}}));

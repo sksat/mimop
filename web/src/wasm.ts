@@ -1,6 +1,3 @@
-import init, { EmulatorBridge, parse_project } from "mimop-wasm";
-import { wasmModule } from "./wasmModule";
-
 export type Board =
   | "pico"
   | "pico2"
@@ -17,18 +14,3 @@ export type Board =
   | "nucleo-h743zi2"
   | "nucleo-h753zi"
   | "blue-pill";
-
-let initialized = false;
-
-export async function initWasm(): Promise<void> {
-  if (!initialized) {
-    await init({ module_or_path: await wasmModule() });
-    initialized = true;
-  }
-}
-
-export function createEmulator(board: Board = "pico"): EmulatorBridge {
-  return new EmulatorBridge(board);
-}
-
-export { EmulatorBridge, parse_project };

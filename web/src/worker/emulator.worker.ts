@@ -1,7 +1,8 @@
 import { usbInputs } from "../recording/usb";
 import { parseBusComponents } from "../connected/busComponents";
 import type { BoardInputAction, GpioSnapshot, SpeedTarget } from "../session/protocol";
-import type { WorkerCommand, WorkerEvent } from "./protocol";
+import wasmUrl from "mimop-wasm/mimop_wasm_bg.wasm?url";
+import type { LoadFailed, ProjectRead, ReadProject, WorkerCommand, WorkerEvent } from "./protocol";
 import { createPressQueue, MIN_PRESS_SECONDS } from "./presses";
 import { uartPortsForBoard } from "../boards";
 import { createScenarioSession } from "./scenarioSession";
@@ -1244,12 +1245,11 @@ export function createHandler(
 // --- Worker entry point ---
 // Only runs in a real Worker context (not during tests).
 if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefined") {
-  const compiled = new Promise<WebAssembly.Module>(resolve => {
-    self.onmessage = ({ data }: MessageEvent<WebAssembly.Module>) => resolve(data);
-  });
   (async () => {
-    const { default: init, EmulatorBridge } = await import("mimop-wasm");
-    await init({ module_or_path: await compiled });
+    const { default: init, EmulatorBridge, parse_project } = await import("mimop-wasm");
+    const response = await fetch(wasmUrl);
+    if (!response.ok) throw new Error(`HTTP ${response.status} for ${wasmUrl}`);
+    await init({ module_or_path: response });
 
     const handle = createHandler(
       (event, transfer, epoch) => self.postMessage({ ...event, epoch }, { transfer }),
@@ -1270,9 +1270,18 @@ if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefi
     );
 
     self.postMessage({ type: "ready", epoch: 0 });
-    self.onmessage = (e: MessageEvent<WorkerCommand>) => handle(e.data);
+    self.onmessage = ({ data }: MessageEvent<WorkerCommand | ReadProject>) => {
+      if (data.type !== "read_project") return handle(data);
+      const answer: ProjectRead = { type: "project_read", id: data.id };
+      try {
+        answer.json = parse_project(data.source);
+      } catch (error) {
+        answer.error = String(error);
+      }
+      self.postMessage(answer);
+    };
   })().catch(error => {
-    // Only an uncaught error reaches the page's Worker.onerror.
-    setTimeout(() => { throw error; });
+    const failed: LoadFailed = { type: "load_failed", message: error instanceof Error ? error.message : String(error) };
+    self.postMessage(failed);
   });
 }

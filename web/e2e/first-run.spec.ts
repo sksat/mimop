@@ -182,13 +182,9 @@ test("a drop while running stops the run and loads the file", async ({ page }) =
   await expect(page.locator(".firmware-picker .elf-file-name")).toHaveText("replacement.elf");
 });
 
-test("the page and its worker share one download of the emulator", async ({ page }) => {
-  const downloads: string[] = [];
-  page.context().on("request", request => {
-    // The dev server also answers `?import&url`, with a module that only holds the URL.
-    if (/mimop_wasm_bg[^?]*\.wasm$/.test(request.url())) downloads.push(request.url());
-  });
+test("the page itself holds no emulator", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("No firmware").first()).toBeVisible();
-  expect(downloads).toHaveLength(1);
+  const loaded = await page.evaluate(() => performance.getEntriesByType("resource").map(entry => entry.name));
+  expect(loaded.filter(name => /mimop_wasm/.test(name))).toEqual([]);
 });

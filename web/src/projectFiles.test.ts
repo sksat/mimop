@@ -3,10 +3,10 @@ import { openProject, projectArchive } from "./projectFiles";
 import { Arrangement } from "./workbench/arrangement";
 import { readZip } from "./projectZip";
 
-vi.mock("./wasm", async () => ({
-  initWasm: async () => {},
-  parse_project: (await import("../bindings/pkg-node/mimop_wasm")).parse_project,
-}));
+vi.mock("./session/worker", async () => {
+  const { parse_project } = await import("../bindings/pkg-node/mimop_wasm");
+  return { readProjectFile: async (source: string) => parse_project(source) };
+});
 
 it("saves firmware, wiring, positions, seed and scenario for the same board", async () => {
   const specs = ["button,pin=GP1,name=A", "24c02@0x50,scl=GP7,sda=GP6,i2c=1"];

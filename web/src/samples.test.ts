@@ -59,10 +59,10 @@ describe("samples", () => {
   });
 });
 
-vi.mock("./wasm", async () => ({
-  initWasm: async () => {},
-  parse_project: (await import("../bindings/pkg-node/mimop_wasm")).parse_project,
-}));
+vi.mock("./session/worker", async () => {
+  const { parse_project } = await import("../bindings/pkg-node/mimop_wasm");
+  return { readProjectFile: async (source: string) => parse_project(source) };
+});
 
 it("classifies parsed projects by wiring or scenario, including the shared press fixture", async () => {
   vi.resetModules();
