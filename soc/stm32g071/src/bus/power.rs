@@ -45,13 +45,13 @@ impl Stm32g071Bus {
             }
         }
     }
-    fn kernel(&self, id: UsartId) -> u32 {
+    fn kernel(&self, id: UsartId, pclk: u32) -> u32 {
         if id.index() >= 3 {
-            return self.rcc.pclk_hz();
+            return pclk;
         }
         let shift = [0, 2, 10][id.index()];
         match self.rcc.read(CCIPR) >> shift & 3 {
-            0 if !self.stopped => self.rcc.pclk_hz(),
+            0 if !self.stopped => pclk,
             1 if !self.stopped => self.rcc.sysclk_hz(),
             2 => 16_000_000,
             3 if self.rcc.read(BDCR) & 2 != 0 => 32768,
@@ -66,13 +66,15 @@ impl Stm32g071Bus {
             && self.usart[id.index()].config(CR1).unwrap_or(0) & CR1_UESM != 0
     }
     pub(super) fn serial_clocks(&mut self, restore: bool) {
+        let hclk = self.rcc.hclk_hz();
+        let pclk = self.rcc.pclk_hz();
         for id in UsartId::ALL {
             let (g, b) = id.gate();
-            let kernel = self.kernel(id);
+            let kernel = self.kernel(id, pclk);
             let listening = self.listening(id);
             let u = &mut self.usart[id.index()];
             u.set_stop_mode(listening);
-            u.set_kernel_ratio(self.rcc.hclk_hz(), kernel);
+            u.set_kernel_ratio(hclk, kernel);
             if !restore {
                 u.set_clock_enabled(
                     self.rcc.gate(g, b) && kernel != 0 && (!self.stopped || listening),
@@ -110,7 +112,7 @@ impl Stm32g071Bus {
                     id.name()
                 ));
             }
-            if self.kernel(id) == 0 {
+            if self.kernel(id, self.rcc.pclk_hz()) == 0 {
                 self.stopped = false;
                 return Err(format!(
                     "STM32G071 Stop{mode} {} CR1.UESM requires HSI16 or ready LSE in RCC_CCIPR",
