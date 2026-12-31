@@ -1,5 +1,5 @@
 //! Serial deadlines share one event barrier on both RP chips.
-use crate::{dw_apb_i2c::network::Network, pl022::Spi, spi::SpiBus, usb::Link};
+use crate::{dw_apb_i2c::network::Network, pl022::Spi, spi::SpiBus};
 
 pub struct SerialGates {
     pub spi: [u64; 2],
@@ -27,7 +27,7 @@ impl SerialGates {
         spi.min(i2c).min(usb)
     }
 
-    pub fn defer<const MHZ: u64>(
+    pub fn defer(
         &self,
         off: u64,
         ticks: u64,
@@ -35,7 +35,6 @@ impl SerialGates {
         spis: [&mut Spi; 2],
         bus: &mut SpiBus,
         i2c: &mut Network,
-        usb: &mut Link<MHZ>,
     ) {
         let [a, b] = spis;
         let spi = self.spi.map(|mask| off & mask != 0);
@@ -49,9 +48,6 @@ impl SerialGates {
         }
         if off & (self.i2c[0] | self.i2c[1]) != 0 {
             i2c.defer_controllers(self.i2c.map(|mask| off & mask != 0), ticks);
-        }
-        if off & self.usb != 0 {
-            usb.defer(ticks);
         }
     }
 }

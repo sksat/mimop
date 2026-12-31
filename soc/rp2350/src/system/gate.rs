@@ -83,7 +83,6 @@ impl Peripherals {
             [&mut self.spi0, &mut self.spi1],
             &mut self.spi_bus,
             &mut self.i2c_bus,
-            &mut self.sysctrl.usb,
         );
         if off & ADC != 0 {
             self.adc.defer(ticks);
@@ -141,7 +140,14 @@ impl Rp2350System {
         let sleep = self.requests_sleep(0)
             && (!self.core1_running || self.requests_sleep(1))
             && !self.dma.has_active_channels();
+        self.apply_gates(sleep);
+    }
+    pub(super) fn apply_gates(&mut self, sleep: bool) {
+        let before = self.periph.sysctrl.clocks.off;
         self.periph.sysctrl.clocks.select(sleep);
+        if (before ^ self.periph.sysctrl.clocks.off) & USB != 0 {
+            self.periph.schedule_usb(self.current_tick.0);
+        }
     }
     pub(super) fn defer_gates(&mut self, n: u64) {
         self.periph.defer_gates(n);

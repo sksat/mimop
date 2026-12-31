@@ -16,6 +16,7 @@ impl Peripherals {
     pub(super) fn schedule_usb(&mut self, now: u64) {
         let link = &mut self.usb;
         let clock = link.cable
+            && self.clocks.off & super::gate::USB == 0
             && self.resets.read(0) & RESET_USBCTRL == 0
             && self
                 .clocks
@@ -103,6 +104,11 @@ mod tests {
         sys.periph.step_usb(0);
         assert_eq!(sys.status(), Status::Debounce);
         assert_eq!(sys.periph.usb.due, 12_500_000);
+        assert!(sys.make_dma_bus().write32(0x4000_b0a4, 1 << 10));
+        assert_eq!(sys.status(), Status::Detached);
+        assert!(sys.make_dma_bus().write32(0x4000_a0a4, 1 << 10));
+        sys.periph.step_usb(0);
+        assert_eq!(sys.status(), Status::Debounce);
         assert!(sys.make_dma_bus().write32(0x4002_e004, 1));
         assert_eq!(sys.status(), Status::Detached);
         assert_eq!(sys.periph.usb.due, u64::MAX);

@@ -3686,7 +3686,7 @@ impl Rp2350System {
     /// any stale event/WFE/exception state — matching the SDK's
     /// `multicore_launch_core1()` contract.
     pub fn launch_core1(&mut self, entry: u32, sp: u32, vtor: u32) {
-        self.periph.sysctrl.clocks.select(false);
+        self.apply_gates(false);
         let CpuCore::Arm(state) = &mut self.core1 else {
             if entry & 1 != 0 {
                 self.halt_riscv(1, entry, "odd core1 entry");

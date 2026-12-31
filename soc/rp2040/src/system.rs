@@ -325,7 +325,6 @@ impl Peripherals {
             [&mut self.spi0, &mut self.spi1],
             &mut self.spi_bus,
             &mut self.i2c_bus,
-            &mut self.usb,
         );
         if off & gate::ADC != 0 {
             self.adc.defer(ticks);
@@ -2634,7 +2633,11 @@ impl Rp2040System {
     fn select_deep_sleep(&mut self) {
         let asleep = self.in_deep_sleep();
         if asleep != self.periph.clocks.asleep {
+            let before = self.periph.clocks.off;
             self.periph.clocks.select(asleep);
+            if (before ^ self.periph.clocks.off) & gate::USB != 0 {
+                self.periph.schedule_usb(self.current_tick.0);
+            }
             self.refresh_watchdog_debug_pause();
         }
     }
@@ -6776,6 +6779,7 @@ impl Rp2040System {
         let n = end - now;
         self.periph
             .defer(if external { !gate::RTC } else { u64::MAX }, now, n);
+        self.periph.usb.defer(n);
         self.core0.scs.systick.defer(n);
         self.core1.scs.systick.defer(n);
         self.periph.watchdog.defer(n);

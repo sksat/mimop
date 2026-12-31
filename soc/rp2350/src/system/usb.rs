@@ -6,6 +6,7 @@ impl Peripherals {
     pub(crate) fn schedule_usb(&mut self, now: u64) {
         let s = &mut self.sysctrl;
         let clock = s.usb.cable
+            && s.clocks.off & super::gate::USB == 0
             && s.resets.reset & sysctrl::RESET_USBCTRL == 0
             && s.clocks
                 .frequency_hz(sysctrl::Clock::Usb, &s.pll_sys, &s.pll_usb, &s.xosc, now)
