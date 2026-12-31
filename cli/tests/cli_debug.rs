@@ -1059,6 +1059,16 @@ fn nordic_flash_algorithm() {
     let mut b = [0; 4];
     assert_eq!(t.read_memory(0, &mut b), 4);
     assert_eq!(b, [1, 2, 3, 4]);
+    t.write_register(0, 0, 0);
+    t.write_register(0, 14, base + 1);
+    t.write_register(0, 15, base + 0x48);
+    t.resume(0);
+    assert_eq!(
+        t.run_until_stop(Tick(6_000_000)),
+        StopReason::Breakpoint(base)
+    );
+    assert_eq!(t.read_memory(0, &mut b), 4);
+    assert_eq!(b, [255; 4]);
 }
 
 // IHI 0031 ADIv5 AP selection and nRF52840 PS 4.0 CTRL-AP.
@@ -1085,6 +1095,17 @@ fn nordic_packets() {
     );
     assert_eq!(s.handle_command(b"Ha000100fc"), b"02880000");
     assert_eq!(s.handle_command(b"Ha0001000c"), b"00000001");
+    // COBS stream on Glasgow endpoint 1. SELECT AP1, posted read, then RDBUFF.
+    let input = [3, 1, 8, 1, 1, 4, 1, 15, 14, 0];
+    let mut out = vec![];
+    mimop_bmp::BmpServer::new(
+        mimop_nrf52840::Target::new(mimop_nrf52840::System::default()),
+        &input[..],
+        &mut out,
+    )
+    .run_glasgow()
+    .unwrap();
+    assert_eq!(out, [4, 1, 17, 1, 1, 1, 1, 3, 1, 1, 1, 1, 1, 0]);
 }
 
 // RV32I §2.5 and AVR Instruction Set Manual RJMP. The debugger has no
