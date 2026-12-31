@@ -923,8 +923,12 @@ fn rv_clients() {
         let mut elf = debug_elf(base, &[]);
         elf[18..20].copy_from_slice(&243u16.to_le_bytes());
         elf[24..28].copy_from_slice(&(base + CODE_OFFSET).to_le_bytes());
-        let start = elf.len() - 6;
-        elf[start..].copy_from_slice(&[1, 0, 1, 0, 1, 0xa0]);
+        // RP2350 §5.9.5: an image without ENTRY_POINT starts at its lowest
+        // address, so the Arm vector table has to become code as well.
+        let code = elf.len() - (CODE_OFFSET as usize + 6);
+        let (nops, end) = elf[code..].split_at_mut(CODE_OFFSET as usize + 4);
+        nops.as_chunks_mut::<2>().0.fill([1, 0]);
+        end.copy_from_slice(&[1, 0xa0]);
         std::fs::write(&path, elf).unwrap();
         for tool in [
             "gdb-multiarch",
