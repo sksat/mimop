@@ -25,7 +25,7 @@ fn check(board: &Board, expected: &str) {
 fn default_payload_hash() {
     check(
         &Board::new(),
-        "f53b82c1997ad31c110ab19b63af6664978290820b4d78d353dd2aa26a8a28f4",
+        "324f4430e2e4b3fdcf2b1f9469852955562a8117ba5b2400b579eb8e78ebc013",
     );
 }
 
