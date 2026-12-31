@@ -390,3 +390,73 @@ fn unsupported_peripheral_modes_fail_at_the_register() {
         );
     }
 }
+
+#[test]
+fn wdt_sleep_holds_remaining_time_and_timeout_interrupt_precedes_reset() {
+    let mut b = Bus::default();
+    let mut nvic = mimop_cortex_m::v7m::nvic::Nvic::new();
+    writes(&mut b, WDT, &[(0x504, 15), (0x50c, 0), (0x304, 1), (0, 1)]);
+    b.set_now(Tick(100));
+    b.watchdog_sleep(true);
+    assert_eq!(b.next_event(), None);
+    b.set_now(Tick(1100));
+    b.watchdog_sleep(false);
+    assert_eq!(b.next_event(), Some(Tick(32250)));
+    next(&mut b);
+    b.sample(&mut nvic);
+    assert!(nvic.line_level(16));
+    assert_eq!(b.next_event(), Some(Tick(36157)));
+    next(&mut b);
+    assert!(matches!(b.sample(&mut nvic), crate::bus::Action::Reset));
+    b.dog_reset();
+    assert_eq!(b.read32(&(), 0x40000400).unwrap(), 2);
+    b.write32(&(), 0x40000400, 2).unwrap();
+    assert_eq!(b.read32(&(), 0x40000400).unwrap(), 0);
+}
+
+#[test]
+fn saadc_differential_dma_checks_the_entire_buffer() {
+    let mut b = Bus::default();
+    b.analog[1] = Some(1800);
+    writes(
+        &mut b,
+        ADC,
+        &[
+            (0x500, 1),
+            (0x510, 1),
+            (0x514, 2),
+            (0x518, 1 << 20),
+            (0x62c, 0x2003fffe),
+            (0x630, 2),
+        ],
+    );
+    assert!(b.write32(&(), ADC, 1).is_err());
+    assert!(b.failure.take().unwrap().contains("EasyDMA"));
+    writes(&mut b, ADC, &[(0x630, 1), (0, 1), (4, 1)]);
+    next(&mut b);
+    next(&mut b);
+    assert_eq!(b.peek(0x2003fffe, 2).unwrap() as i16, -256);
+}
+#[test]
+fn pwm_latches_the_sequence_and_defers_period_changes() {
+    let mut b = Bus::default();
+    b.write32(&(), 0x20000000, 0x80058008).unwrap();
+    writes(
+        &mut b,
+        PWM,
+        &[
+            (0x560, 13),
+            (0x508, 10),
+            (0x520, 0x20000000),
+            (0x524, 2),
+            (0x500, 1),
+            (8, 1),
+        ],
+    );
+    b.set_now(Tick(4));
+    writes(&mut b, PWM, &[(0x520, 0x20000008), (0x508, 6)]);
+    b.set_now(Tick(32));
+    assert_eq!(b.next_event(), Some(Tick(40)));
+    b.set_now(Tick(40));
+    assert_eq!(b.next_event(), Some(Tick(60)));
+}
