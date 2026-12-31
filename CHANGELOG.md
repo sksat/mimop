@@ -11,10 +11,11 @@ All crates in the workspace share one version and are released together.
 
 ## [Unreleased]
 
-- ATmega328P now supports all timer waveform modes, six PWM outputs, external T0/T1 clocks and synchronized prescaler reset. UNO and ATmega328P saved states use schema 6.
-
-- ATmega328P supports all ADC trigger sources and asynchronous Timer2 with an optional TOSC clock. UNO and ATmega328P saved states now use schema 5.
-- Added RP2040 and RP2350 UART flow control, SPI slave and host transfers, TI and Microwire framing, and SPI receive timeouts.
+- ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
+  sources, and asynchronous Timer2 with `--timer2-clock`. Saved states of the UNO have a
+  new format.
+- RP2040 and RP2350: UART flow control, SPI slave mode, TI and Microwire frames, and the
+  SPI receive timeout. Scenarios can act as an SPI master with `s.spi()`.
 
 ## [0.1.0] - 2026-12-31
 
