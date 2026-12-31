@@ -388,6 +388,7 @@ fn stop2_restore_preserves_remaining_spi_ticks() {
 fn debug_halt_resumes_stop2_without_advancing_time() {
     use mimop::debug::{DebugTarget, StopReason};
     let mut s = deep(0xbf30, 2);
+    s.cpu_write32(DBGMCU_BASE + 4, 2).unwrap();
     s.run_until(Tick(5));
     assert!(s.power_state().stopped());
     s.halt(0);
@@ -459,5 +460,18 @@ fn reset_on_wkup2() {
             m.cpu_write32(PWR_BASE + 24, 258).unwrap();
             assert_eq!(m.cpu_read32(PWR_BASE + 16), Ok(0));
         }
+    }
+}
+
+#[test]
+fn debug_visibility_does_not_power_up_standby() {
+    use mimop::debug::DebugTarget;
+    for (mode, dbg, visible) in [(2, 0, false), (3, 0, false), (3, 4, true), (4, 4, false)] {
+        let mut s = deep(0xbf30, mode);
+        s.cpu_write32(DBGMCU_BASE + 4, dbg).unwrap();
+        s.run_until(Tick(10));
+        s.halt(0);
+        assert_eq!(s.read_register(0, 0).is_some(), visible);
+        assert!(s.is_sleeping());
     }
 }

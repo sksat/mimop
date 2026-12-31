@@ -1,5 +1,5 @@
 use super::*;
-mimop_cortex_m::impl_cortex_m_debug!([] Stm32g071System, v6m, mimop::debug::arm_reg::CONTROL + 1);
+mimop_cortex_m::impl_cortex_m_debug!([] Stm32g071System, v6m, mimop::debug::arm_reg::CONTROL + 1, debug_visible);
 impl Stm32g071System {
     fn debug_boundary(&mut self) -> impl FnOnce(&mut Self) -> bool + use<> {
         let reset = self.service_boundary();
@@ -9,6 +9,14 @@ impl Stm32g071System {
         self.peek(a, 4).or_else(|| self.cpu_read32(a).ok())
     }
     fn wake_for_debug(&mut self) {
+        if !self.bus.debug_visible() || self.bus.resets() {
+            return;
+        }
+        if self.bus.stopped {
+            self.bus.resume_stop();
+            self.scs.systick.resume(self.tick.0);
+            self.boundary_dirty = true;
+        }
         self.sleeping = None;
     }
     pub fn is_sleeping(&self) -> bool {

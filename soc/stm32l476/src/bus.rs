@@ -531,6 +531,11 @@ impl Stm32l476Bus {
         self.sync_watchdogs(self.now);
         self.wwdg.write(off, v, lanes);
     }
+    pub(crate) fn debug_visible(&self) -> bool {
+        !self.power.stopped()
+            || (!self.power.shutdown()
+                && self.dbg[0] & (if self.power.resets() { 4 } else { 2 }) != 0)
+    }
     pub(crate) fn debug_watchdogs(&mut self, at: Tick, hold: bool) {
         self.debug_hold = hold;
         self.sync_watchdogs(at);

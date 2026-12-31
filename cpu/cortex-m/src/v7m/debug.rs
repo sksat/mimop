@@ -1,8 +1,8 @@
 /// Debug writes use the ELF loader's writable memory windows, including aliases.
 #[macro_export]
 macro_rules! impl_v7m_debug {
-    ([$($bounds:tt)*] $system:ty, $count:expr) => {
-        $crate::impl_cortex_m_debug!([$($bounds)*] $system, v7m, $count);
+    ([$($bounds:tt)*] $system:ty, $count:expr $(, $visible:ident)?) => {
+        $crate::impl_cortex_m_debug!([$($bounds)*] $system, v7m, $count $(, $visible)?);
         impl $($bounds)* $system {
             pub(super) fn debug_read_mapped_word(&mut self, a: u32) -> Option<u32> {
                 match a {

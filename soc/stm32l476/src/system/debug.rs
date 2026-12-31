@@ -1,5 +1,5 @@
 use super::*;
-mimop_cortex_m::impl_v7m_debug!([] Stm32l476System, mimop::debug::arm_reg::S31 + 1);
+mimop_cortex_m::impl_v7m_debug!([] Stm32l476System, mimop::debug::arm_reg::S31 + 1, debug_visible);
 impl Stm32l476System {
     fn debug_boundary(&mut self) -> impl FnOnce(&mut Self) -> bool + use<> {
         let check = self.scs.mpu_enabled();
@@ -18,6 +18,9 @@ impl Stm32l476System {
         self.debug_read_mapped_word(a)
     }
     fn wake_for_debug(&mut self) {
+        if !self.bus.debug_visible() || self.bus.power.resets() {
+            return;
+        }
         if self.sleep.wake_for_debug() {
             if self.bus.power.stopped() {
                 self.scs.resume_systick(self.tick.0);

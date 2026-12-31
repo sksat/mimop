@@ -589,6 +589,10 @@ impl Stm32g071Bus {
         self.sync_watchdogs(self.tick);
         self.wwdg.write(off, v, lanes);
     }
+    pub(crate) fn debug_visible(&self) -> bool {
+        !self.stopped
+            || (!self.shutdown() && self.dbgmcu[1] & (if self.resets() { 4 } else { 2 }) != 0)
+    }
     pub(crate) fn debug_watchdogs(&mut self, at: Tick, hold: bool) {
         self.debug_hold = hold;
         self.sync_watchdogs(at);

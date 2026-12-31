@@ -2,7 +2,7 @@
 /// Keep breakpoint checks outside the normal execution loop.
 #[macro_export]
 macro_rules! impl_cortex_m_debug {
-    ([$($bounds:tt)*] $system:ty, $arch:ident, $count:expr) => {
+    ([$($bounds:tt)*] $system:ty, $arch:ident, $count:expr $(, $visible:ident)?) => {
         use mimop::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
         impl $($bounds)* $system {
             pub(super) fn write_bus(
@@ -120,12 +120,14 @@ macro_rules! impl_cortex_m_debug {
                 $count
             }
             fn read_register(&self, core: CoreId, id: RegisterId) -> Option<u32> {
+                $(if !self.bus.$visible() { return None; })?
                 if core != 0 {
                     return None;
                 }
                 $crate::$arch::debug_regs::read_debug_register(&self.cpu, id)
             }
             fn write_register(&mut self, core: CoreId, id: RegisterId, value: u32) -> bool {
+                $(if !self.bus.$visible() { return false; })?
                 if core != 0
                     || !$crate::$arch::debug_regs::write_debug_register(
                         &mut self.cpu,
@@ -147,6 +149,7 @@ macro_rules! impl_cortex_m_debug {
             }
 
             fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
+                $(if !self.bus.$visible() { return 0; })?
                 for (i, b) in buf.iter_mut().enumerate() {
                     let Some(v) = addr.checked_add(i as u32).and_then(|a| self.peek(a, 1)) else {
                         return i;
@@ -156,6 +159,7 @@ macro_rules! impl_cortex_m_debug {
                 buf.len()
             }
             fn read_memory_mut(&mut self, addr: u32, buf: &mut [u8]) -> usize {
+                $(if !self.bus.$visible() { return 0; })?
                 let mut n = 0;
                 while n < buf.len() {
                     let Some(a) = addr.checked_add(n as u32) else {
@@ -178,6 +182,7 @@ macro_rules! impl_cortex_m_debug {
                 n
             }
             fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
+                $(if !self.bus.$visible() { return 0; })?
                 if data.is_empty() {
                     return 0;
                 }

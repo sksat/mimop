@@ -1,5 +1,5 @@
 use super::*;
-mimop_cortex_m::impl_v7m_debug!([<C:F4Chip>] Stm32f4System<C>, mimop::debug::arm_reg::S31 + 1);
+mimop_cortex_m::impl_v7m_debug!([<C:F4Chip>] Stm32f4System<C>, mimop::debug::arm_reg::S31 + 1, debug_visible);
 impl<C: F4Chip> Stm32f4System<C> {
     fn debug_boundary(&mut self) -> impl FnOnce(&mut Self) -> bool + use<C> {
         let check = self.scs.mpu_enabled();
@@ -16,7 +16,14 @@ impl<C: F4Chip> Stm32f4System<C> {
         self.debug_read_mapped_word(a)
     }
     fn wake_for_debug(&mut self) {
-        self.sleep.wake_for_debug();
+        if !self.bus.debug_visible() || self.bus.standby() {
+            return;
+        }
+        if self.sleep.wake_for_debug() && self.bus.stopped {
+            self.bus.resume_stop();
+            self.scs.resume_systick(self.tick.0);
+            self.boundary_dirty = true;
+        }
     }
 }
 impl<C: F4Chip> mimop_cortex_m::debug::CortexMDebug for Stm32f4System<C> {
