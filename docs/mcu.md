@@ -341,8 +341,8 @@ G071 and L476 expose LPTIM1–2, H743 and H753 expose LPTIM1–5. The counters
 support one-shot and continuous operation, PWM and set-once outputs, external
 counting, encoder and timeout modes. LSE and LSI can keep a timer running in
 Stop. ARR and CMP writes are acknowledged on the next kernel clock. The
-model omits analog synchronization latency. Comparator and SAI triggers,
-input remaps, reset on read and some H7 kernel sources are unsupported.
+model omits analog synchronization latency. Comparator and SAI triggers and
+input remaps are unsupported.
 
 The IWDG uses a nominal clock of 40 kHz on the F103 and 32 kHz elsewhere. It runs through
 Stop and Standby unless the option bytes freeze it. The host sets them on the G071 and L476, the

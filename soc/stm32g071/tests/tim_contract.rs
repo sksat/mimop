@@ -456,3 +456,12 @@ fn tim15_combined_trigger_starts_and_restarts_from_pa2() {
         assert_eq!(b.read32(&(), t + reg::CNT), Ok(5));
     }
 }
+
+// RM0444 §26.4.3. Only LPTIM2 can source trigger 5 from TAMP_TRG3.
+#[test]
+fn lptim1_comp3_trigger_is_diagnosed() {
+    let mut b = Stm32g071Bus::new(None);
+    b.write32(&(), RCC + 0x3c, 1 << 31).unwrap();
+    b.write32(&(), 0x4000_7c0c, (5 << 13) | (1 << 17)).unwrap();
+    assert!(b.halt_reason().unwrap().contains("COMP3"));
+}
