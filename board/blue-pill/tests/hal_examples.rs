@@ -332,3 +332,19 @@ fn bus_i2c_scanner() {
     );
     mimop_testkit::firmware::assert_i2c_scan(&text, &[0x3c, 0x50]);
 }
+
+// RM0008 §25. Each frame shifts the previously loaded byte.
+#[test]
+fn hal_spi_slave_echo() {
+    let Some(f) = firmware() else { return };
+    let mut b = load(&f.spi_slave);
+    b.run_until(Tick(100_000));
+    b.spi_transfer(mimop::board_io::SpiTransfer {
+        bus: 1,
+        hz: 10000,
+        words: vec![0x58, 0],
+    })
+    .unwrap();
+    b.run_until(Tick(300_000));
+    assert_eq!(b.take_spi_result().unwrap().words, [Some(0x35), Some(0x58)]);
+}

@@ -205,3 +205,20 @@ fn bus_spi_dma_rxtx() {
         "{text}"
     );
 }
+
+// RM0351 SPI functional description. Each frame shifts the previously loaded byte.
+#[test]
+fn hal_spi_slave_echo() {
+    let Some(mut b) = boot(|f| &f.spi_slave) else {
+        return;
+    };
+    b.run_until(Tick(100_000));
+    b.spi_transfer(mimop::board_io::SpiTransfer {
+        bus: 1,
+        hz: 10000,
+        words: vec![0x58, 0],
+    })
+    .unwrap();
+    b.run_until(Tick(300_000));
+    assert_eq!(b.take_spi_result().unwrap().words, [Some(0x35), Some(0x58)]);
+}

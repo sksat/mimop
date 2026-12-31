@@ -1953,6 +1953,7 @@ fn build_f103_bins(manifest_dir: &str, fixture: &str) -> Option<PathBuf> {
 
 /// Blue Pill HAL examples for Cortex-M3.
 pub struct F103HalElfs {
+    pub spi_slave: Vec<u8>,
     pub i2c_scanner: Vec<u8>,
     pub spi_dma: Vec<u8>,
     pub spi: Vec<u8>,
@@ -1969,6 +1970,7 @@ pub struct F103HalElfs {
 pub fn build_f103_hal(manifest_dir: &str) -> Option<F103HalElfs> {
     let dir = build_f103_bins(manifest_dir, "firmware-hal")?;
     Some(F103HalElfs {
+        spi_slave: read_elf(&dir.join("spi_slave")),
         i2c_scanner: read_elf(&dir.join("i2c_scanner")),
         spi_dma: read_elf(&dir.join("spi-dma")),
         spi: read_elf(&dir.join("spi")),
@@ -2056,6 +2058,7 @@ fn build_l476_bins(manifest_dir: &str, fixture: &str, pll: bool) -> Option<PathB
 
 /// ELF images for the Nucleo-L476RG stm32l4xx-hal examples.
 pub struct L476HalElfs {
+    pub spi_slave: Vec<u8>,
     pub spi_dma_rxtx: Vec<u8>,
     pub spi_write: Vec<u8>,
     pub adc: Vec<u8>,
@@ -2078,6 +2081,7 @@ pub fn build_l476_hal(manifest_dir: &str) -> Option<L476HalElfs> {
     // other HAL ELFs, whose bytes the icount baseline fingerprints.
     let bus = build_l476_bins(manifest_dir, "firmware-hal-bus", false)?;
     Some(L476HalElfs {
+        spi_slave: read_elf(&bus.join("spi_slave")),
         spi_dma_rxtx: read_elf(&bus.join("spi_dma_rxtx")),
         spi_write: read_elf(&bus.join("spi_write")),
         adc: read_elf(&dir.join("adc")),
@@ -2180,6 +2184,7 @@ pub fn build_f446_embassy(manifest_dir: &str) -> Option<F446EmbassyElfs> {
 
 /// ELFs built from stm32f4xx-hal 0.23.0 examples for Nucleo-F411RE.
 pub struct F411HalElfs {
+    pub spi_slave: Vec<u8>,
     pub i2c_scanner: Vec<u8>,
     pub spi_dma: Vec<u8>,
     pub blinky: Vec<u8>,
@@ -2197,6 +2202,7 @@ pub fn build_f411_hal(manifest_dir: &str) -> Option<F411HalElfs> {
     // other HAL ELFs, whose bytes the icount baseline fingerprints.
     let bus = build_f4_bins(manifest_dir, "nucleo-f411re", "firmware-hal-bus")?;
     Some(F411HalElfs {
+        spi_slave: read_elf(&bus.join("spi_slave")),
         i2c_scanner: read_elf(&bus.join("i2c_scanner")),
         spi_dma: read_elf(&bus.join("spi-dma")),
         blinky: read_elf(&elf_dir.join("blinky")),
