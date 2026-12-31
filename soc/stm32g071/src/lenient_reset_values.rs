@@ -3,8 +3,6 @@
 // Source submodule commit: e79021accd49bf19bd0b16065f5471fb073ff3ac
 
 pub const RESET_VALUES: &[(u32, u32)] = &[
-    (0x4000_481c, 0x0000_00c0),
-    (0x4000_4c1c, 0x0000_00c0),
     (0x4000_7448, 0x0001_0001),
     (0x4000_744c, 0x0001_0001),
     (0x4000_77f0, 0x0000_1111),
