@@ -338,8 +338,8 @@ impl Bus {
             0x10000000..=0x10000fff if w.is_none() && a & 3 == 0 => Some(!0),
             0..=0xfffff | 0x10001000..=0x10001fff | 0x4001e000..=0x4001efff => {
                 self.nonvolatile(a, w).or_else(|| {
-                    self.failure = Some(format!(
-                        "unsupported NVMC register, CONFIG, busy write or page at {a:#010x}"
+                    self.failure.get_or_insert_with(||format!(
+                        "unsupported NVMC register, CONFIG, busy write, erase or page at {a:#010x}"
                     ));
                     None
                 })

@@ -23,7 +23,7 @@ All crates in the workspace share one version and are released together.
   Corrected clock startup, RTC0 channels, PPI routing and timing, GPIO sensing,
   RNG timing and flash erase time. System OFF supports GPIO and USB wake and selective
   RAM retention. The watchdog respects sleep and debugger halt settings.
-  Saved states now use schema 6.
+  Flash programming stalls flash execution and buffers one further word. Saved states now use schema 6.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
   sources, and asynchronous Timer2 with `--timer2-clock`. TWI masters arbitrate
   simultaneous transfers. Clock fuses and CLKPR control timing, including

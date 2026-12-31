@@ -139,7 +139,7 @@ impl System {
             .unwrap_or(end)
             .min(end)
             .min(Tick(self.scs.systick_deadline()));
-        if !awake {
+        if !awake || (self.bus.flash_busy() && self.cpu.pc() < Bus::FLASH_SIZE) {
             self.tick = until;
             return Ok(());
         }
@@ -147,7 +147,7 @@ impl System {
             exception::take(&mut self.cpu, &mut self.bus, &mut self.scs, n)?;
             self.sleep.event = true;
         }
-        let exits = if self.cpu.mode() == ExecMode::Handler {
+        let exits = if self.cpu.mode() == ExecMode::Handler || self.bus.flash_busy() {
             InsnFlags::EXIT | InsnFlags::MAY_WRITE_PC
         } else {
             InsnFlags::EXIT

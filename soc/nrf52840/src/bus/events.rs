@@ -215,8 +215,7 @@ impl Bus {
                     self.advance_usb(now);
                 }
                 if self.nvmc.due == Some(now) {
-                    self.nvmc.due = None;
-                    self.schedule();
+                    self.complete_nvmc();
                 }
             }
             if self.serial_due.contains(&Some(now)) {

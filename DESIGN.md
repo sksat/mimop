@@ -2425,7 +2425,7 @@ HFXO は TSX-3225 の代表値とデバウンス時間を使う。LFXO の起動
 
 同時刻のイベントは周辺機器ごとに決めた順に処理する。GPIO の浮いた端子は 0 とし、出力の衝突や接点の跳ねは扱わない。同じ端子への GPIOTE の重複割り当ては停止する。
 
-flash の変更は即時で CPU は停止しない。VARIANT は仮の AAFA。SAADC は起動 1 µs、校正 10 ms、変換は取得時間に 2 µs を加算し、VDD と VDDH は 3.3 V とする。STOPRX から RXTO までは 1 フレームとし、DMA のバス競合は省く。
+NVMC の処理中は flash からの命令取得を待たせる。書き込みは開始時に反映し、次の 1 語を保留できる。消去は完了時に反映し、部分消去の途中の値は保証しない。キャッシュのヒット率計測は未対応。VARIANT は仮の AAFA。SAADC は起動 1 µs、校正 10 ms、変換は取得時間に 2 µs を加算し、VDD と VDDH は 3.3 V とする。STOPRX から RXTO までは 1 フレームとし、DMA のバス競合は省く。
 
 **検証**　Embassy の blinky は DK で P0.13、XIAO で P0.26 を使う。初期化直後の短い点灯を除き、LED の変化は 32000000 tick 間隔で、defmt の文字列と負論理 LED の状態は逆になる。RTC1 の待機中に保存・復元し、起床をまたいで逐次実行と一括実行の保存結果を比較する。nrf-hal の monotonic-blinky は RTC0 と TIMER0 の両方で 1 秒間隔を検査する。gpiote-demo は B2 から PPI で直接 LED を変え、B1 と B3 は割り込みと遅延処理を経る。ppi-demo は RADIO タスクの指定で停止することを検査する。blinky-button-demo は nrf52832_hal という依存名で nrf52840-hal を使い、原文の入力 P0.13 と出力 P0.17 を検査する。DK 実装ボタンと LED の対応は別の Embassy テストでも確認する。
 

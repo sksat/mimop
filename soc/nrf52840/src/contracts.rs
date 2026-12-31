@@ -310,7 +310,7 @@ fn partial_erase_and_uicr_are_independent() {
     }
     writes(&mut b, NVMC, &[(0x504, 2), (0x51c, 43), (0x518, 8192)]);
     next(&mut b);
-    assert_eq!(b.peek(8192, 4), Some(0));
+    assert_eq!(b.read32(&(), NVMC + 0x400).unwrap(), 1);
     writes(&mut b, NVMC, &[(0x518, 8192)]);
     next(&mut b);
     assert_eq!(b.peek(8192, 4), Some(!0));
@@ -705,4 +705,64 @@ fn halted_watchdog_preserves_the_remaining_period() {
         }
         assert_eq!(s.bus.read32(&(), 0x40000400).unwrap(), 2);
     }
+}
+
+// PS v1.1 §§4.3.1, 4.3.9.1–2. READYNEXT grants a single buffered flash word.
+#[test]
+fn buffered_flash_word_waits_for_previous_write() {
+    let mut b = Bus::default();
+    writes(&mut b, NVMC, &[(0x504, 1)]);
+    writes(&mut b, 4096, &[(0, 11)]);
+    assert_eq!(b.read32(&(), NVMC + 0x408).unwrap(), 1);
+    writes(&mut b, 4096, &[(4, 22)]);
+    assert_eq!(b.read32(&(), NVMC + 0x408).unwrap(), 0);
+    assert_eq!(b.peek(4100, 4), Some(!0));
+    next(&mut b);
+    assert_eq!(b.read32(&(), NVMC + 0x408).unwrap(), 1);
+    assert_eq!(b.read32(&(), NVMC + 0x400).unwrap(), 0);
+    assert_eq!(b.next_event(), Some(Tick(5248)));
+    next(&mut b);
+    assert_eq!(b.peek(4100, 4), Some(22));
+    assert_eq!(b.read32(&(), NVMC + 0x400).unwrap(), 1);
+}
+
+// PS v1.1 §§4.3.2, 4.3.7–8, 4.3.9.11–13.
+#[test]
+fn erase_blocks_flash_fetch_and_does_not_grant_a_write() {
+    use crate::System;
+    use mimop_cortex_m::v7m::elf::ElfTarget;
+    let mut s = System::default();
+    s.bus.load_flash(0, &[0xfe, 0xe7]);
+    s.bus.load_flash(4096, &[0; 4]);
+    writes(
+        &mut s.bus,
+        NVMC,
+        &[
+            (0x540, 1),
+            (0x548, 5),
+            (0x54c, 6),
+            (0x504, 2),
+            (0x508, 4096),
+        ],
+    );
+    assert_eq!(s.bus.read32(&(), NVMC + 0x540).unwrap(), 1);
+    assert_eq!(s.bus.read32(&(), NVMC + 0x548).unwrap(), 5);
+    assert_eq!(s.bus.read32(&(), NVMC + 0x54c).unwrap(), 6);
+    assert_eq!(s.bus.read32(&(), NVMC + 0x408).unwrap(), 0);
+    s.run(Tick(85 * 64000), |_| {});
+    assert_eq!(s.executed, 0);
+    assert_eq!(s.bus.peek(4096, 4), Some(!0));
+    s.run(Tick(85 * 64000 + 1), |_| {});
+    assert_eq!(s.executed, 1);
+    writes(&mut s.bus, NVMC, &[(0x518, 4096), (0x504, 1)]);
+    assert!(s.bus.write32(&(), 8192, 0).is_err());
+    assert!(s.bus.failure.unwrap().contains("erase"));
+}
+
+// PS v1.1 §4.3.8 gives no cache placement or replacement rule.
+#[test]
+fn cache_profiling_requires_a_cache_model() {
+    let mut b = Bus::default();
+    assert!(b.write32(&(), NVMC + 0x540, 0x101).is_err());
+    assert!(b.failure.unwrap().contains("profiling"));
 }

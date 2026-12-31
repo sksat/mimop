@@ -611,6 +611,30 @@ mod target_replay {
     }
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(8))]
+        // PS v1.1 §§4.3.1, 4.3.7.
+        #[test]
+        fn nvmc_replay(cut in 1..2500u64,erase in any::<bool>()){
+            let mut a=Board::<TestBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.load_flash(0,&[0xfe,0xe7]);
+            if erase {
+                bus.load_flash(4096,&[0;4]);
+                for (o,v) in [(0x504,2),(0x51c,85),(0x518,4096)]{bus.write32(&(),0x4001e000+o,v).unwrap();}
+            }else{
+                bus.write32(&(),0x4001e504,1).unwrap();
+                bus.write32(&(),4096,42).unwrap();
+                bus.write32(&(),4100,43).unwrap();
+            }
+            let end=Tick(if erase {85*64000}else{5248});
+            a.run_until(Tick(end.0-cut-if erase {0}else{2624}));
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick()<end {assert!(a.step_one())}
+            b.run_until(end);
+            prop_assert!(save(&a)==save(&b));
+            prop_assert_eq!(a.system.executed,0);
+        }
         // PS v1.1 §§6.36.2, 6.36.4.9.
         #[test]
         fn watchdog_replay(cut in 2..200u64, delay in 1..300u64, run_halted in any::<bool>()){

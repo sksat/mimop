@@ -780,7 +780,7 @@ because the bootloader and UF2 files are not supported.
 | TWIS0/1 with two addresses and clock stretching | ✅ | |
 | SAADC | 🟡 | Resistor modes. Oversampling and the sample timer work with one channel |
 | PWM0–3 | 🟡 | Changes of `MODE` and `PRESCALER` while running |
-| Flash writing (NVMC) | 🟡 | Cache controls, writes during an erase |
+| Flash writing (NVMC) | 🟡 | Cache profiling. Writes during erase stop execution |
 | Watchdog | ✅ | |
 | RNG | ✅ | |
 | TEMP | 🟡 | Always 25 °C |
@@ -809,5 +809,5 @@ SoftDevice or a bootloader.
   FRAMETIMEOUT on this chip. Paced input and TX follow the programmed frame format.
 - **Analog inputs** AIN0 to AIN7 accept 0 to 3.3 V.
 - **RNG** returns the same bytes in every run, so that a run can be repeated.
-- **Flash writes** are visible at once, and `READY` follows after the time the chip needs.
+- **Flash programming** stalls code in flash. Code in RAM can queue one more word during a write.
 - **Timing** uses fixed oscillator startup times and a deterministic order for simultaneous events.
