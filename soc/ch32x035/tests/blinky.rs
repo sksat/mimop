@@ -539,6 +539,9 @@ fn sector() {
     };
     s.run_until(2_000_000).unwrap();
     assert_eq!(s.peek(0x20003000, 4), Some(0xb020));
+    // RM §§20.5.2–3. WRPR2 bit 4 covers the sector at 0xa000.
+    assert_eq!(s.peek(0x20003004, 4), Some(0xb010));
+    assert_eq!(s.peek(0x20003008, 4), Some(0x3412));
 }
 
 // RM §§2.3.4–5 and 4.2.
