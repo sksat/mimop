@@ -20,15 +20,10 @@ All crates in the workspace share one version and are released together.
   with GDB, and nRF52840 with GDB, LLDB and probe-rs. RISC-V probe access is experimental.
 - nRF52840: SPIS and TWIS for wired and host transactions, EasyDMA array lists,
   TWIM clock stretching, SPIM3 hardware CSN and DCX, and UART frame timing.
-  Corrected clock startup, RTC0 channels, PPI routing and timing, GPIO sensing,
-  RNG timing and flash erase time. System OFF supports GPIO, LPCOMP and USB wake and selective
-  RAM retention. The watchdog respects sleep and debugger halt settings.
-  Flash programming stalls flash execution and buffers one further word.
-  PWM supports live mode and divider changes at counter boundaries while counting up.
-  SAADC supports input bias and timed oversampling. Added factory calibration data and
-  reset pin mapping. EGU0–5, QDEC, COMP, LPCOMP and AES-128 ECB support interrupts and PPI.
-  I2S streams samples in master and slave mode.
-  USBD supports isochronous transfers, low power mode and remote wakeup.
+  Checked against the Product Specification: clock startup, RTC0 channels, PPI routing,
+  GPIO sensing and flash erase now take the documented time. Added System OFF with RAM
+  retention and wake sources, EGU, QDEC, COMP, LPCOMP, AES-128 ECB, I2S, input bias and
+  timed oversampling of the SAADC, and USB isochronous transfers and remote wakeup.
   Saved states now use schema 6.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
   sources, and asynchronous Timer2 with `--timer2-clock`. TWI masters arbitrate
