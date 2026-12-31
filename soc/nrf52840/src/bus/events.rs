@@ -123,7 +123,7 @@ impl Bus {
         high = (high & !m) | h;
         let dir = u64::from(a.dir) | (u64::from(b.dir) << 32);
         let out = u64::from(a.out) | (u64::from(b.out) << 32);
-        (dir | mask, (out & !mask) | high)
+        self.i2s.outputs(dir | mask, (out & !mask) | high)
     }
     pub fn inputs(&mut self) {
         self.sync_twi(0);
@@ -133,6 +133,17 @@ impl Bus {
     }
     pub(super) fn resolve(&mut self) {
         self.resolve_pins();
+        if self
+            .i2s
+            .slave_edge(self.pads, &mut self.ram)
+            .unwrap_or_else(|| {
+                self.failure = Some("I2S slave EasyDMA range".into());
+                false
+            })
+        {
+            self.resolve_pins();
+            self.finish_device(26, I2S);
+        }
         if self.hwfc != 0 && self.uart_flow() {
             self.resolve_pins()
         }

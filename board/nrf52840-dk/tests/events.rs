@@ -173,3 +173,11 @@ fn ecb_vectors() {
         led(&mut b, 100_000, true)
     }
 }
+
+// PS v1.1 §6.11.8.
+#[test]
+fn i2s_stream() {
+    if let Some(mut b) = boot("firmware-hal", "i2s") {
+        led(&mut b, 100_000, true)
+    }
+}

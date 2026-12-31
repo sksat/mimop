@@ -1079,3 +1079,80 @@ fn ecb_dma_and_abort() {
         assert_eq!(b.read32(&(), ptr + 32 + i as u32 * 4).unwrap(), v);
     }
 }
+
+// PS v1.1 §§6.11.2–7. Loop SDOUT back to SDIN through the board.
+#[test]
+fn i2s_master() {
+    for (width, ratio, data, expected) in [
+        (0, 0, 0x81234567, 0x81234567),
+        (1, 0, 0xaabbccdd, 0xaabbccdd),
+        (2, 1, 0x128055aa, 0xff8055aa),
+    ] {
+        for format in 0..2 {
+            let mut b = Bus::default();
+            b.serial_wires.push([3, 4]);
+            let base = 0x40025000;
+            b.write32(&(), 0x20000000, data).unwrap();
+            for (o, v) in [
+                (0x508, 1),
+                (0x50c, 1),
+                (0x518, ratio),
+                (0x51c, width),
+                (0x524, format),
+                (0x538, 0x20000010),
+                (0x540, 0x20000000),
+                (0x550, 1),
+                (0x564, 1),
+                (0x568, 2),
+                (0x56c, 3),
+                (0x570, 4),
+                (0x500, 1),
+                (0, 1),
+                (0x104, 0),
+                (0x114, 0),
+            ] {
+                b.write32(&(), base + o, v).unwrap()
+            }
+            b.set_now(Tick(1100));
+            assert_eq!(b.read32(&(), 0x20000010).unwrap(), expected);
+            for o in [0x104, 0x114] {
+                assert_eq!(b.read32(&(), base + o).unwrap(), 1)
+            }
+            b.write32(&(), base + 4, 1).unwrap();
+            assert_eq!(b.next_event(), None);
+        }
+    }
+}
+
+// PS v1.1 §§6.11.6–7. Right aligned, short slave slots sign extend.
+#[test]
+fn i2s_slave() {
+    let mut b = Bus::default();
+    let base = 0x40025000;
+    for (o, v) in [
+        (0x504, 1),
+        (0x50c, 0),
+        (0x508, 1),
+        (0x520, 1),
+        (0x524, 1),
+        (0x538, 0x20000000),
+        (0x550, 1),
+        (0x564, 1),
+        (0x568, 2),
+        (0x56c, 3),
+        (0x500, 1),
+        (0, 1),
+    ] {
+        b.write32(&(), base + o, v).unwrap()
+    }
+    b.drive = 14;
+    for (lr, v) in [(4, 0x82), (0, 0x12), (4, 0)] {
+        for bit in (0..8).rev() {
+            b.level = lr | (((v >> bit) & 1) << 3);
+            b.inputs();
+            b.level |= 2;
+            b.inputs();
+        }
+    }
+    assert_eq!(b.read32(&(), 0x20000000).unwrap(), 0x0012ff82);
+}

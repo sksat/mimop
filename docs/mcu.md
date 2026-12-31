@@ -785,7 +785,7 @@ because the bootloader and UF2 files are not supported.
 | RNG | ✅ | |
 | TEMP | 🟡 | Always 25 °C |
 | USBD, CDC ACM with EasyDMA | 🟡 | Isochronous transfers, remote wakeup, low power mode |
-| I2S | ❌ | |
+| I2S master and slave | ✅ | |
 | Radio, and the CCM and AAR accelerators it uses | ❌ | |
 | EGU0–5 | ✅ | |
 | QDEC with debounce and LED output | ✅ | |

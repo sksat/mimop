@@ -43,6 +43,7 @@ fn layout(base: u32) -> Option<(usize, u32, u32)> {
         0x40014000..=0x40019000 => {
             Some((17 + ((base - 0x40014000) >> 12) as usize, 0xffff, 0xffff))
         }
+        I2S => Some((26, 3, 38)),
         ECB => Some((25, 3, 3)),
         COMP => Some((24, 7, 15)),
         QDEC => Some((23, 31, 31)),
@@ -73,6 +74,7 @@ impl Bus {
             23 => &mut self.qdec.signal,
             24 => &mut self.comp.signal,
             25 => &mut self.ecb.signal,
+            26 => &mut self.i2s.signal,
             _ => unreachable!(),
         }
     }
@@ -106,6 +108,13 @@ impl Bus {
                         self.signal(i).raise(1 << (o / 4));
                     }
                     Some(0)
+                }
+                I2S => {
+                    let result = self.i2s.access(self.now, &self.ram, o, w);
+                    if w.is_some() {
+                        self.resolve()
+                    }
+                    result
                 }
                 ECB => self.ecb.access(self.now, &self.ram, o, w),
                 COMP => self.comp.access(self.now, o, w),
@@ -148,6 +157,13 @@ impl Bus {
         result
     }
     pub(super) fn devices_advance(&mut self, now: u64) {
+        if self.i2s.signal.due == Some(now) {
+            if self.i2s.advance(now, self.pads, &mut self.ram).is_none() {
+                self.failure = Some("I2S EasyDMA range".into());
+            }
+            self.resolve();
+            self.finish_device(26, I2S);
+        }
         if self.ecb.signal.due == Some(now) {
             self.ecb.finish(&mut self.ram);
             self.finish_device(25, ECB);
