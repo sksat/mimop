@@ -100,7 +100,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | I2S | · | · | · | ❌ | · | ❌ | · | ❌ | · | ❌ |
 | [I2C][connecting-spi-and-i2c-components] | [✅][mcu-atmega328p] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [🟡][mcu-ch32x035] | ✅ |
 | Timer / PWM | ✅ | ✅ | ✅ | 🟡 | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
-| ADC | ✅ | ✅ | ✅ | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
+| ADC | ✅ | ✅ | ✅ | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-adc-and-dac] | [🟡][mcu-ch32x035] | ✅ |
 | DAC | · | · | · | ❌ | · | · / ❌ | ❌ | [🟡][mcu-adc-and-dac] | · | · |
 | RAMECC | · | · | · | · | · | · | · | [🟡][mcu-dma-memory-and-other-peripherals] | · | · |
 | RTC | · | ✅ | · | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | [🟡][mcu-dma-memory-and-other-peripherals] | · | · |

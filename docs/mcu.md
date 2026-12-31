@@ -778,7 +778,7 @@ because the bootloader and UF2 files are not supported.
 | SPIS0–2 with EasyDMA and semaphore | ✅ | |
 | TWI0/1, TWIM0/1 with EasyDMA and clock stretching | ✅ | |
 | TWIS0/1 with two addresses and clock stretching | ✅ | |
-| SAADC | 🟡 | Resistor modes. Oversampling and the sample timer work with one channel |
+| SAADC | ✅ | Oversampling and the sample timer require one channel |
 | PWM0–3 | 🟡 | Changing mode while counting down or changing the divider between counter ticks |
 | Flash writing (NVMC) | 🟡 | Cache profiling. Writes during erase stop execution |
 | Watchdog | ✅ | |
@@ -807,7 +807,7 @@ SoftDevice or a bootloader.
   whole bytes, so individual SCK and SCL edges and MISO sample delay are outside the model.
 - **EasyDMA** array lists advance by MAXCNT per buffer. UARTE has neither LIST nor
   FRAMETIMEOUT on this chip. Paced input and TX follow the programmed frame format.
-- **Analog inputs** AIN0 to AIN7 accept 0 to 3.3 V.
+- **Analog inputs** AIN0 to AIN7 accept 0 to 3.3 V. Input bias applies to undriven pins.
 - **RNG** returns the same bytes in every run, so that a run can be repeated.
 - **Flash programming** stalls code in flash. Code in RAM can queue one more word during a write.
 - **Timing** uses fixed oscillator startup times and a deterministic order for simultaneous events.

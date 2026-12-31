@@ -321,6 +321,7 @@ fn partial_erase_and_uicr_are_independent() {
 }
 
 #[test]
+// PS v1.1 §§6.23.5–6. START alone starts the local timer.
 fn timer_averages_before_end_and_latches_pointer() {
     let mut b = Bus::default();
     b.analog[0] = Some(900);
@@ -336,7 +337,6 @@ fn timer_averages_before_end_and_latches_pointer() {
             (0x62c, 0x20000000),
             (0x630, 1),
             (0, 1),
-            (4, 1),
         ],
     );
     writes(&mut b, ADC, &[(0x62c, 0x20000004)]);
@@ -395,7 +395,7 @@ fn pwm_loops_both_sequences_then_releases_pin() {
 #[test]
 fn unsupported_peripheral_modes_fail_at_the_register() {
     for (base, o, v, label) in [
-        (ADC, 0x518, 1, "SAADC"),
+        (ADC, 0x518, 4, "SAADC"),
         (PWM, 0x560, 48, "PWM0"),
         (RNG, 0x504, 2, "RNG"),
         (TEMP, 0x520, 1, "TEMP"),
@@ -799,4 +799,58 @@ fn pwm_live_clock_preserves_counter_and_pending_top() {
     next(&mut b);
     writes(&mut b, PWM, &[(0x504, 0)]);
     assert_eq!(b.next_event(), Some(Tick(180)));
+}
+
+// PS v1.1 §§6.23.1.2, 6.23.5–6, 6.23.9.24.
+#[test]
+fn adc_input_bias_and_sampling_limits() {
+    for (config, external, expected) in [
+        (1, None, 0),
+        (2, None, 938),
+        (3, None, 469),
+        (2, Some(900), 256),
+        ((1 << 20) | 2 | (3 << 4), None, 234),
+    ] {
+        let mut b = Bus::default();
+        b.analog[0] = external;
+        writes(
+            &mut b,
+            ADC,
+            &[
+                (0x500, 1),
+                (0x510, 1),
+                (0x514, 2),
+                (0x518, config),
+                (0x62c, 0x20000000),
+                (0x630, 1),
+                (0, 1),
+                (4, 1),
+            ],
+        );
+        b.set_now(Tick(384));
+        assert_eq!(b.peek(0x20000000, 2), Some(expected));
+    }
+    for (rate, config, over, second) in [
+        (80, 2 << 16, 0, 0),
+        (80, 1 << 24, 1, 0),
+        (80, 0, 0, 2),
+        (0, 0, 1, 2),
+    ] {
+        let mut b = Bus::default();
+        writes(
+            &mut b,
+            ADC,
+            &[
+                (0x500, 1),
+                (0x510, 1),
+                (0x520, second),
+                (0x518, config),
+                (0x5f4, over),
+                (0x5f8, if rate == 0 { 0 } else { 4096 + rate }),
+                (0x62c, 0x20000000),
+                (0x630, 2),
+            ],
+        );
+        assert!(b.write32(&(), ADC, 1).is_err());
+    }
 }

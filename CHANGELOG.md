@@ -25,7 +25,7 @@ All crates in the workspace share one version and are released together.
   RAM retention. The watchdog respects sleep and debugger halt settings.
   Flash programming stalls flash execution and buffers one further word.
   PWM supports live mode and divider changes at counter boundaries while counting up.
-  Saved states now use schema 6.
+  SAADC supports input bias and timed oversampling. Saved states now use schema 6.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
   sources, and asynchronous Timer2 with `--timer2-clock`. TWI masters arbitrate
   simultaneous transfers. Clock fuses and CLKPR control timing, including

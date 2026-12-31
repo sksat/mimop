@@ -611,6 +611,24 @@ mod target_replay {
     }
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(8))]
+        // PS v1.1 §§6.23.5–6.
+        #[test]
+        fn adc_timer_replay(cut in 400..630u64,cc in 80..250u32){
+            let mut a=Board::<TestBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.load_flash(0,&[0x30,0xbf]);
+            for (o,v) in [(0x500,1),(0x510,1),(0x518,3),(0x5f4,2),(0x5f8,4096+cc),(0x62c,RAM),(0x630,1),(0,1)]{
+                bus.write32(&(),0x40007000+o,v).unwrap();
+            }
+            a.run_until(Tick(cut));
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick()<Tick(3500) {assert!(a.step_one())}
+            b.run_until(Tick(3500));
+            prop_assert!(save(&a)==save(&b));
+            prop_assert_eq!(a.system.bus.peek(RAM,2),Some(469));
+        }
         // PS v1.1 §6.17.2, table 72.
         #[test]
         fn pwm_clock_replay(div in 0..5u32, count in 1..10u64, cut in 1..90u64){

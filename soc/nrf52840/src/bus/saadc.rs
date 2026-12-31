@@ -74,10 +74,13 @@ impl Saadc {
     fn first(&self, start: usize) -> Option<usize> {
         (start..8).find(|&i| self.channels[i][0] != 0)
     }
+    fn duration(config: u32) -> u64 {
+        let tacq = [3, 5, 10, 15, 20, 40][(config >> 16 & 7) as usize];
+        (tacq + 2) * 64
+    }
     fn convert(&mut self, now: u64) {
         self.phase = Phase::Convert;
-        let tacq = [3, 5, 10, 15, 20, 40][(self.channels[self.channel][2] >> 16 & 7) as usize];
-        self.signal.due = Some(now.saturating_add((tacq + 2) * 64));
+        self.signal.due = Some(now.saturating_add(Self::duration(self.channels[self.channel][2])));
     }
     fn sample(&mut self, now: u64) -> Option<()> {
         self.channel = self.first(0)?;
@@ -97,12 +100,24 @@ impl Saadc {
                         if n == 0 || n > 1 && (self.rate & 4096 != 0 || self.oversample != 0) {
                             return None;
                         }
+                        let timer = self.rate & 4096 != 0;
+                        if timer {
+                            let c = self.channels[self.first(0)?][2];
+                            let samples = if c & (1 << 24) != 0 {
+                                1 << self.oversample
+                            } else {
+                                1
+                            };
+                            if u64::from(self.rate & 2047) * 4 < Self::duration(c) * samples {
+                                return None;
+                            }
+                        }
                         self.base = Bus::sram_offset(self.ptr, 2 * self.count)?;
                         self.max = self.count;
                         self.amount = 0;
                         self.samples = 0;
                         self.sum = 0;
-                        self.phase = Phase::Starting(false);
+                        self.phase = Phase::Starting(timer);
                         self.signal.due = Some(now.saturating_add(64));
                     }
                     4 => match self.phase {
@@ -150,7 +165,7 @@ impl Saadc {
                     0 | 4 if w.is_none_or(|v| v <= 9 || v == 13) => {
                         register(&mut c[((o & 15) / 4) as usize], w, 13)
                     }
-                    8 if w.is_none_or(|v| v & !0x1171700 == 0 && v >> 16 & 7 <= 5) => {
+                    8 if w.is_none_or(|v| v & !0x1171733 == 0 && v >> 16 & 7 <= 5) => {
                         register(&mut c[2], w, !0)
                     }
                     12 => register(&mut c[3], w, !0),
@@ -182,14 +197,17 @@ impl Saadc {
             Phase::Wait => self.sample(now)?,
             Phase::Convert => {
                 let [pos, neg, c, limit] = self.channels[self.channel];
-                let voltage = |p| match p {
-                    1..=8 => analog[(p - 1) as usize].unwrap_or(0) as i32,
+                // An externally supplied voltage is an ideal source. Bias only floating pins.
+                let voltage = |p, bias: u32| match p {
+                    1..=8 => analog[(p - 1) as usize]
+                        .unwrap_or([0, 0, 3300, 1650][(bias & 3) as usize])
+                        as i32,
                     9 => 3300,
                     13 => 660,
                     _ => 0,
                 };
                 let diff = c & (1 << 20) != 0;
-                let input = voltage(pos) - if diff { voltage(neg) } else { 0 };
+                let input = voltage(pos, c) - if diff { voltage(neg, c >> 4) } else { 0 };
                 let reference = if c & 4096 != 0 { 825 } else { 600 };
                 let (mul, div) = [
                     (1, 6),
@@ -236,12 +254,16 @@ impl Saadc {
                     return Some(());
                 }
                 if self.rate & 4096 != 0 {
-                    self.phase = Phase::Wait;
-                    self.signal.due = Some(
-                        self.started
-                            .saturating_add(u64::from(self.rate & 2047) * 4)
-                            .max(now.saturating_add(1)),
-                    );
+                    let due = self.started.saturating_add(u64::from(self.rate & 2047) * 4);
+                    if due < now {
+                        return None;
+                    }
+                    if due == now {
+                        self.sample(now)?
+                    } else {
+                        self.phase = Phase::Wait;
+                        self.signal.due = Some(due);
+                    }
                 } else {
                     self.phase = Phase::Ready
                 }

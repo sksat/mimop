@@ -128,3 +128,12 @@ fn running_pwm_mode() {
     assert!(!b.is_halted(), "{}", b.debug_summary());
     assert_eq!(b.soc_mut().bus.read32(&(), 0x4001c504).unwrap(), 1);
 }
+
+// PS v1.1 §§6.23.1.2, 6.23.6.
+#[test]
+fn internal_adc_bias() {
+    let Some(mut b) = boot("firmware-hal", "adc-pull") else {
+        return;
+    };
+    led(&mut b, 900_000, true);
+}
