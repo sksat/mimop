@@ -202,6 +202,20 @@ impl<W: Wiring> BoardSignals for Board<W> {
             on: p.output_enabled && !p.high,
         }
     }
+    fn pin_functions(&self, n: u8) -> Vec<mimop::board_io::PinFunction> {
+        if n >= 52 || MASK >> n & 1 == 0 {
+            return Vec::new();
+        }
+        let (port, pin) = pad(n);
+        crate::fabric::pin_functions::functions(port as usize * 24 + pin)
+    }
+    fn selected_pin_functions(&self, n: u8) -> u32 {
+        if n >= 52 || MASK >> n & 1 == 0 {
+            return 0;
+        }
+        let (port, pin) = pad(n);
+        self.soc.bus.selected_functions(port as usize * 24 + pin)
+    }
     fn gpio_output_state(&self) -> GpioSnapshot {
         self.pins()
     }

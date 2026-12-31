@@ -162,6 +162,10 @@ impl Device {
         }
         Ok((*r).into())
     }
+    /// Whether firmware enabled the transceiver as a device (RB_UC_DEV_PU_EN).
+    pub(super) fn attached(&self) -> bool {
+        self.base & 1 << 5 != 0
+    }
 }
 impl UsbDevicePort for Device {
     fn pull_up(&self) -> bool {

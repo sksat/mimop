@@ -625,7 +625,7 @@ impl Fabric {
         if self.apb2 & SPI == 0 {
             return Ok(());
         }
-        let pad = [4, 45, 12, 52][(self.pcfr & 3) as usize];
+        let pad = pin_functions::SPI_PADS[(self.pcfr & 3) as usize][0];
         let (bank, pin) = (pad / 24, pad % 24);
         let b = &mut self.buses;
         if b.ctl & 68 == 68 {

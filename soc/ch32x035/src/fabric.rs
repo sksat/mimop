@@ -11,6 +11,7 @@ use buses::*;
 mod dma;
 mod exti;
 mod gpio;
+pub(crate) mod pin_functions;
 mod power;
 mod rcc_afio;
 mod usart;

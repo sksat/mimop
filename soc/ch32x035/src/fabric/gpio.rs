@@ -144,8 +144,7 @@ impl Fabric {
                             for i in 0..3 {
                                 if self.tim[i].enabled()
                                     && self.running(i)
-                                    && let Some(c) = self
-                                        .timer_routes(i)
+                                    && let Some(c) = Self::timer_routes(self.pcfr, i)
                                         .iter()
                                         .position(|&n| n == bank * 24 + pin)
                                 {
@@ -168,12 +167,8 @@ impl Fabric {
         }
         for i in 0..3 {
             if self.tim[i].sampling() && self.running(i) {
-                let [a, b, c, d] = self.timer_routes(i);
-                let etr = match i {
-                    0 => [65, 65, 66, 66, 63, 63, 63, 63][(self.pcfr >> 15 & 7) as usize],
-                    1 => [19, 18, 19, 18, 52, 2, 2, 2][(self.pcfr >> 18 & 7) as usize],
-                    _ => 72,
-                };
+                let [a, b, c, d] = Self::timer_routes(self.pcfr, i);
+                let etr = Self::etr_route(self.pcfr, i);
                 let levels = [a, b, c, d, etr].map(|pad| {
                     pad < 72
                         && self.gpio[pad / 24].input(pad % 24)
@@ -185,7 +180,7 @@ impl Fabric {
         let mut tripped = false;
         for i in 0..2 {
             if self.running(i) && self.tim[i].braking() {
-                let pad = self.aux_routes(i)[0];
+                let pad = Self::aux_routes(self.pcfr, i)[0];
                 if pad >= 72 {
                     return Err("TIM1 break pin unavailable".into());
                 }
@@ -204,15 +199,15 @@ impl Fabric {
 }
 
 impl Fabric {
-    fn timer_routes(&self, i: usize) -> [usize; 4] {
+    pub(super) fn timer_routes(pcfr: u32, i: usize) -> [usize; 4] {
         match i {
-            0 => match self.pcfr >> 15 & 7 {
+            0 => match pcfr >> 15 & 7 {
                 0 | 1 => [33, 34, 35, 64],
                 2 => [33, 34, 35, 36],
                 3 => [48, 49, 50, 51],
                 _ => [72, 72, 62, 72],
             },
-            1 => match self.pcfr >> 18 & 7 {
+            1 => match pcfr >> 18 & 7 {
                 0 => [0, 1, 2, 3],
                 1 => [45, 39, 2, 3],
                 2 => [0, 1, 27, 28],
@@ -222,21 +217,21 @@ impl Fabric {
                 _ => [67, 62, 63, 48],
             },
             _ => {
-                let [a, b] = [[6, 7], [28, 29], [67, 66], [3, 4]][(self.pcfr >> 21 & 3) as usize];
+                let [a, b] = [[6, 7], [28, 29], [67, 66], [3, 4]][(pcfr >> 21 & 3) as usize];
                 [a, b, 72, 72]
             }
         }
     }
     // AFIO_PCFR1 routes BKIN and CH1N through CH3N separately from the main outputs.
-    fn aux_routes(&self, i: usize) -> [usize; 4] {
+    pub(super) fn aux_routes(pcfr: u32, i: usize) -> [usize; 4] {
         match i {
-            0 => match self.pcfr >> 15 & 7 {
+            0 => match pcfr >> 15 & 7 {
                 0 | 2 => [29, 30, 31, 32],
                 1 => [6, 7, 24, 25],
                 3 => [52, 53, 54, 55],
                 _ => [72; 4],
             },
-            1 => match self.pcfr >> 18 & 7 {
+            1 => match pcfr >> 18 & 7 {
                 0 => [20, 21, 22, 23],
                 1 | 3 => [9, 12, 13, 14],
                 2 => [20, 51, 22, 23],
@@ -247,18 +242,23 @@ impl Fabric {
             _ => [72; 4],
         }
     }
+    pub(super) fn etr_route(pcfr: u32, i: usize) -> usize {
+        match i {
+            0 => [65, 65, 66, 66, 63, 63, 63, 63][(pcfr >> 15 & 7) as usize],
+            1 => [19, 18, 19, 18, 52, 2, 2, 2][(pcfr >> 18 & 7) as usize],
+            _ => 72,
+        }
+    }
     fn timer_drives(&self, af: &mut [[Option<bool>; 24]; 3]) -> Result<(), String> {
         for (i, t) in self.tim.iter().enumerate() {
             if !t.enabled() || !self.running(i) {
                 continue;
             }
-            let main = self
-                .timer_routes(i)
+            let main = Self::timer_routes(self.pcfr, i)
                 .into_iter()
                 .enumerate()
                 .map(|(c, p)| (c, p, t.output(c, i != 2)));
-            let extra = self
-                .aux_routes(i)
+            let extra = Self::aux_routes(self.pcfr, i)
                 .into_iter()
                 .skip(1)
                 .enumerate()

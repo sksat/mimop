@@ -108,6 +108,9 @@ impl Default for Usart {
 }
 
 impl Usart {
+    pub(super) fn cts_enabled(&self) -> bool {
+        self.ctl3 & CTSE != 0
+    }
     pub(super) fn rts(&self) -> bool {
         self.ctl3 & RTSE != 0
     }
@@ -567,26 +570,26 @@ impl Fabric {
     }
 
     // RM §8.3.2.1, (TX bank, TX pin, RX bank, RX pin)
-    fn pins(&self, i: usize) -> (usize, usize, usize, usize) {
+    pub(super) fn pins(pcfr: u32, i: usize) -> (usize, usize, usize, usize) {
         match i {
-            0 => match self.pcfr >> 5 & 3 {
+            0 => match pcfr >> 5 & 3 {
                 1 => (0, 10, 0, 11),
                 3 => (0, 7, 1, 2),
                 _ => (1, 10, 1, 11),
             },
-            1 => match self.pcfr >> 7 & 7 {
+            1 => match pcfr >> 7 & 7 {
                 0 => (0, 2, 0, 3),
                 1 => (0, 20, 0, 19),
                 3 => (2, 0, 2, 1),
                 _ => (0, 15, 0, 16),
             },
-            2 => match self.pcfr >> 10 & 3 {
+            2 => match pcfr >> 10 & 3 {
                 0 => (1, 3, 1, 4),
                 1 => (2, 18, 2, 19),
                 2 => (0, 18, 1, 14),
                 _ => (1, 16, 1, 17),
             },
-            _ => match self.pcfr >> 12 & 7 {
+            _ => match pcfr >> 12 & 7 {
                 0 => (1, 0, 1, 1),
                 1 => (0, 5, 0, 9),
                 2 => (2, 16, 2, 17),
@@ -597,9 +600,9 @@ impl Fabric {
         }
     }
 
-    fn flow_pads(&self, i: usize) -> (usize, usize) {
+    pub(super) fn flow_pads(pcfr: u32, i: usize) -> (usize, usize) {
         match i {
-            0 => [(64, 65), (64, 65), (9, 8), (13, 14)][(self.pcfr >> 5 & 3) as usize],
+            0 => [(64, 65), (64, 65), (9, 8), (13, 14)][(pcfr >> 5 & 3) as usize],
             1 => [
                 (0, 1),
                 (1, 2),
@@ -609,8 +612,8 @@ impl Fabric {
                 (17, 51),
                 (17, 51),
                 (17, 51),
-            ][(self.pcfr >> 7 & 7) as usize],
-            2 => [(30, 31), (30, 31), (3, 4), (42, 43)][(self.pcfr >> 10 & 3) as usize],
+            ][(pcfr >> 7 & 7) as usize],
+            2 => [(30, 31), (30, 31), (3, 4), (42, 43)][(pcfr >> 10 & 3) as usize],
             _ => [
                 (39, 8),
                 (7, 45),
@@ -620,15 +623,15 @@ impl Fabric {
                 (39, 8),
                 (5, 6),
                 (39, 8),
-            ][(self.pcfr >> 12 & 7) as usize],
+            ][(pcfr >> 12 & 7) as usize],
         }
     }
-    fn ck_pad(&self, i: usize) -> usize {
+    pub(super) fn ck_pad(pcfr: u32, i: usize) -> usize {
         match i {
-            0 => [33, 33, 29, 36][(self.pcfr >> 5 & 3) as usize],
-            1 => [4, 23, 22, 44, 22, 22, 22, 22][(self.pcfr >> 7 & 7) as usize],
-            2 => [29, 29, 32, 72][(self.pcfr >> 10 & 3) as usize],
-            _ => [26, 6, 26, 32, 8, 26, 8, 26][(self.pcfr >> 12 & 7) as usize],
+            0 => [33, 33, 29, 36][(pcfr >> 5 & 3) as usize],
+            1 => [4, 23, 22, 44, 22, 22, 22, 22][(pcfr >> 7 & 7) as usize],
+            2 => [29, 29, 32, 72][(pcfr >> 10 & 3) as usize],
+            _ => [26, 6, 26, 32, 8, 26, 8, 26][(pcfr >> 12 & 7) as usize],
         }
     }
     fn connected(&self, i: usize, bank: usize) -> bool {
@@ -641,7 +644,7 @@ impl Fabric {
         for i in 0..4 {
             let u = &self.serial[i];
             if u.ctl3 & RTSE != 0 && u.ctl & (UE | RE) == UE | RE {
-                let pad = self.flow_pads(i).1;
+                let pad = Self::flow_pads(self.pcfr, i).1;
                 let (b, p) = (pad / 24, pad % 24);
                 if self.connected(i, b) && self.gpio[b].af_output(p) {
                     drives[b][p] = Some(u.status & RXNE != 0);
@@ -650,7 +653,7 @@ impl Fabric {
             if self.clocked(i)
                 && let Some(ck) = self.serial[i].ck()
             {
-                let pad = self.ck_pad(i);
+                let pad = Self::ck_pad(self.pcfr, i);
                 if pad == 72 {
                     return Err("USART3 CK unavailable".into());
                 }
@@ -659,7 +662,7 @@ impl Fabric {
                     drives[b][p] = Some(ck);
                 }
             }
-            let (b, p, _, _) = self.pins(i);
+            let (b, p, _, _) = Self::pins(self.pcfr, i);
             if self.connected(i, b) && self.gpio[b].af_output(p) {
                 drives[b][p] = self.serial[i]
                     .output()
@@ -672,7 +675,7 @@ impl Fabric {
     pub(super) fn sample_inputs(&mut self) -> bool {
         let mut started = false;
         for i in 0..4 {
-            let (tb, tp, b, p) = self.pins(i);
+            let (tb, tp, b, p) = Self::pins(self.pcfr, i);
             let half = self.serial[i].ctl3 & (HDSEL | SCEN) != 0;
             let (b, p) = if half { (tb, tp) } else { (b, p) };
             let level = (self.connected(i, b)
@@ -695,7 +698,7 @@ impl Fabric {
             };
             u.input(self.cycles, level);
             if self.serial[i].ctl3 & CTSE != 0 && clock {
-                let pad = self.flow_pads(i).0;
+                let pad = Self::flow_pads(self.pcfr, i).0;
                 let high = self.pads[pad / 24][pad % 24].high;
                 let u = &mut self.serial[i];
                 if u.cts.replace(high) == Some(!high) {
@@ -740,7 +743,7 @@ impl Fabric {
     }
     pub(crate) fn uart_period(&self, bank: usize, pin: usize, tx: bool) -> Option<u64> {
         self.serial.iter().enumerate().find_map(|(i, u)| {
-            let (tb, tp, rb, rp) = self.pins(i);
+            let (tb, tp, rb, rp) = Self::pins(self.pcfr, i);
             let connected = if tx {
                 (tb, tp) == (bank, pin) && self.gpio[bank].af_output(pin) && u.ctl & TE != 0
             } else {

@@ -187,6 +187,14 @@ impl Timer {
     pub fn enabled(&self) -> bool {
         self.ccer & 0x1555 != 0
     }
+    /// Whether channel `c` is set up as an input capture.
+    pub fn captures(&self, c: usize) -> bool {
+        self.mode(c) & 3 != 0
+    }
+    /// Whether the external trigger clocks or controls the counter.
+    pub fn uses_etr(&self) -> bool {
+        self.slave & ECE != 0 || self.slave >> 4 & 7 == 7 && self.slave & 7 != 0
+    }
     pub fn capture(&mut self, c: usize, high: bool) {
         if self.filter(c) == 0 {
             self.record(c, high)
