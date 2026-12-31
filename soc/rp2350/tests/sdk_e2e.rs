@@ -196,9 +196,11 @@ fn sdk_hello_serial_and_partitioned_replay() {
     assert_eq!(bytes, PICO_SDK_HELLO_SERIAL_LINE.repeat(3));
     assert_eq!(times.len(), 3);
     let frame = frame_ticks(&single);
+    // SDK stdio flush waits for UARTFR.BUSY before starting the next sleep.
     let line_ticks = 15 * frame;
     for (i, &tick) in times.iter().enumerate() {
-        let expected = (STARTUP_US + i as u64 * 1_000_000) * TICKS_PER_US + line_ticks;
+        let expected =
+            (STARTUP_US + i as u64 * 1_000_000) * TICKS_PER_US + (i as u64 + 1) * line_ticks;
         assert!(
             (expected..=expected + 7_500).contains(&tick),
             "line {i} at {tick}, expected {expected}"
@@ -286,7 +288,7 @@ fn sdk_hello_timer() {
     );
     let alarm_us = u64::from(timer.debug_read(sys.current_tick(), 0x1c));
     assert!(
-        alarm_us.abs_diff(STARTUP_US + 2_000_000) < 150,
+        alarm_us.abs_diff(times[0] / TICKS_PER_US + 2_000_000) < 150,
         "alarm at {alarm_us} us"
     );
     eprintln!(
@@ -353,16 +355,13 @@ fn sdk_hello_timer_full() {
     };
     let positive: Vec<_> = lines[2..7].iter().map(|line| repeat(line)).collect();
     let negative: Vec<_> = lines[8..14].iter().map(|line| repeat(line)).collect();
-    assert!(
-        positive[0].abs_diff(2_500_000 + STARTUP_US) < 3_000,
-        "{positive:?}"
-    );
+
     assert!(positive[0].abs_diff(times[1] / TICKS_PER_US + 500_000) < 3_000);
     for pair in positive.windows(2) {
         let delta = pair[1] - pair[0];
-        // The callback only formats and queues one short UART line; its CPU time is under 1 ms.
+        // The SDK flushes 19 characters at 115200 baud before returning.
         assert!(
-            (500_001..501_000).contains(&delta),
+            (501_600..501_850).contains(&delta),
             "positive delta {delta}: {positive:?}"
         );
     }
@@ -370,11 +369,16 @@ fn sdk_hello_timer_full() {
         assert_eq!(pair[1] - pair[0], 500_000, "{negative:?}");
     }
     assert!(
-        negative[0].abs_diff(7_500_000 + STARTUP_US) < 3_000,
+        negative[0].abs_diff(7_500_000 + STARTUP_US + 51 * frame_ticks(&sys) / TICKS_PER_US)
+            < 3_000,
         "{negative:?}"
     );
     assert!(times[15] / TICKS_PER_US >= STARTUP_US + 12_000_000);
-    assert!((times[15] / TICKS_PER_US).abs_diff(STARTUP_US + 12_000_000) < 5_000);
+    assert!(
+        (times[15] / TICKS_PER_US)
+            .abs_diff(STARTUP_US + 12_000_000 + 73 * frame_ticks(&sys) / TICKS_PER_US)
+            < 5_000
+    );
     assert!(
         sys.halt_reason().unwrap_or("").contains("Breakpoint"),
         "{:?}",

@@ -82,9 +82,11 @@ fn sdk_hello_serial() {
     let (bytes, times) = watch_lines(&mut board, 2_100_000);
     assert_eq!(bytes, PICO_SDK_HELLO_SERIAL_LINE.repeat(3));
     assert_eq!(times.len(), 3);
+    // SDK stdio flush waits for UARTFR.BUSY before starting the next sleep.
     let line_ticks = 15 * frame_ticks(&board);
     for (i, &tick) in times.iter().enumerate() {
-        let expected = (STARTUP_US + i as u64 * 1_000_000) * TICKS_PER_US + line_ticks;
+        let expected =
+            (STARTUP_US + i as u64 * 1_000_000) * TICKS_PER_US + (i as u64 + 1) * line_ticks;
         assert!(
             (expected..=expected + 7_500).contains(&tick),
             "line {i} at {tick}"
@@ -121,7 +123,7 @@ fn sdk_hello_timer() {
     assert_eq!(timer.debug_read(tick, 0x3c), 0);
     assert_eq!(timer.debug_read(tick, 0x40) & (1 << 3), 1 << 3);
     let alarm_us = u64::from(timer.debug_read(tick, 0x1c));
-    assert!(alarm_us.abs_diff(STARTUP_US + 2_000_000) < 150);
+    assert!(alarm_us.abs_diff(times[0] / TICKS_PER_US + 2_000_000) < 150);
 }
 
 #[test]
@@ -149,16 +151,25 @@ fn sdk_hello_timer_full() {
     let repeat = |line: &str| -> u64 { line.strip_prefix("Repeat at ").unwrap().parse().unwrap() };
     let positive: Vec<_> = lines[2..7].iter().map(|line| repeat(line)).collect();
     let negative: Vec<_> = lines[8..14].iter().map(|line| repeat(line)).collect();
-    assert!(positive[0].abs_diff(STARTUP_US + 2_500_000) < 3_000);
+    assert!(
+        positive[0].abs_diff(STARTUP_US + 2_500_000 + 35 * frame_ticks(&board) / TICKS_PER_US)
+            < 150
+    );
     for pair in positive.windows(2) {
-        assert!((500_001..501_000).contains(&(pair[1] - pair[0])));
+        assert!((501_600..501_850).contains(&(pair[1] - pair[0])));
     }
-    assert!(negative[0].abs_diff(STARTUP_US + 7_500_000) < 3_000);
+    assert!(
+        negative[0].abs_diff(STARTUP_US + 7_500_000 + 51 * frame_ticks(&board) / TICKS_PER_US)
+            < 3_000
+    );
     for pair in negative.windows(2) {
         assert_eq!(pair[1] - pair[0], 500_000);
     }
     let elapsed_us = board.current_tick().0 / TICKS_PER_US;
-    assert!(elapsed_us.abs_diff(STARTUP_US + 12_000_000) < 5_000);
+    assert!(
+        elapsed_us.abs_diff(STARTUP_US + 12_000_000 + 73 * frame_ticks(&board) / TICKS_PER_US)
+            < 5_000
+    );
 }
 
 use mimop::board::BoardSignals as _;
