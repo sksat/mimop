@@ -4,13 +4,13 @@ mimop をリリースする手順と、リリースと Web 版の deploy で動�
 
 | 仕組み | 契機 | 実行内容 |
 |---|---|---|
-| `.github/workflows/release.yml` | `v*` tag の push | tag と version の検査、ブラウザクライアントと CLI バイナリ 4 種のビルド、GitHub Release の作成 |
+| `.github/workflows/release.yml` | `v*` tag の push | tag と version の検査、ブラウザクライアントと CLI バイナリ 5 種のビルド、GitHub Release の作成 |
 | `ci.yml` の `deploy` job | repository variable `SITE_DEPLOY_ENABLED=true` のときだけ、`main` への push でほかの job が全部成功した後 | CI がビルドした Web 版を <https://mimop.dev> へ deploy |
 | `ci.yml` の `preview` job | repository variable `PREVIEW_DEPLOY_ENABLED=true` のときだけ、同じ repository の branch からの pull request | 同じビルドを pull request ごとの URL へ deploy。閉じると `preview-cleanup.yml` が削除 |
 | `scripts/release.py` | 上記 workflow と手元 | publish 順序の計算、tag 検査、metadata lint、package 内容の検査、CHANGELOG 抽出、再開可能な publish |
 | `scripts/third_party_licenses.py` | 上記 workflow と CI | CLI 用の npm package と Web 版の第三者 license 表示を生成 |
 
-`release.yml` は手動実行 (workflow_dispatch) もできる。手動実行はリハーサルで、検査と 4 platform のビルドだけを行い、GitHub Release は作らない。
+`release.yml` は手動実行 (workflow_dispatch) もできる。手動実行はリハーサルで、検査とビルドだけを行い、GitHub Release は作らない。
 
 crates.io と npm への publish は GitHub Actions では行わず、maintainer が手元で実行する。
 
