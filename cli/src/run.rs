@@ -913,8 +913,9 @@ macro_rules! stm32_bmp_session {
 }
 
 macro_rules! stm32_cli_board {
-    ($( @ <$w:ident:$bound:path>)? $board:ty, $name:expr, $fresh:expr, $bmp:path) => {
+    ($( @ <$w:ident:$bound:path>)? $board:ty, $name:expr, $fresh:expr, $bmp:path $(,$idle:ident)?) => {
         impl$(<$w:$bound>)? CliBoard for $board {
+            $(fn idle_deadline(&self)->Option<u64>{self.soc().$idle()})?
             fn last_watchdog_reset(&self) -> Option<(&'static str, Tick)> {
                 self.soc().last_watchdog_reset()
             }
@@ -948,7 +949,7 @@ macro_rules! stm32_cli_board {
         }
     };
 }
-stm32_cli_board!(@ <W:mimop_stm32f4::Wiring> mimop_stm32f4::Board<W>, W::ID, ||mimop_stm32f4::system::Stm32f4System::<W::Chip>::new(None), mimop_stm32f4::system::bmp::Target::with_limit);
+stm32_cli_board!(@ <W:mimop_stm32f4::Wiring> mimop_stm32f4::Board<W>, W::ID, ||mimop_stm32f4::system::Stm32f4System::<W::Chip>::new(None), mimop_stm32f4::system::bmp::Target::with_limit, deep_sleep_deadline);
 stm32_cli_board!(@ <W:mimop_stm32h743::Wiring> mimop_stm32h743::Board<W>,
     "Nucleo-H743ZI2",
     || { mimop_stm32h743::system::Stm32h743System::with_part(W::PART,None) },
@@ -958,15 +959,18 @@ stm32_cli_board!(@ <W:mimop_stm32h743::Wiring> mimop_stm32h743::Board<W>,
 stm32_cli_board!(@ <W:mimop_stm32f103::Wiring> mimop_stm32f103::Board<W>,
     "Blue Pill",
     || { mimop_stm32f103::system::Stm32f103System::new(None) },
-    mimop_stm32f103::system::bmp::Target::with_limit
+    mimop_stm32f103::system::bmp::Target::with_limit, deep_sleep_deadline
 );
 stm32_cli_board!(@ <W:mimop_stm32l476::Wiring> mimop_stm32l476::Board<W>,
     "Nucleo-L476RG",
     || { mimop_stm32l476::system::Stm32l476System::new(true) },
-    mimop_stm32l476::system::bmp::Target::with_limit
+    mimop_stm32l476::system::bmp::Target::with_limit, deep_sleep_deadline
 );
 
 impl<W: mimop_stm32g071::Wiring> CliBoard for mimop_stm32g071::Board<W> {
+    fn idle_deadline(&self) -> Option<u64> {
+        self.soc().deep_sleep_deadline()
+    }
     stm32_bmp_session!(
         || mimop_stm32g071::system::Stm32g071System::new(None),
         mimop_stm32g071::system::bmp::Target::with_limit

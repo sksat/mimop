@@ -1526,13 +1526,18 @@ impl Stm32g071System {
         self.observed_boundary(obs);
         self.halt.is_none()
     }
+    /// Host input must be arbitrated before the CLI can skip an idle interval.
+    pub fn deep_sleep_deadline(&self) -> Option<u64> {
+        (self.bus.stopped && !self.boundary_dirty)
+            .then(|| self.bus.next_event().map_or(u64::MAX, |t| t.0))
+    }
     pub fn run_until(&mut self, limit: Tick) {
         if self.debug.halted() {
             while self.tick < limit && self.halt.is_none() {
                 self.bus.debug_watchdogs(self.tick, true);
                 let end = self.bus.next_event().unwrap_or(limit).min(limit);
                 self.tick = end;
-                self.bus.set_tick(end);
+
                 self.boundary_dirty = true;
                 self.service_boundary();
             }

@@ -251,6 +251,11 @@ impl Stm32l476System {
         self.finish_sleep_entry();
         self.halt.is_none()
     }
+    /// Host input must be arbitrated before the CLI can skip an idle interval.
+    pub fn deep_sleep_deadline(&self) -> Option<u64> {
+        (self.bus.power.stopped() && !self.boundary_dirty)
+            .then(|| self.bus.next_event().map_or(u64::MAX, |t| t.0))
+    }
     /// Execute instructions through a shared CPU bus until the limit or a halt.
     pub fn run_until(&mut self, limit: Tick) {
         if self.debug.halted() {
@@ -258,8 +263,12 @@ impl Stm32l476System {
                 self.bus.debug_watchdogs(self.tick, true);
                 let end = self.bus.next_event().unwrap_or(limit).min(limit);
                 self.tick = end;
-                self.bus.set_now(end);
-                self.sample_irq_lines();
+                if self.bus.power.stopped() {
+                    self.service_boundary();
+                } else {
+                    self.bus.set_now(end);
+                    self.sample_irq_lines();
+                }
             }
             self.bus.debug_watchdogs(self.tick, false);
             return;
@@ -518,10 +527,9 @@ impl Stm32l476System {
         if self.bus.power.resets() {
             if let Some(cause) =
                 mimop_stm32_common::power::reset(self.bus.iwdg.expired, self.bus.reset_wake())
+                && let Err(e) = self.system_reset(cause)
             {
-                if let Err(e) = self.system_reset(cause) {
-                    self.halt = Some(e);
-                }
+                self.halt = Some(e);
             }
             return;
         }

@@ -375,6 +375,11 @@ impl Stm32f103System {
         }
         self.halt.is_none()
     }
+    /// Host input must be arbitrated before the CLI can skip an idle interval.
+    pub fn deep_sleep_deadline(&self) -> Option<u64> {
+        (self.bus.stopped && !self.boundary_dirty)
+            .then(|| self.bus.next_event().map_or(u64::MAX, |t| t.0))
+    }
     /// Execute instructions through a shared CPU bus until the limit or a halt.
     pub fn run_until(&mut self, limit: Tick) {
         if self.debug.halted() {
@@ -382,8 +387,12 @@ impl Stm32f103System {
                 self.bus.debug_watchdogs(self.tick, true);
                 let end = self.bus.next_event().unwrap_or(limit).min(limit);
                 self.tick = end;
-                self.bus.set_now(end);
-                self.sample_irq_lines();
+                if self.bus.stopped {
+                    self.service_boundary();
+                } else {
+                    self.bus.set_now(end);
+                    self.sample_irq_lines();
+                }
             }
             self.bus.debug_watchdogs(self.tick, false);
             return;
