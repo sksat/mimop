@@ -609,3 +609,49 @@ fn underrun_needs_acknowledgement() {
     s.write(IFCR, IFCR_UDRC, !0, Tick(0));
     assert_eq!(s.slave_frame(0, 8), Some(0x11));
 }
+
+// RM0433 §50.5. Different initialization patterns must cause CRCE on loopback.
+#[test]
+fn crc_initialization_independent() {
+    let mut s = SpiV3::new(Caps::FULL);
+    for (r, v) in [
+        (CFG1, 7 | CFG1_CRCEN | (15 << 16)),
+        (CFG2, CFG2_MASTER | CFG2_SSM),
+        (CR2, 1),
+        (CRCPOLY, 0x11021),
+        (IER, IER_CRCEIE),
+        (CR1, GO | CR1_TCRCI),
+        (TXDR, 0),
+    ] {
+        s.write(r, v, !0, Tick(0));
+    }
+    let mut p = Trace::default();
+    s.sync(Tick(48), &mut p);
+    assert_eq!(p.0, [(0, 8), (0xe1f0, 16)]);
+    assert_eq!(sr(&s) & (SR_EOT | SR_CRCE), SR_EOT | SR_CRCE);
+    assert!(s.irq_line());
+    s.write(IFCR, IFCR_CRCEC, !0, Tick(48));
+    assert!(!s.irq_line());
+}
+
+// RM0433 §50.5. COMM=10 and half-duplex input generate clocks without TXDR.
+#[test]
+fn autonomous_input_and_residual_dma() {
+    for mode in [2, 3] {
+        let mut s = setup(
+            Caps::FULL,
+            7 | CFG1_RXDMAEN | CFG1_TXDMAEN | (3 << 5),
+            CFG2_SSM | (mode << 17),
+            2,
+        );
+        s.write(CR1, GO, !0, Tick(0));
+        let mut p = Trace::default();
+        assert!(!s.tx_dma_request());
+        s.sync(Tick(31), &mut p);
+        assert!(!s.rx_dma_request());
+        s.sync(Tick(32), &mut p);
+        assert!(s.rx_dma_request());
+        assert_ne!(sr(&s) & SR_EOT, 0);
+        assert_eq!(p.0.len(), 2);
+    }
+}

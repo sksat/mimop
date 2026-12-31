@@ -180,13 +180,20 @@ struct Frame {
     lsb: bool,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+enum CrcPhase {
+    Data,
+    Check(u8),
+    Restart,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Controller<I> {
     pub(crate) id: I,
     pub external: Option<Box<External>>,
     tx_crc: u32,
     rx_crc: u32,
-    crc_left: u8,
+    crc_phase: CrcPhase,
     cr1: u32,
     cr2: u32,
     crcpr: u32,
@@ -219,7 +226,7 @@ impl<I: Generation> Controller<I> {
             external: None,
             tx_crc: 0,
             rx_crc: 0,
-            crc_left: 0,
+            crc_phase: CrcPhase::Data,
             cr1: 0,
             cr2: I::normalize_cr2(0),
             crcpr: 7,
@@ -303,7 +310,7 @@ impl<I: Generation> Controller<I> {
         if tx && self.cr2 & CR2_TXDMAEN != 0 && !self.receiving_only() {
             self.cr1 |= CR1_CRCNEXT;
         } else if !tx && self.cr2 & CR2_RXDMAEN != 0 && self.receiving_only() {
-            self.crc_left = self.crc_width();
+            self.crc_phase = CrcPhase::Check(self.crc_width());
         }
     }
 
@@ -366,8 +373,8 @@ impl<I: Generation> Controller<I> {
     fn outgoing(&mut self, bits: u8) -> u16 {
         if self.receiving_only() {
             0
-        } else if self.crc_left != 0 {
-            (self.tx_crc >> self.crc_left.saturating_sub(bits)) as u16
+        } else if let CrcPhase::Check(left) = self.crc_phase {
+            (self.tx_crc >> left.saturating_sub(bits)) as u16
         } else {
             self.tx.pop_word(Self::width(bits)) as u16
         }
@@ -375,15 +382,26 @@ impl<I: Generation> Controller<I> {
     fn finish(&mut self, word: u16, response: u16, bits: u8) {
         let receive = self.cr1 & (CR1_BIDIMODE | CR1_BIDIOE) != CR1_BIDIMODE | CR1_BIDIOE;
         if self.cr1 & CR1_CRCEN != 0 {
-            if self.crc_left != 0 {
-                self.crc_left = self.crc_left.saturating_sub(bits);
+            if let CrcPhase::Check(left) = self.crc_phase {
+                let left = left.saturating_sub(bits);
+                self.crc_phase = if left != 0 {
+                    CrcPhase::Check(left)
+                } else if I::FIFO {
+                    CrcPhase::Restart
+                } else {
+                    CrcPhase::Data
+                };
                 if receive
-                    && engine::wire_order(self.rx_crc >> self.crc_left, bits, false)
-                        != u32::from(response)
+                    && engine::wire_order(self.rx_crc >> left, bits, false) != u32::from(response)
                 {
                     self.errors |= SR_CRCERR;
                 }
             } else {
+                if matches!(self.crc_phase, CrcPhase::Restart) {
+                    self.tx_crc = 0;
+                    self.rx_crc = 0;
+                    self.crc_phase = CrcPhase::Data;
+                }
                 let width = self.crc_width();
                 let update = |state, data| {
                     crc(
@@ -403,7 +421,7 @@ impl<I: Generation> Controller<I> {
                 }
                 if self.cr1 & CR1_CRCNEXT != 0 && self.tx.is_empty() {
                     self.cr1 &= !CR1_CRCNEXT;
-                    self.crc_left = width;
+                    self.crc_phase = CrcPhase::Check(width);
                 }
             }
         }
@@ -442,7 +460,8 @@ impl<I: Generation> Controller<I> {
             return None;
         }
         let lsb = self.cr1 & CR1_LSBFIRST != 0;
-        let drive = !self.receiving_only() && (!self.tx.is_empty() || self.crc_left != 0);
+        let drive = !self.receiving_only()
+            && (!self.tx.is_empty() || matches!(self.crc_phase, CrcPhase::Check(_)));
         let word = self.outgoing(bits);
         self.finish(word, engine::wire_order(wire, bits, lsb) as u16, bits);
         drive.then(|| engine::wire_order(word.into(), bits, lsb))
@@ -453,7 +472,9 @@ impl<I: Generation> Controller<I> {
             || !self.clock_enabled
             || self.cr1 & (CR1_SPE | CR1_MSTR) != CR1_SPE | CR1_MSTR
             || self.unsupported().is_some()
-            || self.tx.is_empty() && self.crc_left == 0 && !self.receiving_only()
+            || self.tx.is_empty()
+                && !matches!(self.crc_phase, CrcPhase::Check(_))
+                && !self.receiving_only()
         {
             return;
         }
@@ -567,7 +588,7 @@ impl<I: Generation> Controller<I> {
                 if (self.cr1 ^ update(self.cr1)) & CR1_CRCEN != 0 {
                     self.tx_crc = 0;
                     self.rx_crc = 0;
-                    self.crc_left = 0;
+                    self.crc_phase = CrcPhase::Data;
                 }
                 if self.cr1 & (CR1_SPE | CR1_MSTR) == CR1_SPE
                     && update(self.cr1) & CR1_SPE == 0
@@ -630,7 +651,7 @@ impl<I: Generation> mimop::state::RestoreState for Controller<I> {
         if self.apb == 0
             || self.cr2 != I::normalize_cr2(self.cr2)
             || self.errors & !(SR_MODF | SR_OVR | SR_CRCERR | SR_FRE) != 0
-            || self.crc_left > 16
+            || matches!(self.crc_phase,CrcPhase::Check(n) if !matches!(n,8|16))
             || regs
                 .iter()
                 .any(|&(offset, value)| value & !self.writable_mask(offset) != 0)

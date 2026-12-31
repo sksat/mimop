@@ -184,3 +184,47 @@ fn dma_crc16_after_last_byte() {
     assert_eq!(s.next_event(), None);
     assert_eq!(s.read(SR, Tick(48)) & SR_CRCERR, 0);
 }
+
+// RM0444 §35.5.14. The first data after a CRC phase starts a fresh calculation.
+#[test]
+fn successive_crc_blocks_and_error_clear() {
+    let mut s = SpiV2::new(Caps::BASIC);
+    let t = Tick(0);
+    s.write(CR1, CR1_SPE | CR1_CRCEN, !0, t);
+    for _ in 0..2 {
+        s.write(CR1, CR1_CRCNEXT, CR1_CRCNEXT, t);
+        s.slave_frame(1, 8);
+        assert_eq!(s.read(RXCRCR, t), 7);
+        s.slave_frame(0, 8);
+        assert_ne!(s.read(SR, t) & SR_CRCERR, 0);
+        s.write(SR, 0, !0, t);
+        assert_eq!(s.read(SR, t) & SR_CRCERR, 0);
+        s.read(DR, t);
+    }
+}
+
+// RM0444 §35.5, disable procedure. Finish the current RX frame and retain it.
+#[test]
+fn half_duplex_turnaround_and_stop() {
+    let mut s = SpiV2::new(Caps::BASIC);
+    let mut p = spi_common::loopback();
+    s.write(
+        CR2,
+        CR2_DS_8BIT | CR2_FRXTH | CR2_RXDMAEN | CR2_RXNEIE,
+        !0,
+        Tick(0),
+    );
+    s.write(CR1, MASTER | CR1_BIDIMODE | CR1_BIDIOE, !0, Tick(0));
+    s.write(DR, 0x43, 255, Tick(0));
+    s.sync(Tick(16), &mut p);
+    assert_eq!(s.next_event(), None);
+    assert!(!s.irq_line() && !s.rx_dma_request());
+    s.write(CR1, 0, CR1_BIDIOE, Tick(16));
+    assert_eq!(s.next_event(), Some(Tick(32)));
+    s.write(CR1, 0, CR1_SPE, Tick(22));
+    s.sync(Tick(40), &mut p);
+    assert!(s.irq_line() && s.rx_dma_request());
+    assert_eq!(s.next_event(), None);
+    s.read_lanes(DR, 255, Tick(40));
+    assert!(!s.irq_line());
+}
