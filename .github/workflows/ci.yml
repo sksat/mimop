@@ -205,7 +205,7 @@ jobs:
         run: |
           ./build.sh
           cargo run --locked
-      - run: cargo test --workspace
+      - run: cargo test --workspace --config .github/cargo-test.toml
         env:
           # Full debug info made the test build the largest user of runner
           # disk; line tables keep panic backtraces readable.

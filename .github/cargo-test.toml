@@ -1,0 +1,20 @@
+# Used by `cargo test --workspace --config` in ci.yml: these crates run nearly
+# all the emulated instructions, and optimising them costs less than it saves.
+# Assertions and overflow checks stay on.
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.dev.package.mimop]
+opt-level = 1
+
+[profile.dev.package.mimop-cortex-m]
+opt-level = 1
+
+[profile.dev.package.mimop-rp-common]
+opt-level = 1
+
+[profile.dev.package.mimop-rp2040]
+opt-level = 1
+
+[profile.dev.package.mimop-rp2350]
+opt-level = 1
