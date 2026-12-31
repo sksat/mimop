@@ -118,6 +118,13 @@ fn value_after(v: u32, rvr: u32, k: u64) -> (u32, u64) {
 }
 
 impl SysTick {
+    pub(crate) fn running_due(&self, reference_stopped: bool) -> u64 {
+        if reference_stopped && !self.clksource {
+            NEVER
+        } else {
+            self.next_fire
+        }
+    }
     pub(crate) fn defer_reference(&mut self, n: u64) {
         if !self.clksource {
             self.defer(n);

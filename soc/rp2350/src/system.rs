@@ -3906,6 +3906,9 @@ impl Rp2350System {
     #[cold]
     fn settle_gated(&mut self) {
         self.select_gates();
+        if self.periph.sysctrl.clocks.off & gate::PWM != 0 {
+            self.periph.pwm.end_lazy(self.current_tick.0 - 1);
+        }
         self.defer_gates(1);
         self.settle_with::<true>();
         self.select_gates();
@@ -4539,6 +4542,7 @@ impl Rp2350System {
             state.wfe_requested = false;
             if !self.global_monitor.take_event(core_id) {
                 self.wfe_sleeping[core_id as usize] = true;
+                self.batch_break |= self.periph.sysctrl.clocks.dispatch.configured;
                 if scs.scr() & crate::scs::scr::SLEEPDEEP != 0 {
                     Self::record_deep_sleep(&mut self.periph.sysctrl.leniency, None);
                 }
@@ -4552,6 +4556,7 @@ impl Rp2350System {
         if state.wfi_requested {
             state.wfi_requested = false;
             self.wfi_sleeping[core_id as usize] = true;
+            self.batch_break |= self.periph.sysctrl.clocks.dispatch.configured;
             if scs.scr() & crate::scs::scr::SLEEPDEEP != 0 {
                 let nvic = if core_id == 0 {
                     &self.nvic0
@@ -5531,6 +5536,33 @@ impl Rp2350System {
         }
     }
 
+    // Only stopped clocks with work or a time base need a separate window.
+    #[cold]
+    fn gated_activity(&self) -> bool {
+        let p = &self.periph;
+        let off = p.sysctrl.clocks.off;
+        off & (gate::TIMER0
+            | gate::TIMER1
+            | gate::REF_TICKS
+            | gate::REF_POWMAN
+            | gate::SHA
+            | gate::USB
+            | gate::SPI0
+            | gate::SPI1
+            | gate::I2C0
+            | gate::I2C1)
+            != 0
+            || off & gate::DMA != 0 && self.dma.has_active_channels()
+            || off & gate::PWM != 0 && p.pwm.has_any_enabled()
+            || off & gate::ADC != 0 && p.adc.next_due().is_some()
+            || off & gate::PIO0 != 0 && p.pio0.next_due().is_some()
+            || off & gate::PIO1 != 0 && p.pio1.next_due().is_some()
+            || off & gate::PIO2 != 0 && p.pio2.next_due().is_some()
+            || off & gate::HSTX != 0 && p.hstx.is_active()
+            || off & gate::UART0 != 0 && p.uart0.next_wire_due() != u64::MAX
+            || off & gate::UART1 != 0 && p.uart1.next_wire_due() != u64::MAX
+    }
+
     /// Run until the tick limit or halt.
     ///
     /// Equivalent to calling [`Self::step_one`] until `limit`, but executes
@@ -5578,8 +5610,14 @@ impl Rp2350System {
             if self.is_dormant() && self.wait_dormant(limit) {
                 continue;
             }
-            if self.periph.sysctrl.clocks.dispatch.configured {
-                self.gated_step::<true>(limit);
+            if self.periph.sysctrl.clocks.off != 0 && self.gated_activity() {
+                if self.step_one()
+                    && self.current_tick < limit
+                    && !self.is_dormant()
+                    && self.periph.sysctrl.clocks.off != 0
+                {
+                    self.gated_window::<true>(limit);
+                }
                 continue;
             }
             if self.current_tick.0 >= retry_at {
@@ -6758,7 +6796,7 @@ impl Rp2350System {
             limit
                 .0
                 .min(power)
-                .min(p.sio.interrupts.due())
+                .min(p.sio.interrupts.running_due(off & gate::REF_TICKS != 0))
                 .min(p.running_serial_due(off))
         } else {
             limit
@@ -6775,8 +6813,8 @@ impl Rp2350System {
             {
                 return None;
             }
-            if !GATED
-                && (self.periph.pwm.has_enabled_b_pin_divmode() || self.periph.apb_irq_asserted())
+            if (off & gate::PWM == 0 && self.periph.pwm.has_enabled_b_pin_divmode())
+                || (!GATED && self.periph.apb_irq_asserted())
             {
                 return None;
             }
@@ -6795,7 +6833,9 @@ impl Rp2350System {
                 due = due.min(adc_due.0);
             }
         }
-        due = due.min(self.periph.sysctrl.watchdog.watchdog_deadline());
+        if off & gate::REF_TICKS == 0 {
+            due = due.min(self.periph.sysctrl.watchdog.watchdog_deadline());
+        }
         for (timer, mask) in [
             (&mut self.periph.timer0, gate::TIMER0),
             (&mut self.periph.timer1, gate::TIMER1),
@@ -6814,8 +6854,13 @@ impl Rp2350System {
             return None;
         }
         // Active DMA runs in the inline-PIO loops (see `quiet_tick_tail`).
-        let inline_dma = self.dma.has_active_channels();
-        if inline_dma && !self.dma.can_inline() {
+        let inline_dma = off & gate::DMA == 0 && self.dma.has_active_channels();
+        if inline_dma
+            && (!self.dma.can_inline()
+                || (self.periph.sysctrl.clocks.dispatch.configured
+                    && self.is_asleep(0)
+                    && (!core1 || self.is_asleep(1))))
+        {
             return None;
         }
         if inline_dma && !self.periph.sysctrl.rom.accessctrl.dma_local_allowed() {
@@ -6845,9 +6890,9 @@ impl Rp2350System {
         if off & gate::UART1 == 0 {
             due = due.min(self.periph.uart1.next_wire_due());
         }
-        due = due.min(self.scs0.systick.next_fire());
+        due = due.min(self.scs0.systick.running_due(off & gate::REF_TICKS != 0));
         if core1 {
-            due = due.min(self.scs1.systick.next_fire());
+            due = due.min(self.scs1.systick.running_due(off & gate::REF_TICKS != 0));
         }
         // A tick at `due` must execute the normal settle phase. The
         // CPU-only path may advance only to the tick immediately before it.

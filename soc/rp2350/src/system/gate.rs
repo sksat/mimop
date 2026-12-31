@@ -181,24 +181,15 @@ pub(super) fn next_pio(p: &Peripherals, off: u64) -> u64 {
 }
 
 impl Rp2350System {
-    // Settle host changes and the sleep transition before trusting cached deadlines.
-    pub(super) fn gated_step<const ARM: bool>(&mut self, limit: Tick) {
-        if !self.step_one()
-            || self.current_tick >= limit
-            || !self.periph.sysctrl.clocks.asleep
-            || self.is_dormant()
-        {
-            return;
-        }
-        let p = &self.periph;
-        if p.pwm.has_any_enabled() && p.sysctrl.clocks.off & PWM == 0 {
-            return;
-        }
-        if let Some((end, false, false, _)) = self.window_with::<ARM, true>(limit) {
-            self.defer_gates(end.0 - self.current_tick.0);
-            self.skip_sleep(end, self.core1_running);
-            if !ARM {
-                self.periph.sio.interrupts.advance(end.0);
+    pub(super) fn gated_window<const ARM: bool>(&mut self, limit: Tick) {
+        if let Some((end, _, dma, wired)) = self.window_with::<ARM, true>(limit) {
+            if self.periph.sysctrl.clocks.off & PWM == 0 && self.periph.pwm.has_any_enabled() {
+                self.periph.pwm.begin_lazy(self.current_tick.0);
+            }
+            self.run_quiet_cores::<ARM, true>(end, dma);
+            self.periph.pwm.end_lazy(self.current_tick.0);
+            if wired {
+                self.sync_spi_pads();
             }
         }
     }

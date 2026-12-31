@@ -301,6 +301,9 @@ impl Interrupts {
         }
     }
     pub fn due(&self) -> u64 {
+        self.running_due(false)
+    }
+    pub(crate) fn running_due(&self, reference_stopped: bool) -> u64 {
         let threshold = self.compare[0].min(self.compare[1]);
         if self.bell != [0; 2] || self.time >= threshold {
             return 0;
@@ -308,7 +311,7 @@ impl Interrupts {
         let delta = threshold - self.time;
         match self.ctrl & 3 {
             3 => self.tick.saturating_add(delta),
-            1 => (self.tick / Self::PERIOD)
+            1 if !reference_stopped => (self.tick / Self::PERIOD)
                 .saturating_add(delta)
                 .saturating_mul(Self::PERIOD),
             _ => u64::MAX,

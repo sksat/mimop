@@ -273,55 +273,78 @@ impl Rp2350System {
             if self.is_dormant() && self.wait_dormant(limit) {
                 continue;
             }
-            if self.periph.sysctrl.clocks.dispatch.configured {
-                self.gated_step::<false>(limit);
-                continue;
-            }
             // Sample host changes and reset edges before trusting deadlines.
             if !self.step_one()
                 || self.current_tick >= limit
                 || self.is_dormant()
-                || self.periph.apb_active
-                || self.periph.irq_poll <= self.current_tick.0
                 || self.core1_running && matches!(self.core1, CpuCore::Arm(_))
             {
+                continue;
+            }
+            if self.periph.sysctrl.clocks.off != 0 && self.gated_activity() {
+                self.gated_window::<false>(limit);
+                continue;
+            }
+            if self.periph.apb_active || self.periph.irq_poll <= self.current_tick.0 {
                 continue;
             }
             let Some((end, false, false, false)) = self.quiet_window::<false>(limit) else {
                 continue;
             };
-            self.batch_windows += 1;
-            if self.is_asleep(0) && (!self.core1_running || self.is_asleep(1)) {
-                self.skip_sleep(end, self.core1_running);
-                self.periph.sio.interrupts.advance(end.0);
-                continue;
+            self.run_quiet_cores::<false, false>(end, false);
+        }
+    }
+
+    pub(super) fn run_quiet_cores<const ARM: bool, const GATED: bool>(
+        &mut self,
+        end: Tick,
+        dma: bool,
+    ) {
+        self.batch_windows += 1;
+        if self.is_asleep(0) && (!self.core1_running || self.is_asleep(1)) {
+            if GATED {
+                self.defer_gates(end.0 - self.current_tick.0);
             }
-            while self.current_tick < end {
-                let dual = self.core1_running;
-                if !dual && !self.is_asleep(0) {
-                    self.run_single_hart(end);
-                    if self.current_tick == end {
-                        break;
-                    }
-                }
-                self.profile.inc_total_steps();
-                if !self.step_core::<0>() {
-                    return;
-                }
-                let mut stop = self.batch_break;
-                if self.core1_running {
-                    if !self.step_core::<1>() {
-                        return;
-                    }
-                    stop |= self.batch_break;
-                }
-                if stop || dual != self.core1_running || self.gpio_dirty {
-                    self.finish_tick();
+            self.skip_sleep(end, self.core1_running);
+            if !ARM {
+                self.periph.sio.interrupts.advance(end.0);
+            }
+            return;
+        }
+        while self.current_tick < end {
+            let dual = self.core1_running;
+            if !GATED && !dual && !self.is_asleep(0) {
+                self.run_single_hart(end);
+                if self.current_tick == end {
                     break;
                 }
-                self.current_tick.0 += 1;
-                self.batched_ticks += 1;
-                self.count_quiet_tick_probes(dual);
+            }
+            self.profile.inc_total_steps();
+            if !self.step_core::<0>() {
+                return;
+            }
+            let mut stop = self.batch_break;
+            if self.core1_running {
+                if !self.step_core::<1>() {
+                    return;
+                }
+                stop |= self.batch_break;
+            }
+            if stop || dual != self.core1_running || self.gpio_dirty {
+                self.finish_tick();
+                break;
+            }
+            self.current_tick.0 += 1;
+            if GATED && dma && self.dma.has_active_channels() && self.step_inline_dma().escape {
+                self.settle_tick();
+                break;
+            }
+            self.batched_ticks += 1;
+            self.count_quiet_tick_probes(dual);
+            if GATED {
+                self.defer_gates(1);
+            }
+            if !ARM {
                 self.periph.sio.interrupts.advance(self.current_tick.0);
             }
         }
