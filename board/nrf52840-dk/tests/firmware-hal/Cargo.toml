@@ -68,3 +68,11 @@ path = "../../../../third_party/nrf-hal/examples/wdt-demo/src/main.rs"
 [[bin]]
 name = "nrf-serial"
 path = "../../../../third_party/nrf-hal/examples/usb/src/bin/serial.rs"
+
+[[bin]]
+name = "spis-demo"
+path = "../../../../third_party/nrf-hal/examples/spis-demo/src/main.rs"
+
+[[bin]]
+name = "twis-dma-demo"
+path = "../../../../third_party/nrf-hal/examples/twis-dma-demo/src/main.rs"
