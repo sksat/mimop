@@ -288,7 +288,7 @@ fn cs_and_devices_survive_restore_and_reset() {
 #[test]
 fn unsupported_modes_halt() {
     for (addr, value, reason) in [
-        (SpiId::Spi6.base(), 1, "SPI6 SPI slave"),
+        (SpiId::Spi6.base() + 80, 1, "SPI6 I2S"),
         (I2cId::I2c4.base() + 4, 1 << 13, "I2C4 I2C START"),
     ] {
         let mut s = program(&[0x6008]);

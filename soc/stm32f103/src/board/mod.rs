@@ -119,7 +119,7 @@ fn bonded(pin: u8) -> bool {
 pub trait Wiring: Sized {
     const ID: &'static str;
     const LED_PIN: u8;
-    const SCHEMA_VERSION: u32 = 17;
+    const SCHEMA_VERSION: u32 = 18;
     fn connect(_board: &mut Board<Self>) {}
 }
 
@@ -477,6 +477,17 @@ impl<W: Wiring> Board<W> {
     }
 }
 impl<W: Wiring> BoardInput for Board<W> {
+    fn spi_transfer(
+        &mut self,
+        x: mimop::board_io::SpiTransfer,
+    ) -> Result<(), mimop::board_io::InputError> {
+        let hz = mimop::board::Board::sys_clk_hz(self);
+        self.system.bus_mut().spi_transfer(x, hz)
+    }
+    fn take_spi_result(&mut self) -> Option<mimop::board_io::SpiResult> {
+        self.system.bus_mut().take_spi_result()
+    }
+
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if let Some(pins) = UARTS.get(index as usize) {
             self.system

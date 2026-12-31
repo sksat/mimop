@@ -10,7 +10,7 @@ use mimop::{
 };
 
 #[cfg(test)]
-const SCHEMA_VERSION: u32 = 17;
+const SCHEMA_VERSION: u32 = 18;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct BluePillState {
@@ -98,7 +98,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(SCHEMA_VERSION, 17);
+        assert_eq!(SCHEMA_VERSION, 18);
         let bytes = BluePill::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)

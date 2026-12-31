@@ -481,6 +481,17 @@ impl<M: Model> EthernetHost for Mb1364<M> {
 }
 
 impl<M: Model> BoardInput for Mb1364<M> {
+    fn spi_transfer(
+        &mut self,
+        x: mimop::board_io::SpiTransfer,
+    ) -> Result<(), mimop::board_io::InputError> {
+        let hz = mimop::board::Board::sys_clk_hz(self);
+        self.system.bus_mut().spi_transfer(x, hz)
+    }
+    fn take_spi_result(&mut self) -> Option<mimop::board_io::SpiResult> {
+        self.system.bus_mut().take_spi_result()
+    }
+
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if index == 0 && self.system.bus().usart3_routed(9) {
             self.system.inject_rx(UsartId::Usart3, byte.into());

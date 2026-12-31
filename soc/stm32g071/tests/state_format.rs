@@ -3,7 +3,7 @@ use mimop_stm32g071::system::Stm32g071System;
 
 #[test]
 fn wfi_header_and_payload_hash() {
-    assert_eq!(mimop_stm32g071::state::STM32G071_STATE_SCHEMA_VERSION, 15);
+    assert_eq!(mimop_stm32g071::state::STM32G071_STATE_SCHEMA_VERSION, 16);
     // None encodes as a single zero byte. A sleeping core also covers the enum discriminant.
     let mut sys = Stm32g071System::new(None);
     sys.bus_mut().load_flash(0, &[0x30, 0xbf]);

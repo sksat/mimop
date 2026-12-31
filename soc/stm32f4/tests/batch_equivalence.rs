@@ -742,3 +742,23 @@ fn cache_alias_and_patch_with_systick_match_steps() {
     assert_eq!(batch.cpu().r[5], 3);
     assert_eq!(batch.cpu().r[7], 3);
 }
+
+proptest! {
+ #![proptest_config(ProptestConfig::with_cases(12))]
+ // RM0383 §20.3. RXNE and OVR appear at successive external frame boundaries.
+ #[test]
+ fn external_spi_restore(hz in 250000u32..2000000,word in 0u16..256,split in 1u64..50){
+    let spi=0x40013000;
+    let mut a=poll(spi+8);
+    for (addr,v) in [(m::RCC_BASE+68,4096),(spi,0x240),(spi+12,0x36)]{
+        a.bus_mut().write32(&(),addr,v).unwrap();
+    }
+    a.bus_mut().spi_transfer(mimop::board_io::SpiTransfer{bus:1,hz,words:vec![word,1]},16000000).unwrap();
+    a.run_until(Tick(split));
+    let mut b=poll(spi+8);
+    b.restore_state(&a.save_state().unwrap()).unwrap();
+    let mut done=compare(a,b,&[60,129,300,1028]);
+    assert_eq!(done.bus_mut().take_spi_result().unwrap().words,vec![Some(0x36),None]);
+    assert_eq!(done.bus_mut().read32(&(),spi+12).unwrap(),u32::from(word));
+ }
+}

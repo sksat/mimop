@@ -405,6 +405,17 @@ impl<B: NucleoProfile> Nucleo64F4<B> {
     }
 }
 impl<B: NucleoProfile> BoardInput for Nucleo64F4<B> {
+    fn spi_transfer(
+        &mut self,
+        x: mimop::board_io::SpiTransfer,
+    ) -> Result<(), mimop::board_io::InputError> {
+        let hz = mimop::board::Board::sys_clk_hz(self);
+        self.system.bus_mut().spi_transfer(x, hz)
+    }
+    fn take_spi_result(&mut self) -> Option<mimop::board_io::SpiResult> {
+        self.system.bus_mut().take_spi_result()
+    }
+
     fn push_uart_rx(&mut self, index: u8, byte: u8) {
         if index == 0 {
             self.system.inject_rx_on_pin(PortId::A, 3, u16::from(byte));
