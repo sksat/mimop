@@ -110,3 +110,19 @@ path = "capture_dma.rs"
 [[bin]]
 name = "xw"
 path = "xw.rs"
+
+[[bin]]
+name = "usbd"
+path = "../../../../third_party/ch32-hal/examples/ch32x035/src/bin/usbd.rs"
+
+[[bin]]
+name = "embassy_hid_key"
+path = "../../../../third_party/ch32-hal/examples/ch32x035/src/bin/embassy_hid_key.rs"
+
+[[bin]]
+name = "embassy_hid_composite"
+path = "../../../../third_party/ch32-hal/examples/ch32x035/src/bin/embassy_hid_composite.rs"
+
+[[bin]]
+name = "wch_cdc"
+path = "wch_cdc.rs"
