@@ -214,7 +214,7 @@ declare module "mimop-scenario" {
   export interface AdcMap {
     "arduino-uno": 0 | 1 | 2 | 3 | 4 | 5;
     "blue-pill": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
-    "nrf52840-dk": never;
+    "nrf52840-dk": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
     "nucleo-f411re": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
     "nucleo-f446re": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15;
     "nucleo-g071rb": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 15 | 16 | 17 | 18;
@@ -224,7 +224,7 @@ declare module "mimop-scenario" {
     "pico": 0 | 1 | 2 | 3;
     "pico2": 0 | 1 | 2 | 3;
     "xiao-ch32x035": never;
-    "xiao-nrf52840": never;
+    "xiao-nrf52840": 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
     "xiao-rp2040": 0 | 1 | 2 | 3;
     "xiao-rp2350": 0 | 1 | 2;
   }

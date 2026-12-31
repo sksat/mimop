@@ -84,6 +84,7 @@ impl<W: Wiring> BoardTrait for Board<W> {
     fn load_elf(&mut self, data: &[u8]) -> Result<LoadResult, String> {
         let mut system = System::default();
         let l = elf::load_elf(&mut system.bus, data).map_err(|e| e.to_string())?;
+        system.bus.analog = self.system.bus.analog;
         system.bus.pullups = self.system.bus.pullups;
         system.bus.keep_components(&mut self.system.bus);
         system.bus.drive = self.system.bus.drive;
@@ -226,11 +227,22 @@ impl<W: Wiring> BoardInput for Board<W> {
     fn input_capabilities(&self) -> InputCapabilities {
         InputCapabilities {
             paced_uart_ports: 3,
+            adc_channels: 255,
             gpio_drive_mask: (1 << 48) - 1,
             buttons: (1..=W::BUTTONS.len()).map(|i| format!("B{i}")).collect(),
             reset: true,
             ..Default::default()
         }
+    }
+    fn set_adc_voltage(&mut self, channel: u8, volts: f64) -> Result<(), InputError> {
+        if channel >= 8 || !volts.is_finite() {
+            return Err(InputError::InvalidArgument(format!(
+                "ADC {channel} voltage {volts}"
+            )));
+        }
+        self.system.bus.analog[channel as usize] =
+            Some((volts.clamp(0., 3.3) * 1000.).round() as u32);
+        Ok(())
     }
     fn drive_gpio(&mut self, pin: u8, level: Option<bool>) -> Result<(), InputError> {
         if pin >= 48 {
@@ -263,6 +275,14 @@ impl<W: Wiring> BoardInput for Board<W> {
     }
 }
 impl<W: Wiring> BoardSignals for Board<W> {
+    fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
+        self.system
+            .bus
+            .analog
+            .get(channel as usize)
+            .copied()
+            .flatten()
+    }
     fn uart_tx_line_config(&self, i: u8) -> Option<mimop::board_io::UartLineConfig> {
         let u = self.system.bus.uart.get(i as usize)?;
         (u.mode != 0 && u.pins[1] < 48).then(|| u.line())

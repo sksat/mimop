@@ -52,6 +52,7 @@ fn register(reg: &mut u32, w: Option<u32>, max: u32) -> Option<u32> {
 pub struct Bus {
     flash: Vec<u8>,
     pub ram: Vec<u8>,
+    pub analog: [Option<u32>; 8],
     uicr: Vec<u32>,
     nvmc: nvmc::Nvmc,
     pub ports: [Port; 2],
@@ -82,6 +83,7 @@ impl Default for Bus {
         Self {
             flash: vec![255; Self::FLASH_SIZE as usize],
             ram: vec![0; SIZE as usize],
+            analog: Default::default(),
             uicr: vec![!0; 194],
             nvmc: Default::default(),
             ports: Default::default(),
@@ -128,6 +130,7 @@ impl Bus {
         std::mem::swap(&mut fresh.uicr, &mut self.uicr);
         fresh.nvmc.progress.clone_from(&self.nvmc.progress);
         fresh.now = self.now;
+        fresh.analog = self.analog;
         fresh.pullups = self.pullups;
         fresh.pressed = self.pressed;
         fresh.drive = self.drive;
@@ -385,6 +388,7 @@ impl Bus {
                 .all(|(i, u)| u.deadline() == self.serial_due[i])
             && self.flash.len() == Self::FLASH_SIZE as usize
             && self.ram.len() == SIZE as usize
+            && self.analog.iter().flatten().all(|&mv| mv <= 3300)
             && self.events.is_empty()
             && self.failure.is_none()
             && self.drive >> 48 == 0
