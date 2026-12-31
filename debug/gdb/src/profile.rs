@@ -182,9 +182,9 @@ macro_rules! profile {
         }
     };
 }
-profile!(ArmV6M, "armv6m-none-eabi", V6, false);
-profile!(ArmV7M, "armv7m-none-eabi", V7, false);
-profile!(ArmV7EMFpu, "armv7em-none-eabi", V7, true);
+profile!(ArmV6M, "armv6m", V6, false);
+profile!(ArmV7M, "armv7m", V7, false);
+profile!(ArmV7EMFpu, "armv7em", V7, true);
 
 fn rv_layout(hazard: bool) -> Vec<RegisterSpec> {
     let mut regs = vec![];
