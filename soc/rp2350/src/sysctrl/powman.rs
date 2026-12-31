@@ -1,60 +1,229 @@
 //! POWMAN register subset, datasheet §6.4. Registers reset on power-on;
 //! scratch and boot words persist through the low-power reset domains.
 use mimop_rp_common::write_kind::WriteKind;
-const RESET: [u32; 60] = [
-    0x00000000, 0x00008050, 0x00000000, 0x000000b0, 0x000000b4, 0x000000b0, 0x00000000, 0x000000b1,
-    0x000000b0, 0x000000b1, 0x00000203, 0x00000000, 0x00000000, 0x001011f0, 0x0000000f, 0x00000040,
-    0x00002011, 0x0000003f, 0x0000003f, 0x00000000, 0x00000020, 0x0000c49c, 0x00002ee0, 0x00000000,
-    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
-    0x00000000, 0x00000000, 0x00000000, 0x0000003f, 0x0000003f, 0x0000003f, 0x0000003f, 0x00000000,
-    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
-    0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000,
-    0x00000000, 0x00000000, 0x00000000, 0x00000000,
-];
-
+const MS: u128 = crate::timer::SYS_CLK_HZ as u128 / 1000;
+const LP: u32 = 0x20c49c;
+const XTAL: u32 = 12000 << 16;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum Source {
+    Lposc,
+    Xosc,
+    Gpio,
+}
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Powman {
-    regs: Vec<u32>,
+    config: [u32; 24],
+    scratch: [u32; 8],
+    boot: [u32; 4],
+    debug: u32,
+    bootdis: u32,
+    instid: u32,
+    state: u32,
+    pwrup: [u32; 4],
+    last: u32,
+    set: u64,
+    ms: u64,
+    alarm: u64,
+    timer: u32,
+    source: Source,
+    phase: u64,
+    epoch: u64,
+    pins: u64,
+    inte: u32,
+    intf: u32,
 }
 impl Default for Powman {
     fn default() -> Self {
-        let mut regs = vec![0; 256];
-        regs[..RESET.len()].copy_from_slice(&RESET);
-        Self { regs }
+        Self {
+            config: [
+                0, 0x8050, 0, 0xb0, 0xb4, 0xb0, 0, 0xb1, 0xb0, 0xb1, 0x203, 0, 0, 0x1011f0, 0,
+                0x40, 0x2011, 63, 63, 0, 32, 0xc49c, 12000, 0,
+            ],
+            scratch: [0; 8],
+            boot: [0; 4],
+            debug: 0,
+            bootdis: 0,
+            instid: 0,
+            state: 0,
+            pwrup: [63; 4],
+            last: 0,
+            set: 0,
+            ms: 0,
+            alarm: 0,
+            timer: 0,
+            source: Source::Lposc,
+            phase: 0,
+            epoch: 0,
+            pins: 0,
+            inte: 0,
+            intf: 0,
+        }
     }
 }
 impl Powman {
+    pub(super) fn image_handoff(&mut self) {
+        self.bootdis = 1;
+        self.state = 0;
+    }
     pub(crate) fn rescue(&mut self) {
-        self.regs[0x2c / 4] |= 0x20_0010;
+        self.config[11] |= 0x20_0010;
     }
     pub fn reset_keep_scratch_boot(&mut self) {
-        // Datasheet §7.3.3: watchdog chip resets retain POWMAN scratch and boot words.
-        let retained = self.regs[0xb0 / 4..=0xdc / 4].to_vec();
-        *self = Self::default();
-        self.regs[0xb0 / 4..=0xdc / 4].copy_from_slice(&retained);
+        *self = Self {
+            scratch: self.scratch,
+            boot: self.boot,
+            ..Self::default()
+        };
+    }
+    fn rate(&self) -> (u128, u128) {
+        let (i, freq) = match self.source {
+            Source::Lposc => (20, LP),
+            Source::Xosc => (22, XTAL),
+            Source::Gpio => return (0, 1),
+        };
+        let divider = (self.config[i] << 16) | self.config[i + 1];
+        (freq as u128, MS * divider.max(1) as u128)
+    }
+    fn increment(&mut self, n: u64) {
+        let old = self.ms;
+        self.ms = self.ms.wrapping_add(n);
+        if self.timer & 16 != 0 && old < self.alarm && n >= self.alarm - old {
+            self.timer |= 64;
+        }
+    }
+    pub(crate) fn advance(&mut self, now: u64) {
+        if self.timer & 2 != 0 {
+            let (rate, den) = self.rate();
+            let elapsed = now.saturating_sub(self.epoch) as u128 * rate + self.phase as u128;
+            self.phase = (elapsed % den) as u64;
+            self.increment((elapsed / den) as u64);
+        }
+        self.epoch = now;
+    }
+    pub fn deadline(&self) -> u64 {
+        if self.timer & 0x52 != 0x12 || self.alarm <= self.ms {
+            return u64::MAX;
+        }
+        let (rate, den) = self.rate();
+        if rate == 0 {
+            return u64::MAX;
+        }
+        let ticks = ((self.alarm - self.ms) as u128 * den)
+            .saturating_sub(self.phase as u128)
+            .div_ceil(rate);
+        self.epoch
+            .saturating_add(ticks.try_into().unwrap_or(u64::MAX))
     }
     pub fn read(&self, off: u32) -> u32 {
-        self.regs[(off / 4) as usize]
+        let i = (off / 4) as usize;
+        match off {
+            0x38 => self.state,
+            0..=0x5c => self.config[i],
+            0x60..=0x6c => (self.set >> ((27 - i) * 16)) as u32 & 65535,
+            0x70 => (self.ms >> 32) as u32,
+            0x74 => self.ms as u32,
+            0x78..=0x84 => (self.alarm >> ((33 - i) * 16)) as u32 & 65535,
+            0x88 => {
+                self.timer
+                    | if self.timer & 2 == 0 {
+                        0
+                    } else {
+                        (self.timer & 0x2000) << 6
+                            | match self.source {
+                                Source::Lposc => 1 << 17,
+                                Source::Xosc => 1 << 16,
+                                Source::Gpio => 1 << 18,
+                            }
+                    }
+            }
+            0x8c..=0x98 => self.pwrup[i - 35],
+            0xa0 => self.last,
+            0xa4 => self.debug,
+            0xa8 => self.bootdis,
+            0xac => self.instid,
+            0xb0..=0xcc => self.scratch[i - 44],
+            0xd0..=0xdc => self.boot[i - 52],
+            0xe0 => (self.timer & 64) >> 5 | (self.state & 0x300) >> 6,
+            0xe4 => self.inte,
+            0xe8 => self.intf,
+            0xec => self.read(0xe0) & self.inte | self.intf,
+            _ => 0,
+        }
     }
     pub fn write(&mut self, off: u32, value: u32, kind: WriteKind) {
         let i = (off / 4) as usize;
-        if off == 0 {
-            if value & 1 != 0 {
-                self.regs[0] = 0;
+        if (0xb0..=0xdc).contains(&off) {
+            let v = kind.apply(self.read(off), value);
+            if i < 52 {
+                self.scratch[i - 44] = v
+            } else {
+                self.boot[i - 52] = v
             }
             return;
         }
-        let full_width = (0xb0..=0xdc).contains(&off);
-        if !full_width && value >> 16 != 0x5afe {
-            self.regs[0] = 1;
+        if off == 0 {
+            self.config[0] &= !value;
             return;
         }
-        let data = if full_width { value } else { value & 0xffff };
-        if off == 0x2c {
-            self.regs[i] &= !(data & 0x10);
-        } else {
-            self.regs[i] = kind.apply(self.regs[i], data);
+        if value >> 16 != 0x5afe {
+            self.config[0] = 1;
+            return;
         }
+        let data = value & 65535;
+        let v = kind.apply(self.read(off), data);
+        let pulse = kind.apply(0, data);
+        let den = self.rate().1;
+        match off {
+            0x2c => self.config[11] = self.config[11] & !(data & 16 | 1) | v & 1,
+            0x34 => self.config[13] = v & 0x11f3 | (v & 0x1000) << 8,
+            0x38 => self.state = v & 0xf0,
+            0..=0x5c => {
+                const MASK: [u32; 24] = [
+                    0, 0xb170, 0, 0x1f2, 0x1f6, 0x1f6, 0x1000, 0x1f1, 0x1f1, 0x1f1, 0x3f3, 0,
+                    0x1111, 0, 0, 0x7ff, 65535, 0x703f, 0x703f, 0x13, 63, 65535, 65535, 65535,
+                ];
+                self.config[i] = v & MASK[i];
+            }
+            0x60..=0x6c | 0x78..=0x84 => {
+                let (word, shift) = if i <= 27 {
+                    (&mut self.set, (27 - i) * 16)
+                } else if self.timer & 16 == 0 {
+                    (&mut self.alarm, (33 - i) * 16)
+                } else {
+                    return;
+                };
+                *word = (*word & !(65535 << shift)) | ((v as u64 & 65535) << shift);
+            }
+            0x88 => {
+                if pulse & 0x700 != 0 {
+                    self.source = match pulse & 0x700 {
+                        0x200 => Source::Xosc,
+                        0x400 => Source::Gpio,
+                        _ => Source::Lposc,
+                    };
+                }
+                let old = self.timer;
+                self.timer = v & 0x2033 | old & 64 & !data;
+                if v & 2 != 0 && old & 2 == 0 {
+                    self.ms = self.set;
+                    self.phase = 0;
+                }
+                if pulse & 4 != 0 {
+                    self.ms = 0;
+                    self.phase = 0;
+                }
+                if self.timer & 18 == 18 && old & 18 != 18 && self.ms >= self.alarm {
+                    self.timer |= 64;
+                }
+            }
+            0xa4 => self.debug = v & 1,
+            0xa8 => self.bootdis = v & 2 | self.bootdis & 1 & !data,
+            0xac => self.instid = v & 15,
+            0xe4 => self.inte = v & 15,
+            0xe8 => self.intf = v & 15,
+            _ => {}
+        }
+        self.phase = (self.phase as u128 * self.rate().1 / den) as u64;
     }
 }
 impl mimop::state::RestoreState for Powman {
@@ -79,5 +248,21 @@ mod tests {
         assert_eq!(p.read(0xd0), 0x1234_5678);
         p.write(0x04, 0x5afe_0050, WriteKind::Normal);
         assert_eq!(p.read(0x04), 0x50);
+    }
+    #[test]
+    fn fractional_switch_and_alarm() {
+        let mut p = Powman::default();
+        p.write(0x84, 0x5afe0002, WriteKind::Normal);
+        p.write(0x88, 0x5afe0112, WriteKind::Normal);
+        p.advance(75000);
+        p.write(0x88, 0x5afe0200, WriteKind::Set);
+        assert_eq!(p.deadline(), 300000);
+        p.advance(299999);
+        assert_eq!(p.read(0x74), 1);
+        assert_eq!(p.read(0xe0), 0);
+        p.advance(300000);
+        assert_eq!(p.read(0xe0), 2);
+        p.write(0x88, 0x5afe0040, WriteKind::Clr);
+        assert_eq!(p.read(0xe0), 0);
     }
 }

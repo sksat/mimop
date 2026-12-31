@@ -308,6 +308,9 @@ pub fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
 }
 pub fn read_mut(periph: &mut Peripherals, addr: u32, now: u64) -> Option<u32> {
     if RomMmio::contains(addr) {
+        if addr & !0xfff == 0x40100000 {
+            periph.sysctrl.rom.powman.advance(now);
+        }
         if (0x400f_0114..=0x400f_0128).contains(&addr) && addr & 3 == 0 {
             periph.sysctrl.leniency.record(Leniency::DeterministicTrng);
         }
@@ -358,6 +361,9 @@ impl Peripherals {
 }
 pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, now: u64) -> bool {
     if RomMmio::contains(addr) {
+        if addr & !0xfff == 0x40100000 {
+            periph.sysctrl.rom.powman.advance(now);
+        }
         if addr & !0xfff == 0x400f8000 {
             let sha = &mut periph.sysctrl.rom.sha;
             sha.sync(now);

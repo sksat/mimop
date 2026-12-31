@@ -56,8 +56,7 @@ impl RomMmio {
     // glitch detection (§10.9) and reset TRNG/SHA state (§§12.12–13).
     pub fn image_handoff(&mut self) {
         // Match STATE and BOOTDIS observed at unsigned Arm entry (§§5.2.2, 6.4).
-        self.powman.write(0x38, 0x5afe_0000, WriteKind::Normal);
-        self.powman.write(0xa8, 0x5afe_0001, WriteKind::Normal);
+        self.powman.image_handoff();
     }
 
     pub fn reset_peripherals(&mut self, asserted: u32) {
