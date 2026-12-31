@@ -194,6 +194,10 @@ fn check_part(part: Part) {
                     assert!(!b.irq_line(i));
                 }
             }
+        } else if n.starts_with("LPTIM") {
+            assert_eq!(part.decode(a), None);
+            w(&mut b, R + 0xe8, 1 << 9);
+            w(&mut b, R + 0xf4, 15 << 9);
         } else if n.starts_with("TIM") {
             w(&mut b, R + 0xe8, 0x1ff);
             w(&mut b, R + 0xf0, 0x70003);
@@ -435,7 +439,13 @@ fn check_part(part: Part) {
                 o
             };
             // RM0433 §25.6 supersedes the six older SVD defaults per converter.
-            let expected = if matches!(n, "ADC1" | "ADC2" | "ADC3") {
+            let expected = if n.starts_with("TIM") && o == 44 {
+                if matches!(n, "TIM2" | "TIM5") {
+                    u32::MAX
+                } else {
+                    65535
+                }
+            } else if matches!(n, "ADC1" | "ADC2" | "ADC3") {
                 match o {
                     8 => 1 << 29,
                     12 => 1 << 31,
@@ -572,13 +582,15 @@ fn check_part(part: Part) {
     let dac_registers = 15;
     let rtc_registers = 19 + 32;
     let crc_registers = 5;
+    let lptim_registers = 5 * 9;
     assert_eq!(
         count
             - security_registers
             - ramecc_registers
             - dac_registers
             - rtc_registers
-            - crc_registers,
+            - crc_registers
+            - lptim_registers,
         47 + 647 + 104 + 28 + 24 + 3 + 1 + 42 + 20 + 12 + 209 + 1 + 6 * 14 + 4 * 11 + 13 + 107
     );
 }

@@ -588,3 +588,24 @@ fn directional_batch_matches_single_ticks() {
         assert_eq!(slow, t);
     }
 }
+
+// RM0383 §§12.4.5 and 13.4.5. Out-of-range CCR still sets CCxIF on overflow.
+#[test]
+fn compare_above_arr_signals_overflow_without_toggling() {
+    let mut t = Tim::new(TimId::Two);
+    t.set_clock(true, 1, Tick(0));
+    for (r, v) in [
+        (reg::ARR, 4),
+        (reg::CCR1, 7),
+        (reg::DIER, 2),
+        (reg::CCMR1, 48),
+        (reg::CCER, 1),
+        (reg::CR1, 1),
+    ] {
+        t.write(r, v, !0, Tick(0));
+    }
+    assert_eq!(t.next_event(), Some(Tick(5)));
+    t.sync(Tick(5));
+    assert_ne!(t.peek(reg::SR) & 2, 0);
+    assert_eq!(t.output(0), Some(false));
+}

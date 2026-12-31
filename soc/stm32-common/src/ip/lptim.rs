@@ -157,7 +157,7 @@ impl Lptim {
                 t.programmed[j] = merge(t.programmed[j], v, lanes, 65535);
                 t.pending |= 8 << j;
             }
-            32 if v & lanes != 0 => return Err("unsupported: LPTIM input remap"),
+            36 if v & lanes != 0 => return Err("unsupported: LPTIM input remap"),
             _ => {}
         }
         Ok(())

@@ -49,6 +49,8 @@ pub const MODELLED: &[(&str, u32)] = &[
     ("I2C2", I2C2_BASE),
     ("ADC", ADC_BASE),
     ("TIM1", TIM1_BASE),
+    ("LPTIM1", 0x4000_7c00),
+    ("LPTIM2", 0x4000_9400),
     ("TIM2", TIM2_BASE),
     ("TIM3", TIM3_BASE),
     ("TIM6", TIM6_BASE),

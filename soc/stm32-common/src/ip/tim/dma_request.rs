@@ -367,11 +367,11 @@ mod tests {
     use super::super::{TestTimId, Tim, reg};
 
     #[test]
-    fn update_only_ignores_interrupt_and_trigger_enables() {
+    fn update_and_trigger_ignore_interrupt_enables() {
         let mut tim = Tim::new(TestTimId::Two);
         tim.set(reg::DIER, 0x411f);
-        assert_eq!(tim.dma_requests(), 1);
-        assert_eq!(tim.dma_events(), 1);
+        assert_eq!(tim.dma_requests(), 65);
+        assert_eq!(tim.dma_events(), 65);
         assert_eq!(tim.dma_pulses(1), 1);
         assert_eq!(tim.dma_pulses(0x1e), 0);
     }

@@ -399,7 +399,7 @@ impl<I: TimInstance> Tim<I> {
         } else if c <= arr {
             Some(if c > cnt { c - cnt } else { arr - cnt + 1 + c })
         } else {
-            None
+            Some(arr - cnt + 1)
         }
     }
     fn preload_pending(&self) -> bool {
@@ -424,12 +424,16 @@ impl<I: TimInstance> Tim<I> {
             if cnt == 0
                 && steps >= period
                 && self.get(reg::CR1) & 8 == 0
-                && (self.get(reg::CR1) & 2 != 0
-                    || (self.get(reg::RCR) == 0 && self.repetition == 0 && !self.preload_pending()))
+                && (self.get(reg::CR1) & 2 != 0 || !self.preload_pending())
             {
                 let cycles = steps / period;
                 steps -= cycles * period;
-                if self.get(reg::CR1) & 2 == 0 {
+                if self.get(reg::CR1) & 2 == 0 && cycles <= u64::from(self.repetition) {
+                    self.repetition -= cycles as u32;
+                } else if self.get(reg::CR1) & 2 == 0 {
+                    let rest = cycles - u64::from(self.repetition) - 1;
+                    let reload = self.get(reg::RCR);
+                    self.repetition = reload - (rest % (u64::from(reload) + 1)) as u32;
                     self.set(reg::SR, self.get(reg::SR) | 1);
                     if let Some(b) = self.bridge.as_mut() {
                         b.triggered = false;
@@ -440,9 +444,11 @@ impl<I: TimInstance> Tim<I> {
                 }
                 for i in 0..self.id.capabilities().channels as usize {
                     let mode = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
-                    if self.active_ccr[i] as u64 <= arr && mode >> ((i % 2) * 8) & 3 == 0 {
+                    if mode >> ((i % 2) * 8) & 3 == 0 {
                         self.set(reg::SR, self.get(reg::SR) | (1 << (i + 1)));
-                        if self.stateful_ocref_mask & (1 << i) != 0 {
+                        if self.active_ccr[i] as u64 <= arr
+                            && self.stateful_ocref_mask & (1 << i) != 0
+                        {
                             match self.channel_mode(i) {
                                 3 if cycles & 1 != 0 => self.ocref[i] = !self.ocref[i],
                                 1 => self.ocref[i] = true,
@@ -487,9 +493,12 @@ impl<I: TimInstance> Tim<I> {
                 }
                 for i in 0..self.id.capabilities().channels as usize {
                     let mode = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
-                    if self.active_ccr[i] == 0 && mode >> ((i % 2) * 8) & 3 == 0 {
+                    if (self.active_ccr[i] == 0
+                        || !above_arr && self.active_ccr[i] > self.active_arr)
+                        && mode >> ((i % 2) * 8) & 3 == 0
+                    {
                         self.set(reg::SR, self.get(reg::SR) | (1 << (i + 1)));
-                        if self.stateful_ocref_mask & (1 << i) != 0 {
+                        if self.active_ccr[i] == 0 && self.stateful_ocref_mask & (1 << i) != 0 {
                             self.compare_reference(i);
                         }
                     }
@@ -578,7 +587,9 @@ impl<I: TimInstance> Tim<I> {
                     let c = self.active_ccr[i];
                     let next = self.get(reg::CCR1 + 4 * i as u32);
                     self.active_ccr[i] = next;
-                    flags |= u32::from((c > cnt && c <= self.active_arr) || next == 0) << i;
+                    flags |= u32::from(
+                        (c > cnt && c <= self.active_arr) || next == 0 || next > self.get(reg::ARR),
+                    ) << i;
                 }
                 self.psc_phase = total % divisor;
                 self.set(reg::CNT, 0);
@@ -900,7 +911,7 @@ impl<I: TimInstance> Tim<I> {
                 || self.get(reg::CR1) & 8 != 0
                 || (0..self.id.capabilities().channels as usize).any(|i| {
                     dier & (1 << (i + 1)) != 0
-                        && future.active_ccr[i] == 0
+                        && (future.active_ccr[i] == 0 || future.active_ccr[i] > future.active_arr)
                         && future.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((i % 2) * 8)
                             & 3
                             == 0

@@ -402,6 +402,8 @@ fn apb2_timer_masks() {
             masks[RCR as usize / 4] = 0xffff;
             // RM0351 §§30.4.3, 32.6.3 place SMS[3] at bit 16.
             masks[SMCR as usize / 4] |= 1 << 16;
+            masks[SR as usize / 4] |= 1 << 8;
+            masks[BDTR as usize / 4] = 0x3ffffff;
         }
         if base == TIM15_BASE {
             masks[SMCR as usize / 4] = 0x100f7;

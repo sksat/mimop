@@ -38,6 +38,7 @@ fn mask(r: Node<'_, '_>) -> u32 {
 // §31.6.1 fixes the part and revision. F103.svd already gives USART_SR = 0xc0.
 fn exceptions(block: &str, name: &str, reset: u32, mask: u32) -> (u32, u32) {
     match (block, name) {
+        ("TIM1" | "TIM2" | "TIM3" | "TIM4", "ARR") => (0xffff, mask),
         ("RCC", "APB2ENR" | "APB2RSTR") => (reset, mask & 0x5e7d),
         ("RCC", "APB1ENR" | "APB1RSTR") => (reset, mask & 0x1ae64807),
         ("RCC", "AHBENR") => (reset, mask & 0x55),

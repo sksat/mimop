@@ -172,7 +172,7 @@ impl Stm32h743Bus {
         Ok(match Block::lookup(address) {
             Block::Usb(i) => Target::Usb(i, address & 65535),
             Block::Wwdg if offset < 12 => Target::Wwdg,
-            Block::Lptim(i) if offset < 36 => Target::Lptim(i),
+            Block::Lptim(i) if offset < 32 || (36..40).contains(&offset) => Target::Lptim(i),
             Block::Iwdg if offset < 20 => Target::Iwdg,
             Block::Crc => Target::Crc,
             Block::Tim(id) if offset <= 0x68 => Target::Tim(id),
@@ -301,12 +301,12 @@ fn peripheral_decode_sweep() {
         hashes,
         [
             11040956011032562894,
-            5835639137234697704,
+            279691408782799540,
             12326479890756095719,
             9166050843357416291,
             9822214828889278748,
             15560633511522575131,
-            1582638095386516285,
+            8870655563911581277,
             5475700978508926192
         ]
     );

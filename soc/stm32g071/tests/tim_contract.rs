@@ -206,9 +206,14 @@ fn instance_register_resets_and_supported_masks_follow_svd() {
                     u32::from_str_radix(c.text().unwrap().trim_start_matches("0x"), 16).unwrap()
                 })
                 .unwrap_or(0);
+            // RM0444 §§22–25 reset ARR to the counter width mask.
             assert_eq!(
                 bus.read32(&(), id.base() + off).unwrap(),
-                reset,
+                if off == 0x2c {
+                    if id == TimId::Two { u32::MAX } else { 65535 }
+                } else {
+                    reset
+                },
                 "{name} reset offset {off:#x}"
             );
             let mut svd_mask = 0u32;

@@ -1298,7 +1298,9 @@ impl Stm32g071Bus {
         if address.wrapping_sub(WWDG) < 12 {
             return Some(Target::Wwdg(address - WWDG));
         }
-        if matches!(address & !1023, 0x4000_7c00 | 0x4000_9400) && address & 1023 < 36 {
+        if matches!(address & !1023, 0x4000_7c00 | 0x4000_9400)
+            && (address & 1023 < 32 || (36..40).contains(&(address & 1023)))
+        {
             return Some(Target::Lptim(
                 usize::from(address >= 0x4000_9400),
                 address & 1023,

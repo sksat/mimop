@@ -70,10 +70,10 @@ impl Reference {
             ccmr1: 0,
             cnt: 0,
             psc: 0,
-            arr: 0,
+            arr: if id == TimId::Five { u32::MAX } else { 65535 },
             ccr: [0; 2],
             active_psc: 0,
-            active_arr: 0,
+            active_arr: if id == TimId::Five { u32::MAX } else { 65535 },
             active_ccr: [0; 2],
             rcr: 0,
             repetition: 0,
@@ -136,7 +136,10 @@ impl Reference {
         };
         let mut event = if at_arr { self.update(false) } else { false };
         for i in 0..2 {
-            if self.ccmr1 >> (i * 8) & 3 == 0 && self.cnt == self.active_ccr[i] {
+            if self.ccmr1 >> (i * 8) & 3 == 0
+                && (self.cnt == self.active_ccr[i]
+                    || at_arr && self.active_ccr[i] > self.active_arr)
+            {
                 self.sr |= 1 << (i + 1);
                 event |= self.dier & (1 << (i + 1)) != 0;
             }
