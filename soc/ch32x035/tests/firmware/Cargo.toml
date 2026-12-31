@@ -134,3 +134,7 @@ path = "timer_modes.rs"
 [[bin]]
 name = "dma_copy"
 path = "dma_copy.rs"
+
+[[bin]]
+name = "adc_scan"
+path = "adc_scan.rs"

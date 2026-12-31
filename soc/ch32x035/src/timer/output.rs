@@ -19,7 +19,7 @@ pub(super) struct Output {
 impl Timer {
     pub(super) fn output_valid(&self, general: bool) -> bool {
         self.bdtr <= 65535
-            && self.out.idle & !0x7f08 == 0
+            && self.out.idle & !0x7f38 == 0
             && self.out.pending.is_none_or(|bits| bits & !(BKE | BKP) == 0)
             && self.out.delay.iter().all(|&d| d <= 4032)
             && (!general || self.bdtr == 0 && self.out == Output::default())
@@ -51,7 +51,7 @@ impl Timer {
     pub(super) fn protected_write(&mut self, a: u32, v: u32) -> u32 {
         let lock = self.bdtr >> 8 & 3;
         match a {
-            4 if lock != 0 => self.out.idle,
+            4 if lock != 0 => self.out.idle & 0x7f00 | v & 0xff,
             24 | 28 if lock == 3 => {
                 let old = self.mode[((a - 24) / 4) as usize];
                 let mask = (if old & 3 == 0 { 0x78 } else { 0 })

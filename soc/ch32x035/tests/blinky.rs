@@ -363,3 +363,17 @@ fn dma_copy() {
         assert_eq!(s.peek(0x20003000 + 4 * i as u32, 4), Some(word));
     }
 }
+
+// CH32X035 RM §§10.2.2–4. DMA receives regular ranks only.
+#[test]
+fn adc_scan() {
+    let Some(mut s) = firmware("adc_scan") else {
+        return;
+    };
+    s.set_adc_mv(0, 1650).unwrap();
+    s.set_adc_mv(1, 3300).unwrap();
+    s.run_until(200000).unwrap();
+    assert_eq!(s.peek(0x20003000, 4), Some(0x08000fff));
+    assert_eq!(s.peek(0x20003004, 4), Some(0x08000fff));
+    assert_eq!(s.peek(0x20003008, 4), Some(1489));
+}

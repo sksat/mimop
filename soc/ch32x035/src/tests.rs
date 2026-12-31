@@ -630,8 +630,9 @@ fn battery_divider() {
             s.bus.access(a, 4, Some(v)).unwrap();
         }
         s.bus.schedule(&mut s.hart.pfic).unwrap();
-        assert_eq!(s.bus.due, 68);
-        s.bus.adc.event(68);
+        assert_eq!(s.bus.due, s.bus.cycles + 68);
+        s.bus.cycles = s.bus.due;
+        s.bus.peripheral_events().unwrap();
         assert_eq!(s.bus.access(0x4001244c, 4, None).unwrap(), expected);
     }
 }
@@ -1160,5 +1161,91 @@ fn memory_dma_arbitration() {
     for i in [1, 2, 0] {
         s.step_one().unwrap();
         assert_eq!(s.peek(elf::SRAM + 4 * i, 4), Some(0x10500073));
+    }
+}
+
+// CH32X035 RM §§10.2.2–5, 10.3.9–13. Injected ranks are right justified in ISQR.
+#[test]
+fn adc_preemption_and_watchdog() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.set_adc_mv(1, 3300).unwrap();
+    s.set_adc_mv(2, 1650).unwrap();
+    s.bus.access(0x40021018, 4, Some(512)).unwrap();
+    for (a, v) in [
+        (4, 0x800341),
+        (36, 3000),
+        (44, 1 << 20),
+        (52, 1 | 2 << 5),
+        (56, 1 << 20 | 2 << 15),
+        (20, 5),
+        (8, 0x5ef001),
+    ] {
+        s.bus.access(0x40012400 + a, 4, Some(v)).unwrap();
+    }
+    for _ in 0..30 {
+        s.step_one().unwrap();
+    }
+    s.bus.access(0x40012408, 4, Some(0x3ef001)).unwrap();
+    s.step_one().unwrap();
+    let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+    let mut seed = 231u32;
+    for _ in 0..50 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        for _ in 0..1 + seed % 20 {
+            s.step_one().unwrap();
+        }
+        r.run_until(s.now).unwrap();
+        assert_eq!(s, r);
+    }
+    for (a, v) in [(0, 31), (60, 65531), (64, 2048), (76, 2048)] {
+        assert_eq!(s.bus.access(0x40012400 + a, 4, None).unwrap(), v);
+    }
+    assert_ne!(s.hart.pfic.access(0x20, 4, None).unwrap() & 1 << 29, 0);
+}
+
+// CH32X035 RM §§10.2.3–4 and table 10-1.
+#[test]
+fn adc_discontinuous_timer_scan() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.set_adc_mv(1, 3300).unwrap();
+    s.bus.access(0x40021018, 4, Some(2560)).unwrap();
+    for (a, v) in [(4, 0x900), (44, 1 << 20), (52, 1 << 5), (8, 0x120001)] {
+        s.bus.access(0x40012400 + a, 4, Some(v)).unwrap();
+    }
+    for (a, v) in [(44, 99), (52, 5), (0, 1)] {
+        s.bus.access(0x40012c00 + a, 2, Some(v)).unwrap();
+    }
+    for expected in [0, 4095, 0, 4095] {
+        for _ in 0..100 {
+            s.step_one().unwrap();
+        }
+        assert_eq!(s.bus.access(0x4001244c, 4, None).unwrap(), expected);
+    }
+}
+
+// CH32X035 RM tables 10-1–2 and §10.2.4. EXTI sends events without interrupts.
+#[test]
+fn adc_exti_edges() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.set_adc_mv(1, 3300).unwrap();
+    for (a, v) in [
+        (0x40021018, 512),
+        (0x40010404, 0x8800),
+        (0x40010408, 0x8800),
+        (0x40012434, 1),
+        (0x40012438, 1 << 15),
+        (0x40012408, 0x1ce001),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    for (pin, offset) in [(11, 76), (15, 60)] {
+        s.drive_pad(PortId::A, pin, Drive::High).unwrap();
+        for _ in 0..70 {
+            s.step_one().unwrap();
+        }
+        assert_eq!(s.bus.access(0x40012400 + offset, 4, None).unwrap(), 4095);
     }
 }

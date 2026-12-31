@@ -54,6 +54,7 @@ pub struct Timer {
     flags: u32,
     enable: u32,
     requests: u8,
+    signals: u8,
 }
 
 impl Default for Timer {
@@ -85,6 +86,7 @@ impl Default for Timer {
             flags: 0,
             enable: 0,
             requests: 0,
+            signals: 0,
         }
     }
 }
@@ -101,6 +103,10 @@ impl Timer {
     }
     fn event(&mut self, flag: u32) {
         self.flags |= flag;
+        self.signals |= (flag & CC_FLAGS) as u8;
+        if flag == CC1IF && self.out.idle & 0x70 == 0x30 {
+            self.signals |= 1;
+        }
         let request = if self.out.idle & 8 != 0 {
             if flag == UIF {
                 UIF | CC_FLAGS
@@ -111,6 +117,9 @@ impl Timer {
             flag
         };
         self.requests |= (request & (self.enable >> 8)) as u8;
+    }
+    pub fn take_signals(&mut self) -> u8 {
+        std::mem::take(&mut self.signals)
     }
     pub fn requesting(&self) -> bool {
         self.requests != 0
@@ -125,6 +134,9 @@ impl Timer {
         if !software && self.remaining > 0 {
             self.remaining -= 1;
             return;
+        }
+        if self.out.idle & 0x70 == 0x20 {
+            self.signals |= 1;
         }
         self.auto_output();
         self.remaining = self.repeat as u8;
@@ -191,6 +203,9 @@ impl Timer {
             || self.slave & ECE == 0 && matches!(self.slave & 7, 0 | 4..=6) && !self.gated()
     }
     fn initialize(&mut self) {
+        if self.out.idle & 0x70 == 0 {
+            self.signals |= 1;
+        }
         self.phase = 0;
         self.update(true);
         if self.ctl & CMS != 0 {
@@ -480,7 +495,7 @@ impl Timer {
                 &mut self.mode[((a - 24) / 4) as usize]
             }
             32 if v & !channels == 0 => &mut self.ccer,
-            4 if !general && v & !0x7f08 == 0 => &mut self.out.idle,
+            4 if !general && v & !0x7f38 == 0 && v & 0x30 != 0x10 => &mut self.out.idle,
             68 if !general && v <= 65535 => &mut self.bdtr,
             SWEVGR if v == TIF => {
                 self.event(TIF);

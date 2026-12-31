@@ -691,7 +691,7 @@ CPU cycle when the divider changes.
 | USART1–4 | 🟡 | Synchronous mode, 0.5 and 1.5 stop bits |
 | SPI1 | 🟡 | Slave mode, hardware NSS |
 | I2C1 | 🟡 | Slave mode, 10-bit addresses |
-| ADC1 | 🟡 | Sequences, continuous and injected conversions, hardware triggers, analog watchdog |
+| ADC1 | 🟡 | Extra watchdog scan and reset outputs, timer enable and OCREF trigger outputs |
 | DMA1 | 🟡 | Peripheral address increments outside memory copies, timer requests targeting other peripherals |
 | Watchdogs (IWDG, WWDG) | ✅ | |
 | Flash writing | 🟡 | Only pages of 256 bytes. No option bytes or write protection |
@@ -707,6 +707,12 @@ a divided ETR are unsupported. TIM1 and TIM2 drive complementary PWM with
 dead time, BKIN, automatic recovery and register locks. The transition to
 the idle level on break is immediate. Update, compare, capture and trigger
 events can request DMA transfers to or from registers of the requesting timer. TIM3 has no PD2 pad for the ETR route in the RM.
+
+ADC1 scans up to 16 regular and four injected ranks. It supports continuous,
+discontinuous and automatic injected conversions, timer and EXTI triggers,
+signed offsets, the analog watchdog and regular DMA. VREFINT uses the typical
+1.2 V value. The register encoding for DISCNUM takes precedence over the
+conflicting examples in RM §10.2.4.
 
 DMA1 supports memory copies from flash or SRAM to SRAM. Source and destination
 widths are independent (8, 16 or 32 bits). Higher priority wins, then the lower

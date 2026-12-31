@@ -13,6 +13,8 @@ const GPIO_LINES: u32 = 0xffffff;
 pub(super) struct Exti {
     pub(super) sources: [u32; 2],
     enabled: u32,
+    events: u32,
+    pub(super) pulses: u32,
     rising: u32,
     falling: u32,
     software: u32,
@@ -21,7 +23,8 @@ pub(super) struct Exti {
 
 impl Exti {
     pub(super) fn valid(&self) -> bool {
-        (self.enabled | self.rising | self.falling | self.software | self.pending) & !GPIO_LINES
+        (self.events | self.enabled | self.rising | self.falling | self.software | self.pending)
+            & !GPIO_LINES
             == 0
             && self.sources[1] <= 0xffff
             && self.sources.iter().all(|v| v & (v >> 1) & 0x55555555 == 0)
@@ -30,7 +33,9 @@ impl Exti {
     pub(super) fn edge(&mut self, bank: usize, pin: usize, high: bool) {
         if (self.sources[pin / 16] >> (2 * (pin % 16))) & 3 == bank as u32 {
             // Figure 7-1: INTFR sits in front of the INTENR gate.
-            self.pending |= (1 << pin) & if high { self.rising } else { self.falling };
+            let edge = (1 << pin) & if high { self.rising } else { self.falling };
+            self.pending |= edge;
+            self.pulses |= edge & self.events;
         }
     }
 
@@ -47,10 +52,11 @@ impl Exti {
         }
         let reg = match a {
             INTENR => &mut self.enabled,
-            EVENR if v == 0 => return Ok(0),
+            EVENR if v & !0x8800 == 0 => &mut self.events,
             RTENR => &mut self.rising,
             FTENR => &mut self.falling,
             SWIEVR => {
+                self.pulses |= v & !self.software & self.events;
                 self.pending |= v;
                 &mut self.software
             }
@@ -70,6 +76,7 @@ impl Exti {
 
 impl Fabric {
     pub(crate) fn external_change(&mut self, p: &mut Pfic) {
+        self.adc_triggers();
         self.due = self.deadline();
         self.timer_lines(p);
         self.exti.lines(p)

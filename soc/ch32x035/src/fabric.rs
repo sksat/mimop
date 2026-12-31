@@ -167,7 +167,7 @@ impl Fabric {
 
     pub(crate) fn peripheral_events(&mut self) -> Result<(), String> {
         if self.apb2 & ADC != 0 {
-            self.adc.event(self.cycles);
+            self.adc_event();
         }
         self.buses.events(
             self.cycles,
@@ -180,6 +180,7 @@ impl Fabric {
     pub fn schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
         p.line(45, self.usb_irq());
         p.line(16, self.watch_irq());
+        self.adc_triggers();
         self.dma_schedule(p)?;
         p.line(29, self.apb2 & ADC != 0 && self.adc.irq());
         self.bus_lines(p);

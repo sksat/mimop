@@ -5,15 +5,32 @@ const START: u32 = 1 << 22;
 const DIVIDERS: [u32; 16] = [
     0, 1, 257, 19, 20, 53, 38, 55, 56, 73, 74, 91, 92, 109, 110, 127,
 ];
+const JSTART: u32 = 1 << 21;
+const SCAN: u32 = 1 << 8;
+const AUTO: u32 = 1 << 10;
+const DISC: u32 = 1 << 11;
+const JDISC: u32 = 1 << 12;
+const EOC: u32 = 2;
+const JEOC: u32 = 4;
+const CONT: u32 = 2;
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Adc {
     status: u32,
     ctl: u32,
     config: u32,
     sample: [u32; 2],
-    channel: u32,
+    regular: [u32; 3],
+    injected: u32,
+    offset: [u32; 4],
+    high: u32,
+    low: u32,
     clock: u32,
     result: u32,
+    data: [u32; 4],
+    rank: [usize; 2],
+    group: usize,
+    resume: bool,
+    dma: bool,
     pub(super) pending: Option<(u64, u32)>,
 }
 impl Default for Adc {
@@ -23,9 +40,18 @@ impl Default for Adc {
             ctl: 0,
             config: 0,
             sample: [0; 2],
-            channel: 0,
+            regular: [0; 3],
+            injected: 0,
+            offset: [0; 4],
+            high: 4095,
+            low: 0,
             clock: 3,
             result: 0,
+            data: [0; 4],
+            rank: [0; 2],
+            group: 0,
+            resume: false,
+            dma: false,
             pending: None,
         }
     }
@@ -35,26 +61,198 @@ impl Adc {
         self.pending.map_or(u64::MAX, |p| p.0)
     }
     pub(super) fn request(&self) -> bool {
-        self.config & 256 != 0 && self.status & 2 != 0
+        self.config & 256 != 0 && self.dma
     }
     pub(super) fn read_data(&mut self) -> u32 {
-        self.status &= !2;
+        self.status &= !EOC;
+        self.dma = false;
         self.result
     }
     pub(super) fn irq(&self) -> bool {
-        self.status & 2 != 0 && self.ctl & 32 != 0
+        self.status & EOC != 0 && self.ctl & 32 != 0
+            || self.status & 1 != 0 && self.ctl & 64 != 0
+            || self.status & JEOC != 0 && self.ctl & 128 != 0
     }
-    pub(crate) fn event(&mut self, now: u64) {
-        if let Some((due, value)) = self.pending
-            && due <= now
-        {
-            self.result = value;
-            self.pending = None;
-            self.status |= 2;
+    fn divider(&self) -> u64 {
+        // The reset encoding is absent from the RM divider table.
+        if self.clock & 511 == 3 {
+            4
+        } else {
+            1 + DIVIDERS
+                .iter()
+                .position(|&v| v == self.clock & 511)
+                .unwrap() as u64
         }
+    }
+    fn length(&self, g: usize) -> usize {
+        if self.ctl & (SCAN | DISC | JDISC) == 0 {
+            1
+        } else if g == 0 {
+            1 + (self.regular[2] >> 20) as usize
+        } else {
+            1 + (self.injected >> 20) as usize
+        }
+    }
+    fn channel(&self) -> usize {
+        let i = self.rank[self.group];
+        if self.group == 0 {
+            ((self.regular[i / 6] >> (5 * (i % 6))) & 31) as usize
+        } else {
+            ((self.injected >> (5 * (i + 3 - (self.injected >> 20) as usize))) & 31) as usize
+        }
+    }
+    fn valid_sequence(v: u32, n: usize) -> bool {
+        (0..n).all(|i| matches!(v >> (5 * i) & 31, 0..=13 | 15))
+    }
+    pub(super) fn valid(&self) -> bool {
+        self.group < 2
+            && self.regular[2] < 1 << 24
+            && self.injected < 1 << 22
+            && self
+                .regular
+                .iter()
+                .enumerate()
+                .all(|(i, &v)| Self::valid_sequence(v, if i == 2 { 4 } else { 6 }))
+            && Self::valid_sequence(self.injected, 4)
+            && (0..2).all(|i| self.rank[i] < self.length(i))
+            && (self.clock & 511 == 3 || DIVIDERS.contains(&(self.clock & 511)))
+            && self.status & !31 == 0
+            && self.ctl & !0xc0ffef == 0
+            && self.config & !0x1ef903 == 0
+            && self.clock & !0x101ff == 0
+            && self.high <= 4095
+            && self.low <= 4095
+            && self.offset.iter().all(|&v| v <= 4095)
+            && self.data.iter().all(|&v| v <= 65535)
+            && self
+                .pending
+                .is_none_or(|(_, v)| v <= 4095 && self.config & 1 != 0)
+            && self.result <= 65535
     }
 }
 impl Fabric {
+    pub(super) fn adc_triggers(&mut self) {
+        let [t1, t2, t3] = self.tim.each_mut().map(Timer::take_signals);
+        let ext = std::mem::take(&mut self.exti.pulses);
+        let cfg = self.adc.config;
+        if self.apb2 & ADC == 0 || cfg & 1 == 0 {
+            return;
+        }
+        // RM tables 10-1 and 10-2 use different sources for each group.
+        let regular = [
+            t1 & 1,
+            t1 & 2,
+            t1 & 4,
+            t2 & 1,
+            t2 & 2,
+            t3 & 2,
+            (ext >> 11 & 1) as u8,
+            0,
+        ];
+        let injected = [
+            t1 & 8,
+            t1 & 16,
+            t2 & 8,
+            t2 & 16,
+            t2 & 4,
+            t3 & 4,
+            (ext >> 15 & 1) as u8,
+            0,
+        ];
+        if cfg & 0x100000 != 0 && regular[(cfg >> 17 & 7) as usize] != 0 {
+            self.adc_trigger(0);
+        }
+        if cfg & 0x8000 != 0 && injected[(cfg >> 12 & 7) as usize] != 0 {
+            self.adc_trigger(1);
+        }
+    }
+    fn adc_begin(&mut self, g: usize, switch: bool) {
+        let a = &mut self.adc;
+        a.group = g;
+        let c = a.channel();
+        let sample = (a.sample[c / 10] >> (3 * (c % 10))) & 7;
+        let div = a.divider();
+        let extra = if switch {
+            match div {
+                2 => 2,
+                4..=8 => 1,
+                _ => 0,
+            }
+        } else {
+            0
+        };
+        let mut mv = if c == 15 {
+            1200
+        } else {
+            self.analog[c].unwrap_or(0)
+        };
+        if self.g8u6 && c == 10 {
+            mv = if self.pads[1][9].high { mv / 2 } else { 0 };
+        }
+        a.pending = Some((
+            self.cycles + (17 + u64::from(sample) + extra) * div,
+            (mv.min(3300) * 4095 + 1650) / 3300,
+        ));
+        a.status |= 16 >> g;
+    }
+    fn adc_trigger(&mut self, g: usize) {
+        let a = &mut self.adc;
+        if a.pending.is_some() {
+            if a.group == g {
+                return;
+            }
+            a.resume = true;
+            if g == 0 {
+                return;
+            }
+        }
+        self.adc_begin(g, false);
+    }
+    pub(super) fn adc_event(&mut self) {
+        let a = &mut self.adc;
+        if a.due() > self.cycles {
+            return;
+        }
+        let (_, value) = a.pending.take().unwrap();
+        let g = a.group;
+        if a.ctl & (0x800000 >> g) != 0
+            && (a.ctl & 512 == 0 || a.channel() == (a.ctl & 15) as usize)
+            && !(a.low..=a.high).contains(&value)
+        {
+            a.status |= 1;
+            a.clock |= 1 << 16;
+        }
+        if g == 0 {
+            a.result = if a.config & 2048 != 0 {
+                value << 4
+            } else {
+                value
+            };
+            a.dma = a.config & 256 != 0;
+        } else {
+            let i = a.rank[1];
+            a.data[i] = value.wrapping_sub(a.offset[i]) & 65535;
+        }
+        a.rank[g] += 1;
+        let last = a.rank[g] == a.length(g);
+        let disc = a.ctl & (DISC << g) != 0;
+        if last {
+            a.rank[g] = 0;
+            a.status |= if g == 1 { JEOC | EOC } else { EOC };
+        } else if !disc || !a.rank[g].is_multiple_of(1 + ((a.ctl >> 13) & 7) as usize) {
+            self.adc_begin(g, false);
+            return;
+        }
+        if g == 0 && a.ctl & AUTO != 0 {
+            a.resume = a.config & CONT != 0;
+            self.adc_begin(1, true);
+        } else if g == 1 && a.resume {
+            a.resume = false;
+            self.adc_begin(0, true);
+        } else if a.config & CONT != 0 && (g == 0 || a.ctl & AUTO == 0) {
+            self.adc_begin(g, false);
+        }
+    }
     pub(super) fn adc_access(&mut self, a: u32, w: Option<u32>) -> Result<u32, String> {
         let v = w.unwrap_or_default();
         let adc = &mut self.adc;
@@ -62,67 +260,98 @@ impl Fabric {
             0 => {
                 if w.is_some() {
                     adc.status &= v;
+                    if v & EOC == 0 {
+                        adc.dma = false;
+                    }
                 }
                 return Ok(adc.status);
             }
-            4 if v & !32 == 0 => &mut adc.ctl,
-            8 if v & !(0x1e0901 | START) == 0 => {
-                if v & START != 0 {
-                    if v & 0x1e0001 != 0x1e0001 || adc.pending.is_some() {
-                        return Err(format!("ADC1 software trigger {v:#x}"));
-                    }
-                    let c = adc.channel as usize;
-                    let sample = adc.sample[c / 10] >> (3 * (c % 10)) & 7;
-                    // The reset encoding is absent from the RM divider table.
-                    let div = if adc.clock == 3 {
-                        4
-                    } else {
-                        DIVIDERS
-                            .iter()
-                            .position(|&x| x == adc.clock)
-                            .ok_or("ADC1 divider")? as u64
-                            + 1
-                    };
-                    let mut mv = self.analog[c].unwrap_or(0);
-                    if self.g8u6 && c == 10 {
-                        mv = if self.pads[1][9].high { mv / 2 } else { 0 };
-                    }
-                    let result = (mv.min(3300) * 4095 + 1650) / 3300;
-                    adc.pending = Some((
-                        self.cycles + (17 + u64::from(sample)) * div,
-                        if v & 2048 != 0 { result << 4 } else { result },
-                    ));
-                    adc.status |= 16;
-                }
+            4 if v & !0xc0ffef == 0 && (v & (AUTO | DISC | JDISC)).count_ones() <= 1 => {
                 if w.is_some() {
-                    adc.config = v & !START;
+                    if v & AUTO != 0 && adc.config & 0x8000 != 0
+                        || v & (DISC | JDISC) != 0 && adc.config & CONT != 0
+                    {
+                        return Err("ADC1 incompatible group modes".into());
+                    }
+                    if adc.pending.is_some() && (v ^ adc.ctl) & (SCAN | DISC | JDISC | AUTO) != 0 {
+                        return Err("ADC1 active mode change".into());
+                    }
+                    if (v ^ adc.ctl) & (SCAN | DISC | JDISC) != 0 {
+                        adc.rank = [0; 2];
+                    }
                 }
-                return Ok(adc.config);
+                &mut adc.ctl
             }
-            12 if v <= 4095 => &mut adc.sample[1],
+            8 if v & !(0x1ef903 | START | JSTART) == 0 => {
+                if w.is_none() {
+                    return Ok(adc.config);
+                }
+                if v & START != 0 && v & 0x1e0001 != 0x1e0001
+                    || v & JSTART != 0 && v & 0xf001 != 0xf001
+                    || v & 0x8000 != 0 && adc.ctl & AUTO != 0
+                    || v & CONT != 0 && adc.ctl & (DISC | JDISC) != 0
+                {
+                    return Err(format!("ADC1 trigger configuration {v:#x}"));
+                }
+                let start = v & START != 0 || v & 1 != 0 && v == adc.config;
+                adc.config = v & !(START | JSTART);
+                if v & 1 == 0 {
+                    adc.pending = None;
+                    adc.resume = false;
+                    adc.rank = [0; 2];
+                }
+                if start {
+                    self.adc_trigger(0)
+                }
+                if v & JSTART != 0 {
+                    self.adc_trigger(1)
+                }
+                return Ok(self.adc.config);
+            }
+            12 if v < 1 << 24 => &mut adc.sample[1],
             16 if v < 1 << 30 => &mut adc.sample[0],
-            44 | 48 if v == 0 => return Ok(0),
-            52 if v < 14 => &mut adc.channel,
-            76 if w.is_none() => {
-                return Ok(adc.read_data());
+            20 | 24 | 28 | 32 if v <= 4095 => &mut adc.offset[((a - 20) / 4) as usize],
+            36 if v <= 4095 => &mut adc.high,
+            40 if v <= 4095 => &mut adc.low,
+            44 | 48 | 52 | 56
+                if v < (1
+                    << match a {
+                        44 => 24,
+                        56 => 22,
+                        _ => 30,
+                    })
+                    && Adc::valid_sequence(v, if a == 44 || a == 56 { 4 } else { 6 }) =>
+            {
+                let g = usize::from(a == 56);
+                let slot = if g == 1 {
+                    &mut adc.injected
+                } else {
+                    &mut adc.regular[((52 - a) / 4) as usize]
+                };
+                if w.is_none() {
+                    return Ok(*slot);
+                }
+                *slot = v;
+                adc.rank[g] = 0;
+                if adc.pending.is_some() {
+                    adc.resume = false;
+                    self.adc_begin(g, false);
+                }
+                return Ok(v);
             }
-            80 if v == 3 || DIVIDERS.contains(&v) => &mut adc.clock,
+            60 | 64 | 68 | 72 if w.is_none() => return Ok(adc.data[((a - 60) / 4) as usize]),
+            76 if w.is_none() => return Ok(adc.read_data()),
+            80 if v & !0x101ff == 0 && (v & 511 == 3 || DIVIDERS.contains(&(v & 511))) => {
+                if w.is_some() {
+                    adc.clock = v & 511 | adc.clock & v & 0x10000;
+                }
+                return Ok(adc.clock);
+            }
             _ => return Err(format!("unsupported ADC1 +{a:#x} {w:x?}")),
         };
         if w.is_some() {
             *reg = v;
         }
         Ok(*reg)
-    }
-}
-
-impl Adc {
-    pub(super) fn valid(&self) -> bool {
-        self.channel < 14
-            && (self.clock == 3 || DIVIDERS.contains(&self.clock))
-            && self.status & !18 == 0
-            && self.ctl & !32 == 0
-            && self.config & !0x1e0901 == 0
-            && self.result <= 65535
     }
 }
