@@ -660,15 +660,15 @@ impl I2c {
     /// periods: 8 data bits + ACK). Uses the SCL HCNT/LCNT counts for the
     /// configured speed. Returns `None` when the counts are unconfigured (0).
     pub fn byte_cycles(&self) -> Option<u32> {
-        let (hcnt, lcnt) = match self.speed() {
+        let (hcnt, lcnt) = self.scl_counts();
+        let period = hcnt + lcnt;
+        (period != 0).then_some(period * 9)
+    }
+    fn scl_counts(&self) -> (u32, u32) {
+        match self.speed() {
             1 => (self.ss_scl_hcnt, self.ss_scl_lcnt),
             _ => (self.fs_scl_hcnt, self.fs_scl_lcnt),
-        };
-        let scl_period = hcnt + lcnt;
-        if scl_period == 0 {
-            return None;
         }
-        Some(scl_period * 9)
     }
 
     /// Total transfer time, in functional-clock cycles, for all currently

@@ -159,7 +159,39 @@ impl Network {
             host.masters = std::mem::take(&mut controller.masters);
             controller.bus.release();
         }
-        for (i, c) in chips.iter_mut().enumerate() {
+        self.start_masters(now, joined, &mut chips);
+        let mut released = false;
+        for i in 0..2 {
+            let [a, b] = &mut self.lines;
+            let (line, other) = if i == 0 { (a, b) } else { (b, a) };
+            if line.bus.owner().is_none() {
+                continue;
+            }
+            let connected = if joined { 3 } else { 1 << i };
+            if !joined && line.masters[1 - i].is_some() {
+                self.unsupported = Some("I2C disconnected during arbitration".into());
+                return;
+            }
+            if let Err(e) = line.run(
+                now,
+                mask,
+                connected,
+                &mut chips,
+                &mut other.bus,
+                &mut self.results,
+            ) {
+                self.unsupported = Some(e.into());
+                return;
+            }
+            released |= line.bus.owner().is_none();
+        }
+        if released {
+            self.start_masters(now, joined, &mut chips);
+        }
+    }
+    fn start_masters(&mut self, now: u64, joined: bool, chips: &mut [&mut I2c; 2]) {
+        for i in 0..2 {
+            let c = &chips[i];
             if !c.is_enabled() || !c.is_master() {
                 continue;
             }
@@ -193,35 +225,24 @@ impl Network {
                 reading: matches!(c.peek_cmd(), Some(Cmd::Read(_))),
                 ..Default::default()
             });
-            c.activity = true;
-        }
-        for i in 0..2 {
-            let [a, b] = &mut self.lines;
-            let (line, other) = if i == 0 { (a, b) } else { (b, a) };
-            if line.bus.owner().is_none() {
-                continue;
+            if line.external.is_none() && line.masters.iter().all(Option::is_some) {
+                // Wired SCL stays low until both release it, then falls at the first low drive.
+                let (h0, l0) = chips[0].scl_counts();
+                let (h1, l1) = chips[1].scl_counts();
+                line.set_period(h0.min(h1) + l0.max(l1));
+                line.bus.schedule(now, Start);
             }
-            let connected = if joined { 3 } else { 1 << i };
-            if !joined && line.masters[1 - i].is_some() {
-                self.unsupported = Some("I2C disconnected during arbitration".into());
-                return;
-            }
-            if let Err(e) = line.run(
-                now,
-                mask,
-                connected,
-                &mut chips,
-                &mut other.bus,
-                &mut self.results,
-            ) {
-                self.unsupported = Some(e.into());
-                return;
-            }
+            chips[i].activity = true;
         }
     }
 }
 
 impl Line {
+    fn set_period(&mut self, period: u32) {
+        let owner = self.bus.owner().unwrap();
+        self.bus.release();
+        self.bus.claim(owner, period, 1).unwrap();
+    }
     fn run(
         &mut self,
         now: u64,
@@ -257,10 +278,12 @@ impl Line {
         }
         while let Some(at) = self.bus.next_event().filter(|at| *at <= now) {
             let event = self.bus.take_due(at).unwrap();
+            let mut lost = false;
             // The first differing bit decides the byte. Equal drivers continue together.
             for (m, c) in self.masters.iter_mut().zip(chips.iter_mut()) {
                 if m.as_ref().is_some_and(|d| d.next != Some(event)) {
                     c.tx_fifo.pop_front();
+                    lost = true;
                     c.abort_fifo(ARB_LOST);
                     c.activity = false;
                     *m = None;
@@ -269,6 +292,14 @@ impl Line {
             if self.host_event.is_some_and(|e| e != event) {
                 results.push_back(self.external.take().unwrap().output);
                 self.host_event = None;
+                lost = true;
+            }
+            if lost
+                && self.external.is_none()
+                && let Some(winner) = self.masters.iter().position(Option::is_some)
+                && let Some(period) = chips[winner].byte_cycles()
+            {
+                self.set_period(period / 9);
             }
             let reply = self.deliver(event, mask, connected, chips, other);
             for (m, c) in self.masters.iter_mut().zip(chips.iter_mut()) {

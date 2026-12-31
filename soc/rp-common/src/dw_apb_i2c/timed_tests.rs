@@ -428,3 +428,40 @@ fn custom_target_delays_data_once() {
     n.sync(120, 0, &mut a, &mut b);
     assert_eq!(n.result().unwrap().bytes, [42]);
 }
+
+// RP2040 §§4.3.8–9 and RP2350 §§12.2.8–9.
+#[test]
+fn synchronized_clock_then_winners_clock() {
+    let (mut n, mut a, _) = pair(CON_RESET, 87, 85);
+    let mut b = I2c::new();
+    n.port(1)
+        .attach(mimop::components::i2c_target::I2cComponent::register_file(
+            85,
+        ));
+    b.write(IC_FS_SCL_HCNT, 4);
+    b.write(IC_FS_SCL_LCNT, 10);
+    b.write(IC_ENABLE, 1);
+    for c in [&mut a, &mut b] {
+        c.write(IC_DATA_CMD, CMD_STOP | 42);
+    }
+    n.sync(0, 240, &mut a, &mut b);
+    assert_eq!(n.due(), 17);
+    n.sync(170, 240, &mut a, &mut b);
+    assert_eq!(a.tx_abrt_source, ARB_LOST);
+    assert_eq!(n.due(), 170 + 9 * 14);
+    n.sync(310, 240, &mut a, &mut b);
+    assert_eq!(b.read_clear(IC_CLR_STOP_DET), 1);
+}
+
+#[test]
+fn late_master_waits_for_stop() {
+    let (mut n, mut a, mut b) = pair(CON_RESET, 85, 85);
+    n.input(0, 100, request(vec![1], 0)).unwrap();
+    a.write(IC_DATA_CMD, CMD_STOP | 2);
+    n.sync(5, 240, &mut a, &mut b);
+    n.sync(20, 240, &mut a, &mut b);
+    assert_eq!(n.due(), 39);
+    n.sync(400, 240, &mut a, &mut b);
+    assert_eq!(b.read_data_cmd(), 1);
+    assert_eq!(b.read_data_cmd(), 2);
+}
