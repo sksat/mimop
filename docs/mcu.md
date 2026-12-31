@@ -62,26 +62,38 @@ the Hazard3 cores. On the RP2350 they see the Secure registers only.
 | Both Arm cores | ✅ | ✅ |
 | Hazard3 (RISC-V) cores | · | 🟡 |
 | Double-precision coprocessor | · | 🟡 |
-| Real boot ROM | ✅ | ✅ |
+| Real boot ROM | ✅ | 🟡 |
 | USB boot (BOOTSEL) | ❌ | ❌ |
 | `SLEEPONEXIT`, `SEVONPEND` | ❌ | ✅ |
 
-An ELF starts at its vector table with flash already set up, without running the boot
+An Arm ELF starts at its vector table with flash already set up, without running the boot
 ROM. The ROM functions available in this mode are:
 
 - **RP2040**: lookup, flash, memory and bit operations. USB BOOTSEL and soft-float
   routines halt.
-- **RP2350**: lookup, flash operations, `bootrom_state_reset` and
+- **RP2350 Arm**: lookup, flash operations, `bootrom_state_reset` and
   `get_sys_info(CHIP_INFO)`, which reports a device ID of zero.
 
-For everything else, run the [real boot ROM](debugging.md#boot-roms).
-
-A RISC-V ELF runs on one Hazard3 core. It supports WFI and POWMAN interrupts.
-Other interrupts, the machine timer, ROM calls and core 1 execution halt it.
+The [real boot ROM](debugging.md#boot-roms) runs on Arm.
 
 On the RP2040, `SLEEPONEXIT` and `SEVONPEND` have no effect, `AIRCR.SYSRESETREQ` resets
 only the core that requests it, and a bus error on an address without a peripheral halts
 instead of raising HardFault.
+
+### RP2350 RISC-V
+
+A RISC-V ELF starts on core 0. Firmware can launch core 1 through the SIO FIFO.
+
+| Feature | Mark | Missing |
+|---|:-:|---|
+| Hazard3 instructions and machine traps | 🟡 | Debug triggers and hardware debug mode |
+| Peripheral interrupts and Xh3irq nesting | 🟡 | Non-secure SIO interrupt sources |
+| Machine timer and software interrupts | 🟡 | Debug halt input |
+| FIFO, doorbells and spinlocks | 🟡 | Non-secure SIO |
+| WFI, h3.block and h3.unblock | 🟡 | External power handshakes |
+| Core launch and reset | 🟡 | Switching architecture at reboot |
+| ROM calls | 🟡 | Services beyond lookup, state reset, cache flush and chip info. Revision and partition data are placeholders. |
+| Real ROM execution | ❌ | RISC-V boot path |
 
 ### GPIO
 
@@ -200,7 +212,7 @@ denied read or write is a DMA bus error.
 | RP2040 SLEEP clock gates | ✅ | |
 | RP2040 DORMANT and RTC wake | 🟡 | RTC wake needs an external clock configured in Rust |
 | RP2350 SLEEP clock gates | ❌ | `SLEEPDEEP` uses ordinary sleep |
-| RP2350 DORMANT on Arm and Hazard3 | 🟡 | Debugger wake and Hazard3 GPIO interrupt handlers |
+| RP2350 DORMANT on Arm and Hazard3 | 🟡 | Debugger wake |
 | RP2350 AON timer and alarm | 🟡 | External low-power clock replacement and oscillator drift |
 | RP2350 POWMAN P0 and P1 | 🟡 | External power sequencing, analog regulation and Hazard3 ROM boot |
 

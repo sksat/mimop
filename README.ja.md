@@ -72,7 +72,7 @@ Hello from mimop!
 
 | | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411 / F446 | STM32 L476 | STM32 H743 / H753 | CH32X035 | nRF52840 |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 🟡 | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 | QingKe V4C | Cortex-M4F |
+| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 [🟡](docs/mcu.md#rp2350-risc-v) | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 | QingKe V4C | Cortex-M4F |
 | Instruction set | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | ✅ |
 | DSP instructions | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
 | FPU | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
@@ -124,7 +124,7 @@ MCU ごとの制限の詳細は [MCU support](docs/mcu.md) を参照してくだ
 | Errata | Revision | |
 |---|---|:-:|
 | RP2040-E1: watchdog のカウンタが 1 tick に 2 減る | B0, B1, B2 | ✅ |
-| RP2350-E2: SIO spinlock への書き込みが +0x80 のレジスタにも届く | A2, A3, A4 | ✅ |
+| RP2350-E2: SIO の上位レジスタに書き込むと対応するスピンロックも解放される | A2, A3, A4 | ✅ |
 | RP2350-E5: DMA channel を abort しても `CHAIN_TO` が発火することがある | A2, A3, A4 | 🟡 |
 | RP2350-E6: Hazard3 の PMP の R、W、X bit の並びが逆になっている | A2, A3, A4 | 🟡 |
 | RP2350-E8: 長さ 0 の転送で `CHAIN_TO` が発火しないことがある | A2, A3, A4 | ✅ |

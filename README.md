@@ -82,7 +82,7 @@ For pinouts, LEDs, buttons and serial ports, see
 
 | | ATmega328P | RP2040 | RP2350 | STM32 G071 | STM32 F103 | STM32 F411 / F446 | STM32 L476 | STM32 H743 / H753 | CH32X035 | nRF52840 |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 🟡 | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 | QingKe V4C | Cortex-M4F |
+| CPU | AVR | 2× Cortex-M0+ | 2× Cortex-M33<br>2× Hazard3 [🟡](docs/mcu.md#rp2350-risc-v) | Cortex-M0+ | Cortex-M3 | Cortex-M4F | Cortex-M4F | Cortex-M7 | QingKe V4C | Cortex-M4F |
 | Instruction set | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | ✅ |
 | DSP instructions | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
 | FPU | · | · | ✅ | · | · | ✅ | ✅ | ✅ | · | ✅ |
@@ -136,7 +136,7 @@ These errata are reproduced on the revisions that have them:
 | Errata | Revisions | |
 |---|---|:-:|
 | RP2040-E1: The watchdog counts down twice per tick | B0, B1, B2 | ✅ |
-| RP2350-E2: SIO spinlock writes also reach the registers at +0x80 | A2, A3, A4 | ✅ |
+| RP2350-E2: Writes to upper SIO registers also release the corresponding spinlock | A2, A3, A4 | ✅ |
 | RP2350-E5: Aborting a DMA channel can still trigger its `CHAIN_TO` | A2, A3, A4 | 🟡 |
 | RP2350-E6: The R, W and X bits of the Hazard3 PMP are in reverse order | A2, A3, A4 | 🟡 |
 | RP2350-E8: `CHAIN_TO` may not fire for transfers of length zero | A2, A3, A4 | ✅ |
