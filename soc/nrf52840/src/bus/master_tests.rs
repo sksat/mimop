@@ -669,3 +669,24 @@ fn scl_low_preserves_elapsed_clocks() {
     finish(&mut b);
     assert_eq!(b.read32(&(), M + 0x104).unwrap(), 1);
 }
+
+// nRF52840 PS, Peripheral interface — Shared resources and SPIM — Pin configuration.
+#[test]
+fn spis_csn_does_not_enable_hardware_csn_on_spim0() {
+    let mut b = Bus::default();
+    program(
+        &mut b,
+        &[
+            (0x514, 5),
+            (0x500, 2),
+            (0x500, 0),
+            (0x500, 7),
+            (0x544, RAM),
+            (0x548, 1),
+            (16, 1),
+        ],
+    );
+    assert_eq!(b.next_event(), Some(Tick(2048)));
+    finish(&mut b);
+    assert_eq!(b.now, 2048);
+}

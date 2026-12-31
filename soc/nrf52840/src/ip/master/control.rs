@@ -10,6 +10,7 @@ enum Phase {
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Control {
+    csn: u32,
     dcx: u32,
     commands: u32,
     polarity: u32,
@@ -21,6 +22,7 @@ pub(super) struct Control {
 impl Default for Control {
     fn default() -> Self {
         Self {
+            csn: !0,
             dcx: !0,
             commands: 0,
             polarity: 0,
@@ -31,6 +33,17 @@ impl Default for Control {
         }
     }
 }
+impl Control {
+    pub(super) fn valid(&self) -> bool {
+        [self.csn, self.dcx]
+            .into_iter()
+            .all(|p| p < 48 || p >> 31 != 0)
+            && self.commands < 16
+            && self.duration < 256
+            && self.polarity < 2
+            && self.sample_delay < 8
+    }
+}
 impl Master {
     pub fn control_lines(&self) -> (u64, u64) {
         let mut mask = 0;
@@ -38,10 +51,10 @@ impl Master {
         let ctl = &self.control;
         if self.mode == 7 {
             let selected = matches!(ctl.phase, Phase::Clocking | Phase::Hold);
-            if self.csn < 48 {
-                mask |= 1 << self.csn;
+            if self.control.csn < 48 {
+                mask |= 1 << self.control.csn;
                 if selected == (ctl.polarity == 1) {
-                    levels |= 1 << self.csn
+                    levels |= 1 << self.control.csn
                 }
             }
             if ctl.dcx < 48 {
@@ -61,6 +74,7 @@ impl Master {
         let v = w.unwrap_or(0);
         let ctl = &mut self.control;
         match o {
+            0x514 => psel(&mut ctl.csn, w, self.mode != 0),
             // IFTIMING.RXDELAY changes the sampling point within a stable bit.
             0x560 if v < 8 => reg(&mut ctl.sample_delay, w),
             0x564 if v < 256 => reg(&mut ctl.duration, w),
@@ -71,12 +85,12 @@ impl Master {
         }
     }
     pub(super) fn clock_spi(&mut self, c: &Context) -> Option<()> {
-        if self.csn < 48 && c.now < self.control.earliest {
+        if self.control.csn < 48 && c.now < self.control.earliest {
             self.control.phase = Phase::Gap;
             self.due = Some(self.control.earliest);
         } else {
             self.control.phase = Phase::Clocking;
-            let setup = if self.csn < 48 {
+            let setup = if self.control.csn < 48 {
                 self.control.duration
             } else {
                 0
@@ -86,7 +100,8 @@ impl Master {
         Some(())
     }
     pub(super) fn finish_spi(&mut self, c: &mut Context) -> Option<()> {
-        if self.csn < 48 && self.control.duration != 0 && self.control.phase != Phase::Hold {
+        if self.control.csn < 48 && self.control.duration != 0 && self.control.phase != Phase::Hold
+        {
             self.control.phase = Phase::Hold;
             self.due = Some(c.now + self.control.duration as u64);
             return Some(());
@@ -100,7 +115,7 @@ impl Master {
         Some(())
     }
     pub(super) fn release_csn(&mut self, now: u64) {
-        if matches!(self.control.phase, Phase::Clocking | Phase::Hold) && self.csn < 48 {
+        if matches!(self.control.phase, Phase::Clocking | Phase::Hold) && self.control.csn < 48 {
             self.control.earliest = now + self.control.duration as u64;
         }
         self.control.phase = Phase::Idle;

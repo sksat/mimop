@@ -122,6 +122,7 @@ impl Master {
     pub fn valid(&self) -> bool {
         self.remaining
             .is_none_or(|d| d > 0 && self.mode == 6 && self.active && self.due.is_none())
+            && self.control.valid()
             && self.target.sem <= 3
             && (self.csn < 48 || self.csn >> 31 != 0)
             && self.tx.valid()
@@ -252,7 +253,13 @@ impl Master {
             }
         };
         self.rxd = if let Some(mut p) = peer {
-            if (p.port.config ^ self.config) & 6 != 0 || !self.spi.is_empty() {
+            if (p.port.config ^ self.config) & 6 != 0
+                || self
+                    .spi
+                    .components()
+                    .iter()
+                    .any(|a| a.selected && a.links.sck)
+            {
                 return None;
             }
             let reverse = (p.port.config ^ self.config) & 1 != 0;
@@ -442,8 +449,8 @@ impl Master {
                 self.target.status &= !v;
                 Some(self.target.status)
             }
-            0x560..=0x570 if i == 3 => self.control_access(o, w),
-            0x514 if i == 3 || matches!(m, 0 | 2) => psel(&mut self.csn, w, m != 0),
+            0x514 | 0x560..=0x570 if i == 3 => self.control_access(o, w),
+            0x514 if matches!(m, 0 | 2) => psel(&mut self.csn, w, m != 0),
             0x55c if i < 3 && matches!(m, 0 | 2) && v < 256 => reg(&mut self.target.def, w),
             0x4d0 if i < 2 && matches!(m, 0 | 9) => {
                 self.target.errors &= !v;
