@@ -58,7 +58,7 @@ runs:
     - uses: actions/cache@v6.1.0
       with:
         path: target/embassy-notices
-        key: embassy-notices-0.9.0-${{ hashFiles('about.toml', 'about.hbs', 'scripts/third_party_licenses.py', 'board/*/tests/firmware-embassy/Cargo.*', 'soc/rp2040/tests/firmware-embassy/Cargo.*') }}
+        key: embassy-notices-0.9.3-${{ hashFiles('about.toml', 'about.hbs', 'scripts/third_party_licenses.py', 'board/*/tests/firmware-embassy/Cargo.*', 'soc/rp2040/tests/firmware-embassy/Cargo.*') }}
     - name: Build sample firmware
       shell: bash
       env:

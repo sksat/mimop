@@ -34,7 +34,7 @@ CLI バイナリと Web 版 (wasm + npm package) は第三者の Rust crate を�
 - Web 版は `scripts/third_party_licenses.py web` が cargo-about (`about.toml` と `about.hbs`)、npm、firmware の表示をまとめる。`ci.yml` が `web` 用を `dist/` に置き、画面の "Licenses" link から辿れる。link は build 時に `VITE_THIRD_PARTY_LICENSES=1` を与えたときだけ出る。手元の `pnpm build` は notice を作らないので link も出さない。
 - notalawyer は許可外 license でも生成を続けるため、cargo-deny と CI の `Web samples and third-party license notices` job の cargo-about で検査する。同じ job で npm package の license とファイルを検査し、CLI の出力に clap と react があることを確認する。許可する license は `deny.toml`、`about.toml`、`scripts/third_party_licenses.py` の 3 箇所で一致させる (unit test で検査)。
 
-手元で Web 版の表示を生成するには `cargo install cargo-about --locked` (CI は 0.9.0) が要る。
+手元で Web 版の表示を生成するには `cargo install cargo-about --locked` (CI は 0.9.3) が要る。
 
 ## package の内容
 

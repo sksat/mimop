@@ -151,12 +151,8 @@ jobs:
       - name: Install uv (for PlatformIO-driven Arduino firmware tests)
         uses: astral-sh/setup-uv@v10.4.2
         with:
-          # Pin: `version: latest` resolved the newest uv on every run, i.e. the
-          # same "upstream release lands, CI breaks the same day" pattern that
-          # probe-rs-tools 0.32.0 hit on 2026-08-01. 0.12.1 is the version this
-          # workflow actually installed on its last green run, so pinning it is
-          # behaviour-preserving. (memory: feedback_github_actions_pinning)
-          version: "0.12.1"
+          # Pinned so that a new uv release cannot break CI.
+          version: "0.14.0"
           # Pin the interpreter too, not just uv: without this, `uv sync` below
           # adopts whatever system CPython the runner image ships (3.12.3 on
           # ubuntu-24.04), so the Python version was an implicit property of the
@@ -313,7 +309,7 @@ jobs:
       - name: Install uv (for PlatformIO-backed AVR firmware)
         uses: astral-sh/setup-uv@v10.4.2
         with:
-          version: "0.12.1"
+          version: "0.14.0"
           python-version: "3.12"
       - name: Sync PlatformIO environment
         run: uv sync --project soc/atmega328p/tests/firmware-pio
@@ -499,12 +495,12 @@ jobs:
             board/nucleo-h743zi2/tests/firmware-embassy-eth -> target
       - uses: taiki-e/install-action@v2.91.13
         with:
-          tool: wasm-pack@0.14.0
+          tool: wasm-pack@0.15.2
       - run: clang --version
       - run: ./web/bindings/build-wasm.sh
       - uses: pnpm/action-setup@v6.1.1
         with:
-          version: 10.34.5
+          version: 12.31.0
       - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: web/package.json
@@ -555,12 +551,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: pnpm/action-setup@v6.1.1
         with:
-          # Pin: `version: 10` is a major-only spec that floated to the newest
-          # pnpm 10.x on every run — the `uses: foo@v6` anti-pattern moved into a
-          # `with:` field. 10.34.5 is what the last green run installed; pinning
-          # it stops a pnpm resolver/lockfile change from breaking
-          # `--frozen-lockfile`. (memory: feedback_github_actions_pinning)
-          version: 10.34.5
+          # Pinned so that a new pnpm release cannot break `--frozen-lockfile`.
+          version: 12.31.0
       - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: web/package.json
@@ -648,12 +640,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: pnpm/action-setup@v6.1.1
         with:
-          # Pin: `version: 10` is a major-only spec that floated to the newest
-          # pnpm 10.x on every run — the `uses: foo@v6` anti-pattern moved into a
-          # `with:` field. 10.34.5 is what the last green run installed; pinning
-          # it stops a pnpm resolver/lockfile change from breaking
-          # `--frozen-lockfile`. (memory: feedback_github_actions_pinning)
-          version: 10.34.5
+          # Pinned so that a new pnpm release cannot break `--frozen-lockfile`.
+          version: 12.31.0
       - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: web/package.json
@@ -749,10 +737,10 @@ jobs:
           toolchain: ${{ steps.rust-toolchain.outputs.channel }}
       - uses: taiki-e/install-action@v2.91.13
         with:
-          tool: cargo-about@0.9.0
+          tool: cargo-about@0.9.3
       - uses: pnpm/action-setup@v6.1.1
         with:
-          version: 10.34.5
+          version: 12.31.0
       - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: web/package.json
