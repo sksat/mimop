@@ -23,8 +23,7 @@ env:
 # (memory: feedback_github_actions_pinning)
 #
 # Maintenance: ubuntu-24.04 hits EOL around 2029-04 and GitHub retires the image
-# label before that; Dependabot does NOT track runner images (it only reads
-# `uses:`), so this bump is manual. When bumping, re-verify the apt package names
+# label before that. When merging Renovate's bump, re-verify the apt package names
 # above, the `valgrind` apt package in `icount-gate`, and the `python-version`
 # pin in the `rust-test` jobs still resolve. Regenerate perf/icount-baseline.toml
 # with the new image in the same PR.

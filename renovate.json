@@ -2,5 +2,12 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "local>sksat/renovate-config"
+  ],
+  "packageRules": [
+    {
+      "description": "These follow the versions pinned by the F Prime release that scripts/fprime.sh clones.",
+      "matchFileNames": ["scripts/fprime-requirements.txt", "scripts/fprime-gds-requirements.txt"],
+      "enabled": false
+    }
   ]
 }
