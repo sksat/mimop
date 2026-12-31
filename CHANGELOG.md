@@ -11,11 +11,6 @@ All crates in the workspace share one version and are released together.
 
 ## [Unreleased]
 
-- STM32F103: SPI slave transfers, half-duplex, receive-only clocks and CRC. Saved states changed.
-- STM32F411 and F446: SPI slave transfers, half-duplex, receive-only clocks and CRC. Saved states changed.
-- STM32G071: SPI slave transfers, half-duplex, receive-only clocks and CRC. Saved states changed.
-- STM32L476: SPI slave transfers, half-duplex, receive-only clocks and CRC. Saved states changed.
-- STM32H743 and H753: SPI slave transfers, underrun patterns, simplex and half-duplex modes and CRC. Saved states changed.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
   sources, and asynchronous Timer2 with `--timer2-clock`. Saved states of the UNO have a
   new format.
@@ -23,6 +18,9 @@ All crates in the workspace share one version and are released together.
   SPI receive timeout. Scenarios can act as an SPI master with `s.spi()`.
   I2C: 10-bit addresses, general calls, START bytes, several masters on one bus, and
   clock stretching by targets written in Rust.
+- STM32: SPI slave mode, half-duplex, receive-only and transmit-only modes, and the
+  hardware CRC. The H743 and H753 also send their underrun patterns. Saved states have a
+  new format.
 - STM32H743 and H753: the software lock of the DWT (`DWT_LAR`, `DWT_LSR`).
 
 ## [0.1.0] - 2026-12-31
