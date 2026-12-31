@@ -61,7 +61,7 @@ fn shuffled(p: &mut [Block; 3], tick: Tick, pins: [u32; 3], keys: [u8; 12]) {
             if !due[i] {
                 break;
             }
-            let held = p[i].sm[j].sticky;
+            let held = p[i].sm[j].held();
             p[i].commit_gpio(&held);
             p[i].commit_gpio(output);
         }
@@ -248,4 +248,21 @@ fn sticky_overlay() {
     }
     check::<V0>();
     check::<V1>();
+}
+
+// RP2040 §3.5.6.1, RP2350 §11.5.6.1 and CTRL.SM_RESTART.
+#[test]
+fn sticky_set_and_forced_priority() {
+    let mut b = Block::new();
+    let mut write = |reg, value| b.write_reg(reg, value, WriteKind::Normal, Tick(0));
+    write(0xdc, 1 << 26);
+    write(0xf4, 1 << 26);
+    write(0xe4, 1 << 17);
+    write(0xf0, 0xe001);
+    write(0xd8, 0xe000);
+    write(0xd8, 0xe081);
+    assert_eq!(b.gpio_out() & b.gpio_oe(), 1);
+    b.sm_restart(1);
+    b.write_reg(0xd8, 0xe000, WriteKind::Normal, Tick(0));
+    assert_eq!(b.gpio_out(), 0);
 }

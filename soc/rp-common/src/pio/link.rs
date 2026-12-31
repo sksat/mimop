@@ -95,7 +95,9 @@ impl Block {
         }
         // A sole enabled machine owns the deadline. Its fast operations touch
         // neither IRQ flags nor FIFO levels.
-        let sole = (self.active_sm_count == 1).then(|| self.ctrl().trailing_zeros() as usize);
+        let sole = self
+            .single_fast
+            .then(|| self.ctrl().trailing_zeros() as usize);
         if let Some(i) = sole
             && self.step_single_fast(i, pins)
         {

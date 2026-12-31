@@ -13,7 +13,6 @@ use super::instruction::*;
 /// PIO state machine execution state.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SmState {
-    pub(crate) sticky: GpioPending,
     /// Program counter (0-31).
     pub pc: u8,
     /// Scratch register X.
@@ -34,7 +33,9 @@ pub struct SmState {
     /// Remaining delay cycles (0 = no delay pending).
     pub delay_remaining: u8,
     /// Whether SM is enabled (CTRL SM_ENABLE).
+    #[serde(skip)]
     pub enabled: bool,
+    output: Option<Box<PinOutput>>,
     /// Current stall reason, if any.
     pub stall: Option<StallReason>,
 }
@@ -42,7 +43,7 @@ pub struct SmState {
 impl Default for SmState {
     fn default() -> Self {
         Self {
-            sticky: GpioPending::new(),
+            output: None,
             pc: 0,
             x: 0,
             y: 0,
@@ -58,7 +59,36 @@ impl Default for SmState {
     }
 }
 
+#[derive(Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct PinOutput {
+    control: u8,
+    held: GpioPending,
+}
 impl SmState {
+    pub(super) fn output_control(&self) -> u8 {
+        self.output.as_ref().map_or(0, |p| p.control)
+    }
+    pub(super) fn set_output_control(&mut self, bits: u8) {
+        if bits == 0 {
+            self.output = None;
+            return;
+        }
+        self.output.get_or_insert_default().control = bits;
+        if bits & 1 == 0 {
+            self.release_pins();
+        }
+    }
+    pub(super) fn release_pins(&mut self) {
+        if let Some(p) = &mut self.output {
+            p.held = GpioPending::new();
+        }
+    }
+    pub(super) fn held(&self) -> GpioPending {
+        self.output
+            .as_ref()
+            .map_or_else(GpioPending::new, |p| p.held)
+    }
+
     #[inline]
     fn drive(
         &mut self,
@@ -68,9 +98,9 @@ impl SmState {
         data: u32,
         out_bits: Option<u8>,
     ) {
-        let control = config.output_control;
+        let control = self.output_control();
         if control & 1 != 0 {
-            self.sticky = GpioPending::new();
+            self.release_pins();
         }
         let (base, count) = if let Some(bits) = out_bits {
             if control & 2 != 0 && data & (1 << ((control >> 2) & 31)) == 0 {
@@ -87,7 +117,7 @@ impl SmState {
         };
         write(pending, base, count, data);
         if control & 1 != 0 {
-            write(&mut self.sticky, base, count, data);
+            write(&mut self.output.as_mut().unwrap().held, base, count, data);
         }
     }
 
@@ -120,8 +150,6 @@ pub enum StallReason {
 /// PIO state machine configuration (from SMx_* registers).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SmConfig {
-    /// EXECCTRL bits 23:17.
-    pub output_control: u8,
     /// Side-set configuration.
     pub side_set: SideSetConfig,
     /// Side-set pindirs: if true, side-set affects pin directions instead of values.
@@ -165,7 +193,6 @@ pub struct SmConfig {
 impl Default for SmConfig {
     fn default() -> Self {
         Self {
-            output_control: 0,
             side_set: SideSetConfig::none(),
             side_set_pindirs: false,
             wrap_top: 31,

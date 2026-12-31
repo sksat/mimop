@@ -366,7 +366,7 @@ impl<V: PioVersion> PioCore<V> {
     fn read_execctrl(&self, sm_idx: usize) -> u32 {
         let c = &self.sm_config[sm_idx];
         let mut val = 0u32;
-        val |= u32::from(c.output_control) << 17;
+        val |= u32::from(self.sm[sm_idx].output_control()) << 17;
         val |= (c.wrap_top as u32 & 0x1F) << 12;
         val |= (c.wrap_bottom as u32 & 0x1F) << 7;
         val |= (c.side_set_pindirs as u32) << 29;
@@ -554,10 +554,7 @@ impl<V: PioVersion> PioCore<V> {
 
     fn write_execctrl(&mut self, sm_idx: usize, value: u32) {
         let c = &mut self.sm_config[sm_idx];
-        c.output_control = ((value >> 17) & 127) as u8;
-        if c.output_control & 1 == 0 {
-            self.sm[sm_idx].sticky = GpioPending::new();
-        }
+        self.sm[sm_idx].set_output_control(((value >> 17) & 127) as u8);
         c.wrap_top = ((value >> 12) & 0x1F) as u8;
         c.wrap_bottom = ((value >> 7) & 0x1F) as u8;
         c.side_set_pindirs = (value >> 29) & 1 != 0;

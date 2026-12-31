@@ -168,6 +168,8 @@ pub struct PioCore<V: PioVersion> {
     pub(super) active_sm_count: u8,
     #[serde(skip)]
     sticky_enabled: bool,
+    #[serde(skip)]
+    pub(super) single_fast: bool,
 
     /// Shared IRQ flags (8 bits, flags 0-7).
     pub irq_flags: u8,
@@ -240,8 +242,11 @@ impl<V: PioVersion> PioCore<V> {
         for fifo in &mut self.fifo {
             fifo.restore_caches();
         }
+        for i in 0..4 {
+            self.sm[i].enabled = self.sm_enabled(i);
+        }
+        self.active_sm_count = (self.ctrl & 15).count_ones() as u8;
         self.refresh_sticky();
-        self.active_sm_count = self.sm.iter().filter(|sm| sm.enabled).count() as u8;
         self.refresh_next_due();
         self.refresh_irq_cache();
     }
@@ -288,6 +293,7 @@ impl<V: PioVersion> PioCore<V> {
             decoded_cache: [DecodedCacheEntry::EMPTY; 32],
             active_sm_count: 0,
             sticky_enabled: false,
+            single_fast: false,
             irq_flags: 0,
             ctrl: 0,
             gpio_out: 0,
@@ -402,6 +408,7 @@ impl<V: PioVersion> PioCore<V> {
                 self.active_sm_count -= 1;
             }
         }
+        self.single_fast = self.active_sm_count == 1 && !self.sticky_enabled;
         self.refresh_next_due();
     }
 
@@ -411,7 +418,7 @@ impl<V: PioVersion> PioCore<V> {
     /// stall status, pending delay, ISR/OSR shift counters.
     /// Does NOT reset: PC, X, Y, ISR/OSR data, FIFOs, enabled status.
     pub fn sm_restart(&mut self, sm_idx: usize) {
-        self.sm[sm_idx].sticky = GpioPending::new();
+        self.sm[sm_idx].release_pins();
         self.sm[sm_idx].stall = None;
         self.sm[sm_idx].delay_remaining = 0;
         self.sm[sm_idx].isr = 0;
@@ -667,7 +674,7 @@ impl<V: PioVersion> PioCore<V> {
     #[inline]
     pub fn step(&mut self, tick: Tick, gpio_in: u32) {
         debug_assert_eq!(self.cycle, V::Cycle::default());
-        if self.active_sm_count == 1 {
+        if self.single_fast {
             let i = (self.ctrl & 0xf).trailing_zeros() as usize;
             if self.sm_next_due[i] == tick.0 {
                 if !self.step_single_fast(i, gpio_in) {
@@ -697,7 +704,7 @@ impl<V: PioVersion> PioCore<V> {
     #[inline]
     pub(super) fn step_several(&mut self, tick: Tick, gpio_in: u32) -> V::IrqOut {
         let due = self.due_mask(tick);
-        if !due.is_power_of_two() {
+        if self.sticky_enabled || !due.is_power_of_two() {
             return self.run_cycle(tick, gpio_in);
         }
         let i = due.trailing_zeros() as usize;
@@ -723,7 +730,7 @@ impl<V: PioVersion> PioCore<V> {
     /// the first unsupported cycle. Returns the number of distinct due ticks.
     /// Other pad sources must be constant and no observer may sample mid-run.
     pub fn run_fast_until(&mut self, end: Tick, pins_of: impl FnOnce(u32, u32) -> u32) -> u64 {
-        if self.active_sm_count != 1 || self.sticky_enabled {
+        if !self.single_fast {
             return 0;
         }
         let i = (self.ctrl & 0xf).trailing_zeros() as usize;
@@ -841,9 +848,6 @@ impl<V: PioVersion> PioCore<V> {
 
     #[inline(always)]
     fn try_fast_op(&mut self, i: usize) -> bool {
-        if self.sticky_enabled {
-            return false;
-        }
         let sm = &mut self.sm[i];
         if sm.delay_remaining != 0 {
             sm.delay_remaining -= 1;
@@ -972,7 +976,7 @@ impl<V: PioVersion> PioCore<V> {
                 if due_mask & (1 << i) != 0 {
                     self.step_sm(i, &mut write, gpio_in);
                 }
-                let held = self.sm[i].sticky;
+                let held = self.sm[i].held();
                 self.commit_gpio(&held);
                 self.commit_gpio(&write);
             }
@@ -1189,7 +1193,8 @@ impl<V: PioVersion> PioCore<V> {
 
     /// Commit accumulated GPIO changes to the block's output state.
     pub(super) fn refresh_sticky(&mut self) {
-        self.sticky_enabled = self.sm_config.iter().any(|c| c.output_control & 1 != 0);
+        self.sticky_enabled = self.sm.iter().any(|sm| sm.output_control() & 1 != 0);
+        self.single_fast = self.active_sm_count == 1 && !self.sticky_enabled;
     }
     pub(super) fn commit_forced(&mut self, i: usize, write: &GpioPending) {
         if !self.sticky_enabled {
@@ -1197,7 +1202,7 @@ impl<V: PioVersion> PioCore<V> {
             return;
         }
         for j in 0..4 {
-            let held = self.sm[j].sticky;
+            let held = self.sm[j].held();
             self.commit_gpio(&held);
             if i == j {
                 self.commit_gpio(write);
