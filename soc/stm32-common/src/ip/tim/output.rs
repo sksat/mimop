@@ -208,7 +208,8 @@ impl<I: TimInstance> Tim<I> {
             && self.get(reg::BDTR) == 0
             && self.counting()
             && self.get(reg::CNT) <= self.active_arr
-            && !self.preload_pending()
+            && self.get(reg::ARR) == self.active_arr
+            && self.active_psc == self.get(reg::PSC)
         {
             let cnt = self.get(reg::CNT);
             let mut steps = u64::MAX;
@@ -225,6 +226,11 @@ impl<I: TimInstance> Tim<I> {
                     break;
                 }
                 let c = self.active_ccr[i];
+                let next = self.get(reg::CCR1 + 4 * i as u32);
+                if next != c && (c == 0 || c > self.active_arr || next == 0) {
+                    simple = false;
+                    break;
+                }
                 if c > 0 && c <= self.active_arr {
                     steps = steps.min(if cnt < c {
                         u64::from(c - cnt)

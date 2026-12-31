@@ -1084,8 +1084,11 @@ impl Stm32g071Bus {
         self.timer_pads_configured = PortId::ALL.into_iter().any(|port| {
             let gpio = &self.gpio[port.index()];
             (0..16).any(|pin| {
+                if gpio.config(0) >> (pin * 2) & 3 != 2 {
+                    return false;
+                }
                 let af = gpio.config(if pin < 8 { 0x20 } else { 0x24 }) >> ((pin % 8) * 4) & 15;
-                gpio.config(0) >> (pin * 2) & 3 == 2 && Self::timer_route(port, pin, af).is_some()
+                Self::timer_route(port, pin, af).is_some()
             })
         });
     }
@@ -1801,8 +1804,10 @@ impl Stm32g071Bus {
                     if before.is_some_and(|old| old != self.gpio[i].config(offset)) {
                         self.reroute_ports();
                     }
-                    self.update_timer_pads_configured();
-                    self.route_timer_outputs();
+                    if matches!(offset, MODER | AFRL | AFRH) {
+                        self.update_timer_pads_configured();
+                        self.route_timer_outputs();
+                    }
                     self.serial.select_port(&self.gpio, i);
                     self.sample_pad_inputs();
                 }

@@ -163,10 +163,11 @@ impl<const N: usize> TimDmaRequests<N> {
     }
 
     /// Resolve cascades at one scheduler tick, including synchronized masters.
+    #[inline]
     pub fn propagate<I: TimInstance>(&mut self, timers: &mut [Tim<I>], now: Tick) -> bool {
-        if !self.linked() {
-            return false;
-        }
+        self.linked() && self.deliver(timers, now)
+    }
+    fn deliver<I: TimInstance>(&mut self, timers: &mut [Tim<I>], now: Tick) -> bool {
         let mut changed = false;
         if let Some(i) = self.1.as_mut().unwrap().prime.take()
             && let Some((m, cc)) = timers[i].itr()
@@ -209,7 +210,12 @@ impl<const N: usize> TimDmaRequests<N> {
     }
 
     /// Preserve lazy synchronization when no request is enabled.
+    #[inline]
     pub fn sync<I: TimInstance>(&mut self, i: usize, t: &mut Tim<I>, now: Tick) -> bool {
+        if (!t.enabled || t.get(CR1) & 1 == 0) && t.filter_due.is_none() && t.bridge.is_none() {
+            t.anchor = t.anchor.max(now);
+            return false;
+        }
         if self.linked() {
             return self.sync_edges(i, t, now).0;
         }

@@ -279,8 +279,8 @@ impl Stm32h743Bus {
         }
     }
     pub(super) fn sample_ports(&mut self) {
-        self.timer_aux();
         if self.dirty_ports != 0 {
+            self.timer_aux();
             self.sample_dirty_ports();
         }
     }
