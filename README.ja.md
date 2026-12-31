@@ -111,7 +111,7 @@ Hello from mimop!
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-CH32X035 の全タイマが単発動作に対応し、TIM1 と TIM2 は下り計数、中央揃え、反復計数にも対応します。
+CH32X035 の全タイマが単発動作に対応し、TIM1 と TIM2 は下り計数、中央揃え、反復計数にも対応します。 DMA1 は 8・16・32 ビットのメモリ転送に対応します。
 
 STM32 ボードはボーレートに合わせた UART 入力と [RTS / CTS](docs/connecting.md#uart-flow-control) に対応しています。
 

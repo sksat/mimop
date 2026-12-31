@@ -1097,3 +1097,68 @@ fn timer_update_dma_replay() {
     assert_eq!(s.bus.access(0x40012c34, 2, None).unwrap(), 23);
     assert_ne!(s.bus.access(0x40020000, 4, None).unwrap() & 0x20000, 0);
 }
+
+// CH32X035 RM §§9.2.1–2, table 9-1 and §9.3.3.
+#[test]
+fn dma_memory_widths_and_replay() {
+    for src in 0..3 {
+        for dst in 0..3 {
+            let mut s = System::default();
+            s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+            for (i, b) in s.bus.ram[..64].iter_mut().enumerate() {
+                *b = (i + 1) as u8;
+            }
+            for (a, v) in [
+                (0x40021014, 1),
+                (0x4002000c, 16),
+                (0x40020010, elf::SRAM),
+                (0x40020014, elf::SRAM + 64),
+                (0x40020008, 0x40c1 | src << 8 | dst << 10),
+            ] {
+                s.bus.access(a, 4, Some(v)).unwrap();
+            }
+            for _ in 0..4 {
+                s.step_one().unwrap();
+            }
+            let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+            let mut seed = 451u32;
+            for _ in 0..10 {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                for _ in 0..1 + seed % 4 {
+                    s.step_one().unwrap();
+                }
+                r.run_until(s.now).unwrap();
+                assert_eq!(s, r);
+            }
+            for n in 0..16 {
+                for j in 0..1 << dst {
+                    let value = if j < 1 << src { 1 + (n << src) + j } else { 0 };
+                    assert_eq!(s.bus.ram[64 + (n << dst) + j], value as u8);
+                }
+            }
+        }
+    }
+}
+
+// CH32X035 RM §9.2.1. PL wins first, then lower channel number.
+#[test]
+fn memory_dma_arbitration() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.bus.access(0x40021014, 4, Some(1)).unwrap();
+    for (i, pl) in [(0, 0), (1, 3), (2, 3)] {
+        let base = 0x40020008 + 20 * i;
+        for (a, v) in [
+            (4, 1),
+            (8, elf::SRAM + 4 * i),
+            (12, 0),
+            (0, 0x4a11 | pl << 12),
+        ] {
+            s.bus.access(base + a, 4, Some(v)).unwrap();
+        }
+    }
+    for i in [1, 2, 0] {
+        s.step_one().unwrap();
+        assert_eq!(s.peek(elf::SRAM + 4 * i, 4), Some(0x10500073));
+    }
+}

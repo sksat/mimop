@@ -121,7 +121,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | Chip revision selection | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | Errata | ❌ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
-CH32X035 supports one-pulse mode on all three timers and down-counting, centre alignment and repetition on TIM1 and TIM2.
+CH32X035 supports one-pulse mode on all three timers and down-counting, centre alignment and repetition on TIM1 and TIM2. DMA1 supports 8-, 16- and 32-bit memory copies.
 
 STM32 boards support paced UART input and [RTS and CTS](https://github.com/sksat/mimop/blob/main/docs/connecting.md#uart-flow-control).
 

@@ -348,3 +348,18 @@ fn repeated_down_pulse_and_encoder() {
     }
     assert_eq!(s.peek(0x20003004, 2), Some(4));
 }
+
+// CH32X035 RM §§9.2.1–2, 9.3.3.
+#[test]
+fn dma_copy() {
+    let Some(mut s) = firmware("dma_copy") else {
+        return;
+    };
+    s.run_until(200_000).unwrap();
+    for (i, word) in [0x98765432, 0x12345678, 0xdeadbeef, 0x87654321]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(s.peek(0x20003000 + 4 * i as u32, 4), Some(word));
+    }
+}

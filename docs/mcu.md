@@ -692,7 +692,7 @@ CPU cycle when the divider changes.
 | SPI1 | 🟡 | Slave mode, hardware NSS |
 | I2C1 | 🟡 | Slave mode, 10-bit addresses |
 | ADC1 | 🟡 | Sequences, continuous and injected conversions, hardware triggers, analog watchdog |
-| DMA1 | 🟡 | Memory-to-memory transfers, 32-bit transfers |
+| DMA1 | 🟡 | Peripheral address increments outside memory copies, timer requests targeting other peripherals |
 | Watchdogs (IWDG, WWDG) | ✅ | |
 | Flash writing | 🟡 | Only pages of 256 bytes. No option bytes or write protection |
 | USBFS device, CDC ACM | 🟡 | Shared EP4, double buffering, isochronous transfers, remote wakeup, host mode |
@@ -707,6 +707,10 @@ a divided ETR are unsupported. TIM1 and TIM2 drive complementary PWM with
 dead time, BKIN, automatic recovery and register locks. The transition to
 the idle level on break is immediate. Update, compare, capture and trigger
 events can request DMA transfers to or from registers of the requesting timer. TIM3 has no PD2 pad for the ETR route in the RM.
+
+DMA1 supports memory copies from flash or SRAM to SRAM. Source and destination
+widths are independent (8, 16 or 32 bits). Higher priority wins, then the lower
+channel number.
 
 An ELF starts at its entry point. The 62 KiB of flash start at address 0 and also appear
 at `0x08000000`. The 20 KiB of SRAM start at `0x20000000`.

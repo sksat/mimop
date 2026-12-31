@@ -130,3 +130,7 @@ path = "wch_cdc.rs"
 [[bin]]
 name = "timer_modes"
 path = "timer_modes.rs"
+
+[[bin]]
+name = "dma_copy"
+path = "dma_copy.rs"

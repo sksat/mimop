@@ -13,7 +13,8 @@ All crates in the workspace share one version and are released together.
 
 - CH32X035: one-pulse timers, external clocks, filtered inputs and pin-triggered slave modes,
   plus TIM1/2 down-counting, centre alignment, repetition, quadrature input,
-  complementary PWM, dead time, break input, locks and DMA requests.
+  complementary PWM, dead time, break input, locks and DMA requests. DMA1 supports
+  memory copies and independent 8-, 16- and 32-bit transfer widths.
 
 - Debugging now covers the ATmega328P with avr-gdb, RP2350 Hazard3 and CH32X035
   with GDB, and nRF52840 with GDB, LLDB and probe-rs. RISC-V probe access is experimental.

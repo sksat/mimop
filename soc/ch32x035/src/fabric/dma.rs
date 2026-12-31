@@ -32,8 +32,11 @@ fn timer_index(addr: u32) -> Option<usize> {
     }
 }
 const ADC_DR: u32 = 0x4001244c;
-const HALF: u32 = 0x500;
-const CONFIG: u32 = HALF | EN | FLAGS | DIR | CIRC | MINC | PL;
+const MEM2MEM: u32 = 1 << 14;
+const PINC: u32 = 64;
+const PSIZE: u32 = 3 << 8;
+const MSIZE: u32 = 3 << 10;
+const CONFIG: u32 = MEM2MEM | PINC | PSIZE | MSIZE | EN | FLAGS | DIR | CIRC | MINC | PL;
 const IRQ: [u8; 8] = [22, 23, 24, 25, 26, 27, 28, 44];
 // Channel order, (USART index, memory to peripheral).
 const REQUEST: [(usize, bool); 8] = [
@@ -65,7 +68,9 @@ impl Channel {
 
     fn valid(&self, i: usize) -> bool {
         self.cfg & !CONFIG == 0
-            && matches!(self.cfg & HALF, 0 | HALF)
+            && self.cfg & PSIZE != PSIZE
+            && self.cfg & MSIZE != MSIZE
+            && self.cfg & (MEM2MEM | CIRC) != MEM2MEM | CIRC
             && self.count <= self.initial
             && self.initial <= 65535
             && self.flags & !FLAGS == 0
@@ -73,14 +78,23 @@ impl Channel {
     }
 
     fn supported(&self, i: usize) -> bool {
+        if self.cfg & MEM2MEM != 0 {
+            return true;
+        }
+        if self.cfg & PINC != 0 {
+            return false;
+        }
         let (uart, tx) = REQUEST[i];
         if let Some(t) = timer_index(self.peripheral) {
-            return TIMER_EVENTS[t][i] != 0 && self.cfg & HALF == HALF && self.peripheral & 3 == 0;
+            return TIMER_EVENTS[t][i] != 0
+                && (self.cfg & PSIZE == 256
+                    || self.cfg & PSIZE == 512 && (52..=64).contains(&(self.peripheral & 1023)))
+                && self.peripheral & 3 == 0;
         }
         if self.peripheral == ADC_DR {
-            return i == 0 && self.cfg & (DIR | HALF) == HALF;
+            return i == 0 && self.cfg & (DIR | PSIZE) == 256;
         }
-        if self.peripheral == I2C_DR && self.cfg & HALF != 0 {
+        if self.peripheral == I2C_DR && self.cfg & PSIZE != 0 {
             return false;
         }
         matches!(
@@ -89,6 +103,25 @@ impl Channel {
         ) || self.peripheral == usart::BASE[uart] + usart::DATAR && (self.cfg & DIR != 0) == tx
     }
 
+    fn endpoint(&self, peripheral: bool) -> (u32, usize) {
+        let (base, inc, shift) = if peripheral {
+            (self.peripheral, PINC, 8)
+        } else {
+            (self.memory, MINC, 10)
+        };
+        let width = 1 << ((self.cfg >> shift) & 3);
+        let offset = if self.cfg & inc != 0 {
+            (self.initial - self.count) * width
+        } else {
+            0
+        };
+        (base.wrapping_add(offset), width as usize)
+    }
+    fn fail(&mut self) {
+        self.flags |= TEIF;
+        self.cfg &= !EN;
+        self.requested = false;
+    }
     fn complete_transfer(&mut self) {
         self.count -= 1;
         if self.count == self.initial / 2 {
@@ -135,6 +168,12 @@ impl Fabric {
         let reg = match offset % STRIDE {
             CFGR if v & !CONFIG == 0 => {
                 if w.is_some() {
+                    if c.cfg & EN != 0
+                        && v & EN != 0
+                        && (c.cfg ^ v) & (DIR | MINC | PINC | CIRC) != 0
+                    {
+                        return Err("DMA1 configuration while enabled".into());
+                    }
                     let mut updated = c.clone();
                     if c.cfg & EN == 0 && v & EN != 0 {
                         updated.initial = c.count
@@ -173,6 +212,30 @@ impl Fabric {
         Ok(*reg)
     }
 
+    fn memory_copy(&mut self, i: usize) {
+        let c = &mut self.dma[i];
+        let tx = c.cfg & DIR != 0;
+        let (src, n) = c.endpoint(!tx);
+        let (dst, m) = c.endpoint(tx);
+        let addr = src.wrapping_sub(SRAM) as usize;
+        let dest = dst.wrapping_sub(SRAM) as usize;
+        let data = self.ram.get(addr..addr + n).or_else(|| {
+            let start = flash_offset(src)?;
+            self.flash.get(start..start + n)
+        });
+        if src.is_multiple_of(n as u32)
+            && dst.is_multiple_of(m as u32)
+            && let Some(data) = data
+            && dest + m <= self.ram.len()
+        {
+            let mut bytes = [0; 4];
+            bytes[..n].copy_from_slice(data);
+            self.ram[dest..dest + m].copy_from_slice(&bytes[..m]);
+            c.complete_transfer();
+        } else {
+            c.fail();
+        }
+    }
     pub(super) fn dma_schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
         let gated = self.ahb & DMA1EN == 0;
         for (t, map) in TIMER_EVENTS.iter().enumerate() {
@@ -190,52 +253,53 @@ impl Fabric {
             && let Some(i) = self.dma_winner()
         {
             self.dma_ready = self.cycles + 1;
-            let (uart, _) = REQUEST[i];
-            let c = &mut self.dma[i];
-            c.requested = false;
-            let tx = c.cfg & DIR != 0;
-            let width = if c.cfg & HALF == 0 { 1usize } else { 2 };
-            let addr = c.memory.wrapping_add(if c.cfg & MINC != 0 {
-                (c.initial - c.count) * width as u32
+            if self.dma[i].cfg & MEM2MEM != 0 {
+                self.memory_copy(i);
             } else {
-                0
-            });
-            let index = addr.wrapping_sub(SRAM) as usize;
-            let ram = self.ram.get_mut(index..index + width);
-            let memory = ram.as_deref().or_else(|| {
-                if tx {
-                    let i = flash_offset(addr)?;
-                    self.flash.get(i..i + width)
-                } else {
-                    None
-                }
-            });
-            if let Some(src) = memory
-                && addr.is_multiple_of(width as u32)
-            {
-                let mut buf = [0; 4];
-                buf[..width].copy_from_slice(src);
-                let w = tx.then_some(u32::from_le_bytes(buf));
-                let data = match c.peripheral {
-                    a if timer_index(a).is_some() => {
-                        let t = timer_index(a).unwrap();
-                        self.tim[t].access(t, a & 1023, w)?
+                let (uart, _) = REQUEST[i];
+                let c = &mut self.dma[i];
+                c.requested = false;
+                let tx = c.cfg & DIR != 0;
+                let (addr, width) = c.endpoint(false);
+                let (_, peripheral_width) = c.endpoint(true);
+                let index = addr.wrapping_sub(SRAM) as usize;
+                let ram = self.ram.get_mut(index..index + width);
+                let memory = ram.as_deref().or_else(|| {
+                    if tx {
+                        let i = flash_offset(addr)?;
+                        self.flash.get(i..i + width)
+                    } else {
+                        None
                     }
-                    ADC_DR => self.adc.read_data(),
-                    SPI_DR => self.buses.spi_access(self.cycles, 12, w)?,
-                    I2C_DR => self.buses.i2c_access(self.cycles, 16, w, c.count == 1)?,
-                    _ => self.serial[uart].access(self.cycles, usart::DATAR, w)?,
-                };
-                if !tx && let Some(dst) = ram {
-                    dst.copy_from_slice(&data.to_le_bytes()[..width])
+                });
+                if let Some(src) = memory
+                    && addr.is_multiple_of(width as u32)
+                {
+                    let mut buf = [0; 4];
+                    let n = width.min(peripheral_width);
+                    buf[..n].copy_from_slice(&src[..n]);
+                    let w = tx.then_some(u32::from_le_bytes(buf));
+                    let data = match c.peripheral {
+                        a if timer_index(a).is_some() => {
+                            let t = timer_index(a).unwrap();
+                            self.tim[t].access(t, a & 1023, w)?
+                        }
+                        ADC_DR => self.adc.read_data(),
+                        SPI_DR => self.buses.spi_access(self.cycles, 12, w)?,
+                        I2C_DR => self.buses.i2c_access(self.cycles, 16, w, c.count == 1)?,
+                        _ => self.serial[uart].access(self.cycles, usart::DATAR, w)?,
+                    };
+                    if !tx && let Some(dst) = ram {
+                        dst.fill(0);
+                        dst[..n].copy_from_slice(&data.to_le_bytes()[..n])
+                    }
+                    c.complete_transfer();
+                    if tx {
+                        self.resolve()?
+                    }
+                } else {
+                    c.fail();
                 }
-                c.complete_transfer();
-                if tx {
-                    self.resolve()?
-                }
-            } else {
-                c.flags |= TEIF;
-                c.cfg &= !EN;
             }
         }
         for (i, c) in self.dma.iter().enumerate() {
@@ -262,19 +326,20 @@ impl Fabric {
                 let (uart, tx) = REQUEST[i];
                 let c = &self.dma[i];
                 c.enabled()
-                    && match c.peripheral {
-                        a if timer_index(a).is_some() => {
-                            c.requested && self.running(timer_index(a).unwrap())
-                        }
-                        ADC_DR => self.apb2 & ADC != 0 && self.adc.request(),
-                        SPI_DR => {
-                            self.apb2 & SPI != 0 && self.buses.request(SPI_DR, c.cfg & DIR != 0)
-                        }
-                        I2C_DR => {
-                            self.apb1 & I2C != 0 && self.buses.request(I2C_DR, c.cfg & DIR != 0)
-                        }
-                        _ => self.clocked(uart) && self.serial[uart].request(tx),
-                    }
+                    && (c.cfg & MEM2MEM != 0
+                        || match c.peripheral {
+                            a if timer_index(a).is_some() => {
+                                c.requested && self.running(timer_index(a).unwrap())
+                            }
+                            ADC_DR => self.apb2 & ADC != 0 && self.adc.request(),
+                            SPI_DR => {
+                                self.apb2 & SPI != 0 && self.buses.request(SPI_DR, c.cfg & DIR != 0)
+                            }
+                            I2C_DR => {
+                                self.apb1 & I2C != 0 && self.buses.request(I2C_DR, c.cfg & DIR != 0)
+                            }
+                            _ => self.clocked(uart) && self.serial[uart].request(tx),
+                        })
             })
             .max_by_key(|&i| self.dma[i].cfg & PL)
     }
