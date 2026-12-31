@@ -1,4 +1,4 @@
-//! Version 5 Arduino UNO board state.
+//! Version 6 Arduino UNO board state.
 #[cfg(test)]
 use super::ArduinoUno;
 use super::{Board, Wiring};

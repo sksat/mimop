@@ -455,8 +455,8 @@ Arduino sketches built with PlatformIO run unmodified.
 
 | | |
 |---|:-:|
-| Timer0, Timer1, Timer2 in normal and CTC (OCRnA) modes, Timer1 capture | ✅ |
-| PWM waveforms, compare output pins, external T0/T1 edges and Timer1 modes 8–15 | ❌ |
+| Timer0, Timer1 and Timer2 in normal and CTC modes, Timer1 capture or ICR1 TOP | ✅ |
+| Fast, phase correct and phase and frequency correct PWM, compare outputs and external T0/T1 clocks | ✅ |
 | Timer2 from a watch crystal or external clock (`ASSR`) | ✅ |
 | UART, SPI | ✅ |
 | TWI (I2C) 7-bit master and slave transmit and receive, general call writes, address masking, interrupts and clock stretching, wake on address match | ✅ |
@@ -468,6 +468,24 @@ Arduino sketches built with PlatformIO run unmodified.
 | Flash writing with SPM, lock bits, boot fuses | ✅ |
 | Clock fuses | ❌ |
 | `SLEEP`, SMCR, BODS and PRR | 🟡 |
+
+### AVR timers and PWM
+
+Set the DDR bit to drive a compare output. Disconnecting OC restores the
+PORT latch. The UNO LED on D13 is separate from the six PWM pins.
+
+| Timer | OCnA | OCnB | External counter input |
+|---|---|---|---|
+| 0 | D6 (PD6) | D5 (PD5) | D4 (PD4) |
+| 1 | D9 (PB1) | D10 (PB2) | D5 (PD5) |
+| 2 | D11 (PB3) | D3 (PD3) | See ASSR below |
+
+T0 and T1 sample the pad every I/O cycle, including D5 driven by OC0B.
+Allow three cycles for synchronization. Keep each half-period longer
+than one cycle and the clock below half the I/O frequency. Faster edges
+can alias. The model does not simulate metastability. GTCCR can reset
+the shared Timer0/1 divider (PSRSYNC) and Timer2 divider (PSRASY).
+Set TSM with the selected reset bits to hold them until release.
 
 ### AVR ADC and Timer2
 
@@ -492,9 +510,9 @@ same busy register warns and is discarded. Hardware can corrupt the value.
 After Power-save, TCNT2 reads the pre-sleep count until the next TOSC1
 edge. Wait for an update to finish before going back to sleep to avoid
 a repeated wake. The model assumes a stable source and keeps register
-values when switching clocks or restarting the oscillator. PWM modes
-count like normal mode. GTCCR supports PSRASY and holding it with TSM.
-PSRSYNC is unsupported.
+values when switching clocks or restarting the oscillator. Compare outputs
+change in the timer clock domain. Interrupt flags cross to the CPU after
+one timer cycle and three processor cycles.
 
 ### AVR sleep
 

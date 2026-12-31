@@ -1060,6 +1060,8 @@ UNO の下位ヒューズ 0xFF に合わせ、Power-down と Power-save は 1638
 | ADC (6ch) | AVR-5 | ADMUX, ADCSRA, ADCH/ADCL |
 | EEPROM | AVR-5 | EEARH/L, EEDR, EECR |
 
+Timer0/1/2 は比較一致と折り返しまでまとめて進める。PWM の OCR は書き込み値と比較値を分け、モードに応じて TOP または BOTTOM で反映する。OC は DDR が出力のときだけ PORT に優先する。命令途中の出力変化も時刻付きで VCD とシナリオに渡す。T0/T1 は端子の変化を 3 クロック後に数える。
+
 GPIO、USART0 (TX/RX)、Timer0/1/2、割り込み、ADC、SPI、TWI は実装済み。ADC は単発、フリーラン、ADTS 1〜7 に対応する。自動変換は割り込みフラグの立ち上がりで始まり、同期 3 CPU サイクルの後、2 ADC クロックで入力を保持し、13.5 クロックで完了する。SPI は `soc/atmega328p/src/spi.rs` にマスタ/スレーブの SPCR/SPSR/SPDR、SPR と SPI2X による転送時間 (8 * SCK 分周のシステムクロック)、SPIF/WCOL の「SPSR 読み→SPDR アクセス」クリア手順 (pre-execution SPSR スナップショットで駆動)、SPI_STC_vect 割り込みを実装する。CPOL/CPHA/DORD はラウンドトリップ可能だが受信値への効果はモデル化外で、転送はバイト/FIFO レベルで完了する。
 
 TWI は PC4 (SDA) と PC5 (SCL) に共通の `I2cBus` と `I2cPort` を接続する。マスタの 1 周期は `16 + 2 × TWBR × 4^TWPS` CPU サイクル、ホスト側は `I2cTransfer.hz` から求め、端数を次の区間へ繰り越す。START、再 START、STOP を各 1 周期、アドレスとデータを ACK 込みで各 9 周期とする。TWINT が立つと次の区間の開始を保留する。残り時間を window の上限に使い、待機中はバスを参照しない。

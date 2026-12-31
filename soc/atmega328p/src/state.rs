@@ -1,4 +1,4 @@
-//! Version 5 ATmega328P architectural state.
+//! Version 6 ATmega328P architectural state.
 use crate::{
     adc::AvrAdc,
     analog_comparator::AvrAnalogComparator,
