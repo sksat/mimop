@@ -222,7 +222,12 @@ impl Powman {
             let (rate, den) = self.rate();
             let elapsed = now.saturating_sub(self.epoch) as u128 * rate + self.phase as u128;
             self.phase = (elapsed % den) as u64;
-            self.increment((elapsed / den) as u64);
+            let mut delta = (elapsed / den) as u64;
+            if self.timer & 0x2000 != 0 {
+                // Only the external pulse can advance the seconds counter.
+                delta = delta.min(999 - self.ms % 1000);
+            }
+            self.increment(delta);
         }
         self.epoch = now;
     }
@@ -231,7 +236,7 @@ impl Powman {
             return u64::MAX;
         }
         let (rate, den) = self.rate();
-        if rate == 0 {
+        if rate == 0 || self.timer & 0x2000 != 0 && self.ms / 1000 != self.alarm / 1000 {
             return u64::MAX;
         }
         let ticks = ((self.alarm - self.ms) as u128 * den)
@@ -452,5 +457,14 @@ mod tests {
         assert_eq!(p.read(0x74), 1000);
         p.advance(225000);
         assert_eq!(p.read(0x74), 1001);
+        p.sample(0);
+        p.write(0x84, 0x5afe07d0, WriteKind::Normal);
+        p.write(0x88, 0x5afe0010, WriteKind::Set);
+        assert_eq!(p.deadline(), u64::MAX);
+        p.advance(150075000);
+        assert_eq!(p.read(0xe0), 0);
+        p.sample(1 << 12);
+        assert_eq!(p.read(0x74), 2000);
+        assert_eq!(p.read(0xe0), 2);
     }
 }

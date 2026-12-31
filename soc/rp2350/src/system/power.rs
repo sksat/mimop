@@ -124,14 +124,17 @@ impl Rp2350System {
             || self.wfi_sleeping[0] && (!self.core1_running || self.wfi_sleeping[1]);
         let p = &mut self.periph.sysctrl.rom.powman;
         p.advance(self.current_tick.0);
+        let state = p.read(0x38);
+        if stopped
+            && state & 0x1000 != 0
+            && p.wake() == 0
+            && let Some(reason) = p.check_sources(false, true)
+        {
+            self.halted = true;
+            self.halt_reason = Some(format!("STATE {:#x}: {reason}", (state >> 4) & 15));
+            return;
+        }
         if let Some(off) = p.transition(stopped) {
-            if off & 8 != 0
-                && let Some(reason) = p.check_sources(false, true)
-            {
-                self.halted = true;
-                self.halt_reason = Some(format!("STATE {off:#x}: {reason}"));
-                return;
-            }
             self.switch_ram();
             if off & 12 != 0
                 && let Some(qmi) = &mut self.periph.qmi
@@ -188,6 +191,22 @@ mod tests {
         assert!(s.is_dormant());
         assert_eq!(s.bus.sram().read8(0x20000000), None);
         assert_eq!(s.bus.sram().read8(0x20040000), Some(42));
+    }
+    #[test]
+    fn unavailable_timer_halts_before_switching_ram() {
+        let mut s = Rp2350System::new();
+        let p = &mut s.periph.sysctrl.rom.powman;
+        p.write(0x34, 0x5afe0000, WriteKind::Normal);
+        p.write(0x88, 0x5afe0102, WriteKind::Normal);
+        p.write(0x38, 0x5afe00f0, WriteKind::Normal);
+        s.wfi_sleeping[0] = true;
+        s.settle_power();
+        assert!(s.halted);
+        assert!(s.halt_reason.as_ref().unwrap().contains("LPOSC"));
+        assert_eq!(
+            s.fork().unwrap().bus.sram().size(),
+            RP2350_MEMORY_MAP.sram_size
+        );
     }
     #[test]
     fn boot_requires_retained_thumb_code() {
