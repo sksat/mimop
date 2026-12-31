@@ -369,3 +369,54 @@ fn host_write_survives_restore_and_random_run_boundaries() {
     assert_eq!(a.bus_mut().take_i2c_result().unwrap().acks, [true, true]);
     assert_eq!(a.cpu_read32(I2C + 36).unwrap(), 37);
 }
+
+// RM0444 §32.4 SMBus PEC reception, slave byte control and DMA requests.
+#[test]
+fn slave_dma_captures_pec_even_when_nacked() {
+    for pec in [0x11, 0x10] {
+        let mut s = machine();
+        for (a, v) in [
+            (RCC + 56, 1),
+            (RCC + 60, 1 << 21),
+            (0x40020800, 10),
+            (0x40020010, I2C + 36),
+            (0x40020014, 0x20000000),
+            (0x4002000c, 2),
+            (0x40020008, 0x81),
+            (I2C, 0xa18001),
+        ] {
+            s.cpu_write32(a, v).unwrap();
+        }
+        s.bus_mut()
+            .i2c_transfer(
+                mimop::board_io::I2cTransfer {
+                    bus: 1,
+                    address: 0x61,
+                    write: vec![42, pec],
+                    read: 0,
+                    restart: false,
+                    hz: 100_000,
+                },
+                1_000_000,
+            )
+            .unwrap();
+        s.run_until(Tick(110));
+        assert_ne!(s.cpu_read32(I2C + 24).unwrap() & 8, 0);
+        s.cpu_write32(I2C + 4, 0x4020000).unwrap();
+        s.cpu_write32(I2C + 28, 8).unwrap();
+        s.run_until(Tick(400));
+        assert_eq!(s.cpu_read32(0x4002000c).unwrap(), 0);
+        assert_eq!(
+            s.cpu_read32(0x20000000).unwrap() & 65535,
+            42 | (u32::from(pec) << 8)
+        );
+        assert_eq!(
+            s.bus_mut().take_i2c_result().unwrap().acks,
+            [true, true, pec == 0x11]
+        );
+        assert_eq!(
+            s.cpu_read32(I2C + 24).unwrap() & 0x820,
+            if pec == 0x11 { 32 } else { 0x820 }
+        );
+    }
+}

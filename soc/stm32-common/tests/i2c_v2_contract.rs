@@ -480,6 +480,9 @@ fn smbus_timers_and_alert() {
         Tick(0),
     );
     assert_eq!(s.next_event(), Some(Tick(8)));
+    s.write(TIMEOUTR, 0x1001, !0, Tick(0));
+    assert_eq!(s.next_event(), None);
+    s.write(TIMEOUTR, 0x9001, !0, Tick(0));
     s.sync(Tick(8), &mut port);
     assert_ne!(s.isr() & ISR_TIMEOUT, 0);
     s.write(ICR, ISR_TIMEOUT, !0, Tick(8));

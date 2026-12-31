@@ -54,6 +54,11 @@ impl Line {
         }
         next
     }
+    pub(crate) fn cancel_timer(&mut self) {
+        self.timeout = None;
+        self.stretch_start = None;
+        self.extended = 0;
+    }
     pub(crate) fn timer(
         &mut self,
         now: Tick,

@@ -549,6 +549,7 @@ impl I2cBus for I2c {
             self.line.resume(now)
         }
         if self.cr1 & CR1_SMBUS == 0 || self.cr1 & CR1_PE == 0 {
+            self.line.cancel_timer();
             return;
         }
         let master = self.sr2 & SR2_MSL != 0;

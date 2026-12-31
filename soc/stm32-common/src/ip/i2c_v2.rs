@@ -495,7 +495,13 @@ impl I2cV2 {
             OAR1 => self.oar1 = update(self.oar1),
             OAR2 => self.oar2 = update(self.oar2),
             TIMINGR => self.timing = update(self.timing),
-            TIMEOUTR => self.timeout = update(self.timeout),
+            TIMEOUTR => {
+                let new = update(self.timeout);
+                if self.timeout != new {
+                    self.line.cancel_timer();
+                    self.timeout = new;
+                }
+            }
             ICR => {
                 self.isr &= !update(0);
                 if update(0) & ICR_ADDRCF != 0 {
