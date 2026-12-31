@@ -16,6 +16,27 @@ pub struct External {
 }
 
 impl External {
+    /// Map STM32 peripheral numbers to slots only after checking the instance count.
+    pub fn submit<T>(
+        controllers: &mut [T],
+        wire: Option<&crate::ip::spi_cs::Wire>,
+        request: SpiTransfer,
+        now: Tick,
+        hz: u64,
+        port: impl FnOnce(&mut T) -> (u8, &mut Option<Box<Self>>),
+    ) -> Result<usize, InputError> {
+        let i = usize::from(request.bus).wrapping_sub(1);
+        let controller = controllers
+            .get_mut(i)
+            .ok_or_else(|| InputError::InvalidArgument("SPI bus".into()))?;
+        let (bits, slot) = port(controller);
+        if slot.is_some() || wire.is_some_and(|w| w.contains(request.bus)) {
+            return Err(InputError::Unsupported("SPI bus occupied".into()));
+        }
+        *slot = Some(Self::new(request, now, hz, bits)?);
+        Ok(i)
+    }
+
     pub fn new(
         request: SpiTransfer,
         now: Tick,

@@ -198,27 +198,18 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         x: mimop::board_io::SpiTransfer,
         hz: u64,
     ) -> Result<(), mimop::board_io::InputError> {
-        use mimop::board_io::InputError;
         let now = self.now;
-        let i = usize::from(x.bus).wrapping_sub(1);
-        if i >= C::SPI.len() {
-            return Err(InputError::InvalidArgument("SPI bus".into()));
-        }
-        let spi = self
-            .ports
-            .spi
-            .get_mut(i)
-            .ok_or_else(|| InputError::InvalidArgument("SPI bus".into()))?;
-        if spi.external.is_some() {
-            return Err(InputError::Unsupported("SPI bus occupied".into()));
-        }
-        spi.external = Some(mimop_stm32_common::ip::spi::External::new(
+        let i = mimop_stm32_common::ip::spi::External::submit(
+            &mut self.ports.spi[..C::SPI.len()],
+            self.ports.wire.as_deref(),
             x,
             now,
             hz,
-            spi.bits(),
-        )?);
-        self.ports.deadlines.update(i, spi.next_event());
+            |spi| (spi.bits(), &mut spi.external),
+        )?;
+        self.ports
+            .deadlines
+            .update(i, self.ports.spi[i].next_event());
         self.bump_boundary_generation();
         self.invalidate_ports();
         Ok(())

@@ -84,25 +84,16 @@ impl Stm32h743Bus {
         x: mimop::board_io::SpiTransfer,
         hz: u64,
     ) -> Result<(), mimop::board_io::InputError> {
-        use mimop::board_io::InputError;
         let now = self.now;
-        let i = usize::from(x.bus).wrapping_sub(1);
-
-        let spi = self
-            .links
-            .spi
-            .get_mut(i)
-            .ok_or_else(|| InputError::InvalidArgument("SPI bus".into()))?;
-        if spi.external.is_some() {
-            return Err(InputError::Unsupported("SPI bus occupied".into()));
-        }
-        spi.external = Some(mimop_stm32_common::ip::spi::External::new(
+        let i = mimop_stm32_common::ip::spi::External::submit(
+            &mut self.links.spi,
+            self.links.wire.as_deref(),
             x,
             now,
             hz,
-            spi.bits(),
-        )?);
-        spi.select_external();
+            |spi| (spi.bits(), &mut spi.external),
+        )?;
+        self.links.spi[i].select_external();
         self.links.dirty |= 1 << i;
         self.links_dirty = true;
         self.links.events.invalidate(1 << i);

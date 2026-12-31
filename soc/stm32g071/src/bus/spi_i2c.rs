@@ -212,24 +212,15 @@ impl Stm32g071Bus {
         x: mimop::board_io::SpiTransfer,
         hz: u64,
     ) -> Result<(), mimop::board_io::InputError> {
-        use mimop::board_io::InputError;
         let now = self.tick;
-        let i = usize::from(x.bus).wrapping_sub(1);
-
-        let spi = self
-            .serial
-            .spi
-            .get_mut(i)
-            .ok_or_else(|| InputError::InvalidArgument("SPI bus".into()))?;
-        if spi.external.is_some() {
-            return Err(InputError::Unsupported("SPI bus occupied".into()));
-        }
-        spi.external = Some(mimop_stm32_common::ip::spi::External::new(
+        mimop_stm32_common::ip::spi::External::submit(
+            &mut self.serial.spi,
+            self.serial.wire.as_deref(),
             x,
             now,
             hz,
-            spi.bits(),
-        )?);
+            |spi| (spi.bits(), &mut spi.external),
+        )?;
         self.serial.refresh_deadline();
         Ok(())
     }

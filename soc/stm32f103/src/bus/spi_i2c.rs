@@ -160,24 +160,15 @@ impl Stm32f103Bus {
         x: mimop::board_io::SpiTransfer,
         hz: u64,
     ) -> Result<(), mimop::board_io::InputError> {
-        use mimop::board_io::InputError;
         let now = self.now;
-        let i = usize::from(x.bus).wrapping_sub(1);
-
-        let spi = self
-            .devices
-            .spi
-            .get_mut(i)
-            .ok_or_else(|| InputError::InvalidArgument("SPI bus".into()))?;
-        if spi.external.is_some() {
-            return Err(InputError::Unsupported("SPI bus occupied".into()));
-        }
-        spi.external = Some(mimop_stm32_common::ip::spi::External::new(
+        mimop_stm32_common::ip::spi::External::submit(
+            &mut self.devices.spi,
+            self.devices.wire.as_deref(),
             x,
             now,
             hz,
-            spi.bits(),
-        )?);
+            |spi| (spi.bits(), &mut spi.external),
+        )?;
         self.devices.refresh_deadline();
         self.events_dirty.set(true);
         Ok(())

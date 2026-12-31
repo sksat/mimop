@@ -101,6 +101,9 @@ impl Wire {
             connected: false,
         }))
     }
+    pub fn contains(&self, bus: u8) -> bool {
+        self.ends.iter().any(|end| end.0 == bus)
+    }
     pub fn slave_bus(&self) -> u8 {
         self.ends[1].0
     }
