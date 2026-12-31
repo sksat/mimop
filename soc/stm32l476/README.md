@@ -52,7 +52,10 @@ do so in Stop 2. WUS supports start bit and RXNE. Wake selects MSI at its
 previous range or HSI16 per STOPWUCK. Wake latency is zero because the
 model omits analog regulator and oscillator restart timing.
 
-Schema 1 saves the machine, pending events, host inputs and transcripts.
+Standby and Shutdown restart on RTC events or WKUP1/2/4/5. SRAM2 can
+survive Standby with RRS. Shutdown requires LSE for RTC wake.
+
+Saved states include pending events, host inputs and transcripts.
 The firmware fingerprint covers the complete flash image.
 
 ADC1–3 support software-triggered regular sequences, continuous mode and

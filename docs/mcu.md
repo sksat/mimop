@@ -15,7 +15,7 @@ The emulation follows the datasheets and reference manuals. It has not been comp
 with real chips yet.
 
 If firmware uses a feature marked ❌, the emulator stops and names the reason, such as
-`unsupported: SLEEPDEEP (Stop/Standby) at PC 0x08000a12`. The firmware's fault handlers
+`STM32G071 SLEEPDEEP reserved PWR_CR1.LPMS=2`. The firmware's fault handlers
 do not run. Where a feature has no effect instead, the notes say so. With
 `--mmio lenient`, peripherals that are not emulated act as plain storage; see
 [Inspect and debug](debugging.md#when-a-run-halts).
@@ -29,17 +29,23 @@ datasheet.
 
 ## Sleep modes
 
-On the Arm cores, `WFI` and `WFE` sleep until the next event. The modes that also stop
-clocks or power depend on the MCU:
+On the Arm and RISC-V cores, `WFI` and `WFE` sleep until the next interrupt or event. Deep
+sleep modes also stop clocks or power:
 
-| MCU | Deep sleep |
-|---|---|
-| STM32 H743 / H753 | Stop and Standby |
-| STM32 L476 | Stop 0, 1 and 2, with wake-up from pins, UARTs and the RTC. Standby only while the IWDG runs and the RTC does not. No Shutdown |
-| Other STM32 | Halts the emulator |
-| RP2040 | SLEEP with `SLEEP_EN` clock gates, and DORMANT. See [below](#deep-sleep-on-the-rp2040-and-rp2350) |
-| RP2350 | DORMANT and [POWMAN](#deep-sleep-on-the-rp2040-and-rp2350) on Arm and Hazard3 |
-| ATmega328P | [Six sleep modes](#avr-sleep), with the synchronous clock of Timer2 only |
+| MCU | Modes | Wakes up from | Missing |
+|---|---|---|---|
+| ATmega328P | [Six modes](#avr-sleep) | see [AVR sleep](#avr-sleep) | Asynchronous Timer2 |
+| RP2040 | [SLEEP, DORMANT](#deep-sleep-on-the-rp2040-and-rp2350) | Pins, RTC | The CLI cannot set the external clock that the RTC needs in DORMANT |
+| RP2350 | [DORMANT, POWMAN P0 and P1](#deep-sleep-on-the-rp2040-and-rp2350) | Pins, AON timer | `SLEEP_EN` clock gates |
+| STM32 F103 | Stop, Standby | EXTI pins and RTC. Standby: PA0, RTC alarm | Stop during SPI, I2C or USB transfers |
+| STM32 F411 / F446 | Stop, Standby | EXTI pins and RTC. Standby: PA0 (also PC13 on the F446), RTC | Stop during SPI, I2C or USB transfers |
+| STM32 G071 | Stop 0 and 1, Standby, Shutdown | EXTI pins, RTC, UART. Standby: PA0, PC13, PA2, PC5, PB5, RTC | Stop during SPI or I2C transfers, wake-up by I2C or UART address, `SLEEPONEXIT` |
+| STM32 L476 | Stop 0, 1 and 2, Standby, Shutdown | EXTI pins, RTC, UART. Standby: PA0, PC13, PA2, PC5, RTC | Wake-up by I2C or UART address, Stop 2 from low-power Run |
+| STM32 H743 / H753 | Stop, Standby | EXTI pins, RTC, UART. Standby: `WKUP` pins, RTC | Domains in different power modes |
+
+On the STM32, the firmware goes on after Stop and restarts after Standby or Shutdown.
+The oscillators start without a delay. The emulator halts with a message when the firmware
+uses one of the missing features.
 
 ## RP2040 and RP2350
 
@@ -243,11 +249,11 @@ Exceeding a clock or voltage limit prints a warning and continues. Pass
 | HRTIM | · | · | · | · | ❌ |
 | IWDG and WWDG, WWDG early warning, debug freeze | ✅ | ✅ | ✅ | ✅ | ✅ |
 | IWDG refresh window | ✅ | · | · | ✅ | ✅ |
-| IWDG in Stop and Standby | ❌ | ❌ | ❌ | ✅ | ✅ |
+| IWDG in Stop and Standby | 🟡 | ✅ | ✅ | ✅ | ✅ |
 
-The IWDG uses a nominal clock of 40 kHz on the F103 and 32 kHz elsewhere. Whether it
-runs through Stop and Standby is set by the host on the L476 and by firmware in
-`FLASH_OPTSR_PRG` on the H743 and H753; it does by default.
+The IWDG uses a nominal clock of 40 kHz on the F103 and 32 kHz elsewhere. It runs through
+Stop and Standby unless the option bytes freeze it. The host sets them on the L476, the
+firmware in `FLASH_OPTSR_PRG` on the H743 and H753. They are missing on the G071.
 
 After a reset, firmware can read the accumulated flags in `RCC_CSR` (`RCC_RSR` on the
 H743 and H753) and clear them with `RMVF`. With `--verbose`, the CLI prints which
