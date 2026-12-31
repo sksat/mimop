@@ -61,13 +61,18 @@ pub enum ResetCause {
     Software,
     Iwdg,
     Wwdg,
+    DeepWake,
 }
 impl ResetCause {
     pub fn csr(self) -> u32 {
+        // A normal Standby wake is not a low-power entry failure (LPWRRSTF).
+        if self == Self::DeepWake {
+            return 0;
+        }
         const PINRSTF: u32 = 1 << 26;
         PINRSTF
             | match self {
-                Self::Pin => 0,
+                Self::Pin | Self::DeepWake => 0,
                 Self::Software => 1 << 28,
                 Self::Iwdg => 1 << 29,
                 Self::Wwdg => 1 << 30,
@@ -80,7 +85,7 @@ impl ResetCause {
         PINRSTF
             | CPURSTF
             | match self {
-                Self::Pin => 0,
+                Self::Pin | Self::DeepWake => 0,
                 Self::Software => 1 << 24,
                 Self::Iwdg => 1 << 26,
                 Self::Wwdg => 1 << 28,

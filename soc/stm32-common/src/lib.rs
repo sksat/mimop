@@ -6,3 +6,4 @@ pub mod elf;
 pub mod flash_wait;
 pub mod ip;
 pub mod lenient_policy;
+pub mod power;
