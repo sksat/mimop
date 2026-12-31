@@ -10784,8 +10784,11 @@ fn pwm_sleep_window_boundary() {
                 .flat_map(u16::to_le_bytes)
                 .collect::<Vec<_>>(),
         );
+        // The host's PWM write reaches the pads in the first full tick.
+        assert!(s.step_one());
         let mut fast = s.fork().unwrap();
-        for _ in 0..1000 {
+        let mut s = s.fork().unwrap(); // A fork starts new profile counters.
+        for _ in 1..1000 {
             assert!(s.step_one());
         }
         fast.run_until(Tick(1000));
