@@ -3,6 +3,8 @@
   "extends": [
     "local>sksat/renovate-config"
   ],
+  "minimumReleaseAge": "3 days",
+  "minimumReleaseAgePackageManagerSync": true,
   "packageRules": [
     {
       "description": "These follow the versions pinned by the F Prime release that scripts/fprime.sh clones.",
