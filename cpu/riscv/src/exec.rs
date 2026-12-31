@@ -175,18 +175,18 @@ pub fn amo(kind: AtomicKind, v: u32, b: u32) -> u32 {
 /// the next PC, or `None` for any other instruction.
 #[inline(always)]
 pub(crate) fn register_op(x: &mut [u32; 32], pc: u32, insn: Insn, mut next: u32) -> Option<u32> {
-    let (rd, value) = match insn {
-        Insn::Lui { rd, imm } => (rd, imm),
-        Insn::Auipc { rd, imm } => (rd, pc.wrapping_add(imm)),
+    // Each arm writes its own result: joining them costs the batched loops 2 %.
+    match insn {
+        Insn::Lui { rd, imm } => write(x, rd, imm),
+        Insn::Auipc { rd, imm } => write(x, rd, pc.wrapping_add(imm)),
         Insn::Jal { rd, imm } => {
-            let link = next;
+            write(x, rd, next);
             next = pc.wrapping_add(imm);
-            (rd, link)
         }
         Insn::Jalr { rd, rs1, imm } => {
-            let link = next;
-            next = x[rs1 as usize].wrapping_add(imm) & !1;
-            (rd, link)
+            let target = x[rs1 as usize].wrapping_add(imm) & !1;
+            write(x, rd, next);
+            next = target;
         }
         Insn::Branch {
             kind,
@@ -197,20 +197,23 @@ pub(crate) fn register_op(x: &mut [u32; 32], pc: u32, insn: Insn, mut next: u32)
             if branch_taken(kind, x[rs1 as usize], x[rs2 as usize]) {
                 next = pc.wrapping_add(imm)
             }
-            (0, 0)
         }
-        Insn::OpImm { kind, rd, rs1, imm } => (rd, op_imm(kind, x[rs1 as usize], imm)),
+        Insn::OpImm { kind, rd, rs1, imm } => write(x, rd, op_imm(kind, x[rs1 as usize], imm)),
         Insn::Op {
             kind,
             rd,
             rs1,
             rs2,
             sub,
-        } => (rd, op(kind, sub, x[rs1 as usize], x[rs2 as usize])),
+        } => write(x, rd, op(kind, sub, x[rs1 as usize], x[rs2 as usize])),
         _ => return None,
-    };
+    }
+    Some(next)
+}
+
+#[inline(always)]
+fn write(x: &mut [u32; 32], rd: u8, value: u32) {
     if rd != 0 {
         x[rd as usize] = value;
     }
-    Some(next)
 }
