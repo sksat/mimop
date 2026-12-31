@@ -35,7 +35,7 @@ clocks or power depend on the MCU:
 | MCU | Deep sleep |
 |---|---|
 | STM32 H743 / H753 | Stop and Standby |
-| STM32 L476 | Stop 0, 1 and 2, with wake-up from pins, UARTs and the RTC. Standby only while the IWDG runs. No Shutdown |
+| STM32 L476 | Stop 0, 1 and 2, with wake-up from pins, UARTs and the RTC. Standby requires the IWDG running and the RTC disabled. No Shutdown |
 | Other STM32 | Halts the emulator |
 | RP2040 | SLEEP with `SLEEP_EN` clock gates, and DORMANT. See [below](#deep-sleep-on-the-rp2040-and-rp2350) |
 | RP2350 | DORMANT on the Arm cores. No POWMAN power states |
@@ -384,13 +384,19 @@ flash or from a busy bank halts.
 | RTC calendar, alarms, wakeup timer, timestamps, tamper | 🟡 | · | 🟡 | 🟡 | ✅ |
 | RTC counter, second, alarm and overflow interrupts | · | ✅ | · | · | · |
 | RTC clock sources | LSE, LSI, HSE/32 | LSE, LSI, HSE/128 | LSE, LSI, HSE/RTCPRE | LSE, LSI, HSE/32 | LSE, LSI, HSE/RTCPRE |
-| Tamper inputs | PC13, PA0 | PC13 | PC13, PC1 | PC13, PA0 | PC13, PI8, PC1 |
-| Backup register access | RTCAPBEN, DBP | BKPEN, DBP | DBP | RTCAPBEN, DBP | RTCAPBEN, DBP |
+| Tamper inputs | PC13, PA0 | PC13 | PC13 / PC13, PA0 | PC13, PA0 | PC13, PI8 where bonded, PC1 |
+| Backup register write gates | RTCAPBEN, DBP | BKPEN, DBP | DBP | RTCAPBEN, DBP | RTCAPBEN, DBP |
 | Backup domain reset | BDRST | BDRST | BDRST | BDRST | VSWRST |
+| RTC alarm, tamper, wakeup EXTI lines | 19, 21, 19 | 17, ·, · | 17, 21, 22 | 18, 19, 20 | 17, 18, 19 |
+| RTC clock in Stop | ❌ | ❌ | ❌ | LSE, LSI | LSE, LSI |
+| RTC clock in Standby | ❌ | ❌ | ❌ | ❌ | LSE, LSI |
+| RTC tamper inputs that halt | · | · | TAMP2 and alternate pins / alternate pins | TAMP3 | · |
 | Internal tamper sources | ❌ | · | · | · | · |
 | RTC and calibration outputs, reference clock input | ❌ | ❌ | ❌ | ❌ | ❌ |
 | RTC backup registers | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Backup register count and width | 5 × 32 | 10 × 16 | 20 × 32 | 32 × 32 | 32 × 32 |
+| RTC calibration via BKP_RTCCR | · | ❌ | · | · | · |
+| CRC independent data register width | 32 | 8 | 8 | 8 | 32 |
 | CRC unit, 32-bit words | ✅ | ✅ | ✅ | ✅ | ✅ |
 | CRC byte and halfword feeds, programmable polynomial and bit reversal | 🟡 | · | · | 🟡 | 🟡 |
 | Even CRC polynomial | ❌ | · | · | ❌ | ❌ |
@@ -406,18 +412,12 @@ In a column for two MCUs, `· / ❌` means that only the F446 has the peripheral
 caches hold no data of their own, so a missing cache flush before a DMA transfer goes
 unnoticed.
 
-**RTC on the H743 and H753.** Time is virtual and comes from the LSE, the LSI or the HSE;
-in Stop and Standby, use the LSE or LSI. After a system reset, wait for `RSF` or set
-`BYPSHAD` before reading the calendar. The RTC outputs and the reference clock input halt.
+**RTC.** The clock follows virtual time. After reset, wait for `RSF` or use
+`BYPSHAD` before reading a calendar. Backup registers survive system reset.
+A tamper can erase them even with write protection enabled.
 
-- **Backup registers.** The 32 words survive a system reset, and `VSWRST` clears them.
-  Enable `RTCAPBEN` for word accesses and set `DBP` for writes. The write protection
-  (`WPR`) does not cover them. The 4 KiB of backup SRAM work too and keep their contents
-  through `VSWRST`.
-- **Tamper inputs** are PC13, PI8 (where the package has it) and PC1. A tamper clears the
-  32 words and blocks the backup SRAM, unless `NOERASE` or a mask is set. Writing a zero
-  word to that SRAM ends the block. Changes of supply, voltage and temperature do not
-  count as tampers.
+**H743 and H753 backup SRAM.** The 4 KiB survive `VSWRST`. An unmasked tamper
+without `NOERASE` blocks access until firmware writes a zero word.
 
 **RAMECC on the H743 and H753.** The monitors of the three domains share IRQ 145. RAM
 never fails on its own. Reported errors latch the flags and can capture the address and
