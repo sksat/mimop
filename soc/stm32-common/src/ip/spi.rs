@@ -268,9 +268,25 @@ impl<I: Generation> Controller<I> {
         self.cr2 & CR2_RXDMAEN != 0 && self.status() & SR_RXNE != 0
     }
 
+    pub fn dma_complete(&mut self, tx: bool) {
+        if self.cr1 & CR1_CRCEN == 0 {
+            return;
+        }
+        if tx && self.cr2 & CR2_TXDMAEN != 0 && !self.receiving_only() {
+            self.cr1 |= CR1_CRCNEXT;
+        } else if !tx && self.cr2 & CR2_RXDMAEN != 0 && self.receiving_only() {
+            self.crc_left = self.crc_width();
+        }
+    }
+
     pub fn unsupported(&self) -> Option<&'static str> {
         if self.i2scfgr & I2SCFGR_I2SMOD != 0 {
             Some("I2S")
+        } else if I::FIFO
+            && self.cr1 & (CR1_SPE | CR1_CRCEN) == CR1_SPE | CR1_CRCEN
+            && !matches!(self.bits(), 8 | 16)
+        {
+            Some("SPI CRC requires 8 or 16 bit data")
         } else if self.cr1 & (CR1_SPE | CR1_CRCEN) == CR1_SPE | CR1_CRCEN && self.crcpr & 1 == 0 {
             Some("SPI even CRC polynomial")
         } else {

@@ -216,5 +216,15 @@ impl ChannelDmaPort<7> for Stm32f103Bus {
     fn dma_irq_dirty(&mut self) {
         self.dirty_lines |= DMA;
     }
-    fn transfer_complete(&mut self, _: usize, _: usize) {}
+    fn transfer_complete(&mut self, _: usize, ch: usize) {
+        use mimop_stm32_common::ip::dma_channel::{
+            bit::{DIR, MEM2MEM},
+            reg::{CHANNEL_BASE, CHANNEL_STRIDE},
+        };
+        let base = CHANNEL_BASE + CHANNEL_STRIDE * ch as u32;
+        let config = self.dma.read(base);
+        if config & MEM2MEM == 0 {
+            self.spi_dma_complete(self.dma.read(base + 8), config & DIR != 0);
+        }
+    }
 }

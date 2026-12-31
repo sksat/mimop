@@ -2508,6 +2508,10 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
         let s = &self.dma[controller].streams[stream];
         if C::dma_request_adc(controller, stream, s.channel(), s.direction()) {
             self.adc.dma_complete();
+        } else if let Some(crate::dma_map::SerialRequest::Spi(id)) =
+            C::dma_request_spi_i2c(controller, stream, s.channel(), s.direction())
+        {
+            self.ports.spi[id.index()].dma_complete(s.direction() == 1);
         }
     }
 

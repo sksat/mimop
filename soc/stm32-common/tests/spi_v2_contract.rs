@@ -165,3 +165,22 @@ fn ti_mode_enabled() {
     spi.write(CR1, MASTER, !0, Tick(0));
     assert_eq!(spi.unsupported(), None);
 }
+
+// RM0444 §35.5.14. The TX DMA count excludes both CRC bytes.
+#[test]
+fn dma_crc16_after_last_byte() {
+    let mut s = SpiV2::new(Caps::BASIC);
+    let t = Tick(0);
+    s.write(CR2, CR2_DS_8BIT | CR2_FRXTH | CR2_TXDMAEN, !0, t);
+    s.write(CRCPR, 0x1021, !0, t);
+    s.write(CR1, spi_common::MASTER | CR1_CRCEN | CR1_CRCL, !0, t);
+    s.write(DR, 1, 255, t);
+    s.dma_complete(true);
+    let mut port = spi_common::loopback();
+    for (tick, expected) in [(16, 1), (32, 0x10), (48, 0x21)] {
+        s.sync(Tick(tick), &mut port);
+        assert_eq!(s.read_lanes(DR, 255, Tick(tick)), expected);
+    }
+    assert_eq!(s.next_event(), None);
+    assert_eq!(s.read(SR, Tick(48)) & SR_CRCERR, 0);
+}

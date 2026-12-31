@@ -157,9 +157,16 @@ impl ChannelDmaPort<7> for Stm32l476Bus {
         self.dirty.dma = 3;
     }
     fn transfer_complete(&mut self, d: usize, ch: usize) {
-        if self.dma[d].read(CHANNEL_BASE + ch as u32 * CHANNEL_STRIDE) & MEM2MEM == 0
-            && let Some(i) = self.selection(d, ch).and_then(dma_map::Request::adc_index)
-        {
+        use dma_map::Request::{SpiRx, SpiTx};
+        if self.dma[d].read(CHANNEL_BASE + ch as u32 * CHANNEL_STRIDE) & MEM2MEM != 0 {
+            return;
+        }
+        match self.selection(d, ch) {
+            Some(SpiRx(id)) => self.links.spi[id.index()].dma_complete(false),
+            Some(SpiTx(id)) => self.links.spi[id.index()].dma_complete(true),
+            _ => {}
+        }
+        if let Some(i) = self.selection(d, ch).and_then(dma_map::Request::adc_index) {
             self.adc.dma_done(i);
         }
     }

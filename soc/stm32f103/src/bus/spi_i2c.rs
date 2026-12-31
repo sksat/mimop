@@ -137,6 +137,14 @@ impl Devices {
 }
 
 impl Stm32f103Bus {
+    pub(super) fn spi_dma_complete(&mut self, address: u32, tx: bool) {
+        if let Some(id) = SpiId::ALL
+            .into_iter()
+            .find(|id| id.base() + spi::reg::DR == address)
+        {
+            self.devices.spi[id.index()].dma_complete(tx);
+        }
+    }
     pub fn wire_spi(
         &mut self,
         master: (u8, [u16; 3]),
