@@ -2340,6 +2340,7 @@ USBDETECTED と USBREMOVED を立てる。接続から 640 tick 後に USBPWRRDY
 HFXO、ENABLE、USBPULLUP がそろうと列挙を始める。割り込みは POWER が 0、USBD が 39。
 nrf-usbd と embassy-nrf の異常対策 171、187 の操作を受け付ける。異常自体は再現しない。
 
+サスペンド中はホストの時刻を止める。自動復帰信号の待ち時間と K の長さはホストから与え、手動の J、K は解除タスクまで保持する。
 EP8 の等時転送は `System::usb_iso_in` と `usb_iso_out` で渡す。ACK は使わず、OUT の CRC エラーは次の SOF で通知する。
 EP0〜8 の EasyDMA は同時に 1 件を扱い、転送長に 1 を加えた tick 数で完了すると仮定する。
 IN の END で RAM を解放し、ACK までデータを保持する。OUT は受信後に SIZE と MAXCNT が
@@ -2351,11 +2352,11 @@ STM32 と §10.22 を含む共通の `mimop::usb::link::Link` が 12 MHz のビ�
 各 MCU の時刻を変換する。ケーブル、ホストのキュー、処理中の転送と時刻の基準を保存し、
 復元時に次の期限を求め直す。未接続時はホストの期限を持たない。
 
-`mimop-nrf52840` は `mimop-cortex-m` の Cortex-M4F、CPU バス、SCS、NVIC、例外配送、sleep、ELF ローダを使う。Nordic MDK の nrf52840.svd、nrf52840.h、nrf52840_bitfields.h をレジスタと割り込み番号の根拠とする。外部割り込みは 0〜47 のうち 30、31、43、44、46 を除き、優先度は上位 3 bit を使う。flash は 0 番地から 1 MiB、RAM は 0x2000_0000 から 256 KiB。先頭の 2 語から MSP とリセット先を読み、RTT は RAM 全域を探索できる。SoftDevice、ブートローダ、UF2、GDB は対象外。
+`mimop-nrf52840` は `mimop-cortex-m` の Cortex-M4F、CPU バス、SCS、NVIC、例外配送、sleep、ELF ローダを使う。Nordic MDK の nrf52840.svd、nrf52840.h、nrf52840_bitfields.h をレジスタと割り込み番号の根拠とする。外部割り込みは 0〜47 のうち 30、31、43、44、46 を除き、優先度は上位 3 bit を使う。flash は 0 番地から 1 MiB、RAM は 0x2000_0000 から 256 KiB。先頭の 2 語から MSP とリセット先を読み、RTT は RAM 全域を探索できる。SoftDevice、ブートローダ、UF2 は対象外。
 
 | ブロック | ベースアドレス | IRQ |
 |---|---|---|
-| CLOCK、POWER、APPROTECT | 0x40000000 | 0（CLOCK のみ駆動） |
+| CLOCK、POWER、APPROTECT | 0x40000000 | 0 |
 | UART0/UARTE0、UARTE1 | 0x40002000、0x40028000 | 2、40 |
 | SPI/SPIM/TWI/TWIM 0、1 | 0x40003000、0x40004000 | 3、4 |
 | SPI2/SPIM2、SPIM3 | 0x40023000、0x4002F000 | 35、47 |
@@ -2364,6 +2365,10 @@ STM32 と §10.22 を含む共通の `mimop::usb::link::Link` が 12 MHz のビ�
 | RTC0、1、2 | 0x4000B000、0x40011000、0x40024000 | 11、17、36 |
 | SAADC | 0x40007000 | 7 |
 | TEMP、RNG | 0x4000C000、0x4000D000 | 12、13 |
+| ECB | 0x4000E000 | 14 |
+| QDEC、COMP/LPCOMP | 0x40012000、0x40013000 | 18、19 |
+| EGU0〜5 | 0x40014000〜0x40019000 | 20〜25 |
+| I2S、USBD | 0x40025000、0x40027000 | 37、39 |
 | WDT | 0x40010000 | 16 |
 | PWM0〜3 | 0x4001C000、0x40021000、0x40022000、0x4002D000 | 28、33、34、45 |
 | PPI、NVMC | 0x4001F000、0x4001E000 | なし |

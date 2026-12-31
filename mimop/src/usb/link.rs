@@ -75,6 +75,10 @@ impl<D: UsbDevicePort> Link<D> {
             self.host.step(&mut self.device, 0);
         }
     }
+    /// Keep the host at the same USB bit across a bus suspend. Reschedule after resume.
+    pub fn pause_for(&mut self, ticks: u64) {
+        self.time.tick = self.time.tick.saturating_add(ticks);
+    }
     pub fn step(&mut self) {
         if let Some(bit) = self.next.take() {
             self.host.step(&mut self.device, bit);
@@ -151,6 +155,14 @@ mod tests {
         assert_eq!(time.tick(36_000), 16_000 + 96_000 + 48_000);
     }
 
+    #[test]
+    fn suspend_preserves_the_bit_position() {
+        let mut link = Link::new(crate::components::usb_host::tests::Script::new(1), true);
+        link.time.set_hz(0, 64_000_000);
+        let bit = link.time.bit(101);
+        link.pause_for(960_000);
+        assert_eq!(link.time.bit(960_101), bit);
+    }
     #[test]
     fn a_core_reset_keeps_the_timebase_of_the_inherited_host() {
         let mut old = Link::new(crate::components::usb_host::tests::Script::new(1), true);

@@ -534,18 +534,20 @@ fn replay_tied_device_deadlines_from_sleep() {
     assert_eq!(a.system.bus.peek(0x8000, 4), Some(0x55));
 }
 
+#[cfg(test)]
+struct UsbBoard;
+#[cfg(test)]
+impl Wiring for UsbBoard {
+    const ID: &'static str = "nrf52840-dk";
+    const USB: bool = true;
+    fn leds(_: u64) -> LedStates {
+        LedStates::Quad([false; 4])
+    }
+}
 #[test]
 fn usb_ppi_across_restore() {
     use mimop::bus::BusAccessor;
     use mimop_cortex_m::v7m::elf::ElfTarget;
-    struct UsbBoard;
-    impl Wiring for UsbBoard {
-        const ID: &'static str = "nrf52840-dk";
-        const USB: bool = true;
-        fn leds(_: u64) -> LedStates {
-            LedStates::Quad([false; 4])
-        }
-    }
     const TIMER: u32 = 0x40008000;
     const USB: u32 = 0x40027000;
     const POWER: u32 = 0x40000000;
@@ -617,7 +619,30 @@ mod target_replay {
     }
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(8))]
-        // PS v1.1 §§5.3.3, 6.12, 6.12.4.
+        // PS v1.1 §6.35.7.3.
+        #[test]
+        fn usb_suspend_replay(cut in 2..490u64,wait in 50..200u64){
+            let mut a=Board::<UsbBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.load_flash(0,&[0x30,0xbf]);
+            bus.write32(&(),0x40000000,1).unwrap();
+            a.usb().unwrap().set_cable(true);
+            a.run_until(Tick(100000));
+            let base=0x40027000;
+            for o in [0x500,0x504]{a.system.bus.write32(&(),base+o,1).unwrap()}
+            a.system.usb_suspend(wait,500).unwrap();
+            for (o,v) in [(0x52c,1),(0x52c,0),(0x508,1),(0x58,1)]{a.system.bus.write32(&(),base+o,v).unwrap()}
+            a.run_until(Tick(100000+cut));
+            prop_assert_eq!(a.system.usb_wakeup_asserted(),cut>=wait);
+            let save=|b:&Board<UsbBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<UsbBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick()<Tick(100800) {assert!(a.step_one())}
+            b.run_until(Tick(100800));
+            prop_assert!(!b.system.usb_wakeup_asserted());
+            prop_assert!(save(&a)==save(&b));
+        }
+        // PS v1.1 §6.35.11.
         #[test]
         fn iso_replay(cut in 2..500u64,len in 501..1024u32){
             let mut a=Board::<TestBoard>::new();
@@ -633,6 +658,7 @@ mod target_replay {
             prop_assert!(save(&a)==save(&b));
         }
         #[test]
+        // PS v1.1 §§6.11.2–7.
         fn i2s_replay(cut in 20..500u64,word in any::<u32>()){
             let mut a=Board::<TestBoard>::new();
             let bus=&mut a.system.bus;
@@ -648,6 +674,7 @@ mod target_replay {
             prop_assert!(save(&a)==save(&b));
         }
         #[test]
+        // PS v1.1 §6.7.
         fn ecb_replay(cut in 1..460u64,key in any::<u32>()){
             let mut a=Board::<TestBoard>::new();
             let bus=&mut a.system.bus;
@@ -662,6 +689,7 @@ mod target_replay {
             prop_assert!(save(&a)==save(&b));
         }
         #[test]
+        // PS v1.1 §§5.3.3, 6.12, 6.12.4.
         fn analog_wake_replay(delay in 1..320u64){
             use mimop::board_io::BoardInput;
             let mut a=Board::<TestBoard>::new();

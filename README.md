@@ -114,7 +114,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | Flash controller | ✅ | 🟡 | 🟡 | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-flash-on-the-stm32] | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
 | Watchdog | ✅ | ✅ | ✅ | [🟡][mcu-timers-and-watchdogs] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Deep sleep | [✅][mcu-avr-sleep] | 🟡 | 🟡 | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | [🟡][mcu-sleep-modes] | 🟡 | [🟡][mcu-ch32x035] | 🟡 |
-| USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | [🟡][mcu-nrf52840] |
+| USB device | · | 🟡 | 🟡 | · | 🟡 | 🟡 | 🟡 | 🟡 | [🟡][mcu-ch32x035] | ✅ |
 | USB host | · | ❌ | ❌ | · | · | ❌ | ❌ | ❌ | ❌ | · |
 | GDB | ✅ | ✅ | 🟡 | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | probe-rs | · | [🟡][debugging-probe-rs-and-humility] | [🟡][debugging-probe-rs-and-humility] | ✅ | ✅ | ✅ | ✅ | ✅ | 🟡 | 🟡 |

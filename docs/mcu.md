@@ -784,7 +784,7 @@ because the bootloader and UF2 files are not supported.
 | Watchdog | ✅ | |
 | RNG | ✅ | |
 | TEMP | 🟡 | Always 25 °C |
-| USBD, CDC ACM and isochronous transfers | 🟡 | Remote wakeup, low power mode |
+| USBD with CDC ACM, isochronous transfers, suspend and remote wakeup | ✅ | |
 | I2S master and slave | ✅ | |
 | Radio, and the CCM and AAR accelerators it uses | ❌ | |
 | EGU0–5 | ✅ | |
@@ -801,6 +801,9 @@ SoftDevice or a bootloader.
 | Terminal 0: UART0 or UARTE0 | TX P0.06, RX P0.08 | TX D6 (P1.11), RX D7 (P1.12) |
 | Terminal 1: UARTE1 | any pins | any pins |
 
+- **USB** uses the CDC host by default. For endpoint 8 use `System::usb_iso_in` and
+  `usb_iso_out`. Supply the idle delay and K pulse duration to `usb_suspend`, observe
+  `usb_wakeup_asserted`, and deliver the host response with `usb_resume`.
 - **Terminals** follow the controller, even if the firmware connects it to other pins.
 - **SPI and I2C components** use the number of the controller plus one: SPI3 is SPIM2. Their
   pins must match `PSEL`. Drive chip select and display control with GPIO or use

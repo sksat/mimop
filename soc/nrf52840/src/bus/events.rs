@@ -275,7 +275,9 @@ impl Bus {
 
 #[test]
 fn usb_endpoint_kinds() {
-    for o in [4, 0x20, 0x24, 0x28, 0x44, 0x48, 0x4c, 0x50, 0x54] {
+    for o in [
+        4, 0x20, 0x24, 0x28, 0x44, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x5c,
+    ] {
         assert!(valid(devices::USBD + o, true));
         assert!(!valid(devices::USBD + o, false));
     }
@@ -285,7 +287,7 @@ fn usb_endpoint_kinds() {
         assert!(valid(devices::USBD + o, false));
         assert!(!valid(devices::USBD + o, true));
     }
-    for o in [0x58, 0x5c, 0x200] {
+    for o in [0x200, 0x60] {
         assert!(!valid(devices::USBD + o, true));
         assert!(!valid(devices::USBD + o, false));
     }

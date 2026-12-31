@@ -228,6 +228,10 @@ impl Controller for Bus {
             if plugged {
                 self.vbus_rise()
             }
+            if !plugged {
+                self.usb.device.cancel_drive();
+                self.usb.device.suspended = None;
+            }
             self.usb.cable = plugged;
             self.clock.vbus = u32::from(plugged);
             self.clock.ready = plugged.then(|| self.now.saturating_add(640));
@@ -237,11 +241,17 @@ impl Controller for Bus {
     }
     fn schedule_usb(&mut self) {
         self.usb.device.powered = self.usb.wired && self.clock.vbus == 3 && self.clock.active[0];
-        self.usb.schedule(Tick(self.now), 64_000_000);
+        if self.usb.device.suspended.is_some() || (self.usb.cable && self.usb.device.low) {
+            self.usb.due = None;
+        } else {
+            self.usb.schedule(Tick(self.now), 64_000_000);
+        }
+
         self.usb_due = [
             self.clock.ready,
             self.clock.due[0],
             self.usb.device.dma_due,
+            self.usb.device.line_due,
             self.usb.due.map(|t| t.0),
         ]
         .into_iter()
@@ -254,6 +264,10 @@ impl Bus {
     fn power_event(&mut self, bit: u32) {
         self.clock.events.flags |= 1 << bit;
         self.events.push(CLOCK_POWER + 0x100 + 4 * bit);
+    }
+    pub(crate) fn usb_event(&mut self) {
+        self.emit_usb();
+        self.propagate()
     }
     fn emit_usb(&mut self) {
         events::emit(
@@ -292,6 +306,7 @@ impl Bus {
         r
     }
     pub(super) fn advance_usb(&mut self, now: u64) {
+        self.usb.device.advance_line(now);
         if self.clock.ready == Some(now) {
             self.clock.ready = None;
             self.clock.vbus = 3;

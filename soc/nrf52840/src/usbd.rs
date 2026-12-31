@@ -13,7 +13,7 @@ const SUPPORTED: u32 = 0x1ffffff;
 
 pub fn endpoint(o: u32, task: bool) -> bool {
     if task {
-        matches!(o, 4..=0x54)
+        matches!(o, 4..=0x5c)
     } else {
         (0x100..=0x160).contains(&o) && SUPPORTED & (1 << ((o - 0x100) / 4)) != 0
     }
@@ -36,6 +36,13 @@ pub struct Device {
     #[serde(skip)]
     pub pulses: u32,
     pub powered: bool,
+    pub suspended: Option<u64>,
+    pub low: bool,
+    dpdm: u32,
+    driven: u32,
+    earliest: u64,
+    duration: u64,
+    pub line_due: Option<u64>,
     enabled: bool,
     pullup: bool,
     cause: u32,
@@ -62,6 +69,23 @@ pub struct Device {
     dma: (usize, usize),
 }
 impl Device {
+    pub fn cancel_drive(&mut self) {
+        self.line_due = None;
+        self.driven = 0;
+    }
+    pub fn advance_line(&mut self, now: u64) {
+        if self.line_due == Some(now) {
+            if self.driven == 1 {
+                self.driven = 4;
+                self.line_due = Some(now.saturating_add(self.duration))
+            } else {
+                self.cancel_drive()
+            }
+        }
+    }
+    fn wakeup(&self) -> bool {
+        self.powered && self.driven == 4
+    }
     pub fn valid(&self) -> bool {
         self.shorts & !31 == 0
             && self.mask.iter().all(|&m| m <= 511)
@@ -216,6 +240,9 @@ impl Device {
         Some(())
     }
     pub fn access(&mut self, now: u64, o: u32, w: Option<u32>) -> Option<u32> {
+        if self.low && matches!(o,4..=0x5c|0x420..=0x460|0x470..=0x4c0|0x504|0x50c..=0x520) {
+            return None;
+        }
         let v = w.unwrap_or_default();
         if w.is_none() {
             return Some(match o {
@@ -244,7 +271,8 @@ impl Device {
                 0x510 => self.mask[0],
                 0x514 => self.mask[1],
                 0x520 => self.frame.into(),
-                0x52c => 0,
+                0x52c => self.low.into(),
+                0x508 => self.dpdm,
                 0x600..=0x7a8 => return self.descriptor(o, w),
                 _ => return None,
             });
@@ -284,6 +312,28 @@ impl Device {
                     ..Default::default()
                 }
             }
+            0x52c if v == 1 && self.enabled && self.suspended.is_some() => self.low = true,
+            0x52c if v == 0 => {
+                self.low = false;
+                if self.enabled {
+                    self.signal(1024)
+                }
+            }
+            0x508 if matches!(v, 0 | 1 | 2 | 4) => self.dpdm = v,
+            0x58 if v == 1 && self.powered && self.enabled && self.dpdm != 0 => {
+                self.cancel_drive();
+                if self.dpdm == 1 {
+                    if self.suspended.is_none() || self.duration == 0 {
+                        return None;
+                    }
+                    self.driven = 1;
+                    self.line_due = Some(self.earliest.max(now));
+                    self.advance_line(now);
+                } else {
+                    self.driven = self.dpdm
+                }
+            }
+            0x5c if v == 1 => self.cancel_drive(),
             0x504 if v <= 1 => self.pullup = v != 0,
             0x530 if v <= 1 => self.zero = v == 1,
             0x51c
@@ -355,6 +405,9 @@ impl UsbDevicePort for Device {
         self.powered && self.enabled && self.pullup
     }
     fn bus_reset(&mut self, _: u64) {
+        self.cancel_drive();
+        self.suspended = None;
+        self.low = false;
         self.ep = Default::default();
         self.iso = Default::default();
         self.iso_size = None;
@@ -385,16 +438,26 @@ impl UsbDevicePort for Device {
         }
         self.raise(1 << 21)
     }
-    fn suspend(&mut self, _: u64) {
+    fn suspend(&mut self, at: u64) {
+        self.suspended = Some(at);
         self.signal(1 << 8)
     }
     fn resume(&mut self, _: u64) {
+        self.suspended = None;
+        if self.driven == 1 {
+            self.cancel_drive()
+        }
         self.signal(1 << 9)
     }
     fn token(&mut self, _: u64, t: Token) -> Answer {
         let i = t.ep as usize;
 
-        if t.address != self.address || i >= 8 {
+        if self.low
+            || self.suspended.is_some()
+            || self.driven != 0
+            || t.address != self.address
+            || i >= 8
+        {
             return Answer::Silent;
         }
         let d = usize::from(!matches!(t.kind, Kind::In));
@@ -472,11 +535,45 @@ impl UsbDevicePort for Device {
 }
 
 impl crate::System {
+    /// Notify the device at suspend detection. Supply the remaining idle interval
+    /// and the hardware K pulse duration in 64 MHz ticks.
+    pub fn usb_suspend(&mut self, wait: u64, duration: u64) -> Result<(), String> {
+        self.sync();
+        let now = self.tick.0;
+        let d = &mut self.bus.usb.device;
+        if !d.pull_up() || d.suspended.is_some() || d.pending.is_some() || duration == 0 {
+            return Err(
+                "USB suspend requires an idle connected device and a nonzero K duration".into(),
+            );
+        }
+        d.earliest = now.saturating_add(wait);
+        d.duration = duration;
+        d.suspend(now);
+        self.bus.usb_event();
+        self.sync();
+        Ok(())
+    }
+    pub fn usb_wakeup_asserted(&self) -> bool {
+        self.bus.usb.device.wakeup()
+    }
+    /// Deliver the host's resume signalling independently of the device wake request.
+    pub fn usb_resume(&mut self) -> Result<(), String> {
+        self.sync();
+        let now = self.tick.0;
+        let link = &mut self.bus.usb;
+        let since = link.device.suspended.ok_or("USB bus is not suspended")?;
+        link.pause_for(now.saturating_sub(since));
+        link.device.resume(now);
+        self.bus.usb_event();
+        self.sync();
+        Ok(())
+    }
+
     /// Deliver a full-speed IN token on endpoint 8. None means no response.
     pub fn usb_iso_in(&mut self, address: u8) -> Option<Vec<u8>> {
         self.sync();
         let d = &mut self.bus.usb.device;
-        if d.address != address || !d.pull_up() {
+        if d.address != address || !d.pull_up() || d.low || d.suspended.is_some() || d.driven != 0 {
             return None;
         }
         d.iso_in()
@@ -485,7 +582,7 @@ impl crate::System {
     pub fn usb_iso_out(&mut self, address: u8, data: &[u8], crc_ok: bool) -> Result<(), String> {
         self.sync();
         let d = &mut self.bus.usb.device;
-        if d.address != address || !d.pull_up() {
+        if d.address != address || !d.pull_up() || d.low || d.suspended.is_some() || d.driven != 0 {
             return Ok(());
         }
         d.iso_out(data, crc_ok)
@@ -641,4 +738,30 @@ fn iso_frames() {
     assert_ne!(d.events.flags & (1 << 20), 0);
     d.iso_out(&[], true).unwrap();
     assert_eq!(d.access(0, 0x4c0, None), Some(1 << 16));
+}
+
+// PS v1.1 §§6.35.7, 6.35.12. Only DPDMDRIVE samples the selected line state.
+#[test]
+fn usb_suspend_registers() {
+    let mut d = Device {
+        powered: true,
+        ..Default::default()
+    };
+    d.access(0, 0x500, Some(1)).unwrap();
+    d.suspend(5);
+    assert_ne!(d.cause & 256, 0);
+    d.access(5, 0x52c, Some(1)).unwrap();
+    assert_eq!(d.access(6, 0x52c, None), Some(1));
+    assert_eq!(d.access(6, 0x510, None), None);
+    assert_eq!(d.access(6, 0x58, Some(1)), None);
+    d.access(7, 0x52c, Some(0)).unwrap();
+    assert_ne!(d.cause & 1024, 0);
+    d.access(8, 0x508, Some(4)).unwrap();
+    d.access(8, 0x58, Some(1)).unwrap();
+    d.access(9, 0x508, Some(2)).unwrap();
+    assert!(d.wakeup());
+    d.access(10, 0x5c, Some(1)).unwrap();
+    assert!(!d.wakeup());
+    d.resume(11);
+    assert_ne!(d.cause & 512, 0);
 }

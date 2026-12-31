@@ -189,3 +189,17 @@ fn iso_dma() {
         led(&mut b, 100_000, true)
     }
 }
+
+// PS v1.1 §§6.35.7.1–3.
+#[test]
+fn usb_suspend_firmware() {
+    if let Some(mut b) = boot("firmware-hal", "resume") {
+        b.usb().unwrap().set_cable(true);
+        led(&mut b, 100_000, false);
+        b.soc_mut().usb_suspend(128000, 128000).unwrap();
+        led(&mut b, 230_000, false);
+        assert!(b.soc_mut().usb_wakeup_asserted());
+        b.soc_mut().usb_resume().unwrap();
+        led(&mut b, 400_000, true);
+    }
+}
