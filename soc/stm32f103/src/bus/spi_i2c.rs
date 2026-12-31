@@ -71,6 +71,7 @@ pub(super) struct Devices {
     has_routes: bool,
     #[serde(skip)]
     cs: mimop_stm32_common::ip::spi_cs::ChipSelects,
+    i2c_wire: Option<Box<i2c_line::Wire>>,
     wire: Option<Box<mimop_stm32_common::ip::spi_cs::Wire>>,
     spi_ports: [SpiPort; 2],
     i2c_ports: [I2cPort; 2],
@@ -85,13 +86,15 @@ impl Devices {
             has_routes: false,
             cs: Default::default(),
             wire: None,
+            i2c_wire: None,
             spi_ports: Default::default(),
             i2c_ports: Default::default(),
         }
     }
     pub(super) fn rebuild_caches(&mut self) {
         self.refresh_deadline();
-        self.has_routes = self.wire.is_some()
+        self.has_routes = self.i2c_wire.is_some()
+            || self.wire.is_some()
             || self.spi_ports.iter().any(SpiPort::has_routes)
             || self.i2c_ports.iter().any(I2cPort::has_routes);
         self.cs.rebuild(&self.spi_ports);
@@ -144,6 +147,30 @@ impl Stm32f103Bus {
         {
             self.devices.spi[id.index()].dma_complete(tx);
         }
+    }
+    pub fn wire_i2c(
+        &mut self,
+        master: (u8, [u16; 2]),
+        slave: (u8, [u16; 2]),
+    ) -> Result<(), mimop::board_io::InputError> {
+        self.devices.i2c_wire = Some(i2c_line::Wire::new(master, slave, self.devices.i2c.len())?);
+        self.devices.has_routes = true;
+        self.refresh_links();
+        Ok(())
+    }
+    pub fn i2c_transfer(
+        &mut self,
+        x: mimop::board_io::I2cTransfer,
+        hz: u64,
+    ) -> Result<(), mimop::board_io::InputError> {
+        let now = self.now;
+        i2c_line::submit(&mut self.devices.i2c, x, now, hz)?;
+        self.devices.refresh_deadline();
+        self.events_dirty.set(true);
+        Ok(())
+    }
+    pub fn take_i2c_result(&mut self) -> Option<mimop::board_io::I2cResult> {
+        i2c_line::result(&mut self.devices.i2c)
     }
     pub fn wire_spi(
         &mut self,
@@ -332,6 +359,9 @@ impl Stm32f103Bus {
         let linked = |id: usize, key: u16, signal| {
             Self::bus_route(&self.gpio, &self.afio, key, signal, id as u8 + 1).is_ok()
         };
+        if let Some(w) = &mut self.devices.i2c_wire {
+            w.refresh(linked)
+        }
         if let Some(wire) = &mut self.devices.wire {
             let slave = wire.slave_bus();
             wire.refresh(|i, key, signal| {
@@ -378,6 +408,7 @@ impl Stm32f103Bus {
     }
     pub(super) fn inherit_devices(&mut self, old: &mut Self) {
         self.devices.wire = old.devices.wire.take();
+        self.devices.i2c_wire = old.devices.i2c_wire.take();
         self.devices.spi_ports = std::mem::take(&mut old.devices.spi_ports);
         self.devices.i2c_ports = std::mem::take(&mut old.devices.i2c_ports);
         self.devices.rebuild_caches();
@@ -418,8 +449,18 @@ impl Stm32f103Bus {
                     let count = self.i2c_dma_count(id);
                     self.devices.i2c[n].set_dma_remaining(count);
                 }
-                let i = &mut self.devices.i2c[n];
-                i.sync(self.now, &mut self.devices.i2c_ports[n]);
+                if let Some(k) = i2c_line::sync(
+                    &mut self.devices.i2c,
+                    n,
+                    self.now,
+                    &mut self.devices.i2c_ports[n],
+                    self.devices.i2c_wire.as_deref(),
+                ) {
+                    self.devices.irq_dirty |= 1 << (2 + k);
+                    self.devices
+                        .events
+                        .update(2 + k, self.devices.i2c[k].next_event());
+                }
             }
         }
     }
@@ -502,3 +543,5 @@ impl Stm32f103Bus {
         }
     }
 }
+
+use mimop_stm32_common::ip::i2c_line;

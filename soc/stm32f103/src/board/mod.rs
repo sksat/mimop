@@ -477,6 +477,16 @@ impl<W: Wiring> Board<W> {
     }
 }
 impl<W: Wiring> BoardInput for Board<W> {
+    fn i2c_transfer(
+        &mut self,
+        x: mimop::board_io::I2cTransfer,
+    ) -> Result<(), mimop::board_io::InputError> {
+        let hz = mimop::board::Board::sys_clk_hz(self);
+        self.system.bus_mut().i2c_transfer(x, hz)
+    }
+    fn take_i2c_result(&mut self) -> Option<mimop::board_io::I2cResult> {
+        self.system.bus_mut().take_i2c_result()
+    }
     fn spi_transfer(
         &mut self,
         x: mimop::board_io::SpiTransfer,

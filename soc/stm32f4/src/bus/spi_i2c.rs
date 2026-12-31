@@ -23,6 +23,7 @@ pub(super) struct SerialPorts {
     changed: u16,
     #[serde(skip)]
     has_routes: bool,
+    i2c_wire: Option<Box<i2c_line::Wire>>,
     wire: Option<Box<mimop_stm32_common::ip::spi_cs::Wire>>,
     spi_ports: [SpiPort; 5],
     i2c_ports: [I2cPort; 3],
@@ -41,6 +42,7 @@ impl SerialPorts {
             changed: 0,
             has_routes: false,
             wire: None,
+            i2c_wire: None,
             spi_ports: Default::default(),
             i2c_ports: Default::default(),
             cs: [0; 6],
@@ -53,6 +55,7 @@ impl SerialPorts {
     }
     pub(super) fn inherit(&mut self, old: &mut Self) {
         self.wire = old.wire.take();
+        self.i2c_wire = old.i2c_wire.take();
         self.spi_ports = std::mem::take(&mut old.spi_ports);
         self.i2c_ports = std::mem::take(&mut old.i2c_ports);
         self.cs = old.cs;
@@ -101,7 +104,15 @@ impl SerialPorts {
                     }
                 } else {
                     let j = i - self.spi.len();
-                    self.i2c[j].sync(now, &mut self.i2c_ports[j]);
+                    if let Some(k) = i2c_line::sync(
+                        &mut self.i2c,
+                        j,
+                        now,
+                        &mut self.i2c_ports[j],
+                        self.i2c_wire.as_deref(),
+                    ) {
+                        self.update(5 + k, true);
+                    }
                 }
                 let id = if i < self.spi.len() {
                     SpiId::ALL[i].peripheral_id()
@@ -158,7 +169,8 @@ impl RestoreState for SerialPorts {
         Ok(())
     }
     fn rebuild_caches(&mut self) {
-        self.has_routes = self.wire.is_some()
+        self.has_routes = self.i2c_wire.is_some()
+            || self.wire.is_some()
             || self.spi_ports.iter().any(SpiPort::has_routes)
             || self.i2c_ports.iter().any(I2cPort::has_routes);
         self.cs.fill(0);
@@ -179,6 +191,33 @@ impl RestoreState for SerialPorts {
     }
 }
 impl<C: F4Chip> Stm32f4Bus<C> {
+    pub fn wire_i2c(
+        &mut self,
+        master: (u8, [u16; 2]),
+        slave: (u8, [u16; 2]),
+    ) -> Result<(), mimop::board_io::InputError> {
+        self.ports.i2c_wire = Some(i2c_line::Wire::new(master, slave, self.ports.i2c.len())?);
+        self.ports.has_routes = true;
+        self.refresh_links();
+        Ok(())
+    }
+    pub fn i2c_transfer(
+        &mut self,
+        x: mimop::board_io::I2cTransfer,
+        hz: u64,
+    ) -> Result<(), mimop::board_io::InputError> {
+        let now = self.now;
+        let i = i2c_line::submit(&mut self.ports.i2c, x, now, hz)?;
+        self.ports
+            .deadlines
+            .update(5 + i, self.ports.i2c[i].next_event());
+        self.bump_boundary_generation();
+        self.invalidate_ports();
+        Ok(())
+    }
+    pub fn take_i2c_result(&mut self) -> Option<mimop::board_io::I2cResult> {
+        i2c_line::result(&mut self.ports.i2c)
+    }
     pub fn wire_spi(
         &mut self,
         master: (u8, [u16; 3]),
@@ -361,6 +400,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let linked = |id: usize, key: u16, signal| {
             Self::bus_route(&self.gpio, key, signal, id as u8 + 1).is_ok()
         };
+        if let Some(w) = &mut self.ports.i2c_wire {
+            w.refresh(linked)
+        }
         if let Some(wire) = &mut self.ports.wire {
             wire.refresh(linked);
         }
@@ -481,8 +523,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 (i, value, spi.unsupported())
             }
             Target::I2c(i, o) => {
+                if self.ports.i2c_wire.is_some() {
+                    self.ports.sync(now, self.enabled_mask);
+                } else {
+                    self.ports.i2c[i].sync(now, &mut self.ports.i2c_ports[i]);
+                }
                 let ip = &mut self.ports.i2c[i];
-                ip.sync(now, &mut self.ports.i2c_ports[i]);
                 let value = if let Some(v) = write {
                     ip.write(o & !3, v, lanes, now);
                     0
@@ -549,3 +595,5 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
     }
 }
+
+use mimop_stm32_common::ip::i2c_line;

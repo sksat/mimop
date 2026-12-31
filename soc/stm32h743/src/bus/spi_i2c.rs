@@ -23,6 +23,7 @@ pub(super) struct Links {
     pub(super) has_routes: bool,
     #[serde(skip)]
     cs: mimop_stm32_common::ip::spi_cs::ChipSelects,
+    i2c_wire: Option<Box<i2c_line::Wire>>,
     wire: Option<Box<mimop_stm32_common::ip::spi_cs::Wire>>,
     spi_ports: [SpiPort; 6],
     i2c_ports: [I2cPort; 4],
@@ -38,12 +39,14 @@ impl Links {
             has_routes: false,
             cs: Default::default(),
             wire: None,
+            i2c_wire: None,
             spi_ports: Default::default(),
             i2c_ports: Default::default(),
         }
     }
     pub(super) fn inherit_ports(&mut self, old: &mut Self) {
         self.wire = old.wire.take();
+        self.i2c_wire = old.i2c_wire.take();
         self.spi_ports = std::mem::take(&mut old.spi_ports);
         self.i2c_ports = std::mem::take(&mut old.i2c_ports);
         self.rebuild_port_caches();
@@ -62,13 +65,40 @@ impl Links {
         self.deadline
     }
     fn rebuild_port_caches(&mut self) {
-        self.has_routes = self.wire.is_some()
+        self.has_routes = self.i2c_wire.is_some()
+            || self.wire.is_some()
             || self.spi_ports.iter().any(SpiPort::has_routes)
             || self.i2c_ports.iter().any(I2cPort::has_routes);
         self.cs.rebuild(&self.spi_ports);
     }
 }
 impl Stm32h743Bus {
+    pub fn wire_i2c(
+        &mut self,
+        master: (u8, [u16; 2]),
+        slave: (u8, [u16; 2]),
+    ) -> Result<(), mimop::board_io::InputError> {
+        self.links.i2c_wire = Some(i2c_line::Wire::new(master, slave, self.links.i2c.len())?);
+        self.links.has_routes = true;
+        self.refresh_links();
+        Ok(())
+    }
+    pub fn i2c_transfer(
+        &mut self,
+        x: mimop::board_io::I2cTransfer,
+        hz: u64,
+    ) -> Result<(), mimop::board_io::InputError> {
+        let now = self.now;
+        let i = i2c_line::submit(&mut self.links.i2c, x, now, hz)?;
+        self.links.events.invalidate(1 << (6 + i));
+        self.links_dirty = true;
+        self.refresh_link_deadline();
+        self.deadline.set(None);
+        Ok(())
+    }
+    pub fn take_i2c_result(&mut self) -> Option<mimop::board_io::I2cResult> {
+        i2c_line::result(&mut self.links.i2c)
+    }
     pub fn wire_spi(
         &mut self,
         master: (u8, [u16; 3]),
@@ -275,6 +305,9 @@ impl Stm32h743Bus {
         let linked = |id: usize, key: u16, signal| {
             Self::bus_route(&self.gpio, key, signal, id as u8 + 1).is_ok()
         };
+        if let Some(w) = &mut self.links.i2c_wire {
+            w.refresh(linked)
+        }
         if let Some(wire) = &mut self.links.wire {
             wire.refresh(linked);
         }
@@ -342,7 +375,16 @@ impl Stm32h743Bus {
         let now = self.now;
         self.links.events.invalidate(1 << (6 + i));
         self.links.dirty |= 1 << (6 + i);
-        self.links.i2c[i].sync(now, &mut self.links.i2c_ports[i]);
+        if let Some(k) = i2c_line::sync(
+            &mut self.links.i2c,
+            i,
+            now,
+            &mut self.links.i2c_ports[i],
+            self.links.i2c_wire.as_deref(),
+        ) {
+            self.links.dirty |= 1 << (6 + k);
+            self.links.events.invalidate(1 << (6 + k));
+        }
     }
     pub(super) fn sync_due_links(&mut self) {
         if self.links.deadline.is_none_or(|t| t > self.now) {
@@ -593,3 +635,5 @@ fn restored_bus_errors_drive_only_er() {
         assert!(!nvic.line_level(id.er_irq()));
     }
 }
+
+use mimop_stm32_common::ip::i2c_line;

@@ -23,6 +23,7 @@ pub(super) struct SerialBuses {
     pub(super) has_routes: bool,
     #[serde(skip)]
     cs: mimop_stm32_common::ip::spi_cs::ChipSelects,
+    i2c_wire: Option<Box<i2c_line::Wire>>,
     wire: Option<Box<mimop_stm32_common::ip::spi_cs::Wire>>,
     spi_ports: [SpiPort; 2],
     i2c_ports: [I2cPort; 2],
@@ -59,13 +60,14 @@ impl SerialBuses {
     pub(super) fn new() -> Self {
         Self {
             spi: SpiId::ALL.map(spi::Spi::new),
-            i2c: Default::default(),
+            i2c: [i2c::I2c::new(), i2c::I2c::basic()],
             events: Default::default(),
             irq_levels: 0,
             dirty: 15,
             cs: Default::default(),
             has_routes: false,
             wire: None,
+            i2c_wire: None,
             spi_ports: Default::default(),
             i2c_ports: Default::default(),
         }
@@ -122,7 +124,16 @@ impl SerialBuses {
                 self.spi[i].next_event()
             } else {
                 let j = i - 2;
-                self.i2c[j].sync(now, &mut self.i2c_ports[j]);
+                if let Some(k) = i2c_line::sync(
+                    &mut self.i2c,
+                    j,
+                    now,
+                    &mut self.i2c_ports[j],
+                    self.i2c_wire.as_deref(),
+                ) {
+                    self.dirty |= 1 << (2 + k);
+                    self.events.update(2 + k, self.i2c[k].next_event());
+                }
                 self.i2c[j].next_event()
             };
             self.events.update(i, next);
@@ -160,6 +171,7 @@ impl SerialBuses {
     pub(super) fn inherit(&mut self, old: &mut Self, now: Tick) {
         old.sync(now);
         self.wire = old.wire.take();
+        self.i2c_wire = old.i2c_wire.take();
         self.spi_ports = std::mem::take(&mut old.spi_ports);
         self.i2c_ports = std::mem::take(&mut old.i2c_ports);
         self.has_routes = old.has_routes;
@@ -167,7 +179,8 @@ impl SerialBuses {
     }
     pub(super) fn rebuild_caches(&mut self) {
         self.refresh_deadline();
-        self.has_routes = self.wire.is_some()
+        self.has_routes = self.i2c_wire.is_some()
+            || self.wire.is_some()
             || self.spi_ports.iter().any(SpiPort::has_routes)
             || self.i2c_ports.iter().any(I2cPort::has_routes);
         self.cs.rebuild(&self.spi_ports);
@@ -196,6 +209,30 @@ impl Stm32g071Bus {
         {
             self.serial.spi[id.index()].dma_complete(tx);
         }
+    }
+    pub fn wire_i2c(
+        &mut self,
+        master: (u8, [u16; 2]),
+        slave: (u8, [u16; 2]),
+    ) -> Result<(), mimop::board_io::InputError> {
+        self.serial.i2c_wire = Some(i2c_line::Wire::new(master, slave, self.serial.i2c.len())?);
+        self.serial.has_routes = true;
+        self.refresh_links();
+        Ok(())
+    }
+    pub fn i2c_transfer(
+        &mut self,
+        x: mimop::board_io::I2cTransfer,
+        hz: u64,
+    ) -> Result<(), mimop::board_io::InputError> {
+        let now = self.tick;
+        i2c_line::submit(&mut self.serial.i2c, x, now, hz)?;
+        self.serial.refresh_deadline();
+        self.invalidate_event_cache();
+        Ok(())
+    }
+    pub fn take_i2c_result(&mut self) -> Option<mimop::board_io::I2cResult> {
+        i2c_line::result(&mut self.serial.i2c)
     }
     pub fn wire_spi(
         &mut self,
@@ -358,6 +395,9 @@ impl Stm32g071Bus {
         let linked = |id: usize, key: u16, signal| {
             Self::bus_route(&self.gpio, key, signal, id as u8 + 1).is_ok()
         };
+        if let Some(w) = &mut self.serial.i2c_wire {
+            w.refresh(linked)
+        }
         if let Some(wire) = &mut self.serial.wire {
             wire.refresh(linked);
         }
@@ -451,8 +491,12 @@ impl Stm32g071Bus {
             }
             I2c(id) => {
                 let i = id.index();
+                if self.serial.i2c_wire.is_some() {
+                    self.serial.sync(now);
+                } else {
+                    self.serial.i2c[i].sync(now, &mut self.serial.i2c_ports[i]);
+                }
                 let s = &mut self.serial.i2c[i];
-                s.sync(now, &mut self.serial.i2c_ports[i]);
                 if !enabled {
                     return 0;
                 }
@@ -524,3 +568,5 @@ impl Stm32g071Bus {
             }
     }
 }
+
+use mimop_stm32_common::ip::i2c_line;
