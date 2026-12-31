@@ -1772,6 +1772,8 @@ mod tests {
             ("nucleo-h743zi2", 0xffcf_fffc, 3300),
             ("nucleo-h753zi", 0xffcf_fffc, 3300),
             ("blue-pill", 0x03ff, 3300),
+            ("nrf52840-dk", 0xff, 3300),
+            ("xiao-nrf52840", 0xff, 3300),
         ] {
             let mut sys = Emulator::new(name).unwrap();
             let caps: serde_json::Value =

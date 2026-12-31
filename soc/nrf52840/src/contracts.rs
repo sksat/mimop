@@ -128,3 +128,122 @@ fn strict_endpoints_and_shared_modes() {
         assert!(b.failure.take().unwrap().contains(name));
     }
 }
+
+const ADC: u32 = 0x40007000;
+const PWM: u32 = 0x4001c000;
+const WDT: u32 = 0x40010000;
+const RNG: u32 = 0x4000d000;
+const TEMP: u32 = 0x4000c000;
+const NVMC: u32 = 0x4001e000;
+fn writes(b: &mut Bus, base: u32, values: &[(u32, u32)]) {
+    for &(o, v) in values {
+        b.write32(&(), base + o, v).unwrap();
+    }
+}
+fn next(b: &mut Bus) {
+    b.set_now(b.next_event().unwrap());
+}
+#[test]
+fn flash_loader() {
+    let mut b = Bus::default();
+    assert!(b.write32(&(), 4096, 0).is_err());
+    for v in [0xff0, 0xf0f] {
+        writes(&mut b, NVMC, &[(0x504, 1)]);
+        b.write32(&(), 4096, v).unwrap();
+        assert_eq!(b.read32(&(), NVMC + 0x400).unwrap(), 0);
+        next(&mut b);
+    }
+    assert_eq!(b.peek(4096, 4), Some(0xf00));
+    writes(&mut b, NVMC, &[(0x504, 2), (0x508, 4096)]);
+    next(&mut b);
+    assert_eq!(b.peek(4096, 4), Some(!0));
+}
+#[test]
+fn scan_limits() {
+    let mut b = Bus::default();
+    writes(
+        &mut b,
+        ADC,
+        &[
+            (0x500, 1),
+            (0x510, 9),
+            (0x51c, 900 << 16),
+            (0x520, 1),
+            (0x62c, 0x20000000),
+            (0x630, 2),
+            (0, 1),
+        ],
+    );
+    next(&mut b);
+    writes(&mut b, ADC, &[(4, 1)]);
+    while b.next_event().is_some() {
+        next(&mut b)
+    }
+    assert_eq!(b.peek(0x20000000, 4), Some(938));
+    for o in [0x104, 0x118] {
+        assert_eq!(b.read32(&(), ADC + o).unwrap(), 1);
+    }
+    assert_eq!(b.read32(&(), ADC + 0x634).unwrap(), 2);
+}
+#[test]
+fn pwm_pin_and_stop() {
+    for base in [PWM, 0x40021000, 0x40022000, 0x4002d000] {
+        let mut b = Bus::default();
+        b.write32(&(), 0x20000000, 0x8005).unwrap();
+        writes(
+            &mut b,
+            base,
+            &[
+                (0x560, 13),
+                (0x508, 10),
+                (0x520, 0x20000000),
+                (0x524, 1),
+                (0x500, 1),
+                (0x200, 1),
+                (8, 1),
+            ],
+        );
+        assert_ne!(b.pads & 8192, 0);
+        b.set_now(Tick(20));
+        assert_eq!(b.pads & 8192, 0);
+        b.set_now(Tick(40));
+        assert_eq!(b.read32(&(), base + 0x104).unwrap(), 1);
+        assert_eq!(b.next_event(), None);
+    }
+}
+#[test]
+fn watchdog_requests() {
+    let mut b = Bus::default();
+    writes(
+        &mut b,
+        WDT,
+        &[(0x504, 31), (0x508, 3), (0, 1), (0x600, 0x6e524635)],
+    );
+    assert_eq!(b.read32(&(), WDT + 0x404).unwrap(), 2);
+    b.set_now(Tick(100));
+    writes(&mut b, WDT, &[(0x604, 0x6e524635)]);
+    assert_eq!(b.next_event(), Some(Tick(62600)));
+    next(&mut b);
+    assert_eq!(b.read32(&(), WDT + 0x100).unwrap(), 1);
+}
+#[test]
+fn entropy_starts_temperature() {
+    let mut b = Bus::default();
+    let mut nvic = mimop_cortex_m::v7m::nvic::Nvic::new();
+    writes(
+        &mut b,
+        PPI,
+        &[(0x510, RNG + 0x100), (0x514, TEMP), (0x500, 1)],
+    );
+    writes(&mut b, TEMP, &[(0x304, 1)]);
+    writes(&mut b, RNG, &[(0x200, 1), (0x304, 1), (0, 1)]);
+    next(&mut b);
+    b.sample(&mut nvic);
+    assert!(nvic.line_level(13));
+    assert!(!nvic.line_level(12));
+    next(&mut b);
+    b.sample(&mut nvic);
+    assert!(nvic.line_level(12));
+    assert_eq!(b.read32(&(), TEMP + 0x508).unwrap(), 100);
+    assert_eq!(b.next_event(), None);
+}
