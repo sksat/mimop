@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the pin function tables of the STM32 crates.
+"""Generate the pin function tables of the STM32 crates that select them with AFR.
 
 Reads third_party/stm32-open-pin-data (STMicroelectronics, BSD-3-Clause) and
 writes src/pin_functions/<chip>.rs of each SoC crate. --check only compares.

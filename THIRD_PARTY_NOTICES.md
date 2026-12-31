@@ -426,7 +426,7 @@ MMIO. The submodule is not part of any crate or build artifact.
 <https://github.com/STMicroelectronics/STM32_open_pin_data> pinned to tag
 `STM32CubeMX-DB.6.0.190` (commit `45c04599e2e0a788c5ed9b6218dc5a28a36041f7`). mimop does not modify
 its files. `scripts/gen_stm32_pin_functions.py` generates the pin function tables
-of the STM32 SoC crates (`pin_functions.rs`) from the MCU files and the GPIO files in
+of the F4, G0, L4 and H7 crates (`pin_functions.rs`) from the MCU files and the GPIO files in
 `mcu/IP/`; each table contains the license text. The STM32G071 pin conformance tests read only
 `mcu/STM32G071R(6-8-B)Tx.xml` and
 `boards/M01_Nucleo_NUCLEO-G071RB_STM32G071RB_Board_AllConfig.ioc`; the

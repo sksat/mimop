@@ -1,4 +1,5 @@
 //! DS5319 Table 5 and RM0008 §9.3 default routes against CubeMX's LQFP48 data.
+use mimop::board_io::BoardSignals;
 use mimop_blue_pill::PACKAGE_PINS;
 use mimop_stm32f103::{
     af::{self, Signal},
@@ -49,6 +50,26 @@ fn lqfp48_bonding_positions_and_default_signals() {
     for &entry in PACKAGE_PINS {
         assert!(positions.contains(&entry), "{entry:?}");
     }
+
+    let board = mimop_blue_pill::BluePill::new();
+    let mut functions = BTreeSet::new();
+    for (index, port) in ['A', 'B', 'C', 'D'].into_iter().enumerate() {
+        for pin in 0..16u8 {
+            for function in board.pin_functions(index as u8 * 16 + pin) {
+                for signal in function.signals {
+                    functions.insert((format!("P{port}{pin}"), signal.into_owned()));
+                }
+            }
+        }
+    }
+    functions.retain(|(_, signal)| signal != "Analog");
+    // CubeMX also lists the EXTI lines that trigger the ADC and the wakeup input.
+    let expected: BTreeSet<_> = signals
+        .iter()
+        .filter(|(_, signal)| !signal.contains("_EXTI") && signal != "SYS_WKUP")
+        .cloned()
+        .collect();
+    assert_eq!(functions, expected);
 
     use mimop::bus_component::BusSignal::*;
     let mut bus = BTreeSet::new();

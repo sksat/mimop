@@ -673,6 +673,18 @@ impl<W: Wiring> BoardSignals for Board<W> {
     fn led_states(&self) -> LedStates {
         LedStates::Single { on: self.led_on() }
     }
+    fn pin_functions(&self, pin: u8) -> Vec<mimop::board_io::PinFunction> {
+        if BONDED.checked_shr(pin.into()).unwrap_or(0) & 1 == 0 {
+            return Vec::new();
+        }
+        crate::pin_functions::functions(pin)
+    }
+    fn selected_pin_functions(&self, pin: u8) -> u32 {
+        if BONDED.checked_shr(pin.into()).unwrap_or(0) & 1 == 0 {
+            return 0;
+        }
+        crate::pin_functions::selected(self.system.bus(), PORTS[usize::from(pin / 16)], pin)
+    }
     fn gpio_output_state(&self) -> GpioSnapshot {
         let mut output = 0u64;
         let mut output_enable = 0u64;

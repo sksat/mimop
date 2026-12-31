@@ -116,7 +116,7 @@ pub struct Stm32f103Bus {
     pub(crate) wwdg: mimop_stm32_common::ip::wwdg::Wwdg,
     flash_if: FlashInterface,
     gpio: [GpioPort; 5],
-    tim: [Tim; 4],
+    pub(crate) tim: [Tim; 4],
     timer_requests: mimop_stm32_common::ip::tim::TimDmaRequests<4>,
     #[serde(skip)]
     timer_outputs: [[bool; 4]; 4],
@@ -1088,6 +1088,10 @@ impl Stm32f103Bus {
     }
     pub fn take_op_limits(&mut self) -> Vec<(String, String)> {
         self.attention.take_op_limits()
+    }
+    /// Inspect a timer.
+    pub fn timer(&self, id: TimId) -> &Tim {
+        &self.tim[id.index()]
     }
     /// Inspect a USART.
     pub fn usart(&self, id: UsartId) -> &Usart {
