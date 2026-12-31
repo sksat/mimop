@@ -225,10 +225,9 @@ impl Stm32g071Bus {
         Ok(())
     }
     pub fn take_spi_result(&mut self) -> Option<mimop::board_io::SpiResult> {
-        self.serial
-            .spi
-            .iter_mut()
-            .find_map(|spi| mimop_stm32_common::ip::spi::External::take(&mut spi.external))
+        mimop_stm32_common::ip::spi::External::take_next(
+            self.serial.spi.iter_mut().map(|spi| &mut spi.external),
+        )
     }
     /// Instance connection ignores AF routing. Only active-low CS samples a pad.
     pub fn attach_spi_component(

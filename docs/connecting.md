@@ -196,16 +196,20 @@ spi = { bus = 0, words = [1, 2, 3], hz = 1000000 }
 Use the same fields with `s.spi({bus: 0, words: [1, 2, 3], hz: 1000000})` in
 TypeScript, or pass a `mimop::board_io::SpiTransfer` to a Rust scenario's
 `spi` method or `BoardInput::spi_transfer`. The host addresses the controller
-directly and follows its frame format, clock mode and word width. On RP, use bus 0 or 1, keep the clock at or below
+directly and follows its frame format, clock mode and word width.
+On RP, use bus 0 or 1, keep the clock at or below
 one twelfth of clk_peri and supply an eight-bit command for each Microwire word.
 On STM32, use the peripheral number (1 for SPI1 through 6 for SPI6 where
 present). For example, `s.spi({bus: 2, words: [0x58, 0], hz: 10000})`
 clocks two 8-bit frames on SPI2. For H7 frames wider than 16 bits,
-provide two words per frame, high word first. Results use the same layout. Collect the result before submitting another
-transfer on the same bus.
-`BoardInput::take_spi_result` returns a completed transaction.
+provide two words per frame, high word first. Results use the same layout.
+Wait for the transfer to finish before submitting another on the same bus.
+`BoardInput::take_spi_result` returns transactions in completion order.
 The result contains `bus` and `words`, with `None` for disabled output or an
-empty transmit FIFO. H7 returns its configured underrun pattern instead. The browser bindings use JSON and the same method names.
+empty transmit FIFO. On H7, the first frame with an empty FIFO and
+`UDRDET=00` is unpredictable and returns `None`. Subsequent frames carry the
+configured pattern until firmware clears UDR. The browser bindings use JSON
+and the same method names.
 With `mimop serve`, send a `board_input` action such as
 `{"kind":"spi","transfer":{"bus":1,"words":[42],"hz":100000}}` and poll
 `take_spi_result`. A missing result or word is JSON `null`.

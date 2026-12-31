@@ -215,10 +215,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         Ok(())
     }
     pub fn take_spi_result(&mut self) -> Option<mimop::board_io::SpiResult> {
-        self.ports
-            .spi
-            .iter_mut()
-            .find_map(|spi| mimop_stm32_common::ip::spi::External::take(&mut spi.external))
+        mimop_stm32_common::ip::spi::External::take_next(
+            self.ports.spi.iter_mut().map(|spi| &mut spi.external),
+        )
     }
 
     /// Instance connection without AF checks. None means permanently selected.

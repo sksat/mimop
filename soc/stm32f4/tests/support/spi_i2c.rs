@@ -451,16 +451,56 @@ fn routed_i2c_restore_and_reset() {
 
 // RM0383 §20.3 and RM0390 SPI functional description. PA5..7 to PB13..15.
 #[test]
-fn wired_slave(){
- let mut sys=System::new(None);
- sys.bus_mut().load_flash(0,&[0,0,2,32,9,0,0,8,254,231]);
- sys.reset().unwrap();
- let b=sys.bus_mut();
- let pb=PA+1024;
- let slave=0x40003800;
- b.wire_spi((1,[5,7,6]),(2,[29,31,30])).unwrap();
- for (a,v) in [(RCC+48,3),(RCC+68,4096),(RCC+64,1<<14),(PA,0xa800),(PA+32,0x55500000),(pb,0xa8000000),(pb+36,0x55500000),(slave,0x240),(slave+12,0x92),(SPI,0x344),(SPI+12,0x13)]{w(b,a,v);}
- sys.run_until(Tick(20));
- assert_eq!(r(sys.bus_mut(),SPI+12),0x92);
- assert_eq!(r(sys.bus_mut(),slave+12),0x13);
+fn wired_slave() {
+    let mut sys = System::new(None);
+    sys.bus_mut()
+        .load_flash(0, &[0, 0, 2, 32, 9, 0, 0, 8, 254, 231]);
+    sys.reset().unwrap();
+    let b = sys.bus_mut();
+    let pb = PA + 1024;
+    let slave = 0x40003800;
+    b.wire_spi((1, [5, 7, 6]), (2, [29, 31, 30])).unwrap();
+    for (a, v) in [
+        (RCC + 48, 3),
+        (RCC + 68, 4096),
+        (RCC + 64, 1 << 14),
+        (PA, 0xa800),
+        (PA + 32, 0x55500000),
+        (pb, 0xa8000000),
+        (pb + 36, 0x55500000),
+        (slave, 0x240),
+        (slave + 12, 0x92),
+        (SPI, 0x344),
+        (SPI + 12, 0x13),
+    ] {
+        w(b, a, v);
+    }
+    sys.run_until(Tick(20));
+    assert_eq!(r(sys.bus_mut(), SPI + 12), 0x92);
+    assert_eq!(r(sys.bus_mut(), slave + 12), 0x13);
+}
+
+// RM0383 §20.3 and RM0390 SPI. Independent clocks may complete out of order.
+#[test]
+fn host_completion_order() {
+    let mut sys = System::new(None);
+    sys.bus_mut()
+        .load_flash(0, &[0, 0, 2, 32, 9, 0, 0, 8, 254, 231]);
+    sys.reset().unwrap();
+    let request = |bus, hz| mimop::board_io::SpiTransfer {
+        bus,
+        hz,
+        words: vec![1],
+    };
+    sys.bus_mut().spi_transfer(request(1, 1), 16).unwrap();
+    sys.bus_mut().spi_transfer(request(2, 8), 16).unwrap();
+    sys.run_until(Tick(40));
+    sys.bus_mut().spi_transfer(request(2, 8), 16).unwrap();
+    sys.run_until(Tick(160));
+    for bus in [2, 2, 1] {
+        let result = sys.bus_mut().take_spi_result().unwrap();
+        assert_eq!(result.bus, bus);
+        assert_eq!(result.words, [None]);
+    }
+    assert!(sys.bus_mut().take_spi_result().is_none());
 }

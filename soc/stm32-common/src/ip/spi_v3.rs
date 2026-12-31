@@ -563,7 +563,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
     #[inline]
     pub fn next_event(&self) -> Option<Tick> {
         if !self.clock_enabled {
-            return None;
+            return self.external.as_ref().and_then(|x| x.due());
         }
         let active = self.active.as_ref().map(|f| f.end);
         if let Some(due) = self.external.as_ref().and_then(|e| e.due()) {

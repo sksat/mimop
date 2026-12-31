@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub struct External {
     request: SpiTransfer,
     result: SpiResult,
+    completed: std::collections::VecDeque<(Tick, SpiResult)>,
     start: Tick,
     clock: u64,
     cycles: u64,
@@ -30,10 +31,18 @@ impl External {
             .get_mut(i)
             .ok_or_else(|| InputError::InvalidArgument("SPI bus".into()))?;
         let (bits, slot) = port(controller);
-        if slot.is_some() || wire.is_some_and(|w| w.contains(request.bus)) {
+        if slot.as_ref().is_some_and(|x| x.due().is_some())
+            || wire.is_some_and(|w| w.contains(request.bus))
+        {
             return Err(InputError::Unsupported("SPI bus occupied".into()));
         }
-        *slot = Some(Self::new(request, now, hz, bits)?);
+        let mut pending = Self::new(request, now, hz, bits)?;
+        if let Some(previous) = slot.take() {
+            let end = previous.end(previous.cycles);
+            pending.completed = previous.completed;
+            pending.completed.push_back((end, previous.result));
+        }
+        *slot = Some(pending);
         Ok(i)
     }
 
@@ -50,6 +59,7 @@ impl External {
             ));
         }
         Ok(Box::new(Self {
+            completed: Default::default(),
             result: SpiResult {
                 bus: request.bus,
                 words: vec![],
@@ -67,10 +77,13 @@ impl External {
             return None;
         }
         let cycles = self.cycles.saturating_add(self.bits.into());
+        Some(self.end(cycles))
+    }
+    fn end(&self, cycles: u64) -> Tick {
         let ticks = cycles
             .saturating_mul(self.clock)
             .div_ceil(self.request.hz.max(1).into());
-        Some(Tick(self.start.0.saturating_add(ticks)))
+        Tick(self.start.0.saturating_add(ticks))
     }
     pub(crate) fn valid(&self) -> bool {
         self.request.validate().is_ok()
@@ -105,7 +118,29 @@ impl External {
             self.bits = bits;
         }
     }
+    /// A scenario can issue more transfers before the host drains previous results.
+    pub fn take_next<'a>(
+        slots: impl Iterator<Item = &'a mut Option<Box<Self>>>,
+    ) -> Option<SpiResult> {
+        let (_, slot) = slots
+            .filter_map(|slot| {
+                let x = slot.as_ref()?;
+                let t = if let Some((end, _)) = x.completed.front() {
+                    *end
+                } else if x.due().is_none() {
+                    x.end(x.cycles)
+                } else {
+                    return None;
+                };
+                Some((t, slot))
+            })
+            .min_by_key(|(t, _)| *t)?;
+        Self::take(slot)
+    }
     pub fn take(slot: &mut Option<Box<Self>>) -> Option<SpiResult> {
+        if let Some((_, result)) = slot.as_mut()?.completed.pop_front() {
+            return Some(result);
+        }
         if slot.as_ref()?.due().is_some() {
             return None;
         }
