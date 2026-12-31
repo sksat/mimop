@@ -18,11 +18,94 @@ impl<I: TimInstance> Tim<I> {
         }
     }
 
-    /// SoC integration: whether a routed TI source affects capture or reset mode.
+    pub(super) fn sms(&self) -> u32 {
+        let sm = self.get(reg::SMCR);
+        sm & 7 | (sm >> 13 & 8)
+    }
+    fn trigger_pin(&self) -> Option<usize> {
+        match self.get(reg::SMCR) >> 4 & 7 {
+            4 | 5 => Some(0),
+            6 => Some(1),
+            _ => None,
+        }
+    }
+    fn inverted(&self, ch: usize) -> bool {
+        self.get(reg::CCER) & (2 << (4 * ch)) != 0
+    }
+    pub(super) fn internal_clock(&self) -> bool {
+        match self.sms() {
+            1..=3 | 7 => false,
+            5 => self
+                .trigger_pin()
+                .is_some_and(|i| self.ti_levels[i] ^ self.inverted(i)),
+            _ => true,
+        }
+    }
+    /// Whether a pad feeds a capture, encoder or slave trigger.
     pub fn uses_input(&self, source: usize) -> bool {
-        (source == 0 && self.id.ti1_reset_mode() && self.get(reg::SMCR) & 0x77 == 0x54)
-            || (0..self.id.capabilities().channels as usize)
-                .any(|ch| self.input_source(ch) == Some(source))
+        match self.sms() {
+            1..=3 if source < 2 => true,
+            4..=8 if self.trigger_pin() == Some(source) => true,
+            _ => (0..self.id.capabilities().channels as usize)
+                .any(|ch| self.input_source(ch) == Some(source)),
+        }
+    }
+    fn external_tick(&mut self) {
+        if self.get(reg::CR1) & 1 == 0 || self.active_arr == 0 {
+            return;
+        }
+        if self.psc_phase == u64::from(self.active_psc) {
+            self.psc_phase = 0;
+            self.advance_steps(1);
+        } else {
+            self.psc_phase += 1;
+        }
+    }
+    fn slave_edge(&mut self, source: usize, level: bool) -> bool {
+        let sms = self.sms();
+        if (1..=3).contains(&sms) && source < 2 {
+            let other = self.ti_levels[source ^ 1] ^ self.inverted(source ^ 1);
+            let down = (level ^ self.inverted(source)) == other;
+            let down = down ^ (source == 1);
+            self.set(
+                reg::CR1,
+                (self.get(reg::CR1) & !16) | (u32::from(down) << 4),
+            );
+            if sms == 3
+                || (source ^ usize::from(self.id.reversed_encoder_modes())) + 1 == sms as usize
+            {
+                self.external_tick();
+            }
+            return false;
+        }
+        if sms < 4 || self.trigger_pin() != Some(source) {
+            return false;
+        }
+        let active = self.get(reg::SMCR) >> 4 & 7 == 4
+            || self.get(reg::CCER) >> (4 * source) & 10 == 10
+            || level ^ self.inverted(source);
+        if !active && sms != 5 {
+            return false;
+        }
+        self.set(reg::SR, self.get(reg::SR) | 64);
+        if matches!(sms, 6 | 8) {
+            self.set(reg::CR1, self.get(reg::CR1) | 1);
+        }
+        if sms == 7 {
+            self.external_tick();
+        }
+        if matches!(sms, 4 | 8) {
+            self.psc_phase = 0;
+            self.hclk_phase = 0;
+            self.update(true);
+            let cr = self.get(reg::CR1);
+            if cr & 0x60 != 0 {
+                self.set(reg::CR1, cr & !16);
+            }
+            self.set(reg::CNT, if cr & 0x70 == 16 { self.active_arr } else { 0 });
+            return true;
+        }
+        false
     }
 
     /// SoC integration: seed a TI source in 0..4 before sampling routed edges.
@@ -43,19 +126,15 @@ impl<I: TimInstance> Tim<I> {
 
     /// Returns the channels that captured and whether TI1FP1 reset mode fired.
     pub(super) fn sample_edges(&mut self, source: usize, level: bool, now: Tick) -> (u8, bool) {
-        if self.input_mask == 0
-            && !(source == 0 && self.id.ti1_reset_mode() && self.get(reg::SMCR) & 0x77 == 0x54)
-        {
-            return (0, false);
-        }
-        let old = self.ti_levels[source];
-        self.ti_levels[source] = level;
-        if old == level || !self.enabled {
+        if self.ti_levels[source] == level || !self.uses_input(source) {
             return (0, false);
         }
         self.sync(now);
+        self.ti_levels[source] = level;
+        if !self.enabled {
+            return (0, false);
+        }
         let mut changed = 0;
-        let mut reset = false;
         for ch in 0..self.id.capabilities().channels as usize {
             if self.input_source(ch) != Some(source) {
                 continue;
@@ -78,25 +157,7 @@ impl<I: TimInstance> Tim<I> {
                 }
             }
         }
-        if source == 0 && self.id.ti1_reset_mode() && self.get(reg::SMCR) & 0x77 == 0x54 {
-            // RM0444 reset mode triggers on TI1FP1 after CC1P/CC1NP edge selection,
-            // regardless of the capture channel's CC1S and CC1E settings.
-            let polarity = self.get(reg::CCER) & 0xa;
-            let active = match polarity {
-                0 => level,
-                2 => !level,
-                0xa => true,
-                _ => false,
-            };
-            if active {
-                self.set(reg::CNT, 0);
-                self.psc_phase = 0;
-                self.hclk_phase = 0;
-                self.set(reg::SR, self.get(reg::SR) | (1 << 6));
-                self.update(true);
-                reset = true;
-            }
-        }
+        let reset = self.slave_edge(source, level);
         (changed, reset)
     }
 

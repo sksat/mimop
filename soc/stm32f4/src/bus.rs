@@ -1317,7 +1317,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             let index = port.index();
             for pin in 0..16 {
                 if let Some((timer, source)) = self.timer_routes[index][pin]
-                    && (0..4).any(|ch| self.tim[timer].input_source(ch) == Some(source))
+                    && self.tim[timer].uses_input(source)
                 {
                     self.capture_pin_masks[index] |= 1 << pin;
                 }
@@ -1357,7 +1357,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     levels & (1 << pin) != 0,
                     self.now,
                 )
-                && captured != 0
+                && (captured != 0 || self.tim[timer].peek(crate::tim::reg::SMCR) & 0x10007 != 0)
             {
                 self.adc_timer_edges(timer, self.tim[timer].capture_edges(captured));
                 self.invalidate_tim_deadline(timer);
@@ -2453,7 +2453,10 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
                 if matches!(
                     offset & !3,
-                    crate::tim::reg::CCER | crate::tim::reg::CCMR1 | crate::tim::reg::CCMR2
+                    crate::tim::reg::SMCR
+                        | crate::tim::reg::CCER
+                        | crate::tim::reg::CCMR1
+                        | crate::tim::reg::CCMR2
                 ) {
                     self.rebuild_capture_routes(self.timer_routes);
                 }

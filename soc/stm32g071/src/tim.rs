@@ -86,7 +86,7 @@ impl TimId {
             advanced: false,
             cr1: 0x3ff,
             cr2: 0xf8,
-            smcr: 0xffff,
+            smcr: 0x1ffff,
             dier: 0x5f5f,
             sr: 0x1e5f,
             egr: 0x5f,
@@ -207,8 +207,5 @@ impl TimInstance for TimId {
     }
     fn capabilities(self) -> TimCapabilities {
         self.capabilities()
-    }
-    fn ti1_reset_mode(self) -> bool {
-        self == Self::Two
     }
 }

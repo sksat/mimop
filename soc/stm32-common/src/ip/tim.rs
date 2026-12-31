@@ -123,8 +123,8 @@ pub trait TimInstance:
     fn dma_supported(self) -> bool {
         false
     }
-    /// Whether TI1FP1 reset mode is wired to this instance.
-    fn ti1_reset_mode(self) -> bool {
+    /// RM0008 reverses the single-input encoder mode assignments.
+    fn reversed_encoder_modes(self) -> bool {
         false
     }
 }
@@ -466,7 +466,7 @@ impl<I: TimInstance> Tim<I> {
         let before = self.event_state();
         let dt = now.0 - self.anchor.0;
         self.anchor = now;
-        if !self.enabled || self.get(reg::CR1) & 1 == 0 {
+        if !self.enabled || self.get(reg::CR1) & 1 == 0 || !self.internal_clock() {
             return false;
         }
         // RM0383 TIMx_ARR: a null active ARR blocks counting, including pending ARPE preloads.
@@ -611,7 +611,7 @@ impl<I: TimInstance> Tim<I> {
                 self.set(offset, n);
             }
             reg::CR1 => {
-                let n = if n & 0x60 != 0 {
+                let n = if n & 0x60 != 0 || (1..=3).contains(&self.sms()) {
                     (n & !16) | (old & 16)
                 } else {
                     n
@@ -634,10 +634,16 @@ impl<I: TimInstance> Tim<I> {
             }
             _ => self.set(offset, n),
         }
-        if self.get(reg::SMCR) & 7 != 0
-            && !(self.id.ti1_reset_mode() && self.get(reg::SMCR) & 0x77 == 0x54)
+        let sm = self.get(reg::SMCR);
+        if sm & (1 << 14) != 0 || self.sms() >= 4 && !matches!(sm >> 4 & 7, 4..=6) || self.sms() > 8
         {
-            return Some("unsupported: TIM slave mode");
+            return Some("unsupported: TIM slave mode trigger source");
+        }
+        if sm & 128 != 0 {
+            return Some("unsupported: TIM master/slave synchronization");
+        }
+        if (1..=3).contains(&self.sms()) && self.mask(reg::CR1) & 16 == 0 {
+            return Some("unsupported: TIM encoder on upcounter");
         }
         const UDE_CCDE: u32 = 0x1f << 8;
         const COMDE_TDE: u32 = 3 << 13;
@@ -708,7 +714,7 @@ impl<I: TimInstance> Tim<I> {
     }
     /// A stopped or gated timer has no deadline of any kind, so schedulers can skip it.
     pub fn counting(&self) -> bool {
-        self.enabled && self.get(reg::CR1) & 1 != 0 && self.active_arr != 0
+        self.enabled && self.get(reg::CR1) & 1 != 0 && self.active_arr != 0 && self.internal_clock()
     }
     /// Tick of the next enabled interrupt or one-pulse stop.
     pub fn next_event(&self) -> Option<Tick> {
@@ -839,7 +845,7 @@ impl<I: TimInstance> Tim<I> {
     }
 
     fn candidate_flag_deadline(&self) -> Result<Option<Tick>, DeadlineOverflow> {
-        if !self.enabled || self.get(reg::CR1) & 1 == 0 || self.active_arr == 0 {
+        if !self.counting() {
             return Ok(None);
         }
         let mut steps = self.steps_to_update();
@@ -853,7 +859,7 @@ impl<I: TimInstance> Tim<I> {
 
     /// First prescaled counter transition (RM0383 §13.3.9).
     pub fn counter_deadline(&self) -> Result<Option<Tick>, DeadlineOverflow> {
-        if !self.enabled || self.get(reg::CR1) & 1 == 0 || self.active_arr == 0 {
+        if !self.counting() {
             return Ok(None);
         }
         self.deadline_for_steps(1).map(Some)

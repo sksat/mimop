@@ -74,11 +74,10 @@ impl Stm32f103Bus {
                     && self.afio.debug_drive(port, pin).is_none()
                     && matches!(self.gpio(port).pin_mode(pin), PinMode::OutputAf { .. })
             });
-            for ch in 0..4 {
-                let Some(source) = self.tim[i].input_source(ch) else {
+            for (source, (port, pin)) in pins.into_iter().enumerate() {
+                if !self.tim[i].uses_input(source) {
                     continue;
-                };
-                let (port, pin) = pins[source];
+                }
                 let bit = 4 * i + source;
                 self.captures.ports[port.index()] |= 1 << bit;
                 // A disconnected TI reads low. GPIO mode changes can themselves

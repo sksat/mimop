@@ -332,3 +332,46 @@ proptest! {
         }
     }
 }
+
+// RM0383 §13.3.12, encoder direction table. TIM2 TI1 and TI2 on PA0/PA1.
+#[test]
+fn quadrature_from_pads_counts_both_directions() {
+    for sms in 1..=3 {
+        let mut b = setup(0x101, 0x11, 0);
+        b.write32(&(), m::GPIOA_BASE + gpio::AFRL, 0x11).unwrap();
+        b.write32(&(), m::GPIOA_BASE + gpio::MODER, 10).unwrap();
+        write(&mut b, tim::SMCR, sms);
+        assert_eq!(b.take_unsupported(), None);
+        for (i, pin) in [0, 1, 0, 1, 1, 0, 1, 0].into_iter().enumerate() {
+            b.set_now(Tick(50 * (i as u64 + 1)));
+            b.gpio_mut(PortId::A).set_external(pin, Some(i % 4 < 2));
+            let n = read(&mut b, tim::CNT);
+            if i == 3 {
+                assert_eq!(n, if sms == 3 { 4 } else { 2 });
+            }
+            if i == 7 {
+                assert_eq!(n, 0);
+                assert_eq!(read(&mut b, tim::CR1) & 16, 16);
+            }
+        }
+    }
+}
+
+// RM0383 §13.3.14. Gated mode preserves phase, trigger starts CEN.
+#[test]
+fn ti_slave_edges_control_internal_and_external_clocks() {
+    for sms in 4..=7 {
+        let mut t = Tim::new(TimId::Two);
+        t.set_clock(true, 1, Tick(0));
+        for (r, v) in [
+            (tim::ARR, 100),
+            (tim::SMCR, 0x50 | sms),
+            (tim::CR1, u32::from(sms != 6)),
+        ] {
+            assert_eq!(t.write(r, v, !0, Tick(0)), None);
+        }
+        t.sample_input(0, true, Tick(5));
+        t.sample_input(0, false, Tick(8));
+        assert_eq!(t.read(tim::CNT, Tick(12)), [7, 3, 7, 1][sms as usize - 4]);
+    }
+}

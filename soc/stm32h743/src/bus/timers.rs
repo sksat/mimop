@@ -336,7 +336,10 @@ impl Stm32h743Bus {
             self.adc_changed();
         }
         self.drive_timers();
-        if matches!(offset, tim::reg::CCER | tim::reg::CCMR1 | tim::reg::CCMR2) {
+        if matches!(
+            offset,
+            tim::reg::SMCR | tim::reg::CCER | tim::reg::CCMR1 | tim::reg::CCMR2
+        ) {
             self.prime_inputs();
         }
         self.sample_ports();

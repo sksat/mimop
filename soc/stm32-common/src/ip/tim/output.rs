@@ -90,7 +90,7 @@ impl<I: TimInstance> Tim<I> {
                 t.output(i)
             }
         };
-        if !self.enabled || self.get(reg::CR1) & 1 == 0 || self.active_arr == 0 {
+        if !self.counting() {
             return None;
         }
         let before: [Option<bool>; 4] = std::array::from_fn(|i| level(self, i));

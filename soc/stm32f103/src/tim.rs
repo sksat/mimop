@@ -73,6 +73,9 @@ impl TimId {
 }
 
 impl TimInstance for TimId {
+    fn reversed_encoder_modes(self) -> bool {
+        true
+    }
     fn dma_supported(self) -> bool {
         true
     }
