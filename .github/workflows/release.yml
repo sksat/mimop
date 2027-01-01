@@ -139,7 +139,7 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-26.04
           - target: aarch64-apple-darwin
-            os: macos-15
+            os: macos-26
           - target: x86_64-pc-windows-msvc
             os: windows-2025
     runs-on: ${{ matrix.os }}
@@ -195,7 +195,7 @@ jobs:
             os: ubuntu-26.04-arm
             oldest: ubuntu:16.04
           - target: aarch64-apple-darwin
-            os: macos-15
+            os: macos-26
           - target: x86_64-pc-windows-msvc
             os: windows-2025
     runs-on: ${{ matrix.os }}
@@ -294,7 +294,7 @@ jobs:
     if: github.repository == 'sksat/mimop' && github.ref_type == 'tag'
     strategy:
       matrix:
-        os: [ubuntu-26.04, macos-15, windows-2025]
+        os: [ubuntu-26.04, macos-26, windows-2025]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
