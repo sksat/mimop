@@ -2574,6 +2574,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     fn write(&mut self, address: u32, width: AccessWidth, value: u32) -> Result<(), BusError> {
+        // Keep aligned SRAM writes independent of the external register decoder.
+        let index = address.wrapping_sub(m::SRAM_BASE);
+        if index < C::SRAM_SIZE && width == AccessWidth::Word && index & 3 == 0 {
+            let i = index as usize;
+            self.sram[i..i + 4].copy_from_slice(&value.to_le_bytes());
+            return Ok(());
+        }
         let target = self.check(address, width)?;
         let (byte_count, lanes) = access_lanes(address, width);
         match target {

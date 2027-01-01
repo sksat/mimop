@@ -445,7 +445,7 @@ impl<C: F4Chip> Stm32f4System<C> {
         limit: Tick,
         context: P,
     ) -> bool {
-        let before = self.executed;
+        let before = self.tick.0;
         let mut fused = FusedState::new();
         let serial_end = self.bus.next_event().map_or(limit, |due| due.min(limit));
         let mut batch_end = Tick(serial_end.0.min(self.scs.systick_deadline()));
@@ -485,7 +485,6 @@ impl<C: F4Chip> Stm32f4System<C> {
                     &mut fused,
                 );
                 self.tick = Tick(self.tick.0 + 1);
-                self.executed += 1;
                 if outcome.is_fault() || outcome.flags().has(exit_flags) || wrapper.touched_scs {
                     break Some((pc, fused.finish(outcome)));
                 }
@@ -498,7 +497,9 @@ impl<C: F4Chip> Stm32f4System<C> {
             };
             (cold, wrapper.poll_paused)
         };
-        let ran = self.executed - before;
+        // F4 batches retire exactly one instruction per tick before any poll skip.
+        let ran = self.tick.0 - before;
+        self.executed += ran;
         if !CHECK && cold.is_none() && paused && self.tick < batch_end {
             self.poll_pause(batch_end);
             // The paused read changed no boundary-visible state and a
