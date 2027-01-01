@@ -66,12 +66,17 @@ impl System {
 
     /// Process the next CPU boundary and schedule its successor.
     pub fn step_one(&mut self) -> Result<(), String> {
+        if self.usb_board().is_some() {
+            self.bus.now = self.next_cpu;
+            self.clock_usb_board()?;
+        }
+        self.step_cpu()
+    }
+
+    fn step_cpu(&mut self) -> Result<(), String> {
         self.now = self.next_cpu;
         self.bus.now = self.now;
         self.bus.fallback.pc = self.hart.pc;
-        if self.usb_board().is_some() {
-            self.clock_usb_board()?
-        }
         if self.hart.deep_sleeping() && self.bus.deep_until() != 0 {
             if self.bus.reset_on_sleep() {
                 self.hart.pfic.reset_requested = true;
@@ -164,15 +169,16 @@ impl System {
 
     /// Execute CPU boundaries strictly before the given 48 MHz tick.
     pub fn run_until(&mut self, end: u64) -> Result<(), String> {
+        if self.usb_board().is_some() {
+            return self.run_pair(end);
+        }
+        self.run_cpu(end)
+    }
+
+    #[inline(never)]
+    fn run_cpu(&mut self, end: u64) -> Result<(), String> {
         if end < self.now {
             return Err("time reversal".into());
-        }
-        if self.usb_board().is_some() {
-            while self.next_cpu < end {
-                self.step_one()?
-            }
-            self.now = end;
-            return Ok(());
         }
         let mut repeat = RepeatDetector::default();
         while self.next_cpu < end {
@@ -181,7 +187,7 @@ impl System {
                 let div = self.bus.div();
                 if self.hart.deep_sleeping() && self.bus.deep_until() != 0 {
                     if self.bus.reset_on_sleep() {
-                        self.step_one()?;
+                        self.step_cpu()?;
                         continue;
                     }
                     let until = end.min(self.bus.deep_until());
@@ -191,7 +197,7 @@ impl System {
                         self.bus.fallback.pc = self.hart.pc;
                         continue;
                     }
-                    self.step_one()?;
+                    self.step_cpu()?;
                     continue;
                 }
                 let skip =
@@ -215,7 +221,7 @@ impl System {
                 }
             } else {
                 repeat.reset();
-                self.step_one()?;
+                self.step_cpu()?;
                 continue;
             }
             if std::mem::take(&mut self.bus.cache.disturbed) {

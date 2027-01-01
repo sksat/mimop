@@ -24,6 +24,16 @@ impl System {
     pub fn usb_board(&self) -> Option<&System> {
         self.bus.usb.device.host.board.as_deref()
     }
+    pub(crate) fn run_pair(&mut self, end: u64) -> Result<(), String> {
+        if end < self.now {
+            return Err("time reversal".into());
+        }
+        while self.next_cpu < end {
+            self.step_one()?
+        }
+        self.now = end;
+        Ok(())
+    }
     pub(crate) fn clock_usb_board(&mut self) -> Result<(), String> {
         let div = self.bus.div();
         let Some(b) = self.bus.usb.device.host.board.as_mut() else {
