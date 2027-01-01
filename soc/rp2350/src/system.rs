@@ -1314,6 +1314,7 @@ pub struct Peripherals {
     pub pio2: PioBlock,
     #[serde(skip)]
     pio_config: pio_v1::PioConfig,
+    pio_inputs: pio_v1::Inputs,
     /// HSTX (raw path). Control registers at
     /// `HSTX_CTRL_BASE`, FIFO at `HSTX_FIFO_BASE` (CPU + DMA), DREQ 52,
     /// output on GPIO12..19 via FUNCSEL 0. Stepped once per tick
@@ -1349,6 +1350,7 @@ impl mimop::state::RestoreState for Peripherals {
             window_due: _,
             apb_pads_dirty: _,
             pio_config: _,
+            pio_inputs: _,
             quiet_pwm: _,
             sysctrl,
             qmi,
@@ -1393,6 +1395,7 @@ impl mimop::state::RestoreState for Peripherals {
             window_due: _,
             apb_pads_dirty: _,
             pio_config: _,
+            pio_inputs: _,
             quiet_pwm,
             sysctrl,
             qmi: _,
@@ -1868,6 +1871,7 @@ impl Peripherals {
             effective
         };
         self.io_bank0.write(addr, effective);
+        self.record_pio_inputs(now);
         self.sample_modem();
     }
     #[inline(never)]
@@ -2895,6 +2899,9 @@ impl Rp2350System {
             .external(mask & ((1 << 48) - 1), levels);
         let levels = self.periph.io_bank0.pads.floating(previous);
         self.periph.sio.set_host_input(levels);
+        self.periph
+            .record_pio_inputs(self.current_tick.0.saturating_add(1));
+        self.periph.refresh_pio_config();
         let p = &mut self.periph.sysctrl.rom.powman;
         p.advance(self.current_tick.0);
         p.sample(levels);
@@ -2987,6 +2994,7 @@ impl Rp2350System {
                 pio1: PioBlock::new(),
                 pio2: PioBlock::new(),
                 pio_config: Default::default(),
+                pio_inputs: Default::default(),
                 hstx: Hstx::new(),
                 quiet_pwm: (0, 0),
             },
@@ -7854,7 +7862,10 @@ impl<'a, L> SystemBus<'a, L> {
                     self.periph.settle_qspi();
                 }
                 match effect {
-                    SioWriteEffect::GpioDirty => self.effects.gpio_dirty = true,
+                    SioWriteEffect::GpioDirty => {
+                        self.effects.gpio_dirty = true;
+                        self.periph.record_pio_inputs(self.tick.0);
+                    }
                     SioWriteEffect::FifoEvent { target_core } => {
                         self.effects.deferred = Some(Deferred::FifoPush {
                             target: target_core,
@@ -7982,7 +7993,7 @@ impl<'a, L> SystemBus<'a, L> {
                     pio.write_reg(offset, value, write_kind, self.tick);
                 } else {
                     if mimop_rp_common::pio::link::is_sm_instr(offset) {
-                        self.periph.sample_forced_pins(index);
+                        self.periph.sample_forced_pins(index, self.tick);
                     }
                     mimop_rp_common::pio::link::write_linked(
                         self.periph.pio_blocks_mut(),
@@ -15896,6 +15907,11 @@ mod host_input_contract_tests {
         sys.step_one();
         assert_eq!(sys.periph.pio0.sm[0].pc, 0);
         sys.set_external_gpio_input(1 << 3);
+        // §11.5.6.3. WAIT observes the synchronised input two clocks later.
+        for _ in 0..2 {
+            assert!(sys.step_one());
+            assert_eq!(sys.periph.pio0.sm[0].pc, 0);
+        }
         sys.step_one();
         assert_eq!(sys.periph.pio0.sm[0].pc, 1);
         sys.step_one();
@@ -16610,6 +16626,7 @@ impl Rp2350System {
             irq_poll: _,
             window_due: _,
             pio_config: _,
+            pio_inputs: _,
             apb_active,
             apb_pads_dirty,
             quiet_pwm,

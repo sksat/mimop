@@ -227,6 +227,7 @@ fn linked_irq_bounds_dual_quantum_and_inline_dma() {
 #[test]
 fn disabled_sm_forced_instructions_sample_current_pads() {
     let mut s = parked();
+    sysbus_write32(&mut s, PIO1_BASE + 0x38, u32::MAX);
     for base in [0, 16] {
         enable_pads(&mut s, &[base + 2, base + 7]);
         sysbus_write32(&mut s, PIO1_BASE + 0x168, base);
@@ -305,6 +306,7 @@ fn accessctrl_severs_both_directions() {
 fn accessctrl_filters_each_window() {
     for (base, off, mask) in [(0, 12, 1 << 31), (16, 16, 1 << 15)] {
         let mut s = parked();
+        sysbus_write32(&mut s, PIO0_BASE + 0x38, u32::MAX);
         enable_pads(&mut s, &[31, 47]);
         s.set_external_gpio_input((1 << 31) | (1 << 47));
         sysbus_write32(&mut s, PIO0_BASE + 0x168, base);
@@ -359,5 +361,34 @@ fn secure_functions_are_disconnected_at_selection_and_grant() {
         assert_eq!(sysbus_read32(&mut s, ctrl) & 31, 31);
         sysbus_write32(&mut s, ctrl, func);
         assert_eq!(sysbus_read32(&mut s, ctrl) & 31, func);
+    }
+}
+
+// §§11.5.6.3 and 11.7. Synchronisers run on clk_sys, before window selection.
+#[test]
+fn synchronised_and_bypassed_inputs_survive_restore() {
+    for base in [0, 16] {
+        for batched in [true, false] {
+            let mut s = parked();
+            enable_pads(&mut s, &[base + 30, base + 31]);
+            sysbus_write32(&mut s, PIO0_BASE + 0x168, base);
+            sysbus_write32(&mut s, PIO0_BASE + 0x38, 1 << 30);
+            sysbus_write32(&mut s, PIO0_BASE + 0x48, 0xa020);
+            sysbus_write32(&mut s, PIO0_BASE + 0xcc, 0);
+            sysbus_write32(&mut s, PIO0_BASE, 1);
+            s.set_external_gpio_input(3u64 << (base + 30));
+            for (t, x) in [(1, 1 << 30), (2, 0), (3, 1 << 31), (4, 0)] {
+                if batched {
+                    s.run_until(Tick(t));
+                } else {
+                    assert!(s.step_one());
+                }
+                assert_eq!(s.periph.pio0.sm[0].x, x, "tick {t}");
+                if t == 1 {
+                    s.restore_state(&s.save_state().unwrap()).unwrap();
+                    s.set_external_gpio_input(0);
+                }
+            }
+        }
     }
 }

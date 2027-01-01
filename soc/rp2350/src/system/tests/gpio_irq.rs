@@ -236,6 +236,7 @@ fn pad_store_reaches_pio_spi_and_irq_in_the_writing_tick() {
     f3_state_mut(&mut s, 0).reg.r[1] = 0x4003_8004;
     sysbus_write32(&mut s, GPIO_INTE, 8);
     sysbus_write32(&mut s, 0x4002_8004, 3);
+    sysbus_write32(&mut s, PIO0_BASE + 0x38, 1); // §11.5.6.3 bypasses the two input stages.
     s.periph.pio0.instr_mem[0] = 0x2080; // WAIT 1 GPIO 0
     s.periph.pio0.set_ctrl(1, Tick::ZERO);
     assert!(s.step_one());

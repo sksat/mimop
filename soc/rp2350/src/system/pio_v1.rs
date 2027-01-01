@@ -9,9 +9,62 @@ pub(super) struct PioConfig(u8);
 impl PioConfig {
     const RELOCATED: u8 = 1;
     const IRQ_ENABLED: u8 = 2;
+    const SAMPLE: u8 = 4;
+}
+
+// §11.5.6.3. Timestamp transitions so an idle or divided SM needs no per-tick work.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub(super) struct Inputs {
+    changed: u64,
+    levels: u64,
+    previous: u64,
+    earlier: u64,
+}
+impl Inputs {
+    fn sample(&mut self, t: u64, pins: u64) -> u64 {
+        if pins != self.levels && t >= self.changed {
+            if t > self.changed {
+                self.earlier = if t - self.changed == 1 {
+                    self.previous
+                } else {
+                    self.levels
+                };
+                self.previous = self.levels;
+                self.changed = t;
+            }
+            self.levels = pins;
+        }
+        match t.saturating_sub(self.changed) {
+            0 => self.earlier,
+            1 => self.previous,
+            _ => self.levels,
+        }
+    }
+}
+
+fn reads_pins(word: u16) -> bool {
+    // EXEC may inject an arbitrary input instruction.
+    match word >> 13 {
+        0 => word & 0xe0 == 0xc0,
+        1 => word & 0x60 != 0x40,
+        2 => word & 0xe0 == 0,
+        3 => word & 0xe0 == 0xe0,
+        5 => word & 7 == 0 || word & 0xe0 == 0x80,
+        _ => false,
+    }
+}
+
+fn sampled(b: &PioBlock, pins: u64, sync: u64) -> u32 {
+    let bypass = b.input_sync_bypass;
+    (b.pin_window(pins) & bypass) | (b.pin_window(sync) & !bypass)
 }
 
 impl Peripherals {
+    pub(super) fn record_pio_inputs(&mut self, t: u64) {
+        let pins = pad_levels(self);
+        self.pio_inputs.sample(t, pins);
+    }
+
     pub(crate) fn refresh_isolation(&mut self) {
         let a = &self.sysctrl.rom.accessctrl;
         let ns = [0x4c, 0x50, 0x54].map(|off| a.read(off) & 2 != 0);
@@ -40,17 +93,27 @@ impl Peripherals {
 
     pub(super) fn refresh_pio_config(&mut self) {
         self.pio_config = self.derive_pio_config();
+        if self
+            .blocks()
+            .iter()
+            .any(|b| b.input_sync_bypass != u32::MAX && b.instr_mem.iter().copied().any(reads_pins))
+        {
+            self.pio_config.0 |= PioConfig::SAMPLE;
+        }
     }
 
     #[inline(always)]
     fn pio_config(&self, mask: u8) -> bool {
-        debug_assert_eq!(self.pio_config, self.derive_pio_config());
+        debug_assert_eq!(
+            self.pio_config.0 & !PioConfig::SAMPLE,
+            self.derive_pio_config().0
+        );
         self.pio_config.0 & mask != 0
     }
 
     #[inline(always)]
     pub(super) fn relocated(&self) -> bool {
-        self.pio_config(PioConfig::RELOCATED)
+        self.pio_config(PioConfig::RELOCATED | PioConfig::SAMPLE)
     }
 
     #[inline(always)]
@@ -65,10 +128,11 @@ impl Peripherals {
         [&mut self.pio0, &mut self.pio1, &mut self.pio2]
     }
     #[cold]
-    pub(super) fn sample_forced_pins(&mut self, index: usize) {
+    pub(super) fn sample_forced_pins(&mut self, index: usize, tick: Tick) {
         let pins = pad_levels(self);
+        let sync = self.pio_inputs.sample(tick.0, pins);
         let block = &mut self.pio_blocks_mut()[index];
-        block.sample_forced_pins(block.pin_window(pins));
+        block.sample_forced_pins(sampled(block, pins, sync));
     }
 
     #[cold]
@@ -76,13 +140,17 @@ impl Peripherals {
     fn step_shifted(&mut self, tick: Tick, lo: u32, hi: &GpioState, idle_dma: bool) -> bool {
         let pins = u64::from(lo) | (u64::from(gpio_pin_level_lo_of(hi)) << 32);
         let pins = self.io_bank0.inputs(pins);
-        let pins = self.blocks().map(|b| b.pin_window(pins));
-        if idle_dma {
+        let sync = self.pio_inputs.sample(tick.0, pins);
+        let pins = self.blocks().map(|b| sampled(b, pins, sync));
+        let wake = if idle_dma {
             link::step_due_linked_with_dreq(self.pio_blocks_mut(), tick, pins)
         } else {
             link::step_due_linked(self.pio_blocks_mut(), tick, pins);
             false
-        }
+        };
+        // A divided SM can miss many system clocks between output and sample.
+        self.record_pio_inputs(tick.0.saturating_add(1));
+        wake
     }
 
     // DMA precedes PIO, so a rising DREQ wakes the next slot.
