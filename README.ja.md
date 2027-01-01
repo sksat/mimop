@@ -290,6 +290,8 @@ mimop run fw.elf --gdb 1234
 gdb-multiarch fw.elf -ex 'target remote :1234'
 ```
 
+Cortex-M の GDB では、主な Thumb のロードとストアにウォッチポイントを設定できます。RP2350 の Arm デバッガで参照できるのは Secure 側のレジスタです。
+
 `--probe-port` で probe-rs の接続を待ちます。`probe-rs run` を実行すると、エミュレータ上の
 ボードのフラッシュに書き込み、ファームウェアを実行して defmt のログを表示します。
 

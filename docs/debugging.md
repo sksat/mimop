@@ -35,7 +35,7 @@ guess a very high sample rate; import with `-I vcd:downsample=N` then.
 
 ```sh
 mimop run fw.elf --gdb 1234
-gdb-multiarch fw.elf -ex 'set can-use-hw-watchpoints 0' -ex 'target remote :1234'
+gdb-multiarch fw.elf -ex 'target remote :1234'
 ```
 
 Choose one server command and run the client in another terminal. Use the same
@@ -60,9 +60,15 @@ flash and PC. Examine SRAM with `x/8bx 0x800100` and EEPROM with
 `x/8bx 0x810000`. Peripheral I/O writes through the AVR data window are limited
 to SP and SREG.
 
-On Arm, use `set can-use-hw-watchpoints 0` before `watch`. On AVR and RV32,
-`watch`, `rwatch` and `awatch` cover ordinary loads and stores. QingKe V4C also
-covers XW and atomics. DMA does not trigger watchpoints. Software and hardware
+Use `watch`, `rwatch` and `awatch` for CPU writes, reads or both. For example,
+`watch *(unsigned int *)0x20000100` watches a word in RP SRAM. On Cortex-M,
+the server decodes common Thumb loads and stores, including 16-bit PUSH,
+POP, LDM and STM. It predicts the access before execution. Faults, skipped
+instructions, interrupts and sleep can give inaccurate stops. Exclusive,
+floating-point and some wide transfers are missing. For a change of value
+on those instructions, use `set can-use-hw-watchpoints 0` before `watch`.
+Hazard3 and QingKe V4C also recognize atomic instructions. An attempted SC
+can trigger even if it fails. QingKe V4C recognizes XW. DMA is excluded. Software and hardware
 instruction breakpoints use host address
 comparisons. A firmware trap stops at its own PC. Advance by two bytes for
 AVR BREAK or C.EBREAK and four for EBREAK before continuing.
@@ -216,19 +222,30 @@ The image has to match the [chip revision](../README.md#chip-revisions-and-errat
 
 ### RP2350 debug audit
 
-* GDB exposes two Arm threads but only Secure registers. Arm data watchpoints
-  and Hazard3 atomic accesses need coverage. On RP2040, peripheral writes
-  through GDB cover fewer registers than MEM-AP writes.
-* The Arm probe has per-core FPB comparators. DWT reports no cycle counter
-  through the probe even though firmware can count cycles. DEMCR and DSCSR
-  readback does not imply trace, vector catch on both cores or bank selection.
-  Check reset catch, sleeping cores and the RP-AP rescue sequence (§3.5).
-* The Hazard3 probe has basic register transfers and bus access. It lacks
-  the two-word program buffer, abstract autoexec, hart array selection,
-  independent hart reset and instruction triggers. Direct abstract CSR
-  transfers differ from §3.8.5.4. Flash programming is unverified.
-  §3.8.5 specifies four instruction breakpoints only.
-* Secure-only execution prevents testing Non-secure debug and the two
-  register banks. Do not rely on OTP debug restrictions in the emulator.
-* Trace generation and transport (ITM, DWT packets, ETM, funnel, TPIU),
-  CTI cross-triggering and CORESIGHT_TRACE FIFO and DMA are missing.
+* GDB exposes two Arm threads and Secure registers. The server keeps
+  breakpoints and watches in the session. Saving the machine preserves
+  firmware and peripherals. Reconnecting requires rearming the debugger.
+* Each Arm MEM-AP exposes eight FPB slots and four DWT comparators. Enable
+  DEMCR.TRCENA before using the DWT. Data value matching uses readable
+  memory after the instruction, so it misses peripheral values. The cycle
+  and sleep counters use emulator ticks. EXCCNT approximates transitions
+  between exception numbers. See RP2350 §§3.7.4.10–11 and
+  [Arm DDI0553 B14.2](https://community.arm.com/cfs-file/__key/communityserver-discussions-components-files/471/DDI0553B_5F00_y_5F00_armv8m_5F00_arm.pdf).
+  The explicit four-comparator description takes precedence over the
+  conflicting DWT_CTRL reset fields in table 149.
+* Reset catch is per core. Other DEMCR catch bits have no effect. Core 1
+  parks until launch. MEM-AP can access memory while a core sleeps.
+  RP-AP rescue holds off MEM-AP until release. Power-up delay, forced
+  oscillator inputs and power overrides are missing.
+* Hazard3 supports hart selection, group requests, reset holds, SBA and
+  GPR transfers. The two-word program buffer supports 32-bit integer
+  register operations, loads, stores, fences and CSR access. Other
+  operations can report an abstract command exception. The four Debug-mode
+  triggers match exact execution addresses. Load, store and instruction
+  count triggers are absent on this chip (§3.8.5.4). Guest trigger CSRs,
+  M-mode trigger traps and full Debug-mode privilege behavior are missing.
+  The probe-rs 0.32 target file assigns no flash algorithm to
+  `RP235x_riscv`. Use GDB for loading.
+* Non-secure code and bank selection remain unavailable. Do not rely on
+  emulator debug access to enforce OTP restrictions. Trace capture needs
+  external TPIU samples. See [MCU coverage](mcu.md) for the trace limits.

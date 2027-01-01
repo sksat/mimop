@@ -251,8 +251,8 @@ A RISC-V ELF starts on core 0 and can launch core 1, as on the Arm cores.
 | ROM functions | 🟡 | All except lookup, state reset, cache flush and chip information |
 | Real boot ROM | ❌ | |
 | Switching between Arm and RISC-V at a reboot | ❌ | |
-| GDB | ✅ | Watchpoints cover ordinary CPU loads and stores. No atomic or DMA watchpoints |
-| probe-rs | 🟡 | Experimental MEM-AP debug. No program buffer, triggers or flash algorithm support |
+| GDB | ✅ | CPU watches include LR, SC and read-modify-write atomics. DMA is excluded |
+| probe-rs | 🟡 | GPR commands, two-word program buffer subset, SBA and four execute triggers. Flash loading unverified |
 
 Firmware on one RISC-V core runs about as fast as on an Arm core. With both cores running,
 it is several times slower.
@@ -441,7 +441,9 @@ address corrections of RP2040-E12 and the late abort interrupt of RP2040-E13.
 A PWM wrap adds one request per period, whether or not its interrupt flag is set. A
 channel holds up to 63 requests and drops them when a new sequence or an abort starts.
 The XIP stream of the RP2350 refills its two-word FIFO at once. A channel that waits for
-CoreSight (DREQ 53) stalls and reports it.
+CoreSight (DREQ 53) consumes words from the eight-entry capture FIFO. Supply
+TPIU output edges with `Rp2350System::sample_trace` and enable DMA access in
+ACCESSCTRL.CORESIGHT_TRACE. The FIFO starts held in flush (§3.5.7.3).
 
 With `OUT_STICKY`, the most recent OUT or SET to pins or directions keeps
 competing with writes from other state machines. The highest numbered machine
@@ -539,9 +541,16 @@ it waits for external input. Change a pin with a scenario, `--input`, the browse
 | Input synchronizer bypass, memory power-down (SYSCFG) | ❌ | ❌ |
 | Clock frequency counter | ❌ | ✅ |
 | Clock resuscitation (RESUS) | ❌ | ❌ |
-| Trace (ETM, ITM, TPIU, CTI) | · | ❌ |
+| Arm debug port (FPB, DWT and reset catch) | 🟡 | 🟡 |
+| Trace capture FIFO and DREQ 53 | · | 🟡 |
+| CTI | · | 🟡 |
+| Trace generation (ETM, ITM, DWT packets, funnel, TPIU) | · | ❌ |
 
-An access to BUSCTRL or to the trace components halts. The SYSCFG registers that lack
+The RP2350 Arm probe models local CTI application triggers and routes halt
+and DWT events to debug request, restart and interrupt outputs. Cross-core
+channels, ETM connections, firmware programming of the probe units and
+trace generation are missing. See the [debug audit](debugging.md#rp2350-debug-audit).
+BUSCTRL remains unsupported. The SYSCFG registers that lack
 support keep the written value.
 
 OTP can be read but not programmed. HSTX lacks TMDS encoding.

@@ -321,6 +321,8 @@ mimop run fw.elf --gdb 1234
 gdb-multiarch fw.elf -ex 'target remote :1234'
 ```
 
+Cortex-M GDB sessions support data watchpoints on common Thumb transfers. The RP2350 Arm debugger exposes Secure registers only.
+
 `--probe-port` waits for probe-rs. `probe-rs run` then programs the flash of the
 emulated board, runs the firmware and prints its defmt log:
 
