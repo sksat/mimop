@@ -37,7 +37,8 @@ All crates in the workspace share one version and are released together.
   SPI receive timeout. Scenarios can act as an SPI master with `s.spi()`.
   I2C: 10-bit addresses, general calls, START bytes, several masters on one bus, and
   clock stretching by targets written in Rust. PIO supports sticky pin writes
-  and inline output enable.
+  and inline output enable. RP2350 PIO now enforces ACCESSCTRL isolation, synchronises
+  GPIO inputs and preserves divider phase and stalled instructions across save and restore.
   SLEEP stops the peripheral clocks that firmware selects, including SPI, I2C and USB.
   Saved states have a new format.
 - STM32: SPI slave mode, half-duplex, receive-only and transmit-only modes, and the

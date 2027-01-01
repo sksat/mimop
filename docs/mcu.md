@@ -220,7 +220,11 @@ competing with writes from other state machines. The highest numbered machine
 wins per pin, independently for level and direction. Side-set wins within one
 machine. With `INLINE_OUT_EN`, a zero at `OUT_EN_SEL` in the OUT data releases
 the write. SM_RESTART also releases it. Without another writer the pad latch
-keeps its value. The RP2350 still lacks [access checks between PIO blocks](#security-on-the-rp2350).
+keeps its value.
+
+On the RP2350, each block sees GPIO0–31 or GPIO16–47 according to `GPIOBASE`.
+Inputs pass through two system clocks of synchronisation unless the corresponding
+`INPUT_SYNC_BYPASS` bit is set.
 
 ### Security on the RP2350
 
@@ -229,12 +233,18 @@ keeps its value. The RP2350 still lacks [access checks between PIO blocks](#secu
 | Secure state | ✅ |
 | Non-secure code | ❌ |
 | `ACCESSCTRL` for the CPU and DMA | ✅ |
-| `ACCESSCTRL` between the PIO blocks | ❌ |
+| `ACCESSCTRL` between the PIO blocks | ✅ |
 | DMA MPU (`MPU_CTRL`, `MPU_BAR`, `MPU_LAR`) | ✅ |
 | `SECCFG_CHx`, `SECCFG_IRQx`, `SECCFG_MISC` | ✅ |
 
 `ACCESSCTRL` and the DMA MPU check each transfer with the security level of its channel. A
 denied read or write is a DMA bus error.
+
+A PIO block that allows Non-secure access reads zero on pins outside `GPIO_NSMASK`.
+Between blocks with different security settings, neighbour IRQ status reads zero
+and IRQ writes and CTRL commands have no effect. A Non-secure pin cannot select a
+Secure-only peripheral. Granting access to the pin also clears an existing
+Secure-only selection to the null function (0x1f).
 
 ### Deep sleep on the RP2040 and RP2350
 

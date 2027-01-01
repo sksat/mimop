@@ -107,7 +107,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | RTC backup registers | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
 | CRC unit | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
 | DMA | · | [✅][mcu-dma-and-pio] | [✅][mcu-dma-and-pio] | ✅ | ✅ | 🟡 | ✅ | 🟡 | [🟡][mcu-ch32x035] | ✅ |
-| PIO | · | [✅][mcu-dma-and-pio] | [🟡][mcu-dma-and-pio] | · | · | · | · | · | · | · |
+| PIO | · | [✅][mcu-dma-and-pio] | [✅][mcu-dma-and-pio] | · | · | · | · | · | · | · |
 | Ethernet | · | · | · | · | · | · | · | ✅ | · | · |
 | CAN | · | · | · | · | ❌ | · / ❌ | ❌ | ❌ | · | · |
 | Radio | · | · | · | · | · | · | · | · | · | ❌ |
