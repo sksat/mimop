@@ -194,7 +194,7 @@ pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
         return Some(periph.vreg.read(addr & 0xfff));
     }
     if Clocks::contains(addr) {
-        return Some(periph.clocks.read(addr & 0xfff));
+        return Some(periph.clocks.read_at(addr & 0xfff, now));
     }
     if Xosc::contains(addr) {
         return Some(periph.xosc.read(addr & 0xfff, now));
@@ -384,6 +384,15 @@ pub(super) fn write(
     }
     if Clocks::contains(addr) {
         periph.clocks.write(addr & 0xfff, value, kind);
+        if addr & 0xfff == 0x94 {
+            let c = &mut periph.clocks;
+            let src = c.read(0x94);
+            let hz = c.source_hz(src, &periph.pll_sys, &periph.pll_usb, &periph.xosc, now);
+            if src != 0 && (hz.is_none() || c.read(0x80) == 0) {
+                periph.leniency.record(Leniency::FrequencyCounter);
+            }
+            c.start_count(now, hz);
+        }
         if matches!(addr & 0xfff, 0x6c | 0x70) {
             effects.sync_rtc(&mut periph.rtc, mimop::time::Tick(now));
             periph.refresh_rtc(now);

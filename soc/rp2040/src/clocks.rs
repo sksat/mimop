@@ -60,6 +60,7 @@ pub(crate) mod gate {
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
+    count: Option<(u64, u32, u32)>,
     pub(crate) gpin: [u32; 2],
     pub(crate) asleep: bool,
     pub(crate) off: u64,
@@ -87,12 +88,101 @@ impl Clocks {
     pub fn contains(addr: u32) -> bool {
         (0x4000_8000..0x4000_9000).contains(&addr)
     }
+    pub(crate) fn read_at(&self, off: u32, now: u64) -> u32 {
+        match (off, self.count) {
+            (0x98, Some((end, _, _))) if now < end => 1 << 8,
+            (0x98, Some((_, flags, _))) => flags,
+            (0x9c, Some((end, _, result))) if now >= end => result,
+            (0x98, None) if self.read(0x94) != 0 => 1 << 12,
+            _ => self.read(off),
+        }
+    }
+
+    pub(crate) fn start_count(&mut self, now: u64, hz: Option<u64>) {
+        let reference = u64::from(self.read(0x80)) * 1000;
+        let delay = (SYS_CLK_HZ * u64::from(self.read(0x8c))).div_ceil(reference.max(1));
+        let duration = (SYS_CLK_HZ << self.read(0x90)).div_ceil(1_024_000);
+        self.count = hz.filter(|&hz| hz != 0 && reference != 0).map(|hz| {
+            let result = (hz * 32 / 1000) as u32;
+            let flags = if result >> 5 < self.read(0x84) {
+                0x110010
+            } else if result >> 5 > self.read(0x88) {
+                0x1010010
+            } else {
+                0x11
+            };
+            (now.saturating_add(delay + duration), flags, result)
+        });
+    }
+
+    pub(crate) fn source_hz(
+        &self,
+        src: u32,
+        sys: &Pll,
+        usb: &Pll,
+        xosc: &Xosc,
+        now: u64,
+    ) -> Option<u64> {
+        let stable = xosc.stable(now);
+        let source = |id| self.source_hz(id, sys, usb, xosc, now);
+        let divide = |hz: u64, off| {
+            let div = u64::from(self.read(off));
+            hz * 256 / if div < 256 { (1 << 24) + div } else { div }
+        };
+        match src {
+            1 => sys.output_hz(stable),
+            2 => usb.output_hz(stable),
+            3 | 4 => Some(6_000_000),
+            5 => stable.then_some(XOSC_HZ),
+            6 | 7 => Some(u64::from(self.gpin[(src - 6) as usize])).filter(|v| *v != 0),
+            8 => {
+                let ctrl = self.read(0x30);
+                let id = match ctrl & 3 {
+                    0 => 4,
+                    2 => 5,
+                    1 => match ctrl >> 5 & 3 {
+                        0 => 2,
+                        1 => 6,
+                        2 => 7,
+                        _ => return None,
+                    },
+                    _ => return None,
+                };
+                Some(divide(source(id)?, 0x34))
+            }
+            9 => {
+                let ctrl = self.read(0x3c);
+                let id = if ctrl & 1 == 0 || self.read(0x7c) != 0 {
+                    8
+                } else {
+                    *[1, 2, 3, 5, 6, 7].get((ctrl >> 5 & 7) as usize)?
+                };
+                Some(divide(source(id)?, 0x40))
+            }
+            10 => self.clk_peri_hz(sys, usb, xosc, now),
+            11..=13 => {
+                let off = 0x54 + (src - 11) * 12;
+                let ctrl = self.read(off);
+                if ctrl & 0xc00 != 0x800 {
+                    return None;
+                }
+                let id = *[2, 1, 3, 5, 6, 7].get((ctrl >> 5 & 7) as usize)?;
+                Some(divide(source(id)?, off + 4))
+            }
+            _ => None,
+        }
+    }
     pub fn read(&self, offset: u32) -> u32 {
         match offset {
             0xb0 | 0xb4 => self.read(offset - if self.asleep { 8 } else { 16 }),
             0xa0 | 0xa8 => self.registers.get(&offset).copied().unwrap_or(u32::MAX),
             0xa4 | 0xac => self.registers.get(&offset).copied().unwrap_or(0x7fff) & 0x7fff,
-            0x70 | CLK_USB_DIV => self.registers.get(&offset).copied().unwrap_or(1 << 8),
+            0x88 => self.registers.get(&offset).copied().unwrap_or(0x1ffffff),
+            0x8c => self.registers.get(&offset).copied().unwrap_or(1),
+            0x90 => self.registers.get(&offset).copied().unwrap_or(8),
+            0x34 | 0x40 | 0x64 | 0x70 | CLK_USB_DIV => {
+                self.registers.get(&offset).copied().unwrap_or(1 << 8)
+            }
             0x38 => 1 << (self.read(0x30) & 3),
             0x44 => 1 << (self.read(0x3c) & 1),
             0x08 | 0x14 | 0x20 | 0x2c | 0x50 | 0x5c | 0x68 | 0x74 => 1,
@@ -107,7 +197,13 @@ impl Clocks {
             return;
         }
         let mask = match offset {
-            CLK_USB_DIV => USB_DIV_INT,
+            0x98 | 0x9c => return,
+            0x80 => 0xfffff,
+            0x84 | 0x88 => 0x1ffffff,
+            0x8c => 7,
+            0x90 => 15,
+            0x94 => 255,
+            0x34 | 0x64 | CLK_USB_DIV => USB_DIV_INT,
             CLK_USB_CTRL => (1 << 20) | (3 << 16) | (3 << 10) | (7 << 5),
             _ => u32::MAX,
         };
@@ -207,4 +303,20 @@ fn gpin_muxes() {
     assert_eq!(c.clk_peri_hz(&pll, &pll, &Xosc::new(), 0), Some(24_000_000));
     c.write(0x54, 0x800 | (5 << 5), WriteKind::Normal);
     assert!(c.usb_48mhz(&pll, &pll, false));
+}
+// RP2040 §2.15.4, Tables 207 and 245–247.
+#[test]
+fn gpin_measurement_survives_restore() {
+    let mut sys = crate::system::Rp2040System::new();
+    sys.set_gpin_hz(1, 12_500_500);
+    let c = &mut sys.periph.clocks;
+    for (off, v) in [(0x80, 12000), (0x88, 12000), (0x8c, 0), (0x94, 7)] {
+        c.write(off, v, WriteKind::Normal);
+    }
+    c.start_count(0, Some(12_500_500));
+    assert_eq!(c.read_at(0x98, 31249), 1 << 8);
+    let restored = sys.fork().unwrap();
+    let c = &restored.periph.clocks;
+    assert_eq!(c.read_at(0x98, 31250), 0x01010010);
+    assert_eq!(c.read_at(0x9c, 31250), 12500 * 32 + 16);
 }

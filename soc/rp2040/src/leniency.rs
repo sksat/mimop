@@ -15,6 +15,7 @@ pub enum Leniency {
     UnreliableBadwrite,
     UnreliableCount,
     RoscStub,
+    FrequencyCounter,
 }
 
 impl Leniency {
@@ -40,6 +41,7 @@ impl Leniency {
                 "host drain returned pending UART bytes without wire timing"
             }
             Self::PsmProc0ResetIgnored => "PSM DONE.PROC0 reset is ignored",
+            Self::FrequencyCounter => "FC0 waiting for an available source and nonzero FC0_REF_KHZ",
             Self::RoscStub => "ROSC COUNT and STATUS use register storage only",
             Self::UnreliableCount => {
                 "RP2040-E7: OSC COUNT is unreliable on hardware, no error magnitude specified"
@@ -72,6 +74,7 @@ impl LeniencyBits {
             Leniency::UnreliableBadwrite,
             Leniency::UnreliableCount,
             Leniency::RoscStub,
+            Leniency::FrequencyCounter,
             Leniency::ClockGate,
             Leniency::UsbPhy,
             Leniency::MissingGpin,
