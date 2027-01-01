@@ -589,6 +589,13 @@ impl Stm32h743Bus {
         self.sync_due_links();
         if !self.links.spi[i].is_audio() && !self.links.spi[i].observing_edges() {
             self.observe_spi(i, true);
+            if self.links.spi[i].observing_edges()
+                && self.links.spi[i]
+                    .next_event()
+                    .is_some_and(|t| t <= self.now)
+            {
+                self.sync_spi_edges(i, self.now, false);
+            }
             self.links.events.invalidate(1 << i);
             self.refresh_link_deadline();
             self.deadline.set(None);
@@ -700,7 +707,9 @@ impl Stm32h743Bus {
             self.links.dirty |= 1 << j;
         } else {
             let master = &mut self.links.spi[i];
-            master.sync_selected_edges(now, |clock, data, pulse| {
+            let port = &mut self.links.spi_ports[i];
+            let peer = (!port.components().is_empty()).then_some(port);
+            master.sync_probed_edges(now, peer, |_, clock, data, pulse| {
                 if ti {
                     for &pin in &self.routes.nss[i] {
                         drive(Some(pin), Some(pulse));

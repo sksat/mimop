@@ -1168,6 +1168,16 @@ impl<I: SpiV3Instance> SpiV3<I> {
     pub fn sync_timed_edges(
         &mut self,
         now: Tick,
+        exchange: impl FnMut(Tick, bool, Option<bool>, bool) -> bool,
+    ) {
+        self.sync_probed_edges(now, None::<&mut super::spi::Disconnected>, exchange);
+    }
+
+    /// Keep a frame component's side effects at the last edge even with passive probes.
+    pub fn sync_probed_edges(
+        &mut self,
+        now: Tick,
+        mut peer: Option<&mut impl SpiBus>,
         mut exchange: impl FnMut(Tick, bool, Option<bool>, bool) -> bool,
     ) {
         let ti = self.ti();
@@ -1219,9 +1229,18 @@ impl<I: SpiV3Instance> SpiV3<I> {
             }
             edges.count += 1;
             if edges.count == (bits + u8::from(ti)) * 2 {
-                let reply = engine::wire_order(edges.received, bits, lsb);
+                let sampled = engine::wire_order(edges.received, bits, lsb);
                 let frame = self.active.take().unwrap();
+                let reply = match &mut peer {
+                    Some(p) => engine::exchange_word(*p, frame.word, bits, lsb),
+                    None => sampled,
+                };
                 self.finish(frame.word, reply);
+                if let Some(p) = &mut peer
+                    && (ti || self.pulse_periods() != 0 && self.cr1 & CR1_CSTART != 0)
+                {
+                    p.pulse();
+                }
                 if frame.end.0 == u64::MAX {
                     break;
                 }

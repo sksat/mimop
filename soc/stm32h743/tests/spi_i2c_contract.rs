@@ -1411,3 +1411,43 @@ fn spi_ckin_observed() {
     }
     assert_eq!(r(&mut b, SPI1_BASE + 48) & 255, 255);
 }
+
+// RM0433 §50.4.8. Attaching a passive probe must preserve the divider phase.
+#[test]
+fn passive_probe_mid_word() {
+    use mimop_stm32h743::gpio::PortId::A;
+    let mut b = bus();
+    w(&mut b, R + 0xe0, 1);
+    w(&mut b, GPIOA_BASE, 0xaa00);
+    w(&mut b, GPIOA_BASE + 32, 0x55550000);
+    w(&mut b, R + 0x50, 4 << 12);
+    w(&mut b, R + 0xf0, 4096);
+    frame(&mut b, SPI1_BASE);
+    assert_eq!(b.next_event(), Some(Tick(16)));
+    b.sync(Tick(5));
+    assert_eq!(b.observe_spi_transfer(SpiId::Spi1), Some(Tick(6)));
+    assert_eq!(b.gpio(A).af_output(5), Some(true));
+    assert_eq!(b.gpio(A).external_inputs()[6], None);
+    for t in 6..=16 {
+        assert_eq!(b.next_event(), Some(Tick(t)));
+        b.sync(Tick(t));
+        assert_eq!(b.gpio(A).af_output(5), Some(t % 2 == 1));
+    }
+    assert!(b.irq_line(SpiId::Spi1.irq()));
+}
+
+// RM0433 §50.4.8. Probing the clock does not replace the device on the bus.
+#[test]
+fn passive_probe_preserves_frame_component() {
+    let mut b = bus();
+    b.attach_spi_component(SpiId::Spi1, SpiComponent::Loopback, None);
+    w(&mut b, R + 0xe0, 1);
+    w(&mut b, GPIOA_BASE, 0xaa00);
+    w(&mut b, GPIOA_BASE + 32, 0x55550000);
+    w(&mut b, R + 0x50, 4 << 12);
+    w(&mut b, R + 0xf0, 4096);
+    frame(&mut b, SPI1_BASE);
+    assert_eq!(b.observe_spi_transfer(SpiId::Spi1), Some(Tick(1)));
+    b.sync(Tick(16));
+    assert_eq!(r(&mut b, SPI1_BASE + 48) & 255, 0x65);
+}
