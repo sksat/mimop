@@ -1465,8 +1465,8 @@ mod tests {
     }
 
     #[test]
-    fn lenient_mmio_warning_for_blue_pill_can1() {
-        check_stm32_warning("blue-pill", 0x4000_6400);
+    fn lenient_mmio_warning_for_l476_crs() {
+        check_stm32_warning("nucleo-l476rg", 0x4000_6000);
     }
 
     #[test]

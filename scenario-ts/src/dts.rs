@@ -280,6 +280,7 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
   export type ButtonOf<B extends BoardName> = ButtonMap[B];
   /** Boards without an Ethernet port. `never` would be accepted wherever `Ethernet` is. */
   export interface NoEthernet { readonly __noEthernet: unique symbol }
+  export interface CanFrame { id: number; extended?: boolean; remote?: boolean; dlc: number; data?: number[] }
   export type EthernetOf<B extends BoardName> = EthernetMap[B];
   export type Bytes = Uint8Array | number[];
   export interface FrameMatch {
@@ -358,6 +359,7 @@ pub fn generate(boards: &[BoardTypeInfo]) -> String {
   /** Input is applied before the next instruction. */
   export interface Adc { setVolts(volts: number): void; setMillivolts(mv: number): void }
   export interface Scenario<B extends BoardName> {
+    can(request: { controller?: number } & ({ send: CanFrame } | { ack: boolean } | { expect: CanFrame })): void;
     ethernet: EthernetOf<B>;
     net: Net;
     fault: FaultMap[B];

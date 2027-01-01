@@ -92,6 +92,7 @@ function __ethernet() {
   } : {plug: unsupportedEthernet, unplug: unsupportedEthernet, send: unsupportedEthernet, frame: unsupportedEthernet};
 }
 const s = {
+  can: request => invoke('input', {kind: 'can', request, site: site()}),
   gpio, uart, ethernet: __ethernet(), net: __packet.net,
   fault: {
     sramXor: (addr, xor) => invoke('input', { kind: 'fault', fault: 'sram-xor', addr, xor, site: site() }),

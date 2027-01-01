@@ -1,5 +1,6 @@
 mod boot_config;
 mod bridge;
+pub mod can;
 mod pin_functions;
 pub use bridge::WebBoard;
 pub use bridge::{Emulator, RTT_POLL_INTERVAL, RttState, UartRxPushSummary, usb_state_json};

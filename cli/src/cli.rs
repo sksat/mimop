@@ -156,6 +156,12 @@ pub(crate) struct Arguments {
 
 #[derive(Subcommand)]
 pub(crate) enum Commands {
+    /// Run a multiboard CAN scenario and print JSON wire events
+    Can {
+        scenario: std::path::PathBuf,
+        #[arg(long)]
+        vcd: Option<std::path::PathBuf>,
+    },
     /// Open the web workbench with a native emulator
     Serve(web::native::Args),
     /// Run firmware and display UART output
@@ -198,6 +204,15 @@ fn dispatch() -> ! {
     }
 
     let exit_code = match command {
+        Commands::Can { scenario, vcd } => {
+            match crate::web_json::can::command(&scenario, vcd.as_deref()) {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("{e}");
+                    2
+                }
+            }
+        }
         Commands::Serve(args) => match web::native::serve(args) {
             Ok(()) => 0,
             Err(e) => {

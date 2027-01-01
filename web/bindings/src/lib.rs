@@ -1096,3 +1096,35 @@ fn usb_actions_and_recording() {
         assert!(other.usb_cable(true).is_err());
     }
 }
+
+/// A scenario cable independent of the single-board UI.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct CanBridge {
+    session: mimop::can::CanSession,
+}
+
+#[wasm_bindgen]
+impl CanBridge {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn add_board(
+        &mut self,
+        board: &str,
+        controllers: &[u8],
+        firmware: &[u8],
+    ) -> Result<(), JsValue> {
+        let indices: Vec<_> = controllers.iter().copied().map(usize::from).collect();
+        bridge::can::add(&mut self.session, board, &indices, firmware)
+            .map_err(|e| input_js_error(&e))
+    }
+
+    pub fn run_scenario(&mut self, json: &str, with_vcd: bool) -> Result<String, JsValue> {
+        let events = bridge::can::run(&mut self.session, json).map_err(|e| input_js_error(&e))?;
+        let trace = with_vcd.then(|| mimop::can::vcd(&events));
+        Ok(serde_json::json!({"events": events,"vcd":trace}).to_string())
+    }
+}

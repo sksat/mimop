@@ -324,6 +324,12 @@ impl Host {
                 }
                 Action::Usb(action)
             }
+            "can" => {
+                let x = mimop::can::CanInput::deserialize(field(v, "request")?)
+                    .map_err(|e| e.to_string())?;
+                x.validate()?;
+                Action::Can(x)
+            }
             "spi" => {
                 let x = mimop::board_io::SpiTransfer::deserialize(field(v, "transfer")?)
                     .map_err(|e| e.to_string())?;
