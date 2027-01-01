@@ -79,6 +79,28 @@ uses one of the missing features.
 | RP2350-E28: Page 62 and 63 keys control lock-word reads | A2, A3, A4 | 🟡 |
 | RP2350-E29: A hardware breakpoint still allows a CSR write | A2, A3, A4 | 🟡 |
 
+### ROM-dependent and unsupported errata
+
+| MCU | Errata | Revisions | Requirement or missing behaviour |
+|---|---|---|---|
+| RP2040 | E9, E14 | B0–B2 | Matching ROM for cache-as-SRAM boot and UF2 writes |
+| RP2040 | E3, E4 | B0–B2 | ❌ USB host mode |
+| RP2040 | E8 | B0–B2 | ❌ A synchronous FIFO fill leaves no outstanding QSPI read at abort |
+| RP2040 | E11 | B0–B2 | ❌ Analogue ADC nonlinearity |
+| RP2040 | E12, E13 | B0–B2 | ❌ DMA reads and writes retire together, so no outstanding address correction or late completion IRQ |
+| RP2040 | E16 | B0–B2 | ❌ USB clock-domain crossing depends on phase and physical timing |
+| RP2350 | E10, E14, E15, E23 | A2 | Matching ROM for UF2 partitions, flash connection, OTP API and PICOBOOT |
+| RP2350 | E18, E25 | A2, A3 | Matching ROM for partition slot size and LOAD_MAP validation |
+| RP2350 | E30 | A2–A4 | Matching ROM for zero-delay reboot |
+| RP2350 | E4 | A2–A4 | ❌ Debug System Bus Access during gated core 1 sleep |
+| RP2350 | E11 | A2–A4 | ❌ Dirty XIP cache tags and writeback |
+| RP2350 | E12 | A2–A4 | ❌ USB clock-domain crossing depends on phase and physical timing |
+| RP2350 | E16, E20, E21 | A2 | ❌ Physical fault injection |
+| RP2350 | E24 | A2, A3 | ❌ Physical fault injection |
+| RP2350 | E26 | A2–A4 | ❌ Power side channels |
+| RP2350 | E27 | A2–A4 | ❌ APB and FASTPERI lack simultaneous bus arbitration |
+| RP2350 | E31 | A2–A4 | ❌ No documented incorrect mepc value for cm.popret faults |
+
 ## RP2040 and RP2350
 
 Pico and XIAO RP2040 use QFN56. Pico 2 and XIAO RP2350 use QFN60. The RP2350 SoC also supports QFN80. Saved states include the MCU, revision, package and resolved errata.
@@ -87,7 +109,7 @@ Use `Rp2040System::corrupt_usb_in_ack()` while an IN packet awaits its handshake
 
 RP2040 E7 and E10 record a model warning on register reads. No error value is specified. XOSC COUNT uses the nominal 12 MHz rate from the write, without modelling interruptions to the clock. ROSC remains register storage only, even with overrides.
 
-RP2040 E9 and E14 and RP2350 E10, E14, E15, E18, E23, E25 and E30 need `--boot rom-flash` and a ROM matching the selected stepping. The ROM determines the behaviour, so these entries reject overrides. Direct ELF loading skips these paths, including the RP2350 reboot API with zero delay. Running a ROM does not guarantee support for all its peripherals or USB protocols.
+The ROM-dependent entries above need `--boot rom-flash` and a ROM matching the selected stepping. The ROM determines the behaviour, so these entries reject overrides. Direct ELF loading skips these paths, including the RP2350 reboot API with zero delay. Running a ROM does not guarantee support for all its peripherals or USB protocols.
 
 Direct ELF loading checks the first flash block loop for RP2350 E13 and E22. It stops loading with a diagnostic on failure or hang. OTP rollback requirements and BOOTSEL are outside this check. The real ROM determines the result with `--boot rom-flash`.
 
