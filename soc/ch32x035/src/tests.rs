@@ -1898,3 +1898,47 @@ fn usart_sir_pulse_receive() {
         assert_eq!(s.bus.access(0x40013804, 2, None).unwrap(), 0x52);
     }
 }
+
+// CH32X035 RM §§14.7, 14.10.4–7. A board peer drives the zero slots on
+// PB11. The optical transceiver returns to idle before the center vote.
+#[test]
+fn board_serial_peer() {
+    use mimop::{
+        board::Board as _,
+        board_io::{BoardInput, BoardSignals},
+        time::Tick,
+    };
+    struct Peer;
+    impl board::Wiring for Peer {
+        const ID: &'static str = "serial-peer";
+        const LED_PIN: u8 = 4;
+    }
+    for (ctl3, pulse) in [(0, 64), (2, 12), (6, 6)] {
+        let mut b = board::Board::<Peer>::new();
+        let s = b.soc_mut();
+        s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+        for (a, v) in [
+            (0x40021018, 0x4009),
+            (0x40013808, 64),
+            (0x40013818, if ctl3 == 6 { 2 } else { 1 }),
+            (0x40013814, ctl3),
+            (0x4001380c, 0x2004),
+        ] {
+            s.bus.access(a, 4, Some(v)).unwrap();
+        }
+        b.drive_gpio(27, Some(true)).unwrap();
+        for bit in (0..10).step_by(2) {
+            b.run_until(Tick((64 + bit * 64) * 6));
+            b.drive_gpio(27, Some(false)).unwrap();
+            assert_eq!(b.gpio_pad_levels().unwrap() & (1 << 27), 0);
+            b.run_until(Tick((64 + bit * 64 + pulse) * 6));
+            b.drive_gpio(27, Some(true)).unwrap();
+        }
+        b.run_until(Tick(704 * 6));
+        assert_eq!(
+            b.soc_mut().bus.access(0x40013800, 2, None).unwrap() & 0x2f,
+            32
+        );
+        assert_eq!(b.soc_mut().bus.access(0x40013804, 2, None).unwrap(), 0x55);
+    }
+}
