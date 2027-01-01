@@ -8,8 +8,9 @@ declare module "mimop-scenario" {
    */
   export type ComponentSpec = string;
   export type Duration = `${number}${"s"|"ms"|"us"|"ns"|"ps"|"fs"}`;
-  export type BoardName = "arduino-nano" | "arduino-uno" | "blue-pill" | "nrf52840-dk" | "nrf52840-dongle" | "nucleo-f411re" | "nucleo-f446re" | "nucleo-g071rb" | "nucleo-h743zi2" |
-      "nucleo-h753zi" | "nucleo-l476rg" | "pico" | "pico2" | "xiao-ch32x035" | "xiao-nrf52840" | "xiao-rp2040" | "xiao-rp2350";
+  export type BoardName = "arduino-nano" | "arduino-uno" | "blue-pill" | "nrf52840-dk" | "nrf52840-dongle" | "nucleo-f411re" | "nucleo-f446re" | "nucleo-g071rb" |
+      "nucleo-h743zi2" | "nucleo-h753zi" | "nucleo-l476rg" | "pico" | "pico2" | "xiao-ch32x035" | "xiao-nrf52840" | "xiao-rp2040" |
+      "xiao-rp2350";
   export interface PinMap {
     "arduino-nano": "D0" | "D1" | "D2" | "D3" | "D4" | "D5" | "D6" | "D7" |
       "D8" | "D9" | "D10" | "D11" | "D12" | "D13" | "D14" | "D15" |
@@ -69,10 +70,28 @@ declare module "mimop-scenario" {
       "P0_25" | "P0_26" | "P0_27" | "P0_28" | "P0_29" | "P0_30" | "P0_31" | "P1_00" |
       "P1_01" | "P1_02" | "P1_03" | "P1_04" | "P1_05" | "P1_06" | "P1_07" | "P1_08" |
       "P1_09" | "P1_10" | "P1_11" | "P1_12" | "P1_13" | "P1_14" | "P1_15";
-    "nrf52840-dongle": Exclude<PinMap["nrf52840-dk"], "A0" | "A1" | "A2" | "A3" | "A4" | "A5" | "AREF" |
-      "D0" | "D1" | "D2" | "D3" | "D4" | "D5" | "D6" | "D7" | "D8" | "D9" |
-      "D10" | "D11" | "D12" | "D13" | "D14" | "D15" | "B1" | "B2" | "B3" | "B4" |
-      "LED1" | "LED2" | "LED3" | "LED4">;
+    "nrf52840-dongle": "GP0" | "GP1" | "GP2" | "GP3" | "GP4" | "GP5" | "GP6" | "GP7" |
+      "GP8" | "GP9" | "GP10" | "GP11" | "GP12" | "GP13" | "GP14" | "GP15" |
+      "GP16" | "GP17" | "GP18" | "GP19" | "GP20" | "GP21" | "GP22" | "GP23" |
+      "GP24" | "GP25" | "GP26" | "GP27" | "GP28" | "GP29" | "GP30" | "GP31" |
+      "GP32" | "GP33" | "GP34" | "GP35" | "GP36" | "GP37" | "GP38" | "GP39" |
+      "GP40" | "GP41" | "GP42" | "GP43" | "GP44" | "GP45" | "GP46" | "GP47" |
+      "gpio0" | "gpio1" | "gpio2" | "gpio3" | "gpio4" | "gpio5" | "gpio6" | "gpio7" |
+      "gpio8" | "gpio9" | "gpio10" | "gpio11" | "gpio12" | "gpio13" | "gpio14" | "gpio15" |
+      "gpio16" | "gpio17" | "gpio18" | "gpio19" | "gpio20" | "gpio21" | "gpio22" | "gpio23" |
+      "gpio24" | "gpio25" | "gpio26" | "gpio27" | "gpio28" | "gpio29" | "gpio30" | "gpio31" |
+      "gpio32" | "gpio33" | "gpio34" | "gpio35" | "gpio36" | "gpio37" | "gpio38" | "gpio39" |
+      "gpio40" | "gpio41" | "gpio42" | "gpio43" | "gpio44" | "gpio45" | "gpio46" | "gpio47" |
+      "P0.02" | "P0.06" | "LD1" | "P0.08" | "LD2_RED" | "P0.09" | "P0.10" | "P0.12" |
+      "LD2_BLUE" | "P0.13" | "P0.15" | "P0.17" | "P0.18" | "RESET" | "P0.20" | "P0.22" |
+      "P0.24" | "P0.29" | "P0.31" | "P1.00" | "P1.06" | "SW1" | "P1.09" | "LD2_GREEN" |
+      "P1.10" | "P1.13" | "P1.15" | "P0_00" | "P0_01" | "P0_02" | "P0_03" | "P0_04" |
+      "P0_05" | "P0_06" | "P0_07" | "P0_08" | "P0_09" | "P0_10" | "P0_11" | "P0_12" |
+      "P0_13" | "P0_14" | "P0_15" | "P0_16" | "P0_17" | "P0_18" | "P0_19" | "P0_20" |
+      "P0_21" | "P0_22" | "P0_23" | "P0_24" | "P0_25" | "P0_26" | "P0_27" | "P0_28" |
+      "P0_29" | "P0_30" | "P0_31" | "P1_00" | "P1_01" | "P1_02" | "P1_03" | "P1_04" |
+      "P1_05" | "P1_06" | "P1_07" | "P1_08" | "P1_09" | "P1_10" | "P1_11" | "P1_12" |
+      "P1_13" | "P1_14" | "P1_15";
     "nucleo-f411re": "gpio0" | "gpio1" | "gpio2" | "gpio3" | "gpio4" | "gpio5" | "gpio6" | "gpio7" |
       "gpio8" | "gpio9" | "gpio10" | "gpio11" | "gpio12" | "gpio13" | "gpio14" | "gpio15" |
       "gpio16" | "gpio17" | "gpio18" | "gpio19" | "gpio20" | "gpio21" | "gpio22" | "gpio23" |
