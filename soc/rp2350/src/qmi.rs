@@ -83,6 +83,7 @@ pub struct Qmi {
     read_path: ReadPath,
     cache: mimop_rp_common::xip::XipCache,
     flash_pin: bool,
+    warned_stale: bool,
 }
 
 impl Default for Qmi {
@@ -99,7 +100,11 @@ impl Default for Qmi {
             registers[(0x34 / 4) + index] = 0x0400_0000 | (((index as u32) & 3) << 10);
         }
         Self {
-            flash: SpiNor::default(),
+            flash: {
+                let mut f = SpiNor::default();
+                f.changed_lines = Some(Default::default());
+                f
+            },
             direct_csr: 0x0180_0000,
             registers,
             rx: VecDeque::new(),
@@ -113,6 +118,7 @@ impl Default for Qmi {
             read_path: ReadPath::Plain,
             cache: Default::default(),
             flash_pin: false,
+            warned_stale: false,
         }
     }
 }
@@ -150,6 +156,7 @@ impl Qmi {
         let generation = self.generation.wrapping_add(1);
         *self = Self::with_capacity(flash.capacity);
         self.flash = flash;
+        self.flash.changed_lines = Some(Default::default());
         self.parked_flash = parked_flash;
         self.generation = generation;
         self.refresh_read_path();
@@ -200,6 +207,15 @@ impl Qmi {
     pub(crate) fn maintain(&mut self, bus: &mut SimpleBus, address: u32) {
         if self.xip_ctrl & 8 != 0 {
             return;
+        }
+        if let Some(lines) = &mut self.flash.changed_lines {
+            match address & 7 {
+                0 if !lines.is_empty() => lines.retain(|a, _| a & 0x3ff8 != address & 0x3ff8),
+                2 | 7 => {
+                    lines.remove(&(address & 0x3fffff8));
+                }
+                _ => {}
+            }
         }
         self.cache.maintain(address & 0x3ffffff, self.way());
         if self.flash_pin || address & 7 == 7 {
@@ -331,6 +347,19 @@ impl Qmi {
         if offset.checked_add(N)? > self.flash_size(bus) {
             return None;
         }
+        if address >> 24 == 0x10
+            && self.xip_ctrl & 9 == 1
+            && let Some(old) = self
+                .flash
+                .changed_lines
+                .as_ref()
+                .and_then(|lines| lines.get(&(self.translate_address(address)? & !7)))
+        {
+            if !std::mem::replace(&mut self.warned_stale, true) {
+                eprintln!("stale XIP read at {address:#010x}, invalidate after modifying flash");
+            }
+            return old.get(offset % 8..offset % 8 + N)?.try_into().ok();
+        }
         if self.read_path() == ReadPath::Plain {
             return self.plain_bytes(bus)[offset..offset + N].try_into().ok();
         }
@@ -388,7 +417,15 @@ impl Qmi {
     }
 
     fn sync_xip(&mut self, bus: &mut SimpleBus) {
-        if self.read_path() == ReadPath::Plain && !(self.flash_pin && self.xip_ctrl & 9 == 1) {
+        if self.read_path() == ReadPath::Plain
+            && !((self.flash_pin
+                || self
+                    .flash
+                    .changed_lines
+                    .as_ref()
+                    .is_some_and(|l| !l.is_empty()))
+                && self.xip_ctrl & 9 == 1)
+        {
             if let Some(flash) = self.parked_flash.take() {
                 *bus.xip_mut() = flash;
             }
