@@ -231,14 +231,16 @@ impl Fabric {
         let (dst, m) = c.endpoint(tx);
         let addr = src.wrapping_sub(SRAM) as usize;
         let dest = dst.wrapping_sub(SRAM) as usize;
-        let data = self.ram.get(addr..addr + n).or_else(|| {
-            let start = flash_offset(src)?;
-            self.flash.get(start..start + n)
-        });
+        let data = self.ram[..self.pioc.host_limit()]
+            .get(addr..addr + n)
+            .or_else(|| {
+                let start = flash_offset(src)?;
+                self.flash.get(start..start + n)
+            });
         if src.is_multiple_of(n as u32)
             && dst.is_multiple_of(m as u32)
             && let Some(data) = data
-            && dest + m <= self.ram.len()
+            && dest + m <= self.pioc.host_limit()
         {
             let mut bytes = [0; 4];
             bytes[..n].copy_from_slice(data);
@@ -286,7 +288,7 @@ impl Fabric {
                 let tx = c.cfg & DIR != 0;
                 let (addr, width) = c.endpoint(false);
                 let index = addr.wrapping_sub(SRAM) as usize;
-                let ram = self.ram.get_mut(index..index + width);
+                let ram = self.ram[..self.pioc.host_limit()].get_mut(index..index + width);
                 let memory = ram.as_deref().or_else(|| {
                     if tx {
                         let i = flash_offset(addr)?;

@@ -312,3 +312,13 @@ fn iso_no_retry() {
     assert_eq!(s.usb_peer_mut().unwrap().take_output(), b"out!");
     assert_eq!(read(&mut s, 0x2e), 0x51);
 }
+
+// PIOC §3.2 and RM §18.2.3.4. A host cannot transmit bytes from active ROM.
+#[test]
+fn pioc_host_dma() {
+    let mut s = connected(Peer::cdc());
+    s.bus.access(0x40026c1c, 1, Some(1)).unwrap();
+    write(&mut s, 28, 0x4000);
+    write(&mut s, 0x2c, 3);
+    assert!(s.bus.access(BASE + 0x28, 1, Some(0x12)).is_err());
+}

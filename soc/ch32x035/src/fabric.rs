@@ -221,7 +221,10 @@ impl Fabric {
             if self.pd.sample_cc(self.cycles) {
                 self.exti.pd_resume();
             }
-            if self.pd.event(self.cycles, &mut self.ram) {
+            if self
+                .pd
+                .event(self.cycles, &mut self.ram[..self.pioc.host_limit()])
+            {
                 self.watch.cause |= 1 << 28;
                 return Ok(true);
             }
@@ -394,7 +397,13 @@ impl Fabric {
             0x40026004..=0x40026014 if n == 4 => return self.analog_access(a & 1023, w),
             0x40026c00..=0x40026c3f => return self.pioc_access(a as u8, n, w),
             0x40027000..=0x40027013 if self.ahb & pd::GATE != 0 && !self.pd.reset => {
-                return self.pd.access(a & 1023, n, w, self.cycles, &self.ram);
+                return self.pd.access(
+                    a & 1023,
+                    n,
+                    w,
+                    self.cycles,
+                    &self.ram[..self.pioc.host_limit()],
+                );
             }
             0x40021000..=0x400210ff if n == 4 => return self.rcc(a - RCC, w),
             FLASH_ACTLR if v <= LATENCY_MAX => &mut self.actlr,
@@ -546,7 +555,7 @@ impl Bus for Fabric {
         let i = a.wrapping_sub(SRAM) as usize;
         let mut data = [0; 4];
         if let Some(bytes) = self.ram.get_mut(i..i.checked_add(n)?) {
-            if i + n > 0x4000 && self.pioc.owns_rom() {
+            if i + n > self.pioc.host_limit() {
                 return None;
             }
             if let Some(v) = w {
@@ -576,7 +585,7 @@ impl Bus for Fabric {
             self.flash.get(i..i + n)
         } else if (SRAM..SRAM + 20480).contains(&a) {
             let i = (a - SRAM) as usize;
-            if i + n > 0x4000 && self.pioc.owns_rom() {
+            if i + n > self.pioc.host_limit() {
                 return Err("SRAM assigned to PIOC program ROM".into());
             }
             if let Some(v) = w {

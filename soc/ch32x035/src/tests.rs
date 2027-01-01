@@ -2911,3 +2911,24 @@ fn pioc_unspecified_operations_report_the_instruction() {
         );
     }
 }
+
+// PIOC §3.2. DMA1 must not overwrite the active program image.
+#[test]
+fn pioc_rom_dma() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.bus.ram[0] = 0xff;
+    for (a, v) in [
+        (0x40021014, 1),
+        (0x4002000c, 1),
+        (0x40020010, elf::SRAM),
+        (0x40020014, elf::SRAM + 0x4000),
+    ] {
+        s.bus.access(a, 4, Some(v)).unwrap();
+    }
+    s.bus.access(0x40026c1c, 1, Some(1)).unwrap();
+    s.bus.access(0x40020008, 4, Some(0x4001)).unwrap();
+    s.run_until(100).unwrap();
+    assert_eq!(s.bus.ram[0x4000], 0);
+    assert_ne!(s.bus.access(0x40020000, 4, None).unwrap() & 8, 0);
+}

@@ -189,7 +189,9 @@ fn i2c() {
         prev = pins;
     }
     let bytes: Vec<_> = bits
-        .chunks_exact(9)
+        .as_chunks::<9>()
+        .0
+        .iter()
         .map(|b| b[..8].iter().fold(0, |v, x| v * 2 + x))
         .collect();
     assert_eq!(bytes, [0x56, 0xd6]);

@@ -39,6 +39,8 @@ pub struct Device {
     #[serde(skip)]
     ram: Vec<u8>,
     #[serde(skip)]
+    dma_limit: Option<usize>,
+    #[serde(skip)]
     error: Option<String>,
 }
 impl Device {
@@ -239,8 +241,8 @@ impl UsbDevicePort for Device {
             }
         }
         let start = self.buffer(i, input);
-        if self.base & 1 == 0 || start >= self.ram.len() || start + len > self.ram.len() || len > 64
-        {
+        let limit = self.dma_limit.unwrap_or(self.ram.len());
+        if self.base & 1 == 0 || start >= limit || start + len > limit || len > 64 {
             self.error = Some(format!("USBFS UEP{i}_DMA disabled or out of bounds"));
             return Answer::Silent;
         }
@@ -275,7 +277,9 @@ impl UsbDevicePort for Device {
         if ok {
             if t.kind != Kind::In {
                 self.len = bytes.len() as u8;
-                let Some(dst) = self.ram.get_mut(start..start.saturating_add(bytes.len())) else {
+                let limit = self.dma_limit.unwrap_or(self.ram.len());
+                let Some(dst) = self.ram[..limit].get_mut(start..start.saturating_add(bytes.len()))
+                else {
                     self.error = Some("USBFS invalid DMA completion".into());
                     return;
                 };
@@ -330,7 +334,7 @@ impl Fabric {
         let o = (a & 1023) as usize;
         let d = &mut self.usb.device;
         if d.hosting() && o != 0 {
-            return d.host_access(o, n, w, self.cycles, &self.ram);
+            return d.host_access(o, n, w, self.cycles, &self.ram[..self.pioc.host_limit()]);
         }
         let old = d.hosting();
         let result = d.access(o, n, w)?;
@@ -357,9 +361,11 @@ impl Fabric {
                 && self.gpio[2].mode(16) == 8
                 && self.gpio[2].mode(17) == 8
                 && self.gpio[2].out & (3 << 16) == 0;
-            self.usb
-                .device
-                .host_update(self.cycles, connected, &self.ram)?;
+            self.usb.device.host_update(
+                self.cycles,
+                connected,
+                &self.ram[..self.pioc.host_limit()],
+            )?;
         }
         if !self.usb.device.hosting() && self.afio_ctl & 0x80 != 0 && self.afio_ctl & 3 != 0 {
             return Err("USBFS AFIO_CTLR.UDM_PUE low-speed pull-up is unsupported".into());
@@ -374,14 +380,18 @@ impl Fabric {
         if self.usb_due <= self.cycles {
             if self.usb.device.hosting() {
                 self.cache.disturbed = true;
-                self.usb.device.host_event(self.cycles, &mut self.ram)?;
+                self.usb
+                    .device
+                    .host_event(self.cycles, &mut self.ram[..self.pioc.host_limit()])?;
                 self.schedule_usb();
                 return Ok(());
             }
             // Lend SRAM only for the synchronous host callback.
             std::mem::swap(&mut self.ram, &mut self.usb.device.ram);
             let asleep = self.usb.device.suspended;
+            self.usb.device.dma_limit = Some(self.pioc.host_limit());
             self.usb.step();
+            self.usb.device.dma_limit = None;
             if asleep && !self.usb.device.suspended && self.usb.device.flags & SUSPEND != 0 {
                 self.exti.usb_resume();
             }
@@ -445,9 +455,7 @@ impl crate::System {
         let start = d.buffer(i, input);
         let answer = match t.kind {
             Kind::In => {
-                let bytes = self
-                    .bus
-                    .ram
+                let bytes = self.bus.ram[..self.bus.pioc.host_limit()]
                     .get(start..start + d.tx[i] as usize)
                     .ok_or("isochronous IN DMA range")?;
                 Answer::Data(
@@ -457,8 +465,7 @@ impl crate::System {
             }
             Kind::Out(_, p) => {
                 let bytes = p.bytes();
-                self.bus
-                    .ram
+                self.bus.ram[..self.bus.pioc.host_limit()]
                     .get_mut(start..start + bytes.len())
                     .ok_or("isochronous OUT DMA range")?
                     .copy_from_slice(bytes);

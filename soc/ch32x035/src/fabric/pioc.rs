@@ -33,8 +33,12 @@ impl Pioc {
         self.reset_core();
         self.sfr[28] = 0;
     }
-    pub(super) fn owns_rom(&self) -> bool {
-        self.sfr[28] & 1 != 0
+    pub(super) fn host_limit(&self) -> usize {
+        if self.sfr[28] & 1 != 0 {
+            0x4000
+        } else {
+            0x5000
+        }
     }
     fn reset_core(&mut self) {
         let mut fresh = Self::default();
