@@ -828,3 +828,73 @@ fn host_reset_suspend_resume() {
     assert_eq!(l.read(REGS.start + 80, 1955000) & 16, 0);
     assert_eq!(l.due, 2105000);
 }
+
+// RP2040 §4.1.2.9, RP2350 §12.7.3.9. EPx reuses a single DPRAM buffer.
+fn bulk(l: &mut Link<150>, now: &mut u64, input: bool, toggle: &mut u32, bytes: &[u8]) {
+    let buf = 384..384 + bytes.len();
+    if input {
+        l.device.ram[buf.clone()].fill(0xff);
+    } else {
+        l.device.ram[buf.clone()].copy_from_slice(bytes);
+    }
+    l.write(REGS.start, 2 << 16, Normal).unwrap();
+    l.write_word(DPRAM.start + 256, 0xa8000180);
+    let flags = if input { 0x4400 } else { 0xc400 };
+    l.write_word(DPRAM.start + 128, flags | *toggle | bytes.len() as u32);
+    l.write(
+        REGS.start + 0x4c,
+        if input { 0x8e09 } else { 0x8e05 },
+        Normal,
+    )
+    .unwrap();
+    l.schedule(*now, true, None);
+    for _ in 0..5 {
+        *now = l.due;
+        event(l);
+        if l.read(REGS.start + 88, 0) & 1 != 0 {
+            assert_eq!(&l.device.ram[buf], bytes);
+            l.write(REGS.start + 88, 1, Normal).unwrap();
+            *toggle ^= 0x2000;
+            return;
+        }
+    }
+    panic!("EPx status {:#x}", l.read(REGS.start + 80, 0));
+}
+
+#[test]
+fn host_cdc_bulk() {
+    let mut l = configured::<150>("cdc");
+    let mut now = 5000;
+    bulk(&mut l, &mut now, false, &mut 0, b"echo");
+    let output = l.peer_state().unwrap().output;
+    assert_eq!(output, b"echo");
+    l.peer_input("input", &output).unwrap();
+    bulk(&mut l, &mut now, true, &mut 0, b"echo");
+}
+
+#[test]
+fn host_storage_bulk() {
+    let mut l = configured::<150>("storage");
+    let (mut now, mut rx, mut tx) = (5000, 0, 0);
+    for op in [0x2a, 0x28] {
+        let mut cbw = [0; 31];
+        cbw[..4].copy_from_slice(b"USBC");
+        cbw[4] = 9;
+        cbw[9] = 2;
+        cbw[12] = if op == 0x28 { 128 } else { 0 };
+        cbw[14] = 10;
+        cbw[15] = op;
+        cbw[20] = 1;
+        cbw[23] = 1;
+        bulk(&mut l, &mut now, false, &mut tx, &cbw);
+        for i in 0..8 {
+            if op == 0x28 {
+                bulk(&mut l, &mut now, true, &mut rx, &[i; 64]);
+            } else {
+                bulk(&mut l, &mut now, false, &mut tx, &[i; 64]);
+            }
+        }
+        bulk(&mut l, &mut now, true, &mut rx, b"USBS\x09\0\0\0\0\0\0\0\0");
+        l = restore(&l);
+    }
+}
