@@ -87,6 +87,8 @@ All crates in the workspace share one version and are released together.
   Both chips support SIO interpolators. Byte and halfword writes to IO registers
   repeat across the register, as on the chips. The `+0x4000` alias of the RP2350.
 - RP2040 B0 and B1 reproduce the USB endpoint abort latch and busy-bus reset recovery delay.
+- RP2350: TMDS encoders in the SIO and the HSTX, the clock of the HSTX and its coupled mode
+  with the PIO. Firmware has to start clk_hstx, as the SDK does.
 - RP2040 and RP2350: UART flow control, SPI slave mode, TI and Microwire frames, and the
   SPI receive timeout. Scenarios can act as an SPI master with `s.spi()`.
   I2C: 10-bit addresses, general calls, START bytes, several masters on one bus, and
