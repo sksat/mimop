@@ -5,6 +5,8 @@ export interface PinMark {
   pin: string;
   linked: boolean;
   reason?: string | null;
+  /** The pin belongs to a button, a joystick or an LED. */
+  control?: boolean;
 }
 
 /** The supply that a header pin carries, under one name for all boards. */

@@ -45,13 +45,13 @@ interface WirePlace {
   x: number;
   y: number;
   side: "left" | "right" | "bottom";
-  /** Where a wire that crosses the names next to the edge starts. */
-  lead?: number;
+  /** Where a wire that crosses the names next to the edge starts and turns. */
+  lead?: readonly (readonly [x: number, y: number])[];
 }
 
 /** Marks where the wire of a connected part ends, in the units of the drawing. */
 export function WireEnd({ pin, x, y, side, lead }: WirePlace & { pin: string }) {
-  return <g data-wire={pin} data-x={x} data-y={y} data-side={side} data-lead={lead} />;
+  return <g data-wire={pin} data-x={x} data-y={y} data-side={side} data-lead={lead?.join(" ")} />;
 }
 
 /** Advance of the monospace fonts in use, in em. */
@@ -82,7 +82,8 @@ export function HeaderPin({ pin: p, analogPin = p.gpio ?? p.adc?.gpio, side, gpi
   const box = { x, y: y - height / 2, width, height, rx: 4 };
   const measured = analogPin === undefined ? undefined : input?.analogByPin?.get(analogPin);
   const millivolts = p.adc && measured !== undefined ? Math.round(measured * p.adc.divider / 100) * 100 : measured;
-  const level = pinEnabled(input, p.gpio) ? input?.driven?.get(p.gpio!) : undefined;
+  // A wired control shows its own state, and its wire would cover the badge.
+  const level = pinEnabled(input, p.gpio) && !mark?.control ? input?.driven?.get(p.gpio!) : undefined;
   const start = x + pad;
   const end = x + width - pad;
   const name = p.label;

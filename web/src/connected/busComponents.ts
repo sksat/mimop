@@ -56,7 +56,7 @@ export function componentPins(specs: string[], componentStatus: BusComponentInfo
       if (token && /^(SCL|SDA|SCK|MOSI|MISO|CS|BL|DC|RST|UP|DOWN|LEFT|RIGHT|PRESS|PIN)$/.test(signal)) {
         const pin = live || !board ? token : isKnownBoard(board) ? pendingPad(board, token)
           : nativeBoard(board)?.inventory.pins.find(p => p.aliases.includes(token))?.name ?? token;
-        pins.set(pin, { pin, signal, linked: live?.routed ?? isControl(spec), reason: null });
+        pins.set(pin, { pin, signal, linked: live?.routed ?? isControl(spec), reason: null, ...(isControl(spec) && { control: true }) });
       }
     }
     for (const status of live?.signals ?? []) pins.set(status.pin, status);

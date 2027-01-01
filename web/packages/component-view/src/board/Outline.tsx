@@ -57,7 +57,7 @@ export function Outline({
           return (
             <g key={i} transform={`translate(${at.x} ${at.y})`} {...pinButtonProps(input, gpio, name)}>
               <title>{[number, name, mark?.signal].filter(Boolean).join(" ")}</title>
-              {target && <WireEnd pin={target} x={at.x} y={at.y} side={side} />}
+              {target && <WireEnd pin={target} x={0} y={0} side={side} />}
               <circle
                 data-linked={mark?.linked}
                 r={1.7}

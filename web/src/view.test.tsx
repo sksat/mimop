@@ -56,7 +56,7 @@ it("anchors components and activates supported connectors from the keyboard", ()
       marks={new Map([["PA1", { pin: "PA1", linked: true, signal: "PIN" }]])}
     />,
   );
-  expect(ui.container.querySelector('[data-wire="PA1"]')).toHaveAttribute("data-y", "13");
+  expect(ui.container.querySelector('[data-wire="PA1"]')).toHaveAttribute("data-y", "0");
   expect(ui.container.querySelector('[data-led="0"]')).toHaveAttribute("data-on", "true");
   fireEvent.keyDown(ui.getByRole("button", { name: "USB cable" }), { key: "Enter" });
   fireEvent.keyDown(ui.getByRole("button", { name: "Ethernet" }), { key: " " });

@@ -5,8 +5,8 @@ export type ComponentSide = "left" | "right" | "above";
 /** The end of a wire at the board, relative to the centre of the board. */
 export interface Anchor extends Point {
   side: Side;
-  /** Where the wire starts when its pin is further inside than the edge of the board. */
-  lead?: number;
+  /** The way of the wire from a pin that is further inside than the edge of the board. */
+  lead?: Point[];
 }
 
 /** The pin of a supply that gives the shortest wires to a component with these pins. */

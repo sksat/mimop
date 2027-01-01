@@ -14,12 +14,12 @@ function boardAnchors(art: HTMLElement, board: Size) {
     const matrix = end.ownerSVGElement?.getScreenCTM?.();
     if (!matrix || !matrix.a) continue;
     const scale = matrix.a * end.ownerSVGElement!.viewBox.baseVal.width / board.width;
-    const at = (x: string) => {
-      const point = new DOMPoint(Number(x), Number(end.dataset.y)).matrixTransform(matrix);
+    const at = (x: number, y: number) => {
+      const point = new DOMPoint(x, y).matrixTransform(matrix);
       return { x: (point.x - box.x - box.width / 2) / scale, y: (point.y - box.y - box.height / 2) / scale };
     };
-    const { wire, side, x, lead } = end.dataset;
-    const anchor = { side: side as Side, ...at(x!), lead: lead === undefined ? undefined : at(lead).x };
+    const { wire, side, x, y, lead } = end.dataset;
+    const anchor = { side: side as Side, ...at(Number(x), Number(y)), lead: lead?.split(" ").map(point => at(...point.split(",").map(Number) as [number, number])) };
     if (/^(GND|3V3|5V)$/.test(wire!)) rails.set(wire!, [...rails.get(wire!) ?? [], anchor]);
     else anchors.set(wire!, anchor);
   }
@@ -120,7 +120,8 @@ export function placeComponents(art: HTMLElement, components: HTMLElement, board
     boxes[index].pins.forEach((pin, i) => {
       const end = anchors.get(pin.pin);
       if (!end) return;
-      const from = { side: end.side, x: scene.board.x + end.x, y: scene.board.y + end.y, lead: end.lead === undefined ? undefined : scene.board.x + end.lead };
+      const onBoard = ({ x, y }: Point) => ({ x: scene.board.x + x, y: scene.board.y + y });
+      const from = { side: end.side, ...onBoard(end), lead: end.lead?.map(onBoard) };
       const common = { from, pin: pins[index][i], colour: pin.pin.includes("#") ? undefined : COLORS[i % COLORS.length] };
       if (side === "above") ends.push({ ...common, to: { x: x + pin.x!, y: y + height / 2 } });
       else {
@@ -135,7 +136,7 @@ export function placeComponents(art: HTMLElement, components: HTMLElement, board
     for (const name of ["casing", "wire"]) {
       const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
       line.setAttribute("class", name);
-      line.setAttribute("d", from.lead === undefined ? path : `M${from.lead} ${from.y}H${from.x}${path}`);
+      line.setAttribute("d", from.lead ? `M${[...from.lead, from].map(({ x, y }) => `${x} ${y}`).join("L")}${path}` : path);
       if (name === "wire") {
         if (colour) line.setAttribute("stroke", colour);
         else line.setAttribute("data-rail", pin.dataset.pin!);

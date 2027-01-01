@@ -51,11 +51,10 @@ export function NucleoPinNames({ name, pins, buttonGpio, columns, half, top, pit
     const end = half === "left" ? x : x + own;
     if (!outer || outer.x === x) return { side: half, x: end, y };
     const other = outer.rows?.[row] ?? top + row * pitch;
-    return {
-      side: half, lead: end,
-      x: half === "left" ? outer.x : outer.x + (outer.width ?? width),
-      y: other + (y < other ? -1 : 1) * pitch / 2,
-    };
+    const gap = other + (y < other ? -1 : 1) * pitch / 2;
+    const edges = [outer.x, outer.x + (outer.width ?? width)];
+    if (half === "left") edges.reverse();
+    return { side: half, lead: [[end, y], [edges[0], gap]] as const, x: edges[1], y: gap };
   };
   return (
     <g data-connector={name}>
