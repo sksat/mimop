@@ -157,7 +157,7 @@ can use the public GPIO output levels and enables to supply their own wires.
 ## Performance
 
 Callgrind 3.24 instruction counts for the same local mimop-icount firmware
-on 2ae1bff5 and the code in 2bd2ec36. The CI baseline check rejected the host
+on 2ae1bff5 and the code in db231a1b. The CI baseline check rejected the host
 tool versions and lacks the nRF entries. These are direct measurements.
 None of the eight measured workloads increased its instruction count.
 
@@ -166,11 +166,11 @@ None of the eight measured workloads increased its instruction count.
 | nrf52840 | busy_loop | run_until | 150,019,962 | 150,019,962 | +0.000% |
 | nrf52840 | radio | run_until | 155,074,276 | 155,074,276 | +0.000% |
 | nrf52840 | uarte_dma | run_until | 370,538,539 | 370,487,011 | -0.014% |
-| stm32f411 | spi_loop | run_until | 156,717,801 | 155,295,672 | -0.907% |
-| stm32g071 | spi_loop | run_until | 748,507,930 | 740,465,007 | -1.075% |
+| stm32f411 | spi_loop | run_until | 156,717,801 | 155,252,505 | -0.935% |
+| stm32g071 | spi_loop | run_until | 748,507,930 | 740,393,062 | -1.084% |
 | stm32h743 | busy_loop | run_until | 182,533,728 | 182,533,728 | +0.000% |
 | stm32h743 | busy_loop | step_one | 101,728,373 | 101,728,373 | +0.000% |
-| stm32h743 | spi_loop | run_until | 55,935,484 | 55,482,657 | -0.810% |
+| stm32h743 | spi_loop | run_until | 55,935,484 | 55,467,301 | -0.837% |
 
 An optimized standalone H7 I2S controller loop sent 100,000 stereo pairs
 at approximately 263,000 pairs/s during concurrent builds. The loop writes
