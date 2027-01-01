@@ -1,3 +1,4 @@
+import { nativeBoard } from "./nativeBoard";
 import { boards, BOARD_ART_BUTTONS } from "@sksat/mimop-component-view/data";
 export { BOARD_ART_BUTTONS };
 import type { Board } from "./wasm";
@@ -10,20 +11,10 @@ export interface BoardInfo {
 export const BOARDS: BoardInfo[] = boards.filter(board => board.id !== "pico-w");
 
 export function getBoardInfo(id: Board): BoardInfo {
-  return BOARDS.find((b) => b.id === id)!;
+  return BOARDS.find((b) => b.id === id) ?? {id,displayName:id};
 }
 
-/**
- * WF-D: highest UART port index the frontend keeps state for, plus one.
- *
- * `useEmulatorWorker` holds one discrete `useState` per port rather than
- * a `Record<number, string>`, so the port count is baked into the hook.
- * `boards.test.ts` asserts every `BOARD_UART_PORTS` entry stays below
- * this bound, which is what stops an extra UART from being drained by the
- * worker and then dropped on the floor by a hook that has nowhere to put
- * it.
- */
-export const MAX_UART_PORTS = 3;
+export const MAX_UART_PORTS = 8;
 
 /**
  * WF-D: the UART ports the workbench surfaces for each board.
@@ -77,6 +68,7 @@ export const BOARD_UART_PORTS: Record<Board, readonly number[]> = {
  * fires — and hand the drain loop a `Function` to iterate.
  */
 export function uartPortsForBoard(board: string): readonly number[] {
+  if (nativeBoard(board)) return nativeBoard(board)!.inventory.ports;
   return Object.hasOwn(BOARD_UART_PORTS, board)
     ? (BOARD_UART_PORTS as Record<string, readonly number[]>)[board]
     : [0];

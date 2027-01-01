@@ -114,6 +114,7 @@ impl Native {
                 packet.push(binary(IMAGE as u8, self.epoch, c.sequence, &f[5..]));
             }
             v["type"] = json!(if cut.snapshot {
+                v["inventory"] = inventory::inventory(self.emu.scenario_board_ref());
                 "connect_snapshot"
             } else {
                 "state"

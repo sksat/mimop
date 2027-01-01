@@ -48,6 +48,9 @@ use mimop_xiao_rp2350::XiaoRp2350;
 
 /// Operations shared by type-erased native and web sessions.
 pub trait WebBoard: mimop::SessionBoard {
+    fn web_profile(&self) -> &'static str {
+        ""
+    }
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         None
     }
@@ -55,9 +58,21 @@ pub trait WebBoard: mimop::SessionBoard {
         None
     }
 }
-impl<W: mimop_stm32f4::Wiring> WebBoard for mimop_stm32f4::Board<W> {}
-impl<W: mimop_nrf52840::Wiring> WebBoard for mimop_nrf52840::Board<W> {}
+impl<W: mimop_stm32f4::Wiring> WebBoard for mimop_stm32f4::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "nucleo-f411re"
+    }
+}
+impl<W: mimop_nrf52840::Wiring> WebBoard for mimop_nrf52840::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "nrf52840-dk"
+    }
+}
 impl<W: mimop_rp2040::Wiring> WebBoard for mimop_rp2040::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "pico"
+    }
+
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         match self.soc().boot_mode() {
             mimop_rp2040::bootrom::BootMode::RomFlash(rom) => Some(WebBootRom::Rp2040(rom.clone())),
@@ -66,6 +81,10 @@ impl<W: mimop_rp2040::Wiring> WebBoard for mimop_rp2040::Board<W> {
     }
 }
 impl<W: mimop_rp2350::Wiring> WebBoard for mimop_rp2350::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "pico2"
+    }
+
     fn rp2350(&self) -> Option<&mimop_rp2350::system::Rp2350System> {
         Some(self.soc())
     }
@@ -77,13 +96,37 @@ impl<W: mimop_rp2350::Wiring> WebBoard for mimop_rp2350::Board<W> {
     }
 }
 
-impl<W: mimop_stm32g071::Wiring> WebBoard for mimop_stm32g071::Board<W> {}
-impl<W: mimop_stm32h743::Wiring> WebBoard for mimop_stm32h743::Board<W> {}
+impl<W: mimop_stm32g071::Wiring> WebBoard for mimop_stm32g071::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "nucleo-g071rb"
+    }
+}
+impl<W: mimop_stm32h743::Wiring> WebBoard for mimop_stm32h743::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "nucleo-h743zi2"
+    }
+}
 
-impl<W: mimop_stm32l476::Wiring> WebBoard for mimop_stm32l476::Board<W> {}
-impl<W: mimop_stm32f103::Wiring> WebBoard for mimop_stm32f103::Board<W> {}
-impl<W: mimop_atmega328p::Wiring> WebBoard for mimop_atmega328p::Board<W> {}
-impl<W: mimop_ch32x035::Wiring> WebBoard for mimop_ch32x035::Board<W> {}
+impl<W: mimop_stm32l476::Wiring> WebBoard for mimop_stm32l476::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "nucleo-l476rg"
+    }
+}
+impl<W: mimop_stm32f103::Wiring> WebBoard for mimop_stm32f103::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "blue-pill"
+    }
+}
+impl<W: mimop_atmega328p::Wiring> WebBoard for mimop_atmega328p::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "arduino-uno"
+    }
+}
+impl<W: mimop_ch32x035::Wiring> WebBoard for mimop_ch32x035::Board<W> {
+    fn web_profile(&self) -> &'static str {
+        "xiao-ch32x035"
+    }
+}
 
 // The largest measured board state (RP2350) is about 4.76 MB raw.
 const MAX_WEB_STATE_BYTES: usize = 8 * 1024 * 1024;

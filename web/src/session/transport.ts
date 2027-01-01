@@ -32,6 +32,7 @@ export interface TerminalTail { data: Uint8Array; truncated: boolean }
 export type ConnectSnapshot = Fields<"state"> & Fields<"init_done"> & Fields<"boot_config"> &
   Fields<"bus_components"> & Fields<"host_drives"> & Fields<"load_done"> & {
     type: "connect_snapshot";
+    inventory?: import("../nativeBoard").Inventory;
     sessionId: string;
     epoch: number;
     sequence: number;

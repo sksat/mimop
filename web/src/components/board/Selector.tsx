@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Board } from "../../wasm";
+import { nativeBoard } from "../../nativeBoard";
 import { getBoardInfo } from "../../boards";
 import { Icon } from "../Icon";
 import { BoardPicture } from "@sksat/mimop-component-view";
@@ -58,7 +59,7 @@ export function BoardSelector({ board, onChange, disabled }: BoardSelectorProps)
       <button id="board-select" className="toolbar-field" ref={button} disabled={disabled}
         aria-label={`Board: ${getBoardInfo(board).displayName}`} aria-haspopup="listbox"
         aria-expanded={open && !disabled} data-board={board} onClick={() => setOpen(!open)}>
-        <BoardPicture id={board} decoding="async" />
+        {!nativeBoard(board) && <BoardPicture id={board} decoding="async" />}
         <small>Board</small><span>{shortName(board)}</span><Icon name="down" />
       </button>
       {open && !disabled && (
@@ -80,14 +81,14 @@ export function BoardSelector({ board, onChange, disabled }: BoardSelectorProps)
               options.at(next[event.key] % options.length)?.focus();
             }
           }}>
-          {groups.map(({ name, boards }) => (
+          {(nativeBoard(board) ? [{ name: "Connected", boards: [board] }, ...groups] : groups).map(({ name, boards }) => (
             <div key={name} role="group" aria-label={name}>
               <div aria-hidden="true">{name}</div>
               {boards.map(id => (
                 <button key={id} role="option" aria-label={getBoardInfo(id).displayName}
                   data-board={id} aria-selected={board === id} tabIndex={-1}
                   onClick={() => { close(); if (id !== board) onChange(id); }}>
-                  <BoardPicture id={id} />
+                  {!nativeBoard(id) && <BoardPicture id={id} />}
                   {shortName(id)}
                 </button>
               ))}

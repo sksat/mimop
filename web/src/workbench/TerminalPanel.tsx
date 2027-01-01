@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { UsbCommand, UsbState } from "../session/protocol";
-import { BOARD_UART_PORTS } from "../boards";
+import { uartPortsForBoard } from "../boards";
 import { Icon } from "../components/Icon";
 import { UartRxInput } from "../components/UartRxInput";
 import type { useEmulatorWorker } from "../hooks/useEmulatorWorker";
@@ -111,7 +111,7 @@ export function TerminalPanel({ board, usb, sendUsb, scenarioBusy, inputReason, 
   const actions = useRef<HTMLDetailsElement>(null);
   const raw = useSyncExternalStore(terminals.rtt.observe, () => terminals.rtt.snapshot().hasOutput);
   const decoded = useSyncExternalStore(terminals.defmt.observe, () => terminals.defmt.snapshot().hasOutput);
-  const channels: Channel[] = BOARD_UART_PORTS[board].map(uart => ({
+  const channels: Channel[] = uartPortsForBoard(board).map(uart => ({
     name: "UART" + uart, port: terminals.uart[uart], uart,
     peer: board.startsWith("nucleo-") ? "ST-LINK" : board === "arduino-uno" ? "USB serial" : "Serial adapter",
   }));
@@ -126,7 +126,7 @@ export function TerminalPanel({ board, usb, sendUsb, scenarioBusy, inputReason, 
   const visible = (mobileOpen ?? open) && !setup;
   // xterm.reset retains partial UTF-8 and escape sequences across resets.
   const revision = useSyncExternalStore(port.observe, port.revision);
-  const shown = usb ? Math.max(4, BOARD_UART_PORTS[board].length + 1) : 3;
+  const shown = usb ? Math.max(4, uartPortsForBoard(board).length + 1) : 3;
   const extras = channels.slice(shown);
   const extraUnread = useSyncExternalStore(terminals.rtt.observe, () => terminals.rtt.snapshot().hasUnread);
   const defmtUnread = useSyncExternalStore(terminals.defmt.observe, () => terminals.defmt.snapshot().hasUnread);
@@ -238,7 +238,7 @@ export function TerminalPanel({ board, usb, sendUsb, scenarioBusy, inputReason, 
     </header>
     <div id="ports" className="uart-container">
       {channels.map(channel => <Transcript key={channel.name} channel={channel} />)}
-      {BOARD_UART_PORTS[board].map(index => <div key={index} hidden={!line || uart !== index} onChangeCapture={() => setAutoSelect(false)}>
+      {uartPortsForBoard(board).map(index => <div key={index} hidden={!line || uart !== index} onChangeCapture={() => setAutoSelect(false)}>
         <UartRxInput hex={mode === "Hex"} label={"UART" + index} disabled={scenarioBusy || !!inputReason} disabledReason={inputReason}
           onSend={data => pushUartRx(index, data)} />
       </div>)}

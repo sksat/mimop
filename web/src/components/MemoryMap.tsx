@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import type { Part } from "../memory/elf";
 import { blockHeights, formatSize, offsetIn, regionUse, type Block, type RegionUse } from "../memory/layout";
+import { nativeBoard } from "../nativeBoard";
 import { AVR_DATA, BOARD_MEMORY } from "../memory/regions";
 import type { Board } from "../wasm";
 import { parseDebugSnapshot } from "./debugSnapshot";
@@ -38,7 +39,7 @@ export function MemoryMap({ board, parts, debugSnapshotRaw, subscribe, unsubscri
       ...(sp === undefined ? [] : [{ name: "sp", address: board === "arduino-uno" ? sp + AVR_DATA : sp }]),
     ];
   }, [board, debugSnapshotRaw]);
-  const uses = useMemo(() => BOARD_MEMORY[board].map(region => regionUse(region, parts ?? [])), [board, parts]);
+  const uses = useMemo(() => (BOARD_MEMORY[nativeBoard(board)?.inventory.profile ?? board] ?? []).map(region => regionUse(region, parts ?? [])), [board, parts]);
   const holds = ({ region, used }: RegionUse) => used > 0 || marks.some(m => offsetIn(region, m.address) !== null);
   const main = new Set(uses.filter(use => use.region.flash || use.region.name === "SRAM"));
   const shown = uses.filter(use => main.has(use) || holds(use));

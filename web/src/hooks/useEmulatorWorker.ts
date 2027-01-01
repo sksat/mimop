@@ -1,3 +1,5 @@
+import { setNativeBoard } from "../nativeBoard";
+import { BOARDS } from "../boards";
 import { nativeToken, workbenchConnection, unconnected } from "../session/websocket";
 import { elfParts, type Part } from "../memory/elf";
 import { TerminalSession } from "../terminal/session";
@@ -257,6 +259,7 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
             boardRequest.current = null;
           }
           if (replaced) rejectPending("Session replaced.");
+          setNativeBoard(event.board, BOARDS.some(b=>b.id===event.board) ? undefined : event.inventory, [...(event.inputs?.buttons ?? []), ...(event.inputs?.reset ? ["RESET"] : [])]);
           setJoinedBoard(event.board);
           setUsb(event.usb);
           if (reconnectUsb.current && !joins && event.epoch > previousEpoch && event.usb && !event.usb.cable) {

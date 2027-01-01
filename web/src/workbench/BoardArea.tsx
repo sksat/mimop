@@ -1,4 +1,5 @@
-import { Board as BoardDrawing } from "@sksat/mimop-component-view";
+import { nativeBoard } from "../nativeBoard";
+import { outline, Outline, Board as BoardDrawing } from "@sksat/mimop-component-view";
 import { drawingInput, drawingState, type BoardInputProps } from "../components/board/adapter";
 import { BoardPanel } from "../components/board/BoardPanel";
 import { EthernetPanel, type EthernetProps } from "../components/EthernetPanel";
@@ -22,11 +23,13 @@ interface BoardAreaProps {
 
 export function BoardArea(props: BoardAreaProps) {
   const { board, input, specs, componentStatus, ethernet, gpio } = props;
+  const native = nativeBoard(board);
+  const Drawing = native ? Outline : BoardDrawing;
   const [selection, setSelection] = useState<Selection | { anchor: SVGGElement }>();
   const close = useCallback(() => setSelection(undefined), []);
   return (
     <div className="workbench-sidebar">
-      <BoardDrawing id={board} marks={componentPins(specs, componentStatus, board)} state={drawingState(props)}
+      <Drawing view={native ? outline(board,native.inventory.pins,native.inventory.leds,native.buttons) : undefined!} id={board} marks={componentPins(specs, componentStatus, board)} state={drawingState(props)}
         jack={ethernet && {
           plugged: ethernet.plugged, mbps: ethernet.linkMbps,
           frames: ethernet.capture.count + ethernet.capture.dropped,

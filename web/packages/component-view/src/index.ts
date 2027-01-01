@@ -7,3 +7,4 @@ export { pinLabel } from "./board/pinLabel.js";
 export { Display } from "./Display.js";
 export { Led } from "./Led.js";
 export { Joystick, PushButton } from "./Pad.js";
+export { outline, Outline, type InventoryPin } from "./board/Outline.js";

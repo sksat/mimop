@@ -1,4 +1,5 @@
 //! Native workbench. Only this thread mutates the board or assigns input ticks.
+mod inventory;
 use super::*;
 use crate::pace::Pacer;
 use crate::web_json::{Emulator, RttState};
