@@ -86,16 +86,23 @@ fn script_and_trace() {
     assert!(vcd(&b.run_until(1024)).contains("can_rx"));
 }
 proptest::proptest! {
- #[test]
- fn stepping_matches_batch(ids in proptest::collection::vec(0u32..2048,1..30)){
- let mut b=CanBus::default();
- for id in ids{let node=b.attach(Timing::new(8),false);b.inject(node,0,data(id)).unwrap();b.set_retry(node,true);}
- b.attach(Timing::new(8),false);
- let mut other=b.clone();let mut trace=vec![];
- while let Some(e)=b.step_one(){trace.push(e)}
- proptest::prop_assert_eq!(trace,other.run_until(100_000));
- proptest::prop_assert_eq!(postcard::to_allocvec(&b),postcard::to_allocvec(&other));
- }
+    #[test]
+    fn stepping_matches_batch(ids in proptest::collection::vec(0u32..2048, 1..30)) {
+        let mut b = CanBus::default();
+        for id in ids {
+            let node = b.attach(Timing::new(8), false);
+            b.inject(node, 0, data(id)).unwrap();
+            b.set_retry(node, true);
+        }
+        b.attach(Timing::new(8), false);
+        let mut other = b.clone();
+        let mut trace = vec![];
+        while let Some(e) = b.step_one() {
+            trace.push(e);
+        }
+        proptest::prop_assert_eq!(trace, other.run_until(100_000));
+        proptest::prop_assert_eq!(postcard::to_allocvec(&b), postcard::to_allocvec(&other));
+    }
 }
 
 // RM0390 Fig. 396. Different payloads after identical arbitration fields
