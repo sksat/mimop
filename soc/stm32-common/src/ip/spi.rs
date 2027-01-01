@@ -346,7 +346,8 @@ impl<I: Generation> Controller<I> {
     }
 
     /// An SR read can complete DR→SR overrun clearing or arm SR→CR1 mode-fault clearing.
-    #[inline]
+    // Poll eligibility needs only the guard, without calculating the status bits.
+    #[inline(always)]
     pub fn poll_status(&self) -> Option<u32> {
         (!self.ovr_dr_read && self.errors & (SR_MODF | SR_FRE | SR_UDR) == 0 && !self.modf_sr_read)
             .then(|| self.status())

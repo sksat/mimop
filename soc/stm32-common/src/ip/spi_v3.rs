@@ -436,6 +436,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
             && (self.status() & SR_RXP != 0 || self.flags & SR_EOT != 0 && !self.rx.is_empty())
     }
 
+    // Let fixed-offset register probes skip the address decoder.
+    #[inline(always)]
     pub fn peek(&self, offset: u32) -> Option<u32> {
         Some(match offset {
             CR1 => self.cr1 & !CR1_CSUSP,
