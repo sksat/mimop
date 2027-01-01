@@ -30,6 +30,17 @@ fn timelr_latches_timehr_and_raw_reads_do_not() {
     assert_eq!(t.read(at(0x3_0000_0000), TIMEHR), 1);
 }
 
+#[test]
+fn an_alarm_matches_after_the_time_wraps() {
+    let mut t = Rp2350::new();
+    t.write(at(0), INTE, 1);
+    set_time(&mut t, at(0), u64::MAX - 1);
+    t.write(at(0), ALARM0, 1);
+    assert_eq!(t.step(at(2)), 0);
+    assert_eq!(t.next_due(at(2)), Some(at(3)));
+    assert_eq!(t.step(at(3)), 1);
+}
+
 // TIMELW: "writes do not get copied to time until timehw is written".
 #[test]
 fn timehw_commits_a_time_write() {

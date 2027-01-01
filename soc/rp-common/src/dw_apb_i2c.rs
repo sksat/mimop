@@ -603,7 +603,9 @@ impl I2c {
                 self.write_data_cmd(value);
             }
             // The timing registers keep their value while the block is enabled, and the
-            // hardware raises too small a count to the minimum (RP2040 §4.3.17).
+            // hardware raises too small a count to the minimum (RP2040 §4.3.17). The
+            // minimum of IC_SDA_SETUP is a rule for software: the datasheet names no limit
+            // in the hardware.
             IC_SS_SCL_HCNT | IC_SS_SCL_LCNT | IC_FS_SCL_HCNT | IC_FS_SCL_LCNT | IC_SDA_HOLD
             | IC_SDA_SETUP | IC_FS_SPKLEN
                 if self.is_enabled() => {}

@@ -302,12 +302,17 @@ impl<const MHZ: u64, const RP2350: bool> Timer<MHZ, RP2350> {
         self.due[alarm] = now.wrapping_add(self.alarm[alarm].wrapping_sub(now as u32).into());
     }
 
+    /// Counts left until an alarm matches, across a wrap of all 64 bits.
+    fn until(&self, alarm: usize, now: u64) -> i64 {
+        self.due[alarm].wrapping_sub(now) as i64
+    }
+
     /// Fires the alarms that matched and returns those with an enabled interrupt.
     pub fn step(&mut self, tick: Tick) -> u8 {
         let now = self.counter.now(tick.0);
         let mut fired = 0;
         for i in 0..4 {
-            if self.armed & (1 << i) != 0 && self.due[i] <= now {
+            if self.armed & (1 << i) != 0 && self.until(i, now) <= 0 {
                 fired |= 1 << i;
             }
         }
@@ -332,14 +337,15 @@ impl<const MHZ: u64, const RP2350: bool> Timer<MHZ, RP2350> {
         if self.armed == 0 {
             return None;
         }
-        let due = (0..4)
-            .filter(|i| self.armed & (1 << i) != 0)
-            .map(|i| self.due[i])
-            .min()?;
         let now = self.counter.now(tick.0);
-        if due <= now {
+        let left = (0..4)
+            .filter(|i| self.armed & (1 << i) != 0)
+            .map(|i| self.until(i, now))
+            .min()?;
+        if left <= 0 {
             return Some(tick);
         }
+        let due = now.wrapping_add(left as u64);
         (!self.counter.paused).then(|| Tick(self.counter.reaches(tick.0, due)))
     }
 }
