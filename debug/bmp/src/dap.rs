@@ -192,8 +192,9 @@ impl<T: DapTarget> Dap<T> {
             DP_CTRL_STAT if Self::V3 && self.dap.select & 15 == 5 => self.dap.select1 = v,
             DP_CTRL_STAT => {
                 let req = v & POWER_REQUESTS;
-                if self.dap.current_targetsel >> 28 == 15 && req == 0 {
-                    self.sys.reset()
+                if self.dap.current_targetsel >> 28 == 15 && (req ^ self.dap.ctrl) & (1 << 28) != 0
+                {
+                    self.sys.rescue_request(req & (1 << 28) != 0);
                 }
                 self.dap.ctrl = self.dap.ctrl & STICKYERR | req | (req << 1)
             }

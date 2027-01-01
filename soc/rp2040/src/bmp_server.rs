@@ -67,6 +67,24 @@ impl DapTarget for Target {
             cfg: MEM_AP_CFG,
         })
     }
+    fn rescue_request(&mut self, asserted: bool) {
+        if asserted {
+            self.running = false;
+            self.sys.run_pin_reset();
+            self.sys.periph.vreg.reset_rescue();
+            self.core1_fpb = Rp2040FpbUnit::new();
+            self.dfsr = [0; 2];
+        } else if matches!(self.sys.boot_mode(), crate::bootrom::BootMode::DirectElf) {
+            // Mirror the early ROM acknowledgement before debugger reattachment.
+            self.sys
+                .periph
+                .vreg
+                .write(8, 1 << 24, crate::bus::WriteKind::Normal);
+            self.sys.halt(0);
+        } else {
+            self.running = true;
+        }
+    }
     fn reset(&mut self) {
         self.sys.halt(0);
         self.sys.reset();

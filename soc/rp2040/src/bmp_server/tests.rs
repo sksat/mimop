@@ -278,3 +278,16 @@ fn dbgforce_disconnects_only_the_selected_dap() {
     t.select_dp(0);
     assert!(t.read(0, 0xd0000000, &mut word));
 }
+
+#[test]
+fn rescue_reset_clears_run_cause_and_leaves_direct_boot_halted() {
+    // RP2040 §§2.3.4.2, 2.12.6–7. Direct boot acknowledges the restart flag.
+    let mut target = Target::new(Rp2040System::new(), true, u64::MAX);
+    target.sys.run_pin_reset();
+    target.rescue_request(true);
+    assert_eq!(target.sys.periph.vreg.read(8), (1 << 20) | (1 << 24));
+    assert!(!target.poll());
+    target.rescue_request(false);
+    assert_eq!(target.sys.periph.vreg.read(8), 1 << 20);
+    assert!(DebugTarget::is_halted(&target.sys, 0));
+}

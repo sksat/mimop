@@ -230,6 +230,9 @@ ROM. The ROM functions available in this mode are:
 
 The [real boot ROM](debugging.md#boot-roms) runs on Arm.
 
+RP2040 Rescue DP assertion records HAD_PSM_RESTART. DirectElf acknowledges
+the restart flag and halts on release. RomFlash leaves acknowledgement to the ROM.
+
 RP2040 §2.4.2.9 limits `AIRCR.SYSRESETREQ` to the requesting processor
 core. The other processor, debug and PMU retain state. Unmapped CPU accesses
 raise HardFault under the default delivery policy. RP2350 firmware and the
