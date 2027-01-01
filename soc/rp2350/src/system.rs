@@ -3038,7 +3038,11 @@ impl Rp2350System {
                 window_due: u64::MAX,
                 apb_pads_dirty: false,
                 sysctrl: periph_sysctrl,
-                qmi: Some(crate::qmi::Qmi::with_capacity(RP2350_MEMORY_MAP.xip_size)),
+                qmi: Some({
+                    let mut q = crate::qmi::Qmi::with_capacity(RP2350_MEMORY_MAP.xip_size);
+                    q.e11 = errata.has(crate::errata::RP2350_E11);
+                    q
+                }),
                 sio: Sio::with_errata(errata),
                 io_bank0: {
                     let mut io = IoBank0::new(IO_BANK0_BASE, GPIO_COUNT);
@@ -3562,6 +3566,7 @@ impl Rp2350System {
                 .leniency
                 .record(Leniency::XipCacheUnmodelled);
             let mut controller = crate::qmi::Qmi::with_capacity(self.bus.xip().size());
+            controller.e11 = self.errata.has(crate::errata::RP2350_E11);
             if let Some(old) = &mut self.periph.qmi {
                 controller.inherit_psram(old);
             }

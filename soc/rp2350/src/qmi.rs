@@ -84,7 +84,8 @@ pub struct Qmi {
     read_path: ReadPath,
     cache: mimop_rp_common::xip::XipCache,
     psram: Option<psram::Psram>,
-    flash_pin: bool,
+    pub(crate) e11: bool,
+    flash_override: bool,
     warned_stale: bool,
 }
 
@@ -120,7 +121,8 @@ impl Default for Qmi {
             read_path: ReadPath::Plain,
             cache: Default::default(),
             psram: None,
-            flash_pin: false,
+            e11: false,
+            flash_override: false,
             warned_stale: false,
         }
     }
@@ -150,7 +152,7 @@ impl Qmi {
             || !storage_valid
             || self.read_path != self.classify_read_path()
             || !self.cache.valid()
-            || self.flash_pin != self.cache.has_flash_pin()
+            || self.flash_override != self.cache.has_flash_override()
         {
             return Err("QMI flash or cache geometry is invalid".into());
         }
@@ -161,10 +163,10 @@ impl Qmi {
         let flash = std::mem::take(&mut self.flash);
         let parked_flash = self.parked_flash.take();
         let generation = self.generation.wrapping_add(1);
-        let mode = (self.cache.exact, self.cache.strict);
+        let mode = (self.cache.exact, self.cache.strict, self.e11);
         let psram = self.psram.take();
         *self = Self::with_capacity(flash.capacity);
-        (self.cache.exact, self.cache.strict) = mode;
+        (self.cache.exact, self.cache.strict, self.e11) = mode;
         self.psram = psram;
         self.flash = flash;
         self.flash.changed_lines = Some(Default::default());
@@ -230,8 +232,12 @@ impl Qmi {
         }
         let old = self.cache.maintain(address & 0x3ffffff, self.way());
         self.writeback(old);
-        if self.flash_pin || address & 7 == 7 {
-            self.flash_pin = self.cache.has_flash_pin();
+        let retag = self.e11 && old.is_some() && address & 7 == 1;
+        if retag {
+            self.cache.retag_after_clean(address)
+        }
+        if retag || self.flash_override || address & 7 == 7 {
+            self.flash_override = self.cache.has_flash_override();
         }
         self.cache_maintenance();
         self.refresh_read_path();
@@ -283,8 +289,8 @@ impl Qmi {
                 hi = hi.min(a)
             }
         }
-        if self.flash_pin {
-            for a in self.cache.pins() {
+        if self.flash_override {
+            for a in self.cache.overrides() {
                 if a <= offset {
                     lo = lo.max(a + 8)
                 } else {
@@ -516,7 +522,7 @@ impl Qmi {
     fn sync_xip(&mut self, bus: &mut SimpleBus) {
         if !self.cache.exact
             && self.read_path() == ReadPath::Plain
-            && !((self.flash_pin
+            && !((self.flash_override
                 || self
                     .flash
                     .changed_lines
@@ -603,7 +609,7 @@ impl Qmi {
     pub(crate) fn rom_flush(&mut self, bus: &mut SimpleBus) {
         self.flash.changed_lines = Some(Default::default());
         self.cache.flush();
-        self.flash_pin = false;
+        self.flash_override = false;
         self.cache_maintenance();
         self.sync_xip(bus);
     }

@@ -225,7 +225,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.10.1",
         fixed_by: "Documentation, Software",
-        model: ModelStatus::NotModelled("no dirty XIP cache line writeback"),
+        model: ModelStatus::Modelled,
     },
     ErratumInfo {
         id: "RP2350-E12",
@@ -536,7 +536,12 @@ mod tests {
             if matches!(entry.model, ModelStatus::Modelled) {
                 assert!(matches!(
                     entry.id,
-                    "RP2350-E1" | "RP2350-E2" | "RP2350-E6" | "RP2350-E7" | "RP2350-E8"
+                    "RP2350-E1"
+                        | "RP2350-E2"
+                        | "RP2350-E6"
+                        | "RP2350-E7"
+                        | "RP2350-E8"
+                        | "RP2350-E11"
                 ));
             }
             if entry.id == "RP2350-E5" {

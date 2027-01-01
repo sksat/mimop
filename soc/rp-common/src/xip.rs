@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 struct Tag {
     address: Option<u32>,
     pinned: bool,
+    retagged: bool,
     dirty: bool,
 }
 
@@ -83,16 +84,22 @@ impl XipCache {
         Some(self.bytes(self.index(a, way)?))
     }
 
-    pub fn pins(&self) -> impl Iterator<Item = u32> + '_ {
+    /// RP2350-E11 changes the clean line's tag after the old tag was used for write-back.
+    pub fn retag_after_clean(&mut self, a: u32) {
+        let tag = &mut self.tags[(a as usize >> 3) & 2047];
+        tag.address = Some(a & 0x3fffff8);
+        tag.retagged = true;
+    }
+    pub fn overrides(&self) -> impl Iterator<Item = u32> + '_ {
         self.tags
             .iter()
-            .filter(|tag| tag.pinned)
+            .filter(|tag| tag.pinned || tag.retagged)
             .filter_map(|tag| tag.address)
     }
-    pub fn has_flash_pin(&self) -> bool {
+    pub fn has_flash_override(&self) -> bool {
         self.tags
             .iter()
-            .any(|t| t.pinned && t.address.is_some_and(|a| a < 0x1000000))
+            .any(|t| (t.pinned || t.retagged) && t.address.is_some_and(|a| a < 0x1000000))
     }
 
     pub fn pinned(&self, a: u32, way: Option<bool>) -> bool {
@@ -178,6 +185,7 @@ impl XipCache {
                     address: Some(a & !7),
                     dirty: false,
                     pinned: true,
+                    retagged: false,
                 };
             }
             _ => {}
