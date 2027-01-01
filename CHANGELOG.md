@@ -26,10 +26,10 @@ All crates in the workspace share one version and are released together.
   TWIM clock stretching, SPIM3 hardware CSN and DCX, and UART frame timing.
   Checked against the Product Specification: clock startup, RTC0 channels, PPI routing,
   GPIO sensing and flash erase now take the documented time. Added System OFF with RAM
-  retention and wake sources, EGU, QDEC, COMP, LPCOMP, AES-128 ECB, standalone CCM and
+  retention and wake sources, EGU, QDEC, COMP, LPCOMP, AES-128 ECB, CCM and
   AAR, BLE including coded PHY, Nordic 1M/2M and IEEE 802.15.4 packet exchange, QSPI
   with XIP, PDM, NFC-A tag, CryptoCell host registers, configurable TEMP, I2S, input
-  bias and   timed oversampling of the SAADC, and USB isochronous transfers and remote
+  bias and timed oversampling of the SAADC, and USB isochronous transfers and remote
   wakeup.
   Saved states now use schema 6.
 - ATmega328P: PWM and compare output pins, external T0 and T1 clocks, all ADC trigger
