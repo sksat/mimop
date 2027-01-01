@@ -248,6 +248,13 @@ pub trait BoardInput {
             "external memory on this package".into(),
         ))
     }
+    fn attach_strip(
+        &mut self,
+        _pin: u8,
+        _strip: crate::components::ws2812::Strip,
+    ) -> Result<(), InputError> {
+        Err(InputError::Unsupported("WS2812".into()))
+    }
     /// Whether `attach_bus_component` is supported.
     fn bus_component_support(&self) -> bool {
         false
@@ -389,6 +396,9 @@ pub trait BoardSignals {
         0
     }
 
+    fn strip_frame(&self) -> Option<Framebuffer<'_>> {
+        None
+    }
     fn framebuffer(&self) -> Option<Framebuffer<'_>> {
         None
     }

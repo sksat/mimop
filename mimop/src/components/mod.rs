@@ -13,3 +13,4 @@ pub mod spi_nor;
 pub mod spi_target;
 pub mod st7789;
 pub mod usb_host;
+pub mod ws2812;

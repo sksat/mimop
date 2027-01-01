@@ -626,6 +626,27 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
     fn bus_component_support(&self) -> bool {
         true
     }
+    fn attach_strip(
+        &mut self,
+        pin: u8,
+        strip: mimop::components::ws2812::Strip,
+    ) -> Result<(), mimop::board_io::InputError> {
+        if pin >= 30 || !strip.uses_clock(crate::timer::SYS_CLK_HZ) {
+            return Err(mimop::board_io::InputError::InvalidArgument(
+                "invalid WS2812 wiring".into(),
+            ));
+        }
+        if let Some(old) = &self.system.periph.strip {
+            if old.0 == pin && old.1.matches(&strip) {
+                return Ok(());
+            }
+            return Err(mimop::board_io::InputError::InvalidArgument(
+                "WS2812 wiring differs from saved state".into(),
+            ));
+        }
+        self.system.periph.strip = Some(Box::new((pin, strip)));
+        Ok(())
+    }
     fn attach_bus_component(
         &mut self,
         spec: &mimop::bus_component::BusComponentSpec,
@@ -918,6 +939,13 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
             &functions,
             self.system.periph.io_bank0.funcsel(pin.into()),
         )
+    }
+    fn strip_frame(&self) -> Option<mimop::board_io::Framebuffer<'_>> {
+        self.system
+            .periph
+            .strip
+            .as_ref()
+            .map(|chain| chain.1.frame(self.system.current_tick.0))
     }
     fn framebuffer(&self) -> Option<mimop::board_io::Framebuffer<'_>> {
         self.system.periph.spi_bus.framebuffer()

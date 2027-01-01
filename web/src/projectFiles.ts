@@ -91,7 +91,7 @@ export async function projectArchive(
       const [key, value] = field.split("=");
       if (key === "spi" || key === "i2c") lines.push("bus = " + value);
       else if (["width", "height", "x_offset", "y_offset"].includes(key)) lines.push(key + " = " + value);
-      else if (key === "name" || key === "active") lines.push(key + " = " + quote(value));
+      else if (key === "order" || key === "name" || key === "active") lines.push(key + " = " + quote(value));
       else pins.push(key + " = " + quote(value));
     }
     lines.push("pins = { " + pins.join(", ") + " }");

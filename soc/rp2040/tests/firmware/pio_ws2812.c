@@ -75,6 +75,9 @@ void reset_handler(void) {
             uint32_t b = 0xff - x;
             put_pixel((g << 16) | (r << 8) | b);
         }
+#ifdef SINGLE_FRAME
+        for (;;) __asm volatile("wfi");
+#endif
         t++;
     }
 }

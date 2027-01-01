@@ -7716,3 +7716,49 @@ fn pwm_wake_window_boundary() {
     assert_eq!(s.periph.pwm.read(8), fast.periph.pwm.read(8));
     assert!(fast.batched_ticks() > 900);
 }
+
+// pico-examples pio/ws2812 and pico-sdk pico_status_led reset delay.
+#[test]
+fn ws2812_strip_pio() {
+    use mimop::components::ws2812::{Order, Strip};
+    let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "ws2812_strip")
+    else {
+        mimop_testkit::toolchain::require_toolchain_or_skip("ws2812_strip");
+        return;
+    };
+    let start = || {
+        let mut sys = elf_system(&elf);
+        sys.periph.strip = Some(Box::new((
+            16,
+            Strip::new(4, 2, Order::Grb, 125_000_000).unwrap(),
+        )));
+        sys
+    };
+    let (mut slow, mut fast) = (start(), start());
+    let mut seed = 0x912417u32;
+    while slow.current_tick.0 < 45_000 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let end = Tick(slow.current_tick.0 + 1 + u64::from(seed % 1301));
+        while slow.current_tick < end {
+            slow.step_one().unwrap();
+        }
+        fast.run_until(end);
+        assert_eq!(
+            format!("{:?}", slow.periph.strip),
+            format!("{:?}", fast.periph.strip)
+        );
+    }
+    let frame = fast
+        .periph
+        .strip
+        .as_ref()
+        .unwrap()
+        .1
+        .frame(fast.current_tick.0);
+    assert_eq!(
+        frame.rgb888,
+        (0..8u8)
+            .flat_map(|x| [x, 3 * x, 255 - x])
+            .collect::<Vec<_>>()
+    );
+}

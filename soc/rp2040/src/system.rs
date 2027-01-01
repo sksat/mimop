@@ -76,6 +76,7 @@ mod rom_flash_wiring_tests;
 /// disjointly from the `LocalDmaBus` view that borrows `&mut Peripherals`.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Peripherals {
+    pub strip: Option<Box<(u8, mimop::components::ws2812::Strip)>>,
     pub spi_bus: mimop_rp_common::spi::SpiBus,
     pub qspi: crate::qspi::Qspi,
     pub busctrl: mimop_rp_common::busctrl::BusCtrl<false>,
@@ -169,6 +170,7 @@ impl mimop::state::RestoreState for Peripherals {
             adc,
             uart0,
             uart1,
+            strip,
             spi_bus,
             spi0,
             spi1,
@@ -201,6 +203,14 @@ impl mimop::state::RestoreState for Peripherals {
             pio0, pio1, pwm, rtc, io_bank0, clocks, xosc, pll_sys, pll_usb, usb, watchdog,
             leniency, psm, resets, vreg
         );
+        if let Some(chain) = strip {
+            if chain.0 >= 30 || !chain.1.uses_clock(crate::timer::SYS_CLK_HZ) {
+                return Err(mimop::state::StateError::InvalidState(
+                    "invalid WS2812 wiring".into(),
+                ));
+            }
+            check!(&chain.1);
+        }
         i2c_bus.validate_routes(spi_bus)?;
         for stub in stubs {
             mimop::state::RestoreState::validate_restored(stub)?;
@@ -231,6 +241,7 @@ impl mimop::state::RestoreState for Peripherals {
             adc,
             uart0,
             uart1,
+            strip: _,
             spi_bus,
             spi0,
             spi1,
@@ -3209,6 +3220,7 @@ impl Rp2040System {
                 adc: Adc::new(),
                 uart0: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
                 uart1: Uart::with_sys_clk_hz(crate::timer::SYS_CLK_HZ).with_tx_wire_enabled(),
+                strip: None,
                 spi_bus: Default::default(),
                 spi0: Spi::new(),
                 spi1: Spi::new(),
@@ -4068,13 +4080,25 @@ impl Rp2040System {
     }
 
     #[inline(always)]
+    fn sample_strip(&mut self) {
+        if let Some(chain) = &mut self.periph.strip {
+            chain.1.edge(
+                self.current_tick.0,
+                self.periph.sio.gpio.input() & (1u32 << chain.0) != 0,
+            );
+        }
+    }
     fn settle_gpio(&mut self) {
+        let dirty = self.effects.gpio_dirty;
         settle_gpio_with(
             &mut self.periph,
             &mut self.resolved_gpio,
             &mut self.effects,
             &mut self.profile,
         );
+        if dirty {
+            self.sample_strip();
+        }
     }
 
     /// Run until `limit` tick or halt.
@@ -5214,6 +5238,11 @@ impl Rp2040System {
             return None;
         }
         let off = if GATED { self.periph.clocks.off } else { 0 };
+        if let Some(chain) = &self.periph.strip
+            && matches!(self.periph.io_bank0.funcsel(chain.0.into()), 4 | 6 | 7)
+        {
+            return None;
+        }
         let spi_wired = self.periph.spi_bus.has_components();
         let inline_dma = self.dma.has_active_channels() && off & gate::DMA == 0;
         let sleeping_dma = inline_dma && self.dma_alone();
@@ -6850,6 +6879,7 @@ impl Rp2040System {
         self.periph
             .spi_bus
             .pads(&self.periph.io_bank0, pin_levels.into());
+        self.sample_strip();
         if self.periph.i2c_bus.wired() {
             self.periph.sync_i2c(self.current_tick.0);
         }
@@ -7479,6 +7509,7 @@ impl DebugTarget for Rp2040System {
         let image_loaded = self.image_loaded;
         // Preserve externally injected GPIO state — reset disconnects the
         // SoC, not the external wiring (board, circuit, test harness).
+        let strip = self.periph.strip.take();
         let spi_bus = std::mem::take(&mut self.periph.spi_bus);
         let mut i2c_bus = std::mem::take(&mut self.periph.i2c_bus);
         let usb = std::mem::take(&mut self.periph.usb);
@@ -7497,6 +7528,7 @@ impl DebugTarget for Rp2040System {
 
         *self = Rp2040System::with_errata(errata.config(variant, ERRATA))
             .expect("preserved RP2040 variant");
+        self.periph.strip = strip;
         self.periph.spi_bus = spi_bus;
         self.periph.i2c_bus.inherit_targets(&mut i2c_bus);
         self.periph.usb = usb;
@@ -7559,6 +7591,7 @@ impl DebugTarget for Rp2040System {
         self.periph
             .spi_bus
             .pads(&self.periph.io_bank0, pin_levels.into());
+        self.sample_strip();
     }
 
     fn is_halted(&self, core: CoreId) -> bool {

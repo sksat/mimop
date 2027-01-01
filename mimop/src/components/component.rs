@@ -1,4 +1,5 @@
 //! Host controls share the board's GPIO namespace with bus components.
+use super::ws2812::{Order, Strip};
 use crate::components::gpio::runtime::ComponentState;
 use crate::{
     board::Board,
@@ -17,6 +18,12 @@ pub enum ComponentSpec {
     Bus(BusComponentSpec),
     Memory(MemorySpec),
     Led(Control),
+    Ws2812 {
+        pin: String,
+        width: u16,
+        height: u16,
+        order: Order,
+    },
     Button(Control),
     Joystick(Control),
 }
@@ -98,7 +105,7 @@ impl FromStr for ComponentSpec {
             "sram" | "nor" | "nand" | "sdram" => {
                 return MemorySpec::parse(kind, fields).map(Self::Memory);
             }
-            "button" | "led" => &["pin"],
+            "button" | "led" | "ws2812" => &["pin"],
             "joystick" => &["up", "down", "left", "right", "press"],
             _ => return s.parse().map(Self::Bus),
         };
@@ -108,6 +115,40 @@ impl FromStr for ComponentSpec {
             if args.insert(k, v).is_some() {
                 return Err(format!("duplicate {k}"));
             }
+        }
+        if kind == "ws2812" {
+            let pin = args
+                .remove("pin")
+                .filter(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_alphanumeric()))
+                .ok_or("WS2812 needs a pin")?
+                .to_ascii_uppercase();
+            let width = args
+                .remove("width")
+                .unwrap_or("1")
+                .parse::<u16>()
+                .map_err(|_| "invalid width")?;
+            let height = args
+                .remove("height")
+                .unwrap_or("1")
+                .parse::<u16>()
+                .map_err(|_| "invalid height")?;
+            if !(1..=1024).contains(&(u32::from(width) * u32::from(height))) {
+                return Err("WS2812 needs 1 to 1024 pixels".into());
+            }
+            let order = match args.remove("order").unwrap_or("grb") {
+                "grb" => Order::Grb,
+                "rgb" => Order::Rgb,
+                _ => return Err("expected grb or rgb".into()),
+            };
+            if !args.is_empty() {
+                return Err("unknown WS2812 option".into());
+            }
+            return Ok(Self::Ws2812 {
+                pin,
+                width,
+                height,
+                order,
+            });
         }
         let name = args.remove("name").unwrap_or_default();
         if !(1..=16).contains(&name.len())
@@ -169,6 +210,18 @@ impl fmt::Display for ComponentSpec {
                     write!(f, "size={}", m.size.unwrap_or_default())
                 };
             }
+            Self::Ws2812 {
+                pin,
+                width,
+                height,
+                order,
+            } => {
+                return write!(
+                    f,
+                    "ws2812,pin={pin},width={width},height={height},order={}",
+                    if *order == Order::Grb { "grb" } else { "rgb" }
+                );
+            }
             Self::Bus(b) => return b.fmt(f),
             Self::Led(c) => ("led", c),
             Self::Button(c) => ("button", c),
@@ -195,7 +248,26 @@ pub fn attach_components<B: BoardInput + BoardSignals + Board + ?Sized>(
     components: &[ComponentSpec],
 ) -> Result<(), String> {
     let mut buses = 0;
+    let mut strip = false;
     for component in components {
+        if let ComponentSpec::Ws2812 {
+            pin,
+            width,
+            height,
+            order,
+        } = component
+        {
+            if strip {
+                return Err("only one WS2812 chain is supported".into());
+            }
+            strip = true;
+            let n = board
+                .pin_by_name(pin)
+                .ok_or_else(|| format!("cannot observe {pin}"))?;
+            board
+                .attach_strip(n, Strip::new(*width, *height, *order, board.sys_clk_hz())?)
+                .map_err(|e| e.to_string())?;
+        }
         if !matches!(component, ComponentSpec::Memory(_) | ComponentSpec::Bus(_)) {
             continue;
         }
@@ -339,4 +411,24 @@ fn fmc_spec_round_trip() {
             .parse::<ComponentSpec>()
             .is_err()
     );
+}
+
+#[test]
+fn strip_spec() {
+    let spec = "ws2812,pin=GP16,width=32,height=32,order=rgb";
+    assert_eq!(spec.parse::<ComponentSpec>().unwrap().to_string(), spec);
+    for bad in [
+        "width=0",
+        "width=1025",
+        "width=32,height=33",
+        "order=red",
+        "pin=GP0",
+        "width=2,width=3",
+    ] {
+        assert!(
+            format!("ws2812,pin=GP16,{bad}")
+                .parse::<ComponentSpec>()
+                .is_err()
+        );
+    }
 }
