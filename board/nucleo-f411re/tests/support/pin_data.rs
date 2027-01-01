@@ -58,7 +58,10 @@ fn alternate_functions_match_die_and_package() {
                     "SPI1" | "SPI2" | "SPI3" | "SPI4" | "SPI5",
                     "SCK" | "MOSI" | "MISO"
                 )) | Some(("I2C1" | "I2C2" | "I2C3", "SCL" | "SDA"))
-                    | Some(("USART1" | "USART2" | "USART6", "TX" | "RX"))
+                    | Some((
+                        "USART1" | "USART2" | "USART3" | "UART4" | "UART5" | "USART6",
+                        "TX" | "RX"
+                    ))
                     | Some((
                         "TIM1" | "TIM2" | "TIM3" | "TIM4" | "TIM5" | "TIM9" | "TIM10" | "TIM11",
                         "CH1" | "CH2" | "CH3" | "CH4" | "CH1N" | "CH2N" | "CH3N"
@@ -102,9 +105,12 @@ fn alternate_functions_match_die_and_package() {
                 }
             }
             for (signal, direction) in [(Signal::Tx, "TX"), (Signal::Rx, "RX")] {
-                if let Some((id, af)) = Chip::usart_route(port, pin, signal) {
-                    let n = [1, 2, 6][id.index()];
-                    model.insert((gpio.clone(), format!("USART{n}_{direction}"), af));
+                for af in 0..16 {
+                    if let Some(id) = Chip::usart_at(port, pin, signal, af) {
+                        let name =
+                            ["USART1", "USART2", "USART6", "USART3", "UART4", "UART5"][id.index()];
+                        model.insert((gpio.clone(), format!("{name}_{direction}"), af));
+                    }
                 }
             }
             for af in 0..16 {

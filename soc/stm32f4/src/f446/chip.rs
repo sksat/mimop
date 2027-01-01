@@ -160,6 +160,14 @@ impl F4Chip for Stm32f446 {
             _ => af::route(port, pin, signal),
         }
     }
+    fn usart_at(port: PortId, pin: usize, signal: Signal, selected: u32) -> Option<UsartId> {
+        // PC10 and PC11 can select either USART3 or UART4.
+        if selected == 8 && port == PortId::C && pin == 10 + usize::from(signal == Signal::Rx) {
+            return Some(UsartId::Four);
+        }
+        let (id, af) = Self::usart_route(port, pin, signal)?;
+        (af == selected).then_some(id)
+    }
     fn timer_route(port: PortId, pin: usize, af: u32) -> Option<(TimId, usize)> {
         match (port, pin, af) {
             (PortId::B, 2 | 11, 1) => Some((TimId::Two, 3)),

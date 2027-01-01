@@ -1310,15 +1310,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             })
     }
     fn routed(&self, port: PortId, pin: usize, signal: crate::af::Signal) -> Option<UsartId> {
-        if C::USART_IRQS.len() > 3
-            && port == PortId::C
-            && pin == 10 + usize::from(signal == crate::af::Signal::Rx)
-            && Self::pad_af(self.gpio(port), pin) == Some(8)
-        {
-            return Some(UsartId::Four);
-        }
-        let (id, af) = C::usart_route(port, pin, signal)?;
-        (Self::pad_af(&self.gpio[port.index()], pin) == Some(af)).then_some(id)
+        C::usart_at(port, pin, signal, Self::pad_af(self.gpio(port), pin)?)
     }
 
     fn pad_af(gpio: &GpioPort, pin: usize) -> Option<u32> {

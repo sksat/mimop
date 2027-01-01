@@ -78,5 +78,9 @@ pub trait F4Chip:
     ) -> Option<usize>;
     fn bus_af(port: PortId, pin: usize, signal: af::BusSignal, id: u8) -> Option<u32>;
     fn usart_route(port: PortId, pin: usize, signal: af::Signal) -> Option<(UsartId, u32)>;
+    fn usart_at(port: PortId, pin: usize, signal: af::Signal, selected: u32) -> Option<UsartId> {
+        let (id, af) = Self::usart_route(port, pin, signal)?;
+        (af == selected).then_some(id)
+    }
     fn timer_route(port: PortId, pin: usize, af: u32) -> Option<(TimId, usize)>;
 }
