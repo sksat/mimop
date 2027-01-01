@@ -1982,3 +1982,41 @@ fn independent_factory_identity() {
         assert_eq!(b.read32(&(), 0x10000000 + o).unwrap(), v);
     }
 }
+
+// PS §6.23.6 and CH[n].CONFIG.BURST. A normal scan shares the accumulator.
+#[test]
+fn scan_oversampling() {
+    for burst in [false, true] {
+        let mut b = Bus::default();
+        b.analog[0] = Some(900);
+        b.analog[1] = Some(1800);
+        let config = u32::from(burst) << 24;
+        writes(
+            &mut b,
+            ADC,
+            &[
+                (0x500, 1),
+                (0x510, 1),
+                (0x518, config),
+                (0x520, 2),
+                (0x528, config),
+                (0x5f4, 1),
+                (0x62c, 0x20000000),
+                (0x630, if burst { 2 } else { 1 }),
+                (0, 1),
+                (4, 1),
+            ],
+        );
+        next(&mut b);
+        next(&mut b);
+        assert_eq!(b.read32(&(), ADC + 0x634).unwrap(), 0);
+        next(&mut b);
+        if burst {
+            next(&mut b);
+            next(&mut b);
+            assert_eq!(b.peek(0x20000000, 4), Some(512 << 16 | 256));
+        } else {
+            assert_eq!(b.peek(0x20000000, 2), Some(384));
+        }
+    }
+}

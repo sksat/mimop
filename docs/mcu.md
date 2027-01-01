@@ -1098,7 +1098,7 @@ because the bootloader and UF2 files are not supported.
 | SPIS0–2 with EasyDMA and semaphore | ✅ | |
 | TWI0/1, TWIM0/1 with EasyDMA and clock stretching | ✅ | |
 | TWIS0/1 with two addresses and clock stretching | ✅ | |
-| SAADC | ✅ | Oversampling and the sample timer require one channel |
+| SAADC | ✅ | Scans share the accumulator. BURST repeats each input. The sample timer requires one channel |
 | PWM0–3 | 🟡 | Stop before changing MODE while counting down or PRESCALER between counter ticks. Table 72 does not define how the phase transfers. |
 | Flash writing (NVMC) | 🟡 | Cache profiling. Writes during erase stop execution with READYNEXT low (§4.3.9.2) |
 | Watchdog | ✅ | |

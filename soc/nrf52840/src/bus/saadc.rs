@@ -117,7 +117,7 @@ impl Saadc {
                             return None;
                         }
                         let n = self.channels.iter().filter(|c| c[0] != 0).count();
-                        if n == 0 || n > 1 && (self.rate & 4096 != 0 || self.oversample != 0) {
+                        if n == 0 || n > 1 && self.rate & 4096 != 0 {
                             return None;
                         }
                         let timer = self.rate & 4096 != 0;
@@ -264,12 +264,12 @@ impl Saadc {
                         self.phase = Phase::Idle;
                         return Some(());
                     }
-                    if let Some(i) = self.first(self.channel + 1) {
-                        self.channel = i;
-                        self.convert(now);
-                        return Some(());
-                    }
                 } else if c & (1 << 24) != 0 {
+                    self.convert(now);
+                    return Some(());
+                }
+                if let Some(i) = self.first(self.channel + 1) {
+                    self.channel = i;
                     self.convert(now);
                     return Some(());
                 }

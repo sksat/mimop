@@ -932,6 +932,24 @@ mod target_replay {
         }
         // PS v1.1 §§6.23.5–6.
         #[test]
+        fn adc_scan_replay(cut in 390..700u64, burst in 0..2u32){
+            let mut a=Board::<TestBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.load_flash(0,&[0x30,0xbf]);
+            for (o,v) in [(0x500,1),(0x510,1),(0x518,3|burst<<24),(0x520,2),(0x528,3|burst<<24),(0x5f4,1),(0x62c,RAM),(0x630,2),(0,1),(4,1)]{
+                bus.write32(&(),0x40007000+o,v).unwrap();
+            }
+            a.run_until(Tick(cut));
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick()<Tick(3500) {assert!(a.step_one())}
+            b.run_until(Tick(3500));
+            prop_assert!(save(&a)==save(&b));
+            prop_assert_eq!(a.system.bus.peek(RAM,2),Some(469));
+        }
+        // PS v1.1 §§6.23.5–6.
+        #[test]
         fn adc_timer_replay(cut in 400..630u64,cc in 80..250u32){
             let mut a=Board::<TestBoard>::new();
             let bus=&mut a.system.bus;
