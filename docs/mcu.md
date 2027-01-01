@@ -278,18 +278,34 @@ before each data byte. The default is zero.
 | --- | --- | --- |
 | Serial controller | 🟡 Timed SSI, dual and quad transfers, addresses up to 32 bits | 🟡 Direct CS0 and CS1, selected SDR formats, no DTR or bus timing |
 | Mapped reads | 🟡 Lookup and bypass aliases, clean fills omitted | 🟡 ATRANS and bypass, incomplete access controls |
-| XIP_CTRL and maintenance | 🟡 Timed FLUSH_READY and line invalidation, no stall or hit accounting | 🟡 Pin, invalidate and clean, no hit accounting or Non-secure routing |
+| XIP_CTRL and maintenance | 🟡 Timed FLUSH_READY and line invalidation, no flush stall | 🟡 Pin, invalidate and clean, no Non-secure routing |
 | Cache as SRAM | 🟡 Mirrored RAM while disabled, no consecutive access penalty | 🟡 Physical pin replacement, untracked clean fills leave RAM unchanged |
-| NOR programming | 🟡 Immediate program and erase | 🟡 Immediate program and erase |
+| NOR programming | 🟡 Timed BUSY, immediate array update | 🟡 Timed BUSY, immediate array update |
 
 The default model skips clean flash fills. After an SSI or QMI program or
 erase it treats **every changed eight-byte line** as resident until invalidated.
 Hardware only retains old bytes on a hit. This makes a missing flush reproducible.
-The first stale read prints its address. Direct boot ROM shortcuts still update
-the array immediately. While stale data needs lookup, the entire flash mapping
-uses the slower bus path. A manual RP2040 flush clears tags immediately and
+The first stale read prints its address. Use `--xip-strict` to stop on a stale
+CPU read. During stale lookup, flash data reads use the slower bus path.
+RP2350 instruction fetch windows stop before a stale or pinned line. A manual RP2040 flush clears tags immediately and
 reports ready after 1,025 ticks, approximating the specified “just over 1024”
 cycles. Reads of 0x12 refresh a stale line. Reads of 0x13 leave it untouched.
+
+Select `--xip-cache-exact` to track clean fills and enable the saturating
+CTR_ACC and CTR_HIT registers. The default mode warns on counter access.
+RP2040 alternates ways per set because its replacement policy is unspecified.
+RP2350 read misses use a saved xorshift32 generator seeded with 1. Counts
+describe emulated bus accesses. Prefetch, instruction reuse and write
+allocation can differ from hardware. Both options are saved. In a
+`mimop.toml` board entry use `xip_cache_exact = true` or `xip_strict = true`.
+The system API is `configure_xip_cache(exact, strict)` after loading the image,
+before the first instruction.
+
+For timed serial transactions the status register uses typical program and
+erase durations from the [W25Q16JV](https://akizukidenshi.com/goodsaffix/w25q16jv.pdf#page=63)
+and [W25Q32JV](https://mm.digikey.com/Volume0/opasdata/d220001/medias/docus/5059/W25Q32JV_RevI_5-4-21.pdf#page=64)
+AC characteristics. Array bytes change before BUSY clears. Direct boot ROM
+shortcuts skip the serial delay.
 
 On RP2350, use `--component aps6404` for 8 MiB of PSRAM on QMI CS1.
 Select CS1 in direct mode, send 0x35 to enter QPI, then configure M1 for
