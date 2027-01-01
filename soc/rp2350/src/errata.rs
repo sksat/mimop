@@ -124,7 +124,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2350 datasheet D.1.1",
         fixed_by: "RP2350 A3, Documentation, Software",
-        model: ModelStatus::NotModelled("TrustZone / Non-secure PADS access not modelled"),
+        model: ModelStatus::Partial("CPU pad accesses only, DMA mask filtering is not modelled"),
     },
     ErratumInfo {
         id: "RP2350-E4",
@@ -630,12 +630,12 @@ mod tests {
         );
         assert_eq!(
             ErrataSet::resolve(
-                &c.clone().with_override("RP2350-E3", Override::ForceOn),
+                &c.clone().with_override("RP2350-E1", Override::ForceOn),
                 ERRATA
             )
             .unwrap_err()
             .to_string(),
-            "RP2350-E3 is not modelled (TrustZone / Non-secure PADS access not modelled), it can only be forced off"
+            "RP2350-E1 is not modelled (SIO interpolators are not implemented), it can only be forced off"
         );
         assert!(matches!(
             ErrataSet::resolve(
@@ -661,7 +661,7 @@ mod tests {
             Err(ErrataError::DuplicateOverride(_))
         ));
         assert!(matches!(
-            ErrataSet::resolve(&c.with_override("RP2350-E3", Override::ForceOn), ERRATA),
+            ErrataSet::resolve(&c.with_override("RP2350-E1", Override::ForceOn), ERRATA),
             Err(ErrataError::NotModelled { .. })
         ));
     }

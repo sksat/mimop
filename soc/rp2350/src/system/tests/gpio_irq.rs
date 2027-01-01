@@ -421,3 +421,59 @@ fn qspi_dma_force_wakes_and_repends() {
     s.run_until(Tick(12));
     assert_eq!(s.scs0.vectactive(), 39);
 }
+
+// RP2350 D.1.1 and §10.6. Non-granted pad registers are read-only zero.
+#[test]
+fn e3_nonsecure_pads() {
+    use crate::errata::*;
+    for (rev, pkg, affected) in [
+        ("A2", "QFN60", true),
+        ("A3", "QFN60", false),
+        ("A2", "QFN80", false),
+    ] {
+        for off in [false, true] {
+            let mut c = ErrataConfig::new(REGISTRY.variant(rev, pkg).unwrap());
+            if off {
+                c = c.with_override("RP2350-E3", Override::ForceOff);
+            }
+            let mut s = Rp2350System::with_errata(c).unwrap();
+            sysbus_write32(&mut s, 0x40060004, 0xacce0002);
+            let mut effects = BusEffects::default();
+            let mut b = super::super::host_input_contract_tests::test_bus(&mut s, &mut effects);
+            b.local.core_id = 1;
+            for (pin, bit) in (0..30).zip(
+                (8..16)
+                    .chain(17..25)
+                    .chain(28..31)
+                    .chain(33..40)
+                    .chain(44..48),
+            ) {
+                let addr = 0x40038004 + pin * 4;
+                assert_eq!(b.read32(&(), addr).unwrap(), 0);
+                b.write32(&(), addr, 0).unwrap();
+                let mask = 1u64 << if affected && !off { bit } else { pin };
+                b.periph
+                    .sysctrl
+                    .rom
+                    .accessctrl
+                    .write(12, mask as u32, WriteKind::Normal);
+                b.periph
+                    .sysctrl
+                    .rom
+                    .accessctrl
+                    .write(16, (mask >> 32) as u32, WriteKind::Normal);
+                assert_eq!(b.read32(&(), addr).unwrap(), 0x116);
+                b.periph
+                    .sysctrl
+                    .rom
+                    .accessctrl
+                    .write(12, 0, WriteKind::Normal);
+                b.periph
+                    .sysctrl
+                    .rom
+                    .accessctrl
+                    .write(16, 0, WriteKind::Normal);
+            }
+        }
+    }
+}

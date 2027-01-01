@@ -1283,6 +1283,8 @@ pub struct Peripherals {
     /// DREQ/IRQ. I2C's default interrupt mask is nonzero, but IC_ENABLE is
     /// clear; host RX overflow is the exception and must mark activity.
     apb_active: bool,
+    #[serde(skip)]
+    e3: bool,
     // Share the existing IRQ sampler guard with USB. APB activity requires
     // sampling every tick, otherwise sleep until a link event or forced IRQ.
     #[serde(skip)]
@@ -1346,6 +1348,7 @@ impl mimop::state::RestoreState for Peripherals {
     fn validate_restored(&self) -> Result<(), mimop::state::StateError> {
         let Self {
             apb_active: _,
+            e3: _,
             irq_poll: _,
             window_due: _,
             apb_pads_dirty: _,
@@ -1391,6 +1394,7 @@ impl mimop::state::RestoreState for Peripherals {
     fn rebuild_caches(&mut self) {
         let Self {
             apb_active: _,
+            e3: _,
             irq_poll: _,
             window_due: _,
             apb_pads_dirty: _,
@@ -1844,6 +1848,27 @@ impl Peripherals {
         let input = self.io_bank0.pads.floating(previous);
         self.sio.gpio.set_input(input as u32);
         self.sio.gpio_hi.set_input((input >> 32) as u32 & 0xffff);
+    }
+    fn ns_pad_hidden(&self, address: u32) -> bool {
+        let addr = address & !0x3003;
+        if !(0x40038004..=0x400380c0).contains(&addr) {
+            return false;
+        }
+        let pin = (addr - 0x40038004) / 4;
+        // D.1.1 lists physical GPIO indices in descending order.
+        let bit = if self.e3 {
+            pin + match pin {
+                0..=7 => 8,
+                8..=15 => 9,
+                16..=18 => 12,
+                19..=25 => 14,
+                26..=29 => 18,
+                _ => 0,
+            }
+        } else {
+            pin
+        };
+        self.gpio_ns_mask() & (1u64 << bit) == 0
     }
     fn gpio_ns_mask(&self) -> u64 {
         let access = &self.sysctrl.rom.accessctrl;
@@ -2963,6 +2988,7 @@ impl Rp2350System {
             bus,
             periph: Peripherals {
                 apb_active: false,
+                e3: errata.has(crate::errata::RP2350_E3),
                 irq_poll: u64::MAX,
                 window_due: u64::MAX,
                 apb_pads_dirty: false,
@@ -7839,6 +7865,14 @@ impl<'a, L> SystemBus<'a, L> {
                     return Some(self.periph.read_io(addr));
                 }
                 self.check_peripheral_access(ctx, addr, false).ok()?;
+                if addr & !0x3fff == 0x40038000
+                    && self.local.core(ctx).core_id == 1
+                    && self.local.core(ctx).arm_privileged.is_some()
+                    && self.periph.sysctrl.rom.accessctrl.read(4) & 2 != 0
+                    && self.periph.ns_pad_hidden(addr)
+                {
+                    return Some(0);
+                }
                 sysctrl::read_mut(self.periph, addr, self.tick.0)
             }
         }
@@ -8103,6 +8137,14 @@ impl<'a, L> SystemBus<'a, L> {
                 }
                 if self.check_peripheral_access(ctx, addr, true).is_err() {
                     return false;
+                }
+                if addr & !0x3fff == 0x40038000
+                    && self.local.core(ctx).core_id == 1
+                    && self.local.core(ctx).arm_privileged.is_some()
+                    && self.periph.sysctrl.rom.accessctrl.read(4) & 2 != 0
+                    && self.periph.ns_pad_hidden(addr)
+                {
+                    return true;
                 }
                 let handled = sysctrl::write(self.periph, addr, value, write_kind, self.tick.0);
                 if addr & !0xfff == 0x40060000 || (0x4003_8004..=0x4003_80c0).contains(&addr) {
@@ -16630,6 +16672,7 @@ impl Rp2350System {
             window_due: _,
             pio_config: _,
             pio_inputs: _,
+            e3: _,
             apb_active,
             apb_pads_dirty,
             quiet_pwm,
@@ -16818,6 +16861,7 @@ impl Rp2350System {
         system.core1 = state.core1;
         system.bus = state.bus;
         system.periph = state.periph;
+        system.periph.e3 = system.errata.has(crate::errata::RP2350_E3);
         system.lenient_mmio = state
             .lenient_mmio
             .map(|state| {

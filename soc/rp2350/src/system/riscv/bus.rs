@@ -134,26 +134,44 @@ impl BusAccessor<()> for HartBus<'_> {
     }
     fn read8(&mut self, ctx: &(), address: u32) -> Result<u8, BusError> {
         self.check(address, self.data, false)?;
+        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+            return Ok(0);
+        }
         self.inner.read8(ctx, address)
     }
     fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
         self.check(address, self.data, true)?;
+        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+            return Ok(());
+        }
         self.inner.write8(ctx, address, value)
     }
     fn read16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
         self.check(address, self.data, false)?;
+        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+            return Ok(0);
+        }
         self.inner.read16(ctx, address)
     }
     fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
         self.check(address, self.data, true)?;
+        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+            return Ok(());
+        }
         self.inner.write16(ctx, address, value)
     }
     fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
         self.check(address, self.data, false)?;
+        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+            return Ok(0);
+        }
         self.inner.read32(ctx, address)
     }
     fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
         self.check(address, self.data, true)?;
+        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+            return Ok(());
+        }
         self.inner.write32(ctx, address, value)
     }
     fn read_exclusive_status(

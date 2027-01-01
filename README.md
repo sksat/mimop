@@ -155,6 +155,7 @@ These errata are reproduced on the revisions that have them:
 | ATMEGA328P-ACME-MUX: Setting ACME with MUX3 high disconnects the ADC and comparator mux | A, B, D | 🟡 |
 | RP2040-E1: The watchdog counts down twice per tick | B0, B1, B2 | ✅ |
 | RP2350-E2: Writes to upper SIO registers also release the corresponding spinlock | A2, A3, A4 | ✅ |
+| RP2350-E3: Wrong GPIO_NSMASK bits control QFN60 pads | A2 | 🟡 |
 | RP2350-E5: Aborting a DMA channel can still trigger its `CHAIN_TO` | A2, A3, A4 | 🟡 |
 | RP2350-E6: The R, W and X bits of the Hazard3 PMP are in reverse order | A2, A3, A4 | 🟡 |
 | RP2350-E7: Hazard3 checks mstatus.MIE in U-mode | A2, A3, A4 | ✅ |

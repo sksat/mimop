@@ -142,6 +142,7 @@ MCU ごとの制限の詳細は [MCU support](docs/mcu.md) を参照してくだ
 | ATMEGA328P-ACME-MUX: ACME 設定時に MUX3 が 1 なら ADC と比較器の入力を切断 | A, B, D | 🟡 |
 | RP2040-E1: watchdog のカウンタが 1 tick に 2 減る | B0, B1, B2 | ✅ |
 | RP2350-E2: SIO の上位レジスタに書き込むと対応するスピンロックも解放される | A2, A3, A4 | ✅ |
+| RP2350-E3: QFN60 パッドを制御する GPIO_NSMASK のビットがずれる | A2 | 🟡 |
 | RP2350-E5: DMA channel を abort しても `CHAIN_TO` が発火することがある | A2, A3, A4 | 🟡 |
 | RP2350-E6: Hazard3 の PMP の R、W、X bit の並びが逆になっている | A2, A3, A4 | 🟡 |
 | RP2350-E7: Hazard3 は U-mode でも mstatus.MIE を確認する | A2, A3, A4 | ✅ |
