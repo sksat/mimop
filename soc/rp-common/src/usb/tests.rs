@@ -718,3 +718,90 @@ fn frame_power_and_sync_loss() {
     assert_eq!(l.due, u64::MAX);
     assert_eq!(l.read(REGS.start + 0x50, 0) & 768, 0);
 }
+
+// RP2040 §4.1.2.9.1–4 and RP2350 §12.7.3.9.
+fn configured<const F: u64>(spec: &str) -> Link<F> {
+    let mut l = host::<F>(spec);
+    l.write_word(DPRAM.start, 0x10900);
+    l.write_word(DPRAM.start + 128, 0x6400);
+    l.write_word(DPRAM.start + 256, 0xa0000180);
+    l.write(REGS.start + 0x4c, 0x8e0b, Normal).unwrap();
+    l.schedule(0, true, None);
+    for _ in 0..4 {
+        event(&mut l);
+    }
+    assert!(l.peer_state().unwrap().configured);
+    l.write(REGS.start + 0x50, u32::MAX, Normal).unwrap();
+    l.write(REGS.start + 0x58, u32::MAX, Normal).unwrap();
+    l
+}
+#[test]
+fn periodic_slot_fifteen_and_e3() {
+    let mut l = configured::<125>("keyboard");
+    l.port.e3 = true;
+    l.write_word(DPRAM.start + 120, 0xac010180);
+    l.write_word(DPRAM.start + 248, 0x4408);
+    l.write(REGS.start + 60, 1 << 16, Normal).unwrap();
+    l.write(REGS.start + 84, 1 << 15, Normal).unwrap();
+    for _ in 0..3 {
+        event(&mut l);
+    }
+    assert_eq!(l.read(REGS.start + 88, 0), 0);
+    l.peer_input("input", &[0, 0, 4, 0, 0, 0, 0, 0]).unwrap();
+    for _ in 0..4 {
+        event(&mut l);
+    }
+    assert_eq!(l.read(REGS.start + 72, 0), 3);
+    assert_eq!(l.read(REGS.start + 88, 0), 1 << 30);
+    assert_eq!(l.read(REGS.start + 92, 0), 1 << 30);
+    assert_eq!(l.word(DPRAM.start + 384), Some(4 << 16));
+}
+#[test]
+fn nak_stop_and_retry() {
+    let mut l = configured::<150>("cdc");
+    l.write(REGS.start, 2 << 16, Normal).unwrap();
+    l.write_word(DPRAM.start + 128, 0x4440);
+    l.write(REGS.start + 0x6c, 1 << 26, Normal).unwrap();
+    l.write(REGS.start + 0x4c, 0x8e09, Normal).unwrap();
+    l.schedule(5000, true, None);
+    event(&mut l);
+    event(&mut l);
+    assert_eq!(l.read(REGS.start + 0x6c, 0), 3 << 26);
+    assert_ne!(l.read(REGS.start + 0x8c, 0) & 1 << 23, 0);
+    l.write(REGS.start + 0x6c, 1 << 27 | 10 << 16, Normal)
+        .unwrap();
+    l.write(REGS.start + 0x4c, 0x8e09, Normal).unwrap();
+    l.schedule(8000, true, None);
+    event(&mut l);
+    let t = l.due;
+    event(&mut l);
+    assert_eq!(l.due - t, 1500);
+    l.peer_input("input", b"test").unwrap();
+    event(&mut l);
+    l.bus_event(l.due - 1, BusEvent::Crc).unwrap();
+    event(&mut l);
+    assert_eq!(l.word(DPRAM.start + 128), Some(0x4440));
+    assert_ne!(l.read(REGS.start + 0x50, 0) & 1 << 24, 0);
+    l.write(REGS.start + 0x4c, 0x8e09, Normal).unwrap();
+    l.schedule(16000, true, None);
+    event(&mut l);
+    event(&mut l);
+    assert_eq!(
+        l.word(DPRAM.start + 384),
+        Some(u32::from_le_bytes(*b"test"))
+    );
+}
+#[test]
+fn host_iso_no_ack() {
+    let mut l = configured::<150>("iso");
+    l.write(REGS.start, 2 << 16, Normal).unwrap();
+    l.write_word(DPRAM.start + 128, 0xc404);
+    l.write_word(DPRAM.start + 256, 0xa4000180);
+    l.write_word(DPRAM.start + 384, 0x04030201);
+    l.write(REGS.start + 0x4c, 0x8e05, Normal).unwrap();
+    l.schedule(5000, true, None);
+    event(&mut l);
+    event(&mut l);
+    assert_eq!(l.peer_state().unwrap().output, [1, 2, 3, 4]);
+    assert_eq!(l.read(REGS.start + 0x50, 0) & (1 << 30 | 1 << 18), 1 << 18);
+}

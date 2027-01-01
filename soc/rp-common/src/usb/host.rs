@@ -32,6 +32,7 @@ struct Flight {
     end: u64,
     slot: usize,
     address: u8,
+    ep: u8,
     control: u32,
     half: u16,
     offset: usize,
@@ -133,6 +134,7 @@ impl Port {
             && r.flight.as_ref().is_none_or(|f| {
                 f.slot < 16
                     && f.address < 128
+                    && f.ep < 16
                     && (!f.setup || f.slot == 0 && !f.input && f.half == 8)
                     && (f.error == 0
                         || matches!(
@@ -151,6 +153,7 @@ impl Port {
     }
     pub(super) fn reset(&mut self) {
         if let Some(f) = self.run.flight.take()
+            && !is_iso(f.control)
             && let Some(p) =
                 target(&mut self.peer, &mut self.board).and_then(|p| p.destination(f.address))
         {
@@ -333,7 +336,7 @@ impl Port {
     }
     fn finish(&mut self, d: &mut Controller, at: u64) {
         let r = &mut self.run;
-        let f = r.flight.take().unwrap();
+        let mut f = r.flight.take().unwrap();
         let mut err = f.error;
         let mut len = f.half & LENGTH;
         if let Answer::Data(pid, data) = f.answer {
@@ -352,7 +355,21 @@ impl Port {
             .unwrap()
             .destination(f.address)
         {
-            p.handshake(at, err == 0);
+            if is_iso(f.control) {
+                if err == 0
+                    && let Some(n) = p.iso(
+                        at,
+                        f.address,
+                        f.ep | if f.input { 128 } else { 0 },
+                        &mut d.ram[f.offset..f.offset + len as usize],
+                    )
+                {
+                    len = n as u16;
+                    f.answer = Answer::Ack;
+                }
+            } else {
+                p.handshake(at, err == 0);
+            }
         }
         if err != 0 {
             d.registers[SIE_STATUS] |= err;
@@ -377,7 +394,7 @@ impl Port {
                     return;
                 }
                 Answer::Ack | Answer::Data(..) => {
-                    if !f.input {
+                    if !f.input && !is_iso(f.control) {
                         d.registers[SIE_STATUS] |= SIE_STATUS_ACK_REC;
                     }
                     if f.setup {
@@ -460,7 +477,12 @@ impl Run {
         } else {
             self.buffer(d, i)
         };
-        let offset = (control as usize & BUFFER_ADDRESS) + 64 * usize::from(second);
+        let stride = if is_iso(control) {
+            128 << ((half >> 11) & 3)
+        } else {
+            64
+        };
+        let offset = (control as usize & BUFFER_ADDRESS) + stride * usize::from(second);
         let len = usize::from(half & LENGTH);
         let addr = d.registers[i];
         let address = (addr & 127) as u8;
@@ -472,7 +494,14 @@ impl Run {
         };
         let root_low = p.speed() == Speed::Low;
         let low = root_low || pre;
-        if offset + len > 4096 || len > if low { 8 } else { 64 } {
+        let speed = if low { Speed::Low } else { Speed::Full };
+        let ty = match (control >> 26) & 3 {
+            0 => Endpoint::Control,
+            1 => Endpoint::Isochronous,
+            2 => Endpoint::Bulk,
+            _ => Endpoint::Interrupt,
+        };
+        if offset + len > 4096 || speed.limit(ty).is_none_or(|max| len > max) {
             d.registers[SIE_STATUS] |= SIE_STATUS_RX_OVERFLOW;
             if i == 0 {
                 self.active = false;
@@ -488,27 +517,35 @@ impl Run {
             }
             return;
         }
-        let pid = if half & PID == 0 {
-            Pid::Data0
+        let (answer, end) = if is_iso(control) {
+            // ISO commits at the data boundary. The programmed capacity reserves bus time.
+            (Answer::Silent, at + 72 + 8 * len as u64)
         } else {
-            Pid::Data1
+            let pid = if half & PID == 0 {
+                Pid::Data0
+            } else {
+                Pid::Data1
+            };
+            let kind = if setup {
+                Kind::Setup(Pid::Data0, d.ram[..8].try_into().unwrap())
+            } else if input {
+                Kind::In
+            } else {
+                Kind::Out(pid, Packet::new(&d.ram[offset..offset + len]).unwrap())
+            };
+            let token = Token { address, ep, kind };
+            let answer = p
+                .destination(address)
+                .filter(|target| (target.speed() == Speed::Low) == low && !(root_low && pre))
+                .map_or(Answer::Silent, |target| target.token(at, token));
+            let end =
+                at + duration(token, answer) * if low { 8 } else { 1 } + if pre { 46 } else { 0 };
+            (answer, end)
         };
-        let kind = if setup {
-            Kind::Setup(Pid::Data0, d.ram[..8].try_into().unwrap())
-        } else if input {
-            Kind::In
-        } else {
-            Kind::Out(pid, Packet::new(&d.ram[offset..offset + len]).unwrap())
-        };
-        let token = Token { address, ep, kind };
-        let answer = p
-            .destination(address)
-            .filter(|target| (target.speed() == Speed::Low) == low && !(root_low && pre))
-            .map_or(Answer::Silent, |target| target.token(at, token));
-        let end = at + duration(token, answer) * if low { 8 } else { 1 } + if pre { 46 } else { 0 };
         self.flight = Some(Flight {
             end,
             slot: i,
+            ep,
             address,
             control,
             half,
