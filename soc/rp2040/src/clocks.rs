@@ -114,11 +114,26 @@ pub(crate) mod gate {
     }
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Measurement {
+    end: u64,
+    duration: u64,
+    hz: u64,
+    integrated: u128,
+    died: bool,
+}
+
+impl Measurement {
+    fn result(&self) -> u32 {
+        (self.integrated * 32 / (u128::from(self.duration) * 1000)) as u32 & 0x3fff_ffff
+    }
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
     pub(crate) resus: mimop_rp_common::clock_gates::Resus,
     pub(crate) poll_resus: bool,
-    count: Option<(u64, u32, u32)>,
+    count: Option<Measurement>,
     pub(crate) gpin: [u32; 2],
     pub(crate) asleep: bool,
     pub(crate) off: u64,
@@ -149,39 +164,48 @@ impl Clocks {
         (0x4000_8000..0x4000_9000).contains(&addr)
     }
     pub(crate) fn read_at(&self, off: u32, now: u64) -> u32 {
-        match (off, self.count) {
-            (0x98, Some((end, _, _))) if now < end => 1 << 8,
-            (0x98, Some((_, flags, _))) => flags,
-            (0x9c, Some((end, _, result))) if now >= end => result,
+        match (off, &self.count) {
+            (0x98, Some(m)) if m.died => 0x10010010,
+            (0x98, Some(m)) if now < m.end => 1 << 8,
+            (0x98, Some(m)) if m.result() >> 5 < self.read(0x84) => 0x110010,
+            (0x98, Some(m)) if m.result() >> 5 > self.read(0x88) => 0x1010010,
+            (0x98, Some(_)) => 0x11,
+            (0x9c, Some(m)) if !m.died && now >= m.end => m.result(),
             (0x98, None) if self.read(0x94) != 0 => 1 << 12,
             _ => self.read(off),
         }
     }
 
     pub(crate) fn update_count(&mut self, now: u64, hz: Option<u64>) {
-        match self.count {
-            None => self.start_count(now, hz),
-            Some((end, _, _)) if now < end && hz.is_none() => {
-                self.count = Some((now, 0x10010010, 0))
-            }
-            _ => {}
+        let Some(m) = &mut self.count else {
+            return self.start_count(now, hz);
+        };
+        if now >= m.end || m.died {
+            return;
         }
+        let Some(hz) = hz.filter(|&v| v != 0) else {
+            m.died = true;
+            return;
+        };
+        // Replace only the unelapsed part of the interval, excluding mux delay.
+        let remaining = u128::from((m.end - now).min(m.duration));
+        m.integrated = m.integrated - remaining * u128::from(m.hz) + remaining * u128::from(hz);
+        m.hz = hz;
     }
+
     pub(crate) fn start_count(&mut self, now: u64, hz: Option<u64>) {
         let reference = u64::from(self.read(0x80)) * 1000;
         let delay = (SYS_CLK_HZ * u64::from(self.read(0x8c))).div_ceil(reference.max(1));
         let duration = (SYS_CLK_HZ << self.read(0x90)).div_ceil(1_024_000);
-        self.count = hz.filter(|&hz| hz != 0 && reference != 0).map(|hz| {
-            let result = (hz * 32 / 1000) as u32;
-            let flags = if result >> 5 < self.read(0x84) {
-                0x110010
-            } else if result >> 5 > self.read(0x88) {
-                0x1010010
-            } else {
-                0x11
-            };
-            (now.saturating_add(delay + duration), flags, result)
-        });
+        self.count = hz
+            .filter(|&hz| hz != 0 && reference != 0)
+            .map(|hz| Measurement {
+                end: now.saturating_add(delay + duration),
+                duration,
+                hz,
+                integrated: u128::from(hz) * u128::from(duration),
+                died: false,
+            });
     }
 
     pub(crate) fn source_hz(
@@ -433,4 +457,18 @@ fn counter_waits_for_gpin_and_reports_loss() {
     assert_eq!(s.periph.clocks.read_at(0x98, 0), 1 << 8);
     s.set_gpin_hz(0, 0);
     assert_ne!(s.periph.clocks.read_at(0x98, 0) & (1 << 28), 0);
+}
+
+#[test]
+fn fc0_accumulates_edges_only_after_delay() {
+    // RP2040 §2.15.4 and Tables 243–247.
+    let mut c = Clocks::new();
+    for (off, v) in [(0x80, 12500), (0x94, 6)] {
+        c.write(off, v, WriteKind::Normal);
+    }
+    c.start_count(0, Some(1_000_000));
+    c.update_count(5, Some(3_000_000));
+    c.update_count(15635, Some(5_000_000));
+    assert_eq!(c.read_at(0x98, 31259), 1 << 8);
+    assert_eq!(c.read_at(0x9c, 31260), 4000 * 32);
 }

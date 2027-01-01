@@ -582,7 +582,7 @@ it waits for external input. Change a pin with a scenario, `--input`, the browse
 | External GPIO synchronizer bypass (SYSCFG) | 🟡 | 🟡 |
 | Memory power-down and retention (SYSCFG) | ✅ | ✅ |
 | DBGFORCE and debug pins | 🟡 | 🟡 |
-| Clock frequency counter | 🟡 | ✅ |
+| Clock frequency counter | ✅ | ✅ |
 | Clock resuscitation (RESUS) | 🟡 | 🟡 |
 | TBMAN.PLATFORM | ✅ | ✅ |
 | XIP_AUX.QMI_DIRECT_TX read | · | 🟡 |
@@ -603,8 +603,9 @@ the QMI register, with no FIFO side effect. The chip read value is unspecified.
 BUSCTRL counts routed transactions and same-tick conflicts. A lower
 priority master waits on the next tick. ACK is immediate. Cached fetches,
 equal-priority grant rotation and downstream stall cycles are missing.
-RP2040 FC0 measures the selected nominal rate. It tracks GPIN start and
-loss but does not integrate rate changes over the measurement interval.
+RP2040 FC0 integrates nominal input rates over the programmed interval
+after mux delay. It tracks GPIN start, rate changes and loss. External
+edge phase is unspecified. The result rounds down to 1/32 kHz.
 RESUS can latch on timeout or FORCE and route the clocks interrupt. CPU time
 still uses the nominal system rate, including during clock loss.
 
