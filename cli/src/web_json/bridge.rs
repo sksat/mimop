@@ -1267,6 +1267,18 @@ mod tests {
     const SPI: &str = "spi-loopback,sck=PA5,mosi=PA7,miso=PA6,cs=PA0";
 
     #[test]
+    fn audio_routes_match_mb1364_component_flags() {
+        let spec = "audio,ck=PA5,ws=PA4,sdout=PA7,sdin=PA6,mck=PC4,i2s=1";
+        for board in ["nucleo-h743zi2", "nucleo-h753zi"] {
+            let mut web = Emulator::new(board).unwrap();
+            web.set_components(spec).unwrap();
+            assert!(web.set_components("audio,ck=PA5,ws=PA4,sdout=PA6").is_err());
+            let config: serde_json::Value = serde_json::from_str(&web.config_json()).unwrap();
+            assert_eq!(config["components"], serde_json::json!([spec]));
+        }
+    }
+
+    #[test]
     fn uno_requires_twi_pins() {
         let mut web = Emulator::new("arduino-uno").unwrap();
         assert!(web.bus_component_support());

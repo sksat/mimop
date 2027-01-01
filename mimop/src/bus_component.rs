@@ -179,7 +179,7 @@ impl BusComponentSpec {
         }
         Ok(())
     }
-    fn bus(&self) -> &'static str {
+    pub(crate) fn bus(&self) -> &'static str {
         if self.is_audio() {
             "i2s"
         } else if self.is_spi() {

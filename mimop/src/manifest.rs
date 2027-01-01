@@ -139,7 +139,7 @@ impl Component {
                 || value.contains(',')
                 || matches!(
                     key.as_str(),
-                    "name" | "active" | "width" | "height" | "spi" | "i2c"
+                    "name" | "active" | "width" | "height" | "spi" | "i2c" | "i2s"
                 )
             {
                 return Err(format!("invalid pins.{key}"));
@@ -164,7 +164,7 @@ impl Component {
             let ComponentSpec::Bus(bus_spec) = parsed else {
                 return Err("unexpected bus".into());
             };
-            let key = if bus_spec.is_spi() { "spi" } else { "i2c" };
+            let key = bus_spec.bus();
             return format!("{spec},{key}={n}").parse();
         }
         Ok(parsed)

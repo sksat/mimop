@@ -96,3 +96,22 @@ fn no_escape_before_lookup() {
         assert!(e.contains("firmware"), "{e}");
     }
 }
+
+#[test]
+fn audio_manifest_and_component_flag_share_the_i2s_instance() {
+    let text = format!(
+        "{}[[components]]
+id='codec'
+type='audio'
+bus=1
+pins={{ck='PA5',ws='PA4',sdout='PA7',sdin='PA6',mck='PC4'}}",
+        BASE.replace("pico", "nucleo-h743zi2")
+    );
+    let p = parse::<_, String>(&text, |_, _| Ok(())).unwrap();
+    assert_eq!(
+        p.components[0].1,
+        "audio,ck=PA5,ws=PA4,sdout=PA7,sdin=PA6,mck=PC4,i2s=1"
+            .parse()
+            .unwrap()
+    );
+}
