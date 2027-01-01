@@ -995,6 +995,67 @@ fn opamp1_drives_adc1_in4() {
     }
 }
 
+// RM0433 §29.6.1. VM_SEL takes PC5 or PA7, and FORCE_VP a fraction of VDDA.
+#[test]
+fn opamp1_standalone_compares_its_pins() {
+    for (cfg, code) in [
+        (1, 65535),
+        (0x21, 0),
+        (0x3063, 2970 * 65536 / 3300),
+        (0x1063, 330 * 65536 / 3300),
+    ] {
+        let mut b = bus();
+        ready(&mut b, A, 0);
+        b.set_adc_pad(Pad::Pb0, Some(413)).unwrap();
+        b.set_adc_pad(Pad::Pc5, Some(412)).unwrap();
+        b.set_adc_pad(Pad::Pa7, Some(414)).unwrap();
+        w(&mut b, R + 0xec, 16);
+        w(&mut b, 0x40009000, cfg);
+        w(&mut b, A + 28, 16);
+        w(&mut b, A + 48, 4 << 6);
+        w(&mut b, A + 8, ON | 5);
+        b.sync(Tick(684));
+        assert_eq!(r(&mut b, A + 64), code);
+        assert_eq!(b.take_unsupported(), None);
+    }
+}
+
+// RM0433 §29.3.5. CALOUT falls for both differential pairs.
+#[test]
+fn opamp_calibration_finds_the_trim_code() {
+    let mut b = bus();
+    w(&mut b, R + 0xec, 16);
+    for base in [0x40009000, 0x40009010] {
+        for high_speed in [0, 1] {
+            let trim = base + 4 + 4 * high_speed;
+            assert_eq!(r(&mut b, trim), 0x1010);
+            for (calsel, shift) in [(3, 0), (1, 8)] {
+                let csr = 1 << 18 | calsel << 12 | 1 << 11 | high_speed << 8 | 1;
+                w(&mut b, base, csr);
+                w(&mut b, trim, 0);
+                assert_eq!(r(&mut b, base), csr | 1 << 30);
+                let code = (0..32)
+                    .find(|code| {
+                        w(&mut b, trim, code << shift);
+                        r(&mut b, base) == csr
+                    })
+                    .unwrap();
+                assert_eq!(code, 16);
+                // The factory code applies while USERTRIM is clear.
+                w(&mut b, trim, 0);
+                w(&mut b, base, csr & !(1 << 18));
+                assert_eq!(r(&mut b, base), csr & !(1 << 18));
+            }
+            w(&mut b, trim, !0);
+            assert_eq!(r(&mut b, trim), 0x1f1f);
+        }
+    }
+    w(&mut b, R + 0x94, 16);
+    w(&mut b, R + 0x94, 0);
+    assert_eq!(r(&mut b, 0x40009004), 0x1010);
+    assert_eq!(b.take_unsupported(), None);
+}
+
 // RM0433 §30.8. A snapshot preserves the integrator before the last input.
 #[test]
 fn dfsdm_parallel_restore() {

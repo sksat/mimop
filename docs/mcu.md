@@ -998,8 +998,12 @@ sample-and-hold. The voltage follows the data register without settling time, lo
 buffer errors. A connected DAC takes priority over an external input on the same pad. The
 manuals leave a trigger during a pending conversion open: `mimop` halts.
 
-**Operational amplifiers on the L476, H743 and H753.** Follower and PGA modes drive the output
-pad and the internal ADC inputs. Trimming, calibration and external feedback networks halt.
+**Operational amplifiers on the L476, H743 and H753.** The output drives its pad and the
+internal ADC inputs. Calibration works as in the reference manual: `CALOUT` changes at trim code
+16, which is also the factory code. ST publishes neither the factory code nor the offset per
+step, so the trim codes do not move the output. Without internal feedback the output is 3.3 V or
+0 V, whichever the two input pins select. Set the voltage of the negative input to that of the
+positive input for an external network that closes the loop: the output then rests at 1.65 V.
 
 ### Flash on the STM32
 
@@ -1120,7 +1124,7 @@ It halts on protected or faulty inputs and conflicting CRC requests.
 | HASH and CRYP (H753 only) | · | · | · | · | ✅ |
 | Comparators | ✅ | · | · | ✅ | ✅ |
 | USB PD | ❌ | · | · | · | · |
-| Operational amplifiers | · | · | · | 🟡 | 🟡 |
+| Operational amplifiers | · | · | · | ✅ | ✅ |
 | Voltage reference buffer (VREFBUF) | ✅ | · | · | ✅ | ✅ |
 | DFSDM | · | · | · | ✅ | ✅ |
 | SAI | · | · | · / ❌ | ❌ | ❌ |

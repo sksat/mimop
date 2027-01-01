@@ -17,6 +17,7 @@ use crate::tim::{Tim, TimId};
 use crate::{gpio::PortId, rcc::Rcc};
 use clock::Clock;
 use mimop::time::Tick;
+use mimop_stm32_common::ip::opamp::{OpAmp, open_loop};
 use mimop_stm32_common::ip::{
     merge,
     tim::trgo::{Edges, Source},
@@ -171,16 +172,24 @@ pub(crate) struct Adc {
     ccr: u32,
     alternate_slave: bool,
     pub internal: mimop_stm32_common::ip::adc::Internal,
-    pub opamp: [u32; 2],
+    pub opamp: [OpAmp; 2],
     dac: [Option<u32>; 4],
     pub inputs: [Option<u32>; 16],
+}
+mod opamp {
+    pub const CALON: u32 = 1 << 12;
+    pub const CALSEL: u32 = 1 << 13;
+    pub const USERTRIM: u32 = 1 << 14;
+    pub const CALOUT: u32 = 1 << 15;
+    pub const RANGE: u32 = 1 << 31;
+    pub const MASK: [u32; 2] = [0x8000_773f, 0x773f];
 }
 impl Adc {
     pub fn reset(&mut self, now: Tick) {
         *self = Self {
             suspended: Some(now),
             internal: self.internal,
-            opamp: self.opamp,
+            opamp: self.opamp.clone(),
             dac: self.dac,
             inputs: self.inputs,
             ..Default::default()
@@ -434,9 +443,16 @@ impl Adc {
         self.dac = std::array::from_fn(|i| d.voltage(i % 2, i >= 2, 3300));
     }
     fn opamp_output(&self, i: usize) -> Option<u32> {
-        let c = self.opamp[i];
+        let c = self.opamp[i].csr;
         if c & 1 == 0 {
             return None;
+        }
+        if c & opamp::CALON != 0 {
+            return Some(if self.opamp_read(i, 0) & opamp::CALOUT != 0 {
+                3300
+            } else {
+                0
+            });
         }
         let pos = if c & 1024 == 0 {
             self.inputs[4 + 6 * i]
@@ -444,8 +460,41 @@ impl Adc {
             self.dac[2 + i]
         }
         .unwrap_or(0);
-        let gain = if c & 12 == 12 { 1 } else { 2 << (c >> 4 & 3) };
-        Some(mimop_stm32_common::ip::comp::amplify(pos, 0, gain))
+        Some(match c >> 2 & 3 {
+            3 => pos,
+            2 => mimop_stm32_common::ip::comp::amplify(pos, 0, 2 << (c >> 4 & 3)),
+            _ => {
+                // The dedicated input of VM_SEL = 1 is absent from this package.
+                let neg = if c & 0x300 == 0 {
+                    self.inputs[5 + 6 * i]
+                } else {
+                    None
+                };
+                open_loop(pos, neg.unwrap_or(0))
+            }
+        })
+    }
+    pub fn opamp_read(&self, i: usize, offset: u32) -> u32 {
+        let o = &self.opamp[i];
+        if offset != 0 {
+            return o.trim((offset / 4 - 1) as usize);
+        }
+        let c = o.csr;
+        let pmos = c & opamp::CALSEL != 0;
+        let reached = o.trimmed((c >> 1 & 1) as usize, c & opamp::USERTRIM != 0, pmos);
+        // RM0351 §23.3.5: 0 to 1 for the N pair and 1 to 0 for the P pair.
+        let out = c & 1 != 0 && c & opamp::CALON != 0 && reached != pmos;
+        c | if out { opamp::CALOUT } else { 0 }
+    }
+    pub fn opamp_write(&mut self, i: usize, offset: u32, v: u32, mut lanes: u32) {
+        if offset != 0 {
+            return self.opamp[i].write_trim((offset / 4 - 1) as usize, v, lanes);
+        }
+        if self.opamp.iter().any(|o| o.csr & 1 != 0) {
+            lanes &= !opamp::RANGE;
+        }
+        let o = &mut self.opamp[i];
+        o.csr = merge(o.csr, v, lanes, opamp::MASK[i]);
     }
     pub fn sync(&mut self, now: Tick) {
         let opamp = [self.opamp_output(0), self.opamp_output(1)];
@@ -462,6 +511,7 @@ impl Adc {
             && self.internal.valid()
             && self.inputs.iter().flatten().all(|&mv| mv <= 3300)
             && self.ccr & !writable(0x308) == 0
+            && self.opamp.iter().zip(opamp::MASK).all(|(o, m)| o.valid(m))
             && self.units.iter().enumerate().all(|(i, u)| u.valid(at, i))
     }
 }

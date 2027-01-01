@@ -426,11 +426,6 @@ fn check_part(part: Part) {
         for reg in source.descendants().filter(|d| d.has_tag_name("register")) {
             let k = field(reg, "name").unwrap();
             let o = number(reg, "addressOffset");
-            if n == "OPAMP" && o % 16 != 0 {
-                r(&mut b, a + o);
-                halt(&mut b, "OPAMP trim");
-                continue;
-            }
             // RM0433 §§3.2, 3.4.6 reserve FDRH on 32-bit RAM.
             if n.starts_with("RAMECC")
                 && k.ends_with("FDRH")
@@ -487,6 +482,9 @@ fn check_part(part: Part) {
             } else if o == 0x1c && UsartId::ALL.into_iter().any(|id| id.base() == a) {
                 // RM0433 §§48.8.9, 49.7.7 pp.2089,2145. CTS reflects the inverted pad level even at reset.
                 number(reg, "resetValue") | 1 << 10
+            } else if n == "OPAMP" && matches!(o % 16, 4 | 8) {
+                // RM0433 §§29.6.2–3. The factory codes differ between parts.
+                0x1010
             } else if n == "AXI" {
                 assert_eq!(number(reg, "resetValue"), 4);
                 match o {
@@ -612,7 +610,7 @@ fn check_part(part: Part) {
     let ramecc_registers = 3 + 12 * 5 + 2;
     let dac_registers = 20;
     let comp_registers = 5;
-    let opamp_registers = 2;
+    let opamp_registers = 7;
     let vref_registers = 2;
     let rtc_registers = 19 + 32;
     let crc_registers = 5;

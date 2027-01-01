@@ -2,6 +2,10 @@
 use super::*;
 use crate::dac::Dac;
 use Pad::*;
+use mimop_stm32_common::ip::{
+    merge,
+    opamp::{OpAmp, open_loop},
+};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pad {
     Pa0C,
@@ -55,9 +59,10 @@ pub(super) struct Inputs {
     closed: [bool; 4],
     pub(super) vref: mimop_stm32_common::ip::vrefbuf::Vrefbuf,
     internal: mimop_stm32_common::ip::adc::Internal,
-    opamp: [u32; 2],
+    opamp: [OpAmp; 2],
     dac: Dac,
 }
+const VDDA_MV: u32 = 3300;
 impl Default for Inputs {
     fn default() -> Self {
         Self {
@@ -65,7 +70,7 @@ impl Default for Inputs {
             closed: [true; 4],
             vref: Default::default(),
             internal: Default::default(),
-            opamp: [0; 2],
+            opamp: Default::default(),
             dac: Default::default(),
         }
     }
@@ -102,14 +107,43 @@ impl Adc {
         self.sync(now);
         &mut self.inputs.dac
     }
-    pub(crate) fn opamp(&self, i: usize) -> u32 {
-        self.inputs.opamp[i]
+    pub(crate) fn read_opamp(&self, i: usize, offset: u32) -> u32 {
+        let o = &self.inputs.opamp[i];
+        match offset {
+            0 if self.inputs.calout(i) => o.csr | opamp::CALOUT,
+            0 => o.csr,
+            4 | 8 => o.trim((offset / 4 - 1) as usize),
+            _ => 0,
+        }
     }
-    pub(crate) fn set_opamp(&mut self, i: usize, c: u32, now: Tick) {
+    pub(crate) fn write_opamp(
+        &mut self,
+        i: usize,
+        offset: u32,
+        v: u32,
+        lanes: u32,
+        now: Tick,
+    ) -> Result<(), &'static str> {
         self.sync(now);
-        self.inputs.opamp[i] = c;
+        let o = &mut self.inputs.opamp[i];
+        match offset {
+            0 => {
+                let csr = merge(o.csr, v, lanes, opamp::MASK);
+                if csr & opamp::VP_RESERVED != 0 {
+                    return Err("unsupported: reserved OPAMP VP_SEL");
+                }
+                o.csr = csr;
+            }
+            4 | 8 => o.write_trim((offset / 4 - 1) as usize, v, lanes),
+            _ => {}
+        }
+        Ok(())
     }
-    pub(crate) fn amplifier(&self, i: usize, pos: u32, neg: u32) -> Option<u32> {
+    pub(crate) fn reset_opamp(&mut self, now: Tick) {
+        self.sync(now);
+        self.inputs.opamp = Default::default();
+    }
+    pub(crate) fn amplifier(&self, i: usize, pos: u32, neg: [u32; 2]) -> Option<u32> {
         self.inputs.amplifier(i, pos, neg)
     }
     pub(crate) fn dac_pad(&self, i: usize) -> Option<u32> {
@@ -194,7 +228,7 @@ impl Unit {
                 && let Some(v) = inputs.amplifier(
                     0,
                     inputs.pads[Pb0 as usize].unwrap_or(0),
-                    inputs.pads[Pc5 as usize].unwrap_or(0),
+                    [Pc5, Pa7].map(|p| inputs.pads[p as usize].unwrap_or(0)),
                 )
             {
                 return v.min(reference) * 4096;
@@ -245,16 +279,41 @@ impl Adc {
             && self.hz == hz
             && self.inputs.closed == switches(pmcr)
             && self.inputs.pads.iter().flatten().all(|&v| v <= 3300)
+            && self.inputs.opamp.iter().all(|o| o.valid(opamp::MASK))
     }
 }
 
+mod opamp {
+    pub const FORCE_VP: u32 = 1 << 1;
+    pub const VP_RESERVED: u32 = 1 << 3;
+    pub const HIGH_SPEED: u32 = 1 << 8;
+    pub const CALON: u32 = 1 << 11;
+    pub const CALSEL_NMOS: u32 = 1 << 13;
+    pub const USERTRIM: u32 = 1 << 18;
+    pub const CALOUT: u32 = 1 << 30;
+    pub const MASK: u32 = 0x2007_f96f;
+}
 impl Inputs {
-    fn amplifier(&self, i: usize, pos: u32, neg: u32) -> Option<u32> {
-        let c = self.opamp[i];
+    /// RM0433 §29.3.5: CALOUT falls at the code that cancels the offset.
+    fn calout(&self, i: usize) -> bool {
+        let o = &self.opamp[i];
+        let pmos = o.csr & opamp::CALSEL_NMOS == 0;
+        let mode = usize::from(o.csr & opamp::HIGH_SPEED != 0);
+        o.csr & 1 != 0
+            && o.csr & opamp::CALON != 0
+            && !o.trimmed(mode, o.csr & opamp::USERTRIM != 0, pmos)
+    }
+    fn amplifier(&self, i: usize, pos: u32, neg: [u32; 2]) -> Option<u32> {
+        let c = self.opamp[i].csr;
         if c & 1 == 0 {
             return None;
         }
-        let pos = if c & 4 == 0 {
+        if c & opamp::CALON != 0 {
+            return Some(if self.calout(i) { VDDA_MV } else { 0 });
+        }
+        let pos = if c & opamp::FORCE_VP != 0 {
+            VDDA_MV * [33, 100, 500, 900][(c >> 12 & 3) as usize] / 1000
+        } else if c & 4 == 0 {
             pos
         } else {
             self.dac
@@ -262,11 +321,14 @@ impl Inputs {
                 .unwrap_or(0)
                 / 4096
         };
-        let gain = if c & 96 == 96 { 1 } else { 2 << (c >> 14 & 3) };
-        Some(mimop_stm32_common::ip::comp::amplify(
-            pos,
-            if c & 1 << 17 == 0 { 0 } else { neg },
-            gain,
-        ))
+        Some(match c >> 5 & 3 {
+            n @ 0..=1 => open_loop(pos, neg[n as usize]),
+            2 => mimop_stm32_common::ip::comp::amplify(
+                pos,
+                if c & 1 << 17 == 0 { 0 } else { neg[0] },
+                2 << (c >> 14 & 3),
+            ),
+            _ => pos,
+        })
     }
 }

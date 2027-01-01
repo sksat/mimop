@@ -89,7 +89,7 @@ impl Stm32l476Bus {
             }
             m::IWDG_BASE if off <= 16 => Target::Iwdg,
             m::DFSDM1_BASE if off < 0x300 => Target::Dfsdm,
-            m::OPAMP_BASE if off <= 0x18 => Target::Opamp,
+            m::OPAMP_BASE if off <= 0x18 && off & 12 != 12 => Target::Opamp,
             m::DAC_BASE if a & 0x3fc <= 0x4c => Target::Dac,
             m::ADC1_BASE => Target::Adc,
             m::DMA1_BASE => Target::Dma(0),
@@ -225,15 +225,7 @@ impl Stm32l476Bus {
                 self.dfsdm.read(off)
             }
             Target::Comp => self.comp.read(((off - 0x200) / 4) as usize),
-            Target::Opamp => {
-                if off & 15 == 0 {
-                    self.adc.opamp[(off / 16) as usize]
-                } else {
-                    self.attention
-                        .set_unsupported("unsupported OPAMP trim".into());
-                    0
-                }
-            }
+            Target::Opamp => self.adc.opamp_read((off / 16) as usize, off & 12),
             Target::Dac => self.dac.read(off),
             Target::Adc => {
                 if off == 0x30c || matches!(off & 255, 0x40 | 0x80..=0x8c) {
@@ -376,17 +368,9 @@ impl Stm32l476Bus {
                     self.update_comp();
                 }
             }
-            Target::Opamp => {
-                let c = &mut self.adc.opamp[(off / 16) as usize];
-                let value = merge(*c, v, lanes, 0x8000773f);
-                if off & 15 != 0 || value & 0x5000 != 0 || value & 1 != 0 && value & 8 == 0 {
-                    self.attention.set_unsupported(
-                        "unsupported OPAMP trim, calibration or external feedback".into(),
-                    );
-                } else {
-                    *c = value;
-                }
-            }
+            Target::Opamp => self
+                .adc
+                .opamp_write((off / 16) as usize, off & 12, v, lanes),
             Target::Dac => {
                 self.dirty.tim.insert(crate::tim::TimId::Six);
                 self.sync_timers();

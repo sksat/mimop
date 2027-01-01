@@ -8,6 +8,8 @@ pub(super) struct Port {
     pub(super) model: Adc,
 
     pub(super) comp: mimop_stm32_common::ip::comp::Pair,
+    /// PE8 and PG1, which reach no ADC.
+    pub(super) opamp2_minus: [Option<u32>; 2],
     comp_flags: u32,
     comp_af: u32,
     #[serde(skip)]
@@ -44,6 +46,8 @@ impl Stm32h743Bus {
     pub fn set_analog_internal(&mut self, ch: u8, mv: Option<u32>) {
         if (200..205).contains(&ch) {
             self.adc.comp.pads[(ch - 200) as usize] = mv.map(|v| v.min(3300));
+        } else if (205..207).contains(&ch) {
+            self.adc.opamp2_minus[(ch - 205) as usize] = mv.map(|v| v.min(3300));
         } else {
             self.adc.model.set_internal(ch, mv, self.now);
         }
@@ -124,9 +128,7 @@ impl Stm32h743Bus {
         self.adc_changed();
     }
     pub(super) fn reset_adc(&mut self) {
-        for i in 0..2 {
-            self.adc.model.set_opamp(i, 0, self.now);
-        }
+        self.adc.model.reset_opamp(self.now);
         self.reset_comp();
         self.adc.model.reset_vref(self.now);
         *self.adc.model.dac_mut(self.now) = Default::default();
@@ -432,9 +434,10 @@ impl Stm32h743Bus {
         let out1 = self
             .adc
             .model
-            .amplifier(0, pad(Pad::Pb0), pad(Pad::Pc5))
+            .amplifier(0, pad(Pad::Pb0), [pad(Pad::Pc5), pad(Pad::Pa7)])
             .unwrap_or_else(|| pad(Pad::Pc4));
-        let out2 = self.adc.model.amplifier(1, pe9, 0).unwrap_or(pe7);
+        let minus2 = self.adc.opamp2_minus.map(|v| v.unwrap_or(0));
+        let out2 = self.adc.model.amplifier(1, pe9, minus2).unwrap_or(pe7);
         let minus = [[pad(Pad::Pb1), out1], [pe10, out2]];
         let sources = self.adc.model.comp_sources();
         let mut new = 0;

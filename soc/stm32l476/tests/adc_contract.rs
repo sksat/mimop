@@ -599,6 +599,64 @@ fn opamp1_drives_adc1_in8() {
     }
 }
 
+// RM0351 §23.3.4. With OPAMODE = 0 an external network drives PA1 and closes the loop.
+#[test]
+fn opamp1_standalone_compares_its_pins() {
+    for (minus, code) in [(659, 4095), (660, 2048), (661, 0)] {
+        let mut b = ready(A);
+        b.set_analog_input(5, Some(660));
+        b.set_analog_input(6, Some(minus));
+        write(&mut b, RCC_BASE + 0x58, 1 << 30);
+        write(&mut b, OPAMP_BASE, 1 << 31 | 1);
+        write(&mut b, A + 48, 8 << 6);
+        write(&mut b, A + 8, REG | 5);
+        b.sync(Tick(99));
+        assert_eq!(b.read32(&(), A + 64), Ok(code));
+        assert_eq!(b.take_unsupported(), None);
+    }
+}
+
+// RM0351 §23.3.5. CALOUT rises for the N pair and falls for the P pair.
+#[test]
+fn opamp_calibration_finds_the_trim_code() {
+    let mut b = ready(A);
+    write(&mut b, RCC_BASE + 0x58, 1 << 30);
+    for base in [OPAMP_BASE, OPAMP_BASE + 16] {
+        for low_power in [0, 1] {
+            let trim = base + 4 + 4 * low_power;
+            assert_eq!(b.read32(&(), trim), Ok(0x1010));
+            for pmos in [0, 1] {
+                let csr = 0x5001 | pmos << 13 | low_power << 1;
+                write(&mut b, base, csr);
+                write(&mut b, trim, 0);
+                assert_eq!(b.read32(&(), base), Ok(csr | pmos << 15));
+                let code = (0..32)
+                    .find(|code| {
+                        write(&mut b, trim, code << (8 * pmos));
+                        b.read32(&(), base) == Ok(csr | (1 - pmos) << 15)
+                    })
+                    .unwrap();
+                assert_eq!(code, 16);
+                // The factory code applies while USERTRIM is clear.
+                write(&mut b, trim, 0);
+                write(&mut b, base, csr & !0x4000);
+                assert_eq!(b.read32(&(), base), Ok(csr & !0x4000 | (1 - pmos) << 15));
+            }
+            write(&mut b, trim, !0);
+            assert_eq!(b.read32(&(), trim), Ok(0x1f1f));
+        }
+        write(&mut b, base, 0);
+    }
+    // §23.5.1: OPA_RANGE needs both amplifiers off.
+    write(&mut b, OPAMP_BASE + 16, 1);
+    write(&mut b, OPAMP_BASE, 1 << 31);
+    assert_eq!(b.read32(&(), OPAMP_BASE), Ok(0));
+    write(&mut b, RCC_BASE + 0x38, 1 << 30);
+    write(&mut b, RCC_BASE + 0x38, 0);
+    assert_eq!(b.read32(&(), OPAMP_BASE + 4), Ok(0x1010));
+    assert_eq!(b.take_unsupported(), None);
+}
+
 // RM0351 §24.8. A snapshot preserves the integrator before the last input.
 #[test]
 fn dfsdm_parallel_restore() {

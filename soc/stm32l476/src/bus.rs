@@ -932,7 +932,7 @@ impl Stm32l476Bus {
             self.dirty.adc = true;
         }
         if off == APB1RSTR1 && self.rcc.read(off) & (1 << 30) != 0 {
-            self.adc.opamp = [0; 2];
+            self.adc.opamp = Default::default();
         }
         if off == APB1RSTR1 && self.rcc.read(off) & (1 << 29) != 0 {
             self.dac = Default::default();

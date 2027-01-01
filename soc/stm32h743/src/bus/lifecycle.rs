@@ -11,6 +11,9 @@ impl Stm32h743Bus {
         if (200..205).contains(&ch) {
             return self.adc.comp.pads[(ch - 200) as usize];
         }
+        if (205..207).contains(&ch) {
+            return self.adc.opamp2_minus[(ch - 205) as usize];
+        }
         self.adc.model.internal_voltage(ch)
     }
     pub(crate) fn fresh(&self) -> Self {
@@ -23,6 +26,7 @@ impl Stm32h743Bus {
             lse_hz: self.rcc.lse_hz,
         });
         fresh.adc.comp.pads = self.adc.comp.pads;
+        fresh.adc.opamp2_minus = self.adc.opamp2_minus;
         if self.caches.is_some() {
             fresh.enable_exact_cache();
         }

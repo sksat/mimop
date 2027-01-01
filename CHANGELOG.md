@@ -161,12 +161,12 @@ All crates in the workspace share one version and are released together.
   TIM6–8 and TIM12–14 with interrupts, DMA where available, pins and debug freeze.
   L476 supports injected ADC queues, differential inputs, offsets, oversampling,
   discontinuous sequences, auto-delay, dual simultaneous conversion, three
-  watchdogs, DAC, comparators, op-amps and DFSDM filters.
+  watchdogs, DAC, comparators, op-amps with calibration and DFSDM filters.
   L476 adds TIM1/8 grouped PWM, TRGO2, break input selection, LPTIM remapping,
   TIM2 USB FS SOF and system breaks on core lockup and flash double errors.
   H743 and H753 support automatic injection, two queued ADC contexts, dual
   simultaneous conversion, internal voltages, VREFBUF, DAC waves and DMA,
-  comparators, op-amps and DFSDM with direct ADC input.
+  comparators, op-amps with calibration and DFSDM with direct ADC input.
   H743 and H753 add timer triggers for ADC and DAC and HRTIM counting, compare,
   capture, complementary outputs, interrupts, burst DMA, burst mode with software,
   HRTIM and external triggers, filtered fault pins,

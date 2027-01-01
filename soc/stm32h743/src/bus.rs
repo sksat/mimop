@@ -1241,15 +1241,10 @@ impl Stm32h743Bus {
             }
             Target::Fmc if self.rcc.fmc_enabled() => self.fmc.read(offset).unwrap(),
             Target::Security(bit) if self.security_div(bit) != 0 => self.read_security(bit, offset),
-            Target::Opamp if self.rcc.opamp_enabled() => {
-                if offset & 15 == 0 {
-                    self.adc.model.opamp((offset / 16) as usize)
-                } else {
-                    self.attention
-                        .set_unsupported("unsupported OPAMP trim".into());
-                    0
-                }
-            }
+            Target::Opamp if self.rcc.opamp_enabled() => self
+                .adc
+                .model
+                .read_opamp((offset / 16) as usize, offset & 12),
             Target::Dfsdm if self.rcc.dfsdm_enabled() => {
                 let v = self.adc.model.dfsdm.read(offset);
                 self.adc_changed();
@@ -1518,20 +1513,15 @@ impl Stm32h743Bus {
                 result
             }
             Target::Opamp if self.rcc.opamp_enabled() => {
-                let i = (offset / 16) as usize;
-                let c = mimop_stm32_common::ip::merge(
-                    self.adc.model.opamp(i),
+                let result = self.adc.model.write_opamp(
+                    (offset / 16) as usize,
+                    offset & 12,
                     shifted,
                     lanes,
-                    0x2007f96f,
+                    self.now,
                 );
-                if offset & 15 != 0 || c & 0x2004080a != 0 || c & 1 != 0 && c & 64 == 0 {
-                    Err("unsupported OPAMP trim, calibration or external feedback")
-                } else {
-                    self.adc.model.set_opamp(i, c, self.now);
-                    self.adc_changed();
-                    Ok(())
-                }
+                self.adc_changed();
+                result
             }
             Target::Dfsdm if self.rcc.dfsdm_enabled() => {
                 let result = self.adc.model.dfsdm.write(offset, shifted, lanes, true);
@@ -1803,9 +1793,7 @@ impl Stm32h743Bus {
             self.adc_changed();
         }
         if self.rcc.opamp_reset() {
-            for i in 0..2 {
-                self.adc.model.set_opamp(i, 0, self.now);
-            }
+            self.adc.model.reset_opamp(self.now);
             self.adc_changed();
         }
         if self.rcc.comp_reset() {

@@ -106,7 +106,7 @@ You can [give a Rust board a TOML drawing](https://github.com/sksat/mimop/blob/m
 | Timer / PWM | ✅ | ✅ | ✅ | [🟡][support-timers-and-watchdogs] | ✅ | [🟡][support-timers-and-watchdogs] | [🟡][support-timers-and-watchdogs] | [🟡][support-timers-and-watchdogs] | ✅ | ✅ |
 | ADC | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | DAC | · | · | · | ✅ | · | · / ✅ | ✅ | ✅ | · | · |
-| Comparator, op-amp | ✅ | · | · | ✅ | · | · | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | ✅ | ✅ |
+| Comparator, op-amp | ✅ | · | · | ✅ | · | · | ✅ | ✅ | ✅ | ✅ |
 | RAMECC | · | · | · | · | · | · | · | [🟡][support-dma-memory-and-other-peripherals] | · | · |
 | RTC | · | ✅ | · | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | [🟡][support-dma-memory-and-other-peripherals] | · | · |
 | RTC backup registers | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
