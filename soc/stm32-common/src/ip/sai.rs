@@ -210,11 +210,9 @@ impl Block {
                 (self.cfg[3] & 31) as u16,
             )
         };
-        if !ac || slot != 0 {
-            if self.cfg[3] & (1 << (16 + slot)) == 0 || ac && self.not_ready {
-                self.pins.sd = false;
-                return;
-            }
+        if (!ac || slot != 0) && (self.cfg[3] & (1 << (16 + slot)) == 0 || ac && self.not_ready) {
+            self.pins.sd = false;
+            return;
         }
         let mono = self.cfg[0] & 4096 != 0 && slot == 1;
         if pos == 0 {

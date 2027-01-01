@@ -691,10 +691,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     pub(super) fn refresh_ports(&mut self) {
         if C::SPI.len() == 4
             && let Some(a) = &mut self.ports.audio
+            && self.rcc.read(0x20) & (1 << 16) != 0
         {
-            if self.rcc.read(0x20) & (1 << 16) != 0 {
-                a.rx = None;
-            }
+            a.rx = None;
         }
         let clocks = self.rcc.clocks();
         for &id in C::SPI {

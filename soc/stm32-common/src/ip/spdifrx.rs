@@ -84,7 +84,7 @@ impl Receiver {
         match off {
             0 => self.cr,
             4 => self.imr,
-            8 => self.flags | ((5 * self.ui & 32767) << 16),
+            8 => self.flags | (((5 * self.ui) & 32767) << 16),
             16 => {
                 let v = self.dr.take().unwrap_or_default();
                 self.dr = self.buffered.take();
@@ -97,7 +97,7 @@ impl Receiver {
                 self.flags &= !2;
                 self.csr.take().unwrap_or_default()
             }
-            24 => ((3 * self.ui / 2 & 8191) << 16) | (5 * self.ui / 2 & 8191),
+            24 => (((3 * self.ui / 2) & 8191) << 16) | ((5 * self.ui / 2) & 8191),
             _ => 0,
         }
     }
