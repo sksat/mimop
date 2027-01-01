@@ -8574,7 +8574,10 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 {
                     q.restrict_xip(self.bus, self.periph.sysctrl.rom.accessctrl.restrict_xip());
                 }
-                if addr & !0xfff == 0x40060000 || (0x4003_8004..=0x4003_80c0).contains(&addr) {
+                if matches!(addr, 0x5011004c | 0x50110078)
+                    || addr & !0xfff == 0x40060000
+                    || (0x4003_8004..=0x4003_80c0).contains(&addr)
+                {
                     self.effects.gpio_dirty = true;
                     if self.periph.i2c_bus.wired() {
                         self.periph.sync_i2c(self.tick.0);

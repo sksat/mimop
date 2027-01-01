@@ -5943,7 +5943,7 @@ impl Rp2040System {
         }
         if flags & usb::HOST_MODE != 0 {
             self.halted = true;
-            self.halt_reason = Some("unsupported: USBCTRL host mode".into());
+            self.halt_reason = Some("unsupported: USBCTRL host transfer direction".into());
         }
         if flags & CPU_EFFECT_PSM_PROC1_RESET != 0 {
             if let Some(observe) = self.observe.as_deref_mut() {

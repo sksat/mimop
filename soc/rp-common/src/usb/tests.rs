@@ -805,3 +805,26 @@ fn host_iso_no_ack() {
     assert_eq!(l.peer_state().unwrap().output, [1, 2, 3, 4]);
     assert_eq!(l.read(REGS.start + 0x50, 0) & (1 << 30 | 1 << 18), 1 << 18);
 }
+
+// RP2040 §4.1.2.9–10 and RP2350 §12.7.3.9–10.
+#[test]
+fn host_reset_suspend_resume() {
+    let mut l = configured::<150>("cdc");
+    assert_eq!(l.read(REGS.start + 80, 5000) & 12, 4);
+    l.write(REGS.start + 76, 0xae00, Normal).unwrap();
+    l.schedule(5000, true, None);
+    assert_eq!(l.read(REGS.start + 80, 5000) & 12, 0);
+    assert!(!l.peer_state().unwrap().configured);
+    assert_eq!(l.due, 1505000);
+    event(&mut l);
+    assert_eq!(l.read(REGS.start + 80, 1505000) & 12, 4);
+    l.write(REGS.start + 76, 0x8800, Normal).unwrap();
+    l.schedule(1505000, true, None);
+    event(&mut l);
+    assert_eq!(l.due, u64::MAX);
+    assert_ne!(l.read(REGS.start + 80, 1955000) & 16, 0);
+    l.write(REGS.start + 76, 0x8e00, Normal).unwrap();
+    l.schedule(1955000, true, None);
+    assert_eq!(l.read(REGS.start + 80, 1955000) & 16, 0);
+    assert_eq!(l.due, 2105000);
+}

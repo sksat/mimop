@@ -2,7 +2,7 @@ use super::*;
 impl Controller {
     pub(super) fn needs_warning(&self) -> bool {
         self.registers[USB_MUXING] & (USB_MUXING_TO_DIGITAL_PAD | USB_MUXING_TO_EXTPHY) != 0
-            || self.registers[USB_PWR] & USB_PWR_VBUS_EN_OVERRIDE_EN != 0
+            || !self.hosting() && self.registers[USB_PWR] & USB_PWR_VBUS_EN_OVERRIDE_EN != 0
             || self.registers[MAIN_CTRL] & MAIN_CTRL_SIM_TIMING != 0
             || self.registers[USBPHY_TRIM]
                 != USBPHY_TRIM_DM_PULLDN_TRIM | USBPHY_TRIM_DP_PULLDN_TRIM
@@ -79,7 +79,7 @@ impl Controller {
             self.signal(
                 USBPHY_DIRECT_OVERRIDE_DP_PULLUP_EN_OVERRIDE_EN,
                 USBPHY_DIRECT_DP_PULLUP_EN,
-                sie & SIE_CTRL_PULLUP_EN != 0,
+                sie & SIE_CTRL_PULLUP_EN != 0 || self.registers[SIE_STATUS] & SPEED == 512,
             )
         };
         let dm = if diff && tx && dp_oe {
@@ -101,7 +101,7 @@ impl Controller {
             self.signal(
                 USBPHY_DIRECT_OVERRIDE_DM_PULLUP_OVERRIDE_EN,
                 USBPHY_DIRECT_DM_PULLUP_EN,
-                false,
+                self.registers[SIE_STATUS] & SPEED == 256,
             )
         };
         let rx = !self.signal(

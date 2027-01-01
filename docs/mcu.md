@@ -142,7 +142,7 @@ See [debugging](debugging.md) for the separate probe-rs chip names.
 RP2040 §4.1.2.9、RP2350 §12.7.3.9 の EPx と割り込み 15 枠を DPRAM で扱う。
 `--usb-peer keyboard`、`cdc`、`storage`、`iso`、`hub:keyboard,cdc` を指定する。
 同じ指定を mimop.toml の `usb_peer` と `BoardInput::usb_peer` で使える。
-VBUS は常時給電を既定とし、USB_PWR の出力上書きで切り替える。過電流はデジタル入力で通知する。
+VBUS は常時給電を既定とし、`switched:keyboard` のように指定すると VBUS_EN に従う。過電流はデジタル入力で通知する。
 SOF または低速の keep-alive を止めて 3 ms 無通信でサスペンドし、再開すると復帰する。
 ビット列、ハブ遅延、復帰波形、クロック位相は再現しない。
 

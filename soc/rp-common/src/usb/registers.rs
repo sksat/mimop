@@ -176,3 +176,6 @@ pub(super) const SOF_WR: usize = 0x44 / 4;
 pub(super) const SPEED: u32 = 3 << 8;
 pub(super) const STOPPED: u32 = 1 << 27;
 pub(super) const HOST_EDGES: u32 = INTR_HOST_SOF | INTR_HOST_CONN_DIS;
+pub(super) const SIE_CTRL_RESET_BUS: u32 = 1 << 13;
+pub(super) const SIE_CTRL_STOP_TRANS: u32 = 1 << 4;
+pub(super) const SIE_CTRL_START_TRANS: u32 = 1;

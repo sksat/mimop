@@ -1,5 +1,5 @@
 //! Shared system port and full-speed cable timing (RP2040 §4.1, RP2350 §12.7).
-use super::{Controller, UnsupportedHostMode, Variant, WriteKind};
+use super::{Controller, UnsupportedHostMode, Variant, WriteKind, registers::*};
 use mimop::components::usb_host::Host;
 use mimop::{
     state::{RestoreState, StateError},
@@ -96,6 +96,18 @@ impl<const MHZ: u64> Link<MHZ> {
         kind: WriteKind,
     ) -> Result<(), UnsupportedHostMode> {
         let off = (addr - REGS.start) as usize;
+        if off == 4 * SIE_CTRL
+            && self.device.hosting()
+            && kind != WriteKind::Clr
+            && value & SIE_CTRL_START_TRANS != 0
+        {
+            let ctrl = kind.apply(self.device.registers[SIE_CTRL], value);
+            if ctrl & (SIE_CTRL_RECEIVE_DATA | SIE_CTRL_SEND_DATA | SIE_CTRL_SEND_SETUP) == 0
+                || ctrl & SIE_CTRL_RECEIVE_DATA != 0 && ctrl & SIE_CTRL_SEND_DATA != 0
+            {
+                return Err(UnsupportedHostMode);
+            }
+        }
         self.device.write(off, value, kind)?;
         if off == 0x4c && kind != WriteKind::Clr && self.device.hosting() {
             self.port.command(value);
@@ -134,9 +146,17 @@ impl<const MHZ: u64> Link<MHZ> {
     }
     pub fn read(&mut self, addr: u32, now: u64) -> u32 {
         let now = now.saturating_sub(self.stopped);
-        let result = self
+        let mut result = self
             .device
             .read((addr - REGS.start) as usize, Self::first_bit(now));
+        if self.device.hosting() && self.port.resetting() {
+            match (addr - REGS.start) as usize / 4 {
+                SIE_CTRL => result |= SIE_CTRL_RESET_BUS,
+                SIE_STATUS => result &= !12,
+                USBPHY_DIRECT => result &= !(7 << 16),
+                _ => {}
+            }
+        }
         self.irq = self.device.irq();
         result
     }

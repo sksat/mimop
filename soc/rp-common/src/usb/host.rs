@@ -6,6 +6,7 @@ use mimop::usb::link::{Peer, PeerState, duration};
 pub(super) struct Port {
     pub(super) peer: Option<Peer>,
     pub(super) paired: bool,
+    switched: bool,
     #[serde(skip)]
     pub(super) board: Option<Box<Controller>>,
     pub(super) e3: bool,
@@ -97,13 +98,19 @@ impl<const F: u64> Link<F> {
         if !bytes.is_empty() {
             return Err("unexpected USB payload".into());
         }
+        let switched = spec.strip_prefix("switched:");
+        let spec = switched.unwrap_or(spec);
         let peer = if spec == "detach" {
             None
         } else {
             Some(spec.parse()?)
         };
+        if self.port.run.flight.is_some() {
+            self.device.registers[SIE_STATUS] |= SIE_STATUS_RX_TIMEOUT;
+        }
         self.port.reset();
         self.cable = peer.is_some();
+        self.port.switched = switched.is_some() && peer.is_some();
         self.port.peer = peer;
         Ok(())
     }
@@ -186,14 +193,19 @@ impl Port {
         };
         Ok(())
     }
+    pub(super) fn resetting(&self) -> bool {
+        self.run.reset.is_some()
+    }
     pub(super) fn command(&mut self, x: u32) {
-        if x & 0x2000 != 0 {
+        if x & SIE_CTRL_RESET_BUS != 0 {
             self.reset();
             self.run.reset = Some(0);
-        } else if x & 16 != 0 {
+        } else if x & SIE_CTRL_STOP_TRANS != 0 {
             self.run.active = false;
             self.run.start = None;
-        } else if x & 1 != 0 && self.run.flight.as_ref().is_none_or(|f| f.slot != 0) {
+        } else if x & SIE_CTRL_START_TRANS != 0
+            && self.run.flight.as_ref().is_none_or(|f| f.slot != 0)
+        {
             self.run.active = true;
             self.run.sync = true;
             self.run.second = false;
@@ -230,7 +242,9 @@ impl Port {
                 & (USB_MUXING_TO_PHY | USB_MUXING_USBPHY_AS_GPIO | USB_MUXING_SWAP_DPDM)
                 == 1
             && sie & SIE_CTRL_TRANSCEIVER_PD == 0
-            && (d.power() || d.registers[USB_PWR] & USB_PWR_VBUS_EN_OVERRIDE_EN == 0 || d.vbus)
+            && (d.power()
+                || (!self.switched && d.registers[USB_PWR] & USB_PWR_VBUS_EN_OVERRIDE_EN == 0)
+                || d.vbus)
         {
             target(&mut self.peer, &mut self.board)
                 .filter(|p| p.pull_up())
@@ -409,7 +423,8 @@ impl Port {
                     }
                     if f.setup {
                         r.setup = false;
-                        if d.registers[SIE_CTRL] & 12 != 0 {
+                        if d.registers[SIE_CTRL] & (SIE_CTRL_RECEIVE_DATA | SIE_CTRL_SEND_DATA) != 0
+                        {
                             return;
                         }
                     } else {
