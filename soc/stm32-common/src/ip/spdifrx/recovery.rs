@@ -71,20 +71,24 @@ impl Recovery {
             self.widths.rotate_left(1);
             self.widths[3] = w;
             self.search += 1;
-            if self.search < 4 {
+            // Acquisition scans for any preamble. Once locked, a prefix
+            // that cannot form B, M or W is already a framing violation.
+            let codes = self.widths.map(|x| self.code(x));
+            let count = usize::from(self.search.min(4));
+            let patterns = [[3, 1, 1, 3], [3, 3, 1, 1], [3, 2, 1, 2]];
+            let Some(index) = patterns
+                .iter()
+                .position(|p| p[..count] == codes[4 - count..])
+            else {
+                if r.locked || self.search >= 70 || self.position != 0 && count == 4 {
+                    self.retry(r);
+                }
+                return;
+            };
+            if count < 4 {
                 return;
             }
-            let pre = match self.widths.map(|x| self.code(x)) {
-                [3, 1, 1, 3] => 1,
-                [3, 3, 1, 1] => 2,
-                [3, 2, 1, 2] => 3,
-                _ => {
-                    if r.locked || self.position != 0 || self.search >= 70 {
-                        self.retry(r);
-                    }
-                    return;
-                }
-            };
+            let pre = index as u8 + 1;
             if self.position == 0 {
                 self.elapsed = 0;
             }

@@ -319,3 +319,81 @@ fn misplaced_preamble_stops_before_payload() {
         assert_eq!(r.read(16) & 0xffffff, 0x456);
     }
 }
+
+struct Edges {
+    r: Receiver,
+    t: u64,
+    level: bool,
+}
+impl Edges {
+    fn send(&mut self, widths: impl IntoIterator<Item = u64>) {
+        for width in widths {
+            self.t += width;
+            self.level = !self.level;
+            self.r.transition(0, self.level, mimop::time::Tick(self.t));
+        }
+    }
+    fn acquired() -> Self {
+        let mut r = Receiver::default();
+        r.write(0, 7, !0).unwrap();
+        r.write(4, 64, !0).unwrap();
+        r.kernel(mimop::time::Tick(0), (1, 1));
+        let mut s = Self {
+            r,
+            t: 0,
+            level: false,
+        };
+        s.send([1]);
+        s.send([8, 24].into_iter().cycle().take(70));
+        s.send([24, 24, 8, 8]);
+        s.send([16; 28]);
+        s.send([24, 16, 8, 16]);
+        s.send([16; 28]);
+        assert_eq!(s.r.read(8), 80 << 16 | 32);
+        s
+    }
+}
+
+// RM0433 §§52.3.3–5, Fig. 675 and RM0390 §27.3.2. Neither boundary is a valid code.
+#[test]
+fn jitter_thresholds_and_framing_irq() {
+    for width in [10, 11, 12, 19, 20, 21] {
+        for in_preamble in [true, false] {
+            let mut s = Edges::acquired();
+            if !in_preamble {
+                s.send([24, 8, 8, 24]);
+            }
+            let mut restored: Receiver =
+                serde_json::from_slice(&serde_json::to_vec(&s.r).unwrap()).unwrap();
+            restored.sync(mimop::time::Tick(s.t + width - 1));
+            assert!(!restored.irq());
+            s.r = restored;
+            s.send([width]);
+            let error = if in_preamble {
+                width <= 20
+            } else {
+                matches!(width, 11 | 20 | 21)
+            };
+            assert_eq!(s.r.irq(), error, "width {width} preamble {in_preamble}");
+            assert_eq!(s.r.next_event().is_none(), error);
+        }
+    }
+}
+
+// RM0433 Fig. 677 and RM0390 §27.3.4. Fine thresholds update once per frame.
+// Add one kernel clock per UI and alternate one-clock errors with opposite signs.
+#[test]
+fn jitter_fine_tracking() {
+    let mut s = Edges::acquired();
+    s.send([28, 8, 10, 26]);
+    s.send([19, 17].into_iter().cycle().take(28));
+    assert_eq!(s.r.read(16) & 0xffffff, 0);
+    s.send([28, 17, 10, 17]);
+    s.send([19, 17, 19]);
+    assert_eq!(s.r.read(24), 12 << 16 | 20);
+    assert_eq!(s.r.read(8) >> 16, 80);
+    s.send([17]);
+    assert_eq!(s.r.read(24), 13 << 16 | 22);
+    assert_eq!(s.r.read(8) >> 16, 91);
+    assert!(!s.r.irq());
+}
