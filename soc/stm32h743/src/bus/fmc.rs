@@ -48,6 +48,7 @@ impl Stm32h743Bus {
         lanes: u32,
     ) -> Result<(), &'static str> {
         if off == 0x84 {
+            self.fmc_line_dirty = true;
             self.lines_dirty = true;
         }
         if matches!(off, 0x150 | 0x154) && self.sdram.iter().any(Option::is_some) {
@@ -56,6 +57,7 @@ impl Stm32h743Bus {
             }
             let ratio = self.rcc.memory_ratio(0)?.ok_or("FMC kernel clock")?;
             self.deadline.set(None);
+            self.fmc_line_dirty = true;
             self.lines_dirty = true;
             return self.sd.write(
                 &mut self.fmc,
@@ -171,6 +173,7 @@ impl Stm32h743Bus {
         if self.rcc.fmc_enabled() && self.af12(103) && self.fmc.read(0x80).unwrap() & 4 != 0 {
             let flags = if ready { 3 } else { 4 };
             self.fmc.write(0x84, flags, flags).unwrap();
+            self.fmc_line_dirty = true;
             self.lines_dirty = true;
         }
     }

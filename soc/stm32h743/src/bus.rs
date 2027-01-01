@@ -172,6 +172,8 @@ pub struct Stm32h743Bus {
     sd: mimop_stm32_common::ip::fmc::Sdram,
     nand: Option<Box<fmc::NandDevice>>,
     external: [Option<ExternalMemory>; 4],
+    #[serde(skip)]
+    pub(crate) fmc_line_dirty: bool,
     pub(crate) fmc: fmc::Fmc,
     pub(crate) rng: rng::Rng,
     pub(crate) hrtim: Option<Box<crate::hrtim::Hrtim>>,
@@ -358,6 +360,7 @@ impl Stm32h743Bus {
             sdram: Default::default(),
             nand: None,
             external: Default::default(),
+            fmc_line_dirty: true,
             fmc: Default::default(),
             package,
             adc: Box::default(),
@@ -551,6 +554,7 @@ impl Stm32h743Bus {
         self.deadline.set(None);
         if self.rcc.fmc_enabled() && self.sd.deadline(&self.fmc).is_some_and(|t| t <= now.0) {
             self.sd.advance(&mut self.fmc, now.0);
+            self.fmc_line_dirty = true;
             self.lines_dirty = true;
         }
         // Bulk advances must retain intermediate PWM edges and drain RXNE/TXE
@@ -737,6 +741,10 @@ impl Stm32h743Bus {
         } else {
             self.rcc.timer_divider(true)
         }
+    }
+    #[inline]
+    pub(crate) fn precise_memory(&self) -> bool {
+        self.caches.is_some() || !self.ram_checks.is_empty() || self.fmc.read(0).unwrap() >> 31 != 0
     }
     pub(crate) fn fmc_irq(&self) -> bool {
         if !self.rcc.fmc_enabled() {
@@ -1605,6 +1613,7 @@ impl Stm32h743Bus {
     }
 
     pub(crate) fn invalidate_groups(&mut self) {
+        self.fmc_line_dirty = true;
         self.timer_events.invalidate_all();
         self.usart_events.invalidate_all();
         self.dma_lines_dirty = u16::MAX;

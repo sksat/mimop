@@ -336,18 +336,6 @@ impl Stm32h743System {
             && (!DEBUG || !self.debug.trapped())
             && (!WATCH_CLOCK || self.sys_clk_hz() == hz)
         {
-            // FMC wait states and ECC faults can cross a boundary on a fetch alone.
-            if (self.bus.caches.is_some()
-                || !self.bus.ram_checks.is_empty()
-                || self.bus.fmc.read(0).unwrap() >> 31 != 0)
-                && self.sleep.kind.is_none()
-            {
-                if !self.step_one_impl::<DEBUG>() {
-                    break;
-                }
-                resumed = false;
-                continue;
-            }
             let mut batch_limit = limit;
             if !std::mem::take(&mut resumed) && (self.boundary_dirty || self.sleep.kind.is_some()) {
                 self.service_boundary();
@@ -375,6 +363,13 @@ impl Stm32h743System {
             resumed = match self.execution {
                 Execution::Plain => self.run_unchecked_batch::<DEBUG>(batch_limit),
                 Execution::Checked => self.run_checked_batch::<false, DEBUG>(batch_limit),
+                // FMC and ECC can cross a boundary on an instruction fetch alone.
+                Execution::Flash if self.bus.precise_memory() => {
+                    if !self.execute::<true, true, DEBUG>() {
+                        break;
+                    }
+                    false
+                }
                 Execution::Flash => self.run_checked_batch::<true, DEBUG>(batch_limit),
             };
         }
@@ -815,7 +810,9 @@ impl Stm32h743System {
             if self.bus.take_eth_line_change() {
                 self.scs.nvic.set_line(61, self.bus.eth_line());
             }
-            self.scs.nvic.set_line(48, self.bus.fmc_irq());
+            if std::mem::take(&mut self.bus.fmc_line_dirty) {
+                self.scs.nvic.set_line(48, self.bus.fmc_irq());
+            }
             self.scs.nvic.set_line(145, self.bus.ramecc_irq);
             self.scs
                 .nvic
