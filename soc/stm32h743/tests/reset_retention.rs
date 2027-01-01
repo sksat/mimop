@@ -109,8 +109,14 @@ fn rtc_backup_domain() {
 fn rtc_word_access() {
     let mut b = bus();
     w(&mut b, R + 0xf4, 1 << 16);
-    assert!(b.read16(&(), 0x58004050).is_err());
-    assert!(b.write8(&(), 0x58004050, 1).is_err());
+    // RM0433 §§16.4.6, 46.3.8, 46.6. The APB4 bridge presents
+    // a word to BKP0R even for a narrow request.
+    w(&mut b, P, 1 << 8);
+    b.write8(&(), 0x58004051, 0x57).unwrap();
+    assert_eq!(b.read32(&(), 0x58004050), Ok(0x5757_5757));
+    b.write16(&(), 0x58004052, 0x1234).unwrap();
+    assert_eq!(b.read16(&(), 0x58004050), Ok(0x1234));
+    assert_eq!(b.read8(&(), 0x58004053), Ok(0x12));
     assert!(b.write32(&(), 0x58004018, 0xca).is_err());
     assert!(b.read32(&(), 0x580040d0).is_err());
 }
