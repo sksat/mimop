@@ -133,6 +133,8 @@ struct Component {
     active: Option<String>,
     width: Option<u16>,
     height: Option<u16>,
+    x_offset: Option<u16>,
+    y_offset: Option<u16>,
     name: Option<String>,
 }
 
@@ -160,6 +162,8 @@ impl Component {
                         | "i2s"
                         | "source"
                         | "sai"
+                        | "x_offset"
+                        | "y_offset"
                 )
             {
                 return Err(format!("invalid pins.{key}"));
@@ -176,6 +180,8 @@ impl Component {
             ("name", self.name.clone()),
             ("width", self.width.map(|n| n.to_string())),
             ("height", self.height.map(|n| n.to_string())),
+            ("x_offset", self.x_offset.map(|n| n.to_string())),
+            ("y_offset", self.y_offset.map(|n| n.to_string())),
         ] {
             if let Some(value) = value {
                 if value.contains(',') {
@@ -398,4 +404,25 @@ pub fn parse<F, E: Into<Box<dyn std::error::Error>>>(
         scenario,
         positions,
     })
+}
+
+#[test]
+fn display_offsets_are_parameters() {
+    let component: Component = toml::from_str(
+        r#"
+id = "screen"
+type = "st7789"
+height = 135
+y_offset = 53
+pins = { sck="GP18", mosi="GP19", dc="GP16", cs="GP17", rst="GP20", bl="GP21" }
+"#,
+    )
+    .unwrap();
+    assert!(
+        component
+            .spec()
+            .unwrap()
+            .to_string()
+            .contains("height=135,x_offset=0,y_offset=53")
+    );
 }

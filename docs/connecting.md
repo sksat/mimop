@@ -67,7 +67,7 @@ mimop run fw.elf --board nucleo-f411re \
 | `button` | Push button | `pin` |
 | `joystick` | Four directions and a press | `up`, `down`, `left`, `right`, `press` |
 | `led` | LED | `pin` |
-| `st7789` | Colour display, 240×240 | `sck`, `mosi`, `dc`, `cs`, `rst`, `bl` |
+| `st7789` | Colour display, 240×240 by default | `sck`, `mosi`, `dc`, `cs`, `rst`, `bl` |
 | `w25q16` | SPI flash, 2 MiB | `sck`, `mosi`, `miso`, `cs` |
 | `24c01`, `24c02`, `24c32`, `24c64`, `24c128`, `24c256` | I2C EEPROM, 128 bytes to 32 KiB | `scl`, `sda` |
 | `sram`, `nor`, `nand`, `sdram` | Parallel memory on the FMC of the Nucleo-H743ZI2 and H753ZI, with `bank` and `size` or `image` | fixed |
@@ -77,6 +77,12 @@ mimop run fw.elf --board nucleo-f411re \
 Up to eight SPI, I2C and memory components and up to eight buttons, joysticks and LEDs can be
 connected. In a [project](projects.md), the same components are listed in `mimop.toml`. The
 [browser client](browser.md#components) shows them with their wires.
+
+For a smaller ST7789 panel, set `width` and `height` in pixels. Set `x_offset` and
+`y_offset` to the first visible column and row in the 240×320 memory. Both default
+to zero. For example, if a 240×135 panel starts at row 53, use
+`--component st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21,height=135,y_offset=53`.
+For a 240×280 panel starting at row 20, use `height=280,y_offset=20`.
 
 ### Buttons, joysticks and LEDs
 
