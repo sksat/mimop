@@ -2523,8 +2523,8 @@ fn qspi_opcode_on_pads() {
 
 // PS §6.6, nrf-pac 0.4.0 nrf52840.svd CRYPTOCELL.ENABLE, CC_MISC.DMA_CLK,
 // CC_CTL.CRYPTO_CTL, CC_DIN.SRC_MEM_ADDR, CC_DOUT.DST_MEM_ADDR.
-const CC: u32 = 0x5002b000;
-fn cc_engine(mode: u32, clock: u32) -> Bus {
+pub(crate) const CC: u32 = 0x5002b000;
+pub(crate) fn cc_engine(mode: u32, clock: u32) -> Bus {
     let mut b = Bus::default();
     b.write32(&(), 0x5002a500, 1).unwrap();
     writes(

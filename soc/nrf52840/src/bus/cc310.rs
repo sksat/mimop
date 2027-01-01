@@ -1,3 +1,4 @@
+mod hash;
 use super::{Bus, V7mBus, ecb, power::Power, register};
 use serde::{Deserialize, Serialize};
 
@@ -142,6 +143,7 @@ impl super::Bus {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Dma {
+    hash: hash::Hash,
     aes_clk: u32,
     dma_clk: u32,
     engine: u32,
@@ -160,10 +162,14 @@ struct Dma {
 impl Dma {
     fn register(&mut self, o: u32, w: Option<u32>) -> Option<u32> {
         match o {
+            0x818 => register(&mut self.hash.clock, w, 1),
+            0x640..=0x7e8 => self.hash.access(o, w),
             0x810 => register(&mut self.aes_clk, w, 1),
             0x820 => register(&mut self.dma_clk, w, 1),
-            0x900 if w.is_none_or(|v| matches!(v, 0 | 1 | 9)) => register(&mut self.engine, w, 9),
-            0x910 | 0xc20 | 0xd20 if w.is_none() => Some(0),
+            0x900 if w.is_none_or(|v| matches!(v, 0 | 1 | 7 | 9)) => {
+                register(&mut self.engine, w, 9)
+            }
+            0x910 | 0x91c | 0xc20 | 0xd20 if w.is_none() => Some(0),
             0xc28 => {
                 self.src = w?;
                 Some(0)
@@ -272,6 +278,9 @@ impl Dma {
         let len = n as usize;
         if !power.accessible(a, len) {
             return None;
+        }
+        if self.engine == 7 {
+            return self.hash.update(&ram[a..a + len], false);
         }
         let b = if self.mac() {
             a
