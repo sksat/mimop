@@ -2159,6 +2159,7 @@ fn build_f4_bins(manifest_dir: &str, board: &str, fixture: &str) -> Option<PathB
 
 /// Nucleo-F446RE HAL firmware images.
 pub struct F446Elfs {
+    pub dac: Vec<u8>,
     pub usart3: Vec<u8>,
     pub delay_syst_blinky: Vec<u8>,
     pub blinky_timer_irq: Vec<u8>,
@@ -2171,6 +2172,7 @@ pub struct F446Elfs {
 pub fn build_f446_hal(manifest_dir: &str) -> Option<F446Elfs> {
     let dir = build_f4_bins(manifest_dir, "nucleo-f446re", "firmware-hal")?;
     Some(F446Elfs {
+        dac: read_elf(&dir.join("dac")),
         usart3: read_elf(&dir.join("usart3")),
         delay_syst_blinky: read_elf(&dir.join("delay-syst-blinky")),
         blinky_timer_irq: read_elf(&dir.join("blinky-timer-irq")),

@@ -49,3 +49,15 @@ fn hal_usart3_tx() {
     let frames = b.soc_mut().bus_mut().take_tx_on_pin(PortId::B, 10);
     assert_eq!(frames.iter().map(|f| f.data).collect::<Vec<_>>(), [0x55]);
 }
+
+// RM0390 §14. DAC channel outputs on PA4 and PA5 after the APB transfer.
+#[test]
+fn hal_dac_drives_both_pads() {
+    use mimop::board_io::BoardSignals;
+    let Some(fw) = firmware() else { return };
+    let mut b = Board::new();
+    b.load_elf(&fw.dac).unwrap();
+    b.run_until(Tick(100_000));
+    assert_eq!(b.analog_output_millivolts(4), Some(1100));
+    assert_eq!(b.analog_output_millivolts(5), Some(2200));
+}
