@@ -141,6 +141,7 @@ pub struct Clocks {
     pub(crate) resus: mimop_rp_common::clock_gates::Resus,
     pub(crate) off: u64,
     pub(crate) asleep: bool,
+    pub(crate) restart: [u8; 2],
     pub(crate) dispatch: crate::system::gate::Dispatch,
     #[serde(with = "mimop::state::array")]
     regs: [u32; 53],
@@ -155,6 +156,7 @@ impl Default for Clocks {
             resus: Default::default(),
             off: 0,
             asleep: false,
+            restart: [0; 2],
             dispatch: false.into(),
             fc0_started_at: None,
             fc0_result: 0,

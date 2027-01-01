@@ -314,3 +314,40 @@ mod tests {
         }
     }
 }
+
+#[test]
+fn sleepctrl_light_sleep_avoids_five_restart_cycles() {
+    // RP2350 Table 371, M33_EPPB SLEEPCTRL.
+    for light in [0, 1] {
+        let mut s = Rp2350System::new();
+        s.scs0.eppb_write(8, light);
+        let base = 0x2000_0000;
+        s.bus
+            .sram_mut()
+            .load(base, &[0x20, 0xbf, 1, 0x20, 0xfe, 0xe7]);
+        let CpuCore::Arm(c) = &mut s.core0 else {
+            unreachable!()
+        };
+        c.reg.set_pc(base);
+        assert!(s.step_one());
+        assert!(s.is_wfe_sleeping(0));
+        s.signal_event(0);
+        let mut b = s.fork().unwrap();
+        let end = Tick(if light == 0 { 6 } else { 1 });
+        while s.current_tick() < end {
+            assert!(s.step_one());
+        }
+        b.run_until(end);
+        for sys in [&mut s, &mut b] {
+            let CpuCore::Arm(c) = &sys.core0 else {
+                unreachable!()
+            };
+            assert_eq!(c.reg.pc(), base + 2);
+            assert!(sys.step_one());
+            let CpuCore::Arm(c) = &sys.core0 else {
+                unreachable!()
+            };
+            assert_eq!(c.reg.r[0], 1);
+        }
+    }
+}

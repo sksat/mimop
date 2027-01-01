@@ -4453,6 +4453,11 @@ impl Rp2350System {
             return true;
         }
 
+        let delay = &mut self.periph.sysctrl.clocks.restart[core_id as usize];
+        if *delay != 0 {
+            *delay -= 1;
+            return true;
+        }
         if self.periph.sysctrl.syscfg.memory.until > self.current_tick.0 {
             let pc = match if CORE == 0 { &self.core0 } else { &self.core1 } {
                 CpuCore::Arm(c) => c.reg.pc(),
@@ -4749,6 +4754,10 @@ impl Rp2350System {
             state.wfe_requested = false;
             if !self.global_monitor.take_event(core_id) {
                 self.wfe_sleeping[core_id as usize] = true;
+                if scs.eppb_read(8) & 1 == 0 || scs.scr() & 4 != 0 {
+                    self.periph.sysctrl.clocks.restart[core_id as usize] = 5;
+                    self.batch_break = true;
+                }
                 self.batch_break |= self.periph.sysctrl.clocks.dispatch.configured;
                 if scs.scr() & crate::scs::scr::SLEEPDEEP != 0 {
                     Self::record_deep_sleep(&mut self.periph.sysctrl.leniency, None);
@@ -4763,6 +4772,10 @@ impl Rp2350System {
         if state.wfi_requested {
             state.wfi_requested = false;
             self.wfi_sleeping[core_id as usize] = true;
+            if scs.eppb_read(8) & 1 == 0 || scs.scr() & 4 != 0 {
+                self.periph.sysctrl.clocks.restart[core_id as usize] = 5;
+                self.batch_break = true;
+            }
             self.batch_break |= self.periph.sysctrl.clocks.dispatch.configured;
             if scs.scr() & crate::scs::scr::SLEEPDEEP != 0 {
                 let nvic = if core_id == 0 {
@@ -4861,6 +4874,10 @@ impl Rp2350System {
                         && scs.active_stack().is_empty()
                     {
                         self.wfi_sleeping[core_id as usize] = true;
+                        if scs.eppb_read(8) & 1 == 0 || scs.scr() & 4 != 0 {
+                            self.periph.sysctrl.clocks.restart[core_id as usize] = 5;
+                            self.batch_break = true;
+                        }
                         if scs.scr() & crate::scs::scr::SLEEPDEEP != 0 {
                             Self::record_deep_sleep(
                                 &mut self.periph.sysctrl.leniency,
@@ -6965,6 +6982,11 @@ impl Rp2350System {
             .until
             .iter()
             .any(|&t| t != 0 && t >= self.current_tick.0)
+        {
+            return None;
+        }
+        if self.periph.sysctrl.clocks.restart != [0; 2]
+            && (0..2).any(|id| self.periph.sysctrl.clocks.restart[id] != 0 && !self.is_asleep(id))
         {
             return None;
         }
