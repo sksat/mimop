@@ -238,6 +238,10 @@ impl Fabric {
     }
 
     fn timer_lines(&self, p: &mut Pfic) {
+        if self.apb2 & TIM1EN == 0 && self.apb1 & 3 == 0 {
+            p.release_lines((0x1f << 34) | (0xf << 51));
+            return;
+        }
         for (i, (up, cc)) in [(35, 37), (TIM2_UP, TIM2_CC), (54, 54)]
             .into_iter()
             .enumerate()

@@ -814,6 +814,10 @@ impl Fabric {
     }
 
     pub(super) fn serial_schedule(&self, p: &mut Pfic) {
+        if !self.serial_clocked() {
+            p.release_lines((1 << 32) | (1 << 39) | (3 << 42));
+            return;
+        }
         for (i, u) in self.serial.iter().enumerate() {
             p.line(IRQ[i], self.clocked(i) && u.irq());
         }
