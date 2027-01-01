@@ -5,9 +5,9 @@ use wasm_bindgen::prelude::*;
 fn project_json_preserves_order_and_positions() {
     let text = include_str!("../../../examples/press/mimop.toml");
     let p = project_json(text).unwrap();
-    assert_eq!(p["components"][0], "button,pin=GP2,name=Press,active=high");
+    assert_eq!(p["components"][0], "button,pin=GP2,name=Press");
     assert_eq!(p["scenario"], "press.ts");
-    assert!(project_json(&text.replace("s1.elf", "../fw")).is_err());
+    assert!(project_json(&text.replace("press.elf", "../fw")).is_err());
 }
 
 fn project_json(text: &str) -> Result<serde_json::Value, String> {

@@ -31,7 +31,7 @@ let manifestPromise: Promise<Sample[]> | undefined;
 
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 
-const projects = import.meta.glob<string>("../samples/**/mimop.toml", { query: "?raw", import: "default", eager: true });
+const projects = import.meta.glob<string>(["../samples/**/mimop.toml", "../../examples/press/mimop.toml"], { query: "?raw", import: "default", eager: true });
 
 export async function readProject(source: string) {
   const project = JSON.parse(await readProjectFile(source)) as Required<Pick<Sample, "title"|"description"|"boards"|"components"|"at"|"file">> & {view?:string;scenario:string|null;seed:string|null;usbPeer?:string};
@@ -77,13 +77,8 @@ async function manifest(): Promise<Sample[]> {
   }
   const samples: Sample[] = [];
   for (const {projects: paths, ...entry} of data.samples.filter(valid)) {
-    // The CLI fixture builds s1.elf locally. Its catalogue build is scenario-s1.elf.
-    if (entry.id === "scenario-s1") {
-      const press = await readProject((await import("../../examples/press/mimop.toml?raw")).default);
-      samples.push({ ...entry, ...press, id: "press", manifestFile: press.file, file: entry.file });
-    }
     for (const path of paths) {
-      const source = projects["../samples/" + path];
+      const source = projects["../samples/" + path] ?? projects[path];
       if (!source) continue;
       const project = await readProject(source);
       if (project.file === entry.file) samples.push({...entry, ...project});

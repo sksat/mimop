@@ -418,7 +418,6 @@ firmware = "fw.elf"
 id = "switch"
 type = "button"
 name = "Press"
-active = "high"
 pins = { pin = "GP2" }
 
 [scenario]

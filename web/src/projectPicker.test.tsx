@@ -33,7 +33,7 @@ afterEach(()=>{
 
 it("keeps the old board through rejection and retry until the new wiring is ready",async()=>{
   history.replaceState(null,"","/?project=press&board=blue-pill");
-  const item = {id:"scenario-s1",file:"scenario-s1.elf",license:"MIT",sha256:"1".repeat(64),size:1,source:[],projects:["scenario-s1/mimop.toml"]};
+  const item = {id:"press",file:"press.elf",license:"MIT",sha256:"1".repeat(64),size:1,source:[],projects:["../../examples/press/mimop.toml"]};
   vi.stubGlobal("fetch",vi.fn(async()=>({ok:true,json:async()=>({version:1,samples:[item]}),arrayBuffer:async()=>Uint8Array.of(1).buffer})));
   render(<App/>);
   initialize(workers[0]);
@@ -50,7 +50,7 @@ it("keeps the old board through rejection and retry until the new wiring is read
   act(()=>next.emit({type:"project_loaded",epoch:1}));
   act(()=>next.emit({type:"load_done",epoch:1,rtt:false}));
   expect(document.querySelector("#board-select")).toHaveAttribute("data-board","blue-pill");
-  await act(async()=>{wiring(next,["button,pin=GP2,name=Press,active=high"]);});
+  await act(async()=>{wiring(next,["button,pin=GP2,name=Press"]);});
   expect(document.querySelector("#board-select")).toHaveAttribute("data-board","pico");
   expect(document.querySelector("#project-select")).toHaveAccessibleName("Project: Press a button on GP2");
   expect(location.search).toBe("?project=press");

@@ -1,6 +1,6 @@
 format_version = 1
-name = "I2C EEPROM readback"
-description = "Write 42 to the EEPROM over I2C1 and read it back as * on UART0."
+name = "EEPROM button counter"
+description = "Press the blue USER button to count. The EEPROM keeps the count when you press RESET on the board."
 
 [[boards]]
 id = "main"

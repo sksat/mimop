@@ -78,6 +78,11 @@ fn build(name: &str) -> Option<(mimop_testkit::scratch::ScratchDir, PathBuf)> {
             mimop_testkit::toolchain::require_toolchain_or_skip("ARM toolchain unavailable");
             return None;
         }
+        let source = if name == "press" {
+            root().join("../examples/press/press.c")
+        } else {
+            fixture(&format!("{name}.c"))
+        };
         let c_obj = dir.join(format!("{name}.o"));
         let startup_obj = dir.join("startup.o");
         checked(
@@ -88,9 +93,11 @@ fn build(name: &str) -> Option<(mimop_testkit::scratch::ScratchDir, PathBuf)> {
                     "-nostdlib",
                     "-ffreestanding",
                     "-Os",
-                    "-c",
+                    "-I",
                 ])
-                .arg(fixture(&format!("{name}.c")))
+                .arg(fixture(""))
+                .arg("-c")
+                .arg(source)
                 .arg("-o")
                 .arg(&c_obj),
         );
@@ -588,7 +595,9 @@ fn h7_adc_input_help() {
 
 #[test]
 fn project_matches_explicit_run_and_check() {
-    let Some((dir, fw)) = build("s1") else { return };
+    let Some((dir, fw)) = build("press") else {
+        return;
+    };
     let outside = scratch("outside");
     let manifest = dir.join("mimop.toml");
     let script = dir.join("press.ts");
@@ -612,7 +621,7 @@ fn project_matches_explicit_run_and_check() {
                 "--board",
                 "pico",
                 "--component",
-                "button,pin=GP2,name=Press,active=high",
+                "button,pin=GP2,name=Press",
                 "--scenario",
                 script.to_str().unwrap(),
                 "--seed",

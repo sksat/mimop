@@ -184,7 +184,27 @@ for (const board of [
         await page.locator(".pico-board-svg svg").getByRole("button", { name: "B1 (user button)" }).click();
         await expect(uartText(page)).toHaveValue("B1");
       } else if (sample.id === "nucleo-eeprom") {
-        await expect(uartText(page)).toHaveValue("*\n");
+        const saved = "Press the blue USER button to add 1, then RESET to read it again.\n";
+        const button = (name: string) => page.locator(".pico-board-svg svg").getByRole("button", { name, exact: true });
+        await expect(uartText(page)).toHaveValue(`Count read from the EEPROM: 0\n${saved}`, { timeout: 15000 });
+        for (const count of [1, 2]) {
+          await button("B1 (user button)").click();
+          await expect(uartText(page)).toHaveValue(new RegExp(`Saved: ${count}\n$`), { timeout: 15000 });
+        }
+        await button("RESET").click();
+        await expect(uartText(page)).toHaveValue(new RegExp(`Count read from the EEPROM: 2\n${saved}$`), { timeout: 15000 });
+      } else if (sample.id === "press") {
+        await expect(uartText(page)).toHaveValue("ready\n", { timeout: 15000 });
+        const led = page.locator(".led-status-text");
+        for (let text = "ready\n", i = 0; i < 2; i++) {
+          await page.getByRole("button", { name: "Press pin" }).hover();
+          await page.mouse.down();
+          await expect(led).toContainText(/\bON\b/);
+          await expect(uartText(page)).toHaveValue(text += "pressed\n");
+          await page.mouse.up();
+          await expect(led).toContainText(/\bOFF\b/);
+          await expect(uartText(page)).toHaveValue(text += "released\n");
+        }
       } else if (sample.id === "g071-uart-exti") {
         await expect(page.getByText("0 ticks", { exact: true })).toHaveCount(0);
         await page.locator(".pico-board-svg svg").getByRole("button", { name: "B1 (user button)" }).click();

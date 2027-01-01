@@ -135,11 +135,11 @@ fn project_starts_paused_and_download_has_one_end() {
         include_str!("../../../../examples/press/mimop.toml"),
     )
     .unwrap();
-    std::fs::write(root.join("s1.elf"), elf).unwrap();
+    std::fs::write(root.join("press.elf"), elf).unwrap();
     std::fs::write(root.join("press.ts"), "").unwrap();
     let mut n = startup(Some(&root.join(".")), None).unwrap();
     assert!(!n.running && n.loaded);
-    assert_eq!(n.name(), Some("s1.elf"));
+    assert_eq!(n.name(), Some("press.elf"));
     assert!(n.emu.config_json().contains("Press"));
     let _rx = n.join(1);
     let packet = n.reply(

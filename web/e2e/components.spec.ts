@@ -161,7 +161,7 @@ test.describe("F411RE EEPROM sample", () => {
       await expect(opened.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
       await opened.getByRole("button", { name: "Run", exact: true }).click();
       await expect(uartText(opened))
-        .toHaveValue("*\n", { timeout: 15000 });
+        .toHaveValue(/^Count read from the EEPROM: 0\n/, { timeout: 15000 });
       await connections(opened);
       await expect(restored.getByText(/, connected$/)).toBeVisible();
     } finally {
@@ -170,7 +170,7 @@ test.describe("F411RE EEPROM sample", () => {
   });
 
   for (const source of ["panel", "share link", "no component"]) {
-    test(`reads back the byte or reports NACK with ${source}`, async ({ page }) => {
+    test(`reads the count or reports that no EEPROM answers with ${source}`, async ({ page }) => {
       const panel = page.getByRole("group", { name: panelName });
       if (source === "share link") {
         await page.goto(`/#v=3&board=nucleo-f411re&sample=nucleo-eeprom&component=${encodeURIComponent(eeprom)}`);
@@ -187,7 +187,7 @@ test.describe("F411RE EEPROM sample", () => {
       await expect(page.getByRole("status", { name: "Emulator state" })).toHaveText("Ready");
       await page.getByRole("button", { name: "Run", exact: true }).click();
       await expect(uartText(page))
-        .toHaveValue(source === "no component" ? "!\n" : "*\n", { timeout: 15000 });
+        .toHaveValue(source === "no component" ? /^No EEPROM answers/ : /^Count read from the EEPROM: 0\n/, { timeout: 15000 });
       if (source !== "no component") {
         await connections(page);
         await expect(panel.locator(".component-entry")).toHaveAttribute("data-spec", eeprom);
