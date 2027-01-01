@@ -123,10 +123,7 @@ fn exhaustive_profile_admission_oracle() {
                 DecodedInsn::Undefined { halfword: hw1 } // VLSTM/VLLDM
             }
             Some(second) if hw1 & 0xec00 == 0xec00 && matches!((second >> 8) & 15, 10 | 11) => {
-                DecodedInsn::CoprocStub {
-                    rt: None,
-                    rt2: None,
-                }
+                DecodedInsn::CoprocStub { transfer: None }
             }
             Some(second) if v7em_only(hw1, second) => DecodedInsn::Undefined { halfword: hw1 },
             _ => m4f,

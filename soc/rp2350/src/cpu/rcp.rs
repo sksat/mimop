@@ -85,7 +85,6 @@
 //! * A salt write executed on core 1 is treated as an RCP fault
 //!   ([`RcpFaultKind::SaltWriteFromCore1`]) — the datasheet only says core
 //!   0's port writes the salts; HIL-unverified.
-//! * `LDC`/`STC p7` are still decoded as the ungated `CoprocStub`.
 
 use super::coproc::{CoprocRequest, CoprocResponse};
 

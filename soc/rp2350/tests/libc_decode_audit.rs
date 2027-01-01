@@ -8,7 +8,7 @@
 //!   typical gcc-compiled C must not hit an unimplemented integer encoding;
 //! * any **coprocessor/FP** word that decodes as `Undefined`, except the
 //!   documented [`is_d16_to_d31`] unwinder words;
-//! * any word that decodes as the silent no-op `CoprocStub`, except the
+//! * any word that decodes as the `CoprocStub`, except the
 //!   documented [`is_iwmmxt_unwinder`] words;
 //! * any disagreement between objdump's DSP-extension mnemonics
 //!   ([`DSP_MNEMONICS`]) and the decoder's `Dsp` variant (both
@@ -58,9 +58,7 @@ fn is_d16_to_d31(hw1: u16, hw2: u16) -> bool {
 /// iWMMXt LDC/STC{L,2} on coprocessor 1 (`wldrd`/`wstrd`/`wldrw`/`wstrw`,
 /// base r0) in libgcc's `__gnu_Unwind_{Save,Restore}_WMMX{C,D}`. The
 /// unwinder only reaches them for iWMMXt frames, which cannot exist on a
-/// Cortex-M33, and RP2350 has no CP1. LDC/STC on non-FP coprocessors are
-/// the residual stub's documented territory (a real M33 would raise
-/// UNDEFINSTR / NOCP; KNOWN LIMITATION).
+/// Cortex-M33. The M33 faults on these transfers before writeback.
 ///
 /// Exactly the unwinder's shapes: `ldcl/stcl p1, cr<n>, [r0], #8`
 /// (`wldrd`/`wstrd wR0-wR15`, ECF0/ECE0 n102) and `ldc2/stc2 p1, cr<n>,
@@ -354,7 +352,7 @@ fn libc_and_libgcc_words_all_decode() {
     }
     assert!(
         failures.is_empty(),
-        "words decoding as Undefined / silent CoprocStub, or DSP mismatches:\n{}",
+        "words decoding as Undefined / CoprocStub, or DSP mismatches:\n{}",
         failures
             .iter()
             .map(|(k, (n, w))| format!("  {k} x{n} (e.g. {w})"))

@@ -440,6 +440,23 @@ mod tests {
         (state, CpacrBus { ram, cpacr })
     }
 
+    // RP2350 §3.7.4.8.1 rejects memory transfers even on enabled ports.
+    #[test]
+    fn coprocessor_load_store_faults_before_writeback() {
+        for cp in [0, 4, 5, 7] {
+            for halfword in [0xed81, 0xed11, 0xfd81, 0xfd11] {
+                for (access, fault) in [
+                    (0, CpuError::NoCoprocessor),
+                    (3, CpuError::UndefinedInstruction { halfword }),
+                ] {
+                    let (mut state, mut bus) = setup(halfword, cp << 8 | 4, access << (2 * cp));
+                    assert_eq!(execute_one(&mut state, &mut bus, &()).unwrap_err(), fault);
+                    assert_eq!(state.pc(), BUS_BASE);
+                }
+            }
+        }
+    }
+
     // Encodings below come from `arm-none-eabi-as -mcpu=cortex-m33 -mthumb`.
     const MCR_P4_R3: (u16, u16) = (0xEE01, 0x3410); // mcr p4, #0, r3, c1, c0, #0
     const MRC_P4_R3: (u16, u16) = (0xEE10, 0x3410); // mrc p4, #0, r3, c0, c0, #0 (DCP RXVD)

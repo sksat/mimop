@@ -2986,17 +2986,19 @@ fn execute_cold_body<Ctx, B: BusAccessor<Ctx>, P: V7mProfile>(
         | DecodedInsn::VmaxnmF32 { .. }
         | DecodedInsn::VminnmF32 { .. } => super::fp::execute(state, bus, ctx, insn),
 
-        DecodedInsn::CoprocStub { rt, rt2 } => {
+        DecodedInsn::CoprocStub { transfer } => {
             if P::ARCH.is_v7() {
                 return Err(CpuError::NoCoprocessor);
             }
-            // RP2350 coprocessor stub: silent no-op. Any ARM destination
-            // register listed by the decoder gets zero. We refuse to
-            // touch r15 (PC) so a stray decode never branches the CPU.
-            for reg in [rt, rt2].into_iter().flatten() {
-                if reg < 15 {
-                    state.write_reg(reg, 0);
+            if let Some((halfword, cp)) = transfer {
+                if !coproc_access::cp_enabled(
+                    coproc_access::read_cpacr(bus, ctx),
+                    cp,
+                    coproc_access::is_privileged(state),
+                ) {
+                    return Err(CpuError::NoCoprocessor);
                 }
+                return Err(CpuError::UndefinedInstruction { halfword });
             }
             Ok(true)
         }
