@@ -122,6 +122,7 @@ All crates in the workspace share one version and are released together.
   G071 honors the IWDG Stop and Standby option bits.
   F103, F411, F446, G071 and L476 drive observed SPI master pins and sample external slave clocks and NSS.
   Wired Motorola transfers on those parts preserve the bit position on restore.
+  Slave selection without a clock leaves the transmit buffer intact.
   SPI probes and GPIO inputs can join a transfer mid-word. Board GPIO snapshots expose peripheral output enables.
   F103 models narrow APB writes to GPIO and AFIO.
   F411 and F446 distinguish APB writes from byte and halfword writes to GPIO.
@@ -131,6 +132,7 @@ All crates in the workspace share one version and are released together.
   F446 recovers SPDIFRX signals from GPIO with parity checks, channel status, DMA and interrupts.
   Both F446 SAI instances support timed slots, DMA2 and interrupts. SAI1 can use I2S_CKIN.
   F411, F446 and G071 accept I2S audio components through alternate-function pins.
+  G071 and L476 use a single receive buffer for receive-only SPI with CRC.
   G071 preserves the transfer width for SPI data packing and CRC input.
   G071 adds SPI1 I2S slave transfers and master clocks from SYSCLK, PLLP, HSI16 or I2S_CKIN.
   G071 and L476 report a split SPI CRC16 mismatch after the second byte and release NSS after the last word in pulse mode.
@@ -140,6 +142,7 @@ All crates in the workspace share one version and are released together.
 - STM32H743 and H753: the software lock of the DWT (`DWT_LAR`, `DWT_LSR`).
   MB1364 boards can exchange SPI and I2S through their configured pads on a shared tick grid.
   SPI probes preserve attached frame devices and the phase of an active transfer.
+  SPI and I2S fit five 24-bit samples in a 16-byte FIFO. SPI DMA accepts short final packets.
   SPI masters can extend transfers through TSER and signal each reload with TSERF.
   SPI slaves follow external SCK with the kernel clock stopped. Half-duplex pairs share one data wire.
   Suspending before the CRC preserves the checksum and transfer count.

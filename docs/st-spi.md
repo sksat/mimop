@@ -20,13 +20,18 @@ Ordinary SPI components keep the frame deadline.
 All listed audio implementations are partial. The manuals restrict CRC on
 G071 and L476 to 8 or 16 data bits (RM0444 §35.5.14 and RM0351 §42.4.14).
 With eight-bit data, CRC16 comparison and IRQ wait for the second byte.
+In receive-only CRC mode the first unread frame occupies the sole buffer.
+The next frame raises OVR regardless of FRXTH (RM0444 §35.5.9 and
+RM0351 §42.4.9).
 RM0433 §51.3 Table 430 limits PDM to SAI1 and SAI4, with D1–D3 and CK1–CK2.
 The generic four-pair field in §51.6.18 exceeds the available pins.
 
 ## Wire behavior and remaining limits
 
 - SPI slave selection follows external pad changes. Deselecting discards a
-  partial word. The model does not cover all changes to direction or CRC
+  partial word. On v1/v2, an unclocked Motorola NSS pulse preserves the
+  queued word. Firmware can load DR after selection up to the first SCK
+  edge (RM0383 §20.3 and RM0444 §35.5.8). The model does not cover all changes to direction or CRC
   during a transfer or all pad release delays. On all generations,
   `bus.observe_spi_transfer(id)` requests the next edge of an active master
   transfer without driving MISO. An attached frame device still exchanges
@@ -41,6 +46,13 @@ The generic four-pair field in §51.6.18 exceeds the available pins.
   period plus five peripheral cycles after the last sample. This is the
   integer between the strict bounds in RM0383 Fig. 196, RM0390 §26,
   RM0444 §35.5.13 and RM0351 §42.4.13.
+- H7 stores 17–24 bit frames in three FIFO bytes per 32-bit access.
+  A single residual frame of this size sets neither RXWNE nor RXPLVL.
+  SPI and I2S require two packets to fit. The last short SPI packet can
+  trigger TXP, DMA and IRQ as soon as the remaining data fits. With SPE
+  clear, TXDR writes are discarded and transmit DMA waits (RM0433
+  §§50.4.11, 50.4.14 and 50.11.6). SPI4–6 mask reserved high bits of
+  DSIZE, CRCSIZE, CRCPOLY and UDRDR.
 - H7 slaves shift on external SCK even with the kernel stopped (RM0433
   §50.6). Paired half-duplex controllers use only master MOSI and slave
   MISO, switching direction with SPE cleared (Fig. 613). The model checks
@@ -145,7 +157,7 @@ can use the public GPIO output levels and enables to supply their own wires.
   H743. H7 also checks fractional kernel timing, batched edges, another
   sync pulse, snapshot replay and external clock stalls. SPI1–3 resume
   after seven PC9 pulses and finish on pulse sixteen at MBR=0. H743 and
-  MB1364 use snapshot schema 33 for the hold deadline and divider state.
+  MB1364 use snapshot schema 34 for the compact FIFO encoding.
 - External clock contracts cover all four I2S parts and all three SAI
   families. H743 replay restores SPI1 and SAI1 mid-transfer with different
   dividers on PC9 and compares step and batch state. Both PDM instances
