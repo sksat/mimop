@@ -563,6 +563,34 @@ fn failing_scenario_continuation_returns_labelled_error() {
     );
 }
 #[test]
+fn edges_inside_a_step_leave_the_upper_bank_unchanged() {
+    let mut board = Fake {
+        upper_pads: 1 << 6,
+        step_edges: vec![(1, 1 << 25, 0)],
+        ..Default::default()
+    };
+    let outcome = run(
+        &mut board,
+        RunConfig {
+            seed: 0,
+            limit_ticks: Some(2),
+        },
+        |s| async move {
+            s.sleep(ticks(10)).await?;
+            Ok(())
+        },
+    );
+    let edges: Vec<_> = outcome
+        .failure
+        .unwrap()
+        .recent_gpio
+        .iter()
+        .map(|e| (e.tick, e.pin, e.level))
+        .collect();
+    assert_eq!(edges, [(1, 25, true), (2, 25, false)]);
+}
+
+#[test]
 fn run_limit_lists_pending_wait() {
     let mut board = Fake::default();
     let outcome = run(

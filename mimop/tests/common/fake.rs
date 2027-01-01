@@ -14,6 +14,8 @@ pub struct Fake {
     pub tick: u64,
     pub double_clock: bool,
     pub pads: u64,
+    pub upper_pads: u64,
+    pub step_edges: Vec<(u64, u64, u64)>,
     pub drive: GpioDrive,
     pub tx: Vec<u8>,
     pub chunks: Vec<Vec<u8>>,
@@ -121,6 +123,12 @@ impl BoardSignals for Fake {
 
     fn gpio_pad_levels(&self) -> Option<u64> {
         Some(self.pads)
+    }
+    fn gpio_upper_levels(&self) -> u64 {
+        self.upper_pads
+    }
+    fn gpio_step_edges(&self) -> &[(u64, u64, u64)] {
+        &self.step_edges
     }
 }
 

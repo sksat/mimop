@@ -412,9 +412,11 @@ impl<'a> ScenarioRun<'a> {
     fn observe(&mut self, tick: u64, pads: u128, total: usize, edges: &[(u64, u64, u64)]) {
         self.events.clear();
         self.observed_tx_total = total;
+        // Edges inside a step cover the first bank only.
+        let upper = self.pads >> 64 << 64;
         for (tick, pads) in edges
             .iter()
-            .map(|&(t, p, _)| (t, u128::from(p)))
+            .map(|&(t, p, _)| (t, upper | u128::from(p)))
             .chain(std::iter::once((tick, pads)))
         {
             let changed = pads ^ self.pads;
