@@ -81,7 +81,7 @@ fn option_reload_protects_only_selected_pages() {
     assert_ne!(s.cpu_read32(f + 16).unwrap() & 65536, 0);
 }
 
-// RM0444 §3.3.5 and RM0351 §3.3, fast programming sequence and MISSERR.
+// RM0444 §3.3.8 and RM0351 §3.3.7, fast programming sequence and MISSERR.
 #[test]
 fn row_requires_erase_and_64_ordered_stores() {
     let mut b = Bus::new(None);
@@ -102,6 +102,11 @@ fn row_requires_erase_and_64_ordered_stores() {
         b.write32(&(), a + i * 4, i).unwrap();
     }
     assert_ne!(b.read32(&(), f + 16).unwrap() & 65536, 0);
+    // DS12232 §5.3.10 and DS10198 §6.3.10, typical fast row time.
+    b.set_tick(Tick(500000 + 27200 - 1));
+    assert_ne!(b.read32(&(), f + 16).unwrap() & 65536, 0);
+    b.set_tick(Tick(500000 + 27200));
+    assert_eq!(b.read32(&(), f + 16).unwrap() & 65536, 0);
     b.set_tick(Tick(540000));
     assert_eq!(b.read32(&(), a + 252), Ok(63));
     b.write32(&(), a + 256, 0).unwrap();
@@ -131,4 +136,30 @@ fn ecc_address_clear_and_nmi() {
     assert_eq!(s.cpu_read32(f).unwrap(), 0x80000008);
     s.run_until(Tick(4));
     assert_eq!(s.cpu().pc, 0x08000010);
+}
+
+// RM0444 §3.5.2. The same address is executable and blocked for data loads.
+#[test]
+fn code_only_region() {
+    use mimop_stm32g071::system::Stm32g071System as System;
+    let mut s = System::new(None);
+    s.bus_mut()
+        .load_flash(0, &[0, 16, 0, 32, 9, 0, 0, 8, 7, 32, 254, 231]);
+    s.reset().unwrap();
+    let f = 0x40022000;
+    for k in [0x45670123, 0xcdef89ab] {
+        s.cpu_write32(f + 8, k).unwrap();
+    }
+    for k in [0x08192a3b, 0x4c5d6e7f] {
+        s.cpu_write32(f + 12, k).unwrap();
+    }
+    s.cpu_write32(f + 36, 0).unwrap();
+    s.cpu_write32(f + 40, 1).unwrap();
+    s.cpu_write32(f + 20, 1 << 17).unwrap();
+    s.run_until(Tick(400000));
+    s.cpu_write32(f + 20, 1 << 27).unwrap();
+    s.run_until(Tick(400010));
+    assert_eq!(s.cpu().r[0], 7);
+    assert_eq!(s.cpu_read32(8), Ok(0));
+    assert_ne!(s.cpu_read32(f + 16).unwrap() & (1 << 14), 0);
 }

@@ -192,6 +192,7 @@ struct CpuBus<'a> {
     ipsr: u8,
     mpu_error: Option<&'static str>,
     unsupported_scs: Option<&'static str>,
+    fetching: bool,
     touched_mmio: bool,
     code_write: bool,
 }
@@ -225,6 +226,13 @@ impl CpuBus<'_> {
             });
         }
         if let Some(value) = self.bus.read_memory_fast(a, size) {
+            if !self.fetching
+                && (a & !0x08000000) < crate::memory_map::FLASH_SIZE as u32
+                && self.bus.programmer.data_blocked((a & !0x08000000) as usize)
+            {
+                self.touched_mmio = true;
+                return Ok(0);
+            }
             return Ok(value);
         }
         self.touched_mmio |= a >= 0x4000_0000;
@@ -422,7 +430,9 @@ fn checked_step(
 ) -> Result<(), CpuError> {
     let negative = bus.scs.negative_priority();
     let mut bus = ProtectedBus::new(bus, cpu, negative);
+    bus.inner_mut().fetching = true;
     let (insn, width, _) = bus.fetch_batch(cache, cpu.pc, &())?;
+    bus.inner_mut().fetching = false;
     execute_checked(cpu, &mut bus, &(), insn, width)
 }
 
@@ -459,7 +469,10 @@ fn fill_decode_entry(
     cpu: &CpuState<CortexM0Plus>,
     bus: &mut CpuBus<'_>,
 ) -> Result<(), v6m::execute::CpuError> {
-    let (insn, width) = v6m::execute::fetch_decode(cpu, bus, &())?;
+    bus.fetching = true;
+    let result = v6m::execute::fetch_decode(cpu, bus, &());
+    bus.fetching = false;
+    let (insn, width) = result?;
     slot.fill(insn, width);
     Ok(())
 }
@@ -794,6 +807,7 @@ impl Stm32g071System {
             ipsr: self.cpu.ipsr,
             mpu_error: None,
             unsupported_scs: None,
+            fetching: false,
             touched_mmio: false,
             code_write: false,
         };
@@ -814,6 +828,7 @@ impl Stm32g071System {
             ipsr: self.cpu.ipsr,
             mpu_error: None,
             unsupported_scs: None,
+            fetching: false,
             touched_mmio: false,
             code_write: false,
         };
@@ -1346,6 +1361,7 @@ impl Stm32g071System {
             ipsr: self.cpu.ipsr,
             mpu_error: None,
             unsupported_scs: None,
+            fetching: false,
             touched_mmio: false,
             code_write: false,
         };
@@ -1391,6 +1407,7 @@ impl Stm32g071System {
             ipsr: self.cpu.ipsr,
             mpu_error: None,
             unsupported_scs: None,
+            fetching: false,
             touched_mmio: false,
             code_write: false,
         };
@@ -1409,6 +1426,7 @@ impl Stm32g071System {
                     let negative = bus.inner_mut().scs.negative_priority();
                     bus.assert_context(&self.cpu, negative);
                 }
+                bus.inner_mut().fetching = true;
                 let (insn, width, full) = match bus.fetch_batch(&mut self.cache, pc, &()) {
                     Ok(decoded) => decoded,
                     Err(e) => {
@@ -1416,6 +1434,7 @@ impl Stm32g071System {
                         break;
                     }
                 };
+                bus.inner_mut().fetching = false;
                 // Not execute_checked: sharing its body with checked_step makes the
                 // interpreter a call per instruction (DESIGN.md §10.15).
                 let rollback = v6m::protection::TransferRollback::new(&self.cpu, insn);

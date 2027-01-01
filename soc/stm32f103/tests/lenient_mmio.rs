@@ -18,7 +18,7 @@ fn only_device_slaves_get_plain_registers() {
     bus.write8(&(), address + 1, 1).unwrap();
     assert_eq!(bus.read32(&(), address).unwrap(), 256);
     assert_eq!(bus.read32(&(), 0x40002c00).unwrap(), 0);
-    assert_eq!(bus.read32(&(),0x1ffff800),Ok(0x00ff5aa5));
+    assert_eq!(bus.read32(&(), 0x1ffff800), Ok(0x00ff5aa5));
     for address in [0x40000c00, 0x1ffff000, 0x08010000] {
         assert_eq!(
             bus.read32(&(), address),

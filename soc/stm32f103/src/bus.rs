@@ -1093,10 +1093,15 @@ impl Stm32f103Bus {
         self.wwdg.write(off, v, lanes);
         self.watchdog_idle = false;
     }
+    pub(crate) fn debug_memory(&self, addr: u32, n: usize) -> bool {
+        (0..n).all(|j| {
+            addr.checked_add(j as u32).is_some_and(|a| {
+                let i = (a & !0x08000000) as usize;
+                i >= self.flash.len() || !self.flash_if.protected()
+            })
+        })
+    }
     pub(crate) fn debug_visible(&self) -> bool {
-        if self.flash_if.protected() {
-            return false;
-        }
         !self.stopped
             || (self.dbg.read(crate::dbgmcu::reg::CR) & (if self.standby() { 4 } else { 2 }) != 0)
     }

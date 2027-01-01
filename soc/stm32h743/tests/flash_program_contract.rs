@@ -957,3 +957,18 @@ fn crc_rounds_to_a_burst_and_both_windows_share_the_result() {
     w(&mut b, CR, 0);
     assert_eq!(r(&mut b, F + 92), 0);
 }
+
+// RM0433 §4.5, level 2 freezes user options except SWAP_BANK_OPT.
+#[test]
+fn level_two_keeps_only_bank_swap_writable() {
+    let mut b = bus();
+    options(&mut b);
+    w(&mut b, F + 32, 0x6ccd0);
+    w(&mut b, OPT, 2);
+    b.sync(Tick(6400000));
+    options(&mut b);
+    w(&mut b, F + 32, 0x8006aad0);
+    w(&mut b, OPT, 2);
+    b.sync(Tick(12800000));
+    assert_eq!(r(&mut b, F + 28), 0x8006ccd0);
+}

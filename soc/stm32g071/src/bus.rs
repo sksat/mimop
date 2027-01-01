@@ -746,8 +746,17 @@ impl Stm32g071Bus {
     pub(crate) fn low_power_reset(&self) -> bool {
         self.programmer.low_power_reset(self.pwr[0] & 7)
     }
+    pub(crate) fn debug_memory(&self, addr: u32, n: usize) -> bool {
+        (0..n).all(|j| {
+            addr.checked_add(j as u32).is_some_and(|a| {
+                let i = (a & !0x08000000) as usize;
+                i >= self.flash.len()
+                    || self.programmer.options() & 255 == 0xaa && !self.programmer.code_only(i)
+            })
+        })
+    }
     pub(crate) fn debug_visible(&self) -> bool {
-        if self.programmer.options() & 255 != 0xaa {
+        if self.programmer.options() & 255 == 0xcc {
             return false;
         }
         !self.stopped

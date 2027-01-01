@@ -1,8 +1,18 @@
 use super::*;
 use crate::flash_interface::{Error, Write};
 impl Stm32h743Bus {
+    pub(crate) fn debug_memory(&self, addr: u32, n: usize) -> bool {
+        (0..n).all(|j| {
+            addr.checked_add(j as u32).is_some_and(|a| {
+                crate::memory_map::window(a, 1).is_none_or(|(window, i)| {
+                    window != 0
+                        || self.flash_if.options() & 0xff00 == 0xaa00 && !self.flash_if.code_only(i)
+                })
+            })
+        })
+    }
     pub(crate) fn debug_visible(&self) -> bool {
-        self.flash_if.options() & 0xff00 == 0xaa00
+        self.flash_if.options() & 0xff00 != 0xcc00
     }
     pub(crate) fn flash_fetch_ready(&self, a: u32) -> bool {
         m::window(a, 4).is_some_and(|(i, index)| i == 0 && self.flash_if.readable(index, 4))

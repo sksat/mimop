@@ -1,5 +1,5 @@
 use super::*;
-mimop_cortex_m::impl_cortex_m_debug!([] Stm32g071System, v6m, mimop::debug::arm_reg::CONTROL + 1, debug_visible);
+mimop_cortex_m::impl_cortex_m_debug!([] Stm32g071System, v6m, mimop::debug::arm_reg::CONTROL + 1, debug_visible; debug_memory);
 impl Stm32g071System {
     fn debug_boundary(&mut self) -> impl FnOnce(&mut Self) -> bool + use<> {
         let reset = self.service_boundary();

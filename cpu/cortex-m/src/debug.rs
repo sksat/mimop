@@ -2,7 +2,7 @@
 /// Keep breakpoint checks outside the normal execution loop.
 #[macro_export]
 macro_rules! impl_cortex_m_debug {
-    ([$($bounds:tt)*] $system:ty, $arch:ident, $count:expr $(, $visible:ident)?) => {
+    ([$($bounds:tt)*] $system:ty, $arch:ident, $count:expr $(, $visible:ident)? $(; $memory:ident)?) => {
         use mimop::debug::{BreakpointId, CoreId, DebugTarget, RegisterId, StopReason};
         impl $($bounds)* $system {
             pub(super) fn write_bus(
@@ -150,6 +150,7 @@ macro_rules! impl_cortex_m_debug {
 
             fn read_memory(&self, addr: u32, buf: &mut [u8]) -> usize {
                 $(if !self.bus.$visible() { return 0; })?
+                $(if !self.bus.$memory(addr, buf.len()) { return 0; })?
                 for (i, b) in buf.iter_mut().enumerate() {
                     let Some(v) = addr.checked_add(i as u32).and_then(|a| self.peek(a, 1)) else {
                         return i;
@@ -160,6 +161,7 @@ macro_rules! impl_cortex_m_debug {
             }
             fn read_memory_mut(&mut self, addr: u32, buf: &mut [u8]) -> usize {
                 $(if !self.bus.$visible() { return 0; })?
+                $(if !self.bus.$memory(addr, buf.len()) { return 0; })?
                 if let Some(ok) = $crate::bmp::Machine::narrow_read(self, addr, buf) {
                     return if ok { buf.len() } else { 0 };
                 }
@@ -186,6 +188,7 @@ macro_rules! impl_cortex_m_debug {
             }
             fn write_memory(&mut self, addr: u32, data: &[u8]) -> usize {
                 $(if !self.bus.$visible() { return 0; })?
+                $(if !self.bus.$memory(addr, data.len()) { return 0; })?
                 if let Some(ok) = $crate::bmp::Machine::narrow_write(self, addr, data) {
                     return if ok { data.len() } else { 0 };
                 }

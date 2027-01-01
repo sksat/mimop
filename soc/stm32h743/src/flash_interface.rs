@@ -303,9 +303,6 @@ impl Controller {
             b.lock();
             return Err(e);
         }
-        if off == OPTKEYR && self.current[0] & 0xff00 == 0xcc00 {
-            return Ok(());
-        }
         self.opt
             .write(off == OPTKEYR, v, lanes, [0x08192a3b, 0x4c5d6e7f])?;
         match off {
@@ -351,6 +348,10 @@ impl Controller {
                     ));
                 }
             }
+            OPTSR_PRG if self.current[0] & 0xff00 == 0xcc00 => {
+                self.opts[0] = merge(self.opts[0], v, lanes, SWAP_BANK)
+            }
+            _ if self.current[0] & 0xff00 == 0xcc00 => {}
             OPTSR_PRG => self.opts[0] = merge(self.opts[0], v, lanes, 0x203effdc | SWAP_BANK),
             PRAR_PRG | SCAR_PRG => {
                 let p = &mut self.protection[i][usize::from(off == SCAR_PRG)];
@@ -485,6 +486,12 @@ impl FlashInterface {
     }
     pub(crate) fn check(&self, vos: usize, hclk: u32) -> Result<(), &'static str> {
         self.state.check(vos, hclk)
+    }
+    pub(crate) fn code_only(&self, i: usize) -> bool {
+        self.state.banks[i / SIZE ^ self.state.swap]
+            .areas
+            .iter()
+            .any(|&a| area(a, i % SIZE, 1))
     }
     pub(crate) fn swapped(&self) -> bool {
         self.state.swap != 0
