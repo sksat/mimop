@@ -186,3 +186,21 @@ fn a_slow_clk_sys_trips_resus() {
     assert!(s.save_state().unwrap() == slow.save_state().unwrap());
     assert_eq!(peek(&mut s, CLOCKS + 0x7c), 1);
 }
+
+// §2.15.6.2: the frequency counter sees no edges from a stopped oscillator.
+#[test]
+fn a_restored_chip_knows_that_the_ring_oscillator_is_off() {
+    for (rosc, khz) in [(0xfab, 6_000), (0xd1e, 0)] {
+        // The core selects the oscillator as the input of the counter.
+        let mut s = breaking(CLOCKS + 0x94, 3);
+        poke(&mut s, CLOCKS + 0x30, 2);
+        poke(&mut s, CLOCKS + 0x80, 12_000);
+        poke(&mut s, ROSC, rosc << 12);
+        let mut restored = System::new();
+        restored.restore_state(&s.save_state().unwrap()).unwrap();
+        for mut s in [restored, s] {
+            s.run_until(Tick(s.current_tick.0 + 1_000_000));
+            assert_eq!(peek(&mut s, CLOCKS + 0x9c) >> 5, khz);
+        }
+    }
+}

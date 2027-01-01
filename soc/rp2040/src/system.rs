@@ -203,6 +203,7 @@ impl mimop::state::RestoreState for Peripherals {
     }
     fn rebuild_caches(&mut self) {
         self.refresh_bus();
+        self.sample_rosc();
         let Self {
             qspi,
             busctrl: _,
@@ -310,14 +311,18 @@ impl Peripherals {
             .set_stopped(self.clocks.off & gate::WATCHDOG != 0, now);
     }
 
+    fn sample_rosc(&mut self) {
+        const ROSC: u32 = 0x4006_0000;
+        let rosc = self.stubs.iter().find(|s| s.contains(ROSC));
+        self.clocks.rosc_off = rosc.is_some_and(|s| s.read(ROSC) >> 12 & 0xfff == 0xd1e);
+    }
+
     /// A source of `clk_sys` or `clk_ref` changed. Without a source the chip stops
     /// until RESUS, the source or a reset brings the clock back (§2.15.5).
     #[cold]
     pub(crate) fn refresh_sys_clock(&mut self, now: u64) {
         use mimop_rp_common::Dormant;
-        const ROSC: u32 = 0x4006_0000;
-        let rosc = self.stubs.iter().find(|s| s.contains(ROSC));
-        self.clocks.rosc_off = rosc.is_some_and(|s| s.read(ROSC) >> 12 & 0xfff == 0xd1e);
+        self.sample_rosc();
         let hz = |id| {
             self.clocks
                 .source_hz(id, &self.pll_sys, &self.pll_usb, &self.xosc, now)
