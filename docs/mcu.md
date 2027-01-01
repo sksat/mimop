@@ -622,8 +622,9 @@ divide the timer or CPU clock by 1, 2 or 4. There is no DLL. The manual leaves t
 rollover events feed repetition, interrupt and DMA requests, the local, master and adjacent
 timer set/reset selectors (RM0433 table 310) and ADC1R–4R. Capture accepts software, timer
 compare and output events. PC6–8, PA8–12 and PG6–7 carry outputs A–E with polarity
-and complementary dead time. Synchronization and update events cannot drive the
-crossbar. Burst DMA walks the selected register bits in order and saves the cursor
+and complementary dead time. Updates can drive the crossbar and capture CNT.
+Synchronization inputs remain unsupported. CMP1CxR aliases CMP1 and REP
+in one access (§37.5.20). Burst DMA walks the selected register bits in order and saves the cursor
 between writes (RM0433 §37.3.21, figure 334). FLT1–5 sample PA15, PC11, PD4,
 PB3 and PG10 on AF2. A qualified fault can disable selected outputs until software
 rearms them. The model aligns samples to the clock grid and omits sub-clock
@@ -654,7 +655,21 @@ external set/reset, internal event sources, external counter resets and
 delayed protection (RM0433 §§37.3.7–8, 37.3.13–15, 37.5.27–38 and
 37.5.51–53). The register audit is incomplete.
 
+| HRTIM registers in RM0433 | Remaining restrictions |
+|---|---|
+| MCR, TIMxCR (§§37.5.1, 37.5.12) | Writes outside `0x263f001f` and `0x0606001f` respectively report unsupported control modes. Live prescaler changes are rejected. |
+| SETx1R through RSTx2R (§§37.5.27–30) | Bit 1 (synchronization) and level-sensitive external output requests are unsupported. |
+| EEFxR1/2, RSTxR (§§37.5.31–33) | Filters must be set before enabling the unit. Programmable counter reset sources are unsupported. |
+| CHPxR, OUTxR (§§37.5.34, 37.5.37) | Only zero carrier duty is supported. Delayed idle entry, push-pull and delayed protection remain incomplete. |
+| CR1, CR2 (§§37.5.39–40) | Software resets and updates are implemented. Update inhibition and ADC trigger register preloading are missing. |
+| BMCR, BMTRGR (§§37.5.47–48) | BMCLK 6–8 and OCHPEV are unsupported. Burst output idle mode with complementary dead time is rejected. |
+| EECR1–3 (§§37.5.51–53) | GPIO is routed. Timer outputs, analog watchdogs and OPAMP1 are unsupported. Sources with no producer remain inactive. |
+
 #### Timer gaps by instance
+
+LPTIM external clock filtering is incomplete. With CKSEL set, the model
+rejects nonzero CKFLT or TRGFLT (RM0444 §26.7.4, RM0351 §34.7.4 and
+RM0433 §43.7.4). TIM DCR bursts that extend beyond BDTR are unsupported.
 
 Break pin selection and polarity use AF1/2 or OR2/3 where implemented.
 BRK2 has a separate flag and shares the break interrupt. SYSCFG locks route
