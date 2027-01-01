@@ -1014,10 +1014,10 @@ CPU cycle when the divider changes.
 | Sleep, Stop and Standby | 🟡 | Wake latency, software flash sleep and AWU counter phase across restarts |
 | Flash writing | 🟡 | Read protection transitions, reset pin remapping, MER and BER32 timing |
 | USBFS device, CDC ACM | 🟡 | Double buffering, automatic host resume, host mode |
-| Programmable protocol I/O (PIOC) | ❌ | |
+| Programmable protocol I/O (PIOC) | ❌ | RM §22 omits RISC8B opcodes, SFR layout, stack and pin-control semantics |
 | Touch key detection (TKEY) | 🟡 | Charge offset clock and capacitance-to-voltage response |
 | Operational amplifiers and comparators | ❌ | |
-| USB PD | ❌ | |
+| USB PD | 🟡 | BMC frames, DMA, interrupts, reset signalling and wake-up |
 
 TIM1 and TIM2 support down-counting, centre-aligned counting and repetition. All
 three timers support one-pulse mode. TIM3 follows RM §13.4.1, which reserves DIR and
@@ -1074,6 +1074,12 @@ and TKCG use ADC clocks. CHGOFFSET uses system clocks per §11.3.3, although
 DMA1 supports memory copies from flash or SRAM to SRAM. Source and destination
 widths are independent (8, 16 or 32 bits). Higher priority wins, then the lower
 channel number.
+
+USB PD CC1 and CC2 use the six thresholds in RM §§21.2.15–16. Supply the
+resolved voltage with `set_cc_mv` and read the selected pull-up and drive
+mode with `cc_pullup_ua` and `cc_low_voltage_drive`. The comparator input
+reads its reset value when disabled. The RM does not specify its value at
+exactly the threshold. The model treats equality as high.
 
 USBFS EP4 shares EP0 DMA storage. `System::usb_isochronous` accepts individual
 full-speed IN and OUT transactions of up to 64 bytes. The caller supplies the

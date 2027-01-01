@@ -43,11 +43,16 @@ impl Fabric {
     pub(super) fn rcc(&mut self, a: u32, w: Option<u32>) -> Result<u32, String> {
         let v = w.unwrap_or(0);
         let reg = match a {
-            40 if v & !usbfs::GATE == 0 => {
+            40 if v & !(usbfs::GATE | pd::GATE) == 0 => {
                 if w.is_some() {
-                    self.usb_reset = v != 0
+                    self.usb_reset = v & usbfs::GATE != 0;
+                    self.pd.reset = v & pd::GATE != 0;
+                    if self.pd.reset {
+                        self.pd.ports = [0; 2];
+                    }
                 }
-                return Ok(u32::from(self.usb_reset) * usbfs::GATE);
+                return Ok((u32::from(self.usb_reset) * usbfs::GATE)
+                    | (u32::from(self.pd.reset) * pd::GATE));
             }
             36 => return self.watch.flags(w),
             CTLR if w.is_none() || v == CTLR_RESET => return Ok(CTLR_RESET),

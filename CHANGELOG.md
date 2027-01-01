@@ -17,7 +17,7 @@ All crates in the workspace share one version and are released together.
   with dead time and break), ADC scans with hardware triggers, touch-key sampling and the analog watchdog, DMA
   memory copies and timer bursts, SPI and I2C slaves, synchronous, half-duplex, smart-card
   and RTS/CTS serial modes, flash sector, first 32 KiB and mass erase, option bytes and write protection, PVD, Stop and
-  Standby, and isochronous USB transfers. GDB data watchpoints include XW and atomic accesses. USART1–4 use the SIR transceiver pin
+  Standby, USB PD CC comparators and isochronous USB transfers. GDB data watchpoints include XW and atomic accesses. USART1–4 use the SIR transceiver pin
   polarities, time low-power pulses from PSC and generate LIN sync breaks. Half-duplex receivers sample the shared pad
   and report noise when the three samples disagree.
   It runs about three times faster while firmware polls registers or memory, which lets

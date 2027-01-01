@@ -2149,3 +2149,28 @@ fn touch_charge_and_conversion() {
     assert_eq!(s.bus.access(0x4001244c, 4, None).unwrap(), 2048);
     assert_eq!(s.bus.access(0x40012400, 4, None).unwrap() & 2, 0);
 }
+
+// RM §§21.2.15–16 and §3.4. CC comparators are independent and AHB reset preserves inputs.
+#[test]
+fn pd_cc_levels() {
+    let mut s = System::default();
+    let base = 0x4002700c;
+    assert_eq!(s.bus.access(base, 4, None).unwrap(), 0x30003);
+    for (i, mv) in [220, 430, 550, 660, 960, 1230].into_iter().enumerate() {
+        let value = (i as u32 + 2) << 5;
+        s.bus
+            .access(base, 4, Some((value * 0x10001) | 0xc))
+            .unwrap();
+        s.set_cc_mv(1, mv - 1).unwrap();
+        s.set_cc_mv(2, mv + 1).unwrap();
+        assert_eq!(s.bus.access(base, 2, None).unwrap() & 1, 0);
+        assert_eq!(s.bus.access(base + 2, 2, None).unwrap() & 1, 1);
+        assert_eq!(s.cc_pullup_ua(1), Some(80));
+        assert_eq!(s.cc_pullup_ua(2), Some(0));
+    }
+    s.bus.access(0x40021028, 4, Some(1 << 17)).unwrap();
+    s.bus.access(0x40021028, 4, Some(0)).unwrap();
+    assert_eq!(s.bus.access(base, 4, None).unwrap(), 0x30003);
+    s.bus.access(base, 2, Some(0xe0)).unwrap();
+    assert_eq!(s.bus.access(base, 2, None).unwrap(), 0xe2);
+}
