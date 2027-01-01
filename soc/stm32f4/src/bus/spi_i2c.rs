@@ -928,6 +928,30 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         self.ports.levels != 0
     }
+    // Keep mux resolution and kernel selection out of the data-register path.
+    #[cold]
+    fn write_spi_config(&mut self, i: usize, offset: u32, v: u32, lanes: u32) {
+        use crate::spi::reg::*;
+        let spi = &mut self.ports.spi[i];
+        if offset == I2SCFGR {
+            spi.release_i2s(&mut self.gpio);
+        }
+        spi.write(offset, v, lanes, self.now);
+        if matches!(offset, CR1 | CR2 | I2SCFGR) {
+            spi.route_spi(
+                i,
+                &mut self.gpio,
+                C::PIN_SIGNALS,
+                self.ports.wire.as_ref().is_some_and(|w| w.observes(i)),
+            );
+        }
+        if matches!(offset, I2SCFGR | I2SPR) && spi.i2s_selected() {
+            spi.route_i2s(i, &mut self.gpio, C::PIN_SIGNALS);
+            if offset == I2SCFGR {
+                spi.i2s_kernel(self.rcc.i2s_ratio(SpiId::ALL[i].apb2()), self.now);
+            }
+        }
+    }
     pub(super) fn port_access(&mut self, target: Target, lanes: u32, write: Option<u32>) -> u32 {
         let now = self.now;
         let (index, result, unsupported) = match target {
@@ -957,22 +981,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 let spi = &mut self.ports.spi[i];
                 let offset = o & !3;
                 let value = if let Some(v) = write {
-                    if offset == 28 {
-                        spi.release_i2s(&mut self.gpio);
+                    if offset == crate::spi::reg::DR {
+                        spi.write(offset, v, lanes, now);
+                    } else {
+                        self.write_spi_config(i, offset, v, lanes);
                     }
-                    spi.write(offset, v, lanes, now);
-                    if matches!(offset, 0 | 4 | 28) {
-                        spi.route_spi(
-                            i,
-                            &mut self.gpio,
-                            C::PIN_SIGNALS,
-                            self.ports.wire.as_ref().is_some_and(|w| w.observes(i)),
-                        );
-                    }
+                    let spi = &mut self.ports.spi[i];
                     spi.drive_spi(&mut self.gpio);
-                    if matches!(offset, 28 | 32) && spi.i2s_selected() {
-                        spi.route_i2s(i, &mut self.gpio, C::PIN_SIGNALS);
-                    }
                     if self.ports.wire.as_ref().is_some_and(|w| w.observes(i)) {
                         spi.observe_frame();
                     }
@@ -984,10 +999,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 } else {
                     spi.read_lanes(offset, lanes, now)
                 };
-                if write.is_some() && offset == crate::spi::reg::I2SCFGR && spi.i2s_selected() {
-                    spi.i2s_kernel(self.rcc.i2s_ratio(SpiId::ALL[i].apb2()), now);
-                }
-                let reason = spi.unsupported();
+                let reason = self.ports.spi[i].unsupported();
                 (i, value, reason)
             }
             Target::I2c(i, o) => {
