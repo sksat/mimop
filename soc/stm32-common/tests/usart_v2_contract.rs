@@ -889,3 +889,19 @@ fn irda_pad_decodes_pulses() {
         assert_eq!(u.read(reg::RDR, Tick(1400)), 0x92);
     }
 }
+
+// RM0444 §33.5.9. Measure RX transitions independently of the initial BRR.
+#[test]
+fn pad_auto_baud() {
+    for (mode, pattern) in [(0, 0x83), (1, 0xfd), (2, 0x7f), (3, 0x55)] {
+        let mut u = uart(Id::Full, 96, 5);
+        u.write(reg::CR2, bit::CR2_ABREN | mode << 21, !0, Tick(0));
+        for i in 0..10 {
+            u.rx_pad(((pattern << 1 | 0x200) >> i) & 1 != 0, Tick(100 + i * 32));
+        }
+        let flags = u.read(reg::ISR, Tick(420));
+        assert_eq!(flags & (bit::ISR_ABRE | bit::ISR_ABRF), bit::ISR_ABRF);
+        assert_eq!(u.config(reg::BRR), Some(32));
+        assert_eq!(u.read(reg::RDR, Tick(420)), pattern);
+    }
+}

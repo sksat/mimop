@@ -277,6 +277,12 @@ impl<I: UsartV2Instance> UsartV2<I> {
         };
 
         let high = high ^ (b & (1 << 16) != 0);
+        if b & bit::CR2_ABREN != 0
+            && self.regs[7] & (bit::ISR_ABRF | bit::ISR_ABRE) == 0
+            && self.baud_edge(at, high, width)
+        {
+            return;
+        }
         self.timing().rx_edge(
             at,
             high,
@@ -403,6 +409,20 @@ impl<I: UsartV2Instance> UsartV2<I> {
                     if let Some((data, errors)) = self.timing().vote(slot, last)
                         && self.enabled_rx()
                     {
+                        let mut errors = errors;
+                        if self.timing().baud_start.take().is_some() {
+                            let expected = if self.regs[1] >> 21 & 3 == 2 {
+                                0x7f
+                            } else {
+                                0x55
+                            };
+                            if data == expected && errors == 0 {
+                                self.regs[7] |= bit::ISR_ABRF;
+                            } else {
+                                self.regs[7] |= bit::ISR_ABRE;
+                                errors |= bit::ISR_FE as u8;
+                            }
+                        }
                         let data = if self.regs[1] & (1 << 16) != 0 {
                             data ^ self.rx_word_mask()
                         } else {
@@ -434,6 +454,45 @@ impl<I: UsartV2Instance> UsartV2<I> {
             }
         }
     }
+    // RM0444 §33.5.9. Rephase at the end of the measured prefix.
+    fn baud_edge(&mut self, at: Tick, high: bool, width: u8) -> bool {
+        let mode = self.regs[1] >> 21 & 3;
+        let w = self.timing();
+        let Some(start) = w.baud_start else {
+            if !high {
+                w.baud_start = Some(at);
+                w.baud_edges = 0;
+            }
+            return true;
+        };
+        if high != w.baud_edges.is_multiple_of(2) {
+            return true;
+        }
+        w.baud_edges = w.baud_edges.saturating_add(1);
+        let elapsed = match (mode, w.baud_edges) {
+            (1, 1) => return true,
+            (_, 1) => 1,
+            (1 | 3, 2) => 2,
+            (2, 2) | (3, 8) => 8,
+            _ => return false,
+        };
+        let period = at.0.saturating_sub(start.0) / u64::from(elapsed);
+        if !self.set_rate(period) {
+            self.regs[7] |= bit::ISR_ABRE;
+            self.deliver(0, bit::ISR_FE as u8);
+            self.timing().baud_start = None;
+            return true;
+        }
+        let over = self.regs[0] & bit::CR1_OVER8 != 0;
+        let one = self.regs[2] & bit::CR3_ONEBIT != 0;
+        self.timing()
+            .resume_samples(at, period, width, over, one, elapsed);
+        if mode < 2 {
+            self.regs[7] |= bit::ISR_ABRF;
+            self.timing().baud_start = None;
+        }
+        true
+    }
     fn learn_rate(&mut self, data: u16, period: u64) -> bool {
         let valid = match self.regs[1] >> 21 & 3 {
             0 => data & 1 != 0,
@@ -441,8 +500,15 @@ impl<I: UsartV2Instance> UsartV2<I> {
             2 => data == 0x7f,
             _ => data == 0x55,
         };
+        if !valid || !self.set_rate(period) {
+            return false;
+        }
+        self.regs[7] = (self.regs[7] & !bit::ISR_ABRE) | bit::ISR_ABRF;
+        true
+    }
+    fn set_rate(&mut self, period: u64) -> bool {
         let over = self.regs[0] & bit::CR1_OVER8 != 0;
-        if !valid || period == 0 {
+        if period == 0 {
             return false;
         }
         let mut lo = if over { 8 } else { 16 };
@@ -469,7 +535,6 @@ impl<I: UsartV2Instance> UsartV2<I> {
             }
         }
         self.regs[3] = encode(lo);
-        self.regs[7] = (self.regs[7] & !bit::ISR_ABRE) | bit::ISR_ABRF;
         true
     }
 }

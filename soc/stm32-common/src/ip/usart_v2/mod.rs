@@ -634,6 +634,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
                     self.regs[7] |= bit::ISR_RWU;
                 }
                 if written & bit::RQR_ABRRQ != 0 {
+                    if let Some(w) = self.timing.as_mut() {
+                        w.baud_start = None;
+                    }
                     self.regs[7] &= !(bit::ISR_ABRF | bit::ISR_ABRE);
                 }
                 if written & bit::RQR_SBKRQ != 0 && self.enabled_tx() {
@@ -689,6 +692,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
                     w.timeout = None;
                 }
                 if offset == reg::CR2 && self.regs[1] & bit::CR2_ABREN == 0 {
+                    if let Some(w) = self.timing.as_mut() {
+                        w.baud_start = None;
+                    }
                     self.regs[7] &= !(bit::ISR_ABRE | bit::ISR_ABRF);
                 }
                 self.detect_unsupported();

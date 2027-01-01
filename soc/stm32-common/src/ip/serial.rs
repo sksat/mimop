@@ -45,6 +45,8 @@ pub(crate) enum Action {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Timing {
     pub break_active: bool,
+    pub baud_start: Option<Tick>,
+    pub baud_edges: u8,
     low: bool,
     ir_low: bool,
     votes: u8,
@@ -94,6 +96,7 @@ impl Timing {
         for t in self
             .timeout
             .iter_mut()
+            .chain(self.baud_start.iter_mut())
             .chain(self.pending.iter_mut().map(|v| &mut v.0))
         {
             t.0 = t.0.saturating_add(dt);
@@ -325,16 +328,44 @@ impl Timing {
         self.votes = 0;
         self.errors = 0;
         self.sampled = 0;
+        self.sample_slots(at, period, over8, 0);
+    }
+
+    pub fn resume_samples(
+        &mut self,
+        at: Tick,
+        period: u64,
+        width: u8,
+        over8: bool,
+        one: bool,
+        elapsed: u8,
+    ) {
+        self.pending.retain(|e| !matches!(e.1, Action::Sample(..)));
+        if elapsed <= 2 {
+            self.errors = 0;
+            self.sampled = u16::from(elapsed == 2);
+        }
+        self.width = width;
+        self.one = one;
+        self.low = elapsed != 1;
+        self.votes = 0;
+        self.sample_slots(at, period, over8, elapsed);
+    }
+
+    fn sample_slots(&mut self, at: Tick, period: u64, over8: bool, elapsed: u8) {
+        let (one, width) = (self.one, self.width);
         let rate = if over8 { 8 } else { 16 };
         let mut point = |slot, offset: u64, last| {
             let delta = period.saturating_mul(offset) / rate;
             self.schedule(Tick(at.0.saturating_add(delta)), Action::Sample(slot, last));
         };
-        for pos in [2, 4, 6] {
-            point(0, pos * rate / 16, pos == 6);
+        if elapsed == 0 {
+            for pos in [2, 4, 6] {
+                point(0, pos * rate / 16, pos == 6);
+            }
         }
-        for slot in 1..=width + 2 {
-            let center = u64::from(slot - 1) * rate + rate / 2;
+        for slot in elapsed + 1..=width + 2 {
+            let center = u64::from(slot - 1 - elapsed) * rate + rate / 2;
             if one && slot > 1 {
                 point(slot, center, true);
             } else {
