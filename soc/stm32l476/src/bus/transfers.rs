@@ -362,6 +362,9 @@ impl Stm32l476Bus {
                 ) {
                     self.attention.set_unsupported(reason.into())
                 }
+                if off == 24 {
+                    self.flash_break(self.now);
+                }
             }
             Target::Acr => {
                 let old = self.acr;
@@ -386,6 +389,9 @@ impl Stm32l476Bus {
             }
             Target::Syscfg => {
                 self.syscfg.write(off, v, lanes);
+                if off == 0x1c {
+                    self.flash_break(self.now);
+                }
                 if off == MEMRMP && self.programmer.deadline().is_some() {
                     self.attention
                         .set_unsupported("STM32L476 MEMRMP during flash operation".into());

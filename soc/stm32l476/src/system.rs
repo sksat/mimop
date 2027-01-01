@@ -117,6 +117,7 @@ impl Stm32l476System {
         self.boundary_dirty = true;
         self.bus.mark_flash_irq();
         if double {
+            self.bus.flash_break(self.tick);
             let _ = self.scs.write(0xe000ed04, 1 << 31);
         }
         true

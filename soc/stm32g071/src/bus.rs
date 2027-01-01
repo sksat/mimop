@@ -1389,8 +1389,16 @@ impl Stm32g071Bus {
         if self.syscfg2 & 1 == 0 {
             return;
         }
+        self.system_break(true, now);
+    }
+    pub(crate) fn flash_break(&mut self, now: Tick) {
+        if self.syscfg2 & 8 != 0 {
+            self.system_break(self.programmer.read(24) & (1 << 31) != 0, now);
+        }
+    }
+    fn system_break(&mut self, active: bool, now: Tick) {
         for id in [TimId::One, TimId::Fifteen, TimId::Sixteen, TimId::Seventeen] {
-            self.tim[id.index()].system_break(true, now);
+            self.tim[id.index()].system_break(active, now);
             self.invalidate_timer(id.index());
         }
         self.route_timer_outputs();
@@ -1981,6 +1989,7 @@ impl Stm32g071Bus {
                 self.serial.clocks(&self.rcc, self.tick);
                 self.serial.select(&self.gpio);
                 self.refresh_tim_clocks();
+                self.flash_break(self.tick);
                 if self.rcc.hclk_hz() > 24_000_000 && self.flash_if[0] & 7 == 0
                     || self.rcc.hclk_hz() > 48_000_000 && self.flash_if[0] & 7 < 2
                 {
@@ -2162,6 +2171,9 @@ impl Stm32g071Bus {
                 ) {
                     self.attention.set_unsupported(reason.into());
                 }
+                if o & !3 == 24 {
+                    self.flash_break(self.tick);
+                }
             }
             Target::Pwr(o) => {
                 if self.rcc.gate(rcc::reg::APBENR1, 28) && (o / 4) < 20 {
@@ -2217,6 +2229,7 @@ impl Stm32g071Bus {
                                 lanes,
                                 Self::syscfg_writable_mask(0x18),
                             );
+                        self.flash_break(self.tick);
                     }
                 }
             }

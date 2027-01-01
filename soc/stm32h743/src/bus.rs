@@ -996,6 +996,7 @@ impl Stm32h743Bus {
             return self.read_peripheral(address, width);
         };
         if CHECK && i == 0 && !self.flash_if.access(index) {
+            self.refresh_ecc_break();
             self.lines_dirty = true;
             return Err(BusError::Unmapped { address });
         }
@@ -1351,7 +1352,7 @@ impl Stm32h743Bus {
             }
             Target::Syscfg if self.rcc.syscfg_enabled() && offset == 0x18 => {
                 self.break_locks |= shifted & lanes & 0xfecc;
-                self.refresh_ramecc();
+                self.refresh_ecc_break();
                 Ok(())
             }
             Target::Syscfg if self.rcc.syscfg_enabled() => {
@@ -1511,9 +1512,7 @@ impl Stm32h743Bus {
             }
             t.set_clock(enabled, self.rcc.timer_divider(id.apb2()), self.now);
         }
-        if self.break_locks & 0xfe80 != 0 {
-            self.refresh_ramecc();
-        }
+        self.refresh_ecc_break();
         self.refresh_eth();
         self.schedule_usb();
         self.refresh_security();

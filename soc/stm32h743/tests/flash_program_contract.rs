@@ -1018,3 +1018,23 @@ fn nonsecure_code_cannot_resize_a_secure_area() {
     assert_eq!(r(&mut b, A), !0);
     assert_eq!(r(&mut b, F + 48), 0x8000_0fff);
 }
+
+// RM0433 §§4.3.9 and 12.3.6. FLASHL sends the detected double error to BRK.
+#[test]
+fn flash_double_error_break() {
+    let mut b = bus();
+    b.load_flash(0x40000, &[0xf0; 32]);
+    unlock(&mut b, F);
+    w(&mut b, CR, 0x32);
+    fill(&mut b, A, 0xaaaaaaaa);
+    b.sync(Tick(12800));
+    w(&mut b, R + 0xf4, 2);
+    w(&mut b, R + 0xf0, 1);
+    w(&mut b, 0x58000418, 8);
+    w(&mut b, 0x40010044, 0x8000);
+    assert!(b.read32(&(), A).is_err());
+    assert_eq!(r(&mut b, 0x40010044), 0);
+    w(&mut b, SR + 4, 1 << 26);
+    w(&mut b, 0x40010044, 0x8000);
+    assert_eq!(r(&mut b, 0x40010044), 0x8000);
+}

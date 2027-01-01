@@ -903,6 +903,7 @@ impl Stm32g071System {
         }
         self.boundary_dirty = true;
         if double {
+            self.bus.flash_break(self.tick);
             self.scs.scb.set_pending(Exception::Nmi);
         }
         true

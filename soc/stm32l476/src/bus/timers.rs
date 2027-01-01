@@ -39,6 +39,14 @@ impl Stm32l476Bus {
         if self.syscfg.read(0x1c) & 1 == 0 {
             return;
         }
+        self.system_break(true, now);
+    }
+    pub(crate) fn flash_break(&mut self, now: Tick) {
+        if self.syscfg.read(0x1c) & 8 != 0 {
+            self.system_break(self.programmer.read(24) & (1 << 31) != 0, now);
+        }
+    }
+    fn system_break(&mut self, active: bool, now: Tick) {
         for id in [
             TimId::One,
             TimId::Eight,
@@ -46,7 +54,7 @@ impl Stm32l476Bus {
             TimId::Sixteen,
             TimId::Seventeen,
         ] {
-            self.tim[id.index()].system_break(true, now);
+            self.tim[id.index()].system_break(active, now);
             self.dirty.tim.insert(id);
         }
         self.timer_cache.events.invalidate_all();

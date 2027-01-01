@@ -532,6 +532,9 @@ impl FlashInterface {
     pub(crate) fn next(&self) -> Option<Tick> {
         self.summary.next
     }
+    pub(crate) fn double_ecc(&self) -> bool {
+        self.state.banks.iter().any(|b| b.flags & (1 << 26) != 0)
+    }
     pub(crate) fn irq(&self) -> bool {
         self.summary.irq
     }

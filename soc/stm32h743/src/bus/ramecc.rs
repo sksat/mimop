@@ -32,9 +32,14 @@ impl Stm32h743Bus {
         true
     }
     pub(super) fn refresh_ramecc(&mut self) {
+        self.ramecc_irq = self.ramecc.iter().any(Ramecc::irq);
+        self.lines_dirty = true;
+        self.refresh_ecc_break();
+    }
+    pub(super) fn refresh_ecc_break(&mut self) {
         // RM0433 §§3.3.3, 12.3.6. DTCM and SRAM1/2 each span two monitors.
-        if self.break_locks & 0xfe80 != 0 {
-            let mut faults = 0;
+        if self.break_locks & 0xfe88 != 0 {
+            let mut faults = u32::from(self.flash_if.double_ecc()) << 3;
             for (bank, bits) in
                 self.ramecc
                     .iter()
@@ -48,7 +53,5 @@ impl Stm32h743Bus {
             }
             self.system_break(faults & self.break_locks != 0, self.now);
         }
-        self.ramecc_irq = self.ramecc.iter().any(Ramecc::irq);
-        self.lines_dirty = true;
     }
 }

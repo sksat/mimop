@@ -178,3 +178,26 @@ fn remap_swaps_aliases_but_preserves_erase_selection() {
     assert_eq!(b.read8(&(), 0x08000000), Ok(255));
     assert_eq!(b.read8(&(), 0x80000), Ok(1));
 }
+
+// RM0351 §§3.7.7, 9.2.8, 30.3.16. A corrected error does not assert system break.
+#[test]
+fn flash_break_holds_moe_until_eccd_clear() {
+    use mimop::state::SaveState;
+    use mimop_stm32l476::system::Stm32l476System as System;
+    let mut s = System::new(true);
+    s.cpu_write32(0x40021060, 0x801).unwrap();
+    s.cpu_write32(0x4001001c, 8).unwrap();
+    s.cpu_write32(0x40012c44, 0x8000).unwrap();
+    assert!(s.inject_flash_ecc(0x08000008, false));
+    assert_eq!(s.cpu_read32(0x40012c44), Ok(0x8000));
+    s.cpu_write32(0x40022018, 1 << 30).unwrap();
+    assert!(s.inject_flash_ecc(0x08000008, true));
+    assert_eq!(s.cpu_read32(0x40012c44), Ok(0));
+    let mut restored = System::new(true);
+    restored.restore_state(&s.save_state().unwrap()).unwrap();
+    restored.cpu_write32(0x40012c44, 0x8000).unwrap();
+    assert_eq!(restored.cpu_read32(0x40012c44), Ok(0));
+    restored.cpu_write32(0x40022018, 1 << 31).unwrap();
+    restored.cpu_write32(0x40012c44, 0x8000).unwrap();
+    assert_eq!(restored.cpu_read32(0x40012c44), Ok(0x8000));
+}

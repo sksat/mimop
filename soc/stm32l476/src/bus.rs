@@ -838,6 +838,7 @@ impl Stm32l476Bus {
         }
         if matches!(off, APB1ENR1 | APB2ENR | APB1RSTR1 | APB2RSTR | CFGR) {
             self.refresh_timers();
+            self.flash_break(self.now);
         }
         if matches!(off, AHB2RSTR | APB1ENR1 | APB2ENR | APB1RSTR1 | APB2RSTR) {
             self.rebuild_timer_routes();
