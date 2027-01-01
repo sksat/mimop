@@ -203,6 +203,30 @@ test("project links, failed replacement, firmware edits and the unsaved dialog",
 });
 
 test("a failed save keeps the dialog open until Discard",async({page})=>{
+test("offers to reload a page from before a deployment", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#project-select")).toBeVisible();
+  await page.route("**/nucleo-eeprom.elf", route => route.fulfill({ status: 404 }));
+  await loadExample(page, "nucleo-eeprom");
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  const reload = page.getByRole("button", { name: "Reload", exact: true });
+  await expect(reload).toHaveCount(0);
+  await page.getByRole("button", { name: "Dismiss sample error" }).click();
+
+  const entry = /src="[^"]+"(?=><\/script>\s*<\/body>)/;
+  await page.route(url => url.pathname === "/", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, body: (await response.text()).replace(entry, 'src="/assets/index-new.js"') });
+  }, { times: 1 });
+  await loadExample(page, "nucleo-eeprom");
+  await expect(page.getByRole("alert")).toContainText("mimop has been updated");
+  await page.unroute("**/nucleo-eeprom.elf");
+  await reload.click();
+  await expect(reload).toHaveCount(0);
+  await loadExample(page, "nucleo-eeprom");
+  await expect(page.locator("#project-select")).toHaveText(/EEPROM/);
+});
+
   await page.goto("/?project=press");
   await expect(page.locator("#project-select")).toHaveText(/Press a button/);
   await page.getByRole("button",{name:"Scenario",exact:true}).click();

@@ -45,6 +45,7 @@ import { BoardArea } from "./workbench/BoardArea";
 import { TopBar } from "./workbench/TopBar";
 import { TerminalPanel } from "./workbench/TerminalPanel";
 import { Notices, RuntimeNotices } from "./workbench/Notices";
+import { useNewVersion } from "./newVersion";
 
 const phone = window.matchMedia?.("(max-width: 899px)");
 function watchPhone(notify: () => void) {
@@ -227,6 +228,7 @@ function Workbench({
     document.getElementById("firmware-menu")?.hidePopover?.();
   };
 
+  const updated = useNewVersion(project.failure?.message ?? emu.sampleError ?? emu.error ?? emu.loadError ?? (samplesError ? "samples" : undefined));
   const showWelcome = !denied.firmware && welcome && uiState === "no-firmware";
   return (
     <div className="workbench" inert={project.busy || (initializing && !showWelcome)}>
@@ -352,6 +354,7 @@ function Workbench({
           <div className="notices">
             <Notices
               board={board}
+              updated={updated}
               loadBusy={loadBusy}
               linkRomMissing={linkRomMissing}
               incomingError={incomingError}
