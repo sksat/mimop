@@ -126,8 +126,6 @@ STM32 の RX に設定したピンを外部から駆動すると、非同期デ�
 
 probe-rs 自体が AVR に対応していないため、Arduino UNO では avr-gdb を使います。データメモリには `watch`、`rwatch`、`awatch` を設定できます。MCU ごとのコマンドは[デバッグ手順](docs/debugging.md)にあります。
 
-nRF52840 では APPROTECT がプローブからのメモリアクセスを遮断します。CTRL-AP の ERASEALL は仮想時間で 169 ms 後にフラッシュ、UICR、RAM を消去してアクセスを復旧します。GDB とファームウェアは DWT の比較器 4 個を共有します。P1.00 の NRZ SWO は `--vcd` で記録できます。
-
 Deep sleep は、クロックや電源を止める省電力モードです (STM32 の Stop や Standby、RP2040 と RP2350 の SLEEP や DORMANT など)。
 両 RP の SLEEP では、ほかの周辺回路を止めたまま、タイマや UART の割り込みでコアを起こせます。
 RP2350 では POWMAN でコアの電源を切った後、GPIO または AON タイマでファームウェアを再起動できます。
@@ -220,8 +218,6 @@ Zephyr、F Prime、C2A、Hubris のアプリケーションをビルドして実
 
 測定には [`perf/speed.mjs`](perf/speed.mjs) を使用しました。環境は Ryzen 7 7840U のノート PC、ブラウザは Chromium 145 です。
 
-`mimop-icount` では CH32X035 のビジーループと GPIO ポーリング、nRF52840 のビジーループ、UARTE DMA、無線通信の命令数を測定できます。
-
 ## ブラウザクライアント
 
 <https://mimop.dev> のブラウザクライアントでは、ボードのボタンやピン、外付け部品を操作しながらファームウェアを実行し、端末の出力、レジスタ、メモリを確認できます。
@@ -289,8 +285,6 @@ mimop run fw.elf --gdb 1234
 # 別の端末で実行
 gdb-multiarch fw.elf -ex 'target remote :1234'
 ```
-
-Cortex-M の GDB では、主な Thumb のロードとストアにウォッチポイントを設定できます。RP2350 の Arm デバッガで参照できるのは Secure 側のレジスタです。
 
 `--probe-port` で probe-rs の接続を待ちます。`probe-rs run` を実行すると、エミュレータ上の
 ボードのフラッシュに書き込み、ファームウェアを実行して defmt のログを表示します。

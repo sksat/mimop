@@ -136,8 +136,6 @@ External GPIO transitions on a configured STM32 RX pin can also supply asynchron
 
 probe-rs itself does not support AVR; use avr-gdb for the Arduino UNO. It supports `watch`, `rwatch` and `awatch` on data memory. The [debugging guide](https://github.com/sksat/mimop/blob/main/docs/debugging.md) has the commands for each MCU.
 
-On nRF52840, APPROTECT blocks probe memory access. CTRL-AP ERASEALL restores access after 169 ms of virtual time by clearing flash, UICR and RAM. GDB and firmware share four DWT comparators. Capture NRZ SWO on P1.00 with `--vcd`.
-
 Deep sleep modes stop clocks or cut power. Examples include Stop and Standby on
 the STM32, and SLEEP and DORMANT on the RP2040 and RP2350. In SLEEP, both RP chips
 can keep a timer or UART running to wake the cores while other peripherals pause.
@@ -239,8 +237,6 @@ Measured with
 [`perf/speed.mjs`](https://github.com/sksat/mimop/blob/main/perf/speed.mjs) on a
 Ryzen 7 7840U laptop, with Chromium 145 as the browser.
 
-`mimop-icount` measures CH32X035 busy loops and GPIO polling, plus nRF52840 busy loops, UARTE DMA and radio traffic.
-
 ## Browser client
 
 In the browser client at <https://mimop.dev> you run firmware while you operate the
@@ -320,8 +316,6 @@ mimop run fw.elf --gdb 1234
 # in another terminal
 gdb-multiarch fw.elf -ex 'target remote :1234'
 ```
-
-Cortex-M GDB sessions support data watchpoints on common Thumb transfers. The RP2350 Arm debugger exposes Secure registers only.
 
 `--probe-port` waits for probe-rs. `probe-rs run` then programs the flash of the
 emulated board, runs the firmware and prints its defmt log:
