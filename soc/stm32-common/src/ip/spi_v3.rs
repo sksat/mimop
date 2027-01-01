@@ -354,7 +354,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 || self.crc_size() > self.id.capabilities().max_bits
                 || !self.crc_size().is_multiple_of(self.bits())
                 || self.crc_poly & 1 == 0
-                || self.poly_width() == 0)
+                || self.poly_width() < self.bits())
         {
             Some("SPI CRC configuration")
         } else if self.cfg2 & CFG2_SP_MASK > 1 << 19 {
@@ -530,7 +530,11 @@ impl<I: SpiV3Instance> SpiV3<I> {
             self.remaining = 0;
             self.end = None;
             self.rounding = 0;
-        } else if !enabled || self.cr1 & CR1_CSTART != 0 && self.remaining == 0 && self.size() != 0
+        } else if !enabled
+            || self.cr1 & CR1_CSTART != 0
+                && self.remaining == 0
+                && self.size() != 0
+                && !self.crc_phase
         {
             self.remaining = self.size();
             if self.cfg1 & CFG1_CRCEN != 0 && self.poly_width() != 0 {

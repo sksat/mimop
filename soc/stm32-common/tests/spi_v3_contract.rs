@@ -946,3 +946,42 @@ fn interleaved_select_threshold() {
         assert_eq!(peer.0, u8::from(gap > 1));
     }
 }
+
+// RM0433 §§50.5.3, 50.11.6. A pending CRC remains frozen across SUSP.
+#[test]
+fn suspend_before_crc() {
+    let mut s = setup(Caps::FULL, 7 | CFG1_CRCEN | (7 << 16), CFG2_SSM, 1);
+    let mut p = Trace::default();
+    s.write(TXDR, 1, 255, Tick(0));
+    s.write(CR1, GO, !0, Tick(0));
+    s.write(CR1, GO | CR1_CSUSP, !0, Tick(10));
+    s.sync(Tick(16), &mut p);
+    assert_eq!(sr(&s) & (SR_SUSP | SR_EOT), SR_SUSP);
+    assert_eq!(s.next_event(), None);
+    let mut s: SpiV3 = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    s.validate_restored().unwrap();
+    s.write(IFCR, SR_SUSP, !0, Tick(20));
+    s.write(CR1, GO, !0, Tick(20));
+    assert_eq!(sr(&s) >> 16, 0);
+    assert_eq!(s.next_event(), Some(Tick(36)));
+    s.sync(Tick(36), &mut p);
+    assert_eq!(p.0, [(1, 8), (7, 8)]);
+    assert_eq!(sr(&s) & (SR_EOT | SR_CRCE), SR_EOT);
+}
+
+// RM0433 §50.5.3 and §50.11.10. The polynomial includes its leading term.
+#[test]
+fn polynomial_must_cover_data() {
+    for (poly, valid) in [(0x83, false), (0x107, true), (0x11021, true)] {
+        let mut s = SpiV3::new(Caps::FULL);
+        for (o, v) in [
+            (CRCPOLY, poly),
+            (CFG1, 7 | CFG1_CRCEN | (7 << 16)),
+            (CR2, 1),
+            (CR1, CR1_SPE),
+        ] {
+            s.write(o, v, !0, Tick(0));
+        }
+        assert_eq!(s.unsupported().is_none(), valid);
+    }
+}
