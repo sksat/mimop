@@ -1,4 +1,5 @@
 use super::{Bus, Signal, V7mBus, register};
+use crate::bus::Dma;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
@@ -113,14 +114,14 @@ impl Pdm {
         }
         Some(0)
     }
-    pub fn advance(&mut self, now: u64, ram: &mut [u8]) -> Option<()> {
+    pub fn advance(&mut self, now: u64, ram: &mut Dma<'_>) -> Option<()> {
         let frame = self.samples.pop_front().unwrap_or_default();
         for channel in 0..(2 - (self.mode & 1) as usize).min(self.left as usize) {
             let sample = frame[channel ^ (self.mode >> 1) as usize];
             let scale = 10f64.powf((self.gain[channel] as f64 - 40.) / 40.);
             let value = (f64::from(sample) * scale).round() as i16;
             let i = Bus::sram_offset(self.next, 2)?;
-            ram[i..i + 2].copy_from_slice(&value.to_le_bytes());
+            ram.get_mut(i..i + 2)?.copy_from_slice(&value.to_le_bytes());
             self.left -= 1;
             self.next += 2;
         }

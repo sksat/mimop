@@ -1,4 +1,5 @@
 use super::{Bus, NFCT, Signal, V7mBus, register};
+use crate::bus::Dma;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 pub(super) const MASK: u32 = 0x1c5cff;
@@ -241,7 +242,7 @@ impl Tag {
             }
         }
     }
-    pub fn advance(&mut self, now: u64, ram: &mut [u8]) -> Option<()> {
+    pub fn advance(&mut self, now: u64, ram: &mut Dma<'_>) -> Option<()> {
         self.signal.due = None;
         match self.state {
             0 if self.sense => {
@@ -266,7 +267,7 @@ impl Tag {
                 self.rx = false;
                 let n = self.frame.len().min(self.regs[4] as usize);
                 let i = Bus::sram_offset(self.regs[3], n as u32)?;
-                ram[i..i + n].copy_from_slice(&self.frame[..n]);
+                ram.get_mut(i..i + n)?.copy_from_slice(&self.frame[..n]);
                 self.regs[8] = self.bits.min(n * 8) as u32;
                 if n < self.frame.len() {
                     self.status |= 8
@@ -301,7 +302,7 @@ impl Tag {
         }
         Some(())
     }
-    pub fn access(&mut self, now: u64, ram: &[u8], o: u32, w: Option<u32>) -> Option<u32> {
+    pub fn access(&mut self, now: u64, ram: &Dma<'_>, o: u32, w: Option<u32>) -> Option<u32> {
         match (o, w) {
             (0 | 4 | 8 | 12 | 28 | 36 | 40, None | Some(0)) => {}
             (0, Some(1)) => self.activate(now),
@@ -319,7 +320,7 @@ impl Tag {
                     return None;
                 }
                 let i = Bus::sram_offset(self.regs[3], n as u32)?;
-                self.frame = ram[i..i + n].to_vec();
+                self.frame = ram.get(i..i + n)?.to_vec();
                 self.signal.raise(1 << 20);
                 self.send(now, self.regs[5] & 16 != 0)?;
             }

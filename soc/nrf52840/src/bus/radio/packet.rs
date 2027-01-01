@@ -1,4 +1,5 @@
 use super::{Bus, Packet, Radio, V7mBus, coded};
+use crate::bus::Dma;
 
 fn low(bits: u32) -> u8 {
     ((1u16 << bits) - 1) as u8
@@ -184,6 +185,16 @@ impl Radio {
         let c = self.reg[5];
         ((c >> 8 & 1) as usize, c & 15, c & 0x1f0000 != 0)
     }
+    pub(super) fn transmit_dma(&self, now: u64, ram: &Dma<'_>, i: usize) -> Option<Packet> {
+        let (s0, l, s1) = self.packing();
+        let head = s0 + usize::from(l != 0) + usize::from(s1);
+        let length = if l == 0 {
+            0
+        } else {
+            ram.get(i..i + head)?[s0] & low(l)
+        };
+        self.transmit(now, ram.get(i..i + head + self.payload(length)?)?)
+    }
     pub(super) fn transmit(&self, now: u64, ram: &[u8]) -> Option<Packet> {
         let mut bytes = self.prefix(self.reg[11] as usize);
         let prefix = bytes.len();
@@ -222,7 +233,7 @@ impl Radio {
     }
     pub(super) fn receive(
         &mut self,
-        ram: &mut [u8],
+        ram: &mut Dma<'_>,
         prefix: usize,
         checkpoint: Option<u64>,
     ) -> Option<()> {
@@ -299,7 +310,8 @@ impl Radio {
                 out.extend(&payload[..count.min(n)]);
                 let i = Bus::sram_offset(self.ptr, out.len() as u32)?;
                 let fresh = out.get(self.transferred..)?;
-                ram[i + self.transferred..i + out.len()].copy_from_slice(fresh);
+                ram.get_mut(i + self.transferred..i + out.len())?
+                    .copy_from_slice(fresh);
                 self.transferred = out.len();
             }
             return Some(());
@@ -325,7 +337,8 @@ impl Radio {
         }
         let i = Bus::sram_offset(self.ptr, out.len() as u32)?;
         let fresh = out.get(self.transferred..)?;
-        ram[i + self.transferred..i + out.len()].copy_from_slice(fresh);
+        ram.get_mut(i + self.transferred..i + out.len())?
+            .copy_from_slice(fresh);
         self.transferred = out.len();
         Some(())
     }

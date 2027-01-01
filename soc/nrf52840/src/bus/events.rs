@@ -150,7 +150,7 @@ impl Bus {
         self.resolve_pins();
         if self
             .i2s
-            .slave_edge(self.pads, &mut self.ram)
+            .slave_edge(self.pads, &mut self.power.dma(&mut self.ram))
             .unwrap_or_else(|| {
                 self.failure = Some("I2S slave EasyDMA range".into());
                 false

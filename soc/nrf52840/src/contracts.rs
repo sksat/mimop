@@ -2435,3 +2435,14 @@ fn software_approtect_until_reset() {
     assert_eq!(b.read32(&(), 0x40000550).unwrap(), u32::MAX);
     assert_eq!(b.read32(&(), 0x40000558).unwrap(), 0);
 }
+
+// PS §5.3.5 table 14 and §6.7. Gate the destination after STARTECB.
+#[test]
+fn dma_observes_power_at_writeback() {
+    let mut b = Bus::default();
+    writes(&mut b, 0x4000e000, &[(0x504, 0x20000fe0), (0, 1)]);
+    writes(&mut b, 0x40000900, &[(4, 2 << 16), (8, 2)]);
+    next(&mut b);
+    assert!(b.failure.is_some());
+    assert_eq!(&b.ram[4096..4112], &[0; 16]);
+}

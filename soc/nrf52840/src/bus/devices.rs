@@ -125,25 +125,39 @@ impl Bus {
                     Some(0)
                 }
                 I2S => {
-                    let result = self.i2s.access(self.now, &self.ram, o, w);
+                    let result = self
+                        .i2s
+                        .access(self.now, &self.power.dma(&mut self.ram), o, w);
                     if w.is_some() {
                         self.resolve()
                     }
                     result
                 }
-                NFCT => self.nfct.access(self.now, &self.ram, o, w),
+                NFCT => self
+                    .nfct
+                    .access(self.now, &self.power.dma(&mut self.ram), o, w),
                 PDM => self.pdm.access(self.now, o, w),
                 QSPI => self.qspi.access(self.now, o, w),
-                RADIO => self.radio.access(self.now, &self.ram, &self.crypto, o, w),
-                CRYPTO => self.crypto.access(self.now, &self.ram, &self.radio, o, w),
-                ECB => self.ecb.access(self.now, &self.ram, o, w),
+                RADIO => {
+                    self.radio
+                        .access(self.now, &self.power.dma(&mut self.ram), &self.crypto, o, w)
+                }
+                CRYPTO => {
+                    self.crypto
+                        .access(self.now, &self.power.dma(&mut self.ram), &self.radio, o, w)
+                }
+                ECB => self
+                    .ecb
+                    .access(self.now, &self.power.dma(&mut self.ram), o, w),
                 COMP => self.comp.access(self.now, o, w),
                 QDEC => self.qdec.access(self.now, self.pads, o, w),
                 ADC => self.adc.access(self.now, o, w),
                 TEMP => self.temp.access(self.now, o, w),
                 RNG => self.rng.access(self.now, o, w),
                 WDT => self.wdt.access(self.now, o, w),
-                _ if PWM.contains(&base) => self.pwm[i - 7].access(self.now, &self.ram, o, w),
+                _ if PWM.contains(&base) => {
+                    self.pwm[i - 7].access(self.now, &self.power.dma(&mut self.ram), o, w)
+                }
                 _ => None,
             }
         };
@@ -184,20 +198,32 @@ impl Bus {
     }
     pub(super) fn devices_advance(&mut self, now: u64) {
         if self.i2s.signal.due == Some(now) {
-            if self.i2s.advance(now, self.pads, &mut self.ram).is_none() {
+            if self
+                .i2s
+                .advance(now, self.pads, &mut self.power.dma(&mut self.ram))
+                .is_none()
+            {
                 self.failure = Some("I2S EasyDMA range".into());
             }
             self.resolve();
             self.finish_device(26, I2S);
         }
         if self.nfct.signal.due == Some(now) {
-            if self.nfct.advance(now, &mut self.ram).is_none() {
+            if self
+                .nfct
+                .advance(now, &mut self.power.dma(&mut self.ram))
+                .is_none()
+            {
                 self.failure = Some("NFCT unsupported frame or invalid EasyDMA".into());
             }
             self.finish_device(31, NFCT);
         }
         if self.pdm.signal.due == Some(now) {
-            if self.pdm.advance(now, &mut self.ram).is_none() {
+            if self
+                .pdm
+                .advance(now, &mut self.power.dma(&mut self.ram))
+                .is_none()
+            {
                 self.failure = Some("PDM invalid sample buffer".into());
             }
             self.finish_device(30, PDM);
@@ -206,7 +232,11 @@ impl Bus {
             self.finish_erase()
         }
         if self.qspi.signal.due == Some(now) {
-            if self.qspi.finish(&mut self.ram).is_none() {
+            if self
+                .qspi
+                .finish(&mut self.power.dma(&mut self.ram))
+                .is_none()
+            {
                 self.failure = Some("QSPI invalid transfer or unsupported flash command".into());
             }
             self.irq_dirty |= 1 << 15;
@@ -215,7 +245,7 @@ impl Bus {
         if self.radio.signal.due == Some(now) {
             if self
                 .radio
-                .advance(now, &mut self.ram, &self.crypto)
+                .advance(now, &mut self.power.dma(&mut self.ram), &self.crypto)
                 .is_none()
             {
                 self.failure =
@@ -224,13 +254,23 @@ impl Bus {
             self.finish_device(28, RADIO);
         }
         if self.crypto.signal.due == Some(now) {
-            if self.crypto.finish(now, &mut self.ram).is_none() {
+            if self
+                .crypto
+                .finish(now, &mut self.power.dma(&mut self.ram))
+                .is_none()
+            {
                 self.failure = Some("CCM invalid packet or EasyDMA".into());
             }
             self.finish_device(27, CRYPTO);
         }
         if self.ecb.signal.due == Some(now) {
-            self.ecb.finish(&mut self.ram);
+            if self
+                .ecb
+                .finish(&mut self.power.dma(&mut self.ram))
+                .is_none()
+            {
+                self.failure = Some("ECB invalid EasyDMA".into());
+            }
             self.finish_device(25, ECB);
         }
         if self.comp.signal.due == Some(now) {
@@ -258,7 +298,7 @@ impl Bus {
         for (j, base) in PWM.into_iter().enumerate() {
             let p = &mut self.pwm[j];
             if p.signal.due == Some(now) {
-                if p.advance(now, &self.ram).is_none() {
+                if p.advance(now, &self.power.dma(&mut self.ram)).is_none() {
                     p.signal.due = None;
                     self.failure = Some(format!(
                         "PWM{j} invalid sequence or EasyDMA at {:#010x}",
@@ -271,7 +311,12 @@ impl Bus {
         if self.adc.signal.due == Some(now) {
             if self
                 .adc
-                .advance(now, self.supply, &self.analog, &mut self.ram)
+                .advance(
+                    now,
+                    self.supply,
+                    &self.analog,
+                    &mut self.power.dma(&mut self.ram),
+                )
                 .is_none()
             {
                 self.failure = Some("SAADC invalid conversion or EasyDMA at 0x4000762c".into())
@@ -381,7 +426,12 @@ impl Bus {
             self.clock.vbus = 3;
             self.power_event(9);
         }
-        if self.usb.device.dma_due == Some(now) && self.usb.device.complete(&mut self.ram).is_none()
+        if self.usb.device.dma_due == Some(now)
+            && self
+                .usb
+                .device
+                .complete(&mut self.power.dma(&mut self.ram))
+                .is_none()
         {
             self.failure = Some("invalid USBD EasyDMA completion".into())
         }

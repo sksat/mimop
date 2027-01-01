@@ -53,13 +53,13 @@ impl Master {
             return self.target.def as u8;
         }
         let tx = if let Some(i) = self.tx.next() {
-            c.ram[i]
+            *c.byte(i)
         } else {
             self.target.status |= 1;
             self.orc as u8
         };
         if let Some(i) = self.rx.next() {
-            c.ram[i] = byte;
+            *c.byte(i) = byte;
             if !self.rx.pending() {
                 self.emit(c, 0x110)
             }
@@ -117,7 +117,7 @@ impl Master {
     }
     pub fn receive(&mut self, c: &mut Context, b: u8) -> bool {
         if let Some(i) = self.rx.next() {
-            c.ram[i] = b;
+            *c.byte(i) = b;
             true
         } else {
             self.target_error(c, 1 | 4);
@@ -126,7 +126,7 @@ impl Master {
     }
     pub fn transmit(&mut self, c: &mut Context) -> u8 {
         if let Some(i) = self.tx.next() {
-            c.ram[i]
+            *c.byte(i)
         } else {
             self.target_error(c, 8);
             self.orc as u8

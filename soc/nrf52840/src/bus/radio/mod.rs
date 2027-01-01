@@ -1,5 +1,6 @@
 use super::crypto::Accelerator;
 use super::{Bus, Signal, V7mBus, register};
+use crate::bus::Dma;
 use mimop::air::{Medium, Packet};
 use serde::{Deserialize, Serialize};
 
@@ -371,7 +372,7 @@ impl Radio {
             self.queue(t, 31)
         }
     }
-    fn start(&mut self, now: u64, ram: &[u8], crypto: &Accelerator) -> Option<()> {
+    fn start(&mut self, now: u64, ram: &Dma<'_>, crypto: &Accelerator) -> Option<()> {
         self.config()?;
         self.ptr = self.reg[1];
         match self.state {
@@ -394,7 +395,7 @@ impl Radio {
                     self.queue(now + lead, 1);
                     return Some(());
                 }
-                let p = self.transmit(now, &ram[i..])?;
+                let p = self.transmit_dma(now, ram, i)?;
                 self.state = 11;
                 self.frame(now, p.duration, self.prefix(self.reg[11] as usize).len());
                 self.output.packets.push(p);
@@ -412,7 +413,7 @@ impl Radio {
             }
         }
     }
-    pub fn advance(&mut self, now: u64, ram: &mut [u8], crypto: &Accelerator) -> Option<()> {
+    pub fn advance(&mut self, now: u64, ram: &mut Dma<'_>, crypto: &Accelerator) -> Option<()> {
         while let Some(i) = self.pending.iter().position(|e| e.0 == now) {
             let (_, event) = self.pending.remove(i);
             self.schedule();
@@ -455,7 +456,7 @@ impl Radio {
                         let p = if crypto.encrypting() && crypto.feeds_tx(self.ptr) {
                             self.transmit(start, &crypto.tx_packet(ram, self.ptr)?)?
                         } else {
-                            self.transmit(start, &ram[Bus::sram_offset(self.ptr, 1)?..])?
+                            self.transmit_dma(start, ram, Bus::sram_offset(self.ptr, 1)?)?
                         };
                         self.frame(start, p.duration, self.prefix(self.reg[11] as usize).len());
                         self.cancel(1);
@@ -530,7 +531,7 @@ impl Radio {
     pub fn access(
         &mut self,
         now: u64,
-        ram: &[u8],
+        ram: &Dma<'_>,
         crypto: &Accelerator,
         o: u32,
         w: Option<u32>,

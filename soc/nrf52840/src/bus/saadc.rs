@@ -205,7 +205,7 @@ impl Saadc {
         now: u64,
         supply: (u16, Option<u16>),
         analog: &[Option<u32>; 8],
-        ram: &mut [u8],
+        ram: &mut Dma<'_>,
     ) -> Option<()> {
         self.signal.due = None;
         match self.phase {

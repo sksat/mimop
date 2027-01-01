@@ -1,4 +1,5 @@
 use super::{Bus, Signal, V7mBus, register};
+use crate::bus::Dma;
 use mimop::{
     components::spi_nor::{LineLevels, SpiNor},
     state::RestoreState,
@@ -317,7 +318,7 @@ impl Qspi {
         }
         Some(0)
     }
-    pub fn finish(&mut self, ram: &mut [u8]) -> Option<()> {
+    pub fn finish(&mut self, ram: &mut Dma<'_>) -> Option<()> {
         let now = self.signal.due.take()?;
         // The board NOR only needs three address bytes after the controller has checked the full address.
         let wide = self.config & 64 != 0 && self.flash.as_ref()?.chip.capacity > 1 << 24;
@@ -329,7 +330,7 @@ impl Qspi {
             4 | 8 => {
                 let [mut a, b, n] = if self.job == 4 { self.read } else { self.write };
                 let i = Bus::sram_offset(b, n)?;
-                let data = &mut ram[i..i + n as usize];
+                let data = ram.get_mut(i..i + n as usize)?;
                 if self.job == 4 {
                     for (j, x) in data.iter_mut().enumerate() {
                         *x = f.read(a as usize + j)

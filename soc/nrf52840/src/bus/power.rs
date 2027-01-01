@@ -9,11 +9,11 @@ enum State {
     Emulated,
 }
 #[derive(Serialize, Deserialize)]
-pub(super) struct Power {
+pub(crate) struct Power {
     state: State,
     gp: [u8; 2],
     ram: [u32; 9],
-    pub(super) gated: u32,
+    pub(crate) gated: u32,
     vbus_edge: bool,
     sleeping: bool,
 }
@@ -30,8 +30,11 @@ impl Default for Power {
     }
 }
 impl Power {
-    pub(super) fn accessible(&self, i: usize, len: usize) -> bool {
-        if self.gated == 0 {
+    pub fn dma<'a>(&'a self, bytes: &'a mut [u8]) -> Dma<'a> {
+        Dma { bytes, power: self }
+    }
+    pub(crate) fn accessible(&self, i: usize, len: usize) -> bool {
+        if self.gated == 0 || len == 0 {
             return true;
         }
         let section = |x: usize| {
@@ -44,7 +47,7 @@ impl Power {
         i < 262144 && (section(i)..=section(i + len - 1)).all(|s| self.gated & (1 << s) == 0)
     }
 
-    pub(super) fn access(&mut self, ram: &mut [u8], o: u32, w: Option<u32>) -> Option<u32> {
+    pub(crate) fn access(&mut self, ram: &mut [u8], o: u32, w: Option<u32>) -> Option<u32> {
         match o {
             0x500 if w.is_some() => {
                 if w == Some(1) {
@@ -89,7 +92,7 @@ impl Power {
     }
 }
 impl Bus {
-    pub(super) fn off_mode(&self) -> bool {
+    pub(crate) fn off_mode(&self) -> bool {
         matches!(self.power.state, State::Off | State::Emulated)
     }
     pub fn powered_down(&self) -> bool {
@@ -181,7 +184,7 @@ impl Bus {
         self.analog_changed();
         self.propagate();
     }
-    pub(super) fn pof_config(&mut self, w: Option<u32>) -> Option<u32> {
+    pub(crate) fn pof_config(&mut self, w: Option<u32>) -> Option<u32> {
         if let Some(v) = w {
             if v & !0xf1f != 0 || v & 1 != 0 && v & 30 < 8 {
                 return None;
@@ -271,5 +274,25 @@ impl Bus {
             self.supply.1.map(|_| self.clock.dcdc[1] != 0),
             self.clock.dcdc[0] != 0,
         )
+    }
+}
+
+pub(crate) struct Dma<'a> {
+    pub bytes: &'a mut [u8],
+    pub power: &'a Power,
+}
+impl Dma<'_> {
+    pub fn byte(&self, i: usize) -> Option<u8> {
+        Some(self.get(i..i + 1)?[0])
+    }
+    pub fn get(&self, r: std::ops::Range<usize>) -> Option<&[u8]> {
+        self.power
+            .accessible(r.start, r.len())
+            .then(|| self.bytes.get(r))?
+    }
+    pub fn get_mut(&mut self, r: std::ops::Range<usize>) -> Option<&mut [u8]> {
+        self.power
+            .accessible(r.start, r.len())
+            .then(|| self.bytes.get_mut(r))?
     }
 }

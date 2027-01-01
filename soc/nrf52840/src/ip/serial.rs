@@ -76,7 +76,9 @@ pub fn signal(events: &mut Events, out: &mut Vec<u32>, base: u32, o: u32) {
 pub struct Context<'a> {
     pub now: u64,
     pub base: u32,
-    pub ram: &'a mut [u8],
+    pub(crate) ram: crate::bus::power::Dma<'a>,
+    pub discard: u8,
+    pub failure: &'a mut Option<String>,
     pub out: &'a mut Vec<u32>,
     pub pads: u64,
 }
@@ -90,4 +92,14 @@ pub fn irq(events: Events, implemented: impl Fn(u32) -> bool) -> bool {
         pending &= pending - 1;
     }
     false
+}
+
+impl Context<'_> {
+    pub fn byte(&mut self, i: usize) -> &mut u8 {
+        if !self.ram.power.accessible(i, 1) {
+            *self.failure = Some("serial EasyDMA to unpowered RAM".into());
+            return &mut self.discard;
+        }
+        &mut self.ram.bytes[i]
+    }
 }

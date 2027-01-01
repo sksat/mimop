@@ -250,14 +250,14 @@ impl Uart {
     fn emit(&mut self, c: &mut Context, o: u32) {
         signal(&mut self.events, c.out, c.base, o)
     }
-    fn resume(&mut self, c: &Context) {
+    fn resume(&mut self, c: &mut Context) {
         if self.sending
             && !self.blocked
             && self.shifting.is_none()
             && (self.mode == 8 || self.holding.is_some())
         {
             let byte = if self.mode == 8 {
-                c.ram[self.tx.start + self.tx.amount]
+                *c.byte(self.tx.start + self.tx.amount)
             } else {
                 self.holding.unwrap()
             };
@@ -346,7 +346,7 @@ impl Uart {
             0x2c if !self.receiving => {
                 self.rx.latch()?;
                 while self.rx.pending() && !self.fifo.is_empty() {
-                    c.ram[self.rx.next()?] = self.fifo.pop_front()?
+                    *c.byte(self.rx.next()?) = self.fifo.pop_front()?
                 }
                 self.emit(c, 0x110)
             }
@@ -392,7 +392,7 @@ impl Uart {
         }
         if self.rx_due == Some(c.now) {
             self.rx_due = None;
-            c.ram[self.rx.next()?] = self.fifo.pop_front()?;
+            *c.byte(self.rx.next()?) = self.fifo.pop_front()?;
             if !self.rx.pending() {
                 self.emit(c, 0x110);
                 if self.shorts & 32 != 0 {

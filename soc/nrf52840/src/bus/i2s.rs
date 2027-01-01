@@ -132,16 +132,17 @@ impl I2s {
         s.offset = 0;
         Some(())
     }
-    fn load(&self, s: &mut Stream, ram: &[u8]) {
+    fn load(&self, s: &mut Stream, ram: &Dma<'_>) -> Option<()> {
         if self.txen != 0 {
             let i = s.active[1] + s.offset;
             let mut data = [0; 4];
             let n = 1 << self.width;
-            data[..n].copy_from_slice(&ram[i..i + n]);
+            data[..n].copy_from_slice(ram.get(i..i + n)?);
             s.tx = u32::from_le_bytes(data) << (32 - self.width());
         }
+        Some(())
     }
-    fn finish_slot(&mut self, s: &mut Stream, ram: &mut [u8]) -> Option<()> {
+    fn finish_slot(&mut self, s: &mut Stream, ram: &mut Dma<'_>) -> Option<()> {
         let n = 1 << self.width;
         if self.rxen != 0 && (self.channels == 0 || self.channels == 1 + u32::from(s.right)) {
             let width = if self.align == 0 {
@@ -151,14 +152,15 @@ impl I2s {
             };
             let value = ((s.rx << (32 - width)) as i32) >> (32 - width);
             let i = s.active[0] + s.offset;
-            ram[i..i + n].copy_from_slice(&value.to_le_bytes()[..n]);
+            ram.get_mut(i..i + n)?
+                .copy_from_slice(&value.to_le_bytes()[..n]);
         }
         if s.right || self.channels == 0 {
             s.offset += n;
             if s.offset == 4 * self.count as usize {
                 self.latch(s)?
             }
-            self.load(s, ram);
+            self.load(s, ram)?;
         }
         s.right = !s.right;
         s.bits = 0;
@@ -188,7 +190,7 @@ impl I2s {
         self.signal.due = s.sck_due.into_iter().chain(s.mck_due).min();
         self.run = Some(s)
     }
-    pub fn advance(&mut self, now: u64, pads: u64, ram: &mut [u8]) -> Option<()> {
+    pub fn advance(&mut self, now: u64, pads: u64, ram: &mut Dma<'_>) -> Option<()> {
         let mut s = self.run.take()?;
         if s.mck_due == Some(now) {
             s.mck = !s.mck;
@@ -209,7 +211,7 @@ impl I2s {
         self.schedule(s);
         Some(())
     }
-    pub fn slave_edge(&mut self, pads: u64, ram: &mut [u8]) -> Option<bool> {
+    pub fn slave_edge(&mut self, pads: u64, ram: &mut Dma<'_>) -> Option<bool> {
         if self.slave == 0 || self.run.is_none() {
             return Some(false);
         }
@@ -247,7 +249,7 @@ impl I2s {
         self.run = Some(s);
         Some(true)
     }
-    pub fn access(&mut self, now: u64, ram: &[u8], o: u32, w: Option<u32>) -> Option<u32> {
+    pub fn access(&mut self, now: u64, ram: &Dma<'_>, o: u32, w: Option<u32>) -> Option<u32> {
         if self.run.is_some() && w.is_some() && !matches!(o, 4 | 0x538 | 0x540) {
             return None;
         }
@@ -278,7 +280,7 @@ impl I2s {
                             s.mck_due = Some(now + u64::from(divider(self.freq)?))
                         }
                         self.latch(&mut s)?;
-                        self.load(&mut s, ram);
+                        self.load(&mut s, ram)?;
                         if self.slave == 0 {
                             self.send(&mut s)
                         }

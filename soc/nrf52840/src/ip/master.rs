@@ -237,7 +237,7 @@ impl Master {
         let byte = if self.mode == 1 {
             self.txd.take()?
         } else if self.tx.pending() {
-            let b = c.ram[self.tx.next()?];
+            let b = *c.byte(self.tx.next()?);
             if !self.tx.pending() {
                 self.emit(c, 0x120)
             }
@@ -277,7 +277,7 @@ impl Master {
             return Some(());
         }
         if self.rx.pending() {
-            c.ram[self.rx.next()?] = self.rxd;
+            *c.byte(self.rx.next()?) = self.rxd;
             if !self.rx.pending() {
                 self.emit(c, 0x110)
             }
@@ -333,7 +333,7 @@ impl Master {
                 self.i2c.read()
             };
             if self.mode == 6 {
-                c.ram[self.rx.next()?] = self.rxd
+                *c.byte(self.rx.next()?) = self.rxd
             }
             self.i2c.master_ack(if self.mode == 5 {
                 self.shorts & 2 == 0
@@ -344,7 +344,7 @@ impl Master {
             let b = if self.mode == 5 {
                 self.txd.take()?
             } else {
-                c.ram[self.tx.next()?]
+                *c.byte(self.tx.next()?)
             };
             let ack = if self.wired_target {
                 peer?.apply(c, |t, c| t.receive(c, b))

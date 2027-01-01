@@ -7,7 +7,9 @@ impl Bus {
             now: self.now,
             base: UART[i],
             out: &mut self.events,
-            ram: &mut self.ram,
+            discard: 0,
+            failure: &mut self.failure,
+            ram: self.power.dma(&mut self.ram),
             pads: self.pads,
         };
         let u = &mut self.uart[i];

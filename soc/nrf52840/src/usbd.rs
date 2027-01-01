@@ -209,7 +209,7 @@ impl Device {
         self.raise(2);
         Some(0)
     }
-    pub fn complete(&mut self, ram: &mut [u8]) -> Option<()> {
+    pub(crate) fn complete(&mut self, ram: &mut crate::bus::power::Dma<'_>) -> Option<()> {
         self.dma_due = None;
         let (d, i) = self.dma;
         let e = self.ep.get_mut(d)?.get_mut(i)?;
@@ -618,7 +618,11 @@ mod tests {
             assert_eq!(d.dma_due, Some(4));
             d.pulses = 0;
             let mut ram = [0];
-            d.complete(&mut ram).unwrap();
+            d.complete(&mut crate::bus::power::Dma {
+                bytes: &mut ram,
+                power: &Default::default(),
+            })
+            .unwrap();
             d.apply_shortcuts(4).unwrap();
             assert_eq!(ram, *b"x");
             assert_eq!(d.status, last == 8);
@@ -691,7 +695,11 @@ mod tests {
         d.access(0, 0x718, Some(3)).unwrap();
         d.access(0, 0x2c, Some(1)).unwrap();
         assert_eq!(d.access(0, 0x714, Some(RAM + 1)), None);
-        d.complete(&mut ram).unwrap();
+        d.complete(&mut crate::bus::power::Dma {
+            bytes: &mut ram,
+            power: &Default::default(),
+        })
+        .unwrap();
         assert_eq!(&ram[..3], b"usb");
         assert_eq!(d.access(0, 0x71c, None), Some(3));
         assert_eq!(d.access(0, 0x2c, Some(1)), None);
@@ -716,7 +724,11 @@ fn iso_frames() {
         d.access(0, o, Some(v)).unwrap();
     }
     assert_eq!(d.started, 256);
-    d.complete(&mut ram).unwrap();
+    d.complete(&mut crate::bus::power::Dma {
+        bytes: &mut ram,
+        power: &Default::default(),
+    })
+    .unwrap();
     assert_ne!(d.events.flags & (1 << 11), 0);
     assert_eq!(d.iso_in(), Some(vec![0x55; 1023]));
     assert_eq!(d.iso_in(), None);
@@ -733,7 +745,11 @@ fn iso_frames() {
     for (o, v) in [(0x7a0, RAM), (0x7a4, 512), (0x48, 1)] {
         d.access(0, o, Some(v)).unwrap();
     }
-    d.complete(&mut ram).unwrap();
+    d.complete(&mut crate::bus::power::Dma {
+        bytes: &mut ram,
+        power: &Default::default(),
+    })
+    .unwrap();
     assert_eq!(&ram[..512], &[42; 512]);
     assert_ne!(d.events.flags & (1 << 20), 0);
     d.iso_out(&[], true).unwrap();

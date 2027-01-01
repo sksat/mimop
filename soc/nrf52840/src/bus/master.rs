@@ -11,7 +11,9 @@ impl Bus {
         let mut c = Context {
             now: self.now,
             base: MASTER[i],
-            ram: &mut self.ram,
+            discard: 0,
+            failure: &mut self.failure,
+            ram: self.power.dma(&mut self.ram),
             out: &mut self.events,
             pads: self.pads,
         };
@@ -141,7 +143,9 @@ impl Bus {
             base: MASTER[i],
             now: self.now,
             out: &mut self.events,
-            ram: &mut self.ram,
+            discard: 0,
+            failure: &mut self.failure,
+            ram: self.power.dma(&mut self.ram),
             pads: self.pads,
         };
         let held = t.stretching();

@@ -11,13 +11,13 @@ impl Ecb {
         self.signal.valid(3)
             && (self.signal.due.is_none() || Bus::sram_offset(self.ptr, 48).is_some())
     }
-    pub fn access(&mut self, now: u64, ram: &[u8], o: u32, w: Option<u32>) -> Option<u32> {
+    pub fn access(&mut self, now: u64, ram: &Dma<'_>, o: u32, w: Option<u32>) -> Option<u32> {
         match (o, w) {
             (0, Some(1)) if self.signal.due.is_none() => {
                 let i = Bus::sram_offset(self.ptr, 48)?;
                 self.output = encrypt(
-                    ram[i..i + 16].try_into().ok()?,
-                    ram[i + 16..i + 32].try_into().ok()?,
+                    ram.get(i..i + 16)?.try_into().ok()?,
+                    ram.get(i + 16..i + 32)?.try_into().ok()?,
                 );
                 self.signal.due = Some(now + 461);
             }
@@ -34,11 +34,12 @@ impl Ecb {
         }
         Some(0)
     }
-    pub fn finish(&mut self, ram: &mut [u8]) {
+    pub fn finish(&mut self, ram: &mut Dma<'_>) -> Option<()> {
         let i = Bus::sram_offset(self.ptr, 48).unwrap();
-        ram[i + 32..i + 48].copy_from_slice(&self.output);
+        ram.get_mut(i + 32..i + 48)?.copy_from_slice(&self.output);
         self.signal.due = None;
         self.signal.raise(1);
+        Some(())
     }
 }
 

@@ -95,7 +95,7 @@ impl Pwm {
                 .iter()
                 .all(|s| s[1] <= 32767 && s[2] <= 0xffffff && s[3] <= 0xffffff)
     }
-    fn load(&mut self, ram: &[u8]) -> Option<()> {
+    fn load(&mut self, ram: &Dma<'_>) -> Option<()> {
         if self.offset == 0 {
             self.active = self.seq[self.current];
         }
@@ -108,7 +108,7 @@ impl Pwm {
         let i = Bus::sram_offset(ptr, count * 2)? + 2 * self.offset as usize;
         for (ch, duty) in self.duty.iter_mut().enumerate() {
             let j = i + 2 * (ch * words as usize / 4);
-            *duty = u16::from_le_bytes([ram[j], ram[j + 1]]);
+            *duty = u16::from_le_bytes([ram.byte(j)?, ram.byte(j + 1)?]);
         }
         if mode == 3 {
             self.top = u32::from(self.duty[3] & 32767);
@@ -125,7 +125,7 @@ impl Pwm {
         }
         Some(())
     }
-    fn begin(&mut self, n: usize, ram: &[u8]) -> Option<()> {
+    fn begin(&mut self, n: usize, ram: &Dma<'_>) -> Option<()> {
         self.playing = true;
         self.stop = false;
         self.step = false;
@@ -208,7 +208,7 @@ impl Pwm {
         self.signal.due = None;
         self.stop = false;
     }
-    pub fn advance(&mut self, now: u64, ram: &[u8]) -> Option<()> {
+    pub fn advance(&mut self, now: u64, ram: &Dma<'_>) -> Option<()> {
         if now - self.start + self.phase >= self.period {
             self.signal.raise(64);
             if self.stop {
@@ -253,7 +253,7 @@ impl Pwm {
         }
         self.edge(now)
     }
-    pub fn access(&mut self, now: u64, ram: &[u8], o: u32, w: Option<u32>) -> Option<u32> {
+    pub fn access(&mut self, now: u64, ram: &Dma<'_>, o: u32, w: Option<u32>) -> Option<u32> {
         match o {
             4..=16 if w == Some(1) && self.enabled == 1 => {
                 match o {
