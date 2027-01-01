@@ -302,6 +302,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn configuring_the_same_package_keeps_the_board() {
+        let src = r#"
+            version = 1
+            [identity]
+            id = "my-nano"
+            name = "My Nano"
+            mcu = "atmega328p"
+            package = "VQFN32"
+            [electrical]
+            leds = [{ signal = "PB5" }]
+        "#;
+        let config = load("test.toml", src).unwrap().0;
+        assert_eq!(config.package, Some("VQFN32"));
+        let mut nano = mimop_arduino_nano::ArduinoNano::new();
+        nano.soc_mut().gpio.portb.set_port(4);
+        let nano = nano.configured(config.clone());
+        assert_eq!(nano.soc().gpio.portb.read_pin(), 4);
+        let uno = mimop_arduino_uno::ArduinoUno::new().configured(config);
+        assert_eq!(uno.soc().variant().package, "VQFN32");
+    }
+
     // ATmega328P §14.2.1, PORTx pulls a released input high.
     #[test]
     fn pressed_switch_survives_restore() {

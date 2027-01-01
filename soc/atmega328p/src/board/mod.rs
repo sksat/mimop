@@ -57,7 +57,9 @@ pub struct Board<W> {
 
 impl<W: Wiring> Board<W> {
     pub fn configured(mut self, config: std::sync::Arc<mimop::definition::BoardConfig>) -> Self {
+        // Another package is another chip; the same one keeps what is loaded.
         if let Some(package) = config.package
+            && package != self.system.variant().package
             && crate::errata::REGISTRY.packages.contains(&package)
         {
             let mut silicon = mimop::errata::ErrataConfig::new(self.system.variant());
