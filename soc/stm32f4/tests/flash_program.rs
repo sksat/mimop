@@ -121,6 +121,7 @@ fn options_protect_sectors_and_level_two_survives_restore() {
     s.run_until(Tick(1000));
     s.reset().unwrap();
     t.restore_state(&s.save_state().unwrap()).unwrap();
+    assert!(!mimop_stm32_common::bmp::Machine::memory_accessible(&t, 0));
     for k in [0x08192a3b, 0x4c5d6e7f] {
         t.cpu_write32(F + 8, k).unwrap();
     }

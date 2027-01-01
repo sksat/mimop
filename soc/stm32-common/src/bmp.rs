@@ -13,6 +13,7 @@ macro_rules! impl_bmp_machine {
             const DEVICE: u32 = $device;
             const CORE: u32 = $core;
 
+            fn memory_accessible(&self, _: u8) -> bool { self.bus.debug_visible() }
             fn tick(&self) -> u64 { self.current_tick().0 }
             fn hz(&self) -> u32 { self.sys_clk_hz() }
             fn failed(&self) -> bool { self.halt_reason().is_some() }
@@ -30,6 +31,7 @@ macro_rules! impl_bmp_machine {
                 self.cpu_write_sized(a, b).is_ok()
             }
             fn narrow_read(&mut self, a: u32, b: &mut [u8]) -> Option<bool> {
+                if !self.bus.debug_memory(a, b.len()) { return Some(false); }
                 if !$crate::bmp::narrow_peripheral(a, b.len()) { return None; }
                 use mimop::bus::BusAccessor;
                 let result = if b.len() == 1 {
@@ -40,6 +42,7 @@ macro_rules! impl_bmp_machine {
                 Some(result.is_ok())
             }
             fn narrow_write(&mut self, a: u32, b: &[u8]) -> Option<bool> {
+                if !self.bus.debug_memory(a, b.len()) { return Some(false); }
                 $crate::bmp::narrow_peripheral(a, b.len()).then(|| self.bus_write(a, b))
             }
             $($extra)*
