@@ -270,13 +270,18 @@ impl Host {
                             return Err(Status::Malformed);
                         };
                         if let [0, 9, value, 0, 0, 0, 0, 0] = setup {
-                            let cfg = self
-                                .raw
-                                .configs
-                                .iter()
-                                .find(|b| b.get(5) == Some(&value))
-                                .ok_or(Status::Malformed)?;
-                            self.cdc = descriptor::parse(cfg)?;
+                            // Zero returns the device to the Address state (USB 2.0 §9.4.7).
+                            self.cdc = if value == 0 {
+                                None
+                            } else {
+                                let cfg = self
+                                    .raw
+                                    .configs
+                                    .iter()
+                                    .find(|b| b.get(5) == Some(&value))
+                                    .ok_or(Status::Malformed)?;
+                                descriptor::parse(cfg)?
+                            };
                             self.configuration = value;
                             self.raw.status = if self.cdc.is_some() {
                                 Status::Ready

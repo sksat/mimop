@@ -504,6 +504,20 @@ fn vendor_control_and_alternate_setting() {
 }
 
 #[test]
+fn configuration_zero_unconfigures_the_device() {
+    let mut h = Host::default();
+    let mut d = Script::new(1);
+    ready(&mut h, &mut d);
+    for (value, status) in [(0, Status::NoCdc), (3, Status::Ready)] {
+        h.submit(Transfer::control([0, 9, value, 0, 0, 0, 0, 0], vec![]))
+            .unwrap();
+        run(&mut h, &mut d, 15);
+        assert_eq!(h.result(), Some(Ok(vec![])));
+        assert_eq!(h.status(), status);
+    }
+}
+
+#[test]
 fn bulk_only_read_and_write() {
     for write in [false, true] {
         let mut h = Host::default();

@@ -135,6 +135,7 @@ impl Host {
             self.raw.status = Status::Reset;
         }
     }
+    /// Stop starting transactions. One in flight still gets its handshake, then the bus idles.
     pub fn pause(&mut self) -> Result<(), &'static str> {
         if !matches!(
             self.raw.status,
