@@ -1253,3 +1253,49 @@ fn slave_sck_on_spi1() {
         assert_eq!(r(&mut b, SPI1_BASE + 48), 0xa6);
     }
 }
+
+// RM0433 §50.4 Fig. 613. Only master MOSI and slave MISO carry the shared signal.
+#[test]
+fn half_duplex_pads() {
+    use mimop_stm32h743::{
+        gpio::PortId::{E, G},
+        spi::bit::*,
+    };
+    let mut b = bus();
+    route_nss(&mut b, SpiId::Spi6, G, 8, 5, 0);
+    w(&mut b, GPIOA_BASE + 6 * 1024 + 0x24, 0x05550005);
+    w(&mut b, GPIOA_BASE + 6 * 1024, 0x2a020000);
+    let (en, bit) = SpiId::Spi4.gate();
+    w(&mut b, R + en, 1 << bit);
+    w(&mut b, R + 0xe0, 0x50);
+    w(&mut b, GPIOA_BASE + 4 * 1024 + 32, 0x05500500);
+    w(&mut b, GPIOA_BASE + 4 * 1024, 0x2820);
+    b.wire_spi((6, [109, 110, 108]), (4, [66, 70, 69])).unwrap();
+    let (m, s) = (SPI6_BASE, SPI4_BASE);
+    w(&mut b, s + 12, CFG2_COMM_MASK | CFG2_SSM);
+    w(&mut b, m + 12, CFG2_COMM_MASK | CFG2_MASTER | CFG2_SSOE);
+    for (start, tx, rx, data) in [(0, m, s, 0xa6), (16, s, m, 0x93)] {
+        w(&mut b, tx + 4, 1);
+        w(&mut b, rx + 4, 1);
+        w(&mut b, tx, CR1_HDDIR | CR1_SPE);
+        w(&mut b, rx, CR1_SPE);
+        w(&mut b, tx + 32, data);
+        w(
+            &mut b,
+            m,
+            CR1_SPE | CR1_CSTART | if tx == m { CR1_HDDIR } else { 0 },
+        );
+        for bit in 0..8 {
+            b.sync(Tick(start + 2 * bit + 1));
+            let high = data & (128 >> bit) != 0;
+            assert_eq!(b.gpio(G).pad_levels() & (1 << 14) != 0, high);
+            assert_eq!(b.gpio(E).pad_levels() & (1 << 5) != 0, high);
+            assert_eq!(b.gpio(G).pad_levels() & (1 << 12), 0);
+            assert_eq!(b.gpio(E).pad_levels() & (1 << 6), 0);
+        }
+        b.sync(Tick(start + 16));
+        assert_eq!(r(&mut b, rx + 48), data);
+        w(&mut b, m, 0);
+        w(&mut b, s, 0);
+    }
+}

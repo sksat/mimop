@@ -537,7 +537,7 @@ impl Stm32h743Bus {
         }
         self.gpio[port].set_af_output(pin, Some(idle));
         self.dirty_ports |= 1 << port;
-        if let Some((_, slave, _)) = self
+        if let Some((master, slave, j)) = self
             .links
             .wire
             .as_ref()
@@ -545,7 +545,14 @@ impl Stm32h743Bus {
         {
             let high = cfg & CFG2_SSIOP != 0;
             slave.slave_pads(!high, idle, false);
-            slave.slave_pads(high, idle, false);
+            let first = master.initial_mosi();
+            let reply = slave.slave_pads(high, idle, first.unwrap_or(false));
+            if half && slave.peek(reg::CFG2).unwrap() & CFG2_COMM_MASK == CFG2_COMM_MASK {
+                for (p, n) in [route.mosi, self.routes.spi[j].miso].into_iter().flatten() {
+                    self.gpio[p].set_af_output(n, first.or(reply));
+                    self.dirty_ports |= 1 << p;
+                }
+            }
         }
     }
 
@@ -572,6 +579,7 @@ impl Stm32h743Bus {
             .and_then(|w| w.pair(&mut self.links.spi, i))
         {
             let other = &self.routes.spi[j];
+            let shared = half && slave.peek(reg::CFG2).unwrap() & CFG2_COMM_MASK == CFG2_COMM_MASK;
             let high = master.peek(reg::CFG2).unwrap() & CFG2_SSIOP != 0;
             master.sync_selected_edges(self.now, |clock, data, pulse| {
                 if ti {
@@ -580,16 +588,22 @@ impl Stm32h743Bus {
                     }
                 }
                 drive(route.clock, Some(clock));
-                drive(route.mosi, data);
                 drive(other.clock, Some(clock));
-                drive(other.mosi, data);
                 let reply = slave.slave_pads(
                     if ti { pulse } else { high ^ pulse },
                     clock,
                     data.unwrap_or(false),
                 );
-                drive(other.miso, reply);
-                drive(route.miso, reply);
+                if shared {
+                    // RM0433 Fig. 613 leaves master MISO and slave MOSI available to GPIO.
+                    drive(route.mosi, data.or(reply));
+                    drive(other.miso, data.or(reply));
+                } else {
+                    drive(route.mosi, data);
+                    drive(other.mosi, data);
+                    drive(other.miso, reply);
+                    drive(route.miso, reply);
+                }
                 reply.unwrap_or(false)
             });
             self.links.dirty |= 1 << j;
@@ -1036,7 +1050,13 @@ impl Stm32h743Bus {
             let route = &self.routes.spi[i];
             if off == crate::spi::reg::CR1 && spi.peek(off).unwrap() & crate::spi::bit::CR1_SPE == 0
             {
-                for (p, n) in [route.clock, route.mosi].into_iter().flatten() {
+                let cfg = spi.peek(crate::spi::reg::CFG2).unwrap();
+                let data = if spi.is_audio() || cfg & crate::spi::bit::CFG2_MASTER != 0 {
+                    route.mosi
+                } else {
+                    route.miso
+                };
+                for (p, n) in [route.clock, data].into_iter().flatten() {
                     self.gpio[p].set_af_output(n, None);
                     self.dirty_ports |= 1 << p;
                 }
