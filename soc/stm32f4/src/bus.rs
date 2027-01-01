@@ -509,6 +509,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 
     pub(crate) fn restore_caches(&mut self) {
         self.refresh_gates();
+        self.refresh_pair_clocks();
         self.rebuild_port_events();
         self.auxiliary = Default::default();
         self.rtc.schedule(!self.stopped);

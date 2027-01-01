@@ -68,3 +68,54 @@ fn paired_audio_component() {
     }
     assert!(b.save_state().unwrap() == copy.save_state().unwrap());
 }
+
+// RM0390 §26.6.2. A slave pair accepts the same external clock only with both AF routes present.
+#[test]
+fn slave_audio_pair_clock() {
+    let mut board = Board::new();
+    for spec in [
+        "audio,ck=PA5,ws=PA4,sdout=PA7,i2s=1",
+        "audio,source=1,ck=PB13,ws=PB12,sdin=PB15,i2s=2",
+    ] {
+        board.attach_bus_component(&spec.parse().unwrap()).unwrap();
+    }
+    let bus = board.soc_mut().bus_mut();
+    for (addr, v) in [
+        (0x40023830, 3),
+        (0x40023840, 1 << 14),
+        (0x40023844, 4096),
+        (0x40020000, 0xaa00),
+        (0x40020020, 0x55550000),
+        (0x40020400, 0xaa000000),
+        (0x40020424, 0x50550000),
+        (0x4000381c, 0xd00),
+        (0x4001301c, 0xc00),
+    ] {
+        bus.write32(&(), addr, v).unwrap();
+    }
+    for connected in [true, false] {
+        bus.write32(
+            &(),
+            0x40020424,
+            if connected { 0x50550000 } else { 0x50050000 },
+        )
+        .unwrap();
+        for channel in [false, true] {
+            bus.write32(&(), 0x4001300c, 0x7171).unwrap();
+            for bit in (0..16).rev() {
+                bus.gpio_mut(PortId::B)
+                    .set_external(15, Some(0x3421 & (1 << bit) != 0));
+                for ck in [true, false] {
+                    bus.i2s_input(SpiId::One, ck, channel ^ (bit == 0), false);
+                }
+            }
+            assert_eq!(
+                bus.read32(&(), 0x40003808).unwrap() & 1,
+                u32::from(connected)
+            );
+            if connected {
+                assert_eq!(bus.read32(&(), 0x4000380c).unwrap(), 0x3421);
+            }
+        }
+    }
+}

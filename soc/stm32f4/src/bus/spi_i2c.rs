@@ -4,6 +4,8 @@ use mimop_stm32_common::ip::spdifrx::Receiver;
 #[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 struct Audio {
     pair: Option<(SpiId, SpiId)>,
+    #[serde(skip)]
+    clocks_connected: bool,
     rx: Option<Receiver>,
     sai: mimop_stm32_common::ip::sai::Fabric,
 }
@@ -118,6 +120,11 @@ impl SerialPorts {
         self.cs = old.cs;
         self.has_routes = old.has_routes;
     }
+    fn clock_peer(&self, i: usize) -> Option<SpiId> {
+        let audio = self.audio.as_ref()?;
+        let (main, peer) = audio.pair?;
+        (main.index() == i && audio.clocks_connected).then_some(peer)
+    }
     fn update(&mut self, index: usize, enabled: bool) {
         let (due, shift, mask, level) = if index < self.spi.len() {
             let ip = &self.spi[index];
@@ -191,8 +198,7 @@ impl SerialPorts {
         for i in mimop_stm32_common::boundary::indices(scheduled.into()) {
             if self.deadlines.at(i).is_some_and(|d| d <= now) {
                 if i < self.spi.len() {
-                    if let Some((m, s)) = self.audio.as_ref().and_then(|a| a.pair)
-                        && m.index() == i
+                    if let Some(s) = self.clock_peer(i)
                         && self.spi[i].i2s_selected()
                     {
                         let [main, secondary] = self.spi.get_disjoint_mut([i, s.index()]).unwrap();
@@ -393,6 +399,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             ));
         }
         self.ports.audio.get_or_insert_with(Default::default).pair = Some((main, secondary));
+        self.refresh_pair_clocks();
         Ok(())
     }
     pub fn wire_spi(
@@ -502,6 +509,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             .audio_port()
     }
     pub fn i2s_input(&mut self, id: SpiId, ck: bool, ws: bool, sd: bool) -> Option<bool> {
+        if let Some(peer) = self.ports.clock_peer(id.index()) {
+            let secondary = &mut self.ports.spi[peer.index()];
+            secondary.i2s_shared_clock(ck, ws, self.now);
+            secondary.drive_i2s(&mut self.gpio);
+            self.ports
+                .update(peer.index(), self.enabled(Target::Spi(peer.index(), 0)));
+        }
         if let Some(Some(ext)) = self.ports.extensions.get_mut(id.index().wrapping_sub(1)) {
             ext.i2s_shared_clock(ck, ws, self.now);
             ext.drive_i2s(&mut self.gpio);
@@ -553,13 +567,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 .is_some_and(|a| a.sai.kernel_cycle(0, &mut self.gpio, t));
             for &id in C::SPI {
                 let i = id.index();
-                let pair = self
-                    .ports
-                    .audio
-                    .as_ref()
-                    .and_then(|a| a.pair)
-                    .filter(|(master, _)| *master == id);
-                let advanced = if let Some((_, slave)) = pair {
+                let advanced = if let Some(slave) = self.ports.clock_peer(i) {
                     let [main, secondary] =
                         self.ports.spi.get_disjoint_mut([i, slave.index()]).unwrap();
                     let advanced = main.i2s_ckin(t, Some(secondary));
@@ -663,7 +671,25 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         n
     }
 
+    // Instance attachments bypass the mux. Board wires require both ends of CK and WS.
+    pub(super) fn refresh_pair_clocks(&mut self) {
+        use mimop::bus_component::BusSignal::{Ck, Ws};
+        let Some((main, peer)) = self.audio_pair() else {
+            return;
+        };
+        let connected = [main, peer].into_iter().all(|id| {
+            self.attached_audio(id).is_none_or(|p| {
+                p.route().iter().all(|&(signal, key)| {
+                    !matches!(signal, Ck | Ws)
+                        || Self::bus_route(&self.gpio, key, signal, id.index() as u8 + 1).is_ok()
+                })
+            })
+        });
+        self.ports.audio.as_mut().unwrap().clocks_connected = connected;
+    }
+
     pub(super) fn reroute_ports(&mut self) {
+        self.refresh_pair_clocks();
         if !self.ports.has_routes {
             return;
         }
@@ -712,6 +738,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             .map(RouteError::explain)
     }
     pub(super) fn refresh_links(&mut self) {
+        self.refresh_pair_clocks();
         for (i, spi) in self.ports.spi.iter_mut().enumerate() {
             if spi.master_enabled() {
                 spi.route_spi(
