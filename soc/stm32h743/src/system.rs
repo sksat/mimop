@@ -336,8 +336,10 @@ impl Stm32h743System {
             && (!DEBUG || !self.debug.trapped())
             && (!WATCH_CLOCK || self.sys_clk_hz() == hz)
         {
-            // A RAM read can raise an interrupt before the next ordinary MMIO boundary.
-            if (self.bus.caches.is_some() || !self.bus.ram_checks.is_empty())
+            // FMC wait states and ECC faults can cross a boundary on a fetch alone.
+            if (self.bus.caches.is_some()
+                || !self.bus.ram_checks.is_empty()
+                || self.bus.fmc.read(0).unwrap() >> 31 != 0)
                 && self.sleep.kind.is_none()
             {
                 if !self.step_one_impl::<DEBUG>() {

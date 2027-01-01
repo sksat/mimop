@@ -165,7 +165,8 @@ impl V7mBus for Stm32h743Bus {
         }
     }
     fn flash_attention(&self) -> bool {
-        self.flash_if.attention()
+        // Both flash and FMC use the timed instruction retirement path.
+        self.flash_if.attention() || self.fmc.read(0).unwrap() >> 31 != 0
     }
 
     const FLASH_BASE: u32 = m::FLASH_BASE;

@@ -92,6 +92,7 @@ impl Stm32h743Bus {
                     .set_unsupported(format!("FMC cache writeback unavailable at {base:#x}"));
                 return;
             }
+            self.wait_fmc(base, 32, true);
             for k in (0..32).step_by(4) {
                 let v = read_bytes(&line.bytes, k, 4);
                 if self
@@ -206,6 +207,7 @@ impl Stm32h743Bus {
             l.base = Some(base);
             let p = pos & !31;
             if internal.is_none() {
+                self.wait_fmc(base, 32, false);
                 for k in (0..32).step_by(4) {
                     let word = self
                         .external_access(base + k as u32, AccessWidth::Word, None)

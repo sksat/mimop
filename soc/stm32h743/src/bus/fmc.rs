@@ -266,6 +266,56 @@ impl Stm32h743Bus {
     pub fn sdram_image(&self, bank: usize) -> Option<&[u8]> {
         self.sdram.get(bank.checked_sub(1)?)?.as_deref()
     }
+    // RM0433 §§22.7.4–6. Treat one CPU request as one transaction, without arbitration.
+    pub(super) fn wait_fmc(&mut self, address: u32, n: u32, write: bool) {
+        let control = self.fmc.read(0).unwrap();
+        if address >> 28 != if control >> 24 & 3 == 1 { 12 } else { 6 } {
+            return;
+        }
+        let reg = (address >> 26 & 3) * 8;
+        let bcr = self.fmc.read(reg).unwrap();
+        let bytes = 1 << (bcr >> 4 & 3);
+        let beats = n.div_ceil(bytes);
+        let sync = bcr & 256 != 0 && (!write || bcr & (1 << 19) != 0);
+        let extended = bcr & (1 << 14) != 0;
+        let timing = self
+            .fmc
+            .read(reg + if write && extended && !sync { 0x104 } else { 4 })
+            .unwrap();
+        let cycles = if sync {
+            let clock = if control & (1 << 20) != 0 {
+                self.fmc.read(4).unwrap()
+            } else {
+                timing
+            };
+            let div = (1 + (clock >> 20 & 15)).max(bytes / n);
+            (1 + (timing >> 24 & 15) + 2 + beats) * div
+        } else {
+            let held = bcr & 2 != 0 || extended && timing >> 28 == 3;
+            let hold = if held { timing >> 4 & 15 } else { 0 };
+            let turn = if held {
+                timing >> 16 & 15
+            } else {
+                u32::from(!write)
+            };
+            ((timing & 15) + hold + (timing >> 8 & 255) + u32::from(write)) * beats
+                + (beats - 1) * turn
+        };
+        let Ok(Some((num, den))) = self.rcc.memory_ratio(0) else {
+            self.attention
+                .set_unsupported("FMC kernel clock unavailable".into());
+            return;
+        };
+        let ticks = (u64::from(cycles) * num).div_ceil(den).max(1);
+        let previous = self.flash_if.replace_stall(0);
+        let start = if previous == 0 {
+            self.now.0
+        } else {
+            previous.saturating_add(1)
+        };
+        self.flash_if.replace_stall(start.saturating_add(ticks - 1));
+    }
+
     fn parallel_bank(&self, address: u32, write: Option<u32>) -> Result<(usize, usize), BusError> {
         let fault = BusError::Unmapped { address };
         let bank = (address >> 26 & 3) as usize;
@@ -288,6 +338,12 @@ impl Stm32h743Bus {
             })
             .unwrap();
         let kind = bcr >> 2 & 3;
+        let held = mux || bcr & (1 << 14) != 0 && timing >> 28 == 3;
+        let clock = if self.fmc.read(0).unwrap() & (1 << 20) != 0 {
+            self.fmc.read(4).unwrap()
+        } else {
+            timing
+        };
         if bcr & 1 == 0
             || bytes > 4
             || bytes == 4
@@ -296,10 +352,11 @@ impl Stm32h743Bus {
             || (kind == 2) != nor
             || nor && bcr & 64 == 0
             || write.is_some() && bcr & 4096 == 0
-            || burst && (timing >> 20 & 15 == 0 || !self.af12(51))
+            || burst && (clock >> 20 & 15 == 0 || !self.af12(51))
             || !burst
                 && (timing >> 8 & 255 == 0
-                    || (mux || kind == 1 || timing >> 28 == 3) && timing & 15 == 0)
+                    || (held || kind == 1) && timing & 15 == 0
+                    || held && timing >> 4 & 15 == 0)
             || !self.af12([55, 105, 106, 108][bank])
             || !self.af12(if write.is_some() { 53 } else { 52 })
             || mux && !self.af12(23)

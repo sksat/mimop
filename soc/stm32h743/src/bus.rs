@@ -1099,7 +1099,9 @@ impl Stm32h743Bus {
                 .ok_or(BusError::Unmapped { address });
         }
         if matches!(address >> 28, 6..=8 | 12 | 13) {
-            return self.external_access(address, width, None);
+            let value = self.external_access(address, width, None)?;
+            self.wait_fmc(address, mimop::bus::width_bytes(width), false);
+            return Ok(value);
         }
         match width {
             AccessWidth::Word => self.read_register::<true>(address, width),
@@ -1288,9 +1290,11 @@ impl Stm32h743Bus {
         value: u32,
     ) -> Result<(), BusError> {
         if matches!(address >> 28, 6..=8 | 12 | 13) {
-            return self
-                .external_access(address, width, Some(value))
-                .map(|_| ());
+            self.external_access(address, width, Some(value))?;
+            if CPU {
+                self.wait_fmc(address, mimop::bus::width_bytes(width), true);
+            }
+            return Ok(());
         }
         match width {
             AccessWidth::Word => self.write_register::<CPU, true>(address, width, value),

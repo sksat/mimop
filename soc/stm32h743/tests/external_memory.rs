@@ -287,3 +287,47 @@ fn nand_ready_interrupt() {
         assert!(!b.irq_line(48));
     }
 }
+
+// RM0433 §22.7.4 figures 99–111, §22.7.5 and FMC_BTR1.
+// One byte read, zero contention, fmc_ker_ck = CPU clock.
+#[test]
+fn static_bank_timing() {
+    for (mode, ticks) in [(0, 5), (1, 5), (2, 5), (3, 9)] {
+        let mut s = program(&[0x4801, 0x7801, 0xe7fe, 0, 0, 0x6000]);
+        let b = s.bus_mut();
+        let nor = mode == 1 || mode == 2;
+        b.attach_fmc(
+            1,
+            if nor {
+                ExternalMemory::nor(vec![42; 65536])
+            } else {
+                ExternalMemory::sram(vec![42; 4096])
+            },
+        )
+        .unwrap();
+        init(b);
+        route(b, 6, &[2, 3, 4, 5]);
+        w(b, FMC + 4, mode << 28 | 0x342);
+        w(b, FMC, if nor { 0x80005049 } else { 0x80005001 });
+        assert!(s.step_one());
+        let before = s.current_tick().0;
+        assert!(s.step_one());
+        assert_eq!(s.cpu().reg.r[1], 42);
+        assert_eq!(s.current_tick().0 - before, ticks);
+    }
+    let mut s = program(&[0x4801, 0x6801, 0xe7fe, 0, 0, 0x6000]);
+    let b = s.bus_mut();
+    b.attach_fmc(1, ExternalMemory::nor(vec![42; 65536]))
+        .unwrap();
+    init(b);
+    route(b, 3, &[3]);
+    route(b, 6, &[2, 3, 4, 5]);
+    w(b, FMC + 4, 0x01200000);
+    w(b, FMC, 0x80001149);
+    assert!(s.step_one());
+    let before = s.current_tick().0;
+    assert!(s.step_one());
+    assert_eq!(s.cpu().reg.r[1], 0x2a2a2a2a);
+    // One address clock, DATLAT+2, four data clocks at CLKDIV+1.
+    assert_eq!(s.current_tick().0 - before, (1 + 3 + 4) * 3);
+}
