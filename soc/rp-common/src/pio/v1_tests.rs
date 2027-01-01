@@ -484,3 +484,17 @@ fn delay_refill_bounds_batch() {
     p.step(Tick(2), 0);
     assert_eq!(p.sm[0].osr, 42);
 }
+
+// §§10.6.1 and 11.7 table 1070. Only bit 4 is writable. A sample from the
+// previous window must not appear on a hidden pin after relocation.
+#[test]
+fn relocation_filters_the_debug_sample_while_running() {
+    let mut p = Block::new();
+    p.set_isolation(1 << 16, [false; 2]);
+    write(&mut p, 0, 1);
+    p.step(Tick(1), 1);
+    assert_eq!(p.last_gpio_in(), 1);
+    p.write_reg(0x168, u32::MAX, WriteKind::Normal, Tick(1));
+    assert_eq!(p.read_reg(0x168), 16);
+    assert_eq!(p.last_gpio_in(), 0);
+}

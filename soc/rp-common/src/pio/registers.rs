@@ -267,6 +267,9 @@ impl<V: PioVersion> PioCore<V> {
                 let map = V::MAP;
                 if let Some(e) = V::extension_mut(&mut self.ext) {
                     e.write_window(&mut self.fifo, o, value, write_kind);
+                    if Some(o) == map.gpiobase {
+                        self.last_gpio_in &= !(e.hidden >> e.gpiobase) as u32;
+                    }
                 }
                 let mask = if V::Port::V1 { 0xffff } else { 0xfff };
                 if o == map.intr || o == map.irq0_ints || o == map.irq1_ints {
