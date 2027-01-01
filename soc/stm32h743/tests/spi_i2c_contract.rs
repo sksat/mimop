@@ -890,3 +890,26 @@ proptest::proptest! {
         assert_eq!(port.take().unwrap().value,(payload as i32)>>16);
     }
 }
+
+// RM0433 §50.5.1 Fig.624. NSS pulses high for a full clock before the first MSB.
+#[test]
+fn spi6_ti_clock_and_sync() {
+    use mimop_stm32h743::{gpio::PortId::G, spi::bit::*};
+    let mut b = bus();
+    let mode = (1 << CFG2_SP_SHIFT) | CFG2_CPOL | CFG2_LSBFRST;
+    route_nss(&mut b, SpiId::Spi6, G, 8, 5, mode);
+    w(&mut b, GPIOA_BASE + 6 * 1024 + 0x24, 0x05550005);
+    w(&mut b, GPIOA_BASE + 6 * 1024, 0x2a020000);
+    b.gpio_mut(G).set_external(12, Some(true));
+    frame_with_mode(&mut b, SPI6_BASE, mode);
+    for t in 1..=18 {
+        b.sync(Tick(t));
+        let pins = b.gpio(G).pad_levels();
+        assert_eq!(pins & (1 << 13) != 0, t % 2 == 1);
+        assert_eq!(pins & (1 << 8) != 0, t <= 2);
+        if t >= 3 {
+            assert_eq!(pins & (1 << 14) != 0, 0xa6 & (1 << (7 - (t - 3) / 2)) != 0);
+        }
+    }
+    assert_eq!(r(&mut b, SPI6_BASE + 48), 255);
+}

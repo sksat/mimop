@@ -474,6 +474,15 @@ impl Stm32h743Bus {
         }
         let controller = &self.links.spi[i];
         let cfg = controller.peek(reg::CFG2).unwrap();
+        if cfg & (CFG2_MASTER | CFG2_SP_MASK) == CFG2_MASTER | (1 << CFG2_SP_SHIFT) {
+            if !controller.observing_edges() {
+                for &(p, n) in &self.routes.nss[i] {
+                    self.gpio[p].set_af_output(n, Some(false));
+                    self.dirty_ports |= 1 << p;
+                }
+            }
+            return true;
+        }
         let output = cfg & (CFG2_MASTER | CFG2_SSOE | CFG2_SSM) == CFG2_MASTER | CFG2_SSOE;
         let active = controller.peek(reg::CR1).unwrap() & CR1_CSTART != 0;
         let active_high = cfg & CFG2_SSIOP != 0;
@@ -502,7 +511,7 @@ impl Stm32h743Bus {
         if !(wired || input) || !self.links.spi[i].observe_edges() {
             return;
         }
-        let idle = cfg & CFG2_CPOL != 0;
+        let idle = cfg & (CFG2_CPOL | CFG2_SP_MASK) == CFG2_CPOL;
         if let Some((p, n)) = route.mosi {
             self.gpio[p].set_af_output(n, self.links.spi[i].initial_mosi());
             self.dirty_ports |= 1 << p;
@@ -524,7 +533,9 @@ impl Stm32h743Bus {
     fn sync_spi_edges(&mut self, i: usize) {
         use crate::spi::{bit::*, reg};
         let route = &self.routes.spi[i];
-        let half = self.links.spi[i].peek(reg::CFG2).unwrap() & CFG2_COMM_MASK == CFG2_COMM_MASK;
+        let cfg = self.links.spi[i].peek(reg::CFG2).unwrap();
+        let ti = cfg & CFG2_SP_MASK != 0;
+        let half = cfg & CFG2_COMM_MASK == CFG2_COMM_MASK;
         let input = if half { route.mosi } else { route.miso };
         let level = input.is_some_and(|(p, n)| self.gpio[p].pad_levels() & (1 << n) != 0);
         let gpio = &mut self.gpio;
@@ -543,12 +554,18 @@ impl Stm32h743Bus {
         {
             let other = &self.routes.spi[j];
             let high = master.peek(reg::CFG2).unwrap() & CFG2_SSIOP != 0;
-            master.sync_edges(self.now, |clock, data| {
+            master.sync_selected_edges(self.now, |clock, data, pulse| {
+                if ti {
+                    for &pin in &self.routes.nss[i] {
+                        drive(Some(pin), Some(pulse));
+                    }
+                }
                 drive(route.clock, Some(clock));
                 drive(route.mosi, data);
                 drive(other.clock, Some(clock));
                 drive(other.mosi, data);
-                let reply = slave.slave_pads(high, clock, data.unwrap_or(false));
+                let reply =
+                    slave.slave_pads(if ti { pulse } else { high }, clock, data.unwrap_or(false));
                 drive(other.miso, reply);
                 drive(route.miso, reply);
                 reply.unwrap_or(false)
@@ -556,7 +573,12 @@ impl Stm32h743Bus {
             self.links.dirty |= 1 << j;
         } else {
             let master = &mut self.links.spi[i];
-            master.sync_edges(self.now, |clock, data| {
+            master.sync_selected_edges(self.now, |clock, data, pulse| {
+                if ti {
+                    for &pin in &self.routes.nss[i] {
+                        drive(Some(pin), Some(pulse));
+                    }
+                }
                 drive(route.clock, Some(clock));
                 drive(route.mosi, data);
                 level

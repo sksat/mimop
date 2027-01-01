@@ -851,3 +851,41 @@ fn ti_frame_ignores_software_nss_and_bit_order() {
     assert_eq!(slave.slave_frame(0x96, 8), Some(0x69));
     assert_eq!(slave.read(RXDR, Tick(0)), 0x96);
 }
+
+// RM0433 §50.5.1, Fig.624. A pulse leads the first word and overlaps the preceding LSB.
+#[test]
+fn ti_sync_pulses_and_falling_edge_sampling() {
+    let ti = 1 << CFG2_SP_SHIFT;
+    let mut m = setup(Caps::FULL, 7, ti | CFG2_CPOL | CFG2_LSBFRST, 2);
+    let mut s = SpiV3::new(Caps::FULL);
+    for (r, v) in [(CFG1, 7), (CFG2, ti), (CR1, ON), (TXDR, 0x1234)] {
+        s.write(r, v, if r == TXDR { 65535 } else { !0 }, Tick(0));
+    }
+    m.write(TXDR, 0xfa31, 65535, Tick(0));
+    m.write(CR1, GO, !0, Tick(0));
+    assert!(m.observe_edges());
+    let mut bits = 0;
+    let mut pulses = Vec::new();
+    for t in 1..=34 {
+        assert_eq!(m.next_event(), Some(Tick(t)));
+        m.sync_selected_edges(Tick(t), |ck, mosi, fs| {
+            assert_eq!(ck, t % 2 == 1);
+            if !ck {
+                if fs {
+                    pulses.push(bits);
+                }
+                bits += 1;
+            }
+            s.slave_pads(fs, ck, mosi.unwrap_or(false)).unwrap_or(false)
+        });
+    }
+    assert_eq!(pulses, [0, 8]);
+    assert_eq!(s.read(RXDR, Tick(34)), 0xfa31);
+    assert_eq!(m.read(RXDR, Tick(34)), 0x1234);
+    assert_eq!(sr(&s) & SR_TIFRE, 0);
+    for fs in [true, false, true] {
+        s.slave_pads(fs, true, false);
+        s.slave_pads(fs, false, false);
+    }
+    assert_ne!(sr(&s) & SR_TIFRE, 0);
+}

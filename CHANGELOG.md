@@ -132,6 +132,7 @@ All crates in the workspace share one version and are released together.
   further reception until firmware clears OVR. SPI slaves can shift Motorola
   frames on external clock edges with hardware or software slave selection.
   Wired SPI masters drive SCK and MOSI and sample MISO on clock edges.
+  TI transfers use fixed bit order and a synchronization pulse before each word.
   SPI1–3 support I2S clock and data pins, full duplex, FIFO transfers and
   timestamped samples through the Rust audio port.
   DMA, BDMA and MDMA share the CPU's peripheral access rules.

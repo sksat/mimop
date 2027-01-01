@@ -814,14 +814,61 @@ impl<I: SpiV3Instance> SpiV3<I> {
         }
     }
 
-    /// Sample Motorola slave pads after the SoC has settled the levels for this tick.
+    fn ti(&self) -> bool {
+        self.cfg2 & CFG2_SP_MASK == 1 << CFG2_SP_SHIFT
+    }
+
+    // RM0433 Fig.624 samples the pulse with the preceding LSB.
+    fn slave_ti(&mut self, fs: bool, clock: bool, data: bool) -> Option<bool> {
+        if clock == self.slave.clock {
+            return self.slave.drive;
+        }
+        self.slave.clock = clock;
+        if !self.slave.selected {
+            self.slave.drive = None;
+            if !clock && fs && (self.size() == 0 || self.remaining != 0 || self.crc_phase) {
+                self.select_external();
+                self.slave.selected = true;
+            }
+            return None;
+        }
+        let bits = self.frame_bits();
+        if clock {
+            if self.slave.output.is_none() {
+                self.slave.output = Some(self.outgoing());
+            }
+            self.slave.drive = self
+                .transmit()
+                .then(|| self.slave.output.unwrap() & (1 << (bits - 1 - self.slave.samples)) != 0);
+        } else {
+            self.slave.input = (self.slave.input << 1) | u32::from(data);
+            self.slave.samples += 1;
+            if self.slave.samples == bits {
+                let word = self.slave.output.take().unwrap_or_default();
+                let input = std::mem::take(&mut self.slave.input);
+                self.slave.samples = 0;
+                self.finish_slave(word, input);
+                self.slave.selected =
+                    fs && (self.size() == 0 || self.remaining != 0 || self.crc_phase);
+            } else if fs {
+                self.flags |= SR_TIFRE;
+            }
+        }
+        self.slave.drive
+    }
+
+    /// Sample slave pads after the SoC has settled the levels for this tick.
     pub fn slave_pads(&mut self, nss: bool, clock: bool, data: bool) -> Option<bool> {
         if self.cr1 & CR1_SPE == 0
-            || self.cfg2 & (CFG2_MASTER | CFG2_SP_MASK) != 0
+            || self.cfg2 & CFG2_MASTER != 0
+            || self.is_audio()
             || !self.clock_enabled
             || self.unsupported().is_some()
         {
             return None;
+        }
+        if self.ti() {
+            return self.slave_ti(nss, clock, data);
         }
         let software = self.cfg2 & CFG2_SSM != 0;
         let level = if software {
@@ -917,7 +964,9 @@ impl<I: SpiV3Instance> SpiV3<I> {
         let br = self.cfg1 >> CFG1_MBR_SHIFT;
         // HAL assertion_delay is a hardware SS setup delay. MIDI is a
         // minimum gap: time already spent waiting for TX data counts.
-        let idle = if self.end.is_some() {
+        let idle = if self.ti() {
+            u32::from(self.end.is_none() || self.end.is_some_and(|end| end < now))
+        } else if self.end.is_some() {
             (self.cfg2 & CFG2_MIDI_MASK) >> CFG2_MIDI_SHIFT
         } else if self.cfg2 & CFG2_SSOE != 0 {
             self.cfg2 & CFG2_MSSI_MASK
@@ -968,7 +1017,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
 
     #[inline(never)]
     fn observed_deadline(&self, frame: &Frame, edges: &MasterShift) -> Tick {
-        let left = 2 * self.frame_bits() - edges.count - 1;
+        let left = 2 * (self.frame_bits() + u8::from(self.ti())) - edges.count - 1;
         let br = self.cfg1 >> CFG1_MBR_SHIFT;
         let back = (((u128::from(left) * u128::from(edges.num)) << br)
             + u128::from(edges.rounding))
@@ -987,7 +1036,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
 
     pub fn initial_mosi(&self) -> Option<bool> {
         let frame = self.active.as_ref()?;
-        if !self.transmit() || self.cfg2 & CFG2_CPHA != 0 {
+        if self.ti() || !self.transmit() || self.cfg2 & CFG2_CPHA != 0 {
             return None;
         }
         let bits = self.frame_bits();
@@ -1000,7 +1049,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         let Some(frame) = &mut self.active else {
             return false;
         };
-        if frame.edges.is_some() || self.cfg2 & CFG2_SP_MASK != 0 {
+        if frame.edges.is_some() {
             return false;
         }
         frame.edges = Some(MasterShift {
@@ -1015,8 +1064,17 @@ impl<I: SpiV3Instance> SpiV3<I> {
 
     /// The callback settles clock and data together before returning the input level.
     pub fn sync_edges(&mut self, now: Tick, mut exchange: impl FnMut(bool, Option<bool>) -> bool) {
-        let idle = self.cfg2 & CFG2_CPOL != 0;
-        let second = self.cfg2 & CFG2_CPHA != 0;
+        self.sync_selected_edges(now, |ck, data, _| exchange(ck, data));
+    }
+
+    pub fn sync_selected_edges(
+        &mut self,
+        now: Tick,
+        mut exchange: impl FnMut(bool, Option<bool>, bool) -> bool,
+    ) {
+        let ti = self.ti();
+        let idle = !ti && self.cfg2 & CFG2_CPOL != 0;
+        let second = ti || self.cfg2 & CFG2_CPHA != 0;
         let lsb = self.lsb_first();
         while self.clock_enabled
             && self
@@ -1026,18 +1084,31 @@ impl<I: SpiV3Instance> SpiV3<I> {
         {
             let bits = self.frame_bits();
             let transmit = self.transmit();
+            let pulse = ti
+                && self.cr1 & CR1_CSUSP == 0
+                && !self.crc_phase
+                && (if self.remaining == 1 && self.extension() == 0 {
+                    self.cfg1 & CFG1_CRCEN != 0
+                } else {
+                    !transmit || self.tx.len() >= self.width()
+                });
             let frame = self.active.as_mut().unwrap();
             let Some(edges) = &mut frame.edges else { break };
             let leading = edges.count % 2 == 0;
-            let index = (edges.count + u8::from(!second && !leading)) / 2;
+            if ti && edges.count < 2 {
+                exchange(leading, None, true);
+                edges.count += 1;
+                continue;
+            }
+            let index = (edges.count - 2 * u8::from(ti) + u8::from(!second && !leading)) / 2;
             let wire = engine::wire_order(frame.word, bits, lsb);
             let data = transmit.then(|| wire & (1 << (bits - 1 - index.min(bits - 1))) != 0);
-            let input = exchange(idle != leading, data);
+            let input = exchange(idle != leading, data, pulse && index + 1 == bits);
             if leading != second {
                 edges.received = (edges.received << 1) | u32::from(input);
             }
             edges.count += 1;
-            if edges.count == bits * 2 {
+            if edges.count == (bits + u8::from(ti)) * 2 {
                 let reply = engine::wire_order(edges.received, bits, lsb);
                 let frame = self.active.take().unwrap();
                 self.finish(frame.word, reply);
@@ -1045,7 +1116,9 @@ impl<I: SpiV3Instance> SpiV3<I> {
                     break;
                 }
                 self.start(frame.end);
-                self.observe_edges();
+                if self.observe_edges() && ti {
+                    self.active.as_mut().unwrap().edges.as_mut().unwrap().count = 2;
+                }
             }
         }
     }
@@ -1204,7 +1277,9 @@ impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
             || self.active.as_ref().is_some_and(|f| {
                 self.end != Some(f.end)
                     || f.edges.as_ref().is_some_and(|e| {
-                        e.count >= 2 * self.frame_bits() || e.num == 0 || e.rounding >= e.den
+                        e.count >= 2 * (self.frame_bits() + u8::from(self.ti()))
+                            || e.num == 0
+                            || e.rounding >= e.den
                     })
                     || self.cr1 & CR1_CSTART == 0
                     || self.unsupported().is_some()
