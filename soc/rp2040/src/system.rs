@@ -5008,7 +5008,14 @@ impl Rp2040System {
                 .spi_bus
                 .needs_precise_gpio(&self.periph.io_bank0, false))
             || self.periph.io_bank0.needs_precise_gpio()
-            || self.periph.io_bank0.pads.ie != u64::MAX && pio_next_due(&self.periph) != u64::MAX
+            // E6 leaves four inputs disabled on B2. An unmuxed pin held
+            // low gives PIO the same sample before and after IE filtering.
+            || self.periph.io_bank0.pads.ie != u64::MAX
+                && pio_next_due(&self.periph) != u64::MAX
+                && !self.periph.io_bank0.pads.ie
+                    & (!self.periph.io_bank0.func_mask(31)
+                        | self.periph.io_bank0.pads.floating(0)
+                        | u64::from(self.gpio_pin_level())) != 0
         {
             return None;
         }
