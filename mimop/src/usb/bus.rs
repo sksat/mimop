@@ -44,7 +44,7 @@ impl Speed {
             _ => 64,
         })
     }
-    pub fn accepts(self, e: Endpoint, p: &Packet) -> bool {
+    pub fn accepts<const N: usize>(self, e: Endpoint, p: &super::Payload<N>) -> bool {
         self.limit(e)
             .is_some_and(|n| p.valid() && p.bytes().len() <= n)
     }
@@ -53,16 +53,16 @@ impl Speed {
     }
 }
 
-impl Token {
+impl<const N: usize> super::WireToken<N> {
     fn valid(self, s: Speed, e: Endpoint) -> bool {
         self.address < 128
             && self.ep < 16
             && (self.ep != 0 || e == Endpoint::Control)
             && s.limit(e).is_some()
             && match self.kind {
-                Kind::Setup(pid, _) => pid == Pid::Data0 && e == Endpoint::Control,
-                Kind::Out(_, p) => s.accepts(e, &p),
-                Kind::In => true,
+                super::WireKind::Setup(pid, _) => pid == Pid::Data0 && e == Endpoint::Control,
+                super::WireKind::Out(_, p) => s.accepts(e, &p),
+                super::WireKind::In => true,
             }
     }
 }
@@ -73,27 +73,7 @@ pub fn exchange<D: UsbDevicePort + ?Sized>(d: &mut D, at: u64, e: Endpoint, t: T
         return Answer::Silent;
     }
     if e == Endpoint::Isochronous {
-        let input = t.kind == Kind::In;
-        let mut p = match t.kind {
-            Kind::Out(_, p) => p,
-            _ => Packet::default(),
-        };
-        let n = if input {
-            d.speed().limit(e).unwrap()
-        } else {
-            p.bytes().len()
-        };
-        return match d.iso(
-            at,
-            t.address,
-            t.ep | if input { 128 } else { 0 },
-            &mut p.data[..n],
-        ) {
-            Some(len) if input && len <= n => {
-                Answer::Data(Pid::Data0, Packet::new(&p.data[..len]).unwrap())
-            }
-            _ => Answer::Silent,
-        };
+        return iso_packet(d, at, t);
     }
     let kind = match t.kind {
         Kind::In => super::Kind::In,
@@ -349,36 +329,69 @@ impl<D: UsbDevicePort> Bus<D> {
             && !matches!(self.result.as_deref(),Some(Answer::Data(_,p)) if !p.valid())
     }
 }
-#[cfg(test)]
-#[path = "bus_tests.rs"]
-mod tests;
 
-/// Narrow only at the 64-byte controller boundary.
-pub fn fs_transaction(
-    d: &mut dyn UsbDevicePort,
+/// Keep small packets inline on legacy controllers. The shared admission
+/// rules also apply when the host already has a controller-sized packet.
+pub fn fs_transaction<D: UsbDevicePort + ?Sized>(
+    d: &mut D,
     at: u64,
     e: Endpoint,
     t: super::Token,
 ) -> super::Answer {
-    let kind = match t.kind {
-        super::Kind::In => Kind::In,
-        super::Kind::Setup(pid, b) => Kind::Setup(pid, b),
-        super::Kind::Out(pid, p) => Kind::Out(pid, Packet::new(p.bytes()).unwrap()),
+    if !t.valid(d.speed(), e) {
+        return super::Answer::Silent;
+    }
+    if e != Endpoint::Isochronous {
+        return d.token(at, t);
+    }
+    iso_packet(d, at, t)
+}
+
+fn iso_packet<D: UsbDevicePort + ?Sized, const N: usize>(
+    d: &mut D,
+    at: u64,
+    t: super::WireToken<N>,
+) -> super::WireAnswer<N> {
+    use super::{Payload, WireAnswer, WireKind};
+    let input = t.kind == WireKind::In;
+    let mut p = match t.kind {
+        WireKind::Out(_, p) => p,
+        _ => Payload::default(),
     };
-    match d.transaction(
+    let n = if input {
+        N.min(d.speed().limit(Endpoint::Isochronous).unwrap_or(0))
+    } else {
+        p.bytes().len()
+    };
+    match iso(
+        d,
         at,
-        e,
-        Token {
-            kind,
-            address: t.address,
-            ep: t.ep,
-        },
+        t.address,
+        t.ep | if input { 128 } else { 0 },
+        &mut p.data[..n],
     ) {
-        Answer::Data(pid, p) => super::Packet::new(p.bytes())
-            .map_or(super::Answer::Silent, |p| super::Answer::Data(pid, p)),
-        Answer::Ack => super::Answer::Ack,
-        Answer::Nak => super::Answer::Nak,
-        Answer::Stall => super::Answer::Stall,
-        Answer::Silent => super::Answer::Silent,
+        Some(len) if input => WireAnswer::Data(Pid::Data0, Payload::new(&p.data[..len]).unwrap()),
+        _ => WireAnswer::Silent,
     }
 }
+
+/// A borrowed buffer also expresses the host's receive capacity.
+pub(crate) fn iso<D: UsbDevicePort + ?Sized>(
+    d: &mut D,
+    at: u64,
+    address: u8,
+    endpoint: u8,
+    data: &mut [u8],
+) -> Option<usize> {
+    if address >= 128
+        || !(1..16).contains(&(endpoint & 127))
+        || data.len() > d.speed().limit(Endpoint::Isochronous)?
+    {
+        return None;
+    }
+    d.iso(at, address, endpoint, data)
+        .filter(|&n| n <= data.len())
+}
+#[cfg(test)]
+#[path = "bus_tests.rs"]
+mod tests;
