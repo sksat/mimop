@@ -41,13 +41,16 @@ impl CanFrame {
         let sizes = [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64];
         if self.id >= 1 << if self.extended { 29 } else { 11 }
             || self.dlc > 15
-            || (!self.fd && (self.brs || self.esi || self.dlc > 8))
+            || (!self.fd && (self.brs || self.esi))
             || self.remote && self.fd
             || self.data.len()
                 != if self.remote {
                     0
-                } else {
+                } else if self.fd {
                     sizes[self.dlc as usize]
+                } else {
+                    // ISO 11898-1: codes above 8 also mean eight bytes.
+                    self.dlc.min(8).into()
                 }
         {
             return Err("invalid CAN identifier, flags or DLC");

@@ -101,5 +101,6 @@ impl ResetCause {
             }
     }
 }
+pub mod fdcan;
 pub mod flash;
 pub mod ramecc;
