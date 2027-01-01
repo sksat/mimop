@@ -46,7 +46,7 @@ impl<W: Wiring> SaveState for Board<W> {
         encode_state_with(
             mimop::state::StateMeta {
                 id: W::STATE_ID,
-                variant: &mimop::state::variant_bytes(&system.variant())?,
+                variant: &mimop::state::variant_bytes(&(system.variant(), system.errata()))?,
                 schema_version: W::SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
             },
@@ -80,6 +80,9 @@ impl<W: Wiring> SaveState for Board<W> {
             BootMode::DirectElf => None,
         };
         let system = Rp2040System::from_state(soc, boot_rom)?;
+        if header.variant != mimop::state::variant_bytes(&(system.variant(), system.errata()))? {
+            return Err(StateError::InvalidState("variant header mismatch".into()));
+        }
         if system.bootsel() != bootsel_pressed {
             return Err(StateError::InvalidState(
                 "Pico BOOTSEL input differs from SoC".into(),

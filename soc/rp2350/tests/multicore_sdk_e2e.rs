@@ -7,9 +7,8 @@
 //! (`mimop_rp2350::multicore`). The firmware first pushes a stale word to
 //! exercise the ROM's restart reply (0) and the SDK's drain-before-0.
 
-use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
 use mimop_rp2350::bootrom::{BootMode, BootRom};
-use mimop_rp2350::errata::{ChipVariant, ErrataConfig};
+use mimop_rp2350::errata::ErrataConfig;
 use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 const MARK: u32 = 0x2001_0000;
@@ -96,12 +95,14 @@ fn pico_sdk_multicore_launch_uses_real_rom_core1_handshake() {
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let stepping = match rom.version() {
-        2 => Rp2350Stepping::A2,
-        3 => Rp2350Stepping::A3,
-        4 => Rp2350Stepping::A4,
+        2 => "A2",
+        3 => "A3",
+        4 => "A4",
         _ => panic!("unsupported ROM version"),
     };
-    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let variant = mimop_rp2350::errata::REGISTRY
+        .variant(stepping, "QFN60")
+        .unwrap();
     let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
     sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     let mc = mimop_rp_common::elf::load_elf(&mut sys.bus, &mc_elf).unwrap();

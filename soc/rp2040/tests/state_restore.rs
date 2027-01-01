@@ -55,10 +55,11 @@ fn pending_irq_firmware() -> Rp2040System {
 
 #[test]
 fn variant_and_e1_override_continue_after_restore() {
-    use mimop_rp_common::errata::{Package, Rp2040Stepping, Stepping};
     use mimop_rp2040::bus::WriteKind;
-    use mimop_rp2040::errata::{ChipVariant, ErrataConfig, Override, RP2040_E1};
-    let variant = ChipVariant::new(Stepping::Rp2040(Rp2040Stepping::B0), Package::Qfn56).unwrap();
+    use mimop_rp2040::errata::{ErrataConfig, Override, RP2040_E1};
+    let variant = mimop_rp2040::errata::REGISTRY
+        .variant("B0", "QFN56")
+        .unwrap();
     let make = || {
         let mut sys = Rp2040System::with_errata(
             ErrataConfig::new(variant).with_override("RP2040-E1", Override::ForceOff),

@@ -27,16 +27,14 @@ fn rom_flash_sdk(multicore: bool) -> Option<Rp2350System> {
     let fw = sdk_firmware()?;
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let stepping = match rom.version() {
-        2 => mimop_rp_common::errata::Rp2350Stepping::A2,
-        3 => mimop_rp_common::errata::Rp2350Stepping::A3,
-        4 => mimop_rp_common::errata::Rp2350Stepping::A4,
+        2 => "A2",
+        3 => "A3",
+        4 => "A4",
         _ => panic!("unsupported ROM version"),
     };
-    let variant = mimop_rp2350::errata::ChipVariant::new(
-        mimop_rp_common::errata::Stepping::Rp2350(stepping),
-        mimop_rp_common::errata::Package::Qfn60,
-    )
-    .unwrap();
+    let variant = mimop_rp2350::errata::REGISTRY
+        .variant(stepping, "QFN60")
+        .unwrap();
     let mut sys =
         Rp2350System::with_errata(mimop_rp2350::errata::ErrataConfig::new(variant)).unwrap();
     sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
@@ -665,11 +663,9 @@ fn pwm_wrap_handler_rewrites_cc_from_both_irq_banks() {
 /// The A4 default with both DMA errata forced off, so the erratum-free branches
 /// of the settle path are compared against `step_one` too.
 fn parked_loop_dma_errata_off() -> Rp2350System {
-    let config = mimop_rp2350::errata::ErrataConfig::new(
-        mimop_rp_common::errata::ChipVariant::rp2350_default(),
-    )
-    .with_override("RP2350-E5", mimop_rp2350::errata::Override::ForceOff)
-    .with_override("RP2350-E8", mimop_rp2350::errata::Override::ForceOff);
+    let config = mimop_rp2350::errata::ErrataConfig::new(mimop_rp2350::errata::REGISTRY.default)
+        .with_override("RP2350-E5", mimop_rp2350::errata::Override::ForceOff)
+        .with_override("RP2350-E8", mimop_rp2350::errata::Override::ForceOff);
     park(Rp2350System::with_errata(config).unwrap())
 }
 

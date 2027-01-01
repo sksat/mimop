@@ -1,19 +1,21 @@
 use mimop::board::Board;
 use mimop::time::Tick;
-use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+
 use mimop_rp2350::bootrom::{BootMode, BootRom};
-use mimop_rp2350::errata::{ChipVariant, ErrataConfig};
+use mimop_rp2350::errata::ErrataConfig;
 use mimop_testkit::firmware::{PICO_SDK_HELLO_SERIAL_LINE, build_pico_sdk_rp2350};
 use mimop_xiao_rp2350::XiaoRp2350;
 
 fn board_with_rom(rom: BootRom) -> XiaoRp2350 {
     let stepping = match rom.version() {
-        2 => Rp2350Stepping::A2,
-        3 => Rp2350Stepping::A3,
-        4 => Rp2350Stepping::A4,
+        2 => "A2",
+        3 => "A3",
+        4 => "A4",
         _ => panic!("unsupported ROM version"),
     };
-    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let variant = mimop_rp2350::errata::REGISTRY
+        .variant(stepping, "QFN60")
+        .unwrap();
     let mut board = XiaoRp2350::with_errata(ErrataConfig::new(variant)).unwrap();
     board.system.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     board

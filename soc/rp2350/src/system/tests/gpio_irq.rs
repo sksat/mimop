@@ -248,18 +248,18 @@ fn pad_store_reaches_pio_spi_and_irq_in_the_writing_tick() {
 
 #[test]
 fn e9_pull_down_after_release() {
-    use mimop_rp_common::errata::{ChipVariant, ErrataConfig, Package, Rp2350Stepping, Stepping};
+    use mimop_rp_common::errata::ErrataConfig;
     // D.5.1. A2 can source more current than PDE sinks after a high
     // input starts falling. Strong low and disabling IE both clear it.
-    for step in [Rp2350Stepping::A2, Rp2350Stepping::A3] {
-        let variant = ChipVariant::new(Stepping::Rp2350(step), Package::Qfn60).unwrap();
+    for step in ["A2", "A3"] {
+        let variant = crate::errata::REGISTRY.variant(step, "QFN60").unwrap();
         let mut s = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
         sysbus_write32(&mut s, 0x4003_8004, 0x44);
         assert_eq!(pad_levels(&s.periph), 0);
         for strong_low in [true, false] {
             s.set_gpio_drive(1, 1);
             s.set_gpio_drive(0, 0);
-            assert_eq!(pad_levels(&s.periph), u64::from(step == Rp2350Stepping::A2));
+            assert_eq!(pad_levels(&s.periph), u64::from(step == "A2"));
             if strong_low {
                 s.set_gpio_drive(1, 0);
                 s.set_gpio_drive(0, 0);

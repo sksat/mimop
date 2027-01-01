@@ -125,6 +125,8 @@ MCU ごとの制限の詳細は [MCU support](docs/mcu.md) を参照してくだ
 
 ### Chip revision と errata
 
+`mimop errata --board pico2` でボードが対応する revision と package を確認できます。
+
 | MCU | `--revision` | 既定 |
 |---|---|---|
 | RP2040 | `b0`, `b1`, `b2` | B2 |

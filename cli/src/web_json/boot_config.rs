@@ -1,6 +1,5 @@
 use mimop::board::MmioPolicy;
 use mimop::components::component::ComponentSpec;
-use mimop_rp_common::errata::{Rp2040Stepping, Rp2350Stepping, Stepping};
 
 #[derive(Clone)]
 pub enum WebBootRom {
@@ -13,17 +12,6 @@ pub struct SessionConfig {
     pub mmio: MmioPolicy,
     pub components: Vec<ComponentSpec>,
     pub boot_rom: Option<WebBootRom>,
-}
-
-pub fn stepping_name(stepping: Stepping) -> &'static str {
-    match stepping {
-        Stepping::Rp2040(Rp2040Stepping::B0) => "B0",
-        Stepping::Rp2040(Rp2040Stepping::B1) => "B1",
-        Stepping::Rp2040(Rp2040Stepping::B2) => "B2",
-        Stepping::Rp2350(Rp2350Stepping::A2) => "A2",
-        Stepping::Rp2350(Rp2350Stepping::A3) => "A3",
-        Stepping::Rp2350(Rp2350Stepping::A4) => "A4",
-    }
 }
 
 #[derive(Debug)]
@@ -54,18 +42,18 @@ impl WebBootRom {
             Self::Rp2350(rom) => rom.version(),
         }
     }
-    pub fn stepping(&self) -> Stepping {
+    pub fn stepping(&self) -> &'static str {
         match self {
-            Self::Rp2040(rom) => Stepping::Rp2040(match rom.version() {
-                1 => Rp2040Stepping::B0,
-                2 => Rp2040Stepping::B1,
-                _ => Rp2040Stepping::B2,
-            }),
-            Self::Rp2350(rom) => Stepping::Rp2350(match rom.version() {
-                2 => Rp2350Stepping::A2,
-                3 => Rp2350Stepping::A3,
-                _ => Rp2350Stepping::A4,
-            }),
+            Self::Rp2040(rom) => match rom.version() {
+                1 => "B0",
+                2 => "B1",
+                _ => "B2",
+            },
+            Self::Rp2350(rom) => match rom.version() {
+                2 => "A2",
+                3 => "A3",
+                _ => "A4",
+            },
         }
     }
     pub fn sha256_hex(&self) -> &str {
@@ -92,7 +80,7 @@ impl WebBootRom {
             sha256_hex: self.sha256_hex().to_owned(),
             known: self.known(),
             version: self.version(),
-            stepping: stepping_name(self.stepping()),
+            stepping: self.stepping(),
         }
     }
     pub fn to_json(&self) -> String {

@@ -5,11 +5,9 @@ mod tests {
 
     #[test]
     fn load_reset_preserves_variant_and_override() {
-        use mimop_rp_common::errata::{
-            ChipVariant, ErrataConfig, Override, Package, Rp2350Stepping, Stepping,
-        };
+        use mimop_rp_common::errata::{ErrataConfig, Override};
         let variant =
-            ChipVariant::new(Stepping::Rp2350(Rp2350Stepping::A2), Package::Qfn60).unwrap();
+            mimop_rp2350::errata::REGISTRY.variant("A2", "QFN60").unwrap();
         let mut board = Pico2::with_errata(
             ErrataConfig::new(variant).with_override("RP2350-E8", Override::ForceOff),
         )

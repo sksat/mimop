@@ -590,9 +590,9 @@ fn user_fetch_requires_core_and_nonsecure_permissions() {
 
 #[test]
 fn elf_selection_keeps_e6_override() {
-    use mimop_rp2350::errata::{ChipVariant, ErrataConfig, Override};
+    use mimop_rp2350::errata::{ErrataConfig, Override};
     let mut s = Rp2350System::with_errata(
-        ErrataConfig::new(ChipVariant::rp2350_default())
+        ErrataConfig::new(mimop_rp2350::errata::REGISTRY.default)
             .with_override("RP2350-E6", Override::ForceOff),
     )
     .unwrap();

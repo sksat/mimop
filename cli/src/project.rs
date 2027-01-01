@@ -67,23 +67,8 @@ pub(crate) fn resolve(args: &mut RunArgs) -> Result<(), String> {
     args.firmware = Some(project.firmware);
     args.load_addr = args.load_addr.or(config.load_addr);
     args.timer2_clock = args.timer2_clock.take().or(config.timer2_clock);
-    if args.variant.package.is_none()
-        && let Some(package) = config.package
-    {
-        args.variant.package = Some(
-            package
-                .parse()
-                .map_err(|e| format!("mimop.toml boards.package: {e}"))?,
-        );
-    }
-    if args.variant.revision.is_none()
-        && let Some(rev) = config.revision
-    {
-        args.variant.revision = Some(
-            rev.parse()
-                .map_err(|e| format!("mimop.toml boards.revision: {e}"))?,
-        );
-    }
+    args.variant.package = args.variant.package.take().or(config.package);
+    args.variant.revision = args.variant.revision.take().or(config.revision);
     if args.variant.overrides.is_empty() {
         for item in config.errata {
             args.variant.overrides.push(

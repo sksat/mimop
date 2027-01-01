@@ -3,9 +3,10 @@ use mimop_rp2350::system::Rp2350System;
 
 #[test]
 fn variant_package_and_override_continue_after_restore() {
-    use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
-    use mimop_rp2350::errata::{ChipVariant, ErrataConfig, Override, RP2350_E2};
-    let variant = ChipVariant::new(Stepping::Rp2350(Rp2350Stepping::A2), Package::Qfn80).unwrap();
+    use mimop_rp2350::errata::{ErrataConfig, Override, RP2350_E2};
+    let variant = mimop_rp2350::errata::REGISTRY
+        .variant("A2", "QFN80")
+        .unwrap();
     let mut original = Rp2350System::with_errata(
         ErrataConfig::new(variant).with_override("RP2350-E2", Override::ForceOff),
     )

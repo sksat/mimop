@@ -27,10 +27,10 @@ fn listing_shows_applicability_and_provenance() {
 #[test]
 fn invalid_variants_and_overrides_are_cli_errors() {
     let cases = [
-        (&["--board", "pico2", "--revision", "B0"][..], "RP2040"),
+        (&["--board", "pico2", "--revision", "B0"][..], "RP2350"),
         (
             &["--board", "arduino-uno", "--revision", "A2"][..],
-            "Arduino",
+            "arduino-uno",
         ),
         (&["--board", "pico", "--package", "qfn80"][..], "package"),
         (
@@ -190,4 +190,16 @@ fn stepping_changes_sysinfo_chip_id_in_check() {
         ]);
         assert_eq!(status, 0, "{stepping}: {output}");
     }
+}
+
+#[test]
+fn help_and_listing_use_board_packages() {
+    let (_, help) = cli(&["run", "--board", "pico2", "--help"]);
+    assert!(
+        help.contains("A2, A3, A4") && !help.contains("B0, B1"),
+        "{help}"
+    );
+    let (status, out) = cli(&["errata", "--board", "pico2", "--package", "qfn80"]);
+    assert_eq!(status, 2, "{out}");
+    assert!(out.contains("QFN60"));
 }

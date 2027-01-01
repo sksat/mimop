@@ -53,6 +53,8 @@ uses one of the missing features.
 
 ## RP2040 and RP2350
 
+Pico and XIAO RP2040 use QFN56. Pico 2 and XIAO RP2350 use QFN60. The RP2350 SoC also supports QFN80. Saved states include the MCU, revision, package and resolved errata.
+
 pico-sdk and embassy-rp firmware runs unmodified on the RP2040 and on the Cortex-M33
 cores of the RP2350. On the [Hazard3 cores](#rp2350-risc-v), rp235x-hal firmware does.
 

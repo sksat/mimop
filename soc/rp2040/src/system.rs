@@ -77,7 +77,7 @@ pub struct Peripherals {
     pub tbman: crate::tbman::Tbman,
     pub(crate) bootsel: bool,
     pub(crate) rom_flash: bool,
-    sysinfo_variant: ChipVariant,
+    sysinfo_variant: crate::errata::Stepping,
     pub sio: Sio,
     pub timer: Timer,
     pub adc: Adc,
@@ -2576,7 +2576,7 @@ impl mimop::state::SaveState for Rp2040System {
         mimop::state::encode_state_with(
             mimop::state::StateMeta {
                 id: "mimop-rp2040",
-                variant: &postcard::to_allocvec(&self.variant)
+                variant: &postcard::to_allocvec(&(self.variant, self.errata))
                     .map_err(|e| mimop::state::StateError::Codec(e.to_string()))?,
                 schema_version: crate::state::RP2040_STATE_SCHEMA_VERSION,
                 firmware_fingerprint: None,
@@ -2597,7 +2597,7 @@ impl mimop::state::SaveState for Rp2040System {
             crate::bootrom::BootMode::DirectElf => None,
         };
         let new = Self::from_state(state, boot_rom)?;
-        let variant = postcard::to_allocvec(&new.variant)
+        let variant = postcard::to_allocvec(&(new.variant, new.errata))
             .map_err(|e| mimop::state::StateError::Codec(e.to_string()))?;
         if variant != header.variant {
             return Err(mimop::state::StateError::InvalidState(
@@ -2945,17 +2945,15 @@ impl Rp2040System {
             || (rom_flash_boot
                 && match &system.boot_mode {
                     crate::bootrom::BootMode::RomFlash(rom) => {
-                        rom.version() != system.variant.bootrom_version()
+                        rom.version()
+                            != crate::errata::Stepping::from(system.variant).bootrom_version()
                     }
                     crate::bootrom::BootMode::DirectElf => true,
                 })
             || system.bus.sram().is_read_only()
             || system.periph.io_bank0.pin_count() != 30
-            || system.periph.sysinfo_variant != system.variant
-            || !matches!(
-                system.variant.stepping,
-                mimop_rp_common::errata::Stepping::Rp2040(_)
-            )
+            || system.periph.sysinfo_variant != system.variant.into()
+            || system.variant.mcu != crate::errata::REGISTRY.mcu
             || system.periph.stubs.len() != expected_stubs.len()
             || !system
                 .periph
@@ -3002,12 +3000,12 @@ impl Rp2040System {
     }
 
     pub fn new() -> Self {
-        Self::with_errata(ErrataConfig::new(ChipVariant::rp2040_default()))
+        Self::with_errata(ErrataConfig::new(crate::errata::REGISTRY.default))
             .expect("default RP2040 errata")
     }
 
     pub fn with_errata(config: ErrataConfig) -> Result<Self, ErrataError> {
-        let errata = ErrataSet::resolve(&config, ERRATA)?;
+        let errata = crate::errata::REGISTRY.resolve(&config)?;
         let mut watchdog = Watchdog::new();
         watchdog.set_decrement(if errata.has(RP2040_E1) { 2 } else { 1 }, 0);
         let mut system = Self {
@@ -3023,7 +3021,7 @@ impl Rp2040System {
                 tbman: crate::tbman::Tbman,
                 bootsel: false,
                 rom_flash: false,
-                sysinfo_variant: config.variant,
+                sysinfo_variant: config.variant.into(),
                 sio: Sio::new(),
                 timer: Timer::new(),
                 adc: Adc::new(),
@@ -3101,7 +3099,10 @@ impl Rp2040System {
             errata,
             variant: config.variant,
         };
-        crate::bootrom::direct::install(system.bus.rom_mut(), config.variant.bootrom_version());
+        crate::bootrom::direct::install(
+            system.bus.rom_mut(),
+            crate::errata::Stepping::from(config.variant).bootrom_version(),
+        );
         system.bus.take_code_dirty();
         system.enter_core1_rom_wait();
         Ok(system)
@@ -3432,7 +3433,7 @@ impl Rp2040System {
             return Err("a system with a mapped boot ROM must be recreated for DirectElf".into());
         }
         if let crate::bootrom::BootMode::RomFlash(rom) = &mode {
-            let selected = self.variant.bootrom_version();
+            let selected = crate::errata::Stepping::from(self.variant).bootrom_version();
             if rom.version() != selected {
                 let stepping = |version| match version {
                     1 => "B0",
@@ -12052,13 +12053,8 @@ mod tests {
     }
     #[test]
     fn sysinfo_tracks_selected_stepping() {
-        use mimop_rp_common::errata::{Package, Rp2040Stepping, Stepping};
-        for (step, revision, rom_byte) in [
-            (Rp2040Stepping::B0, 1, 1),
-            (Rp2040Stepping::B1, 1, 2),
-            (Rp2040Stepping::B2, 2, 3),
-        ] {
-            let variant = ChipVariant::new(Stepping::Rp2040(step), Package::Qfn56).unwrap();
+        for (step, revision, rom_byte) in [("B0", 1, 1), ("B1", 1, 2), ("B2", 2, 3)] {
+            let variant = crate::errata::REGISTRY.variant(step, "QFN56").unwrap();
             let sys = Rp2040System::with_errata(ErrataConfig::new(variant)).unwrap();
             assert_eq!(
                 sys.debug_read_peripheral(0x4000_0000),

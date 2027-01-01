@@ -120,7 +120,7 @@ pub(crate) fn parse_board(name: &str) -> Result<Board, String> {
         .map(Board::Custom)
         .map_or_else(|| Board::from_str(name, false), Ok)
 }
-fn board_id(board: Board) -> &'static str {
+pub(crate) fn board_id(board: Board) -> &'static str {
     match board {
         Board::Custom(name) => name,
         Board::Pico => "rp-pico",
@@ -1041,6 +1041,33 @@ impl<W: mimop_stm32g071::Wiring> CliBoard for mimop_stm32g071::Board<W> {
     }
 }
 
+impl Board {
+    pub(crate) fn variants(self) -> Option<crate::cli::BoardVariants> {
+        use crate::cli::BoardVariants;
+        macro_rules! rp {
+            ($soc:ident,$board:ident,$ty:ty) => {
+                Some(BoardVariants {
+                    registry: &$soc::errata::REGISTRY,
+                    default: $board::DEFAULT_VARIANT,
+                    packages: &[$board::DEFAULT_VARIANT.package],
+                    make: |config, _| {
+                        Ok(Box::new(
+                            <$ty>::with_errata(config).map_err(|e| e.to_string())?,
+                        ))
+                    },
+                })
+            };
+        }
+        match self {
+            Self::Pico => rp!(mimop_rp2040, mimop_pico, Pico),
+            Self::Pico2 => rp!(mimop_rp2350, mimop_pico2, Pico2),
+            Self::XiaoRp2040 => rp!(mimop_rp2040, mimop_xiao_rp2040, XiaoRp2040),
+            Self::XiaoRp2350 => rp!(mimop_rp2350, mimop_xiao_rp2350, XiaoRp2350),
+            Self::Custom(name) => crate::cli::variants(name),
+            _ => None,
+        }
+    }
+}
 pub(crate) fn create_board(
     board: Board,
     st_link_mco: Option<StLinkMco>,
@@ -1048,33 +1075,8 @@ pub(crate) fn create_board(
 ) -> Result<Box<dyn CliBoard>, String> {
     let mco = board.mco_enabled(st_link_mco)?;
     let config = errata_cmd::resolve(board, variant)?;
-    if let Some((ref config, _)) = config {
-        Ok(match board {
-            Board::Pico => Box::new(Pico::with_errata(config.clone()).map_err(|e| e.to_string())?),
-            Board::Pico2 => {
-                Box::new(Pico2::with_errata(config.clone()).map_err(|e| e.to_string())?)
-            }
-            Board::XiaoRp2040 => {
-                Box::new(XiaoRp2040::with_errata(config.clone()).map_err(|e| e.to_string())?)
-            }
-            Board::XiaoRp2350 => {
-                Box::new(XiaoRp2350::with_errata(config.clone()).map_err(|e| e.to_string())?)
-            }
-            Board::ArduinoUno
-            | Board::NucleoF411re
-            | Board::NucleoF446re
-            | Board::NucleoH743zi2
-            | Board::NucleoH753zi
-            | Board::NucleoG071rb
-            | Board::Nrf52840Dk
-            | Board::XiaoNrf52840
-            | Board::NucleoL476rg
-            | Board::XiaoCh32x035
-            | Board::Custom(_)
-            | Board::BluePill => {
-                unreachable!()
-            }
-        })
+    if let Some((config, set)) = config {
+        (board.variants().unwrap().make)(config, set)
     } else {
         Ok(match board {
             Board::Custom(name) => crate::cli::create(name),
@@ -1682,18 +1684,14 @@ fn execute_inner(
         );
     }
     let restore_variant = if let Some(state_bytes) = &state_bytes
-        && matches!(
-            board,
-            Board::Pico | Board::XiaoRp2040 | Board::Pico2 | Board::XiaoRp2350
-        ) {
+        && let Some(info) = board.variants()
+    {
         let header = mimop::state::peek_state_header(state_bytes).map_err(|e| e.to_string())?;
-        let variant: mimop_rp_common::errata::ChipVariant =
-            postcard::from_bytes(&header.variant)
-                .map_err(|e| format!("invalid RP2040 variant in state header: {e}"))?;
+        let (variant, set) = info.registry.decode(&header.variant)?;
         Some(VariantArgs {
-            revision: Some(variant.stepping),
-            package: Some(variant.package),
-            overrides: Vec::new(),
+            revision: Some(variant.revision.into()),
+            package: Some(variant.package.into()),
+            overrides: set.config(variant, info.registry.table).overrides,
         })
     } else {
         None

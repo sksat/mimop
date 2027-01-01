@@ -497,9 +497,9 @@ IWDG は KR に 0xCCCC を書くと起動し、LSI を強制的に有効にす�
 
 デバッガがコアを止めたまま仮想時刻を進めなければ満了しない。停止中に SoC の `run_until` で時刻を進める場合は DBGMCU で指定した側だけを凍結する。F103 は CR、F4 は APB1FZ、G071 は APB_FZ1、L476 は APB1_FZR1、H7 は APB3FZ1 と APB4FZ1 を使う。Stop 中は WWDG が停止する。STM32 の IWDG は既定で Stop と Standby でも進み、Standby の満了はリセットになる。L476 の凍結設定はホストの `set_watchdog_options`、H7 は FLASH_OPTSR のビット 17、18 で指定する。
 
-### RP 系 errata registry
+### MCU の errata registry
 
-RP2040 と RP2350 の errata は `mimop-rp-common` の `ChipVariant` (stepping と package)、`ErrataConfig`、`ErrataSet` と SoC ごとの定数レジストリで管理する。RP 系の boot ROM は mask ROM で revision が stepping に固定されるため、variant に ROM revision を重複して持たない。`DefectKind` は各項目が silicon と bootrom のどちらの欠陥かを記録する。RP2350 A2 の ROM version byte は資料に記載がなく、モデルは 2 を使う。レジストリは RP 固有の stepping/package と ID を前提とするため現在は `mimop-rp-common` に置く。STM32/AVR などの非 RP family を追加するときは、`ErratumInfo`、`ModelStatus`、`Override`、`ErrataConfig` の parsing と `ErrataSet` の解決を、stepping/package 型と ID prefix を持つ family trait に generic な形で `mimop` へ移す。
+各 SoC の `ErrataRegistry` が MCU 名、revision、package、既定値と表を定義する。`mimop::errata` はボードの選択肢を検証した後、設定を u64 に解決する。保存時は名前とビット列を記録し、復元時にヘッダーと本体を照合する。RP の CHIP_ID と ROM の選択には SoC 内の stepping 型を使う。RP2350 A2 の ROM version byte は資料に記載がなく、モデルは 2 を使う。
 
 項目を追加するときは SoC の `ERRATA` に `ErratumInfo` を追加し、その位置の `ErratumIndex` 定数を置く。表の長さは compile-time に 64 以下を検査し、各 index が対応する ID を指すテストを更新する。`ModelStatus` は再現済みなら `Modelled`、制約が残るなら `Partial(reason)`、未対応なら `NotModelled(reason)` とする。`NotModelled` への `ForceOn` は拒否する。構築時に既定の影響集合へ override を適用し、peripheral は `errata.has(...)` を一度だけ読んで通常の bool/const に固定する。hot path では registry lookup をしない。テストには症状行、workaround 行、forced-off 行を用意し、batch path に関わるものは `step_one` と `run_until` の等価性も検査する。再現する症状は資料にある発火条件で決定し、乱数では発生させない。モデル化した項目は RP2040-E1、RP2350-E2/E5/E6/E8/E19 で、E5/E6/E19 は `Partial` の制約を持つ。資料は RP2350 datasheet Release 8 (build 80d627281ed5, 2026-01-10) と RP2040 datasheet を参照する。RP2040 の節番号は執筆時の現行版に基づき、appendix 番号は版で変わるため erratum ID を安定したキーとする。
 

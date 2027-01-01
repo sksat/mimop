@@ -33,7 +33,7 @@ impl<W: Wiring> SaveState for Board<W> {
         encode_state_with(
             mimop::state::StateMeta {
                 id: W::STATE_ID,
-                variant: &mimop::state::variant_bytes(&system.variant())?,
+                variant: &mimop::state::variant_bytes(&(system.variant(), system.errata()))?,
                 schema_version: W::SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
             },
@@ -61,6 +61,9 @@ impl<W: Wiring> SaveState for Board<W> {
             crate::bootrom::BootMode::DirectElf => None,
         };
         let system = Rp2350System::from_state_with_rom(soc, rom)?;
+        if header.variant != mimop::state::variant_bytes(&(system.variant(), system.errata()))? {
+            return Err(StateError::InvalidState("variant header mismatch".into()));
+        }
         *self = Self {
             wiring: std::marker::PhantomData,
             firmware_fingerprint: header.firmware_fingerprint,

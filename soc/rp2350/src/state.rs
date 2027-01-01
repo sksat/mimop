@@ -21,6 +21,7 @@ pub const RP2350_STATE_SCHEMA_VERSION: u32 = 25;
 pub struct Rp2350State {
     pub(crate) boot_rom_sha256: Option<[u8; 32]>,
     pub(crate) image_loaded: bool,
+    #[serde(deserialize_with = "crate::errata::deserialize_variant")]
     pub(crate) variant: ChipVariant,
     pub(crate) errata: ErrataSet,
     pub(crate) e19_watchdog_hang: bool,
@@ -218,11 +219,7 @@ mod tests {
     #[test]
     fn header_variant_mismatch_is_atomic() {
         let source = Rp2350System::new();
-        let other = mimop_rp_common::errata::ChipVariant::new(
-            mimop_rp_common::errata::Stepping::Rp2350(mimop_rp_common::errata::Rp2350Stepping::A2),
-            mimop_rp_common::errata::Package::Qfn60,
-        )
-        .unwrap();
+        let other = crate::errata::REGISTRY.variant("A2", "QFN60").unwrap();
         let header_variant = postcard::to_allocvec(&other).unwrap();
         let bytes = mimop::state::encode_state(
             mimop::state::StateMeta {
@@ -276,7 +273,7 @@ mod lenient_state_tests {
                 values: Default::default(),
                 warnings,
             });
-            let variant = postcard::to_allocvec(&state.variant).unwrap();
+            let variant = postcard::to_allocvec(&(state.variant, state.errata)).unwrap();
             let bytes = encode_state(
                 StateMeta {
                     id: "mimop-rp2350",
@@ -304,7 +301,7 @@ mod lenient_state_tests {
             values: [(0x4016_2000, 0x1234_5678)].into(),
             warnings: vec![],
         });
-        let variant = postcard::to_allocvec(&state.variant).unwrap();
+        let variant = postcard::to_allocvec(&(state.variant, state.errata)).unwrap();
         let bytes = encode_state(
             StateMeta {
                 id: "mimop-rp2350",

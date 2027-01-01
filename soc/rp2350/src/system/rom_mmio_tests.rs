@@ -149,16 +149,12 @@ fn rom_flash_mmio_pages_respect_register_boundaries() {
     };
     let rom = bootrom::BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let stepping = match rom.version() {
-        2 => mimop_rp_common::errata::Rp2350Stepping::A2,
-        3 => mimop_rp_common::errata::Rp2350Stepping::A3,
-        4 => mimop_rp_common::errata::Rp2350Stepping::A4,
+        2 => "A2",
+        3 => "A3",
+        4 => "A4",
         _ => panic!("unsupported ROM version"),
     };
-    let variant = crate::errata::ChipVariant::new(
-        mimop_rp_common::errata::Stepping::Rp2350(stepping),
-        mimop_rp_common::errata::Package::Qfn60,
-    )
-    .unwrap();
+    let variant = crate::errata::REGISTRY.variant(stepping, "QFN60").unwrap();
     let mut sys = Rp2350System::with_errata(crate::errata::ErrataConfig::new(variant)).unwrap();
     sys.set_boot_mode(bootrom::BootMode::RomFlash(rom)).unwrap();
     for policy in [MmioPolicy::Strict, MmioPolicy::Lenient] {

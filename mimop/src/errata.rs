@@ -1,175 +1,99 @@
-//! Construction-time RP-family variant and errata resolution.
-
-use std::fmt;
+//! Construction-time variant and errata resolution.
+use serde::Deserialize;
 use std::str::FromStr;
 
-/// RP2040 silicon stepping, which also selects its boot ROM revision.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Rp2040Stepping {
-    B0,
-    B1,
-    B2,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-/// RP2350 silicon stepping, which also selects its boot ROM revision.
-pub enum Rp2350Stepping {
-    A2,
-    A3,
-    A4,
-}
-/// A chip stepping, distinct from the numeric CHIP_ID revision and ROM version.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Stepping {
-    Rp2040(Rp2040Stepping),
-    Rp2350(Rp2350Stepping),
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-/// Package used to select package-specific defects.
-pub enum Package {
-    Qfn56,
-    Qfn60,
-    Qfn80,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-/// The physical variant whose errata defaults are selected at construction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct ChipVariant {
-    pub stepping: Stepping,
-    pub package: Package,
+    pub mcu: &'static str,
+    pub revision: &'static str,
+    pub package: &'static str,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum ErrataError {
-    InvalidPackage {
-        package: Package,
-        stepping: Stepping,
-    },
-    WrongFamily {
-        id: String,
-        stepping: Stepping,
-    },
-    UnknownId(String),
-    DuplicateOverride(String),
-    NotModelled {
-        id: String,
-        reason: &'static str,
-    },
-    InvalidSyntax(String),
+pub struct ErrataRegistry {
+    pub mcu: &'static str,
+    pub revisions: &'static [&'static str],
+    pub packages: &'static [&'static str],
+    pub default: ChipVariant,
+    pub table: &'static [ErratumInfo],
 }
-
-impl fmt::Display for ErrataError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidPackage { package, stepping } => write!(
-                f,
-                "package {package} is not valid for {}",
-                match stepping {
-                    Stepping::Rp2040(_) => "RP2040",
-                    Stepping::Rp2350(_) => "RP2350",
-                }
-            ),
-            Self::WrongFamily { id, stepping } => {
-                write!(f, "{id} belongs to another chip family than {stepping}")
-            }
-            Self::UnknownId(id) => write!(f, "unknown erratum {id}"),
-            Self::DuplicateOverride(id) => write!(f, "duplicate override for {id}"),
-            Self::NotModelled { id, reason } => write!(
-                f,
-                "{id} is not modelled ({reason}), it can only be forced off"
-            ),
-            Self::InvalidSyntax(value) => write!(f, "invalid errata syntax: {value}"),
-        }
-    }
-}
-impl std::error::Error for ErrataError {}
-
-impl fmt::Display for Package {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Qfn56 => "QFN56",
-            Self::Qfn60 => "QFN60",
-            Self::Qfn80 => "QFN80",
+impl ErrataRegistry {
+    pub fn variant(&self, revision: &str, package: &str) -> Result<ChipVariant, ErrataError> {
+        let revision = self
+            .revisions
+            .iter()
+            .find(|s| s.eq_ignore_ascii_case(revision))
+            .ok_or_else(|| {
+                ErrataError::InvalidSyntax(format!(
+                    "revision {revision} incompatible with {} (choose {})",
+                    self.mcu,
+                    self.revisions.join(", ")
+                ))
+            })?;
+        let package = self
+            .packages
+            .iter()
+            .find(|s| s.eq_ignore_ascii_case(package))
+            .ok_or_else(|| {
+                ErrataError::InvalidSyntax(format!(
+                    "package {package} incompatible with {} (choose {})",
+                    self.mcu,
+                    self.packages.join(", ")
+                ))
+            })?;
+        Ok(ChipVariant {
+            mcu: self.mcu,
+            revision,
+            package,
         })
     }
-}
-impl fmt::Display for Stepping {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Rp2040(step) => write!(f, "RP2040 {step:?}"),
-            Self::Rp2350(step) => write!(f, "RP2350 {step:?}"),
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
+        &self,
+        d: D,
+    ) -> Result<ChipVariant, D::Error> {
+        let (mcu, revision, package) = <(&str, &str, &str)>::deserialize(d)?;
+        if mcu != self.mcu {
+            return Err(serde::de::Error::custom("wrong MCU"));
         }
+        self.variant(revision, package)
+            .map_err(serde::de::Error::custom)
+    }
+    pub fn decode(&self, bytes: &[u8]) -> Result<(ChipVariant, ErrataSet), String> {
+        let mut d = postcard::Deserializer::from_bytes(bytes);
+        let v = self.deserialize(&mut d).map_err(|e| e.to_string())?;
+        let set = ErrataSet::deserialize(&mut d).map_err(|e| e.to_string())?;
+        if self
+            .resolve(&set.config(v, self.table))
+            .map_err(|e| e.to_string())?
+            != set
+            || postcard::to_allocvec(&(v, set)).map_err(|e| e.to_string())? != bytes
+        {
+            return Err("invalid variant header".into());
+        }
+        Ok((v, set))
+    }
+    pub fn resolve(&self, config: &ErrataConfig) -> Result<ErrataSet, ErrataError> {
+        let v = config.variant;
+        if self.variant(v.revision, v.package)? != v {
+            return Err(ErrataError::InvalidSyntax(
+                "wrong MCU or noncanonical variant".into(),
+            ));
+        }
+        ErrataSet::resolve(config, self.table)
     }
 }
-
-impl ChipVariant {
-    pub fn new(stepping: Stepping, package: Package) -> Result<Self, ErrataError> {
-        match (stepping, package) {
-            (Stepping::Rp2040(_), Package::Qfn56)
-            | (Stepping::Rp2350(_), Package::Qfn60 | Package::Qfn80) => {
-                Ok(Self { stepping, package })
-            }
-            _ => Err(ErrataError::InvalidPackage { package, stepping }),
-        }
-    }
-    pub const fn rp2040_default() -> Self {
-        Self {
-            stepping: Stepping::Rp2040(Rp2040Stepping::B2),
-            package: Package::Qfn56,
-        }
-    }
-    pub const fn rp2350_default() -> Self {
-        Self {
-            stepping: Stepping::Rp2350(Rp2350Stepping::A4),
-            package: Package::Qfn60,
-        }
-    }
-    pub const fn chip_revision(self) -> u8 {
-        match self.stepping {
-            Stepping::Rp2040(Rp2040Stepping::B0 | Rp2040Stepping::B1) => 1,
-            Stepping::Rp2040(Rp2040Stepping::B2) => 2,
-            Stepping::Rp2350(Rp2350Stepping::A2) => 2,
-            Stepping::Rp2350(_) => 3,
-        }
-    }
-    // Appendix C identifies A3/A4 ROM bytes; A2's byte is undocumented, so use 2.
-    pub const fn bootrom_version(self) -> u8 {
-        match self.stepping {
-            Stepping::Rp2040(Rp2040Stepping::B0) => 1,
-            Stepping::Rp2040(Rp2040Stepping::B1) => 2,
-            Stepping::Rp2040(Rp2040Stepping::B2) => 3,
-            Stepping::Rp2350(Rp2350Stepping::A2) => 2,
-            Stepping::Rp2350(Rp2350Stepping::A3) => 3,
-            Stepping::Rp2350(Rp2350Stepping::A4) => 4,
-        }
-    }
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ErrataError {
+    #[error("{id} belongs to another chip family than {mcu}")]
+    WrongFamily { id: String, mcu: &'static str },
+    #[error("unknown erratum {0}")]
+    UnknownId(String),
+    #[error("duplicate override for {0}")]
+    DuplicateOverride(String),
+    #[error("{id} is not modelled ({reason}), it can only be forced off")]
+    NotModelled { id: String, reason: &'static str },
+    #[error("invalid errata syntax: {0}")]
+    InvalidSyntax(String),
 }
-
-impl FromStr for Stepping {
-    type Err = ErrataError;
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_ascii_uppercase().as_str() {
-            "B0" => Ok(Self::Rp2040(Rp2040Stepping::B0)),
-            "B1" => Ok(Self::Rp2040(Rp2040Stepping::B1)),
-            "B2" => Ok(Self::Rp2040(Rp2040Stepping::B2)),
-            "A2" => Ok(Self::Rp2350(Rp2350Stepping::A2)),
-            "A3" => Ok(Self::Rp2350(Rp2350Stepping::A3)),
-            "A4" => Ok(Self::Rp2350(Rp2350Stepping::A4)),
-            _ => Err(ErrataError::InvalidSyntax(s.into())),
-        }
-    }
-}
-impl FromStr for Package {
-    type Err = ErrataError;
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_ascii_lowercase().as_str() {
-            "qfn56" => Ok(Self::Qfn56),
-            "qfn60" => Ok(Self::Qfn60),
-            "qfn80" => Ok(Self::Qfn80),
-            _ => Err(ErrataError::InvalidSyntax(s.into())),
-        }
-    }
-}
-
 /// Whether the defect is in fabricated hardware or the mask ROM program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DefectKind {
@@ -186,8 +110,8 @@ pub enum ModelStatus {
 #[derive(Debug, Clone, Copy)]
 /// Conditions under which a datasheet erratum applies by default.
 pub struct Affects {
-    pub steppings: &'static [Stepping],
-    pub package: Option<Package>,
+    pub revisions: &'static [&'static str],
+    pub package: Option<&'static str>,
     pub kind: DefectKind,
 }
 #[derive(Debug, Clone, Copy)]
@@ -203,7 +127,7 @@ pub struct ErratumInfo {
 impl ErratumInfo {
     /// Whether this physical variant has the documented defect by default.
     pub fn applies_to(&self, variant: ChipVariant) -> bool {
-        self.affects.steppings.contains(&variant.stepping)
+        self.affects.revisions.contains(&variant.revision)
             && self
                 .affects
                 .package
@@ -241,7 +165,7 @@ impl FromStr for ErratumOverride {
         })
     }
 }
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone)]
 pub struct ErrataConfig {
     pub variant: ChipVariant,
     pub overrides: Vec<ErratumOverride>,
@@ -286,15 +210,14 @@ impl ErrataSet {
         config
     }
     pub fn resolve(config: &ErrataConfig, table: &[ErratumInfo]) -> Result<Self, ErrataError> {
-        ChipVariant::new(config.variant.stepping, config.variant.package)?;
-        let family = match config.variant.stepping {
-            Stepping::Rp2040(_) => "RP2040-",
-            Stepping::Rp2350(_) => "RP2350-",
-        };
+        if table.len() > 64 {
+            return Err(ErrataError::InvalidSyntax("more than 64 errata".into()));
+        }
+        let family = &format!("{}-", config.variant.mcu);
         if let Some(entry) = table.iter().find(|e| !e.id.starts_with(family)) {
             return Err(ErrataError::WrongFamily {
                 id: entry.id.into(),
-                stepping: config.variant.stepping,
+                mcu: config.variant.mcu,
             });
         }
         let mut bits = 0_u64;
@@ -308,7 +231,7 @@ impl ErrataSet {
             if !override_.id.starts_with(family) {
                 return Err(ErrataError::WrongFamily {
                     id: override_.id.clone(),
-                    stepping: config.variant.stepping,
+                    mcu: config.variant.mcu,
                 });
             }
             let i = table

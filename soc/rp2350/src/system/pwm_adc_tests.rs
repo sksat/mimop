@@ -445,8 +445,8 @@ fn adc_package_temperature_and_fifo_pop() {
     assert_eq!(bus.read32(&(), ADC_BASE + 0xc).unwrap(), 0xfff);
     assert_eq!(bus.read32(&(), ADC_BASE + 0xc).unwrap(), 0);
 
-    let mut variant = crate::errata::ChipVariant::rp2350_default();
-    variant.package = Package::Qfn80;
+    let mut variant = crate::errata::REGISTRY.default;
+    variant.package = "QFN80";
     let mut b = Rp2350System::with_arch_and_errata(
         ArchSel::default(),
         crate::errata::ErrataConfig::new(variant),

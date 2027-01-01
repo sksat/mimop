@@ -1,19 +1,48 @@
-use clap::Args;
-use mimop_rp_common::errata::{
-    ChipVariant, ErrataConfig, ErrataSet, ErratumInfo, ErratumOverride, ModelStatus, Package,
-    Stepping,
-};
-
 use crate::run::Board;
+use clap::Args;
+use mimop::errata::{ErrataConfig, ErrataSet, ErratumInfo, ErratumOverride, ModelStatus};
+
+fn selection_help(revision: bool) -> String {
+    let mut args = std::env::args_os();
+    let mut board = Board::Pico;
+    while let Some(arg) = args.next() {
+        let arg = arg.to_string_lossy();
+        let name = if arg == "--board" {
+            args.next().and_then(|v| v.into_string().ok())
+        } else {
+            arg.strip_prefix("--board=").map(String::from)
+        };
+        if let Some(name) = name
+            && let Ok(selected) = crate::run::parse_board(&name)
+        {
+            board = selected;
+            break;
+        }
+    }
+    let Some(info) = board.variants() else {
+        return format!("{} has no errata registry", crate::run::board_id(board));
+    };
+    if revision {
+        format!(
+            "{} revision ({})",
+            info.registry.mcu,
+            info.registry.revisions.join(", ")
+        )
+    } else {
+        format!(
+            "{} package ({})",
+            info.registry.mcu,
+            info.packages.join(", ")
+        )
+    }
+}
 
 #[derive(Args, Clone, Default)]
 pub struct VariantArgs {
-    /// Chip revision: B0, B1, B2 (RP2040) or A2, A3, A4 (RP2350)
-    #[arg(long)]
-    pub revision: Option<Stepping>,
-    /// Chip package: qfn56, qfn60, or qfn80
-    #[arg(long)]
-    pub package: Option<Package>,
+    #[arg(long,help=selection_help(true))]
+    pub revision: Option<String>,
+    #[arg(long,help=selection_help(false))]
+    pub package: Option<String>,
     /// Turn errata on or off, e.g. RP2350-E2=off,RP2350-E5=on (repeatable)
     #[arg(long = "errata", value_name = "ID=on|off", value_delimiter = ',')]
     pub overrides: Vec<ErratumOverride>,
@@ -22,113 +51,59 @@ pub struct VariantArgs {
 #[derive(Args)]
 pub struct ErrataArgs {
     /// Board whose silicon errata to list
-    #[arg(long, value_enum, default_value_t = Board::Pico)]
+    #[arg(long, value_parser=crate::run::parse_board, default_value="pico")]
     pub board: Board,
     #[command(flatten)]
     pub variant: VariantArgs,
 }
 
-fn board_name(board: Board) -> &'static str {
-    match board {
-        Board::ArduinoUno => "Arduino UNO",
-        Board::NucleoF411re => "Nucleo-F411RE",
-        Board::NucleoF446re => "Nucleo-F446RE",
-        Board::NucleoH743zi2 => "Nucleo-H743ZI2",
-        Board::NucleoH753zi => "Nucleo-H753ZI",
-        Board::NucleoG071rb => "Nucleo-G071RB",
-        Board::NucleoL476rg => "Nucleo-L476RG",
-        Board::Nrf52840Dk => "nRF52840 DK",
-        Board::XiaoNrf52840 => "XIAO nRF52840",
-        Board::XiaoCh32x035 => "XIAO CH32X035",
-        Board::Custom(name) => name,
-        Board::BluePill => "Blue Pill",
-        _ => unreachable!(),
-    }
+fn table(board: Board) -> Option<&'static [ErratumInfo]> {
+    Some(board.variants()?.registry.table)
 }
-
-pub fn table(board: Board) -> Option<&'static [ErratumInfo]> {
-    match board {
-        Board::Pico | Board::XiaoRp2040 => Some(mimop_rp2040::errata::ERRATA),
-        Board::Pico2 | Board::XiaoRp2350 => Some(mimop_rp2350::errata::ERRATA),
-        Board::ArduinoUno
-        | Board::NucleoF411re
-        | Board::NucleoF446re
-        | Board::NucleoH743zi2
-        | Board::NucleoH753zi
-        | Board::NucleoG071rb
-        | Board::Nrf52840Dk
-        | Board::XiaoNrf52840
-        | Board::NucleoL476rg
-        | Board::XiaoCh32x035
-        | Board::Custom(_)
-        | Board::BluePill => None,
-    }
-}
-
 pub fn resolve(
     board: Board,
     args: &VariantArgs,
 ) -> Result<Option<(ErrataConfig, ErrataSet)>, String> {
-    let Some(table) = table(board) else {
+    let Some(info) = board.variants() else {
         return if args.revision.is_some() || args.package.is_some() || !args.overrides.is_empty() {
             Err(format!(
                 "{} does not support --revision, --package, or --errata",
-                board_name(board)
+                crate::run::board_id(board)
             ))
         } else {
             Ok(None)
         };
     };
-    let default = match board {
-        Board::Pico => mimop_pico::DEFAULT_VARIANT,
-        Board::XiaoRp2040 => mimop_xiao_rp2040::DEFAULT_VARIANT,
-        Board::Pico2 => mimop_pico2::DEFAULT_VARIANT,
-        Board::XiaoRp2350 => mimop_xiao_rp2350::DEFAULT_VARIANT,
-        Board::ArduinoUno
-        | Board::NucleoF411re
-        | Board::NucleoF446re
-        | Board::NucleoH743zi2
-        | Board::NucleoH753zi
-        | Board::NucleoG071rb
-        | Board::Nrf52840Dk
-        | Board::XiaoNrf52840
-        | Board::NucleoL476rg
-        | Board::XiaoCh32x035
-        | Board::Custom(_)
-        | Board::BluePill => {
-            unreachable!()
-        }
-    };
-    let stepping = args.revision.unwrap_or(default.stepping);
-    if std::mem::discriminant(&stepping) != std::mem::discriminant(&default.stepping) {
+    let variant = info
+        .registry
+        .variant(
+            args.revision.as_deref().unwrap_or(info.default.revision),
+            args.package.as_deref().unwrap_or(info.default.package),
+        )
+        .map_err(|e| format!("{}: {e}", crate::run::board_id(board)))?;
+    if !info.packages.contains(&variant.package) {
         return Err(format!(
-            "--revision {stepping} is incompatible with this board ({})",
-            default.stepping
+            "{} supports packages {}",
+            crate::run::board_id(board),
+            info.packages.join(", ")
         ));
     }
-    let variant = ChipVariant::new(stepping, args.package.unwrap_or(default.package))
-        .map_err(|e| e.to_string())?;
-    for override_ in &args.overrides {
-        if !mimop_rp2040::errata::ERRATA
-            .iter()
-            .chain(mimop_rp2350::errata::ERRATA.iter())
-            .any(|entry| entry.id == override_.id)
-        {
-            return Err(format!("unknown erratum {}", override_.id));
+    for item in &args.overrides {
+        if !info.registry.table.iter().any(|e| e.id == item.id) {
+            return Err(format!("unknown erratum {}", item.id));
         }
     }
     let config = ErrataConfig {
         variant,
         overrides: args.overrides.clone(),
     };
-    let set = ErrataSet::resolve(&config, table).map_err(|e| e.to_string())?;
+    let set = info.registry.resolve(&config).map_err(|e| e.to_string())?;
     Ok(Some((config, set)))
 }
-
 pub fn print_active(board: Board, config: &ErrataConfig, set: ErrataSet) {
     eprintln!(
-        "variant: {} {}",
-        config.variant.stepping, config.variant.package
+        "variant: {} {} {}",
+        config.variant.mcu, config.variant.revision, config.variant.package
     );
     eprintln!("active errata:");
     for (i, entry) in table(board).unwrap().iter().enumerate() {
@@ -155,14 +130,20 @@ pub fn cmd_errata(args: &ErrataArgs) -> i32 {
         }
     }) else {
         eprintln!(
-            "error: {} has no RP errata registry",
-            board_name(args.board)
+            "error: {} has no errata registry",
+            crate::run::board_id(args.board)
         );
         return 2;
     };
     println!(
-        "variant: {} {}",
-        config.variant.stepping, config.variant.package
+        "variant: {} {} {}",
+        config.variant.mcu, config.variant.revision, config.variant.package
+    );
+    let info = args.board.variants().unwrap();
+    println!(
+        "revisions: {} | packages: {}",
+        info.registry.revisions.join(", "),
+        info.packages.join(", ")
     );
     println!("ID | applies | model | summary | source");
     for entry in table(args.board).unwrap() {
@@ -180,4 +161,27 @@ pub fn cmd_errata(args: &ErrataArgs) -> i32 {
         );
     }
     0
+}
+
+#[test]
+fn registries_are_consistent() {
+    use clap::ValueEnum;
+    for board in Board::value_variants() {
+        let Some(info) = board.variants() else {
+            continue;
+        };
+        let r = info.registry;
+        assert!(r.table.len() <= 64);
+        assert!(info.packages.contains(&info.default.package));
+        assert!(info.packages.iter().all(|p| r.packages.contains(p)));
+        for v in [r.default, info.default] {
+            assert_eq!(r.variant(v.revision, v.package).unwrap(), v)
+        }
+        let mut ids = std::collections::HashSet::new();
+        for e in r.table {
+            assert!(ids.insert(e.id));
+            assert!(e.affects.package.is_none_or(|p| r.packages.contains(&p)));
+            assert!(e.affects.revisions.iter().all(|v| r.revisions.contains(v)));
+        }
+    }
 }

@@ -117,10 +117,11 @@ fn injected_data_is_seen_by_next_load() {
 
 #[test]
 fn pico_variant_and_override_continue_after_restore() {
-    use mimop_rp_common::errata::{Package, Rp2040Stepping, Stepping};
     use mimop_rp2040::bus::WriteKind;
-    use mimop_rp2040::errata::{ChipVariant, ErrataConfig, Override, RP2040_E1};
-    let variant = ChipVariant::new(Stepping::Rp2040(Rp2040Stepping::B0), Package::Qfn56).unwrap();
+    use mimop_rp2040::errata::{ErrataConfig, Override, RP2040_E1};
+    let variant = mimop_rp2040::errata::REGISTRY
+        .variant("B0", "QFN56")
+        .unwrap();
     let mut original = Pico::with_errata(
         ErrataConfig::new(variant).with_override("RP2040-E1", Override::ForceOff),
     )

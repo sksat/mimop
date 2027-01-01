@@ -89,8 +89,7 @@ pub struct Board<W: Wiring> {
 /// Default Pico silicon: RP2040 B2 in its sole QFN56 package.
 /// B2 has been the production stepping since 2021; early Pico units shipped
 /// B0/B1, selectable with `--revision`. Vendors do not publish per-unit stepping.
-pub const DEFAULT_VARIANT: mimop_rp_common::errata::ChipVariant =
-    mimop_rp_common::errata::ChipVariant::rp2040_default();
+pub const DEFAULT_VARIANT: mimop_rp_common::errata::ChipVariant = crate::errata::REGISTRY.default;
 
 impl<W: Wiring> Board<W> {
     /// SHA-256 of the exact firmware image bytes passed to the loader.

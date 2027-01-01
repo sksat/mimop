@@ -297,14 +297,12 @@ mod semihosting_tests {
 mod variant_reset_tests {
     use super::*;
     use mimop::board_io::BoardInput;
-    use mimop_rp_common::errata::{
-        ChipVariant, ErrataConfig, Override, Package, Rp2040Stepping, Stepping,
-    };
+    use mimop_rp_common::errata::{ErrataConfig, Override};
 
     #[test]
     fn run_pin_reset_preserves_variant_and_override() {
         let variant =
-            ChipVariant::new(Stepping::Rp2040(Rp2040Stepping::B0), Package::Qfn56).unwrap();
+            mimop_rp2040::errata::REGISTRY.variant("B0", "QFN56").unwrap();
         let mut board = Pico::with_errata(
             ErrataConfig::new(variant).with_override("RP2040-E1", Override::ForceOff),
         )

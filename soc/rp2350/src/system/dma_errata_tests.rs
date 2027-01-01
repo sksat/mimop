@@ -1,6 +1,5 @@
 use super::*;
-use crate::errata::{ChipVariant, ErrataConfig, Override};
-use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+use crate::errata::{ErrataConfig, Override};
 
 const DMA: u32 = 0x5000_0000;
 const SRC: u32 = 0x2000_0100;
@@ -58,8 +57,8 @@ fn configure(sys: &mut Rp2350System, channel: u32, count: u32, target: u32) {
     mmio_write(sys, base + 0x10, ctrl(target));
 }
 
-fn system(step: Rp2350Stepping, erratum: &str, off: bool) -> Rp2350System {
-    let variant = ChipVariant::new(Stepping::Rp2350(step), Package::Qfn80).unwrap();
+fn system(step: &str, erratum: &str, off: bool) -> Rp2350System {
+    let variant = crate::errata::REGISTRY.variant(step, "QFN80").unwrap();
     let mut config = ErrataConfig::new(variant);
     if off {
         config = config.with_override(erratum, Override::ForceOff);
@@ -104,7 +103,7 @@ fn advance_equal(stepped: &mut Rp2350System, batched: &mut Rp2350System) -> DmaV
 
 #[test]
 fn e8_system_table() {
-    for step in [Rp2350Stepping::A2, Rp2350Stepping::A3, Rp2350Stepping::A4] {
+    for step in ["A2", "A3", "A4"] {
         for (off, dummy, starts) in [
             (false, false, false),
             (true, false, true),
@@ -145,7 +144,7 @@ fn e8_system_table() {
 
 #[test]
 fn e5_last_writer_abort_chains_to_idle_channel() {
-    for step in [Rp2350Stepping::A2, Rp2350Stepping::A3, Rp2350Stepping::A4] {
+    for step in ["A2", "A3", "A4"] {
         for (off, disable, starts) in [
             (false, false, true),
             (false, true, false),
@@ -181,7 +180,7 @@ fn e5_last_writer_abort_chains_to_idle_channel() {
 
 #[test]
 fn e5_mutual_abort_restart_table() {
-    for step in [Rp2350Stepping::A2, Rp2350Stepping::A3, Rp2350Stepping::A4] {
+    for step in ["A2", "A3", "A4"] {
         for (off, disable, restarts) in [
             (false, false, true),
             (false, true, false),

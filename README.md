@@ -138,6 +138,8 @@ For what exactly is missing in each MCU, see
 
 ### Chip revisions and errata
 
+Use `mimop errata --board pico2` to list the revisions and packages available on a board.
+
 | MCU | `--revision` | Default |
 |---|---|---|
 | RP2040 | `b0`, `b1`, `b2` | B2 |

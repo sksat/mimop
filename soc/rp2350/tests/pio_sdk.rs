@@ -133,9 +133,10 @@ fn pio_v1() {
 
 #[test]
 fn gpio_base() {
-    use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
-    use mimop_rp2350::errata::{ChipVariant, ErrataConfig};
-    let variant = ChipVariant::new(Stepping::Rp2350(Rp2350Stepping::A4), Package::Qfn80).unwrap();
+    use mimop_rp2350::errata::ErrataConfig;
+    let variant = mimop_rp2350::errata::REGISTRY
+        .variant("A4", "QFN80")
+        .unwrap();
     check_fixture(
         "weact_studio_rp2350b_core",
         "gpio_base",

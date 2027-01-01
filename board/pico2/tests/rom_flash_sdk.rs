@@ -2,9 +2,9 @@ use mimop::board::Board;
 use mimop::state::SaveState;
 use mimop::time::Tick;
 use mimop_pico2::Pico2;
-use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+
 use mimop_rp2350::bootrom::{BootMode, BootRom};
-use mimop_rp2350::errata::{ChipVariant, ErrataConfig};
+use mimop_rp2350::errata::ErrataConfig;
 use mimop_rp2350::qmi::ReadPath;
 use mimop_testkit::firmware::{PICO_SDK_HELLO_SERIAL_LINE, build_pico_sdk_rp2350};
 
@@ -25,12 +25,14 @@ fn synthetic_board(elf: &[u8]) -> Pico2 {
 
 fn board_with_rom(rom: BootRom) -> Pico2 {
     let stepping = match rom.version() {
-        2 => Rp2350Stepping::A2,
-        3 => Rp2350Stepping::A3,
-        4 => Rp2350Stepping::A4,
+        2 => "A2",
+        3 => "A3",
+        4 => "A4",
         _ => panic!("unsupported ROM version"),
     };
-    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let variant = mimop_rp2350::errata::REGISTRY
+        .variant(stepping, "QFN60")
+        .unwrap();
     let mut board = Pico2::with_errata(ErrataConfig::new(variant)).unwrap();
     board.system.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     board
@@ -141,12 +143,14 @@ fn real_rom_app_entry_state_matches_test_handoff() {
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let version = rom.version();
     let stepping = match version {
-        2 => Rp2350Stepping::A2,
-        3 => Rp2350Stepping::A3,
-        4 => Rp2350Stepping::A4,
+        2 => "A2",
+        3 => "A3",
+        4 => "A4",
         _ => panic!("unknown ROM"),
     };
-    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let variant = mimop_rp2350::errata::REGISTRY
+        .variant(stepping, "QFN60")
+        .unwrap();
     let mut board = Pico2::with_errata(ErrataConfig::new(variant)).unwrap();
     board.system.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     board.load_elf(&fw.hello_serial).unwrap();
@@ -161,7 +165,9 @@ fn real_rom_app_entry_state_matches_test_handoff() {
     }
     let mut synthetic = synthetic_rom().bytes().to_vec();
     synthetic[0x13] = version;
-    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let variant = mimop_rp2350::errata::REGISTRY
+        .variant(stepping, "QFN60")
+        .unwrap();
     let mut handoff = Pico2::with_errata(ErrataConfig::new(variant)).unwrap();
     handoff
         .system
@@ -240,12 +246,14 @@ fn rom_launch_uses_plain_xip_for_hello_serial() {
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let version = rom.version();
     let stepping = match version {
-        2 => Rp2350Stepping::A2,
-        3 => Rp2350Stepping::A3,
-        4 => Rp2350Stepping::A4,
+        2 => "A2",
+        3 => "A3",
+        4 => "A4",
         _ => panic!("unsupported ROM version"),
     };
-    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let variant = mimop_rp2350::errata::REGISTRY
+        .variant(stepping, "QFN60")
+        .unwrap();
     let mut board = Pico2::with_errata(ErrataConfig::new(variant)).unwrap();
     board.system.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     board.load_elf(&fw.hello_serial).unwrap();
@@ -352,12 +360,14 @@ fn stock_sdk_blink_edges_match_direct_elf_after_real_rom() {
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let version = rom.version();
     let stepping = match version {
-        2 => Rp2350Stepping::A2,
-        3 => Rp2350Stepping::A3,
-        4 => Rp2350Stepping::A4,
+        2 => "A2",
+        3 => "A3",
+        4 => "A4",
         _ => panic!("unsupported ROM version"),
     };
-    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let variant = mimop_rp2350::errata::REGISTRY
+        .variant(stepping, "QFN60")
+        .unwrap();
     let mut flash = Pico2::with_errata(ErrataConfig::new(variant)).unwrap();
     flash.system.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     flash.load_elf(&fw.blink).unwrap();
@@ -394,12 +404,14 @@ fn measure_first_blink_edge_offset() {
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let version = rom.version();
     let stepping = match version {
-        2 => Rp2350Stepping::A2,
-        3 => Rp2350Stepping::A3,
-        4 => Rp2350Stepping::A4,
+        2 => "A2",
+        3 => "A3",
+        4 => "A4",
         _ => panic!("unsupported ROM version"),
     };
-    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let variant = mimop_rp2350::errata::REGISTRY
+        .variant(stepping, "QFN60")
+        .unwrap();
     let mut flash = Pico2::with_errata(ErrataConfig::new(variant)).unwrap();
     flash.system.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     flash.load_elf(&fw.blink).unwrap();

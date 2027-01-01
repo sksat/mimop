@@ -22,7 +22,7 @@ use mimop_rp_common::bus::{MemoryMap, SimpleBus};
 use mimop_rp_common::dma::{DmaControllerN, DmaTransfer};
 use mimop_rp_common::dw_apb_i2c::{I2c, IC_DATA_CMD};
 use mimop_rp_common::elf::{ElfError, ElfLoadResult};
-use mimop_rp_common::errata::Package;
+
 use mimop_rp_common::gpio::GpioState;
 use mimop_rp_common::io_bank::{
     FUNCSEL_PIO0, FUNCSEL_PIO1, FUNCSEL_PIO2, FUNCSEL_PWM, FUNCSEL_SIO, IoBank0,
@@ -2924,7 +2924,7 @@ impl Rp2350System {
     pub fn with_arch(arch: ArchSel) -> Self {
         Self::with_arch_and_errata(
             arch,
-            crate::errata::ErrataConfig::new(crate::errata::ChipVariant::rp2350_default()),
+            crate::errata::ErrataConfig::new(crate::errata::REGISTRY.default),
         )
         .expect("default RP2350 errata")
     }
@@ -2939,7 +2939,7 @@ impl Rp2350System {
         arch: ArchSel,
         config: crate::errata::ErrataConfig,
     ) -> Result<Self, crate::errata::ErrataError> {
-        let errata = crate::errata::ErrataSet::resolve(&config, crate::errata::ERRATA)?;
+        let errata = crate::errata::REGISTRY.resolve(&config)?;
         let core0 = match arch.core0 {
             Arch::Arm => CpuCore::Arm(crate::cpu::CpuState::default()),
             Arch::RiscV => riscv::core(0, &errata),
@@ -2984,7 +2984,7 @@ impl Rp2350System {
                 i2c1: I2c::new(),
                 i2c_bus: Default::default(),
                 adc: Adc::with_layout(match config.variant.package {
-                    Package::Qfn80 => AdcLayout::RP2350B,
+                    "QFN80" => AdcLayout::RP2350B,
                     _ => AdcLayout::RP2350A,
                 }),
                 pwm: Pwm::with_layout(PwmLayout::RP2350),
@@ -3455,7 +3455,7 @@ impl Rp2350System {
             if self.arch_sel() != ArchSel::default() {
                 return Err("RomFlash supports Arm cores only".into());
             }
-            let selected = self.variant.bootrom_version();
+            let selected = crate::errata::Stepping::from(self.variant).bootrom_version();
             if rom.version() != selected {
                 let name = |v| match v {
                     2 => "A2",
@@ -16080,16 +16080,12 @@ mod host_input_contract_tests {
         let reset_pc = rom.reset_pc();
         let reset_sp = rom.initial_sp_word() & !3;
         let stepping = match rom.version() {
-            2 => mimop_rp_common::errata::Rp2350Stepping::A2,
-            3 => mimop_rp_common::errata::Rp2350Stepping::A3,
-            4 => mimop_rp_common::errata::Rp2350Stepping::A4,
+            2 => "A2",
+            3 => "A3",
+            4 => "A4",
             _ => panic!("unsupported ROM version"),
         };
-        let variant = crate::errata::ChipVariant::new(
-            mimop_rp_common::errata::Stepping::Rp2350(stepping),
-            mimop_rp_common::errata::Package::Qfn60,
-        )
-        .unwrap();
+        let variant = crate::errata::REGISTRY.variant(stepping, "QFN60").unwrap();
         let mut sys = Rp2350System::with_errata(crate::errata::ErrataConfig::new(variant)).unwrap();
         sys.set_boot_mode(bootrom::BootMode::RomFlash(rom)).unwrap();
         assert!(sys.core1_is_running());
@@ -16165,16 +16161,12 @@ mod host_input_contract_tests {
         let rom = bootrom::BootRom::new(std::fs::read(path).unwrap()).unwrap();
         let reset_pc = rom.reset_pc();
         let stepping = match rom.version() {
-            2 => mimop_rp_common::errata::Rp2350Stepping::A2,
-            3 => mimop_rp_common::errata::Rp2350Stepping::A3,
-            4 => mimop_rp_common::errata::Rp2350Stepping::A4,
+            2 => "A2",
+            3 => "A3",
+            4 => "A4",
             _ => panic!("unsupported ROM version"),
         };
-        let variant = crate::errata::ChipVariant::new(
-            mimop_rp_common::errata::Stepping::Rp2350(stepping),
-            mimop_rp_common::errata::Package::Qfn60,
-        )
-        .unwrap();
+        let variant = crate::errata::REGISTRY.variant(stepping, "QFN60").unwrap();
         let mut sys = Rp2350System::with_errata(crate::errata::ErrataConfig::new(variant)).unwrap();
         sys.set_boot_mode(bootrom::BootMode::RomFlash(rom)).unwrap();
         const CODE: u32 = 0x2000_0000;
@@ -16512,15 +16504,11 @@ mod host_input_contract_tests {
     }
     #[test]
     fn variant_registers_rom_and_e2_alias() {
-        use crate::errata::{ChipVariant, ErrataConfig, Override};
-        use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
-        for (step, revision, rom_byte) in [
-            (Rp2350Stepping::A2, 2, 2),
-            (Rp2350Stepping::A3, 3, 3),
-            (Rp2350Stepping::A4, 3, 4),
-        ] {
-            for (package, sel) in [(Package::Qfn60, 1), (Package::Qfn80, 0)] {
-                let variant = ChipVariant::new(Stepping::Rp2350(step), package).unwrap();
+        use crate::errata::{ErrataConfig, Override};
+
+        for (step, revision, rom_byte) in [("A2", 2, 2), ("A3", 3, 3), ("A4", 3, 4)] {
+            for (package, sel) in [("QFN60", 1), ("QFN80", 0)] {
+                let variant = crate::errata::REGISTRY.variant(step, package).unwrap();
                 let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
                 assert_eq!(variant_read32(&mut sys, 0x4000_0000) >> 28, revision);
                 assert_eq!(variant_read32(&mut sys, 0x4000_0004), sel);
@@ -16548,7 +16536,7 @@ impl mimop::state::SaveState for Rp2350System {
         mimop::state::encode_state_with(
             mimop::state::StateMeta {
                 id: "mimop-rp2350",
-                variant: &postcard::to_allocvec(&self.variant)
+                variant: &postcard::to_allocvec(&(self.variant, self.errata))
                     .map_err(|e| mimop::state::StateError::Codec(e.to_string()))?,
                 schema_version: crate::state::RP2350_STATE_SCHEMA_VERSION,
                 firmware_fingerprint: None,
@@ -16569,7 +16557,7 @@ impl mimop::state::SaveState for Rp2350System {
             bootrom::BootMode::DirectElf => None,
         };
         let new = Self::from_state_with_rom(state, boot_rom)?;
-        let variant = postcard::to_allocvec(&new.variant)
+        let variant = postcard::to_allocvec(&(new.variant, new.errata))
             .map_err(|e| mimop::state::StateError::Codec(e.to_string()))?;
         if variant != header.variant {
             return Err(mimop::state::StateError::InvalidState(
@@ -16766,7 +16754,7 @@ impl Rp2350System {
                 || !matches!(state.core1, CpuCore::Arm(_))
                 || state.scs0.sau.is_none()
                 || state.scs1.sau.is_none()
-                || rom.version() != state.variant.bootrom_version()
+                || rom.version() != crate::errata::Stepping::from(state.variant).bootrom_version()
             {
                 return Err(StateError::InvalidState(
                     "RP2350 RomFlash state components".into(),
@@ -16888,7 +16876,7 @@ impl Rp2350System {
             || system.periph.pwm.num_slices() != 12
             || system.periph.adc.layout()
                 != match system.variant.package {
-                    Package::Qfn80 => AdcLayout::RP2350B,
+                    "QFN80" => AdcLayout::RP2350B,
                     _ => AdcLayout::RP2350A,
                 }
             || system.periph.sysctrl.sysinfo != crate::sysctrl::Sysinfo::new(system.variant)

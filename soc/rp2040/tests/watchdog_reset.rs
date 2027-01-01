@@ -1,12 +1,12 @@
 use mimop::bus::BusAccessor;
 use mimop::debug::DebugTarget;
 use mimop_rp2040::bus::{MasterId, WriteKind};
-use mimop_rp2040::errata::{ChipVariant, ErrataConfig, Override, RP2040_E1};
+use mimop_rp2040::errata::{ErrataConfig, Override, RP2040_E1};
 use mimop_rp2040::system::Rp2040System;
 
 fn without_e1() -> Rp2040System {
     Rp2040System::with_errata(
-        ErrataConfig::new(ChipVariant::rp2040_default())
+        ErrataConfig::new(mimop_rp2040::errata::REGISTRY.default)
             .with_override("RP2040-E1", Override::ForceOff),
     )
     .unwrap()

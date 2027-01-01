@@ -384,8 +384,7 @@ impl Rp2350System {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::errata::{ChipVariant, ErrataConfig, Override};
-    use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+    use crate::errata::{ErrataConfig, Override};
 
     #[test]
     fn pwm_and_io_bank_resets_materialize_lazy_window() {
@@ -436,8 +435,7 @@ mod tests {
 
     #[test]
     fn injected_watchdog_timer_keeps_e19_boot_hang() {
-        let variant =
-            ChipVariant::new(Stepping::Rp2350(Rp2350Stepping::A2), Package::Qfn80).unwrap();
+        let variant = crate::errata::REGISTRY.variant("A2", "QFN80").unwrap();
         let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
         sys.boot_target = Some(image_def::BootTarget {
             pc: 0x2000_0100,
@@ -455,16 +453,16 @@ mod tests {
     #[test]
     fn e19_watchdog_boot_hang_and_workarounds() {
         for (step, override_off, frce_off, domains, hangs) in [
-            (Rp2350Stepping::A2, false, 1 << 21, 1 << 23, true),
-            (Rp2350Stepping::A2, false, 1 << 21, 1, true),
-            (Rp2350Stepping::A2, false, 1 << 24, 1 << 23, false),
-            (Rp2350Stepping::A2, false, 0, 1 << 23, false),
-            (Rp2350Stepping::A2, false, 1 << 21, 1 << 24, false),
-            (Rp2350Stepping::A2, true, 1 << 21, 1 << 23, false),
-            (Rp2350Stepping::A4, false, 1 << 21, 1 << 23, false),
+            ("A2", false, 1 << 21, 1 << 23, true),
+            ("A2", false, 1 << 21, 1, true),
+            ("A2", false, 1 << 24, 1 << 23, false),
+            ("A2", false, 0, 1 << 23, false),
+            ("A2", false, 1 << 21, 1 << 24, false),
+            ("A2", true, 1 << 21, 1 << 23, false),
+            ("A4", false, 1 << 21, 1 << 23, false),
         ] {
             for batched in [false, true] {
-                let variant = ChipVariant::new(Stepping::Rp2350(step), Package::Qfn80).unwrap();
+                let variant = crate::errata::REGISTRY.variant(step, "QFN80").unwrap();
                 let mut config = ErrataConfig::new(variant);
                 if override_off {
                     config = config.with_override("RP2350-E19", Override::ForceOff);

@@ -1,5 +1,5 @@
 use mimop::bus::MockBus;
-use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+
 use mimop_rp2350::bootrom::{BootMode, BootRom};
 use mimop_rp2350::cpu::CpuState;
 use mimop_rp2350::cpu::ExecMode;
@@ -47,7 +47,7 @@ fn secure_cpu_banks_ns_sysm_and_handles_bxns() {
         Err(CpuError::NonSecureExecution { target }) if target == base + 0x40
     ));
 }
-use mimop_rp2350::errata::{ChipVariant, ErrataConfig};
+use mimop_rp2350::errata::ErrataConfig;
 use mimop_rp2350::system::{CpuCore, Rp2350System};
 
 #[test]
@@ -90,12 +90,14 @@ fn pc(core: &CpuCore) -> u32 {
 
 fn system_with_rom(rom: BootRom) -> Rp2350System {
     let stepping = match rom.version() {
-        2 => Rp2350Stepping::A2,
-        3 => Rp2350Stepping::A3,
-        4 => Rp2350Stepping::A4,
+        2 => "A2",
+        3 => "A3",
+        4 => "A4",
         _ => panic!("unsupported ROM version"),
     };
-    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let variant = mimop_rp2350::errata::REGISTRY
+        .variant(stepping, "QFN60")
+        .unwrap();
     let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
     sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     sys
@@ -105,12 +107,14 @@ fn run(version: u8, path: std::path::PathBuf, target: u32, wait: std::ops::Range
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     assert_eq!(rom.version(), version);
     let stepping = match version {
-        2 => Rp2350Stepping::A2,
-        3 => Rp2350Stepping::A3,
-        4 => Rp2350Stepping::A4,
+        2 => "A2",
+        3 => "A3",
+        4 => "A4",
         _ => unreachable!(),
     };
-    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let variant = mimop_rp2350::errata::REGISTRY
+        .variant(stepping, "QFN60")
+        .unwrap();
     let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
     sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     let mut core0_at_prolog = false;
@@ -223,11 +227,13 @@ fn real_rom_reaches_flash_boot() {
         let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
         assert_eq!(rom.version(), version);
         let stepping = match version {
-            2 => Rp2350Stepping::A2,
-            3 => Rp2350Stepping::A3,
-            _ => Rp2350Stepping::A4,
+            2 => "A2",
+            3 => "A3",
+            _ => "A4",
         };
-        let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+        let variant = mimop_rp2350::errata::REGISTRY
+            .variant(stepping, "QFN60")
+            .unwrap();
         let mut prior_trace = None;
         for replay in 0..2 {
             let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
@@ -292,9 +298,9 @@ fn real_rom_bootsel_halts_explicitly() {
         .unwrap()
         .version();
     let supplied_stepping = match supplied_version {
-        2 => Rp2350Stepping::A2,
-        3 => Rp2350Stepping::A3,
-        4 => Rp2350Stepping::A4,
+        2 => "A2",
+        3 => "A3",
+        4 => "A4",
         _ => panic!("unsupported ROM version"),
     };
     for (version, path, stepping) in [
@@ -304,14 +310,14 @@ fn real_rom_bootsel_halts_explicitly() {
             std::env::var_os("MIMOP_RP2350_BOOTROM_A3")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_default(),
-            Rp2350Stepping::A3,
+            "A3",
         ),
         (
             2,
             std::env::var_os("MIMOP_RP2350_BOOTROM_A2")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_default(),
-            Rp2350Stepping::A2,
+            "A2",
         ),
     ] {
         if !path.exists() {
@@ -319,7 +325,9 @@ fn real_rom_bootsel_halts_explicitly() {
         }
         let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
         assert_eq!(rom.version(), version);
-        let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+        let variant = mimop_rp2350::errata::REGISTRY
+            .variant(stepping, "QFN60")
+            .unwrap();
         let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
         sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
         sys.set_bootsel(true);
@@ -350,12 +358,14 @@ fn real_rom_scans_sdk_image_and_enters_secure_arm() {
     let expected = mimop_rp2350::image_def::boot_target_in_elf(elf, 4 * 1024 * 1024).unwrap();
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let stepping = match rom.version() {
-        2 => Rp2350Stepping::A2,
-        3 => Rp2350Stepping::A3,
-        4 => Rp2350Stepping::A4,
+        2 => "A2",
+        3 => "A3",
+        4 => "A4",
         _ => panic!("unsupported ROM version"),
     };
-    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let variant = mimop_rp2350::errata::REGISTRY
+        .variant(stepping, "QFN60")
+        .unwrap();
     let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
     sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     sys.load_elf(elf).unwrap();
@@ -395,12 +405,14 @@ fn real_rom_sdk_hello_serial_reaches_first_uart_byte() {
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let stepping = match rom.version() {
-        2 => Rp2350Stepping::A2,
-        3 => Rp2350Stepping::A3,
-        4 => Rp2350Stepping::A4,
+        2 => "A2",
+        3 => "A3",
+        4 => "A4",
         _ => panic!("unsupported ROM version"),
     };
-    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let variant = mimop_rp2350::errata::REGISTRY
+        .variant(stepping, "QFN60")
+        .unwrap();
     let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
     let target =
         mimop_rp2350::image_def::boot_target_in_elf(&images.hello_serial, 4 * 1024 * 1024).unwrap();
@@ -445,12 +457,14 @@ fn rom_flash_watchdog_and_debug_reset_restore_secure_rom_cores() {
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let stepping = match rom.version() {
-        2 => Rp2350Stepping::A2,
-        3 => Rp2350Stepping::A3,
-        4 => Rp2350Stepping::A4,
+        2 => "A2",
+        3 => "A3",
+        4 => "A4",
         _ => panic!("unsupported ROM version"),
     };
-    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let variant = mimop_rp2350::errata::REGISTRY
+        .variant(stepping, "QFN60")
+        .unwrap();
     let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
     sys.set_boot_mode(BootMode::RomFlash(rom.clone())).unwrap();
     sys.periph.sysctrl.psm.write(
@@ -702,12 +716,14 @@ fn real_rom_sdk_flash_program_uses_flash_rom_functions() {
     };
     let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
     let stepping = match rom.version() {
-        2 => Rp2350Stepping::A2,
-        3 => Rp2350Stepping::A3,
-        4 => Rp2350Stepping::A4,
+        2 => "A2",
+        3 => "A3",
+        4 => "A4",
         _ => panic!("unsupported ROM version"),
     };
-    let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+    let variant = mimop_rp2350::errata::REGISTRY
+        .variant(stepping, "QFN60")
+        .unwrap();
     let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
     sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
     sys.load_elf(&fw.flash_program).unwrap();
@@ -752,9 +768,9 @@ fn real_rom_erased_flash_falls_back_to_nsboot() {
         .unwrap()
         .version();
     let supplied_stepping = match supplied_version {
-        2 => Rp2350Stepping::A2,
-        3 => Rp2350Stepping::A3,
-        4 => Rp2350Stepping::A4,
+        2 => "A2",
+        3 => "A3",
+        4 => "A4",
         _ => panic!("unsupported ROM version"),
     };
     for (version, path, stepping) in [
@@ -764,14 +780,14 @@ fn real_rom_erased_flash_falls_back_to_nsboot() {
             std::env::var_os("MIMOP_RP2350_BOOTROM_A3")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_default(),
-            Rp2350Stepping::A3,
+            "A3",
         ),
         (
             2,
             std::env::var_os("MIMOP_RP2350_BOOTROM_A2")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_default(),
-            Rp2350Stepping::A2,
+            "A2",
         ),
     ] {
         if !path.exists() {
@@ -779,7 +795,9 @@ fn real_rom_erased_flash_falls_back_to_nsboot() {
         }
         let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
         assert_eq!(rom.version(), version);
-        let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+        let variant = mimop_rp2350::errata::REGISTRY
+            .variant(stepping, "QFN60")
+            .unwrap();
         let mut sys = Rp2350System::with_errata(ErrataConfig::new(variant)).unwrap();
         sys.set_boot_mode(BootMode::RomFlash(rom)).unwrap();
         for _ in 0..5_000_000 {

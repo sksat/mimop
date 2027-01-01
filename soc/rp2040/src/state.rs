@@ -46,6 +46,7 @@ pub struct Rp2040State {
     pub(crate) fpb: Rp2040FpbUnit,
     pub(crate) boot_params: Option<BootParams>,
     pub(crate) errata: ErrataSet,
+    #[serde(deserialize_with = "crate::errata::deserialize_variant")]
     pub(crate) variant: ChipVariant,
 }
 
@@ -360,7 +361,7 @@ mod lenient_state_tests {
                 values: Default::default(),
                 warnings,
             });
-            let variant = postcard::to_allocvec(&state.variant).unwrap();
+            let variant = postcard::to_allocvec(&(state.variant, state.errata)).unwrap();
             let bytes = encode_state(
                 StateMeta {
                     id: "mimop-rp2040",
@@ -388,7 +389,7 @@ mod lenient_state_tests {
             values: [(0x4006_e000, 0x1234_5678)].into(),
             warnings: vec![],
         });
-        let variant = postcard::to_allocvec(&state.variant).unwrap();
+        let variant = postcard::to_allocvec(&(state.variant, state.errata)).unwrap();
         let bytes = encode_state(
             StateMeta {
                 id: "mimop-rp2040",

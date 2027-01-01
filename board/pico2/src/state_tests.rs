@@ -5,11 +5,11 @@ mod format_tests {
 
     #[test]
     fn rom_flash_fork_preserves_selected_stepping() {
-        use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+
         use mimop_rp2350::bootrom::{BootMode, BootRom, ROM_SIZE};
-        use mimop_rp2350::errata::{ChipVariant, ErrataConfig};
+        use mimop_rp2350::errata::{ErrataConfig};
         let variant =
-            ChipVariant::new(Stepping::Rp2350(Rp2350Stepping::A2), Package::Qfn60).unwrap();
+            mimop_rp2350::errata::REGISTRY.variant("A2", "QFN60").unwrap();
         let mut board = Pico2::with_errata(ErrataConfig::new(variant)).unwrap();
         let mut image = vec![0; ROM_SIZE];
         image[..4].copy_from_slice(&0xf000_0000u32.to_le_bytes());
@@ -57,7 +57,7 @@ mod format_tests {
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         assert_eq!(
             header.variant,
-            mimop::state::variant_bytes(&source.system.variant()).unwrap()
+            mimop::state::variant_bytes(&(source.system.variant(),source.system.errata())).unwrap()
         );
         let mut restored = Pico2::new();
         restored.restore_state(&bytes).unwrap();

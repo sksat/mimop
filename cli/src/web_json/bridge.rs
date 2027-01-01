@@ -1,6 +1,6 @@
 //! Board selection, configuration and execution for native and WebAssembly hosts.
 
-use super::boot_config::{BootRomInfo, SessionConfig, WebBootRom, stepping_name};
+use super::boot_config::{BootRomInfo, SessionConfig, WebBootRom};
 use super::{pin_functions, selected_pin_functions};
 use mimop::board::{Board as BoardTrait, LedStates, MmioPolicy, UartRxAccept};
 use mimop::record::input::{Action, At, InputEvent, InputScript, UsbInput};
@@ -250,11 +250,10 @@ impl Emulator {
         macro_rules! rp_board {
             ($ty:ty, $variant:expr, $rom:pat => $boot:expr) => {{
                 let mut board = if let Some($rom) = &config.boot_rom {
-                    let variant = ChipVariant::new(
-                        config.boot_rom.as_ref().unwrap().stepping(),
-                        $variant.package,
-                    )
-                    .map_err(|e| crate::BuildError::Configuration(e.to_string()))?;
+                    let variant = ChipVariant {
+                        revision: config.boot_rom.as_ref().unwrap().stepping(),
+                        ..$variant
+                    };
                     let mut board = <$ty>::with_errata(ErrataConfig::new(variant))
                         .map_err(|e| crate::BuildError::Configuration(e.to_string()))?;
                     board
@@ -605,10 +604,13 @@ impl Emulator {
             ),
             _ => (None, None),
         };
-        let variant = if family.is_some() {
-            let variant: ChipVariant =
-                postcard::from_bytes(&header.variant).map_err(|e| e.to_string())?;
-            format!("\"{}\"", stepping_name(variant.stepping))
+        let variant = if let Some(family) = family {
+            let registry = if family == "rp2040" {
+                &mimop_rp2040::errata::REGISTRY
+            } else {
+                &mimop_rp2350::errata::REGISTRY
+            };
+            format!("\"{}\"", registry.decode(&header.variant)?.0.revision)
         } else {
             "null".to_owned()
         };

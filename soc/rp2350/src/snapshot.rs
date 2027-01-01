@@ -1340,12 +1340,9 @@ mod tests {
 
     #[test]
     fn snapshot_captures_variant_errata_and_pending_dma_state() {
-        use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
         use mimop_rp_common::write_kind::WriteKind;
 
-        let variant =
-            crate::errata::ChipVariant::new(Stepping::Rp2350(Rp2350Stepping::A2), Package::Qfn60)
-                .unwrap();
+        let variant = crate::errata::REGISTRY.variant("A2", "QFN60").unwrap();
         let mut sys = Rp2350System::with_errata(
             crate::errata::ErrataConfig::new(variant)
                 .with_override("RP2350-E8", crate::errata::Override::ForceOff),

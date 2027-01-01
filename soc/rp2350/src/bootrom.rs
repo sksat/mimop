@@ -333,12 +333,15 @@ pub const ROM_IMAGE: [u8; ROM_SIZE] = build_rom();
 /// Install the HLE image. The region is read-only to the CPU; loading at
 /// construction time keeps every ELF load path unchanged.
 pub fn install(bus: &mut SimpleBus) {
-    install_variant(bus, mimop_rp_common::errata::ChipVariant::rp2350_default());
+    install_variant(bus, crate::errata::REGISTRY.default);
 }
 
 pub fn install_variant(bus: &mut SimpleBus, variant: mimop_rp_common::errata::ChipVariant) {
     bus.rom_mut().load(0, &ROM_IMAGE);
-    bus.rom_mut().load(0x13, &[variant.bootrom_version()]);
+    bus.rom_mut().load(
+        0x13,
+        &[crate::errata::Stepping::from(variant).bootrom_version()],
+    );
 }
 
 #[cfg(test)]
@@ -817,15 +820,14 @@ mod identity_tests {
         let rom = BootRom::new(std::fs::read(path).unwrap()).unwrap();
         let version = rom.version();
         assert_eq!(rom.identify().unwrap().version, version);
-        use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
+
         let stepping = match version {
-            2 => Rp2350Stepping::A2,
-            3 => Rp2350Stepping::A3,
-            4 => Rp2350Stepping::A4,
+            2 => "A2",
+            3 => "A3",
+            4 => "A4",
             _ => panic!("unexpected ROM version"),
         };
-        let variant =
-            crate::errata::ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+        let variant = crate::errata::REGISTRY.variant(stepping, "QFN60").unwrap();
         let mut sys =
             crate::system::Rp2350System::with_errata(crate::errata::ErrataConfig::new(variant))
                 .unwrap();

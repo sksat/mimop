@@ -1,7 +1,5 @@
 //! RP2350 datasheet errata registry.
-use mimop_rp_common::errata::{
-    Affects, DefectKind, ErratumIndex, ErratumInfo, ModelStatus, Package, Rp2350Stepping, Stepping,
-};
+use mimop_rp_common::errata::{Affects, DefectKind, ErratumIndex, ErratumInfo, ModelStatus};
 
 pub use mimop_rp_common::errata::{ChipVariant, ErrataConfig, ErrataError, ErrataSet, Override};
 pub fn hazard3_config(hartid: u32, errata: &ErrataSet) -> mimop_riscv::hazard3::Hazard3Config {
@@ -41,16 +39,60 @@ pub const RP2350_E29: ErratumIndex = ErratumIndex(28);
 pub const RP2350_E30: ErratumIndex = ErratumIndex(29);
 pub const RP2350_E31: ErratumIndex = ErratumIndex(30);
 
+pub static REGISTRY: mimop::errata::ErrataRegistry = mimop::errata::ErrataRegistry {
+    mcu: "RP2350",
+    revisions: &["A2", "A3", "A4"],
+    packages: &["QFN60", "QFN80"],
+    default: ChipVariant {
+        mcu: "RP2350",
+        revision: "A4",
+        package: "QFN60",
+    },
+    table: ERRATA,
+};
+pub(crate) fn deserialize_variant<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<ChipVariant, D::Error> {
+    REGISTRY.deserialize(d)
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Stepping {
+    A2,
+    A3,
+    A4,
+}
+impl From<ChipVariant> for Stepping {
+    fn from(v: ChipVariant) -> Self {
+        match v.revision {
+            "A2" => Self::A2,
+            "A3" => Self::A3,
+            "A4" => Self::A4,
+            _ => unreachable!("validated revision"),
+        }
+    }
+}
+impl Stepping {
+    pub const fn chip_revision(self) -> u8 {
+        match self {
+            Self::A2 => 2,
+            Self::A3 => 3,
+            Self::A4 => 3,
+        }
+    }
+    pub const fn bootrom_version(self) -> u8 {
+        match self {
+            Self::A2 => 2,
+            Self::A3 => 3,
+            Self::A4 => 4,
+        }
+    }
+}
 pub const ERRATA: &[ErratumInfo] = &[
     ErratumInfo {
         id: "RP2350-E1",
         summary: "Interpolator OVERF bits are broken by new right-rotate behaviour",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-                Stepping::Rp2350(Rp2350Stepping::A4),
-            ],
+            revisions: &["A2", "A3", "A4"],
             package: None,
             kind: DefectKind::Silicon,
         },
@@ -63,11 +105,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E2",
         summary: "SIO SPINLOCK writes are mirrored at +0x80 offset",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-                Stepping::Rp2350(Rp2350Stepping::A4),
-            ],
+            revisions: &["A2", "A3", "A4"],
             package: None,
             kind: DefectKind::Silicon,
         },
@@ -79,8 +117,8 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E3",
         summary: "In QFN-60 package, GPIO_NSMASK controls wrong PADS registers",
         affects: Affects {
-            steppings: &[Stepping::Rp2350(Rp2350Stepping::A2)],
-            package: Some(Package::Qfn60),
+            revisions: &["A2"],
+            package: Some("QFN60"),
             kind: DefectKind::Silicon,
         },
         source: "RP2350 datasheet D.1.1",
@@ -91,11 +129,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E4",
         summary: "System Bus Access stalls indefinitely when core 1 is in clock-gated sleep",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-                Stepping::Rp2350(Rp2350Stepping::A4),
-            ],
+            revisions: &["A2", "A3", "A4"],
             package: None,
             kind: DefectKind::Silicon,
         },
@@ -107,11 +141,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E5",
         summary: "Interactions between CHAIN_TO and ABORT of active channels",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-                Stepping::Rp2350(Rp2350Stepping::A4),
-            ],
+            revisions: &["A2", "A3", "A4"],
             package: None,
             kind: DefectKind::Silicon,
         },
@@ -125,11 +155,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E6",
         summary: "PMPCFGx RWX fields are transposed",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-                Stepping::Rp2350(Rp2350Stepping::A4),
-            ],
+            revisions: &["A2", "A3", "A4"],
             package: None,
             kind: DefectKind::Silicon,
         },
@@ -141,11 +167,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E7",
         summary: "U-mode doesn’t ignore mstatus.mie",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-                Stepping::Rp2350(Rp2350Stepping::A4),
-            ],
+            revisions: &["A2", "A3", "A4"],
             package: None,
             kind: DefectKind::Silicon,
         },
@@ -157,11 +179,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E8",
         summary: "CHAIN_TO might not fire for zero-length transfers",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-                Stepping::Rp2350(Rp2350Stepping::A4),
-            ],
+            revisions: &["A2", "A3", "A4"],
             package: None,
             kind: DefectKind::Silicon,
         },
@@ -173,7 +191,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E9",
         summary: "Increased leakage current on Bank 0 GPIO when pad input is enabled",
         affects: Affects {
-            steppings: &[Stepping::Rp2350(Rp2350Stepping::A2)],
+            revisions: &["A2"],
             package: None,
             kind: DefectKind::Silicon,
         },
@@ -187,7 +205,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E10",
         summary: "UF2 drag-and-drop doesn’t work with partition tables",
         affects: Affects {
-            steppings: &[Stepping::Rp2350(Rp2350Stepping::A2)],
+            revisions: &["A2"],
             package: None,
             kind: DefectKind::Bootrom,
         },
@@ -201,11 +219,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E11",
         summary: "XIP cache clean by set/way operation modifies the tag of dirty lines",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-                Stepping::Rp2350(Rp2350Stepping::A4),
-            ],
+            revisions: &["A2", "A3", "A4"],
             package: None,
             kind: DefectKind::Silicon,
         },
@@ -217,11 +231,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E12",
         summary: "Inadequate synchronisation of USB status signals",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-                Stepping::Rp2350(Rp2350Stepping::A4),
-            ],
+            revisions: &["A2", "A3", "A4"],
             package: None,
             kind: DefectKind::Silicon,
         },
@@ -233,7 +243,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E13",
         summary: "A binary containing an explicitly invalid IMAGE_DEF followed by a valid IMAGE_DEF (in that order) fails to boot",
         affects: Affects {
-            steppings: &[Stepping::Rp2350(Rp2350Stepping::A2)],
+            revisions: &["A2"],
             package: None,
             kind: DefectKind::Bootrom,
         },
@@ -247,7 +257,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E14",
         summary: "The bootrom connect_internal_flash() function always uses pin 0, ignoring any configured FLASH_DEVINFO CS1 chip select pin",
         affects: Affects {
-            steppings: &[Stepping::Rp2350(Rp2350Stepping::A2)],
+            revisions: &["A2"],
             package: None,
             kind: DefectKind::Bootrom,
         },
@@ -261,7 +271,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E15",
         summary: "The bootrom otp_access() function applies incorrect access permission to pages 62 & 63",
         affects: Affects {
-            steppings: &[Stepping::Rp2350(Rp2350Stepping::A2)],
+            revisions: &["A2"],
             package: None,
             kind: DefectKind::Bootrom,
         },
@@ -275,7 +285,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E16",
         summary: "USB_OTP_VDD disruption can result in corrupt OTP row read data",
         affects: Affects {
-            steppings: &[Stepping::Rp2350(Rp2350Stepping::A2)],
+            revisions: &["A2"],
             package: None,
             kind: DefectKind::Silicon,
         },
@@ -287,11 +297,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E17",
         summary: "Performing a guarded read on a single ECC OTP row causes a fault if the data in the adjacent row isn’t also valid ECC data.",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-                Stepping::Rp2350(Rp2350Stepping::A4),
-            ],
+            revisions: &["A2", "A3", "A4"],
             package: None,
             kind: DefectKind::Silicon,
         },
@@ -303,10 +309,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E18",
         summary: "The RP2350 will forever fail to boot if FLASH_PARTITION_SLOT_SIZE contains an invalid ECC bit pattern",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-            ],
+            revisions: &["A2", "A3"],
             package: None,
             kind: DefectKind::Bootrom,
         },
@@ -322,7 +325,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         // otherwise core 1 faults before the ROM hang can be observed.
         summary: "RP2350 reboot hangs if certain bits are set in FRCE_OFF when rebooting.",
         affects: Affects {
-            steppings: &[Stepping::Rp2350(Rp2350Stepping::A2)],
+            revisions: &["A2"],
             package: None,
             kind: DefectKind::Bootrom,
         },
@@ -336,7 +339,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E20",
         summary: "An attacker with physical access to the chip and the ability to physically “glitch” the CPU at precise times, could cause unsigned code execution on a secured RP2350 by targeting legitimate Non-secure calls to the bootrom reboot() function",
         affects: Affects {
-            steppings: &[Stepping::Rp2350(Rp2350Stepping::A2)],
+            revisions: &["A2"],
             package: None,
             kind: DefectKind::Bootrom,
         },
@@ -350,7 +353,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E21",
         summary: "An attacker with physical access to the chip, and the ability to physically “glitch” the CPU at precise times, could potentially extract sensitive data from OTP on a RP2350 in BOOTSEL mode.",
         affects: Affects {
-            steppings: &[Stepping::Rp2350(Rp2350Stepping::A2)],
+            revisions: &["A2"],
             package: None,
             kind: DefectKind::Bootrom,
         },
@@ -362,7 +365,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E22",
         summary: "Parsing a malformed “lollipop” block loop will cause a hang rather than a failure",
         affects: Affects {
-            steppings: &[Stepping::Rp2350(Rp2350Stepping::A2)],
+            revisions: &["A2"],
             package: None,
             kind: DefectKind::Bootrom,
         },
@@ -376,7 +379,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E23",
         summary: "PICOBOOT GET_INFO command always returns zero for PACKAGE_SEL",
         affects: Affects {
-            steppings: &[Stepping::Rp2350(Rp2350Stepping::A2)],
+            revisions: &["A2"],
             package: None,
             kind: DefectKind::Bootrom,
         },
@@ -388,10 +391,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E24",
         summary: "An attacker with physical access to the chip, moderate hardware, and the ability to physically “glitch” the CPU at precise times, could cause unsigned code execution on a secured RP2350.",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-            ],
+            revisions: &["A2", "A3"],
             package: None,
             kind: DefectKind::Bootrom,
         },
@@ -403,10 +403,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E25",
         summary: "A LOAD_MAP that uses non-word sizes doesn’t cause an error.",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-            ],
+            revisions: &["A2", "A3"],
             package: None,
             kind: DefectKind::Bootrom,
         },
@@ -420,11 +417,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E26",
         summary: "RCP random delays can create a side-channel",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-                Stepping::Rp2350(Rp2350Stepping::A4),
-            ],
+            revisions: &["A2", "A3", "A4"],
             package: None,
             kind: DefectKind::Silicon,
         },
@@ -436,11 +429,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E27",
         summary: "Bus priority controls apply to wrong managers for APB and FASTPERI arbiters.",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-                Stepping::Rp2350(Rp2350Stepping::A4),
-            ],
+            revisions: &["A2", "A3", "A4"],
             package: None,
             kind: DefectKind::Silicon,
         },
@@ -452,11 +441,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E28",
         summary: "OTP keys for pages 62/63 are applied to all lock words 0 through 63",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-                Stepping::Rp2350(Rp2350Stepping::A4),
-            ],
+            revisions: &["A2", "A3", "A4"],
             package: None,
             kind: DefectKind::Silicon,
         },
@@ -468,11 +453,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E29",
         summary: "CSR writes covered by breakpoints still write to the CSR register file.",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-                Stepping::Rp2350(Rp2350Stepping::A4),
-            ],
+            revisions: &["A2", "A3", "A4"],
             package: None,
             kind: DefectKind::Silicon,
         },
@@ -484,11 +465,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E30",
         summary: "reboot() API fails to reboot for delay_ms == 0",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-                Stepping::Rp2350(Rp2350Stepping::A4),
-            ],
+            revisions: &["A2", "A3", "A4"],
             package: None,
             kind: DefectKind::Bootrom,
         },
@@ -500,11 +477,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         id: "RP2350-E31",
         summary: "Synchronous exceptions during cm.popret or cm.popretz instructions sample incorrect mepc value under certain conditions.",
         affects: Affects {
-            steppings: &[
-                Stepping::Rp2350(Rp2350Stepping::A2),
-                Stepping::Rp2350(Rp2350Stepping::A3),
-                Stepping::Rp2350(Rp2350Stepping::A4),
-            ],
+            revisions: &["A2", "A3", "A4"],
             package: None,
             kind: DefectKind::Silicon,
         },
@@ -569,7 +542,7 @@ mod tests {
         for entry in ERRATA {
             assert!(ids.insert(entry.id));
             assert!(entry.id.starts_with("RP2350-"));
-            assert!(!entry.affects.steppings.is_empty());
+            assert!(!entry.affects.revisions.is_empty());
             if matches!(entry.model, ModelStatus::Modelled) {
                 assert!(matches!(entry.id, "RP2350-E2" | "RP2350-E8"));
             }
@@ -582,20 +555,17 @@ mod tests {
                 );
             }
         }
-        for step in [Rp2350Stepping::A2, Rp2350Stepping::A3, Rp2350Stepping::A4] {
-            for package in [Package::Qfn60, Package::Qfn80] {
-                let variant = ChipVariant::new(Stepping::Rp2350(step), package).unwrap();
+        for step in ["A2", "A3", "A4"] {
+            for package in ["QFN60", "QFN80"] {
+                let variant = crate::errata::REGISTRY.variant(step, package).unwrap();
                 assert_eq!(
                     ERRATA[RP2350_E3.0 as usize].applies_to(variant),
-                    step == Rp2350Stepping::A2 && package == Package::Qfn60
+                    step == "A2" && package == "QFN60"
                 );
                 let set = ErrataSet::resolve(&ErrataConfig::new(variant), ERRATA).unwrap();
-                assert_eq!(
-                    set.has(RP2350_E3),
-                    step == Rp2350Stepping::A2 && package == Package::Qfn60
-                );
-                assert_eq!(set.has(RP2350_E10), step == Rp2350Stepping::A2);
-                assert_eq!(set.has(RP2350_E18), step != Rp2350Stepping::A4);
+                assert_eq!(set.has(RP2350_E3), step == "A2" && package == "QFN60");
+                assert_eq!(set.has(RP2350_E10), step == "A2");
+                assert_eq!(set.has(RP2350_E18), step != "A4");
                 assert!(set.has(RP2350_E2));
                 assert!(set.has(RP2350_E5));
                 assert!(set.has(RP2350_E8));
@@ -620,7 +590,7 @@ mod tests {
                 assert!(hazard3_config(1, &off).pmp_standard_permissions);
             }
         }
-        let c = ErrataConfig::new(ChipVariant::rp2350_default());
+        let c = ErrataConfig::new(crate::errata::REGISTRY.default);
         assert_eq!(
             ErrataSet::resolve(
                 &c.clone().with_override("RP2350-E99", Override::ForceOff),
@@ -637,7 +607,7 @@ mod tests {
             )
             .unwrap_err()
             .to_string(),
-            "RP2040-E1 belongs to another chip family than RP2350 A4"
+            "RP2040-E1 belongs to another chip family than RP2350"
         );
         assert_eq!(
             ErrataSet::resolve(
@@ -690,25 +660,24 @@ mod tests {
 
     #[test]
     fn resolved_set_round_trips_through_config() {
-        use mimop_rp_common::errata::{Package, Rp2350Stepping, Stepping};
         for (stepping, overrides) in [
-            (Rp2350Stepping::A4, vec![]),
+            ("A4", vec![]),
             (
-                Rp2350Stepping::A2,
+                "A2",
                 vec![
                     ("RP2350-E5", Override::ForceOff),
                     ("RP2350-E8", Override::ForceOff),
                 ],
             ),
             (
-                Rp2350Stepping::A4,
+                "A4",
                 vec![
                     ("RP2350-E3", Override::ForceOff),
                     ("RP2350-E2", Override::ForceOn),
                 ],
             ),
         ] {
-            let variant = ChipVariant::new(Stepping::Rp2350(stepping), Package::Qfn60).unwrap();
+            let variant = crate::errata::REGISTRY.variant(stepping, "QFN60").unwrap();
             let mut config = ErrataConfig::new(variant);
             for (id, action) in overrides {
                 config = config.with_override(id, action);

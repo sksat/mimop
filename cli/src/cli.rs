@@ -11,7 +11,19 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+use mimop::errata::{ChipVariant, ErrataConfig, ErrataRegistry, ErrataSet};
+#[derive(Clone, Copy)]
+pub struct BoardVariants {
+    pub registry: &'static ErrataRegistry,
+    pub default: ChipVariant,
+    pub packages: &'static [&'static str],
+    pub make: fn(ErrataConfig, ErrataSet) -> Result<Box<dyn run::CliBoard>, String>,
+}
+pub(crate) fn variants(name: &str) -> Option<BoardVariants> {
+    RUNNER.get()?.boards.get(name)?.variants
+}
 struct Factory {
+    variants: Option<BoardVariants>,
     cli: Box<dyn Fn() -> Box<dyn run::CliBoard> + Send + Sync>,
     web: Box<dyn Fn() -> Box<dyn WebBoard> + Send + Sync>,
 }
@@ -49,11 +61,25 @@ impl Cli {
         self.boards.insert(
             name,
             Arc::new(Factory {
+                variants: None,
                 cli: Box::new(move || Box::new(make())),
                 web: Box::new(move || Box::new(make())),
             }),
         );
         self
+    }
+    /// Register the board's variant-aware CLI constructor alongside its default constructor.
+    pub fn board_with_variants<B: run::CliBoard + WebBoard + 'static>(
+        self,
+        name: &'static str,
+        make: fn() -> B,
+        variants: BoardVariants,
+    ) -> Self {
+        let mut cli = self.board(name, make);
+        Arc::get_mut(cli.boards.get_mut(name).unwrap())
+            .unwrap()
+            .variants = Some(variants);
+        cli
     }
     /// Start a session with a registered or built-in board, without running the CLI.
     pub fn emulator(&self, name: &str) -> Result<Emulator<dyn mimop::SessionBoard>, BuildError> {
@@ -109,7 +135,7 @@ pub(crate) enum Commands {
     Run(run::RunArgs),
     /// Run firmware and check expected values
     Check(check::CheckArgs),
-    /// List RP silicon errata for a board variant
+    /// List silicon errata for a board variant
     Errata(errata_cmd::ErrataArgs),
     /// List host fault injection capabilities for a board
     Faults(faults_cmd::FaultsArgs),

@@ -35,7 +35,7 @@ mod format_tests {
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         assert_eq!(
             header.variant,
-            mimop::state::variant_bytes(&source.system.variant()).unwrap()
+            mimop::state::variant_bytes(&(source.system.variant(),source.system.errata())).unwrap()
         );
         let mut restored = XiaoRp2350::new();
         restored.restore_state(&bytes).unwrap();
