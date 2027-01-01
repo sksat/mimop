@@ -1,5 +1,6 @@
 //! Models of components connected to a microcontroller.
 
+pub mod audio;
 pub mod bus_wiring;
 pub mod component;
 pub mod ethernet;
