@@ -1011,8 +1011,8 @@ impl Stm32g071Bus {
         }
         if self.timer_requests.linked()
             || self.adc.trigger().is_some()
-            || self.dac.deadline().is_some()
-            || self.dac.timers().next().is_some()
+            || self.rcc.gate(rcc::reg::APBENR1, 29)
+                && (self.dac.deadline().is_some() || self.dac.timers().next().is_some())
             || self.adc.watching()
             || self.vref.deadline().is_some()
         {
@@ -1057,7 +1057,7 @@ impl Stm32g071Bus {
             self.programmer.complete(now, &mut self.flash);
         }
         self.sync_watchdogs(now);
-        if self.dac.deadline() == Some(now) {
+        if self.rcc.gate(rcc::reg::APBENR1, 29) && self.dac.deadline() == Some(now) {
             self.dac.sync(now);
             self.adc.connect_dac(&self.dac);
             self.update_comp();
@@ -1077,15 +1077,16 @@ impl Stm32g071Bus {
             || self.rcc.read(rcc::reg::APBENR2) & 0x78800 != 0
         {
             for i in 0..self.tim.len() {
-                let changed = if self.dac.timers().any(|t| t == i) {
-                    let (changed, e) = self.timer_requests.sync_edges(i, &mut self.tim[i], now);
-                    if e.trgo() & 1 != 0 {
-                        self.dac_edge(i, now);
-                    }
-                    changed
-                } else {
-                    self.timer_requests.sync(i, &mut self.tim[i], now)
-                };
+                let changed =
+                    if self.rcc.gate(rcc::reg::APBENR1, 29) && self.dac.timers().any(|t| t == i) {
+                        let (changed, e) = self.timer_requests.sync_edges(i, &mut self.tim[i], now);
+                        if e.trgo() & 1 != 0 {
+                            self.dac_edge(i, now);
+                        }
+                        changed
+                    } else {
+                        self.timer_requests.sync(i, &mut self.tim[i], now)
+                    };
                 if changed || self.tim_events.at(i).is_some_and(|t| t <= now) {
                     self.invalidate_timer(i);
                 }
@@ -1405,6 +1406,7 @@ impl Stm32g071Bus {
             .get()
             .unwrap_or_else(|| self.refresh_event_cache())
     }
+    #[inline(never)]
     fn refresh_event_cache(&self) -> Option<Tick> {
         if self.stopped {
             return self.stop_deadline();
@@ -1434,12 +1436,19 @@ impl Stm32g071Bus {
             .into_iter()
             .chain(self.tim_events.next())
             .chain(self.blanking().1)
-            .chain(self.dac.deadline())
-            .chain(
+            .chain(if self.rcc.gate(rcc::reg::APBENR1, 29) {
                 self.dac
-                    .timers()
-                    .filter_map(|i| self.tim[i].trigger_deadline(None)),
-            )
+                    .deadline()
+                    .into_iter()
+                    .chain(
+                        self.dac
+                            .timers()
+                            .filter_map(|i| self.tim[i].trigger_deadline(None)),
+                    )
+                    .min()
+            } else {
+                None
+            })
             .chain(self.vref.deadline())
             .chain(self.programmer.deadline())
             .chain(self.iwdg.deadline().map(Tick))
@@ -1611,6 +1620,9 @@ impl Stm32g071Bus {
         if let Some(o) = range(m::SRAM_BASE, m::SRAM_SIZE as u32) {
             return Some(Target::Sram(o as usize));
         }
+        if let Some(id) = SerialBuses::decode(address & !0x3ff) {
+            return Some(Target::Serial(id, address & 0x3ff));
+        }
         if let Some(o) = range(0x1fff_75a8, 4) {
             return Some(Target::Factory(o));
         }
@@ -1643,9 +1655,6 @@ impl Stm32g071Bus {
             if let Some(o) = range(p.base(), 0x2c) {
                 return Some(Target::Gpio(i, o));
             }
-        }
-        if let Some(id) = SerialBuses::decode(address & !0x3ff) {
-            return Some(Target::Serial(id, address & 0x3ff));
         }
         let offset = address & 0x3ff;
         if offset < 0x30 {

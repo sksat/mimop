@@ -440,6 +440,7 @@ impl Stm32l476Bus {
             .get()
             .unwrap_or_else(|| self.refresh_event_cache())
     }
+    #[inline(never)]
     fn refresh_event_cache(&self) -> Option<Tick> {
         if self.power.stopped() {
             let next = self.stop_deadline();
@@ -464,7 +465,11 @@ impl Stm32l476Bus {
             .chain(self.wwdg.deadline().map(Tick))
             .chain(self.pwr.next_event())
             .chain(self.blanking().1)
-            .chain(self.dac.deadline())
+            .chain(if self.rcc.gate(APB1ENR1, 29) {
+                self.dac.deadline()
+            } else {
+                None
+            })
             .chain(self.adc.next_event())
             .chain(self.dma_deadline())
             .chain(self.timer_deadline())
@@ -516,7 +521,7 @@ impl Stm32l476Bus {
             if self.timer_cache.has_outputs {
                 self.route_timers();
             }
-            if self.dac.deadline() == Some(t) {
+            if self.rcc.gate(APB1ENR1, 29) && self.dac.deadline() == Some(t) {
                 self.dac.sync(t);
                 self.adc.connect_dac(&self.dac);
                 self.update_comp();

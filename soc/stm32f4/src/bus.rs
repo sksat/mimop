@@ -292,6 +292,8 @@ pub struct Stm32f4Bus<C: F4Chip> {
     #[serde(skip)]
     adc_irq_active: bool,
     #[serde(skip)]
+    analog_timers: u16,
+    #[serde(skip)]
     next_adc_event: std::cell::Cell<Option<Tick>>,
     #[serde(skip, default = "default_events_dirty")]
     adc_deadline_dirty: std::cell::Cell<bool>,
@@ -522,6 +524,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.dma_servicing = false;
         self.adc_irq_dirty = true;
         self.adc_irq_active = false;
+        self.refresh_analog_timers();
         self.next_adc_event.set(None);
         self.adc_deadline_dirty.set(true);
         self.refresh_dma_active();
@@ -830,6 +833,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             extra_adc: vec![Adc::new(); Self::EXTRA_ADCS],
             adc_irq_dirty: true,
             adc_irq_active: false,
+            analog_timers: 0,
             next_adc_event: std::cell::Cell::new(None),
             adc_deadline_dirty: std::cell::Cell::new(true),
             dma_servicing: false,
@@ -1018,6 +1022,17 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
     }
 
+    fn refresh_analog_timers(&mut self) {
+        let mask = self
+            .adcs()
+            .flat_map(|a| [a.trigger(), a.injected_trigger()])
+            .flatten()
+            .filter_map(|s| s.timer().map(|(i, _)| i))
+            .chain(self.dac.timers())
+            .fold(0u16, |mask, i| mask | (1 << i));
+        self.tim_events.invalidate(mask ^ self.analog_timers);
+        self.analog_timers = mask;
+    }
     fn adc_timers(&self, index: usize) -> impl Iterator<Item = Option<usize>> + '_ {
         self.adcs()
             .flat_map(|a| [a.trigger(), a.injected_trigger()])
@@ -1121,10 +1136,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             if index >= C::TIMER_COUNT {
                 return None;
             }
-            let trigger = self
-                .adc_timers(index)
-                .filter_map(|ch| self.tim[index].trigger_deadline(ch))
-                .min();
+            let trigger = if self.analog_timers & (1 << index) == 0 {
+                None
+            } else {
+                self.adc_timers(index)
+                    .filter_map(|ch| self.tim[index].trigger_deadline(ch))
+                    .min()
+            };
             let irq = self
                 .timer_requests
                 .next_event(index, &self.tim[index])
@@ -1161,7 +1179,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     sample.or_else(|| adc.next_event())
                 })
                 .min();
-            self.next_adc_event.set(earliest(next, self.dac.deadline()));
+            self.next_adc_event.set(if Self::EXTRA_ADCS == 0 {
+                next
+            } else {
+                earliest(next, self.dac.deadline())
+            });
         }
         let next = earliest(
             earliest(
@@ -1233,7 +1255,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             if self.tim_events.next() == Some(due) {
                 due_mask = self.tim_events.due_mask();
                 for index in mimop_stm32_common::boundary::indices(due_mask.into()) {
-                    if self.adc_timers(index).next().is_some() {
+                    if self.analog_timers & (1 << index) != 0 {
                         let (_, edges) =
                             self.timer_requests
                                 .sync_edges(index, &mut self.tim[index], due);
@@ -1289,7 +1311,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.service_dma();
             }
             if self.next_adc_event.get() == Some(due) {
-                if self.dac.deadline() == Some(due) {
+                if Self::EXTRA_ADCS != 0 && self.dac.deadline() == Some(due) {
                     if due.0 > 0 {
                         self.advance_adcs(Tick(due.0 - 1));
                     }
@@ -2412,6 +2434,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             self.rcc.clock_enabled(PeripheralId::Adc1) && !self.rcc.in_reset(PeripheralId::Adc1),
             self.now,
         );
+        self.refresh_analog_timers();
         self.invalidate_adc_deadline();
         self.invalidate_all_tim_deadlines();
         self.refresh_ports();
@@ -2750,6 +2773,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     self.tim[i].sync(self.now);
                     self.tim_events.invalidate(1 << i);
                 }
+                self.refresh_analog_timers();
                 self.invalidate_adc_deadline();
             }
             Target::Adc(offset) => {
@@ -2765,6 +2789,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     self.attention.set_unsupported(reason.into());
                 }
                 if old != new {
+                    self.refresh_analog_timers();
                     for (i, _) in old
                         .into_iter()
                         .chain(new)
@@ -2862,7 +2887,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 }
             }
             Target::Tim(index, offset) => {
-                let triggered = self.adc_timers(index).next().is_some();
+                let triggered = self.analog_timers & (1 << index) != 0;
                 let before = triggered.then(|| {
                     self.tim[index].sync(self.now);
                     self.tim[index].trigger_levels()
@@ -3221,6 +3246,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             extra_adc: _,
             adc_irq_dirty: _,
             adc_irq_active: _,
+            analog_timers: _,
             next_adc_event: _,
             adc_deadline_dirty: _,
             timer_routes: _,
@@ -3300,6 +3326,7 @@ impl<C: F4Chip> mimop::state::RestoreState for Stm32f4Bus<C> {
             extra_adc: _,
             adc_irq_dirty: _,
             adc_irq_active: _,
+            analog_timers: _,
             next_adc_event: _,
             adc_deadline_dirty: _,
             timer_routes: _,
