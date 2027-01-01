@@ -24,6 +24,8 @@
   flex-direction: column-reverse;
 }
 .component-pins {
+  display: flex;
+  flex-direction: column;
   list-style: none;
   margin: 0;
   padding: 6px 0;
@@ -39,7 +41,7 @@
   text-align: right;
 }
 .component[data-side="above"] .component-pins {
-  display: flex;
+  flex-direction: row;
   justify-content: space-evenly;
   align-self: stretch;
   padding: 0 6px;
@@ -52,6 +54,10 @@
 /* The wire already shows where a connected pin goes. */
 .component-pins li[data-wired] small {
   display: none;
+}
+.component-body > small {
+  color: var(--muted);
+  font-size: 11px;
 }
 .component-pins small {
   color: var(--muted);
@@ -90,6 +96,12 @@
 }
 .component-wires .wire {
   stroke-width: 3;
+}
+.component-wires .wire[data-rail] {
+  stroke: #d63d3d;
+}
+.component-wires .wire[data-rail="GND"] {
+  stroke: var(--text);
 }
 .component-wires .wire[data-linked="false"] {
   stroke-dasharray: 5 6;

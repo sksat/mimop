@@ -3,7 +3,17 @@ import type { Point, Scene, Size } from "./boardView";
 export type Side = "left" | "right" | "bottom";
 export type ComponentSide = "left" | "right" | "above";
 /** The end of a wire at the board, relative to the centre of the board. */
-export interface Anchor extends Point { side: Side }
+export interface Anchor extends Point {
+  side: Side;
+  /** Where the wire starts when its pin is further inside than the edge of the board. */
+  lead?: number;
+}
+
+/** The pin of a supply that gives the shortest wires to a component with these pins. */
+export function nearestRail(rails: readonly Anchor[], pins: readonly Anchor[]): Anchor | undefined {
+  const distance = (rail: Anchor) => pins.reduce((sum, pin) => sum + Math.hypot(rail.x - pin.x, rail.y - pin.y), 0);
+  return pins.length ? [...rails].sort((a, b) => distance(a) - distance(b))[0] : undefined;
+}
 export interface ComponentBox extends Size {
   pins: { pin: string; x?: number; y: number }[];
   /** The centre that the project gives this component, relative to the other components. */
@@ -39,7 +49,9 @@ export function wiredLayout(board: Size, anchors: ReadonlyMap<string, Anchor>, b
   const components: PlacedComponent[] = [];
   for (const side of ["left", "right"] as const) {
     const column = columns[side].sort((a, b) => height(a) - height(b));
-    let y = -(side === "left" ? left : right).height / 2;
+    const room = Math.max(0, (board.height - (side === "left" ? left : right).height) / 2);
+    const level = column.reduce((sum, index) => sum + height(index), 0) / (column.length || 1);
+    let y = Math.min(room, Math.max(-room, level)) - (side === "left" ? left : right).height / 2;
     for (const index of column) {
       const box = boxes[index];
       const offset = board.width / 2 + GAP + box.width / 2;

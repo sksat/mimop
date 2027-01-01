@@ -64,6 +64,14 @@ export function componentTitle(spec: string) {
   return fields.get("name") ? `${kind.title} ${fields.get("name")}` : `${kind.title} (${head.toUpperCase().split("@")[0]})`;
 }
 
+/** What a chip is, and below it the model and the address. A control has a name of its own. */
+export function chipLabel(spec: string): { title?: string; detail?: string } {
+  const kind = kindOf(spec);
+  if (!kind || isControl(spec)) return {};
+  const [model, address] = fieldsOf(spec).head.split("@");
+  return { title: kind.title, detail: [model.toUpperCase(), address?.toLowerCase()].filter(Boolean).join(" · ") };
+}
+
 /** What each header pin is used for by the components on the board. */
 function pinUses(pins: HeaderPin[], specs: string[]) {
   const uses = new Map<string, Use>();

@@ -226,6 +226,12 @@
   background: #ad3853;
   border-radius: 50%;
 }
+.component-pad .pin {
+  width: auto;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: 22px;
+}
 .component-pad button:hover:enabled {
   background: #3b5064;
   color: white;

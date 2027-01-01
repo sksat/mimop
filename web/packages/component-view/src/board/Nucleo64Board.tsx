@@ -58,7 +58,7 @@ export function Nucleo64Board({ board, ledOn, gpio, input }: Nucleo64BoardProps 
         <Nucleo64Art profile={profile} on={ledOn === true}>
           {view && <g className="pico-board-labels">
             {VIEWS[view].map((place) => (
-              <NucleoPinNames key={place.name} {...place} pins={headers[place.name]} buttonGpio={profile.buttonGpio}
+              <NucleoPinNames key={place.name} {...place} half={NUCLEO64_HEADERS[place.name].x < 35 ? "left" : "right"} pins={headers[place.name]} buttonGpio={profile.buttonGpio}
                 top={pinY(place.name)}
                 pitch={PITCH} height={13.3} fontSize={13} gpio={gpio} input={input} />
             ))}

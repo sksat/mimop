@@ -2,6 +2,7 @@ import { WireEnd } from "./BoardParts";
 import { parseBoardView, type BoardView } from "./view";
 import type { JackProps } from "./Nucleo144Art";
 import { useContext } from "react";
+import { rail } from "./headerSignal";
 import { ComponentPins } from "./ComponentPins";
 import { BoardButton } from "./BoardButton";
 import { pinButtonProps, type BoardInput } from "./pinInput";
@@ -51,11 +52,12 @@ export function Outline({
         {view.pins.map(({ name, at, gpio, side, number }, i) => {
           const { out, oe } = readPinState(state?.gpio, gpio);
           const mark = marks.get(name) ?? marks.get(name.toUpperCase());
+          const target = mark?.pin ?? rail(name);
           const right = side === "right";
           return (
             <g key={i} transform={`translate(${at.x} ${at.y})`} {...pinButtonProps(input, gpio, name)}>
               <title>{[number, name, mark?.signal].filter(Boolean).join(" ")}</title>
-              {mark && <WireEnd pin={mark.pin} x={at.x} y={at.y} side={side} />}
+              {target && <WireEnd pin={target} x={at.x} y={at.y} side={side} />}
               <circle
                 data-linked={mark?.linked}
                 r={1.7}

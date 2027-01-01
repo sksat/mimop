@@ -7,7 +7,7 @@ import { PIN_COLORS, PIN_TEXT_COLORS } from "./pinColors";
 import { pinButtonProps, pinEnabled, pinTitle, type BoardInput } from "./pinInput";
 import { PinBadge } from "./PinBadge";
 import { ComponentPins } from "./ComponentPins";
-import { headerSignal } from "./headerSignal";
+import { wireTarget } from "./headerSignal";
 import { HeaderPin, LedStatus, WireEnd, type PinDef } from "./BoardParts";
 
 interface PinColumn {
@@ -119,14 +119,14 @@ export function BoardRenderer({ ledOn, config, gpio, input }: BoardRendererProps
           {/* Without the names, the wires end at the pads. */}
           {!showLabels && (["left", "right"] as const).flatMap(side =>
             config[side === "left" ? "leftPins" : "rightPins"].map((pin, i) => {
-              const mark = headerSignal(connected, pin.label, pin.gpio);
+              const target = wireTarget(connected, pin.label, pin.gpio);
               const { x, width } = layout[side];
-              return mark && <WireEnd key={side + i} pin={mark.pin} side={side} x={side === "left" ? x + width : x} y={rowY(side, i)} />;
+              return target && <WireEnd key={side + i} pin={target} side={side} x={side === "left" ? x + width : x} y={rowY(side, i)} />;
             }))}
           {layout.bottom && config.bottomPins.map((pin, i) => {
-            const mark = headerSignal(connected, pin.label, pin.gpio);
+            const target = wireTarget(connected, pin.label, pin.gpio);
             const { y, width, startX, spacing } = layout.bottom!;
-            return mark && <WireEnd key={i} pin={mark.pin} side="bottom" x={startX + i * spacing} y={showLabels ? y + width : y} />;
+            return target && <WireEnd key={i} pin={target} side="bottom" x={startX + i * spacing} y={showLabels ? y + width : y} />;
           })}
         </svg>
         {showLabels && (

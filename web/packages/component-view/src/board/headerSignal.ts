@@ -7,6 +7,17 @@ export interface PinMark {
   reason?: string | null;
 }
 
+/** The supply that a header pin carries, under one name for all boards. */
+export function rail(label: string) {
+  const [name] = label.split(/[ /]/);
+  return name === "GND" || name === "5V" ? name : name === "3V3" || name === "VDD" ? "3V3" : undefined;
+}
+
+/** The name that a wire to this header pin uses. */
+export function wireTarget(pins: ReadonlyMap<string, PinMark>, label: string, gpio?: number) {
+  return headerSignal(pins, label, gpio)?.pin ?? rail(label);
+}
+
 export function headerSignal(pins: ReadonlyMap<string, PinMark>, label: string, gpio?: number) {
   if (!pins.size) return undefined;
   const [alias, padName] = label.split(/[ /]/);

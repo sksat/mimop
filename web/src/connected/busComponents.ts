@@ -64,6 +64,14 @@ export function componentPins(specs: string[], componentStatus: BusComponentInfo
   return pins;
 }
 
+/** The supply that the other side of a button, a joystick or an LED connects to. */
+export function returnRail(spec: string, board: Board) {
+  const fields = spec.split(",");
+  const toSupply = fields[0] === "led" ? fields.includes("active=low") : fields.includes("active=high");
+  if (!toSupply) return "GND";
+  return (nativeBoard(board)?.inventory.profile ?? board) === "arduino-uno" ? "5V" : "3V3";
+}
+
 /** Pin order printed on common modules. */
 const PIN_ORDER = ["SCL", "SCK", "SDA", "MOSI", "MISO", "RST", "DC", "CS", "BL"];
 

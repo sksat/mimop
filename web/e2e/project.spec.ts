@@ -40,7 +40,8 @@ test("components are wired to the board and share its zoom", async ({ page }) =>
   }
   await page.keyboard.press("Escape");
   const wires = page.locator(".component-wires .wire");
-  await expect(wires).toHaveCount(5);
+  // The button also connects to GND.
+  await expect(wires).toHaveCount(6);
 
   const box = async (selector: string) => (await page.locator(selector).first().boundingBox())!;
   const board = await box(".pico-board-svg-wrapper");
@@ -79,7 +80,7 @@ test("GamePico shows a stick on each side of its display", async ({ page }) => {
   await expect(lcd).toBeVisible();
   const board = page.locator(".pico-board-svg-wrapper");
   await expect(board).toBeVisible();
-  await expect(page.locator(".component-wires .wire")).toHaveCount(16);
+  await expect(page.locator(".component-wires .wire")).toHaveCount(18);
   await sides();
 });
 
@@ -202,7 +203,6 @@ test("project links, failed replacement, firmware edits and the unsaved dialog",
   await expect(project).toHaveText(/Untitled/);
 });
 
-test("a failed save keeps the dialog open until Discard",async({page})=>{
 test("offers to reload a page from before a deployment", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("#project-select")).toBeVisible();
@@ -227,6 +227,7 @@ test("offers to reload a page from before a deployment", async ({ page }) => {
   await expect(page.locator("#project-select")).toHaveText(/EEPROM/);
 });
 
+test("a failed save keeps the dialog open until Discard",async({page})=>{
   await page.goto("/?project=press");
   await expect(page.locator("#project-select")).toHaveText(/Press a button/);
   await page.getByRole("button",{name:"Scenario",exact:true}).click();

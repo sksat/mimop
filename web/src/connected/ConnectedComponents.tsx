@@ -3,7 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode, type R
 import type { BoardInputProps } from "../components/board/adapter";
 import type { GpioSnapshot } from "../session/protocol";
 import type { Board } from "../wasm";
-import { modulePins, type BusComponentInfo } from "./busComponents";
+import { modulePins, returnRail, type BusComponentInfo } from "./busComponents";
+import { chipLabel } from "./components";
 import { isControl } from "./specs";
 import "./components.css";
 
@@ -101,6 +102,7 @@ export function ConnectedComponents({ gpio, board, componentStatus, config, canv
     const [kind] = spec.split(",");
     const live = isControl(spec) ? undefined : componentStatus[countBefore(index, (other) => !isControl(other))];
     let name = kind.toUpperCase();
+    const { title, detail } = chipLabel(spec);
     let body: ReactNode = <span className="component-chip" />;
     if (isControl(spec)) {
       const values = fieldsOf(spec);
@@ -125,12 +127,14 @@ export function ConnectedComponents({ gpio, board, componentStatus, config, canv
         <ul className="component-pins" aria-label={`${name} pins`}>
           {modulePins(spec, live, board).map(({ signal, pin, linked, reason }) => (
             <li key={signal} data-pin={pin} data-linked={linked} title={reason ?? `${signal.toUpperCase()}: ${pin}`}>
-              {signal.toUpperCase()}<small> {pin}</small>
+              {signal === "PIN" ? pin : <>{signal.toUpperCase()}<small> {pin}</small></>}
             </li>
           ))}
+          {isControl(spec) && <li data-pin={returnRail(spec, board)} data-rail data-linked>{returnRail(spec, board)}</li>}
         </ul>
         <div className="component-body">
-          <strong tabIndex={0} title="Drag to move, or press Shift and an arrow key">{name}</strong>
+          <strong tabIndex={0} title="Drag to move, or press Shift and an arrow key">{title ?? name}</strong>
+          {detail && <small>{detail}</small>}
           {body}
         </div>
       </div>
