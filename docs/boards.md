@@ -1,7 +1,8 @@
 # Boards
 
-Pins, LEDs, buttons and serial ports of the emulated boards. The pictures are the
-ones of the browser version. What each chip supports is listed in
+Pinouts of the emulated boards, and how much of the hardware around the MCU mimop
+emulates: LEDs, buttons, flash chips, connectors, clocks and measured voltages. The
+pictures are the ones of the browser version. What is inside the chip is listed in
 [MCU support](mcu.md). The [debugging guide](debugging.md) lists commands for every
 board. Use avr-gdb for the UNO. On Pico 2 and XIAO RP2350, load a RISC-V ELF to
 select Hazard3. Both nRF52840 boards use the same probe-rs chip name.
@@ -27,65 +28,94 @@ select Hazard3. Both nRF52840 boards use the same probe-rs chip name.
 "UART 0", "UART 1" and so on are the numbers used by options such as `--uart` and by
 scenarios. An LED or button described as active low is on when its pin is low.
 
+✅ emulated, 🟡 partly emulated, ❌ not emulated yet
+
 ## Arduino UNO
 
 <img src="../assets/boards/arduino-uno.png" alt="Pinout of the Arduino UNO" width="420">
 
-| | |
-|---|---|
-| LED | `L` on D13 |
-| Button | RESET |
-| UART 0 | USART0 on D0 (RX) and D1 (TX) |
-
-A sketch starts at address 0, because mimop has no bootloader. See
-[ATmega328P](mcu.md#atmega328p) for the fuse options.
+| Part | | Details |
+|---|---|---|
+| LED `L` | ✅ | D13 |
+| RESET button | ✅ | |
+| UART 0 | ✅ | USART0 on D0 (RX) and D1 (TX) |
+| USB serial converter (ATmega16U2) | 🟡 | Serial data passes through. Opening the port does not reset the board, and the TX and RX LEDs stay dark |
+| Bootloader | ❌ | A sketch starts at address 0. The [fuse options](mcu.md#atmega328p) can select the boot section for a bootloader of your own |
+| AREF pin | ❌ | The ADC reference is always 5 V |
 
 ## Raspberry Pi Pico
 
 <img src="../assets/boards/pico.png" alt="Pinout of the Raspberry Pi Pico" width="420">
 
-| | |
-|---|---|
-| LED | GPIO25 |
-| UART 0, UART 1 | UART0 and UART1, on the pins that the firmware selects |
-| USB | [Serial port of the firmware](connecting.md#usb-serial-port) |
+| Part | | Details |
+|---|---|---|
+| LED | ✅ | GPIO25 |
+| UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
+| USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). Firmware reads VBUS on GPIO24. [What is missing](mcu.md#usb-device) |
+| Flash | ✅ | 2 MB, identifies itself as a Winbond W25Q16JV |
+| BOOTSEL button | 🟡 | Firmware can read it in the command line version. It does not start the USB boot loader and is missing in the browser |
+| RUN pin | 🟡 | Resets the chip. It cannot be held low |
+| VSYS measurement | ❌ | ADC channel 3 (GPIO29) reads the voltage given with `--input`, not a third of VSYS |
+| 3V3_EN and the power-save pin of the regulator (GPIO23) | ❌ | |
 
 ## Raspberry Pi Pico 2
 
 <img src="../assets/boards/pico2.png" alt="Pinout of the Raspberry Pi Pico 2" width="420">
 
-LED, UARTs and USB are the same as on the Pico.
+| Part | | Details |
+|---|---|---|
+| LED | ✅ | GPIO25 |
+| UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
+| USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). GPIO24 does not show VBUS. [What is missing](mcu.md#usb-device) |
+| Flash | ✅ | 4 MB, identifies itself as a Winbond W25Q32 |
+| BOOTSEL button | ❌ | |
+| RUN pin | ❌ | |
+| VSYS measurement | ❌ | ADC channel 3 (GPIO29) reads the voltage given with `--input`, not a third of VSYS |
+| 3V3_EN and the power-save pin of the regulator (GPIO23) | ❌ | |
 
 ## Seeed Studio XIAO RP2040
 
 <img src="../assets/boards/xiao-rp2040.png" alt="Pinout of the XIAO RP2040" width="420">
 
-| | |
-|---|---|
-| LEDs | red GPIO17, green GPIO16, blue GPIO25, all active low; a NeoPixel on GPIO12 |
-| UART 0, UART 1 | UART0 and UART1, on the pins that the firmware selects |
-| USB | [Serial port of the firmware](connecting.md#usb-serial-port) |
+| Part | | Details |
+|---|---|---|
+| LEDs | ✅ | red GPIO17, green GPIO16, blue GPIO25, all active low |
+| RGB LED (WS2812) | 🟡 | Data on GPIO12, power on GPIO11. Its colour is not decoded |
+| UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
+| USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). [What is missing](mcu.md#usb-device) |
+| Flash | 🟡 | 2 MB. It identifies itself as a Winbond chip, while the board has a GigaDevice GD25Q16 |
+| BOOT button | 🟡 | Firmware can read it in the command line version. It does not start the USB boot loader and is missing in the browser |
+| RESET button | ✅ | |
 
 ## Seeed Studio XIAO RP2350
 
 <img src="../assets/boards/xiao-rp2350.png" alt="Pinout of the XIAO RP2350" width="420">
 
-| | |
-|---|---|
-| LEDs | yellow GPIO25, active low; a NeoPixel on GPIO22 |
-| UART 0, UART 1 | UART0 and UART1, on the pins that the firmware selects |
-| USB | [Serial port of the firmware](connecting.md#usb-serial-port) |
+| Part | | Details |
+|---|---|---|
+| LED | ✅ | yellow GPIO25, active low |
+| RGB LED (WS2812) | 🟡 | Data on GPIO22, power on GPIO23. Its colour is not decoded |
+| UART 0, UART 1 | ✅ | UART0 and UART1, on the pins that the firmware selects |
+| USB | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). [What is missing](mcu.md#usb-device) |
+| Flash | 🟡 | 4 MB Winbond. The board has a 2 MB Puya P25Q16H |
+| BOOT and RESET buttons | ❌ | |
+| Battery voltage (GPIO29, switched by GPIO19) | ❌ | |
+| Battery charger and its LED | ❌ | |
 
 ## Seeed Studio XIAO CH32X035
 
 <img src="../assets/boards/xiao-ch32x035.png" alt="Pinout of the XIAO CH32X035" width="420">
 
-| | |
-|---|---|
-| LED | PA4, active low; the data line of the WS2812 is PB8 (its colour is not decoded) |
-| Buttons | R pulls PB12 low; B pulls the USB D+ line high (PC17) |
-| UART 0 | USART1 on D6 (TX, PB10) and D7 (RX, PB11) |
-| Battery voltage | ADC channel 10 reads half of it while PB9 is high |
+| Part | | Details |
+|---|---|---|
+| LED | ✅ | PA4, active low |
+| RGB LED (WS2812) | 🟡 | Data on PB8. Its colour is not decoded |
+| R button | 🟡 | Pulls PB12 low. It does not start the TinyUF2 boot loader |
+| B button | 🟡 | Pulls the USB D+ line (PC17) high. It does not start the USB boot loader of the chip |
+| UART 0 | ✅ | USART1 on D6 (TX, PB10) and D7 (RX, PB11) |
+| USB | ✅ | [Serial port of the firmware](connecting.md#usb-serial-port) |
+| Battery voltage | ✅ | Give the battery voltage as ADC channel 10. Firmware reads 62 % of it while PB9 is high |
+| Battery charger and its LED | ❌ | |
 
 `--input` and scenarios take pad names, D0–D17, or a number: PA0 is 0, PB0 is 16 and
 PC0 is 32. The pads behind D0–D17 are:
@@ -98,12 +128,20 @@ PC0 is 32. The pads behind D0–D17 are:
 
 <img src="../assets/boards/xiao-nrf52840.png" alt="Pinout of the XIAO nRF52840" width="420">
 
-| | |
-|---|---|
-| LEDs | red P0.26, green P0.30, blue P0.06, all active low |
-| Terminal 0 | UART0 or UARTE0, TX D6, RX D7 |
-| Terminal 1 | UARTE1 |
-| [SPI and I2C targets](connecting.md#nrf52840-serial-wiring) | SPIS0–2 and TWIS0–1 |
+| Part | | Details |
+|---|---|---|
+| LEDs | ✅ | red P0.26, green P0.30, blue P0.06, all active low |
+| UART 0 | ✅ | UART0 or UARTE0, TX D6, RX D7 |
+| UART 1 | ✅ | UARTE1 |
+| USB | ✅ | [Serial port of the firmware](connecting.md#usb-serial-port) |
+| QSPI flash | ✅ | 2 MB Puya P25Q16H |
+| [SPI and I2C targets](connecting.md#nrf52840-serial-wiring) | ✅ | SPIS0–2 and TWIS0–1 |
+| RESET button | ✅ | |
+| NFC antenna pads | ✅ | P0.09 and P0.10 |
+| Battery voltage (P0.31, switched by P0.14) | ❌ | ADC input 7 reads the voltage given with `--input` |
+| Battery charger and its LED | ❌ | |
+| UF2 boot loader | ❌ | |
+| Motion sensor and microphone of the Sense version | ❌ | |
 
 D0–D10 are P0.02, P0.03, P0.28, P0.29, P0.04, P0.05, P1.11, P1.12, P1.13, P1.14 and
 P1.15. `--input` numbers P0.00–P0.31 as 0–31 and P1.00–P1.15 as 32–47; VCD signals are
@@ -113,16 +151,20 @@ also named `P1_15`.
 
 <img src="../assets/boards/blue-pill.png" alt="Pinout of the Blue Pill" width="420">
 
-| | |
-|---|---|
-| LED | PC13, active low |
-| UART 0 | USART1 on PA9 and PA10 |
-| UART 1, UART 2 | USART2 on PA2 and PA3, USART3 on PB10 and PB11 |
-| USB | [Serial port of the firmware](connecting.md#usb-serial-port). The pull-up is fixed (R10): firmware disconnects by driving PA12 low |
+| Part | | Details |
+|---|---|---|
+| LED | ✅ | PC13, active low |
+| RESET button | ✅ | |
+| UART 0 | ✅ | USART1 on PA9 and PA10 |
+| UART 1, UART 2 | ✅ | USART2 on PA2 and PA3, USART3 on PB10 and PB11 |
+| USB | ✅ | [Serial port of the firmware](connecting.md#usb-serial-port). The pull-up is fixed: firmware disconnects by driving PA12 low |
+| Crystals | ✅ | 8 MHz and 32.768 kHz |
+| BOOT0 and BOOT1 jumpers | ❌ | The chip always starts from its flash |
 
 ## Nucleo-64
 
-Nucleo-F411RE. The F446RE and L476RG have the same pinout:
+Nucleo-F411RE. The F446RE has the same pinout. The L476RG differs in one pin: its CN10
+pin 18 is PB11.
 
 <img src="../assets/boards/nucleo-f411re.png" alt="Pinout of the Nucleo-F411RE" width="560">
 
@@ -130,12 +172,20 @@ Nucleo-G071RB:
 
 <img src="../assets/boards/nucleo-g071rb.png" alt="Pinout of the Nucleo-G071RB" width="560">
 
-| | |
-|---|---|
-| LED | PA5 (LD2, on the G071RB LD4) |
-| Button | B1 on PC13 |
-| UART 0 | USART2 on PA2 and PA3, connected to the ST-LINK virtual COM port |
-| USB | No MCU connector. Rust tests can [wire PA11 and PA12](connecting.md#usb-serial-port) on F411RE, F446RE and L476RG |
+| Part | | Details |
+|---|---|---|
+| LED | ✅ | PA5 (LD2, on the G071RB LD4) |
+| User button | ✅ | B1 on PC13 |
+| RESET button | ✅ | |
+| UART 0 | ✅ | USART2 on PA2 and PA3, connected to the ST-LINK virtual COM port |
+| 8 MHz clock from the ST-LINK | 🟡 | F411RE and F446RE: on, `--st-link-mco off` disconnects it. L476RG: on by default, although the board does not connect it. G071RB: cannot be connected |
+| 32.768 kHz crystal | ✅ | |
+| BOOT0 pin | ❌ | The chip starts from its flash |
+| SWO (PB3) | ❌ | F411RE, F446RE and L476RG |
+| Communication and power LEDs | ❌ | |
+
+These boards have no USB connector of the MCU. Rust tests can
+[wire PA11 and PA12](connecting.md#usb-serial-port) on F411RE, F446RE and L476RG.
 
 ## Nucleo-144
 
@@ -143,13 +193,20 @@ Nucleo-H743ZI2. The H753ZI has the same pinout:
 
 <img src="../assets/boards/nucleo-h743zi2.png" alt="Pinout of the Nucleo-H743ZI2" width="420">
 
-| | |
-|---|---|
-| LEDs | LD1 on PB0, LD2 on PE1, LD3 on PB14 |
-| Button | B1 on PC13 |
-| UART 0 | USART3 on PD8 and PD9, connected to the ST-LINK virtual COM port |
-| USB | [Serial port of the firmware](connecting.md#usb-serial-port) on the user connector CN13 |
-| Ethernet | [Connected with `--ethernet`](connecting.md#ethernet) |
+| Part | | Details |
+|---|---|---|
+| LEDs | ✅ | LD1 on PB0, LD2 on PE1, LD3 on PB14 |
+| User button | ✅ | B1 on PC13 |
+| RESET button | ✅ | |
+| UART 0 | ✅ | USART3 on PD8 and PD9, connected to the ST-LINK virtual COM port |
+| Ethernet | ✅ | LAN8742A PHY on RMII. [Connect it with `--ethernet`](connecting.md#ethernet) |
+| Ethernet connector LEDs | ❌ | |
+| USB (CN13) | 🟡 | [Serial port of the firmware](connecting.md#usb-serial-port). Firmware cannot switch or measure VBUS (PD10, PG7, PA9), and the connector does not act as a host |
+| 8 MHz clock from the ST-LINK | ✅ | `--st-link-mco off` disconnects it |
+| 32.768 kHz crystal | ✅ | |
+| BOOT0 pin | ❌ | The chip starts from its flash |
+| SWO (PB3) | ❌ | |
+| Communication, power and USB fault LEDs | ❌ | |
 
 DAC channels 1 and 2 can drive PA4 and PA5 (ADC1/2 inputs 18 and 19),
 ADC2 inputs 16 and 17 internally, or both. Select the route in `DAC_MCR`.
@@ -163,13 +220,18 @@ numbers of the analog inputs.
 
 <img src="../assets/boards/nrf52840-dk.png" alt="Pinout of the nRF52840 DK" width="420">
 
-| | |
-|---|---|
-| LEDs | LED1–LED4 on P0.13–P0.16, active low |
-| Buttons | B1–B4 on P0.11, P0.12, P0.24 and P0.25, active low |
-| Terminal 0 | UART0 or UARTE0, TX P0.06, RX P0.08 |
-| Terminal 1 | UARTE1 |
-| [SPI and I2C targets](connecting.md#nrf52840-serial-wiring) | SPIS0–2 and TWIS0–1 |
+| Part | | Details |
+|---|---|---|
+| LEDs | ✅ | LED1–LED4 on P0.13–P0.16, active low |
+| Buttons | ✅ | B1–B4 on P0.11, P0.12, P0.24 and P0.25, active low |
+| RESET button | ✅ | |
+| UART 0 | 🟡 | UART0 or UARTE0 on the virtual COM port, TX P0.06, RX P0.08. The port ignores RTS (P0.05) and CTS (P0.07) |
+| UART 1 | ✅ | UARTE1. The board does not connect it to the virtual COM port |
+| USB | ✅ | [Serial port of the firmware](connecting.md#usb-serial-port) |
+| QSPI flash | ✅ | 8 MB Macronix MX25R6435F |
+| [SPI and I2C targets](connecting.md#nrf52840-serial-wiring) | ✅ | SPIS0–2 and TWIS0–1 |
+| NFC antenna connector | ✅ | P0.09 and P0.10 |
+| Trace connector | 🟡 | SWO on P1.00. [Parallel trace is missing](mcu.md#nrf52840) |
 
 Pins are numbered as on the XIAO nRF52840.
 
