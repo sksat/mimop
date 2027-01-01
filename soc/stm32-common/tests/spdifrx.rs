@@ -73,7 +73,7 @@ fn restore_in_payload_and_timeout() {
         r.symbol(0, false, 8);
     }
     frame(&mut r, 0xe4, 0);
-    assert_eq!(r.read(16), 65535);
+    assert_eq!(r.read(16), 0xffff_0000);
     r.idle(8192);
     assert_ne!(r.read(8) & 256, 0);
     r.write(0, 0, !0).unwrap();
@@ -200,4 +200,45 @@ fn protection_during_sync_and_receive() {
     r.write(0, 3, 3).unwrap();
     r.write(0, 0, !3).unwrap();
     assert_eq!(r.read(0), 0x1b);
+}
+
+// RM0390 §27.5.7 Fig. 350 and RM0433 §52.5.7 Figs. 681–682.
+// The first unbuffered subframe raises OVR, before its partner arrives.
+#[test]
+fn packed_overrun_and_stereo_alignment() {
+    for stereo in [0, 8] {
+        let mut r = locked(32 | stereo);
+        r.write(4, 8, !0).unwrap();
+        let sample = |r: &mut Receiver, n: u32| {
+            let pre = match n {
+                0 => 0xe8,
+                _ if n.is_multiple_of(2) => 0xe2,
+                _ => 0xe4,
+            };
+            frame(r, pre, (0x1200 + n) << 8 | 0xab);
+        };
+        for n in 0..4 {
+            sample(&mut r, n);
+            assert!(!r.irq());
+        }
+        sample(&mut r, 4);
+        assert!(r.irq());
+        assert_eq!(r.read(16), 0x1200_1201);
+        assert_eq!(r.read(16), 0x1202_1203);
+        let mut r: Receiver = serde_json::from_slice(&serde_json::to_vec(&r).unwrap()).unwrap();
+        assert!(r.valid());
+        sample(&mut r, 5);
+        assert!(!r.data_dma());
+        sample(&mut r, 6);
+        if stereo != 0 {
+            assert!(!r.data_dma());
+            sample(&mut r, 7);
+            assert_eq!(r.read(16), 0x1206_1207);
+        } else {
+            assert_eq!(r.read(16), 0x1205_1206);
+        }
+        assert!(r.irq());
+        r.write(12, 8, !0).unwrap();
+        assert!(!r.irq());
+    }
 }

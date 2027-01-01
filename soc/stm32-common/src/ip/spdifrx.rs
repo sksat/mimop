@@ -211,6 +211,15 @@ impl Receiver {
         if !self.receiving {
             return;
         }
+        // RX_BUF must accept each subframe before packing (RM0433 Figs. 681–682).
+        if std::mem::take(&mut self.skip) {
+            return;
+        }
+        if self.buffered.is_some() {
+            self.flags |= 8;
+            self.skip = self.cr & 8 != 0;
+            return;
+        }
         let mut meta = (u32::from(self.preamble) << 4) | ((self.bits >> 23) & 14) | parity;
         for (bit, mask) in [(6, 1), (7, 2), (8, 12), (9, 48)] {
             if self.cr & (1 << bit) != 0 {
@@ -226,20 +235,14 @@ impl Receiver {
                     self.packed = Some(data >> 8);
                     return;
                 }
-                Some(low) => low | (data >> 8) << 16,
+                Some(first) => (first << 16) | (data >> 8),
             },
         };
-        if std::mem::take(&mut self.skip) {
-            return;
-        }
         if self.dr.is_none() {
             self.dr = Some(value);
             self.flags |= 1;
-        } else if self.buffered.is_none() {
-            self.buffered = Some(value);
         } else {
-            self.flags |= 8;
-            self.skip = self.cr & 8 != 0 && self.cr & 32 == 0;
+            self.buffered = Some(value);
         }
     }
 }
