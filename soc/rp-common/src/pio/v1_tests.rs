@@ -343,3 +343,77 @@ fn cached_branches_with_refills() {
         );
     }
 }
+
+// §§11.4.1–11.4.12. Check operand fields independently of the decoder.
+#[test]
+fn v1_instruction_space() {
+    for raw in 0..=u16::MAX {
+        let operand = raw as u8;
+        let src = operand >> 5;
+        let valid = match raw >> 13 {
+            0 | 3 => true,
+            1 => src & 3 != 3 || operand & 31 < 4,
+            2 => !matches!(src, 4 | 5),
+            4 => matches!(operand & 0x7f, 0 | 0x20 | 0x40 | 0x60 | 0x10 | 0x18..=0x1b),
+            5 => operand & 7 != 4 && operand & 24 != 24,
+            6 => operand < 128,
+            _ => matches!(src, 0 | 1 | 2 | 4),
+        };
+        let ss = SideSetConfig::none();
+        let decoded = decode_v1(raw, ss);
+        assert_eq!(decoded.is_some(), valid, "{raw:04x}");
+        if let Some(d) = decoded {
+            assert_eq!(encode(&d, ss), raw, "{raw:04x}");
+        }
+    }
+}
+
+// §11.7. INTF is processor-only, IRQ_FORCE is visible to both lines and the SMs.
+#[test]
+fn every_flag_routes_to_both_lines() {
+    let mut p = Block::new();
+    for line in [0x170, 0x17c] {
+        for i in 0..8 {
+            let bit = 1 << (8 + i);
+            write(&mut p, line, bit);
+            write(&mut p, line + 4, bit);
+            assert_eq!(p.read_reg(line + 8), bit);
+            assert_eq!(p.read_reg(0x30), 0);
+            write(&mut p, line + 4, 0);
+            write(&mut p, 0x34, 1 << i);
+            assert_eq!(p.read_reg(line + 8), bit);
+            write(&mut p, 0x30, 1 << i);
+            assert_eq!(p.read_reg(line + 8), 0);
+        }
+    }
+}
+
+// §11.7 FSTAT, FDEBUG and FLEVEL. Check each lane at both depths.
+#[test]
+fn fifo_status_lanes() {
+    for i in 0..4 {
+        for join in [0, 1, 2, 3] {
+            let mut p = Block::new();
+            write(&mut p, 0xd0 + 24 * i, join << 30);
+            let (tx, rx) = [(4, 4), (8, 0), (0, 8), (0, 0)][join as usize];
+            for n in 0..tx {
+                write(&mut p, 16 + 4 * i, n);
+            }
+            for n in 0..rx {
+                assert!(p.fifo[i as usize].rx_push(n));
+            }
+            assert_eq!(p.read_reg(12), (tx + 16 * rx) << (8 * i));
+            assert_eq!(
+                (p.read_reg(4) >> i) & 0x01010101,
+                0x10001 | ((tx == 0) as u32) << 24 | ((rx == 0) as u32) << 8
+            );
+            write(&mut p, 16 + 4 * i, 42);
+            for _ in 0..=rx {
+                p.read_reg_mut(32 + 4 * i);
+            }
+            assert_eq!(p.read_reg(8), 0x10100 << i);
+            write(&mut p, 8, 0x100 << i);
+            assert_eq!(p.read_reg(8), 0x10000 << i);
+        }
+    }
+}
