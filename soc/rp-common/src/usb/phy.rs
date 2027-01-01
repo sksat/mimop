@@ -2,12 +2,15 @@ use super::*;
 impl Controller {
     pub(super) fn needs_warning(&self) -> bool {
         self.registers[USB_MUXING] & (USB_MUXING_TO_DIGITAL_PAD | USB_MUXING_TO_EXTPHY) != 0
+            || self.registers[USB_PWR] & USB_PWR_VBUS_EN_OVERRIDE_EN != 0
             || self.registers[MAIN_CTRL] & MAIN_CTRL_SIM_TIMING != 0
             || self.registers[USBPHY_TRIM]
                 != USBPHY_TRIM_DM_PULLDN_TRIM | USBPHY_TRIM_DP_PULLDN_TRIM
             || self.registers[SIE_CTRL] & SIE_CTRL_RPU_OPT != 0
             || self.registers[USBPHY_DIRECT_OVERRIDE]
-                & (USBPHY_DIRECT_OVERRIDE_DM_PULLUP_HISEL_OVERRIDE_EN
+                & (USBPHY_DIRECT_OVERRIDE_DM_PULLDN_EN_OVERRIDE_EN
+                    | USBPHY_DIRECT_OVERRIDE_DP_PULLDN_EN_OVERRIDE_EN
+                    | USBPHY_DIRECT_OVERRIDE_DM_PULLUP_HISEL_OVERRIDE_EN
                     | USBPHY_DIRECT_OVERRIDE_DP_PULLUP_HISEL_OVERRIDE_EN
                     | USBPHY_DIRECT_OVERRIDE_TX_FSSLEW_OVERRIDE_EN)
                 != 0

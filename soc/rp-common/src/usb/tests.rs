@@ -552,12 +552,18 @@ fn missing_sof_and_resume() {
     }
 }
 
-// RP2040 §4.1.4 and RP2350 §12.7.5, USB_MUXING and USBPHY_TRIM.
+// RP2040 §4.1.4 and RP2350 §12.7.5, USB_MUXING, USB_PWR and USBPHY overrides.
 #[test]
 fn warn_on_unmodelled_usb_configuration() {
     for v in [Variant::Rp2040, Variant::Rp2350] {
         let mut d = device(v);
         assert!(!d.needs_warning());
+        for (reg, value) in [(0x78, 2), (0x80, 1 << 3), (0x80, 1 << 4)] {
+            d.write(reg, value, Normal).unwrap();
+            assert!(d.needs_warning());
+            d.write(reg, 0, Normal).unwrap();
+            assert!(!d.needs_warning());
+        }
         d.write(0x74, 2, Normal).unwrap();
         assert!(d.needs_warning());
         d.write(0x74, 1, Normal).unwrap();

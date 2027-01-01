@@ -148,8 +148,8 @@ interrupts and the polling interval are host-only. Enabling host mode stops exec
 | SOF_RD, INTR, INTE, INTF, INTS | ✅ | ✅ | Frame read clears SOF, status sources, mask and force |
 | Bus reset, suspend and resume | 🟡 | 🟡 | Reset clears address and selectors. Three milliseconds without SOF suspends the device. Host and device resume restart frames. No K signalling duration |
 | Transaction errors | 🟡 | 🟡 | Overflow, PID and missing ACK. Inject CRC, bit stuffing, sequence and timeout errors during a pending transaction. No bitstream decoding |
-| USB_MUXING, USB_PWR | 🟡 | 🟡 | VBUS and overcurrent use GPIO function 9 on RP2040 or 10 on RP2350, or register overrides. No external PHY or digital pad routing |
-| USBPHY_DIRECT, USBPHY_DIRECT_OVERRIDE, USBPHY_TRIM | 🟡 | 🟡 | Digital DP/DM drive, differential mode, power down, pull-ups and RX readback. No resistance, overvoltage, current limits or slew effects |
+| USB_MUXING, USB_PWR | 🟡 | 🟡 | VBUS and overcurrent use GPIO function 9 on RP2040 or 10 on RP2350, or register overrides. VBUS output override, external PHY and digital pad routing warn |
+| USBPHY_DIRECT, USBPHY_DIRECT_OVERRIDE, USBPHY_TRIM | 🟡 | 🟡 | Digital DP/DM drive, differential mode, power down, pull-ups and RX readback. Pull-down overrides, trim and slew adjustments warn. No overvoltage or current limits |
 | Clocks and wake | 🟡 | 🟡 | Loss of 48 MHz detaches the link. IRQ delivery depends on clock gates. RP2350 DP/DM can wake DORMANT through GPIO bank 1. No phase model or LPOSC recovery |
 | PHY_ISO, SWAP_DPDM, USBPHY_AS_GPIO, LINESTATE_TUNING | — | 🟡 | Isolation, swapped polarity and GPIO mode interrupt the full-speed link. SIO and IO_QSPI interrupts work in GPIO mode. DEV_LS_WAKE_FIX responds to traffic. No filter delays, double-read races or serial recovery timing |
 | SOF_TIMESTAMP_RAW/LAST, SM_STATE, DEV_SM_WATCHDOG | — | 🟡 | Bus time and token-to-handshake watchdog. Internal state encodings and sub-bit transitions unavailable |
