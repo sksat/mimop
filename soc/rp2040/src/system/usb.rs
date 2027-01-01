@@ -257,3 +257,72 @@ fn register_firmware_partitions() {
     assert_eq!(sys.periph.usb.word(DPRAM.start + 128), Some(0xe008));
     assert_eq!(sys.save_state().unwrap(), copy.save_state().unwrap());
 }
+
+// RP2040 §4.1.2.8–9. Both CPUs run from SRAM on one 125 MHz timebase.
+#[test]
+fn board_pair_setup() {
+    use mimop_rp_common::usb::Pair;
+    let mut boards = [Rp2040System::new(), Rp2040System::new()];
+    for (i, s) in boards.iter_mut().enumerate() {
+        s.core0.cpu.pc = 0x20000000;
+        s.bus.sram_mut().load(0x20000000, &0xe7feu16.to_le_bytes());
+        let mut bus = s.make_dma_bus();
+        for (a, v) in [
+            (0x4000_f000, RESET_USBCTRL | (1 << 13)),
+            (0x4002400c, 0),
+            (0x40024000, 0xfab000),
+            (0x4002c008, 120),
+            (0x4002c00c, 0x65000),
+            (0x4002c004, 4),
+            (0x40008054, 1 << 11),
+            (REGS.start + 0x74, 1),
+            (REGS.start + 0x40, if i == 0 { 3 } else { 1 }),
+            (REGS.start + 0x4c, if i == 0 { 0x8e00 } else { 1 << 16 }),
+        ] {
+            assert!(bus.write32(a, v));
+        }
+    }
+    let [host, device] = boards;
+    let mut pair = Pair::new(host, device).unwrap();
+    pair.step_one().unwrap();
+    let mut bus = pair.host.make_dma_bus();
+    assert!(bus.write32(DPRAM.start, 0x1000680));
+    assert!(bus.write32(REGS.start + 0x4c, 0x8e03));
+    use mimop::state::SaveState;
+    pair.run_until(300).unwrap();
+    let mut h = Rp2040System::new();
+    let mut d = Rp2040System::new();
+    h.restore_state(&pair.host.save_state().unwrap()).unwrap();
+    d.restore_state(&pair.device.save_state().unwrap()).unwrap();
+    let mut restored = Pair::resume(h, d).unwrap();
+    pair.run_until(2500).unwrap();
+    restored.run_until(2500).unwrap();
+    assert_eq!(
+        pair.host.save_state().unwrap(),
+        restored.host.save_state().unwrap()
+    );
+    assert_eq!(
+        pair.device.save_state().unwrap(),
+        restored.device.save_state().unwrap()
+    );
+    assert_eq!(pair.device.periph.usb.word(DPRAM.start), Some(0x1000680));
+    assert_ne!(
+        pair.host.make_dma_bus().read32(REGS.start + 0x50).unwrap() & 1 << 18,
+        0
+    );
+}
+
+impl mimop_rp_common::usb::Participant<125> for Rp2040System {
+    fn link(&mut self) -> &mut mimop_rp_common::usb::Link<125> {
+        &mut self.periph.usb
+    }
+    fn schedule_link(&mut self) {
+        self.periph.schedule_usb(self.current_tick.0);
+    }
+    fn ticks(&self) -> u64 {
+        self.current_tick.0
+    }
+    fn step_tick(&mut self) {
+        self.step_one();
+    }
+}

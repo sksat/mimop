@@ -277,6 +277,9 @@ impl Controller {
     }
 }
 impl UsbDevicePort for Controller {
+    fn remote_wake(&self) -> bool {
+        self.remote_wake
+    }
     fn iso(&mut self, at: u64, address: u8, endpoint: u8, data: &mut [u8]) -> Option<usize> {
         let ep = endpoint & 127;
         let input = endpoint & 128 != 0;

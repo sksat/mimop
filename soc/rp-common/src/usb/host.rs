@@ -4,7 +4,10 @@ use mimop::usb::link::{Peer, PeerState, duration};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Port {
-    peer: Option<Peer>,
+    pub(super) peer: Option<Peer>,
+    pub(super) paired: bool,
+    #[serde(skip)]
+    pub(super) board: Option<Box<Controller>>,
     pub(super) e3: bool,
     pub(super) e4: bool,
     run: Run,
@@ -66,6 +69,9 @@ impl<const F: u64> Link<F> {
         self.port.peer.as_ref().map(Peer::state)
     }
     pub fn peer_input(&mut self, spec: &str, bytes: &[u8]) -> Result<(), String> {
+        if self.external || self.port.paired {
+            return Err("connector belongs to a USB pair".into());
+        }
         if matches!(
             spec.split(':').next(),
             Some("input" | "connect" | "disconnect" | "sector" | "drain")
@@ -91,18 +97,52 @@ impl<const F: u64> Link<F> {
         Ok(())
     }
 }
+trait Target: UsbDevicePort {
+    fn destination(&mut self, address: u8) -> Option<&mut dyn UsbDevicePort>;
+}
+impl Target for Peer {
+    fn destination(&mut self, a: u8) -> Option<&mut dyn UsbDevicePort> {
+        Peer::destination(self, a).map(|v| v as &mut dyn UsbDevicePort)
+    }
+}
+impl Target for Controller {
+    fn destination(&mut self, _: u8) -> Option<&mut dyn UsbDevicePort> {
+        Some(self)
+    }
+}
+fn target<'a>(
+    peer: &'a mut Option<Peer>,
+    board: &'a mut Option<Box<Controller>>,
+) -> Option<&'a mut dyn Target> {
+    if let Some(p) = peer {
+        Some(p)
+    } else {
+        board.as_deref_mut().map(|b| b as &mut dyn Target)
+    }
+}
 impl Port {
     pub(super) fn valid(&self, d: &Controller) -> bool {
         let r = &self.run;
-        self.peer.as_ref().is_none_or(UsbDevicePort::valid_port)
+        !(self.paired && self.peer.is_some())
+            && self.peer.as_ref().is_none_or(UsbDevicePort::valid_port)
             && (!d.is_rp2350() || !(self.e3 || self.e4))
             && r.polls & !0xfffe == 0
             && r.wait.iter().all(|&v| v < 1024)
             && (d.registers[SIE_STATUS] & SPEED != SPEED)
-            && (d.hosting() && self.peer.is_some() || *r == Run::default())
+            && (d.hosting() && (self.peer.is_some() || self.paired) || *r == Run::default())
             && r.flight.as_ref().is_none_or(|f| {
                 f.slot < 16
                     && f.address < 128
+                    && (!f.setup || f.slot == 0 && !f.input && f.half == 8)
+                    && (f.error == 0
+                        || matches!(
+                            f.error,
+                            SIE_STATUS_CRC_ERROR
+                                | SIE_STATUS_RX_TIMEOUT
+                                | SIE_STATUS_BIT_STUFF_ERROR
+                                | SIE_STATUS_DATA_SEQ_ERROR
+                        ))
+                    && !matches!(f.answer,Answer::Data(..) if !f.input)
                     && f.offset <= 4096
                     && f.offset + (f.half & LENGTH) as usize <= 4096
                     && !matches!(f.answer,Answer::Data(_,p) if !p.valid())
@@ -111,7 +151,8 @@ impl Port {
     }
     pub(super) fn reset(&mut self) {
         if let Some(f) = self.run.flight.take()
-            && let Some(p) = self.peer.as_mut().and_then(|p| p.destination(f.address))
+            && let Some(p) =
+                target(&mut self.peer, &mut self.board).and_then(|p| p.destination(f.address))
         {
             p.handshake(f.end, false)
         }
@@ -164,6 +205,9 @@ impl Port {
         .min()
     }
     pub(super) fn schedule(&mut self, d: &mut Controller, at: u64) {
+        if self.paired && self.board.is_none() {
+            return;
+        }
         let sie = d.registers[SIE_CTRL];
         let speed = if d.hosting()
             && d.cable
@@ -175,10 +219,9 @@ impl Port {
             && sie & SIE_CTRL_TRANSCEIVER_PD == 0
             && (d.power() || d.registers[USB_PWR] & USB_PWR_VBUS_EN_OVERRIDE_EN == 0 || d.vbus)
         {
-            self.peer
-                .as_ref()
+            target(&mut self.peer, &mut self.board)
                 .filter(|p| p.pull_up())
-                .map_or(0, |p| if p.low_speed() { 256 } else { 512 })
+                .map_or(0, |p| if p.speed() == Speed::Low { 256 } else { 512 })
         } else {
             0
         };
@@ -194,7 +237,7 @@ impl Port {
             self.reset();
             return;
         }
-        let p = self.peer.as_mut().unwrap();
+        let p = target(&mut self.peer, &mut self.board).unwrap();
         let r = &mut self.run;
         if r.reset == Some(0) {
             p.bus_reset(at);
@@ -237,7 +280,9 @@ impl Port {
         }
     }
     pub(super) fn step(&mut self, d: &mut Controller, at: u64) {
-        let Some(p) = self.peer.as_mut() else { return };
+        let Some(p) = target(&mut self.peer, &mut self.board) else {
+            return;
+        };
         let r = &mut self.run;
         p.service(at);
         if r.reset == Some(at) {
@@ -253,7 +298,7 @@ impl Port {
             if d.is_rp2350() {
                 d.registers[SOF_TIMESTAMP_LAST] = timestamp(at);
             }
-            if !p.low_speed() {
+            if p.speed() != Speed::Low {
                 p.sof(at, n as u16);
             }
             r.frame = Some(at + 12000);
@@ -303,7 +348,10 @@ impl Port {
                 d.ram[f.offset..f.offset + len as usize].copy_from_slice(data.bytes());
             }
         }
-        if let Some(p) = self.peer.as_mut().unwrap().destination(f.address) {
+        if let Some(p) = target(&mut self.peer, &mut self.board)
+            .unwrap()
+            .destination(f.address)
+        {
             p.handshake(at, err == 0);
         }
         if err != 0 {
@@ -391,7 +439,7 @@ impl Run {
         let (ctrl, h, _, input) = self.buffer(d, i);
         ctrl & EP_ENABLE != 0 && h & AVAILABLE != 0 && (h & FULL == 0) == input
     }
-    fn begin(&mut self, d: &mut Controller, p: &mut Peer, at: u64) {
+    fn begin(&mut self, d: &mut Controller, p: &mut dyn Target, at: u64) {
         let i = if self.active && !self.sync && (self.setup || self.ready(d, 0)) {
             0
         } else {
@@ -422,7 +470,7 @@ impl Run {
         } else {
             addr & ADDR_ENDP1_INTEP_PREAMBLE != 0
         };
-        let root_low = p.low_speed();
+        let root_low = p.speed() == Speed::Low;
         let low = root_low || pre;
         if offset + len > 4096 || len > if low { 8 } else { 64 } {
             d.registers[SIE_STATUS] |= SIE_STATUS_RX_OVERFLOW;
@@ -455,7 +503,7 @@ impl Run {
         let token = Token { address, ep, kind };
         let answer = p
             .destination(address)
-            .filter(|target| target.low_speed() == low && !(root_low && pre))
+            .filter(|target| (target.speed() == Speed::Low) == low && !(root_low && pre))
             .map_or(Answer::Silent, |target| target.token(at, token));
         let end = at + duration(token, answer) * if low { 8 } else { 1 } + if pre { 46 } else { 0 };
         self.flight = Some(Flight {

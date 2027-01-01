@@ -145,3 +145,18 @@ impl UsbHost for Rp2350System {
         self.periph.sysctrl.usb.host.extra_functions()
     }
 }
+
+impl mimop_rp_common::usb::Participant<150> for Rp2350System {
+    fn link(&mut self) -> &mut mimop_rp_common::usb::Link<150> {
+        &mut self.periph.sysctrl.usb
+    }
+    fn schedule_link(&mut self) {
+        self.periph.schedule_usb(self.current_tick.0);
+    }
+    fn ticks(&self) -> u64 {
+        self.current_tick.0
+    }
+    fn step_tick(&mut self) {
+        self.step_one();
+    }
+}

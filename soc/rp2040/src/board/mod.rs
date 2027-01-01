@@ -838,3 +838,18 @@ impl<W: Wiring> mimop::components::i2c_target::I2cHost for Board<W> {
         self.soc_mut().periph.attach_i2c_target(target)
     }
 }
+
+impl<W: Wiring> mimop_rp_common::usb::Participant<125> for Board<W> {
+    fn link(&mut self) -> &mut mimop_rp_common::usb::Link<125> {
+        self.system.link()
+    }
+    fn schedule_link(&mut self) {
+        self.system.schedule_link();
+    }
+    fn ticks(&self) -> u64 {
+        self.system.current_tick.0
+    }
+    fn step_tick(&mut self) {
+        mimop::board::Board::step_one(self);
+    }
+}

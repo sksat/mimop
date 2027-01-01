@@ -19,6 +19,8 @@ pub enum BusError {
     Sequence,
 }
 mod host;
+mod pair;
+pub use pair::{Pair, Participant};
 mod phy;
 mod transfer;
 use transfer::Pending;

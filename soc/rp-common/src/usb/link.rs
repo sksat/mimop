@@ -16,6 +16,7 @@ pub struct Link<const MHZ: u64> {
 
     pub host: Host,
     pub cable: bool,
+    pub(super) external: bool,
     stopped: u64,
     #[serde(skip)]
     pub due: u64,
@@ -29,6 +30,7 @@ impl<const MHZ: u64> Default for Link<MHZ> {
             device: Box::new(Controller::new(Self::VARIANT)),
             host: Host::default(),
             cable: false,
+            external: false,
             stopped: 0,
             due: u64::MAX,
             irq: false,
@@ -37,7 +39,8 @@ impl<const MHZ: u64> Default for Link<MHZ> {
 }
 impl<const MHZ: u64> RestoreState for Link<MHZ> {
     fn validate_restored(&self) -> Result<(), StateError> {
-        if !self.port.valid(&self.device)
+        if self.external && (self.port.paired || self.port.peer.is_some() || self.device.hosting())
+            || !self.port.valid(&self.device)
             || self.device.variant() != Self::VARIANT
             || (!self.cable && self.host.status() != Status::Detached)
         {
@@ -138,7 +141,13 @@ impl<const MHZ: u64> Link<MHZ> {
         result
     }
     fn next(&self, now: u64) -> Option<u64> {
+        if self.external {
+            return self.device.next_due();
+        }
         if self.device.hosting() {
+            if self.port.paired && self.port.board.is_none() {
+                return None;
+            }
             return self.port.next();
         }
         self.host
@@ -198,6 +207,17 @@ impl<const MHZ: u64> Link<MHZ> {
         let now = now.saturating_sub(self.stopped);
         let stable_at = stable_at.map(|t| t.saturating_sub(self.stopped));
         self.device.set_link(self.cable, clock, self.device.vbus);
+        if self.external {
+            self.irq = self.device.irq();
+            self.due = self
+                .device
+                .next_due()
+                .map(Self::tick)
+                .unwrap_or(u64::MAX)
+                .min(stable_at.filter(|&t| t > now).unwrap_or(u64::MAX))
+                .saturating_add(self.stopped);
+            return;
+        }
         self.port.schedule(&mut self.device, Self::first_bit(now));
         if std::mem::take(&mut self.device.remote_wake) {
             self.host.restart(Self::first_bit(now));
@@ -226,6 +246,9 @@ impl<const MHZ: u64> Link<MHZ> {
                 return;
             }
             self.device.advance(bit);
+            if self.external {
+                return;
+            }
             if self.host.next_due(&*self.device, bit) == Some(bit) {
                 self.host.step(&mut *self.device, bit);
                 if self.host.status() == Status::Debounce {
