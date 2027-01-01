@@ -1106,7 +1106,7 @@ because the bootloader and UF2 files are not supported.
 | TEMP | ✅ | Defaults to 25 °C. Set −40 to 85 °C with `--temperature`, `BoardInput::set_temperature`, a `temperature` input event, or scenario `set_temperature` (Rust) or `setTemperature` (TypeScript). Values are rounded to 0.25 °C. |
 | USBD with CDC ACM, isochronous transfers, suspend and remote wakeup | ✅ | |
 | I2S master and slave | ✅ | |
-| Radio | 🟡 | BLE and Nordic 1M/2M, byte-aligned packets, CRC, whitening, address filters, RSSI, bit counter, shortcuts and PPI. IEEE 802.15.4 with SFD, CRC, ED and CCA. BLE coded S=2 and S=8 require an intact access address and coding indicator. No MHR matching or CCA correlator. |
+| Radio | 🟡 | BLE and Nordic 1M/2M, byte-aligned packets, CRC, whitening, address filters, RSSI, bit counter, shortcuts and PPI. IEEE 802.15.4 with SFD, CRC, ED and CCA. BLE coded S=2 and S=8 require an intact access address and coding indicator. CCA accepts measured peaks via `bus.cca_peak`. RF correlation amplitudes and MHR mask polarity are unspecified. No MHR matching or partial-byte packet transport. |
 | CCM and AAR | 🟡 | Standalone and PPI-driven TX encryption, RX decryption and address resolution. RATEOVERRIDE rescales standalone transfer time. No byte-level DMA arbitration or scratch RAM contents. |
 | EGU0–5 | ✅ | |
 | QDEC with debounce and LED output | ✅ | |

@@ -2199,3 +2199,20 @@ fn nfc_partial_select_grid() {
     next(&mut b);
     assert_eq!(b.take_nfc_frame(), Some((vec![32, 64, 96, 128, 0], 37)));
 }
+
+// PS §§6.20.12.4 and 6.20.14.73. Peaks have to exceed the threshold.
+#[test]
+fn cca_correlator() {
+    let mut b = Bus::default();
+    let r = 0x40001000;
+    writes(&mut b, r, &[(0x510, 15), (0x66c, 0x022d0001), (4, 1)]);
+    next(&mut b);
+    writes(&mut b, r, &[(44, 1)]);
+    for peak in [45, 46, 45] {
+        b.cca_peak(peak);
+        assert_eq!(b.read32(&(), r + 0x148).unwrap(), 0);
+    }
+    b.cca_peak(47);
+    assert_eq!(b.read32(&(), r + 0x148).unwrap(), 1);
+    assert_eq!(b.next_event(), None);
+}

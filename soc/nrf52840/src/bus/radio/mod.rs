@@ -16,6 +16,24 @@ impl Bus {
             self.schedule();
         }
     }
+    /// Supply a measured correlator peak at the current receiver tick.
+    pub fn cca_peak(&mut self, level: u8) {
+        let r = &mut self.radio;
+        if !r.pending.iter().any(|e| e.1 == 17)
+            || r.cca & 3 == 0
+            || r.cca >> 24 == 0
+            || u32::from(level) <= r.cca >> 16 & 255
+        {
+            return;
+        }
+        r.peaks = r.peaks.saturating_add(1);
+        if r.peaks >= r.cca >> 24 && r.cca & 3 != 2 {
+            r.cancel(17);
+            r.scan_done(self.now, 17);
+            self.finish_device(28, 0x40001000);
+            self.propagate();
+        }
+    }
     pub fn take_transmissions(&mut self) -> Medium {
         std::mem::take(&mut self.radio.output)
     }
@@ -44,6 +62,8 @@ pub(super) struct Radio {
     edcnt: u32,
     ed: u32,
     cca: u32,
+    peaks: u32,
+    scan_start: u64,
     devices: [u32; 17],
     dai: u32,
     counter: Option<u64>,
@@ -78,6 +98,8 @@ impl Default for Radio {
             edcnt: 0,
             ed: 0,
             cca: 0x052d0000,
+            peaks: 0,
+            scan_start: 0,
             devices: [0; 17],
             dai: 0,
             counter: None,
@@ -101,30 +123,43 @@ impl Radio {
     fn scan(&mut self, now: u64, event: u32) -> Option<()> {
         if self.mode != 15
             || !matches!(self.state, 2 | 3)
-            || (event == 17 && self.cca & 3 != 0 && self.cca >> 24 != 0)
+            || self.pending.iter().any(|e| e.1 == event)
         {
             return None;
         }
-        self.queue(
-            now + 8192
-                * if event == 15 {
-                    1 + self.edcnt as u64
-                } else {
-                    1
-                },
-            event,
-        );
+        let mut end = now + 8192;
+        if event == 15 {
+            end += 8192 * self.edcnt as u64;
+        } else {
+            self.peaks = 0;
+            self.scan_start = now;
+            for p in &self.input.packets {
+                if p.frequency != self.frequency() || p.start.saturating_add(p.duration) <= now {
+                    continue;
+                }
+                if self.cca & 7 == 4
+                    && (i32::from(p.level) + 92).max(0) as u32 / 4 > self.cca >> 8 & 255
+                {
+                    end = end.min(p.start.max(now) + 1);
+                }
+                if matches!(self.cca & 7, 1 | 3)
+                    && p.mode == 15
+                    && p.bytes.starts_with(&self.prefix(0))
+                {
+                    end = end.min(p.start.saturating_add(10240).max(now + 1));
+                }
+            }
+        }
+        self.queue(end, event);
         Some(())
     }
     fn scan_done(&mut self, now: u64, event: u32) {
-        let start = now.saturating_sub(
-            8192 * if event == 15 {
-                1 + self.edcnt as u64
-            } else {
-                1
-            },
-        );
-        let mut carrier = false;
+        let start = if event == 15 {
+            now.saturating_sub(8192 * (1 + self.edcnt as u64))
+        } else {
+            self.scan_start
+        };
+        let mut carrier = self.cca >> 24 != 0 && self.peaks >= self.cca >> 24;
         let mut peak = 0;
         for p in &self.input.packets {
             if p.frequency == self.frequency()
@@ -145,7 +180,8 @@ impl Radio {
             return;
         }
         let energy = peak >= (self.cca >> 8 & 255);
-        let busy = match self.cca & 3 {
+        let busy = match self.cca & 7 {
+            4 => peak > (self.cca >> 8 & 255),
             0 => energy,
             1 => carrier,
             2 => carrier && energy,
@@ -509,7 +545,7 @@ impl Radio {
             (0x660, _) => return register(&mut self.sfd, w, 255),
             (0x664, _) => return register(&mut self.edcnt, w, 0x1fffff),
             (0x668, None) => return Some(self.ed),
-            (0x66c, Some(v)) if v & !0xff03 != 0 => return None,
+            (0x66c, Some(v)) if v & 0xf8 != 0 || v & 7 > 4 => return None,
             (0x66c, _) => return register(&mut self.cca, w, !0),
             (0x410, None) => return Some(self.dai),
             (0x600..=0x640, _) => {
