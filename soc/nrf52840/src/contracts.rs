@@ -1214,3 +1214,81 @@ fn ccm_start_enc_rsp() {
         assert_eq!(&b.ram[40..44], &[15, 1, 0, 6]);
     }
 }
+
+// PS v1.1 §§6.20.1–6.20.5, 6.20.15.8. BLE advertising channel 37.
+#[test]
+fn advertising_exchange() {
+    const R: u32 = 0x40001000;
+    let board = |tx: bool| {
+        let mut s = crate::System::default();
+        writes(
+            &mut s.bus,
+            R,
+            &[
+                (0x504, 0x20000000),
+                (0x508, 2),
+                (0x510, 3),
+                (0x514, 0x108),
+                (0x518, 0x2030025),
+                (0x51c, 0x89bed600),
+                (0x524, 0x8e),
+                (0x530, 1),
+                (0x534, 0x103),
+                (0x538, 0x100065b),
+                (0x53c, 0x555555),
+                (0x554, 37),
+                (0x650, 1),
+                (0x200, 3),
+                (if tx { 0 } else { 4 }, 1),
+            ],
+        );
+        assert_eq!(s.bus.next_event(), Some(Tick(2560)));
+        s
+    };
+    let mut tx = board(true);
+    let pdu = [0, 6, 1, 2, 3, 4, 5, 6];
+    tx.bus.ram[..8].copy_from_slice(&pdu);
+    next(&mut tx.bus);
+    let air = tx.bus.take_transmissions();
+    assert_eq!(
+        &air.packets[0].bytes[..7],
+        &[0xaa, 0xd6, 0xbe, 0x89, 0x8e, 0x8d, 0xd4]
+    );
+    for case in 0..5 {
+        let mut rx = board(false);
+        let mut input = air.clone();
+        match case {
+            1 => input.packets[0].bytes[15] ^= 1,
+            2 => input.packets[0].bytes[2] ^= 1,
+            3 => input.packets.push(air.packets[0].clone()),
+            4 => input.packets[0].frequency += 1,
+            _ => {}
+        }
+        writes(
+            &mut rx.bus,
+            R,
+            &[
+                (0x604, 0x04030201),
+                (0x624, 0x0605),
+                (0x640, 2),
+                (0x560, 16),
+                (0x200, 0x53),
+            ],
+        );
+        rx.bus.inject_air(input);
+        while rx.bus.next_event().is_some() {
+            next(&mut rx.bus)
+        }
+        assert_eq!(rx.bus.read32(&(), R + 0x130).unwrap(), u32::from(case == 0));
+        assert_eq!(
+            rx.bus.read32(&(), R + 0x134).unwrap(),
+            u32::from(case == 1 || case == 3)
+        );
+        if case == 0 {
+            for o in [0x114, 0x128, 0x11c, 0x410] {
+                assert_eq!(rx.bus.read32(&(), R + o).unwrap(), 1)
+            }
+            assert_eq!(rx.bus.ram[..8], pdu)
+        }
+    }
+}

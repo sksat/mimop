@@ -816,13 +816,21 @@ because the bootloader and UF2 files are not supported.
 | TEMP | 🟡 | Always 25 °C |
 | USBD with CDC ACM, isochronous transfers, suspend and remote wakeup | ✅ | |
 | I2S master and slave | ✅ | |
-| Radio | ❌ | |
+| Radio | 🟡 | BLE and Nordic 1M/2M, byte-aligned packets, CRC, whitening, address filters, RSSI, bit counter, shortcuts and PPI. No coded PHY or IEEE 802.15.4. |
 | CCM and AAR | 🟡 | Standalone packet processing and address resolution. No concurrent RADIO transfers, RATEOVERRIDE or scratch RAM contents. |
 | EGU0–5 | ✅ | |
 | QDEC with debounce and LED output | ✅ | |
 | COMP and LPCOMP | ✅ | |
 | ECB with EasyDMA | ✅ | |
 | QSPI, PDM, NFC, CryptoCell | ❌ | |
+
+For a deterministic radio link, call `board.soc_mut().bus.take_transmissions()` after TX starts.
+Pass the resulting `mimop::air::Medium` to each peer with `bus.inject_air(batch.clone())`
+before advancing it past the preamble. Timestamps and durations use 64 MHz ticks.
+The sender supplies TXPOWER as the initial level. Set each packet’s level in dBm to model path loss.
+Overlapping packets on the same frequency fail CRC. There is no automatic loopback.
+TX snapshots the packet at START and RX writes RAM and checks device addresses at PAYLOAD.
+Stopping a transmission does not retract a packet already routed to another board.
 
 Link an ELF for 1 MiB of flash at address 0 and 256 KiB of RAM at `0x20000000`, without
 SoftDevice or a bootloader.

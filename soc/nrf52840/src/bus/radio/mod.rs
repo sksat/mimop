@@ -1,0 +1,359 @@
+use super::{Bus, Signal, V7mBus, register};
+use mimop::air::{Medium, Packet};
+use serde::{Deserialize, Serialize};
+
+mod packet;
+pub(super) const MASK: u32 = 0x6034ff;
+
+impl Bus {
+    /// Route a batch before the corresponding preambles reach this receiver.
+    pub fn inject_air(&mut self, air: Medium) {
+        self.radio.input.packets.extend(air.packets);
+        if self.radio.state == 3 && self.radio.waiting {
+            self.radio.listen(self.now);
+            self.schedule();
+        }
+    }
+    pub fn take_transmissions(&mut self) -> Medium {
+        std::mem::take(&mut self.radio.output)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Radio {
+    pub signal: Signal,
+    reg: [u32; 25],
+    power: u32,
+    shorts: u32,
+    fast: u32,
+    mode: u8,
+    state: u32,
+    input: Medium,
+    output: Medium,
+    selected: usize,
+    waiting: bool,
+    ptr: u32,
+    matched: u32,
+    ok: bool,
+    rxcrc: u32,
+    rssi: u32,
+    devices: [u32; 17],
+    dai: u32,
+    counter: Option<u64>,
+    pending: Vec<(u64, u32)>,
+}
+
+impl Default for Radio {
+    fn default() -> Self {
+        let mut reg = [0; 25];
+        reg[2] = 2;
+
+        reg[21] = 0x40;
+        Self {
+            reg,
+            signal: Default::default(),
+            power: 1,
+            shorts: 0,
+            fast: 0,
+            mode: 0,
+            state: 0,
+            input: Medium::default(),
+            output: Medium::default(),
+            selected: 0,
+            waiting: false,
+            ptr: 0,
+            matched: 0,
+            ok: false,
+            rxcrc: 0,
+            rssi: 0,
+            devices: [0; 17],
+            dai: 0,
+            counter: None,
+            pending: vec![],
+        }
+    }
+}
+
+impl Radio {
+    pub fn valid(&self) -> bool {
+        self.signal.valid(MASK)
+            && self.pending.iter().map(|e| e.0).min() == self.signal.due
+            && self.reg[11] < 8
+            && self.matched < 8
+            && self.reg[6] >> 16 & 7 <= 4
+            && self
+                .pending
+                .iter()
+                .all(|e| matches!(e.1, 0 | 1 | 2 | 3 | 4 | 7 | 10))
+    }
+    fn schedule(&mut self) {
+        self.signal.due = self.pending.iter().map(|e| e.0).min()
+    }
+    fn queue(&mut self, t: u64, event: u32) {
+        self.pending.push((t, event));
+        self.schedule()
+    }
+    fn cancel(&mut self, event: u32) {
+        self.pending.retain(|e| e.1 != event);
+        self.schedule()
+    }
+    fn enable(&mut self, now: u64, tx: bool, delay: Option<u64>) {
+        self.mode = self.reg[4] as u8;
+        self.state = if tx { 9 } else { 1 };
+        self.queue(
+            now + delay.unwrap_or(if self.fast & 1 != 0 { 2560 } else { 8960 }),
+            0,
+        );
+    }
+    fn disabled(&mut self, now: u64, delay: Option<u64>) {
+        self.state = 0;
+        self.signal.raise(16);
+        if self.shorts & 12 != 0 {
+            self.enable(now, self.shorts & 4 != 0, delay)
+        }
+    }
+    fn disable(&mut self, now: u64, end: bool) {
+        self.counter = None;
+        self.pending.clear();
+        self.schedule();
+        self.waiting = false;
+        let ticks = if self.state == 11 {
+            if self.bit() == 32 { 256 } else { 384 }
+        } else {
+            0
+        };
+        let tifs = (end && self.fast & 1 == 0 && self.reg[17] != 0 && self.shorts & 12 != 0)
+            .then_some(self.reg[17] as u64 * 64);
+        if ticks == 0 {
+            self.disabled(now, tifs)
+        } else {
+            self.state = 12;
+            self.queue(now + ticks, 4);
+            if let Some(t) = tifs {
+                self.queue(now + t.max(ticks + 1), 0)
+            }
+        }
+    }
+    fn frame(&mut self, start: u64, duration: u64, prefix: usize) {
+        self.queue(start + prefix as u64 * 8 * self.bit(), 1);
+        self.queue(
+            start + duration - 8 * self.bit() * u64::from(self.reg[13] & 3),
+            2,
+        );
+        self.queue(start + duration, 3);
+    }
+    fn listen(&mut self, now: u64) {
+        self.cancel(1);
+        self.cancel(2);
+        self.cancel(3);
+        self.waiting = true;
+        let mut best = None;
+        for (i, p) in self.input.packets.iter().enumerate() {
+            if p.frequency != self.frequency()
+                || p.mode != self.mode
+                || p.start < now
+                || p.start.checked_add(p.duration).is_none()
+                || p.duration != p.bytes.len() as u64 * 8 * self.bit()
+            {
+                continue;
+            }
+            for index in 0..8 {
+                if self.reg[12] & (1 << index) == 0 {
+                    continue;
+                }
+                let prefix = self.prefix(index);
+                if p.bytes.starts_with(&prefix)
+                    && p.bytes.len() >= prefix.len() + (self.reg[13] & 3) as usize
+                {
+                    let entry = (p.start, i, index, prefix.len(), p.duration);
+                    best = Some(best.map_or(entry, |old| entry.min(old)));
+                }
+            }
+        }
+        if let Some((start, i, index, n, duration)) = best {
+            self.selected = i;
+            self.matched = index as u32;
+            self.frame(start, duration, n);
+        }
+    }
+    fn start(&mut self, now: u64, ram: &[u8]) -> Option<()> {
+        self.config()?;
+        self.ptr = self.reg[1];
+        match self.state {
+            2 => {
+                self.state = 3;
+                self.listen(now)
+            }
+            10 => {
+                let p = self.transmit(now, ram)?;
+                self.state = 11;
+                self.frame(now, p.duration, self.prefix(self.reg[11] as usize).len());
+                self.output.packets.push(p);
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+    fn count(&mut self, now: u64) {
+        self.cancel(10);
+        if self.reg[24] != 0 {
+            let t = self.counter.unwrap_or(now) + self.reg[24] as u64 * self.bit();
+            if t > now {
+                self.queue(t, 10)
+            }
+        }
+    }
+    pub fn advance(&mut self, now: u64, ram: &mut [u8]) -> Option<()> {
+        while let Some(i) = self.pending.iter().position(|e| e.0 == now) {
+            let (_, event) = self.pending.remove(i);
+            self.schedule();
+            self.signal.raise(1 << event);
+            match event {
+                0 => {
+                    let tx = self.state == 9;
+                    self.state = if tx { 10 } else { 2 };
+                    self.signal.raise(if tx { 1 << 21 } else { 1 << 22 });
+                    if self.shorts & (1 | if tx { 1 << 18 } else { 1 << 19 }) != 0 {
+                        self.start(now, ram)?
+                    }
+                }
+                1 => {
+                    self.waiting = false;
+                    if self.shorts & 16 != 0 {
+                        self.queue(now + 16, 7)
+                    }
+                    if self.shorts & 64 != 0 {
+                        self.counter = Some(now);
+                        self.count(now)
+                    }
+                }
+                2 if self.state == 3 => {
+                    self.receive(ram, self.prefix(self.matched as usize).len())?
+                }
+                3 => {
+                    let rx = self.state == 3;
+                    if rx {
+                        self.signal.raise(if self.ok { 4096 } else { 8192 })
+                    }
+                    if self.shorts & 2 != 0 {
+                        self.disable(now, true)
+                    } else {
+                        self.state = if rx { 2 } else { 10 };
+                        if self.shorts & 32 != 0 {
+                            self.start(now, ram)?
+                        }
+                    }
+                }
+                4 => {
+                    if self.pending.iter().any(|e| e.1 == 0) {
+                        self.state = if self.shorts & 4 != 0 { 9 } else { 1 }
+                    } else {
+                        self.disabled(now, None)
+                    }
+                }
+                7 => {
+                    self.rssi = self
+                        .input
+                        .packets
+                        .iter()
+                        .filter(|p| {
+                            p.frequency == self.frequency()
+                                && p.start <= now
+                                && now < p.start.saturating_add(p.duration)
+                        })
+                        .map(|p| p.level.saturating_neg().max(0) as u32)
+                        .min()
+                        .unwrap_or(127)
+                }
+                _ => {}
+            }
+        }
+        Some(())
+    }
+    pub fn access(&mut self, now: u64, ram: &[u8], o: u32, w: Option<u32>) -> Option<u32> {
+        match (o, w) {
+            (0xffc, Some(0)) => {
+                let input = std::mem::take(&mut self.input);
+                let output = std::mem::take(&mut self.output);
+                *self = Self {
+                    power: 0,
+                    input,
+                    output,
+                    ..Default::default()
+                }
+            }
+            (0xffc, _) => return register(&mut self.power, w, 1),
+            (_, Some(_)) if self.power == 0 => return None,
+            (0..=32, None | Some(0)) => {}
+            (0 | 4, Some(1)) if self.state == 0 => self.enable(now, o == 0, None),
+            (8, Some(1)) => self.start(now, ram)?,
+            (12, Some(1)) if matches!(self.state, 3 | 11) => {
+                self.state -= 1;
+                self.counter = None;
+                self.pending.clear();
+                self.waiting = false;
+                self.schedule()
+            }
+            (16, Some(1)) => self.disable(now, false),
+            (20, Some(1)) => self.queue(now + 16, 7),
+            (24, Some(1)) => self.cancel(7),
+            (28, Some(1)) => {
+                self.counter = Some(now);
+                self.count(now)
+            }
+            (32, Some(1)) => {
+                self.counter = None;
+                self.cancel(10)
+            }
+            (0x410, None) => return Some(self.dai),
+            (0x600..=0x640, _) => {
+                return register(
+                    &mut self.devices[((o - 0x600) / 4) as usize],
+                    w,
+                    if o < 0x620 { !0 } else { 65535 },
+                );
+            }
+            (0x560, Some(v)) if v <= 0xffffff => {
+                self.reg[24] = v;
+                if self.counter.is_some() {
+                    self.count(now)
+                }
+            }
+            (0x554, Some(v)) if v <= 127 && !matches!(self.state, 3 | 11) => self.reg[21] = v | 64,
+            (0x200, Some(v)) if v & !0xc017f != 0 || v & 12 == 12 || v & 34 == 34 => return None,
+            (0x200, _) => return register(&mut self.shorts, w, !0),
+            (0x400, None) => return Some(self.ok as u32),
+            (0x408, None) => return Some(self.matched),
+            (0x40c, None) => return Some(self.rxcrc),
+            (0x548, None) => return Some(self.rssi),
+            (0x550, None) => return Some(self.state),
+            (0x650, _) => return register(&mut self.fast, w, 1),
+            (0x504..=0x53c | 0x544 | 0x554 | 0x560, _) => {
+                let mask = match o {
+                    0x508 => 0x17f,
+                    0x50c | 0x530 => 255,
+                    0x544 => 1023,
+                    0x510 if w.is_some_and(|v| !matches!(v, 0 | 1 | 3 | 4)) => return None,
+                    0x514 => 0x11f010f,
+                    0x518 => 0x307ffff,
+                    0x52c => 7,
+                    0x534 => 0x103,
+                    0x538 => 0x1ffffff,
+                    0x53c | 0x560 => 0xffffff,
+                    0x554 => 127,
+                    _ => !0,
+                };
+                if w.is_some_and(|v| v & !mask != 0)
+                    || w.is_some()
+                        && matches!(self.state, 3 | 11)
+                        && !matches!(o, 0x504 | 0x510 | 0x544 | 0x560)
+                {
+                    return None;
+                }
+                return register(&mut self.reg[((o - 0x500) / 4) as usize], w, mask);
+            }
+            _ => return None,
+        }
+        Some(0)
+    }
+}

@@ -44,6 +44,7 @@ fn layout(base: u32) -> Option<(usize, u32, u32)> {
             Some((17 + ((base - 0x40014000) >> 12) as usize, 0xffff, 0xffff))
         }
         I2S => Some((26, 3, 38)),
+        RADIO => Some((28, 0x1ff, radio::MASK)),
         CRYPTO => Some((27, 15, 7)),
         ECB => Some((25, 3, 3)),
         COMP => Some((24, 7, 15)),
@@ -77,6 +78,7 @@ impl Bus {
             25 => &mut self.ecb.signal,
             26 => &mut self.i2s.signal,
             27 => &mut self.crypto.signal,
+            28 => &mut self.radio.signal,
             _ => unreachable!(),
         }
     }
@@ -94,7 +96,7 @@ impl Bus {
     }
     pub(super) fn device(&mut self, base: u32, o: u32, w: Option<u32>) -> Option<u32> {
         let (i, _, mask) = layout(base)?;
-        if matches!(base, ECB | CRYPTO) && o == 0x300 {
+        if matches!(base, ECB | CRYPTO | RADIO) && o == 0x300 {
             return None;
         }
         if w == Some(1) && o == 0 && matches!(base, ADC | COMP) && self.adc.uses(self.comp.pins()) {
@@ -118,6 +120,7 @@ impl Bus {
                     }
                     result
                 }
+                RADIO => self.radio.access(self.now, &self.ram, o, w),
                 CRYPTO => self.crypto.access(self.now, &self.ram, o, w),
                 ECB => self.ecb.access(self.now, &self.ram, o, w),
                 COMP => self.comp.access(self.now, o, w),
@@ -166,6 +169,13 @@ impl Bus {
             }
             self.resolve();
             self.finish_device(26, I2S);
+        }
+        if self.radio.signal.due == Some(now) {
+            if self.radio.advance(now, &mut self.ram).is_none() {
+                self.failure =
+                    Some("RADIO unsupported packet configuration, state or DMA range".into());
+            }
+            self.finish_device(28, RADIO);
         }
         if self.crypto.signal.due == Some(now) {
             if self.crypto.finish(now, &mut self.ram).is_none() {

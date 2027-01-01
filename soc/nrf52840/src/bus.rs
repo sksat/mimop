@@ -17,6 +17,8 @@ use mimop::usb::link::{Controller, Link};
 mod comparator;
 use comparator::COMP;
 mod crypto;
+mod radio;
+const RADIO: u32 = 0x40001000;
 mod ecb;
 const CRYPTO: u32 = 0x4000f000;
 mod i2s;
@@ -87,6 +89,7 @@ pub struct Bus {
     temp: temp::Temp,
     egu: [Signal; 6],
     qdec: qdec::Qdec,
+    radio: Box<radio::Radio>,
     crypto: crypto::Accelerator,
     ecb: ecb::Ecb,
     i2s: i2s::I2s,
@@ -142,6 +145,7 @@ impl Default for Bus {
             temp: Default::default(),
             egu: Default::default(),
             qdec: Default::default(),
+            radio: Default::default(),
             crypto: Default::default(),
             ecb: Default::default(),
             i2s: Default::default(),
@@ -198,6 +202,7 @@ impl Bus {
             self.qdec.signal.due,
             self.ecb.signal.due,
             self.crypto.signal.due,
+            self.radio.signal.due,
             self.i2s.signal.due,
             self.comp.signal.due,
         ]
@@ -274,6 +279,7 @@ impl Bus {
                 25 => nvic.set_line(14, self.ecb.signal.events.irq()),
                 26 => nvic.set_line(37, self.i2s.signal.events.irq()),
                 27 => nvic.set_line(15, self.crypto.signal.events.irq()),
+                28 => nvic.set_line(1, self.radio.signal.events.irq()),
                 _ => unreachable!(),
             }
         }
@@ -302,7 +308,7 @@ impl Bus {
         }
         match base {
             0x40014000..=0x40019000 => return self.device(base, o, w),
-            ADC | WDT | RNG | TEMP | QDEC | COMP | CRYPTO | ECB | I2S => {
+            ADC | WDT | RNG | TEMP | QDEC | COMP | RADIO | CRYPTO | ECB | I2S => {
                 return self.device(base, o, w);
             }
             PPI => {
@@ -554,6 +560,7 @@ impl Bus {
             && self.qdec.valid()
             && self.ecb.valid()
             && self.crypto.valid()
+            && self.radio.valid()
             && self.i2s.valid()
             && self.comp.valid()
             && self

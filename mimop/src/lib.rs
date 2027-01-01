@@ -29,6 +29,7 @@
 //! peripheral, start with [`components::spi_target::SpiTarget`] or
 //! [`components::i2c_target::I2cTarget`].
 
+pub mod air;
 pub mod arm;
 pub mod assert_dsl;
 pub mod board;
