@@ -98,7 +98,7 @@ Hello from mimop!
 | RTC backup registers | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
 | CRC unit | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
 | DMA | · | [✅](docs/mcu.md#dma-and-pio) | [✅](docs/mcu.md#dma-and-pio) | ✅ | ✅ | 🟡 | ✅ | 🟡 | ✅ | [🟡](docs/mcu.md#nrf52840) |
-| PIO | · | [✅](docs/mcu.md#dma-and-pio) | [✅](docs/mcu.md#dma-and-pio) | · | · | · | · | · | [🟡](docs/mcu.md#ch32x035) | · |
+| PIO | · | [✅](docs/mcu.md#dma-and-pio) | [✅](docs/mcu.md#dma-and-pio) | · | · | · | · | · | [✅](docs/mcu.md#ch32x035) | · |
 | Ethernet | · | · | · | · | · | · | · | [🟡](docs/mcu.md#serial-interfaces) | · | · |
 | CAN | · | · | · | · | ❌ | · / ❌ | ❌ | ❌ | · | · |
 | 外部メモリ (QUADSPI、FMC) | · | · | · | · | · | · / ❌ | ❌ | [🟡](docs/mcu.md#dma-memory-and-other-peripherals) | · | [🟡](docs/mcu.md#nrf52840) |
@@ -117,20 +117,15 @@ Hello from mimop!
 | Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
 | Errata | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
 
-CH32X035 の PIO 行は [PIOC](docs/mcu.md#ch32x035) を示します。USBFS ホストは等時転送とフルスピードハブ経由の低速機器に対応します。
+CH32X035 の PIO 行は [PIOC](docs/mcu.md#ch32x035) を示します。
 
 RP2040 と RP2350 では [`--xip-cache-exact`](docs/mcu.md#flash-controller-and-xip) でフラッシュ転送時間とキャッシュカウンタを有効にできます。
-
-STM32 ボードはボーレートに合わせた UART 入力と [RTS / CTS](docs/connecting.md#uart-flow-control) に対応しています。
-STM32 の RX に設定したピンを外部から駆動すると、非同期データと LIN ブレークも入力できます。
 
 ✅ 対応、🟡 一部対応、❌ 未対応、· 非搭載
 
 probe-rs 自体が AVR に対応していないため、Arduino UNO では avr-gdb を使います。データメモリには `watch`、`rwatch`、`awatch` を設定できます。MCU ごとのコマンドは[デバッグ手順](docs/debugging.md)にあります。
 
 Deep sleep は、クロックや電源を止める省電力モードです (STM32 の Stop や Standby、RP2040 と RP2350 の SLEEP や DORMANT など)。
-両 RP の SLEEP では、ほかの周辺回路を止めたまま、タイマや UART の割り込みでコアを起こせます。
-RP2350 では POWMAN でコアの電源を切った後、GPIO または AON タイマでファームウェアを再起動できます。
 
 MCU ごとの制限の詳細は [MCU support](docs/mcu.md) を参照してください。
 

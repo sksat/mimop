@@ -1138,7 +1138,7 @@ The CLI rejects `--revision` and `--errata` for this board.
 | Flash writing | ✅ | MER and BER32 timing absent from DS table 3-11. Both use 2.5 ms. PC3 reset is edge-triggered |
 | USBFS device, CDC ACM | ✅ | EP1–3 use the data toggle to select the DMA bank. Host traffic resumes a suspended device at the first SOF or token |
 | USB host | ✅ | DMA for control, bulk, interrupt and isochronous transfers, low-speed PRE through a full-speed hub, forced SE0/J/K |
-| Programmable protocol I/O (PIOC) | 🟡 | How does the codec round fractional quarter periods, and which initial polarity does Manchester TX use? |
+| Programmable protocol I/O (PIOC) | ✅ | The WCH manuals leave codec rounding and the first Manchester polarity open. mimop moves a fractional edge to the next HCLK. A Manchester zero stays low and a one goes high, then low |
 | Touch key detection (TKEY) | ✅ | RM §§11.1 and 11.3.3 disagree on the charge offset clock. mimop uses system clocks and accepts measured voltages because the capacitance curve is absent |
 | Operational amplifiers and comparators | ✅ | External feedback networks must supply the negative input. RM §17 omits high thresholds and hysteresis width. The model uses half-supply and a configurable band |
 | USB PD | ✅ | RM §21 does not specify filter width or wake qualification. mimop uses two HCLK cycles and the selected comparator edge |

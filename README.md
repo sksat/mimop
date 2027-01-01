@@ -108,7 +108,7 @@ For pinouts, LEDs, buttons and serial ports, see
 | RTC backup registers | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
 | CRC unit | · | · | · | ✅ | ✅ | ✅ | ✅ | ✅ | · | · |
 | DMA | · | [✅][mcu-dma-and-pio] | [✅][mcu-dma-and-pio] | ✅ | ✅ | 🟡 | ✅ | 🟡 | ✅ | [🟡][mcu-nrf52840] |
-| PIO | · | [✅][mcu-dma-and-pio] | [✅][mcu-dma-and-pio] | · | · | · | · | · | [🟡][mcu-ch32x035] | · |
+| PIO | · | [✅][mcu-dma-and-pio] | [✅][mcu-dma-and-pio] | · | · | · | · | · | [✅][mcu-ch32x035] | · |
 | Ethernet | · | · | · | · | · | · | · | [🟡][mcu-serial-interfaces] | · | · |
 | CAN | · | · | · | · | ❌ | · / ❌ | ❌ | ❌ | · | · |
 | External memory (QUADSPI, FMC) | · | · | · | · | · | · / ❌ | ❌ | [🟡][mcu-dma-memory-and-other-peripherals] | · | [🟡][mcu-nrf52840] |
@@ -127,22 +127,16 @@ For pinouts, LEDs, buttons and serial ports, see
 | Chip revision selection | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
 | Errata | ✅ | 🟡 | 🟡 | ❌ | ❌ | ❌ | ❌ | ❌ | · | ❌ |
 
-On CH32X035 the PIO row covers [PIOC][mcu-ch32x035]. USBFS host mode supports isochronous transfers and low-speed devices behind a full-speed hub.
+On CH32X035 the PIO row covers [PIOC][mcu-ch32x035].
 
 On RP2040 and RP2350, use [`--xip-cache-exact`][mcu-xip] for flash transfer timing and cache counters.
-
-STM32 boards support paced UART input and [RTS and CTS](https://github.com/sksat/mimop/blob/main/docs/connecting.md#uart-flow-control).
-External GPIO transitions on a configured STM32 RX pin can also supply asynchronous data and LIN breaks.
 
 ✅ emulated, 🟡 partly emulated, ❌ not emulated yet, · not on this MCU
 
 probe-rs itself does not support AVR; use avr-gdb for the Arduino UNO. It supports `watch`, `rwatch` and `awatch` on data memory. The [debugging guide](https://github.com/sksat/mimop/blob/main/docs/debugging.md) has the commands for each MCU.
 
 Deep sleep modes stop clocks or cut power. Examples include Stop and Standby on
-the STM32, and SLEEP and DORMANT on the RP2040 and RP2350. In SLEEP, both RP chips
-can keep a timer or UART running to wake the cores while other peripherals pause.
-On RP2350, a GPIO or the AON timer can also restart firmware after POWMAN switches
-off the cores.
+the STM32, and SLEEP and DORMANT on the RP2040 and RP2350.
 
 For what exactly is missing in each MCU, see
 [MCU support](https://github.com/sksat/mimop/blob/main/docs/mcu.md).
