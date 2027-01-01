@@ -107,6 +107,8 @@ impl Bus {
             ("PWM", self.pwm.iter().fold(0, |all, pwm| all | pwm.pins())),
             ("QDEC", self.qdec.pins()),
             ("I2S", self.i2s.pins()),
+            ("PDM", self.pdm.pins()),
+            ("QSPI", self.qspi.pins()),
         ] {
             if pins & bit != 0 {
                 connected.push(name);
@@ -156,6 +158,15 @@ mod tests {
         assert!((0..48).all(|pin| functions(pin).len() <= 32));
         let mut bus = Bus::default();
         let write = |bus: &mut Bus, address, value| bus.write32(&(), address, value).unwrap();
+        // PS §§6.15.6, 6.19.10.10. Disable returns the selected pads to GPIO.
+        for (base, offset, name) in [(PDM, 0x540, "PDM"), (QSPI, 0x524, "QSPI")] {
+            write(&mut bus, base + offset, 42);
+            assert_eq!(names(&bus, 42), ["GPIO"]);
+            write(&mut bus, base + 0x500, 1);
+            assert_eq!(names(&bus, 42), [name]);
+            write(&mut bus, base + 0x500, 0);
+            assert_eq!(names(&bus, 42), ["GPIO"]);
+        }
         // UARTE0: TXD on P0.06, RXD on P0.08.
         write(&mut bus, 0x4000_250c, 6);
         write(&mut bus, 0x4000_2514, 8);

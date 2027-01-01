@@ -1113,8 +1113,8 @@ because the bootloader and UF2 files are not supported.
 | QDEC with debounce and LED output | ✅ | |
 | COMP and LPCOMP | ✅ | |
 | ECB with EasyDMA | ✅ | |
-| QSPI | 🟡 | EasyDMA, XIP at `0x12000000`, erase, custom instructions and deep power-down. `bus.set_nor_timings` sets external page and erase times (default zero). WIP polling, 32-bit single-lane program and erase. Pin waveforms, XIP stalls and custom EN4B sequences remain open. |
-| PDM | 🟡 | Queue PCM frames with `bus.push_pdm_frame(falling, rising)` at default gain. Models clock division, ratio, gain and stereo or mono DMA. PS §6.15 gives no decimation coefficients or transient values for the first roughly 50 samples. Supply those as PCM. |
+| QSPI | 🟡 | EasyDMA, XIP at `0x12000000`, erase, custom instructions and deep power-down. `bus.set_nor_timings` sets external page and erase times (default zero). WIP polling, 32-bit single-lane program and erase. ENABLE acquires the selected pads. IFCONFIG1.SPIMODE and IFTIMING.RXDELAY have no waveform to affect. Pin waveforms, XIP stalls and custom EN4B sequences remain open. |
+| PDM | 🟡 | Queue PCM frames with `bus.push_pdm_frame(falling, rising)` at default gain. ENABLE acquires CLK and DIN. Models clock division, ratio, gain and stereo or mono DMA. PS §6.15 gives no decimation coefficients or transient values for the first roughly 50 samples. Supply those as PCM. |
 | NFC-A | 🟡 | Rust reader via `bus.set_nfc_field`, `inject_nfc` and `take_nfc_frame`. Field wake, full UID cascade selection, CRC-A and EasyDMA. Partial-bit anticollision and 128-carrier WindowGrid. Parity and framing are implicit. Last-bit timing adjustment remains open. |
 | CryptoCell ENABLE and HOST_RGF | ✅ | Lifecycle, key selection, lock and key validity. Only the written-word mask is retained for KDR. |
 | Access control lists (ACL) | 🟡 | Eight write-once regions, two-cycle activation, flash access faults and debugger RAZ/WI. Overlap priority is unspecified. |
@@ -1128,8 +1128,8 @@ Pass the resulting `mimop::air::Medium` to each peer with `bus.inject_air(batch.
 before advancing it past the preamble. Timestamps and durations use 64 MHz ticks.
 The sender supplies TXPOWER as the initial level. Set each packet’s level in dBm to model path loss.
 Overlapping packets on the same frequency fail CRC. There is no automatic loopback.
-TX snapshots the packet at START (at ADDRESS when CCM feeds TX). RX writes RAM and checks device addresses at PAYLOAD.
-BCMATCH also copies complete payload bytes received so far for AAR.
+TX snapshots the packet at START (at ADDRESS when CCM feeds TX). RX writes the complete header, then each payload byte as it arrives.
+BCMATCH exposes the bytes received so far to AAR. Device address checks run at PAYLOAD.
 Stopping a transmission does not retract a packet already routed to another board.
 
 Link an ELF for 1 MiB of flash at address 0 and 256 KiB of RAM at `0x20000000`, without

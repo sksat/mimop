@@ -139,6 +139,12 @@ impl Bus {
     }
 }
 impl Qspi {
+    pub(super) fn pins(&self) -> u64 {
+        if self.enabled == 0 {
+            return 0;
+        }
+        super::pin_functions::pin_mask(self.pins)
+    }
     pub(crate) fn erase_due(&self) -> Option<u64> {
         Some(self.flash.as_ref()?.pending?.0)
     }

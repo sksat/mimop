@@ -57,6 +57,12 @@ fn divisor(clock: u32) -> Option<u64> {
     })
 }
 impl Pdm {
+    pub(super) fn pins(&self) -> u64 {
+        if self.enabled == 0 {
+            return 0;
+        }
+        super::pin_functions::pin_mask(self.pins)
+    }
     pub fn valid(&self) -> bool {
         self.signal.valid(7)
             && self.mode < 4
