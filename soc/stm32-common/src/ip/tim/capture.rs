@@ -265,7 +265,10 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Sample a routed ETR (0), BKIN (1) or BKIN2 (2).
     pub fn sample_aux(&mut self, pin: usize, high: bool, now: Tick) -> bool {
-        if !self.uses_aux(pin) || !self.enabled {
+        if !self.enabled
+            || !(self.uses_aux(pin)
+                || pin == 0 && self.id.internal_etr(self.route_register(0x60) >> 14))
+        {
             return false;
         }
         let sm = self.get(reg::SMCR);

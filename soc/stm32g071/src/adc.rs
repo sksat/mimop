@@ -24,6 +24,7 @@ const CR: usize = 2;
 const CFGR1: usize = 3;
 const CFGR2: usize = 4;
 const SMPR: usize = 5;
+const WATCHDOG_THRESHOLDS: [usize; 3] = [0x20 / 4, 0x24 / 4, 0x2c / 4];
 const CHSELR: usize = 10;
 const DR: usize = 16;
 const CCR: usize = 0x308 / 4;
@@ -55,6 +56,10 @@ pub struct Adc {
     tovs_waiting: bool,
     tovs_remaining: u32,
     tovs_sum: u32,
+    masked_watchdogs: u8,
+    watchdog_levels: u8,
+    pending_levels: u8,
+    watchdog_due: Option<u64>,
     #[serde(skip)]
     halted: Option<&'static str>,
 }
@@ -65,15 +70,24 @@ impl Default for Adc {
 }
 impl Adc {
     pub(crate) fn freeze(&mut self, dt: u64) {
-        for t in [&mut self.ready_due, &mut self.due, &mut self.sample_due]
-            .into_iter()
-            .flatten()
+        for t in [
+            &mut self.ready_due,
+            &mut self.due,
+            &mut self.sample_due,
+            &mut self.watchdog_due,
+        ]
+        .into_iter()
+        .flatten()
         {
             *t = t.saturating_add(dt);
         }
     }
     pub fn valid_saved_state(&self) -> bool {
-        self.sequence_len <= self.sequence.len()
+        self.masked_watchdogs < 8
+            && self.watchdog_levels < 8
+            && self.pending_levels < 8
+            && self.watchdog_due.is_some() == (self.watchdog_levels != self.pending_levels)
+            && self.sequence_len <= self.sequence.len()
             && (self.sequence_len == 0 && self.position < self.sequence.len()
                 || self.sequence_len != 0 && self.position < self.sequence_len)
             && self.sequence[..self.sequence_len]
@@ -123,6 +137,10 @@ impl Adc {
             tovs_waiting: false,
             tovs_remaining: 0,
             tovs_sum: 0,
+            masked_watchdogs: 0,
+            watchdog_levels: 0,
+            pending_levels: 0,
+            watchdog_due: None,
             halted: None,
         }
     }
@@ -185,6 +203,7 @@ impl Adc {
             .into_iter()
             .chain(self.sample_due)
             .chain(self.ready_due)
+            .chain(self.watchdog_due)
             .min()
     }
     pub fn unsupported(&self) -> Option<&'static str> {
@@ -233,6 +252,9 @@ impl Adc {
                 }
                 self.regs[CR] &= !(ADEN | ADSTART);
                 self.regs[ISR] &= !1;
+                self.watchdog_due = None;
+                self.watchdog_levels = 0;
+                self.pending_levels = 0;
                 self.ready_due = None;
                 self.due = None;
                 self.sample_due = None;
@@ -277,7 +299,7 @@ impl Adc {
         if matches!(off, 0x10 | 0x308) && self.regs[CR] & ADEN != 0 {
             return;
         }
-        if off == 0xb4 && self.regs[CR] & ADEN != 0 {
+        if matches!(off, 0xa0 | 0xa4 | 0xb4) && self.regs[CR] & ADEN != 0 {
             return;
         }
         if off == 0xc && self.regs[CR] & ADEN != 0 {
@@ -290,8 +312,11 @@ impl Adc {
             self.regs[ISR] |= 1 << 13;
             self.position = 0;
         }
-        if off == 0xc && self.regs[CFGR1] & ((1 << 22) | (1 << 23)) != 0 {
-            self.halted = Some("ADC watchdog");
+        // RM0444 §15.7.4 masks only the watchdog whose threshold changed.
+        if self.due.is_some()
+            && let Some(w) = WATCHDOG_THRESHOLDS.iter().position(|&r| r == i)
+        {
+            self.masked_watchdogs |= 1 << w;
         }
         if off == 0xc
             && self.regs[CFGR1] & (3 << 10) != 0
@@ -305,10 +330,41 @@ impl Adc {
         if off == 0x10 && self.regs[CFGR2] & (1 << 29) != 0 {
             self.halted = Some("ADC LFTRIG");
         }
-        if matches!(off, 0xa0 | 0xa4) && self.regs[i] != 0 {
-            self.halted = Some("ADC watchdog");
+    }
+
+    pub(crate) fn watchdog_levels(&self) -> u8 {
+        self.watchdog_levels
+    }
+    pub(crate) fn watching(&self) -> bool {
+        self.regs[CFGR1] & (1 << 23) != 0 || self.regs[0xa0 / 4] | self.regs[0xa4 / 4] != 0
+    }
+    fn latch_watchdogs(&mut self, now: u64) {
+        if self.watchdog_due.is_some_and(|t| t <= now) {
+            self.watchdog_due = None;
+            self.watchdog_levels = self.pending_levels;
         }
     }
+    fn compare_watchdogs(&mut self, ch: usize, code: u32) {
+        let cfg = self.regs[CFGR1];
+        let guarded = [
+            cfg & (1 << 23) != 0 && (cfg & (1 << 22) == 0 || (cfg >> 26 & 31) as usize == ch),
+            self.regs[0xa0 / 4] & (1 << ch) != 0,
+            self.regs[0xa4 / 4] & (1 << ch) != 0,
+        ];
+        for (w, reg) in WATCHDOG_THRESHOLDS.into_iter().enumerate() {
+            let window = self.regs[reg];
+            if !guarded[w] || self.masked_watchdogs & (1 << w) != 0 {
+                continue;
+            }
+            if code < (window & 4095) || code > window >> 16 {
+                self.regs[ISR] |= 1 << (7 + w);
+                self.pending_levels |= 1 << w;
+            } else {
+                self.pending_levels &= !(1 << w);
+            }
+        }
+    }
+
     fn clock(&self, pclk: u32, sysclk: u32, adcsel: u32) -> Option<u32> {
         match self.regs[CFGR2] >> 30 {
             0 => {
@@ -416,6 +472,7 @@ impl Adc {
         self.schedule(now, hclk, pclk, sysclk, adcsel);
     }
     fn schedule(&mut self, now: u64, hclk: u32, pclk: u32, sysclk: u32, adcsel: u32) {
+        self.masked_watchdogs = 0;
         let ch = self.sequence[self.position];
         let smp = if self.regs[SMPR] & (1 << (8 + ch)) != 0 {
             (self.regs[SMPR] >> 4) & 7
@@ -495,11 +552,29 @@ impl Adc {
             } else {
                 raw
             };
+            // Compare even when overrun protection preserves an older DR.
+            let oversampled = self.regs[CFGR2] & 1 != 0;
+            if self.watching() {
+                self.latch_watchdogs(due);
+                self.compare_watchdogs(
+                    ch,
+                    if oversampled {
+                        value >> 4
+                    } else {
+                        raw << (12 - bits)
+                    },
+                );
+                if self.pending_levels != self.watchdog_levels {
+                    self.watchdog_due = self
+                        .cycles_to_ticks(4, hclk, pclk, sysclk, adcsel)
+                        .map(|n| due + n);
+                }
+            }
             if self.regs[ISR] & EOC != 0 {
                 self.regs[ISR] |= 1 << 4;
             }
             if self.regs[ISR] & EOC == 0 || self.regs[CFGR1] & (1 << 12) != 0 {
-                self.regs[DR] = (if self.regs[CFGR1] & (1 << 5) != 0 {
+                self.regs[DR] = (if !oversampled && self.regs[CFGR1] & (1 << 5) != 0 {
                     value << (16 - bits)
                 } else {
                     value
@@ -538,6 +613,7 @@ impl Adc {
                 self.schedule(due, hclk, pclk, sysclk, adcsel);
             }
         }
+        self.latch_watchdogs(now);
         if self.sample_due.is_some_and(|d| d <= now) {
             self.sample_due = None;
             self.regs[ISR] |= 1 << 1;

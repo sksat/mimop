@@ -959,7 +959,7 @@ impl Stm32g071Bus {
         if due.is_none_or(|due| due > now) {
             return;
         }
-        if self.timer_requests.linked() || self.adc.trigger().is_some() {
+        if self.timer_requests.linked() || self.adc.trigger().is_some() || self.adc.watching() {
             let mut next = due;
             while let Some(t) = next.filter(|t| *t <= now) {
                 self.tick = t;
@@ -1024,6 +1024,7 @@ impl Stm32g071Bus {
             }
         }
         if self.rcc.gate(rcc::reg::APBENR2, 20) {
+            let previous = self.adc.watchdog_levels();
             self.adc.sync(
                 now.0,
                 self.rcc.hclk_hz(),
@@ -1031,6 +1032,9 @@ impl Stm32g071Bus {
                 self.rcc.sysclk_hz(),
                 (self.rcc.read(rcc::reg::CCIPR) >> 30) & 3,
             );
+            if previous != self.adc.watchdog_levels() {
+                self.route_watchdog();
+            }
         }
         if self.usart.iter().any(Usart::has_tx) {
             self.route_tx();
@@ -1159,6 +1163,20 @@ impl Stm32g071Bus {
                     };
                     self.gpio[i].set_af_output(pin, level);
                 }
+            }
+        }
+    }
+    fn route_watchdog(&mut self) {
+        let i = TimId::One.index();
+        let selection = self.tim[i].peek(0x60) >> 14;
+        if (3..=5).contains(&selection) {
+            let high = self.adc.watchdog_levels() & (1 << (selection - 3)) != 0;
+            if self
+                .timer_requests
+                .auxiliary(i, &mut self.tim[i], 0, high, self.tick)
+            {
+                self.invalidate_timer(i);
+                self.next_due.set(None);
             }
         }
     }
@@ -1832,6 +1850,7 @@ impl Stm32g071Bus {
             Target::Adc(o) => {
                 if self.rcc.gate(rcc::reg::APBENR2, 20) {
                     let old = self.adc_timer();
+                    let previous = self.adc.watchdog_levels();
                     self.adc.write(
                         o & !3,
                         shifted,
@@ -1842,6 +1861,9 @@ impl Stm32g071Bus {
                         self.rcc.sysclk_hz(),
                         (self.rcc.read(rcc::reg::CCIPR) >> 30) & 3,
                     );
+                    if previous != self.adc.watchdog_levels() {
+                        self.route_watchdog();
+                    }
                     if let Some((i, ch)) = self.adc_timer()
                         && old != Some((i, ch))
                     {
@@ -1920,6 +1942,7 @@ impl Stm32g071Bus {
                         let mut reset = Adc::new();
                         reset.inherit_voltages(&self.adc);
                         self.adc = reset;
+                        self.route_watchdog();
                     }
                     if o & !3 == rcc::reg::APBRSTR2 {
                         for (i, id) in TimId::ALL.iter().copied().enumerate() {
@@ -2080,6 +2103,9 @@ impl Stm32g071Bus {
                             || off == 20 && shifted & 0x180 != 0
                         {
                             self.timer_aux();
+                            if i == TimId::One.index() {
+                                self.route_watchdog();
+                            }
                         }
                         if let Some((s, levels)) = before {
                             self.adc_edge(

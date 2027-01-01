@@ -274,16 +274,13 @@ fn oversampler_truncates_accumulator_to_sixteen_data_bits() {
 }
 
 #[test]
-fn unsupported_trigger_watchdog_and_clock_report_precise_reason() {
-    for (offset, value, expected) in [
-        (0xc, 1 << 10 | 6 << 6, "reserved TIM4"),
-        (0xa0, 1, "ADC watchdog"),
-    ] {
-        let mut bus = Stm32g071Bus::new(None);
-        bus.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
-        bus.write32(&(), ADC_BASE + offset, value).unwrap();
-        assert!(bus.halt_reason().unwrap().contains(expected));
-    }
+fn unsupported_trigger_and_clock_report_precise_reason() {
+    let mut trigger = Stm32g071Bus::new(None);
+    trigger.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
+    trigger
+        .write32(&(), ADC_BASE + 0xc, 1 << 10 | 6 << 6)
+        .unwrap();
+    assert!(trigger.halt_reason().unwrap().contains("reserved TIM4"));
     let mut bus = Stm32g071Bus::new(None);
     bus.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
     bus.write32(&(), RCC_BASE + 0x54, 1 << 30).unwrap();
@@ -415,4 +412,162 @@ fn hardware_trigger_keeps_adstart_and_respects_wait_discen_and_dma_one_shot() {
     b.set_tick(Tick(377));
     assert!(!b.adc.dma_request());
     assert_eq!(b.read32(&(), ADC_BASE + 64), Ok(1024));
+}
+
+// RM0444 §§15.7.1–4, 15.8.2. Thresholds use the raw left-aligned code or DR[15:4].
+#[test]
+fn watchdog_windows_masks_and_interrupts() {
+    for (config, oversampling, code, ticks) in
+        [(0, 0, 2048, 14), (3 << 3 | 32, 0, 2048, 8), (0, 1, 256, 28)]
+    {
+        let mut bus = Stm32g071Bus::new(None);
+        bus.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
+        bus.set_analog_input(0, Some(1650));
+        for (offset, value) in [
+            (8, 1 << 28),
+            (4, 0x380),
+            (12, config | 3 << 22),
+            (16, oversampling),
+            (0x28, 1),
+            (0x20, code << 16 | code),
+            (0x24, (code - 1) << 16),
+            (0x2c, 4095 << 16 | (code + 1)),
+            (0xa0, 1),
+            (0xa4, 1),
+        ] {
+            bus.write32(&(), ADC_BASE + offset, value).unwrap();
+        }
+        assert_eq!(bus.halt_reason(), None);
+        bus.set_tick(Tick(320));
+        bus.write32(&(), ADC_BASE + 8, 1 << 28 | 1).unwrap();
+        bus.set_tick(Tick(321));
+        for i in 0..2 {
+            let start = 321 + i * ticks;
+            bus.write32(&(), ADC_BASE + 8, 1 << 28 | 5).unwrap();
+            bus.set_tick(Tick(start + ticks - 1));
+            assert!(!bus.adc.irq());
+            if i == 0 {
+                bus.write32(&(), ADC_BASE + 0x20, 0).unwrap();
+            }
+            bus.set_tick(Tick(start + ticks));
+            assert_eq!(
+                bus.read32(&(), ADC_BASE).unwrap() & 0x380,
+                if i == 0 { 0x300 } else { 0x380 }
+            );
+            bus.write32(&(), ADC_BASE, 0x180).unwrap();
+            assert!(bus.adc.irq());
+            bus.write32(&(), ADC_BASE, 0x200).unwrap();
+            assert!(!bus.adc.irq());
+        }
+    }
+}
+
+mod common;
+
+// RM0444 §15.7.4. A saved threshold update must still suppress the current comparison.
+#[test]
+fn watchdog_mask_survives_restore_in_sleep() {
+    use mimop::state::SaveState;
+    let mut seed = 72691u32;
+    for _ in 0..8 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let mut s = common::program(&[0xbf30, 0xe7fe]);
+        s.cpu_write32(RCC_BASE + 0x40, ADCEN).unwrap();
+        s.bus_mut().set_analog_input(0, Some(1650));
+        for (off, v) in [
+            (8, 1 << 28),
+            (0xc, 1 << 23),
+            (0x28, 1),
+            (0xa0, 1),
+            (0x24, 0),
+        ] {
+            s.cpu_write32(ADC_BASE + off, v).unwrap();
+        }
+        s.run_until(Tick(320));
+        s.cpu_write32(ADC_BASE + 8, 1 << 28 | 1).unwrap();
+        s.run_until(Tick(321));
+        s.cpu_write32(ADC_BASE + 8, 1 << 28 | 5).unwrap();
+        s.run_until(Tick(322 + u64::from(seed % 12)));
+        s.cpu_write32(ADC_BASE + 0x20, 0).unwrap();
+        let mut slow = s.fork().unwrap();
+        s.run_until(Tick(336));
+        while slow.current_tick() < Tick(336) {
+            assert!(slow.step_one());
+        }
+        assert_eq!(s.bus().adc.peek(0) & 0x380, 0x100);
+        assert_eq!(s.save_state().unwrap(), slow.save_state().unwrap());
+    }
+}
+
+// RM0444 §§15.7.1–2, table 78. An unguarded channel must not trip any window.
+#[test]
+fn watchdog_channel_masks_are_independent() {
+    let mut b = Stm32g071Bus::new(None);
+    b.write32(&(), RCC_BASE + 0x40, ADCEN).unwrap();
+    for ch in 0..3 {
+        b.set_analog_input(ch, Some(3300));
+    }
+    for (off, v) in [
+        (8, 1 << 28),
+        (12, 3 << 22 | 1 << 26),
+        (0x28, 7),
+        (0x20, 0),
+        (0x24, 0),
+        (0x2c, 0),
+        (0xa0, 6),
+        (0xa4, 4),
+    ] {
+        b.write32(&(), ADC_BASE + off, v).unwrap();
+    }
+    b.set_tick(Tick(320));
+    b.write32(&(), ADC_BASE + 8, 1 << 28 | 1).unwrap();
+    b.set_tick(Tick(321));
+    b.write32(&(), ADC_BASE + 8, 1 << 28 | 5).unwrap();
+    for (tick, flags) in [(335, 0), (349, 0x180), (363, 0x300)] {
+        b.set_tick(Tick(tick));
+        assert_eq!(b.read32(&(), ADC_BASE).unwrap() & 0x380, flags);
+        b.write32(&(), ADC_BASE, 0x380).unwrap();
+    }
+}
+
+// RM0444 §15.7.3 and TIM1_AF1. AWDx_OUT follows the comparison by two ADC clocks.
+#[test]
+fn watchdog_timer_edges_are_independent_of_sticky_flags() {
+    use mimop_stm32g071::memory_map::TIM1_BASE as T;
+    for w in 0..3 {
+        let mut b = Stm32g071Bus::new(None);
+        b.write32(&(), RCC_BASE + 0x40, ADCEN | 1 << 11).unwrap();
+        for (off, v) in [(0x60, (3 + w) << 14), (8, 1 << 14), (0, 1)] {
+            b.write32(&(), T + off, v).unwrap();
+        }
+        assert_eq!(b.halt_reason(), None);
+        for (off, v) in [
+            (8, 1 << 28),
+            (12, 1 << 23),
+            (0x28, 1),
+            (0x20, 0),
+            (0x24, 0),
+            (0x2c, 0),
+            (0xa0, 1),
+            (0xa4, 1),
+        ] {
+            b.write32(&(), ADC_BASE + off, v).unwrap();
+        }
+        b.set_tick(Tick(320));
+        b.write32(&(), ADC_BASE + 8, 1 << 28 | 1).unwrap();
+        for (i, mv, count) in [(0, 3300, 1), (1, 3300, 1), (2, 0, 1), (3, 3300, 2)] {
+            let t = 321 + i * 20;
+            b.set_tick(Tick(t));
+            b.set_analog_input(0, Some(mv));
+            b.write32(&(), ADC_BASE + 8, 1 << 28 | 5).unwrap();
+            b.set_tick(Tick(t + 14));
+            if i == 0 {
+                b.write32(&(), ADC_BASE, 0x380).unwrap();
+                b.set_tick(Tick(t + 15));
+                assert_eq!(b.read32(&(), T + 0x24).unwrap(), 0);
+            }
+            b.set_tick(Tick(t + 16));
+            assert_eq!(b.read32(&(), T + 0x24).unwrap(), count);
+        }
+    }
 }

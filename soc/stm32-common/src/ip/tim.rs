@@ -134,6 +134,10 @@ pub trait TimInstance:
     fn dormant_trigger(self, _ts: u32) -> bool {
         false
     }
+    /// Internal ETR routes driven by the SoC instead of a pad.
+    fn internal_etr(self, _selection: u32) -> bool {
+        false
+    }
     /// Alternate input register masks (AF1/AF2/TISEL or OR2/OR3).
     fn route_mask(self, _offset: u32) -> u32 {
         0

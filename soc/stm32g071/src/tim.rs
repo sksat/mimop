@@ -203,6 +203,9 @@ impl TimId {
 }
 impl TimInstance for TimId {
     const EXTENDED_OUTPUTS: bool = true;
+    fn internal_etr(self, selection: u32) -> bool {
+        self == Self::One && (3..=5).contains(&selection)
+    }
     fn route_mask(self, off: u32) -> u32 {
         self.extra_mask(off)
     }

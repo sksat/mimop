@@ -53,7 +53,7 @@ impl<I: TimInstance> Tim<I> {
                 self.cancel_filter(pin + 4);
                 self.bridge.as_mut().unwrap().aux[pin] = false;
             }
-            if n >> 14 > 2 {
+            if n >> 14 > 2 && !self.id.internal_etr(n >> 14) {
                 return Some("unsupported: TIM ETRSEL");
             }
             if n >> 14 != 0 {
