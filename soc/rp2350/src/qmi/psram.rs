@@ -133,7 +133,12 @@ impl Qmi {
             self.charge(a, 8, true);
         }
     }
-    pub(super) fn psram_write(&mut self, a: u32, data: &[u8]) -> bool {
+    pub(super) fn psram_write(
+        &mut self,
+        a: u32,
+        data: &[u8],
+        bus: Option<&mut super::SimpleBus>,
+    ) -> bool {
         if !self.psram_mapped(a) {
             return false;
         }
@@ -155,7 +160,13 @@ impl Qmi {
             if self.flash_override {
                 self.flash_override = self.cache.has_flash_override();
             }
-            self.writeback(victim);
+            if let Some(bus) = bus {
+                self.propagate(bus, victim);
+            } else if victim.is_some_and(|(a, _)| a < 0x1000000) {
+                eprintln!("QMI flash writeback requires mapped bus access");
+            } else {
+                self.writeback(victim);
+            }
             if self.cache.store(offset, line, self.way()) {
                 return true;
             }

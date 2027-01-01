@@ -231,6 +231,62 @@ fn arm_xip_permissions_close_existing_mapping() {
     assert!(bus.read32(&(), 0x14000000).is_ok());
     assert!(bus.read32(&(), 0x1c000000).is_err());
     assert!(bus.write8(&(), 0x18000007, 0).is_err());
+    assert!(
+        bus.probe(&(), 0x18000007, AccessWidth::Byte, BusAccessKind::Write)
+            .is_err()
+    );
+    assert!(
+        bus.probe(&(), 0x1c000000, AccessWidth::Word, BusAccessKind::Read)
+            .is_err()
+    );
     assert!(bus.read32(&(), 0x400c8000).is_err());
     assert!(bus.read32(&(), crate::qmi::BASE).is_err());
+}
+
+/// RP2350 §§4.4.1, 12.14. M0 reset format takes 96 clocks at divider four.
+#[test]
+fn exact_flash_batch_boundaries() {
+    fn make() -> Rp2350System {
+        let mut s = Rp2350System::new();
+        s.bus.xip_mut().load(0x10000000, &[1, 0x30, 0xfd, 0xe7]);
+        let CpuCore::Arm(cpu) = &mut s.core0 else {
+            unreachable!()
+        };
+        cpu.reg.set_pc(0x10000000);
+        cpu.reg.set_sp_main(0x20080000);
+        s.configure_xip_cache(true, false);
+        s
+    }
+    let mut slow = make();
+    let mut fast = make();
+    let mut seed = 19u32;
+    for _ in 0..48 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let end = Tick(fast.current_tick.0 + 1 + u64::from(seed >> 27));
+        fast.run_until(end);
+        while slow.current_tick < end {
+            assert!(slow.step_one());
+        }
+        assert_eq!(fast.current_tick, slow.current_tick);
+        let (CpuCore::Arm(a), CpuCore::Arm(b)) = (&fast.core0, &slow.core0) else {
+            unreachable!()
+        };
+        assert_eq!(a.reg.r, b.reg.r);
+        let hits = fast
+            .periph
+            .qmi
+            .as_mut()
+            .unwrap()
+            .read_xip_ctrl_mapped(&mut fast.bus, 12);
+        let acc = fast
+            .periph
+            .qmi
+            .as_mut()
+            .unwrap()
+            .read_xip_ctrl_mapped(&mut fast.bus, 16);
+        assert_eq!(hits + 1, acc);
+        if end.0 <= 384 {
+            assert_eq!(acc, 1);
+        }
+    }
 }

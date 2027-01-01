@@ -236,10 +236,14 @@ impl Qmi {
     }
 
     fn allowed(&self, address: u32) -> bool {
+        self.allowed_for(address, self.nonsecure)
+    }
+
+    fn allowed_for(&self, address: u32, nonsecure: bool) -> bool {
         match address >> 26 {
-            5 => self.xip_ctrl & (16 << u32::from(self.nonsecure)) == 0,
-            6 => !self.nonsecure || self.xip_ctrl & 256 != 0,
-            7 => self.xip_ctrl & (64 << u32::from(self.nonsecure)) == 0,
+            5 => self.xip_ctrl & (16 << u32::from(nonsecure)) == 0,
+            6 => !nonsecure || self.xip_ctrl & 256 != 0,
+            7 => self.xip_ctrl & (64 << u32::from(nonsecure)) == 0,
             _ => true,
         }
     }
@@ -270,21 +274,83 @@ impl Qmi {
         if self.write_is_read(address) {
             return self.read_alias::<N>(bus, address).is_some();
         }
-        let hit = self.cache.exact && self.read_cache_ram::<N>(address).is_some();
-        if !self.write_cache_ram(address, bytes) {
+        let hit = self.read_cache_ram::<N>(address).is_some();
+        if hit {
+            if !self.write_cache_ram(address, bytes) {
+                return false;
+            }
+        } else if matches!(address >> 24, 0x10 | 0x14 | 0x1c) {
+            if self.xip_blocked() {
+                return false;
+            }
+            if address >> 24 == 0x10 && self.cache_enabled() {
+                let Some(mut line) = self.downstream::<8>(bus, address & !7) else {
+                    return false;
+                };
+                let start = (address & 7) as usize;
+                line[start..start + N].copy_from_slice(&bytes);
+                let offset = address & 0xffffff;
+                let victim = self.cache.fill(offset, line, self.way(), self.cache.exact);
+                self.propagate(bus, victim);
+                if !self.cache.store(offset, line, self.way())
+                    && !self.flash_write(bus, address, &bytes)
+                {
+                    return false;
+                }
+            } else if !self.flash_write(bus, address, &bytes) {
+                return false;
+            }
+        } else if !self.psram_write(address, &bytes, Some(bus)) {
             return false;
         }
         self.cache.record(hit);
         true
     }
 
+    fn propagate(&mut self, bus: &mut SimpleBus, old: Option<mimop_rp_common::xip::Writeback>) {
+        if let Some((a, line)) = old
+            && a < 0x1000000
+        {
+            if !self.flash_write(bus, a | 0x10000000, &line) {
+                eprintln!("QMI writeback rejected at {a:#x}");
+            }
+        } else {
+            self.writeback(old);
+        }
+    }
+
+    fn flash_write(&mut self, bus: &mut SimpleBus, a: u32, data: &[u8]) -> bool {
+        let addr = if a >> 24 == 0x1c {
+            a & 0xffffff
+        } else if let Some(v) = self.translate_address(a) {
+            v
+        } else {
+            return false;
+        };
+        self.charge(a, data.len(), true);
+        let storage = bus.flash_array_mut().as_mut_slice();
+        self.flash
+            .set_time(self.request.0, crate::timer::SYS_CLK_HZ / 1_000_000);
+        let Some(lanes) = self.flash_header(addr, 0x18 / 4, storage) else {
+            return false;
+        };
+        for &byte in data {
+            self.flash
+                .shift(byte.into(), 8, lanes, LineLevels::default(), storage);
+        }
+        self.flash.set_selected(false, storage);
+        self.refresh_read_path();
+        self.sync_xip(bus);
+        true
+    }
+
     pub fn write_cache_ram<const N: usize>(&mut self, address: u32, bytes: [u8; N]) -> bool {
         if address >> 26 != 4 || !self.cache_enabled() {
-            return self.psram_write(address, &bytes);
+            return self.psram_write(address, &bytes, None);
         }
         let a = address & 0x3ffffff;
         let Some(mut line) = self.cache.lookup(a, self.way()) else {
-            return self.psram_write(address, &bytes);
+            return self.psram_write(address, &bytes, None);
         };
         if address >> 24 < 0x12 && self.xip_ctrl & (1024 << ((address >> 24) & 1)) == 0 {
             return true;
@@ -312,7 +378,7 @@ impl Qmi {
             }
         }
         let old = self.cache.maintain(address & 0x3ffffff, self.way());
-        self.writeback(old);
+        self.propagate(bus, old);
         let retag = self.e11 && old.is_some() && address & 7 == 1;
         if retag {
             self.cache.retag_after_clean(address)
@@ -351,6 +417,7 @@ impl Qmi {
         let flash = bus.memory(SimpleBus::PARKED);
         if self.cache.exact
             || self.restricted
+            || self.xip_ctrl & 1024 != 0
             || self.read_path != ReadPath::Plain
             || !flash.contains(pc)
             || pc & 1 != 0
@@ -405,12 +472,37 @@ impl Qmi {
         out
     }
 
-    pub(crate) fn alias_readable(&self, bus: &SimpleBus, address: u32, width: u32) -> bool {
-        if !self.allowed(address) {
+    pub(crate) fn probe_xip(
+        &self,
+        bus: &SimpleBus,
+        address: u32,
+        width: u32,
+        write: bool,
+        ns: bool,
+    ) -> bool {
+        if !self.allowed_for(address, ns) {
             return false;
         }
-        if self.read_cache_ram::<1>(address).is_some() {
+        if address >> 26 == 6 {
+            return write;
+        }
+        if !address.is_multiple_of(width) {
+            return false;
+        }
+        if address >> 26 == 4
+            && self.xip_ctrl & (1 << u32::from(ns)) != 0
+            && self
+                .cache
+                .lookup(
+                    address & 0x3ffffff,
+                    (self.xip_ctrl & 512 != 0).then_some(ns),
+                )
+                .is_some()
+        {
             return true;
+        }
+        if write && !self.write_is_read(address) && address >> 24 & 1 != 0 && self.psram.is_none() {
+            return false;
         }
         if self.xip_blocked() {
             return false;
@@ -420,10 +512,12 @@ impl Qmi {
             0x11 | 0x15 => self.translate_address(address).is_some(),
             0x1d => true,
             0x10 | 0x14 | 0x1c => {
-                (offset + width) as usize <= self.flash_size(bus)
-                    && (address >> 24 == 0x1c
-                        || self.read_path() == ReadPath::Plain
-                        || self.translate_address(offset).is_some())
+                let physical = if address >> 24 == 0x1c {
+                    Some(offset)
+                } else {
+                    self.translate_address(offset)
+                };
+                physical.is_some_and(|a| (a + width) as usize <= self.flash_size(bus))
             }
             _ => false,
         }
@@ -457,6 +551,7 @@ impl Qmi {
         if let Some(bytes) = self.read_cache_ram(address) {
             self.cache.record(true);
             if address >> 24 == 0x10
+                && self.xip_ctrl & 1024 == 0
                 && !self.cache.pinned(address & 0xffffff, self.way())
                 && let Some(i) = self.translate_address(address)
                 && let Some(old) = self.cache.lookup(address & 0xffffff, self.way())
@@ -475,7 +570,7 @@ impl Qmi {
             let line = self.downstream::<8>(bus, address & !7)?;
             self.cache.record(false);
             let victim = self.cache.fill(address & 0x3ffffff, line, self.way(), true);
-            self.writeback(victim);
+            self.propagate(bus, victim);
             let start = (address & 7) as usize;
             return line.get(start..start + N)?.try_into().ok();
         }
@@ -512,7 +607,12 @@ impl Qmi {
             }
             return Some([0xff; N]);
         }
-        if offset.checked_add(N)? > self.flash_size(bus) {
+        let physical = if translated {
+            self.translate_address(address)?
+        } else {
+            offset as u32
+        };
+        if physical as usize + N > self.flash_size(bus) {
             return None;
         }
         if !self.cache.exact
@@ -533,11 +633,6 @@ impl Qmi {
         if self.read_path() == ReadPath::Plain {
             return self.plain_bytes(bus)[offset..offset + N].try_into().ok();
         }
-        let physical = if translated {
-            self.translate_address(offset as u32)?
-        } else {
-            offset as u32
-        };
         Some(self.read_mapped::<N>(bus, physical))
     }
 
@@ -586,7 +681,8 @@ impl Qmi {
         }
     }
     fn sync_xip(&mut self, bus: &mut SimpleBus) {
-        let enabled = !self.restricted
+        let enabled = self.xip_ctrl & 1024 == 0
+            && !self.restricted
             && !self.cache.exact
             && self.read_path() == ReadPath::Plain
             && !((self.flash_override
@@ -956,19 +1052,16 @@ impl Qmi {
         self.generation = self.generation.wrapping_add(1);
     }
 
-    pub fn xip_read<const N: usize>(&mut self, address: u32, storage: &mut [u8]) -> [u8; N] {
-        if self.xip_blocked() {
-            return [0xff; N];
-        }
-        let fmt = self.registers[0x10 / 4];
-        if fmt & 0x1000_0000 != 0
+    fn flash_header(&mut self, address: u32, index: usize, storage: &mut [u8]) -> Option<u8> {
+        let fmt = self.registers[index];
+        if fmt & 0x1000_4000 != 0
             || [0, 2, 4, 6, 8]
                 .into_iter()
                 .any(|shift| fmt >> shift & 3 == 3)
         {
-            return [0xff; N];
+            return None;
         }
-        let cmd = self.registers[0x14 / 4];
+        let cmd = self.registers[index + 1];
         let width = |field| match field {
             0 => 1,
             1 => 2,
@@ -997,11 +1090,20 @@ impl Qmi {
             self.flash
                 .shift(0, dummy_bits, width((fmt >> 6) & 3), lines, storage);
         }
+        Some(width((fmt >> 8) & 3))
+    }
+    pub fn xip_read<const N: usize>(&mut self, address: u32, storage: &mut [u8]) -> [u8; N] {
+        if self.xip_blocked() {
+            return [0xff; N];
+        }
+        let Some(lanes) = self.flash_header(address, 0x10 / 4, storage) else {
+            return [0xff; N];
+        };
         let mut out = [0; N];
         for byte in &mut out {
             *byte = self
                 .flash
-                .shift(0, 8, width((fmt >> 8) & 3), lines, storage) as u8;
+                .shift(0, 8, lanes, LineLevels::default(), storage) as u8;
         }
         self.flash.set_selected(false, storage);
         self.refresh_read_path();
@@ -1449,4 +1551,36 @@ fn direct_busy_restore() {
     q.advance_direct(&mut b, 24);
     assert_eq!(q.read(0) & 2, 0);
     assert!(q.direct_rx_available());
+}
+
+/// RP2350 §§4.4.1, 12.14. WRITABLE_M0 permits dirty allocation and WCMD writeback.
+#[test]
+fn writable_flash_clean() {
+    let mut q = Qmi::default();
+    let mut b = SimpleBus::with_map(&crate::system::RP2350_MEMORY_MAP);
+    b.xip_mut().load(0x10000000, &[0xff; 8]);
+    q.write_xip_ctrl_mapped(&mut b, 0, 0x483);
+    assert!(q.write_alias(&mut b, 0x10000003, [0x55]));
+    assert_eq!(q.read_alias::<1>(&mut b, 0x10000003), Some([0x55]));
+    assert_eq!(q.read_alias::<1>(&mut b, 0x14000003), Some([0xff]));
+    for (off, v) in [(0, 5), (4, 6), (0, 0)] {
+        q.write_mapped(&mut b, off, v, LineLevels::default());
+    }
+    q.maintain(&mut b, 0x18000003);
+    assert_eq!(
+        &q.plain_bytes(&b)[..8],
+        &[255, 255, 255, 85, 255, 255, 255, 255]
+    );
+}
+
+/// RP2350 Table 1416. A translated virtual address need not fit the device's physical span.
+#[test]
+fn translated_high_window() {
+    let mut q = Qmi::default();
+    let mut b = SimpleBus::with_map(&crate::system::RP2350_MEMORY_MAP);
+    b.xip_mut().load(0x10000000, &[42; 8]);
+    q.write_mapped(&mut b, 0x40, 0x0000_0000, LineLevels::default());
+    assert!(q.probe_xip(&b, 0x10c00000, 4, false, false));
+    assert_eq!(q.read_alias::<1>(&mut b, 0x10c00000), Some([42]));
+    assert_eq!(q.read_alias::<1>(&mut b, 0x10c01000), None);
 }

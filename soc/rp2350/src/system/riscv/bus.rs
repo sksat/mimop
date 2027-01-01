@@ -65,8 +65,17 @@ pub(in crate::system) fn permission_register(address: u32) -> Option<u32> {
 }
 
 impl HartBus<'_> {
-    fn check(&self, address: u32, privilege: Priv, write: bool) -> Result<(), BusError> {
+    /// Returns whether the accepted access needs the Non-secure XIP view.
+    fn check(&self, address: u32, privilege: Priv, write: bool) -> Result<bool, BusError> {
         let denied = BusError::AccessViolation { address };
+        if address >> 28 == 1 {
+            let user = privilege == Priv::User;
+            let required = (1 << (4 + self.inner.local.core_id)) | if user { 3 } else { 8 };
+            if self.inner.periph.sysctrl.rom.accessctrl.read(0x18) & required != required {
+                return Err(denied);
+            }
+            return Ok(user);
+        }
         let reason = match address & !3 {
             0x10 | 0x7df8 | 0x7d20 | 0x7d24 if !write => None,
             0..=0x7fff => Some("ROM boot and ROM functions"),
@@ -106,7 +115,7 @@ impl HartBus<'_> {
                 return Err(denied);
             }
         }
-        Ok(())
+        Ok(false)
     }
 }
 
@@ -118,19 +127,34 @@ impl BusAccessor<()> for HartBus<'_> {
         width: AccessWidth,
         kind: BusAccessKind,
     ) -> Result<(), BusError> {
-        self.check(address, self.data, kind == BusAccessKind::Write)?;
+        if self.check(address, self.data, kind == BusAccessKind::Write)?
+            && let Some(q) = &self.inner.periph.qmi
+        {
+            return SystemBus::<CoreBusBinding>::probe_xip(
+                q,
+                self.inner.bus,
+                address,
+                width,
+                kind,
+                true,
+            );
+        }
         self.inner.probe(ctx, address, width, kind)
     }
     fn fetch16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
         if bootrom::hazard3::entry(address) && self.fetch == Priv::Machine {
             return Ok(0x8082);
         }
-        self.check(address, self.fetch, false)?;
-        if address >> 28 == 1 && self.fetch == Priv::User {
+        if self.check(address, self.fetch, false)? {
             return self
                 .inner
                 .nonsecure_xip::<2>(address, self.inner.local.core_id, None)
                 .map(|v| v as u16);
+        }
+        if let Some(value) = self.inner.bus.read16_memory(address)
+            && address >= 0x1000_0000
+        {
+            return Ok(value);
         }
         if !self.inner.bus.xip().contains(address)
             && !self.inner.bus.sram().contains(address)
@@ -139,86 +163,80 @@ impl BusAccessor<()> for HartBus<'_> {
                 .periph
                 .qmi
                 .as_ref()
-                .is_some_and(|q| q.alias_readable(self.inner.bus, address, 2))
+                .is_some_and(|q| q.probe_xip(self.inner.bus, address, 2, false, false))
         {
             return Err(BusError::AccessViolation { address });
         }
         self.inner.fetch16(ctx, address)
     }
     fn read8(&mut self, ctx: &(), address: u32) -> Result<u8, BusError> {
-        self.check(address, self.data, false)?;
-        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
-            return Ok(0);
-        }
-        if address >> 28 == 1 && self.data == Priv::User {
+        if self.check(address, self.data, false)? {
             return self
                 .inner
                 .nonsecure_xip::<1>(address, self.inner.local.core_id, None)
                 .map(|v| v as u8);
         }
+        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+            return Ok(0);
+        }
         self.inner.read8(ctx, address)
     }
     fn write8(&mut self, ctx: &(), address: u32, value: u8) -> Result<(), BusError> {
-        self.check(address, self.data, true)?;
-        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
-            return Ok(());
-        }
-        if address >> 28 == 1 && self.data == Priv::User {
+        if self.check(address, self.data, true)? {
             return self
                 .inner
                 .nonsecure_xip::<1>(address, self.inner.local.core_id, Some(u32::from(value)))
                 .map(|_| ());
         }
+        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+            return Ok(());
+        }
         self.inner.write8(ctx, address, value)
     }
     fn read16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
-        self.check(address, self.data, false)?;
-        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
-            return Ok(0);
-        }
-        if address >> 28 == 1 && self.data == Priv::User {
+        if self.check(address, self.data, false)? {
             return self
                 .inner
                 .nonsecure_xip::<2>(address, self.inner.local.core_id, None)
                 .map(|v| v as u16);
         }
+        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+            return Ok(0);
+        }
         self.inner.read16(ctx, address)
     }
     fn write16(&mut self, ctx: &(), address: u32, value: u16) -> Result<(), BusError> {
-        self.check(address, self.data, true)?;
-        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
-            return Ok(());
-        }
-        if address >> 28 == 1 && self.data == Priv::User {
+        if self.check(address, self.data, true)? {
             return self
                 .inner
                 .nonsecure_xip::<2>(address, self.inner.local.core_id, Some(u32::from(value)))
                 .map(|_| ());
         }
+        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+            return Ok(());
+        }
         self.inner.write16(ctx, address, value)
     }
     fn read32(&mut self, ctx: &(), address: u32) -> Result<u32, BusError> {
-        self.check(address, self.data, false)?;
-        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
-            return Ok(0);
-        }
-        if address >> 28 == 1 && self.data == Priv::User {
+        if self.check(address, self.data, false)? {
             return self
                 .inner
                 .nonsecure_xip::<4>(address, self.inner.local.core_id, None);
         }
+        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+            return Ok(0);
+        }
         self.inner.read32(ctx, address)
     }
     fn write32(&mut self, ctx: &(), address: u32, value: u32) -> Result<(), BusError> {
-        self.check(address, self.data, true)?;
-        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
-            return Ok(());
-        }
-        if address >> 28 == 1 && self.data == Priv::User {
+        if self.check(address, self.data, true)? {
             return self
                 .inner
                 .nonsecure_xip::<4>(address, self.inner.local.core_id, Some(value))
                 .map(|_| ());
+        }
+        if self.data == Priv::User && self.inner.periph.ns_pad_hidden(address) {
+            return Ok(());
         }
         self.inner.write32(ctx, address, value)
     }

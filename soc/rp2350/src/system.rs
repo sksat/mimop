@@ -3962,9 +3962,6 @@ impl Rp2350System {
         // mid-step `step_core` halt still ticks this counter once — the
         // bump happens before either core executes.
         self.profile.inc_total_steps();
-        if self.bus.xip().size() == 0 {
-            return self.step_parked();
-        }
         if !self.step_core::<0>() {
             return false;
         }
@@ -3976,21 +3973,15 @@ impl Rp2350System {
     }
 
     #[cold]
-    fn step_parked(&mut self) -> bool {
-        let now = self.current_tick.0;
-        if let Some(q) = &mut self.periph.qmi {
-            q.advance_direct(&mut self.bus, now);
-        }
-        if !self.periph.qmi.as_ref().is_some_and(|q| q.stalled(0, now)) && !self.step_core::<0>() {
+    #[inline(never)]
+    fn skip_xip_wait(&mut self, core: usize) -> bool {
+        let Some(q) = &mut self.periph.qmi else {
             return false;
+        };
+        if core == 0 {
+            q.advance_direct(&mut self.bus, self.current_tick.0);
         }
-        if self.core1_running
-            && !self.periph.qmi.as_ref().is_some_and(|q| q.stalled(1, now))
-            && !self.step_core::<1>()
-        {
-            return false;
-        }
-        self.finish_tick()
+        q.stalled(core, self.current_tick.0)
     }
 
     #[inline(always)]
@@ -4386,6 +4377,9 @@ impl Rp2350System {
     fn step_core<const CORE: u32>(&mut self) -> bool {
         let core_id = CORE;
         self.batch_break = false;
+        if self.bus.xip().size() == 0 && self.skip_xip_wait(CORE as usize) {
+            return true;
+        }
         // WFE / WFI sleep: skip execution until a wakeup event. The cycle
         // is still consumed by the system tick — sleeping cores are dormant
         // w.r.t. their own bus traffic but the tick advances.
@@ -7822,11 +7816,6 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
-        if matches!(address & 0xffff8000, 0x400c8000 | 0x400d0000 | 0x50500000)
-            && self.xip_permission(ctx, address).is_err()
-        {
-            return None;
-        }
         let local = self.local.core_mut(ctx);
         if let Some(index) = Self::direct_pio_index(address) {
             if self.periph.sysctrl.clocks.off & (gate::PIO0 << index) != 0 {
@@ -7951,6 +7940,7 @@ impl<'a, L> SystemBus<'a, L> {
             }
             MmioRegion::HstxCtrl { offset, .. } => Some(self.periph.hstx.read_ctrl(offset)),
             MmioRegion::HstxFifo { offset, .. } => Some(self.periph.hstx.read_fifo(offset)),
+            MmioRegion::XipAux { .. } if self.xip_permission(ctx, address).is_err() => None,
             MmioRegion::XipAux { offset: 0 } => self
                 .periph
                 .qmi
@@ -7959,6 +7949,11 @@ impl<'a, L> SystemBus<'a, L> {
             MmioRegion::XipAux { offset: 8 } => self.periph.qmi.as_mut().map(|qmi| qmi.read(8)),
             MmioRegion::XipAux { .. } => None,
             MmioRegion::Other { addr, .. } => {
+                if matches!(addr & 0xffff8000, 0x400c8000 | 0x400d0000)
+                    && self.xip_permission(ctx, address).is_err()
+                {
+                    return None;
+                }
                 if let Some(qmi) = &mut self.periph.qmi {
                     if (crate::qmi::BASE..crate::qmi::BASE + 0x1000).contains(&addr) {
                         qmi.advance_direct(self.bus, self.tick.0);
@@ -8002,11 +7997,6 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
-        if matches!(address & 0xffff8000, 0x400c8000 | 0x400d0000 | 0x50500000)
-            && self.xip_permission(ctx, address).is_err()
-        {
-            return false;
-        }
         let local = self.local.core_mut(ctx);
         let region = decode_mmio(address);
         let mmio_before = self.effects.mmio_accessed;
@@ -8187,6 +8177,7 @@ impl<'a, L> SystemBus<'a, L> {
                 self.periph.hstx.write_fifo(offset, value, write_kind);
                 true
             }
+            MmioRegion::XipAux { .. } if self.xip_permission(ctx, address).is_err() => false,
             MmioRegion::XipAux { offset: 4 } => {
                 if let Some(qmi) = &mut self.periph.qmi {
                     qmi.flash
@@ -8205,6 +8196,11 @@ impl<'a, L> SystemBus<'a, L> {
             }
             MmioRegion::XipAux { .. } => false,
             MmioRegion::Other { addr, write_kind } => {
+                if matches!(addr & 0xffff8000, 0x400c8000 | 0x400d0000)
+                    && self.xip_permission(ctx, address).is_err()
+                {
+                    return false;
+                }
                 if let Some(qmi) = &mut self.periph.qmi {
                     if (crate::qmi::BASE..crate::qmi::BASE + 0x1000).contains(&addr) {
                         qmi.advance_direct(self.bus, self.tick.0);
@@ -8455,6 +8451,23 @@ impl<Ctx, L> WindowFetch<Ctx> for SystemBus<'_, L> {
 }
 
 impl<'a, L> SystemBus<'a, L> {
+    fn probe_xip(
+        q: &crate::qmi::Qmi,
+        bus: &SimpleBus,
+        address: u32,
+        width: AccessWidth,
+        kind: BusAccessKind,
+        ns: bool,
+    ) -> Result<(), BusError> {
+        let len = mimop::bus::width_bytes(width);
+        if !address.is_multiple_of(len) {
+            return Err(BusError::Alignment { address, width });
+        }
+        q.probe_xip(bus, address, len, kind == BusAccessKind::Write, ns)
+            .then_some(())
+            .ok_or(BusError::AccessViolation { address })
+    }
+
     fn xip_permission<Ctx>(&self, ctx: &Ctx, address: u32) -> Result<bool, BusError>
     where
         L: CoreBusStorage<'a, Ctx>,
@@ -8475,6 +8488,8 @@ impl<'a, L> SystemBus<'a, L> {
         Ok(ns)
     }
 
+    #[cold]
+    #[inline(never)]
     fn nonsecure_xip<const N: usize>(
         &mut self,
         address: u32,
@@ -8984,31 +8999,15 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         if matches!(address & 0xffff8000, 0x400c8000 | 0x400d0000 | 0x50500000)
             || address >> 28 == 1
         {
-            self.xip_permission(ctx, address)?;
+            let ns = self.xip_permission(ctx, address)?;
+            if address >> 28 == 1
+                && let Some(q) = &self.periph.qmi
+            {
+                return Self::probe_xip(q, self.bus, address, width, kind, ns);
+            }
         }
         if kind == BusAccessKind::Read && !address.is_multiple_of(mimop::bus::width_bytes(width)) {
             return Err(BusError::Alignment { address, width });
-        }
-        if kind == BusAccessKind::Read
-            && let Some(qmi) = self.periph.qmi.as_ref()
-            && qmi.alias_readable(self.bus, address, mimop::bus::width_bytes(width))
-        {
-            return Ok(());
-        }
-        if kind == BusAccessKind::Write
-            && let Some(qmi) = self.periph.qmi.as_ref()
-            && ((0x1800_0000..0x1c00_0000).contains(&address)
-                || (address.is_multiple_of(mimop::bus::width_bytes(width))
-                    && (qmi.psram_mapped(address)
-                        || qmi.read_cache_ram::<1>(address).is_some()
-                        || (qmi.write_is_read(address)
-                            && qmi.alias_readable(
-                                self.bus,
-                                address,
-                                mimop::bus::width_bytes(width),
-                            )))))
-        {
-            return Ok(());
         }
         match BusAccessor::<Ctx>::probe(&*self.bus, ctx, address, width, kind) {
             Ok(()) => return Ok(()),
