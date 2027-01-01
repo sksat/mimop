@@ -338,6 +338,9 @@ impl<I: TimInstance> Tim<I> {
         self.repetition = self.get(reg::RCR);
         if let Some(b) = self.bridge.as_mut() {
             b.triggered = false;
+            if !b.aux[0] {
+                b.cleared = 0;
+            }
         }
         if self.id.capabilities().advanced && self.get(reg::BDTR) & (1 << 14) != 0 && !self.broken()
         {
@@ -433,6 +436,9 @@ impl<I: TimInstance> Tim<I> {
                     self.set(reg::SR, self.get(reg::SR) | 1);
                     if let Some(b) = self.bridge.as_mut() {
                         b.triggered = false;
+                        if !b.aux[0] {
+                            b.cleared = 0;
+                        }
                     }
                     if self.get(reg::BDTR) & 0x4000 != 0 && !self.broken() {
                         self.set(reg::BDTR, self.get(reg::BDTR) | 0x8000);
@@ -822,11 +828,14 @@ impl<I: TimInstance> Tim<I> {
             if self.input_mask & (1 << i) == 0 && matches!(self.channel_mode(i), 10 | 11) {
                 return Some("unsupported: TIM reserved OCxM");
             }
-            if self.get(reg::CCER) & (1 << (i * 4)) != 0
-                && ccmr & (1 << ((i % 2) * 8 + 7)) != 0
-                && ccmr >> ((i % 2) * 8) & 3 == 0
-            {
+            if self.mask(reg::SMCR) & 0x8000 == 0 && ccmr >> ((i % 2) * 8) & 0x83 == 128 {
                 return Some("unsupported: TIM output compare clear");
+            }
+        }
+        if matches!(offset, reg::CCMR1 | reg::CCMR2 | reg::SMCR) {
+            let clear = self.etr_clear_mask();
+            if let Some(b) = &mut self.bridge {
+                b.cleared = if b.aux[0] { clear } else { b.cleared & clear };
             }
         }
         self.capture_unsupported()

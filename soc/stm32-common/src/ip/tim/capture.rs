@@ -244,7 +244,8 @@ impl<I: TimInstance> Tim<I> {
     pub fn uses_aux(&self, pin: usize) -> bool {
         match pin {
             0 => {
-                self.get(reg::SMCR) & 0x4000 != 0
+                self.etr_clear_mask() != 0
+                    || self.get(reg::SMCR) & 0x4000 != 0
                     || self.sms() >= 4 && self.get(reg::SMCR) & 0x70 == 0x70
             }
             1 => self.get(reg::BDTR) & 0x1000 != 0,
@@ -279,6 +280,16 @@ impl<I: TimInstance> Tim<I> {
     }
     fn accept_aux(&mut self, pin: usize, active: bool) {
         let sm = self.get(reg::SMCR);
+        let clear = if pin == 0 && active {
+            self.etr_clear_mask()
+        } else {
+            0
+        };
+        let before = if clear != 0 {
+            Some(std::array::from_fn(|i| self.reference(i)))
+        } else {
+            None
+        };
         let b = self.bridge.get_or_insert_with(Default::default);
         b.aux[pin] = active;
         if pin != 0 {
@@ -295,6 +306,10 @@ impl<I: TimInstance> Tim<I> {
             b.etr_phase = (b.etr_phase + 1) & ((1 << (sm >> 12 & 3)) - 1);
             if b.etr_phase != 0 {
                 return;
+            }
+            b.cleared |= clear;
+            if let Some(before) = before {
+                self.bridge_edges(before, false);
             }
             if sm & 0x4000 != 0
                 && (self.sms() != 5

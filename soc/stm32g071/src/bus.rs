@@ -2033,7 +2033,7 @@ impl Stm32g071Bus {
                         {
                             self.invalidate_event_cache();
                         }
-                        if matches!(off, 8 | 68) {
+                        if matches!(off, 8 | 24 | 28 | 68) {
                             self.timer_aux();
                         }
                         if let Some((s, levels)) = before {

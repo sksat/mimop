@@ -268,7 +268,7 @@ impl<const N: usize> TimDmaRequests<N> {
         if let Some(levels) = before {
             self.publish(i, t.write_edges(levels, offset, value & lanes));
         }
-        if matches!(offset, SMCR | BDTR) {
+        if matches!(offset, SMCR | BDTR | CCMR1 | CCMR2) {
             self.cache_inputs(i, t);
         }
         if matches!(offset, SMCR | CCMR1 | CCMR2 | CCER)

@@ -488,3 +488,28 @@ fn cyclic_reset_returns_to_the_origin_and_drains() {
         }
     }
 }
+// RM0383 §13.3.11. ETRF clears PWM until update even after ETR falls.
+#[test]
+fn etrf_latches_clear_through_the_rest_of_the_cycle() {
+    let mut t = Tim::new(TimId::Two);
+    t.set_clock(true, 1, Tick(0));
+    for (r, v) in [
+        (tim::ARR, 9),
+        (tim::CCR1, 8),
+        (tim::CCMR1, 0xe0),
+        (tim::CCER, 1),
+        (tim::CR1, 1),
+    ] {
+        assert_eq!(t.write(r, v, !0, Tick(0)), None);
+    }
+    assert_eq!(t.output(0), Some(true));
+    t.sample_aux(0, true, Tick(2));
+    t.sample_aux(0, false, Tick(3));
+    assert_eq!(t.output(0), Some(false));
+    assert_eq!(
+        t.output_deadline(&[true, false, false, false]),
+        Some(Tick(10))
+    );
+    t.sync(Tick(10));
+    assert_eq!(t.output(0), Some(true));
+}

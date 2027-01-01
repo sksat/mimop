@@ -11,6 +11,7 @@ pub(super) struct Bridge {
     pub(super) xor_pads: [bool; 3],
     pub(super) gate: bool,
     pub(super) triggered: bool,
+    pub(super) cleared: u8,
     pub(super) aux: [bool; 3],
     pub(super) etr_phase: u8,
 }
@@ -97,8 +98,31 @@ impl<I: TimInstance> Tim<I> {
     fn output_mode(&self, channel: usize) -> bool {
         self.get(if channel < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((channel % 2) * 8) & 3 == 0
     }
+    pub(super) fn etr_clear_mask(&self) -> u8 {
+        if self.mask(reg::SMCR) & 0x8000 == 0
+            || self.mask(reg::SMCR) & 8 != 0 && self.get(reg::SMCR) & 8 == 0
+        {
+            return 0;
+        }
+        let bits = self.get(reg::CCMR1) | (self.get(reg::CCMR2) << 16);
+        (0..4).fold(0, |mask, ch| {
+            if self.compare_mask & (1 << ch) != 0 && bits & (128 << (ch * 8)) != 0 {
+                mask | (1 << ch)
+            } else {
+                mask
+            }
+        })
+    }
     pub(super) fn reference(&self, channel: usize) -> bool {
         let mode = self.channel_mode(channel);
+        if !matches!(mode, 4 | 5)
+            && self
+                .bridge
+                .as_ref()
+                .is_some_and(|b| b.cleared & (1 << channel) != 0)
+        {
+            return false;
+        }
         let own = self.raw_reference(channel, mode);
         match mode {
             12 => own || self.raw_reference(channel ^ 1, self.channel_mode(channel ^ 1)),
@@ -205,7 +229,8 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Next transition of a routed channel. No work is done for unrouted timers.
     pub fn output_deadline(&self, routed: &[bool; 4]) -> Option<Tick> {
-        if self.get(reg::CR1) & 0x70 == 0
+        if self.bridge.as_ref().is_none_or(|b| b.cleared == 0)
+            && self.get(reg::CR1) & 0x70 == 0
             && self.get(reg::BDTR) == 0
             && self.counting()
             && self.get(reg::CNT) <= self.active_arr
@@ -276,6 +301,14 @@ impl<I: TimInstance> Tim<I> {
         };
         if !self.counting() {
             return None;
+        }
+        if self
+            .bridge
+            .as_ref()
+            .is_some_and(|b| b.cleared != 0 && !b.aux[0])
+            && self.get(reg::CR1) & 2 == 0
+        {
+            return self.event_deadline(1);
         }
         let before: [Option<bool>; 4] = std::array::from_fn(|i| level(self, i));
         if !(0..self.id.capabilities().channels as usize).any(|i| routed[i] && before[i].is_some())

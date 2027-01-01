@@ -2629,7 +2629,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 {
                     self.invalidate_all_tim_deadlines();
                 }
-                if matches!(offset & !3, 8 | 68) {
+                if matches!(offset & !3, 8 | 24 | 28 | 68) {
                     self.timer_aux();
                 }
                 if self.timer_channel_masks[index] != 0 {
