@@ -272,6 +272,16 @@ GP0–GP29. The I2C master checks that both pins select I2C and read high, and a
 target can return extra peripheral clock cycles from `I2cTarget::stretch_cycles`
 before each data byte. The default is zero.
 
+### Flash controller and XIP
+
+| Function | RP2040 (§2.6.3, §4.10) | RP2350 (§4.4, §12.14) |
+| --- | --- | --- |
+| Serial controller | 🟡 SSI FIFO and timed transfers, limited enhanced frame formats | 🟡 QMI direct CS0 and common SDR formats, no DTR or CS1 device |
+| Mapped reads | 🟡 Four aliases share live storage, no lookup or allocation distinction | 🟡 Cached and bypass aliases, incomplete ATRANS bounds and permissions |
+| XIP_CTRL and maintenance | ❌ Immediate flush, no tag invalidation or hit accounting | ❌ Maintenance changes a generation only, no dirty lines or hit accounting |
+| Cache as SRAM | ❌ No disabled-cache RAM | 🟡 Fixed 16 KiB region without physical pin selection |
+| NOR programming | 🟡 Immediate program and erase | 🟡 Immediate program and erase |
+
 ### DMA and PIO
 
 | | RP2040 | RP2350 |
