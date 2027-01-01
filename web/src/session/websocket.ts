@@ -51,6 +51,8 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
     uploads.delete(id);
     const epoch = generation;
     switch (command?.type) {
+      case "scenario_run":
+      case "scenario_stop": return emit({type:"scenario_error",epoch,message});
       case "save_state": return emit({ type:"state_error", requestId:command.requestId, epoch, message });
       case "restore_state": return emit({ type:"state_error", epoch, message });
       case "prepare_project":
@@ -239,6 +241,9 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
         emit({ ...v, type: "host_drives" });
         emit(v);
       }
+      if (v.scenario?.type === "scenario_started") {
+        emit({ type:"scenario_started",epoch });
+      } else if (["scenario_done","scenario_error","scenario_stopped"].includes(v.scenario?.type)) emit({...v.scenario,epoch});
       if (v.usbRecording) {
         for (const entry of usbInputs(v.usbRecording)) emit({ type:"input_applied", epoch, entry });
       }
@@ -258,7 +263,7 @@ export function connect(token: string, open = () => new WebSocket(`ws://${locati
     takeControl() { if (status.connection.state === "open") socket?.send(JSON.stringify({ type: "take_control", epoch:generation, id:++serial })); },
     send(command) {
       if (!socket || status.role !== "control" || status.connection.state !== "open") return;
-      if (command.type.includes("debug_snapshot") || command.type.startsWith("scenario_")) return;
+      if (command.type.includes("debug_snapshot") || (command.type.startsWith("scenario_") && !status.capabilities.scenarios)) return;
       if (command.type === "usb_serial") {
         for (let i = 0; i < command.data.length; i += 4000) usbQueue.push(command.data.slice(i, i + 4000));
         return sendUsb();

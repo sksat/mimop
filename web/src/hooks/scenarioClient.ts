@@ -30,7 +30,7 @@ export function scenarioClientReducer(state: ScenarioClientState, action: Scenar
       const event = action.event;
       switch (event.type) {
         case "scenario_started":
-          return state.status === "loading-module" && event.epoch >= action.epoch ? { ...state, status: "running" } : state;
+          return (state.status === "loading-module" || state.status === "idle") && event.epoch >= action.epoch ? { ...state, status: "running" } : state;
         case "scenario_progress": return state;
         case "scenario_done": return event.epoch >= action.epoch ? { ...state, result: event, status: "done" } : state;
         case "scenario_stopped": return event.epoch >= action.epoch ? { ...state, status: "stopped" } : state;

@@ -21,7 +21,10 @@ impl BoardTypeInfo {
         board: &B,
     ) -> Self {
         let caps = board.input_capabilities();
-        let gpio_count = board.gpio_output_state().pin_count;
+        let gpio_count = board.gpio_upper_state().map_or_else(
+            || board.gpio_output_state().pin_count,
+            |upper| 64 + upper.pin_count,
+        );
         let pins = mimop::scenario::runner::pin_aliases(name, board);
         Self {
             name: name.into(),
@@ -82,7 +85,9 @@ fn pin_union(pins: &[(String, u8)], gpio_count: u8) -> String {
         .filter(|(_, pin)| *pin < gpio_count)
         .map(|(alias, _)| alias.as_str())
         .collect();
-    let families = ["GP", "gpio", "D", "A", "PA", "PB", "PC", "PD"];
+    let families = [
+        "GP", "gpio", "D", "A", "PA", "PB", "PC", "PD", "PE", "PF", "PG", "PH",
+    ];
     aliases.sort_by_key(|alias| {
         let family = families
             .iter()

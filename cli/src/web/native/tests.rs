@@ -368,3 +368,26 @@ fn stm32_reserved_registers_stop_server_and_browser_at_the_same_tick() {
         assert_eq!(server.emu.current_tick(), browser.current_tick());
     }
 }
+
+#[test]
+fn scenario_runs_in_slices_on_the_connected_board() {
+    let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "uart_dual_echo")
+    else {
+        return;
+    };
+    let mut n = Native::new("pico").unwrap();
+    let _rx = n.join(1);
+    n.emu.load_elf(&elf).unwrap();
+    n.loaded = true;
+    n.firmware = Some(("echo.elf".into(), elf));
+    let request = json!({"epoch":1,"type":"scenario_run","seed":"1","source":"export default async function(s) { s.gpio(2).set(true); }"});
+    n.command(1, &request).unwrap();
+    assert!(n.scenario.is_some());
+    for _ in 0..10 {
+        if n.scenario.is_none() {
+            break;
+        }
+        n.scenario_slice();
+    }
+    assert_eq!(n.outcome["passed"], true, "{}", n.outcome);
+}

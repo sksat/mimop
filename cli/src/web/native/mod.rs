@@ -7,6 +7,7 @@ use axum::extract::ws::Message;
 use mimop::board::MmioPolicy;
 use std::path::{Path, PathBuf};
 
+mod scenario;
 mod snapshot;
 #[cfg(test)]
 mod tests;
@@ -32,8 +33,12 @@ struct Upload {
 struct Client {
     tx: mpsc::Sender<Packet>,
     cursor: Cursor,
+    reported: bool,
 }
 struct Native {
+    scenario: Option<mimop_scenario_ts::ts::TsRun<'static>>,
+    outcome: Value,
+    scenario_cursor: [usize; RTT],
     session: String,
     peers: BTreeMap<u64, Client>,
     owner: Option<u64>,
@@ -72,6 +77,9 @@ impl Native {
     fn new(board: &str) -> Result<Self, String> {
         Ok(Self {
             session: String::new(),
+            scenario: None,
+            outcome: Value::Null,
+            scenario_cursor: [0; RTT],
             peers: BTreeMap::new(),
             owner: None,
             dtr: false,
@@ -106,6 +114,7 @@ impl Native {
             Client {
                 tx,
                 cursor: Cursor::new(self.lost),
+                reported: false,
             },
         );
         self.owner.get_or_insert(id);
@@ -135,6 +144,8 @@ impl Native {
         self.new_generation(loaded);
     }
     fn new_generation(&mut self, loaded: bool) {
+        self.outcome = Value::Null;
+        self.scenario_cursor = [0; RTT];
         self.running = false;
         self.pace = None;
         self.loaded = loaded;
@@ -293,6 +304,17 @@ impl Native {
         }
         if self.owner != Some(id) {
             return Err("observe only".into());
+        }
+        if self.scenario.is_some()
+            && !matches!(
+                kind,
+                "scenario_stop" | "scenario_types" | "scenario_compile"
+            )
+        {
+            return Err("Stop the scenario first.".into());
+        }
+        if kind.starts_with("scenario_") {
+            return self.scenario_command(kind, v);
         }
         if self.running
             && !matches!(
@@ -659,7 +681,9 @@ pub fn serve(args: Args) -> Result<(), String> {
         if dirty || n.last.elapsed() >= Duration::from_millis(33) {
             n.publish()
         }
-        if n.running {
+        if n.scenario.is_some() {
+            n.scenario_slice()
+        } else if n.running {
             n.slice()
         } else if rx.is_empty() {
             std::thread::sleep(Duration::from_millis(2))

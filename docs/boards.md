@@ -270,3 +270,7 @@ The whole file must fit in 512 KiB. Colours use six hexadecimal digits after #.
 | `[[uarts]]` | Numeric `port` and optional terminal `label`. |
 
 Projects and links use the registered ID. Connect to a runner with that ID to open them.
+
+Use `custom-board serve blink.elf --board panel` for editing components, running
+TypeScript scenarios, opening projects and saving or restoring state. The live
+`run --web` session keeps control of the firmware and wiring in the CLI.

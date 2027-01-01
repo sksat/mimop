@@ -60,8 +60,10 @@ impl Native {
         self.tick = tick;
         self.streams[USB].extend(self.emu.drain_usb_tx());
         let recording = self.emu.drain_usb_recording().expect("valid USB actions");
-        for i in 0..RTT {
-            self.streams[i].extend(self.emu.drain_uart_tx(i as u8))
+        if self.scenario.is_none() {
+            for i in 0..RTT {
+                self.streams[i].extend(self.emu.drain_uart_tx(i as u8))
+            }
         }
         if let Some(rtt) = &mut self.rtt
             && let Some(mem) = self.emu.rtt_memory()
@@ -112,6 +114,17 @@ impl Native {
                 c.frame = Some((self.stamp, true, true));
                 v["display"] = json!({"width":u16::from_le_bytes([f[0],f[1]]),"height":u16::from_le_bytes([f[2],f[3]]),"flags":f[4]});
                 packet.push(binary(IMAGE as u8, self.epoch, c.sequence, &f[5..]));
+            }
+            if cut.snapshot {
+                p.reported = false;
+                v["capabilities"]["scenarios"] = json!(true);
+                if self.scenario.is_some() {
+                    v["scenario"] = json!({"type":"scenario_started"});
+                }
+            }
+            if !p.reported && !self.outcome.is_null() {
+                v["scenario"] = self.outcome.clone();
+                p.reported = true;
             }
             v["type"] = json!(if cut.snapshot {
                 v["inventory"] = inventory::inventory(

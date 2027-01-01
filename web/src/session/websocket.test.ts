@@ -204,3 +204,17 @@ it("sends a large USB paste in order and repeats what serve is too busy to take"
   t.close();
   vi.useRealTimers();
 });
+
+it("sends scenario commands only to an editable native session",()=>{
+  const socket=new Socket();
+  const t=connect("secret",()=>socket as unknown as WebSocket);
+  const events=vi.fn();
+  t.subscribe(events,vi.fn());
+  socket.onopen();
+  socket.emit({type:"connect_snapshot",sessionId:"panel",epoch:1,sequence:1,role:"control",truncated:[],capabilities:{scenarios:true}});
+  t.send({type:"scenario_run",source:"test",seed:"1"});
+  expect(JSON.parse(socket.sent.at(-1)!)).toMatchObject({type:"scenario_run",source:"test"});
+  socket.emit({type:"state",sessionId:"panel",epoch:1,sequence:2,scenario:{type:"scenario_done",passed:true}});
+  expect(events).toHaveBeenCalledWith({type:"scenario_done",epoch:1,passed:true});
+  t.close();
+});
