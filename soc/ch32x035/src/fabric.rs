@@ -388,7 +388,7 @@ impl Fabric {
             }
             0x40026000 | 0x40026002 if n == 2 => return self.analog_access(a & 1023, w),
             0x40026004..=0x40026014 if n == 4 => return self.analog_access(a & 1023, w),
-            0x40026c00..=0x40026c3f if n == 1 => return self.pioc_access(a as u8, w),
+            0x40026c00..=0x40026c3f => return self.pioc_access(a as u8, n, w),
             0x40027000..=0x40027013 if self.ahb & pd::GATE != 0 && !self.pd.reset => {
                 return self.pd.access(a & 1023, n, w, self.cycles, &self.ram);
             }

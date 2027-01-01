@@ -2870,3 +2870,26 @@ fn pioc_codec_resume() {
     s.run_until(s.now + 24).unwrap();
     assert_eq!(s.bus.access(0x40026c20, 1, None).unwrap(), 0x42);
 }
+
+// RM §22.1, PIOC §§4, 5.8, 5.12–16. Host words span independent SFRs.
+#[test]
+fn pioc_host_word_and_pull_up() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    let base = 0x40026c00;
+    s.bus.access(base + 32, 4, Some(0x12345678)).unwrap();
+    assert_eq!(s.bus.access(base + 34, 2, None).unwrap(), 0x1234);
+    s.bus.access(base + 8, 1, Some(15)).unwrap();
+    s.bus.access(base + 12, 1, Some(64)).unwrap();
+    assert_eq!(s.bus.access(base + 12, 1, None).unwrap() & 0xe0, 64);
+    for (i, w) in [0u16, 0x2304, 0x021e, 0x101d, 0x0c].into_iter().enumerate() {
+        s.bus.ram[0x4000 + 2 * i..][..2].copy_from_slice(&w.to_le_bytes());
+    }
+    s.bus.access(base + 28, 4, Some(0x415a0005)).unwrap();
+    s.run_until(50).unwrap();
+    assert!(s.pad(PortId::C, 18).unwrap().high);
+    assert_eq!(s.bus.access(base + 28, 4, None).unwrap(), 0x415a5ac5);
+    assert_eq!(s.bus.access(base + 28, 1, None).unwrap(), 0x85);
+    s.bus.access(base + 29, 1, Some(0)).unwrap();
+    assert_eq!(s.bus.access(base + 28, 1, None).unwrap(), 5);
+}

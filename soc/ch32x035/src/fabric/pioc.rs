@@ -84,7 +84,8 @@ impl Pioc {
                 self.sfr[8] = v;
             }
             12 => self.sfr[12] = v & 0xe0,
-            10 | 11 if v & !3 == 0 => self.sfr[reg as usize] = v,
+            10 => self.sfr[10] = v,
+            11 if v & !3 == 0 => self.sfr[reg as usize] = v,
             28 if (v ^ self.sfr[28]) & 127 == 0 => self.sfr[28] = v,
             29 => {
                 self.sfr[29] = v;
@@ -434,6 +435,15 @@ impl Fabric {
         let [a, b] = self.pioc_pins();
         u8::from(self.pads[2][a].high) | (u8::from(self.pads[2][b].high) << 1)
     }
+    pub(super) fn pioc_pull_up(&self, pin: usize) -> bool {
+        let enabled = self.pioc.sfr[28] & self.pioc.sfr[10] & 12;
+        enabled != 0
+            && self
+                .pioc_pins()
+                .iter()
+                .enumerate()
+                .any(|(i, &p)| p == pin && enabled & (4 << i) != 0)
+    }
     pub(super) fn pioc_drives(&self, af: &mut [Option<bool>; 24]) -> Result<(), String> {
         let p = &self.pioc;
         let enabled = p.sfr[28] >> 2 & p.sfr[10];
@@ -455,7 +465,17 @@ impl Fabric {
         }
         Ok(())
     }
-    pub(super) fn pioc_access(&mut self, r: u8, w: Option<u32>) -> Result<u32, String> {
+    pub(super) fn pioc_access(&mut self, r: u8, n: usize, w: Option<u32>) -> Result<u32, String> {
+        if !matches!(n, 1 | 2 | 4) || !(r as usize).is_multiple_of(n) {
+            return Err(format!("PIOC access +{r:#x}/{n}"));
+        }
+        let mut result = 0;
+        for i in 0..n {
+            result |= self.pioc_byte(r + i as u8, w.map(|word| word >> (8 * i)))? << (8 * i);
+        }
+        Ok(result)
+    }
+    fn pioc_byte(&mut self, r: u8, w: Option<u32>) -> Result<u32, String> {
         if self.pioc.reset {
             return Err("PIOC held in reset".into());
         }
@@ -478,7 +498,7 @@ impl Fabric {
                     p.sfr[30] = v;
                     p.sfr[28] |= 32;
                 }
-                31..=63 => p.write(r, v)?,
+                8 | 12 | 31..=63 => p.write(r, v)?,
                 _ => return Err(format!("unsupported PIOC host write {r:#x}")),
             }
         }

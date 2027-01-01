@@ -123,6 +123,7 @@ impl Fabric {
                     _ if port == PortId::C && n == 3 && self.reset_pad() => Drive::PullUp,
                     Some(true) => Drive::High,
                     Some(false) => Drive::Low,
+                    None if port == PortId::C && self.pioc_pull_up(n) => Drive::PullUp,
                     None => self.gpio[bank].drive(n),
                 };
                 let local = drive(pin);
