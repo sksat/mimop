@@ -83,6 +83,23 @@ pub fn component_pad<P: GpioPortInstance>(
 }
 
 impl Fabric {
+    pub fn reroute<P: GpioPortInstance>(
+        &mut self,
+        gpio: &mut [GpioPort<P>],
+        table: &crate::pin_functions::Signals,
+        t: Tick,
+    ) {
+        for i in 0..self.devices.len() {
+            for j in 0..2 {
+                if self.devices[i]
+                    .as_ref()
+                    .is_some_and(|s| s.blocks[j].cfg[0] & EN != 0)
+                {
+                    self.route(i, j, gpio, table, t);
+                }
+            }
+        }
+    }
     pub fn route<P: GpioPortInstance>(
         &mut self,
         i: usize,
@@ -178,6 +195,16 @@ impl Fabric {
         let input = |n: usize| {
             pins[n].is_some_and(|k| gpio[usize::from(k / 16)].pad_levels() & (1 << (k % 16)) != 0)
         };
+        // Changing SD alone cannot disturb CK, FS or a pending sample edge.
+        if [0, 1, 3].iter().all(|&n| c.route.pins[n] == pins[n])
+            && c.route.observed()
+            && pins.iter().any(Option::is_some)
+        {
+            c.route.pins = pins;
+            c.route.sd = b.rx() && input(2);
+            self.drive(gpio);
+            return;
+        }
         c.route = Route {
             pins,
             sd: b.rx() && input(2),

@@ -475,6 +475,16 @@ fn sai_endpoint() {
     ] {
         b.write32(&(), addr, v).unwrap();
     }
+    // RM0433 §51.6.2. Changing the data AF does not restart the divider.
+    b.sync(mimop::time::Tick(17));
+    let due = b.next_event();
+    assert!(b.gpio(PortId::D).af_output(1).is_some());
+    b.write32(&(), 0x58020c20, 0x60006).unwrap();
+    assert_eq!(b.gpio(PortId::D).af_output(1), None);
+    assert_eq!(b.next_event(), due);
+    b.write32(&(), 0x58020c20, 0x60066).unwrap();
+    assert!(b.gpio(PortId::D).af_output(1).is_some());
+    assert_eq!(b.next_event(), due);
     b.sync(mimop::time::Tick(512));
     assert_eq!(b.sai_port(2, 0).unwrap().take().unwrap().value, 0x3210);
     assert!(restored.bus_components()[0].ever_routed);

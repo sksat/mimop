@@ -689,6 +689,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     pub(super) fn reroute_ports(&mut self) {
+        if let Some(a) = &mut self.ports.audio {
+            a.sai.reroute(&mut self.gpio, C::PIN_SIGNALS, self.now);
+            self.ports.update_sai();
+            self.invalidate_ports();
+        }
         self.refresh_pair_clocks();
         if !self.ports.has_routes {
             return;

@@ -291,11 +291,17 @@ impl Stm32l476Bus {
     }
 
     pub(super) fn reroute_ports(&mut self) {
+        let now = self.link_time();
+        if let Some(a) = &mut self.links.sai {
+            a.reroute(&mut self.gpio, crate::pin_functions::SIGNALS, now);
+            self.links.events.update(6, a.next_event());
+            self.dirty.links();
+        }
         if !self.links.has_routes {
             return;
         }
         // A frame ending on this tick still sees the preceding mux configuration.
-        let now = self.link_time();
+
         let ports = &mut self.links;
         for (ip, port) in ports.spi.iter_mut().zip(&mut ports.spi_ports) {
             if port.has_routes() {

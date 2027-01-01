@@ -312,6 +312,12 @@ impl Stm32h743Bus {
     }
 
     pub(super) fn reroute_ports(&mut self) {
+        if let Some(a) = &mut self.links.audio {
+            a.sai
+                .reroute(&mut self.gpio, crate::pin_functions::SAI, self.now);
+            self.links_dirty = true;
+            self.refresh_link_deadline();
+        }
         if !self.links.has_routes {
             return;
         }
