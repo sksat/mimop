@@ -1972,3 +1972,35 @@ fn board_serial_peer() {
         }
     }
 }
+
+// RM §§20.3.5, 20.4.3, 20.4.6. DS table 3-11 specifies only page and sector timing.
+#[test]
+fn flash_user_erase_ranges() {
+    for (mode, size) in [(4, 62 * 1024), (1 << 23, 32 * 1024)] {
+        let mut s = System::default();
+        s.bus.flash.fill(0);
+        s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+        for key in [4, 36] {
+            for word in [0x45670123, 0xcdef89ab] {
+                s.bus.access(0x40022000 + key, 4, Some(word)).unwrap();
+            }
+        }
+        s.bus.access(0x40022014, 4, Some(0x08000000)).unwrap();
+        s.bus.access(0x40022010, 4, Some(mode | 64)).unwrap();
+        assert_eq!(s.bus.access(0x4002200c, 4, None).unwrap() & 1, 1);
+        s.run_until(60000).unwrap();
+        let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+        let mut seed = mode;
+        while s.now < 121000 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for _ in 0..1 + seed % 511 {
+                s.step_one().unwrap();
+            }
+            r.run_until(s.now).unwrap();
+            assert_eq!(s, r);
+        }
+        assert!(s.bus.flash[..size].iter().all(|&v| v == 255));
+        assert!(s.bus.flash[size..].iter().all(|&v| v == 0));
+        assert_eq!(s.bus.access(0x1ffff800, 2, None).unwrap(), 0x5aa5);
+    }
+}

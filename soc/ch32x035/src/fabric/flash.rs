@@ -2,6 +2,8 @@
 use super::*;
 const OBWRE: u32 = 512;
 const OBER: u32 = 32;
+const MER: u32 = 4;
+const BER32: u32 = 1 << 23;
 const PER: u32 = 2;
 pub(super) const OPTIONS: usize = 62 * 1024;
 const LOCK: u32 = 128;
@@ -128,8 +130,8 @@ impl Fabric {
             16 if f.ctl & LOCK == 0 => {
                 let mode = v & !(FAST_LOCK | LOCK | OBWRE | START | CLEAR | LOAD);
                 let flags = (v & (LOCK | FAST_LOCK)) | (f.ctl & FAST_LOCK) | (f.ctl & v & OBWRE);
-                if !matches!(mode, 0 | PROGRAM | ERASE | PER | OBER)
-                    || matches!(mode, PROGRAM | ERASE) && flags & FAST_LOCK != 0
+                if !matches!(mode, 0 | PROGRAM | ERASE | PER | OBER | MER | BER32)
+                    || matches!(mode, PROGRAM | ERASE | BER32) && flags & FAST_LOCK != 0
                     || mode == OBER && flags & OBWRE == 0
                 {
                     return Err(format!("unsupported FLASH CTLR {v:#x}"));
@@ -150,9 +152,11 @@ impl Fabric {
                         f.status |= EOP;
                     }
                     START => {
-                        let (page, _) = f.range().ok_or("FLASH invalid page or mode")?;
+                        let (page, len) = f.range().ok_or("FLASH invalid page or mode")?;
                         if page != OPTIONS
-                            && (f.wpr & (1 << (page / 2048)) == 0 || page < 2048 && f.obr & 2 != 0)
+                            && ((page / 2048..=(page + len - 1) / 2048)
+                                .any(|i| f.wpr & (1 << i) == 0)
+                                || page < 2048 && f.obr & 2 != 0)
                         {
                             f.status |= 16;
                         } else {
@@ -200,6 +204,12 @@ impl Flash {
         let mode = self.mode();
         if mode == OBER {
             return (self.ctl & OBWRE != 0).then_some((OPTIONS, 16));
+        }
+        if mode == MER {
+            return Some((0, OPTIONS));
+        }
+        if mode == BER32 {
+            return (flash_offset(self.addr)? == 0 && self.obr & 2 == 0).then_some((0, 32768));
         }
         let len = match mode {
             PER => 1024,
