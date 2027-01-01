@@ -686,6 +686,21 @@ mod target_replay {
             prop_assert!(save(&a)==save(&b));
         }
         #[test]
+        // PS v1.1 §6.2.
+        fn aar_replay(cut in 1..440u64,key in any::<u32>()){
+            let mut a=Board::<TestBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.load_flash(0,&[0x30,0xbf]);
+            for (r,v) in [(RAM,key),(0x4000f500,3),(0x4000f508,RAM),(0x4000f510,RAM+32),(0x4000f514,RAM+64),(0x4000f000,1)]{bus.write32(&(),r,v).unwrap()}
+            a.run_until(Tick(cut));
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick()<Tick(500) {assert!(a.step_one())}
+            b.run_until(Tick(500));
+            prop_assert!(save(&a)==save(&b));
+        }
+        #[test]
         // PS v1.1 §6.7.
         fn ecb_replay(cut in 1..460u64,key in any::<u32>()){
             let mut a=Board::<TestBoard>::new();

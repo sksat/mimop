@@ -71,7 +71,7 @@ const fn boxes() -> [u8; 256] {
 }
 const S: [u8; 256] = boxes();
 
-fn encrypt(mut key: [u8; 16], mut state: [u8; 16]) -> [u8; 16] {
+pub(super) fn encrypt(mut key: [u8; 16], mut state: [u8; 16]) -> [u8; 16] {
     let mut rc = 1;
     for round in 0..=10 {
         for i in 0..16 {

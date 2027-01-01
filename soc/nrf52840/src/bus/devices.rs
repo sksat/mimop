@@ -44,6 +44,7 @@ fn layout(base: u32) -> Option<(usize, u32, u32)> {
             Some((17 + ((base - 0x40014000) >> 12) as usize, 0xffff, 0xffff))
         }
         I2S => Some((26, 3, 38)),
+        CRYPTO => Some((27, 15, 7)),
         ECB => Some((25, 3, 3)),
         COMP => Some((24, 7, 15)),
         QDEC => Some((23, 31, 31)),
@@ -75,6 +76,7 @@ impl Bus {
             24 => &mut self.comp.signal,
             25 => &mut self.ecb.signal,
             26 => &mut self.i2s.signal,
+            27 => &mut self.crypto.signal,
             _ => unreachable!(),
         }
     }
@@ -92,7 +94,7 @@ impl Bus {
     }
     pub(super) fn device(&mut self, base: u32, o: u32, w: Option<u32>) -> Option<u32> {
         let (i, _, mask) = layout(base)?;
-        if base == ECB && o == 0x300 {
+        if matches!(base, ECB | CRYPTO) && o == 0x300 {
             return None;
         }
         if w == Some(1) && o == 0 && matches!(base, ADC | COMP) && self.adc.uses(self.comp.pins()) {
@@ -116,6 +118,7 @@ impl Bus {
                     }
                     result
                 }
+                CRYPTO => self.crypto.access(self.now, &self.ram, o, w),
                 ECB => self.ecb.access(self.now, &self.ram, o, w),
                 COMP => self.comp.access(self.now, o, w),
                 QDEC => self.qdec.access(self.now, self.pads, o, w),
@@ -163,6 +166,12 @@ impl Bus {
             }
             self.resolve();
             self.finish_device(26, I2S);
+        }
+        if self.crypto.signal.due == Some(now) {
+            if self.crypto.finish(now, &mut self.ram).is_none() {
+                self.failure = Some("CCM invalid packet or EasyDMA".into());
+            }
+            self.finish_device(27, CRYPTO);
         }
         if self.ecb.signal.due == Some(now) {
             self.ecb.finish(&mut self.ram);

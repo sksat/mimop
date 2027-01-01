@@ -1156,3 +1156,61 @@ fn i2s_slave() {
     }
     assert_eq!(b.read32(&(), 0x20000000).unwrap(), 0x0012ff82);
 }
+
+// PS v1.1 §§6.2.1–6.2.6 and Bluetooth Core ah() sample.
+#[test]
+fn aar_second_irk() {
+    let mut b = Bus::default();
+    b.ram[16..32].copy_from_slice(&0xec0234a357c8ad05341010a60a397d9bu128.to_be_bytes());
+    b.ram[35..41].copy_from_slice(&[0xaa, 0xfb, 0x0d, 0x94, 0x81, 0x70]);
+    for (r, v) in [
+        (0x500, 3),
+        (0x504, 2),
+        (0x508, 0x20000000),
+        (0x510, 0x20000020),
+        (0x514, 0x20000040),
+        (0, 1),
+    ] {
+        b.write32(&(), 0x4000f000 + r, v).unwrap()
+    }
+    assert_eq!(b.next_event(), Some(Tick(13 * 64)));
+    next(&mut b);
+    for r in [0x100, 0x104, 0x400] {
+        assert_eq!(b.read32(&(), 0x4000f000 + r).unwrap(), 1)
+    }
+}
+
+// PS v1.1 §§6.4.2–6.4.10, Bluetooth Core Vol 6 Part C LL_START_ENC_RSP.
+#[test]
+fn ccm_start_enc_rsp() {
+    let mut b = Bus::default();
+    b.ram[..16].copy_from_slice(&0x99ad1b5226a37e3e058e3b8e27c2c666u128.to_be_bytes());
+    b.ram[24..33].copy_from_slice(&[1, 0x24, 0xab, 0xdc, 0xba, 0xbe, 0xba, 0xaf, 0xde]);
+    b.ram[40..44].copy_from_slice(&[0x0f, 1, 0, 6]);
+    for (r, v) in [
+        (0x500, 2),
+        (0x504, 0),
+        (0x508, 0x20000000),
+        (0x50c, 0x20000028),
+        (0x510, 0x20000040),
+        (0x514, 0x20000080),
+        (0x200, 1),
+        (0, 1),
+    ] {
+        b.write32(&(), 0x4000f000 + r, v).unwrap()
+    }
+    assert_eq!(b.next_event(), Some(Tick(3200)));
+    next(&mut b);
+    next(&mut b);
+    assert_eq!(&b.ram[64..72], &[15, 5, 0, 0x9f, 0xcd, 0xa7, 0xf4, 0x48]);
+    for bad in [false, true] {
+        b.ram[71] ^= u8::from(bad);
+        for (r, v) in [(0x504, 1), (0x50c, 0x20000040), (0x510, 0x20000028), (0, 1)] {
+            b.write32(&(), 0x4000f000 + r, v).unwrap()
+        }
+        next(&mut b);
+        next(&mut b);
+        assert_eq!(b.read32(&(), 0x4000f400).unwrap(), u32::from(!bad));
+        assert_eq!(&b.ram[40..44], &[15, 1, 0, 6]);
+    }
+}

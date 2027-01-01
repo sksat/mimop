@@ -816,7 +816,8 @@ because the bootloader and UF2 files are not supported.
 | TEMP | 🟡 | Always 25 °C |
 | USBD with CDC ACM, isochronous transfers, suspend and remote wakeup | ✅ | |
 | I2S master and slave | ✅ | |
-| Radio, and the CCM and AAR accelerators it uses | ❌ | |
+| Radio | ❌ | |
+| CCM and AAR | 🟡 | Standalone packet processing and address resolution. No concurrent RADIO transfers, RATEOVERRIDE or scratch RAM contents. |
 | EGU0–5 | ✅ | |
 | QDEC with debounce and LED output | ✅ | |
 | COMP and LPCOMP | ✅ | |

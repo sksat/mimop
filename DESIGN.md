@@ -2339,6 +2339,8 @@ L476 と H743 は embassy-usb 0.6.0 を使う。ホストモード、ULPI、高�
 
 ### 10.21 nRF52840、nRF52840 DK と XIAO nRF52840
 
+CCM と AAR は ENABLE で切り替え、IRQ 15 と ECB の AES 処理を共有する。AAR は ADDRPTR の 3 バイト後からアドレスを読み、1 + 6 × 試行数 µs 後に結果を通知する。CCM の鍵生成は 50 µs、CRYPT の所要時間は仕様に明記がないためヘッダと平文の転送時間で近似する。
+
 **USBD**　DK と XIAO はボードの配線で USB 端子を宣言する。ケーブルの挿抜で POWER の
 USBDETECTED と USBREMOVED を立てる。接続から 640 tick 後に USBPWRRDY を立て、
 HFXO、ENABLE、USBPULLUP がそろうと列挙を始める。割り込みは POWER が 0、USBD が 39。
@@ -2448,7 +2450,7 @@ NVMC の処理中は flash からの命令取得を待たせる。書き込み�
 | nrf-hal の pwm-blinky-demo、wdt-demo | 原文のままビルドし、P0.13 の両レベルと B1 解放後の再装填要求の状態を LED で検査する。 |
 | nrf-hal の measurements テスト | SAADC と TEMP は独立したデモがないため、ドライバの使用例に沿って AIN0 の 1.65 V が 8192、温度が 25 ℃ になることと RNG の連続読み出しを検査する。 |
 | embassy-nrf 0.11.0 の analog テスト | UICR の書き込み、RNG、TEMP の割り込み、SAADC の校正と変換、PWM、WDT を順に使う。入力 1.8 V で周期 16384 tick のうち 8192 tick が High になり、再起動後に DOG を検出する。 |
-| 別途実行した nrf-hal の nvmc-demo、ccm-demo | nvmc-demo は最終ページ先頭の 0x03020100 と消去後の 0xFFFFFFFF を確認した。ccm-demo は RNG で 8 バイトを取得し、未対応の CCM/AAR（0x4000F500）で停止した。 |
+| 別途実行した nrf-hal の nvmc-demo、ccm-demo | nvmc-demo は最終ページ先頭の 0x03020100 と消去後の 0xFFFFFFFF を確認した。ccm-demo は復号時に MAXPACKETSIZE に仕様上限の 251 を超える 255 を書いて停止した。HAL の設定値を 251 以下に制限すると Done まで進む。 |
 | 別途実行した probe-rs 0.32.0 の nRF52_Series.yaml | nrf52 の命令列を RAM に置き、flash と UICR の書き込み、セクタ消去、全消去を確認した。デバッグポートは介さない。 |
 
 ### 10.22 CH32X035F7P6・G8U6 と QingKe V4C
