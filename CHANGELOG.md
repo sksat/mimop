@@ -120,7 +120,9 @@ All crates in the workspace share one version and are released together.
   discontinuous sequences, auto-delay, dual simultaneous conversion, three
   watchdogs, DAC, comparators, op-amps and DFSDM filters.
   L476 adds TIM1/8 grouped PWM, TRGO2, break input selection and LPTIM remapping.
-  H743 and H753 support automatic injection and two queued ADC contexts.
+  H743 and H753 support automatic injection, two queued ADC contexts, dual
+  simultaneous conversion, internal voltages, VREFBUF, DAC waves and DMA,
+  comparators, op-amps and DFSDM with direct ADC input.
   H743 and H753 add timer triggers for ADC and DAC and HRTIM counting, compare,
   capture, complementary outputs, interrupts and DMA requests.
   F103 supports discontinuous sequences, dual ADC conversion and configurable internal inputs.

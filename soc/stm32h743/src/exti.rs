@@ -16,7 +16,7 @@ struct Bank {
     pending: u32,
 }
 
-pub const IRQS: [usize; 10] = [2, 3, 41, 6, 7, 8, 9, 10, 23, 40];
+pub const IRQS: [usize; 11] = [137, 2, 3, 41, 6, 7, 8, 9, 10, 23, 40];
 
 impl Default for Exti {
     fn default() -> Self {
@@ -117,6 +117,7 @@ impl Exti {
     }
     pub fn irq(&self, irq: usize) -> bool {
         let mask = match irq {
+            137 => 3 << 20,
             41 => 1 << 17,
             2 => 1 << 18,
             3 => 1 << 19,

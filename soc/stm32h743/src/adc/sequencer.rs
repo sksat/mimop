@@ -12,7 +12,7 @@ pub(super) struct Scan {
     resume: bool,
     wait: bool,
     pending: bool,
-    fifo: [(u32, bool); 8],
+    pub(super) fifo: [(u32, bool); 8],
     len: u8,
     frozen: bool,
     last_jdr: usize,
@@ -86,12 +86,10 @@ impl Unit {
     }
     pub(super) fn arm(&mut self, i: usize, c: &Common, cmd: u32) -> Write {
         let cfg = self.r[CFGR];
-        if i < 2 && c.ccr & DUAL != 0 {
+        if i < 2 && !matches!(c.ccr & DUAL, 0 | 1 | 5 | 6) {
             return Err("unsupported ADC dual mode");
         }
-        if cfg & DMNGT == DFSDM {
-            return Err("unsupported ADC DFSDM");
-        }
+
         let auto = cfg & JAUTO != 0;
         if auto
             && (cfg & (DISCEN | JDISCEN | JQDIS) != JQDIS

@@ -6,6 +6,10 @@ const BANKS: [Bank; 2] = [Adc12, Adc3];
 #[derive(Default, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Port {
     pub(super) model: Adc,
+
+    comp: mimop_stm32_common::ip::comp::Pair,
+    comp_flags: u32,
+    comp_af: u32,
     #[serde(skip)]
     pub(super) next: Option<Tick>,
     // Valid only alongside the bus deadline cache.
@@ -32,10 +36,22 @@ impl Stm32h743Bus {
             return Err("ADC pad outside 0..=3300 mV");
         }
         self.adc.model.set_pad(pad, mv, self.now);
+        self.update_comp();
         Ok(())
     }
     pub fn set_analog_internal(&mut self, ch: u8, mv: Option<u32>) {
-        self.adc.model.set_internal(ch, mv, self.now);
+        if (200..205).contains(&ch) {
+            self.adc.comp.pads[(ch - 200) as usize] = mv.map(|v| v.min(3300));
+        } else {
+            self.adc.model.set_internal(ch, mv, self.now);
+        }
+        self.update_comp();
+    }
+    pub fn analog_output_millivolts(&self, pin: u8) -> Option<u32> {
+        match pin {
+            4 | 5 => self.adc.model.dac_pad(usize::from(pin - 4)),
+            _ => None,
+        }
     }
     pub fn adc_pad(&self, pad: Pad) -> Option<u32> {
         self.adc.model.pad(pad)
@@ -66,7 +82,10 @@ impl Stm32h743Bus {
         self.adc.sleep_changes
     }
     pub(super) fn valid_adc(&self, t: Tick) -> bool {
-        self.adc.model.valid(t, BANKS.map(|b| self.adc_clocks(b)))
+        self.adc.model.dfsdm_enabled == self.rcc.dfsdm_enabled()
+            && self.adc.model.dfsdm.valid()
+            && self.adc.comp.valid()
+            && self.adc.model.valid(t, BANKS.map(|b| self.adc_clocks(b)))
             && self.adc.model.next_event().is_none_or(|next| next > t)
             && self
                 .adc
@@ -103,6 +122,10 @@ impl Stm32h743Bus {
         self.adc_changed();
     }
     pub(super) fn reset_adc(&mut self) {
+        for i in 0..2 {
+            self.adc.model.set_opamp(i, 0, self.now);
+        }
+        self.reset_comp();
         self.adc.model.reset_vref(self.now);
         *self.adc.model.dac_mut(self.now) = Default::default();
         for b in BANKS {
@@ -118,6 +141,10 @@ impl Stm32h743Bus {
         self.update_adc_deadlines(self.now);
     }
     pub(super) fn update_adc_deadlines(&mut self, through: Tick) {
+        self.update_comp();
+        if self.adc.model.dfsdm_enabled {
+            self.analog_breaks();
+        }
         self.deadline.set(None);
         self.lines_dirty = true;
         self.adc.dirty = true;
@@ -138,8 +165,8 @@ impl Stm32h743Bus {
             .into_iter()
             .chain(dac.deadline())
             .min();
-        self.adc.pads = self.adc.model.watches_pads();
-        let mask = self.adc.model.watch_mask() | self.adc.dac_mask;
+        self.adc.pads = self.adc.model.watches_pads() || enabled && dac.watches_exti9();
+        let mask = self.adc.model.watch_mask() | self.adc.dac_mask | self.blanking().2;
         // Lazy timers can still point at periods before ADSTART. Only subsequent edges count.
         let mut added = mask & !self.adc.watched;
         while added != 0 {
@@ -164,6 +191,7 @@ impl Stm32h743Bus {
         self.adc
             .next
             .into_iter()
+            .chain(self.blanking().1)
             .chain(self.adc.model.trigger_deadline(&self.tim))
             .chain(
                 self.adc
@@ -188,6 +216,7 @@ impl Stm32h743Bus {
         Tick(at.0.saturating_add(3 * u64::from(c.cpu_hz / c.pclk1_hz.max(1))))
     }
     pub(super) fn dac_edge(&mut self, source: crate::dac::Trigger, at: Tick) {
+        self.timer_lines_dirty |= crate::tim::TimId::Tim6.irq_mask();
         let due = self.dac_due(at);
         let dac = self.adc.model.dac_mut(at);
         dac.complete(at);
@@ -200,6 +229,7 @@ impl Stm32h743Bus {
     }
     pub(crate) fn adc_irq(&self, irq: usize) -> bool {
         match irq {
+            110..=113 => self.rcc.dfsdm_enabled() && self.adc.model.dfsdm.irq(irq - 110),
             18 => self.adc.model.irq(Adc12),
             127 => self.adc.model.irq(Adc3),
             _ => false,
@@ -253,5 +283,145 @@ impl Stm32h743Bus {
             self.service_dma();
         }
         Ok(())
+    }
+}
+
+impl Stm32h743Bus {
+    pub(super) fn read_comp(&self, o: u32) -> u32 {
+        match o {
+            0 => self.adc.comp.value | self.adc.comp_flags,
+            8 => self.adc.comp_af,
+            12 | 16 => self.adc.comp.csr[(o / 4 - 3) as usize],
+            _ => 0,
+        }
+    }
+    pub(super) fn write_comp(&mut self, o: u32, v: u32, lanes: u32) -> Result<(), &'static str> {
+        match o {
+            4 => self.adc.comp_flags &= !(v & lanes),
+            8 if (self.adc.comp.csr[0] | self.adc.comp.csr[1]) >> 31 == 0 => {
+                self.adc.comp_af = mimop_stm32_common::ip::merge(self.adc.comp_af, v, lanes, 0x7ff);
+            }
+            12 | 16 => {
+                if v & 0xf000000 > 6 << 24 {
+                    return Err("unsupported COMP blanking");
+                }
+                let i = (o / 4 - 3) as usize;
+                self.adc
+                    .comp
+                    .write(i, v, lanes, 0x8f17334f | (i as u32) << 4);
+                self.adc_changed();
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+    pub(super) fn reset_comp(&mut self) {
+        self.adc.comp.csr = [0; 2];
+        self.adc.comp_flags = 0;
+        self.adc.comp_af = 0;
+        self.update_comp();
+    }
+    fn blanking(&self) -> (u32, Option<Tick>, u16) {
+        use crate::tim::TimId::*;
+        let cfg = self.adc.comp.csr;
+        let mut blocked = 0;
+        let mut due = None;
+        let mut watched = 0;
+        if (cfg[0] | cfg[1]) & 0xf000000 != 0 {
+            for (i, c) in cfg.into_iter().enumerate() {
+                if c & 1 == 0 {
+                    continue;
+                }
+                let sel = (c & 0xf000000) >> 24;
+                for (n, (id, ch)) in [
+                    (Tim1, 4),
+                    (Tim1, 2),
+                    (Tim3, 2),
+                    (Tim3, 3),
+                    (Tim8, 4),
+                    (Tim15, 0),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if sel == n as u32 + 1 {
+                        let (high, next) = self.tim[id as usize].blanking(ch);
+                        watched |= 1 << id as usize;
+                        blocked |= u32::from(high) << i;
+                        due = due.into_iter().chain(next).min();
+                    }
+                }
+            }
+        }
+        (blocked, due, watched)
+    }
+    pub(super) fn analog_breaks(&mut self) {
+        use crate::tim::TimId::*;
+        let df = self.adc.model.dfsdm.breaks();
+        for (id, shift) in [(Tim1, 0), (Tim8, 2), (Tim15, 0), (Tim16, 1), (Tim17, 2)] {
+            let i = id as usize;
+            if self.tim[i].analog_break(
+                self.adc.comp.value,
+                (df >> shift) & if matches!(shift, 0 | 2) { 3 } else { 1 },
+                self.now,
+            ) {
+                self.timer_events.invalidate(1 << i);
+                self.lines_dirty = true;
+                self.timer_lines_dirty |= id.irq_mask();
+                self.deadline.set(None);
+            }
+        }
+    }
+    fn update_comp(&mut self) {
+        let cfg = self.adc.comp.csr;
+        let old = self.adc.comp.value;
+        if (cfg[0] | cfg[1]) & 1 == 0 && old == 0 {
+            return;
+        }
+        let [pb2, pe7, pe9, pe10, pe11] = self.adc.comp.pads.map(|v| v.unwrap_or(0));
+        let pad = |p| self.adc.model.pad(p).unwrap_or(0);
+        let pos = [
+            if cfg[0] & 1 << 20 == 0 {
+                pad(Pad::Pb0)
+            } else {
+                pb2
+            },
+            if cfg[1] & 1 << 20 == 0 { pe9 } else { pe11 },
+        ];
+        let out1 = self
+            .adc
+            .model
+            .amplifier(0, pad(Pad::Pb0), pad(Pad::Pc5))
+            .unwrap_or_else(|| pad(Pad::Pc4));
+        let out2 = self.adc.model.amplifier(1, pe9, 0).unwrap_or(pe7);
+        let minus = [[pad(Pad::Pb1), out1], [pe10, out2]];
+        let sources = self.adc.model.comp_sources();
+        let mut new = 0;
+        for (i, c) in cfg.into_iter().enumerate() {
+            let sel = (c >> 16 & 7) as usize;
+            let neg = match sel {
+                0..=3 if (cfg[0] | cfg[1]) & 4 == 0 => 0,
+                0..=3 if (cfg[0] | cfg[1]) & 2 == 0 => sources[0],
+                0..=3 => sources[0] * (sel as u32 + 1) / 4,
+                4 | 5 => sources[sel - 3],
+                _ => minus[i][sel - 6],
+            };
+            let input = if c & 16 != 0 { pos[0] } else { pos[i] };
+            let h = 10 * (c >> 8 & 3);
+            new |= u32::from(self.adc.comp.sample(i, input, neg, h, c & 8 != 0)) << i;
+        }
+        new &= !self.blanking().0;
+        self.adc.comp.value = new;
+        if old != self.adc.comp.value {
+            self.lptim.comparators(self.adc.comp.value, self.now);
+            self.deadline.set(None);
+            self.analog_breaks();
+        }
+        self.adc.comp_flags |= (!old & new) << 16;
+        if old != new {
+            self.exti.rtc(old << 20, new << 20);
+            self.exti_lines_dirty = true;
+            self.lines_dirty = true;
+        }
     }
 }

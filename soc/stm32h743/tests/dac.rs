@@ -13,6 +13,7 @@ fn clock_formats_and_reset() {
     w(&mut b, D + 8, 0xfabc);
     w(&mut b, D + 24, 0x123f);
     assert_eq!(r(&mut b, D + 32), 0x01230abc);
+    b.sync(mimop::time::Tick(1));
     assert_eq!(r(&mut b, D + 44), 0xabc);
     assert_eq!(r(&mut b, D + 48), 0x123);
     w(&mut b, D + 40, 0x5678);
@@ -23,6 +24,7 @@ fn clock_formats_and_reset() {
     w(&mut b, D + 16, 0x45);
     w(&mut b, D + 28, 0x67);
     w(&mut b, D + 44, 1);
+    b.sync(mimop::time::Tick(2));
     assert_eq!(r(&mut b, D + 44), 0x450);
     assert_eq!(r(&mut b, D + 48), 0x670);
     w(&mut b, R + 0xe8, 0);
@@ -54,28 +56,44 @@ fn independent_software_triggers_survive_restore() {
     s.restore_state(&bytes).unwrap();
     let b = s.bus_mut();
     assert_eq!(r(b, D + 60), 0x30001);
+    assert_eq!(r(b, D + 4), 2);
+    b.sync(mimop::time::Tick(1));
     assert_eq!(r(b, D + 4), 0);
     assert_eq!(r(b, D + 44), 0);
     assert_eq!(r(b, D + 48), 0x123);
     w(b, D + 4, 1);
+    b.sync(mimop::time::Tick(2));
     assert_eq!(r(b, D + 44), 0x456);
 }
 
+// RM0433 §§26.4.12, 26.7.14–20, DS12110 tTRIM.
 #[test]
-fn unsupported_features_are_named() {
+fn trim_and_sample_time_handshakes() {
+    use mimop::time::Tick;
     let mut b = bus();
     w(&mut b, R + 0xe8, GATE);
-    for (offset, v, reason) in [
-        (0, 54, "EXTI"),
-        (0, 1 << 28, "DMA"),
-        (0, 1 << 14, "calibration"),
-        (60, 4, "sample-and-hold"),
-        (56, 1, "calibration"),
-        (64, 1, "sample-and-hold"),
-    ] {
-        w(&mut b, D + offset, v);
-        halt(&mut b, reason);
-    }
+    assert_eq!(r(&mut b, D + 56), 0x100010);
+    w(&mut b, D, 1 << 14);
+    w(&mut b, D + 56, 15);
+    b.sync(Tick(3200));
+    assert_eq!(r(&mut b, D + 52), 0);
+    w(&mut b, D + 56, 16);
+    b.sync(Tick(6399));
+    assert_eq!(r(&mut b, D + 52), 0);
+    b.sync(Tick(6400));
+    assert_eq!(r(&mut b, D + 52), 1 << 14);
+    w(&mut b, D, 0);
+    w(&mut b, D + 64, 29);
+    w(&mut b, D + 60, 4);
+    w(&mut b, D, 1);
+    w(&mut b, D + 64, 77);
+    assert_eq!(r(&mut b, D + 64), 29);
+    assert_eq!(r(&mut b, D + 52), 1 << 15);
+    b.sync(Tick(12400));
+    assert_eq!(r(&mut b, D + 52), 0);
+    w(&mut b, D + 64, 0xffff);
+    assert_eq!(r(&mut b, D + 64), 1023);
+    assert_eq!(b.take_unsupported(), None);
 }
 
 // RM0433 §26.4 and table 229. TIM6 triggers channel 1, with a three-PCLK transfer.
@@ -150,4 +168,55 @@ fn dual_wave_generators_advance_on_triggers() {
         }
     }
     assert_eq!(b.take_unsupported(), None);
+}
+
+// RM0433 table 229 and §26.4.7. EXTI9 follows the mux even with IMR clear.
+#[test]
+fn exti9_dac() {
+    use mimop_stm32h743::gpio::PortId;
+    let mut b = bus();
+    w(&mut b, R + 0xe8, GATE);
+    w(&mut b, R + 0xe0, 1);
+    w(&mut b, 0x58020000, 0);
+    w(&mut b, D, 55);
+    w(&mut b, D + 8, 777);
+    b.gpio_mut(PortId::A).set_external(9, Some(true));
+    b.sync(mimop::time::Tick(3));
+    assert_eq!(r(&mut b, D + 44), 777);
+}
+
+// RM0433 §26.4.8. The first trigger converts preloaded data, the next needs DMA.
+#[test]
+fn dma_or_underrun() {
+    use mimop::time::Tick;
+    for dma in [false, true] {
+        let mut b = bus();
+        w(&mut b, R + 0xe8, GATE | 16);
+        w(&mut b, D, 0x3017);
+        w(&mut b, D + 8, 111);
+        if dma {
+            for (a, v) in [
+                (R + 0xd8, 1),
+                (0x38000000, 222),
+                (0x40020800, 67),
+                (0x40020014, 1),
+                (0x40020018, D + 8),
+                (0x4002001c, 0x38000000),
+                (0x40020010, 0x5041),
+            ] {
+                w(&mut b, a, v);
+            }
+        }
+        for (a, v) in [(0x40001004, 32), (0x4000102c, 9), (0x40001000, 1)] {
+            w(&mut b, a, v);
+        }
+        b.sync(Tick(13));
+        assert_eq!(r(&mut b, D + 44), 111);
+        b.sync(Tick(23));
+        assert_eq!(r(&mut b, D + 44), if dma { 222 } else { 111 });
+        assert_eq!(r(&mut b, D + 52), if dma { 0 } else { 1 << 13 });
+        w(&mut b, D + 52, 1 << 13);
+        assert_eq!(r(&mut b, D + 52), 0);
+        assert_eq!(b.take_unsupported(), None);
+    }
 }

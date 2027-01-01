@@ -75,7 +75,10 @@ enum Target {
     Mux2,
     Fmc,
     Rng,
+    Opamp,
+    Comp,
     Vref,
+    Dfsdm,
     Dac,
     Hrtim,
     Rtc,
@@ -114,7 +117,8 @@ impl Target {
             Spi(_) if matches!(off, 0x20 | 0x30) => Native,
             Iwdg | Wwdg | Tim(_) => ApbHalf,
             I2c(_) | Usart(_) if matches!(off, 36 | 40) => Native,
-            I2c(_) | Usart(_) | Spi(_) | Rtc | Vref | Dac | Hrtim | Syscfg | Lptim(_) => Apb,
+            I2c(_) | Usart(_) | Spi(_) | Rtc | Opamp | Comp | Vref | Dfsdm | Dac | Hrtim
+            | Syscfg | Lptim(_) => Apb,
             _ => Native,
         }
     }
@@ -295,6 +299,32 @@ fn gpio_mux(port: &GpioPort) -> [u32; 3] {
 }
 
 impl Stm32h743Bus {
+    pub(crate) fn dfsdm_parallel(&mut self, ch: u8, samples: &[i16]) -> Result<(), &'static str> {
+        if ch >= 8 {
+            return Err("invalid DFSDM channel");
+        }
+        if self.rcc.dfsdm_enabled() {
+            for &x in samples {
+                self.adc.model.dfsdm.parallel(ch as usize, x);
+                self.service_dma();
+            }
+            self.adc_changed();
+        }
+        Ok(())
+    }
+    pub(crate) fn dfsdm_serial(&mut self, ch: u8, samples: &[bool]) -> Result<(), &'static str> {
+        if ch >= 8 {
+            return Err("invalid DFSDM channel");
+        }
+        if self.rcc.dfsdm_enabled() {
+            for &x in samples {
+                self.adc.model.dfsdm.serial(ch as usize, x);
+                self.service_dma();
+            }
+            self.adc_changed();
+        }
+        Ok(())
+    }
     /// HSE is a board input. UM2407 ST-LINK MCO uses Some(8_000_000), true.
     pub fn new(hse_hz: Option<u32>, bypass: bool) -> Self {
         Self::with_part(crate::Part::H743, hse_hz, bypass)
@@ -820,6 +850,7 @@ impl Stm32h743Bus {
                 }
             }
         }
+        self.lptim.comparators(self.read_comp(0) & 3, at);
         for (i, pins) in levels.into_iter().enumerate().take(5) {
             self.lptim
                 .route(i, outputs[i] || self.adc.lp_mask & (1 << i) != 0);
@@ -1052,6 +1083,21 @@ impl Stm32h743Bus {
             }
             Target::Fmc if self.rcc.fmc_enabled() => self.fmc.read(offset).unwrap(),
             Target::Security(bit) if self.security_div(bit) != 0 => self.read_security(bit, offset),
+            Target::Opamp if self.rcc.opamp_enabled() => {
+                if offset & 15 == 0 {
+                    self.adc.model.opamp((offset / 16) as usize)
+                } else {
+                    self.attention
+                        .set_unsupported("unsupported OPAMP trim".into());
+                    0
+                }
+            }
+            Target::Dfsdm if self.rcc.dfsdm_enabled() => {
+                let v = self.adc.model.dfsdm.read(offset);
+                self.adc_changed();
+                v
+            }
+            Target::Comp if self.rcc.comp_enabled() => self.read_comp(offset),
             Target::Vref if self.rcc.vref_enabled() => self.adc.model.read_vref(offset, self.now),
             Target::Dac if self.rcc.link_enabled(crate::dac::GATE) => {
                 self.adc.model.dac().read(offset).unwrap_or_else(|reason| {
@@ -1269,6 +1315,29 @@ impl Stm32h743Bus {
                 self.drive_hrtim();
                 result
             }
+            Target::Opamp if self.rcc.opamp_enabled() => {
+                let i = (offset / 16) as usize;
+                let c = mimop_stm32_common::ip::merge(
+                    self.adc.model.opamp(i),
+                    shifted,
+                    lanes,
+                    0x2007f96f,
+                );
+                if offset & 15 != 0 || c & 0x2004080a != 0 || c & 1 != 0 && c & 64 == 0 {
+                    Err("unsupported OPAMP trim, calibration or external feedback")
+                } else {
+                    self.adc.model.set_opamp(i, c, self.now);
+                    self.adc_changed();
+                    Ok(())
+                }
+            }
+            Target::Dfsdm if self.rcc.dfsdm_enabled() => {
+                let result = self.adc.model.dfsdm.write(offset, shifted, lanes, true);
+                self.service_dma();
+                self.adc_changed();
+                result
+            }
+            Target::Comp if self.rcc.comp_enabled() => self.write_comp(offset, shifted, lanes),
             Target::Vref if self.rcc.vref_enabled() => {
                 let result = self.adc.model.write_vref(offset, shifted, lanes, self.now);
                 self.adc_changed();
@@ -1276,8 +1345,15 @@ impl Stm32h743Bus {
             }
             Target::Rng if self.rcc.rng_enabled() => self.rng.write(offset, shifted, lanes),
             Target::Dac if self.rcc.link_enabled(crate::dac::GATE) => {
+                self.timer_lines_dirty |= crate::tim::TimId::Tim6.irq_mask();
                 let due = self.dac_due(self.now);
-                let result = self.adc.model.dac_mut(self.now).write(offset, shifted, due);
+                let result = self.adc.model.dac_mut(self.now).write(
+                    offset,
+                    shifted,
+                    due,
+                    self.now,
+                    self.rcc.clocks().cpu_hz,
+                );
                 self.adc_changed();
                 result
             }
@@ -1485,6 +1561,20 @@ impl Stm32h743Bus {
         }
         if self.rcc.rng_reset() {
             self.rng = Default::default();
+        }
+        self.adc.model.dfsdm_enabled = self.rcc.dfsdm_enabled();
+        if self.rcc.dfsdm_reset() {
+            *self.adc.model.dfsdm = Default::default();
+            self.adc_changed();
+        }
+        if self.rcc.opamp_reset() {
+            for i in 0..2 {
+                self.adc.model.set_opamp(i, 0, self.now);
+            }
+            self.adc_changed();
+        }
+        if self.rcc.comp_reset() {
+            self.reset_comp();
         }
         if self.rcc.vref_reset() {
             self.adc.model.reset_vref(self.now);

@@ -121,6 +121,8 @@ impl Default for Unit {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Adc {
+    pub(crate) dfsdm: Box<mimop_stm32_common::ip::dfsdm::Dfsdm>,
+    pub(crate) dfsdm_enabled: bool,
     inputs: Inputs,
     units: [Unit; 3],
     common: [Common; 2],
@@ -130,6 +132,8 @@ pub struct Adc {
 impl Default for Adc {
     fn default() -> Self {
         Self {
+            dfsdm: Default::default(),
+            dfsdm_enabled: false,
             units: Default::default(),
             common: Default::default(),
             now: 0,

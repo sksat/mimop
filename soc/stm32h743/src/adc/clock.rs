@@ -60,7 +60,15 @@ impl Unit {
         }
         self.begin(Phase::Idle, 0);
     }
-    fn advance(&mut self, c: &Common, hz: u32, ticks: u64, i: usize, inputs: &Inputs) {
+    fn advance(
+        &mut self,
+        c: &Common,
+        hz: u32,
+        ticks: u64,
+        i: usize,
+        inputs: &Inputs,
+        mut dfsdm: Option<&mut mimop_stm32_common::ip::dfsdm::Dfsdm>,
+    ) {
         let Some((n, d)) = self.rate(c, hz) else {
             return;
         };
@@ -89,9 +97,16 @@ impl Unit {
         while whole >= self.remaining as u128 {
             whole -= self.remaining as u128;
             self.finish(i, inputs);
+            if self.r[CFGR] & DMNGT == DFSDM
+                && self.r[ISR] & EOC != 0
+                && let Some(f) = dfsdm.as_deref_mut()
+                && f.adc(i, self.scan.fifo[0].0 as i16)
+            {
+                self.take_head();
+            }
             // Inputs and clocks are constant throughout a sync. Once even the FIFO
             // and sticky flags repeat, whole scans have no observable side effects.
-            if whole > 65536 && self.sequence_boundary() {
+            if whole > 65536 && dfsdm.is_none() && self.sequence_boundary() {
                 if let Some((previous, at)) = &boundary
                     && previous == self
                 {
@@ -138,6 +153,7 @@ impl Adc {
                 now.0 - self.now,
                 i,
                 &self.inputs,
+                (self.dfsdm_enabled && u.r[CFGR] & DMNGT == DFSDM).then_some(self.dfsdm.as_mut()),
             );
         }
         self.now = now.0;

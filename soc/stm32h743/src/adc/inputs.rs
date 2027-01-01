@@ -55,6 +55,7 @@ pub(super) struct Inputs {
     closed: [bool; 4],
     pub(super) vref: mimop_stm32_common::ip::vrefbuf::Vrefbuf,
     internal: mimop_stm32_common::ip::adc::Internal,
+    opamp: [u32; 2],
     dac: Dac,
 }
 impl Default for Inputs {
@@ -64,6 +65,7 @@ impl Default for Inputs {
             closed: [true; 4],
             vref: Default::default(),
             internal: Default::default(),
+            opamp: [0; 2],
             dac: Default::default(),
         }
     }
@@ -99,6 +101,30 @@ impl Adc {
     pub(crate) fn dac_mut(&mut self, now: Tick) -> &mut Dac {
         self.sync(now);
         &mut self.inputs.dac
+    }
+    pub(crate) fn opamp(&self, i: usize) -> u32 {
+        self.inputs.opamp[i]
+    }
+    pub(crate) fn set_opamp(&mut self, i: usize, c: u32, now: Tick) {
+        self.sync(now);
+        self.inputs.opamp[i] = c;
+    }
+    pub(crate) fn amplifier(&self, i: usize, pos: u32, neg: u32) -> Option<u32> {
+        self.inputs.amplifier(i, pos, neg)
+    }
+    pub(crate) fn dac_pad(&self, i: usize) -> Option<u32> {
+        self.inputs
+            .dac
+            .output(i, false, self.inputs.vref.millivolts())
+            .map(|v| (v + 2048) / 4096)
+    }
+    pub(crate) fn comp_sources(&self) -> [u32; 3] {
+        let v = self.inputs.vref.millivolts();
+        [
+            self.inputs.internal.reference.unwrap_or(VREF_MV),
+            self.inputs.dac.output(0, true, v).unwrap_or(0) / 4096,
+            self.inputs.dac.output(1, true, v).unwrap_or(0) / 4096,
+        ]
     }
     pub(crate) fn set_internal(&mut self, ch: u8, mv: Option<u32>, now: Tick) {
         self.sync(now);
@@ -161,6 +187,15 @@ impl Unit {
                 (1, 6) => Pf14,
                 _ => ADC1[k],
             };
+            if p == Pc4
+                && let Some(v) = inputs.amplifier(
+                    0,
+                    inputs.pads[Pb0 as usize].unwrap_or(0),
+                    inputs.pads[Pc5 as usize].unwrap_or(0),
+                )
+            {
+                return v.min(reference) * 4096;
+            }
             if matches!(p, Pa4 | Pa5)
                 && let Some(v) = inputs.dac.output(usize::from(p == Pa5), false, reference)
             {
@@ -207,5 +242,28 @@ impl Adc {
             && self.hz == hz
             && self.inputs.closed == switches(pmcr)
             && self.inputs.pads.iter().flatten().all(|&v| v <= 3300)
+    }
+}
+
+impl Inputs {
+    fn amplifier(&self, i: usize, pos: u32, neg: u32) -> Option<u32> {
+        let c = self.opamp[i];
+        if c & 1 == 0 {
+            return None;
+        }
+        let pos = if c & 4 == 0 {
+            pos
+        } else {
+            self.dac
+                .output(i, true, self.vref.millivolts())
+                .unwrap_or(0)
+                / 4096
+        };
+        let gain = if c & 96 == 96 { 1 } else { 2 << (c >> 14 & 3) };
+        Some(mimop_stm32_common::ip::comp::amplify(
+            pos,
+            if c & 1 << 17 == 0 { 0 } else { neg },
+            gain,
+        ))
     }
 }

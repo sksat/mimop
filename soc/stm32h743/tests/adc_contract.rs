@@ -84,7 +84,6 @@ const VBATEN: u32 = 1 << 24;
 const LINCALRDYW1: u32 = 1 << 22;
 const SSATE: u32 = 1 << 31;
 const DMA_ONE_SHOT: u32 = 1;
-const DFSDM: u32 = 2;
 const DMA_CIRCULAR: u32 = 3;
 const RES_POS: u32 = 2;
 const EXTSEL_POS: u32 = 5;
@@ -651,7 +650,6 @@ macro_rules! regular_start_halts {
         );
     };
 }
-regular_start_halts!(dfsdm, DFSDM, 0, "unsupported ADC DFSDM");
 
 regular_start_halts!(reserved_ovss, 0, 12 << OVSS_POS, "unsupported ADC OVSS");
 regular_start_halts!(
@@ -1381,4 +1379,24 @@ fn automatic_injection_follows_regular_end() {
     assert_eq!(read_adc12(&mut a, JDR1, 164), 32768);
     assert_eq!(read_adc12(&mut a, ISR, 164) & JEOS, JEOS);
     assert_eq!(a.next_event(), None);
+}
+
+// RM0433 §25.4.32. A master software command also starts ADC2.
+#[test]
+fn regular_dual_common_data() {
+    let mut a = clocked_adc();
+    a.set_pad(Pad::Pa0C, Some(825), Tick(0));
+    a.set_pad(Pad::Pa1C, Some(1650), Tick(0));
+    for unit in [0, ADC2] {
+        write_adc12(&mut a, unit + CR, ADVREGEN, 0);
+    }
+    write_adc12(&mut a, CCR, 6, 100);
+    for (unit, ch) in [(0, 0), (ADC2, 1)] {
+        write_adc12(&mut a, unit + PCSEL, 1 << ch, 100);
+        write_adc12(&mut a, unit + SQR1, ch << 6, 100);
+        write_adc12(&mut a, unit + CR, ADVREGEN | ADEN, 100);
+    }
+    write_adc12(&mut a, CR, ADVREGEN | ADEN | ADSTART, 120);
+    assert_ne!(read_adc12(&mut a, ADC2 + CR, 120) & ADSTART, 0);
+    assert_eq!(read_adc12(&mut a, CDR, 160), 0x80004000);
 }

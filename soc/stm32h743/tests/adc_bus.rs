@@ -955,3 +955,107 @@ fn configurable_sensor_voltage() {
     b.sync(Tick(684));
     assert_eq!(r(&mut b, C + 64), 32768);
 }
+
+// RM0433 §§28.3, 28.7. Interrupt flags clear independently of C1VAL.
+#[test]
+fn comparator_window_and_latched_status() {
+    const COMP: u32 = 0x58003800;
+    let mut b = bus();
+    w(&mut b, R + 0xf4, 1 << 14);
+    b.set_analog_internal(251, Some(1200));
+    b.set_adc_pad(Pad::Pb0, Some(750)).unwrap();
+    w(&mut b, COMP + 12, 7 | 1 << 16 | 64);
+    w(&mut b, COMP + 16, 1 | 16 | 2 << 16);
+    assert_eq!(r(&mut b, COMP) & 3, 1);
+    assert_ne!(r(&mut b, COMP) & (1 << 16), 0);
+    w(&mut b, COMP + 4, 1 << 16);
+    assert_eq!(r(&mut b, COMP), 1);
+    b.set_adc_pad(Pad::Pb0, Some(950)).unwrap();
+    assert_eq!(r(&mut b, COMP) & 3, 3);
+}
+
+// RM0433 §§29.3 and 29.6.1. OPAMP1 takes PB0 and drives PC4.
+#[test]
+fn opamp1_drives_adc1_in4() {
+    for (cfg, code) in [
+        (0x61, 413 * 65536 / 3300),
+        (0x4041, 1652 * 65536 / 3300),
+        (0xc041, 65535),
+    ] {
+        let mut b = bus();
+        ready(&mut b, A, 0);
+        b.set_adc_pad(Pad::Pb0, Some(413)).unwrap();
+        w(&mut b, R + 0xec, 16);
+        w(&mut b, 0x40009000, cfg);
+        w(&mut b, A + 28, 16);
+        w(&mut b, A + 48, 4 << 6);
+        w(&mut b, A + 8, ON | 5);
+        b.sync(Tick(684));
+        assert_eq!(r(&mut b, A + 64), code);
+    }
+}
+
+// RM0433 §30.8. A snapshot preserves the integrator before the last input.
+#[test]
+fn dfsdm_parallel_restore() {
+    use mimop::state::SaveState;
+    let mut s = program(&[0xbf30, 0xe7fe]);
+    const D: u32 = 0x40017000;
+    for (a, v) in [
+        (R + 0xf0, 1 << 28),
+        (D, 0x80002080),
+        (D + 0x114, 3),
+        (D + 0x100, 0x20001),
+        (D + 16, 2),
+        (D + 16, 3),
+        (D + 16, 4),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    let bytes = s.save_state().unwrap();
+    s.restore_state(&bytes).unwrap();
+    s.cpu_write32(D + 16, 5).unwrap();
+    assert_eq!(s.cpu_read32(D + 0x11c).unwrap(), 14 << 8);
+}
+
+// RM0433 §§25.4.28 and 30.4. Accepted signed data acknowledges EOC.
+#[test]
+fn adc_to_dfsdm() {
+    let mut b = bus();
+    ready(&mut b, A, 2);
+    b.set_adc_pad(Pad::Pa0C, Some(1650)).unwrap();
+    let d = 0x40017000;
+    w(&mut b, R + 0xf0, 1 << 28);
+    w(&mut b, d, 0x80001080);
+    w(&mut b, d + 0x114, 0);
+    w(&mut b, d + 0x100, 0x20001);
+    w(&mut b, A + 8, ON | 5);
+    b.sync(Tick(684));
+    assert_eq!(r(&mut b, A) & 4, 0);
+    assert_eq!(r(&mut b, d + 0x11c), 0xff800000);
+}
+
+// RM0433 §§12, 30.6. DMAMUX1 request 101 consumes FLT0 regular data.
+#[test]
+fn dfsdm_dma() {
+    let mut b = bus();
+    let d = 0x40017000;
+    let c = 0x40020010;
+    for (a, v) in [
+        (R + 0xd8, 1),
+        (R + 0xf0, 1 << 28),
+        (d, 0x80002080),
+        (d + 0x100, 0x220001),
+        (0x40020800, 101),
+        (c + 4, 1),
+        (c + 8, d + 0x11c),
+        (c + 12, 0x38000000),
+        (c, 0x5001),
+        (d + 16, 42),
+    ] {
+        w(&mut b, a, v);
+    }
+    b.sync(Tick(2));
+    assert_eq!(r(&mut b, 0x38000000), 42 << 8);
+    assert_eq!(r(&mut b, d + 0x108) & 2, 0);
+}

@@ -503,6 +503,24 @@ impl Rcc {
     pub(crate) fn csi_ready(&self) -> bool {
         self.reg(CR) & (1 << 8) != 0
     }
+    pub(crate) fn opamp_enabled(&self) -> bool {
+        self.reg(APB1HENR) & 16 != 0 && !self.opamp_reset()
+    }
+    pub(crate) fn opamp_reset(&self) -> bool {
+        self.reg(APB1HRSTR) & 16 != 0
+    }
+    pub(crate) fn dfsdm_enabled(&self) -> bool {
+        self.reg(APB2ENR) & (1 << 28) != 0 && !self.dfsdm_reset()
+    }
+    pub(crate) fn dfsdm_reset(&self) -> bool {
+        self.reg(APB2RSTR) & (1 << 28) != 0
+    }
+    pub(crate) fn comp_enabled(&self) -> bool {
+        self.reg(APB4ENR) & (1 << 14) != 0 && !self.comp_reset()
+    }
+    pub(crate) fn comp_reset(&self) -> bool {
+        self.reg(APB4RSTR) & (1 << 14) != 0
+    }
     pub(crate) fn vref_enabled(&self) -> bool {
         self.reg(APB4ENR) & (1 << 15) != 0 && !self.vref_reset()
     }

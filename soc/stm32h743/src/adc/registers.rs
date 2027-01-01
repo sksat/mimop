@@ -202,6 +202,11 @@ impl Adc {
                 v | (self.units[i].r[ISR] & INTERRUPTS) << (16 * j)
             })),
             CCR => Ok(c.ccr),
+            CDR if b as usize == 0 && matches!(c.ccr & DUAL, 1 | 6) => {
+                let lo = self.units[0].data_read(DR);
+                let hi = self.units[1].data_read(DR);
+                Ok((lo & 65535) | (hi << 16))
+            }
             CDR | CDR2 => Err("unsupported ADC dual data"),
             _ => {
                 let (i, k) = decode(b, o)?;
@@ -275,8 +280,32 @@ impl Adc {
             }
             CR => {
                 let mut next = u.clone();
-                let limit = next.command(i, c, self.hz, v & lanes, lanes)?;
-                *u = next;
+                let mut limit = next.command(i, c, self.hz, v & lanes, lanes)?;
+                let mode = c.ccr & DUAL;
+                let paired = match mode {
+                    1 => STARTS | ADSTP | JADSTP,
+                    5 => JADSTART | JADSTP,
+                    6 => ADSTART | ADSTP,
+                    _ => 0,
+                };
+                let cmd = v & lanes & paired & !cr;
+                if i == 0 && cmd != 0 {
+                    let mut slave = self.units[1].clone();
+                    if slave.r[CR] & ADEN == 0 {
+                        return Err("unsupported ADC dual mode");
+                    }
+                    let shared = CONT | AUTDLY | DISCEN | DISCNUM | JDISCEN | JQM | JAUTO;
+                    let fields = shared | if mode == 5 { 0 } else { EXTSEL | EXTEN };
+                    slave.r[CFGR] = (slave.r[CFGR] & !fields) | (next.r[CFGR] & fields);
+                    if mode != 6 {
+                        let fields = JEXTSEL | JEXTEN;
+                        slave.r[JSQR] = (slave.r[JSQR] & !fields) | (next.r[JSQR] & fields);
+                    }
+                    let other = slave.command(1, c, self.hz, cmd, paired)?;
+                    limit = limit.or(other);
+                    self.units[1] = slave;
+                }
+                self.units[i] = next;
                 return Ok(limit);
             }
             IER => {

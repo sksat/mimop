@@ -151,6 +151,24 @@ impl Stm32h743Bus {
     }
     fn route(&self, c: usize, s: usize, dir: u32) -> Option<(u32, bool)> {
         let request = self.mux.selected_request(8 * c + s)?;
+        if (67..=68).contains(&request) && dir == 1 {
+            let i = usize::from(request - 67);
+            let par = self.dma[c].streams[s].par;
+            return mimop_stm32_common::ip::dac::Dma::destination(i, par).then(|| {
+                (
+                    par,
+                    self.rcc.link_enabled(crate::dac::GATE) && self.adc.model.dac().dma.request(i),
+                )
+            });
+        }
+        if (101..=104).contains(&request) && dir == 0 {
+            let i = usize::from(request - 101);
+            let par = self.dma[c].streams[s].par;
+            return Some((
+                0x40017118 + i as u32 * 128 + (par & 4),
+                self.rcc.dfsdm_enabled() && self.adc.model.dfsdm.dma(i, par & 4 != 0),
+            ));
+        }
         if let Some(unit) = adc_unit(request) {
             let stream = &self.dma[c].streams[s];
             if dir != 0 || stream.peripheral_size().is_none() {

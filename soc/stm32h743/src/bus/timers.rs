@@ -31,7 +31,10 @@ impl Stm32h743Bus {
             45 => t(Tim8).is_some_and(Tim::trigger_commutation_irq) || active(Tim14),
             46 => t(Tim8).is_some_and(Tim::compare_irq),
             50 => active(Tim5),
-            54 => active(Tim6),
+            54 => {
+                active(Tim6)
+                    || self.rcc.link_enabled(crate::dac::GATE) && self.adc.model.dac().irq()
+            }
             55 => active(Tim7),
             116 => active(Tim15),
             117 => active(Tim16),
@@ -141,6 +144,9 @@ impl Stm32h743Bus {
     }
 
     pub(crate) fn serial_output(&self, port: PortId, pin: usize) -> Option<bool> {
+        if port == PortId::C && pin == 5 && Self::pad_alternate(self.gpio(port), pin, 13) {
+            return (self.read_comp(12) & 1 != 0).then_some(self.read_comp(0) & 1 != 0);
+        }
         let p = port as usize;
         for &(q, n, i, tx) in &self.routes.data {
             let u = &self.usart[i];
@@ -403,6 +409,13 @@ impl Stm32h743Bus {
             }
             let levels = self.gpio[port].pad_levels();
             let changed = self.exti.sample(port, levels, &self.exticr);
+            if changed & levels & 512 != 0
+                && self.exticr[2] >> 4 & 15 == port as u32
+                && self.rcc.link_enabled(crate::dac::GATE)
+            {
+                self.dac_edge(crate::dac::Trigger::Exti9, self.now);
+                self.adc_changed();
+            }
             if self.adc.pads {
                 for line in [11, 15] {
                     let bit = 1 << line;
@@ -498,6 +511,9 @@ impl Stm32h743Bus {
             for id in TimId::ALL {
                 self.timer_lines_dirty |= id.irq_mask();
             }
+        }
+        if matches!(offset, 68 | 96 | 100) {
+            self.analog_breaks();
         }
         if matches!(offset, 8 | 24 | 28 | 68 | 0x60 | 0x64) {
             self.timer_aux();

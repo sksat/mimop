@@ -26,7 +26,10 @@ pub(super) enum Block {
     Fmc,
     QuadSpi,
     Rng,
+    Opamp,
+    Comp,
     Vref,
+    Dfsdm,
     Dac,
     Hrtim,
     Rtc,
@@ -97,6 +100,7 @@ const fn page(start: u32) -> [Block; 256] {
             0x4001_4000 => Tim(TimId::Tim15),
             0x4001_4400 => Tim(TimId::Tim16),
             0x4001_4800 => Tim(TimId::Tim17),
+            0x4001_7000 => Dfsdm,
             0x4000_7400 => Dac,
             0x4001_7400 => Hrtim,
             0x5802_4c00 => Crc,
@@ -105,6 +109,8 @@ const fn page(start: u32) -> [Block; 256] {
             0x5800_2800 => Lptim(2),
             0x5800_2c00 => Lptim(3),
             0x5800_3000 => Lptim(4),
+            0x4000_9000 => Opamp,
+            0x5800_3800 => Comp,
             0x5800_3c00 => Vref,
             0x5800_4800 => Iwdg,
             SPI1_BASE => Spi(SpiId::Spi1),
@@ -230,7 +236,10 @@ impl Stm32h743Bus {
             Block::Hrtim if offset < 0x300 && offset % 128 <= 0x68 || offset >= 0x380 => {
                 Target::Hrtim
             }
+            Block::Opamp if offset <= 0x1c => Target::Opamp,
+            Block::Comp if offset <= 16 => Target::Comp,
             Block::Vref if offset <= 4 => Target::Vref,
+            Block::Dfsdm if offset < 0x300 => Target::Dfsdm,
             Block::Dac if offset <= 0x4c => Target::Dac,
             Block::Rng if offset <= 8 => Target::Rng,
             Block::Rcc if self.rcc.read(offset).is_some() => Target::Rcc,
