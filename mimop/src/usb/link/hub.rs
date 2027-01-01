@@ -11,6 +11,7 @@ pub(super) struct Port {
     reset: Option<u64>,
     split: Option<(u64, Token)>,
     result: Option<Answer>,
+    replay: Option<(u8, u8)>,
 }
 impl Port {
     pub fn active(&self) -> bool {
@@ -27,6 +28,7 @@ impl Port {
     fn cancel(&mut self) {
         self.reset = None;
         self.split = None;
+        self.replay = None;
         self.result = None
     }
     pub fn service(&mut self, at: u64) {
@@ -42,6 +44,9 @@ impl Port {
             self.split = None;
             self.result = Some(self.child.token(due, t));
             self.child.handshake(due, true);
+            if matches!(self.result, Some(Answer::Data(..))) && matches!(t.ep, 0 | 2) {
+                self.replay = Some((self.child.address, t.ep));
+            }
         }
     }
     pub fn valid(&self) -> bool {
@@ -56,6 +61,11 @@ impl Port {
             && self
                 .split
                 .is_none_or(|(_, t)| self.result.is_none() && self.child.valid_token(t))
+            && self.replay.is_none_or(|(address, ep)| {
+                address == self.child.address
+                    && matches!(ep, 0 | 2)
+                    && matches!(self.result, Some(Answer::Data(..)))
+            })
             && !matches!(self.result,Some(Answer::Data(_,p)) if !p.valid())
     }
     fn connect(&mut self, on: bool) {
@@ -120,6 +130,7 @@ impl Peer {
                     reset: None,
                     split: None,
                     result: None,
+                    replay: None,
                 })
                 .collect(),
             ..Self::default()
@@ -171,20 +182,30 @@ impl Peer {
             return Err("split requires HS hub");
         }
         let p = self.port(n).ok_or("invalid split port")?;
-        if !p.active() || p.split.is_some() || p.result.is_some() || !p.child.valid_token(t) {
+        if !p.active()
+            || p.split.is_some()
+            || (p.result.is_some() && p.replay != Some((t.address, t.ep)))
+            || !p.child.valid_token(t)
+        {
             return Err("invalid or busy translator");
         }
+        p.replay = None;
+        p.result = None;
         p.split = Some((
             at.saturating_add(if p.child.keyboard { 1500 } else { 750 }),
             t,
         ));
         Ok(())
     }
-    /// None means NYET. The TT retains completed data until the host collects it.
+    /// None means NYET. Bulk and control IN data survive a lost complete-split.
     pub fn complete_split(&mut self, at: u64, n: u8) -> Option<Answer> {
         let p = self.port(n)?;
         p.service(at);
-        p.result.take()
+        if p.replay.is_some() {
+            p.result
+        } else {
+            p.result.take()
+        }
     }
     pub fn destination(&mut self, address: u8) -> Option<&mut Self> {
         if self.address == address || self.ports.is_empty() {

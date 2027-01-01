@@ -134,6 +134,7 @@ fn split_keyboard() {
         hub.complete_split(140000, 1),
         Some(Answer::Data(Pid::Data0, Packet::new(&[1; 8]).unwrap()))
     );
+    assert_eq!(hub.complete_split(140001, 1), None);
 }
 
 // HID 1.11 §§7.2.2–7.2.6, USB 2.0 §9.4.9. Polling, idle repeat and remote wake.
@@ -186,4 +187,49 @@ fn unchanged_connection() {
         h.connect_port(1, on).unwrap();
         assert_eq!(h, before);
     }
+}
+
+#[test]
+fn split_retries() {
+    for ep in [0, 2] {
+        let mut h = active_hub(Peer::cdc());
+        let child = h.child(1).unwrap();
+        if ep == 0 {
+            send(
+                child,
+                0,
+                Kind::Setup(Pid::Data0, [128, 6, 0, 1, 0, 0, 18, 0]),
+                true,
+            );
+        } else {
+            child.enqueue(&[1]).unwrap();
+            child.enqueue(&[2]).unwrap();
+        }
+        let t = Token {
+            address: 3,
+            ep,
+            kind: Kind::In,
+        };
+        h.start_split(130000, 1, t).unwrap();
+        assert!(h.start_split(130001, 1, t).is_err());
+        h.service(131000);
+        let advanced = h.child(1).unwrap().clone();
+        assert!(h.start_split(131000, 1, Token { ep: 2 - ep, ..t }).is_err());
+        let first = h.complete_split(131000, 1);
+        assert!(matches!(first, Some(Answer::Data(..))));
+        h = restore(&h);
+        assert_eq!(h.complete_split(131001, 1), first);
+        assert_eq!(h.child(1).unwrap(), &advanced);
+        h.start_split(131002, 1, t).unwrap();
+        assert_eq!(h.complete_split(131003, 1), None);
+        let second = h.complete_split(132000, 1);
+        assert!(matches!(second, Some(Answer::Data(..))));
+        assert_ne!(first, second);
+    }
+}
+
+fn restore(p: &Peer) -> Peer {
+    let saved: Peer = postcard::from_bytes(&postcard::to_allocvec(p).unwrap()).unwrap();
+    assert!(saved.valid_port());
+    saved
 }
