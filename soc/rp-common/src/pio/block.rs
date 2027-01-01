@@ -936,7 +936,6 @@ impl<V: PioVersion> PioCore<V> {
         }
         let pc = (sm.pc as usize) & 0x1f;
         let raw = self.instr_mem[pc];
-        let cfg = &self.sm_config[i];
         let entry = self.decoded_cache[pc];
         if entry.key != decode_key(raw, self.sm_config[i].side_set) {
             return false;
@@ -971,23 +970,28 @@ impl<V: PioVersion> PioCore<V> {
                 self.fdebug |= 1 << (24 + i);
             }
             FastOp::Branch if sm.stall.is_none() => {
-                let d = entry.decoded.unwrap();
-                if let Opcode::Jmp { condition, address } = d.opcode {
-                    if condition == super::instruction::JmpCondition::Pin {
-                        return false;
-                    }
-                    super::execute::exec_jmp(sm, cfg, condition, address, 0);
-                } else {
-                    super::execute::advance_pc(sm, cfg);
-                }
-                sm.delay_remaining = d.delay;
-                let mut pins = GpioPending::new();
-                super::execute::apply_side_set(cfg, &d, &mut pins);
-                self.commit_gpio(&pins);
+                return self.cached_branch(i, entry.decoded.unwrap());
             }
             FastOp::Out => return self.cached_out(i, entry.decoded),
             _ => return false,
         }
+        true
+    }
+
+    #[inline(never)]
+    fn cached_branch(&mut self, i: usize, d: PioInstruction) -> bool {
+        let sm = &mut self.sm[i];
+        let cfg = &self.sm_config[i];
+        if let Opcode::Jmp { condition, address } = d.opcode {
+            if condition == super::instruction::JmpCondition::Pin {
+                return false;
+            }
+            super::execute::exec_jmp(sm, cfg, condition, address, 0);
+        } else {
+            super::execute::advance_pc(sm, cfg);
+        }
+        sm.delay_remaining = d.delay;
+        self.cached_side(i, d.side_set);
         true
     }
 
@@ -1039,8 +1043,13 @@ impl<V: PioVersion> PioCore<V> {
             return false;
         }
         self.fdebug |= 1 << (24 + i);
-        // A waiting instruction drives its side-set on every attempt.
-        if let Some(value) = decoded.and_then(|d| d.side_set) {
+        self.cached_side(i, decoded.and_then(|d| d.side_set));
+        true
+    }
+
+    fn cached_side(&mut self, i: usize, side: Option<u8>) {
+        let config = &self.sm_config[i];
+        if let Some(value) = side {
             let mask = super::execute::pin_mask(config.sideset_base, config.side_set.count);
             let value = u32::from(value).rotate_left(config.sideset_base.into()) & mask;
             let pins = if config.side_set_pindirs {
@@ -1050,7 +1059,6 @@ impl<V: PioVersion> PioCore<V> {
             };
             *pins = (*pins & !mask) | value;
         }
-        true
     }
 
     /// Step the only due machine.
