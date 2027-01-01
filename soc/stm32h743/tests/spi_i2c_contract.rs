@@ -1500,3 +1500,50 @@ fn ac97_slave_drives_sync() {
         assert_eq!(b.gpio(D).af_output(4), Some(n < 16));
     }
 }
+
+// RM0433 §51.4.14, RM0390 §28.3.13, RM0351 §43.3.13.
+// An early pulse raises AFSDET without realigning data. The expected edge can still be late.
+#[test]
+fn sai_slave_sync_errors() {
+    use mimop_stm32h743::gpio::PortId::D;
+    for early in [false, true] {
+        for high in [false, true] {
+            let mut b = bus();
+            let a = 0x40016000;
+            w(&mut b, R + 0xf0, 1 << 24);
+            w(&mut b, R + 0xe0, 8);
+            w(&mut b, 0x58020c00, 0x20a);
+            w(&mut b, 0x58020c20, 0x60066);
+            w(
+                &mut b,
+                a + 12,
+                15 | (u32::from(high) << 17) | (u32::from(early) << 18),
+            );
+            w(&mut b, a + 16, 65536);
+            w(&mut b, a + 20, 96);
+            w(&mut b, a + 4, 0x90083);
+            for n in 0u32..=32 {
+                let fs = matches!(n, 0 | 5 | 16);
+                let data = 0x8215u16.rotate_left(n.wrapping_sub(u32::from(early))) & 0x8000 != 0;
+                b.gpio_mut(D).set_external(4, Some(fs == high));
+                b.gpio_mut(D).set_external(1, Some(data));
+                b.gpio_mut(D).set_external(0, Some(true));
+                b.gpio_mut(D).set_external(0, Some(false));
+                let expected = match n {
+                    5 => 32,
+                    32 => 64,
+                    _ => 0,
+                };
+                assert_eq!(r(&mut b, a + 24) & 96, expected, "edge {n}");
+                assert_eq!(b.irq_line(114), expected != 0);
+                if expected != 0 {
+                    w(&mut b, a + 28, expected);
+                    assert!(!b.irq_line(114));
+                }
+                if n == 15 + u32::from(early) {
+                    assert_eq!(r(&mut b, a + 32), 0x8215);
+                }
+            }
+        }
+    }
+}

@@ -243,10 +243,10 @@ impl Fabric {
                 s.pdm.levels = (s.pdm.levels & !(1 << index)) | (u8::from(level) << index);
             }
             for j in 0..2 {
-                let Some(dev) = &self.devices[i] else {
+                let Some(dev) = &mut self.devices[i] else {
                     continue;
                 };
-                let b = &dev.blocks[j];
+                let b = &mut dev.blocks[j];
                 if b.cfg[0] & EN == 0 {
                     continue;
                 }
@@ -272,12 +272,23 @@ impl Fabric {
                         == (b.cfg[2] & (1 << 17) != 0);
                     let start = active && !r.fs;
                     r.fs = active;
-                    if !r.locked {
+                    let before = b.cfg[2] & (1 << 18) != 0;
+                    if r.locked {
+                        // An early FS must not displace the current frame (RM0433 §51.4.14).
+                        let expected = if before {
+                            b.bit + 1 == b.length()
+                        } else {
+                            b.bit == 0
+                        };
+                        if start != expected {
+                            b.flags |= if start { 1 << 5 } else { 1 << 6 };
+                        }
+                    } else {
                         if !start {
                             continue;
                         }
                         r.locked = true;
-                        if b.cfg[2] & (1 << 18) != 0 {
+                        if before {
                             return false;
                         }
                     }
