@@ -2022,3 +2022,24 @@ fn qingke_debug_transfers() {
         assert_eq!(s.read_modify_write(0, raw), both);
     }
 }
+
+// RM §§12.2.2.3, 12.4.3. Select falling edges before dividing by two.
+#[test]
+fn inverted_external_clock() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.bus.access(0x4002101c, 4, Some(1)).unwrap();
+    s.bus.access(0x40000008, 2, Some(0xd000)).unwrap();
+    s.bus.access(0x40000000, 2, Some(1)).unwrap();
+    s.run_until(120).unwrap();
+    for (drive, count) in [
+        (Drive::High, 0),
+        (Drive::Low, 0),
+        (Drive::High, 0),
+        (Drive::Low, 1),
+    ] {
+        s.drive_pad(PortId::A, 19, drive).unwrap();
+        s.run_until(s.now + 120).unwrap();
+        assert_eq!(s.bus.access(0x40000024, 2, None).unwrap(), count);
+    }
+}

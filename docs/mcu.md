@@ -1026,7 +1026,8 @@ trigger one another through ITR0 and ITR1. TRGO supports reset, enable, update, 
 pulses and PWM reference levels. TI1 and TI2 can reset, gate, start or clock the
 counter. TIM1 and TIM2 also accept quadrature input and prescaled ETR clocks. Direct
 capture and ETR inputs use the configured sample rate and stable sample count. ETR
-inversion and gating on a divided ETR are unsupported. TIM1 and TIM2 drive
+inversion follows §12.2.2.3 despite the RO label on ETP in §12.4.3. The duty
+cycle of divided ETR is unspecified, so gating on that signal is unsupported. TIM1 and TIM2 drive
 complementary PWM with dead time, BKIN, automatic recovery and register locks. The
 transition to the idle level on break is immediate. Update, compare, capture and
 trigger events can request DMA transfers for timer registers, GPIO, memory or mapped

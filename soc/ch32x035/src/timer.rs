@@ -216,7 +216,7 @@ impl Timer {
     fn supported_slave(v: u32, general: bool) -> bool {
         let ts = v >> 4 & 7;
         let sms = v & 7;
-        if v & !0x7f77 != 0 || general && (v & !0x77 != 0 || ts == 7 || matches!(sms, 1..=3)) {
+        if v & !0xff77 != 0 || general && (v & !0x77 != 0 || ts == 7 || matches!(sms, 1..=3)) {
             return false;
         }
         if v & ECE != 0 && (matches!(sms, 1..=3) || ts == 7 && matches!(sms, 4..=6)) {
@@ -231,7 +231,9 @@ impl Timer {
     }
 
     fn input_level(&self, c: usize) -> bool {
-        self.levels[c] ^ (c < 2 && self.ccer & (2 << (4 * c)) != 0)
+        self.levels[c]
+            ^ (c == 4 && self.slave & 0x8000 != 0)
+            ^ (c < 2 && self.ccer & (2 << (4 * c)) != 0)
     }
     fn gated(&self) -> bool {
         self.slave & 7 == 5
