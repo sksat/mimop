@@ -55,6 +55,7 @@ impl Pioc {
             }
             12 if v == 0 => self.sfr[12] = 0,
             10 | 11 if v & !3 == 0 => self.sfr[reg as usize] = v,
+            28 if (v ^ self.sfr[28]) & 127 == 0 => self.sfr[28] = v,
             29 => {
                 self.sfr[29] = v;
                 self.sfr[28] |= 0xc0;
@@ -102,6 +103,13 @@ impl Pioc {
             4..=7 => {
                 self.acc = 0;
                 self.flags(0, None);
+            }
+            0x18 => {
+                let addr = usize::from(u16::from_le_bytes([self.sfr[4], self.acc]));
+                let i = 0x4000 + 2 * addr;
+                let word = ram.get(i..i + 2).ok_or("PIOC code read outside 2K words")?;
+                self.acc = word[0];
+                self.sfr[4] = word[1];
             }
             0x1c | 0x1e | 0x1f => {
                 let b = match op {
@@ -213,7 +221,7 @@ impl Pioc {
                         let (v, c) = x.overflowing_add(self.acc);
                         (v, Some(c))
                     }
-                    13 => (x.wrapping_sub(self.acc), Some(x >= self.acc)),
+                    13 => (x.wrapping_sub(self.acc), Some(x < self.acc)),
                     14 => (x << 1 | carry, Some(x & 128 != 0)),
                     _ => (x >> 1 | carry << 7, Some(x & 1 != 0)),
                 };
@@ -229,6 +237,8 @@ impl Pioc {
                 }
             }
             0x2200..=0x22ff => self.sfr[4] = r,
+            0x2300..=0x23ff => self.write(10, r)?,
+            0x2500..=0x25ff => self.write(11, r)?,
             0x2400..=0x24ff => self.sfr[9] = r,
             0x2600..=0x26ff => self.write(1, r)?,
             0x2700..=0x27ff => self.write(0, r)?,
@@ -236,7 +246,7 @@ impl Pioc {
                 let (v, c) = if op & 256 == 0 {
                     self.acc.overflowing_add(r)
                 } else {
-                    (r.wrapping_sub(self.acc), r >= self.acc)
+                    r.overflowing_sub(self.acc)
                 };
                 self.flags(v, Some(c));
                 if op & 512 == 0 {

@@ -2760,3 +2760,32 @@ fn pioc_bit_transfers() {
     assert_eq!(s.bus.access(base + 11, 1, None).unwrap() & 1, 1);
     assert_eq!(s.bus.access(base + 33, 1, None).unwrap(), 128);
 }
+
+// RM §22.1, pioc-parser 0.1.1 pin literals and pioc-programs rgb1w.pio command dispatch.
+#[test]
+fn pioc_read_code_and_dispatch() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    let base = 0x40026c00;
+    for (i, word) in [
+        0x2301u16, 0x2501, 0x471c, 0x2802, 0x2f20, 0x3807, 0x0030, 0x2201, 0x0018, 0x1020, 0x0204,
+        0x1021, 0x4f1c, 0x0014,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        s.bus.ram[0x4000 + 2 * i..][..2].copy_from_slice(&word.to_le_bytes());
+    }
+    s.bus.ram[0x4402..0x4404].copy_from_slice(&[0x34, 0x12]);
+    s.bus.access(base + 28, 1, Some(5)).unwrap();
+    s.run_until(120).unwrap();
+    for (addr, mask, expected) in [
+        (10, 3, 1),
+        (11, 3, 1),
+        (28, 128, 128),
+        (32, 255, 52),
+        (33, 255, 18),
+    ] {
+        assert_eq!(s.bus.access(base + addr, 1, None).unwrap() & mask, expected);
+    }
+}
