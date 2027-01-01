@@ -52,8 +52,9 @@ impl Array {
                 Some(a) => {
                     a & 31 == 0
                         && self.lookup(a) == Some(i)
-                        && m::window(a, 32)
-                            .is_some_and(|(b, _)| matches!(b, 3..=5) || b == 0 && !l.dirty)
+                        && (matches!(a >> 28, 6 | 7 | 12 | 13)
+                            || m::window(a, 32)
+                                .is_some_and(|(b, _)| matches!(b, 3..=5) || b == 0 && !l.dirty))
                         && (ways == 4 || !l.dirty)
                 }
             })
@@ -84,7 +85,27 @@ impl Stm32h743Bus {
             return;
         }
         let base = line.base.unwrap();
-        let (bank, pos) = m::window(base, 32).unwrap();
+        let Some((bank, pos)) = m::window(base, 32) else {
+            // Never translate dirty RAM into NOR command cycles after remapping.
+            if !self.cacheable_fmc(base, Some(0)) {
+                self.attention
+                    .set_unsupported(format!("FMC cache writeback unavailable at {base:#x}"));
+                return;
+            }
+            for k in (0..32).step_by(4) {
+                let v = read_bytes(&line.bytes, k, 4);
+                if self
+                    .external_access(base + k as u32, AccessWidth::Word, Some(v))
+                    .is_err()
+                {
+                    self.attention
+                        .set_unsupported(format!("FMC cache writeback failed at {base:#x}"));
+                    return;
+                }
+            }
+            line.dirty = false;
+            return;
+        };
         if !self.ram_checks.is_empty() {
             self.ram_checks
                 .retain(|a, _| !(*a >= base && *a < base + 32));
@@ -136,8 +157,9 @@ impl Stm32h743Bus {
             return None;
         }
         let n = mimop::bus::width_bytes(width);
-        let (bank, pos) = m::window(a, n)?;
-        if !matches!(bank, 0 | 3..=5)
+        let internal = m::window(a, n);
+        let (bank, pos) = internal.unwrap_or((usize::MAX, a as usize));
+        if internal.is_some() && !matches!(bank, 0 | 3..=5)
             || !a.is_multiple_of(n)
             || bank == 0 && (store.is_some() || !self.flash_if.readable(pos & !31, 32))
         {
@@ -146,6 +168,7 @@ impl Stm32h743Bus {
         let attr = scs.mpu().and_then(|m| m.region_attributes(a));
         let policy = match attr {
             None if bank == 0 => 2,
+            None if a >= 0xc0000000 => return None,
             None => 1,
             Some(r) if r & (1 << 18) != 0 => return None,
             Some(r) => match (r >> 19 & 7, r >> 16 & 3) {
@@ -165,6 +188,11 @@ impl Stm32h743Bus {
         if hit.is_none() && store.is_some() && policy != 1 {
             return None;
         }
+        if internal.is_none()
+            && (!self.cacheable_fmc(a, store) || hit.is_none() && !self.cacheable_fmc(a, None))
+        {
+            return None;
+        }
         let mut c = self.caches.take().unwrap();
         let array = if instruction {
             &mut c.instruction
@@ -177,7 +205,14 @@ impl Stm32h743Bus {
             self.clean_line(l);
             l.base = Some(base);
             let p = pos & !31;
-            if bank != 0 && !self.ram_checks.is_empty() {
+            if internal.is_none() {
+                for k in (0..32).step_by(4) {
+                    let word = self
+                        .external_access(base + k as u32, AccessWidth::Word, None)
+                        .expect("validated aligned FMC line");
+                    l.bytes[k..k + 4].copy_from_slice(&word.to_le_bytes());
+                }
+            } else if bank != 0 && !self.ram_checks.is_empty() {
                 for k in (0..32).step_by(8) {
                     l.bytes[k..k + 8]
                         .copy_from_slice(&self.ecc_access(bank, p + k, 8, false).to_le_bytes());

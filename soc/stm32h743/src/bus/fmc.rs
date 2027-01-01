@@ -224,6 +224,22 @@ impl Stm32h743Bus {
         }
         Ok((bank, bytes))
     }
+    pub(super) fn cacheable_fmc(&self, address: u32, write: Option<u32>) -> bool {
+        let control = self.fmc.read(0).unwrap();
+        let map = control >> 24 & 3;
+        if !self.rcc.fmc_enabled() || control >> 31 == 0 || map == 3 {
+            return false;
+        }
+        if address >> 28 == if map == 1 { 12 } else { 6 } {
+            self.parallel_bank(address, write).is_ok_and(|(i, _)| {
+                let device = self.external[i].as_ref().unwrap();
+                device.bytes().len() >= 32 && (write.is_none() || !device.is_nor())
+            })
+        } else {
+            self.sd_bank(address, write, map).is_ok()
+        }
+    }
+
     pub(super) fn peek_external(&self, address: u32, n: usize) -> Option<u32> {
         let control = self.fmc.read(0)?;
         let map = control >> 24 & 3;

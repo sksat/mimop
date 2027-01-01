@@ -214,3 +214,30 @@ fn tfbga_word_lanes() {
         }
     }
 }
+
+// PM0253 §§2.2, 4.8 and RM0433 §22.6. NE1 is Normal memory in the default map.
+#[test]
+fn external_cache_visibility() {
+    let mut s = program(&[0xe7fe]);
+    let b = s.bus_mut();
+    b.attach_fmc(1, ExternalMemory::sram(vec![0; 4096]))
+        .unwrap();
+    init(b);
+    w(b, FMC, 0x80001001);
+    b.enable_exact_cache();
+    s.cpu_write32(0xe000ed14, 0x70200).unwrap();
+    assert_eq!(s.cpu_read32(BANK), Ok(0));
+    s.cpu_write32(BANK, 42).unwrap();
+    assert_eq!(s.peek(BANK, 4), Some(0));
+    let mut s = s.fork().unwrap();
+    assert_eq!(s.cpu_read32(BANK), Ok(42));
+    s.cpu_write32(0xe000ef68, BANK).unwrap();
+    assert_eq!(s.peek(BANK, 4), Some(42));
+    w(s.bus_mut(), BANK, 99);
+    assert_eq!(s.cpu_read32(BANK), Ok(42));
+    s.cpu_write32(0xe000ef5c, BANK).unwrap();
+    assert_eq!(s.cpu_read32(BANK), Ok(99));
+    w(s.bus_mut(), FMC, 0x81001001);
+    s.cpu_write32(0xc0000000, 33).unwrap();
+    assert_eq!(s.peek(0xc0000000, 4), Some(33));
+}
