@@ -2,9 +2,10 @@ use super::*;
 pub use mimop::components::parallel::ExternalMemory;
 pub use mimop_stm32_common::ip::fmc::Fmc;
 
-// STM32H743ZITx, STM32H753ZITx. Fixed AF12 harness, PF0..5 and PF12..15 carry A0..9.
-const DATA: [usize; 16] = [
-    62, 63, 48, 49, 71, 72, 73, 74, 75, 76, 77, 78, 79, 56, 57, 58,
+// STM32H743ZITx, STM32H753ZITx and STM32H743XIHx. Fixed AF12 harness, PF0..5 and PF12..15 carry A0..9.
+const DATA: [usize; 32] = [
+    62, 63, 48, 49, 71, 72, 73, 74, 75, 76, 77, 78, 79, 56, 57, 58, 120, 121, 122, 123, 124, 125,
+    126, 127, 128, 129, 130, 131, 134, 135, 137, 138,
 ];
 const ADDR: [usize; 26] = [
     80, 81, 82, 83, 84, 85, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 59, 60, 61, 67, 68, 69, 70,
@@ -83,52 +84,7 @@ impl Stm32h743Bus {
         if address >> 28 != if map == 1 { 12 } else { 6 } {
             return self.sd_access(address, width, write, map);
         }
-        let bank = (address >> 26 & 3) as usize;
-        let Some(device) = &self.external[bank] else {
-            return Err(fault);
-        };
-        let reg = bank as u32 * 8;
-        let bcr = self.fmc.read(reg).unwrap();
-        let nor = device.is_nor();
-        let bytes = 1usize << (bcr >> 4 & 3);
-        let mux = bcr & 2 != 0;
-        let burst = bcr & 256 != 0 && (write.is_none() || bcr & (1 << 19) != 0);
-        let extended = write.is_some() && bcr & (1 << 14) != 0;
-        let timing = self
-            .fmc
-            .read(if extended && !burst {
-                reg + 0x104
-            } else {
-                reg + 4
-            })
-            .unwrap();
-        let kind = bcr >> 2 & 3;
-        if bcr & 1 == 0
-            || bytes > 2
-            || kind == 3
-            || (kind == 2) != nor
-            || nor && bcr & 64 == 0
-            || write.is_some() && bcr & 4096 == 0
-            || burst && (timing >> 20 & 15 == 0 || !self.af12(51))
-            || !burst
-                && (timing >> 8 & 255 == 0
-                    || (mux || kind == 1 || timing >> 28 == 3) && timing & 15 == 0)
-            || !self.af12([55, 105, 106, 108][bank])
-            || !self.af12(if write.is_some() { 53 } else { 52 })
-            || mux && !self.af12(23)
-            || !DATA[..bytes * 8].iter().all(|&p| self.af12(p))
-            || bytes == 2 && !nor && (!self.af12(64) || !self.af12(65))
-        {
-            return Err(fault);
-        }
-        let lines = (device.bytes().len() / bytes).ilog2() as usize;
-        if !ADDR[..lines]
-            .iter()
-            .skip(if mux { bytes * 8 } else { 0 })
-            .all(|&p| self.af12(p))
-        {
-            return Err(fault);
-        }
+        let (bank, bytes) = self.parallel_bank(address, write)?;
         let n = mimop::bus::width_bytes(width) as usize;
         self.external[bank]
             .as_mut()
@@ -216,6 +172,74 @@ impl Stm32h743Bus {
     pub fn sdram_image(&self, bank: usize) -> Option<&[u8]> {
         self.sdram.get(bank.checked_sub(1)?)?.as_deref()
     }
+    fn parallel_bank(&self, address: u32, write: Option<u32>) -> Result<(usize, usize), BusError> {
+        let fault = BusError::Unmapped { address };
+        let bank = (address >> 26 & 3) as usize;
+        let Some(device) = &self.external[bank] else {
+            return Err(fault);
+        };
+        let reg = bank as u32 * 8;
+        let bcr = self.fmc.read(reg).unwrap();
+        let nor = device.is_nor();
+        let bytes = 1usize << (bcr >> 4 & 3);
+        let mux = bcr & 2 != 0;
+        let burst = bcr & 256 != 0 && (write.is_none() || bcr & (1 << 19) != 0);
+        let extended = write.is_some() && bcr & (1 << 14) != 0;
+        let timing = self
+            .fmc
+            .read(if extended && !burst {
+                reg + 0x104
+            } else {
+                reg + 4
+            })
+            .unwrap();
+        let kind = bcr >> 2 & 3;
+        if bcr & 1 == 0
+            || bytes > 4
+            || bytes == 4
+                && (self.package != crate::Package::Tfbga240 || !self.af12(132) || !self.af12(133))
+            || kind == 3
+            || (kind == 2) != nor
+            || nor && bcr & 64 == 0
+            || write.is_some() && bcr & 4096 == 0
+            || burst && (timing >> 20 & 15 == 0 || !self.af12(51))
+            || !burst
+                && (timing >> 8 & 255 == 0
+                    || (mux || kind == 1 || timing >> 28 == 3) && timing & 15 == 0)
+            || !self.af12([55, 105, 106, 108][bank])
+            || !self.af12(if write.is_some() { 53 } else { 52 })
+            || mux && !self.af12(23)
+            || !DATA[..bytes * 8].iter().all(|&p| self.af12(p))
+            || bytes >= 2 && !nor && (!self.af12(64) || !self.af12(65))
+        {
+            return Err(fault);
+        }
+        let lines = (device.bytes().len() / bytes).ilog2() as usize;
+        if !ADDR[..lines]
+            .iter()
+            .skip(if mux { (bytes * 8).min(16) } else { 0 })
+            .all(|&p| self.af12(p))
+        {
+            return Err(fault);
+        }
+        Ok((bank, bytes))
+    }
+    pub(super) fn peek_external(&self, address: u32, n: usize) -> Option<u32> {
+        let control = self.fmc.read(0)?;
+        let map = control >> 24 & 3;
+        if !self.rcc.fmc_enabled() || control >> 31 == 0 || map == 3 || !(1..=4).contains(&n) {
+            return None;
+        }
+        let (data, at) = if address >> 28 == if map == 1 { 12 } else { 6 } {
+            let (bank, _) = self.parallel_bank(address, None).ok()?;
+            let data = self.external[bank].as_ref()?.bytes();
+            (data, address as usize & (data.len() - 1))
+        } else {
+            let (i, at) = self.sd_bank(address, None, map).ok()?;
+            (self.sdram[i].as_deref()?, at)
+        };
+        (at + n <= data.len()).then(|| read_bytes(data, at, n))
+    }
     fn sd_access(
         &mut self,
         address: u32,
@@ -223,37 +247,7 @@ impl Stm32h743Bus {
         write: Option<u32>,
         map: u32,
     ) -> Result<u32, BusError> {
-        let fault = BusError::Unmapped { address };
-        let i = match (address >> 28, map) {
-            (6, 1) | (7, 0) | (12, 0 | 2) => 0,
-            (7, 1 | 2) | (13, _) => 1,
-            _ => return Err(fault),
-        };
-        let cfg = self.fmc.read(0x140 + 4 * i as u32).unwrap();
-        let rows = 11 + (cfg >> 2 & 3) as usize;
-        let bytes = 1usize << (cfg >> 4 & 3);
-        let banks = 1 + (cfg >> 6 & 1) as usize;
-        let size = bytes << (rows + 8 + (cfg & 3) as usize + banks);
-        if rows > 13
-            || bytes > 2
-            || self.sdram[i].as_ref().is_none_or(|v| v.len() != size)
-            || !self.sd.accessible(i, self.now.0, &self.fmc)
-            || write.is_some() && cfg & 512 != 0
-            || ![32, 91, 104, 111, 100, 64]
-                .into_iter()
-                .all(|p| self.af12(p))
-            || !self.af12([36, 22][i])
-            || !self.af12([37, 21][i])
-            || banks == 2 && !self.af12(101)
-            || bytes == 2 && !self.af12(65)
-            || !DATA[..bytes * 8]
-                .iter()
-                .chain(&ADDR[..rows])
-                .all(|&p| self.af12(p))
-        {
-            return Err(fault);
-        }
-        let at = address as usize & (size - 1);
+        let (i, at) = self.sd_bank(address, write, map)?;
         let n = mimop::bus::width_bytes(width) as usize;
         let data = self.sdram[i].as_mut().unwrap();
         if let Some(v) = write {
@@ -269,5 +263,48 @@ impl Stm32h743Bus {
         self.nand = None;
         self.sdram = Default::default();
         self.sd = Default::default();
+    }
+}
+impl Stm32h743Bus {
+    fn sd_bank(
+        &self,
+        address: u32,
+        write: Option<u32>,
+        map: u32,
+    ) -> Result<(usize, usize), BusError> {
+        let fault = BusError::Unmapped { address };
+        let i = match (address >> 28, map) {
+            (6, 1) | (7, 0) | (12, 0 | 2) => 0,
+            (7, 1 | 2) | (13, _) => 1,
+            _ => return Err(fault),
+        };
+        let cfg = self.fmc.read(0x140 + 4 * i as u32).unwrap();
+        let rows = 11 + (cfg >> 2 & 3) as usize;
+        let bytes = 1usize << (cfg >> 4 & 3);
+        let banks = 1 + (cfg >> 6 & 1) as usize;
+        let size = bytes << (rows + 8 + (cfg & 3) as usize + banks);
+        if rows > 13
+            || bytes > 4
+            || bytes == 4
+                && (self.package != crate::Package::Tfbga240 || !self.af12(132) || !self.af12(133))
+            || self.sdram[i].as_ref().is_none_or(|v| v.len() != size)
+            || !self.sd.accessible(i, self.now.0, &self.fmc)
+            || write.is_some() && cfg & 512 != 0
+            || ![32, 91, 104, 111, 100, 64]
+                .into_iter()
+                .all(|p| self.af12(p))
+            || !self.af12([36, 22][i])
+            || !self.af12([37, 21][i])
+            || banks == 2 && !self.af12(101)
+            || bytes >= 2 && !self.af12(65)
+            || !DATA[..bytes * 8]
+                .iter()
+                .chain(&ADDR[..rows])
+                .all(|&p| self.af12(p))
+        {
+            return Err(fault);
+        }
+        let at = address as usize & (size - 1);
+        Ok((i, at))
     }
 }

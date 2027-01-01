@@ -57,7 +57,7 @@ impl ExternalMemory {
         write: Option<u32>,
     ) -> Result<u32, &'static str> {
         if !self.valid()
-            || !matches!(width, 1 | 2)
+            || !matches!(width, 1 | 2 | 4)
             || !matches!(n, 1 | 2 | 4)
             || !offset.is_multiple_of(n)
         {

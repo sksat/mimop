@@ -149,3 +149,68 @@ fn nor_program() {
     }
     assert_eq!(b.read8(&(), BANK + 3), Ok(0x5a));
 }
+
+// RM0433 §§2, 15, 22.6.1. DMA1 fills code before the CPU branches to NE1.
+#[test]
+fn execute_dma_image() {
+    use mimop::{state::SaveState, time::Tick};
+    let mut step = program(&[0x4800, 0x4700, 1, 0x6000]);
+    let b = step.bus_mut();
+    b.attach_fmc(1, ExternalMemory::sram(vec![0; 4096]))
+        .unwrap();
+    init(b);
+    w(b, FMC, 0x80001001);
+    w(b, 0x24000000, 0xe7fe202a);
+    w(b, R + 0xd8, 1);
+    let cr = 0x40020010;
+    w(b, cr + 4, 4);
+    w(b, cr + 8, 0x24000000);
+    w(b, cr + 12, BANK);
+    w(b, cr, 0x691);
+    assert_eq!(r(b, BANK), 0xe7fe202a);
+    assert_eq!(step.peek(BANK, 4), Some(0xe7fe202a));
+    let mut run = step.fork().unwrap();
+    let mut chunks = step.fork().unwrap();
+    let mut seed = 731u32;
+    for _ in 0..12 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let end = Tick(step.current_tick().0 + 1 + u64::from(seed % 11));
+        while step.current_tick() < end {
+            assert!(step.step_one());
+        }
+        chunks.run_until(end);
+    }
+    run.run_until(step.current_tick());
+    assert_eq!(step.cpu().reg.r[0], 42);
+    assert!(step.save_state().unwrap() == run.save_state().unwrap());
+    assert!(step.save_state().unwrap() == chunks.save_state().unwrap());
+}
+
+// RM0433 §22.7.6 MWID, STM32H743XIHx.xml. The upper lanes need ports H and I.
+#[test]
+fn tfbga_word_lanes() {
+    use mimop_stm32h743::{Config, Package, Part};
+    for package in [Package::Tfbga240, Package::Lqfp144] {
+        let mut b = Bus::with_config(Config {
+            part: Part::H743,
+            package,
+            hse_hz: None,
+            hse_bypass: false,
+            lse_hz: None,
+        });
+        b.attach_fmc(1, ExternalMemory::sram(vec![0; 4096]))
+            .unwrap();
+        init(&mut b);
+        route(&mut b, 3, &[8, 9, 10]);
+        route(&mut b, 4, &[0, 1, 11, 12, 13, 14, 15]);
+        w(&mut b, FMC, 0x80001021);
+        assert!(b.read32(&(), BANK).is_err());
+        if package == Package::Tfbga240 {
+            w(&mut b, R + 0xe0, 0x1ff);
+            route(&mut b, 7, &[8, 9, 10, 11, 12, 13, 14, 15]);
+            route(&mut b, 8, &[0, 1, 2, 3, 4, 5, 6, 7, 9, 10]);
+            w(&mut b, BANK, 0x76543210);
+            assert_eq!(r(&mut b, BANK), 0x76543210);
+        }
+    }
+}

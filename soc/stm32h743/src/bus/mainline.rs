@@ -17,7 +17,9 @@ impl PollBus for Stm32h743Bus {
         if !(1..=4).contains(&width) {
             return None;
         }
-        let (i, index) = m::window(address, width as u32)?;
+        let Some((i, index)) = m::window(address, width as u32) else {
+            return self.peek_external(address, width);
+        };
         if i == 0 && !self.flash_if.readable(index, width) {
             return None;
         }

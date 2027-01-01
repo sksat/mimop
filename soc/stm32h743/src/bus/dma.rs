@@ -373,6 +373,13 @@ impl DmaPort for Stm32h743Bus {
             Some((3..=6, _)) => true,
             None if a >> 28 == 9 => !write,
             None if m::fmc_external(a).is_some() => {
+                if self.external.iter().any(Option::is_some)
+                    || self.nand.is_some()
+                    || self.sdram.iter().any(Option::is_some)
+                {
+                    // The actual beat checks mode and routing before touching a device.
+                    return self.rcc.fmc_enabled();
+                }
                 self.attention.set_unsupported_if_absent(|| {
                     format!("unsupported: DMA access to FMC external memory at {a:#010x}")
                 });
