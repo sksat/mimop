@@ -206,7 +206,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
         ("PH1", 113),
     ],
     leds: [Some((16, false)), Some((65, false)), Some((30, false)), None],
-    buttons: [Some(45), None, None, None],
+    buttons: [Some(mimop::definition::ButtonConfig { name: "B1", gpio: 45, pressed_low: false }), None, None, None],
     vbus: None,
     pixel: None,
 };
@@ -219,5 +219,5 @@ impl Wiring for NucleoH753ziWiring {
     const BOARD_ID: &'static str = CONFIG.id;
     const SIGNALS: &'static [(&'static str,u8)] = CONFIG.names;
     const LEDS: [u8; 3] = [CONFIG.leds[0].unwrap().0, CONFIG.leds[1].unwrap().0, CONFIG.leds[2].unwrap().0];
-    const BUTTON: u8 = CONFIG.buttons[0].unwrap();
+    const BUTTON: u8 = CONFIG.buttons[0].unwrap().gpio;
 }

@@ -52,7 +52,8 @@ def static_config(board):
             raise ValueError(f"{info['id']}: at most four channels")
         return "[" + ", ".join([f"Some({v})" for v in values] + ["None"] * (4 - len(values))) + "]"
     leds = [f"({gpio[l['signal']]}, {str(l['active_low']).lower()})" for l in e.get("leds", [])]
-    buttons = [gpio[b["signal"]] for b in e.get("buttons", [])]
+    buttons = [f"mimop::definition::ButtonConfig {{ name: {json.dumps(b['name'])}, gpio: {gpio[b['signal']]}, pressed_low: {str(b['pressed_low']).lower()} }}"
+               for b in e.get("buttons", [])]
     vbus = e.get("usb", {}).get("vbus")
     pixel = e.get("pixel")
     signals = "".join(f"        ({json.dumps(n, ensure_ascii=False)}, {g}),\n" for n, g in gpio.items())
@@ -93,7 +94,7 @@ def rust(board, name):
     const BOARD_ID: &'static str = CONFIG.id;
     const SIGNALS: &'static [(&'static str,u8)] = CONFIG.names;
     const LEDS: [u8; 3] = [CONFIG.leds[0].unwrap().0, CONFIG.leds[1].unwrap().0, CONFIG.leds[2].unwrap().0];
-    const BUTTON: u8 = CONFIG.buttons[0].unwrap();
+    const BUTTON: u8 = CONFIG.buttons[0].unwrap().gpio;
 }}
 """
     out += "    const ID: &'static str = CONFIG.id;\n"
@@ -136,7 +137,7 @@ def rust(board, name):
         out += f'    const BUTTON_PIN: u8 = {gpio[e["buttons"][0]["signal"]]};\n'
     else:
         if info["id"].startswith("nucleo-"):
-            out += "    const BUTTON: u8 = CONFIG.buttons[0].unwrap();\n"
+            out += "    const BUTTON: u8 = CONFIG.buttons[0].unwrap().gpio;\n"
         if info["mcu"] == "ch32x035":
             out += f"""    const DIGITAL: &'static [u8] = &{[gpio[f'D{i}'] for i in range(18)]};\n"""
             out += f"""    const BUTTONS: [u8; 2] = {[gpio[b['signal']] for b in e['buttons']]};\n"""

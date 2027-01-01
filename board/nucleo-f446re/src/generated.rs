@@ -78,7 +78,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
         ("PH1", 113),
     ],
     leds: [Some((5, false)), None, None, None],
-    buttons: [Some(45), None, None, None],
+    buttons: [Some(mimop::definition::ButtonConfig { name: "B1", gpio: 45, pressed_low: true }), None, None, None],
     vbus: None,
     pixel: None,
 };

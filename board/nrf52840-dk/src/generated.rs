@@ -85,7 +85,7 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
         ("D13", 47),
     ],
     leds: [Some((13, true)), Some((14, true)), Some((15, true)), Some((16, true))],
-    buttons: [Some(11), Some(12), Some(24), Some(25)],
+    buttons: [Some(mimop::definition::ButtonConfig { name: "B1", gpio: 11, pressed_low: true }), Some(mimop::definition::ButtonConfig { name: "B2", gpio: 12, pressed_low: true }), Some(mimop::definition::ButtonConfig { name: "B3", gpio: 24, pressed_low: true }), Some(mimop::definition::ButtonConfig { name: "B4", gpio: 25, pressed_low: true })],
     vbus: None,
     pixel: None,
 };

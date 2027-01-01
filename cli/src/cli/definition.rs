@@ -119,8 +119,8 @@ fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
             "flash: expected {bytes} bytes and no JEDEC override"
         ));
     }
-    if !e.buttons.is_empty() {
-        return Err("buttons: custom switches need Rust wiring".into());
+    if e.buttons.len() > 4 {
+        return Err("buttons: at most four switches".into());
     }
     if e.usb.is_some() && mcu == "atmega328p" {
         return Err("usb: ATmega328P has no USB controller".into());
@@ -140,6 +140,33 @@ fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
             || b.pin(&s.rx) != Some(15))
     {
         return Err("serial_bridge: only USART0 on PD1/PD0 is supported".into());
+    }
+    let mut buttons = std::array::from_fn(|_| None);
+    let mut used = std::collections::HashSet::new();
+    for (slot, switch) in buttons.iter_mut().zip(&e.buttons) {
+        let gpio = b.pin(&switch.signal).unwrap();
+        if switch.pull != "none" {
+            return Err(format!(
+                "buttons.{}.pull: use none and configure the MCU pull",
+                switch.name
+            ));
+        }
+        if ["reset", "bootsel"]
+            .iter()
+            .any(|n| switch.name.eq_ignore_ascii_case(n))
+            || !used.insert(gpio)
+            || vbus == Some(gpio)
+        {
+            return Err(format!(
+                "buttons.{}: reserved name or shared input",
+                switch.name
+            ));
+        }
+        *slot = Some(mimop::definition::ButtonConfig {
+            name: switch.name.clone(),
+            gpio,
+            pressed_low: switch.pressed_low,
+        });
     }
     let mut names = vec![];
     for s in &e.signals {
@@ -198,7 +225,7 @@ fn resolve(b: &Definition, source: &str) -> Result<BoardConfig, String> {
         mcu: intern(mcu.into()),
         names,
         leds: std::array::from_fn(|i| leds.get(i).copied()),
-        buttons: [None; 4],
+        buttons,
         vbus,
         pixel,
     })
@@ -226,6 +253,31 @@ mod tests {
             let err = load("test.toml", &bad).err().unwrap();
             assert!(err.contains("test.toml") && err.contains(key), "{err}");
         }
+    }
+
+    // ATmega328P §14.2.1, PORTx pulls a released input high.
+    #[test]
+    fn pressed_switch_survives_restore() {
+        let src = include_str!("../../../examples/custom-board/board.toml");
+        let config = load("test.toml", src).unwrap().0;
+        let make = || mimop_arduino_uno::ArduinoUno::new().configured(config.clone());
+        let mut b = make();
+        b.soc_mut().gpio.portb.set_port(4);
+        assert_eq!(b.soc().gpio.portb.read_pin(), 4);
+        b.set_button("Key", true).unwrap();
+        let bytes = b.save_state().unwrap();
+        let mut next = make();
+        next.restore_state(&bytes).unwrap();
+        assert_eq!(next.soc().gpio.portb.read_pin(), 0);
+        next.set_button("Key", false).unwrap();
+        assert_eq!(next.soc().gpio.portb.read_pin(), 4);
+        assert!(
+            load(
+                "test.toml",
+                &src.replace("pull = \"none\"", "pull = \"up\"")
+            )
+            .is_err()
+        );
     }
 
     #[test]

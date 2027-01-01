@@ -278,8 +278,13 @@ be an output to light the LED. RP2040 also accepts three active-low channels in
 red, green and blue order and an optional `usb.vbus` sense signal. On RP boards
 `pixel` names power and data signals. The runner reports the line levels but
 does not decode the colour. On the ATmega328P the serial bridge uses USART0
-on PD1 and PD0. Use a Rust board for other MCUs, custom switches or components
-that need their own behaviour.
+on PD1 and PD0.
+
+Add up to four switches in `electrical.buttons`. Give each one a unique `name`,
+a separate `signal`, and a `pressed_low` flag. Set `pull = "none"` and configure
+the pull resistor in firmware. Releasing the switch stops driving the pin.
+Use a Rust board for external pull resistors, other MCUs or components that
+need their own behaviour.
 
 ### Add a Rust board
 

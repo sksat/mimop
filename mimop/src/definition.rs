@@ -370,22 +370,28 @@ impl Definition {
     }
 }
 
-pub type StaticConfig = BoardConfig<&'static [(&'static str, u8)]>;
+pub type StaticConfig = BoardConfig<&'static [(&'static str, u8)], &'static str>;
 
-/// Generated profiles borrow their name tables. File-backed profiles own them.
+#[derive(Debug, Clone, Copy)]
+pub struct ButtonConfig<S> {
+    pub name: S,
+    pub gpio: u8,
+    pub pressed_low: bool,
+}
+
 #[derive(Debug)]
-pub struct BoardConfig<N = Vec<(String, u8)>> {
+pub struct BoardConfig<N = Vec<(String, u8)>, S = String> {
     pub id: &'static str,
     pub state_id: &'static str,
     pub mcu: &'static str,
     pub names: N,
     pub leds: [Option<(u8, bool)>; 4],
-    pub buttons: [Option<u8>; 4],
+    pub buttons: [Option<ButtonConfig<S>>; 4],
     pub vbus: Option<u8>,
     pub pixel: Option<(u8, u8)>,
 }
 
-impl<N> BoardConfig<N> {
+impl<N, S> BoardConfig<N, S> {
     pub const fn rgb(&self) -> Option<[u8; 3]> {
         match self.leds {
             [Some((r, true)), Some((g, true)), Some((b, true)), None] => Some([r, g, b]),
@@ -395,6 +401,14 @@ impl<N> BoardConfig<N> {
 }
 
 impl BoardConfig {
+    pub fn button_names(&self) -> impl Iterator<Item = String> + '_ {
+        self.buttons.iter().flatten().map(|b| b.name.clone())
+    }
+    pub fn button_drive(&self, name: &str, pressed: bool) -> Option<(u8, Option<bool>)> {
+        let b = self.buttons.iter().flatten().find(|b| b.name == name)?;
+        Some((b.gpio, pressed.then_some(!b.pressed_low)))
+    }
+
     pub fn pin(&self, name: &str) -> Option<u8> {
         self.names
             .iter()

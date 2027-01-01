@@ -697,6 +697,7 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
             gpio_drive_mask: (1u64 << 30) - 1,
             gpio_drive_upper: 0,
             buttons: std::iter::once("bootsel".to_string())
+                .chain(self.config.iter().flat_map(|c| c.button_names()))
                 .chain(self.button_labels.iter().map(|(label, _)| label.clone()))
                 .collect(),
             adc_channels: 0b1111,
@@ -744,6 +745,13 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         Ok(())
     }
     fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), mimop::board_io::InputError> {
+        if let Some((pin, level)) = self
+            .config
+            .as_ref()
+            .and_then(|c| c.button_drive(name, pressed))
+        {
+            return self.drive_gpio(pin, level);
+        }
         if name.eq_ignore_ascii_case("bootsel") {
             self.set_bootsel(pressed);
             return Ok(());

@@ -2,7 +2,8 @@
 
 ## Use a file alone
 
-[board.toml](board.toml) defines an ATmega328P board with a status LED on PB3.
+[board.toml](board.toml) defines an ATmega328P board with a status LED on PB3
+and a button on PB2. Enable the PB2 pull-up in firmware. Pressing Key drives PB2 low.
 Run the following commands in this directory with firmware for that chip.
 You do not need to compile a new runner.
 

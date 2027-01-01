@@ -79,13 +79,13 @@ pub const CONFIG: mimop::definition::StaticConfig = mimop::definition::BoardConf
         ("PH1", 113),
     ],
     leds: [Some((5, false)), None, None, None],
-    buttons: [Some(45), None, None, None],
+    buttons: [Some(mimop::definition::ButtonConfig { name: "B1", gpio: 45, pressed_low: true }), None, None, None],
     vbus: None,
     pixel: None,
 };
 impl Wiring for NucleoL476rgWiring {
     const ID: &'static str = CONFIG.id;
     const SIGNALS: &'static [(&'static str, u8)] = CONFIG.names;
-    const BUTTON: u8 = CONFIG.buttons[0].unwrap();
+    const BUTTON: u8 = CONFIG.buttons[0].unwrap().gpio;
     const LED_PIN: u8 = CONFIG.leds[0].unwrap().0;
 }

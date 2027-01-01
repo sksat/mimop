@@ -7,11 +7,13 @@ package = "DIP28"
 
 [electrical]
 signals = [
+  { gpio = 2, label = "Input", aliases = ["PB2"] },
   { gpio = 3, label = "Status", aliases = ["PB3", "lamp"] },
   { gpio = 15, label = "RX", aliases = ["PD0"] },
   { gpio = 16, label = "TX", aliases = ["PD1"] },
 ]
 leds = [{ signal = "Status", active_low = false }]
+buttons = [{ name = "Key", signal = "Input", pressed_low = true, pull = "none" }]
 clocks = { external_hz = 16000000 }
 flash = { bytes = 32768 }
 serial_bridge = { peripheral = "USART0", tx = "TX", rx = "RX" }
@@ -30,4 +32,5 @@ pads = [
 size = { width = 22, height = 24 }
 background = { kind = "outline", color = "#176b50" }
 leds = [{ index = 0, color = "#ff8030", shape = "circle", at = { x = 13, y = 7 } }]
+buttons = [{ name = "Key", at = { x = 10, y = 12 }, size = { width = 6, height = 6 } }]
 uarts = [{ port = 0, label = "Console" }]

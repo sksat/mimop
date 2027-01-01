@@ -464,7 +464,7 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         mimop::board_io::InputCapabilities {
             gpio_drive_mask: HOST_DRIVE_MASK,
             gpio_drive_upper: 0,
-            buttons: Vec::new(),
+            buttons: self.config.iter().flat_map(|c| c.button_names()).collect(),
             adc_channels: (1 << self.host_adc.as_ref().len()) - 1,
             paced_uart_ports: 0b11,
             ethernet: false,
@@ -478,6 +478,16 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         Ok(())
     }
 
+    fn set_button(&mut self, name: &str, pressed: bool) -> Result<(), mimop::board_io::InputError> {
+        if let Some((pin, level)) = self
+            .config
+            .as_ref()
+            .and_then(|c| c.button_drive(name, pressed))
+        {
+            return self.drive_gpio(pin, level);
+        }
+        Err(mimop::board_io::InputError::Unsupported("button".into()))
+    }
     fn drive_gpio(
         &mut self,
         pin: u8,
