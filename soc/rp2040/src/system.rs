@@ -8254,6 +8254,13 @@ fn decode_mmio(address: u32) -> MmioRegion {
     if address >= 0xE0000000 {
         return MmioRegion::Ppb;
     }
+    if address & !0x3fff == 0x5000_0000 {
+        let (write_kind, addr) = WriteKind::from_apb_address(address);
+        return MmioRegion::Dma {
+            offset: addr - 0x5000_0000,
+            write_kind,
+        };
+    }
     // PIO blocks sit above the APB alias range and carry their own
     // +0x1000/+0x2000/+0x3000 alias scheme.
     if (0x50200000..0x50204000).contains(&address) {
@@ -8280,12 +8287,6 @@ fn decode_mmio(address: u32) -> MmioRegion {
     } else {
         (WriteKind::Normal, address)
     };
-    if (0x50000000..0x50001000).contains(&addr) {
-        return MmioRegion::Dma {
-            offset: addr - 0x50000000,
-            write_kind,
-        };
-    }
     if (0x40054000..0x40055000).contains(&addr) {
         return MmioRegion::Timer {
             offset: addr - 0x40054000,

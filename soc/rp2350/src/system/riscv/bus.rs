@@ -65,6 +65,16 @@ pub(in crate::system) fn permission_register(address: u32) -> Option<u32> {
 }
 
 impl HartBus<'_> {
+    // §10.6.2. M-mode is Secure Privileged, U-mode is Non-secure Unprivileged.
+    fn allowed(&self, off: u32, privilege: Priv) -> bool {
+        let required = (1 << (4 + self.inner.local.core_id))
+            | match privilege {
+                Priv::Machine => 8,
+                Priv::User => 3,
+            };
+        self.inner.periph.sysctrl.rom.accessctrl.read(off) & required == required
+    }
+
     /// Returns whether the accepted access needs the Non-secure XIP view.
     fn check(&self, address: u32, privilege: Priv, write: bool) -> Result<bool, BusError> {
         let denied = BusError::AccessViolation { address };
@@ -104,16 +114,10 @@ impl HartBus<'_> {
             self.unsupported.set(Some((address, reason)));
             return Err(denied);
         }
-        if let Some(off) = permission_register(address) {
-            // §10.6.2: M-mode is Secure Privileged, U-mode is Non-secure Unprivileged.
-            let required = (1 << (4 + self.inner.local.core_id))
-                | match privilege {
-                    Priv::Machine => 8,
-                    Priv::User => 3,
-                };
-            if self.inner.periph.sysctrl.rom.accessctrl.read(off) & required != required {
-                return Err(denied);
-            }
+        if let Some(off) = permission_register(address)
+            && !self.allowed(off, privilege)
+        {
+            return Err(denied);
         }
         Ok(false)
     }
@@ -270,7 +274,9 @@ impl HartBus<'_> {
         let change = match addr {
             0x400b_0028 | 0x400b_000c | 0x400b_8028 | 0x400b_800c => {
                 // These window-local reads already have a decoded timer and offset.
-                self.check(addr, self.data, false).ok()?;
+                if !self.allowed(permission_register(addr)?, self.data) {
+                    return None;
+                }
                 let index = ((addr >> 15) & 1) as usize;
                 let change = if index == 0 {
                     p.timer0.next_increment(now)
