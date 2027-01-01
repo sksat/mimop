@@ -245,6 +245,20 @@ impl Rcc {
     pub fn pll_q_hz(&self) -> Option<u32> {
         self.output(PLLCFGR, PLLQEN)
     }
+    pub(crate) fn sai_ratio(&self, i: usize) -> Option<(u64, u64)> {
+        let (cfg, ready) = match self.read(CCIPR) >> (22 + i * 2) & 3 {
+            0 => (PLLSAI1CFGR, PLLSAI1RDY),
+            1 => (PLLSAI2CFGR, PLLSAI2RDY),
+            2 => (PLLCFGR, PLLRDY),
+            _ => return None,
+        };
+        if self.read(CR) & ready != 0
+            && let Some((n, d)) = self.output_ratio(cfg, PLLPEN)
+        {
+            return Some((u64::from(self.hclk_hz()) * d, n));
+        }
+        Some((0, 0))
+    }
     pub fn pll_p_hz(&self) -> Option<u32> {
         self.output(PLLCFGR, PLLPEN)
     }

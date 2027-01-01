@@ -267,3 +267,24 @@ fn routed_spi_frame_boundary() {
         assert_eq!(actual, previous);
     }
 }
+
+// RM0351 Tables 41–42, RCC_APB2ENR and §43.5.
+#[test]
+fn sai_gating_and_routes() {
+    for (d, c, i) in [(1, 6, 1), (2, 1, 0), (2, 3, 1), (2, 6, 0)] {
+        for j in 0..2 {
+            assert_eq!(request(d - 1, c - 1 + j, 1), Some(Sai(i, j)));
+        }
+    }
+    for (index, addr) in [SAI1_BASE, SAI2_BASE].into_iter().enumerate() {
+        let mut s = common::program(&[0xe7fe]);
+        s.cpu_write32(RCC_BASE + 0x60, 1 << (21 + index)).unwrap();
+        assert_eq!(s.cpu_read32(addr + 4), Ok(64));
+        s.cpu_write32(addr + 52, 8).unwrap();
+        s.run_until(Tick(5));
+        assert_ne!(s.cpu_read32(0xe000e208).unwrap() & (1 << (10 + index)), 0);
+        s.cpu_write32(RCC_BASE + 0x40, 1 << (21 + index)).unwrap();
+        s.cpu_write32(RCC_BASE + 0x40, 0).unwrap();
+        assert_eq!(s.cpu_read32(addr + 52), Ok(0));
+    }
+}

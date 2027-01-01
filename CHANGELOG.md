@@ -131,6 +131,7 @@ All crates in the workspace share one version and are released together.
   G071 preserves the transfer width for SPI data packing and CRC input.
   G071 clocks SPI1 I2S master samples from SYSCLK, PLLP or HSI16.
   G071 and L476 report a split SPI CRC16 mismatch after the second byte.
+  L476 adds both SAI instances, with PLL P clocks and DMA channel selection.
   L476 applies the peripheral access rules to CPU, DMA and debugger transfers.
   Saved states have a new format.
 - STM32H743 and H753: the software lock of the DWT (`DWT_LAR`, `DWT_LSR`).

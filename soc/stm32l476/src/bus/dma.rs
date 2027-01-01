@@ -67,6 +67,10 @@ impl Stm32l476Bus {
             Some(Adc1) => (m::ADC1_BASE + 64, 0),
             Some(Adc2) => (m::ADC2_BASE + 64, 0),
             Some(Adc3) => (m::ADC3_BASE + 64, 0),
+            Some(Sai(i, j)) => (
+                m::SAI1_BASE + 1024 * i as u32 + 32 * (1 + j as u32),
+                ccr & DIR,
+            ),
             Some(SpiTx(id)) => (id.base() + crate::spi::reg::DR, DIR),
             Some(SpiRx(id)) => (id.base() + crate::spi::reg::DR, 0),
             Some(I2cTx(id)) => (id.base() + crate::i2c::reg::TXDR, DIR),
@@ -131,6 +135,13 @@ impl ChannelDmaPort<7> for Stm32l476Bus {
     }
     fn request(&self, d: usize, ch: usize) -> bool {
         match self.selection(d, ch) {
+            Some(Sai(i, j)) => self.links.sai.as_ref().is_some_and(|a| {
+                a.dma(
+                    i,
+                    j,
+                    self.dma[d].read(CHANNEL_BASE + ch as u32 * CHANNEL_STRIDE) & DIR != 0,
+                )
+            }),
             Some(SpiTx(id)) => {
                 self.links.spi[id.index()].tx_dma_request() && self.clocked(id.gate())
             }

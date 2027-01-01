@@ -9,10 +9,11 @@ use mimop::components::bus_wiring::RouteError;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Links {
+    pub(super) sai: Option<Box<mimop_stm32_common::ip::sai::Fabric>>,
     pub(super) spi: [Spi; 3],
     pub(super) i2c: [I2c; 3],
     #[serde(skip)]
-    pub(super) events: Deadlines<6>,
+    pub(super) events: Deadlines<7>,
     #[serde(skip)]
     has_routes: bool,
     #[serde(skip)]
@@ -27,6 +28,7 @@ pub(super) struct Links {
 impl Links {
     pub(super) fn new() -> Self {
         Self {
+            sai: None,
             spi: SpiId::ALL.map(Spi::new),
             i2c: Default::default(),
             events: Default::default(),
@@ -49,7 +51,9 @@ impl Links {
     fn refresh_deadline(&mut self) {
         self.events.invalidate_all();
         self.events.refresh(|i| {
-            if i < 3 {
+            if i == 6 {
+                self.sai.as_ref().and_then(|a| a.next_event())
+            } else if i < 3 {
                 self.spi[i].next_event()
             } else {
                 self.i2c[i - 3].next_event()
@@ -61,6 +65,7 @@ impl Links {
             .iter()
             .filter_map(Spi::next_event)
             .chain(self.i2c.iter().filter_map(I2c::next_event))
+            .chain(self.sai.as_ref().and_then(|a| a.next_event()))
             .min()
     }
     pub(super) fn deadline(&self) -> Option<Tick> {
@@ -353,6 +358,13 @@ impl Stm32l476Bus {
             return;
         }
         let now = self.link_time();
+        if let Some(a) = &mut self.links.sai
+            && a.next_event().is_some_and(|t| t <= now)
+        {
+            a.sync(now);
+            self.links.events.update(6, a.next_event());
+            self.dirty.links();
+        }
         for i in 0..3 {
             if self.links.spi[i].next_event().is_some_and(|t| t <= now) {
                 self.sync_spi(i);
@@ -382,7 +394,64 @@ impl Stm32l476Bus {
             }
         }
     }
+    pub fn sai_port(
+        &mut self,
+        i: usize,
+        j: usize,
+    ) -> Option<&mut mimop::components::audio::AudioPort> {
+        if i > 1 || j > 1 {
+            return None;
+        }
+        Some(
+            self.links
+                .sai
+                .get_or_insert_with(Default::default)
+                .port(i, j),
+        )
+    }
+    fn bind_sai(&mut self) {
+        let now = self.link_time();
+        for i in 0..2 {
+            let enabled = self.clocked((0x60, 21 + i as u8));
+            let Some(a) = &mut self.links.sai else { return };
+            if self.rcc.read(0x40) & (1 << (21 + i)) != 0 {
+                a.reset(i);
+                continue;
+            }
+            a.gate(i, enabled);
+            let ratio = self.rcc.sai_ratio(i).unwrap_or_default();
+            for j in 0..2 {
+                a.kernel(i, j, ratio, false, now);
+            }
+        }
+    }
+    pub(super) fn access_sai(&mut self, i: usize, o: u32, lanes: u32, v: Option<u32>) -> u32 {
+        let now = self.link_time();
+        self.links.sai.get_or_insert_with(Default::default);
+        self.bind_sai();
+        let a = self.links.sai.as_mut().unwrap();
+        let result = if let Some(v) = v {
+            let error =
+                if matches!(o, 4 | 36) && v & lanes & 65536 != 0 && self.rcc.sai_ratio(i).is_none()
+                {
+                    Some("external SAI clock")
+                } else {
+                    a.write(i, o, v, lanes, now).err()
+                };
+            if let Some(e) = error {
+                self.attention
+                    .set_unsupported(format!("unsupported STM32L476 {e}"));
+            }
+            0
+        } else {
+            a.read(i, o)
+        };
+        self.links.events.update(6, a.next_event());
+        self.dirty.links();
+        result
+    }
     pub(super) fn bind_links(&mut self) {
+        self.bind_sai();
         self.dirty.links();
         let now = self.link_time();
         for id in SpiId::ALL {
@@ -402,6 +471,11 @@ impl Stm32l476Bus {
         self.links.refresh_deadline();
     }
     pub(super) fn sample_links(&self, nvic: &mut Nvic, dirty: u8) {
+        if let Some(a) = &self.links.sai {
+            for i in 0..2 {
+                nvic.set_line(74 + i, a.irq(i));
+            }
+        }
         for i in mimop_stm32_common::boundary::indices(dirty.into()) {
             if i < 3 {
                 let id = SpiId::ALL[i];
@@ -471,6 +545,9 @@ impl Stm32l476Bus {
         result
     }
     pub(super) fn validate_links(&self) -> Result<(), StateError> {
+        if self.links.sai.as_ref().is_some_and(|a| !a.valid(2)) {
+            return Err(StateError::InvalidState("SAI".into()));
+        }
         for id in SpiId::ALL {
             let i = id.index();
             self.links.spi[i].validate_restored()?;
