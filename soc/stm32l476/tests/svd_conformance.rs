@@ -112,6 +112,8 @@ fn expected_reset(block: &str, name: &str, reset: u32) -> u32 {
     match (block, name) {
         // RM0351 ADC powers up in deep-power-down despite the SVD zero reset.
         ("ADC1" | "ADC2" | "ADC3", "CR") => 1 << 29,
+        // RM0351 §18.7.4 disables the queue after reset.
+        ("ADC1" | "ADC2" | "ADC3", "CFGR") => 1 << 31,
         // RM0351 GPIO resets ordinary pins to analog and retains the debug alternate functions.
         ("GPIOA", "MODER") => 0xabff_ffff,
         ("GPIOB", "MODER") => 0xffff_febf,

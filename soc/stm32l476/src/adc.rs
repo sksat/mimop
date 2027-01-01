@@ -3,6 +3,16 @@
 //! Host inputs represent the analog node directly, independent of GPIO ASCR.
 //! An undriven node reads zero. VDDA and VBAT are both 3300 mV.
 mod clock;
+mod injected;
+const JSQR: usize = 19;
+const JADSTART: u32 = 8;
+const JADSTP: u32 = 32;
+const JEOC: u32 = 32;
+const JEOS: u32 = 64;
+const JAUTO: u32 = 1 << 25;
+const JDISCEN: u32 = 1 << 20;
+const JQM: u32 = 1 << 21;
+const JQDIS: u32 = 1 << 31;
 use crate::tim::{Tim, TimId};
 use crate::{gpio::PortId, rcc::Rcc};
 use clock::Clock;
@@ -69,6 +79,8 @@ const VBATEN: u32 = 1 << 24;
 const CAL_HALF_CYCLES: u64 = 2 * 116;
 const ENABLE_HALF_CYCLES: u64 = 2 * 4;
 pub(crate) const TS_CAL1: u32 = 1035;
+const AUTDLY: u32 = 1 << 14;
+const DISCEN: u32 = 1 << 16;
 const CONT: u32 = 1 << 13;
 
 /// One-based ADC instance and LQFP64 external channel.
@@ -116,6 +128,7 @@ enum Phase {
     Enable,
     Sample,
     Convert(u16),
+    WaitRead,
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Unit {
@@ -124,20 +137,27 @@ struct Unit {
     phase: Phase,
     due: Option<Tick>,
     clock: Clock,
+    j: injected::Injection,
     rank: u32,
+    sum: u32,
+    samples: u32,
     dma_armed: bool,
 }
 impl Default for Unit {
     fn default() -> Self {
         let mut regs = [0; 46];
         regs[CR] = DEEPPWD;
+        regs[CFGR] = JQDIS;
         regs[8..11].fill(0x0fff0000);
         Self {
             regs,
             phase: Phase::Idle,
             due: None,
             clock: Clock::default(),
+            j: Default::default(),
             rank: 0,
+            sum: 0,
+            samples: 0,
             dma_armed: false,
         }
     }
@@ -207,9 +227,15 @@ impl Adc {
             _ => 0,
         }
     }
-    pub fn read(&mut self, off: u32) -> u32 {
+    pub fn read(&mut self, off: u32, now: Tick) -> u32 {
         if off < 0x300 && off & 255 == 0x40 {
-            self.units[(off >> 8) as usize].regs[ISR] &= !EOC;
+            self.units[(off >> 8) as usize].acknowledge(now);
+        }
+        if off < 0x300 && (0x80..=0x8c).contains(&(off & 255)) {
+            let u = &mut self.units[(off >> 8) as usize];
+            if (off & 255) as usize / 4 == u.j.last {
+                u.regs[ISR] &= !JEOC;
+            }
         }
         self.peek(off)
     }
@@ -234,21 +260,43 @@ impl Adc {
         };
         let value = merge(old, v, lanes, writable(off));
         match index {
-            ISR => u.regs[ISR] &= !(v & lanes),
+            ISR => {
+                u.regs[ISR] &= !(v & lanes);
+                if v & lanes & EOC != 0 {
+                    u.acknowledge(now);
+                }
+            }
             CR => u.control(value, now, r, self.ccr, i)?,
-            19 if value & (3 << 6) != 0 => return Err("unsupported: ADC injected JEXTEN"),
+            JSQR => u.jsqr_write(value, i, self.ccr)?,
             CALFACT if u.regs[CR] & (ADEN | ADSTART) != ADEN => {}
             // The active regular sequence must remain the one validated at ADSTART.
-            3..=6 | 12..=15 | 40 | 41 | 44 if u.regs[CR] & ADSTART != 0 => {}
-            _ => u.regs[index] = value,
+            3..=6 | 12..=15 | 24..=27 | 40 | 41 | 44 if u.regs[CR] & (ADSTART | JADSTART) != 0 => {}
+            DIFSEL if u.regs[CR] & ADEN != 0 => {}
+            _ => {
+                if index == CFGR && (old ^ value) & JQDIS != 0 {
+                    u.j.queue.flush(&mut u.regs[JSQR], true);
+                    u.j.rank = 0;
+                }
+                if matches!(index, CFGR | CFGR2 | 12..=15) && old != value {
+                    u.restart_sequence();
+                }
+                u.regs[index] = value;
+            }
         }
         Ok(())
     }
     fn sources(&self) -> impl Iterator<Item = Source> + '_ {
         self.units
             .iter()
-            .filter(|u| self.suspended.is_none() && u.external())
-            .filter_map(|u| source(u.regs[CFGR]))
+            .filter(|_| self.suspended.is_none())
+            .flat_map(|u| {
+                [
+                    u.external().then(|| source(u.regs[CFGR])).flatten(),
+                    u.injected_source(),
+                ]
+                .into_iter()
+                .flatten()
+            })
     }
     pub(crate) fn watches(&self, i: usize) -> bool {
         self.sources()
@@ -261,21 +309,33 @@ impl Adc {
             .min()
     }
     pub(crate) fn timer_edges(&mut self, i: usize, e: Edges, now: Tick) {
-        self.trigger(now, |s| s.edges(i, e));
+        self.trigger(now, |s, _| s.edges(i, e));
     }
-    pub(crate) fn trigger(&mut self, now: Tick, edges: impl Fn(Source) -> u32) {
+    pub(crate) fn trigger(&mut self, now: Tick, edges: impl Fn(Source, bool) -> u32) {
         if self.suspended.is_some() {
             return;
         }
         for u in &mut self.units {
-            if u.phase == Phase::Idle
+            let wait = u.regs[CFGR] & AUTDLY != 0;
+            if (u.phase == Phase::Idle || u.j.active)
                 && u.external()
+                && !(wait && u.regs[ISR] & EOC != 0)
                 && let Some(s) = source(u.regs[CFGR])
-                && edges(s) & (u.regs[CFGR] >> 10) != 0
+                && edges(s, false) & (u.regs[CFGR] >> 10 & 3) != 0
             {
-                u.rank = 0;
-                u.clock.restart();
-                u.sample(now);
+                if u.j.active {
+                    u.j.resume = true;
+                } else {
+                    u.clock.restart();
+                    u.sample(now);
+                }
+            }
+            if !u.j.active
+                && !(wait && u.regs[ISR] & JEOS != 0)
+                && let Some(s) = u.injected_source()
+                && edges(s, true) & (u.regs[JSQR] >> 6 & 3) != 0
+            {
+                u.inject(now, u.phase != Phase::Idle);
             }
         }
     }
@@ -308,35 +368,34 @@ impl Unit {
         if i != 2 && ccr & 31 != 0 {
             return Err("unsupported ADC dual mode");
         }
-        if cfg & (1 << 14) != 0 {
-            return Err("unsupported ADC AUTDLY");
-        }
-        if cfg & (1 << 16) != 0 {
-            return Err("unsupported ADC discontinuous mode");
-        }
-        if cfg & (1 << 25) != 0 {
-            return Err("unsupported ADC automatic injected group");
-        }
-        if self.regs[CFGR2] & 3 != 0 {
-            return Err("unsupported ADC oversampling");
-        }
-        if cfg & (3 << 23) != 0 || self.regs[AWD2CR] | self.regs[AWD3CR] != 0 {
-            return Err("unsupported ADC analog watchdog");
+        if cfg & JAUTO != 0 {
+            if cfg & (JQDIS | JDISCEN | DISCEN) != JQDIS || self.regs[JSQR] & (3 << 6) != 0 {
+                return Err(
+                    "unsupported ADC JAUTO with discontinuous mode, queue or injected trigger",
+                );
+            }
+            self.validate_injected(self.regs[JSQR], i, ccr)?;
         }
         for rank in 0..=self.regs[SQR1] & 15 {
-            let ch = self.channel(rank);
-            if self.regs[DIFSEL] & (1 << ch) != 0 {
-                return Err("unsupported ADC differential input");
-            }
-            match ch {
-                0 if i == 0 && ccr & VREFEN != 0 => {}
-                17 | 18 if i == 1 => return Err("unsupported ADC2 DAC output"),
-                17 if ccr & TSEN != 0 => {}
-                18 if ccr & VBATEN != 0 => {}
-                0 | 17 | 18 => return Err("ADC internal channel unavailable or disabled"),
-                _ if pad(i + 1, ch as u8).is_some() => {}
-                _ => return Err("unsupported ADC unbonded channel"),
-            }
+            self.validate_channel(self.channel(rank), i, ccr)?;
+        }
+        Ok(())
+    }
+    fn validate_channel(&self, ch: u32, i: usize, ccr: u32) -> Result<(), &'static str> {
+        if self.regs[DIFSEL] & (1 << ch) != 0 && pad(i + 1, ch as u8 + 1).is_none() {
+            return Err("unsupported ADC unbonded differential input");
+        }
+        if ch > 0 && self.regs[DIFSEL] & (1 << (ch - 1)) != 0 {
+            return Err("unsupported ADC negative input reused as a channel");
+        }
+        match ch {
+            0 if i == 0 && ccr & VREFEN != 0 => {}
+            17 | 18 if i == 1 => return Err("unsupported ADC2 DAC output"),
+            17 if ccr & TSEN != 0 => {}
+            18 if ccr & VBATEN != 0 => {}
+            0 | 17 | 18 => return Err("ADC internal channel unavailable or disabled"),
+            _ if pad(i + 1, ch as u8).is_some() => {}
+            _ => return Err("unsupported ADC unbonded channel"),
         }
         Ok(())
     }
@@ -349,9 +408,6 @@ impl Unit {
         i: usize,
     ) -> Result<(), &'static str> {
         let old = self.regs[CR];
-        if v & 8 != 0 {
-            return Err("unsupported ADC injected group");
-        }
         if v & DEEPPWD != 0 && v & ADVREGEN != 0 {
             return Err("ADC ADVREGEN requires DEEPPWD cleared");
         }
@@ -361,6 +417,8 @@ impl Unit {
             return Err("ADC regulator not ready before ADCAL/ADEN");
         }
         if v & ADVREGEN == 0 {
+            self.stop_injected(now);
+            self.restart_sequence();
             self.idle();
             self.regs[CR] = v & (DEEPPWD | ADCALDIF);
             if v & DEEPPWD != 0 {
@@ -375,16 +433,69 @@ impl Unit {
                 .checked_add((r.hclk_hz() as u64).div_ceil(50_000))
                 .map(Tick);
         }
+        if v & JADSTP != 0 && old & JADSTART != 0 {
+            self.stop_injected(now);
+        }
         if v & ADSTP != 0 && old & ADSTART != 0 {
-            self.idle();
+            self.j.resume = false;
+            self.j.saved_sum = 0;
+            self.j.saved_samples = 0;
+            if self.regs[CFGR] & JAUTO != 0 {
+                self.stop_injected(now);
+            }
+            if !self.j.active {
+                self.restart_sequence();
+                self.idle();
+            } else {
+                self.rank = 0;
+            }
             self.regs[CR] &= !ADSTART;
         }
-        if v & ADDIS != 0 && self.regs[CR] & ADSTART == 0 && old & ADEN != 0 {
+        if v & ADDIS != 0 && self.regs[CR] & (ADSTART | JADSTART) == 0 && old & ADEN != 0 {
+            self.stop_injected(now);
+            self.restart_sequence();
             self.idle();
             self.regs[CR] &= !ADEN;
             return Ok(());
         }
-        if self.phase == Phase::Calibration || old & ADSTART != 0 {
+        if self.phase == Phase::Calibration || v & (ADSTP | JADSTP) != 0 {
+            return Ok(());
+        }
+        let start = v & !old & (ADSTART | JADSTART);
+        if start != 0 {
+            if old & ADEN == 0 || self.phase == Phase::Enable {
+                return Err("ADSTART before ADC ready");
+            }
+            if old & (ADSTART | JADSTART) == 0 {
+                self.clock = Clock::new(r, ccr)?;
+            }
+            if start & ADSTART != 0 {
+                self.validate_sequence(i, ccr)?;
+                self.dma_armed = self.regs[CFGR] & DMAEN != 0;
+                self.regs[CR] |= ADSTART;
+                if !self.external() {
+                    if self.j.active {
+                        self.j.resume = true;
+                    } else {
+                        self.sample(now);
+                    }
+                }
+            }
+            if start & JADSTART != 0 {
+                if self.regs[CFGR] & JAUTO != 0 {
+                    return Err("ADC JAUTO with JADSTART");
+                }
+                if self.regs[CFGR] & JQDIS != 0 {
+                    self.validate_injected(self.regs[JSQR], i, ccr)?;
+                }
+                self.regs[CR] |= JADSTART;
+                if self.regs[CFGR] & JQDIS != 0 && self.injected_source().is_none() {
+                    self.inject(now, self.phase != Phase::Idle);
+                }
+            }
+            return Ok(());
+        }
+        if old & (ADSTART | JADSTART) != 0 {
             return Ok(());
         }
         if v & ADCAL != 0 {
@@ -393,17 +504,6 @@ impl Unit {
             }
             self.clock = Clock::new(r, ccr)?;
             self.schedule(now, Phase::Calibration, CAL_HALF_CYCLES);
-        } else if v & ADSTART != 0 {
-            if old & ADEN == 0 || self.phase == Phase::Enable {
-                return Err("ADSTART before ADC ready");
-            }
-            self.validate_sequence(i, ccr)?;
-            self.clock = Clock::new(r, ccr)?;
-            self.rank = 0;
-            self.dma_armed = self.regs[CFGR] & DMAEN != 0;
-            if self.regs[CFGR] & (3 << 10) == 0 {
-                self.sample(now);
-            }
         } else if v & ADEN != 0 && old & ADEN == 0 {
             self.clock = Clock::new(r, ccr)?;
             // Nominal ADRDY latency of four ADC clocks.
@@ -411,6 +511,89 @@ impl Unit {
         }
         self.regs[CR] = (v & (ADCALDIF | ADCAL | ADVREGEN | ADEN | ADSTART)) | (old & ADEN);
         Ok(())
+    }
+    fn restart_sequence(&mut self) {
+        self.rank = 0;
+        self.samples = 0;
+        self.sum = 0;
+    }
+    fn acknowledge(&mut self, now: Tick) {
+        self.regs[ISR] &= !EOC;
+        if self.phase == Phase::WaitRead {
+            self.clock.restart();
+            self.sample(now);
+        }
+    }
+    fn ratio(&self) -> u32 {
+        if self.regs[CFGR2] & (1 << u32::from(self.j.active)) == 0 {
+            1
+        } else {
+            2 << ((self.regs[CFGR2] >> 2) & 7)
+        }
+    }
+    fn end_subgroup(&mut self) {
+        if !self.external() {
+            self.regs[CR] &= !ADSTART;
+        }
+        self.idle();
+    }
+    fn watchdogs(&mut self, ch: u32, code: u32) {
+        let cfg = self.regs[CFGR];
+        let guarded = [
+            cfg & 1 << (23 + u32::from(self.j.active)) != 0
+                && (cfg & 1 << 22 == 0 || (cfg >> 26) & 31 == ch),
+            self.regs[AWD2CR] & 1 << ch != 0,
+            self.regs[AWD3CR] & 1 << ch != 0,
+        ];
+        for (w, enabled) in guarded.into_iter().enumerate() {
+            let mask = if w == 0 { 4095 } else { 255 };
+            let data = if w == 0 { code } else { code >> 4 };
+            let window = self.regs[8 + w];
+            if enabled && (data < (window & mask) || data > ((window >> 16) & mask)) {
+                self.regs[ISR] |= 1 << (7 + w);
+            }
+        }
+    }
+    fn result(&mut self, code: u16, truncate: u32, now: Tick) -> Option<u32> {
+        let ch = self.active_channel();
+        let data = u32::from(code) >> truncate;
+        if self.regs[CFGR2] & (1 << u32::from(self.j.active)) != 0 {
+            self.samples += 1;
+            self.sum += data;
+            if self.samples < self.ratio() {
+                if !self.j.active && self.regs[CFGR2] & 0x202 == 0x200 {
+                    self.end_subgroup();
+                } else {
+                    self.sample(now);
+                }
+                return None;
+            }
+            self.samples = 0;
+            let value = (std::mem::take(&mut self.sum) >> ((self.regs[CFGR2] >> 5) & 15)) & 65535;
+            self.watchdogs(ch, value >> 4);
+            return Some(value);
+        }
+        self.watchdogs(ch, data << truncate);
+        if self.regs[CFGR2] & 3 != 0 {
+            return Some(data);
+        }
+        let offset = self.regs[24..28].iter().find(|&&r| r >> 26 == (32 | ch));
+        let value = data.wrapping_sub((offset.copied().unwrap_or(0) & 4095) >> truncate);
+        let shift = if self.regs[CFGR] & ALIGN == 0 {
+            0
+        } else {
+            let padding = if truncate == 6 { 2 } else { 4 + truncate };
+            padding - u32::from(offset.is_some())
+        };
+        Some((value << shift) & 65535)
+    }
+    fn continue_regular(&mut self, now: Tick) {
+        if self.regs[CFGR] & AUTDLY != 0 && self.regs[ISR] & EOC != 0 {
+            self.phase = Phase::WaitRead;
+            self.due = None;
+        } else {
+            self.sample(now);
+        }
     }
     fn idle(&mut self) {
         self.phase = Phase::Idle;
@@ -421,7 +604,7 @@ impl Unit {
         self.due = self.clock.after(now, half_cycles);
     }
     fn sample(&mut self, now: Tick) {
-        let ch = self.channel(self.rank);
+        let ch = self.active_channel();
         let smp = self.regs[SMPR1 + (ch / 10) as usize] >> (3 * (ch % 10)) & 7;
         self.schedule(
             now,
@@ -442,9 +625,14 @@ impl Unit {
             }
             Phase::Enable => self.regs[ISR] |= ADRDY,
             Phase::Sample => {
-                let ch = self.channel(self.rank);
+                let ch = self.active_channel();
                 // At 30 C the sensor produces TS_CAL1 codes at the 3 V factory reference.
                 let code = match ch {
+                    _ if self.regs[DIFSEL] & (1 << ch) != 0 => {
+                        let pos = inputs[ch as usize - 1].unwrap_or(0);
+                        let neg = inputs[ch as usize].unwrap_or(0);
+                        ((3300 + pos - neg) * 4095 + 3300) / 6600
+                    }
                     17 => (TS_CAL1 * 3000 + 1650) / 3300,
                     _ => {
                         let mv = match ch {
@@ -455,41 +643,46 @@ impl Unit {
                         (mv * 4095 + 1650) / 3300
                     }
                 };
-                self.regs[ISR] |= EOSMP;
+                if !self.j.active {
+                    self.regs[ISR] |= EOSMP;
+                }
                 self.schedule(now, Phase::Convert(code as u16), 25 - 2 * truncate as u64);
                 return;
             }
             Phase::Convert(code) => {
+                let Some(data) = self.result(code, truncate, now) else {
+                    return;
+                };
+                if self.j.active {
+                    self.finish_injected(now, data);
+                    return;
+                }
                 let overrun = self.regs[ISR] & EOC != 0;
                 if overrun {
                     self.regs[ISR] |= OVR;
                 }
                 if !overrun || cfg & OVRMOD != 0 {
-                    let data = u32::from(code) >> truncate;
-                    self.regs[DR] = if cfg & ALIGN != 0 {
-                        data << (4 + truncate)
-                    } else {
-                        data
-                    };
+                    self.regs[DR] = data;
                 }
                 self.regs[ISR] |= EOC;
-                if self.rank == self.regs[SQR1] & 15 {
+                self.rank += 1;
+                let end = self.rank > self.regs[SQR1] & 15;
+                let triggered = self.regs[CFGR2] & 0x201 == 0x201;
+                let subgroup = cfg & DISCEN != 0 && self.rank.is_multiple_of(1 + ((cfg >> 17) & 7));
+                if end {
                     self.regs[ISR] |= EOS;
-                    if cfg & CONT == 0 {
-                        if !self.external() {
-                            self.regs[CR] &= !ADSTART;
-                        }
-                        self.idle();
-                        return;
-                    }
                     self.rank = 0;
-                } else {
-                    self.rank += 1;
                 }
-                self.sample(now);
+                if end && cfg & JAUTO != 0 {
+                    self.inject(now, cfg & CONT != 0);
+                } else if triggered || subgroup || end && cfg & (CONT | DISCEN) != CONT {
+                    self.end_subgroup();
+                } else {
+                    self.continue_regular(now);
+                }
                 return;
             }
-            Phase::Idle => unreachable!(),
+            Phase::WaitRead | Phase::Idle => unreachable!(),
         }
         self.idle();
     }
@@ -498,28 +691,44 @@ impl Unit {
         let remaining = self.due.map_or(0, |t| t.0.saturating_sub(now.0));
         self.regs.iter().enumerate().all(|(n, &v)| {
             let mask = match n {
-                DR => 65535,
+                DR | 32..=35 => 65535,
                 9 | 10 => 0x0fff00ff,
                 _ => writable(n as u32 * 4),
             };
             v & !mask == 0
-        }) && self.due.is_some() == (self.phase != Phase::Idle)
+        }) && self.due.is_some() == !matches!(self.phase, Phase::Idle | Phase::WaitRead)
             && self.due.is_none_or(|t| t > now)
             && (cr & ADCAL != 0) == (self.phase == Phase::Calibration)
+            && self.valid_injection(i)
             && (cr & ADSTART != 0)
-                == (matches!(self.phase, Phase::Sample | Phase::Convert(_))
-                    || self.phase == Phase::Idle && self.external())
-            && cr & !(ADCAL | ADCALDIF | DEEPPWD | ADVREGEN | ADEN | ADSTART) == 0
+                == (self.external()
+                    || self.j.resume
+                    || self.j.active && self.regs[CFGR] & JAUTO != 0
+                    || !self.j.active
+                        && matches!(
+                            self.phase,
+                            Phase::Sample | Phase::Convert(_) | Phase::WaitRead
+                        ))
+            && cr & !(ADCAL | ADCALDIF | DEEPPWD | ADVREGEN | ADEN | ADSTART | JADSTART) == 0
             && (cr & DEEPPWD == 0 || cr & ADVREGEN == 0)
             && ((self.phase == Phase::Idle && cr & ADEN == 0) || cr & ADVREGEN != 0)
-            && self.rank < 16
+            && self.rank <= self.regs[SQR1] & 15
+            && self.samples < self.ratio()
+            && self.sum <= 4095 * self.samples
             && match self.phase {
-                Phase::Idle if self.external() => {
+                Phase::WaitRead if self.regs[ISR] & EOC == 0 || self.regs[CFGR] & AUTDLY == 0 => {
+                    false
+                }
+                Phase::Idle | Phase::WaitRead
+                    if self.external() || self.phase == Phase::WaitRead =>
+                {
                     cr & ADEN != 0
                         && self.clock.valid(0, 0)
-                        && self.validate_sequence(i, VREFEN | TSEN | VBATEN).is_ok()
+                        && (cr & ADSTART == 0
+                            || self.validate_sequence(i, VREFEN | TSEN | VBATEN).is_ok())
                 }
                 Phase::Idle => true,
+                Phase::WaitRead => false,
                 Phase::Regulator => remaining <= 1600 && cr & ADEN == 0,
                 Phase::Calibration => {
                     self.clock.valid(remaining, CAL_HALF_CYCLES) && cr & ADEN == 0
@@ -535,7 +744,8 @@ impl Unit {
                         },
                     ) && cr & ADEN != 0
                         && self.rank <= self.regs[SQR1] & 15
-                        && self.validate_sequence(i, VREFEN | TSEN | VBATEN).is_ok()
+                        && (cr & ADSTART == 0
+                            || self.validate_sequence(i, VREFEN | TSEN | VBATEN).is_ok())
                         && !matches!(self.phase, Phase::Convert(4096..))
                 }
             }

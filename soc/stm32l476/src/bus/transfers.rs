@@ -91,7 +91,7 @@ impl Stm32l476Bus {
             m::GPIOA_BASE..=m::GPIOH_BASE => {
                 Target::Gpio(PortId::ALL[((a - m::GPIOA_BASE) / 1024) as usize])
             }
-            m::SYSCFG_BASE if off <= 0x24 => Target::Syscfg,
+            m::SYSCFG_BASE if off <= 0x24 || matches!(off, 0x30 | 0x34) => Target::Syscfg,
             m::EXTI_BASE => Target::Exti,
             m::SPI1_BASE => Target::Spi(SpiId::Spi1),
             m::SPI2_BASE => Target::Spi(SpiId::Spi2),
@@ -200,11 +200,11 @@ impl Stm32l476Bus {
         }
         let word = match target {
             Target::Adc => {
-                if off & 255 == 0x40 {
+                if matches!(off & 255, 0x40 | 0x80..=0x8c) {
                     self.dirty.adc = true;
                     self.deadline.set(None);
                 }
-                self.adc.read(off)
+                self.adc.read(off, self.now)
             }
             Target::Tim(id) => {
                 let (value, changed) = self.tim[id.index()].read_with_change(off, self.now);
@@ -318,7 +318,7 @@ impl Stm32l476Bus {
         match target {
             Target::Adc => {
                 self.dirty.adc = true;
-                if off & 255 == 8 && v & lanes & 4 != 0 {
+                if matches!(off & 255, 8 | 0x4c) {
                     self.sync_timers();
                 }
                 if let Err(reason) = self.adc.write(off, v, lanes, self.now, &self.rcc) {
@@ -385,6 +385,10 @@ impl Stm32l476Bus {
                 }
             }
             Target::Syscfg => {
+                if off == 0x30 && v & lanes & 1 != 0 {
+                    self.attention
+                        .set_unsupported("STM32L476RG VREF+ is bonded to VDDA".into());
+                }
                 self.syscfg.write(off, v, lanes);
                 if off == MEMRMP && self.programmer.deadline().is_some() {
                     self.attention

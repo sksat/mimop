@@ -93,22 +93,12 @@ fn dma_routes() {
     }
 }
 #[test]
-fn active_use_only() {
-    for (off, v) in [
-        (12, 1 << 14),
-        (12, 1 << 16),
-        (12, 1 << 23),
-        (16, 1),
-        (0xb0, 2),
-        (0xa0, 2),
-        (0x308, 1 | 1 << 16),
-    ] {
-        let mut b = ready(A);
-        write(&mut b, A + 48, 64);
-        write(&mut b, A + off, v);
-        b.write32(&(), A + 8, REG | 5).unwrap();
-        assert!(b.take_unsupported().is_some(), "{off:x}");
-    }
+fn dual_mode_requires_explicit_support() {
+    let mut b = ready(A);
+    write(&mut b, A + 48, 64);
+    write(&mut b, CCR, 1 | 1 << 16);
+    b.write32(&(), A + 8, REG | 5).unwrap();
+    assert!(b.take_unsupported().is_some());
 }
 
 #[test]
@@ -209,7 +199,7 @@ fn overwrite_alignment_and_gate_reset() {
     write(&mut b, RCC_BASE + 0x4c, 8192);
     b.sync(Tick(202));
     assert_eq!(b.read32(&(), A), Ok(31));
-    assert_eq!(b.read16(&(), A + 64), Ok(0xfc00));
+    assert_eq!(b.read16(&(), A + 64), Ok(0xfc));
     write(&mut b, RCC_BASE + 0x2c, 8192);
     write(&mut b, RCC_BASE + 0x2c, 0);
     assert_eq!(b.read32(&(), A + 8), Ok(1 << 29));
@@ -248,10 +238,59 @@ fn clock_limit_and_unbonded_inputs_are_explicit() {
 }
 
 #[test]
-fn injected_edges_are_unsupported() {
+fn injected_queue_and_discontinuous_timer_edges() {
+    // RM0351 §§18.4.18–21. Only JEOS advances the queued context.
     let mut b = ready(A);
-    b.write32(&(), A + 0x4c, 1 << 6).unwrap();
-    assert!(b.take_unsupported().unwrap().contains("JEXTEN"));
+    write(&mut b, RCC_BASE + 0x60, 1 << 13);
+    b.set_analog_input(1, Some(1650));
+    b.set_analog_input(2, Some(3300));
+    write(&mut b, A + 12, 1 << 21 | 1 << 20);
+    let first = 1 | 9 << 2 | 1 << 6 | 1 << 8 | 2 << 14;
+    let second = 9 << 2 | 1 << 6 | 2 << 8;
+    for v in [first, second, first] {
+        write(&mut b, A + 0x4c, v);
+    }
+    assert_ne!(b.read32(&(), A).unwrap() & 1024, 0);
+    write(&mut b, A, 1024);
+    write(&mut b, A + 8, REG | 9);
+    for (t, context, flags, off, data) in [
+        (99, first, 32, 0x80, 2048),
+        (114, second, 96, 0x84, 4095),
+        (129, 0, 96, 0x80, 4095),
+    ] {
+        write(&mut b, TIM8_BASE + 20, 1);
+        b.sync(Tick(t));
+        assert_eq!(b.read32(&(), A + 0x4c), Ok(context));
+        assert_eq!(b.read32(&(), A).unwrap() & 96, flags);
+        assert_eq!(b.read32(&(), A + off), Ok(data));
+        assert_eq!(b.read32(&(), A).unwrap() & 32, 0);
+        write(&mut b, A, 96);
+    }
+}
+
+#[test]
+fn injected_preemption_and_automatic_injection() {
+    // RM0351 §18.4.19. An interrupted regular rank restarts sampling.
+    for auto in [false, true] {
+        let mut b = ready(A);
+        write(&mut b, A + 12, 1 << 31 | u32::from(auto) << 25);
+        b.set_analog_input(1, Some(1650));
+        b.set_analog_input(2, Some(3300));
+        write(&mut b, A + 48, 64);
+        write(&mut b, A + 0x4c, 2 << 8);
+        write(&mut b, A + 8, REG | 5);
+        if !auto {
+            b.sync(Tick(91));
+            write(&mut b, A + 8, REG | 13);
+            b.set_analog_input(1, Some(0));
+        }
+        b.sync(Tick(if auto { 99 } else { 106 }));
+        assert_eq!(b.read32(&(), A).unwrap() & 108, if auto { 12 } else { 96 });
+        b.sync(Tick(if auto { 114 } else { 121 }));
+        assert_eq!(b.read32(&(), A + 64), Ok(if auto { 2048 } else { 0 }));
+        assert_eq!(b.read32(&(), A + 0x80), Ok(4095));
+        assert_eq!(b.next_event(), None);
+    }
 }
 
 #[test]
@@ -303,4 +342,127 @@ fn trgo2_is_an_armed_external_source() {
         assert_eq!(b.take_unsupported(), None);
         assert_eq!(b.read32(&(), A + 8).unwrap() & 4, 4);
     }
+}
+
+// RM0351 §§18.4.7, 18.4.29, tables 114 and 116–118.
+#[test]
+fn differential_offset_and_windows_use_distinct_codes() {
+    for (positive, negative, raw) in [(3300, 0, 4095u32), (0, 3300, 0), (1650, 1650, 2048)] {
+        let mut b = powered(A);
+        b.set_analog_input(1, Some(positive));
+        b.set_analog_input(2, Some(negative));
+        for (off, v) in [
+            (0xb0, 2),
+            (48, 64),
+            (12, 1 << 23 | 1 << 22 | 1 << 26),
+            (32, 2048 << 16 | 2048),
+            (36, 127 << 16),
+            (40, 255 << 16 | 129),
+            (0xa0, 2),
+            (0xa4, 2),
+            (0x60, 1 << 31 | 1 << 26 | 2049),
+            (8, REG | 1),
+        ] {
+            write(&mut b, A + off, v);
+        }
+        b.sync(Tick(84));
+        write(&mut b, A + 8, REG | 5);
+        b.sync(Tick(99));
+        assert_eq!(b.read32(&(), A + 64), Ok(raw.wrapping_sub(2049) & 65535));
+        let flags = match raw {
+            0 => 0x280,
+            2048 => 0x300,
+            _ => 0x180,
+        };
+        assert_eq!(b.read32(&(), A).unwrap() & 0x380, flags);
+    }
+}
+
+// RM0351 §18.4.30. Each sample is taken separately, with one EOC for the sum.
+#[test]
+fn oversampling_ignores_alignment_and_offsets() {
+    for triggered in [false, true] {
+        let mut b = ready(A);
+        write(&mut b, A + 48, 64);
+        write(&mut b, A + 12, 32);
+        write(&mut b, A + 16, 1 | u32::from(triggered) << 9);
+        write(&mut b, A + 0x60, 1 << 31 | 1 << 26 | 12);
+        b.set_analog_input(1, Some(1650));
+        write(&mut b, A + 8, REG | 5);
+        b.sync(Tick(99));
+        assert_eq!(b.read32(&(), A).unwrap() & 12, 0);
+        b.set_analog_input(1, Some(3300));
+        if triggered {
+            write(&mut b, A + 8, REG | 5);
+        }
+        b.sync(Tick(114));
+        assert_eq!(b.read32(&(), A).unwrap() & 12, 12);
+        assert_eq!(b.read32(&(), A + 64), Ok(6143));
+    }
+}
+
+// RM0351 §18.4.20 and ADC_CFGR.AUTDLY. Only DR consumption releases the next rank.
+#[test]
+fn discontinuous_tail_and_auto_delay() {
+    let mut b = ready(A);
+    write(&mut b, A + 48, 2 | 1 << 6 | 2 << 12 | 3 << 18);
+    write(&mut b, A + 12, 1 << 14 | 1 << 16 | 1 << 17);
+    b.set_analog_input(1, Some(3300));
+    b.set_analog_input(2, Some(1650));
+    write(&mut b, A + 8, REG | 5);
+    b.sync(Tick(130));
+    assert_eq!(b.read32(&(), A + 64), Ok(4095));
+    b.sync(Tick(145));
+    assert_eq!(b.read32(&(), A + 64), Ok(2048));
+    assert_eq!(b.next_event(), None);
+    write(&mut b, A + 8, REG | 5);
+    b.sync(Tick(160));
+    assert_eq!(b.read32(&(), A).unwrap() & 12, 12);
+    assert_eq!(b.read32(&(), A + 64), Ok(0));
+}
+
+mod common;
+
+// RM0351 §18.4.30. Retain both the incomplete sum and the current sampling phase.
+#[test]
+fn restore_during_oversampling() {
+    use mimop::state::SaveState;
+    let mut seed = 3853u32;
+    for _ in 0..6 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let mut s = common::program(&[0xe7fe]);
+        for (addr, v) in [
+            (RCC_BASE + 0x4c, 8192),
+            (CCR, 1 << 16),
+            (A + 8, 0),
+            (A + 8, REG),
+        ] {
+            s.cpu_write32(addr, v).unwrap();
+        }
+        s.run_until(Tick(80));
+        s.cpu_write32(A + 8, REG | 1).unwrap();
+        s.run_until(Tick(84));
+        s.bus_mut().set_analog_input(1, Some(1650));
+        for (off, v) in [(48, 64), (16, 5), (8, REG | 5)] {
+            s.cpu_write32(A + off, v).unwrap();
+        }
+        s.run_until(Tick(100 + u64::from(seed % 43)));
+        let mut slow = s.fork().unwrap();
+        s.run_until(Tick(145));
+        while slow.current_tick() < Tick(145) {
+            assert!(slow.step_one());
+        }
+        assert_eq!(s.save_state().unwrap(), slow.save_state().unwrap());
+        assert_eq!(s.cpu_read32(A + 64).unwrap(), 8192);
+    }
+}
+
+// RM0351 §21.1 and DS10198 figure 16. LQFP64 pin 13 is VDDA/VREF+.
+#[test]
+fn shared_reference_pin_prevents_buffer_enable() {
+    let mut b = ready(A);
+    write(&mut b, RCC_BASE + 0x60, 1);
+    assert_eq!(b.read32(&(), VREFBUF_BASE), Ok(2));
+    b.write32(&(), VREFBUF_BASE, 1).unwrap();
+    assert!(b.take_unsupported().is_some_and(|msg| msg.contains("VDDA")));
 }

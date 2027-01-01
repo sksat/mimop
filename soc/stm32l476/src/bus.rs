@@ -522,13 +522,14 @@ impl Stm32l476Bus {
         let levels = self.gpio.each_ref().map(GpioPort::pad_levels);
         self.refresh_cs();
         let pending = self.exti.read(crate::exti::reg::PR1);
-        let old = self.exti.line11();
+        let old = self.exti.adc_lines();
         self.exti.sample(self.syscfg.levels(levels), rebase);
-        if !rebase && !self.power.stopped() && old != self.exti.line11() {
+        if !rebase && !self.power.stopped() && old != self.exti.adc_lines() {
             use mimop_stm32_common::ip::tim::trgo::{Source, pad_edge};
-            self.adc.trigger(self.now, |s| {
+            let new = self.exti.adc_lines();
+            self.adc.trigger(self.now, |s, inj| {
                 if s == Source::Exti11 {
-                    pad_edge(old, !old)
+                    pad_edge(old[inj as usize], new[inj as usize])
                 } else {
                     0
                 }

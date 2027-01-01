@@ -91,8 +91,8 @@ impl Exti {
         *self.word(PR1) |= edges;
         self.event |= edges & self.read(EMR1) != 0;
     }
-    pub(crate) fn line11(&self) -> bool {
-        self.previous & 2048 != 0
+    pub(crate) fn adc_lines(&self) -> [bool; 2] {
+        [11, 15].map(|i| self.previous & (1 << i) != 0)
     }
     pub(crate) fn sample(&mut self, levels: u16, rebase: bool) {
         if !rebase {
@@ -120,15 +120,15 @@ impl Exti {
     }
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct Syscfg(pub [u32; 10]);
+pub(crate) struct Syscfg(pub [u32; 14]);
 impl Default for Syscfg {
     fn default() -> Self {
-        Self([0, 0x7c00_0001, 0, 0, 0, 0, 0, 0, 0, 0])
+        Self([0, 0x7c00_0001, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 32])
     }
 }
 impl Syscfg {
-    const MASK: [u32; 10] = [
-        0x107, 0xfc7f0101, 0x7777, 0x7777, 0x7777, 0x7777, 1, 0x10f, !0, 255,
+    const MASK: [u32; 14] = [
+        0x107, 0xfc7f0101, 0x7777, 0x7777, 0x7777, 0x7777, 1, 0x10f, !0, 255, 0, 0, 6, 63,
     ];
     pub fn valid(&self) -> bool {
         self.0.iter().zip(Self::MASK).all(|(v, m)| v & !m == 0)

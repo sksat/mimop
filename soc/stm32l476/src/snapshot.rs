@@ -102,7 +102,7 @@ pub struct Stm32l476Snapshot {
     pub sram1: Vec<u8>,
     pub sram2: Vec<u8>,
     pub pwr: [u32; 24],
-    pub syscfg: [u32; 10],
+    pub syscfg: [u32; 14],
     pub exti: [u32; 14],
     pub flash_acr: u32,
 }
