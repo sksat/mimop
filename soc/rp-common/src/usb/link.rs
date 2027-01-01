@@ -53,18 +53,22 @@ impl<const MHZ: u64> RestoreState for Link<MHZ> {
 }
 
 impl Link<125> {
-    pub fn rp2040(e2: bool, e5: bool) -> Self {
+    pub fn rp2040(e2: bool, e3: bool, e4: bool, e5: bool) -> Self {
         let mut link = Self::default();
         link.device.configure_rp2040(e2, e5);
+        link.port.e3 = e3;
+        link.port.e4 = e4;
         link
     }
     pub fn corrupt_in_ack(&mut self, e15: bool) -> bool {
         self.device.corrupt_in_ack(e15)
     }
-    pub fn errata(&self) -> (bool, bool) {
+    pub fn errata(&self) -> (bool, bool, bool, bool) {
         match self.device.variant {
-            super::Silicon::Early { e2, e5, .. } | super::Silicon::Hung { e2, e5 } => (e2, e5),
-            _ => (false, false),
+            super::Silicon::Early { e2, e5, .. } | super::Silicon::Hung { e2, e5 } => {
+                (e2, self.port.e3, self.port.e4, e5)
+            }
+            _ => (false, self.port.e3, self.port.e4, false),
         }
     }
 }

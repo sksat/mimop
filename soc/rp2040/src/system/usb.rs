@@ -73,6 +73,16 @@ impl Rp2040System {
         pending
     }
 }
+impl Rp2040System {
+    pub fn usb_peer_input(&mut self, spec: &str, data: &[u8]) -> Result<(), String> {
+        self.periph.usb.peer_input(spec, data)?;
+        self.periph.schedule_usb(self.current_tick.0);
+        Ok(())
+    }
+    pub fn usb_peer_state(&self) -> Option<mimop::usb::link::PeerState> {
+        self.periph.usb.peer_state()
+    }
+}
 impl UsbHost for Rp2040System {
     fn bus_event(&mut self, event: mimop::usb::BusEvent) -> Result<(), &'static str> {
         self.periph.usb.bus_event(self.current_tick.0, event)?;
@@ -186,4 +196,52 @@ mod tests {
         assert_eq!(sys.make_dma_bus().read32(DPRAM.start), Some(0xface_ba78));
         assert_eq!(sys.periph.usb.due, u64::MAX);
     }
+}
+
+// RP2040 §4.1.2.9.1–2. SRAM firmware writes SETUP, EPx and SIE then spins.
+#[test]
+fn register_firmware_partitions() {
+    use mimop::{state::SaveState, time::Tick};
+    let mut sys = Rp2040System::new();
+    sys.usb_peer_input("cdc", &[]).unwrap();
+    let mut code = Vec::new();
+    for (addr, x) in [
+        (0x4000_f000u32, RESET_USBCTRL | (1 << 13)),
+        (0x4002400c, 0),
+        (0x40024000, 0xfab000),
+        (0x4002c008, 120),
+        (0x4002c00c, 0x65000),
+        (0x4002c004, 4),
+        (0x40008054, 1 << 11),
+        (REGS.start + 0x74, 1),
+        (REGS.start + 0x40, 3),
+        (DPRAM.start, 0x01000680),
+        (DPRAM.start + 4, 8 << 16),
+        (DPRAM.start + 128, 0x6408),
+        (DPRAM.start + 256, 0xa0000180),
+        (REGS.start + 0x4c, 0x8e0b),
+    ] {
+        for ins in [0x4901u16, 0x4802, 0x6008, 0xe003] {
+            code.extend(ins.to_le_bytes());
+        }
+        code.extend(addr.to_le_bytes());
+        code.extend(x.to_le_bytes());
+    }
+    code.extend(0xe7feu16.to_le_bytes());
+    sys.core0.cpu.pc = 0x20000000;
+    sys.bus.sram_mut().load(0x20000000, &code);
+    let mut copy = Rp2040System::new();
+    copy.restore_state(&sys.save_state().unwrap()).unwrap();
+    let mut seed = 97u32;
+    while sys.current_tick.0 < 5000 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let limit = Tick(sys.current_tick.0 + u64::from(seed % 509 + 1));
+        while sys.current_tick < limit {
+            sys.step_one().unwrap();
+        }
+        copy.run_until(limit);
+        assert_eq!(sys.periph.usb, copy.periph.usb);
+    }
+    assert_eq!(sys.periph.usb.word(DPRAM.start + 128), Some(0xe008));
+    assert_eq!(sys.save_state().unwrap(), copy.save_state().unwrap());
 }

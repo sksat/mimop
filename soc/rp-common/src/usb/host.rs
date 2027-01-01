@@ -5,8 +5,8 @@ use mimop::usb::link::{Peer, PeerState, duration};
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Port {
     peer: Option<Peer>,
-    e3: bool,
-    e4: bool,
+    pub(super) e3: bool,
+    pub(super) e4: bool,
     run: Run,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

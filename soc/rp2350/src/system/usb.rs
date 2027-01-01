@@ -75,6 +75,16 @@ impl Rp2350System {
         }
     }
 }
+impl Rp2350System {
+    pub fn usb_peer_input(&mut self, spec: &str, data: &[u8]) -> Result<(), String> {
+        self.periph.sysctrl.usb.peer_input(spec, data)?;
+        self.periph.schedule_usb(self.current_tick.0);
+        Ok(())
+    }
+    pub fn usb_peer_state(&self) -> Option<mimop::usb::link::PeerState> {
+        self.periph.sysctrl.usb.peer_state()
+    }
+}
 impl UsbHost for Rp2350System {
     fn bus_event(&mut self, event: mimop::usb::BusEvent) -> Result<(), &'static str> {
         self.periph

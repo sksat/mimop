@@ -102,7 +102,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.2",
         fixed_by: "Software",
-        model: ModelStatus::NotModelled("USB host mode is unsupported"),
+        model: ModelStatus::Modelled,
     },
     ErratumInfo {
         id: "RP2040-E4",
@@ -114,7 +114,7 @@ pub const ERRATA: &[ErratumInfo] = &[
         },
         source: "RP2040 datasheet B.5.3",
         fixed_by: "Software",
-        model: ModelStatus::NotModelled("USB host mode is unsupported"),
+        model: ModelStatus::Modelled,
     },
     ErratumInfo {
         id: "RP2040-E5",
@@ -345,7 +345,7 @@ mod tests {
             Err(ErrataError::DuplicateOverride(_))
         ));
         assert!(matches!(
-            ErrataSet::resolve(&c.with_override("RP2040-E3", Override::ForceOn), ERRATA),
+            ErrataSet::resolve(&c.with_override("RP2040-E8", Override::ForceOn), ERRATA),
             Err(ErrataError::NotModelled { .. })
         ));
     }

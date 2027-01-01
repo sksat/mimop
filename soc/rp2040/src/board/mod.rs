@@ -566,6 +566,14 @@ impl<W: Wiring> mimop::board_io::BoardInput for Board<W> {
         self.system.periph.i2c_bus.result()
     }
 
+    fn usb_peer(&mut self, spec: &str, bytes: &[u8]) -> Result<(), mimop::board_io::InputError> {
+        self.system
+            .usb_peer_input(spec, bytes)
+            .map_err(mimop::board_io::InputError::InvalidArgument)
+    }
+    fn usb_peer_state(&self) -> Option<mimop::usb::link::PeerState> {
+        self.system.usb_peer_state()
+    }
     fn usb(&mut self) -> Option<&mut dyn mimop::usb::UsbHost> {
         if W::VBUS.is_some() {
             Some(self)

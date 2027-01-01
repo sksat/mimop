@@ -3474,8 +3474,8 @@ impl Rp2350System {
         next.periph
             .i2c_bus
             .inherit_targets(&mut self.periph.i2c_bus);
-        next.periph.sysctrl.usb.host = std::mem::take(&mut self.periph.sysctrl.usb.host);
-        next.periph.sysctrl.usb.cable = self.periph.sysctrl.usb.cable;
+        next.periph.sysctrl.usb = std::mem::take(&mut self.periph.sysctrl.usb);
+        next.periph.sysctrl.usb.reset();
         next.periph.schedule_usb(0);
         *self = next;
         Ok(())

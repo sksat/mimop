@@ -665,3 +665,34 @@ fn host_setup_and_in() {
     descriptor::<125>();
     descriptor::<150>();
 }
+
+// RP2040 B.5.2–3 and RP2350 §12.7.2.1. Read BUF0 even on the second IN.
+#[test]
+fn host_single_writeback() {
+    for enabled in [true, false] {
+        let mut l = host::<125>("cdc");
+        l.port.e4 = enabled;
+        for (offset, value) in [
+            (0, 0x01000680),
+            (4, 16 << 16),
+            (128, 0x2408),
+            (256, 0xa0000180),
+        ] {
+            l.write_word(DPRAM.start + offset, value);
+        }
+        l.write(REGS.start + 0x4c, 0x8e0b, Normal).unwrap();
+        l.schedule(0, true, None);
+        for _ in 0..4 {
+            event(&mut l);
+        }
+        let t = 5000;
+        l.write_word(DPRAM.start + 128, 0x4408);
+        l.schedule(t, true, None);
+        event(&mut l);
+        event(&mut l);
+        assert_eq!(
+            l.word(DPRAM.start + 128),
+            Some(if enabled { 0xc0084408 } else { 0xc008 })
+        );
+    }
+}

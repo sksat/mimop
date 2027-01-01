@@ -2970,6 +2970,8 @@ impl Rp2040System {
             || system.periph.usb.errata()
                 != (
                     system.errata.has(crate::errata::RP2040_E2),
+                    system.errata.has(crate::errata::RP2040_E3),
+                    system.errata.has(crate::errata::RP2040_E4),
                     system.errata.has(crate::errata::RP2040_E5),
                 )
             || system.periph.sysinfo_variant != system.variant.into()
@@ -3080,6 +3082,8 @@ impl Rp2040System {
                 pll_sys: Pll::new(0x4002_8000),
                 usb: usb::Link::rp2040(
                     errata.has(crate::errata::RP2040_E2),
+                    errata.has(crate::errata::RP2040_E3),
+                    errata.has(crate::errata::RP2040_E4),
                     errata.has(crate::errata::RP2040_E5),
                 ),
                 pll_usb: Pll::new(0x4002_c000),
