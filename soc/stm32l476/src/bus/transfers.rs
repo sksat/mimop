@@ -375,6 +375,11 @@ impl Stm32l476Bus {
             }
             Target::Pwr => {
                 let old = self.pwr.read(CR1);
+                let lanes = if off == crate::pwr::reg::CR2 && self.syscfg.read(0x1c) & 4 != 0 {
+                    lanes & !15
+                } else {
+                    lanes
+                };
                 self.pwr.write(off, v, lanes, self.now);
                 if (self.pwr.read(CR1) ^ old) & (LPR | VOS) != 0 {
                     self.check_limits();

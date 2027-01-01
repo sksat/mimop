@@ -275,3 +275,23 @@ fn core_lockup_drives_system_break() {
         }
     }
 }
+
+// RM0351 §9.2.8. PVD protection persists across a write of zero to the lock.
+#[test]
+fn pvd_break_lock() {
+    let mut s = common::program(&[0xbf00]);
+    let cfg = SYSCFG_BASE + 0x1c;
+    let pwr = PWR_BASE + 4;
+    for (a, v) in [
+        (RCC_BASE + 0x60, 1),
+        (RCC_BASE + 0x58, 1 << 28),
+        (pwr, 15),
+        (cfg, 4),
+        (cfg, 0),
+        (pwr, 0),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    assert_eq!(s.cpu_read32(cfg), Ok(4));
+    assert_eq!(s.cpu_read32(pwr), Ok(15));
+}

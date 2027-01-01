@@ -357,7 +357,7 @@ impl Stm32g071Bus {
     pub const fn syscfg_writable_mask(offset: u32) -> u32 {
         match offset {
             0 => 0x01ff_07fb,
-            0x18 => 0x10b,
+            0x18 => 0x10f,
             _ => 0,
         }
     }
@@ -1972,7 +1972,7 @@ impl Stm32g071Bus {
                     }
                     if o & !3 == rcc::reg::APBRSTR2 && asserted & 1 != 0 {
                         self.syscfg = 0;
-                        self.syscfg2 &= 0xb;
+                        self.syscfg2 &= 0xf;
                     }
                 }
                 if let Some(s) = self.rcc.unsupported() {
@@ -2182,6 +2182,9 @@ impl Stm32g071Bus {
                         self.pwr[4] &= !(shifted & lanes & 0x13b);
                         return Ok(());
                     }
+                    if idx == 1 && self.syscfg2 & 4 != 0 {
+                        return Ok(());
+                    }
                     self.pwr[idx] = mimop_stm32_common::ip::merge(
                         self.pwr[idx],
                         shifted,
@@ -2222,13 +2225,8 @@ impl Stm32g071Bus {
                             );
                         }
                     } else if o & !3 == 0x18 {
-                        self.syscfg2 = (self.syscfg2 & 0xb)
-                            | mimop_stm32_common::ip::merge(
-                                self.syscfg2,
-                                shifted,
-                                lanes,
-                                Self::syscfg_writable_mask(0x18),
-                            );
+                        self.syscfg2 |= shifted & lanes & 15;
+                        self.syscfg2 &= !(shifted & lanes & 0x100);
                         self.flash_break(self.tick);
                     }
                 }

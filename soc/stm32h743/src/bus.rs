@@ -1312,14 +1312,21 @@ impl Stm32h743Bus {
             }
             Target::Adc(_) if n != 4 => return Err(BusError::Unmapped { address }),
             Target::Adc(b) => self.write_adc(b, address, shifted),
-            Target::Pwr => self.pwr.write(offset, shifted, lanes).and_then(|_| {
-                self.schedule_usb();
-                self.refresh_adc();
-                if offset == 0x28 {
-                    self.pwr.sample_wakeup(&self.gpio, true);
-                }
-                self.check_limits()
-            }),
+            Target::Pwr => {
+                let lanes = if offset == 0 && self.break_locks & 4 != 0 {
+                    lanes & !0xf0
+                } else {
+                    lanes
+                };
+                self.pwr.write(offset, shifted, lanes).and_then(|_| {
+                    self.schedule_usb();
+                    self.refresh_adc();
+                    if offset == 0x28 {
+                        self.pwr.sample_wakeup(&self.gpio, true);
+                    }
+                    self.check_limits()
+                })
+            }
             Target::Flash => {
                 self.flash_write::<CPU>(address, FlashWrite::Register(offset, shifted, lanes))?;
                 self.check_limits()

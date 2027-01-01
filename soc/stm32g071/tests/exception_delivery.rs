@@ -475,3 +475,23 @@ fn lockup_break_survives_restore_and_cannot_be_disconnected() {
         }
     }
 }
+
+// RM0444 §8.1.2. PVD protection persists across a write of zero to the lock.
+#[test]
+fn pvd_break_lock() {
+    let mut s = boot(&[0, 0xbf]);
+    let cfg = 0x4001_0018;
+    let pwr = 0x4000_7004;
+    for (a, v) in [
+        (0x4002_1040, 1),
+        (0x4002_103c, 1 << 28),
+        (pwr, 0x7f),
+        (cfg, 4),
+        (cfg, 0),
+        (pwr, 0),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    assert_eq!(s.cpu_read32(cfg), Ok(4));
+    assert_eq!(s.cpu_read32(pwr), Ok(0x7f));
+}

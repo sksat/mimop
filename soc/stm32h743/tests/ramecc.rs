@@ -132,3 +132,15 @@ fn lockup_break_bypasses_bke() {
     );
     assert_eq!(s.cpu_read32(0x40010044), Ok(0));
 }
+
+// RM0433 §§6.8.1 and 12.3.6. PVDL protects PVDE and PLS independently of DBP.
+#[test]
+fn pvd_break_lock() {
+    let mut b = bus();
+    let pwr = 0x5802_4800;
+    let cfg = 0x5800_0418;
+    for (a, v) in [(R + 0xf4, 2), (pwr, 0xf0), (cfg, 4), (cfg, 0), (pwr, 256)] {
+        w(&mut b, a, v);
+    }
+    assert_eq!(r(&mut b, pwr) & 0x1f0, 0x1f0);
+}
