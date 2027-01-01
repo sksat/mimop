@@ -228,3 +228,21 @@ fn half_duplex_turnaround_and_stop() {
     s.read_lanes(DR, 255, Tick(40));
     assert!(!s.irq_line());
 }
+
+// RM0444 §35.5.14 and RM0351 §42.4.14 compare only after the last CRC byte.
+#[test]
+fn crc16_defers_first_byte_error_and_irq() {
+    let mut s = SpiV2::new(Caps::BASIC);
+    let t = Tick(0);
+    s.write(CR2, CR2_DS_8BIT | CR2_ERRIE, !0, t);
+    s.write(CRCPR, 0x1021, !0, t);
+    s.write(CR1, CR1_SPE | CR1_CRCEN | CR1_CRCL | CR1_CRCNEXT, !0, t);
+    s.slave_frame(1, 8);
+    s.slave_frame(0x11, 8);
+    assert_eq!(s.read(SR, t) & SR_CRCERR, 0);
+    assert!(!s.irq_line());
+    let mut restored: SpiV2 = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    restored.slave_frame(0x21, 8);
+    assert_ne!(restored.read(SR, t) & SR_CRCERR, 0);
+    assert!(restored.irq_line());
+}

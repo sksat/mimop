@@ -185,6 +185,17 @@ enum CrcPhase {
     Data,
     Check(u8),
     Restart,
+    MismatchedHighByte,
+}
+
+impl CrcPhase {
+    fn remaining(self) -> Option<u8> {
+        match self {
+            Self::Check(left) => Some(left),
+            Self::MismatchedHighByte => Some(8),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -373,7 +384,7 @@ impl<I: Generation> Controller<I> {
     fn outgoing(&mut self, bits: u8) -> u16 {
         if self.receiving_only() {
             0
-        } else if let CrcPhase::Check(left) = self.crc_phase {
+        } else if let Some(left) = self.crc_phase.remaining() {
             (self.tx_crc >> left.saturating_sub(bits)) as u16
         } else {
             self.tx.pop_word(Self::width(bits)) as u16
@@ -382,20 +393,28 @@ impl<I: Generation> Controller<I> {
     fn finish(&mut self, word: u16, response: u16, bits: u8) {
         let receive = self.cr1 & (CR1_BIDIMODE | CR1_BIDIOE) != CR1_BIDIMODE | CR1_BIDIOE;
         if self.cr1 & CR1_CRCEN != 0 {
-            if let CrcPhase::Check(left) = self.crc_phase {
+            if let Some(left) = self.crc_phase.remaining() {
                 let left = left.saturating_sub(bits);
+                let mismatch = matches!(self.crc_phase, CrcPhase::MismatchedHighByte)
+                    || receive
+                        && engine::wire_order(self.rx_crc >> left, bits, false)
+                            != u32::from(response);
                 self.crc_phase = if left != 0 {
-                    CrcPhase::Check(left)
-                } else if I::FIFO {
-                    CrcPhase::Restart
+                    if mismatch {
+                        CrcPhase::MismatchedHighByte
+                    } else {
+                        CrcPhase::Check(left)
+                    }
                 } else {
-                    CrcPhase::Data
+                    if mismatch {
+                        self.errors |= SR_CRCERR;
+                    }
+                    if I::FIFO {
+                        CrcPhase::Restart
+                    } else {
+                        CrcPhase::Data
+                    }
                 };
-                if receive
-                    && engine::wire_order(self.rx_crc >> left, bits, false) != u32::from(response)
-                {
-                    self.errors |= SR_CRCERR;
-                }
             } else {
                 if matches!(self.crc_phase, CrcPhase::Restart) {
                     self.tx_crc = 0;
@@ -460,8 +479,8 @@ impl<I: Generation> Controller<I> {
             return None;
         }
         let lsb = self.cr1 & CR1_LSBFIRST != 0;
-        let drive = !self.receiving_only()
-            && (!self.tx.is_empty() || matches!(self.crc_phase, CrcPhase::Check(_)));
+        let drive =
+            !self.receiving_only() && (!self.tx.is_empty() || self.crc_phase.remaining().is_some());
         let word = self.outgoing(bits);
         self.finish(word, engine::wire_order(wire, bits, lsb) as u16, bits);
         drive.then(|| engine::wire_order(word.into(), bits, lsb))
@@ -472,9 +491,7 @@ impl<I: Generation> Controller<I> {
             || !self.clock_enabled
             || self.cr1 & (CR1_SPE | CR1_MSTR) != CR1_SPE | CR1_MSTR
             || self.unsupported().is_some()
-            || self.tx.is_empty()
-                && !matches!(self.crc_phase, CrcPhase::Check(_))
-                && !self.receiving_only()
+            || self.tx.is_empty() && self.crc_phase.remaining().is_none() && !self.receiving_only()
         {
             return;
         }
@@ -651,7 +668,9 @@ impl<I: Generation> mimop::state::RestoreState for Controller<I> {
         if self.apb == 0
             || self.cr2 != I::normalize_cr2(self.cr2)
             || self.errors & !(SR_MODF | SR_OVR | SR_CRCERR | SR_FRE) != 0
-            || matches!(self.crc_phase,CrcPhase::Check(n) if !matches!(n,8|16))
+            || matches!(self.crc_phase, CrcPhase::Check(n) if !matches!(n, 8 | 16))
+            || matches!(self.crc_phase, CrcPhase::MismatchedHighByte)
+                && (!I::FIFO || self.crc_width() != 16 || self.bits() != 8)
             || regs
                 .iter()
                 .any(|&(offset, value)| value & !self.writable_mask(offset) != 0)
