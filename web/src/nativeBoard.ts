@@ -16,7 +16,7 @@ let active: { id: Board; inventory: Inventory; view?: BoardView } | undefined;
 const waiting = new Set<() => void>();
 
 export function nativeReady() {
-  return session ? Promise.resolve() : new Promise<void>(resolve => waiting.add(resolve));
+  return session ? Promise.resolve() : new Promise<void>((resolve) => waiting.add(resolve));
 }
 
 export function registeredBoard(id: string | null): id is Board {
@@ -34,7 +34,13 @@ export async function selectSharedBoard(board: Board) {
   }
 }
 
-export function setNativeBoard(id: Board, inventory?: Inventory, view?: BoardView, ids: string[] = [], select?: SelectBoard) {
+export function setNativeBoard(
+  id: Board,
+  inventory?: Inventory,
+  view?: BoardView,
+  ids: string[] = [],
+  select?: SelectBoard,
+) {
   session = { id, registered: new Set(ids), select };
   active = inventory ? { id, inventory, view } : undefined;
   for (const resolve of waiting) resolve();
@@ -47,7 +53,11 @@ export function nativeBoard(id: string) {
 
 export function pinLabel(board: Board, pin: number) {
   const native = nativeBoard(board);
-  return native ? native.inventory.pins.find(p => p.gpio === pin)?.name : isKnownBoard(board) ? builtInLabel(board, pin) : undefined;
+  return native
+    ? native.inventory.pins.find((p) => p.gpio === pin)?.name
+    : isKnownBoard(board)
+      ? builtInLabel(board, pin)
+      : undefined;
 }
 
 export function drawingFor(board: Board) {

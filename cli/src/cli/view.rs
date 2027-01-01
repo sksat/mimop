@@ -76,11 +76,14 @@ pub(super) fn parse_view(source: &str, board: &dyn WebBoard) -> Result<BoardView
                 .iter()
                 .any(|prefix| {
                     data.strip_prefix(prefix).is_some_and(|s| {
-                        !s.is_empty()
+                        let body = s.trim_end_matches('=');
+                        !body.is_empty()
+                            && s.len() - body.len() <= 2
                             && s.len() <= 349524
                             && s.len() % 4 == 0
-                            && s.bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b))
+                            && body
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"+/".contains(&b))
                     })
                 }),
         },
@@ -198,6 +201,11 @@ mod tests {
             .replace("[[pins]]", "[[pins]] # header")
             .replace("gpio = 1\n", "gpio = 88\n");
         assert_eq!(parse(&bad).unwrap_err(), "line 16: invalid pins[1].gpio");
+        let bad = source.replace(
+            r##"kind = "outline", color = "#176b50""##,
+            r#"kind = "image", data = "data:image/png;base64,AA=A""#,
+        );
+        assert_eq!(parse(&bad).unwrap_err(), "line 4: invalid background");
         let bad = source.replace("version = 1", "version = 2");
         assert_eq!(parse(&bad).unwrap_err(), "line 1: invalid version");
         for bad in [
