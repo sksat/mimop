@@ -421,3 +421,57 @@ fn masked_systick_sleep() {
         assert!(fork.snapshot() == s.snapshot() && batch.snapshot() == s.snapshot());
     }
 }
+
+// RM0444 §§8.1.2, 21.3.16, 25.4.13. System break bypasses the BKIN enable.
+#[test]
+fn lockup_break_survives_restore_and_cannot_be_disconnected() {
+    use mimop::{state::SaveState, time::Tick};
+    use mimop_stm32g071::tim::{TimId, reg};
+    for connected in [false, true] {
+        let mut code = [0; 66];
+        for op in code[..64].chunks_exact_mut(2) {
+            op.copy_from_slice(&[0, 0xbf]);
+        }
+        code[64..].copy_from_slice(&[8, 0x68]);
+        let mut s = boot(&code);
+        s.bus_mut().load_flash(12, &[0; 4]);
+        s.cpu_mut().r[1] = 0x6000_0000;
+        s.cpu_write32(0x4002_1040, 0x70801).unwrap();
+        s.cpu_write32(0x4001_0018, u32::from(connected)).unwrap();
+        let ids = [TimId::One, TimId::Fifteen, TimId::Sixteen, TimId::Seventeen];
+        for id in ids {
+            s.cpu_write32(id.base() + reg::BDTR, 0x8000).unwrap();
+            s.cpu_write32(id.base() + reg::DIER, 128).unwrap();
+            s.cpu_write32(id.base(), 1).unwrap();
+        }
+        s.run_until(Tick(5));
+        let mut fast = boot(&code);
+        fast.bus_mut().load_flash(12, &[0; 4]);
+        fast.restore_state(&s.save_state().unwrap()).unwrap();
+        for sys in [&mut s, &mut fast] {
+            sys.cpu_write32(0x4001_0018, 0).unwrap();
+        }
+        let mut seed = 71u32;
+        while s.halt_reason().is_none() {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let end = Tick(s.current_tick().0 + 1 + (seed >> 29) as u64);
+            assert!(end.0 < 60);
+            while s.current_tick() < end && s.halt_reason().is_none() {
+                s.step_one();
+            }
+            fast.run_until(end);
+            assert_eq!(s.current_tick(), fast.current_tick());
+            assert_eq!(s.halt_reason(), fast.halt_reason());
+        }
+        for sys in [&s, &fast] {
+            assert!(sys.halt_reason().unwrap().contains("lockup"));
+            for id in ids {
+                let t = &sys.bus().tim[id.index()];
+                assert_eq!(t.peek(reg::BDTR) & 0x8000 != 0, !connected);
+                assert_eq!(t.break_irq(), connected);
+                let flag = if id == TimId::One { 8192 } else { 128 };
+                assert_eq!(t.peek(reg::SR) & 0x2180, if connected { flag } else { 0 });
+            }
+        }
+    }
+}

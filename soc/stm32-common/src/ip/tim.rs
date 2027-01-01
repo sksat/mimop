@@ -931,9 +931,21 @@ impl<I: TimInstance> Tim<I> {
     pub fn irq(&self) -> bool {
         self.get(reg::SR) & self.get(reg::DIER) & 0x7f != 0 || self.break_irq()
     }
+    /// Apply a system break at core lockup. No timer clocks follow until reset.
+    pub fn lockup_break(&mut self, now: Tick) {
+        let caps = self.id.capabilities();
+        if !caps.advanced {
+            return;
+        }
+        self.sync(now);
+        self.break_request(1);
+        self.set(reg::BDTR, self.get(reg::BDTR) & !0x8000);
+        let flag = if caps.sr & 0x2000 != 0 { 0x2000 } else { 128 };
+        self.set(reg::SR, self.get(reg::SR) | flag);
+    }
     /// Whether the break interrupt is pending.
     pub fn break_irq(&self) -> bool {
-        self.get(reg::SR) & 0x180 != 0 && self.get(reg::DIER) & 128 != 0
+        self.get(reg::SR) & 0x2180 != 0 && self.get(reg::DIER) & 128 != 0
     }
     /// Whether the trigger or commutation interrupt is pending.
     pub fn trigger_commutation_irq(&self) -> bool {

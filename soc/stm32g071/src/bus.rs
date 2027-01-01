@@ -1385,6 +1385,18 @@ impl Stm32g071Bus {
             self.usart[2..].iter().any(Usart::irq_line),
         ]
     }
+    pub(crate) fn core_lockup(&mut self, now: Tick) {
+        if self.syscfg2 & 1 == 0 {
+            return;
+        }
+        for id in [TimId::One, TimId::Fifteen, TimId::Sixteen, TimId::Seventeen] {
+            self.tim[id.index()].lockup_break(now);
+            self.invalidate_timer(id.index());
+        }
+        self.route_timer_outputs();
+        self.timer_aux();
+        self.next_due.set(None);
+    }
     fn invalidate_timer(&mut self, i: usize) {
         self.tim_events.invalidate(1 << i);
         self.irq_dirty |= if i == 0 { 3 } else { 2 << i };
@@ -1952,7 +1964,7 @@ impl Stm32g071Bus {
                     }
                     if o & !3 == rcc::reg::APBRSTR2 && asserted & 1 != 0 {
                         self.syscfg = 0;
-                        self.syscfg2 = 0;
+                        self.syscfg2 &= 0xb;
                     }
                 }
                 if let Some(s) = self.rcc.unsupported() {
@@ -2198,12 +2210,13 @@ impl Stm32g071Bus {
                             );
                         }
                     } else if o & !3 == 0x18 {
-                        self.syscfg2 = mimop_stm32_common::ip::merge(
-                            self.syscfg2,
-                            shifted,
-                            lanes,
-                            Self::syscfg_writable_mask(0x18),
-                        );
+                        self.syscfg2 = (self.syscfg2 & 0xb)
+                            | mimop_stm32_common::ip::merge(
+                                self.syscfg2,
+                                shifted,
+                                lanes,
+                                Self::syscfg_writable_mask(0x18),
+                            );
                     }
                 }
             }

@@ -982,6 +982,11 @@ impl Stm32g071System {
         }
         self.scs.nvic.clear_latch_dropped();
     }
+    fn lockup(&mut self, cause: &str) {
+        self.bus.core_lockup(self.tick);
+        self.halt = Some(format!("lockup: {cause}"));
+    }
+    #[cold]
     fn fault(&mut self, cause: String) {
         if self.fault_policy == FaultPolicy::HaltBeforeDelivery {
             self.halt = Some(cause);
@@ -989,7 +994,7 @@ impl Stm32g071System {
         }
         match fault::escalate_fault(&self.scs) {
             FaultOutcome::PendHardFault => self.scs.scb.set_pending(Exception::HardFault),
-            FaultOutcome::Lockup => self.halt = Some(format!("lockup: {cause}")),
+            FaultOutcome::Lockup => self.lockup(&cause),
         }
     }
     // Sample once per batch or single step. PPB accesses and CONTROL.nPRIV
@@ -1061,9 +1066,7 @@ impl Stm32g071System {
                     self.tick.0
                 ))
             }
-            Err(ExceptionError::Lockup) if self.cpu.epsr_t => {
-                self.halt = Some("lockup: stacking fault".into())
-            }
+            Err(ExceptionError::Lockup) if self.cpu.epsr_t => self.lockup("stacking fault"),
             Err(ExceptionError::Lockup) | Ok(()) if !self.cpu.epsr_t => {
                 self.invalid_vector(invalid)
             }
@@ -1097,7 +1100,7 @@ impl Stm32g071System {
                 self.event = true;
                 return matches!(outcome, ReturnOutcome::TailChained(_));
             }
-            Err(ExceptionError::Lockup) => self.halt = Some("lockup: unstacking fault".into()),
+            Err(ExceptionError::Lockup) => self.lockup("unstacking fault"),
             Err(e) => {
                 self.cpu.pc = self.cpu.exc_return_pc;
                 if let ExceptionError::Unstacking(a) = e {
@@ -1144,7 +1147,7 @@ impl Stm32g071System {
             match fault::svc_outcome(&self.scs, self.cpu.primask) {
                 SvcOutcome::PendSvCall => self.scs.scb.set_pending(Exception::SvCall),
                 SvcOutcome::PendHardFault => self.fault("SVC priority".into()),
-                SvcOutcome::Lockup => self.halt = Some("lockup: SVC in HardFault or NMI".into()),
+                SvcOutcome::Lockup => self.lockup("SVC in HardFault or NMI"),
             }
         }
         if bits & CpuState::<CortexM0Plus>::SEV_REQUEST != 0 {
