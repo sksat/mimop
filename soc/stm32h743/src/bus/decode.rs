@@ -287,7 +287,7 @@ fn apb_decode_matches_only_instance_bases() {
 #[test]
 fn peripheral_decode_sweep() {
     // FNV-1a fingerprints from the original chained decoder, plus the
-    // ADCs, CRC, DAC, HRTIM, RTC, RAMECC, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
+    // ADCs, COMP, CRC, DAC, DFSDM, OPAMP, HRTIM, RTC, RAMECC, OTG1/2 and C2_AHB3ENR at 0x58024594. Each accepted address includes its
     // width and full target, so holes and aliases matter.
     let bus = Stm32h743Bus::new(None, false);
     // RM0433 §§2.1.3, 16.4.6, 46.3.8: narrow requests to the DAC
@@ -326,12 +326,12 @@ fn peripheral_decode_sweep() {
         hashes,
         [
             11040956011032562894,
-            4641008065016826179,
+            7796747984880768031,
             12326479890756095719,
             9166050843357416291,
             9822214828889278748,
             15560633511522575131,
-            10373802766406660322,
+            630825672859262634,
             5475700978508926192
         ]
     );
