@@ -87,9 +87,9 @@ impl Target {
             return;
         }
         let mut channels = 0;
-        for j in 0..5 {
+        for (j, mask) in c.input.iter().take(5).enumerate() {
             if events & (1 << j) != 0 {
-                channels |= c.input[j]
+                channels |= mask
             }
         }
         self.cti_channels(i, channels);
