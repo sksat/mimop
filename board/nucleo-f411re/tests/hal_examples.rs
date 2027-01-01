@@ -373,3 +373,33 @@ fn hal_ten_bit_write_header() {
     assert!(!b.is_halted());
     assert_eq!(b.soc_mut().cpu_read32(0x4000_5810).unwrap(), 0x35);
 }
+
+// RM0383 §19.3.3. Add PA3 RX to the HAL example's transmit-only USART2.
+#[test]
+fn hal_uart_pad() {
+    use mimop::board_io::BoardInput;
+    let Some(fw) = firmware() else {
+        return;
+    };
+    let mut b = Board::new();
+    b.load_elf(&fw.serial).unwrap();
+    b.run_until(Tick(250_000));
+    let s = b.soc_mut();
+    for (address, mask, value) in [
+        (0x4002_0000, 3 << 6, 2 << 6),
+        (0x4002_0020, 15 << 12, 7 << 12),
+        (0x4000_440c, 0, 4),
+    ] {
+        let old = s.cpu_read32(address).unwrap();
+        s.cpu_write32(address, old & !mask | value).unwrap();
+    }
+    assert_eq!(s.cpu_read32(0x4000_4408).unwrap(), 1667);
+    b.drive_gpio(3, Some(true)).unwrap();
+    for slot in 0..10 {
+        b.run_until(Tick(250_000 + (slot + 1) * 1660));
+        b.drive_gpio(3, Some((0x34a >> slot) & 1 != 0)).unwrap();
+    }
+    b.run_until(Tick(270_000));
+    assert_eq!(b.soc_mut().cpu_read32(0x4000_4400).unwrap() & 0x2f, 32);
+    assert_eq!(b.soc_mut().cpu_read32(0x4000_4404).unwrap(), 0xa5);
+}

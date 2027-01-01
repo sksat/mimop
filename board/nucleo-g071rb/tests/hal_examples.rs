@@ -226,3 +226,28 @@ fn i2c_slave_transmit() {
     assert!(!b.is_halted());
     assert_eq!(b.take_i2c_result().unwrap().bytes, [0x35, 0x58]);
 }
+
+// RM0444 §33.5.6. The HAL echo loop reads RDR after an actual PA3 frame.
+#[test]
+fn hal_uart_pad() {
+    use mimop::board_io::BoardSignals;
+    let Some(fw) = firmware() else {
+        return;
+    };
+    let mut b = board(&fw.uart);
+    advance(&mut b, 100_000);
+    b.take_tx_on_pin(PortId::A, 2);
+    let line = b.uart_rx_line_config(0).unwrap();
+    let period = line.bit_ticks_num / line.bit_ticks_den;
+    b.drive_gpio(3, Some(true)).unwrap();
+    for slot in 0..10 {
+        advance(&mut b, 100_000 + (slot + 1) * period);
+        b.drive_gpio(3, Some((0x282 >> slot) & 1 != 0)).unwrap();
+    }
+    advance(&mut b, 200_000);
+    let echo = b.take_tx_on_pin(PortId::A, 2);
+    assert_eq!(
+        echo.iter().map(|f| f.data as u8).collect::<Vec<_>>(),
+        b"0: 65\r\n"
+    );
+}
