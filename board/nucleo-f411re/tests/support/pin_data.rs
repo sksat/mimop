@@ -61,7 +61,7 @@ fn alternate_functions_match_die_and_package() {
                     | Some(("USART1" | "USART2" | "USART6", "TX" | "RX"))
                     | Some((
                         "TIM1" | "TIM2" | "TIM3" | "TIM4" | "TIM5" | "TIM9" | "TIM10" | "TIM11",
-                        "CH1" | "CH2" | "CH3" | "CH4"
+                        "CH1" | "CH2" | "CH3" | "CH4" | "CH1N" | "CH2N" | "CH3N"
                     ))
             ) {
                 continue;
@@ -110,7 +110,7 @@ fn alternate_functions_match_die_and_package() {
             for af in 0..16 {
                 if let Some((id, ch)) = Chip::timer_route(port, pin, af) {
                     let n = [1, 2, 3, 4, 5, 9, 10, 11][id.index()];
-                    model.insert((gpio.clone(), format!("TIM{n}_CH{}", ch + 1), af));
+                    model.insert((gpio.clone(), timer_signal(n, ch), af));
                 }
             }
         }
@@ -124,5 +124,13 @@ fn alternate_functions_match_die_and_package() {
             !bonded.contains(route.0.as_str()),
             "missing package route {route:?}"
         );
+    }
+}
+
+/// Name of a timer output: 0..=3 is CH1 to CH4, 4..=6 is CH1N to CH3N.
+fn timer_signal(timer: impl std::fmt::Display, channel: usize) -> String {
+    match channel {
+        0..=3 => format!("TIM{timer}_CH{}", channel + 1),
+        _ => format!("TIM{timer}_CH{}N", channel - 3),
     }
 }

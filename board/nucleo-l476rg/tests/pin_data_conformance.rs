@@ -123,7 +123,7 @@ fn routed_alternate_signals_exist_on_package_pads() {
     }
     for &(port, pin, _, id, ch) in af::TIMERS {
         let pad = format!("P{}{pin}", port.letter());
-        let signal = format!("TIM{}_CH{}", id.number(), ch + 1);
+        let signal = timer_signal(id.number(), ch);
         assert!(signals[&pad].contains(&signal), "{pad} lacks {signal}");
     }
 }
@@ -208,9 +208,11 @@ fn timer_and_serial_muxes_match_package() {
                         | "TIM15"
                         | "TIM16"
                         | "TIM17"
-                ) && matches!(role, "CH1" | "CH2" | "CH3" | "CH4")
-                    || matches!(id, "USART1" | "USART2" | "USART3" | "LPUART1")
-                        && matches!(role, "TX" | "RX"))
+                ) && matches!(
+                    role,
+                    "CH1" | "CH2" | "CH3" | "CH4" | "CH1N" | "CH2N" | "CH3N"
+                ) || matches!(id, "USART1" | "USART2" | "USART3" | "LPUART1")
+                    && matches!(role, "TX" | "RX"))
             {
                 signals.push(format!("{pad} {name}"));
             }
@@ -227,7 +229,7 @@ fn timer_and_serial_muxes_match_package() {
     let mut mapped = vec![];
     for &(p, pin, af, id, ch) in TIMERS {
         let pad = format!("P{}{pin}", p.letter());
-        let signal = format!("TIM{}_CH{}", id.number(), ch + 1);
+        let signal = timer_signal(id.number(), ch);
         let expected = format!("GPIO_AF{af}_TIM{}", id.number());
         let pin_node = gpio
             .descendants()
@@ -357,4 +359,12 @@ fn bus_alternate_functions_match_package() {
         }
     }
     assert_eq!(model, xml);
+}
+
+/// Name of a timer output: 0..=3 is CH1 to CH4, 4..=6 is CH1N to CH3N.
+fn timer_signal(timer: impl std::fmt::Display, channel: usize) -> String {
+    match channel {
+        0..=3 => format!("TIM{timer}_CH{}", channel + 1),
+        _ => format!("TIM{timer}_CH{}N", channel - 3),
+    }
 }
