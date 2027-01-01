@@ -2349,7 +2349,7 @@ QSPI は基板の SPI NOR をリセット後も保持し、書き込み時に領
 
 RADIO の送信開始時に空中パケットを確定する。呼び出し側が受信先ごとにパケットを渡す。受信待ちには一致するパケットが届くまで期限を置かない。同一周波数で重なる送信は CRC エラーとして扱う。 IEEE 802.15.4 の ED と CCA は 128 µs 単位で、区間内の最大受信電力を使う。 BLE Coded は Bluetooth Core Vol 6 Part B §3.3 の畳み込み符号を使い、PDU と CRC をビタビ復号する。
 
-CCM と AAR は ENABLE で切り替え、IRQ 15 と ECB の AES 処理を共有する。AAR は ADDRPTR の 3 バイト後からアドレスを読み、1 + 6 × 試行数 µs 後に結果を通知する。CCM の鍵生成は 50 µs、CRYPT の所要時間は仕様に明記がないためヘッダと平文の転送時間で近似する。
+BCMATCH で受信済みのバイトを RAM に反映してから PPI 経由で AAR を起動する。受信時の CRYPT は鍵生成と PAYLOAD の完了を待つ。CCM と AAR は ENABLE で切り替え、IRQ 15 と ECB の AES 処理を共有する。AAR は ADDRPTR の 3 バイト後からアドレスを読み、1 + 6 × 試行数 µs 後に結果を通知する。CCM の鍵生成は 50 µs、CRYPT の所要時間は仕様に明記がないためヘッダと平文の転送時間で近似する。
 
 **USBD**　DK と XIAO はボードの配線で USB 端子を宣言する。ケーブルの挿抜で POWER の
 USBDETECTED と USBREMOVED を立てる。接続から 640 tick 後に USBPWRRDY を立て、

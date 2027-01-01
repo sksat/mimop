@@ -817,7 +817,7 @@ because the bootloader and UF2 files are not supported.
 | USBD with CDC ACM, isochronous transfers, suspend and remote wakeup | ✅ | |
 | I2S master and slave | ✅ | |
 | Radio | 🟡 | BLE and Nordic 1M/2M, byte-aligned packets, CRC, whitening, address filters, RSSI, bit counter, shortcuts and PPI. IEEE 802.15.4 with SFD, CRC, ED and CCA. BLE coded S=2 and S=8 require an intact access address and coding indicator. No MHR matching or CCA correlator. |
-| CCM and AAR | 🟡 | Standalone packet processing and address resolution. No concurrent RADIO transfers, RATEOVERRIDE or scratch RAM contents. |
+| CCM and AAR | 🟡 | Standalone operation and PPI-driven RX decryption and address resolution. No streaming TX, RATEOVERRIDE or scratch RAM contents. |
 | EGU0–5 | ✅ | |
 | QDEC with debounce and LED output | ✅ | |
 | COMP and LPCOMP | ✅ | |
@@ -834,6 +834,7 @@ before advancing it past the preamble. Timestamps and durations use 64 MHz ticks
 The sender supplies TXPOWER as the initial level. Set each packet’s level in dBm to model path loss.
 Overlapping packets on the same frequency fail CRC. There is no automatic loopback.
 TX snapshots the packet at START and RX writes RAM and checks device addresses at PAYLOAD.
+BCMATCH also copies complete payload bytes received so far for AAR.
 Stopping a transmission does not retract a packet already routed to another board.
 
 Link an ELF for 1 MiB of flash at address 0 and 256 KiB of RAM at `0x20000000`, without

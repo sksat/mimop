@@ -161,6 +161,12 @@ impl Radio {
             }
         }
     }
+    pub(super) fn payload_due(&self, ptr: u32) -> Option<u64> {
+        if self.state != 3 || self.ptr != ptr || self.waiting {
+            return None;
+        }
+        self.pending.iter().find(|e| e.1 == 2).map(|e| e.0)
+    }
     fn schedule(&mut self) {
         self.signal.due = self.pending.iter().map(|e| e.0).min()
     }
@@ -356,7 +362,10 @@ impl Radio {
                     }
                 }
                 2 if self.state == 3 => {
-                    self.receive(ram, self.prefix(self.matched as usize).len())?
+                    self.receive(ram, self.prefix(self.matched as usize).len(), None)?
+                }
+                10 if self.payload_due(self.ptr).is_some() => {
+                    self.receive(ram, self.prefix(self.matched as usize).len(), Some(now))?
                 }
                 3 => {
                     let rx = self.state == 3;

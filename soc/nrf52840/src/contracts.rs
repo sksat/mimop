@@ -1667,3 +1667,102 @@ fn nvmc_no_write_slot_during_erase() {
         assert_eq!(b.read32(&(), NVMC + 0x408).unwrap(), 1);
     }
 }
+
+// PS v1.1 §§6.4.6, 6.16.1, 6.20.13. ADDRESS can precede ENDKSGEN.
+#[test]
+fn radio_ppi_decrypt() {
+    const R: u32 = 0x40001000;
+    let mut tx = Bus::default();
+    let mut rx = Bus::default();
+    for b in [&mut tx, &mut rx] {
+        writes(
+            b,
+            R,
+            &[
+                (0x504, 0x20000080),
+                (0x510, 3),
+                (0x514, 0x100108),
+                (0x518, 0x300ff),
+                (0x51c, 0x89bed600),
+                (0x524, 0x8e),
+                (0x530, 1),
+                (0x534, 0x103),
+                (0x538, 0x100065b),
+                (0x53c, 0x555555),
+                (0x200, 1),
+            ],
+        );
+    }
+    tx.ram[128..136].copy_from_slice(&[15, 5, 0, 0x9f, 0xcd, 0xa7, 0xf4, 0x48]);
+    writes(&mut tx, R, &[(0, 1)]);
+    next(&mut tx);
+    rx.inject_air(tx.take_transmissions());
+    rx.ram[..16].copy_from_slice(&0x99ad1b5226a37e3e058e3b8e27c2c666u128.to_be_bytes());
+    rx.ram[24..33].copy_from_slice(&[1, 0x24, 0xab, 0xdc, 0xba, 0xbe, 0xba, 0xaf, 0xde]);
+    writes(
+        &mut rx,
+        0x4000f000,
+        &[
+            (0x500, 2),
+            (0x508, 0x20000000),
+            (0x50c, 0x20000080),
+            (0x510, 0x20000040),
+            (0x514, 0x20000100),
+        ],
+    );
+    writes(&mut rx, PPI, &[(0x500, 3 << 24)]);
+    writes(&mut rx, R, &[(4, 1)]);
+    while rx.next_event().is_some() {
+        next(&mut rx);
+        assert!(rx.failure.is_none(), "{:?}", rx.failure)
+    }
+    assert_eq!(rx.read32(&(), 0x4000f400).unwrap(), 1);
+    assert_eq!(&rx.ram[64..68], &[15, 1, 0, 6]);
+    assert_eq!(rx.read32(&(), R + 0x130).unwrap(), 1);
+}
+
+// PS v1.1 §§6.2.3, 6.16.1, 6.20.11. Resolve before the rest of the payload arrives.
+#[test]
+fn radio_bcmatch_resolves_first_six_bytes() {
+    const R: u32 = 0x40001000;
+    let mut tx = Bus::default();
+    let mut rx = Bus::default();
+    for b in [&mut tx, &mut rx] {
+        writes(
+            b,
+            R,
+            &[
+                (0x504, 0x20000080),
+                (0x510, 3),
+                (0x514, 0x100108),
+                (0x518, 0x300ff),
+                (0x51c, 0x89bed600),
+                (0x524, 0x8e),
+                (0x530, 1),
+                (0x200, 1),
+            ],
+        );
+    }
+    tx.ram[128..138].copy_from_slice(&[0x40, 7, 0, 0xaa, 0xfb, 0x0d, 0x94, 0x81, 0x70, 9]);
+    writes(&mut tx, R, &[(0, 1)]);
+    next(&mut tx);
+    rx.inject_air(tx.take_transmissions());
+    rx.ram[..16].copy_from_slice(&0xec0234a357c8ad05341010a60a397d9bu128.to_be_bytes());
+    writes(
+        &mut rx,
+        0x4000f000,
+        &[
+            (0x500, 3),
+            (0x508, 0x20000000),
+            (0x510, 0x20000080),
+            (0x514, 0x20000100),
+        ],
+    );
+    writes(&mut rx, PPI, &[(0x500, 1 << 23)]);
+    writes(&mut rx, R, &[(0x560, 64), (0x200, 65), (4, 1)]);
+    rx.set_now(Tick(64 * (140 + 40 + 64 + 7) + 4));
+    assert_eq!(rx.read32(&(), 0x4000f104).unwrap(), 1);
+    assert_eq!(rx.ram[137], 0);
+    next(&mut rx);
+    assert_eq!(rx.ram[137], 9);
+}

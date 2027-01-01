@@ -135,7 +135,7 @@ impl Bus {
                 PDM => self.pdm.access(self.now, o, w),
                 QSPI => self.qspi.access(self.now, o, w),
                 RADIO => self.radio.access(self.now, &self.ram, o, w),
-                CRYPTO => self.crypto.access(self.now, &self.ram, o, w),
+                CRYPTO => self.crypto.access(self.now, &self.ram, &self.radio, o, w),
                 ECB => self.ecb.access(self.now, &self.ram, o, w),
                 COMP => self.comp.access(self.now, o, w),
                 QDEC => self.qdec.access(self.now, self.pads, o, w),

@@ -171,7 +171,12 @@ impl Radio {
             level: self.reg[3] as i8,
         })
     }
-    pub(super) fn receive(&mut self, ram: &mut [u8], prefix: usize) -> Option<()> {
+    pub(super) fn receive(
+        &mut self,
+        ram: &mut [u8],
+        prefix: usize,
+        checkpoint: Option<u64>,
+    ) -> Option<()> {
         let p = self.input.packets.get(self.selected)?;
         let mut bytes = if matches!(self.mode, 5 | 6) {
             let mut raw = self.prefix(self.matched as usize);
@@ -185,11 +190,13 @@ impl Radio {
         if end < prefix + self.header() {
             return None;
         }
-        self.ok =
-            !self.input.collision(self.selected) && self.crc(&bytes[..end], prefix) == bytes[end..];
-        self.rxcrc = bytes[end..]
-            .iter()
-            .fold(0, |x, b| x << 8 | u32::from(b.reverse_bits()));
+        if checkpoint.is_none() {
+            self.ok = !self.input.collision(self.selected)
+                && self.crc(&bytes[..end], prefix) == bytes[end..];
+            self.rxcrc = bytes[end..]
+                .iter()
+                .fold(0, |x, b| x << 8 | u32::from(b.reverse_bits()));
+        }
         let data = &mut bytes[prefix..end];
         self.endian(data);
         let n = self.payload(data)?.min(data.len() - self.header());
@@ -206,6 +213,21 @@ impl Radio {
             })
         }
         let payload = &data[self.header()..self.header() + n];
+        // AAR can be triggered by BCMATCH before the packet completes.
+        if let Some(now) = checkpoint {
+            let lead = if matches!(self.mode, 5 | 6) {
+                376 * 64
+            } else {
+                prefix as u64 * 8 * self.bit()
+            };
+            let available = (now - p.start).saturating_sub(lead) / (8 * self.bit());
+            if let Some(count) = (available as usize).checked_sub(self.header()) {
+                out.extend(&payload[..count.min(n)]);
+                let i = Bus::sram_offset(self.ptr, out.len() as u32)?;
+                ram[i..i + out.len()].copy_from_slice(&out);
+            }
+            return Some(());
+        }
         let enabled = self.devices[16];
         if enabled & 255 != 0 && n >= 6 {
             let found = (0..8).find(|&i| {

@@ -7,7 +7,7 @@ enum Job {
     #[default]
     Idle,
     Resolve(Option<u32>),
-    Key,
+    Key(Option<u64>),
     Packet,
 }
 
@@ -60,7 +60,14 @@ impl Accelerator {
             && self.mode & !0x103001f == 0
             && (27..=251).contains(&self.max)
     }
-    pub fn access(&mut self, now: u64, ram: &[u8], o: u32, w: Option<u32>) -> Option<u32> {
+    pub fn access(
+        &mut self,
+        now: u64,
+        ram: &[u8],
+        radio: &super::radio::Radio,
+        o: u32,
+        w: Option<u32>,
+    ) -> Option<u32> {
         let aar = self.enable == 3;
         match (o, w) {
             (0 | 4 | 8 | 12, None | Some(0)) => {}
@@ -73,6 +80,21 @@ impl Accelerator {
                 self.ready = false;
             }
             (0x400, None) => return Some(self.status),
+            (4, Some(1))
+                if self.enable == 2
+                    && self.mode & 1 != 0
+                    && radio.payload_due(self.input).is_some() =>
+            {
+                let due = radio.payload_due(self.input)?;
+                match &mut self.job {
+                    Job::Key(rx) if self.signal.due? < due => *rx = Some(due),
+                    Job::Idle if self.ready => {
+                        self.signal.due = Some(due);
+                        self.job = Job::Packet;
+                    }
+                    _ => return None,
+                }
+            }
             (_, Some(_)) if self.signal.due.is_some() => return None,
             (0x500, Some(v @ (0 | 2 | 3))) => {
                 self.enable = v;
@@ -114,7 +136,7 @@ impl Accelerator {
                 self.nonce[..5].copy_from_slice(&ram[k + 16..k + 21]);
                 self.nonce[4] = (self.nonce[4] & 127) | (ram[k + 24] << 7);
                 self.nonce[5..].copy_from_slice(&ram[k + 25..k + 33]);
-                self.job = Job::Key;
+                self.job = Job::Key(None);
                 self.signal.due = Some(now + 50 * 64);
             }
             (4, Some(1)) if self.enable == 2 && self.ready => self.start(now, ram)?,
@@ -157,10 +179,13 @@ impl Accelerator {
                     self.signal.raise(5)
                 }
             }
-            Job::Key => {
+            Job::Key(rx) => {
                 self.ready = true;
                 self.signal.raise(1);
-                if self.shorts != 0 {
+                if let Some(due) = rx {
+                    self.signal.due = Some(due);
+                    self.job = Job::Packet;
+                } else if self.shorts != 0 {
                     self.start(now, ram)?
                 }
             }
