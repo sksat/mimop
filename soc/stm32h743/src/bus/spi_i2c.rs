@@ -1208,9 +1208,20 @@ impl Stm32h743Bus {
         let spi = &mut self.links.spi[id.index()];
         let result = if let Some(v) = value {
             use crate::spi::{
-                bit::{CFG2_COMM_MASK, CR1_HDDIR, CR1_SPE},
+                bit::{CFG2_COMM_MASK, CR1_CSTART, CR1_HDDIR, CR1_SPE},
                 reg::{CFG2, CR1},
             };
+            if off == CR1
+                && v & lanes & CR1_CSTART != 0
+                && spi.software_suspended()
+                && (v | !lanes) & CR1_SPE != 0
+            {
+                self.attention.set_unsupported(format!(
+                    "unsupported STM32H743 {} CSTART before disable after CSUSP",
+                    id.name()
+                ));
+                return 0;
+            }
             // RM0433 §50.4.6 requires a disabled peripheral for a direction change.
             if off == CR1 && lanes & CR1_HDDIR != 0 && !spi.is_audio() {
                 let old = spi.peek(CR1).unwrap();

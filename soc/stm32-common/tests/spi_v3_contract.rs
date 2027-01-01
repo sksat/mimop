@@ -312,8 +312,9 @@ fn overrun_or_auto_suspend() {
     }
 }
 
+// RM0433 §50.11.1. Only a disable cycle releases a software suspension.
 #[test]
-fn suspend_resume_abort_and_protection() {
+fn suspend_restart_abort_and_protection() {
     let mut s = setup(Caps::FULL, 7, CFG2_SSM, 4);
     let mut p = Trace::default();
     for r in [CFG1, CFG2, CR2] {
@@ -326,6 +327,8 @@ fn suspend_resume_abort_and_protection() {
     s.write(CR1, GO | CR1_CSUSP, !0, Tick(0));
     assert!(s.irq_line());
     s.write(IFCR, SR_SUSP, !0, Tick(0));
+    s.write(CR1, 0, !0, Tick(0));
+    s.write(CR1, ON, !0, Tick(0));
     s.write(TXDR, 0x030201, 0xffff, Tick(0));
     s.write(CR1, GO, !0, Tick(0));
     s.write(CR1, GO | CR1_CSUSP, !0, Tick(3));
@@ -336,8 +339,13 @@ fn suspend_resume_abort_and_protection() {
     assert_eq!(s.next_event(), None);
     s.write(IFCR, SR_SUSP, !0, Tick(20));
     s.write(CR1, GO, !0, Tick(20));
-    assert_eq!(s.next_event(), Some(Tick(36)));
+    assert_eq!(s.next_event(), None);
+    assert_eq!(s.peek(CR1).unwrap() & CR1_CSTART, 0);
+    s.write(CR1, 0, !0, Tick(20));
+    s.write(CR1, GO, !0, Tick(20));
+    assert_eq!(sr(&s) >> 16, 4);
     s.write(TXDR, 3, 255, Tick(21));
+    assert_eq!(s.next_event(), Some(Tick(37)));
     s.write(CR1, 0, !0, Tick(22));
     assert_eq!(sr(&s), SR_TXP);
     s.write(CR1, GO, !0, Tick(23));
@@ -952,7 +960,7 @@ fn interleaved_select_threshold() {
     }
 }
 
-// RM0433 §§50.5.3, 50.11.6. A pending CRC remains frozen across SUSP.
+// RM0433 §§50.5.3, 50.11.1 and 50.11.6. A software stop cancels the pending CRC on disable.
 #[test]
 fn suspend_before_crc() {
     let mut s = setup(Caps::FULL, 7 | CFG1_CRCEN | (7 << 16), CFG2_SSM, 1);
@@ -965,12 +973,18 @@ fn suspend_before_crc() {
     assert_eq!(s.next_event(), None);
     let mut s: SpiV3 = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
     s.validate_restored().unwrap();
-    s.write(IFCR, SR_SUSP, !0, Tick(20));
+    s.write(IFCR, SR_SUSP | SR_TXTF, !0, Tick(20));
+    let mut s: SpiV3 = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    s.validate_restored().unwrap();
     s.write(CR1, GO, !0, Tick(20));
     assert_eq!(sr(&s) >> 16, 0);
-    assert_eq!(s.next_event(), Some(Tick(36)));
-    s.sync(Tick(36), &mut p);
-    assert_eq!(p.0, [(1, 8), (7, 8)]);
+    assert_eq!(s.next_event(), None);
+    s.write(CR1, 0, !0, Tick(21));
+    assert_eq!(s.peek(TXCRC), Some(7));
+    s.write(CR1, GO, !0, Tick(22));
+    s.write(TXDR, 2, 255, Tick(22));
+    s.sync(Tick(54), &mut p);
+    assert_eq!(p.0, [(1, 8), (2, 8), (14, 8)]);
     assert_eq!(sr(&s) & (SR_EOT | SR_CRCE), SR_EOT);
 }
 

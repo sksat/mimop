@@ -1547,3 +1547,24 @@ fn sai_slave_sync_errors() {
         }
     }
 }
+
+// RM0433 §50.11.1. Clearing SUSP acknowledges the interrupt but cannot replace SPE cycling.
+#[test]
+fn software_suspend_requires_disable_after_restore() {
+    use mimop_stm32h743::spi::bit::*;
+    let mut s = program(&[0xe7fe]);
+    let a = SPI6_BASE;
+    let b = s.bus_mut();
+    w(b, R + 244, 1 << 5);
+    w(b, a + 12, CFG2_MASTER | CFG2_SSOE);
+    w(b, a, CR1_SPE | CR1_CSTART);
+    w(b, a, CR1_SPE | CR1_CSUSP);
+    assert_eq!(r(b, a + 20) & SR_SUSP, SR_SUSP);
+    w(b, a + 24, IFCR_SUSPC);
+    let state = s.save_state().unwrap();
+    let mut restored = program(&[0xe7fe]);
+    restored.restore_state(&state).unwrap();
+    restored.cpu_write32(a, CR1_SPE | CR1_CSTART).unwrap();
+    assert!(!restored.step_one());
+    assert!(restored.halt_reason().unwrap().contains("SPI6 CSTART"));
+}

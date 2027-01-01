@@ -219,6 +219,7 @@ pub struct SpiV3<I = SpiV3Capabilities> {
     last_rx: u32,
     last_tx: u32,
     crc_phase: bool,
+    software_suspended: bool,
     udrdr: u32,
     i2scfgr: u32,
     audio: Option<Box<audio::Audio>>,
@@ -261,6 +262,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             last_rx: 0,
             last_tx: 0,
             crc_phase: false,
+            software_suspended: false,
             udrdr: 0,
             i2scfgr: 0,
             audio: None,
@@ -541,6 +543,11 @@ impl<I: SpiV3Instance> SpiV3<I> {
         }
     }
 
+    /// RM0433 §50.11.1. SUSPC acknowledges the flag independently of SPE.
+    pub fn software_suspended(&self) -> bool {
+        self.software_suspended
+    }
+
     fn control(&mut self, value: u32) {
         let old = self.cr1;
         let enabled = old & CR1_SPE != 0;
@@ -560,7 +567,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         if self.flags & SR_MODF != 0 {
             self.cr1 &= !(CR1_SPE | CR1_IOLOCK);
         }
-        if self.cfg2 & CFG2_MASTER == 0 {
+        if self.software_suspended || self.cfg2 & CFG2_MASTER == 0 {
             self.cr1 &= !(CR1_CSTART | CR1_CSUSP);
         }
         if self.cr1 & CR1_SPE == 0 {
@@ -570,6 +577,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 self.flags &= !(SR_OVR | SR_UDR | SR_CRCE);
             }
             self.crc_phase = false;
+            self.software_suspended = false;
             self.active = None;
             self.slave = SlaveShift::default();
             self.gated_at = None;
@@ -1043,6 +1051,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             return;
         }
         if self.cr1 & CR1_CSUSP != 0 {
+            self.software_suspended = self.cr1 & CR1_CSTART != 0;
             self.stop(SR_SUSP);
             return;
         }
@@ -1390,6 +1399,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             }
         }
         if self.cr1 & CR1_CSUSP != 0 {
+            self.software_suspended = true;
             self.flags |= SR_SUSP;
         }
         self.stop(SR_EOT);
@@ -1442,6 +1452,10 @@ impl<I: SpiV3Instance> RestoreState for SpiV3<I> {
             || self.slave.samples >= self.frame_bits()
             || self.slave.samples != 0 && self.slave.output.is_none()
             || self.slave.selected && (self.cr1 & CR1_SPE == 0 || self.cfg2 & CFG2_MASTER != 0)
+            || self.software_suspended
+                && (self.is_audio()
+                    || self.cfg2 & CFG2_MASTER == 0
+                    || self.cr1 & (CR1_SPE | CR1_CSTART | CR1_CSUSP) != CR1_SPE)
             || self.remaining > self.size()
             || self.end.is_some() && self.cr1 & CR1_CSTART == 0
             || !self.is_audio() && self.cr1 & CR1_CSUSP != 0 && self.active.is_none()
