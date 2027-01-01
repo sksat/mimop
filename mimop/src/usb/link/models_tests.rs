@@ -162,3 +162,28 @@ fn idle_and_wake() {
     bus.step_one();
     assert_eq!(bus.next_due(), Some(62000));
 }
+
+fn active_hub(child: Peer) -> Peer {
+    let mut h = Peer::hub(Speed::High, vec![child]).unwrap();
+    enumerate(&mut h);
+    for f in [8, 4] {
+        control(&mut h, [35, 3, f, 0, 1, 0, 0, 0]);
+    }
+    h.service(120001);
+    enumerate(h.child(1).unwrap());
+    h
+}
+
+#[test]
+fn unchanged_connection() {
+    let mut h = active_hub(Peer::cdc());
+    for on in [true, false] {
+        if !on {
+            h.connect_port(1, false).unwrap();
+        }
+        control(&mut h, [35, 1, 16, 0, 1, 0, 0, 0]);
+        let before = h.clone();
+        h.connect_port(1, on).unwrap();
+        assert_eq!(h, before);
+    }
+}

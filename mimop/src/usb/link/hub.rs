@@ -132,7 +132,10 @@ impl Peer {
         Some(&mut self.port(n)?.child)
     }
     pub fn connect_port(&mut self, n: u8, on: bool) -> Result<(), &'static str> {
-        self.port(n).ok_or("invalid USB port")?.connect(on);
+        let port = self.port(n).ok_or("invalid USB port")?;
+        if port.connected != on {
+            port.connect(on);
+        }
         Ok(())
     }
     pub(super) fn hub_request(&self, s: [u8; 8]) -> Option<Vec<u8>> {
