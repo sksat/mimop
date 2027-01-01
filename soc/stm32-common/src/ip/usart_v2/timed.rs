@@ -600,10 +600,9 @@ impl<I: UsartV2Instance> UsartV2<I> {
                         };
                         if self.regs[2] & bit::CR3_HDSEL != 0
                             && let Some(tx) = self.shift.and_then(|s| s.data)
+                            && self.encode_word(tx) != data
                         {
-                            if self.encode_word(tx) != data {
-                                self.collision(t);
-                            }
+                            self.collision(t);
                         }
                         self.deliver(data, errors);
                         self.idle_due = self.duration().map(|d| Tick(t.0.saturating_add(d)));
