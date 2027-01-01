@@ -1583,6 +1583,41 @@ fn cascaded_timer_clocks() {
     assert_ne!(s.bus.access(0x40000010, 2, None).unwrap() & 64, 0);
 }
 
+// RM table 12-2 and §§12.4.2–3. With the return path enabled, both timers latch ITR on the next HCLK.
+#[test]
+fn feedback_timer_clocks() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    for (a, v) in [
+        (0x40021004, 0),
+        (0x40021018, 2048),
+        (0x4002101c, 1),
+        (0x40012c2c, 4),
+        (0x40012c04, 32),
+        (0x40000008, 7),
+        (0x40012c08, 0x16),
+        (0x40000000, 1),
+        (0x40012c00, 1),
+    ] {
+        s.bus
+            .access(a, if a >= 0x40021000 { 4 } else { 2 }, Some(v))
+            .unwrap();
+    }
+    s.run_until(17).unwrap();
+    let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+    let mut seed = 111u32;
+    while s.now < 500 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        for _ in 0..(1 + seed % 37).min(500 - s.now as u32) {
+            s.step_one().unwrap();
+        }
+        r.run_until(s.now).unwrap();
+        assert_eq!(s, r);
+    }
+    assert_eq!(s.bus.access(0x40000024, 2, None).unwrap(), 99);
+    assert_ne!(s.bus.access(0x40000010, 2, None).unwrap() & 64, 0);
+}
+
 // RM §§14.6–7, 14.10.7. CK is independent of the smart card data stream.
 #[test]
 fn smart_clock_guard_and_ir() {

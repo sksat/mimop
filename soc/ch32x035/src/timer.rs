@@ -37,6 +37,9 @@ pub struct Timer {
     samples: [u8; 5],
     sample_phase: u8,
     filtering: bool,
+    delayed: bool,
+    divided_gate: bool,
+    held_gate: bool,
     etr_count: u8,
     mode: [u32; 2],
     ccer: u32,
@@ -73,6 +76,9 @@ impl Default for Timer {
             samples: [0; 5],
             sample_phase: 0,
             filtering: false,
+            delayed: false,
+            divided_gate: false,
+            held_gate: false,
             etr_count: 0,
             mode: [0; 2],
             ccer: 0,
@@ -143,11 +149,6 @@ impl Timer {
     fn trigger_selected(&self) -> bool {
         self.slave & 7 >= 4 || self.out.idle & 5 == 5
     }
-    pub fn selects_itr(&self, off: u32, value: u32) -> bool {
-        let slave = if off == 8 { value } else { self.slave };
-        let control = if off == 4 { value } else { self.out.idle };
-        (slave & 7 >= 4 || control & 5 == 5) && slave & 0x70 < 0x20
-    }
     pub fn itr_enabled(&self) -> bool {
         self.trigger_selected() && self.slave & 0x70 < 0x20
     }
@@ -160,7 +161,7 @@ impl Timer {
             self.commute()
         }
         if pulse && self.slave & 7 >= 4 || edge && self.slave & 7 == 5 {
-            self.trigger(false);
+            self.trigger(false, source.itr_enabled());
             if self.timed() {
                 self.refresh()
             }
@@ -245,15 +246,13 @@ impl Timer {
     fn supported_slave(v: u32, general: bool) -> bool {
         let ts = v >> 4 & 7;
         let sms = v & 7;
-        if v & !0xff77 != 0 || general && (v & !0x77 != 0 || ts == 7 || matches!(sms, 1..=3)) {
+        if v & !0xfff7 != 0 || general && (v & !0x77 != 0 || ts == 7 || matches!(sms, 1..=3)) {
             return false;
         }
         if v & ECE != 0 && (matches!(sms, 1..=3) || ts == 7 && matches!(sms, 4..=6)) {
             return false;
         }
-        sms < 4
-            || !general && ts < 2
-            || ts >= 4 && !(sms == 5 && (ts == 4 || ts == 7 && v & 0x3000 != 0))
+        sms < 4 || !general && ts < 2 || ts >= 4 && !(sms == 5 && ts == 4)
     }
     pub fn level(&self, c: usize) -> bool {
         self.levels[c]
@@ -268,9 +267,16 @@ impl Timer {
             ^ (c < 2 && self.ccer & (2 << (4 * c)) != 0)
     }
     fn gated(&self) -> bool {
+        if self.delayed && self.slave & 7 == 5 {
+            return self.held_gate;
+        }
+        self.raw_gate()
+    }
+    fn raw_gate(&self) -> bool {
         self.slave & 7 == 5
             && !match self.slave >> 4 & 7 {
                 0 | 1 => self.itr,
+                7 if self.slave & 0x3000 != 0 => self.divided_gate,
                 ts => self.input_level(match ts {
                     5 => 0,
                     6 => 1,
@@ -365,6 +371,22 @@ impl Timer {
             }
             return;
         }
+        if c == 2 && ts == 7 && sms == 5 && self.slave & 0x3000 != 0 {
+            if !rising {
+                return;
+            }
+            let div = 1 << (self.slave >> 12 & 3);
+            self.etr_count = (self.etr_count + 1) & (div - 1);
+            if self.etr_count == 0 {
+                self.divided_gate = true;
+            } else if self.etr_count == div / 2 && self.divided_gate {
+                self.divided_gate = false;
+            } else {
+                return;
+            }
+            self.trigger(general, false);
+            return;
+        }
         if c == 2 && rising {
             let mask = (1 << (self.slave >> 12 & 3)) - 1;
             self.etr_count = (self.etr_count + 1) & mask;
@@ -381,9 +403,19 @@ impl Timer {
         if sms < 4 || !((ts == 4 && c == 0) || (ts == 5 + c as u32 && (rising || sms == 5))) {
             return;
         }
-        self.trigger(general);
+        self.trigger(general, false);
     }
-    fn trigger(&mut self, general: bool) {
+    fn trigger(&mut self, general: bool, feedback: bool) {
+        if feedback || self.slave & 128 != 0 {
+            if !self.delayed {
+                self.held_gate = !self.raw_gate();
+            }
+            self.delayed = true;
+            return;
+        }
+        self.apply_trigger(general);
+    }
+    fn apply_trigger(&mut self, general: bool) {
         self.until_event = 0;
         self.event(TIF);
         match self.slave & 7 {
@@ -409,6 +441,9 @@ impl Timer {
 
     /// HCLK cycles until the next counter event, or u64::MAX if idle.
     pub fn next(&self) -> u64 {
+        if self.delayed {
+            return 1;
+        }
         let counter = if self.internal() {
             self.counter_next()
         } else {
@@ -455,6 +490,19 @@ impl Timer {
 
     /// Apply elapsed HCLK cycles.
     pub fn advance(&mut self, cycles: u64, general: bool) {
+        if self.delayed && cycles != 0 {
+            self.advance_inputs(1, general);
+            self.delayed = false;
+            self.apply_trigger(general);
+            if self.timed() {
+                self.elapse(1);
+                self.refresh();
+            }
+            if cycles > 1 {
+                self.advance(cycles - 1, general);
+            }
+            return;
+        }
         if self.slave == 0 && !self.filtering && !self.timed() && cycles < self.until_event {
             self.until_event -= cycles;
             self.phase += cycles;
@@ -612,6 +660,8 @@ impl Timer {
                 && !(matches!(v & 7, 1..=3) && self.ctl & CMS != 0) =>
             {
                 if w.is_some() {
+                    self.delayed = false;
+                    self.divided_gate = false;
                     self.etr_count = 0;
                 }
                 &mut self.slave
@@ -779,4 +829,23 @@ fn commutation() {
     t.access(0, INTFR, Some(0)).unwrap();
     t.transition(0, false, false);
     assert!(!t.trigger_irq());
+}
+
+// RM §12.4.3 and figure 12-15. MSM synchronizes start on the following clock.
+#[test]
+fn synchronized_trigger_and_divided_gate() {
+    let mut t = Timer::default();
+    t.access(0, 8, Some(0xd6)).unwrap();
+    t.transition(0, true, false);
+    assert_eq!(t.ctl & CEN, 0);
+    assert_eq!(t.next(), 1);
+    t.advance(1, false);
+    assert_ne!(t.ctl & CEN, 0);
+    t.access(0, 8, Some(0x1075)).unwrap();
+    for expected in [0, 3, 3, 6] {
+        t.transition(4, true, false);
+        t.transition(4, false, false);
+        t.advance(3, false);
+        assert_eq!(t.count, expected);
+    }
 }

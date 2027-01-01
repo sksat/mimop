@@ -384,14 +384,6 @@ impl Fabric {
                 if !self.running(i) || !(n == 2 || n == 4 && (52..=64).contains(&off)) {
                     return Err(format!("TIM{} clock/reset or width {n}", i + 1));
                 }
-                if i < 2
-                    && matches!(off, 4 | 8)
-                    && let Some(v) = w
-                    && self.tim[i].selects_itr(off, v)
-                    && self.tim[1 - i].itr_enabled()
-                {
-                    return Err("unsupported circular TIM1/TIM2 triggers".into());
-                }
                 return self.tim[i].access(i, off, w);
             }
             0x40010800..=0x400113ff => {

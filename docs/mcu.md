@@ -1042,7 +1042,7 @@ CPU cycle when the divider changes.
 | probe-rs | 🟡 | Experimental virtual JTAG through BMP. No WCH-Link detection. The 0.32.0 user flash algorithm passes a direct CPU test. End-to-end flashing unverified |
 | QingKe V4C core with RV32IMAC and the eight XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
 | GPIO | ✅ | |
-| TIM1, TIM2, TIM3 | 🟡 | MSM delay, circular triggers and divided ETR gating |
+| TIM1, TIM2, TIM3 | 🟡 | RM §12.4.3 leaves MSM latency, feedback ordering and divided ETR duty open. mimop uses one HCLK, simultaneous sampling and 50% duty |
 | USART1–4 | ✅ | Includes LIN sync break generation and SIR pulse timing (RM §14) |
 | SPI1 | 🟡 | Pin-level clocks and CRC bit-order verification |
 | I2C1 | 🟡 | Clock synchronization between masters, ARP and SMBus alerts |
@@ -1065,9 +1065,9 @@ pulses and PWM reference levels. TI1 and TI2 can reset, gate, start or clock the
 counter. TIM1 and TIM2 also accept quadrature input and prescaled ETR clocks. Direct
 capture and ETR inputs use the configured sample rate and stable sample count. ETR
 inversion follows §12.2.2.3 despite the RO label on ETP in §12.4.3. The duty
-cycle of divided ETR is unspecified, so gating on that signal is unsupported.
+cycle of divided ETR is unspecified. The gate opens at the first divider rollover and closes half a period later.
 RM §12.4.3 gives no cycle count for the MSM delay. It also leaves the order
-of simultaneous feedback triggers open. TIM1 and TIM2 drive
+of simultaneous feedback triggers open. MSM and circular routes latch triggers for one HCLK. TIM1 and TIM2 drive
 complementary PWM with dead time, BKIN, automatic recovery and register locks.
 COMG or rising TRGI can latch output controls and request DMA. Inject a
 single CSS break event with `System::clock_failure` (RM §12.3.8). The

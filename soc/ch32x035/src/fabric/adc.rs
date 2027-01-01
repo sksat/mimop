@@ -148,7 +148,10 @@ impl Fabric {
         }
         if self.running(0) && self.running(1) {
             let [a, b, _] = &mut self.tim;
-            if a.itr_enabled() {
+            if a.itr_enabled() && b.itr_enabled() {
+                a.internal_trigger(b);
+                b.internal_trigger(a);
+            } else if a.itr_enabled() {
                 a.internal_trigger(b);
                 a.master()
             } else if b.itr_enabled() {
