@@ -211,7 +211,7 @@ fn fd_formats_follow_the_configuration() {
         assert_eq!(d.ram(FIFO0) >> 30, 1 | u32::from(fd) << 1);
         assert_eq!(d.ram(FIFO0 + 68), if fd { 0x3f3e3d3c } else { 0 });
         let psr = d.rd(0, PSR);
-        assert_eq!(psr >> 11 & 7, u32::from(fd) * 5 | u32::from(brs) << 1);
+        assert_eq!(psr >> 11 & 7, (u32::from(fd) * 5) | (u32::from(brs) << 1));
         assert_eq!((psr & 7, psr >> 8 & 7), (0, if brs { 0 } else { 7 }));
         // A read clears the flags and sets both codes to no change.
         assert_eq!(d.rd(0, PSR), 0x70f);
@@ -832,7 +832,7 @@ fn clock_calibration() {
     assert_eq!(net.d.rd(1, 0xcc), 1);
     net.bus.inject(net.quartz, 42_000, frame(1)).unwrap();
     net.run(60_000);
-    assert_eq!(net.d.rd(2, 8), 2 << 30 | 640 << 18 | 83 * 64);
+    assert_eq!(net.d.rd(2, 8), 2 << 30 | 640 << 18 | (83 * 64));
     assert_eq!(net.d.rd(2, 16), 2);
     assert_eq!(net.d.rd(0, CCCR) & 4, 0);
     assert_eq!(net.d.rd(1, 0xd8), 1);

@@ -1,5 +1,10 @@
 //! One FDCAN controller: protocol engine, registers, counters and interrupts.
-use super::{HOST, OWN, RAM_WORDS, rx::Rx, tx::Tx};
+use super::{
+    HOST, OWN, RAM_WORDS,
+    rx::Rx,
+    tt::{self, Grant, Tt},
+    tx::{Tx, identifier},
+};
 use mimop::can::*;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -80,12 +85,25 @@ impl Ring {
     }
 }
 
+/// What the controller sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) enum Order {
+    Buffer {
+        index: usize,
+        keep: bool,
+    },
+    /// The reference message, which needs no buffer. RM0433 §56.4.15.
+    Reference,
+}
+
 /// The frame on the bus. `edges` holds the end and the level of each bit.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Flight {
     start: u64,
     end: u64,
     edges: Vec<(u64, bool)>,
+    /// What the controller sends in this frame, also if it has lost the arbitration.
+    order: Option<Order>,
     sending: bool,
 }
 impl Flight {
@@ -150,6 +168,8 @@ pub(super) struct Cell {
     pub log: VecDeque<Event>,
     /// The last received frame went to a dedicated Rx buffer.
     pub buffered: bool,
+    /// The time-triggered part, which only FDCAN1 has.
+    pub tt: Option<Box<Tt>>,
 }
 impl Default for Cell {
     fn default() -> Self {
@@ -196,11 +216,18 @@ impl Default for Cell {
             external: false,
             log: VecDeque::new(),
             buffered: false,
+            tt: None,
         }
     }
 }
 
 impl Cell {
+    pub fn time_triggered() -> Self {
+        Self {
+            tt: Some(Box::default()),
+            ..Self::default()
+        }
+    }
     pub fn valid(&self) -> bool {
         self.wire.valid(2)
             && self.log.len() <= 256
@@ -209,6 +236,7 @@ impl Cell {
             && self.quantum.is_none_or(|(n, d)| n > 0 && d > 0)
             && self.rx.valid()
             && self.tx.valid()
+            && self.tt.as_ref().is_none_or(|t| t.valid())
             && self
                 .flight
                 .as_ref()
@@ -225,7 +253,12 @@ impl Cell {
                 at: self.now,
                 count: 0,
             },
+            tt: self.tt.as_ref().map(|_| Box::default()),
             ..Self::default()
+        };
+        let now = self.now;
+        if let Some(tt) = &mut self.tt {
+            tt.set_quantum(now, self.quantum)
         }
     }
 
@@ -298,6 +331,9 @@ impl Cell {
             self.settle(now);
             self.anchor(now);
             self.quantum = quantum;
+            if let Some(tt) = &mut self.tt {
+                tt.set_quantum(now, quantum)
+            }
         }
         // The calibration unit also drives CCCR.ASM.
         let held = held.unwrap_or(false);
@@ -429,6 +465,9 @@ impl Cell {
             self.cccr |= cc::INIT;
             self.sync = None;
             self.control_timeout(now, false);
+            if let Some(tt) = &mut self.tt {
+                tt.end(now)
+            }
         }
     }
     /// Wait for eleven recessive bits after INIT has been cleared and a time base exists.
@@ -504,7 +543,10 @@ impl Cell {
         }
         self.report_levels(before);
         if self.off {
-            self.stop(now)
+            self.stop(now);
+            if let Some(tt) = &mut self.tt {
+                tt.bus_off(now)
+            }
         }
     }
 
@@ -572,7 +614,13 @@ impl Cell {
                 None => self.ir |= ir::ARA,
             },
             // RM0433 §56.5.15: an access to a reserved address sets IR.ARA.
-            _ => self.ir |= ir::ARA,
+            _ => {
+                let bus = self.bus();
+                let known = (self.tt.as_mut()).is_some_and(|tt| tt.write(now, o, v, open, bus));
+                if !known {
+                    self.ir |= ir::ARA
+                }
+            }
         }
         if matches!(o, 0xa8 | 0xb8 | 0xf8) {
             self.control_timeout(now, false);
@@ -617,6 +665,9 @@ impl Cell {
         if new & !old & cc::CCE != 0 {
             self.tx.clear();
             self.rx.clear();
+            if let Some(tt) = &mut self.tt {
+                tt.configure()
+            }
         }
         let begin = old & !new & cc::INIT != 0;
         if begin {
@@ -629,6 +680,9 @@ impl Cell {
             self.sync = Some(u64::MAX);
             self.join(now);
             self.control_timeout(now, false);
+            if let Some(tt) = &mut self.tt {
+                tt.begin(now)
+            }
         }
     }
     pub fn read(&mut self, now: u64, o: u32) -> u32 {
@@ -678,7 +732,10 @@ impl Cell {
             0x5c => self.ile,
             0x80..=0xbc => self.rx.read(o, self.ir).unwrap_or_else(|| self.reserved()),
             0xc0..=0xf8 => self.tx.read(o).unwrap_or_else(|| self.reserved()),
-            _ => self.reserved(),
+            _ => {
+                let value = self.tt.as_mut().and_then(|tt| tt.read(now, o));
+                value.unwrap_or_else(|| self.reserved())
+            }
         }
     }
     fn reserved(&mut self) -> u32 {
@@ -696,31 +753,80 @@ impl Cell {
     }
     pub fn irqs(&self) -> [bool; 2] {
         let active = self.ir & self.ie;
+        let [a, b] = self.tt.as_ref().map_or([false; 2], |tt| tt.irqs());
         [
-            self.ile & 1 != 0 && active & !self.ils != 0,
-            self.ile & 2 != 0 && active & self.ils != 0,
+            self.ile & 1 != 0 && (a || active & !self.ils != 0),
+            self.ile & 2 != 0 && (b || active & self.ils != 0),
         ]
     }
 
-    /// The Tx buffer that the controller wants to send next.
-    pub fn ready(&self, ram: &Ram) -> Option<usize> {
-        (self.active()
+    pub fn bus(&self) -> tt::Bus {
+        let t = self.timing();
+        tt::Bus {
+            bit: t.bit,
+            sample: t.sample,
+            pending: self.tx.pending,
+        }
+    }
+
+    /// What the controller wants to send next, and the earliest time for it.
+    pub fn ready(&self, ram: &Ram) -> Option<(Order, u64)> {
+        let able = self.active()
             && self.flight.is_none()
             && !self.silent_sender()
             && !self.restricted()
-            && self.test >> 5 & 3 == 0)
-            .then(|| self.tx.next(ram))
-            .flatten()
+            && self.test >> 5 & 3 == 0;
+        if !able {
+            return None;
+        }
+        let grant = (self.tt.as_ref()).map_or(Grant::Any, |tt| tt.grant(self.tx.pending));
+        let (order, after) = match grant {
+            Grant::None => return None,
+            Grant::Reference { after } => (Order::Reference, after),
+            Grant::Buffer { index, keep } => (Order::Buffer { index, keep }, 0),
+            Grant::Any => {
+                let first = (self.tt.as_ref())
+                    .filter(|tt| tt.first_buffer_is_reference())
+                    .map(|tt| tt.identifier());
+                match (self.tx.next(ram, first)?, first) {
+                    (0, Some(_)) => (Order::Reference, 0),
+                    (index, _) => (Order::Buffer { index, keep: false }, 0),
+                }
+            }
+        };
+        Some((order, after.max(self.resume)))
     }
     fn silent_sender(&self) -> bool {
         self.silent() && !self.loopback()
     }
-    pub fn frame(&self, ram: &Ram, i: usize) -> CanFrame {
-        self.tx.frame(ram, i, self.cccr, self.levels()[1])
+    /// The frame for a start of frame bit at `now`.
+    pub fn frame(&self, ram: &Ram, order: Order, now: u64) -> CanFrame {
+        let buffer = |i| self.tx.frame(ram, i, self.cccr, self.levels()[1]);
+        let tt = match order {
+            Order::Buffer { index, .. } => return buffer(index),
+            Order::Reference => self.tt.as_ref().unwrap(),
+        };
+        let mut f = identifier(tt.identifier());
+        f.data = tt.header(now, self.timing().sample);
+        if self.extended_reference() {
+            let payload = buffer(0);
+            let length = usize::from(payload.dlc.min(8)).max(f.data.len());
+            f.data
+                .extend((f.data.len()..length).map(|i| payload.data.get(i).copied().unwrap_or(0)));
+        }
+        f.dlc = f.data.len() as u8;
+        f
+    }
+    /// The reference message takes more data bytes from Tx buffer 0.
+    fn extended_reference(&self) -> bool {
+        self.tx.pending & 1 != 0 && self.tt.as_ref().is_some_and(|tt| tt.payload())
     }
     pub fn due(&self, now: u64, ram: &Ram) -> Option<u64> {
-        let send = (self.private_wire() && self.ready(ram).is_some())
-            .then(|| self.resume.max(now).max(self.wire.idle_at()));
+        // An external bus asks for the frame, which must be possible as soon as it is ready.
+        let send = (self.ready(ram)).and_then(|(_, after)| match self.private_wire() {
+            true => Some(after.max(now).max(self.wire.idle_at())),
+            false => Some(after).filter(|&at| at > now),
+        });
         let wrap = (self.tscc & 3 == 1)
             .then(|| self.when(self.stamp.1))
             .flatten();
@@ -731,6 +837,7 @@ impl Cell {
             send,
             wrap,
             timeout,
+            self.tt.as_ref().and_then(|tt| tt.due(now)),
         ]
         .into_iter()
         .flatten()
@@ -752,22 +859,24 @@ impl Cell {
         self.wire.set_fd(HOST, Some(fd));
     }
     pub fn service(&mut self, limit: u64, ram: &mut Ram, events: &mut Vec<Event>) {
-        loop {
-            let Some(now) = self.due(self.now, ram).filter(|&at| at <= limit) else {
-                break;
-            };
+        while let Some(now) = self.due(self.now, ram).filter(|&at| at <= limit) {
             self.settle(now);
-            let send = (self.private_wire() && now >= self.resume.max(self.wire.idle_at()))
-                .then(|| self.ready(ram))
-                .flatten();
-            if let Some(i) = send {
+            let bus = self.bus();
+            if let Some(tt) = &mut self.tt {
+                tt.step(now, bus, ram)
+            }
+            self.obey();
+            let send = self
+                .ready(ram)
+                .filter(|&(_, after)| self.private_wire() && now >= after.max(self.wire.idle_at()));
+            if let Some((order, _)) = send {
                 let listens = self.host_ack || self.wire.next_event().is_some();
                 self.set_host(self.loopback() || self.pins && listens, false);
                 self.wire
                     .configure(OWN, self.timing(), false, true, self.quiet());
                 self.wire.set_fd(OWN, self.fd());
                 self.wire
-                    .inject(OWN, now, self.frame(ram, i))
+                    .inject(OWN, now, self.frame(ram, order, now))
                     .expect("one scheduled FDCAN buffer");
             } else if self.wire.next_event() == Some(now) && self.flight.is_none() {
                 let listening = self.active() && self.pins && !self.loopback();
@@ -782,6 +891,15 @@ impl Cell {
             }
         }
         self.settle(limit);
+    }
+    /// Error level S3 switches the CAN output off.
+    fn obey(&mut self) {
+        if let Some(tt) = &mut self.tt
+            && std::mem::take(&mut tt.stop)
+        {
+            self.cccr |= cc::MON;
+            self.tx.pending = 0;
+        }
     }
 
     /// Follow a frame on the bus. It lasts `duration` kernel cycles from its start.
@@ -798,6 +916,7 @@ impl Cell {
         } else if self.flight.is_some() {
             self.end(now, sending, e.receivers.contains(&node), e, ram);
         }
+        self.obey();
         self.settle(now);
     }
     fn begin(
@@ -832,9 +951,33 @@ impl Cell {
                 (now + scale(at), level)
             })
             .collect();
-        if sending || lost {
-            let passive = self.levels()[1];
-            self.tx.start(ram, stamp, self.cccr, passive);
+        let sample = self.timing().sample;
+        let order = (self.ready(ram))
+            .filter(|_| sending || lost)
+            .map(|(order, _)| order);
+        if let Some(tt) = &mut self.tt {
+            tt.capture(now + sample)
+        }
+        if let Some(order) = order {
+            let frame = self.frame(ram, order, now);
+            match order {
+                Order::Buffer { index, keep } => {
+                    self.tx.start(ram, index, None, &frame, stamp);
+                    if keep {
+                        self.tx.keep()
+                    }
+                }
+                Order::Reference => {
+                    let id = self.tt.as_ref().unwrap().identifier();
+                    let first = self.tt.as_ref().unwrap().first_buffer_is_reference();
+                    if first || self.extended_reference() {
+                        self.tx.start(ram, 0, Some(id), &frame, stamp);
+                    }
+                }
+            }
+            if let Some(tt) = &mut self.tt {
+                tt.transmit(!lost, ram)
+            }
             if lost && (self.cccr & cc::DAR != 0 || self.tx.cancelled()) {
                 self.ir |= self.tx.finish(ram, false, self.cccr & cc::DAR != 0);
             } else if lost {
@@ -853,6 +996,7 @@ impl Cell {
             start: now,
             end: now + duration,
             edges,
+            order,
             sending,
         });
     }
@@ -893,6 +1037,11 @@ impl Cell {
                 }
                 if sending {
                     self.tec = self.tec.saturating_sub(u32::from(!self.restricted()));
+                    if let (Some(tt), Some(Order::Buffer { index, .. })) =
+                        (&mut self.tt, flight.order)
+                    {
+                        tt.finish(Some(index), ram)
+                    }
                     self.ir |= self.tx.finish(ram, true, self.cccr & cc::DAR != 0);
                     if self.cccr & cc::TXP != 0 {
                         pause = 2
@@ -915,9 +1064,16 @@ impl Cell {
                     self.ir |= stored;
                     self.buffered = stored & ir::DRX != 0;
                 }
+                if let Some(tt) = &mut self.tt {
+                    let reference = flight.order == Some(Order::Reference);
+                    tt.message(now, &e.frame, sending, reference, self.rx.accepted, ram);
+                }
                 self.report_levels(before);
             }
             Kind::Error(fault) => {
+                if let Some(tt) = self.tt.as_mut().filter(|_| sending) {
+                    tt.finish(None, ram)
+                }
                 if sending {
                     let dar = self.cccr & cc::DAR != 0;
                     if dar || self.tx.cancelled() {

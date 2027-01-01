@@ -14,6 +14,8 @@ struct Current {
     buffer: usize,
     stamp: u32,
     header: [u32; 2],
+    /// A continuous Tx trigger leaves the request pending.
+    keep: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -106,7 +108,7 @@ impl Tx {
                     full | (index & 31) << 16
                 } else {
                     let free = self.shared() - self.ring.level;
-                    full | (index & 31) << 16 | (base + self.ring.get & 31) << 8 | free
+                    full | (index & 31) << 16 | ((base + self.ring.get) & 31) << 8 | free
                 }
             }
             0xc8 => self.size,
@@ -165,13 +167,15 @@ impl Tx {
         (at, [ram[at % RAM_WORDS], ram[(at + 1) % RAM_WORDS]])
     }
     /// The pending buffer with the lowest identifier. Of a Tx FIFO, only the oldest counts.
-    pub fn next(&self, ram: &Ram) -> Option<usize> {
+    /// `first` replaces the identifier word of buffer 0.
+    pub fn next(&self, ram: &Ram, first: Option<u32>) -> Option<usize> {
         let base = self.dedicated();
         let oldest = base + self.ring.get;
         (0..32u32)
             .filter(|&i| self.pending >> i & 1 != 0 && (i < base || self.queue() || i == oldest))
             .min_by_key(|&i| {
                 let (_, [t0, _]) = self.header(ram, i as usize);
+                let t0 = first.filter(|_| i == 0).unwrap_or(t0);
                 (identifier(t0).priority(), i)
             })
             .map(|i| i as usize)
@@ -202,20 +206,24 @@ impl Tx {
         f
     }
 
-    pub fn start(&mut self, ram: &Ram, stamp: u32, cccr: u32, passive: bool) {
-        self.current = self.next(ram).map(|buffer| {
-            let f = self.frame(ram, buffer, cccr, passive);
-            let (_, [t0, t1]) = self.header(ram, buffer);
-            let marks = u32::from(f.fd) << 21 | u32::from(f.brs) << 20;
-            Current {
-                buffer,
-                stamp,
-                header: [
-                    t0 & !(1 << 31) | u32::from(f.esi) << 31,
-                    t1 & !(3 << 20) | marks,
-                ],
-            }
+    /// `t0` is the identifier word that goes to the Tx event FIFO.
+    pub fn start(&mut self, ram: &Ram, buffer: usize, t0: Option<u32>, f: &CanFrame, stamp: u32) {
+        let (_, [own, t1]) = self.header(ram, buffer);
+        let marks = u32::from(f.fd) << 21 | u32::from(f.brs) << 20;
+        self.current = Some(Current {
+            buffer,
+            stamp,
+            header: [
+                t0.unwrap_or(own) & !(1 << 31) | u32::from(f.esi) << 31,
+                t1 & !(3 << 20) | marks,
+            ],
+            keep: false,
         })
+    }
+    pub fn keep(&mut self) {
+        if let Some(c) = &mut self.current {
+            c.keep = true
+        }
     }
     /// The frame lost arbitration or was disturbed, and the controller will repeat it.
     pub fn stop(&mut self) {
@@ -233,7 +241,11 @@ impl Tx {
         let i = c.buffer;
         let cancelled = self.cancel >> i & 1 != 0;
         self.cancel &= !(1 << i);
+        let keep = c.keep && sent && !cancelled;
         let mut flags = self.complete(i, sent, cancelled || !sent);
+        if keep {
+            self.pending |= 1 << i
+        }
         if sent && c.header[1] >> 23 & 1 != 0 {
             flags |= self.record(c, cancelled || single, ram);
         }
@@ -285,7 +297,7 @@ impl Tx {
     }
 }
 
-fn identifier(t0: u32) -> CanFrame {
+pub(super) fn identifier(t0: u32) -> CanFrame {
     let extended = t0 >> 30 & 1 != 0;
     let id = t0 & 0x1fff_ffff;
     CanFrame {

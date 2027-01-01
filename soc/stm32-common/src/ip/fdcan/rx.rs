@@ -41,6 +41,8 @@ pub(super) struct Rx {
     sizes: u32,
     debug: u32,
     pub stamp: u32,
+    /// List (extended or not) and index of the filter that matched the last frame.
+    pub accepted: Option<(bool, u32)>,
 }
 impl Default for Rx {
     fn default() -> Self {
@@ -56,6 +58,7 @@ impl Default for Rx {
             sizes: 0,
             debug: 0,
             stamp: 0,
+            accepted: None,
         }
     }
 }
@@ -114,7 +117,7 @@ impl Rx {
                 let (r, size) = (&self.fifos[n], self.size(n));
                 let full = size > 0 && r.level == size;
                 let lost = r.lost && flags & 8 << (4 * n) != 0;
-                u32::from(n == 1) * self.debug << 30
+                (u32::from(n == 1) * self.debug) << 30
                     | u32::from(lost) << 25
                     | u32::from(full) << 24
                     | r.put << 16
@@ -250,6 +253,7 @@ impl Rx {
     /// Returns the interrupt flags that the frame raises.
     pub fn receive(&mut self, f: &CanFrame, ram: &mut Ram) -> u32 {
         let (target, filter, priority) = self.filter(f, ram);
+        self.accepted = filter.map(|i| (f.extended, i));
         // HPMS.MSI with HPMS.BIDX.
         let mut stored = 0;
         let mut flags = match target {

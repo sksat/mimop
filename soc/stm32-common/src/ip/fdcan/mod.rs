@@ -6,6 +6,7 @@
 mod ccu;
 mod cell;
 mod rx;
+mod tt;
 mod tx;
 
 use ccu::Ccu;
@@ -13,6 +14,7 @@ use cell::Cell;
 use mimop::{Tick, can::*};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+pub use tt::{PULSE_CYCLE, PULSE_MARK, PULSE_TRIGGER};
 
 /// RM0433 §56.4.3. Both controllers address the same 10 KiB.
 pub const RAM_WORDS: usize = 2560;
@@ -85,7 +87,7 @@ impl Default for Fdcan {
     fn default() -> Self {
         Self {
             ram: Box::new([0; RAM_WORDS]),
-            cells: Default::default(),
+            cells: [Cell::time_triggered(), Cell::default()],
             ccu: Ccu::default(),
             clock: Clock::default(),
             hz: 0,
@@ -260,6 +262,20 @@ impl Fdcan {
         }
     }
 
+    /// Levels of the event trigger and stop watch trigger inputs, one bit for each input.
+    pub fn trigger(&mut self, now: u64, events: u8, stops: u8) {
+        self.cache.set(None);
+        let now = self.advance(now);
+        let bus = self.cells[0].bus();
+        if let Some(tt) = self.cells[0].tt.as_mut().filter(|_| self.enabled) {
+            tt.trigger(now, events, stops, bus)
+        }
+    }
+    /// Pulses of the time-triggered part since the last call.
+    pub fn take_pulses(&mut self) -> u8 {
+        (self.cells[0].tt.as_mut()).map_or(0, |tt| std::mem::take(&mut tt.pulses))
+    }
+
     pub fn fault_next(&mut self, n: usize, f: Fault) {
         self.cells[n].wire.fault_next(f)
     }
@@ -292,6 +308,10 @@ impl CanHost for Fdcan {
             && c.active()
             && c.pins
             && (!c.loopback() || !c.silent() && c.ready(&self.ram).is_some());
+        let request = c
+            .ready(&self.ram)
+            .filter(|&(_, after)| enabled && now >= after)
+            .map(|(order, _)| c.frame(&self.ram, order, now));
         PortState {
             hz: Some(self.hz),
             fd: c.fd(),
@@ -299,10 +319,7 @@ impl CanHost for Fdcan {
             enabled,
             silent: c.silent(),
             passive: c.quiet(),
-            request: c
-                .ready(&self.ram)
-                .filter(|_| enabled && now >= c.resume)
-                .map(|i| c.frame(&self.ram, i)),
+            request,
         }
     }
     fn observe(&mut self, n: usize, id: Node, e: &Event) {
