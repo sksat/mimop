@@ -1,3 +1,5 @@
+import { Outline } from "./Outline";
+import type { BoardView } from "./view";
 import type { JackProps } from "./Nucleo144Art.js";
 import { NrfDk, XiaoNrf } from "./Nrf52840";
 import { ComponentPins } from "./ComponentPins";
@@ -23,8 +25,7 @@ export interface BoardState {
   displayOn?: boolean;
 }
 
-interface Props {
-  id: BoardId;
+type Props = ({id:BoardId;view?:BoardView}|{id?:never;view:BoardView}) & {
   state?: BoardState;
   input?: BoardInput;
   jack?: JackProps;
@@ -33,11 +34,12 @@ interface Props {
 
 export function Board({ marks, ...props }: Props) {
   return <ComponentPins.Provider value={marks ?? new Map()}>
-    <BoardArt {...props} />
+    {props.view ? <Outline {...props} view={props.view}/> : <BoardArt {...props} />}
   </ComponentPins.Provider>;
 }
 
 function BoardArt({ jack, id: board, state: { ledOn, ledRgb, ledMask, gpio } = {}, input }: Props) {
+  if (!board) return null;
   switch (board) {
     case "pico-w":
       return <PicoWBoard ledOn={ledOn} gpio={gpio} input={input} />;

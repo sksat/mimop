@@ -1,3 +1,4 @@
+import { outline, parseBoardView } from "@sksat/mimop-component-view";
 import { setNativeBoard } from "../nativeBoard";
 import { BOARDS } from "../boards";
 import { nativeToken, workbenchConnection, unconnected } from "../session/websocket";
@@ -259,7 +260,11 @@ export function useEmulatorWorker(board: Board, bootSession?: BootSession, defer
             boardRequest.current = null;
           }
           if (replaced) rejectPending("Session replaced.");
-          setNativeBoard(event.board, BOARDS.some(b=>b.id===event.board) ? undefined : event.inventory, [...(event.inputs?.buttons ?? []), ...(event.inputs?.reset ? ["RESET"] : [])]);
+          const inventory = BOARDS.some(b=>b.id===event.board) ? undefined : event.inventory;
+          const buttons = [...(event.inputs?.buttons ?? []), ...(event.inputs?.reset ? ["RESET"] : [])];
+          const view = inventory && (event.view ? parseBoardView(event.view) :
+            outline(event.board, inventory.pins, inventory.leds, buttons));
+          setNativeBoard(event.board, inventory, buttons, view);
           setJoinedBoard(event.board);
           setUsb(event.usb);
           if (reconnectUsb.current && !joins && event.epoch > previousEpoch && event.usb && !event.usb.cable) {

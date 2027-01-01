@@ -1,3 +1,4 @@
+import { pinLabel } from "../../nativeBoard";
 import { useState } from "react";
 import { BoardPanel } from "./BoardPanel";
 import { BOARD_ART_BUTTONS } from "../../boards";
@@ -7,7 +8,7 @@ import type { Board } from "../../wasm";
 import type { GpioSnapshot } from "../../session/protocol";
 import { adcChannelGpio, adcChannelLabel, adcChannels } from "./adcInput";
 import { AnalogRow } from "./AnalogRow";
-import { pinLabel, readPinState } from "@sksat/mimop-component-view";
+import { readPinState } from "@sksat/mimop-component-view";
 import { pinEnabled, type BoardInputProps } from "./adapter";
 
 export interface Selection { pin: number; label: string; anchor: SVGGElement }

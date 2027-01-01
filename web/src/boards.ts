@@ -11,7 +11,7 @@ export interface BoardInfo {
 export const BOARDS: BoardInfo[] = boards.filter(board => board.id !== "pico-w");
 
 export function getBoardInfo(id: Board): BoardInfo {
-  return BOARDS.find((b) => b.id === id) ?? {id,displayName:id};
+  return BOARDS.find((b) => b.id === id) ?? {id,displayName:nativeBoard(id)?.view?.name ?? id};
 }
 
 export const MAX_UART_PORTS = 8;
