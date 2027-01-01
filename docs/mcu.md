@@ -149,6 +149,7 @@ SOF または低速の keep-alive を止めて 3 ms 無通信でサスペンド�
 同じ周波数の 2 台は Rust の `mimop_rp_common::usb::Pair::new(host, device)` で接続し、
 `run_until(tick)` で進める。同時点で両方を保存し、復元後は `Pair::resume` に渡す。
 同じボードのデバイス側 ELF は起動時に `--usb-peer board:device.elf` でも指定できる。単独の CDC 端末には従来通り `--usb` を使う。
+ホストが RESET_BUS を発行しない場合は、接続後、列挙前に Rust から `UsbHost::bus_event(BusEvent::Reset)` でリセットできる。
 
 ### USB device
 
