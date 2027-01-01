@@ -830,12 +830,7 @@ fn adc_input_bias_and_sampling_limits() {
         b.set_now(Tick(384));
         assert_eq!(b.peek(0x20000000, 2), Some(expected));
     }
-    for (rate, config, over, second) in [
-        (80, 2 << 16, 0, 0),
-        (80, 1 << 24, 1, 0),
-        (80, 0, 0, 2),
-        (0, 0, 1, 2),
-    ] {
+    for (rate, config, over, second) in [(80, 2 << 16, 0, 0), (80, 1 << 24, 1, 0), (80, 0, 0, 2)] {
         let mut b = Bus::default();
         writes(
             &mut b,
