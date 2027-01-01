@@ -1598,6 +1598,7 @@ impl Peripherals {
         }
     }
 
+    #[inline]
     fn read_timer(&mut self, index: usize, offset: u32, tick: Tick) -> u32 {
         if !self.sysctrl.ticks.running(2 + index) {
             self.sysctrl.leniency.record(Leniency::TimerWithoutTick);
@@ -7305,13 +7306,6 @@ const EPPB_BASE: u32 = 0xE008_0000;
 
 /// Decode an MMIO address into region + offset + atomic-alias semantics.
 fn decode_mmio(address: u32) -> MmioRegion {
-    // §13.1 uses all offset bits for OTP rows, without APB atomic aliases.
-    if address >> 16 == 0x4013 {
-        return MmioRegion::Other {
-            addr: address,
-            write_kind: WriteKind::Normal,
-        };
-    }
     if (SIO_BASE..SIO_END).contains(&address) {
         return MmioRegion::Sio {
             offset: address - SIO_BASE,
@@ -7462,6 +7456,13 @@ fn decode_mmio(address: u32) -> MmioRegion {
         return MmioRegion::Other {
             addr: block_addr,
             write_kind: kind,
+        };
+    }
+    // §13.1 uses all offset bits for OTP rows, without APB atomic aliases.
+    if address >> 16 == 0x4013 {
+        return MmioRegion::Other {
+            addr: address,
+            write_kind: WriteKind::Normal,
         };
     }
     MmioRegion::Other { addr, write_kind }
@@ -7914,6 +7915,9 @@ impl<'a, L> SystemBus<'a, L> {
                         .key_denied(addr, self.periph.e28)
                 {
                     return (addr & 0x8000 == 0).then_some(u32::MAX);
+                }
+                if (0x40138000..0x4013a000).contains(&addr) {
+                    return self.guarded_otp(addr, true).ok();
                 }
                 sysctrl::read_mut(self.periph, addr, self.tick.0)
             }
@@ -8631,10 +8635,6 @@ impl<'a, L> SystemBus<'a, L> {
             Ok(v) => return Ok(v),
             Err(e @ BusError::Alignment { .. }) => return Err(e),
             Err(_) => {}
-        }
-        if (0x40138000..0x4013a000).contains(&address) {
-            self.check_peripheral_access(ctx, address, false)?;
-            return self.guarded_otp(address, true);
         }
         self.route_read32(ctx, address)
             .ok_or_else(|| self.rejected_access(address))
