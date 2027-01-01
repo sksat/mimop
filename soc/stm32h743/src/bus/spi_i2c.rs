@@ -670,13 +670,14 @@ impl Stm32h743Bus {
             }
         }
         let mut sample_nss = false;
-        for i in 0..self.links.spi.len() {
+        let scheduled = self.links.events.scheduled_mask();
+        for i in mimop_stm32_common::boundary::indices(u32::from(scheduled & 63)) {
             if self.links.spi[i].next_event().is_some_and(|t| t <= now) {
                 self.sync_spi(i);
                 sample_nss |= self.drive_nss(i);
             }
         }
-        for i in 0..self.links.i2c.len() {
+        for i in mimop_stm32_common::boundary::indices(u32::from(scheduled >> 6)) {
             if self.links.i2c[i].next_event().is_some_and(|t| t <= now) {
                 self.sync_i2c(i);
             }
