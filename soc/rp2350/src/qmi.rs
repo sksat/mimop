@@ -571,7 +571,7 @@ impl Qmi {
     pub fn write_xip_ctrl(&mut self, offset: u32, value: u32, storage: &mut [u8]) {
         match offset {
             0 => {
-                self.xip_ctrl = value & 0xffb;
+                self.xip_ctrl = value & if value & 8 != 0 { 0xff8 } else { 0xffb };
                 self.generation = self.generation.wrapping_add(1);
                 self.refresh_read_path();
             }
@@ -655,7 +655,6 @@ impl Qmi {
         let command = self.registers[0x14 / 4];
         if self.xip_blocked()
             || self.flash.powered_down()
-            || self.xip_ctrl & 8 != 0
             || self.flash.capacity > 0x0100_0000
             || !(0x34..=0x50).step_by(4).enumerate().all(|(i, offset)| {
                 self.registers[offset / 4] == (0x0400_0000 | (((i as u32) & 3) << 10))
@@ -704,7 +703,7 @@ impl Qmi {
                 if self.rx.len() >= 4 {
                     csr |= 1 << 17;
                 }
-                csr | ((self.rx.len().min(7) as u32) << 18)
+                csr | ((self.rx.len().min(7) as u32) << 18) | (self.tx.len() as u32) << 12
             }
             8 => u32::from(self.rx.pop_front().unwrap_or(0)),
             0x0c..=0x50 if offset.is_multiple_of(4) => self.registers[(offset / 4) as usize],
@@ -744,11 +743,20 @@ impl Qmi {
             4 if self.direct_enabled() => self.shift_direct(value, undriven, storage),
             4 if self.tx.len() < 4 => self.tx.push_back(value),
             0x0c..=0x50 if offset.is_multiple_of(4) => {
-                self.registers[(offset / 4) as usize] = if offset >= 0x34 {
-                    value & 0x07ff0fff
-                } else {
-                    value
+                let mask = match offset {
+                    0x0c | 0x20 => 0xf3ff_f7ff,
+                    0x10 | 0x18 | 0x24 | 0x2c => {
+                        if value & 0x10000000 != 0 {
+                            eprintln!(
+                                "QMI DTR requested at register {offset:#x}, attached SDR devices cannot respond"
+                            );
+                        }
+                        0x1007_d3ff
+                    }
+                    0x14 | 0x1c | 0x28 | 0x30 => 0xffff,
+                    _ => 0x07ff0fff,
                 };
+                self.registers[(offset / 4) as usize] = value & mask;
                 self.generation = self.generation.wrapping_add(1);
             }
             _ => {}
@@ -769,6 +777,10 @@ impl Qmi {
         } else {
             undriven
         };
+        let auto0 = self.direct_csr & 0x44 == 0x40;
+        if auto0 {
+            self.flash.set_selected(true, storage);
+        }
         let received = if self.direct_csr & 0x88 != 0 && self.direct_csr & 4 == 0 {
             if let Some(ram) = &mut self.psram {
                 let mut v = u32::from(ram.shift(value as u8, lanes));
@@ -788,6 +800,15 @@ impl Qmi {
         } else {
             self.flash.shift(value & 0xff, 8, lanes, lines, storage)
         };
+        if auto0 && self.tx.is_empty() {
+            self.flash.set_selected(false, storage);
+        }
+        if self.direct_csr & 0x88 == 0x80
+            && self.tx.is_empty()
+            && let Some(ram) = &mut self.psram
+        {
+            ram.deselect();
+        }
         if value & (1 << 20) == 0 && self.rx.len() < 4 {
             self.rx.push_back(received as u16);
         }
@@ -795,7 +816,7 @@ impl Qmi {
     }
 
     pub fn xip_read<const N: usize>(&mut self, address: u32, storage: &mut [u8]) -> [u8; N] {
-        if self.xip_blocked() || self.xip_ctrl & 8 != 0 {
+        if self.xip_blocked() {
             return [0xff; N];
         }
         let fmt = self.registers[0x10 / 4];

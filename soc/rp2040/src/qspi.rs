@@ -321,7 +321,8 @@ impl Qspi {
                     self.flash.changed_lines = Some(Default::default());
                     self.ready_at = now.saturating_add(1025);
                 } else if index == 0 {
-                    self.xip_ctrl[0] = kind.apply(self.xip_ctrl[0], value) & 0xb;
+                    let ctrl = kind.apply(self.xip_ctrl[0], value);
+                    self.xip_ctrl[0] = ctrl & if ctrl & 8 != 0 { 0xa } else { 0xb };
                 } else if index > 4 {
                     self.xip_ctrl[index] = kind.apply(self.xip_ctrl[index], value);
                 }
