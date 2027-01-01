@@ -17,7 +17,8 @@ All crates in the workspace share one version and are released together.
   with dead time and break), ADC scans with hardware triggers and the analog watchdog, DMA
   memory copies and timer requests, SPI and I2C slaves, synchronous, half-duplex, smart-card
   and RTS/CTS serial modes, flash sector erase, option bytes and write protection, Stop and
-  Standby, and isochronous USB transfers.
+  Standby, and isochronous USB transfers. USART1–4 use the SIR transceiver pin
+  polarities and accept low-power IrDA prescalers.
   It runs about three times faster while firmware polls registers or memory, which lets
   the browser client keep up with real time.
 - Debugging now covers the ATmega328P with avr-gdb, RP2350 Hazard3 and CH32X035
@@ -59,6 +60,11 @@ All crates in the workspace share one version and are released together.
   I2C address match. USART adds RTS/CTS, half-duplex, synchronous clocks, LIN
   breaks, IrDA pulses and smartcard timing on F1 and F4, external clock input
   on supported v2 instances, and USART3 and USART4 on G071.
+  F1 and F4 sample asynchronous data and LIN breaks on the remapped or alternate RX pin.
+  G071 also accepts external CK and NSS in USART slave mode and exposes
+  serial output levels in board snapshots.
+  G0, L4 and H7 sample RX on asynchronous and synchronous transfers and respect
+  the LPUART driver enable delays.
   Timers add down and centre-aligned counting, encoder and slave modes, input
   filters, complementary PWM, break inputs, commutation and DMA bursts.
   G071, L476, H743 and H753 support LPTIM and wake-up from Stop.

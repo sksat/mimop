@@ -656,34 +656,33 @@ G071 USART3 and USART4 use the basic feature set and share IRQ 29 with LPUART1.
 Ordinary asynchronous transfers use frame deadlines. Wire observation adds
 edges within a frame. See [UART flow control](connecting.md#uart-flow-control).
 
-The following gaps apply to each listed instance. Half-duplex needs sampling of
-the shared pad for readback and collisions at unequal rates. Synchronous reception
-needs RX from the pad at CK edges, plus external CK and NSS for slaves. LIN needs
-break detection on RX, IrDA needs pulse decoding and smartcard needs a physical
-NACK in both directions. DE timing needs pad observation and auto baud needs
-edge measurement. RTS and CTS already use GPIO where the package exposes them.
+External GPIO changes on the selected STM32 RX pin feed the start-bit detector,
+data and stop-bit samples and LIN break timer. In synchronous master mode the
+selected CK edges sample RX. G071 also routes slave CK and NSS. IrDA input uses
+active-low pulses. The receiver accepts pulses that last two PSC cycles and
+rejects shorter ones. The manuals allow either result between one and two cycles.
 
-| Instances | Missing pad behavior | Reference |
+| Instances | Remaining limitations | Reference |
 |---|---|---|
-| F103 USART1–3 | Half-duplex, synchronous master, LIN, IrDA, smartcard | RM0008 §27 |
+| F103 USART1–3 | Shared-line collisions, physical smartcard NACK and CK / TX observation | RM0008 §27 |
 | F411 / F446 USART1, 2, 6 | Same as F103 | RM0383 §19, RM0390 table 148 |
-| G071 USART1, 2 | Same as F103 plus synchronous slave, DE and auto baud | RM0444 tables 183–184 |
-| G071 USART3, 4 | Half-duplex, synchronous master and slave, DE | RM0444 tables 183–184 |
-| L476 USART1–3 | Same as F103 plus DE and auto baud | RM0351 table 251 |
-| H743 / H753 USART1–3, 6 | Same as G071 USART1, 2 | RM0433 table 402 |
-| H743 / H753 UART4, 5, 7, 8 | Half-duplex, LIN, IrDA, DE and auto baud | RM0433 table 402 |
-| G071, L476, H743 / H753 LPUART1 | Half-duplex and DE | Same tables as the corresponding USARTs |
+| G071 USART1, 2 | Shared-line collisions, smartcard NACK, slave TX and auto baud checks | RM0444 tables 183–184 |
+| G071 USART3, 4 | Shared-line collisions and slave TX | RM0444 tables 183–184 |
+| L476 USART1–3 | Same as F103 plus DE observation and auto baud checks | RM0351 table 251 |
+| H743 / H753 USART1–3, 6 | Shared-line collisions, slave pads, smartcard NACK and auto baud checks | RM0433 table 402 |
+| H743 / H753 UART4, 5, 7, 8 | Shared-line collisions and auto baud checks | RM0433 table 402 |
+| G071, L476, H743 / H753 LPUART1 | Shared-line collisions and low-rate sampling precision | Same tables as the corresponding USARTs |
 
 F446 USART3 and F446 / L476 UART4 and UART5 are absent from the SoC models.
 UART4 and UART5 lack synchronous and smartcard modes on these chips.
 
 | Mode | Support |
 |---|---|
-| RS-485 driver enable, receiver timeout, auto baud rate | On equipped v2 instances |
+| RS-485 driver enable, receiver timeout, auto baud rate | On equipped v2 instances. RX edge measurements support all four patterns. Intermediate transition tolerance is not checked |
 | Half-duplex | 🟡 Open-drain overlap at data sample points for equal bit periods. No analog bus model |
-| Synchronous mode | Master CK edges. On v2, `slave_edge` supplies CK, NSS and RX through Rust. External clocks are not routed through GPIO |
+| Synchronous mode | Master CK samples RX. H7 slaves still require `slave_edge` for CK, NSS and RX |
 | Smartcard | 🟡 Guard time, observed CK edges and injected NACK. Automatic retries on v2 only |
-| IrDA | 🟡 TX pulse timing on the observed wire. RX accepts decoded frames |
+| IrDA | TX pulse timing on the observed wire. RX accepts SIR pulses or decoded frames |
 | Sampling | 🟡 `push_timed_rx` samples a sender with a different bit period. No analog noise or clock jitter |
 
 Some instances lack modes, as on the chip: LPUART has no receiver timeout, auto baud
@@ -691,6 +690,8 @@ rate, LIN, synchronous mode, IrDA or smartcard mode, and UART4, UART5, UART7 and
 the H743 and H753 have no clock output or smartcard mode. Reserved word lengths, an
 invalid `PRESC`, and `BRR` bit 3 with `OVER8` set halt the emulator.
 
+G071 board snapshots report the current TX, CK and DE levels. Sampling snapshots
+at intervals longer than a pulse can miss transitions.
 A terminal and the UART track of a VCD show only the bytes. To test the other signals,
 use the USART type in Rust:
 
@@ -1001,7 +1002,7 @@ CPU cycle when the divider changes.
 | QingKe V4C core with the XW instructions, interrupts (PFIC, EXTI), SysTick | ✅ | |
 | GPIO | ✅ | |
 | TIM1, TIM2, TIM3 | 🟡 | MSM delay, circular triggers, CSS break, commutation and DMA bursts |
-| USART1–4 | 🟡 | Shared-line sampling, synchronous RX on CK, LIN break detection, IrDA pulses including low power and smartcard NACK on TX (RM §14) |
+| USART1–4 | 🟡 | Shared-line readback, LIN sync break generation, noise voting and optical pulse timing (RM §14) |
 | SPI1 | 🟡 | Half-duplex slave, CRC and pin-level clocks |
 | I2C1 | 🟡 | Multi-master arbitration and ARP |
 | ADC1 | 🟡 | Watchdog scan and reset outputs 1–3 |
@@ -1032,8 +1033,10 @@ USART1–4 support CTS/RTS, break, mute, synchronous CK, single-wire half duplex
 all four stop lengths. Half cycles round up to an HCLK boundary. The board UART
 metadata reports whole stop bits rounded up. LBCL follows RM §14.10.5 (1 suppresses
 the last clock pulse). Smart-card mode uses TX for both directions, supports parity
-NACK, delays TC by GT and divides CK by twice PSC. IrDA models the normal-mode NRZ
-interface to the SIR transceiver, up to its pins.
+NACK, delays TC by GT and divides CK by twice PSC. IrDA models the NRZ interface
+to the SIR transceiver with opposite TX and RX polarities. Low-power mode accepts
+the eight-bit prescaler and holds new transfers at zero. The model does not
+resolve the divided SIR clock.
 
 SPI1 accepts 8- and 16-bit host transfers on bus 1, with hardware NSS or software
 selection. Master hardware NSS follows SPE with SSOE enabled.
