@@ -102,6 +102,7 @@ pub enum UsbInput {
 }
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
+    Can(crate::can::CanInput),
     Usb(UsbInput),
     Spi(crate::board_io::SpiTransfer),
     I2c(crate::board_io::I2cTransfer),
@@ -162,6 +163,8 @@ struct RawEvent {
     pressed: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ethernet: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    can: Option<crate::can::CanInput>,
     #[serde(skip_serializing_if = "Option::is_none")]
     usb: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -252,6 +255,7 @@ impl InputScript {
                     _ => return Err("exactly one of tick or t is required".into()),
                 };
                 let count = usize::from(r.gpio.is_some())
+                    + usize::from(r.can.is_some())
                     + usize::from(r.usb.is_some())
                     + usize::from(r.ethernet.is_some())
                     + usize::from(r.button.is_some())
@@ -304,6 +308,18 @@ impl InputScript {
  ("dtr",None,None,Some(v))=>UsbInput::Dtr(v),
  _=>return Err("expected usb peer, plug, unplug, event, transfer, expect, serial with bytes or text, or dtr with a boolean".into())
  })
+                } else if let Some(x) = r.can {
+                    if r.level.is_some()
+                        || r.pressed.is_some()
+                        || r.text.is_some()
+                        || r.bytes.is_some()
+                        || r.baud.is_some()
+                        || r.volts.is_some()
+                    {
+                        return Err("unexpected fields for can".into());
+                    }
+                    x.validate()?;
+                    Action::Can(x)
                 } else if let Some(x) = r.spi {
                     if r.level.is_some()
                         || r.pressed.is_some()
@@ -600,6 +616,7 @@ impl InputScript {
                     button: None,
                     pressed: None,
                     ethernet: None,
+                    can: None,
                     usb: None,
                     transfer: None,
                     event: None,
@@ -715,6 +732,7 @@ impl InputScript {
                         r.adc = Some(*channel);
                         r.volts = Some(*volts)
                     }
+                    Action::Can(x) => r.can = Some(x.clone()),
                     Action::Spi(x) => r.spi = Some(x.clone()),
                     Action::I2c(x) => r.i2c = Some(x.clone()),
                     Action::Reset => r.reset = Some(true),

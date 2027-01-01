@@ -123,6 +123,16 @@ impl Scenario {
         failure
     }
     #[track_caller]
+    pub fn can(&self, controller: usize, action: crate::can::Command) -> Result<(), Failure> {
+        let request = crate::can::CanInput { controller, action };
+        request.validate().map_err(|e| self.error(e))?;
+        self.shared
+            .borrow_mut()
+            .engine
+            .queue_input(Action::Can(request));
+        Ok(())
+    }
+    #[track_caller]
     pub fn ethernet(&self) -> Result<EthernetInput, Failure> {
         if !self.shared.borrow().caps.ethernet {
             return Err(self.error("unsupported Ethernet"));

@@ -198,6 +198,9 @@ pub trait BoardInput {
     fn usb_peer_state(&self) -> Option<crate::usb::link::PeerState> {
         None
     }
+    fn can(&mut self) -> Option<&mut dyn crate::can::CanHost> {
+        None
+    }
     fn usb(&mut self) -> Option<&mut dyn crate::usb::UsbHost> {
         None
     }

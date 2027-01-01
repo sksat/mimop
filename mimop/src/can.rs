@@ -342,3 +342,247 @@ impl CanBus {
             .collect();
     }
 }
+
+pub trait CanHost {
+    fn connect(&mut self, controller: usize) -> Result<(), &'static str>;
+    fn port(&mut self, controller: usize) -> PortState;
+    fn observe(&mut self, controller: usize, node: Node, event: &Event);
+    fn send(&mut self, controller: usize, frame: CanFrame) -> Result<(), &'static str>;
+    fn acknowledge(&mut self, controller: usize, on: bool) -> Result<(), &'static str>;
+    fn take(&mut self, controller: usize) -> Option<Event>;
+}
+
+pub struct PortState {
+    pub timing: Timing,
+    pub enabled: bool,
+    pub silent: bool,
+    pub passive: bool,
+    pub request: Option<CanFrame>,
+}
+
+#[derive(Default, Clone)]
+struct Phase {
+    at: u64,
+    remainder: u64,
+    hz: u64,
+}
+const PS: u64 = 1_000_000_000_000;
+
+#[derive(Default)]
+pub struct CanSession {
+    pub bus: CanBus,
+    boards: Vec<Box<dyn crate::SessionBoard>>,
+    phases: Vec<Phase>,
+    links: Vec<(usize, usize, Node)>,
+}
+pub struct Checkpoint {
+    bus: CanBus,
+    phases: Vec<Phase>,
+    boards: Vec<Vec<u8>>,
+    links: Vec<(usize, usize, Node)>,
+}
+impl CanSession {
+    /// Controller indices are zero-based. A session represents one physical cable.
+    pub fn add(
+        &mut self,
+        mut board: Box<dyn crate::SessionBoard>,
+        controllers: &[usize],
+    ) -> Result<(), &'static str> {
+        let host = board.can().ok_or("board has no CAN controller")?;
+        for &n in controllers {
+            host.connect(n)?
+        }
+        for &n in controllers {
+            self.links
+                .push((self.boards.len(), n, self.bus.attach(Timing::new(1), true)))
+        }
+        self.boards.push(board);
+        self.phases.push(Phase::default());
+        Ok(())
+    }
+    pub fn save_state(&self) -> Result<Checkpoint, crate::state::StateError> {
+        Ok(Checkpoint {
+            bus: self.bus.clone(),
+            phases: self.phases.clone(),
+            links: self.links.clone(),
+            boards: self
+                .boards
+                .iter()
+                .map(|b| b.save_state())
+                .collect::<Result<_, _>>()?,
+        })
+    }
+    pub fn restore_state(&mut self, state: &Checkpoint) -> Result<(), crate::state::StateError> {
+        if self.links != state.links || self.boards.len() != state.boards.len() {
+            return Err(crate::state::StateError::InvalidState(
+                "CAN topology".into(),
+            ));
+        }
+        let old = self.save_state()?;
+        for i in 0..self.boards.len() {
+            if let Err(e) = self.boards[i].restore_state(&state.boards[i]) {
+                for (board, data) in self.boards.iter_mut().zip(old.boards).take(i) {
+                    board.restore_state(&data)?
+                }
+                return Err(e);
+            }
+        }
+        self.phases.clone_from(&state.phases);
+        self.bus.clone_from(&state.bus);
+        Ok(())
+    }
+    fn next(&self) -> Option<u64> {
+        self.phases
+            .iter()
+            .map(|p| p.at)
+            .chain(self.bus.next_event())
+            .min()
+    }
+    /// Shared deadlines precede CPU boundaries. Equal CPU times use board insertion order.
+    pub fn step_one(&mut self) -> Result<Option<Event>, String> {
+        let at = self.next().ok_or("empty CAN session")?;
+        if self.bus.flight.is_none() && at >= self.bus.idle {
+            for &(i, n, id) in &self.links {
+                let board = &mut self.boards[i];
+                let hz = board.sys_clk_hz().max(1);
+                let scale = |t: u64| ((t as u128 * PS as u128).div_ceil(hz as u128)) as u64;
+                let p = board.can().unwrap().port(n);
+                let t = p.timing;
+                self.bus.configure(
+                    id,
+                    Timing {
+                        bit: scale(t.bit),
+                        sample: scale(t.sample),
+                        sjw: scale(t.sjw),
+                        delay: scale(t.delay),
+                    },
+                    p.silent,
+                    p.enabled,
+                    p.passive,
+                );
+                if let Some(f) = p.request {
+                    self.bus.inject(id, at, f)?
+                }
+            }
+        }
+        if self.bus.next_event() == Some(at) {
+            let e = self.bus.step_one().unwrap();
+            for &(i, n, id) in &self.links {
+                let board = &mut self.boards[i];
+                let mut local = e.clone();
+                local.start = board.current_tick().0;
+                local.end = local.start
+                    + ((e.end - e.start) as u128 * board.sys_clk_hz() as u128).div_ceil(PS as u128)
+                        as u64;
+                board.can().unwrap().observe(n, id, &local);
+            }
+            return Ok(Some(e));
+        }
+        for (p, b) in self.phases.iter_mut().zip(&mut self.boards) {
+            if p.at != at {
+                continue;
+            }
+            let hz = b.sys_clk_hz().max(1);
+            if hz != p.hz {
+                p.remainder = (p.remainder as u128 * hz as u128 / p.hz.max(1) as u128) as u64;
+                p.hz = hz
+            }
+            let before = b.current_tick();
+            if !b.step_one() || b.current_tick() <= before {
+                return Err(format!(
+                    "{} at {:?}: {:?}",
+                    b.board_name(),
+                    before,
+                    b.halt_reason()
+                ));
+            }
+            let elapsed =
+                (b.current_tick().0 - before.0) as u128 * PS as u128 + p.remainder as u128;
+            p.at += (elapsed / hz as u128) as u64;
+            p.remainder = (elapsed % hz as u128) as u64;
+        }
+        Ok(None)
+    }
+    /// Inclusive limit in picoseconds.
+    pub fn run_until(&mut self, limit: u64) -> Result<Vec<Event>, String> {
+        let mut events = Vec::new();
+        while self.next().is_some_and(|at| at <= limit) {
+            if let Some(e) = self.step_one()? {
+                events.push(e)
+            }
+        }
+        Ok(events)
+    }
+}
+
+/// CAN_RX in picoseconds, generated only on request from the session monitor.
+pub fn vcd(trace: &[Event]) -> String {
+    use std::fmt::Write;
+    let mut out = String::from(
+        "$timescale 1ps $end\n$scope module can $end\n$var wire 1 ! can_rx $end\n$upscope $end\n$enddefinitions $end\n#0\n1!\n",
+    );
+    for e in trace.iter().filter(|e| e.kind != Kind::Start) {
+        let mut bits = e.frame.bits();
+        if let Kind::Error(f) = e.kind {
+            bits.truncate(bits.len() - 10);
+            if f == Fault::Ack {
+                bits.extend([true, true])
+            }
+            bits.extend([false; 6]);
+            bits.extend([true; 8]);
+        }
+        let bit = (e.end - e.start) / bits.len() as u64;
+        let mut last = true;
+        for (i, v) in bits.into_iter().enumerate() {
+            if v != last {
+                writeln!(out, "#{}\n{}!", e.start + bit * i as u64, v as u8).unwrap();
+                last = v;
+            }
+        }
+    }
+    out
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CanInput {
+    #[serde(default)]
+    pub controller: usize,
+    #[serde(flatten)]
+    pub action: Command,
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Command {
+    Send(CanFrame),
+    Ack(bool),
+    Expect(CanFrame),
+}
+impl CanInput {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if let Command::Send(f) | Command::Expect(f) = &self.action {
+            f.validate()?;
+            if f.fd {
+                return Err("CAN FD wire encoding requires FDCAN");
+            }
+        }
+        Ok(())
+    }
+    pub fn apply(&self, host: &mut dyn CanHost) -> Result<(), String> {
+        let n = self.controller;
+        match &self.action {
+            Command::Ack(on) => host.acknowledge(n, *on)?,
+            Command::Send(f) => host.send(n, f.clone())?,
+            Command::Expect(f) => {
+                let got = host.take(n);
+                if got
+                    .as_ref()
+                    .is_none_or(|e| e.kind != Kind::Delivered || e.frame != *f)
+                {
+                    return Err(format!("expected CAN frame {f:?}, got {got:?}"));
+                }
+            }
+        }
+        Ok(())
+    }
+}

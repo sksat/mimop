@@ -56,6 +56,7 @@ impl InputSchedule {
                 Action::Usb(_) if !caps.usb => return Err(format!("{board} has no USB connector")),
                 Action::Usb(_) => false,
                 Action::Ethernet(_) => !caps.ethernet,
+                Action::Can(x) => x.validate().is_err(),
                 Action::Spi(x) => x.validate().is_err(),
                 Action::I2c(x) => x.validate().is_err(),
                 Action::Reset => !caps.reset,
@@ -233,6 +234,13 @@ pub fn apply<B: BoardInput + BoardSignals + ?Sized>(
         Action::Button { name, pressed } => board.set_button(name, *pressed)?,
         Action::Temperature(c) => board.set_temperature(*c)?,
         Action::Adc { channel, volts } => board.set_adc_voltage(*channel, *volts)?,
+        Action::Can(x) => x
+            .apply(
+                board
+                    .can()
+                    .ok_or_else(|| InputError::Unsupported("CAN".into()))?,
+            )
+            .map_err(InputError::InvalidArgument)?,
         Action::Spi(x) => board.spi_transfer(x.clone())?,
         Action::I2c(x) => board.i2c_transfer(x.clone())?,
         Action::Reset => board.reset()?,

@@ -69,3 +69,31 @@ fn observer_does_not_ack() {
     b.inject(a, 1000, data(1)).unwrap();
     assert_eq!(b.run_until(2000)[1].kind, Kind::Error(Fault::Stuff));
 }
+
+#[test]
+fn script_and_trace() {
+    use mimop::record::input::InputScript;
+    let s = InputScript::from_jsonl(r#"{"tick":5,"can":{"send":{"id":2,"dlc":0}}}"#).unwrap();
+    assert_eq!(
+        s.events,
+        InputScript::from_jsonl(&s.to_jsonl().unwrap())
+            .unwrap()
+            .events
+    );
+    let mut b = CanBus::default();
+    let a = b.attach(Timing::new(4), false);
+    b.inject(a, 0, data(2)).unwrap();
+    assert!(vcd(&b.run_until(1024)).contains("can_rx"));
+}
+proptest::proptest! {
+ #[test]
+ fn stepping_matches_batch(ids in proptest::collection::vec(0u32..2048,1..30)){
+ let mut b=CanBus::default();
+ for id in ids{let node=b.attach(Timing::new(8),false);b.inject(node,0,data(id)).unwrap();b.set_retry(node,true);}
+ b.attach(Timing::new(8),false);
+ let mut other=b.clone();let mut trace=vec![];
+ while let Some(e)=b.step_one(){trace.push(e)}
+ proptest::prop_assert_eq!(trace,other.run_until(100_000));
+ proptest::prop_assert_eq!(postcard::to_allocvec(&b),postcard::to_allocvec(&other));
+ }
+}

@@ -694,3 +694,46 @@ impl BxCan {
         self.cells[n].host_ack = on
     }
 }
+
+impl CanHost for BxCan {
+    fn connect(&mut self, n: usize) -> Result<(), &'static str> {
+        let c = self.cells.get_mut(n).ok_or("unknown CAN controller")?;
+        if c.external || c.wire.next_event().is_some() {
+            return Err("CAN controller already connected or busy");
+        }
+        c.external = true;
+        Ok(())
+    }
+    fn port(&mut self, n: usize) -> PortState {
+        let c = &self.cells[n];
+        let enabled = c.normal() && c.pins && !c.loopback();
+        PortState {
+            timing: c.timing(),
+            enabled,
+            silent: c.silent(),
+            passive: c.esr() & 2 != 0,
+            request: (enabled && c.ready() && self.now >= c.resume).then(|| c.offer(self.now)),
+        }
+    }
+    fn observe(&mut self, n: usize, id: Node, e: &Event) {
+        if !self.cells[n].loopback() {
+            self.event(n, self.now, id, e)
+        }
+    }
+    fn send(&mut self, n: usize, f: CanFrame) -> Result<(), &'static str> {
+        if n >= self.cells.len() {
+            return Err("unknown CAN controller");
+        }
+        self.inject(n, self.now, f)
+    }
+    fn acknowledge(&mut self, n: usize, on: bool) -> Result<(), &'static str> {
+        if n >= self.cells.len() {
+            return Err("unknown CAN controller");
+        }
+        self.ack(n, on);
+        Ok(())
+    }
+    fn take(&mut self, n: usize) -> Option<Event> {
+        self.cells.get_mut(n)?.log.pop_front()
+    }
+}
