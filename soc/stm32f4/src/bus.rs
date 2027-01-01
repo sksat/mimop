@@ -124,7 +124,7 @@ enum Target {
 }
 use mimop_stm32_common::bus::Register;
 impl Target {
-    fn register(&self, address: u32) -> Register {
+    fn register<C: F4Chip>(&self, address: u32) -> Register {
         use Register::*;
         use Target::*;
         let off = address & 0x3fc;
@@ -139,6 +139,7 @@ impl Target {
             Spi(..) if off == 12 => Native,
             I2c(..) if off == 16 => Native,
             Usart(..) if off == 4 => Native,
+            Usart(..) if C::USART_HALFWORD => ApbHalf,
             Spi(..) | I2c(..) | Iwdg(_) | Wwdg(_) => ApbHalf,
             Tim(..) if !matches!(off, 0x24 | 0x2c | 0x34..=0x40) => ApbHalf,
             Tim(..) | Usart(..) | Rtc | Pwr(_) | Syscfg(_) | Exti(_) | Adc(_) => Apb,
@@ -162,8 +163,12 @@ enum PollRegister {
 }
 
 #[inline]
-fn poll_register(target: Target, address: u32, width: AccessWidth) -> Option<PollRegister> {
-    if width != AccessWidth::Word && target.register(address) == Register::WordOnly {
+fn poll_register<C: F4Chip>(
+    target: Target,
+    address: u32,
+    width: AccessWidth,
+) -> Option<PollRegister> {
+    if width != AccessWidth::Word && target.register::<C>(address) == Register::WordOnly {
         return None;
     }
     match target {
@@ -545,7 +550,7 @@ impl<C: F4Chip> mimop_cortex_m::v7m::bus::PollBus for Stm32f4Bus<C> {
     fn is_poll_register(&self, address: u32, width: AccessWidth) -> bool {
         self.check(address, width)
             .ok()
-            .and_then(|target| poll_register(target, address, width))
+            .and_then(|target| poll_register::<C>(target, address, width))
             .is_some_and(|reg| match reg {
                 PollRegister::Spi(i) => self.ports.spi[i].poll_status().is_some(),
                 _ => true,
@@ -557,7 +562,7 @@ impl<C: F4Chip> mimop_cortex_m::v7m::bus::PollBus for Stm32f4Bus<C> {
         let target = self.check(address, width).ok()?;
         let (_, lanes) = access_lanes(address, width);
         let offset = address & 3;
-        let deadline = match poll_register(target, address, width)? {
+        let deadline = match poll_register::<C>(target, address, width)? {
             PollRegister::TimSr(i) => self.tim[i].flag_deadline().ok()?,
             PollRegister::TimCnt(i) => self.tim[i].counter_deadline().ok()?,
             PollRegister::TimCr1(i) => self.tim[i].next_event(),
@@ -2247,7 +2252,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             access_lanes(address, width)
         };
         let Some(lanes) = Register::lanes(address, mask, &mut self.attention, || {
-            target.register(address)
+            target.register::<C>(address)
         }) else {
             return Ok(0);
         };
@@ -2385,7 +2390,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.bump_boundary_generation();
         let Some((value, lanes)) =
             Register::write(address, value, lanes, &mut self.attention, || {
-                target.register(address)
+                target.register::<C>(address)
             })
         else {
             return Ok(());

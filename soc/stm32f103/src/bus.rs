@@ -94,13 +94,13 @@ impl Target {
         use Target::*;
         let off = address & 0x3fc;
         match self {
-            // RM0008 §§13.4, 18.4, 19.4, 20.6, 23.5, 25.5–27.6.
+            // RM0008 §§5.4, 13.4, 18.4, 19.4, 20.6, 23.5, 25.5–27.6.
             Crc => WordOnly,
             Serial(Instance::Spi(_), _) if off == 12 => Native,
             Serial(Instance::I2c(_), _) if off == 16 => Native,
             Usart(..) if off == 4 => Native,
-            Serial(..) | Usart(..) | Tim(..) | Rtc | Iwdg(_) | Wwdg(_) => ApbHalf,
-            Gpio(..) | Afio(_) | Pwr(_) | Exti(_) | Adc(..) => Apb,
+            Serial(..) | Usart(..) | Tim(..) | Pwr(_) | Rtc | Iwdg(_) | Wwdg(_) => ApbHalf,
+            Gpio(..) | Afio(_) | Exti(_) | Adc(..) => Apb,
             _ => Native,
         }
     }

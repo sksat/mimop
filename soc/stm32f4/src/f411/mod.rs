@@ -26,6 +26,7 @@ impl V7mChip for Stm32f411 {
 mod pin_functions;
 
 impl F4Chip for Stm32f411 {
+    const USART_HALFWORD: bool = true;
     const NAME: &'static str = "Stm32f411";
     const PIN_SIGNALS: &'static mimop_stm32_common::pin_functions::Signals = pin_functions::SIGNALS;
     const STATE_ID: &'static str = "mimop-stm32f411";

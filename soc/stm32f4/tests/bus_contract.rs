@@ -403,3 +403,17 @@ fn flash_key_width_is_independent_of_acr() {
         assert!(b.take_unsupported().unwrap().contains("word"));
     }
 }
+
+// RM0383 §19.6 allows halfwords, RM0390 §25.6 specifies words.
+#[test]
+fn upper_halfword_of_usart_brr() {
+    let mut f411 = Stm32f411Bus::new(None);
+    let mut f446 = mimop_stm32f4::f446::Stm32f446Bus::new(None);
+    let brr = m::USART2_BASE + 8;
+    f411.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
+    f446.write32(&(), m::RCC_BASE + 0x40, 1 << 17).unwrap();
+    f411.write16(&(), brr + 2, 0x1234).unwrap();
+    f446.write16(&(), brr + 2, 0x1234).unwrap();
+    assert_eq!(f411.read32(&(), brr).unwrap(), 0);
+    assert_eq!(f446.read32(&(), brr).unwrap(), 0x1234);
+}

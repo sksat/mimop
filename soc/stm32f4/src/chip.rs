@@ -13,6 +13,7 @@ pub trait F4Chip:
     const OTG_FS: mimop_stm32_common::ip::dwc2::Instance =
         mimop_stm32_common::ip::dwc2::Instance::F411Fs;
     const RTC_AF2: bool = false;
+    const USART_HALFWORD: bool = false;
     const ZERO_RESET_RELOAD: bool = false;
     const NAME: &'static str;
     /// Signals of each pin's alternate functions.
