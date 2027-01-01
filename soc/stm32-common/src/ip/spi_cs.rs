@@ -104,6 +104,9 @@ impl Wire {
     pub fn contains(&self, bus: u8) -> bool {
         self.ends.iter().any(|end| end.0 == bus)
     }
+    pub fn observes(&self, master: usize) -> bool {
+        self.connected && usize::from(self.ends[0].0) == master + 1
+    }
     pub fn connected_slave(&self) -> Option<usize> {
         self.connected.then(|| usize::from(self.slave_bus()) - 1)
     }

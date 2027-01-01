@@ -1,5 +1,7 @@
 //! Frame scheduler for RM0383 §20 and RM0008 §25.
 mod audio;
+mod edges;
+pub use edges::sample_external;
 mod transfer;
 use crate::ip::merge;
 pub use audio::I2sPins;
@@ -190,11 +192,15 @@ enum Shift {
     Idle,
     Spi(Frame),
     Audio(Box<audio::Audio>),
+    Master(Box<edges::Master>),
+    Slave(edges::Slave),
 }
 impl Shift {
     fn spi(&self) -> Option<&Frame> {
         if let Self::Spi(f) = self {
             Some(f)
+        } else if let Self::Master(m) = self {
+            Some(&m.frame)
         } else {
             None
         }
@@ -311,7 +317,8 @@ impl<I: Generation> Controller<I> {
             && self.cr1 & (CR1_MSTR | CR1_BIDIMODE | CR1_BIDIOE) == CR1_MSTR | CR1_BIDIMODE
         {
             0
-        } else if self.active.spi().is_some()
+        } else if matches!(self.active, Shift::Slave(_))
+            || self.active.spi().is_some()
             || (self.cr1 & (CR1_SPE | CR1_MSTR) == CR1_SPE | CR1_MSTR && !self.tx.is_empty())
         {
             SR_BSY
@@ -386,6 +393,9 @@ impl<I: Generation> Controller<I> {
     pub fn next_event(&self) -> Option<Tick> {
         if let Shift::Audio(a) = &self.active {
             return a.due;
+        }
+        if let Shift::Master(m) = &self.active {
+            return Some(m.due);
         }
         let active = self.active.spi().map(|frame| frame.end);
         if let Some(due) = self.external.as_ref().and_then(|e| e.due()) {
@@ -549,6 +559,10 @@ impl<I: Generation> Controller<I> {
     }
 
     pub fn sync_wired(&mut self, now: Tick, slave: &mut Self) {
+        if matches!(self.active, Shift::Master(_)) {
+            self.sync_edges(now, Some(slave));
+            return;
+        }
         let ti = self.cr2 & CR2_FRF != 0;
         let peer_ti = slave.cr2 & CR2_FRF != 0;
         let selected =
@@ -568,6 +582,9 @@ impl<I: Generation> Controller<I> {
         if let Shift::Audio(a) = &mut self.active {
             a.sync(self.i2scfgr, self.i2spr, now, &mut self.errors, None);
             return;
+        }
+        if matches!(self.active, Shift::Master(_)) {
+            self.sync_edges(now, None);
         }
         if self.external.is_some() {
             let mut external = self.external.take().unwrap();
@@ -670,6 +687,12 @@ impl<I: Generation> Controller<I> {
                     host.drain = true;
                 }
                 self.cr1 = update(self.cr1);
+                if matches!(self.active, Shift::Slave(_))
+                    && (self.cr1 & (CR1_SPE | CR1_MSTR) != CR1_SPE
+                        || self.cr1 & (CR1_SSM | CR1_SSI) == CR1_SSM | CR1_SSI)
+                {
+                    self.active = Shift::Idle;
+                }
                 if self.modf_sr_read {
                     self.errors &= !SR_MODF;
                     self.modf_sr_read = false;
@@ -729,6 +752,7 @@ impl<I: Generation> mimop::state::RestoreState for Controller<I> {
             (I2SPR, self.i2spr),
         ];
         if self.apb == 0
+            || !self.edges_valid()
             || self.i2s_selected() != matches!(self.active, Shift::Audio(_))
             || matches!(&self.active,Shift::Audio(a) if !a.valid(self.i2scfgr))
             || self.cr2 != I::normalize_cr2(self.cr2)

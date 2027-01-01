@@ -1,0 +1,252 @@
+//! A wired transfer uses the same CRC and FIFO completion as a frame exchange.
+use super::*;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Master {
+    pub(super) frame: Frame,
+    pub(super) due: Tick,
+    half: u64,
+    edge: u8,
+    received: u16,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Slave {
+    clock: bool,
+    bits: u8,
+    data: u16,
+    sent: u16,
+    drive: bool,
+    count: u8,
+}
+impl<I: Generation> Controller<I> {
+    /// Arm edge deadlines only for a transfer with a connected observer.
+    pub fn observe_frame(&mut self) {
+        if self.cr2 & CR2_FRF != 0 || !matches!(self.active, Shift::Spi(_)) {
+            return;
+        }
+        let Shift::Spi(frame) = std::mem::take(&mut self.active) else {
+            return;
+        };
+        let half = u64::from(self.apb) << ((self.cr1 & CR1_BR_MASK) >> CR1_BR_SHIFT);
+        let due = Tick(
+            frame
+                .end
+                .0
+                .saturating_sub((2 * u64::from(frame.bits) - 1) * half),
+        );
+        self.active = Shift::Master(Box::new(Master {
+            frame,
+            half,
+            due,
+            edge: 0,
+            received: 0,
+        }));
+    }
+    pub fn slave_pads(&mut self, nss: bool, clock: bool, data: bool) -> Option<bool> {
+        if self.i2s_selected()
+            || !self.clock_enabled
+            || self.cr1 & CR1_SPE == 0
+            || self.cr2 & CR2_FRF != 0
+        {
+            return None;
+        }
+        if self.cr1 & CR1_MSTR != 0 {
+            if !nss && self.cr1 & CR1_SSM == 0 && self.cr2 & CR2_SSOE == 0 {
+                self.errors |= SR_MODF;
+                self.cr1 &= !(CR1_MSTR | CR1_SPE);
+                self.active = Shift::Idle;
+            }
+            return None;
+        }
+        let released = if self.cr1 & CR1_SSM == 0 {
+            nss
+        } else {
+            self.cr1 & CR1_SSI != 0
+        };
+        if released {
+            // A partial word cannot update the receive register or CRC.
+            self.active = Shift::Idle;
+            return None;
+        }
+        let idle = self.cr1 & CR1_CPOL != 0;
+        let phase = self.cr1 & CR1_CPHA != 0;
+        let lsb = self.cr1 & CR1_LSBFIRST != 0;
+        if matches!(self.active, Shift::Idle) {
+            let bits = self.bits();
+            let drive = !self.receiving_only()
+                && (!self.tx.is_empty() || self.crc_phase.remaining().is_some());
+            let sent = self.outgoing(bits);
+            self.active = Shift::Slave(Slave {
+                clock: idle,
+                bits,
+                data: 0,
+                sent,
+                drive,
+                count: 0,
+            });
+        }
+        let Shift::Slave(s) = &mut self.active else {
+            return None;
+        };
+        let transition = s.clock != clock;
+        s.clock = clock;
+        let sample = (clock == idle) == phase;
+        let index = if sample && !transition {
+            s.count.saturating_sub(1)
+        } else {
+            s.count
+        };
+        let bit = if lsb {
+            index
+        } else {
+            s.bits.saturating_sub(index + 1)
+        };
+        let output = (s.drive && bit < 16).then(|| s.sent & (1 << bit) != 0);
+        if transition && sample && s.count < s.bits {
+            let shift = if lsb { s.count } else { s.bits - 1 - s.count };
+            s.data |= u16::from(data) << shift;
+            s.count += 1;
+        }
+        if clock == idle && s.count == s.bits {
+            let Shift::Slave(done) = std::mem::take(&mut self.active) else {
+                return None;
+            };
+            self.finish(done.sent, done.data, done.bits);
+        }
+        output
+    }
+    pub(super) fn sync_edges(&mut self, now: Tick, mut peer: Option<&mut Self>) {
+        while let Shift::Master(m) = &mut self.active {
+            if m.due > now {
+                return;
+            }
+            let idle = self.cr1 & CR1_CPOL != 0;
+            let phase = self.cr1 & CR1_CPHA != 0;
+            let nss = self.cr2 & CR2_SSOE == 0 || self.cr1 & CR1_SSM != 0;
+            let leading = m.edge.is_multiple_of(2);
+            let i = m.edge / 2;
+            let bit = if m.frame.lsb { i } else { m.frame.bits - 1 - i };
+            let data = m.frame.word & (1 << bit) != 0;
+            if m.edge == 0
+                && let Some(s) = peer.as_mut()
+            {
+                s.slave_pads(nss, idle, data);
+            }
+            let input = peer
+                .as_mut()
+                .and_then(|s| s.slave_pads(nss, idle ^ leading, data));
+            if leading != phase && input.unwrap_or(true) {
+                m.received |= 1 << bit;
+            }
+            m.edge += 1;
+            if u16::from(m.edge) < 2 * u16::from(m.frame.bits) {
+                m.due = Tick(m.due.0.saturating_add(m.half));
+                continue;
+            }
+            let Shift::Master(done) = std::mem::take(&mut self.active) else {
+                return;
+            };
+            let end = done.frame.end;
+            self.finish(done.frame.word, done.received, done.frame.bits);
+            if end.0 == u64::MAX {
+                return;
+            }
+            self.start(end);
+            if peer.is_some() {
+                self.observe_frame();
+            }
+        }
+    }
+    pub(super) fn edges_valid(&self) -> bool {
+        match &self.active {
+            Shift::Slave(s) => {
+                s.bits == self.bits()
+                    && s.count <= s.bits
+                    && (s.count < s.bits
+                        || self.cr1 & CR1_CPHA == 0 && s.clock != (self.cr1 & CR1_CPOL != 0))
+            }
+            Shift::Master(m) => {
+                m.half > 0
+                    && u16::from(m.edge) < 2 * u16::from(m.frame.bits)
+                    && m.due <= m.frame.end
+            }
+            _ => true,
+        }
+    }
+}
+
+/// Resolve only an externally changed NSS or clock pad. No instruction-time GPIO polling.
+pub fn sample_external<I: Generation, P: crate::ip::gpio::GpioPortInstance>(
+    spi: &mut [Controller<I>],
+    gpio: &mut [crate::ip::gpio::GpioPort<P>],
+    table: &crate::pin_functions::Signals,
+    changed: usize,
+    now: Tick,
+) -> Option<usize> {
+    use crate::ip::gpio::reg::{AFRH, AFRL, MODER};
+    let active = |key: u8, af: u8| {
+        let pin = usize::from(key % 16);
+        gpio.get(usize::from(key / 16)).is_some_and(|p| {
+            p.config(MODER) >> (2 * pin) & 3 == 2
+                && p.config(if pin < 8 { AFRL } else { AFRH }) >> (4 * (pin % 8)) & 15
+                    == u32::from(af)
+        })
+    };
+    let start = table.partition_point(|r| usize::from(r.0) < changed);
+    let signal = table[start..]
+        .iter()
+        .take_while(|r| usize::from(r.0) == changed)
+        .find(|r| active(r.0, r.1))?
+        .2
+        .iter()
+        .find(|n| n.starts_with("SPI") && (n.ends_with("_SCK") || n.ends_with("_NSS")))?;
+    let i = usize::from(signal.as_bytes()[3].checked_sub(b'1')?);
+    let ctl = spi.get_mut(i)?;
+    if !ctl.clock_enabled {
+        return None;
+    }
+    let mut pads = [None; 4];
+    for &(key, af, names) in table {
+        for name in names {
+            if !name.starts_with(&signal[..5]) {
+                continue;
+            }
+            let n = match &name[5..] {
+                "NSS" => 0,
+                "SCK" => 1,
+                "MOSI" => 2,
+                "MISO" => 3,
+                _ => continue,
+            };
+            if active(key, af) {
+                pads[n] = Some((usize::from(key / 16), usize::from(key % 16)));
+            }
+        }
+    }
+    let level = |(p, n): (usize, usize)| gpio[p].pad_levels() & (1 << n) != 0;
+    let high = pads[0].is_none_or(level);
+    let ck = pads[1].is_some_and(level);
+    let output = if ctl.i2s_selected() {
+        if ctl.i2scfgr & 512 != 0 {
+            return None;
+        }
+        let bit = ctl.i2s_input(ck, high, pads[2].is_some_and(level), now);
+        bit.and_then(|v| pads[2].map(|pad| (pad, Some(v))))
+    } else {
+        if ctl.cr1 & CR1_SPE == 0 {
+            return None;
+        }
+        let master = ctl.cr1 & CR1_MSTR != 0;
+        let data = pads[if ctl.cr1 & CR1_BIDIMODE != 0 { 3 } else { 2 }].is_some_and(level);
+        let bit = ctl.slave_pads(high, ck, data);
+        if master {
+            None
+        } else {
+            pads[3].map(|pad| (pad, bit))
+        }
+    };
+    if let Some(((p, n), v)) = output {
+        gpio[p].set_af_output(n, v);
+    }
+    Some(i)
+}
