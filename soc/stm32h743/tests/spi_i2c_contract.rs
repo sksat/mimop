@@ -859,3 +859,34 @@ fn i2s_clock_pads_before_and_after_start() {
     b.sync(Tick(164));
     assert_ne!(b.gpio(A).pad_levels() & 128, 0);
 }
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(8))]
+    // RM0433 §§50.9.7–9. Compare a mid-slot restart with batched execution.
+    #[test]
+    fn audio_replay(split in 24u64..68, end in 86u64..140, payload in proptest::prelude::any::<u32>()) {
+        use mimop_stm32h743::spi::bit::*;
+        let mut s = program(&[0xe7fe]);
+        let b = s.bus_mut();
+        b.audio_port(SpiId::Spi1).unwrap();
+        w(b, R+0x50,4<<12);
+        w(b,R+0xf0,1<<12);
+        w(b,SPI1_BASE+0x50,5|(2<<16));
+        w(b,SPI1_BASE,CR1_SPE);
+        w(b,SPI1_BASE+32,payload);
+        w(b,SPI1_BASE,CR1_SPE|CR1_CSTART);
+        s.run_until(Tick(split));
+        let mut slow=program(&[0xe7fe]);
+        slow.restore_state(&s.save_state().unwrap()).unwrap();
+        for t in [end,155] {
+            s.run_until(Tick(t));
+            while slow.current_tick()<s.current_tick(){
+                assert!(slow.step_one());
+            }
+            assert!(slow.save_state().unwrap()==s.save_state().unwrap());
+        }
+        let port=s.bus_mut().audio_port(SpiId::Spi1).unwrap();
+        assert_eq!(port.take().unwrap().value,payload as i16 as i32);
+        assert_eq!(port.take().unwrap().value,(payload as i32)>>16);
+    }
+}
