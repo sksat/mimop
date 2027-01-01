@@ -43,7 +43,7 @@ impl Ecb {
     }
 }
 
-// FIPS 197. Only the forward round and AES-128 key schedule are needed.
+// FIPS 197, AES-128.
 const fn double(x: u8) -> u8 {
     (x << 1) ^ if x & 128 != 0 { 0x1b } else { 0 }
 }
@@ -94,13 +94,62 @@ pub(super) fn encrypt(mut key: [u8; 16], mut state: [u8; 16]) -> [u8; 16] {
                 }
             }
         }
-        key[0] ^= rc;
-        rc = double(rc);
-        for i in 0..4 {
-            key[i] ^= S[key[12 + (i + 1) % 4] as usize]
+        expand(&mut key, &mut rc)
+    }
+    state
+}
+
+fn expand(key: &mut [u8; 16], rc: &mut u8) {
+    key[0] ^= *rc;
+    *rc = double(*rc);
+    for i in 0..4 {
+        key[i] ^= S[key[12 + (i + 1) % 4] as usize]
+    }
+    for i in 4..16 {
+        key[i] ^= key[i - 4]
+    }
+}
+
+pub(super) fn decrypt(key: [u8; 16], mut state: [u8; 16]) -> [u8; 16] {
+    const INV: [u8; 256] = {
+        let mut inv = [0; 256];
+        let mut i = 0;
+        while i < 256 {
+            inv[S[i] as usize] = i as u8;
+            i += 1;
         }
-        for i in 4..16 {
-            key[i] ^= key[i - 4]
+        inv
+    };
+    let mut keys = [key; 11];
+    let mut rc = 1;
+    for i in 1..11 {
+        keys[i] = keys[i - 1];
+        expand(&mut keys[i], &mut rc);
+    }
+    for round in (0..=10).rev() {
+        for (x, k) in state.iter_mut().zip(keys[round]) {
+            *x ^= k;
+        }
+        if round == 0 {
+            break;
+        }
+        if round != 10 {
+            for col in state.as_chunks_mut::<4>().0 {
+                let mut x = *col;
+                for i in 0..2 {
+                    let v = double(double(x[i] ^ x[i + 2]));
+                    x[i] ^= v;
+                    x[i + 2] ^= v;
+                }
+                let all = x[0] ^ x[1] ^ x[2] ^ x[3];
+                for i in 0..4 {
+                    col[i] = x[i] ^ all ^ double(x[i] ^ x[(i + 1) % 4]);
+                }
+            }
+        }
+        let old = state;
+        for i in 0..16 {
+            state[i] = INV[old[(i + 16 - 4 * (i % 4)) % 16] as usize];
         }
     }
     state

@@ -2520,3 +2520,65 @@ fn qspi_opcode_on_pads() {
         assert_ne!(b.outputs().1 & 64, 0);
     }
 }
+
+// PS §6.6, nrf-pac 0.4.0 nrf52840.svd CRYPTOCELL.ENABLE, CC_MISC.DMA_CLK,
+// CC_CTL.CRYPTO_CTL, CC_DIN.SRC_MEM_ADDR, CC_DOUT.DST_MEM_ADDR.
+const CC: u32 = 0x5002b000;
+fn cc_engine(mode: u32, clock: u32) -> Bus {
+    let mut b = Bus::default();
+    b.write32(&(), 0x5002a500, 1).unwrap();
+    writes(
+        &mut b,
+        CC,
+        &[
+            (clock, 1),
+            (0x820, 1),
+            (0x900, mode),
+            (0xc28, 0x20000000),
+            (0xd28, 0x20000100),
+        ],
+    );
+    b
+}
+// nrf52840.svd CC_MISC.AES_CLK, CC_AES.AES_CONTROL, AES_KEY_0, AES_CTR,
+// AES_CMAC_INIT, AES_CMAC_SIZE0_KICK, AES_IV_0, CC_DIN/CC_DOUT MEM_SIZE.
+// NIST SP 800-38A F.1.2, F.5.1 and RFC 4493 examples 1 and 2.
+#[test]
+fn cc310_modes() {
+    let mut b = cc_engine(1, 0x810);
+    for (base, v) in [
+        (0x400, 0x2b7e151628aed2a6abf7158809cf4f3cu128),
+        (0x460, 0xf0f1f2f3f4f5f6f7f8f9fafbfcfdfeff),
+    ] {
+        for i in 0..4 {
+            b.write32(&(), CC + base + 4 * i, (v >> (32 * i)) as u32)
+                .unwrap();
+        }
+    }
+    let plain = 0x6bc1bee22e409f96e93d7e117393172au128;
+    for (control, input, result) in [
+        (1, 0x3ad77bb40d7a3660a89ecaf32466ef97u128, plain),
+        (8, plain, 0x874d6191b620e3261bef6864990db6ce),
+    ] {
+        b.ram[..16].copy_from_slice(&input.to_be_bytes());
+        writes(&mut b, CC, &[(0x4c0, control), (0xd2c, 16), (0xc2c, 16)]);
+        assert_eq!(b.ram[256..272], result.to_be_bytes());
+    }
+    for (n, tag) in [
+        (0, 0xbb1d6929e95937287fa37d129b756746u128),
+        (16, 0x070a16b46b4d4144f79bdd9dd04a287c),
+    ] {
+        writes(&mut b, CC, &[(0x4c0, 28), (0x47c, 1)]);
+        if n == 0 {
+            b.write32(&(), CC + 0x524, 1).unwrap()
+        } else {
+            b.write32(&(), CC + 0xc2c, n).unwrap()
+        }
+        for i in 0..4 {
+            assert_eq!(
+                b.read32(&(), CC + 0x440 + i * 4).unwrap(),
+                (tag >> (i * 32)) as u32
+            );
+        }
+    }
+}

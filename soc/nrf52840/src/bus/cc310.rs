@@ -26,7 +26,11 @@ impl Host {
             _ if self.enabled == 0 => None,
             (0x1c2c, Some(n)) => {
                 self.dma.transfer(n, ram, power)?;
-                self.pending |= 3 << 6;
+                self.pending |= if matches!(self.dma.engine, 7) || self.dma.mac() {
+                    64
+                } else {
+                    192
+                };
                 Some(0)
             }
             (0x1400..=0x19ff | 0x1c00..=0x1dff, _) => self.dma.register(o - 0x1000, w),
@@ -148,13 +152,17 @@ struct Dma {
     key: u128,
     written: u8,
     iv: u128,
+    ctr: u128,
+    hold: u32,
+    remaining: u32,
+    subkey: Option<u128>,
 }
 impl Dma {
     fn register(&mut self, o: u32, w: Option<u32>) -> Option<u32> {
         match o {
             0x810 => register(&mut self.aes_clk, w, 1),
             0x820 => register(&mut self.dma_clk, w, 1),
-            0x900 => register(&mut self.engine, w, 1),
+            0x900 if w.is_none_or(|v| matches!(v, 0 | 1 | 9)) => register(&mut self.engine, w, 9),
             0x910 | 0xc20 | 0xd20 if w.is_none() => Some(0),
             0xc28 => {
                 self.src = w?;
@@ -170,7 +178,39 @@ impl Dma {
             }
             _ if self.aes_clk == 0 => None,
             0x470 if w.is_none() => Some(0),
-            0x4c0 if matches!(w, None | Some(0 | 4)) => register(&mut self.mode, w, 4),
+            0x4c0 if w.is_none_or(|v| matches!(v, 0 | 1 | 4 | 5 | 8 | 9 | 12 | 28)) => {
+                register(&mut self.mode, w, 28)
+            }
+            0x4bc => register(&mut self.remaining, w, !0),
+            0x4d8 => register(&mut self.hold, w, 1),
+            0x4f4 if w == Some(1) => {
+                self.key = 0;
+                self.written = 0;
+                self.iv = 0;
+                self.ctr = 0;
+                self.mode = 0;
+                self.remaining = 0;
+                self.hold = 0;
+                self.subkey = None;
+                Some(0)
+            }
+            0x47c if w == Some(1) && self.written == 15 => {
+                self.subkey = Some(Self::double(self.encrypt(0)));
+                self.iv = 0;
+                Some(0)
+            }
+            0x524 if w == Some(1) && self.mode == 28 => {
+                self.authenticate(&[])?;
+                Some(0)
+            }
+            0x460..=0x46c => {
+                let shift = (o & 15) * 8;
+                if let Some(v) = w {
+                    self.ctr =
+                        (self.ctr & !(u128::from(!0u32) << shift)) | (u128::from(v) << shift);
+                }
+                Some((self.ctr >> shift) as u32)
+            }
             0x400..=0x40c | 0x440..=0x44c => {
                 let i = (o & 15) / 4;
                 let word = if o < 0x440 {
@@ -189,33 +229,98 @@ impl Dma {
             _ => None,
         }
     }
+
+    fn encrypt(&self, v: u128) -> u128 {
+        u128::from_be_bytes(ecb::encrypt(self.key.to_be_bytes(), v.to_be_bytes()))
+    }
+    fn double(x: u128) -> u128 {
+        x << 1 ^ if x >> 127 != 0 { 0x87 } else { 0 }
+    }
+    fn mac(&self) -> bool {
+        self.engine == 1 && matches!(self.mode, 12 | 28)
+    }
+    fn authenticate(&mut self, data: &[u8]) -> Option<()> {
+        let mut rest = data;
+        while rest.len() > 16 {
+            self.iv = self.encrypt(self.iv ^ u128::from_be_bytes(rest[..16].try_into().ok()?));
+            rest = &rest[16..];
+        }
+        let mut last = [0; 16];
+        last[..rest.len()].copy_from_slice(rest);
+        let k = if self.mode == 28 && self.remaining == 0 {
+            let k = self.subkey?;
+            if rest.len() == 16 {
+                k
+            } else {
+                last[rest.len()] = 128;
+                Self::double(k)
+            }
+        } else {
+            if rest.len() != 16 {
+                return None;
+            }
+            0
+        };
+        self.iv = self.encrypt(self.iv ^ k ^ u128::from_be_bytes(last));
+        Some(())
+    }
     fn transfer(&mut self, n: u32, ram: &mut [u8], power: &Power) -> Option<()> {
-        if self.dma_clk != 1 || n == 0 || n != self.size {
+        if self.dma_clk != 1 || n == 0 {
             return None;
         }
         let a = Bus::sram_offset(self.src, n)?;
-        let b = Bus::sram_offset(self.dst, n)?;
         let len = n as usize;
-        if !power.accessible(a, len) || !power.accessible(b, len) || (a != b && a.abs_diff(b) < len)
-        {
+        if !power.accessible(a, len) {
             return None;
         }
+        let b = if self.mac() {
+            a
+        } else {
+            let b = Bus::sram_offset(self.dst, n)?;
+            if n != self.size || !power.accessible(b, len) || (a != b && a.abs_diff(b) < len) {
+                return None;
+            }
+            b
+        };
         match self.engine {
             0 => ram.copy_within(a..a + len, b),
-            1 if self.aes_clk == 1
-                && self.written == 15
-                && n.is_multiple_of(16)
-                && matches!(self.mode, 0 | 4) =>
-            {
-                for i in (0..len).step_by(16) {
-                    let input = u128::from_be_bytes(ram[a + i..a + i + 16].try_into().ok()?);
-                    let chain = if self.mode == 4 { self.iv } else { 0 };
-                    let output =
-                        ecb::encrypt(self.key.to_be_bytes(), (input ^ chain).to_be_bytes());
-                    if self.mode == 4 {
-                        self.iv = u128::from_be_bytes(output);
+            1 | 9 if self.aes_clk == 1 && self.written == 15 => {
+                if self.remaining != 0 {
+                    self.remaining = self.remaining.checked_sub(n)?;
+                }
+                if matches!(self.mode, 12 | 28) {
+                    self.authenticate(&ram[a..a + len])?;
+                    if self.engine == 9 {
+                        ram.copy_within(a..a + len, b);
                     }
-                    ram[b + i..b + i + 16].copy_from_slice(&output);
+                } else if self.engine == 1 {
+                    if self.mode < 8 && !n.is_multiple_of(16) {
+                        return None;
+                    }
+                    for i in (0..len).step_by(16) {
+                        let m = (len - i).min(16);
+                        let mut block = [0; 16];
+                        block[..m].copy_from_slice(&ram[a + i..a + i + m]);
+                        let input = u128::from_be_bytes(block);
+                        let chain = if self.mode & 4 != 0 { self.iv } else { 0 };
+                        let output = if self.mode & 8 != 0 {
+                            let stream = self.encrypt(self.ctr);
+                            if self.hold == 0 {
+                                self.ctr = self.ctr.wrapping_add(1);
+                            }
+                            input ^ stream
+                        } else if self.mode & 1 != 0 {
+                            u128::from_be_bytes(ecb::decrypt(self.key.to_be_bytes(), block)) ^ chain
+                        } else {
+                            self.encrypt(input ^ chain)
+                        };
+                        if self.mode & 4 != 0 {
+                            self.iv = if self.mode & 1 == 0 { output } else { input };
+                        }
+                        ram[b + i..b + i + m].copy_from_slice(&output.to_be_bytes()[..m]);
+                    }
+                } else {
+                    return None;
                 }
             }
             _ => return None,
