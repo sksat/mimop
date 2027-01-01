@@ -323,7 +323,10 @@ impl<V: PioVersion> PioCore<V> {
         Self {
             instr_mem: [0; 32],
             sm: Default::default(),
-            sm_config: Default::default(),
+            sm_config: std::array::from_fn(|_| SmConfig {
+                set_count: if V::Port::V1 { 5 } else { 1 },
+                ..Default::default()
+            }),
             fifo: Default::default(),
             clkdiv: Default::default(),
             sm_next_due: [u64::MAX; 4],

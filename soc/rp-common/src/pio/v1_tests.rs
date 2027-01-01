@@ -417,3 +417,35 @@ fn fifo_status_lanes() {
         }
     }
 }
+
+// §11.7 tables 1038–1056. Reset values apply independently to every SM.
+#[test]
+fn v1_reset_registers() {
+    let p = Block::new();
+    for (off, v) in [
+        (0, 0),
+        (4, 0x0f000f00),
+        (8, 0),
+        (12, 0),
+        (0x30, 0),
+        (0x38, 0),
+        (0x3c, 0),
+        (0x40, 0),
+        (0x44, 0x10200404),
+        (0x168, 0),
+        (0x16c, 0xf0),
+    ] {
+        assert_eq!(p.read_reg(off), v);
+    }
+    for i in 0..4 {
+        for (off, v) in [
+            (0xc8, 0x10000),
+            (0xcc, 0x1f000),
+            (0xd0, 0xc0000),
+            (0xd4, 0),
+            (0xdc, 0x14000000),
+        ] {
+            assert_eq!(p.read_reg(off + 24 * i), v);
+        }
+    }
+}
