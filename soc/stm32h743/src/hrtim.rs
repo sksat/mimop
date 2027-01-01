@@ -11,6 +11,7 @@ struct Unit {
     phase: u64,
     repetition: u32,
     running: bool,
+    dead_until: u64,
 }
 impl Default for Unit {
     fn default() -> Self {
@@ -21,6 +22,7 @@ impl Default for Unit {
             phase: 0,
             repetition: 0,
             running: false,
+            dead_until: 0,
         }
     }
 }
@@ -80,7 +82,16 @@ impl Unit {
         }
         events
     }
-    fn output(&mut self, ch: usize, active: bool) -> u32 {
+    fn output(&mut self, ch: usize, active: bool, at: u64, clock: u64) -> u32 {
+        if (self.regs[1] & (1 << (20 + ch)) != 0) == active {
+            return 0;
+        }
+        if ch == 0 && self.regs[25] & 256 != 0 {
+            let dt = self.regs[14];
+            let period = clock << ((dt >> 10 & 7).saturating_sub(3));
+            let count = dt >> (if active { 0 } else { 16 }) & 511;
+            self.dead_until = at.saturating_add(period * u64::from(count));
+        }
         let bit = 1 << (20 + ch);
         if active {
             self.regs[1] |= bit;
@@ -99,6 +110,7 @@ impl Unit {
 pub(crate) struct Hrtim {
     units: [Unit; 6],
     adc: [u32; 4],
+    outputs: u32,
     pub(crate) requests: u8,
     pub(crate) pulses: u8,
     clock: u64,
@@ -120,7 +132,32 @@ impl Hrtim {
             .filter_map(|u| u.deadline(self.clock))
             .min()
             .and_then(|n| self.anchor.checked_add(n))
+            .into_iter()
+            .chain(
+                self.units
+                    .iter()
+                    .map(|u| u.dead_until)
+                    .filter(|&at| at > self.anchor && self.clock != 0),
+            )
+            .min()
             .map(Tick)
+    }
+    pub(crate) fn pad(&self, line: usize) -> bool {
+        let u = &self.units[1 + line / 2];
+        let ch = line % 2;
+        let control = u.regs[25];
+        if self.outputs & (1 << line) == 0 {
+            return control & (8 << (16 * ch)) != 0;
+        }
+        let active = if control & 256 == 0 {
+            u.regs[1] & (1 << (20 + ch)) != 0
+        } else if u.dead_until > self.anchor {
+            let rising = u.regs[1] & (1 << 20) != 0;
+            u.regs[14] & (1 << if rising { 9 } else { 25 }) != 0
+        } else {
+            (u.regs[1] & (1 << 20) != 0) ^ (ch == 1)
+        };
+        active ^ (control & (2 << (16 * ch)) != 0)
     }
     pub(crate) fn irq(&self, i: usize) -> bool {
         let r = &self.units[i].regs;
@@ -146,7 +183,7 @@ impl Hrtim {
                     let set = u.regs[15 + ch * 2] & signals != 0;
                     let reset = u.regs[16 + ch * 2] & signals != 0;
                     if set || reset {
-                        e |= u.output(ch, !reset);
+                        e |= u.output(ch, !reset, self.anchor, self.clock);
                     }
                 }
                 u.regs[1] |= e;
@@ -194,7 +231,15 @@ impl Hrtim {
         if (0x3bc..=0x3c8).contains(&off) {
             return self.adc[((off - 0x3bc) / 4) as usize];
         }
+        if off == 0x394 {
+            return self.outputs;
+        }
         let i = (off / 128) as usize;
+        if i > 0 && i < 6 && off % 128 == 4 {
+            return self.units[i].regs[1]
+                | (u32::from(self.pad(2 * i - 2)) << 18)
+                | (u32::from(self.pad(2 * i - 1)) << 19);
+        }
         let word = (off % 128 / 4) as usize;
         self.units
             .get(i)
@@ -210,6 +255,14 @@ impl Hrtim {
                 return Err("HRTIM external ADC event");
             }
             self.adc[((off - 0x3bc) / 4) as usize] = v;
+            return Ok(());
+        }
+        if off == 0x394 || off == 0x398 {
+            if off == 0x394 {
+                self.outputs |= v & 1023;
+            } else {
+                self.outputs &= !v;
+            }
             return Ok(());
         }
         if off == 0x384 {
@@ -277,13 +330,42 @@ impl Hrtim {
             }
             6 => u.regs[w] = v & 255,
             12 | 13 if i != 0 => {}
+            14 if i != 0 => {
+                let old = u.regs[14];
+                let mut lock = old & 0xc000c000;
+                if lock != 0 {
+                    lock |= 0x1c00;
+                }
+                for shift in [0, 16] {
+                    if old & (0x8000 << shift) != 0 {
+                        lock |= 0x1ff << shift;
+                    }
+                    if old & (0x4000 << shift) != 0 {
+                        lock |= 0x200 << shift;
+                    }
+                }
+                let dt = old & lock | v & !lock & 0xc3ff_dfff;
+                if dt != 0 && dt >> 10 & 7 < 3 {
+                    return Err("HRTIM reserved dead time prescaler");
+                }
+                u.regs[14] = dt;
+            }
+            25 if i != 0 => {
+                if v & !0x000a010a != 0 {
+                    return Err("HRTIM output control");
+                }
+                if (u.regs[25] ^ v) & 256 != 0 && enabled & (1 << i) != 0 {
+                    return Err("HRTIM live dead time enable");
+                }
+                u.regs[25] = v;
+            }
             15..=18 if i != 0 => {
                 if v & !0xffd != 0 {
                     return Err("HRTIM output event source");
                 }
                 u.regs[w] = v & !1;
                 if v & 1 != 0 {
-                    let flag = u.output((w - 15) / 2, w % 2 != 0);
+                    let flag = u.output((w - 15) / 2, w % 2 != 0, self.anchor, self.clock);
                     u.regs[1] |= flag;
                 }
             }

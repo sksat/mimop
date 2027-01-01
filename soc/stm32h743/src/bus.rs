@@ -1245,7 +1245,9 @@ impl Stm32h743Bus {
                 let clock = self.hrtim_clock();
                 let h = self.hrtim.get_or_insert_with(Default::default);
                 h.configure(self.now, clock);
-                h.write(offset, shifted)
+                let result = h.write(offset, shifted);
+                self.drive_hrtim();
+                result
             }
             Target::Rng if self.rcc.rng_enabled() => self.rng.write(offset, shifted, lanes),
             Target::Dac if self.rcc.link_enabled(crate::dac::GATE) => {

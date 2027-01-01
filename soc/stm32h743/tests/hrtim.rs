@@ -97,3 +97,33 @@ fn master_compare_requests_dma_twice() {
     assert_eq!(s.cpu_read32(mem), Ok(5));
     assert_eq!(s.cpu_read32(mem + 4), Ok(5));
 }
+
+// RM0433 §§37.5.26, 37.5.37, 37.5.44. PC6/7 AF1 carry CHA1/2.
+#[test]
+fn complementary_pads_wait_for_positive_deadtime() {
+    let mut b = bus();
+    const C: u32 = 0x5802_0800;
+    for (a, v) in [
+        (R + 0xe0, 4),
+        (C, 0xa000),
+        (C + 32, 0x11000000),
+        (R + 0xf0, 1 << 29),
+        (A, 13),
+        (A + 20, 16),
+        (A + 28, 4),
+        (A + 36, 10),
+        (A + 0x38, 0x30c02),
+        (A + 0x64, 256),
+        (A + 0x3c, 8),
+        (A + 0x40, 16),
+        (H + 0x394, 3),
+        (H, 0x20005),
+    ] {
+        w(&mut b, a, v);
+    }
+    for (t, level) in [(4, 0), (5, 0), (6, 1), (10, 0), (12, 0), (13, 2)] {
+        b.sync(Tick(t));
+        assert_eq!(r(&mut b, C + 16) >> 6 & 3, level, "tick {t}");
+    }
+    assert_eq!(b.take_unsupported(), None);
+}

@@ -9,6 +9,7 @@ pub(super) struct Routes {
     ck: Vec<(usize, usize, usize)>,
     rts: Vec<(usize, usize, usize)>,
     pins: Vec<(usize, usize, usize, usize)>,
+    hr: Vec<(usize, usize, usize)>,
     pub(super) channels: [[bool; 4]; 14],
 }
 
@@ -81,6 +82,20 @@ impl Stm32h743Bus {
             if self.alternate(port, pin, af) {
                 self.routes.pins.push((port as usize, pin, id as usize, ch));
                 self.routes.channels[id as usize][ch % 4] = true;
+            }
+        }
+        for (port, pin, _) in self.routes.hr.drain(..) {
+            self.gpio[port].set_af_output(pin, None);
+            self.dirty_ports |= 1 << port;
+        }
+        for line in 0..8 {
+            let (port, pin, af) = if line < 3 {
+                (PortId::C, 6 + line, 1)
+            } else {
+                (PortId::A, 5 + line, 2)
+            };
+            if self.alternate(port, pin, af) {
+                self.routes.hr.push((port as usize, pin, line));
             }
         }
         self.routes.cts.clear();
@@ -248,7 +263,16 @@ impl Stm32h743Bus {
         }
     }
 
+    pub(super) fn drive_hrtim(&mut self) {
+        for &(port, pin, line) in &self.routes.hr {
+            self.gpio[port].set_af_output(pin, self.hrtim.as_ref().map(|h| h.pad(line)));
+            self.dirty_ports |= 1 << port;
+        }
+    }
     fn drive_timers(&mut self) {
+        if !self.routes.hr.is_empty() {
+            self.drive_hrtim();
+        }
         for &(port, pin, i, ch) in &self.routes.pins {
             self.gpio[port].set_af_output(pin, self.tim[i].output(ch));
             self.dirty_ports |= 1 << port;
