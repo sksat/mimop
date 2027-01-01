@@ -144,11 +144,13 @@ mod tests {
                     unsafe { libc::pthread_kill(thread as libc::pthread_t, libc::SIGUSR1) };
                 }
             });
-            let result = (0..500).try_for_each(|_| pty.connected().map(drop));
+            while !seen.load(Relaxed) {
+                std::thread::yield_now();
+            }
+            let result = (0..10_000).try_for_each(|_| pty.connected().map(drop));
             drop(done);
             result.unwrap();
         });
-        assert!(seen.load(Relaxed));
     }
 
     #[test]
