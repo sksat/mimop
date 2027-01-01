@@ -92,7 +92,7 @@ impl Bus {
         let pulses = std::mem::take(&mut self.signal(i).pulses);
         events::emit(&mut self.events, base + 0x100, pulses);
         self.irq_dirty |= 1 << i;
-        if i == 23 || i == 29 {
+        if matches!(i, 23 | 29 | 30) {
             self.resolve();
         }
         if (7..=10).contains(&i) {
@@ -221,7 +221,7 @@ impl Bus {
         if self.pdm.signal.due == Some(now) {
             if self
                 .pdm
-                .advance(now, &mut self.power.dma(&mut self.ram))
+                .advance(now, self.pads, &mut self.power.dma(&mut self.ram))
                 .is_none()
             {
                 self.failure = Some("PDM invalid sample buffer".into());

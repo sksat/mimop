@@ -4,6 +4,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
 impl Bus {
+    /// FIR taps in newest-first order. A one bit is +1 and a zero bit is −1.
+    pub fn set_pdm_filter(&mut self, taps: &[f64]) -> Result<(), &'static str> {
+        if self.pdm.left != 0 || taps.iter().any(|x| !x.is_finite()) {
+            return Err("invalid PDM filter or acquisition running");
+        }
+        self.pdm.taps = taps.to_vec();
+        Ok(())
+    }
+
     /// Queue a microphone frame in PCM units at the reset gain. Missing frames are silent.
     pub fn push_pdm_frame(&mut self, falling: i16, rising: i16) {
         self.pdm.samples.push_back([falling, rising])
@@ -25,6 +34,10 @@ pub(super) struct Pdm {
     next: u32,
     left: u32,
     stopping: bool,
+    pub taps: Vec<f64>,
+    history: [VecDeque<i8>; 2],
+    delayed: VecDeque<(u64, [i16; 2])>,
+    phase: u32,
 }
 impl Default for Pdm {
     fn default() -> Self {
@@ -42,6 +55,10 @@ impl Default for Pdm {
             next: 0,
             left: 0,
             stopping: false,
+            taps: vec![],
+            history: Default::default(),
+            delayed: Default::default(),
+            phase: 0,
         }
     }
 }
@@ -84,6 +101,20 @@ impl Pdm {
         self.signal.raise(1);
         Some(())
     }
+    pub fn clock_pin(&self) -> (u64, u64) {
+        if self.left == 0 || self.pins[0] >= 48 {
+            return (0, 0);
+        }
+        let m = 1u64 << self.pins[0];
+        (m, if self.phase & 1 != 0 { m } else { 0 })
+    }
+    fn interval(&self) -> Option<u64> {
+        if self.pins[0] < 48 || !self.taps.is_empty() {
+            divisor(self.clock)
+        } else {
+            self.period()
+        }
+    }
     fn period(&self) -> Option<u64> {
         Some(2 * divisor(self.clock)? * if self.ratio == 0 { 64 } else { 80 })
     }
@@ -92,8 +123,14 @@ impl Pdm {
         match (o, w) {
             (0 | 4, None | Some(0)) => {}
             (0, Some(1)) if self.enabled == 1 && !running => {
+                self.phase = 0;
+                self.delayed.clear();
+                self.history = Default::default();
+                if !self.taps.is_empty() && self.pins[1] >= 48 {
+                    return None;
+                }
                 self.latch()?;
-                self.signal.due = Some(now + self.period()?)
+                self.signal.due = Some(now + self.interval()?)
             }
             (4, Some(1)) if running => self.stopping = true,
             (0x560, _) => return register(&mut self.ptr, w, !0),
@@ -114,8 +151,42 @@ impl Pdm {
         }
         Some(0)
     }
-    pub fn advance(&mut self, now: u64, ram: &mut Dma<'_>) -> Option<()> {
-        let frame = self.samples.pop_front().unwrap_or_default();
+    pub fn advance(&mut self, now: u64, pads: u64, ram: &mut Dma<'_>) -> Option<()> {
+        if self.pins[0] < 48 || !self.taps.is_empty() {
+            self.phase += 1;
+            if !self.taps.is_empty() {
+                let bits = &mut self.history[(self.phase & 1) as usize];
+                bits.push_front(if pads & (1 << self.pins[1]) != 0 {
+                    1
+                } else {
+                    -1
+                });
+                bits.truncate(self.taps.len());
+            }
+            if self.phase < 128 + 32 * self.ratio {
+                self.signal.due = Some(now + self.interval()?);
+                return Some(());
+            }
+            self.phase = 0;
+        }
+        let frame = if self.taps.is_empty() {
+            self.samples.pop_front().unwrap_or_default()
+        } else {
+            let frame = std::array::from_fn(|i| {
+                let raw = self.history[i]
+                    .iter()
+                    .zip(&self.taps)
+                    .map(|(b, t)| f64::from(*b) * t)
+                    .sum::<f64>();
+                (raw * 32768.0 * 10f64.powf(3.2 / 20.0)).round() as i16
+            });
+            self.delayed.push_back((now + 320000, frame));
+            if self.delayed.front()?.0 <= now {
+                self.delayed.pop_front()?.1
+            } else {
+                [0; 2]
+            }
+        };
         for channel in 0..(2 - (self.mode & 1) as usize).min(self.left as usize) {
             let sample = frame[channel ^ (self.mode >> 1) as usize];
             let scale = 10f64.powf((self.gain[channel] as f64 - 40.) / 40.);
@@ -135,7 +206,7 @@ impl Pdm {
                 self.signal.raise(4);
                 self.latch()?
             }
-            self.signal.due = Some(now + self.period()?);
+            self.signal.due = Some(now + self.interval()?);
         }
         Some(())
     }

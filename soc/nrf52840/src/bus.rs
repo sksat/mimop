@@ -339,6 +339,7 @@ impl Bus {
         }
         fresh.now = self.now;
         fresh.nfct.field = self.nfct.field;
+        fresh.pdm.taps = std::mem::take(&mut self.pdm.taps);
         fresh.pdm.samples = std::mem::take(&mut self.pdm.samples);
         fresh.keep_nor(self);
         fresh.inherit_usb(self);

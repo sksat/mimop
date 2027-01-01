@@ -96,6 +96,9 @@ impl Bus {
     pub fn outputs(&self) -> (u64, u64) {
         let [a, b] = &self.ports;
         let (mut mask, mut high) = self.gpiote.outputs();
+        let (m, h) = self.pdm.clock_pin();
+        mask |= m;
+        high = (high & !m) | h;
         let (m, h) = self.qdec.output();
         mask |= m;
         high = (high & !m) | h;

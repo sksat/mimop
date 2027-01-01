@@ -2715,3 +2715,31 @@ fn cc310_chacha_poly1305() {
         0x52528decde26135277440fc868f29e54u128.to_be_bytes()
     );
 }
+
+// PS §§6.15.2–4, 6.15.8.1. A caller-supplied unit tap isolates both clock edges.
+#[test]
+fn pdm_edges_and_delay() {
+    let mut b = Bus::default();
+    b.set_pdm_filter(&[1.0]).unwrap();
+    writes(
+        &mut b,
+        0x4001d000,
+        &[
+            (0x540, 5),
+            (0x544, 6),
+            (0x500, 1),
+            (0x504, 0x0a000000),
+            (0x520, 1),
+            (0x560, 0x20000000),
+            (0x564, 2),
+            (0, 1),
+        ],
+    );
+    assert_eq!(b.next_event(), Some(Tick(25)));
+    next(&mut b);
+    assert_ne!(b.outputs().1 & 32, 0);
+    b.set_now(Tick(320000));
+    assert_eq!(b.read32(&(), 0x20000000).unwrap(), 0);
+    b.set_now(Tick(324000));
+    assert_eq!(b.read32(&(), 0x20000000).unwrap(), 0x80008000);
+}
