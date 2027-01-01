@@ -933,8 +933,8 @@ fn bank_swap_preserves_physical_protection() {
     assert_eq!(r(b, OPT) >> 31, 1);
     assert_eq!(r(b, A), 42);
     assert!(b.read32(&(), B).is_err());
-    assert_ne!(r(b, SR) & (1 << 23), 0);
-    unlock(b, F);
-    w(b, CR, 0x2b4);
-    assert_ne!(r(b, SR) & WRP, 0);
+    assert_ne!(r(b, SR + 256) & (1 << 23), 0);
+    unlock(b, F + 256);
+    w(b, CR + 256, 0x2b4);
+    assert_ne!(r(b, SR + 256) & WRP, 0);
 }

@@ -153,7 +153,7 @@ fn area(a: u32, pos: usize, n: usize) -> bool {
 }
 impl Controller {
     fn read(&self, offset: u32) -> Option<u32> {
-        let i = (offset / BANK_STRIDE) as usize;
+        let i = ((offset / BANK_STRIDE) as usize) ^ self.swap;
         let b = self.banks.get(i)?;
         Some(match offset % BANK_STRIDE {
             ACR => self.acr,
@@ -372,7 +372,9 @@ impl Controller {
                 warning: None,
             };
             match write {
-                Write::Register(off, v, lanes) if (off / BANK_STRIDE) as usize == i => {
+                Write::Register(off, v, lanes)
+                    if ((off / BANK_STRIDE) as usize) ^ self.swap == i =>
+                {
                     self.register(&mut ctx, i, off % BANK_STRIDE, v, lanes)?
                 }
                 Write::Memory(pos, data) if pos / SIZE ^ self.swap == i => {
