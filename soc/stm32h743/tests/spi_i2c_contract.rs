@@ -1746,3 +1746,54 @@ fn clock_switch_into_ckin_keeps_only_unshifted_cycles() {
         assert_eq!(b.take_unsupported(), None);
     }
 }
+
+// RM0433 §§50.9.9, 8 (Fig. 61). With I2SDIV=2 and ODD=1, seven source
+// cycles leave four half-cycles of credit toward the next five-half-cycle edge.
+#[test]
+fn clock_switch_preserves_odd_i2s_divider() {
+    use mimop_stm32h743::{gpio::PortId::C, spi::bit::*};
+    for external in [true, false] {
+        let mut b = bus();
+        b.audio_port(SpiId::Spi1).unwrap();
+        w(&mut b, R + 0xe0, 4);
+        w(&mut b, GPIOA_BASE + 2048 + 36, 5 << 4);
+        w(&mut b, GPIOA_BASE + 2048, 2 << 18);
+        w(&mut b, R + 0x50, if external { 3 << 12 } else { 4 << 12 });
+        w(&mut b, R + 0xf0, 1 << 12);
+        w(&mut b, SPI1_BASE + 0x50, 5 | (2 << 16) | (1 << 24));
+        w(&mut b, SPI1_BASE, CR1_SPE);
+        w(&mut b, SPI1_BASE + 32, 0x12345678);
+        w(&mut b, SPI1_BASE, CR1_SPE | CR1_CSTART);
+        let cycle = |b: &mut Bus| {
+            b.gpio_mut(C).set_external(9, Some(false));
+            b.gpio_mut(C).set_external(9, Some(true));
+        };
+        if external {
+            for _ in 0..7 {
+                cycle(&mut b);
+            }
+            w(&mut b, R + 0x50, 4 << 12);
+            b.sync(Tick(1000));
+            assert_eq!(b.next_event(), None);
+            cycle(&mut b);
+            assert_eq!(b.next_event(), Some(Tick(1001)));
+            b.sync(Tick(1095));
+        } else {
+            b.sync(Tick(7));
+            w(&mut b, R + 0x50, 3 << 12);
+            for _ in 0..95 {
+                cycle(&mut b);
+            }
+        }
+        assert!(b.audio_port(SpiId::Spi1).unwrap().take().is_none());
+        if external {
+            b.sync(Tick(1096));
+        } else {
+            cycle(&mut b);
+        }
+        assert_eq!(
+            b.audio_port(SpiId::Spi1).unwrap().take().unwrap().value,
+            0x5678
+        );
+    }
+}

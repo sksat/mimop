@@ -40,13 +40,15 @@ impl<I: SpiV3Instance> SpiV3<I> {
                 due.0.saturating_sub(now.0)
             };
         } else if enabled {
+            if let Some(a) = &mut self.audio {
+                a.phase = u128::from(std::mem::take(&mut a.external_phase)) * u128::from(self.num);
+            }
             self.config_audio(now);
         }
     }
     pub(super) fn reset_audio_phase(&mut self) {
         if let Some(a) = &mut self.audio {
             a.phase = 0;
-            a.external_phase = 0;
         }
     }
     pub(super) fn audio_valid(&self) -> bool {
@@ -392,7 +394,16 @@ impl<I: SpiV3Instance> SpiV3<I> {
             return false;
         }
         let mut a = self.audio.take().unwrap();
-        a.due = None;
+        // Convert the gated deadline to elapsed half-cycles just once,
+        // before consuming the first external pulse.
+        if let Some(left) = a.due.take() {
+            let remaining = (u128::from(left.0) * u128::from(self.den))
+                .saturating_mul(2)
+                .saturating_sub(a.phase)
+                .div_ceil(u128::from(self.num));
+            a.external_phase = u128::from(self.divider()).saturating_sub(remaining) as u32;
+            a.phase = 0;
+        }
         a.external_phase += 2;
         while a.external_phase >= self.divider() {
             a.external_phase -= self.divider();
