@@ -661,6 +661,33 @@ mod target_replay {
             prop_assert!(save(&a)==save(&b));
             prop_assert_eq!(&b.system.bus.take_swo()[1..],&word.to_le_bytes());
         }
+        // PS §4.8.5, Arm DDI0553B.n F1.2.2. Restore between SWO edges during a store loop.
+        #[test]
+        fn dwt_stream_replay(cut in 1..180u64, initial in any::<u32>()) {
+            use mimop::debug::DebugTarget;
+            use mimop_cortex_m::bmp::Machine;
+            let mut a = Board::<TestBoard>::new();
+            a.system.bus.load_flash(0, &[1, 0x60, 1, 0x31, 0xfc, 0xe7]);
+            a.system.write_register(0, 0, RAM);
+            a.system.write_register(0, 1, initial);
+            for (addr, value) in [
+                (0x4000055c, 0x10000u32), (0xe000edfc, 1 << 24), (0xe00400f0, 2),
+                (0xe0001000, 0x401), (0xe0000e80, 0xd080f), (0xe0001020, RAM),
+                (0xe0001028, 0x803),
+            ] {
+                assert!(a.system.bus_write(addr, &value.to_le_bytes()));
+            }
+            let save = |b: &Board<TestBoard>| b.save_state_with(StateCodec::Postcard).unwrap();
+            a.run_until(Tick(cut));
+            let mut b = Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick() < Tick(240) { assert!(a.step_one()) }
+            b.run_until(Tick(240));
+            prop_assert!(save(&a) == save(&b));
+            let bytes = b.system.bus.take_swo();
+            prop_assert_eq!(bytes[6], 0x8f);
+            prop_assert_eq!(&bytes[7..11], &initial.to_le_bytes());
+        }
         // PS §§4.8.2.1.2–3, 4.5. Use tERASEALL as the CTRL-AP recovery time.
         #[test]
         fn ctrl_erase_replay(left in 1..500u64){

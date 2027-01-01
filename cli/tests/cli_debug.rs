@@ -1306,3 +1306,31 @@ fn gdb_pipe() {
         );
     }
 }
+
+// nRF52840 PS §4.8. The RSP server programs the same DWT as MEM-AP.
+#[test]
+fn nrf_data_watchpoints() {
+    use mimop::debug::DebugTarget;
+    for (kind, reason, pc) in [
+        (2, "watch:", "$02000020#"),
+        (3, "rwatch:", "$04000020#"),
+        (4, "awatch:", "$02000020#"),
+    ] {
+        let mut s = mimop_nrf52840::System::default();
+        s.write_memory(0x20000000, &[1, 0x60, 1, 0x68, 0, 0xbe]);
+        s.write_register(0, 15, 0x20000000);
+        s.write_register(0, 0, 0x20000100);
+        let log = rsp(
+            s,
+            &[
+                "?",
+                &format!("Z{kind},20000100,4"),
+                "c",
+                "pf",
+                &format!("z{kind},20000100,4"),
+                "D",
+            ],
+        );
+        assert!(log.contains(reason) && log.contains(pc), "{log}");
+    }
+}
