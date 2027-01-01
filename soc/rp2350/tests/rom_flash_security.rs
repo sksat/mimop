@@ -831,7 +831,11 @@ fn real_rom_erased_flash_falls_back_to_nsboot() {
 
 #[test]
 fn direct_elf_maps_both_qmi_fifo_addresses() {
-    for (address, readable) in [(0x5050_0004, true), (0x5050_0008, true), (0x5050_000c, false)] {
+    for (address, readable) in [
+        (0x5050_0004, true),
+        (0x5050_0008, true),
+        (0x5050_000c, false),
+    ] {
         let mut sys = Rp2350System::new();
         sys.bus
             .sram_mut()

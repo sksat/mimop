@@ -4880,6 +4880,7 @@ impl Rp2350System {
                     if scs.scr() & crate::scs::scr::SLEEPONEXIT != 0
                         && state.mode() == crate::cpu::ExecMode::Thread
                         && scs.active_stack().is_empty()
+                        && !crate::sysexc::has_wfi_wake_event(state, scs, nvic)
                     {
                         self.wfi_sleeping[core_id as usize] = true;
                         if scs.eppb_read(8) & 1 == 0 || scs.scr() & 4 != 0 {
@@ -7007,6 +7008,10 @@ impl Rp2350System {
         }
         if self.periph.sysctrl.psm.held() & 0xffffff != 0
             || self.periph.sysctrl.clocks.bus_until > self.current_tick.0
+                && (!GATED
+                    || self.dma.has_active_channels()
+                    || !self.is_asleep(0)
+                    || self.core1_running && !self.is_asleep(1))
         {
             return None;
         }

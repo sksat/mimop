@@ -5008,7 +5008,10 @@ impl Rp2040System {
     /// exception return, which takes the full tail for that tick.
     #[inline(always)]
     fn window_with<const GATED: bool>(&self, limit: Tick) -> Option<(Tick, bool, bool, bool)> {
-        if !self.core0.is_running() || self.periph.clocks.bus_until > self.current_tick.0 {
+        if !self.core0.is_running()
+            || self.periph.clocks.bus_until > self.current_tick.0
+                && (!GATED || self.dma.has_active_channels() || !self.in_deep_sleep())
+        {
             return None;
         }
         let off = if GATED { self.periph.clocks.off } else { 0 };

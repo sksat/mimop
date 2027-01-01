@@ -425,3 +425,13 @@ fn infrastructure_gates_follow_address_and_bank() {
     assert_eq!(infra(0x20000004), 1 << 37);
     assert_eq!(infra(0x40068000), 1 << 5);
 }
+
+#[test]
+fn stopped_sram_does_not_prevent_sleep_skips() {
+    // RP2350 §8.1, SLEEP_EN. No bus traffic occurs while both cores wait.
+    let mut s = Rp2350System::new();
+    s.wfi_sleeping[0] = true;
+    s.periph.sysctrl.clocks.off = INFRA;
+    s.periph.sysctrl.refresh_bus();
+    assert!(s.window_with::<true, true>(Tick(1000)).is_some());
+}
