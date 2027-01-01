@@ -326,13 +326,6 @@ pub(super) fn write(
         return true;
     }
     if Resets::contains(addr) {
-        if periph.rom_flash
-            && addr & 0xfff == 0
-            && value & (1 << 24) != 0
-            && matches!(kind, WriteKind::Normal | WriteKind::Set)
-        {
-            effects.cpu_flags |= super::CPU_EFFECT_ROM_USB_BOOT;
-        }
         let before = periph.resets.read(0);
         periph.resets.write(addr & 0xfff, value, kind);
         let asserted = periph.resets.read(0) & !before;

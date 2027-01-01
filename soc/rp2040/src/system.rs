@@ -495,7 +495,6 @@ const CPU_EFFECT_SYSTEM_DEADLINE_DIRTY: u32 = 1 << 4;
 const CPU_EFFECT_PSM_PROC1_RELEASE: u32 = 1 << 5;
 const CPU_EFFECT_SIO_RESET: u32 = 1 << 6;
 const CPU_EFFECT_SIO_SETTLE: u32 = 1 << 7;
-const CPU_EFFECT_ROM_USB_BOOT: u32 = 1 << 8;
 const CPU_EFFECT_PSM_PROC0_RESET: u32 = 1 << 9;
 const CPU_EFFECT_PSM_PROC0_RELEASE: u32 = 1 << 10;
 
@@ -5821,15 +5820,6 @@ impl Rp2040System {
         if flags & usb::HOST_MODE != 0 {
             self.halted = true;
             self.halt_reason = Some("unsupported: USBCTRL host mode".into());
-        }
-        if flags & CPU_EFFECT_ROM_USB_BOOT != 0
-            && matches!(self.boot_mode, crate::bootrom::BootMode::RomFlash(_))
-            && self.core0.cpu.pc < 0x4000
-        {
-            // _usb_boot first asserts RESETS.RESET_USBCTRL, before touching
-            // USBCTRL. This event identifies both BOOTSEL and CRC failure.
-            self.halted = true;
-            self.halt_reason = Some("RP2040 boot ROM entered USB boot (BOOTSEL held / no valid boot2): USB mass-storage boot is not modelled".into());
         }
         if flags & CPU_EFFECT_PSM_PROC1_RESET != 0 {
             if let Some(observe) = self.observe.as_deref_mut() {

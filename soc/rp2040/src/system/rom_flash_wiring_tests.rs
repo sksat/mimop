@@ -586,3 +586,14 @@ fn dma_wait_survives_restore() {
         assert_eq!(sys.bus.sram().read32(SRAM + 20), Some(0x08070605));
     }
 }
+
+// RP2040 §2.14. USBCTRL reset must leave the ROM instruction stream running.
+#[test]
+fn rom_can_assert_usb_reset() {
+    let mut sys = rom_system();
+    write(&mut sys, 0x4000_c000, 0);
+    write(&mut sys, 0x4000_c000, 1 << 24);
+    sys.handle_step_effects(sys.effects.cpu_flags);
+    assert!(!sys.is_halted());
+    assert_eq!(sys.periph.resets.read(8) & (1 << 24), 0);
+}
