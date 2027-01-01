@@ -354,7 +354,8 @@ impl UsbDevicePort for Peer {
             (_, _) if !self.configured => Answer::Stall,
             (1, Kind::In) if !self.ports.is_empty() => self.interrupt(),
             (_, _) if !self.ports.is_empty() => Answer::Stall,
-            (2, _) if self.disk.as_ref().is_some_and(|d| d.halted()) => Answer::Stall,
+            (2, Kind::In) if self.disk.as_ref().is_some_and(|d| d.halted(130)) => Answer::Stall,
+            (2, Kind::Out(..)) if self.disk.as_ref().is_some_and(|d| d.halted(2)) => Answer::Stall,
             (2, Kind::In) if self.disk.is_some() => self
                 .disk
                 .as_ref()

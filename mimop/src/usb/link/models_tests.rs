@@ -282,3 +282,57 @@ fn invalid_cbw_recovery() {
         assert_eq!(bulk_out(&mut p, &good), Answer::Ack);
     }
 }
+
+#[test]
+fn bot_cases() {
+    // Signed lengths distinguish IN (+) from OUT (-).
+    for (case, host, op, transfer, status) in [
+        (1, 0i32, 0, 0, 0),
+        (2, 0, 0x28, 0, 2),
+        (3, 0, 0x2a, 0, 2),
+        (4, 64, 0, 0, 0),
+        (5, 576, 0x28, 512, 0),
+        (6, 512, 0x28, 512, 0),
+        (7, 65, 0x28, 65, 2),
+        (8, 64, 0x2a, 0, 2),
+        (9, -64, 0, 0, 0),
+        (10, -64, 0x28, 0, 2),
+        (11, -576, 0x2a, 512, 0),
+        (12, -512, 0x2a, 512, 0),
+        (13, -65, 0x2a, 0, 2),
+        (4, 64, 0xff, 0, 1),
+        (9, -64, 0xff, 0, 1),
+        (5, 64, 0x25, 8, 0),
+    ] {
+        let mut p = Peer::storage(1).unwrap();
+        enumerate(&mut p);
+        let len = host.unsigned_abs();
+        assert_eq!(bulk_out(&mut p, &cbw(op, len, host > 0)), Answer::Ack);
+        p = restore(&p);
+        for i in (0..transfer).step_by(64) {
+            if host > 0 {
+                let Answer::Data(_, b) = send(&mut p, 2, Kind::In, true) else {
+                    panic!("case {case}")
+                };
+                assert_eq!(b.bytes().len(), (transfer - i).min(64) as usize);
+            } else {
+                assert_eq!(bulk_out(&mut p, &[1; 64]), Answer::Ack);
+            }
+        }
+        if len > transfer {
+            let a = if host > 0 {
+                send(&mut p, 2, Kind::In, true)
+            } else {
+                bulk_out(&mut p, &[1; 64])
+            };
+            assert_eq!(a, Answer::Stall, "case {case}");
+            clear_halt(&mut p, if host > 0 { 130 } else { 2 });
+        }
+        let Answer::Data(_, s) = send(&mut p, 2, Kind::In, true) else {
+            panic!("case {case}")
+        };
+        assert_eq!(&s.bytes()[..8], b"USBS\x09\0\0\0");
+        assert_eq!(s.bytes()[12], status, "case {case}");
+        assert_eq!(s.bytes()[8..12], (len - transfer).to_le_bytes());
+    }
+}

@@ -19,6 +19,7 @@ enum Recovery {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Disk {
     recovery: Recovery,
+    stall_after_data: Option<u8>,
     blocks: u32,
     sectors: BTreeMap<u32, Vec<u8>>,
     csw: Option<[u8; 13]>,
@@ -57,14 +58,15 @@ impl Peer {
 }
 impl Disk {
     pub(super) fn valid(&self) -> bool {
-        (!self.halted() || self.csw.is_none())
+        (self.recovery == Recovery::Ready || self.csw.is_none())
+            && matches!(self.stall_after_data, None | Some(2 | 130))
             && (1..=4096).contains(&self.blocks)
             && self
                 .sectors
                 .iter()
                 .all(|(&i, b)| i < self.blocks && b.len() == 512)
             && self.offset % 64 == 0
-            && self.left % 64 == 0
+            && (!self.write || self.left % 64 == 0)
             && self
                 .offset
                 .checked_add(self.left)
@@ -84,13 +86,18 @@ impl Disk {
     }
     pub(super) fn bulk_reset(&mut self) {
         let recovering = self.recovery != Recovery::Ready;
+        let halt = self.stall_after_data.filter(|&ep| self.halted(ep));
         self.reset();
+        self.stall_after_data = halt;
         if recovering {
             self.recovery = Recovery::Both;
         }
     }
     pub(super) fn clear_halt(&mut self, ep: u8) {
         use Recovery::*;
+        if self.stall_after_data == Some(ep) && self.halted(ep) {
+            self.stall_after_data = None;
+        }
         self.recovery = match (&self.recovery, ep) {
             (Both, 2) => In,
             (Both, 130) => Out,
@@ -98,8 +105,9 @@ impl Disk {
             _ => return,
         }
     }
-    pub(super) fn halted(&self) -> bool {
+    pub(super) fn halted(&self, ep: u8) -> bool {
         self.recovery != Recovery::Ready
+            || (self.stall_after_data == Some(ep) && self.left == 0 && self.reply.is_none())
     }
     pub(super) fn check_out(&mut self, b: &[u8]) -> bool {
         if self.accepts(b) {
@@ -140,6 +148,7 @@ impl Disk {
         let c = &b[15..];
         let mut data = vec![];
         let mut ok = true;
+        self.write = false;
         match c[0] {
             0 | 0x1b | 0x1e | 0x35 => {}
             0x12 => {
@@ -166,37 +175,44 @@ impl Disk {
                 let lba = u32::from_be_bytes(c[2..6].try_into().unwrap());
                 let count = u32::from(u16::from_be_bytes([c[7], c[8]]));
                 self.write = c[0] == 0x2a;
-                ok = lba < self.blocks
-                    && count <= self.blocks - lba
-                    && len == count * 512
-                    && self.write == (b[12] == 0)
-                    && b[14] >= 10;
+                ok = lba < self.blocks && count <= self.blocks - lba && b[14] >= 10;
                 if ok {
                     self.offset = lba * 512;
-                    self.left = len
+                    self.left = count * 512
                 }
             }
             _ => ok = false,
         }
-        if !data.is_empty() && b[12] != 128 {
-            ok = false
+        // BOT §6.7 compares the command's intent with the host's data phase.
+        let input = b[12] == 128;
+        let intended = self.left + data.len() as u32;
+        let mismatch = intended != 0 && input == self.write;
+        let phase_error = mismatch || intended > len;
+        // Reject short writes before modifying any sector.
+        if mismatch || (self.write && phase_error) {
+            self.left = 0;
+            data.clear();
         }
+        self.left = self.left.min(len);
         data.truncate(len as usize);
-        if !ok {
-            data.clear()
-        }
         let residue = len - self.left - data.len() as u32;
-        if b[12] == 128 && len != 0 && self.left == 0 {
+        if residue != 0 {
+            self.stall_after_data = Some(if input { 130 } else { 2 });
+        }
+        if !data.is_empty() {
             self.reply = Packet::new(&data)
         }
         csw[8..12].copy_from_slice(&residue.to_le_bytes());
-        csw[12] = u8::from(!ok);
+        csw[12] = if phase_error { 2 } else { u8::from(!ok) };
         self.failed = !ok;
         self.csw = Some(csw)
     }
     fn advance(&mut self, n: usize) {
         self.offset += n as u32;
-        self.left -= n as u32
+        self.left -= n as u32;
+        if self.left == 0 {
+            self.offset = 0;
+        }
     }
     pub(super) fn input(&self) -> Option<Packet> {
         if self.reply.is_some() {
@@ -213,12 +229,12 @@ impl Disk {
             .sectors
             .get(&(self.offset / 512))
             .map_or(&[0; 512][..], Vec::as_slice);
-        Packet::new(&b[i..i + 64])
+        Packet::new(&b[i..i + self.left.min(64) as usize])
     }
     pub(super) fn ack(&mut self) {
         if self.reply.take().is_none() {
             if self.left > 0 {
-                self.advance(64)
+                self.advance(self.left.min(64) as usize)
             } else {
                 self.csw = None
             }
