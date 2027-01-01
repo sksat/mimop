@@ -115,6 +115,9 @@ tokio = { version = "1.55.1", default-features = false, features = ["rt", "net",
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1.7", features = ["event", "fs", "pty", "termios"], optional = true }
 
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
 [build-dependencies]
 spdx = { version = "0.13", features = ["text"], optional = true }
 notalawyer-build = { version = "0.3.0", optional = true, default-features = false }

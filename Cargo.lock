@@ -2219,6 +2219,7 @@ dependencies = [
  "crc32fast",
  "gdbstub",
  "getrandom 0.4.4",
+ "libc",
  "libtest-mimic",
  "mimop",
  "mimop-arduino-uno",

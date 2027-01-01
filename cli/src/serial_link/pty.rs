@@ -1,6 +1,7 @@
 use rustix::{
     event::{PollFd, PollFlags, poll},
     fs::{Mode, OFlags, fcntl_setfl, open},
+    io::retry_on_intr,
     pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt},
     termios::{OptionalActions, tcgetattr, tcsetattr},
 };
@@ -104,7 +105,8 @@ impl Pty {
 
     pub fn connected(&self) -> io::Result<bool> {
         let mut fds = [PollFd::new(&self.master, PollFlags::IN)];
-        poll(&mut fds, Some(&Default::default()))?;
+        // Even a poll that does not wait fails while a signal is pending.
+        retry_on_intr(|| poll(&mut fds, Some(&Default::default())))?;
         // A peer that wrote and closed already still has input to read.
         let events = fds[0].revents();
         Ok(!events.contains(PollFlags::HUP) || events.contains(PollFlags::IN))
@@ -124,6 +126,30 @@ impl Drop for Pty {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, atomic::AtomicBool, atomic::Ordering::Relaxed, mpsc};
+
+    // Ctrl-C can arrive during any system call of the running emulator.
+    #[test]
+    fn signals_do_not_break_the_connection_check() {
+        let seen = Arc::new(AtomicBool::new(false));
+        signal_hook::flag::register(libc::SIGUSR1, seen.clone()).unwrap();
+        let pty = Pty::open(0, None).unwrap();
+        let _idle_peer = File::open(&pty.slave).unwrap();
+        let (done, stop) = mpsc::channel::<()>();
+        // SAFETY: the scope ends before this thread does, and the signal has a handler.
+        let thread = unsafe { libc::pthread_self() } as usize;
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                while stop.try_recv() == Err(mpsc::TryRecvError::Empty) {
+                    unsafe { libc::pthread_kill(thread as libc::pthread_t, libc::SIGUSR1) };
+                }
+            });
+            let result = (0..500).try_for_each(|_| pty.connected().map(drop));
+            drop(done);
+            result.unwrap();
+        });
+        assert!(seen.load(Relaxed));
+    }
 
     #[test]
     fn stale_links() {
