@@ -14,6 +14,7 @@ pub(super) struct Nvmc {
     flash_write: bool,
     queued: Option<(usize, u32)>,
     cache: u32,
+    pub(super) tags: Vec<u32>,
     profile: [u32; 2],
     config: u32,
     partial_ms: u32,
@@ -27,6 +28,7 @@ impl Default for Nvmc {
             flash_write: false,
             queued: None,
             cache: 0,
+            tags: Vec::new(),
             profile: [0; 2],
             config: 0,
             partial_ms: 10,
@@ -37,7 +39,9 @@ impl Default for Nvmc {
 }
 impl Nvmc {
     pub fn valid(&self) -> bool {
-        self.cache <= 1
+        self.cache & !257 == 0
+            && (self.tags.is_empty() && self.cache & 256 == 0
+                || self.tags.len().is_power_of_two() && self.tags.len() <= 1024)
             && self
                 .queued
                 .is_none_or(|(a, _)| self.flash_write && a < 1024 * 1024 && a.is_multiple_of(4))
@@ -56,6 +60,34 @@ impl Nvmc {
     }
 }
 impl Bus {
+    /// Choose a direct-mapped placement for the 2 KiB cache. The PS leaves geometry open.
+    pub fn direct_mapped_icache(&mut self, line_bytes: usize) -> Result<(), &'static str> {
+        if !line_bytes.is_power_of_two()
+            || !(2..=2048).contains(&line_bytes)
+            || self.nvmc.cache != 0
+        {
+            return Err("invalid line size or cache already enabled");
+        }
+        self.nvmc.tags = vec![u32::MAX; 2048 / line_bytes];
+        Ok(())
+    }
+    #[inline]
+    pub(crate) fn track_fetch(&mut self, pc: u32) -> bool {
+        let n = &mut self.nvmc;
+        if n.tags.is_empty() || n.cache & 1 == 0 {
+            return false;
+        }
+        if pc < Self::FLASH_SIZE {
+            let line = (pc as usize & 2047) * n.tags.len() / 2048;
+            let tag = pc >> 11;
+            let miss = usize::from(n.tags[line] != tag);
+            n.tags[line] = tag;
+            if n.cache & 256 != 0 {
+                n.profile[miss] = n.profile[miss].saturating_add(1);
+            }
+        }
+        true
+    }
     pub fn flash_busy(&self) -> bool {
         self.nvmc.due.is_some()
     }
@@ -116,11 +148,20 @@ impl Bus {
             0x4001e408 if w.is_none() => {
                 return Some((idle || (n.flash_write && n.queued.is_none())).into());
             }
-            0x4001e540 if w.is_some_and(|v| v & 256 != 0) => {
+            0x4001e540 if n.tags.is_empty() && w.is_some_and(|v| v & 256 != 0) => {
                 self.failure = Some("unsupported NVMC cache profiling at 0x4001e540".into());
                 return None;
             }
-            0x4001e540 => return register(&mut n.cache, w, 1),
+            0x4001e540 => {
+                if w.is_some_and(|v| v & !257 != 0) {
+                    return None;
+                }
+                let value = register(&mut n.cache, w, 257)?;
+                if w.is_some() && n.cache & 1 == 0 {
+                    n.tags.fill(u32::MAX);
+                }
+                return Some(value);
+            }
             0x4001e548 | 0x4001e54c => {
                 return register(&mut n.profile[usize::from(a == 0x4001e54c)], w, !0);
             }

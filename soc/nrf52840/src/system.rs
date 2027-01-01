@@ -169,7 +169,7 @@ impl System {
             InsnFlags::EXIT
         };
         let check_fetch = self.bus.acl_enabled || self.scs.mpu_enabled();
-        let until = if self.bus.watching() || check_fetch {
+        let until = if self.bus.track_fetch(self.cpu.pc()) || self.bus.watching() || check_fetch {
             until.min(Tick(self.tick.0 + 1))
         } else {
             until

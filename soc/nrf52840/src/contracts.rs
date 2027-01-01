@@ -2292,3 +2292,22 @@ fn high_voltage_regulator() {
     assert_eq!(b.regulators(), (3300, Some(false), false));
     assert!(b.set_vddh_mv(3500).is_err());
 }
+
+// PS §4.3.8 and §4.3.9.11–13. Placement is supplied by the board.
+#[test]
+fn profile_loop_and_invalidate() {
+    use mimop::debug::DebugTarget;
+    let mut s = crate::system::System::default();
+    s.write_memory(0, &[254, 231]);
+    s.bus.direct_mapped_icache(16).unwrap();
+    s.bus.write32(&(), NVMC + 0x540, 257).unwrap();
+    s.run_until_stop(Tick(5));
+    assert_eq!(s.bus.read32(&(), NVMC + 0x548).unwrap(), 4);
+    assert_eq!(s.bus.read32(&(), NVMC + 0x54c).unwrap(), 1);
+    s.bus.write32(&(), NVMC + 0x548, u32::MAX).unwrap();
+    s.bus.write32(&(), NVMC + 0x540, 0).unwrap();
+    s.bus.write32(&(), NVMC + 0x540, 257).unwrap();
+    s.run_until_stop(Tick(8));
+    assert_eq!(s.bus.read32(&(), NVMC + 0x548).unwrap(), u32::MAX);
+    assert_eq!(s.bus.read32(&(), NVMC + 0x54c).unwrap(), 2);
+}
