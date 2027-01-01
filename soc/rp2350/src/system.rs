@@ -2162,7 +2162,7 @@ mod qspi_ss_tests {
     }
 
     #[test]
-    fn direct_flash_program_is_visible_to_next_xip_fetch() {
+    fn direct_flash_program_requires_invalidation_for_xip_fetch() {
         let mut sys = Rp2350System::new();
         sys.periph.qmi = Some(crate::qmi::Qmi::default());
         sys.bus
@@ -2189,7 +2189,19 @@ mod qspi_ss_tests {
             }
             qmi.write_mapped(&mut sys.bus, 0, 0, lines);
         }
-        assert_eq!(sys.bus.xip().read8(0x1000_0000), Some(0));
+        // RP2350 §4.4.1.1. Bypass sees the new instruction before invalidation.
+        assert_eq!(qmi.read_alias::<1>(&mut sys.bus, 0x14000000), Some([0]));
+        assert!(sys.step_one());
+        let CpuCore::Arm(core) = &mut sys.core0 else {
+            unreachable!()
+        };
+        assert_eq!(core.reg.r[0], 1);
+        core.reg.set_pc(0x10000000);
+        sys.periph
+            .qmi
+            .as_mut()
+            .unwrap()
+            .maintain(&mut sys.bus, 0x18000002);
         assert!(sys.step_one());
         let CpuCore::Arm(core) = &sys.core0 else {
             unreachable!()

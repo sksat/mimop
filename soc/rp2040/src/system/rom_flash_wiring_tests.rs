@@ -420,6 +420,13 @@ fn ssi_page_program_invalidates_executed_xip_instruction() {
         sys.step_one();
         assert!(sys.core0.as_parts_mut().2.lookup(pc).is_some());
         modify_flash(&mut sys, 0x02, &[0, 0xaf], step);
+        // RP2040 §2.6.3.2. The old NOP stays visible until flush.
+        sys.core0.cpu.pc = pc;
+        sys.core0.cpu.r[7] = 123;
+        sys.step_one();
+        assert_eq!(sys.core0.cpu.r[7], 123);
+        write(&mut sys, 0x14000004, 1);
+        sys.current_tick.0 += 1025;
         sys.core0.cpu.pc = pc;
         sys.step_one();
         assert_eq!(sys.core0.cpu.r[7], sys.core0.cpu.sp_main);
@@ -439,6 +446,7 @@ fn ssi_sector_erase_invalidates_executed_xip_instruction() {
         assert_eq!(sys.core0.cpu.pc, pc + 4);
         assert!(sys.core0.as_parts_mut().2.lookup(pc).is_some());
         modify_flash(&mut sys, 0x20, &[], step);
+        write(&mut sys, 0x10001000, 0);
         sys.core0.cpu.pc = pc;
         sys.step_one();
         assert_eq!(sys.core0.cpu.pc, pc + 4 + 4094);
