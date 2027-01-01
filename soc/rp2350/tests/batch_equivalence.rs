@@ -8537,6 +8537,8 @@ fn pio_feedback(s: &mut Rp2350System, cross_block: bool) {
     } else {
         (&mut s.periph.pio0, 1)
     };
+    // §11.5.6.3. Feedback here must observe the immediately preceding SET.
+    pio.input_sync_bypass = u32::MAX;
     // WAIT low, sample high then low, JMP PIN back over SET X, 1.
     pio.instr_mem[2..7].copy_from_slice(&[0x2020, 0x4001, 0x4001, 0x00c2, 0xe021]);
     pio.sm[sm].pc = 2;

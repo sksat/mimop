@@ -148,9 +148,9 @@ impl Peripherals {
     fn step_shifted(&mut self, tick: Tick, lo: u32, hi: &GpioState, idle_dma: bool) -> bool {
         let pins = u64::from(lo) | (u64::from(gpio_pin_level_lo_of(hi)) << 32);
         let pins = self.io_bank0.inputs(pins);
-        let sync = self.pio_inputs.sample(tick.0, pins);
-        let sync = if self.pio_config(PioConfig::SAMPLE | PioConfig::LATCH) {
-            sync
+        let sampling = self.pio_config(PioConfig::SAMPLE | PioConfig::LATCH);
+        let sync = if sampling {
+            self.pio_inputs.sample(tick.0, pins)
         } else {
             pins
         };
@@ -162,7 +162,9 @@ impl Peripherals {
             false
         };
         // A divided SM can miss many system clocks between output and sample.
-        self.record_pio_inputs(tick.0.saturating_add(1));
+        if sampling {
+            self.record_pio_inputs(tick.0.saturating_add(1));
+        }
         if self.pio_config(PioConfig::LATCH) {
             self.refresh_pio_config();
         }
