@@ -19,7 +19,6 @@ for (const [board, pin, period] of [
   ["nucleo-l476rg", 5, 1_200_000],
   ["blue-pill", 45, 2_400_000],
   ["nrf52840-dk", 13, 32_000_000],
-  ["nrf52840-dongle", 6, 32_000_000],
   ["xiao-nrf52840", 26, 32_000_000],
   ["nucleo-h743zi2", 16, 640_000],
 ]) {
@@ -32,6 +31,15 @@ for (const [board, pin, period] of [
     }
   });
 }
+
+test("nrf52840-dongle blink", () => {
+  // The LED is active low and starts on. It changes every 32 million ticks.
+  for (const [i, level] of [0, 64, 0].entries()) {
+    run("check", "nrf52840-dongle", "nrf52840-dongle-blink", (i + 0.5) * 32_000_000,
+      "--expect-no-halt", "--assert", "(gpio_oe & 64) == 64",
+      "--assert", `(gpio_out & 64) == ${level}`);
+  }
+});
 
 function uart(board, id, ticks, input, expected) {
   test(`${board} ${id}`, t => {
