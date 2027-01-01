@@ -22,7 +22,8 @@ pub enum Execution {
 impl Execution {
     #[inline]
     pub fn select<B: V7mBus>(bus: &B, scs: &Scs<B::Chip>) -> Self {
-        if B::TIMED_FLASH && bus.flash_attention() {
+        // The fully checked view also handles cache hits. Keep cache probes out of ordinary batches.
+        if bus.exact_cache() || (B::TIMED_FLASH && bus.flash_attention()) {
             Self::Flash
         } else if scs.mpu_enabled() || scs.bfhfnmign() {
             Self::Checked
@@ -378,7 +379,8 @@ impl<
         if let Some((target, bit)) = Self::alias(address) {
             return self.read_alias(target, bit, width);
         }
-        if self.bus.exact_cache()
+        if FLASH
+            && self.bus.exact_cache()
             && let Some(v) = self.bus.cache_access(self.scs, address, width, None, false)
         {
             return Ok(v);
@@ -462,7 +464,8 @@ impl<
         if let Some((target, bit)) = Self::alias(address) {
             return self.write_alias(target, bit, width, value);
         }
-        if self.bus.exact_cache()
+        if FLASH
+            && self.bus.exact_cache()
             && self
                 .bus
                 .cache_access(self.scs, address, width, Some(value), false)
@@ -534,7 +537,7 @@ impl<
         self.checked()
     }
     fn fetch16(&mut self, _: &(), a: u32) -> Result<u16, BusError> {
-        if self.bus.exact_cache() {
+        if FLASH && self.bus.exact_cache() {
             self.check(a, AccessWidth::HalfWord, Access::Execute)?;
             if let Some(v) = self
                 .bus
@@ -559,7 +562,7 @@ impl<
         // DirectFetch checks each halfword, including a wide instruction's
         // second half. A denial falls back to fetch16 for fault reporting.
         self.check(a, AccessWidth::HalfWord, Access::Execute).ok()?;
-        if self.bus.exact_cache() {
+        if FLASH && self.bus.exact_cache() {
             return None;
         }
         self.bus.cpu_fetch::<FLASH>(a)
