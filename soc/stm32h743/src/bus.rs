@@ -608,7 +608,9 @@ impl Stm32h743Bus {
     fn sync_run_step(&mut self, at: Tick, eth_due: bool, service: bool, serial: bool) {
         self.now = at;
         if self.usb[1].due == Some(at) {
-            self.usb[1].step();
+            if self.usb[1].step_with_sof() && self.timer_requests.usb_sof(&mut self.tim, at) {
+                self.invalidate_linked_timers();
+            }
             self.schedule_usb();
         }
         if eth_due {

@@ -1085,7 +1085,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         due
     }
 
-    fn service_auxiliary(&mut self, due: Tick) {
+    fn service_auxiliary(&mut self, due: Tick) -> bool {
+        let mut sof = false;
         // Establish the serialized clock phase even before the first RCC write.
         if !self.auxiliary.clock_initialized || self.auxiliary.watchdog == Some(due) {
             self.sync_watchdogs(due);
@@ -1094,7 +1095,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             self.sync_rtc();
         }
         if self.usb.due == Some(due) {
-            self.usb.step();
+            sof = self.usb.step_with_sof();
             self.schedule_usb();
         }
         if self.flash_if.deadline() == Some(due) {
@@ -1102,6 +1103,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             self.service_dma();
             self.refresh_auxiliary(IRQ_FLASH);
         }
+        sof
     }
 
     #[cold]
@@ -1110,9 +1112,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         let mut timer_serviced = false;
         while let Some(due) = self.next_event().filter(|due| *due <= now) {
             self.now = due;
-            if !self.auxiliary.clock_initialized || self.auxiliary.next == Some(due) {
-                self.service_auxiliary(due);
-            }
+            let sof = (!self.auxiliary.clock_initialized || self.auxiliary.next == Some(due))
+                && self.service_auxiliary(due);
             // At one tick, timer outputs and EXTI settle first, serial I/O and DMA
             // follow, then ADC samples or completes. The ADC latches the pad
             // at the end of SMP, so a simultaneous timer edge is visible.
@@ -1134,6 +1135,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                     self.invalidate_all_tim_deadlines();
                     due_mask = u16::MAX;
                 }
+                timer_serviced = true;
+            }
+            if sof && self.timer_requests.usb_sof(&mut self.tim, due) {
+                self.invalidate_all_tim_deadlines();
+                due_mask = u16::MAX;
                 timer_serviced = true;
             }
             // Complete frames before same-tick PWM changes CS. DMA still observes settled pads.

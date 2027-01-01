@@ -484,3 +484,20 @@ fn tim8_trgo_starts_adc() {
         s.halt_reason()
     );
 }
+
+// RM0390 §17.4.19. Live ITR1 remapping disconnects TIM8 even without USB traffic.
+#[test]
+fn tim2_itr1_remap_disconnects_and_restores_tim8() {
+    let mut s = boot(None, 0xe7fe);
+    s.cpu_write32(RCC + 0x40, 1).unwrap();
+    s.cpu_write32(RCC + 0x44, 2).unwrap();
+    s.cpu_write32(0x40010404, 32).unwrap();
+    s.cpu_write32(0x4000002c, 99).unwrap();
+    s.cpu_write32(0x40000008, 0x17).unwrap();
+    s.cpu_write32(0x40000000, 1).unwrap();
+    for (sel, count) in [(0, 1), (2, 1), (3, 1), (0, 2)] {
+        s.cpu_write32(0x40000050, sel << 10).unwrap();
+        s.cpu_write32(0x40010414, 1).unwrap();
+        assert_eq!(s.cpu_read32(0x40000024), Ok(count));
+    }
+}

@@ -289,6 +289,14 @@ impl Stm32h743Bus {
             .filter_map(|(t, mask)| t.output_deadline(mask).or_else(|| t.auto_enable_deadline()))
             .min()
     }
+    pub(super) fn invalidate_linked_timers(&mut self) {
+        self.timer_events.invalidate_all();
+        self.lines_dirty = true;
+        self.deadline.set(None);
+        for id in TimId::ALL {
+            self.timer_lines_dirty |= id.irq_mask();
+        }
+    }
     pub(super) fn sync_timers(&mut self, now: Tick) {
         let mut dac = 0u16;
         for (i, t) in self.tim.iter_mut().enumerate() {
@@ -315,12 +323,7 @@ impl Stm32h743Bus {
             dac &= dac - 1;
         }
         if self.timer_requests.propagate(&mut self.tim, now) {
-            self.timer_events.invalidate_all();
-            self.lines_dirty = true;
-            self.deadline.set(None);
-            for id in TimId::ALL {
-                self.timer_lines_dirty |= id.irq_mask();
-            }
+            self.invalidate_linked_timers();
         }
         if self.adc.watched != 0 {
             self.adc_changed();

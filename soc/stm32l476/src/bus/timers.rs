@@ -81,6 +81,12 @@ impl Stm32l476Bus {
             self.adc.trigger_deadline(&self.tim),
         )
     }
+    pub(super) fn invalidate_linked_timers(&mut self) {
+        self.timer_cache.events.invalidate_all();
+        for id in TimId::ALL {
+            self.dirty.tim.insert(id);
+        }
+    }
     pub(super) fn sync_timers(&mut self) {
         for id in self.timer_cache.enabled {
             let i = id.index();
@@ -106,10 +112,7 @@ impl Stm32l476Bus {
             }
         }
         if self.timer_requests.propagate(&mut self.tim, self.now) {
-            self.timer_cache.events.invalidate_all();
-            for id in TimId::ALL {
-                self.dirty.tim.insert(id);
-            }
+            self.invalidate_linked_timers();
         }
     }
     pub(super) fn rebuild_timer_cache(&mut self) {

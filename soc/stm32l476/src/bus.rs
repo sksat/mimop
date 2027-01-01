@@ -447,7 +447,9 @@ impl Stm32l476Bus {
             let dma_due = self.dma_deadline() == Some(t) || flash_due;
             self.now = t;
             if self.usb.due == Some(t) {
-                self.usb.step();
+                if self.usb.step_with_sof() && self.timer_requests.usb_sof(&mut self.tim, t) {
+                    self.invalidate_linked_timers();
+                }
                 self.schedule_usb();
             }
             if flash_due {

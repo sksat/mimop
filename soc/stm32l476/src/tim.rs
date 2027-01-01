@@ -78,6 +78,9 @@ impl TimInstance for TimId {
             _ => 0,
         }
     }
+    fn usb_sof(self, ts: u32, options: u32) -> bool {
+        self == Self::Two && ts == 1 && options & 1 != 0
+    }
     fn itr(self, ts: usize) -> Option<(usize, bool)> {
         let row = match self {
             Self::One => [

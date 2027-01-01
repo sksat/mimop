@@ -82,6 +82,12 @@ impl<D: UsbDevicePort> Link<D> {
     pub fn pause_for(&mut self, ticks: u64) {
         self.time.tick = self.time.tick.saturating_add(ticks);
     }
+    /// Dispatch a scheduled transaction and report a start-of-frame pulse.
+    pub fn step_with_sof(&mut self) -> bool {
+        self.next
+            .take()
+            .is_some_and(|bit| self.host.step_with_sof(&mut self.device, bit))
+    }
     pub fn step(&mut self) {
         if let Some(bit) = self.next.take() {
             self.host.step(&mut self.device, bit);

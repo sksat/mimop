@@ -252,6 +252,12 @@ impl Host {
             d.handshake(at, false);
         }
     }
+    pub(crate) fn step_with_sof(&mut self, d: &mut impl UsbDevicePort, at: u64) -> bool {
+        let before = self.number;
+        self.step(d, at);
+        self.cursor == 1 && self.number != before
+    }
+
     /// Dispatch one event returned by next_due.
     pub fn step(&mut self, d: &mut impl UsbDevicePort, at: u64) {
         if !d.pull_up() {

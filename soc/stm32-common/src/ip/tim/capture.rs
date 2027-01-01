@@ -105,9 +105,18 @@ impl<I: TimInstance> Tim<I> {
         self.get(reg::CCER) & (1 << (ch * 4)) != 0
             && self.get(if ch < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((ch % 2) * 8) & 3 == 3
     }
+    pub(super) fn uses_sof(&self) -> bool {
+        self.id.usb_sof(self.ts(), self.get(reg::OR))
+            && (self.sms() >= 4 || (0..4).any(|ch| self.trc(ch)))
+    }
+    pub(super) fn external_itr(&self) -> bool {
+        self.id.dormant_trigger(self.ts())
+            || self.id.usb_sof(self.ts(), self.get(reg::OR))
+            || self.id.unconnected_itr(self.ts(), self.get(reg::OR))
+    }
     pub(super) fn itr(&self) -> Option<(usize, bool)> {
         let ts = self.ts() as usize;
-        if ts < 4 && (self.sms() >= 4 || (0..4).any(|ch| self.trc(ch))) {
+        if ts < 4 && !self.external_itr() && (self.sms() >= 4 || (0..4).any(|ch| self.trc(ch))) {
             self.id.itr(ts)
         } else {
             None
@@ -489,9 +498,7 @@ impl<I: TimInstance> Tim<I> {
                 continue;
             }
             let ccmr = self.get(if ch < 2 { reg::CCMR1 } else { reg::CCMR2 }) >> ((ch % 2) * 8);
-            if ccmr & 3 == 3
-                && (self.itr().is_none() && !self.id.dormant_trigger(self.ts()) || ccmr & 0xf0 != 0)
-            {
+            if ccmr & 3 == 3 && (self.itr().is_none() && !self.external_itr() || ccmr & 0xf0 != 0) {
                 return Some("unsupported: TIM TRC input capture");
             }
             if ccmr & 3 == 2 && (ch ^ 1) >= self.id.capabilities().channels as usize {
