@@ -9,7 +9,7 @@ struct Tag {
     dirty: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct XipCache {
     #[serde(serialize_with = "save_data")]
     data: Vec<u8>,
@@ -23,6 +23,43 @@ pub struct XipCache {
     rng: u32,
     #[serde(serialize_with = "save_next")]
     next: Vec<bool>,
+}
+
+// Snapshot diagnostics describe physical slots independently of lazy allocation.
+impl std::fmt::Debug for XipCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let data: Vec<_> = self
+            .data
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| **line != [0; 8])
+            .collect();
+        let tags: Vec<_> = self
+            .tags
+            .iter()
+            .enumerate()
+            .filter(|(_, tag)| tag.address.is_some())
+            .collect();
+        let next: Vec<_> = self
+            .next
+            .iter()
+            .enumerate()
+            .filter_map(|(set, &high)| high.then_some(set))
+            .collect();
+        f.debug_struct("XipCache")
+            .field("data", &data)
+            .field("tags", &tags)
+            .field("exact", &self.exact)
+            .field("strict", &self.strict)
+            .field("fault", &self.fault)
+            .field("counts", &self.counts)
+            .field("warned", &self.warned)
+            .field("rng", &self.rng)
+            .field("next", &next)
+            .finish()
+    }
 }
 
 impl Default for XipCache {
