@@ -311,8 +311,9 @@ impl Hstx {
     /// Validate bounded FIFO and trace geometry from saved state.
     pub fn valid_saved_state(&self) -> bool {
         self.fifo.len() <= HSTX_FIFO_DEPTH
-            && self.clk_phase < 2 * self.clkdiv()
-            && self.shreg_count <= self.n_shifts()
+            // CSR may have got a smaller divider or shift count since the last cycle.
+            && self.clk_phase < 32
+            && self.shreg_count <= 32
             && self.exp.lanes.valid()
     }
 

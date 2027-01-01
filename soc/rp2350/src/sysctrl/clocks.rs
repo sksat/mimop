@@ -472,9 +472,10 @@ impl Clocks {
             return 1;
         }
         // Output cycles repeat every `sys * div` cycles of clk_sys.
-        let start = now % (sys * div) * source / sys + lead;
-        let end = (now % (sys * div) + 1) * source / sys + lead;
-        end / div - start / div
+        let inputs =
+            |ticks: u64| (u128::from(ticks) * u128::from(source) / u128::from(sys)) as u64 + lead;
+        let start = now % (sys * div);
+        inputs(start + 1) / div - inputs(start) / div
     }
 
     pub(crate) fn hstx_valid(&self) -> bool {
@@ -537,6 +538,24 @@ mod tests {
         };
         let cycles: Vec<u64> = (0..8).map(|t| c.hstx_cycles(t)).collect();
         assert_eq!(cycles, [1, 1, 1, 2, 1, 1, 1, 2]);
+    }
+
+    #[test]
+    fn hstx_cycles_with_the_fastest_pll_do_not_overflow() {
+        let c = Clocks {
+            hstx: HstxRate {
+                source: 3_840_000_000,
+                sys: 3_840_000_000,
+                div: 4,
+                lead: 0,
+            },
+            ..Clocks::default()
+        };
+        let last = 4 * 3_840_000_000 - 1;
+        assert_eq!(
+            [last - 1, last, last + 1].map(|t| c.hstx_cycles(t)),
+            [0, 1, 0]
+        );
     }
 
     #[test]

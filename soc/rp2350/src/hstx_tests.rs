@@ -1049,3 +1049,17 @@ fn deterministic_replay_same_inputs_same_trace() {
     };
     assert_eq!(go(), go());
 }
+
+#[test]
+fn a_running_state_stays_valid_when_the_divider_or_the_shift_count_shrinks() {
+    let mut h = Hstx::new();
+    wr(&mut h, CSR, csr(true, false, 1, 0, 0, 0));
+    h.push_fifo(W0);
+    run(&mut h, 0, 13);
+    assert_eq!((h.clk_phase, h.shreg_count), (26, 13));
+    wr(&mut h, CSR, csr(true, false, 1, 8, 2, 0));
+    assert!(h.valid_saved_state());
+    run(&mut h, 13, 1);
+    assert!(h.clk_phase < 4);
+    assert!(h.valid_saved_state());
+}
