@@ -1,0 +1,336 @@
+//! SAI serial blocks. The caller supplies bit strobes or biphase unit intervals.
+use mimop::{
+    components::audio::{AudioPort, AudioSample},
+    time::Tick,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+const EN: u32 = 1 << 16;
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Sai {
+    global: u32,
+    blocks: [Block; 2],
+}
+#[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
+pub struct Pins {
+    pub fs: bool,
+    pub sd: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Block {
+    cfg: [u32; 5],
+    flags: u32,
+    fifo: VecDeque<u32>,
+    port: Option<AudioPort>,
+    pins: Pins,
+    bit: u16,
+    word: u32,
+    frame: u16,
+    stop: bool,
+    not_ready: bool,
+    queued: bool,
+}
+impl Default for Block {
+    fn default() -> Self {
+        Self {
+            cfg: [64, 0, 7, 0, 0],
+            flags: 0,
+            fifo: Default::default(),
+            port: None,
+            pins: Pins::default(),
+            bit: 0,
+            word: 0,
+            frame: 0,
+            stop: false,
+            not_ready: false,
+            queued: false,
+        }
+    }
+}
+impl Block {
+    fn rx(&self) -> bool {
+        self.cfg[0] & 1 != 0
+    }
+    fn protocol(&self) -> u32 {
+        self.cfg[0] >> 2 & 3
+    }
+    fn width(&self) -> u16 {
+        [0, 0, 8, 10, 16, 20, 24, 32][(self.cfg[0] >> 5 & 7) as usize]
+    }
+    fn length(&self) -> u16 {
+        match self.protocol() {
+            1 => 128,
+            2 => 256,
+            _ => (self.cfg[2] & 255) as u16 + 1,
+        }
+    }
+    fn slot(&self) -> u16 {
+        match self.cfg[3] >> 6 & 3 {
+            0 => self.width(),
+            1 => 16,
+            2 => 32,
+            _ => 0,
+        }
+    }
+    fn check(&self) -> Result<(), &'static str> {
+        if self.cfg[1] & 7 > 4 || self.cfg[0] >> 10 & 3 == 3 {
+            return Err("reserved SAI threshold or synchronization");
+        }
+        if self.cfg[1] & 0xc000 != 0 {
+            return Err("SAI companding");
+        }
+        match self.protocol() {
+            0 => {
+                let count = ((self.cfg[3] >> 8) & 15) + 1;
+                if self.width() == 0
+                    || self.width() + (self.cfg[3] & 31) as u16 > self.slot()
+                    || u32::from(self.slot()) * count != u32::from(self.length())
+                {
+                    return Err("invalid SAI frame or slot size");
+                }
+            }
+            1 if !self.rx() => {}
+            2 if matches!(self.width(), 16 | 20) => {}
+            _ => return Err("invalid SAI protocol or width"),
+        }
+        Ok(())
+    }
+    fn status(&self) -> u32 {
+        let level = match self.fifo.len() {
+            0 => 0,
+            8 => 5,
+            n if self.rx() => 1 + n / 2,
+            n => n.div_ceil(2),
+        } as u32;
+        let request = (level > (self.cfg[1] & 7)) == self.rx();
+        self.flags | level << 16 | u32::from(request) << 3
+    }
+    fn read(&mut self, i: usize) -> u32 {
+        match i {
+            0..=4 => self.cfg[i],
+            5 => self.status(),
+            7 => self.fifo.pop_front().unwrap_or_default(),
+            _ => 0,
+        }
+    }
+    fn write(&mut self, i: usize, v: u32, lanes: u32) -> Result<(), &'static str> {
+        match i {
+            0..=4 => {
+                let mut mask = lanes & [0x7fb3fef, 0xffff, 0x77fff, 0xffff0fdf, 127][i];
+                if self.cfg[0] & EN != 0 {
+                    mask &= match i {
+                        0 => EN | 1 << 17,
+                        1 => 0x3fff,
+                        4 => 127,
+                        _ => 0,
+                    };
+                }
+                if i == 0 && mask & EN != 0 && v & EN == 0 && self.bit != 0 {
+                    self.stop = true;
+                    mask &= !EN;
+                }
+                if i == 1 && mask & v & 8 != 0 {
+                    self.fifo.clear();
+                }
+                self.cfg[i] = self.cfg[i] & !mask | v & mask;
+                self.cfg[1] &= !8;
+                if self.cfg[0] & EN != 0
+                    && let Err(e) = self.check()
+                {
+                    self.cfg[0] &= !EN;
+                    return Err(e);
+                }
+            }
+            6 => self.flags &= !(lanes & v & 0x77),
+            7 if !self.rx() && self.fifo.len() < 8 => self.fifo.push_back(v & lanes),
+            _ => {}
+        }
+        Ok(())
+    }
+    fn transmit(&mut self) -> u32 {
+        let Some(v) = self.fifo.pop_front() else {
+            self.flags |= 1;
+            return 0;
+        };
+        if self.cfg[1] & 32 == 0 {
+            v
+        } else if self.cfg[1] & 64 != 0 {
+            self.word
+        } else {
+            0
+        }
+    }
+    fn spdif(&mut self) {
+        let bit = self.bit % 64;
+        if bit == 0 {
+            let v = self.transmit() & 0x7ffffff;
+            self.word = v | (v.count_ones() & 1) << 27;
+
+            self.pins.fs = self.pins.sd;
+            self.pins.sd = !self.pins.fs;
+        } else if bit < 8 {
+            let code = if self.bit >= 64 {
+                0xe4
+            } else if self.frame == 0 {
+                0xe8
+            } else {
+                0xe2
+            };
+            self.pins.sd = self.pins.fs ^ (code & (128 >> bit) != 0);
+        } else if bit.is_multiple_of(2) || self.word & (1 << ((bit - 8) / 2)) != 0 {
+            self.pins.sd = !self.pins.sd;
+        }
+    }
+    fn shift(&mut self, sd: bool, now: Tick) {
+        let ac = self.protocol() == 2;
+        let (slot, pos, end, width, offset) = if ac {
+            self.pins.fs = self.bit < 16;
+            if self.bit < 16 {
+                (0, self.bit, 16, 16, 0)
+            } else {
+                (
+                    1 + (self.bit - 16) / 20,
+                    (self.bit - 16) % 20,
+                    20,
+                    self.width(),
+                    0,
+                )
+            }
+        } else {
+            let fr = self.cfg[2];
+            let phase = (self.bit + ((fr >> 18) & 1) as u16) % self.length();
+            self.pins.fs = (phase <= ((fr >> 8) & 127) as u16) == (fr & (1 << 17) != 0);
+            (
+                self.bit / self.slot(),
+                self.bit % self.slot(),
+                self.slot(),
+                self.width(),
+                (self.cfg[3] & 31) as u16,
+            )
+        };
+        if !ac || slot != 0 {
+            if self.cfg[3] & (1 << (16 + slot)) == 0 || ac && self.not_ready {
+                self.pins.sd = false;
+                return;
+            }
+        }
+        let mono = self.cfg[0] & 4096 != 0 && slot == 1;
+        if pos == 0 {
+            if self.rx() {
+                let input = self
+                    .port
+                    .as_mut()
+                    .and_then(|p| p.try_input(now, slot as u8));
+                self.queued = input.is_some();
+                self.word = input.unwrap_or_default() as u32;
+            } else if !mono {
+                self.word = self.transmit();
+            }
+        }
+        self.pins.sd = false;
+        if (offset..offset + width).contains(&pos) {
+            let i = if !ac && self.cfg[0] & 256 != 0 {
+                pos - offset
+            } else {
+                width - 1 - (pos - offset)
+            };
+            if self.rx() {
+                if !self.queued {
+                    self.word |= u32::from(sd) << i;
+                }
+            } else {
+                self.pins.sd = self.word & (1 << i) != 0;
+            }
+        }
+        if pos + 1 != end {
+            return;
+        }
+        let value = self.word & (u32::MAX >> (32 - width));
+        if self.rx() {
+            if ac && slot == 0 {
+                self.not_ready = value & 0x8000 == 0;
+                if self.not_ready {
+                    self.flags |= 16;
+                }
+            }
+            if !mono && !self.not_ready {
+                if self.fifo.len() == 8 {
+                    self.flags |= 1;
+                } else {
+                    self.fifo.push_back(value);
+                }
+            }
+        } else if let Some(p) = &mut self.port {
+            p.capture(AudioSample {
+                tick: now,
+                channel: slot as u8,
+                value: ((value << (32 - width)) as i32) >> (32 - width),
+            });
+        }
+    }
+}
+impl Sai {
+    pub fn valid(&self) -> bool {
+        self.blocks.iter().all(|b| {
+            b.bit < b.length()
+                && b.frame < 192
+                && b.fifo.len() <= 8
+                && b.port.as_ref().is_none_or(AudioPort::valid)
+                && (b.cfg[0] & EN == 0 || b.check().is_ok())
+        })
+    }
+    pub fn irq(&self) -> bool {
+        self.blocks.iter().any(|b| b.cfg[4] & b.status() != 0)
+    }
+    pub fn dma(&self, index: usize) -> bool {
+        let b = &self.blocks[index];
+        b.cfg[0] & (1 << 17) != 0 && b.status() & 8 != 0
+    }
+    pub fn port(&mut self, index: usize) -> &mut AudioPort {
+        self.blocks[index].port.get_or_insert_with(Default::default)
+    }
+    pub fn write(&mut self, off: u32, v: u32, lanes: u32) -> Result<(), &'static str> {
+        match off {
+            0 => {
+                let m = lanes & 0x33;
+                self.global = self.global & !m | v & m;
+                Ok(())
+            }
+            4..=67 => self.blocks[((off - 4) / 32) as usize].write(
+                ((off - 4) % 32 / 4) as usize,
+                v,
+                lanes,
+            ),
+            _ => Err("unsupported SAI register"),
+        }
+    }
+    pub fn read(&mut self, off: u32) -> u32 {
+        match off {
+            0 => self.global,
+            4..=67 => self.blocks[((off - 4) / 32) as usize].read(((off - 4) % 32 / 4) as usize),
+            _ => 0,
+        }
+    }
+    pub fn clock(&mut self, index: usize, sd: bool, now: Tick) -> Pins {
+        let b = &mut self.blocks[index];
+        if b.cfg[0] & EN == 0 {
+            return Pins::default();
+        }
+        if b.protocol() == 1 {
+            b.spdif()
+        } else {
+            b.shift(sd, now);
+        }
+        b.bit += 1;
+        if b.bit == b.length() {
+            b.bit = 0;
+            b.frame = (b.frame + 1) % 192;
+            if b.stop {
+                b.cfg[0] &= !EN;
+                b.stop = false;
+            }
+        }
+        b.pins
+    }
+}

@@ -1,0 +1,62 @@
+// RM0390 §28.5, RM0351 §43.5, RM0433 §§51.4.4–9 and 51.6.
+use mimop::time::Tick;
+use mimop_stm32_common::ip::{sai::Sai, spdifrx::Receiver};
+#[test]
+fn tdm_synchronized_blocks() {
+    let mut s = Sai::default();
+    assert_eq!(s.read(24), 8);
+    for base in [4, 36] {
+        s.write(base + 8, 63, !0).unwrap();
+        s.write(base + 12, 0x50000 | 3 << 8, !0).unwrap();
+        s.write(base + 16, 9, !0).unwrap();
+    }
+    s.write(32, 0x9123, !0).unwrap();
+    s.write(32, 0x4567, !0).unwrap();
+    s.write(36, 0x30483, !0).unwrap();
+    s.write(4, 0x30080, !0).unwrap();
+    for t in 0..64 {
+        let bit = s.clock(0, false, Tick(t));
+        s.clock(1, bit.sd, Tick(t));
+        if t == 28 {
+            s = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+            assert!(s.valid());
+        }
+    }
+    assert!(s.irq() && s.dma(0) && s.dma(1));
+    assert_eq!(s.read(64), 0x9123);
+    assert_eq!(s.read(64), 0x4567);
+    assert!(!s.dma(1));
+    s.clock(0, false, Tick(65));
+    assert_eq!(s.read(24) & 1, 1);
+    s.write(28, 1, !0).unwrap();
+    assert_eq!(s.read(24) & 1, 0);
+}
+
+// RM0433 §51.4.12 Table 438 and §52.3.2. Recover standard preambles of both polarities.
+#[test]
+fn biphase_loopback() {
+    let mut s = Sai::default();
+    let mut r = Receiver::default();
+    r.write(0, 3, !0).unwrap();
+    s.write(4, 0x10044, !0).unwrap();
+    for n in 0..385 {
+        s.write(32, 0xabcd, !0).unwrap();
+        for bit in 0..64 {
+            r.symbol(0, s.clock(0, false, Tick(64 * n + bit)).sd, 8);
+        }
+    }
+    assert_eq!(r.read(8) & 0x1ff, 0x31);
+    assert_eq!(r.read(16), 0x1000abcd);
+}
+
+// RM0433 §51.4.11, Figure 659. The codec-ready bit gates the entire frame.
+#[test]
+fn ac97_not_ready() {
+    let mut s = Sai::default();
+    s.write(16, 0x1fff0000, !0).unwrap();
+    s.write(4, 0x1008b, !0).unwrap();
+    for t in 0..256 {
+        s.clock(0, false, Tick(t));
+    }
+    assert_eq!(s.read(24) & 0x70010, 16);
+}

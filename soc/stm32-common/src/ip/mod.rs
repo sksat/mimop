@@ -26,6 +26,7 @@ pub mod lptim;
 pub mod quadspi;
 pub mod rtc_clock;
 pub mod rtc_v2;
+pub mod sai;
 pub mod serial;
 pub mod spdifrx;
 pub mod spi;
