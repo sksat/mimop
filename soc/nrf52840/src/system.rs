@@ -714,3 +714,32 @@ fn debugger_watch_contract() {
         assert!(s.scs.dwt.watch(0x20000000, 4, f, false));
     }
 }
+
+// PS §§4.8.5, 5.4.3.24. CMSIS core_cm4.h ITM_Type, TPI_Type.
+// Arm DDI0553B.n F1.2.10 and F1.2.2. probe-rs component/dwt.rs uses FUNCTION=3.
+#[test]
+fn swo_packets() {
+    let mut s = System::default();
+    for (a, v) in [
+        (0x4000055c, 0x10000u32),
+        (0xe000edfc, 1 << 24),
+        (0xe0040010, 1),
+        (0xe00400f0, 2),
+        (0xe0000e80, 9),
+        (0xe0000e00, 2),
+        (0xe0001020, 0x20000000),
+        (0xe0001028, 3),
+    ] {
+        s.cpu_write_sized(a, &v.to_le_bytes()).unwrap();
+    }
+    s.cpu_write_sized(0xe0000004, &[42]).unwrap();
+    assert_eq!(s.bus.outputs().1 >> 32 & 1, 0);
+    s.bus.flash[..4].copy_from_slice(&[1, 0x60, 0x30, 0xbf]);
+    use mimop::debug::DebugTarget;
+    s.write_register(0, 0, 0x20000000);
+    s.write_register(0, 1, 0x12345678);
+    s.run(Tick(39), |_| {});
+    assert!(s.bus.take_swo().is_empty());
+    s.run(Tick(280), |_| {});
+    assert_eq!(s.bus.take_swo(), [9, 42, 0x8f, 0x78, 0x56, 0x34, 0x12]);
+}

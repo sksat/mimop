@@ -315,9 +315,12 @@ impl<
                 if B::Chip::DWT_COMPARATORS
                     && self.scs.dwt.active()
                     && self.privileged.into().instruction
-                    && result.is_ok()
+                    && let Ok(v) = &result
+                    && let Some(h) = self.scs.dwt_data(address, false)
                 {
-                    self.scs.dwt_data(address, false);
+                    self.bus.set_now(self.tick);
+                    self.bus.trace_data(h, width, *v);
+                    self.needs_boundary = true;
                 }
                 result
             }
@@ -349,6 +352,12 @@ impl<
     }
     fn read_inner(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         if self.ppb(address, false)? {
+            if B::Chip::DWT_COMPARATORS && address < 0xe0001000 {
+                return self
+                    .bus
+                    .trace_access(address, width, None, self.scs.trace_enabled())
+                    .ok_or(BusError::Unmapped { address });
+            }
             if Self::nvic_address(address) {
                 return match width {
                     AccessWidth::Word if address & 3 == 0 => self.scs.nvic.read(address),
@@ -382,8 +391,11 @@ impl<
                     && self.scs.dwt.active()
                     && self.privileged.into().instruction
                     && result.is_ok()
+                    && let Some(h) = self.scs.dwt_data(address, true)
                 {
-                    self.scs.dwt_data(address, true);
+                    self.bus.set_now(self.tick);
+                    self.bus.trace_data(h, width, value);
+                    self.needs_boundary = true;
                 }
                 result
             }
@@ -412,6 +424,13 @@ impl<
         self.sync_peripheral_time(address);
         if self.ppb(address, true)? {
             self.touched_scs = true;
+            if B::Chip::DWT_COMPARATORS && address < 0xe0001000 {
+                return self
+                    .bus
+                    .trace_access(address, width, Some(value), self.scs.trace_enabled())
+                    .map(|_| ())
+                    .ok_or(BusError::Unmapped { address });
+            }
             if Self::nvic_address(address) {
                 return match width {
                     AccessWidth::Word if address & 3 == 0 => self.scs.nvic.write(address, value),

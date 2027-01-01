@@ -127,8 +127,8 @@ impl Bus {
         let (mut dir, mut out) = self.i2s.outputs(dir | mask, (out & !mask) | high);
         match self.clock.trace >> 16 {
             1 => {
-                dir &= !(1 << 32);
-                out &= !(1 << 32);
+                dir |= 1 << 32;
+                out = (out & !(1 << 32)) | (u64::from(self.trace.high()) << 32);
             }
             2 => {
                 let data = (1 << 11) | (1 << 12) | (1 << 32) | (1 << 41);
@@ -239,6 +239,9 @@ impl Bus {
         }
         if self.next_due == Some(now) {
             if self.device_due == Some(now) {
+                if self.trace.due == Some(now) {
+                    self.swo_advance();
+                }
                 if self.mwu.due() == Some(now) {
                     self.watch_advance();
                 }

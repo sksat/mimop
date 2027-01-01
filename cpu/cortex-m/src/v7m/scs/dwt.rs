@@ -35,7 +35,7 @@ impl Dwt {
         match a & 15 {
             0 => slot.address = v,
             4 => slot.mask = v & 31,
-            8 if matches!(v & 15, 0 | 4..=7)
+            8 if matches!(v & 15, 0 | 3..=7)
                 && v & 0x320 == 0
                 && (v & 128 == 0 || a == 0xe0001028 && v & 15 == 4) =>
             {
@@ -106,9 +106,17 @@ impl<C: V7mChip> Scs<C> {
             }
         }
     }
-    pub(crate) fn dwt_data(&mut self, a: u32, write: bool) {
-        for s in &mut self.dwt.slots {
+    pub(crate) fn trace_enabled(&self) -> bool {
+        self.demcr & (1 << 24) != 0
+    }
+    pub(crate) fn dwt_data(&mut self, a: u32, write: bool) -> Option<u8> {
+        let mut packet = None;
+        for (i, s) in self.dwt.slots.iter_mut().enumerate() {
             let f = s.function & 15;
+            if f == 3 && self.demcr & (1 << 24) != 0 && (a ^ s.address) >> s.mask == 0 {
+                s.function |= MATCHED;
+                packet = Some(0x84 | (i as u8) << 4 | u8::from(write) << 3);
+            }
             if (s.host || self.demcr & (1 << 24) != 0)
                 && (f == 7 || f == 5 + u32::from(write))
                 && (a ^ s.address) >> s.mask == 0
@@ -118,5 +126,6 @@ impl<C: V7mChip> Scs<C> {
                 self.dwt.hit = Some((s.address, f));
             }
         }
+        packet
     }
 }

@@ -1190,7 +1190,7 @@ because the bootloader and UF2 files are not supported.
 | Access control lists (ACL) | 🟡 | Eight write-once regions, two-cycle activation, flash access faults and debugger RAZ/WI. Overlap priority is unspecified. |
 | Memory watch unit (MWU) | 🟡 | CPU reads and writes, inclusive ranges, peripheral subregions, two-cycle events, PPI, IRQ and NMI. Debugger MMIO reads can trigger a watch. |
 | Power-fail comparator (POF) | 🟡 | `bus.set_supply_mv(vdd, vddh)` drives thresholds, 50 mV hysteresis, POFWARN, PPI, IRQ and flash write inhibition. CPU sleep gates sampling until wake unless HFXO, synthesized LFCLK or a timed HF peripheral requests the clock. Untimed peripheral requests remain open. |
-| Trace (ITM, ETM) | 🟡 | TRACECONFIG selects SWO or parallel pins and divided TRACECLK. PS §4.8.5 omits ITM and ETM packet formats and TPIU serialization. Data pins have no waveform. |
+| Trace (ITM, ETM) | 🟡 | TRACECONFIG selects SWO or parallel pins and divided TRACECLK. ITM stimulus and DWT FUNCTION=3 value packets use Arm DDI0553B.n F1.2.10 and F1.2.2. Select NRZ (SPPR=2) and formatter bypass. P1.00 in CLI `--vcd` sends 8N1 at trace port speed divided by ACPR+1. Read completed bytes with `bus.take_swo()`. No formatter frames, timestamps, Manchester, parallel data or ETM instruction stream. |
 | CryptoCell engines | 🟡 | CC_RNG accepts completed 192-bit samples via `bus.supply_cc310_entropy`, with EHR and host interrupts. nrf-pac 0.4.0 maps the engines. Synchronous memory DMA supports bypass and software-key AES-128 ECB and CBC encryption with completion interrupts. No DMA latency, direct FIFO, noise acquisition, other AES modes, HASH, ChaCha or PKA execution. |
 
 For a deterministic radio link, call `board.soc_mut().bus.take_transmissions()` after TX starts.

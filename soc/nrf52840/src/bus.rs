@@ -1,6 +1,7 @@
 mod acl;
 mod mwu;
 mod temp;
+mod trace;
 const TEMP: u32 = 0x4000c000;
 pub(crate) mod power;
 use power::Dma;
@@ -125,6 +126,7 @@ pub struct Bus {
     pub(crate) identity: [u32; 5],
     acl: [acl::Region; 8],
     pub(crate) acl_enabled: bool,
+    trace: trace::Trace,
     mwu: mwu::Watch,
     power: power::Power,
     pwm: Box<[pwm::Pwm; 4]>,
@@ -205,6 +207,7 @@ impl Default for Bus {
             ],
             acl: Default::default(),
             acl_enabled: false,
+            trace: Default::default(),
             mwu: Default::default(),
             power: Default::default(),
             pwm: Default::default(),
@@ -244,6 +247,7 @@ impl Default for Bus {
 impl Bus {
     fn earliest_device(&self) -> Option<u64> {
         [
+            self.trace.due,
             self.mwu.due(),
             self.nvmc.due,
             self.ppi_due,
@@ -390,6 +394,9 @@ impl Bus {
         changed
     }
     fn access(&mut self, a: u32, w: Option<u32>) -> Option<u32> {
+        if (0xe0040000..0xe0041000).contains(&a) {
+            return self.trace_reg(a, w);
+        }
         if !a.is_multiple_of(4) {
             return None;
         }
@@ -623,6 +630,31 @@ impl PollBus for Bus {
     }
 }
 impl V7mBus for Bus {
+    fn trace_access(
+        &mut self,
+        a: u32,
+        width: AccessWidth,
+        w: Option<u32>,
+        enabled: bool,
+    ) -> Option<u32> {
+        if a < 0xe0000080 && a & 3 == 0 {
+            let port = (a & 127) / 4;
+            if enabled
+                && self.trace.ter & (1 << port) != 0
+                && let Some(v) = w
+            {
+                self.packet((port << 3) as u8, width, v);
+            }
+            return Some(1);
+        }
+        self.trace_reg(a, w)
+    }
+    fn trace_data(&mut self, h: u8, width: AccessWidth, value: u32) {
+        if self.trace.tcr & 8 != 0 {
+            self.packet(h, width, value)
+        }
+    }
+
     const FLASH_BASE: u32 = 0;
     const FLASH_SIZE: u32 = 1024 * 1024;
     const SRAM_BASE: u32 = RAM;

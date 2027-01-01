@@ -644,6 +644,23 @@ mod target_replay {
     }
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(8))]
+        // PS §5.4.3.24, DDI0553B.n F1.2.10.
+        #[test]
+        fn swo_replay(cut in 1..99u64,word in any::<u32>()){
+            let mut a=Board::<TestBoard>::new();
+            a.system.bus.load_flash(0,&[0x30,0xbf]);
+            for (addr,value) in [(0x4000055c,0x10000u32),(0xe000edfc,1<<24),(0xe00400f0,2),(0xe0000e80,1),(0xe0000e00,1),(0xe0000000,word)]{
+                assert!(mimop_cortex_m::bmp::Machine::bus_write(&mut a.system,addr,&value.to_le_bytes()));
+            }
+            a.run_until(Tick(cut));
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick()<Tick(100){assert!(a.step_one())}
+            b.run_until(Tick(100));
+            prop_assert!(save(&a)==save(&b));
+            prop_assert_eq!(&b.system.bus.take_swo()[1..],&word.to_le_bytes());
+        }
         // PS §§4.8.2.1.2–3, 4.5. Use tERASEALL as the CTRL-AP recovery time.
         #[test]
         fn ctrl_erase_replay(left in 1..500u64){

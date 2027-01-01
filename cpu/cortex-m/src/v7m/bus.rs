@@ -38,6 +38,16 @@ pub trait PollBus {
 
 /// Raw memory and peripheral transfers below PPB and bit-band translation.
 pub trait V7mBus: BusAccessor<()> + PollBus {
+    fn trace_access(
+        &mut self,
+        _a: u32,
+        _width: AccessWidth,
+        _w: Option<u32>,
+        _enabled: bool,
+    ) -> Option<u32> {
+        None
+    }
+    fn trace_data(&mut self, _header: u8, _width: AccessWidth, _value: u32) {}
     /// A controller may need the checked CPU path independently of MPU state.
     const TIMED_FLASH: bool = false;
     /// Data driven by a slave despite a precise read error.
