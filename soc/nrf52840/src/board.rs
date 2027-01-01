@@ -723,6 +723,21 @@ mod target_replay {
             prop_assert!(save(&a)==save(&b));
         }
         #[test]
+        // PS v1.1 §6.14.
+        fn nfc_replay(cut in 1..31000u64,key in any::<u32>()){
+            let mut a=Board::<TestBoard>::new();
+            let bus=&mut a.system.bus;
+            bus.set_nfc_field(true);bus.load_flash(0,&[0x30,0xbf]);
+            for (r,v) in [(RAM,key),(0x40005590,key),(0x40005000,1)]{bus.write32(&(),r,v).unwrap()}
+            a.run_until(Tick(cut));
+            let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
+            let mut b=Board::<TestBoard>::new();
+            b.restore_state(&save(&a)).unwrap();
+            while a.current_tick()<Tick(35000) {assert!(a.step_one())}
+            b.run_until(Tick(35000));
+            prop_assert!(save(&a)==save(&b));
+        }
+        #[test]
         // PS v1.1 §6.20.
         fn radio_replay(cut in 1..2550u64,key in any::<u32>()){
             let mut a=Board::<TestBoard>::new();

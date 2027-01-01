@@ -17,7 +17,9 @@ use mimop::usb::link::{Controller, Link};
 mod comparator;
 use comparator::COMP;
 mod crypto;
+mod nfct;
 mod pdm;
+const NFCT: u32 = 0x40005000;
 mod qspi;
 const PDM: u32 = 0x4001d000;
 mod radio;
@@ -93,6 +95,7 @@ pub struct Bus {
     temp: temp::Temp,
     egu: [Signal; 6],
     qdec: qdec::Qdec,
+    nfct: Box<nfct::Tag>,
     pdm: pdm::Pdm,
     qspi: Box<qspi::Qspi>,
     radio: Box<radio::Radio>,
@@ -151,6 +154,7 @@ impl Default for Bus {
             temp: Default::default(),
             egu: Default::default(),
             qdec: Default::default(),
+            nfct: Default::default(),
             pdm: Default::default(),
             qspi: Default::default(),
             radio: Default::default(),
@@ -213,6 +217,7 @@ impl Bus {
             self.radio.signal.due,
             self.qspi.signal.due,
             self.pdm.signal.due,
+            self.nfct.signal.due,
             self.i2s.signal.due,
             self.comp.signal.due,
         ]
@@ -249,6 +254,7 @@ impl Bus {
         fresh.reset_pin = pin == fresh.uicr[0x204 / 4] && pin & 0x8000003f == 18;
         fresh.nvmc.progress.clone_from(&self.nvmc.progress);
         fresh.now = self.now;
+        fresh.nfct.field = self.nfct.field;
         fresh.pdm.samples = std::mem::take(&mut self.pdm.samples);
         fresh.keep_nor(self);
         fresh.inherit_usb(self);
@@ -294,6 +300,7 @@ impl Bus {
                 28 => nvic.set_line(1, self.radio.signal.events.irq()),
                 29 => nvic.set_line(41, self.qspi.signal.events.irq()),
                 30 => nvic.set_line(29, self.pdm.signal.events.irq()),
+                31 => nvic.set_line(5, self.nfct.signal.events.irq()),
                 _ => unreachable!(),
             }
         }
@@ -322,7 +329,8 @@ impl Bus {
         }
         match base {
             0x40014000..=0x40019000 => return self.device(base, o, w),
-            ADC | WDT | RNG | TEMP | QDEC | COMP | PDM | QSPI | RADIO | CRYPTO | ECB | I2S => {
+            ADC | WDT | RNG | TEMP | QDEC | COMP | NFCT | PDM | QSPI | RADIO | CRYPTO | ECB
+            | I2S => {
                 return self.device(base, o, w);
             }
             PPI => {
@@ -580,6 +588,7 @@ impl Bus {
             && self.radio.valid()
             && self.qspi.valid()
             && self.pdm.valid()
+            && self.nfct.valid()
             && self.i2s.valid()
             && self.comp.valid()
             && self

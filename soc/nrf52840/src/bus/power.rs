@@ -113,8 +113,10 @@ impl Bus {
             if debug {
                 self.power.state = State::Emulated;
             } else {
+                let sense = self.nfct.sense;
                 let lp = (self.comp.enable == 1).then(|| std::mem::take(&mut self.comp));
                 self.retained_reset(0, true);
+                self.nfct.sense = sense;
                 if let Some(c) = lp {
                     self.comp = c;
                 }
@@ -133,6 +135,7 @@ impl Bus {
             }
         }
         let reason = (u32::from(self.detect != 0) << 16)
+            | (u32::from(self.nfct.sense && self.nfct.field) << 19)
             | (u32::from(self.analog_wake.is_some_and(|due| due <= tick)) << 17)
             | (u32::from(self.power.vbus_edge) << 20)
             | (u32::from(debug && self.powered_down()) << 18);

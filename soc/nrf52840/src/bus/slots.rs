@@ -48,6 +48,7 @@ pub(crate) fn name(a: u32) -> &'static str {
         0x40002 => "UARTE0/UART0",
         0x40003 => "SPIM0/TWIM0/SPIS0/TWIS0",
         0x40004 => "SPIM1/TWIM1/SPIS1/TWIS1",
+        0x40005 => "NFCT",
         0x40006 => "GPIOTE",
         0x40007 => "SAADC",
         0x40008 => "TIMER0",

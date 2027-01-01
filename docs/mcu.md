@@ -824,7 +824,8 @@ because the bootloader and UF2 files are not supported.
 | ECB with EasyDMA | ✅ | |
 | QSPI | 🟡 | EasyDMA, XIP at `0x12000000`, erase, custom instructions and deep power-down. The NOR model completes writes and erases immediately. No pin-level routing, XIP stalls or 32-bit addresses. |
 | PDM | 🟡 | Queue PCM frames with `bus.push_pdm_frame(falling, rising)` at default gain. Models clock division, ratio, gain and stereo or mono DMA. No bitstream filter or microphone startup noise. |
-| NFC, CryptoCell | ❌ | |
+| NFC-A | 🟡 | Rust reader via `bus.set_nfc_field`, `inject_nfc` and `take_nfc_frame`. Field wake, full UID cascade selection, CRC-A and EasyDMA. Implicit parity and framing, no partial-bit anticollision or exact frame grid. |
+| CryptoCell | ❌ | |
 
 For a deterministic radio link, call `board.soc_mut().bus.take_transmissions()` after TX starts.
 Pass the resulting `mimop::air::Medium` to each peer with `bus.inject_air(batch.clone())`

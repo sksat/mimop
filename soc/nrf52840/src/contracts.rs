@@ -1516,3 +1516,53 @@ fn microphone_frames() {
         );
     }
 }
+
+// PS v1.1 §§5.3.3, 6.14.2, 6.14.14.2.
+#[test]
+fn nfc_wake() {
+    let mut b = Bus::default();
+    writes(&mut b, 0x40005000, &[(8, 1)]);
+    writes(&mut b, 0x40000000, &[(0x500, 1)]);
+    assert!(!b.power_transition(false, 0));
+    b.set_nfc_field(true);
+    assert!(b.power_transition(false, 0));
+    assert_eq!(b.read32(&(), 0x40000400).unwrap(), 1 << 19);
+    assert_eq!(b.read32(&(), 0x40005410).unwrap(), 0);
+}
+
+// PS v1.1 §§6.14.5–8. CRC-A of READ page 4 is 26 ee.
+#[test]
+fn nfc_select_read() {
+    const N: u32 = 0x40005000;
+    let mut b = Bus::default();
+    writes(&mut b, N, &[(0x590, 0x04010203), (0x200, 1), (8, 1)]);
+    b.set_nfc_field(true);
+    assert_eq!(b.next_event(), Some(Tick(1280)));
+    next(&mut b);
+    next(&mut b);
+    let exchange = |b: &mut Bus, data: &[u8], bits: usize| {
+        assert!(b.inject_nfc(data, bits));
+        while b.next_event().is_some() {
+            next(b)
+        }
+        b.take_nfc_frame().unwrap().0
+    };
+    assert_eq!(exchange(&mut b, &[0x26], 7), [1, 0]);
+    assert_eq!(exchange(&mut b, &[0x93, 0x20], 16), [4, 1, 2, 3, 4]);
+    let mut select = vec![0x93, 0x70, 4, 1, 2, 3, 4];
+    select.extend(Bus::crc_a(&select));
+    assert_eq!(exchange(&mut b, &select, 72), [0, 0xfe, 0x51]);
+    assert_eq!(b.read32(&(), N + 0x14c).unwrap(), 1);
+    writes(&mut b, N, &[(0x510, 0x20000000), (0x514, 16), (0x1c, 1)]);
+    assert!(b.inject_nfc(&[0x30, 4, 0x26, 0xee], 32));
+    while b.next_event().is_some() {
+        next(&mut b)
+    }
+    assert_eq!(b.ram[..4], [0x30, 4, 0x26, 0xee]);
+    assert_eq!(b.read32(&(), N + 0x40c).unwrap(), 0);
+    writes(&mut b, N, &[(0x51c, 16), (12, 1)]);
+    while b.next_event().is_some() {
+        next(&mut b)
+    }
+    assert_eq!(b.take_nfc_frame().unwrap().0, [0x30, 4, 0x26, 0xee]);
+}

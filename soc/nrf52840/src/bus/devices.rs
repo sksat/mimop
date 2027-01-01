@@ -44,6 +44,7 @@ fn layout(base: u32) -> Option<(usize, u32, u32)> {
             Some((17 + ((base - 0x40014000) >> 12) as usize, 0xffff, 0xffff))
         }
         I2S => Some((26, 3, 38)),
+        NFCT => Some((31, 0x68f, nfct::MASK)),
         PDM => Some((30, 3, 7)),
         QSPI => Some((29, 31, 1)),
         RADIO => Some((28, 0x1fff, radio::MASK)),
@@ -83,6 +84,7 @@ impl Bus {
             28 => &mut self.radio.signal,
             29 => &mut self.qspi.signal,
             30 => &mut self.pdm.signal,
+            31 => &mut self.nfct.signal,
             _ => unreachable!(),
         }
     }
@@ -129,6 +131,7 @@ impl Bus {
                     }
                     result
                 }
+                NFCT => self.nfct.access(self.now, &self.ram, o, w),
                 PDM => self.pdm.access(self.now, o, w),
                 QSPI => self.qspi.access(self.now, o, w),
                 RADIO => self.radio.access(self.now, &self.ram, o, w),
@@ -180,6 +183,12 @@ impl Bus {
             }
             self.resolve();
             self.finish_device(26, I2S);
+        }
+        if self.nfct.signal.due == Some(now) {
+            if self.nfct.advance(now, &mut self.ram).is_none() {
+                self.failure = Some("NFCT unsupported frame or invalid EasyDMA".into());
+            }
+            self.finish_device(31, NFCT);
         }
         if self.pdm.signal.due == Some(now) {
             if self.pdm.advance(now, &mut self.ram).is_none() {
