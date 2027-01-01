@@ -297,6 +297,34 @@ fn peripheral_decode_sweep() {
             ));
         }
     }
+    // RM0433 §51.3 and Tables 441 and 447. Only SAI1 and SAI4 include PDM.
+    for (i, base) in [0x4001_5800, 0x4001_5c00, 0x4001_6000, 0x5800_5400]
+        .into_iter()
+        .enumerate()
+    {
+        let last = if matches!(i, 0 | 3) { 0x48 } else { 0x40 };
+        for width in [AccessWidth::Byte, AccessWidth::HalfWord, AccessWidth::Word] {
+            for offset in (0..=last).step_by(4) {
+                assert!(matches!(bus.check(base+offset,width),Ok(Target::Sai(id)) if id==i));
+            }
+            assert!(matches!(
+                bus.check(base + last + 4, width),
+                Err(BusError::Unmapped { .. })
+            ));
+        }
+    }
+    for width in [AccessWidth::Byte, AccessWidth::HalfWord, AccessWidth::Word] {
+        for offset in (0..=0x18).step_by(4) {
+            assert!(matches!(
+                bus.check(0x4000_4000 + offset, width),
+                Ok(Target::Spdif)
+            ));
+        }
+        assert!(matches!(
+            bus.check(0x4000_401c, width),
+            Err(BusError::Unmapped { .. })
+        ));
+    }
     let hashes = [0x1ff, 0x400, 0x480, 0x500, 0x510, 0x520, 0x580, 0x5c0].map(|window| {
         let base = window << 20;
         let mut hash = 0xcbf29ce484222325u64;
@@ -323,12 +351,12 @@ fn peripheral_decode_sweep() {
         hashes,
         [
             11040956011032562894,
-            4641008065016826179,
+            14681367906888602816,
             12326479890756095719,
             9166050843357416291,
             9822214828889278748,
             15560633511522575131,
-            10373802766406660322,
+            5983028189172844310,
             5475700978508926192
         ]
     );
