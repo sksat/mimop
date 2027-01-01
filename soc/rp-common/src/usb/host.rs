@@ -179,6 +179,10 @@ impl Port {
         self.run = Run::default();
     }
     pub(super) fn inject(&mut self, event: BusEvent) -> Result<(), &'static str> {
+        if event == BusEvent::Reset {
+            self.command(SIE_CTRL_RESET_BUS);
+            return Ok(());
+        }
         let f = self
             .run
             .flight

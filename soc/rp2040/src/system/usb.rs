@@ -289,19 +289,30 @@ fn board_pair_setup() {
     let [host, device] = boards;
     let mut pair = Pair::new(host, device).unwrap();
     pair.step_one().unwrap();
+    pair.host.bus_event(mimop::usb::BusEvent::Reset).unwrap();
+    pair.run_until(1_250_100).unwrap();
+    assert_ne!(
+        pair.port
+            .device
+            .make_dma_bus()
+            .read32(REGS.start + 0x50)
+            .unwrap()
+            & (1 << 19),
+        0
+    );
     let mut bus = pair.host.make_dma_bus();
     assert!(bus.write32(DPRAM.start, 0x1000680));
     assert!(bus.write32(REGS.start + 0x4c, 0x8e03));
     use mimop::state::SaveState;
-    pair.run_until(300).unwrap();
+    pair.run_until(1_250_300).unwrap();
     let mut h = Rp2040System::new();
     let mut d = Rp2040System::new();
     h.restore_state(&pair.host.save_state().unwrap()).unwrap();
     d.restore_state(&pair.port.device.save_state().unwrap())
         .unwrap();
     let mut restored = Pair::resume(h, d).unwrap();
-    pair.run_until(2500).unwrap();
-    restored.run_until(2500).unwrap();
+    pair.run_until(1_252_500).unwrap();
+    restored.run_until(1_252_500).unwrap();
     assert_eq!(
         pair.host.save_state().unwrap(),
         restored.host.save_state().unwrap()
