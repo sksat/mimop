@@ -319,3 +319,64 @@ fn audio_endpoint_validates_direction_and_survives_restore() {
     assert_eq!(info[0].spec.to_string(), name);
     assert!(!info[0].routed);
 }
+
+// RM0433 §50.9. Philips sends WS one bit before the MSB. Settle WS and SD
+// before CK on the receiving board, including on the first edge after restore.
+#[test]
+fn digital_audio_between_boards() {
+    use mimop::bus::BusAccessor;
+    use mimop_stm32h743::spi::bit::*;
+    let idle = || {
+        let mut board = Board::new();
+        let b = board.soc_mut().bus_mut();
+        b.load_flash(0, &0x20005000u32.to_le_bytes());
+        b.load_flash(4, &0x08000101u32.to_le_bytes());
+        b.load_flash(0x100, &0xe7feu16.to_le_bytes());
+        board.soc_mut().reset().unwrap();
+        board
+    };
+    let (mut tx, mut rx) = (idle(), idle());
+    for (board, mode) in [(&mut tx, 5), (&mut rx, 3)] {
+        let b = board.soc_mut().bus_mut();
+        for (addr, value) in [
+            (0x58024450, 4 << 12),
+            (0x580244f0, 1 << 12),
+            (0x580244e0, 1),
+            (0x58020020, 0x55550000),
+            (0x58020000, 0xaa00),
+            (0x40013050, mode | (2 << 16)),
+            (0x40013000, CR1_SPE),
+        ] {
+            b.write32(&(), addr, value).unwrap();
+        }
+        if mode == 5 {
+            b.write32(&(), 0x40013020, 0x7fff8000).unwrap();
+        }
+        b.write32(&(), 0x40013000, CR1_SPE | CR1_CSTART).unwrap();
+    }
+    let advance = |tx: &mut Board, rx: &mut Board, edges: std::ops::RangeInclusive<u64>| {
+        for edge in edges {
+            let t = Tick(edge * 2);
+            tx.run_until(t);
+            rx.run_until(t);
+            let src = tx.soc_mut().bus_mut();
+
+            let pins = src.gpio(PortId::A).pad_levels();
+            let dst = rx.soc_mut().bus_mut();
+
+            for (input, output) in [(4, 4), (6, 7), (5, 5)] {
+                dst.gpio_mut(PortId::A)
+                    .set_external(input, Some(pins & (1 << output) != 0));
+            }
+        }
+    };
+    advance(&mut tx, &mut rx, 1..=19);
+    let (mut a, mut b) = (idle(), idle());
+    a.restore_state(&tx.save_state().unwrap()).unwrap();
+    b.restore_state(&rx.save_state().unwrap()).unwrap();
+    for (src, dst) in [(&mut tx, &mut rx), (&mut a, &mut b)] {
+        advance(src, dst, 20..=74);
+        let bus = dst.soc_mut().bus_mut();
+        assert_eq!(bus.read32(&(), 0x40013030).unwrap(), 0x7fff8000);
+    }
+}
