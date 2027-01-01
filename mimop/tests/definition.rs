@@ -83,3 +83,20 @@ fn starter_boards() {
     uno.soc_mut().gpio.portb.set_port(32);
     assert!(uno.led_on());
 }
+
+#[test]
+fn morpho_positions_are_keys() {
+    // UM1724 rev 17 tables 29 and 32, CN10 pin 18.
+    let src = include_str!("../../board/nucleo-l476rg/board.toml");
+    let parse = |s: &str| BoardConfig::parse("l476.toml", s);
+    let board = parse(src).unwrap();
+    let cn = board.connectors.iter().find(|c| c.id == "CN10").unwrap();
+    assert_eq!(cn.pads[17].signal.as_deref(), Some("PB11"));
+    for bad in [
+        src.replace("CN10", "CX10"),
+        src.replace("position = 18,", "position = 39,"),
+        src.replace("position = 18,", "position = 17,"),
+    ] {
+        assert!(parse(&bad).is_err());
+    }
+}

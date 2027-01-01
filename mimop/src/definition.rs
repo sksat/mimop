@@ -12,6 +12,7 @@ macro_rules! record {
 }
 record!(BoardConfig {
     version: u8,
+    layout: Option<String>,
     identity: Identity,
     electrical: Option<Electrical>,
     #[serde(default)] connectors: Vec<Header>,
@@ -69,8 +70,11 @@ impl BoardConfig {
         if source.len() > 512 * 1024 {
             return Err(format!("{file}: board exceeds 512 KiB"));
         }
-        let board: Self = toml::from_str(source).map_err(|e| format!("{file}: {e}"))?;
-        board.validate().map_err(|e| format!("{file}: {e}"))?;
+        let mut board: Self = toml::from_str(source).map_err(|e| format!("{file}: {e}"))?;
+        board
+            .resolve_layout()
+            .and_then(|_| board.validate())
+            .map_err(|e| format!("{file}: {e}"))?;
         Ok(board)
     }
     pub fn pin(&self, name: &str) -> Option<u8> {
@@ -84,6 +88,60 @@ impl BoardConfig {
                     .any(|n| n.eq_ignore_ascii_case(name.trim()))
             })
             .map(|s| s.gpio)
+    }
+    fn resolve_layout(&mut self) -> Result<(), String> {
+        let Some(layout) = &self.layout else {
+            return Ok(());
+        };
+        if layout != "nucleo-64" {
+            return Err(format!("layout: unknown {layout}"));
+        }
+        record!(Grid { x:f64, y:f64, cols:u16, rows:u16, side:Option<String> });
+        record!(Template { headers:std::collections::BTreeMap<String,Grid> });
+        let mut template: Template = toml::from_str(include_str!("nucleo-64.toml")).unwrap();
+        for h in &mut self.connectors {
+            let grid = template
+                .headers
+                .remove(&h.id)
+                .ok_or_else(|| format!("layout: unknown or duplicate {}", h.id))?;
+            let count = grid.cols * grid.rows;
+            if h.side.is_some() || h.at.is_some() {
+                return Err(format!("{}: layout supplies geometry", h.id));
+            }
+            h.side = grid.side;
+            let reverse = h.side.as_deref() == Some("right");
+            for p in &mut h.pads {
+                if !(1..=count).contains(&p.position) || p.at.is_some() {
+                    return Err(format!(
+                        "{}:{}: unknown position or conflicting geometry",
+                        h.id, p.position
+                    ));
+                }
+                let i = if reverse {
+                    count - p.position
+                } else {
+                    p.position - 1
+                };
+                p.at = Some(Point {
+                    x: grid.x + 2.54 * f64::from(i % grid.cols),
+                    y: grid.y + 2.54 * f64::from(i / grid.cols),
+                });
+            }
+            h.pads.sort_by_key(|p| {
+                if reverse {
+                    count - p.position
+                } else {
+                    p.position
+                }
+            });
+            if h.pads.len() != usize::from(count) {
+                return Err(format!("{}: expected {count} pads", h.id));
+            }
+        }
+        if let Some(id) = template.headers.keys().next() {
+            return Err(format!("layout: missing {id}"));
+        }
+        Ok(())
     }
     fn validate(&self) -> Result<(), String> {
         let valid = |s: &str| {

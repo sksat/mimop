@@ -1,0 +1,206 @@
+version = 1
+layout = "nucleo-64"
+
+[identity]
+id = "nucleo-l476rg"
+name = "ST Nucleo-L476RG"
+mcu = "stm32l476rg"
+
+[electrical]
+signals = [
+  { gpio = 0, label = "PA0", aliases = ["A0"] },
+  { gpio = 1, label = "PA1", aliases = ["A1"] },
+  { gpio = 2, label = "PA2" },
+  { gpio = 3, label = "PA3" },
+  { gpio = 4, label = "PA4", aliases = ["A2"] },
+  { gpio = 5, label = "PA5", aliases = ["D13", "LD2"] },
+  { gpio = 6, label = "PA6", aliases = ["D12"] },
+  { gpio = 7, label = "PA7", aliases = ["D11"] },
+  { gpio = 8, label = "PA8", aliases = ["D7"] },
+  { gpio = 9, label = "PA9", aliases = ["D8"] },
+  { gpio = 10, label = "PA10", aliases = ["D2"] },
+  { gpio = 11, label = "PA11" },
+  { gpio = 12, label = "PA12" },
+  { gpio = 13, label = "PA13" },
+  { gpio = 14, label = "PA14" },
+  { gpio = 15, label = "PA15" },
+  { gpio = 16, label = "PB0", aliases = ["A3"] },
+  { gpio = 17, label = "PB1" },
+  { gpio = 18, label = "PB2" },
+  { gpio = 19, label = "PB3", aliases = ["D3"] },
+  { gpio = 20, label = "PB4", aliases = ["D5"] },
+  { gpio = 21, label = "PB5", aliases = ["D4"] },
+  { gpio = 22, label = "PB6", aliases = ["D10"] },
+  { gpio = 23, label = "PB7" },
+  { gpio = 24, label = "PB8", aliases = ["D15"] },
+  { gpio = 25, label = "PB9", aliases = ["D14"] },
+  { gpio = 26, label = "PB10", aliases = ["D6"] },
+  { gpio = 27, label = "PB11" },
+  { gpio = 28, label = "PB12" },
+  { gpio = 29, label = "PB13" },
+  { gpio = 30, label = "PB14" },
+  { gpio = 31, label = "PB15" },
+  { gpio = 32, label = "PC0", aliases = ["A5"] },
+  { gpio = 33, label = "PC1", aliases = ["A4"] },
+  { gpio = 34, label = "PC2" },
+  { gpio = 35, label = "PC3" },
+  { gpio = 36, label = "PC4" },
+  { gpio = 37, label = "PC5" },
+  { gpio = 38, label = "PC6" },
+  { gpio = 39, label = "PC7", aliases = ["D9"] },
+  { gpio = 40, label = "PC8" },
+  { gpio = 41, label = "PC9" },
+  { gpio = 42, label = "PC10" },
+  { gpio = 43, label = "PC11" },
+  { gpio = 44, label = "PC12" },
+  { gpio = 45, label = "PC13", aliases = ["B1"] },
+  { gpio = 46, label = "PC14" },
+  { gpio = 47, label = "PC15" },
+  { gpio = 50, label = "PD2" },
+  { gpio = 112, label = "PH0" },
+  { gpio = 113, label = "PH1" },
+]
+leds = [{ signal = "PA5", active_low = false }]
+buttons = [{ name = "B1", signal = "PC13", pressed_low = true, pull = "up" }]
+serial_bridge = { peripheral = "USART2", tx = "PA2", rx = "PA3" }
+
+[[connectors]]
+id = "CN6"
+pads = [
+  { position = 1, rail = "NC", color = "nc" },
+  { position = 2, rail = "IOREF", color = "pwr" },
+  { position = 3, rail = "NRST", color = "sys" },
+  { position = 4, rail = "3V3", color = "pwr" },
+  { position = 5, rail = "5V", color = "pwr" },
+  { position = 6, rail = "GND", color = "gnd" },
+  { position = 7, rail = "GND", color = "gnd" },
+  { position = 8, rail = "VIN", color = "pwr" },
+]
+
+[[connectors]]
+id = "CN8"
+pads = [
+  { position = 1, signal = "PA0", label = "A0", color = "adc" },
+  { position = 2, signal = "PA1", label = "A1", color = "adc" },
+  { position = 3, signal = "PA4", label = "A2", color = "adc" },
+  { position = 4, signal = "PB0", label = "A3", color = "adc" },
+  { position = 5, signal = "PC1", label = "A4", color = "adc" },
+  { position = 6, signal = "PC0", label = "A5", color = "adc" },
+]
+
+[[connectors]]
+id = "CN5"
+pads = [
+  { position = 10, signal = "PB8", label = "D15", color = "i2c" },
+  { position = 9, signal = "PB9", label = "D14", color = "i2c" },
+  { position = 8, rail = "AVDD", color = "pwr" },
+  { position = 7, rail = "GND", color = "gnd" },
+  { position = 6, signal = "PA5", label = "D13", color = "spi" },
+  { position = 5, signal = "PA6", label = "D12", color = "spi" },
+  { position = 4, signal = "PA7", label = "D11", color = "spi" },
+  { position = 3, signal = "PB6", label = "D10", color = "spi" },
+  { position = 2, signal = "PC7", label = "D9", color = "gpio" },
+  { position = 1, signal = "PA9", label = "D8", color = "gpio" },
+]
+
+[[connectors]]
+id = "CN9"
+pads = [
+  { position = 8, signal = "PA8", label = "D7", color = "gpio" },
+  { position = 7, signal = "PB10", label = "D6", color = "gpio" },
+  { position = 6, signal = "PB4", label = "D5", color = "gpio" },
+  { position = 5, signal = "PB5", label = "D4", color = "gpio" },
+  { position = 4, signal = "PB3", label = "D3", color = "gpio" },
+  { position = 3, signal = "PA10", label = "D2", color = "gpio" },
+  { position = 2, rail = "D1 (NC)", color = "nc" },
+  { position = 1, rail = "D0 (NC)", color = "nc" },
+]
+
+[[connectors]]
+id = "CN7"
+pads = [
+  { position = 1, signal = "PC10" },
+  { position = 2, signal = "PC11" },
+  { position = 3, signal = "PC12" },
+  { position = 4, signal = "PD2" },
+  { position = 5, rail = "VDD" },
+  { position = 6, rail = "E5V" },
+  { position = 7, rail = "BOOT0" },
+  { position = 8, rail = "GND" },
+  { position = 9, rail = "NC" },
+  { position = 10, rail = "NC" },
+  { position = 11, rail = "NC" },
+  { position = 12, rail = "IOREF" },
+  { position = 13, signal = "PA13" },
+  { position = 14, rail = "NRST" },
+  { position = 15, signal = "PA14" },
+  { position = 16, rail = "3V3" },
+  { position = 17, signal = "PA15" },
+  { position = 18, rail = "5V" },
+  { position = 19, rail = "GND" },
+  { position = 20, rail = "GND" },
+  { position = 21, signal = "PB7" },
+  { position = 22, rail = "GND" },
+  { position = 23, signal = "PC13" },
+  { position = 24, rail = "VIN" },
+  { position = 25, signal = "PC14" },
+  { position = 26, rail = "NC" },
+  { position = 27, signal = "PC15" },
+  { position = 28, signal = "PA0" },
+  { position = 29, signal = "PH0" },
+  { position = 30, signal = "PA1" },
+  { position = 31, signal = "PH1" },
+  { position = 32, signal = "PA4" },
+  { position = 33, rail = "VBAT" },
+  { position = 34, signal = "PB0" },
+  { position = 35, signal = "PC2" },
+  { position = 36, signal = "PC1" },
+  { position = 37, signal = "PC3" },
+  { position = 38, signal = "PC0" },
+]
+
+[[connectors]]
+id = "CN10"
+pads = [
+  { position = 1, signal = "PC9" },
+  { position = 2, signal = "PC8" },
+  { position = 3, signal = "PB8" },
+  { position = 4, signal = "PC6" },
+  { position = 5, signal = "PB9" },
+  { position = 6, signal = "PC5" },
+  { position = 7, rail = "AVDD" },
+  { position = 8, rail = "U5V" },
+  { position = 9, rail = "GND" },
+  { position = 10, rail = "NC" },
+  { position = 11, signal = "PA5" },
+  { position = 12, signal = "PA12" },
+  { position = 13, signal = "PA6" },
+  { position = 14, signal = "PA11" },
+  { position = 15, signal = "PA7" },
+  { position = 16, signal = "PB12" },
+  { position = 17, signal = "PB6" },
+  { position = 18, signal = "PB11" },
+  { position = 19, signal = "PC7" },
+  { position = 20, rail = "GND" },
+  { position = 21, signal = "PA9" },
+  { position = 22, signal = "PB2" },
+  { position = 23, signal = "PA8" },
+  { position = 24, signal = "PB1" },
+  { position = 25, signal = "PB10" },
+  { position = 26, signal = "PB15" },
+  { position = 27, signal = "PB4" },
+  { position = 28, signal = "PB14" },
+  { position = 29, signal = "PB5" },
+  { position = 30, signal = "PB13" },
+  { position = 31, signal = "PB3" },
+  { position = 32, rail = "AGND" },
+  { position = 33, signal = "PA10" },
+  { position = 34, signal = "PC4" },
+  { position = 35, signal = "PA2" },
+  { position = 36, rail = "NC" },
+  { position = 37, signal = "PA3" },
+  { position = 38, rail = "NC" },
+]
+
+[look]
+art = "board.svg"
