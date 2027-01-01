@@ -156,6 +156,15 @@ impl Clocks {
         }
     }
 
+    pub(crate) fn update_count(&mut self, now: u64, hz: Option<u64>) {
+        match self.count {
+            None => self.start_count(now, hz),
+            Some((end, _, _)) if now < end && hz.is_none() => {
+                self.count = Some((now, 0x10010010, 0))
+            }
+            _ => {}
+        }
+    }
     pub(crate) fn start_count(&mut self, now: u64, hz: Option<u64>) {
         let reference = u64::from(self.read(0x80)) * 1000;
         let delay = (SYS_CLK_HZ * u64::from(self.read(0x8c))).div_ceil(reference.max(1));
@@ -408,4 +417,18 @@ fn infrastructure_gates_follow_address_and_bank() {
     // RP2040 §2.15 and RP2350 §8.1, WAKE_EN and SLEEP_EN.
     assert_eq!(gate::infra(0x20000004), 1 << 29);
     assert_eq!(gate::infra(0x40030000), 1 << 3);
+}
+
+#[test]
+fn counter_waits_for_gpin_and_reports_loss() {
+    // RP2040 §2.15, Table 246 (FC0_STATUS).
+    let mut s = crate::system::Rp2040System::new();
+    for (off, v) in [(0x80, 12000), (0x94, 6)] {
+        s.periph.clocks.write(off, v, WriteKind::Normal);
+    }
+    assert_eq!(s.periph.clocks.read_at(0x98, 0), 1 << 12);
+    s.set_gpin_hz(0, 32768);
+    assert_eq!(s.periph.clocks.read_at(0x98, 0), 1 << 8);
+    s.set_gpin_hz(0, 0);
+    assert_ne!(s.periph.clocks.read_at(0x98, 0) & (1 << 28), 0);
 }

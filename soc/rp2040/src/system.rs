@@ -464,6 +464,13 @@ impl Peripherals {
     }
 
     fn update_uart_clock(&mut self, now: u64) {
+        let src = self.clocks.read(0x94);
+        if src != 0 {
+            let hz = self
+                .clocks
+                .source_hz(src, &self.pll_sys, &self.pll_usb, &self.xosc, now);
+            self.clocks.update_count(now, hz);
+        }
         let ctrl = self.clocks.read(0x48);
         self.uart_clock_refresh_at =
             if ctrl & (1 << 11) != 0 && matches!((ctrl >> 5) & 7, 1 | 2 | 4) {
@@ -10614,7 +10621,7 @@ mod tests {
 
     #[test]
     fn psm_proc0_hold_follows_done_chain() {
-        // RP2040 §2.12, PSM FRCE_OFF and DONE.
+        // RP2040 §2.13, PSM FRCE_OFF and DONE.
         let mut sys = Rp2040System::new();
         assert!(sys.make_dma_bus().write32(0x4001_0004, 1 << 14));
         sys.consume_step_effects();
