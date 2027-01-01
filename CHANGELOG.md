@@ -120,14 +120,15 @@ All crates in the workspace share one version and are released together.
   G071 adds option loading, page protection, fast rows and ECC interrupts.
   L476 adds option loading, page protection, bank swap, fast rows and ECC interrupts.
   G071 honors the IWDG Stop and Standby option bits.
-  F103, F411, F446, G071 and L476 sample external SPI slave clocks and NSS.
+  F103, F411, F446, G071 and L476 drive observed SPI master pins and sample external slave clocks and NSS.
   Wired Motorola transfers on those parts preserve the bit position on restore.
   F103 models narrow APB writes to GPIO and AFIO.
   F411 and F446 distinguish APB writes from byte and halfword writes to GPIO.
   F411 and F446 add I2S master and slave transfers, PLLI2S, DMA and interrupts.
   F411 adds I2S2ext and I2S3ext. F446 can link the clocks of two I2S instances.
-  F446 accepts recovered SPDIFRX signals with parity checks, channel status, DMA and interrupts.
+  F446 recovers SPDIFRX signals from GPIO with parity checks, channel status, DMA and interrupts.
   Both F446 SAI instances support timed slots, DMA2 and interrupts.
+  F411, F446 and G071 accept I2S audio components through alternate-function pins.
   G071 preserves the transfer width for SPI data packing and CRC input.
   G071 adds SPI1 I2S slave transfers and master clocks from SYSCLK, PLLP or HSI16.
   G071 and L476 report a split SPI CRC16 mismatch after the second byte.
@@ -143,9 +144,10 @@ All crates in the workspace share one version and are released together.
   TI transfers use fixed bit order and a synchronization pulse before each word.
   SPI1–3 support I2S clock and data pins, full duplex, FIFO transfers and
   timestamped samples through the Rust audio port.
-  SPDIFRX receives recovered biphase data with channel status, DMAMUX and IRQ 97.
+  SPDIFRX recovers biphase data from GPIO with channel status, DMAMUX and IRQ 97.
   SAI1–4 generate timed audio frames with synchronized blocks and DMA requests.
   SAI1 and SAI4 can sample PDM microphone pairs through the Rust input API.
+  F446, L476 and H7 SAI support GPIO clocks, companding, mute and slot release.
   DMA, BDMA and MDMA share the CPU's peripheral access rules.
   Flash adds bank swap, boot addresses, protected regions and burst CRC.
 
