@@ -132,6 +132,9 @@ struct Flight {
 pub struct Bus<D> {
     pub device: D,
     frame: u64,
+    now: u64,
+    plugged: bool,
+    powered: bool,
     suspended: bool,
     flight: Option<Box<Flight>>,
     result: Option<Box<Answer>>,
@@ -142,9 +145,31 @@ impl<D: UsbDevicePort> Bus<D> {
         Self {
             device,
             frame,
+            now: 0,
+            plugged: true,
+            powered: true,
             suspended: false,
             flight: None,
             result: None,
+        }
+    }
+    pub fn restore(&mut self, bytes: &[u8]) -> Result<(), &'static str>
+    where
+        D: serde::de::DeserializeOwned,
+    {
+        let (mut candidate, tail): (Self, _) =
+            postcard::take_from_bytes(bytes).map_err(|_| "invalid USB checkpoint")?;
+        if !tail.is_empty() || !candidate.valid() {
+            return Err("invalid USB state");
+        }
+        *self = candidate;
+        Ok(())
+    }
+    pub fn set_lines(&mut self, at: u64, plugged: bool, powered: bool) {
+        if self.plugged != plugged || self.powered != powered {
+            self.plugged = plugged;
+            self.powered = powered;
+            self.reset(at)
         }
     }
     pub fn phase(&self) -> Phase {
@@ -163,7 +188,10 @@ impl<D: UsbDevicePort> Bus<D> {
         token: Token,
         ack: bool,
     ) -> Result<(), &'static str> {
-        if self.flight.is_some()
+        if at < self.now
+            || !self.plugged
+            || !self.powered
+            || self.flight.is_some()
             || self.result.is_some()
             || self.suspended
             || !self.device.pull_up()
@@ -188,6 +216,7 @@ impl<D: UsbDevicePort> Bus<D> {
         self.result.take().map(|a| *a)
     }
     pub fn reset(&mut self, at: u64) {
+        self.now = at;
         self.flight = None;
         self.result = None;
         self.suspended = false;
@@ -198,16 +227,24 @@ impl<D: UsbDevicePort> Bus<D> {
         if self.flight.is_some() {
             return Err("USB transaction active");
         }
+        self.now = at;
         self.suspended = true;
         self.device.suspend(at);
         Ok(())
     }
     pub fn resume(&mut self, at: u64) {
         self.suspended = false;
+        self.now = at;
         self.device.resume(at);
         self.frame = at.saturating_add(self.device.speed().interval())
     }
     pub fn next_due(&self) -> Option<u64> {
+        if !self.plugged || !self.powered {
+            return None;
+        }
+        if self.suspended && self.device.remote_wake() {
+            return Some(self.now);
+        }
         let active = !self.suspended && self.device.pull_up();
         [
             self.device.next_event(),
@@ -216,6 +253,7 @@ impl<D: UsbDevicePort> Bus<D> {
         ]
         .into_iter()
         .flatten()
+        .filter(|t| *t != u64::MAX)
         .min()
     }
     pub fn run_until(&mut self, end: u64) {
@@ -225,6 +263,7 @@ impl<D: UsbDevicePort> Bus<D> {
     }
     pub fn step_one(&mut self) {
         let Some(at) = self.next_due() else { return };
+        self.now = at;
         if self.device.next_event() == Some(at) {
             self.device.service(at)
         }
@@ -283,10 +322,15 @@ impl<D: UsbDevicePort> Bus<D> {
     }
     pub fn valid(&mut self) -> bool {
         self.device.valid_port()
+            && (self.suspended || self.frame >= self.now)
             && self.frame != 0
             && self.frame < u64::MAX
             && self.flight.as_ref().is_none_or(|f| {
-                self.result.is_none()
+                self.powered
+                    && self.plugged
+                    && f.at >= self.now
+                    && f.at < u64::MAX
+                    && self.result.is_none()
                     && !self.suspended
                     && self.device.route(f.route).is_some_and(|d| {
                         f.token.valid(d.speed(), f.ep)
@@ -297,6 +341,7 @@ impl<D: UsbDevicePort> Bus<D> {
                                 Some(Answer::Ack) => {
                                     f.token.kind != Kind::In && f.ep != Endpoint::Isochronous
                                 }
+                                Some(Answer::Stall | Answer::Nak) => f.ep != Endpoint::Isochronous,
                                 _ => true,
                             }
                     })

@@ -120,3 +120,30 @@ fn split_keyboard() {
         Some(Answer::Data(Pid::Data0, Packet::new(&[1; 8]).unwrap()))
     );
 }
+
+// HID 1.11 §§7.2.2–7.2.6, USB 2.0 §9.4.9. Polling, idle repeat and remote wake.
+#[test]
+fn idle_and_wake() {
+    let mut p = Peer::keyboard();
+    enumerate(&mut p);
+    control(&mut p, [33, 10, 0, 1, 0, 0, 0, 0]);
+    assert_eq!(send(&mut p, 1, Kind::In, true), Answer::Nak);
+    let t = Token {
+        address: 3,
+        ep: 1,
+        kind: Kind::In,
+    };
+    assert_eq!(
+        p.token(48001, t),
+        Answer::Data(Pid::Data0, Packet::new(&[0; 8]).unwrap())
+    );
+    p.handshake(48002, true);
+    control(&mut p, [0, 3, 1, 0, 0, 0, 0, 0]);
+    let mut bus = crate::usb::bus::Bus::new(p);
+    bus.suspend(50000).unwrap();
+    assert_eq!(bus.next_due(), None);
+    bus.device.enqueue(&[1; 8]).unwrap();
+    assert_eq!(bus.next_due(), Some(50000));
+    bus.step_one();
+    assert_eq!(bus.next_due(), Some(62000));
+}

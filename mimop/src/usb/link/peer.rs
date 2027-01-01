@@ -24,7 +24,7 @@ const HID: &[u8] = &[
     1,
     1,
     0,
-    128,
+    160,
     25,
     9,
     4,
@@ -66,6 +66,8 @@ pub struct Peer {
     suspended: bool,
     wake: bool,
     idle: u8,
+    last_report: u64,
+    repeat: bool,
     protocol: u8,
     report: [u8; 8],
     lines: u8,
@@ -199,7 +201,7 @@ impl Peer {
             [128, 8, ..] => vec![self.configured as u8],
             [129..=130, 0, ..] => vec![0, 0],
             [0, 5, 0..=127, 0, 0, 0, 0, 0] | [0, 9, 0..=1, 0, 0, 0, 0, 0] => vec![],
-            [33, 10 | 11, ..] if self.keyboard => vec![],
+            [33, 10, ..] | [33, 11, 0..=1, ..] if self.keyboard => vec![],
             [33, 32 | 34, ..] if self.is_cdc() => vec![],
             [161, 33, ..] if self.is_cdc() => self.line.to_vec(),
             _ => {
@@ -244,6 +246,8 @@ impl UsbDevicePort for Peer {
     }
     fn valid_port(&self) -> bool {
         self.address < 128
+            && (!self.repeat || self.keyboard)
+            && self.protocol <= 1
             && self.reply.len() <= 67
             && self.input.len() <= 64
             && self.output.len() <= 4096
@@ -271,15 +275,17 @@ impl UsbDevicePort for Peer {
                 <= 1
     }
     fn iso(&mut self, _at: u64, address: u8, endpoint: u8, data: &mut [u8]) -> Option<usize> {
-        if !self.stream || !self.configured || address != self.address {
+        if self.suspended || !self.stream || !self.configured || address != self.address {
             return None;
         }
         match endpoint {
             0x82 => {
-                let packet = self.input.pop_front()?;
+                let packet = self.input.front()?;
                 let bytes = packet.bytes();
                 data.get_mut(..bytes.len())?.copy_from_slice(bytes);
-                Some(bytes.len())
+                let n = bytes.len();
+                self.input.pop_front();
+                Some(n)
             }
             2 if data.len() <= 64 && self.output.len() + data.len() <= 4096 => {
                 self.output.extend_from_slice(data);
@@ -325,7 +331,7 @@ impl UsbDevicePort for Peer {
     fn resume(&mut self, _: u64) {
         self.suspended = false
     }
-    fn token(&mut self, _: u64, t: Token) -> Answer {
+    fn token(&mut self, at: u64, t: Token) -> Answer {
         self.pending = None;
         if self.suspended || self.address != t.address || !self.valid_token(t) {
             return Answer::Silent;
@@ -358,6 +364,17 @@ impl UsbDevicePort for Peer {
                 } else {
                     Answer::Stall
                 }
+            }
+            (1, Kind::In)
+                if self.keyboard
+                    && (self.repeat
+                        || self.input.is_empty()
+                            && self.idle != 0
+                            && at.saturating_sub(self.last_report)
+                                >= u64::from(self.idle) * 48000) =>
+            {
+                self.repeat = true;
+                Answer::Data(self.tx, Packet::new(&self.report).unwrap())
             }
             (1, Kind::In) if !self.keyboard => Answer::Nak,
             (ep, Kind::In) if ep == if self.keyboard { 1 } else { 2 } => self
@@ -392,7 +409,10 @@ impl UsbDevicePort for Peer {
             (0, Kind::Out(_, p)) if p.bytes().len() == 7 => self.line.copy_from_slice(p.bytes()),
             (0, _) => match self.setup.take() {
                 Some([0, r @ (1 | 3), 1, ..]) => self.wake = r == 3,
-                Some([33, 10, _, v, ..]) => self.idle = v,
+                Some([33, 10, _, v, ..]) => {
+                    self.idle = v;
+                    self.last_report = at
+                }
                 Some([33, 11, v, ..]) => self.protocol = v,
                 Some([33, 34, v, ..]) => self.lines = v,
                 Some([33, 255, ..]) => {
@@ -414,9 +434,13 @@ impl UsbDevicePort for Peer {
                 _ => (),
             },
             (_, Kind::In) => {
+                if self.keyboard {
+                    self.last_report = at
+                }
                 if let Some(d) = &mut self.disk {
                     d.ack()
-                } else if let Some(p) = self.input.pop_front()
+                } else if !std::mem::take(&mut self.repeat)
+                    && let Some(p) = self.input.pop_front()
                     && self.keyboard
                 {
                     self.report.copy_from_slice(p.bytes())
