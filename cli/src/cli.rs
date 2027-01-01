@@ -116,6 +116,7 @@ pub(crate) const LICENSE_NOTICE: &str = notalawyer::include_notice!();
     name = "mimop",
     arg_required_else_help = true,
     version,
+    after_help = "Documentation: https://mimop.dev/docs/ (for AI agents: https://mimop.dev/llms.txt)",
     about = "Deterministic microcontroller emulator CLI (RP2040, RP2350, ATmega328P, STM32F103, STM32F411, STM32F446, STM32G071, STM32L476, STM32H743, STM32H753, CH32X035, nRF52840)"
 )]
 pub(crate) struct Arguments {
