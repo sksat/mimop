@@ -175,3 +175,73 @@ fn output_formats_and_access_faults() {
     w(&mut b, R + 0x7c, 0);
     assert_eq!(r(&mut b, D + 4), 0);
 }
+
+#[test]
+fn fixed_layers_and_alpha_modulation() {
+    // RM0433 §§18.3.6–7, 18.3.13. Blend red over blue with fixed FG, then fixed BG.
+    for mode in [4, 5] {
+        let mut b = bus();
+        w(&mut b, A, 0x80ff0000);
+        w(&mut b, A + 4, 0xff0000ff);
+        let alpha = if mode == 4 { 0x80010000 } else { 0xff020000 };
+        setup(
+            &mut b,
+            &[
+                (12, A),
+                (20, A + 4),
+                (28, alpha),
+                (32, 0xff0000),
+                (40, 255),
+                (60, B),
+                (68, 0x10001),
+                (0, mode << 16 | 1),
+            ],
+        );
+        b.sync(Tick(2));
+        assert_eq!(r(&mut b, B), 0xff80007f);
+    }
+}
+
+#[test]
+fn packed_rgb_clut_and_partitioned_copy() {
+    // RM0433 Table 139 and §18.3.13. A palette entry straddles two bus words.
+    let mut s = program(&[0xe7fe]);
+    let b = s.bus_mut();
+    w(b, A, 0x44332211);
+    w(b, A + 4, 0x88776655);
+    setup(b, &[(44, A), (28, 0x135)]);
+    s.run_until(Tick(3));
+    assert_eq!(s.cpu_read32(D + 1028).unwrap() & 0xffffff, 0x665544);
+    setup(
+        s.bus_mut(),
+        &[
+            (12, A),
+            (28, 0),
+            (60, B),
+            (68, 0x80008),
+            (72, 3),
+            (0, 0x601),
+        ],
+    );
+    let mut resumed = s.fork().unwrap();
+    let mut full = s.fork().unwrap();
+    while s.current_tick() < Tick(100) {
+        assert!(s.step_one());
+    }
+    full.run_until(Tick(100));
+    let mut seed = 0x23456789u32;
+    let mut tick = 3;
+    while tick < 100 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        tick = (tick + 1 + u64::from(seed % 13)).min(100);
+        resumed.run_until(Tick(tick));
+        if tick < 20 {
+            resumed = resumed.fork().unwrap();
+        }
+    }
+    assert_eq!(s.cpu_read32(B + 4), Ok(0x88776655));
+    for mut other in [full, resumed] {
+        assert_eq!(other.cpu_read32(B + 4), Ok(0x88776655));
+        assert!(s.save_state().unwrap() == other.save_state().unwrap());
+    }
+}
