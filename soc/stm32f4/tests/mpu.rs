@@ -7,7 +7,7 @@ fn new() -> System {
 #[path = "../../stm32-common/tests/support/m4_mpu.rs"]
 mod contract;
 use mimop_stm32f4::memory_map::FLASH_SIZE;
-const UNMODELLED: u32 = 0x4000_3400;
+const UNMODELLED: u32 = 0x4001_0400;
 
 #[test]
 fn negative_execution_priority() {

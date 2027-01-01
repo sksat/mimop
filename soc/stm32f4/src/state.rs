@@ -47,10 +47,10 @@ mod lenient_state_tests {
         source.set_mmio_policy(MmioPolicy::Lenient);
         let mut state = source.to_state().unwrap();
         let valid = LenientMmioWarningState {
-            block_name: "I2S2ext".into(),
-            block_base: 0x4000_3400,
-            address: 0x4000_3400,
-            first_address: 0x4000_3400,
+            block_name: "TIM8".into(),
+            block_base: 0x4001_0400,
+            address: 0x4001_0400,
+            first_address: 0x4001_0400,
             direction: MmioAccessDirection::Read,
             width: 4,
             first_tick: 1,

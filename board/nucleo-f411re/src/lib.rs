@@ -56,9 +56,9 @@ mod mmio_tests {
 
         board
             .soc_mut()
-            .cpu_write32(0x4000_3400, 0xcafe_babe)
+            .cpu_write32(0x4001_0400, 0xcafe_babe)
             .unwrap();
-        assert_eq!(board.soc_mut().cpu_read32(0x4000_3400), Ok(0xcafe_babe));
+        assert_eq!(board.soc_mut().cpu_read32(0x4001_0400), Ok(0xcafe_babe));
         assert!(board.lenient_mmio_warnings().is_empty());
     }
 }

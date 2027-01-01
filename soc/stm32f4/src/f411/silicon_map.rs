@@ -54,7 +54,8 @@ pub fn unmodelled_slave(address: u32) -> bool {
 pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
     if !(0x4000_0000..0x6000_0000).contains(&address)
         || (0x5000_0000..0x5001_0000).contains(&address)
-        || (0x4000_2800..0x4000_3400).contains(&address)
+        || (0x4000_2800..0x4000_3800).contains(&address)
+        || (0x4000_4000..0x4000_4400).contains(&address)
         || (0x4002_3000..0x4002_3400).contains(&address)
         || (0x4001_3800..0x4001_4000).contains(&address)
         || (m::DMA1_BASE..m::DMA2_BASE + 0x400).contains(&address)
