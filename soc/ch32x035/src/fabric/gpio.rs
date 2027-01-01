@@ -97,6 +97,7 @@ impl Port {
 
 impl Fabric {
     pub(crate) fn resolve(&mut self) -> Result<(), String> {
+        self.update_cmp();
         let mut af = self.serial_drives()?;
         self.spi_nss(&mut af)?;
         let selected = self.host_select();
@@ -211,7 +212,9 @@ impl Fabric {
                 if pad >= 72 {
                     return Err("TIM1 break pin unavailable".into());
                 }
-                tripped |= self.tim[i].brake_pin(self.pads[pad / 24][pad % 24].high);
+                let high = self.pads[pad / 24][pad % 24].high
+                    || self.opa_brake(i) && self.tim[i].active_high_break();
+                tripped |= self.tim[i].brake_pin(high);
             }
         }
         if tripped {

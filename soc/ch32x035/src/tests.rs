@@ -2691,3 +2691,51 @@ fn pd_wake() {
     s.set_cc_mv(1, 500).unwrap();
     assert_eq!(s.bus.access(0x40010414, 4, None).unwrap(), 1 << 29);
 }
+
+// RM §§17.2.2, 17.3.1–3 and 17.3.7. The interval is measured in microseconds.
+#[test]
+fn opa_polling() {
+    let mut s = System::default();
+    s.bus.flash[..4].copy_from_slice(&0x10500073u32.to_le_bytes());
+    s.set_adc_mv(8, 800).unwrap();
+    s.set_adc_mv(6, 400).unwrap();
+    s.set_analog_pin_mv(PortId::B, 8, 200).unwrap();
+    for off in [12, 20] {
+        for k in [0x45670123, 0xcdef89ab] {
+            s.bus.access(0x40026000 + off, 4, Some(k)).unwrap();
+        }
+    }
+    s.bus.access(0x40026004, 4, Some(1)).unwrap();
+    s.bus.access(0x40026002, 2, Some(512)).unwrap();
+    s.bus.access(0x40026000, 2, Some(0x501)).unwrap();
+    assert_eq!(s.opa_output_mv(1), Some(3300));
+    s.run_until(25).unwrap();
+    let mut r = System::from_state(&s.save_state().unwrap()).unwrap();
+    let mut seed = 151u32;
+    while s.now < 65 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        for _ in 0..1 + seed % 3 {
+            s.step_one().unwrap();
+        }
+        r.run_until(s.now).unwrap();
+        assert_eq!(s, r);
+    }
+    assert_eq!(s.opa_output_mv(1), Some(0));
+    assert_eq!(s.bus.access(0x40026000, 2, None).unwrap() & 0x7000, 0x5000);
+}
+
+// RM §17.3.4. HYEN retains the previous decision within the supplied input band.
+#[test]
+fn comparator_hysteresis() {
+    let mut s = System::default();
+    s.set_cmp_hysteresis_mv(10).unwrap();
+    for k in [0x45670123, 0xcdef89ab] {
+        s.bus.access(0x40026010, 4, Some(k)).unwrap();
+    }
+    s.set_adc_mv(13, 1000).unwrap();
+    s.bus.access(0x40026008, 4, Some(27)).unwrap();
+    for (v, high) in [(1005, false), (1011, true), (995, true), (989, false)] {
+        s.set_adc_mv(0, v).unwrap();
+        assert_eq!(s.pad(PortId::A, 1).unwrap().high, high);
+    }
+}

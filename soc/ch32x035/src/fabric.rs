@@ -165,6 +165,7 @@ impl Fabric {
         fresh.g8u6 = self.g8u6;
         fresh.watch.cause = self.watch.cause;
         fresh.analog = self.analog;
+        fresh.amplifiers.band = self.amplifiers.band;
         fresh.amplifiers.extra = self.amplifiers.extra;
         fresh.pd.mv = self.pd.mv;
         fresh.power.mv = self.power.mv;
@@ -204,6 +205,9 @@ impl Fabric {
     }
 
     pub(crate) fn peripheral_events(&mut self) -> Result<bool, String> {
+        if self.opa_due() <= self.cycles && self.opa_event()? {
+            return Ok(true);
+        }
         if self.pd.due() <= self.cycles {
             self.cache.disturbed = true;
             if self.pd.sample_cc(self.cycles) {
@@ -236,6 +240,7 @@ impl Fabric {
 
     pub fn schedule(&mut self, p: &mut Pfic) -> Result<(), String> {
         p.line(45, self.usb_irq());
+        self.opa_lines(p);
         p.line(47, self.pioc.irq());
         p.line(49, self.ahb & pd::GATE != 0 && self.pd.irq());
         p.line(16, self.watch_irq());
@@ -297,6 +302,7 @@ impl Fabric {
             .saturating_add(timer.min(self.stk.next()))
             .min(self.spi_edge_due())
             .min(self.usb_due)
+            .min(self.opa_due())
             .min(self.pd.due())
             .min(serial)
             .min(self.dma_due())
@@ -376,7 +382,8 @@ impl Fabric {
             0x40020000..=0x400203ff if n == 4 && self.ahb & DMA1EN != 0 => {
                 return self.dma_access(a - 0x40020000, w);
             }
-            0x40026004..=0x40026010 if n == 4 => return self.analog_access(a & 1023, w),
+            0x40026000 | 0x40026002 if n == 2 => return self.analog_access(a & 1023, w),
+            0x40026004..=0x40026014 if n == 4 => return self.analog_access(a & 1023, w),
             0x40026c00..=0x40026c3f if n == 1 => return self.pioc_access(a as u8, w),
             0x40027000..=0x40027013 if self.ahb & pd::GATE != 0 && !self.pd.reset => {
                 return self.pd.access(a & 1023, n, w, self.cycles, &self.ram);

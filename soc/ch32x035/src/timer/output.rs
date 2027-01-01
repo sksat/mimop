@@ -27,6 +27,9 @@ impl Timer {
     pub fn brake_irq(&self) -> bool {
         self.flags & self.enable & BIF != 0
     }
+    pub fn active_high_break(&self) -> bool {
+        self.bdtr & BKP != 0
+    }
     pub fn braking(&self) -> bool {
         self.bdtr & BKE != 0
     }

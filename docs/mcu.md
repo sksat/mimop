@@ -1054,7 +1054,7 @@ CPU cycle when the divider changes.
 | USBFS device, CDC ACM | 🟡 | Host mode. EP1–3 use the data toggle to select the DMA bank. Host traffic resumes a suspended device at the first SOF or token |
 | Programmable protocol I/O (PIOC) | 🟡 | Codec, Timer0 output and level interrupts, sleep, code reads, fast literal moves and watchdog. RM §22 omits opcode and flag semantics |
 | Touch key detection (TKEY) | 🟡 | Charge offset clock and capacitance-to-voltage response |
-| Operational amplifiers and comparators | 🟡 | External feedback, polling, break and reset outputs, hysteresis |
+| Operational amplifiers and comparators | 🟡 | External feedback networks must supply the negative input. RM §17 omits high thresholds and hysteresis width. The model uses half-supply and a configurable band |
 | USB PD | 🟡 | RM §21 does not specify filter width or wake qualification. mimop uses two HCLK cycles and the selected comparator edge |
 
 TIM1 and TIM2 support down-counting, centre-aligned counting and repetition. All
@@ -1121,7 +1121,7 @@ OPA1 and OPA2 support internal PGA gains of 4, 8, 16 and 32 with ideal
 clipping at the ADC reference. Read `opa_output_mv` or sample the selected
 ADC pad. CMP1–3 compare inputs set by `set_adc_mv` or `set_analog_pin_mv`
 and drive GPIO or TIM2. The model switches immediately and uses a strict
-greater-than comparison. RM §17 gives no hysteresis width.
+greater-than comparison. With HYEN, `set_cmp_hysteresis_mv` supplies the half-width of the retention band (default zero). With external feedback the caller supplies both input voltages. The model saturates to a rail or uses 16× gain relative to PA1 in NSEL=2. Polling samples each positive terminal at the configured interval. Outputs at or above 1650 mV qualify for polling, reset and active-high timer break.
 
 TKEY uses the first regular rank. Write CHGOFFSET and ACT_DCG, then read
 RDATAR after EOC. The model samples the voltage supplied through `set_adc_mv`
