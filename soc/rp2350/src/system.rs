@@ -4460,21 +4460,44 @@ impl Rp2350System {
         }
     }
 
-    /// Execute one instruction on `core_id`, including the WFE / WFI sleep
-    /// handling (event-register consume dance) and EXC_RETURN unstacking.
-    /// Returns `false` if a CPU error halted the system.
-    fn step_core<const CORE: u32>(&mut self) -> bool {
-        let core_id = CORE;
-        if self.periph.sysctrl.psm.held() & (1 << (23 + CORE)) != 0 {
-            return true;
-        }
-        self.batch_break = false;
+    #[cold]
+    fn fetch_blocked<const CORE: u32>(&mut self) -> bool {
         if self
             .periph
             .sysctrl
             .busctrl
             .stalled(CORE as usize, self.current_tick.0)
         {
+            return true;
+        }
+        let pc = match if CORE == 0 { &self.core0 } else { &self.core1 } {
+            CpuCore::Arm(c) => c.reg.pc(),
+            CpuCore::RiscV(h) => h.pc(),
+        };
+        if self.periph.sysctrl.clocks.off & gate::infra(pc) != 0
+            || self
+                .periph
+                .sysctrl
+                .syscfg
+                .memory
+                .blocked::<true>(pc, self.current_tick.0)
+        {
+            self.halted = true;
+            self.halt_reason = Some(format!(
+                "instruction fetch from powered-down memory at {pc:#x}"
+            ));
+            return true;
+        }
+        false
+    }
+
+    /// Execute one instruction on `core_id`, including the WFE / WFI sleep
+    /// handling (event-register consume dance) and EXC_RETURN unstacking.
+    /// Returns `false` if a CPU error halted the system.
+    fn step_core<const CORE: u32>(&mut self) -> bool {
+        let core_id = CORE;
+        self.batch_break = false;
+        if self.periph.sysctrl.psm.read(4) & ((1 << (24 + CORE)) - 1) != 0 {
             return true;
         }
         if self.bus.xip().size() == 0 && self.skip_xip_wait(CORE as usize) {
@@ -4492,25 +4515,10 @@ impl Rp2350System {
             *delay -= 1;
             return true;
         }
-        if self.periph.sysctrl.clocks.bus_until > self.current_tick.0 {
-            let pc = match if CORE == 0 { &self.core0 } else { &self.core1 } {
-                CpuCore::Arm(c) => c.reg.pc(),
-                CpuCore::RiscV(h) => h.pc(),
-            };
-            if self.periph.sysctrl.clocks.off & gate::infra(pc) != 0
-                || self
-                    .periph
-                    .sysctrl
-                    .syscfg
-                    .memory
-                    .blocked::<true>(pc, self.current_tick.0)
-            {
-                self.halted = true;
-                self.halt_reason = Some(format!(
-                    "instruction fetch from powered-down memory at {pc:#x}"
-                ));
-                return false;
-            }
+        if self.periph.sysctrl.clocks.bus_until > self.current_tick.0
+            && self.fetch_blocked::<CORE>()
+        {
+            return !self.halted;
         }
         let (state, nvic, scs, mpu, bus, periph, dma, rcp, monitor) = {
             // Borrow split by core_id so we hand a single mutable slot per
@@ -7032,7 +7040,7 @@ impl Rp2350System {
         if self.restarting() {
             return None;
         }
-        if self.periph.sysctrl.psm.held() & 0xffffff != 0
+        if self.periph.sysctrl.psm.read(4) & 0xffffff != 0
             || self.periph.sysctrl.clocks.bus_until > self.current_tick.0
                 && (!GATED
                     || self.dma.has_active_channels()

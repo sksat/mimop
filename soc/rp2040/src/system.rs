@@ -3299,6 +3299,7 @@ impl Rp2040System {
         // Reuse the existing deadline check. Active GPIO needs one
         // post-peripheral sample on each tick, including WFI and WFE.
         if self.periph.clocks.poll_resus
+            || self.periph.syscfg.fifo_nmi()
             || self.periph.io_bank0.irq_enabled()
             || self.periph.qspi.io.bank.irq_enabled()
         {
@@ -3339,6 +3340,9 @@ impl Rp2040System {
                     Self::assert_irq(core, self.periph.syscfg.read(id as u32 * 4), 14);
                 }
             }
+        }
+        if self.periph.syscfg.fifo_nmi() {
+            self.settle_fifo_lines();
         }
         if self.periph.clocks.poll_resus {
             let p = &mut self.periph;
@@ -3828,7 +3832,7 @@ impl Rp2040System {
         if !self.fifo_settle_requested() {
             debug_assert!(!self.sio_fifo_needs_settle());
         }
-        if self.fifo_settle_requested() || self.periph.syscfg.fifo_nmi() {
+        if self.fifo_settle_requested() {
             self.settle_sio_fifo_irqs();
             self.periph.sio.fifo.clear_settle_needed();
             self.core0.scs.nvic.clear_latch_dropped();
@@ -5198,34 +5202,40 @@ impl Rp2040System {
     }
 
     fn step_cpu(&mut self, core_id: usize) {
-        if self.periph.busctrl.stalled(core_id, self.current_tick.0) {
+        if self.periph.clocks.bus_until > self.current_tick.0 && self.fetch_blocked(core_id) {
             return;
-        }
-        if self.periph.clocks.bus_until > self.current_tick.0 {
-            let pc = if core_id == 0 {
-                self.core0.cpu.pc
-            } else {
-                self.core1.cpu.pc
-            };
-            if self.periph.clocks.off & gate::infra(pc) != 0
-                || self
-                    .periph
-                    .syscfg
-                    .memory
-                    .blocked::<false>(pc, self.current_tick.0)
-            {
-                self.halted = true;
-                self.halt_reason = Some(format!(
-                    "instruction fetch from powered-down memory at {pc:#x}"
-                ));
-                return;
-            }
         }
         debug_assert_eq!(self.bus.attention() & 30, self.protection_bits());
         if self.bus.attention() != 0 && self.step_attention(core_id) {
             return;
         }
         self.step_inner::<false>(core_id)
+    }
+
+    #[cold]
+    fn fetch_blocked(&mut self, core_id: usize) -> bool {
+        if self.periph.busctrl.stalled(core_id, self.current_tick.0) {
+            return true;
+        }
+        let pc = if core_id == 0 {
+            self.core0.cpu.pc
+        } else {
+            self.core1.cpu.pc
+        };
+        if self.periph.clocks.off & gate::infra(pc) != 0
+            || self
+                .periph
+                .syscfg
+                .memory
+                .blocked::<false>(pc, self.current_tick.0)
+        {
+            self.halted = true;
+            self.halt_reason = Some(format!(
+                "instruction fetch from powered-down memory at {pc:#x}"
+            ));
+            return true;
+        }
+        false
     }
 
     // Keeping the flags out of line lets the ordinary step compare the byte in memory.
@@ -6376,6 +6386,10 @@ impl Rp2040System {
         }
         #[cfg(debug_assertions)]
         self.periph.sio.fifo.assert_irq_lines_consistent();
+        self.settle_fifo_lines();
+    }
+
+    fn settle_fifo_lines(&mut self) {
         let lines = self.periph.sio.fifo.irq_lines();
         if lines & 1 != 0 {
             self.set_irq_pending_both(15);

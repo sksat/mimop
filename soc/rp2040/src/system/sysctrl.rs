@@ -386,6 +386,7 @@ pub(super) fn write(
         }
         if asserted & (1 << 18) != 0 {
             periph.syscfg.reset();
+            effects.cpu_flags |= super::CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
         }
         periph.refresh_bus();
         if asserted & ((1 << 6) | (1 << 9)) != 0 {
