@@ -1043,3 +1043,17 @@ fn ti_slave_hold_uses_last_edge_in_batch() {
     assert_eq!(s.next_event(), None);
     assert!(!s.release_miso(Tick(28)));
 }
+
+// RM0433 §§50.11.11–12. TXCRC and RXCRC are read-only, even before SPE.
+#[test]
+fn calculated_crc_registers_are_read_only() {
+    for caps in [Caps::FULL, Caps::BASIC] {
+        let mut s = SpiV3::new(caps);
+        for reg in [TXCRC, RXCRC] {
+            let reset = s.peek(reg);
+            s.write(reg, !0, !0, Tick(0));
+            assert_eq!(s.peek(reg), reset);
+            assert_eq!(s.writable_mask(reg), 0);
+        }
+    }
+}

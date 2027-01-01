@@ -299,7 +299,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         // and TSER (RM0433 §50.11.2).
         match offset {
             CR1 => 0x1ff01,
-            CR2 | TXDR | CRCPOLY | TXCRC | RXCRC | UDRDR => !0,
+            CR2 | TXDR | CRCPOLY | UDRDR => !0,
             CFG1 => 0x705f_dfff,
             CFG2 => 0xf7fe_80ff,
             IER => 0x7ff,
@@ -603,8 +603,6 @@ impl<I: SpiV3Instance> SpiV3<I> {
             CFG1 => self.cfg1 = update(self.cfg1),
             CFG2 if self.cr1 & CR1_IOLOCK == 0 => self.cfg2 = update(self.cfg2),
             CRCPOLY => self.crc_poly = update(self.crc_poly),
-            TXCRC => self.tx_crc = update(self.tx_crc),
-            RXCRC => self.rx_crc = update(self.rx_crc),
             UDRDR => self.udrdr = update(self.udrdr),
             I2SCFGR => {
                 self.i2scfgr = update(self.i2scfgr);
