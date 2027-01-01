@@ -45,7 +45,7 @@ fn gates_reset_and_irq() {
         assert_eq!(r(b, a + 1020), 0);
         if i < 5 {
             assert_eq!(r(b, a + 8), 2);
-            w(b, a + 28, 1 << 11);
+            w(b, a + 28, 0xc06);
             assert_eq!(b.take_unsupported().is_some(), i != 3 || SPI_COUNT == 5);
             w(b, a + 28, 0);
             w(b, a, 0x354);
@@ -122,6 +122,11 @@ fn dma_routes() {
         (1, 2, 3, 0, SpiId::One.base() + 12),
         (1, 3, 3, 1, SpiId::One.base() + 12),
         (1, 5, 3, 1, SpiId::One.base() + 12),
+        (0, 3, 3, 0, 0x4000340c),
+        (0, 4, 2, 1, 0x4000340c),
+        (0, 0, 3, 0, 0x4000400c),
+        (0, 2, 2, 0, 0x4000400c),
+        (0, 5, 2, 1, 0x4000400c),
         (0, 3, 0, 0, SpiId::Two.base() + 12),
         (0, 4, 0, 1, SpiId::Two.base() + 12),
         (0, 0, 0, 0, SpiId::Three.base() + 12),
@@ -143,13 +148,33 @@ fn dma_routes() {
         for s in 0..8 {
             for h in 0..8 {
                 for d in 0..3 {
+                    if SPI_COUNT == 4 && c == 1 && d < 2 {
+                        let addr = match (s, h) {
+                            (1 | 3, 0) => Some(0x40015820),
+                            (5, 0) | (4, 1) => Some(0x40015840),
+                            (4, 3) => Some(0x40015c20),
+                            (7, 0) | (6, 3) => Some(0x40015c40),
+                            _ => None,
+                        };
+                        if addr.is_some() {
+                            assert_eq!(Chip::dma_request_spi_i2c(c, s, h, d).map(|x| x.dr()), addr);
+                            continue;
+                        }
+                    }
+                    if SPI_COUNT == 4 && c == 0 && h == 0 && d == 0 && matches!(s, 1 | 6) {
+                        assert_eq!(
+                            Chip::dma_request_spi_i2c(c, s, h, d).map(|x| x.dr()),
+                            Some(if s == 1 { 0x40004010 } else { 0x40004014 })
+                        );
+                        continue;
+                    }
                     let expected = cases
                         .iter()
                         .find(|&&(a, b, e, f, _)| (a, b, e, f) == (c, s, h, d))
                         .map(|x| x.4)
                         .filter(|&dr| {
                             SPI_COUNT == 5
-                                || !(dr == 0x4001500c
+                                || !(matches!(dr, 0x4001500c | 0x4000340c | 0x4000400c)
                                     || matches!(
                                         (c, s, h),
                                         (0, 1, 0) | (0, 5, 6) | (1, 2, 2) | (1, 4, 4)
@@ -582,11 +607,426 @@ fn tx_dma_appends_pec_on_eot() {
     r(&mut bus, i + 24);
     assert_eq!(r(&mut bus, s + 4), 0);
     bus.set_now(Tick(112));
-    assert_eq!(r(&mut bus,i+20) & 4,0);
+    assert_eq!(r(&mut bus, i + 20) & 4, 0);
     bus.set_now(Tick(148));
-    assert_ne!(r(&mut bus,i+20) & 4,0);
-    w(&mut bus,i,0x223);
+    assert_ne!(r(&mut bus, i + 20) & 4, 0);
+    w(&mut bus, i, 0x223);
     bus.set_now(Tick(152));
-    let I2cComponent::Eeprom24 { memory, .. } = &bus.i2c_port(I2cId::One).components()[0] else {panic!()};
-    assert_eq!(memory[2..4],[0x5a,0xe3]);
+    let I2cComponent::Eeprom24 { memory, .. } = &bus.i2c_port(I2cId::One).components()[0] else {
+        panic!()
+    };
+    assert_eq!(memory[2..4], [0x5a, 0xe3]);
+}
+
+// RM0383 §§6.3.20,20.4.5 and RM0390 §§6.3.23,26.6. HSI / 8 * 100 / 2.
+#[test]
+fn plli2s_drives_all_master_instances() {
+    for id in SpiId::ALL
+        .into_iter()
+        .take(if SPI_COUNT == 5 { 5 } else { 3 })
+    {
+        let mut b = Bus::new(None);
+        let a = id.base();
+        let (reg, bit) = [(68, 12), (64, 14), (64, 15), (68, 13), (68, 20)][id.index()];
+        w(&mut b, RCC + reg, 1 << bit);
+        w(&mut b, RCC + 0x84, 8 | (100 << 6) | (2 << 24) | (2 << 28));
+        w(&mut b, a + 32, 2);
+        w(&mut b, a + 28, 0xe00);
+        assert_eq!(b.take_unsupported(), None);
+        b.audio_port(id).unwrap();
+        w(&mut b, a + 12, 0x1234);
+        b.set_now(Tick(16));
+        assert!(b.audio_port(id).unwrap().take().is_none());
+        w(&mut b, RCC, 0x04000083);
+        b.set_now(Tick(27));
+        let sample = b.audio_port(id).unwrap().take().unwrap();
+        assert_eq!((sample.channel, sample.value), (0, 0x1234));
+    }
+}
+
+// RM0383 §20.4.2. Each extension takes CK and WS from its own main block.
+#[test]
+fn full_duplex_extension() {
+    if SPI_COUNT != 5 {
+        return;
+    }
+    for (id, ext, bit) in [(SpiId::Two, 0x40003400, 14), (SpiId::Three, 0x40004000, 15)] {
+        let mut b = Bus::new(None);
+        let a = id.base();
+        w(&mut b, RCC + 64, 1 << bit);
+        w(&mut b, RCC + 0x84, 8 | (100 << 6) | (2 << 24) | (2 << 28));
+        w(&mut b, RCC, 0x04000083);
+        w(&mut b, ext + 28, 0xd00);
+        w(&mut b, a + 32, 2);
+        w(&mut b, a + 28, 0xe00);
+        b.extension_audio_port(id)
+            .unwrap()
+            .enqueue(mimop::components::audio::AudioSample {
+                tick: Tick(0),
+                channel: 0,
+                value: 0x2345,
+            })
+            .unwrap();
+        w(&mut b, a + 12, 0x1234);
+        b.set_now(Tick(9));
+        assert_eq!(r(&mut b, ext + 8) & 1, 0);
+        b.set_now(Tick(10));
+        assert_eq!(r(&mut b, ext + 8) & 1, 1);
+        assert_eq!(r(&mut b, ext + 12), 0x2345);
+        assert_eq!(b.take_unsupported(), None);
+    }
+}
+
+// RM0390 §26.6.2. WS and CK are shared while the data paths remain independent.
+#[test]
+fn paired_audio_clocks() {
+    let mut b = Bus::new(None);
+    let (main, secondary) = (SpiId::One, SpiId::Two);
+    b.wire_i2s(main, secondary).unwrap();
+    w(&mut b, RCC + 64, 1 << 14);
+    w(&mut b, RCC + 68, 1 << 12);
+    w(&mut b, RCC + 0x84, 8 | (100 << 6) | (2 << 24) | (2 << 28));
+    w(&mut b, RCC, 0x04000083);
+    w(&mut b, secondary.base() + 28, 0xc00);
+    b.audio_port(secondary).unwrap();
+    w(&mut b, secondary.base() + 12, 0x4321);
+    w(&mut b, main.base() + 32, 2);
+    w(&mut b, main.base() + 28, 0xf00);
+    b.set_now(Tick(10));
+    assert_eq!(r(&mut b, main.base() + 12), 0);
+    assert_eq!(
+        b.audio_port(secondary).unwrap().take().unwrap().value,
+        0x4321
+    );
+}
+
+// RM0390 §27.5, RCC_APB1ENR.SPDIFRXEN, DCKCFGR2.SPDIFRXSEL and Table 28.
+#[test]
+fn receiver_gate_and_lock() {
+    if SPI_COUNT != 4 {
+        return;
+    }
+    let mut b = Bus::new(None);
+    let a = 0x40004000;
+    w(&mut b, RCC + 64, 1 << 16);
+    w(&mut b, RCC + 0x84, 8 | (100 << 6) | (2 << 24) | (2 << 28));
+    w(&mut b, RCC + 0x94, 1 << 29);
+    w(&mut b, a, 3);
+    for i in 0..2 {
+        for j in (0..8).rev() {
+            b.spdif_symbol(0, 0xe2 & (1 << j) != 0, 8);
+        }
+        for j in 0..28 {
+            b.spdif_symbol(0, j % 2 == 0, 8);
+            b.spdif_symbol(0, j % 2 == 0, 8);
+        }
+        assert_eq!(r(&mut b, a + 8) & 32, i * 32);
+        w(&mut b, RCC, 0x04000083);
+    }
+    w(&mut b, RCC + 32, 1 << 16);
+    w(&mut b, RCC + 32, 0);
+    assert_eq!(r(&mut b, a), 0);
+}
+
+// RM0390 §28.5, RCC_DCKCFGR.SAI2SRC and Table 29.
+#[test]
+fn sai2_hsi_stereo() {
+    if SPI_COUNT != 4 {
+        return;
+    }
+    let mut b = Bus::new(None);
+    let a = 0x40015c00;
+    w(&mut b, RCC + 68, 1 << 23);
+    w(&mut b, RCC + 0x8c, 3 << 22);
+    assert_eq!(r(&mut b, a + 4), 64);
+    w(&mut b, a + 12, 31);
+    w(&mut b, a + 16, 0x30100);
+    w(&mut b, a + 32, 0x4321);
+    w(&mut b, a + 32, 0x3456);
+    w(&mut b, a + 4, 0x90080);
+    b.sai_port(1, 0).unwrap();
+    b.set_now(Tick(32));
+    let port = b.sai_port(1, 0).unwrap();
+    assert_eq!(port.take().unwrap().value, 0x4321);
+    assert_eq!(port.take().unwrap().value, 0x3456);
+}
+
+// RM0383 §20.3 and RM0390 §26. NSS releases a partial byte independently of SCK.
+#[test]
+fn spi1_gpio_deselect() {
+    let mut b = Bus::new(None);
+    w(&mut b, RCC + 48, 1);
+    w(&mut b, RCC + 68, 4096);
+    w(&mut b, PA, 0xaa00);
+    w(&mut b, PA + 32, 0x55550000);
+    b.gpio_mut(PortId::A).set_external(4, Some(true));
+    b.gpio_mut(PortId::A).set_external(5, Some(false));
+    w(&mut b, SPI, 64);
+    for bits in [4, 8] {
+        b.gpio_mut(PortId::A).set_external(4, Some(false));
+        for j in 0..bits {
+            let mut p = b.gpio_mut(PortId::A);
+            p.set_external(7, Some(0xa7 & (128 >> j) != 0));
+            p.set_external(5, Some(true));
+            p.set_external(5, Some(false));
+        }
+        b.gpio_mut(PortId::A).set_external(4, Some(true));
+        assert_eq!(r(&mut b, SPI + 8) & 1, u32::from(bits == 8));
+    }
+    assert_eq!(r(&mut b, SPI + 12), 0xa7);
+    w(&mut b, SPI, 68);
+    b.gpio_mut(PortId::A).set_external(4, Some(false));
+    assert_ne!(r(&mut b, SPI + 8) & 32, 0);
+}
+
+// RM0383 §20.4 and RM0390 §26.6. Divide by 16 to observe single CK edges.
+#[test]
+fn master_audio_gpio() {
+    let mut b = Bus::new(None);
+    w(&mut b, RCC + 48, 1);
+    w(&mut b, RCC + 68, 4096);
+    w(&mut b, PA, 0xaa00);
+    w(&mut b, PA + 32, 0x55550000);
+    w(&mut b, RCC + 0x84, 8 | (100 << 6) | (2 << 24) | (2 << 28));
+    w(&mut b, RCC, 0x04000083);
+    w(&mut b, SPI + 32, 8);
+    w(&mut b, SPI + 28, 0xe00);
+    w(&mut b, SPI + 12, 0x8000);
+    let mut last = false;
+    let mut data = 0u16;
+    let mut edges = 0;
+    for t in 1..=41 {
+        b.set_now(Tick(t));
+        let pads = b.gpio(PortId::A).pad_levels();
+        let ck = pads & 32 != 0;
+        if ck && !last {
+            data = (data << 1) | ((pads >> 7) & 1);
+            edges += 1;
+        }
+        last = ck;
+    }
+    assert_eq!((edges, data), (16, 0x8000));
+}
+
+// RM0383 §20.3 and RM0390 §26.5. Sample at the selected edge and launch on the opposite edge.
+#[test]
+fn master_spi_gpio() {
+    for mode in 0..4 {
+        let mut b = Bus::new(None);
+        w(&mut b, RCC + 48, 1);
+        w(&mut b, RCC + 68, 4096);
+        w(&mut b, PA, 0xaa00);
+        w(&mut b, PA + 32, 0x55550000);
+        b.gpio_mut(PortId::A).set_external(6, Some(false));
+        w(&mut b, SPI + 4, 4);
+        w(&mut b, SPI, 68 | mode);
+        w(&mut b, SPI + 12, 0xb5);
+        for i in 0..16 {
+            let bit = 128 >> (i / 2);
+            b.gpio_mut(PortId::A).set_external(6, Some(0x56 & bit != 0));
+            b.set_now(Tick(i + 1));
+            let pads = b.gpio(PortId::A).pad_levels();
+            assert_eq!(pads & 16, 0);
+            assert_eq!(pads & 32 != 0, (mode & 2 != 0) ^ (i % 2 == 0));
+            if i % 2 == u64::from(mode & 1) {
+                assert_eq!(pads & 128 != 0, 0xb5 & bit != 0);
+            }
+        }
+        assert_eq!(r(&mut b, SPI + 12), 0x56);
+    }
+}
+
+// RM0390 §27.3, RCC_DCKCFGR2.SPDIFRXSEL. PLLI2S_P at 100 MHz, HCLK at 16 MHz.
+#[test]
+fn spdif_timeout() {
+    if SPI_COUNT != 4 {
+        return;
+    }
+    let mut b = Bus::new(None);
+    let a = 0x40004000;
+    w(&mut b, RCC + 64, 1 << 16);
+    w(&mut b, RCC + 0x84, 8 | (100 << 6) | (2 << 24) | (2 << 28));
+    w(&mut b, RCC + 0x94, 1 << 29);
+    w(&mut b, RCC, 0x04000083);
+    w(&mut b, a, 1);
+    b.set_now(Tick(1310));
+    assert_eq!(r(&mut b, a + 8) & 256, 0);
+    b.set_now(Tick(1311));
+    assert_eq!(r(&mut b, a + 8) & 256, 256);
+}
+
+// RM0383 §20.4.5 and RM0390 §26.6. PC9 AF5 supplies the kernel, not the bit clock.
+#[test]
+fn external_audio_kernel() {
+    let mut b = Bus::new(None);
+    w(&mut b, RCC + 48, 4);
+    w(&mut b, RCC + 68, 1 << 12);
+    if SPI_COUNT == 5 {
+        w(&mut b, RCC + 8, 1 << 23);
+    } else {
+        w(&mut b, RCC + 0x8c, 1 << 27);
+    }
+    w(&mut b, SPI + 32, 2);
+    w(&mut b, SPI + 28, 0xe00);
+    w(&mut b, SPI + 12, 0x2468);
+    assert_eq!(b.take_unsupported(), None);
+    b.audio_port(SpiId::One).unwrap();
+    let cycle = |b: &mut Bus| {
+        b.gpio_mut(PortId::C).set_external(9, Some(true));
+        b.gpio_mut(PortId::C).set_external(9, Some(false));
+    };
+    for _ in 0..64 {
+        cycle(&mut b);
+    }
+    w(&mut b, PA + 2048 + 36, 5 << 4);
+    w(&mut b, PA + 2048, 2 << 18);
+    for _ in 0..61 {
+        cycle(&mut b);
+    }
+    b.set_now(Tick(10000));
+    assert!(b.audio_port(SpiId::One).unwrap().take().is_none());
+    cycle(&mut b);
+    let sample = b.audio_port(SpiId::One).unwrap().take().unwrap();
+    assert_eq!((sample.tick, sample.value), (Tick(10000), 0x2468));
+}
+
+// RM0390 RCC_DCKCFGR.SAI1SRC and §28. SAI2 uses HSI/HSE for this selection.
+#[test]
+fn external_sai_kernel() {
+    if SPI_COUNT != 4 {
+        return;
+    }
+    let mut b = Bus::new(None);
+    w(&mut b, RCC + 48, 4);
+    w(&mut b, RCC + 68, 1 << 22);
+    w(&mut b, RCC + 0x8c, 3 << 20);
+    w(&mut b, PA + 2048 + 36, 5 << 4);
+    w(&mut b, PA + 2048, 2 << 18);
+    let a = 0x40015800;
+    w(&mut b, a + 12, 15);
+    w(&mut b, a + 16, 65536);
+    w(&mut b, a + 32, 0x4256);
+    w(&mut b, a + 4, 0x90080);
+    b.sai_port(0, 0).unwrap();
+    for n in 1..=16 {
+        b.gpio_mut(PortId::C).set_external(9, Some(false));
+        b.gpio_mut(PortId::C).set_external(9, Some(true));
+        if n == 15 {
+            assert!(b.sai_port(0, 0).unwrap().take().is_none());
+        }
+    }
+    assert_eq!(b.sai_port(0, 0).unwrap().take().unwrap().value, 0x4256);
+}
+
+// RM0383 Fig. 196 and RM0390 TI mode. Choose the midpoint of the documented resynchronization interval.
+#[test]
+fn ti_miso_release() {
+    for br in [0, 2, 5] {
+        let mut b = Bus::new(None);
+        w(&mut b, RCC + 48, 1);
+        w(&mut b, RCC + 68, 4096);
+        w(&mut b, PA, 0xaa00);
+        w(&mut b, PA + 32, 0x55550000);
+        w(&mut b, SPI + 4, 16);
+        w(&mut b, SPI, 64 | br << 3);
+        w(&mut b, SPI + 12, 1);
+        b.gpio_mut(PortId::A).set_external(5, Some(false));
+        for bit in 0..9 {
+            let mut p = b.gpio_mut(PortId::A);
+            p.set_external(4, Some(bit == 0));
+            p.set_external(5, Some(true));
+            p.set_external(5, Some(false));
+        }
+        let due = (1u64 << br) + 5;
+        b.set_now(Tick(due - 1));
+        assert_ne!(r(&mut b, PA + 16) & 64, 0);
+        b.set_now(Tick(due));
+        assert_eq!(r(&mut b, PA + 16) & 64, 0);
+    }
+}
+
+// RM0383 §20.3 and RM0390 §26.5. A probe preserves phase and the frame device.
+#[test]
+fn passive_probe_mid_word() {
+    for late in [false, true] {
+        let mut b = Bus::new(None);
+        if !late {
+            b.attach_spi_component(SpiId::One, SpiComponent::Loopback, None);
+        }
+        for (a, v) in [
+            (RCC + 48, 1),
+            (RCC + 68, 4096),
+            (PA, 0xaa00),
+            (PA + 32, 0x55550000),
+            (SPI, 0x344),
+            (SPI + 12, 0xa5),
+        ] {
+            w(&mut b, a, v);
+        }
+        b.set_now(Tick(5));
+        if late {
+            b.gpio_mut(PortId::A).set_external(6, Some(false));
+        } else {
+            assert_eq!(b.observe_spi_transfer(SpiId::One), Some(Tick(6)));
+        }
+        for t in 6..=16 {
+            b.set_now(Tick(t));
+            assert_eq!(b.gpio(PortId::A).pad_levels() & 32 != 0, t % 2 == 1);
+        }
+        assert_eq!(r(&mut b, SPI + 12) & 255, if late { 0xe0 } else { 0xa5 });
+    }
+}
+
+// RM0383 §20.4.2 and RM0390 §26.6.2. Shared CK and WS leave SD independent.
+#[test]
+fn secondary_sd_pads() {
+    for (id, secondary, pin, af) in if SPI_COUNT == 5 {
+        vec![
+            (SpiId::Two, 0x40003400, 14, 6),
+            (SpiId::Three, 0x40004000, 4, 7),
+        ]
+    } else {
+        vec![(SpiId::One, SpiId::Two.base(), 15, 5)]
+    } {
+        for receive in [true, false] {
+            let mut b = Bus::new(None);
+            let main = id.base();
+            if SPI_COUNT != 5 {
+                b.wire_i2s(id, SpiId::Two).unwrap();
+            }
+            w(&mut b, RCC + 48, 2);
+            w(&mut b, RCC + 64, 3 << 14);
+            w(&mut b, RCC + 68, 1 << 12);
+            w(&mut b, RCC + 0x84, 8 | (100 << 6) | (2 << 24) | (2 << 28));
+            w(&mut b, RCC, 0x04000083);
+            w(&mut b, PA + 1024, 2 << (2 * pin));
+            w(
+                &mut b,
+                PA + 1056 + 4 * (pin / 8) as u32,
+                af << (4 * (pin % 8)),
+            );
+            w(&mut b, secondary + 28, if receive { 0xd00 } else { 0xc00 });
+            w(&mut b, main + 32, 32);
+            w(&mut b, main + 28, if receive { 0xe00 } else { 0xf00 });
+            w(&mut b, if receive { main } else { secondary } + 12, 0xa561);
+            for bit in (0..16).rev() {
+                let level = 0xa561 & (1 << bit) != 0;
+                if receive {
+                    b.gpio_mut(PortId::B).set_external(pin, Some(level));
+                }
+                for _ in 0..2 {
+                    let due = b.next_event().unwrap();
+                    b.set_now(due);
+                    if !receive {
+                        assert_eq!(b.gpio(PortId::B).af_output(pin), Some(level), "bit {bit}");
+                    }
+                }
+            }
+            if receive {
+                assert_eq!(r(&mut b, secondary + 12), 0xa561);
+            }
+            w(&mut b, secondary + 28, 0x800);
+            assert_eq!(b.gpio(PortId::B).af_output(pin), None);
+        }
+    }
 }

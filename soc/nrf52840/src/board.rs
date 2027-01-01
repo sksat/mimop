@@ -768,14 +768,18 @@ mod target_replay {
         // PS v1.1 §§6.11.2–7.
         fn i2s_replay(cut in 20..500u64,word in any::<u32>()){
             let mut a=Board::<TestBoard>::new();
+            a.attach_bus_component(&"audio,ck=P0.01,ws=P0.02,sdout=P0.03".parse().unwrap()).unwrap();
+            prop_assert!(!a.bus_components()[0].routed);
             let bus=&mut a.system.bus;
             bus.load_flash(0,&[0x30,0xbf]);
             bus.write32(&(),RAM,word).unwrap();
-            for (o,v) in [(0x50c,1),(0x518,0),(0x540,RAM),(0x550,1),(0x570,3),(0x500,1),(0,1)]{bus.write32(&(),0x40025000+o,v).unwrap()}
+            for (o,v) in [(0x50c,1),(0x518,0),(0x540,RAM),(0x550,1),(0x564,1),(0x568,2),(0x570,3),(0x500,1),(0,1)]{bus.write32(&(),0x40025000+o,v).unwrap()}
+            prop_assert!(a.bus_components()[0].routed);
             a.run_until(Tick(cut));
             let save=|b:&Board<TestBoard>|b.save_state_with(StateCodec::Postcard).unwrap();
             let mut b=Board::<TestBoard>::new();
             b.restore_state(&save(&a)).unwrap();
+            prop_assert!(b.bus_components()[0].ever_routed);
             while a.current_tick()<Tick(1100) {assert!(a.step_one())}
             b.run_until(Tick(1100));
             prop_assert!(save(&a)==save(&b));

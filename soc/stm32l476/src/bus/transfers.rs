@@ -38,6 +38,7 @@ enum Target {
     Syscfg,
     Exti,
     Spi(SpiId),
+    Sai(usize),
     I2c(I2cId),
     Usart(UsartId),
     Tim(TimId),
@@ -59,7 +60,8 @@ impl Target {
             Spi(_) if off == 12 => Native,
             Spi(_) | Iwdg | Wwdg | Tim(_) | Pwr => ApbHalf,
             I2c(_) | Usart(_) if matches!(off, 36 | 40) => Native,
-            Opamp | Comp | Dfsdm | Dac | I2c(_) | Usart(_) | Rtc | Syscfg | Exti | Lptim(_) => Apb,
+            Sai(_) | Opamp | Comp | Dfsdm | Dac | I2c(_) | Usart(_) | Rtc | Syscfg | Exti
+            | Lptim(_) => Apb,
             _ => Native,
         }
     }
@@ -107,6 +109,8 @@ impl Stm32l476Bus {
             m::SYSCFG_BASE if matches!(off, 0x200 | 0x204) => Target::Comp,
             m::SYSCFG_BASE if off <= 0x24 || matches!(off, 0x30 | 0x34) => Target::Syscfg,
             m::EXTI_BASE => Target::Exti,
+            m::SAI1_BASE => Target::Sai(0),
+            m::SAI2_BASE => Target::Sai(1),
             m::SPI1_BASE => Target::Spi(SpiId::Spi1),
             m::SPI2_BASE => Target::Spi(SpiId::Spi2),
             m::SPI3_BASE => Target::Spi(SpiId::Spi3),
@@ -134,6 +138,7 @@ impl Stm32l476Bus {
             Target::Fmc => self.rcc.gate(AHB3ENR, 0),
             Target::Rtc => self.rcc.read(APB1ENR1) & 1024 != 0,
             Target::Usb(_) => self.usb_enabled(),
+            Target::Sai(i) => self.clocked((0x60, 21 + i as u8)),
             Target::Spi(id) => self.clocked(id.gate()),
             Target::I2c(id) => self.clocked(id.gate()),
             Target::Dfsdm => self.rcc.gate(APB2ENR, 24),
@@ -243,6 +248,7 @@ impl Stm32l476Bus {
                 }
                 value
             }
+            Target::Sai(i) => self.access_sai(i, off, lanes, None),
             Target::Spi(id) => self.access_spi(id, off, lanes, None),
             Target::I2c(id) => self.access_i2c(id, off, lanes, None),
             Target::Dma(d) => self.read_dma(d, off),
@@ -510,6 +516,9 @@ impl Stm32l476Bus {
             }
             Target::Gpio(id) => {
                 self.gpio_mut(id).write(off, v, lanes);
+            }
+            Target::Sai(i) => {
+                self.access_sai(i, off, lanes, Some(v));
             }
             Target::Spi(id) => {
                 self.access_spi(id, off, lanes, Some(v));

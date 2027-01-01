@@ -1,6 +1,10 @@
 //! Frame scheduler for RM0383 §20 and RM0008 §25.
+mod audio;
+mod edges;
+pub use edges::sample_external;
 mod transfer;
 use crate::ip::merge;
+pub use audio::I2sPins;
 use mimop::time::Tick;
 use serde::{Deserialize, Serialize};
 pub use transfer::External;
@@ -44,6 +48,7 @@ pub mod bit {
     pub const CR2_TXEIE: u32 = 1 << 7;
     pub const SR_RXNE: u32 = 1 << 0;
     pub const SR_TXE: u32 = 1 << 1;
+    pub const SR_UDR: u32 = 1 << 3;
     pub const SR_CRCERR: u32 = 1 << 4;
     pub const SR_MODF: u32 = 1 << 5;
     pub const SR_OVR: u32 = 1 << 6;
@@ -67,6 +72,11 @@ impl SpiBus for Disconnected {
 }
 /// A frame in MSB-first wire order, independent of the controller bit order.
 pub trait SpiBus {
+    /// A passive probe still needs the selected frame device at word completion.
+    fn has_frame_device(&self) -> bool {
+        false
+    }
+
     fn pulse(&mut self) {}
 
     fn exchange(&mut self, mosi: u16, bits: u8) -> u16;
@@ -77,6 +87,10 @@ pub trait SpiBus {
 }
 
 impl SpiBus for mimop::components::spi_target::SpiPort {
+    fn has_frame_device(&self) -> bool {
+        !self.components().is_empty()
+    }
+
     fn pulse(&mut self) {
         for i in 0..self.components().len() {
             if self.components()[i].selected {
@@ -180,11 +194,52 @@ struct Frame {
     lsb: bool,
 }
 
+// The first two tags retain the postcard representation of Option<Frame>.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+enum Shift {
+    #[default]
+    Idle,
+    Spi(Frame),
+    Audio(Box<audio::Audio>),
+    Master(Box<edges::Master>),
+    Slave(edges::Slave),
+    Attached(Box<mimop::components::audio::AudioPort>),
+    NssRelease(Tick),
+    NssHigh(Tick),
+    TiHold {
+        until: Option<Tick>,
+        pin: u8,
+        level: bool,
+    },
+}
+impl Shift {
+    fn spi(&self) -> Option<&Frame> {
+        if let Self::Spi(f) = self {
+            Some(f)
+        } else if let Self::Master(m) = self {
+            Some(&m.frame)
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 enum CrcPhase {
     Data,
     Check(u8),
     Restart,
+    MismatchedHighByte,
+}
+
+impl CrcPhase {
+    fn remaining(self) -> Option<u8> {
+        match self {
+            Self::Check(left) => Some(left),
+            Self::MismatchedHighByte => Some(8),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -204,7 +259,9 @@ pub struct Controller<I> {
     modf_sr_read: bool,
     apb: u32,
     clock_enabled: bool,
-    active: Option<Frame>,
+    active: Shift,
+    #[serde(skip)]
+    pads: Option<edges::Pads>,
     // Byte queues preserve packing across access widths. V1 reserves both
     // bytes for a single DR value even in 8-bit mode.
     tx: engine::ByteFifo,
@@ -237,14 +294,17 @@ impl<I: Generation> Controller<I> {
             modf_sr_read: false,
             apb: 1,
             clock_enabled: true,
-            active: None,
+            active: Shift::Idle,
+            pads: None,
             tx: engine::ByteFifo::default(),
             rx: engine::ByteFifo::default(),
         }
     }
 
     pub fn reset(&mut self) {
+        let active = self.detached_audio();
         *self = Self {
+            active,
             apb: self.apb,
             clock_enabled: self.clock_enabled,
             ..Self::init(self.id)
@@ -262,26 +322,50 @@ impl<I: Generation> Controller<I> {
         }
     }
 
+    #[inline(always)]
     fn status(&self) -> u32 {
+        // Polling a single frame normally sees both queues empty until RXNE.
+        if matches!(self.active, Shift::Spi(_)) && (self.tx.len() | self.rx.len()) == 0 {
+            let busy = I::FIFO
+                || self.cr1 & (CR1_MSTR | CR1_BIDIMODE | CR1_BIDIOE) != CR1_MSTR | CR1_BIDIMODE;
+            return self.errors | SR_TXE | if busy { SR_BSY } else { 0 };
+        }
+        self.buffered_status()
+    }
+
+    fn buffered_status(&self) -> u32 {
+        if let Shift::Audio(a) = &self.active {
+            return self.errors | a.status(self.i2scfgr);
+        }
         // A queued frame needs SPE, but an active frame drains even after an invalid
         // mid-frame disable (RM0383).
         let busy = if !I::FIFO
             && self.cr1 & (CR1_MSTR | CR1_BIDIMODE | CR1_BIDIOE) == CR1_MSTR | CR1_BIDIMODE
         {
             0
-        } else if self.active.is_some()
+        } else if matches!(self.active, Shift::Slave(_))
+            || self.active.spi().is_some()
             || (self.cr1 & (CR1_SPE | CR1_MSTR) == CR1_SPE | CR1_MSTR && !self.tx.is_empty())
         {
             SR_BSY
         } else {
             0
         };
+        // Receive-only CRC bypasses the FIFO threshold and level counter.
+        if self.single_rx_buffer() {
+            return self.errors
+                | busy
+                | I::status(self.cr2, self.tx.len(), 0)
+                | if self.rx.is_empty() { 0 } else { SR_RXNE };
+        }
         self.errors | busy | I::status(self.cr2, self.tx.len(), self.rx.len())
     }
 
     /// An SR read can complete DR→SR overrun clearing or arm SR→CR1 mode-fault clearing.
+    // Poll eligibility needs only the guard, without calculating the status bits.
+    #[inline(always)]
     pub fn poll_status(&self) -> Option<u32> {
-        (!self.ovr_dr_read && self.errors & (SR_MODF | SR_FRE) == 0 && !self.modf_sr_read)
+        (!self.ovr_dr_read && self.errors & (SR_MODF | SR_FRE | SR_UDR) == 0 && !self.modf_sr_read)
             .then(|| self.status())
     }
 
@@ -315,8 +399,10 @@ impl<I: Generation> Controller<I> {
     }
 
     pub fn unsupported(&self) -> Option<&'static str> {
-        if self.i2scfgr & I2SCFGR_I2SMOD != 0 {
-            Some("I2S")
+        if self.i2s_selected() {
+            self.audio_error()
+        } else if self.cr1 & CR1_SPE != 0 && matches!(self.active, Shift::Attached(_)) {
+            Some("SPI enabled on a controller reserved for an I2S endpoint")
         } else if I::FIFO
             && self.cr1 & (CR1_SPE | CR1_CRCEN) == CR1_SPE | CR1_CRCEN
             && !matches!(self.bits(), 8 | 16)
@@ -341,7 +427,21 @@ impl<I: Generation> Controller<I> {
 
     #[inline]
     pub fn next_event(&self) -> Option<Tick> {
-        let active = self.active.as_ref().map(|frame| frame.end);
+        if let Shift::Audio(a) = &self.active {
+            return a.due;
+        }
+        if let Shift::Master(m) = &self.active {
+            return Some(m.due);
+        }
+        if I::FIFO
+            && let Shift::NssRelease(t) = self.active
+        {
+            return Some(t);
+        }
+        let active = match self.active {
+            Shift::TiHold { until, .. } => until,
+            _ => self.active.spi().map(|frame| frame.end),
+        };
         if let Some(due) = self.external.as_ref().and_then(|e| e.due()) {
             Some(active.map_or(due, |t| t.min(due)))
         } else {
@@ -367,13 +467,16 @@ impl<I: Generation> Controller<I> {
             self.cr1 & CR1_RXONLY != 0
         }
     }
+    fn single_rx_buffer(&self) -> bool {
+        I::FIFO && self.cr1 & CR1_CRCEN != 0 && self.receiving_only()
+    }
     fn crc_width(&self) -> u8 {
         if self.cr1 & CR1_DFF != 0 { 16 } else { 8 }
     }
     fn outgoing(&mut self, bits: u8) -> u16 {
         if self.receiving_only() {
             0
-        } else if let CrcPhase::Check(left) = self.crc_phase {
+        } else if let Some(left) = self.crc_phase.remaining() {
             (self.tx_crc >> left.saturating_sub(bits)) as u16
         } else {
             self.tx.pop_word(Self::width(bits)) as u16
@@ -382,20 +485,28 @@ impl<I: Generation> Controller<I> {
     fn finish(&mut self, word: u16, response: u16, bits: u8) {
         let receive = self.cr1 & (CR1_BIDIMODE | CR1_BIDIOE) != CR1_BIDIMODE | CR1_BIDIOE;
         if self.cr1 & CR1_CRCEN != 0 {
-            if let CrcPhase::Check(left) = self.crc_phase {
+            if let Some(left) = self.crc_phase.remaining() {
                 let left = left.saturating_sub(bits);
+                let mismatch = matches!(self.crc_phase, CrcPhase::MismatchedHighByte)
+                    || receive
+                        && engine::wire_order(self.rx_crc >> left, bits, false)
+                            != u32::from(response);
                 self.crc_phase = if left != 0 {
-                    CrcPhase::Check(left)
-                } else if I::FIFO {
-                    CrcPhase::Restart
+                    if mismatch {
+                        CrcPhase::MismatchedHighByte
+                    } else {
+                        CrcPhase::Check(left)
+                    }
                 } else {
-                    CrcPhase::Data
+                    if mismatch {
+                        self.errors |= SR_CRCERR;
+                    }
+                    if I::FIFO {
+                        CrcPhase::Restart
+                    } else {
+                        CrcPhase::Data
+                    }
                 };
-                if receive
-                    && engine::wire_order(self.rx_crc >> left, bits, false) != u32::from(response)
-                {
-                    self.errors |= SR_CRCERR;
-                }
             } else {
                 if matches!(self.crc_phase, CrcPhase::Restart) {
                     self.tx_crc = 0;
@@ -427,7 +538,9 @@ impl<I: Generation> Controller<I> {
         }
         if receive {
             let width = Self::width(bits);
-            if self.rx.len() + width > Self::capacity() {
+            if self.rx.len() + width > Self::capacity()
+                || self.single_rx_buffer() && !self.rx.is_empty()
+            {
                 self.errors |= SR_OVR;
                 self.ovr_dr_read = false;
             } else {
@@ -437,13 +550,16 @@ impl<I: Generation> Controller<I> {
     }
 
     pub fn slave_frame(&mut self, wire: u32, bits: u8) -> Option<u32> {
+        if self.i2s_selected() {
+            return None;
+        }
         if self.clock_enabled
             && self.cr2 & (CR2_SSOE | CR2_FRF) == 0
             && self.cr1 & (CR1_MSTR | CR1_SPE | CR1_SSM) == CR1_MSTR | CR1_SPE
         {
             self.errors |= SR_MODF;
             self.cr1 &= !(CR1_SPE | CR1_MSTR);
-            self.active = None;
+            self.active = Shift::Idle;
             return None;
         }
         if !self.clock_enabled
@@ -460,36 +576,66 @@ impl<I: Generation> Controller<I> {
             return None;
         }
         let lsb = self.cr1 & CR1_LSBFIRST != 0;
-        let drive = !self.receiving_only()
-            && (!self.tx.is_empty() || matches!(self.crc_phase, CrcPhase::Check(_)));
+        let drive =
+            !self.receiving_only() && (!self.tx.is_empty() || self.crc_phase.remaining().is_some());
         let word = self.outgoing(bits);
         self.finish(word, engine::wire_order(wire, bits, lsb) as u16, bits);
         drive.then(|| engine::wire_order(word.into(), bits, lsb))
     }
 
     fn start(&mut self, now: Tick) {
-        if self.active.is_some()
+        if let Shift::Audio(a) = &mut self.active {
+            a.schedule(self.i2scfgr, self.i2spr, self.clock_enabled, now);
+            return;
+        }
+        if I::FIFO
+            && matches!(self.active, Shift::NssRelease(_) | Shift::NssHigh(_))
+            && (!self.master_enabled() || self.cr2 & CR2_FRF != 0 || !I::pulse(self.cr1, self.cr2))
+        {
+            self.active = Shift::Idle;
+        }
+        if self.active.spi().is_some()
             || !self.clock_enabled
             || self.cr1 & (CR1_SPE | CR1_MSTR) != CR1_SPE | CR1_MSTR
             || self.unsupported().is_some()
-            || self.tx.is_empty()
-                && !matches!(self.crc_phase, CrcPhase::Check(_))
-                && !self.receiving_only()
+            || self.tx.is_empty() && self.crc_phase.remaining().is_none() && !self.receiving_only()
         {
             return;
         }
         let bits = I::bits(self.cr1, self.cr2);
         let br = (self.cr1 & CR1_BR_MASK) >> CR1_BR_SHIFT;
-        let duration = engine::frame_cycles(bits, br) * u64::from(self.apb);
-        self.active = Some(Frame {
+        let clocks = if self.cr2 & CR2_FRF != 0 {
+            bits + 1 + u8::from(bits <= 5 && !self.receiving_only())
+        } else {
+            bits
+        };
+        let duration = engine::frame_cycles(clocks, br) * u64::from(self.apb);
+        let resume = match self.active {
+            Shift::NssRelease(rise) => Some((0, rise)),
+            Shift::NssHigh(earliest) if earliest > now => Some((2, earliest)),
+            Shift::NssHigh(_) => Some((2, now)),
+            _ => None,
+        };
+        self.active = Shift::Spi(Frame {
             end: Tick(now.0.saturating_add(duration)),
             bits,
             word: self.outgoing(bits),
             lsb: self.cr1 & CR1_LSBFIRST != 0,
         });
+        if I::FIFO
+            && let Some((edge, due)) = resume
+        {
+            self.resume_pulse(edge, due, now);
+        } else if self.pads.is_some() {
+            self.observe_frame();
+        }
     }
 
     pub fn sync_wired(&mut self, now: Tick, slave: &mut Self) {
+        if matches!(self.active, Shift::Master(_) | Shift::NssRelease(_)) {
+            self.sync_edges(now, Some(slave), None::<&mut Disconnected>);
+            return;
+        }
         let ti = self.cr2 & CR2_FRF != 0;
         let peer_ti = slave.cr2 & CR2_FRF != 0;
         let selected =
@@ -499,13 +645,25 @@ impl<I: Generation> Controller<I> {
         {
             self.sync(now, slave);
         } else {
-            if peer_ti && self.active.as_ref().is_some_and(|f| f.end <= now) {
+            if peer_ti && self.active.spi().is_some_and(|f| f.end <= now) {
                 slave.errors |= SR_FRE;
             }
             self.sync(now, &mut Disconnected);
         }
     }
     pub fn sync(&mut self, now: Tick, peer: &mut impl SpiBus) {
+        if let Shift::Audio(a) = &mut self.active {
+            a.sync(self.i2scfgr, self.i2spr, now, &mut self.errors, None);
+            return;
+        }
+        if matches!(self.active, Shift::Master(_) | Shift::NssRelease(_)) {
+            self.sync_edges(now, None, Some(peer));
+        }
+        if let Shift::TiHold { until, .. } = &mut self.active
+            && until.is_some_and(|t| t <= now)
+        {
+            *until = None;
+        }
         if self.external.is_some() {
             let mut external = self.external.take().unwrap();
             external.advance(now, |w, b, drain| {
@@ -521,8 +679,10 @@ impl<I: Generation> Controller<I> {
             });
             self.external = Some(external);
         }
-        while self.active.as_ref().is_some_and(|f| f.end <= now) {
-            let frame = self.active.take().unwrap();
+        while self.active.spi().is_some_and(|f| f.end <= now) {
+            let Shift::Spi(frame) = std::mem::take(&mut self.active) else {
+                unreachable!()
+            };
             let response = engine::exchange(peer, frame.word, frame.bits, frame.lsb);
             self.finish(frame.word, response, frame.bits);
             if self.cr2 & CR2_FRF != 0 || I::pulse(self.cr1, self.cr2) {
@@ -532,6 +692,16 @@ impl<I: Generation> Controller<I> {
                 break;
             }
             self.start(frame.end);
+            if let Shift::Spi(next) = &mut self.active {
+                let period = engine::frame_cycles(1, (self.cr1 & CR1_BR_MASK) >> CR1_BR_SHIFT)
+                    * u64::from(self.apb);
+                if self.cr2 & CR2_FRF != 0 {
+                    // The previous LSB (or short-word dummy) carried the next sync.
+                    next.end.0 = next.end.0.saturating_sub(period);
+                } else if I::pulse(self.cr1, self.cr2) {
+                    next.end.0 = next.end.0.saturating_add(2 * period);
+                }
+            }
         }
     }
 
@@ -556,11 +726,18 @@ impl<I: Generation> Controller<I> {
                 }
                 self.modf_sr_read = self.errors & SR_MODF != 0;
                 let sr = self.status();
-                self.errors &= !SR_FRE;
+                self.errors &= !(SR_FRE | SR_UDR);
                 sr
             }
             DR if lanes & HALFWORD_WRITABLE != 0 => {
                 self.ovr_dr_read = self.errors & SR_OVR != 0;
+                if let Shift::Audio(a) = &mut self.active {
+                    return if self.i2scfgr & 256 != 0 {
+                        a.buffer.take().unwrap_or(0).into()
+                    } else {
+                        0
+                    };
+                }
                 let width = if I::FIFO && lanes & HALFWORD_WRITABLE != HALFWORD_WRITABLE {
                     1
                 } else {
@@ -598,6 +775,12 @@ impl<I: Generation> Controller<I> {
                     host.drain = true;
                 }
                 self.cr1 = update(self.cr1);
+                if matches!(self.active, Shift::Slave(_))
+                    && (self.cr1 & (CR1_SPE | CR1_MSTR) != CR1_SPE
+                        || self.cr1 & (CR1_SSM | CR1_SSI) == CR1_SSM | CR1_SSI)
+                {
+                    self.active = Shift::Idle;
+                }
                 if self.modf_sr_read {
                     self.errors &= !SR_MODF;
                     self.modf_sr_read = false;
@@ -613,8 +796,16 @@ impl<I: Generation> Controller<I> {
             CR2 => self.cr2 = I::normalize_cr2(update(self.cr2)),
             SR => self.errors &= update(SR_CRCERR) | !SR_CRCERR,
             CRCPR => self.crcpr = update(self.crcpr),
-            I2SCFGR => self.i2scfgr = update(self.i2scfgr),
+            I2SCFGR => self.select_audio(update(self.i2scfgr)),
             I2SPR => self.i2spr = update(self.i2spr),
+            DR if self.i2s_selected() => {
+                if self.i2scfgr & 256 == 0
+                    && let Shift::Audio(a) = &mut self.active
+                    && a.buffer.is_none()
+                {
+                    a.buffer = Some(update(0) as u16);
+                }
+            }
             DR => {
                 let mut word = update(0);
                 let mut width = 2;
@@ -649,16 +840,22 @@ impl<I: Generation> mimop::state::RestoreState for Controller<I> {
             (I2SPR, self.i2spr),
         ];
         if self.apb == 0
+            || !self.edges_valid()
+            || matches!(&self.active,Shift::Attached(p) if !self.id.i2s() || !p.valid() || p.route().is_empty())
+            || self.i2s_selected() != matches!(self.active, Shift::Audio(_))
+            || matches!(&self.active,Shift::Audio(a) if !a.valid(self.i2scfgr))
             || self.cr2 != I::normalize_cr2(self.cr2)
-            || self.errors & !(SR_MODF | SR_OVR | SR_CRCERR | SR_FRE) != 0
-            || matches!(self.crc_phase,CrcPhase::Check(n) if !matches!(n,8|16))
+            || self.errors & !(SR_MODF | SR_OVR | SR_CRCERR | SR_FRE | SR_UDR) != 0
+            || matches!(self.crc_phase, CrcPhase::Check(n) if !matches!(n, 8 | 16))
+            || matches!(self.crc_phase, CrcPhase::MismatchedHighByte)
+                && (!I::FIFO || self.crc_width() != 16 || self.bits() != 8)
             || regs
                 .iter()
                 .any(|&(offset, value)| value & !self.writable_mask(offset) != 0)
             || [self.tx.len(), self.rx.len()]
                 .into_iter()
                 .any(|n| n > Self::capacity() || !I::FIFO && n == 1)
-            || self.active.as_ref().is_some_and(|frame| {
+            || self.active.spi().is_some_and(|frame| {
                 if I::FIFO {
                     !(4..=16).contains(&frame.bits)
                 } else {
@@ -691,7 +888,7 @@ mod tests {
         spi.write(DR, 0x1234, !0, Tick(101));
         spi.rx.push_word(0x7856, 2);
         spi.errors = SR_OVR | SR_MODF;
-        assert!(spi.active.is_some());
+        assert!(spi.active.spi().is_some());
 
         let encode = |spi: &Controller<I>| {
             encode_state_with(

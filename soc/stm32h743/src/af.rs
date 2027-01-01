@@ -6,6 +6,14 @@ pub fn bus_af(port: PortId, pin: usize, signal: BusSignal, instance: u8) -> Opti
     use BusSignal::*;
     use PortId::*;
     match (instance, signal, port, pin) {
+        (1..=3, Ws, _, _) => crate::spi::NSS_PINS.iter().find_map(|&(p, n, af, id)| {
+            (port == p && pin == n && id.index() + 1 == usize::from(instance)).then_some(af)
+        }),
+        (1, Mck, C, 4) | (2, Mck, C, 6) => Some(5),
+        (3, Mck, C, 7) => Some(6),
+        (1..=3, Ck, _, _) => bus_af(port, pin, Sck, instance),
+        (1..=3, Sdin, _, _) => bus_af(port, pin, Miso, instance),
+        (1..=3, Sdout, _, _) => bus_af(port, pin, Mosi, instance),
         (1, Miso, A, 6) | (1, Miso, B, 4) | (1, Miso, G, 9) => Some(5),
         (1, Mosi, A, 7) | (1, Mosi, B, 5) | (1, Mosi, D, 7) => Some(5),
         (1, Sck, A, 5) | (1, Sck, B, 3) | (1, Sck, G, 11) => Some(5),

@@ -228,6 +228,10 @@ fn check_registers(doc: &roxmltree::Document<'_>, block: &str, base: u32, layout
             let mut b = reset_bus.clone();
             b.write32(&(), addr, !0).unwrap();
             let ones = b.read32(&(), addr).unwrap();
+            // RM0351 §6.4.28. Selecting absent EXTCLK inputs prevents switching back.
+            if block == "RCC" && off == CCIPR {
+                b = reset_bus.clone();
+            }
             b.write32(&(), addr, 0).unwrap();
             ones ^ b.read32(&(), addr).unwrap()
         };

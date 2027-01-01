@@ -1,4 +1,22 @@
 use super::*;
+use mimop::bus_component::BusSignal;
+use mimop::components::audio::{AudioPort, AudioSample};
+
+impl Bus {
+    pub(crate) fn attached_audio(&self) -> Option<&AudioPort> {
+        self.i2s.audio.as_deref()
+    }
+    pub(crate) fn audio_linked(&self, signal: BusSignal, pin: u16) -> bool {
+        self.i2s.linked(signal, pin)
+    }
+    pub(crate) fn refresh_audio(&mut self) {
+        self.i2s.refresh();
+    }
+    /// An instance input supplies samples when no SDIN pin is selected.
+    pub fn audio_port(&mut self) -> &mut AudioPort {
+        self.i2s.audio.get_or_insert_with(Default::default)
+    }
+}
 
 const RATIOS: [u32; 9] = [32, 48, 64, 96, 128, 192, 256, 384, 512];
 fn divider(freq: u32) -> Option<u32> {
@@ -40,9 +58,9 @@ pub(super) struct I2s {
     pub signal: Signal,
     enable: u32,
     slave: u32,
-    rxen: u32,
-    txen: u32,
-    mcken: u32,
+    rxen: bool,
+    txen: bool,
+    mcken: bool,
     freq: u32,
     ratio: u32,
     width: u32,
@@ -53,6 +71,7 @@ pub(super) struct I2s {
     ptr: [u32; 2],
     count: u32,
     run: Option<Stream>,
+    pub(super) audio: Option<Box<AudioPort>>,
 }
 impl Default for I2s {
     fn default() -> Self {
@@ -60,9 +79,9 @@ impl Default for I2s {
             signal: Signal::default(),
             enable: 0,
             slave: 0,
-            rxen: 0,
-            txen: 1,
-            mcken: 1,
+            rxen: false,
+            txen: true,
+            mcken: true,
             freq: 0x20000000,
             ratio: 6,
             width: 1,
@@ -73,10 +92,36 @@ impl Default for I2s {
             ptr: [0; 2],
             count: 0,
             run: None,
+            audio: None,
         }
     }
 }
+fn enable_bit(bit: &mut bool, write: Option<u32>) -> Option<u32> {
+    let mut value = u32::from(*bit);
+    register(&mut value, write, 1)?;
+    *bit = value != 0;
+    Some(value)
+}
+
 impl I2s {
+    fn linked(&self, signal: BusSignal, pin: u16) -> bool {
+        use BusSignal::*;
+        let index = match signal {
+            Mck if self.mcken => 0,
+            Ck => 1,
+            Ws => 2,
+            Sdin if self.rxen => 3,
+            Sdout if self.txen => 4,
+            _ => return false,
+        };
+        self.enable != 0 && self.pins[index] == u32::from(pin)
+    }
+    fn refresh(&mut self) {
+        if let Some(mut port) = self.audio.take() {
+            port.refresh(|s, p| self.linked(s, p));
+            self.audio = Some(port);
+        }
+    }
     pub(crate) fn requests_hf(&self) -> bool {
         self.run.is_some()
     }
@@ -108,10 +153,10 @@ impl I2s {
             dir |= mask;
             out = (out & !mask) | if level { mask } else { 0 }
         };
-        if self.mcken != 0 {
+        if self.mcken {
             output(self.pin(0), s.is_some_and(|r| r.mck))
         }
-        if self.txen != 0 {
+        if self.txen {
             output(self.pin(4), s.is_some_and(|r| r.sd))
         }
         if self.slave == 0 {
@@ -120,14 +165,14 @@ impl I2s {
         } else {
             dir &= !(self.pin(1) | self.pin(2))
         }
-        if self.rxen != 0 {
+        if self.rxen {
             dir &= !self.pin(3)
         }
         (dir, out)
     }
     fn latch(&mut self, s: &mut Stream) -> Option<()> {
         for (i, en) in [self.rxen, self.txen].into_iter().enumerate() {
-            if en != 0 {
+            if en {
                 s.active[i] = Bus::sram_offset(self.ptr[i], 4 * self.count)?;
                 self.signal.raise([2, 32][i])
             }
@@ -136,7 +181,7 @@ impl I2s {
         Some(())
     }
     fn load(&self, s: &mut Stream, ram: &Dma<'_>) -> Option<()> {
-        if self.txen != 0 {
+        if self.txen {
             let i = s.active[1] + s.offset;
             let mut data = [0; 4];
             let n = 1 << self.width;
@@ -145,9 +190,28 @@ impl I2s {
         }
         Some(())
     }
-    fn finish_slot(&mut self, s: &mut Stream, ram: &mut Dma<'_>) -> Option<()> {
+    fn finish_slot(&mut self, now: u64, s: &mut Stream, ram: &mut Dma<'_>) -> Option<()> {
         let n = 1 << self.width;
-        if self.rxen != 0 && (self.channels == 0 || self.channels == 1 + u32::from(s.right)) {
+        let width = self.width();
+        let channel = u8::from(s.right);
+        let tick = Tick(now);
+        let disconnected = self.pin(3) == 0;
+        if let Some(port) = self.audio.as_mut() {
+            if self.txen {
+                port.capture(AudioSample {
+                    tick,
+                    channel,
+                    value: (s.tx as i32) >> (32 - width),
+                });
+            }
+            if self.rxen
+                && (disconnected || !port.route().is_empty())
+                && let Some(value) = port.try_input(tick, channel)
+            {
+                s.rx = value as u32;
+            }
+        }
+        if self.rxen && (self.channels == 0 || self.channels == 1 + u32::from(s.right)) {
             let width = if self.align == 0 {
                 self.width()
             } else {
@@ -204,7 +268,7 @@ impl I2s {
             if s.sck {
                 self.sample(&mut s, pads);
                 if s.bits == self.width() {
-                    self.finish_slot(&mut s, ram)?
+                    self.finish_slot(now, &mut s, ram)?
                 }
             } else {
                 self.send(&mut s)
@@ -214,10 +278,10 @@ impl I2s {
         self.schedule(s);
         Some(())
     }
-    pub fn slave_edge(&mut self, pads: u64, ram: &mut Dma<'_>) -> Option<bool> {
-        if self.slave == 0 || self.run.is_none() {
-            return Some(false);
-        }
+    pub(super) fn slave_running(&self) -> bool {
+        self.slave != 0 && self.run.is_some()
+    }
+    pub fn slave_edge(&mut self, now: u64, pads: u64, ram: &mut Dma<'_>) -> Option<bool> {
         let clk = pads & self.pin(1) != 0;
         let mut s = self.run.take()?;
         if clk == s.sck {
@@ -231,7 +295,7 @@ impl I2s {
         }
         if !clk {
             if self.format != 0 && s.synced && lr != s.lr && s.bits != 0 {
-                self.finish_slot(&mut s, ram)?
+                self.finish_slot(now, &mut s, ram)?
             }
             if s.synced {
                 self.send(&mut s)
@@ -242,7 +306,7 @@ impl I2s {
             }
             if self.format == 0 && lr != s.lr {
                 if s.synced {
-                    self.finish_slot(&mut s, ram)?
+                    self.finish_slot(now, &mut s, ram)?
                 } else if !lr {
                     s.synced = true
                 }
@@ -256,7 +320,7 @@ impl I2s {
         if self.run.is_some() && w.is_some() && !matches!(o, 4 | 0x538 | 0x540) {
             return None;
         }
-        match o {
+        let result = match o {
             0 | 4 if w.unwrap_or(0) <= 1 => {
                 if w == Some(1) {
                     if self.enable == 0 {
@@ -267,19 +331,19 @@ impl I2s {
                         self.signal.due = None;
                         self.signal.raise(4)
                     } else {
-                        if self.count == 0 || self.rxen | self.txen == 0 {
+                        if self.count == 0 || !(self.rxen || self.txen) {
                             return None;
                         }
                         let mut s = Stream::default();
                         if self.slave == 0 {
-                            if self.mcken == 0
+                            if !self.mcken
                                 || !RATIOS[self.ratio as usize].is_multiple_of(2 * self.width())
                             {
                                 return None;
                             }
                             s.sck_due = Some(now + self.period());
                         }
-                        if self.mcken != 0 && self.pin(0) != 0 {
+                        if self.mcken && self.pin(0) != 0 {
                             s.mck_due = Some(now + u64::from(divider(self.freq)?))
                         }
                         self.latch(&mut s)?;
@@ -294,9 +358,9 @@ impl I2s {
             }
             0x500 => register(&mut self.enable, w, 1),
             0x504 => register(&mut self.slave, w, 1),
-            0x508 => register(&mut self.rxen, w, 1),
-            0x50c => register(&mut self.txen, w, 1),
-            0x510 => register(&mut self.mcken, w, 1),
+            0x508 => enable_bit(&mut self.rxen, w),
+            0x50c => enable_bit(&mut self.txen, w),
+            0x510 => enable_bit(&mut self.mcken, w),
             0x514 => {
                 if let Some(v) = w {
                     divider(v)?;
@@ -317,10 +381,15 @@ impl I2s {
                 register(&mut self.pins[((o - 0x560) / 4) as usize], w, !0)
             }
             _ => None,
+        };
+        if w.is_some() && matches!(o,0x500..=0x510|0x560..=0x570) {
+            self.refresh();
         }
+        result
     }
     pub fn valid(&self) -> bool {
         self.signal.valid(38)
+            && self.audio.as_deref().is_none_or(AudioPort::valid)
             && self.width <= 2
             && self.ratio <= 8
             && divider(self.freq).is_some()

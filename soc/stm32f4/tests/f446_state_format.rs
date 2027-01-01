@@ -7,7 +7,7 @@ use mimop_stm32f4::{
 mod stm32_glue;
 
 fn check(system: &System, expected: &str) {
-    assert_eq!(STM32F446_STATE_SCHEMA_VERSION, 23);
+    assert_eq!(STM32F446_STATE_SCHEMA_VERSION, 24);
     let bytes = system.save_state().unwrap();
     let hash = firmware_fingerprint(&state_payload_bytes(&bytes).unwrap())
         .iter()
@@ -23,7 +23,7 @@ fn check(system: &System, expected: &str) {
 fn default_payload_hash() {
     check(
         &System::new(None),
-        "53555dbc603b94781bb61655892282c0b7b8fa3cd3a72680e5bd3d1470b18906",
+        "e5b6b1f78dd836aa6c3e564d918138d04188324db8431b783b4c91ed67d3f9c1",
     );
 }
 
@@ -39,7 +39,7 @@ fn exercised_payload_hash() {
     system.run_until(mimop::time::Tick(100));
     check(
         &system,
-        "9d358f68313b6f98ab3c2d0202acd864df9545507edf9a80860d0f250bcf27be",
+        "e0f43a16ad035b17fe7804ff29b2827504c32845e373955e9aad22e7afdc0f18",
     );
 }
 
@@ -54,11 +54,11 @@ fn lenient_payload_hash() {
     system.reset().unwrap();
     system.set_mmio_policy(mimop::board::MmioPolicy::Lenient);
     system.cpu_mut().r[0] = 0x1234_5678;
-    system.cpu_mut().r[1] = 0x4000_4000;
+    system.cpu_mut().r[1] = 0x4000_6000;
     assert!(system.step_one());
     system.bus_mut().load_flash(0x40, &0x6808u16.to_le_bytes());
     system.cpu_mut().set_pc(0x0800_0040);
-    system.cpu_mut().r[1] = 0x4000_4004;
+    system.cpu_mut().r[1] = 0x4000_6004;
     assert!(system.step_one());
     let warnings = system.lenient_mmio_warnings();
     assert_eq!(warnings.len(), 2);
@@ -74,7 +74,7 @@ fn lenient_payload_hash() {
     );
     check(
         &system,
-        "f3094c5eaca7d9c875f3535138581ea051fa665d555aa5f9e954c830cd5ab367",
+        "1a92052cb74f5f364ebfcabb531816d3d2eca69e2a23b2388ec505de3e62e226",
     );
 }
 
@@ -112,6 +112,6 @@ fn glue_payload_hash() {
     assert_eq!(scs.nvic_priority[71], 0xb0);
     check(
         &system,
-        "2628fd6c189545f69cf6cbcfb912cd47531a6a865e4ed2f96fbe06dedd1f0d5c",
+        "eb4463436b1e525f48a3616b856eeab0ecf23d811e004ba97e34c003c4c54f90",
     );
 }

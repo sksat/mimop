@@ -161,3 +161,39 @@ fn hardware_select_fault_and_ti_sync() {
     assert_ne!(s.read(SR, t) & SR_FRE, 0);
     assert!(!s.irq_line());
 }
+
+// RM0383 §20.3, Figures 195–198 and 207. An NSS pulse precedes the MSB.
+#[test]
+fn ti_wired_edges() {
+    let (mut m, mut s) = (Spi::new(), Spi::new());
+    for (ip, role) in [(&mut m, CR1_MSTR), (&mut s, 0)] {
+        ip.write(CR2, CR2_FRF | CR2_ERRIE, !0, Tick(0));
+        ip.write(
+            CR1,
+            CR1_SPE | CR1_CPOL | CR1_SSM | CR1_SSI | role,
+            !0,
+            Tick(0),
+        );
+    }
+    m.bind_master([Some(0), Some(1), Some(2), Some(3)], true, |_| None);
+    m.write(DR, 0xa5, !0, Tick(0));
+    s.write(DR, 0x43, !0, Tick(0));
+    for edge in 1..=18 {
+        assert_eq!(m.next_event(), Some(Tick(edge)));
+        m.sync_wired(Tick(edge), &mut s);
+        let mut levels = [None; 4];
+        m.publish_master(|k, v| levels[k as usize] = v);
+        assert_eq!(levels[0], Some(edge <= 2));
+        assert_eq!(levels[1], Some(edge % 2 == 1));
+        assert_eq!(s.read(SR, Tick(edge)) & SR_RXNE, u32::from(edge == 18));
+    }
+    assert_eq!(s.read(DR, Tick(18)), 0xa5);
+    assert_eq!(m.read(DR, Tick(18)), 0x43);
+    for sync in [true, false, true] {
+        s.slave_pads(sync, true, false);
+        s.slave_pads(sync, false, false);
+    }
+    assert!(s.irq_line());
+    assert_ne!(s.read(SR, Tick(24)) & SR_FRE, 0);
+    assert!(!s.irq_line());
+}

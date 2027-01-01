@@ -127,7 +127,7 @@ fn i2s_only_on_spi1() {
     for (base, en, bit) in [(SPI, 64, 12), (0x40003800, 60, 14)] {
         let mut b = Stm32g071Bus::new(None);
         b.write32(&(), RCC + en, 1 << bit).unwrap();
-        b.write32(&(), base + 28, 1 << 11).unwrap();
+        b.write32(&(), base + 28, 0xc06).unwrap();
         assert_eq!(b.halt_reason().is_some(), base == SPI);
     }
 }
@@ -417,6 +417,159 @@ fn slave_dma_captures_pec_even_when_nacked() {
         assert_eq!(
             s.cpu_read32(I2C + 24).unwrap() & 0x820,
             if pec == 0x11 { 32 } else { 0x820 }
+        );
+    }
+}
+
+// RM0444 RCC_CCIPR.I2C2I2S1SEL and §35.7. Master clocked by SYSCLK.
+#[test]
+fn i2s_sysclk_stereo() {
+    let mut b = Stm32g071Bus::new(None);
+    for (a, v) in [
+        (RCC + 52, 1),
+        (PA, 0xaa00),
+        (RCC + 64, 1 << 12),
+        (SPI + 32, 2),
+        (SPI + 28, 0xe00),
+        (SPI + 12, 0x8000),
+    ] {
+        b.write32(&(), a, v).unwrap();
+    }
+    assert!(b.halt_reason().is_none());
+    b.audio_port(SpiId::Spi1).unwrap();
+    b.set_tick(Tick(2));
+    assert_eq!(b.read32(&(), PA + 16).unwrap() & 0xa0, 0xa0);
+    b.set_tick(Tick(4));
+    assert_eq!(b.read32(&(), PA + 16).unwrap() & 0xa0, 0x80);
+    b.write32(&(), SPI + 12, 0x7fff).unwrap();
+    b.set_tick(Tick(128));
+    let p = b.audio_port(SpiId::Spi1).unwrap();
+    assert_eq!(p.take().unwrap().value, -32768);
+    assert_eq!(p.take().unwrap().value, 32767);
+    assert!(b.audio_port(SpiId::Spi2).is_none());
+}
+
+// RM0444 §35.5. A connected MISO makes SCK and MOSI observable at each half period.
+#[test]
+fn master_spi_gpio() {
+    use mimop::bus::BusAccessor as _;
+    let mut b = Stm32g071Bus::new(None);
+    b.gpio_mut(PortId::A).set_external(6, Some(true));
+    for (a, v) in [
+        (RCC + 52, 1),
+        (RCC + 64, 4096),
+        (PA, 0xaa00),
+        (SPI + 4, 0x1700),
+        (SPI, 0x344),
+        (SPI + 12, 0xa5),
+    ] {
+        b.write32(&(), a, v).unwrap();
+    }
+    for t in 1..=16 {
+        b.set_tick(Tick(t));
+        let pads = b.read32(&(), PA + 16).unwrap();
+        assert_eq!(pads & 32 != 0, t % 2 == 1);
+        if t % 2 == 1 {
+            assert_eq!(pads & 128 != 0, 0xa5 & (128 >> (t / 2)) != 0);
+        }
+    }
+    assert_eq!(b.read32(&(), SPI + 12).unwrap() & 255, 255);
+}
+
+// RM0444 §§5,35.7. The I2S_CKIN prescaler advances only on external clock cycles.
+#[test]
+fn external_audio_kernel() {
+    let mut b = Stm32g071Bus::new(None);
+    for (addr, v) in [
+        (RCC + 52, 1),
+        (RCC + 64, 1 << 12),
+        (RCC + 0x54, 3 << 14),
+        (PA + 36, 5 << 16),
+        (PA, 2 << 24),
+        (SPI + 32, 2),
+        (SPI + 28, 0xe00),
+        (SPI + 12, 0x1234),
+    ] {
+        b.write32(&(), addr, v).unwrap();
+    }
+    assert!(b.halt_reason().is_none());
+    b.audio_port(SpiId::Spi1).unwrap();
+    for i in 1..=62 {
+        b.set_tick(Tick(i * 100));
+        assert!(b.audio_port(SpiId::Spi1).unwrap().take().is_none());
+        b.gpio_mut(PortId::A).set_external(12, Some(true));
+        b.gpio_mut(PortId::A).set_external(12, Some(false));
+    }
+    let sample = b.audio_port(SpiId::Spi1).unwrap().take().unwrap();
+    assert_eq!((sample.tick, sample.value), (Tick(6200), 0x1234));
+}
+
+// RM0444 §35.5.13. Choose the midpoint of the documented resynchronization interval.
+#[test]
+fn ti_miso_release() {
+    for br in [0, 2, 5] {
+        let mut b = Stm32g071Bus::new(None);
+        for (a, v) in [
+            (RCC + 52, 1),
+            (RCC + 64, 4096),
+            (PA, 0xaa00),
+            (SPI + 4, 0x1710),
+            (SPI, 64 | br << 3),
+            (SPI + 12, 1),
+        ] {
+            b.write32(&(), a, v).unwrap();
+        }
+        b.gpio_mut(PortId::A).set_external(5, Some(false));
+        for bit in 0..9 {
+            let mut p = b.gpio_mut(PortId::A);
+            p.set_external(4, Some(bit == 0));
+            p.set_external(5, Some(true));
+            p.set_external(5, Some(false));
+        }
+        let due = (1u64 << br) + 5;
+        b.set_tick(Tick(due - 1));
+        assert_ne!(b.read32(&(), PA + 16).unwrap() & 64, 0);
+        b.set_tick(Tick(due));
+        assert_eq!(b.read32(&(), PA + 16).unwrap() & 64, 0);
+    }
+}
+
+// RM0444 §35.5. A passive probe preserves both frame phase and the attached device.
+#[test]
+fn passive_probe_mid_word() {
+    for late in [false, true] {
+        use mimop::bus::BusAccessor as _;
+        let mut b = Stm32g071Bus::new(None);
+        if !late {
+            b.attach_spi_component(SpiId::Spi1, SpiComponent::Loopback, None);
+        }
+        for (a, v) in [
+            (RCC + 52, 1),
+            (RCC + 64, 4096),
+            (PA, 0xaa00),
+            (SPI + 4, 0x1700),
+            (SPI, 0x344),
+            (SPI + 12, 0xa5),
+        ] {
+            b.write32(&(), a, v).unwrap();
+        }
+        b.set_tick(Tick(5));
+        if late {
+            b.gpio_mut(PortId::A).set_external(6, Some(false));
+        } else {
+            assert_eq!(b.observe_spi_transfer(SpiId::Spi1), Some(Tick(6)));
+        }
+        for t in 6..=16 {
+            b.set_tick(Tick(t));
+            let pads = b.read32(&(), PA + 16).unwrap();
+            assert_eq!(pads & 32 != 0, t % 2 == 1);
+            if t % 2 == 1 {
+                assert_eq!(pads & 128 != 0, 0xa5 & (128 >> (t / 2)) != 0);
+            }
+        }
+        assert_eq!(
+            b.read32(&(), SPI + 12).unwrap() & 255,
+            if late { 0xe0 } else { 0xa5 }
         );
     }
 }

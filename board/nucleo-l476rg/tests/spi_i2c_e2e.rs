@@ -239,3 +239,22 @@ fn losing_sda_before_stop_discards_the_page() {
 }
 
 use mimop::board::BoardSignals as _;
+
+// RM0351 §43. SCK, FS and SD must name the same SAI block.
+#[test]
+fn sai_endpoint() {
+    use mimop::board::BoardSignals as _;
+    let mut board = Board::new();
+    let name = "audio,ck=PB3,ws=PA4,sdin=PB5,sai=1B";
+    let spec = name.parse().unwrap();
+    let wrong = name.replace("1B", "2B");
+    assert!(board.attach_bus_component(&wrong.parse().unwrap()).is_err());
+    board.attach_bus_component(&spec).unwrap();
+    assert!(board.attach_bus_component(&spec).is_err());
+    let mut restored = Board::new();
+    restored
+        .restore_state(&board.save_state().unwrap())
+        .unwrap();
+    assert_eq!(restored.bus_components()[0].instance, "SAI1B");
+    assert_eq!(restored.bus_components()[0].spec.to_string(), name);
+}

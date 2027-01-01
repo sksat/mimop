@@ -412,3 +412,66 @@ fn wired_spi2_slave_inputs() {
     assert_eq!(s.cpu_read32(S + 12).unwrap(), 0x92);
     assert_eq!(s.cpu_read32(SPI2_BASE + 12).unwrap(), 0x13);
 }
+
+// RM0008 §25.3. A connected MISO makes SCK and MOSI observable at each half period.
+#[test]
+fn master_spi_gpio() {
+    use mimop::bus::BusAccessor as _;
+    let mut b = Stm32f103Bus::new(None);
+    b.gpio_mut(PortId::A).set_external(6, Some(true));
+    for (a, v) in [
+        (RCC_BASE + 24, 4100),
+        (GPIOA_BASE, 0xb4b44444),
+        (S, 0x344),
+        (S + 12, 0xa5),
+    ] {
+        b.write32(&(), a, v).unwrap();
+    }
+    for t in 1..=16 {
+        b.set_now(Tick(t));
+        let pads = b.read32(&(), GPIOA_BASE + 8).unwrap();
+        assert_eq!(pads & 32 != 0, t % 2 == 1);
+        if t % 2 == 1 {
+            assert_eq!(pads & 128 != 0, 0xa5 & (128 >> (t / 2)) != 0);
+        }
+    }
+    assert_eq!(b.read32(&(), S + 12).unwrap() & 255, 255);
+}
+
+// RM0008 §25.3. A passive probe preserves both frame phase and the attached device.
+#[test]
+fn passive_probe_mid_word() {
+    for late in [false, true] {
+        use mimop::bus::BusAccessor as _;
+        let mut b = Stm32f103Bus::new(None);
+        if !late {
+            b.attach_spi_component(SpiId::One, SpiComponent::Loopback, None);
+        }
+        for (a, v) in [
+            (RCC_BASE + 24, 4100),
+            (GPIOA_BASE, 0xb4b44444),
+            (S, 0x344),
+            (S + 12, 0xa5),
+        ] {
+            b.write32(&(), a, v).unwrap();
+        }
+        b.set_now(Tick(5));
+        if late {
+            b.gpio_mut(PortId::A).set_external(6, Some(false));
+        } else {
+            assert_eq!(b.observe_spi_transfer(SpiId::One), Some(Tick(6)));
+        }
+        for t in 6..=16 {
+            b.set_now(Tick(t));
+            let pads = b.read32(&(), GPIOA_BASE + 8).unwrap();
+            assert_eq!(pads & 32 != 0, t % 2 == 1);
+            if t % 2 == 1 {
+                assert_eq!(pads & 128 != 0, 0xa5 & (128 >> (t / 2)) != 0);
+            }
+        }
+        assert_eq!(
+            b.read32(&(), S + 12).unwrap() & 255,
+            if late { 0xe0 } else { 0xa5 }
+        );
+    }
+}

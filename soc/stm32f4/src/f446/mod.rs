@@ -13,7 +13,7 @@ pub type Stm32f446Snapshot = crate::snapshot::Stm32f4Snapshot<Stm32f446>;
 
 /// Versioned STM32F446 saved state.
 pub mod state {
-    pub const STM32F446_STATE_SCHEMA_VERSION: u32 = 23;
+    pub const STM32F446_STATE_SCHEMA_VERSION: u32 = 24;
     pub type Stm32f446State = crate::state::Stm32f4State<crate::f446::Stm32f446>;
 }
 /// Debug identification and freeze registers.

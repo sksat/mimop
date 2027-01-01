@@ -106,6 +106,9 @@ enum Target {
     Rcc(u32),
     FlashIf(u32),
     Gpio(usize, u32),
+    Sai(usize, u32),
+    Spdif(u32),
+    I2sExt(usize, u32),
     Spi(usize, u32),
     I2c(usize, u32),
     Usart(usize, u32),
@@ -373,6 +376,10 @@ impl<C: F4Chip> GpioMut<'_, C> {
     pub fn set_external(&mut self, pin: usize, level: Option<bool>) {
         let changed = pin < 16 && self.bus.gpio[self.index].external_inputs()[pin] != level;
         self.bus.gpio[self.index].set_external(pin, level);
+        if changed {
+            self.bus.spdif_pad(self.index, pin);
+            self.bus.spi_external(self.index * 16 + pin);
+        }
         if changed && let Some(id) = self.bus.routed_rx(PortId::ALL[self.index], pin) {
             let high = self.bus.gpio[self.index].pad_levels() & (1 << pin) != 0;
             let now = self.bus.now;
@@ -528,6 +535,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
 
     pub(crate) fn restore_caches(&mut self) {
         self.refresh_gates();
+        self.refresh_pair_clocks();
         self.rebuild_port_events();
         self.auxiliary = Default::default();
         self.rtc.schedule(!self.stopped);
@@ -1401,7 +1409,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 timer_serviced = true;
             }
             // Complete frames before same-tick PWM changes CS. DMA still observes settled pads.
-            let ports_due = self.ports.sync(due, self.enabled_mask);
+            let ports_due = self.ports.sync(due, self.enabled_mask, &mut self.gpio);
             if ports_due {
                 self.invalidate_ports();
             }
@@ -2309,6 +2317,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 return Some(Target::Gpio(index, address - base));
             }
         }
+        if let Some(port) = Self::decode_ports(address) {
+            return Some(port);
+        }
         for (index, usart) in UsartId::ALL[..C::USART_IRQS.len()].iter().enumerate() {
             let base = usart.base();
             if address >= base && address < base + 0x400 {
@@ -2350,9 +2361,6 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 return Some(Target::Dma(index, address - base));
             }
         }
-        if let Some(port) = Self::decode_ports(address) {
-            return Some(port);
-        }
         // Keep rare windows after the common memory and peripheral decodes.
         if (0x1fff_7a2a..0x1fff_7a30).contains(&address) {
             return Some(Target::FactoryCalibration((address - 0x1fff_7a2a) as usize));
@@ -2388,7 +2396,9 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     fn id(target: Target) -> Option<PeripheralId> {
         match target {
             Target::Gpio(index, _) => Some(PortId::ALL[index].peripheral_id()),
-            Target::Spi(i, _) => Some(crate::spi::SpiId::ALL[i].peripheral_id()),
+            Target::I2sExt(i, _) | Target::Spi(i, _) => {
+                Some(crate::spi::SpiId::ALL[i].peripheral_id())
+            }
             Target::I2c(i, _) => Some(crate::i2c::I2cId::ALL[i].peripheral_id()),
             Target::Usart(index, _) => Some(UsartId::ALL[index].peripheral_id()),
             Target::Syscfg(_) => Some(PeripheralId::Syscfg),
@@ -2487,7 +2497,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.dma_irq_dirty = u16::MAX;
         self.irq_sample_mask |= IRQ_DMA;
         let clocks = self.rcc.clocks();
-        self.ports.sync(self.now, self.enabled_mask);
+        self.ports.sync(self.now, self.enabled_mask, &mut self.gpio);
         for id in PeripheralId::ALL.into_iter().chain(
             PeripheralId::ADDITIONAL_TIMERS
                 .into_iter()
@@ -2503,7 +2513,19 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                         self.record_pad_edges(port.index(), before, self.now);
                         self.rebuild_timer_routes();
                     }
-                    PeripheralBlock::Spi(id) => self.ports.spi[id.index()].reset(),
+                    PeripheralBlock::Spi(id) => {
+                        self.ports.spi[id.index()].release_i2s(&mut self.gpio);
+                        self.ports.spi[id.index()].reset();
+                        if let Some(ext) = self.ports.extensions.get_mut(id.index().wrapping_sub(1))
+                            && let Some(e) = ext
+                        {
+                            e.release_i2s(&mut self.gpio);
+                            e.reset();
+                            if e.attached_audio().is_none() {
+                                *ext = None;
+                            }
+                        }
+                    }
                     PeripheralBlock::I2c(id) => self.ports.i2c[id.index()].reset(),
                     PeripheralBlock::Usart(usart) => self.usart[usart.index()].reset(),
                     PeripheralBlock::Syscfg => self.syscfg = Syscfg::new(),
@@ -2683,7 +2705,11 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             Target::Rcc(offset) => self.rcc.read(offset & !3),
             Target::FlashIf(offset) => self.flash_if.read(offset & !3),
             Target::Gpio(index, offset) => self.gpio[index].read_lanes(offset & !3, lanes),
-            Target::Spi(..) | Target::I2c(..) => self.port_access(target, lanes, None),
+            Target::Sai(i, o) => self.sai_access(i, o, lanes, None),
+            Target::Spdif(o) => self.spdif_access(o, lanes, None),
+            Target::I2sExt(..) | Target::Spi(..) | Target::I2c(..) => {
+                self.port_access(target, lanes, None)
+            }
             Target::Usart(index, offset) => {
                 let before = (self.usart[index].next_event(), self.usart[index].irq_line());
                 let value = self.usart[index].read(offset & !3, self.now);
@@ -2861,6 +2887,18 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 let old_route_value = route_register.then(|| self.gpio[index].config(offset & !3));
                 let old_output = self.pad_snapshot(index);
                 self.gpio[index].write(offset & !3, value, lanes);
+                if matches!(offset & !3, 0 | 32 | 36) {
+                    for (n, ext) in self.ports.extensions.iter_mut().enumerate() {
+                        if let Some(ext) = ext {
+                            ext.route_extension(n + 1, &mut self.gpio, C::PIN_SIGNALS);
+                        }
+                    }
+                    for (i, spi) in self.ports.spi.iter_mut().enumerate() {
+                        if spi.i2s_selected() {
+                            spi.route_i2s(i, &mut self.gpio, C::PIN_SIGNALS);
+                        }
+                    }
+                }
                 if old_route_value.is_some_and(|old| old != self.gpio[index].config(offset & !3)) {
                     self.reroute_ports();
                     self.schedule_can();
@@ -2877,7 +2915,13 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.record_pad_edges(index, old_output, self.now);
                 self.sample_capture_port(index);
             }
-            Target::Spi(..) | Target::I2c(..) => {
+            Target::Sai(i, o) => {
+                self.sai_access(i, o, lanes, Some(value));
+            }
+            Target::Spdif(o) => {
+                self.spdif_access(o, lanes, Some(value));
+            }
+            Target::I2sExt(..) | Target::Spi(..) | Target::I2c(..) => {
                 self.port_access(target, lanes, Some(value));
             }
             Target::Usart(index, offset) => {

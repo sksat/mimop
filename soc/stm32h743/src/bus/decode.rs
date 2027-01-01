@@ -11,6 +11,8 @@ pub(super) enum Block {
     Hole,
     Adc(crate::adc::Block),
     Tim(TimId),
+    Sai(usize),
+    Spdif,
     Spi(SpiId),
     I2c(I2cId),
     Usart(UsartId),
@@ -122,6 +124,11 @@ const fn page(start: u32) -> [Block; 256] {
             0x5800_3800 => Comp,
             0x5800_3c00 => Vref,
             0x5800_4800 => Iwdg,
+            0x40015800 => Sai(0),
+            0x40015c00 => Sai(1),
+            0x40016000 => Sai(2),
+            0x58005400 => Sai(3),
+            0x40004000 => Spdif,
             SPI1_BASE => Spi(SpiId::Spi1),
             SPI2_BASE => Spi(SpiId::Spi2),
             SPI3_BASE => Spi(SpiId::Spi3),
@@ -205,6 +212,8 @@ impl Stm32h743Bus {
             Block::Iwdg if offset < 20 => Target::Iwdg,
             Block::Crc => Target::Crc,
             Block::Tim(id) if offset <= 0x68 => Target::Tim(id),
+            Block::Sai(i) if offset <= 64 || matches!(i, 0 | 3) && offset <= 72 => Target::Sai(i),
+            Block::Spdif if offset <= 24 => Target::Spdif,
             Block::Spi(id) if offset <= crate::spi::reg::I2SCFGR => Target::Spi(id),
             Block::I2c(id) if offset <= crate::i2c::reg::TXDR => Target::I2c(id),
             Block::Usart(id) if offset <= usart::reg::PRESC => Target::Usart(id),
@@ -320,6 +329,34 @@ fn peripheral_decode_sweep() {
             ));
         }
     }
+    // RM0433 §51.3 and Tables 441 and 447. Only SAI1 and SAI4 include PDM.
+    for (i, base) in [0x4001_5800, 0x4001_5c00, 0x4001_6000, 0x5800_5400]
+        .into_iter()
+        .enumerate()
+    {
+        let last = if matches!(i, 0 | 3) { 0x48 } else { 0x40 };
+        for width in [AccessWidth::Byte, AccessWidth::HalfWord, AccessWidth::Word] {
+            for offset in (0..=last).step_by(4) {
+                assert!(matches!(bus.check(base+offset,width),Ok(Target::Sai(id)) if id==i));
+            }
+            assert!(matches!(
+                bus.check(base + last + 4, width),
+                Err(BusError::Unmapped { .. })
+            ));
+        }
+    }
+    for width in [AccessWidth::Byte, AccessWidth::HalfWord, AccessWidth::Word] {
+        for offset in (0..=0x18).step_by(4) {
+            assert!(matches!(
+                bus.check(0x4000_4000 + offset, width),
+                Ok(Target::Spdif)
+            ));
+        }
+        assert!(matches!(
+            bus.check(0x4000_401c, width),
+            Err(BusError::Unmapped { .. })
+        ));
+    }
     let hashes = [0x1ff, 0x400, 0x480, 0x500, 0x510, 0x520, 0x580, 0x5c0].map(|window| {
         let base = window << 20;
         let mut hash = 0xcbf29ce484222325u64;
@@ -346,12 +383,12 @@ fn peripheral_decode_sweep() {
         hashes,
         [
             11040956011032562894,
-            4509768992000257151,
+            7068738447925909852,
             12326479890756095719,
             9166050843357416291,
             9822214828889278748,
             8424855848800501790,
-            9533826815342430652,
+            17414660768932774688,
             5475700978508926192
         ]
     );

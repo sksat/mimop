@@ -228,3 +228,203 @@ fn half_duplex_turnaround_and_stop() {
     s.read_lanes(DR, 255, Tick(40));
     assert!(!s.irq_line());
 }
+
+// RM0444 §35.5.14 and RM0351 §42.4.14 compare only after the last CRC byte.
+#[test]
+fn crc16_defers_first_byte_error_and_irq() {
+    let mut s = SpiV2::new(Caps::BASIC);
+    let t = Tick(0);
+    s.write(CR2, CR2_DS_8BIT | CR2_ERRIE, !0, t);
+    s.write(CRCPR, 0x1021, !0, t);
+    s.write(CR1, CR1_SPE | CR1_CRCEN | CR1_CRCL | CR1_CRCNEXT, !0, t);
+    s.slave_frame(1, 8);
+    s.slave_frame(0x11, 8);
+    assert_eq!(s.read(SR, t) & SR_CRCERR, 0);
+    assert!(!s.irq_line());
+    let mut restored: SpiV2 = serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+    restored.slave_frame(0x21, 8);
+    assert_ne!(restored.read(SR, t) & SR_CRCERR, 0);
+    assert!(restored.irq_line());
+}
+
+// RM0444 §35.5.13. The extra bit carries the next pulse after a short word.
+#[test]
+fn ti_short_word_dummy_clock() {
+    for bits in [4, 5, 6] {
+        let (mut m, mut s) = (SpiV2::new(Caps::I2S), SpiV2::new(Caps::I2S));
+        for (ip, role) in [(&mut m, MASTER), (&mut s, CR1_SPE)] {
+            ip.write(CR2, CR2_FRF | CR2_FRXTH | ((bits - 1) << 8), !0, Tick(0));
+            ip.write(CR1, role, !0, Tick(0));
+        }
+        m.write(DR, 0x0709, 0xffff, Tick(0));
+        m.observe_frame();
+        let end = 2 + 4 * (u64::from(bits) + u64::from(bits < 6));
+        m.sync_wired(Tick(end - 1), &mut s);
+        assert_eq!(m.next_event(), Some(Tick(end)));
+        m.sync_wired(Tick(end), &mut s);
+        assert_eq!(m.next_event(), None);
+        assert_eq!(s.read(SR, Tick(end)) & SR_FRE, 0);
+        assert_eq!(s.read(DR, Tick(end)), 0x0709);
+    }
+}
+
+// RM0444 §§35.5.12–13 and RM0351 §§42.4.12–13. The frame bus keeps
+// one deadline per word, with the same idle periods as the pad transport.
+#[test]
+fn pulse_and_ti_batch_timing() {
+    for (format, bits, first, end) in [
+        (CR2_FRF, 4, 12, 22),
+        (CR2_FRF, 5, 14, 26),
+        (CR2_FRF, 8, 18, 34),
+        (CR2_NSSP | CR2_SSOE, 8, 16, 36),
+    ] {
+        let mut s = SpiV2::new(Caps::I2S);
+        s.write(CR2, format | CR2_FRXTH | ((bits - 1) << 8), !0, Tick(0));
+        s.write(CR1, CR1_MSTR | CR1_SPE, !0, Tick(0));
+        s.write(DR, 0x0709, 0xffff, Tick(0));
+        let mut p = spi_common::loopback();
+        assert_eq!(s.next_event(), Some(Tick(first)));
+        s.sync(Tick(first), &mut p);
+        assert_eq!(s.next_event(), Some(Tick(end)));
+        s.sync(Tick(end), &mut p);
+        assert_eq!(s.read(DR, Tick(end)), 0x0709);
+    }
+}
+
+// RM0444 Fig. 369 and RM0351 Fig. 471. SCK remains idle during NSSP.
+#[test]
+fn motorola_pulse_pads() {
+    for mode in [0, CR1_CPOL, CR1_CPHA, CR1_CPOL | CR1_CPHA] {
+        let mut m = SpiV2::new(Caps::I2S);
+        let mut s = SpiV2::new(Caps::I2S);
+        m.write(
+            CR2,
+            CR2_NSSP | CR2_SSOE | CR2_DS_8BIT | CR2_FRXTH,
+            !0,
+            Tick(0),
+        );
+        m.write(CR1, CR1_MSTR | CR1_SPE | mode, !0, Tick(0));
+        m.bind_master([Some(0), Some(1), Some(2), Some(3)], true, |_| None);
+        s.write(CR1, CR1_SPE | mode, !0, Tick(0));
+        m.write(DR, 0xc381, 65535, Tick(0));
+        let pulse = mode & CR1_CPHA == 0;
+        let end = if pulse { 36 } else { 32 };
+        for t in 1..=end {
+            m.sync_wired(Tick(t), &mut s);
+            let mut levels = [None; 4];
+            m.publish_master(|k, v| levels[k as usize] = v);
+            assert_eq!(levels[0], Some(pulse && (17..19).contains(&t)), "tick {t}");
+            if pulse && (17..=20).contains(&t) {
+                assert_eq!(levels[1], Some(mode & CR1_CPOL != 0));
+            }
+        }
+        assert_eq!(s.read(DR, Tick(end)), 0xc381);
+    }
+}
+
+// RM0444 §35.5.12 Fig. 369 and RM0351 §42.4.12 Fig. 471.
+// A refill cannot shorten the high period, even after restoring the final trailing edge.
+#[test]
+fn nssp_empty_and_late_refill() {
+    use mimop::state::RestoreState;
+    for half in [1, 4] {
+        for delay in [0, 1, 2, 3, 12] {
+            let mut m = SpiV2::new(Caps::I2S);
+            let mut s = SpiV2::new(Caps::I2S);
+            let cfg = CR2_DS_8BIT | CR2_FRXTH;
+            m.set_apb_divider(half as u32, Tick(0));
+            m.write(CR2, cfg | CR2_NSSP | CR2_SSOE, !0, Tick(0));
+            m.write(CR1, CR1_MSTR | CR1_SPE, !0, Tick(0));
+            m.bind_master([Some(0), Some(1), Some(2), Some(3)], true, |_| None);
+            s.write(CR2, cfg, !0, Tick(0));
+            s.write(CR1, CR1_SPE, !0, Tick(0));
+            m.write(DR, 0x93, 255, Tick(0));
+            let end = Tick(16 * half);
+            m.sync_wired(end, &mut s);
+            assert_eq!(m.read(SR, end) & SR_BSY, 0);
+            assert_eq!(m.next_event(), Some(Tick(17 * half)));
+            m = serde_json::from_slice(&serde_json::to_vec(&m).unwrap()).unwrap();
+            m.validate_restored().unwrap();
+            m.bind_master([Some(0), Some(1), Some(2), Some(3)], true, |_| None);
+            let restart = 16 + delay;
+            let low = restart.max(19);
+            for t in 16..=low + 18 {
+                let now = Tick(t * half);
+                m.sync_wired(now, &mut s);
+                if t == restart {
+                    m.write(DR, 0x26, 255, now);
+                }
+                let mut pins = [None; 4];
+                m.publish_master(|k, v| pins[k as usize] = v);
+                assert_eq!(
+                    pins[0],
+                    Some((17..low).contains(&t) || t >= low + 18),
+                    "delay {delay} tick {t}"
+                );
+                if t <= low + 1 {
+                    assert_eq!(pins[1], Some(false));
+                }
+            }
+            assert_eq!(m.next_event(), None);
+            assert_eq!(s.read(DR, Tick((low + 18) * half)), 0x2693);
+        }
+    }
+}
+
+// RM0444 §§35.5.9, 35.5.14 and RM0351 §§42.4.9, 42.4.14.
+// The receive-only CRC buffer holds one frame regardless of FRXTH.
+#[test]
+fn crc_receiver_single_buffer() {
+    for mode in [CR1_RXONLY, CR1_BIDIMODE] {
+        for bits in [8, 16] {
+            let mut s = SpiV2::new(Caps::BASIC);
+            let t = Tick(0);
+            s.write(
+                CR2,
+                (bits - 1) << CR2_DS_SHIFT | CR2_RXDMAEN | CR2_RXNEIE | CR2_ERRIE,
+                !0,
+                t,
+            );
+            s.write(CR1, CR1_SPE | mode | CR1_CRCEN, !0, t);
+            assert_eq!(s.slave_frame(0x35, bits as u8), None);
+            assert!(s.rx_dma_request() && s.irq_line());
+            assert_eq!(
+                s.read(SR, t) & (SR_OVR | SR_RXNE | 3 << SR_FRLVL_SHIFT),
+                SR_RXNE
+            );
+            let mut restored: SpiV2 =
+                serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+            restored.slave_frame(0x9a, bits as u8);
+            assert_ne!(restored.read(SR, t) & SR_OVR, 0);
+            assert_eq!(restored.read(DR, t), 0x35);
+            assert!(!restored.rx_dma_request() && restored.irq_line());
+            restored.read(SR, t);
+            assert!(!restored.irq_line());
+        }
+    }
+}
+
+// RM0444 §35.5.14. The RX DMA count excludes both halves of CRC16.
+#[test]
+fn receiver_dma_crc16_single_buffer() {
+    let mut s = SpiV2::new(Caps::I2S);
+    let mut port = SpiPort::default();
+    port.idle_miso = 1;
+    let t = Tick(0);
+    s.write(CR2, CR2_DS_8BIT | CR2_RXDMAEN | CR2_ERRIE, !0, t);
+    s.write(CRCPR, 0x1021, !0, t);
+    s.write(CR1, MASTER | CR1_RXONLY | CR1_CRCL | CR1_CRCEN, !0, t);
+    s.sync(Tick(15), &mut port);
+    assert!(!s.rx_dma_request());
+    s.sync(Tick(16), &mut port);
+    assert!(s.rx_dma_request());
+    assert_eq!(s.read(DR, Tick(16)), 1);
+    s.dma_complete(false);
+    for (tick, byte) in [(32, 0x10), (48, 0x21)] {
+        port.idle_miso = byte;
+        s.sync(Tick(tick), &mut port);
+        assert_eq!(s.read(DR, Tick(tick)), u32::from(byte));
+        assert!(!s.irq_line());
+    }
+    assert_eq!(s.read(RXCRCR, Tick(48)), 0x1021);
+}

@@ -104,7 +104,7 @@ mod format_tests {
     impl NucleoProfile for NucleoF411reWiring {
         type Chip = crate::f411::Stm32f411;
         const ID: &'static str = "nucleo-f411re";
-        const SCHEMA_VERSION: u32 = 21;
+        const SCHEMA_VERSION: u32 = 22;
     }
     type NucleoF411re = Nucleo64F4<NucleoF411reWiring>;
 
@@ -129,7 +129,7 @@ mod format_tests {
 
     #[test]
     fn default_payload_hash() {
-        assert_eq!(NucleoF411reWiring::SCHEMA_VERSION, 21);
+        assert_eq!(NucleoF411reWiring::SCHEMA_VERSION, 22);
         let bytes = NucleoF411re::new().save_state().unwrap();
         let payload = state_payload_bytes(&bytes).unwrap();
         let hash = firmware_fingerprint(&payload)
@@ -137,7 +137,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "b0319767294c49623d504b65eebd6b94e131ac2f7b931ed6c8eacff5ebe9f822",
+            hash, "8b51d997bd5facd442fab04f36a15f1a85520d5985f19a936e794c2894d453be",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }

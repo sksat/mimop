@@ -2923,3 +2923,63 @@ fn cc310_rng_sram_dma() {
         assert_eq!(b.read32(&(), CC + r).unwrap(), 0);
     }
 }
+
+// nRF52840 PS v1.1 §§6.11.2–7. EasyDMA packs the left halfword first.
+#[test]
+fn i2s_audio_samples() {
+    use mimop::components::audio::AudioSample;
+    let mut b = Bus::default();
+    b.audio_port()
+        .enqueue(AudioSample {
+            tick: Tick(0),
+            channel: 0,
+            value: -2,
+        })
+        .unwrap();
+    b.write32(&(), 0x20000000, 0x7fff8000).unwrap();
+    for (o, v) in [
+        (0x508, 1),
+        (0x50c, 1),
+        (0x518, 0),
+        (0x538, 0x20000010),
+        (0x540, 0x20000000),
+        (0x550, 1),
+        (0x500, 1),
+        (0, 1),
+    ] {
+        b.write32(&(), 0x40025000 + o, v).unwrap();
+    }
+    b.set_now(Tick(512));
+    assert_eq!(b.read32(&(), 0x20000010).unwrap(), 0xfffe);
+    let port = b.audio_port();
+    assert_eq!(
+        port.take(),
+        Some(AudioSample {
+            tick: Tick(248),
+            channel: 0,
+            value: -32768
+        })
+    );
+    assert_eq!(
+        port.take(),
+        Some(AudioSample {
+            tick: Tick(504),
+            channel: 1,
+            value: 32767
+        })
+    );
+}
+
+// nRF52840 PS v1.1 §6.11. CONFIG.RXEN, TXEN and MCKEN are independent one-bit registers.
+#[test]
+fn i2s_enable_registers() {
+    let mut b = Bus::default();
+    for (a, reset) in [(0x40025508, 0), (0x4002550c, 1), (0x40025510, 1)] {
+        assert_eq!(b.read32(&(), a).unwrap(), reset);
+        b.write32(&(), a, 1 - reset).unwrap();
+        assert_eq!(b.read32(&(), a).unwrap(), 1 - reset);
+        b.write32(&(), a, 0x100).ok();
+        assert!(b.failure.take().is_some());
+        assert_eq!(b.read32(&(), a).unwrap(), 1 - reset);
+    }
+}

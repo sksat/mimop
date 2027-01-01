@@ -282,3 +282,35 @@ fn smbus_slave_interrupts() {
         assert_eq!(status & 0x828, if pec == 0x11 { 0x28 } else { 0x828 });
     }
 }
+
+// RM0444 §35.7. The audio endpoint remains connected across an APB reset.
+#[test]
+fn audio_endpoint() {
+    use mimop::{board::BoardSignals as _, bus::BusAccessor};
+    let mut b = Board::new();
+    let spec = "audio,ck=PA5,ws=PA4,sdout=PA7,mck=PA6,i2s=1"
+        .parse()
+        .unwrap();
+    b.attach_bus_component(&spec).unwrap();
+    let bus = b.soc_mut().bus_mut();
+    for (a, v) in [
+        (0x40021034, 1),
+        (0x50000000, 0xaa00),
+        (0x40021040, 4096),
+        (0x4001301c, 0xe00),
+        (0x40021030, 4096),
+        (0x40021030, 0),
+    ] {
+        bus.write32(&(), a, v).unwrap();
+    }
+    let mut c = Board::new();
+    c.restore_state(&b.save_state().unwrap()).unwrap();
+    assert_eq!(c.bus_components()[0].instance, "I2S1");
+    let bus = c.soc_mut().bus_mut();
+    for (o, v) in [(32, 514), (28, 0xe00), (12, 0x7654)] {
+        bus.write32(&(), 0x40013000 + o, v).unwrap();
+    }
+    bus.set_tick(Tick(512));
+    assert_eq!(bus.audio_port(Spi1).unwrap().take().unwrap().value, 0x7654);
+    assert!(c.bus_components()[0].ever_routed);
+}

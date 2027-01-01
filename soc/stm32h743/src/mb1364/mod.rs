@@ -2,6 +2,7 @@
 mod adc;
 pub use adc::ADC_PADS;
 mod components;
+mod serial_link;
 use crate::{Package, Part, PinWiring};
 use crate::{
     i2c::{I2cComponent, I2cId, I2cPort},
@@ -15,6 +16,7 @@ use mimop::board_io::{
 use mimop::bus_component::{BusComponentInfo, BusComponentSpec};
 use mimop::rtt_poller::{RttCapability, RttMemory, RttScanRange};
 use mimop::time::Tick;
+pub(crate) use serial_link::SerialPads;
 mod state;
 use crate::gpio::{PortId, reg as gpio_reg};
 use crate::memory_map::{FLASH_BASE, FLASH_SIZE};
@@ -759,7 +761,11 @@ impl<M: Model> Mb1364<M> {
                 let mode = moder >> (pin * 2) & 3;
                 let high = match mode {
                     1 => Some(odr & (1 << pin) != 0),
-                    2 => self.system.bus().serial_output(port, pin),
+                    2 => self
+                        .system
+                        .bus()
+                        .serial_output(port, pin)
+                        .or_else(|| gpio.af_output(pin)),
                     _ => None,
                 };
                 if let Some(high) = high {

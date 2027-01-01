@@ -730,6 +730,47 @@ impl Rcc {
         }?;
         Some((self.kernel_ratio((n, d)), n / d))
     }
+
+    // SPI123, SAI1, SAI23, SAI4A and SAI4B have independent switches.
+    pub(crate) fn audio_selectors(&self) -> [u32; 5] {
+        let d2 = self.reg(D2CCIP1R);
+        let d3 = self.reg(D3CCIPR);
+        [d2 >> 12, d2, d2 >> 6, d3 >> 21, d3 >> 24].map(|v| v & 7)
+    }
+
+    pub(crate) fn audio_source(&self, sel: u32) -> Result<(u64, u64), &'static str> {
+        let hz = match sel {
+            0 => self.pll_output(1, Output::Q),
+            1 | 2 => self.pll_output(sel as usize + 1, Output::P),
+            3 => return Ok(mimop_stm32_common::ip::sai::EXTERNAL_CLOCK),
+            4 => self.per_ck()?,
+            _ => return Err("unsupported SAI clock"),
+        };
+        Ok(hz.map(|hz| self.kernel_ratio(hz)).unwrap_or_default())
+    }
+
+    pub(crate) fn sai_ratio(&self, i: usize, j: usize) -> Result<(u64, u64), &'static str> {
+        self.audio_source(self.audio_selectors()[Self::sai_mux(i, j)])
+    }
+    pub(crate) fn sai_mux(i: usize, j: usize) -> usize {
+        match i {
+            0 => 1,
+            1 | 2 => 2,
+            _ => 3 + j,
+        }
+    }
+    pub(crate) fn spdif_ratio(&self) -> (u64, u64) {
+        match self.reg(D2CCIP1R) >> 20 & 3 {
+            0 => self.pll_output(1, Output::Q),
+            sel @ 1..=2 => self.pll_output(sel as usize + 1, Output::R),
+            _ => self.oscillator(3),
+        }
+        .map(|hz| self.kernel_ratio(hz))
+        .unwrap_or_default()
+    }
+    pub(crate) fn spi_ckin(&self, id: SpiId) -> bool {
+        id.index() < 3 && self.reg(D2CCIP1R) >> 12 & 7 == 3 && self.link_enabled(id.gate())
+    }
     pub fn spi_ratio(&self, id: SpiId) -> Result<Option<(u64, u64)>, &'static str> {
         if !self.link_enabled(id.gate()) {
             return Ok(None);
@@ -740,7 +781,7 @@ impl Rcc {
             match sel {
                 0 => self.pll_output(1, Output::Q),
                 1 | 2 => self.pll_output(sel as usize + 1, Output::P),
-                3 => return Err("RCC_D2CCIP1R.SPI123SEL I2S_CKIN"),
+                3 => return Ok(None),
                 4 => self.per_ck()?,
                 _ => return Err("reserved RCC_D2CCIP1R.SPI123SEL"),
             }

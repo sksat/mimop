@@ -569,6 +569,90 @@ impl<C: F4Chip> F4Rcc<C> {
             && m >= 2
             && u64::from(self.source_hz()) * u64::from(n) == 48_000_000 * u64::from(m * div)
     }
+    // RM0383 RCC_CFGR.I2SSRC and RM0390 RCC_DCKCFGR.I2SxSRC.
+    pub(crate) fn spdif_ratio(&self) -> (u64, u64) {
+        let (cfg, out, ready) = if self.read(0x94) & (1 << 29) != 0 {
+            let cfg = self.read(reg::PLLI2SCFGR);
+            (cfg, 2 * ((cfg >> 16 & 3) + 1), bit::CR_PLLI2SRDY)
+        } else {
+            let cfg = self.read(reg::PLLCFGR);
+            (cfg, cfg >> 28 & 7, bit::CR_PLLRDY)
+        };
+        if self.read(reg::CR) & ready == 0 || out < 2 {
+            return (0, 0);
+        }
+        (
+            u64::from(self.clocks().hclk_hz) * u64::from((cfg & 63) * out),
+            u64::from(self.source_hz()) * u64::from(cfg >> 6 & 511),
+        )
+    }
+    pub(crate) fn sai_ratio(&self, i: usize) -> (u64, u64) {
+        let mux = self.read(reg::DCKCFGR);
+        let sel = mux >> (20 + 2 * i) & 3;
+        let cpu = u64::from(self.clocks().hclk_hz);
+        let source = u64::from(self.source_hz());
+        let (reg, ready, post) = match sel {
+            0 => (0x88, 1 << 29, (mux >> 8 & 31) + 1),
+            1 => (reg::PLLI2SCFGR, bit::CR_PLLI2SRDY, (mux & 31) + 1),
+            2 => (reg::PLLCFGR, bit::CR_PLLRDY, 1),
+            _ if i == 1 => return (cpu, source),
+            _ => return mimop_stm32_common::ip::sai::EXTERNAL_CLOCK,
+        };
+        let cfg = self.read(reg);
+        let out = if sel == 2 {
+            cfg >> 28 & 7
+        } else {
+            cfg >> 24 & 15
+        };
+        if self.read(reg::CR) & ready == 0 || out < 2 {
+            return (0, 0);
+        }
+        (
+            cpu * u64::from((cfg & 63) * out * post),
+            source * u64::from(cfg >> 6 & 511),
+        )
+    }
+    // None selects I2S_CKIN. A disabled internal source has zero frequency.
+    pub(crate) fn i2s_ratio(&self, apb2: bool) -> Option<(u64, u64)> {
+        let mux = if C::rcc_writable_mask(reg::CFGR) & (1 << 23) != 0 {
+            self.read(reg::CFGR) >> 23 & 1
+        } else {
+            self.read(reg::DCKCFGR) >> (if apb2 { 27 } else { 25 }) & 3
+        };
+        let cpu = u64::from(self.clocks().hclk_hz);
+        let source = u64::from(self.source_hz());
+        let (reg, ready) = match mux {
+            0 => (reg::PLLI2SCFGR, bit::CR_PLLI2SRDY),
+            1 => return None,
+            2 => (reg::PLLCFGR, bit::CR_PLLRDY),
+            _ => {
+                return Some((
+                    cpu,
+                    if self.read(reg::CR)
+                        & (if self.read(reg::PLLCFGR) & bit::PLLCFGR_PLLSRC == 0 {
+                            2
+                        } else {
+                            1 << 17
+                        })
+                        != 0
+                    {
+                        source
+                    } else {
+                        0
+                    },
+                ));
+            }
+        };
+        let cfg = self.read(reg);
+        let m = u64::from(cfg & 63);
+        let n = u64::from(cfg >> 6 & 511);
+        let r = u64::from(cfg >> 28 & 7);
+        if self.read(reg::CR) & ready == 0 || r < 2 {
+            return Some((0, 0));
+        }
+        Some((cpu * m * r, source * n))
+    }
+
     fn source_hz(&self) -> u32 {
         if self.regs[reg::PLLCFGR as usize / 4] & bit::PLLCFGR_PLLSRC != 0 {
             self.hse.unwrap_or(0)

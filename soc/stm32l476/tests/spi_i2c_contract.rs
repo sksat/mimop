@@ -267,3 +267,186 @@ fn routed_spi_frame_boundary() {
         assert_eq!(actual, previous);
     }
 }
+
+// RM0351 Tables 41–42, RCC_APB2ENR and §43.5.
+#[test]
+fn sai_gating_and_routes() {
+    for (d, c, i) in [(1, 6, 1), (2, 1, 0), (2, 3, 1), (2, 6, 0)] {
+        for j in 0..2 {
+            assert_eq!(request(d - 1, c - 1 + j, 1), Some(Sai(i, j)));
+        }
+    }
+    for (index, addr) in [SAI1_BASE, SAI2_BASE].into_iter().enumerate() {
+        let mut s = common::program(&[0xe7fe]);
+        s.cpu_write32(RCC_BASE + 0x60, 1 << (21 + index)).unwrap();
+        assert_eq!(s.cpu_read32(addr + 4), Ok(64));
+        s.cpu_write32(addr + 52, 8).unwrap();
+        s.run_until(Tick(5));
+        assert_ne!(s.cpu_read32(0xe000e208).unwrap() & (1 << (10 + index)), 0);
+        s.cpu_write32(RCC_BASE + 0x40, 1 << (21 + index)).unwrap();
+        s.cpu_write32(RCC_BASE + 0x40, 0).unwrap();
+        assert_eq!(s.cpu_read32(addr + 52), Ok(0));
+    }
+}
+
+// RM0351 §42.4. A connected MISO makes SCK and MOSI observable at each half period.
+#[test]
+fn master_spi_gpio() {
+    use mimop::bus::BusAccessor as _;
+    let mut b = mimop_stm32l476::bus::Stm32l476Bus::new(true);
+    b.gpio_mut(PortId::A).set_external(6, Some(true));
+    for (a, v) in [
+        (RCC_BASE + 0x4c, 1),
+        (RCC_BASE + 0x60, 4096),
+        (GPIOA_BASE, 0xaa00),
+        (GPIOA_BASE + 32, 0x55550000),
+        (SPI1_BASE + 4, 0x1700),
+        (SPI1_BASE, 0x344),
+        (SPI1_BASE + 12, 0xa5),
+    ] {
+        b.write32(&(), a, v).unwrap();
+    }
+    for t in 1..=16 {
+        b.set_now(Tick(t));
+        let pads = b.read32(&(), GPIOA_BASE + 16).unwrap();
+        assert_eq!(pads & 32 != 0, t % 2 == 1);
+        if t % 2 == 1 {
+            assert_eq!(pads & 128 != 0, 0xa5 & (128 >> (t / 2)) != 0);
+        }
+    }
+    assert_eq!(b.read32(&(), SPI1_BASE + 12).unwrap() & 255, 255);
+}
+
+// RM0351 RCC_CCIPR.SAI1SEL and §43. SAI1_EXTCLK feeds the master divider.
+#[test]
+fn external_sai_kernel() {
+    use mimop::bus::BusAccessor as _;
+    let mut b = mimop_stm32l476::bus::Stm32l476Bus::new(true);
+    let w = |b: &mut mimop_stm32l476::bus::Stm32l476Bus, a, v| b.write32(&(), a, v).unwrap();
+    w(&mut b, RCC_BASE + 0x4c, 1);
+    w(&mut b, RCC_BASE + 0x60, 1 << 21);
+    w(&mut b, RCC_BASE + 0x88, 3 << 22);
+    w(&mut b, GPIOA_BASE + 32, 13);
+    w(&mut b, GPIOA_BASE, 2);
+    let a = SAI1_BASE;
+    w(&mut b, a + 12, 15);
+    w(&mut b, a + 16, 65536);
+    w(&mut b, a + 32, 0x4256);
+    w(&mut b, a + 4, 0x90080);
+    b.sai_port(0, 0).unwrap();
+    for n in 1..=16 {
+        b.gpio_mut(PortId::A).set_external(0, Some(false));
+        b.gpio_mut(PortId::A).set_external(0, Some(true));
+        if n == 15 {
+            assert!(b.sai_port(0, 0).unwrap().take().is_none());
+        }
+    }
+    assert_eq!(b.sai_port(0, 0).unwrap().take().unwrap().value, 0x4256);
+}
+
+// RM0351 §42.4.13. Choose the midpoint of the documented resynchronization interval.
+#[test]
+fn ti_miso_release() {
+    for br in [0, 2, 5] {
+        use mimop::bus::BusAccessor as _;
+        let mut b = mimop_stm32l476::bus::Stm32l476Bus::new(true);
+        for (a, v) in [
+            (RCC_BASE + 0x4c, 1),
+            (RCC_BASE + 0x60, 4096),
+            (GPIOA_BASE, 0xaa00),
+            (GPIOA_BASE + 32, 0x55550000),
+            (SPI1_BASE + 4, 0x1710),
+            (SPI1_BASE, 64 | br << 3),
+            (SPI1_BASE + 12, 1),
+        ] {
+            b.write32(&(), a, v).unwrap();
+        }
+        b.gpio_mut(PortId::A).set_external(5, Some(false));
+        for bit in 0..9 {
+            let mut p = b.gpio_mut(PortId::A);
+            p.set_external(4, Some(bit == 0));
+            p.set_external(5, Some(true));
+            p.set_external(5, Some(false));
+        }
+        let due = (1u64 << br) + 5;
+        b.set_now(Tick(due - 1));
+        assert_ne!(b.read32(&(), GPIOA_BASE + 16).unwrap() & 64, 0);
+        b.set_now(Tick(due));
+        assert_eq!(b.read32(&(), GPIOA_BASE + 16).unwrap() & 64, 0);
+    }
+}
+
+// RM0351 §42.4. A passive probe preserves both frame phase and the attached device.
+#[test]
+fn passive_probe_mid_word() {
+    for late in [false, true] {
+        use mimop::bus::BusAccessor as _;
+        let mut b = mimop_stm32l476::bus::Stm32l476Bus::new(true);
+        if !late {
+            b.attach_spi_component(Spi1, SpiComponent::Loopback, None);
+        }
+        for (a, v) in [
+            (RCC_BASE + 0x4c, 1),
+            (RCC_BASE + 0x60, 4096),
+            (GPIOA_BASE, 0xaa00),
+            (GPIOA_BASE + 32, 0x55550000),
+            (SPI1_BASE + 4, 0x1700),
+            (SPI1_BASE, 0x344),
+            (SPI1_BASE + 12, 0xa5),
+        ] {
+            b.write32(&(), a, v).unwrap();
+        }
+        b.set_now(Tick(5));
+        if late {
+            b.gpio_mut(PortId::A).set_external(6, Some(false));
+        } else {
+            assert_eq!(b.observe_spi_transfer(Spi1), Some(Tick(6)));
+        }
+        for t in 6..=16 {
+            b.set_now(Tick(t));
+            let pads = b.read32(&(), GPIOA_BASE + 16).unwrap();
+            assert_eq!(pads & 32 != 0, t % 2 == 1);
+            if t % 2 == 1 {
+                assert_eq!(pads & 128 != 0, 0xa5 & (128 >> (t / 2)) != 0);
+            }
+        }
+        assert_eq!(
+            b.read32(&(), SPI1_BASE + 12).unwrap() & 255,
+            if late { 0xe0 } else { 0xa5 }
+        );
+    }
+}
+
+// RM0351 §6.4.28. An absent EXTCLK blocks only its own clock selector.
+#[test]
+fn sai_clock_switch_requires_external_source() {
+    use mimop::bus::BusAccessor as _;
+    for (shift, port, base, pin) in [
+        (22, PortId::A, GPIOA_BASE, 0),
+        (24, PortId::A, GPIOA_BASE, 2),
+        (24, PortId::C, GPIOC_BASE, 9),
+    ] {
+        let mut b = mimop_stm32l476::bus::Stm32l476Bus::new(true);
+        let sel = 3 << shift;
+        let ccipr = RCC_BASE + 0x88;
+        b.write32(&(), RCC_BASE + 0x4c, 5).unwrap();
+        b.write32(&(), ccipr, sel).unwrap();
+        b.write32(&(), ccipr, 1).unwrap();
+        assert_eq!(b.rcc().read(0x88), sel | 1);
+        assert!(b.take_unsupported().unwrap().contains("EXTCLK"));
+        b.gpio_mut(port).set_external(pin, Some(true));
+        b.write32(&(), ccipr, 2).unwrap();
+        assert_eq!(b.rcc().read(0x88), sel | 2);
+        assert!(b.take_unsupported().is_some());
+        let afr = base + 32 + (pin as u32 / 8) * 4;
+        b.write32(&(), afr, 13 << (4 * (pin % 8))).unwrap();
+        b.write32(&(), base, 2 << (pin * 2)).unwrap();
+        for level in [false, true] {
+            b.write32(&(), ccipr, sel).unwrap();
+            b.gpio_mut(port).set_external(pin, Some(level));
+            b.write32(&(), ccipr, 1 << shift).unwrap();
+            assert_eq!(b.rcc().read(0x88), 1 << shift);
+            assert_eq!(b.take_unsupported(), None);
+        }
+    }
+}

@@ -2,6 +2,7 @@
 use crate::{i2c::I2cId, spi::SpiId, tim::TimId, usart::UsartId};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Request {
+    Sai(usize, usize),
     SpiTx(SpiId),
     SpiRx(SpiId),
     I2cTx(I2cId),
@@ -35,6 +36,8 @@ pub const IRQ: [[usize; 7]; 2] = [[11, 12, 13, 14, 15, 16, 17], [56, 57, 58, 59,
 pub fn request(controller: usize, channel: usize, selection: u8) -> Option<Request> {
     use {I2cId::*, Request::*, SpiId::*, TimId::*, UsartId::*};
     Some(match (controller + 1, channel + 1, selection) {
+        (1, 6 | 7, 1) | (2, 3 | 4, 1) => Sai(1, usize::from(matches!(channel + 1, 4 | 7))),
+        (2, 1 | 2 | 6 | 7, 1) => Sai(0, usize::from(matches!(channel + 1, 2 | 7))),
         (1, 2, 1) | (2, 3, 4) => SpiRx(Spi1),
         (1, 3, 1) | (2, 4, 4) => SpiTx(Spi1),
         (1, 4, 1) => SpiRx(Spi2),

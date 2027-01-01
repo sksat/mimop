@@ -55,7 +55,7 @@ pub fn frame_timing_and_irq_after_restore<
         restored.validate_restored().unwrap();
         restored.rebuild_caches();
         let mut damaged = serde_json::to_value(&spi).unwrap();
-        damaged["active"]["bits"] = 0.into();
+        damaged["active"]["Spi"]["bits"] = 0.into();
         let invalid: Controller<I> = serde_json::from_value(damaged).unwrap();
         assert!(invalid.validate_restored().is_err());
         for spi in [&mut spi, &mut restored] {
@@ -142,7 +142,7 @@ pub fn unsupported_modes<I: Generation>(mut spi: Controller<I>) {
     }
     spi.write(CR1, CR1_CRCEN, !0, now);
     assert!(spi.unsupported().is_none());
-    spi.write(I2SCFGR, I2SCFGR_I2SMOD, !0, now);
+    spi.write(I2SCFGR, I2SCFGR_I2SMOD | (1 << 10) | 6, !0, now);
     assert!(spi.unsupported().is_some());
 }
 

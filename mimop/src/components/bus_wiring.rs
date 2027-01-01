@@ -62,6 +62,36 @@ pub trait PinWiring {
         false
     }
     fn pad_key(pad: Self::Pad) -> u16;
+    fn sai_pad(&self, _pad: Self::Pad, _signal: BusSignal, _id: u8) -> Option<(u32, bool)> {
+        None
+    }
+    fn wired_sai(&self, _id: u8) -> Option<&crate::components::audio::AudioPort> {
+        None
+    }
+    fn attach_sai(&mut self, _id: u8, _route: Vec<(BusSignal, u16)>) -> Result<(), String> {
+        Err("board does not support SAI".into())
+    }
+    fn wired_audio(&self, _id: u8) -> Option<&crate::components::audio::AudioPort> {
+        None
+    }
+    fn audio_pair(&self) -> Option<(u8, u8)> {
+        None
+    }
+    fn attach_audio_peer(
+        &mut self,
+        _source: u8,
+        _id: u8,
+        _route: Vec<(BusSignal, u16)>,
+    ) -> Result<(), String> {
+        Err("board does not support paired I2S clocks".into())
+    }
+    fn attach_audio_routed(
+        &mut self,
+        _id: u8,
+        _route: Vec<(BusSignal, u16)>,
+    ) -> Result<(), String> {
+        Err("board does not support audio routing".into())
+    }
     fn wired_spi_port(&self, instance: u8) -> &SpiPort;
     fn wired_i2c_port(&self, instance: u8) -> &I2cPort;
     fn attach_spi_routed(
@@ -119,7 +149,13 @@ pub trait PinWiring {
         let resolved = resolve(self, spec, self.wired())?;
         let id = resolved.instance;
         let pin = |s| resolved.pad(s);
-        if spec.is_spi() {
+        if spec.model == Sai {
+            self.attach_sai(id, audio_route::<Self>(&resolved))?;
+        } else if let AudioPeer { source } = spec.model {
+            self.attach_audio_peer(source, id, audio_route::<Self>(&resolved))?;
+        } else if spec.is_audio() {
+            self.attach_audio_routed(id, audio_route::<Self>(&resolved))?;
+        } else if spec.is_spi() {
             let model = match spec.model {
                 St7789 { width, height } => {
                     SpiComponent::St7789(Box::new(crate::components::st7789::Display::new(
@@ -161,7 +197,20 @@ pub trait PinWiring {
             .enumerate()
             .map(|(index, (spec, id))| {
                 let n = ordinal(wired, index);
-                let instance = format!("{}{id}", if spec.is_spi() { "SPI" } else { "I2C" });
+                let instance = if spec.model == Sai {
+                    format!("SAI{}", crate::bus_component::sai_block(*id))
+                } else {
+                    format!(
+                        "{}{id}",
+                        if spec.is_audio() {
+                            "I2S"
+                        } else if spec.is_spi() {
+                            "SPI"
+                        } else {
+                            "I2C"
+                        }
+                    )
+                };
                 let signals: Vec<_> = spec
                     .pins
                     .iter()
@@ -169,9 +218,13 @@ pub trait PinWiring {
                     .map(|&(sig, ref pin)| {
                         let signal = sig.key().to_ascii_uppercase();
                         let pad = self.pad(pin).unwrap().0;
-                        let reason = self
-                            .route_error(pad, sig, *id)
-                            .map(|why| format!("{signal} {pin} ({instance}_{signal}): {why}"));
+                        let reason = if spec.model == Sai {
+                            self.sai_pad(pad, sig, *id)
+                                .and_then(|(af, ok)| (!ok).then(|| format!("requires AF{af}")))
+                        } else {
+                            self.route_error(pad, sig, *id)
+                        }
+                        .map(|why| format!("{signal} {pin} ({instance}_{signal}): {why}"));
                         BusSignalRoute {
                             signal,
                             pin: pin.clone(),
@@ -180,7 +233,14 @@ pub trait PinWiring {
                         }
                     })
                     .collect();
-                let (ever_routed, selected) = if spec.is_spi() {
+                let (ever_routed, selected) = if spec.is_audio() {
+                    let p = if spec.model == Sai {
+                        self.wired_sai(*id)
+                    } else {
+                        self.wired_audio(*id)
+                    };
+                    (p.is_some_and(|a| a.ever_routed()), None)
+                } else if spec.is_spi() {
                     let (peer, _) = spi_peers(self.wired_spi_port(*id)).nth(n).unwrap();
                     (peer.ever_routed, Some(peer.selected))
                 } else {
@@ -212,7 +272,15 @@ pub trait PinWiring {
             .into_iter()
             .map(|id| i2c_peers(self.wired_i2c_port(id)).count())
             .sum::<usize>();
-        if wired.len() != spi_count + i2c_count {
+        let audio_count = self
+            .instances(true)
+            .into_iter()
+            .filter(|&id| self.wired_audio(id).is_some_and(|a| !a.route().is_empty()))
+            .count();
+        let sai_count = (1..=8)
+            .filter(|&id| self.wired_sai(id).is_some_and(|p| !p.route().is_empty()))
+            .count();
+        if wired.len() != spi_count + i2c_count + audio_count + sai_count {
             return Err("bus component count".into());
         }
         for (index, (spec, id)) in wired.iter().enumerate() {
@@ -220,7 +288,19 @@ pub trait PinWiring {
             let n = ordinal(wired, index);
             let invalid = || format!("inconsistent bus component {index}");
             let pin = |s| resolved.pad(s).map(Self::pad_key);
-            let matches = if spec.is_spi() {
+            if let AudioPeer { source } = spec.model
+                && self.audio_pair() != Some((source, *id))
+            {
+                return Err(invalid());
+            }
+            let matches = if spec.is_audio() {
+                let p = if spec.model == Sai {
+                    self.wired_sai(resolved.instance)
+                } else {
+                    self.wired_audio(resolved.instance)
+                };
+                p.is_some_and(|a| a.route() == audio_route::<Self>(&resolved))
+            } else if spec.is_spi() {
                 let (d, route) = spi_peers(self.wired_spi_port(resolved.instance))
                     .nth(n)
                     .ok_or_else(invalid)?;
@@ -274,11 +354,36 @@ pub fn declaration(target: &dyn Component, address: Option<u8>) -> BusComponentS
     }
 }
 
+fn audio_route<W: PinWiring + ?Sized>(
+    resolved: &ResolvedComponent<W::Pad>,
+) -> Vec<(BusSignal, u16)> {
+    resolved
+        .spec
+        .pins
+        .iter()
+        .map(|&(signal, _)| (signal, W::pad_key(resolved.pad(signal).unwrap())))
+        .collect()
+}
+
 fn resolve<W: PinWiring + ?Sized>(
     board: &W,
     spec: &BusComponentSpec,
     prior: &[(BusComponentSpec, u8)],
 ) -> Result<ResolvedComponent<W::Pad>, String> {
+    if spec.model == Sai {
+        return resolve_component(
+            spec,
+            prior,
+            &[1, 2, 3, 4, 5, 6, 7, 8],
+            |name| board.pad(name),
+            |pad, signal, id| {
+                board
+                    .sai_pad(pad, signal, id)
+                    .map(|(af, _)| format!("AF{af}"))
+            },
+            false,
+        );
+    }
     resolve_component(
         spec,
         prior,
@@ -305,7 +410,7 @@ fn ordinal(wired: &[(BusComponentSpec, u8)], index: usize) -> usize {
     let (spec, id) = &wired[index];
     wired[..index]
         .iter()
-        .filter(|(s, n)| n == id && s.is_spi() == spec.is_spi())
+        .filter(|(s, n)| n == id && s.is_spi() == spec.is_spi() && !s.is_audio())
         .count()
 }
 

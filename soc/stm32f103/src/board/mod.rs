@@ -709,9 +709,13 @@ impl<W: Wiring> BoardSignals for Board<W> {
                 }
                 let (high, open) = match gpio.pin_mode(pin) {
                     PinMode::OutputGp { .. } => (Some(odr & (1 << pin) != 0), false),
-                    PinMode::OutputAf { open_drain } => {
-                        (self.system.bus().serial_output(port, pin), open_drain)
-                    }
+                    PinMode::OutputAf { open_drain } => (
+                        self.system
+                            .bus()
+                            .serial_output(port, pin)
+                            .or_else(|| gpio.af_output(pin)),
+                        open_drain,
+                    ),
                     _ => continue,
                 };
                 if let Some(high) = high {

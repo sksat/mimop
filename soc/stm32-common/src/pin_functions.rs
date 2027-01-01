@@ -56,6 +56,64 @@ fn rows(table: &Signals, pin: u8) -> &Signals {
     &table[start..end]
 }
 
+/// On the single-data-line I2S generations both directions use the SD alternate function.
+pub fn i2s_af(
+    table: &Signals,
+    key: u16,
+    signal: mimop::bus_component::BusSignal,
+    id: u8,
+) -> Option<u32> {
+    use mimop::bus_component::BusSignal::*;
+    let suffix = match signal {
+        Ck => "CK",
+        Ws => "WS",
+        Sdout | Sdin => "SD",
+        Mck => "MCK",
+        _ => return None,
+    };
+    i2s_signal_af(table, key, id, suffix)
+}
+
+pub fn i2s_ext_af(
+    table: &Signals,
+    key: u16,
+    signal: mimop::bus_component::BusSignal,
+    id: u8,
+) -> Option<u32> {
+    use mimop::bus_component::BusSignal::*;
+    if !matches!(signal, Sdin | Sdout) {
+        return None;
+    }
+    i2s_signal_af(table, key, id, "ext_SD")
+}
+
+fn i2s_signal_af(table: &Signals, key: u16, id: u8, suffix: &str) -> Option<u32> {
+    let digit = b'0'.checked_add(id)?;
+    rows(table,u8::try_from(key).ok()?).iter().find(|r| r.2.iter().any(|name| {
+        matches!(name.as_bytes(), [b'I',b'2',b'S',n,b'_',s @ ..] if *n == digit && s==suffix.as_bytes())
+    })).map(|r| u32::from(r.1))
+}
+
+/// Qualify an externally driven clock edge using the package's AF table.
+pub fn clock_input<P: GpioPortInstance>(
+    table: &Signals,
+    ports: &[GpioPort<P>],
+    key: usize,
+    signal: &str,
+) -> bool {
+    let Some(port) = ports.get(key / 16) else {
+        return false;
+    };
+    let n = key % 16;
+    if port.external_inputs()[n] != Some(true) || port.config(reg::MODER) >> (2 * n) & 3 != 2 {
+        return false;
+    }
+    let af = port.config(if n < 8 { reg::AFRL } else { reg::AFRH }) >> (4 * (n % 8)) & 15;
+    rows(table, key as u8)
+        .iter()
+        .any(|r| u32::from(r.1) == af && r.2.contains(&signal))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

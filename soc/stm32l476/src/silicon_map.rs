@@ -115,6 +115,8 @@ pub(crate) fn unmodelled_block(address: u32) -> Option<PeripheralBlock> {
                 | m::SYSCFG_BASE
                 | m::EXTI_BASE
                 | m::SPI1_BASE
+                | m::SAI1_BASE
+                | m::SAI2_BASE
                 | m::SPI2_BASE
                 | m::SPI3_BASE
                 | m::I2C1_BASE

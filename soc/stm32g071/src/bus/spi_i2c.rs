@@ -11,7 +11,7 @@ use mimop::state::RestoreState;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct SerialBuses {
-    spi: [spi::Spi; 2],
+    pub(super) spi: [spi::Spi; 2],
     pub(super) i2c: [i2c::I2c; 2],
     #[serde(skip)]
     pub(super) events: mimop_stm32_common::boundary::Deadlines<4>,
@@ -150,6 +150,9 @@ impl SerialBuses {
             }
             s.set_apb_divider(div, now);
             s.set_clock_enabled(Spi(id).enabled(rcc), now);
+            if s.i2s_selected() {
+                s.i2s_kernel(rcc.i2s_ratio(), now);
+            }
         }
         for id in I2cId::ALL {
             let s = &mut self.i2c[id.index()];
@@ -170,6 +173,9 @@ impl SerialBuses {
     }
     pub(super) fn inherit(&mut self, old: &mut Self, now: Tick) {
         old.sync(now);
+        for (new, old) in self.spi.iter_mut().zip(&mut old.spi) {
+            new.inherit_audio(old);
+        }
         self.wire = old.wire.take();
         self.i2c_wire = old.i2c_wire.take();
         self.spi_ports = std::mem::take(&mut old.spi_ports);
@@ -322,6 +328,81 @@ impl Stm32g071Bus {
         }
         i
     }
+    pub fn i2s_input(&mut self, id: SpiId, ck: bool, ws: bool, sd: bool) -> Option<bool> {
+        let output = self.serial.spi[id.index()].i2s_input(ck, ws, sd, self.tick);
+        self.serial.dirty |= 1 << id.index();
+        self.invalidate_event_cache();
+        super::dma_channel::service(self, 0);
+        output
+    }
+    pub(crate) fn attached_audio(&self, id: SpiId) -> Option<&mimop::components::audio::AudioPort> {
+        self.serial.spi[id.index()].attached_audio()
+    }
+    pub(crate) fn attach_audio(
+        &mut self,
+        id: SpiId,
+        route: Vec<(mimop::bus_component::BusSignal, u16)>,
+    ) -> Result<(), String> {
+        let s = &mut self.serial.spi[id.index()];
+        s.attach_audio(route)?;
+        s.route_i2s(id.index(), &mut self.gpio, crate::pin_functions::SIGNALS);
+        Ok(())
+    }
+    pub fn audio_port(&mut self, id: SpiId) -> Option<&mut mimop::components::audio::AudioPort> {
+        self.serial.spi[id.index()].audio_port()
+    }
+    pub(super) fn spi_external(&mut self, key: usize) {
+        let t = self.tick;
+        if matches!(key, 12 | 41)
+            && mimop_stm32_common::pin_functions::clock_input(
+                crate::pin_functions::SIGNALS,
+                &self.gpio,
+                key,
+                "I2S_CKIN",
+            )
+        {
+            if self.serial.spi[0].i2s_ckin(t, None) {
+                self.serial.spi[0].drive_i2s(&mut self.gpio);
+                self.serial.dirty |= 1;
+                self.invalidate_event_cache();
+                super::dma_channel::service(self, 0);
+            }
+            return;
+        }
+        if let Some(i) = mimop_stm32_common::ip::spi::sample_external(
+            &mut self.serial.spi,
+            &mut self.gpio,
+            crate::pin_functions::SIGNALS,
+            key,
+            t,
+        ) {
+            self.serial
+                .events
+                .update(i, self.serial.spi[i].next_event());
+            self.serial.dirty |= 1 << i;
+            self.invalidate_event_cache();
+            super::dma_channel::service(self, 0);
+        }
+    }
+    /// Observe the active master transfer without driving MISO.
+    pub fn observe_spi_transfer(&mut self, id: SpiId) -> Option<Tick> {
+        let i = id.index();
+        let now = self.tick;
+        if !self.serial.spi[i].master_enabled()
+            || self.serial.wire.as_ref().is_some_and(|w| w.observes(i))
+        {
+            return self.serial.spi[i].next_event();
+        }
+        self.serial.spi[i].observe_frame();
+        self.serial.spi[i].route_spi(i, &mut self.gpio, crate::pin_functions::SIGNALS, false);
+        self.serial.spi[i].sync(now, &mut self.serial.spi_ports[i]);
+        self.serial.spi[i].drive_spi(&mut self.gpio);
+        let due = self.serial.spi[i].next_event();
+        self.serial.events.update(i, due);
+        self.serial.dirty |= 1 << i;
+        self.invalidate_event_cache();
+        due
+    }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         &self.serial.spi_ports[id.index()]
     }
@@ -397,6 +478,16 @@ impl Stm32g071Bus {
             .map(RouteError::explain)
     }
     pub(super) fn refresh_links(&mut self) {
+        for (i, spi) in self.serial.spi.iter_mut().enumerate() {
+            if spi.master_enabled() {
+                spi.route_spi(
+                    i,
+                    &mut self.gpio,
+                    crate::pin_functions::SIGNALS,
+                    self.serial.wire.as_ref().is_some_and(|w| w.observes(i)),
+                );
+            }
+        }
         if !self.serial.has_routes {
             return;
         }
@@ -510,7 +601,28 @@ impl Stm32g071Bus {
                 let Some(v) = value else {
                     return s.read_lanes(o, lanes, now);
                 };
+                if o == 28 {
+                    s.release_i2s(&mut self.gpio);
+                }
                 s.write(o, v, lanes, now);
+                if matches!(o, 0 | 4 | 28) {
+                    s.route_spi(
+                        i,
+                        &mut self.gpio,
+                        crate::pin_functions::SIGNALS,
+                        self.serial.wire.as_ref().is_some_and(|w| w.observes(i)),
+                    );
+                }
+                s.drive_spi(&mut self.gpio);
+                if matches!(o, 28 | 32) && s.i2s_selected() {
+                    s.route_i2s(i, &mut self.gpio, crate::pin_functions::SIGNALS);
+                }
+                if self.serial.wire.as_ref().is_some_and(|w| w.observes(i)) {
+                    s.observe_frame();
+                }
+                if o == spi::reg::I2SCFGR && s.i2s_selected() {
+                    s.i2s_kernel(self.rcc.i2s_ratio(), now);
+                }
                 s.unsupported()
             }
             I2c(id) => {

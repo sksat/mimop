@@ -104,6 +104,8 @@ enum Target {
     Exti,
     Tim(TimId),
     Gpio(usize),
+    Sai(usize),
+    Spdif,
     Spi(SpiId),
     I2c(I2cId),
     Usart(UsartId),
@@ -125,8 +127,8 @@ impl Target {
             Spi(_) if matches!(off, 0x20 | 0x30) => Native,
             Iwdg | Wwdg | Tim(_) => ApbHalf,
             I2c(_) | Usart(_) if matches!(off, 36 | 40) => Native,
-            I2c(_) | Usart(_) | Spi(_) | Rtc | Opamp | Comp | Vref | Dfsdm | Dac | Hrtim
-            | Syscfg | Lptim(_) | Fdcan(_) | FdcanRam => Apb,
+            Sai(_) | Spdif | I2c(_) | Usart(_) | Spi(_) | Rtc | Opamp | Comp | Vref | Dfsdm
+            | Dac | Hrtim | Syscfg | Lptim(_) | Fdcan(_) | FdcanRam => Apb,
             _ => Native,
         }
     }
@@ -264,8 +266,21 @@ impl GpioMut<'_> {
     // first timer, NSS or USART route even without devices or an enabled MAC.
     pub fn set_external(&mut self, pin: usize, level: Option<bool>) {
         let changed = pin < 16 && self.bus.gpio[self.index].external_inputs()[pin] != level;
+        if changed
+            && level.is_some()
+            && self.bus.routes.spi_ports & (1 << self.index) != 0
+            && self.bus.gpio[self.index].external_inputs()[pin].is_none()
+        {
+            self.bus.observe_new_spi_input(self.index, pin);
+        }
         self.bus.gpio[self.index].set_external(pin, level);
         if changed {
+            // Preserve distinct external NSS and clock edges within a CPU tick.
+            if self.bus.routes.spi_ports & (1 << self.index) != 0 {
+                self.bus.dirty_ports |= 1 << self.index;
+                self.bus.sample_ports();
+            }
+            self.bus.audio_pad(self.index, pin);
             self.bus.slave_input(self.index, pin);
         }
         if changed && let Some(id) = self.bus.routed_rx(PortId::ALL[self.index], pin) {
@@ -821,7 +836,9 @@ impl Stm32h743Bus {
     }
 
     pub fn irq_line(&self, irq: usize) -> bool {
-        self.adc_irq(irq)
+        self.sai_irq(irq)
+            || (irq == 97 && self.spdif_irq())
+            || self.adc_irq(irq)
             || ((103..=109).contains(&irq) && self.hrtim.as_ref().is_some_and(|h| h.irq(irq - 103)))
             || (irq == 48 && self.fmc_irq())
             || (irq == 145 && self.ramecc_irq)
@@ -1311,6 +1328,8 @@ impl Stm32h743Bus {
             )
             .unwrap(),
             Target::Gpio(i) if self.rcc.gpio_enabled(i) => self.gpio[i].read_lanes(offset, lanes),
+            Target::Sai(i) => self.access_sai(i, offset, lanes, None),
+            Target::Spdif => self.access_spdif(offset, lanes, None),
             Target::Spi(id) if self.rcc.link_enabled(id.gate()) => {
                 self.access_spi(id, offset, lanes, None)
             }
@@ -1421,6 +1440,16 @@ impl Stm32h743Bus {
             return Ok(());
         };
         let result = match target {
+            Target::Sai(i) => {
+                self.access_sai(i, offset, lanes, Some(shifted));
+                self.service_dma();
+                Ok(())
+            }
+            Target::Spdif => {
+                self.access_spdif(offset, lanes, Some(shifted));
+                self.service_dma();
+                Ok(())
+            }
             Target::Spi(id) if self.rcc.link_enabled(id.gate()) => {
                 self.access_spi(id, offset, lanes, Some(shifted));
                 if offset != crate::spi::reg::TXDR {
@@ -1565,12 +1594,17 @@ impl Stm32h743Bus {
                 self.write_rtc(offset, shifted)
             }
             Target::Rcc => {
+                use crate::rcc::registers::{D2CCIP1R, D3CCIPR};
+                let old = matches!(offset, D2CCIP1R | D3CCIPR).then(|| self.rcc.audio_selectors());
                 self.sync_rtc(self.now);
                 self.rcc
                     .write(offset, shifted, lanes, self.pwr.backup_writable())
                     .and_then(|_| {
                         if offset == crate::rcc::registers::CSR {
                             self.check_dac_clock()?;
+                        }
+                        if let Some(old) = old {
+                            self.switch_audio_clocks(old);
                         }
                         if offset == crate::rcc::registers::AHB4RSTR
                             && shifted & lanes & (1 << 19) != 0

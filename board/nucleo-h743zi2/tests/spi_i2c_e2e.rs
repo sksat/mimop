@@ -295,3 +295,197 @@ fn reload_drops_wired_components() {
 }
 
 use mimop::board::BoardSignals as _;
+
+// RM0433 §50.9, DS12110 alternate functions for SPI1/I2S1.
+#[test]
+fn audio_endpoint_validates_direction_and_survives_restore() {
+    let mut b = Board::new();
+    for invalid in [
+        "audio,ck=PA5,ws=PA4,sdout=PA6",
+        "audio,ck=PA5,ws=PA4,sdin=PA7",
+        "audio,ck=PA5,ws=PA4,sdout=PA7,mck=PC7",
+        "audio,ck=PA5,ws=PA3,sdout=PA7",
+    ] {
+        assert!(b.attach_bus_component(&invalid.parse().unwrap()).is_err());
+    }
+    let name = "audio,ck=PA5,ws=PA4,sdout=PA7,sdin=PA6,mck=PC4,i2s=1";
+    let spec = name.parse().unwrap();
+    assert_eq!(b.attach_bus_component(&spec).unwrap(), 0);
+    assert!(b.attach_bus_component(&spec).is_err());
+    let mut restored = Board::new();
+    restored.restore_state(&b.save_state().unwrap()).unwrap();
+    let info = restored.bus_components();
+    assert_eq!(info[0].instance, "I2S1");
+    assert_eq!(info[0].spec.to_string(), name);
+    assert!(!info[0].routed);
+}
+
+fn idle() -> Board {
+    let mut board = Board::new();
+    let b = board.soc_mut().bus_mut();
+    b.load_flash(0, &0x20005000u32.to_le_bytes());
+    b.load_flash(4, &0x08000101u32.to_le_bytes());
+    b.load_flash(0x100, &0xe7feu16.to_le_bytes());
+    board.soc_mut().reset().unwrap();
+    board
+}
+
+// RM0433 §50.9. Philips sends WS one bit before the MSB. Settle WS and SD
+// before CK on the receiving board, including on the first edge after restore.
+#[test]
+fn digital_audio_between_boards() {
+    use mimop::bus::BusAccessor;
+    use mimop_stm32h743::spi::bit::*;
+    let (mut tx, mut rx, mut wrong) = (idle(), idle(), idle());
+    for (board, mode) in [(&mut tx, 5), (&mut rx, 3), (&mut wrong, 1)] {
+        let b = board.soc_mut().bus_mut();
+        for (addr, value) in [
+            (0x58024450, 4 << 12),
+            (0x580244f0, 1 << 12),
+            (0x580244e0, 1),
+            (0x58020020, 0x55550000),
+            (0x58020000, 0xaa00),
+            (0x40013050, mode | (2 << 16)),
+            (0x40013000, CR1_SPE),
+        ] {
+            b.write32(&(), addr, value).unwrap();
+        }
+        if mode == 5 {
+            b.write32(&(), 0x40013020, 0x7fff8000).unwrap();
+        }
+        b.write32(&(), 0x40013000, CR1_SPE | CR1_CSTART).unwrap();
+    }
+    assert!(
+        tx.run_linked_spi_until(Spi1, &mut wrong, Spi1, Tick(2))
+            .is_err()
+    );
+    assert_eq!(tx.current_tick(), Tick(0));
+    for (board, moder) in [(&mut tx, 0x8a00), (&mut rx, 0x2a00)] {
+        board
+            .soc_mut()
+            .bus_mut()
+            .write32(&(), 0x58020000, moder)
+            .unwrap();
+    }
+    tx.run_linked_spi_until(Spi1, &mut rx, Spi1, Tick(38))
+        .unwrap();
+    assert_eq!(tx.gpio_output_state().output_enable & 0xb0, 0xb0);
+    let (mut a, mut b) = (idle(), idle());
+    a.restore_state(&tx.save_state().unwrap()).unwrap();
+    b.restore_state(&rx.save_state().unwrap()).unwrap();
+    for (src, dst) in [(&mut tx, &mut rx), (&mut a, &mut b)] {
+        src.run_linked_spi_until(Spi1, dst, Spi1, Tick(148))
+            .unwrap();
+        let bus = dst.soc_mut().bus_mut();
+        assert_eq!(bus.read32(&(), 0x40013030).unwrap(), 0x7fff8000);
+    }
+}
+
+// RM0433 §50.5. Motorola full duplex. Deliver the final clock before releasing NSS.
+#[test]
+fn digital_spi_between_boards() {
+    use mimop::bus::BusAccessor;
+    use mimop_stm32h743::spi::bit::*;
+    for mode in [0, CFG2_CPOL, CFG2_CPHA, CFG2_CPOL | CFG2_CPHA] {
+        let (mut m, mut s) = (idle(), idle());
+        s.drive_gpio(4, Some(true)).unwrap();
+        for (board, master) in [(&mut s, false), (&mut m, true)] {
+            let b = board.soc_mut().bus_mut();
+            for (addr, value) in [
+                (0x58024450, 4 << 12),
+                (0x580244f0, 1 << 12),
+                (0x580244e0, 1),
+                (0x58020020, 0x55550000),
+                (0x58020000, 0xaa00),
+                (0x40013008, 7),
+                (
+                    0x4001300c,
+                    mode | if master { CFG2_MASTER | CFG2_SSOE } else { 0 },
+                ),
+                (0x40013004, 1),
+            ] {
+                b.write32(&(), addr, value).unwrap();
+            }
+            b.write32(&(), 0x40013000, CR1_SPE).unwrap();
+            b.write8(&(), 0x40013020, if master { 0xa5 } else { 0x93 })
+                .unwrap();
+            if master {
+                b.write32(&(), 0x40013000, CR1_SPE | CR1_CSTART).unwrap();
+            }
+        }
+        assert!(m.run_linked_spi_until(Spi1, &mut s, Spi2, Tick(7)).is_err());
+        assert_eq!(m.current_tick(), Tick(0));
+        m.run_linked_spi_until(Spi1, &mut s, Spi1, Tick(7)).unwrap();
+        assert_eq!(m.gpio_output_state().output_enable & 0x70, 0x30);
+        assert_ne!(s.gpio_output_state().output_enable & 64, 0);
+        let (mut a, mut b) = (idle(), idle());
+        a.restore_state(&m.save_state().unwrap()).unwrap();
+        b.restore_state(&s.save_state().unwrap()).unwrap();
+        m.run_linked_spi_until(Spi1, &mut s, Spi1, Tick(16))
+            .unwrap();
+        for t in 8..=16 {
+            a.run_linked_spi_until(Spi1, &mut b, Spi1, Tick(t)).unwrap();
+        }
+        assert_eq!(s.gpio_output_state().output_enable & 64, 0);
+        assert!(m.save_state().unwrap() == a.save_state().unwrap());
+        assert!(s.save_state().unwrap() == b.save_state().unwrap());
+        assert_eq!(
+            s.soc_mut().bus_mut().read8(&(), 0x40013030).unwrap(),
+            0xa5,
+            "mode {mode}"
+        );
+        assert_eq!(
+            m.soc_mut().bus_mut().read8(&(), 0x40013030).unwrap(),
+            0x93,
+            "mode {mode}"
+        );
+    }
+}
+
+// RM0433 §51. SCK, FS and SD must name the same SAI block.
+#[test]
+fn sai_endpoint() {
+    use mimop::board::BoardSignals as _;
+    let mut board = Board::new();
+    let name = "audio,ck=PD0,ws=PD4,sdout=PD1,mck=PD15,sai=3A";
+    let spec = name.parse().unwrap();
+    let wrong = name.replace("3A", "2B");
+    assert!(board.attach_bus_component(&wrong.parse().unwrap()).is_err());
+    board.attach_bus_component(&spec).unwrap();
+    assert!(board.attach_bus_component(&spec).is_err());
+    let mut restored = Board::new();
+    restored
+        .restore_state(&board.save_state().unwrap())
+        .unwrap();
+    assert_eq!(restored.bus_components()[0].instance, "SAI3A");
+    assert_eq!(restored.bus_components()[0].spec.to_string(), name);
+    use mimop::bus::BusAccessor;
+    let b = restored.soc_mut().bus_mut();
+    for (addr, v) in [
+        (0x580244f0, 1 << 24),
+        (0x58024450, 4 << 6),
+        (0x580244e0, 8),
+        (0x58020c00, 0x8000020a),
+        (0x58020c20, 0x60066),
+        (0x58020c24, 6 << 28),
+        (0x4001600c, 15 | (1 << 17)),
+        (0x40016010, 65536),
+        (0x40016020, 0x3210),
+        (0x40016004, 0x210080),
+    ] {
+        b.write32(&(), addr, v).unwrap();
+    }
+    // RM0433 §51.6.2. Changing the data AF does not restart the divider.
+    b.sync(mimop::time::Tick(17));
+    let due = b.next_event();
+    assert!(b.gpio(PortId::D).af_output(1).is_some());
+    b.write32(&(), 0x58020c20, 0x60006).unwrap();
+    assert_eq!(b.gpio(PortId::D).af_output(1), None);
+    assert_eq!(b.next_event(), due);
+    b.write32(&(), 0x58020c20, 0x60066).unwrap();
+    assert!(b.gpio(PortId::D).af_output(1).is_some());
+    assert_eq!(b.next_event(), due);
+    b.sync(mimop::time::Tick(512));
+    assert_eq!(b.sai_port(2, 0).unwrap().take().unwrap().value, 0x3210);
+    assert!(restored.bus_components()[0].ever_routed);
+}

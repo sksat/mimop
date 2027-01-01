@@ -55,6 +55,7 @@ All crates in the workspace share one version and are released together.
   with GDB, and nRF52840 with GDB, LLDB and probe-rs. RISC-V probe access is experimental.
 - nRF52840 boards now define LEDs, flash and header pads in TOML. Other changes include SPIS and TWIS for wired and host transactions, EasyDMA array lists,
   TWIM clock stretching, SPIM3 hardware CSN and DCX, and UART frame timing.
+  I2S exposes timestamped samples through the Rust audio port and PSEL-routed board components.
   Checked against the Product Specification: clock startup, RTC0 channels, PPI
   routing, GPIO sensing and flash erase now take the documented time. Added System
   OFF with RAM retention and wake sources, EGU, QDEC, COMP, LPCOMP, AES-128 ECB,
@@ -196,9 +197,26 @@ All crates in the workspace share one version and are released together.
   F446 exposes FMC bank, timing and SDRAM configuration registers on LQFP64.
   L476 exposes NOR/SRAM and NAND configuration registers on LQFP64.
   G071 honors the IWDG Stop and Standby option bits.
+  F103, F411, F446, G071 and L476 drive observed SPI master pins and sample external slave clocks and NSS.
+  Wired Motorola transfers on those parts preserve the bit position on restore.
+  Slave selection without a clock leaves the transmit buffer intact.
+  SPI probes and GPIO inputs can join a transfer mid-word. Board GPIO snapshots expose peripheral output enables.
   F103 models narrow APB writes to GPIO and AFIO.
   F411 and F446 distinguish APB writes from byte and halfword writes to GPIO.
+  F411, F446, G071 and L476 delay TI slave MISO release according to BR.
+  F411 and F446 add I2S master and slave transfers, PLLI2S, I2S_CKIN, DMA and interrupts.
+  F411 routes duplex audio through I2S2ext and I2S3ext. F446 links two I2S components through CK and WS.
+  F446 and L476 accept SAI block and pin declarations and preserve queued samples across reset.
+  F446 recovers SPDIFRX signals from GPIO with parity checks, channel status, DMA and interrupts.
+  F446 and H7 SPDIFRX stop on misplaced preambles and invalid pulse intervals.
+  Both F446 SAI instances support timed slots, DMA2 and interrupts. SAI1 can use I2S_CKIN.
+  F411, F446 and G071 accept I2S audio components through alternate-function pins.
+  G071 and L476 use a single receive buffer for receive-only SPI with CRC.
   G071 preserves the transfer width for SPI data packing and CRC input.
+  G071 adds SPI1 I2S slave transfers and master clocks from SYSCLK, PLLP, HSI16 or I2S_CKIN.
+  G071 and L476 report a split SPI CRC16 mismatch after the second byte and release NSS after the last word in pulse mode.
+  L476 adds both SAI instances, with PLL P clocks, external clock inputs and DMA channel selection.
+  L476 prevents switching away from a disconnected SAI external clock.
   L476 applies the peripheral access rules to CPU, DMA and debugger transfers.
   Saved states have a new format.
 - STM32H743 and H753: the software lock of the DWT (`DWT_LAR`, `DWT_LSR`).
@@ -208,6 +226,33 @@ All crates in the workspace share one version and are released together.
   lists and writes acknowledgement masks. BDMA supports double buffering in D3.
   DMA2D fills, copies, converts and blends pixels with watermark interrupts.
   DMA and MDMA read mapped QUADSPI NOR through the configured SDR protocol.
+  MB1364 boards can exchange SPI and I2S through their configured pads on a shared tick grid.
+  SPI probes preserve attached frame devices and the phase of an active transfer.
+  SPI and I2S fit five 24-bit samples in a 16-byte FIFO. SPI DMA accepts short final packets.
+  SPI masters can extend transfers through TSER and signal each reload with TSERF.
+  SPI slaves follow external SCK with the kernel clock stopped. Half-duplex pairs share one data wire.
+  Changing half-duplex direction while SPI stays enabled raises a diagnostic.
+  Automatic SPI suspension preserves CSTART and resumes on SUSPC. Software suspension requires an SPE cycle.
+  TI transfers restart with a sync pulse after starvation. Clearing UDR at idle sends one more underrun pattern.
+  SPI diagnoses CPU, DMA and BDMA accesses narrower than the configured frame.
+  Active NSS inputs trigger a mode fault in multimaster SPI. An overrun blocks
+  further reception until firmware clears OVR. SPI slaves can shift Motorola
+  frames on external clock edges with hardware or software slave selection.
+  Wired SPI masters drive SCK and MOSI, sample MISO on clock edges and pulse NSS according to SSOM and MIDI.
+  NSS pulses retain their timing while SPI waits for a FIFO refill.
+  SPI, I2S and SAI preserve divider progress when switching away from PC9.
+  TI transfers use fixed bit order and a synchronization pulse before each word.
+  TI slaves time MISO release from the last falling edge. SPI1–3 accept PC9 as the SPI or I2S kernel clock.
+  SPI1–3 support I2S clock and data pins, full duplex, FIFO transfers and
+  timestamped samples through the Rust audio port. I2S honors bit order and resynchronizes variable-length slave slots on WS.
+  SPDIFRX recovers biphase data from GPIO with channel status, DMAMUX and IRQ 97.
+  SAI1–4 generate timed audio frames with synchronized blocks and DMA requests.
+  MB1364 SAI audio components follow the pin mux and retain the clock phase when SD moves.
+  SAI1 and SAI4 sample up to three PDM microphone pairs through GPIO or the Rust input API.
+  F446, L476 and H7 SAI support GPIO clocks, companding, mute and slot release.
+  SAI flags misplaced slave frame sync and drives AC’97 sync with an external bit clock.
+  F446 and H7 SPDIFRX accept live metadata masks and DMA enables, signal block start
+  at the B preamble and preserve stereo alignment after packed-data overrun.
   DMA, BDMA and MDMA share the CPU's peripheral access rules.
   Flash adds bank swap, boot addresses, protected regions and burst CRC.
 

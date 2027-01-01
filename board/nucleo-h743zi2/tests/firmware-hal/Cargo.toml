@@ -147,3 +147,7 @@ path = "../../../../third_party/stm32h7xx-hal/examples/temperature.rs"
 [[bin]]
 name = "dac"
 path = "../../../../third_party/stm32h7xx-hal/examples/dac.rs"
+
+[[bin]]
+name = "i2s"
+path = "i2s.rs"

@@ -152,6 +152,14 @@ impl F4Chip for Stm32f446 {
         }
     }
     fn bus_af(port: PortId, pin: usize, signal: af::BusSignal, id: u8) -> Option<u32> {
+        if let Some(af) = mimop_stm32_common::pin_functions::i2s_af(
+            Self::PIN_SIGNALS,
+            crate::gpio::pad_key((port, pin)),
+            signal,
+            id,
+        ) {
+            return Some(af);
+        }
         // DS10693 Table 10, LQFP64.
         use PortId::*;
         use af::BusSignal::*;

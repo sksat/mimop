@@ -47,6 +47,67 @@ impl<B: NucleoProfile> PinWiring for Nucleo64F4<B> {
         pad_key(pad)
     }
 
+    fn wired_audio(&self, id: u8) -> Option<&mimop::components::audio::AudioPort> {
+        self.soc()
+            .bus()
+            .attached_audio(SpiId::ALL[usize::from(id - 1)])
+    }
+    fn audio_pair(&self) -> Option<(u8, u8)> {
+        self.soc()
+            .bus()
+            .audio_pair()
+            .map(|(m, s)| (m.index() as u8 + 1, s.index() as u8 + 1))
+    }
+    fn attach_audio_peer(
+        &mut self,
+        source: u8,
+        id: u8,
+        route: Vec<(BusSignal, u16)>,
+    ) -> Result<(), String> {
+        if B::Chip::SPI.len() != 4 || self.audio_pair().is_some() {
+            return Err("no available paired I2S link".into());
+        }
+        let (main, secondary) = (
+            SpiId::ALL[usize::from(source - 1)],
+            SpiId::ALL[usize::from(id - 1)],
+        );
+        self.attach_audio_routed(id, route)?;
+        self.soc_mut()
+            .bus_mut()
+            .wire_i2s(main, secondary)
+            .map_err(|_| "invalid I2S pair".into())
+    }
+    fn attach_audio_routed(&mut self, id: u8, route: Vec<(BusSignal, u16)>) -> Result<(), String> {
+        self.soc_mut()
+            .bus_mut()
+            .attach_audio(SpiId::ALL[usize::from(id - 1)], route)
+    }
+
+    fn sai_pad(&self, pad: Pad, signal: BusSignal, id: u8) -> Option<(u32, bool)> {
+        mimop_stm32_common::ip::sai::component_pad(
+            B::Chip::PIN_SIGNALS,
+            self.soc().bus().gpio(pad.0),
+            Self::pad_key(pad),
+            signal,
+            id,
+        )
+    }
+    fn wired_sai(&self, id: u8) -> Option<&mimop::components::audio::AudioPort> {
+        self.soc().bus().attached_sai(id)
+    }
+    fn attach_sai(&mut self, id: u8, route: Vec<(BusSignal, u16)>) -> Result<(), String> {
+        if self.wired_sai(id).is_some() {
+            return Err("SAI block is occupied".into());
+        }
+        let n = usize::from(id - 1);
+        self.soc_mut()
+            .bus_mut()
+            .sai_port(n / 2, n % 2)
+            .ok_or("missing SAI block")?
+            .set_route(route);
+        Ok(())
+    }
+
     fn wired_spi_port(&self, id: u8) -> &SpiPort {
         self.spi_port(SpiId::ALL[usize::from(id - 1)])
     }

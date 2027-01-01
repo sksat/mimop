@@ -14,7 +14,7 @@ RAILS = {"GND": "Gnd", "RUN": "Run", "3V3": "Power3v3", "VSYS": "PowerVsys",
 
 
 # Raise the number when the saved state of a board with the chip changes.
-STM32F4_STATE = {"f411": 21, "f446": 24}
+STM32F4_STATE = {"f411": 22, "f446": 25}
 
 def load_chips():
     chips = {}

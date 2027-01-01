@@ -52,7 +52,7 @@ pub trait Wiring: Sized {
     const SIGNALS: &'static [(&'static str, u8)] = &[];
     const ID: &'static str;
     const LED_PIN: u8;
-    const SCHEMA_VERSION: u32 = 23;
+    const SCHEMA_VERSION: u32 = 24;
     fn connect(_board: &mut Board<Self>) {}
 }
 
@@ -540,7 +540,11 @@ impl<W: Wiring> Board<W> {
                 let mode = moder >> (pin * 2) & 3;
                 let high = match mode {
                     1 => Some(odr & (1 << pin) != 0),
-                    2 => self.system.bus().serial_output(port, pin),
+                    2 => self
+                        .system
+                        .bus()
+                        .serial_output(port, pin)
+                        .or_else(|| gpio.af_output(pin)),
                     _ => None,
                 };
                 if let Some(high) = high {

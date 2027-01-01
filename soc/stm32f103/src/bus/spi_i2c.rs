@@ -367,6 +367,11 @@ impl Stm32f103Bus {
             .map(RouteError::explain)
     }
     pub(super) fn refresh_links(&mut self) {
+        for i in 0..2 {
+            if self.devices.spi[i].master_enabled() {
+                self.bind_master(i);
+            }
+        }
         if !self.devices.has_routes {
             return;
         }
@@ -415,6 +420,110 @@ impl Stm32f103Bus {
         }
     }
 
+    fn bind_master(&mut self, i: usize) {
+        use crate::gpio::PinMode;
+        let keys = if i == 1 {
+            [28, 29, 31, 30]
+        } else if self.afio.read(crate::afio::reg::MAPR) & 1 != 0 {
+            [15, 19, 21, 20]
+        } else {
+            [4, 5, 7, 6]
+        };
+        let pins = keys.map(|k: usize| {
+            let p = k / 16;
+            let n = k % 16;
+            let mapped = match self.gpio[p].pin_mode(n) {
+                PinMode::OutputAf { .. } => true,
+                PinMode::InputFloating | PinMode::InputPull { .. } => k != keys[1],
+                _ => false,
+            };
+            (mapped && self.afio.debug_drive(PortId::ALL[p], n).is_none()).then_some(k as u8)
+        });
+        self.devices.spi[i].bind_master(
+            pins,
+            self.devices.wire.as_ref().is_some_and(|w| w.observes(i)),
+            |k| self.gpio[usize::from(k / 16)].external_inputs()[usize::from(k % 16)],
+        );
+    }
+    fn publish_master(&mut self, i: usize) {
+        self.devices.spi[i].publish_master(|k, v| {
+            self.gpio[usize::from(k / 16)].set_af_output(usize::from(k % 16), v)
+        });
+    }
+    pub(super) fn spi_external(&mut self, key: usize) {
+        use crate::gpio::PinMode;
+        let remap = self.afio.read(crate::afio::reg::MAPR) & 1 != 0;
+        for (id, [nss, ck, di, dout]) in [
+            (
+                SpiId::One,
+                if remap {
+                    [15, 19, 21, 20]
+                } else {
+                    [4, 5, 7, 6]
+                },
+            ),
+            (SpiId::Two, [28, 29, 31, 30]),
+        ] {
+            if (key == di || key == dout || key == ck)
+                && self.devices.spi[id.index()].begin_pad_observation(self.now)
+            {
+                self.bind_master(id.index());
+                self.publish_master(id.index());
+                self.devices.update(Instance::Spi(id));
+                self.events_dirty.set(true);
+            }
+            if key == di || key == dout {
+                self.devices.spi[id.index()].master_input(
+                    key as u8,
+                    self.gpio[key / 16].pad_levels() & (1 << (key % 16)) != 0,
+                );
+            }
+            if key != nss && key != ck {
+                continue;
+            }
+            let level = |p: usize| {
+                let port = &self.gpio[p / 16];
+                let pin = p % 16;
+                (matches!(
+                    port.pin_mode(pin),
+                    PinMode::InputFloating | PinMode::InputPull { .. }
+                ) && self.afio.debug_drive(PortId::ALL[p / 16], pin).is_none())
+                .then(|| port.pad_levels() & (1 << pin) != 0)
+            };
+            let Some(clock) = level(ck) else { continue };
+            let output = self.devices.spi[id.index()].slave_pads(
+                level(nss).unwrap_or(true),
+                clock,
+                level(di).unwrap_or(false),
+            );
+            if matches!(
+                self.gpio[dout / 16].pin_mode(dout % 16),
+                PinMode::OutputAf { .. }
+            ) {
+                self.gpio[dout / 16].set_af_output(dout % 16, output);
+            }
+            self.devices.update(Instance::Spi(id));
+            self.service_dma(false);
+        }
+    }
+    /// Observe the active master transfer without driving MISO.
+    pub fn observe_spi_transfer(&mut self, id: SpiId) -> Option<Tick> {
+        let i = id.index();
+        let now = self.now;
+        if !self.devices.spi[i].master_enabled()
+            || self.devices.wire.as_ref().is_some_and(|w| w.observes(i))
+        {
+            return self.devices.spi[i].next_event();
+        }
+        self.devices.spi[i].observe_frame();
+        self.bind_master(i);
+        self.devices.spi[i].sync(now, &mut self.devices.spi_ports[i]);
+        self.publish_master(i);
+        let due = self.devices.spi[i].next_event();
+        self.devices.update(Instance::Spi(id));
+        self.events_dirty.set(true);
+        due
+    }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         &self.devices.spi_ports[id.index()]
     }
@@ -457,6 +566,7 @@ impl Stm32f103Bus {
                 } else {
                     self.devices.spi[n].sync(self.now, &mut self.devices.spi_ports[n]);
                 }
+                self.publish_master(n);
             }
             Instance::I2c(id) => {
                 let n = id.index();
@@ -543,7 +653,19 @@ impl Stm32f103Bus {
             Instance::Spi(id) => {
                 let s = &mut self.devices.spi[id.index()];
                 s.write(o & !3, v, lanes, self.now);
-                s.unsupported()
+                if self
+                    .devices
+                    .wire
+                    .as_ref()
+                    .is_some_and(|w| w.observes(id.index()))
+                {
+                    s.observe_frame();
+                }
+                if matches!(o & !3, 0 | 4) {
+                    self.bind_master(id.index());
+                }
+                self.publish_master(id.index());
+                self.devices.spi[id.index()].unsupported()
             }
             Instance::I2c(id) => {
                 let i = &mut self.devices.i2c[id.index()];
