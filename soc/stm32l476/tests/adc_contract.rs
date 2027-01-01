@@ -682,3 +682,32 @@ fn dfsdm_break() {
     assert_eq!(b.read32(&(), t + 0x44).unwrap() & 0x8000, 0);
     assert_ne!(b.read32(&(), t + 0x10).unwrap() & 128, 0);
 }
+
+// RM0351 §18.4, alternate trigger mode.
+#[test]
+fn alternate_injected_triggers() {
+    let mut b = powered(A);
+    b.set_analog_input(1, Some(660));
+    b.set_analog_input(2, Some(1320));
+    write(&mut b, A + 0x108, 0);
+    write(&mut b, A + 0x108, REG);
+    b.sync(Tick(160));
+    write(&mut b, CCR, 1 << 16 | 9);
+    for (unit, ch) in [(A, 1), (A + 256, 2)] {
+        write(&mut b, unit + 48, ch << 6);
+        write(&mut b, unit + 8, REG | 1);
+    }
+    b.sync(Tick(164));
+    write(&mut b, RCC_BASE + 0x60, 1 << 13);
+    write(&mut b, A + 0x4c, 9 << 2 | 1 << 6 | 1 << 8);
+    write(&mut b, A + 0x14c, 2 << 8);
+    write(&mut b, A + 8, REG | 9);
+    for (t, target) in [(179, A), (194, A + 256), (209, A)] {
+        write(&mut b, TIM8_BASE + 20, 1);
+        b.sync(Tick(t));
+        for unit in [A, A + 256] {
+            assert_eq!(b.read32(&(), unit).unwrap() & 64 != 0, unit == target);
+            write(&mut b, unit, 96);
+        }
+    }
+}

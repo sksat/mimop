@@ -103,14 +103,23 @@ impl Adc {
     }
     fn edges(&mut self, now: Tick, edges: impl Fn(usize, Source) -> u32) {
         self.sync(now);
+        let alternate = matches!(self.common[0].ccr & DUAL, 2 | 9);
+        let target = usize::from(self.common[0].alternate_slave);
         for (i, u) in self.units.iter_mut().enumerate() {
             if self.common[i / 2].rate().is_err() {
                 continue;
             }
             for j in [1, 0] {
+                let paired = alternate && j == 1 && i < 2;
+                if paired && i != target {
+                    continue;
+                }
                 if let Some(s) = u.armed(j)
                     && edges(j, s) & u.polarity(j) != 0
                 {
+                    if paired {
+                        self.common[0].alternate_slave = i == 0;
+                    }
                     u.launch(j)
                 }
             }

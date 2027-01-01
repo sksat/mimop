@@ -202,7 +202,7 @@ impl Adc {
                 v | (self.units[i].r[ISR] & INTERRUPTS) << (16 * j)
             })),
             CCR => Ok(c.ccr),
-            CDR if b as usize == 0 && matches!(c.ccr & DUAL, 1 | 3 | 6 | 7) => {
+            CDR if b as usize == 0 && matches!(c.ccr & DUAL, 1..=3 | 6 | 7) => {
                 let lo = self.units[0].data_read(DR);
                 let hi = self.units[1].data_read(DR);
                 Ok((lo & 65535) | (hi << 16))
@@ -283,8 +283,8 @@ impl Adc {
                 let mut limit = next.command(i, c, self.hz, v & lanes, lanes)?;
                 let mode = c.ccr & DUAL;
                 let paired = match mode {
-                    1 | 3 => STARTS | ADSTP | JADSTP,
-                    5 => JADSTART | JADSTP,
+                    1..=3 => STARTS | ADSTP | JADSTP,
+                    5 | 9 => JADSTART | JADSTP,
                     6 | 7 => ADSTART | ADSTP,
                     _ => 0,
                 };
@@ -295,7 +295,12 @@ impl Adc {
                         return Err("unsupported ADC dual mode");
                     }
                     let shared = CONT | AUTDLY | DISCEN | DISCNUM | JDISCEN | JQM | JAUTO;
-                    let fields = shared | if mode == 5 { 0 } else { EXTSEL | EXTEN };
+                    let fields = shared
+                        | if matches!(mode, 5 | 9) {
+                            0
+                        } else {
+                            EXTSEL | EXTEN
+                        };
                     slave.r[CFGR] = (slave.r[CFGR] & !fields) | (next.r[CFGR] & fields);
                     if !matches!(mode, 6 | 7) {
                         let fields = JEXTSEL | JEXTEN;
@@ -308,8 +313,14 @@ impl Adc {
                             0
                         };
                     }
+                    if cmd & JADSTART != 0 && matches!(mode, 2 | 9) && next.r[JSQR] & JEXTEN == 0 {
+                        return Err("ADC alternate mode requires injected hardware trigger");
+                    }
                     let other = slave.command(1, c, self.hz, cmd, paired)?;
                     limit = limit.or(other);
+                    if cmd & JADSTART != 0 {
+                        c.alternate_slave = false;
+                    }
                     self.units[1] = slave;
                 }
                 self.units[i] = next;

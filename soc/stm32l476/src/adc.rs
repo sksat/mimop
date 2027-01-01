@@ -169,6 +169,7 @@ pub(crate) struct Adc {
     suspended: Option<Tick>,
     units: [Unit; 3],
     ccr: u32,
+    alternate_slave: bool,
     pub internal: mimop_stm32_common::ip::adc::Internal,
     pub opamp: [u32; 2],
     dac: [Option<u32>; 4],
@@ -282,8 +283,8 @@ impl Adc {
             CR => {
                 let mode = self.ccr & 31;
                 let paired = match mode {
-                    1 | 3 => ADSTART | ADSTP | JADSTART | JADSTP,
-                    5 => JADSTART | JADSTP,
+                    1..=3 => ADSTART | ADSTP | JADSTART | JADSTP,
+                    5 | 9 => JADSTART | JADSTP,
                     6 | 7 => ADSTART | ADSTP,
                     _ => 0,
                 };
@@ -301,7 +302,7 @@ impl Adc {
                         | JDISCEN
                         | JQM
                         | JAUTO
-                        | if mode == 5 { 0 } else { 0xfc0 };
+                        | if matches!(mode, 5 | 9) { 0 } else { 0xfc0 };
                     slave.regs[CFGR] = (slave.regs[CFGR] & !fields) | (master.regs[CFGR] & fields);
                     if !matches!(mode, 6 | 7) {
                         slave.regs[JSQR] = (slave.regs[JSQR] & !0xfc) | (master.regs[JSQR] & 0xfc);
@@ -318,8 +319,17 @@ impl Adc {
                             0
                         };
                     }
+                    if cmd & JADSTART != 0
+                        && matches!(mode, 2 | 9)
+                        && master.regs[JSQR] & (3 << 6) == 0
+                    {
+                        return Err("ADC alternate mode requires injected hardware trigger");
+                    }
                     slave.control(slave.regs[CR] | cmd, now, r, self.ccr, 1)?;
                     self.units[0] = master;
+                    if cmd & JADSTART != 0 {
+                        self.alternate_slave = false;
+                    }
                     self.units[1] = slave;
                 } else {
                     u.control(value, now, r, self.ccr, i)?;
@@ -373,7 +383,9 @@ impl Adc {
         if self.suspended.is_some() {
             return;
         }
-        for u in &mut self.units {
+        let alternate = matches!(self.ccr & 31, 2 | 9);
+        let target = usize::from(self.alternate_slave);
+        for (i, u) in self.units.iter_mut().enumerate() {
             let wait = u.regs[CFGR] & AUTDLY != 0;
             if (u.phase == Phase::Idle || u.j.active)
                 && u.external()
@@ -388,11 +400,16 @@ impl Adc {
                     u.first_sample(now);
                 }
             }
-            if !u.j.active
+            let paired = alternate && i < 2;
+            if (!paired || i == target)
+                && !u.j.active
                 && !(wait && u.regs[ISR] & JEOS != 0)
                 && let Some(s) = u.injected_source()
                 && edges(s, true) & (u.regs[JSQR] >> 6 & 3) != 0
             {
+                if paired {
+                    self.alternate_slave = i == 0;
+                }
                 u.inject(now, u.phase != Phase::Idle);
             }
         }
@@ -442,7 +459,7 @@ impl Unit {
     }
     fn validate_sequence(&self, i: usize, ccr: u32) -> Result<(), &'static str> {
         let cfg = self.regs[CFGR];
-        if i != 2 && !matches!(ccr & 31, 0 | 1 | 3 | 5..=7) {
+        if i != 2 && !matches!(ccr & 31, 0..=3 | 5..=7 | 9) {
             return Err("unsupported ADC dual mode");
         }
         if cfg & JAUTO != 0 {

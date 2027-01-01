@@ -86,7 +86,7 @@ impl Unit {
     }
     pub(super) fn arm(&mut self, i: usize, c: &Common, cmd: u32) -> Write {
         let cfg = self.r[CFGR];
-        if i < 2 && !matches!(c.ccr & DUAL, 0 | 1 | 3 | 5..=7) {
+        if i < 2 && !matches!(c.ccr & DUAL, 0..=3 | 5..=7 | 9) {
             return Err("unsupported ADC dual mode");
         }
 

@@ -74,6 +74,7 @@ type Write = Result<Option<Limit>, &'static str>;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Common {
     ccr: u32,
+    alternate_slave: bool,
     clocks: Clocks,
 }
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
