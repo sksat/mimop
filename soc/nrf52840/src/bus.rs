@@ -90,6 +90,8 @@ pub struct Bus {
     pub ram: Vec<u8>,
     pub analog: [Option<u32>; 8],
     uicr: Vec<u32>,
+    pub(crate) protected: bool,
+    pub(crate) ctrl_reset: bool,
     reset_pin: bool,
     nvmc: nvmc::Nvmc,
     adc: Box<saadc::Saadc>,
@@ -154,6 +156,8 @@ impl Default for Bus {
             flash: vec![255; Self::FLASH_SIZE as usize],
             ram: vec![0; SIZE as usize],
             analog: Default::default(),
+            protected: false,
+            ctrl_reset: false,
             reset_pin: false,
             uicr: vec![!0; 194],
             nvmc: Default::default(),
@@ -262,7 +266,7 @@ impl Bus {
         self.schedule_serial()
     }
     pub fn reset_held(&self) -> bool {
-        self.reset_pin && self.drive & !self.level & (1 << 18) != 0
+        self.ctrl_reset || self.reset_pin && self.drive & !self.level & (1 << 18) != 0
     }
     /// Set the factory ID and device address in least-significant-octet order.
     pub fn set_identity(&mut self, id: u64, address: [u8; 6], random: bool) {
@@ -275,11 +279,20 @@ impl Bus {
             u32::from_le_bytes([e, f, 255, 255]),
         ];
     }
+    pub(crate) fn recover(&mut self) {
+        self.flash.fill(255);
+        self.uicr.fill(!0);
+        self.ram.fill(0);
+        self.nvmc.progress.fill(0);
+        self.reset();
+    }
     pub fn reset(&mut self) {
         let mut fresh = Self::default();
         std::mem::swap(&mut fresh.flash, &mut self.flash);
         std::mem::swap(&mut fresh.ram, &mut self.ram);
         std::mem::swap(&mut fresh.uicr, &mut self.uicr);
+        fresh.protected = fresh.uicr[0x208 / 4] as u8 == 0;
+        fresh.ctrl_reset = self.ctrl_reset;
         let pin = fresh.uicr[0x200 / 4];
         fresh.reset_pin = pin == fresh.uicr[0x204 / 4] && pin & 0x8000003f == 18;
         fresh.nvmc.progress.clone_from(&self.nvmc.progress);

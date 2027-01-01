@@ -9,6 +9,9 @@ use mimop::{
 
 pub trait Machine: DebugTarget {
     const DEVICE: u32;
+    fn memory_accessible(&self, _ap: u8) -> bool {
+        true
+    }
     fn ap_register(&mut self, _i: u8, _a: u16, _w: Option<u32>) -> Option<Result<u32, ()>> {
         None
     }
@@ -258,9 +261,12 @@ impl<S: Machine> DapTarget for Target<S> {
         self.system.ap_register(i, a, w)
     }
     fn memory(&mut self, ap: u8) -> Option<&mut dyn DebugTarget> {
-        (ap != 2).then_some(&mut self.system)
+        (ap != 2 && self.system.memory_accessible(ap)).then_some(&mut self.system)
     }
     fn read(&mut self, i: u8, a: u32, b: &mut [u8]) -> bool {
+        if !self.system.memory_accessible(i) {
+            return false;
+        }
         if self
             .memory(i)
             .is_some_and(|core| core.read_memory(a, b) == b.len())
@@ -275,6 +281,9 @@ impl<S: Machine> DapTarget for Target<S> {
         true
     }
     fn write(&mut self, i: u8, a: u32, b: &[u8]) -> bool {
+        if !self.system.memory_accessible(i) {
+            return false;
+        }
         // Only SRAM uses the bulk debugger patch path. Flash stores need PG.
         if i != 2 && (0x20000000..0x40000000).contains(&a) {
             return self.system.write_memory(a, b) == b.len();

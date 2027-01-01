@@ -168,6 +168,7 @@ impl Bus {
                 us = ms * 1000;
                 n.erase = Some(Erase::Page(addr / PAGE, ms));
             }
+            0x4001e514 if self.protected && w == Some(1) => return Some(0),
             0x4001e50c | 0x4001e514 if idle && n.config == 2 && w == Some(1) => {
                 if a == 0x4001e50c {
                     us = 169000;

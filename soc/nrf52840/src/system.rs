@@ -469,6 +469,9 @@ impl bmp::Machine for System {
     fn bus_write(&mut self, a: u32, b: &[u8]) -> bool {
         self.cpu_write_sized(a, b).is_ok()
     }
+    fn memory_accessible(&self, ap: u8) -> bool {
+        ap == 0 && !self.bus.protected
+    }
     fn ap(i: u8) -> Option<Ap> {
         match i {
             0 => Some(Ap {
@@ -490,8 +493,24 @@ impl bmp::Machine for System {
         }
         Some(match (a, w) {
             (0xfc, None) => Ok(0x02880000),
-            (0 | 4 | 8, None) => Ok(0),
-            (12, None) => Ok(1),
+            (0, None) => Ok(self.bus.ctrl_reset.into()),
+            (0, Some(v @ 0..=1)) => {
+                if v == 1 && !self.bus.ctrl_reset {
+                    self.bus.soft_reset();
+                    self.boot();
+                    self.halt = None;
+                }
+                self.bus.ctrl_reset = v == 1;
+                Ok(0)
+            }
+            (4, Some(1)) => {
+                self.bus.recover();
+                self.boot();
+                self.halt = None;
+                Ok(0)
+            }
+            (4, Some(0) | None) | (8, None) => Ok(0),
+            (12, None) => Ok(u32::from(!self.bus.protected)),
             _ => Err(()),
         })
     }
@@ -500,4 +519,30 @@ impl System {
     pub fn sys_clk_hz(&self) -> u32 {
         64_000_000
     }
+}
+
+// PS §§4.5.1.5, 4.8.2. Only CTRL-AP remains available under PALL.
+#[test]
+fn recover_locked_device() {
+    use mimop::bus::BusAccessor;
+    use mimop_cortex_m::v7m::elf::ElfTarget;
+    use mimop_cortex_m::{bmp::Target, debug::DapTarget};
+    let mut s = System::default();
+    s.bus.load_flash(0, &[1; 4]);
+    s.bus.load_sram(0, &[2; 4]);
+    s.bus.write32(&(), 0x4001e504, 1).unwrap();
+    s.bus.write32(&(), 0x10001208, 0).unwrap();
+    s.bus.reset();
+    let mut t = Target::new(s);
+    let mut bytes = [0; 4];
+    assert_eq!(t.ap_register(1, 12, None), Some(Ok(0)));
+    assert!(!t.read(0, 0, &mut bytes));
+    assert!(!t.write(0, 0x20000000, &[1; 4]));
+    assert_eq!(t.ap_register(1, 4, Some(1)), Some(Ok(0)));
+    assert_eq!(t.ap_register(1, 8, None), Some(Ok(0)));
+    assert_eq!(t.ap_register(1, 12, None), Some(Ok(1)));
+    assert!(t.read(0, 0, &mut bytes));
+    assert_eq!(bytes, [255; 4]);
+    assert!(t.read(0, 0x20000000, &mut bytes));
+    assert_eq!(bytes, [0; 4]);
 }

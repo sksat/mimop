@@ -1092,7 +1092,7 @@ because the bootloader and UF2 files are not supported.
 | Clock, power, FICR and UICR | 🟡 | Set DEVICEID, DEVICEADDR and DEVICEADDRTYPE with `bus.set_identity`. Measured VDD and optional VDDH drive MAINREGSTATUS, SAADC and comparators. REGOUT0 and DC/DC load effects remain open |
 | System OFF with reset, GPIO, LPCOMP, NFC and USB wake, selective RAM retention | 🟡 | RAM power switching in System ON |
 | GDB and LLDB | ✅ | Software watchpoints only |
-| probe-rs | 🟡 | Unlocked CTRL-AP only. No access protection, CTRL-AP mass erase or trace |
+| probe-rs | 🟡 | APPROTECT blocks MEM-AP. CTRL-AP supports reset and synchronous ERASEALL. No busy interval or trace |
 | UART0, UARTE0/1 with paced RX and TX pin timing | ✅ | |
 | SPI0–2, SPIM0–3 with EasyDMA and SPIM3 hardware CSN and DCX | ✅ | |
 | SPIS0–2 with EasyDMA and semaphore | ✅ | |
