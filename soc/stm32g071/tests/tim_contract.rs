@@ -290,7 +290,6 @@ fn unsupported_kernel_and_extended_modes_halt() {
     for (address, value, reason) in [
         (RCC + 0x54, 1 << 22, "kernel clock"),
         (0x4001_2c00 + 0x54, 1 << 2, "CCMR3"),
-        (0x4001_2c00, 1 << 11, "UIFREMAP"),
     ] {
         let mut b = Stm32g071Bus::new(None);
         b.write32(&(), RCC + 0x40, 1 << 11).unwrap();
@@ -464,4 +463,42 @@ fn lptim1_comp3_trigger_is_diagnosed() {
     b.write32(&(), RCC + 0x3c, 1 << 31).unwrap();
     b.write32(&(), 0x4000_7c0c, (5 << 13) | (1 << 17)).unwrap();
     assert!(b.halt_reason().unwrap().contains("COMP3"));
+}
+
+// RM0444 §§22.4.1, 22.4 TIMx_CNT and 23.4.1. UIFCPY overlays reads only.
+#[test]
+fn uifremap_preserves_counter_and_matches_stepping_after_restore() {
+    use mimop::state::SaveState;
+    use mimop_stm32g071::system::Stm32g071System;
+    let mut s = Stm32g071System::new(None);
+    s.bus_mut().load_flash(0, &[254, 231]);
+    s.cpu_mut().pc = 0x0800_0000;
+    s.cpu_write32(RCC + 0x3c, 17).unwrap();
+    let tim = 0x4000_0000;
+    s.cpu_write32(tim, 0x800).unwrap();
+    s.cpu_write32(tim + 0x24, 0x8000_1234).unwrap();
+    assert_eq!(s.cpu_read32(tim + 0x24), Ok(0x1234));
+    s.cpu_write32(tim, 0).unwrap();
+    assert_eq!(s.cpu_read32(tim + 0x24), Ok(0x8000_1234));
+    s.cpu_write32(TIM6 + 0x2c, 36).unwrap();
+    s.cpu_write32(TIM6, 0x801).unwrap();
+    s.run_until(Tick(13));
+    let mut fast = Stm32g071System::new(None);
+    fast.bus_mut().load_flash(0, &[254, 231]);
+    fast.restore_state(&s.save_state().unwrap()).unwrap();
+    let mut seed = 17u32;
+    for _ in 0..100 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let start = s.current_tick().0;
+        for _ in 0..1 + (seed >> 26) {
+            assert!(s.step_one());
+        }
+        let end = s.current_tick();
+        fast.run_until(end);
+        let expected = (end.0 % 37) as u32 | (u32::from(start / 37 != end.0 / 37) << 31);
+        for sys in [&mut s, &mut fast] {
+            assert_eq!(sys.cpu_read32(TIM6 + 0x24), Ok(expected));
+            sys.cpu_write32(TIM6 + 0x10, 0).unwrap();
+        }
+    }
 }

@@ -76,7 +76,7 @@ pub const FIXED_PINS: &[FixedPin] = &[
 pub trait Wiring: Sized {
     const ID: &'static str;
     const LED_PIN: u8;
-    const SCHEMA_VERSION: u32 = 16;
+    const SCHEMA_VERSION: u32 = 17;
     fn connect(_board: &mut Board<Self>) {}
 }
 

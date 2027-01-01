@@ -141,7 +141,7 @@ impl TimInstance for TimId {
             counter_bits: 16,
             channels: 4,
             advanced: false,
-            cr1: 0x3ff,
+            cr1: 0xbff,
             cr2: 0xf8,
             smcr: 0x1fff7,
             dier: 0x5f5f,
@@ -160,7 +160,7 @@ impl TimInstance for TimId {
         };
         const BASIC: TimCapabilities = TimCapabilities {
             channels: 0,
-            cr1: 0x8f,
+            cr1: 0x88f,
             cr2: 0x70,
             smcr: 0,
             dier: 0x101,
@@ -193,7 +193,7 @@ impl TimInstance for TimId {
             Self::Tim6 | Self::Tim7 => BASIC,
             Self::Tim12 => TimCapabilities {
                 channels: 2,
-                cr1: 0x38f,
+                cr1: 0xb8f,
                 smcr: 0x100f7,
                 dier: 0x47,
                 sr: 0x647,
@@ -204,7 +204,7 @@ impl TimInstance for TimId {
             },
             Self::Tim13 | Self::Tim14 => TimCapabilities {
                 channels: 1,
-                cr1: 0x387,
+                cr1: 0xb87,
                 cr2: 0,
                 dier: 3,
                 sr: 0x203,
@@ -216,7 +216,7 @@ impl TimInstance for TimId {
             Self::Tim15 => TimCapabilities {
                 advanced: true,
                 channels: 2,
-                cr1: 0x38f,
+                cr1: 0xb8f,
                 cr2: 0x7fd,
                 smcr: 0x100f7,
                 dier: 0x67e7,
@@ -231,7 +231,7 @@ impl TimInstance for TimId {
             Self::Tim16 | Self::Tim17 => TimCapabilities {
                 advanced: true,
                 channels: 1,
-                cr1: 0x38f,
+                cr1: 0xb8f,
                 cr2: 0x30d,
                 smcr: 0,
                 dier: 0x23a3,

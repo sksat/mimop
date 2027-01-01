@@ -267,13 +267,7 @@ impl<I: TimInstance> Tim<I> {
     /// Read and report whether synchronization changed deadline or interrupt state.
     pub fn read_with_change(&mut self, offset: u32, now: Tick) -> (u32, bool) {
         let changed = self.sync(now);
-        let value = if offset == reg::EGR {
-            0
-        } else if offset <= reg::OR && self.mask(offset) != 0 {
-            self.get(offset)
-        } else {
-            0
-        };
+        let value = self.peek(offset);
         let cleared = if self.input_mask != 0
             && (reg::CCR1..=reg::CCR4).contains(&offset)
             && offset.is_multiple_of(4)
@@ -294,7 +288,9 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Read a timer register without advancing time.
     pub fn peek(&self, offset: u32) -> u32 {
-        if offset <= reg::OR && self.mask(offset) != 0 {
+        if offset == reg::CNT && self.get(reg::CR1) & 0x800 != 0 {
+            (self.get(reg::CNT) & 0x7fff_ffff) | (self.get(reg::SR) << 31)
+        } else if offset != reg::EGR && offset <= reg::OR && self.mask(offset) != 0 {
             self.get(offset)
         } else {
             0

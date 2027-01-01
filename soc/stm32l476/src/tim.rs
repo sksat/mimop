@@ -133,7 +133,7 @@ impl TimInstance for TimId {
             counter_bits: 16,
             channels: 4,
             advanced: false,
-            cr1: 0x3ff,
+            cr1: 0xbff,
             cr2: 0xf8,
             smcr: 0x1fff7,
             dier: 0x5f5f,
@@ -203,7 +203,7 @@ impl TimInstance for TimId {
             Self::Three | Self::Four => GENERAL,
             Self::Six | Self::Seven => TimCapabilities {
                 channels: 0,
-                cr1: 0x8f,
+                cr1: 0x88f,
                 cr2: 0x70,
                 smcr: 0,
                 dier: 0x101,
