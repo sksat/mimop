@@ -174,6 +174,9 @@ impl SerialBuses {
     }
     pub(super) fn inherit(&mut self, old: &mut Self, now: Tick) {
         old.sync(now);
+        for (new, old) in self.spi.iter_mut().zip(&mut old.spi) {
+            new.inherit_audio(old);
+        }
         self.wire = old.wire.take();
         self.i2c_wire = old.i2c_wire.take();
         self.spi_ports = std::mem::take(&mut old.spi_ports);
@@ -332,6 +335,19 @@ impl Stm32g071Bus {
         self.invalidate_event_cache();
         super::dma_channel::service(self, 0);
         output
+    }
+    pub(crate) fn attached_audio(&self, id: SpiId) -> Option<&mimop::components::audio::AudioPort> {
+        self.serial.spi[id.index()].attached_audio()
+    }
+    pub(crate) fn attach_audio(
+        &mut self,
+        id: SpiId,
+        route: Vec<(mimop::bus_component::BusSignal, u16)>,
+    ) -> Result<(), String> {
+        let s = &mut self.serial.spi[id.index()];
+        s.attach_audio(route)?;
+        s.route_i2s(id.index(), &mut self.gpio, crate::pin_functions::SIGNALS);
+        Ok(())
     }
     pub fn audio_port(&mut self, id: SpiId) -> Option<&mut mimop::components::audio::AudioPort> {
         self.serial.spi[id.index()].audio_port()

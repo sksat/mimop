@@ -4,6 +4,14 @@ use mimop::bus_component::BusSignal;
 
 /// DS12232 alternate functions on LQFP64.
 pub fn bus_af(port: PortId, pin: usize, signal: BusSignal, instance: u8) -> Option<u32> {
+    if let Some(af) = mimop_stm32_common::pin_functions::i2s_af(
+        crate::pin_functions::SIGNALS,
+        crate::gpio::pad_key((port, pin)),
+        signal,
+        instance,
+    ) {
+        return Some(af);
+    }
     use BusSignal::*;
     Some(match (port, pin, signal, instance) {
         (A, 9, Scl, 1) => 6,

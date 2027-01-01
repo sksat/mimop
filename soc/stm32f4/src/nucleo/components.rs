@@ -45,6 +45,17 @@ impl<B: NucleoProfile> PinWiring for Nucleo64F4<B> {
         pad_key(pad)
     }
 
+    fn wired_audio(&self, id: u8) -> Option<&mimop::components::audio::AudioPort> {
+        self.soc()
+            .bus()
+            .attached_audio(SpiId::ALL[usize::from(id - 1)])
+    }
+    fn attach_audio_routed(&mut self, id: u8, route: Vec<(BusSignal, u16)>) -> Result<(), String> {
+        self.soc_mut()
+            .bus_mut()
+            .attach_audio(SpiId::ALL[usize::from(id - 1)], route)
+    }
+
     fn wired_spi_port(&self, id: u8) -> &SpiPort {
         self.spi_port(SpiId::ALL[usize::from(id - 1)])
     }

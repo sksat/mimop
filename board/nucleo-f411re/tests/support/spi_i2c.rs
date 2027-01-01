@@ -257,3 +257,44 @@ fn pin_routed_firmware() {
 }
 
 use mimop::board::BoardSignals as _;
+
+// RM0383 §20.4 and RM0390 §26.6. I2S1 has one bidirectional SD line.
+#[test]
+fn audio_endpoint() {
+    use mimop::board::BoardSignals as _;
+    let mut b = Board::new();
+    let name = "audio,ck=PA5,ws=PA4,sdout=PA7,i2s=1";
+    for wrong in [
+        "audio,ck=PA5,ws=PA4,sdout=PA6",
+        "audio,ck=PA5,ws=PA4,sdout=PA7,sdin=PB5",
+    ] {
+        assert!(b.attach_bus_component(&wrong.parse().unwrap()).is_err());
+    }
+    b.attach_bus_component(&name.parse().unwrap()).unwrap();
+    assert!(b.attach_bus_component(&name.parse().unwrap()).is_err());
+    let mut c = Board::new();
+    c.restore_state(&b.save_state().unwrap()).unwrap();
+    assert_eq!(c.bus_components()[0].instance, "I2S1");
+    assert!(!c.bus_components()[0].routed);
+    let bus = c.soc_mut().bus_mut();
+    for (a, v) in [
+        (0x40023830, 1),
+        (0x40023844, 4096),
+        (0x40020000, 0xaa00),
+        (0x40020020, 0x55550000),
+        (0x40023884, 8 | (100 << 6) | (2 << 24) | (2 << 28)),
+        (0x40023800, 0x04000083),
+        (0x40013020, 2),
+        (0x4001301c, 0xe00),
+        (0x4001300c, 0x3456),
+    ] {
+        bus.write32(&(), a, v).unwrap();
+    }
+    bus.set_now(Tick(11));
+    assert_eq!(
+        bus.audio_port(SpiId::One).unwrap().take().unwrap().value,
+        0x3456
+    );
+    assert!(c.bus_components()[0].routed);
+    assert!(c.bus_components()[0].ever_routed);
+}

@@ -279,11 +279,58 @@ impl<I: Generation> Controller<I> {
     pub fn i2s_selected(&self) -> bool {
         self.i2scfgr & I2SCFGR_I2SMOD != 0
     }
+    pub fn attached_audio(&self) -> Option<&AudioPort> {
+        match &self.active {
+            Shift::Attached(p) => Some(p),
+            Shift::Audio(a) => a.port.as_ref(),
+            _ => None,
+        }
+    }
+    pub fn attach_audio(
+        &mut self,
+        route: Vec<(mimop::bus_component::BusSignal, u16)>,
+    ) -> Result<(), String> {
+        use mimop::bus_component::BusSignal::{Sdin, Sdout};
+        if !self.id.i2s()
+            || route
+                .iter()
+                .filter(|(s, _)| matches!(s, Sdin | Sdout))
+                .count()
+                != 1
+        {
+            return Err("this I2S controller requires exactly one SD direction".into());
+        }
+        let mut p = AudioPort::default();
+        p.set_route(route);
+        match &mut self.active {
+            Shift::Idle if self.cr1 & CR1_SPE == 0 => self.active = Shift::Attached(Box::new(p)),
+            Shift::Audio(a) if a.port.is_none() => a.port = Some(p),
+            _ => return Err("audio controller is occupied".into()),
+        }
+        Ok(())
+    }
+    /// A peripheral reset clears shift state while the board owns the sample queues.
+    pub(super) fn detached_audio(&mut self) -> Shift {
+        match std::mem::take(&mut self.active) {
+            Shift::Attached(p) => Shift::Attached(p),
+            Shift::Audio(mut a) => a
+                .port
+                .take()
+                .filter(|p| !p.route().is_empty())
+                .map_or(Shift::Idle, |p| Shift::Attached(Box::new(p))),
+            _ => Shift::Idle,
+        }
+    }
+    pub fn inherit_audio(&mut self, old: &mut Self) {
+        if old.attached_audio().is_some() {
+            self.active = old.detached_audio();
+        }
+    }
     pub fn audio_port(&mut self) -> Option<&mut AudioPort> {
-        if let Shift::Audio(a) = &mut self.active {
-            Some(a.port.get_or_insert_with(Default::default))
-        } else {
-            None
+        match &mut self.active {
+            Shift::Audio(a) => Some(a.port.get_or_insert_with(Default::default)),
+            Shift::Attached(p) => Some(p),
+            _ => None,
         }
     }
     pub fn i2s_pins(&self) -> Option<I2sPins> {
@@ -322,7 +369,11 @@ impl<I: Generation> Controller<I> {
         self.errors &= !SR_UDR;
         if self.i2s_selected() {
             if !matches!(self.active, Shift::Audio(_)) {
-                self.active = Shift::Audio(Box::default());
+                let mut a = Box::<Audio>::default();
+                if let Shift::Attached(p) = std::mem::take(&mut self.active) {
+                    a.port = Some(*p);
+                }
+                self.active = Shift::Audio(a);
             }
             if let Shift::Audio(a) = &mut self.active {
                 **a = Audio {
@@ -338,7 +389,7 @@ impl<I: Generation> Controller<I> {
                 };
             }
         } else if matches!(self.active, Shift::Audio(_)) {
-            self.active = Shift::Idle;
+            self.active = self.detached_audio();
         }
     }
 }
@@ -391,6 +442,17 @@ impl<I: Generation> Controller<I> {
         let Shift::Audio(a) = &mut self.active else {
             return;
         };
+        if let Some(p) = &mut a.port {
+            p.refresh(|signal, key| {
+                let Some(port) = gpio.get(usize::from(key / 16)) else {
+                    return false;
+                };
+                let n = usize::from(key % 16);
+                let af = port.config(if n < 8 { AFRL } else { AFRH }) >> (4 * (n % 8)) & 15;
+                port.config(MODER) >> (2 * n) & 3 == 2
+                    && crate::pin_functions::i2s_af(table, key, signal, i as u8 + 1) == Some(af)
+            });
+        }
         if self.i2scfgr & (ENABLE | MASTER) != ENABLE | MASTER {
             return;
         }

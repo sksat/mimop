@@ -56,6 +56,27 @@ fn rows(table: &Signals, pin: u8) -> &Signals {
     &table[start..end]
 }
 
+/// On the single-data-line I2S generations both directions use the SD alternate function.
+pub fn i2s_af(
+    table: &Signals,
+    key: u16,
+    signal: mimop::bus_component::BusSignal,
+    id: u8,
+) -> Option<u32> {
+    use mimop::bus_component::BusSignal::*;
+    let suffix = match signal {
+        Ck => "CK",
+        Ws => "WS",
+        Sdout | Sdin => "SD",
+        Mck => "MCK",
+        _ => return None,
+    };
+    let digit = b'0'.checked_add(id)?;
+    rows(table,u8::try_from(key).ok()?).iter().find(|r| r.2.iter().any(|name| {
+        matches!(name.as_bytes(), [b'I',b'2',b'S',n,b'_',s @ ..] if *n == digit && s==suffix.as_bytes())
+    })).map(|r| u32::from(r.1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

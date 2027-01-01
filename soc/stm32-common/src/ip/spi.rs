@@ -194,6 +194,7 @@ enum Shift {
     Audio(Box<audio::Audio>),
     Master(Box<edges::Master>),
     Slave(edges::Slave),
+    Attached(Box<mimop::components::audio::AudioPort>),
 }
 impl Shift {
     fn spi(&self) -> Option<&Frame> {
@@ -282,7 +283,9 @@ impl<I: Generation> Controller<I> {
     }
 
     pub fn reset(&mut self) {
+        let active = self.detached_audio();
         *self = Self {
+            active,
             apb: self.apb,
             clock_enabled: self.clock_enabled,
             ..Self::init(self.id)
@@ -371,6 +374,8 @@ impl<I: Generation> Controller<I> {
     pub fn unsupported(&self) -> Option<&'static str> {
         if self.i2s_selected() {
             self.audio_error()
+        } else if self.cr1 & CR1_SPE != 0 && matches!(self.active, Shift::Attached(_)) {
+            Some("SPI enabled on a controller reserved for an I2S endpoint")
         } else if I::FIFO
             && self.cr1 & (CR1_SPE | CR1_CRCEN) == CR1_SPE | CR1_CRCEN
             && !matches!(self.bits(), 8 | 16)
@@ -757,6 +762,7 @@ impl<I: Generation> mimop::state::RestoreState for Controller<I> {
         ];
         if self.apb == 0
             || !self.edges_valid()
+            || matches!(&self.active,Shift::Attached(p) if !self.id.i2s() || !p.valid() || p.route().is_empty())
             || self.i2s_selected() != matches!(self.active, Shift::Audio(_))
             || matches!(&self.active,Shift::Audio(a) if !a.valid(self.i2scfgr))
             || self.cr2 != I::normalize_cr2(self.cr2)
