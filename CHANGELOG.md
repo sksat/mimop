@@ -39,6 +39,7 @@ All crates in the workspace share one version and are released together.
 - <https://mimop.dev/docs/> shows the README and the documents with search. AI agents can read
   them as Markdown from <https://mimop.dev/llms.txt>, and `docs/agents.md` describes how to run
   firmware from a coding agent.
+- RP2040 boards can drive a WS2812 strip or matrix. Scenarios can read each pixel.
 - ST7789 displays accept `x_offset` and `y_offset` for panels smaller than display memory.
 - The pin panel of the browser client lists the functions of each pin and marks the one that
   firmware selected (`BoardSignals::pin_functions`).

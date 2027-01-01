@@ -76,7 +76,8 @@ A project has one board.
 | `active` | `"low"` or `"high"`, for buttons, joysticks and LEDs |
 | `address` | I2C address, such as `0x50` |
 | `bus` | Number of the SPI or I2C controller, if the pins allow more than one |
-| `width`, `height` | Size of a display in pixels |
+| `width`, `height` | Size of a display or WS2812 matrix in pixels |
+| `order` | WS2812 colour order, `"grb"` (default) or `"rgb"` |
 | `x_offset`, `y_offset` | First visible column and row in ST7789 memory, both 0 by default |
 | `board` | `id` of the board |
 | `position` | See [positions](#positions) |
