@@ -20,7 +20,7 @@ All crates in the workspace share one version and are released together.
   and CRC. Other additions include I2C slave mode and byte arbitration, a PIOC
   instruction subset with pin I/O, flash sector, first 32 KiB and mass erase,
   option bytes, write protection, USB PD CC comparators, BMC frames with DMA and
-  isochronous USB transfers. GDB data watchpoints include XW and atomic accesses.
+  isochronous USB transfers, EP1–3 double buffering and resume on host traffic. GDB data watchpoints include XW and atomic accesses.
   USART1–4 support synchronous, half-duplex, smart-card and RTS/CTS modes. They
   use the SIR transceiver pin polarities, time low-power pulses from PSC and generate LIN sync breaks. Half-duplex receivers sample the shared pad
   and report noise when the three samples disagree.

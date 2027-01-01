@@ -39,8 +39,8 @@ pub struct Device {
 }
 impl Device {
     pub(super) fn valid(&self) -> bool {
-        self.mode[0] & !0xcc == 0
-            && self.mode[1] & !0xcc == 0
+        Self::valid_mode(0, self.mode[0])
+            && Self::valid_mode(1, self.mode[1])
             && self.mode[2] & !0x3f == 0
             && self.dma.iter().all(|a| a % 4 == 0 && *a < 20480)
             && self.ctrl.iter().all(|c| c & 32 == 0 && c & 3 != 1)
@@ -48,6 +48,10 @@ impl Device {
             && self
                 .pending
                 .is_none_or(|(t, start)| t.ep < 8 && start < 20480)
+    }
+    fn valid_mode(index: usize, v: u8) -> bool {
+        let mask = if index == 0 { 0xdc } else { 0xdd };
+        v & !mask == 0 && v & 0xd0 != 0xd0 && v & 13 != 13
     }
     fn mode(&self, i: usize) -> u8 {
         match i {
@@ -64,11 +68,13 @@ impl Device {
         } else {
             self.dma[i] as usize
         };
-        base + if i != 0 && input && self.mode(i) == 3 {
-            64
+        let double = (1..=3).contains(&i) && self.mode[i / 2] & (1 << (4 * (i % 2))) != 0;
+        let second = if double {
+            self.ctrl[i] & if input { TX } else { RX } != 0
         } else {
-            0
-        }
+            i != 0 && input && self.mode(i) == 3
+        };
+        base + if second { 64 } else { 0 }
     }
     fn access(&mut self, o: usize, n: usize, w: Option<u32>) -> Result<u32, String> {
         let v = w.unwrap_or(0);
@@ -132,8 +138,8 @@ impl Device {
                 return Ok((self.flags | 32 | (self.status & 64)).into());
             }
             7 if w.is_none() => return Ok(self.status.into()),
-            12 if v & !0xcc == 0 => &mut self.mode[0],
-            13 if v & !0xcc == 0 => &mut self.mode[1],
+            12 if Self::valid_mode(0, v) => &mut self.mode[0],
+            13 if Self::valid_mode(1, v) => &mut self.mode[1],
             14 if v & !0x3f == 0 => &mut self.mode[2],
             12..=14 => {
                 return Err(format!(
@@ -181,7 +187,11 @@ impl UsbDevicePort for Device {
             *c &= !(TX | RX)
         }
     }
-    fn sof(&mut self, _: u64, _: u16) {}
+    fn sof(&mut self, at: u64, _: u16) {
+        if self.suspended {
+            self.resume(at);
+        }
+    }
     fn suspend(&mut self, _: u64) {
         self.suspended = true;
         self.flags |= SUSPEND
@@ -190,7 +200,10 @@ impl UsbDevicePort for Device {
         self.suspended = false;
         self.flags |= SUSPEND
     }
-    fn token(&mut self, _: u64, t: Token) -> Answer {
+    fn token(&mut self, at: u64, t: Token) -> Answer {
+        if self.suspended {
+            self.resume(at);
+        }
         let i = t.ep as usize;
         if self.address & 127 != t.address || i >= 8 {
             return Answer::Silent;
@@ -322,7 +335,11 @@ impl Fabric {
         if self.usb_due <= self.cycles {
             // Lend SRAM only for the synchronous host callback.
             std::mem::swap(&mut self.ram, &mut self.usb.device.ram);
+            let asleep = self.usb.device.suspended;
             self.usb.step();
+            if asleep && !self.usb.device.suspended && self.usb.device.flags & SUSPEND != 0 {
+                self.exti.usb_resume();
+            }
             std::mem::swap(&mut self.ram, &mut self.usb.device.ram);
             if let Some(err) = self.usb.device.error.take() {
                 return Err(err);
@@ -465,6 +482,38 @@ mod tests {
         assert_eq!(d.access(0x30, 2, None).unwrap(), 3);
     }
     use super::*;
+    // RM §§18.2.1.8–9, 18.2.2. Failed IN transactions must be retried unchanged.
+    #[test]
+    fn double_buffer_retry_and_resume() {
+        let mut d = Device {
+            ram: vec![0; 128],
+            ..Default::default()
+        };
+        for (o, v) in [(0, 0x21), (12, 0x50), (0x26, 16), (0x24, 1)] {
+            d.access(o, 1, Some(v)).unwrap();
+        }
+        d.ram[64] = 42;
+        d.suspend(0);
+        let input = Token {
+            ep: 1,
+            address: 0,
+            kind: Kind::In,
+        };
+        for (at, ack) in [(1, false), (3, true)] {
+            assert_eq!(
+                d.token(at, input),
+                Answer::Data(Pid::Data0, Packet::new(&[0]).unwrap())
+            );
+            assert!(!d.suspended);
+            d.handshake(at + 1, ack);
+        }
+        assert_eq!(
+            d.token(5, input),
+            Answer::Data(Pid::Data1, Packet::new(&[42]).unwrap())
+        );
+        d.handshake(6, true);
+        assert!(d.access(12, 1, Some(0xd0)).is_err());
+    }
 
     #[test]
     fn bidirectional_dma_and_automatic_toggle() {
@@ -509,7 +558,7 @@ mod tests {
         assert!(d.access(0x26, 1, Some(1)).is_err());
         assert!(d.access(0x14, 4, Some(20480)).is_err());
         assert!(d.access(0, 1, Some(0x80)).is_err());
-        assert!(d.access(12, 1, Some(0x10)).is_err());
+        assert!(d.access(12, 1, Some(0x20)).is_err());
     }
     #[test]
     fn usbfs_interrupt_follows_enable_and_w1c() {

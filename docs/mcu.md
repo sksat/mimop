@@ -1051,7 +1051,7 @@ CPU cycle when the divider changes.
 | Watchdogs (IWDG, WWDG) | ✅ | |
 | Sleep, Stop and Standby | 🟡 | RM §§2.4, 4 leave flash access during software sleep and AWU restart phase open. mimop keeps reads available and restarts both counters |
 | Flash writing | 🟡 | Read protection transitions, reset pin remapping, MER and BER32 timing |
-| USBFS device, CDC ACM | 🟡 | Double buffering, automatic host resume, host mode |
+| USBFS device, CDC ACM | 🟡 | Host mode. EP1–3 use the data toggle to select the DMA bank. Host traffic resumes a suspended device at the first SOF or token |
 | Programmable protocol I/O (PIOC) | 🟡 | Partial RISC8B instruction set, Timer0, codec and indirect addressing |
 | Touch key detection (TKEY) | 🟡 | Charge offset clock and capacitance-to-voltage response |
 | Operational amplifiers and comparators | 🟡 | External feedback, polling, break and reset outputs, hysteresis |
@@ -1165,7 +1165,7 @@ transfer type, which the endpoint control register does not encode. Use
 firmware forcing K during suspend. The CDC host does not time resume signalling. RM
 tables 18-5 and 18-6 specify buffer selection for host mode only. §18.2
 requires one direction per double-buffered device endpoint but does not
-specify which bank to select on a retry.
+specify which bank to select on a retry. A retry retains the bank until the data toggle changes.
 
 `System::set_pvd_mv` drives the PVD input alone (default 3300 mV). PLS selects
 the DS table 3-4 thresholds with 20 mV hysteresis. PVD0 drives EXTI26.
