@@ -2435,7 +2435,9 @@ fn pd_loopback() {
     let wire = s.take_pd_bmc(1).unwrap();
     assert_eq!(wire.len(), 2 * (64 + 20 + 130 + 5));
     assert!(
-        wire.chunks_exact(2)
+        wire.as_chunks::<2>()
+            .0
+            .iter()
             .take(64)
             .enumerate()
             .all(|(i, p)| (p[0] != p[1]) == (i % 2 == 1))

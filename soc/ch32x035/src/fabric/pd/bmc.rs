@@ -53,7 +53,7 @@ pub(super) fn decode(wire: &[bool]) -> Result<(u8, Vec<u8>), String> {
         return Err("invalid PD frame length".into());
     }
     let mut bits = Vec::new();
-    for (i, pair) in wire.chunks_exact(2).enumerate() {
+    for (i, pair) in wire.as_chunks::<2>().0.iter().enumerate() {
         if i != 0 && wire[2 * i - 1] == pair[0] {
             return Err("missing BMC transition".into());
         }
@@ -65,7 +65,9 @@ pub(super) fn decode(wire: &[bool]) -> Result<(u8, Vec<u8>), String> {
         }
     }
     let codes: Vec<_> = bits
-        .chunks_exact(5)
+        .as_chunks::<5>()
+        .0
+        .iter()
         .map(|c| c.iter().rev().fold(0, |a, b| a * 2 + b))
         .collect();
     let &(sel, _) = ORDERS
@@ -85,7 +87,7 @@ pub(super) fn decode(wire: &[bool]) -> Result<(u8, Vec<u8>), String> {
             .ok_or("invalid PD 4b5b code")
     };
     let mut bytes = Vec::new();
-    for pair in codes[4..codes.len() - 1].chunks_exact(2) {
+    for pair in codes[4..codes.len() - 1].as_chunks::<2>().0 {
         bytes.push(nibble(pair[0])? | (nibble(pair[1])? << 4));
     }
     let n = bytes.len() - 4;
