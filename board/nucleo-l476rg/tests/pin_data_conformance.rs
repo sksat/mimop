@@ -114,8 +114,8 @@ fn routed_alternate_signals_exist_on_package_pads() {
             ))
         })
         .collect();
-    for (id, port, tx, rx, _) in af::SERIAL {
-        for (pin, suffix) in [(tx, "TX"), (rx, "RX")] {
+    for (id, tx, rx, _) in af::SERIAL {
+        for ((port, pin), suffix) in [(tx, "TX"), (rx, "RX")] {
             let pad = format!("P{}{pin}", port.letter());
             let signal = format!("{}_{suffix}", id.name());
             assert!(signals[&pad].contains(&signal), "{pad} lacks {signal}");
@@ -211,8 +211,10 @@ fn timer_and_serial_muxes_match_package() {
                 ) && matches!(
                     role,
                     "CH1" | "CH2" | "CH3" | "CH4" | "CH1N" | "CH2N" | "CH3N"
-                ) || matches!(id, "USART1" | "USART2" | "USART3" | "LPUART1")
-                    && matches!(role, "TX" | "RX"))
+                ) || matches!(
+                    id,
+                    "USART1" | "USART2" | "USART3" | "UART4" | "UART5" | "LPUART1"
+                ) && matches!(role, "TX" | "RX"))
             {
                 signals.push(format!("{pad} {name}"));
             }
@@ -247,9 +249,9 @@ fn timer_and_serial_muxes_match_package() {
         );
         mapped.push(format!("{pad} {signal}"));
     }
-    for (id, p, tx, rx, _) in SERIAL {
+    for (id, (p, tx), (q, rx), _) in SERIAL {
         mapped.push(format!("P{}{tx} {}_TX", p.letter(), id.name()));
-        mapped.push(format!("P{}{rx} {}_RX", p.letter(), id.name()));
+        mapped.push(format!("P{}{rx} {}_RX", q.letter(), id.name()));
     }
     mapped.sort();
     signals.sort();
