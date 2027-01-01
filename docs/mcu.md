@@ -1027,7 +1027,9 @@ pulses and PWM reference levels. TI1 and TI2 can reset, gate, start or clock the
 counter. TIM1 and TIM2 also accept quadrature input and prescaled ETR clocks. Direct
 capture and ETR inputs use the configured sample rate and stable sample count. ETR
 inversion follows §12.2.2.3 despite the RO label on ETP in §12.4.3. The duty
-cycle of divided ETR is unspecified, so gating on that signal is unsupported. TIM1 and TIM2 drive
+cycle of divided ETR is unspecified, so gating on that signal is unsupported.
+RM §12.4.3 gives no cycle count for the MSM delay. It also leaves the order
+of simultaneous feedback triggers open. TIM1 and TIM2 drive
 complementary PWM with dead time, BKIN, automatic recovery and register locks. The
 transition to the idle level on break is immediate. Update, compare, capture and
 trigger events can request DMA transfers for timer registers, GPIO, memory or mapped
@@ -1071,7 +1073,9 @@ ADC1 scans up to 16 regular and four injected ranks. It supports continuous,
 discontinuous and automatic injected conversions, timer and EXTI triggers, signed
 offsets, watchdog 0 interrupt and reset, and regular DMA. VREFINT uses the typical
 1.2 V value. The register encoding for DISCNUM takes precedence over the conflicting
-examples in RM §10.2.4.
+examples in RM §10.2.4. RM §§10.3.15–18 define three more window registers
+but do not say how AWD_SCAN associates them with ADC channels or sequence
+ranks. The emulator rejects scan mode and watchdogs 1–3.
 
 OPA1 and OPA2 support internal PGA gains of 4, 8, 16 and 32 with ideal
 clipping at the ADC reference. Read `opa_output_mv` or sample the selected
@@ -1108,14 +1112,18 @@ full-speed IN and OUT transactions of up to 64 bytes. The caller supplies the
 transfer type, which the endpoint control register does not encode. Use
 `usb_suspend` to suspend or resume the device and `usb_wakeup_asserted` to observe
 firmware forcing K during suspend. The CDC host does not time resume signalling. RM
-tables 18-5 and 18-6 specify buffer selection for host mode only.
+tables 18-5 and 18-6 specify buffer selection for host mode only. §18.2
+requires one direction per double-buffered device endpoint but does not
+specify which bank to select on a retry.
 
 `System::set_pvd_mv` drives the PVD input alone (default 3300 mV). PLS selects
 the DS table 3-4 thresholds with 20 mV hysteresis. PVD0 drives EXTI26.
 Wake-up takes the typical DS table 3-10 interval, rounded to an HCLK boundary
-(1 µs for Sleep and 10 µs for Stop or Standby). Sleep leaves peripheral clocks running. Stop and Standby retain GPIO, registers and
+(1 µs for Sleep and 10 µs for Stop or Standby). Sleep leaves peripheral clocks running.
+Stop and Standby retain GPIO, registers and
 SRAM while HCLK stops. EXTI can wake the hart. IWDG and AWU continue on HSI/1024.
-AWU uses the HAL period (APR + 1 counts) from enable. EXTI27 accepts the rising edge
+AWU uses the HAL period (APR + 1 counts) from enable. RM §4 does not say whether disabling AWU preserves the prescaler
+phase or the window counter. EXTI27 accepts the rising edge
 in RM §4.2 and the falling edge used by ch32-hal.
 
 Flash supports 256-byte fast pages, 1 KiB sectors, first-block 32 KiB erase and

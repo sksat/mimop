@@ -17,12 +17,12 @@ All crates in the workspace share one version and are released together.
   dead time, break, timer DMA bursts and memory copies. ADC scans support hardware
   triggers and the analog watchdog. Touch sampling, PGA and comparator routing,
   PVD, Stop and Standby are available. SPI supports single-wire slave transfers
-  and CRC. Other additions include I2C slave mode and byte arbitration, a PIOC instruction subset with pin I/O, flash sector, first 32 KiB
-  and mass erase, option bytes, write protection, USB PD CC comparators and
+  and CRC. Other additions include I2C slave mode and byte arbitration, a PIOC
+  instruction subset with pin I/O, flash sector, first 32 KiB and mass erase,
+  option bytes, write protection, USB PD CC comparators and
   isochronous USB transfers. GDB data watchpoints include XW and atomic accesses.
   USART1–4 support synchronous, half-duplex, smart-card and RTS/CTS modes. They
-  use the SIR transceiver pin
-  polarities, time low-power pulses from PSC and generate LIN sync breaks. Half-duplex receivers sample the shared pad
+  use the SIR transceiver pin polarities, time low-power pulses from PSC and generate LIN sync breaks. Half-duplex receivers sample the shared pad
   and report noise when the three samples disagree.
   It runs about three times faster while firmware polls registers or memory, which lets
   the browser client keep up with real time.
