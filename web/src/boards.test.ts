@@ -34,6 +34,26 @@ describe("BOARDS registry", () => {
     }
   });
 
+  it("restores pending keyboard reports and CDC packets behind a USBFS hub", () => {
+    const bridge = new EmulatorBridge("xiao-ch32x035");
+    try {
+      bridge.usb_peer("hub:keyboard,storage,cdc", new Uint8Array());
+      bridge.usb_peer("input:1", Uint8Array.of(0, 0, 4, 0, 0, 0, 0, 0));
+      bridge.usb_peer("sector:2:3", new Uint8Array(512).fill(42));
+      bridge.usb_peer("input:3", Uint8Array.of(65));
+      const state = bridge.save_state(false);
+      bridge.usb_peer("detach", new Uint8Array());
+      bridge.restore_state(state);
+      expect(JSON.parse(bridge.usb_state_json()!).peer.ports).toMatchObject([
+        { device: "keyboard", pending: 1 },
+        { device: "storage" },
+        { device: "cdc", pending: 1 },
+      ]);
+    } finally {
+      bridge.free();
+    }
+  });
+
   it("has unique ids and non-empty display names", () => {
     const ids = BOARDS.map((b) => b.id);
     expect(new Set(ids).size).toBe(ids.length);
