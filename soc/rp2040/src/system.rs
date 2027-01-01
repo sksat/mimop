@@ -1107,7 +1107,7 @@ fn pio_next_due(periph: &Peripherals) -> u64 {
 }
 
 /// A decoded pollable read: which register word and which lane of it.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct PollRead {
     /// `Some(block)` for a PIO status register at `offset`, `None` for
     /// core 0's SIO FIFO_ST.
@@ -1448,10 +1448,9 @@ impl BusAccessor<MasterId> for TimerLapBus<'_> {
             }
             return self.fail(address);
         }
-        if let MmioRegion::Timer {
-            offset: offset @ (0x08 | 0x0C | 0x24 | 0x28),
-            ..
-        } = decode_mmio(address)
+        let offset = address & 0xfff;
+        if address & !0x3fff == 0x4005_4000
+            && matches!(offset, 0x08 | 0x0C | 0x24 | 0x28)
             && self.timer_phases.len() < POLL_LAP_MAX_MEMORY_READS
             && let Some(value) = self.timer.time_read(self.tick, offset, &mut self.latch)
         {
@@ -1595,6 +1594,7 @@ const POLL_LAP_MAX: usize = 16;
 /// PartialEq is used by the debug cross-check when a cached lap is reused.
 #[derive(PartialEq)]
 struct PollLap {
+    read: PollRead,
     /// Ticks (= instructions) per lap.
     period: u64,
     /// Ticks from lap entry to the tick that executes the pollable read.
@@ -1674,6 +1674,7 @@ fn prove_poll_lap(
         if sim.pc == cpu.pc {
             let (addr, width, value) = probe.read?;
             return (sim == *cpu).then_some(PollLap {
+                read: PollRead::decode(addr, width)?,
                 period: (phase + 1) as u64,
                 read_offset,
                 addr,
@@ -1748,7 +1749,7 @@ impl CachedLap {
             && self.lap.pcs[..self.lap.period as usize]
                 .iter()
                 .all(|&pc| cache.lookup(pc).is_some())
-            && poll_value(periph, self.lap.addr, self.lap.width) == Some(self.lap.value)
+            && self.lap.read.value(periph) == Some(self.lap.value)
             && self
                 .lap
                 .memory_reads
@@ -1944,7 +1945,7 @@ fn poll_fast_forward_plain(
     let mut next_pio = next_pio;
     let mut cur = h;
     // Decoded once: the loop below re-reads the value after every PIO event.
-    let read = PollRead::decode(lap.addr, lap.width)?;
+    let read = lap.read;
     loop {
         while next_pio < t {
             debug_assert!(next_pio >= cur);
@@ -2287,7 +2288,7 @@ fn poll_fast_forward_dma(
         return None;
     };
     backoff.pc = u32::MAX;
-    let read = PollRead::decode(lap.addr, lap.width)?;
+    let read = lap.read;
     let h = tick.0;
     let first_read = h + lap.read_offset;
     // Invariant for the loop below: `t + period <= end`, hence `t < end`.
@@ -8162,10 +8163,10 @@ impl<'a> BusAccessor<MasterId> for SystemBus<'a> {
     // Memory reads belong in the execution loop. Whether that happens must not
     // depend on how large the peripheral route is.
     #[inline(always)]
-    fn read32(&mut self, ctx: &MasterId, address: u32) -> Result<u32, mimop::bus::BusError> {
+    fn read32(&mut self, _ctx: &MasterId, address: u32) -> Result<u32, mimop::bus::BusError> {
         self.profile.inc_bus_reads();
         if Self::is_memory_candidate(address)
-            && let Ok(v) = self.bus.read32(ctx, address)
+            && let Some(v) = self.bus.peek_read32(address)
         {
             return Ok(v);
         }

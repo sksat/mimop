@@ -76,12 +76,15 @@ const CODE_LINE_COUNT: usize = (264 * 1024) / CODE_LINE_BYTES as usize;
 /// Lines of SRAM from which an instruction has entered a decode cache.
 #[derive(Clone)]
 struct CodeLineMap {
+    // Conservative upper bound for writes that could invalidate a decoded instruction.
+    highest: u32,
     bits: [u64; CODE_LINE_COUNT.div_ceil(64)],
 }
 
 impl Default for CodeLineMap {
     fn default() -> Self {
         Self {
+            highest: 0,
             bits: [0; CODE_LINE_COUNT.div_ceil(64)],
         }
     }
@@ -100,6 +103,9 @@ impl CodeLineMap {
         if offset >= RP2040_MEMORY_MAP.sram_size as u32 || width == 0 {
             return;
         }
+        self.highest = self
+            .highest
+            .max(address.saturating_add(width - 1) | (CODE_LINE_BYTES - 1));
         let first = (offset / CODE_LINE_BYTES) as usize;
         self.bits[first / 64] |= 1u64 << (first % 64);
         if width <= CODE_LINE_BYTES - (address & (CODE_LINE_BYTES - 1)) {
@@ -132,7 +138,15 @@ impl CodeLineMap {
             return false;
         }
         let last = Self::line(address.saturating_add(len - 1)).unwrap_or(CODE_LINE_COUNT - 1);
-        (first + 1..=last).any(|line| self.bits[line / 64] & (1u64 << (line % 64)) != 0)
+        let low = u64::MAX << (first % 64);
+        let high = u64::MAX >> (63 - last % 64);
+        let words = &self.bits[first / 64..=last / 64];
+        if words.len() == 1 {
+            return words[0] & low & high != 0;
+        }
+        words[0] & low != 0
+            || words[words.len() - 1] & high != 0
+            || words[1..words.len() - 1].iter().any(|&bits| bits != 0)
     }
 
     fn unmark(&mut self, start: u32, end: u32) {
@@ -143,6 +157,7 @@ impl CodeLineMap {
     }
 
     fn clear(&mut self) {
+        self.highest = 0;
         self.bits.fill(0);
     }
 }
@@ -478,7 +493,7 @@ impl ArbitratedBus {
             || to > ram.size().saturating_sub(n)
             || n > ram.size()
             || (from < to && to < from + n)
-            || self.code_lines.hits(dst, len)
+            || (dst <= self.code_lines.highest && self.code_lines.hits(dst, len))
         {
             return false;
         }
@@ -669,8 +684,9 @@ impl ArbitratedBus {
         if ready == self.parked_flash.is_none() {
             return;
         }
+        // Recorded DMA operands rely on the same mapping as decoded instructions.
+        self.traces = Default::default();
         if ready {
-            self.traces = Default::default();
             *self.inner.xip_mut() = self.parked_flash.take().unwrap();
         } else {
             self.parked_flash = Some(std::mem::replace(
@@ -804,6 +820,26 @@ mod tests {
     use super::*;
 
     /// RP2040 §2.6.3.2. A maintenance store invalidates one eight-byte line.
+    #[test]
+    fn code_line_ranges_match_byte_intersection() {
+        let mut lines = CodeLineMap::default();
+        let base = RP2040_MEMORY_MAP.sram_base;
+        for i in [0, 63, 64, 150] {
+            lines.mark_code(base + i * 32, 2);
+        }
+        for start in 0..4800 {
+            for n in [0, 1, 4, 32, 64, 2048, 4096] {
+                assert_eq!(
+                    lines.hits(base + start, n),
+                    n != 0
+                        && [0, 63, 64, 150]
+                            .iter()
+                            .any(|i| start < (i + 1) * 32 && start + n > i * 32)
+                );
+            }
+        }
+    }
+
     #[test]
     fn xip_line_invalidation() {
         let mut bus = ArbitratedBus::new();
