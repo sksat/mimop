@@ -242,3 +242,35 @@ fn packed_overrun_and_stereo_alignment() {
         assert!(!r.irq());
     }
 }
+
+// RM0390 §27.5.3 and RM0433 §§52.3, 52.5.3. The B preamble precedes the payload.
+#[test]
+fn block_interrupt_precedes_payload() {
+    for receive in [true, false] {
+        let mut r = if receive {
+            locked(0)
+        } else {
+            let mut r = Receiver::default();
+            r.write(0, 5, !0).unwrap();
+            frame(&mut r, 0xe2, 0);
+            r
+        };
+        r.write(4, 16, !0).unwrap();
+        for i in (0..8).rev() {
+            assert!(!r.irq());
+            r.symbol(0, 0xe8 & (1 << i) != 0, 8);
+        }
+        assert!(r.irq());
+        assert!(!r.data_dma());
+        r.write(12, 16, !0).unwrap();
+        r.write(0, 7, !0).unwrap();
+        let mut r: Receiver = serde_json::from_slice(&serde_json::to_vec(&r).unwrap()).unwrap();
+        for n in 0..28 {
+            let level = n % 2 == 0;
+            r.symbol(0, level, 8);
+            r.symbol(0, level, 8);
+        }
+        assert!(!r.irq());
+        assert_eq!(r.data_dma(), receive);
+    }
+}

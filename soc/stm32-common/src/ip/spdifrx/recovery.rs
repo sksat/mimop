@@ -91,8 +91,7 @@ impl Recovery {
             self.elapsed += self.widths.iter().copied().map(u32::from).sum::<u32>();
             self.position += 8;
             self.search = 0;
-            r.preamble = pre;
-            r.bits = 0;
+            r.begin(pre);
             return;
         }
         let size = self.code(w);

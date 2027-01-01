@@ -141,7 +141,7 @@ impl Receiver {
             return;
         }
         if self.count == 8 {
-            self.preamble = match self.history {
+            let preamble = match self.history {
                 0xe8 | 0x17 => 1,
                 0xe2 | 0x1d => 2,
                 0xe4 | 0x1b => 3,
@@ -154,7 +154,7 @@ impl Receiver {
                     return;
                 }
             };
-            self.bits = 0;
+            self.begin(preamble);
             return;
         }
         let change = matches!(self.history & 3, 1 | 2);
@@ -176,13 +176,19 @@ impl Receiver {
             }
         }
     }
-    fn accept(&mut self) {
-        if self.preamble == 1 {
+    // Latch reception at B so a mid-payload enable waits for the next block.
+    fn begin(&mut self, preamble: u8) {
+        self.preamble = preamble;
+        self.bits = 0;
+        if self.locked && preamble == 1 {
             self.flags |= 16;
             self.receiving = self.cr & 3 == 3;
             self.block = Some(0);
             self.control = 0;
         }
+    }
+
+    fn accept(&mut self) {
         let Some(n) = self.block else { return };
         if self.preamble
             != if n == 0 {
