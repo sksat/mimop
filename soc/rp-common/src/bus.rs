@@ -27,7 +27,7 @@ pub struct MemoryMap {
 pub struct SimpleBus {
     /// ROM, XIP and SRAM, indexed by [`SimpleBus::ROM`] / [`SimpleBus::XIP`] /
     /// [`SimpleBus::SRAM`] (also the address nibble `address >> 28`).
-    mem: [FlatMemory; 3],
+    mem: [FlatMemory; 4],
 }
 
 const ROM: usize = SimpleBus::ROM;
@@ -38,6 +38,23 @@ impl SimpleBus {
     pub const ROM: usize = 0;
     pub const XIP: usize = 1;
     pub const SRAM: usize = 2;
+    /// Backing array for clipped fetch windows when direct data reads are gated.
+    pub const PARKED: usize = 3;
+
+    pub fn map_xip(&mut self, enabled: bool) {
+        if enabled == (self.xip().size() == 0) {
+            self.mem.swap(XIP, Self::PARKED);
+        }
+    }
+
+    pub fn flash_array_mut(&mut self) -> &mut FlatMemory {
+        let i = if self.xip().size() == 0 {
+            Self::PARKED
+        } else {
+            XIP
+        };
+        &mut self.mem[i]
+    }
 
     /// Build the bus for the given SoC memory geometry.
     pub fn with_map(map: &MemoryMap) -> Self {
@@ -46,6 +63,7 @@ impl SimpleBus {
                 FlatMemory::new(map.rom_base, map.rom_size, true),
                 FlatMemory::new(map.xip_base, map.xip_size, true),
                 FlatMemory::new(map.sram_base, map.sram_size, false),
+                FlatMemory::new(map.xip_base, 0, true),
             ],
         }
     }

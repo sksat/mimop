@@ -26,6 +26,7 @@ pub(crate) enum Memory {
     Rom = SimpleBus::ROM,
     Xip = SimpleBus::XIP,
     Sram = SimpleBus::SRAM,
+    Parked = SimpleBus::PARKED,
 }
 
 /// Executable bytes in one fixed memory for one core's quiet-loop policy.

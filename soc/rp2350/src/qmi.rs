@@ -5,7 +5,6 @@
 
 use mimop::components::spi_nor::{LineLevel, LineLevels, SpiNor};
 use mimop_rp_common::bus::SimpleBus;
-use mimop_rp_common::memory::FlatMemory;
 use std::collections::VecDeque;
 mod psram;
 
@@ -80,7 +79,6 @@ pub struct Qmi {
     stream_addr: u32,
     stream_ctr: u32,
     stream_fifo: std::collections::VecDeque<u32>,
-    pub(crate) parked_flash: Option<FlatMemory>,
     read_path: ReadPath,
     cache: mimop_rp_common::xip::XipCache,
     psram: Option<psram::Psram>,
@@ -117,7 +115,6 @@ impl Default for Qmi {
             stream_addr: 0,
             stream_ctr: 0,
             stream_fifo: Default::default(),
-            parked_flash: None,
             read_path: ReadPath::Plain,
             cache: Default::default(),
             psram: None,
@@ -136,15 +133,11 @@ impl Qmi {
         if self.rx.len() > 4 || self.tx.len() > 4 {
             return Err("QMI direct FIFO level exceeds four entries".into());
         }
-        let storage_valid = match &self.parked_flash {
-            Some(flash) => {
-                flash.base() == 0x1000_0000
-                    && flash.size() == self.flash.capacity
-                    && flash.is_read_only()
-                    && bus.xip().size() == 0
-            }
-            None => bus.xip().size() == self.flash.capacity,
-        };
+        let parked = bus.memory(SimpleBus::PARKED);
+        let storage_valid = parked.base() == 0x1000_0000
+            && parked.is_read_only()
+            && ((parked.size() == self.flash.capacity && bus.xip().size() == 0)
+                || (parked.size() == 0 && bus.xip().size() == self.flash.capacity));
         if self
             .psram
             .as_ref()
@@ -161,7 +154,6 @@ impl Qmi {
 
     pub fn reset_controller(&mut self, bus: &mut SimpleBus) {
         let flash = std::mem::take(&mut self.flash);
-        let parked_flash = self.parked_flash.take();
         let generation = self.generation.wrapping_add(1);
         let mode = (self.cache.exact, self.cache.strict, self.e11);
         let psram = self.psram.take();
@@ -170,7 +162,6 @@ impl Qmi {
         self.psram = psram;
         self.flash = flash;
         self.flash.changed_lines = Some(Default::default());
-        self.parked_flash = parked_flash;
         self.generation = generation;
         self.refresh_read_path();
         self.sync_xip(bus);
@@ -252,10 +243,7 @@ impl Qmi {
     }
 
     pub fn flash_size(&self, bus: &SimpleBus) -> usize {
-        self.parked_flash
-            .as_ref()
-            .unwrap_or_else(|| bus.xip())
-            .size()
+        self.plain_bytes(bus).len()
     }
 
     pub fn translate_address(&self, virtual_address: u32) -> Option<u32> {
@@ -269,8 +257,8 @@ impl Qmi {
     }
 
     /// Bound direct instruction fetches by the nearest exceptional lines.
-    pub(crate) fn fetch_range(&self, pc: u32) -> Option<std::ops::Range<u32>> {
-        let flash = self.parked_flash.as_ref()?;
+    pub(crate) fn fetch_range(&self, bus: &SimpleBus, pc: u32) -> Option<std::ops::Range<u32>> {
+        let flash = bus.memory(SimpleBus::PARKED);
         if self.cache.exact
             || self.read_path != ReadPath::Plain
             || !flash.contains(pc)
@@ -302,10 +290,11 @@ impl Qmi {
     }
 
     pub fn plain_bytes<'a>(&'a self, bus: &'a SimpleBus) -> &'a [u8] {
-        self.parked_flash
-            .as_ref()
-            .unwrap_or_else(|| bus.xip())
-            .as_slice()
+        if bus.xip().size() == 0 {
+            bus.memory(SimpleBus::PARKED).as_slice()
+        } else {
+            bus.xip().as_slice()
+        }
     }
 
     pub fn write_mapped(
@@ -315,23 +304,12 @@ impl Qmi {
         value: u32,
         lines: LineLevels,
     ) {
-        if let Some(mut flash) = self.parked_flash.take() {
-            self.write_with_lines(offset, value, lines, flash.as_mut_slice());
-            self.parked_flash = Some(flash);
-        } else {
-            self.write_with_lines(offset, value, lines, bus.xip_mut().as_mut_slice());
-        }
+        self.write_with_lines(offset, value, lines, bus.flash_array_mut().as_mut_slice());
         self.sync_xip(bus);
     }
 
     pub fn read_mapped<const N: usize>(&mut self, bus: &mut SimpleBus, address: u32) -> [u8; N] {
-        let out = if let Some(mut flash) = self.parked_flash.take() {
-            let out = self.xip_read(address, flash.as_mut_slice());
-            self.parked_flash = Some(flash);
-            out
-        } else {
-            self.xip_read(address, bus.xip_mut().as_mut_slice())
-        };
+        let out = self.xip_read(address, bus.flash_array_mut().as_mut_slice());
         self.sync_xip(bus);
         out
     }
@@ -498,29 +476,18 @@ impl Qmi {
     }
 
     pub fn read_xip_ctrl_mapped(&mut self, bus: &mut SimpleBus, offset: u32) -> u32 {
-        let value = if let Some(mut flash) = self.parked_flash.take() {
-            let value = self.read_xip_ctrl(offset, flash.as_mut_slice());
-            self.parked_flash = Some(flash);
-            value
-        } else {
-            self.read_xip_ctrl(offset, bus.xip_mut().as_mut_slice())
-        };
+        let value = self.read_xip_ctrl(offset, bus.flash_array_mut().as_mut_slice());
         self.sync_xip(bus);
         value
     }
 
     pub fn write_xip_ctrl_mapped(&mut self, bus: &mut SimpleBus, offset: u32, value: u32) {
-        if let Some(mut flash) = self.parked_flash.take() {
-            self.write_xip_ctrl(offset, value, flash.as_mut_slice());
-            self.parked_flash = Some(flash);
-        } else {
-            self.write_xip_ctrl(offset, value, bus.xip_mut().as_mut_slice());
-        }
+        self.write_xip_ctrl(offset, value, bus.flash_array_mut().as_mut_slice());
         self.sync_xip(bus);
     }
 
     fn sync_xip(&mut self, bus: &mut SimpleBus) {
-        if !self.cache.exact
+        let enabled = !self.cache.exact
             && self.read_path() == ReadPath::Plain
             && !((self.flash_override
                 || self
@@ -528,17 +495,8 @@ impl Qmi {
                     .changed_lines
                     .as_ref()
                     .is_some_and(|l| !l.is_empty()))
-                && self.xip_ctrl & 9 == 1)
-        {
-            if let Some(flash) = self.parked_flash.take() {
-                *bus.xip_mut() = flash;
-            }
-        } else if self.parked_flash.is_none() {
-            self.parked_flash = Some(std::mem::replace(
-                bus.xip_mut(),
-                FlatMemory::new(0x1000_0000, 0, true),
-            ));
-        }
+                && self.xip_ctrl & 9 == 1);
+        bus.map_xip(enabled);
     }
 
     pub fn stream_ready(&self) -> bool {
@@ -594,7 +552,7 @@ impl Qmi {
         len: usize,
         program: Option<&[u8]>,
     ) -> Option<()> {
-        let array = self.parked_flash.as_mut().unwrap_or_else(|| bus.xip_mut());
+        let array = bus.flash_array_mut();
         mimop_rp_common::xip::rom_update(
             &mut self.flash,
             array.as_mut_slice(),
@@ -1243,8 +1201,10 @@ fn exact_counters_include_bypass() {
 #[test]
 fn e11_retags_after_writeback() {
     for enabled in [true, false] {
-        let mut q = Qmi::default();
-        q.e11 = enabled;
+        let mut q = Qmi {
+            e11: enabled,
+            ..Qmi::default()
+        };
         q.attach_psram().unwrap();
         let mut bus = SimpleBus::with_map(&crate::system::RP2350_MEMORY_MAP);
         q.write_xip_ctrl_mapped(&mut bus, 0, 0x883);

@@ -8356,18 +8356,7 @@ impl<'a, L> SystemBus<'a, L> {
 impl<Ctx, L> WindowFetch<Ctx> for SystemBus<'_, L> {
     #[inline(always)]
     fn fetch_memory(&self, memory: Memory) -> &mimop_rp_common::memory::FlatMemory {
-        let mem = self.bus.memory(memory as usize);
-        if mem.size() == 0
-            && matches!(memory, Memory::Xip)
-            && let Some(flash) = self
-                .periph
-                .qmi
-                .as_ref()
-                .and_then(|q| q.parked_flash.as_ref())
-        {
-            return flash;
-        }
-        mem
+        self.bus.memory(memory as usize)
     }
 
     #[cold]
@@ -8382,12 +8371,16 @@ impl<Ctx, L> WindowFetch<Ctx> for SystemBus<'_, L> {
         let mem = self.bus.memory(memory as usize);
         if mem.size() == 0
             && matches!(memory, Memory::Xip)
-            && let Some(r) = self.periph.qmi.as_ref().and_then(|q| q.fetch_range(pc))
+            && let Some(r) = self
+                .periph
+                .qmi
+                .as_ref()
+                .and_then(|q| q.fetch_range(self.bus, pc))
         {
             return FetchWindow {
                 lo: r.start,
                 len: r.end - r.start,
-                memory,
+                memory: Memory::Parked,
             };
         }
         let w = FetchWindow {
@@ -8914,8 +8907,8 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
     fn fetch16_fast(&self, _ctx: &Ctx, address: u32) -> Option<u16> {
         self.bus.read16_memory(address).or_else(|| {
             let q = self.periph.qmi.as_ref()?;
-            q.fetch_range(address)?;
-            q.parked_flash.as_ref()?.read16(address)
+            q.fetch_range(self.bus, address)?;
+            self.bus.memory(SimpleBus::PARKED).read16(address)
         })
     }
 
