@@ -91,6 +91,7 @@ All crates in the workspace share one version and are released together.
   and inline output enable. RP2350 PIO now enforces ACCESSCTRL isolation, synchronises
   GPIO inputs and preserves divider phase and stalled instructions across save and restore.
   SLEEP stops the peripheral clocks that firmware selects, including SPI, I2C and USB.
+  RP2040 and RP2350 skip bus monitoring during ordinary memory access when counters, priorities and memory gates are inactive.
   SSI and QMI writes can leave stale XIP data until firmware invalidates it.
   RP2040 gains 60-bit SSI FIFO addresses, cache SRAM and flush waits.
   RP2350 gains cache pinning, Non-secure access checks and write-back to
