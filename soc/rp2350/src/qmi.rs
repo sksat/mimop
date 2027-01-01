@@ -815,17 +815,32 @@ impl Qmi {
             return;
         }
         if let Some(word) = self.tx.pop_front() {
-            let bits = if word & 0x40000 != 0 { 16u64 } else { 8 };
-            let cycles = (bits >> (word >> 16 & 3)) * timing::divider(self.direct_csr >> 22);
-            let delay = u64::from(self.direct_csr >> 30).div_ceil(2);
-            self.timing.direct = Some((now.saturating_add(cycles + delay), word));
+            self.direct_byte(now.max(self.timing.done), word, word & 0x40000 == 0);
         }
+    }
+    fn direct_byte(&mut self, start: u64, word: u32, last: bool) {
+        let clocks = 8 >> (word >> 16 & 3);
+        let cycles = clocks * timing::divider(self.direct_csr >> 22);
+        let delay = if last {
+            u64::from(self.direct_csr >> 30).div_ceil(2)
+        } else {
+            0
+        };
+        self.timing.direct = Some(timing::Direct {
+            end: start.saturating_add(cycles + delay),
+            word,
+            last,
+        });
     }
     pub(crate) fn advance_direct(&mut self, bus: &mut SimpleBus, now: u64) {
         self.request.0 = now;
-        while let Some((end, word)) = self.timing.direct {
+        while let Some(timing::Direct { end, word, last }) = self.timing.direct {
             if end > now {
                 break;
+            }
+            if !last {
+                self.direct_byte(end, word, true);
+                continue;
             }
             self.timing.direct = None;
             self.flash.set_time(end, crate::timer::SYS_CLK_HZ / 1000000);
@@ -908,7 +923,11 @@ impl Qmi {
     pub fn read(&mut self, offset: u32) -> u32 {
         match offset {
             0 => {
-                let mut csr = self.direct_csr | (u32::from(self.timing.direct.is_some()) << 1);
+                let busy = self.direct_enabled()
+                    && (self.timing.direct.is_some()
+                        || !self.tx.is_empty()
+                        || self.timing.done > self.request.0);
+                let mut csr = self.direct_csr | (u32::from(busy) << 1);
                 if self.tx.is_empty() {
                     csr |= 1 << 11;
                 }
@@ -1583,4 +1602,28 @@ fn translated_high_window() {
     assert!(q.probe_xip(&b, 0x10c00000, 4, false, false));
     assert_eq!(q.read_alias::<1>(&mut b, 0x10c00000), Some([42]));
     assert_eq!(q.read_alias::<1>(&mut b, 0x10c01000), None);
+}
+
+/// RP2350 Table 1403. The divider is sampled for each byte and BUSY includes RX backpressure.
+#[test]
+fn direct_byte_divider_and_backpressure() {
+    let mut q = Qmi::default();
+    let mut b = SimpleBus::with_map(&crate::system::RP2350_MEMORY_MAP);
+    q.configure_cache(&mut b, true, false);
+    q.write_mapped(&mut b, 0, 5 | 4 << 22, LineLevels::default());
+    q.write_mapped(&mut b, 4, 1 << 18 | 0x9f, LineLevels::default());
+    q.advance_direct(&mut b, 24);
+    q.write_mapped(&mut b, 0, 5 | 2 << 22, LineLevels::default());
+    q.advance_direct(&mut b, 47);
+    assert!(!q.direct_rx_available());
+    q.advance_direct(&mut b, 48);
+    assert!(q.direct_rx_available());
+    for _ in 0..4 {
+        q.write_mapped(&mut b, 4, 0, LineLevels::default());
+    }
+    q.advance_direct(&mut b, 128);
+    assert_eq!(q.read(0) & 0x20002, 0x20002);
+    q.read(8);
+    q.advance_direct(&mut b, 144);
+    assert_eq!(q.read(0) & 2, 0);
 }

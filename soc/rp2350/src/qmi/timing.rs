@@ -60,7 +60,14 @@ pub(super) struct Timing {
     release: u64,
     deselect: u64,
     pub resume: [u64; 3],
-    pub direct: Option<(u64, u32)>,
+    pub direct: Option<Direct>,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub(super) struct Direct {
+    pub end: u64,
+    pub word: u32,
+    pub last: bool,
 }
 
 impl Timing {
