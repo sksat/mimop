@@ -370,3 +370,61 @@ fn nssp_empty_and_late_refill() {
         }
     }
 }
+
+// RM0444 §§35.5.9, 35.5.14 and RM0351 §§42.4.9, 42.4.14.
+// The receive-only CRC buffer holds one frame regardless of FRXTH.
+#[test]
+fn crc_receiver_single_buffer() {
+    for mode in [CR1_RXONLY, CR1_BIDIMODE] {
+        for bits in [8, 16] {
+            let mut s = SpiV2::new(Caps::BASIC);
+            let t = Tick(0);
+            s.write(
+                CR2,
+                (bits - 1) << CR2_DS_SHIFT | CR2_RXDMAEN | CR2_RXNEIE | CR2_ERRIE,
+                !0,
+                t,
+            );
+            s.write(CR1, CR1_SPE | mode | CR1_CRCEN, !0, t);
+            assert_eq!(s.slave_frame(0x35, bits as u8), None);
+            assert!(s.rx_dma_request() && s.irq_line());
+            assert_eq!(
+                s.read(SR, t) & (SR_OVR | SR_RXNE | 3 << SR_FRLVL_SHIFT),
+                SR_RXNE
+            );
+            let mut restored: SpiV2 =
+                serde_json::from_slice(&serde_json::to_vec(&s).unwrap()).unwrap();
+            restored.slave_frame(0x9a, bits as u8);
+            assert_ne!(restored.read(SR, t) & SR_OVR, 0);
+            assert_eq!(restored.read(DR, t), 0x35);
+            assert!(!restored.rx_dma_request() && restored.irq_line());
+            restored.read(SR, t);
+            assert!(!restored.irq_line());
+        }
+    }
+}
+
+// RM0444 §35.5.14. The RX DMA count excludes both halves of CRC16.
+#[test]
+fn receiver_dma_crc16_single_buffer() {
+    let mut s = SpiV2::new(Caps::I2S);
+    let mut port = SpiPort::default();
+    port.idle_miso = 1;
+    let t = Tick(0);
+    s.write(CR2, CR2_DS_8BIT | CR2_RXDMAEN | CR2_ERRIE, !0, t);
+    s.write(CRCPR, 0x1021, !0, t);
+    s.write(CR1, MASTER | CR1_RXONLY | CR1_CRCL | CR1_CRCEN, !0, t);
+    s.sync(Tick(15), &mut port);
+    assert!(!s.rx_dma_request());
+    s.sync(Tick(16), &mut port);
+    assert!(s.rx_dma_request());
+    assert_eq!(s.read(DR, Tick(16)), 1);
+    s.dma_complete(false);
+    for (tick, byte) in [(32, 0x10), (48, 0x21)] {
+        port.idle_miso = byte;
+        s.sync(Tick(tick), &mut port);
+        assert_eq!(s.read(DR, Tick(tick)), u32::from(byte));
+        assert!(!s.irq_line());
+    }
+    assert_eq!(s.read(RXCRCR, Tick(48)), 0x1021);
+}

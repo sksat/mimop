@@ -351,6 +351,13 @@ impl<I: Generation> Controller<I> {
         } else {
             0
         };
+        // Receive-only CRC bypasses the FIFO threshold and level counter.
+        if self.single_rx_buffer() {
+            return self.errors
+                | busy
+                | I::status(self.cr2, self.tx.len(), 0)
+                | if self.rx.is_empty() { 0 } else { SR_RXNE };
+        }
         self.errors | busy | I::status(self.cr2, self.tx.len(), self.rx.len())
     }
 
@@ -460,6 +467,9 @@ impl<I: Generation> Controller<I> {
             self.cr1 & CR1_RXONLY != 0
         }
     }
+    fn single_rx_buffer(&self) -> bool {
+        I::FIFO && self.cr1 & CR1_CRCEN != 0 && self.receiving_only()
+    }
     fn crc_width(&self) -> u8 {
         if self.cr1 & CR1_DFF != 0 { 16 } else { 8 }
     }
@@ -528,7 +538,9 @@ impl<I: Generation> Controller<I> {
         }
         if receive {
             let width = Self::width(bits);
-            if self.rx.len() + width > Self::capacity() {
+            if self.rx.len() + width > Self::capacity()
+                || self.single_rx_buffer() && !self.rx.is_empty()
+            {
                 self.errors |= SR_OVR;
                 self.ovr_dr_read = false;
             } else {
