@@ -99,27 +99,20 @@ impl Stm32h743System {
         xor: u8,
     ) -> Result<(), mimop::board_io::InputError> {
         use mimop::board_io::InputError;
-        use mimop::bus::BusAccessor;
-        if u32::try_from(addr)
-            .ok()
-            .and_then(|a| crate::memory_map::window(a, 1))
-            .is_none_or(|(i, _)| i == 0)
-            || xor == 0
-        {
-            return Err(InputError::InvalidArgument(format!(
-                "SRAM XOR at {addr:#x}"
-            )));
-        }
-        let addr = addr as u32;
-        let value = self
+        let bad_address = || InputError::InvalidArgument(format!("SRAM XOR at {addr:#x}"));
+        let addr = u32::try_from(addr).map_err(|_| bad_address())?;
+        let (bank, _) = crate::memory_map::window(addr, 1).ok_or_else(bad_address)?;
+        let mask = if matches!(bank, 1 | crate::memory_map::AXI_SRAM) {
+            7
+        } else {
+            3
+        };
+        if !self
             .bus
-            .peek(addr, 1)
-            .ok_or_else(|| InputError::InvalidArgument(format!("SRAM address {addr:#x}")))?
-            as u8
-            ^ xor;
-        self.bus
-            .write8(&(), addr, value)
-            .map_err(|e| InputError::InvalidArgument(format!("{e:?}")))?;
+            .inject_ram_fault(addr & !mask, u64::from(xor) << ((addr & mask) * 8), 0)
+        {
+            return Err(bad_address());
+        }
         self.cache = DecodeCache::new();
         self.boundary_dirty = true;
         self.poll_ff_backoff = Backoff::default();

@@ -207,3 +207,13 @@ fn injected_load_is_partition_independent() {
     assert!(step.save_state().unwrap() == once.save_state().unwrap());
     assert!(step.save_state().unwrap() == chunks.save_state().unwrap());
 }
+
+// RM0433 §2.4. An SRAM XOR is a physical fault, including the upper AXI lanes.
+#[test]
+fn byte_injection_keeps_the_original_check_bits() {
+    let mut s = program(&[0xe7fe]);
+    s.inject_sram_xor(0x24000007, 128).unwrap();
+    assert_eq!(s.peek(0x24000007, 1), Some(128));
+    assert_eq!(s.cpu_read32(0x24000004), Ok(0));
+    assert_eq!(s.cpu_read32(D1 + 36), Ok(1));
+}
