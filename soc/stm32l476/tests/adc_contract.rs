@@ -513,6 +513,28 @@ fn regular_dual_common_data() {
     assert_eq!(b.read32(&(), CCR + 4), Ok(819 | 1638 << 16));
 }
 
+// RM0351 Table 122, minimum interleaving delay.
+#[test]
+fn interleaved_slave_starts_after_master_sampling() {
+    let mut b = powered(A);
+    b.set_analog_input(1, Some(660));
+    b.set_analog_input(2, Some(1320));
+    write(&mut b, A + 0x108, 0);
+    write(&mut b, A + 0x108, REG);
+    b.sync(Tick(160));
+    write(&mut b, CCR, 1 << 16 | 7);
+    for (unit, ch) in [(A, 1), (A + 256, 2)] {
+        write(&mut b, unit + 48, ch << 6);
+        write(&mut b, unit + 8, REG | 1);
+    }
+    b.sync(Tick(164));
+    write(&mut b, A + 8, REG | 5);
+    b.sync(Tick(182));
+    assert_eq!(b.read32(&(), CCR + 4), Ok(819));
+    b.sync(Tick(183));
+    assert_eq!(b.read32(&(), CCR + 4), Ok(819 | 1638 << 16));
+}
+
 // RM0351 §§19.4.4–6, DS10198 table 16. PA4 is DAC1_OUT1 and ADC12_IN9.
 #[test]
 fn dac_drives_adc_pad_and_pending_value_survives_wfi() {

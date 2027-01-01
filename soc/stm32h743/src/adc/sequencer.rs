@@ -86,7 +86,7 @@ impl Unit {
     }
     pub(super) fn arm(&mut self, i: usize, c: &Common, cmd: u32) -> Write {
         let cfg = self.r[CFGR];
-        if i < 2 && !matches!(c.ccr & DUAL, 0 | 1 | 5 | 6) {
+        if i < 2 && !matches!(c.ccr & DUAL, 0 | 1 | 3 | 5..=7) {
             return Err("unsupported ADC dual mode");
         }
 
@@ -180,7 +180,7 @@ impl Unit {
             if busy {
                 PREEMPT_HALF_CYCLES
             } else {
-                TRIGGER_HALF_CYCLES
+                TRIGGER_HALF_CYCLES + if j == 0 { self.slave_delay } else { 0 }
             },
         )
     }
@@ -196,11 +196,20 @@ impl Unit {
             self.sampling()
         }
     }
+    pub(super) fn interleaved_delay(&self, ccr: u32) -> Result<u32, &'static str> {
+        let delay = (ccr & DELAY) >> 8;
+        if delay > 8 {
+            return Err("reserved ADC interleaving delay");
+        }
+        Ok(self.sample_duration(0) + (3 + 2 * delay).min(self.scan.bits + 1))
+    }
     fn sampling(&mut self) {
-        let j = self.scan.group;
+        self.begin(Phase::Sample, self.sample_duration(self.scan.group))
+    }
+    fn sample_duration(&self, j: usize) -> u32 {
         let ch = self.channel(j, self.scan.rank[j]);
         let smp = self.r[SMPR1 + ch / 10] >> (3 * (ch % 10)) & 7;
-        self.begin(Phase::Sample, SAMPLE_HALF_CYCLES[smp as usize])
+        SAMPLE_HALF_CYCLES[smp as usize]
     }
     pub(super) fn conversion(&mut self, i: usize, inputs: &Inputs) {
         let j = self.scan.group;

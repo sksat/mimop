@@ -132,6 +132,7 @@ enum Phase {
 }
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Unit {
+    slave_delay: u64,
     #[serde(with = "mimop::state::array")]
     regs: [u32; 46],
     phase: Phase,
@@ -151,6 +152,7 @@ impl Default for Unit {
         regs[8..11].fill(0x0fff0000);
         Self {
             regs,
+            slave_delay: 0,
             phase: Phase::Idle,
             due: None,
             clock: Clock::default(),
@@ -280,9 +282,9 @@ impl Adc {
             CR => {
                 let mode = self.ccr & 31;
                 let paired = match mode {
-                    1 => ADSTART | ADSTP | JADSTART | JADSTP,
+                    1 | 3 => ADSTART | ADSTP | JADSTART | JADSTP,
                     5 => JADSTART | JADSTP,
-                    6 => ADSTART | ADSTP,
+                    6 | 7 => ADSTART | ADSTP,
                     _ => 0,
                 };
                 let cmd = value & paired & !old;
@@ -301,10 +303,21 @@ impl Adc {
                         | JAUTO
                         | if mode == 5 { 0 } else { 0xfc0 };
                     slave.regs[CFGR] = (slave.regs[CFGR] & !fields) | (master.regs[CFGR] & fields);
-                    if mode != 6 {
+                    if !matches!(mode, 6 | 7) {
                         slave.regs[JSQR] = (slave.regs[JSQR] & !0xfc) | (master.regs[JSQR] & 0xfc);
                     }
                     master.control(value, now, r, self.ccr, i)?;
+                    if cmd & ADSTART != 0 {
+                        slave.slave_delay = if matches!(mode, 3 | 7) {
+                            let bits = 12 - 2 * (master.regs[CFGR] >> 3 & 3);
+                            let cycles = (1 + (self.ccr >> 8 & 15)).min(bits);
+                            master.sample_duration(master.channel(master.rank))
+                                + 1
+                                + u64::from(2 * cycles)
+                        } else {
+                            0
+                        };
+                    }
                     slave.control(slave.regs[CR] | cmd, now, r, self.ccr, 1)?;
                     self.units[0] = master;
                     self.units[1] = slave;
@@ -372,7 +385,7 @@ impl Adc {
                     u.j.resume = true;
                 } else {
                     u.clock.restart();
-                    u.sample(now);
+                    u.first_sample(now);
                 }
             }
             if !u.j.active
@@ -429,7 +442,7 @@ impl Unit {
     }
     fn validate_sequence(&self, i: usize, ccr: u32) -> Result<(), &'static str> {
         let cfg = self.regs[CFGR];
-        if i != 2 && !matches!(ccr & 31, 0 | 1 | 5 | 6) {
+        if i != 2 && !matches!(ccr & 31, 0 | 1 | 3 | 5..=7) {
             return Err("unsupported ADC dual mode");
         }
         if cfg & JAUTO != 0 {
@@ -541,7 +554,7 @@ impl Unit {
                     if self.j.active {
                         self.j.resume = true;
                     } else {
-                        self.sample(now);
+                        self.first_sample(now);
                     }
                 }
             }
@@ -667,14 +680,23 @@ impl Unit {
         self.phase = phase;
         self.due = self.clock.after(now, half_cycles);
     }
-    fn sample(&mut self, now: Tick) {
-        let ch = self.active_channel();
-        let smp = self.regs[SMPR1 + (ch / 10) as usize] >> (3 * (ch % 10)) & 7;
+    fn first_sample(&mut self, now: Tick) {
         self.schedule(
             now,
             Phase::Sample,
-            [5, 13, 25, 49, 95, 185, 495, 1281][smp as usize],
+            self.slave_delay + self.sample_duration(self.active_channel()),
         );
+    }
+    fn sample(&mut self, now: Tick) {
+        self.schedule(
+            now,
+            Phase::Sample,
+            self.sample_duration(self.active_channel()),
+        );
+    }
+    fn sample_duration(&self, ch: u32) -> u64 {
+        let smp = self.regs[SMPR1 + (ch / 10) as usize] >> (3 * (ch % 10)) & 7;
+        [5, 13, 25, 49, 95, 185, 495, 1281][smp as usize]
     }
     fn advance(
         &mut self,
@@ -770,6 +792,9 @@ impl Unit {
         self.idle();
     }
     fn valid(&self, now: Tick, i: usize) -> bool {
+        if self.slave_delay > 1306 {
+            return false;
+        }
         let cr = self.regs[CR];
         let remaining = self.due.map_or(0, |t| t.0.saturating_sub(now.0));
         self.regs.iter().enumerate().all(|(n, &v)| {
@@ -821,7 +846,7 @@ impl Unit {
                     self.clock.valid(
                         remaining,
                         if self.phase == Phase::Sample {
-                            1281
+                            1281 + self.slave_delay
                         } else {
                             25
                         },

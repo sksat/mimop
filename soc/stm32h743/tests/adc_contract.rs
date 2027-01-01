@@ -1400,3 +1400,24 @@ fn regular_dual_common_data() {
     assert_ne!(read_adc12(&mut a, ADC2 + CR, 120) & ADSTART, 0);
     assert_eq!(read_adc12(&mut a, CDR, 160), 0x80004000);
 }
+
+// RM0433 Table 222, minimum interleaving delay.
+#[test]
+fn interleaved_slave_starts_after_master_sampling() {
+    let mut a = clocked_adc();
+    a.set_pad(Pad::Pa0C, Some(825), Tick(0));
+    a.set_pad(Pad::Pa1C, Some(1650), Tick(0));
+    for unit in [0, ADC2] {
+        write_adc12(&mut a, unit + CR, ADVREGEN, 0);
+    }
+    write_adc12(&mut a, CCR, 7, 100);
+    for (unit, ch) in [(0, 0), (ADC2, 1)] {
+        write_adc12(&mut a, unit + PCSEL, 1 << ch, 100);
+        write_adc12(&mut a, unit + SQR1, ch << 6, 100);
+        write_adc12(&mut a, unit + CR, ADVREGEN | ADEN, 100);
+    }
+    write_adc12(&mut a, CR, ADVREGEN | ADEN | ADSTART, 120);
+    assert_ne!(read_adc12(&mut a, ADC2 + CR, 120) & ADSTART, 0);
+    assert_eq!(read_adc12(&mut a, CDR, 149), 0x4000);
+    assert_eq!(read_adc12(&mut a, CDR, 150), 0x80004000);
+}

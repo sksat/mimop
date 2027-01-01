@@ -89,6 +89,7 @@ enum Phase {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 struct Unit {
+    slave_delay: u32,
     scan: Scan,
     queue: mimop_stm32_common::ip::adc::InjectedQueue,
     #[serde(with = "mimop::state::array")]
@@ -109,6 +110,7 @@ impl Default for Unit {
         }
         Self {
             r,
+            slave_delay: 0,
             linear: [0; 6],
             scan: Scan::default(),
             queue: Default::default(),
@@ -208,7 +210,8 @@ impl Unit {
     fn valid_phase(&self) -> bool {
         let cr = self.r[CR];
         let ready = self.r[ISR] & LDORDY != 0;
-        if self.credit.0 >= self.credit.1
+        if self.slave_delay > SAMPLE_HALF_CYCLES[7] + 17
+            || self.credit.0 >= self.credit.1
             || cr & DEEPPWD != 0 && cr & ADVREGEN != 0
             || ready != (cr & ADVREGEN != 0 && self.phase != Phase::Ldo)
             || cr & (ADCAL | ADEN) != 0 && !ready
@@ -228,7 +231,7 @@ impl Unit {
                     CAL_HALF_CYCLES
                 }
             }
-            Phase::Latency => PREEMPT_HALF_CYCLES,
+            Phase::Latency => PREEMPT_HALF_CYCLES.max(TRIGGER_HALF_CYCLES + self.slave_delay),
             Phase::Sample => SAMPLE_HALF_CYCLES[7],
             Phase::Sar => sar_half_cycles(16),
             _ => return false,
