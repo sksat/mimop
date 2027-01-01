@@ -94,6 +94,7 @@ enum Target {
     Exti,
     Tim(TimId),
     Gpio(usize),
+    Sai(usize),
     Spdif,
     Spi(SpiId),
     I2c(I2cId),
@@ -114,7 +115,9 @@ impl Target {
             Spi(_) if matches!(off, 0x20 | 0x30) => Native,
             Iwdg | Wwdg | Tim(_) => ApbHalf,
             I2c(_) | Usart(_) if matches!(off, 36 | 40) => Native,
-            Spdif | I2c(_) | Usart(_) | Spi(_) | Rtc | Dac | Hrtim | Syscfg | Lptim(_) => Apb,
+            Sai(_) | Spdif | I2c(_) | Usart(_) | Spi(_) | Rtc | Dac | Hrtim | Syscfg | Lptim(_) => {
+                Apb
+            }
             _ => Native,
         }
     }
@@ -683,7 +686,8 @@ impl Stm32h743Bus {
         }
     }
     pub fn irq_line(&self, irq: usize) -> bool {
-        (irq == 97 && self.spdif_irq())
+        self.sai_irq(irq)
+            || (irq == 97 && self.spdif_irq())
             || self.adc_irq(irq)
             || ((103..=108).contains(&irq) && self.hrtim.as_ref().is_some_and(|h| h.irq(irq - 103)))
             || (irq == 145 && self.ramecc_irq)
@@ -1111,6 +1115,7 @@ impl Stm32h743Bus {
             )
             .unwrap(),
             Target::Gpio(i) if self.rcc.gpio_enabled(i) => self.gpio[i].read_lanes(offset, lanes),
+            Target::Sai(i) => self.access_sai(i, offset, lanes, None),
             Target::Spdif => self.access_spdif(offset, lanes, None),
             Target::Spi(id) if self.rcc.link_enabled(id.gate()) => {
                 self.access_spi(id, offset, lanes, None)
@@ -1200,6 +1205,11 @@ impl Stm32h743Bus {
             return Ok(());
         };
         let result = match target {
+            Target::Sai(i) => {
+                self.access_sai(i, offset, lanes, Some(shifted));
+                self.service_dma();
+                Ok(())
+            }
             Target::Spdif => {
                 self.access_spdif(offset, lanes, Some(shifted));
                 self.service_dma();

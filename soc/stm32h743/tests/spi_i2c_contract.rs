@@ -938,3 +938,29 @@ fn spdifrx_sync_and_interrupt() {
     w(&mut b, R + 0x90, 0);
     assert_eq!(r(&mut b, a), 0);
 }
+
+// RM0433 §§51.4.8, 51.6 and Table 433. PER_CK defaults to the undivided HSI.
+#[test]
+fn sai_master_clocks() {
+    for (i, base) in [0x40015800, 0x40015c00, 0x40016000, 0x58005400]
+        .into_iter()
+        .enumerate()
+    {
+        let mut b = bus();
+        let (en, bit, mux, shift) = match i {
+            0 => (0xf0, 22, 80, 0),
+            1 | 2 => (0xf0, 22 + i, 80, 6),
+            _ => (0xf4, 21, 88, 21),
+        };
+        w(&mut b, R + en, 1 << bit);
+        w(&mut b, R + mux, 4 << shift);
+        assert_eq!(r(&mut b, base + 4), 64);
+        w(&mut b, base + 12, 15);
+        w(&mut b, base + 16, 65536);
+        w(&mut b, base + 32, 0x1234);
+        w(&mut b, base + 4, 0x90080);
+        b.sai_port(i, 0).unwrap();
+        b.sync(Tick(16));
+        assert_eq!(b.sai_port(i, 0).unwrap().take().unwrap().value, 0x1234);
+    }
+}

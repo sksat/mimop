@@ -1,6 +1,12 @@
 //! Instance connections bypass the alternate-function mux. CS observes pad levels.
 use super::*;
 use mimop_stm32_common::ip::spdifrx::Receiver;
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+struct Audio {
+    rx: Option<Receiver>,
+    sai: mimop_stm32_common::ip::sai::Fabric,
+}
+const SAI_IRQ: [usize; 4] = [87, 91, 114, 146];
 const SPDIF_GATE: (u32, u32) = (crate::rcc::registers::APB1LENR, 16);
 use crate::nvic::Nvic;
 use crate::{
@@ -13,7 +19,7 @@ use mimop::state::{RestoreState, StateError};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Links {
-    spdif: Option<Box<Receiver>>,
+    audio: Option<Box<Audio>>,
     pub(super) spi: [Spi; 6],
     pub(super) i2c: [I2c; 4],
     #[serde(skip)]
@@ -34,7 +40,7 @@ pub(super) struct Links {
 impl Links {
     pub(super) fn new() -> Self {
         Self {
-            spdif: None,
+            audio: None,
             spi: SpiId::ALL.map(Spi::new),
             i2c: Default::default(),
             deadline: None,
@@ -173,8 +179,13 @@ impl Stm32h743Bus {
             }
         });
         let security = self.security.as_ref().and_then(|s| s.due);
-        self.links
-            .refresh_deadline(security.into_iter().chain(self.qspi.due).min());
+        self.links.refresh_deadline(
+            security
+                .into_iter()
+                .chain(self.qspi.due)
+                .chain(self.links.audio.as_ref().and_then(|a| a.sai.next_event()))
+                .min(),
+        );
     }
     pub(crate) fn rebuild_links(&mut self) {
         self.security_changed();
@@ -646,6 +657,9 @@ impl Stm32h743Bus {
         if self.qspi.due.is_some_and(|t| t <= now) {
             self.sync_qspi();
         }
+        if let Some(a) = &mut self.links.audio {
+            a.sai.sync(now);
+        }
         let mut sample_nss = false;
         for i in 0..self.links.spi.len() {
             if self.links.spi[i].next_event().is_some_and(|t| t <= now) {
@@ -664,9 +678,90 @@ impl Stm32h743Bus {
             self.sample_ports();
         }
     }
+    pub fn sai_port(
+        &mut self,
+        i: usize,
+        j: usize,
+    ) -> Option<&mut mimop::components::audio::AudioPort> {
+        if i >= 4 || j >= 2 {
+            return None;
+        }
+        Some(
+            self.links
+                .audio
+                .get_or_insert_with(Default::default)
+                .sai
+                .port(i, j),
+        )
+    }
+    fn bind_sai(&mut self) {
+        use crate::rcc::registers::{APB2ENR, APB4ENR};
+        let Some(a) = &mut self.links.audio else {
+            return;
+        };
+        for i in 0..4 {
+            let gate = if i == 3 {
+                (APB4ENR, 21)
+            } else {
+                (APB2ENR, 22 + i as u32)
+            };
+            if self.rcc.link_reset(gate) {
+                a.sai.reset(i);
+                continue;
+            }
+            let enabled = self.rcc.link_enabled(gate);
+            a.sai.gate(i, enabled);
+            if enabled {
+                for j in 0..2 {
+                    let ratio = self.rcc.sai_ratio(i, j).unwrap_or_default();
+                    a.sai.kernel(i, j, ratio, true, self.now);
+                }
+            }
+        }
+    }
+    pub(super) fn access_sai(&mut self, i: usize, off: u32, lanes: u32, v: Option<u32>) -> u32 {
+        self.links.audio.get_or_insert_with(Default::default);
+        self.bind_sai();
+        let a = &mut self.links.audio.as_mut().unwrap().sai;
+        let result = if let Some(v) = v {
+            let error = if matches!(off, 4 | 36)
+                && v & lanes & 65536 != 0
+                && self.rcc.sai_ratio(i, usize::from(off == 36)).is_err()
+            {
+                Some("SAI external or reserved kernel clock")
+            } else {
+                a.write(i, off, v, lanes, self.now).err()
+            };
+            if let Some(e) = error {
+                self.attention
+                    .set_unsupported_if_absent(|| format!("unsupported STM32H743 {e}"));
+            }
+            0
+        } else {
+            a.read(i, off)
+        };
+        self.links_dirty = true;
+        self.refresh_link_deadline();
+        self.deadline.set(None);
+        result
+    }
+    pub(super) fn sai_dma(&self, i: usize, j: usize, tx: bool) -> bool {
+        self.links
+            .audio
+            .as_ref()
+            .is_some_and(|a| a.sai.dma(i, j, tx))
+    }
+    pub(super) fn sai_irq(&self, irq: usize) -> bool {
+        self.links.audio.as_ref().is_some_and(|a| {
+            SAI_IRQ
+                .iter()
+                .position(|n| *n == irq)
+                .is_some_and(|i| a.sai.irq(i))
+        })
+    }
     pub(super) fn spdif(&self) -> Option<&Receiver> {
         if self.rcc.link_enabled(SPDIF_GATE) {
-            self.links.spdif.as_deref()
+            self.links.audio.as_ref()?.rx.as_ref()
         } else {
             None
         }
@@ -678,7 +773,12 @@ impl Stm32h743Bus {
         if !self.rcc.link_enabled(SPDIF_GATE) {
             return 0;
         }
-        let rx = self.links.spdif.get_or_insert_with(Default::default);
+        let rx = self
+            .links
+            .audio
+            .get_or_insert_with(Default::default)
+            .rx
+            .get_or_insert_with(Default::default);
         self.links_dirty = true;
         if let Some(v) = value {
             if let Err(e) = rx.write(o, v, lanes) {
@@ -694,7 +794,7 @@ impl Stm32h743Bus {
     pub fn spdif_symbol(&mut self, input: u8, level: bool, clocks: u16) {
         if self.rcc.link_enabled(SPDIF_GATE)
             && self.rcc.spdif_clocked()
-            && let Some(rx) = &mut self.links.spdif
+            && let Some(rx) = self.links.audio.as_mut().and_then(|a| a.rx.as_mut())
         {
             rx.symbol(input, level, clocks);
             self.links_dirty = true;
@@ -702,8 +802,11 @@ impl Stm32h743Bus {
         }
     }
     pub(super) fn bind_links(&mut self) {
-        if self.rcc.link_reset(SPDIF_GATE) {
-            self.links.spdif = None;
+        if let Some(audio) = &mut self.links.audio {
+            if self.rcc.link_reset(SPDIF_GATE) {
+                audio.rx = None;
+            }
+            self.bind_sai();
         }
 
         self.links_dirty = true;
@@ -753,6 +856,11 @@ impl Stm32h743Bus {
             nvic.set_line(92, self.qspi.line());
         }
         nvic.set_line(97, self.spdif_irq());
+        if let Some(a) = &self.links.audio {
+            for (i, irq) in SAI_IRQ.into_iter().enumerate() {
+                nvic.set_line(irq, a.sai.irq(i));
+            }
+        }
         let dirty = std::mem::take(&mut self.links.dirty);
         for i in mimop_stm32_common::boundary::indices(dirty.into()) {
             if i < 6 {
@@ -861,7 +969,12 @@ impl Stm32h743Bus {
         result
     }
     pub(super) fn validate_links(&self) -> Result<(), StateError> {
-        if self.links.spdif.as_ref().is_some_and(|r| !r.valid()) {
+        if self
+            .links
+            .audio
+            .as_ref()
+            .is_some_and(|a| !a.sai.valid(4) || a.rx.as_ref().is_some_and(|r| !r.valid()))
+        {
             return Err(StateError::InvalidState("SPDIFRX".into()));
         }
         for id in SpiId::ALL {

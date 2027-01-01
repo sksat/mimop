@@ -98,6 +98,17 @@ impl Stm32h743Bus {
         d3: bool,
         width: usize,
     ) -> Option<(u32, bool)> {
+        let sai = match (d3, request) {
+            (false, 87 | 88) => Some((0, 0x40015800)),
+            (false, 89 | 90) => Some((1, 0x40015c00)),
+            (false, 113 | 114) => Some((2, 0x40016000)),
+            (true, 15 | 16) => Some((3, 0x58005400)),
+            _ => None,
+        };
+        if let Some((i, a)) = sai {
+            let j = usize::from(request.is_multiple_of(2));
+            return Some((a + 32 * (1 + j as u32), self.sai_dma(i, j, tx)));
+        }
         if matches!(request, 93 | 94) && !d3 && !tx && width == 4 {
             let control = request == 94;
             return Some((

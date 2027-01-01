@@ -43,6 +43,7 @@ All crates in the workspace share one version and are released together.
   TWIM clock stretching, SPIM3 hardware CSN and DCX, and UART frame timing.
   I2S exposes timestamped samples through the Rust audio port and PSEL-routed board components.
   SPDIFRX receives recovered biphase data with channel status, DMAMUX and IRQ 97.
+  SAI1–4 generate timed audio frames with synchronized blocks and DMA requests.
   Checked against the Product Specification: clock startup, RTC0 channels, PPI
   routing, GPIO sensing and flash erase now take the documented time. Added System
   OFF with RAM retention and wake sources, EGU, QDEC, COMP, LPCOMP, AES-128 ECB,
@@ -141,6 +142,7 @@ All crates in the workspace share one version and are released together.
   SPI1–3 support I2S clock and data pins, full duplex, FIFO transfers and
   timestamped samples through the Rust audio port.
   SPDIFRX receives recovered biphase data with channel status, DMAMUX and IRQ 97.
+  SAI1–4 generate timed audio frames with synchronized blocks and DMA requests.
   DMA, BDMA and MDMA share the CPU's peripheral access rules.
   Flash adds bank swap, boot addresses, protected regions and burst CRC.
 

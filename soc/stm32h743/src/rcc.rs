@@ -693,6 +693,20 @@ impl Rcc {
         };
         Ok(rate.map(|r| self.kernel_ratio(r)))
     }
+    pub(crate) fn sai_ratio(&self, i: usize, j: usize) -> Result<(u64, u64), &'static str> {
+        let sel = match i {
+            0 => self.reg(D2CCIP1R),
+            1 | 2 => self.reg(D2CCIP1R) >> 6,
+            _ => self.reg(D3CCIPR) >> (21 + 3 * j),
+        } & 7;
+        let hz = match sel {
+            0 => self.pll_output(1, Output::Q),
+            1 | 2 => self.pll_output(sel as usize + 1, Output::P),
+            4 => self.per_ck()?,
+            _ => return Err("unsupported SAI clock"),
+        };
+        Ok(hz.map(|hz| self.kernel_ratio(hz)).unwrap_or_default())
+    }
     pub(crate) fn spdif_clocked(&self) -> bool {
         match self.reg(D2CCIP1R) >> 20 & 3 {
             0 => self.pll_output(1, Output::Q),
