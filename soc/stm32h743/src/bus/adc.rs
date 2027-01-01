@@ -179,12 +179,12 @@ impl Stm32h743Bus {
             self.update_adc_deadlines(Tick(at.0.saturating_sub(1)));
         }
     }
-    pub(super) fn dac_edge(&mut self, i: usize, lp: bool, at: Tick) {
+    pub(super) fn dac_edge(&mut self, source: crate::dac::Trigger, at: Tick) {
         let c = self.rcc.clocks();
         let due = Tick(at.0.saturating_add(3 * u64::from(c.cpu_hz / c.pclk1_hz.max(1))));
         let dac = self.adc.model.dac_mut(at);
         dac.complete(at);
-        if let Err(reason) = dac.trigger(i, lp, due) {
+        if let Err(reason) = dac.trigger(source, due) {
             self.attention.set_unsupported_if_absent(|| reason.into());
         }
     }

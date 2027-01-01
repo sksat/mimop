@@ -569,6 +569,10 @@ impl Stm32h743Bus {
                 self.lines_dirty |= h.deadline().is_some_and(|t| t <= due);
                 h.sync(due);
                 let pulses = std::mem::take(&mut h.pulses);
+                let dac = std::mem::take(&mut h.dac);
+                if dac != 0 {
+                    self.hrtim_dac(dac, due);
+                }
                 if pulses != 0 {
                     self.adc.model.hrtim_edges(pulses, due);
                     self.update_adc_deadlines(due);
@@ -658,6 +662,16 @@ impl Stm32h743Bus {
         self.deadline.set(None);
     }
 
+    fn hrtim_dac(&mut self, mask: u8, at: Tick) {
+        if self.rcc.link_enabled(crate::dac::GATE) {
+            for line in 0..2 {
+                if mask & (1 << line) != 0 {
+                    self.dac_edge(crate::dac::Trigger::Hrtim(line), at);
+                }
+            }
+            self.update_adc_deadlines(at);
+        }
+    }
     fn hrtim_clock(&self) -> u64 {
         if !self.rcc.link_enabled(crate::hrtim::GATE) {
             0
@@ -853,7 +867,7 @@ impl Stm32h743Bus {
                     && self.adc.model.dac().low_power_mask() & (1 << i) != 0
                     && self.rcc.link_enabled(crate::dac::GATE)
                 {
-                    self.dac_edge(i, true, at);
+                    self.dac_edge(crate::dac::Trigger::Lptim(i), at);
                 }
                 self.update_adc_deadlines(at);
             }
@@ -1246,6 +1260,10 @@ impl Stm32h743Bus {
                 let h = self.hrtim.get_or_insert_with(Default::default);
                 h.configure(self.now, clock);
                 let result = h.write(offset, shifted);
+                let dac = std::mem::take(&mut h.dac);
+                if dac != 0 {
+                    self.hrtim_dac(dac, self.now);
+                }
                 self.drive_hrtim();
                 result
             }

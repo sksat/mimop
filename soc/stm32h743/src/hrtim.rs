@@ -100,6 +100,10 @@ impl Unit {
         }
         1 << (9 + 2 * ch + usize::from(!active))
     }
+    fn update(&mut self) -> u8 {
+        self.regs[1] |= 64;
+        (1 << (self.regs[0] >> 25 & 3)) >> 1
+    }
     fn capture(&mut self, ch: usize) {
         self.regs[12 + ch] = self.regs[4];
         self.regs[1] |= 128 << ch;
@@ -113,6 +117,7 @@ pub(crate) struct Hrtim {
     outputs: u32,
     pub(crate) requests: u8,
     pub(crate) pulses: u8,
+    pub(crate) dac: u8,
     clock: u64,
     anchor: u64,
 }
@@ -169,8 +174,15 @@ impl Hrtim {
             let dt = end.0 - self.anchor;
             self.anchor = end.0;
             let mut events = [0; 6];
-            for (u, e) in self.units.iter_mut().zip(&mut events) {
+            for (i, (u, e)) in self.units.iter_mut().zip(&mut events).enumerate() {
                 *e = u.advance(dt, self.clock);
+                let rep = if i == 0 { 1 << 29 } else { 1 << 17 };
+                if *e & 16 != 0 && u.regs[0] & rep != 0
+                    || i != 0 && *e & 8192 != 0 && u.regs[0] & (1 << 18) != 0
+                {
+                    self.dac |= u.update();
+                    *e |= 64;
+                }
             }
             self.units[0].regs[1] |= events[0] & 31;
             self.requests |= u8::from(events[0] & (self.units[0].regs[3] >> 16) != 0);
@@ -277,7 +289,7 @@ impl Hrtim {
                     }
                 }
                 if v & (1 << j) != 0 {
-                    u.regs[1] |= 64;
+                    self.dac |= u.update();
                 }
             }
             return Ok(());
@@ -293,7 +305,7 @@ impl Hrtim {
         let u = &mut self.units[i];
         match w {
             0 => {
-                let mask = if i == 0 { 0x3f001f } else { 31 };
+                let mask = if i == 0 { 0x263f001f } else { 0x0606001f };
                 if v & !mask != 0 {
                     return Err("HRTIM control mode");
                 }

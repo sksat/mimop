@@ -103,3 +103,29 @@ fn timer_trigger_uses_dac_clock_and_survives_restore() {
     assert_eq!(s.cpu_read32(D + 44), Ok(1234));
     assert_eq!(s.halt_reason(), None);
 }
+
+// RM0433 §37.3.19 and table 229. The master updates DAC2 on the second rollover.
+#[test]
+fn hrtim_repetition_triggers_selected_dac_only() {
+    use mimop::time::Tick;
+    let mut b = bus();
+    let h = 0x40017400;
+    for (a, v) in [
+        (R + 0xe8, GATE),
+        (R + 0xf0, 1 << 29),
+        (D, 39 | (43 << 16)),
+        (D + 8, 123),
+        (D + 20, 456),
+        (h + 20, 10),
+        (h + 24, 1),
+        (h, (1 << 29) | (2 << 25) | (1 << 16) | 13),
+    ] {
+        w(&mut b, a, v);
+    }
+    b.sync(Tick(22));
+    assert_eq!(r(&mut b, D + 48), 0);
+    b.sync(Tick(23));
+    assert_eq!(r(&mut b, D + 44), 0);
+    assert_eq!(r(&mut b, D + 48), 456);
+    assert_eq!(b.take_unsupported(), None);
+}

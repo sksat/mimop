@@ -612,7 +612,7 @@ master set/reset selectors and ADC1R–4R. Capture accepts software, timer
 compare and output events. PC6–8 and PA8–12 carry outputs A–D with polarity
 and complementary dead time. The model lacks full cross-timer routing,
 preload and update gating, chopper, burst mode, external events, fault
-handling, burst DMA and HRTIM-to-DAC triggering.
+handling, and burst DMA.
 
 #### Timer gaps by instance
 
@@ -769,9 +769,9 @@ that side as 0 V. ST's HAL does this on ADC3, and Zephyr on every ADC. The
 for input files, scenarios and the web UI.
 
 **DAC on the H743 and H753.** Both channels output immediately, on a software trigger,
-or three APB1 clocks after a TIM or LPTIM trigger.
+or three APB1 clocks after a TIM, LPTIM or HRTIM trigger.
 The voltage is 3.3 V × DOR / 4096, without settling time, loading or buffer errors. A
-connected DAC takes priority over an external input on the same pad. HRTIM, EXTI and overlapping triggers,
+connected DAC takes priority over an external input on the same pad. EXTI and overlapping triggers,
 DMA, wave generation, calibration and sample-and-hold halt.
 
 ### Flash on the STM32

@@ -4,6 +4,12 @@ use mimop::time::Tick;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const GATE: (u32, u32) = (crate::rcc::registers::APB1LENR, 29);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Trigger {
+    Tim(usize),
+    Lptim(usize),
+    Hrtim(usize),
+}
 const EN: u32 = 1;
 const TEN: u32 = 2;
 const TSEL: u32 = 0x3c;
@@ -52,8 +58,7 @@ fn check_cr(v: u32) -> Result<(), &'static str> {
         // §26.4.2 Table 229. TSEL=0 is software.
         if c & TEN != 0 {
             match (c & TSEL) >> 2 {
-                0..=8 | 11..=12 => {}
-                9 | 10 => return Err("DAC HRTIM trigger"),
+                0..=12 => {}
                 13 => return Err("DAC EXTI trigger"),
                 _ => return Err("DAC reserved trigger"),
             }
@@ -83,16 +88,12 @@ impl Dac {
             _ => m,
         })
     }
-    pub(crate) fn trigger(
-        &mut self,
-        source: usize,
-        lp: bool,
-        due: Tick,
-    ) -> Result<(), &'static str> {
+    pub(crate) fn trigger(&mut self, source: Trigger, due: Tick) -> Result<(), &'static str> {
         for i in 0..2 {
             let selected = match self.selection(i) {
-                n @ 1..=8 => !lp && TIMERS[n as usize - 1] as usize == source,
-                n @ 11..=12 => lp && n as usize - 11 == source,
+                n @ 1..=8 => Trigger::Tim(TIMERS[n as usize - 1] as usize) == source,
+                n @ 9..=10 => Trigger::Hrtim(n as usize - 9) == source,
+                n @ 11..=12 => Trigger::Lptim(n as usize - 11) == source,
                 _ => false,
             };
             if selected {

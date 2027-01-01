@@ -311,7 +311,7 @@ impl Stm32h743Bus {
             }
         }
         while dac != 0 {
-            self.dac_edge(dac.trailing_zeros() as usize, false, now);
+            self.dac_edge(crate::dac::Trigger::Tim(dac.trailing_zeros() as usize), now);
             dac &= dac - 1;
         }
         if self.timer_requests.propagate(&mut self.tim, now) {
@@ -506,7 +506,7 @@ impl Stm32h743Bus {
             let e = self.tim[i].write_edges(before, offset, value & lanes);
             self.adc.model.timer_edges(i, e, self.now);
             if self.adc.dac_mask & (1 << i) != 0 && e.trgo() & 1 != 0 {
-                self.dac_edge(i, false, self.now);
+                self.dac_edge(crate::dac::Trigger::Tim(i), self.now);
             }
             self.adc_changed();
         }
