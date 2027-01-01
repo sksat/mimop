@@ -286,10 +286,11 @@ impl Cell {
         } else if self.mcr & 1 != 0 {
             self.msr = self.msr & !18 | 1;
             self.sync = None
-        } else if self.msr & 3 != 0 || self.tec >= 256 && self.mcr & 64 != 0 {
-            self.sync.get_or_insert(
-                now + self.timing().bit * if self.tec >= 256 { 128 * 11 } else { 11 },
-            );
+        } else if self.sync.is_none()
+            && (self.msr & 3 != 0 || self.tec >= 256 && self.mcr & 64 != 0)
+        {
+            self.start = now;
+            self.sync = Some(now + self.timing().bit * if self.tec >= 256 { 128 * 11 } else { 11 });
         }
     }
     fn access(&mut self, now: u64, o: u32, w: Option<u32>) -> Result<u32, &'static str> {
@@ -447,12 +448,16 @@ impl Cell {
                 }
             }
             if self.msr & 3 != 0 || self.tec >= 256 {
-                if self.sync.is_some() || self.mcr & 3 == 0 && self.tec < 256 {
-                    self.sync = None;
-                    self.mode(now);
-                    if let Some(t) = self.sync.as_mut() {
-                        *t += e.end - e.start
-                    }
+                self.mode(now);
+                if let Some(deadline) = self.sync {
+                    // SOF interrupts a partial sequence but preserves whole groups of eleven.
+                    let bit = self.timing().bit;
+                    let group = bit * 11;
+                    let remaining = deadline.saturating_sub(now).div_ceil(group);
+                    let tail = e.levels().iter().rev().take_while(|&&v| v).count() as u64;
+                    let duration = e.end - e.start;
+                    self.start = now + duration.saturating_sub(tail * bit);
+                    self.sync = Some((self.start + remaining * group).max(now + duration));
                 }
                 return;
             }

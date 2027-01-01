@@ -247,3 +247,21 @@ fn local_injection_contends() {
     run(&mut c, 500);
     assert_eq!(rd(&mut c, 8) & 15, 5);
 }
+
+// RM0390 §§30.4, 30.7.6 and Fig. 396. The eight recessive bits ending a
+// transfer and the three intermission bits form one synchronization sequence.
+#[test]
+fn sync_in_intermission() {
+    let mut c = controller();
+    wr(&mut c, 0, 1);
+    wr(&mut c, 28, 0);
+    wr(&mut c, 0, 0);
+    c.inject(0, 2, CanFrame::data(1, false, &[]).unwrap())
+        .unwrap();
+    c.service(2);
+    let end = c.due().unwrap().0;
+    run(&mut c, end + 8);
+    assert_eq!(rd(&mut c, 4) & 1, 1);
+    run(&mut c, end + 9);
+    assert_eq!(rd(&mut c, 4) & 1, 0);
+}
