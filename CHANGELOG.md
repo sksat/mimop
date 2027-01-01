@@ -46,8 +46,9 @@ All crates in the workspace share one version and are released together.
   GPIO inputs and preserves divider phase and stalled instructions across save and restore.
   SLEEP stops the peripheral clocks that firmware selects, including SPI, I2C and USB.
   SSI and QMI writes can leave stale XIP data until firmware invalidates it.
-  RP2040 gains cache SRAM and timed flush status. RP2350 gains cache pinning
-  and write-back to optional APS6404 PSRAM on CS1.
+  RP2040 gains 60-bit SSI FIFO addresses, cache SRAM and flush waits.
+  RP2350 gains cache pinning, Non-secure access checks and write-back to
+  optional APS6404 PSRAM on CS1. Exact mode times SSI and QMI transfers.
   Saved states have a new format.
 - STM32: SPI slave mode, half-duplex, receive-only and transmit-only modes, and the
   hardware CRC. The H743 and H753 also send their underrun patterns.

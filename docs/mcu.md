@@ -276,29 +276,32 @@ before each data byte. The default is zero.
 
 | Function | RP2040 (§2.6.3, §4.10) | RP2350 (§4.4, §12.14) |
 | --- | --- | --- |
-| Serial controller | 🟡 Timed SSI, dual and quad transfers, addresses up to 32 bits | 🟡 Direct CS0 and CS1, selected SDR formats, no DTR or bus timing |
-| Mapped reads | 🟡 Lookup and bypass aliases, clean fills omitted | 🟡 ATRANS and bypass, incomplete access controls |
-| XIP_CTRL and maintenance | 🟡 Timed FLUSH_READY and line invalidation, no flush stall | 🟡 Pin, invalidate and clean, no Non-secure routing |
-| Cache as SRAM | 🟡 Mirrored RAM while disabled, no consecutive access penalty | 🟡 Physical pin replacement, untracked clean fills leave RAM unchanged |
-| NOR programming | 🟡 Timed BUSY, immediate array update | 🟡 Timed BUSY, immediate array update |
+| Serial controller | ✅ SSI FIFO, single, dual and quad transfers, addresses through 60 bits | ✅ CS0 and CS1, direct FIFO, programmable phase widths and SDR/DTR timing |
+| Mapped reads | ✅ Lookup, allocate and bypass aliases, timed SSI misses in exact mode | ✅ ATRANS, uncached and untranslated windows, ACCESSCTRL |
+| XIP_CTRL and maintenance | ✅ Flush waits, status polling and line invalidation | ✅ Way partitioning, permissions, pin, invalidate and clean |
+| Cache as SRAM | ✅ Mirrored RAM, retained data and write-to-read wait state | ✅ Physical pin replacement, clean fills in exact mode |
+| NOR programming | ✅ Page program, erase and timed BUSY | ✅ Page program, erase and timed BUSY |
 
 The default model skips clean flash fills. After an SSI or QMI program or
 erase it treats **every changed eight-byte line** as resident until invalidated.
 Hardware only retains old bytes on a hit. This makes a missing flush reproducible.
 The first stale read prints its address. Use `--xip-strict` to stop on a stale
 CPU read. During stale lookup, flash data reads use the slower bus path.
-RP2040 also invalidates all decoded blocks and routes all flash fetches through
-that path. RP2350 instruction fetch windows stop before a stale or pinned line.
+RP2040 closes the direct mapping when lookup becomes necessary.
+Line maintenance invalidates the corresponding decoded addresses in all four mirrors. RP2350 instruction fetch windows stop before a stale or pinned line.
 A manual RP2040 flush clears tags immediately and
 reports ready after 1,025 ticks, approximating the specified “just over 1024”
-cycles. Reads of 0x12 refresh a stale line. Reads of 0x13 leave it untouched.
+cycles. Reading FLUSH waits for completion. Reads of the 0x12 alias refresh
+a stale line. Reads of the 0x13 alias leave it untouched.
 
 Select `--xip-cache-exact` to track clean fills and enable the saturating
 CTR_ACC and CTR_HIT registers. The default mode warns on counter access.
 RP2040 alternates ways per set because its replacement policy is unspecified.
-RP2350 exact mode uses a saved xorshift32 generator seeded with 1. Counts
-describe emulated bus accesses. Prefetch, instruction reuse and write
-allocation can differ from hardware. Both options are saved. In a
+RP2350 exact mode uses a saved xorshift32 generator seeded with 1. Counters
+count XIP bus requests, including instruction reads and uncached requests.
+Prefetches count when the CPU issues a bus request. RP2350 §3.7.4.9.12 gives
+a typical eight-byte lead but does not specify a speculative fetch schedule.
+Both options are saved. In a
 `mimop.toml` board entry use `xip_cache_exact = true` or `xip_strict = true`.
 The system API is `configure_xip_cache(exact, strict)` after loading the image,
 before the first instruction.
@@ -317,12 +320,30 @@ dirty bytes. In default mode write misses alternate ways within each set. Clean 
 do not advance replacement, so eviction order differs from silicon. Pinning
 selects a physical way with bit 13 and preserves the bytes in that slot.
 
-The SSI model supports headerless dual and quad reads started by a dummy write.
-RP2040 Table 600 defines address lengths through 60 bits. The order and
-alignment of FIFO words above 32 bits are unclear, so those formats warn.
-The QMI timing registers retain their fields without scheduling bus cycles.
-The attached devices only support SDR. Selecting DTR warns. The CPU model
-uses Secure accesses, including way 0 when SPLIT_WAYS is set.
+RP2040 Table 600 covers FIFO addresses through 60 bits. The model uses
+right-aligned words with the high part first. The datasheet does not specify
+the order of multiple address words. Mapped XIP has a separate 32-bit
+address limit (§4.10.10.6.1). In exact mode a configured SSI miss charges
+the instruction, address, wait and payload clocks at the selected divider.
+
+RP2350 exact mode times the QMI phases separately. DTR halves the SCK rate
+and transfers the address, suffix and payload on both edges. Selecting DTR
+warns because the attached NOR and APS6404 cannot reply in that mode.
+Mx_TIMING controls setup, hold, sample delay, divisor, sequential bursts,
+page boundaries and select and deselect limits. Outside exact mode the
+registers retain their values and the first timing change prints a warning.
+The attached devices support SDR only. A DTR read returns undriven bytes.
+Direct FIFO state, outstanding
+waits and the current burst survive save and restore. The instruction model
+charges latency by delaying the next instruction. Register effects of the
+issuing instruction can already be visible during the wait.
+
+ACCESSCTRL gates the XIP aperture and the QMI, XIP_CTRL and XIP_AUX registers.
+DMA uses the channel security level. Hazard3 U-mode and forced Non-secure
+core 1 use the Non-secure cache controls. With SPLIT_WAYS, Secure accesses
+use way 0 and Non-secure accesses use way 1. Maintenance requires Secure
+access at reset. Setting MAINT_NONSEC explicitly permits Non-secure maintenance
+(§4.4.1.1).
 
 ### DMA and PIO
 
