@@ -141,6 +141,8 @@ impl BusAccessor<()> for HartBus<'_> {
         }
         self.inner.probe(ctx, address, width, kind)
     }
+    // Keep permission and mapping resolution on instruction slot refills.
+    #[inline(never)]
     fn fetch16(&mut self, ctx: &(), address: u32) -> Result<u16, BusError> {
         if bootrom::hazard3::entry(address) && self.fetch == Priv::Machine {
             return Ok(0x8082);

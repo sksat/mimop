@@ -7829,8 +7829,20 @@ impl<'a, L> SystemBus<'a, L> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
+        // UART flag polling stays local until the next clock change.
+        if (address == UART0_BASE + 0x18 || address == UART1_BASE + 0x18)
+            && !self.periph.sysctrl.uart_clock_refresh_due(self.tick.0)
+        {
+            return Some(if address == UART0_BASE + 0x18 {
+                self.periph.uart0.read(0x18)
+            } else {
+                self.periph.uart1.read(0x18)
+            });
+        }
         let local = self.local.core_mut(ctx);
-        if let Some(index) = Self::direct_pio_index(address) {
+        if address >> 28 == 5
+            && let Some(index) = Self::direct_pio_index(address)
+        {
             if self.periph.sysctrl.clocks.off & (gate::PIO0 << index) != 0 {
                 return None;
             }
