@@ -388,6 +388,15 @@ it waits for external input. Change a pin with a scenario, `--input`, the browse
 | TRNG (deterministic numbers) | · | ✅ |
 | OTP | · | 🟡 |
 | HSTX | · | 🟡 |
+| Bus priority and performance counters (BUSCTRL) | ❌ | ❌ |
+| NMI mask | ❌ | ✅ |
+| Input synchronizer bypass, memory power-down (SYSCFG) | ❌ | ❌ |
+| Clock frequency counter | ❌ | ✅ |
+| Clock resuscitation (RESUS) | ❌ | ❌ |
+| Trace (ETM, ITM, TPIU, CTI) | · | ❌ |
+
+An access to BUSCTRL or to the trace components halts. The SYSCFG registers that lack
+support keep the written value.
 
 OTP can be read but not programmed. HSTX lacks TMDS encoding.
 
@@ -471,6 +480,7 @@ reports a broken operating condition.
 | USB host | · | · | ❌ | ❌ | ❌ |
 | CAN | · | ❌ | · / ❌ | ❌ | ❌ |
 | Ethernet | · | · | · | · | ✅ |
+| Ethernet PTP time stamps, IP filters, ARP offload, low-power idle and wake-up | · | · | · | · | ❌ |
 
 [STM32 I2C targets](connecting.md#i2c-targets) support clock stretching,
 interrupts and DMA. G071 I2C2 lacks SMBus and address wake-up (· for both).
@@ -603,8 +613,22 @@ flash or from a busy bank halts.
 | HASH and CRYP (H753 only) | · | · | · | · | ✅ |
 | Comparators | ❌ | · | · | ❌ | ❌ |
 | USB PD | ❌ | · | · | · | · |
+| Operational amplifiers | · | · | · | ❌ | ❌ |
+| Voltage reference buffer (VREFBUF) | ❌ | · | · | ❌ | ❌ |
+| DFSDM | · | · | · | ❌ | ❌ |
+| SAI | · | · | · / ❌ | ❌ | ❌ |
+| SPDIFRX, camera interface (DCMI) | · | · | · / ❌ | · | ❌ |
+| HDMI-CEC | ❌ | · | · / ❌ | · | ❌ |
+| FMPI2C | · | · | · / ❌ | · | · |
+| LCD-TFT, DMA2D and JPEG codec | · | · | · | · | ❌ |
+| Segment LCD, touch sensing (TSC), firewall | · | · | · | ❌ | · |
+| SWPMI | · | · | · | ❌ | ❌ |
+| MDIOS, hardware semaphores (HSEM), clock recovery (CRS) | · | · | · | · | ❌ |
+| Supply supervision (PVD, brown-out reset) | ❌ | ❌ | ❌ | ❌ | ❌ |
+| Trace (ITM, ETM, TPIU) | · | ❌ | ❌ | ❌ | ❌ |
 
 In a column for two MCUs, `· / ❌` means that only the F446 has the peripheral.
+The supply voltage is always sufficient, so the detectors never trigger.
 
 **Memory on the H743 and H753.** QUADSPI works in indirect mode, not memory-mapped. The
 caches hold no data of their own, so a missing cache flush before a DMA transfer goes
@@ -821,6 +845,10 @@ CPU cycle when the divider changes.
 | Sleep, Stop and Standby | 🟡 | Wake latency, voltage detection, software flash sleep and AWU counter phase across restarts |
 | Flash writing | 🟡 | Mass and 32 KiB erase, read protection transitions, reset pin remapping |
 | USBFS device, CDC ACM | 🟡 | Double buffering, automatic host resume, host mode |
+| Programmable protocol I/O (PIOC) | ❌ | |
+| Touch key detection (TKEY) | ❌ | |
+| Operational amplifiers and comparators | ❌ | |
+| USB PD | ❌ | |
 
 TIM1 and TIM2 support down-counting, centre-aligned counting and repetition. All
 three timers support one-pulse mode. TIM3 follows RM §13.4.1, which reserves DIR and
@@ -920,6 +948,9 @@ because the bootloader and UF2 files are not supported.
 | PDM | 🟡 | Queue PCM frames with `bus.push_pdm_frame(falling, rising)` at default gain. Models clock division, ratio, gain and stereo or mono DMA. No bitstream filter or microphone startup noise. |
 | NFC-A | 🟡 | Rust reader via `bus.set_nfc_field`, `inject_nfc` and `take_nfc_frame`. Field wake, full UID cascade selection, CRC-A and EasyDMA. Implicit parity and framing, no partial-bit anticollision or exact frame grid. |
 | CryptoCell ENABLE and HOST_RGF | ✅ | Lifecycle, key selection, lock and key validity. Only the written-word mask is retained for KDR. |
+| Access control lists (ACL) and memory watch unit (MWU) | ❌ | |
+| Power-fail comparator (POF) | ❌ | |
+| Trace (ITM, ETM) | ❌ | |
 | CryptoCell engines | ❌ | Need the CC310 engine register map, DMA descriptor formats, interrupt sources and timing. PS v1.1 §6.6 refers to the firmware API. |
 
 For a deterministic radio link, call `board.soc_mut().bus.take_transmissions()` after TX starts.
