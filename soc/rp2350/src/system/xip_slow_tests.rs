@@ -189,3 +189,28 @@ fn pinned_code_matches_random_batch_boundaries() {
         assert!(a.reg.r[0] > 0);
     }
 }
+
+/// RP2350 §4.4.1.3. A decoded block must stop before a pinned instruction.
+#[test]
+fn fetch_windows_clip_both_sides_of_pin() {
+    use crate::cpu::fetch_window::{CachedFetchWindow, FetchPolicy};
+    let mut sys = Rp2350System::new();
+    sys.periph
+        .qmi
+        .as_mut()
+        .unwrap()
+        .maintain(&mut sys.bus, 0x18000017);
+    let mut effects = BusEffects::default();
+    let bus = test_bus(&mut sys, &mut effects);
+    let mut window = CachedFetchWindow::EMPTY;
+    assert_eq!(
+        window.code_bytes(&bus, &(), 0x1000000c, 64).unwrap().len(),
+        4
+    );
+    assert_eq!(window.code_bytes(&bus, &(), 0x10000010, 64), None);
+    assert_eq!(
+        window.code_bytes(&bus, &(), 0x10000018, 64).unwrap().len(),
+        64
+    );
+    assert_eq!(window.code_bytes(&bus, &(), 0x10000016, 64), None);
+}
