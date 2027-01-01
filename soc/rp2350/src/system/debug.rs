@@ -451,7 +451,7 @@ impl Target {
             0xe000ee08 => c.dscsr | 1 << 16,
             0xe0001000 => scs.dwt_control(),
             0xe0001004 => scs.cycles(self.sys.current_tick.0),
-            0xe0001000..=0xe0001058 => c.dwt.read(a & 4095),
+            0xe0001008..=0xe0001058 => c.dwt.read(a & 4095),
             0xe000e000..=0xe000efb8 => scs.read(a & 4095),
             0xe00ff000 => 0xfff0f003,
             0xe00ff004 => 0xfff01003,
@@ -494,7 +494,7 @@ impl Target {
                     c.dwt.write(0, v);
                 }
             }
-            0xe0001000..=0xe0001058 => c.dwt.write(a & 4095, v),
+            0xe0001008..=0xe0001058 => c.dwt.write(a & 4095, v),
             DFSR_ADDR => c.dfsr &= !v,
             DEMCR_ADDR => {
                 if v & !(DEMCR_VC_CORERESET | DEMCR_TRCENA) != 0 {
