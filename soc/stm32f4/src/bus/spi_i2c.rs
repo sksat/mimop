@@ -537,6 +537,25 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             self.service_dma();
         }
     }
+    /// Observe the active master transfer without driving MISO.
+    pub fn observe_spi_transfer(&mut self, id: SpiId) -> Option<Tick> {
+        assert!(C::SPI.contains(&id));
+        let i = id.index();
+        let now = self.now;
+        if !self.ports.spi[i].master_enabled()
+            || self.ports.wire.as_ref().is_some_and(|w| w.observes(i))
+        {
+            return self.ports.spi[i].next_event();
+        }
+        self.ports.spi[i].observe_frame();
+        self.ports.spi[i].route_spi(i, &mut self.gpio, C::PIN_SIGNALS, false);
+        self.ports.spi[i].sync(now, &mut self.ports.spi_ports[i]);
+        self.ports.spi[i].drive_spi(&mut self.gpio);
+        let due = self.ports.spi[i].next_event();
+        self.ports.update(i, true);
+        self.invalidate_ports();
+        due
+    }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         assert!(C::SPI.contains(&id));
         &self.ports.spi_ports[id.index()]

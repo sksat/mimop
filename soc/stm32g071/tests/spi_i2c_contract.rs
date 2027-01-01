@@ -533,3 +533,32 @@ fn ti_miso_release() {
         assert_eq!(b.read32(&(), PA + 16).unwrap() & 64, 0);
     }
 }
+
+// RM0444 §35.5. A passive probe preserves both frame phase and the attached device.
+#[test]
+fn passive_probe_mid_word() {
+    use mimop::bus::BusAccessor as _;
+    let mut b = Stm32g071Bus::new(None);
+    b.attach_spi_component(SpiId::Spi1, SpiComponent::Loopback, None);
+    for (a, v) in [
+        (RCC + 52, 1),
+        (RCC + 64, 4096),
+        (PA, 0xaa00),
+        (SPI + 4, 0x1700),
+        (SPI, 0x344),
+        (SPI + 12, 0xa5),
+    ] {
+        b.write32(&(), a, v).unwrap();
+    }
+    b.set_tick(Tick(5));
+    assert_eq!(b.observe_spi_transfer(SpiId::Spi1), Some(Tick(6)));
+    for t in 6..=16 {
+        b.set_tick(Tick(t));
+        let pads = b.read32(&(), PA + 16).unwrap();
+        assert_eq!(pads & 32 != 0, t % 2 == 1);
+        if t % 2 == 1 {
+            assert_eq!(pads & 128 != 0, 0xa5 & (128 >> (t / 2)) != 0);
+        }
+    }
+    assert_eq!(b.read32(&(), SPI + 12).unwrap() & 255, 0xa5);
+}

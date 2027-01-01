@@ -384,6 +384,25 @@ impl Stm32g071Bus {
             super::dma_channel::service(self, 0);
         }
     }
+    /// Observe the active master transfer without driving MISO.
+    pub fn observe_spi_transfer(&mut self, id: SpiId) -> Option<Tick> {
+        let i = id.index();
+        let now = self.tick;
+        if !self.serial.spi[i].master_enabled()
+            || self.serial.wire.as_ref().is_some_and(|w| w.observes(i))
+        {
+            return self.serial.spi[i].next_event();
+        }
+        self.serial.spi[i].observe_frame();
+        self.serial.spi[i].route_spi(i, &mut self.gpio, crate::pin_functions::SIGNALS, false);
+        self.serial.spi[i].sync(now, &mut self.serial.spi_ports[i]);
+        self.serial.spi[i].drive_spi(&mut self.gpio);
+        let due = self.serial.spi[i].next_event();
+        self.serial.events.update(i, due);
+        self.serial.dirty |= 1 << i;
+        self.invalidate_event_cache();
+        due
+    }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         &self.serial.spi_ports[id.index()]
     }

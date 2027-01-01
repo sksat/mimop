@@ -190,6 +190,25 @@ impl Stm32l476Bus {
             self.service_dma();
         }
     }
+    /// Observe the active master transfer without driving MISO.
+    pub fn observe_spi_transfer(&mut self, id: SpiId) -> Option<Tick> {
+        let i = id.index();
+        let now = self.link_time();
+        if !self.links.spi[i].master_enabled()
+            || self.links.wire.as_ref().is_some_and(|w| w.observes(i))
+        {
+            return self.links.spi[i].next_event();
+        }
+        self.links.spi[i].observe_frame();
+        self.links.spi[i].route_spi(i, &mut self.gpio, crate::pin_functions::SIGNALS, false);
+        self.links.spi[i].sync(now, &mut self.links.spi_ports[i]);
+        self.links.spi[i].drive_spi(&mut self.gpio);
+        let due = self.links.spi[i].next_event();
+        self.links.events.update(i, due);
+        self.dirty.links();
+        self.deadline.set(None);
+        due
+    }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         &self.links.spi_ports[id.index()]
     }

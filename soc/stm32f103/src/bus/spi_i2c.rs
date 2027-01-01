@@ -498,6 +498,24 @@ impl Stm32f103Bus {
             self.service_dma(false);
         }
     }
+    /// Observe the active master transfer without driving MISO.
+    pub fn observe_spi_transfer(&mut self, id: SpiId) -> Option<Tick> {
+        let i = id.index();
+        let now = self.now;
+        if !self.devices.spi[i].master_enabled()
+            || self.devices.wire.as_ref().is_some_and(|w| w.observes(i))
+        {
+            return self.devices.spi[i].next_event();
+        }
+        self.devices.spi[i].observe_frame();
+        self.bind_master(i);
+        self.devices.spi[i].sync(now, &mut self.devices.spi_ports[i]);
+        self.publish_master(i);
+        let due = self.devices.spi[i].next_event();
+        self.devices.update(Instance::Spi(id));
+        self.events_dirty.set(true);
+        due
+    }
     pub fn spi_port(&self, id: SpiId) -> &SpiPort {
         &self.devices.spi_ports[id.index()]
     }

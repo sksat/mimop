@@ -169,7 +169,12 @@ impl<I: Generation> Controller<I> {
             }
         }
     }
-    pub(super) fn sync_edges(&mut self, now: Tick, mut peer: Option<&mut Self>) {
+    pub(super) fn sync_edges(
+        &mut self,
+        now: Tick,
+        mut peer: Option<&mut Self>,
+        mut device: Option<&mut impl SpiBus>,
+    ) {
         while let Shift::Master(m) = &mut self.active {
             if m.due > now {
                 return;
@@ -223,7 +228,16 @@ impl<I: Generation> Controller<I> {
                 return;
             };
             let end = done.frame.end;
-            self.finish(done.frame.word, done.received, done.frame.bits);
+            let frame = done.frame;
+            if let Some(port) = device.as_mut().filter(|p| p.has_frame_device()) {
+                let reply = engine::exchange(*port, frame.word, frame.bits, frame.lsb);
+                self.finish(frame.word, reply, frame.bits);
+                if ti || I::pulse(self.cr1, self.cr2) {
+                    port.pulse();
+                }
+            } else {
+                self.finish(frame.word, done.received, frame.bits);
+            }
             if end.0 == u64::MAX {
                 return;
             }
@@ -437,6 +451,7 @@ impl<I: Generation> Controller<I> {
         };
         let input = sample.and_then(&external);
         if !wired
+            && !matches!(self.active, Shift::Master(_))
             && input.is_none()
             && external(clock).is_none()
             && mosi.and_then(&external).is_none()

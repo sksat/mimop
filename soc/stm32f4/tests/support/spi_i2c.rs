@@ -941,3 +941,27 @@ fn ti_miso_release() {
         assert_eq!(r(&mut b, PA + 16) & 64, 0);
     }
 }
+
+// RM0383 §20.3 and RM0390 §26.5. A probe preserves phase and the frame device.
+#[test]
+fn passive_probe_mid_word() {
+    let mut b = Bus::new(None);
+    b.attach_spi_component(SpiId::One, SpiComponent::Loopback, None);
+    for (a, v) in [
+        (RCC + 48, 1),
+        (RCC + 68, 4096),
+        (PA, 0xaa00),
+        (PA + 32, 0x55550000),
+        (SPI, 0x344),
+        (SPI + 12, 0xa5),
+    ] {
+        w(&mut b, a, v);
+    }
+    b.set_now(Tick(5));
+    assert_eq!(b.observe_spi_transfer(SpiId::One), Some(Tick(6)));
+    for t in 6..=16 {
+        b.set_now(Tick(t));
+        assert_eq!(b.gpio(PortId::A).pad_levels() & 32 != 0, t % 2 == 1);
+    }
+    assert_eq!(r(&mut b, SPI + 12) & 255, 0xa5);
+}

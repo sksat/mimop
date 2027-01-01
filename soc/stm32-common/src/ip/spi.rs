@@ -72,6 +72,11 @@ impl SpiBus for Disconnected {
 }
 /// A frame in MSB-first wire order, independent of the controller bit order.
 pub trait SpiBus {
+    /// A passive probe still needs the selected frame device at word completion.
+    fn has_frame_device(&self) -> bool {
+        false
+    }
+
     fn pulse(&mut self) {}
 
     fn exchange(&mut self, mosi: u16, bits: u8) -> u16;
@@ -82,6 +87,10 @@ pub trait SpiBus {
 }
 
 impl SpiBus for mimop::components::spi_target::SpiPort {
+    fn has_frame_device(&self) -> bool {
+        !self.components().is_empty()
+    }
+
     fn pulse(&mut self) {
         for i in 0..self.components().len() {
             if self.components()[i].selected {
@@ -612,7 +621,7 @@ impl<I: Generation> Controller<I> {
 
     pub fn sync_wired(&mut self, now: Tick, slave: &mut Self) {
         if matches!(self.active, Shift::Master(_) | Shift::NssRelease(_)) {
-            self.sync_edges(now, Some(slave));
+            self.sync_edges(now, Some(slave), None::<&mut Disconnected>);
             return;
         }
         let ti = self.cr2 & CR2_FRF != 0;
@@ -636,7 +645,7 @@ impl<I: Generation> Controller<I> {
             return;
         }
         if matches!(self.active, Shift::Master(_) | Shift::NssRelease(_)) {
-            self.sync_edges(now, None);
+            self.sync_edges(now, None, Some(peer));
         }
         if let Shift::TiHold { until, .. } = &mut self.active
             && until.is_some_and(|t| t <= now)
