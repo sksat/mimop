@@ -640,7 +640,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 }
                 if written & bit::RQR_ABRRQ != 0 {
                     if let Some(w) = self.timing.as_mut() {
-                        w.baud_start = None;
+                        w.cancel_baud();
                     }
                     self.regs[7] &= !(bit::ISR_ABRF | bit::ISR_ABRE);
                 }
@@ -698,7 +698,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
                 }
                 if offset == reg::CR2 && self.regs[1] & bit::CR2_ABREN == 0 {
                     if let Some(w) = self.timing.as_mut() {
-                        w.baud_start = None;
+                        w.cancel_baud();
                     }
                     self.regs[7] &= !(bit::ISR_ABRE | bit::ISR_ABRF);
                 }

@@ -589,6 +589,7 @@ fn clock_sample_loopback_and_inversion() {
     }
 }
 
+// RM0444 §33.8 USART_ISR, ABRF also indicates unsuccessful completion.
 #[test]
 fn auto_baud_rejects_bad_patterns_and_rearms() {
     for (mode, pattern) in [(0, 1), (1, 0xfd), (2, 0x7f), (3, 0x55)] {
@@ -598,8 +599,11 @@ fn auto_baud_rejects_bad_patterns_and_rearms() {
         u.sync(Tick(200));
         assert_eq!(
             u.config(reg::ISR).unwrap() & (bit::ISR_ABRE | bit::ISR_ABRF),
-            bit::ISR_ABRE
+            bit::ISR_ABRE | bit::ISR_ABRF
         );
+        assert_eq!(u.read(reg::ISR, Tick(200)) & 0x22, 0x22);
+        u.read(reg::RDR, Tick(200));
+        u.write(reg::ICR, bit::ISR_FE, !0, Tick(200));
         u.write(reg::RQR, bit::RQR_ABRRQ, !0, Tick(200));
         u.push_timed_rx(pattern, 19, Tick(201));
         u.sync(Tick(391));
@@ -991,6 +995,40 @@ fn lpuart_fractional_pad_deadlines() {
                 );
                 assert_eq!(rx.read(reg::RDR, Tick(last)), 0);
             }
+        }
+    }
+}
+
+// RM0444 §33.5.9, RM0351 §40.5.6, RM0433 §48.5.9 and USART_ISR.
+// An extra transition pair between votes must not pass as a clean 0x55.
+#[test]
+fn auto_baud_intermediate_edges_and_rearm() {
+    for over in [0, bit::CR1_OVER8] {
+        let mut u = uart(Id::Full, 96, 5 | over);
+        u.write(reg::CR2, bit::CR2_ABREN | 3 << 21, !0, Tick(0));
+        for i in 0..=3 {
+            u.rx_pad(i % 2 != 0, Tick(i * 32));
+        }
+        let mut v: UsartV2<Id> = postcard::from_bytes(&postcard::to_allocvec(&u).unwrap()).unwrap();
+        for rx in [&mut u, &mut v] {
+            rx.rx_pad(false, Tick(100));
+            rx.rx_pad(true, Tick(102));
+            for i in 4..=9 {
+                rx.rx_pad(i % 2 != 0, Tick(i * 32));
+            }
+            let flags = bit::ISR_ABRF | bit::ISR_ABRE | bit::ISR_FE | bit::ISR_RXFNE;
+            assert_eq!(rx.read(reg::ISR, Tick(320)) & flags, flags);
+            rx.read(reg::RDR, Tick(320));
+            rx.write(reg::ICR, bit::ISR_FE, !0, Tick(320));
+            rx.write(reg::RQR, bit::RQR_ABRRQ, !0, Tick(320));
+            for i in 0..=9 {
+                rx.rx_pad(i % 2 != 0, Tick(330 + i * 32));
+            }
+            assert_eq!(
+                rx.read(reg::ISR, Tick(650)) & flags,
+                bit::ISR_ABRF | bit::ISR_RXFNE
+            );
+            assert_eq!(rx.read(reg::RDR, Tick(650)), 0x55);
         }
     }
 }

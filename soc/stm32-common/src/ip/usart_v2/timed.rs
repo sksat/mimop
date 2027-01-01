@@ -507,14 +507,14 @@ impl<I: UsartV2Instance> UsartV2<I> {
                         }
                         let mut errors = errors;
                         if self.timing().baud_start.take().is_some() {
-                            let expected = if self.regs[1] >> 21 & 3 == 2 {
-                                0x7f
-                            } else {
-                                0x55
+                            let valid = match self.regs[1] >> 21 & 3 {
+                                0 => data & 1 != 0,
+                                1 => data & 3 == 1,
+                                2 => data == 0x7f && self.timing().baud_edges == 3,
+                                _ => data == 0x55 && self.timing().baud_edges == 9,
                             };
-                            if data == expected && errors == 0 {
-                                self.regs[7] |= bit::ISR_ABRF;
-                            } else {
+                            self.regs[7] |= bit::ISR_ABRF;
+                            if !valid || errors != 0 || self.timing().baud_bad {
                                 self.regs[7] |= bit::ISR_ABRE;
                                 errors |= bit::ISR_FE as u8;
                             }
@@ -557,7 +557,8 @@ impl<I: UsartV2Instance> UsartV2<I> {
                         && self.regs[7] & bit::ISR_ABRF == 0
                         && !self.learn_rate(data, period)
                     {
-                        self.regs[7] |= bit::ISR_ABRE;
+                        self.regs[7] |= bit::ISR_ABRE | bit::ISR_ABRF;
+                        self.deliver(data, bit::ISR_FE as u8);
                         continue;
                     }
                     let (data, errors) = crate::ip::serial::sample(
@@ -582,6 +583,7 @@ impl<I: UsartV2Instance> UsartV2<I> {
             if !high {
                 w.baud_start = Some(at);
                 w.baud_edges = 0;
+                w.baud_bad = false;
             }
             return true;
         };
@@ -589,7 +591,26 @@ impl<I: UsartV2Instance> UsartV2<I> {
             return true;
         }
         w.baud_edges = w.baud_edges.saturating_add(1);
-        let elapsed = match (mode, w.baud_edges) {
+        let edge = w.baud_edges;
+        if mode == 3 && (3..=8).contains(&edge) {
+            // BR0 is the reference until BR6. A transition crossing either
+            // adjacent vote window cannot be synchronized with that bit.
+            let rate = if self.regs[0] & bit::CR1_OVER8 != 0 {
+                8
+            } else {
+                16
+            };
+            let center = u64::from(edge - 2) * rate;
+            let margin = rate / 2 - u64::from(self.regs[2] & bit::CR3_ONEBIT == 0);
+            let since_bit0 =
+                at.0.saturating_sub(start.0.saturating_add(self.bit_ticks(2, 1)));
+            if since_bit0 < self.bit_ticks(center - margin, rate)
+                || since_bit0 > self.bit_ticks(center + margin, rate)
+            {
+                self.timing().baud_bad = true;
+            }
+        }
+        let elapsed = match (mode, edge) {
             (1, 1) => return true,
             (_, 1) => 1,
             (1 | 3, 2) => 2,
@@ -598,19 +619,15 @@ impl<I: UsartV2Instance> UsartV2<I> {
         };
         let period = at.0.saturating_sub(start.0) / u64::from(elapsed);
         if !self.set_rate(period) {
-            self.regs[7] |= bit::ISR_ABRE;
+            self.regs[7] |= bit::ISR_ABRF | bit::ISR_ABRE;
             self.deliver(0, bit::ISR_FE as u8);
-            self.timing().baud_start = None;
+            self.timing().cancel_baud();
             return true;
         }
         let over = self.regs[0] & bit::CR1_OVER8 != 0;
         let one = self.regs[2] & bit::CR3_ONEBIT != 0;
         self.timing()
             .resume_samples(at, period, width, over, one, elapsed);
-        if mode < 2 {
-            self.regs[7] |= bit::ISR_ABRF;
-            self.timing().baud_start = None;
-        }
         true
     }
     fn learn_rate(&mut self, data: u16, period: u64) -> bool {

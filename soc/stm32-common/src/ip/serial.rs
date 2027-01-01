@@ -52,6 +52,7 @@ pub(crate) struct Timing {
     pub pad_busy: bool,
     pub baud_start: Option<Tick>,
     pub baud_edges: u8,
+    pub baud_bad: bool,
     low: bool,
     ir_low: bool,
     votes: u8,
@@ -342,6 +343,17 @@ impl Timing {
         self.sampled = 0;
         self.schedule(Tick(at.0.saturating_add(period)), Action::PadStart);
         self.sample_slots(at, over8, 0, second_stop, ticks);
+    }
+
+    pub fn cancel_baud(&mut self) {
+        if self.baud_start.take().is_some() {
+            self.pending
+                .retain(|e| !matches!(e.1, Action::Sample(..) | Action::PadStart));
+            self.width = 0;
+            self.votes = 0;
+            self.pad_busy = false;
+            self.low = false;
+        }
     }
 
     pub fn resume_samples(
