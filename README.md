@@ -146,13 +146,13 @@ Use `mimop errata --board pico2` to list the revisions and packages available on
 | RP2040 | `b0`, `b1`, `b2` | B2 |
 | RP2350 | `a2`, `a3`, `a4` | A4 |
 
-[Modelled errata and affected revisions](docs/mcu.md#modelled-errata)
+[Modelled errata and affected revisions](https://github.com/sksat/mimop/blob/main/docs/mcu.md#modelled-errata)
 
 | MCU | Errata coverage |
 |---|---|
-| ATmega328P | 32 kHz oscillator, TWI, ACME |
-| RP2040 | Watchdog, USB device, oscillator warnings |
-| RP2350 | SIO, PADS, DMA, Hazard3, OTP, reboot |
+| ATmega328P | OSC32K, TWI-SETUP, ACME-MUX |
+| RP2040 | E1, E2, E5, E7, E10, E15 |
+| RP2350 | E1–E3, E5–E9, E17, E19, E28, E29 |
 
 `mimop errata` lists all errata of the chip and says what is missing. `--errata` turns
 individual modelled defects on or off. Entries marked `needs --boot rom-flash` depend on the selected ROM and reject overrides.
