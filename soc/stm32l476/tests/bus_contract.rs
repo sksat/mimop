@@ -44,6 +44,7 @@ fn named_halts_and_lenient_storage() {
     for (addr, name) in [
         (CAN1_BASE, "peripheral CAN1"),
         (FLASH_INTERFACE_BASE + 0x1c, "register FLASH"),
+        (TIM16_BASE + 0x60, "register TIM16"),
     ] {
         let mut s = common::program(&[0x6008, 0xe7fe]);
         s.cpu_mut().r[1] = addr;
@@ -52,7 +53,7 @@ fn named_halts_and_lenient_storage() {
         s.step_one();
         assert!(
             s.halt_reason()
-                .unwrap()
+                .unwrap_or_else(|| panic!("expected halt at {addr:#x}"))
                 .contains(&format!("unimplemented STM32L476 {name}"))
         );
         l.set_mmio_policy(MmioPolicy::Lenient);
