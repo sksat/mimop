@@ -23,13 +23,14 @@ fn source(cfg: u32) -> Option<Source> {
         5 => Cc(Four.index(), 3),
         6 => Exti11,
         7 => Trgo(Eight.index()),
+        8 => Trgo2(Eight.index()),
         9 => Trgo(One.index()),
+        10 => Trgo2(One.index()),
         11 => Trgo(Two.index()),
         12 => Trgo(Four.index()),
         13 => Trgo(Six.index()),
         14 => Trgo(Fifteen.index()),
-        15 => Cc(Three.index(), 3),
-        _ => return None,
+        _ => Cc(Three.index(), 3),
     })
 }
 
@@ -306,9 +307,6 @@ impl Unit {
         let cfg = self.regs[CFGR];
         if i != 2 && ccr & 31 != 0 {
             return Err("unsupported ADC dual mode");
-        }
-        if cfg & (3 << 10) != 0 && source(cfg).is_none() {
-            return Err("unsupported: ADC TRGO2 trigger");
         }
         if cfg & (1 << 14) != 0 {
             return Err("unsupported ADC AUTDLY");

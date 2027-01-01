@@ -785,12 +785,6 @@ fn burst_requires_four_samples() {
     assert!(!a.burst_request(0));
 }
 regular_start_halts!(
-    trgo2,
-    EXTEN_RISING | 8 << EXTSEL_POS,
-    0,
-    "unsupported ADC TRGO2"
-);
-regular_start_halts!(
     hrtim,
     EXTEN_RISING | 16 << EXTSEL_POS,
     0,

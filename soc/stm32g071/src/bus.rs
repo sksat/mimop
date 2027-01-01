@@ -1394,7 +1394,7 @@ impl Stm32g071Bus {
         self.irq_levels | self.serial_irq_levels()
     }
     fn tim_read(&mut self, i: usize, off: u32) -> u32 {
-        if off >= 0x50 {
+        if off == 0x50 || off >= 0x60 {
             self.tim_extra[i][((off - 0x50) / 4) as usize]
         } else {
             // Counter polling preserves absolute deadlines until a phase or flag changes.
@@ -1407,7 +1407,7 @@ impl Stm32g071Bus {
         }
     }
     fn tim_peek(&self, i: usize, off: u32) -> u32 {
-        if off >= 0x50 {
+        if off == 0x50 || off >= 0x60 {
             self.tim_extra[i][((off - 0x50) / 4) as usize]
         } else {
             self.tim[i].peek(off)
@@ -1987,7 +1987,7 @@ impl Stm32g071Bus {
                 let (g, b) = id.gate();
                 if self.rcc.gate(g, b) {
                     let off = o & !3;
-                    if off >= 0x50 {
+                    if off == 0x50 || off >= 0x60 {
                         let slot = ((off - 0x50) / 4) as usize;
                         let old = self.tim_extra[i][slot];
                         let n =
@@ -1999,9 +1999,6 @@ impl Stm32g071Bus {
                                 id,
                                 match off {
                                     0x50 => "OR1",
-                                    0x54 => "CCMR3",
-                                    0x58 => "CCR5",
-                                    0x5c => "CCR6",
                                     0x60 => "AF1",
                                     0x64 => "AF2",
                                     0x68 => "TISEL",

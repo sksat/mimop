@@ -14,7 +14,7 @@ fn at(s: &mut System, t: u64) {
     assert_eq!(s.halt_reason(), None);
     assert_eq!(s.current_tick(), Tick(START + t));
 }
-fn setup(sel: u32, edge: u32, dma: bool) -> System {
+pub(super) fn setup(sel: u32, edge: u32, dma: bool) -> System {
     let mut s = machine();
     let b = s.bus_mut();
     b.load_flash(0, &0x2000_4000u32.to_le_bytes());
@@ -53,7 +53,7 @@ fn timer(s: &mut System, t: u32, cc: usize) {
     }
     write(s, t, 1);
 }
-fn check_sample(s: &mut System, end: u64) {
+pub(super) fn check_sample(s: &mut System, end: u64) {
     at(s, end - 1);
     assert_eq!(read(s, ADC) & EOC, 0);
     at(s, end);

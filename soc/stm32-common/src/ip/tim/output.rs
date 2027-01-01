@@ -4,6 +4,7 @@ use mimop::time::Tick;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Bridge {
+    pub(super) extra: super::extended::Extended,
     pub(super) until: [u64; 4],
     pub(super) written: bool,
     modes: [u32; 4],
@@ -28,6 +29,7 @@ impl<I: TimInstance> Tim<I> {
             reg::CCER if level >= 2 => (0..4)
                 .filter(|&i| self.output_mode(i))
                 .fold(0, |mask, i| mask | (10 << (4 * i))),
+            reg::CCMR3 if level == 3 => 0x0101_7878,
             reg::CCMR1 | reg::CCMR2 if level == 3 => (0..2)
                 .filter(|&i| self.get(offset) >> (i * 8) & 3 == 0)
                 .fold(0, |mask, i| mask | (0x10078 << (8 * i))),
@@ -82,6 +84,10 @@ impl<I: TimInstance> Tim<I> {
     }
 
     pub(super) fn channel_mode(&self, channel: usize) -> u32 {
+        if channel >= 4 {
+            let bits = self.extra().mode >> ((channel - 4) * 8);
+            return (bits >> 4 & 7) | (bits >> 13 & 8);
+        }
         if self.get(reg::CR2) & 1 != 0
             && self.id.capabilities().ccer & (4 << (4 * channel)) != 0
             && let Some(b) = &self.bridge
@@ -105,7 +111,9 @@ impl<I: TimInstance> Tim<I> {
             return 0;
         }
         let bits = self.get(reg::CCMR1) | (self.get(reg::CCMR2) << 16);
-        (0..4).fold(0, |mask, ch| {
+        let extra = self.extra().mode;
+        let clear = ((extra >> 7 & 1) << 4) | ((extra >> 15 & 1) << 5);
+        (0..4).fold(clear as u8, |mask, ch| {
             if self.compare_mask & (1 << ch) != 0 && bits & (128 << (ch * 8)) != 0 {
                 mask | (1 << ch)
             } else {
@@ -121,6 +129,9 @@ impl<I: TimInstance> Tim<I> {
                 .as_ref()
                 .is_some_and(|b| b.cleared & (1 << channel) != 0)
         {
+            return false;
+        }
+        if self.grouped(channel) && !self.reference(4) {
             return false;
         }
         let own = self.raw_reference(channel, mode);
@@ -142,9 +153,10 @@ impl<I: TimInstance> Tim<I> {
             }
             6..=9 | 12..=15 => {
                 let cnt = self.get(reg::CNT);
-                let c = self.active_ccr[channel];
+                let c = self.compare_value(channel);
                 (cnt < c || cnt == c && self.get(reg::CR1) & 16 != 0) ^ (mode & 1 != 0)
             }
+            _ if channel >= 4 => self.extra().reference[channel - 4],
             _ => self.ocref[channel],
         }
     }
@@ -229,6 +241,16 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Next transition of a routed channel. No work is done for unrouted timers.
     pub fn output_deadline(&self, routed: &[bool; 4]) -> Option<Tick> {
+        if (0..3).any(|i| routed[i] && self.grouped(i)) {
+            return self
+                .extra_deadline(4)
+                .into_iter()
+                .chain(self.pad_deadline(routed))
+                .min();
+        }
+        self.pad_deadline(routed)
+    }
+    fn pad_deadline(&self, routed: &[bool; 4]) -> Option<Tick> {
         if self.bridge.as_ref().is_none_or(|b| b.cleared == 0)
             && self.get(reg::CR1) & 0x70 == 0
             && self.get(reg::BDTR) == 0

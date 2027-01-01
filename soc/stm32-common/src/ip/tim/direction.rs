@@ -23,7 +23,7 @@ impl<I: TimInstance> Tim<I> {
     // belongs to the slope that reached it.
     pub(super) fn matches_in_cycle(&self, i: usize) -> [Option<u64>; 2] {
         let arr = u64::from(self.active_arr);
-        let c = u64::from(self.active_ccr[i]);
+        let c = u64::from(self.compare_value(i));
         let cnt = u64::from(self.get(CNT));
         if self.get(CR1) & 0x60 == 0 {
             return [
@@ -77,6 +77,19 @@ impl<I: TimInstance> Tim<I> {
                 steps
             };
             steps -= take;
+            if self.six_channels() {
+                for ch in 4..6 {
+                    let flag = self.directional_compare(ch).is_some_and(|d| d <= take);
+                    let hits = self
+                        .matches_in_cycle(ch)
+                        .into_iter()
+                        .flatten()
+                        .filter(|&d| d <= take && self.compare_value(ch) <= self.active_arr)
+                        .map(|d| 1 + (take - d) / cycle)
+                        .sum();
+                    self.extra_hits(ch, hits, flag);
+                }
+            }
             for i in 0..self.id.capabilities().channels as usize {
                 if self.compare_mask & (1 << i) == 0 {
                     continue;

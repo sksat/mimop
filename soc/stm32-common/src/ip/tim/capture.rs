@@ -127,7 +127,10 @@ impl<I: TimInstance> Tim<I> {
         if sms == 7 {
             self.external_tick();
         }
-        if active && (0..4).any(|i| matches!(self.channel_mode(i), 8 | 9)) {
+        if active
+            && (0..if self.six_channels() { 6 } else { 4 })
+                .any(|i| matches!(self.channel_mode(i), 8 | 9))
+        {
             self.bridge.get_or_insert_with(Default::default).triggered = true;
         }
         if matches!(sms, 4 | 8) {

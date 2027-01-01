@@ -59,13 +59,11 @@ impl TimId {
             _ => (APB1ENR1, self as u8),
         }
     }
-    // The engine stores OR1 at OR. CCMR3, CCR5/6 and OR2/3 require the
-    // unmodelled-register path so strict firmware cannot silently use them.
     pub(crate) fn decode(address: u32) -> Option<Self> {
         let base = address & !1023;
         let id = Self::ALL.into_iter().find(|id| id.base() == base)?;
         match (id, address & 0x3fc) {
-            (Self::One | Self::Eight, 0x54..=0x64) | (Self::Sixteen | Self::Seventeen, 0x60) => {
+            (Self::One | Self::Eight, 0x60..=0x64) | (Self::Sixteen | Self::Seventeen, 0x60) => {
                 None
             }
             _ => Some(id),
@@ -170,11 +168,11 @@ impl TimInstance for TimId {
         match self {
             Self::One | Self::Eight => TimCapabilities {
                 advanced: true,
-                cr2: 0x7ffd,
+                cr2: 0xf5_7ffd,
                 dier: 0x7fff,
-                sr: 0x1fff,
+                sr: 0x31fff,
                 egr: 0x1ff,
-                ccer: 0x3fff,
+                ccer: 0x33_3fff,
                 // RM0351 TIM1/TIM8 REP extends beyond the SVD's low byte.
                 rcr: 0xffff,
                 bdtr: 0x3ffffff,

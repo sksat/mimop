@@ -276,7 +276,6 @@ fn oversampler_truncates_accumulator_to_sixteen_data_bits() {
 #[test]
 fn unsupported_trigger_watchdog_and_clock_report_precise_reason() {
     for (offset, value, expected) in [
-        (0xc, 1 << 10, "ADC TIM1 TRGO2"),
         (0xc, 1 << 10 | 6 << 6, "reserved TIM4"),
         (0xa0, 1, "ADC watchdog"),
     ] {

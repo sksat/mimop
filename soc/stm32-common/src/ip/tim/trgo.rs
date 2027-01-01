@@ -16,17 +16,22 @@ pub fn pad_edge(old: bool, new: bool) -> u32 {
 pub enum Source {
     /// Master output.
     Trgo(usize),
+    /// Second master output on six-channel timers.
+    Trgo2(usize),
     /// OCxREF or input capture.
     Cc(usize, usize),
     /// Selected line 11 pad.
     Exti11,
 }
 
+const TRGO2: usize = 6;
+
 impl Source {
     /// Timer index and optional CC channel (None selects TRGO).
     pub fn timer(self) -> Option<(usize, Option<usize>)> {
         match self {
             Self::Trgo(i) => Some((i, None)),
+            Self::Trgo2(i) => Some((i, Some(TRGO2))),
             Self::Cc(i, ch) => Some((i, Some(ch))),
             Self::Exti11 => None,
         }
@@ -35,6 +40,7 @@ impl Source {
     pub fn edges(self, i: usize, e: Edges) -> u32 {
         match self {
             Self::Trgo(t) if t == i => e.trgo(),
+            Self::Trgo2(t) if t == i => e.mask(7),
             Self::Cc(t, ch) if t == i => e.cc(ch),
             _ => 0,
         }
@@ -70,8 +76,12 @@ impl<I: TimInstance> Tim<I> {
     /// Earliest candidate for a subscribed signal. No pad route is needed.
     pub fn trigger_deadline(&self, channel: Option<usize>) -> Option<Tick> {
         let ch = match channel {
-            Some(ch) => ch,
-            None => match self.mms() {
+            Some(ch) if ch != TRGO2 => ch,
+            _ => match if channel.is_none() {
+                self.mms()
+            } else {
+                self.mms2()
+            } {
                 0 => return None,
                 1 => {
                     return if self.get(CR1) & 8 != 0 {
@@ -82,13 +92,38 @@ impl<I: TimInstance> Tim<I> {
                 }
                 2 => return self.event_deadline(1),
                 3 => return self.event_deadline(2),
+                8 => return self.extra_deadline(4),
+                9 | 11 => return self.extra_deadline(5),
+                10 => 3,
+                12 | 13 => {
+                    return self
+                        .trigger_deadline(Some(3))
+                        .into_iter()
+                        .chain(self.extra_deadline(5))
+                        .min();
+                }
+                14 | 15 => {
+                    return self
+                        .extra_deadline(4)
+                        .into_iter()
+                        .chain(self.extra_deadline(5))
+                        .min();
+                }
                 m => m - 4,
             },
         };
         if self.compare_mask & (1 << ch) == 0 {
             return None;
         }
-        self.transition_deadline(&std::array::from_fn(|i| i == ch), true)
+        let due = self.transition_deadline(&std::array::from_fn(|i| i == ch), true);
+        if self.grouped(ch) {
+            due.into_iter().chain(self.extra_deadline(4)).min()
+        } else {
+            due
+        }
+    }
+    fn mms2(&self) -> usize {
+        (self.get(CR2) >> 20 & 15) as usize
     }
     /// Snapshot immediately before a timer transition.
     pub fn trigger_levels(&self) -> u8 {
@@ -104,7 +139,17 @@ impl<I: TimInstance> Tim<I> {
             m @ 4..=7 => refs & (1 << (m - 4)) != 0,
             _ => false,
         };
-        refs << 1 | u8::from(master)
+        let mut levels = refs << 1 | u8::from(master);
+        if self.six_channels() {
+            levels |= u8::from(self.reference(4)) << 5 | u8::from(self.reference(5)) << 6;
+            let high = match self.mms2() {
+                1 => self.get(CR1) & 1 != 0,
+                m @ 4..=9 => levels & (1 << (m - 3)) != 0,
+                _ => false,
+            };
+            levels |= u8::from(high) << 7;
+        }
+        levels
     }
     pub(super) fn edges(&self, before: u8, flags: u32, reset: bool) -> Edges {
         let after = self.trigger_levels();
@@ -114,7 +159,24 @@ impl<I: TimInstance> Tim<I> {
             3 => flags & 2 != 0,
             _ => false,
         };
-        let pulses = (flags as u8 & (self.input_mask << 1)) | u8::from(master);
+        let mut pulses = (flags as u8 & (self.input_mask << 1)) | u8::from(master);
+        if self.six_channels() {
+            let rise = !before & after;
+            let fall = before & !after;
+            let pulse = match self.mms2() {
+                0 => reset,
+                2 => flags & 1 != 0,
+                3 => flags & 2 != 0,
+                10 => (rise | fall) & 16 != 0,
+                11 => (rise | fall) & 64 != 0,
+                12 => rise & 80 != 0,
+                13 => rise & 16 != 0 || fall & 64 != 0,
+                14 => rise & 96 != 0,
+                15 => rise & 32 != 0 || fall & 64 != 0,
+                _ => false,
+            };
+            pulses |= u8::from(pulse) << 7;
+        }
         Edges {
             rise: !before & after | pulses,
             fall: before & !after | pulses,

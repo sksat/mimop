@@ -6,6 +6,7 @@ mod capture;
 mod direction;
 /// Timer DMA sources and pulse latches.
 pub mod dma_request;
+mod extended;
 pub use dma_request::TimDmaRequests;
 mod output;
 pub mod trgo;
@@ -58,6 +59,12 @@ pub mod reg {
     pub const DMAR: u32 = 76;
     /// OR register offset.
     pub const OR: u32 = 80;
+    /// Output-only channels.
+    pub const CCMR3: u32 = 84;
+    /// Channel 5 compare and grouping.
+    pub const CCR5: u32 = 88;
+    /// Channel 6 compare.
+    pub const CCR6: u32 = 92;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -238,6 +245,9 @@ impl<I: TimInstance> Tim<I> {
             reg::DCR => caps.dcr,
             reg::DMAR => caps.dmar,
             reg::OR => caps.or,
+            reg::CCMR3 if self.six_channels() => 0x0101_fcfc,
+            reg::CCR5 if self.six_channels() => 0xe000_ffff,
+            reg::CCR6 if self.six_channels() => 0xffff,
             _ => 0,
         }
     }
@@ -288,6 +298,12 @@ impl<I: TimInstance> Tim<I> {
     }
     /// Read a timer register without advancing time.
     pub fn peek(&self, offset: u32) -> u32 {
+        if offset == reg::CCMR3 {
+            return self.extra().mode;
+        }
+        if matches!(offset, reg::CCR5 | reg::CCR6) {
+            return self.extra().programmed[((offset - reg::CCR5) / 4) as usize];
+        }
         if offset == reg::CNT && self.get(reg::CR1) & 0x800 != 0 {
             (self.get(reg::CNT) & 0x7fff_ffff) | (self.get(reg::SR) << 31)
         } else if offset != reg::EGR && offset <= reg::OR && self.mask(offset) != 0 {
@@ -337,6 +353,7 @@ impl<I: TimInstance> Tim<I> {
         }
         self.repetition = self.get(reg::RCR);
         if let Some(b) = self.bridge.as_mut() {
+            b.extra.active = b.extra.programmed;
             b.triggered = false;
             if !b.aux[0] {
                 b.cleared = 0;
@@ -386,7 +403,7 @@ impl<I: TimInstance> Tim<I> {
         if self.get(reg::CR1) & 0x70 != 0 {
             return self.directional_compare(channel);
         }
-        let c = self.active_ccr[channel] as u64;
+        let c = self.compare_value(channel) as u64;
         if cnt > arr {
             if c > cnt {
                 Some(c - cnt)
@@ -403,7 +420,11 @@ impl<I: TimInstance> Tim<I> {
     }
     fn preload_pending(&self) -> bool {
         self.get(reg::CR1) & 2 == 0
-            && (self.active_psc != self.get(reg::PSC)
+            && (self
+                .bridge
+                .as_ref()
+                .is_some_and(|b| b.extra.programmed != b.extra.active)
+                || self.active_psc != self.get(reg::PSC)
                 || self.active_arr != self.get(reg::ARR)
                 || (0..self.id.capabilities().channels as usize).any(|i| {
                     self.active_ccr[i] != self.get(reg::CCR1 + i as u32 * 4)
@@ -427,6 +448,19 @@ impl<I: TimInstance> Tim<I> {
             {
                 let cycles = steps / period;
                 steps -= cycles * period;
+                if self.six_channels() {
+                    for ch in 4..6 {
+                        self.extra_hits(
+                            ch,
+                            if self.compare_value(ch) <= self.active_arr {
+                                cycles
+                            } else {
+                                0
+                            },
+                            true,
+                        );
+                    }
+                }
                 if self.get(reg::CR1) & 2 == 0 && cycles <= u64::from(self.repetition) {
                     self.repetition -= cycles as u32;
                 } else if self.get(reg::CR1) & 2 == 0 {
@@ -435,6 +469,7 @@ impl<I: TimInstance> Tim<I> {
                     self.repetition = reload - (rest % (u64::from(reload) + 1)) as u32;
                     self.set(reg::SR, self.get(reg::SR) | 1);
                     if let Some(b) = self.bridge.as_mut() {
+                        b.extra.active = b.extra.programmed;
                         b.triggered = false;
                         if !b.aux[0] {
                             b.cleared = 0;
@@ -469,6 +504,14 @@ impl<I: TimInstance> Tim<I> {
                 arr - cnt + 1
             };
             let take = steps.min(to_wrap);
+            if self.six_channels() {
+                for ch in 4..6 {
+                    let c = u64::from(self.compare_value(ch));
+                    if cnt < c && c <= cnt + take {
+                        self.extra_hits(ch, 1, true);
+                    }
+                }
+            }
             for i in 0..self.id.capabilities().channels as usize {
                 let c = self.active_ccr[i] as u64;
                 let mode = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
@@ -492,6 +535,14 @@ impl<I: TimInstance> Tim<I> {
                 self.set(reg::CNT, 0);
                 if !above_arr {
                     self.update(false);
+                }
+                if self.six_channels() {
+                    for ch in 4..6 {
+                        let c = self.compare_value(ch);
+                        if c == 0 || !above_arr && c > self.active_arr {
+                            self.extra_hits(ch, u64::from(c == 0), true);
+                        }
+                    }
                 }
                 for i in 0..self.id.capabilities().channels as usize {
                     let mode = self.get(if i < 2 { reg::CCMR1 } else { reg::CCMR2 });
@@ -551,7 +602,7 @@ impl<I: TimInstance> Tim<I> {
         let kernel = clocks / self.divider;
         self.hclk_phase = clocks % self.divider;
         // A span before the next overflow cannot transfer any preloads.
-        if self.get(reg::CR1) & 0x70 == 0 && self.stateful_ocref_mask == 0 {
+        if self.get(reg::CR1) & 0x70 == 0 && self.stateful_ocref_mask == 0 && !self.six_channels() {
             let total = self.psc_phase + kernel;
             let divisor = u64::from(self.active_psc) + 1;
             let steps = total / divisor;
@@ -665,6 +716,9 @@ impl<I: TimInstance> Tim<I> {
         now: Tick,
     ) -> Option<&'static str> {
         self.sync(now);
+        if offset > reg::OR && self.mask(offset) != 0 {
+            return self.extra_write(offset, value, lanes);
+        }
         if offset > reg::OR {
             return None;
         }

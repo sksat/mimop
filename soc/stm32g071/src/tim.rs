@@ -134,11 +134,11 @@ impl TimId {
         match self {
             Self::One => TimCapabilities {
                 advanced: true,
-                cr2: 0x7ffd,
+                cr2: 0xf5_7ffd,
                 dier: 0x7fff,
-                sr: 0x3fff,
+                sr: 0x33fff,
                 egr: 0x1ff,
-                ccer: 0xbfff,
+                ccer: 0x33_bfff,
                 rcr: 0xffff,
                 bdtr: 0x3ffffff,
                 ..GENERAL

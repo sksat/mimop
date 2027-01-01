@@ -286,19 +286,10 @@ fn unsupported_g0_timer_modes_halt() {
 }
 
 #[test]
-fn unsupported_kernel_and_extended_modes_halt() {
-    for (address, value, reason) in [
-        (RCC + 0x54, 1 << 22, "kernel clock"),
-        (0x4001_2c00 + 0x54, 1 << 2, "CCMR3"),
-    ] {
-        let mut b = Stm32g071Bus::new(None);
-        b.write32(&(), RCC + 0x40, 1 << 11).unwrap();
-        b.write32(&(), address, value).unwrap();
-        assert!(b.halt_reason().unwrap().contains(reason), "{reason}");
-        if address != RCC + 0x54 {
-            assert_eq!(b.read32(&(), address).unwrap() & value, value);
-        }
-    }
+fn unsupported_kernel_clock_halts() {
+    let mut b = Stm32g071Bus::new(None);
+    b.write32(&(), RCC + 0x54, 1 << 22).unwrap();
+    assert!(b.halt_reason().unwrap().contains("kernel clock"));
 }
 
 #[test]
@@ -458,11 +449,12 @@ fn tim15_combined_trigger_starts_and_restarts_from_pa2() {
 
 // RM0444 §26.4.3. Only LPTIM2 can source trigger 5 from TAMP_TRG3.
 #[test]
-fn lptim1_comp3_trigger_is_diagnosed() {
+fn lptim1_comp3_trigger_can_be_selected() {
     let mut b = Stm32g071Bus::new(None);
     b.write32(&(), RCC + 0x3c, 1 << 31).unwrap();
     b.write32(&(), 0x4000_7c0c, (5 << 13) | (1 << 17)).unwrap();
-    assert!(b.halt_reason().unwrap().contains("COMP3"));
+    assert_eq!(b.halt_reason(), None);
+    assert_eq!(b.read32(&(), 0x4000_7c0c), Ok((5 << 13) | (1 << 17)));
 }
 
 // RM0444 §§22.4.1, 22.4 TIMx_CNT and 23.4.1. UIFCPY overlays reads only.
@@ -501,4 +493,36 @@ fn uifremap_preserves_counter_and_matches_stepping_after_restore() {
             sys.cpu_write32(TIM6 + 0x10, 0).unwrap();
         }
     }
+}
+
+// RM0444 §21.4 TIM1_CCR5.GC5C1 masks the channel reference before polarity.
+#[test]
+fn grouped_pwm_observes_compare_five_and_six() {
+    let mut t = Tim::new(TimId::One);
+    t.set_clock(true, 1, Tick(0));
+    for (r, v) in [
+        (44, 9),
+        (52, 8),
+        (24, 0x60),
+        (32, 1),
+        (68, 0x8000),
+        (0x54, 0x6060),
+        (0x58, 1 << 29 | 3),
+        (0x5c, 5),
+        (0, 1),
+    ] {
+        assert_eq!(t.write(r, v, !0, Tick(0)), None);
+    }
+    assert_eq!(t.output(0), Some(true));
+    assert_eq!(
+        t.output_deadline(&[true, false, false, false]),
+        Some(Tick(3))
+    );
+    t.sync(Tick(3));
+    assert_eq!(t.output(0), Some(false));
+    assert_eq!(t.peek(16) >> 16, 1);
+    t.sync(Tick(5));
+    assert_eq!(t.peek(16) >> 16, 3);
+    t.sync(Tick(10));
+    assert_eq!(t.output(0), Some(true));
 }

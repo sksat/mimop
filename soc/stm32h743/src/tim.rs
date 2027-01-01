@@ -176,11 +176,11 @@ impl TimInstance for TimId {
         match self {
             Self::Tim1 | Self::Tim8 => TimCapabilities {
                 advanced: true,
-                cr2: 0x7ffd,
+                cr2: 0xf5_7ffd,
                 dier: 0x7fff,
-                sr: 0x1fff,
+                sr: 0x31fff,
                 egr: 0x1ff,
-                ccer: 0xbfff,
+                ccer: 0x33_bfff,
                 rcr: 0xffff,
                 bdtr: 0x3ffffff,
                 ..GENERAL

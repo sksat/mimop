@@ -43,3 +43,22 @@ fn arm(s: &mut System, sel: u32, edge: u32, dma: bool) {
 fn high(s: &mut System) {
     s.bus_mut().set_external(PortId::A, 11, Some(true));
 }
+
+// RM0444 §§15, 21.4.2. Only MMS2 feeds EXTSEL=0, independently of MMS.
+#[test]
+fn trgo2_channel_and_pulse_modes_reach_adc() {
+    for (mms2, latency) in [(2, 128), (8, 32), (9, 64), (11, 64), (14, 32), (15, 32)] {
+        let mut s = contract::setup(0, 1, false);
+        for (off, v) in [
+            (4, mms2 << 20),
+            (44, 127),
+            (0x58, 32),
+            (0x5c, 64),
+            (0x54, 0x7070),
+            (0, 1),
+        ] {
+            write(&mut s, CC_TIMER + off, v);
+        }
+        contract::check_sample(&mut s, latency + LATENCY);
+    }
+}

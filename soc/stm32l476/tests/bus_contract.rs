@@ -43,8 +43,6 @@ fn gpio_reset_and_ascr() {
 fn named_halts_and_lenient_storage() {
     for (addr, name) in [
         (CAN1_BASE, "peripheral CAN1"),
-        (TIM1_BASE + 0x54, "register TIM1"),
-        (TIM8_BASE + 0x58, "register TIM8"),
         (TIM16_BASE + 0x60, "register TIM16"),
         (FLASH_INTERFACE_BASE + 12, "register FLASH"),
     ] {

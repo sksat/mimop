@@ -7,7 +7,7 @@ fn source(cfg: u32) -> Result<Source, &'static str> {
     use Source::*;
     use TimId::*;
     Ok(match cfg >> 6 & 7 {
-        0 => return Err("unsupported: ADC TIM1 TRGO2"),
+        0 => Trgo2(One.index()),
         1 => Cc(One.index(), 3),
         2 => Trgo(Two.index()),
         3 => Trgo(Three.index()),
