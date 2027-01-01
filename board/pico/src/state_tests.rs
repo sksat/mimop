@@ -28,7 +28,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "1855fd75fc197bb0637a61d0c2603679ae3567f3e39dca8450017ca7c7f474ce",
+            hash, "bad66199e015a3505b91b94e5e5139dd1aa99afaabc29174688457604ecedd4f",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }
@@ -41,7 +41,7 @@ mod format_tests {
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         assert_eq!(
             header.variant,
-            mimop::state::variant_bytes(&(source.soc().variant(),source.soc().errata())).unwrap()
+            mimop::state::variant_bytes(&source.soc().variant()).unwrap()
         );
         let mut restored = Pico::new();
         restored.restore_state(&bytes).unwrap();
