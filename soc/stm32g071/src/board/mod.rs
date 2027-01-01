@@ -259,7 +259,9 @@ impl<W: Wiring> BoardTrait for Board<W> {
         let policy = self.system.fault_policy();
         let mmio_policy = self.system.mmio_policy();
         let op_limit_policy = self.system.op_limit_policy();
-        self.system = Stm32g071System::new(None);
+        let mut fresh = Stm32g071System::new(None);
+        fresh.bus_mut().inherit_analog(self.system.bus());
+        self.system = fresh;
         self.components.clear();
         self.system.set_fault_policy(policy);
         self.system.set_mmio_policy(mmio_policy);
