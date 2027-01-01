@@ -314,6 +314,14 @@ fn check_part(part: Part) {
             w(&mut b, a + CFR, WDGTB);
             assert_eq!(r(&mut b, a + CFR), WDGTB);
             continue;
+        } else if n.starts_with("HRTIM_") {
+            assert_eq!(part.decode(a), None);
+            w(&mut b,R+0xf0,1<<29);
+            // RM0433 §§37.5.6 and 37.5.17 specify FFDF, unlike the SVD.
+            if n!="HRTIM_Common" {
+                assert_eq!(r(&mut b,a+20),0xffdf);
+            }
+            continue;
         } else if n.starts_with("RAMECC") || n == "DAC" {
             assert_eq!(part.decode(a), None);
             if n == "DAC" {
