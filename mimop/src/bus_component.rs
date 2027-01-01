@@ -47,6 +47,7 @@ pub enum BusComponentModel {
     SpiEcho,
     SpiRegisterFile,
     SpiNorW25q16,
+    Aps6404,
     I2cEeprom(EepromPart),
     I2cRegisterFile,
     St7789 { width: u16, height: u16 },
@@ -65,6 +66,7 @@ impl BusComponentModel {
         ("spi-loopback", Self::SpiLoopback),
         ("spi-echo", Self::SpiEcho),
         ("spi-regs", Self::SpiRegisterFile),
+        ("aps6404", Self::Aps6404),
         ("w25q16", Self::SpiNorW25q16),
         ("24c01", Self::I2cEeprom(EepromPart::C01)),
         ("24c02", Self::I2cEeprom(EepromPart::C02)),
@@ -132,6 +134,13 @@ impl BusComponentSpec {
     }
     fn validate_signals(&self) -> Result<(), String> {
         use BusSignal::*;
+        if self.model == BusComponentModel::Aps6404 {
+            return if self.pins.is_empty() && self.instance.is_none() {
+                Ok(())
+            } else {
+                Err("aps6404 uses the dedicated QMI CS1 connection".into())
+            };
+        }
         let has = |s| self.pin(s).is_some();
         if matches!(self.model, BusComponentModel::St7789 { .. })
             && !self.signals().iter().all(|&s| has(s))

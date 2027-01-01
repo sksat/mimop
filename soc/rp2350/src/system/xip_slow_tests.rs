@@ -154,3 +154,38 @@ fn parked_xip_host_reads_flash() {
     assert_eq!(sys.read_memory(0x1c00_0010, &mut bytes), 4);
     assert_eq!(bytes, [0x12, 0x34, 0x56, 0x78]);
 }
+
+/// RP2350 §4.4.1.3 permits execution from a pinned line outside both selects.
+#[test]
+fn pinned_code_matches_random_batch_boundaries() {
+    fn make() -> Rp2350System {
+        let mut sys = Rp2350System::new();
+        let q = sys.periph.qmi.as_mut().unwrap();
+        q.maintain(&mut sys.bus, 0x1bffc007);
+        assert!(q.write_cache_ram(0x13ffc000, [1, 0x30, 0xfd, 0xe7]));
+        let CpuCore::Arm(cpu) = &mut sys.core0 else {
+            unreachable!()
+        };
+        cpu.reg.set_pc(0x13ffc000);
+        cpu.reg.set_sp_main(0x20080000);
+        sys
+    }
+    let mut fast = make();
+    let mut slow = make();
+    let mut seed = 13u32;
+    for _ in 0..64 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let end = Tick(fast.current_tick.0 + 1 + u64::from(seed >> 25));
+        fast.run_until(end);
+        while slow.current_tick < end {
+            assert!(slow.step_one());
+        }
+        assert!(!fast.is_halted(), "{:?}", fast.halt_reason());
+        assert_eq!(fast.current_tick, slow.current_tick);
+        let (CpuCore::Arm(a), CpuCore::Arm(b)) = (&fast.core0, &slow.core0) else {
+            unreachable!()
+        };
+        assert_eq!(a.reg.r, b.reg.r);
+        assert!(a.reg.r[0] > 0);
+    }
+}

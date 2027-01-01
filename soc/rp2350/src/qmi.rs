@@ -7,6 +7,7 @@ use mimop::components::spi_nor::{LineLevel, LineLevels, SpiNor};
 use mimop_rp_common::bus::SimpleBus;
 use mimop_rp_common::memory::FlatMemory;
 use std::collections::VecDeque;
+mod psram;
 
 pub const BASE: u32 = 0x400d_0000;
 
@@ -82,6 +83,7 @@ pub struct Qmi {
     parked_flash: Option<FlatMemory>,
     read_path: ReadPath,
     cache: mimop_rp_common::xip::XipCache,
+    psram: Option<psram::Psram>,
     flash_pin: bool,
     warned_stale: bool,
 }
@@ -117,6 +119,7 @@ impl Default for Qmi {
             parked_flash: None,
             read_path: ReadPath::Plain,
             cache: Default::default(),
+            psram: None,
             flash_pin: false,
             warned_stale: false,
         }
@@ -140,7 +143,11 @@ impl Qmi {
             }
             None => bus.xip().size() == self.flash.capacity,
         };
-        if !storage_valid
+        if self
+            .psram
+            .as_ref()
+            .is_some_and(|r| r.bytes.len() != 8 << 20)
+            || !storage_valid
             || self.read_path != self.classify_read_path()
             || !self.cache.valid()
             || self.flash_pin != self.cache.has_flash_pin()
@@ -154,7 +161,9 @@ impl Qmi {
         let flash = std::mem::take(&mut self.flash);
         let parked_flash = self.parked_flash.take();
         let generation = self.generation.wrapping_add(1);
+        let psram = self.psram.take();
         *self = Self::with_capacity(flash.capacity);
+        self.psram = psram;
         self.flash = flash;
         self.flash.changed_lines = Some(Default::default());
         self.parked_flash = parked_flash;
@@ -186,11 +195,11 @@ impl Qmi {
 
     pub fn write_cache_ram<const N: usize>(&mut self, address: u32, bytes: [u8; N]) -> bool {
         if address >> 26 != 4 || self.xip_ctrl & 9 != 1 {
-            return false;
+            return self.psram_write(address, &bytes);
         }
         let a = address & 0x3ffffff;
         let Some(mut line) = self.cache.lookup(a, self.way()) else {
-            return false;
+            return self.psram_write(address, &bytes);
         };
         if address >> 24 < 0x12 && self.xip_ctrl & (1024 << ((address >> 24) & 1)) == 0 {
             return true;
@@ -217,7 +226,8 @@ impl Qmi {
                 _ => {}
             }
         }
-        self.cache.maintain(address & 0x3ffffff, self.way());
+        let old = self.cache.maintain(address & 0x3ffffff, self.way());
+        self.writeback(old);
         if self.flash_pin || address & 7 == 7 {
             self.flash_pin = self.cache.has_flash_pin();
         }
@@ -341,7 +351,9 @@ impl Qmi {
             if translated {
                 self.translate_address(address)?;
             }
-            // Pico 2 has no second QSPI device; undriven read data is high.
+            if self.psram.is_some() {
+                return self.psram_read(address);
+            }
             return Some([0xff; N]);
         }
         if offset.checked_add(N)? > self.flash_size(bus) {
@@ -384,6 +396,9 @@ impl Qmi {
             _ => return None,
         };
         if m1 {
+            if let Some(ram) = &self.psram {
+                return ram.bytes.get(self.physical(address)?).copied();
+            }
             return Some(0xff);
         }
         let physical = if translated {
@@ -591,6 +606,11 @@ impl Qmi {
     ) {
         match offset {
             0 => {
+                if value & 8 == 0
+                    && let Some(ram) = &mut self.psram
+                {
+                    ram.deselect()
+                }
                 self.direct_csr = value & 0xffc0_00cd;
                 self.flash.set_selected(value & 4 != 0, storage);
                 if value & 1 == 0 {
@@ -630,7 +650,17 @@ impl Qmi {
         } else {
             undriven
         };
-        let received = if bits == 16 {
+        let received = if self.direct_csr & 0x88 != 0 && self.direct_csr & 4 == 0 {
+            if let Some(ram) = &mut self.psram {
+                let mut v = u32::from(ram.shift(value as u8, lanes));
+                if bits == 16 {
+                    v |= u32::from(ram.shift((value >> 8) as u8, lanes)) << 8;
+                }
+                v
+            } else {
+                0xffff
+            }
+        } else if bits == 16 {
             let first = self.flash.shift(value & 0xff, 8, lanes, lines, storage);
             let second = self
                 .flash

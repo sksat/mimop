@@ -1462,6 +1462,10 @@ impl Peripherals {
         &mut self,
         spec: &mimop::bus_component::BusComponentSpec,
     ) -> Result<usize, String> {
+        if spec.model == mimop::bus_component::BusComponentModel::Aps6404 {
+            self.qmi.as_mut().ok_or("QMI unavailable")?.attach_psram()?;
+            return Ok(0);
+        }
         self.i2c_bus.check_spi(&self.spi_bus, spec)?;
         self.spi_bus.attach(spec)
     }
@@ -3424,6 +3428,9 @@ impl Rp2350System {
         next.set_boot_mode(self.boot_mode().clone())?;
         next.set_fault_policy(self.fault_policy());
         next.set_mmio_policy(self.mmio_policy());
+        if let (Some(dst), Some(src)) = (&mut next.periph.qmi, &mut self.periph.qmi) {
+            dst.inherit_psram(src);
+        }
         next.periph.spi_bus = std::mem::take(&mut self.periph.spi_bus);
         next.periph
             .i2c_bus
@@ -3554,7 +3561,11 @@ impl Rp2350System {
                 .sysctrl
                 .leniency
                 .record(Leniency::XipCacheUnmodelled);
-            self.periph.qmi = Some(crate::qmi::Qmi::with_capacity(self.bus.xip().size()));
+            let mut controller = crate::qmi::Qmi::with_capacity(self.bus.xip().size());
+            if let Some(old) = &mut self.periph.qmi {
+                controller.inherit_psram(old);
+            }
+            self.periph.qmi = Some(controller);
             let size = self.bus.xip().size();
             self.bus.xip_mut().load(0x1000_0000, &vec![0xff; size]);
             self.boot_target = None;
@@ -8813,7 +8824,8 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
         }
         if kind == BusAccessKind::Write
             && let Some(qmi) = self.periph.qmi.as_ref()
-            && (qmi.read_cache_ram::<1>(address).is_some()
+            && (qmi.psram_mapped(address)
+                || qmi.read_cache_ram::<1>(address).is_some()
                 || (0x1800_0000..0x1c00_0000).contains(&address))
         {
             return Ok(());
