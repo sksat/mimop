@@ -106,7 +106,10 @@ impl Receiver {
         }
     }
     pub fn idle(&mut self, clocks: u32) {
-        if self.cr & 3 == 0 || !self.locked && self.cr & (1 << 14) != 0 && self.count == 0 {
+        if self.cr & 3 == 0
+            || self.flags & 0x1c0 != 0
+            || !self.locked && self.cr & (1 << 14) != 0 && self.count == 0
+        {
             return;
         }
         self.quiet = self.quiet.saturating_add(clocks);
@@ -178,6 +181,17 @@ impl Receiver {
     }
     // Latch reception at B so a mid-payload enable waits for the next block.
     fn begin(&mut self, preamble: u8) {
+        if let Some(n) = self.block {
+            let expected = match n {
+                0 => 1,
+                n if n % 2 == 0 => 2,
+                _ => 3,
+            };
+            if preamble != expected {
+                self.framing_error();
+                return;
+            }
+        }
         self.preamble = preamble;
         self.bits = 0;
         if self.locked && preamble == 1 {
@@ -190,18 +204,6 @@ impl Receiver {
 
     fn accept(&mut self) {
         let Some(n) = self.block else { return };
-        if self.preamble
-            != if n == 0 {
-                1
-            } else if n % 2 == 0 {
-                2
-            } else {
-                3
-            }
-        {
-            self.framing_error();
-            return;
-        }
         self.block = Some((n + 1) % 384);
         self.control |= ((self.bits >> 25) & 1) << (n % 16);
         if u32::from(n & 1) == (self.cr >> 11 & 1) {

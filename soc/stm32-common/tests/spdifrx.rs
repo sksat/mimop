@@ -274,3 +274,48 @@ fn block_interrupt_precedes_payload() {
         assert_eq!(r.data_dma(), receive);
     }
 }
+
+// RM0390 §27.3.8 and RM0433 §52.3.9. A B marker replaces M only every 192 frames.
+// The last preamble bit decides whether the receiver stops, before a new payload.
+#[test]
+fn misplaced_preamble_stops_before_payload() {
+    for (index, invalid) in [(1, 0xe8), (1, 0xe2), (2, 0xe8), (2, 0xe4), (384, 0xe2)] {
+        let mut r = locked(0);
+        for n in 0..index {
+            frame(
+                &mut r,
+                if n == 0 {
+                    0xe8
+                } else if n % 2 == 0 {
+                    0xe2
+                } else {
+                    0xe4
+                },
+                3,
+            );
+            assert!(r.data_dma());
+            r.read(16);
+        }
+        r.write(12, 16, !0).unwrap();
+        r.write(4, 64, !0).unwrap();
+        for i in (0..8).rev() {
+            assert!(!r.irq());
+            r.symbol(0, invalid & (1 << i) != 0, 8);
+        }
+        assert!(r.irq(), "index {index}, preamble {invalid:x}");
+        assert_eq!(r.read(8) & 0x1d1, 64);
+        let mut r: Receiver = serde_json::from_slice(&serde_json::to_vec(&r).unwrap()).unwrap();
+        assert!(r.valid());
+        frame(&mut r, 0xe8, 0x123);
+        assert!(!r.data_dma());
+        r.idle(8192);
+        assert_eq!(r.read(8) & 0x1c0, 64);
+        r.write(0, 0, !0).unwrap();
+        assert!(!r.irq());
+        r.write(0, 7, !0).unwrap();
+        frame(&mut r, 0xe2, 0);
+        frame(&mut r, 0xe4, 0);
+        frame(&mut r, 0xe8, 0x456);
+        assert_eq!(r.read(16) & 0xffffff, 0x456);
+    }
+}
