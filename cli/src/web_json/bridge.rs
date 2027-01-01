@@ -52,6 +52,9 @@ pub trait WebBoard: mimop::SessionBoard {
     fn web_profile(&self) -> &'static str {
         ""
     }
+    fn memory_image(&self, _kind: &str, _bank: usize) -> Option<&[u8]> {
+        None
+    }
     fn web_boot_rom(&self) -> Option<WebBootRom> {
         None
     }
@@ -105,6 +108,9 @@ impl<W: mimop_stm32g071::Wiring> WebBoard for mimop_stm32g071::Board<W> {
 impl<W: mimop_stm32h743::Wiring> WebBoard for mimop_stm32h743::Board<W> {
     fn web_profile(&self) -> &'static str {
         "nucleo-h743zi2"
+    }
+    fn memory_image(&self, kind: &str, bank: usize) -> Option<&[u8]> {
+        self.soc().bus().memory_image(kind, bank)
     }
 }
 
@@ -410,7 +416,24 @@ impl Emulator {
         self.checked_state_header(bytes)?;
         let mut target = Self::create(&self.name, &self.config).map_err(|e| e.to_string())?;
         target.restore_state(bytes).map_err(|e| e.to_string())?;
-        let components = restore_controls(target.as_mut(), layout)?;
+        let mut components = restore_controls(target.as_mut(), layout)?;
+        let mut seen = std::collections::HashSet::new();
+        for component in &mut components {
+            let ComponentSpec::Memory(m) = component else {
+                continue;
+            };
+            let image = target
+                .memory_image(&m.kind, m.bank)
+                .ok_or("missing saved memory bank")?;
+            if !seen.insert((m.kind.clone(), m.bank))
+                || m.size.is_some_and(|size| size != image.len())
+            {
+                return Err("invalid saved memory layout".into());
+            }
+            if m.image.is_some() {
+                m.bytes = Some(image.into());
+            }
+        }
         // Reset and scenario reloads rebuild from the config, so it must
         // describe the restored session rather than an earlier selection.
         if let Some(mmio) = target.mmio_policy() {
@@ -2589,6 +2612,32 @@ mod tests {
     #[test]
     fn lenient_mmio_warning_for_h743_hrtim() {
         check_stm32_warning("nucleo-h743zi2", 0x5802_6400);
+    }
+
+    #[test]
+    fn h743_uploaded_memory_restore() {
+        let mut source = Emulator::new("nucleo-h743zi2").unwrap();
+        let spec = "sram,bank=1,image=upload-sram-1";
+        source
+            .set_components_with_image(spec, &[1, 2, 3, 4])
+            .unwrap();
+        source.load_elf(require_elf!(H743_HELLO_ELF)).unwrap();
+        let snapshot = source.save_state(false).unwrap();
+        let mut target = Emulator::new("nucleo-h743zi2").unwrap();
+        target.restore_state(&snapshot).unwrap();
+        target.set_components(spec).unwrap();
+        target.load_elf(require_elf!(H743_HELLO_ELF)).unwrap();
+        let ComponentSpec::Memory(m) = &target.config.components[0] else {
+            panic!()
+        };
+        assert_eq!(m.contents().unwrap(), [1, 2, 3, 4]);
+        let mut corrupt = snapshot;
+        let start = corrupt
+            .windows(spec.len())
+            .position(|w| w == spec.as_bytes())
+            .unwrap();
+        corrupt[start + "sram,bank=".len()] = b'2';
+        assert!(target.restore_state(&corrupt).is_err());
     }
 
     #[test]

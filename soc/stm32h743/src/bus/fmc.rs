@@ -28,6 +28,19 @@ impl Stm32h743Bus {
     pub fn fmc_image(&self, bank: usize) -> Option<&[u8]> {
         Some(self.external.get(bank.checked_sub(1)?)?.as_ref()?.bytes())
     }
+    /// Resolve a saved attachment against the devices in the restored machine.
+    pub fn memory_image(&self, kind: &str, bank: usize) -> Option<&[u8]> {
+        match kind {
+            "sram" | "nor" => {
+                let device = self.external.get(bank.checked_sub(1)?)?.as_ref()?;
+                (device.is_nor() == (kind == "nor")).then(|| device.bytes())
+            }
+            "nand" if bank == 1 => self.nand_image(),
+            "sdram" => self.sdram_image(bank),
+            _ => None,
+        }
+    }
+
     pub(super) fn fmc_register(
         &mut self,
         off: u32,
