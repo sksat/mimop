@@ -246,3 +246,24 @@ fn crc16_defers_first_byte_error_and_irq() {
     assert_ne!(restored.read(SR, t) & SR_CRCERR, 0);
     assert!(restored.irq_line());
 }
+
+// RM0444 §35.5.13. The extra bit carries the next pulse after a short word.
+#[test]
+fn ti_short_word_dummy_clock() {
+    for bits in [4, 5, 6] {
+        let (mut m, mut s) = (SpiV2::new(Caps::I2S), SpiV2::new(Caps::I2S));
+        for (ip, role) in [(&mut m, MASTER), (&mut s, CR1_SPE)] {
+            ip.write(CR2, CR2_FRF | CR2_FRXTH | ((bits - 1) << 8), !0, Tick(0));
+            ip.write(CR1, role, !0, Tick(0));
+        }
+        m.write(DR, 0x0709, 0xffff, Tick(0));
+        m.observe_frame();
+        let end = 2 + 4 * (u64::from(bits) + u64::from(bits < 6));
+        m.sync_wired(Tick(end - 1), &mut s);
+        assert_eq!(m.next_event(), Some(Tick(end)));
+        m.sync_wired(Tick(end), &mut s);
+        assert_eq!(m.next_event(), None);
+        assert_eq!(s.read(SR, Tick(end)) & SR_FRE, 0);
+        assert_eq!(s.read(DR, Tick(end)), 0x0709);
+    }
+}

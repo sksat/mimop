@@ -7,11 +7,15 @@ pub(super) struct Master {
     pub(super) due: Tick,
     half: u64,
     edge: u8,
+    prefix: u8,
+    dummy: u8,
+    chained: bool,
     received: u16,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Slave {
     clock: bool,
+    sync: bool,
     bits: u8,
     data: u16,
     sent: u16,
@@ -21,10 +25,10 @@ pub(super) struct Slave {
 impl<I: Generation> Controller<I> {
     /// Arm edge deadlines only for a transfer with a connected observer.
     pub fn observe_frame(&mut self) {
-        if self.cr2 & CR2_FRF != 0 || !matches!(self.active, Shift::Spi(_)) {
+        if !matches!(self.active, Shift::Spi(_)) {
             return;
         }
-        let Shift::Spi(frame) = std::mem::take(&mut self.active) else {
+        let Shift::Spi(mut frame) = std::mem::take(&mut self.active) else {
             return;
         };
         let half = u64::from(self.apb) << ((self.cr1 & CR1_BR_MASK) >> CR1_BR_SHIFT);
@@ -34,24 +38,28 @@ impl<I: Generation> Controller<I> {
                 .0
                 .saturating_sub((2 * u64::from(frame.bits) - 1) * half),
         );
+        let ti = self.cr2 & CR2_FRF != 0;
+        let prefix = 2 * u8::from(ti);
+        let dummy = 2 * u8::from(ti && frame.bits <= 5 && !self.receiving_only());
+        frame.end = Tick(frame.end.0.saturating_add(half * u64::from(prefix + dummy)));
         self.active = Shift::Master(Box::new(Master {
             frame,
             half,
             due,
             edge: 0,
+            prefix,
+            dummy,
+            chained: false,
             received: 0,
         }));
     }
     pub fn slave_pads(&mut self, nss: bool, clock: bool, data: bool) -> Option<bool> {
-        if self.i2s_selected()
-            || !self.clock_enabled
-            || self.cr1 & CR1_SPE == 0
-            || self.cr2 & CR2_FRF != 0
-        {
+        if self.i2s_selected() || !self.clock_enabled || self.cr1 & CR1_SPE == 0 {
             return None;
         }
+        let ti = self.cr2 & CR2_FRF != 0;
         if self.cr1 & CR1_MSTR != 0 {
-            if !nss && self.cr1 & CR1_SSM == 0 && self.cr2 & CR2_SSOE == 0 {
+            if !ti && !nss && self.cr1 & CR1_SSM == 0 && self.cr2 & CR2_SSOE == 0 {
                 self.errors |= SR_MODF;
                 self.cr1 &= !(CR1_MSTR | CR1_SPE);
                 self.active = Shift::Idle;
@@ -63,21 +71,25 @@ impl<I: Generation> Controller<I> {
         } else {
             self.cr1 & CR1_SSI != 0
         };
-        if released {
+        if !ti && released {
             // A partial word cannot update the receive register or CRC.
             self.active = Shift::Idle;
             return None;
         }
-        let idle = self.cr1 & CR1_CPOL != 0;
-        let phase = self.cr1 & CR1_CPHA != 0;
+        let idle = !ti && self.cr1 & CR1_CPOL != 0;
+        let phase = ti || self.cr1 & CR1_CPHA != 0;
         let lsb = self.cr1 & CR1_LSBFIRST != 0;
         if matches!(self.active, Shift::Idle) {
+            if ti && !(nss && clock) {
+                return None;
+            }
             let bits = self.bits();
             let drive = !self.receiving_only()
                 && (!self.tx.is_empty() || self.crc_phase.remaining().is_some());
             let sent = self.outgoing(bits);
             self.active = Shift::Slave(Slave {
                 clock: idle,
+                sync: ti,
                 bits,
                 data: 0,
                 sent,
@@ -90,6 +102,17 @@ impl<I: Generation> Controller<I> {
         };
         let transition = s.clock != clock;
         s.clock = clock;
+        if s.sync {
+            if transition && !clock {
+                s.sync = false;
+            }
+            return None;
+        }
+        if ti && transition && !clock && nss && s.count + 1 < s.bits {
+            self.errors |= SR_FRE;
+            self.active = Shift::Idle;
+            return None;
+        }
         let sample = (clock == idle) == phase;
         let index = if sample && !transition {
             s.count.saturating_sub(1)
@@ -112,6 +135,20 @@ impl<I: Generation> Controller<I> {
                 return None;
             };
             self.finish(done.sent, done.data, done.bits);
+            if ti && nss && done.bits > 5 {
+                let drive = !self.receiving_only()
+                    && (!self.tx.is_empty() || self.crc_phase.remaining().is_some());
+                let sent = self.outgoing(done.bits);
+                self.active = Shift::Slave(Slave {
+                    clock: false,
+                    sync: false,
+                    bits: done.bits,
+                    data: 0,
+                    sent,
+                    drive,
+                    count: 0,
+                });
+            }
         }
         output
     }
@@ -120,13 +157,23 @@ impl<I: Generation> Controller<I> {
             if m.due > now {
                 return;
             }
-            let idle = self.cr1 & CR1_CPOL != 0;
-            let phase = self.cr1 & CR1_CPHA != 0;
-            let nss = self.cr2 & CR2_SSOE == 0 || self.cr1 & CR1_SSM != 0;
+            let ti = self.cr2 & CR2_FRF != 0;
+            let idle = !ti && self.cr1 & CR1_CPOL != 0;
+            let phase = ti || self.cr1 & CR1_CPHA != 0;
+            let end_edge = m.prefix + 2 * m.frame.bits + m.dummy;
+            if ti && m.edge == end_edge - 2 {
+                m.chained = !self.tx.is_empty() || self.cr1 & CR1_CRCNEXT != 0;
+            }
+            let nss = if ti {
+                m.edge < m.prefix || m.chained
+            } else {
+                self.cr2 & CR2_SSOE == 0 || self.cr1 & CR1_SSM != 0
+            };
             let leading = m.edge.is_multiple_of(2);
-            let i = m.edge / 2;
+            let payload = (m.prefix..end_edge - m.dummy).contains(&m.edge);
+            let i = (m.edge.saturating_sub(m.prefix) / 2).min(m.frame.bits - 1);
             let bit = if m.frame.lsb { i } else { m.frame.bits - 1 - i };
-            let data = m.frame.word & (1 << bit) != 0;
+            let data = payload && m.frame.word & (1 << bit) != 0;
             if m.edge == 0
                 && let Some(s) = peer.as_mut()
             {
@@ -135,13 +182,14 @@ impl<I: Generation> Controller<I> {
             let input = peer
                 .as_mut()
                 .and_then(|s| s.slave_pads(nss, idle ^ leading, data));
-            if leading != phase
+            if payload
+                && leading != phase
                 && input.unwrap_or_else(|| self.pads.as_ref().is_none_or(|p| p.input))
             {
                 m.received |= 1 << bit;
             }
             m.edge += 1;
-            if u16::from(m.edge) < 2 * u16::from(m.frame.bits) {
+            if m.edge < end_edge {
                 m.due = Tick(m.due.0.saturating_add(m.half));
                 continue;
             }
@@ -157,6 +205,17 @@ impl<I: Generation> Controller<I> {
             if peer.is_some() {
                 self.observe_frame();
             }
+            if done.chained
+                && let Shift::Master(next) = &mut self.active
+            {
+                next.frame.end = Tick(
+                    next.frame
+                        .end
+                        .0
+                        .saturating_sub(u64::from(next.prefix) * next.half),
+                );
+                next.prefix = 0;
+            }
         }
     }
     pub(super) fn edges_valid(&self) -> bool {
@@ -169,7 +228,10 @@ impl<I: Generation> Controller<I> {
             }
             Shift::Master(m) => {
                 m.half > 0
-                    && u16::from(m.edge) < 2 * u16::from(m.frame.bits)
+                    && matches!(m.prefix, 0 | 2)
+                    && matches!(m.dummy, 0 | 2)
+                    && u16::from(m.edge)
+                        < 2 * u16::from(m.frame.bits) + u16::from(m.prefix + m.dummy)
                     && m.due <= m.frame.end
             }
             _ => true,
@@ -324,7 +386,9 @@ impl<I: Generation> Controller<I> {
         {
             return;
         }
-        let select = nss.filter(|_| self.cr2 & CR2_SSOE != 0 && self.cr1 & CR1_SSM == 0);
+        let select = nss.filter(|_| {
+            self.cr2 & CR2_FRF != 0 || self.cr2 & CR2_SSOE != 0 && self.cr1 & CR1_SSM == 0
+        });
         self.pads = Some(Pads {
             clock,
             data: mosi,
@@ -337,9 +401,14 @@ impl<I: Generation> Controller<I> {
     pub fn publish_master(&self, mut set: impl FnMut(u8, Option<bool>)) {
         let Some(p) = &self.pads else { return };
         let enabled = self.clock_enabled && self.master_enabled();
-        let idle = self.cr1 & CR1_CPOL != 0;
+        let ti = self.cr2 & CR2_FRF != 0;
+        let idle = !ti && self.cr1 & CR1_CPOL != 0;
         let (clock, data) = if let Shift::Master(m) = &self.active {
-            let i = m.edge.saturating_sub(u8::from(self.cr1 & CR1_CPHA != 0)) / 2;
+            let i = (m
+                .edge
+                .saturating_sub(m.prefix + u8::from(ti || self.cr1 & CR1_CPHA != 0))
+                / 2)
+            .min(m.frame.bits - 1);
             let bit = if m.frame.lsb { i } else { m.frame.bits - 1 - i };
             (idle ^ (m.edge % 2 != 0), m.frame.word & (1 << bit) != 0)
         } else {
@@ -347,7 +416,7 @@ impl<I: Generation> Controller<I> {
         };
         set(p.clock, enabled.then_some(clock));
         if let Some(k) = p.select {
-            set(k, enabled.then_some(false));
+            set(k,enabled.then_some(ti && matches!(&self.active,Shift::Master(m) if (m.edge>0 && m.edge<=m.prefix)||m.chained)));
         }
         // CPHA=1 samples the final bit on the edge that ends the frame.
         if let Some(k) = p.data {
