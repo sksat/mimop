@@ -92,3 +92,66 @@ fn firmware_adc_scan_step_run_and_restore_are_equivalent() {
 }
 
 use mimop::board::BoardDebug as _;
+
+// RM0351 table 46 and §24.6. Each completed window requests its own transfer.
+#[test]
+fn dfsdm_batched_samples_match_single_steps_after_restore() {
+    let Some(elf) = build_l476_asm(env!("CARGO_MANIFEST_DIR"), "dfsdm_sleep") else {
+        return;
+    };
+    const D: u32 = 0x40016000;
+    const C: u32 = 0x40020044;
+    let mut seed = 0xdeadbeefu32;
+    for serial in [false, true] {
+        let mut b = Board::new();
+        b.load_elf(&elf).unwrap();
+        for (a, v) in [
+            (0x40021048, 1),
+            (0x40021060, 1 << 24),
+            (D, if serial { 0x80000080 } else { 0x80002080 }),
+            (D + 0x114, 3),
+            (D + 0x100, 0x260001),
+            (C + 4, 4),
+            (C + 8, D + 0x11c),
+            (C + 12, 0x20000040),
+            (C, 0xa81),
+        ] {
+            b.soc_mut().cpu_write32(a, v).unwrap();
+        }
+        let samples: [i16; 16] = std::array::from_fn(|_| {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            if serial {
+                if seed >> 31 == 0 { -1 } else { 1 }
+            } else {
+                (seed >> 16) as i16
+            }
+        });
+        let feed = |board: &mut Board, x: &[i16]| {
+            if serial {
+                board
+                    .dfsdm_serial(0, &x.iter().map(|&v| v > 0).collect::<Vec<_>>())
+                    .unwrap();
+            } else {
+                board.dfsdm_parallel(0, x).unwrap();
+            }
+        };
+        advance(&mut b, 8, false);
+        feed(&mut b, &samples[..2]);
+        let mut restored = Board::new();
+        restored.restore_state(&b.save_state().unwrap()).unwrap();
+        feed(&mut restored, &samples[2..]);
+        for x in &samples[2..] {
+            feed(&mut b, std::slice::from_ref(x));
+        }
+        advance(&mut restored, 20, false);
+        advance(&mut b, 20, true);
+        assert_eq!(restored.save_state().unwrap(), b.save_state().unwrap());
+        for (i, x) in samples.chunks_exact(4).enumerate() {
+            let expected = x.iter().copied().map(i32::from).sum::<i32>();
+            assert_eq!(
+                b.soc_mut().cpu_read32(0x20000040 + 4 * i as u32).unwrap(),
+                (expected as u32) << 8
+            );
+        }
+    }
+}

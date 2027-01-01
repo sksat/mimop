@@ -162,6 +162,7 @@ impl Stm32l476Bus {
         if self.rcc.gate(0x60, 24) {
             for &x in samples {
                 self.dfsdm.parallel(ch as usize, x);
+                self.service_dma();
                 self.analog_breaks();
                 self.deadline.set(None);
             }
@@ -176,6 +177,7 @@ impl Stm32l476Bus {
         if self.rcc.gate(0x60, 24) {
             for &x in samples {
                 self.dfsdm.serial(ch as usize, x);
+                self.service_dma();
                 self.analog_breaks();
                 self.deadline.set(None);
             }
