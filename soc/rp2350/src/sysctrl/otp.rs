@@ -52,6 +52,39 @@ impl Otp {
             .find(|i| syndrome(1 << i) == error)
             .map(|i| (code ^ (1 << i)) as u16)
     }
+    fn redundant_byte(&self, row: u16) -> u8 {
+        let x = self.rows.get(&row).copied().unwrap_or(0);
+        let (a, b, c) = (x, x >> 8, x >> 16);
+        ((a & b) | (b & c) | (a & c)) as u8
+    }
+    fn key_matches(&self, key: u16) -> bool {
+        (1..=6).contains(&key)
+            && self.redundant_byte(0xf78 + key) & 1 != 0
+            && (0..8).all(|n| {
+                let word = self.regs[0x138 / 4 + usize::from(n / 2)];
+                self.ecc(0xf40 + key * 8 + n) == Some((word >> (16 * (n % 2))) as u16)
+            })
+    }
+    pub(crate) fn key_denied(&self, address: u32, e28: bool) -> bool {
+        let row = ((address & 0x3fff) / if address & 0x4000 != 0 { 4 } else { 2 }) as u16;
+        if row >= 4096 {
+            return false;
+        }
+        if (0xf48..0xf78).contains(&row) && self.redundant_byte(0xf78 + (row - 0xf40) / 8) & 1 != 0
+        {
+            return true;
+        }
+        let page = if row >= 0xf80 && !e28 {
+            (row - 0xf80) / 2
+        } else {
+            row / 64
+        };
+        let lock = self.redundant_byte(0xf80 + 2 * page) as u16;
+        lock & 0x40 != 0
+            && lock & 0x3f != 0
+            && !self.key_matches(lock & 7)
+            && !self.key_matches((lock >> 3) & 7)
+    }
     pub fn reset_control(&mut self) {
         self.regs = Self::default().regs;
     }
@@ -78,6 +111,9 @@ impl Otp {
         }
     }
     pub fn read(&self, off: u32) -> u32 {
+        if (0x138..=0x144).contains(&off) {
+            return 0;
+        }
         self.regs[(off / 4) as usize]
     }
     pub fn write(&mut self, off: u32, value: u32, kind: WriteKind) -> bool {

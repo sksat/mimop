@@ -59,6 +59,8 @@ RP2350-E3 remaps GPIO_NSMASK for Non-secure CPU accesses to QFN60 PADS_BANK0 on 
 
 RP2350-E17 checks both rows on guarded CPU reads of a single ECC row. The emulator corrects single-bit errors and faults on uncorrectable data. SBPI programming is unsupported.
 
+RP2350-E28 applies page 62 and 63 read keys to lock words 0–31 and 32–63 respectively. CPU reads check preloaded keys. OTP programming and its write permissions remain unsupported.
+
 RP2350-E7 gates Hazard3 machine interrupts on mstatus.MIE even in U-mode (A2 through A4). With E7 off, enabled machine interrupts preempt U-mode regardless of MIE. E1 requires the unimplemented SIO interpolators. D.6.5 does not specify the incorrect mepc value for E31.
 
 pico-sdk and embassy-rp firmware runs unmodified on the RP2040 and on the Cortex-M33

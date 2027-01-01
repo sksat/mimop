@@ -149,6 +149,7 @@ MCU ごとの制限の詳細は [MCU support](docs/mcu.md) を参照してくだ
 | RP2350-E8: 長さ 0 の転送で `CHAIN_TO` が発火しないことがある | A2, A3, A4 | ✅ |
 | RP2350-E17: ECC の guarded read が隣接行も検査する | A2, A3, A4 | 🟡 |
 | RP2350-E19: `FRCE_OFF` の特定の bit が立っていると reboot が止まる | A2 | 🟡 |
+| RP2350-E28: ページ 62 と 63 の鍵がロックワードの読み出しを制御する | A2, A3, A4 | 🟡 |
 
 `mimop errata` は、そのチップの errata をすべて表示し、再現していない点も示します。`--errata` で個別に有効または無効にできます。
 

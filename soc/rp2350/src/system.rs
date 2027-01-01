@@ -1287,6 +1287,8 @@ pub struct Peripherals {
     e3: bool,
     #[serde(skip)]
     e17: bool,
+    #[serde(skip)]
+    e28: bool,
     // Share the existing IRQ sampler guard with USB. APB activity requires
     // sampling every tick, otherwise sleep until a link event or forced IRQ.
     #[serde(skip)]
@@ -1352,6 +1354,7 @@ impl mimop::state::RestoreState for Peripherals {
             apb_active: _,
             e3: _,
             e17: _,
+            e28: _,
             irq_poll: _,
             window_due: _,
             apb_pads_dirty: _,
@@ -1399,6 +1402,7 @@ impl mimop::state::RestoreState for Peripherals {
             apb_active: _,
             e3: _,
             e17: _,
+            e28: _,
             irq_poll: _,
             window_due: _,
             apb_pads_dirty: _,
@@ -2992,6 +2996,7 @@ impl Rp2350System {
             bus,
             periph: Peripherals {
                 apb_active: false,
+                e28: errata.has(crate::errata::RP2350_E28),
                 e17: errata.has(crate::errata::RP2350_E17),
                 e3: errata.has(crate::errata::RP2350_E3),
                 irq_poll: u64::MAX,
@@ -7274,6 +7279,13 @@ const EPPB_BASE: u32 = 0xE008_0000;
 
 /// Decode an MMIO address into region + offset + atomic-alias semantics.
 fn decode_mmio(address: u32) -> MmioRegion {
+    // §13.1 uses all offset bits for OTP rows, without APB atomic aliases.
+    if address >> 16 == 0x4013 {
+        return MmioRegion::Other {
+            addr: address,
+            write_kind: WriteKind::Normal,
+        };
+    }
     if (SIO_BASE..SIO_END).contains(&address) {
         return MmioRegion::Sio {
             offset: address - SIO_BASE,
@@ -7878,6 +7890,16 @@ impl<'a, L> SystemBus<'a, L> {
                 {
                     return Some(0);
                 }
+                if (0x40130000..0x40140000).contains(&addr)
+                    && self
+                        .periph
+                        .sysctrl
+                        .rom
+                        .otp
+                        .key_denied(addr, self.periph.e28)
+                {
+                    return (addr & 0x8000 == 0).then_some(u32::MAX);
+                }
                 sysctrl::read_mut(self.periph, addr, self.tick.0)
             }
         }
@@ -8369,6 +8391,7 @@ impl<'a, L> SystemBus<'a, L> {
     fn rejected_access(&self, address: u32) -> BusError {
         if self.periph.sysctrl.clocks.blocked(address)
             || address & !0x3fff == 0x40100000
+            || (0x40138000..0x40140000).contains(&address)
             || sysctrl::usb_address(address)
             || matches!(decode_mmio(address), MmioRegion::Dma { .. })
         {
@@ -8381,6 +8404,9 @@ impl<'a, L> SystemBus<'a, L> {
     fn guarded_otp(&mut self, address: u32, pair: bool) -> Result<u32, BusError> {
         let row = ((address - 0x40138000) / 2) as u16;
         let otp = &self.periph.sysctrl.rom.otp;
+        if otp.key_denied(address, self.periph.e28) {
+            return Err(BusError::AccessViolation { address });
+        }
         let lo = otp.ecc(row & !1);
         let hi = otp.ecc(row | 1);
         let both = pair || self.periph.e17;
@@ -16713,6 +16739,7 @@ impl Rp2350System {
             pio_inputs: _,
             e3: _,
             e17: _,
+            e28: _,
             apb_active,
             apb_pads_dirty,
             quiet_pwm,
@@ -16901,6 +16928,7 @@ impl Rp2350System {
         system.core1 = state.core1;
         system.bus = state.bus;
         system.periph = state.periph;
+        system.periph.e28 = system.errata.has(crate::errata::RP2350_E28);
         system.periph.e17 = system.errata.has(crate::errata::RP2350_E17);
         system.periph.e3 = system.errata.has(crate::errata::RP2350_E3);
         system.lenient_mmio = state

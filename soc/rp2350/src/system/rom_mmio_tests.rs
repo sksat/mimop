@@ -339,3 +339,37 @@ fn e17_guarded_pair() {
         }
     }
 }
+
+// RP2350 D.7.3, §13.5.2 and table 1450. The lock-word midpoint switches key pages.
+#[test]
+fn e28_key_page() {
+    use crate::errata::*;
+    for on in [false, true] {
+        for page in [31u32, 32] {
+            let mut s =
+                Rp2350System::with_errata(ErrataConfig::new(REGISTRY.default).with_override(
+                    "RP2350-E28",
+                    if on {
+                        Override::ForceOn
+                    } else {
+                        Override::ForceOff
+                    },
+                ))
+                .unwrap();
+            let key_page = 62 + page / 32;
+            let row = 0xf80 + page * 2;
+            let otp = &mut s.periph.sysctrl.rom.otp;
+            otp.preload_row((0xf80 + 2 * key_page) as u16, 0x484848);
+            otp.preload_row(0xf79, 0x010101);
+            otp.preload_row(0xf48, 0x1effff);
+            let mut effects = BusEffects::default();
+            let mut b = test_bus(&mut s, &mut effects);
+            let addr = 0x40134000 + 4 * row;
+            assert_eq!(b.read32(&(), addr), Ok(if on { u32::MAX } else { 0 }));
+            assert_eq!(b.read32(&(), addr + 0x8000).is_err(), on);
+            b.write32(&(), 0x40120138, 0xffff).unwrap();
+            assert_eq!(b.read32(&(), 0x40120138), Ok(0));
+            assert_eq!(b.read32(&(), addr), Ok(0));
+        }
+    }
+}
