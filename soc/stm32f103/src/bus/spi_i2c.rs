@@ -464,6 +464,14 @@ impl Stm32f103Bus {
             ),
             (SpiId::Two, [28, 29, 31, 30]),
         ] {
+            if (key == di || key == dout || key == ck)
+                && self.devices.spi[id.index()].begin_pad_observation(self.now)
+            {
+                self.bind_master(id.index());
+                self.publish_master(id.index());
+                self.devices.update(Instance::Spi(id));
+                self.events_dirty.set(true);
+            }
             if key == di || key == dout {
                 self.devices.spi[id.index()].master_input(
                     key as u8,

@@ -379,29 +379,40 @@ fn ti_miso_release() {
 // RM0351 §42.4. A passive probe preserves both frame phase and the attached device.
 #[test]
 fn passive_probe_mid_word() {
-    use mimop::bus::BusAccessor as _;
-    let mut b = mimop_stm32l476::bus::Stm32l476Bus::new(true);
-    b.attach_spi_component(Spi1, SpiComponent::Loopback, None);
-    for (a, v) in [
-        (RCC_BASE + 0x4c, 1),
-        (RCC_BASE + 0x60, 4096),
-        (GPIOA_BASE, 0xaa00),
-        (GPIOA_BASE + 32, 0x55550000),
-        (SPI1_BASE + 4, 0x1700),
-        (SPI1_BASE, 0x344),
-        (SPI1_BASE + 12, 0xa5),
-    ] {
-        b.write32(&(), a, v).unwrap();
-    }
-    b.set_now(Tick(5));
-    assert_eq!(b.observe_spi_transfer(Spi1), Some(Tick(6)));
-    for t in 6..=16 {
-        b.set_now(Tick(t));
-        let pads = b.read32(&(), GPIOA_BASE + 16).unwrap();
-        assert_eq!(pads & 32 != 0, t % 2 == 1);
-        if t % 2 == 1 {
-            assert_eq!(pads & 128 != 0, 0xa5 & (128 >> (t / 2)) != 0);
+    for late in [false, true] {
+        use mimop::bus::BusAccessor as _;
+        let mut b = mimop_stm32l476::bus::Stm32l476Bus::new(true);
+        if !late {
+            b.attach_spi_component(Spi1, SpiComponent::Loopback, None);
         }
+        for (a, v) in [
+            (RCC_BASE + 0x4c, 1),
+            (RCC_BASE + 0x60, 4096),
+            (GPIOA_BASE, 0xaa00),
+            (GPIOA_BASE + 32, 0x55550000),
+            (SPI1_BASE + 4, 0x1700),
+            (SPI1_BASE, 0x344),
+            (SPI1_BASE + 12, 0xa5),
+        ] {
+            b.write32(&(), a, v).unwrap();
+        }
+        b.set_now(Tick(5));
+        if late {
+            b.gpio_mut(PortId::A).set_external(6, Some(false));
+        } else {
+            assert_eq!(b.observe_spi_transfer(Spi1), Some(Tick(6)));
+        }
+        for t in 6..=16 {
+            b.set_now(Tick(t));
+            let pads = b.read32(&(), GPIOA_BASE + 16).unwrap();
+            assert_eq!(pads & 32 != 0, t % 2 == 1);
+            if t % 2 == 1 {
+                assert_eq!(pads & 128 != 0, 0xa5 & (128 >> (t / 2)) != 0);
+            }
+        }
+        assert_eq!(
+            b.read32(&(), SPI1_BASE + 12).unwrap() & 255,
+            if late { 0xe0 } else { 0xa5 }
+        );
     }
-    assert_eq!(b.read32(&(), SPI1_BASE + 12).unwrap() & 255, 0xa5);
 }

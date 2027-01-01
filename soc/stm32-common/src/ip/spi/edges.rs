@@ -333,6 +333,10 @@ pub fn sample_external<I: Generation, P: crate::ip::gpio::GpioPortInstance>(
     if !ctl.clock_enabled {
         return None;
     }
+    if !signal.ends_with("_NSS") && ctl.begin_pad_observation(now) {
+        ctl.route_spi(i, gpio, table, false);
+        return Some(i);
+    }
     ctl.master_input(
         changed as u8,
         gpio[changed / 16].pad_levels() & (1 << (changed % 16)) != 0,
@@ -416,6 +420,17 @@ pub(super) struct Pads {
 }
 
 impl<I: Generation> Controller<I> {
+    /// Settle earlier edges with the undriven input before accepting a new pad level.
+    pub fn begin_pad_observation(&mut self, now: Tick) -> bool {
+        if self.pads.is_some() || !self.master_enabled() || !self.clock_enabled {
+            return false;
+        }
+        if matches!(self.active, Shift::Spi(_)) {
+            self.observe_frame();
+            self.sync_edges(now, None, None::<&mut Disconnected>);
+        }
+        true
+    }
     pub fn master_input(&mut self, key: u8, high: bool) {
         if let Some(p) = &mut self.pads
             && p.sample == Some(key)

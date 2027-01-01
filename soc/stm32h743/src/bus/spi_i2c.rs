@@ -583,6 +583,25 @@ impl Stm32h743Bus {
         })
     }
 
+    pub(super) fn observe_new_spi_input(&mut self, port: usize, pin: usize) {
+        use crate::spi::{bit::*, reg};
+        for id in SpiId::ALL {
+            let i = id.index();
+            let r = &self.routes.spi[i];
+            let pad = Some((port, pin));
+            if pad != r.miso && pad != r.mosi && pad != r.clock {
+                continue;
+            }
+            let s = &self.links.spi[i];
+            if !s.is_audio()
+                && s.peek(reg::CFG2).unwrap() & CFG2_MASTER != 0
+                && !s.observing_edges()
+            {
+                self.observe_spi_transfer(id);
+            }
+        }
+    }
+
     /// Observe the current transfer without applying an external voltage to MISO.
     pub fn observe_spi_transfer(&mut self, id: SpiId) -> Option<Tick> {
         let i = id.index();
@@ -617,8 +636,10 @@ impl Stm32h743Bus {
         use crate::spi::{bit::*, reg};
         let cfg = self.links.spi[i].peek(reg::CFG2).unwrap();
         let half = cfg & CFG2_COMM_MASK == CFG2_COMM_MASK;
-        let input = (if half { route.mosi } else { route.miso })
-            .is_some_and(|(p, n)| self.gpio[p].external_inputs()[n].is_some());
+        let input = [route.miso, route.mosi, route.clock]
+            .into_iter()
+            .flatten()
+            .any(|(p, n)| self.gpio[p].external_inputs()[n].is_some());
         if !(probe || wired || input) || !self.links.spi[i].observe_edges() {
             return;
         }
@@ -655,7 +676,9 @@ impl Stm32h743Bus {
         let ti = cfg & CFG2_SP_MASK != 0;
         let half = cfg & CFG2_COMM_MASK == CFG2_COMM_MASK;
         let input = if half { route.mosi } else { route.miso };
-        let level = input.is_some_and(|(p, n)| self.gpio[p].pad_levels() & (1 << n) != 0);
+        let level = input.is_none_or(|(p, n)| {
+            self.gpio[p].external_inputs()[n].is_none() || self.gpio[p].pad_levels() & (1 << n) != 0
+        });
         let gpio = &mut self.gpio;
         let mut dirty = 0;
         let mut drive = |pad: Option<(usize, usize)>, value| {

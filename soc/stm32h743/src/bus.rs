@@ -239,6 +239,13 @@ impl GpioMut<'_> {
     // first timer, NSS or USART route even without devices or an enabled MAC.
     pub fn set_external(&mut self, pin: usize, level: Option<bool>) {
         let changed = pin < 16 && self.bus.gpio[self.index].external_inputs()[pin] != level;
+        if changed
+            && level.is_some()
+            && self.bus.routes.spi_ports & (1 << self.index) != 0
+            && self.bus.gpio[self.index].external_inputs()[pin].is_none()
+        {
+            self.bus.observe_new_spi_input(self.index, pin);
+        }
         self.bus.gpio[self.index].set_external(pin, level);
         if changed {
             // Preserve distinct external NSS and clock edges within a CPU tick.
