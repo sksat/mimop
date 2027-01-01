@@ -164,7 +164,6 @@ pub struct Rcp {
 
 /// The RCP as seen by one executing core.
 pub struct RcpPort<'a> {
-    pub now: Option<u64>,
     pub rcp: &'a mut Rcp,
     /// Executing core (0 or 1) for buses without a core context. The dual
     /// quiet loop shares one port between both cores and leaves this at 0,
@@ -385,13 +384,14 @@ pub fn execute(
     port: &mut RcpPort<'_>,
     request: &CoprocRequest,
 ) -> Result<CoprocResponse, RcpFaultKind> {
-    execute_on(port, port.core_id, request)
+    execute_on(port, port.core_id, None, request)
 }
 
 /// Execute using the core selected by the bus context.
 pub fn execute_on(
     port: &mut RcpPort<'_>,
     core_id: usize,
+    now: Option<u64>,
     request: &CoprocRequest,
 ) -> Result<CoprocResponse, RcpFaultKind> {
     if port.rcp.fault.is_some() {
@@ -409,7 +409,7 @@ pub fn execute_on(
         _ => (0, 0, 0),
     };
 
-    if let Some(now) = port.now {
+    if let Some(now) = now {
         let until = &mut port.rcp.until[core_id];
         let delay = if me.salt_valid && op != RcpOp::RandomByte && !request_is_two(request) {
             prng_output(me.prng) & 127
@@ -584,14 +584,7 @@ mod tests {
         core_id: usize,
         req: CoprocRequest,
     ) -> Result<CoprocResponse, RcpFaultKind> {
-        execute(
-            &mut RcpPort {
-                rcp,
-                core_id,
-                now: None,
-            },
-            &req,
-        )
+        execute(&mut RcpPort { rcp, core_id }, &req)
     }
 
     /// Run and require that a fault leaves the RCP state untouched.

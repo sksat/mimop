@@ -52,6 +52,9 @@ impl<'a, B, P> LenientBus<'a, B, P> {
 }
 
 impl<Ctx, B: BusAccessor<Ctx>, P: LenientPolicy> BusAccessor<Ctx> for LenientBus<'_, B, P> {
+    fn coprocessor_tick(&self) -> Option<u64> {
+        self.inner.coprocessor_tick()
+    }
     fn core_id(&self, ctx: &Ctx) -> Option<usize> {
         self.inner.core_id(ctx)
     }

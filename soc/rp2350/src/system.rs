@@ -4595,7 +4595,6 @@ impl Rp2350System {
             };
             let mut ports = CoprocPorts {
                 rcp: Some(RcpPort {
-                    now: Some(self.current_tick.0),
                     rcp,
                     core_id: core_id as usize,
                 }),
@@ -4659,7 +4658,6 @@ impl Rp2350System {
         };
         let mut ports = CoprocPorts {
             rcp: Some(RcpPort {
-                now: Some(self.current_tick.0),
                 rcp,
                 core_id: core_id as usize,
             }),
@@ -6419,7 +6417,6 @@ impl Rp2350System {
             };
             let mut ports = CoprocPorts {
                 rcp: Some(RcpPort {
-                    now: Some(self.current_tick.0),
                     rcp: &mut self.rcp,
                     core_id,
                 }),
@@ -6740,7 +6737,6 @@ impl Rp2350System {
             );
             let mut ports = CoprocPorts {
                 rcp: Some(RcpPort {
-                    now: Some(self.current_tick.0),
                     rcp: &mut self.rcp,
                     core_id: 0,
                 }),
@@ -9140,6 +9136,9 @@ impl<'a, Ctx, L: CoreBusStorage<'a, Ctx>> BusAccessor<Ctx> for SystemBus<'a, L> 
             }
             response
         })
+    }
+    fn coprocessor_tick(&self) -> Option<u64> {
+        Some(self.tick.0)
     }
     fn core_id(&self, ctx: &Ctx) -> Option<usize> {
         Some(self.local.core(ctx).core_id as usize)

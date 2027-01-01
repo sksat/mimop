@@ -81,6 +81,10 @@ pub trait BusAccessor<Ctx> {
     ) -> Option<u32> {
         None
     }
+    /// Sample only on dispatch so untimed cores need no clock in the instruction loop.
+    fn coprocessor_tick(&self) -> Option<u64> {
+        None
+    }
     /// Executing core for side-band coprocessor state, when the bus has one.
     fn core_id(&self, _ctx: &Ctx) -> Option<usize> {
         None

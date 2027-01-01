@@ -178,8 +178,13 @@ pub fn dispatch<Ctx, B: BusAccessor<Ctx>>(
             )
         }
         7 => match ports.rcp.as_mut() {
-            Some(port) => rcp::execute_on(port, bus.core_id(ctx).unwrap_or(port.core_id), &request)
-                .map_err(CoprocFault::Rcp),
+            Some(port) => rcp::execute_on(
+                port,
+                bus.core_id(ctx).unwrap_or(port.core_id),
+                bus.coprocessor_tick(),
+                &request,
+            )
+            .map_err(CoprocFault::Rcp),
             None => Ok(CoprocResponse::Stub),
         },
         _ => Ok(CoprocResponse::Stub),
@@ -937,11 +942,7 @@ mod tests {
         core_id: usize,
     ) -> Result<(), CpuError> {
         let mut ports = CoprocPorts {
-            rcp: Some(RcpPort {
-                rcp,
-                core_id,
-                now: None,
-            }),
+            rcp: Some(RcpPort { rcp, core_id }),
         };
         execute_one_with_coproc(state, bus, &(), &mut ports)
     }
