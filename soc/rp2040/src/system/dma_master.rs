@@ -4,7 +4,7 @@ mod shadow;
 
 impl Rp2040System {
     pub(super) fn dma_alone(&self) -> bool {
-        self.core0.is_sleeping() && (!self.core1.is_running() || self.core1.is_sleeping())
+        self.core0.is_parked() && self.core1.is_parked()
     }
 
     // RP2040 §2.5.2–3. Each grant can rewrite the next one. Only memory

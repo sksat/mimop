@@ -92,6 +92,11 @@ impl Core {
         self.sleep_kind.is_some()
     }
 
+    /// Executes nothing: asleep, not launched, or held in reset by the PSM.
+    pub fn is_parked(&self) -> bool {
+        !self.running || self.is_sleeping()
+    }
+
     /// Kind of sleep, if any; WFI leaves the event register untouched.
     pub fn sleep_kind(&self) -> Option<SleepKind> {
         self.sleep_kind
