@@ -225,6 +225,32 @@ impl Pka {
                     _ => x ^ y,
                 })
                 .collect(),
+            12..=15 => {
+                let shift = (b[0] & 31) + 1;
+                let mut result = vec![0; size];
+                for bit in 0..bits {
+                    let source = if op < 14 {
+                        Some(bit + shift)
+                    } else {
+                        bit.checked_sub(shift)
+                    };
+                    let value = match source {
+                        Some(j) if j < bits => a[j as usize / 32] >> (j % 32) & 1,
+                        _ => op & 1,
+                    };
+                    result[bit as usize / 32] |= value << (bit % 32);
+                }
+                let last = if op < 14 {
+                    Some(shift - 1)
+                } else {
+                    bits.checked_sub(shift)
+                };
+                carry = match last {
+                    Some(j) if j < bits => a[j as usize / 32] >> (j % 32) & 1 != 0,
+                    _ => op & 1 != 0,
+                };
+                result
+            }
             16 => mul(&a, &b),
             17 => modulo(&mul(&a, &b), &n)?,
             19 => {
@@ -269,10 +295,39 @@ impl Pka {
             | u32::from(zero) << 12
             | u32::from(carry) << 9
             | ((out[size - 1] >> ((bits - 1) % 32)) & 1) << 8;
+        if (12..=15).contains(&op) {
+            let top = (0..bits.min(4)).fold(0, |acc, i| {
+                let j = bits - 1 - i;
+                acc << 1 | (out[j as usize / 32] >> (j % 32) & 1)
+            });
+            self.status |= (out[0] & 15) << 4 | top;
+        }
         if cmd & 2048 == 0 {
             let i = self.map[(cmd >> 6 & 31) as usize] as usize;
             self.ram.get_mut(i..i + size)?.copy_from_slice(&out);
         }
         Some(())
+    }
+}
+
+// PS §6.6 and nrf52840.svd CC_PKA.OPCODE, PKA_STATUS.ALU_{MSB,LSB}_4BITS.
+#[test]
+fn shift_across_partial_word() {
+    let mut p = Pka {
+        clock: 1,
+        ..Default::default()
+    };
+    p.access(0x90, Some(36)).unwrap();
+    p.map[1] = 2;
+    for (op, lo, hi) in [
+        (12, 0x80000000, 0),
+        (13, 0x80000000, 8),
+        (14, 2, 2),
+        (15, 3, 2),
+    ] {
+        p.ram[..2].copy_from_slice(&[1, 1]);
+        p.run(op << 27 | 32 << 12 | 1 << 6).unwrap();
+        assert_eq!(&p.ram[2..4], &[lo, hi]);
+        assert_eq!(p.status & 255, (lo & 15) << 4 | hi);
     }
 }
