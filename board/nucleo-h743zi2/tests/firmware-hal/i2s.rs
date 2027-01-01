@@ -12,6 +12,14 @@ fn main() -> ! {
         .d2ccip1r
         .modify(|_, w| unsafe { w.spi123sel().bits(4) });
     dp.RCC.apb2enr.modify(|_, w| w.spi1en().set_bit());
+    dp.RCC.ahb4enr.modify(|_, w| w.gpioaen().set_bit());
+    // PA4, PA5 and PA7 carry WS, CK and SDOUT on AF5.
+    dp.GPIOA
+        .afrl
+        .modify(|r, w| unsafe { w.bits((r.bits() & !0xf0ff0000) | 0x50550000) });
+    dp.GPIOA
+        .moder
+        .modify(|r, w| unsafe { w.bits((r.bits() & !0xcf00) | 0x8a00) });
     let spi = dp.SPI1;
     // Master transmit, Philips stereo, 16-bit slots and PER_CK / 4.
     spi.i2scfgr.write(|w| unsafe { w.bits(5 | (2 << 16)) });

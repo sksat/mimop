@@ -748,8 +748,12 @@ fn half_duplex() {
 fn bus_i2s() {
     let Some(f) = firmware() else { return };
     let mut b = boot(&f.i2s);
-    b.soc_mut().bus_mut().audio_port(Spi1).unwrap();
+    use mimop::board_io::BoardInput;
+    b.attach_bus_component(&"audio,ck=PA5,ws=PA4,sdout=PA7,i2s=1".parse().unwrap())
+        .unwrap();
+    assert!(!b.bus_components()[0].routed);
     run(&mut b, 10000);
+    assert!(b.bus_components()[0].ever_routed);
     let port = b.soc_mut().bus_mut().audio_port(Spi1).unwrap();
     let left = port.take().unwrap();
     let right = port.take().unwrap();
