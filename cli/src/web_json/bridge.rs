@@ -1433,6 +1433,18 @@ mod tests {
     }
 
     #[test]
+    fn memory_counts_as_a_bus_component() {
+        let mut web = Emulator::new("nucleo-h743zi2").unwrap();
+        let mut specs: String = (0x50..0x58)
+            .map(|a| format!("24c02@{a:#x},scl=PB8,sda=PB9,i2c=1\n"))
+            .collect();
+        web.set_components(&specs).unwrap();
+        specs += "sram,bank=1,size=4096";
+        let error = web.set_components(&specs).unwrap_err();
+        assert!(error.contains("bus components allowed"), "{error}");
+    }
+
+    #[test]
     fn uno_requires_twi_pins() {
         let mut web = Emulator::new("arduino-uno").unwrap();
         assert!(web.bus_component_support());

@@ -196,24 +196,21 @@ pub fn attach_components<B: BoardInput + BoardSignals + Board + ?Sized>(
 ) -> Result<(), String> {
     let mut buses = 0;
     for component in components {
-        if let ComponentSpec::Memory(m) = component {
-            board
-                .attach_memory(m)
-                .map_err(|e| format!("component {component}: {e}"))?;
-            buses += 1;
+        if !matches!(component, ComponentSpec::Memory(_) | ComponentSpec::Bus(_)) {
             continue;
         }
-        if let ComponentSpec::Bus(spec) = component {
-            buses += 1;
-            if buses > MAX_BUS_COMPONENTS {
-                return Err(format!(
-                    "at most {MAX_BUS_COMPONENTS} bus components allowed"
-                ));
-            }
-            board
-                .attach_bus_component(spec)
-                .map_err(|e| format!("component {spec}: {e}"))?;
+        buses += 1;
+        if buses > MAX_BUS_COMPONENTS {
+            return Err(format!(
+                "at most {MAX_BUS_COMPONENTS} bus components allowed"
+            ));
         }
+        match component {
+            ComponentSpec::Memory(m) => board.attach_memory(m),
+            ComponentSpec::Bus(spec) => board.attach_bus_component(spec).map(drop),
+            _ => unreachable!(),
+        }
+        .map_err(|e| format!("component {component}: {e}"))?;
     }
     if buses == components.len() {
         return Ok(());
