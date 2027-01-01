@@ -3,6 +3,7 @@ import { parseBusComponents } from "../connected/busComponents";
 import type { BoardInputAction, GpioSnapshot, SpeedTarget } from "../session/protocol";
 import wasmUrl from "mimop-wasm/mimop_wasm_bg.wasm?url";
 import type { LoadFailed, ProjectRead, ReadProject, WorkerCommand, WorkerEvent } from "./protocol";
+import { fetchNewFile } from "./fetchNewFile";
 import { createPressQueue, MIN_PRESS_SECONDS } from "./presses";
 import { uartPortsForBoard } from "../boards";
 import { createScenarioSession } from "./scenarioSession";
@@ -1261,9 +1262,7 @@ export function createHandler(
 if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefined") {
   (async () => {
     const { default: init, EmulatorBridge, parse_project } = await import("mimop-wasm");
-    const response = await fetch(wasmUrl);
-    if (!response.ok) throw new Error(`HTTP ${response.status} for ${wasmUrl}`);
-    await init({ module_or_path: response });
+    await init({ module_or_path: await fetchNewFile(wasmUrl) });
 
     const handle = createHandler(
       (event, transfer, epoch) => self.postMessage({ ...event, epoch }, { transfer }),
@@ -1273,7 +1272,7 @@ if (typeof (globalThis as Record<string, unknown>).WorkerGlobalScope !== "undefi
         const scenarioUrl = (
           await import("mimop-wasm-scenario/mimop_wasm_scenario_bg.wasm?url")
         ).default;
-        await scenario.default({ module_or_path: scenarioUrl });
+        await scenario.default({ module_or_path: await fetchNewFile(scenarioUrl) });
         return {
           create: (board: string) => new scenario.EmulatorBridge(board) as unknown as ScenarioBridgeLike,
           compile: (source: string) =>
