@@ -38,7 +38,7 @@ fn rejects_other_part_atomically() {
     let second = b.save_state().unwrap();
     let header = peek_state_header(&second).unwrap();
     assert_eq!(header.id, "nucleo-h753zi");
-    assert_eq!(header.schema_version, 31);
+    assert_eq!(header.schema_version, 32);
     assert!(matches!(
         a.restore_state(&second),
         Err(mimop::state::StateError::IdMismatch { .. })
