@@ -355,3 +355,135 @@ fn timer_e_and_fault_five_on_port_g() {
     assert_eq!(r(&mut b, pg + 16) & 0xc0, 0);
     assert_eq!(b.take_unsupported(), None);
 }
+
+// RM0433 §§37.3.7–8, 37.5.35, 37.5.53. PB4 AF3 is EEV6.
+// Four samples qualify the edge. A latches it until CMP1, B captures immediately.
+#[test]
+fn filtered_event_capture_with_local_blanking() {
+    use mimop_stm32h743::gpio::PortId;
+    let mut b = bus();
+    b.gpio_mut(PortId::B).set_external(4, Some(false));
+    let pb = 0x5802_0400;
+    for (a, v) in [
+        (R + 0xe0, 2),
+        (pb, 2 << 8),
+        (pb + 32, 3 << 16),
+        (R + 0xf0, 1 << 29),
+        (H + 0x3b4, 8),
+        (H + 0x3b8, 2),
+        (A, 13),
+        (A + 28, 10),
+        (A + 0x50, 3),
+        (A + 0x5c, 128),
+        (A + 128, 13),
+        (A + 128 + 0x5c, 128),
+        (H, 0x60005),
+    ] {
+        w(&mut b, a, v);
+    }
+    b.gpio_mut(PortId::B).set_external(4, Some(true));
+    b.sync(Tick(2));
+    b.gpio_mut(PortId::B).set_external(4, Some(false));
+    b.sync(Tick(4));
+    b.gpio_mut(PortId::B).set_external(4, Some(true));
+    b.sync(Tick(9));
+    assert_eq!(r(&mut b, A + 128 + 48), 8);
+    assert_eq!(r(&mut b, A + 48), 0);
+    b.sync(Tick(10));
+    assert_eq!(r(&mut b, A + 48), 10);
+    assert_eq!(b.take_unsupported(), None);
+}
+
+// RM0433 table 312 and §§37.5.27–28, 37.5.51. PC10 and PC12 on AF2.
+#[test]
+fn fast_external_set_and_reset() {
+    use mimop_stm32h743::gpio::PortId;
+    let mut b = bus();
+    let pc = 0x5802_0800;
+    for (a, v) in [
+        (R + 0xe0, 4),
+        (pc, 0x2200000),
+        (pc + 36, 0x20200),
+        (R + 0xf0, 1 << 29),
+        (H + 0x3b0, 8 | 8 << 6),
+        (H + 0x3b0, 40 | 40 << 6),
+        (A, 13),
+        (A + 0x3c, 1 << 21),
+        (A + 0x40, 1 << 22),
+        (H, 0x20005),
+    ] {
+        w(&mut b, a, v);
+    }
+    for (pin, high) in [(10, true), (12, false)] {
+        b.gpio_mut(PortId::C).set_external(pin, Some(true));
+        assert_eq!(r(&mut b, A + 4) & (1 << 20) != 0, high);
+    }
+    assert_eq!(b.take_unsupported(), None);
+}
+
+// RM0433 §37.3.8, table 315. A missing edge times out at CMP2.
+// An edge in the next window suppresses the timeout.
+#[test]
+fn window_timeout_only_when_no_event() {
+    use mimop_stm32h743::gpio::PortId;
+    let mut b = bus();
+    b.gpio_mut(PortId::B).set_external(4, Some(false));
+    let pb = 0x5802_0400;
+    for (a, v) in [
+        (R + 0xe0, 2),
+        (pb, 2 << 8),
+        (pb + 32, 3 << 16),
+        (R + 0xf0, 1 << 29),
+        (H + 0x3b4, 8),
+        (A, 13),
+        (A + 20, 16),
+        (A + 36, 10),
+        (A + 0x50, 26),
+        (A + 0x5c, 128),
+        (H, 0x20005),
+    ] {
+        w(&mut b, a, v);
+    }
+    b.sync(Tick(10));
+    assert_eq!(r(&mut b, A + 48), 10);
+    b.sync(Tick(19));
+    b.gpio_mut(PortId::B).set_external(4, Some(true));
+    b.sync(Tick(26));
+    assert_eq!(r(&mut b, A + 48), 3);
+    assert_eq!(b.take_unsupported(), None);
+}
+
+// RM0433 §§37.3.7, 37.5.53 and table 313. Restore while the filter is sampling.
+#[test]
+fn synchronized_eev_survives_restore() {
+    use mimop_stm32h743::gpio::PortId;
+    let mut s = program(&[0xe7fe]);
+    s.bus_mut().gpio_mut(PortId::B).set_external(4, Some(false));
+    for (a, v) in [
+        (R + 0xe0, 2),
+        (0x58020400, 2 << 8),
+        (0x58020420, 3 << 16),
+        (R + 0xf0, 1 << 29),
+        (H + 0x3b4, 8),
+        (H + 0x3b8, 3),
+        (A, 13),
+        (A + 0x3c, 1 << 26),
+        (H, 0x20005),
+    ] {
+        s.cpu_write32(a, v).unwrap();
+    }
+    s.bus_mut().gpio_mut(PortId::B).set_external(4, Some(true));
+    s.run_until(Tick(3));
+    let mut copy = program(&[0xe7fe]);
+    copy.restore_state(&s.save_state().unwrap()).unwrap();
+    for end in [12, 14, 30] {
+        s.run_until(Tick(end));
+        while copy.current_tick() < s.current_tick() {
+            assert!(copy.step_one());
+        }
+        for sys in [&mut s, &mut copy] {
+            assert_eq!(sys.cpu_read32(A + 4).unwrap() & (1 << 20) != 0, end >= 14);
+        }
+        assert!(s.save_state().unwrap() == copy.save_state().unwrap());
+    }
+}

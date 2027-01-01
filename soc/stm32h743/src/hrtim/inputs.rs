@@ -4,7 +4,7 @@ use super::*;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Filter {
     pub(super) level: bool,
-    raw: bool,
+    pub(super) raw: bool,
     samples: u8,
     pub(super) next: Option<u64>,
 }

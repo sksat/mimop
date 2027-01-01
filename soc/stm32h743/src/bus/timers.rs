@@ -355,8 +355,11 @@ impl Stm32h743Bus {
         self.drive_timers();
         self.sample_ports();
     }
-    pub(super) fn sample_faults(&mut self) {
-        if self.hrtim.as_ref().is_none_or(|h| h.flt == [0; 2])
+    pub(super) fn sample_hrtim_inputs(&mut self) {
+        if self
+            .hrtim
+            .as_ref()
+            .is_none_or(|h| h.flt == [0; 2] && !h.events_used())
             || !self.rcc.link_enabled(crate::hrtim::GATE)
         {
             return;
@@ -367,12 +370,37 @@ impl Stm32h743Bus {
                 .then(|| self.gpio(port).pad_levels() & (1 << pin) != 0)
         });
         self.hrtim.as_mut().unwrap().fault_inputs(self.now, pins);
+        if self.hrtim.as_ref().unwrap().events_used() {
+            let pads = [
+                (C, 10, 2),
+                (C, 12, 2),
+                (D, 5, 2),
+                (G, 11, 2),
+                (G, 12, 2),
+                (B, 4, 3),
+                (B, 5, 3),
+                (B, 6, 3),
+                (B, 7, 3),
+                (G, 13, 2),
+            ]
+            .map(|(port, pin, af)| {
+                self.alternate(port, pin, af)
+                    .then(|| self.gpio(port).pad_levels() & (1 << pin) != 0)
+            });
+            let h = self.hrtim.as_mut().unwrap();
+            h.event_inputs(pads);
+            let pulses = std::mem::take(&mut h.pulses);
+            if pulses != 0 {
+                self.adc.model.hrtim_edges(pulses, self.now);
+                self.update_adc_deadlines(self.now);
+            }
+        }
         self.deadline.set(None);
         self.lines_dirty = true;
         self.drive_hrtim();
     }
     pub(super) fn timer_aux(&mut self) {
-        self.sample_faults();
+        self.sample_hrtim_inputs();
         if !self.timer_requests.auxiliary_inputs() {
             return;
         }

@@ -1,4 +1,5 @@
 //! RM0433 §37. A single deadline orders simultaneous matches across all six counters.
+mod events;
 mod inputs;
 use mimop::time::Tick;
 use serde::{Deserialize, Serialize};
@@ -184,6 +185,7 @@ impl Unit {
 pub(crate) struct Hrtim {
     units: [Unit; 6],
     adc: [u32; 4],
+    external: events::Events,
     burst: [u32; 6],
     cursor: u8,
     outputs: u32,
@@ -206,7 +208,7 @@ impl Hrtim {
             for u in &mut self.units {
                 u.phase = 0;
             }
-            for f in &mut self.faults {
+            for f in self.faults.iter_mut().chain(&mut self.external.filters) {
                 f.next = None;
             }
             self.clock = clock;
@@ -228,9 +230,11 @@ impl Hrtim {
             .chain(
                 self.faults
                     .iter()
+                    .chain(&self.external.filters[5..])
                     .filter_map(|f| f.next)
                     .filter(|_| self.clock != 0),
             )
+            .chain(self.external.delayed.front().map(|x| x.0))
             .min()
             .map(Tick)
     }
@@ -295,45 +299,50 @@ impl Hrtim {
                     *e |= 64;
                 }
             }
-            self.units[0].regs[1] |= events[0] & 31;
-            self.requests |= u8::from(events[0] & (self.units[0].regs[3] >> 16) != 0);
-            let master = (events[0] & 15) << 8 | (events[0] & 8192) >> 6;
-            let mut captures = 0;
-            let enabled = self.units[0].regs[0] >> 16;
+            let edges = self.external.due(self.anchor, self.clock);
+            self.dispatch(events, edges);
+        }
+    }
+    fn dispatch(&mut self, events: [u32; 6], edges: u32) {
+        let (extra, local) = self.qualify(edges);
+        self.units[0].regs[1] |= events[0] & 31;
+        self.requests |= u8::from(events[0] & (self.units[0].regs[3] >> 16) != 0);
+        let master = (events[0] & 15) << 8 | (events[0] & 8192) >> 6;
+        let mut captures = 0;
+        let enabled = self.units[0].regs[0] >> 16;
+        for (i, u) in self.units.iter_mut().enumerate().skip(1) {
+            let mut e = events[i];
+            if enabled & (1 << i) != 0 {
+                let mut signals = extra[i - 1] | master | (e & 15) << 3 | (e & 8192) >> 11;
+                for (n, (source, cmp)) in ADJACENT[i - 1].iter().copied().enumerate() {
+                    signals |= (events[source] >> (cmp - 1) & 1) << (12 + n);
+                }
+                for ch in 0..2 {
+                    let set = u.regs[15 + ch * 2] & signals;
+                    let reset = u.regs[16 + ch * 2] & signals;
+                    if set | reset != 0 {
+                        let high = u.regs[1] & (1 << (20 + ch)) != 0;
+                        let active = reset & !set == 0 && (set & !reset != 0 || !high);
+                        e |= u.output(ch, active, self.anchor, self.clock);
+                    }
+                }
+            }
+            u.regs[1] |= e;
+            if e & (u.regs[3] >> 16) != 0 {
+                self.requests |= 1 << i;
+            }
+            captures |= ((e & 3) << 2 | (e >> 9 & 3)) << (12 + 4 * (i - 1));
+        }
+        if self.adc != [0; 4] {
+            self.adc_events(events);
+        }
+        if captures != 0 || local != [0; 5] {
             for (i, u) in self.units.iter_mut().enumerate().skip(1) {
-                let mut e = events[i];
-                if enabled & (1 << i) != 0 {
-                    let mut signals = master | (e & 15) << 3 | (e & 8192) >> 11;
-                    for (n, (source, cmp)) in ADJACENT[i - 1].iter().copied().enumerate() {
-                        signals |= (events[source] >> (cmp - 1) & 1) << (12 + n);
-                    }
-                    for ch in 0..2 {
-                        let set = u.regs[15 + ch * 2] & signals;
-                        let reset = u.regs[16 + ch * 2] & signals;
-                        if set | reset != 0 {
-                            let high = u.regs[1] & (1 << (20 + ch)) != 0;
-                            let active = reset & !set == 0 && (set & !reset != 0 || !high);
-                            e |= u.output(ch, active, self.anchor, self.clock);
-                        }
-                    }
-                }
-                u.regs[1] |= e;
-                if e & (u.regs[3] >> 16) != 0 {
-                    self.requests |= 1 << i;
-                }
-                captures |= ((e & 3) << 2 | (e >> 9 & 3)) << (12 + 4 * (i - 1));
-            }
-            if self.adc != [0; 4] {
-                self.adc_events(events);
-            }
-            if captures != 0 {
-                for (i, u) in self.units.iter_mut().enumerate().skip(1) {
-                    for ch in 0..2 {
-                        if u.regs[23 + ch] & captures != 0 {
-                            u.capture(ch);
-                            if u.regs[3] & (1 << (23 + ch)) != 0 {
-                                self.requests |= 1 << i;
-                            }
+                for ch in 0..2 {
+                    if u.regs[23 + ch] & (captures | local[i - 1]) != 0 {
+                        u.capture(ch);
+                        if u.regs[3] & (1 << (23 + ch)) != 0 {
+                            self.requests |= 1 << i;
                         }
                     }
                 }
@@ -395,6 +404,9 @@ impl Hrtim {
     }
 
     pub(crate) fn read(&self, off: u32) -> u32 {
+        if (0x3b0..=0x3b8).contains(&off) {
+            return self.external.regs[((off - 0x3b0) / 4) as usize];
+        }
         if (0x3d8..=0x3ec).contains(&off) {
             return self.burst[((off - 0x3d8) / 4) as usize];
         }
@@ -432,10 +444,14 @@ impl Hrtim {
     pub(crate) fn write(&mut self, off: u32, v: u32) -> Result<(), &'static str> {
         let i = (off / 128) as usize;
         let w = (off % 128 / 4) as usize;
+        if (0x3b0..=0x3b8).contains(&off) {
+            return self.external.write(
+                ((off - 0x3b0) / 4) as usize,
+                v,
+                self.units[0].regs[0] >> 16,
+            );
+        }
         if (0x3bc..=0x3c8).contains(&off) {
-            if v & 0x3e0 != 0 {
-                return Err("HRTIM external ADC event");
-            }
             self.adc[((off - 0x3bc) / 4) as usize] = v;
             return Ok(());
         }
@@ -523,6 +539,7 @@ impl Hrtim {
                             t.running = t.regs[0] & 8 != 0;
                         }
                     }
+                    self.start_events(enabled ^ (v >> 16))?;
                 }
             }
             1 => {}
@@ -600,7 +617,13 @@ impl Hrtim {
                 self.apply_faults();
             }
             15..=18 if i != 0 => {
-                if v & !0x1f_fffd != 0 {
+                if enabled & (1 << i) != 0
+                    && (0..10)
+                        .any(|ev| v & (1 << (21 + ev)) != 0 && self.external.cfg(ev) & 24 == 0)
+                {
+                    return Err("HRTIM level-sensitive external output");
+                }
+                if v & !0x7fff_fffd != 0 {
                     return Err("HRTIM output event source");
                 }
                 u.regs[w] = v & !1;
@@ -609,9 +632,15 @@ impl Hrtim {
                     u.regs[1] |= flag;
                 }
             }
+            19 | 20 if i != 0 => {
+                if enabled & (1 << i) != 0 {
+                    return Err("HRTIM live event filter change");
+                }
+                u.regs[w] = v & 0x1f7df7df;
+            }
             23 | 24 if i != 0 => {
-                if v & 0xffe != 0 {
-                    return Err("HRTIM external or update capture");
+                if v & 2 != 0 {
+                    return Err("HRTIM update capture");
                 }
                 u.regs[w] = v & !1;
                 if v & 1 != 0 {
