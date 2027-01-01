@@ -102,6 +102,8 @@ impl Transfer {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Raw {
+    pub status: Status,
+    pub paused: bool,
     pub configs: Vec<Vec<u8>>,
     pub count: u8,
     pub alternates: std::collections::BTreeMap<u8, u8>,
@@ -262,7 +264,7 @@ impl Host {
         if !t.valid() {
             return Err("invalid USB transfer");
         }
-        if !matches!(self.status, Status::Ready | Status::NoCdc)
+        if !matches!(self.raw.status, Status::Ready | Status::NoCdc)
             || self.raw.active.is_some()
             || self.raw.result.is_some()
             || self.control.request != Request::Idle
@@ -289,4 +291,14 @@ impl Host {
     pub fn result(&mut self) -> Option<Result<Vec<u8>, Status>> {
         self.raw.result.take()
     }
+}
+
+// Keep the detached representation independent of optional host features.
+pub(super) fn serialize<S: serde::Serializer>(session: &Raw, s: S) -> Result<S::Ok, S::Error> {
+    (session.status != Status::Detached)
+        .then_some(session)
+        .serialize(s)
+}
+pub(super) fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Box<Raw>, D::Error> {
+    Ok(Option::<Box<Raw>>::deserialize(d)?.unwrap_or_default())
 }

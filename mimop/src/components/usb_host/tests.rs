@@ -506,10 +506,8 @@ fn vendor_control_and_alternate_setting() {
 #[test]
 fn bulk_only_read_and_write() {
     for write in [false, true] {
-        let mut h = Host {
-            status: Status::NoCdc,
-            ..Default::default()
-        };
+        let mut h = Host::default();
+        h.raw.status = Status::NoCdc;
         h.submit(Transfer::Sector {
             input: 0x83,
             output: 3,
@@ -600,4 +598,11 @@ fn changing_data_interface_rebinds_bulk_endpoints() {
     }
     let c = h.cdc.unwrap();
     assert_eq!((c.input.ep, c.output.ep, c.input.size), (4, 3, 32));
+}
+
+// Boards with no device attached store only the detached tag for session state.
+#[test]
+fn detached_host_state() {
+    let bytes = postcard::to_allocvec(&Host::default()).unwrap();
+    assert_eq!(bytes, vec![0; 22]);
 }

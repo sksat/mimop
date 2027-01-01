@@ -261,7 +261,7 @@ impl Host {
                         if self.cdc.is_some() {
                             Coding
                         } else {
-                            self.status = Status::NoCdc;
+                            self.raw.status = Status::NoCdc;
                             Idle
                         }
                     }
@@ -278,7 +278,7 @@ impl Host {
                                 .ok_or(Status::Malformed)?;
                             self.cdc = descriptor::parse(cfg)?;
                             self.configuration = value;
-                            self.status = if self.cdc.is_some() {
+                            self.raw.status = if self.cdc.is_some() {
                                 Status::Ready
                             } else {
                                 Status::NoCdc
@@ -308,7 +308,7 @@ impl Host {
                                 self.output_pid = Pid::Data0;
                             }
                             self.cdc = cdc;
-                            self.status = if cdc.is_some() {
+                            self.raw.status = if cdc.is_some() {
                                 Status::Ready
                             } else {
                                 Status::NoCdc
@@ -330,7 +330,7 @@ impl Host {
                     }
                     Coding => Lines,
                     Lines => {
-                        self.status = Status::Ready;
+                        self.raw.status = Status::Ready;
                         Idle
                     }
                     Idle => return Err(Status::Malformed),

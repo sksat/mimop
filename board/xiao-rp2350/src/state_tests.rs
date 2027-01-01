@@ -22,7 +22,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "92f3a988042ba8c3414a236c7a74376bf9013fccd328f5fac87cf23b4162e863",
+            hash, "c7a11281fc1fd0c4a11d5e928f6c980c8a84c3840b78c6d73cc44bbd219cd24c",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump SCHEMA_VERSION; then update this hash."
         );
     }
@@ -35,7 +35,7 @@ mod format_tests {
         assert_eq!(header.firmware_fingerprint, Some([7; 32]));
         assert_eq!(
             header.variant,
-            mimop::state::variant_bytes(&source.system.variant()).unwrap()
+            mimop::state::variant_bytes(&(source.system.variant(),source.system.errata())).unwrap()
         );
         let mut restored = XiaoRp2350::new();
         restored.restore_state(&bytes).unwrap();
@@ -63,7 +63,7 @@ mod format_tests {
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
         assert_eq!(
-            hash, "8d76be4b6050d206f0ab67eefabb9de5dd8299d6a51e72465c983c621af1f74e",
+            hash, "00283d0b2beba31d50e74e438e2a6dd049143fc4efa02b1d39d03728013dcddc",
             "the saved-state payload changed. If the layout (fields, order, types) changed, bump the SoC and board SCHEMA_VERSION; then update this hash."
         );
     }

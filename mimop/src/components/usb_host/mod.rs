@@ -63,9 +63,8 @@ struct Flight {
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Host {
+    #[serde(with = "raw")]
     raw: Box<raw::Raw>,
-    status: Status,
-    paused: bool,
     frame: u64,
     number: u16,
     cursor: u8,
@@ -84,7 +83,7 @@ pub struct Host {
 }
 impl Host {
     pub fn status(&self) -> Status {
-        self.status
+        self.raw.status
     }
     /// Number of additional ACM functions to warn about at the session boundary.
     pub fn extra_functions(&self) -> u8 {
@@ -112,7 +111,7 @@ impl Host {
             self.start(Request::ClearHalt(endpoint));
             return;
         }
-        if self.status == Status::Ready
+        if self.raw.status == Status::Ready
             && self.control.request == Request::Idle
             && self.control.lines == self.dtr_low
         {
@@ -133,24 +132,24 @@ impl Host {
             d.bus_reset(at);
             self.frame = at + RESET;
             self.control_at = self.frame + 10 * FRAME;
-            self.status = Status::Reset;
+            self.raw.status = Status::Reset;
         }
     }
     pub fn pause(&mut self) -> Result<(), &'static str> {
         if !matches!(
-            self.status,
+            self.raw.status,
             Status::Ready | Status::NoCdc | Status::Enumerating
         ) {
             return Err("USB bus not active");
         }
-        self.paused = true;
+        self.raw.paused = true;
         Ok(())
     }
     pub fn restart(&mut self, at: u64) -> bool {
-        if !self.paused {
+        if !self.raw.paused {
             return false;
         }
-        self.paused = false;
+        self.raw.paused = false;
         if self.pending.is_none() {
             self.frame = at;
             self.cursor = 1;
@@ -167,13 +166,13 @@ impl Host {
                 .token(self.address)
                 .or_else(|| self.control_token());
         }
-        if !matches!(self.status, Status::Enumerating | Status::Ready) {
+        if !matches!(self.raw.status, Status::Enumerating | Status::Ready) {
             return None;
         }
         if i == 0 {
             return self.control_token();
         }
-        if self.status != Status::Ready {
+        if self.raw.status != Status::Ready {
             return None;
         }
         let c = self.cdc?;
@@ -212,15 +211,15 @@ impl Host {
     /// SOF is always observable. Only remaining slots in this frame need inspection.
     pub fn next_due(&self, d: &impl UsbDevicePort, now: u64) -> Option<u64> {
         if !d.pull_up() {
-            return (self.status != Status::Detached).then_some(now);
+            return (self.raw.status != Status::Detached).then_some(now);
         }
-        if self.status == Status::Detached {
+        if self.raw.status == Status::Detached {
             return Some(now);
         }
         if let Some(f) = self.pending {
             return Some(f.at);
         }
-        if self.paused {
+        if self.raw.paused {
             return None;
         }
         if self.cursor == 0 {
@@ -257,9 +256,9 @@ impl Host {
             self.detach();
             return;
         }
-        match self.status {
+        match self.raw.status {
             Status::Detached => {
-                self.status = Status::Debounce;
+                self.raw.status = Status::Debounce;
                 self.frame = at + DEBOUNCE;
                 return;
             }
@@ -268,7 +267,7 @@ impl Host {
                 return;
             }
             Status::Reset => {
-                self.status = Status::Enumerating;
+                self.raw.status = Status::Enumerating;
                 self.start(Request::Probe);
             }
             _ => {}
@@ -281,7 +280,7 @@ impl Host {
             };
             d.handshake(at, ack);
             if !ack {
-                self.status = Status::Malformed;
+                self.raw.status = Status::Malformed;
                 return;
             }
             self.complete(f);
@@ -335,12 +334,12 @@ impl Host {
             Answer::Stall => match self.control.request {
                 Request::Coding => self.start(Request::Lines),
                 Request::Lines => {
-                    self.status = Status::Ready;
+                    self.raw.status = Status::Ready;
                     self.start(Request::Idle);
                     self.schedule_control();
                 }
                 Request::ClearHalt(_) => self.finish_clear(false),
-                _ => self.status = Status::Stalled,
+                _ => self.raw.status = Status::Stalled,
             },
             Answer::Nak | Answer::Silent => {}
             _ => {
@@ -384,7 +383,7 @@ impl Host {
     fn complete(&mut self, f: Flight) {
         if f.token.ep == 0 {
             if let Err(e) = self.control_done(f) {
-                self.status = e
+                self.raw.status = e
             }
             return;
         }
@@ -403,7 +402,7 @@ impl Host {
                 self.tx.drain(..p.bytes().len());
                 self.output_pid = self.output_pid.toggle();
             }
-            _ => self.status = Status::Malformed,
+            _ => self.raw.status = Status::Malformed,
         }
     }
 }
@@ -414,7 +413,7 @@ impl RestoreState for Host {
                 .iter()
                 .all(|p| (1..16).contains(&p.ep) && matches!(p.size, 8 | 16 | 32 | 64))
         });
-        let phase = match self.status {
+        let phase = match self.raw.status {
             Status::Detached | Status::Debounce | Status::Reset => {
                 self.cursor == 0
                     && self.address == 0
@@ -436,7 +435,7 @@ impl RestoreState for Host {
             _ => true,
         };
         let active = matches!(
-            self.status,
+            self.raw.status,
             Status::Enumerating
                 | Status::Ready
                 | Status::Malformed
@@ -448,7 +447,7 @@ impl RestoreState for Host {
             || (self.cdc.is_some() && (self.address != 1 || self.configuration == 0))
             || (self.pending.is_some()
                 && !matches!(
-                    self.status,
+                    self.raw.status,
                     Status::Enumerating | Status::Ready | Status::NoCdc
                 ))
             || self.halted.len() > 2
