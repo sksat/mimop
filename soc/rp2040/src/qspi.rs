@@ -1,7 +1,4 @@
 //! RP2040 QSPI pin, pad, SSI and XIP control registers.
-//! The XIP cache and cache-as-SRAM window are not modelled;
-//! FLUSH completes immediately; after reset, STAT.FLUSH_READY reads set.
-
 mod stream;
 use crate::bus::WriteKind;
 use mimop::components::spi_nor::{LineLevel, LineLevels, SpiNor};
@@ -20,6 +17,8 @@ pub struct Qspi {
     #[serde(skip)]
     pub(crate) source: QspiSource,
     pads: [u32; 7],
+    cache: mimop_rp_common::xip::XipCache,
+    ready_at: u64,
     xip_ctrl: [u32; 9],
 }
 
@@ -32,6 +31,8 @@ impl Default for Qspi {
             io: QspiIo::new(6, &PAD_RESET),
             source: Default::default(),
             pads: PAD_RESET,
+            cache: Default::default(),
+            ready_at: 0,
             xip_ctrl: [3, 0, 3, 0, 0, 0, 0, 0, 0],
         }
     }
@@ -43,7 +44,7 @@ impl Qspi {
         flash_size: usize,
     ) -> Result<(), mimop::state::StateError> {
         use mimop::state::StateError;
-        if !self.stream.valid() {
+        if !self.cache.valid() || !self.stream.valid() {
             return Err(StateError::InvalidState("XIP stream".into()));
         }
         if self.flash.capacity != flash_size {
@@ -73,9 +74,29 @@ impl Qspi {
             self.io.configure(i * 4, self.pads[i as usize], self.source);
         }
     }
-    /// Restore the instant flush XIP controller state.
+    pub(crate) fn status(&self, now: u64) -> u32 {
+        (self.stream.peek(0x14000008).unwrap() & !1) | u32::from(now >= self.ready_at)
+    }
+    pub(crate) fn ram_word(&mut self, addr: u32) -> Option<&mut [u8]> {
+        if addr >> 24 != 0x15 || self.xip_ctrl[0] & 9 != 0 {
+            return None;
+        }
+        let start = (addr & 0x3ffc) as usize;
+        Some(&mut self.cache.ram()[start..start + 4])
+    }
+    pub(crate) fn invalidate(&mut self, addr: u32) -> bool {
+        if addr >> 24 == 0x10 {
+            self.cache.maintain((addr & 0xfffff8) | 2, None);
+            true
+        } else {
+            self.xip_ctrl[0] & 2 == 0
+        }
+    }
+
     pub fn reset_xip_ctrl(&mut self) {
-        self.xip_ctrl = Self::default().xip_ctrl;
+        self.cache.flush();
+        self.ready_at = 0;
+        self.xip_ctrl = [3, 0, 3, 0, 0, 0, 0, 0, 0];
         self.stream = Default::default();
     }
     /// Whether an address belongs to a QSPI related register bank.
@@ -209,11 +230,37 @@ impl Qspi {
             }
             0x1400_0000 if offset < 0x24 => {
                 let index = (offset / 4) as usize;
-                if !matches!(index, 1..=4) {
+                if index == 1 && kind.apply(0, value) & 1 != 0 {
+                    self.cache.flush();
+                    self.ready_at = now.saturating_add(1025);
+                } else if index == 0 {
+                    self.xip_ctrl[0] = kind.apply(self.xip_ctrl[0], value) & 0xb;
+                } else if index > 4 {
                     self.xip_ctrl[index] = kind.apply(self.xip_ctrl[index], value);
                 }
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+    /// RP2040 §2.6.3.1–2. Tag flush leaves both ways of data RAM intact.
+    #[test]
+    fn flush_deadline_survives_restore() {
+        let mut q = Qspi::default();
+        assert!(q.ram_word(0x15000000).is_none());
+        q.write(0x14000000, 0, WriteKind::Normal, 0, &mut []);
+        q.ram_word(0x15002000)
+            .unwrap()
+            .copy_from_slice(&42u32.to_le_bytes());
+        q.write(0x14000004, 1, WriteKind::Normal, 50, &mut []);
+        assert_eq!(q.status(100) & 1, 0);
+        let mut q: Qspi = postcard::from_bytes(&postcard::to_allocvec(&q).unwrap()).unwrap();
+        assert_eq!(q.status(1074) & 1, 0);
+        assert_eq!(q.status(1075) & 1, 1);
+        assert_eq!(q.ram_word(0x15ffe000).unwrap(), 42u32.to_le_bytes());
     }
 }

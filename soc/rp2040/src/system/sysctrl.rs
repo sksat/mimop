@@ -41,6 +41,18 @@ pub(super) fn read_timed(
     addr: u32,
     now: u64,
 ) -> Option<u32> {
+    if addr == 0x14000008 {
+        return Some(periph.qspi.status(now));
+    }
+    if addr >> 24 == 0x15 {
+        return Some(u32::from_le_bytes(
+            periph.qspi.ram_word(addr)?.try_into().ok()?,
+        ));
+    }
+    if (0x11..=0x13).contains(&(addr >> 24)) {
+        let flash = bus.flash();
+        return flash.read32(flash.base() + (addr & 0xffffff) % flash.size() as u32);
+    }
     if let Some(v) = periph.qspi.stream.read(addr, bus.flash()) {
         return Some(v);
     }
@@ -93,6 +105,9 @@ pub(super) fn read(periph: &Peripherals, addr: u32, now: u64) -> Option<u32> {
         } else {
             0x77616b65
         });
+    }
+    if addr == 0x14000008 {
+        return Some(periph.qspi.status(now));
     }
     if let Some(v) = periph.qspi.stream.peek(addr) {
         return Some(v);
@@ -173,6 +188,16 @@ pub(super) fn write(
             periph.xosc.power = mimop_rp_common::Dormant::Rosc;
             effects.batch_break = true;
         }
+        return true;
+    }
+    if (0x10..=0x13).contains(&(addr >> 24)) {
+        return periph.qspi.invalidate(addr);
+    }
+    if addr >> 24 == 0x15 {
+        let Some(word) = periph.qspi.ram_word(addr) else {
+            return false;
+        };
+        word.copy_from_slice(&value.to_le_bytes());
         return true;
     }
     if periph.qspi.stream.write(addr, value, bus.flash()) {
