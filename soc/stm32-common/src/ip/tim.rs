@@ -301,9 +301,9 @@ impl<I: TimInstance> Tim<I> {
     /// Read and report whether synchronization changed deadline or interrupt state.
     pub fn read_with_change(&mut self, offset: u32, now: Tick) -> (u32, bool) {
         let changed = self.sync(now);
-        // Polling CNT never acknowledges a capture or reads a routed input.
-        if offset == reg::CNT {
-            return (self.counter_value(), changed);
+        // Polling control and status never acknowledges a capture or reads a routed input.
+        if matches!(offset, reg::CR1 | reg::SR) {
+            return (self.get(offset), changed);
         }
         let value = self.peek(offset);
         let cleared = if self.input_mask != 0
@@ -324,14 +324,6 @@ impl<I: TimInstance> Tim<I> {
         };
         (value, changed || cleared)
     }
-    fn counter_value(&self) -> u32 {
-        let cnt = self.get(reg::CNT);
-        if self.get(reg::CR1) & 0x800 != 0 {
-            (cnt & 0x7fff_ffff) | (self.get(reg::SR) << 31)
-        } else {
-            cnt
-        }
-    }
     /// Read a timer register without advancing time.
     pub fn peek(&self, offset: u32) -> u32 {
         if matches!(offset, 0x60 | 0x64 | 0x68) {
@@ -343,8 +335,8 @@ impl<I: TimInstance> Tim<I> {
         if matches!(offset, reg::CCR5 | reg::CCR6) {
             return self.extra().programmed[((offset - reg::CCR5) / 4) as usize];
         }
-        if offset == reg::CNT {
-            self.counter_value()
+        if offset == reg::CNT && self.get(reg::CR1) & 0x800 != 0 {
+            (self.get(reg::CNT) & 0x7fff_ffff) | (self.get(reg::SR) << 31)
         } else if offset != reg::EGR && offset <= reg::OR && self.mask(offset) != 0 {
             self.get(offset)
         } else {
