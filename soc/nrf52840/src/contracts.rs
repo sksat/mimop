@@ -2582,3 +2582,136 @@ fn cc310_modes() {
         }
     }
 }
+
+// PS §6.6.1. RFC 3610 packet 1 through nrf52840.svd CC_MISC.AES_CLK,
+// CC_AES.AES_KEY_0, AES_CONTROL, AES_IV_0, AES_CTR and CC_DIN/CC_DOUT memory sizes.
+#[test]
+fn cc310_ccm() {
+    let mut b = cc_engine(1, 0x810);
+    let nonce = 0x00000003020100a0a1a2a3a4a5u128;
+    for (base, v) in [
+        (0x400, 0xc0c1c2c3c4c5c6c7c8c9cacbcccdcecfu128),
+        (0x460, 1 << 120 | nonce << 16),
+    ] {
+        for i in 0..4 {
+            b.write32(&(), CC + base + 4 * i, (v >> (32 * i)) as u32)
+                .unwrap();
+        }
+    }
+    b.ram[..16].copy_from_slice(&(0x59 << 120 | nonce << 16 | 23).to_be_bytes());
+    b.ram[17] = 8;
+    for i in 0..8 {
+        b.ram[18 + i] = i as u8;
+    }
+    for i in 0..23 {
+        b.ram[32 + i] = (i + 8) as u8;
+    }
+    writes(&mut b, CC, &[(0x4c0, 12), (0xc2c, 64)]);
+    for i in 0..2 {
+        let word = b.read32(&(), CC + 0x44c - 4 * i).unwrap();
+        b.ram[16 + 4 * i as usize..20 + 4 * i as usize].copy_from_slice(&word.to_be_bytes());
+    }
+    writes(
+        &mut b,
+        CC,
+        &[(0x4c0, 8), (0xc28, 0x20000010), (0xd2c, 39), (0xc2c, 39)],
+    );
+    assert_eq!(b.ram[256..264], 0x17e8d12cfdf926e0u64.to_be_bytes());
+    assert_eq!(
+        b.ram[272..288],
+        0x588c979a61c663d2f066d0c2c0f98980u128.to_be_bytes()
+    );
+    assert_eq!(b.ram[288..295], [0x6d, 0x5f, 0x6b, 0x61, 0xda, 0xc3, 0x84]);
+}
+
+// PS §6.6.1. RFC 8439 §2.8. nrf52840.svd CC_CHACHA.CHACHA_{KEY,IV,CONTROL,
+// POLY1305_KEY}, CC_MISC.{CHACHA_CLK,PKA_CLK}, CC_DIN/CC_DOUT memory sizes,
+// CC_PKA.MEMORY_MAP, PKA_L, OPCODE and PKA_SRAM_{WADDR,WDATA,RADDR,RDATA}.
+#[test]
+fn cc310_chacha_poly1305() {
+    let mut b = cc_engine(16, 0x858);
+    for i in 0..8 {
+        b.write32(&(), CC + 0x388 + i * 4, 0x83828180 + i * 0x04040404)
+            .unwrap();
+    }
+    writes(
+        &mut b,
+        CC,
+        &[
+            (0x3a8, 0x03020100),
+            (0x3ac, 0x07060504),
+            (0x380, 0x406),
+            (0xd2c, 16),
+            (0xc2c, 16),
+        ],
+    );
+    assert_eq!(
+        b.ram[256..272],
+        0x08220bf1a503745377eb2459b2d5286cu128.to_be_bytes()
+    );
+    let mut k = [0; 8];
+    for (i, x) in k.iter_mut().enumerate() {
+        *x = b.read32(&(), CC + 0x3c4 + i as u32 * 4).unwrap();
+    }
+    writes(
+        &mut b,
+        CC,
+        &[
+            (0x81c, 1),
+            (0x90, 160),
+            (0, 0),
+            (4, 6),
+            (8, 12),
+            (12, 18),
+            (0xd4, 0),
+        ],
+    );
+    for word in [
+        0xfffffffb,
+        !0,
+        !0,
+        !0,
+        3,
+        0,
+        k[0] & 0xfffffff,
+        k[1] & 0xffffffc,
+        k[2] & 0xffffffc,
+        k[3] & 0xffffffc,
+    ] {
+        b.write32(&(), CC + 0xd8, word).unwrap();
+    }
+    let ciphertext = b.ram[256..272]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| u32::from_le_bytes(*w))
+        .collect::<Vec<_>>();
+    for block in [&ciphertext[..], &[0, 0, 16, 0]] {
+        b.write32(&(), CC + 0xd4, 12).unwrap();
+        for &word in block.iter().chain([1].iter()) {
+            b.write32(&(), CC + 0xd8, word).unwrap();
+        }
+        writes(
+            &mut b,
+            CC,
+            &[
+                (0x80, 6 << 27 | 3 << 18 | 2 << 12 | 3 << 6),
+                (0x80, 17 << 27 | 3 << 18 | 1 << 12 | 3 << 6),
+            ],
+        );
+    }
+    b.write32(&(), CC + 0xd4, 12).unwrap();
+    for &word in k[4..].iter().chain([0].iter()) {
+        b.write32(&(), CC + 0xd8, word).unwrap();
+    }
+    writes(
+        &mut b,
+        CC,
+        &[(0x80, 4 << 27 | 3 << 18 | 2 << 12 | 3 << 6), (0xe4, 18)],
+    );
+    let tag: [u32; 4] = std::array::from_fn(|_| b.read32(&(), CC + 0xdc).unwrap());
+    assert_eq!(
+        *tag.map(u32::to_le_bytes).as_flattened(),
+        0x52528decde26135277440fc868f29e54u128.to_be_bytes()
+    );
+}
