@@ -25,7 +25,7 @@ pub(crate) struct Adc {
     regular: [u32; 3],
     injected: u32,
     offset: [u32; 4],
-    windows: [u32; 3],
+    pub(super) windows: [u32; 3],
     high: u32,
     low: u32,
     pub(super) clock: u32,

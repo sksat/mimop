@@ -335,17 +335,30 @@ impl Fabric {
                             }
                             self.tim[t].access(t, offset, w)?
                         }
-                        ADC_DR => self.adc.read_data(),
-                        0x4001244d..=0x4001244f if c.peripheral == ADC_DR => {
-                            self.adc.read_data() >> (8 * (peripheral - ADC_DR))
+                        0x4001244c..=0x4001245f if c.peripheral == ADC_DR => {
+                            let data = match peripheral & !3 {
+                                ADC_DR => self.adc.read_data(),
+                                0x40012450 => self.adc.clock,
+                                a => self.adc.windows[((a - 0x40012454) / 4) as usize],
+                            };
+                            data >> (8 * (peripheral & 3))
                         }
-                        0x40012450..=0x40012453 if c.peripheral == ADC_DR => {
-                            self.adc.clock >> (8 * (peripheral & 3))
-                        }
-                        SPI_DR => self.buses.spi_access(self.cycles, 12, w)?,
-                        I2C_DR => self.buses.i2c_access(self.cycles, 16, w, c.count == 1)?,
-                        a if c.peripheral == usart::BASE[uart] + usart::DATAR && a & 3 == 0 => {
-                            self.serial[uart].access(self.cycles, a - usart::BASE[uart], w)?
+                        a if a & !1023 == c.peripheral & !1023
+                            && (matches!(c.peripheral, SPI_DR | I2C_DR)
+                                || c.peripheral == usart::BASE[uart] + usart::DATAR) =>
+                        {
+                            let shift = (a & 3) * 8;
+                            let offset = a & 0x3fc;
+                            let w = w.map(|value| value << shift);
+                            let data = match c.peripheral {
+                                SPI_DR => self.buses.spi_access(self.cycles, offset, w)?,
+                                I2C_DR => {
+                                    self.buses
+                                        .i2c_access(self.cycles, offset, w, c.count == 1)?
+                                }
+                                _ => self.serial[uart].access(self.cycles, offset, w)?,
+                            };
+                            data >> shift
                         }
                         _ => return Err(format!("unsupported DMA endpoint {peripheral:#x}")),
                     };

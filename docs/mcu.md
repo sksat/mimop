@@ -1047,7 +1047,7 @@ CPU cycle when the divider changes.
 | SPI1 | 🟡 | Pin-level clocks and CRC bit-order verification |
 | I2C1 | 🟡 | Clock synchronization between masters, ARP and SMBus alerts |
 | ADC1 | 🟡 | RM §10.3.15 leaves the scan mapping open. mimop matches windows 0–3 to input numbers 0–3 |
-| DMA1 | 🟡 | Incrementing beyond ADC_CTLR3, subword USART offsets and SPI/I2C data registers |
+| DMA1 | ✅ | PINC follows PSIZE through ADC_WDTR3 and addresses byte lanes of USART, SPI and I2C registers |
 | Watchdogs (IWDG, WWDG) | ✅ | |
 | Sleep, Stop and Standby | 🟡 | RM §§2.4, 4 leave flash access during software sleep and AWU restart phase open. mimop keeps reads available and restarts both counters |
 | Flash writing | 🟡 | Read protection transitions, reset pin remapping, MER and BER32 timing |
