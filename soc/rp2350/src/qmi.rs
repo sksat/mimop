@@ -939,7 +939,7 @@ mod tests {
             (0x0003_1000, 0x0b, false, false),
             (0x0001_9154, 0xbb, false, false),
             (0x1000_9154, 0xbb, false, false),
-            (0x0008_1000, 0x03, false, false),
+            (0x0008_1000, 0x03, false, true),
             (0x0004_92a8, 0xeb, false, false),
         ];
         for (fmt, command, qe, plain) in cases {
@@ -1059,8 +1059,10 @@ mod tests {
         assert_eq!(q.read_xip_ctrl(0x1c, &mut data), u32::MAX);
         assert!(!q.stream_ready());
         q.write_xip_ctrl(0, 0x8b, &mut data);
-        assert_eq!(q.read_path(), ReadPath::Slow);
-        assert_eq!(q.xip_read::<4>(0, &mut data), [0xff; 4]);
+        // §4.4.5. POWER_DOWN disables the cache, leaving QMI accessible.
+        assert_eq!(q.read_xip_ctrl(0, &mut data), 0x88);
+        assert_eq!(q.read_path(), ReadPath::Plain);
+        assert_eq!(q.xip_read::<4>(0, &mut data), [1, 2, 3, 4]);
     }
 
     #[test]
@@ -1232,5 +1234,21 @@ fn e11_retags_after_writeback() {
             q.read_alias::<1>(&mut bus, 0x10000000),
             Some([if enabled { 42 } else { 0 }])
         );
+    }
+}
+
+/// RP2350 §12.14. Both timing and format banks have reserved fields.
+#[test]
+fn both_window_masks() {
+    let mut q = Qmi::default();
+    for base in [12, 32] {
+        for (i, mask) in [0xf3fff7ff, 0x1007d3ff, 0xffff, 0x1007d3ff, 0xffff]
+            .into_iter()
+            .enumerate()
+        {
+            let reg = base + i as u32 * 4;
+            q.write(reg, u32::MAX, &mut []);
+            assert_eq!(q.read(reg), mask);
+        }
     }
 }
