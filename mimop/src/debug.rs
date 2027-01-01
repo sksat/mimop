@@ -195,6 +195,10 @@ pub trait DebugMachine {
     fn finish(&mut self) -> Result<(), String> {
         Ok(())
     }
+    /// A write that also triggers read comparators at the same address.
+    fn read_modify_write(&self, _c: u8, _raw: u32) -> bool {
+        false
+    }
     fn access(&self, _c: u8, _raw: u32) -> Option<(u32, u32, bool)> {
         None
     }

@@ -12,6 +12,19 @@ pub use pfic::Pfic;
 pub use repeat::RepeatDetector;
 pub use systick::SysTick;
 
+/// Use the same compressed instruction assignments as execution.
+pub fn debug_access(raw: u32, reg: impl Fn(u8) -> u32) -> Option<(u32, u32, bool)> {
+    let decoded = decode(raw);
+    match decoded.insn {
+        Insn::Atomic { rs1, kind, .. } => Some((reg(rs1), 4, kind != AtomicKind::Lr)),
+        _ => crate::decoded_access(decoded, reg),
+    }
+}
+
+pub fn read_modify_write(raw: u32) -> bool {
+    matches!(decode(raw).insn, Insn::Atomic {kind,..} if !matches!(kind, AtomicKind::Lr|AtomicKind::Sc))
+}
+
 /// Memory interface for instruction fetches and data transfers.
 pub trait Bus {
     /// Fetch exactly one halfword so compressed instructions can end at a memory boundary.

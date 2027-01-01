@@ -310,8 +310,11 @@ impl mimop::debug::DebugMachine for System {
     fn execute(&mut self, _: u8) -> Result<(), String> {
         self.step_one()
     }
+    fn read_modify_write(&self, _: u8, raw: u32) -> bool {
+        mimop_riscv::qingke_v4::read_modify_write(raw)
+    }
     fn access(&self, _: u8, raw: u32) -> Option<(u32, u32, bool)> {
-        mimop_riscv::debug_access(raw, |i| self.hart.x[i as usize])
+        mimop_riscv::qingke_v4::debug_access(raw, |i| self.hart.x[i as usize])
     }
 }
 impl System {

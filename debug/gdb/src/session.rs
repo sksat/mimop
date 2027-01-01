@@ -63,7 +63,7 @@ impl<M: DebugMachine, P: SessionProfile> Session<M, P> {
                         && (base as u64) < a as u64 + n as u64
                         && match k {
                             WatchKind::Write => w,
-                            WatchKind::Read => !w,
+                            WatchKind::Read => !w || self.machine.read_modify_write(c, raw),
                             WatchKind::ReadWrite => true,
                         }
                 })

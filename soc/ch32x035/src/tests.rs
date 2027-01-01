@@ -2004,3 +2004,21 @@ fn flash_user_erase_ranges() {
         assert_eq!(s.bus.access(0x1ffff800, 2, None).unwrap(), 0x5aa5);
     }
 }
+
+// QingKe V4 §1.1. LR and SC perform one transfer each even without a reservation.
+#[test]
+fn qingke_debug_transfers() {
+    use mimop::debug::DebugMachine;
+    let mut s = System::default();
+    s.hart.x[15] = 0x20000000;
+    for (raw, offset, size, write, both) in [
+        (0x3fe0, 31, 1, false, false),
+        (0xbfe2, 62, 2, true, false),
+        (0x1007a02f, 0, 4, false, false),
+        (0x1807a02f, 0, 4, true, false),
+        (0x0007a02f, 0, 4, true, true),
+    ] {
+        assert_eq!(s.access(0, raw), Some((0x20000000 + offset, size, write)));
+        assert_eq!(s.read_modify_write(0, raw), both);
+    }
+}
