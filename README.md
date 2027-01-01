@@ -121,7 +121,7 @@ You can [give a Rust board a TOML drawing](https://github.com/sksat/mimop/blob/m
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Deep sleep | ✅ | [🟡][support-deep-sleep-on-the-rp2040-and-rp2350] | [🟡][support-deep-sleep-on-the-rp2040-and-rp2350] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | ✅ | ✅ |
 | USB device | · | [🟡][support-usb-device] | [🟡][support-usb-device] | · | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | ✅ | ✅ |
-| USB host | · | [❌][support-other-peripherals] | [❌][support-other-peripherals] | · | · | [❌][support-serial-interfaces] | [❌][support-serial-interfaces] | [❌][support-serial-interfaces] | ✅ | · |
+| USB host | · | [❌][support-other-peripherals] | [❌][support-other-peripherals] | · | · | [❌][support-serial-interfaces] | [❌][support-serial-interfaces] | [❌][support-serial-interfaces] | [🟡][support-ch32x035] | · |
 | USB PD | · | · | · | [❌][support-dma-memory-and-other-peripherals] | · | · | · | · | ✅ | · |
 | GDB | ✅ | ✅ | [🟡][support-other-peripherals] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | probe-rs | · | ✅ | [🟡][support-rp2350-risc-v] | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | [🟡][support-nrf52840] |
@@ -504,6 +504,7 @@ lists the third-party licenses. A prebuilt binary prints those of the software i
 [mcu-timer-gaps]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#timer-gaps-by-instance
 <!-- support:begin links -->
 [support-adc-and-dac]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#adc-and-dac
+[support-ch32x035]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#ch32x035
 [support-cores-and-boot]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#cores-and-boot
 [support-deep-sleep-on-the-rp2040-and-rp2350]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#deep-sleep-on-the-rp2040-and-rp2350
 [support-dma-memory-and-other-peripherals]: https://github.com/sksat/mimop/blob/main/docs/mcu.md#dma-memory-and-other-peripherals
