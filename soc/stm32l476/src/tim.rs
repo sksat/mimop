@@ -210,7 +210,8 @@ impl TimInstance for TimId {
                 or: if self == Self::Two { 0x1f } else { 0x3 },
                 ..GENERAL
             },
-            Self::Three | Self::Four => GENERAL,
+            Self::Three => TimCapabilities { or: 3, ..GENERAL },
+            Self::Four => GENERAL,
             Self::Six | Self::Seven => TimCapabilities {
                 channels: 0,
                 cr1: 0x88f,
