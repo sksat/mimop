@@ -890,13 +890,26 @@ impl Stm32g071System {
             _ => self.bus.last_watchdog_reset,
         };
         self.debug.clear_skip();
+        let optr = self
+            .bus
+            .programmer
+            .reset(self.bus.programmer.launch)
+            .options();
+        let boot = if optr & (5 << 24) == 1 << 24 && optr & 255 != 0xcc {
+            if optr & (1 << 25) != 0 {
+                return Err("unsupported FLASH_OPTR system ROM boot".into());
+            }
+            0x20000000
+        } else {
+            0
+        };
         let sp = self
             .bus
-            .read32(&(), 0)
+            .read32(&(), boot)
             .map_err(|e| format!("reset SP: {e:?}"))?;
         let pc = self
             .bus
-            .read32(&(), 4)
+            .read32(&(), boot + 4)
             .map_err(|e| format!("reset PC: {e:?}"))?;
         if pc & 1 == 0 {
             return Err(format!("reset vector {pc:#010x} lacks Thumb bit"));
@@ -1154,6 +1167,12 @@ impl Stm32g071System {
             self.halt = Some("unsupported STM32G071 SCB SCR.SLEEPONEXIT".into());
             return false;
         }
+        if self.bus.programmer.launch {
+            if let Err(e) = self.system_reset(mimop_stm32_common::ip::ResetCause::Options) {
+                self.halt = Some(e);
+            }
+            return true;
+        }
         if self.scs.scb.take_sysreset_request() {
             if let Err(e) = self.system_reset(mimop_stm32_common::ip::ResetCause::Software) {
                 self.halt = Some(e);
@@ -1220,6 +1239,12 @@ impl Stm32g071System {
                 self.scs.systick.resume(self.tick.0);
             }
         } else if self.sleeping.is_some() && !self.bus.stopped && self.scs.scb.scr() & 4 != 0 {
+            if self.bus.low_power_reset() {
+                if let Err(e) = self.system_reset(mimop_stm32_common::ip::ResetCause::LowPower) {
+                    self.halt = Some(e);
+                }
+                return true;
+            }
             match self.bus.enter_stop() {
                 Ok(()) => self.scs.systick.pause(self.tick.0),
                 Err(e) => {

@@ -514,6 +514,12 @@ impl Stm32l476System {
             return;
         }
         let deep = self.scs.scr() & SLEEPDEEP != 0;
+        if deep && self.bus.low_power_reset() {
+            if let Err(e) = self.system_reset(mimop_stm32_common::ip::ResetCause::LowPower) {
+                self.halt = Some(e);
+            }
+            return;
+        }
         if let Err(reason) = self.bus.enter_sleep(deep) {
             self.sleep.kind = None;
             self.halt = Some(format!("{reason} at PC {:#010x}", self.cpu.pc()));
@@ -530,6 +536,12 @@ impl Stm32l476System {
         // Tails consume deadlines through the current tick. A masked pending
         // exception still needs arbitration after a register-only CPSIE.
         self.bus.set_now(self.tick);
+        if self.bus.programmer.launch {
+            if let Err(e) = self.system_reset(mimop_stm32_common::ip::ResetCause::Options) {
+                self.halt = Some(e);
+            }
+            return;
+        }
         if self.bus.power.resets() {
             if let Some(cause) =
                 mimop_stm32_common::power::reset(self.bus.iwdg.expired, self.bus.reset_wake())

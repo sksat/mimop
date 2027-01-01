@@ -88,7 +88,9 @@ impl Stm32l476Bus {
             m::RCC_BASE => Target::Rcc,
             m::PWR_BASE => Target::Pwr,
             m::DBGMCU_BASE if off <= 16 => Target::Dbg((off / 4) as usize),
-            m::FLASH_INTERFACE_BASE if matches!(off, 8 | 16 | 20 | 32) => Target::FlashIf,
+            m::FLASH_INTERFACE_BASE if matches!(off, 8 | 12 | 16 | 20 | 32..=48 | 68..=80) => {
+                Target::FlashIf
+            }
             m::FLASH_INTERFACE_BASE if off == 0 => Target::Acr,
             m::GPIOA_BASE..=m::GPIOH_BASE => {
                 Target::Gpio(PortId::ALL[((a - m::GPIOA_BASE) / 1024) as usize])
@@ -157,6 +159,12 @@ impl Stm32l476Bus {
     }
     pub(super) fn read(&mut self, address: u32, width: AccessWidth) -> Result<u32, BusError> {
         let len = width_bytes(width);
+        if let Some(i) = Self::flash_offset(address)
+            && self.programmer.data_blocked(i)
+        {
+            self.dirty.flash = true;
+            return Ok(0);
+        }
         if address.is_multiple_of(len)
             && let Some(value) = self
                 .peek_memory(address, len as usize)
@@ -239,13 +247,7 @@ impl Stm32l476Bus {
             Target::Usb(a) => self.usb_access(a, lanes, None),
             Target::Wwdg => self.read_wwdg(off),
             Target::Rcc => self.rcc.read(off),
-            Target::FlashIf => {
-                if off == 32 {
-                    0xffeff8aa
-                } else {
-                    self.programmer.read(off)
-                }
-            }
+            Target::FlashIf => self.programmer.read(off),
             Target::Acr => self.acr,
             Target::Dbg(0) => DBGMCU_IDCODE,
             Target::Dbg(i) => self.dbg[i - 1],

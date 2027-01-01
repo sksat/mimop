@@ -35,30 +35,121 @@ impl Operation {
     }
 }
 
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+struct Options {
+    optr: u32,
+    wrp: [u32; 4],
+    pcrop: [[u32; 2]; 2],
+}
+impl Options {
+    fn new(dual: bool) -> Self {
+        Self {
+            optr: if dual { 0xffeff8aa } else { 0xffff_e0aa },
+            wrp: [if dual { 255 } else { 63 }; 4],
+            pcrop: [[if dual { 65535 } else { 255 }, 0]; 2],
+        }
+    }
+    fn field(&mut self, dual: bool, o: u32) -> Option<(&mut u32, u32)> {
+        let page = if dual { 255 } else { 63 };
+        let unit = if dual { 65535 } else { 255 };
+        Some(match o {
+            32 => (&mut self.optr, if dual { 0x0f9f77ff } else { 0x3f4fffff }),
+            44 | 48 | 76 | 80 if dual || o < 64 => (
+                &mut self.wrp[((o - 44) % 32 / 4 + (o - 44) / 32 * 2) as usize],
+                page * 0x10001,
+            ),
+            36 | 40 | 68 | 72 if dual || o < 64 => (
+                &mut self.pcrop[usize::from(o > 64)][usize::from(o % 32 == 8)],
+                unit | if o == 40 { 1 << 31 } else { 0 },
+            ),
+            52 | 56 if !dual => (&mut self.pcrop[1][usize::from(o == 56)], unit),
+            _ => return None,
+        })
+    }
+    fn code(&self, dual: bool, i: usize, n: usize) -> bool {
+        self.pcrop.iter().enumerate().any(|(bank, &[first, last])| {
+            let last = last & 65535;
+            let base = if dual { bank * 0x80000 } else { 0 };
+            let size = if dual { 8 } else { 512 };
+            let (lo, hi) = if first == last {
+                (0, 0x80000)
+            } else {
+                (first as usize * size, (last as usize + 1) * size)
+            };
+            first <= last && i < base + hi && i + n > base + lo
+        })
+    }
+    fn blocked(&self, dual: bool, i: usize, n: usize) -> bool {
+        self.code(dual, i, n)
+            || self.wrp.iter().enumerate().any(|(a, &range)| {
+                let base = (a / 2) * 0x80000;
+                let start = (range & 255) as usize;
+                let end = (range >> 16) as usize;
+                start <= end && i < base + (end + 1) * 2048 && i + n > base + start * 2048
+            })
+    }
+}
 /// RM0444 §3 and RM0351 §3. G071RB single bank or L476RG with DBANK set.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct DoubleWord {
     cr: u32,
     sr: u32,
     key: u8,
+    optkey: u8,
+    active: Options,
+    staged: Options,
+    saved: Options,
+    dual: bool,
+    pub launch: bool,
     first: Option<(usize, u32)>,
     pending: Option<Operation>,
     #[serde(skip)]
     pub changed: bool,
 }
-impl Default for DoubleWord {
-    fn default() -> Self {
+impl DoubleWord {
+    pub fn new(dual: bool) -> Self {
+        let options = Options::new(dual);
         Self {
             cr: 0xc0000000,
             sr: 0,
             key: 0,
             first: None,
+            dual,
+            active: options,
+            saved: options,
+            staged: options,
+            optkey: 0,
+            launch: false,
             pending: None,
             changed: false,
         }
     }
 }
 impl DoubleWord {
+    pub fn reset(&self, reload: bool) -> Self {
+        let active = if reload { self.saved } else { self.active };
+        Self {
+            saved: self.saved,
+            active,
+            staged: active,
+            ..Self::new(self.dual)
+        }
+    }
+    pub fn options(&self) -> u32 {
+        self.active.optr
+    }
+    pub fn low_power_reset(&self, mode: u32) -> bool {
+        let bit = if self.dual { 12 } else { 13 };
+        self.options() & (1 << (bit + mode.saturating_sub(2))) == 0
+    }
+    pub fn data_blocked(&mut self, i: usize) -> bool {
+        if self.active.code(self.dual, i, 1) {
+            self.sr |= 1 << 14;
+            true
+        } else {
+            false
+        }
+    }
     pub fn deadline(&self) -> Option<Tick> {
         self.pending.as_ref().map(|op| op.due)
     }
@@ -73,20 +164,44 @@ impl DoubleWord {
     }
     pub fn complete(&mut self, now: Tick, flash: &mut [u8]) {
         if self.deadline().is_some_and(|t| t <= now) {
-            self.pending.take().unwrap().apply(flash);
+            let op = self.pending.take().unwrap();
+            if self.cr & 0x20000 != 0 {
+                if self.saved.optr & 255 != 0xaa && self.staged.optr & 255 == 0xaa {
+                    let erase = self.staged.pcrop[0][1] >> 31 != 0;
+                    for (i, page) in flash.chunks_mut(2048).enumerate() {
+                        if erase || !self.saved.code(self.dual, i * 2048, 2048) {
+                            page.fill(255);
+                        }
+                    }
+                    if erase {
+                        self.staged.pcrop = Options::new(self.dual).pcrop;
+                    }
+                }
+                self.saved = self.staged;
+                self.cr &= !0x20000;
+                if self.saved.optr & 255 == 0xcc {
+                    self.cr |= 1 << 30;
+                }
+            } else {
+                op.apply(flash);
+            }
             self.changed = true;
             self.sr = (self.sr & !65536) | 1;
         }
     }
     pub fn irq(&self) -> bool {
-        self.sr & 1 != 0 && self.cr & (1 << 24) != 0
+        self.sr & (1 << 14) != 0 && self.cr & (1 << 26) != 0
+            || self.sr & 1 != 0 && self.cr & (1 << 24) != 0
             || self.sr & 0x3fa != 0 && self.cr & (1 << 25) != 0
     }
     pub fn read(&self, o: u32) -> u32 {
         match o {
             16 => self.sr,
             20 => self.cr,
-            _ => 0,
+            _ => {
+                let mut ovals = self.staged;
+                ovals.field(self.dual, o).map_or(0, |(r, _)| *r)
+            }
         }
     }
     pub fn write(
@@ -113,10 +228,36 @@ impl DoubleWord {
                     _ => 2,
                 }
             }
+            12 if self.cr >> 31 == 0 && self.saved.optr & 255 != 0xcc => {
+                self.optkey = match (self.optkey, v, lanes) {
+                    (0, 0x08192a3b, u32::MAX) if self.cr & (1 << 30) != 0 => 1,
+                    (1, 0x4c5d6e7f, u32::MAX) => {
+                        self.cr &= !(1 << 30);
+                        0
+                    }
+                    _ => {
+                        self.cr |= 1 << 30;
+                        2
+                    }
+                }
+            }
+            12 => {}
             16 => self.sr &= !(v & lanes & 0xc3fb),
             20 if self.cr >> 31 == 0 => {
-                if v & lanes & 0x38020000 != 0 {
-                    return Some("FLASH option programming or reload");
+                if v & lanes & 0x30000000 != 0 {
+                    return Some("FLASH secure configuration");
+                }
+                if self.cr >> 30 == 0 {
+                    if v & lanes & (1 << 27) != 0 {
+                        self.launch = true;
+                        return None;
+                    }
+                    if v & lanes & (1 << 17) != 0 {
+                        self.cr |= 1 << 17;
+                        self.pending = Some(Operation::new(now, hz, 22082, 0, len, None));
+                        self.sr |= 65536;
+                        return None;
+                    }
                 }
                 if v & lanes & 0x40000 != 0 {
                     return Some("FLASH fast row programming");
@@ -124,7 +265,10 @@ impl DoubleWord {
                 if !dual && v & lanes & 0x8800 != 0 {
                     return Some("FLASH bank 2 on G071RB");
                 }
-                self.cr = crate::ip::merge(self.cr, v, lanes, 0x83008fff);
+                self.cr = crate::ip::merge(self.cr, v, lanes, 0xc7008fff);
+                if self.cr >> 31 != 0 {
+                    self.cr |= 1 << 30;
+                }
                 if self.cr & 0x80000001 != 1 && self.first.take().is_some() {
                     self.sr |= 128
                 }
@@ -145,12 +289,23 @@ impl DoubleWord {
                             return None;
                         }
                     };
+                    if self.active.blocked(dual, i, n) {
+                        self.sr |= 16;
+                        return None;
+                    }
                     self.pending = Some(Operation::new(now, hz, us, i, n, None));
                     self.sr |= 65536;
                 }
             }
             20 => {}
-            _ => return Some("FLASH option or protection register"),
+            _ => {
+                let Some((reg, mask)) = self.staged.field(dual, o) else {
+                    return Some("FLASH option or protection register");
+                };
+                if self.cr >> 30 == 0 {
+                    *reg = crate::ip::merge(*reg, v, lanes, mask);
+                }
+            }
         }
         None
     }
@@ -159,6 +314,8 @@ impl DoubleWord {
         let first = self.first.take();
         if self.cr & 0x80000007 != 1 || self.pending.is_some() {
             self.sr |= 128
+        } else if self.active.blocked(self.dual, i, n) {
+            self.sr |= 16;
         } else if n != 4 {
             self.sr |= 64
         } else if let Some((j, lo)) = first {

@@ -212,7 +212,7 @@ impl Stm32l476Bus {
             rcc,
             pwr: Pwr::default(),
             acr: 0x600,
-            programmer: Default::default(),
+            programmer: mimop_stm32_common::ip::flash::DoubleWord::new(true),
             watchdog_options: 3 << 17,
             dbg: [0; 4],
             gpio: PortId::ALL.map(GpioPort::new),
@@ -256,6 +256,9 @@ impl Stm32l476Bus {
             bus.rcc.power_on_flags();
         }
         std::mem::swap(&mut bus.dbg, &mut self.dbg);
+        bus.programmer = self
+            .programmer
+            .reset(self.programmer.launch || self.power.shutdown());
         bus.flash = std::mem::take(&mut self.flash);
         bus.sram = std::mem::take(&mut self.sram);
         if self.power.resets() {
@@ -285,6 +288,17 @@ impl Stm32l476Bus {
         bus.bind_rtc();
         for (u, old) in bus.usart.iter_mut().zip(&mut self.usart) {
             u.inherit_wire_input(old);
+        }
+        let optr = bus.programmer.options();
+        if self.programmer.launch {
+            bus.watchdog_options = optr;
+        }
+        if optr & (1 << 16) == 0 {
+            bus.write_iwdg(0, 0xcccc, !0);
+        }
+        if optr & (1 << 19) == 0 {
+            bus.wwdg.write(0, 255, !0);
+            bus.sync_watchdogs(now);
         }
         bus
     }
@@ -561,7 +575,13 @@ impl Stm32l476Bus {
         self.sync_watchdogs(self.now);
         self.wwdg.write(off, v, lanes);
     }
+    pub(crate) fn low_power_reset(&self) -> bool {
+        self.programmer.low_power_reset(self.pwr.read(0) & 7)
+    }
     pub(crate) fn debug_visible(&self) -> bool {
+        if self.programmer.options() & 255 != 0xaa {
+            return false;
+        }
         !self.power.stopped()
             || (!self.power.shutdown()
                 && self.dbg[0] & (if self.power.resets() { 4 } else { 2 }) != 0)

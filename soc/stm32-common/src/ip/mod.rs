@@ -65,6 +65,7 @@ pub enum ResetCause {
     Wwdg,
     DeepWake,
     LowPower,
+    Options,
 }
 impl ResetCause {
     pub fn csr(self) -> u32 {
@@ -80,6 +81,7 @@ impl ResetCause {
                 Self::Iwdg => 1 << 29,
                 Self::Wwdg => 1 << 30,
                 Self::LowPower => 1 << 31,
+                Self::Options => 1 << 25,
             }
     }
     // RM0433 Table 56
@@ -94,6 +96,7 @@ impl ResetCause {
                 Self::Iwdg => 1 << 26,
                 Self::Wwdg => 1 << 28,
                 Self::LowPower => 1 << 30,
+                Self::Options => 0,
             }
     }
 }

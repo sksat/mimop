@@ -59,3 +59,36 @@ fn unsupported_flash_modes_are_named() {
     b.write32(&(), 0x40022014, 1 << 18).unwrap();
     assert!(b.take_halt_reason().unwrap().contains("fast row"));
 }
+
+// RM0444 and RM0351 §§3.5, 3.7, option programming, loading and WRP.
+#[test]
+fn option_reload_protects_only_selected_pages() {
+    use mimop_stm32g071::system::Stm32g071System as System;
+    let mut s = System::new(None);
+    s.bus_mut()
+        .load_flash(0, &[0, 16, 0, 32, 9, 0, 0, 8, 254, 231]);
+    s.reset().unwrap();
+    let f = 0x40022000;
+    for k in [0x45670123, 0xcdef89ab] {
+        s.cpu_write32(f + 8, k).unwrap();
+    }
+    for k in [0x08192a3b, 0x4c5d6e7f] {
+        s.cpu_write32(f + 12, k).unwrap();
+    }
+    assert_eq!(s.cpu_read32(f + 20).unwrap() >> 30, 0);
+    s.cpu_write32(f + 44, 0x10001).unwrap();
+    s.cpu_write32(f + 20, 1 << 17).unwrap();
+    assert_ne!(s.cpu_read32(f + 16).unwrap() & 65536, 0);
+    s.run_until(Tick(500000));
+    s.cpu_write32(f + 20, 1 << 27).unwrap();
+    s.run_until(Tick(500010));
+    assert_eq!(s.cpu_read32(f + 20).unwrap() >> 30, 3);
+    for k in [0x45670123, 0xcdef89ab] {
+        s.cpu_write32(f + 8, k).unwrap();
+    }
+    s.cpu_write32(f + 20, 0x1000a).unwrap();
+    assert_ne!(s.cpu_read32(f + 16).unwrap() & 16, 0);
+    s.cpu_write32(f + 16, 0xffff).unwrap();
+    s.cpu_write32(f + 20, 0x10012).unwrap();
+    assert_ne!(s.cpu_read32(f + 16).unwrap() & 65536, 0);
+}

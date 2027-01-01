@@ -438,7 +438,7 @@ impl Stm32g071Bus {
             exti: Exti::new(),
             pin_tx: std::array::from_fn(|_| std::array::from_fn(|_| Vec::new())),
             flash_if,
-            programmer: Default::default(),
+            programmer: mimop_stm32_common::ip::flash::DoubleWord::new(false),
 
             stopped: false,
             pwr,
@@ -492,6 +492,9 @@ impl Stm32g071Bus {
         fresh.flash_if[8] = self.flash_if[8];
         fresh.rcc.inherit(&self.rcc, cause);
         std::mem::swap(&mut fresh.dbgmcu, &mut self.dbgmcu);
+        fresh.programmer = self
+            .programmer
+            .reset(self.programmer.launch || self.shutdown());
         fresh.flash = std::mem::take(&mut self.flash);
         if !self.resets() {
             fresh.sram = std::mem::take(&mut self.sram);
@@ -533,6 +536,17 @@ impl Stm32g071Bus {
         fresh
             .exti
             .set_previous(fresh.gpio.each_ref().map(GpioPort::pad_levels));
+        let optr = fresh.programmer.options();
+        if self.programmer.launch {
+            fresh.flash_if[8] = optr;
+        }
+        if optr & (1 << 16) == 0 {
+            fresh.write_iwdg(0, 0xcccc, !0);
+        }
+        if optr & (1 << 19) == 0 {
+            fresh.wwdg.write(0, 255, !0);
+            fresh.sync_watchdogs(now);
+        }
         fresh
     }
     pub fn set_external(&mut self, port: PortId, pin: usize, level: Option<bool>) {
@@ -729,7 +743,13 @@ impl Stm32g071Bus {
         self.sync_watchdogs(self.tick);
         self.wwdg.write(off, v, lanes);
     }
+    pub(crate) fn low_power_reset(&self) -> bool {
+        self.programmer.low_power_reset(self.pwr[0] & 7)
+    }
     pub(crate) fn debug_visible(&self) -> bool {
+        if self.programmer.options() & 255 != 0xaa {
+            return false;
+        }
         !self.stopped
             || (!self.shutdown() && self.dbgmcu[1] & (if self.resets() { 4 } else { 2 }) != 0)
     }
@@ -1558,6 +1578,10 @@ impl Stm32g071Bus {
         Ok(t)
     }
     fn read_access(&mut self, address: u32, size: usize) -> Result<u32, BusError> {
+        let i = (address & !0x08000000) as usize;
+        if i < self.flash.len() && self.programmer.data_blocked(i) {
+            return Ok(0);
+        }
         if let Some(value) = self.read_memory_fast(address, size) {
             return Ok(value);
         }
@@ -1657,7 +1681,7 @@ impl Stm32g071Bus {
                 (o & 3) * 8,
             ),
             Target::FlashIf(o) => (
-                if !matches!(o & !3, 0 | 8 | 16 | 20 | 32) {
+                if !matches!(o & !3, 0 | 8 | 12 | 16 | 20 | 32..=56) {
                     let name = match o & !3 {
                         12 => "OPTKEYR",
                         24 | 28 => "ECCR",
@@ -1667,7 +1691,7 @@ impl Stm32g071Bus {
                     self.attention
                         .set_unsupported(format!("unsupported FLASH {name} at +{o:#x}"));
                     0
-                } else if matches!(o & !3, 16 | 20) {
+                } else if matches!(o & !3, 16 | 20 | 32..=56) {
                     self.programmer.read(o & !3)
                 } else {
                     self.flash_if.get((o / 4) as usize).copied().unwrap_or(0)
@@ -1846,7 +1870,7 @@ impl Stm32g071Bus {
                         let options = self.flash_if[8];
                         self.flash_if = Self::fresh_flash_if();
                         self.flash_if[8] = options;
-                        self.programmer = Default::default();
+                        self.programmer = self.programmer.reset(false);
                     }
                     if o & !3 == rcc::reg::APBRSTR1 {
                         for (i, id) in TimId::ALL.iter().copied().enumerate() {
@@ -2271,7 +2295,7 @@ impl Stm32g071Bus {
                 }
             }
             Target::FlashIf(o) => {
-                if matches!(o & !3, 16 | 20) {
+                if matches!(o & !3, 16 | 20 | 32..=56) {
                     self.programmer.read(o & !3)
                 } else {
                     self.flash_if.get((o / 4) as usize).copied().unwrap_or(0)
