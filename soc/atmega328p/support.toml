@@ -1,0 +1,28 @@
+# What mimop emulates of this chip: "full", "partial", "missing" or "absent" (not on the chip).
+# docs/support.toml has the names. After a change, run `python3 scripts/support.py`.
+cpu = "AVR"
+# README rows for which the chip has no hardware.
+absent = ["dsp", "fpu", "cycle-counter", "mpu", "trustzone", "i2s", "dac", "ramecc", "rtc", "rtc-backup", "crc", "dma", "pio", "ethernet", "can", "external-memory", "sdio", "camera-display", "radio", "usb-device", "usb-host", "usb-pd", "probe-rs", "trace"]
+
+[core]
+cpu = "full"
+instruction-set = "full"
+revisions = "full"
+errata = "full"
+
+[atmega328p]
+avr-gdb = "full"
+debugwire = { status = "full", note = "DWEN with unprogrammed lock bits takes over RESET. BREAK halts execution in this mode (§25.4). Section 25 omits the wire command encoding and sleep clock list. mimop has no wire transport and retains normal sleep clocks." }
+timers = "full"
+pwm = "full"
+timer2-async = "full"
+uart-spi = "full"
+twi = "full"
+twi-arbitration = "full"
+adc = "full"
+adc-triggers = "full"
+comparator-watchdog = "full"
+eeprom = "full"
+flash = { status = "full", note = "mimop halts on duplicate buffer loads, reserved signature reads or blocked RWW accesses. Section 27 gives no result for these cases." }
+clock-fuses = { status = "full", note = "CLKPR takes effect at the write boundary. The ripple counter phase is unspecified." }
+sleep = "full"

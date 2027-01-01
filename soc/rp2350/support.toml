@@ -1,0 +1,137 @@
+# What mimop emulates of this chip: "full", "partial", "missing" or "absent" (not on the chip).
+# docs/support.toml has the names. After a change, run `python3 scripts/support.py`.
+cpu = "2× Cortex-M33<br>2× Hazard3"
+# README rows for which the chip has no hardware.
+absent = ["i2s", "dac", "analog", "ramecc", "rtc-backup", "crc", "ethernet", "can", "external-memory", "sdio", "camera-display", "radio", "usb-pd"]
+
+[core]
+instruction-set = "full"
+dsp = "full"
+fpu = "full"
+mpu = "full"
+revisions = "full"
+errata = "partial"
+
+[rp-usb]
+registers = "partial"
+endpoints = "full"
+buffers = "full"
+isochronous = "full"
+buffer-status = "full"
+abort-and-stall = "full"
+interrupts = "full"
+bus-events = "partial"
+errors = "partial"
+muxing-and-power = "partial"
+phy-direct = "partial"
+clocks-and-wake = "partial"
+phy-pads = "partial"
+debug-registers = "partial"
+endpoint-errors = "partial"
+virtual-host = "partial"
+
+[rp-cores]
+arm-cores = "full"
+gpio-coprocessor = "full"
+dcp = "partial"
+rcp = "partial"
+run-reset = "full"
+glitch-detector = "partial"
+boot-rom = "partial"
+usb-boot = "missing"
+sleep-on-exit = "full"
+
+[rp-sio]
+gpio-fifo-spinlocks = "full"
+divider = "absent"
+interpolators = "full"
+doorbells = "full"
+nonsecure-mirror = "full"
+tmds = "missing"
+
+[rp2350-riscv]
+cores = "full"
+interrupts = "full"
+sio = "full"
+rom-functions = { status = "partial", note = "All except lookup, state reset, cache flush and chip information" }
+boot-rom = "missing"
+arch-switch = "missing"
+gdb = { status = "full", note = "CPU watches include LR, SC and read-modify-write atomics. DMA is excluded" }
+probe-rs = { status = "partial", note = "GPR commands, two-word program buffer subset, SBA and four execute triggers. Flash loading unverified" }
+
+[rp-gpio]
+pulls-and-enables = "full"
+isolation = "full"
+pin-interrupts = "full"
+qspi-pin-interrupts = "full"
+
+[rp-serial]
+uart = "full"
+uart-flow-control = "full"
+spi = "full"
+spi-slave = "full"
+spi-microwire-ti = "full"
+spi-timeout = "full"
+i2c = "full"
+i2c-addressing = "full"
+i2c-arbitration = "full"
+i2c-smbus = "absent"
+
+[rp-flash]
+serial-controller = { status = "full", note = "CS0 and CS1, direct FIFO, programmable phase widths and SDR/DTR timing" }
+mapped-reads = { status = "full", note = "ATRANS, uncached and untranslated windows, ACCESSCTRL" }
+maintenance = { status = "full", note = "Way partitioning, permissions, pin, invalidate and clean" }
+cache-as-sram = { status = "full", note = "Physical pin replacement, clean fills in exact mode" }
+nor-programming = { status = "full", note = "Page program, erase and timed BUSY" }
+
+[rp-dma]
+dma = "full"
+sniffer-timers-priority = "full"
+addressing-modes = "full"
+pwm-requests = "full"
+xip-requests = "full"
+sha256-requests = "full"
+dma-security = "full"
+pio = "full"
+pio-v1 = "full"
+pio-sticky = "full"
+
+[rp2350-security]
+secure-state = "full"
+nonsecure-code = "missing"
+accessctrl = "full"
+accessctrl-pio = "full"
+dma-mpu = "full"
+dma-seccfg = "full"
+
+[rp-sleep]
+sleep = "full"
+dormant = "full"
+timer-wake = "full"
+infrastructure-gates = "partial"
+powman = "partial"
+
+[rp-other]
+timers-adc-watchdog = "full"
+rtc = "absent"
+usb-host = "missing"
+sha256 = "full"
+trng = "full"
+otp = "partial"
+hstx = "partial"
+busctrl = "partial"
+nmi-mask = "full"
+sync-bypass = "partial"
+memory-power = "full"
+dbgforce = "partial"
+frequency-counter = "full"
+resus = "partial"
+tbman = "full"
+qmi-direct-tx = "partial"
+cycle-counter = "full"
+gdb = { status = "partial", note = "Secure registers only" }
+arm-debug-port = "partial"
+trace-fifo = "partial"
+cti = "partial"
+itm-stimulus = "partial"
+trace-generation = "missing"

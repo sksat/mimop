@@ -1,0 +1,26 @@
+# What mimop emulates of this chip: "full", "partial", "missing" or "absent" (not on the chip).
+# docs/support.toml has the names. After a change, run `python3 scripts/support.py`.
+cpu = "QingKe V4C"
+# README rows for which the chip has no hardware.
+absent = ["dsp", "fpu", "cycle-counter", "mpu", "trustzone", "i2s", "dac", "ramecc", "rtc", "rtc-backup", "crc", "ethernet", "can", "external-memory", "sdio", "camera-display", "radio", "trace", "revisions", "errata"]
+
+[ch32x035]
+gdb = { status = "full", note = "CPU data watchpoints include XW, LR, SC and read-modify-write atomics" }
+probe-rs = { status = "full", note = "Virtual JTAG probe through BMP with probe-rs 0.32. The WCH-Link protocol is not emulated" }
+core = "full"
+gpio = "full"
+timers = { status = "full", note = "RM §12.4.3 leaves MSM latency, feedback ordering and divided ETR duty open. mimop uses one HCLK, simultaneous sampling and 50% duty" }
+usart = { status = "full", note = "Includes LIN sync break generation and SIR pulse timing (RM §14)" }
+spi = { status = "full", note = "LSBFIRST CRC reflection convention has no example in RM §16.2.5. SCK follows host or master timing, MOSI follows master CPHA" }
+i2c = { status = "full", note = "RM §15.9 leaves ARP and alert state transitions open. ENARP accepts 0x61, firmware handles commands, SMBALERT uses STATR1 bit 15" }
+adc = { status = "full", note = "RM §10.3.15 leaves the scan mapping open. mimop matches windows 0–3 to input numbers 0–3" }
+dma = { status = "full", note = "PINC follows PSIZE through ADC_WDTR3 and addresses byte lanes of USART, SPI and I2C registers" }
+watchdogs = "full"
+sleep = { status = "full", note = "RM §§2.4, 4 leave flash access during software sleep and AWU restart phase open. mimop keeps reads available and restarts both counters" }
+flash = { status = "full", note = "MER and BER32 timing absent from DS table 3-11. Both use 2.5 ms. PC3 reset is edge-triggered" }
+usb-device = { status = "full", note = "EP1–3 use the data toggle to select the DMA bank. Host traffic resumes a suspended device at the first SOF or token" }
+usb-host = { status = "full", note = "DMA for control, bulk, interrupt and isochronous transfers, low-speed PRE through a full-speed hub, forced SE0/J/K" }
+pioc = { status = "full", note = "The WCH manuals leave codec rounding and the first Manchester polarity open. mimop moves a fractional edge to the next HCLK. A Manchester zero stays low and a one goes high, then low" }
+touch-key = { status = "full", note = "RM §§11.1 and 11.3.3 disagree on the charge offset clock. mimop uses system clocks and accepts measured voltages because the capacitance curve is absent" }
+analog = { status = "full", note = "External feedback networks must supply the negative input. RM §17 omits high thresholds and hysteresis width. The model uses half-supply and a configurable band" }
+usb-pd = { status = "full", note = "RM §21 does not specify filter width or wake qualification. mimop uses two HCLK cycles and the selected comparator edge" }

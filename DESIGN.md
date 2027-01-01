@@ -518,6 +518,17 @@ IWDG は KR に 0xCCCC を書くと起動し、LSI を強制的に有効にす�
 
 デバッガがコアを止めたまま仮想時刻を進めなければ満了しない。停止中に SoC の `run_until` で時刻を進める場合は DBGMCU で指定した側だけを凍結する。F103 は CR、F4 は APB1FZ、G071 は APB_FZ1、L476 は APB1_FZR1、H7 は APB3FZ1 と APB4FZ1 を使う。Stop 中は WWDG が停止する。STM32 の IWDG は既定で Stop と Standby でも進み、Standby の満了はリセットになる。L476 の凍結設定はホストの `set_watchdog_options`、H7 は FLASH_OPTSR のビット 17、18 で指定する。
 
+### サポート状況のデータ
+
+README と docs/mcu.md の対応表は、手で書かずにデータから作る。
+
+- `docs/support.toml`：機能の名前、docs/mcu.md のどの表に載せるか、README のどの行に数えるか
+- SoC crate の `support.toml` (STM32F4 は `support-f411.toml` と `support-f446.toml`)：その MCU での状態。`full`、`partial`、`missing`、`absent` (チップにない) のどれかで、`note` に説明を書ける
+
+README の印は、その行に数える機能をまとめて決める。すべて `full` なら ✅、すべて `missing` なら ❌、混ざっていれば 🟡 になる。機能の書き忘れ、存在しない名前、どの機能も `absent` もない README の行はエラーになる。
+
+変更したら `python3 scripts/support.py` で表を作り直す。古いままの表は `scripts/tests/test_support.py` が見つける。errata は次の registry が状態を持つので、このデータには入れない。
+
 ### MCU の errata registry
 
 Hazard3 のタイマー待ちは権限を検査し、通常の読み出しと同じタイマー処理でラッチを更新する。
