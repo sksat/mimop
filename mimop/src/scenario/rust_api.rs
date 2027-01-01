@@ -19,6 +19,7 @@ use std::task::{Context, Poll};
 pub(crate) type Task = Pin<Box<dyn Future<Output = Result<(), Failure>>>>;
 pub(crate) struct Shared {
     pub engine: Engine,
+    pub pixels: Vec<u8>,
     pub caps: InputCapabilities,
     pub fault_caps: FaultCapabilities,
     pub pin_count: u8,
@@ -100,6 +101,17 @@ impl UartCondition {
     }
 }
 impl Scenario {
+    /// Latched RGB at a zero-based chain index.
+    pub fn pixel(&self, index: usize) -> Option<[u8; 3]> {
+        let start = index.checked_mul(3)?;
+        self.shared
+            .borrow()
+            .pixels
+            .get(start..)?
+            .get(..3)?
+            .try_into()
+            .ok()
+    }
     pub fn now(&self) -> u64 {
         self.shared.borrow().engine.now
     }
@@ -840,6 +852,7 @@ pub(crate) fn shared(
         pin_count,
         pins,
         results: BTreeMap::new(),
+        pixels: vec![],
         spawned: vec![],
     }))
 }

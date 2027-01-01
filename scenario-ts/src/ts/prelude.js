@@ -141,6 +141,7 @@ const s = {
   }; },
   spawn(fn) { __state.tasks++; Promise.resolve().then(fn).then(() => { __state.tasks--; }, e => { __state.tasks--; if (__state.failure === null) __state.failure = failure(e); }); },
   log: (...args) => invoke('log', { text: args.map(String).join(' ') }),
+  pixel: index => invoke('pixel', { index }),
   now: () => { const v = invoke('now', {}); return { tick: BigInt(v.tick), at: v.at }; }
 };
 function failure(error) { return { kind: error?.kind || 'ScriptError', message: error?.message || String(error), detail: error?.detail || null, stack: error?.stack || '' }; }

@@ -300,3 +300,62 @@ fn led_on_unused_gpio_stays_off() {
         "LED on unused GPIO15 should remain off"
     );
 }
+
+// pico-examples pio/ws2812 GRB ordering and pico_status_led's 50 us latch.
+#[test]
+fn strip_scenario_resumes_mid_frame() {
+    use mimop::{
+        components::component::attach_components,
+        scenario::{run, rust_api::ticks},
+        state::SaveState,
+    };
+    let Some(elf) = mimop_testkit::firmware::build_c(env!("CARGO_MANIFEST_DIR"), "ws2812_strip")
+    else {
+        mimop_testkit::toolchain::require_toolchain_or_skip("ws2812_strip");
+        return;
+    };
+    let mut pico = Pico::new();
+    pico.load_elf(&elf).unwrap();
+    attach_components(
+        &mut pico,
+        &["ws2812,pin=GP16,width=4,height=2".parse().unwrap()],
+    )
+    .unwrap();
+    pico.run_until(Tick(2000));
+    let saved = pico.save_state().unwrap();
+    pico.run_until(Tick(45000));
+    pico.restore_state(&saved).unwrap();
+    let result = run(&mut pico, Default::default(), |s| async move {
+        assert_eq!(s.pixel(1), Some([0; 3]));
+        s.sleep(ticks(43_000)).await?;
+        assert_eq!(s.pixel(1), Some([1, 3, 254]));
+        assert_eq!(s.pixel(8), None);
+        Ok(())
+    });
+    assert!(result.failure.is_none(), "{:?}", result.failure);
+}
+
+// ST7789V §§9.1.20–22: row 52 is hidden, row 53 starts the panel.
+#[test]
+fn spi_display_offset() {
+    use mimop::{board_io::BoardSignals, components::component::attach_components};
+    let Some(elf) = build_firmware_asm("st7789_offset") else {
+        mimop_testkit::toolchain::require_toolchain_or_skip("st7789_offset");
+        return;
+    };
+    let mut pico = Pico::new();
+    pico.load_elf(&elf).unwrap();
+    attach_components(
+        &mut pico,
+        &[
+            "st7789,sck=GP18,mosi=GP19,dc=GP16,cs=GP17,rst=GP20,bl=GP21,height=135,y_offset=53"
+                .parse()
+                .unwrap(),
+        ],
+    )
+    .unwrap();
+    pico.run_until(Tick(50_000));
+    let frame = pico.framebuffer().unwrap();
+    assert!(frame.display_on && frame.backlight);
+    assert_eq!(&frame.rgb888[..6], &[0, 255, 0, 0, 0, 0]);
+}

@@ -113,6 +113,19 @@ pub fn pin_aliases<B: Board + BoardInput + ?Sized>(name: &str, board: &B) -> Vec
 pub struct DriverContext(Rc<RefCell<rust_api::Shared>>);
 
 impl DriverContext {
+    pub fn pixel(&self, index: usize) -> Option<[u8; 3]> {
+        rust_api::Scenario {
+            shared: self.0.clone(),
+        }
+        .pixel(index)
+    }
+    fn sample_pixels(&self, board: &(impl Board + ?Sized)) {
+        if let Some(frame) = board.strip_frame() {
+            let mut state = self.0.borrow_mut();
+            state.pixels.clear();
+            state.pixels.extend_from_slice(frame.rgb888);
+        }
+    }
     pub fn engine(&self) -> std::cell::Ref<'_, crate::scenario::engine::Engine> {
         std::cell::Ref::map(self.0.borrow(), |s| &s.engine)
     }
@@ -359,6 +372,7 @@ impl<'a> ScenarioRun<'a> {
             run.cursors[port] = run.session.uart_tx(port as u8).len();
         }
         run.observed_tx_total = run.session.uart_tx_total();
+        DriverContext(shared.clone()).sample_pixels(board);
         let mut driver = driver(DriverContext(shared.clone()));
         driver.quiesce(&DriverContext(shared.clone()));
         run.apply_inputs(board, &shared);
@@ -782,6 +796,7 @@ impl<'a> ScenarioRun<'a> {
                     )
                 };
                 if ready {
+                    DriverContext(self.shared.clone()).sample_pixels(board);
                     self.driver
                         .as_mut()
                         .expect("driver initialized")

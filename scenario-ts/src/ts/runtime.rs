@@ -196,6 +196,13 @@ fn state(host: &Host, v: &Value) -> Result<State, String> {
 impl Host {
     fn call(&mut self, op: &str, v: &Value) -> Result<Value, String> {
         match op {
+            "pixel" => {
+                let index = field(v, "index")?
+                    .as_u64()
+                    .filter(|n| *n < 1024)
+                    .ok_or("invalid pixel index")?;
+                Ok(json!(self.shared.pixel(index as usize)))
+            }
             "now" => {
                 let e = &self.shared.engine();
                 Ok(

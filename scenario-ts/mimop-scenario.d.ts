@@ -796,6 +796,7 @@ declare module "mimop-scenario" {
     /** The run waits for every spawned task. */
     spawn(task: () => Promise<unknown>): void;
     log(...args: unknown[]): void;
+    pixel(index: number): [number, number, number] | null;
     now(): { tick: bigint; at: string };
   }
 }

@@ -5238,11 +5238,6 @@ impl Rp2040System {
             return None;
         }
         let off = if GATED { self.periph.clocks.off } else { 0 };
-        if let Some(chain) = &self.periph.strip
-            && matches!(self.periph.io_bank0.funcsel(chain.0.into()), 4 | 6 | 7)
-        {
-            return None;
-        }
         let spi_wired = self.periph.spi_bus.has_components();
         let inline_dma = self.dma.has_active_channels() && off & gate::DMA == 0;
         let sleeping_dma = inline_dma && self.dma_alone();
@@ -5335,6 +5330,14 @@ impl Rp2040System {
         }
         if off & gate::PIO1 == 0 {
             pio_due = pio_due.min(self.periph.pio1.next_due_or_max());
+        }
+        // Leave just the tick that can change DIN to the ordinary GPIO tail.
+        if let Some(chain) = &self.periph.strip {
+            match self.periph.io_bank0.funcsel(chain.0.into()) {
+                6 if off & gate::PIO0 == 0 => end = end.min(self.periph.pio0.next_due_or_max()),
+                7 if off & gate::PIO1 == 0 => end = end.min(self.periph.pio1.next_due_or_max()),
+                _ => {}
+            }
         }
         if inline_dma && (GATED || !sleeping_dma) && !self.dma.can_inline() {
             return None;
