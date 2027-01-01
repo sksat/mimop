@@ -43,7 +43,7 @@ fn gpio_reset_and_ascr() {
 fn named_halts_and_lenient_storage() {
     for (addr, name) in [
         (CAN1_BASE, "peripheral CAN1"),
-        (FLASH_INTERFACE_BASE + 12, "register FLASH"),
+        (FLASH_INTERFACE_BASE + 0x1c, "register FLASH"),
     ] {
         let mut s = common::program(&[0x6008, 0xe7fe]);
         s.cpu_mut().r[1] = addr;
@@ -157,7 +157,7 @@ fn sram2_extent_and_snapshot() {
 fn lenient_resets_warnings_and_bit_band_survive_restore() {
     let mut s = common::program(&[0x6808, 0xe7fe]);
     s.set_mmio_policy(MmioPolicy::Lenient);
-    s.cpu_mut().r[1] = FLASH_INTERFACE_BASE + 0x18;
+    s.cpu_mut().r[1] = FLASH_INTERFACE_BASE + 0x1c;
     assert!(s.step_one());
     assert_eq!(s.cpu().r[0], 0);
     s.cpu_write32(0x4200_0000 + 32 * (CAN1_BASE - 0x4000_0000) + 4, 1)

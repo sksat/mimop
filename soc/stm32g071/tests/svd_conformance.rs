@@ -573,7 +573,14 @@ fn flash_all_register_offsets_resets_and_masks_match_svd() {
         );
         assert_eq!(
             b.peek(0x4002_2000 + offset, 4),
-            Some(parse("resetValue") | if name == "OPTR" { 3 << 17 } else { 0 }),
+            // RM0444 §§3.7.8–15. Option loading replaces the peripheral reset values.
+            Some(match offset {
+                32 => 0xffff_e0aa,
+                36 | 52 => 255,
+                40 | 56 => 0,
+                44 | 48 => 63,
+                _ => parse("resetValue"),
+            }),
             "{name} reset"
         );
     }
