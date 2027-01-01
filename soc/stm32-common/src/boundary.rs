@@ -44,6 +44,7 @@ pub fn sample_lines(
 pub struct Deadlines<const N: usize> {
     entries: [Cell<Option<Tick>>; N],
     dirty: Cell<u16>,
+    scheduled: Cell<u16>,
     next: Cell<Option<Tick>>,
 }
 impl<const N: usize> Default for Deadlines<N> {
@@ -51,6 +52,7 @@ impl<const N: usize> Default for Deadlines<N> {
         Self {
             entries: std::array::from_fn(|_| Cell::new(None)),
             dirty: Cell::new(Self::ALL),
+            scheduled: Cell::new(0),
             next: Cell::new(None),
         }
     }
@@ -76,19 +78,64 @@ impl<const N: usize> Deadlines<N> {
     /// Ports report their new deadline as part of the access itself.
     pub fn update(&self, index: usize, due: Option<Tick>) {
         let old = self.entries[index].replace(due);
-        if old != due {
-            let min = self.next.get();
-            self.next.set(if old.is_some() && old == min {
-                self.entries.iter().filter_map(Cell::get).min()
-            } else {
-                earliest(min, due)
-            });
+        if old == due {
+            return;
         }
+        let others = self.scheduled.get() & !(1 << index);
+        self.scheduled
+            .set(others | (u16::from(due.is_some()) << index));
+        if others == 0 {
+            self.next.set(due);
+            return;
+        }
+        let min = self.next.get();
+        self.next.set(if old.is_some() && old == min {
+            indices(others.into())
+                .filter_map(|i| self.entries[i].get())
+                .fold(due, |n, t| earliest(n, Some(t)))
+        } else {
+            earliest(min, due)
+        });
+    }
+    /// Instances sharing the earliest deadline. A single active timer needs no scan.
+    pub fn due_mask(&self) -> u16 {
+        let mask = self.scheduled.get();
+        if mask & mask.wrapping_sub(1) == 0 {
+            return mask;
+        }
+        indices(mask.into()).fold(0, |m, i| {
+            m | (u16::from(self.entries[i].get() == self.next.get()) << i)
+        })
     }
     pub fn next(&self) -> Option<Tick> {
         self.next.get()
     }
     pub fn at(&self, i: usize) -> Option<Tick> {
         self.entries[i].get()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timer_deadlines_include_ties_and_drop_cancelled_events() {
+        let d = Deadlines::<14>::default();
+        d.refresh(|i| match i {
+            0 | 13 => Some(Tick(5)),
+            4 => Some(Tick(12)),
+            _ => None,
+        });
+        assert_eq!(d.due_mask(), 0x2001);
+        d.update(0, Some(Tick(7)));
+        assert_eq!(d.due_mask(), 0x2000);
+        d.update(13, None);
+        assert_eq!(d.next(), Some(Tick(7)));
+        d.update(0, None);
+        assert_eq!(d.due_mask(), 16);
+        d.update(4, None);
+        assert_eq!(d.next(), None);
+        assert_eq!(d.due_mask(), 0);
     }
 }

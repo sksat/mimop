@@ -1103,19 +1103,17 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             // at the end of SMP, so a simultaneous timer edge is visible.
             let mut due_mask = 0u16;
             if self.tim_events.next() == Some(due) {
-                for index in 0..C::TIMER_COUNT {
-                    if self.tim_events.at(index) == Some(due) {
-                        if self.adc_timer(index).is_some() {
-                            let (_, edges) =
-                                self.timer_requests
-                                    .sync_edges(index, &mut self.tim[index], due);
-                            self.adc_timer_edges(index, edges);
-                        } else {
-                            self.timer_requests.sync(index, &mut self.tim[index], due);
-                        }
-                        due_mask |= 1 << index;
-                        self.invalidate_tim_deadline(index);
+                due_mask = self.tim_events.due_mask();
+                for index in mimop_stm32_common::boundary::indices(due_mask.into()) {
+                    if self.adc_timer(index).is_some() {
+                        let (_, edges) =
+                            self.timer_requests
+                                .sync_edges(index, &mut self.tim[index], due);
+                        self.adc_timer_edges(index, edges);
+                    } else {
+                        self.timer_requests.sync(index, &mut self.tim[index], due);
                     }
+                    self.invalidate_tim_deadline(index);
                 }
                 if self.timer_requests.propagate(&mut self.tim, due) {
                     self.invalidate_all_tim_deadlines();
