@@ -154,7 +154,7 @@ impl SerialPorts {
         if self.deadlines.at(8).is_some_and(|t| t <= now)
             && let Some(a) = &mut self.audio
         {
-            a.sai.sync(now);
+            a.sai.sync_gpio(now, gpio);
             if let Some(rx) = &mut a.rx
                 && rx.next_event().is_some_and(|t| t <= now)
             {
@@ -676,7 +676,17 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             {
                 Some("SAI external kernel clock")
             } else {
-                sai.write(i, o, v, lanes, self.now).err()
+                let err = sai.write(i, o, v, lanes, self.now).err();
+                if err.is_none() && matches!(o, 4 | 36) {
+                    sai.route(
+                        i,
+                        usize::from(o == 36),
+                        &mut self.gpio,
+                        C::PIN_SIGNALS,
+                        self.now,
+                    );
+                }
+                err
             };
             if let Some(e) = error {
                 self.attention.set_unsupported(format!("unsupported: {e}"));
@@ -705,6 +715,12 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         self.invalidate_ports();
     }
     pub(super) fn spdif_pad(&mut self, port: usize, pin: usize) {
+        if let Some(a) = &mut self.ports.audio
+            && a.sai.external(port * 16 + pin, &mut self.gpio, self.now)
+        {
+            self.invalidate_ports();
+            self.service_dma();
+        }
         let (input, af) = match (port, pin) {
             (1, 7) => (0, 8),
             (2, 7) => (1, 7),

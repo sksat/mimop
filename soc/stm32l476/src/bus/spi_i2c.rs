@@ -159,6 +159,13 @@ impl Stm32l476Bus {
     }
     pub(super) fn spi_external(&mut self, key: usize) {
         let t = self.link_time();
+        if let Some(s) = &mut self.links.sai
+            && s.external(key, &mut self.gpio, t)
+        {
+            self.dirty.links();
+            self.deadline.set(None);
+            self.service_dma();
+        }
         if let Some(i) = mimop_stm32_common::ip::spi::sample_external(
             &mut self.links.spi,
             &mut self.gpio,
@@ -387,7 +394,7 @@ impl Stm32l476Bus {
         if let Some(a) = &mut self.links.sai
             && a.next_event().is_some_and(|t| t <= now)
         {
-            a.sync(now);
+            a.sync_gpio(now, &mut self.gpio);
             self.links.events.update(6, a.next_event());
             self.dirty.links();
         }
@@ -462,7 +469,17 @@ impl Stm32l476Bus {
                 {
                     Some("external SAI clock")
                 } else {
-                    a.write(i, o, v, lanes, now).err()
+                    let err = a.write(i, o, v, lanes, now).err();
+                    if err.is_none() && matches!(o, 4 | 36) {
+                        a.route(
+                            i,
+                            usize::from(o == 36),
+                            &mut self.gpio,
+                            crate::pin_functions::SIGNALS,
+                            now,
+                        );
+                    }
+                    err
                 };
             if let Some(e) = error {
                 self.attention

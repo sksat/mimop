@@ -1002,3 +1002,48 @@ fn spdif_pad_activity() {
     b.sync(Tick(48192));
     assert_eq!(r(&mut b, a + 8) & 256, 256);
 }
+
+// RM0433 §51.6.2. CKSTR=0 changes SD on the rising edge, MCLK=256 Fs.
+#[test]
+fn sai_pad_edges() {
+    use mimop_stm32h743::gpio::PortId::D;
+    let mut b = bus();
+    let base = 0x40016000;
+    w(&mut b, R + 0xf0, 1 << 24);
+    w(&mut b, R + 80, 4 << 6);
+    w(&mut b, R + 0xe0, 8);
+    w(&mut b, 0x58020c00, 0x8000020a);
+    w(&mut b, 0x58020c20, 0x60066);
+    w(&mut b, 0x58020c24, 6 << 28);
+    w(&mut b, base + 12, 15 | (1 << 17));
+    w(&mut b, base + 16, 65536);
+    w(&mut b, base + 32, 0x8000);
+    w(&mut b, base + 4, 0x210080);
+    for (t, expected) in [(1, 0x8000), (2, 0), (16, 19), (32, 18), (48, 1)] {
+        b.sync(Tick(t));
+        assert_eq!(b.gpio(D).pad_levels() & 0x8013, expected, "tick {t}");
+    }
+}
+
+// RM0433 §51.6.2. An asynchronously clocked slave waits for FS and samples on falling SCK.
+#[test]
+fn sai_slave_edges() {
+    use mimop_stm32h743::gpio::PortId::D;
+    let mut b = bus();
+    let base = 0x40016000;
+    w(&mut b, R + 0xf0, 1 << 24);
+    w(&mut b, R + 80, 4 << 6);
+    w(&mut b, R + 0xe0, 8);
+    w(&mut b, 0x58020c00, 0x20a);
+    w(&mut b, 0x58020c20, 0x60066);
+    w(&mut b, base + 12, 15 | (1 << 17));
+    w(&mut b, base + 16, 65536);
+    w(&mut b, base + 4, 0x90083);
+    for n in (0..20).rev() {
+        b.gpio_mut(D).set_external(4, Some(n == 15));
+        b.gpio_mut(D).set_external(1, Some(0x8215 & (1 << n) != 0));
+        b.gpio_mut(D).set_external(0, Some(true));
+        b.gpio_mut(D).set_external(0, Some(false));
+    }
+    assert_eq!(r(&mut b, base + 32), 0x8215);
+}

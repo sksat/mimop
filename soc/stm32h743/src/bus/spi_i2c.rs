@@ -664,7 +664,7 @@ impl Stm32h743Bus {
             self.sync_qspi();
         }
         if let Some(a) = &mut self.links.audio {
-            a.sai.sync(now);
+            a.sai.sync_gpio(now, &mut self.gpio);
             if let Some(rx) = &mut a.rx {
                 rx.sync(now);
             }
@@ -750,7 +750,17 @@ impl Stm32h743Bus {
             {
                 Some("SAI external or reserved kernel clock")
             } else {
-                a.write(i, off, v, lanes, self.now).err()
+                let err = a.write(i, off, v, lanes, self.now).err();
+                if err.is_none() && matches!(off, 4 | 36) {
+                    a.route(
+                        i,
+                        usize::from(off == 36),
+                        &mut self.gpio,
+                        crate::pin_functions::SIGNALS,
+                        self.now,
+                    );
+                }
+                err
             };
             if let Some(e) = error {
                 self.attention
@@ -814,6 +824,13 @@ impl Stm32h743Bus {
         }
     }
     pub(super) fn spdif_pad(&mut self, port: usize, pin: usize) {
+        if let Some(a) = &mut self.links.audio
+            && a.sai.external(port * 16 + pin, &mut self.gpio, self.now)
+        {
+            self.links_dirty = true;
+            self.deadline.set(None);
+            self.service_dma();
+        }
         use crate::gpio::reg::{AFRH, AFRL, MODER};
         let input = match (port, pin) {
             (3, 7) => 0,

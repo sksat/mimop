@@ -1,0 +1,199 @@
+use super::*;
+use crate::ip::gpio::{
+    GpioPort, GpioPortInstance,
+    reg::{AFRH, AFRL, MODER},
+};
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(super) struct Route {
+    pins: [Option<u8>; 4],
+    clk: bool,
+    mck: bool,
+    count: u16,
+    locked: bool,
+    fs: bool,
+    pub(super) sd: bool,
+}
+impl Route {
+    pub(super) fn observed(&self) -> bool {
+        self.pins.iter().any(Option::is_some)
+    }
+    pub(super) fn mclk(&self) -> bool {
+        self.pins[3].is_some()
+    }
+    pub(super) fn edge(&mut self, b: &Block, scale: u16) -> bool {
+        if !self.observed() || b.protocol() == 1 {
+            return true;
+        }
+        if self.mclk() {
+            self.mck = !self.mck;
+            self.count += 1;
+            if self.count < scale {
+                return false;
+            }
+            self.count = 0;
+        }
+        self.clk = !self.clk;
+        self.clk != (b.rx() ^ (b.cfg[0] & 512 != 0))
+    }
+    fn publish<P: GpioPortInstance>(&self, gpio: &mut [GpioPort<P>], b: Option<&Block>) {
+        for (n, key) in self.pins.iter().enumerate() {
+            let Some(k) = key.map(usize::from) else {
+                continue;
+            };
+            let Some(p) = gpio.get_mut(k / 16) else {
+                continue;
+            };
+            let level = b.filter(|b| b.cfg[0] & EN != 0).and_then(|b| match n {
+                0 => Some(self.clk),
+                1 => Some(b.pins.fs),
+                2 => (!b.pins.released).then_some(b.pins.sd),
+                _ => Some(self.mck),
+            });
+            p.set_af_output(k % 16, level);
+        }
+    }
+}
+impl Fabric {
+    pub fn route<P: GpioPortInstance>(
+        &mut self,
+        i: usize,
+        j: usize,
+        gpio: &mut [GpioPort<P>],
+        table: &crate::pin_functions::Signals,
+        t: Tick,
+    ) {
+        let Some(s) = &self.devices[i] else { return };
+        let b = &s.blocks[j];
+        let c = &mut self.clocks[i][j];
+        let mut pins = [None; 4];
+        if b.cfg[0] & EN != 0 {
+            for &(key, af, names) in table {
+                let k = usize::from(key);
+                let Some(p) = gpio.get(k / 16) else { continue };
+                let pin = k % 16;
+                if p.config(MODER) >> (pin * 2) & 3 != 2
+                    || p.config(if pin < 8 { AFRL } else { AFRH }) >> (4 * (pin % 8)) & 15
+                        != u32::from(af)
+                {
+                    continue;
+                }
+                for name in names {
+                    let [b'S', b'A', b'I', id, b'_', sig @ .., b'_', side] = name.as_bytes() else {
+                        continue;
+                    };
+                    if *id != b'1' + i as u8 || *side != b'A' + j as u8 {
+                        continue;
+                    }
+                    let n = match sig {
+                        b"SD" => 2,
+                        _ if b.cfg[0] & 3072 != 0 || b.protocol() == 1 => continue,
+                        b"SCK" => 0,
+                        b"FS" => 1,
+                        b"MCLK" if b.cfg[0] & (2 | 1 << 19) == 0 && b.protocol() == 0 => 3,
+                        _ => continue,
+                    };
+                    pins[n] = Some(key);
+                }
+            }
+        }
+        if c.route.pins == pins {
+            return;
+        }
+        c.route.publish(gpio, None);
+        let input = |n: usize| {
+            pins[n].is_some_and(|k| gpio[usize::from(k / 16)].pad_levels() & (1 << (k % 16)) != 0)
+        };
+        c.route = Route {
+            pins,
+            sd: b.rx() && input(2),
+            clk: b.cfg[0] & 2 != 0 && input(0),
+            ..Default::default()
+        };
+        c.phase = 0;
+        c.due = None;
+        c.schedule(b, t);
+        self.drive(gpio);
+    }
+    fn drive<P: GpioPortInstance>(&self, gpio: &mut [GpioPort<P>]) {
+        for (i, dev) in self.devices.iter().enumerate() {
+            let Some(s) = dev else { continue };
+            for (j, b) in s.blocks.iter().enumerate() {
+                let mut r = self.clocks[i][j].route.clone();
+                if !r.observed() {
+                    continue;
+                }
+                if b.rx() {
+                    r.pins[2] = None;
+                }
+                if b.cfg[0] & 2 != 0 {
+                    r.pins[0] = None;
+                    r.pins[1] = None;
+                }
+                r.publish(gpio, self.enabled[i].then_some(b));
+            }
+        }
+    }
+    pub fn sync_gpio<P: GpioPortInstance>(&mut self, now: Tick, gpio: &mut [GpioPort<P>]) {
+        if self.next_event().is_some_and(|t| t <= now) {
+            self.sync(now);
+            self.drive(gpio);
+        }
+    }
+    pub fn external<P: GpioPortInstance>(
+        &mut self,
+        key: usize,
+        gpio: &mut [GpioPort<P>],
+        t: Tick,
+    ) -> bool {
+        for i in 0..4 {
+            if !self.enabled[i] {
+                continue;
+            }
+            for j in 0..2 {
+                let Some(dev) = &self.devices[i] else {
+                    continue;
+                };
+                let b = &dev.blocks[j];
+                if b.cfg[0] & EN == 0 {
+                    continue;
+                }
+                let r = &mut self.clocks[i][j].route;
+                let Some(n) = r.pins.iter().position(|k| k.map(usize::from) == Some(key)) else {
+                    continue;
+                };
+                let level = gpio[key / 16].pad_levels() & (1 << (key % 16)) != 0;
+                if n == 2 && b.rx() {
+                    r.sd = level;
+                }
+                if n != 0 || b.cfg[0] & 2 == 0 || level == r.clk {
+                    continue;
+                }
+                r.clk = level;
+                if level == (b.rx() ^ (b.cfg[0] & 512 != 0)) {
+                    continue;
+                }
+                if let Some(fs) = r.pins[1] {
+                    let active = (gpio[usize::from(fs / 16)].pad_levels() & (1 << (fs % 16)) != 0)
+                        == (b.protocol() == 2 || b.cfg[2] & (1 << 17) != 0);
+                    let start = active && !r.fs;
+                    r.fs = active;
+                    if !r.locked {
+                        if !start {
+                            continue;
+                        }
+                        r.locked = true;
+                        if b.cfg[2] & (1 << 18) != 0 {
+                            return false;
+                        }
+                    }
+                }
+                let sd = r.sd;
+                self.strobe(i, j, sd, t);
+                self.drive(gpio);
+                return true;
+            }
+        }
+        false
+    }
+}

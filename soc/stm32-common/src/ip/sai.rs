@@ -1,5 +1,6 @@
 //! SAI serial blocks. The caller supplies bit strobes or biphase unit intervals.
 mod compand;
+mod pads;
 use mimop::{
     components::audio::{AudioPort, AudioSample},
     time::Tick,
@@ -440,6 +441,8 @@ impl Sai {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Divider {
+    route: pads::Route,
+    scale: u16,
     ratio: (u64, u64),
     h7: bool,
     phase: u128,
@@ -470,8 +473,10 @@ impl Divider {
         } else {
             1
         };
+        self.scale = scale.max(1) as u16;
+        let scale = if self.route.mclk() { 1 } else { scale.max(1) };
         let period = u128::from(num) * u128::from(prescale * scale);
-        let den = u128::from(den);
+        let den = u128::from(den) << u32::from(self.route.observed() && b.protocol() != 1);
         let ticks = period.saturating_sub(self.phase).div_ceil(den);
         self.phase = self.phase + ticks * den - period;
         self.due = Some(Tick(
@@ -498,7 +503,7 @@ impl Fabric {
         self.devices.iter().enumerate().all(|(i, d)| {
             d.as_ref().is_none_or(|s| i < count && s.valid())
                 && self.clocks[i].iter().all(|c| {
-                    c.phase < u128::from(c.ratio.1.max(1))
+                    c.phase < 2 * u128::from(c.ratio.1.max(1))
                         && (c.due.is_none()
                             || self.enabled[i] && d.is_some() && c.ratio.0 > 0 && c.ratio.1 > 0)
                 })
@@ -521,6 +526,7 @@ impl Fabric {
         let c = &mut self.clocks[i][j];
         if c.ratio != ratio || c.h7 != h7 {
             *c = Divider {
+                route: std::mem::take(&mut c.route),
                 ratio,
                 h7,
                 ..Default::default()
@@ -592,7 +598,7 @@ impl Fabric {
         let pins = source.clock(j, sd, t);
         let exported = (source.global >> 4) == j as u32 + 1;
         if source.blocks[j ^ 1].cfg[0] >> 10 & 3 == 1 {
-            source.clock(j ^ 1, false, t);
+            source.clock(j ^ 1, self.clocks[i][j ^ 1].route.sd, t);
         }
         if exported {
             for (k, dev) in self.devices.iter_mut().enumerate() {
@@ -605,9 +611,9 @@ impl Fabric {
                 }
                 for a in 0..2 {
                     if s.blocks[a].cfg[0] >> 10 & 3 == 2 {
-                        s.clock(a, false, t);
+                        s.clock(a, self.clocks[k][a].route.sd, t);
                         if s.blocks[a ^ 1].cfg[0] >> 10 & 3 == 1 {
-                            s.clock(a ^ 1, false, t);
+                            s.clock(a ^ 1, self.clocks[k][a ^ 1].route.sd, t);
                         }
                     }
                 }
@@ -622,7 +628,13 @@ impl Fabric {
                     if self.clocks[i][j].due != Some(t) {
                         continue;
                     }
-                    self.strobe(i, j, false, t);
+                    let c = &mut self.clocks[i][j];
+                    if let Some(d) = &self.devices[i]
+                        && c.route.edge(&d.blocks[j], c.scale)
+                    {
+                        let sd = c.route.sd;
+                        self.strobe(i, j, sd, t);
+                    }
                     let c = &mut self.clocks[i][j];
                     c.due = None;
                     if let Some(d) = &self.devices[i] {
