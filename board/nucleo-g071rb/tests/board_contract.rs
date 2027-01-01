@@ -160,3 +160,90 @@ fn two_boards_exchange_uart_levels() {
     assert_eq!(b.read32(&(), 0x4000_441c).unwrap() & 0x2f, 32);
     assert_eq!(b.read32(&(), 0x4000_4424).unwrap(), 0x69);
 }
+
+// RM0444 §§33.5.6, 33.5.9, 33.5.18, 33.5.20. Connect USART2 PA2
+// to USART1 PA10. The SIR transceiver inverts the optical link.
+#[test]
+fn two_controllers_use_observed_pads() {
+    use mimop::time::Tick;
+    for mode in ["lin", "ir", "low-power", "de", "auto", "inverted"] {
+        let mut board = NucleoG071rb::new();
+        let ir = matches!(mode, "ir" | "low-power");
+        let b = board.soc_mut().bus_mut();
+        let (tx, rx) = (0x4000_4400, 0x4001_3800);
+        for (a, v) in [
+            (0x4002_1034, 1),
+            (0x4002_103c, 1 << 17),
+            (0x4002_1040, 1 << 14),
+            (0x5000_0000, 2 << 20 | 2 << 4 | 2 << 2),
+            (0x5000_0020, 0x110),
+            (0x5000_0024, 0x100),
+            (tx + 12, 64),
+            (rx + 12, if mode == "auto" { 128 } else { 64 }),
+        ] {
+            b.write32(&(), a, v).unwrap();
+        }
+        for base in [tx, rx] {
+            let cr2 = match mode {
+                "lin" => 1 << 14 | 1 << 6,
+                "auto" if base == rx => 1 << 20 | 3 << 21,
+                "inverted" => {
+                    if base == rx {
+                        1 << 16
+                    } else {
+                        1 << 17
+                    }
+                }
+                _ => 0,
+            };
+            let cr3 = match mode {
+                "ir" => 2,
+                "low-power" => 6,
+                "de" if base == tx => 1 << 14,
+                _ => 0,
+            };
+            b.write32(&(), base + 4, cr2).unwrap();
+            b.write32(&(), base + 8, cr3).unwrap();
+            if ir {
+                b.write32(&(), base + 16, 3).unwrap();
+            }
+        }
+        b.write32(&(), rx, 5).unwrap();
+        b.write32(
+            &(),
+            tx,
+            if mode == "de" {
+                9 | 2 << 21 | 3 << 16
+            } else {
+                9
+            },
+        )
+        .unwrap();
+        if mode == "lin" {
+            b.write32(&(), tx + 24, 2).unwrap();
+        } else {
+            b.write32(&(), tx + 40, 0x55).unwrap();
+        }
+        let mut prev = None;
+        for t in 0..1520 {
+            board.soc_mut().bus_mut().set_tick(Tick(t));
+            let pads = board.gpio_pad_levels().unwrap();
+            if mode == "de" {
+                assert_eq!(pads & 2 != 0, (640..1300).contains(&t), "DE at {t}");
+            }
+            let high = (pads & 4 != 0) ^ ir;
+            if prev != Some(high) {
+                board.drive_gpio(10, Some(high)).unwrap();
+                prev = Some(high);
+            }
+        }
+        let b = board.soc_mut().bus_mut();
+        let flags = b.read32(&(), rx + 28).unwrap();
+        if mode == "lin" {
+            assert_ne!(flags & 256, 0);
+        } else {
+            assert_eq!(flags & 0x2f, 32, "{mode}");
+            assert_eq!(b.read32(&(), rx + 36).unwrap(), 0x55, "{mode}");
+        }
+    }
+}
