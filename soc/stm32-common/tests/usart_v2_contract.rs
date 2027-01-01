@@ -967,3 +967,30 @@ fn pad_start_wakes_at_end_of_start_bit() {
     assert!(u.wake_irq());
     assert_ne!(u.read(reg::ISR, Tick(97)) & bit::ISR_BUSY, 0);
 }
+
+// RM0444 §§34.4.6–7. Count the BRR fraction from the start edge through
+// the third stop vote, including when the first stop bit is ignored.
+#[test]
+fn lpuart_fractional_pad_deadlines() {
+    for brr in [0x380, 0x10f8, 0x1ffff] {
+        for stops in [1, 2] {
+            let mut u = uart(Id::Lp, brr, 5);
+            u.write(reg::CR2, (stops - 1) << 13, !0, Tick(0));
+            u.rx_pad(false, Tick(0));
+            let bit = |i: u64| Tick(i * u64::from(brr) / 256);
+            u.sync(bit(5));
+            let mut v: UsartV2<Id> =
+                postcard::from_bytes(&postcard::to_allocvec(&u).unwrap()).unwrap();
+            for rx in [&mut u, &mut v] {
+                rx.rx_pad(true, bit(8 + u64::from(stops)));
+                let last = (16 * (8 + u64::from(stops)) + 9) * u64::from(brr) / 4096;
+                assert_eq!(rx.read(reg::ISR, Tick(last - 1)) & bit::ISR_RXFNE, 0);
+                assert_eq!(
+                    rx.read(reg::ISR, Tick(last)) & (bit::ISR_RXFNE | bit::ISR_FE),
+                    bit::ISR_RXFNE
+                );
+                assert_eq!(rx.read(reg::RDR, Tick(last)), 0);
+            }
+        }
+    }
+}

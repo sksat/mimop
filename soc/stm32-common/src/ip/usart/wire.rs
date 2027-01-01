@@ -104,11 +104,12 @@ impl Usart {
         self.wire().rx_edge(
             at,
             high,
-            period,
             width,
             a & bit::CR1_OVER8 != 0,
             c & bit::CR3_ONEBIT != 0,
             lin,
+            false,
+            |n, d| period.saturating_mul(n) / d,
         );
     }
     pub fn push_timed_rx(&mut self, data: u16, period: u64, at: Tick) {

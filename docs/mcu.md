@@ -671,7 +671,7 @@ rejects shorter ones. The manuals allow either result between one and two cycles
 | L476 USART1–3 | Same as F103 plus DE observation and auto baud checks | RM0351 table 251 |
 | H743 / H753 USART1–3, 6 | Shared-line wiring, slave TX, NACK output and auto baud checks | RM0433 table 402 |
 | H743 / H753 UART4, 5, 7, 8 | Shared-line collisions and auto baud checks | RM0433 table 402 |
-| G071, L476, H743 / H753 LPUART1 | Shared-line collisions and low-rate sampling precision | Same tables as the corresponding USARTs |
+| G071, L476, H743 / H753 LPUART1 | Shared-line collisions | Same tables as the corresponding USARTs |
 
 F446 USART3 and F446 / L476 UART4 and UART5 are absent from the SoC models.
 UART4 and UART5 lack synchronous and smartcard modes on these chips.

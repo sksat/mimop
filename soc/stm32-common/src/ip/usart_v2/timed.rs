@@ -357,15 +357,18 @@ impl<I: UsartV2Instance> UsartV2<I> {
         {
             return;
         }
-        self.timing().rx_edge(
+        let mut w = self.timing.take().unwrap_or_default();
+        w.rx_edge(
             at,
             high,
-            period,
             width,
             a & bit::CR1_OVER8 != 0,
             c & bit::CR3_ONEBIT != 0,
             lin,
+            self.cap().lp && b >> 12 & 3 == 2,
+            |n, d| self.bit_ticks(n, d),
         );
+        self.timing = Some(w);
     }
     /// Sender period in host ticks, independent of BRR.
     pub fn push_timed_rx(&mut self, data: u16, period: u64, at: Tick) {

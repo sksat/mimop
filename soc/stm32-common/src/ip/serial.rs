@@ -295,7 +295,9 @@ impl Timing {
 
     pub fn ir_pulse(&mut self, at: Tick, period: u64, width: u8) {
         self.pending.retain(|e| !matches!(e.1, Action::IrIdle));
-        self.rx_edge(at, false, period, width, false, false, 0);
+        self.rx_edge(at, false, width, false, false, 0, false, |n, d| {
+            period.saturating_mul(n) / d
+        });
         self.schedule(Tick(at.0.saturating_add(period)), Action::IrIdle);
     }
     pub fn ir_idle(&mut self) {
@@ -308,11 +310,12 @@ impl Timing {
         &mut self,
         at: Tick,
         high: bool,
-        period: u64,
         width: u8,
         over8: bool,
         one: bool,
         lin: u64,
+        second_stop: bool,
+        ticks: impl Fn(u64, u64) -> u64,
     ) {
         if self.low != high {
             return;
@@ -322,14 +325,12 @@ impl Timing {
             self.pending.retain(|e| !matches!(e.1, Action::PadBreak));
             return;
         }
+        let period = ticks(1, 1);
         if period == 0 {
             return;
         }
         if lin != 0 {
-            self.schedule(
-                Tick(at.0.saturating_add(period.saturating_mul(lin))),
-                Action::PadBreak,
-            );
+            self.schedule(Tick(at.0.saturating_add(ticks(lin, 1))), Action::PadBreak);
         }
         if self.width != 0 {
             return;
@@ -340,7 +341,7 @@ impl Timing {
         self.errors = 0;
         self.sampled = 0;
         self.schedule(Tick(at.0.saturating_add(period)), Action::PadStart);
-        self.sample_slots(at, period, over8, 0);
+        self.sample_slots(at, over8, 0, second_stop, ticks);
     }
 
     pub fn resume_samples(
@@ -362,14 +363,23 @@ impl Timing {
         self.one = one;
         self.low = elapsed != 1;
         self.votes = 0;
-        self.sample_slots(at, period, over8, elapsed);
+        self.sample_slots(at, over8, elapsed, false, |n, d| {
+            period.saturating_mul(n) / d
+        });
     }
 
-    fn sample_slots(&mut self, at: Tick, period: u64, over8: bool, elapsed: u8) {
+    fn sample_slots(
+        &mut self,
+        at: Tick,
+        over8: bool,
+        elapsed: u8,
+        second_stop: bool,
+        ticks: impl Fn(u64, u64) -> u64,
+    ) {
         let (one, width) = (self.one, self.width);
         let rate = if over8 { 8 } else { 16 };
         let mut point = |slot, offset: u64, last| {
-            let delta = period.saturating_mul(offset) / rate;
+            let delta = ticks(offset, rate);
             self.schedule(Tick(at.0.saturating_add(delta)), Action::Sample(slot, last));
         };
         if elapsed == 0 {
@@ -378,7 +388,8 @@ impl Timing {
             }
         }
         for slot in elapsed + 1..=width + 2 {
-            let center = u64::from(slot - 1 - elapsed) * rate + rate / 2;
+            let skip = u8::from(second_stop && slot == width + 2);
+            let center = u64::from(slot - 1 - elapsed + skip) * rate + rate / 2;
             if one && slot > 1 {
                 point(slot, center, true);
             } else {
