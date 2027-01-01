@@ -495,7 +495,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         // RM0433: with software NSS, SSI is the level and SSIOP the active polarity.
         if self.cr1 & CR1_SPE != 0
             && (self.cr1 & CR1_SSI != 0) == (self.cfg2 & CFG2_SSIOP != 0)
-            && self.cfg2 & (CFG2_MASTER | CFG2_SSM) == CFG2_MASTER | CFG2_SSM
+            && self.cfg2 & (CFG2_MASTER | CFG2_SSM | CFG2_SP_MASK) == CFG2_MASTER | CFG2_SSM
         {
             self.flags |= SR_MODF;
             self.cfg2 &= !CFG2_MASTER;
@@ -673,6 +673,10 @@ impl<I: SpiV3Instance> SpiV3<I> {
         self.rounding = 0;
     }
 
+    fn lsb_first(&self) -> bool {
+        self.cfg2 & (CFG2_SP_MASK | CFG2_LSBFRST) == CFG2_LSBFRST
+    }
+
     fn comm(&self) -> u32 {
         (self.cfg2 & CFG2_COMM_MASK) >> CFG2_COMM_SHIFT
     }
@@ -774,7 +778,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             || self.cfg2 & CFG2_MASTER != 0
             || !self.clock_enabled
             || self.unsupported().is_some()
-            || self.cfg2 & CFG2_SSM != 0
+            || self.cfg2 & (CFG2_SSM | CFG2_SP_MASK) == CFG2_SSM
                 && (self.cr1 & CR1_SSI != 0) != (self.cfg2 & CFG2_SSIOP != 0)
             || self.size() != 0 && self.remaining == 0 && !self.crc_phase
         {
@@ -793,7 +797,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             && !self.crc_phase
             && self.tx.len() < self.width();
         let word = self.outgoing();
-        let lsb = self.cfg2 & CFG2_LSBFRST != 0;
+        let lsb = self.lsb_first();
         self.finish_slave(word, engine::wire_order(wire, bits, lsb));
         (self.transmit() && !dummy).then(|| engine::wire_order(word, bits, lsb))
     }
@@ -849,7 +853,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
         let leading = clock != (self.cfg2 & CFG2_CPOL != 0);
         let second = self.cfg2 & CFG2_CPHA != 0;
         let bits = self.frame_bits();
-        let lsb = self.cfg2 & CFG2_LSBFRST != 0;
+        let lsb = self.lsb_first();
         if changed && leading && self.slave.output.is_none() {
             self.slave.output = Some(self.outgoing());
         }
@@ -987,7 +991,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
             return None;
         }
         let bits = self.frame_bits();
-        let wire = engine::wire_order(frame.word, bits, self.cfg2 & CFG2_LSBFRST != 0);
+        let wire = engine::wire_order(frame.word, bits, self.lsb_first());
         Some(wire & (1 << (bits - 1)) != 0)
     }
 
@@ -1013,7 +1017,7 @@ impl<I: SpiV3Instance> SpiV3<I> {
     pub fn sync_edges(&mut self, now: Tick, mut exchange: impl FnMut(bool, Option<bool>) -> bool) {
         let idle = self.cfg2 & CFG2_CPOL != 0;
         let second = self.cfg2 & CFG2_CPHA != 0;
-        let lsb = self.cfg2 & CFG2_LSBFRST != 0;
+        let lsb = self.lsb_first();
         while self.clock_enabled
             && self
                 .active
@@ -1078,12 +1082,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
         }
         while self.clock_enabled && self.active.as_ref().is_some_and(|f| f.end <= now) {
             let frame = self.active.take().unwrap();
-            let reply = engine::exchange_word(
-                peer,
-                frame.word,
-                self.frame_bits(),
-                self.cfg2 & CFG2_LSBFRST != 0,
-            );
+            let reply =
+                engine::exchange_word(peer, frame.word, self.frame_bits(), self.lsb_first());
             self.finish(frame.word, reply);
             if self.cfg2 & CFG2_SP_MASK != 0
                 || self.cfg2 & (CFG2_SSOE | CFG2_SSM | CFG2_SSOM) == CFG2_SSOE | CFG2_SSOM
@@ -1111,16 +1111,8 @@ impl<I: SpiV3Instance> SpiV3<I> {
             }
             if self.cfg1 & CFG1_CRCEN != 0 {
                 let (width, bits) = (self.poly_width(), self.bits());
-                let update = |state, data| {
-                    crc(
-                        state,
-                        self.crc_poly,
-                        width,
-                        data,
-                        bits,
-                        self.cfg2 & CFG2_LSBFRST != 0,
-                    )
-                };
+                let lsb = self.lsb_first();
+                let update = |state, data| crc(state, self.crc_poly, width, data, bits, lsb);
                 if self.transmit() {
                     self.tx_crc = update(self.tx_crc, word);
                 }

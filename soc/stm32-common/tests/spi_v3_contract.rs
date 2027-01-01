@@ -831,3 +831,23 @@ fn empty_fifo_polling_during_unbounded_frame() {
         assert_eq!(sr(&s), SR_TXP | SR_TXC);
     }
 }
+
+// RM0433 §50.5.1 fixes bit order and select behavior independently of Motorola options.
+#[test]
+fn ti_frame_ignores_software_nss_and_bit_order() {
+    let ti = 1 << CFG2_SP_SHIFT;
+    let cfg = ti | CFG2_SSM | CFG2_CPOL | CFG2_CPHA | CFG2_LSBFRST;
+    let mut master = setup(Caps::FULL, 7, cfg | CFG2_SSIOP, 1);
+    assert_eq!(sr(&master) & SR_MODF, 0);
+    master.write(TXDR, 0x96, 255, Tick(0));
+    master.write(CR1, GO, !0, Tick(0));
+    let mut trace = Trace::default();
+    master.sync(Tick(100), &mut trace);
+    assert_eq!(trace.0, [(0x96, 8)]);
+    let mut slave = SpiV3::new(Caps::FULL);
+    for (r, v) in [(CFG1, 7), (CFG2, cfg), (CR1, ON), (TXDR, 0x69)] {
+        slave.write(r, v, if r == TXDR { 255 } else { !0 }, Tick(0));
+    }
+    assert_eq!(slave.slave_frame(0x96, 8), Some(0x69));
+    assert_eq!(slave.read(RXDR, Tick(0)), 0x96);
+}
