@@ -2497,6 +2497,7 @@ SDI の DATA0/1 はデバッガ未接続として保持する。UID は合成値
 ch32-data の memory/CH32X0 の既定値を使う。レジスタ定義に reset 値がないため、
 CH32X035 RM V2.0 §§3.4, 7.5, 8.3, 12.4, 20.3 の既知ビットをテストと照合した。
 FLASH の MER はユーザー領域だけ、BER32 は先頭 32 KiB だけを消去し、対象全体の書き込み保護を確認する。
+復帰中も Sleep では周辺クロックを進め、Stop・Standby では HCLK を止める。復帰期限は DS 表 3-10 の代表値から求めて保存する。
 
 **命令の共有**。`mimop-riscv` の `qingke_v4` と `hazard3` は純粋な decode と branch_taken、
 op_imm、op、amo を直接呼ぶ。既存のデコーダは Hazard3 拡張も展開するので、

@@ -1011,7 +1011,7 @@ CPU cycle when the divider changes.
 | ADC1 | 🟡 | Watchdog scan and reset outputs 1–3 |
 | DMA1 | 🟡 | Incrementing beyond ADC_CTLR3, subword USART offsets and SPI/I2C data registers |
 | Watchdogs (IWDG, WWDG) | ✅ | |
-| Sleep, Stop and Standby | 🟡 | Wake latency, software flash sleep and AWU counter phase across restarts |
+| Sleep, Stop and Standby | 🟡 | Software flash sleep and AWU counter phase across restarts |
 | Flash writing | 🟡 | Read protection transitions, reset pin remapping, MER and BER32 timing |
 | USBFS device, CDC ACM | 🟡 | Double buffering, automatic host resume, host mode |
 | Programmable protocol I/O (PIOC) | ❌ | RM §22 omits RISC8B opcodes, SFR layout, stack and pin-control semantics |
@@ -1104,7 +1104,8 @@ tables 18-5 and 18-6 specify buffer selection for host mode only.
 
 `System::set_pvd_mv` drives the PVD input alone (default 3300 mV). PLS selects
 the DS table 3-4 thresholds with 20 mV hysteresis. PVD0 drives EXTI26.
-Sleep leaves peripheral clocks running. Stop and Standby retain GPIO, registers and
+Wake-up takes the typical DS table 3-10 interval, rounded to an HCLK boundary
+(1 µs for Sleep and 10 µs for Stop or Standby). Sleep leaves peripheral clocks running. Stop and Standby retain GPIO, registers and
 SRAM while HCLK stops. EXTI can wake the hart. IWDG and AWU continue on HSI/1024.
 AWU uses the HAL period (APR + 1 counts) from enable. EXTI27 accepts the rising edge
 in RM §4.2 and the falling edge used by ch32-hal.

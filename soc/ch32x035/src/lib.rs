@@ -21,6 +21,7 @@ pub struct System {
     pub now: u64,
     entry: u32,
     next_cpu: u64,
+    waking_until: Option<u64>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
@@ -96,6 +97,22 @@ impl System {
             self.bus.serial_events()?;
             self.bus.schedule(&mut self.hart.pfic)?
         }
+        if self.hart.sleeping() && !self.hart.idle_until_event() && !self.hart.pfic.reset_requested
+        {
+            let deep = self.hart.deep_sleeping();
+            let deadline = *self
+                .waking_until
+                .get_or_insert_with(|| self.now.saturating_add(if deep { 480 } else { 48 }));
+            if self.now < deadline {
+                if !deep {
+                    self.bus.cycles += 1;
+                }
+                self.next_cpu += self.bus.div();
+                self.now = self.next_cpu;
+                return Ok(());
+            }
+        }
+        self.waking_until = None;
         self.execute()
     }
 
@@ -319,6 +336,7 @@ impl mimop::debug::DebugMachine for System {
 }
 impl System {
     pub fn probe_reset(&mut self) -> Result<(), String> {
+        self.waking_until = None;
         self.hart = Hart::default();
         self.hart.pc = self.entry;
         self.bus.reset()

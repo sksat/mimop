@@ -115,11 +115,16 @@ fn sleep_until_systick() {
     s.bus.access(0xe000f000, 4, Some(7)).unwrap();
     s.run_until(59).unwrap();
     assert!(s.hart.sleeping());
+    // DS table 3-10. A SysTick interrupt starts the 1 us Sleep wake-up interval.
+    s.run_until(84).unwrap();
+    assert!(s.hart.sleeping());
     let saved = s.save();
-    s.run_until(66).unwrap();
+    s.run_until(114).unwrap();
     assert_eq!(s.hart.pc, 0x100);
     let mut restored = System::restore(saved);
-    restored.step_one().unwrap();
+    while restored.now < s.now {
+        restored.step_one().unwrap();
+    }
     assert_eq!(s, restored);
 }
 
@@ -328,7 +333,7 @@ fn exti_wakes_and_clears() {
     s.run_until(60).unwrap();
     assert!(s.hart.sleeping());
     s.drive_pad(PortId::C, 3, Drive::High).unwrap();
-    s.step_one().unwrap();
+    s.run_until(114).unwrap();
     assert_eq!(s.hart.pc, 0x100);
     assert_eq!(s.bus.access(0x40010414, 4, None).unwrap(), 8);
     s.bus.access(0x40010414, 4, Some(8)).unwrap();
@@ -1529,7 +1534,16 @@ fn stop_standby_wake() {
         }
         assert_eq!(s.bus.cycles, 1);
         assert!(s.hart.sleeping());
+        // DS table 3-10. Both deep modes need 10 us to wake on HSI.
+        s.run_until(4336).unwrap();
+        let mut during = System::from_state(&s.save_state().unwrap()).unwrap();
+        s.run_until(4576).unwrap();
+        assert!(s.hart.sleeping());
         s.step_one().unwrap();
+        while during.now < s.now {
+            during.step_one().unwrap();
+        }
+        assert_eq!(s, during);
         assert!(!s.hart.sleeping());
         assert_eq!(s.bus.access(0x40010414, 4, None).unwrap(), 1 << 27);
     }
