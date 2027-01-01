@@ -1,5 +1,5 @@
 import { Outline } from "./Outline";
-import type { BoardView } from "./view";
+import type { BoardView } from "./view.js";
 import type { BoardId as Board } from "./catalog.js";
 import picoW from "./assets/board-rp-pico-w.svg?url";
 import pico from "./assets/board-rp-pico.svg?url";

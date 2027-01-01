@@ -1,5 +1,5 @@
 import { Outline } from "./Outline";
-import type { BoardView } from "./view";
+import type { BoardView } from "./view.js";
 import type { JackProps } from "./Nucleo144Art.js";
 import { NrfDk, XiaoNrf } from "./Nrf52840";
 import { ComponentPins } from "./ComponentPins";

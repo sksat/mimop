@@ -102,27 +102,32 @@ Import the stylesheet once. Override these properties on the document root so po
 
 Set `--drawing-scale` (default `1`) on a zoomed container to keep touch targets usable.
 
-## License
-
-[MPL-2.0](./LICENSE). The Pico family drawings derive from [twisst/Pico-pinout-posters](https://github.com/twisst/Pico-pinout-posters) (CC0 1.0). See [NOTICE.md](./NOTICE.md).
-
 ## Custom boards
 
-Pass version 1 JSON from the native snapshot to the validator. The TOML fields are
-described in [the board guide](../../../docs/boards.md). Use empty arrays for omitted tables.
+`Board` and `BoardPicture` also draw a board that is not in the package. Pass its view as
+JSON, checked by `parseBoardView`. mimop sends this JSON for a board with a view file; its
+fields are described in [Boards](https://mimop.dev/docs/boards/). For a board without one,
+`outline` makes a plain drawing from the pin names.
 
 ```tsx
 import { Board, BoardPicture, outline, parseBoardView } from "@sksat/mimop-component-view";
 
-const { board, inventory, inputs } = snapshot;
-const view = snapshot.view
-  ? parseBoardView(snapshot.view)
-  : outline(board, inventory.pins, inventory.leds, inputs.buttons);
+const pins = ["GP0", "GP1", "GP2"].map((name, gpio) => (
+  { name, gpio, port: "GPIO", aliases: [], kind: "gpio" as const }
+));
 
-<Board view={view} state={state} input={input} />;
-<BoardPicture view={view} />;
+export default function Custom({ json }: { json?: unknown }) {
+  const view = json ? parseBoardView(json) : outline("My board", pins, 1, ["B1"]);
+  return <>
+    <Board view={view} state={{ ledMask: 1 }} input={{ enabled: true, pins: new Set([0, 1]) }} />
+    <BoardPicture view={view} />
+  </>;
+}
 ```
 
-Use the same state and callbacks as for `<Board id="pico" />`. Pass the set of drivable
-GPIO indices as `input.pins`. The thumbnail has no input handlers. Image backgrounds
-are data URLs rendered in an isolated image element.
+`state` and `input` are the same as for a board of the package. `BoardPicture` takes no input.
+An image in the view must be a data URL.
+
+## License
+
+[MPL-2.0](./LICENSE). The Pico family drawings derive from [twisst/Pico-pinout-posters](https://github.com/twisst/Pico-pinout-posters) (CC0 1.0). See [NOTICE.md](./NOTICE.md).
