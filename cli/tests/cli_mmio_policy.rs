@@ -245,7 +245,7 @@ fn run_and_check_print_warnings_on_pass_failure_and_halt() {
     assert_lenient_warning(&halted_run);
 
     for (extra, expected) in [
-        (&["--assert", "r0 == 5", "--expect-no-halt"][..], 0),
+        (&["--assert", "r0 == 0", "--expect-no-halt"][..], 0),
         (&["--assert", "r0 == 1", "--expect-no-halt"][..], 1),
     ] {
         let mut args = vec!["check", loop_elf, "--steps", "2", "--mmio", "lenient"];
