@@ -4,6 +4,7 @@ import { isKnownBoard } from "./boards";
 import type { Board, BuiltinBoard } from "./wasm";
 
 export interface Inventory {
+  stateId?: string;
   pins: InventoryPin[];
   ports: number[];
   leds: number;
@@ -21,6 +22,11 @@ export function nativeReady() {
 
 export function registeredBoard(id: string | null): id is Board {
   return !!id && (!!session?.registered.has(id) || active?.id === id);
+}
+
+export function stateBoard(id: string): Board | null {
+  if (active?.inventory.stateId === id) return active.id;
+  return registeredBoard(id) ? id : null;
 }
 
 export function registeredIds() {

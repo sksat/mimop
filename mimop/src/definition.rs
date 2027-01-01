@@ -337,3 +337,31 @@ impl BoardConfig {
         })
     }
 }
+
+/// Resolved once by the native factory. The board and its forks share the same wiring.
+#[derive(Debug)]
+pub struct Runtime {
+    pub id: &'static str,
+    pub state_id: &'static str,
+    pub mcu: String,
+    pub names: Vec<(String, u8)>,
+    pub led: Option<(u8, bool)>,
+    pub vbus: Option<u8>,
+    pub pixel: Option<(u8, u8)>,
+    pub rgb: Option<[u8; 3]>,
+}
+
+impl Runtime {
+    pub fn pin(&self, name: &str) -> Option<u8> {
+        self.names
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name.trim()))
+            .map(|(_, p)| *p)
+    }
+    pub fn label(&self, pin: u8) -> String {
+        self.names
+            .iter()
+            .find(|(_, p)| *p == pin)
+            .map_or_else(|| format!("gpio{pin}"), |(n, _)| n.clone())
+    }
+}

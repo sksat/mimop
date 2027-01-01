@@ -35,7 +35,7 @@ pub(crate) fn inventory(
             .collect();
         pins.push(json!({"gpio":gpio,"name":name,"port":port,"aliases":aliases,"kind":"gpio"}));
     }
-    json!({"pins":pins,"ports":ports,"leds":leds,"profile":profile})
+    json!({"stateId":board.state_id(),"pins":pins,"ports":ports,"leds":leds,"profile":profile})
 }
 
 #[cfg(test)]

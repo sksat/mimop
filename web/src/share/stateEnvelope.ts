@@ -1,4 +1,4 @@
-import { registeredBoard } from "../nativeBoard";
+import { stateBoard } from "../nativeBoard";
 import type { Board } from "../wasm";
 
 export class StateEnvelopeError extends Error {
@@ -60,5 +60,5 @@ export function peekStateEnvelope(bytes: Uint8Array): StateEnvelopeHeader {
   const storedLen = u64();
   const decompressedLen = u64();
   if (storedLen > bytes.length - pos - 4 || storedLen < 0) throw new StateEnvelopeError("Truncated snapshot payload.");
-  return { stateId, board: Object.hasOwn(boardIds, stateId) ? boardIds[stateId] : registeredBoard(stateId) ? stateId : null, codec, fingerprint, storedLen, decompressedLen };
+  return { stateId, board: Object.hasOwn(boardIds, stateId) ? boardIds[stateId] : stateBoard(stateId), codec, fingerprint, storedLen, decompressedLen };
 }

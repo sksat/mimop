@@ -22,9 +22,22 @@ pub struct BoardVariants {
 pub(crate) fn variants(name: &str) -> Option<BoardVariants> {
     RUNNER.get()?.boards.get(name)?.variants
 }
+pub(crate) mod definition;
 mod view;
+fn factory(id: &str) -> Option<&'static Factory> {
+    if let Some((config, f)) = definition::installed()
+        && config.id == id
+    {
+        return Some(f);
+    }
+    RUNNER.get()?.boards.get(id).map(AsRef::as_ref)
+}
+pub(crate) fn state_board(state_id:&str)->Option<&'static str>{
+    if let Some((c,_))=definition::installed() && state_id==c.state_id {return Some(c.id);}
+    RUNNER.get()?.boards.get_key_value(state_id).map(|(&id,_)|id)
+}
 pub(crate) fn board_view(id: &str) -> Option<&'static mimop::board_view::BoardView> {
-    RUNNER.get()?.boards.get(id)?.view.as_ref()
+    factory(id)?.view.as_ref()
 }
 struct Factory {
     view: Option<mimop::board_view::BoardView>,
@@ -45,16 +58,22 @@ pub(crate) fn registered_ids() -> Vec<&'static str> {
         .get()
         .into_iter()
         .flat_map(|cli| cli.boards.keys().copied())
+        .chain(definition::installed().map(|(c, _)| c.id))
         .collect()
 }
 pub(crate) fn registered(name: &str) -> Option<&'static str> {
+    if let Some((c, _)) = definition::installed()
+        && name == c.id
+    {
+        return Some(c.id);
+    }
     RUNNER.get()?.boards.get_key_value(name).map(|(&id, _)| id)
 }
 pub(crate) fn create(name: &str) -> Box<dyn run::CliBoard> {
-    (RUNNER.get().unwrap().boards[name].cli)()
+    (factory(name).unwrap().cli)()
 }
 pub(crate) fn web_board(name: &str) -> Option<Box<dyn WebBoard>> {
-    Some((RUNNER.get()?.boards.get(name)?.web)())
+    Some((factory(name)?.web)())
 }
 
 impl Cli {
@@ -110,6 +129,12 @@ impl Cli {
     /// Start a session with a registered or built-in board, without running the CLI.
     pub fn emulator(&self, name: &str) -> Result<Emulator<dyn mimop::SessionBoard>, BuildError> {
         let mut registry = crate::board_registry();
+        if name.ends_with(".toml") {
+            let (config, factory) =
+                definition::read(name.as_ref()).map_err(BuildError::Configuration)?;
+            registry.register_boxed(config.id, move || Ok((factory.web)()));
+            return registry.create(config.id);
+        }
         for (&id, factory) in &self.boards {
             let factory = factory.clone();
             registry.register_boxed(id, move || Ok((factory.web)()));

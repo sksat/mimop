@@ -342,7 +342,7 @@ impl Emulator {
             _ => {
                 return Err(crate::BuildError::Configuration(format!(
                     "unknown board: {name:?}. supported boards: {}",
-                    crate::boards::BUILTINS.map(|s|format!("{s:?}")).join(", ")
+                    crate::boards::BUILTINS.map(|s| format!("{s:?}")).join(", ")
                 )));
             }
         };

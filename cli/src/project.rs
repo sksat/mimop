@@ -55,8 +55,13 @@ pub(crate) fn resolve(args: &mut RunArgs) -> Result<(), String> {
     .map_err(|e| format!("{}: {e}", root.display()))?;
     args.project_view = Some((project.name.clone(), project.arrangement()));
     let config = project.board;
-    let board = crate::run::parse_board(&config.kind)
-        .map_err(|e| format!("mimop.toml boards.type: {e}"))?;
+    let board = if config.kind.ends_with(".toml") {
+        let file = inside(&root, &root.join(&config.kind))?;
+        crate::cli::definition::install(&file).map(crate::run::Board::Custom)
+    } else {
+        crate::run::parse_board(&config.kind)
+    }
+    .map_err(|e| format!("mimop.toml boards.type: {e}"))?;
     if args.board.is_some_and(|b| b != board) {
         return Err(format!(
             "--board conflicts with mimop.toml boards.type '{}'",

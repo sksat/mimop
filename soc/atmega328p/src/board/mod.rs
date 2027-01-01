@@ -46,6 +46,7 @@ type ArduinoUno = Board<TestWiring>;
 /// (D13 LED on PB5).
 pub struct Board<W> {
     wiring: std::marker::PhantomData<W>,
+    config: Option<std::sync::Arc<mimop::definition::Runtime>>,
     system: Atmega328pSystem,
     host_drive: mimop::board_io::GpioDrive,
     host_adc: [Option<u32>; 6],
@@ -54,6 +55,11 @@ pub struct Board<W> {
 }
 
 impl<W: Wiring> Board<W> {
+    pub fn configured(mut self, config: std::sync::Arc<mimop::definition::Runtime>) -> Self {
+        self.config = Some(config);
+        self
+    }
+
     /// SHA-256 of the exact firmware image bytes passed to the loader.
     pub fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
         self.firmware_fingerprint
@@ -77,6 +83,7 @@ impl<W: Wiring> Board<W> {
     ) -> Result<Self, mimop::errata::ErrataError> {
         let mut board = Self {
             wiring: std::marker::PhantomData,
+            config: None,
             system: Atmega328pSystem::with_resolved(resolved)?,
             host_drive: mimop::board_io::GpioDrive::default(),
             host_adc: [None; 6],
@@ -161,6 +168,18 @@ impl<W: Wiring> Board<W> {
     /// LED on D13 (PB5): true if output-enabled and high.
     pub fn led_on(&self) -> bool {
         let gpio = &self.system.gpio;
+        if let Some(c) = &self.config {
+            let Some((pin, low)) = c.led else {
+                return false;
+            };
+            let (port, bit) = match pin {
+                0..=7 => (&gpio.portb, pin),
+                8..=14 => (&gpio.portc, pin - 8),
+                15..=22 => (&gpio.portd, pin - 15),
+                _ => return false,
+            };
+            return port.ddr & (1 << bit) != 0 && (port.read_pin() & (1 << bit) != 0) != low;
+        }
         gpio.portb.ddr & (1 << W::LED_PIN) != 0 && gpio.portb.read_pin() & (1 << W::LED_PIN) != 0
     }
 
@@ -255,9 +274,12 @@ impl<W: Wiring> BoardTrait for Board<W> {
     fn firmware_fingerprint(&self) -> Option<[u8; 32]> {
         Self::firmware_fingerprint(self)
     }
+    fn state_id(&self) -> &'static str {
+        self.config.as_ref().map_or(W::ID, |c| c.state_id)
+    }
     fn board_name(&self) -> &'static str {
         // Must match the selector string in WebSystem::create.
-        W::ID
+        self.config.as_ref().map_or(W::ID, |c| c.id)
     }
 
     /// Arduino UNO firmware ships as Intel HEX at least as often as ELF
@@ -712,6 +734,9 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
         }
     }
     fn led_states(&self) -> LedStates {
+        if self.config.as_ref().is_some_and(|c| c.led.is_none()) {
+            return LedStates::None;
+        }
         LedStates::Single { on: self.led_on() }
     }
     fn pin_functions(&self, pin: u8) -> Vec<mimop::board_io::PinFunction> {
@@ -760,7 +785,15 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
                 line
             })
     }
+    fn signal_names(&self) -> &[(String, u8)] {
+        self.config.as_ref().map_or(&[], |c| c.names.as_slice())
+    }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
+        if let Some(c) = &self.config {
+            return c
+                .pin(name)
+                .or_else(|| mimop::board_io::default_pin_by_name(name).filter(|p| *p < 23));
+        }
         if let Some(pin) = mimop::board_io::default_pin_by_name(name) {
             return (pin < 23).then_some(pin);
         }
@@ -793,6 +826,9 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
         (bit < if base == 8 { 7 } else { 8 }).then_some(base + bit)
     }
     fn pin_label(&self, pin: u8) -> String {
+        if let Some(c) = &self.config {
+            return c.label(pin);
+        }
         if let Some((label, _)) = W::SIGNALS.iter().find(|(_, p)| *p == pin) {
             return label.to_string();
         }

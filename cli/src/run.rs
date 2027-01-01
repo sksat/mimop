@@ -71,6 +71,9 @@ pub use crate::boards::Board;
 pub(crate) use crate::boards::board_id;
 
 pub(crate) fn parse_board(name: &str) -> Result<Board, String> {
+    if name.ends_with(".toml") {
+        return crate::cli::definition::install(name.as_ref()).map(Board::Custom);
+    }
     crate::cli::registered(name)
         .map(Board::Custom)
         .map_or_else(|| Board::from_str(name, false), Ok)
@@ -1606,7 +1609,7 @@ fn execute_inner(
             .iter()
             .copied()
             .find(|board| board_id(*board) == header.id)
-            .or_else(|| crate::cli::registered(&header.id).map(Board::Custom))
+            .or_else(|| crate::cli::state_board(&header.id).map(Board::Custom))
             .ok_or_else(|| format!("state file has unknown board '{}'", header.id))?;
         if let Some(explicit) = args.board
             && explicit != from_file

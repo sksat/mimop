@@ -1,0 +1,298 @@
+use super::{Arc, Factory, OnceLock};
+use mimop::definition::{BoardConfig, Runtime};
+use std::path::Path;
+
+static FILE: OnceLock<(Arc<Runtime>, Factory)> = OnceLock::new();
+
+pub(super) fn installed() -> Option<(&'static Runtime, &'static Factory)> {
+    FILE.get()
+        .map(|(config, factory)| (config.as_ref(), factory))
+}
+
+pub(crate) fn install(path: &Path) -> Result<&'static str, String> {
+    let (config, factory) = read(path)?;
+    if super::RUNNER
+        .get()
+        .is_some_and(|c| c.boards.contains_key(config.id))
+    {
+        return Err(format!("{}: board name already registered", config.id));
+    }
+    let id = config.id;
+    if let Err((other, _)) = FILE.set((config, factory))
+        && FILE.get().unwrap().0.state_id != other.state_id
+    {
+        return Err("conflicting board definitions".into());
+    }
+    Ok(id)
+}
+
+pub(super) fn read(path: &Path) -> Result<(Arc<Runtime>, Factory), String> {
+    use std::io::Read;
+    let file = path.display().to_string();
+    let mut source = String::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(512 * 1024 + 1).read_to_string(&mut source))
+        .map_err(|e| format!("{file}: {e}"))?;
+    load(&file, &source)
+}
+
+fn load(file: &str, source: &str) -> Result<(Arc<Runtime>, Factory), String> {
+    let b = BoardConfig::parse(file, source)?;
+    let config = Arc::new(resolve(&b, source).map_err(|e| format!("{file}: {e}"))?);
+    macro_rules! factory {
+        ($board:ty) => {{
+            let cli = config.clone();
+            let web = config.clone();
+            Factory {
+                cli: Box::new(move || Box::new(<$board>::new().configured(cli.clone()))),
+                web: Box::new(move || Box::new(<$board>::new().configured(web.clone()))),
+                view: None,
+                variants: None,
+            }
+        }};
+    }
+    let mut factory = match config.mcu.as_str() {
+        "rp2040" => factory!(mimop_pico::Pico),
+        "rp2350" => factory!(mimop_pico2::Pico2),
+        "atmega328p" => factory!(mimop_arduino_uno::ArduinoUno),
+        _ => unreachable!(),
+    };
+    if b.look.is_some() {
+        let view = b
+            .into_view()
+            .and_then(|v| super::view::validate(v, (factory.web)().as_ref()))
+            .map_err(|e| format!("{file}: {e}"))?;
+        factory.view = Some(view);
+    }
+    Ok((config, factory))
+}
+
+// Board and state IDs are static in the host API. Intern only the two short strings.
+fn intern(value: String) -> &'static str {
+    use std::{collections::HashSet, sync::Mutex};
+    static IDS: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let mut ids = IDS.get_or_init(Default::default).lock().unwrap();
+    if let Some(id) = ids.get(value.as_str()) {
+        return id;
+    }
+    let id: &'static str = value.leak();
+    ids.insert(id);
+    id
+}
+
+fn resolve(b: &BoardConfig, source: &str) -> Result<Runtime, String> {
+    let e = b.electrical.as_ref().ok_or("missing electrical")?;
+    let id = b.identity.id.as_deref().unwrap();
+    if !id
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        || crate::boards::BUILTINS.contains(&id)
+        || id == "bluepill"
+    {
+        return Err("identity.id: choose a unique board name".into());
+    }
+    if b.identity.state_id.is_some() {
+        return Err("identity.state_id is reserved for built-in boards".into());
+    }
+    let mcu = b.identity.mcu.as_deref().unwrap();
+    let (count, hz, bytes, package) = match mcu {
+        "rp2040" => (30, 12_000_000, 2097152, "QFN56"),
+        "rp2350" => (30, 12_000_000, 4194304, "QFN60"),
+        "atmega328p" => (23, 16_000_000, 32768, "DIP28"),
+        _ => return Err(format!("identity.mcu: unsupported {mcu}")),
+    };
+    if b.identity
+        .package
+        .as_deref()
+        .is_some_and(|p| !p.eq_ignore_ascii_case(package))
+    {
+        return Err(format!("identity.package: expected {package}"));
+    }
+    if e.clocks.as_ref().is_some_and(|c| c.external_hz != hz) {
+        return Err(format!("clocks.external_hz: expected {hz}"));
+    }
+    if e.flash
+        .as_ref()
+        .is_some_and(|f| f.bytes != bytes || f.jedec.is_some())
+    {
+        return Err(format!(
+            "flash: expected {bytes} bytes and no JEDEC override"
+        ));
+    }
+    if !e.buttons.is_empty() {
+        return Err("buttons: custom switches need Rust wiring".into());
+    }
+    if e.usb.is_some() && mcu == "atmega328p" {
+        return Err("usb: ATmega328P has no USB controller".into());
+    }
+    let vbus = e
+        .usb
+        .as_ref()
+        .and_then(|u| u.vbus.as_ref())
+        .and_then(|v| b.pin(v));
+    if vbus.is_some() && mcu != "rp2040" {
+        return Err("usb.vbus requires RP2040".into());
+    }
+    if let Some(s) = &e.serial_bridge
+        && (mcu != "atmega328p"
+            || s.peripheral != "USART0"
+            || b.pin(&s.tx) != Some(16)
+            || b.pin(&s.rx) != Some(15))
+    {
+        return Err("serial_bridge: only USART0 on PD1/PD0 is supported".into());
+    }
+    let mut names = vec![];
+    for s in &e.signals {
+        if s.gpio >= count {
+            return Err(format!(
+                "signals.{}: GPIO {} is unavailable",
+                s.label, s.gpio
+            ));
+        }
+        for n in std::iter::once(&s.label).chain(&s.aliases) {
+            if mimop::board_io::default_pin_by_name(n).is_some_and(|p| p != s.gpio) {
+                return Err(format!("signals.{n}: conflicting GPIO"));
+            }
+            names.push((n.clone(), s.gpio));
+        }
+    }
+    let leds: Vec<_> = e
+        .leds
+        .iter()
+        .map(|l| (b.pin(&l.signal).unwrap(), l.active_low))
+        .collect();
+    let rgb = match leds.as_slice() {
+        [] | [_] => None,
+        [(r, true), (g, true), (b, true)] if mcu == "rp2040" => Some([*r, *g, *b]),
+        _ => return Err("leds: use one LED or three active-low RP2040 channels".into()),
+    };
+    let pixel = e
+        .pixel
+        .as_ref()
+        .map(|p| (b.pin(&p.power).unwrap(), b.pin(&p.data).unwrap()));
+    if pixel.is_some() && mcu == "atmega328p" {
+        return Err("pixel requires an RP board".into());
+    }
+    if b.look
+        .as_ref()
+        .is_some_and(|l| l.art.is_some() || l.first.is_some() || l.pitch.is_some())
+    {
+        return Err("look: use an outline or an embedded image".into());
+    }
+    if b.connectors
+        .iter()
+        .flat_map(|h| &h.pads)
+        .any(|p| p.sense.is_some())
+    {
+        return Err("pads.sense: external dividers need Rust wiring".into());
+    }
+    let hash = mimop::state::firmware_fingerprint(source.as_bytes());
+    use std::fmt::Write;
+    let mut digest = String::with_capacity(64);
+    for v in hash {
+        write!(digest, "{v:02x}").unwrap();
+    }
+    Ok(Runtime {
+        id: intern(id.into()),
+        state_id: intern(format!("{id}-{digest}")),
+        mcu: mcu.into(),
+        names,
+        led: leds.last().copied(),
+        vbus,
+        pixel,
+        rgb,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mimop::{
+        board::Board,
+        board_io::{BoardInput, BoardSignals},
+        state::SaveState,
+    };
+
+    #[test]
+    fn boards_reject_unmodelled_wiring() {
+        let src = include_str!("../../../examples/custom-board/board.toml");
+        for (bad, key) in [
+            (src.replace("32768", "65536"), "flash"),
+            (src.replace("16000000", "8000000"), "clocks"),
+            (src.replace("gpio = 3,", "gpio = 99,"), "signals.Status"),
+            (src.replace("PD1", "gpio7"), "conflicting"),
+            (src.replace("USART0", "USART1"), "serial_bridge"),
+        ] {
+            let err = load("test.toml", &bad).err().unwrap();
+            assert!(err.contains("test.toml") && err.contains(key), "{err}");
+        }
+    }
+
+    #[test]
+    fn rp_wiring_survives_reset_and_restore() {
+        // Pico datasheet §3.1, USB VBUS sense through a divider.
+        let src = r#"version = 1
+[identity]
+id="test-rp"
+name="Test"
+mcu="rp2040"
+[electrical]
+signals=[{label="Cable",gpio=20}]
+usb={vbus="Cable"}
+"#;
+        let (config, factory) = load("rp.toml", src).unwrap();
+        let mut b = (factory.web)();
+        assert_eq!(b.pin_by_name("Cable"), Some(20));
+        assert_eq!(b.state_id(), config.state_id);
+        b.reset().unwrap();
+        let bytes = b.save_state().unwrap();
+        let mut other = (factory.web)();
+        other.restore_state(&bytes).unwrap();
+        assert_eq!(other.state_id(), config.state_id);
+    }
+
+    // ATmega328P §14.2.1 DDRx/PORTx and §20.6.2 asynchronous reception.
+    #[test]
+    fn definition_survives_uart_and_random_run_boundaries() {
+        let src = include_str!("../../../examples/custom-board/board.toml");
+        let def = load("test.toml", src).unwrap().0;
+        let make = || mimop_arduino_uno::ArduinoUno::new().configured(def.clone());
+        let mut step = make();
+        let mut batch = make();
+        assert_eq!(step.pin_by_name("lamp"), Some(3));
+        assert_eq!(step.pin_label(3), "Status");
+        for b in [&mut step, &mut batch] {
+            b.soc_mut().load_flash(0, &0xcfffu16.to_le_bytes());
+            b.soc_mut().gpio.portb.ddr = 8;
+            b.soc_mut().gpio.portb.set_port(8);
+            assert!(b.led_on());
+            b.soc_mut().usart0.io_write(0xc4, 7);
+            b.soc_mut().usart0.io_write(0xc1, 0x10);
+            assert!(matches!(
+                b.push_uart_rx_paced(0, b'Z'),
+                mimop::board::UartRxAccept::Accepted { .. }
+            ));
+        }
+        let mut seed = 12345u32;
+        for i in 0..32 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            for _ in 0..1 + seed % 67 {
+                step.step_one();
+            }
+            batch.run_until(step.current_tick());
+            if i == 0 {
+                let bytes = batch.save_state().unwrap();
+                batch = make();
+                batch.restore_state(&bytes).unwrap();
+                let other = load("test.toml", &src.replace("lamp", "light")).unwrap().0;
+                assert!(
+                    mimop_arduino_uno::ArduinoUno::new()
+                        .configured(other)
+                        .restore_state(&bytes)
+                        .is_err()
+                );
+            }
+            assert_eq!(step.save_state().unwrap(), batch.save_state().unwrap());
+        }
+    }
+}

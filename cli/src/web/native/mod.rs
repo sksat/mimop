@@ -526,6 +526,12 @@ fn decode(s: &str) -> Value {
 }
 
 fn startup(input: Option<&Path>, board: Option<&str>) -> Result<Native, String> {
+    let board = match board {
+        Some(file) if file.ends_with(".toml") => {
+            Some(crate::cli::definition::install(file.as_ref())?)
+        }
+        other => other,
+    };
     let Some(mut path) = input else {
         return Native::new(board.unwrap_or("pico"));
     };
@@ -542,6 +548,9 @@ fn startup(input: Option<&Path>, board: Option<&str>) -> Result<Native, String> 
         let text = std::fs::read_to_string(inside("mimop.toml")?).map_err(|e| e.to_string())?;
         let mut p =
             mimop::project::parse(&text, |_, name| inside(name)).map_err(|e| e.to_string())?;
+        if p.board.kind.ends_with(".toml") {
+            p.board.kind = crate::cli::definition::install(&inside(&p.board.kind)?)?.into();
+        }
         if let Some(spec) = &p.board.usb_peer {
             p.board.usb_peer = Some(crate::resolve_project::project_peer(&root, spec)?)
         }

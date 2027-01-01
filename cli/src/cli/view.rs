@@ -2,14 +2,22 @@ use crate::web_json::WebBoard;
 use mimop::board_view::BoardView;
 
 pub(super) fn parse_view(source: &str, board: &dyn WebBoard) -> Result<BoardView, String> {
-    use mimop::{board::LedStates, board_view::*};
     let v = mimop::definition::BoardConfig::parse("board.toml", source)?.into_view()?;
+    validate(v, board)
+}
+
+pub(super) fn validate(v: BoardView, board: &dyn WebBoard) -> Result<BoardView, String> {
+    use mimop::{board::LedStates, board_view::*};
     let caps = board.input_capabilities();
     let check = |ok: bool, section: &str, index: usize, field: &str| {
         if ok {
             return Ok(());
         }
-        let path = format!("{section}[{index}].{field}");
+        let path = if section.is_empty() {
+            format!("look.{field}")
+        } else {
+            format!("{section}[{index}].{field}")
+        };
         Err(format!("board.toml: invalid {path}"))
     };
     let label = |s: &str| !s.trim().is_empty() && s.len() <= 64 && !s.chars().any(char::is_control);
@@ -51,16 +59,28 @@ pub(super) fn parse_view(source: &str, board: &dyn WebBoard) -> Result<BoardView
         0,
         "background",
     )?;
-    let mut names = std::collections::HashSet::new();
+    let mut names = std::collections::HashMap::new();
     for (i, p) in v.pins.iter().enumerate() {
         check(
-            i < 256 && label(&p.name) && names.insert(&p.name),
+            i < 256
+                && label(&p.name)
+                && names
+                    .insert(&p.name, p.gpio)
+                    .is_none_or(|prev| prev == p.gpio),
             "pins",
             i,
             "name",
         )?;
         check(label(&p.number), "pins", i, "number")?;
-        check(point(&p.at), "pins", i, "at")?;
+        check(
+            point(&p.at)
+                && !v.pins[..i]
+                    .iter()
+                    .any(|other| other.at.x == p.at.x && other.at.y == p.at.y),
+            "pins",
+            i,
+            "at",
+        )?;
         check(
             matches!(p.side.as_str(), "left" | "right"),
             "pins",
@@ -71,7 +91,9 @@ pub(super) fn parse_view(source: &str, board: &dyn WebBoard) -> Result<BoardView
             "gpio" => {
                 check(p.gpio.is_some_and(|g| caps.can_drive(g)), "pins", i, "gpio")?;
                 check(
-                    p.gpio.is_some_and(|g| board.pin_label(g) == p.name),
+                    p.gpio.is_some_and(|g| {
+                        board.pin_label(g) == p.name || board.pin_by_name(&p.name) == Some(g)
+                    }),
                     "pins",
                     i,
                     "name",
@@ -158,7 +180,7 @@ mod tests {
             .unwrap()
         );
         let bad = source
-            .replace("[[pins]]", "[[pins]] # header")
+            .replace("[[connectors.pads]]", "[[connectors.pads]] # header")
             .replace("gpio = 1\n", "gpio = 88\n");
         assert_eq!(parse(&bad).unwrap_err(), "board.toml: invalid pins[1].gpio");
         let bad = source.replace(
@@ -167,7 +189,7 @@ mod tests {
         );
         assert_eq!(
             parse(&bad).unwrap_err(),
-            "board.toml: invalid [0].background"
+            "board.toml: invalid look.background"
         );
         let bad = source.replace("version = 1", "version = 2");
         assert_eq!(

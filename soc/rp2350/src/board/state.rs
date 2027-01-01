@@ -27,6 +27,7 @@ impl<W: Wiring> SaveState for Board<W> {
         let Self {
             companion,
             wiring: _,
+            config: _,
             firmware_fingerprint,
             system,
             host_drive,
@@ -34,7 +35,7 @@ impl<W: Wiring> SaveState for Board<W> {
         } = self;
         encode_state_with(
             mimop::state::StateMeta {
-                id: W::STATE_ID,
+                id: mimop::board::Board::state_id(self),
                 variant: &mimop::state::variant_bytes(&(system.variant(), system.errata()))?,
                 schema_version: W::SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
@@ -54,8 +55,11 @@ impl<W: Wiring> SaveState for Board<W> {
     }
 
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
-        let (header, state): (_, BoardState<W::Adc>) =
-            decode_state(bytes, W::STATE_ID, W::SCHEMA_VERSION)?;
+        let (header, state): (_, BoardState<W::Adc>) = decode_state(
+            bytes,
+            mimop::board::Board::state_id(self),
+            W::SCHEMA_VERSION,
+        )?;
         let BoardState {
             companion,
             soc,
@@ -87,6 +91,7 @@ impl<W: Wiring> SaveState for Board<W> {
         *self = Self {
             companion,
             wiring: std::marker::PhantomData,
+            config: self.config.clone(),
             firmware_fingerprint: header.firmware_fingerprint,
             system,
             host_drive: GpioDrive {
@@ -109,6 +114,7 @@ impl<W: Wiring> Board<W> {
                 .set_boot_mode(crate::bootrom::BootMode::RomFlash(rom.clone()))
                 .map_err(StateError::InvalidState)?;
         }
+        fork.config = self.config.clone();
         fork.restore_state(&bytes)?;
         Ok(fork)
     }

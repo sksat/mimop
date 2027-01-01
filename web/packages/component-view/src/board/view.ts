@@ -73,19 +73,19 @@ export function parseBoardView(value: unknown): BoardView {
     size(p.size) &&
     p.at.x + p.size.width <= v.size.width &&
     p.at.y + p.size.height <= v.size.height;
-  function list<T>(items: T[], max: number, key: keyof T, valid: (item: T) => boolean) {
+  function list<T>(items: T[], max: number, key: keyof T | ((item: T) => string), valid: (item: T) => boolean) {
     if (
       !Array.isArray(items) ||
       items.length > max ||
       !items.every(valid) ||
-      new Set(items.map((i) => i[key])).size !== items.length
+      new Set(items.map((i) => typeof key === "function" ? key(i) : i[key])).size !== items.length
     )
       throw Error("Invalid board item: " + String(key));
   }
   list(
     v.pins,
     256,
-    "name",
+    (p) => `${p.at.x},${p.at.y}`,
     (p) =>
       fields(p, ["name", "number", "at", "kind", "side", "gpio"]) &&
       label(p.name) &&

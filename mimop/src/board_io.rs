@@ -300,6 +300,10 @@ impl PinFunction {
 
 /// Observable board signals, including the host drive applied to GPIO pins.
 pub trait BoardSignals {
+    fn signal_names(&self) -> &[(String, u8)] {
+        &[]
+    }
+
     /// Drain UART TX buffer. `index` selects the port.
     /// RP2040: 0=UART0, 1=UART1. ATmega328P: 0=USART0.
     /// Out-of-range index returns an empty Vec.

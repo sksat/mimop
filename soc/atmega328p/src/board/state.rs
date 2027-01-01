@@ -23,6 +23,7 @@ impl<W: Wiring> SaveState for Board<W> {
     fn save_state_with(&self, codec: StateCodec) -> Result<Vec<u8>, StateError> {
         let Self {
             wiring: _,
+            config: _,
             firmware_fingerprint,
             mmio_policy: _,
             system,
@@ -31,7 +32,7 @@ impl<W: Wiring> SaveState for Board<W> {
         } = self;
         encode_state_with(
             mimop::state::StateMeta {
-                id: W::ID,
+                id: mimop::board::Board::state_id(self),
                 variant: &system.silicon.header()?,
                 schema_version: W::SCHEMA_VERSION,
                 firmware_fingerprint: *firmware_fingerprint,
@@ -47,13 +48,18 @@ impl<W: Wiring> SaveState for Board<W> {
     }
 
     fn restore_state(&mut self, bytes: &[u8]) -> Result<(), StateError> {
-        let (header, state): (_, ArduinoUnoState) = decode_state(bytes, W::ID, W::SCHEMA_VERSION)?;
+        let (header, state): (_, ArduinoUnoState) = decode_state(
+            bytes,
+            mimop::board::Board::state_id(self),
+            W::SCHEMA_VERSION,
+        )?;
         let system = Atmega328pSystem::from_state(state.soc)?;
         if header.variant != system.silicon.header()? {
             return Err(StateError::InvalidState("variant header mismatch".into()));
         }
         *self = Self {
             wiring: std::marker::PhantomData,
+            config: self.config.clone(),
             firmware_fingerprint: header.firmware_fingerprint,
             mmio_policy: self.mmio_policy,
             system,
@@ -71,6 +77,7 @@ impl<W: Wiring> Board<W> {
     pub fn fork(&self) -> Result<Self, StateError> {
         let mut fork = Self::new();
         fork.mmio_policy = self.mmio_policy;
+        fork.config = self.config.clone();
         fork.restore_state(&self.save_state()?)?;
         Ok(fork)
     }

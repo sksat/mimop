@@ -101,6 +101,11 @@ pub fn pin_aliases<B: Board + BoardInput + ?Sized>(name: &str, board: &B) -> Vec
             }
         }
     }
+    for (label, pin) in board.signal_names() {
+        if !pins.iter().any(|(alias, _)| alias == label) {
+            pins.push((label.clone(), *pin));
+        }
+    }
     for pin in 0..gpio_count {
         let label = board.pin_label(pin);
         if board.pin_by_name(&label) == Some(pin)

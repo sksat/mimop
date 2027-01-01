@@ -20,11 +20,22 @@ pub trait Wiring: Sized {
         + serde::de::DeserializeOwned;
 }
 impl<W: Wiring> Board<W> {
+    pub fn configured(mut self, config: std::sync::Arc<mimop::definition::Runtime>) -> Self {
+        self.config = Some(config);
+        self
+    }
+
     pub fn neopixel_power_on(&self) -> bool {
-        W::PIXEL.is_some_and(|(pin, _)| self.system.resolved_gpio.is_output_high(pin))
+        self.config
+            .as_ref()
+            .map_or(W::PIXEL, |c| c.pixel)
+            .is_some_and(|(pin, _)| self.system.resolved_gpio.is_output_high(pin))
     }
     pub fn neopixel_data_high(&self) -> bool {
-        W::PIXEL.is_some_and(|(_, pin)| self.system.resolved_gpio.is_output_high(pin))
+        self.config
+            .as_ref()
+            .map_or(W::PIXEL, |c| c.pixel)
+            .is_some_and(|(_, pin)| self.system.resolved_gpio.is_output_high(pin))
     }
     pub fn led_user_on(&self) -> bool {
         self.led_on()
@@ -40,6 +51,7 @@ const HOST_DRIVE_MASK: u64 = (1u64 << 30) - 1;
 pub struct Board<W: Wiring> {
     companion: Option<Box<mimop_rp_common::usb::Companion<150, Rp2350System>>>,
     wiring: std::marker::PhantomData<W>,
+    config: Option<std::sync::Arc<mimop::definition::Runtime>>,
     pub system: Rp2350System,
     host_drive: mimop::board_io::GpioDrive,
     host_adc: W::Adc,
@@ -87,6 +99,7 @@ impl<W: Wiring> Board<W> {
         let mut board = Self {
             companion: None,
             wiring: std::marker::PhantomData,
+            config: None,
             system,
             host_drive: Default::default(),
             host_adc: Default::default(),
@@ -105,6 +118,7 @@ impl<W: Wiring> Board<W> {
         let mut board = Self {
             companion: None,
             wiring: std::marker::PhantomData,
+            config: None,
             system: Rp2350System::with_errata(mimop_rp_common::errata::ErrataConfig::new(
                 DEFAULT_VARIANT,
             ))
@@ -119,6 +133,12 @@ impl<W: Wiring> Board<W> {
 
     /// LED on GPIO25: true if output-enabled and driven high.
     pub fn led_on(&self) -> bool {
+        if let Some(c) = &self.config {
+            let gpio = &self.system.resolved_gpio;
+            return c
+                .led
+                .is_some_and(|(pin, low)| gpio.pin_oe(pin) && gpio.pin_out(pin) != low);
+        }
         let gpio = &self.system.resolved_gpio;
         gpio.pin_oe(W::LED) && gpio.pin_out(W::LED) != W::ACTIVE_LOW
     }
@@ -127,6 +147,7 @@ impl<W: Wiring> Board<W> {
         let mut board = Self {
             companion: None,
             wiring: std::marker::PhantomData,
+            config: None,
             firmware_fingerprint: None,
             system: Rp2350System::with_arch_and_errata(
                 arch,
@@ -267,11 +288,11 @@ impl<W: Wiring> BoardTrait for Board<W> {
         Self::firmware_fingerprint(self)
     }
     fn state_id(&self) -> &'static str {
-        W::STATE_ID
+        self.config.as_ref().map_or(W::STATE_ID, |c| c.state_id)
     }
     fn board_name(&self) -> &'static str {
         // Must match the selector string in WebSystem::create.
-        W::ID
+        self.config.as_ref().map_or(W::ID, |c| c.id)
     }
 
     fn rtt_capability(&mut self) -> Option<mimop::rtt_poller::RttCapability<'_>> {
@@ -517,6 +538,9 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
         }
     }
     fn led_states(&self) -> LedStates {
+        if self.config.as_ref().is_some_and(|c| c.led.is_none()) {
+            return LedStates::None;
+        }
         LedStates::Single { on: self.led_on() }
     }
     fn gpio_output_state(&self) -> GpioSnapshot {
@@ -591,7 +615,20 @@ impl<W: Wiring> mimop::board_io::BoardSignals for Board<W> {
             _ => None,
         }
     }
+    fn pin_label(&self, pin: u8) -> String {
+        self.config
+            .as_ref()
+            .map_or_else(|| format!("gpio{pin}"), |c| c.label(pin))
+    }
+    fn signal_names(&self) -> &[(String, u8)] {
+        self.config.as_ref().map_or(&[], |c| c.names.as_slice())
+    }
     fn pin_by_name(&self, name: &str) -> Option<u8> {
+        if let Some(c) = &self.config {
+            return c
+                .pin(name)
+                .or_else(|| mimop::board_io::default_pin_by_name(name).filter(|p| *p < 30));
+        }
         W::pin_by_name(name)
     }
 }
