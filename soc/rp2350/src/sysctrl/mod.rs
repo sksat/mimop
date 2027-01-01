@@ -170,13 +170,25 @@ impl mimop::state::RestoreState for SysCtrl {
 impl SysCtrl {
     // Keep ordinary transfers independent of dormant bus monitors and power controls.
     pub(crate) fn refresh_bus(&mut self) {
-        self.clocks.bus_until =
-            if self.busctrl.active() || self.clocks.off & crate::system::gate::INFRA != 0 {
-                u64::MAX
-            } else {
-                self.syscfg.memory.until
-            };
+        self.clocks.infra_off =
+            crate::system::gate::INFRA & (self.clocks.off | self.psm.held_gates());
+        self.clocks.bus_until = if self.busctrl.active() || self.clocks.infra_off != 0 {
+            u64::MAX
+        } else {
+            self.syscfg.memory.until.max(self.clocks.apb.busy)
+        };
         self.clocks.refresh_cpu();
+    }
+
+    pub(crate) fn restore_apb(&mut self, apb: clocks::Apb) {
+        self.clocks.apb = apb;
+        self.refresh_bus();
+    }
+
+    /// An access reaches an APB slave whose own clock is stopped.
+    pub(crate) fn crossing_stopped(&self, address: u32, now: u64) -> bool {
+        self.clocks
+            .crossing_stopped(address, &self.pll_sys, &self.pll_usb, &self.xosc, now)
     }
 
     pub fn clk_peri_hz(&self, now: u64) -> Option<u64> {
@@ -411,7 +423,7 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
                 let s = &mut periph.sysctrl;
                 let pulse = kind.apply(0, value);
                 if value >> 16 == 0x5afe && matches!(addr & 0xfff, 4..=0x28 | 0x34..=0x40) {
-                    s.leniency.record(Leniency::PsmNotModelled);
+                    s.leniency.record(Leniency::PowmanTiming);
                 }
                 if value >> 16 == 0x5afe && addr == 0x40100088 && (pulse & 0x700).count_ones() > 1 {
                     s.rom
@@ -521,10 +533,14 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             psm::BASE => {
                 let before = s.psm.held();
                 s.psm.write(off, value, kind);
-                let released = before & !s.psm.held();
-                if released & 0xffffff != 0 {
-                    s.rom.schedule_psm_reset(released);
+                let held = s.psm.held();
+                // A stage loses its state on entry. A processor boots when it leaves reset.
+                let entered = held & !before & !psm::PSM_PROCESSORS;
+                let released = before & !held & psm::PSM_PROCESSORS & !(1 << 24);
+                if entered | released != 0 {
+                    s.rom.schedule_psm_reset(entered | released);
                 }
+                s.refresh_bus();
             }
             USB_REGS => {
                 if s.resets.reset & RESET_USBCTRL == 0 && s.usb.write(addr, value, kind).is_err() {
@@ -550,9 +566,6 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             }
             _ => unreachable!(),
         }
-        if s.psm.forced_off {
-            s.leniency.record(Leniency::PsmNotModelled);
-        }
         return true;
     }
     let s = &mut periph.sysctrl;
@@ -570,21 +583,6 @@ pub fn write(periph: &mut Peripherals, addr: u32, value: u32, kind: WriteKind, n
             }
             s.clocks.write(off, value, kind, now);
             s.refresh_bus();
-            if (0xac..=0xb8).contains(&off) {
-                let shift = if matches!(off, 0xac | 0xb4) { 0 } else { 32 };
-                let mask = match off {
-                    0xac => !0x41,
-                    0xb4 => u32::MAX,
-                    _ => 0x7fff_ffff,
-                };
-                if !s.clocks.read(off, now)
-                    & mask
-                    & !((crate::system::gate::MODELLED >> shift) as u32)
-                    != 0
-                {
-                    s.leniency.record(crate::leniency::Leniency::ClockGate);
-                }
-            }
             if let Some(hz) = fc0_hz {
                 s.clocks.start_fc0(hz, now);
             }
@@ -959,19 +957,17 @@ mod tests {
             WriteKind::Normal,
             0,
         );
-        assert!(sys.leniencies().contains(&Leniency::PsmNotModelled));
+        assert!(sys.leniencies().contains(&Leniency::PowmanTiming));
     }
 
     #[test]
-    fn usb_psm_leniencies_follow_enable_writes() {
+    fn usb_phy_writes_are_not_reported_as_approximate() {
         let mut sys = Rp2350System::new();
-        assert!(!sys.leniencies().contains(&Leniency::PsmNotModelled));
+        assert!(!sys.leniencies().contains(&Leniency::PowmanTiming));
         write(&mut sys.periph, 0x5011_0040, 1, WriteKind::Set, 0);
         write(&mut sys.periph, 0x5011_0090, 0x20, WriteKind::Set, 0);
         write(&mut sys.periph, 0x5011_0094, 0x20, WriteKind::Set, 0);
         assert_eq!(read(&sys.periph, 0x5011_0098, 0), Some(0x20));
-        write(&mut sys.periph, 0x4001_8004, 1 << 20, WriteKind::Set, 0);
-        assert!(sys.leniencies().contains(&Leniency::PsmNotModelled));
     }
 
     fn stock_setup(p: &mut crate::system::Peripherals, now: u64) {

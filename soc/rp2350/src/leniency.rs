@@ -11,7 +11,7 @@ pub enum Leniency {
     TimerWithoutTick,
     FixedSysClock,
     TickRateFixed,
-    PsmNotModelled,
+    PowmanTiming,
     AdcFixedClock,
     CoreSightDreq,
     AccessctrlEnforcement,
@@ -21,7 +21,6 @@ pub enum Leniency {
     DeepSleepAsSleep,
     DebugPins,
     BusTiming,
-    ClockGate,
     UsbPhy,
     FirmwareTrace,
     AuxCtrl,
@@ -46,8 +45,8 @@ impl Leniency {
             Self::TickRateFixed => {
                 "TIMER0/1, SysTick and WATCHDOG ticks assume 1 µs where clk_ref or TICKS CYCLES give another rate"
             }
-            Self::PsmNotModelled => {
-                "Power sequencing is instantaneous. Rail voltages, thresholds and oscillator trim are unmodelled"
+            Self::PowmanTiming => {
+                "POWMAN power sequencing is instantaneous. Rail voltages, thresholds and oscillator trim are unmodelled"
             }
             Self::AdcFixedClock => {
                 "ADC converts at 48 MHz clk_adc timing regardless of CLOCKS configuration"
@@ -74,7 +73,6 @@ impl Leniency {
             Self::BusTiming => {
                 "BUSCTRL samples bus transactions. Fetch width, non-QMI waits and grant timing are approximate"
             }
-            Self::ClockGate => "This clock gate has no timing model",
             Self::DeepSleepAsSleep => {
                 "SLEEPDEEP keeps SysTick running and SEVONPEND can still wake WFE"
             }
@@ -102,7 +100,7 @@ impl LeniencyBits {
             Leniency::TimerWithoutTick,
             Leniency::FixedSysClock,
             Leniency::TickRateFixed,
-            Leniency::PsmNotModelled,
+            Leniency::PowmanTiming,
             Leniency::AdcFixedClock,
             Leniency::CoreSightDreq,
             Leniency::AccessctrlEnforcement,
@@ -112,7 +110,6 @@ impl LeniencyBits {
             Leniency::DeepSleepAsSleep,
             Leniency::DebugPins,
             Leniency::BusTiming,
-            Leniency::ClockGate,
             Leniency::UsbPhy,
             Leniency::FirmwareTrace,
             Leniency::AuxCtrl,

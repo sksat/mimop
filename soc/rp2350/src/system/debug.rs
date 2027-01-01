@@ -652,6 +652,7 @@ impl Rp2350System {
             (&mut self.nvic1, &mut self.scs1)
         };
         let mut effects = BusEffects::default();
+        let apb = self.periph.sysctrl.clocks.apb;
         let mut bus = SystemBus {
             bus: &mut self.bus,
             periph: &mut self.periph,
@@ -677,6 +678,8 @@ impl Rp2350System {
             }
             _ => return false,
         };
+        // Host transfers take no virtual time.
+        self.periph.sysctrl.restore_apb(apb);
         self.handle_deferred_side_effects(core.into(), effects.deferred, false);
         self.gpio_dirty |= effects.gpio_dirty;
         result.is_ok()
@@ -692,6 +695,7 @@ impl Rp2350System {
         if a < 0x40000000 {
             return self.read_memory(a, b);
         }
+        let apb = self.periph.sysctrl.clocks.apb;
         let mut effects = BusEffects::default();
         let (nvic, scs) = if core == 0 {
             (&mut self.nvic0, &mut self.scs0)
@@ -719,6 +723,7 @@ impl Rp2350System {
             4 => bus.read32(&(), a),
             _ => return 0,
         };
+        self.periph.sysctrl.restore_apb(apb);
         let Ok(v) = v else { return 0 };
         self.handle_deferred_side_effects(core.into(), effects.deferred, false);
         self.gpio_dirty |= effects.gpio_dirty;

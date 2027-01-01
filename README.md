@@ -120,7 +120,7 @@ You can [give a Rust board a TOML drawing](https://github.com/sksat/mimop/blob/m
 | Radio (BLE, BLE Coded, Nordic, IEEE 802.15.4) | · | · | · | · | · | · | · | · | · | [🟡][support-nrf52840] |
 | Flash controller | ✅ | ✅ | ✅ | [🟡][support-flash-on-the-stm32] | [🟡][support-flash-on-the-stm32] | [🟡][support-flash-on-the-stm32] | [🟡][support-flash-on-the-stm32] | [🟡][support-flash-on-the-stm32] | ✅ | ✅ |
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Deep sleep | ✅ | [🟡][support-deep-sleep-on-the-rp2040-and-rp2350] | [🟡][support-deep-sleep-on-the-rp2040-and-rp2350] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | ✅ | ✅ |
+| Deep sleep | ✅ | ✅ | [🟡][support-deep-sleep-on-the-rp2040-and-rp2350] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | [🟡][support-sleep-modes] | ✅ | ✅ |
 | USB device | · | [🟡][support-usb-device] | [🟡][support-usb-device] | · | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | [🟡][support-serial-interfaces] | ✅ | ✅ |
 | USB host | · | ✅ | ✅ | · | · | [❌][support-serial-interfaces] | [❌][support-serial-interfaces] | [❌][support-serial-interfaces] | ✅ | · |
 | USB PD | · | · | · | [❌][support-dma-memory-and-other-peripherals] | · | · | · | · | ✅ | · |

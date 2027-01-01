@@ -108,7 +108,7 @@ dma-seccfg = "full"
 sleep = "full"
 dormant = "full"
 timer-wake = "full"
-infrastructure-gates = "partial"
+infrastructure-gates = "full"
 powman = "partial"
 
 [rp-other]

@@ -46,8 +46,8 @@ sleep modes also stop clocks or power:
 | MCU | Modes | Wakes up from | Missing |
 |---|---|---|---|
 | ATmega328P | [Six modes](#avr-sleep) | see [AVR sleep](#avr-sleep) | · |
-| RP2040 | [SLEEP, DORMANT](#deep-sleep-on-the-rp2040-and-rp2350) | Timer, UART, pins, RTC | Infrastructure gates and ROSC startup timing |
-| RP2350 | [SLEEP, DORMANT, POWMAN P0 and P1](#deep-sleep-on-the-rp2040-and-rp2350) | Timer, UART, pins, AON timer | Power sequencing and infrastructure gates |
+| RP2040 | [SLEEP, DORMANT](#deep-sleep-on-the-rp2040-and-rp2350) | Timer, UART, pins, RTC | None |
+| RP2350 | [SLEEP, DORMANT, POWMAN P0 and P1](#deep-sleep-on-the-rp2040-and-rp2350) | Timer, UART, pins, AON timer | POWMAN rail voltages, thresholds and sequencing |
 | STM32 F103 | Stop, Standby | EXTI pins and RTC. Standby: PA0, RTC alarm | Stop during SPI, I2C or USB transfers |
 | STM32 F411 / F446 | Stop, Standby | EXTI pins and RTC. Standby: PA0 (also PC13 on the F446), RTC | Stop during SPI, I2C or USB transfers |
 | STM32 G071 | Stop 0 and 1, Standby, Shutdown | EXTI pins, RTC, UART, I2C1 address. Standby: PA0, PC13, PA2, PC5, PB5, RTC | Stop during SPI or I2C transfers, wake-up by UART address, `SLEEPONEXIT` |
@@ -564,7 +564,7 @@ Secure-only selection to the null function (0x1f).
 | SLEEP: `SLEEP_EN` stops peripheral clocks while both cores sleep | ✅ | ✅ |
 | DORMANT: the oscillator stops, a GPIO or QSPI pin wakes the chip | ✅ | ✅ |
 | Wake-up by the RTC (RP2040) or the AON timer (RP2350) | ✅ | ✅ |
-| Infrastructure gates, PSM and wake timing | 🟡 | 🟡 |
+| Infrastructure gates, PSM and wake timing | ✅ | ✅ |
 | POWMAN P0 and P1: cores and SRAM lose power | · | 🟡 |
 <!-- support:end -->
 
@@ -589,14 +589,19 @@ Secure-only selection to the null function (0x1f).
   missed while gated, including unpaced input. Gating USB looks like a disconnect
   to the host and restarts connection detection when the clock returns.
   PIO, PWM and ADC sample current input levels when they resume.
-- The emulator gates register access, ROM, XIP and individual SRAM banks.
-  It warns about unsupported gates, including JTAG and watchdog clock gating.
-  PSM holds processors until release. Power rail transitions and accelerator
-  startup times are missing. RP2350 Arm sleep adds five restart cycles unless
-  LIGHT_SLEEP keeps clocks requested. Hazard3 deep sleep adds one cycle.
-  WIC acknowledgement is immediate. Access to a stopped RP2350 peripheral faults immediately,
-  without waiting for the APB timeout. The RP2040 rejects stopped SPI, I2C and USB
-  accesses. The older RP2040 execution gates still allow register access.
+- **Clock gates**: every bit of `SLEEP_EN` and `WAKE_EN` takes effect, including those of the
+  bus fabric, ROM, XIP, each SRAM bank, SIO, TICKS and the watchdog. A wake-up restores the clocks
+  at once. RP2350 Arm sleep adds five restart cycles unless LIGHT_SLEEP keeps the clocks requested.
+  Hazard3 deep sleep adds one cycle.
+- **Access to a stopped block** is a bus error. On the RP2040 the bus fabric and CLOCKS keep their
+  clock while a core is awake. On the RP2350 an access to ADC, `HSTX_CTRL`, OTP or POWMAN also
+  crosses into the clock of that block. Without that clock the APB bridge gives up after 65,535
+  cycles, and every other APB access waits behind it. ADC and `HSTX_CTRL` therefore need `clk_adc`
+  and `clk_hstx`, which are off after reset.
+- **PSM**: a stage that `FRCE_OFF` holds in reset also resets every stage behind it, in the order of
+  the register bits. `FRCE_ON` keeps an RP2040 stage on and has no effect on production RP2350 parts.
+  Blocks in reset answer with a bus error, and the processors wait for the release. The datasheets
+  give no startup times, so a released stage is ready one tick later.
 - **DORMANT**: execution goes on after the oscillator has restarted. The watchdog stands
   still meanwhile, and a debugger cannot wake the chip. XOSC uses STARTUP.
   Neither datasheet gives a deterministic ROSC restart time for all operating

@@ -5,6 +5,7 @@ fn parked() -> Rp2350System {
     enable_pads(&mut sys, &[1, 25, 33]);
     // Tests in this module also mutate the public PWM/ADC models directly.
     sys.periph.mark_apb_active();
+    start_clk_adc(&mut sys);
     sys.bus
         .sram_mut()
         .load(0x2000_0000, &0xe7feu16.to_le_bytes());

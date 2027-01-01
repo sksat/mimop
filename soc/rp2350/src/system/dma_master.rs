@@ -29,6 +29,10 @@ impl Rp2350System {
         write: Option<u32>,
     ) -> Result<u32, Option<String>> {
         if self.periph.sysctrl.clocks.blocked(address)
+            || self
+                .periph
+                .sysctrl
+                .crossing_stopped(io_address(address), self.current_tick.0)
             || address >= 0xd000_0000
             || !self.dma.mpu_allows(ch, address)
         {
@@ -123,7 +127,7 @@ impl Rp2350System {
             }
             .map(|_| 0),
         };
-        if matches!(result, Err(BusError::AccessViolation { .. })) {
+        if matches!(result, Err(BusError::Refused { .. })) {
             return Err(None);
         }
         let result = result.ok();
@@ -152,9 +156,27 @@ impl Rp2350System {
             )
         })
     }
+    /// Both ends of a transfer retire together, after the bridge has released them.
+    fn waits_dma_apb(&mut self, ch: usize, read: u32, write: u32) -> bool {
+        let now = self.current_tick.0;
+        let s = &mut self.periph.sysctrl;
+        let ends = [read, write].map(io_address);
+        let stalled = ends.iter().any(|&a| s.crossing_stopped(a, now));
+        let timed_out = s.clocks.apb.timeout.take() == Some(ch as u8);
+        if stalled && !timed_out {
+            s.clocks.apb.timeout = Some(ch as u8);
+            s.clocks.stall_apb(now);
+        } else if stalled || s.clocks.apb.busy <= now || ends.iter().all(|a| a >> 28 != 4) {
+            return false;
+        }
+        s.clocks.wait_apb(2);
+        true
+    }
     pub(super) fn step_dma(&mut self) -> DmaStepOutcome {
         use mimop::fault::DmaBusErrorKind;
-        if self.periph.sysctrl.busctrl.stalled(2, self.current_tick.0) {
+        if self.periph.sysctrl.busctrl.stalled(2, self.current_tick.0)
+            || self.periph.sysctrl.clocks.waits_apb(2, self.current_tick.0)
+        {
             return Default::default();
         }
         if let Some(q) = &self.periph.qmi
@@ -188,6 +210,9 @@ impl Rp2350System {
             return Default::default();
         };
 
+        if self.waits_dma_apb(ch, t.read_addr, t.write_addr) {
+            return Default::default();
+        }
         let local = dma_transfer_stays_local(&self.bus, &self.periph, &self.dma, ch, &t);
         let result = self
             .dma_access(ch, t.read_addr, t.data_size, None)

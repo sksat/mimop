@@ -89,7 +89,7 @@ pio-sticky = "full"
 sleep = "full"
 dormant = "full"
 timer-wake = "full"
-infrastructure-gates = "partial"
+infrastructure-gates = "full"
 powman = "absent"
 
 [rp-other]

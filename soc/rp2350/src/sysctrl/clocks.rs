@@ -136,10 +136,25 @@ pub const FC0_FAIL: u32 = 1 << 16;
 pub const FC0_FAST: u32 = 1 << 24;
 pub const FC0_SLOW: u32 = 1 << 20;
 
+/// Transfers stalled in the APB bridge.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Apb {
+    /// End of the transfer that the bridge is going to abandon.
+    pub(crate) busy: u64,
+    /// When core 0, core 1 and DMA leave their transfers.
+    wait: [u64; 3],
+    /// The DMA channel whose transfer timed out and has yet to report it.
+    pub(crate) timeout: Option<u8>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
     pub(crate) resus: mimop_rp_common::clock_gates::Resus,
     pub(crate) off: u64,
+    /// INFRA blocks without a clock or held in reset by the PSM.
+    #[serde(skip)]
+    pub(crate) infra_off: u64,
+    pub(crate) apb: Apb,
     #[serde(skip)]
     pub(crate) bus_until: u64,
     #[serde(skip)]
@@ -182,6 +197,8 @@ impl Default for Clocks {
             regs: RESET,
             resus: Default::default(),
             off: 0,
+            infra_off: 0,
+            apb: Default::default(),
             bus_until: 0,
             cpu_until: 0,
             asleep: false,
@@ -198,10 +215,57 @@ impl Default for Clocks {
 impl Clocks {
     pub(crate) fn refresh_cpu(&mut self) {
         self.cpu_until = if self.restart == [0; 2] {
-            self.bus_until
+            self.bus_until.max(self.apb.wait[0]).max(self.apb.wait[1])
         } else {
             u64::MAX
         };
+    }
+
+    /// §2.1.4: the bridge abandons a transfer after 65,535 cycles.
+    pub(crate) fn stall_apb(&mut self, now: u64) {
+        self.apb.busy = self.apb.busy.max(now).saturating_add(65_535);
+        self.bus_until = self.bus_until.max(self.apb.busy);
+    }
+
+    pub(crate) fn wait_apb(&mut self, master: usize) {
+        self.apb.wait[master] = self.apb.busy;
+        self.refresh_cpu();
+    }
+
+    pub(crate) fn waits_apb(&self, master: usize, now: u64) -> bool {
+        self.apb.wait[master] > now
+    }
+
+    pub(crate) fn leave_apb(&mut self, master: usize) {
+        self.apb.wait[master] = 0;
+        self.refresh_cpu();
+    }
+
+    /// Whether the clock on the far side of an asynchronous bus crossing is stopped
+    /// (§2.1.4). clk_ref always has a source.
+    pub(crate) fn crossing_stopped(
+        &self,
+        address: u32,
+        sys: &Pll,
+        usb: &Pll,
+        xosc: &Xosc,
+        now: u64,
+    ) -> bool {
+        let stable = xosc.stable(now);
+        let generator = |offset: u32, sources: [bool; 4]| {
+            let ctrl = self.read(offset, now);
+            let source = (ctrl >> 5 & 7) as usize;
+            !clock_enabled(ctrl) || !sources.get(source).copied().unwrap_or(true)
+        };
+        let usb = usb.output_hz(stable).is_some();
+        let sys = sys.output_hz(stable).is_some();
+        match address & 0xffff_8000 {
+            0x400a_0000 => self.off & 1 << 2 != 0 || generator(0x6c, [usb, sys, true, stable]),
+            0x400c_0000 => self.off & 1 << 9 != 0 || generator(0x54, [true, sys, usb, true]),
+            0x4010_0000 => self.off & crate::system::gate::REF_POWMAN != 0,
+            0x4012_0000..=0x4013_8000 => self.off & 1 << 15 != 0,
+            _ => false,
+        }
     }
 
     pub(crate) fn restart(&self, id: usize) -> u8 {
@@ -227,6 +291,7 @@ impl Clocks {
             0x88 | 0xc4 => u32::from(self.resus.latched),
             0x44 => 1 << (self.regs[15] & 1),
             0x08 | 0x14 | 0x20 | 0x2c | 0x50 | 0x5c | 0x68 | 0x74 => 1,
+            // §8.1.3.5.1: the fabric and CLOCKS keep their clocks in wake mode.
             0xbc if !self.asleep => self.regs[43] | 0x41,
             0xbc | 0xc0 => self.regs[((offset - if self.asleep { 8 } else { 16 }) / 4) as usize],
             0xa4 => match self.fc0_started_at {
@@ -272,7 +337,7 @@ impl Clocks {
     }
     pub(crate) fn select(&mut self, asleep: bool) {
         self.asleep = asleep;
-        self.off = crate::system::gate::MODELLED
+        self.off = 0x7fff_ffff_ffff_ffff
             & !(u64::from(self.read(0xbc, 0)) | u64::from(self.read(0xc0, 0)) << 32);
     }
     fn fc0_src(&self) -> u8 {

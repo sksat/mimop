@@ -92,6 +92,10 @@ All crates in the workspace share one version and are released together.
   and a second RP board on the same clock. RP2040 models E3 and E4.
   Both chips support SIO interpolators. Byte and halfword writes to IO registers
   repeat across the register, as on the chips. The `+0x4000` alias of the RP2350.
+- RP2040 and RP2350: every clock gate and PSM stage takes effect. Access to a block that is stopped or
+  in reset is a bus error. On the RP2350, ADC and `HSTX_CTRL` need `clk_adc` and `clk_hstx`: without
+  them the access times out after 65,535 cycles. Saved states use schema 29 (RP2040) and 35 (RP2350).
+- RP2350: an access that `ACCESSCTRL` refuses is a BusFault. It was a MemManage fault.
 - RP2040 B0 and B1 reproduce the USB endpoint abort latch and busy-bus reset recovery delay.
 - RP2350: TMDS encoders in the SIO and the HSTX, the clock of the HSTX and its coupled mode
   with the PIO. Firmware has to start clk_hstx, as the SDK does.

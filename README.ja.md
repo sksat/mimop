@@ -110,7 +110,7 @@ Rust で定義したボードに [TOML で外観を指定](docs/boards.md#run-fi
 | Radio (BLE, BLE Coded, Nordic, IEEE 802.15.4) | · | · | · | · | · | · | · | · | · | [🟡](docs/mcu.md#nrf52840) |
 | Flash controller | ✅ | ✅ | ✅ | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | [🟡](docs/mcu.md#flash-on-the-stm32) | ✅ | ✅ |
 | Watchdog | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| Deep sleep | ✅ | [🟡](docs/mcu.md#deep-sleep-on-the-rp2040-and-rp2350) | [🟡](docs/mcu.md#deep-sleep-on-the-rp2040-and-rp2350) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | ✅ | ✅ |
+| Deep sleep | ✅ | ✅ | [🟡](docs/mcu.md#deep-sleep-on-the-rp2040-and-rp2350) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | [🟡](docs/mcu.md#sleep-modes) | ✅ | ✅ |
 | USB device | · | [🟡](docs/mcu.md#usb-device) | [🟡](docs/mcu.md#usb-device) | · | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | [🟡](docs/mcu.md#serial-interfaces) | ✅ | ✅ |
 | USB host | · | ✅ | ✅ | · | · | [❌](docs/mcu.md#serial-interfaces) | [❌](docs/mcu.md#serial-interfaces) | [❌](docs/mcu.md#serial-interfaces) | ✅ | · |
 | USB PD | · | · | · | [❌](docs/mcu.md#dma-memory-and-other-peripherals) | · | · | · | · | ✅ | · |

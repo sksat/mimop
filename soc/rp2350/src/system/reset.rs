@@ -175,6 +175,8 @@ impl Rp2350System {
             }
         }
         if peripherals & (1 << 2) != 0 {
+            s.clocks.leave_apb(2);
+            s.clocks.apb.timeout = None;
             self.dma = DmaControllerN::new().with_errata(
                 self.errata.has(crate::errata::RP2350_E5),
                 self.errata.has(crate::errata::RP2350_E8),
@@ -377,12 +379,14 @@ impl Rp2350System {
                 self.rcp.cores[0] = Default::default();
                 self.rcp.until[0] = 0;
                 self.periph.sysctrl.clocks.set_restart(0, 0);
+                self.periph.sysctrl.clocks.leave_apb(0);
                 self.global_monitor.clear_core(0);
             }
             if proc1 {
                 self.rcp.cores[1] = self.arch_sel().secondary_rcp();
                 self.rcp.until[1] = 0;
                 self.periph.sysctrl.clocks.set_restart(1, 0);
+                self.periph.sysctrl.clocks.leave_apb(1);
                 self.global_monitor.clear_core(1);
             }
             self.decode_cache = DecodeCache::new();

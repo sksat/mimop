@@ -712,10 +712,37 @@ where
     BlockRun { retired, stop }
 }
 
+/// Runs clk_adc from the ring oscillator.
+#[cfg(test)]
+fn start_clk_adc(sys: &mut Rp2350System) {
+    let clocks = &mut sys.periph.sysctrl.clocks;
+    clocks.write(0x6c, 1 << 11 | 2 << 5, WriteKind::Normal, 0);
+}
+
 #[derive(Default)]
 struct DmaStepOutcome {
     transferred: bool,
     escape: bool,
+}
+
+/// The slave never answers (§2.1.4). The core takes the bus fault now and runs its
+/// handler once the bridge gives up. DMA waits before it retires the transfer.
+fn stalls_apb(
+    periph: &mut Peripherals,
+    effects: &mut BusEffects,
+    core: u32,
+    address: u32,
+    now: u64,
+) -> bool {
+    if !periph.sysctrl.crossing_stopped(address, now) {
+        return false;
+    }
+    if effects.dma_master.is_none() {
+        periph.sysctrl.clocks.stall_apb(now);
+        periph.sysctrl.clocks.wait_apb(core as usize);
+        effects.mmio_accessed = true;
+    }
+    true
 }
 
 fn dreq_asserted(periph: &Peripherals, treq: u8) -> bool {
@@ -4482,6 +4509,9 @@ impl Rp2350System {
             clocks.set_restart(CORE as usize, delay - 1);
             return true;
         }
+        if clocks.waits_apb(CORE as usize, self.current_tick.0) {
+            return true;
+        }
         if clocks.bus_until <= self.current_tick.0 {
             return false;
         }
@@ -4497,7 +4527,7 @@ impl Rp2350System {
             CpuCore::Arm(c) => c.reg.pc(),
             CpuCore::RiscV(h) => h.pc(),
         };
-        if self.periph.sysctrl.clocks.off & gate::infra(pc) != 0
+        if self.periph.sysctrl.clocks.infra_off & gate::infra(pc) != 0
             || self
                 .periph
                 .sysctrl
@@ -4507,7 +4537,7 @@ impl Rp2350System {
         {
             self.halted = true;
             self.halt_reason = Some(format!(
-                "instruction fetch from powered-down memory at {pc:#x}"
+                "instruction fetch from memory without a clock, in reset or powered down at {pc:#x}"
             ));
             return true;
         }
@@ -5670,6 +5700,12 @@ impl Rp2350System {
         {
             self.wfi_sleeping[core_id as usize] = false;
         }
+        let clocks = &self.periph.sysctrl.clocks;
+        if clocks.cpu_until > self.current_tick.0
+            && clocks.waits_apb(CORE as usize, self.current_tick.0)
+        {
+            return;
+        }
         // Dispatch arbitration (mask-respecting) over IRQs and the
         // SHCSR-pended system exceptions (`crate::sysexc`).
         let Some(exc) = crate::sysexc::highest_pending(state, scs, nvic) else {
@@ -5887,6 +5923,7 @@ impl Rp2350System {
             | gate::I2C0
             | gate::I2C1)
             != 0
+            || off & gate::WATCHDOG != 0 && p.sysctrl.watchdog.watchdog_deadline() != u64::MAX
             || off & gate::DMA != 0 && self.dma.has_active_channels()
             || off & gate::PWM != 0 && p.pwm.has_any_enabled()
             || off & gate::ADC != 0 && p.adc.next_due().is_some()
@@ -6970,7 +7007,11 @@ impl Rp2350System {
 
     fn restarting(&self) -> bool {
         self.periph.sysctrl.clocks.cpu_until > self.current_tick.0
-            && (0..2).any(|id| self.periph.sysctrl.clocks.restart(id) != 0 && !self.is_asleep(id))
+            && (0..2).any(|id| {
+                let clocks = &self.periph.sysctrl.clocks;
+                clocks.restart(id) != 0 && !self.is_asleep(id)
+                    || clocks.waits_apb(id, self.current_tick.0)
+            })
     }
 
     #[inline(always)]
@@ -7211,7 +7252,7 @@ impl Rp2350System {
                 due = due.min(adc_due.0);
             }
         }
-        if off & gate::REF_TICKS == 0 {
+        if off & (gate::REF_TICKS | gate::WATCHDOG) == 0 {
             due = due.min(self.periph.sysctrl.watchdog.watchdog_deadline());
         }
         for (timer, mask) in [
@@ -8034,6 +8075,7 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
         // UART flag polling stays local until the next clock change.
         if (address == UART0_BASE + 0x18 || address == UART1_BASE + 0x18)
             && !self.periph.sysctrl.uart_clock_refresh_due(self.tick.0)
+            && self.periph.sysctrl.clocks.off == 0
         {
             return Some(if address == UART0_BASE + 0x18 {
                 self.periph.uart0.read(0x18)
@@ -8154,6 +8196,17 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 }
             }
             _ if self.periph.sysctrl.clocks.blocked(address) => None,
+            MmioRegion::Adc { .. } | MmioRegion::HstxCtrl { .. }
+                if stalls_apb(
+                    self.periph,
+                    self.effects,
+                    local.core_id,
+                    address,
+                    self.tick.0,
+                ) =>
+            {
+                None
+            }
             region @ (MmioRegion::Spi { .. }
             | MmioRegion::I2c { .. }
             | MmioRegion::Adc { .. }
@@ -8230,6 +8283,15 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                     return Some(self.periph.read_io(addr));
                 }
                 self.check_peripheral_access(ctx, addr, false).ok()?;
+                if stalls_apb(
+                    self.periph,
+                    self.effects,
+                    self.local.core(ctx).core_id,
+                    addr,
+                    self.tick.0,
+                ) {
+                    return None;
+                }
                 if addr & !0x3fff == 0x40038000
                     && self.local.core(ctx).core_id == 1
                     && self.local.core(ctx).arm_privileged.is_some()
@@ -8363,6 +8425,17 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 true
             }
             _ if self.periph.sysctrl.clocks.blocked(address) => false,
+            MmioRegion::Adc { .. } | MmioRegion::HstxCtrl { .. }
+                if stalls_apb(
+                    self.periph,
+                    self.effects,
+                    local.core_id,
+                    address,
+                    self.tick.0,
+                ) =>
+            {
+                false
+            }
             region @ (MmioRegion::Spi { .. }
             | MmioRegion::I2c { .. }
             | MmioRegion::Adc { .. }
@@ -8567,7 +8640,15 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
                 if addr < bootrom::ROM_SIZE as u32 {
                     return true;
                 }
-                if self.check_peripheral_access(ctx, addr, true).is_err() {
+                if self.check_peripheral_access(ctx, addr, true).is_err()
+                    || stalls_apb(
+                        self.periph,
+                        self.effects,
+                        self.local.core(ctx).core_id,
+                        addr,
+                        self.tick.0,
+                    )
+                {
                     return false;
                 }
                 if addr & !0x3fff == 0x40038000
@@ -8849,6 +8930,8 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
     fn rejected_access(&self, address: u32) -> BusError {
         let address = io_address(address);
         if self.periph.sysctrl.clocks.blocked(address)
+            || self.periph.sysctrl.clocks.infra_off & gate::infra(address) != 0
+            || self.periph.sysctrl.crossing_stopped(address, self.tick.0)
             || address & !0x3fff == 0x40100000
             || (0x40138000..0x40140000).contains(&address)
             || sysctrl::usb_address(address)
@@ -8902,6 +8985,15 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
         }
         if (0x40138000..0x4013a000).contains(&address) {
             self.check_peripheral_access(ctx, address, false)?;
+            if stalls_apb(
+                self.periph,
+                self.effects,
+                self.local.core(ctx).core_id,
+                address,
+                self.tick.0,
+            ) {
+                return Err(BusError::Refused { address });
+            }
             return self
                 .guarded_otp(address, false)
                 .map(|v| (v >> ((address & 3) * 8)) as u8);
@@ -8980,6 +9072,15 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
         }
         if (0x40138000..0x4013a000).contains(&address) {
             self.check_peripheral_access(ctx, address, false)?;
+            if stalls_apb(
+                self.periph,
+                self.effects,
+                self.local.core(ctx).core_id,
+                address,
+                self.tick.0,
+            ) {
+                return Err(BusError::Refused { address });
+            }
             return self
                 .guarded_otp(address, false)
                 .map(|v| (v >> ((address & 3) * 8)) as u16);
@@ -9136,8 +9237,14 @@ impl<'a, L, const WATCH: bool> CpuBus<'a, L, WATCH> {
     where
         L: CoreBusStorage<'a, Ctx>,
     {
-        if self.periph.sysctrl.clocks.off & gate::INFRA != 0
-            && self.periph.sysctrl.clocks.off & gate::infra(address) != 0
+        let clocks = &mut self.periph.sysctrl.clocks;
+        if clocks.apb.busy > self.tick.0 && address >> 28 == 4 && self.effects.dma_master.is_none()
+        {
+            // The access retires in issue order. The core waits for the bridge.
+            clocks.wait_apb(self.local.core(ctx).core_id as usize);
+            self.effects.mmio_accessed = true;
+        }
+        if clocks.infra_off != 0 && clocks.infra_off & gate::infra(address) != 0
             || self.periph.sysctrl.syscfg.memory.until > self.tick.0
                 && self
                     .periph
@@ -9490,6 +9597,7 @@ mod spi_i2c_tests;
 
 #[cfg(test)]
 mod tests {
+    mod clock_gates;
     mod gpio_irq;
     mod gpio_overrides;
     mod pio_v1;
@@ -13100,6 +13208,7 @@ mod tests {
                 for width in [AccessWidth::Byte, AccessWidth::HalfWord, AccessWidth::Word] {
                     for kind in [BusAccessKind::Read, BusAccessKind::Write] {
                         let mut sys = Rp2350System::new();
+                        start_clk_adc(&mut sys);
                         let mut effects = BusEffects::default();
                         let mut sb = SystemBus {
                             bus: &mut sys.bus,
@@ -14960,6 +15069,7 @@ mod tests {
     #[test]
     fn hstx_mmio_round_trip_via_system_bus() {
         let mut sys = Rp2350System::new();
+        start_clk_hstx(&mut sys, 1);
         assert_eq!(sysbus_read32(&mut sys, HSTX_CSR), 0x1005_0600, "CSR reset");
         assert_eq!(sysbus_read32(&mut sys, HSTX_CTRL_BASE + 0x24), 0x0100_0100);
         // SET / CLR alias on BIT2 (APB atomic alias handled by the bus decode).
@@ -15000,6 +15110,7 @@ mod tests {
     #[test]
     fn dma_bus_hstx_registers_and_subword_pushes_one_entry() {
         let mut sys = Rp2350System::new();
+        start_clk_hstx(&mut sys, 1);
         {
             let mut dbus = sys.make_dma_bus();
             assert!(dbus.write32(HSTX_FIFO_WR, 0xDEAD_BEEF));
@@ -15111,7 +15222,9 @@ mod tests {
             let mut sys = Rp2350System::new();
             install_idle_b_dot_loop(&mut sys);
             sys.periph.hstx.enable_trace(64);
-            sysbus_write32(&mut sys, HSTX_CSR, hstx_csr(true, 1, 8));
+            sys.periph
+                .hstx
+                .write_ctrl(0, hstx_csr(true, 1, 8), WriteKind::Normal);
             sysbus_write32(&mut sys, HSTX_FIFO_WR, 0xa5);
             for _ in 0..20 {
                 assert!(sys.step_one());
@@ -15316,6 +15429,7 @@ mod tests {
     #[test]
     fn snapshot_captures_hstx_state() {
         let mut sys = Rp2350System::new();
+        start_clk_hstx(&mut sys, 1);
         sys.periph.hstx.push_fifo(7);
         sysbus_write32(&mut sys, HSTX_CSR, hstx_csr(false, 1, 4));
         let mut rec = crate::snapshot::SnapshotRecorder::new();
@@ -15333,6 +15447,7 @@ mod tests {
         // STAT / expander state / pads must still show up in the snapshot.
         let mk = |second: u32| {
             let mut sys = Rp2350System::new();
+            start_clk_hstx(&mut sys, 1);
             park_core0_b_dot(&mut sys);
             sysbus_write32(&mut sys, hstx_bit(0), 0);
             sysbus_write32(&mut sys, HSTX_FIFO_WR, 0);

@@ -110,6 +110,7 @@ fn cpu_and_dma_apb_writes_mark_activity() {
         PWM_BASE + 0x2000,
     ] {
         let mut sys = Rp2350System::new();
+        start_clk_adc(&mut sys);
         // STR r0, [r1]; B .
         sys.bus
             .sram_mut()
@@ -126,6 +127,7 @@ fn cpu_and_dma_apb_writes_mark_activity() {
         assert!(sys.periph.apb_active, "CPU write at {address:#x}");
 
         let mut dma_sys = Rp2350System::new();
+        start_clk_adc(&mut dma_sys);
         dma_sys
             .bus
             .sram_mut()
