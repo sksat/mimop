@@ -3276,7 +3276,10 @@ impl Rp2040System {
     fn system_deadline(&self) -> u64 {
         // Reuse the existing deadline check. Active GPIO needs one
         // post-peripheral sample on each tick, including WFI and WFE.
-        if self.periph.io_bank0.irq_enabled() || self.periph.qspi.io.bank.irq_enabled() {
+        if self.periph.clocks.poll_resus
+            || self.periph.io_bank0.irq_enabled()
+            || self.periph.qspi.io.bank.irq_enabled()
+        {
             return 0;
         }
         self.periph
@@ -3314,6 +3317,20 @@ impl Rp2040System {
                     Self::assert_irq(core, self.periph.syscfg.read(id as u32 * 4), 14);
                 }
             }
+        }
+        let p = &mut self.periph;
+        let c = &mut p.clocks;
+        let ctrl = c.read(0x78);
+        if ctrl & 256 != 0 && !c.resus.latched {
+            let reference = c.source_hz(8, &p.pll_sys, &p.pll_usb, &p.xosc, now);
+            let running = c
+                .source_hz(9, &p.pll_sys, &p.pll_usb, &p.xosc, now)
+                .is_some();
+            c.resus
+                .sample(ctrl, now, crate::timer::SYS_CLK_HZ, reference, running);
+        }
+        if c.read(0xc4) != 0 {
+            self.set_irq_pending_both(17);
         }
         let watchdog_due = now >= self.periph.watchdog.deadline();
         if now >= self.core0.scs.systick.next_fire() {

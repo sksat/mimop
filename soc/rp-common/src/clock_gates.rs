@@ -51,3 +51,54 @@ impl SerialGates {
         }
     }
 }
+
+// RP2040 §2.15.5 and RP2350 §8.1.5. Recovery requires a running reference.
+#[test]
+fn resus_latches_until_clear() {
+    let mut r = Resus::default();
+    r.sample(0x106, 0, 120_000_000, Some(6_000_000), false);
+    r.sample(0x106, 119, 120_000_000, Some(6_000_000), false);
+    assert!(!r.latched);
+    r.sample(0x106, 120, 120_000_000, Some(6_000_000), false);
+    assert!(r.latched);
+    r.control(0x10106);
+    assert!(!r.latched);
+    r.control(0x1106);
+    assert!(r.latched);
+}
+
+#[derive(Default, Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Resus {
+    pub latched: bool,
+    missing_since: Option<u64>,
+}
+
+impl Resus {
+    pub fn control(&mut self, ctrl: u32) {
+        if ctrl & 0x10000 != 0 {
+            self.latched = false;
+        } else if ctrl & 0x1000 != 0 {
+            self.latched = true;
+        }
+        self.missing_since = None;
+    }
+
+    pub fn sample(
+        &mut self,
+        ctrl: u32,
+        now: u64,
+        ticks_per_sec: u64,
+        reference: Option<u64>,
+        running: bool,
+    ) {
+        if self.latched || running || ctrl & 0x100 == 0 || reference.is_none() {
+            self.missing_since = None;
+            return;
+        }
+        let start = *self.missing_since.get_or_insert(now);
+        let ticks = (ticks_per_sec * u64::from(ctrl & 255)).div_ceil(reference.unwrap().max(1));
+        if now.saturating_sub(start) >= ticks {
+            self.latched = true;
+        }
+    }
+}

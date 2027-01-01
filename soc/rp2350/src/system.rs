@@ -4205,6 +4205,28 @@ impl Rp2350System {
 
     #[inline(never)]
     fn settle_peripheral_irqs(&mut self) {
+        let now = self.current_tick.0;
+        let s = &mut self.periph.sysctrl;
+        let c = &mut s.clocks;
+        let ctrl = c.read(0x84, now);
+        if ctrl & 256 != 0 && !c.resus.latched {
+            let reference = if c.read(0x30, now) & 3 == 0 {
+                Some(6_000_000)
+            } else {
+                c.frequency_hz(sysctrl::Clock::Ref, &s.pll_sys, &s.pll_usb, &s.xosc, now)
+            };
+            let sys = c.read(0x3c, now);
+            let running = sys & 1 == 0
+                || (sys >> 5) & 7 == 2
+                || c.frequency_hz(sysctrl::Clock::Sys, &s.pll_sys, &s.pll_usb, &s.xosc, now)
+                    .is_some();
+            c.resus
+                .sample(ctrl, now, crate::timer::SYS_CLK_HZ, reference, running);
+        }
+        if c.read(0xd0, now) != 0 {
+            self.pend_level_irq(30);
+        }
+
         if self.periph.window_due <= self.current_tick.0 {
             self.settle_sio_interrupts();
             if self.periph.sysctrl.rom.powman.due() <= self.current_tick.0

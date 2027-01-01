@@ -138,6 +138,7 @@ pub const FC0_SLOW: u32 = 1 << 20;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
+    pub(crate) resus: mimop_rp_common::clock_gates::Resus,
     pub(crate) off: u64,
     pub(crate) asleep: bool,
     pub(crate) dispatch: crate::system::gate::Dispatch,
@@ -151,6 +152,7 @@ impl Default for Clocks {
     fn default() -> Self {
         Self {
             regs: RESET,
+            resus: Default::default(),
             off: 0,
             asleep: false,
             dispatch: false.into(),
@@ -167,6 +169,8 @@ impl Clocks {
         }
         match offset {
             0x38 => 1 << (self.regs[12] & 3),
+            0x44 if self.resus.latched => 1,
+            0x88 | 0xc4 => u32::from(self.resus.latched),
             0x44 => 1 << (self.regs[15] & 1),
             0x08 | 0x14 | 0x20 | 0x2c | 0x50 | 0x5c | 0x68 | 0x74 => 1,
             0xbc if !self.asleep => self.regs[43] | 0x41,
@@ -177,7 +181,7 @@ impl Clocks {
                 Some(_) => self.fc0_flags | FC0_DONE,
             },
             0xa8 => self.fc0_result,
-            0xd0 => (self.regs[49] | self.regs[51]) & self.regs[50],
+            0xd0 => (u32::from(self.resus.latched) | self.regs[51]) & self.regs[50],
             o if o <= 0x74 && o % 12 == 0 && o != 0x30 && o != 0x3c => {
                 let v = self.regs[(o / 4) as usize];
                 v | (u32::from(v & (1 << 11) != 0 && v & (1 << 10) == 0) << 28)
@@ -191,6 +195,9 @@ impl Clocks {
         }
         let i = (offset / 4) as usize;
         self.regs[i] = (self.regs[i] & !MASKS[i]) | (kind.apply(self.regs[i], value) & MASKS[i]);
+        if offset == 0x84 {
+            self.resus.control(self.regs[i]);
+        }
         if (0xac..=0xb8).contains(&offset) {
             self.dispatch = (self.regs[43..47] != RESET[43..47]).into();
             self.select(self.asleep && self.dispatch.configured);
@@ -298,7 +305,7 @@ impl Clocks {
             }
             Clock::Sys => {
                 let ctrl = self.read(0x3c, now);
-                let source = if ctrl & 1 == 0 {
+                let source = if self.resus.latched || ctrl & 1 == 0 {
                     self.frequency_hz(Clock::Ref, sys, usb, xosc, now)
                 } else {
                     match (ctrl >> 5) & 7 {
@@ -565,4 +572,16 @@ mod tests {
             );
         }
     }
+}
+
+// RP2350 §8.1.5
+#[test]
+fn forced_resus() {
+    let mut c = Clocks::default();
+    for (off, val) in [(0x3c, 1), (0xc8, 1), (0x84, 0x1000)] {
+        c.write(off, val, WriteKind::Normal, 0);
+    }
+    assert_eq!((c.read(0x44, 0), c.read(0xd0, 0)), (1, 1));
+    c.write(0x84, 1 << 16, WriteKind::Normal, 0);
+    assert_eq!((c.read(0x44, 0), c.read(0xd0, 0)), (2, 0));
 }

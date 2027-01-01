@@ -384,6 +384,7 @@ pub(super) fn write(
     }
     if Clocks::contains(addr) {
         periph.clocks.write(addr & 0xfff, value, kind);
+        effects.cpu_flags |= super::CPU_EFFECT_SYSTEM_DEADLINE_DIRTY;
         if addr & 0xfff == 0x94 {
             let c = &mut periph.clocks;
             let src = c.read(0x94);

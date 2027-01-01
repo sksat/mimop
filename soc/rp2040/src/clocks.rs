@@ -60,6 +60,8 @@ pub(crate) mod gate {
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Clocks {
+    pub(crate) resus: mimop_rp_common::clock_gates::Resus,
+    pub(crate) poll_resus: bool,
     count: Option<(u64, u32, u32)>,
     pub(crate) gpin: [u32; 2],
     pub(crate) asleep: bool,
@@ -174,6 +176,10 @@ impl Clocks {
     }
     pub fn read(&self, offset: u32) -> u32 {
         match offset {
+            0x78 => self.registers.get(&offset).copied().unwrap_or(255),
+            0x7c | 0xb8 => u32::from(self.resus.latched),
+            0xc4 => (self.read(0xb8) | self.read(0xc0)) & self.read(0xbc),
+            0x44 if self.resus.latched => 1,
             0xb0 | 0xb4 => self.read(offset - if self.asleep { 8 } else { 16 }),
             0xa0 | 0xa8 => self.registers.get(&offset).copied().unwrap_or(u32::MAX),
             0xa4 | 0xac => self.registers.get(&offset).copied().unwrap_or(0x7fff) & 0x7fff,
@@ -197,7 +203,9 @@ impl Clocks {
             return;
         }
         let mask = match offset {
-            0x98 | 0x9c => return,
+            0x78 => 0x111ff,
+            0xbc | 0xc0 => 1,
+            0x7c | 0xb8 | 0xc4 | 0x98 | 0x9c => return,
             0x80 => 0xfffff,
             0x84 | 0x88 => 0x1ffffff,
             0x8c => 7,
@@ -209,6 +217,12 @@ impl Clocks {
         };
         self.registers
             .insert(offset, kind.apply(self.read(offset), value) & mask);
+        if offset == 0x78 {
+            self.resus.control(self.read(0x78));
+        }
+        if matches!(offset, 0x78 | 0xbc | 0xc0) {
+            self.poll_resus = self.read(0x78) & 256 != 0 || self.read(0xbc) != 0;
+        }
         if (0xa0..=0xac).contains(&offset) {
             self.select(self.asleep);
         }
@@ -319,4 +333,16 @@ fn gpin_measurement_survives_restore() {
     let c = &restored.periph.clocks;
     assert_eq!(c.read_at(0x98, 31250), 0x01010010);
     assert_eq!(c.read_at(0x9c, 31250), 12500 * 32 + 16);
+}
+
+// RP2040 §2.15.5
+#[test]
+fn forced_resus() {
+    let mut c = Clocks::new();
+    for (off, val) in [(0x3c, 1), (0xbc, 1), (0x78, 0x1000)] {
+        c.write(off, val, WriteKind::Normal);
+    }
+    assert_eq!((c.read(0x44), c.read(0xc4)), (1, 1));
+    c.write(0x78, 1 << 16, WriteKind::Normal);
+    assert_eq!((c.read(0x44), c.read(0xc4)), (2, 0));
 }
