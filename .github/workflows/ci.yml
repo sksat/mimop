@@ -923,3 +923,6 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: web/deploy
           command: deploy --config wrangler.production.jsonc
+      - name: Wait until the site serves every file
+        if: steps.main.outputs.newest == 'true'
+        run: node web/deploy/verify.mjs web/dist https://mimop.dev
