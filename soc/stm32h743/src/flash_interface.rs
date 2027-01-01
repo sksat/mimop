@@ -17,6 +17,7 @@ pub fn limit_hz(vos: usize, latency: usize) -> u32 {
 }
 
 mod bank;
+mod crc;
 use bank::Bank;
 use mimop::time::Tick;
 use serde::{Deserialize, Serialize};
@@ -118,6 +119,7 @@ fn deadline(now: Tick, hz: u32, us: u64) -> Tick {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 struct Controller {
+    crc: crc::FlashCrc,
     current: [u32; 2],
     swap: usize,
     acr: u32,
@@ -133,6 +135,7 @@ struct Controller {
 impl Default for Controller {
     fn default() -> Self {
         Self {
+            crc: Default::default(),
             current: [0x6aad0, 0x1ff00800],
             swap: 0,
             acr: 0x37,
@@ -159,7 +162,11 @@ impl Controller {
             ACR => self.acr,
             KEYR | OPTKEYR | CCR | OPTCCR => 0,
             CR => b.cr,
-            SR => b.status() | if self.pending.is_some() { QW } else { 0 },
+            SR => {
+                b.status()
+                    | (u32::from(self.crc.busy(i)) << 3)
+                    | if self.pending.is_some() { QW } else { 0 }
+            }
             OPTCR => ((self.swap as u32) << 31) | u32::from(self.opt != Key::Unlocked),
             OPTSR_CUR => self.current[0] | if self.pending.is_some() { OPT_BUSY } else { 0 },
             OPTSR_PRG => self.opts[0],
@@ -170,7 +177,7 @@ impl Controller {
             WPSN_PRG => b.prg,
             BOOT_CUR => self.current[1],
             BOOT_PRG => self.opts[1],
-            CRCCR..=CRCDATAR => 0,
+            off @ CRCCR..=CRCDATAR => self.crc.read(i, off),
             ECC_FAR => b.fa as u32,
             _ => return None,
         })
@@ -191,6 +198,7 @@ impl Controller {
                 .iter()
                 .filter_map(Bank::next)
                 .chain(self.pending.map(|p| p.0))
+                .chain(self.crc.pending.map(|p| p.0))
                 .min(),
         }
     }
@@ -199,12 +207,20 @@ impl Controller {
             .iter()
             .filter_map(Bank::end)
             .chain(self.pending.map(|p| p.0))
+            .chain(self.crc.pending.map(|p| p.0))
             .max()
     }
     fn partial(&self) -> bool {
         self.banks.iter().any(Bank::partial)
     }
     fn advance(&mut self, t: Tick) {
+        if let Some((end, i, crc)) = self.crc.pending
+            && end <= t
+        {
+            self.crc.data = crc;
+            self.banks[i].flags |= 1 << 27;
+            self.crc.pending = None;
+        }
         for b in &mut self.banks {
             b.advance(t);
         }
@@ -226,7 +242,8 @@ impl Controller {
         }
     }
     fn valid(&self, t: Tick) -> bool {
-        self.swap < 2
+        self.crc.pending.is_none_or(|(end, i, _)| end > t && i < 2)
+            && self.swap < 2
             && self.banks.iter().all(|b| b.valid(t))
             && self
                 .pending
@@ -300,13 +317,22 @@ impl Controller {
                 self.acr = a;
             }
             KEYR => b.cr &= !LOCK,
-            CR => b.control(ctx, v, lanes)?,
+            CR => {
+                let old = b.cr;
+                b.control(ctx, v, lanes)?;
+                if old & CRC_EN != 0 && b.cr & CRC_EN == 0 {
+                    self.crc.disable(i);
+                }
+            }
             CCR => b.clear(v & lanes),
-            CRCCR..=CRCDATAR => return Err(Error::Unsupported("FLASH CRC registers")),
+            CRCCR..=CRCDATAR => self.crc.write(ctx, i, b, off, v, lanes)?,
             _ if self.opt != Key::Unlocked => {}
             OPTCR => {
                 if v & OPTLOCK != 0 {
                     self.opt = Key::Locked;
+                }
+                if v & OPTSTART != 0 && self.crc.pending.is_some() {
+                    return Err(Error::Unsupported("FLASH option change during CRC"));
                 }
                 if v & OPTSTART != 0 {
                     if self.current == self.opts

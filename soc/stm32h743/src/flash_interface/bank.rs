@@ -238,9 +238,6 @@ impl Bank {
             return Ok(());
         }
         let cr = merge(self.cr, v, lanes, CR_WRITABLE);
-        if cr & CRC_EN != 0 {
-            return Err(Error::Unsupported("FLASH_CR CRC_EN"));
-        }
         if self.busy() && (cr ^ self.cr) & PSIZE != 0 {
             ctx.warning = Some("FLASH_CR PSIZE changed while busy");
         }

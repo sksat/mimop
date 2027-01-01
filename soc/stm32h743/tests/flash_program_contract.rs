@@ -204,7 +204,7 @@ fn limits_and_unsupported() {
     op_limit(&mut b, "PSIZE");
     w(&mut b, F, 7);
     op_limit(&mut b, "WRHIGHFREQ");
-    for (a, v) in [(CR, 128), (CR, 1 << 15), (F + 0x50, 1)] {
+    for (a, v) in [(CR, 128), (F + 0x50, 1)] {
         w(&mut b, a, v);
         halt(&mut b, "FLASH");
     }
@@ -937,4 +937,23 @@ fn bank_swap_preserves_physical_protection() {
     unlock(b, F + 256);
     w(b, CR + 256, 0x2b4);
     assert_ne!(r(b, SR + 256) & WRP, 0);
+}
+
+// RM0433 §§4.3.12, 4.9.19–22 and AN5507 Rev 3 §§4–5, Table 1.
+#[test]
+fn crc_rounds_to_a_burst_and_both_windows_share_the_result() {
+    let mut b = bus();
+    b.load_flash(0, &std::array::from_fn::<_, 128, _>(|i| i as u8));
+    unlock(&mut b, F);
+    w(&mut b, CR, 1 << 15);
+    w(&mut b, F + 84, 4);
+    w(&mut b, F + 88, 120);
+    w(&mut b, F + 80, 0x30000);
+    b.sync(Tick(32));
+    assert_eq!(r(&mut b, SR), 8);
+    b.sync(Tick(33));
+    assert_eq!(r(&mut b, SR), 1 << 27);
+    assert_eq!(r(&mut b, F + 0x15c), 0x8c9f6a57);
+    w(&mut b, CR, 0);
+    assert_eq!(r(&mut b, F + 92), 0);
 }
