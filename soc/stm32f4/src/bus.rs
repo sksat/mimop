@@ -1031,6 +1031,8 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     fn adc_timer_edges(&mut self, i: usize, e: mimop_stm32_common::ip::tim::trgo::Edges) {
         let mut changed = false;
         if e.trgo() & 1 != 0 && self.dac.timers().any(|j| j == i) {
+            self.tim_irq_dirty |= 256;
+            self.irq_sample_mask |= IRQ_TIM;
             if let Err(reason) = self.dac.signal(
                 mimop_stm32_common::ip::dac::Trigger::Timer(i),
                 self.now,
@@ -1799,6 +1801,14 @@ impl<C: F4Chip> Stm32f4Bus<C> {
     }
 
     /// Set external analog voltage for ADC1 channel 0–15.
+    pub fn analog_output_millivolts(&self, pin: u8) -> Option<u32> {
+        match pin {
+            4 | 5 => self
+                .dac
+                .voltage(usize::from(pin - 4), false, self.adc.vref_mv),
+            _ => None,
+        }
+    }
     pub fn set_analog_input(&mut self, channel: u8, millivolts: Option<u32>) {
         if channel >= 16 {
             self.sync_adc_before_pad_change();
@@ -1939,7 +1949,7 @@ impl<C: F4Chip> Stm32f4Bus<C> {
             29 => t(TimId::Three),
             30 => t(TimId::Four),
             50 => t(TimId::Five),
-            54 => t(TimId::Six),
+            54 => t(TimId::Six) || self.enabled(Target::Dac(0)) && self.dac.irq(),
             55 => t(TimId::Seven),
             43 => self.tim[10].break_irq() || t(TimId::Twelve),
             44 => self.tim[10].update_irq() || t(TimId::Thirteen),
@@ -1992,9 +2002,19 @@ impl<C: F4Chip> Stm32f4Bus<C> {
         }
         self.finish_exti_sample(old_pending, previous)
     }
-    fn finish_exti_sample(&mut self, old_pending: u32, previous: [(u8, bool); 2]) -> bool {
-        let [(port, level), (jport, jlevel)] = self.exti.adc_lines();
-        let [previous, jprevious] = previous;
+    fn finish_exti_sample(&mut self, old_pending: u32, previous: [(u8, bool); 3]) -> bool {
+        let [(port, level), (jport, jlevel), (dp, dl)] = self.exti.adc_lines();
+        let [previous, jprevious, (oldp, oldl)] = previous;
+        if dp == oldp && !oldl && dl {
+            if let Err(e) = self.dac.signal(
+                mimop_stm32_common::ip::dac::Trigger::Exti9,
+                self.now,
+                self.rcc.clocks().apb1_div,
+            ) {
+                self.attention.set_unsupported(e.into());
+            }
+            self.invalidate_adc_deadline();
+        }
         let mut changed = false;
         for adc in std::iter::once(&mut self.adc).chain(&mut self.extra_adc) {
             if jport == jprevious.0
@@ -2714,13 +2734,15 @@ impl<C: F4Chip> Stm32f4Bus<C> {
                 self.service_dma();
             }
             Target::Dac(o) => {
+                self.tim_irq_dirty |= 256;
+                self.irq_sample_mask |= IRQ_TIM;
                 let div = self.rcc.clocks().apb1_div;
                 for i in self.dac.timers() {
                     self.tim_events.invalidate(1 << i);
                 }
                 if let Err(reason) =
                     self.dac
-                        .write(o & !3, value, self.now, div, 0x3fff3fff, dac_trigger)
+                        .write(o & !3, value, self.now, div, 0x3fff3fff, 0, dac_trigger)
                 {
                     self.attention.set_unsupported(reason.into());
                 }
@@ -2934,6 +2956,15 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
         channel: u32,
         direction: u32,
     ) -> Option<u32> {
+        if Self::EXTRA_ADCS != 0
+            && controller == 0
+            && (5..=6).contains(&stream)
+            && channel == 7
+            && direction == 1
+        {
+            let par = self.dma[controller].streams[stream].par;
+            return mimop_stm32_common::ip::dac::Dma::destination(stream - 5, par).then_some(par);
+        }
         if C::dma_request_adc(controller, stream, channel, direction) {
             if channel == 0 && self.adc.multi_dma() {
                 return Some(m::ADC1_BASE + crate::adc::reg::CDR);
@@ -2954,6 +2985,14 @@ impl<C: F4Chip> DmaPort for Stm32f4Bus<C> {
         channel: u32,
         direction: u32,
     ) -> Option<bool> {
+        if Self::EXTRA_ADCS != 0
+            && controller == 0
+            && (5..=6).contains(&stream)
+            && channel == 7
+            && direction == 1
+        {
+            return Some(self.enabled(Target::Dac(0)) && self.dac.dma.request(stream - 5));
+        }
         // A gated or held-in-reset USART drives no request: it ignores the
         // DMA's DR access, so a level request would never drop.
         if C::dma_request_adc(controller, stream, channel, direction) {
@@ -3491,7 +3530,7 @@ fn dac_trigger(cr: u32) -> Option<mimop_stm32_common::ip::dac::Trigger> {
     }
     Some(match cr >> 3 & 7 {
         7 => Software,
-        6 => return None,
+        6 => Exti9,
         n => Timer([Six, Eight, Seven, Five, Two, Four][n as usize] as usize),
     })
 }

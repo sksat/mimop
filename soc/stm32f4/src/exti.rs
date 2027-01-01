@@ -59,8 +59,8 @@ impl Exti {
         self.regs[5] |= edges;
         self.event |= edges & self.regs[1] != 0;
     }
-    pub(crate) fn adc_lines(&self) -> [(u8, bool); 2] {
-        [11, 15].map(|i| (self.selected[i], self.previous & (1 << i) != 0))
+    pub(crate) fn adc_lines(&self) -> [(u8, bool); 3] {
+        [11, 15, 9].map(|i| (self.selected[i], self.previous & (1 << i) != 0))
     }
     /// Sample all muxed GPIO inputs at a bus boundary (RM0383 §10.2.3).
     pub fn sample(&mut self, ports: &[u16; 6], codes: &[u8; 16]) {

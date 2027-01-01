@@ -79,6 +79,7 @@ pub enum Trigger {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Dac {
+    buffer: Buffer,
     pub dma: Dma,
     cr: u32,
     mcr: u32,
@@ -113,6 +114,7 @@ impl Dac {
         }
     }
     pub fn freeze(&mut self, dt: u64) {
+        self.buffer.freeze(dt);
         for (t, _) in self.pending.iter_mut().flatten() {
             t.0 = t.0.saturating_add(dt);
         }
@@ -121,7 +123,12 @@ impl Dac {
         if self.paused.is_some() {
             return None;
         }
-        self.pending.iter().flatten().map(|p| p.0).min()
+        self.pending
+            .iter()
+            .flatten()
+            .map(|p| p.0)
+            .chain(self.buffer.deadline())
+            .min()
     }
     pub fn watches(&self, t: Trigger) -> bool {
         self.triggers.contains(&t)
@@ -136,6 +143,7 @@ impl Dac {
         if self.paused.is_some() {
             return;
         }
+        self.buffer.sync(now, self.cr);
         for i in 0..2 {
             if let Some((t, val)) = self.pending[i]
                 && t <= now
@@ -177,7 +185,8 @@ impl Dac {
             }),
             44 => self.output[0],
             48 => self.output[1],
-            52 => self.dma.status(),
+            52 => self.dma.status() | self.buffer.read(52),
+            56 | 64..=76 => self.buffer.read(off),
             60 => self.mcr,
             _ => 0,
         }
@@ -189,20 +198,19 @@ impl Dac {
         now: Tick,
         div: u32,
         mask: u32,
+        hz: u32,
         decode: fn(u32) -> Option<Trigger>,
     ) -> Result<(), &'static str> {
         self.sync(now);
         match off {
             0 => {
-                if v & mask & 0x40004000 != 0 {
-                    return Err("unsupported: DAC calibration");
-                }
                 let cr = v & mask;
                 let [a, b] = [cr, cr >> 16].map(decode);
                 let (Some(a), Some(b)) = (a, b) else {
                     return Err("unsupported: DAC trigger");
                 };
                 self.triggers = [a, b];
+                self.buffer.write(0, cr, self.cr, self.mcr, now, hz);
                 self.cr = cr;
                 self.dma.configure(cr);
                 for (i, wave) in self.waves.iter_mut().enumerate() {
@@ -229,14 +237,11 @@ impl Dac {
             }
             44 | 48 => {}
             52 => self.dma.clear(v),
-            56 => return Err("unsupported: DAC calibration"),
+            56 | 64..=76 => self.buffer.write(off, v, self.cr, self.mcr, now, hz),
             60 => {
-                if v & 0x40004 != 0 {
-                    return Err("unsupported: DAC sample and hold");
-                }
                 for shift in [0, 16] {
-                    if (self.cr >> shift) & 1 == 0 {
-                        self.mcr = (self.mcr & !(3 << shift)) | (v & (3 << shift));
+                    if (self.cr >> shift) & 0x4001 == 0 {
+                        self.mcr = (self.mcr & !(7 << shift)) | (v & (7 << shift));
                     }
                 }
             }
@@ -245,8 +250,8 @@ impl Dac {
         Ok(())
     }
     pub fn voltage(&self, i: usize, internal: bool, reference: u32) -> Option<u32> {
-        let mode = self.mcr >> (16 * i) & 3;
-        let connected = if internal { mode & 1 != 0 } else { mode != 3 };
+        let mode = self.mcr >> (16 * i) & 7;
+        let connected = Buffer::connected(mode, internal);
         (connected && self.cr >> (16 * i) & 1 != 0)
             .then(|| (self.output[i] * reference + 2047) / 4095)
     }
@@ -293,5 +298,106 @@ impl Dma {
         let off = addr.wrapping_sub(0x40007400);
         off.is_multiple_of(4)
             && ((8 + 12 * i as u32..=16 + 12 * i as u32).contains(&off) || (32..=40).contains(&off))
+    }
+}
+
+/// RM0433 §26.7.14–20. An ideal hold capacitor never droops between refreshes.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Buffer {
+    trim: u32,
+    sample: [u32; 2],
+    hold: u32,
+    refresh: u32,
+    status: u32,
+    ready: [Option<Tick>; 2],
+}
+impl Default for Buffer {
+    fn default() -> Self {
+        Self {
+            trim: 0x100010,
+            sample: [0; 2],
+            hold: 0x10001,
+            refresh: 0x10001,
+            status: 0,
+            ready: [None; 2],
+        }
+    }
+}
+impl Buffer {
+    pub fn deadline(&self) -> Option<Tick> {
+        self.ready.into_iter().flatten().min()
+    }
+    pub fn freeze(&mut self, dt: u64) {
+        for t in self.ready.iter_mut().flatten() {
+            t.0 = t.0.saturating_add(dt);
+        }
+    }
+    pub fn sync(&mut self, now: Tick, cr: u32) {
+        for i in 0..2 {
+            if self.ready[i].is_some_and(|t| t <= now) {
+                let s = 16 * i;
+                self.ready[i] = None;
+                self.status &= !(0xc000 << s);
+                if cr >> s & 0x4000 != 0 && self.trim >> s & 31 >= 16 {
+                    self.status |= 0x4000 << s;
+                }
+            }
+        }
+    }
+    pub fn read(&self, off: u32) -> u32 {
+        match off {
+            52 => self.status,
+            56 => self.trim,
+            64 => self.sample[0],
+            68 => self.sample[1],
+            72 => self.hold,
+            76 => self.refresh,
+            _ => 0,
+        }
+    }
+    pub fn write(&mut self, off: u32, v: u32, cr: u32, mcr: u32, now: Tick, hz: u32) {
+        for i in 0..2 {
+            let s = i * 16;
+            let active = cr >> s & 0x4001;
+            let field = v >> s;
+            let busy = 0x8000 << s;
+            let mut sample = false;
+            let mut calibrate = false;
+            match off {
+                0 if field & 0x4001 != active => {
+                    self.ready[i] = None;
+                    self.status &= !(0xc000 << s);
+                    calibrate = field & 0x4000 != 0;
+                    sample = field & 1 != 0 && mcr >> s & 4 != 0;
+                }
+                56 if active & 1 == 0 => {
+                    self.trim = (self.trim & !(31 << s)) | (v & (31 << s));
+                    calibrate = active != 0;
+                }
+                64 | 68 if off == 64 + i as u32 * 4 && self.status & busy == 0 => {
+                    self.sample[i] = v & 1023;
+                    sample = active == 1 && mcr >> s & 4 != 0;
+                }
+                72 if active == 0 => self.hold = (self.hold & !(1023 << s)) | (v & (1023 << s)),
+                76 if active == 0 => self.refresh = (self.refresh & !(255 << s)) | (v & (255 << s)),
+                _ => {}
+            }
+            if sample {
+                self.status |= busy;
+                self.ready[i] = Some(Tick(
+                    now.0.saturating_add((3 * u64::from(hz)).div_ceil(32000)),
+                ));
+            }
+            if calibrate {
+                self.ready[i] = Some(Tick(now.0.saturating_add(u64::from(hz).div_ceil(20000))));
+            }
+        }
+    }
+    pub fn connected(mode: u32, internal: bool) -> bool {
+        if internal {
+            matches!(mode, 1 | 3 | 5..=7)
+        } else {
+            !matches!(mode, 3 | 7)
+        }
     }
 }

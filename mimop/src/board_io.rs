@@ -331,6 +331,10 @@ pub trait BoardSignals {
     fn external_gpio_drive(&self) -> GpioDrive {
         GpioDrive::default()
     }
+    /// Analog voltage driven onto a board pin, independent of host stimulus.
+    fn analog_output_millivolts(&self, _pin: u8) -> Option<u32> {
+        None
+    }
     /// Last host-injected ADC input in mV since board construction; host inputs survive warm reset.
     fn host_adc_millivolts(&self, _channel: u8) -> Option<u32> {
         None

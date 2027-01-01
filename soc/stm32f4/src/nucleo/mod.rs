@@ -675,6 +675,9 @@ impl<B: NucleoProfile> BoardSignals for Nucleo64F4<B> {
     fn external_gpio_drive(&self) -> GpioDrive {
         self.host_drive
     }
+    fn analog_output_millivolts(&self, pin: u8) -> Option<u32> {
+        self.system.bus().analog_output_millivolts(pin)
+    }
     fn host_adc_millivolts(&self, channel: u8) -> Option<u32> {
         self.host_adc.get(channel as usize).copied().flatten()
     }
