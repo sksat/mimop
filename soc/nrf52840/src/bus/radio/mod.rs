@@ -3,7 +3,7 @@ use mimop::air::{Medium, Packet};
 use serde::{Deserialize, Serialize};
 
 mod packet;
-pub(super) const MASK: u32 = 0x6034ff;
+pub(super) const MASK: u32 = 0x86ff4ff;
 
 impl Bus {
     /// Route a batch before the corresponding preambles reach this receiver.
@@ -37,6 +37,10 @@ pub(super) struct Radio {
     ok: bool,
     rxcrc: u32,
     rssi: u32,
+    sfd: u32,
+    edcnt: u32,
+    ed: u32,
+    cca: u32,
     devices: [u32; 17],
     dai: u32,
     counter: Option<u64>,
@@ -66,6 +70,10 @@ impl Default for Radio {
             ok: false,
             rxcrc: 0,
             rssi: 0,
+            sfd: 0xa7,
+            edcnt: 0,
+            ed: 0,
+            cca: 0x052d0000,
             devices: [0; 17],
             dai: 0,
             counter: None,
@@ -84,7 +92,73 @@ impl Radio {
             && self
                 .pending
                 .iter()
-                .all(|e| matches!(e.1, 0 | 1 | 2 | 3 | 4 | 7 | 10))
+                .all(|e| matches!(e.1, 0 | 1 | 2 | 3 | 4 | 7 | 10 | 15 | 17))
+    }
+    fn scan(&mut self, now: u64, event: u32) -> Option<()> {
+        if self.mode != 15
+            || !matches!(self.state, 2 | 3)
+            || (event == 17 && self.cca & 3 != 0 && self.cca >> 24 != 0)
+        {
+            return None;
+        }
+        self.queue(
+            now + 8192
+                * if event == 15 {
+                    1 + self.edcnt as u64
+                } else {
+                    1
+                },
+            event,
+        );
+        Some(())
+    }
+    fn scan_done(&mut self, now: u64, event: u32) {
+        let start = now.saturating_sub(
+            8192 * if event == 15 {
+                1 + self.edcnt as u64
+            } else {
+                1
+            },
+        );
+        let mut carrier = false;
+        let mut peak = 0;
+        for p in &self.input.packets {
+            if p.frequency == self.frequency()
+                && p.start < now
+                && p.start.saturating_add(p.duration) > start
+            {
+                peak = peak.max((i32::from(p.level) + 92).max(0) as u32 / 4);
+                carrier |= p.mode == 15
+                    && p.bytes.starts_with(&self.prefix(0))
+                    && p.start.saturating_add(10240) <= now;
+            }
+        }
+        if event == 15 {
+            self.ed = peak;
+            if self.shorts & 0x10000 != 0 {
+                self.disable(now, false)
+            }
+            return;
+        }
+        let energy = peak >= (self.cca >> 8 & 255);
+        let busy = match self.cca & 3 {
+            0 => energy,
+            1 => carrier,
+            2 => carrier && energy,
+            _ => carrier || energy,
+        };
+        self.signal.raise(if busy { 1 << 18 } else { 1 << 17 });
+        if busy && self.shorts & 0x2000 != 0 {
+            self.disable(now, false)
+        }
+        if !busy && self.shorts & 0x21000 != 0 {
+            self.pending.clear();
+            self.schedule();
+            self.state = 2;
+            if self.shorts & 4096 != 0 {
+                self.enable(now, true, Some(2560))
+            }
+        }
     }
     fn schedule(&mut self) {
         self.signal.due = self.pending.iter().map(|e| e.0).min()
@@ -101,7 +175,13 @@ impl Radio {
         self.mode = self.reg[4] as u8;
         self.state = if tx { 9 } else { 1 };
         self.queue(
-            now + delay.unwrap_or(if self.fast & 1 != 0 { 2560 } else { 8960 }),
+            now + delay.unwrap_or(if self.fast & 1 != 0 {
+                2560
+            } else if self.mode == 15 {
+                8320
+            } else {
+                8960
+            }),
             0,
         );
     }
@@ -117,8 +197,16 @@ impl Radio {
         self.pending.clear();
         self.schedule();
         self.waiting = false;
-        let ticks = if self.state == 11 {
-            if self.bit() == 32 { 256 } else { 384 }
+        let ticks = if self.state == 3 && self.mode == 15 {
+            32
+        } else if self.state == 11 {
+            if self.mode == 15 {
+                1344
+            } else if self.bit() == 32 {
+                256
+            } else {
+                384
+            }
         } else {
             0
         };
@@ -127,7 +215,7 @@ impl Radio {
         if ticks == 0 {
             self.disabled(now, tifs)
         } else {
-            self.state = 12;
+            self.state = if self.state == 3 { 4 } else { 12 };
             self.queue(now + ticks, 4);
             if let Some(t) = tifs {
                 self.queue(now + t.max(ticks + 1), 0)
@@ -158,7 +246,7 @@ impl Radio {
                 continue;
             }
             for index in 0..8 {
-                if self.reg[12] & (1 << index) == 0 {
+                if self.mode != 15 && self.reg[12] & (1 << index) == 0 {
                     continue;
                 }
                 let prefix = self.prefix(index);
@@ -207,14 +295,31 @@ impl Radio {
         while let Some(i) = self.pending.iter().position(|e| e.0 == now) {
             let (_, event) = self.pending.remove(i);
             self.schedule();
-            self.signal.raise(1 << event);
+            if event != 17 && (event != 1 || self.mode != 15) {
+                self.signal.raise(1 << event);
+            }
             match event {
                 0 => {
                     let tx = self.state == 9;
                     self.state = if tx { 10 } else { 2 };
                     self.signal.raise(if tx { 1 << 21 } else { 1 << 22 });
+                    if !tx && self.shorts & 0x800 != 0 {
+                        self.scan(now, 17)?
+                    }
+                    if !tx && self.shorts & 0x8000 != 0 {
+                        self.scan(now, 15)?
+                    }
                     if self.shorts & (1 | if tx { 1 << 18 } else { 1 << 19 }) != 0 {
                         self.start(now, ram)?
+                    }
+                }
+                15 | 17 => self.scan_done(now, event),
+                1 if self.mode == 15 => {
+                    self.waiting = false;
+                    self.signal.raise(1 << 14);
+                    if self.shorts & 0x4000 != 0 {
+                        self.counter = Some(now);
+                        self.count(now)
                     }
                 }
                 1 => {
@@ -235,11 +340,21 @@ impl Radio {
                     if rx {
                         self.signal.raise(if self.ok { 4096 } else { 8192 })
                     }
-                    if self.shorts & 2 != 0 {
+                    if self.mode == 15 {
+                        self.signal.raise(1 << 27)
+                    }
+                    let shorts = self.shorts
+                        | if self.mode == 15 {
+                            (self.shorts >> 19) & 6
+                        } else {
+                            0
+                        };
+                    if shorts & 2 != 0 {
                         self.disable(now, true)
                     } else {
                         self.state = if rx { 2 } else { 10 };
-                        if self.shorts & 32 != 0 {
+                        if self.shorts & 32 != 0 || self.mode == 15 && self.shorts & (1 << 21) != 0
+                        {
                             self.start(now, ram)?
                         }
                     }
@@ -284,7 +399,7 @@ impl Radio {
             }
             (0xffc, _) => return register(&mut self.power, w, 1),
             (_, Some(_)) if self.power == 0 => return None,
-            (0..=32, None | Some(0)) => {}
+            (0..=48, None | Some(0)) => {}
             (0 | 4, Some(1)) if self.state == 0 => self.enable(now, o == 0, None),
             (8, Some(1)) => self.start(now, ram)?,
             (12, Some(1)) if matches!(self.state, 3 | 11) => {
@@ -305,6 +420,18 @@ impl Radio {
                 self.counter = None;
                 self.cancel(10)
             }
+            (36, Some(1)) => self.scan(now, 15)?,
+            (44, Some(1)) => self.scan(now, 17)?,
+            (40 | 48, Some(1)) => {
+                let e = if o == 40 { 15 } else { 17 };
+                self.cancel(e);
+                self.signal.raise(1 << if e == 15 { 16 } else { 19 })
+            }
+            (0x660, _) => return register(&mut self.sfd, w, 255),
+            (0x664, _) => return register(&mut self.edcnt, w, 0x1fffff),
+            (0x668, None) => return Some(self.ed),
+            (0x66c, Some(v)) if v & !0xff03 != 0 => return None,
+            (0x66c, _) => return register(&mut self.cca, w, !0),
             (0x410, None) => return Some(self.dai),
             (0x600..=0x640, _) => {
                 return register(
@@ -320,7 +447,7 @@ impl Radio {
                 }
             }
             (0x554, Some(v)) if v <= 127 && !matches!(self.state, 3 | 11) => self.reg[21] = v | 64,
-            (0x200, Some(v)) if v & !0xc017f != 0 || v & 12 == 12 || v & 34 == 34 => return None,
+            (0x200, Some(v)) if v & !0x3ff97f != 0 || v & 12 == 12 || v & 34 == 34 => return None,
             (0x200, _) => return register(&mut self.shorts, w, !0),
             (0x400, None) => return Some(self.ok as u32),
             (0x408, None) => return Some(self.matched),
@@ -333,11 +460,11 @@ impl Radio {
                     0x508 => 0x17f,
                     0x50c | 0x530 => 255,
                     0x544 => 1023,
-                    0x510 if w.is_some_and(|v| !matches!(v, 0 | 1 | 3 | 4)) => return None,
-                    0x514 => 0x11f010f,
+                    0x510 if w.is_some_and(|v| !matches!(v, 0 | 1 | 3 | 4 | 15)) => return None,
+                    0x514 => 0x71f010f,
                     0x518 => 0x307ffff,
                     0x52c => 7,
-                    0x534 => 0x103,
+                    0x534 => 0x303,
                     0x538 => 0x1ffffff,
                     0x53c | 0x560 => 0xffffff,
                     0x554 => 127,

@@ -816,7 +816,7 @@ because the bootloader and UF2 files are not supported.
 | TEMP | 🟡 | Always 25 °C |
 | USBD with CDC ACM, isochronous transfers, suspend and remote wakeup | ✅ | |
 | I2S master and slave | ✅ | |
-| Radio | 🟡 | BLE and Nordic 1M/2M, byte-aligned packets, CRC, whitening, address filters, RSSI, bit counter, shortcuts and PPI. No coded PHY or IEEE 802.15.4. |
+| Radio | 🟡 | BLE and Nordic 1M/2M, byte-aligned packets, CRC, whitening, address filters, RSSI, bit counter, shortcuts and PPI. IEEE 802.15.4 with SFD, CRC, ED and CCA. No coded PHY, MHR matching or CCA correlator. |
 | CCM and AAR | 🟡 | Standalone packet processing and address resolution. No concurrent RADIO transfers, RATEOVERRIDE or scratch RAM contents. |
 | EGU0–5 | ✅ | |
 | QDEC with debounce and LED output | ✅ | |

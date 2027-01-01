@@ -1292,3 +1292,84 @@ fn advertising_exchange() {
         }
     }
 }
+
+// PS v1.1 §§6.20.12.1–8, 6.20.15.8. RX -> DISABLED -> TXEN with buffered PACKETPTR.
+#[test]
+fn ieee_ack() {
+    const R: u32 = 0x40001000;
+    let setup = |tx: bool| {
+        let mut b = Bus::default();
+        writes(
+            &mut b,
+            R,
+            &[
+                (0x504, 0x20000000),
+                (0x508, 5),
+                (0x510, 15),
+                (0x514, 0x6000008),
+                (0x518, 127),
+                (0x534, 0x202),
+                (0x538, 0x11021),
+                (0x544, 192),
+                (0x200, if tx { 3 } else { 7 }),
+                (if tx { 0 } else { 4 }, 1),
+            ],
+        );
+        assert_eq!(b.next_event(), Some(Tick(130 * 64)));
+        b
+    };
+    let mut a = setup(true);
+    a.ram[..5].copy_from_slice(&[6, 0x21, 0, 9, 1]);
+    next(&mut a);
+    let air = a.take_transmissions();
+    let end = air.packets[0].start + air.packets[0].duration;
+    let mut b = setup(false);
+    b.inject_air(air);
+    next(&mut b);
+    b.ram[16..20].copy_from_slice(&[5, 2, 0, 9]);
+    b.write32(&(), R + 0x504, 0x20000010).unwrap();
+    b.set_now(Tick(end + 192 * 64));
+    assert_eq!(b.read32(&(), R + 0x130).unwrap(), 1);
+    assert_eq!(b.ram[..5], a.ram[..5]);
+    let ack = b.take_transmissions();
+    assert_eq!(ack.packets[0].start, end + 192 * 64);
+    assert_eq!(ack.packets[0].bytes[..9], [0, 0, 0, 0, 0xa7, 5, 2, 0, 9]);
+}
+
+// PS v1.1 §§6.20.12.3–4 and 6.20.15.11.
+#[test]
+fn ieee_scan() {
+    const R: u32 = 0x40001000;
+    let mut b = Bus::default();
+    b.inject_air(mimop::air::Medium {
+        packets: vec![mimop::air::Packet {
+            frequency: 2405,
+            mode: 3,
+            start: 8320,
+            duration: 3 * 8192,
+            bytes: vec![],
+            level: -52,
+        }],
+    });
+    writes(
+        &mut b,
+        R,
+        &[
+            (0x508, 5),
+            (0x510, 15),
+            (0x664, 1),
+            (0x66c, 10 << 8),
+            (0x200, 1 << 15),
+            (4, 1),
+        ],
+    );
+    next(&mut b);
+    assert_eq!(b.next_event(), Some(Tick(8320 + 2 * 8192)));
+    next(&mut b);
+    assert_eq!(b.read32(&(), R + 0x668).unwrap(), 10);
+    for event in [0x148, 0x144] {
+        b.write32(&(), R + 44, 1).unwrap();
+        next(&mut b);
+        assert_eq!(b.read32(&(), R + event).unwrap(), 1)
+    }
+}

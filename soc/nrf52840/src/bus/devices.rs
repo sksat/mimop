@@ -44,7 +44,7 @@ fn layout(base: u32) -> Option<(usize, u32, u32)> {
             Some((17 + ((base - 0x40014000) >> 12) as usize, 0xffff, 0xffff))
         }
         I2S => Some((26, 3, 38)),
-        RADIO => Some((28, 0x1ff, radio::MASK)),
+        RADIO => Some((28, 0x1fff, radio::MASK)),
         CRYPTO => Some((27, 15, 7)),
         ECB => Some((25, 3, 3)),
         COMP => Some((24, 7, 15)),

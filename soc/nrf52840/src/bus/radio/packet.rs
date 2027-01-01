@@ -2,7 +2,13 @@ use super::{Bus, Packet, Radio, V7mBus};
 
 impl Radio {
     pub(super) fn bit(&self) -> u64 {
-        if matches!(self.mode, 1 | 4) { 32 } else { 64 }
+        if self.mode == 15 {
+            256
+        } else if matches!(self.mode, 1 | 4) {
+            32
+        } else {
+            64
+        }
     }
     pub(super) fn frequency(&self) -> u16 {
         (if self.reg[2] & 256 == 0 { 2400 } else { 2360 }) + (self.reg[2] & 127) as u16
@@ -11,6 +17,9 @@ impl Radio {
         if self.mode == 4 { 2 } else { 1 }
     }
     pub(super) fn prefix(&self, index: usize) -> Vec<u8> {
+        if self.mode == 15 {
+            return vec![0, 0, 0, 0, self.sfd as u8];
+        }
         let n = (self.reg[6] >> 16 & 7) as usize;
         let base = self.reg[7 + usize::from(index != 0)].to_le_bytes();
         let mut address = base[4 - n..].to_vec();
@@ -21,6 +30,9 @@ impl Radio {
     }
     pub(super) fn config(&self) -> Option<()> {
         let c = self.reg[5];
+        if self.mode == 15 {
+            return (c == 0x6000008 && self.reg[6] <= 127 && self.reg[13] == 0x202).then_some(());
+        }
         let l = c & 15;
         let s = c >> 16 & 15;
         if (self.devices[16] & 255 != 0 && (self.reg[6] & (1 << 24) != 0 || c & 256 == 0))
@@ -47,6 +59,9 @@ impl Radio {
         } else {
             u32::from(*data.get((self.reg[5] >> 8 & 1) as usize)?) & ((1 << l) - 1)
         };
+        if self.mode == 15 {
+            return Some((n.checked_sub(2)?).min(self.reg[6]) as usize);
+        }
         Some((n + (self.reg[6] >> 8 & 255)).min(self.reg[6] & 255) as usize)
     }
     fn crc(&self, bytes: &[u8], prefix: usize) -> Vec<u8> {
@@ -54,7 +69,9 @@ impl Radio {
         if n == 0 {
             return vec![];
         }
-        let start = if self.reg[13] & 256 != 0 {
+        let start = if self.mode == 15 {
+            prefix + 1
+        } else if self.reg[13] & 256 != 0 {
             prefix
         } else {
             self.preamble()
@@ -174,6 +191,9 @@ impl Radio {
             }
         }
         out.extend(payload);
+        if self.mode == 15 {
+            out.push((i16::from(p.level) + 92).clamp(0, 255) as u8)
+        }
         let i = Bus::sram_offset(self.ptr, out.len() as u32)?;
         ram[i..i + out.len()].copy_from_slice(&out);
         Some(())
