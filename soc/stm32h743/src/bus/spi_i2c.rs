@@ -1205,11 +1205,11 @@ impl Stm32h743Bus {
                         .is_none_or(|a| a.waiting_ckin & 1 == 0)
             });
             if let Some((n, d)) = ratio {
-                spi.set_kernel_ratio(n, d, self.now);
+                spi.switch_kernel_ratio(n, d, self.now);
             }
             spi.set_clock_enabled(ratio.is_some(), self.now);
             if self.rcc.spi_ckin(id) && !spi.is_audio() {
-                spi.set_kernel_ratio(1, 1, self.now);
+                spi.switch_kernel_ratio(1, 1, self.now);
             }
         }
         for id in I2cId::ALL {

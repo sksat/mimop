@@ -703,6 +703,35 @@ impl<I: SpiV3Instance> SpiV3<I> {
         self.start(now);
     }
 
+    /// RCC switches preserve unshifted kernel cycles, even when the CPU
+    /// tick counter and an external clock use different epochs.
+    pub fn switch_kernel_ratio(&mut self, num: u64, den: u64, now: Tick) {
+        let (num, den) = (num.max(1), den.max(1));
+        if (num, den) != (self.num, self.den)
+            && let Some(frame) = &mut self.active
+        {
+            let base = self.gated_at.unwrap_or(now);
+            let remaining = u128::from(frame.end.0.saturating_sub(base.0)) * u128::from(self.den);
+            let cycles = remaining
+                .saturating_sub(u128::from(self.rounding))
+                .div_ceil(u128::from(self.num));
+            let duration = cycles.saturating_mul(u128::from(num));
+            let ticks = duration.div_ceil(u128::from(den));
+            let rounding = (ticks.saturating_mul(u128::from(den)) - duration) as u64;
+            frame.end = Tick(
+                base.0
+                    .saturating_add(u64::try_from(ticks).unwrap_or(u64::MAX)),
+            );
+            self.end = Some(frame.end);
+            if let Some(e) = &mut frame.edges {
+                (e.num, e.den, e.rounding) = (num, den, rounding);
+            }
+            (self.num, self.den, self.rounding) = (num, den, rounding);
+        } else {
+            self.set_kernel_ratio(num, den, now);
+        }
+    }
+
     pub fn set_kernel_ratio(&mut self, num: u64, den: u64, now: Tick) {
         let ratio = (num.max(1), den.max(1));
         if ratio != (self.num, self.den) {

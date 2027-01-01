@@ -1845,3 +1845,49 @@ fn clock_switch_preserves_sai_divider() {
         assert_eq!(b.sai_port(0, 0).unwrap().take().unwrap().value, 0x3456);
     }
 }
+
+// RM0433 §50.4.8, Fig. 61 and RCC_D1CCIPR.CKPERSEL. Each half-bit
+// takes one kernel cycle at MBR=0. CSI takes 16 CPU ticks here.
+#[test]
+fn clock_switch_rescales_observed_and_unobserved_spi() {
+    use mimop_stm32h743::gpio::PortId::{A, C};
+    for observed in [false, true] {
+        let mut b = bus();
+        w(&mut b, R, 0x50081);
+        w(&mut b, R + 0xe0, 5);
+        w(&mut b, GPIOA_BASE + 2048 + 36, 5 << 4);
+        w(&mut b, GPIOA_BASE + 2048, 2 << 18);
+        w(&mut b, GPIOA_BASE, 0xaa00);
+        w(&mut b, GPIOA_BASE + 32, 0x55550000);
+        w(&mut b, R + 0x4c, 1 << 28);
+        w(&mut b, R + 0x50, 4 << 12);
+        w(&mut b, R + 0xf0, 4096);
+        if observed {
+            b.gpio_mut(A).set_external(6, Some(true));
+        }
+        frame(&mut b, SPI1_BASE);
+        b.sync(Tick(80));
+        w(&mut b, R + 0x50, 3 << 12);
+        let cycle = |b: &mut Bus| {
+            b.gpio_mut(C).set_external(9, Some(false));
+            b.gpio_mut(C).set_external(9, Some(true));
+        };
+        for k in 1..=4 {
+            cycle(&mut b);
+            if observed {
+                assert_eq!(b.gpio(A).pad_levels() & 32 != 0, k % 2 == 0);
+            }
+        }
+        w(&mut b, R + 0x50, 4 << 12);
+        b.sync(Tick(400));
+        cycle(&mut b);
+        assert_eq!(b.next_event(), Some(Tick(if observed { 416 } else { 512 })));
+        b.sync(Tick(511));
+        assert!(!b.irq_line(SpiId::Spi1.irq()));
+        b.sync(Tick(512));
+        assert!(b.irq_line(SpiId::Spi1.irq()));
+        if observed {
+            assert_eq!(r(&mut b, SPI1_BASE + 48) & 255, 255);
+        }
+    }
+}
