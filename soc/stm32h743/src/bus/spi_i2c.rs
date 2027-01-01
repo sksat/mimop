@@ -4,6 +4,7 @@ use mimop_stm32_common::ip::spdifrx::Receiver;
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Audio {
     spi_cycles: [u64; 3],
+    waiting_ckin: u8,
     rx: Option<Receiver>,
     sai: mimop_stm32_common::ip::sai::Fabric,
 }
@@ -896,6 +897,50 @@ impl Stm32h743Bus {
                 .port(i, j),
         )
     }
+    // RM0433 Fig. 61. The selector is readable immediately. A stopped
+    // external source must supply an edge before its replacement can run.
+    pub(super) fn switch_audio_clocks(&mut self, old: [u32; 5]) {
+        let mut pending = self.links.audio.as_ref().map_or(0, |a| a.waiting_ckin);
+        for (i, new) in self.rcc.audio_selectors().into_iter().enumerate() {
+            if new == 3 {
+                pending &= !(1 << i);
+            } else if old[i] == 3 {
+                pending |= 1 << i;
+            }
+        }
+        if pending != 0 || self.links.audio.is_some() {
+            self.links
+                .audio
+                .get_or_insert_with(Default::default)
+                .waiting_ckin = pending;
+        }
+    }
+
+    fn resume_audio_clocks(&mut self) -> bool {
+        let Some(a) = &mut self.links.audio else {
+            return false;
+        };
+        let waiting = a.waiting_ckin;
+        if waiting == 0 {
+            return false;
+        }
+        for (i, sel) in self.rcc.audio_selectors().into_iter().enumerate() {
+            if waiting & (1 << i) != 0
+                && self
+                    .rcc
+                    .audio_source(sel)
+                    .is_ok_and(|(n, d)| n != 0 && d != 0)
+            {
+                a.waiting_ckin &= !(1 << i);
+            }
+        }
+        if waiting == a.waiting_ckin {
+            return false;
+        }
+        self.bind_links();
+        true
+    }
+
     fn bind_sai(&mut self) {
         use crate::rcc::registers::{APB2ENR, APB4ENR};
         let Some(a) = &mut self.links.audio else {
@@ -915,7 +960,11 @@ impl Stm32h743Bus {
             a.sai.gate(i, enabled);
             if enabled {
                 for j in 0..2 {
-                    let ratio = self.rcc.sai_ratio(i, j).unwrap_or_default();
+                    let ratio = if a.waiting_ckin & (1 << Rcc::sai_mux(i, j)) != 0 {
+                        (0, 0)
+                    } else {
+                        self.rcc.sai_ratio(i, j).unwrap_or_default()
+                    };
                     a.sai.kernel(i, j, ratio, true, self.now);
                 }
             }
@@ -1041,7 +1090,7 @@ impl Stm32h743Bus {
                 "I2S_CKIN",
             )
         {
-            let mut changed = false;
+            let mut changed = self.resume_audio_clocks();
             if let Some(a) = &mut self.links.audio {
                 for i in 0..4 {
                     changed |= a.sai.kernel_cycle(i, &mut self.gpio, self.now);
@@ -1146,6 +1195,14 @@ impl Stm32h743Bus {
                     format!("unsupported STM32H743 {} {reason}", id.name())
                 });
                 None
+            });
+            let ratio = ratio.filter(|_| {
+                id.index() >= 3
+                    || self
+                        .links
+                        .audio
+                        .as_ref()
+                        .is_none_or(|a| a.waiting_ckin & 1 == 0)
             });
             if let Some((n, d)) = ratio {
                 spi.set_kernel_ratio(n, d, self.now);
@@ -1361,6 +1418,17 @@ impl Stm32h743Bus {
         result
     }
     pub(super) fn validate_links(&self) -> Result<(), StateError> {
+        let waiting = self.links.audio.as_ref().map_or(0, |a| a.waiting_ckin);
+        if waiting & !31 != 0
+            || self
+                .rcc
+                .audio_selectors()
+                .into_iter()
+                .enumerate()
+                .any(|(i, s)| s == 3 && waiting & (1 << i) != 0)
+        {
+            return Err(StateError::InvalidState("I2S_CKIN clock switch".into()));
+        }
         if self
             .links
             .audio
@@ -1398,7 +1466,13 @@ impl Stm32h743Bus {
         }
         if self.links.earliest_phase().is_some_and(|t| t <= self.now)
             || SpiId::ALL.into_iter().any(|id| {
-                self.links.spi[id.index()].kernel_ratio() != self.rcc.spi_ratio(id).ok().flatten()
+                self.links.spi[id.index()].kernel_ratio()
+                    != self
+                        .rcc
+                        .spi_ratio(id)
+                        .ok()
+                        .flatten()
+                        .filter(|_| id.index() >= 3 || waiting & 1 == 0)
             })
             || I2cId::ALL
                 .into_iter()

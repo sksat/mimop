@@ -4,7 +4,7 @@ use mimop_stm32h743::system::Stm32h743System;
 
 #[test]
 fn default_payload_hash() {
-    assert_eq!(mimop_stm32h743::state::STM32H743_STATE_SCHEMA_VERSION, 36);
+    assert_eq!(mimop_stm32h743::state::STM32H743_STATE_SCHEMA_VERSION, 37);
     let bytes = Stm32h743System::new(None).save_state().unwrap();
     let payload = state_payload_bytes(&bytes).unwrap();
     let hash = firmware_fingerprint(&payload)
@@ -19,7 +19,7 @@ fn default_payload_hash() {
 
 #[test]
 fn exercised_payload_hash() {
-    assert_eq!(mimop_stm32h743::state::STM32H743_STATE_SCHEMA_VERSION, 36);
+    assert_eq!(mimop_stm32h743::state::STM32H743_STATE_SCHEMA_VERSION, 37);
     let mut system = Stm32h743System::new(None);
     let mut flash = [0xff; 0x100];
     flash[..4].copy_from_slice(&0x2000_5000u32.to_le_bytes());
@@ -40,13 +40,13 @@ fn exercised_payload_hash() {
 }
 
 #[test]
-fn rejects_schema_35_before_decoding_payload() {
+fn rejects_schema_36_before_decoding_payload() {
     use mimop::state::{StateError, StateMeta, encode_state};
     let bytes = encode_state(
         StateMeta {
             id: "mimop-stm32h743",
             variant: &[],
-            schema_version: 35,
+            schema_version: 36,
             firmware_fingerprint: None,
         },
         &(),
@@ -55,8 +55,8 @@ fn rejects_schema_35_before_decoding_payload() {
     assert!(matches!(
         Stm32h743System::new(None).restore_state(&bytes),
         Err(StateError::SchemaMismatch {
-            expected: 36,
-            actual: 35
+            expected: 37,
+            actual: 36
         })
     ));
 }

@@ -1314,10 +1314,15 @@ impl Stm32h743Bus {
                 self.write_rtc(offset, shifted)
             }
             Target::Rcc => {
+                use crate::rcc::registers::{D2CCIP1R, D3CCIPR};
+                let old = matches!(offset, D2CCIP1R | D3CCIPR).then(|| self.rcc.audio_selectors());
                 self.sync_rtc(self.now);
                 self.rcc
                     .write(offset, shifted, lanes, self.pwr.backup_writable())
                     .and_then(|_| {
+                        if let Some(old) = old {
+                            self.switch_audio_clocks(old);
+                        }
                         if offset == crate::rcc::registers::AHB4RSTR
                             && shifted & lanes & (1 << 19) != 0
                         {

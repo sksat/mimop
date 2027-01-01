@@ -1664,3 +1664,55 @@ fn repeated_start_preserves_active_spi() {
         assert_eq!(b.take_unsupported(), None);
     }
 }
+
+// RM0433 Fig. 61, RCC_D2CCIP1R.SPI123SEL and SAI1SEL. A stopped CKIN
+// holds both switches. The first returning rising edge releases the muxes.
+// The manual bounds but does not specify the additional synchronizer delay.
+#[test]
+fn clock_switch_waits_for_pc9_and_replays() {
+    use mimop_stm32h743::gpio::PortId::C;
+    let mut s = program(&[0xe7fe]);
+    let b = s.bus_mut();
+    w(b, R + 0xe0, 4);
+    w(b, GPIOA_BASE + 2048 + 36, 5 << 4);
+    w(b, GPIOA_BASE + 2048, 2 << 18);
+    w(b, R + 0x50, 3 << 12 | 3);
+    w(b, R + 0xf0, 1 << 12 | 1 << 22);
+    let a = 0x40015800;
+    w(b, a + 12, 15);
+    w(b, a + 16, 65536);
+    w(b, a + 32, 0x3456);
+    w(b, a + 4, 0x390080);
+    b.sai_port(0, 0).unwrap();
+    frame(b, SPI1_BASE);
+    let cycle = |b: &mut Bus| {
+        b.gpio_mut(C).set_external(9, Some(false));
+        b.gpio_mut(C).set_external(9, Some(true));
+    };
+    for _ in 0..7 {
+        cycle(b);
+    }
+    w(b, R + 0x50, 4 << 12 | 4);
+    assert_eq!(r(b, R + 0x50), 4 << 12 | 4);
+    assert_eq!(b.next_event(), None);
+    let mut other = program(&[0xe7fe]);
+    other.restore_state(&s.save_state().unwrap()).unwrap();
+    for soc in [&mut s, &mut other] {
+        soc.run_until(Tick(600));
+        let b = soc.bus_mut();
+        assert!(!b.irq_line(SpiId::Spi1.irq()));
+        assert_eq!(b.sai_port(0, 0).unwrap().take(), None);
+        cycle(b);
+        let start = soc.current_tick().0;
+        soc.run_until(Tick(start + 8));
+        assert!(!soc.bus().irq_line(SpiId::Spi1.irq()));
+        soc.run_until(Tick(start + 9));
+        assert!(soc.bus().irq_line(SpiId::Spi1.irq()));
+        soc.run_until(Tick(start + 128));
+        assert_eq!(
+            soc.bus_mut().sai_port(0, 0).unwrap().take().unwrap().value,
+            0x3456
+        );
+    }
+    assert!(s.save_state().unwrap() == other.save_state().unwrap());
+}
